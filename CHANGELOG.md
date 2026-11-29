@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.331.1] — 2026-11-29
+
+### Fixes
+- keine Haushalts-TV-Hinweise in der Ruhezeit der angemeldeten Person (#600)
+
+---
+
 ## [1.331.0] — 2026-11-29
 
 ### Features
