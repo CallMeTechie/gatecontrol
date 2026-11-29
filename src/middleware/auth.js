@@ -93,9 +93,7 @@ function requireAuth(req, res, next) {
   if (fullUrl.startsWith('/api/')) {
     const rawToken = extractToken(req);
     if (rawToken) {
-      let tokenRecord = getTokens().authenticate(rawToken);
-      // a personal app token of a GateControl TV becomes a household device on its first request (services/household.js)
-      if (tokenRecord) tokenRecord = require('../services/household').adoptOnRequest(req, tokenRecord);
+      const tokenRecord = getTokens().authenticate(rawToken);
       if (tokenRecord) {
         // If token is assigned to a user, check user is enabled
         if (tokenRecord.user_id) {

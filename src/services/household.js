@@ -249,21 +249,27 @@ function tellOwner(userId, deviceName) {
 // ─── Requests ──────────────────────────────────────────────────────────
 
 /**
- * requireAuth, after a token was accepted: a personal app token that sends
- * the platform of GateControl TV becomes a household device right away
- * (setting on, not pinned). Returns the token record to go on with.
+ * Express middleware after requireAuth on every /api/v1/client mount (client
+ * router, plugins, push stream): a personal app token that sends the
+ * platform of GateControl TV becomes a household device right away (setting
+ * on, not pinned) — and this request already goes on as that household
+ * device (owner, scopes and role read back from the database, never from
+ * the request).
  */
-function adoptOnRequest(req, record) {
-  if (!record || isHouseholdToken(record) || record.device_role_pinned === 1 || record.user_id == null) return record;
-  if (!isTv(req.headers && req.headers['x-client-platform']) || !scopesOf(record.scopes).includes('client')) return record;
-  if (!tvEnabled()) return record;
-  try {
-    if (!convert(record.id, { reason: 'request', ip: req.ip })) return record;
-  } catch (err) {
-    logger.warn({ err: err.message, tokenId: record.id }, 'household: converting a TV on request failed');
-    return record;
+function adoptOnRequest(req, res, next) {
+  if (req.tokenAuth && req.tokenDeviceRole !== KIND && isTv(req.headers && req.headers['x-client-platform']) && tvEnabled()) {
+    const t = tokenRow(req.tokenId);
+    if (t && t.device_role !== KIND && t.device_role_pinned !== 1 && t.user_id != null && scopesOf(t.scopes).includes('client')) {
+      try { convert(t.id, { reason: 'request', ip: req.ip }); } catch (err) { logger.warn({ err: err.message, tokenId: t.id }, 'household: converting a TV on request failed'); }
+    }
+    const now = tokenRow(req.tokenId);
+    if (now && now.device_role === KIND) {
+      req.tokenDeviceRole = KIND;
+      req.tokenUserId = now.user_id;
+      req.tokenScopes = scopesOf(now.scopes);
+    }
   }
-  return require('./tokens').getById(record.id) || record;
+  return next();
 }
 
 // Paths below /api/v1/client a household device may use at all (method-agnostic; the
