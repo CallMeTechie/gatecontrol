@@ -918,6 +918,15 @@ data: {"id":52,"kind":"chat","title":"Anna","body":"Bist du schon unterwegs?","a
   genannte Personen (`users`), nur wenn die Person das Thema nicht
   abgeschaltet hat. Wer das Thema in einen Chat leitet, bekommt dort die
   Chat-Nachricht (und damit den `chat`-Hinweis).
+* **Ruhezeit**: In der Ruhezeit der angemeldeten Person
+  (`notify_user_prefs.quiet_from`/`quiet_to`, gerechnet in ihrer Zeitzone
+  `tz`, sonst in der des Servers – wie `router.inQuietHours`) geht kein
+  `household_notice` an den TV. Am Handy kommt der Push unverändert, nur
+  leise (`silent: true`). Ausnahme wie am Handy: ein kritischer Push
+  (`priority: "critical"`) mit „Kritische trotzdem“ (`critical_bypass`)
+  erscheint auch in der Ruhezeit. `from = to` gilt als keine Ruhezeit.
+  Die Plugin-Ereignisse (`event: plugin`, siehe unten) sind davon nicht
+  betroffen.
 * Inhalt wie am Handy, sonst nichts: `title` (Absender, ≤ 120) und `body`
   (Betreff bzw. Kurztext, eine Zeile, ≤ 160; leer, wenn die Person die
   Vorschau im Messenger aus hat). Kein `data`, kein Bild, keine Aktionen.
