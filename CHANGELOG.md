@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.329.0] — 2026-11-29
+
+### Features
+- Fernseher als Haushaltsgeräte – Haushalts-Token, Kernsperre, Migration (#597)
+
+---
+
 ## [1.328.2] — 2026-11-28
 
 ### Fixes
