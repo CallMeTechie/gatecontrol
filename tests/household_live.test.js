@@ -189,6 +189,93 @@ describe('live notices on a household TV', () => {
   });
 });
 
+describe('quiet hours of the signed-in person', () => {
+  // 22:30 UTC = 23:30 in Berlin = 07:30 (next day) in Tokyo
+  const T = Date.parse('2026-11-29T22:30:00Z');
+  const quiet = (uid, from, to, tz, criticalBypass = 1) => H.db().prepare(`INSERT INTO notify_user_prefs (user_id, quiet_from, quiet_to, tz, critical_bypass)
+    VALUES (?, ?, ?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET quiet_from = excluded.quiet_from, quiet_to = excluded.quiet_to,
+    tz = excluded.tz, critical_bypass = excluded.critical_bypass`).run(uid, from, to, tz, criticalBypass);
+
+  async function signedIn(name, tvName) {
+    const { uid, phone } = person(name);
+    const tv = householdTv(tvName, uid);
+    await signInWithPhone(tv, phone);
+    return { uid, phone, s: await openTv(tv) };
+  }
+
+  beforeEach(() => { require('../src/services/notify/store')._setClock(() => T); });
+  after(() => { require('../src/services/notify/store')._setClock(null); });
+
+  it('inside the quiet hours: no notice on the TV, the phone still gets the push (silently)', async () => {
+    const { uid, phone, s } = await signedIn('live-ruhe', 'Live-TV-8');
+    try {
+      quiet(uid, '22:00', '07:00', 'UTC');
+      const r = push(MAIL, [uid]);
+      push(CHAT, [uid]);
+      await H.sleep(150);
+      assert.deepEqual(notices(s), []);
+      const d = H.deliveries(r.id).find((x) => x.token_id === phone.tokenId);
+      assert.ok(d, 'the phone still gets it');
+      assert.equal(d.silent, 1);
+    } finally { s.close(); }
+  });
+
+  it('outside the quiet hours (or none set): the notice appears', async () => {
+    const { uid, s } = await signedIn('live-wach', 'Live-TV-9');
+    try {
+      quiet(uid, '23:00', '06:00', 'UTC');
+      push(MAIL, [uid], { title: 'Vor der Ruhezeit' });
+      const n = await s.waitFor((e) => e.event === 'household_notice');
+      assert.equal(n.data.title, 'Vor der Ruhezeit');
+      quiet(uid, '22:00', '22:00', 'UTC'); // from = to never applies
+      push(CHAT, [uid], { title: 'Ohne Ruhezeit' });
+      await s.waitFor((e) => e.event === 'household_notice' && e.data.title === 'Ohne Ruhezeit');
+    } finally { s.close(); }
+  });
+
+  it('the quiet hours count in the person\'s time zone', async () => {
+    const { uid, s } = await signedIn('live-zone', 'Live-TV-10');
+    try {
+      // 06:00–08:00 in Tokyo covers 22:30 UTC — suppressed
+      quiet(uid, '06:00', '08:00', 'Asia/Tokyo');
+      push(MAIL, [uid], { title: 'Tokio' });
+      await H.sleep(150);
+      assert.deepEqual(notices(s), []);
+      // the same hours in UTC do not — shown
+      quiet(uid, '06:00', '08:00', 'UTC');
+      push(MAIL, [uid], { title: 'UTC' });
+      const n = await s.waitFor((e) => e.event === 'household_notice');
+      assert.equal(n.data.title, 'UTC');
+      // 23:00–23:59 in Berlin covers 23:30 local — suppressed again
+      quiet(uid, '23:00', '23:59', 'Europe/Berlin');
+      push(MAIL, [uid], { title: 'Berlin' });
+      await H.sleep(150);
+      assert.deepEqual(notices(s).map((e) => e.data.title), ['UTC']);
+    } finally { s.close(); }
+  });
+
+  it('a critical push goes through only with "critical anyway" on, and the realtime events are unaffected', async () => {
+    const { uid, s } = await signedIn('live-krit', 'Live-TV-11');
+    try {
+      quiet(uid, '22:00', '07:00', 'UTC', 0);
+      hub.publish({
+        eventId: MAIL, eventType: 'plugin_notice', topic: MAIL, source: 'plugin:gatecontrol-mail', priority: 'critical',
+        title: 'Kritisch aus', body: 'x', data: null, collapseKey: null, target: { type: 'users', ids: [uid] }, kind: null,
+      }, { rule: null, route: { users: [uid] } });
+      events.emit('gatecontrol-mail', { users: [uid], type: 'mail', data: { kind: 'changed' } });
+      await s.waitFor((e) => e.event === 'plugin' && e.data.plugin === 'gatecontrol-mail');
+      assert.deepEqual(notices(s), []);
+      quiet(uid, '22:00', '07:00', 'UTC', 1);
+      hub.publish({
+        eventId: MAIL, eventType: 'plugin_notice', topic: MAIL, source: 'plugin:gatecontrol-mail', priority: 'critical',
+        title: 'Kritisch an', body: 'x', data: null, collapseKey: null, target: { type: 'users', ids: [uid] }, kind: null,
+      }, { rule: null, route: { users: [uid] } });
+      const n = await s.waitFor((e) => e.event === 'household_notice');
+      assert.equal(n.data.title, 'Kritisch an');
+    } finally { s.close(); }
+  });
+});
+
 describe('realtime events of Mail and the messenger', () => {
   it('reach the TV only while the person is signed in, and only of those two plugins', async () => {
     const { uid, phone } = person('live-ev');
