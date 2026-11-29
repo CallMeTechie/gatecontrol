@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.331.0] — 2026-11-29
+
+### Features
+- Mail- und Chat-Hinweise am Haushalts-TV während einer persönlichen Anmeldung (#599)
+
+---
+
 ## [1.330.0] — 2026-11-29
 
 ### Features
