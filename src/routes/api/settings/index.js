@@ -42,6 +42,8 @@ const TOKEN_FORBIDDEN = [
   // Wo die Anordnung der App-Tabs gilt (pro Gerät / Konto / global): nur eine
   // Admin-Session darf das festlegen.
   /^\/client-layout$/,
+  // Fernseher als Haushaltsgeräte (services/household.js): who owns a TV — admin session only.
+  /^\/household(\/|$)/,
   // Start page of the settings: backup, licence and update state in one
   // answer — for the admin's browser, not for scripts.
   /^\/overview$/,
@@ -88,6 +90,8 @@ router.use('/', require('./clientUpdates'));
 router.use('/', require('./clientPolicy'));
 // Order of the apps' Start / Familie tabs: per device, per account or global
 router.use('/', require('./clientLayout'));
+// GateControl TVs as household devices: the switch and the way back for a single TV
+router.use('/', require('./household'));
 // Start page of the settings: tiles, attention rows, state per section
 router.use('/', require('./overview'));
 // Sicherheit: IP-Sperre and Routenschutz (services/ipBlock.js, routeGuard.js, vpnGuard.js)

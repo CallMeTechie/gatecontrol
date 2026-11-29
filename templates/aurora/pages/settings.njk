@@ -966,6 +966,12 @@
     {% call cardHead('st-c-cl', t('st.cl.title'), t('st.cl.desc')) %}{% endcall %}
     {{ segRow('st-cl-scope', 'cl-scope', t('st.cl.scope'), [['device', t('st.cl.scope_device')], ['user', t('st.cl.scope_user')], ['global', t('st.cl.scope_global')]], t('st.cl.scope_hint')) }}
   </section>
+  {#- GateControl TVs as household devices: belong to nobody (services/household.js, docs/feature-household-devices.md) -#}
+  <section class="pgx-card stx-card" aria-labelledby="st-c-hh" id="card-household">
+    {% call cardHead('st-c-hh', t('st.hh.title'), t('st.hh.desc')) %}{% endcall %}
+    {{ switchRow('st-hh-tv', 'hh-tv', t('st.hh.tv'), t('st.hh.tv_hint')) }}
+    <ul class="st-list st-pad" id="st-hh-list" aria-label="{{ t('st.hh.devices') }}"></ul>
+  </section>
 </section>
 
 {# ══ Clients · Split-Tunnel-Vorgabe ═══════════════════════════════════ #}

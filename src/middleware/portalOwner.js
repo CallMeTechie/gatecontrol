@@ -17,8 +17,9 @@ function trustEnabled() {
 /** Owner (users.id) of a peer via the TP1 peers.user_id column, or null. */
 function ownerOfPeer(peerId) {
   if (peerId == null) return null;
-  const row = getDb().prepare('SELECT user_id FROM peers WHERE id = ?').get(peerId);
-  return row && row.user_id != null ? row.user_id : null;
+  // a household device (services/household.js) belongs to nobody: its address never names a person
+  const row = getDb().prepare('SELECT p.user_id, u.system_account FROM peers p LEFT JOIN users u ON u.id = p.user_id WHERE p.id = ?').get(peerId);
+  return row && row.user_id != null && !row.system_account ? row.user_id : null;
 }
 
 /** True when the session's account still exists and is enabled. */

@@ -562,6 +562,10 @@ function formatToken(row) {
     enrolled: row.enrolled === 1,
     // Portal: 'single' (owner only) | 'multi' (shared device, "Wer bist du?")
     device_usage: row.device_usage === 'multi' ? 'multi' : 'single',
+    // 'personal' | 'household' (a GateControl TV that belongs to nobody, services/household.js)
+    device_role: row.device_role === 'household' ? 'household' : 'personal',
+    set_up_by: row.set_up_by == null ? null : row.set_up_by,
+    device_role_pinned: row.device_role_pinned === 1 ? 1 : 0,
   };
 }
 

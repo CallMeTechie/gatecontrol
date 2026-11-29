@@ -53,7 +53,10 @@ async function list(user, lang) {
   const l = lang === 'en' ? 'en' : 'de';
   let rows;
   try { rows = registry.list(); } catch { return []; }
-  return Promise.all(rows.filter(usable).map(async (p) => {
+  // a household device (services/household.js): only plugins with app.household.api
+  const household = !!(user && user.household === true);
+  const hh = household ? require('../household') : null;
+  return Promise.all(rows.filter(usable).filter((p) => !household || ((hh.declOf(p) || {}).api || []).length > 0).map(async (p) => {
     const ui = p.manifest.ui && p.manifest.ui.app;
     const tab = ui && await tabVisible(p.id, user) ? { label: loc(ui.label, l), icon: ui.icon } : null;
     return { id: p.id, name: loc(p.manifest.name, l) || p.name, version: p.version, tab };

@@ -40,6 +40,7 @@ function create(userId, { actorId = null, ip = null } = {}) {
   const db = getDb();
   const user = db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
   if (!user) throw codedError('NOT_FOUND', 'User not found');
+  if (user.system_account) throw codedError('SYSTEM_ACCOUNT', 'The household account is no person');
   if (user.role !== 'user') throw codedError('NOT_MEMBER', 'Only members are invited');
   if (user.enabled !== 1) throw codedError('DISABLED', 'User is disabled');
   const token = crypto.randomBytes(32).toString('base64url');

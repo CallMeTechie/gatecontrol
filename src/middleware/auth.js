@@ -74,6 +74,7 @@ function requireAuth(req, res, next) {
   req.tokenAuth = false;
   req.tokenId = null;
   req.tokenScopes = null;
+  req.tokenDeviceRole = null;
 
   // First check session auth. The session only stores the userId, so the
   // account is re-checked on every request: a deleted or disabled user must
@@ -124,6 +125,8 @@ function requireAuth(req, res, next) {
         req.tokenScopes = effectiveScopes;
         req.tokenPeerId = tokenRecord.peer_id || null;
         req.tokenUserId = tokenRecord.user_id || null;
+        // 'household': the core only hands it what plugins declare for household devices (services/household.js)
+        req.tokenDeviceRole = tokenRecord.device_role === 'household' ? 'household' : 'personal';
         return next();
       }
     }

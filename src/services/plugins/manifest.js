@@ -339,6 +339,67 @@ function isFile(p) {
   return typeof p === 'string' && p.length <= 200 && FILE_RE.test(p) && !p.split('/').some((s) => s === '..' || s === '.');
 }
 
+const HOUSEHOLD_METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']);
+const HOUSEHOLD_API_MAX = 64;
+const HOUSEHOLD_PUSH_MAX = 32;
+const HOUSEHOLD_SEGMENTS_MAX = 12;
+const HOUSEHOLD_SEGMENT_RE = /^[A-Za-z0-9._:~@-]{1,64}$/;
+
+/**
+ * plugin.json app: { household: { api?, media?, push? } } → the normalized
+ * household part { api: [[method, pattern]], media, push: [topic ids] } or null.
+ *   api    ≤ 64 [method, pattern]: GET|POST|PUT|PATCH|DELETE and a path below the plugin's API
+ *          ('wall', 'tasks/<asterisk>/done', 'cameras/<two asterisks>') — a segment is a literal, '*' (one
+ *          segment) or, last, '**' (one or more); ≤ 12 segments; needs permissions.app
+ *   media  true: the household device may read the plugin's media files (its mediaAccess hook
+ *          decides with the household viewer) — needs `media`
+ *   push   ≤ 32 ids of the plugin's notifyTopics that also reach household devices (a push to people: all of them)
+ *   pushDevices  ≤ 32 ids of topics that reach a household device only when the push names it (gc.notify devices)
+ */
+function validateHousehold(raw, m, err) {
+  const a = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : null;
+  if (!a || Object.keys(a).some((k) => k !== 'household')) { err('app: invalid'); return null; }
+  if (a.household == null) return null;
+  const h = a.household;
+  if (!h || typeof h !== 'object' || Array.isArray(h) || Object.keys(h).some((k) => !['api', 'media', 'push', 'pushDevices'].includes(k))) { err('app.household: invalid'); return null; }
+  const out = { api: [], media: false, push: [], pushDevices: [] };
+  if (h.api != null) {
+    if (!Array.isArray(h.api) || h.api.length > HOUSEHOLD_API_MAX) { err('app.household.api: invalid'); return null; }
+    const seen = new Set();
+    for (const e of h.api) {
+      const okEntry = Array.isArray(e) && e.length === 2 && typeof e[0] === 'string' && HOUSEHOLD_METHODS.has(e[0].toUpperCase())
+        && typeof e[1] === 'string' && householdPattern(e[1]);
+      if (!okEntry) { err('app.household.api: invalid'); return null; }
+      const key = `${e[0].toUpperCase()} ${e[1]}`;
+      if (!seen.has(key)) { seen.add(key); out.api.push([e[0].toUpperCase(), e[1]]); }
+    }
+    if (out.api.length && !(m.permissions && m.permissions.app)) { err('app.household.api: needs permissions.app'); return null; }
+  }
+  if (h.media != null) {
+    if (typeof h.media !== 'boolean') { err('app.household.media: invalid'); return null; }
+    if (h.media && !m.media) { err('app.household.media: needs media'); return null; }
+    out.media = h.media;
+  }
+  const topics = new Set((m.notifyTopics || []).map((t) => t.id));
+  for (const key of ['push', 'pushDevices']) {
+    if (h[key] == null) continue;
+    if (!Array.isArray(h[key]) || h[key].length > HOUSEHOLD_PUSH_MAX || !h[key].every((x) => typeof x === 'string')) { err(`app.household.${key}: invalid`); return null; }
+    for (const id of h[key]) {
+      if (!topics.has(id)) { err(`app.household.${key}: unknown topic ` + String(id).slice(0, 40)); return null; }
+      if (!out[key].includes(id)) out[key].push(id);
+    }
+  }
+  return out;
+}
+
+/** 'a/<asterisk>/b' | 'a/<two asterisks>' → valid? (no leading / trailing slash, no empty segment) */
+function householdPattern(p) {
+  if (p.length < 1 || p.length > 200) return false;
+  const segs = p.split('/');
+  if (segs.length > HOUSEHOLD_SEGMENTS_MAX) return false;
+  return segs.every((s, i) => s === '*' || (s === '**' && i === segs.length - 1) || HOUSEHOLD_SEGMENT_RE.test(s));
+}
+
 function validate(raw, opts = {}) {
   const errors = [];
   const err = (e) => { errors.push(e); };
@@ -757,6 +818,11 @@ function validate(raw, opts = {}) {
   // an invalid section refuses the package like every other field
   m.edge = raw.edge == null ? null : require('../edge/manifest').validate(raw.edge, err, { files: opts.files });
 
+  // app.household (since 1.329.0, docs/plugins.md "Household devices"): what a household device (a GateControl TV
+  // that belongs to nobody, services/household.js) may use — without the key the plugin does not exist for it.
+  // Only set when declared (older hosts ignore the key).
+  if (raw.app != null) m.app = { household: validateHousehold(raw.app, m, err) };
+
   // handbook / setupNotices (since 1.241.0): older hosts ignore both keys
   m.handbook = raw.handbook == null ? null : validateHandbook(raw.handbook, err, opts);
   m.setupNotices = raw.setupNotices == null ? [] : validateSetupNotices(raw.setupNotices, err);
@@ -785,6 +851,6 @@ function migrationsOf(manifest, files) {
 }
 
 module.exports = {
-  validate, loc, locText, migrationsOf, isFile, HANDBOOK_MAX_BYTES, NOTICES_MAX, NOTICE_CHECK_TYPES, NOTICE_TEXT_MAX, NOTICE_TITLE_MAX, quotaBytes, PORTAL_SECTION_TABS, SETTINGS_PAGES_MAX, SETTINGS_TAB_IDS, NOTIFY_PER_HOUR_DEFAULT, NOTIFY_PER_HOUR_MAX, BACKGROUND_MIN_S,
+  validate, validateHousehold, loc, locText, migrationsOf, isFile, HOUSEHOLD_API_MAX, HOUSEHOLD_PUSH_MAX, HANDBOOK_MAX_BYTES, NOTICES_MAX, NOTICE_CHECK_TYPES, NOTICE_TEXT_MAX, NOTICE_TITLE_MAX, quotaBytes, PORTAL_SECTION_TABS, SETTINGS_PAGES_MAX, SETTINGS_TAB_IDS, NOTIFY_PER_HOUR_DEFAULT, NOTIFY_PER_HOUR_MAX, BACKGROUND_MIN_S,
   DB_MAX_MB_MIN, DB_MAX_MB_MAX, AI_CAPABILITIES, MAIL_CONNECTIONS_DEFAULT, MAIL_CONNECTIONS_MAX, SERVICE_PER_HOUR_MIN, SERVICE_PER_HOUR_MAX, MEDIA_MAX_BYTES, MEDIA_MAX_BYTES_AREAS, MEDIA_QUOTA_DEFAULT, MEDIA_QUOTA_MIN, MEDIA_QUOTA_MAX, MEDIA_QUOTA_MAX_AREAS, MIME_DENY_RE, SERVICE_REF_RE, SERVICE_NAME_RE, typeAllowed,
 };

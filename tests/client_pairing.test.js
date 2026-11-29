@@ -4,7 +4,7 @@
 // (services/clientPairing.js, routes/api/client/pair.js, POST /api/v1/me/pair/approve):
 // start → approve (phone token or browser session) → poll → setup code → POST /api/v1/client/enroll;
 // the QR id alone is worth nothing, single use, 10 minutes, lockouts, permission, audit log,
-// and the TV shows as a TV client.
+// and the TV shows as a TV client — a household device that belongs to nobody (tests/household_devices.test.js).
 
 const crypto = require('node:crypto');
 process.env.GC_ENCRYPTION_KEY = process.env.GC_ENCRYPTION_KEY || crypto.randomBytes(32).toString('hex');
@@ -91,7 +91,13 @@ describe('pairing end to end', () => {
     const e = await supertest(app).post('/api/v1/client/enroll')
       .send({ code: p2.body.code, hostname: 'Wohnzimmer-TV', platform: 'android-tv', clientVersion: '1.0.0' }).expect(200);
     const peer = db().prepare('SELECT name, description, tags, user_id FROM peers WHERE id = ?').get(e.body.peerId);
-    assert.equal(peer.user_id, owner);
+    // a TV belongs to nobody (services/household.js): token and peer are the household account's, set up by the owner
+    const hh = require('../src/services/household').accountId();
+    assert.ok(hh != null && hh !== owner);
+    assert.equal(peer.user_id, hh);
+    const tvTok = db().prepare('SELECT user_id, device_role, set_up_by, scopes FROM api_tokens WHERE peer_id = ?').get(e.body.peerId);
+    assert.deepEqual({ ...tvTok, scopes: JSON.parse(tvTok.scopes) }, { user_id: hh, device_role: 'household', set_up_by: owner, scopes: ['client', 'client:dns'] });
+    assert.deepEqual(e.body.scopes.includes('client'), true);
     assert.match(peer.description, /^TV Client \(android-tv, v1\.0\.0\)$/);
     assert.equal(peer.tags, 'tv-client');
     // audit trail

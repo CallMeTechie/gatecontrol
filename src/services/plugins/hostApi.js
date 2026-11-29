@@ -2648,7 +2648,8 @@ async function handle(plugin, api, args, ctx) {
     case 'users.list': {
       need(plugin.manifest.permissions && plugin.manifest.permissions.users, 'ERR_USERS_DENIED', 'this plugin has no users permission');
       const reader = usersReader(plugin, args);
-      const rows = db().prepare(`SELECT ${USER_COLS} FROM users WHERE enabled = 1 ORDER BY id LIMIT 5000`).all();
+      // never the household account (a system account, services/household.js): it is no person
+      const rows = db().prepare(`SELECT ${USER_COLS} FROM users WHERE enabled = 1 AND system_account IS NULL ORDER BY id LIMIT 5000`).all();
       const looks = require('../avatars').infoMany(rows, reader);
       return rows.map((u) => userView(u, looks.get(u.id)));
     }
