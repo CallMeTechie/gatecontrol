@@ -6037,8 +6037,13 @@ filters:
 text, no download links meant for one person. Plugins with
 `permissions.remote` stay closed (403 `household_not_allowed`). Quick
 actions, Start tiles, the layout and pushes stay the household's: a person's
-pushes never reach a household device. The core endpoints above stay closed
-as well.
+pushes are never queued for a household device. The core endpoints above stay
+closed as well. Since 1.331.0 the person's new mails and chat messages
+(`gatecontrol-mail` topic `mail`, `gatecontrol-messenger` topic `message`)
+appear on the TV live while the session runs — title and body of the push
+only, never stored (`event: household_notice`,
+docs/feature-notification-center.md) — and the realtime events
+(`gc.events.emit`) of these two plugins for the person reach the TV too.
 
 ## Maps
 
