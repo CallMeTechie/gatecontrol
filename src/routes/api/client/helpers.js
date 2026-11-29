@@ -142,8 +142,16 @@ function requireClientToken(req, res) {
  * app: true, kiosk: true, household: true } — only what plugins declare for
  * household devices reaches it (isHousehold).
  */
-function tokenViewer(req) {
+function tokenViewer(req, { person = false } = {}) {
   if (req.tokenUserId == null) return null;
+  // `person`: the plugin routes — a person signed in on the household device (services/householdSignin.js) is the
+  // viewer there: { id, name, role, portal: true, loggedIn: true, app: true, shared: true } (a shared device:
+  // no clear-text secrets, no download links). Quick actions, tiles, layout, pushes stay the household's.
+  if (person && isHousehold(req) && req.householdSession) {
+    const p = require('../../../services/users').getById(req.householdSession.userId);
+    if (!p || p.enabled !== 1 || p.system_account) return null;
+    return { user: { id: p.id, name: p.display_name || p.username, role: p.role, portal: true, loggedIn: true, app: true, shared: true }, language: p.language };
+  }
   const u = require('../../../services/users').getById(req.tokenUserId);
   if (!u || u.enabled !== 1) return null;
   if (isHousehold(req)) return require('../../../services/household').viewerFor(req, u);
@@ -155,6 +163,11 @@ function tokenViewer(req) {
 /** Is the request's token a household device (services/household.js)? */
 function isHousehold(req) {
   return !!req && req.tokenAuth === true && req.tokenDeviceRole === 'household';
+}
+
+/** A household device nobody is signed in on: only what plugins declare for household devices (app.household). */
+function householdOnly(req) {
+  return isHousehold(req) && !req.householdSession;
 }
 
 /** ?lang=de|en, else the owner's language setting, else Accept-Language, else 'de'. */
@@ -170,6 +183,7 @@ module.exports = {
   requireClientToken,
   tokenViewer,
   isHousehold,
+  householdOnly,
   viewerLang,
   routeAuthSummary,
   routeStatus,

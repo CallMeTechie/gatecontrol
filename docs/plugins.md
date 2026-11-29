@@ -6014,6 +6014,32 @@ Older hosts ignore `app` — the same package installs on them. The
 validator of an older checkout ignores the key too; the plugin repository
 checks it by these rules (`tools/validate.js` NEWER_KEYS).
 
+### A person signed in on a household device (since 1.330.0)
+
+A person can sign in on a household device on purpose — with the phone (QR
+code on the TV, approved in the app) or with the portal PIN
+(`src/services/householdSignin.js`). The TV then sends a short-lived session
+(`X-GC-Session`) that the core checks on every request: bound to that TV,
+ended after 15 minutes without a key (the TV signs out itself; the server
+allows a short grace), at standby, screen saver or photo frame, at the
+latest 4 hours after the sign-in, and from the person's phone. Children of a
+family group sign in only when an administrator allowed it.
+
+While the session is valid the **plugin routes** (`/api/v1/client/plugins/*`:
+list, API, media) get the person as viewer — `app.household` no longer
+filters:
+
+```
+{ id: <person>, name, role, portal: true, loggedIn: true, app: true, shared: true }
+```
+
+`shared: true`: the person uses a device others look at — no secrets in clear
+text, no download links meant for one person. Plugins with
+`permissions.remote` stay closed (403 `household_not_allowed`). Quick
+actions, Start tiles, the layout and pushes stay the household's: a person's
+pushes never reach a household device. The core endpoints above stay closed
+as well.
+
 ## Maps
 
 `ui.maps: true` lets the plugin show an OpenStreetMap map in its frames (admin

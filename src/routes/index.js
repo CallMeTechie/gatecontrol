@@ -793,7 +793,7 @@ router.get('/api/v1/client/push', requireAuth, pushStreamLimiter, require('../se
 // general budget (GC_RATE_LIMIT_API per 15 minutes); the router has its own
 // limiter per token (240 per minute). Token, scope `client`/`full-access` and
 // machine binding are checked by the handlers.
-router.use('/api/v1/client/plugins', requireAuth, require('../services/household').adoptOnRequest, require('./api/client/plugins'));
+router.use('/api/v1/client/plugins', requireAuth, require('../services/household').adoptOnRequest, require('../services/householdSignin').sessionOnRequest, require('./api/client/plugins'));
 
 // ─── Portal API (source-IP identity + portal/web session) ───────
 const portalIdentity = require('../middleware/portalIdentity');

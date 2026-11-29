@@ -25,6 +25,9 @@ const router = Router();
 // paths a household device may use at all — profile, portal link, remote access, RDP, location,
 // services answer 403 household_not_allowed, whatever the app or a direct call asks.
 router.use(require('../../services/household').adoptOnRequest, require('../../services/household').guardClient);
+// A person signed in on the household device (services/householdSignin.js): X-GC-Session → req.householdSession
+// (an invalid one: 401 session_expired, the TV goes back to the household view).
+router.use(require('../../services/householdSignin').sessionOnRequest);
 
 // Remember the client version / product / platform per peer (peers list,
 // version overview). Throttled inside recordClientVersion: a write only when
@@ -97,6 +100,8 @@ router.use(require('./client/location'));
 router.use(require('./client/speedtest'));
 // Own profile picture and favourite colour (docs/feature-avatars.md).
 router.use(require('./client/profile'));
+// Personal sign-in on household devices: the TV's dialog, the phone's approval, the phone's "Am TV angemeldet".
+router.use(require('./client/household'));
 
 module.exports = router;
 module.exports.updateRouter = require('./client/update');

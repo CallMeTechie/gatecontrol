@@ -15,6 +15,8 @@
 //                                                  tabs changed (services/clientLayout.js)
 //   places                    { ids, deleted }     the owner's "Meine Orte" changed (services/places.js) —
 //                                                  the app loads GET /client/me/profile/places again
+//   household_session         { state: 'ended', reason } the personal sign-in on this household device ended
+//                                                  (services/householdSignin.js) — the TV forgets the person at once
 //
 // Every entry point is best-effort: it never throws (the admin action that
 // triggered it must not fail because of push) and it touches the database
@@ -26,7 +28,7 @@ const logger = require('../../utils/logger');
 
 let configCounter = 0;
 
-const TYPES = Object.freeze(['policy_changed', 'support_bundle_requested', 'peer_state', 'config_changed', 'layout', 'places']);
+const TYPES = Object.freeze(['policy_changed', 'support_bundle_requested', 'peer_state', 'config_changed', 'layout', 'places', 'household_session']);
 
 function db() { return require('../../db/connection').getDb(); }
 
@@ -209,6 +211,18 @@ function placesChanged({ userId, ids = [], deleted = false, exceptToken = null }
   });
 }
 
+/** The personal sign-in on household device `tokenId` ended (phone, administrator, expired): only that TV hears it. */
+function householdSession(tokenId, { state = 'ended', reason = null } = {}) {
+  return safely('household_session', () => {
+    let n = 0;
+    for (const conn of stream.list()) {
+      if (conn.closed || conn.tokenId !== tokenId) continue;
+      if (write(conn, { type: 'household_session', state, reason })) n += 1;
+    }
+    return n;
+  });
+}
+
 /**
  * Hash of the device's WireGuard client config — exactly what
  * GET /client/config and /client/config/check return as `hash`; null for a
@@ -270,6 +284,7 @@ module.exports = {
   configChanged,
   layoutChanged,
   placesChanged,
+  householdSession,
   stateFor,
   configHashFor,
   configSeq,

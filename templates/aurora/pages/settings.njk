@@ -971,6 +971,10 @@
     {% call cardHead('st-c-hh', t('st.hh.title'), t('st.hh.desc')) %}{% endcall %}
     {{ switchRow('st-hh-tv', 'hh-tv', t('st.hh.tv'), t('st.hh.tv_hint')) }}
     <ul class="st-list st-pad" id="st-hh-list" aria-label="{{ t('st.hh.devices') }}"></ul>
+    {#- personal sign-in on the TVs (services/householdSignin.js) -#}
+    <div class="st-pad"><div class="st-li-title">{{ t('st.hh.signin') }}</div><div class="st-li-sub">{{ t('st.hh.signin_hint') }}</div></div>
+    <ul class="st-list st-pad" id="st-hh-children" aria-label="{{ t('st.hh.children') }}"></ul>
+    <ul class="st-list st-pad" id="st-hh-sessions" aria-label="{{ t('st.hh.sessions') }}"></ul>
   </section>
 </section>
 

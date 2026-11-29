@@ -65,8 +65,22 @@ const { Router } = require('express');
 const appPlugins = require('../../../services/plugins/app');
 const { forwarder } = require('../plugins');
 const { clientPluginApiLimiter, clientPluginPreviewLimiter } = require('../../../middleware/rateLimit');
-const { requireClientToken, tokenViewer, viewerLang, isHousehold } = require('./helpers');
+const { requireClientToken, tokenViewer: deviceViewer, viewerLang, householdOnly } = require('./helpers');
 const household = require('../../../services/household');
+
+/**
+ * The viewer of the plugin routes: a person signed in on a household device (services/householdSignin.js) is that
+ * person; a household device without one is the household (only app.household reaches it).
+ */
+const tokenViewer = (req) => deviceViewer(req, { person: true });
+
+/**
+ * A person signed in on a household device still never reaches remote access from the TV (permissions.remote: the
+ * plugin of remote desktops) — the living-room TV is no work device.
+ */
+function closedForSession(req, p) {
+  return !!(req.householdSession && p && p.manifest && p.manifest.permissions && p.manifest.permissions.remote === true);
+}
 const logger = require('../../../utils/logger');
 
 // JSON bodies of the apps' plugin requests (also checked by Content-Length
@@ -90,7 +104,8 @@ router.get('/', async (req, res) => {
   const v = tokenViewer(req);
   if (!v) return res.json({ ok: true, plugins: [] });
   try {
-    return res.json({ ok: true, plugins: await appPlugins.list(v.user, viewerLang(req, v)) });
+    const list = await appPlugins.list(v.user, viewerLang(req, v));
+    return res.json({ ok: true, plugins: req.householdSession ? list.filter((x) => !closedForSession(req, appPlugins.pluginById(x.id))) : list });
   } catch (err) {
     logger.warn({ tokenId: req.tokenId, err: err.message }, 'client plugins: listing failed');
     return res.json({ ok: true, plugins: [] });
@@ -120,12 +135,13 @@ function mediaGuard(req, res, { write = false } = {}) {
   if (!requireClientToken(req, res)) return null;
   res.set('Cache-Control', 'no-store');
   const p = appPlugins.pluginById(String(req.params.id || ''));
-  if (isHousehold(req)) {
+  if (householdOnly(req)) {
     const d = p ? household.declOf(p) : null;
     if (!p || !d) { res.status(404).json(UNAVAILABLE); return null; }
     if (write || d.media !== true) { res.status(403).json(household.NOT_ALLOWED); return null; }
   }
   if (!p) { res.status(404).json(UNAVAILABLE); return null; }
+  if (closedForSession(req, p)) { res.status(403).json(household.NOT_ALLOWED); return null; }
   if (!media.declOf(p)) { res.status(404).json({ ok: false, code: 'not_found' }); return null; }
   const v = tokenViewer(req);
   if (!v) { res.status(403).json({ ok: false, code: 'no_user' }); return null; }
@@ -195,7 +211,8 @@ router.all('/:id/api/{*rest}', (req, res, next) => {
   if (!appPlugins.pluginById(String(req.params.id || ''))) return res.status(404).json(UNAVAILABLE);
   // a household device: only the endpoints the plugin declares in app.household.api (services/household.js) —
   // a plugin without the key does not exist for it, every other path is refused before the plugin is asked
-  if (isHousehold(req)) {
+  if (closedForSession(req, appPlugins.pluginById(String(req.params.id || '')))) return res.status(403).json(household.NOT_ALLOWED);
+  if (householdOnly(req)) {
     const d = household.declOf(appPlugins.pluginById(String(req.params.id || '')));
     if (!d || !Array.isArray(d.api) || !d.api.length) return res.status(404).json(UNAVAILABLE);
     if (!household.apiAllowed(d, req.method, restPath(req))) return res.status(403).json(household.NOT_ALLOWED);

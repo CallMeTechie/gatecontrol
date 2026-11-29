@@ -4477,6 +4477,34 @@ const migrations = [
     detect: (db) => hasColumn(db, 'api_tokens', 'device_role') && hasColumn(db, 'users', 'system_account')
       && hasColumn(db, 'client_enrollment_codes', 'device_role'),
   },
+  {
+    version: 165,
+    name: 'household_sessions',
+    // Personal sign-in on household devices (services/householdSignin.js): a person signs in on a GateControl TV that
+    // belongs to nobody (phone QR or person + portal PIN) and gets a short-lived session bound to that TV.
+    //   household_sessions      token_id (the TV), user_id (the person), hash = SHA-256 of the session value (the value
+    //                           itself is never stored), via 'phone' | 'pin', times in ms: created_at, last_used_at
+    //                           (rolled at most once a minute), expires_at (created + 4 h), ended_at / ended_reason
+    //   users.household_signin  1: an administrator allows this child (family group role 'child') to sign in on
+    //                           household devices; everybody else may without it
+    sql: `
+      CREATE TABLE IF NOT EXISTS household_sessions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        token_id INTEGER NOT NULL REFERENCES api_tokens(id) ON DELETE CASCADE,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        hash TEXT NOT NULL UNIQUE,
+        via TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        last_used_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL,
+        ended_at INTEGER,
+        ended_reason TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_household_sessions_token ON household_sessions(token_id, ended_at);
+      CREATE INDEX IF NOT EXISTS idx_household_sessions_user ON household_sessions(user_id, ended_at);
+      ALTER TABLE users ADD COLUMN household_signin INTEGER NOT NULL DEFAULT 0;`,
+    detect: (db) => tableExists(db, 'household_sessions') && hasColumn(db, 'users', 'household_signin'),
+  },
 ];
 
 module.exports = { migrations };
