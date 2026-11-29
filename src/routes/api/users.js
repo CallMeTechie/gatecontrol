@@ -93,6 +93,8 @@ function sendKnownError(req, res, err) {
     NO_WEB_LOGIN: [400, 'error.users.no_web_login'],
     NOT_MEMBER: [400, 'error.users.not_member'],
     DISABLED: [400, 'error.users.disabled'],
+    // the household account (services/household.js)
+    SYSTEM_ACCOUNT: [400, 'error.users.system_account'],
   };
   if (map[err.code]) {
     res.status(map[err.code][0]).json({ ok: false, code: err.code, error: req.t(map[err.code][1]) });

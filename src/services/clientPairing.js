@@ -263,7 +263,9 @@ function poll({ pairingId, pollSecret } = {}, ip = null, now = Date.now()) {
   const enrollment = require('./clientEnrollment');
   let result;
   try {
-    result = enrollment.createCode({ userId: fresh.id, scopes: [...enrollment.DEFAULT_SCOPES], logSource: 'user' });
+    // a TV belongs to nobody (services/household.js): the code mints a household device set up by this person
+    const household = require('./household').tvEnabled();
+    result = enrollment.createCode({ userId: fresh.id, scopes: [...enrollment.DEFAULT_SCOPES], logSource: 'user', ...(household ? { deviceRole: 'household' } : {}) });
   } catch (err) {
     if (err.code === 'user_disabled' || err.code === 'limit_reached') throw coded(err.code);
     if (err.code === 'no_valid_scopes') throw coded('enroll_not_allowed');

@@ -16,6 +16,9 @@
  *                                              answer; a plugin's own 404 never carries this
  *                                              reason (the core drops it from plugin answers)
  *     403 { ok: false, code: 'no_user' }       token without an owner
+ *     403 { ok: false, code: 'household_not_allowed' }  a household device (services/household.js) and a
+ *                                              method/path the plugin's app.household.api does not list (a
+ *                                              plugin without app.household answers it 404 plugin_unavailable)
  *     413 { ok: false, code: 'too_large' }     JSON body over 64 KB
  *     429 { ok: false, code: 'rate_limited' }
  *     502/503/504 like the admin and portal forwarders (plugin_error, not_running, timeout)
@@ -62,7 +65,8 @@ const { Router } = require('express');
 const appPlugins = require('../../../services/plugins/app');
 const { forwarder } = require('../plugins');
 const { clientPluginApiLimiter, clientPluginPreviewLimiter } = require('../../../middleware/rateLimit');
-const { requireClientToken, tokenViewer, viewerLang } = require('./helpers');
+const { requireClientToken, tokenViewer, viewerLang, isHousehold } = require('./helpers');
+const household = require('../../../services/household');
 const logger = require('../../../utils/logger');
 
 // JSON bodies of the apps' plugin requests (also checked by Content-Length
@@ -106,11 +110,21 @@ const forward = forwarder((req) => req.appViewer.user, (req) => req.params.id, {
 
 const media = require('../../../services/plugins/media');
 
-/** Token, a usable plugin declaring media, an owner → { p, v } or null (answered). */
-function mediaGuard(req, res) {
+/**
+ * Token, a usable plugin declaring media, an owner → { p, v } or null (answered).
+ * A household device (services/household.js) only reads (`write` false) and only
+ * from a plugin with app.household.media — its mediaAccess hook decides with the
+ * household viewer; uploads and client previews: 403 household_not_allowed.
+ */
+function mediaGuard(req, res, { write = false } = {}) {
   if (!requireClientToken(req, res)) return null;
   res.set('Cache-Control', 'no-store');
   const p = appPlugins.pluginById(String(req.params.id || ''));
+  if (isHousehold(req)) {
+    const d = p ? household.declOf(p) : null;
+    if (!p || !d) { res.status(404).json(UNAVAILABLE); return null; }
+    if (write || d.media !== true) { res.status(403).json(household.NOT_ALLOWED); return null; }
+  }
   if (!p) { res.status(404).json(UNAVAILABLE); return null; }
   if (!media.declOf(p)) { res.status(404).json({ ok: false, code: 'not_found' }); return null; }
   const v = tokenViewer(req);
@@ -119,7 +133,7 @@ function mediaGuard(req, res) {
 }
 
 router.put('/:id/media', async (req, res) => {
-  const g = mediaGuard(req, res);
+  const g = mediaGuard(req, res, { write: true });
   if (!g) return undefined;
   try {
     return res.json({ ok: true, ...(await media.upload(g.p, g.v.user.id, req)) });
@@ -128,7 +142,7 @@ router.put('/:id/media', async (req, res) => {
 
 // where a resumable upload stands (HEAD: headers only)
 router.get('/:id/media/uploads/:uploadId', (req, res) => {
-  const g = mediaGuard(req, res);
+  const g = mediaGuard(req, res, { write: true });
   if (!g) return undefined;
   return uploadStatus(res, media.uploadStatus(g.p, g.v.user.id, String(req.params.uploadId || '')));
 });
@@ -162,17 +176,30 @@ router.get('/:id/media/:mediaId/preview', async (req, res) => {
 });
 
 router.put('/:id/media/:mediaId/preview', async (req, res) => {
-  const g = mediaGuard(req, res);
+  const g = mediaGuard(req, res, { write: true });
   if (!g) return undefined;
   try {
     return res.json({ ok: true, ...(await previews.putClient(g.p, media.row(g.p.id, String(req.params.mediaId || '')), g.v.user.id, req)) });
   } catch (e) { return previews.failure(res, e); }
 });
 
+/** The path below …/api as the plugin gets it (routes/api/plugins.js restOf + forwardPath). */
+function restPath(req) {
+  const r = req.params && req.params.rest;
+  return '/' + (Array.isArray(r) ? r.join('/') : String(r || '')).replace(/^\/+/, '');
+}
+
 router.all('/:id/api/{*rest}', (req, res, next) => {
   if (!requireClientToken(req, res)) return undefined;
   res.set('Cache-Control', 'no-store');
   if (!appPlugins.pluginById(String(req.params.id || ''))) return res.status(404).json(UNAVAILABLE);
+  // a household device: only the endpoints the plugin declares in app.household.api (services/household.js) —
+  // a plugin without the key does not exist for it, every other path is refused before the plugin is asked
+  if (isHousehold(req)) {
+    const d = household.declOf(appPlugins.pluginById(String(req.params.id || '')));
+    if (!d || !Array.isArray(d.api) || !d.api.length) return res.status(404).json(UNAVAILABLE);
+    if (!household.apiAllowed(d, req.method, restPath(req))) return res.status(403).json(household.NOT_ALLOWED);
+  }
   const v = tokenViewer(req);
   if (!v) return res.status(403).json({ ok: false, code: 'no_user' });
   if (bodyBytes(req.body) > MAX_BODY_BYTES) return res.status(413).json({ ok: false, code: 'too_large' });

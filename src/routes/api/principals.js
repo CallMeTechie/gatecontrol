@@ -23,7 +23,7 @@ router.get('/', (req, res) => {
   try {
     const t = (k) => (typeof req.t === 'function' ? req.t(k) : k);
     const list = groups.list({}).map((g) => ({ id: g.id, label: g.path, sub: t(`grp.kind.${g.kind}`), kind: g.kind }));
-    const rows = getDb().prepare('SELECT id, username, display_name, avatar_color FROM users WHERE enabled = 1 ORDER BY lower(COALESCE(NULLIF(display_name, \'\'), username)) LIMIT 5000').all();
+    const rows = getDb().prepare('SELECT id, username, display_name, avatar_color FROM users WHERE enabled = 1 AND system_account IS NULL ORDER BY lower(COALESCE(NULLIF(display_name, \'\'), username)) LIMIT 5000').all();
     const looks = avatars.infoMany(rows);
     const users = rows.map((u) => ({
       id: u.id, label: u.display_name || u.username, sub: u.display_name ? u.username : '', self: u.id === req.session.userId,

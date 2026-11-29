@@ -121,10 +121,11 @@ function _bindingActive(tokenRow) {
  *                   (effective when machine binding is licensed + enabled)
  *   ticket   internal (gc.remote.enrollment): { id, pluginId } — the plugin follows the code by it;
  *            logSource then names the plugin in the activity log
+ *   deviceRole  'household' (the TV pairing): the redeem mints a household device (services/household.js)
  * Returns { code, expiresAt, scopes, peerId, userId } — cleartext code once.
  */
 function createCode({ peerId = null, userId, scopes, machineBinding = false,
-  name = null, expiresAt = null, splitTunnelOverride = null, ticket = null, logSource = 'admin' } = {}) {
+  name = null, expiresAt = null, splitTunnelOverride = null, ticket = null, logSource = 'admin', deviceRole = null } = {}) {
   const db = getDb();
   let peer = null;
   if (peerId != null) {
@@ -170,6 +171,10 @@ function createCode({ peerId = null, userId, scopes, machineBinding = false,
     splitTunnelOverride ? JSON.stringify(splitTunnelOverride) : null);
   if (ticket) {
     db.prepare('UPDATE client_enrollment_codes SET ticket = ?, ticket_plugin = ? WHERE code_hash = ?').run(ticket.id, ticket.pluginId, _hashCode(code));
+  }
+  // the TV pairing (clientPairing.poll): the redeem mints a household device, set up by `userId`
+  if (deviceRole === 'household') {
+    db.prepare("UPDATE client_enrollment_codes SET device_role = 'household', set_up_by = ? WHERE code_hash = ?").run(ownerId, _hashCode(code));
   }
 
   try {
@@ -410,6 +415,13 @@ async function redeemCode(rawCode, { hostname, platform, clientVersion, fingerpr
 
     // Last step that can fail — before anything irreversible happens.
     const config = await peers.getClientConfig(peer.id);
+
+    // A GateControl TV (paired as one, or reporting the TV platform) belongs to nobody: a household device of the
+    // household account (services/household.js) — while the setting is on; set up by the person of the code.
+    const household = require('./household');
+    if ((row.device_role === 'household' || _isTv(platform)) && household.tvEnabled()) {
+      household.convert(created.token.id, { reason: 'pairing', ip: sourceIp });
+    }
 
     // A device re-enrolled for the same peer replaces its predecessor: the
     // old app token is revoked, hand-made tokens stay untouched. Runs after

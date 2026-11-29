@@ -36,7 +36,7 @@ router.get('/principals', (req, res) => {
       id: g.id, path: g.path, name: g.name, kind: g.kind, color: g.color, archived: g.archived,
       readOnly: g.readOnly, totalMemberCount: g.totalMemberCount,
     }));
-    const users = db.prepare('SELECT id, username, display_name, enabled, disabled_reason FROM users ORDER BY COALESCE(display_name, username) COLLATE NOCASE')
+    const users = db.prepare('SELECT id, username, display_name, enabled, disabled_reason FROM users WHERE system_account IS NULL ORDER BY COALESCE(display_name, username) COLLATE NOCASE')
       .all().map((u) => ({
         id: u.id, name: u.display_name || u.username, username: u.username, enabled: u.enabled === 1,
         disabledReason: u.enabled === 1 ? null : (u.disabled_reason || 'admin'),

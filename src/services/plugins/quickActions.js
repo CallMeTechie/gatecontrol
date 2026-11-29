@@ -424,7 +424,20 @@ function sanitize(a) {
     device: sanitizeDevice(a.device),
     widget: sanitizeWidget(a.widget),
     opens: sanitizeOpens(a.opens),
+    // also on household devices (services/household.js) — only from a plugin with app.household
+    household: a.household === true,
   };
+}
+
+/**
+ * Of a plugin's sanitized actions what `user` may see: a household device
+ * (user.household) only the entries marked household: true of a plugin that
+ * declares app.household; everybody else all of them.
+ */
+function forViewer(p, user, list) {
+  if (!user || user.household !== true) return list;
+  if (!require('../household').declOf(p)) return [];
+  return list.filter((a) => a.household === true);
 }
 
 /** A plugin's answer → at most 16 valid actions with unique ids. */
@@ -460,7 +473,7 @@ async function list(user, lang, opts = {}) {
     try { out = await runtime.call(p.id, 'quickActions', { user, lang: l }, HOOK_MS); } catch { return []; }
     const pluginName = loc(p.manifest.name, l) || p.name;
     const formerly = formerlyOf(p);
-    return sanitizeList(out).map((a) => ({ plugin: p.id, pluginName, ...(formerly.length ? { formerly } : {}), ...a }));
+    return forViewer(p, user, sanitizeList(out)).map(({ household: _hh, ...a }) => ({ plugin: p.id, pluginName, ...(formerly.length ? { formerly } : {}), ...a }));
   }));
   return lists.flat();
 }
@@ -477,7 +490,7 @@ async function listOf(pluginId, user, lang) {
   let out;
   try { out = await runtime.call(p.id, 'quickActions', { user, lang: l }, HOOK_MS); } catch { return []; }
   const pluginName = loc(p.manifest.name, l) || p.name;
-  return sanitizeList(out).map((a) => ({ plugin: p.id, pluginName, ...a }));
+  return forViewer(p, user, sanitizeList(out)).map(({ household: _hh, ...a }) => ({ plugin: p.id, pluginName, ...a }));
 }
 
 const VIA_PERSON = new Set(['app', 'notification']);
@@ -528,7 +541,7 @@ async function run(pluginId, actionId, user, lang, opts = {}) {
     ? { status: 504, body: { ok: false, error: 'timeout' } }
     : { status: 502, body: { ok: false, error: 'plugin_error' } });
   let listed;
-  try { listed = sanitizeList(await runtime.call(p.id, 'quickActions', { user, lang: l }, HOOK_MS)); } catch (e) { return fail(e); }
+  try { listed = forViewer(p, user, sanitizeList(await runtime.call(p.id, 'quickActions', { user, lang: l }, HOOK_MS))); } catch (e) { return fail(e); }
   const action = listed.find((a) => a.id === actionId);
   if (!action) return notFound;
   const payload = { user, lang: l, id: actionId, via, automation };

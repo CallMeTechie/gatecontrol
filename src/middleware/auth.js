@@ -74,6 +74,7 @@ function requireAuth(req, res, next) {
   req.tokenAuth = false;
   req.tokenId = null;
   req.tokenScopes = null;
+  req.tokenDeviceRole = null;
 
   // First check session auth. The session only stores the userId, so the
   // account is re-checked on every request: a deleted or disabled user must
@@ -92,7 +93,9 @@ function requireAuth(req, res, next) {
   if (fullUrl.startsWith('/api/')) {
     const rawToken = extractToken(req);
     if (rawToken) {
-      const tokenRecord = getTokens().authenticate(rawToken);
+      let tokenRecord = getTokens().authenticate(rawToken);
+      // a personal app token of a GateControl TV becomes a household device on its first request (services/household.js)
+      if (tokenRecord) tokenRecord = require('../services/household').adoptOnRequest(req, tokenRecord);
       if (tokenRecord) {
         // If token is assigned to a user, check user is enabled
         if (tokenRecord.user_id) {
@@ -124,6 +127,8 @@ function requireAuth(req, res, next) {
         req.tokenScopes = effectiveScopes;
         req.tokenPeerId = tokenRecord.peer_id || null;
         req.tokenUserId = tokenRecord.user_id || null;
+        // 'household': the core only hands it what plugins declare for household devices (services/household.js)
+        req.tokenDeviceRole = tokenRecord.device_role === 'household' ? 'household' : 'personal';
         return next();
       }
     }

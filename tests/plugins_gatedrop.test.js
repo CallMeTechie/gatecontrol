@@ -680,6 +680,11 @@ describe('devices', () => {
 
   it('GateControl TV: platform android (unchanged list), clientType android-tv', async () => {
     const conn = require('../src/db/connection').getDb();
+    // a TV that is a device of its person: "Fernseher als Haushaltsgeräte" off (else it belongs to nobody —
+    // services/household.js, tests/household_devices.test.js)
+    const settings = require('../src/services/settings');
+    settings.set('household.tv', '0');
+    after(() => settings.set('household.tv', '1'));
     // the TV opened the push stream: X-Client-Platform android-tv
     const tv = H.makeDevice(anna, { name: 'gd-anna-tv', app: false });
     await supertest(app).put('/api/v1/client/push/prefs').set('X-API-Token', tv.raw).set('X-Client-Platform', 'android-tv').set('X-Client-Version', '1.0.0').send({}).expect(200);

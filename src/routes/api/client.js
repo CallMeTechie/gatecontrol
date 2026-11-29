@@ -21,6 +21,11 @@ const clientUpdates = require('../../services/clientUpdates');
 
 const router = Router();
 
+// Household devices (a GateControl TV that belongs to nobody, services/household.js): only the
+// paths a household device may use at all — profile, portal link, remote access, RDP, location,
+// services answer 403 household_not_allowed, whatever the app or a direct call asks.
+router.use(require('../../services/household').guardClient);
+
 // Remember the client version / product / platform per peer (peers list,
 // version overview). Throttled inside recordClientVersion: a write only when
 // something changed or the last one is older than 5 minutes.

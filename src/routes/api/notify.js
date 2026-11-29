@@ -105,7 +105,7 @@ router.get('/rules', (req, res) => {
     res.json({
       ok: true,
       rules: rules.list().map((r) => ruleView(r, lang)),
-      users: db.prepare('SELECT id, username, display_name FROM users WHERE enabled = 1 ORDER BY COALESCE(display_name, username) COLLATE NOCASE')
+      users: db.prepare('SELECT id, username, display_name FROM users WHERE enabled = 1 AND system_account IS NULL ORDER BY COALESCE(display_name, username) COLLATE NOCASE')
         .all().map((u) => ({ id: u.id, name: u.display_name || u.username })),
       groups: db.prepare('SELECT id, name FROM peer_groups ORDER BY name COLLATE NOCASE').all().map((g) => ({ id: g.id, name: g.name })),
       // person groups (not archived), labelled with their path

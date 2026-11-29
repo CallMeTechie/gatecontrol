@@ -137,12 +137,24 @@ function requireClientToken(req, res) {
  * { user: { id, name, role, portal: true, loggedIn: true, app: true }, language } —
  * or null (no owner, owner disabled). A machine-bound device token of that
  * person is a real credential, hence loggedIn.
+ * A household device (services/household.js) is nobody's: { id: <household
+ * account>, name: <device>, role: 'user', portal: true, loggedIn: false,
+ * app: true, kiosk: true, household: true } — only what plugins declare for
+ * household devices reaches it (isHousehold).
  */
 function tokenViewer(req) {
   if (req.tokenUserId == null) return null;
   const u = require('../../../services/users').getById(req.tokenUserId);
   if (!u || u.enabled !== 1) return null;
+  if (isHousehold(req)) return require('../../../services/household').viewerFor(req, u);
+  // a personal token can never act as the household account
+  if (u.system_account) return null;
   return { user: { id: u.id, name: u.display_name || u.username, role: u.role, portal: true, loggedIn: true, app: true }, language: u.language };
+}
+
+/** Is the request's token a household device (services/household.js)? */
+function isHousehold(req) {
+  return !!req && req.tokenAuth === true && req.tokenDeviceRole === 'household';
 }
 
 /** ?lang=de|en, else the owner's language setting, else Accept-Language, else 'de'. */
@@ -157,6 +169,7 @@ function viewerLang(req, v) {
 module.exports = {
   requireClientToken,
   tokenViewer,
+  isHousehold,
   viewerLang,
   routeAuthSummary,
   routeStatus,

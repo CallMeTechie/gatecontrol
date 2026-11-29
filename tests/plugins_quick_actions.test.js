@@ -568,8 +568,10 @@ describe('devices, looks and confirmWhen (sanitize)', () => {
   });
 
   it('every action has every key', () => {
-    assert.deepEqual(Object.keys(button()), ['id', 'title', 'subtitle', 'icon', 'kind', 'state', 'confirm', 'confirmWhen', 'look', 'verbs', 'targets', 'device', 'widget', 'opens']);
-    assert.deepEqual(button(), { id: 'b', title: 'Knopf', subtitle: null, icon: null, kind: 'button', state: null, confirm: false, confirmWhen: null, look: null, verbs: null, targets: false, device: null, widget: null, opens: null });
+    assert.deepEqual(Object.keys(button()), ['id', 'title', 'subtitle', 'icon', 'kind', 'state', 'confirm', 'confirmWhen', 'look', 'verbs', 'targets', 'device', 'widget', 'opens', 'household']);
+    assert.deepEqual(button(), { id: 'b', title: 'Knopf', subtitle: null, icon: null, kind: 'button', state: null, confirm: false, confirmWhen: null, look: null, verbs: null, targets: false, device: null, widget: null, opens: null, household: false });
+    assert.equal(button({ household: true }).household, true, 'household: true — also on household devices (services/household.js)');
+    assert.equal(button({ household: 'yes' }).household, false);
   });
 });
 

@@ -38,6 +38,9 @@ async function start() {
   // token scopes) — also when a backup from before the removal was restored.
   require('./services/piholeRemoval').atStart();
   await withTask('boot.seed', () => seedAdminUser());
+  // Fernseher als Haushaltsgeräte (services/household.js): TVs that are still devices of a person become
+  // household devices (setting on, default) — also after a backup from before was restored. Best-effort.
+  try { require('./services/household').atStart(); } catch (err) { logger.warn({ err: err.message }, 'household: converting TVs at start failed'); }
 
   // Owner-only modes for sensitive files that older versions left
   // world-readable on the host bind mount (DB copies, JSON backups,

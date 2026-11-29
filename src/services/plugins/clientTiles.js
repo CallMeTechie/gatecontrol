@@ -77,6 +77,14 @@ function tileKey(pluginId, section, title) {
   return `${pluginId}/${keyPart(section)}/${keyPart(title)}`.slice(0, KEY_MAX);
 }
 
+/** Ids of the installed plugins that declare app.household. */
+function householdPlugins() {
+  const hh = require('../household');
+  const ids = new Set();
+  try { for (const p of registry.list()) if (hh.declOf(p)) ids.add(p.id); } catch { /* none */ }
+  return ids;
+}
+
 function pluginNames(l) {
   const names = new Map();
   let rows;
@@ -95,12 +103,16 @@ function pluginNames(l) {
  */
 async function list(user, lang) {
   const l = lang2(lang);
-  const lists = await portal.collectTiles(user, l, null, { iconRe: ICON_RE, extend: (t) => ({ items: sanitizeItems(t.items) }) });
+  const lists = await portal.collectTiles(user, l, null, { iconRe: ICON_RE, extend: (t) => ({ items: sanitizeItems(t.items), household: t.household === true }) });
   const names = pluginNames(l);
+  // a household device (services/household.js): only tiles marked household: true of plugins with app.household
+  const household = !!(user && user.household === true);
+  const declared = household ? householdPlugins() : null;
   const out = [];
   for (const tiles of lists) {
     const seen = new Set();
     for (const t of tiles) {
+      if (household && (t.household !== true || !declared.has(t.plugin))) continue;
       const key = tileKey(t.plugin, t.section, t.title);
       if (seen.has(key)) continue; // the same section + title twice: the first one wins
       seen.add(key);

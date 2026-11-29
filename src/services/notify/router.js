@@ -24,6 +24,8 @@
 // `system` are admin-only: the subscribers path never reaches members there.
 
 const { getDb } = require('../../db/connection');
+
+function household() { return require('../household'); }
 const { ADMIN_ONLY_TOPICS, LOCKED_TOPICS } = require('./constants');
 
 function enabledUserIds(ids) {
@@ -201,7 +203,15 @@ function resolve(input) {
     devices = devicesOfUsers([...people]);
     const groups = Array.isArray(input.groups) ? input.groups : (input.licensed && Array.isArray(r.groups) ? r.groups : []);
     if (groups.length) devices = devices.concat(devicesInGroups(groups));
+    // household devices (services/household.js) belong to nobody: a push to people reaches them only for a
+    // topic a plugin declares in app.household.push (the doorbell, the waste collection) — then all of them
+    // (a core admin_notice to people — a manual message, a test — stays with them)
+    if (people.size && String(topic).startsWith('plugin:') && household().topicAllowed(topic)) devices = devices.concat(household().pushDevices());
   }
+
+  // never anything else on a household device — also not by group, by device id or to "all"
+  const hhTokens = household().householdTokenIds();
+  if (hhTokens.size && !household().topicAllowed(topic)) devices = devices.filter((d) => !hhTokens.has(d.token_id));
 
   const ms = input.now == null ? Date.now() : input.now;
   const out = [];
@@ -221,6 +231,8 @@ function resolve(input) {
     let muted = [];
     try { muted = JSON.parse(d.topics || '[]') || []; } catch { muted = []; }
     if (!critical && Array.isArray(muted) && muted.includes(topic)) continue;
+    // a household device: no person's topic switches, quiet hours or admin topics (it has no person)
+    if (hhTokens.has(d.token_id)) { out.push({ tokenId: d.token_id, userId: d.user_id, silent: false }); continue; }
     if (d.user_id != null && !critical && !topicOn(d.user_id, topic)) continue;
     // admin-only topics never reach a member's device through a group
     if (ADMIN_ONLY_TOPICS.has(topic) && d.user_id != null && !people.has(d.user_id) && !isAdmin(d.user_id)) continue;

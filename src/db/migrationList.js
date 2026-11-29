@@ -4453,6 +4453,30 @@ const migrations = [
       );`,
     detect: (db) => tableExists(db, 'gateway_transcode'),
   },
+  {
+    version: 164,
+    name: 'household_devices',
+    // Fernseher als Haushaltsgeräte (services/household.js, docs/feature-household-devices.md): a GateControl TV
+    // belongs to nobody — its token and its VPN peer belong to the household account, the core only hands it what a
+    // plugin declares for household devices (plugin.json app.household).
+    //   api_tokens.device_role        'personal' (default) | 'household'
+    //   api_tokens.set_up_by          who paired the device (display and log only; never a right)
+    //   api_tokens.device_role_pinned 1: an administrator chose the role — the automatic conversion leaves it alone
+    //   users.system_account          'household': the household account — no login, no portal, no app sign-in,
+    //                                 not in the people lists; owner of every household device
+    //   client_enrollment_codes.device_role / set_up_by   a setup code of the TV pairing that mints a household device
+    // The existing TVs are converted at the start (household.atStart), not here: it needs the account and the hooks.
+    sql: `
+      ALTER TABLE api_tokens ADD COLUMN device_role TEXT NOT NULL DEFAULT 'personal';
+      ALTER TABLE api_tokens ADD COLUMN set_up_by INTEGER REFERENCES users(id) ON DELETE SET NULL;
+      ALTER TABLE api_tokens ADD COLUMN device_role_pinned INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE users ADD COLUMN system_account TEXT;
+      ALTER TABLE client_enrollment_codes ADD COLUMN device_role TEXT;
+      ALTER TABLE client_enrollment_codes ADD COLUMN set_up_by INTEGER;
+      CREATE INDEX IF NOT EXISTS idx_api_tokens_device_role ON api_tokens(device_role);`,
+    detect: (db) => hasColumn(db, 'api_tokens', 'device_role') && hasColumn(db, 'users', 'system_account')
+      && hasColumn(db, 'client_enrollment_codes', 'device_role'),
+  },
 ];
 
 module.exports = { migrations };

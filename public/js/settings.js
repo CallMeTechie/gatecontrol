@@ -1756,8 +1756,9 @@
   let cpGroupId = '';
   SECTIONS.richtlinien = {
     async load() {
-      const [r, cl] = await Promise.all([get('/api/v1/settings/client-policy'), get('/api/v1/settings/client-layout')]);
+      const [r, cl, hh] = await Promise.all([get('/api/v1/settings/client-policy'), get('/api/v1/settings/client-layout'), get('/api/v1/settings/household')]);
       if (cl.ok) fill('richtlinien', { 'cl-scope': cl.data.scope || 'user' });
+      if (hh.ok) { fill('richtlinien', { 'hh-tv': hh.data.enabled !== false }); renderHousehold(hh.data); }
       if (!r.ok) return;
       this.apply(r.data);
     },
@@ -1797,8 +1798,35 @@
         after: (r) => { if (r.data) SECTIONS.richtlinien.apply(r.data); } },
       // where the order of the apps' Start / Familie tabs applies
       { fields: ['cl-scope'], errorField: 'cl-scope', save: (v) => api.put('/api/v1/settings/client-layout', { scope: v['cl-scope'] }) },
+      // GateControl TVs as household devices (services/household.js)
+      { fields: ['hh-tv'], errorField: 'hh-tv', save: (v) => api.put('/api/v1/settings/household', { enabled: v['hh-tv'] === true }),
+        after: (r) => { if (r.data) renderHousehold(r.data); } },
     ],
   };
+  // the household devices and the personal TVs, each with the way to the other side
+  function renderHousehold(data) {
+    const box = $('st-hh-list');
+    if (!box) return;
+    clear(box);
+    const rows = [...(data.devices || []), ...(data.personal || [])];
+    if (!rows.length) { box.appendChild(empty(t('st.hh.none'))); return; }
+    rows.forEach((d) => {
+      const hh = d.role === 'household';
+      const sub = hh ? (d.setUpBy && d.setUpBy.name ? t('st.hh.set_up_by', { name: d.setUpBy.name }) : t('st.hh.household'))
+        : t('st.hh.personal_of', { name: (d.owner && d.owner.name) || '—' });
+      const btn = el('button', { type: 'button', class: 'pgx-btn pgx-btn-sm', text: hh ? t('st.hh.to_personal') : t('st.hh.to_household'),
+        disabled: hh && !(d.setUpBy && d.setUpBy.id) });
+      btn.addEventListener('click', async () => {
+        const msg = hh ? t('st.hh.to_personal_msg', { name: d.name, person: (d.setUpBy && d.setUpBy.name) || '—' }) : t('st.hh.to_household_msg', { name: d.name });
+        if (!(await D.confirm({ title: hh ? t('st.hh.to_personal') : t('st.hh.to_household'), message: msg, okLabel: hh ? t('st.hh.to_personal') : t('st.hh.to_household'), danger: hh }))) return;
+        busy(btn, true);
+        const r = await post('/api/v1/settings/household/devices/' + d.id + (hh ? '/personal' : '/household'), {});
+        busy(btn, false);
+        if (r.ok) { renderHousehold(r.data); toast(t('st.hh.saved')); } else toast(errText(r), 'error');
+      });
+      box.appendChild(el('li', { class: 'st-li' }, [el('div', { class: 'st-li-main' }, [el('div', { class: 'st-li-title', text: d.name }), el('div', { class: 'st-li-sub', text: sub + (d.pinned ? ' · ' + t('st.hh.pinned') : '') })]), btn]));
+    });
+  }
   cpSel.addEventListener('change', async () => {
     if (dirtyOf('richtlinien').includes('cp-group')) {
       if (!(await D.confirm({ title: t('st.leave.title'), message: t('st.cp.switch_group'), okLabel: t('st.leave.discard'), danger: true }))) { cpSel.value = cpGroupId; return; }

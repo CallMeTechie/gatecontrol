@@ -60,6 +60,8 @@ function stripSensitive(row) {
  */
 function canWebLogin(user) {
   if (!user || user.enabled !== 1) return false;
+  // the household account (users.system_account, services/household.js) never signs in anywhere
+  if (user.system_account) return false;
   if (user.role === 'admin') return true;
   return user.role === 'user' && user.self_service_enabled === 1;
 }
@@ -77,7 +79,7 @@ function canWebLogin(user) {
  * page) whenever the account is linked to one with the switch on.
  */
 function enrollRule(user) {
-  if (!user) return { allowed: false, via: null, directory: null };
+  if (!user || user.system_account) return { allowed: false, via: null, directory: null };
   let directory = null;
   if (user.role === 'user') {
     try {
@@ -94,6 +96,16 @@ function enrollRule(user) {
 }
 
 function mayEnroll(user) { return enrollRule(user).allowed; }
+
+/**
+ * The household account (users.system_account, services/household.js) is not
+ * a person: no password, no role change, no "Mein Bereich", no own setup
+ * codes, never deleted from the Users page. Throws SYSTEM_ACCOUNT.
+ */
+function assertPerson(id) {
+  const r = getDb().prepare('SELECT system_account FROM users WHERE id = ?').get(id);
+  if (r && r.system_account) throw codedError('SYSTEM_ACCOUNT', 'The household account is no person');
+}
 
 /**
  * Password policy for every password this service sets (admin reset, role
@@ -152,7 +164,8 @@ function clearWebLogin(db, id) {
  */
 function list() {
   const db = getDb();
-  const rows = db.prepare('SELECT * FROM users ORDER BY created_at ASC').all();
+  // without the household account (a system account, services/household.js)
+  const rows = db.prepare('SELECT * FROM users WHERE system_account IS NULL ORDER BY created_at ASC').all();
   return rows.map(stripSensitive);
 }
 
@@ -170,7 +183,7 @@ function listForAdmin() {
       (SELECT MAX(t.last_used_at) FROM api_tokens t WHERE t.user_id = u.id) AS last_token_use,
       (SELECT COUNT(*) FROM admin_passkeys k WHERE k.user_id = u.id) AS passkey_count,
       (SELECT COUNT(*) FROM user_invites i WHERE i.user_id = u.id AND i.used_at IS NULL AND i.expires_at > ?) AS open_invites
-    FROM users u ORDER BY u.created_at ASC, u.id ASC
+    FROM users u WHERE u.system_account IS NULL ORDER BY u.created_at ASC, u.id ASC
   `).all(Date.now());
   return rows.map(stripSensitive);
 }
@@ -354,6 +367,7 @@ async function update(id, data, opts = {}) {
  *   mustChangePassword  the next login asks for an own password first
  */
 async function setPassword(id, password, { mustChangePassword = false, actorId = null, ip = null, source = 'admin' } = {}) {
+  assertPerson(id);
   const db = getDb();
   const user = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
   if (!user) throw new Error('User not found');
@@ -379,6 +393,7 @@ async function setPassword(id, password, { mustChangePassword = false, actorId =
  * has "Mein Bereich"; the last enabled admin cannot be demoted.
  */
 async function changeRole(id, role, { password, mustChangePassword = false, actorId = null, ip = null } = {}) {
+  assertPerson(id);
   if (!ROLES.includes(role)) throw codedError('INVALID_ROLE', 'role must be "admin" or "user"');
   const db = getDb();
   const user = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
@@ -431,6 +446,7 @@ function disableSelfService(id, { actorId = null, ip = null } = {}) {
 
 /** Per member: may create setup codes for own new devices on /me. */
 function setSelfEnroll(id, enabled, { actorId = null, ip = null } = {}) {
+  assertPerson(id);
   const db = getDb();
   const user = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
   if (!user) throw new Error('User not found');
@@ -627,6 +643,7 @@ function stripFromVisibility(db, table, id) {
  * deleteImpact) and so are owner rows of the former built-in integrations.
  */
 function remove(id, { actorId = null, ip = null } = {}) {
+  assertPerson(id);
   const db = getDb();
   const user = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
   if (!user) throw new Error('User not found');
@@ -738,6 +755,8 @@ module.exports = {
   enrollRule,
   mayEnroll,
   passwordPolicyErrors,
+  assertPerson,
+  defaultLanguage,
   list,
   listForAdmin,
   getById,

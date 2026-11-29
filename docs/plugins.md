@@ -5888,7 +5888,9 @@ natively from the plugin's API — no plugin HTML). Code:
   "DNS protection"). `app: true`
   tells the plugin the call comes from an app; the plugin decides itself what
   an app user may do. A token without an owner gets no plugins (and 403 for
-  the API).
+  the API). A household device (a GateControl TV, since 1.329.0) gets the
+  household viewer and only plugins with `app.household` — see "Household
+  devices".
 * **`appVisible(user)`** (optional hook): called with that viewer (the
   object itself, then `gc`), 3 s; `false` → the plugin is listed with
   `tab: null` for that person (its API stays usable). No hook → the tab is
@@ -5939,6 +5941,74 @@ servers send no `reason` — there an app can only guess (the core's 404 has no
 The install dialog shows "App: Daten für die GateControl-App bereitstellen"
 and, with `ui.app`, "App-Tab „<label>“" under *Oberfläche*; the plugin's
 overview lists the app tab.
+
+## Household devices (`app.household`, since 1.329.0)
+
+A **household device** is a GateControl TV that belongs to nobody
+(`docs/feature-household-devices.md`, `src/services/household.js`): its
+token and its VPN peer belong to the *household account*, a system account
+that never signs in and is never listed (`gc.users.list` leaves it out). The
+core hands such a device **only what a plugin declares** — whatever the
+device asks for. A plugin without `app.household` does not exist for it:
+it is missing from `GET /api/v1/client/plugins`, its API answers 404
+`plugin_unavailable`, its quick actions, Start tiles and pushes never reach
+it. That is the safe default for plugins that do not know household devices.
+
+```json
+"app": {
+  "household": {
+    "api": [["GET", "wall"], ["GET", "dates"], ["POST", "tasks/*/done"], ["GET", "cameras/home/**"]],
+    "media": false,
+    "push": ["doorbell"]
+  }
+}
+```
+
+* **`api`** (≤ 64): `[method, path]` below the plugin's API — `GET`, `POST`,
+  `PUT`, `PATCH`, `DELETE` (a `HEAD` counts as `GET`). A segment is a
+  literal (`A–Z a–z 0–9 . _ : ~ @ -`), `*` (exactly one segment) or, last,
+  `**` (one or more). ≤ 12 segments, no leading or trailing slash. The core
+  checks method and path before the plugin is asked: anything else →
+  403 `{ ok: false, code: 'household_not_allowed' }`. Needs `permissions.app`.
+* **`media`**: `true` lets the household device read the plugin's media
+  (`GET …/media/<id>`, previews) — the plugin's `mediaAccess` hook still
+  decides, with the household viewer. Uploads and client previews are never
+  allowed. Needs `media`.
+* **`push`** (≤ 32): ids of the plugin's `notifyTopics`. A push of such a
+  topic to people also goes to **every** household device; a push of any
+  other topic never reaches one (not to people, groups, named devices or
+  "all"). Of the core topics only manual messages and tests to everybody or
+  to the device itself (`admin_notice`) reach household devices.
+* **Quick actions** (`quickActions`) and **Start tiles** (`portalTiles`):
+  only entries with **`household: true`** of a plugin that declares
+  `app.household` (also `{}`) are listed for a household device; a run of
+  another one is 404 `not_found`.
+
+**Viewer** of a household device (requests, `quickActions`,
+`runQuickAction`, `portalTiles`, `appVisible`, `mediaAccess`):
+
+```
+{ id: <household account>, name: <device name>, role: 'user', portal: true,
+  loggedIn: false, app: true, kiosk: true, household: true }
+```
+
+`kiosk: true` on purpose: plugins that refuse kiosk devices (Mail,
+Messenger, Notizen, Drive, Tresor …) refuse household devices without
+knowing them; `loggedIn: false`: nobody signed in. Plugins that serve
+household devices check `user.household === true` and answer only what the
+whole household may see (the family's wall view, the waste collection, the
+cameras of the house). The id is the same for every household device; data a
+plugin keeps per viewer (a Jellyfin user, a list choice) is the household's.
+
+Core endpoints a household device never reaches (403 `household_not_allowed`,
+also for a direct call with its token): `/api/v1/client/me/*` (profile),
+`portal-link`, `location`, `remote/*`, `services/*/open`, `rdp*`, `traffic`,
+`services`, `vpn-cert`, `push/routes`. Its token has the scopes `client`
+(+ `client:dns`) only. Its VPN address names nobody in the portal.
+
+Older hosts ignore `app` — the same package installs on them. The
+validator of an older checkout ignores the key too; the plugin repository
+checks it by these rules (`tools/validate.js` NEWER_KEYS).
 
 ## Maps
 
