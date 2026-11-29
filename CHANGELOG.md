@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.330.0] — 2026-11-29
+
+### Features
+- Persönliche Anmeldung auf Haushaltsgeräten (Handy-QR, Personen-PIN) (#598)
+
+---
+
 ## [1.329.0] — 2026-11-29
 
 ### Features
