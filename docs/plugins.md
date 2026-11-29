@@ -5959,7 +5959,8 @@ it. That is the safe default for plugins that do not know household devices.
   "household": {
     "api": [["GET", "wall"], ["GET", "dates"], ["POST", "tasks/*/done"], ["GET", "cameras/home/**"]],
     "media": false,
-    "push": ["doorbell"]
+    "push": ["doorbell"],
+    "pushDevices": ["received"]
   }
 }
 ```
@@ -5979,6 +5980,9 @@ it. That is the safe default for plugins that do not know household devices.
   other topic never reaches one (not to people, groups, named devices or
   "all"). Of the core topics only manual messages and tests to everybody or
   to the device itself (`admin_notice`) reach household devices.
+* **`pushDevices`** (≤ 32): topics that reach a household device only when the
+  push names it (`gc.notify({ users: [<household account>], devices: […] })` —
+  e.g. a file sent to that TV); never added to pushes to people.
 * **Quick actions** (`quickActions`) and **Start tiles** (`portalTiles`):
   only entries with **`household: true`** of a plugin that declares
   `app.household` (also `{}`) are listed for a household device; a run of

@@ -344,16 +344,29 @@ function apiAllowed(decl, method, path) {
   });
 }
 
-/** May a push of topic `topic` ('plugin:<id>:<topicId>' or a core topic) reach household devices? */
-function topicAllowed(topic) {
-  const s = String(topic || '');
-  if (s === 'admin_notice') return true;
-  const m = /^plugin:([a-z0-9]+(?:-[a-z0-9]+)*):([a-z][a-z0-9_-]{0,31})$/.exec(s);
-  if (!m) return false;
+function topicDecl(topic) {
+  const m = /^plugin:([a-z0-9]+(?:-[a-z0-9]+)*):([a-z][a-z0-9_-]{0,31})$/.exec(String(topic || ''));
+  if (!m) return null;
   let p;
-  try { p = require('./plugins/registry').get(m[1]); } catch { return false; }
+  try { p = require('./plugins/registry').get(m[1]); } catch { return null; }
   const d = declOf(p);
-  return !!(d && Array.isArray(d.push) && d.push.includes(m[2]));
+  return d ? { d, id: m[2] } : null;
+}
+
+/**
+ * May a push of topic `topic` ('plugin:<id>:<topicId>' or a core topic) reach household devices at all?
+ * app.household.push or .pushDevices; of the core topics admin_notice (to everybody or to the device).
+ */
+function topicAllowed(topic) {
+  if (String(topic || '') === 'admin_notice') return true;
+  const x = topicDecl(topic);
+  return !!x && ((Array.isArray(x.d.push) && x.d.push.includes(x.id)) || (Array.isArray(x.d.pushDevices) && x.d.pushDevices.includes(x.id)));
+}
+
+/** Does a push of this plugin topic to people also go to every household device (app.household.push)? */
+function topicForEveryDevice(topic) {
+  const x = topicDecl(topic);
+  return !!x && Array.isArray(x.d.push) && x.d.push.includes(x.id);
 }
 
 /** Household devices with a push queue: [{ token_id, user_id, peer_id, name, enabled, topics }]. */
@@ -403,6 +416,6 @@ module.exports = {
   accountId, ensureAccount, isAccount,
   isHouseholdToken, personalTvTokenIds, convert, convertAll, makePersonal, makeHousehold,
   adoptOnRequest, clientPathAllowed, guardClient, viewerFor,
-  declOf, apiAllowed, topicAllowed, pushDevices, householdTokenIds,
+  declOf, apiAllowed, topicAllowed, topicForEveryDevice, pushDevices, householdTokenIds,
   view, atStart, isTv,
 };

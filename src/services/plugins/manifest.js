@@ -353,15 +353,16 @@ const HOUSEHOLD_SEGMENT_RE = /^[A-Za-z0-9._:~@-]{1,64}$/;
  *          segment) or, last, '**' (one or more); ≤ 12 segments; needs permissions.app
  *   media  true: the household device may read the plugin's media files (its mediaAccess hook
  *          decides with the household viewer) — needs `media`
- *   push   ≤ 32 ids of the plugin's notifyTopics that also reach household devices
+ *   push   ≤ 32 ids of the plugin's notifyTopics that also reach household devices (a push to people: all of them)
+ *   pushDevices  ≤ 32 ids of topics that reach a household device only when the push names it (gc.notify devices)
  */
 function validateHousehold(raw, m, err) {
   const a = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : null;
   if (!a || Object.keys(a).some((k) => k !== 'household')) { err('app: invalid'); return null; }
   if (a.household == null) return null;
   const h = a.household;
-  if (!h || typeof h !== 'object' || Array.isArray(h) || Object.keys(h).some((k) => !['api', 'media', 'push'].includes(k))) { err('app.household: invalid'); return null; }
-  const out = { api: [], media: false, push: [] };
+  if (!h || typeof h !== 'object' || Array.isArray(h) || Object.keys(h).some((k) => !['api', 'media', 'push', 'pushDevices'].includes(k))) { err('app.household: invalid'); return null; }
+  const out = { api: [], media: false, push: [], pushDevices: [] };
   if (h.api != null) {
     if (!Array.isArray(h.api) || h.api.length > HOUSEHOLD_API_MAX) { err('app.household.api: invalid'); return null; }
     const seen = new Set();
@@ -379,12 +380,13 @@ function validateHousehold(raw, m, err) {
     if (h.media && !m.media) { err('app.household.media: needs media'); return null; }
     out.media = h.media;
   }
-  if (h.push != null) {
-    const topics = new Set((m.notifyTopics || []).map((t) => t.id));
-    if (!Array.isArray(h.push) || h.push.length > HOUSEHOLD_PUSH_MAX || !h.push.every((x) => typeof x === 'string')) { err('app.household.push: invalid'); return null; }
-    for (const id of h.push) {
-      if (!topics.has(id)) { err('app.household.push: unknown topic ' + String(id).slice(0, 40)); return null; }
-      if (!out.push.includes(id)) out.push.push(id);
+  const topics = new Set((m.notifyTopics || []).map((t) => t.id));
+  for (const key of ['push', 'pushDevices']) {
+    if (h[key] == null) continue;
+    if (!Array.isArray(h[key]) || h[key].length > HOUSEHOLD_PUSH_MAX || !h[key].every((x) => typeof x === 'string')) { err(`app.household.${key}: invalid`); return null; }
+    for (const id of h[key]) {
+      if (!topics.has(id)) { err(`app.household.${key}: unknown topic ` + String(id).slice(0, 40)); return null; }
+      if (!out[key].includes(id)) out[key].push(id);
     }
   }
   return out;

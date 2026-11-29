@@ -84,10 +84,10 @@ describe('plugin.json app.household', () => {
   it('normalizes api / media / push; a plugin without the key has none', () => {
     const r = check({ household: { api: [['get', 'wall'], ['POST', 'tasks/*/done'], ['GET', 'cams/**'], ['GET', 'wall']], media: true } });
     assert.equal(r.ok, true, r.errors.join(', '));
-    assert.deepEqual(r.manifest.app, { household: { api: [['GET', 'wall'], ['POST', 'tasks/*/done'], ['GET', 'cams/**']], media: true, push: [] } });
+    assert.deepEqual(r.manifest.app, { household: { api: [['GET', 'wall'], ['POST', 'tasks/*/done'], ['GET', 'cams/**']], media: true, push: [], pushDevices: [] } });
     assert.equal('app' in manifest.validate(base()).manifest, false, 'an older plugin keeps its manifest shape');
     assert.deepEqual(check({}).manifest.app, { household: null });
-    assert.deepEqual(check({ household: {} }).manifest.app, { household: { api: [], media: false, push: [] } });
+    assert.deepEqual(check({ household: {} }).manifest.app, { household: { api: [], media: false, push: [], pushDevices: [] } });
   });
 
   it('refuses what is not clear', () => {
@@ -106,6 +106,8 @@ describe('plugin.json app.household', () => {
     assert.deepEqual(errs({ household: { push: ['bell'] } }), ['app.household.push: unknown topic bell']);
     const withTopics = (m) => { m.permissions.notify = true; m.notifyTopics = [{ id: 'bell', label: 'Klingel' }]; };
     assert.deepEqual(check({ household: { push: ['bell', 'bell'] } }, withTopics).manifest.app.household.push, ['bell']);
+    assert.deepEqual(check({ household: { pushDevices: ['bell'] } }, withTopics).manifest.app.household.pushDevices, ['bell']);
+    assert.deepEqual(errs({ household: { pushDevices: ['nope'] } }, withTopics), ['app.household.pushDevices: unknown topic nope']);
   });
 });
 
@@ -356,7 +358,7 @@ describe('pushes and household devices', () => {
   before(() => {
     ({ uid, phone, tv } = personWithTv('push-fritz'));
     household.atStart();
-    bell = fakePlugin('hh-door', { push: ['bell'] });
+    bell = fakePlugin('hh-door', { push: ['bell'], pushDevices: ['mail'] });
     mail = fakePlugin('hh-mail', null);
   });
   beforeEach(() => { H.clearNotifications(); hostApi._resetBudgetsForTest(); });
@@ -369,8 +371,12 @@ describe('pushes and household devices', () => {
     const hhTokens = household.householdTokenIds();
     assert.ok(to.includes(phone.tokenId) && to.includes(tv.tokenId));
     assert.deepEqual(to.filter((id) => id !== phone.tokenId).filter((id) => !hhTokens.has(id)), []);
+    // pushDevices: not with a push to people …
     const other = await send(bell, { topic: 'mail', title: 'Post', users: [uid] });
     assert.deepEqual(H.deliveries(other.id).map((d) => d.token_id), [phone.tokenId]);
+    // … only when the push names the household device (its owner: the household account)
+    const named = await send(bell, { topic: 'mail', title: 'Datei für den Fernseher', users: [household.accountId()], devices: [String(tv.tokenId)] });
+    assert.deepEqual(H.deliveries(named.id).map((d) => d.token_id), [tv.tokenId]);
     const m = await send(mail, { topic: 'mail', title: 'Neue Mail', users: [uid] });
     assert.deepEqual(H.deliveries(m.id).map((d) => d.token_id), [phone.tokenId]);
   });

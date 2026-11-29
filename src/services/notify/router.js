@@ -204,9 +204,10 @@ function resolve(input) {
     const groups = Array.isArray(input.groups) ? input.groups : (input.licensed && Array.isArray(r.groups) ? r.groups : []);
     if (groups.length) devices = devices.concat(devicesInGroups(groups));
     // household devices (services/household.js) belong to nobody: a push to people reaches them only for a
-    // topic a plugin declares in app.household.push (the doorbell, the waste collection) — then all of them
+    // topic a plugin declares in app.household.push (the doorbell, the waste collection) — then all of them;
+    // app.household.pushDevices: only a household device the push names (a file to that TV)
     // (a core admin_notice to people — a manual message, a test — stays with them)
-    if (people.size && String(topic).startsWith('plugin:') && household().topicAllowed(topic)) devices = devices.concat(household().pushDevices());
+    if (people.size && household().topicForEveryDevice(topic)) devices = devices.concat(household().pushDevices());
   }
 
   // never anything else on a household device — also not by group, by device id or to "all"
