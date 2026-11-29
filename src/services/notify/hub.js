@@ -40,6 +40,7 @@ const text = require('./text');
 const sanitize = require('./sanitize');
 const chatRoutes = require('./chatRoutes');
 const personMail = require('./personMail');
+const householdLive = require('./householdLive');
 const { PRIORITY_RANK, CORE_TOPICS, ADMIN_ONLY_TOPICS } = require('./constants');
 const eventBus = require('../eventBus');
 const logger = require('../../utils/logger');
@@ -329,7 +330,16 @@ function deliverNew(id, route) {
   const { inbox, divert } = chatRoutes.split(notif, targets);
   const rows = store.addDeliveries(id, inbox);
   if (divert) chatRoutes.dispatch(notif, divert, (missing) => deliverLate(id, missing));
+  sessionNotices(notif, route, divert);
   return { devices: rows.length, ...pushRows(rows), ...(divert ? { routed: divert.users.length } : {}) };
+}
+
+/** A person signed in on a household TV sees their new mail / chat message there, live only (householdLive.js). */
+function sessionNotices(notif, route, divert) {
+  try { return householdLive.notify(notif, route, divert ? divert.users : []); } catch (err) {
+    logger.debug({ err: err.message, id: notif && notif.id }, 'household notice failed');
+    return 0;
+  }
 }
 
 /**
@@ -400,6 +410,7 @@ function bundle(prev, n, o) {
   const { inbox, divert } = chatRoutes.split(notif, targets);
   const rows = store.requeue(prev.id, inbox);
   if (divert) chatRoutes.dispatch(notif, divert, (missing) => deliverLate(prev.id, missing, { replace: true }));
+  sessionNotices(notif, meta.route || o.route || {}, divert);
   const r = pushRows(rows);
   remember(o.emitKey, { id: prev.id, held: false, devices: rows.length, rule: o.rule });
   return { id: prev.id, held: false, bundled: true, devices: rows.length, ...r };

@@ -8,7 +8,9 @@
 //   * the apps' push stream (GET /api/v1/client/push, notify/stream.js) as
 //     `event: plugin` with { plugin, type, data } — every open stream of a
 //     listed person, without an SSE id (a reconnect replays nothing; the
-//     apps fetch the current state from the plugin's API after one);
+//     apps fetch the current state from the plugin's API after one); of
+//     Mail and the messenger also the household TV where the person is
+//     signed in right now (notify/householdLive.js);
 //   * the plugin's frames: the portal and the admin page hold one SSE per
 //     plugin (GET /api/v1/portal/plugins/<id>/events, GET
 //     /api/v1/plugins/<id>/events — the streams below) and hand each event
@@ -137,6 +139,8 @@ function emit(pluginId, args) {
       if (c.closed || c.userId == null || !who.has(c.userId)) continue;
       if (pushStream.writeEvent(c, 'plugin', payload)) delivered++;
     }
+    // a household TV where one of these people is signed in right now (Mail, messenger: notify/householdLive.js)
+    delivered += require('../notify/householdLive').pluginEvent(pluginId, ev.users, payload);
   } catch (err) { logger.debug({ err: err.message, plugin: pluginId }, 'plugin event: push streams unavailable'); }
   const chunk = `event: plugin\ndata: ${JSON.stringify(payload)}\n\n`;
   for (const s of [...streams]) {

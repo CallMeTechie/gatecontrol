@@ -37,7 +37,9 @@
  *
  * What a session never opens (core, services/household.js guardClient):
  * profile, portal link, remote access, RDP, location, services — and no
- * personal push reaches the TV (notify/router.js).
+ * personal push is queued for the TV (notify/router.js); only the person's new
+ * mails and chat messages appear live while the session runs
+ * (notify/householdLive.js), never stored.
  */
 
 const crypto = require('node:crypto');
@@ -452,6 +454,24 @@ function listActive(now = Date.now()) {
     .map((r) => ({ id: r.id, device: r.device, person: r.display_name || r.username, via: r.via, createdAt: r.created_at, expiresAt: r.expires_at }));
 }
 
+/**
+ * The running sessions of these people on household devices (notify/householdLive.js: their live notices on the TV):
+ * not ended, within the maximum and the idle limit, on a token that is still a household device, the person may
+ * still sign in. → [{ id, tokenId, userId, hash }] — the hash never leaves the server whole.
+ */
+function activeFor(userIds, now = Date.now()) {
+  const ids = [...new Set((userIds || []).filter((n) => Number.isSafeInteger(n) && n > 0))];
+  if (!ids.length) return [];
+  const rows = db().prepare(`SELECT s.id, s.token_id, s.user_id, s.hash FROM household_sessions s JOIN api_tokens t ON t.id = s.token_id
+    WHERE s.user_id IN (${ids.map(() => '?').join(',')}) AND s.ended_at IS NULL AND t.device_role = 'household'
+      AND s.expires_at > ? AND s.last_used_at > ?`).all(...ids, now, now - IDLE_MS - IDLE_GRACE_MS);
+  const allowed = new Map();
+  return rows.filter((r) => {
+    if (!allowed.has(r.user_id)) allowed.set(r.user_id, mayUse(r.user_id));
+    return allowed.get(r.user_id);
+  }).map((r) => ({ id: r.id, tokenId: r.token_id, userId: r.user_id, hash: r.hash }));
+}
+
 /** An administrator ends a session. */
 function endByAdmin(id, { actorId = null, ip = null } = {}) {
   if (!end(id, 'admin', { actorId, ip })) throw coded('not_found');
@@ -487,7 +507,7 @@ function _resetForTest() { signins.clear(); userFailures.clear(); }
 
 module.exports = {
   start, info, approve, poll, signInWithPin, people, children, setChildAllowed, isChild, mayUse, refusal,
-  check, describe, signOut, listForUser, endForUser, listActive, endByAdmin, end, sessionOnRequest, normalizeCode,
+  check, describe, signOut, listForUser, endForUser, listActive, activeFor, endByAdmin, end, sessionOnRequest, normalizeCode,
   SIGNIN_TTL_MS, POLL_INTERVAL_S, POLL_MIN_MS, MAX_ATTEMPTS, USER_FAIL_LIMIT, IDLE_MS, IDLE_GRACE_MS, MAX_MS, END_REASONS, HEADER,
   _resetForTest, _signins: signins,
 };

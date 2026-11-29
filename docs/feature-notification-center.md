@@ -900,6 +900,39 @@ data: {"plugin":"gatecontrol-messenger","type":"message.new","data":{"conversati
 * Unabhängig von `enabled`, `muted_topics`, Themen-Abos und Ruhezeiten — es
   ist keine Benachrichtigung, die Apps zeigen dafür nie selbst etwas an.
 
+#### Hinweise am Haushalts-TV (`event: household_notice`, ab 1.331.0)
+
+Ein Haushalts-TV (`device_role = 'household'`, gehört niemandem) bekommt nie
+persönliche Benachrichtigungen in seine Warteschlange. Solange sich eine
+Person dort angemeldet hat (`household_sessions`, Kopfzeile `X-GC-Session`,
+`services/householdSignin.js`), erscheinen **ihre neuen Mails und
+Chat-Nachrichten** live am TV (`services/notify/householdLive.js`):
+
+```
+event: household_notice
+data: {"id":52,"kind":"chat","title":"Anna","body":"Bist du schon unterwegs?","at":"2026-11-29T18:02:11.000Z","sid":"3f9a0c1b7d2e4a65"}
+```
+
+* Nur die Themen `plugin:gatecontrol-mail:mail` (`kind: "mail"`) und
+  `plugin:gatecontrol-messenger:message` (`kind: "chat"`), nur Pushes an
+  genannte Personen (`users`), nur wenn die Person das Thema nicht
+  abgeschaltet hat. Wer das Thema in einen Chat leitet, bekommt dort die
+  Chat-Nachricht (und damit den `chat`-Hinweis).
+* Inhalt wie am Handy, sonst nichts: `title` (Absender, ≤ 120) und `body`
+  (Betreff bzw. Kurztext, eine Zeile, ≤ 160; leer, wenn die Person die
+  Vorschau im Messenger aus hat). Kein `data`, kein Bild, keine Aktionen.
+* **Ohne `id:`-Zeile**, nicht gespeichert (keine `notification_deliveries`),
+  nicht bestätigt, nicht wiederholt; unter Backpressure verworfen. Ein TV,
+  der neu verbindet, bekommt nichts nach.
+* `sid`: die ersten 16 Hex-Zeichen des SHA-256 der Sitzung, die der Server
+  für diesen TV hält. Der TV zeigt den Hinweis nur, wenn das genau seine
+  eigene, laufende Sitzung ist, nie im Haushaltsmodus, nie als
+  Systembenachrichtigung, und entfernt ihn sofort beim Abmelden.
+* Ohne laufende Sitzung (beendet, Leerlauf, Höchstdauer, Person gesperrt)
+  geht nichts hinaus. Die Plugin-Ereignisse (`event: plugin`) von Mail und
+  Messenger für die Person erreichen den TV während der Sitzung ebenso, damit
+  eine offene Nachrichten-Seite mitläuft.
+
 #### Chat-Benachrichtigungen (`kind: "message"`, ab 1.177.0)
 
 Ein Plugin-Thema mit `notifyTopics[].chat: true` (docs/plugins.md „Chat
