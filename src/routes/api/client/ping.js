@@ -17,6 +17,23 @@ function dnsProtectionInfo() {
   try { return require('../../../services/vpnDns').clientPlugin(); } catch { return null; }
 }
 
+function isHouseholdReq(req) { return !!req.tokenAuth && req.tokenDeviceRole === 'household'; }
+
+function householdDevice(req) {
+  if (!isHouseholdReq(req)) return { role: 'personal' };
+  const t = require('../../../services/tokens').getById(req.tokenId);
+  return { role: 'household', name: (t && t.name) || null };
+}
+
+function householdInfo(req) {
+  if (!isHouseholdReq(req)) return null;
+  const signin = require('../../../services/householdSignin');
+  return {
+    signin: ['phone', 'pin'], idleS: signin.IDLE_MS / 1000, maxS: signin.MAX_MS / 1000,
+    session: req.householdSession ? signin.describe(req.householdSession) : null,
+  };
+}
+
 // GET /api/v1/client/ping — health check, confirms auth works.
 router.get('/ping', (req, res) => {
   const { version } = require('../../../../package.json');
@@ -54,6 +71,11 @@ router.get('/permissions', (req, res) => {
     // "Zertifikat für die Namen" passed on to this device (off by default): { wildcard, fingerprint, not_after }
     // or null — the app fetches certificate and key itself (GET /api/v1/client/vpn-cert)
     vpnCert: req.tokenPeerId != null ? (() => { try { return require('../../../services/vpnCert').shareSummary(req.tokenPeerId); } catch { return null; } })() : null,
+    // What this device is: a household device (a GateControl TV that belongs to nobody, services/household.js)
+    // with its name, or a personal device. Older servers send no field (the app keeps its old behaviour).
+    device: householdDevice(req),
+    // household devices only: how a person signs in (services/householdSignin.js) and who is signed in now
+    household: householdInfo(req),
     // Client policy version (see GET /api/v1/client/policy)
     policyVersion: clientPolicy.versionFor(
       req.tokenPeerId != null ? (peers.getById(req.tokenPeerId) || null) : null,

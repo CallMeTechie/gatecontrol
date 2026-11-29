@@ -281,6 +281,8 @@ const CLIENT_ALLOWED = [
   /^\/push(?:\/(?:ack|inbox|prefs|test))?$/,
   /^\/actions(?:\/[^/]+\/[^/]+)?$/, /^\/tiles$/, /^\/layout$/,
   /^\/plugins(?:\/.*)?$/,
+  // the personal sign-in on this TV (services/householdSignin.js; the phone's approval is refused to a household device there)
+  /^\/household\/(?:signin\/(?:start|poll|pin)|people|session)$/,
   // public anyway (no token): updates, setup codes, pairing, sign-in
   /^\/update(?:\/.*)?$/, /^\/enroll$/,
 ];

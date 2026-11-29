@@ -1805,6 +1805,7 @@
   };
   // the household devices and the personal TVs, each with the way to the other side
   function renderHousehold(data) {
+    renderHouseholdSignin(data);
     const box = $('st-hh-list');
     if (!box) return;
     clear(box);
@@ -1825,6 +1826,45 @@
         if (r.ok) { renderHousehold(r.data); toast(t('st.hh.saved')); } else toast(errText(r), 'error');
       });
       box.appendChild(el('li', { class: 'st-li' }, [el('div', { class: 'st-li-main' }, [el('div', { class: 'st-li-title', text: d.name }), el('div', { class: 'st-li-sub', text: sub + (d.pinned ? ' · ' + t('st.hh.pinned') : '') })]), btn]));
+    });
+  }
+  // personal sign-in on the TVs (services/householdSignin.js): which children may, who is signed in now
+  function hhRow(title, sub, btn) {
+    return el('li', { class: 'st-li' }, [el('div', { class: 'st-li-main' }, [el('div', { class: 'st-li-title', text: title }), el('div', { class: 'st-li-sub', text: sub })]), btn]);
+  }
+  function renderHouseholdSignin(data) {
+    const kids = $('st-hh-children');
+    if (kids) {
+      clear(kids);
+      const list = data.children || [];
+      if (!list.length) kids.appendChild(empty(t('st.hh.children_none')));
+      list.forEach((c) => {
+        const btn = el('button', { type: 'button', class: 'pgx-btn pgx-btn-sm', text: c.allowed ? t('st.hh.child_block') : t('st.hh.child_allow') });
+        btn.addEventListener('click', async () => {
+          busy(btn, true);
+          const r = await put('/api/v1/settings/household/children/' + c.id, { allowed: !c.allowed });
+          busy(btn, false);
+          if (r.ok) { renderHousehold(r.data); toast(t('st.hh.saved')); } else toast(errText(r), 'error');
+        });
+        kids.appendChild(hhRow(c.name, c.allowed ? t('st.hh.child_allowed') : t('st.hh.child_blocked'), btn));
+      });
+    }
+    const box = $('st-hh-sessions');
+    if (!box) return;
+    clear(box);
+    const sessions = data.sessions || [];
+    if (!sessions.length) { box.appendChild(empty(t('st.hh.sessions_none'))); return; }
+    sessions.forEach((x) => {
+      const since = new Date(x.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      const btn = el('button', { type: 'button', class: 'pgx-btn pgx-btn-sm', text: t('st.hh.session_end') });
+      btn.addEventListener('click', async () => {
+        if (!(await D.confirm({ title: t('st.hh.session_end'), message: t('st.hh.session_end_msg', { person: x.person, name: x.device }), okLabel: t('st.hh.session_end'), danger: true }))) return;
+        busy(btn, true);
+        const r = await del('/api/v1/settings/household/sessions/' + x.id);
+        busy(btn, false);
+        if (r.ok) { renderHousehold(r.data); toast(t('st.hh.saved')); } else toast(errText(r), 'error');
+      });
+      box.appendChild(hhRow(x.device, t('st.hh.session_sub', { person: x.person, since, via: x.via === 'pin' ? t('st.hh.via_pin') : t('st.hh.via_phone') }), btn));
     });
   }
   cpSel.addEventListener('change', async () => {

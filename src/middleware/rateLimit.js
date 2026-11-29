@@ -896,6 +896,26 @@ module.exports.clientPairStartLimiter = clientPairStartLimiter;
 module.exports.clientPairPollLimiter = clientPairPollLimiter;
 module.exports.clientPairApproveLimiter = clientPairApproveLimiter;
 
+// Personal sign-in on household devices (services/householdSignin.js), per device token of the TV:
+// start (the dialog opens, the QR code renews every 5 minutes), poll (every 3 s while the dialog is open),
+// PIN (portal_pin_failures locks a person on the TV after 5 wrong PINs on top).
+const tokenKey = (prefix) => (req) => (req.tokenAuth ? `${prefix}:t${req.tokenId}` : `${prefix}:${ipKeyGenerator(req.ip)}`);
+const householdSigninStartLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, max: 60, standardHeaders: true, legacyHeaders: false,
+  keyGenerator: tokenKey('hh-start'), handler: appRateLimited,
+});
+const householdSigninPollLimiter = rateLimit({
+  windowMs: 10 * 60 * 1000, max: 400, standardHeaders: true, legacyHeaders: false,
+  keyGenerator: tokenKey('hh-poll'), handler: appRateLimited,
+});
+const householdSigninPinLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, max: 60, standardHeaders: true, legacyHeaders: false,
+  keyGenerator: tokenKey('hh-pin'), handler: appRateLimited,
+});
+module.exports.householdSigninStartLimiter = householdSigninStartLimiter;
+module.exports.householdSigninPollLimiter = householdSigninPollLimiter;
+module.exports.householdSigninPinLimiter = householdSigninPinLimiter;
+
 // /plugin-public/<id>/* — public endpoints of plugins (docs/plugins.md "Public endpoints", since 1.211.0): no
 // session, a token of the plugin per request. Per address: an office server calls from one address for every person
 // editing (WOPI: file info, content, locks, saves), so 1200 per minute; requests without a valid token (401) or to
