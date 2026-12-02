@@ -87,7 +87,10 @@ global.fetch = async (url, opts = {}) => {
   return new Response(JSON.stringify(r.body ?? {}), { status: r.status, headers: { 'Content-Type': 'application/json', ...(r.headers || {}) } });
 };
 
-const urlsCalled = (suffix) => calls.filter((u) => u.endsWith(suffix));
+// URLs are compared parsed (origin / pathname), never as substrings
+const parsed = (u) => { try { return new URL(u); } catch { return null; } };
+const urlsCalled = (pathSuffix) => calls.filter((u) => { const p = parsed(u); return !!p && p.pathname.endsWith(pathSuffix); });
+const isEvil = (u) => { const p = parsed(u); return !!p && p.origin === new URL(EVIL).origin; };
 
 before(() => { runMigrations(); FP = license._getHardwareFingerprint(); });
 after(() => { global.fetch = realFetch; license.stopLicenseRefresh(); });
@@ -189,7 +192,7 @@ describe('v2 validate: fallback to the next address', () => {
     routes[vB] = () => okV2();
     const info = await license.validateLicense();
     assert.equal(info.plan, 'community');
-    assert.equal(urlsCalled(vB).length, 0);
+    assert.equal(calls.filter((u) => u === vB).length, 0);
   });
 });
 
@@ -271,6 +274,50 @@ describe('v1 validate: fallback to the next address', () => {
   });
 });
 
+describe('v1 token: only a verified token is written to disk', () => {
+  const v1A = `${A}/api/licenses/validate`;
+  const fs = require('fs');
+  const answer = (token) => () => ({
+    status: 200,
+    body: {
+      valid: true,
+      license: { plan: 'pro', features: { webhooks: true }, expires_at: null, active_activations: 1, max_activations: 2 },
+      token,
+    },
+  });
+  const sign = (claims, secret = V1_SECRET, opts = {}) => jwt.sign({ plan: 'pro', features: { webhooks: true }, lat: 0, ...claims }, secret, { algorithm: 'HS256', expiresIn: '7d', ...opts });
+
+  beforeEach(() => {
+    config.license.server = v1A;
+    config.license.signingKey = V1_SECRET;
+    fs.rmSync(config.license.tokenPath, { force: true });
+    routes[`${A}/api/v2/licenses/validate`] = () => ({ status: 404, body: {} });
+  });
+
+  it('a token that verifies for this install is stored (unchanged behaviour)', async () => {
+    const token = sign({ fp: FP });
+    routes[v1A] = answer(token);
+    const info = await license.validateLicense();
+    assert.equal(info.plan, 'pro');
+    assert.equal(fs.readFileSync(config.license.tokenPath, 'utf8'), token);
+  });
+
+  for (const [label, token] of [
+    ['signed with another key', () => sign({ fp: FP }, 'forged-secret')],
+    ['bound to another install', () => sign({ fp: 'f'.repeat(64) })],
+    ['alg none', () => jwt.sign({ plan: 'pro', fp: FP }, null, { algorithm: 'none' })],
+    ['expired', () => sign({ fp: FP }, V1_SECRET, { expiresIn: -10 })],
+    ['not a token', () => 'not-a-jwt'],
+    ['missing', () => undefined],
+  ]) {
+    it(`a token ${label} is not written`, async () => {
+      routes[v1A] = answer(token());
+      await license.validateLicense();
+      assert.equal(fs.existsSync(config.license.tokenPath), false);
+    });
+  }
+});
+
 describe('JWKS: addresses, cache by kid', () => {
   const kA = `${A}/api/licenses/keys`;
   const kB = `${B}/api/licenses/keys`;
@@ -342,7 +389,7 @@ describe('a jwks_url inside a token or an offline activation file is no trust an
     const token = signEd(appClaims({ jwks_url: `${EVIL}/keys` }), KEY_EVIL, { jku: `${EVIL}/keys`, jwks_url: `${EVIL}/keys` });
     const r = await v2.verifyToken(token, { fingerprint: FP, kind: 'app' });
     assert.deepEqual(r, { ok: false, reason: 'kid' });
-    assert.equal(calls.filter((u) => u.startsWith(EVIL)).length, 0);
+    assert.equal(calls.filter(isEvil).length, 0);
   });
 
   it('the token of an offline activation file verifies only against the cached / configured keys', async () => {
@@ -358,7 +405,7 @@ describe('a jwks_url inside a token or an offline activation file is no trust an
     // signed by the licence server's key → accepted from the configured JWKS, the jwks_url is ignored
     const genuine = doc(KEY_A);
     assert.equal((await v2.verifyToken(genuine.token, { fingerprint: FP, kind: 'app' })).ok, true);
-    assert.equal(calls.filter((u) => u.startsWith(EVIL)).length, 0);
+    assert.equal(calls.filter(isEvil).length, 0);
     // with pinned keys the network is not asked at all
     license._resetV2ForTest();
     calls = [];

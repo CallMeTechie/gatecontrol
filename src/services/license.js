@@ -204,6 +204,27 @@ function loadCachedToken(fingerprint, allowExpired = false) {
   }
 }
 
+/**
+ * The v1 token of an online validation, only when it verifies with the
+ * signing key (HS256, exp) and is bound to this install (fp) — the checks
+ * loadCachedToken makes before it uses a stored token. Without a signing key
+ * nothing can be verified and nothing is stored (loadCachedToken could not
+ * use such a token anyway). Nothing that arrived from the network reaches the
+ * disk unverified.
+ * @returns {string|null}
+ */
+function verifiedV1Token(token, fingerprint) {
+  const signingKey = config.license.signingKey;
+  if (!signingKey || typeof token !== 'string' || !token || token.length > 16384) return null;
+  try {
+    const payload = jwt.verify(token, signingKey, { algorithms: ['HS256'] });
+    return payload && typeof payload === 'object' && payload.fp === fingerprint ? token : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Store a token returned by verifiedV1Token — never one straight from the network. */
 function saveToken(token) {
   try {
     const tokenPath = config.license.tokenPath;
@@ -273,7 +294,9 @@ async function validateOnline(fingerprint) {
     throw Object.assign(new Error('License server returned malformed response'), { malformed: true });
   }
 
-  saveToken(data.token);
+  const token = verifiedV1Token(data.token, fingerprint);
+  if (token) saveToken(token);
+  else logger.warn('License server returned a v1 token that does not verify for this install — not stored');
 
   return {
     plan: data.license.plan,
