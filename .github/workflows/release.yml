@@ -246,3 +246,4 @@ jobs:
             deploy/docker-compose.yml
             deploy/setup.sh
             .env.example
+            update.sh
