@@ -417,6 +417,16 @@ gehen sie **von selbst wieder an**. Dasselbe gilt, wenn eine Lizenz abläuft
 oder widerrufen wird. Einen ausgeschalteten Eintrag, den du selbst wieder
 einschaltest und später ausschaltest, lässt GateControl aus.
 
+Die Adressen des Lizenzservers (`GC_LICENSE_SERVER`, `GC_LICENSE_SERVER_V2`,
+`GC_LICENSE_JWKS_URL`) nehmen auch eine **kommagetrennte Liste mit Fallback**:
+GateControl fragt die Adressen der Reihe nach und geht zur nächsten nur, wenn
+eine nicht erreichbar ist (Netzfehler, Zeitüberschreitung, Serverfehler 5xx).
+Lehnt der Lizenzserver die Lizenz ab (403) oder bittet er zu warten (429),
+gilt diese Antwort – eine weitere Adresse wird dann nicht gefragt.
+`GC_LICENSE_EOL_URL` ist schon eine solche Liste (dort wird jede Adresse
+probiert, bis eine gültige Datei liefert). Ohne Eintrag gelten die bisherigen
+Standardadressen; ändern musst du nichts.
+
 ### Produkt eingestellt: die Datei eol.json
 
 Wird GateControl eines Tages eingestellt, stellt der Anbieter eine signierte

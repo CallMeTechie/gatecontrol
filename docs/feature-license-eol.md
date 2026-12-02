@@ -109,7 +109,10 @@ file_put_contents('eol.json', json_encode(['format' => 'gatecontrol-eol', 'v' =>
 Die Datei wird mit denselben Schlüsseln geprüft wie die Lizenz-Tokens
 (`licenseV2.verifyJws`): fest vorgegebene `GC_LICENSE_PUBKEYS`, sonst der in
 der Datenbank zwischengespeicherte JWKS, bei unbekanntem `kid` höchstens
-stündlich neu geholt. Nur `alg: EdDSA`; HS256 und `none` werden abgelehnt.
+stündlich neu geholt. Der Zwischenspeicher gilt pro `kid`, nicht pro Adresse;
+`GC_LICENSE_JWKS_URL` darf eine kommagetrennte Liste sein (nächste Adresse nur
+bei Netzfehler, Zeitüberschreitung oder 5xx). Eine `jwks_url` in einer Datei
+oder einem Token wird nie abgerufen. Nur `alg: EdDSA`; HS256 und `none` werden abgelehnt.
 Eine selbst gebaute oder veränderte Datei besteht die Prüfung nicht. Auch eine
 gespeicherte Datei wird bei jedem Start neu geprüft.
 

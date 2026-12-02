@@ -8,6 +8,18 @@
 // GC_LICENSE_PUBKEYS. Nothing that arrives on this path is accepted unless its
 // signature verifies against one of those keys.
 //
+// Server addresses (GC_LICENSE_SERVER, GC_LICENSE_SERVER_V2, GC_LICENSE_JWKS_URL)
+// are ordered lists, comma separated (urlList). The next address is asked only
+// when one cannot be reached: network error, timeout or 5xx. An answer of the
+// server — 403 license_invalid, 404, 422, 429 — is final and never tried
+// elsewhere. A single address behaves exactly as before.
+//
+// The issuer is fixed (ISSUER) and never derived from the address a token
+// came from. Keys are cached by kid, not by address (the same key ring serves
+// every address of the list). A jwks_url inside a token or a file is never
+// fetched: only the pinned keys, the cached JWKS and the configured addresses
+// count.
+//
 // This module is transport + crypto + persistence only. The decision what a
 // result means for the running plan (revocation, grace, v1 fallback) lives in
 // services/license.js.
@@ -32,6 +44,25 @@ const K = {
   jwks: 'license.v2.jwks',              // JSON { keys, fetched_at }
   pluginKeys: 'license.plugin_keys_encrypted',
 };
+
+// ─── Server address lists ──────────────────────
+
+/**
+ * A server address setting as an ordered list (comma separated, tried in
+ * order). Blanks are dropped; a single value is a list of one, unchanged.
+ * @param {string} value
+ * @returns {string[]} never empty — an empty setting stays one (failing) entry, as before
+ */
+function urlList(value) {
+  const raw = String(value ?? '');
+  const list = raw.split(',').map((u) => u.trim()).filter(Boolean);
+  return list.length ? list : [raw];
+}
+
+/** An HTTP status after which the next address of the list is asked: 5xx only. */
+function tryNextOnStatus(status) {
+  return Number.isInteger(status) && status >= 500 && status <= 599;
+}
 
 // ─── Small persistent store (settings table, in-memory fallback) ────
 
@@ -168,12 +199,30 @@ function pinnedKeys() {
   }
 }
 
+/**
+ * Fetch the JWKS from the configured addresses (GC_LICENSE_JWKS_URL, in
+ * order; the next one only after a network error, timeout or 5xx) and store
+ * it as the one key cache. One call counts as one fetch for the hourly limit,
+ * however many addresses it asked.
+ */
 async function fetchJwks() {
   lastJwksFetch = Date.now();
-  const res = await fetch(config.license.jwksUrl, {
-    headers: { Accept: 'application/json' },
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-  });
+  const urls = urlList(config.license.jwksUrl);
+  let res = null;
+  for (let i = 0; i < urls.length; i++) {
+    const last = i === urls.length - 1;
+    try {
+      res = await fetch(urls[i], {
+        headers: { Accept: 'application/json' },
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
+    } catch (err) {
+      if (last) throw err;
+      continue;
+    }
+    if (!last && tryNextOnStatus(res.status)) continue;
+    break;
+  }
   if (!res.ok) throw new Error(`JWKS HTTP ${res.status}`);
   const keys = parseJwks(await res.json());
   if (keys.length === 0) throw new Error('JWKS contains no Ed25519 key');
@@ -291,7 +340,9 @@ function deviceName() {
 }
 
 /**
- * POST /api/v2/licenses/validate.
+ * POST /api/v2/licenses/validate at every address of GC_LICENSE_SERVER_V2 in
+ * order, until one answers with something else than a network error,
+ * timeout or 5xx. The answer of the last address asked is returned.
  * @returns {Promise<{status:'ok', data:object}
  *   | {status:'invalid', message:string}
  *   | {status:'unavailable', http:number, reason:string, retryAfterMs:number|null}
@@ -302,24 +353,38 @@ function deviceName() {
  *   `reason` is short ("HTTP 500", "timeout", "ENOTFOUND") — no URL, key or body.
  */
 async function validate({ licenseKey, fingerprint, pluginKeys, productSlug }) {
+  const body = JSON.stringify({
+    hardware_fingerprint: fingerprint,
+    device_name: deviceName(),
+    product_slug: productSlug,
+    license_key: licenseKey,
+    plugin_keys: Array.isArray(pluginKeys) ? pluginKeys : [],
+  });
+  const urls = urlList(config.license.serverV2);
+  for (let i = 0; ; i++) {
+    const { result, tryNext } = await validateAt(urls[i], body);
+    if (!tryNext || i === urls.length - 1) return result;
+  }
+}
+
+/** One validation request; `tryNext` only for a network error, timeout or 5xx. */
+async function validateAt(base, requestBody) {
   let res;
   try {
-    res = await fetch(config.license.serverV2.replace(/\/+$/, '') + '/validate', {
+    res = await fetch(base.replace(/\/+$/, '') + '/validate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({
-        hardware_fingerprint: fingerprint,
-        device_name: deviceName(),
-        product_slug: productSlug,
-        license_key: licenseKey,
-        plugin_keys: Array.isArray(pluginKeys) ? pluginKeys : [],
-      }),
+      body: requestBody,
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
   } catch (err) {
-    return { status: 'transient', reason: networkReason(err) };
+    return { result: { status: 'transient', reason: networkReason(err) }, tryNext: true };
   }
+  return { result: await validateResult(res), tryNext: tryNextOnStatus(res.status) };
+}
 
+/** What an answer of the licence server means (see validate). */
+async function validateResult(res) {
   const body = await res.json().catch(() => null);
   if (res.status === 200) {
     if (!body || body.valid !== true || typeof body.token !== 'string' || !body.license || typeof body.license !== 'object') {
@@ -337,22 +402,31 @@ async function validate({ licenseKey, fingerprint, pluginKeys, productSlug }) {
 
 /**
  * POST /api/v2/licenses/deactivate — frees this install's activation slot.
- * Best effort: never throws, gives up after a few seconds.
+ * Best effort: never throws, gives up after a few seconds per address. The
+ * addresses of GC_LICENSE_SERVER_V2 are asked in order; the next one only
+ * after a network error, timeout or 5xx.
  * @returns {Promise<{ok:boolean, status:number|null}>}
  */
 async function deactivate({ licenseKey, fingerprint }) {
-  try {
-    const res = await fetch(config.license.serverV2.replace(/\/+$/, '') + '/deactivate', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({ license_key: licenseKey, hardware_fingerprint: fingerprint }),
-      signal: AbortSignal.timeout(DEACTIVATE_TIMEOUT_MS),
-    });
-    const body = await res.json().catch(() => null);
-    return { ok: res.status === 200 && !!body && body.success === true, status: res.status };
-  } catch {
-    return { ok: false, status: null };
+  const urls = urlList(config.license.serverV2);
+  const requestBody = JSON.stringify({ license_key: licenseKey, hardware_fingerprint: fingerprint });
+  let out = { ok: false, status: null };
+  for (const base of urls) {
+    try {
+      const res = await fetch(base.replace(/\/+$/, '') + '/deactivate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: requestBody,
+        signal: AbortSignal.timeout(DEACTIVATE_TIMEOUT_MS),
+      });
+      const body = await res.json().catch(() => null);
+      out = { ok: res.status === 200 && !!body && body.success === true, status: res.status };
+      if (!tryNextOnStatus(res.status)) return out;
+    } catch {
+      out = { ok: false, status: null };
+    }
   }
+  return out;
 }
 
 function _resetForTest() {
@@ -365,6 +439,8 @@ function _resetForTest() {
 module.exports = {
   ISSUER,
   JWKS_REFETCH_MS,
+  urlList,
+  tryNextOnStatus,
   isActive,
   markActive,
   saveState,

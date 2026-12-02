@@ -204,6 +204,30 @@ function loadCachedToken(fingerprint, allowExpired = false) {
   }
 }
 
+/**
+ * The v1 token of an online validation to store, only when it verifies with
+ * the signing key (HS256, exp) and is bound to this install (fp) — the checks
+ * loadCachedToken makes before it uses a stored token. What is stored is the
+ * VERIFIED claim set, signed again with the same key (iat/exp kept): an
+ * equivalent token that loadCachedToken accepts exactly like the original,
+ * and never the raw bytes from the network. Without a signing key nothing can
+ * be verified and nothing is stored (loadCachedToken could not use such a
+ * token anyway).
+ * @returns {string|null}
+ */
+function verifiedV1Token(token, fingerprint) {
+  const signingKey = config.license.signingKey;
+  if (!signingKey || typeof token !== 'string' || !token || token.length > 16384) return null;
+  try {
+    const payload = jwt.verify(token, signingKey, { algorithms: ['HS256'] });
+    if (!payload || typeof payload !== 'object' || payload.fp !== fingerprint) return null;
+    return jwt.sign(payload, signingKey, { algorithm: 'HS256' }); // keeps iat and exp of the payload
+  } catch {
+    return null;
+  }
+}
+
+/** Store a token returned by verifiedV1Token — never one straight from the network. */
 function saveToken(token) {
   try {
     const tokenPath = config.license.tokenPath;
@@ -226,17 +250,32 @@ function deleteToken() {
 
 // ─── Online Validation ──────────────────────────
 
+// GC_LICENSE_SERVER is an ordered list (comma separated, licenseV2.urlList):
+// the next address only after a network error, timeout or 5xx — never after
+// an answer such as 403, 422 or 429. A single address behaves as before.
 async function validateOnline(fingerprint) {
-  const res = await fetch(config.license.server, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      license_key: config.license.key,
-      hardware_fingerprint: fingerprint,
-      device_name: (() => { try { return new URL(config.app.baseUrl).hostname; } catch { return os.hostname(); } })(),
-      product_slug: PRODUCT_SLUG,
-    }),
+  const requestBody = JSON.stringify({
+    license_key: config.license.key,
+    hardware_fingerprint: fingerprint,
+    device_name: (() => { try { return new URL(config.app.baseUrl).hostname; } catch { return os.hostname(); } })(),
+    product_slug: PRODUCT_SLUG,
   });
+  const urls = v2.urlList(config.license.server);
+  let res;
+  for (let i = 0; i < urls.length; i++) {
+    const last = i === urls.length - 1;
+    try {
+      res = await fetch(urls[i], {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: requestBody,
+      });
+    } catch (err) {
+      if (last) throw err;
+      continue;
+    }
+    if (last || !v2.tryNextOnStatus(res.status)) break;
+  }
 
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
@@ -258,7 +297,9 @@ async function validateOnline(fingerprint) {
     throw Object.assign(new Error('License server returned malformed response'), { malformed: true });
   }
 
-  saveToken(data.token);
+  const token = verifiedV1Token(data.token, fingerprint);
+  if (token) saveToken(token);
+  else logger.warn('License server returned a v1 token that does not verify for this install — not stored');
 
   return {
     plan: data.license.plan,

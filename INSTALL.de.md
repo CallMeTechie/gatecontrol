@@ -175,6 +175,8 @@ Bearbeite `/opt/gatecontrol/.env`. Drei Werte sind **Pflicht**; alle anderen hab
 
 Die komplette Referenz mit WireGuard-Tuning, Rate-Limits, Timeouts, Client-Update-Repos und Lizenzkey steht in der `.env.example` im Repository.
 
+Die Adressen des Lizenzservers (`GC_LICENSE_SERVER`, `GC_LICENSE_SERVER_V2`, `GC_LICENSE_JWKS_URL`, `GC_LICENSE_EOL_URL`) sind optional und nehmen eine **kommagetrennte Liste mit Fallback**: Die nächste Adresse wird nur bei Netzfehler, Zeitüberschreitung oder 5xx gefragt, nie nach einer Antwort wie 403, 422 oder 429. Leer gelassen gelten die bisherigen Standardadressen.
+
 ### Datei editieren
 
 ```bash
