@@ -18,9 +18,9 @@
 // person may no longer sign in reaches nothing (householdSignin.activeFor).
 // During the person's quiet hours (notify_user_prefs quiet_from / quiet_to in
 // their time zone, else the server's — router.inQuietHours) no notice goes to
-// the TV: on the phone the push still arrives, silently. Only a critical push
-// with "Kritische trotzdem" on (critical_bypass) still shows, as it rings on
-// the phone too.
+// the TV: on the phone the push still arrives, silently. That holds for a
+// critical push too, even with "Kritische trotzdem" on (critical_bypass): it
+// rings through on the phone only, the TV in the living room stays quiet.
 //
 // The plugins' realtime events of Mail and the messenger (gc.events.emit for
 // the person) reach the TV's stream the same way, so an open Nachrichten page
@@ -64,11 +64,9 @@ function clip(value, max) {
   return s.length > max ? `${s.slice(0, max - 1)}…` : s;
 }
 
-/** In the person's quiet hours, the TV stays silent (only a critical push with critical_bypass on goes through). */
-function quiet(router, userId, ms, critical) {
-  const prefs = router.userPrefs(userId);
-  if (!router.inQuietHours(prefs, ms)) return false;
-  return !(critical && prefs.critical_bypass !== 0);
+/** In the person's quiet hours, the TV stays silent — critical pushes included, whatever critical_bypass says. */
+function quiet(router, userId, ms) {
+  return router.inQuietHours(router.userPrefs(userId), ms);
 }
 
 /**
@@ -83,8 +81,7 @@ function notify(notif, route, skip = []) {
   const router = require('./router');
   const skipped = new Set(skip || []);
   const ms = store.now();
-  const critical = notif.priority === 'critical';
-  const people = route.users.filter((u) => !skipped.has(u) && router.topicOn(u, notif.topic) && !quiet(router, u, ms, critical));
+  const people = route.users.filter((u) => !skipped.has(u) && router.topicOn(u, notif.topic) && !quiet(router, u, ms));
   const sessions = sessionsOf(people);
   if (!sessions.length) return 0;
   const title = clip(notif.title, TITLE_MAX);

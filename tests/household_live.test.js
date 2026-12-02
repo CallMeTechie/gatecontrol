@@ -254,24 +254,35 @@ describe('quiet hours of the signed-in person', () => {
     } finally { s.close(); }
   });
 
-  it('a critical push goes through only with "critical anyway" on, and the realtime events are unaffected', async () => {
-    const { uid, s } = await signedIn('live-krit', 'Live-TV-11');
+  const critical = (uid, title) => hub.publish({
+    eventId: MAIL, eventType: 'plugin_notice', topic: MAIL, source: 'plugin:gatecontrol-mail', priority: 'critical',
+    title, body: 'x', data: null, collapseKey: null, target: { type: 'users', ids: [uid] }, kind: null,
+  }, { rule: null, route: { users: [uid] } });
+
+  it('a critical push stays off the TV in the quiet hours, even with "critical anyway" on; the phone rings as before', async () => {
+    const { uid, phone, s } = await signedIn('live-krit', 'Live-TV-11');
     try {
-      quiet(uid, '22:00', '07:00', 'UTC', 0);
-      hub.publish({
-        eventId: MAIL, eventType: 'plugin_notice', topic: MAIL, source: 'plugin:gatecontrol-mail', priority: 'critical',
-        title: 'Kritisch aus', body: 'x', data: null, collapseKey: null, target: { type: 'users', ids: [uid] }, kind: null,
-      }, { rule: null, route: { users: [uid] } });
+      for (const bypass of [0, 1]) {
+        quiet(uid, '22:00', '07:00', 'UTC', bypass);
+        const r = critical(uid, `Kritisch ${bypass}`);
+        const d = H.deliveries(r.id).find((x) => x.token_id === phone.tokenId);
+        assert.ok(d, 'the phone still gets it');
+        assert.equal(d.silent, bypass ? 0 : 1, 'the phone rings through only with critical_bypass on');
+      }
       events.emit('gatecontrol-mail', { users: [uid], type: 'mail', data: { kind: 'changed' } });
       await s.waitFor((e) => e.event === 'plugin' && e.data.plugin === 'gatecontrol-mail');
+      await H.sleep(150);
       assert.deepEqual(notices(s), []);
-      quiet(uid, '22:00', '07:00', 'UTC', 1);
-      hub.publish({
-        eventId: MAIL, eventType: 'plugin_notice', topic: MAIL, source: 'plugin:gatecontrol-mail', priority: 'critical',
-        title: 'Kritisch an', body: 'x', data: null, collapseKey: null, target: { type: 'users', ids: [uid] }, kind: null,
-      }, { rule: null, route: { users: [uid] } });
+    } finally { s.close(); }
+  });
+
+  it('outside the quiet hours a critical push shows on the TV as before', async () => {
+    const { uid, s } = await signedIn('live-krit-wach', 'Live-TV-12');
+    try {
+      quiet(uid, '23:00', '06:00', 'UTC', 1);
+      critical(uid, 'Kritisch wach');
       const n = await s.waitFor((e) => e.event === 'household_notice');
-      assert.equal(n.data.title, 'Kritisch an');
+      assert.equal(n.data.title, 'Kritisch wach');
     } finally { s.close(); }
   });
 });
