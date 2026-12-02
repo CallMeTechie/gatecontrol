@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.331.2] — 2026-12-02
+
+### Fixes
+- cross-spawn auf 7.1.x (kritische Sicherheitslücke) (#605)
+
+---
+
 ## [1.331.1] — 2026-11-29
 
 ### Fixes
