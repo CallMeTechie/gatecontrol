@@ -39,13 +39,21 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GH_PACKAGES_TOKEN }}
 
+      # gatecontrol-gateway is private: both drift checks read it with the
+      # secret GATECONTROL_READ_TOKEN (fine-grained PAT, Contents: Read on
+      # gatecontrol-gateway). Dependabot PRs only see Dependabot secrets — the
+      # secret must exist there as well. Without it the checks fail, by design.
       - name: Vendored template drift check
         run: node scripts/check-vendored-templates.js
+        env:
+          GATECONTROL_READ_TOKEN: ${{ secrets.GATECONTROL_READ_TOKEN }}
 
       # The DNS filter engine of the gateways, mirrored for the DNS protection
       # of the VPN devices (src/services/vpnDnsFilter/VENDORED.md).
       - name: Vendored DNS filter engine drift check
         run: node scripts/check-vendored-dnsfilter.js
+        env:
+          GATECONTROL_READ_TOKEN: ${{ secrets.GATECONTROL_READ_TOKEN }}
 
       # JSON.parse keeps the last value of a duplicate key — three of them sat
       # in en.json for months without a single red test.
