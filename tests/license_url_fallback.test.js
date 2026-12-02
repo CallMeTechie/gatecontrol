@@ -299,7 +299,15 @@ describe('v1 token: only a verified token is written to disk', () => {
     routes[v1A] = answer(token);
     const info = await license.validateLicense();
     assert.equal(info.plan, 'pro');
-    assert.equal(fs.readFileSync(config.license.tokenPath, 'utf8'), token);
+    // the verified claims, signed again with the same key: equivalent to the token received
+    const stored = fs.readFileSync(config.license.tokenPath, 'utf8');
+    assert.deepEqual(jwt.verify(stored, V1_SECRET, { algorithms: ['HS256'] }), jwt.verify(token, V1_SECRET, { algorithms: ['HS256'] }));
+    assert.equal(jwt.decode(stored, { complete: true }).header.alg, 'HS256');
+    // and a restart uses it as the cached token, without asking the licence server
+    license._resetV2ForTest();
+    calls = [];
+    assert.equal((await license.validateLicense()).plan, 'pro');
+    assert.equal(calls.filter((u) => u === v1A).length, 0);
   });
 
   for (const [label, token] of [

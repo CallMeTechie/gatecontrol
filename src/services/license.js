@@ -205,12 +205,14 @@ function loadCachedToken(fingerprint, allowExpired = false) {
 }
 
 /**
- * The v1 token of an online validation, only when it verifies with the
- * signing key (HS256, exp) and is bound to this install (fp) — the checks
- * loadCachedToken makes before it uses a stored token. Without a signing key
- * nothing can be verified and nothing is stored (loadCachedToken could not
- * use such a token anyway). Nothing that arrived from the network reaches the
- * disk unverified.
+ * The v1 token of an online validation to store, only when it verifies with
+ * the signing key (HS256, exp) and is bound to this install (fp) — the checks
+ * loadCachedToken makes before it uses a stored token. What is stored is the
+ * VERIFIED claim set, signed again with the same key (iat/exp kept): an
+ * equivalent token that loadCachedToken accepts exactly like the original,
+ * and never the raw bytes from the network. Without a signing key nothing can
+ * be verified and nothing is stored (loadCachedToken could not use such a
+ * token anyway).
  * @returns {string|null}
  */
 function verifiedV1Token(token, fingerprint) {
@@ -218,7 +220,8 @@ function verifiedV1Token(token, fingerprint) {
   if (!signingKey || typeof token !== 'string' || !token || token.length > 16384) return null;
   try {
     const payload = jwt.verify(token, signingKey, { algorithms: ['HS256'] });
-    return payload && typeof payload === 'object' && payload.fp === fingerprint ? token : null;
+    if (!payload || typeof payload !== 'object' || payload.fp !== fingerprint) return null;
+    return jwt.sign(payload, signingKey, { algorithm: 'HS256' }); // keeps iat and exp of the payload
   } catch {
     return null;
   }
