@@ -226,17 +226,32 @@ function deleteToken() {
 
 // ─── Online Validation ──────────────────────────
 
+// GC_LICENSE_SERVER is an ordered list (comma separated, licenseV2.urlList):
+// the next address only after a network error, timeout or 5xx — never after
+// an answer such as 403, 422 or 429. A single address behaves as before.
 async function validateOnline(fingerprint) {
-  const res = await fetch(config.license.server, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      license_key: config.license.key,
-      hardware_fingerprint: fingerprint,
-      device_name: (() => { try { return new URL(config.app.baseUrl).hostname; } catch { return os.hostname(); } })(),
-      product_slug: PRODUCT_SLUG,
-    }),
+  const requestBody = JSON.stringify({
+    license_key: config.license.key,
+    hardware_fingerprint: fingerprint,
+    device_name: (() => { try { return new URL(config.app.baseUrl).hostname; } catch { return os.hostname(); } })(),
+    product_slug: PRODUCT_SLUG,
   });
+  const urls = v2.urlList(config.license.server);
+  let res;
+  for (let i = 0; i < urls.length; i++) {
+    const last = i === urls.length - 1;
+    try {
+      res = await fetch(urls[i], {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: requestBody,
+      });
+    } catch (err) {
+      if (last) throw err;
+      continue;
+    }
+    if (last || !v2.tryNextOnStatus(res.status)) break;
+  }
 
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));

@@ -239,6 +239,12 @@ async function readCapped(res) {
   return Buffer.concat(chunks).toString('utf8');
 }
 
+// Unlike the licence check (licenseV2.urlList: next address only after a
+// network error, timeout or 5xx), every address that does not deliver a file
+// that verifies is passed over — 404 included: "none published here" does not
+// mean none at the next address (the release asset outlives the website). The
+// file is public, signed and carries nothing about the install, so asking the
+// next address is never a decision of the server overruled.
 function eolUrls() {
   return String(config.license.eolUrl || '').split(',').map((u) => u.trim()).filter((u) => /^https:\/\//i.test(u));
 }
