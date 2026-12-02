@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.331.3] — 2026-12-02
+
+### Änderungen
+- Release: attach update.sh; setup.sh points to callmetechie.de for it (#603)
+
+---
+
 ## [1.331.2] — 2026-12-02
 
 ### Fixes
