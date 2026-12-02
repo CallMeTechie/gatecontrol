@@ -922,9 +922,10 @@ data: {"id":52,"kind":"chat","title":"Anna","body":"Bist du schon unterwegs?","a
   (`notify_user_prefs.quiet_from`/`quiet_to`, gerechnet in ihrer Zeitzone
   `tz`, sonst in der des Servers – wie `router.inQuietHours`) geht kein
   `household_notice` an den TV. Am Handy kommt der Push unverändert, nur
-  leise (`silent: true`). Ausnahme wie am Handy: ein kritischer Push
-  (`priority: "critical"`) mit „Kritische trotzdem“ (`critical_bypass`)
-  erscheint auch in der Ruhezeit. `from = to` gilt als keine Ruhezeit.
+  leise (`silent: true`). Das gilt auch für einen kritischen Push
+  (`priority: "critical"`): Mit „Kritische trotzdem“ (`critical_bypass`)
+  klingelt er nur am Handy durch, am TV erscheint in der Ruhezeit nie ein
+  Hinweis. `from = to` gilt als keine Ruhezeit.
   Die Plugin-Ereignisse (`event: plugin`, siehe unten) sind davon nicht
   betroffen.
 * Inhalt wie am Handy, sonst nichts: `title` (Absender, ≤ 120) und `body`
