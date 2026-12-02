@@ -75,10 +75,17 @@ jobs:
           sudo ip addr add 198.18.53.3/32 dev lo
           dnsmasq --version | head -1
 
+      # c8 merges the V8 coverage of all ~630 test processes in one process
+      # after the run. Since the repository is private it runs on the smaller
+      # runner (7 GB), where V8's default heap stops at ~2 GB, and on Node 24
+      # c8 died there with "heap out of memory" after all tests had passed.
+      # NODE_OPTIONS only raises the ceiling; processes started with their own
+      # --max-old-space-size (plugins, DNS filter) keep their limit.
       - name: Run tests with coverage
         run: npx c8 --reporter=text --reporter=lcov --lines 40 npm test
         env:
           NODE_ENV: test
+          NODE_OPTIONS: --max-old-space-size=4096
           # never skipped here: without dnsmasq or the addresses the test fails
           GC_TEST_DNSMASQ: required
 
