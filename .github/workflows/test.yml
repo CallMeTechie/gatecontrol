@@ -39,13 +39,21 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GH_PACKAGES_TOKEN }}
 
+      # gatecontrol-gateway is private: both drift checks read it with the
+      # secret GATECONTROL_READ_TOKEN (fine-grained PAT, Contents: Read on
+      # gatecontrol-gateway). Dependabot PRs only see Dependabot secrets — the
+      # secret must exist there as well. Without it the checks fail, by design.
       - name: Vendored template drift check
         run: node scripts/check-vendored-templates.js
+        env:
+          GATECONTROL_READ_TOKEN: ${{ secrets.GATECONTROL_READ_TOKEN }}
 
       # The DNS filter engine of the gateways, mirrored for the DNS protection
       # of the VPN devices (src/services/vpnDnsFilter/VENDORED.md).
       - name: Vendored DNS filter engine drift check
         run: node scripts/check-vendored-dnsfilter.js
+        env:
+          GATECONTROL_READ_TOKEN: ${{ secrets.GATECONTROL_READ_TOKEN }}
 
       # JSON.parse keeps the last value of a duplicate key — three of them sat
       # in en.json for months without a single red test.
@@ -67,10 +75,17 @@ jobs:
           sudo ip addr add 198.18.53.3/32 dev lo
           dnsmasq --version | head -1
 
+      # c8 merges the V8 coverage of all ~630 test processes in one process
+      # after the run. Since the repository is private it runs on the smaller
+      # runner (7 GB), where V8's default heap stops at ~2 GB, and on Node 24
+      # c8 died there with "heap out of memory" after all tests had passed.
+      # NODE_OPTIONS only raises the ceiling; processes started with their own
+      # --max-old-space-size (plugins, DNS filter) keep their limit.
       - name: Run tests with coverage
         run: npx c8 --reporter=text --reporter=lcov --lines 40 npm test
         env:
           NODE_ENV: test
+          NODE_OPTIONS: --max-old-space-size=4096
           # never skipped here: without dnsmasq or the addresses the test fails
           GC_TEST_DNSMASQ: required
 

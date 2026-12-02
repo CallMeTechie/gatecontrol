@@ -1,8 +1,11 @@
 #!/usr/bin/env node
 'use strict';
 // CI drift check: byte-compares each vendored template against the upstream
-// raw.githubusercontent.com release at the tag pinned in VENDORED.md.
-// Exits 1 on any mismatch, fetch error, or non-200 response.
+// gatecontrol-gateway release at the tag pinned in VENDORED.md.
+// gatecontrol-gateway is a private repository: the files come from the GitHub
+// contents API with the token in GATECONTROL_READ_TOKEN (fine-grained PAT,
+// Contents: Read). Without the token the check fails — it is never skipped.
+// Exits 1 on any mismatch, fetch error, non-200 response or missing token.
 // Exits 0 when all files match (prints count + tag).
 
 const https = require('node:https');
@@ -23,12 +26,39 @@ function parseTag(md) {
   return m[1];
 }
 
-function fetchRaw(url) {
+const TOKEN_VAR = 'GATECONTROL_READ_TOKEN';
+
+function readToken() {
+  const token = (process.env.GATECONTROL_READ_TOKEN || '').trim();
+  if (!token) {
+    throw new Error(
+      `${TOKEN_VAR} is not set. gatecontrol-gateway is a private repository; ` +
+      `set ${TOKEN_VAR} to a fine-grained token with "Contents: Read" on CallMeTechie/gatecontrol-gateway ` +
+      '(in CI: the Actions secret of the same name, for Dependabot PRs also as a Dependabot secret).'
+    );
+  }
+  return token;
+}
+
+function contentsUrl(tag, upstream) {
+  return `https://api.github.com/repos/CallMeTechie/gatecontrol-gateway/contents/deploy/${upstream}?ref=${encodeURIComponent(tag)}`;
+}
+
+function fetchRaw(url, token) {
   return new Promise((resolve, reject) => {
-    https.get(url, (res) => {
+    const headers = {
+      Authorization: `Bearer ${token}`,
+      Accept: 'application/vnd.github.raw',
+      'X-GitHub-Api-Version': '2022-11-28',
+      'User-Agent': 'gatecontrol-vendored-check',
+    };
+    https.get(url, { headers }, (res) => {
       if (res.statusCode !== 200) {
         res.resume();
-        reject(new Error(`HTTP ${res.statusCode} for ${url}`));
+        const hint = (res.statusCode === 401 || res.statusCode === 403 || res.statusCode === 404)
+          ? ` (check that ${TOKEN_VAR} is valid and has "Contents: Read" on gatecontrol-gateway)`
+          : '';
+        reject(new Error(`HTTP ${res.statusCode} for ${url}${hint}`));
         return;
       }
       const chunks = [];
@@ -56,13 +86,21 @@ async function main() {
     process.exit(1);
   }
 
+  let token;
+  try {
+    token = readToken();
+  } catch (e) {
+    console.error(`ERROR: ${e.message}`);
+    process.exit(1);
+  }
+
   console.log(`Checking ${VENDORED_FILES.length} vendored files against gatecontrol-gateway@${tag}…`);
 
   let failed = false;
 
   for (const { local, upstream } of VENDORED_FILES) {
     const localPath = path.join(TEMPLATES_DIR, local);
-    const url = `https://raw.githubusercontent.com/CallMeTechie/gatecontrol-gateway/${tag}/deploy/${upstream}`;
+    const url = contentsUrl(tag, upstream);
 
     let localBuf;
     try {
@@ -75,7 +113,7 @@ async function main() {
 
     let remoteBuf;
     try {
-      remoteBuf = await fetchRaw(url);
+      remoteBuf = await fetchRaw(url, token);
     } catch (e) {
       console.error(`FAIL [${local}]: Fetch error (${url}): ${e.message}`);
       failed = true;
