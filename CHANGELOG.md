@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.332.0] — 2026-12-02
+
+### Features
+- Lizenzserver-Adressen als Liste mit Fallback (#606)
+
+---
+
 ## [1.331.3] — 2026-12-02
 
 ### Änderungen
