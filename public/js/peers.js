@@ -298,7 +298,10 @@ var DT = function (k, p) { return D.t(k, p); };
   // 'oldname': the name in the VPN comes from a restored backup and the device has
   // not confirmed it since ("veraltet" — Einstellungen › VPN & Netzwerk links here)
   function oldName(p) { return !!p.hostname && p.hostname_source === 'stale'; }
-  var HINT_KEYS = ['update', 'outdated', 'expiring', 'support', 'stale', 'oldname'];
+  // 'nopsk': no WireGuard PresharedKey (services/presharedKeys.js) — the start adds one only
+  // where an app reloads the config; a downloaded config gets one by re-creating the peer
+  function noPsk(p) { return p.has_preshared_key === false; }
+  var HINT_KEYS = ['update', 'outdated', 'expiring', 'support', 'stale', 'oldname', 'nopsk'];
   function hint(k, p) {
     switch (k) {
       case 'update': return needsUpdate(p);
@@ -307,6 +310,7 @@ var DT = function (k, p) { return D.t(k, p); };
       case 'support': return hasSupport(p);
       case 'stale': return longOffline(p);
       case 'oldname': return oldName(p);
+      case 'nopsk': return noPsk(p);
       default: return false;
     }
   }
@@ -523,6 +527,7 @@ var DT = function (k, p) { return D.t(k, p); };
     if (needsUpdate(p)) out.push(h('span', { class: 'tag tag-red pl-mini', title: p.client_min_version ? L('pl.update_min', { v: p.client_min_version }) : null, text: L('pl.update_needed') }));
     else if (outdated(p)) out.push(h('span', { class: 'tag tag-amber pl-mini', title: p.client_latest_version ? L('pl.outdated_to', { v: p.client_latest_version }) : null, text: L('pl.outdated') }));
     if (p.update_channel_effective === 'beta') out.push(h('span', { class: 'tag tag-purple pl-mini', text: L('pl.beta') }));
+    if (noPsk(p)) out.push(h('span', { class: 'tag tag-amber pl-mini', title: L('pl.nopsk_title'), text: L('pl.nopsk') }));
     return out;
   }
   function subLine(p) { return [p.description, ownerName(p)].filter(Boolean).join(' · '); }

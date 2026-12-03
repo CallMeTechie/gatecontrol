@@ -1433,6 +1433,14 @@ async function restoreBackup(backup) {
     logger.warn({ directories: directoryResult.secretReentry }, 'backup restore: directory secrets from another GC_ENCRYPTION_KEY — enter them again');
   }
 
+  // Peers of the backup without a WireGuard PresharedKey get one when their app reloads the config
+  // (services/presharedKeys.js) — before wg0.conf is written; config_changed for all follows below.
+  try {
+    require('./presharedKeys').backfill();
+  } catch (err) {
+    logger.warn({ error: err.message }, 'Could not add missing PresharedKeys after restore');
+  }
+
   await peersService.rewriteWgConfig();
 
   try {
