@@ -191,7 +191,7 @@ const config = {
   releases: {
     url: env('GC_RELEASES_URL', 'https://dl.activ8.dev/callmetechie'),
     products: {
-      community: env('GC_RELEASES_PRODUCT_COMMUNITY', 'gatecontrol-client-community'),
+      community: env('GC_RELEASES_PRODUCT_COMMUNITY', 'GateControl-Community-Client'),
       pro: env('GC_RELEASES_PRODUCT_PRO', 'gatecontrol-client-pro'),
       android: env('GC_RELEASES_PRODUCT_ANDROID', 'gatecontrol-android'),
       server: env('GC_RELEASES_PRODUCT_SERVER', 'gatecontrol'),
