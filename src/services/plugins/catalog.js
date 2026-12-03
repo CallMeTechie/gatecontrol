@@ -68,19 +68,41 @@ function enabled() {
   return !OFF_WORDS.has(String(process.env.GC_PLUGIN_CATALOG || '').trim().toLowerCase());
 }
 
-/** The catalogue URL (GC_PLUGIN_CATALOG_URL or the default) — https only. */
+/** The official catalogue mirrored by ACTIV.8 (dl.activ8.dev), or null when its releases are switched off. */
+function activ8Url() {
+  const base = require('../activ8Releases').baseUrl();
+  return base ? `${base}/gatecontrol-plugins/catalog.json` : null;
+}
+
+/** The official catalogue addresses, in order: ACTIV.8, then the release asset on GitHub. */
+function defaultUrls() {
+  return [activ8Url(), DEFAULT_URL].filter(Boolean);
+}
+
+/**
+ * The catalogue URLs (GC_PLUGIN_CATALOG_URL, comma separated, or the defaults), tried in
+ * order — https only.
+ */
+function catalogUrls() {
+  const set = String(process.env.GC_PLUGIN_CATALOG_URL || '').trim();
+  const raws = set ? set.split(',').map((x) => x.trim()).filter(Boolean) : defaultUrls();
+  return raws.map((raw) => {
+    let u;
+    try { u = new URL(raw); } catch { throw new CatalogError('catalog_config', 'GC_PLUGIN_CATALOG_URL is not a URL'); }
+    if (u.protocol !== 'https:' || u.username || u.password) throw new CatalogError('catalog_config', 'GC_PLUGIN_CATALOG_URL must be an https URL without credentials');
+    return u;
+  });
+}
+
+/** The first catalogue URL (the one asked first). */
 function catalogUrl() {
-  const raw = String(process.env.GC_PLUGIN_CATALOG_URL || '').trim() || DEFAULT_URL;
-  let u;
-  try { u = new URL(raw); } catch { throw new CatalogError('catalog_config', 'GC_PLUGIN_CATALOG_URL is not a URL'); }
-  if (u.protocol !== 'https:' || u.username || u.password) throw new CatalogError('catalog_config', 'GC_PLUGIN_CATALOG_URL must be an https URL without credentials');
-  return u;
+  return catalogUrls()[0];
 }
 
 /** host[:port] values a catalogue, package or redirect URL may point to. */
 function allowedHosts() {
   const out = new Set(GITHUB_HOSTS);
-  try { out.add(catalogUrl().host.toLowerCase()); } catch { /* reported by catalogUrl() itself */ }
+  try { for (const u of catalogUrls()) out.add(u.host.toLowerCase()); } catch { /* reported by catalogUrl() itself */ }
   return out;
 }
 
@@ -605,12 +627,22 @@ let good = null;       // { at, cat }: the last catalogue that loaded — served
 let inFlight = null;
 
 async function load() {
-  const url = catalogUrl();
+  const urls = catalogUrls();
   const hosts = allowedHosts();
-  const body = await fetchRelease(url.href, { maxBytes: CATALOG_MAX_BYTES, timeoutMs: CATALOG_TIMEOUT_MS, headerMs: TIMEOUTS.catalogHeaders, hosts, what: 'catalogue' });
-  let doc;
-  try { doc = JSON.parse(body.toString('utf8')); } catch { throw new CatalogError('catalog_invalid', 'not JSON'); }
-  return validateAsync(doc, hosts);
+  // The next address when one fails (unreachable, an error answer, not a valid catalogue):
+  // ACTIV.8 first, the release asset on GitHub as the fallback.
+  for (let i = 0; i < urls.length; i++) {
+    try {
+      const body = await fetchRelease(urls[i].href, { maxBytes: CATALOG_MAX_BYTES, timeoutMs: CATALOG_TIMEOUT_MS, headerMs: TIMEOUTS.catalogHeaders, hosts, what: 'catalogue' });
+      let doc;
+      try { doc = JSON.parse(body.toString('utf8')); } catch { throw new CatalogError('catalog_invalid', 'not JSON'); }
+      return await validateAsync(doc, hosts);
+    } catch (e) {
+      if (i === urls.length - 1) throw e;
+      warnOnce.throttled(`plugin-catalog-fallback:${urls[i].host}`, { host: urls[i].host, code: e && e.code, err: e && e.message }, 'plugin catalogue not available here — trying the next address');
+    }
+  }
+  throw new CatalogError('catalog_config', 'no catalogue URL');
 }
 
 function staleOr(err, now = Date.now()) {
@@ -696,7 +728,7 @@ async function download(id, version, gcVersion, { refresh = false } = {}) {
 
 module.exports = {
   CatalogError, DEFAULT_URL, GITHUB_HOSTS, CACHE_TTL_MS,
-  enabled, catalogUrl, allowedHosts, allowedUrl, validate, validateAsync, pick, stateOf, replacing, view, detail, notesBetween, cached, get, fetchedAt, stale, lastError, errText, installable, download, fetchAllowed, fetchRelease,
+  enabled, catalogUrl, catalogUrls, defaultUrls, allowedHosts, allowedUrl, validate, validateAsync, pick, stateOf, replacing, view, detail, notesBetween, cached, get, fetchedAt, stale, lastError, errText, installable, download, fetchAllowed, fetchRelease,
   TIMEOUTS,
   CATEGORIES, ICONS,
   _setTransport(fn) { transportOverride = fn || null; },

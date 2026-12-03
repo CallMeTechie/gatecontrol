@@ -424,8 +424,19 @@ eine nicht erreichbar ist (Netzfehler, Zeitüberschreitung, Serverfehler 5xx).
 Lehnt der Lizenzserver die Lizenz ab (403) oder bittet er zu warten (429),
 gilt diese Antwort – eine weitere Adresse wird dann nicht gefragt.
 `GC_LICENSE_EOL_URL` ist schon eine solche Liste (dort wird jede Adresse
-probiert, bis eine gültige Datei liefert). Ohne Eintrag gelten die bisherigen
-Standardadressen; ändern musst du nichts.
+probiert, bis eine gültige Datei liefert). Ohne Eintrag fragt GateControl
+zuerst den Lizenzserver **ACTIV.8** (activ8.dev) und danach die alten Adressen
+auf callmetechie.de; ändern musst du nichts. Wer die Adressen selbst gesetzt hat,
+sollte `https://activ8.dev/…` an den Anfang der Liste stellen (siehe
+`.env.example`).
+
+### Woher kommen die Updates der Apps?
+
+Der GateControl-Server holt die neuesten Versionen der Windows- und Android-Apps,
+des Gateways und seine eigene Version von **dl.activ8.dev**. Die Dateien sind
+öffentlich, ein GitHub-Token (`GC_CLIENT_GITHUB_TOKEN`) ist nicht mehr nötig.
+Ist ACTIV.8 nicht erreichbar, fragt der Server wie bisher GitHub. Die Apps
+prüfen die Signatur jedes Updates weiterhin selbst.
 
 ### Produkt eingestellt: die Datei eol.json
 

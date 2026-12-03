@@ -88,13 +88,14 @@ Code: `src/services/plugins/catalog.js` · API `src/routes/api/pluginCatalog.js`
 | Environment | |
 |---|---|
 | `GC_PLUGIN_CATALOG=off` | catalogue switched off completely: no card, no request to GitHub, the API answers `enabled: false` / `catalog_disabled` |
-| `GC_PLUGIN_CATALOG_URL` | another catalogue (https only, no credentials); its host is allowed in addition to the GitHub hosts. Packages from it must still carry a trusted signature (`GC_PLUGIN_PUBKEYS` for an own key) |
+| `GC_PLUGIN_CATALOG_URL` | another catalogue, or a comma-separated list tried in order (https only, no credentials); its hosts are allowed in addition to the GitHub hosts. Packages from it must still carry a trusted signature (`GC_PLUGIN_PUBKEYS` for an own key). Default: the copy at ACTIV.8 (`https://dl.activ8.dev/callmetechie/gatecontrol-plugins/catalog.json`, from `GC_RELEASES_URL`), then the release asset on GitHub when ACTIV.8 fails or answers no valid catalogue |
 
 **Fetch** (server side): https only; the catalogue URL, every package URL and
 every redirect target must be on an allowed host — `github.com`,
 `objects.githubusercontent.com`, `release-assets.githubusercontent.com`
 (github.com answers release downloads with a 302 to one of those) plus the
-host of `GC_PLUGIN_CATALOG_URL`; anything else, `http:` or a URL with
+hosts of the catalogue URLs (`dl.activ8.dev` by default; its package links
+redirect to GitHub); anything else, `http:` or a URL with
 credentials ends the request (`catalog_redirect` / `catalog_bad_url`), the
 foreign host is never contacted. At most 5 redirects; catalogue ≤ 2 MB within
 10 s; kept in memory for 15 minutes (*Katalog neu laden* = `?refresh=1`; a

@@ -123,12 +123,12 @@ describe('urlList', () => {
   it('splits on commas, trims, drops blanks, keeps the order', () => {
     assert.deepEqual(v2.urlList(` ${B}/x , ,${A}/x,`), [`${B}/x`, `${A}/x`]);
   });
-  it('defaults stay on the current licence server', () => {
-    // the defaults must not change for existing installs
+  it('defaults: ACTIV.8 first, the old addresses of callmetechie.de as the fallback', () => {
     const src = require('fs').readFileSync(require.resolve('../config/default'), 'utf8');
-    assert.match(src, /'GC_LICENSE_SERVER', 'https:\/\/callmetechie\.de\/api\/licenses\/validate'\)/);
-    assert.match(src, /'GC_LICENSE_SERVER_V2', 'https:\/\/callmetechie\.de\/api\/v2\/licenses'\)/);
-    assert.match(src, /'GC_LICENSE_JWKS_URL', 'https:\/\/callmetechie\.de\/api\/licenses\/keys'\)/);
+    assert.match(src, /'GC_LICENSE_SERVER', 'https:\/\/activ8\.dev\/api\/licenses\/validate,https:\/\/callmetechie\.de\/api\/licenses\/validate'\)/);
+    assert.match(src, /'GC_LICENSE_SERVER_V2', 'https:\/\/activ8\.dev\/api\/v2\/licenses,https:\/\/callmetechie\.de\/api\/v2\/licenses'\)/);
+    assert.match(src, /'GC_LICENSE_JWKS_URL', 'https:\/\/activ8\.dev\/v\/callmetechie\/keys,https:\/\/callmetechie\.de\/api\/licenses\/keys'\)/);
+    assert.match(src, /https:\/\/activ8\.dev\/v\/callmetechie\/eol\/gatecontrol,https:\/\/callmetechie\.de\/api\/eol\/gatecontrol,https:\/\/github\.com/);
   });
 });
 

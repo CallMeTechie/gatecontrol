@@ -185,9 +185,24 @@ const config = {
     maxRedirects: Math.max(0, Math.min(5, envInt('GC_WEBHOOK_MAX_REDIRECTS', 3))),
   },
 
+  // Releases of the apps, the gateway and GateControl itself: delivery of ACTIV.8
+  // (public files, no token). GitHub stays the fallback when it cannot be asked.
+  // GC_RELEASES_URL=off: GitHub only, as before.
+  releases: {
+    url: env('GC_RELEASES_URL', 'https://dl.activ8.dev/callmetechie'),
+    products: {
+      community: env('GC_RELEASES_PRODUCT_COMMUNITY', 'gatecontrol-client-community'),
+      pro: env('GC_RELEASES_PRODUCT_PRO', 'gatecontrol-client-pro'),
+      android: env('GC_RELEASES_PRODUCT_ANDROID', 'gatecontrol-android'),
+      server: env('GC_RELEASES_PRODUCT_SERVER', 'gatecontrol'),
+      gateway: env('GC_RELEASES_PRODUCT_GATEWAY', 'gatecontrol-gateway'),
+    },
+  },
+
   client: {
     repoCommunity: env('GC_CLIENT_REPO_COMMUNITY', 'CallMeTechie/GateControl-Community-Client'),
     repoPro:       env('GC_CLIENT_REPO_PRO', 'CallMeTechie/GateControl-Pro-Client'),
+    // Only for the GitHub fallback of private repos; not needed while ACTIV.8 answers.
     githubToken:   env('GC_CLIENT_GITHUB_TOKEN', ''),
   },
 
@@ -227,10 +242,12 @@ const config = {
   license: {
     key: env('GC_LICENSE_KEY', ''),
     signingKey: env('GC_LICENSE_SIGNING_KEY', ''),
-    server: env('GC_LICENSE_SERVER', 'https://callmetechie.de/api/licenses/validate'),
+    // Lists (comma separated, tried in order on network errors and 5xx): ACTIV.8 first,
+    // the old addresses of callmetechie.de (which pass the requests on) second.
+    server: env('GC_LICENSE_SERVER', 'https://activ8.dev/api/licenses/validate,https://callmetechie.de/api/licenses/validate'),
     // v2: Ed25519-signed tokens. Base URL of /validate and /deactivate.
-    serverV2: env('GC_LICENSE_SERVER_V2', 'https://callmetechie.de/api/v2/licenses'),
-    jwksUrl: env('GC_LICENSE_JWKS_URL', 'https://callmetechie.de/api/licenses/keys'),
+    serverV2: env('GC_LICENSE_SERVER_V2', 'https://activ8.dev/api/v2/licenses,https://callmetechie.de/api/v2/licenses'),
+    jwksUrl: env('GC_LICENSE_JWKS_URL', 'https://activ8.dev/v/callmetechie/keys,https://callmetechie.de/api/licenses/keys'),
     // Optional pinned JWKS (JSON). When set, these are the only accepted keys.
     pubkeys: env('GC_LICENSE_PUBKEYS', ''),
     tokenPath: path.join(env('GC_DATA_PATH', '/data'), '.license-token'),
@@ -240,7 +257,7 @@ const config = {
     // key is configured. The release asset keeps working if the website is gone.
     eolFile: env('GC_LICENSE_EOL_FILE', path.join(env('GC_DATA_PATH', '/data'), 'eol.json')),
     eolUrl: env('GC_LICENSE_EOL_URL',
-      'https://callmetechie.de/api/eol/gatecontrol,https://github.com/CallMeTechie/gatecontrol/releases/download/eol/eol.json'),
+      'https://activ8.dev/v/callmetechie/eol/gatecontrol,https://callmetechie.de/api/eol/gatecontrol,https://github.com/CallMeTechie/gatecontrol/releases/download/eol/eol.json'),
   },
 };
 

@@ -6795,7 +6795,7 @@
   "plugins.lic.seats_extra": "{{n}} Personen ({{included}} inklusive, {{extra}} hinzugebucht)",
   "plugins.lic.unlimited": "unbegrenzt",
   "plugins.lic.source": "Geprüft bei",
-  "plugins.lic.source_gc": "GateControl-Lizenzserver (callmetechie.de)",
+  "plugins.lic.source_gc": "GateControl-Lizenzserver (ACTIV.8)",
   "plugins.lic.enter": "Neue Lizenznummer eingeben",
   "plugins.lic.placeholder": "GCP-XXXX-XXXX-XXXX",
   "plugins.lic.save": "Lizenz prüfen und speichern",
