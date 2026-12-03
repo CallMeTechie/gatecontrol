@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.332.1] — 2026-12-03
+
+### Fixes
+- fehlende WireGuard-PresharedKeys nachtragen (#610)
+
+---
+
 ## [1.332.0] — 2026-12-02
 
 ### Features
