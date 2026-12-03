@@ -126,7 +126,7 @@ describe('ACTIV.8 releases: update check', () => {
     assert.equal(res.body.manifest, MANIFEST);
     assert.equal(res.body.signature, 'c2lnbmF0dXJl');
     assert.deepEqual(fetched, [`${PRO}/stable/latest.json`]);
-    assert.ok(!requests.some((r) => r.url.includes('api.github.com')), 'GitHub is not asked');
+    assert.ok(!requests.some((r) => new URL(r.url).host === 'api.github.com'), 'GitHub is not asked');
   });
 
   it('never sends a GitHub token to ACTIV.8 and links the file directly', async () => {
