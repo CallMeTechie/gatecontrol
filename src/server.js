@@ -37,6 +37,10 @@ async function start() {
   // Leftovers of the removed Pi-hole integration (settings with credentials,
   // token scopes) — also when a backup from before the removal was restored.
   require('./services/piholeRemoval').atStart();
+  // WireGuard PresharedKey for peers that have none (services/presharedKeys.js) — only those whose app
+  // reloads its config; gateways and downloaded configs are left alone (warning). Before wg0.conf is
+  // written (boot.wireguard below), also after a backup without keys was restored. Best-effort.
+  try { require('./services/presharedKeys').atStart(); } catch (err) { logger.warn({ err: err.message }, 'PresharedKey backfill at start failed'); }
   await withTask('boot.seed', () => seedAdminUser());
   // Fernseher als Haushaltsgeräte (services/household.js): TVs that are still devices of a person become
   // household devices (setting on, default) — also after a backup from before was restored. Best-effort.

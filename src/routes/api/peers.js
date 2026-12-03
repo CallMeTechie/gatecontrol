@@ -26,7 +26,12 @@ function validateOwner(req, res, userId) {
   return true;
 }
 
-const stripPeer = (p) => stripFields(p, ['private_key_encrypted', 'preshared_key_encrypted']);
+// has_preshared_key: whether a peer row has a WireGuard PresharedKey (services/presharedKeys.js) — the
+// key itself never leaves. Only for rows from the database (the result of create has no such column).
+function stripPeer(p) {
+  if (!p || !Object.prototype.hasOwnProperty.call(p, 'preshared_key_encrypted')) return stripFields(p, ['private_key_encrypted']);
+  return { ...stripFields(p, ['private_key_encrypted', 'preshared_key_encrypted']), has_preshared_key: !!p.preshared_key_encrypted };
+}
 
 /** All peers by type ({ clients, gateways, total }); disabled ones included, like the licence count. */
 function peerTypeCounts() {
