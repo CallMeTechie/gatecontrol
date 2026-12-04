@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.333.0] — 2026-12-04
+
+### Features
+- ausgehandelten TLS-Schlüsselaustausch je Client-Art messen (#611)
+
+---
+
 ## [1.332.1] — 2026-12-03
 
 ### Fixes
