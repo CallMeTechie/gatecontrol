@@ -1,6 +1,6 @@
 'use strict';
 
-// Client for the licence server's v2 API (callmetechie.de).
+// Client for the licence server's v2 API (ACTIV.8, formerly callmetechie.de).
 //
 // v1 signs its tokens with HS256 and a key every customer holds — anyone can
 // mint a token. v2 signs with Ed25519 (JWS alg "EdDSA"); this module only ever

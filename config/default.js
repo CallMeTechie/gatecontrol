@@ -2,6 +2,7 @@
 
 const { randomBytes } = require('node:crypto');
 const path = require('node:path');
+const licenseDefaults = require('./licenseDefaults');
 
 function env(key, fallback) {
   const val = process.env[key];
@@ -14,6 +15,15 @@ function envInt(key, fallback) {
   if (val === undefined || val === '') return fallback;
   const n = parseInt(val, 10);
   return Number.isNaN(n) ? fallback : n;
+}
+
+// Licence server addresses: ACTIV.8 first, the website as fallback; a former
+// default in the environment gets the ACTIV.8 address in front (licenseDefaults.js).
+const licenseSupplemented = [];
+function licenseUrls(key) {
+  const r = licenseDefaults.resolve(key, process.env[key]);
+  if (r.supplemented) licenseSupplemented.push(key);
+  return r.value;
 }
 
 function envList(key, fallback) {
@@ -227,20 +237,24 @@ const config = {
   license: {
     key: env('GC_LICENSE_KEY', ''),
     signingKey: env('GC_LICENSE_SIGNING_KEY', ''),
-    server: env('GC_LICENSE_SERVER', 'https://callmetechie.de/api/licenses/validate'),
+    // Address lists (comma separated, tried in order): ACTIV.8 first, the
+    // website as fallback — defaults and the rule for configured values in
+    // config/licenseDefaults.js.
+    server: licenseUrls('GC_LICENSE_SERVER'),
     // v2: Ed25519-signed tokens. Base URL of /validate and /deactivate.
-    serverV2: env('GC_LICENSE_SERVER_V2', 'https://callmetechie.de/api/v2/licenses'),
-    jwksUrl: env('GC_LICENSE_JWKS_URL', 'https://callmetechie.de/api/licenses/keys'),
+    serverV2: licenseUrls('GC_LICENSE_SERVER_V2'),
+    jwksUrl: licenseUrls('GC_LICENSE_JWKS_URL'),
     // Optional pinned JWKS (JSON). When set, these are the only accepted keys.
     pubkeys: env('GC_LICENSE_PUBKEYS', ''),
     tokenPath: path.join(env('GC_DATA_PATH', '/data'), '.license-token'),
     // End-of-life file (docs/feature-license-eol.md): signed with a key of the
     // JWKS above. Read from this path at start, and fetched from eolUrl
     // (comma separated, tried in order; 404 = none published) while a licence
-    // key is configured. The release asset keeps working if the website is gone.
+    // key is configured. The release asset keeps working if both servers are gone.
     eolFile: env('GC_LICENSE_EOL_FILE', path.join(env('GC_DATA_PATH', '/data'), 'eol.json')),
-    eolUrl: env('GC_LICENSE_EOL_URL',
-      'https://callmetechie.de/api/eol/gatecontrol,https://github.com/CallMeTechie/gatecontrol/releases/download/eol/eol.json'),
+    eolUrl: licenseUrls('GC_LICENSE_EOL_URL'),
+    // GC_LICENSE_* variables whose former website address got the ACTIV.8 address in front (logged at start)
+    supplemented: licenseSupplemented,
   },
 };
 
