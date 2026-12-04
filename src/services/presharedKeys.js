@@ -19,8 +19,8 @@
 //                 'manual'   — no app bound: the config was downloaded (.conf / QR) into a
 //                              third-party WireGuard client that never reloads it.
 //   Skipped peers are logged as a warning and marked in the peer list (has_preshared_key
-//   false, hint "ohne PresharedKey"); new keys for them come from re-creating the peer /
-//   gateway (new config, new pairing).
+//   false, hint "ohne PresharedKey"); they get new keys with "Schlüssel erneuern"
+//   (services/peers.js rotateKeys, services/gateways.js startRekey — docs/feature-key-rotation.md).
 //
 // Idempotent: only rows without a PSK are touched, a second run finds nothing. Runs at
 // every start (atStart, before the first write of wg0.conf) and after a backup restore
@@ -59,19 +59,45 @@ function tokenUsable(t, now) {
 }
 
 /**
+ * What kind of peer this is for anything that changes its keys (the backfill
+ * here, "Schlüssel erneuern" in services/peers.js and services/gateways.js):
+ *   'gateway'  a Home Gateway — keys reach it only with a pairing or its own rekey
+ *   'app'      a regular peer with a GateControl app bound to it (api_tokens.peer_id,
+ *              scope `client`, not expired) — the app loads a changed config by itself
+ *   'manual'   no app bound: a downloaded .conf / QR in a third-party WireGuard client
+ * `peer` needs { id, peer_type }.
+ */
+function kindOf(peer, db = getDb(), now = Date.now()) {
+  if (!peer) return null;
+  if (peer.peer_type === 'gateway') return 'gateway';
+  const tokens = db.prepare('SELECT scopes, expires_at FROM api_tokens WHERE peer_id = ?').all(peer.id);
+  return tokens.some((t) => tokenUsable(t, now)) ? 'app' : 'manual';
+}
+
+/** kindOf for many peers at once (the peer list): Map peerId → 'gateway' | 'app' | 'manual'. */
+function kindsOf(peers, db = getDb(), now = Date.now()) {
+  const withApp = new Set();
+  for (const t of db.prepare('SELECT peer_id, scopes, expires_at FROM api_tokens WHERE peer_id IS NOT NULL').all()) {
+    if (tokenUsable(t, now)) withApp.add(t.peer_id);
+  }
+  const out = new Map();
+  for (const p of peers || []) {
+    out.set(p.id, p.peer_type === 'gateway' ? 'gateway' : (withApp.has(p.id) ? 'app' : 'manual'));
+  }
+  return out;
+}
+
+const ACTION_OF_KIND = { app: 'fill', gateway: 'gateway', manual: 'manual' };
+
+/**
  * Peers without a PSK, each with the reason it gets one or not.
  * → [{ id, name, peer_type, action: 'fill' | 'gateway' | 'manual' }]
  */
 function plan(db = getDb(), now = Date.now()) {
   const rows = db.prepare(`SELECT id, name, peer_type FROM peers WHERE ${MISSING} ORDER BY id`).all();
   if (!rows.length) return [];
-  const tokensOf = db.prepare('SELECT scopes, expires_at FROM api_tokens WHERE peer_id = ?');
-  return rows.map((p) => {
-    let action;
-    if (p.peer_type === 'gateway') action = 'gateway';
-    else action = tokensOf.all(p.id).some((t) => tokenUsable(t, now)) ? 'fill' : 'manual';
-    return { id: p.id, name: p.name, peer_type: p.peer_type, action };
-  });
+  const kinds = kindsOf(rows, db, now);
+  return rows.map((p) => ({ id: p.id, name: p.name, peer_type: p.peer_type, action: ACTION_OF_KIND[kinds.get(p.id)] }));
 }
 
 /**
@@ -127,4 +153,4 @@ function atStart() {
   return result;
 }
 
-module.exports = { newPresharedKey, plan, backfill, atStart, announce };
+module.exports = { newPresharedKey, kindOf, kindsOf, plan, backfill, atStart, announce };

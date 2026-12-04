@@ -568,13 +568,19 @@ PersistentKeepalive = ${peer.persistent_keepalive || 25}
  */
 let _wgRewriteChain = Promise.resolve();
 
-async function rewriteWgConfig() {
-  const task = _wgRewriteChain.then(() => _rewriteWgConfigInner()).catch(() => _rewriteWgConfigInner());
-  _wgRewriteChain = task;
+/**
+ * opts.strict: throw when wg0.conf cannot be written or `wg syncconf` fails
+ * instead of only logging it — "Schlüssel erneuern" (rotateKeys) puts the old
+ * keys back then. Without it, as always: errors are logged, never thrown.
+ */
+async function rewriteWgConfig(opts = {}) {
+  const run = () => _rewriteWgConfigInner(opts);
+  const task = _wgRewriteChain.then(run, run);
+  _wgRewriteChain = task.catch(() => {});
   return task;
 }
 
-async function _rewriteWgConfigInner() {
+async function _rewriteWgConfigInner({ strict = false } = {}) {
   const now = new Date();
   const db = getDb();
   const peers = db.prepare('SELECT * FROM peers WHERE enabled = 1').all()
@@ -640,9 +646,11 @@ async function _rewriteWgConfigInner() {
     logger.info({ peerCount: peers.length, path: realPath }, 'WireGuard config rewritten');
 
     // Sync with running interface
-    await wireguard.syncConfig();
+    const synced = await wireguard.syncConfig();
+    if (strict && synced === null) throw new Error('wg syncconf failed');
   } catch (err) {
     logger.error({ error: err.message }, 'Failed to rewrite WG config');
+    if (strict) throw err;
   }
 }
 
@@ -819,6 +827,210 @@ function batchAddTag(ids, rawTag) {
   return changed;
 }
 
+// ─── "Schlüssel erneuern" (docs/feature-key-rotation.md) ──────────────────
+// A new key pair AND a new PresharedKey, always both. Who gets them how depends
+// on the kind of peer (services/presharedKeys.js kindOf):
+//   'app'      switched at once; the app hears config_changed and loads the new config
+//   'manual'   switched at once; the admin hands out the new config (.conf / QR) —
+//              only with an explicit confirmation (the tunnel breaks until then)
+//   'gateway'  never here: services/gateways.js (startRekey / renewAccess)
+
+/** An Error with a code the routes turn into an answer. */
+function rotateError(code, message) {
+  const err = new Error(message || code);
+  err.code = code;
+  return err;
+}
+
+/** A fresh key pair + PSK, or rotateError('keygen_failed'). Nothing is changed yet. */
+async function newKeys() {
+  try {
+    // through the module (not the names taken at load), so a test can make it fail
+    const cryptoUtils = require('../utils/crypto');
+    const { privateKey, publicKey } = await cryptoUtils.generateKeyPair();
+    const presharedKey = await cryptoUtils.generatePresharedKey();
+    if (!privateKey || !publicKey || !presharedKey) throw new Error('empty key');
+    return { privateKey, publicKey, presharedKey };
+  } catch (err) {
+    logger.error({ err: err.message }, 'Generating WireGuard keys failed');
+    throw rotateError('keygen_failed', 'WireGuard keys could not be generated');
+  }
+}
+
+/** The first characters of a public key for logs and the audit trail — never the whole key. */
+function keyPrefix(publicKey) { return publicKey ? String(publicKey).substring(0, 8) + '...' : null; }
+
+/**
+ * Traffic of the old keys up to now, before they leave the interface
+ * (services/traffic.js counts per public key). Best effort.
+ */
+async function flushTraffic() {
+  try { await require('./traffic').takeSnapshot(); } catch (err) {
+    logger.debug({ err: err.message }, 'traffic snapshot before key rotation failed');
+  }
+}
+
+const SET_KEYS = `UPDATE peers SET public_key = ?, private_key_encrypted = ?, preshared_key_encrypted = ?,
+  keys_rotated_at = ?, keys_fetched_at = ?, updated_at = datetime('now') WHERE id = ?`;
+
+/**
+ * Put new keys on peer rows in one transaction, write wg0.conf (strict) and take
+ * the old public keys off the running interface. If wg0.conf or `wg syncconf`
+ * fails, every row gets its old keys back (rotateError 'wg_write_failed').
+ * items: [{ before: <peer row>, keys: { privateKey, publicKey, presharedKey } }]
+ */
+async function applyKeys(items) {
+  const db = getDb();
+  const set = db.prepare(SET_KEYS);
+  const now = db.prepare("SELECT datetime('now') AS t").get().t;
+  db.transaction(() => {
+    for (const it of items) {
+      set.run(it.keys.publicKey, encrypt(it.keys.privateKey), encrypt(it.keys.presharedKey), now, null, it.before.id);
+    }
+  })();
+  // Before the WireGuard rewrite (like update): an app still hears config_changed through the tunnel.
+  for (const it of items) announcePeerChange(it.before, getById(it.before.id));
+  try {
+    await module.exports.rewriteWgConfig({ strict: true });
+  } catch (err) {
+    db.transaction(() => {
+      for (const it of items) {
+        const b = it.before;
+        set.run(b.public_key, b.private_key_encrypted, b.preshared_key_encrypted, b.keys_rotated_at || null, b.keys_fetched_at || null, b.id);
+      }
+    })();
+    // an app that already loaded the new config loads the old one again
+    pushControl((control) => control.configChanged({ peerIds: items.map((it) => it.before.id) }));
+    await module.exports.rewriteWgConfig();
+    logger.error({ err: err.message, peerIds: items.map((it) => it.before.id) }, 'Key rotation rolled back: WireGuard config could not be written');
+    throw rotateError('wg_write_failed', 'WireGuard config could not be written - keys restored');
+  }
+  // wg syncconf does not remove peers: the old keys must go explicitly
+  for (const it of items) {
+    if (!it.before.public_key || it.before.public_key === it.keys.publicKey) continue;
+    try { await wireguard.removePeer(it.before.public_key); } catch (err) {
+      logger.warn({ err: err.message, peerId: it.before.id }, 'removing the old key from the running WireGuard interface failed');
+    }
+  }
+  return now;
+}
+
+/**
+ * "Schlüssel erneuern" for one peer (not a gateway).
+ * opts.confirmManual: required for a peer without an app (its tunnel breaks until
+ * the admin hands out the new config) — rotateError('confirm_required') otherwise.
+ * → { id, name, kind, public_key, keys_rotated_at }
+ */
+async function rotateKeys(id, { confirmManual = false } = {}) {
+  const before = getById(id);
+  if (!before) throw rotateError('not_found', 'Peer not found');
+  const kind = require('./presharedKeys').kindOf(before);
+  if (kind === 'gateway') throw rotateError('gateway', 'A gateway gets new keys through its own rekey');
+  if (kind === 'manual' && !confirmManual) throw rotateError('confirm_required', 'Peer without an app: confirmation required');
+  const keys = await newKeys();
+  await flushTraffic();
+  const at = await applyKeys([{ before, keys }]);
+  activity.log('peer_keys_rotated', `Keys of peer "${before.name}" renewed (key pair and PresharedKey)`, {
+    source: 'admin',
+    severity: 'warning',
+    details: { peerId: before.id, kind, publicKey: keyPrefix(keys.publicKey), previousPublicKey: keyPrefix(before.public_key) },
+  });
+  logger.info({ peerId: before.id, kind }, 'Peer keys rotated');
+  return { id: before.id, name: before.name, kind, public_key: keys.publicKey, keys_rotated_at: at };
+}
+
+/**
+ * "Schlüssel erneuern" for several peers: only peers with an app; peers without
+ * one and gateways are skipped (they have their own single action).
+ * → { rotated: [{ id, name }], skipped: [{ id, name, reason: 'manual' | 'gateway' }],
+ *     failed: [{ id, name, reason: 'keygen_failed' | 'wg_write_failed' }] }
+ */
+async function batchRotateKeys(ids) {
+  if (!Array.isArray(ids) || ids.length === 0) throw new Error('No IDs provided');
+  existingPeers(ids);
+  const db = getDb();
+  const placeholders = ids.map(() => '?').join(',');
+  const rows = db.prepare(`SELECT * FROM peers WHERE id IN (${placeholders}) ORDER BY name COLLATE NOCASE`).all(...ids);
+  const kinds = require('./presharedKeys').kindsOf(rows);
+  const result = { rotated: [], skipped: [], failed: [] };
+  const items = [];
+  for (const p of rows) {
+    const kind = kinds.get(p.id);
+    if (kind !== 'app') { result.skipped.push({ id: p.id, name: p.name, reason: kind }); continue; }
+    try {
+      items.push({ before: p, keys: await newKeys() });
+    } catch (err) {
+      result.failed.push({ id: p.id, name: p.name, reason: err.code || 'keygen_failed' });
+    }
+  }
+  if (items.length) {
+    await flushTraffic();
+    try {
+      await applyKeys(items);
+      for (const it of items) result.rotated.push({ id: it.before.id, name: it.before.name });
+    } catch (err) {
+      for (const it of items) result.failed.push({ id: it.before.id, name: it.before.name, reason: err.code || 'wg_write_failed' });
+    }
+  }
+  if (result.rotated.length) {
+    activity.log('batch_peers_keys_rotated', `Keys of ${result.rotated.length} peer(s) renewed: ${result.rotated.map((p) => p.name).join(', ')}`, {
+      source: 'admin',
+      severity: 'warning',
+      details: {
+        peerIds: result.rotated.map((p) => p.id),
+        publicKeys: items.filter((it) => result.rotated.some((r) => r.id === it.before.id)).map((it) => ({ peerId: it.before.id, publicKey: keyPrefix(it.keys.publicKey) })),
+        skipped: result.skipped.map((p) => ({ peerId: p.id, reason: p.reason })),
+        failed: result.failed.map((p) => ({ peerId: p.id, reason: p.reason })),
+      },
+    });
+  }
+  logger.info({ rotated: result.rotated.length, skipped: result.skipped.length, failed: result.failed.length }, 'Batch key rotation');
+  return result;
+}
+
+/**
+ * Key state of a peer for the dialogs ("WireGuard-Schlüssel", the wait for the
+ * first handshake): no secret, only the public key and times.
+ * handshake_at: epoch ms of the latest handshake of the CURRENT key (live from wg),
+ * handshake_after_rotation: one since keys_rotated_at (the new key works).
+ */
+async function keyState(id) {
+  const peer = getById(id);
+  if (!peer) return null;
+  let live = null;
+  try {
+    const st = await wireguard.getStatus();
+    live = (st.peers || []).find((x) => x.publicKey === peer.public_key) || null;
+  } catch (err) { logger.debug({ err: err.message }, 'wg status for key state unavailable'); }
+  const handshakeMs = live && live.latestHandshake ? live.latestHandshake * 1000 : 0;
+  const rotatedMs = peer.keys_rotated_at ? Date.parse(String(peer.keys_rotated_at).replace(' ', 'T') + 'Z') : 0;
+  return {
+    peer_id: peer.id,
+    name: peer.name,
+    kind: require('./presharedKeys').kindOf(peer),
+    enabled: !!peer.enabled,
+    public_key: peer.public_key,
+    has_preshared_key: !!peer.preshared_key_encrypted,
+    keys_created_at: peer.keys_rotated_at || peer.created_at || null,
+    keys_rotated_at: peer.keys_rotated_at || null,
+    keys_fetched_at: peer.keys_fetched_at || null,
+    online: !!(live && live.isOnline),
+    handshake_at: handshakeMs || null,
+    handshake_after_rotation: !!(rotatedMs && handshakeMs && handshakeMs >= rotatedMs),
+  };
+}
+
+/**
+ * The app of a peer loaded its config (GET /api/v1/client/config): marks the
+ * first load after a key rotation (step "App hat die neue Konfiguration geladen").
+ */
+function markKeysFetched(id) {
+  try {
+    getDb().prepare(`UPDATE peers SET keys_fetched_at = datetime('now')
+      WHERE id = ? AND keys_rotated_at IS NOT NULL AND (keys_fetched_at IS NULL OR keys_fetched_at < keys_rotated_at)`).run(id);
+  } catch (err) { logger.debug({ err: err.message, peerId: id }, 'marking the config load after a key rotation failed'); }
+}
+
 /**
  * Get all peer IDs owned by a user
  */
@@ -843,4 +1055,12 @@ module.exports = {
   setHostname,
   markHostnamesStale,
   peersOfOwner,
+  rotateKeys,
+  batchRotateKeys,
+  keyState,
+  markKeysFetched,
+  applyKeys,
+  newKeys,
+  keyPrefix,
+  flushTraffic,
 };

@@ -224,6 +224,8 @@ router.get('/config', async (req, res) => {
 
     const config = await peers.getClientConfig(peer.id);
     const hash = hashConfig(config);
+    // first load after "Schlüssel erneuern" (the admin's dialog shows it as a step)
+    if (peer.keys_rotated_at) peers.markKeysFetched(peer.id);
 
     res.json({ ok: true, config, hash, peerName: peer.name, internalDns: internalDns() });
   } catch (err) {

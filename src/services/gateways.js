@@ -1207,10 +1207,245 @@ function createPairingCode(peerId) {
  * the code there — which rotates once more and hands the gateway its new
  * gateway.env. Nothing with access data leaves the server here.
  */
-function renewAccess(peerId) {
+function renewAccess(peerId, { keepPendingKeys = false } = {}) {
   rotateGatewayTokens(peerId);
+  // plain "Zugang erneuern": keys still waiting for the gateway are dropped (its old
+  // tokens are gone, it can no longer fetch them); "Neu koppeln mit neuen Schlüsseln"
+  // (startRekey mode 'pairing') keeps them for redeemPairingCode
+  if (!keepPendingKeys) _clearPendingKeys(peerId);
   const { code, server, expiresAt } = createPairingCode(peerId);
   return { code, server, expiresAt };
+}
+
+// ─── "Schlüssel erneuern" for a gateway (docs/feature-key-rotation.md) ─────────
+// A new key pair + PresharedKey waits in gateway_meta.rekey_* until the gateway
+// takes it:
+//   'auto'     the gateway fetches it itself (POST /api/v1/gateway/rekey with its API
+//              token): it hears `rekey: true` in the config push / config poll / heartbeat
+//              answer. Only offered for a gateway that reports it can (heartbeat:
+//              telemetry.capabilities contains "rekey" and telemetry.config_writable is
+//              true). Not taken within REKEY_TIMEOUT_MS → dropped, the old key stays
+//              valid, activity gateway_keys_rotation_expired.
+//   'pairing'  fallback "Neu koppeln mit neuen Schlüsseln": renewAccess + setup code;
+//              the keys become active when the code is redeemed (redeemPairingCode).
+
+const REKEY_TIMEOUT_MS = Number(process.env.GC_REKEY_TIMEOUT_MS || 15 * 60 * 1000);
+const REKEY_CAPABILITY = 'rekey';
+
+function _rekeyError(code) { const err = new Error(code); err.code = code; return err; }
+
+function _clearPendingKeys(peerId) {
+  getDb().prepare(`UPDATE gateway_meta SET rekey_public_key = NULL, rekey_private_key_encrypted = NULL,
+    rekey_preshared_key_encrypted = NULL, rekey_mode = NULL, rekey_requested_at = NULL WHERE peer_id = ?`).run(peerId);
+}
+
+/**
+ * Can this gateway fetch new keys itself? From its last heartbeat.
+ * → { auto: boolean, reason: 'ok' | 'no_capability' | 'config_readonly' }
+ */
+function rekeySupport(lastHealth) {
+  let health = lastHealth;
+  if (typeof health === 'string') { try { health = JSON.parse(health); } catch { health = null; } }
+  const t = (health && health.telemetry) || {};
+  const caps = Array.isArray(t.capabilities) ? t.capabilities.filter((c) => typeof c === 'string') : [];
+  if (!caps.includes(REKEY_CAPABILITY)) return { auto: false, reason: 'no_capability' };
+  if (t.config_writable !== true) return { auto: false, reason: 'config_readonly' };
+  return { auto: true, reason: 'ok' };
+}
+
+function _rekeyRow(peerId) {
+  return getDb().prepare(`
+    SELECT p.id, p.name, p.peer_type, p.public_key, p.private_key_encrypted, p.preshared_key_encrypted,
+           p.keys_rotated_at, p.created_at, p.enabled,
+           gm.last_health, gm.last_seen_at, gm.api_token_hash, gm.push_token_encrypted,
+           gm.rekey_public_key, gm.rekey_private_key_encrypted, gm.rekey_preshared_key_encrypted,
+           gm.rekey_mode, gm.rekey_requested_at, gm.rekey_done_at, gm.rekey_expired_at
+    FROM peers p JOIN gateway_meta gm ON gm.peer_id = p.id
+    WHERE p.id = ? AND p.peer_type = 'gateway'
+  `).get(peerId);
+}
+
+/** Drop auto keys the gateway did not take in time. → true when it expired now. */
+function _expireIfDue(row, now = Date.now()) {
+  if (!row || row.rekey_mode !== 'auto' || !row.rekey_public_key || !row.rekey_requested_at) return false;
+  if (now - row.rekey_requested_at < REKEY_TIMEOUT_MS) return false;
+  const changed = getDb().prepare(`UPDATE gateway_meta SET rekey_public_key = NULL, rekey_private_key_encrypted = NULL,
+    rekey_preshared_key_encrypted = NULL, rekey_expired_at = ?
+    WHERE peer_id = ? AND rekey_mode = 'auto' AND rekey_requested_at = ?`).run(now, row.id, row.rekey_requested_at).changes;
+  if (!changed) return false;
+  try {
+    activity.log('gateway_keys_rotation_expired',
+      `Gateway "${row.name}" did not fetch its new keys within ${Math.round(REKEY_TIMEOUT_MS / 60000)} min — the old key stays valid`,
+      { source: 'system', severity: 'warning', details: { peerId: row.id, peerName: row.name, requestedAt: row.rekey_requested_at } });
+  } catch (err) { logger.warn({ err: err.message, peerId: row.id }, 'activity log write failed (gateway_keys_rotation_expired)'); }
+  logger.warn({ peerId: row.id }, 'Gateway did not fetch its new keys in time — dropped, old key stays valid');
+  return true;
+}
+
+/** Periodic sweep (src/server.js, every minute). → number of expired rekeys. */
+function expireRekeys(now = Date.now()) {
+  const rows = getDb().prepare(`SELECT p.id, p.name, gm.rekey_mode, gm.rekey_public_key, gm.rekey_requested_at
+    FROM gateway_meta gm JOIN peers p ON p.id = gm.peer_id WHERE gm.rekey_mode = 'auto' AND gm.rekey_public_key IS NOT NULL`).all();
+  let n = 0;
+  for (const r of rows) if (_expireIfDue(r, now)) n++;
+  return n;
+}
+
+/** Keys wait for THIS gateway to fetch them (config/heartbeat answers carry `rekey: true`). */
+function rekeyPending(peerId, now = Date.now()) {
+  const row = _rekeyRow(peerId);
+  if (!row || row.rekey_mode !== 'auto' || !row.rekey_public_key) return false;
+  return !_expireIfDue(row, now);
+}
+
+/**
+ * State for the dialog and the gateway list. No secret.
+ * → { can_auto, reason, mode, state: 'none' | 'pending' | 'pairing' | 'done' | 'expired',
+ *     requested_at, expires_at, done_at, expired_at, heartbeat_after_done,
+ *     has_preshared_key, keys_created_at, keys_rotated_at }
+ */
+function rekeyState(peerId, now = Date.now()) {
+  let row = _rekeyRow(peerId);
+  if (!row) return null;
+  if (_expireIfDue(row, now)) row = _rekeyRow(peerId);
+  const sup = rekeySupport(row.last_health);
+  let state = 'none';
+  if (row.rekey_public_key && row.rekey_mode === 'auto') state = 'pending';
+  else if (row.rekey_public_key && row.rekey_mode === 'pairing') state = 'pairing';
+  else if (row.rekey_done_at && (!row.rekey_expired_at || row.rekey_done_at > row.rekey_expired_at)) state = 'done';
+  else if (row.rekey_expired_at) state = 'expired';
+  return {
+    can_auto: sup.auto,
+    reason: sup.reason,
+    mode: row.rekey_mode || null,
+    state,
+    requested_at: row.rekey_requested_at || null,
+    expires_at: state === 'pending' && row.rekey_requested_at ? row.rekey_requested_at + REKEY_TIMEOUT_MS : null,
+    done_at: row.rekey_done_at || null,
+    expired_at: row.rekey_expired_at || null,
+    heartbeat_after_done: !!(row.rekey_done_at && row.last_seen_at && row.last_seen_at > row.rekey_done_at),
+    has_preshared_key: !!row.preshared_key_encrypted,
+    keys_created_at: row.keys_rotated_at || row.created_at || null,
+    keys_rotated_at: row.keys_rotated_at || null,
+  };
+}
+
+/**
+ * Admin: start "Schlüssel erneuern" for a gateway.
+ *   mode 'auto'     keys wait for the gateway (only when rekeySupport says so,
+ *                   else _rekeyError('rekey_unsupported')); push config-changed
+ *   mode 'pairing'  keys wait for the setup code: renewAccess (the access ends now)
+ *                   → { code, server, expiresAt }; setupCode false: no code, the keys
+ *                   wait for the next gateway.env of the file way
+ */
+async function startRekey(peerId, { mode = 'auto', setupCode = true } = {}) {
+  if (mode !== 'auto' && mode !== 'pairing') throw _rekeyError('invalid_mode');
+  const row = _rekeyRow(peerId);
+  if (!row) throw _rekeyError('not_a_gateway');
+  if (mode === 'auto' && !rekeySupport(row.last_health).auto) throw _rekeyError('rekey_unsupported');
+  const keys = await peers.newKeys();
+  const now = Date.now();
+  getDb().prepare(`UPDATE gateway_meta SET rekey_public_key = ?, rekey_private_key_encrypted = ?, rekey_preshared_key_encrypted = ?,
+    rekey_mode = ?, rekey_requested_at = ?, rekey_done_at = NULL, rekey_expired_at = NULL WHERE peer_id = ?`)
+    .run(keys.publicKey, encrypt(keys.privateKey), encrypt(keys.presharedKey), mode, now, peerId);
+  try {
+    activity.log('gateway_keys_rotation_requested',
+      `New keys for gateway "${row.name}" ready (${mode === 'auto' ? 'the gateway fetches them' : 'active with the setup code'})`,
+      { source: 'admin', severity: 'info', details: { peerId, peerName: row.name, mode, publicKey: peers.keyPrefix(keys.publicKey) } });
+  } catch (err) { logger.warn({ err: err.message, peerId }, 'activity log write failed (gateway_keys_rotation_requested)'); }
+  // setupCode false: a gateway without a setup page goes the file way (a new gateway.env
+  // activates the keys); its access stays until that download
+  if (mode === 'pairing' && !setupCode) return { state: rekeyState(peerId) };
+  if (mode === 'pairing') return { state: rekeyState(peerId), ...renewAccess(peerId, { keepPendingKeys: true }) };
+  // the gateway pulls its config at once and sees `rekey: true`; its config poll covers a lost push
+  Promise.resolve(module.exports.notifyConfigChanged(peerId)).catch((err) => logger.debug({ err: err.message, peerId }, 'config-changed push for rekey failed'));
+  return { state: rekeyState(peerId) };
+}
+
+/**
+ * Move waiting keys onto the gateway's peer row (inside a transaction of the caller).
+ * → the old peer row values for a rollback.
+ */
+function _activateKeys(db, row, now) {
+  db.prepare(`UPDATE peers SET public_key = ?, private_key_encrypted = ?, preshared_key_encrypted = ?,
+    keys_rotated_at = datetime('now'), keys_fetched_at = datetime('now'), updated_at = datetime('now') WHERE id = ?`)
+    .run(row.rekey_public_key, row.rekey_private_key_encrypted, row.rekey_preshared_key_encrypted, row.id);
+  db.prepare(`UPDATE gateway_meta SET rekey_public_key = NULL, rekey_private_key_encrypted = NULL, rekey_preshared_key_encrypted = NULL,
+    rekey_requested_at = NULL, rekey_done_at = ?, rekey_expired_at = NULL WHERE peer_id = ?`).run(now, row.id);
+}
+
+function _logKeysRotated(row, via) {
+  try {
+    activity.log('gateway_keys_rotated',
+      `Keys of gateway "${row.name}" renewed (key pair and PresharedKey${via === 'auto' ? ', new access tokens' : ''})`,
+      { source: via === 'auto' ? 'system' : 'admin', severity: 'warning',
+        details: { peerId: row.id, peerName: row.name, via, publicKey: peers.keyPrefix(row.rekey_public_key), previousPublicKey: peers.keyPrefix(row.public_key) } });
+  } catch (err) { logger.warn({ err: err.message, peerId: row.id }, 'activity log write failed (gateway_keys_rotated)'); }
+}
+
+/**
+ * "Neu koppeln mit neuen Schlüsseln": keys waiting for a new pairing become active
+ * now — right before a new gateway.env is built (redeemPairingCode, and the file
+ * way: POST /api/v1/peers/:id/gateway-env/rotate, the NAS set-up bundle).
+ * Synchronous for its callers; wg0.conf and the removal of the old key follow at
+ * once in the background. → true when keys were activated.
+ */
+function activatePairingKeys(peerId) {
+  const waiting = _rekeyRow(peerId);
+  if (!waiting || waiting.rekey_mode !== 'pairing' || !waiting.rekey_public_key) return false;
+  const db = getDb();
+  db.transaction(() => _activateKeys(db, waiting, Date.now()))();
+  _logKeysRotated(waiting, 'pairing');
+  (async () => {
+    await peers.rewriteWgConfig();
+    if (waiting.public_key && waiting.public_key !== waiting.rekey_public_key) await require('./wireguard').removePeer(waiting.public_key);
+  })().catch((err) => logger.error({ err: err.message, peerId }, 'WireGuard update after activating new gateway keys failed'));
+  return true;
+}
+
+/**
+ * The gateway fetches its waiting keys (POST /api/v1/gateway/rekey, its API token):
+ * the keys become active, the tokens are renewed, wg0.conf is written (strict) and
+ * the old key leaves the interface. → { envContent } — the whole gateway.env, the
+ * same format as the pairing. wg0.conf not writable → everything back as before
+ * (_rekeyError('wg_write_failed'), the keys keep waiting).
+ */
+async function completeRekey(peerId) {
+  const db = getDb();
+  if (!rekeyPending(peerId)) throw _rekeyError('no_rekey_pending');
+  await peers.flushTraffic();
+  const row = _rekeyRow(peerId);
+  if (!row || row.rekey_mode !== 'auto' || !row.rekey_public_key) throw _rekeyError('no_rekey_pending');
+  const { apiToken, apiTokenHash, pushToken, pushTokenEncrypted } = generateTokens();
+  const now = Date.now();
+  db.transaction(() => {
+    _activateKeys(db, row, now);
+    db.prepare('UPDATE gateway_meta SET api_token_hash = ?, push_token_encrypted = ?, needs_repair = 0 WHERE peer_id = ?')
+      .run(apiTokenHash, pushTokenEncrypted, peerId);
+  })();
+  try {
+    await peers.rewriteWgConfig({ strict: true });
+  } catch (err) {
+    db.transaction(() => {
+      db.prepare(`UPDATE peers SET public_key = ?, private_key_encrypted = ?, preshared_key_encrypted = ?, keys_rotated_at = ?,
+        keys_fetched_at = NULL WHERE id = ?`).run(row.public_key, row.private_key_encrypted, row.preshared_key_encrypted, row.keys_rotated_at || null, peerId);
+      db.prepare(`UPDATE gateway_meta SET api_token_hash = ?, push_token_encrypted = ?, rekey_public_key = ?, rekey_private_key_encrypted = ?,
+        rekey_preshared_key_encrypted = ?, rekey_requested_at = ?, rekey_done_at = NULL WHERE peer_id = ?`)
+        .run(row.api_token_hash, row.push_token_encrypted, row.rekey_public_key, row.rekey_private_key_encrypted,
+          row.rekey_preshared_key_encrypted, row.rekey_requested_at, peerId);
+    })();
+    await peers.rewriteWgConfig();
+    logger.error({ err: err.message, peerId }, 'Gateway rekey rolled back: WireGuard config could not be written');
+    throw _rekeyError('wg_write_failed');
+  }
+  if (row.public_key && row.public_key !== row.rekey_public_key) {
+    try { await require('./wireguard').removePeer(row.public_key); } catch (err) {
+      logger.warn({ err: err.message, peerId }, 'removing the old gateway key from the running WireGuard interface failed');
+    }
+  }
+  _logKeysRotated(row, 'auto');
+  logger.info({ peerId }, 'Gateway fetched its new keys');
+  return { envContent: buildEnvForPeer(peerId, apiToken, pushToken) };
 }
 
 /** State of the current pairing code of a gateway (assistant: "geht von selbst weiter"). */
@@ -1260,6 +1495,9 @@ function redeemPairingCode(rawCode, sourceIp) {
   const row = db.prepare('SELECT peer_id FROM gateway_pairing_codes WHERE code_hash=?').get(codeHash);
   const peerId = row.peer_id;
   const peer = db.prepare('SELECT name FROM peers WHERE id=?').get(peerId);
+
+  // "Neu koppeln mit neuen Schlüsseln": the waiting keys go into the gateway.env below
+  activatePairingKeys(peerId);
 
   // Rotate tokens — same effect as a manual "Download Config" click.
   // The previously running gateway (if any) is forcibly disconnected.
@@ -1439,6 +1677,14 @@ module.exports = {
   buildEnvForPeer,
   createPairingCode,
   renewAccess,
+  REKEY_TIMEOUT_MS,
+  rekeySupport,
+  rekeyPending,
+  rekeyState,
+  startRekey,
+  completeRekey,
+  expireRekeys,
+  activatePairingKeys,
   pairingState,
   redeemPairingCode,
   cleanupExpiredPairingCodes,

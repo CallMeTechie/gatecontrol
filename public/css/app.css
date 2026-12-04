@@ -10569,3 +10569,66 @@ a.gwp-mrow-n{color:var(--teal)}
   .up-pf-row{grid-template-columns:minmax(0, 1fr) auto}
   .up-pf-label{grid-column:1 / -1}
 }
+
+/* ─── "Schlüssel erneuern" (public/js/peers.js, gateway-manage.js; docs/feature-key-rotation.md) ─── */
+.modal-head .mi.warn{color:var(--amber); background:var(--amber-bg)}
+.gwm-warn.red{background:var(--red-bg); border-color:var(--red-bd)}
+.gwz-wait.fail{color:var(--text); border-color:var(--red-bd); background:var(--red-bg)}
+.gwz-wait.fail .gwz-spin{animation:none; border-color:var(--red); background:var(--red)}
+.gwz-wait.kr-idle{border-style:dashed}
+.gwz-wait.kr-idle .gwz-spin, .gwz-spin.kr-stop{animation:none}
+.wg-config b{color:var(--text); font-weight:600}
+.kr-sec{border:1px solid var(--line); border-radius:var(--r-sm); background:var(--surface); padding:12px 14px; display:flex; flex-direction:column; gap:8px}
+.kr-sec-row{display:flex; align-items:center; gap:10px; flex-wrap:wrap}
+.kr-sec-row .kr-facts{flex:1 1 220px; min-width:0; font-size:12.5px; color:var(--muted); line-height:1.5}
+.kr-sec-row .kr-facts b{color:var(--text); font-weight:600}
+.kr-sec-row .kr-facts b.kr-missing{color:var(--amber)}
+.kr-sec-row .btn svg{margin-right:6px; vertical-align:-2px}
+.kr-facts code{font-size:11.5px; color:var(--text)}
+.kr-label-tag{margin-left:6px}
+.kv .v.kr-missing-v{color:var(--amber)}
+.kr-list{list-style:none; margin:0 0 14px; padding:0; display:flex; flex-direction:column; gap:8px}
+.kr-list li{display:flex; gap:10px; align-items:flex-start; font-size:13px; line-height:1.5}
+.kr-list li svg{width:16px; height:16px; flex:none; margin-top:2px; color:var(--teal)}
+.kr-list li.w svg{color:var(--amber)}
+.kr-list li.r svg{color:var(--red)}
+.kr-list li span{color:var(--muted)}
+.kr-list li b{color:var(--text); font-weight:600}
+.kr-kind{display:flex; align-items:center; gap:10px; padding:10px 12px; border:1px solid var(--line); border-radius:10px; background:var(--chip); margin-bottom:14px; font-size:13px}
+.kr-kind .uav{width:32px; height:32px; border-radius:9px; display:grid; place-items:center; flex:none}
+.kr-kind .uav svg{width:16px; height:16px}
+.kr-kind small{display:block; color:var(--faint); font-size:12px}
+.kr-steps{list-style:none; margin:0; padding:0; display:flex; flex-direction:column; border:1px solid var(--line); border-radius:var(--r-sm); overflow:hidden}
+.kr-steps li{display:flex; gap:12px; align-items:flex-start; padding:11px 14px; font-size:13px; background:var(--surface)}
+.kr-steps li + li{border-top:1px solid var(--line)}
+.kr-steps .n{width:22px; height:22px; border-radius:50%; display:grid; place-items:center; flex:none; font:700 11px var(--font-mono); border:1px solid var(--line-2); color:var(--muted)}
+.kr-steps li.done .n{background:var(--teal); border-color:var(--teal); color:var(--btn-text)}
+.kr-steps li.now .n{border-color:var(--teal); color:var(--teal)}
+.kr-steps li.now{background:var(--teal-soft)}
+.kr-steps li.fail .n{background:var(--red); border-color:var(--red); color:#fff}
+.kr-steps small{display:block; color:var(--faint); font-size:12px}
+.kr-mix{display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:14px}
+.kr-mix > div{border:1px solid var(--line); border-radius:10px; padding:10px 12px; background:var(--surface)}
+.kr-mix .n{font:800 22px var(--font-display)}
+.kr-mix .ok .n{color:var(--teal)}
+.kr-mix .skip .n{color:var(--amber)}
+.kr-mix .l{font-size:12px; color:var(--muted)}
+.kr-names{margin:6px 0 0; padding-left:18px; font-size:12.5px; color:var(--muted)}
+.kr-qr{display:grid; grid-template-columns:200px 1fr; gap:16px; align-items:start}
+.kr-qr-img{width:200px; height:200px; background:#fff; border-radius:10px; padding:10px; box-sizing:border-box}
+.kr-qr-side{display:flex; flex-direction:column; gap:10px; min-width:0}
+.kr-res{list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:6px}
+.kr-res li{display:flex; align-items:center; gap:10px; padding:8px 10px; border:1px solid var(--line); border-radius:10px; background:var(--surface); font-size:13px}
+.kr-res li .nm{flex:1; min-width:0; font-weight:600; overflow-wrap:anywhere}
+.kr-res li .st{font-size:12px; color:var(--muted)}
+.kr-res .gwz-spin{width:14px; height:14px}
+.kr-dialog .modal-body.kr-col, .kr-dialog .gwm-rk-col{display:flex; flex-direction:column; gap:12px}
+.kr-dialog .kr-m0{margin:0}
+.kr-dialog .zn-dialog-msg{margin:0 0 12px}
+.kr-dialog .zn-dialog-msg.kr-m0{margin:0}
+.kr-dialog .kr-mb{margin-bottom:14px}
+.kr-dialog .kr-mb10{margin:0 0 10px}
+@media (max-width:640px){
+  .kr-qr{grid-template-columns:1fr}
+  .kr-mix{grid-template-columns:1fr}
+}

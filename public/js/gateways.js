@@ -325,6 +325,13 @@
   }
   // "Gerät & Software" (was "Versionen & System"): the everyday facts on top,
   // the technical rows in <details> "Technische Details" (open state kept per gateway).
+  // 'YYYY-MM-DD HH:MM:SS' (UTC, SQLite datetime) → a local date, or null
+  function keysDate(v) {
+    if (!v) return null;
+    var ms = new Date(String(v).replace(' ', 'T') + (/Z|[+-]\d\d:?\d\d$/.test(String(v)) ? '' : 'Z')).getTime();
+    if (isNaN(ms)) return null;
+    try { return new Date(ms).toLocaleDateString(document.documentElement.lang || undefined, { day: '2-digit', month: '2-digit', year: 'numeric' }); } catch (e) { return new Date(ms).toISOString().slice(0, 10); }
+  }
   function deviceCard(g) {
     var t = (g.health && g.health.telemetry) || {}, h = g.health || {};
     var c = cardFrame(T('gwp.dev.title', 'Gerät & Software'), null, 'dev', 'gwo-dev');
@@ -353,6 +360,12 @@
     var dg = shortDigest(t); if (dg) upd.push(TT('gwp.dev.image', { digest: dg }));
     body.appendChild(kvRow(T('gwp.dev.updated', 'Letztes Update'), upd.join(' · ')));
     if (g.vpn_cert) body.appendChild(kvRow(T('gwp.dev.vpn_cert', 'Zertifikat für die Namen'), vpnCertVal(g.vpn_cert)));
+    // WireGuard keys ("Schlüssel erneuern", docs/feature-key-rotation.md)
+    if (g.has_preshared_key != null) {
+      body.appendChild(kvRow(T('gwp.keys.psk', 'PresharedKey'), T(g.has_preshared_key ? 'gwp.keys.psk_present' : 'gwp.keys.psk_missing'), g.has_preshared_key ? null : 'kr-missing-v'));
+      var kd = keysDate(g.keys_created_at);
+      if (kd) body.appendChild(kvRow(T('gwp.keys.created', 'Schlüssel erzeugt'), TT(g.keys_rotated_at ? 'gwp.keys.created_rotated' : 'gwp.keys.created_pairing', { date: kd })));
+    }
     var d = el('details', 'gwo-tech'); d.open = !!techOpen[g.peer_id];
     d.addEventListener('toggle', function () { techOpen[g.peer_id] = d.open; });
     var sum = el('summary', null, T('gwp.dev.tech', 'Technische Details')); sum.dataset.fk = 'gwo-tech'; d.appendChild(sum);
@@ -525,6 +538,8 @@
     }
     var setupDone = !!tel0.state_dir_writable;
     chips.appendChild(tagEl(setupDone ? 'green' : 'amber', T(setupDone ? 'gwp.head.au_on' : 'gwp.head.au_off'), true));
+    // no WireGuard PresharedKey: Mehr › "Schlüssel erneuern …" gives it one (gateway-manage.js)
+    if (g.has_preshared_key === false) { var np = tagEl('amber', T('gwp.keys.nopsk', 'ohne PSK')); np.classList.add('pl-mini'); np.title = T('gwp.keys.nopsk_title', ''); chips.appendChild(np); }
     left.appendChild(chips);
     ph.appendChild(left);
 

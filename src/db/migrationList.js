@@ -4505,6 +4505,30 @@ const migrations = [
       ALTER TABLE users ADD COLUMN household_signin INTEGER NOT NULL DEFAULT 0;`,
     detect: (db) => tableExists(db, 'household_sessions') && hasColumn(db, 'users', 'household_signin'),
   },
+  {
+    version: 166,
+    name: 'key_rotation',
+    // "Schlüssel erneuern" (services/peers.js rotateKeys, services/gateways.js startRekey,
+    // docs/feature-key-rotation.md): new key pair + PresharedKey on demand.
+    //   peers.keys_rotated_at               when the keys were last renewed (UTC, datetime('now')); NULL = since creation
+    //   peers.keys_fetched_at               first config load of the app after that (GET /api/v1/client/config)
+    //   gateway_meta.rekey_*                keys waiting for the gateway: the public key, private key and PSK
+    //                                       (encrypted like peers), mode 'auto' (the gateway fetches them with
+    //                                       POST /api/v1/gateway/rekey, 15 min) or 'pairing' (active when the setup
+    //                                       code is redeemed), requested / done / expired (epoch ms)
+    sql: `
+      ALTER TABLE peers ADD COLUMN keys_rotated_at TEXT;
+      ALTER TABLE peers ADD COLUMN keys_fetched_at TEXT;
+      ALTER TABLE gateway_meta ADD COLUMN rekey_public_key TEXT;
+      ALTER TABLE gateway_meta ADD COLUMN rekey_private_key_encrypted TEXT;
+      ALTER TABLE gateway_meta ADD COLUMN rekey_preshared_key_encrypted TEXT;
+      ALTER TABLE gateway_meta ADD COLUMN rekey_mode TEXT;
+      ALTER TABLE gateway_meta ADD COLUMN rekey_requested_at INTEGER;
+      ALTER TABLE gateway_meta ADD COLUMN rekey_done_at INTEGER;
+      ALTER TABLE gateway_meta ADD COLUMN rekey_expired_at INTEGER;`,
+    detect: (db) => hasColumn(db, 'peers', 'keys_rotated_at') && hasColumn(db, 'peers', 'keys_fetched_at')
+      && hasColumn(db, 'gateway_meta', 'rekey_public_key') && hasColumn(db, 'gateway_meta', 'rekey_expired_at'),
+  },
 ];
 
 module.exports = { migrations };

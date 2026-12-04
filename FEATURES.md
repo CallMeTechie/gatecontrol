@@ -37,6 +37,7 @@ Detailed documentation for all features. For the complete feature overview, see 
 - [Prometheus Metrics Export](#prometheus-metrics-export)
 - [Circuit Breaker](#circuit-breaker)
 - [Batch Operations](#batch-operations)
+- [Renew Keys (Schlüssel erneuern)](#renew-keys-schlüssel-erneuern)
 - [Peer Groups](#peer-groups)
 - [Request Mirroring](#request-mirroring)
 - [Mobile Sidebar](#mobile-sidebar)
@@ -1913,3 +1914,39 @@ GateControl has one UI theme, **Aurora** (Bricolage Grotesque / Hanken Grotesk /
 JetBrains Mono, teal accent) with a dark and a light mode (toggle in the top bar,
 remembered per browser). The former Classic (`default`) and Pro (`pro`) themes were
 removed; `GC_DEFAULT_THEME` is ignored.
+
+---
+
+## Renew Keys (Schlüssel erneuern)
+
+A new WireGuard key pair **and** a new PresharedKey for a peer or a gateway — always both. Admin only, in a browser session (an API token gets `403 session_required`). Full description and the gateway API contract: [docs/feature-key-rotation.md](docs/feature-key-rotation.md).
+
+### Where
+
+- Peers: "⋯" menu of a device, the section "WireGuard-Schlüssel" of the edit dialog, the bulk bar ("Schlüssel erneuern …"), the attention chip "N ohne PresharedKey" (`#hints=nopsk`)
+- Gateways: detail view › More › Manage › "Schlüssel erneuern …" (before "Zugang erneuern …")
+
+### How
+
+| Kind | What happens |
+|------|--------------|
+| Peer with the app | switched at once; `config_changed` to the app; the dialog waits for the config load and the first handshake with the new key (hint after 5 min) |
+| Peer without the app | warning + required check box; then QR / copy / download of the new config (the tunnel breaks until it is on the device) |
+| Bulk | only peers with the app; peers without it and gateways are skipped and listed |
+| Gateway, automatic | new keys wait; the gateway fetches them with `POST /api/v1/gateway/rekey` (offered only when its heartbeat reports the capability `rekey` and a writable config folder); not fetched within 15 min → dropped, the old key stays |
+| Gateway, fallback | "Neu koppeln mit neuen Schlüsseln": like "Zugang erneuern" with a setup code; the new keys become active when the code is redeemed (or with the next gateway.env of the file way) |
+
+The old public key is removed from the running interface explicitly (`wg syncconf` does not remove peers). If wg0.conf cannot be written, the old keys are restored. Traffic per peer stays correct: a key new on the interface counts from 0, a key that left subtracts nothing.
+
+### API
+
+```
+POST /api/v1/peers/:id/rotate-keys            { confirm_manual: true }  (required for a peer without the app)
+POST /api/v1/peers/batch                      { action: "rotate-keys", ids: [..] } → { rotated, skipped, failed }
+GET  /api/v1/peers/:id/keys                   key state (no secret)
+GET  /api/v1/gateways/:id/rekey               state of a gateway's renewal
+POST /api/v1/gateways/:id/rotate-keys         { mode: "auto" | "pairing", setup_code }
+POST /api/v1/gateway/rekey                    (gateway API token) → { envContent }
+```
+
+Audit events (severity warning, only a prefix of the public key): `peer_keys_rotated`, `batch_peers_keys_rotated`, `gateway_keys_rotated`; also `gateway_keys_rotation_requested` and `gateway_keys_rotation_expired`.
