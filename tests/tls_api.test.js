@@ -40,6 +40,9 @@ test('GET /tls/status, preflight and retry', async () => {
 
   let res = await agent.get('/api/v1/tls/status').expect(200);
   assert.equal(res.body.ok, true);
+  // TLS key exchange counters (services/tlsGroups.js): no Caddy module in tests
+  assert.deepEqual(Object.keys(res.body.key_exchange).sort(), ['available', 'clients', 'since', 'total']);
+  assert.equal(res.body.key_exchange.available, false);
   const h = res.body.hosts.find((x) => x.host === 'web.example.com');
   assert.ok(h, 'host listed');
   assert.equal(h.state, 'paused'); assert.equal(h.kind, 'acme'); assert.equal(h.route_id, created.body.route.id);

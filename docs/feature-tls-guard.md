@@ -202,7 +202,7 @@ Alle Zustandsänderungen veröffentlichen `eventBus.publish('tls', { host, state
 
 | Methode | Pfad | Body | Antwort |
 |---|---|---|---|
-| GET | `/tls/status` | – | `{ ok, hosts: TlsHost[], summary, settings: { max_attempts } }` |
+| GET | `/tls/status` | – | `{ ok, hosts: TlsHost[], summary, settings: { max_attempts }, key_exchange }` (siehe „TLS-Schlüsselaustausch“) |
 | GET | `/tls/preflight/:host` | – | `{ ok, result: Preflight }` (nur Prüfung) |
 | POST | `/tls/:host/retry` | – | `{ ok, status: TlsHost }` oder 409 `{ ok:false, code:'PREFLIGHT_FAILED', result }` |
 | PUT | `/settings/tls` | `{ max_attempts }` | `{ ok, max_attempts }` (Scope `settings`, in `settings/security.js`) |
@@ -274,6 +274,61 @@ not_after, days_left }` und je Host `host.tls_problem: boolean` (ein Eintrag
   (80, 443, 8080, 8443, 8000, 8081, 3000, 5000, 8096, 32400, 9000, 8123, 631)
   → HTTPS-Eintrag mit Ziel-Port, `backend_https` bei 443/8443; andere → TCP mit
   Ziel-Port und vorgeschlagenem Listen-Port; weitere Ports als Auswahl.
+
+## TLS-Schlüsselaustausch (Post-Quanten-Messung)
+
+Frage: Handeln die Clients (Android-App, Android TV, Windows/Linux-Client,
+Gateways, Browser) beim HTTPS-Zugriff den hybriden Post-Quanten-
+Schlüsselaustausch `X25519MLKEM768` aus? TLS terminiert Caddy, Node sieht die
+Verbindung nicht.
+
+**Warum ein eigenes Caddy-Modul:** Caddy v2.11.9 kennt keinen Platzhalter für
+die ausgehandelte Gruppe. `getTLSReplacement` in
+`modules/caddyhttp/replacer.go` liefert unter `{http.request.tls.*}` nur
+`version`, `cipher_suite`, `resumed`, `proto`, `proto_mutual`, `server_name`,
+`ech` und `client.*`; auch das Access-Log (`LoggableTLSConnState` in
+`modules/caddyhttp/marshalers.go`) schreibt keine Gruppe. Go führt sie seit
+1.25 öffentlich als `tls.ConnectionState.CurveID` (Builder-Image: Go 1.26).
+
+**Caddy:** `http.handlers.gc_tls_group` (`caddy-plugins/mirror/tlsgroup.go`,
+im vorhandenen Mirror-Plugin) **setzt** den Request-Header `X-Gc-Tls-Group`
+auf den Namen der Gruppe (`X25519MLKEM768`, `X25519`, `CurveP256`, …) und
+ersetzt dabei eine mitgeschickte Kopie; ohne TLS oder ohne Schlüsselaustausch
+(`CurveID` 0) löscht er den Header. `caddyConfig.js` (`tlsGroupHandlers()`)
+setzt den Handler direkt vor den `reverse_proxy` zur Node-App — nur auf dem
+Verwaltungs-Host (`GC_BASE_URL`, `server.<zone>`/`gc-server.<zone>`) und dem
+Portal, also dort, wo Client-API (`/api/v1/client/…`), Gateway-API
+(`/api/v1/gateway/…`) und Browser ankommen. Routen-Hosts bekommen ihn nicht.
+Hat das Caddy-Binary das Modul nicht (`caddy list-modules`, einmal je Prozess;
+`GC_TLS_GROUP_ENGINE=1|0` erzwingt es), bleibt die Konfiguration unverändert.
+Die Security-CI prüft, dass das Image das Modul enthält.
+
+**Server:** `src/services/tlsGroups.js` zählt jede Anfrage mit dem Header
+(Middleware in `app.js` nach den statischen Dateien, `/route-auth` ausgenommen)
+je **Client-Art** und **Gruppe** — nur Zähler im Speicher, seit dem Start des
+Prozesses, keine Adressen, keine Peer-, Benutzer- oder Host-Namen.
+
+- Client-Art: Pfad `/api/v1/gateway/…` → `gateway`; sonst aus
+  `X-Client-Platform`/`X-Client-Type` (die die Apps ohnehin senden):
+  `android-tv`, `android`, `windows` (auch `win32`), `linux`, `macos` (auch
+  `darwin`); andere App-Kennungen → `other`; ohne Kennung → `browser`.
+- Gruppe: nur die bekannten Namen (`X25519MLKEM768`, `SecP256r1MLKEM768`,
+  `SecP384r1MLKEM1024`, `X25519`, `CurveP256`, `CurveP384`, `CurveP521`), alles
+  andere → `other`. Damit ist die Zahl der Zähler fest begrenzt.
+- Gezählt werden Anfragen, nicht Verbindungen; ein Neustart setzt zurück.
+
+`GET /api/v1/tls/status` liefert dazu
+
+```ts
+type KeyExchange = { available: boolean /* Modul im Caddy-Binary */; since: string; total: number;
+  clients: { client: string; total: number; pq: number /* davon hybrid PQ */;
+             groups: { group: string; count: number; pq: boolean }[] }[] };
+```
+
+**Anzeige:** eine Zeile unter der Tabelle der Zertifikatsseite, z. B.
+„TLS-Schlüsselaustausch seit dem Start: Android 12× X25519MLKEM768, 3× X25519 ·
+Browser 40× X25519MLKEM768“. Ohne Modul ist die Zeile ausgeblendet. Keine
+Domains oder Server-Adressen. Texte: `tls.kex_*`.
 
 ## Sprachschlüssel
 

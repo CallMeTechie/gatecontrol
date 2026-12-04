@@ -65,6 +65,9 @@
   </div>
 </div>
 
+{# TLS key exchange per client type (services/tlsGroups.js): one line, filled by certificates.js; hidden without the Caddy module #}
+<p class="page-meta tg-kex" id="tg-kex" style="margin-top:10px" hidden></p>
+
 {% include "partials/tls-i18n.njk" %}
 {% endblock %}
 
