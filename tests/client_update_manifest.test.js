@@ -27,6 +27,8 @@ const MANIFEST = '{"schema":1,"product":"pro","version":"1.22.0","fileName":"Gat
 const SIGNATURE = 'c2lnbmF0dXJlLWJ5dGVz' + 'A'.repeat(64) + '==';
 
 const DL = 'https://dl.activ8.dev/callmetechie';
+/** The host name of a URL (exact compare, never a substring), or null. */
+const hostOf = (u) => { try { return new URL(u).hostname; } catch { return null; } };
 
 /** A latest.json of ACTIV.8 (`files` as published: name, size, checksum, public). */
 function release(extraFiles = [], { withSigned = true, tag = 'v1.22.0', product = 'gatecontrol-client-pro' } = {}) {
@@ -109,7 +111,7 @@ describe('update check: signed manifests', () => {
     assert.equal(res.body.downloadUrl, fileUrl(rel, 'GateControl.Pro.Client.Setup.1.22.0.exe'));
     // never credentials, never GitHub's API
     assert.ok(requests.every(r => !r.headers.Authorization));
-    assert.ok(requests.every(r => !r.url.includes('api.github.com')));
+    assert.ok(requests.every(r => hostOf(r.url) !== 'api.github.com'));
 
     // cached with the release: a second check fetches nothing new
     const before = requests.length;
@@ -149,7 +151,7 @@ describe('update check: signed manifests', () => {
     routes[fileUrl(rel, 'update-manifest.json.sig')] = { body: SIGNATURE };
     const res = await check();
     assert.equal(res.body.manifest, undefined);
-    assert.ok(!requests.some(r => r.url.startsWith('https://evil.example')));
+    assert.ok(!requests.some(r => hostOf(r.url) === 'evil.example'));
   });
 
   it('omits manifest fields for releases without signed assets (old releases)', async () => {

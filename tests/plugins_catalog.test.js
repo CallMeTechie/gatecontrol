@@ -278,7 +278,7 @@ describe('download (stubbed transport)', () => {
       routes.set(e.url, { status: 302, location });
       fetched.length = 0;
       await assert.rejects(catalog.download('hello', '1.0.0', GCV), (err) => err.code === 'catalog_redirect', location);
-      assert.ok(!fetched.some((u) => !/^https:\/\/dl\.activ8\.dev\//.test(u)), fetched.join(' '));
+      assert.ok(fetched.every((u) => { const x = new URL(u); return x.protocol === 'https:' && x.hostname === 'dl.activ8.dev'; }), fetched.join(' '));
     }
     routes.set(e.url, { status: 302, location: e.url });
     await assert.rejects(catalog.download('hello', '1.0.0', GCV), (err) => err.code === 'catalog_redirect');

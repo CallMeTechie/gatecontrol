@@ -115,7 +115,7 @@ describe('ops UI: templates', () => {
     const UPDATE_SH = 'https://dl.activ8.dev/callmetechie/gatecontrol/latest/update.sh';
     assert.ok(SETTINGS_TPL.includes(`curl -fsSLO {{ updateShUrl or '${UPDATE_SH}' }}`));
     assert.match(SETTINGS_TPL, /<pre class="st-pre" id="st-ush-cmd" hidden>/);
-    assert.doesNotMatch(SETTINGS_TPL, /raw\.githubusercontent\.com/);
+    assert.equal(SETTINGS_TPL.indexOf('githubusercontent'), -1, 'no GitHub address in the template');
     for (const f of ['INSTALL.md', 'INSTALL.de.md']) assert.ok(read(f).includes(`curl -fsSLO ${UPDATE_SH}`), f + ': same command as the install guide');
   });
   it('dashboard: hidden "Was ist neu" strip before the health tiles', () => {

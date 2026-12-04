@@ -1283,15 +1283,23 @@
     return 'PATH=/usr/local/bin:$PATH GATEWAY_STATE_DIR=' + d + '/gateway-state GC_GW_COMPOSE_DIR=' + d + ' bash ' + d + '/update.sh';
   }
 
+  /** The installer's link of the server (https, parsed; nothing a shell would read) — else the default. */
+  function safeScriptUrl(raw) {
+    if (typeof raw !== 'string' || raw.length > 500 || /[\s"'`$\\;&|<>(){}]/.test(raw)) return INSTALL_SCRIPT_URL;
+    let u;
+    try { u = new URL(raw); } catch (e) { return INSTALL_SCRIPT_URL; }
+    return u.protocol === 'https:' && !u.username && !u.password && u.hostname && u.href === raw ? raw : INSTALL_SCRIPT_URL;
+  }
+
   /** Proxmox: the one-line LXC installer with a pairing code (`scriptUrl`: the server's link, else the default). */
   function pairingCommand(token, scriptUrl) {
-    const url = typeof scriptUrl === 'string' && /^https:\/\/[^\s"'`$\\]+$/.test(scriptUrl) ? scriptUrl : INSTALL_SCRIPT_URL;
+    const url = safeScriptUrl(scriptUrl);
     return 'bash -c "$(curl -fsSL ' + url + ')" -- \\\n  --token "' + token + '" --yes';
   }
 
   /** Proxmox: update an installed LXC gateway (and its Node.js) — `<CTID>` is to be replaced by hand. */
   function pveUpdateCommand(scriptUrl) {
-    const url = typeof scriptUrl === 'string' && /^https:\/\/[^\s"'`$\\]+$/.test(scriptUrl) ? scriptUrl : INSTALL_SCRIPT_URL;
+    const url = safeScriptUrl(scriptUrl);
     return 'bash -c "$(curl -fsSL ' + url + ')" -- update <CTID>';
   }
 

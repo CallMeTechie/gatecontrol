@@ -29,9 +29,15 @@ function _rpiImageOf(release) {
 /** Only a file of the gateway product at the update source, with a sane size — else null. */
 function _validRpiImage(img) {
   if (!img || typeof img.name !== 'string' || !RPI_ASSET_RE.test(img.name)) return null;
-  const prefix = `${delivery.base()}/${SLUG}/`;
-  if (typeof img.url !== 'string' || !img.url.startsWith(prefix) || !img.url.endsWith('/' + img.name)
-    || /[\s"'<>\\]/.test(img.url) || img.url.length > 400) return null;
+  if (typeof img.url !== 'string' || /[\s"'<>\\]/.test(img.url) || img.url.length > 400) return null;
+  // exact compare of protocol, host and path (never a substring of the URL): <base>/<slug>/<version>/<name>
+  let u; let b;
+  try { u = new URL(img.url); b = new URL(delivery.base()); } catch { return null; }
+  const basePath = b.pathname.replace(/\/+$/, '');
+  const parts = u.pathname.slice(basePath.length).split('/');
+  if (u.protocol !== 'https:' || u.host !== b.host || u.username || u.password || u.search || u.hash
+    || !u.pathname.startsWith(basePath + '/') || parts.length !== 4 || parts[0] !== '' || parts[1] !== SLUG
+    || !/^[0-9A-Za-z.+-]{1,40}$/.test(parts[2]) || parts[3] !== img.name) return null;
   const size = Number.isSafeInteger(img.size) && img.size > 0 ? img.size : null;
   const sha256 = typeof img.sha256 === 'string' && /^[0-9a-f]{64}$/.test(img.sha256) ? img.sha256 : null;
   return { name: img.name, size, url: img.url, sha256 };

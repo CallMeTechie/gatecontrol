@@ -333,7 +333,7 @@ describe('fetchReleaseResult (the fetch the update routes and the watch share)',
     routes[SERVER_URL] = { status: 429 };
     const limited = await fetchReleaseResult('server', 'stable');
     assert.deepEqual([limited.ok, limited.reason], [false, 'rate_limited']);
-    assert.ok(requests.every((u) => u.startsWith('https://dl.activ8.dev/')), 'only the update source is asked');
+    assert.ok(requests.every((u) => { const x = new URL(u); return x.protocol === 'https:' && x.hostname === 'dl.activ8.dev'; }), 'only the update source is asked');
   });
 });
 

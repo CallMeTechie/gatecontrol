@@ -182,7 +182,7 @@ describe('the stock: app updates', () => {
       assert.ok(asked.every((a) => !a.auth), 'never credentials');
       routes[DL] = { status: 302, headers: { location: 'https://evil.example/x' } };
       await assert.rejects(hc._downloadTo({ browser_download_url: DL }, path.join(dir, 'b')), /bad redirect/);
-      assert.ok(!asked.some((a) => a.url.startsWith('https://evil.example')));
+      assert.ok(!asked.some((a) => new URL(a.url).hostname === 'evil.example'));
       await assert.rejects(hc._downloadTo({ browser_download_url: 'https://evil.example/a.apk' }, path.join(dir, 'c')), /bad url/);
       routes[DL] = { status: 401 };
       await assert.rejects(hc._downloadTo({ browser_download_url: DL }, path.join(dir, 'd')), /http 401/);
