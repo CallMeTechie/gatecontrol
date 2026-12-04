@@ -234,6 +234,28 @@ jobs:
         if: steps.state.outputs.mode != 'skip'
         run: docker save gatecontrol:latest | gzip > gatecontrol-image.tar.gz
 
+      # <asset>.sha256 for every release file, in sha256sum format
+      # ("<hex>  <name>\n", name without path), as the Android and plugin
+      # releases publish theirs. Named as the asset appears on the release
+      # page: GitHub stores ".env.example" as "default.env.example".
+      - name: SHA-256 files of the release assets
+        if: steps.state.outputs.mode != 'skip'
+        run: |
+          set -euo pipefail
+          rm -rf release-sha256 && mkdir release-sha256
+          sum() {
+            local hex
+            hex=$(sha256sum < "$1" | cut -d' ' -f1)
+            [[ "$hex" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::no SHA-256 for $1"; exit 1; }
+            printf '%s  %s\n' "$hex" "$2" > "release-sha256/$2.sha256"
+            cat "release-sha256/$2.sha256"
+          }
+          sum gatecontrol-image.tar.gz gatecontrol-image.tar.gz
+          sum deploy/docker-compose.yml docker-compose.yml
+          sum deploy/setup.sh setup.sh
+          sum .env.example default.env.example
+          sum update.sh update.sh
+
       - name: Create GitHub Release
         if: steps.state.outputs.mode != 'skip'
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
@@ -247,3 +269,4 @@ jobs:
             deploy/setup.sh
             .env.example
             update.sh
+            release-sha256/*.sha256
