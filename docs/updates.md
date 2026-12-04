@@ -12,7 +12,8 @@ Code: `src/services/delivery.js`.
 |---|---|---|
 | Neueste Server-Version (Dashboard-Karte „Updates“) | `gatecontrol` | `services/releaseWatch.js` |
 | Windows Pro / Community (Prüfung, Installer, signiertes Manifest + `.sig`) | `gatecontrol-client-pro`, `GateControl-Community-Client` | `routes/api/client/update.js` |
-| Android-App und GateControl TV (Prüfung, APK, sha256) | `gatecontrol-android` | `routes/api/client/update.js` |
+| GateControl TV (Prüfung, APK, sha256) | `gatecontrol-android` | `routes/api/client/update.js` |
+| Android-Handy-App: nur die neueste Version (Verteilung über Google Play, nie eine APK) | `gatecontrol-android` | `routes/api/client/update.js` |
 | Gateway-Version, Raspberry-Pi-Image | `gatecontrol-gateway` | `services/gatewayRelease.js` |
 | Imager-Liste, `install-pve.sh` (Assistent, nur kopierbar) | `gatecontrol-gateway` | `routes/api/gateways.js` `/setup-info` |
 | `update.sh` (Einstellungen → Updates, nur kopierbar) | `gatecontrol` | `templates/aurora/pages/settings.njk` |
@@ -65,6 +66,15 @@ Weiterleitung (302) zum Speicher des Releases, dazu `X-Activ8-SHA256`.
   Plugin-Pakete prüft der Server gegen die sha256 des Katalogs und danach ihre
   Signatur – wie bisher. Die Signaturprüfungen der Apps (Windows-Manifest,
   APK-Zertifikat) bleiben unverändert in den Apps.
+- **Android-Handy-App:** Sie wird ausschließlich über Google Play verteilt.
+  Der Server liest ihre neueste Version weiter aus `latest.json` (Dashboard,
+  Update-Prüfung), bietet aber nie eine APK an: Die Prüfung antwortet
+  `available: false, reason: 'store', store: 'google_play'` mit
+  `updateViaStore` (neuere Version da) und `version`. `available` bleibt
+  absichtlich `false`, damit eine App, die Updates selbst lädt, keinen
+  Download versucht (und keinen Fehler zeigt); die Play-Fassung fragt diesen
+  Weg ohnehin nicht, sie nutzt Plays eigenes Update. `/download` antwortet für
+  das Handy 404 mit `reason: 'store'`, der Heim-Cache hält keine Handy-APK.
 - **Nicht öffentliche Dateien:** Steht eine Datei in `latest.json` mit
   `public: false`, bietet der Server sie nicht an (sie würde mit 401
   antworten): die App bekommt `available: false, reason: 'not_public'`, der

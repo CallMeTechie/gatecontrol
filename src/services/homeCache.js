@@ -831,8 +831,9 @@ function updatesWanted() {
 function productsInUse() {
   const cu = require('./clientUpdates');
   const policy = cu.getPolicy();
-  // android-tv: GateControl TV — its own APK of the Android release, its own entry in the stock
-  const rows = db().prepare("SELECT client_product, update_channel FROM peers WHERE client_product IN ('android', 'android-tv', 'pro', 'community')").all();
+  // android-tv: GateControl TV — its own APK of the Android release, its own entry in the stock.
+  // The phone app ('android') comes from Google Play only: nothing to keep for it.
+  const rows = db().prepare("SELECT client_product, update_channel FROM peers WHERE client_product IN ('android-tv', 'pro', 'community')").all();
   const set = new Map();
   for (const r of rows) {
     const ch = cu.effectiveChannel({ update_channel: r.update_channel }, policy);

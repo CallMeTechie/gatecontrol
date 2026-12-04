@@ -2763,8 +2763,11 @@ gateway the device is at. Since 1.253.0 the check also names `sha256`, the
 installer's SHA-256 as the update source publishes it (since 1.335: the
 `checksum` of ACTIV.8's `latest.json`, from the release's `<file>.sha256`;
 absent when the release has none), so a client that downloads the installer
-itself checks the normal download too. The Android app (APK from the update
-source, not the Play build) loads
+itself checks the normal download too. Since 1.335 the Android phone app is
+distributed through Google Play only: its check names the newest version
+(`reason: 'store'`, `updateViaStore`) but never an APK, `sha256` or `lan`; the
+home cache keeps no phone APK. GateControl TV (APK from the update source) and
+an older Android build outside Play load
 the update this way: from the gateway at home, else from `downloadUrl`, hash
 and APK signature (the installed app's certificate) checked before Android's
 installer opens.

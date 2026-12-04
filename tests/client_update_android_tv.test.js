@@ -78,15 +78,17 @@ describe('pickInstallerAsset', () => {
 });
 
 describe('GET /check and /download', () => {
-  it('TV APK listed first: the phone gets the phone APK, the TV the TV APK', async () => {
+  it('the phone app (Google Play only): the new version is named ("via Google Play"), never an APK; the TV gets the TV APK', async () => {
     setRelease([TV, PHONE, AAB]);
+    const store = { ok: true, available: false, channel: 'stable', minVersion: null, mandatory: false, reason: 'store', store: 'google_play',
+      updateViaStore: true, version: '1.90.0', releaseNotes: 'notes' };
     const phone = await check('version=1.89.0&platform=android&client=android');
-    assert.equal(phone.body.available, true);
-    assert.equal(phone.body.fileName, PHONE.name);
-    assert.equal(phone.body.downloadUrl, PHONE.browser_download_url);
+    assert.deepEqual(phone.body, store, 'available false: an app that loads updates itself must not try (no APK)');
     // the phone app of today (client=gatecontrol, platform android)
     const legacy = await check('version=1.89.0&platform=android&client=gatecontrol');
-    assert.equal(legacy.body.fileName, PHONE.name);
+    assert.deepEqual(legacy.body, store);
+    // current: no update in the store either
+    assert.equal((await check('version=1.90.0&client=android')).body.updateViaStore, false);
     const tv = await check('version=1.89.0&client=android-tv');
     assert.equal(tv.body.available, true);
     assert.equal(tv.body.fileName, TV.name);
@@ -96,15 +98,10 @@ describe('GET /check and /download', () => {
     assert.equal(viaHeader.body.fileName, TV.name);
   });
 
-  it('a release without a TV build is no update for the TV; the phone gets no TV APK either', async () => {
+  it('a release without a TV build is no update for the TV', async () => {
     setRelease([PHONE, AAB]);
     const tv = await check('version=1.89.0&client=android-tv');
     assert.deepEqual(tv.body, { ok: true, available: false, channel: 'stable', minVersion: null, mandatory: false });
-    updateRouter._resetCache();
-    setRelease([TV, AAB]);
-    const phone = await check('version=1.89.0&client=android');
-    assert.equal(phone.body.downloadUrl, null);
-    assert.equal(phone.body.fileName, 'GateControl-Android-1.90.0.apk');
   });
 
   it('the TV is current like the phone (same version)', async () => {
@@ -112,12 +109,13 @@ describe('GET /check and /download', () => {
     assert.equal((await check('version=1.90.0&client=android-tv')).body.available, false);
   });
 
-  it('/download redirects each app to its own APK', async () => {
+  it('/download redirects the TV to its APK; the phone gets none (Google Play)', async () => {
     setRelease([TV, PHONE]);
     const tv = await supertest(app).get('/api/v1/client/update/download?client=android-tv').expect(302);
     assert.equal(tv.headers.location, TV.browser_download_url);
-    const phone = await supertest(app).get('/api/v1/client/update/download?client=android').expect(302);
-    assert.equal(phone.headers.location, PHONE.browser_download_url);
+    // the phone app: Google Play only
+    const phone = await supertest(app).get('/api/v1/client/update/download?client=android').expect(404);
+    assert.equal(phone.body.reason, 'store');
     updateRouter._resetCache();
     setRelease([PHONE]);
     await supertest(app).get('/api/v1/client/update/download?client=android-tv').expect(404);
@@ -132,11 +130,12 @@ describe('GET /check and /download', () => {
     } finally { delete process.env.GC_CLIENT_GITHUB_TOKEN; }
   });
 
-  it('the TV APK is public, the phone APK not (yet): the TV gets its update, the phone none', async () => {
+  it('the TV APK is public: the TV gets its update; a TV APK that is not public is none (not_public)', async () => {
     setRelease([TV, { ...PHONE, public: false }]);
     assert.equal((await check('version=1.89.0&client=android-tv')).body.available, true);
-    const phone = (await check('version=1.89.0&client=android')).body;
-    assert.equal(phone.available, false);
-    assert.equal(phone.reason, 'not_public');
+    updateRouter._resetCache();
+    setRelease([{ ...TV, public: false }, PHONE]);
+    const tv = (await check('version=1.89.0&client=android-tv')).body;
+    assert.deepEqual([tv.available, tv.reason], [false, 'not_public']);
   });
 });

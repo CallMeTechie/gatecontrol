@@ -279,9 +279,20 @@ const updateRouter = Router();
  *            reason? }
  *
  * reason (only with available: false, an unsigned hint older clients ignore):
- * 'source_unreachable' (the update source did not answer), 'not_published'
- * (nothing published for the app yet) or 'not_public' (the installer cannot
- * be downloaded without a key) — no update is offered then.
+ * 'store' (the Android phone app: distributed through Google Play only — the
+ * server still reads its newest version from the update source, but never
+ * offers its APK; see below), 'source_unreachable' (the update source did not answer),
+ * 'not_published' (nothing published for the app yet) or 'not_public' (the
+ * installer cannot be downloaded without a key) — no update is offered then.
+ * GateControl TV (android-tv) still gets its APK from the update source.
+ *
+ * The phone app: { available: false, reason: 'store', store: 'google_play',
+ * updateViaStore, version?, releaseNotes? } — `updateViaStore` says that a
+ * newer version is out ("über Google Play aktualisieren"), `version` names it.
+ * `available` stays false on purpose: an app that downloads updates itself
+ * (ApkUpdater of the build outside Play) would try to load an APK and show a
+ * download error; the Play build does not ask this route at all (Play's own
+ * in-app update). No downloadUrl, no sha256, no lan.
  *
  * channel / minVersion / mandatory are unsigned UX hints (older clients
  * ignore them). mandatory = an update is available and the client is below
@@ -309,6 +320,15 @@ updateRouter.get('/check', async (req, res) => {
 
     const policyFields = { channel, minVersion };
     const result = await fetchReleaseResult(clientType, channel);
+    // The phone app comes from Google Play only: the newest version is known, the APK never offered
+    if (clientType === 'android') {
+      const rel = result.data;
+      const latest = rel && rel.tag_name ? rel.tag_name.replace(/^v/, '') : null;
+      const body = { ok: true, available: false, ...policyFields, mandatory: false, reason: 'store', store: 'google_play',
+        updateViaStore: !!latest && isNewerVersion(latest, clientVersion) };
+      if (latest) { body.version = latest; body.releaseNotes = rel.body || ''; }
+      return res.json(body);
+    }
     const release = result.data;
     if (!release || !release.tag_name) {
       const reason = result.ok ? null : (result.reason === 'not_published' ? 'not_published' : 'source_unreachable');
@@ -397,6 +417,10 @@ updateRouter.get('/download', async (req, res) => {
     const clientType = resolveClientType(req);
     // Same channel as the check that produced the download URL (resolved
     // from the token again — never from the query).
+    // the phone app: Google Play only — no APK from here
+    if (clientType === 'android') {
+      return res.status(404).json({ ok: false, error: 'Updates via Google Play', reason: 'store' });
+    }
     const { channel } = resolveUpdatePolicy(req, clientType);
     const release = await fetchLatestRelease(clientType, channel);
     if (!release) {

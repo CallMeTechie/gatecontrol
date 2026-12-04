@@ -54,7 +54,8 @@ before(async () => {
   const peers = require('../src/services/peers');
   const p = await peers.create({ name: 'annas-handy' });
   clientPeerId = p.id;
-  db.prepare("UPDATE peers SET client_product = 'android', client_version = '1.80.0' WHERE id = ?").run(clientPeerId);
+  // GateControl TV: the phone app comes from Google Play only, the stock keeps the TV APK
+  db.prepare("UPDATE peers SET client_product = 'android-tv', client_version = '1.80.0' WHERE id = ?").run(clientPeerId);
 });
 
 after(() => { hc._resetForTest(); teardown(); });
@@ -116,8 +117,8 @@ describe('settings and features.cache', () => {
 describe('the stock: app updates', () => {
   it('refreshUpdates keeps the installer of the apps in use (stubbed update source), checks the digest', async () => {
     const r = await hc.refreshUpdates({
-      fetchRelease: async (product) => (product === 'android'
-        ? release('v1.81.0', [{ id: 11, name: 'GateControl-1.81.0.apk', size: APK.length, updated_at: '2026-11-01T00:00:00Z', digest: 'sha256:' + APK_SHA, browser_download_url: 'https://example.invalid/a.apk' }])
+      fetchRelease: async (product) => (product === 'android-tv'
+        ? release('v1.81.0', [{ id: 11, name: 'GateControl-TV-1.81.0.apk', size: APK.length, updated_at: '2026-11-01T00:00:00Z', digest: 'sha256:' + APK_SHA, browser_download_url: 'https://example.invalid/a.apk' }])
         : null),
       signedOf: async () => null,
       download: async (asset, dest) => { fs.writeFileSync(dest, APK); return { sha256: APK_SHA, size: APK.length }; },
@@ -126,11 +127,11 @@ describe('the stock: app updates', () => {
     const b = db.prepare('SELECT * FROM home_cache_blobs WHERE sha256 = ?').get(APK_SHA);
     assert.equal(b.kind, 'updates');
     assert.equal(b.source, 'update');
-    assert.equal(b.label, 'android 1.81.0');
+    assert.equal(b.label, 'android-tv 1.81.0');
     assert.ok(fs.existsSync(b.file));
     assert.ok(b.file.startsWith(hc.updatesDir() + path.sep));
     // the same release again: nothing to download
-    const again = await hc.refreshUpdates({ fetchRelease: async () => release('v1.81.0', [{ id: 11, name: 'GateControl-1.81.0.apk', size: APK.length, updated_at: '2026-11-01T00:00:00Z', browser_download_url: 'x' }]),
+    const again = await hc.refreshUpdates({ fetchRelease: async () => release('v1.81.0', [{ id: 11, name: 'GateControl-TV-1.81.0.apk', size: APK.length, updated_at: '2026-11-01T00:00:00Z', browser_download_url: 'x' }]),
       signedOf: async () => null, download: async () => { throw new Error('must not download'); } });
     assert.equal(again.fetched, 0);
     // a download that does not match the published digest is dropped
@@ -147,7 +148,7 @@ describe('the stock: app updates', () => {
     const locked = await hc.refreshUpdates({ fetchRelease: async () => release('v2.0.2', [{ name: 'GateControl-Setup-2.0.2.exe', size: EXE.length, updated_at: 'z', digest: null, public: false, browser_download_url: 'x' }]),
       signedOf: async () => null, download: async () => { throw new Error('must not download'); } });
     assert.equal(locked.fetched, 0);
-    db.prepare("UPDATE peers SET client_product = 'android' WHERE id = ?").run(clientPeerId);
+    db.prepare("UPDATE peers SET client_product = 'android-tv' WHERE id = ?").run(clientPeerId);
   });
 
   it('downloadTo: from the update source with its redirect to the release storage, hashed; never another host', async () => {
@@ -261,13 +262,13 @@ describe('reports and the lan hint', () => {
   it('the update check answers with lan only for a client at the gateway\'s site', async () => {
     const upd = require('../src/routes/api/client/update');
     upd._resetCache();
-    upd._setReleaseForTest('android', 'stable', release('v1.81.0', [{ id: 11, name: 'GateControl-1.81.0.apk', size: APK.length, updated_at: '2026-11-01T00:00:00Z', browser_download_url: 'https://example.invalid/a.apk' }]));
+    upd._setReleaseForTest('android', 'stable', release('v1.81.0', [{ id: 11, name: 'GateControl-TV-1.81.0.apk', size: APK.length, updated_at: '2026-11-01T00:00:00Z', browser_download_url: 'https://example.invalid/a.apk' }]));
     const hn = require('../src/services/homeNetwork');
     const orig = hn.check;
     const seen = [];
     hn.check = async (ip, peerId, opts) => { seen.push(opts.local); return opts.local === '192.168.1.50' ? { same_lan: true, site: { type: 'gateway', gatewayId: gw.peer.id, name: 'NAS Buero' } } : { same_lan: false, site: null }; };
     try {
-      const home = await supertest(app).get('/api/v1/client/update/check?version=1.80.0&client=android&local=192.168.1.50').expect(200);
+      const home = await supertest(app).get('/api/v1/client/update/check?version=1.80.0&client=android-tv&local=192.168.1.50').expect(200);
       assert.equal(home.body.available, true);
       assert.ok(home.body.lan, JSON.stringify(home.body));
       assert.equal(home.body.lan.sha256, APK_SHA);
@@ -275,14 +276,14 @@ describe('reports and the lan hint', () => {
       assert.equal(home.body.lan.tlsSha256, 'ab'.repeat(32));
       assert.ok(home.body.lan.exp - Date.now() / 1000 <= 600);
       // header instead of the query works the same
-      const viaHeader = await supertest(app).get('/api/v1/client/update/check?version=1.80.0&client=android').set('X-GC-Local', '192.168.1.50').expect(200);
+      const viaHeader = await supertest(app).get('/api/v1/client/update/check?version=1.80.0&client=android-tv').set('X-GC-Local', '192.168.1.50').expect(200);
       assert.ok(viaHeader.body.lan);
-      const away = await supertest(app).get('/api/v1/client/update/check?version=1.80.0&client=android&local=10.0.0.5').expect(200);
+      const away = await supertest(app).get('/api/v1/client/update/check?version=1.80.0&client=android-tv&local=10.0.0.5').expect(200);
       assert.equal(away.body.lan, undefined);
       assert.deepEqual(seen, ['192.168.1.50', '192.168.1.50', '10.0.0.5']);
       // a replaced asset (other upload) is not the blob in the stock: no hint
-      upd._setReleaseForTest('android', 'stable', release('v1.81.0', [{ id: 11, name: 'GateControl-1.81.0.apk', size: APK.length, updated_at: '2026-11-02T00:00:00Z', browser_download_url: 'https://example.invalid/a.apk' }]));
-      assert.equal((await supertest(app).get('/api/v1/client/update/check?version=1.80.0&client=android&local=192.168.1.50').expect(200)).body.lan, undefined);
+      upd._setReleaseForTest('android', 'stable', release('v1.81.0', [{ id: 11, name: 'GateControl-TV-1.81.0.apk', size: APK.length, updated_at: '2026-11-02T00:00:00Z', browser_download_url: 'https://example.invalid/a.apk' }]));
+      assert.equal((await supertest(app).get('/api/v1/client/update/check?version=1.80.0&client=android-tv&local=192.168.1.50').expect(200)).body.lan, undefined);
     } finally { hn.check = orig; upd._resetCache(); }
   });
 
@@ -337,29 +338,31 @@ describe('GateControl TV: its own APK in the stock', () => {
     { id: 11, name: 'GateControl-1.81.0.apk', size: APK.length, updated_at: '2026-11-01T00:00:00Z', digest: 'sha256:' + APK_SHA, browser_download_url: 'https://example.invalid/a.apk' },
   ];
 
-  it('refreshUpdates keeps the TV APK as an entry of its own next to the phone APK', async () => {
+  it('refreshUpdates keeps the TV APK; the phone app (Google Play only) is never fetched', async () => {
     const peers = require('../src/services/peers');
     const tv = await peers.create({ name: 'wohnzimmer-tv' });
     db.prepare("UPDATE peers SET client_product = 'android-tv', client_version = '1.80.0' WHERE id = ?").run(tv.id);
+    // a phone of the Play Store next to it: nothing to fetch for it
+    const phonePeer = await peers.create({ name: 'handy' });
+    db.prepare("UPDATE peers SET client_product = 'android', client_version = '1.80.0' WHERE id = ?").run(phonePeer.id);
     const asked = [];
     const r = await hc.refreshUpdates({
       fetchRelease: async (product) => { asked.push(product); return release('v1.81.0', assets()); },
       signedOf: async () => { throw new Error('no signed manifest for Android'); },
       download: async (asset, dest) => {
-        assert.equal(asset.name, 'GateControl-TV-1.81.0.apk', 'the phone APK is in the stock already');
+        assert.equal(asset.name, 'GateControl-TV-1.81.0.apk', 'never the phone APK');
         fs.writeFileSync(dest, TV);
         return { sha256: TV_SHA, size: TV.length };
       },
     });
     assert.equal(r.fetched, 1);
-    assert.deepEqual(asked.sort(), ['android', 'android-tv']);
+    assert.deepEqual(asked, ['android-tv'], 'the phone app is not asked for');
     const tvBlob = db.prepare('SELECT * FROM home_cache_blobs WHERE sha256 = ?').get(TV_SHA);
     assert.equal(tvBlob.label, 'android-tv 1.81.0');
     assert.match(tvBlob.ref, /^android-tv:21:/);
-    assert.ok(db.prepare('SELECT 1 FROM home_cache_blobs WHERE sha256 = ?').get(APK_SHA), 'the phone APK stays');
   });
 
-  it('the update check: lan of the TV APK for the TV, of the phone APK for the phone', async () => {
+  it('the update check: lan of the TV APK for the TV; the phone gets "updates via Google Play"', async () => {
     await gwReq('post', '/cache').send({ have: [APK_SHA, TV_SHA], hits: 0, misses: 0, bytesServed: 0, bytesFetched: 0 }).expect(200);
     const upd = require('../src/routes/api/client/update');
     upd._resetCache();
@@ -373,8 +376,7 @@ describe('GateControl TV: its own APK in the stock', () => {
       assert.equal(tvRes.body.sha256, TV_SHA);
       assert.equal(tvRes.body.lan.sha256, TV_SHA);
       const phone = await supertest(app).get('/api/v1/client/update/check?version=1.80.0&client=android&local=192.168.1.50').expect(200);
-      assert.equal(phone.body.fileName, 'GateControl-1.81.0.apk');
-      assert.equal(phone.body.lan.sha256, APK_SHA);
+      assert.deepEqual([phone.body.available, phone.body.reason, phone.body.lan, phone.body.downloadUrl], [false, 'store', undefined, undefined]);
     } finally { hn.check = orig; upd._resetCache(); }
   });
 });

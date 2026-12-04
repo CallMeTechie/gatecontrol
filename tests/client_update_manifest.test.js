@@ -175,32 +175,46 @@ describe('update check: signed manifests', () => {
     assert.equal(res.body.signature, undefined);
   });
 
-  it('does not touch manifests for Android', async () => {
-    const rel = release([{ platform: 'android', name: 'gatecontrol-1.22.0.apk', size: 50, checksum: null, public: true }], { product: 'gatecontrol-android' });
+  it('does not touch manifests for GateControl TV', async () => {
+    const rel = release([{ platform: 'android', name: 'GateControl-TV-1.22.0.apk', size: 50, checksum: null, public: true }], { product: 'gatecontrol-android' });
     latestJson(rel);
-    const res = await check('version=1.0.0&platform=android');
+    const res = await check('version=1.0.0&client=android-tv');
     assert.equal(res.body.available, true);
-    assert.equal(res.body.fileName, 'gatecontrol-1.22.0.apk');
+    assert.equal(res.body.fileName, 'GateControl-TV-1.22.0.apk');
     assert.equal(res.body.manifest, undefined);
-    assert.ok(!requests.some(r => r.url.includes('update-manifest')));
+    assert.ok(!requests.some(r => r.url.endsWith('/update-manifest.json')));
   });
 
-  it('names the published SHA-256 of the installer (Android: the app checks its own download)', async () => {
+  it('names the published SHA-256 of the installer (TV: the app checks its own download)', async () => {
     const sha = 'AB'.repeat(32);
-    latestJson(release([{ platform: 'android', name: 'gatecontrol-1.22.0.apk', size: 50, checksum: `sha256:${sha}`, public: true }], { product: 'gatecontrol-android' }));
-    const res = await check('version=1.0.0&platform=android');
+    latestJson(release([{ platform: 'android', name: 'GateControl-TV-1.22.0.apk', size: 50, checksum: `sha256:${sha}`, public: true }], { product: 'gatecontrol-android' }));
+    const res = await check('version=1.0.0&client=android-tv');
     assert.equal(res.body.sha256, sha.toLowerCase());
     // without a checksum (no .sha256 in the release) or with a malformed one: no field
     updateRouter._resetCache();
-    latestJson(release([{ platform: 'android', name: 'gatecontrol-1.22.0.apk', size: 50, checksum: 'md5:abc', public: true }], { product: 'gatecontrol-android' }));
-    const old = await check('version=1.0.0&platform=android');
+    latestJson(release([{ platform: 'android', name: 'GateControl-TV-1.22.0.apk', size: 50, checksum: 'md5:abc', public: true }], { product: 'gatecontrol-android' }));
+    const old = await check('version=1.0.0&client=android-tv');
     assert.equal(old.body.available, true);
     assert.equal(old.body.sha256, undefined);
   });
 
-  it('an installer that is not public at the update source: no update, reason not_public', async () => {
-    latestJson(release([{ platform: 'android', name: 'GateControl-Android-1.22.0.apk', size: 50, checksum: null, public: false }], { product: 'gatecontrol-android' }));
+  it('the phone app (Google Play only): its version from the update source, never the (not public) APK', async () => {
+    latestJson(release([{ platform: 'android', name: 'GateControl-Android-1.22.0.apk', size: 50, checksum: 'sha256:' + 'ab'.repeat(32), public: false }], { product: 'gatecontrol-android' }));
     const res = await check('version=1.0.0&platform=android');
+    assert.deepEqual([res.body.ok, res.body.available, res.body.reason, res.body.store, res.body.updateViaStore, res.body.version], [true, false, 'store', 'google_play', true, '1.22.0']);
+    assert.equal(res.body.downloadUrl, undefined);
+    assert.equal(res.body.sha256, undefined);
+    assert.ok(!requests.some(r => r.url.endsWith('.apk')), 'no APK asked');
+    // the update source not reachable: still "store", no error
+    updateRouter._resetCache();
+    routes = {};
+    const off = await check('version=1.0.0&platform=android');
+    assert.deepEqual([off.status, off.body.available, off.body.reason, off.body.updateViaStore, off.body.version], [200, false, 'store', false, undefined]);
+  });
+
+  it('an installer that is not public at the update source: no update, reason not_public', async () => {
+    latestJson(release([{ platform: 'android', name: 'GateControl-TV-1.22.0.apk', size: 50, checksum: null, public: false }], { product: 'gatecontrol-android' }));
+    const res = await check('version=1.0.0&client=android-tv');
     assert.equal(res.body.available, false);
     assert.equal(res.body.reason, 'not_public');
   });
