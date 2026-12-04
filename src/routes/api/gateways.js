@@ -57,6 +57,8 @@ router.get('/', (req, res) => {
     const db = getDb();
     const rows = db.prepare(`
       SELECT p.id, p.name, p.hostname, p.hostname_source, p.allowed_ips, p.latest_handshake,
+             (p.preshared_key_encrypted IS NOT NULL AND p.preshared_key_encrypted != '') AS has_psk,
+             COALESCE(p.keys_rotated_at, p.created_at) AS keys_created_at, p.keys_rotated_at,
              gm.api_port, gm.last_seen_at, gm.last_health,
              gm.update_request_id, gm.update_requested_at, gm.update_target_version,
              gm.platform, gm.created_at, gm.first_seen_at
@@ -119,6 +121,10 @@ router.get('/', (req, res) => {
         health_status: healthStatus,
         last_seen_at: row.last_seen_at,
         latest_handshake: row.latest_handshake || null,
+        // WireGuard keys ("Schlüssel erneuern"): PresharedKey present, when created / last renewed
+        has_preshared_key: !!row.has_psk,
+        keys_created_at: row.keys_created_at || null,
+        keys_rotated_at: row.keys_rotated_at || null,
         health,
         routes: routeStmt.all(row.id),
         reserve_routes: gatewaysSvc.reserveRoutesFor(row.id),
@@ -484,6 +490,8 @@ router.post('/:id/setup-bundle', (req, res) => {
   const row = _gatewayIdOr404(req, res);
   if (!row) return;
   const gatewaySvc = require('../../services/gateways');
+  // keys waiting for a new pairing ("Schlüssel erneuern", file way) go into this gateway.env
+  gatewaySvc.activatePairingKeys(row.id);
   const { envContent } = gatewaySvc.rotateGatewayTokens(row.id);
   const zip = gatewaySetup.buildNasBundle(envContent);
   res.set('Content-Type', 'application/zip');
@@ -521,6 +529,43 @@ router.post('/:id/renew-access', (req, res) => {
     res.json({ ok: true, code, server, expiresAt });
   } catch (err) {
     logger.error({ error: err.message, peerId: row.id }, 'Failed to renew gateway access');
+    res.status(500).json({ ok: false, error: req.t('common.error') });
+  }
+});
+
+/**
+ * "Schlüssel erneuern" of a gateway (docs/feature-key-rotation.md).
+ * GET  /:id/rekey         state for the dialog: can_auto (the gateway fetches keys itself),
+ *                         state none|pending|pairing|done|expired, times, heartbeat after it
+ * POST /:id/rotate-keys   { mode: 'auto' | 'pairing', setup_code } — 'auto': new keys wait for
+ *                         the gateway (15 min, then the old key stays); 'pairing': like "Zugang
+ *                         erneuern" with a setup code, the new keys become active with the code
+ *                         (→ code, server, expiresAt); setup_code false: no code, the keys wait
+ *                         for the next gateway.env of the file way. Admin in a browser session only.
+ */
+router.get('/:id/rekey', (req, res) => {
+  const row = _gatewayIdOr404(req, res);
+  if (!row) return;
+  res.set('Cache-Control', 'no-store');
+  res.json({ ok: true, rekey: require('../../services/gateways').rekeyState(row.id) });
+});
+
+router.post('/:id/rotate-keys', async (req, res) => {
+  if (req.tokenAuth) return res.status(403).json({ ok: false, error: 'session_required' });
+  const row = _gatewayIdOr404(req, res);
+  if (!row) return;
+  const mode = req.body && req.body.mode === 'pairing' ? 'pairing' : 'auto';
+  // setup_code false: a gateway without a setup page — the keys wait for the file way (new gateway.env)
+  const setupCode = !(req.body && req.body.setup_code === false);
+  try {
+    const r = await require('../../services/gateways').startRekey(row.id, { mode, setupCode });
+    res.set('Cache-Control', 'no-store');
+    if (mode === 'pairing' && r.code) return res.json({ ok: true, rekey: r.state, code: r.code, server: r.server, expiresAt: r.expiresAt });
+    res.json({ ok: true, rekey: r.state });
+  } catch (err) {
+    if (err.code === 'rekey_unsupported') return res.status(409).json({ ok: false, code: err.code, error: req.t('error.gateways.rekey_unsupported') });
+    if (err.code === 'keygen_failed') return res.status(500).json({ ok: false, code: err.code, error: req.t('error.peers.rekey_keygen_failed') });
+    logger.error({ error: err.message, peerId: row.id }, 'Failed to start gateway rekey');
     res.status(500).json({ ok: false, error: req.t('common.error') });
   }
 });

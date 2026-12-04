@@ -45,12 +45,41 @@ router.use(gatewayApiLimiter);
 router.use(gatewayCacheLimiter);
 router.use(gatewayBulkLimiter);
 
-/** GET /api/v1/gateway/config */
+/**
+ * GET /api/v1/gateway/config
+ * `rekey: true` (only while new keys wait for this gateway — "Schlüssel erneuern",
+ * docs/feature-key-rotation.md): fetch them with POST /api/v1/gateway/rekey. Not part
+ * of the config hash.
+ */
 router.get('/config', (req, res) => {
   const peerId = req.gateway.peer_id;
   const cfg = gateways.getGatewayConfig(peerId);
   const hash = gateways.computeConfigHash(peerId);
-  res.json({ ...cfg, config_hash: hash });
+  const body = { ...cfg, config_hash: hash };
+  if (gateways.rekeyPending(peerId)) body.rekey = true;
+  res.json(body);
+});
+
+/**
+ * POST /api/v1/gateway/rekey — the gateway fetches the new keys waiting for it
+ * (gateway API token). The keys become active at once, the tokens are renewed
+ * (the token of this request is invalid afterwards), the server writes wg0.conf.
+ *   200 { ok: true, envContent }      the whole new gateway.env (format of /pair)
+ *   409 { ok: false, error: 'no_rekey_pending' }   nothing waits (or 15 min passed)
+ *   500 { ok: false, error: 'wg_write_failed' }    nothing changed, the keys keep waiting
+ */
+router.post('/rekey', express.json({ limit: '1kb' }), async (req, res) => {
+  const peerId = req.gateway.peer_id;
+  res.set('Cache-Control', 'no-store');
+  try {
+    const { envContent } = await gateways.completeRekey(peerId);
+    res.json({ ok: true, envContent });
+  } catch (err) {
+    if (err.code === 'no_rekey_pending') return res.status(409).json({ ok: false, error: 'no_rekey_pending' });
+    if (err.code === 'wg_write_failed') return res.status(500).json({ ok: false, error: 'wg_write_failed' });
+    logger.error({ error: err.message, peerId }, 'Gateway rekey failed');
+    res.status(500).json({ ok: false, error: 'rekey_failed' });
+  }
 });
 
 /**
@@ -74,10 +103,12 @@ router.get('/config/check', (req, res) => {
   const peerId = req.gateway.peer_id;
   const clientHash = req.query.hash;
   const currentHash = gateways.computeConfigHash(peerId);
-  if (clientHash === currentHash) {
+  // new keys waiting: 200 even with the same hash, so the gateway pulls /config and sees `rekey`
+  const rekey = gateways.rekeyPending(peerId);
+  if (clientHash === currentHash && !rekey) {
     return res.status(304).end();
   }
-  res.status(200).json({ config_hash: currentHash });
+  res.status(200).json(rekey ? { config_hash: currentHash, rekey: true } : { config_hash: currentHash });
 });
 
 /** POST /api/v1/gateway/status — traffic counters */
@@ -199,7 +230,8 @@ router.post('/heartbeat', express.json({ limit: '16kb' }), (req, res) => {
     logger.debug({ err: err.message, peerId }, 'gateway live state publish failed');
   }
 
-  res.status(200).json({ ok: true });
+  // new keys waiting ("Schlüssel erneuern"): the gateway fetches them with POST /rekey
+  res.status(200).json(gateways.rekeyPending(peerId) ? { ok: true, rekey: true } : { ok: true });
 });
 
 /**

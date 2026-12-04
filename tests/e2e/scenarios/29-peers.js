@@ -154,6 +154,26 @@ module.exports = (ctx) => {
         await gcdOk(page);
         step('bulk "Tag": both devices get the tag', await until(page, () => !document.querySelector('#pl-bulkbar:not([hidden])'))
           && /e2e-tag/.test((await peer(page, S.a)).tags) && /e2e-tag/.test((await peer(page, S.b)).tags));
+        // ── "Schlüssel erneuern" (docs/feature-key-rotation.md): neither device has an app bound ──
+        await page.check(`#pl-table .pl-cb[data-batch-id="${S.a}"]`);
+        await page.check(`#pl-table .pl-cb[data-batch-id="${S.b}"]`);
+        await page.click('#pl-bulkbar [data-bulk="rekey"]');
+        step('bulk "Schlüssel erneuern": devices without an app are listed as skipped, nothing to renew',
+          await visible(page, '.kr-dialog .kr-mix .skip') && await page.isDisabled('#pl-rk-bulk-ok')
+          && /E2E-Bulk-1/.test(await page.textContent('.kr-dialog .kr-mix .skip')) && /E2E-Bulk-2/.test(await page.textContent('.kr-dialog .kr-mix .skip')));
+        await page.keyboard.press('Escape');
+        await page.click('#pl-bulkbar [data-bulk="clear"]');
+        const keyBefore = (await peer(page, S.b)).public_key;
+        await page.click(`#pl-table [data-action="menu"][data-id="${S.b}"]`);
+        await page.click('#pl-menu-rekey');
+        step('one device without an app: red warning, the button waits for the check box',
+          await visible(page, '.kr-dialog .gwm-warn.red') && await page.isDisabled('#pl-rk-ok'));
+        await page.check('#pl-rk-confirm');
+        await page.click('#pl-rk-ok');
+        step('… then the new config (QR, download) and a new key in the API', await visible(page, '.kr-dialog .kr-qr img', 8000)
+          && await visible(page, '.kr-dialog a.btn-primary[download]') && (await peer(page, S.b)).public_key !== keyBefore);
+        await shot(page, 'peers-rekey-config', false);
+        await page.keyboard.press('Escape');
         await page.check(`#pl-table .pl-cb[data-batch-id="${S.a}"]`);
         await page.check(`#pl-table .pl-cb[data-batch-id="${S.b}"]`);
         await page.click('#pl-bulkbar [data-bulk="group"]');

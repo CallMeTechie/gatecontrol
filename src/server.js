@@ -354,6 +354,9 @@ async function start() {
     const retryPeerExpiry = withRetry('peer-expiry', checkExpiredPeers);
     setInterval(task('peers.expiry', retryPeerExpiry), 60 * 1000);
 
+    // "Schlüssel erneuern" of a gateway: keys not fetched within 15 min are dropped, the old key stays
+    setInterval(task('gateways.rekey-expiry', async () => require('./services/gateways').expireRekeys()), 60 * 1000);
+
     // Remember the endpoints of active WireGuard peers so the next container
     // start reconnects them at once (scripts/wg-restore-endpoints.sh).
     require('./services/wgEndpoints').start();

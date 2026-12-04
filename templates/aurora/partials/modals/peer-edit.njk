@@ -60,6 +60,18 @@
           <span id="edit-peer-support-request-state" style="font-size:12px;color:var(--text-3)"></span>
         </div>
       </div>
+      {#- WireGuard-Schlüssel ("Schlüssel erneuern", docs/feature-key-rotation.md): filled by
+          public/js/peers.js from the peer row; the button opens the dialog of its kind. -#}
+      <div class="form-group kr-group" id="edit-peer-keys-group" style="display:none">
+        <label class="form-label">{{ t('pl.rk_section') }} <span id="edit-peer-keys-nopsk" class="tag tag-amber pl-mini kr-label-tag" title="{{ t('pl.nopsk_title') }}" style="display:none">{{ t('pl.nopsk') }}</span></label>
+        <div class="kr-sec">
+          <div class="kr-sec-row">
+            <div class="kr-facts" id="edit-peer-keys-facts"></div>
+            <button type="button" class="btn btn-sm" id="btn-edit-peer-rekey"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="m11 12 9-9M17 6l3 3M14 9l2 2"/></svg>{{ t('pl.rk_button') }}</button>
+          </div>
+        </div>
+        <small class="form-hint" id="edit-peer-keys-hint"></small>
+      </div>
       <div class="form-group">
         <label class="form-label" for="edit-peer-tags">{{ t('peers.tags') or 'Tags' }}</label>
         <input type="text" id="edit-peer-tags" placeholder="{{ t('peers.tags_placeholder') or 'e.g. server, production' }}" autocomplete="off" maxlength="255">
