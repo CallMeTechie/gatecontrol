@@ -1075,7 +1075,7 @@
       o.badge = t('dashboard.up_badge_unknown');
       o.main = unknownMain(f);
       o.sub = f.check_failed
-        ? joined([[t('dashboard.up_github_down')], rich('dashboard.up_server_running', { version: f.running_version }, ['version'])], ' ')
+        ? joined([[t('dashboard.up_source_down')], rich('dashboard.up_server_running', { version: f.running_version }, ['version'])], ' ')
         : [t('dashboard.up_pending_sub')];
       o.act.push(f.check_failed ? upRecheckBtn(true) : upLink('/settings/updates', 'dashboard.up_link_settings'));
     } else {
@@ -1148,7 +1148,7 @@
       o.badge = t('dashboard.up_badge_unknown');
       o.main = unknownMain(f);
       if (!f.check_failed) o.sub = [t('dashboard.up_pending_sub')];
-      else o.sub = joined([[t('dashboard.up_github_down')], f.latest_version && f.state === 'current' ? rich('dashboard.up_last_version', { version: f.latest_version }, ['version']) : null], ' ');
+      else o.sub = joined([[t('dashboard.up_source_down')], f.latest_version && f.state === 'current' ? rich('dashboard.up_last_version', { version: f.latest_version }, ['version']) : null], ' ');
       o.act.push(upLink('/gateways', 'dashboard.up_gw_open'));
     } else if (view === 'none') {
       o.main = t('dashboard.up_gw_none');
@@ -1184,7 +1184,7 @@
       o.badge = t('dashboard.up_badge_unknown');
       o.main = unknownMain(f);
       if (!f.check_failed) o.sub = [t('dashboard.up_pending_sub')];
-      else o.sub = joined([[t('dashboard.up_github_down')], f.state === 'current' && f.checked_at ? [t('dashboard.up_last_current', { when: whenText(f.checked_at) })]
+      else o.sub = joined([[t('dashboard.up_source_down')], f.state === 'current' && f.checked_at ? [t('dashboard.up_last_current', { when: whenText(f.checked_at) })]
         : [t(UI.plural('dashboard.up_apps_report', f.total), { n: f.total })]], ' ');
       o.act.push(upLink('/peers', 'dashboard.up_apps_view'));
     } else if (view === 'none') {

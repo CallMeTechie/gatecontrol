@@ -33,7 +33,8 @@
   // "Versionen" and "Handbuch" of a gateway (#gw/<id>/versions, #gw/<id>/handbook — gateway-docs.js)
   var docsView = document.getElementById('gw-docs-view');
   var DOCS = window.GCGatewayDocs;
-  var GW_RELEASES = 'https://github.com/CallMeTechie/gatecontrol-gateway/releases';
+  // "Versionen" of a gateway inside the page (gateway-docs.js) — there is no external release page
+  function versionsHashOf(g) { return '#gw/' + encodeURIComponent(g.peer_id) + '/versions'; }
   var last = [], latest = '', openId = null, openPool = null, routed = false;
   // Pools on this page (gateway-pool-kit.js: pure rules, gateway-pools-ui.js: views and dialogs)
   var PK = window.GCGatewayPoolKit;
@@ -276,8 +277,7 @@
   // "Was ist neu?": "Versionen" of the gateway, the newer versions flagged (gateway-docs.js)
   function whatsNewLink(g) {
     var a = el('a', 'gwn-link gw-whats-new', T('gwd.whats_new', 'Was ist neu?'));
-    a.href = DOCS ? DOCS.versionsHref(g) : GW_RELEASES;
-    if (!DOCS) { a.target = '_blank'; a.rel = 'noopener noreferrer'; }
+    a.href = DOCS ? DOCS.versionsHref(g) : versionsHashOf(g);
     a.dataset.act = 'whats-new';
     return a;
   }
@@ -409,10 +409,47 @@
       if (ch.note) li.appendChild(document.createTextNode(' ' + TT(ch.note.key, ch.note.params)));
       if (ch.link) { li.appendChild(document.createTextNode(' – ')); var a = el('a', 'gwn-link', T('gwp.state.look')); a.href = '#gw/' + encodeURIComponent(g.peer_id) + '/' + ch.link; li.appendChild(a); }
       if (ch.key === 'gwp.state.update') { li.appendChild(document.createTextNode(' – ')); li.appendChild(whatsNewLink(g)); }
+      if (ch.copy === 'pve-update') { li.appendChild(document.createTextNode(' ')); li.appendChild(copyCommandBtn(pveUpdateCommand(), 'gwo-pve-update')); }
       ul.appendChild(li);
     });
     c.body.appendChild(ul);
     return c.card;
+  }
+  // The update command of a Proxmox gateway: it carries the installer's address — copied, never shown.
+  function pveUpdateCommand() {
+    var kit = window.GCGatewayKit;
+    return kit && kit.pveUpdateCommand ? kit.pveUpdateCommand() : '';
+  }
+  // The last way of copying (no clipboard, no execCommand): the text, selected, in a dialog of the
+  // page (GCDialog) to copy by hand — one line (a field cannot hold line breaks).
+  function copyByHand(text, label) {
+    var D = window.GCDialog;
+    if (!D || !D.prompt) return;
+    var line = String(text).replace(/\s*\\\n\s*/g, ' ').split('\n').map(function (l) { return l.trim(); }).filter(Boolean).join(' && ');
+    D.prompt({ title: label, value: line, maxLength: 4000, trim: false, okLabel: 'OK' });
+  }
+  // "Befehl kopieren": the clipboard, else a hidden textarea, else a dialog with the text (copy by hand)
+  function copyCommandBtn(text, id) {
+    var b = el('button', 'btn btn-ghost btn-sm', T('gwp.copy_cmd', 'Befehl kopieren'));
+    b.type = 'button'; if (id) b.id = id; b.disabled = !text;
+    b.addEventListener('click', function () {
+      function done() {
+        b.textContent = T('gwp.copied', 'Kopiert');
+        setTimeout(function () { b.textContent = T('gwp.copy_cmd', 'Befehl kopieren'); }, 1600);
+      }
+      function fallback() {
+        var ta = document.createElement('textarea');
+        ta.value = text; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0';
+        document.body.appendChild(ta); ta.select();
+        var ok = false;
+        try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+        document.body.removeChild(ta);
+        if (ok) done(); else copyByHand(text, T('gwp.copy_manual', 'Kopieren mit Strg+C / ⌘+C:'));
+      }
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, fallback);
+      else fallback();
+    });
+    return b;
   }
   // The tab "Übersicht": Zustand · Pool · Funktionen, then Gerät & Software · Auslastung, then the routes.
   function overview(panel, g) {
@@ -595,7 +632,7 @@
       menu.appendChild(a);
       return a;
     }
-    link('versions', T('gwp.menu.versions', 'Versionen'), DOCS ? DOCS.versionsHash(g.peer_id) : GW_RELEASES);
+    link('versions', T('gwp.menu.versions', 'Versionen'), DOCS ? DOCS.versionsHash(g.peer_id) : versionsHashOf(g));
     if (DOCS) link('handbook', T('gwp.menu.handbook', 'Handbuch'), DOCS.handbookHash(g.peer_id));
     // rename, connection data, proxy port, disable, delete (gateway-manage.js; moved here from Peers)
     if (window.GCGatewayManage) window.GCGatewayManage.menuItems(g, item, menu);

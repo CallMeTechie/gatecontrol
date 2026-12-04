@@ -34,15 +34,14 @@
   const LOCALE = LANG === 'en' ? 'en-GB' : 'de-DE';
   const API = '/api/v1/gateways/';
   const SVG_NS = 'http://www.w3.org/2000/svg';
-  const GW_RELEASES = 'https://github.com/CallMeTechie/gatecontrol-gateway/releases';
 
   function url(id, rest) { return API + encodeURIComponent(String(id)) + (rest || ''); }
   // "Gateway-Versionen" of a "needs a newer image" hint: the view "Versionen" of this gateway inside the
-  // page (gateway-docs.js, #gw/<id>/versions); without it the releases on GitHub (new tab)
+  // page (gateway-docs.js, #gw/<id>/versions) — there is no external release page; without a gateway plain text
   function versionsLink(g, key) {
-    const href = window.GCGatewayDocs && g ? window.GCGatewayDocs.versionsHref(g) : GW_RELEASES;
-    const out = /^https:/.test(href) ? { target: '_blank', rel: 'noopener noreferrer' } : {};
-    return h('a', Object.assign({ href, 'data-versions-link': '', text: t(key) }, out));
+    if (!g) return h('span', { text: t(key) });
+    const href = window.GCGatewayDocs ? window.GCGatewayDocs.versionsHref(g) : '#gw/' + encodeURIComponent(g.peer_id) + '/versions';
+    return h('a', { href, 'data-versions-link': '', text: t(key) });
   }
   function has(key) { const s = t(key); return s !== key; }
   function errText(e) {

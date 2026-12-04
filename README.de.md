@@ -451,6 +451,19 @@ Alle Konfiguration erfolgt über Umgebungsvariablen in der `.env`-Datei.
 | `GC_NET_INTERFACE` | `eth0` | Host-Netzwerk-Interface für NAT-Regeln |
 | `GC_ENCRYPTION_KEY` | auto-generiert | AES-256-Schlüssel für Datenbankverschlüsselung |
 
+### Updates und Downloads
+
+Update-Prüfung (Server, Windows-/Android-/TV-Apps, Gateways), Installer,
+Raspberry-Pi-Image und Plugin-Katalog kommen über **ACTIV.8**, den
+Auslieferungsdienst des Herstellers – die einzige Quelle, kein GitHub als
+Rückfall. Siehe [docs/updates.md](docs/updates.md).
+
+| Variable | Standard | Beschreibung |
+|----------|----------|--------------|
+| `GC_DELIVERY_URL` | `https://dl.activ8.dev/callmetechie` | Basis der Update-Quelle (Komma-Liste = Spiegel, nur bei Netzfehler/5xx gefragt) |
+| `GC_PLUGIN_CATALOG_URL` | Katalog der Update-Quelle | Eigener Plugin-Katalog (https) |
+| `GC_CLIENT_GITHUB_TOKEN` | – | **Veraltet**, wird ignoriert (ein Hinweis im Protokoll, solange gesetzt) |
+
 ### Layer 4 Proxy
 
 | Variable | Standard | Beschreibung |

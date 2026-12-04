@@ -195,7 +195,7 @@ module.exports = (ctx) => {
         fields.map((f) => f.state).join() === 'warn,warn,warn,good' && fields.map((f) => f.view).join() === 'update,update,update,current');
       step('the count names the fields with updates', (await ctx.text(page, '#db-up-count')) === '3');
       step('every field leads to its page', fields[1].href === '/settings/plugins/updates' && fields[2].href === '/gateways' && fields[3].href === '/peers'
-        && /^https:\/\/github\.com\/.+\/releases\/tag\//.test(fields[0].href || ''), fields.map((f) => f.href).join(' '));
+        && fields[0].href === '/settings/updates', fields.map((f) => f.href).join(' '));
       step('"Update now" is offered where the Server card offers it (window on)', await visible(page, '#db-up-trigger') && await page.isEnabled('#db-up-trigger'));
       const row = fields.map((f) => f.top);
       step('four fields in one row at 1440 px', row.every((t) => t === row[0]) && new Set(fields.map((f) => f.left)).size === 4);

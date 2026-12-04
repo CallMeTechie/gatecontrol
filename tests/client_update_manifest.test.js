@@ -3,7 +3,8 @@
 // Signed update manifests for the Windows clients: /api/v1/client/update/check
 // passes update-manifest.json and its .sig through byte for byte, picks the
 // installer named in the manifest and leaves Android and unsigned releases as
-// before. GitHub is simulated by replacing https.get.
+// before. The update source (ACTIV.8: latest.json + files by name, a redirect
+// to the release storage) is simulated by replacing https.get.
 
 require('./helpers/test-env');
 process.env.GC_BASE_URL = process.env.GC_BASE_URL || 'http://localhost:3000';
@@ -25,21 +26,27 @@ app.use('/api/v1/client/update', updateRouter);
 const MANIFEST = '{"schema":1,"product":"pro","version":"1.22.0","fileName":"GateControl.Pro.Client.Setup.1.22.0.exe","sha256":"' + 'ab'.repeat(32) + '","size":1234}';
 const SIGNATURE = 'c2lnbmF0dXJlLWJ5dGVz' + 'A'.repeat(64) + '==';
 
-function release(extraAssets = [], { withSigned = true, tag = 'v1.22.0' } = {}) {
-  const base = 'https://github.com/CallMeTechie/GateControl-Pro-Client/releases/download/' + tag;
-  const assets = [
-    { id: 1, name: 'GateControl.Pro.Client.Setup.1.21.9.exe', size: 11, url: 'https://api.github.com/repos/x/releases/assets/1', browser_download_url: `${base}/old-Setup.exe` },
-    { id: 2, name: 'GateControl.Pro.Client.Setup.1.22.0.exe', size: 1234, url: 'https://api.github.com/repos/x/releases/assets/2', browser_download_url: `${base}/GateControl.Pro.Client.Setup.1.22.0.exe` },
-    ...extraAssets,
+const DL = 'https://dl.activ8.dev/callmetechie';
+
+/** A latest.json of ACTIV.8 (`files` as published: name, size, checksum, public). */
+function release(extraFiles = [], { withSigned = true, tag = 'v1.22.0', product = 'gatecontrol-client-pro' } = {}) {
+  const files = [
+    { platform: 'windows', name: 'GateControl.Pro.Client.Setup.1.21.9.exe', size: 11, checksum: null, public: true },
+    { platform: 'windows', name: 'GateControl.Pro.Client.Setup.1.22.0.exe', size: 1234, checksum: null, public: true },
+    ...extraFiles,
   ];
   if (withSigned) {
-    assets.push(
-      { id: 3, name: 'update-manifest.json', size: MANIFEST.length, url: 'https://api.github.com/repos/x/releases/assets/3', browser_download_url: `${base}/update-manifest.json` },
-      { id: 4, name: 'update-manifest.json.sig', size: SIGNATURE.length, url: 'https://api.github.com/repos/x/releases/assets/4', browser_download_url: `${base}/update-manifest.json.sig` },
+    files.push(
+      { platform: 'other', name: 'update-manifest.json', size: MANIFEST.length, checksum: null, public: true },
+      { platform: 'other', name: 'update-manifest.json.sig', size: SIGNATURE.length, checksum: null, public: true },
     );
   }
-  return { id: 99, tag_name: tag, body: 'notes', assets };
+  return { product, version: tag.replace(/^v/, ''), status: 'stable', released_at: '2026-12-01T10:00:00.000Z', license_required: false, notes: 'notes',
+    files: files.map((f) => ({ platform_label: f.platform, url: `${DL}/${product}/${tag.replace(/^v/, '')}/${f.platform}`, ...f })) };
 }
+
+/** The link the server builds for a file: always by name. */
+const fileUrl = (rel, name) => `${DL}/${rel.product}/${rel.version}/${encodeURIComponent(name)}`;
 
 let routes;     // url -> { status, body, headers }
 let requests;   // [{ url, headers }]
@@ -62,8 +69,8 @@ function fakeGet(url, opts, cb) {
   return req;
 }
 
-function githubLatest(rel, repo = 'CallMeTechie/GateControl-Pro-Client') {
-  routes[`https://api.github.com/repos/${repo}/releases/latest`] = { body: JSON.stringify(rel) };
+function latestJson(rel, channel = 'stable') {
+  routes[`${DL}/${rel.product}/${channel}/latest.json`] = { body: JSON.stringify(rel) };
 }
 
 beforeEach(() => {
@@ -85,11 +92,11 @@ const check = (q = 'version=1.21.1&platform=windows&client=pro') =>
 describe('update check: signed manifests', () => {
   it('passes manifest and signature through unchanged and picks the named installer', async () => {
     const rel = release();
-    githubLatest(rel);
-    // public repo: GitHub redirects the browser download to storage
-    routes[rel.assets[2].browser_download_url] = { status: 302, headers: { location: 'https://objects.githubusercontent.com/m' } };
-    routes['https://objects.githubusercontent.com/m'] = { body: MANIFEST };
-    routes[rel.assets[3].browser_download_url] = { body: SIGNATURE };
+    latestJson(rel);
+    // the update source redirects a file to the release storage
+    routes[fileUrl(rel, 'update-manifest.json')] = { status: 302, headers: { location: 'https://release-assets.githubusercontent.com/m', 'x-activ8-sha256': 'ab'.repeat(32) } };
+    routes['https://release-assets.githubusercontent.com/m'] = { body: MANIFEST };
+    routes[fileUrl(rel, 'update-manifest.json.sig')] = { body: SIGNATURE };
 
     const res = await check();
     assert.equal(res.status, 200);
@@ -99,9 +106,10 @@ describe('update check: signed manifests', () => {
     assert.equal(res.body.signature, SIGNATURE);
     assert.equal(res.body.fileName, 'GateControl.Pro.Client.Setup.1.22.0.exe');
     assert.equal(res.body.fileSize, 1234);
-    assert.equal(res.body.downloadUrl, rel.assets[1].browser_download_url);
-    // no token configured -> never an Authorization header
+    assert.equal(res.body.downloadUrl, fileUrl(rel, 'GateControl.Pro.Client.Setup.1.22.0.exe'));
+    // never credentials, never GitHub's API
     assert.ok(requests.every(r => !r.headers.Authorization));
+    assert.ok(requests.every(r => !r.url.includes('api.github.com')));
 
     // cached with the release: a second check fetches nothing new
     const before = requests.length;
@@ -110,28 +118,42 @@ describe('update check: signed manifests', () => {
     assert.equal(requests.length, before);
   });
 
-  it('private repo: fetches assets via the API with the token, drops it on the storage redirect', async () => {
+  it('GC_CLIENT_GITHUB_TOKEN is ignored: no Authorization header, no proxy route as downloadUrl', async () => {
     process.env.GC_CLIENT_GITHUB_TOKEN = 'ghp_test';
     const rel = release();
-    githubLatest(rel);
-    routes[rel.assets[2].url] = { status: 302, headers: { location: 'https://objects.githubusercontent.com/signed-m' } };
-    routes['https://objects.githubusercontent.com/signed-m'] = { body: MANIFEST };
-    routes[rel.assets[3].url] = { body: SIGNATURE };
+    latestJson(rel);
+    routes[fileUrl(rel, 'update-manifest.json')] = { body: MANIFEST };
+    routes[fileUrl(rel, 'update-manifest.json.sig')] = { body: SIGNATURE };
 
     const res = await check();
     assert.equal(res.body.manifest, MANIFEST);
-    assert.equal(res.body.signature, SIGNATURE);
-    assert.match(res.body.downloadUrl, /\/api\/v1\/client\/update\/download\?client=pro$/);
+    assert.equal(res.body.downloadUrl, fileUrl(rel, 'GateControl.Pro.Client.Setup.1.22.0.exe'));
+    assert.ok(requests.every(r => !r.headers.Authorization));
+  });
 
-    const api = requests.find(r => r.url === rel.assets[2].url);
-    assert.equal(api.headers.Authorization, 'Bearer ghp_test');
-    assert.equal(api.headers.Accept, 'application/octet-stream');
-    const storage = requests.find(r => r.url === 'https://objects.githubusercontent.com/signed-m');
-    assert.equal(storage.headers.Authorization, undefined);
+  it('a manifest that is not public at the update source is not fetched (it would answer 401)', async () => {
+    const rel = release();
+    rel.files.find((f) => f.name === 'update-manifest.json').public = false;
+    latestJson(rel);
+    routes[fileUrl(rel, 'update-manifest.json.sig')] = { body: SIGNATURE };
+    const res = await check();
+    assert.equal(res.body.available, true);
+    assert.equal(res.body.manifest, undefined);
+    assert.ok(!requests.some(r => r.url === fileUrl(rel, 'update-manifest.json')));
+  });
+
+  it('a redirect to a foreign host is never followed', async () => {
+    const rel = release();
+    latestJson(rel);
+    routes[fileUrl(rel, 'update-manifest.json')] = { status: 302, headers: { location: 'https://evil.example/m' } };
+    routes[fileUrl(rel, 'update-manifest.json.sig')] = { body: SIGNATURE };
+    const res = await check();
+    assert.equal(res.body.manifest, undefined);
+    assert.ok(!requests.some(r => r.url.startsWith('https://evil.example')));
   });
 
   it('omits manifest fields for releases without signed assets (old releases)', async () => {
-    githubLatest(release([], { withSigned: false }));
+    latestJson(release([], { withSigned: false }));
     const res = await check();
     assert.equal(res.body.available, true);
     assert.equal(res.body.manifest, undefined);
@@ -142,9 +164,9 @@ describe('update check: signed manifests', () => {
 
   it('omits manifest fields when an asset exceeds the size limit or fails', async () => {
     const rel = release();
-    githubLatest(rel);
-    routes[rel.assets[2].browser_download_url] = { body: 'x'.repeat(17 * 1024) };
-    routes[rel.assets[3].browser_download_url] = { status: 404, body: 'nope' };
+    latestJson(rel);
+    routes[fileUrl(rel, 'update-manifest.json')] = { body: 'x'.repeat(17 * 1024) };
+    routes[fileUrl(rel, 'update-manifest.json.sig')] = { status: 404, body: 'nope' };
     const res = await check();
     assert.equal(res.body.available, true);
     assert.equal(res.body.manifest, undefined);
@@ -152,8 +174,8 @@ describe('update check: signed manifests', () => {
   });
 
   it('does not touch manifests for Android', async () => {
-    const rel = release([{ id: 5, name: 'gatecontrol-1.22.0.apk', size: 50, browser_download_url: 'https://github.com/a.apk' }]);
-    githubLatest(rel, 'CallMeTechie/GateControl-Android-Client');
+    const rel = release([{ platform: 'android', name: 'gatecontrol-1.22.0.apk', size: 50, checksum: null, public: true }], { product: 'gatecontrol-android' });
+    latestJson(rel);
     const res = await check('version=1.0.0&platform=android');
     assert.equal(res.body.available, true);
     assert.equal(res.body.fileName, 'gatecontrol-1.22.0.apk');
@@ -163,20 +185,48 @@ describe('update check: signed manifests', () => {
 
   it('names the published SHA-256 of the installer (Android: the app checks its own download)', async () => {
     const sha = 'AB'.repeat(32);
-    const rel = release([{ id: 5, name: 'gatecontrol-1.22.0.apk', size: 50, digest: `sha256:${sha}`, browser_download_url: 'https://github.com/a.apk' }]);
-    githubLatest(rel, 'CallMeTechie/GateControl-Android-Client');
+    latestJson(release([{ platform: 'android', name: 'gatecontrol-1.22.0.apk', size: 50, checksum: `sha256:${sha}`, public: true }], { product: 'gatecontrol-android' }));
     const res = await check('version=1.0.0&platform=android');
     assert.equal(res.body.sha256, sha.toLowerCase());
-    // without a digest (old releases) or with a malformed one: no field
+    // without a checksum (no .sha256 in the release) or with a malformed one: no field
     updateRouter._resetCache();
-    githubLatest(release([{ id: 5, name: 'gatecontrol-1.22.0.apk', size: 50, digest: 'md5:abc', browser_download_url: 'https://github.com/a.apk' }]), 'CallMeTechie/GateControl-Android-Client');
+    latestJson(release([{ platform: 'android', name: 'gatecontrol-1.22.0.apk', size: 50, checksum: 'md5:abc', public: true }], { product: 'gatecontrol-android' }));
     const old = await check('version=1.0.0&platform=android');
     assert.equal(old.body.available, true);
     assert.equal(old.body.sha256, undefined);
   });
 
+  it('an installer that is not public at the update source: no update, reason not_public', async () => {
+    latestJson(release([{ platform: 'android', name: 'GateControl-Android-1.22.0.apk', size: 50, checksum: null, public: false }], { product: 'gatecontrol-android' }));
+    const res = await check('version=1.0.0&platform=android');
+    assert.equal(res.body.available, false);
+    assert.equal(res.body.reason, 'not_public');
+  });
+
+  it('nothing published (404) or the source not reachable: no update, with the reason', async () => {
+    routes[`${DL}/gatecontrol-client-community/stable/latest.json`] = { status: 404, body: '{"error":"not_found"}' };
+    const r404 = await check('version=1.15.0&platform=windows&client=community');
+    assert.equal(r404.status, 200);
+    assert.equal(r404.body.available, false);
+    assert.equal(r404.body.reason, 'not_published');
+    routes[`${DL}/gatecontrol-client-pro/stable/latest.json`] = { status: 503, body: 'down' };
+    const r503 = await check();
+    assert.equal(r503.body.available, false);
+    assert.equal(r503.body.reason, 'source_unreachable');
+  });
+
+  it('/download redirects to the installer at the update source', async () => {
+    const rel = release();
+    latestJson(rel);
+    routes[fileUrl(rel, 'update-manifest.json')] = { body: MANIFEST };
+    routes[fileUrl(rel, 'update-manifest.json.sig')] = { body: SIGNATURE };
+    const res = await supertest(app).get('/api/v1/client/update/download?client=pro');
+    assert.equal(res.status, 302);
+    assert.equal(res.headers.location, fileUrl(rel, 'GateControl.Pro.Client.Setup.1.22.0.exe'));
+  });
+
   it('reports no update when already current', async () => {
-    githubLatest(release());
+    latestJson(release());
     const res = await check('version=1.22.0&platform=windows&client=pro');
     // channel/minVersion/mandatory are additive (old clients ignore them)
     assert.deepEqual(res.body, { ok: true, available: false, channel: 'stable', minVersion: null, mandatory: false });

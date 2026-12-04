@@ -105,7 +105,7 @@ describe('gatewayRelease', () => {
   });
   // --- "Neu prüfen": a forced check, at most once a minute for the whole server ---
 
-  it('checkNow asks GitHub whatever the age of the copy, but only once a minute; pending until the answer', async () => {
+  it('checkNow asks the update source whatever the age of the copy, but only once a minute; pending until the answer', async () => {
     const s = fresh();
     let calls = 0;
     let answer;
@@ -118,7 +118,7 @@ describe('gatewayRelease', () => {
       assert.equal(s.isChecking(), true);
       // more clicks inside the minute (any gateway, any user): no further request
       assert.equal(s.checkNow().pending, true);
-      answer({ status: 200, body: JSON.stringify({ tag_name: 'v1.31.0' }) });
+      answer({ status: 200, body: JSON.stringify({ version: '1.31.0', files: [] }) });
       await new Promise((r) => setImmediate(r));
       assert.equal(s.isChecking(), false);
       assert.equal(s.getLatestVersion(), '1.31.0');

@@ -21,17 +21,21 @@ const md = require('../src/services/plugins/markdown');
 const kit = require('../public/js/gateway-docs-kit');
 const guide = require('../public/js/handbook');
 
-const REL = 'https://github.com/CallMeTechie/gatecontrol-gateway/releases';
+const delivery = require('../src/services/delivery');
+/** A release as services/delivery.js makes it of latest.json (`status: 'beta'` → a pre-release). */
 function release(v, body, extra) {
-  return { tag_name: 'v' + v, name: 'v' + v, draft: false, prerelease: false, published_at: '2026-11-07T17:13:47Z', html_url: `${REL}/tag/v${v}`, body, ...(extra || {}) };
+  return delivery.toRelease('gatecontrol-gateway', { product: 'gatecontrol-gateway', version: v, status: 'stable', released_at: '2026-11-07T17:13:47Z', notes: body, files: [], ...(extra || {}) });
 }
+/** The cached list as the service keeps it (newest first). */
+const listOf = (rels) => rels.reduce((l, r) => notes.merge(l, notes.releaseOf(r)), []);
 const BODY = "## What's Changed\n* feat(radio): Funksticks von Hand zuordnen by @CallMeTechie in https://github.com/CallMeTechie/gatecontrol-gateway/pull/51\n"
   + '* fix(print): Office-Image im Release by @dependabot[bot] in https://github.com/CallMeTechie/gatecontrol-gateway/pull/52\n\n'
   + '## New Contributors\n* @someone made their first contribution in https://github.com/CallMeTechie/gatecontrol-gateway/pull/9\n\n'
   + '**Full Changelog**: https://github.com/CallMeTechie/gatecontrol-gateway/compare/v1.33.1...v1.34.0';
 
-function answer(list, extra) {
-  return () => Promise.resolve({ status: 200, headers: { etag: '"abc"', ...(extra || {}) }, body: JSON.stringify(list) });
+/** What delivery.latest() answers for one release (the transport of the service in tests). */
+function answer(rel, etag = '"abc"') {
+  return () => Promise.resolve({ ok: true, status: 200, data: rel, etag });
 }
 
 describe('gateway release notes (services/gatewayReleaseNotes.js)', () => {
@@ -46,23 +50,20 @@ describe('gateway release notes (services/gatewayReleaseNotes.js)', () => {
     assert.ok(notes.cleanNotes('- x\n'.repeat(5000)).length <= 8000);
   });
 
-  it('parses the releases: no drafts, pre-releases or odd tags; newest first; only addresses of the releases page', () => {
-    const list = notes.parse([
-      release('1.33.1', BODY), release('1.34.0', BODY), release('1.34.1', null),
-      release('1.35.0', 'x', { draft: true }), release('1.36.0-rc.1', 'x'), release('1.37.0', 'x', { prerelease: true }),
-      { tag_name: 'nightly' }, null, 'x',
-      release('1.30.0', 'x', { html_url: 'javascript:alert(1)' }),
-      release('1.34.0', 'duplicate'),
-    ]);
+  it('collects the versions seen: no pre-releases or odd tags; newest first; a version seen again is replaced; never a link', () => {
+    assert.equal(notes.releaseOf(release('1.37.0', 'x', { status: 'beta' })), null);
+    assert.equal(notes.releaseOf(release('1.36.0-rc.1', 'x')), null);
+    assert.equal(notes.releaseOf({ tag_name: 'nightly' }), null);
+    assert.equal(notes.releaseOf(null), null);
+    const list = listOf([release('1.33.1', BODY), release('1.34.0', 'old'), release('1.34.1', null), release('1.30.0', 'x'), release('1.34.0', BODY)]);
     assert.deepEqual(list.map((v) => v.version), ['1.34.1', '1.34.0', '1.33.1', '1.30.0']);
     assert.equal(list[0].notes, null);
     assert.equal(list[1].notes, '- Funksticks von Hand zuordnen (#51)\n- Office-Image im Release (#52)');
     assert.equal(list[1].published_at, '2026-11-07T17:13:47.000Z');
-    assert.equal(list[3].url, `${REL}/tag/v1.30.0`);
-    assert.throws(() => notes.parse({}), /not a list/);
+    assert.ok(list.every((v) => v.url === null), 'no release page');
   });
 
-  it('without GitHub (tests never reach it): not available, no error thrown', async () => {
+  it('without the update source (tests never reach it): not available, no error thrown', async () => {
     const r = await notes.list();
     assert.equal(r.available, false);
     assert.equal(r.stale, true);
@@ -71,15 +72,14 @@ describe('gateway release notes (services/gatewayReleaseNotes.js)', () => {
 
   it('loads once, keeps the list (file next to the database), checks again only when old; offline → the last list, stale', async () => {
     let calls = 0;
-    let headers = null;
-    notes._setTransport((url, h) => { calls++; headers = h; assert.match(url, /^https:\/\/api\.github\.com\/repos\/CallMeTechie\/gatecontrol-gateway\/releases\?per_page=100$/); return answer([release('1.34.0', BODY), release('1.33.1', 'x')])(); });
+    let etag = 'unset';
+    notes._setTransport((e) => { calls++; etag = e; return answer(release('1.34.0', BODY))(); });
     const a = await notes.list();
     assert.equal(calls, 1);
     assert.equal(a.available, true);
     assert.equal(a.stale, false);
-    assert.deepEqual(a.versions.map((v) => v.version), ['1.34.0', '1.33.1']);
-    assert.equal(headers['User-Agent'], 'GateControl');
-    assert.equal(headers['If-None-Match'], undefined);
+    assert.deepEqual(a.versions.map((v) => v.version), ['1.34.0']);
+    assert.equal(etag, null, 'the first ask has no ETag');
     // persisted, read back as written
     const stored = notes._load();
     assert.deepEqual(stored.versions, a.versions);
@@ -90,45 +90,50 @@ describe('gateway release notes (services/gatewayReleaseNotes.js)', () => {
     assert.equal(calls, 1);
     // old (and the minute is over): asks again with the ETag; a 304 keeps the list
     notes._reset({ versions: a.versions, fetchedAt: Date.now() - 7 * 3600 * 1000, etag: '"abc"', attemptAt: Date.now() - 2 * 3600 * 1000 });
-    notes._setTransport((url, h) => { calls++; headers = h; return Promise.resolve({ status: 304, headers: {}, body: null }); });
+    notes._setTransport((e) => { calls++; etag = e; return Promise.resolve({ ok: true, status: 304, data: null, etag: e }); });
     const b = await notes.list({ refresh: true });
     assert.equal(calls, 2);
-    assert.equal(headers['If-None-Match'], '"abc"');
+    assert.equal(etag, '"abc"');
     assert.equal(b.stale, false);
-    assert.equal(b.versions.length, 2);
-    // GitHub gone: the last list, marked stale
+    assert.equal(b.versions.length, 1);
+    // the update source gone: the last list, marked stale
     notes._reset({ versions: a.versions, fetchedAt: Date.now() - 7 * 3600 * 1000, attemptAt: 0 });
-    notes._setTransport(() => { calls++; return Promise.reject(Object.assign(new Error('getaddrinfo ENOTFOUND'), { code: 'releases_unreachable' })); });
+    notes._setTransport(() => { calls++; return Promise.resolve({ ok: false, data: null, status: 0, reason: 'unreachable', error: 'getaddrinfo ENOTFOUND' }); });
     const c = await notes.list({ refresh: true });
     assert.equal(calls, 3);
     assert.equal(c.available, true);
     assert.equal(c.stale, true);
-    assert.equal(c.versions.length, 2);
-    // a rate limit (403) or a broken answer is the same
+    assert.equal(c.versions.length, 1);
+    // a 429 or a broken answer is the same
     notes._reset({ versions: a.versions, fetchedAt: 1, attemptAt: 0 });
-    notes._setTransport(() => Promise.resolve({ status: 403, headers: {}, body: null }));
+    notes._setTransport(() => Promise.resolve({ ok: false, data: null, status: 429, reason: 'rate_limited' }));
     assert.equal((await notes.list({ refresh: true })).stale, true);
     notes._reset({ versions: a.versions, fetchedAt: 1, attemptAt: 0 });
-    notes._setTransport(() => Promise.resolve({ status: 200, headers: {}, body: '<html>' }));
+    notes._setTransport(() => Promise.resolve({ ok: false, data: null, status: 200, reason: 'invalid' }));
     const d = await notes.list({ refresh: true });
     assert.equal(d.stale, true);
-    assert.equal(d.versions.length, 2);
+    assert.equal(d.error, 'releases_invalid');
+    assert.equal(d.versions.length, 1);
   });
 
-  it('with a list in hand an old cache answers at once and checks in the background', async () => {
+  it('with a list in hand an old cache answers at once and checks in the background; the list grows (an older list stays)', async () => {
     let release0;
-    notes._reset({ versions: notes.parse([release('1.33.1', 'x')]), fetchedAt: Date.now() - 7 * 3600 * 1000 });
+    notes._reset({ versions: listOf([release('1.33.1', 'x')]), fetchedAt: Date.now() - 7 * 3600 * 1000 });
     notes._setTransport(() => new Promise((res) => { release0 = res; }));
     const r = await notes.list();
     assert.deepEqual(r.versions.map((v) => v.version), ['1.33.1']);
-    release0({ status: 200, headers: {}, body: JSON.stringify([release('1.34.0', 'y'), release('1.33.1', 'x')]) });
+    release0({ ok: true, status: 200, data: release('1.34.0', 'y'), etag: null });
     await new Promise((res) => setImmediate(res));
     assert.deepEqual((await notes.list()).versions.map((v) => v.version), ['1.34.0', '1.33.1']);
   });
 
-  it('a stored file with foreign addresses or bad entries is filtered', () => {
-    fs.writeFileSync(notes.PERSIST_FILE, JSON.stringify({ versions: [{ version: '1.2.3', notes: 'a', url: 'https://evil.example/x' }, { version: '1.2.4', notes: 'b', url: `${REL}/tag/v1.2.4` }, { version: '<x>', notes: null, url: REL }], fetchedAt: 5 }));
-    assert.deepEqual(notes._load().versions.map((v) => v.version), ['1.2.4']);
+  it('a stored file with bad entries is filtered; links to release pages of an older version are dropped', () => {
+    fs.writeFileSync(notes.PERSIST_FILE, JSON.stringify({ versions: [{ version: '1.2.3', notes: 'a', url: 'https://evil.example/x' },
+      { version: '1.2.4', notes: 'b', url: 'https://github.com/CallMeTechie/gatecontrol-gateway/releases/tag/v1.2.4' }, { version: '<x>', notes: null, url: null },
+      { version: '1.2.5', notes: 5 }], fetchedAt: 5 }));
+    const v = notes._load().versions;
+    assert.deepEqual(v.map((x) => x.version), ['1.2.3', '1.2.4']);
+    assert.ok(v.every((x) => x.url === null));
   });
 });
 
@@ -305,8 +310,7 @@ describe('GET /api/v1/gateways/releases, /handbook and the page', () => {
   after(() => { notes._setTransport(null); notes._reset(); require('./helpers/setup').teardown(); });
 
   it('releases: the list, the latest version, the source', async () => {
-    notes._reset();
-    notes._setTransport(answer([release('1.34.1', 'a'), release('1.34.0', BODY), release('1.33.1', 'c')]));
+    notes._reset({ versions: listOf([release('1.34.1', 'a'), release('1.34.0', BODY), release('1.33.1', 'c')]), fetchedAt: Date.now() });
     require('../src/services/gatewayRelease')._setCache('1.34.1');
     const r = await agent.get('/api/v1/gateways/releases').expect(200);
     assert.equal(r.headers['cache-control'], 'no-store');
@@ -314,19 +318,19 @@ describe('GET /api/v1/gateways/releases, /handbook and the page', () => {
     assert.equal(r.body.available, true);
     assert.equal(r.body.stale, false);
     assert.equal(r.body.latest_version, '1.34.1');
-    assert.equal(r.body.releases_url, REL);
+    assert.equal('releases_url' in r.body, false, 'no release page');
     assert.deepEqual(r.body.versions.map((v) => v.version), ['1.34.1', '1.34.0', '1.33.1']);
     assert.equal(r.body.versions[1].notes, '- Funksticks von Hand zuordnen (#51)\n- Office-Image im Release (#52)');
-    assert.equal(r.body.versions[1].url, `${REL}/tag/v1.34.0`);
+    assert.equal(r.body.versions[1].url, null);
     // the lines the page renders as text (the plugin area's noteLines, made on the server)
     assert.deepEqual(r.body.versions[1].lines, [{ kind: 'li', level: 0, text: 'Funksticks von Hand zuordnen (#51)' }, { kind: 'li', level: 0, text: 'Office-Image im Release (#52)' }]);
   });
 
-  it('releases: pages of the cached list (offset, limit, down to the installed version) — GitHub asked once', async () => {
-    notes._reset();
+  it('releases: pages of the cached list (offset, limit, down to the installed version) — the update source asked once', async () => {
     let calls = 0;
     const all = Array.from({ length: 25 }, (_, i) => '1.' + (40 - i) + '.0');
-    notes._setTransport(() => { calls++; return answer(all.map((v) => release(v, '- ' + v)))(); });
+    notes._reset({ versions: listOf(all.map((v) => release(v, '- ' + v))), fetchedAt: Date.now() });
+    notes._setTransport(() => { calls++; return answer(release(all[0], '- ' + all[0]))(); });
     require('../src/services/gatewayRelease')._setCache('1.40.0');
     const first = await agent.get('/api/v1/gateways/releases?limit=5&through=1.38.0').expect(200);
     assert.deepEqual(first.body.versions.map((v) => v.version), all.slice(0, 5));
@@ -358,7 +362,7 @@ describe('GET /api/v1/gateways/releases, /handbook and the page', () => {
       assert.equal(r.body.versions.length, 25, q);
       assert.equal(r.body.has_more, false, q);
     }
-    assert.equal(calls, 1, 'one request to GitHub; the pages come from the cache');
+    assert.equal(calls, 0, 'the pages come from the cache, never from the update source');
   });
 
   it('releases and handbook need a signed-in admin', async () => {
@@ -423,12 +427,15 @@ describe('GET /api/v1/gateways/releases, /handbook and the page', () => {
       assert.doesNotMatch(src, /docs\/(handbuch|guide)\//, f);
       assert.equal((src.match(/GCHandbook\.url\(/g) || []).length, f === 'gateway-edge.js' ? 1 : 0, f + ': only the fallback of guideUrl()');
     }
-    // the hints "needs a newer gateway / image" lead to "Versionen" of the gateway inside the page,
-    // the releases on GitHub only as the fallback without gateway-docs.js
+    // the hints "needs a newer gateway / image" lead to "Versionen" of the gateway inside the page —
+    // never to a release page outside (there is none at the update source)
+    for (const f of ['gateway-net.js', 'gateway-radio.js', 'gateway-edge.js', 'gateways.js', 'gateway-docs.js']) {
+      const src = fs.readFileSync(path.join(ROOT, 'public/js', f), 'utf8');
+      assert.doesNotMatch(src, /GW_RELEASES|github\.com\/CallMeTechie\/gatecontrol-gateway\/releases/, f + ': no link to the releases on GitHub');
+    }
     for (const f of ['gateway-net.js', 'gateway-radio.js']) {
       const src = fs.readFileSync(path.join(ROOT, 'public/js', f), 'utf8');
-      assert.equal((src.match(/href: GW_RELEASES/g) || []).length, 0, f + ': no link to the releases on GitHub built by hand');
-      assert.match(src, /window\.GCGatewayDocs\.versionsHref\(g\) : GW_RELEASES/, f);
+      assert.match(src, /window\.GCGatewayDocs \? window\.GCGatewayDocs\.versionsHref\(g\) : '#gw\/'/, f);
       assert.equal((src.match(/versionsLink\(/g) || []).length, 4, f + ': three hints and the helper');
     }
   });

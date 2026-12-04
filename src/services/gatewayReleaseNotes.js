@@ -2,35 +2,30 @@
 
 // What changed in each gateway release — the "Versionen" of the Gateways page
 // (public/js/gateway-docs.js, GET /api/v1/gateways/releases). The source is the
-// one the version check already uses (services/gatewayRelease.js): the GitHub
-// releases of the gateway repository; every merge there is a release whose
-// notes list the merged changes ("## What's Changed" + "* <title> by @… in …/pull/N").
+// one the version check already uses (services/gatewayRelease.js): latest.json
+// of the gateway product at ACTIV.8 (services/delivery.js). It names the
+// newest stable version with its notes ("## What's Changed" + "* <title> by
+// @… in …/pull/N") — one version per answer, so the list grows: every version
+// seen is kept (the list of an older server, loaded from GitHub before, stays).
 //
 // Offline-safe: the list is kept in memory and in a file next to the database
-// (gateway-releases.json) and shown from there when GitHub cannot be reached
-// (`stale`: the last check failed; `available: false`: never loaded). A check
-// at most every 6 h (ETag → a 304 costs nothing of the API limit), a manual
-// "Neu laden" at most once a minute. The notes are untrusted text: only the
-// Markdown string goes to the page, which renders it as text
-// (public/js/plugins-ui.js noteLines, like the release notes of the plugins).
+// (gateway-releases.json) and shown from there when the update source cannot
+// be reached (`stale`: the last check failed; `available: false`: never
+// loaded). A check at most every 6 h, a manual "Neu laden" at most once a
+// minute. The notes are untrusted text: only the Markdown string goes to the
+// page, which renders it as text (public/js/plugins-ui.js noteLines, like the
+// release notes of the plugins). No link to a release page (`url` is null).
 
-const https = require('node:https');
 const fs = require('node:fs');
 const path = require('node:path');
 const logger = require('../utils/logger');
-const { trackPhases, describe: describePhase } = require('../utils/httpPhase');
 const { compareVersions } = require('../utils/version');
+const delivery = require('./delivery');
 
-const REPO = process.env.GC_GATEWAY_REPO || 'CallMeTechie/gatecontrol-gateway';
-const TOKEN = process.env.GC_CLIENT_GITHUB_TOKEN || '';
-// one request of the API (its largest page) — the page "Versionen" pages through this cached list
-const API_URL = `https://api.github.com/repos/${REPO}/releases?per_page=100`;
-const RELEASES_URL = `https://github.com/${REPO}/releases`;
+const SLUG = delivery.PRODUCTS.gateway;
 const TTL = 6 * 60 * 60 * 1000;
 const RETRY_AFTER_FAIL = 10 * 60 * 1000;
 const MANUAL_MIN = 60 * 1000;
-const TIMEOUT = 8000;
-const MAX_BODY = 2 * 1024 * 1024;
 const MAX_VERSIONS = 100;
 const NOTES_MAX = 8000;
 const VERSION_RE = /^\d{1,4}\.\d{1,4}\.\d{1,6}$/;
@@ -38,7 +33,7 @@ const VERSION_RE = /^\d{1,4}\.\d{1,4}\.\d{1,6}$/;
 const PERSIST_FILE = process.env.GC_GATEWAY_RELEASES_CACHE
   || path.join(path.dirname(process.env.GC_DB_PATH || path.join(__dirname, '..', '..', 'data', 'gatecontrol.db')), 'gateway-releases.json');
 
-let transportOverride = null; // tests: (url, headers) → Promise<{ status, headers, body }>
+let transportOverride = null; // tests: (etag) → Promise<the answer of delivery.latest()>
 
 class ReleaseNotesError extends Error {
   constructor(code, message) { super(message || code); this.code = code; }
@@ -95,34 +90,31 @@ function cleanNotes(body) {
   return text.length > NOTES_MAX ? text.slice(0, NOTES_MAX).replace(/\n[^\n]*$/, '') : text;
 }
 
-/** One release of the API → { version, published_at, notes, url } or null (draft, pre-release, no version). */
+/** A release (services/delivery.js toRelease) → { version, published_at, notes, url: null } or null (pre-release, no version). */
 function releaseOf(r) {
-  if (!r || typeof r !== 'object' || r.draft || r.prerelease) return null;
+  if (!r || typeof r !== 'object' || r.prerelease) return null;
   const version = String(r.tag_name || '').trim().replace(/^v/i, '');
   if (!VERSION_RE.test(version)) return null;
   const at = typeof r.published_at === 'string' && !Number.isNaN(Date.parse(r.published_at)) ? new Date(r.published_at).toISOString() : null;
-  const page = `${RELEASES_URL}/tag/`;
-  const url = typeof r.html_url === 'string' && r.html_url.startsWith(page) && !/[\s"'<>\\]/.test(r.html_url) && r.html_url.length < 300
-    ? r.html_url : `${page}v${version}`;
   const notes = typeof r.body === 'string' ? cleanNotes(r.body) : '';
-  return { version, published_at: at, notes: notes || null, url };
+  return { version, published_at: at, notes: notes || null, url: null };
 }
 
-/** The API answer → the versions, newest first (one entry per version). */
-function parse(list) {
-  if (!Array.isArray(list)) throw new ReleaseNotesError('releases_invalid', 'not a list');
-  const seen = new Set();
-  return list.map(releaseOf).filter((v) => v && !seen.has(v.version) && seen.add(v.version))
-    .sort((a, b) => compareVersions(b.version, a.version)).slice(0, MAX_VERSIONS);
+/** `list` with `v` added (a version already listed is replaced), newest first, at most MAX_VERSIONS. */
+function merge(list, v) {
+  const out = (Array.isArray(list) ? list : []).filter((x) => x && x.version !== v.version);
+  out.push(v);
+  return out.sort((a, b) => compareVersions(b.version, a.version)).slice(0, MAX_VERSIONS);
 }
 
 // ─── Cache ─────────────────────────────────────────────
 
 function validStored(s) {
   if (!s || !Array.isArray(s.versions)) return null;
+  // a list of an older version also had a link to the release page on GitHub per entry: not handed on
   const versions = s.versions.filter((v) => v && VERSION_RE.test(String(v.version))
-    && (v.notes === null || typeof v.notes === 'string') && typeof v.url === 'string' && v.url.startsWith(RELEASES_URL + '/'))
-    .map((v) => ({ version: v.version, published_at: typeof v.published_at === 'string' ? v.published_at : null, notes: v.notes ? v.notes.slice(0, NOTES_MAX) : null, url: v.url }))
+    && (v.notes === null || typeof v.notes === 'string'))
+    .map((v) => ({ version: v.version, published_at: typeof v.published_at === 'string' ? v.published_at : null, notes: v.notes ? v.notes.slice(0, NOTES_MAX) : null, url: null }))
     .slice(0, MAX_VERSIONS);
   return { versions, fetchedAt: Number(s.fetchedAt) || 0, etag: typeof s.etag === 'string' ? s.etag.slice(0, 200) : null };
 }
@@ -148,67 +140,41 @@ let inFlight = null;
 
 // ─── Fetch ─────────────────────────────────────────────
 
-function get(url, headers) {
-  if (transportOverride) return transportOverride(url, headers);
+function latest(etag) {
+  if (transportOverride) return transportOverride(etag);
   // a test run never reaches the internet
-  if (process.env.NODE_ENV === 'test') return Promise.reject(new ReleaseNotesError('releases_unreachable', 'no network in tests'));
-  return new Promise((resolve, reject) => {
-    let done = false;
-    const finish = (fn, v) => { if (!done) { done = true; clearTimeout(timer); fn(v); } };
-    let phase = null;
-    const where = (e) => Object.assign(e, phase ? { where: describePhase(phase()) } : {});
-    const req = https.get(url, { headers }, (res) => {
-      const status = res.statusCode || 0;
-      if (status !== 200) { res.resume(); return finish(resolve, { status, headers: res.headers, body: null }); }
-      const chunks = [];
-      let size = 0;
-      res.on('data', (c) => {
-        size += c.length;
-        if (size > MAX_BODY) { finish(reject, new ReleaseNotesError('releases_too_large', 'answer too large')); res.destroy(); return; }
-        chunks.push(c);
-      });
-      res.on('end', () => finish(resolve, { status, headers: res.headers, body: Buffer.concat(chunks, size).toString('utf8') }));
-      res.on('error', (e) => finish(reject, new ReleaseNotesError('releases_unreachable', e.message)));
-    });
-    phase = trackPhases(req);
-    const timer = setTimeout(() => { finish(reject, where(new ReleaseNotesError('releases_unreachable', 'timeout'))); req.destroy(); }, TIMEOUT);
-    if (timer.unref) timer.unref();
-    req.on('error', (e) => finish(reject, where(new ReleaseNotesError('releases_unreachable', e.message))));
-  });
+  if (process.env.NODE_ENV === 'test') return Promise.resolve({ ok: false, data: null, status: 0, reason: 'unreachable', error: 'no network in tests' });
+  return delivery.latest(SLUG, 'stable', { etag });
 }
 
 async function fetchNow() {
   state.attemptAt = Date.now();
-  const headers = { 'User-Agent': 'GateControl', Accept: 'application/vnd.github+json' };
-  if (TOKEN) headers.Authorization = `Bearer ${TOKEN}`;
-  if (state.etag && state.versions.length) headers['If-None-Match'] = state.etag;
+  const warnOnce = require('../utils/warnOnce');
   try {
-    const r = await get(API_URL, headers);
-    if (r.status === 304) {
+    const r = await latest(state.etag && state.versions.length ? state.etag : null);
+    if (r.ok && r.status === 304) {
       state.fetchedAt = Date.now(); state.error = null; persist();
-      if (require('../utils/warnOnce').recovered('gateway-release-notes')) logger.info('gateway release notes fetch works again');
+      if (warnOnce.recovered('gateway-release-notes')) logger.info('gateway release notes fetch works again');
       return;
     }
-    if (r.status !== 200 || typeof r.body !== 'string') throw new ReleaseNotesError('releases_unreachable', 'HTTP ' + r.status);
-    let json;
-    try { json = JSON.parse(r.body); } catch { throw new ReleaseNotesError('releases_invalid', 'no JSON'); }
-    state.versions = parse(json);
+    if (!r.ok) throw new ReleaseNotesError(r.reason === 'invalid' ? 'releases_invalid' : 'releases_unreachable', r.error || r.reason || 'failed');
+    const v = releaseOf(r.data);
+    if (v) state.versions = merge(state.versions, v);
     state.fetchedAt = Date.now();
-    const etag = r.headers && r.headers.etag;
-    state.etag = typeof etag === 'string' && etag.length < 200 ? etag : null;
+    state.etag = typeof r.etag === 'string' && r.etag.length < 200 ? r.etag : null;
     state.error = null;
     persist();
-    if (require('../utils/warnOnce').recovered('gateway-release-notes')) logger.info('gateway release notes fetch works again');
+    if (warnOnce.recovered('gateway-release-notes')) logger.info('gateway release notes fetch works again');
   } catch (e) {
     state.error = e && e.code ? e.code : 'releases_unreachable';
     // one line per outage (then once an hour) — the last known list is answered meanwhile
-    require('../utils/warnOnce').throttled('gateway-release-notes', { err: e && e.message, where: (e && e.where) || null }, 'gateway release notes fetch failed', { everyMs: 60 * 60 * 1000 });
+    warnOnce.throttled('gateway-release-notes', { err: e && e.message }, 'gateway release notes fetch failed', { everyMs: 60 * 60 * 1000 });
   }
 }
 
 /**
  * The versions, newest first, from the cache — checked again when it is old
- * (or `refresh`, at most once a minute). Never throws: without GitHub the last
+ * (or `refresh`, at most once a minute). Never throws: without the update source the last
  * known list (stale) or none (available: false).
  * @returns {Promise<{ available:boolean, stale:boolean, fetched_at:number|null, error:string|null, versions:object[] }>}
  */
@@ -234,7 +200,7 @@ function view() {
 }
 
 module.exports = {
-  list, cleanNotes, parse, RELEASES_URL, VERSION_RE, ReleaseNotesError,
+  list, cleanNotes, releaseOf, merge, VERSION_RE, ReleaseNotesError,
   _setTransport: (fn) => { transportOverride = fn; },
   _reset: (s = {}) => { state.versions = s.versions || []; state.fetchedAt = s.fetchedAt || 0; state.etag = s.etag || null; state.attemptAt = s.attemptAt || 0; state.error = s.error || null; inFlight = null; },
   _load: load,

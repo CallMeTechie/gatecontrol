@@ -55,17 +55,19 @@ function installedOf(id) {
   try { return registry.get(id); } catch { return null; }
 }
 
-/** ?refresh=1 reaches GitHub — a small budget of its own (not the upload one). */
+/** ?refresh=1 reaches the update source — a small budget of its own (not the upload one). */
 function refreshLimit(req, res, next) {
   if (req.query && req.query.refresh === '1') return pluginCatalogRefreshLimiter(req, res, next);
   next();
 }
 
-/** Where the catalogue comes from: its host, and whether it is the official one. */
+/**
+ * Where the catalogue comes from: the official one (the update source) or an
+ * own one (GC_PLUGIN_CATALOG_URL). No address — the page shows none.
+ */
 function source() {
   try {
-    const u = catalog.catalogUrl();
-    return { host: u.host, official: u.href === catalog.DEFAULT_URL };
+    return { official: catalog.isDefault(catalog.catalogUrl()) };
   } catch { return null; }
 }
 
@@ -77,9 +79,9 @@ router.get('/', refreshLimit, async (req, res) => {
     res.set('Cache-Control', 'no-store');
     res.json({ ...base, available: true, fetchedAt: catalog.fetchedAt(), stale: catalog.stale(), plugins: catalog.view(cat, lang(req), installedOf, base.serverVersion) });
   } catch (e) {
-    // GitHub not reachable / catalogue unusable is a state of the card, not a failed request
+    // update source not reachable / catalogue unusable is a state of the card, not a failed request
     if (!(e instanceof catalog.CatalogError)) return fail(req, res, e);
-    // once per code and 5 minutes (every page view asks — seven lines a minute while GitHub is down)
+    // once per code and 5 minutes (every page view asks — seven lines a minute while the update source is down)
     warnOnce.throttled(`catalog-unavailable:${e.code}`, { code: e.code, err: catalog.errText(e), ...(e.viaApi ? { viaApi: e.viaApi } : {}) }, 'plugin catalogue not available');
     res.set('Cache-Control', 'no-store');
     res.json({ ...base, available: false, code: e.code, error: tr(req, 'plugins.err.' + e.code, tr(req, 'plugins.err.generic', 'Plugin action failed')), plugins: [] });

@@ -103,7 +103,7 @@ docker inspect gatecontrol --format '{{range .Mounts}}{{.Type}} {{.Name}} {{.Sou
 - `volume gatecontrol_gatecontrol-data …` (oder ähnlich): Ein aktuelles
   `update.sh` erkennt das Volume selbst und arbeitet damit. Im Protokoll steht
   dann `NOTE: /data of 'gatecontrol' is the Docker volume …`. Ein altes
-  `update.sh` holst du so: `cd /opt/gatecontrol && curl -fsSLO https://raw.githubusercontent.com/CallMeTechie/gatecontrol/master/update.sh && chmod +x update.sh`.
+  `update.sh` holst du so: `cd /opt/gatecontrol && curl -fsSLO https://dl.activ8.dev/callmetechie/gatecontrol/latest/update.sh && chmod +x update.sh`.
   Auf Dauer einfacher ist der Umzug nach `./data` (nächster Abschnitt): Dann
   sichert auch das `tar`-Backup aus [Kapitel 2.10](02-server-einrichten.md#210-backup) die Daten mit.
 

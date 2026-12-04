@@ -2,7 +2,7 @@
 
 // Phase 3b of the gateways, server side: the home cache — features.cache in
 // the config pull (secret per gateway, never in the admin view), the stock
-// (app updates the server keeps, refreshUpdates with a stubbed GitHub), the
+// (app updates the server keeps, refreshUpdates with a stubbed update source), the
 // gateway endpoints want (ETag) / blob (Range, streams, only its own stock) /
 // report (have, gone, counters), the lan hint of the update check and its
 // signature against the gateway's formula HMAC-SHA256(secret, sha256 + "\n" + exp),
@@ -114,7 +114,7 @@ describe('settings and features.cache', () => {
 });
 
 describe('the stock: app updates', () => {
-  it('refreshUpdates keeps the installer of the apps in use (stubbed GitHub), checks the digest', async () => {
+  it('refreshUpdates keeps the installer of the apps in use (stubbed update source), checks the digest', async () => {
     const r = await hc.refreshUpdates({
       fetchRelease: async (product) => (product === 'android'
         ? release('v1.81.0', [{ id: 11, name: 'GateControl-1.81.0.apk', size: APK.length, updated_at: '2026-11-01T00:00:00Z', digest: 'sha256:' + APK_SHA, browser_download_url: 'https://example.invalid/a.apk' }])
@@ -139,7 +139,57 @@ describe('the stock: app updates', () => {
       signedOf: async () => null, download: async (a, dest) => { fs.writeFileSync(dest, EXE); return { sha256: EXE_SHA, size: EXE.length }; } });
     assert.equal(bad.fetched, 0);
     assert.equal(db.prepare('SELECT COUNT(*) AS n FROM home_cache_blobs WHERE sha256 = ?').get(EXE_SHA).n, 0);
+    // the X-Activ8-SHA256 of the redirect is checked as well (a release without a .sha256 in latest.json)
+    const named = await hc.refreshUpdates({ fetchRelease: async () => release('v2.0.1', [{ name: 'GateControl-Setup-2.0.1.exe', size: EXE.length, updated_at: 'y', digest: null, browser_download_url: 'x' }]),
+      signedOf: async () => null, download: async (a, dest) => { fs.writeFileSync(dest, EXE); return { sha256: EXE_SHA, size: EXE.length, published: '1'.repeat(64) }; } });
+    assert.equal(named.fetched, 0);
+    // a file that needs a key at the update source is not fetched at all (it would answer 401)
+    const locked = await hc.refreshUpdates({ fetchRelease: async () => release('v2.0.2', [{ name: 'GateControl-Setup-2.0.2.exe', size: EXE.length, updated_at: 'z', digest: null, public: false, browser_download_url: 'x' }]),
+      signedOf: async () => null, download: async () => { throw new Error('must not download'); } });
+    assert.equal(locked.fetched, 0);
     db.prepare("UPDATE peers SET client_product = 'android' WHERE id = ?").run(clientPeerId);
+  });
+
+  it('downloadTo: from the update source with its redirect to the release storage, hashed; never another host', async () => {
+    const https = require('node:https');
+    const { EventEmitter } = require('node:events');
+    const { PassThrough } = require('node:stream');
+    const realGet = https.get;
+    const DL = 'https://dl.activ8.dev/callmetechie/gatecontrol-android/1.81.0/GateControl-Android-1.81.0.apk';
+    const asked = [];
+    let routes = {};
+    https.get = (url, opts, cb) => {
+      asked.push({ url: String(url), auth: opts && opts.headers && opts.headers.Authorization });
+      const req = new EventEmitter();
+      req.destroy = (err) => { if (err) req.emit('error', err); };
+      setImmediate(() => {
+        const r = routes[String(url)];
+        if (!r) return req.emit('error', new Error('unexpected ' + url));
+        const res = new PassThrough();
+        res.statusCode = r.status || 200; res.headers = r.headers || {};
+        cb(res); res.end(r.body || '');
+      });
+      return req;
+    };
+    const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'gc-dl-'));
+    try {
+      routes = {
+        [DL]: { status: 302, headers: { location: 'https://release-assets.githubusercontent.com/x?sig=1', 'x-activ8-sha256': APK_SHA } },
+        'https://release-assets.githubusercontent.com/x?sig=1': { body: APK },
+      };
+      const got = await hc._downloadTo({ browser_download_url: DL }, path.join(dir, 'a'));
+      assert.deepEqual(got, { sha256: APK_SHA, size: APK.length, published: APK_SHA });
+      assert.ok(asked.every((a) => !a.auth), 'never credentials');
+      routes[DL] = { status: 302, headers: { location: 'https://evil.example/x' } };
+      await assert.rejects(hc._downloadTo({ browser_download_url: DL }, path.join(dir, 'b')), /bad redirect/);
+      assert.ok(!asked.some((a) => a.url.startsWith('https://evil.example')));
+      await assert.rejects(hc._downloadTo({ browser_download_url: 'https://evil.example/a.apk' }, path.join(dir, 'c')), /bad url/);
+      routes[DL] = { status: 401 };
+      await assert.rejects(hc._downloadTo({ browser_download_url: DL }, path.join(dir, 'd')), /http 401/);
+    } finally {
+      https.get = realGet;
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('GET /cache/want: the stock of this gateway, ETag → 304', async () => {

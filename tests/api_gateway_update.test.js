@@ -221,7 +221,7 @@ describe('POST /api/v1/gateways/:id/update + update_state in list', () => {
     return Promise.resolve().then(fn).finally(() => { gateways.refreshHealth = orig; });
   }
 
-  it('POST /:id/probe — reachable, starts the release check; "Update auf X" once GitHub answers', async () => {
+  it('POST /:id/probe — reachable, starts the release check; "Update auf X" once the update source answers', async () => {
     clearTracking();
     gatewayRelease._resetForce(); gatewayRelease._resetBackoff();
     gatewayRelease._setCache('1.9.3'); // fresh copy: the hourly check would not ask
@@ -232,19 +232,19 @@ describe('POST /api/v1/gateways/:id/update + update_state in list', () => {
       await withProbe(async (id) => { assert.equal(id, peerId); return { reachable: true }; }, async () => {
         const res = await agent.post(`/api/v1/gateways/${peerId}/probe`).set('x-csrf-token', csrf).expect(200);
         assert.deepEqual(res.body, { ok: true, reachable: true, update_check: { pending: true } });
-        assert.equal(calls, 1, 'the click asked GitHub although the copy was fresh');
+        assert.equal(calls, 1, 'the click asked the update source although the copy was fresh');
         let gw = (await agent.get('/api/v1/gateways').expect(200)).body.gateways.find((g) => g.peer_id === peerId);
         assert.equal(gw.update_available, false);
-        answer({ status: 200, body: JSON.stringify({ tag_name: 'v1.9.5' }) });
+        answer({ status: 200, body: JSON.stringify({ product: 'gatecontrol-gateway', version: '1.9.5', files: [] }) });
         await new Promise((r) => setImmediate(r));
         const list = (await agent.get('/api/v1/gateways').expect(200)).body;
         gw = list.gateways.find((g) => g.peer_id === peerId);
         assert.equal(list.latest_version, '1.9.5');
         assert.equal(gw.update_available, true);
-        // another click inside the minute: the gateway is asked, GitHub is not
+        // another click inside the minute: the gateway is asked, the update source is not
         const again = await agent.post(`/api/v1/gateways/${peerId}/probe`).set('x-csrf-token', csrf).expect(200);
         assert.deepEqual(again.body.update_check, { pending: false });
-        assert.equal(calls, 1, 'at most one GitHub request a minute');
+        assert.equal(calls, 1, 'at most one request to the update source a minute');
       });
     } finally {
       gatewayRelease._setTransport(null); gatewayRelease._resetForce(); gatewayRelease._resetBackoff();

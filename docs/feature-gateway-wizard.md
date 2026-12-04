@@ -17,13 +17,15 @@ Peer-Dialog. Der Assistent führt in vier Schritten durch Anlage, Einrichtung un
    (`gateway_peers` → 403 mit `feature`). Danach steht `#setup/<id>` in der Adresse, ein
    Neuladen setzt die Einrichtung fort statt ein zweites Gateway anzulegen.
 4. **Schritt 3 je Plattform**
-   - *Raspberry Pi:* Link auf das Image des neuesten Releases (Asset-Name/Größe aus
-     `services/gatewayRelease.js`, sonst Release-Seite), **`gatecontrol-setup.zip` wird im
+   - *Raspberry Pi:* Link auf das Image des neuesten Releases bei der Update-Quelle (ACTIV.8;
+     Name/Größe/sha256 aus `services/gatewayRelease.js`; noch unbekannt: kein Link, der Hinweis
+     „Update-Quelle nicht erreichbar“), **`gatecontrol-setup.zip` wird im
      Browser gebaut** (`gatecontrol/gateway.env` + `gatecontrol/settings.txt`, ZIP ohne
      Kompression aus `public/js/gateway-kit.js`). WLAN-Passwort und SSH-Schlüssel verlassen den
      Browser nicht; die Eingaben werden dort geprüft (SSID ≤ 32 Byte, PSK 8–63 oder 64 Hex,
      Hostname RFC 1123, OpenSSH-Schlüssel ed25519/ecdsa/rsa ≥ 3072). Imager-Repository-URL
-     eingeklappt zum Kopieren.
+     (`/setup-info` `imager_repo_url`, fester Link der Update-Quelle) eingeklappt – nur über
+     „Adresse kopieren“, nie als Text sichtbar.
    - *Synology und Linux:* **Einrichtungsseite des Gateways** (gatecontrol-gateway
      `docs/setup-page.md`). (1) Compose-Datei ohne Zugangsdaten zum Kopieren/Herunterladen
      (`gateway-kit.js` `buildCompose`, dieselbe Quelle wie das NAS-Paket und „Nur
@@ -39,7 +41,13 @@ Peer-Dialog. Der Assistent führt in vier Schritten durch Anlage, Einrichtung un
      `gatecontrol-gateway-nas.zip` mit `config/gateway.env` (`POST …/setup-bundle`, rotiert),
      Aufgabenplaner-Befehl; Linux Compose (Host/Bridge), `gateway.env`, `update.sh`, Cron-Zeile.
    - *Proxmox:* Einzeiler mit Kopplungscode `CODE@host` (`/gateway-pairing-code`, 10 Minuten, neu
-     erzeugbar) – unverändert.
+     erzeugbar). `install-pve.sh` kommt über den festen Link der Update-Quelle
+     (`/setup-info` `install_script_url` = `…/gatecontrol-gateway/latest/install-pve.sh`); der
+     Befehl enthält damit eine Adresse und wird **nur kopiert** („Befehl kopieren“: Zwischenablage,
+     sonst verstecktes Textfeld, sonst das Eingabefeld des Browsers), nie angezeigt.
+   - *Proxmox-Gateway mit Node.js < 22* (Telemetrie `runtime: 'native'`, `node_version`): der
+     Zustand der Gateway-Seite warnt „Node.js … ist zu alt“ mit „Befehl kopieren“ für
+     `install-pve.sh update <CTID>` auf dem Proxmox-Host (hebt Node.js an, Gateway ≥ 1.51.1).
 5. **Live-Status** (`GET /api/v1/gateways/:id/setup-status`, Abfrage mit Back-off 3 s → 15 s,
    sofort bei `gc:gateway`-Ereignissen): angelegt → erster Kontakt (`gateway_meta.first_seen_at`,
    WireGuard-Handshake) → Hardware (Telemetrie `hardware` ab Gateway 1.17.0, ältere: übersprungen)

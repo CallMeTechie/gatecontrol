@@ -259,9 +259,9 @@ describe('repeated warnings', () => {
       assert.equal(lines.length, 1);
       assert.equal(lines[0].arguments[0].status, 503);
       assert.ok(gr._backoff.nextTryAt > Date.now());
-      // the backoff over, GitHub answers again
+      // the backoff over, the update source answers again
       gr._backoff.nextTryAt = 0;
-      answer = { status: 200, body: JSON.stringify({ tag_name: 'v1.21.0', assets: [] }) };
+      answer = { status: 200, body: JSON.stringify({ product: 'gatecontrol-gateway', version: '1.21.0', files: [] }) };
       gr._fetchLatest();
       await sleep(10);
       assert.equal(calls, 2);
@@ -288,9 +288,7 @@ describe('plugin catalogue: where a request hangs, the last good catalogue, one 
     } finally { catalog.TIMEOUTS.catalogHeaders = old; server.close(); }
   });
 
-  it('GitHub down: the API fallback is tried, logged once per outage, and the last good catalogue is answered (stale)', async () => {
-    const info = mock.method(logger, 'info', () => {});
-    const warn = mock.method(logger, 'warn', () => {});
+  it('update source down: no other way is tried (no GitHub fallback), the last good catalogue is answered (stale)', async () => {
     const doc = JSON.stringify({ schema: 1, generated_at: '2026-11-08T00:00:00Z', plugins: {} });
     let down = false;
     const asked = [];
@@ -305,15 +303,11 @@ describe('plugin catalogue: where a request hangs, the last good catalogue, one 
       const cat = await catalog.get({ refresh: true });
       assert.equal(cat.generatedAt, '2026-11-08T00:00:00Z', 'the last good catalogue');
     }
-    assert.ok(asked.some((h) => h === 'api.github.com'), 'the API way was tried after a DNS failure of the download path');
+    assert.deepEqual([...new Set(asked)], ['dl.activ8.dev'], 'only the update source is asked');
     assert.equal(catalog.stale().code, 'catalog_timeout');
-    const fails = warn.mock.calls.filter((c) => c.arguments[1] === 'plugin catalogue via api fallback: failed');
-    assert.equal(fails.length, 1, 'one line for the outage, not one per request');
-    assert.match(fails[0].arguments[0].download, /no answer \(github\.com, phase dns, 4000 ms\)/);
-    // back: the next fetch works (download path or API) and the stale mark is gone
+    // back: the next fetch works and the stale mark is gone
     down = false;
     assert.ok(await catalog.get({ refresh: true }));
     assert.equal(catalog.stale(), null);
-    assert.ok(info.mock.callCount() >= 0);
   });
 });

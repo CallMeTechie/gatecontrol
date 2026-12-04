@@ -20,7 +20,6 @@
   let ISLAND = {};
   try { ISLAND = JSON.parse((document.getElementById('gwiz-i18n') || {}).textContent || '{}') || {}; } catch (e) { ISLAND = {}; }
   const LANG = (window.GC && window.GC.language) === 'en' ? 'en' : 'de';
-  const GW_RELEASES = 'https://github.com/CallMeTechie/gatecontrol-gateway/releases';
   const API = '/api/v1/edge/gateways/';
 
   function t(key, params) {
@@ -419,11 +418,13 @@
     ]);
   }
 
-  // "Was ist neu?" of a "too old" note: "Versionen" of the gateway (gateway-docs.js), else the releases on GitHub
+  // "Was ist neu?" of a "too old" note: "Versionen" of the gateway inside the page (gateway-docs.js) —
+  // there is no external release page
   function whatsNew(g) {
     const D = window.GCGatewayDocs;
-    return D && g ? h('a', { class: 'btn btn-ghost', href: D.versionsHref(g), 'data-act': 'whats-new', text: t('gwe.old.whats_new') })
-      : h('a', { class: 'btn btn-ghost', href: GW_RELEASES, target: '_blank', rel: 'noopener noreferrer', text: t('gwe.old.whats_new') });
+    if (!g) return null;
+    const href = D ? D.versionsHref(g) : '#gw/' + encodeURIComponent(g.peer_id) + '/versions';
+    return h('a', { class: 'btn btn-ghost', href, 'data-act': 'whats-new', text: t('gwe.old.whats_new') });
   }
 
   function tooOld(g, d, ctx) {

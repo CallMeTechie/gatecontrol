@@ -232,7 +232,7 @@ else
   rm -f update.sh.tmp
   if [ ! -f update.sh ]; then
     echo "  WARNUNG: update.sh konnte nicht aus dem Image gelesen werden. Bitte laden:"
-    echo "    curl -fsSL -o update.sh https://callmetechie.de/downloads/gatecontrol/latest/update.sh && chmod +x update.sh"
+    echo "    curl -fsSL -o update.sh https://dl.activ8.dev/callmetechie/gatecontrol/latest/update.sh && chmod +x update.sh"
   fi
 fi
 

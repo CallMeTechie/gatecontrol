@@ -235,30 +235,41 @@ describe('set-up through the setup page of the gateway (server address + setup c
 });
 
 describe('setup-info', () => {
-  it('Pi image of the latest release (name with version, size, URL of this repo) or null', async () => {
+  const DL = 'https://dl.activ8.dev/callmetechie/gatecontrol-gateway';
+  it('Pi image of the latest release (name with version, size, link at the update source) or null', async () => {
     const rel = require('../src/services/gatewayRelease');
     rel._setCache('1.17.0', { name: 'gatecontrol-gateway-1.17.0-rpi-arm64.img.xz', size: 672137216,
-      url: 'https://github.com/CallMeTechie/gatecontrol-gateway/releases/download/v1.17.0/gatecontrol-gateway-1.17.0-rpi-arm64.img.xz' });
+      url: `${DL}/1.17.0/gatecontrol-gateway-1.17.0-rpi-arm64.img.xz` });
     let r = await agent.get('/api/v1/gateways/setup-info').expect(200);
     assert.equal(r.body.rpi_image.name, 'gatecontrol-gateway-1.17.0-rpi-arm64.img.xz');
     assert.equal(r.body.rpi_image.size, 672137216);
-    assert.equal(r.body.imager_repo_url, 'https://github.com/CallMeTechie/gatecontrol-gateway/releases/latest/download/gatecontrol-rpi-imager.json');
+    // the fixed links of the update source — the page copies them, it never shows them
+    assert.equal(r.body.imager_repo_url, `${DL}/latest/gatecontrol-rpi-imager.json`);
+    assert.equal(r.body.install_script_url, `${DL}/latest/install-pve.sh`);
+    assert.equal('releases_url' in r.body, false, 'no release page any more');
     assert.equal(r.body.smarthome.installed, false);
-    // a foreign URL is never served
-    rel._setCache('1.17.0', { name: 'gatecontrol-gateway-1.17.0-rpi-arm64.img.xz', size: 1, url: 'https://evil.example/gatecontrol-gateway-1.17.0-rpi-arm64.img.xz' });
-    r = await agent.get('/api/v1/gateways/setup-info').expect(200);
-    assert.equal(r.body.rpi_image, null);
-    assert.equal(r.body.releases_url, 'https://github.com/CallMeTechie/gatecontrol-gateway/releases/latest');
+    // a foreign URL (also GitHub's release page of an older version) is never served
+    for (const url of ['https://evil.example/gatecontrol-gateway-1.17.0-rpi-arm64.img.xz',
+      'https://github.com/CallMeTechie/gatecontrol-gateway/releases/download/v1.17.0/gatecontrol-gateway-1.17.0-rpi-arm64.img.xz']) {
+      rel._setCache('1.17.0', { name: 'gatecontrol-gateway-1.17.0-rpi-arm64.img.xz', size: 1, url });
+      r = await agent.get('/api/v1/gateways/setup-info').expect(200);
+      assert.equal(r.body.rpi_image, null, url);
+    }
   });
-  it('picks the Pi image from a GitHub release body', () => {
+  it('picks the Pi image from latest.json of the update source (with its sha256; not when it is not public)', () => {
     const rel = require('../src/services/gatewayRelease');
-    const img = rel._rpiImageOf({ assets: [
-      { name: 'gatecontrol-rpi-imager.json', size: 900, browser_download_url: 'https://github.com/CallMeTechie/gatecontrol-gateway/releases/download/v1.17.1/gatecontrol-rpi-imager.json' },
-      { name: 'gatecontrol-gateway-1.17.1-rpi-arm64.img.xz.sha256', size: 90, browser_download_url: 'https://github.com/CallMeTechie/gatecontrol-gateway/releases/download/v1.17.1/gatecontrol-gateway-1.17.1-rpi-arm64.img.xz.sha256' },
-      { name: 'gatecontrol-gateway-1.17.1-rpi-arm64.img.xz', size: 600000000, browser_download_url: 'https://github.com/CallMeTechie/gatecontrol-gateway/releases/download/v1.17.1/gatecontrol-gateway-1.17.1-rpi-arm64.img.xz' },
-    ] });
+    const delivery = require('../src/services/delivery');
+    const sha = 'ab'.repeat(32);
+    const doc = { product: 'gatecontrol-gateway', version: '1.17.1', status: 'stable', files: [
+      { platform: 'other', name: 'gatecontrol-rpi-imager.json', size: 900, checksum: null, public: true },
+      { platform: 'raspberry-pi', name: 'gatecontrol-gateway-1.17.1-rpi-arm64.img.xz.info', size: 90, checksum: null, public: true },
+      { platform: 'raspberry-pi', name: 'gatecontrol-gateway-1.17.1-rpi-arm64.img.xz', size: 600000000, checksum: `sha256:${sha}`, public: true },
+    ] };
+    const img = rel._rpiImageOf(delivery.toRelease('gatecontrol-gateway', doc));
     assert.deepEqual(img, { name: 'gatecontrol-gateway-1.17.1-rpi-arm64.img.xz', size: 600000000,
-      url: 'https://github.com/CallMeTechie/gatecontrol-gateway/releases/download/v1.17.1/gatecontrol-gateway-1.17.1-rpi-arm64.img.xz' });
+      url: `${DL}/1.17.1/gatecontrol-gateway-1.17.1-rpi-arm64.img.xz`, sha256: sha });
+    doc.files[2].public = false;
+    assert.equal(rel._rpiImageOf(delivery.toRelease('gatecontrol-gateway', doc)), null);
     assert.equal(rel._rpiImageOf({ assets: [] }), null);
   });
 });

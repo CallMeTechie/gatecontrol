@@ -15,7 +15,6 @@
   if (!K || !D) return;
   const el = D.el;
   const lang = (window.GC && window.GC.language) === 'en' ? 'en' : 'de';
-  const RELEASES = 'https://github.com/CallMeTechie/gatecontrol-gateway/releases';
   let STR = {};
   try { STR = JSON.parse((document.getElementById('gwiz-i18n') || {}).textContent || '{}') || {}; } catch (_) { STR = {}; }
   function t(key, params) {
@@ -103,10 +102,9 @@
 
   function versionsBody(panel, d) {
     clear(panel);
-    const url = (d && typeof d.releases_url === 'string' && d.releases_url.indexOf(RELEASES) === 0) ? d.releases_url : RELEASES;
     if (!d || !d.ok || !d.available) {
       panel.appendChild(card([el('p', { class: 'pgx-empty', id: 'gwd-ver-unavailable', text: t('gwd.ver.unavailable') }),
-        el('p', { class: 'pgx-acts gwd-center' }, [linkBtn(t('gwd.ver.reload'), () => reload(), { id: 'gwd-ver-reload' }), ext(t('gwd.ver.github'), url)])], null, 'pgx-pad'));
+        el('p', { class: 'pgx-acts gwd-center' }, [linkBtn(t('gwd.ver.reload'), () => reload(), { id: 'gwd-ver-reload' })])], null, 'pgx-pad'));
       return;
     }
     if (d.stale) {
@@ -161,8 +159,7 @@
     if (note) rows.push(el('p', { class: 'pgx-empty', id: 'gwd-ver-note', text: note }));
     const sub = d.fetched_at ? t('gwd.ver.checked', { time: fmtDateTime(d.fetched_at) }) : null;
     const right = el('span', { class: 'pgx-push pgx-acts' }, [
-      d.stale ? null : linkBtn(t('gwd.ver.reload'), () => reload(), { class: 'pgx-a pgx-small', id: 'gwd-ver-refresh' }),
-      ext(t('gwd.ver.github'), url, { class: 'pgx-a pgx-small' })]);
+      d.stale ? null : linkBtn(t('gwd.ver.reload'), () => reload(), { class: 'pgx-a pgx-small', id: 'gwd-ver-refresh' })]);
     const head = el('div', { class: 'pgx-card-h' }, [h2(t('gwd.ver.all'), 'gwd-versions-h'), sub ? el('span', { class: 'pgx-sec-s', text: sub }) : null, right]);
     panel.appendChild(card([head].concat(rows), { 'aria-labelledby': 'gwd-versions-h', id: 'gwd-versions' }, 'pgx-flush'));
   }
@@ -383,7 +380,7 @@
   function hide() { cur = null; shown = 0; more = []; if (host) clear(host); }
 
   /** The address of "Versionen" of a gateway — for "Was ist neu?" of the other tabs. */
-  function versionsHref(g) { return g && g.peer_id != null ? K.versionsHash(g.peer_id) : RELEASES; }
+  function versionsHref(g) { return g && g.peer_id != null ? K.versionsHash(g.peer_id) : '#gw'; }
 
   window.GCGatewayDocs = { show, update, hide, parseHash: K.parseHash, versionsHash: K.versionsHash, handbookHash: K.handbookHash, versionsHref };
 })();

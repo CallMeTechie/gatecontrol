@@ -1012,7 +1012,7 @@ the compose line is missing ([chapter 7](07-faq.md#home-cache-folder-not-writabl
   holds only the encrypted content; as always a file opens only after
   unlocking and only in memory – also without a connection. If the device is
   removed from the vault or you sign out, the app deletes these files.
-- **App updates:** The app from GitHub (not the one from Google Play) loads an
+- **App updates:** The directly downloaded app (not the one from Google Play) loads an
   update from the gateway at home. It checks the checksum and the app
   signature before Android offers to install it. If the gateway cannot be
   reached, it loads the update from the internet as before.

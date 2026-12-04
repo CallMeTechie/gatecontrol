@@ -353,6 +353,13 @@
     if (!away) out.push(h.config_hash ? { tone: 'ok', key: 'gwp.state.synced' } : { tone: 'warn', key: 'gwp.state.sync_unknown' });
     if (c.fresh) out.push({ tone: 'warn', key: c.fresh === 1 ? 'gwp.state.new_one' : 'gwp.state.new', params: { n: c.fresh }, link: 'net' });
     if (g.update_available && c.latest) out.push({ tone: 'info', key: 'gwp.state.update', params: { version: c.latest } });
+    // a Proxmox LXC gateway (runtime native) on Node < 22: newer gateways need Node ≥ 22.20, and only
+    // `install-pve.sh update` on the Proxmox host lifts it (the page offers the command to copy)
+    const tel = h.telemetry || {};
+    const node = /^v?(\d{1,3})\.\d{1,4}\.\d{1,6}$/.exec(typeof tel.node_version === 'string' ? tel.node_version.trim() : '');
+    if (!away && tel.runtime === 'native' && node && Number(node[1]) < 22) {
+      out.push({ tone: 'warn', key: 'gwp.state.node_old', params: { version: tel.node_version.trim().replace(/^v/, '') }, copy: 'pve-update' });
+    }
     const order = { bad: 0, warn: 1, info: 2, ok: 3 };
     return out.map((x, i) => ({ x, i })).sort((a, b) => order[a.x.tone] - order[b.x.tone] || a.i - b.i).map((y) => y.x);
   }

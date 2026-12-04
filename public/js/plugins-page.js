@@ -924,7 +924,7 @@
     });
     side.appendChild(lbl(t('plugins.x.source')));
     side.appendChild(el('p', { class: 'pgx-side-p' }, [
-      cat.source && !cat.source.official ? t('plugins.x.source_custom', { host: cat.source.host }) : t('plugins.x.source_official'), el('br'),
+      cat.source && !cat.source.official ? t('plugins.x.source_custom') : t('plugins.x.source_official'), el('br'),
       cat.fetchedAt ? t('plugins.x.checked_at', { when: fmtDateTime(cat.fetchedAt) }) + ' · ' : '',
       linkBtn(t('plugins.x.check_now'), async (e) => {
         e.currentTarget.disabled = true;
@@ -2379,8 +2379,8 @@
     if (CATALOG_ON) {
       main.appendChild(card([el('div', { class: 'pgx-card-r' }, [h2(t('plugins.x.source_title'), 'pgx-src-h'), el('span', { class: 'pgx-push' }, [pill(cat.available ? t('plugins.x.reachable') : t('plugins.x.unreachable'), cat.available ? 'good' : 'warn')])]),
         kv([
-          [t('plugins.x.source'), cat.source && !cat.source.official ? t('plugins.x.source_custom', { host: cat.source.host }) : t('plugins.x.source_official_long')],
-          [t('plugins.x.address'), cat.source ? cat.source.host : '', true],
+          // no address: the page names the source, never its host
+          [t('plugins.x.source'), cat.source && !cat.source.official ? t('plugins.x.source_custom') : t('plugins.x.source_official_long')],
           [t('plugins.x.verification'), t('plugins.x.verification_v')],
           [t('plugins.x.last_check'), [cat.fetchedAt ? fmtDateTime(cat.fetchedAt) + ' · ' + t('plugins.x.n_plugins', { n: cat.plugins.length }) + ' · ' : '',
             linkBtn(t('plugins.x.check_now'), async (e) => { e.currentTarget.disabled = true; await loadCatalog(true); renderSecurity(); updateNav(); })]],

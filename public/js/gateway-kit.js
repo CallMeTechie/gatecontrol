@@ -23,10 +23,12 @@
 
   const PLATFORMS = ['rpi', 'synology', 'proxmox', 'linux'];
   const PI_MODELS = ['pi5', 'pi4', 'pi3bplus', 'pizero2w'];
-  const GATEWAY_REPO = 'CallMeTechie/gatecontrol-gateway';
-  const RELEASES_URL = 'https://github.com/' + GATEWAY_REPO + '/releases/latest';
-  const IMAGER_REPO_URL = 'https://github.com/' + GATEWAY_REPO + '/releases/latest/download/gatecontrol-rpi-imager.json';
-  const INSTALL_SCRIPT_URL = 'https://raw.githubusercontent.com/' + GATEWAY_REPO + '/main/scripts/install-pve.sh';
+  // Gateway files come from ACTIV.8 (src/services/delivery.js): the fixed links to the newest
+  // version of a file. The server hands its own (GC_DELIVERY_URL) through /setup-info; these
+  // are the defaults. Never shown as text — only copied (gateway-wizard.js).
+  const DELIVERY_URL = 'https://dl.activ8.dev/callmetechie/gatecontrol-gateway';
+  const IMAGER_REPO_URL = DELIVERY_URL + '/latest/gatecontrol-rpi-imager.json';
+  const INSTALL_SCRIPT_URL = DELIVERY_URL + '/latest/install-pve.sh';
   const NAS_DIR = '/volume1/docker/gatecontrol-gateway';
   const DECONZ_PORT = 8090;
 
@@ -1281,9 +1283,16 @@
     return 'PATH=/usr/local/bin:$PATH GATEWAY_STATE_DIR=' + d + '/gateway-state GC_GW_COMPOSE_DIR=' + d + ' bash ' + d + '/update.sh';
   }
 
-  /** Proxmox: the one-line LXC installer with a pairing code. */
-  function pairingCommand(token) {
-    return 'bash -c "$(curl -fsSL ' + INSTALL_SCRIPT_URL + ')" -- \\\n  --token "' + token + '" --yes';
+  /** Proxmox: the one-line LXC installer with a pairing code (`scriptUrl`: the server's link, else the default). */
+  function pairingCommand(token, scriptUrl) {
+    const url = typeof scriptUrl === 'string' && /^https:\/\/[^\s"'`$\\]+$/.test(scriptUrl) ? scriptUrl : INSTALL_SCRIPT_URL;
+    return 'bash -c "$(curl -fsSL ' + url + ')" -- \\\n  --token "' + token + '" --yes';
+  }
+
+  /** Proxmox: update an installed LXC gateway (and its Node.js) — `<CTID>` is to be replaced by hand. */
+  function pveUpdateCommand(scriptUrl) {
+    const url = typeof scriptUrl === 'string' && /^https:\/\/[^\s"'`$\\]+$/.test(scriptUrl) ? scriptUrl : INSTALL_SCRIPT_URL;
+    return 'bash -c "$(curl -fsSL ' + url + ')" -- update <CTID>';
   }
 
   /** "1.17.0" ≥ "1.16.11"? (plain x.y.z, anything else → false). */
@@ -1298,8 +1307,8 @@
   }
 
   return {
-    PLATFORMS, PI_MODELS, GATEWAY_REPO, RELEASES_URL, IMAGER_REPO_URL, INSTALL_SCRIPT_URL, NAS_DIR, DECONZ_PORT,
+    PLATFORMS, PI_MODELS, DELIVERY_URL, IMAGER_REPO_URL, INSTALL_SCRIPT_URL, NAS_DIR, DECONZ_PORT,
     buildCompose, checkSsid, checkPsk, checkHostname, checkCountry, checkTimezone, checkSshKey,
-    suggestHostname, buildSettingsTxt, crc32, zipStored, piSetupZip, nasTaskCommand, pairingCommand, versionAtLeast,
+    suggestHostname, buildSettingsTxt, crc32, zipStored, piSetupZip, nasTaskCommand, pairingCommand, pveUpdateCommand, versionAtLeast,
   };
 });

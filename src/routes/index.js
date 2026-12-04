@@ -513,6 +513,12 @@ pages.forEach(({ path, template, nav, titleKey, member }) => {
     if (template === 'dashboard' || template === 'settings') {
       try { extraLocals.builtinMoved = require('../services/plugins/legacy').pendingMoves(); } catch { extraLocals.builtinMoved = []; }
     }
+    // Settings → Updates → "update.sh auf dem Host": the fixed link of the newest update.sh at
+    // the update source (services/delivery.js) — only copied by a button, never shown
+    if (template === 'settings') {
+      const delivery = require('../services/delivery');
+      extraLocals.updateShUrl = delivery.latestFileUrl(delivery.PRODUCTS.server, 'update.sh');
+    }
     // Settings → VPN & Netzwerk → "Namen im VPN": the legacy zone for the labels
     if (template === 'settings') {
       try { extraLocals.vpnLegacyZone = require('../services/vpnNames').legacyZone(); } catch { extraLocals.vpnLegacyZone = 'gc.internal'; }

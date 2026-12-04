@@ -237,6 +237,7 @@
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>
                 <span id="gwz-pi-image-label">{{ t('gwiz.pi.dl_image') }}</span>
               </a>
+              <span class="gwz-d" id="gwz-pi-image-missing" role="status" hidden>{{ t('gwiz.pi.dl_image_missing') }}</span>
               <button type="button" class="btn btn-secondary" id="gwz-pi-setup">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>
                 <span>{{ t('gwiz.pi.dl_setup') }}</span>
@@ -274,8 +275,9 @@
           <summary>{{ t('gwiz.pi.alt_title') }}</summary>
           <p>{{ t('gwiz.pi.alt_text') }}</p>
           <div class="gwz-row">
-            <code class="gwz-code" id="gwz-imager-url"></code>
-            <button type="button" class="btn btn-ghost btn-sm" data-gwz-copy="gwz-imager-url">{{ t('gwiz.copy') }}</button>
+            {# the address is copied only, never shown (no server addresses on the pages) #}
+            <code class="gwz-code" id="gwz-imager-url" hidden></code>
+            <button type="button" class="btn btn-ghost btn-sm" data-gwz-copy="gwz-imager-url">{{ t('gwiz.copy_address') }}</button>
           </div>
           <p>{{ t('gwiz.pi.alt_note') }}</p>
         </details>
@@ -415,8 +417,9 @@
             <h3>{{ t('gwiz.pve.cmd_title') }}</h3>
             <p>{{ t('gwiz.pve.cmd_text') }}</p>
             <div class="gwz-row gwz-row-top">
-              <pre class="gwz-code gwz-pre" id="gwz-pve-cmd"></pre>
-              <button type="button" class="btn btn-ghost btn-sm" data-gwz-copy="gwz-pve-cmd">{{ t('gwiz.copy') }}</button>
+              {# the command holds the installer's address: copied only, never shown #}
+              <pre class="gwz-code gwz-pre" id="gwz-pve-cmd" hidden></pre>
+              <button type="button" class="btn btn-primary btn-sm" id="gwz-pve-copy" data-gwz-copy="gwz-pve-cmd" disabled>{{ t('gwiz.copy_cmd') }}</button>
             </div>
             <p class="gwz-d"><span id="gwz-pve-countdown" aria-live="polite"></span>
               <button type="button" class="btn btn-ghost btn-sm" id="gwz-pve-regen">{{ t('gwiz.pve.regen') }}</button></p>

@@ -1,6 +1,7 @@
 'use strict';
 
-// GateControl TV ships in the same GitHub release as the Android app:
+// GateControl TV ships in the same release as the Android app (ACTIV.8 product
+// gatecontrol-android):
 // /api/v1/client/update/check and /download pick the APK by name —
 // GateControl-Android-<v>.apk for the phone, GateControl-TV-<v>.apk for the
 // TV (client=android-tv or X-Client-Platform: android-tv). The phone never
@@ -20,15 +21,15 @@ const { pickInstallerAsset, resolveClientType } = updateRouter._internals;
 const app = express();
 app.use('/api/v1/client/update', updateRouter);
 
-const BASE = 'https://github.com/CallMeTechie/GateControl-Android-Client/releases/download/v1.90.0';
-const asset = (id, name) => ({ id, name, size: 100 + id, url: `https://api.github.com/repos/x/releases/assets/${id}`, browser_download_url: `${BASE}/${name}` });
+const BASE = 'https://dl.activ8.dev/callmetechie/gatecontrol-android/1.90.0';
+const asset = (id, name) => ({ name, size: 100 + id, digest: null, public: true, browser_download_url: `${BASE}/${name}` });
 const TV = asset(1, 'GateControl-TV-1.90.0.apk');
 const PHONE = asset(2, 'GateControl-Android-1.90.0.apk');
 const AAB = asset(3, 'GateControl-Android-1.90.0.aab');
 const MAPPING = asset(4, 'GateControl-Android-1.90.0-apk-mapping.txt');
 
 function setRelease(assets, tag = 'v1.90.0') {
-  updateRouter._setReleaseForTest('android', 'stable', { id: 9, tag_name: tag, body: 'notes', assets });
+  updateRouter._setReleaseForTest('android', 'stable', { tag_name: tag, body: 'notes', assets });
 }
 const check = (q, headers = {}) => supertest(app).get(`/api/v1/client/update/check?${q}`).set(headers).expect(200);
 
@@ -122,12 +123,20 @@ describe('GET /check and /download', () => {
     await supertest(app).get('/api/v1/client/update/download?client=android-tv').expect(404);
   });
 
-  it('private repository: the proxied download URL names the TV client', async () => {
+  it('GC_CLIENT_GITHUB_TOKEN is ignored: the TV gets the link of its APK at the update source', async () => {
     process.env.GC_CLIENT_GITHUB_TOKEN = 'x'.repeat(10);
     try {
       setRelease([TV, PHONE]);
       const tv = await check('version=1.89.0&client=android-tv');
-      assert.match(tv.body.downloadUrl, /\/api\/v1\/client\/update\/download\?client=android-tv$/);
+      assert.equal(tv.body.downloadUrl, TV.browser_download_url);
     } finally { delete process.env.GC_CLIENT_GITHUB_TOKEN; }
+  });
+
+  it('the TV APK is public, the phone APK not (yet): the TV gets its update, the phone none', async () => {
+    setRelease([TV, { ...PHONE, public: false }]);
+    assert.equal((await check('version=1.89.0&client=android-tv')).body.available, true);
+    const phone = (await check('version=1.89.0&client=android')).body;
+    assert.equal(phone.available, false);
+    assert.equal(phone.reason, 'not_public');
   });
 });

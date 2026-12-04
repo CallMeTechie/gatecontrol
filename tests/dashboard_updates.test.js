@@ -41,7 +41,7 @@ before(async () => {
 });
 after(() => teardown());
 
-const rel = (tag) => ({ tag_name: tag, html_url: `https://github.com/CallMeTechie/gatecontrol/releases/tag/${tag}` });
+const rel = (tag) => ({ tag_name: tag });
 const NEXT = '999.0.0';
 
 /** The releases the watch knows: { 'server:stable': 'v1.2.3' | null (fails) }. */
@@ -163,7 +163,7 @@ describe('GET /api/v1/dashboard/updates — the three states', () => {
     const b = (await agent.get(URL).expect(200)).body;
     assert.deepEqual([b.state, b.updates], ['updates', 4]);
     assert.deepEqual([b.server.state, b.server.latest_version, b.server.update_available, b.server.release_url],
-      ['update', NEXT, true, `https://github.com/CallMeTechie/gatecontrol/releases/tag/v${NEXT}`]);
+      ['update', NEXT, true, null]); // no release page at the update source: no link
     assert.deepEqual([b.server.auto.last_action, b.server.auto.can_trigger, b.server.auto.window.start, b.server.auto.window.end], ['waiting_window', true, '03:00', '05:00']);
     assert.deepEqual(b.plugins.updates, [{ id: 'cam', name: 'Tür & Kamera', from: '1.3.0', to: '1.4.0' }], 'only what the card shows');
     assert.deepEqual([b.gateways.state, b.gateways.total, b.gateways.outdated, b.gateways.unreported], ['update', 3, 1, 1]);

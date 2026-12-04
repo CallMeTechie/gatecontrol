@@ -406,10 +406,11 @@ the top right of the gateway:
   “Guide” links of the Gateways page and the instructions links of the
   assistant open it (in a new tab) right at the matching section.
 
-GateControl loads the version list from GitHub (at most every 6 hours) and
-keeps it. If your server cannot reach GitHub right now, you see the last
-loaded list with a hint – or, if it was never loaded, a link to the versions
-on GitHub.
+GateControl loads the version list from the vendor's update source
+(ACTIV.8, at most every 6 hours) and keeps it: every new version is added
+with its changes. If your server cannot reach the update source right now,
+you see the last loaded list with the hint “Update source not reachable” –
+or, if it was never loaded, “Reload”.
 
 **Check:** “More” → “Versions” shows “Installed” next to your gateway's
 version.
