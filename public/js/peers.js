@@ -815,6 +815,7 @@ var DT = function (k, p) { return D.t(k, p); };
     var dl = h('a', { class: 'zn-menu-item', role: 'menuitem', href: '/api/v1/peers/' + encodeURIComponent(p.id) + '/config?download=1', download: p.name + '.conf' }, [h('span', { class: 'zn-ic' }, [icon('download', 14)]), L('pl.act_download')]);
     // "Schlüssel erneuern …" — a device without the app has to get the new config by hand
     var rekeyItem = item('key', L('pl.act_rekey'), function () { rekeyPeer(p.id); });
+    rekeyItem.id = 'pl-menu-rekey';
     if (p.key_kind !== 'app') rekeyItem.appendChild(h('span', { class: 'zn-menu-sub', text: L('pl.act_rekey_manual') }));
     var m = h('div', { class: 'zn-menu pl-menu', role: 'menu', id: 'pl-menu', 'aria-label': L('pl.act_more', { name: p.name }) }, [
       dl,
