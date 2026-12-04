@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.334.0] — 2026-12-04
+
+### Features
+- Schlüssel erneuern – Schlüsselpaar und PresharedKey für Peers und Gateways (#612)
+
+---
+
 ## [1.333.0] — 2026-12-04
 
 ### Features
