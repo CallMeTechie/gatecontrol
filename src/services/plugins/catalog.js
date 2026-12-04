@@ -38,7 +38,7 @@ const warnOnce = require('../../utils/warnOnce');
 const { trackPhases, describe: describePhase } = require('../../utils/httpPhase');
 const { ID_RE, LIMITS } = require('./constants');
 
-/** The catalogue at the update source (GC_DELIVERY_URL, default ACTIV.8). */
+/** The catalogue at the update source (GC_RELEASES_URL, default ACTIV.8). */
 function defaultUrl(base = delivery.base()) { return `${base}/${delivery.PRODUCTS.plugins}/catalog.json`; }
 const DEFAULT_URL = defaultUrl(delivery.DEFAULT_BASE);
 // the delivery answers a package download with a 302 to the release storage on one of these hosts
@@ -69,25 +69,37 @@ function enabled() {
   return !OFF_WORDS.has(String(process.env.GC_PLUGIN_CATALOG || '').trim().toLowerCase());
 }
 
-/** The catalogue URL (GC_PLUGIN_CATALOG_URL or the one of the update source) — https only. */
-function catalogUrl() {
-  const raw = String(process.env.GC_PLUGIN_CATALOG_URL || '').trim() || defaultUrl();
-  let u;
-  try { u = new URL(raw); } catch { throw new CatalogError('catalog_config', 'GC_PLUGIN_CATALOG_URL is not a URL'); }
-  if (u.protocol !== 'https:' || u.username || u.password) throw new CatalogError('catalog_config', 'GC_PLUGIN_CATALOG_URL must be an https URL without credentials');
-  return u;
+/** The catalogue of every base of the update source (GC_RELEASES_URL and its mirrors), in order. */
+function defaultUrls() { return delivery.bases().map((b) => defaultUrl(b)); }
+
+/**
+ * The catalogue URLs, tried in order: GC_PLUGIN_CATALOG_URL (one, or a comma-separated list)
+ * or the ones of the update source — https only.
+ */
+function catalogUrls() {
+  const set = String(process.env.GC_PLUGIN_CATALOG_URL || '').trim();
+  const raws = set ? set.split(',').map((x) => x.trim()).filter(Boolean) : defaultUrls();
+  return raws.map((raw) => {
+    let u;
+    try { u = new URL(raw); } catch { throw new CatalogError('catalog_config', 'GC_PLUGIN_CATALOG_URL is not a URL'); }
+    if (u.protocol !== 'https:' || u.username || u.password) throw new CatalogError('catalog_config', 'GC_PLUGIN_CATALOG_URL must be an https URL without credentials');
+    return u;
+  });
 }
 
-/** Whether `url` is the catalogue of the update source (one of the GC_DELIVERY_URL bases or the default). */
+/** The first catalogue URL (the one asked first). */
+function catalogUrl() { return catalogUrls()[0]; }
+
+/** Whether `url` is the catalogue of the update source (one of the GC_RELEASES_URL bases or the default). */
 function isDefault(url) {
   const href = url instanceof URL ? url.href : String(url || '');
-  return href === DEFAULT_URL || delivery.bases().some((b) => href === defaultUrl(b));
+  return href === DEFAULT_URL || defaultUrls().includes(href);
 }
 
 /** host[:port] values a catalogue, package or redirect URL may point to. */
 function allowedHosts() {
   const out = delivery.allowedHosts();
-  try { out.add(catalogUrl().host.toLowerCase()); } catch { /* reported by catalogUrl() itself */ }
+  try { for (const u of catalogUrls()) out.add(u.host.toLowerCase()); } catch { /* reported by catalogUrl() itself */ }
   return out;
 }
 
@@ -535,12 +547,21 @@ let good = null;       // { at, cat }: the last catalogue that loaded — served
 let inFlight = null;
 
 async function load() {
-  const url = catalogUrl();
+  const urls = catalogUrls();
   const hosts = allowedHosts();
-  const body = await fetchAllowed(url.href, { maxBytes: CATALOG_MAX_BYTES, timeoutMs: CATALOG_TIMEOUT_MS, headerMs: TIMEOUTS.catalogHeaders, hosts });
-  let doc;
-  try { doc = JSON.parse(body.toString('utf8')); } catch { throw new CatalogError('catalog_invalid', 'not JSON'); }
-  return validateAsync(doc, hosts);
+  // the next address (a mirror, or the next of an own list) when one fails — never GitHub
+  for (let i = 0; i < urls.length; i++) {
+    try {
+      const body = await fetchAllowed(urls[i].href, { maxBytes: CATALOG_MAX_BYTES, timeoutMs: CATALOG_TIMEOUT_MS, headerMs: TIMEOUTS.catalogHeaders, hosts });
+      let doc;
+      try { doc = JSON.parse(body.toString('utf8')); } catch { throw new CatalogError('catalog_invalid', 'not JSON'); }
+      return await validateAsync(doc, hosts);
+    } catch (e) {
+      if (i === urls.length - 1) throw e;
+      warnOnce.throttled(`plugin-catalog-fallback:${urls[i].host}`, { host: urls[i].host, code: e && e.code, err: e && e.message }, 'plugin catalogue not available here — trying the next address');
+    }
+  }
+  throw new CatalogError('catalog_config', 'no catalogue URL');
 }
 
 function staleOr(err, now = Date.now()) {
@@ -625,7 +646,7 @@ async function download(id, version, gcVersion, { refresh = false } = {}) {
 }
 
 module.exports = {
-  CatalogError, DEFAULT_URL, STORAGE_HOSTS, CACHE_TTL_MS, defaultUrl, isDefault,
+  CatalogError, DEFAULT_URL, STORAGE_HOSTS, CACHE_TTL_MS, defaultUrl, defaultUrls, catalogUrls, isDefault,
   enabled, catalogUrl, allowedHosts, allowedUrl, validate, validateAsync, pick, stateOf, replacing, view, detail, notesBetween, cached, get, fetchedAt, stale, lastError, errText, installable, download, fetchAllowed,
   TIMEOUTS,
   CATEGORIES, ICONS,

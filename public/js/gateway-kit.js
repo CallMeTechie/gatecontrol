@@ -24,7 +24,7 @@
   const PLATFORMS = ['rpi', 'synology', 'proxmox', 'linux'];
   const PI_MODELS = ['pi5', 'pi4', 'pi3bplus', 'pizero2w'];
   // Gateway files come from ACTIV.8 (src/services/delivery.js): the fixed links to the newest
-  // version of a file. The server hands its own (GC_DELIVERY_URL) through /setup-info; these
+  // version of a file. The server hands its own (GC_RELEASES_URL) through /setup-info; these
   // are the defaults. Never shown as text — only copied (gateway-wizard.js).
   const DELIVERY_URL = 'https://dl.activ8.dev/callmetechie/gatecontrol-gateway';
   const IMAGER_REPO_URL = DELIVERY_URL + '/latest/gatecontrol-rpi-imager.json';

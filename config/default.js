@@ -196,11 +196,19 @@ const config = {
   },
 
   // Updates and downloads (server check, apps, gateways, plugin catalogue) come
-  // from ACTIV.8 only (src/services/delivery.js reads GC_DELIVERY_URL itself;
-  // a comma-separated list names mirrors). GC_CLIENT_GITHUB_TOKEN,
+  // from ACTIV.8 only — no GitHub fallback (src/services/delivery.js reads
+  // GC_RELEASES_URL itself; a comma-separated list names mirrors; "off" is no
+  // longer supported and counts as not set). GC_CLIENT_GITHUB_TOKEN,
   // GC_CLIENT_REPO_* and GC_SERVER_REPO are no longer read.
-  delivery: {
-    url: env('GC_DELIVERY_URL', 'https://dl.activ8.dev/callmetechie'),
+  releases: {
+    url: env('GC_RELEASES_URL', 'https://dl.activ8.dev/callmetechie'),
+    products: {
+      community: env('GC_RELEASES_PRODUCT_COMMUNITY', 'GateControl-Community-Client'),
+      pro: env('GC_RELEASES_PRODUCT_PRO', 'gatecontrol-client-pro'),
+      android: env('GC_RELEASES_PRODUCT_ANDROID', 'gatecontrol-android'),
+      server: env('GC_RELEASES_PRODUCT_SERVER', 'gatecontrol'),
+      gateway: env('GC_RELEASES_PRODUCT_GATEWAY', 'gatecontrol-gateway'),
+    },
   },
 
   // Support bundles (POST /api/v1/client/support-bundle, docs/feature-support-bundle.md):

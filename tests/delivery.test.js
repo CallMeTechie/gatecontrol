@@ -1,7 +1,7 @@
 'use strict';
 
 // services/delivery.js — updates and downloads from ACTIV.8 only: the base
-// (GC_DELIVERY_URL, mirrors on 5xx/no answer only), latest.json → a release,
+// (GC_RELEASES_URL, mirrors on 5xx/no answer only), latest.json → a release,
 // the reasons of a failure, redirects only to the delivery and storage hosts,
 // GC_CLIENT_GITHUB_TOKEN ignored (one line in the log). The network is a
 // stubbed https.get.
@@ -52,23 +52,31 @@ beforeEach(() => {
   routes = {};
   asked = [];
   https.get = fakeGet;
-  delete process.env.GC_DELIVERY_URL;
+  delete process.env.GC_RELEASES_URL;
   delete process.env.GC_CLIENT_GITHUB_TOKEN;
   delivery._resetForTest();
 });
 afterEach(() => {
   https.get = realGet;
-  delete process.env.GC_DELIVERY_URL;
+  delete process.env.GC_RELEASES_URL;
   delete process.env.GC_CLIENT_GITHUB_TOKEN;
 });
 
 describe('delivery: configuration', () => {
-  it('the default base is ACTIV.8; GC_DELIVERY_URL is a list of https URLs, anything else is ignored', () => {
+  it('the default base is ACTIV.8; GC_RELEASES_URL is a list of https URLs, anything else is ignored', () => {
     assert.deepEqual(delivery.bases(), [DL]);
-    process.env.GC_DELIVERY_URL = ' https://mirror.example/callmetechie/ , http://plain.example/x, https://u:p@x.example/y, not a url, https://activ8.dev/dl/callmetechie';
+    process.env.GC_RELEASES_URL = ' https://mirror.example/callmetechie/ , http://plain.example/x, https://u:p@x.example/y, not a url, https://activ8.dev/dl/callmetechie';
     assert.deepEqual(delivery.bases(), ['https://mirror.example/callmetechie', 'https://activ8.dev/dl/callmetechie']);
-    process.env.GC_DELIVERY_URL = 'ftp://nope';
+    process.env.GC_RELEASES_URL = 'ftp://nope';
     assert.deepEqual(delivery.bases(), [DL], 'never empty');
+    // "off" meant "GitHub only" until 1.334.2: there is no GitHub way any more → the default
+    process.env.GC_RELEASES_URL = 'off';
+    assert.deepEqual(delivery.bases(), [DL]);
+  });
+
+  it('product slugs: the vendor\'s names (community: GateControl-Community-Client), GC_RELEASES_PRODUCT_* from the config', () => {
+    assert.deepEqual({ ...delivery.PRODUCTS }, { server: 'gatecontrol', gateway: 'gatecontrol-gateway', android: 'gatecontrol-android',
+      pro: 'gatecontrol-client-pro', community: 'GateControl-Community-Client', plugins: 'gatecontrol-plugins' });
   });
 
   it('links: latest.json per channel, files by name (never a platform link, which can be ambiguous)', () => {
@@ -139,7 +147,7 @@ describe('delivery: latest.json', () => {
   });
 
   it('a mirror is asked only on a 5xx or no answer, never on a 404', async () => {
-    process.env.GC_DELIVERY_URL = `${DL},https://mirror.example/callmetechie`;
+    process.env.GC_RELEASES_URL = `${DL},https://mirror.example/callmetechie`;
     const second = 'https://mirror.example/callmetechie/gatecontrol/stable/latest.json';
     routes[`${DL}/gatecontrol/stable/latest.json`] = { status: 502 };
     routes[second] = { body: JSON.stringify({ version: '1.2.3', files: [] }) };

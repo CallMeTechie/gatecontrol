@@ -467,7 +467,7 @@ vendor's delivery service — the only source, no GitHub fallback. See
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `GC_DELIVERY_URL` | `https://dl.activ8.dev/callmetechie` | Base of the update source (comma list = mirrors, asked on network errors/5xx only) |
+| `GC_RELEASES_URL` | `https://dl.activ8.dev/callmetechie` | Base of the update source (comma list = mirrors, asked on network errors/5xx only) |
 | `GC_PLUGIN_CATALOG_URL` | catalogue at the update source | Own plugin catalogue (https) |
 | `GC_CLIENT_GITHUB_TOKEN` | — | **Obsolete**, ignored (one line in the log while it is set) |
 

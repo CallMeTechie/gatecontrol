@@ -204,7 +204,7 @@ describe('update check: signed manifests', () => {
   });
 
   it('nothing published (404) or the source not reachable: no update, with the reason', async () => {
-    routes[`${DL}/gatecontrol-client-community/stable/latest.json`] = { status: 404, body: '{"error":"not_found"}' };
+    routes[`${DL}/GateControl-Community-Client/stable/latest.json`] = { status: 404, body: '{"error":"not_found"}' };
     const r404 = await check('version=1.15.0&platform=windows&client=community');
     assert.equal(r404.status, 200);
     assert.equal(r404.body.available, false);

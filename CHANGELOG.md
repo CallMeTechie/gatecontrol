@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.334.2] — 2026-12-04
+
+### Änderungen
+- ACTIV.8 als Standard: Lizenzserver, Updates und Plugin-Katalog (#609)
+
+---
+
 ## [1.334.1] — 2026-12-04
 
 ### Fixes

@@ -256,6 +256,21 @@ describe('download (stubbed transport)', () => {
     servePackage(e, buf);
     await assert.rejects(catalog.download('hello', '1.0.0', GCV), (err) => err.code === 'catalog_too_large');
   });
+  it('GC_PLUGIN_CATALOG_URL as a list: the next one when the first fails — never GitHub', async () => {
+    const e = entry('hello', '1.0.0', buf);
+    const own = 'https://own.example/catalog.json';
+    process.env.GC_PLUGIN_CATALOG_URL = `${own}, ${catalog.DEFAULT_URL}`;
+    try {
+      routes.set(own, { status: 503 });
+      serveCatalog(doc({ hello: [e] }));
+      catalog._reset(); stub();
+      fetched.length = 0;
+      const cat = await catalog.get({ refresh: true });
+      assert.ok(cat);
+      assert.deepEqual(fetched, [own, catalog.DEFAULT_URL]);
+      assert.equal(catalog.isDefault(catalog.catalogUrl()), false, 'an own list counts as own catalogue');
+    } finally { delete process.env.GC_PLUGIN_CATALOG_URL; routes.delete(own); }
+  });
   it('a redirect to a host that is not allowed (or to http, or in a loop) is refused — the host is never asked', async () => {
     const e = entry('hello', '1.0.0', buf);
     serveCatalog(doc({ hello: [e] }));

@@ -59,7 +59,7 @@ The vendor publishes the catalogue of the first-party plugins (repository
 format in that repository's README, "Catalogue") through ACTIV.8, its
 delivery service: `https://dl.activ8.dev/callmetechie/gatecontrol-plugins/catalog.json`,
 the packages under `…/gatecontrol-plugins/files/<package>` (since 1.335:
-the only source — no GitHub fallback; base `GC_DELIVERY_URL`, see
+the only source — no GitHub fallback; base `GC_RELEASES_URL`, see
 [updates.md](updates.md)). The plugin area shows it
 as a page of its own (**Einstellungen › Plugins › Katalog**, see "Plugin area" below): areas,
 search, highlight, cards with *Installieren* / *Aktualisieren*, one page per
@@ -91,11 +91,11 @@ Code: `src/services/plugins/catalog.js` · API `src/routes/api/pluginCatalog.js`
 | Environment | |
 |---|---|
 | `GC_PLUGIN_CATALOG=off` | catalogue switched off completely: no card, no request to the update source, the API answers `enabled: false` / `catalog_disabled` |
-| `GC_PLUGIN_CATALOG_URL` | another catalogue (https only, no credentials); its host is allowed in addition to the delivery hosts. Packages from it must still carry a trusted signature (`GC_PLUGIN_PUBKEYS` for an own key) |
+| `GC_PLUGIN_CATALOG_URL` | another catalogue, or a comma-separated list tried in order (https only, no credentials); its hosts are allowed in addition to the delivery hosts. Packages from it must still carry a trusted signature (`GC_PLUGIN_PUBKEYS` for an own key) |
 
 **Fetch** (server side): https only; the catalogue URL, every package URL and
 every redirect target must be on an allowed host — the delivery hosts
-(`dl.activ8.dev`, or those of `GC_DELIVERY_URL`) and the release storage
+(`dl.activ8.dev`, or those of `GC_RELEASES_URL`) and the release storage
 they redirect a package to (`github.com`, `objects.githubusercontent.com`,
 `release-assets.githubusercontent.com` — the bytes only, no API) plus the
 host of `GC_PLUGIN_CATALOG_URL`; anything else, `http:` or a URL with

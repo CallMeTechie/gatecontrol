@@ -21,28 +21,37 @@
 // browser_download_url, public }]), so picking the installer, the signed
 // manifest of the Windows clients and the TV rules stay as they are.
 //
-// The base is GC_DELIVERY_URL (default https://dl.activ8.dev/callmetechie);
+// The base is GC_RELEASES_URL (default https://dl.activ8.dev/callmetechie);
 // a comma-separated list names mirrors of the same service, the next one is
 // asked on a network error, a timeout or a 5xx only. Requests are https
 // only, follow at most five redirects (https, to the delivery hosts or the
 // storage hosts below) and never send credentials.
 
 const https = require('node:https');
+const config = require('../../config/default');
 const logger = require('../utils/logger');
 const warnOnce = require('../utils/warnOnce');
 const { trackPhases, describe: describePhase } = require('../utils/httpPhase');
 
 const DEFAULT_BASE = 'https://dl.activ8.dev/callmetechie';
 
-/** Product slugs at ACTIV.8 (fixed — the vendor publishes under these names). */
-const PRODUCTS = Object.freeze({
+const SLUG_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
+const DEFAULT_PRODUCTS = Object.freeze({
   server: 'gatecontrol',
   gateway: 'gatecontrol-gateway',
   android: 'gatecontrol-android',
   pro: 'gatecontrol-client-pro',
-  community: 'gatecontrol-client-community',
+  community: 'GateControl-Community-Client',
   plugins: 'gatecontrol-plugins',
 });
+/**
+ * Product slugs at ACTIV.8 (GC_RELEASES_PRODUCT_* in config/default.js, the vendor's names
+ * as default; the community client is published as "GateControl-Community-Client").
+ */
+const PRODUCTS = Object.freeze(Object.fromEntries(Object.entries(DEFAULT_PRODUCTS).map(([k, d]) => {
+  const v = config.releases && config.releases.products ? config.releases.products[k] : null;
+  return [k, typeof v === 'string' && SLUG_RE.test(v.trim()) ? v.trim() : d];
+})));
 
 // Where ACTIV.8 sends a file download: the short-lived signed storage URL of the release.
 const STORAGE_HOSTS = Object.freeze(['github.com', 'objects.githubusercontent.com', 'release-assets.githubusercontent.com']);
@@ -57,9 +66,19 @@ const NOTES_MAX = 64 * 1024;
 
 // ─── Configuration ────────────────────────────────────────────
 
-/** The delivery bases (GC_DELIVERY_URL, a list; https without credentials) — never empty. */
+const OFF_WORDS = new Set(['off', 'false', '0', 'no', 'none']);
+
+/**
+ * The delivery bases (GC_RELEASES_URL, a list; https without credentials) — never empty.
+ * "off" used to mean "GitHub only" (1.334.2): there is no GitHub way any more, so it counts
+ * as not set (one line in the log).
+ */
 function bases() {
-  const raw = String(process.env.GC_DELIVERY_URL || '').trim();
+  const raw = String(process.env.GC_RELEASES_URL || '').trim();
+  if (OFF_WORDS.has(raw.toLowerCase())) {
+    warnOnce.throttled('delivery-off', {}, 'GC_RELEASES_URL=off is no longer supported (updates come from ACTIV.8 only) — using the default', { everyMs: 24 * 3600 * 1000 });
+    return [DEFAULT_BASE];
+  }
   if (!raw) return [DEFAULT_BASE];
   const out = [];
   for (const part of raw.split(',')) {
@@ -68,7 +87,7 @@ function bases() {
     let u = null;
     try { u = new URL(s); } catch { u = null; }
     if (!u || u.protocol !== 'https:' || u.username || u.password || u.search || u.hash) {
-      warnOnce.throttled('delivery-config', {}, 'GC_DELIVERY_URL: an entry is not an https URL without credentials — ignored', { everyMs: 24 * 3600 * 1000 });
+      warnOnce.throttled('delivery-config', {}, 'GC_RELEASES_URL: an entry is not an https URL without credentials — ignored', { everyMs: 24 * 3600 * 1000 });
       continue;
     }
     out.push(u.href.replace(/\/+$/, ''));

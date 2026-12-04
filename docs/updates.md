@@ -11,7 +11,7 @@ Code: `src/services/delivery.js`.
 | Was | Produkt bei ACTIV.8 | Genutzt von |
 |---|---|---|
 | Neueste Server-Version (Dashboard-Karte „Updates“) | `gatecontrol` | `services/releaseWatch.js` |
-| Windows Pro / Community (Prüfung, Installer, signiertes Manifest + `.sig`) | `gatecontrol-client-pro`, `gatecontrol-client-community` | `routes/api/client/update.js` |
+| Windows Pro / Community (Prüfung, Installer, signiertes Manifest + `.sig`) | `gatecontrol-client-pro`, `GateControl-Community-Client` | `routes/api/client/update.js` |
 | Android-App und GateControl TV (Prüfung, APK, sha256) | `gatecontrol-android` | `routes/api/client/update.js` |
 | Gateway-Version, Raspberry-Pi-Image, Versionsliste | `gatecontrol-gateway` | `services/gatewayRelease.js`, `services/gatewayReleaseNotes.js` |
 | Imager-Liste, `install-pve.sh` (Assistent, nur kopierbar) | `gatecontrol-gateway` | `routes/api/gateways.js` `/setup-info` |
@@ -24,7 +24,11 @@ hier nichts.
 
 ## Schema
 
-Basis: `GC_DELIVERY_URL`, Standard `https://dl.activ8.dev/callmetechie`.
+Basis: `GC_RELEASES_URL`, Standard `https://dl.activ8.dev/callmetechie`. Die
+Produktnamen lassen sich mit `GC_RELEASES_PRODUCT_COMMUNITY`, `…_PRO`,
+`…_ANDROID`, `…_SERVER` und `…_GATEWAY` ändern (Standard wie in der Tabelle).
+`GC_RELEASES_URL=off` bedeutete bis 1.334.2 „nur GitHub“; da es keinen
+GitHub-Weg mehr gibt, gilt dann der Standard (ein Hinweis im Protokoll).
 
 | Zweck | Adresse |
 |---|---|
@@ -47,7 +51,7 @@ Weiterleitung (302) zum Speicher des Releases, dazu `X-Activ8-SHA256`.
   Dashboard-Karte stündlich (nach einem Fehler 30 s, verdoppelt bis 30 min),
   Gateway-Version stündlich, Versionsliste alle 6 Stunden, Plugin-Katalog
   15 Minuten. Fällt die Quelle aus, gilt der letzte bekannte Stand.
-- **Spiegel:** `GC_DELIVERY_URL` darf eine Komma-Liste sein. Der nächste
+- **Spiegel:** `GC_RELEASES_URL` darf eine Komma-Liste sein. Der nächste
   Eintrag wird nur bei Netzfehler, Zeitüberschreitung oder 5xx gefragt, nie
   bei 404 oder 401.
 - **Prüfsummen:** Die Update-Prüfung nennt den Apps `sha256` aus

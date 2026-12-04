@@ -460,7 +460,7 @@ Rückfall. Siehe [docs/updates.md](docs/updates.md).
 
 | Variable | Standard | Beschreibung |
 |----------|----------|--------------|
-| `GC_DELIVERY_URL` | `https://dl.activ8.dev/callmetechie` | Basis der Update-Quelle (Komma-Liste = Spiegel, nur bei Netzfehler/5xx gefragt) |
+| `GC_RELEASES_URL` | `https://dl.activ8.dev/callmetechie` | Basis der Update-Quelle (Komma-Liste = Spiegel, nur bei Netzfehler/5xx gefragt) |
 | `GC_PLUGIN_CATALOG_URL` | Katalog der Update-Quelle | Eigener Plugin-Katalog (https) |
 | `GC_CLIENT_GITHUB_TOKEN` | – | **Veraltet**, wird ignoriert (ein Hinweis im Protokoll, solange gesetzt) |
 
