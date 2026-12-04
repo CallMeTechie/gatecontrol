@@ -32,6 +32,7 @@
     filter: 'all',
     error: null,       // last load error (Error)
     missing: false,    // GET /tls/status answered 404 → backend not merged yet
+    keyExchange: null, // key_exchange of GET /tls/status (services/tlsGroups.js)
     lastLoaded: null,
   };
 
@@ -48,6 +49,7 @@
           state.hosts = TG.sortHosts(res.hosts || []);
           state.summary = res.summary || null;
           state.settings = res.settings || null;
+          state.keyExchange = res.key_exchange || null;
           state.lastLoaded = new Date();
         } while (rerun);
         state.error = null;
@@ -79,6 +81,7 @@
     renderChips();
     renderSummaryLine();
     renderRows();
+    renderKeyExchange();
   }
 
   function summary() {
@@ -126,6 +129,31 @@
     if (!state.hosts) { n.textContent = ''; return; }
     const s = summary();
     n.textContent = t('tls.summary', { total: s.total || state.hosts.length, issued: s.issued || 0, problems: (s.failed || 0) + (s.paused || 0) + (s.expiring || 0) });
+  }
+
+  // "TLS-Schlüsselaustausch seit dem Start: Android 12× X25519MLKEM768, 3× X25519 · Browser …"
+  // Group names stay as Go spells them; only counters, no hosts or addresses.
+  const KEX_LABELS = new Map([
+    ['android', 'tls.kex_client_android'], ['android-tv', 'tls.kex_client_android_tv'], ['windows', 'tls.kex_client_windows'],
+    ['linux', 'tls.kex_client_linux'], ['macos', 'tls.kex_client_macos'], ['gateway', 'tls.kex_client_gateway'],
+    ['browser', 'tls.kex_client_browser'], ['other', 'tls.kex_client_other'],
+  ]);
+  function keyExchangeText(k) {
+    const parts = (k.clients || []).map((c) => {
+      const label = KEX_LABELS.get(c.client) || KEX_LABELS.get('other');
+      const groups = (c.groups || []).map((g) => Number(g.count || 0) + '× ' + String(g.group || '')).join(', ');
+      return t(label) + ' ' + groups;
+    });
+    return t('tls.kex_title') + ' ' + (parts.length ? parts.join(' · ') : t('tls.kex_none'));
+  }
+  function renderKeyExchange() {
+    const n = $('tg-kex');
+    if (!n) return;
+    const k = state.keyExchange;
+    if (!k || !k.available) { n.hidden = true; n.textContent = ''; return; }
+    n.textContent = keyExchangeText(k);
+    n.title = t('tls.kex_hint');
+    n.hidden = false;
   }
 
   function messageRow(node, cls) {
@@ -248,5 +276,5 @@
     if (!document.hidden && stale) { stale = false; scheduleLoad(); }
   });
 
-  window.GCCertificatesPage = { reload: load, setFilter, getState: () => state };
+  window.GCCertificatesPage = { reload: load, setFilter, getState: () => state, keyExchangeText };
 })();
