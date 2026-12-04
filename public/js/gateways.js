@@ -33,8 +33,7 @@
   // "Versionen" and "Handbuch" of a gateway (#gw/<id>/versions, #gw/<id>/handbook — gateway-docs.js)
   var docsView = document.getElementById('gw-docs-view');
   var DOCS = window.GCGatewayDocs;
-  // "Versionen" of a gateway inside the page (gateway-docs.js) — there is no external release page
-  function versionsHashOf(g) { return '#gw/' + encodeURIComponent(g.peer_id) + '/versions'; }
+  var GW_RELEASES = 'https://github.com/CallMeTechie/gatecontrol-gateway/releases';
   var last = [], latest = '', openId = null, openPool = null, routed = false;
   // Pools on this page (gateway-pool-kit.js: pure rules, gateway-pools-ui.js: views and dialogs)
   var PK = window.GCGatewayPoolKit;
@@ -277,7 +276,8 @@
   // "Was ist neu?": "Versionen" of the gateway, the newer versions flagged (gateway-docs.js)
   function whatsNewLink(g) {
     var a = el('a', 'gwn-link gw-whats-new', T('gwd.whats_new', 'Was ist neu?'));
-    a.href = DOCS ? DOCS.versionsHref(g) : versionsHashOf(g);
+    a.href = DOCS ? DOCS.versionsHref(g) : GW_RELEASES;
+    if (!DOCS) { a.target = '_blank'; a.rel = 'noopener noreferrer'; }
     a.dataset.act = 'whats-new';
     return a;
   }
@@ -632,7 +632,7 @@
       menu.appendChild(a);
       return a;
     }
-    link('versions', T('gwp.menu.versions', 'Versionen'), DOCS ? DOCS.versionsHash(g.peer_id) : versionsHashOf(g));
+    link('versions', T('gwp.menu.versions', 'Versionen'), DOCS ? DOCS.versionsHash(g.peer_id) : GW_RELEASES);
     if (DOCS) link('handbook', T('gwp.menu.handbook', 'Handbuch'), DOCS.handbookHash(g.peer_id));
     // rename, connection data, proxy port, disable, delete (gateway-manage.js; moved here from Peers)
     if (window.GCGatewayManage) window.GCGatewayManage.menuItems(g, item, menu);

@@ -13,7 +13,7 @@ Code: `src/services/delivery.js`.
 | Neueste Server-Version (Dashboard-Karte „Updates“) | `gatecontrol` | `services/releaseWatch.js` |
 | Windows Pro / Community (Prüfung, Installer, signiertes Manifest + `.sig`) | `gatecontrol-client-pro`, `GateControl-Community-Client` | `routes/api/client/update.js` |
 | Android-App und GateControl TV (Prüfung, APK, sha256) | `gatecontrol-android` | `routes/api/client/update.js` |
-| Gateway-Version, Raspberry-Pi-Image, Versionsliste | `gatecontrol-gateway` | `services/gatewayRelease.js`, `services/gatewayReleaseNotes.js` |
+| Gateway-Version, Raspberry-Pi-Image | `gatecontrol-gateway` | `services/gatewayRelease.js` |
 | Imager-Liste, `install-pve.sh` (Assistent, nur kopierbar) | `gatecontrol-gateway` | `routes/api/gateways.js` `/setup-info` |
 | `update.sh` (Einstellungen → Updates, nur kopierbar) | `gatecontrol` | `templates/aurora/pages/settings.njk` |
 | Plugin-Katalog und Pakete | `gatecontrol-plugins` | `services/plugins/catalog.js` |
@@ -21,6 +21,11 @@ Code: `src/services/delivery.js`.
 
 Docker-Images kommen weiter aus ihrer bisherigen Registry; daran ändert sich
 hier nichts.
+
+**Ausnahme vorerst:** Die Versionsliste der Gateways („Mehr“ → „Versionen“,
+`services/gatewayReleaseNotes.js`) kommt weiter aus den GitHub-Releases des
+öffentlichen Gateway-Repos (ohne Token), weil ACTIV.8 nur die Notizen der
+neuesten Version liefert. Sie ist reine Anzeige, kein Update- oder Download-Weg.
 
 ## Schema
 
@@ -49,7 +54,7 @@ Weiterleitung (302) zum Speicher des Releases, dazu `X-Activ8-SHA256`.
   weiterleitet. `latest.json` höchstens 1 MB in 8 s.
 - **Caching:** App-Prüfungen 2 Minuten je Produkt und Kanal (mit ETag), die
   Dashboard-Karte stündlich (nach einem Fehler 30 s, verdoppelt bis 30 min),
-  Gateway-Version stündlich, Versionsliste alle 6 Stunden, Plugin-Katalog
+  Gateway-Version stündlich, Plugin-Katalog
   15 Minuten. Fällt die Quelle aus, gilt der letzte bekannte Stand.
 - **Spiegel:** `GC_RELEASES_URL` darf eine Komma-Liste sein. Der nächste
   Eintrag wird nur bei Netzfehler, Zeitüberschreitung oder 5xx gefragt, nie

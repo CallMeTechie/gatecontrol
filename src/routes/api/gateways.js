@@ -184,13 +184,14 @@ router.get('/', (req, res) => {
 
 /**
  * GET /api/v1/gateways/releases[?refresh=1][&offset=N&limit=N[&through=X.Y.Z]] — what
- * changed in each gateway release (services/gatewayReleaseNotes.js: the versions
- * seen at the update source, cached, offline-safe). The page marks the
+ * changed in each gateway release (services/gatewayReleaseNotes.js: the GitHub
+ * releases of the gateway repository, cached, offline-safe — the list stays with GitHub
+ * for now, ACTIV.8 names only the newest notes). The page marks the
  * version a gateway runs. A page of the list (newest first): `limit` versions from
  * `offset` on (a single one left over is taken along, gateway-docs-kit.js pageEnd),
  * the first page reaching down to the version `through` (the installed one) —
- * paging reads only the cache, never the update source. Without `limit`: the whole list.
- * → { available, stale, fetched_at, latest_version, total, offset, has_more,
+ * paging reads only the cache, never GitHub. Without `limit`: the whole list.
+ * → { available, stale, fetched_at, latest_version, releases_url, total, offset, has_more,
  *     oldest_version, through{ version, newer, listed }|null, versions[{ version, published_at, notes, url, lines[{ kind: 'p'|'li', level, text }] }] }
  */
 router.get('/releases', async (req, res) => {
@@ -220,6 +221,7 @@ router.get('/releases', async (req, res) => {
       stale: r.stale,
       fetched_at: r.fetched_at,
       latest_version: latest || (all[0] ? all[0].version : null),
+      releases_url: notes.RELEASES_URL,
       total: all.length,
       offset,
       has_more: end < all.length,

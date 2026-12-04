@@ -413,11 +413,10 @@ Klicke im Gateway oben rechts auf „Mehr“:
   Internet. Die Links „Anleitung“ der Gateways-Seite und die Anleitungs-Links
   des Assistenten öffnen es (in einem neuen Tab) gleich beim passenden Abschnitt.
 
-Die Versionsliste lädt GateControl von der Update-Quelle des Herstellers
-(ACTIV.8, höchstens alle 6 Stunden) und merkt sie sich: Jede neue Version
-kommt mit ihren Änderungen dazu. Erreicht dein Server die Update-Quelle gerade
-nicht, siehst du den zuletzt geladenen Stand mit dem Hinweis „Update-Quelle
-nicht erreichbar“ – oder, falls er noch nie geladen wurde, „Neu laden“.
+Die Versionsliste lädt GateControl von GitHub (höchstens alle 6 Stunden) und
+merkt sie sich. Erreicht dein Server GitHub gerade nicht, siehst du den
+zuletzt geladenen Stand mit einem Hinweis – oder, falls er noch nie geladen
+wurde, einen Link zu den Versionen auf GitHub.
 
 **Prüfen:** „Mehr“ → „Versionen“ zeigt bei der Version deines Gateways
 „Installiert“.

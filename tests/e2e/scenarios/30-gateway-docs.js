@@ -5,11 +5,11 @@
 // plugin area).
 //
 // The seeded gateway "e2e-gw-home" reports gateway 1.31.0 (restored at the end);
-// the fleet answer of the real API gets the latest version 1.34.1 (no update
-// source in the test run). Checked: the "More" menu has "Versions" and "Manual" (links in
+// the fleet answer of the real API gets the latest version 1.34.1 (no GitHub in
+// the test run). Checked: the "More" menu has "Versions" and "Manual" (links in
 // the page, no new tab), "What's new?" of the state card and of a "too old" note
-// lead to "Versions"; the real /releases without the update source ("not
-// available", no link to a release page), then a list (page.route) with a hostile note — only text, no
+// lead to "Versions"; the real /releases without GitHub ("not available" with the
+// GitHub link), then a list (page.route) with a hostile note — only text, no
 // element of it —, the installed version marked, the three newer ones flagged,
 // "Latest", the banner "3 versions are newer"; the marks follow when the gateway
 // reports a new version (poll); the crumb back to the gateway and to the fleet,
@@ -29,16 +29,17 @@ function withDb(fn) {
   try { db.pragma('busy_timeout = 5000'); return fn(db); } finally { db.close(); }
 }
 
+const REL = 'https://github.com/CallMeTechie/gatecontrol-gateway/releases';
 const VERSIONS = [
-  { version: '1.34.1', published_at: '2026-11-07T17:43:15.000Z', notes: '- Cache-Test mit falscher Signatur schlug in jedem 16. Lauf fehl (#54)', url: null },
-  { version: '1.34.0', published_at: '2026-11-07T17:13:47.000Z', notes: '- Funksticks von Hand zuordnen (#51)\n- <img src=x onerror="window.__gwdXss=1"> **fett** `code` [link](javascript:alert(1))', url: null },
-  { version: '1.33.1', published_at: '2026-11-07T16:39:47.000Z', notes: null, url: null },
-  { version: '1.31.0', published_at: '2026-11-07T14:31:00.000Z', notes: '- Lokale KI mit Grafikkarte (#49)', url: null },
-  { version: '1.30.0', published_at: '2026-11-06T10:00:00.000Z', notes: '- Drucken und Scannen (#45)', url: null },
+  { version: '1.34.1', published_at: '2026-11-07T17:43:15.000Z', notes: '- Cache-Test mit falscher Signatur schlug in jedem 16. Lauf fehl (#54)', url: REL + '/tag/v1.34.1' },
+  { version: '1.34.0', published_at: '2026-11-07T17:13:47.000Z', notes: '- Funksticks von Hand zuordnen (#51)\n- <img src=x onerror="window.__gwdXss=1"> **fett** `code` [link](javascript:alert(1))', url: REL + '/tag/v1.34.0' },
+  { version: '1.33.1', published_at: '2026-11-07T16:39:47.000Z', notes: null, url: REL + '/tag/v1.33.1' },
+  { version: '1.31.0', published_at: '2026-11-07T14:31:00.000Z', notes: '- Lokale KI mit Grafikkarte (#49)', url: REL + '/tag/v1.31.0' },
+  { version: '1.30.0', published_at: '2026-11-06T10:00:00.000Z', notes: '- Drucken und Scannen (#45)', url: REL + '/tag/v1.30.0' },
 ];
 // a longer history (25 versions): "All versions" opens with the newest ones, "Show older" adds ten at a time
 const OLDER = Array.from({ length: 20 }, (_, i) => '1.' + (29 - Math.floor(i / 2)) + '.' + (i % 2 ? 0 : 1))
-  .map((v, i) => ({ version: v, published_at: new Date(Date.UTC(2026, 9, 28 - i)).toISOString(), notes: '- Änderung in ' + v, url: null }));
+  .map((v, i) => ({ version: v, published_at: new Date(Date.UTC(2026, 9, 28 - i)).toISOString(), notes: '- Änderung in ' + v, url: REL + '/tag/v' + v }));
 const kit = require('../../../public/js/gateway-docs-kit');
 // the API sends the notes as lines too (the plugin area's noteLines, routes/api/gateways.js)
 const { noteLines } = require('../../../public/js/plugins-ui');
@@ -69,7 +70,7 @@ module.exports = (ctx) => {
       const end = limit ? kit.pageEnd(all.length, offset, Math.max(limit, at + 1 - offset)) : all.length;
       pages.push(offset);
       const sum = through ? kit.summary(all, through) : null;
-      const body = { ok: true, available: true, stale, fetched_at: Date.now() - 3 * 3600 * 1000, latest_version: '1.34.1',
+      const body = { ok: true, available: true, stale, fetched_at: Date.now() - 3 * 3600 * 1000, latest_version: '1.34.1', releases_url: REL,
         total: all.length, offset, has_more: end < all.length, oldest_version: all[all.length - 1].version,
         through: sum ? { version: through, newer: sum.newer, listed: sum.listed } : null, versions: all.slice(offset, end) };
       route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
@@ -87,7 +88,7 @@ module.exports = (ctx) => {
       });
       // the switched-on functions of the gateway (chips of its fleet card), restored at the end
       const feat0 = withDb((db) => db.prepare('SELECT settings, updated_at FROM gateway_features WHERE peer_id = ?').get(GW) || null);
-      // the real fleet answer, with a latest version (the test run has no update source)
+      // the real fleet answer, with a latest version (the test run has no GitHub)
       await page.route(/\/api\/v1\/gateways(\?.*)?$/, async (route) => {
         const res = await route.fetch();
         const j = await res.json().catch(() => null);
@@ -145,19 +146,18 @@ module.exports = (ctx) => {
       return !!a && a.getAttribute('href') === x.V && !a.target && !!b && /\/gatecontrol-gateway\/releases$/.test(b.href) && b.target === '_blank';
     }, { GW, V }));
 
-    // the menu opens "Versions"; the real API without the update source: not available, no outside link
+    // the menu opens "Versions"; the real API without GitHub: not available, a link to GitHub
     await page.click('#gw-more-btn');
     await page.click('#gw-more-menu a[data-act="versions"]');
     step('docs: "Versions" opens the view (detail hidden, tab selected, crumb with the gateway)', await until(page, (x) => !document.getElementById('gw-docs-view').hidden && document.getElementById('gw-detail-view').hidden
       && document.getElementById('gwd-tab-versions').getAttribute('aria-selected') === 'true' && location.hash === x.V
       && document.getElementById('gwd-back').getAttribute('href') === '#gw/' + x.GW && document.getElementById('gwd-title').textContent === document.getElementById('gwd-back').textContent, { V, GW }));
     step('docs: the head: installed version and the update', await page.evaluate(() => document.getElementById('gwd-sub').textContent === 'Installed: 1.31.0 · Update to 1.34.1 available'));
-    step('docs: without the update source: "not available", "Reload" — no link to a release page outside', await until(page, () => {
+    step('docs: without GitHub: "not available" and the releases on GitHub (new tab)', await until(page, (rel) => {
       const p = document.getElementById('gwd-ver-unavailable');
-      const card = p && p.closest('.pgx-card');
-      return !!card && !!document.getElementById('gwd-ver-reload') && !card.querySelector('a[target="_blank"]') && !/github/i.test(card.innerHTML)
-        && /update source/i.test(p.textContent);
-    }));
+      const a = p && p.closest('.pgx-card').querySelector('a[target="_blank"]');
+      return !!a && a.href === rel && /noopener/.test(a.rel);
+    }, REL));
 
     // a list (mocked) — a hostile note stays text
     await mockReleases(page);
@@ -248,7 +248,7 @@ module.exports = (ctx) => {
     // stale: the last list with a banner
     stale = true;
     await hash(page, V);
-    step('docs: update source not reachable: the last list with a hint', await until(page, () => !!document.getElementById('gwd-ver-stale') && /Update source not reachable/.test(document.getElementById('gwd-ver-stale').textContent)
+    step('docs: GitHub not reachable: the last list with a hint', await until(page, () => !!document.getElementById('gwd-ver-stale') && /cannot be reached/.test(document.getElementById('gwd-ver-stale').textContent)
       && document.querySelectorAll('#gwd-versions .pgx-vr').length === 5));
     stale = false;
 
