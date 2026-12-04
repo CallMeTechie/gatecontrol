@@ -892,7 +892,7 @@ async function downloadWithFallback(asset, dest, token) {
   try { return await downloadTo(asset, dest, { token }); } catch (e) {
     const msg = String((e && e.message) || '');
     const worth = /^http 5\d\d$/.test(msg) || msg === 'timeout' || (e && ['ECONNRESET', 'ETIMEDOUT', 'ECONNREFUSED', 'EPIPE'].includes(e.code)) || msg === 'socket hang up';
-    if (token || !worth || !gh.parseAssetApiUrl(asset.url) || gh.rateLimited()) throw e;
+    if (token || !worth || !asset.url || !gh.parseAssetApiUrl(asset.url) || gh.rateLimited()) throw e;
     try { fs.unlinkSync(dest); } catch { /* not written */ }
     logger.info({ asset: asset.name, err: msg }, 'home cache: update fetched over the GitHub API');
     return downloadTo(asset, dest, { viaApi: true });
@@ -904,7 +904,7 @@ let refreshing = null;
 /**
  * Put the current installers of the apps in use into the stock (only while a
  * gateway keeps app updates). The server itself never stores updates
- * otherwise — it links or proxies GitHub (routes/api/client/update.js) — so
+ * otherwise — it links ACTIV.8 or GitHub (routes/api/client/update.js) — so
  * for the cache it downloads each new installer once. `deps` for tests.
  */
 function refreshUpdates(deps = {}) {
@@ -915,7 +915,8 @@ function refreshUpdates(deps = {}) {
     const fetchRelease = deps.fetchRelease || upd._internals.fetchLatestRelease;
     const signedOf = deps.signedOf || upd._internals.fetchSignedManifest;
     const pick = upd._internals.pickInstallerAsset;
-    const download = deps.download || ((asset, dest) => downloadWithFallback(asset, dest, process.env.GC_CLIENT_GITHUB_TOKEN || ''));
+    // ACTIV.8 files are public: never a GitHub token for them
+    const download = deps.download || ((asset, dest) => downloadWithFallback(asset, dest, upd._internals.isActiv8Asset(asset) ? '' : (process.env.GC_CLIENT_GITHUB_TOKEN || '')));
     const dir = updatesDir();
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     const current = new Set();

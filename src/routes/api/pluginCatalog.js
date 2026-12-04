@@ -65,7 +65,7 @@ function refreshLimit(req, res, next) {
 function source() {
   try {
     const u = catalog.catalogUrl();
-    return { host: u.host, official: u.href === catalog.DEFAULT_URL };
+    return { host: u.host, official: catalog.defaultUrls().includes(u.href) };
   } catch { return null; }
 }
 

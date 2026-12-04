@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const logger = require('../utils/logger');
 const warnOnce = require('../utils/warnOnce');
 const { trackPhases, describe: describePhase } = require('../utils/httpPhase');
+const activ8 = require('./activ8Releases');
 
 const REPO = process.env.GC_GATEWAY_REPO || 'CallMeTechie/gatecontrol-gateway';
 const TOKEN = process.env.GC_CLIENT_GITHUB_TOKEN || '';
@@ -25,11 +26,19 @@ function _rpiImageOf(release) {
   return a ? _validRpiImage({ name: a.name, size: a.size, url: a.browser_download_url }) : null;
 }
 
-/** Only an asset of this repo's release downloads, with a sane size — else null. */
+/** The download prefixes an image link may start with: this repo's releases, the gateway at ACTIV.8. */
+function _imagePrefixes() {
+  const out = [`https://github.com/${REPO}/releases/download/`];
+  const base = activ8.baseUrl();
+  const product = activ8.productOf('gateway');
+  if (base && product) out.push(`${base}/${product}/`);
+  return out;
+}
+
+/** Only an asset of this repo's release downloads (or the gateway's at ACTIV.8), with a sane size — else null. */
 function _validRpiImage(img) {
   if (!img || typeof img.name !== 'string' || !RPI_ASSET_RE.test(img.name)) return null;
-  const prefix = `https://github.com/${REPO}/releases/download/`;
-  if (typeof img.url !== 'string' || !img.url.startsWith(prefix) || !img.url.endsWith('/' + img.name)
+  if (typeof img.url !== 'string' || !_imagePrefixes().some((p) => img.url.startsWith(p)) || !img.url.endsWith('/' + img.name)
     || /[\s"'<>\\]/.test(img.url) || img.url.length > 400) return null;
   const size = Number.isSafeInteger(img.size) && img.size > 0 ? img.size : null;
   return { name: img.name, size, url: img.url };
@@ -86,6 +95,18 @@ function _fetchLatest() {
   if (inFlight || Date.now() < backoff.nextTryAt) return;
   if (process.env.NODE_ENV === 'test' && !transportOverride) return; // never fire a real request in tests
   inFlight = true;
+  // ACTIV.8 first (public files, no rate limit); GitHub when it cannot be asked
+  if (!transportOverride && activ8.baseUrl()) {
+    activ8.fetchRelease('gateway', 'stable').then((r) => {
+      if (r.ok) return onRelease(r.data);
+      return _fetchFromGitHub();
+    }, () => _fetchFromGitHub());
+    return;
+  }
+  _fetchFromGitHub();
+}
+
+function _fetchFromGitHub() {
   if (transportOverride) {
     transportOverride().then((r) => onAnswer(r.status, r.body), (err) => { inFlight = false; noteFailure({ err: err.message }); });
     return;
@@ -110,9 +131,15 @@ function _fetchLatest() {
 function onAnswer(status, body) {
   inFlight = false;
   if (status !== 200) return noteFailure({ status });
+  let rel;
+  try { rel = JSON.parse(body); } catch (err) { return noteFailure({ err: 'parse: ' + err.message }); }
+  return onRelease(rel);
+}
+
+function onRelease(rel) {
+  inFlight = false;
   try {
-    const rel = JSON.parse(body);
-    const v = _normalizeTag(rel.tag_name);
+    const v = _normalizeTag(rel && rel.tag_name);
     if (!v) return noteFailure({ err: 'no tag_name' });
     const rpiImage = _rpiImageOf(rel);
     cache = { version: v, rpiImage, fetchedAt: Date.now() };
@@ -122,6 +149,7 @@ function onAnswer(status, body) {
   } catch (err) { noteFailure({ err: 'parse: ' + err.message }); }
   return undefined;
 }
+
 
 let transportOverride = null; // tests: () => Promise<{ status, body }>
 

@@ -432,6 +432,14 @@ activ8.dev-Adresse), setzt GateControl beim Start die ACTIV.8-Adresse direkt
 davor; eigene Adressen und ihre Reihenfolge bleiben, das Protokoll nennt die
 ergänzten Variablen.
 
+### Woher kommen die Updates der Apps?
+
+Der GateControl-Server holt die neuesten Versionen der Windows- und Android-Apps,
+des Gateways und seine eigene Version von **dl.activ8.dev**. Die Dateien sind
+öffentlich, ein GitHub-Token (`GC_CLIENT_GITHUB_TOKEN`) ist nicht mehr nötig.
+Ist ACTIV.8 nicht erreichbar, fragt der Server wie bisher GitHub. Die Apps
+prüfen die Signatur jedes Updates weiterhin selbst.
+
 ### Produkt eingestellt: die Datei eol.json
 
 Wird GateControl eines Tages eingestellt, stellt der Anbieter eine signierte

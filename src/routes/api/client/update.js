@@ -7,6 +7,7 @@ const config = require('../../../../config/default');
 const logger = require('../../../utils/logger');
 const clientUpdates = require('../../../services/clientUpdates');
 const gh = require('../../../utils/githubRelease');
+const activ8 = require('../../../services/activ8Releases');
 const warnOnce = require('../../../utils/warnOnce');
 const { trackPhases, describe: describePhase } = require('../../../utils/httpPhase');
 const { extractToken } = require('../../../middleware/auth');
@@ -99,8 +100,12 @@ function pickBetaRelease(list) {
   return best;
 }
 
-// GitHub: every host a request or redirect of these fetchers may reach (https only)
+// GitHub: every host a request or redirect of these fetchers may reach (https only),
+// plus the delivery of ACTIV.8 (it redirects to GitHub's signed download URLs)
 const GITHUB_HOSTS = new Set([gh.DOWNLOAD_HOST, gh.API_HOST, ...gh.ASSET_HOSTS]);
+const hostAllowed = (host) => GITHUB_HOSTS.has(host) || host === activ8.host();
+/** A release file of ACTIV.8 (public, never with a GitHub token). */
+const isActiv8Asset = (a) => !!a && a.source === 'activ8';
 const RELEASE_TIMEOUT_MS = 8000;
 const RELEASE_MAX_BYTES = 5 * 1024 * 1024;
 // the browser download path (github.com/…/releases/download/…): no answer in this time → the API route
@@ -161,7 +166,7 @@ async function ghGet(startUrl, { headers, auth = '', timeoutMs, maxBytes, onFirs
   for (let hop = 0; hop <= 5; hop++) {
     let parsed;
     try { parsed = new URL(url); } catch { return { status: 0, error: 'bad url' }; }
-    if (parsed.protocol !== 'https:' || !GITHUB_HOSTS.has(parsed.host.toLowerCase())) return { status: 0, error: 'host not allowed' };
+    if (parsed.protocol !== 'https:' || !hostAllowed(parsed.host.toLowerCase())) return { status: 0, error: 'host not allowed' };
     if (hop === 0) startHost = parsed.host;
     const h = { ...headers };
     if (auth && parsed.host === startHost) h.Authorization = `Bearer ${auth}`;
@@ -199,6 +204,19 @@ async function fetchReleaseResult(type = 'community', channel = 'stable') {
   if (cached && (Date.now() - cached.fetchedAt) < CACHE_TTL) {
     return { ok: true, data: cached.data };
   }
+
+  // 1. ACTIV.8 (public files, no token, no GitHub rate limit)
+  const a8 = await activ8.fetchRelease(clientType, channel);
+  if (a8.ok) {
+    if (warnOnce.recovered(`client-release-activ8:${clientType}`)) logger.info({ clientType }, 'Releases from ACTIV.8 work again');
+    releaseCache[cacheKey] = { data: a8.data, fetchedAt: Date.now(), etag: null };
+    return { ok: true, data: a8.data };
+  }
+  if (a8.reason !== 'off' && a8.reason !== 'no_product') {
+    warnOnce.throttled(`client-release-activ8:${clientType}`, { clientType, reason: a8.reason, error: a8.error || null }, 'ACTIV.8 releases not available — asking GitHub');
+  }
+  // 2. GitHub (fallback; a token is only needed for private repositories)
+  if (cached && cached.data && cached.data.source === 'activ8') delete cached.etag;
   if (gh.rateLimited()) return { ok: false, data: cached ? cached.data : null, reason: 'rate_limited' };
 
   const repo = RELEASE_REPOS[clientType] || CLIENT_REPOS.community;
@@ -262,6 +280,12 @@ async function fetchLatestRelease(clientType = 'community', channel = 'stable') 
 async function fetchSmallAsset(asset, maxBytes = MAX_MANIFEST_BYTES) {
   const token = githubToken();
   const headers = { 'User-Agent': 'GateControl-Server', 'Accept': 'application/octet-stream' };
+  if (isActiv8Asset(asset)) {
+    const r = await ghGet(asset.browser_download_url, { headers, timeoutMs: ASSET_TIMEOUT_MS, maxBytes });
+    if (r.status === 200 && r.body) return r.body.toString('utf8');
+    warnOnce.throttled(`update-asset:${asset.name}:activ8:${r.status}`, { statusCode: r.status || null, error: r.error || null, asset: asset.name, via: 'activ8' }, 'Update manifest asset download failed');
+    return null;
+  }
   const api = gh.parseAssetApiUrl(asset.url) ? asset.url : null;
   const done = (r, via) => {
     if (r.status === 200 && r.body) return r.body.toString('utf8');
@@ -474,7 +498,7 @@ updateRouter.get('/check', async (req, res) => {
     // For public repos, link directly to GitHub; for private, proxy through server
     let downloadUrl = null;
     if (installerAsset) {
-      downloadUrl = githubToken()
+      downloadUrl = githubToken() && !isActiv8Asset(installerAsset)
         ? `${config.app.baseUrl}/api/v1/client/update/download?client=${clientType}`
         : installerAsset.browser_download_url;
     }
@@ -522,7 +546,8 @@ updateRouter.get('/check', async (req, res) => {
 
 /**
  * GET /api/v1/client/update/download?client=pro|community
- * Proxies the installer download from GitHub (needed for private repos)
+ * Redirects to the installer (ACTIV.8 or a public repo); proxies it from GitHub
+ * only for the fallback to a private repo with GC_CLIENT_GITHUB_TOKEN.
  */
 updateRouter.get('/download', async (req, res) => {
   try {
@@ -541,8 +566,8 @@ updateRouter.get('/download', async (req, res) => {
       return res.status(404).json({ ok: false, error: 'No installer asset found' });
     }
 
-    // Redirect to browser_download_url for public repos
-    if (!githubToken()) {
+    // Redirect to browser_download_url for public files (ACTIV.8, public repos)
+    if (!githubToken() || isActiv8Asset(asset)) {
       return res.redirect(asset.browser_download_url);
     }
 
@@ -601,7 +626,7 @@ function isNewerVersion(latest, current) {
 module.exports = updateRouter;
 module.exports._pickBetaRelease = pickBetaRelease;
 // The home cache (services/homeCache.js refreshUpdates) keeps the installers the clients get here.
-module.exports._internals = { fetchLatestRelease, fetchReleaseResult, fetchSignedManifest, pickInstallerAsset, resolveClientType, releaseSourceOf, isAndroidType, RELEASE_REPOS };
+module.exports._internals = { fetchLatestRelease, fetchReleaseResult, fetchSignedManifest, pickInstallerAsset, resolveClientType, releaseSourceOf, isAndroidType, isActiv8Asset, RELEASE_REPOS };
 // Test hook: a release as if GitHub had answered it (cached like a real one).
 module.exports._setReleaseForTest = (clientType, channel, data) => { releaseCache[`${clientType}:${channel}`] = { data, fetchedAt: Date.now() }; };
 // Test hook: drop cached releases/manifests.

@@ -195,9 +195,24 @@ const config = {
     maxRedirects: Math.max(0, Math.min(5, envInt('GC_WEBHOOK_MAX_REDIRECTS', 3))),
   },
 
+  // Releases of the apps, the gateway and GateControl itself: delivery of ACTIV.8
+  // (public files, no token). GitHub stays the fallback when it cannot be asked.
+  // GC_RELEASES_URL=off: GitHub only, as before.
+  releases: {
+    url: env('GC_RELEASES_URL', 'https://dl.activ8.dev/callmetechie'),
+    products: {
+      community: env('GC_RELEASES_PRODUCT_COMMUNITY', 'GateControl-Community-Client'),
+      pro: env('GC_RELEASES_PRODUCT_PRO', 'gatecontrol-client-pro'),
+      android: env('GC_RELEASES_PRODUCT_ANDROID', 'gatecontrol-android'),
+      server: env('GC_RELEASES_PRODUCT_SERVER', 'gatecontrol'),
+      gateway: env('GC_RELEASES_PRODUCT_GATEWAY', 'gatecontrol-gateway'),
+    },
+  },
+
   client: {
     repoCommunity: env('GC_CLIENT_REPO_COMMUNITY', 'CallMeTechie/GateControl-Community-Client'),
     repoPro:       env('GC_CLIENT_REPO_PRO', 'CallMeTechie/GateControl-Pro-Client'),
+    // Only for the GitHub fallback of private repos; not needed while ACTIV.8 answers.
     githubToken:   env('GC_CLIENT_GITHUB_TOKEN', ''),
   },
 
