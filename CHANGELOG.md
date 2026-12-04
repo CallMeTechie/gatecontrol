@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.334.1] — 2026-12-04
+
+### Fixes
+- Lizenzserver-Standardwerte auf ACTIV.8, callmetechie.de als Fallback (#613)
+
+---
+
 ## [1.334.0] — 2026-12-04
 
 ### Features
