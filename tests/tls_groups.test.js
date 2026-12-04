@@ -113,7 +113,17 @@ describe('tlsGroups: Caddy config', () => {
     }
     return out;
   };
-  const hostRoutes = (cfg, host) => handlersOf(cfg).filter((r) => JSON.stringify(r.match || []).includes(`"${host}"`));
+  // Route objects whose host matcher names `host` exactly (array element equality, no substring test).
+  const routesForHost = (node, host, out = []) => {
+    if (Array.isArray(node)) node.forEach((n) => routesForHost(n, host, out));
+    else if (node && typeof node === 'object') {
+      const hosts = (Array.isArray(node.match) ? node.match : []).flatMap((m) => (m && Array.isArray(m.host) ? m.host : []));
+      if (hosts.some((h) => h === host)) out.push(node);
+      Object.values(node).forEach((v) => routesForHost(v, host, out));
+    }
+    return out;
+  };
+  const usesTlsGroup = (route) => handlersOf([route]).some((r) => r.handlers.includes('gc_tls_group'));
 
   it('with the module: gc_tls_group directly in front of the management proxy, not on route hosts', async () => {
     tlsGroups._resetForTest({ engine: true });
@@ -128,12 +138,14 @@ describe('tlsGroups: Caddy config', () => {
       const i = r.handlers.indexOf('gc_tls_group');
       assert.equal(r.handlers[i + 1], 'reverse_proxy', 'directly in front of the reverse_proxy');
     }
-    const json = JSON.stringify(cfg);
-    assert.ok(json.includes(GC_HOST));
-    // the user route's own handler chain carries no gc_tls_group
-    const routeChains = hostRoutes(cfg, ROUTE_HOST);
+    // the management host's route carries it …
+    const mgmt = routesForHost(cfg, GC_HOST);
+    assert.ok(mgmt.length >= 1, 'management host found');
+    assert.ok(mgmt.some(usesTlsGroup), 'on the management host');
+    // … the user route's handler chain (subroutes included) does not
+    const routeChains = routesForHost(cfg, ROUTE_HOST);
     assert.ok(routeChains.length >= 1, 'route host found');
-    assert.ok(!JSON.stringify(routeChains).includes('gc_tls_group'), 'not on route hosts');
+    assert.ok(!routeChains.some(usesTlsGroup), 'not on route hosts');
   });
 
   it('without the module the config has no gc_tls_group (unchanged)', async () => {
