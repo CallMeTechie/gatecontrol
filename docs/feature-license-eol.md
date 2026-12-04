@@ -130,9 +130,15 @@ dass die Installationen den neuen `kid` schon kennen.
    Life)“ (`POST /api/v1/license/eol` mit `{ "content": "<Dateiinhalt>" }`,
    entfernen mit `DELETE /api/v1/license/eol`).
 3. Automatisch abgeholt von `GC_LICENSE_EOL_URL` (Komma-Liste, der Reihe nach):
-   - `https://callmetechie.de/api/eol/gatecontrol`
+   - `https://activ8.dev/v/callmetechie/eol/gatecontrol` (Lizenzserver ACTIV.8)
+   - `https://callmetechie.de/api/eol/gatecontrol` (bisherige Adresse, leitet
+     mit 308 auf ACTIV.8 weiter)
    - `https://github.com/CallMeTechie/gatecontrol/releases/download/eol/eol.json`
-     (Release-Asset, falls die Website schon weg ist)
+     (Release-Asset, falls beide Server weg sind)
+
+   Eine selbst gesetzte Liste mit der bisherigen callmetechie.de-Adresse und
+   ohne activ8.dev-Adresse bekommt beim Start die ACTIV.8-Adresse direkt davor
+   (`config/licenseDefaults.js`).
 
    `GET`, ohne Daten der Installation; `200` mit dem Inhalt von `eol.json`
    (`application/json`), `404`, solange keine veröffentlicht ist. Abgeholt

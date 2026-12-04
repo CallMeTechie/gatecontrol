@@ -8,6 +8,26 @@ let collectorInterval = null;
 let previousTotals = null;
 let previousTimestamp = null;
 let previousPeerTransfers = new Map(); // publicKey → { rx, tx }
+// a snapshot has set the per-key baseline (getCurrentRates sets previousTotals too, not this)
+let snapshotPrimed = false;
+
+/**
+ * Bytes of one WireGuard peer (one public key) since the last snapshot.
+ *   known key, counters grew   the difference
+ *   known key, counters fell   0 (counter reset: interface restart) — never negative
+ *   key new since the last snapshot (a new peer, a re-enabled one, NEW KEYS after
+ *   "Schlüssel erneuern"): WireGuard starts a peer's counters at 0 when it is added,
+ *   so everything it reports is new traffic — counted once, never twice
+ *   the first snapshot after the start: nothing (no baseline yet)
+ * A key that left the interface (old key after a rotation, removed peer) simply has
+ * no row any more: nothing is subtracted.
+ */
+function peerDelta(peer, prev, primed) {
+  if (!prev) return primed ? { tx: Math.max(0, peer.transferTx), rx: Math.max(0, peer.transferRx) } : { tx: 0, rx: 0 };
+  const txDiff = peer.transferTx - prev.tx;
+  const rxDiff = peer.transferRx - prev.rx;
+  return { tx: txDiff >= 0 ? txDiff : 0, rx: rxDiff >= 0 ? rxDiff : 0 };
+}
 
 /**
  * Take a traffic snapshot and store it
@@ -15,24 +35,31 @@ let previousPeerTransfers = new Map(); // publicKey → { rx, tx }
 async function takeSnapshot() {
   try {
     const status = await wireguard.getStatus();
+    // `wg` did not answer: no counters at all is no reset — keep the baseline, write nothing
+    // (an empty baseline would count every key's whole counters again next time)
+    if (status && status.running === false) return;
     const db = getDb();
 
-    // Calculate aggregate totals
+    // Totals are kept for the rate (getCurrentRates). The stored aggregate is the sum of the
+    // per-key deltas (peerDelta): a difference of totals went wrong whenever a key left or
+    // joined the interface — after "Schlüssel erneuern" the old key's bytes vanished from
+    // the total and swallowed the new key's traffic of that interval.
     let totalTx = 0, totalRx = 0;
     for (const p of status.peers) {
       totalTx += p.transferTx;
       totalRx += p.transferRx;
     }
     const totals = { totalTx, totalRx, peerCount: status.peers.length };
+    const primed = snapshotPrimed;
 
-    // Store aggregate delta
+    const deltas = new Map();
     let uploadDelta = 0;
     let downloadDelta = 0;
-    if (previousTotals) {
-      const txDiff = totals.totalTx - previousTotals.totalTx;
-      const rxDiff = totals.totalRx - previousTotals.totalRx;
-      uploadDelta = txDiff >= 0 ? txDiff : 0;
-      downloadDelta = rxDiff >= 0 ? rxDiff : 0;
+    for (const peer of status.peers) {
+      const d = peerDelta(peer, previousPeerTransfers.get(peer.publicKey), primed);
+      deltas.set(peer.publicKey, d);
+      uploadDelta += d.tx;
+      downloadDelta += d.rx;
     }
 
     db.prepare(`
@@ -57,19 +84,10 @@ async function takeSnapshot() {
       for (const peer of status.peers) {
         const peerId = peerByKey.get(peer.publicKey);
         if (!peerId) continue;
-
-        const prev = previousPeerTransfers.get(peer.publicKey);
-        let peerTxDelta = 0, peerRxDelta = 0;
-        if (prev) {
-          const txDiff = peer.transferTx - prev.tx;
-          const rxDiff = peer.transferRx - prev.rx;
-          peerTxDelta = txDiff >= 0 ? txDiff : 0;
-          peerRxDelta = rxDiff >= 0 ? rxDiff : 0;
-        }
-
-        if (peerTxDelta > 0 || peerRxDelta > 0) {
-          insertPeerSnapshot.run(peerId, peerTxDelta, peerRxDelta);
-          updatePeerTotals.run(peerTxDelta, peerRxDelta, peerId);
+        const d = deltas.get(peer.publicKey);
+        if (d.tx > 0 || d.rx > 0) {
+          insertPeerSnapshot.run(peerId, d.tx, d.rx);
+          updatePeerTotals.run(d.tx, d.rx, peerId);
         }
       }
     });
@@ -81,6 +99,7 @@ async function takeSnapshot() {
       newPeerTransfers.set(peer.publicKey, { tx: peer.transferTx, rx: peer.transferRx });
     }
     previousPeerTransfers = newPeerTransfers;
+    snapshotPrimed = true;
     previousTotals = totals;
     previousTimestamp = Date.now();
   } catch (err) {

@@ -2,8 +2,10 @@
 
 // Gateway management on /gateways (docs/feature-peers-page.md): the actions
 // that used to live in the Peers page's edit dialog of a gateway peer —
-// name/description/peer group, "Zugang erneuern" (a setup code with the server address for the
-// setup page of the gateway; the file way through the assistant at step 3), proxy port,
+// name/description/peer group, "Schlüssel erneuern" (new key pair + PresharedKey: the gateway
+// fetches them itself, or a new pairing with a setup code), "Zugang erneuern" (a setup code with
+// the server address for the setup page of the gateway; the file way through the assistant at
+// step 3), proxy port,
 // disable / enable and delete with the list of routes it takes down.
 //
 //   GCGatewayManage.menuItems(g, item, menu)  adds the entries to the "Mehr"
@@ -59,6 +61,7 @@
     menu.appendChild(el('div', { class: 'gw-menu-sep', role: 'separator' }));
     menu.appendChild(el('div', { class: 'gw-menu-label', 'aria-hidden': 'true', text: T('gwm.section') }));
     item('gm-rename', T('gwm.rename'));
+    item('gm-rekey', T('gwm.rekey'));
     item('gm-renew', T('gwm.renew'));
     item('gm-proxy', T('gwm.proxy_port'));
     item('gm-disable', T('gwm.disable'));
@@ -70,6 +73,7 @@
     if (!id) return;
     if (action === 'gm-rename') return rename(id);
     if (action === 'gm-renew') return renew(id, g);
+    if (action === 'gm-rekey') return rekey(id, g);
     if (action === 'gm-reconnect') { location.hash = '#setup/' + encodeURIComponent(id); return; }
     if (action === 'gm-proxy') return proxyPort(id);
     if (action === 'gm-disable') return setEnabled(id, false, g && g.name);
@@ -189,9 +193,13 @@
       });
     }).catch(function (e) { return fail(e.message); });
   }
-  function renewDialog(id, g, first) {
-    var d = D.dialog({ title: T('gwm.renew_title') });
+  function renewDialog(id, g, first, rk) {
+    var d = D.dialog({ title: T(rk ? 'gwm.rekey_title' : 'gwm.renew_title') });
     d.box.classList.add('gwm-renew');
+    // "Schlüssel erneuern" on a gateway that cannot fetch keys itself (7c): the same code dialog,
+    // the warning on top, the keys become active with the code
+    if (rk) rkHead(d, (g && g.name) || '', 'danger', 'alert');
+    if (rk) d.body.appendChild(el('div', { class: 'gwm-warn red' }, [el('strong', { text: T('gwm.rekey_old_t') }), el('div', { text: T('gwm.rekey_old_b') })]));
     var tel = telemetryOf(g), lan = tel.lan_ip, lan6 = tel.lan_ip6;
     // the setup page listens on IPv4 and IPv6: in a home network without IPv4 its unique local address (ULA)
     var host = lan && /^[0-9.]+$/.test(lan) ? lan : (typeof lan6 === 'string' && /^f[cd][0-9a-f:]{2,43}$/i.test(lan6) ? '[' + lan6 + ']' : null);
@@ -210,7 +218,7 @@
     var wait = el('div', { class: 'gwz-wait', role: 'status' }, [el('span', { class: 'gwz-spin', 'aria-hidden': 'true' }), waitText]);
     var err = el('div', { class: 'zn-field-error', role: 'alert' }); err.hidden = true;
     var file = el('button', { type: 'button', class: 'gwz-link', id: 'gwm-renew-file', text: T('gwm.renew_file') });
-    d.body.appendChild(el('p', { class: 'gwm-renew-text' }, [T('gwm.renew_text'), ' ', el('code', { class: 'gwz-k', text: url })]));
+    d.body.appendChild(el('p', { class: 'gwm-renew-text' }, [T(rk ? 'gwm.rekey_pair_text' : 'gwm.renew_text'), ' ', el('code', { class: 'gwz-k', text: url })]));
     d.body.appendChild(el('div', { class: 'gwz-pairbox' }, [
       el('div', { class: 'gwz-pair' }, [el('span', { class: 'gwz-pair-l', text: T('gwm.renew_server') }), server, cpS]),
       el('div', { class: 'gwz-pair' }, [el('span', { class: 'gwz-pair-l', text: T('gwm.renew_code') }), code, left, cpC]),
@@ -218,7 +226,7 @@
     d.body.appendChild(el('p', { class: 'form-hint' }, [again]));
     d.body.appendChild(wait);
     d.body.appendChild(err);
-    d.body.appendChild(el('p', { class: 'form-hint' }, [T('gwm.renew_file_text'), ' ', file]));
+    d.body.appendChild(el('p', { class: 'form-hint' }, [T(rk ? 'gwm.rekey_pair_hint' : 'gwm.renew_file_text'), ' ', file]));
     function tick() {
       var ms = pair.expiresAt - Date.now();
       left.classList.toggle('over', ms <= 0);
@@ -235,7 +243,7 @@
         var pr = r && r.ok && r.gateway && r.gateway.pairing;
         if (pr && pr.consumed_at && pr.expires_at === pair.expiresAt) {
           wait.classList.add('done');
-          waitText.textContent = T('gwm.renew_redeemed', { name: (g && g.name) || (r.gateway && r.gateway.name) || '' });
+          waitText.textContent = T(rk ? 'gwm.rekey_pair_redeemed' : 'gwm.renew_redeemed', { name: (g && g.name) || (r.gateway && r.gateway.name) || '' });
           clearInterval(timer); left.textContent = '';
           changed();
           return;
@@ -266,6 +274,184 @@
     d.promise.then(stop, stop);
     close.focus();
     return d.promise;
+  }
+
+  // ── "Schlüssel erneuern" (GET/POST /api/v1/gateways/:id/rekey|rotate-keys, docs/feature-key-rotation.md) ──
+  // A gateway that reports it can (heartbeat: capability "rekey", folder config writable)
+  // fetches new keys itself; the dialog follows it. Not within 15 minutes: the old key stays,
+  // "Mit Einrichtungscode weiter". Any other gateway is paired again with a setup code (the
+  // keys become active with the code) — or, before the setup page, the file way.
+  function svg(paths) {
+    var ns = 'http://www.w3.org/2000/svg', n = document.createElementNS(ns, 'svg');
+    [['viewBox', '0 0 24 24'], ['fill', 'none'], ['stroke', 'currentColor'], ['stroke-width', '2'], ['stroke-linecap', 'round'], ['stroke-linejoin', 'round'], ['aria-hidden', 'true']]
+      .forEach(function (a) { n.setAttribute(a[0], a[1]); });
+    paths.forEach(function (d) { var p = document.createElementNS(ns, 'path'); p.setAttribute('d', d); n.appendChild(p); });
+    return n;
+  }
+  var RK_ICONS = {
+    key: ['M4 15a4 4 0 1 0 8 0a4 4 0 1 0-8 0', 'm11 12 9-9M17 6l3 3M14 9l2 2'],
+    alert: ['M12 3 2 21h20L12 3z', 'M12 10v5M12 18h.01'],
+    check: ['m5 12 5 5 9-10'],
+  };
+  function rkHead(d, sub, tone, ic) {
+    var t = d.box.querySelector('.modal-title');
+    if (t && sub) t.appendChild(el('small', { text: sub }));
+    var head = d.box.querySelector('.modal-head');
+    if (head) head.insertBefore(el('span', { class: 'mi' + (tone ? ' ' + tone : ''), 'aria-hidden': 'true' }, [svg(RK_ICONS[ic] || RK_ICONS.key)]), head.firstChild);
+    d.box.classList.add('kr-dialog');
+  }
+  function rkSecs(ms) {
+    var s = Math.max(0, Math.round((Date.now() - ms) / 1000));
+    return s < 60 ? s + ' s' : (s < 3600 ? Math.floor(s / 60) + ' min' : Math.floor(s / 3600) + ' h');
+  }
+  function rkStep(n, label, sub) {
+    var sm = el('small', { text: sub || '' });
+    var lab = el('span', { text: label });
+    return { li: el('li', {}, [el('span', { class: 'n', text: String(n) }), el('div', {}, [lab, sm])]), sm: sm, lab: lab };
+  }
+  function rkWaitBox(state, kids) {
+    return el('div', { class: 'gwz-wait' + (state ? ' ' + state : ''), role: 'status' }, [el('span', { class: 'gwz-spin', 'aria-hidden': 'true' }), el('span', {}, kids)]);
+  }
+  function rkSet(box, state, kids) {
+    box.className = 'gwz-wait' + (state ? ' ' + state : '');
+    box.lastChild.replaceChildren.apply(box.lastChild, kids);
+  }
+  function rkFail(r) {
+    if (r && r.error === 'session_required') return T('gwm.rekey_err_session');
+    return (r && r.error) || T('common.error');
+  }
+  function rekey(id, g) {
+    return api('GET', '/api/v1/gateways/' + encodeURIComponent(id) + '/rekey').then(function (r) {
+      var st = r && r.ok && r.rekey;
+      if (!st) return fail(r && r.error);
+      // already under way (the dialog was closed): follow it again
+      if (st.state === 'pending') return rekeyFollow(id, g, st);
+      if (st.can_auto) return rekeyAuto(id, g);
+      return rekeyPairing(id, g);
+    }).catch(function (e) { return fail(e.message); });
+  }
+  // 7 · the automatic way
+  function rekeyAuto(id, g) {
+    var d = D.dialog({ title: T('gwm.rekey_title') });
+    rkHead(d, (g && g.name) || '', 'warn', 'key');
+    d.body.appendChild(el('p', { class: 'zn-dialog-msg', text: T('gwm.rekey_msg') }));
+    var steps = el('ol', { class: 'kr-steps kr-mb' }, [
+      rkStep(1, T('gwm.rekey_s1'), T('gwm.rekey_s1_sub')).li,
+      rkStep(2, T('gwm.rekey_s2'), T('gwm.rekey_s2_sub')).li,
+      rkStep(3, T('gwm.rekey_s3'), T('gwm.rekey_s3_sub')).li,
+    ]);
+    d.body.appendChild(steps);
+    d.body.appendChild(el('div', { class: 'gwm-warn' }, [el('strong', { text: T('gwm.rekey_timeout_t') }), el('div', { text: T('gwm.rekey_timeout_b') })]));
+    d.body.appendChild(el('p', { class: 'zn-dialog-detail kr-m0', text: T('gwm.rekey_keep') }));
+    var err = el('div', { class: 'zn-field-error', role: 'alert' }); err.hidden = true;
+    d.body.appendChild(err);
+    var cancel = el('button', { type: 'button', class: 'btn btn-ghost', text: T('common.cancel') });
+    var ok = el('button', { type: 'button', class: 'btn btn-primary', id: 'gwm-rekey-ok', text: T('gwm.rekey_ok') });
+    cancel.addEventListener('click', function () { d.close(null); });
+    ok.addEventListener('click', function () {
+      ok.disabled = true; err.hidden = true;
+      api('POST', '/api/v1/gateways/' + encodeURIComponent(id) + '/rotate-keys', { mode: 'auto' }).then(function (r) {
+        ok.disabled = false;
+        // the gateway lost the ability meanwhile (older version after a restore …): the pairing way
+        if (r && r.code === 'rekey_unsupported') { d.close(null); return rekeyPairing(id, g); }
+        if (!r || !r.ok) { err.textContent = rkFail(r); err.hidden = false; return; }
+        d.close(true);
+        changed();
+        return rekeyFollow(id, g, r.rekey);
+      }).catch(function (e) { ok.disabled = false; err.textContent = e.message; err.hidden = false; });
+    });
+    d.foot.appendChild(cancel);
+    d.foot.appendChild(ok);
+    ok.focus();
+    return d.promise;
+  }
+  // 7b · follow it: prepared → fetched → connected again (heartbeat + handshake)
+  function rekeyFollow(id, g, first) {
+    var name = (g && g.name) || '';
+    var hadPsk = !(g && g.has_preshared_key === false);
+    var d = D.dialog({ title: T('gwm.rekey_title') });
+    rkHead(d, name, null, 'key');
+    d.body.classList.add('gwm-rk-col');
+    var s1 = rkStep(1, T('gwm.rekey_r1')), s2 = rkStep(2, T('gwm.rekey_r2')), s3 = rkStep(3, T('gwm.rekey_r3'), T('gwm.rekey_r3_sub'));
+    d.body.appendChild(el('ol', { class: 'kr-steps' }, [s1.li, s2.li, s3.li]));
+    var wait = rkWaitBox('', [T('gwm.rekey_wait')]);
+    d.body.appendChild(wait);
+    d.body.appendChild(el('p', { class: 'form-hint kr-m0', text: T('gwm.rekey_bg') }));
+    var close = el('button', { type: 'button', class: 'btn btn-primary', text: T('gwm.renew_close') });
+    close.addEventListener('click', function () { d.close(true); });
+    d.foot.appendChild(close);
+    close.focus();
+    var st = first, closed = false, timer = null, tick = null, over = false;
+    function paint() {
+      if (!st) return;
+      if (st.requested_at || st.done_at) { s1.li.className = 'done'; s1.sm.textContent = st.requested_at ? T('gwm.rekey_ago', { t: rkSecs(st.requested_at) }) : ''; }
+      if (st.state === 'expired') {
+        over = true;
+        s2.li.className = 'fail'; s2.lab.textContent = T('gwm.rekey_s2'); s2.sm.textContent = '';
+        var go = el('button', { type: 'button', class: 'gwz-link', text: T('gwm.rekey_pair') });
+        go.addEventListener('click', function () { d.close(null); rekeyPairing(id, g); });
+        rkSet(wait, 'fail', [el('b', { text: T('gwm.rekey_expired_t') }), ' ' + T('gwm.rekey_expired_b') + ' ', go]);
+        return;
+      }
+      if (st.state === 'done') {
+        s2.li.className = 'done'; s2.lab.textContent = T('gwm.rekey_r2'); s2.sm.textContent = T('gwm.rekey_ago', { t: rkSecs(st.done_at) });
+        if (st.heartbeat_after_done) {
+          over = true;
+          s3.li.className = 'done'; s3.lab.textContent = T('gwm.rekey_r3_done'); s3.sm.textContent = '';
+          rkSet(wait, 'done', [T('gwm.rekey_connected', { name: name }) + (hadPsk ? '' : ' ' + T('gwm.rekey_connected_psk'))]);
+          changed();
+        } else s3.li.className = 'now';
+        return;
+      }
+      s2.li.className = 'now'; s2.lab.textContent = T('gwm.rekey_s2'); s2.sm.textContent = T('gwm.rekey_r2_wait');
+    }
+    function poll() {
+      if (closed || over) return;
+      api('GET', '/api/v1/gateways/' + encodeURIComponent(id) + '/rekey').then(function (r) {
+        if (closed) return;
+        if (r && r.ok && r.rekey) st = r.rekey;
+        paint();
+        if (!over) timer = setTimeout(poll, 3000);
+      }).catch(function () { if (!closed) timer = setTimeout(poll, 6000); });
+    }
+    paint();
+    timer = setTimeout(poll, 1500);
+    tick = setInterval(function () { if (!closed && !over) paint(); }, 1000);
+    function stop() { closed = true; clearTimeout(timer); clearInterval(tick); }
+    d.promise.then(stop, stop);
+    return d.promise;
+  }
+  // 7c · the fallback: pair again, the new keys become active with the setup code
+  function rekeyPairing(id, g) {
+    var name = (g && g.name) || '';
+    return knowsSetupPage(id, g).then(function (knows) {
+      var d = D.dialog({ title: T('gwm.rekey_title') });
+      rkHead(d, name, 'danger', 'alert');
+      d.body.appendChild(el('div', { class: 'gwm-warn red' }, [el('strong', { text: T('gwm.rekey_old_t') }),
+        el('div', { text: knows ? T('gwm.rekey_old_b') : T('gwm.rekey_file_text', { name: name }) })]));
+      d.body.appendChild(el('p', { class: 'zn-dialog-detail kr-m0', text: T('gwm.rekey_pair_active') }));
+      var err = el('div', { class: 'zn-field-error', role: 'alert' }); err.hidden = true;
+      d.body.appendChild(err);
+      var cancel = el('button', { type: 'button', class: 'btn btn-ghost', text: T('common.cancel') });
+      var ok = el('button', { type: 'button', class: 'btn btn-danger', id: 'gwm-rekey-pair', text: knows ? T('gwm.rekey_pair_ok') : T('gwm.renew_file') });
+      cancel.addEventListener('click', function () { d.close(null); });
+      ok.addEventListener('click', function () {
+        ok.disabled = true; err.hidden = true;
+        api('POST', '/api/v1/gateways/' + encodeURIComponent(id) + '/rotate-keys', { mode: 'pairing', setup_code: !!knows }).then(function (r) {
+          ok.disabled = false;
+          if (!r || !r.ok) { err.textContent = rkFail(r); err.hidden = false; return; }
+          d.close(true);
+          changed();
+          // before the setup page: the next gateway.env of the assistant carries the new keys
+          if (!knows || !r.code) return fileWay(id);
+          return renewDialog(id, g, r, true);
+        }).catch(function (e) { ok.disabled = false; err.textContent = e.message; err.hidden = false; });
+      });
+      d.foot.appendChild(cancel);
+      d.foot.appendChild(ok);
+      cancel.focus();
+      return d.promise;
+    }).catch(function (e) { return fail(e.message); });
   }
 
   // ── Proxy port (PATCH /api/v1/peers/:id/proxy-port) ──

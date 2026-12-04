@@ -24,7 +24,9 @@
 # a release tag. They only act when GateControl puts a DNS challenge into the
 # TLS automation; without a provider configured they are inert. The mirror
 # plugin adds `caddy gc-dnstest`, which writes, checks and deletes a TXT
-# record with the same modules (button "Testen", no ACME request).
+# record with the same modules (button "Testen", no ACME request), and
+# http.handlers.gc_tls_group, which passes the negotiated TLS key exchange
+# group to GateControl (docs/feature-tls-guard.md, TLS-Schlüsselaustausch).
 # Not included: route53 (pulls the AWS SDK, +6 MB) and digitalocean (no
 # release tag).
 #
@@ -82,7 +84,7 @@ RUN caddy_ver="$(/usr/bin/caddy version)" && echo "caddy $caddy_ver" && \
       "$CADDY_VERSION "*) ;; \
       *) echo "expected Caddy $CADDY_VERSION, got: $caddy_ver" >&2; exit 1 ;; \
     esac
-# Go tests of the mirror plugin (IP block, mirror, gc-dnstest with a fake DNS
+# Go tests of the mirror plugin (IP block, mirror, TLS group, gc-dnstest with a fake DNS
 # provider and a local DNS server on 127.0.0.1 — no network, no credentials).
 # The module cache of the build above already holds every dependency.
 RUN cd /tmp/caddy-mirror && go vet ./... && go test -count=1 ./...

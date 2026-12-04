@@ -142,6 +142,21 @@ function streamCloseDelay() {
   return delay && delay !== '0' ? { stream_close_delay: delay } : {};
 }
 
+// TLS key exchange (services/tlsGroups.js, caddy-plugins/mirror/tlsgroup.go):
+// in front of the reverse_proxy to the Node app on the management and portal
+// hosts, http.handlers.gc_tls_group sets X-Gc-Tls-Group to the negotiated
+// group (and removes a client's copy). Empty without the module in the Caddy
+// binary — the config then stays as before.
+function tlsGroupHandlers() {
+  try {
+    const h = require('./tlsGroups').caddyHandler();
+    return h ? [h] : [];
+  } catch (err) {
+    logger.warn({ err: err.message }, 'tls groups: handler unavailable');
+    return [];
+  }
+}
+
 function _peerIp(allowedIps) {
   return (allowedIps || '').split('/')[0].split(',')[0].trim();
 }
@@ -1055,7 +1070,7 @@ function buildCaddyConfig(injectedRoutes, options = {}) {
       caddyRoutes[gcHost] = {
         listen: [':443', ':80'],
         routes: [{
-          handle: [{
+          handle: [...tlsGroupHandlers(), {
             handler: 'reverse_proxy',
             ...appUpstream(config.app.port),
             // Carries the guacamole-lite WS tunnel (browser RDP/VNC/SSH).
@@ -1086,7 +1101,7 @@ function buildCaddyConfig(injectedRoutes, options = {}) {
         routes: [
           {
             match: [{ remote_ip: { ranges: INTERNAL_ONLY_RANGES } }],
-            handle: [{
+            handle: [...tlsGroupHandlers(), {
               handler: 'reverse_proxy',
               ...appUpstream(config.app.port),
               ...streamCloseDelay(),
@@ -1135,6 +1150,7 @@ function buildCaddyConfig(injectedRoutes, options = {}) {
                 handle: [{ handler: 'rewrite', uri: '/portal' }],
               }],
             },
+            ...tlsGroupHandlers(),
             // Reverse proxy to local Node app with trusted-IP header handling.
             {
               handler: 'reverse_proxy',

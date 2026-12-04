@@ -412,6 +412,8 @@ function exportTables(db) {
     const rawGm = db.prepare('SELECT * FROM gateway_meta').all();
     gatewayMeta = rawGm.map(g => {
       const entry = pickColumns(g, gmCols);
+      // keys waiting for the gateway ("Schlüssel erneuern") are a moment's state, never part of a backup
+      for (const k of Object.keys(entry)) if (k.startsWith('rekey_')) delete entry[k];
       entry.peer_name = peerNameById.get(g.peer_id) || null;
       delete entry.peer_id;
       if ('location_id' in entry) {
@@ -1334,6 +1336,8 @@ async function restoreBackup(backup) {
         const pid = gm.peer_name ? peerIdMap.get(gm.peer_name) : null;
         if (!pid) continue;
         const row = { ...gm, peer_id: pid, location_id: gm.location_name ? (locationIdByName.get(gm.location_name) || null) : null };
+        // waiting keys of "Schlüssel erneuern" never come back with a restore (older backups may carry them)
+        for (const k of Object.keys(row)) if (k.startsWith('rekey_')) delete row[k];
         dynamicInsert(db, 'gateway_meta', ['peer_name', 'location_name'], row);
       } catch (e) {
         logger.warn({ err: e.message, peer: gm.peer_name }, 'gateway_meta restore skipped');
@@ -1431,6 +1435,14 @@ async function restoreBackup(backup) {
   }, 'Backup restored');
   if (directoryResult.secretReentry.length) {
     logger.warn({ directories: directoryResult.secretReentry }, 'backup restore: directory secrets from another GC_ENCRYPTION_KEY — enter them again');
+  }
+
+  // Peers of the backup without a WireGuard PresharedKey get one when their app reloads the config
+  // (services/presharedKeys.js) — before wg0.conf is written; config_changed for all follows below.
+  try {
+    require('./presharedKeys').backfill();
+  } catch (err) {
+    logger.warn({ error: err.message }, 'Could not add missing PresharedKeys after restore');
   }
 
   await peersService.rewriteWgConfig();

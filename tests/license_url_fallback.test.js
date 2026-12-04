@@ -123,12 +123,193 @@ describe('urlList', () => {
   it('splits on commas, trims, drops blanks, keeps the order', () => {
     assert.deepEqual(v2.urlList(` ${B}/x , ,${A}/x,`), [`${B}/x`, `${A}/x`]);
   });
-  it('defaults: ACTIV.8 first, the old addresses of callmetechie.de as the fallback', () => {
-    const src = require('fs').readFileSync(require.resolve('../config/default'), 'utf8');
-    assert.match(src, /'GC_LICENSE_SERVER', 'https:\/\/activ8\.dev\/api\/licenses\/validate,https:\/\/callmetechie\.de\/api\/licenses\/validate'\)/);
-    assert.match(src, /'GC_LICENSE_SERVER_V2', 'https:\/\/activ8\.dev\/api\/v2\/licenses,https:\/\/callmetechie\.de\/api\/v2\/licenses'\)/);
-    assert.match(src, /'GC_LICENSE_JWKS_URL', 'https:\/\/activ8\.dev\/v\/callmetechie\/keys,https:\/\/callmetechie\.de\/api\/licenses\/keys'\)/);
-    assert.match(src, /https:\/\/activ8\.dev\/v\/callmetechie\/eol\/gatecontrol,https:\/\/callmetechie\.de\/api\/eol\/gatecontrol,https:\/\/github\.com/);
+});
+
+// ── Defaults: ACTIV.8 first, the website as fallback (config/licenseDefaults.js) ──
+const licenseDefaults = require('../config/licenseDefaults');
+const { execFileSync } = require('node:child_process');
+const path = require('node:path');
+
+const ACTIV8 = {
+  v1: 'https://activ8.dev/api/licenses/validate',
+  v2: 'https://activ8.dev/api/v2/licenses',
+  jwks: 'https://activ8.dev/v/callmetechie/keys',
+  eol: 'https://activ8.dev/v/callmetechie/eol/gatecontrol',
+};
+const WEBSITE = {
+  v1: 'https://callmetechie.de/api/licenses/validate',
+  v2: 'https://callmetechie.de/api/v2/licenses',
+  jwks: 'https://callmetechie.de/api/licenses/keys',
+  eol: 'https://callmetechie.de/api/eol/gatecontrol',
+};
+const EOL_ASSET = 'https://github.com/CallMeTechie/gatecontrol/releases/download/eol/eol.json';
+const NEW_DEFAULTS = {
+  GC_LICENSE_SERVER: `${ACTIV8.v1},${WEBSITE.v1}`,
+  GC_LICENSE_SERVER_V2: `${ACTIV8.v2},${WEBSITE.v2}`,
+  GC_LICENSE_JWKS_URL: `${ACTIV8.jwks},${WEBSITE.jwks}`,
+  GC_LICENSE_EOL_URL: `${ACTIV8.eol},${WEBSITE.eol},${EOL_ASSET}`,
+};
+// what config/default.js shipped before (and .env.example showed as example)
+const FORMER_DEFAULTS = {
+  GC_LICENSE_SERVER: WEBSITE.v1,
+  GC_LICENSE_SERVER_V2: WEBSITE.v2,
+  GC_LICENSE_JWKS_URL: WEBSITE.jwks,
+  GC_LICENSE_EOL_URL: `${WEBSITE.eol},${EOL_ASSET}`,
+};
+
+/** config.license of a fresh process with exactly these GC_LICENSE_* in the environment. */
+function configWith(envVars) {
+  const env = { ...process.env, NODE_ENV: 'test' };
+  for (const k of Object.keys(env)) if (k.startsWith('GC_LICENSE_')) delete env[k];
+  Object.assign(env, envVars);
+  const out = execFileSync(process.execPath, ['-e',
+    "const c = require('./config/default'); process.stdout.write(JSON.stringify(c.license))"],
+  { cwd: path.join(__dirname, '..'), env, encoding: 'utf8' });
+  return JSON.parse(out);
+}
+
+describe('defaults: ACTIV.8 first, the website as fallback', () => {
+  it('without configuration every address list starts with ACTIV.8, the website follows', () => {
+    const c = configWith({});
+    assert.equal(c.server, NEW_DEFAULTS.GC_LICENSE_SERVER);
+    assert.equal(c.serverV2, NEW_DEFAULTS.GC_LICENSE_SERVER_V2);
+    assert.equal(c.jwksUrl, NEW_DEFAULTS.GC_LICENSE_JWKS_URL);
+    assert.equal(c.eolUrl, NEW_DEFAULTS.GC_LICENSE_EOL_URL);
+    assert.deepEqual(c.supplemented, []);
+    assert.deepEqual(licenseDefaults.DEFAULTS, NEW_DEFAULTS);
+  });
+
+  it('an empty variable (KEY= in .env) means the default list', () => {
+    const c = configWith({ GC_LICENSE_SERVER_V2: '', GC_LICENSE_JWKS_URL: '  ' });
+    assert.equal(c.serverV2, NEW_DEFAULTS.GC_LICENSE_SERVER_V2);
+    assert.equal(c.jwksUrl, NEW_DEFAULTS.GC_LICENSE_JWKS_URL);
+  });
+
+  it('the former default set in the environment gets the ACTIV.8 address in front — the same lists as a fresh install', () => {
+    const c = configWith(FORMER_DEFAULTS);
+    assert.equal(c.server, NEW_DEFAULTS.GC_LICENSE_SERVER);
+    assert.equal(c.serverV2, NEW_DEFAULTS.GC_LICENSE_SERVER_V2);
+    assert.equal(c.jwksUrl, NEW_DEFAULTS.GC_LICENSE_JWKS_URL);
+    assert.equal(c.eolUrl, NEW_DEFAULTS.GC_LICENSE_EOL_URL);
+    assert.deepEqual(c.supplemented.sort(), Object.keys(FORMER_DEFAULTS).sort());
+  });
+
+  it('spelling of the former address: trailing slash and www count, http / other path / query do not', () => {
+    const r = (v) => licenseDefaults.resolve('GC_LICENSE_SERVER_V2', v);
+    assert.deepEqual(r(`${WEBSITE.v2}/`), { value: `${ACTIV8.v2},${WEBSITE.v2}/`, supplemented: true });
+    assert.deepEqual(r(' https://www.callmetechie.de/api/v2/licenses '), { value: `${ACTIV8.v2},https://www.callmetechie.de/api/v2/licenses`, supplemented: true });
+    for (const v of ['http://callmetechie.de/api/v2/licenses', 'https://callmetechie.de/api/v2/other',
+      'https://callmetechie.de/api/v2/licenses?x=1', 'https://callmetechie.de:8443/api/v2/licenses',
+      'https://lic.callmetechie.de.example/api/v2/licenses']) {
+      assert.deepEqual(r(v), { value: v, supplemented: false }, v);
+    }
+  });
+
+  it('own entries are kept with their order; ACTIV.8 goes directly in front of the website entry', () => {
+    assert.deepEqual(licenseDefaults.resolve('GC_LICENSE_SERVER_V2', `${A}/api/v2/licenses,${WEBSITE.v2},${B}/api/v2/licenses`),
+      { value: `${A}/api/v2/licenses,${ACTIV8.v2},${WEBSITE.v2},${B}/api/v2/licenses`, supplemented: true });
+    assert.deepEqual(licenseDefaults.resolve('GC_LICENSE_JWKS_URL', `${WEBSITE.jwks},${WEBSITE.jwks}`),
+      { value: `${ACTIV8.jwks},${WEBSITE.jwks},${WEBSITE.jwks}`, supplemented: true });
+  });
+
+  it('a list without the former address (own licence server, mirror) stays exactly as configured', () => {
+    const own = `${A}/api/v2/licenses, ${B}/api/v2/licenses`;
+    assert.deepEqual(licenseDefaults.resolve('GC_LICENSE_SERVER_V2', own), { value: own, supplemented: false });
+    const c = configWith({ GC_LICENSE_SERVER_V2: own, GC_LICENSE_JWKS_URL: `${A}/keys` });
+    assert.equal(c.serverV2, own);
+    assert.equal(c.jwksUrl, `${A}/keys`);
+    assert.deepEqual(c.supplemented, []);
+  });
+
+  it('a list that already names activ8.dev is not touched (also the website first, on purpose)', () => {
+    for (const v of [`${WEBSITE.v1},${ACTIV8.v1}`, `${WEBSITE.v1},https://activ8.dev/api/licenses/validate/`, ACTIV8.v1]) {
+      assert.deepEqual(licenseDefaults.resolve('GC_LICENSE_SERVER', v), { value: v, supplemented: false }, v);
+    }
+    // the legacy JWKS path on activ8.dev counts as ACTIV.8, too
+    const legacy = `${WEBSITE.jwks},https://activ8.dev/api/licenses/keys`;
+    assert.deepEqual(licenseDefaults.resolve('GC_LICENSE_JWKS_URL', legacy), { value: legacy, supplemented: false });
+  });
+
+  it('each variable maps the former address of its own purpose only', () => {
+    // the website's JWKS address in GC_LICENSE_SERVER_V2 is no former v2 address → unchanged
+    assert.deepEqual(licenseDefaults.resolve('GC_LICENSE_SERVER_V2', WEBSITE.jwks), { value: WEBSITE.jwks, supplemented: false });
+    assert.equal(licenseDefaults.resolve('GC_LICENSE_EOL_URL', WEBSITE.eol).value, `${ACTIV8.eol},${WEBSITE.eol}`);
+    assert.throws(() => licenseDefaults.resolve('GC_LICENSE_KEY', 'x'));
+  });
+
+  it('every default is https and the issuer is not derived from any of them', () => {
+    for (const list of Object.values(NEW_DEFAULTS)) {
+      for (const u of v2.urlList(list)) assert.equal(new URL(u).protocol, 'https:', u);
+    }
+    assert.equal(v2.ISSUER, 'callmetechie.de');
+  });
+});
+
+describe('the default lists in use', () => {
+  const vNew = `${ACTIV8.v2}/validate`;
+  const vOld = `${WEBSITE.v2}/validate`;
+  const args = () => ({ licenseKey: 'GATE-AAAA-BBBB-CCCC', fingerprint: FP, pluginKeys: [], productSlug: 'gatecontrol' });
+
+  beforeEach(() => {
+    config.license.server = NEW_DEFAULTS.GC_LICENSE_SERVER;
+    config.license.serverV2 = NEW_DEFAULTS.GC_LICENSE_SERVER_V2;
+    config.license.jwksUrl = NEW_DEFAULTS.GC_LICENSE_JWKS_URL;
+    config.license.eolUrl = NEW_DEFAULTS.GC_LICENSE_EOL_URL;
+    routes = {
+      // no EOL published: ACTIV.8 answers 404 ({"released":false}), the next addresses are asked as well
+      [ACTIV8.eol]: () => ({ status: 404, body: { released: false } }),
+      [WEBSITE.eol]: () => ({ status: 503 }),
+      [ACTIV8.jwks]: () => ({ status: 200, body: { keys: [KEY_A.jwk] } }),
+      // the website in maintenance mode: 503 everywhere
+      [WEBSITE.jwks]: () => ({ status: 503 }),
+      [vOld]: () => ({ status: 503 }),
+    };
+  });
+
+  it('ACTIV.8 answers → the website is never asked (its 503 does not matter)', async () => {
+    routes[vNew] = () => okV2();
+    const info = await license.validateLicense();
+    assert.notEqual(info.plan, 'community');
+    // licence check and keys: ACTIV.8 only
+    assert.deepEqual(urlsCalled('/validate'), [vNew]);
+    assert.deepEqual(urlsCalled('/keys'), [ACTIV8.jwks]);
+    assert.deepEqual(calls.filter((u) => new URL(u).hostname === 'callmetechie.de' && !u.includes('/eol/')), []);
+  });
+
+  it('ACTIV.8 unreachable → the website (proxy) is asked next', async () => {
+    routes[vNew] = () => 'network';
+    routes[vOld] = () => okV2();
+    routes[ACTIV8.jwks] = () => 'timeout';
+    routes[WEBSITE.jwks] = () => ({ status: 200, body: { keys: [KEY_A.jwk] } });
+    const r = await v2.validate(args());
+    assert.equal(r.status, 'ok');
+    assert.deepEqual(urlsCalled('/validate'), [vNew, vOld]);
+    assert.equal((await v2.verifyToken(r.data.token, { fingerprint: FP, kind: 'app' })).ok, true);
+    assert.deepEqual(urlsCalled('/keys'), [ACTIV8.jwks, WEBSITE.jwks]);
+  });
+
+  it('403 license_invalid from ACTIV.8 is final — the website is not asked', async () => {
+    routes[vNew] = () => ({ status: 403, body: { valid: false, error: 'license_invalid' } });
+    routes[vOld] = () => okV2();
+    const r = await v2.validate(args());
+    assert.equal(r.status, 'invalid');
+    assert.deepEqual(urlsCalled('/validate'), [vNew]);
+  });
+
+  it('a key cached from the website verifies with the ACTIV.8 list without a refetch (same kid)', async () => {
+    settings.set('license.v2.jwks', JSON.stringify({ keys: [KEY_A.jwk], fetched_at: Date.now() }));
+    assert.equal((await v2.verifyToken(signEd(appClaims()), { fingerprint: FP, kind: 'app' })).ok, true);
+    assert.deepEqual(calls, []);
+  });
+
+  it('an offline file whose jwks_url names ACTIV.8 is no trust anchor: only the configured list is asked', async () => {
+    config.license.jwksUrl = `${A}/api/licenses/keys`;
+    routes[`${A}/api/licenses/keys`] = () => ({ status: 200, body: { keys: [KEY_A.jwk] } });
+    routes[ACTIV8.jwks] = () => ({ status: 200, body: { keys: [KEY_EVIL.jwk] } });
+    const token = (key) => signEd(appClaims({ offline: true, jwks_url: ACTIV8.jwks }), key, { jku: ACTIV8.jwks });
+    assert.deepEqual(await v2.verifyToken(token(KEY_EVIL), { fingerprint: FP, kind: 'app' }), { ok: false, reason: 'kid' });
+    assert.equal((await v2.verifyToken(token(KEY_A), { fingerprint: FP, kind: 'app' })).ok, true);
+    assert.equal(calls.filter((u) => u === ACTIV8.jwks).length, 0);
   });
 });
 

@@ -1,5 +1,33 @@
 # Changelog
 
+## [1.334.1] — 2026-12-04
+
+### Fixes
+- Lizenzserver-Standardwerte auf ACTIV.8, callmetechie.de als Fallback (#613)
+
+---
+
+## [1.334.0] — 2026-12-04
+
+### Features
+- Schlüssel erneuern – Schlüsselpaar und PresharedKey für Peers und Gateways (#612)
+
+---
+
+## [1.333.0] — 2026-12-04
+
+### Features
+- ausgehandelten TLS-Schlüsselaustausch je Client-Art messen (#611)
+
+---
+
+## [1.332.1] — 2026-12-03
+
+### Fixes
+- fehlende WireGuard-PresharedKeys nachtragen (#610)
+
+---
+
 ## [1.332.0] — 2026-12-02
 
 ### Features

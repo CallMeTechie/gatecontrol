@@ -144,6 +144,12 @@ jobs:
       - name: Verify Caddy WAF module
         run: docker run --rm --entrypoint caddy gatecontrol:security-scan list-modules | grep -qx http.handlers.waf
 
+      # TLS key exchange measurement (docs/feature-tls-guard.md): the handler
+      # that reports the negotiated group — without it the generator omits it
+      # and the certificates page shows no key exchange line.
+      - name: Verify Caddy TLS group module
+        run: docker run --rm --entrypoint caddy gatecontrol:security-scan list-modules | grep -qx http.handlers.gc_tls_group
+
       # Wildcard certificate of the VPN zone: every DNS provider module of the
       # first version must be in the binary, plus the test command gc-dnstest
       # (bad input → exit code 2, JSON on stdout; no network, no credentials).

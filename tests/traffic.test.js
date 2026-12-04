@@ -191,6 +191,77 @@ describe('traffic: takeSnapshot per-peer deltas', () => {
 });
 
 // ───────────────────────────────────────────────────────────────────────
+// takeSnapshot — keys that change ("Schlüssel erneuern", docs/feature-key-rotation.md)
+// ───────────────────────────────────────────────────────────────────────
+describe('traffic: takeSnapshot after a key rotation', () => {
+  it('the new key counts from 0, the old key vanishes: no negative, nothing twice', async () => {
+    insertPeer({ id: 1, name: 'p1', publicKey: 'pkOld' });
+    insertPeer({ id: 2, name: 'p2', publicKey: 'pkOther', allowedIps: '10.8.0.11/32' });
+    const traffic = loadFreshTraffic();
+    let peers = [{ publicKey: 'pkOld', transferTx: 5000, transferRx: 9000 }, { publicKey: 'pkOther', transferTx: 100, transferRx: 100 }];
+    const stub = mock.method(wireguard, 'getStatus', async () => ({ running: true, peers }));
+    try {
+      await traffic.takeSnapshot();                     // baseline
+      peers = [{ publicKey: 'pkOld', transferTx: 5600, transferRx: 9700 }, { publicKey: 'pkOther', transferTx: 150, transferRx: 120 }];
+      await traffic.takeSnapshot();                     // the old key's last bytes (peers.flushTraffic)
+      // rotation: the row gets the new key, the interface drops the old one and starts the new one at 0
+      getDb().prepare("UPDATE peers SET public_key = 'pkNew' WHERE id = 1").run();
+      peers = [{ publicKey: 'pkNew', transferTx: 300, transferRx: 400 }, { publicKey: 'pkOther', transferTx: 170, transferRx: 130 }];
+      await traffic.takeSnapshot();
+      peers = [{ publicKey: 'pkNew', transferTx: 500, transferRx: 1000 }, { publicKey: 'pkOther', transferTx: 170, transferRx: 130 }];
+      await traffic.takeSnapshot();
+
+      const p1 = getDb().prepare('SELECT total_tx, total_rx FROM peers WHERE id = 1').get();
+      assert.equal(p1.total_tx, 600 + 300 + 200, 'old key 600, new key 300 + 200');
+      assert.equal(p1.total_rx, 700 + 400 + 600);
+      const rows = getDb().prepare('SELECT upload_bytes, download_bytes FROM traffic_snapshots ORDER BY id').all();
+      assert.deepEqual(rows.map((r) => [r.upload_bytes, r.download_bytes]), [[0, 0], [650, 720], [320, 410], [200, 600]],
+        'the aggregate is the sum of the per-key deltas — the vanished old counters do not swallow the new traffic');
+      for (const r of getDb().prepare('SELECT upload_bytes, download_bytes FROM peer_traffic_snapshots').all()) {
+        assert.ok(r.upload_bytes >= 0 && r.download_bytes >= 0);
+      }
+    } finally {
+      stub.mock.restore();
+    }
+  });
+
+  it('`wg` not answering keeps the baseline (no double count afterwards)', async () => {
+    insertPeer({ id: 1, name: 'p1', publicKey: 'pkA' });
+    const traffic = loadFreshTraffic();
+    let status = { running: true, peers: [{ publicKey: 'pkA', transferTx: 1000, transferRx: 1000 }] };
+    const stub = mock.method(wireguard, 'getStatus', async () => status);
+    try {
+      await traffic.takeSnapshot();
+      status = { running: false, interface: null, peers: [] };
+      await traffic.takeSnapshot();
+      status = { running: true, peers: [{ publicKey: 'pkA', transferTx: 1100, transferRx: 1050 }] };
+      await traffic.takeSnapshot();
+      const p = getDb().prepare('SELECT total_tx, total_rx FROM peers WHERE id = 1').get();
+      assert.equal(p.total_tx, 100);
+      assert.equal(p.total_rx, 50);
+      assert.equal(getDb().prepare('SELECT COUNT(*) AS n FROM traffic_snapshots').get().n, 2, 'nothing written while wg was silent');
+    } finally {
+      stub.mock.restore();
+    }
+  });
+
+  it('a rate query before the first snapshot does not make it count whole counters', async () => {
+    insertPeer({ id: 1, name: 'p1', publicKey: 'pkA' });
+    const traffic = loadFreshTraffic();
+    const totals = mock.method(wireguard, 'getTransferTotals', async () => ({ totalTx: 1000, totalRx: 1000 }));
+    const stub = mock.method(wireguard, 'getStatus', async () => ({ running: true, peers: [{ publicKey: 'pkA', transferTx: 1000, transferRx: 1000 }] }));
+    try {
+      await traffic.getCurrentRates();
+      await traffic.takeSnapshot();
+      assert.equal(getDb().prepare('SELECT total_tx FROM peers WHERE id = 1').get().total_tx, 0);
+    } finally {
+      stub.mock.restore();
+      totals.mock.restore();
+    }
+  });
+});
+
+// ───────────────────────────────────────────────────────────────────────
 // getCurrentRates
 // ───────────────────────────────────────────────────────────────────────
 describe('traffic: getCurrentRates', () => {

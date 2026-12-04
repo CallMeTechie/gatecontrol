@@ -275,6 +275,10 @@ Der gesamte VPN-Traffic zwischen Clients und dem GateControl-Server wird durch W
 
 Jede Peer-Verbindung nutzt ein einzigartiges Schlüsselpaar plus einen optionalen Preshared Key (standardmäßig generiert) für Post-Quanten-Resistenz.
 
+Peers ohne Preshared Key (etwa aus einem alten Backup) bekommen beim Start und nach einer Wiederherstellung automatisch einen — aber nur, wenn eine GateControl-App (Android, Windows, TV) an den Peer gebunden ist: die App lädt die geänderte Konfiguration selbst nach. Gateways (Schlüssel nur mit der Kopplung) und Peers mit heruntergeladener `.conf`/QR in einem fremden WireGuard-Client bleiben unverändert, sonst bräche ihr Tunnel. Sie werden im Log gewarnt und in der Peer-Liste als „ohne PresharedKey“ markiert; einen bekommen sie mit **Schlüssel erneuern**.
+
+**Schlüssel erneuern** (Admin, nur in einer Anmeldung im Browser) gibt einem Peer ein neues Schlüsselpaar *und* einen neuen Preshared Key — im „⋯“-Menü eines Geräts, im Bearbeiten-Dialog, in der Leiste der Mehrfachauswahl der Peer-Liste oder unter Gateways › Mehr. Ein Gerät mit GateControl-App wird sofort umgestellt und lädt die neue Konfiguration selbst; ein Gerät mit heruntergeladener Konfiguration bekommt nach ausdrücklicher Bestätigung die neue `.conf`/den QR-Code (bis dahin ist sein Tunnel getrennt); die Mehrfachaktion erneuert nur Geräte mit App. Ein Gateway, das es meldet, holt seine neuen Schlüssel selbst ab (15 Minuten, sonst bleibt der alte Schlüssel gültig); jedes andere wird mit einem Einrichtungscode neu gekoppelt. Jede Erneuerung steht im Protokoll (`peer_keys_rotated`, `batch_peers_keys_rotated`, `gateway_keys_rotated`). Einzelheiten: [docs/feature-key-rotation.md](docs/feature-key-rotation.md).
+
 ### Datenverschlüsselung im Ruhezustand
 
 Sensible Daten in der Datenbank (private Schlüssel, Preshared Keys) werden mit **AES-256-GCM** verschlüsselt:

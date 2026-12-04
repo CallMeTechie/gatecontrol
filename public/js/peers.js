@@ -11,7 +11,7 @@
 //            /peers?q=<text> fills the search (link from Benutzer).
 //   select   checkboxes (list: always, cards: on hover or while selecting) →
 //            the bulk bar (.sh-bulkbar): enable, disable, group, owner, tag,
-//            delete (POST /api/peers/batch, /api/v1/peers/batch-owner).
+//            renew keys, delete (POST /api/peers/batch, /api/v1/peers/batch-owner).
 //
 // Every value from the server goes in with textContent (h() below) — no
 // innerHTML with data.
@@ -91,6 +91,7 @@ var DT = function (k, p) { return D.t(k, p); };
     clock: ['M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18z', 'M12 7v5l3 2'],
     x: ['M6 6l12 12M18 6 6 18'],
     check: ['m5 12 5 5 9-10'],
+    key: ['M4 15a4 4 0 1 0 8 0a4 4 0 1 0-8 0', 'm11 12 9-9M17 6l3 3M14 9l2 2'],
   };
   function icon(name, size) {
     var svg = document.createElementNS(SVGNS, 'svg');
@@ -298,7 +299,10 @@ var DT = function (k, p) { return D.t(k, p); };
   // 'oldname': the name in the VPN comes from a restored backup and the device has
   // not confirmed it since ("veraltet" — Einstellungen › VPN & Netzwerk links here)
   function oldName(p) { return !!p.hostname && p.hostname_source === 'stale'; }
-  var HINT_KEYS = ['update', 'outdated', 'expiring', 'support', 'stale', 'oldname'];
+  // 'nopsk': no WireGuard PresharedKey (services/presharedKeys.js) — the start adds one only
+  // where an app reloads the config; a downloaded config gets one by re-creating the peer
+  function noPsk(p) { return p.has_preshared_key === false; }
+  var HINT_KEYS = ['update', 'outdated', 'expiring', 'support', 'stale', 'oldname', 'nopsk'];
   function hint(k, p) {
     switch (k) {
       case 'update': return needsUpdate(p);
@@ -307,6 +311,7 @@ var DT = function (k, p) { return D.t(k, p); };
       case 'support': return hasSupport(p);
       case 'stale': return longOffline(p);
       case 'oldname': return oldName(p);
+      case 'nopsk': return noPsk(p);
       default: return false;
     }
   }
@@ -474,6 +479,8 @@ var DT = function (k, p) { return D.t(k, p); };
       ['update', 'pl-att-red', 'alert', 'pl.attn_update'],
       ['support', 'pl-att-coral', 'box', 'pl.attn_support'],
       ['expiring', 'pl-att-amber', 'clock', 'pl.attn_expiring'],
+      // no WireGuard PresharedKey: "Schlüssel erneuern" gives one (#hints=nopsk)
+      ['nopsk', 'pl-att-amber', 'key', 'pl.attn_nopsk'],
     ];
     var items = [];
     if (F.hints.length === 0) {
@@ -523,6 +530,7 @@ var DT = function (k, p) { return D.t(k, p); };
     if (needsUpdate(p)) out.push(h('span', { class: 'tag tag-red pl-mini', title: p.client_min_version ? L('pl.update_min', { v: p.client_min_version }) : null, text: L('pl.update_needed') }));
     else if (outdated(p)) out.push(h('span', { class: 'tag tag-amber pl-mini', title: p.client_latest_version ? L('pl.outdated_to', { v: p.client_latest_version }) : null, text: L('pl.outdated') }));
     if (p.update_channel_effective === 'beta') out.push(h('span', { class: 'tag tag-purple pl-mini', text: L('pl.beta') }));
+    if (noPsk(p)) out.push(h('span', { class: 'tag tag-amber pl-mini', title: L('pl.nopsk_title'), text: L('pl.nopsk') }));
     return out;
   }
   function subLine(p) { return [p.description, ownerName(p)].filter(Boolean).join(' · '); }
@@ -788,7 +796,7 @@ var DT = function (k, p) { return D.t(k, p); };
     var again = results.querySelector('.pl-cb[data-batch-id="' + id + '"]'); if (again) again.focus();
   });
 
-  // "⋯" menu of a device (download, traffic, enable/disable, delete)
+  // "⋯" menu of a device (download, traffic, renew keys, enable/disable, delete)
   function closeMenu() {
     if (!openMenu) return;
     openMenu.el.remove();
@@ -805,9 +813,14 @@ var DT = function (k, p) { return D.t(k, p); };
       return b;
     }
     var dl = h('a', { class: 'zn-menu-item', role: 'menuitem', href: '/api/v1/peers/' + encodeURIComponent(p.id) + '/config?download=1', download: p.name + '.conf' }, [h('span', { class: 'zn-ic' }, [icon('download', 14)]), L('pl.act_download')]);
+    // "Schlüssel erneuern …" — a device without the app has to get the new config by hand
+    var rekeyItem = item('key', L('pl.act_rekey'), function () { rekeyPeer(p.id); });
+    rekeyItem.id = 'pl-menu-rekey';
+    if (p.key_kind !== 'app') rekeyItem.appendChild(h('span', { class: 'zn-menu-sub', text: L('pl.act_rekey_manual') }));
     var m = h('div', { class: 'zn-menu pl-menu', role: 'menu', id: 'pl-menu', 'aria-label': L('pl.act_more', { name: p.name }) }, [
       dl,
       item('chart', L('pl.act_traffic'), function () { showTrafficModal(p.id); }),
+      rekeyItem,
       h('div', { class: 'zn-menu-sep', role: 'separator' }),
       item('power', p.enabled ? L('pl.act_disable') : L('pl.act_enable'), function () { togglePeer(p.id); }),
       item('trash', L('pl.act_delete'), function () { showConfirmDelete(p.id, p.name); }, true),
@@ -927,6 +940,7 @@ var DT = function (k, p) { return D.t(k, p); };
         var r = await api.post('/api/v1/peers/batch-owner', { peer_ids: ids(), user_id: ow.value === '' ? null : Number(ow.value) });
         return bulkDone(r);
       }
+      if (act === 'rekey') return rekeyBulk();
       if (act === 'tag') {
         var tag = await D.prompt({ title: L('pl.bulk_tag_title', { n: n }), label: L('pl.bulk_tag_label'), okLabel: L('pl.bulk_apply'), maxLength: 64,
           validate: function (v) { return !v || /[,<>"]/.test(v) ? L('pl.tag_invalid') : null; } });
@@ -934,6 +948,437 @@ var DT = function (k, p) { return D.t(k, p); };
         return bulkDone(await api.post('/api/peers/batch', { action: 'tag', ids: ids(), tag: tag }));
       }
     } catch (err) { bulkFail(err); }
+  });
+
+  // ─── "Schlüssel erneuern" (docs/feature-key-rotation.md) ─────────────────
+  // New key pair AND new PresharedKey. How depends on the kind of peer (key_kind
+  // from GET /api/peers, services/presharedKeys.js kindOf):
+  //   app     switched at once, the app loads the new config itself (dialog waits for
+  //           the app's config load and the first handshake; a hint after 5 min)
+  //   manual  a warning and a required check box, then the new config (QR, copy, download)
+  //   bulk    only peers with an app; the others are listed as skipped
+  // POST /api/v1/peers/:id/rotate-keys, POST /api/peers/batch { action: 'rotate-keys' },
+  // GET /api/v1/peers/:id/keys (state for the wait). Gateways: gateway-manage.js.
+  var RK_TIMEOUT_MS = 5 * 60 * 1000;
+  function rkCall(p) { return p.catch(function (e) { return (e && e.data) || { ok: false, error: e && e.message }; }); }
+  // "6 s", "4 min", "2 h" — the steps show seconds
+  function rkSecs(ms) {
+    var s = Math.max(0, Math.round((Date.now() - ms) / 1000));
+    if (s < 60) return s + ' s';
+    if (s < 3600) return Math.floor(s / 60) + ' min';
+    return Math.floor(s / 3600) + ' h';
+  }
+  function rkUtcMs(v) {
+    if (!v) return 0;
+    var ms = new Date(String(v).replace(' ', 'T') + (/Z|[+-]\d\d:?\d\d$/.test(String(v)) ? '' : 'Z')).getTime();
+    return isNaN(ms) ? 0 : ms;
+  }
+  function rkDate(v) {
+    var ms = rkUtcMs(v);
+    if (!ms) return '—';
+    try { return new Date(ms).toLocaleDateString(document.documentElement.lang || undefined, { day: '2-digit', month: '2-digit', year: 'numeric' }); } catch (e) { return new Date(ms).toISOString().slice(0, 10); }
+  }
+  function rkShortKey(k) { k = String(k || ''); return k.length > 10 ? k.slice(0, 4) + '…' + k.slice(-4) : k; }
+  // dialog with the icon tile and the device name below the title (.modal-head .mi, .modal-title small)
+  function rkDialog(title, sub, tone, ic, wide) {
+    var d = D.dialog({ title: title, wide: !!wide });
+    d.box.classList.add('kr-dialog');
+    var t = d.box.querySelector('.modal-title');
+    if (t && sub) t.appendChild(h('small', { text: sub }));
+    var head = d.box.querySelector('.modal-head');
+    if (head) head.insertBefore(h('span', { class: 'mi' + (tone ? ' ' + tone : ''), 'aria-hidden': 'true' }, [icon(ic || 'key', 17)]), head.firstChild);
+    return d;
+  }
+  function rkList(items) {
+    return h('ul', { class: 'kr-list' }, items.map(function (it) {
+      return h('li', { class: it[2] || null }, [icon(it[2] === 'w' ? 'alert' : 'check', 16), h('div', null, [h('b', { text: it[0] }), h('br'), h('span', { text: it[1] })])]);
+    }));
+  }
+  function rkKind(p, kind) {
+    var pf = kind === 'app' ? platformOf(p) : 'none';
+    var sub = kind === 'app'
+      ? [p.client_version ? appLabel(p) : null, p.isOnline ? L('pl.rk_online') : L('pl.rk_offline'), L('pl.rk_kind_app_sub')].filter(Boolean).join(' · ')
+      : [L('pl.rk_kind_manual_sub'), p.isOnline ? L('pl.rk_online') : L('pl.rk_offline')].join(' · ');
+    return h('div', { class: 'kr-kind' }, [
+      h('span', { class: 'uav pl-av-' + pf, 'aria-hidden': 'true' }, [icon(pf === 'android' ? 'phone' : pf === 'windows' ? 'laptop' : 'wg', 16)]),
+      h('div', null, [h('b', { text: L(kind === 'app' ? 'pl.rk_kind_app' : 'pl.rk_kind_manual') }), h('small', { text: sub })]),
+    ]);
+  }
+  // a wait line (.gwz-wait): state 'wait' | 'done' | 'fail' | 'idle' (no spinning)
+  function rkWait(state, kids) {
+    var spin = h('span', { class: 'gwz-spin', 'aria-hidden': 'true' });
+    var box = h('div', { class: 'gwz-wait' + (state === 'done' || state === 'fail' ? ' ' + state : '') + (state === 'idle' ? ' kr-idle' : ''), role: 'status' }, [spin, h('span', null, kids)]);
+    return box;
+  }
+  function rkSetWait(box, state, kids) {
+    box.className = 'gwz-wait' + (state === 'done' || state === 'fail' ? ' ' + state : '') + (state === 'idle' ? ' kr-idle' : '');
+    box.lastChild.replaceChildren.apply(box.lastChild, kids);
+  }
+  // the failure of a request as a red wait line (design state 8)
+  function rkError(r) {
+    if (r && r.error === 'session_required') return [h('b', { text: L('pl.rk_err_session_t') }), ' ' + L('pl.rk_err_session_b')];
+    if (r && r.code === 'keygen_failed') return [h('b', { text: L('pl.rk_err_keygen_t') }), ' ' + L('pl.rk_err_keygen_b')];
+    if (r && r.code === 'wg_write_failed') return [h('b', { text: L('pl.rk_err_wg') })];
+    return [h('b', { text: (r && r.error) || DT('common.error') })];
+  }
+  function rkFoot(d, buttons) { buttons.forEach(function (b) { d.foot.appendChild(b); }); }
+  function rkBtn(cls, label, id) { return h('button', { type: 'button', class: 'btn ' + cls, id: id || null, text: label }); }
+
+  function rekeyPeer(id) {
+    var p = peerById(id);
+    if (!p || p.key_kind === 'gateway' || p.peer_type === 'gateway') return;
+    return p.key_kind === 'app' ? rekeyApp(p) : rekeyManual(p);
+  }
+
+  // 3 · a device with the app: confirm, then follow the switch
+  function rekeyApp(p) {
+    var d = rkDialog(L('pl.rk_title'), p.name, null, 'key');
+    d.body.appendChild(rkKind(p, 'app'));
+    d.body.appendChild(rkList([
+      [L('pl.rk_app_l1'), L('pl.rk_app_l1_sub')],
+      [L('pl.rk_app_l2'), L('pl.rk_app_l2_sub')],
+      [L('pl.rk_app_l3'), L('pl.rk_app_l3_sub'), 'w'],
+    ]));
+    d.body.appendChild(h('p', { class: 'zn-dialog-detail', text: L('pl.rk_keep') }));
+    var err = rkWait('fail', []); err.hidden = true; err.style.marginTop = '12px';
+    d.body.appendChild(err);
+    var cancel = rkBtn('btn-ghost', DT('common.cancel'));
+    var ok = rkBtn('btn-primary', L('pl.rk_ok'), 'pl-rk-ok');
+    cancel.addEventListener('click', function () { d.close(null); });
+    ok.addEventListener('click', async function () {
+      ok.disabled = true; err.hidden = true;
+      var wasOnline = !!p.isOnline;
+      var r = await rkCall(api.post('/api/v1/peers/' + encodeURIComponent(p.id) + '/rotate-keys', {}));
+      ok.disabled = false;
+      if (!r || !r.ok) { rkSetWait(err, 'fail', rkError(r)); err.hidden = false; showToast(L('pl.rk_toast_err'), 'error'); return; }
+      d.close(true);
+      showToast(L('pl.rk_toast', { name: p.name }));
+      loadPeers();
+      rekeyFollow(p, wasOnline, r.peer);
+    });
+    rkFoot(d, [cancel, ok]);
+    ok.focus();
+    return d.promise;
+  }
+
+  // 3b · steps: switched → app loaded the config → first handshake with the new key
+  function rekeyFollow(p, wasOnline, done) {
+    var d = rkDialog(L('pl.rk_done_title'), p.name, null, 'check');
+    d.body.classList.add('kr-col');
+    var rotatedMs = rkUtcMs(done && done.keys_rotated_at) || Date.now();
+    var started = Date.now();
+    d.body.appendChild(h('p', { class: 'zn-dialog-msg kr-m0', text: L('pl.rk_done_msg') }));
+    function step(n, label) {
+      var sm = h('small');
+      var li = h('li', null, [h('span', { class: 'n', text: String(n) }), h('div', null, [label, sm])]);
+      return { li: li, sm: sm };
+    }
+    var s1 = step(1, L('pl.rk_step1')), s2 = step(2, L('pl.rk_step2')), s3 = step(3, L('pl.rk_step3'));
+    d.body.appendChild(h('ol', { class: 'kr-steps' }, [s1.li, s2.li, s3.li]));
+    var wait = rkWait(wasOnline ? 'wait' : 'idle', [wasOnline ? L('pl.rk_wait_device') : L('pl.rk_offline_note', { name: p.name })]);
+    d.body.appendChild(wait);
+    var close = rkBtn('btn-primary', L('pl.rk_close'));
+    close.addEventListener('click', function () { d.close(true); });
+    rkFoot(d, [close]);
+    close.focus();
+    var st = null, closed = false, timer = null, tick = null, finished = false;
+    function paint() {
+      s1.li.className = 'done'; s1.sm.textContent = L('pl.rk_ago', { t: rkSecs(rotatedMs) });
+      var fetched = st && rkUtcMs(st.keys_fetched_at);
+      var connected = st && st.handshake_after_rotation;
+      s2.li.className = fetched || connected ? 'done' : 'now';
+      s2.sm.textContent = fetched ? L('pl.rk_ago', { t: rkSecs(fetched) }) : (connected ? '' : L('pl.rk_step2_wait'));
+      s3.li.className = connected ? 'done' : (fetched ? 'now' : '');
+      s3.sm.textContent = connected ? L('pl.rk_ago', { t: rkSecs(st.handshake_at) }) : L('pl.rk_step3_wait');
+      if (connected) {
+        finished = true;
+        rkSetWait(wait, 'done', [L('pl.rk_connected', { name: p.name, t: rkSecs(st.handshake_at) })]);
+      } else if (wasOnline && Date.now() - started > RK_TIMEOUT_MS) {
+        var show = h('button', { type: 'button', class: 'gwz-link', text: L('pl.rk_show_config') });
+        show.addEventListener('click', function () { d.close(true); showQrModal(p.id); });
+        rkSetWait(wait, 'fail', [h('b', { text: L('pl.rk_timeout', { name: p.name }) }), ' ' + L('pl.rk_timeout_q') + ' ', show]);
+        finished = true;
+      }
+    }
+    function poll() {
+      if (closed || finished) return;
+      api.get('/api/v1/peers/' + encodeURIComponent(p.id) + '/keys').then(function (r) {
+        if (closed) return;
+        st = r && r.keys;
+        paint();
+        if (st && st.handshake_after_rotation) loadPeers();
+        if (!finished) timer = setTimeout(poll, 2500);
+      }).catch(function () { if (!closed) timer = setTimeout(poll, 5000); });
+    }
+    paint();
+    poll();
+    tick = setInterval(function () { if (!closed) paint(); }, 1000);
+    function stop() { closed = true; clearTimeout(timer); clearInterval(tick); }
+    d.promise.then(stop, stop);
+    return d.promise;
+  }
+
+  // 4 · a device without the app: the tunnel breaks — warning and a required check box
+  function rekeyManual(p) {
+    var d = rkDialog(L('pl.rk_title'), p.name, 'warn', 'alert');
+    d.body.appendChild(rkKind(p, 'manual'));
+    d.body.appendChild(h('div', { class: 'gwm-warn red' }, [h('strong', { text: L('pl.rk_man_warn', { name: p.name }) }), h('div', { text: L('pl.rk_man_warn_sub') })]));
+    d.body.appendChild(rkList([
+      [L('pl.rk_man_l1'), L('pl.rk_man_l1_sub')],
+      [L('pl.rk_man_l2'), L('pl.rk_man_l2_sub'), 'w'],
+    ]));
+    var cb = h('input', { type: 'checkbox', id: 'pl-rk-confirm' });
+    d.body.appendChild(h('label', { class: 'form-check', for: 'pl-rk-confirm' }, [cb, h('span', { text: L('pl.rk_man_check') })]));
+    d.body.appendChild(h('p', { class: 'zn-dialog-detail', text: L('pl.rk_man_tip') }));
+    var err = rkWait('fail', []); err.hidden = true; err.style.marginTop = '12px';
+    d.body.appendChild(err);
+    var cancel = rkBtn('btn-ghost', DT('common.cancel'));
+    var ok = rkBtn('btn-danger', L('pl.rk_man_ok'), 'pl-rk-ok');
+    ok.disabled = true;
+    cb.addEventListener('change', function () { ok.disabled = !cb.checked; });
+    cancel.addEventListener('click', function () { d.close(null); });
+    ok.addEventListener('click', async function () {
+      if (!cb.checked) return;
+      ok.disabled = true; err.hidden = true;
+      var r = await rkCall(api.post('/api/v1/peers/' + encodeURIComponent(p.id) + '/rotate-keys', { confirm_manual: true }));
+      ok.disabled = false;
+      if (!r || !r.ok) { rkSetWait(err, 'fail', rkError(r)); err.hidden = false; showToast(L('pl.rk_toast_err'), 'error'); return; }
+      d.close(true);
+      loadPeers();
+      rekeyNewConfig(p, r.peer);
+    });
+    rkFoot(d, [cancel, ok]);
+    cancel.focus();
+    return d.promise;
+  }
+
+  // the config as shown: keys and the server's address are left out (copy / download carry the whole file)
+  function rkConfigView(conf) {
+    var box = h('div', { class: 'wg-config kr-conf' });
+    var section = '';
+    String(conf || '').split('\n').forEach(function (line, i) {
+      if (i) box.append('\n');
+      var m = line.match(/^\s*([A-Za-z]+)\s*=\s*(.*)$/);
+      if (/^\s*\[(\w+)\]/.test(line)) section = line.trim();
+      if (!m) { box.append(line); return; }
+      var k = m[1];
+      if (k === 'PrivateKey' || k === 'PresharedKey') { box.append(k + ' = '); box.append(h('b', { text: '•••••••••••• (' + L('pl.rk_conf_new') + ')' })); return; }
+      if (k === 'PublicKey' && section === '[Peer]') { box.append(k + ' = ‹' + L('pl.rk_conf_server_key') + '›'); return; }
+      if (k === 'Endpoint') { var port = (m[2].match(/:(\d+)\s*$/) || [])[1]; box.append(k + ' = ‹' + L('pl.rk_conf_server') + '›' + (port ? ':' + port : '')); return; }
+      box.append(line);
+    });
+    return box;
+  }
+
+  // 4b · the new config: QR, the file without secrets in view, wait for the first handshake
+  async function rekeyNewConfig(p) {
+    var d = rkDialog(L('pl.rk_conf_title'), p.name, null, 'qr', true);
+    d.body.appendChild(rkWait('done', [L('pl.rk_conf_done')]));
+    d.body.lastChild.classList.add('kr-mb');
+    var img = h('img', { class: 'kr-qr-img', 'aria-hidden': 'true' });
+    var side = h('div', { class: 'kr-qr-side' });
+    d.body.appendChild(h('div', { class: 'kr-qr' }, [img, side]));
+    var wait = rkWait('wait', [L('pl.rk_conf_wait')]);
+    var conf = '';
+    var enroll = rkBtn('btn-secondary', L('pl.rk_enroll'));
+    var copyB = rkBtn('btn-secondary', L('pl.rk_copy'));
+    var dl = h('a', { class: 'btn btn-primary', href: '/api/v1/peers/' + encodeURIComponent(p.id) + '/config?download=1', download: p.name + '.conf', text: L('pl.rk_download') });
+    enroll.addEventListener('click', function () {
+      if (!window.openClientEnrollment) return;
+      d.close(true);
+      window.openClientEnrollment({ peerId: p.id, title: p.name + ' — ' + ((document.getElementById('client-enroll-title') || {}).textContent || '') });
+    });
+    copyB.addEventListener('click', function () {
+      if (!conf || !navigator.clipboard) return;
+      navigator.clipboard.writeText(conf).then(function () {
+        copyB.textContent = L('pl.rk_copied');
+        setTimeout(function () { copyB.textContent = L('pl.rk_copy'); }, 1600);
+      }, function () { /* denied */ });
+    });
+    rkFoot(d, [enroll, copyB, dl]);
+    if (!window.openClientEnrollment) enroll.hidden = true;
+    dl.focus();
+    try {
+      var q = await api.get('/api/peers/' + encodeURIComponent(p.id) + '/qr');
+      if (q && q.ok) {
+        conf = q.config || '';
+        img.src = q.qr;
+        side.appendChild(rkConfigView(conf));
+      }
+    } catch (e) { side.appendChild(rkWait('fail', [h('b', { text: DT('common.error') + ': ' + e.message })])); }
+    side.appendChild(wait);
+    var closed = false, timer = null;
+    function poll() {
+      if (closed) return;
+      api.get('/api/v1/peers/' + encodeURIComponent(p.id) + '/keys').then(function (r) {
+        if (closed) return;
+        if (r && r.keys && r.keys.handshake_after_rotation) {
+          rkSetWait(wait, 'done', [L('pl.rk_conf_connected', { name: p.name })]);
+          loadPeers();
+          return;
+        }
+        timer = setTimeout(poll, 3000);
+      }).catch(function () { if (!closed) timer = setTimeout(poll, 6000); });
+    }
+    poll();
+    d.promise.then(function () { closed = true; clearTimeout(timer); });
+    return d.promise;
+  }
+
+  // 5 · several devices: only those with an app; the others are listed as skipped
+  function rekeyBulk() {
+    var list = selectedPeers();
+    if (!list.length) return;
+    var withApp = list.filter(function (p) { return p.key_kind === 'app'; });
+    var without = list.filter(function (p) { return p.key_kind !== 'app'; });
+    var d = rkDialog(list.length === 1 ? L('pl.rk_bulk_title_one') : L('pl.rk_bulk_title', { n: list.length }), null, null, 'key');
+    function box(cls, items, label) {
+      return h('div', { class: cls }, [h('div', { class: 'n', text: String(items.length) }), h('div', { class: 'l', text: label }),
+        h('ul', { class: 'kr-names' }, items.map(function (p) { return h('li', { text: p.name }); }))]);
+    }
+    d.body.appendChild(h('div', { class: 'kr-mix' }, [box('ok', withApp, L('pl.rk_bulk_app')), box('skip', without, L('pl.rk_bulk_skip'))]));
+    if (without.length) d.body.appendChild(h('p', { class: 'zn-dialog-detail kr-mb10', text: L('pl.rk_bulk_manual_note') }));
+    d.body.appendChild(h('p', { class: 'zn-dialog-detail kr-m0', text: L('pl.rk_bulk_gw_note') }));
+    var err = rkWait('fail', []); err.hidden = true; err.style.marginTop = '12px';
+    d.body.appendChild(err);
+    var cancel = rkBtn('btn-ghost', DT('common.cancel'));
+    var ok = rkBtn('btn-primary', withApp.length === 1 ? L('pl.rk_bulk_ok_one') : L('pl.rk_bulk_ok', { n: withApp.length }), 'pl-rk-bulk-ok');
+    ok.disabled = !withApp.length;
+    cancel.addEventListener('click', function () { d.close(null); });
+    ok.addEventListener('click', async function () {
+      ok.disabled = true; err.hidden = true;
+      var online = {};
+      list.forEach(function (p) { online[p.id] = !!p.isOnline; });
+      var r = await rkCall(api.post('/api/peers/batch', { action: 'rotate-keys', ids: list.map(function (p) { return p.id; }) }));
+      ok.disabled = false;
+      if (!r || !r.ok) { rkSetWait(err, 'fail', rkError(r)); err.hidden = false; showToast(L('pl.rk_toast_err'), 'error'); return; }
+      d.close(true);
+      selected.clear();
+      loadPeers();
+      rekeyBulkResult(r, online);
+    });
+    rkFoot(d, [cancel, ok]);
+    ok.focus();
+    return d.promise;
+  }
+
+  // 5b · the result: connected / app loads / offline / skipped / failed, live
+  function rekeyBulkResult(r, online) {
+    var d = rkDialog(L('pl.rk_res_title'), null, null, 'check');
+    var started = Date.now();
+    var total = (r.rotated || []).length + (r.skipped || []).length + (r.failed || []).length;
+    if ((r.failed || []).length) {
+      d.body.appendChild(h('div', { class: 'zn-field-error kr-mb10', text: L('pl.rk_res_fail_summary', { f: r.failed.length, n: total }) }));
+      d.body.appendChild(h('ul', { class: 'sh-bulk-fail-list kr-mb10' }, r.failed.map(function (f) {
+        return h('li', null, [h('span', { class: 'sh-bulk-fail-entry', text: f.name }), h('span', { class: 'sh-bulk-fail-why', text: L(f.reason === 'wg_write_failed' ? 'pl.rk_err_wg' : 'pl.rk_err_keygen') })]);
+      })));
+    }
+    var rows = {};
+    var ul = h('ul', { class: 'kr-res' });
+    (r.rotated || []).forEach(function (x) {
+      var lead = h('span', { class: 'gwz-spin', 'aria-hidden': 'true' });
+      var stEl = h('span', { class: 'st', text: L('pl.rk_res_loading') });
+      var li = h('li', null, [lead, h('span', { class: 'nm', text: x.name }), stEl]);
+      rows[x.id] = { li: li, lead: lead, st: stEl, done: false };
+      ul.appendChild(li);
+    });
+    (r.skipped || []).forEach(function (x) {
+      ul.appendChild(h('li', null, [h('span', { class: 'tag tag-amber', text: L('pl.rk_res_skipped') }), h('span', { class: 'nm', text: x.name }), h('span', { class: 'st', text: L('pl.rk_res_skipped_st') })]));
+    });
+    d.body.appendChild(ul);
+    function setLead(row, node) { row.li.replaceChild(node, row.lead); row.lead = node; }
+    function paint(peersNow) {
+      var byId = {};
+      (peersNow || []).forEach(function (p) { byId[p.id] = p; });
+      Object.keys(rows).forEach(function (id) {
+        var row = rows[id], p = byId[id];
+        if (row.done) return;
+        var rot = p ? rkUtcMs(p.keys_rotated_at) : 0;
+        var hs = p ? handshakeMs(p) : 0;
+        if (p && rot && hs && hs >= rot) {
+          row.done = true;
+          setLead(row, h('span', { class: 'tag tag-green tag-dot', text: L('pl.rk_res_connected') }));
+          row.st.textContent = L('pl.rk_res_handshake', { t: rkSecs(hs) });
+          return;
+        }
+        if (!online[id]) {
+          if (!row.offline) { row.offline = true; setLead(row, h('span', { class: 'tag tag-grey', text: L('pl.rk_res_offline') })); }
+          row.st.textContent = L('pl.rk_res_offline_st');
+          return;
+        }
+        if (Date.now() - started > RK_TIMEOUT_MS) {
+          row.lead.classList.add('kr-stop');
+          row.st.textContent = L('pl.rk_res_timeout');
+          return;
+        }
+        row.st.textContent = p && rkUtcMs(p.keys_fetched_at) >= rot && rot ? L('pl.rk_res_waiting') : L('pl.rk_res_loading');
+      });
+    }
+    var closed = false, timer = null;
+    function poll() {
+      if (closed) return;
+      api.get('/api/peers?type=client').then(function (res) {
+        if (closed) return;
+        paint((res && res.peers) || []);
+        var open = Object.keys(rows).some(function (id) { return !rows[id].done && !rows[id].offline; });
+        if (open && Date.now() - started <= RK_TIMEOUT_MS + 5000) timer = setTimeout(poll, 3000);
+      }).catch(function () { if (!closed) timer = setTimeout(poll, 6000); });
+    }
+    if (Object.keys(rows).length) poll();
+    if ((r.failed || []).length) {
+      var closeF = rkBtn('btn-ghost', L('pl.rk_close'));
+      var retry = rkBtn('btn-primary', L('pl.rk_retry'));
+      closeF.addEventListener('click', function () { d.close(true); });
+      retry.addEventListener('click', function () {
+        d.close(true);
+        r.failed.forEach(function (f) { selected.add(f.id); });
+        rekeyBulk();
+      });
+      rkFoot(d, [closeF, retry]);
+      retry.focus();
+    } else {
+      var nopsk = rkBtn('btn-ghost', L('pl.rk_res_show_nopsk'));
+      var close = rkBtn('btn-primary', L('pl.rk_close'));
+      nopsk.addEventListener('click', function () { d.close(true); F.hints = ['nopsk']; render(); });
+      close.addEventListener('click', function () { d.close(true); });
+      rkFoot(d, [nopsk, close]);
+      close.focus();
+    }
+    d.promise.then(function () { closed = true; clearTimeout(timer); });
+    return d.promise;
+  }
+
+  // "WireGuard-Schlüssel" in the edit dialog (peer-edit.njk)
+  function renderKeySection(peer) {
+    var grp = document.getElementById('edit-peer-keys-group');
+    if (!grp) return;
+    var isGw = peer.peer_type === 'gateway' || peer.key_kind === 'gateway';
+    grp.style.display = isGw ? 'none' : '';
+    if (isGw) return;
+    var noPskTag = document.getElementById('edit-peer-keys-nopsk');
+    if (noPskTag) noPskTag.style.display = noPsk(peer) ? '' : 'none';
+    var facts = document.getElementById('edit-peer-keys-facts');
+    var missing = noPsk(peer);
+    facts.replaceChildren(
+      L('pl.rk_pub') + ' ', h('code', { text: rkShortKey(peer.public_key), title: peer.public_key || '' }), h('br'),
+      L('pl.rk_created') + ' ', h('b', { text: rkDate(peer.keys_rotated_at || peer.created_at) }), ' · ' + L('pl.rk_psk') + ' ',
+      h('b', { class: missing ? 'kr-missing' : null, text: L(missing ? 'pl.rk_psk_missing' : 'pl.rk_psk_present') })
+    );
+    document.getElementById('edit-peer-keys-hint').textContent = L(peer.key_kind === 'app' ? 'pl.rk_hint_app' : 'pl.rk_hint_manual');
+  }
+  var rekeyEditBtn = document.getElementById('btn-edit-peer-rekey');
+  if (rekeyEditBtn) rekeyEditBtn.addEventListener('click', function () {
+    var id = editingPeerId;
+    Promise.resolve(rekeyPeer(id)).then(function (done) {
+      if (!done) return null;
+      // the section shows the new key at once (the list reloads in the background)
+      return api.get('/api/v1/peers/' + encodeURIComponent(id) + '/keys').then(function (r) {
+        var k = r && r.keys;
+        if (!k || editingPeerId !== id) return;
+        renderKeySection({ id: id, peer_type: 'regular', key_kind: k.kind, public_key: k.public_key, keys_rotated_at: k.keys_rotated_at,
+          created_at: k.keys_created_at, has_preshared_key: k.has_preshared_key });
+      });
+    }).catch(function (e) { console.warn('[peers] key state after renewal unavailable', e); });
   });
 
   // ─── Expiry helpers ──────────────────────────────────────
@@ -1123,6 +1568,9 @@ var DT = function (k, p) { return D.t(k, p); };
 
     // Support bundles of this device (public/js/support-bundles.js)
     if (window.GCSupportBundles) window.GCSupportBundles.open(peer);
+
+    // WireGuard-Schlüssel ("Schlüssel erneuern")
+    renderKeySection(peer);
 
     var editExpiresSel = document.getElementById('edit-peer-expires');
     var editExpiresDate = document.getElementById('edit-peer-expires-date');

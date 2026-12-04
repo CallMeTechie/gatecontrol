@@ -25,7 +25,11 @@ function hostParam(req, res) {
 
 router.get('/status', (req, res) => {
   try {
-    res.json({ ok: true, ...tlsGuard.listStatus() });
+    // key_exchange: counters per client type and TLS group since the start
+    // (services/tlsGroups.js) — no addresses, no names
+    let keyExchange = null;
+    try { keyExchange = require('../../services/tlsGroups').summary(); } catch (err) { logger.debug({ err: err.message }, 'tls groups: summary unavailable'); }
+    res.json({ ok: true, ...tlsGuard.listStatus(), key_exchange: keyExchange });
   } catch (err) {
     logger.warn({ err: err.message }, 'GET /tls/status failed');
     res.status(500).json({ ok: false, error: 'Could not load certificate status' });

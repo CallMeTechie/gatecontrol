@@ -26,7 +26,12 @@ function validateOwner(req, res, userId) {
   return true;
 }
 
-const stripPeer = (p) => stripFields(p, ['private_key_encrypted', 'preshared_key_encrypted']);
+// has_preshared_key: whether a peer row has a WireGuard PresharedKey (services/presharedKeys.js) — the
+// key itself never leaves. Only for rows from the database (the result of create has no such column).
+function stripPeer(p) {
+  if (!p || !Object.prototype.hasOwnProperty.call(p, 'preshared_key_encrypted')) return stripFields(p, ['private_key_encrypted']);
+  return { ...stripFields(p, ['private_key_encrypted', 'preshared_key_encrypted']), has_preshared_key: !!p.preshared_key_encrypted };
+}
 
 /** All peers by type ({ clients, gateways, total }); disabled ones included, like the licence count. */
 function peerTypeCounts() {
@@ -34,6 +39,23 @@ function peerTypeCounts() {
   const total = row.total || 0;
   const gateways = row.gateways || 0;
   return { clients: total - gateways, gateways, total };
+}
+
+// "Schlüssel erneuern" (docs/feature-key-rotation.md): error codes of services/peers.js → status + i18n key
+const ROTATE_ERRORS = {
+  not_found: [404, 'error.peers.not_found'],
+  gateway: [409, 'error.peers.rekey_gateway'],
+  confirm_required: [400, 'error.peers.rekey_confirm_required'],
+  keygen_failed: [500, 'error.peers.rekey_keygen_failed'],
+  wg_write_failed: [500, 'error.peers.rekey_wg_write_failed'],
+};
+function rotateFail(req, res, err) {
+  const known = ROTATE_ERRORS[err && err.code];
+  if (!known) {
+    logger.error({ error: err && err.message }, 'Key rotation failed');
+    return res.status(500).json({ ok: false, code: 'rotate_failed', error: req.t('error.peers.rekey_keygen_failed') });
+  }
+  return res.status(known[0]).json({ ok: false, code: err.code, error: req.t(known[1]) });
 }
 
 /** Map service-layer error messages to i18n keys */
@@ -50,7 +72,7 @@ router.post('/batch', async (req, res) => {
   try {
     const { action, ids } = req.body;
 
-    if (!action || !['enable', 'disable', 'delete', 'group', 'tag'].includes(action)) {
+    if (!action || !['enable', 'disable', 'delete', 'group', 'tag', 'rotate-keys'].includes(action)) {
       return res.status(400).json({ ok: false, error: req.t('error.batch.invalid_action') });
     }
     if (!Array.isArray(ids) || ids.length === 0) {
@@ -58,6 +80,14 @@ router.post('/batch', async (req, res) => {
     }
     if (ids.length > 500 || !ids.every((n) => Number.isInteger(n) && n > 0)) {
       return res.status(400).json({ ok: false, error: req.t('error.peers.bulk_invalid_ids') });
+    }
+
+    // rotate-keys: new keys for the peers with an app; the others are skipped
+    // (peers without an app one by one, gateways on the Gateways page). Browser session only.
+    if (action === 'rotate-keys') {
+      if (req.tokenAuth) return res.status(403).json({ ok: false, error: 'session_required' });
+      const r = await peers.batchRotateKeys(ids);
+      return res.json({ ok: true, affected: r.rotated.length, rotated: r.rotated, skipped: r.skipped, failed: r.failed });
     }
 
     // group: { group_id } (null = no group) · tag: { tag } added to every peer
@@ -125,7 +155,9 @@ router.get('/', async (req, res) => {
     const list = await peers.getAll({ limit, offset, type });
     const uMap = new Map(getDb().prepare('SELECT id, username FROM users').all().map(u => [u.id, u.username]));
     const policy = clientUpdates.getPolicy();
-    const enriched = list.map(p => clientPolicy.decoratePeer(clientUpdates.decoratePeer({ ...p, owner_name: p.user_id != null ? (uMap.get(p.user_id) || null) : null }, policy)));
+    // key_kind: how this peer gets new keys ("Schlüssel erneuern"): 'app' | 'manual' | 'gateway'
+    const kinds = require('../../services/presharedKeys').kindsOf(list);
+    const enriched = list.map(p => clientPolicy.decoratePeer(clientUpdates.decoratePeer({ ...p, owner_name: p.user_id != null ? (uMap.get(p.user_id) || null) : null, key_kind: kinds.get(p.id) || null }, policy)));
     // Support bundles per device (admin session only — API tokens never see
     // anything about them): count and not yet opened ones for the list badge.
     if (!req.tokenAuth) {
@@ -657,6 +689,42 @@ router.get('/:id/traffic', (req, res) => {
 });
 
 /**
+ * GET /api/v1/peers/:id/keys — key state for "Schlüssel erneuern" (no secret):
+ * kind, public key, PresharedKey present, when created / renewed, the app's first
+ * config load after that, the latest handshake of the current key.
+ */
+router.get('/:id/keys', async (req, res) => {
+  try {
+    const state = await peers.keyState(req.params.id);
+    if (!state) return res.status(404).json({ ok: false, error: req.t('error.peers.not_found') });
+    res.set('Cache-Control', 'no-store');
+    res.json({ ok: true, keys: state });
+  } catch (err) {
+    logger.error({ error: err.message }, 'Failed to read peer key state');
+    res.status(500).json({ ok: false, error: req.t('common.error') });
+  }
+});
+
+/**
+ * POST /api/v1/peers/:id/rotate-keys — new key pair AND new PresharedKey
+ * ("Schlüssel erneuern"). Admin in a browser session only (an API token → 403
+ * session_required). A peer without an app needs { confirm_manual: true }: its
+ * tunnel breaks until the new config is handed out (GET …/qr, …/config).
+ * Gateways: POST /api/v1/gateways/:id/rotate-keys.
+ */
+router.post('/:id/rotate-keys', async (req, res) => {
+  if (req.tokenAuth) return res.status(403).json({ ok: false, error: 'session_required' });
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return res.status(404).json({ ok: false, error: req.t('error.peers.not_found') });
+  try {
+    const r = await peers.rotateKeys(id, { confirmManual: !!(req.body && req.body.confirm_manual === true) });
+    res.json({ ok: true, peer: { id: r.id, name: r.name, kind: r.kind, public_key: r.public_key, keys_rotated_at: r.keys_rotated_at } });
+  } catch (err) {
+    rotateFail(req, res, err);
+  }
+});
+
+/**
  * POST /api/v1/peers/:id/gateway-env/rotate — regenerate tokens and return
  * fresh gateway.env file for a gateway peer. Uses POST (not GET) to prevent
  * accidental browser-prefetch from invalidating live tokens.
@@ -664,7 +732,10 @@ router.get('/:id/traffic', (req, res) => {
 router.post('/:id/gateway-env/rotate', (req, res) => {
   const peerId = parseInt(req.params.id, 10);
   try {
-    const { apiToken, pushToken, envContent } = require('../../services/gateways').rotateGatewayTokens(peerId);
+    const gatewaysSvc = require('../../services/gateways');
+    // keys waiting for a new pairing ("Schlüssel erneuern", file way) go into this gateway.env
+    gatewaysSvc.activatePairingKeys(peerId);
+    const { apiToken, pushToken, envContent } = gatewaysSvc.rotateGatewayTokens(peerId);
     res.json({ ok: true, apiToken, pushToken, envContent });
   } catch (err) {
     if (err.message === 'not_a_gateway') {
