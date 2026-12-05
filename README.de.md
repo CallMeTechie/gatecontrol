@@ -373,6 +373,8 @@ Oder manuell:
 docker compose pull && docker compose up -d
 ```
 
+Die Images kommen aus der Lizenz-Registry `registry.activ8.dev/callmetechie/gatecontrol` (Anmeldung mit dem Lizenzschlüssel, das erledigen `setup.sh` und `update.sh`); Installationen ohne Lizenzschlüssel laden weiter von `ghcr.io/callmetechie/gatecontrol` — siehe [INSTALL.de.md, „Image-Quelle“](INSTALL.de.md#image-quelle-lizenz-registry).
+
 Daten sind im Bind-Mount-Verzeichnis `./data` persistiert und überstehen Updates. Siehe [INSTALL.de.md §11](INSTALL.de.md#11-updates) für den vollen Update-Workflow inklusive Cron/systemd-Timer für automatische Updates.
 
 ---

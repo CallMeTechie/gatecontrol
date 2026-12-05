@@ -84,9 +84,24 @@
 # archive, tg://login tokens and t.me links. bruecken-signal and
 # bruecken-telegram start only when docker-compose.yml has them (the new
 # release file) and the server asks for them.
+# Marker 11 (image source ACTIV.8): releases come from the licence-protected
+# registry registry.activ8.dev/callmetechie/gatecontrol (a read-only proxy in
+# front of ghcr.io: same tags, :latest and the version). Before each pull from
+# there the script logs in (`docker login … --password-stdin`, user "lizenz",
+# password = the licence key of this installation — never on a command line
+# or in the log). The key: what the running container uses (GC_LICENSE_KEY of
+# its environment, else the key activated in the UI, settings.license_key in
+# the database), else GC_LICENSE_KEY of $COMPOSE_DIR/.env. An install whose
+# docker-compose.yml still names ghcr.io/callmetechie/gatecontrol is moved
+# over once: only with a key, a successful login and a successful pull is the
+# image line rewritten (old file kept as docker-compose.yml.ghcr.bak);
+# otherwise everything stays on ghcr.io as before (retried hourly). Without a
+# licence key nothing changes. A compose file that already names ACTIV.8 and
+# whose login or pull fails ends the run as "failed" — the running container
+# stays untouched. GC_IMAGE set explicitly: no login, no rewrite.
 # The marker line below is the version both sides compare; bump it whenever
 # this file changes in a way the host should pick up.
-# gc-update-sh: 10
+# gc-update-sh: 11
 #
 # Data directory: $COMPOSE_DIR/data (the release compose binds ./data:/data).
 # When the running container mounts /data from somewhere else — the named
@@ -108,9 +123,12 @@ WAIT_TIMEOUT="${GC_WAIT_TIMEOUT:-150}"
 
 # Rollback target tag in the same repo as $IMAGE (digest/tag stripped; a
 # registry port like host:5000/ is not a tag).
-IMAGE_REPO="${IMAGE%%@*}"
-case "${IMAGE_REPO##*/}" in *:*) IMAGE_REPO="${IMAGE_REPO%:*}" ;; esac
-ROLLBACK_TAG="$IMAGE_REPO:rollback"
+set_rollback_tag() {
+  IMAGE_REPO="${IMAGE%%@*}"
+  case "${IMAGE_REPO##*/}" in *:*) IMAGE_REPO="${IMAGE_REPO%:*}" ;; esac
+  ROLLBACK_TAG="$IMAGE_REPO:rollback"
+}
+set_rollback_tag
 
 log() { local m; m="[$(date -Iseconds)] $*"; echo "$m"; echo "$m" >>"$LOG" 2>/dev/null || true; }
 
@@ -905,6 +923,107 @@ deploy() { # $1=mode — recreate onto :latest; on health failure roll back. Exi
   write_state failed "$mode" "$new_id" "$new_ver"; exit 4
 }
 
+# ─── Image source: ACTIV.8 registry (marker 11, see the header) ──────────────
+ACTIV8_REPO="registry.activ8.dev/callmetechie/gatecontrol"
+ACTIV8_HOST="${ACTIV8_REPO%%/*}"
+COMPOSE_FILE="$COMPOSE_DIR/docker-compose.yml"
+SWITCH_STAMP="$DATA_DIR/.registry-switch-tried"
+# Read inside the running container: its effective key — the environment
+# (GC_LICENSE_KEY) wins, else the key activated in the UI (database), the same
+# order the server uses. Prints the key only (stdout → a shell variable).
+KEY_JS='const e=process.env.GC_LICENSE_KEY;if(e){process.stdout.write(e);process.exit(0)}
+try{const D=require("better-sqlite3");const db=new D(process.env.GC_DB_PATH||"/data/gatecontrol.db",{readonly:true,fileMustExist:true});
+const r=db.prepare("SELECT value FROM settings WHERE key=?").get("license_key");if(r&&r.value)process.stdout.write(String(r.value))}catch(_){}'
+
+compose_source() { # where docker-compose.yml takes the gatecontrol image from: activ8 | ghcr | "" (something else)
+  if grep -Eq '^[[:space:]]+image:[[:space:]]*["'\'']?registry\.activ8\.dev/callmetechie/gatecontrol[:@]' "$COMPOSE_FILE" 2>/dev/null; then echo activ8
+  elif grep -Eq '^[[:space:]]+image:[[:space:]]*["'\'']?ghcr\.io/callmetechie/gatecontrol[:@]' "$COMPOSE_FILE" 2>/dev/null; then echo ghcr
+  fi
+}
+
+licence_key() { # → the installation's licence key on stdout ("" = none). Never logged.
+  local k=""
+  if [ "$(docker inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null || true)" = "true" ]; then
+    k="$(docker exec -w /app "$CONTAINER" node -e "$KEY_JS" 2>/dev/null || true)"
+  fi
+  if [ -z "$k" ] && [ -f "$COMPOSE_DIR/.env" ]; then
+    k="$(sed -n 's/^[[:space:]]*GC_LICENSE_KEY[[:space:]]*=[[:space:]]*//p' "$COMPOSE_DIR/.env" 2>/dev/null | tail -n1 | tr -d '\r')"
+    k="${k%\"}"; k="${k#\"}"; k="${k%\'}"; k="${k#\'}"
+  fi
+  # One line of visible characters, at most 128 (what the registry accepts).
+  case "$k" in *[![:graph:]]*) k="" ;; esac
+  [ "${#k}" -le 128 ] || k=""
+  printf '%s' "$k"
+}
+
+registry_login() { # $1=licence key → 0 = logged in. The key reaches docker on stdin only.
+  local out
+  if out="$(printf '%s\n' "$1" | docker login "$ACTIV8_HOST" -u lizenz --password-stdin 2>&1)"; then return 0; fi
+  log "registry login at $ACTIV8_HOST failed: $(printf '%s' "$out" | tr -d '\r' | tail -n1 | cut -c1-200)"
+  return 1
+}
+
+switch_compose() { # docker-compose.yml: ghcr.io/callmetechie/gatecontrol → ACTIV.8 (tag kept). 0 = done.
+  local tmp
+  tmp="$(mktemp "$COMPOSE_FILE.XXXXXX" 2>/dev/null)" || return 1
+  if cp -p "$COMPOSE_FILE" "$tmp" 2>>"$LOG" \
+     && sed -E '/^[[:space:]]+image:/ s#ghcr\.io/callmetechie/gatecontrol([:@])#registry.activ8.dev/callmetechie/gatecontrol\1#' "$COMPOSE_FILE" >"$tmp" 2>>"$LOG" \
+     && [ "$(COMPOSE_FILE="$tmp" compose_source)" = activ8 ] \
+     && cp -p "$COMPOSE_FILE" "$COMPOSE_FILE.ghcr.bak" 2>>"$LOG" \
+     && mv -f "$tmp" "$COMPOSE_FILE" 2>>"$LOG"; then
+    return 0
+  fi
+  rm -f "$tmp"; return 1
+}
+
+use_activ8() { IMAGE="$ACTIV8_REPO:${IMAGE##*:}"; set_rollback_tag; }
+
+# Before the pull: log in at ACTIV.8 when the image comes from there; move a
+# ghcr.io install over when it has a licence key. 1 = stop the run (nothing
+# was changed; the caller writes the state).
+prepare_image() {
+  [ -n "${GC_IMAGE:-}" ] && return 0      # an image set explicitly is the operator's business
+  local src key
+  src="$(compose_source)"
+  case "$src" in
+    activ8)
+      use_activ8
+      key="$(licence_key)"
+      if [ -z "$key" ]; then
+        log "WARN: no licence key found (Settings > License, or GC_LICENSE_KEY in .env) — trying the stored docker login for $ACTIV8_HOST"
+        return 0
+      fi
+      if ! registry_login "$key"; then
+        log "ERROR: cannot log in at $ACTIV8_HOST with this installation's licence key (licence not active for GateControl?) — nothing changed, the running version stays"
+        return 1
+      fi
+      return 0 ;;
+    ghcr)
+      # Moving over is tried at most hourly: a key that is not (yet) entitled must not cost a login every 5 minutes.
+      if [ -f "$SWITCH_STAMP" ] && [ -n "$(find "$SWITCH_STAMP" -mmin -60 2>/dev/null)" ]; then return 0; fi
+      key="$(licence_key)"
+      [ -n "$key" ] || return 0             # no licence: images stay on ghcr.io
+      : >"$SWITCH_STAMP" 2>/dev/null || true
+      if ! registry_login "$key"; then
+        log "WARN: image source stays ghcr.io (login at $ACTIV8_HOST failed) — retried in an hour"
+        return 0
+      fi
+      if ! docker pull "$ACTIV8_REPO:${IMAGE##*:}" >>"$LOG" 2>&1; then
+        log "WARN: image source stays ghcr.io (pull from $ACTIV8_HOST failed) — retried in an hour"
+        return 0
+      fi
+      if ! switch_compose; then
+        log "WARN: image source stays ghcr.io (could not rewrite $COMPOSE_FILE) — retried in an hour"
+        return 0
+      fi
+      use_activ8
+      rm -f "$SWITCH_STAMP" 2>/dev/null || true
+      log "image source switched to $ACTIV8_REPO (docker-compose.yml rewritten, previous file: docker-compose.yml.ghcr.bak)"
+      return 0 ;;
+  esac
+  return 0
+}
+
 if [ "${1:-}" = "bridges-probe" ]; then
   bridges_probe "${2:-}" || true
   exit 0
@@ -922,6 +1041,7 @@ if [ "$MODE" = "manual" ]; then
     exit 0
   fi
   rm -f "$FLAG_FILE"                       # consume the trigger
+  if ! prepare_image; then write_state failed manual; exit 1; fi
   if ! docker pull "$IMAGE" >>"$LOG" 2>&1; then log "pull failed"; write_state failed manual; exit 1; fi
   case "$(needs_update)" in
     no)  log "manual trigger but already on latest — no recreate"; rm -f "$BAD_FILE" 2>/dev/null || true; write_state noop manual; exit 0 ;;
@@ -941,6 +1061,7 @@ if [ -f "$FLAG_FILE" ]; then
   rm -f "$FLAG_FILE" 2>/dev/null || true
   [ -n "$WIN_START" ] && REQUESTED=1
 fi
+if ! prepare_image; then write_state failed auto; exit 1; fi
 if ! docker pull "$IMAGE" >>"$LOG" 2>&1; then log "pull failed"; write_state failed auto; exit 1; fi
 case "$(needs_update)" in
   no)  log "auto: already up to date"; write_state noop auto; exit 0 ;;

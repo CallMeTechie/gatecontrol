@@ -27,7 +27,36 @@ describe('release docker-compose.yml', () => {
       assert.doesNotMatch(src, /^ {2}gatecontrol-data:\s*$/m, `${f}: still declares the named volume`);
       assert.match(src, /^ {2}clamav-db:\s*$/m, `${f}: the clamav volume must stay`);
     });
+
+    it(`${f} takes GateControl from the ACTIV.8 registry`, () => {
+      const src = read(f);
+      assert.match(src, /^ {4}image: registry\.activ8\.dev\/callmetechie\/gatecontrol:latest$/m);
+      assert.doesNotMatch(src, /^\s+image: ghcr\.io\/callmetechie\/gatecontrol:/m);
+    });
   }
+});
+
+describe('registry login (ACTIV.8)', () => {
+  for (const f of SCRIPTS) {
+    it(`${f}: the licence key goes to docker login on stdin only`, () => {
+      const src = read(f);
+      const logins = src.split('\n').filter((l) => /\| *docker login /.test(l) && !/^\s*#/.test(l)); // every call: printf … | docker login
+      assert.ok(logins.length >= 1, 'logs in');
+      for (const l of logins) {
+        assert.match(l, /--password-stdin/, l);
+        assert.doesNotMatch(l, /\s(-p|--password)[\s=]/, l);
+        assert.match(l, /-u lizenz/, l);
+      }
+    });
+  }
+
+  it('deploy/setup.sh: without a licence key it stays on ghcr.io (no pull from ACTIV.8 without login)', () => {
+    const src = read('deploy/setup.sh');
+    assert.match(src, /read -r -s -p "Lizenzschluessel \(optional\): "/, 'asked without echo');
+    assert.match(src, /IMAGE="\$\{GHCR_REPO\}:latest"/);
+    assert.match(src, /compose_use "\$\{IMAGE%:\*\}"/, 'compose file follows the loaded image');
+    assert.ok(src.indexOf('compose_use "${IMAGE%:*}"') < src.indexOf('docker compose up -d'), 'before the first compose up');
+  });
 });
 
 describe('deploy/setup.sh', () => {

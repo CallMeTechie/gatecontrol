@@ -373,6 +373,8 @@ Or manually:
 docker compose pull && docker compose up -d
 ```
 
+The images come from the licence registry `registry.activ8.dev/callmetechie/gatecontrol` (login with the licence key, which `setup.sh` and `update.sh` do for you); installations without a licence key keep using `ghcr.io/callmetechie/gatecontrol` — see [INSTALL.md, "Image source"](INSTALL.md#image-source-licence-registry).
+
 Data is persisted in the bind-mounted `./data` directory and survives updates. See [INSTALL.md §11](INSTALL.md#11-updates) for the full update workflow including the cron/systemd-timer setup for automatic updates.
 
 ---

@@ -145,6 +145,20 @@ rm gatecontrol-image.tar.gz
 
 Weiter mit `docker-compose.yml` und `.env.example` aus Variante B.
 
+### Image-Quelle (Lizenz-Registry)
+
+Die Release-Images kommen aus der Lizenz-Registry von ACTIV.8, `registry.activ8.dev/callmetechie/gatecontrol` (Tags `latest` und die Version, z. B. `1.335.0`). Sie liefert dieselben Images wie `ghcr.io/callmetechie/gatecontrol`, aber nur nach einer Anmeldung mit einem GateControl-Lizenzschlüssel als Passwort (der Benutzername ist beliebig; wir nehmen `lizenz`):
+
+```bash
+read -r -s -p "Lizenzschlüssel: " K && printf '%s\n' "$K" | docker login registry.activ8.dev -u lizenz --password-stdin; unset K
+```
+
+- `setup.sh` fragt nach dem Schlüssel (optional, ohne Anzeige, wird nicht gespeichert) und meldet sich an. Ohne Schlüssel — oder wenn die Anmeldung scheitert — lädt es das Image wie bisher von `ghcr.io` und trägt diese Quelle in die `docker-compose.yml` ein.
+- `update.sh` meldet sich vor jedem Pull aus der Registry an, mit dem Schlüssel dieser Installation: dem, den der laufende Container nutzt (`GC_LICENSE_KEY`, sonst der unter Einstellungen → Lizenz aktivierte), sonst `GC_LICENSE_KEY` aus der `.env`. Der Schlüssel geht nur über stdin an Docker — nie auf eine Kommandozeile oder ins Log. Docker merkt sich die Anmeldung in `/root/.docker/config.json` (wie bei jedem `docker login`).
+- Eine Installation, deren `docker-compose.yml` noch `ghcr.io/callmetechie/gatecontrol` nennt, stellt `update.sh` um, sobald es einen Lizenzschlüssel findet und Anmeldung und Pull klappen: erst dann wird die Image-Zeile umgeschrieben (alte Datei: `docker-compose.yml.ghcr.bak`). Ohne Lizenzschlüssel ändert sich nichts. Ein gescheiterter Versuch landet im Log und wird nach einer Stunde wiederholt; das Update selbst läuft dann wie bisher von `ghcr.io`.
+- Nennt die `docker-compose.yml` die Registry und scheitert Anmeldung oder Pull, endet der Lauf als **fehlgeschlagen** (Dashboard: „Update fehlgeschlagen“); die laufende Version bleibt unverändert.
+- Variante B ohne Lizenzschlüssel: die Image-Zeile durch `ghcr.io/callmetechie/gatecontrol:latest` ersetzen. Variante C: das geladene Image passend taggen, z. B. `docker tag gatecontrol:latest ghcr.io/callmetechie/gatecontrol:latest`, und dieselbe Zeile eintragen.
+
 ---
 
 ## 4. `.env` konfigurieren
@@ -276,7 +290,7 @@ Erwartet:
 
 ```
 NAME          IMAGE                                       STATUS                   PORTS
-gatecontrol   ghcr.io/callmetechie/gatecontrol:latest     Up 2 minutes (healthy)
+gatecontrol   registry.activ8.dev/callmetechie/gatecontrol:latest     Up 2 minutes (healthy)
 ```
 
 Das `(healthy)`-Tag bedeutet, Dockers interner Healthcheck gegen `/health` ist positiv.
@@ -441,7 +455,7 @@ cd /opt/gatecontrol
 
 Ablauf:
 
-1. Pullt `ghcr.io/callmetechie/gatecontrol:latest` (Pull-Fehler = Abbruch).
+1. Pullt `:latest` des Images aus der `docker-compose.yml` — `registry.activ8.dev/callmetechie/gatecontrol` nach `docker login` mit dem Lizenzschlüssel, oder `ghcr.io/callmetechie/gatecontrol` bei Installationen ohne Lizenzschlüssel (siehe [Image-Quelle](#image-quelle-lizenz-registry)). Anmelde- oder Pull-Fehler = Abbruch; der laufende Container bleibt unverändert.
 2. Vergleicht den **Image-Digest des laufenden Containers** mit dem von `:latest` — *nicht* den `docker pull`-Output. (`docker pull` meldet „Image is up to date", sobald `:latest` lokal schon vorliegt, der Container aber noch ein älteres Image fährt — das würde das Update sonst stillschweigend überspringen.)
 3. Gleich → loggt `Already up to date`, Exit 0 (kein Neustart).
 4. Ungleich (oder kein laufender Container) → `docker compose up -d --force-recreate --wait`, blockiert bis der Healthcheck grün ist. Ein kaputtes Image ist damit ein **fehlgeschlagener Deploy** (Exit 1), keine still ungesunde Instanz.
@@ -467,7 +481,7 @@ Der Update-**Modus** wird in der Server-Karte **Einstellungen → Updates** gew�
 - **Automatisch** — jeder Cron-Lauf vergleicht die Digests und **deployt**, sobald `:latest` vom laufenden Container abweicht. Der Server zieht jeden Release binnen Minuten nach, vollständig unbeaufsichtigt.
 - **Manuell** — jeder Cron-Lauf **pollt** nur das `pending-update`-Flag, das der Button **„Update jetzt"** im Dashboard schreibt. Kein Flag → er tut nichts (kein Recreate, kein Änderungsrauschen). Beim Klick auf „Update jetzt" wird das Flag gesetzt und der nächste Cron-Lauf (binnen 5 Minuten) führt den Deploy aus. Genau deshalb ist `*/5` auch im Manuell-Modus Pflicht: Ein langsameres Intervall verzögert deinen manuellen Trigger um die volle Cron-Periode.
 
-**Automatisches Rollback:** Vor jedem Recreate taggt `update.sh` das laufende Image als `ghcr.io/callmetechie/gatecontrol:rollback`. Wird das neue Image nicht innerhalb von `GC_WAIT_TIMEOUT` gesund, zeigt `:latest` lokal wieder auf dieses Image und der Container wird ohne Pull daraus neu erstellt (`docker-compose.yml` bleibt unverändert). Das Dashboard zeigt dann „Update … fehlgeschlagen — Vorversion wiederhergestellt", das Skript endet mit Exit 1. Die ID des fehlerhaften Images landet in `data/.auto-update-bad-image`; im Automatik-Modus wird dieses Image übersprungen, bis ein neueres `:latest` erscheint — ein kaputtes Release wird also nicht alle 5 Minuten erneut ausgerollt. Im Manuell-Modus versucht „Update jetzt" es bewusst noch einmal. Scheitert auch das Rollback, endet das Skript mit Exit 4, das Dashboard zeigt „Update und Rollback fehlgeschlagen" und du musst eingreifen (`docker compose ps`, `docker compose logs gatecontrol`). Der `:rollback`-Tag hält genau ein Vorgänger-Image auf der Platte; das Prune (nur ungetaggte Images) entfernt es nie.
+**Automatisches Rollback:** Vor jedem Recreate taggt `update.sh` das laufende Image als `<image>:rollback` (z. B. `registry.activ8.dev/callmetechie/gatecontrol:rollback`). Wird das neue Image nicht innerhalb von `GC_WAIT_TIMEOUT` gesund, zeigt `:latest` lokal wieder auf dieses Image und der Container wird ohne Pull daraus neu erstellt (`docker-compose.yml` bleibt unverändert). Das Dashboard zeigt dann „Update … fehlgeschlagen — Vorversion wiederhergestellt", das Skript endet mit Exit 1. Die ID des fehlerhaften Images landet in `data/.auto-update-bad-image`; im Automatik-Modus wird dieses Image übersprungen, bis ein neueres `:latest` erscheint — ein kaputtes Release wird also nicht alle 5 Minuten erneut ausgerollt. Im Manuell-Modus versucht „Update jetzt" es bewusst noch einmal. Scheitert auch das Rollback, endet das Skript mit Exit 4, das Dashboard zeigt „Update und Rollback fehlgeschlagen" und du musst eingreifen (`docker compose ps`, `docker compose logs gatecontrol`). Der `:rollback`-Tag hält genau ein Vorgänger-Image auf der Platte; das Prune (nur ungetaggte Images) entfernt es nie.
 
 **Wartungsfenster (Automatik-Modus):** Unter Einstellungen → Updates lassen sich automatische Deploys auf ein Zeitfenster beschränken, z. B. 03:00–05:00 in `Europe/Berlin` (auch über Mitternacht, z. B. 23:00–02:00). Der Server schreibt es in `data/.auto-update-config.json`; außerhalb des Fensters zieht `update.sh` das neue Image zwar schon, protokolliert aber `outside maintenance window` und meldet den Status `waiting_window` — ausgerollt wird beim ersten Cron-Lauf im Fenster. „Update jetzt" rollt sofort aus, unabhängig vom Fenster. Die Zeitzone kommt aus den tzdata des Hosts (`/usr/share/zoneinfo`); fehlen sie, rechnet `date` in UTC und das Skript warnt im Log. Das Fenster braucht die `update.sh` ab GateControl 1.126 — ein älteres Skript ignoriert es und rollt weiter jederzeit aus.
 
@@ -483,7 +497,7 @@ Falls du `update.sh` bereits aus einer früheren GateControl-Version per Cron be
 
 ```bash
 cd /opt/gatecontrol
-docker compose pull
+docker compose pull      # registry.activ8.dev: einmal docker login wie in §3 „Image-Quelle“
 docker compose up -d
 ```
 
@@ -518,7 +532,7 @@ cp /pfad/zum/alten/.env /opt/gatecontrol/.env
 cat > /opt/gatecontrol/docker-compose.yml <<'EOF'
 services:
   gatecontrol:
-    image: ghcr.io/callmetechie/gatecontrol:latest
+    image: registry.activ8.dev/callmetechie/gatecontrol:latest   # ohne Lizenzschlüssel: ghcr.io/callmetechie/gatecontrol:latest
     container_name: gatecontrol
     network_mode: host
     cap_add:

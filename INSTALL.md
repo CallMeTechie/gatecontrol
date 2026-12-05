@@ -145,6 +145,20 @@ rm gatecontrol-image.tar.gz
 
 Continue with the `docker-compose.yml` and `.env.example` from Option B.
 
+### Image source (licence registry)
+
+Release images come from the ACTIV.8 licence registry, `registry.activ8.dev/callmetechie/gatecontrol` (tags `latest` and the version, e.g. `1.335.0`). It serves the same images as `ghcr.io/callmetechie/gatecontrol` but only after a login with a GateControl licence key as password (the user name is ignored; we use `lizenz`):
+
+```bash
+read -r -s -p "Licence key: " K && printf '%s\n' "$K" | docker login registry.activ8.dev -u lizenz --password-stdin; unset K
+```
+
+- `setup.sh` asks for the key (optional, not shown, not stored) and logs in. Without a key — or when the login fails — it loads the image from `ghcr.io` as before and writes that source into `docker-compose.yml`.
+- `update.sh` logs in before every pull from the registry, with the key of this installation: the key the running container uses (`GC_LICENSE_KEY`, else the key activated under Settings → License), else `GC_LICENSE_KEY` in `.env`. The key goes to Docker on stdin only — never on a command line or into the log. Docker keeps the login in `/root/.docker/config.json` (as with any `docker login`).
+- An install whose `docker-compose.yml` still names `ghcr.io/callmetechie/gatecontrol` is moved over by `update.sh` once it finds a licence key and the login and a pull succeed: only then is the image line rewritten (previous file: `docker-compose.yml.ghcr.bak`). Without a licence key nothing changes. A failed attempt is logged and retried after an hour; the update itself then runs from `ghcr.io` as before.
+- A `docker-compose.yml` that names the registry and whose login or pull fails ends the run as **failed** (dashboard: "Update failed"); the running version stays untouched.
+- Option B without a licence key: replace the image line with `ghcr.io/callmetechie/gatecontrol:latest`. Option C: tag the loaded image to match, e.g. `docker tag gatecontrol:latest ghcr.io/callmetechie/gatecontrol:latest`, and use the same line.
+
 ---
 
 ## 4. Configure `.env`
@@ -276,7 +290,7 @@ Expected:
 
 ```
 NAME          IMAGE                                       STATUS                   PORTS
-gatecontrol   ghcr.io/callmetechie/gatecontrol:latest     Up 2 minutes (healthy)
+gatecontrol   registry.activ8.dev/callmetechie/gatecontrol:latest     Up 2 minutes (healthy)
 ```
 
 The `(healthy)` badge means Docker's internal healthcheck on `/health` passed.
@@ -441,7 +455,7 @@ cd /opt/gatecontrol
 
 What it does:
 
-1. Pulls `ghcr.io/callmetechie/gatecontrol:latest` (a pull failure aborts).
+1. Pulls `:latest` of the image named in `docker-compose.yml` — `registry.activ8.dev/callmetechie/gatecontrol` after a `docker login` with the licence key, or `ghcr.io/callmetechie/gatecontrol` on installs without a licence key (see [Image source](#image-source-licence-registry)). A login or pull failure aborts; the running container stays untouched.
 2. Compares the **running container's image digest** against the `:latest` digest — *not* the `docker pull` output. (`docker pull` reporting "Image is up to date" is a no-op whenever `:latest` was already pulled locally while the container still runs an older image — which would otherwise skip the update silently.)
 3. Equal → logs `Already up to date` and exits 0 (no recreate).
 4. Different (or no container running yet) → `docker compose up -d --force-recreate --wait`, which blocks until the container's healthcheck passes. A broken image is therefore reported as a **failed deploy** (exit 1), not a silently unhealthy box.
@@ -467,7 +481,7 @@ The update **mode** is chosen in the server's **Settings → Updates** card. The
 - **Automatic** — every cron run compares digests and **deploys** whenever `:latest` differs from the running container. The server tracks each release within minutes, fully unattended.
 - **Manual** — every cron run only **polls** the `pending-update` flag written by the **"Update now"** button in the dashboard. No flag → it does nothing (no recreate, no churn). When you click "Update now", the flag is set and the next cron run (within 5 minutes) performs the deploy. This is why `*/5` is mandatory even in Manual mode: a slower interval delays your manual trigger by the full cron period.
 
-**Automatic rollback:** before each recreate, `update.sh` tags the running image as `ghcr.io/callmetechie/gatecontrol:rollback`. If the new image does not become healthy within `GC_WAIT_TIMEOUT`, it points `:latest` locally back at that image and recreates the container from it without pulling (`docker-compose.yml` stays unchanged). The dashboard then shows "Update … failed — previous version restored", and the script exits 1. The failed image ID is stored in `data/.auto-update-bad-image`; in Automatic mode that image is skipped until a newer `:latest` is published, so a broken release is not redeployed every 5 minutes. In Manual mode, "Update now" deliberately tries it again. If the rollback fails as well, the script exits 4, the dashboard shows "Update and rollback failed", and you have to step in (`docker compose ps`, `docker compose logs gatecontrol`). The `:rollback` tag keeps exactly one previous image on disk; the dangling-only prune never removes it.
+**Automatic rollback:** before each recreate, `update.sh` tags the running image as `<image>:rollback` (e.g. `registry.activ8.dev/callmetechie/gatecontrol:rollback`). If the new image does not become healthy within `GC_WAIT_TIMEOUT`, it points `:latest` locally back at that image and recreates the container from it without pulling (`docker-compose.yml` stays unchanged). The dashboard then shows "Update … failed — previous version restored", and the script exits 1. The failed image ID is stored in `data/.auto-update-bad-image`; in Automatic mode that image is skipped until a newer `:latest` is published, so a broken release is not redeployed every 5 minutes. In Manual mode, "Update now" deliberately tries it again. If the rollback fails as well, the script exits 4, the dashboard shows "Update and rollback failed", and you have to step in (`docker compose ps`, `docker compose logs gatecontrol`). The `:rollback` tag keeps exactly one previous image on disk; the dangling-only prune never removes it.
 
 **Maintenance window (Automatic mode):** in Settings → Updates you can restrict automatic deploys to a time window, e.g. 03:00–05:00 in `Europe/Berlin` (a window may span midnight, e.g. 23:00–02:00). The server writes it into `data/.auto-update-config.json`; outside the window `update.sh` still pulls the new image, logs `outside maintenance window` and reports the state `waiting_window` — the deploy happens on the first cron run inside the window. "Update now" deploys immediately regardless of the window. The time zone is read from the host's tzdata (`/usr/share/zoneinfo`); without it `date` falls back to UTC and the script logs a warning. The window needs the `update.sh` of GateControl 1.126 or newer — an older script ignores it and keeps deploying at any time.
 
@@ -483,7 +497,7 @@ If you already run `update.sh` from cron from a previous GateControl version, yo
 
 ```bash
 cd /opt/gatecontrol
-docker compose pull
+docker compose pull      # registry.activ8.dev: needs the docker login from §3 "Image source" once
 docker compose up -d
 ```
 
@@ -518,7 +532,7 @@ cp /path/to/old/.env /opt/gatecontrol/.env
 cat > /opt/gatecontrol/docker-compose.yml <<'EOF'
 services:
   gatecontrol:
-    image: ghcr.io/callmetechie/gatecontrol:latest
+    image: registry.activ8.dev/callmetechie/gatecontrol:latest   # without a licence key: ghcr.io/callmetechie/gatecontrol:latest
     container_name: gatecontrol
     network_mode: host
     cap_add:

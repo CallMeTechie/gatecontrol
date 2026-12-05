@@ -1,7 +1,11 @@
 #!/bin/bash
 set -e
 
-GHCR_IMAGE="ghcr.io/callmetechie/gatecontrol"
+# Release-Images: Lizenz-Registry von ACTIV.8 (Anmeldung mit dem Lizenz-
+# schluessel), ohne Lizenzschluessel wie bisher die GitHub Container Registry.
+ACTIV8_REPO="registry.activ8.dev/callmetechie/gatecontrol"
+GHCR_REPO="ghcr.io/callmetechie/gatecontrol"
+IMAGE="${ACTIV8_REPO}:latest"
 
 echo "=== GateControl Setup ==="
 echo ""
@@ -172,15 +176,73 @@ echo ""
 echo "Alle Voraussetzungen erfuellt."
 
 # ─── Docker-Image laden ────────────────────────────────
+# Lizenzschluessel fuer die Registry: GC_LICENSE_KEY aus einer vorhandenen
+# .env, sonst Abfrage (optional). Er geht nur ueber stdin an `docker login`,
+# nie auf die Kommandozeile, und wird nicht gespeichert (aktiviert wird die
+# Lizenz in der Oberflaeche unter Einstellungen > Lizenz).
+read_env_key() {
+  [ -f .env ] || return 0
+  sed -n 's/^[[:space:]]*GC_LICENSE_KEY[[:space:]]*=[[:space:]]*//p' .env | tail -n1 | tr -d '\r"'"'"
+}
+registry_login() { # $1=Lizenzschluessel
+  printf '%s\n' "$1" | docker login "${ACTIV8_REPO%%/*}" -u lizenz --password-stdin >/dev/null 2>&1
+}
+# docker-compose.yml auf die Quelle des geladenen Images stellen (nur die
+# Image-Zeile von gatecontrol; die alte Datei bleibt als .bak).
+compose_use() { # $1=Repository ohne Tag
+  local from to tmp
+  [ -f docker-compose.yml ] || return 0
+  if [ "$1" = "$ACTIV8_REPO" ]; then from='ghcr\.io/callmetechie/gatecontrol'; to="$ACTIV8_REPO"
+  else from='registry\.activ8\.dev/callmetechie/gatecontrol'; to="$GHCR_REPO"; fi
+  grep -Eq "^[[:space:]]+image:[[:space:]]*[\"']?${from}[:@]" docker-compose.yml || return 0
+  tmp=$(mktemp docker-compose.yml.XXXXXX)
+  cp -p docker-compose.yml "$tmp"
+  sed -E "/^[[:space:]]+image:/ s#${from}([:@])#${to}\\1#" docker-compose.yml > "$tmp"
+  cp -p docker-compose.yml docker-compose.yml.bak
+  mv -f "$tmp" docker-compose.yml
+  echo "  docker-compose.yml: Image-Quelle angepasst (vorher: docker-compose.yml.bak)."
+}
+
 echo ""
 if [ -f gatecontrol-image.tar.gz ]; then
   echo "Offline-Modus: Lade Image aus gatecontrol-image.tar.gz..."
   docker load < gatecontrol-image.tar.gz
+  IMAGE="${GHCR_REPO}:latest"
+  docker tag gatecontrol:latest "$IMAGE" 2>/dev/null || true
+  compose_use "$GHCR_REPO"
   echo "Image geladen."
 else
-  echo "Online-Modus: Lade Image von GitHub Container Registry..."
-  docker pull "${GHCR_IMAGE}:latest"
-  echo "Image geladen."
+  licence_key=$(read_env_key)
+  if [ -z "$licence_key" ]; then
+    echo "Mit Lizenzschluessel laedt GateControl seine Images aus der Lizenz-Registry"
+    echo "von ACTIV.8, ohne (Enter) wie bisher aus der GitHub Container Registry."
+    read -r -s -p "Lizenzschluessel (optional): " licence_key
+    echo ""
+  fi
+  if [ -n "$licence_key" ]; then
+    echo "Online-Modus: Anmeldung mit dem Lizenzschluessel, lade Image..."
+    if registry_login "$licence_key" && docker pull "$IMAGE"; then
+      echo "Image geladen."
+    else
+      echo "  WARNUNG: Anmeldung oder Download mit diesem Lizenzschluessel fehlgeschlagen"
+      echo "           (Schluessel falsch, Lizenz nicht aktiv?). Lade stattdessen aus der"
+      echo "           GitHub Container Registry; update.sh stellt spaeter selbst um,"
+      echo "           sobald die Lizenz in der Oberflaeche aktiviert ist."
+      IMAGE="${GHCR_REPO}:latest"
+    fi
+  else
+    IMAGE="${GHCR_REPO}:latest"
+  fi
+  unset licence_key
+  if [ "$IMAGE" = "${GHCR_REPO}:latest" ]; then
+    echo "Online-Modus: Lade Image aus der GitHub Container Registry..."
+    if ! docker pull "$IMAGE"; then
+      echo "Fehler: Das Image konnte nicht geladen werden. Es wurde nichts veraendert."
+      exit 1
+    fi
+    echo "Image geladen."
+  fi
+  compose_use "${IMAGE%:*}"
 fi
 echo ""
 
@@ -221,7 +283,7 @@ mkdir -p data
 if [ -f update.sh ]; then
   echo "update.sh vorhanden."
 else
-  for img in "${GHCR_IMAGE}:latest" gatecontrol:latest; do
+  for img in "$IMAGE" gatecontrol:latest; do
     if docker run --rm --entrypoint sh "$img" -c 'cat /app/update.sh' > update.sh.tmp 2>/dev/null \
        && [ -s update.sh.tmp ] && bash -n update.sh.tmp 2>/dev/null; then
       chmod 755 update.sh.tmp && mv -f update.sh.tmp update.sh
