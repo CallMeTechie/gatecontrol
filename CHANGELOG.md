@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.335.0] — 2026-12-05
+
+### Features
+- Updates, Downloads und Plugin-Katalog ausschließlich über ACTIV.8 (#615)
+
+---
+
 ## [1.334.2] — 2026-12-04
 
 ### Änderungen
