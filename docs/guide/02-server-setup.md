@@ -76,6 +76,7 @@ start with an empty database. The move is described in the FAQ:
 
    | Question of the script | What you enter |
    |---|---|
+   | `Lizenzschluessel (optional)` (licence key) | your GateControl licence key (not shown while typing), or Enter without a licence |
    | `Domain fuer das Web-Interface` (domain for the web interface) | your domain, e.g. `gate.example.com` |
    | `HTTPS verwenden? (J/n)` (use HTTPS?) | Enter (= yes) |
    | `Oeffentliche IP oder Domain fuer WireGuard` (public IP or domain for WireGuard) | Enter (= the same domain) |
@@ -208,6 +209,13 @@ cd /opt/gatecontrol
 ```
 
 If an update fails, `update.sh` brings back the previous version automatically.
+
+**Where updates come from:** with a licence key GateControl loads its images from
+the ACTIV.8 licence registry. `update.sh` logs in there before every update, with
+the key from “Settings” → “License”. Installations without a licence key keep
+loading from GitHub. `update.sh` moves an older installation over by itself once a
+licence is activated. If the login fails (licence expired or blocked), the dashboard
+shows “Update failed” and the running version stays.
 
 Whether there are updates is shown on the dashboard, in the “Updates” card
 right below the tiles. It has four fields: Server, Plugins, Gateways and Apps.

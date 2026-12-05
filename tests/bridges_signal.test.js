@@ -129,9 +129,9 @@ describe('the pins and the release docker-compose.yml', () => {
     });
   }
 
-  it('update.sh (marker 10) knows the repositories of Signal and Telegram', () => {
+  it('update.sh (marker 10 and later) knows the repositories of Signal and Telegram', () => {
     const s = fs.readFileSync(path.join(ROOT, 'update.sh'), 'utf8');
-    assert.match(s, /^# gc-update-sh: 10$/m);
+    assert.ok(Number((/^# gc-update-sh: (\d+)$/m.exec(s) || [])[1]) >= 10, 'marker 10 or later');
     assert.match(s, /signal\) echo 'dock\.mau\.dev\/mautrix\/signal' ;;/);
     assert.match(s, /telegram\) echo 'dock\.mau\.dev\/mautrix\/telegram' ;;/);
     assert.match(s, /core-relay\|whatsapp-relay\|signal-relay\|telegram-relay\) echo 'alpine\/socat' ;;/);

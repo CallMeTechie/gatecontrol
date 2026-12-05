@@ -1,6 +1,10 @@
 services:
   gatecontrol:
-    image: ghcr.io/callmetechie/gatecontrol:latest
+    # Licence registry of ACTIV.8 (a read-only proxy in front of ghcr.io, same tags):
+    # `docker login registry.activ8.dev -u lizenz --password-stdin` with the licence key
+    # as password — setup.sh and update.sh do that. Without a licence key setup.sh puts
+    # ghcr.io/callmetechie/gatecontrol here instead (INSTALL.md, "Image source").
+    image: registry.activ8.dev/callmetechie/gatecontrol:latest
     container_name: gatecontrol
     network_mode: host
     cap_add:

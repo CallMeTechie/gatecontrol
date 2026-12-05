@@ -12,6 +12,10 @@
 #   image_sh      content `docker run … cat /app/update.sh` serves (self-update);
 #                 missing → the run fails, as with an image without the file
 #   mounts        "<type>|<volume name>|<source>" of the container's /data mount
+#   key           licence key the container reports (`docker exec … node -e`);
+#                 present → the container counts as running
+#   login_fail    present → `docker login` fails; login_pw = what it got on stdin
+#   activ8_down   present → pulls from registry.activ8.dev fail
 # The script under test is a COPY in the sandbox ($SBX/update.sh): the
 # self-update replaces the file it runs from, which must never be the repo copy.
 # shellcheck disable=SC2015  # `cond && ok .. || no ..`: ok/no always return 0
@@ -37,13 +41,17 @@ newbox(){ # $1=running $2=remote latest $3=workdir label (__SELF__ = sandbox) [$
   cp "$ROOT/update.sh" "$SBX/update.sh"; chmod 755 "$SBX/update.sh"
   cat >"$SBX/bin/docker" <<'EOF'
 #!/usr/bin/env bash
-S="$SHIM_ST"; IMG=ghcr.io/callmetechie/gatecontrol:latest
+S="$SHIM_ST"; IMG="$(sed -n 's/^ *image: *//p' "$S/../docker-compose.yml" | head -n1)"
+case "$IMG" in *callmetechie/gatecontrol:*) ;; *) IMG=ghcr.io/callmetechie/gatecontrol:latest ;; esac
 echo "$*" >>"$S/calls"
 tf(){ printf '%s/tag_%s' "$S" "$(printf '%s' "$1" | tr '/:@' '___')"; }
 res(){ case "$1" in sha256:*) echo "$1" ;; *) cat "$(tf "$1")" 2>/dev/null ;; esac; }   # ref → image ID
 case "$1" in
   run) [ -f "$S/image_sh" ] || exit 1; cat "$S/image_sh"; exit 0 ;;   # --entrypoint sh <img> -c 'cat /app/update.sh'
-  pull) cat "$S/remote" >"$(tf "$2")"; exit 0 ;;
+  pull) case "$2" in registry.activ8.dev/*) [ -f "$S/activ8_down" ] && exit 1 ;; esac
+        cat "$S/remote" >"$(tf "$2")"; exit 0 ;;
+  login) cat >"$S/login_pw"; [ -f "$S/login_fail" ] && { echo "Error response from daemon: unauthorized"; exit 1; }; echo "Login Succeeded"; exit 0 ;;
+  exec) cat "$S/key" 2>/dev/null; exit 0 ;;
   tag) id="$(res "$2")"; [ -n "$id" ] || exit 1; echo "$id" >"$(tf "$3")"; exit 0 ;;
   image)
     case "$2" in
@@ -51,7 +59,7 @@ case "$1" in
                case "$*" in *Labels*) cat "$S/ver_$id" 2>/dev/null || echo "" ;; *) echo "$id" ;; esac; exit 0 ;;
       *) exit 0 ;;                                    # prune
     esac ;;
-  inspect) case "$*" in *Labels*) cat "$S/label" ;; *Mounts*) cat "$S/mounts" 2>/dev/null || true ;; *Image*) cat "$S/running" 2>/dev/null || true ;; esac; exit 0 ;;
+  inspect) case "$*" in *State.Running*) [ -f "$S/key" ] && echo true || echo false ;; *Labels*) cat "$S/label" ;; *Mounts*) cat "$S/mounts" 2>/dev/null || true ;; *Image*) cat "$S/running" 2>/dev/null || true ;; esac; exit 0 ;;
   compose)
     case "$*" in *--help*) [ -f "$S/pullflag" ] && echo "      --pull string   Pull image before running"; exit 0 ;; esac
     case "$*" in *" down"*) exit 0 ;; *" guacd") exit 0 ;; esac
@@ -389,6 +397,74 @@ printf '{"mode":"manual"}\n' >"$SBX/data/.auto-update-config.json"
 run >/dev/null
 { [ -f "$SBX/data/.auto-update-state.json" ] && [ ! -f "$SBX/vol/.auto-update-state.json" ]; } \
   && ok "GC_DATA_DIR overrides the detected volume" || no "GC_DATA_DIR override"
+rm -rf "$SBX"
+
+# ── image source ACTIV.8 (marker 11) ──
+A8=registry.activ8.dev/callmetechie/gatecontrol
+KEY='GATE-TEST-1234-ABCD'
+compose(){ printf 'services:\n  gatecontrol:\n    image: %s\n' "$1" >"$SBX/docker-compose.yml"; }
+nokey(){ ! grep -qF "$KEY" "$CALLS" && ! grep -qF "$KEY" "$SBX/log"; }
+
+# 32) ghcr.io install with a licence key → login (key on stdin), pull, compose rewritten, update from ACTIV.8
+newbox sha256:old sha256:new __SELF__; auto; compose "ghcr.io/callmetechie/gatecontrol:latest"; printf '%s' "$KEY" >"$SHIM_ST/key"
+code="$(run)"
+grep -qx 'login registry.activ8.dev -u lizenz --password-stdin' "$CALLS" && ok "a8: login with --password-stdin" || no "a8: login call"
+[ "$(cat "$SHIM_ST/login_pw" 2>/dev/null)" = "$KEY" ] && ok "a8: the key reaches docker on stdin" || no "a8: key on stdin"
+nokey && ok "a8: the key is neither on a command line nor in the log" || no "a8: key leaked"
+grep -q "image: $A8:latest" "$SBX/docker-compose.yml" && ok "a8: docker-compose.yml names ACTIV.8" || no "a8: compose not rewritten"
+grep -q 'image: ghcr.io/callmetechie/gatecontrol:latest' "$SBX/docker-compose.yml.ghcr.bak" && ok "a8: previous compose kept" || no "a8: no .ghcr.bak"
+{ [ "$code" = 0 ] && st | grep -q '"action":"updated"' && grep -qx "pull $A8:latest" "$CALLS"; } && ok "a8: updated from ACTIV.8" || no "a8: update (code=$code)"
+grep -q "^pull ghcr" "$CALLS" && no "a8: must not pull ghcr.io any more" || ok "a8: no ghcr.io pull"
+grep -qx "tag sha256:old $A8:rollback" "$CALLS" && ok "a8: rollback tag in the ACTIV.8 repo" || no "a8: rollback tag"
+rm -rf "$SBX"
+
+# 33) ghcr.io install without a licence key → nothing changes
+newbox sha256:old sha256:new __SELF__; auto; compose "ghcr.io/callmetechie/gatecontrol:latest"
+code="$(run)"
+grep -q '^login' "$CALLS" && no "nokey: must not log in" || ok "nokey: no login"
+{ [ "$code" = 0 ] && grep -qx "pull $LATEST" "$CALLS" && grep -q 'image: ghcr.io/' "$SBX/docker-compose.yml" && [ ! -e "$SBX/docker-compose.yml.ghcr.bak" ]; } \
+  && ok "nokey: stays on ghcr.io, compose untouched" || no "nokey (code=$code)"
+rm -rf "$SBX"
+
+# 34) key in .env, login refused → stays on ghcr.io, retried only after an hour
+newbox sha256:old sha256:new __SELF__; auto; compose "ghcr.io/callmetechie/gatecontrol:latest"
+printf 'GC_SECRET=x\nGC_LICENSE_KEY="%s"\n' "$KEY" >"$SBX/.env"; : >"$SHIM_ST/login_fail"
+code="$(run)"
+[ "$(cat "$SHIM_ST/login_pw" 2>/dev/null)" = "$KEY" ] && ok "env: key read from .env" || no "env: key from .env"
+{ [ "$code" = 0 ] && grep -qx "pull $LATEST" "$CALLS" && grep -q 'image: ghcr.io/' "$SBX/docker-compose.yml"; } \
+  && ok "env: login refused → update from ghcr.io as before" || no "env: fallback (code=$code)"
+grep -q 'stays ghcr.io' "$SBX/log" && nokey && ok "env: clear note, no key in the log" || no "env: note"
+: >"$CALLS"; run >/dev/null
+grep -q '^login' "$CALLS" && no "env: retried within the hour" || ok "env: no new login within the hour"
+rm -rf "$SBX"
+
+# 35) ACTIV.8 compose, login refused → failed, nothing pulled or recreated
+newbox sha256:old sha256:new __SELF__; auto; compose "$A8:latest"; printf '%s' "$KEY" >"$SHIM_ST/key"; : >"$SHIM_ST/login_fail"
+code="$(run)"
+{ [ "$code" = 1 ] && st | grep -q '"action":"failed"'; } && ok "a8 login fail: run fails" || no "a8 login fail (code=$code)"
+{ ! grep -q '^pull' "$CALLS" && ! grep -q '^compose up' "$CALLS" && [ "$(cat "$SHIM_ST/running")" = sha256:old ]; } \
+  && ok "a8 login fail: running container untouched" || no "a8 login fail: something changed"
+grep -q 'cannot log in at registry.activ8.dev' "$SBX/log" && ok "a8 login fail: clear message" || no "a8 login fail: message"
+rm -rf "$SBX"
+
+# 36) ACTIV.8 compose, pull fails → failed, running container untouched
+newbox sha256:old sha256:new __SELF__; auto; compose "$A8:latest"; printf '%s' "$KEY" >"$SHIM_ST/key"; : >"$SHIM_ST/activ8_down"
+code="$(run)"
+{ [ "$code" = 1 ] && ! grep -q '^compose up' "$CALLS" && [ "$(cat "$SHIM_ST/running")" = sha256:old ]; } \
+  && ok "a8 pull fail: failed, nothing recreated" || no "a8 pull fail (code=$code)"
+rm -rf "$SBX"
+
+# 37) ghcr.io install, key fine but ACTIV.8 pull fails → stays on ghcr.io
+newbox sha256:old sha256:new __SELF__; auto; compose "ghcr.io/callmetechie/gatecontrol:latest"; printf '%s' "$KEY" >"$SHIM_ST/key"; : >"$SHIM_ST/activ8_down"
+code="$(run)"
+{ [ "$code" = 0 ] && grep -q 'image: ghcr.io/' "$SBX/docker-compose.yml" && [ ! -e "$SBX/docker-compose.yml.ghcr.bak" ] && st | grep -q '"action":"updated"'; } \
+  && ok "a8 down: stays on ghcr.io and updates from there" || no "a8 down (code=$code)"
+rm -rf "$SBX"
+
+# 38) GC_IMAGE set explicitly → no login, no rewrite
+newbox sha256:old sha256:new __SELF__; auto; compose "ghcr.io/callmetechie/gatecontrol:latest"; printf '%s' "$KEY" >"$SHIM_ST/key"
+GC_IMAGE="$LATEST" run >/dev/null
+{ ! grep -q '^login' "$CALLS" && grep -q 'image: ghcr.io/' "$SBX/docker-compose.yml"; } && ok "GC_IMAGE: no login, no rewrite" || no "GC_IMAGE override"
 rm -rf "$SBX"
 
 echo "update_sh.test.sh: $PASS passed, $FAIL failed"

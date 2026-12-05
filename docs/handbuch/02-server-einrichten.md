@@ -76,6 +76,7 @@ sonst startet er mit leerer Datenbank. Den Umzug beschreibt die FAQ:
 
    | Frage des Skripts | Was du eingibst |
    |---|---|
+   | `Lizenzschluessel (optional)` | dein GateControl-Lizenzschlüssel (wird nicht angezeigt) oder Enter ohne Lizenz |
    | `Domain fuer das Web-Interface` | deine Domain, z. B. `gate.example.com` |
    | `HTTPS verwenden? (J/n)` | Enter (= Ja) |
    | `Oeffentliche IP oder Domain fuer WireGuard` | Enter (= dieselbe Domain) |
@@ -209,6 +210,14 @@ cd /opt/gatecontrol
 ```
 
 Klappt ein Update nicht, stellt `update.sh` die vorige Version automatisch wieder her.
+
+**Woher die Updates kommen:** Mit Lizenzschlüssel lädt GateControl seine Images
+aus der Lizenz-Registry von ACTIV.8. `update.sh` meldet sich dort vor jedem Update
+selbst an, mit dem Schlüssel aus „Einstellungen“ → „Lizenz“. Installationen ohne
+Lizenzschlüssel laden weiter von GitHub. Eine ältere Installation stellt `update.sh`
+von selbst um, sobald eine Lizenz aktiviert ist. Scheitert die Anmeldung (Lizenz
+abgelaufen oder gesperrt), meldet das Dashboard „Update fehlgeschlagen“ und die
+laufende Version bleibt.
 
 Ob es Updates gibt, zeigt das Dashboard in der Karte „Updates“ direkt unter den
 Kacheln. Sie hat vier Felder: Server, Plugins, Gateways und Apps. Ist alles
