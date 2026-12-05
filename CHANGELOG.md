@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.335.1] — 2026-12-05
+
+### Fixes
+- callmetechie.de nicht mehr als Fallback des Lizenzservers (#616)
+
+---
+
 ## [1.335.0] — 2026-12-05
 
 ### Features
