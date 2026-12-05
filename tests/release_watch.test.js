@@ -99,7 +99,7 @@ describe('releaseWatch', () => {
     assert.equal(maxRunning, 1, 'never two requests at once');
     const s = svc.get('server');
     assert.equal(s.version, '1.270.0');
-    assert.equal(s.url, 'https://github.com/CallMeTechie/gatecontrol/releases/tag/v1.270.0');
+    assert.equal(s.url, null, 'no link to a release page: the update source has none');
     assert.ok(s.checked_at >= before && s.failed === false);
     assert.equal(svc.latestVersion('android'), '1.17.2');
     assert.equal(svc.latestVersion('pro', 'beta'), '1.17.2');
@@ -174,7 +174,7 @@ describe('releaseWatch', () => {
     assert.equal(svc.get('pro', 'beta').version, '1.270.0');
   });
 
-  it('only a release page on github.com is kept as link', async () => {
+  it('never a link to a release page (neither GitHub nor anything else)', async () => {
     answer = () => ({ ok: true, data: { tag_name: 'v1.2.3', html_url: 'https://evil.example/releases/tag/v1.2.3' } });
     await svc.refresh(['server:stable']);
     assert.deepEqual([svc.get('server').version, svc.get('server').url], ['1.2.3', null]);
@@ -271,7 +271,7 @@ describe('releaseWatch', () => {
 
 describe('fetchReleaseResult (the fetch the update routes and the watch share)', () => {
   const update = require('../src/routes/api/client/update');
-  const { fetchReleaseResult, fetchLatestRelease, RELEASE_REPOS } = update._internals;
+  const { fetchReleaseResult, fetchLatestRelease, RELEASE_PRODUCTS } = update._internals;
   const realGet = https.get;
   let routes;
   let requests;
@@ -292,14 +292,14 @@ describe('fetchReleaseResult (the fetch the update routes and the watch share)',
     });
     return req;
   }
-  const SERVER_URL = `https://api.github.com/repos/${RELEASE_REPOS.server}/releases/latest`;
+  const SERVER_URL = `https://dl.activ8.dev/callmetechie/${RELEASE_PRODUCTS.server}/stable/latest.json`;
 
   beforeEach(() => { update._resetCache(); routes = {}; requests = []; https.get = fakeGet; });
   afterEach(() => { https.get = realGet; update._resetCache(); });
 
-  it('asks the server repository for "server" and answers { ok, data }', async () => {
-    assert.equal(RELEASE_REPOS.server, 'CallMeTechie/gatecontrol');
-    routes[SERVER_URL] = { body: JSON.stringify({ tag_name: 'v1.270.0' }) };
+  it('asks the update source (latest.json of "gatecontrol") for "server" and answers { ok, data }', async () => {
+    assert.equal(RELEASE_PRODUCTS.server, 'gatecontrol');
+    routes[SERVER_URL] = { body: JSON.stringify({ product: 'gatecontrol', version: '1.270.0', files: [] }) };
     const r = await fetchReleaseResult('server', 'stable');
     assert.equal(r.ok, true);
     assert.equal(r.data.tag_name, 'v1.270.0');
@@ -310,9 +310,11 @@ describe('fetchReleaseResult (the fetch the update routes and the watch share)',
     assert.equal((await fetchLatestRelease('server', 'stable')).tag_name, 'v1.270.0');
   });
 
-  it('names the failure: HTTP status, no connection, not JSON', async () => {
+  it('names the failure: HTTP status, nothing published, no connection, not JSON', async () => {
     routes[SERVER_URL] = { status: 503 };
     assert.deepEqual(await fetchReleaseResult('server', 'stable'), { ok: false, data: null, reason: 'http_503' });
+    routes[SERVER_URL] = { status: 404 };
+    assert.deepEqual(await fetchReleaseResult('server', 'stable'), { ok: false, data: null, reason: 'not_published' });
     delete routes[SERVER_URL];
     assert.deepEqual(await fetchReleaseResult('server', 'stable'), { ok: false, data: null, reason: 'unreachable' });
     routes[SERVER_URL] = { body: '<html>' };
@@ -320,17 +322,18 @@ describe('fetchReleaseResult (the fetch the update routes and the watch share)',
     assert.equal(await fetchLatestRelease('server', 'stable'), null, 'the old form still answers null');
   });
 
-  it('a used-up rate limit hands back the last release with ok: false and asks nothing', async () => {
-    routes[SERVER_URL] = { body: JSON.stringify({ tag_name: 'v1.270.0' }) };
+  it('a 429 of the update source is rate_limited; a 304 keeps the cached release', async () => {
+    routes[SERVER_URL] = { body: JSON.stringify({ version: '1.270.0', files: [] }), headers: { etag: '"e1"' } };
     await fetchReleaseResult('server', 'stable');
     update._expireReleasesForTest();
-    routes[SERVER_URL] = { status: 403, headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(Math.floor(Date.now() / 1000) + 600) } };
+    routes[SERVER_URL] = { status: 304 };
+    const kept = await fetchReleaseResult('server', 'stable');
+    assert.deepEqual([kept.ok, kept.data.tag_name], [true, 'v1.270.0']);
+    update._expireReleasesForTest();
+    routes[SERVER_URL] = { status: 429 };
     const limited = await fetchReleaseResult('server', 'stable');
-    assert.deepEqual([limited.ok, limited.reason, limited.data.tag_name], [false, 'rate_limited', 'v1.270.0']);
-    const n = requests.length;
-    const again = await fetchReleaseResult('server', 'stable');
-    assert.deepEqual([again.ok, again.reason], [false, 'rate_limited']);
-    assert.equal(requests.length, n, 'no request while the limit is used up');
+    assert.deepEqual([limited.ok, limited.reason], [false, 'rate_limited']);
+    assert.ok(requests.every((u) => { const x = new URL(u); return x.protocol === 'https:' && x.hostname === 'dl.activ8.dev'; }), 'only the update source is asked');
   });
 });
 
@@ -355,7 +358,7 @@ describe('gatewayRelease.getStatus', () => {
 
   it('a successful check sets the time, a failed one says so and keeps the version', async () => {
     const svc = freshGw();
-    svc._setTransport(async () => ({ status: 200, body: JSON.stringify({ tag_name: 'v1.31.0' }) }));
+    svc._setTransport(async () => ({ status: 200, body: JSON.stringify({ version: '1.31.0', files: [] }) }));
     const before = Date.now();
     svc._fetchLatest();
     await new Promise((r) => setImmediate(r));
@@ -368,7 +371,7 @@ describe('gatewayRelease.getStatus', () => {
     s = svc.getStatus();
     assert.deepEqual([s.version, s.failed], ['1.31.0', true]);
     assert.ok(s.failed_at >= before);
-    svc._setTransport(async () => ({ status: 200, body: JSON.stringify({ tag_name: 'v1.31.1' }) }));
+    svc._setTransport(async () => ({ status: 200, body: JSON.stringify({ version: '1.31.1', files: [] }) }));
     svc._resetBackoff();
     svc._fetchLatest();
     await new Promise((r) => setImmediate(r));

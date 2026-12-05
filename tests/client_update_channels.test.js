@@ -7,7 +7,7 @@
 //   - the check and the client API record the reported client version
 //   - /api/v1/settings/client-updates (admin session only) and the
 //     update_channel field on PUT /api/v1/peers/:id
-// GitHub is simulated by replacing https.get.
+// The update source (ACTIV.8 latest.json per channel) is simulated by replacing https.get.
 
 const crypto = require('node:crypto');
 process.env.GC_ENCRYPTION_KEY = process.env.GC_ENCRYPTION_KEY || crypto.randomBytes(32).toString('hex');
@@ -20,25 +20,21 @@ const { PassThrough } = require('node:stream');
 const supertest = require('supertest');
 const { setup, teardown, getAgent, getCsrf } = require('./helpers/setup');
 
-const PRO_REPO = 'CallMeTechie/GateControl-Pro-Client';
-const LATEST_URL = `https://api.github.com/repos/${PRO_REPO}/releases/latest`;
-const LIST_URL = `https://api.github.com/repos/${PRO_REPO}/releases?per_page=30`;
+const DL = 'https://dl.activ8.dev/callmetechie/gatecontrol-client-pro';
+const LATEST_URL = `${DL}/stable/latest.json`;
+// beta = the newest version of all, stable or beta (ACTIV.8 picks it, drafts never published)
+const LIST_URL = `${DL}/beta/latest.json`;
 
-function rel(tag, { id, prerelease = false, draft = false } = {}) {
+/** latest.json of ACTIV.8 for one version. */
+function rel(tag, { prerelease = false } = {}) {
   const v = tag.replace(/^v/, '');
   return {
-    id: id || Number(v.replace(/\D/g, '')),
-    tag_name: tag,
-    prerelease,
-    draft,
-    body: `notes ${tag}`,
-    assets: [{
-      id: 1, name: `GateControl.Pro.Client.Setup.${v}.exe`, size: 10,
-      url: `https://api.github.com/repos/x/releases/assets/${v}`,
-      browser_download_url: `https://github.com/${PRO_REPO}/releases/download/${tag}/GateControl.Pro.Client.Setup.${v}.exe`,
-    }],
+    product: 'gatecontrol-client-pro', version: v, status: prerelease ? 'beta' : 'stable', released_at: '2026-12-01T10:00:00.000Z',
+    license_required: false, notes: `notes ${tag}`,
+    files: [{ platform: 'windows', platform_label: 'Windows', name: `GateControl.Pro.Client.Setup.${v}.exe`, size: 10, checksum: null, url: `${DL}/${v}/windows`, public: true }],
   };
 }
+const fileUrl = (v) => `${DL}/${v}/GateControl.Pro.Client.Setup.${v}.exe`;
 
 let app;
 let routes;
@@ -96,14 +92,7 @@ beforeEach(() => {
   delete process.env.GC_CLIENT_GITHUB_TOKEN;
   routes = {
     [LATEST_URL]: { body: JSON.stringify(rel('v1.22.0')) },
-    [LIST_URL]: {
-      body: JSON.stringify([
-        rel('v1.24.0', { draft: true }),            // drafts never count
-        rel('v1.23.0', { prerelease: true }),
-        rel('v1.22.0'),
-        rel('v1.23.0-rc.1', { id: 5, prerelease: true }),
-      ]),
-    },
+    [LIST_URL]: { body: JSON.stringify(rel('v1.23.0', { prerelease: true })) },
   };
   requests = [];
   https.get = fakeGet;
@@ -135,7 +124,7 @@ describe('update check: channels', () => {
     assert.equal(res.body.version, '1.22.0');
   });
 
-  it('peer assigned to beta gets the newest release incl. pre-releases, never drafts', async () => {
+  it('peer assigned to beta gets the newest release incl. pre-releases (beta/latest.json)', async () => {
     const peerId = seedPeer('beta-peer');
     clientUpdates.setPeerChannel(peerId, 'beta');
     const res = await check('version=1.22.0&platform=windows&client=pro', tokenFor(peerId));
@@ -206,18 +195,17 @@ describe('update check: minimum version', () => {
 });
 
 describe('download follows the assigned channel', () => {
-  it('private repo proxy resolves the beta release for a beta peer', async () => {
-    process.env.GC_CLIENT_GITHUB_TOKEN = 'ghp_test';
+  it('/download redirects a beta peer to the installer of the beta release at the update source', async () => {
+    process.env.GC_CLIENT_GITHUB_TOKEN = 'ghp_test'; // ignored: no proxy any more
     const peerId = seedPeer('dl-beta');
     clientUpdates.setPeerChannel(peerId, 'beta');
-    const asset = rel('v1.23.0').assets[0];
-    routes[asset.url] = { body: '0123456789' }; // asset.size bytes
     const res = await supertest(app)
       .get('/api/v1/client/update/download?client=pro')
       .set('X-API-Token', tokenFor(peerId));
-    assert.equal(res.status, 200);
+    assert.equal(res.status, 302);
+    assert.equal(res.headers.location, fileUrl('1.23.0'));
     assert.ok(requests.some(r => r.url === LIST_URL));
-    assert.ok(requests.some(r => r.url === asset.url));
+    assert.ok(requests.every(r => !r.headers.Authorization));
   });
 });
 

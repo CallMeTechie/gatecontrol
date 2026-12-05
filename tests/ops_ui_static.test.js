@@ -110,8 +110,13 @@ describe('ops UI: templates', () => {
       'st-au-trigger', 'st-ush-cmds', 'st-ush-cmd', 'st-au-mail']) {
       assert.ok(hasId(id), id);
     }
-    assert.match(SETTINGS_TPL, /curl -fsSLO https:\/\/raw\.githubusercontent\.com\/CallMeTechie\/gatecontrol\/master\/update\.sh/);
-    assert.ok(read('INSTALL.md').includes('curl -fsSLO https://raw.githubusercontent.com/CallMeTechie/gatecontrol/master/update.sh'), 'same command as the install guide');
+    // update.sh from the update source (ACTIV.8, the fixed link of the newest one) — the commands are
+    // copied by a button, never shown (no server addresses on the page)
+    const UPDATE_SH = 'https://dl.activ8.dev/callmetechie/gatecontrol/latest/update.sh';
+    assert.ok(SETTINGS_TPL.includes(`curl -fsSLO {{ updateShUrl or '${UPDATE_SH}' }}`));
+    assert.match(SETTINGS_TPL, /<pre class="st-pre" id="st-ush-cmd" hidden>/);
+    assert.equal(SETTINGS_TPL.indexOf('githubusercontent'), -1, 'no GitHub address in the template');
+    for (const f of ['INSTALL.md', 'INSTALL.de.md']) assert.ok(read(f).includes(`curl -fsSLO ${UPDATE_SH}`), f + ': same command as the install guide');
   });
   it('dashboard: hidden "Was ist neu" strip before the health tiles', () => {
     const strip = DASH_TPL.indexOf('id="whats-new"');

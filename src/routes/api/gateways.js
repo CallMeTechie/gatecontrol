@@ -185,7 +185,8 @@ router.get('/', (req, res) => {
 /**
  * GET /api/v1/gateways/releases[?refresh=1][&offset=N&limit=N[&through=X.Y.Z]] — what
  * changed in each gateway release (services/gatewayReleaseNotes.js: the GitHub
- * releases of the gateway repository, cached, offline-safe). The page marks the
+ * releases of the gateway repository, cached, offline-safe — the list stays with GitHub
+ * for now, ACTIV.8 names only the newest notes). The page marks the
  * version a gateway runs. A page of the list (newest first): `limit` versions from
  * `offset` on (a single one left over is taken along, gateway-docs-kit.js pageEnd),
  * the first page reaching down to the version `through` (the installed one) —
@@ -430,9 +431,13 @@ router.get('/:id/discovered', (req, res) => {
 // Creation itself is POST /api/v1/peers { is_gateway, platform } (same rights,
 // CSRF and licence checks as before); these endpoints serve the steps after it.
 
-/** Static facts for the assistant: Pi image of the latest release, Imager list, Smart Home plugin. */
+/**
+ * Static facts for the assistant: Pi image of the latest release, Imager list, Smart Home plugin.
+ * The links (Imager list, Proxmox installer) are the fixed ones of the update source
+ * (services/delivery.js) — the page only ever copies them, it never shows them.
+ */
 router.get('/setup-info', (req, res) => {
-  const kit = require('../../../public/js/gateway-kit');
+  const delivery = require('../../services/delivery');
   const rel = require('../../services/gatewayRelease');
   const wizard = require('../../services/gatewayWizard');
   let plugin = null;
@@ -443,8 +448,8 @@ router.get('/setup-info', (req, res) => {
     ok: true,
     latest_version: rel.getLatestVersion() || null,
     rpi_image: rel.getRpiImage(),
-    releases_url: kit.RELEASES_URL,
-    imager_repo_url: kit.IMAGER_REPO_URL,
+    imager_repo_url: delivery.latestFileUrl(delivery.PRODUCTS.gateway, 'gatecontrol-rpi-imager.json'),
+    install_script_url: delivery.latestFileUrl(delivery.PRODUCTS.gateway, 'install-pve.sh'),
     dns_domain: (config.dns && config.dns.domain) || null,
     smarthome: { installed: !!plugin, plugin_url: plugin ? `/plugins/${wizard.SMARTHOME_PLUGIN}` : null },
   });

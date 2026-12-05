@@ -148,8 +148,11 @@ module.exports = (ctx) => {
       step('after creation the address continues the set-up (#setup/<id>)', page.url().endsWith('#setup/' + GW.nas), page.url());
 
       // ── Step 3 (Pi) ──
-      const imgHref = await page.getAttribute('#gwz-pi-image', 'href');
-      step('Pi image links to the gateway releases', /^https:\/\/github\.com\/CallMeTechie\/gatecontrol-gateway\/releases\//.test(imgHref || ''), imgHref);
+      // the test server never asks the update source: no Pi image known → no link, the note instead (no release page)
+      const imgShown = await page.isVisible('#gwz-pi-image');
+      const imgMissing = await page.isVisible('#gwz-pi-image-missing');
+      step('no Pi image known: no download link, the note "update source not reachable" instead', !imgShown && imgMissing,
+        JSON.stringify({ imgShown, imgMissing }));
       // the handbook inside the app, chapter 3.3 of this gateway's handbook (gateway-docs.js), in a new tab
       const piGuide = await page.$eval('section[data-platform="rpi"] a[data-guide="gw.rpi"]', (x) => ({ href: x.href, target: x.target })).catch(() => ({}));
       step('Pi instructions link to the handbook inside the app (chapter 3.3 of this gateway)', piGuide.href === BASE + '/gateways#gw/' + GW.nas + '/handbook/3-3-raspberry-pi' && piGuide.target === '_blank', piGuide.href);
@@ -164,8 +167,12 @@ module.exports = (ctx) => {
           && await stepShown(page, 3, 'rpi'), hbPage.url());
         await hbPage.close();
       }
-      step('Imager repository URL in the collapsed block',
-        (await page.textContent('#gwz-imager-url')) === 'https://github.com/CallMeTechie/gatecontrol-gateway/releases/latest/download/gatecontrol-rpi-imager.json');
+      // the Imager list at the update source: copied by "Copy address", never shown as text
+      const imager = await page.$eval('#gwz-imager-url', (x) => ({ text: x.textContent, hidden: x.hidden, shown: !!x.getClientRects().length,
+        btn: (x.parentElement.querySelector('[data-gwz-copy="gwz-imager-url"]') || {}).textContent })).catch(() => ({}));
+      step('Imager repository URL: from the update source, only copied ("Copy address"), never shown',
+        imager.text === 'https://dl.activ8.dev/callmetechie/gatecontrol-gateway/latest/gatecontrol-rpi-imager.json' && imager.hidden === true && !imager.shown
+        && /Copy address|Adresse kopieren/.test(imager.btn || ''), JSON.stringify(imager));
       const zip = await download(page, '#gwz-pi-setup');
       let entries = [];
       try { entries = unzip(zip.data); } catch (e) { step('gatecontrol-setup.zip unpacks', false, String(e)); }

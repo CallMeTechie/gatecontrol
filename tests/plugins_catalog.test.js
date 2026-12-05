@@ -25,7 +25,8 @@ const de = require('../src/i18n/de.json');
 let app, agent, csrf, plugins, catalog, runtime, db;
 const API = '/api/v1/plugin-catalog';
 const PAPI = '/api/v1/plugins';
-const GH = 'https://github.com/CallMeTechie/gatecontrol-plugins/releases/download';
+// the packages at the update source (ACTIV.8): …/gatecontrol-plugins/files/<package> → 302 to the release storage
+const GH = 'https://dl.activ8.dev/callmetechie/gatecontrol-plugins/files';
 const CDN = 'https://release-assets.githubusercontent.com/github-production-release-asset/1';
 const helloManifest = JSON.parse(fs.readFileSync(path.join(HELLO, 'plugin.json'), 'utf8'));
 
@@ -35,7 +36,7 @@ function entry(id, version, buf, extra = {}) {
   return {
     schema: 1, id, name: { de: 'Hallo Welt', en: 'Hello World' }, description: { de: 'Beispiel', en: 'Example' }, publisher: 'GateControl Tests',
     version, prerelease: false, gatecontrol: '>=1.0.0', license_required: false, file: `${id}-${version}.gcplugin`,
-    size: buf ? buf.length : 1000, sha256: buf ? sha(buf) : 'a'.repeat(64), url: `${GH}/${id}-v${version}/${id}-${version}.gcplugin`,
+    size: buf ? buf.length : 1000, sha256: buf ? sha(buf) : 'a'.repeat(64), url: `${GH}/${id}-${version}.gcplugin`,
     signature: { alg: 'Ed25519', key_id: '0000000000000000', public_key: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=' },
     tag: `${id}-v${version}`, release_url: `https://github.com/CallMeTechie/gatecontrol-plugins/releases/tag/${id}-v${version}`,
     published_at: '2026-10-01T10:00:00.000Z', ...extra,
@@ -51,8 +52,8 @@ function doc(byId) {
 }
 
 // ─── Stubbed network ────────────────────────────
-// routes: href → { status, location?, body? } — package urls on github.com
-// answer 302 to the CDN like the real release downloads do.
+// routes: href → { status, location?, body? } — package urls at the update source
+// answer 302 to the release storage like the real downloads do.
 const routes = new Map();
 const fetched = [];
 function serveCatalog(d) {
@@ -101,7 +102,7 @@ describe('catalogue validation', () => {
     const p = cat.plugins.get('gatecontrol-midea');
     assert.deepEqual(p.versions.map((v) => v.version), ['1.0.1', '1.0.0']);
     assert.deepEqual(p.name, { de: 'Hallo Welt', en: 'Hello World' });
-    assert.equal(p.versions[0].url, `${GH}/gatecontrol-midea-v1.0.1/gatecontrol-midea-1.0.1.gcplugin`);
+    assert.equal(p.versions[0].url, `${GH}/gatecontrol-midea-1.0.1.gcplugin`);
     assert.equal('signature' in p.versions[0], false, 'the catalogue signature fields are not carried on');
   });
   it('bad schema', () => {
@@ -132,7 +133,7 @@ describe('catalogue validation', () => {
     d2.plugins['gatecontrol-midea'].versions[1].id = 'gatecontrol-skoda';
     invalid(d2);
   });
-  it('bad host: package urls must be https on github.com / the release CDN', () => {
+  it('bad host: package urls must be https on the update source / the release storage', () => {
     for (const url of ['http://github.com/x.gcplugin', 'https://evil.example/x.gcplugin', 'https://github.com.evil.example/x.gcplugin',
       'https://user:pw@github.com/x.gcplugin', 'https://github.com:8443/x.gcplugin', 'file:///etc/passwd', 'not a url']) {
       const d = ok();
@@ -235,7 +236,7 @@ describe('download (stubbed transport)', () => {
     buf = helloPackage();
   });
 
-  it('follows github.com → release CDN, checks the sha256, returns the bytes', async () => {
+  it('follows the update source → release storage, checks the sha256, returns the bytes', async () => {
     const e = entry('hello', '1.0.0', buf);
     serveCatalog(doc({ hello: [e] }));
     servePackage(e, buf);
@@ -255,6 +256,21 @@ describe('download (stubbed transport)', () => {
     servePackage(e, buf);
     await assert.rejects(catalog.download('hello', '1.0.0', GCV), (err) => err.code === 'catalog_too_large');
   });
+  it('GC_PLUGIN_CATALOG_URL as a list: the next one when the first fails — never GitHub', async () => {
+    const e = entry('hello', '1.0.0', buf);
+    const own = 'https://own.example/catalog.json';
+    process.env.GC_PLUGIN_CATALOG_URL = `${own}, ${catalog.DEFAULT_URL}`;
+    try {
+      routes.set(own, { status: 503 });
+      serveCatalog(doc({ hello: [e] }));
+      catalog._reset(); stub();
+      fetched.length = 0;
+      const cat = await catalog.get({ refresh: true });
+      assert.ok(cat);
+      assert.deepEqual(fetched, [own, catalog.DEFAULT_URL]);
+      assert.equal(catalog.isDefault(catalog.catalogUrl()), false, 'an own list counts as own catalogue');
+    } finally { delete process.env.GC_PLUGIN_CATALOG_URL; routes.delete(own); }
+  });
   it('a redirect to a host that is not allowed (or to http, or in a loop) is refused — the host is never asked', async () => {
     const e = entry('hello', '1.0.0', buf);
     serveCatalog(doc({ hello: [e] }));
@@ -262,7 +278,7 @@ describe('download (stubbed transport)', () => {
       routes.set(e.url, { status: 302, location });
       fetched.length = 0;
       await assert.rejects(catalog.download('hello', '1.0.0', GCV), (err) => err.code === 'catalog_redirect', location);
-      assert.ok(!fetched.some((u) => !/^https:\/\/github\.com\//.test(u)), fetched.join(' '));
+      assert.ok(fetched.every((u) => { const x = new URL(u); return x.protocol === 'https:' && x.hostname === 'dl.activ8.dev'; }), fetched.join(' '));
     }
     routes.set(e.url, { status: 302, location: e.url });
     await assert.rejects(catalog.download('hello', '1.0.0', GCV), (err) => err.code === 'catalog_redirect');

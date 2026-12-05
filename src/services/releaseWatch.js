@@ -9,8 +9,9 @@
 // refreshed in the background, never on the caller's time. One hour between
 // checks, after a failure 30 s doubling up to 30 min. The fetch itself is the
 // one the client update routes use (routes/api/client/update.js
-// fetchReleaseResult: ETag, rate limit, redirects on GitHub's hosts) — no
-// second GitHub client here.
+// fetchReleaseResult: latest.json of the product at ACTIV.8,
+// services/delivery.js) — no second client here. There is no link to a
+// release page any more (`url` stays null): the update source has none.
 //
 // There is no timer: refresh() is called by the readers (the dashboard card,
 // once after the start by init()). Entries are fetched one after another.
@@ -55,11 +56,6 @@ function normalizeTag(tag) {
   return VERSION_RE.test(v) ? v : null;
 }
 
-/** Only a link to a release page on github.com is handed to the browser. */
-function releaseUrl(u) {
-  return typeof u === 'string' && u.length <= 300 && /^https:\/\/github\.com\/[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}\/releases\/tag\/[A-Za-z0-9_.+-]{1,80}$/.test(u) ? u : null;
-}
-
 function blank() {
   return { version: null, url: null, checkedAt: 0, fetchedAt: 0, attemptAt: 0, failedAt: 0, reason: null, failures: 0, backoffMs: 0, nextTryAt: 0 };
 }
@@ -87,7 +83,7 @@ function loadPersisted(now = Date.now()) {
     const checkedAt = Number.isFinite(r.checkedAt) && r.checkedAt > 0 && r.checkedAt <= now ? r.checkedAt : 0;
     const e = entry(key);
     e.version = version;
-    e.url = releaseUrl(r.url);
+    e.url = null; // links to a release page (GitHub) of older versions are not handed on
     e.checkedAt = checkedAt;
     persisted.set(key, { version, url: e.url, checkedAt });
   }
@@ -145,9 +141,9 @@ async function fetchOne(key, fn) {
   try { r = await fn(product, channel); } catch (err) { r = { ok: false, data: null, reason: 'unreachable', err: err && err.message }; }
   const now = Date.now();
   if (!r || !r.ok) return noteFailure(e, r && r.reason, now);
-  // GitHub answered: a repository without a (readable) release keeps the version it had
+  // the update source answered: a product without a release keeps the version it had
   const version = r.data ? normalizeTag(r.data.tag_name) : null;
-  if (version) { e.version = version; e.url = releaseUrl(r.data.html_url); }
+  if (version) { e.version = version; e.url = null; }
   e.fetchedAt = now;
   e.checkedAt = now;
   e.failedAt = 0; e.reason = null; e.failures = 0; e.backoffMs = 0; e.nextTryAt = 0;

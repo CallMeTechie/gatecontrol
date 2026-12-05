@@ -70,11 +70,19 @@
   function busy(btn, on) { if (!btn) return; if (on) window.btnLoading(btn); else window.btnReset(btn); }
   function clear(node) { while (node && node.firstChild) node.removeChild(node.firstChild); }
   function empty(text) { return el('li', { class: 'st-empty', text }); }
-  function copyText(text) {
+  // `manual`: when neither the clipboard nor the old way works, a dialog with the text selected
+  // (copy by hand, one line) — for commands that are never shown on the page (update.sh)
+  function copyText(text, { manual = false } = {}) {
     const done = () => toast(t('st.copied'));
+    const failed = () => {
+      if (!manual || !window.GCDialog) return;
+      const line = String(text).split('\n').map((l) => l.trim()).filter(Boolean).join(' && ');
+      window.GCDialog.prompt({ title: t('st.copy_manual'), value: line, maxLength: 4000, trim: false, okLabel: 'OK' });
+    };
     if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(text).then(done, () => { if (fallbackCopy(text)) done(); });
+      navigator.clipboard.writeText(text).then(done, () => { if (fallbackCopy(text)) done(); else failed(); });
     } else if (fallbackCopy(text)) done();
+    else failed();
   }
   function fallbackCopy(text) {
     const ta = el('textarea', { readonly: true, style: 'position:fixed;opacity:0' });
@@ -3126,7 +3134,8 @@
     box.hidden = !box.hidden;
     e.currentTarget.setAttribute('aria-expanded', box.hidden ? 'false' : 'true');
   });
-  $('st-ush-copy').addEventListener('click', () => copyText($('st-ush-cmd').textContent));
+  // the commands carry the address of the update source: copied, never shown (settings.njk)
+  $('st-ush-copy').addEventListener('click', () => copyText($('st-ush-cmd').textContent, { manual: true }));
 
   // ── Lizenz ──
   const licForm = $('st-lic-form');

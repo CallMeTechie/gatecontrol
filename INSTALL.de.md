@@ -126,7 +126,7 @@ Dann direkt zu [§6 Erster Login](#6-erster-login) — setup.sh erledigt den Res
 cd /opt/gatecontrol
 curl -fsSLO https://github.com/CallMeTechie/gatecontrol/releases/latest/download/docker-compose.yml
 curl -fsSLO https://github.com/CallMeTechie/gatecontrol/releases/latest/download/.env.example
-curl -fsSLO https://raw.githubusercontent.com/CallMeTechie/gatecontrol/master/update.sh
+curl -fsSLO https://dl.activ8.dev/callmetechie/gatecontrol/latest/update.sh
 chmod +x update.sh
 cp .env.example .env
 ```

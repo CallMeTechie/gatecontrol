@@ -22,7 +22,8 @@ const { trackPhases, describe: describePhase } = require('../utils/httpPhase');
 const { compareVersions } = require('../utils/version');
 
 const REPO = process.env.GC_GATEWAY_REPO || 'CallMeTechie/gatecontrol-gateway';
-const TOKEN = process.env.GC_CLIENT_GITHUB_TOKEN || '';
+// The list stays with GitHub for now (the gateway repository is public; ACTIV.8 names only
+// the notes of the newest version) — never a token (GC_CLIENT_GITHUB_TOKEN is no longer read).
 // one request of the API (its largest page) — the page "Versionen" pages through this cached list
 const API_URL = `https://api.github.com/repos/${REPO}/releases?per_page=100`;
 const RELEASES_URL = `https://github.com/${REPO}/releases`;
@@ -180,7 +181,6 @@ function get(url, headers) {
 async function fetchNow() {
   state.attemptAt = Date.now();
   const headers = { 'User-Agent': 'GateControl', Accept: 'application/vnd.github+json' };
-  if (TOKEN) headers.Authorization = `Bearer ${TOKEN}`;
   if (state.etag && state.versions.length) headers['If-None-Match'] = state.etag;
   try {
     const r = await get(API_URL, headers);

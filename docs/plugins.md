@@ -54,16 +54,19 @@ new key pair (run it on your own machine; never commit the private seed).
 
 ## Official plugin catalogue
 
-The first-party repository
-[CallMeTechie/gatecontrol-plugins](https://github.com/CallMeTechie/gatecontrol-plugins)
-publishes `catalog.json` as an asset of its rolling release `catalog`
-(`https://github.com/CallMeTechie/gatecontrol-plugins/releases/download/catalog/catalog.json`,
-format in that repository's README, "Catalogue"). The plugin area shows it
+The vendor publishes the catalogue of the first-party plugins (repository
+[CallMeTechie/gatecontrol-plugins](https://github.com/CallMeTechie/gatecontrol-plugins),
+format in that repository's README, "Catalogue") through ACTIV.8, its
+delivery service: `https://dl.activ8.dev/callmetechie/gatecontrol-plugins/catalog.json`,
+the packages under `…/gatecontrol-plugins/files/<package>` (since 1.335:
+the only source — no GitHub fallback; base `GC_RELEASES_URL`, see
+[updates.md](updates.md)). The plugin area shows it
 as a page of its own (**Einstellungen › Plugins › Katalog**, see "Plugin area" below): areas,
 search, highlight, cards with *Installieren* / *Aktualisieren*, one page per
-plugin with its release notes. When GitHub cannot be reached the page says so
+plugin with its release notes. When the update source cannot be reached the page says so
 ("Katalog nicht erreichbar – Plugins lassen sich weiterhin hochladen.") — the
-upload is unaffected.
+upload is unaffected. The page names the source ("Offizieller Katalog" /
+"Eigener Katalog"), never its address.
 
 Store metadata (optional, from `catalog-meta.json` of the plugins repository;
 an unknown or malformed value is dropped, never the catalogue): per plugin
@@ -87,50 +90,27 @@ Code: `src/services/plugins/catalog.js` · API `src/routes/api/pluginCatalog.js`
 
 | Environment | |
 |---|---|
-| `GC_PLUGIN_CATALOG=off` | catalogue switched off completely: no card, no request to GitHub, the API answers `enabled: false` / `catalog_disabled` |
-| `GC_PLUGIN_CATALOG_URL` | another catalogue, or a comma-separated list tried in order (https only, no credentials); its hosts are allowed in addition to the GitHub hosts. Packages from it must still carry a trusted signature (`GC_PLUGIN_PUBKEYS` for an own key). Default: the copy at ACTIV.8 (`https://dl.activ8.dev/callmetechie/gatecontrol-plugins/catalog.json`, from `GC_RELEASES_URL`), then the release asset on GitHub when ACTIV.8 fails or answers no valid catalogue |
+| `GC_PLUGIN_CATALOG=off` | catalogue switched off completely: no card, no request to the update source, the API answers `enabled: false` / `catalog_disabled` |
+| `GC_PLUGIN_CATALOG_URL` | another catalogue, or a comma-separated list tried in order (https only, no credentials); its hosts are allowed in addition to the delivery hosts. Packages from it must still carry a trusted signature (`GC_PLUGIN_PUBKEYS` for an own key) |
 
 **Fetch** (server side): https only; the catalogue URL, every package URL and
-every redirect target must be on an allowed host — `github.com`,
-`objects.githubusercontent.com`, `release-assets.githubusercontent.com`
-(github.com answers release downloads with a 302 to one of those) plus the
-hosts of the catalogue URLs (`dl.activ8.dev` by default; its package links
-redirect to GitHub); anything else, `http:` or a URL with
+every redirect target must be on an allowed host — the delivery hosts
+(`dl.activ8.dev`, or those of `GC_RELEASES_URL`) and the release storage
+they redirect a package to (`github.com`, `objects.githubusercontent.com`,
+`release-assets.githubusercontent.com` — the bytes only, no API) plus the
+host of `GC_PLUGIN_CATALOG_URL`; anything else, `http:` or a URL with
 credentials ends the request (`catalog_redirect` / `catalog_bad_url`), the
 foreign host is never contacted. At most 5 redirects; catalogue ≤ 2 MB within
-10 s; kept in memory for 15 minutes (*Katalog neu laden* = `?refresh=1`; a
-failure is remembered for a minute). A test run (`NODE_ENV=test`) never
-reaches the internet.
-
-**When github.com's download path fails** (seen on 8 Nov 2026:
-`…/releases/download/…` answered 504 after 11 s while the API worked): a
-release download on `github.com` — the catalogue and every package — that
-answers 5xx, sends no answer within 4 s (catalogue) / 8 s (package) or drops
-the connection is fetched over the API instead:
-`GET https://api.github.com/repos/<owner>/<repo>/releases/tags/<tag>` (the
-asset id of the file), then
-`GET https://api.github.com/repos/<owner>/<repo>/releases/assets/<id>` with
-`Accept: application/octet-stream`, which redirects to the asset CDN.
-`api.github.com` is allowed for this way only, the same caps and the sha256
-check apply. GateControl keeps the asset id for an hour and asks the release
-with `If-None-Match` (a `304` does not count against GitHub's limit of 60
-API requests an hour per address); a replaced file (the rolling `catalog`
-release) answers 404 and is looked up once more. After a failure of the
-download path the API way comes first for 10 minutes. When GitHub refuses
-for its rate limit (`403`/`429`, `x-ratelimit-remaining: 0`, `Retry-After`)
-no API request goes out until the reset (`catalog_rate_limited` when nothing
-else worked). A 4xx of the download path (`404`) is no reason for the other
-way. `GC_PLUGIN_CATALOG_URL` on another host never takes it. Code:
-`src/utils/githubRelease.js`. The log has one line per outage and way —
-`plugin catalogue via api fallback: ok` (info, with the reason the download
-path failed) or `… failed` (warn, with `download` and `api`: the error, the
-host and the phase it hung in — `dns`, `connect`, `tls`, `first byte` — with
-the address and IPv4/IPv6); the same warning again within 5 minutes is
-counted (`repeated`), not written. While no fetch works, the last catalogue
-that loaded (up to a day old) is shown (`stale` in the API answer,
-*zuletzt geprüft* shows its age). The same way serves the update manifests of
-the Windows clients (`update-manifest.json` / `.sig`, still passed on byte
-for byte and checked by the client) and the installers of the home cache.
+10 s (no answer within 6 s: not reachable); kept in memory for 15 minutes
+(*Katalog neu laden* = `?refresh=1`; a failure is remembered for a minute).
+A `429` of the update source (120 requests a minute per client) is
+`catalog_rate_limited`. A test run (`NODE_ENV=test`) never reaches the
+internet. While no fetch works, the last catalogue that loaded (up to a day
+old) is shown (`stale` in the API answer, *zuletzt geprüft* shows its age);
+the log has one line per outage (`plugin catalogue not available`, with the
+host and the phase it hung in — `dns`, `connect`, `tls`, `first byte`), the
+same warning again within 5 minutes is counted (`repeated`), not written.
+The signature check of the packages is unchanged.
 
 **Validation** (strict — one malformed entry rejects the whole catalogue,
 `catalog_invalid`): `schema: 1`; every key a plugin id by the id rule (and
@@ -2780,9 +2760,14 @@ The same hint comes with the update check of the apps
 (`GET /api/v1/client/update/check`): `lan: { url, sha256, tlsSha256, exp }`
 next to `downloadUrl`, when the installer is in the home cache of the
 gateway the device is at. Since 1.253.0 the check also names `sha256`, the
-installer's SHA-256 as GitHub publishes it (`asset.digest`; absent for old
-releases), so a client that downloads the installer itself checks the normal
-download too. The Android app (APK from GitHub, not the Play build) loads
+installer's SHA-256 as the update source publishes it (since 1.335: the
+`checksum` of ACTIV.8's `latest.json`, from the release's `<file>.sha256`;
+absent when the release has none), so a client that downloads the installer
+itself checks the normal download too. Since 1.335 the Android phone app is
+distributed through Google Play only: its check names the newest version
+(`reason: 'store'`, `updateViaStore`) but never an APK, `sha256` or `lan`; the
+home cache keeps no phone APK. GateControl TV (APK from the update source) and
+an older Android build outside Play load
 the update this way: from the gateway at home, else from `downloadUrl`, hash
 and APK signature (the installed app's certificate) checked before Android's
 installer opens.

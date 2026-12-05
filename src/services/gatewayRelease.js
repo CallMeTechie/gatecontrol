@@ -1,47 +1,46 @@
 'use strict';
-const https = require('node:https');
+// The newest gateway version and its Raspberry-Pi image — from ACTIV.8 only
+// (services/delivery.js: gatecontrol-gateway/stable/latest.json).
 const path = require('node:path');
 const fs = require('node:fs');
 const logger = require('../utils/logger');
 const warnOnce = require('../utils/warnOnce');
-const { trackPhases, describe: describePhase } = require('../utils/httpPhase');
-const activ8 = require('./activ8Releases');
+const delivery = require('./delivery');
 
-const REPO = process.env.GC_GATEWAY_REPO || 'CallMeTechie/gatecontrol-gateway';
-const TOKEN = process.env.GC_CLIENT_GITHUB_TOKEN || '';
+const SLUG = delivery.PRODUCTS.gateway;
 const CACHE_TTL = 60 * 60 * 1000;
-const MAX_BODY = 200 * 1024;
 
 const PERSIST_FILE = process.env.GC_GATEWAY_LATEST_CACHE
   || path.join(path.dirname(process.env.GC_DB_PATH || path.join(__dirname, '..', '..', 'data', 'gatecontrol.db')), 'gateway-latest-version.json');
 
 // The Raspberry-Pi image of a release (gateway assistant, docs/feature-gateway-wizard.md):
 // gatecontrol-gateway-<version>-rpi-arm64.img.xz — its name carries the version,
-// so the download link needs the asset name from the release, not releases/latest.
+// so the download link needs the file name from latest.json.
 const RPI_ASSET_RE = /^gatecontrol-gateway-[0-9A-Za-z.+-]{1,40}-rpi-arm64\.img\.xz$/;
 
 function _rpiImageOf(release) {
   const assets = release && Array.isArray(release.assets) ? release.assets : [];
   const a = assets.find((x) => x && typeof x.name === 'string' && RPI_ASSET_RE.test(x.name));
-  return a ? _validRpiImage({ name: a.name, size: a.size, url: a.browser_download_url }) : null;
+  // a file that needs a key at ACTIV.8 is no link for the browser
+  if (!a || a.public === false) return null;
+  return _validRpiImage({ name: a.name, size: a.size, url: a.browser_download_url, sha256: a.digest ? a.digest.slice(7) : null });
 }
 
-/** The download prefixes an image link may start with: this repo's releases, the gateway at ACTIV.8. */
-function _imagePrefixes() {
-  const out = [`https://github.com/${REPO}/releases/download/`];
-  const base = activ8.baseUrl();
-  const product = activ8.productOf('gateway');
-  if (base && product) out.push(`${base}/${product}/`);
-  return out;
-}
-
-/** Only an asset of this repo's release downloads (or the gateway's at ACTIV.8), with a sane size — else null. */
+/** Only a file of the gateway product at the update source, with a sane size — else null. */
 function _validRpiImage(img) {
   if (!img || typeof img.name !== 'string' || !RPI_ASSET_RE.test(img.name)) return null;
-  if (typeof img.url !== 'string' || !_imagePrefixes().some((p) => img.url.startsWith(p)) || !img.url.endsWith('/' + img.name)
-    || /[\s"'<>\\]/.test(img.url) || img.url.length > 400) return null;
+  if (typeof img.url !== 'string' || /[\s"'<>\\]/.test(img.url) || img.url.length > 400) return null;
+  // exact compare of protocol, host and path (never a substring of the URL): <base>/<slug>/<version>/<name>
+  let u; let b;
+  try { u = new URL(img.url); b = new URL(delivery.base()); } catch { return null; }
+  const basePath = b.pathname.replace(/\/+$/, '');
+  const parts = u.pathname.slice(basePath.length).split('/');
+  if (u.protocol !== 'https:' || u.host !== b.host || u.username || u.password || u.search || u.hash
+    || !u.pathname.startsWith(basePath + '/') || parts.length !== 4 || parts[0] !== '' || parts[1] !== SLUG
+    || !/^[0-9A-Za-z.+-]{1,40}$/.test(parts[2]) || parts[3] !== img.name) return null;
   const size = Number.isSafeInteger(img.size) && img.size > 0 ? img.size : null;
-  return { name: img.name, size, url: img.url };
+  const sha256 = typeof img.sha256 === 'string' && /^[0-9a-f]{64}$/.test(img.sha256) ? img.sha256 : null;
+  return { name: img.name, size, url: img.url, sha256 };
 }
 
 function _readPersisted() {
@@ -65,7 +64,7 @@ let knownAt = cache.version && Number.isFinite(_savedAt0) && _savedAt0 > 0 && _s
 let inFlight = false;
 let fetchCalls = 0;
 // after a failed fetch: no new one before nextTryAt (30 s, doubling up to 30 min) — every page view asked
-// again while GitHub answered 503 (a warning every 30 s); the last known version is answered meanwhile
+// again while the update source answered 503 (a warning every 30 s); the last known version is answered meanwhile
 const BACKOFF_MIN_MS = 30 * 1000;
 const BACKOFF_MAX_MS = 30 * 60 * 1000;
 const backoff = { nextTryAt: 0, ms: 0, failures: 0, since: 0, lastAt: 0 };
@@ -95,63 +94,40 @@ function _fetchLatest() {
   if (inFlight || Date.now() < backoff.nextTryAt) return;
   if (process.env.NODE_ENV === 'test' && !transportOverride) return; // never fire a real request in tests
   inFlight = true;
-  // ACTIV.8 first (public files, no rate limit); GitHub when it cannot be asked
-  if (!transportOverride && activ8.baseUrl()) {
-    activ8.fetchRelease('gateway', 'stable').then((r) => {
-      if (r.ok) return onRelease(r.data);
-      return _fetchFromGitHub();
-    }, () => _fetchFromGitHub());
-    return;
-  }
-  _fetchFromGitHub();
-}
-
-function _fetchFromGitHub() {
   if (transportOverride) {
     transportOverride().then((r) => onAnswer(r.status, r.body), (err) => { inFlight = false; noteFailure({ err: err.message }); });
     return;
   }
-  const headers = { 'User-Agent': 'GateControl', Accept: 'application/vnd.github+json' };
-  if (TOKEN) headers.Authorization = `Bearer ${TOKEN}`;
-  let settled = false;
-  let phase = null;
-  // where it hung (dns, connect, tls, first byte) and the address family
-  const fail = (fields) => { if (settled) return; settled = true; inFlight = false; noteFailure({ ...fields, ...(phase ? { where: describePhase(phase()) } : {}) }); };
-  const req = https.get(`https://api.github.com/repos/${REPO}/releases/latest`, { headers, timeout: 5000 }, (res) => {
-    if (res.statusCode !== 200) { res.resume(); return fail({ status: res.statusCode }); }
-    let body = '';
-    res.on('data', (c) => { body += c; if (body.length > MAX_BODY) req.destroy(new Error('answer too large')); });
-    res.on('end', () => { if (settled) return; settled = true; onAnswer(200, body); });
-  });
-  phase = trackPhases(req);
-  req.on('error', (err) => fail({ err: err.message }));
-  req.on('timeout', () => { fail({ err: 'timeout' }); req.destroy(); });
+  delivery.latest(SLUG, 'stable').then((r) => {
+    if (r.ok && r.data) return onRelease(r.data);
+    inFlight = false;
+    return noteFailure({ status: r.status || null, reason: r.reason || (r.ok ? 'no version' : null), err: r.error || null, where: r.where || null });
+  }, (err) => { inFlight = false; noteFailure({ err: err.message }); });
 }
 
+/** A latest.json answer (tests feed it through _setTransport). */
 function onAnswer(status, body) {
   inFlight = false;
   if (status !== 200) return noteFailure({ status });
-  let rel;
-  try { rel = JSON.parse(body); } catch (err) { return noteFailure({ err: 'parse: ' + err.message }); }
+  let rel = null;
+  try { rel = delivery.toRelease(SLUG, JSON.parse(body)); } catch (err) { return noteFailure({ err: 'parse: ' + err.message }); }
+  if (!rel) return noteFailure({ err: 'no version' });
   return onRelease(rel);
 }
 
 function onRelease(rel) {
   inFlight = false;
-  try {
-    const v = _normalizeTag(rel && rel.tag_name);
-    if (!v) return noteFailure({ err: 'no tag_name' });
-    const rpiImage = _rpiImageOf(rel);
-    cache = { version: v, rpiImage, fetchedAt: Date.now() };
-    knownAt = cache.fetchedAt;
-    _persist(v, rpiImage);
-    noteSuccess();
-  } catch (err) { noteFailure({ err: 'parse: ' + err.message }); }
+  const v = _normalizeTag(rel.tag_name);
+  if (!v) return noteFailure({ err: 'no version' });
+  const rpiImage = _rpiImageOf(rel);
+  cache = { version: v, rpiImage, fetchedAt: Date.now() };
+  knownAt = cache.fetchedAt;
+  _persist(v, rpiImage);
+  noteSuccess();
   return undefined;
 }
 
-
-let transportOverride = null; // tests: () => Promise<{ status, body }>
+let transportOverride = null; // tests: () => Promise<{ status, body }> — body: a latest.json
 
 // Immediate: cached/last-known version (or null); triggers a background refresh
 // when stale. NEVER blocks the caller on a live fetch.
@@ -161,7 +137,7 @@ function getLatestVersion() {
 }
 
 // "Neu prüfen" on the Gateways page (and "Erneut prüfen" of the dashboard's Updates card):
-// ask GitHub again whatever the age of the copy — but at most once a minute for the whole
+// ask the update source again whatever the age of the copy — but at most once a minute for the whole
 // server, however many people click; a click inside that minute reads the copy (and starts
 // the regular refresh when it is due). The back-off after a failed fetch still holds.
 const FORCE_MIN_MS = 60 * 1000;

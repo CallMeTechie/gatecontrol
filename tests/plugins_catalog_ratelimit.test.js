@@ -17,7 +17,7 @@ const de = require('../src/i18n/de.json');
 const en = require('../src/i18n/en.json');
 
 const API = '/api/v1/plugin-catalog';
-const GH = 'https://github.com/CallMeTechie/gatecontrol-plugins/releases/download';
+const GH = 'https://dl.activ8.dev/callmetechie/gatecontrol-plugins/files';
 const N = 16;
 
 let agent, csrf, plugins, catalog;
@@ -29,7 +29,7 @@ function entry(id, version, buf) {
   return {
     schema: 1, id, name: { de: id, en: id }, description: { de: 'Beispiel', en: 'Example' }, publisher: 'GateControl Tests',
     version, prerelease: false, gatecontrol: '>=1.0.0', license_required: false, file: `${id}-${version}.gcplugin`,
-    size: buf.length, sha256: sha(buf), url: `${GH}/${id}-v${version}/${id}-${version}.gcplugin`,
+    size: buf.length, sha256: sha(buf), url: `${GH}/${id}-${version}.gcplugin`,
     signature: { alg: 'Ed25519', key_id: '0000000000000000', public_key: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=' },
     tag: `${id}-v${version}`, release_url: `https://github.com/CallMeTechie/gatecontrol-plugins/releases/tag/${id}-v${version}`,
     published_at: '2026-11-07T10:00:00.000Z',

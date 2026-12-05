@@ -1050,7 +1050,7 @@ fehlt der Ordner oder die Compose-Zeile ([Kapitel 7](07-faq.md#zwischenspeicher-
   Entsperren und nur im Arbeitsspeicher – auch ohne Verbindung. Wird das
   Gerät aus dem Tresor entfernt oder meldest du dich ab, löscht die App diese
   Dateien.
-- **App-Updates:** Die App aus GitHub (nicht die aus Google Play) lädt ein
+- **App-Updates:** Die direkt geladene App (nicht die aus Google Play) lädt ein
   Update zu Hause vom Gateway. Sie prüft Prüfsumme und App-Signatur, bevor
   Android die Installation anbietet. Ist das Gateway nicht erreichbar, lädt
   sie es wie bisher aus dem Internet.

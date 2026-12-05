@@ -2,20 +2,19 @@
 
 // Official plugin catalogue (docs/plugins.md "Official plugin catalogue").
 //
-// The first-party repository CallMeTechie/gatecontrol-plugins publishes
-// catalog.json as an asset of its rolling release "catalog". GateControl
-// reads it to list the official plugins in Settings → Plugins and to install
-// or update one with a click. Nothing in the catalogue is trusted beyond
-// "where to download which file, and its sha256":
+// The vendor publishes the catalogue of the first-party plugins through
+// ACTIV.8 (services/delivery.js): <delivery>/gatecontrol-plugins/catalog.json,
+// the packages under <delivery>/gatecontrol-plugins/files/<package> (a
+// redirect to the release storage). GateControl reads it to list the
+// official plugins in Settings → Plugins and to install or update one with a
+// click. There is no second source. Nothing in the catalogue is trusted
+// beyond "where to download which file, and its sha256":
 //
 //   fetch      https only; the catalogue URL and every redirect must be on
-//              ALLOWED hosts (github.com and GitHub's release-asset CDN, plus
-//              the host of an operator-set GC_PLUGIN_CATALOG_URL); size cap,
-//              overall timeout; cached in memory (CACHE_TTL_MS). A release
-//              download on github.com that answers 5xx or not in time is
-//              fetched over the API instead (utils/githubRelease.js:
-//              api.github.com → the asset CDN, asset id and ETag kept, the
-//              rate limit respected) — never for another catalogue URL.
+//              ALLOWED hosts (the delivery hosts and the release storage they
+//              redirect to, plus the host of an operator-set
+//              GC_PLUGIN_CATALOG_URL); size cap, overall timeout; cached in
+//              memory (CACHE_TTL_MS).
 //   validate   strict: schema 1, plugin ids by the plugin id rule, semver
 //              versions, valid `gatecontrol` ranges, sha256 hex, sizes within
 //              the package limit, package urls https on the allowed hosts.
@@ -34,21 +33,23 @@
 const crypto = require('node:crypto');
 const https = require('node:https');
 const semver = require('./semver');
-const gh = require('../../utils/githubRelease');
+const delivery = require('../delivery');
 const warnOnce = require('../../utils/warnOnce');
 const { trackPhases, describe: describePhase } = require('../../utils/httpPhase');
 const { ID_RE, LIMITS } = require('./constants');
 
-const DEFAULT_URL = 'https://github.com/CallMeTechie/gatecontrol-plugins/releases/download/catalog/catalog.json';
-// github.com answers release downloads with a 302 to one of these CDN hosts.
-const GITHUB_HOSTS = Object.freeze(['github.com', 'objects.githubusercontent.com', 'release-assets.githubusercontent.com']);
+/** The catalogue at the update source (GC_RELEASES_URL, default ACTIV.8). */
+function defaultUrl(base = delivery.base()) { return `${base}/${delivery.PRODUCTS.plugins}/catalog.json`; }
+const DEFAULT_URL = defaultUrl(delivery.DEFAULT_BASE);
+// the delivery answers a package download with a 302 to the release storage on one of these hosts
+const STORAGE_HOSTS = delivery.STORAGE_HOSTS;
 
 const CATALOG_MAX_BYTES = 2 * 1024 * 1024;
-// the whole fetch of the catalogue, both ways together (the download path and the API route)
+// the whole fetch of the catalogue
 const CATALOG_TIMEOUT_MS = 10000;
 const DOWNLOAD_TIMEOUT_MS = 90000;
-// the download path of github.com: no answer (headers) in this time → the API route
-const TIMEOUTS = { catalogHeaders: 4000, downloadHeaders: 8000 };
+// no answer (headers) in this time → "not reachable" (the time left is for the body)
+const TIMEOUTS = { catalogHeaders: 6000, downloadHeaders: 10000 };
 const MAX_REDIRECTS = 5;
 const CACHE_TTL_MS = 15 * 60 * 1000; // a new release shows within 15 min (before 1.186.3: 1 h)
 const ERROR_TTL_MS = 60 * 1000;
@@ -68,20 +69,12 @@ function enabled() {
   return !OFF_WORDS.has(String(process.env.GC_PLUGIN_CATALOG || '').trim().toLowerCase());
 }
 
-/** The official catalogue mirrored by ACTIV.8 (dl.activ8.dev), or null when its releases are switched off. */
-function activ8Url() {
-  const base = require('../activ8Releases').baseUrl();
-  return base ? `${base}/gatecontrol-plugins/catalog.json` : null;
-}
-
-/** The official catalogue addresses, in order: ACTIV.8, then the release asset on GitHub. */
-function defaultUrls() {
-  return [activ8Url(), DEFAULT_URL].filter(Boolean);
-}
+/** The catalogue of every base of the update source (GC_RELEASES_URL and its mirrors), in order. */
+function defaultUrls() { return delivery.bases().map((b) => defaultUrl(b)); }
 
 /**
- * The catalogue URLs (GC_PLUGIN_CATALOG_URL, comma separated, or the defaults), tried in
- * order — https only.
+ * The catalogue URLs, tried in order: GC_PLUGIN_CATALOG_URL (one, or a comma-separated list)
+ * or the ones of the update source — https only.
  */
 function catalogUrls() {
   const set = String(process.env.GC_PLUGIN_CATALOG_URL || '').trim();
@@ -95,13 +88,17 @@ function catalogUrls() {
 }
 
 /** The first catalogue URL (the one asked first). */
-function catalogUrl() {
-  return catalogUrls()[0];
+function catalogUrl() { return catalogUrls()[0]; }
+
+/** Whether `url` is the catalogue of the update source (one of the GC_RELEASES_URL bases or the default). */
+function isDefault(url) {
+  const href = url instanceof URL ? url.href : String(url || '');
+  return href === DEFAULT_URL || defaultUrls().includes(href);
 }
 
 /** host[:port] values a catalogue, package or redirect URL may point to. */
 function allowedHosts() {
-  const out = new Set(GITHUB_HOSTS);
+  const out = delivery.allowedHosts();
   try { for (const u of catalogUrls()) out.add(u.host.toLowerCase()); } catch { /* reported by catalogUrl() itself */ }
   return out;
 }
@@ -203,6 +200,8 @@ async function fetchAllowed(url, o) {
       u = ok;
       continue;
     }
+    // the update source counts requests (120 a minute per client): its 429 says so
+    if (r.status === 429) throw Object.assign(new CatalogError('catalog_rate_limited', 'HTTP 429'), { status: r.status });
     if (r.status !== 200 || !Buffer.isBuffer(r.body)) throw Object.assign(new CatalogError('catalog_unreachable', 'HTTP ' + r.status), { status: r.status });
     if (r.body.length > o.maxBytes) throw new CatalogError('catalog_too_large', 'response too large');
     return r.body;
@@ -210,90 +209,11 @@ async function fetchAllowed(url, o) {
   throw new CatalogError('catalog_redirect', 'too many redirects');
 }
 
-/** "no answer (api.github.com, phase tls, 140.82.121.6 (IPv4), 4001 ms)" — an error with where it hung, for the log. */
+/** "no answer (dl.activ8.dev, phase tls, 140.82.121.6 (IPv4), 4001 ms)" — an error with where it hung, for the log. */
 function errText(e) {
   if (!e) return null;
   const msg = String(e.message || e.code || 'failed');
   return e.phase ? `${msg} (${e.host ? e.host + ', ' : ''}${describePhase(e.phase)})` : (e.host ? `${msg} (${e.host})` : msg);
-}
-
-/** A failure the API route may get round: 5xx, no answer in time, no connection — not 4xx, a refused redirect or a size cap. */
-function worthFallback(e) {
-  if (!(e instanceof CatalogError)) return false;
-  if (e.code === 'catalog_timeout') return true;
-  return e.code === 'catalog_unreachable' && gh.worthFallback(e.status == null ? null : e.status);
-}
-
-/** The bytes of a release asset over the API (utils/githubRelease.js), with the same caps; hosts: the API and the asset CDN. */
-async function viaApi(ref, { maxBytes, deadline, headerMs = null }) {
-  const hosts = new Set([gh.API_HOST, ...gh.ASSET_HOSTS]);
-  // the API gets the same time to answer as the download path (a hanging API must leave time for the other way)
-  const get = async (url, headers) => getOnce(url, { maxBytes: gh.RELEASE_MAX_BYTES, deadline, headers, headerMs });
-  for (let attempt = 0; attempt < 2; attempt++) {
-    let asset;
-    try { asset = await gh.assetOf(ref, get); } catch (e) {
-      if (e instanceof CatalogError) throw e;
-      throw Object.assign(new CatalogError(e.code === 'rate_limited' ? 'catalog_rate_limited' : 'catalog_unreachable', e.message), { status: e.status });
-    }
-    if (asset.size != null && asset.size > maxBytes) throw new CatalogError('catalog_too_large', 'response too large');
-    try {
-      return await fetchAllowed(gh.assetUrl(ref, asset.id), {
-        maxBytes, deadline, hosts, headers: { Accept: 'application/octet-stream' }, headerMs,
-        onAnswer: (r, hop) => { if (hop === 0 && gh.noteRateLimit(r.status, r.headers)) throw new CatalogError('catalog_rate_limited', 'GitHub API rate limit reached'); },
-      });
-    } catch (e) {
-      // the file was replaced (rolling release): a new asset id
-      if (attempt === 0 && e instanceof CatalogError && e.status === 404) { gh.forget(ref); continue; }
-      throw e;
-    }
-  }
-  throw new CatalogError('catalog_unreachable', 'asset not found');
-}
-
-/**
- * fetchAllowed for a catalogue or package URL. A release download on
- * github.com that answers 5xx or no headers within `headerMs` takes the API
- * route (after such a failure for API_FIRST_MS at once); any other URL and
- * any other failure stays as it is.
- */
-async function fetchRelease(url, o) {
-  const ref = gh.parseDownloadUrl(url);
-  if (!ref) return fetchAllowed(url, o);
-  const what = o.what || 'download';
-  const deadline = Date.now() + o.timeoutMs;
-  let first = null;
-  if (!gh.apiFirst()) {
-    try { return await fetchAllowed(url, { ...o, deadline, headerMs: o.headerMs }); } catch (e) {
-      if (!worthFallback(e)) throw e;
-      first = e;
-      gh.noteDegraded();
-    }
-  }
-  try {
-    const body = await viaApi(ref, { maxBytes: o.maxBytes, deadline, headerMs: o.headerMs });
-    // one line per outage and way, not one per request
-    const back = warnOnce.recovered(`catalog-fallback:${what}`);
-    warnOnce.throttled(`catalog-fallback-ok:${what}`, { reason: first ? errText(first) : 'download path failed before', ...(back ? { failedForMs: back.sinceMs } : {}) },
-      `plugin ${what} via api fallback: ok`, { level: 'info', everyMs: gh.API_FIRST_MS });
-    return body;
-  } catch (e) {
-    const fail = (download) => warnOnce.throttled(`catalog-fallback:${what}`, { download, api: e.code === 'catalog_rate_limited' ? 'rate_limited' : errText(e) },
-      `plugin ${what} via api fallback: failed`);
-    // a refused redirect or a size cap on the API way: that answer counts
-    if (e.code === 'catalog_redirect' || e.code === 'catalog_bad_url' || e.code === 'catalog_too_large') { fail(first ? errText(first) : null); throw e; }
-    // the API way was the only try (download path failed a while ago): the download path once more
-    if (!first && Date.now() < deadline) {
-      try {
-        const body = await fetchAllowed(url, { ...o, deadline });
-        warnOnce.recovered(`catalog-fallback:${what}`);
-        return body;
-      } catch (e2) { fail(errText(e2)); throw Object.assign(e2, { viaApi: errText(e) }); }
-    }
-    fail(first ? errText(first) : null);
-    // both failed: the download path's answer (HTTP 504, timeout), marked when the API refused for its rate limit
-    if (first) throw Object.assign(first, { viaApi: e.code === 'catalog_rate_limited' ? 'rate_limited' : errText(e) });
-    throw e;
-  }
 }
 
 // ─── Validation ─────────────────────────────────
@@ -629,11 +549,10 @@ let inFlight = null;
 async function load() {
   const urls = catalogUrls();
   const hosts = allowedHosts();
-  // The next address when one fails (unreachable, an error answer, not a valid catalogue):
-  // ACTIV.8 first, the release asset on GitHub as the fallback.
+  // the next address (a mirror, or the next of an own list) when one fails — never GitHub
   for (let i = 0; i < urls.length; i++) {
     try {
-      const body = await fetchRelease(urls[i].href, { maxBytes: CATALOG_MAX_BYTES, timeoutMs: CATALOG_TIMEOUT_MS, headerMs: TIMEOUTS.catalogHeaders, hosts, what: 'catalogue' });
+      const body = await fetchAllowed(urls[i].href, { maxBytes: CATALOG_MAX_BYTES, timeoutMs: CATALOG_TIMEOUT_MS, headerMs: TIMEOUTS.catalogHeaders, hosts });
       let doc;
       try { doc = JSON.parse(body.toString('utf8')); } catch { throw new CatalogError('catalog_invalid', 'not JSON'); }
       return await validateAsync(doc, hosts);
@@ -716,7 +635,7 @@ async function download(id, version, gcVersion, { refresh = false } = {}) {
   const max = Math.min(e.size, LIMITS.packageBytes);
   let buf;
   try {
-    buf = await fetchRelease(e.url, { maxBytes: max, timeoutMs: DOWNLOAD_TIMEOUT_MS, headerMs: TIMEOUTS.downloadHeaders, what: 'package' });
+    buf = await fetchAllowed(e.url, { maxBytes: max, timeoutMs: DOWNLOAD_TIMEOUT_MS, headerMs: TIMEOUTS.downloadHeaders });
   } catch (err) {
     if (err instanceof CatalogError && err.code === 'catalog_unreachable') throw new CatalogError('catalog_download_failed', err.message);
     throw err;
@@ -727,11 +646,11 @@ async function download(id, version, gcVersion, { refresh = false } = {}) {
 }
 
 module.exports = {
-  CatalogError, DEFAULT_URL, GITHUB_HOSTS, CACHE_TTL_MS,
-  enabled, catalogUrl, catalogUrls, defaultUrls, allowedHosts, allowedUrl, validate, validateAsync, pick, stateOf, replacing, view, detail, notesBetween, cached, get, fetchedAt, stale, lastError, errText, installable, download, fetchAllowed, fetchRelease,
+  CatalogError, DEFAULT_URL, STORAGE_HOSTS, CACHE_TTL_MS, defaultUrl, defaultUrls, catalogUrls, isDefault,
+  enabled, catalogUrl, allowedHosts, allowedUrl, validate, validateAsync, pick, stateOf, replacing, view, detail, notesBetween, cached, get, fetchedAt, stale, lastError, errText, installable, download, fetchAllowed,
   TIMEOUTS,
   CATEGORIES, ICONS,
   _setTransport(fn) { transportOverride = fn || null; },
   _setAgent(a) { agent = a || null; },
-  _reset() { cache = null; good = null; inFlight = null; transportOverride = null; agent = null; gh._resetForTest(); warnOnce._resetForTest(); },
+  _reset() { cache = null; good = null; inFlight = null; transportOverride = null; agent = null; warnOnce._resetForTest(); },
 };

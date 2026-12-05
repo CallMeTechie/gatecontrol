@@ -1,45 +1,43 @@
 'use strict';
 
 const { Router } = require('express');
-const https = require('node:https');
-const http = require('node:http');
-const config = require('../../../../config/default');
 const logger = require('../../../utils/logger');
 const clientUpdates = require('../../../services/clientUpdates');
-const gh = require('../../../utils/githubRelease');
-const activ8 = require('../../../services/activ8Releases');
+const delivery = require('../../../services/delivery');
 const warnOnce = require('../../../utils/warnOnce');
-const { trackPhases, describe: describePhase } = require('../../../utils/httpPhase');
 const { extractToken } = require('../../../middleware/auth');
+
+// Updates come from ACTIV.8 only (services/delivery.js): latest.json of the
+// product and channel, the files by name. GC_CLIENT_GITHUB_TOKEN is ignored
+// (one line in the log while it is still set).
+delivery.noteLegacyToken();
 
 // Per client type + channel release cache (2 min TTL). Used by both /check
 // and /download.
 const releaseCache = {};
 const CACHE_TTL = 120000;
 
-// Read per request so tests (and a restarted env) see the current value.
-const githubToken = () => process.env.GC_CLIENT_GITHUB_TOKEN || '';
-
 // Signed update manifests (Windows clients): the release workflow of the
-// Pro/Community client uploads update-manifest.json plus a detached Ed25519
+// Pro/Community client publishes update-manifest.json plus a detached Ed25519
 // signature. The server hands both through byte for byte; only the client
-// verifies them (the signing key never leaves GitHub Actions).
+// verifies them (the signing key never leaves the release workflow).
 const MANIFEST_ASSET = 'update-manifest.json';
 const SIGNATURE_ASSET = 'update-manifest.json.sig';
 const MAX_MANIFEST_BYTES = 16 * 1024;
 const signedCache = {};
 
-const CLIENT_REPOS = {
-  community: process.env.GC_CLIENT_REPO_COMMUNITY || 'CallMeTechie/GateControl-Community-Client',
-  pro:       process.env.GC_CLIENT_REPO_PRO       || 'CallMeTechie/GateControl-Pro-Client',
-  android:   process.env.GC_CLIENT_REPO_ANDROID   || 'CallMeTechie/GateControl-Android-Client',
+// The products of the apps at ACTIV.8 (the TV app ships in the Android product).
+const CLIENT_PRODUCTS = {
+  community: delivery.PRODUCTS.community,
+  pro:       delivery.PRODUCTS.pro,
+  android:   delivery.PRODUCTS.android,
 };
 // The releases the "Updates" card of the dashboard compares against
 // (services/releaseWatch.js): the apps and GateControl itself. Never a client
 // type of the public update routes (resolveClientType answers the apps only).
-const RELEASE_REPOS = {
-  ...CLIENT_REPOS,
-  server: process.env.GC_SERVER_REPO || 'CallMeTechie/gatecontrol',
+const RELEASE_PRODUCTS = {
+  ...CLIENT_PRODUCTS,
+  server: delivery.PRODUCTS.server,
 };
 
 // GateControl TV (Fire TV, Android 9): its own app from the same repository
@@ -84,239 +82,71 @@ function resolveClientType(req) {
   return 'community';
 }
 
-/**
- * Newest release of a /releases listing for the beta channel: drafts are
- * skipped, pre-releases count; the highest x.y.z tag wins (GitHub orders by
- * creation date, not by version). null when nothing usable is listed.
- */
-function pickBetaRelease(list) {
-  if (!Array.isArray(list)) return null;
-  let best = null;
-  for (const rel of list) {
-    if (!rel || rel.draft || typeof rel.tag_name !== 'string') continue;
-    if (!clientUpdates.parseVersion(rel.tag_name)) continue;
-    if (!best || clientUpdates.compareVersions(rel.tag_name, best.tag_name) === 1) best = rel;
-  }
-  return best;
-}
-
-// GitHub: every host a request or redirect of these fetchers may reach (https only),
-// plus the delivery of ACTIV.8 (it redirects to GitHub's signed download URLs)
-const GITHUB_HOSTS = new Set([gh.DOWNLOAD_HOST, gh.API_HOST, ...gh.ASSET_HOSTS]);
-const hostAllowed = (host) => GITHUB_HOSTS.has(host) || host === activ8.host();
-/** A release file of ACTIV.8 (public, never with a GitHub token). */
-const isActiv8Asset = (a) => !!a && a.source === 'activ8';
-const RELEASE_TIMEOUT_MS = 8000;
-const RELEASE_MAX_BYTES = 5 * 1024 * 1024;
-// the browser download path (github.com/…/releases/download/…): no answer in this time → the API route
-const ASSET_PRIMARY_TIMEOUT_MS = 5000;
 const ASSET_TIMEOUT_MS = 10000;
-// a manifest of a given asset id never changes: kept as long as the release names the same assets
+// a manifest of a given release never changes: kept as long as the release names the same files
 const SIGNED_KEEP_MS = 24 * 3600 * 1000;
 const SIGNED_FAIL_MS = 60 * 1000;
 
 /**
- * One GET (no redirects): { status, headers, location, body } — the body only
- * for 200 and never beyond `maxBytes` (then status 413). Never throws; a
- * network error or timeout answers status 0 (`error`: 'timeout' | message).
- */
-function ghGetOnce(url, { headers, timeoutMs, maxBytes }) {
-  return new Promise((resolve) => {
-    let done = false;
-    let phase = null;
-    // a failure says where the request hung (dns, connect, tls, first byte) and the address family
-    const finish = (v) => { if (done) return; done = true; clearTimeout(timer); if (v.status === 0 && phase) v.where = describePhase(phase()); resolve(v); };
-    let req;
-    const timer = setTimeout(() => { finish({ status: 0, error: 'timeout' }); try { req && req.destroy(); } catch { /* gone */ } }, timeoutMs);
-    if (timer.unref) timer.unref();
-    try {
-      req = https.get(url, { headers, timeout: timeoutMs }, (res) => {
-        const status = res.statusCode || 0;
-        if (status !== 200) {
-          res.resume();
-          return finish({ status, headers: res.headers || {}, location: res.headers && typeof res.headers.location === 'string' ? res.headers.location : null });
-        }
-        const chunks = [];
-        let size = 0;
-        res.on('data', (c) => {
-          if (done) return;
-          size += c.length;
-          if (size > maxBytes) { finish({ status: 413, headers: res.headers || {} }); res.destroy(); return; }
-          chunks.push(c);
-        });
-        res.on('end', () => finish({ status, headers: res.headers || {}, body: Buffer.concat(chunks) }));
-        res.on('error', (e) => finish({ status: 0, error: e.message }));
-      });
-    } catch (e) { return finish({ status: 0, error: e.message }); }
-    if (typeof req.once === 'function') phase = trackPhases(req);
-    req.on('timeout', () => { finish({ status: 0, error: 'timeout' }); req.destroy(); });
-    req.on('error', (e) => finish({ status: 0, error: e.message }));
-  });
-}
-
-/**
- * GET with redirects (≤ 5) on GitHub's hosts only (https). `headers` go to
- * every hop; `auth` (a token) only to the first host — GitHub redirects to
- * pre-signed storage URLs. `onFirst(answer)` sees the first answer (rate limit).
- */
-async function ghGet(startUrl, { headers, auth = '', timeoutMs, maxBytes, onFirst = null }) {
-  let url = startUrl;
-  let startHost = null;
-  const deadline = Date.now() + timeoutMs;
-  for (let hop = 0; hop <= 5; hop++) {
-    let parsed;
-    try { parsed = new URL(url); } catch { return { status: 0, error: 'bad url' }; }
-    if (parsed.protocol !== 'https:' || !hostAllowed(parsed.host.toLowerCase())) return { status: 0, error: 'host not allowed' };
-    if (hop === 0) startHost = parsed.host;
-    const h = { ...headers };
-    if (auth && parsed.host === startHost) h.Authorization = `Bearer ${auth}`;
-    const left = deadline - Date.now();
-    if (left <= 0) return { status: 0, error: 'timeout' };
-    const r = await ghGetOnce(url, { headers: h, timeoutMs: left, maxBytes });
-    if (hop === 0 && onFirst) onFirst(r);
-    if ([301, 302, 303, 307, 308].includes(r.status) && r.location) {
-      try { url = new URL(r.location, url).toString(); } catch { return { status: 0, error: 'bad redirect' }; }
-      continue;
-    }
-    return r;
-  }
-  return { status: 0, error: 'too many redirects' };
-}
-
-/**
- * Fetch the newest release of a channel from the GitHub API (cached 2 min per
- * client type and channel, follows redirects on GitHub's hosts).
- *   stable: /releases/latest (GitHub never returns pre-releases or drafts)
- *   beta:   /releases listing incl. pre-releases, highest version
- * Asks with If-None-Match (a 304 does not count against GitHub's rate limit);
- * while the rate limit is used up (utils/githubRelease.js) the last answer
- * is used without asking.
- * → { ok, data, reason }: `ok` says whether GitHub answered (now or within the
- * cache time); `data` is the release (the last known one while the rate limit
- * is used up, else null on a failure); `reason` names the failure
- * ('rate_limited' | 'unreachable' | 'http_<status>' | 'invalid').
+ * The newest release of a channel from ACTIV.8 (cached 2 min per client type
+ * and channel): <product>/<stable|beta>/latest.json — beta is the newest
+ * version of all, stable or beta. Asks with If-None-Match when the last
+ * answer had an ETag.
+ * → { ok, data, reason }: `ok` says whether ACTIV.8 answered (now or within
+ * the cache time); `data` is the release (null on a failure, or when nothing
+ * is published yet); `reason` names the failure ('unreachable' |
+ * 'not_published' | 'rate_limited' | 'http_<status>' | 'invalid').
  */
 async function fetchReleaseResult(type = 'community', channel = 'stable') {
-  // the TV app has no repository of its own: one fetch and one cache entry for phone and TV
+  // the TV app has no product of its own: one fetch and one cache entry for phone and TV
   const clientType = releaseSourceOf(type);
   const cacheKey = `${clientType}:${channel}`;
   const cached = releaseCache[cacheKey];
   if (cached && (Date.now() - cached.fetchedAt) < CACHE_TTL) {
     return { ok: true, data: cached.data };
   }
-
-  // 1. ACTIV.8 (public files, no token, no GitHub rate limit)
-  const a8 = await activ8.fetchRelease(clientType, channel);
-  if (a8.ok) {
-    if (warnOnce.recovered(`client-release-activ8:${clientType}`)) logger.info({ clientType }, 'Releases from ACTIV.8 work again');
-    releaseCache[cacheKey] = { data: a8.data, fetchedAt: Date.now(), etag: null };
-    return { ok: true, data: a8.data };
-  }
-  if (a8.reason !== 'off' && a8.reason !== 'no_product') {
-    warnOnce.throttled(`client-release-activ8:${clientType}`, { clientType, reason: a8.reason, error: a8.error || null }, 'ACTIV.8 releases not available — asking GitHub');
-  }
-  // 2. GitHub (fallback; a token is only needed for private repositories)
-  if (cached && cached.data && cached.data.source === 'activ8') delete cached.etag;
-  if (gh.rateLimited()) return { ok: false, data: cached ? cached.data : null, reason: 'rate_limited' };
-
-  const repo = RELEASE_REPOS[clientType] || CLIENT_REPOS.community;
-  const beta = channel === 'beta';
-  const url = beta
-    ? `https://api.github.com/repos/${repo}/releases?per_page=30`
-    : `https://api.github.com/repos/${repo}/releases/latest`;
-  const headers = {
-    'User-Agent': 'GateControl-Server',
-    'Accept': 'application/vnd.github+json',
-  };
-  if (cached && cached.etag) headers['If-None-Match'] = cached.etag;
-
-  let limited = false;
-  const r = await ghGet(url, { headers, auth: githubToken(), timeoutMs: RELEASE_TIMEOUT_MS, maxBytes: RELEASE_MAX_BYTES,
-    onFirst: (a) => { limited = gh.noteRateLimit(a.status, a.headers); } });
-  if (limited) {
-    warnOnce.throttled(`client-release-limit:${repo}`, { repo, until: new Date(gh.rateLimitedUntil()).toISOString() }, 'GitHub API rate limit reached — using the last known release');
-    return { ok: false, data: cached ? cached.data : null, reason: 'rate_limited' };
-  }
-  if (r.status === 304 && cached) {
+  const slug = RELEASE_PRODUCTS[clientType] || CLIENT_PRODUCTS.community;
+  const r = await delivery.latest(slug, channel === 'beta' ? 'beta' : 'stable', { etag: cached && cached.etag });
+  if (r.ok && r.status === 304 && cached) {
     cached.fetchedAt = Date.now();
+    warnOnce.recovered(`client-release:${slug}`);
     return { ok: true, data: cached.data };
   }
-  if (r.status === 0) {
-    warnOnce.throttled(`client-release:${repo}:0`, { error: r.error, where: r.where || null, repo }, 'GitHub release fetch failed');
-    return { ok: false, data: null, reason: 'unreachable' };
+  if (!r.ok) {
+    // once per product and answer in 5 minutes (every update check of every client asks)
+    warnOnce.throttled(`client-release:${slug}`, { product: slug, channel, reason: r.reason, error: r.error || null, where: r.where || null },
+      r.reason === 'not_published' ? 'update source: nothing published for this product' : 'update source not reachable');
+    return { ok: false, data: null, reason: r.reason };
   }
-  if (r.status !== 200) {
-    warnOnce.throttled(`client-release:${repo}:${r.status}`, { statusCode: r.status, repo }, 'GitHub release API error');
-    return { ok: false, data: null, reason: `http_${r.status}` };
-  }
-  try {
-    const parsed = JSON.parse(r.body.toString('utf8'));
-    const data = beta ? pickBetaRelease(parsed) : parsed;
-    const etag = r.headers && typeof r.headers.etag === 'string' && r.headers.etag.length <= 200 ? r.headers.etag : null;
-    releaseCache[cacheKey] = { data, fetchedAt: Date.now(), etag };
-    return { ok: true, data };
-  } catch {
-    return { ok: false, data: null, reason: 'invalid' };
-  }
+  warnOnce.recovered(`client-release:${slug}`);
+  releaseCache[cacheKey] = { data: r.data, fetchedAt: Date.now(), etag: r.etag || null };
+  return { ok: true, data: r.data };
 }
 
-/** The release of fetchReleaseResult (null on a failure without a cached answer). */
+/** The release of fetchReleaseResult (null on a failure or when nothing is published). */
 async function fetchLatestRelease(clientType = 'community', channel = 'stable') {
   return (await fetchReleaseResult(clientType, channel)).data;
 }
 
 /**
- * Download a small release asset (manifest/signature). Public repos use the
- * browser_download_url, private repos the API URL with the token. Redirects
- * are followed on GitHub's hosts only (https); the Authorization header is
- * dropped as soon as the host changes (GitHub redirects to a pre-signed
- * storage URL). When the browser download answers 5xx or not within
- * ASSET_PRIMARY_TIMEOUT_MS (github.com's download path degraded, 8 Nov 2026:
- * 504 after 11 s), the same asset comes over the API (asset.url with
- * Accept: application/octet-stream) — not while GitHub's rate limit is used
- * up. Resolves to the exact bytes as a utf8 string, or null on any error /
- * >maxBytes. The signature is still checked by the client, never here.
+ * Download a small file of a release (manifest/signature) from ACTIV.8 —
+ * the redirect to the release storage is followed (https, allowed hosts,
+ * services/delivery.js). Resolves to the exact bytes as a utf8 string, or
+ * null on any error / >maxBytes / a file that is not public. The signature
+ * is still checked by the client, never here.
  */
 async function fetchSmallAsset(asset, maxBytes = MAX_MANIFEST_BYTES) {
-  const token = githubToken();
-  const headers = { 'User-Agent': 'GateControl-Server', 'Accept': 'application/octet-stream' };
-  if (isActiv8Asset(asset)) {
-    const r = await ghGet(asset.browser_download_url, { headers, timeoutMs: ASSET_TIMEOUT_MS, maxBytes });
-    if (r.status === 200 && r.body) return r.body.toString('utf8');
-    warnOnce.throttled(`update-asset:${asset.name}:activ8:${r.status}`, { statusCode: r.status || null, error: r.error || null, asset: asset.name, via: 'activ8' }, 'Update manifest asset download failed');
+  if (!asset || !asset.browser_download_url) return null;
+  if (asset.public === false) {
+    warnOnce.throttled(`update-asset:${asset.name}:not_public`, { asset: asset.name }, 'Update manifest asset is not public at the update source');
     return null;
   }
-  const api = gh.parseAssetApiUrl(asset.url) ? asset.url : null;
-  const done = (r, via) => {
-    if (r.status === 200 && r.body) return r.body.toString('utf8');
-    // once per asset, way and answer in 5 minutes (every update check of every client asks)
-    if (r.status === 413) warnOnce.throttled(`update-asset:${asset.name}:${via}:413`, { asset: asset.name, via }, 'Update manifest asset too large');
-    else if (r.status === 0) warnOnce.throttled(`update-asset:${asset.name}:${via}:0`, { error: r.error, where: r.where || null, asset: asset.name, via }, 'Update manifest asset fetch failed');
-    else warnOnce.throttled(`update-asset:${asset.name}:${via}:${r.status}`, { statusCode: r.status, asset: asset.name, via }, 'Update manifest asset download failed');
-    return null;
-  };
-  if (token) {
-    if (!asset.url) return null;
-    return done(await ghGet(asset.url, { headers, auth: token, timeoutMs: ASSET_TIMEOUT_MS, maxBytes }), 'api');
-  }
-  if (!asset.browser_download_url) return null;
-  let first = null;
-  if (!api || !gh.apiFirst()) {
-    first = await ghGet(asset.browser_download_url, { headers, timeoutMs: api ? ASSET_PRIMARY_TIMEOUT_MS : ASSET_TIMEOUT_MS, maxBytes });
-    if (first.status === 200 || !api || !gh.worthFallback(first.status || null)) return done(first, 'download');
-    gh.noteDegraded();
-  }
-  if (gh.rateLimited()) return first ? done(first, 'download') : null;
-  const r = await ghGet(api, { headers, timeoutMs: ASSET_TIMEOUT_MS, maxBytes, onFirst: (a) => gh.noteRateLimit(a.status, a.headers) });
-  if (r.status === 200) {
-    if (first) {
-      warnOnce.throttled(`update-asset-api-ok:${asset.name}`, { asset: asset.name, statusCode: first.status || null, error: first.error || null, where: first.where || null },
-        'Update manifest asset fetched over the GitHub API', { level: 'info', everyMs: gh.API_FIRST_MS });
-    }
-    return r.body.toString('utf8');
-  }
-  if (first) done(first, 'download');
-  return done(r, 'api');
+  const r = await delivery.get(asset.browser_download_url, { timeoutMs: ASSET_TIMEOUT_MS, maxBytes, headers: { Accept: 'application/octet-stream' } });
+  if (r.status === 200 && r.body) return r.body.toString('utf8');
+  if (r.status === 413) warnOnce.throttled(`update-asset:${asset.name}:413`, { asset: asset.name }, 'Update manifest asset too large');
+  else if (r.status === 0) warnOnce.throttled(`update-asset:${asset.name}:0`, { error: r.error, where: r.where || null, asset: asset.name }, 'Update manifest asset fetch failed');
+  else warnOnce.throttled(`update-asset:${asset.name}:${r.status}`, { statusCode: r.status, asset: asset.name }, 'Update manifest asset download failed');
+  return null;
 }
 
 /**
@@ -334,7 +164,8 @@ async function fetchSignedManifest(clientType, release, channel = 'stable') {
   if (!manifestAsset || !signatureAsset) return null;
 
   const cacheKey = `${clientType}:${channel}`;
-  const key = `${release.id || ''}:${release.tag_name || ''}:${manifestAsset.id || ''}:${signatureAsset.id || ''}`;
+  const fileKey = (a) => `${a.size == null ? '' : a.size}:${a.digest || ''}:${a.updated_at || ''}`;
+  const key = `${release.tag_name || ''}:${fileKey(manifestAsset)}:${fileKey(signatureAsset)}`;
   const cached = signedCache[cacheKey];
   if (cached && cached.key === key && (Date.now() - cached.fetchedAt) < (cached.value ? SIGNED_KEEP_MS : SIGNED_FAIL_MS)) {
     return cached.value;
@@ -444,7 +275,24 @@ const updateRouter = Router();
  *        (GateControl TV: client=android-tv or X-Client-Platform: android-tv →
  *        only ever the TV APK; the phone app only ever the phone APK)
  * Returns: { ok, available, version?, downloadUrl?, releaseNotes?,
- *            manifest?, signature?, channel, minVersion, mandatory, lan? }
+ *            manifest?, signature?, channel, minVersion, mandatory, lan?,
+ *            reason? }
+ *
+ * reason (only with available: false, an unsigned hint older clients ignore):
+ * 'store' (the Android phone app: distributed through Google Play only — the
+ * server still reads its newest version from the update source, but never
+ * offers its APK; see below), 'source_unreachable' (the update source did not answer),
+ * 'not_published' (nothing published for the app yet) or 'not_public' (the
+ * installer cannot be downloaded without a key) — no update is offered then.
+ * GateControl TV (android-tv) still gets its APK from the update source.
+ *
+ * The phone app: { available: false, reason: 'store', store: 'google_play',
+ * updateViaStore, version?, releaseNotes? } — `updateViaStore` says that a
+ * newer version is out ("über Google Play aktualisieren"), `version` names it.
+ * `available` stays false on purpose: an app that downloads updates itself
+ * (ApkUpdater of the build outside Play) would try to load an APK and show a
+ * download error; the Play build does not ask this route at all (Play's own
+ * in-app update). No downloadUrl, no sha256, no lan.
  *
  * channel / minVersion / mandatory are unsigned UX hints (older clients
  * ignore them). mandatory = an update is available and the client is below
@@ -471,9 +319,20 @@ updateRouter.get('/check', async (req, res) => {
     }
 
     const policyFields = { channel, minVersion };
-    const release = await fetchLatestRelease(clientType, channel);
+    const result = await fetchReleaseResult(clientType, channel);
+    // The phone app comes from Google Play only: the newest version is known, the APK never offered
+    if (clientType === 'android') {
+      const rel = result.data;
+      const latest = rel && rel.tag_name ? rel.tag_name.replace(/^v/, '') : null;
+      const body = { ok: true, available: false, ...policyFields, mandatory: false, reason: 'store', store: 'google_play',
+        updateViaStore: !!latest && isNewerVersion(latest, clientVersion) };
+      if (latest) { body.version = latest; body.releaseNotes = rel.body || ''; }
+      return res.json(body);
+    }
+    const release = result.data;
     if (!release || !release.tag_name) {
-      return res.json({ ok: true, available: false, ...policyFields, mandatory: false });
+      const reason = result.ok ? null : (result.reason === 'not_published' ? 'not_published' : 'source_unreachable');
+      return res.json({ ok: true, available: false, ...policyFields, mandatory: false, ...(reason ? { reason } : {}) });
     }
 
     const latestVersion = release.tag_name.replace(/^v/, '');
@@ -495,13 +354,15 @@ updateRouter.get('/check', async (req, res) => {
       return res.json({ ok: true, available: false, ...policyFields, mandatory: false });
     }
 
-    // For public repos, link directly to GitHub; for private, proxy through server
-    let downloadUrl = null;
-    if (installerAsset) {
-      downloadUrl = githubToken() && !isActiv8Asset(installerAsset)
-        ? `${config.app.baseUrl}/api/v1/client/update/download?client=${clientType}`
-        : installerAsset.browser_download_url;
+    // An installer that needs a key at the update source would answer the app 401: no update then.
+    if (installerAsset && installerAsset.public === false) {
+      warnOnce.throttled(`update-installer:${clientType}:not_public`, { client: clientType, asset: installerAsset.name },
+        'Update installer is not public at the update source — no update offered');
+      return res.json({ ok: true, available: false, ...policyFields, mandatory: false, reason: 'not_public' });
     }
+
+    // The fixed link of the file at ACTIV.8 (a redirect to the release storage)
+    const downloadUrl = installerAsset ? installerAsset.browser_download_url : null;
 
     const defaultFileName = defaultFileNameOf(clientType, latestVersion);
 
@@ -521,10 +382,11 @@ updateRouter.get('/check', async (req, res) => {
       body.manifest = signed.manifest;
       body.signature = signed.signature;
     }
-    // SHA-256 of the installer as GitHub publishes it (asset.digest
-    // "sha256:<hex>"): a client that downloads it itself (the Android app's
-    // own APK download) checks the bytes against it — on the normal way as on
-    // the home cache's (lan.sha256 is the same value). Absent for old releases.
+    // SHA-256 of the installer as the update source publishes it (latest.json
+    // "checksum": "sha256:<hex>", from the <file>.sha256 of the release): a
+    // client that downloads it itself (the Android app's own APK download)
+    // checks the bytes against it — on the normal way as on the home cache's
+    // (lan.sha256 is the same value). Absent when the release has none.
     const sha256 = installerAsset ? assetSha256(installerAsset) : null;
     if (sha256) body.sha256 = sha256;
     // Home cache (gateways phase 3b): the same installer from the gateway of
@@ -545,15 +407,20 @@ updateRouter.get('/check', async (req, res) => {
 });
 
 /**
- * GET /api/v1/client/update/download?client=pro|community
- * Redirects to the installer (ACTIV.8 or a public repo); proxies it from GitHub
- * only for the fallback to a private repo with GC_CLIENT_GITHUB_TOKEN.
+ * GET /api/v1/client/update/download?client=pro|community|android|android-tv
+ * Redirects to the installer at ACTIV.8. Older answers of /check named this
+ * route as downloadUrl (it used to proxy private GitHub repositories); it
+ * keeps working for them.
  */
 updateRouter.get('/download', async (req, res) => {
   try {
     const clientType = resolveClientType(req);
     // Same channel as the check that produced the download URL (resolved
     // from the token again — never from the query).
+    // the phone app: Google Play only — no APK from here
+    if (clientType === 'android') {
+      return res.status(404).json({ ok: false, error: 'Updates via Google Play', reason: 'store' });
+    }
     const { channel } = resolveUpdatePolicy(req, clientType);
     const release = await fetchLatestRelease(clientType, channel);
     if (!release) {
@@ -562,49 +429,21 @@ updateRouter.get('/download', async (req, res) => {
 
     const signed = await fetchSignedManifest(clientType, release, channel);
     const asset = pickInstallerAsset(clientType, release, signed);
-    if (!asset) {
+    if (!asset || !asset.browser_download_url) {
       return res.status(404).json({ ok: false, error: 'No installer asset found' });
     }
-
-    // Redirect to browser_download_url for public files (ACTIV.8, public repos)
-    if (!githubToken() || isActiv8Asset(asset)) {
-      return res.redirect(asset.browser_download_url);
+    // only ever a link of the update source (never a URL from the request)
+    if (!delivery.allowedUrl(asset.browser_download_url)) {
+      return res.status(502).json({ ok: false, error: 'Download failed' });
     }
-
-    // For private repos, proxy through GitHub API
-    const headers = {
-      'User-Agent': 'GateControl-Server',
-      'Accept': 'application/octet-stream',
-      'Authorization': `Bearer ${githubToken()}`,
-    };
-
-    res.setHeader('Content-Type', 'application/octet-stream');
-    res.setHeader('Content-Disposition', `attachment; filename="${asset.name}"`);
-    if (asset.size) res.setHeader('Content-Length', asset.size);
-
-    const proxyUrl = asset.url; // api.github.com URL (requires auth)
-
-    https.get(proxyUrl, { headers }, (ghRes) => {
-      // GitHub returns 302 redirect to S3
-      if (ghRes.statusCode === 302 && ghRes.headers.location) {
-        const redirectUrl = new URL(ghRes.headers.location);
-        const transport = redirectUrl.protocol === 'https:' ? https : http;
-        transport.get(ghRes.headers.location, (dlRes) => {
-          dlRes.pipe(res);
-        }).on('error', () => res.status(502).end());
-      } else if (ghRes.statusCode === 200) {
-        ghRes.pipe(res);
-      } else {
-        res.status(502).json({ ok: false, error: 'Download failed' });
-      }
-    }).on('error', () => res.status(502).end());
+    return res.redirect(302, asset.browser_download_url);
   } catch (err) {
     logger.error({ error: err.message }, 'Update download failed');
     res.status(500).json({ ok: false, error: 'Download failed' });
   }
 });
 
-/** The published SHA-256 of a release asset (GitHub "digest": "sha256:<hex>") as lower-case hex, or null. */
+/** The published SHA-256 of a release file (latest.json "checksum": "sha256:<hex>") as lower-case hex, or null. */
 function assetSha256(asset) {
   const d = asset && typeof asset.digest === 'string' ? asset.digest : '';
   return /^sha256:[0-9a-f]{64}$/i.test(d) ? d.slice(7).toLowerCase() : null;
@@ -624,17 +463,16 @@ function isNewerVersion(latest, current) {
 }
 
 module.exports = updateRouter;
-module.exports._pickBetaRelease = pickBetaRelease;
 // The home cache (services/homeCache.js refreshUpdates) keeps the installers the clients get here.
-module.exports._internals = { fetchLatestRelease, fetchReleaseResult, fetchSignedManifest, pickInstallerAsset, resolveClientType, releaseSourceOf, isAndroidType, isActiv8Asset, RELEASE_REPOS };
-// Test hook: a release as if GitHub had answered it (cached like a real one).
+module.exports._internals = { fetchLatestRelease, fetchReleaseResult, fetchSignedManifest, pickInstallerAsset, resolveClientType, releaseSourceOf, isAndroidType, RELEASE_PRODUCTS };
+// Test hook: a release as if the update source had answered it (cached like a real one).
 module.exports._setReleaseForTest = (clientType, channel, data) => { releaseCache[`${clientType}:${channel}`] = { data, fetchedAt: Date.now() }; };
 // Test hook: drop cached releases/manifests.
 module.exports._resetCache = () => {
   for (const k of Object.keys(releaseCache)) delete releaseCache[k];
   for (const k of Object.keys(signedCache)) delete signedCache[k];
-  gh._resetForTest();
+  delivery._resetForTest();
   warnOnce._resetForTest();
 };
-// Test hook: the cached releases count as old (the next check asks GitHub again, conditionally).
+// Test hook: the cached releases count as old (the next check asks the update source again).
 module.exports._expireReleasesForTest = () => { for (const v of Object.values(releaseCache)) v.fetchedAt = 0; };

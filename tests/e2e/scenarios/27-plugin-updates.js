@@ -4,7 +4,7 @@
 // once (15+ patch releases on one day). Real server: POST
 // /api/v1/plugin-catalog/install answers with the catalogue's own budget
 // (pluginCatalogLimiter, 100 per 15 minutes — not the 15 of the upload
-// limiter). The catalogue and the installs are mocked (page.route, no GitHub):
+// limiter). The catalogue and the installs are mocked (page.route, no update source):
 // 16 updates, the mocked download budget runs out after 11 → those rows say
 // "failed: Too many plugin downloads …", the button counts only the ready
 // ones, "Try again" prepares only the failed rows again → "Update 16"; an
@@ -36,7 +36,7 @@ module.exports = (ctx) => {
         const req = r.request();
         const u = new URL(req.url());
         if (req.method() === 'GET' && u.pathname === '/api/v1/plugin-catalog') {
-          return json(r, 200, { ok: true, enabled: true, available: true, serverVersion: '1.241.0', fetchedAt: Date.now(), source: { host: 'github.com', official: true }, plugins: ids.map(item) });
+          return json(r, 200, { ok: true, enabled: true, available: true, serverVersion: '1.241.0', fetchedAt: Date.now(), source: { official: true }, plugins: ids.map(item) });
         }
         if (req.method() === 'GET' && u.pathname === '/api/v1/plugin-catalog/updates') {
           return json(r, 200, { ok: true, enabled: true, available: true, autoUpdate: 'off', catalogCheck: true, history: [], fetchedAt: Date.now(),

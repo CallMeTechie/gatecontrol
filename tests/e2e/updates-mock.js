@@ -45,7 +45,7 @@ function updatesAnswer(state, now = Date.now()) {
     return {
       ok: true, state: 'updates', updates: 3, checked_at: iso(now, 12 * MIN), failed_at: null,
       server: server(now, { state: 'update', latest_version: '1.270.0', update_available: true,
-        release_url: 'https://github.com/CallMeTechie/gatecontrol/releases/tag/v1.270.0',
+        release_url: null, // the update source has no release page (services/releaseWatch.js)
         auto: auto({ last_action: 'waiting_window', window: { enabled: true, start: '03:00', end: '05:00' }, can_trigger: true }) }),
       plugins: plugins(now, { state: 'update', updates: [
         { id: 'door-camera', name: 'Tür & Kamera', from: '1.3.2', to: '1.4.0' },

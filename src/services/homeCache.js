@@ -831,8 +831,9 @@ function updatesWanted() {
 function productsInUse() {
   const cu = require('./clientUpdates');
   const policy = cu.getPolicy();
-  // android-tv: GateControl TV — its own APK of the Android release, its own entry in the stock
-  const rows = db().prepare("SELECT client_product, update_channel FROM peers WHERE client_product IN ('android', 'android-tv', 'pro', 'community')").all();
+  // android-tv: GateControl TV — its own APK of the Android release, its own entry in the stock.
+  // The phone app ('android') comes from Google Play only: nothing to keep for it.
+  const rows = db().prepare("SELECT client_product, update_channel FROM peers WHERE client_product IN ('android-tv', 'pro', 'community')").all();
   const set = new Map();
   for (const r of rows) {
     const ch = cu.effectiveChannel({ update_channel: r.update_channel }, policy);
@@ -842,24 +843,30 @@ function productsInUse() {
 }
 
 /**
- * Stream a release asset to a file, hashing on the way (https, redirects, ≤ 1 GB).
- * `viaApi`: the API URL of the asset without a token (github.com's download
- * path failed — utils/githubRelease.js).
+ * Stream an installer from the update source to a file, hashing on the way
+ * (https, redirects only to the delivery and release-storage hosts —
+ * services/delivery.js — ≤ 1 GB, no credentials). → { sha256, size,
+ * published } — `published`: the X-Activ8-SHA256 the update source named on
+ * its redirect (lower-case hex), or null.
  */
-function downloadTo(asset, dest, { token = '', viaApi = false } = {}) {
+function downloadTo(asset, dest) {
   const https = require('node:https');
-  const start = token || viaApi ? asset.url : asset.browser_download_url;
+  const delivery = require('./delivery');
+  const hosts = delivery.allowedHosts();
   return new Promise((resolve, reject) => {
+    let published = null;
     const get = (u, hops) => {
-      let parsed;
-      try { parsed = new URL(u); } catch { return reject(new Error('bad url')); }
-      if (parsed.protocol !== 'https:' || hops > 5) return reject(new Error('bad redirect'));
+      const parsed = delivery.allowedUrl(u, hosts);
+      if (!parsed || hops > 5) return reject(new Error(hops ? 'bad redirect' : 'bad url'));
       const headers = { 'User-Agent': 'GateControl-Server', Accept: 'application/octet-stream' };
-      if (token && hops === 0) headers.Authorization = `Bearer ${token}`;
-      const req = https.get(u, { headers, timeout: 30000 }, (res) => {
+      const req = https.get(parsed.href, { headers, timeout: 30000 }, (res) => {
+        const named = typeof res.headers['x-activ8-sha256'] === 'string' ? res.headers['x-activ8-sha256'].trim().toLowerCase() : '';
+        if (/^[0-9a-f]{64}$/.test(named)) published = named;
         if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location) {
           res.resume();
-          return get(new URL(res.headers.location, u).toString(), hops + 1);
+          let next;
+          try { next = new URL(res.headers.location, parsed).toString(); } catch { return reject(new Error('bad redirect')); }
+          return get(next, hops + 1);
         }
         if (res.statusCode !== 200) { res.resume(); return reject(new Error('http ' + res.statusCode)); }
         const hash = crypto.createHash('sha256');
@@ -872,31 +879,14 @@ function downloadTo(asset, dest, { token = '', viaApi = false } = {}) {
         });
         pipeline(res, out, (err) => {
           if (err) return reject(err);
-          return resolve({ sha256: hash.digest('hex'), size });
+          return resolve({ sha256: hash.digest('hex'), size, published });
         });
       });
       req.on('timeout', () => req.destroy(new Error('timeout')));
       req.on('error', reject);
     };
-    get(start, 0);
+    get(asset.browser_download_url, 0);
   });
-}
-
-/**
- * downloadTo over the browser download; when that answers 5xx, times out or
- * drops the connection, the same asset over the API (not while GitHub's rate
- * limit is used up). With a token the API is the first way anyway.
- */
-async function downloadWithFallback(asset, dest, token) {
-  const gh = require('../utils/githubRelease');
-  try { return await downloadTo(asset, dest, { token }); } catch (e) {
-    const msg = String((e && e.message) || '');
-    const worth = /^http 5\d\d$/.test(msg) || msg === 'timeout' || (e && ['ECONNRESET', 'ETIMEDOUT', 'ECONNREFUSED', 'EPIPE'].includes(e.code)) || msg === 'socket hang up';
-    if (token || !worth || !asset.url || !gh.parseAssetApiUrl(asset.url) || gh.rateLimited()) throw e;
-    try { fs.unlinkSync(dest); } catch { /* not written */ }
-    logger.info({ asset: asset.name, err: msg }, 'home cache: update fetched over the GitHub API');
-    return downloadTo(asset, dest, { viaApi: true });
-  }
 }
 
 let refreshing = null;
@@ -904,8 +894,10 @@ let refreshing = null;
 /**
  * Put the current installers of the apps in use into the stock (only while a
  * gateway keeps app updates). The server itself never stores updates
- * otherwise — it links ACTIV.8 or GitHub (routes/api/client/update.js) — so
- * for the cache it downloads each new installer once. `deps` for tests.
+ * otherwise — it links the update source (routes/api/client/update.js) — so
+ * for the cache it downloads each new installer once and checks it against
+ * the published sha256 (latest.json, or the X-Activ8-SHA256 of the redirect).
+ * `deps` for tests.
  */
 function refreshUpdates(deps = {}) {
   if (refreshing) return refreshing;
@@ -915,8 +907,7 @@ function refreshUpdates(deps = {}) {
     const fetchRelease = deps.fetchRelease || upd._internals.fetchLatestRelease;
     const signedOf = deps.signedOf || upd._internals.fetchSignedManifest;
     const pick = upd._internals.pickInstallerAsset;
-    // ACTIV.8 files are public: never a GitHub token for them
-    const download = deps.download || ((asset, dest) => downloadWithFallback(asset, dest, upd._internals.isActiv8Asset(asset) ? '' : (process.env.GC_CLIENT_GITHUB_TOKEN || '')));
+    const download = deps.download || downloadTo;
     const dir = updatesDir();
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     const current = new Set();
@@ -928,6 +919,8 @@ function refreshUpdates(deps = {}) {
         const signed = upd._internals.isAndroidType(product) ? null : await signedOf(product, rel, channel);
         const asset = pick(product, rel, signed);
         if (!asset || !asset.name) continue;
+        // a file that needs a key at the update source cannot be fetched (401)
+        if (asset.public === false) continue;
         const ref = `${product}:${asset.id || asset.name}:${asset.updated_at || ''}`;
         const have = db().prepare("SELECT sha256 FROM home_cache_blobs WHERE source = 'update' AND ref = ?").get(ref);
         if (have) { current.add(have.sha256); db().prepare('UPDATE home_cache_blobs SET updated_at = ? WHERE sha256 = ?').run(Date.now(), have.sha256); continue; }
@@ -936,7 +929,9 @@ function refreshUpdates(deps = {}) {
         let got;
         try { got = await download(asset, tmp); } catch (e) { try { fs.unlinkSync(tmp); } catch { /* none */ } throw e; }
         const digest = typeof asset.digest === 'string' && /^sha256:[0-9a-f]{64}$/i.test(asset.digest) ? asset.digest.slice(7).toLowerCase() : null;
-        if ((digest && digest !== got.sha256) || (Number.isSafeInteger(asset.size) && asset.size !== got.size)) {
+        // the checksum of latest.json, and the one the update source named on the redirect (same file)
+        if ((digest && digest !== got.sha256) || (got.published && got.published !== got.sha256)
+          || (Number.isSafeInteger(asset.size) && asset.size !== got.size)) {
           fs.unlinkSync(tmp);
           logger.warn({ product, asset: asset.name }, 'home cache: downloaded update does not match the release');
           continue;
@@ -1097,5 +1092,5 @@ module.exports = {
   CacheError, KINDS, DEFAULTS, CACHE_PATH, STATES, GB, SIZES_GB, HINT_TTL_S, HINTS_MAX, MIN_BYTES, MAX_BYTES, PREVIEW_SIZES, WANT_MAX,
   normalize, get, set, secretOf, configPayload, want, stockOf, sendBlob, report, telemetryCache, signature, hintFor, lanFor, lanForMany, localOf,
   offer, withdraw, previewSha, dropStaleOffers, refreshPreviewOffers, refreshUpdates, lanForUpdate, view, clear, retention, updatesDir, _resetForTest,
-  _downloadWithFallback: downloadWithFallback, NUDGE_CAPABILITY, _flushNudges: flushNudges, _setNudgeTimingForTest,
+  _downloadTo: downloadTo, NUDGE_CAPABILITY, _flushNudges: flushNudges, _setNudgeTimingForTest,
 };

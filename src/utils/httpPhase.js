@@ -25,6 +25,9 @@ function trackPhases(req) {
       st.address = sock.remoteAddress;
       st.family = sock.remoteFamily || null;
       at(sock.encrypted && !sock.connecting ? 'first byte' : 'tls');
+      // nothing more to come on it: no listeners that would pile up on a socket used again and again
+      // (requests one after another to the same host; MaxListenersExceededWarning after ten)
+      if (!sock.connecting) return;
     }
     sock.once('lookup', (err, address, family) => {
       if (err) return;

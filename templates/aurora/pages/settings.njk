@@ -1244,10 +1244,11 @@
     </div>
     <div class="st-cmds" id="st-ush-cmds" hidden>
       <p class="st-hint">{{ t('autoupdate.reinstall_hint') }}</p>
-      <pre class="st-pre" id="st-ush-cmd">cd /opt/gatecontrol
-curl -fsSLO https://raw.githubusercontent.com/CallMeTechie/gatecontrol/master/update.sh
+      {#- the commands hold the address of the update source: copied by the button, never shown #}
+      <pre class="st-pre" id="st-ush-cmd" hidden>cd /opt/gatecontrol
+curl -fsSLO {{ updateShUrl or 'https://dl.activ8.dev/callmetechie/gatecontrol/latest/update.sh' }}
 chmod +x update.sh</pre>
-      <div class="st-btnrow"><button type="button" class="pgx-btn pgx-btn-sm" id="st-ush-copy">{{ t('st.copy') }}</button></div>
+      <div class="st-btnrow"><button type="button" class="pgx-btn pgx-btn-sm" id="st-ush-copy">{{ t('st.ush.copy_cmd') }}</button></div>
       <p class="st-hint">{{ t('autoupdate.reinstall_cron') }}</p>
     </div>
   </section>

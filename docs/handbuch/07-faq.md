@@ -103,7 +103,7 @@ docker inspect gatecontrol --format '{{range .Mounts}}{{.Type}} {{.Name}} {{.Sou
 - `volume gatecontrol_gatecontrol-data …` (oder ähnlich): Ein aktuelles
   `update.sh` erkennt das Volume selbst und arbeitet damit. Im Protokoll steht
   dann `NOTE: /data of 'gatecontrol' is the Docker volume …`. Ein altes
-  `update.sh` holst du so: `cd /opt/gatecontrol && curl -fsSLO https://raw.githubusercontent.com/CallMeTechie/gatecontrol/master/update.sh && chmod +x update.sh`.
+  `update.sh` holst du so: `cd /opt/gatecontrol && curl -fsSLO https://dl.activ8.dev/callmetechie/gatecontrol/latest/update.sh && chmod +x update.sh`.
   Auf Dauer einfacher ist der Umzug nach `./data` (nächster Abschnitt): Dann
   sichert auch das `tar`-Backup aus [Kapitel 2.10](02-server-einrichten.md#210-backup) die Daten mit.
 
@@ -435,9 +435,11 @@ ergänzten Variablen.
 ### Woher kommen die Updates der Apps?
 
 Der GateControl-Server holt die neuesten Versionen der Windows- und Android-Apps,
-des Gateways und seine eigene Version von **dl.activ8.dev**. Die Dateien sind
-öffentlich, ein GitHub-Token (`GC_CLIENT_GITHUB_TOKEN`) ist nicht mehr nötig.
-Ist ACTIV.8 nicht erreichbar, fragt der Server wie bisher GitHub. Die Apps
+des Gateways, seine eigene Version und den Plugin-Katalog ausschließlich von
+**ACTIV.8**, der Auslieferung des Herstellers. Ein GitHub-Token
+(`GC_CLIENT_GITHUB_TOKEN`) wird nicht mehr gelesen. Ist ACTIV.8 nicht
+erreichbar, zeigt GateControl „Update-Quelle nicht erreichbar“ und arbeitet mit
+dem zuletzt bekannten Stand; einen Umweg über GitHub gibt es nicht. Die Apps
 prüfen die Signatur jedes Updates weiterhin selbst.
 
 ### Produkt eingestellt: die Datei eol.json

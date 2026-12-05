@@ -71,9 +71,6 @@ function applyDataDirEnv(dir) {
 function applyBaseEnv() {
   setIfUnset('NODE_ENV', 'test');
   setIfUnset('GC_LOG_LEVEL', 'silent');
-  // Releases from ACTIV.8 (services/activ8Releases.js): never the network in tests; the
-  // tests of that source set config.releases.url and a fake fetch themselves.
-  setIfUnset('GC_RELEASES_URL', 'off');
   setIfUnset('GC_BASE_URL', 'http://localhost:3000');
   setIfUnset('GC_WG_HOST', 'test.example.com');
   setIfUnset('GC_ADMIN_USER', 'admin');

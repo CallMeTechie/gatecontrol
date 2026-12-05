@@ -409,10 +409,47 @@
       if (ch.note) li.appendChild(document.createTextNode(' ' + TT(ch.note.key, ch.note.params)));
       if (ch.link) { li.appendChild(document.createTextNode(' – ')); var a = el('a', 'gwn-link', T('gwp.state.look')); a.href = '#gw/' + encodeURIComponent(g.peer_id) + '/' + ch.link; li.appendChild(a); }
       if (ch.key === 'gwp.state.update') { li.appendChild(document.createTextNode(' – ')); li.appendChild(whatsNewLink(g)); }
+      if (ch.copy === 'pve-update') { li.appendChild(document.createTextNode(' ')); li.appendChild(copyCommandBtn(pveUpdateCommand(), 'gwo-pve-update')); }
       ul.appendChild(li);
     });
     c.body.appendChild(ul);
     return c.card;
+  }
+  // The update command of a Proxmox gateway: it carries the installer's address — copied, never shown.
+  function pveUpdateCommand() {
+    var kit = window.GCGatewayKit;
+    return kit && kit.pveUpdateCommand ? kit.pveUpdateCommand() : '';
+  }
+  // The last way of copying (no clipboard, no execCommand): the text, selected, in a dialog of the
+  // page (GCDialog) to copy by hand — one line (a field cannot hold line breaks).
+  function copyByHand(text, label) {
+    var D = window.GCDialog;
+    if (!D || !D.prompt) return;
+    var line = String(text).replace(/\s*\\\n\s*/g, ' ').split('\n').map(function (l) { return l.trim(); }).filter(Boolean).join(' && ');
+    D.prompt({ title: label, value: line, maxLength: 4000, trim: false, okLabel: 'OK' });
+  }
+  // "Befehl kopieren": the clipboard, else a hidden textarea, else a dialog with the text (copy by hand)
+  function copyCommandBtn(text, id) {
+    var b = el('button', 'btn btn-ghost btn-sm', T('gwp.copy_cmd', 'Befehl kopieren'));
+    b.type = 'button'; if (id) b.id = id; b.disabled = !text;
+    b.addEventListener('click', function () {
+      function done() {
+        b.textContent = T('gwp.copied', 'Kopiert');
+        setTimeout(function () { b.textContent = T('gwp.copy_cmd', 'Befehl kopieren'); }, 1600);
+      }
+      function fallback() {
+        var ta = document.createElement('textarea');
+        ta.value = text; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0';
+        document.body.appendChild(ta); ta.select();
+        var ok = false;
+        try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+        document.body.removeChild(ta);
+        if (ok) done(); else copyByHand(text, T('gwp.copy_manual', 'Kopieren mit Strg+C / ⌘+C:'));
+      }
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, fallback);
+      else fallback();
+    });
+    return b;
   }
   // The tab "Übersicht": Zustand · Pool · Funktionen, then Gerät & Software · Auslastung, then the routes.
   function overview(panel, g) {

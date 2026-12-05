@@ -458,6 +458,19 @@ All configuration is done through environment variables in the `.env` file.
 | `GC_L4_BLOCKED_PORTS` | `80,443,2019,3000,51820` | Ports blocked for L4 routes (system ports) |
 | `GC_L4_MAX_PORT_RANGE` | `100` | Maximum number of ports in a port range |
 
+### Updates and downloads
+
+Update checks (server, Windows/Android/TV apps, gateways), the installers, the
+Raspberry Pi image and the plugin catalogue come from **ACTIV.8**, the
+vendor's delivery service — the only source, no GitHub fallback. See
+[docs/updates.md](docs/updates.md).
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `GC_RELEASES_URL` | `https://dl.activ8.dev/callmetechie` | Base of the update source (comma list = mirrors, asked on network errors/5xx only) |
+| `GC_PLUGIN_CATALOG_URL` | catalogue at the update source | Own plugin catalogue (https) |
+| `GC_CLIENT_GITHUB_TOKEN` | — | **Obsolete**, ignored (one line in the log while it is set) |
+
 ---
 
 ## Usage

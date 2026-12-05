@@ -94,19 +94,38 @@
     document.body.removeChild(a);
     setTimeout(function () { URL.revokeObjectURL(a.href); }, 4000);
   }
+  // The last way of copying (no clipboard, no execCommand): the text, selected, in a dialog of the
+  // page (GCDialog) to copy by hand — one line (a field cannot hold line breaks).
+  function copyByHand(text, label) {
+    var D = window.GCDialog;
+    if (!D || !D.prompt) return;
+    var line = String(text).replace(/\s*\\\n\s*/g, ' ').split('\n').map(function (l) { return l.trim(); }).filter(Boolean).join(' && ');
+    D.prompt({ title: label, value: line, maxLength: 4000, trim: false, okLabel: 'OK' });
+  }
+  // Commands and links that carry an address are never shown as text, only copied: the
+  // clipboard, else the old way (a hidden textarea), else a dialog with the text
+  // selected — the one place the text shows, for copying by hand.
   function copyText(text, btn) {
     function done() {
       if (!btn) return;
-      var old = btn.textContent;
+      if (btn.dataset.gwzLabel == null) btn.dataset.gwzLabel = btn.textContent;
       btn.textContent = T('gwiz.copied', 'Kopiert');
-      setTimeout(function () { btn.textContent = old; }, 1600);
+      clearTimeout(btn._gwzCopied);
+      btn._gwzCopied = setTimeout(function () { btn.textContent = btn.dataset.gwzLabel; }, 1600);
     }
-    if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(text).then(done, function () { /* denied */ }); return; }
-    var ta = document.createElement('textarea');
-    ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
-    document.body.appendChild(ta); ta.select();
-    try { document.execCommand('copy'); done(); } catch (e) { /* noop */ }
-    document.body.removeChild(ta);
+    function fallback() {
+      var ta = document.createElement('textarea');
+      ta.value = text; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select();
+      var ok = false;
+      try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+      document.body.removeChild(ta);
+      if (ok) { done(); return; }
+      copyByHand(text, T('gwiz.copy_manual', 'Kopieren mit Strg+C / ⌘+C:'));
+    }
+    if (!text) return;
+    if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(text).then(done, fallback); return; }
+    fallback();
   }
 
   // ─── Error display ─────────────────────────────────────────────────────
@@ -449,10 +468,11 @@
         var parts = [m ? 'v' + m[1] : null, fmtMB(img.size)].filter(Boolean);
         a.href = img.url;
         $('gwz-pi-image-label').textContent = T('gwiz.pi.dl_image', 'Pi-Image') + (parts.length ? ' (' + parts.join(' · ') + ')' : '');
-      } else {
-        a.href = info.releases_url || kit.RELEASES_URL;
-        $('gwz-pi-image-label').textContent = T('gwiz.pi.dl_image_page', 'Pi-Image (Release-Seite)');
       }
+      // no image known (the update source did not answer yet): no link, a note instead
+      show(a, !!(img && img.url));
+      show($('gwz-pi-image-missing'), !(img && img.url));
+      // copied only, never shown (gateways.njk: the element is hidden)
       $('gwz-imager-url').textContent = info.imager_repo_url || kit.IMAGER_REPO_URL;
       var sum = $('gwz-pi-summary');
       if (sum) {
@@ -604,11 +624,12 @@
   // Proxmox pairing code (10 min, single active per gateway)
   function loadPairing() {
     stopPairing();
-    $('gwz-pve-cmd').textContent = T('gwiz.pve.generating', 'Wird erzeugt …');
-    $('gwz-pve-countdown').textContent = '';
+    // the command (with the installer's address) is copied only, never shown: gwz-pve-cmd is hidden
+    setPveCommand('');
+    $('gwz-pve-countdown').textContent = T('gwiz.pve.generating', 'Wird erzeugt …');
     api('POST', '/api/v1/peers/' + state.peerId + '/gateway-pairing-code', {}).then(function (d) {
-      if (!d.ok || !d.token) { $('gwz-pve-cmd').textContent = ''; setError(d.error || T('gwiz.err.generic', 'Das hat nicht geklappt.')); return; }
-      $('gwz-pve-cmd').textContent = kit.pairingCommand(d.token);
+      if (!d.ok || !d.token) { $('gwz-pve-countdown').textContent = ''; setError(d.error || T('gwiz.err.generic', 'Das hat nicht geklappt.')); return; }
+      setPveCommand(kit.pairingCommand(d.token, (state.info || {}).install_script_url));
       state.pairExpires = d.expiresAt;
       tickPairing();
       state.pairTimer = setInterval(tickPairing, 1000);
@@ -617,11 +638,15 @@
   function tickPairing() {
     var ms = state.pairExpires - Date.now();
     var el = $('gwz-pve-countdown');
-    if (ms <= 0) { el.textContent = T('gwiz.pve.expired', 'Abgelaufen – neuen Code erzeugen.'); stopPairing(); return; }
+    if (ms <= 0) { el.textContent = T('gwiz.pve.expired', 'Abgelaufen – neuen Code erzeugen.'); setPveCommand(''); stopPairing(); return; }
     var s = Math.floor(ms / 1000);
     el.textContent = T('gwiz.pve.valid_for', 'Gültig noch {{t}}', { t: Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0') });
   }
   function stopPairing() { if (state && state.pairTimer) { clearInterval(state.pairTimer); state.pairTimer = null; } }
+  function setPveCommand(cmd) {
+    $('gwz-pve-cmd').textContent = cmd;
+    $('gwz-pve-copy').disabled = !cmd;
+  }
 
   // ── Step 4: live status ──
   function startPolling() { stopPolling(); state.pollDelay = 3000; poll(); }
