@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.336.0] — 2026-12-05
+
+### Features
+- Server-Image aus der ACTIV.8-Registry (registry.activ8.dev) (#617)
+
+---
+
 ## [1.335.1] — 2026-12-05
 
 ### Fixes
