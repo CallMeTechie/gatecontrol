@@ -545,17 +545,18 @@ async function validateV2(fingerprint, { useCache }) {
 // ─── Main Validation ────────────────────────────
 
 // Once per process: which GC_LICENSE_* of the environment carried a former
-// website address and got the ACTIV.8 address in front (config/licenseDefaults.js).
-let supplementLogged = false;
-function logSupplemented() {
-  if (supplementLogged) return;
-  supplementLogged = true;
-  const keys = config.license.supplemented || [];
-  if (keys.length) logger.info(`Licence server: ACTIV.8 address put in front of the website address in ${keys.join(', ')} (the website stays as fallback)`);
+// website address that was replaced by the ACTIV.8 address
+// (config/licenseDefaults.js). Variable names only, no addresses.
+let replacedLogged = false;
+function logReplaced() {
+  if (replacedLogged) return;
+  replacedLogged = true;
+  const keys = config.license.replaced || [];
+  if (keys.length) logger.info(`Licence server: former website address replaced by the ACTIV.8 address in ${keys.join(', ')} (please update the .env)`);
 }
 
 async function validateLicense() {
-  logSupplemented();
+  logReplaced();
   // 0. Load keys from DB if not set via env vars (UI-activated licenses)
   if (!config.license.key) {
     try {
