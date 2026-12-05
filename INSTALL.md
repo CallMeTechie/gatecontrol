@@ -175,7 +175,7 @@ Edit `/opt/gatecontrol/.env`. Three values are **required**; everything else has
 
 See `.env.example` in the repository for the full reference including WireGuard tuning, rate limits, timeouts, client update repos, and licensing keys.
 
-The licence server addresses (`GC_LICENSE_SERVER`, `GC_LICENSE_SERVER_V2`, `GC_LICENSE_JWKS_URL`, `GC_LICENSE_EOL_URL`) are optional and accept a **comma separated list with fallback**: the next address is only tried after a network error, a timeout or a 5xx, never after an answer such as 403, 422 or 429. Left empty, the defaults apply: the licence server ACTIV.8 first, the former addresses on callmetechie.de behind it as fallback (see `.env.example`). A list that contains the former callmetechie.de address but no activ8.dev address gets the ACTIV.8 address put directly in front of it at start; your own addresses and their order stay. The token issuer stays `callmetechie.de` whatever the address.
+The licence server addresses (`GC_LICENSE_SERVER`, `GC_LICENSE_SERVER_V2`, `GC_LICENSE_JWKS_URL`, `GC_LICENSE_EOL_URL`) are optional and accept a **comma separated list with fallback**: the next address is only tried after a network error, a timeout or a 5xx, never after an answer such as 403, 422 or 429. Left empty, only the licence server ACTIV.8 applies (for `GC_LICENSE_EOL_URL` also the release asset on GitHub, see `.env.example`). A list that still contains the former default address of the website gets it replaced by the ACTIV.8 address at start (or dropped when the list already names that address); your own addresses and their order stay, and the log names the affected variables. The token issuer stays `callmetechie.de` – it is not an address.
 
 ### Edit the file
 

@@ -17,12 +17,12 @@ function envInt(key, fallback) {
   return Number.isNaN(n) ? fallback : n;
 }
 
-// Licence server addresses: ACTIV.8 first, the website as fallback; a former
-// default in the environment gets the ACTIV.8 address in front (licenseDefaults.js).
-const licenseSupplemented = [];
+// Licence server addresses: ACTIV.8 only; a former website default in the
+// environment is replaced by the ACTIV.8 address (licenseDefaults.js).
+const licenseReplaced = [];
 function licenseUrls(key) {
   const r = licenseDefaults.resolve(key, process.env[key]);
-  if (r.supplemented) licenseSupplemented.push(key);
+  if (r.replaced) licenseReplaced.push(key);
   return r.value;
 }
 
@@ -247,8 +247,8 @@ const config = {
   license: {
     key: env('GC_LICENSE_KEY', ''),
     signingKey: env('GC_LICENSE_SIGNING_KEY', ''),
-    // Address lists (comma separated, tried in order): ACTIV.8 first, the
-    // website as fallback — defaults and the rule for configured values in
+    // Address lists (comma separated, tried in order), by default ACTIV.8
+    // only — defaults and the rule for configured values in
     // config/licenseDefaults.js.
     server: licenseUrls('GC_LICENSE_SERVER'),
     // v2: Ed25519-signed tokens. Base URL of /validate and /deactivate.
@@ -260,11 +260,11 @@ const config = {
     // End-of-life file (docs/feature-license-eol.md): signed with a key of the
     // JWKS above. Read from this path at start, and fetched from eolUrl
     // (comma separated, tried in order; 404 = none published) while a licence
-    // key is configured. The release asset keeps working if both servers are gone.
+    // key is configured. The release asset keeps working if the licence server is gone.
     eolFile: env('GC_LICENSE_EOL_FILE', path.join(env('GC_DATA_PATH', '/data'), 'eol.json')),
     eolUrl: licenseUrls('GC_LICENSE_EOL_URL'),
-    // GC_LICENSE_* variables whose former website address got the ACTIV.8 address in front (logged at start)
-    supplemented: licenseSupplemented,
+    // GC_LICENSE_* variables whose former website address was replaced by the ACTIV.8 address (logged at start)
+    replaced: licenseReplaced,
   },
 };
 

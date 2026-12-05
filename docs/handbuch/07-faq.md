@@ -424,13 +424,13 @@ eine nicht erreichbar ist (Netzfehler, Zeitüberschreitung, Serverfehler 5xx).
 Lehnt der Lizenzserver die Lizenz ab (403) oder bittet er zu warten (429),
 gilt diese Antwort – eine weitere Adresse wird dann nicht gefragt.
 `GC_LICENSE_EOL_URL` ist schon eine solche Liste (dort wird jede Adresse
-probiert, bis eine gültige Datei liefert). Ohne Eintrag gelten die
-Standardlisten: zuerst der Lizenzserver ACTIV.8 (activ8.dev), dahinter als
-Fallback die bisherigen Adressen auf callmetechie.de. Ändern musst du nichts.
-Steht in deiner `.env` noch die bisherige callmetechie.de-Adresse (und keine
-activ8.dev-Adresse), setzt GateControl beim Start die ACTIV.8-Adresse direkt
-davor; eigene Adressen und ihre Reihenfolge bleiben, das Protokoll nennt die
-ergänzten Variablen.
+probiert, bis eine gültige Datei liefert). Ohne Eintrag gilt nur der
+Lizenzserver ACTIV.8 (activ8.dev). Ändern musst du nichts. Steht in deiner
+`.env` noch die frühere Standardadresse der Website, ersetzt GateControl sie
+beim Start durch die ACTIV.8-Adresse (steht die schon in der Liste, fällt
+die alte einfach weg); eigene Adressen und ihre Reihenfolge bleiben, das
+Protokoll nennt die betroffenen Variablen. Passe die `.env` dann bei
+Gelegenheit an.
 
 ### Woher kommen die Updates der Apps?
 
