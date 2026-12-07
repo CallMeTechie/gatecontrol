@@ -27,9 +27,9 @@
     "ipaddr.js": "2.5.0",
     "jsonwebtoken": "^9.0.3",
     "ldapts": "^9.3.6",
-    "mailparser": "3.15.0",
+    "mailparser": "3.15.2",
     "multer": "^2.3.0",
-    "nodemailer": "^10.6.1",
+    "nodemailer": "^10.6.3",
     "nunjucks": "^3.2.4",
     "otpauth": "^9.6.0",
     "pino": "^10.4.0",
@@ -39,9 +39,9 @@
     "qrcode-generator": "^2.0.4",
     "sanitize-html": "2.18.2",
     "saxes": "6.0.0",
-    "sharp": "^0.35.5",
+    "sharp": "^0.35.6",
     "ssh2": "^1.17.0",
-    "ws": "^8.23.0"
+    "ws": "^8.23.1"
   },
   "engines": {
     "node": ">=22.9"
