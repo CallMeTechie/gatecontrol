@@ -44,10 +44,13 @@ const CORE_DEFAULTS = {
   ups_state: { priority: 'high' },
   // phase 3b
   dns_filter: { priority: 'high' },
+  // Hausalarm (topic alarm, docs/feature-wlan-guard.md): "hoch" is critical (through quiet hours), "mittel" high
+  wlan_attack: { priority: 'critical' },
+  wlan_outage: { priority: 'high' },
 };
 
 // Event types that end an alarm of their row (same collapse key).
-const RECOVERY_TYPES = new Set(['gateway_alive', 'gateway_recovered', 'route_up', 'resource_recovered', 'ups_on_line', 'dns_filter_up']);
+const RECOVERY_TYPES = new Set(['gateway_alive', 'gateway_recovered', 'route_up', 'resource_recovered', 'ups_on_line', 'dns_filter_up', 'wlan_clear', 'wlan_sensor_up']);
 
 const BY_TYPE = new Map();
 for (const ev of notifications.EVENTS) for (const t of ev.types) BY_TYPE.set(t, ev);

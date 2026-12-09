@@ -96,6 +96,14 @@ const CATALOGUE = [
     // longer than 5 minutes, port 53 taken) — and its return
     { id: 'dns_filter', types: ['dns_filter_down', 'dns_filter_up'] },
   ] },
+  // Hausalarm (docs/feature-wlan-guard.md): the WLAN guard of a gateway. wlan_attack = alarm "hoch" (radio
+  // sensor and outage watcher both, critical); wlan_outage = alarm "mittel" (one stage alone: several watched
+  // devices gone, a deauth flood without effect, the radio sensor gone) and the all-clear wlan_clear /
+  // wlan_sensor_up. Topic "alarm": not admin-only, so household members can get it through the rule.
+  { id: 'alarm', events: [
+    { id: 'wlan_attack', types: ['wlan_attack'] },
+    { id: 'wlan_outage', types: ['wlan_outage', 'wlan_deauth', 'wlan_sensor_down', 'wlan_clear', 'wlan_sensor_up'] },
+  ] },
 ];
 
 const EVENTS = [];

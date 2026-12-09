@@ -80,6 +80,7 @@ const ROUTE_FOR_EVENT = {
   gateway_state: 'gateways', peer_connection: 'vpn', peer_lifecycle: 'vpn', peer_expired: 'vpn',
   route_state: 'services', route_lifecycle: 'services',
   netwatch_new_device: 'gateways', inet_outage: 'gateways', ups_state: 'gateways', dns_filter: 'gateways',
+  wlan_attack: 'gateways', wlan_outage: 'gateways',
 };
 const ALARM_EVENTS = new Set(['gateway_state', 'route_state', 'resources', 'ups_state', 'dns_filter']);
 
@@ -114,6 +115,9 @@ function coreContext(type, details) {
   else if (type === 'netwatch_new_device' && peerId) collapseKey = `netwatch:${peerId}`;
   else if ((type === 'ups_on_battery' || type === 'ups_on_line') && peerId) collapseKey = `ups:${peerId}`;
   else if ((type === 'dns_filter_down' || type === 'dns_filter_up') && peerId) collapseKey = `dns:${peerId}`;
+  // Hausalarm (docs/feature-wlan-guard.md): one alarm per gateway, the radio sensor's own beside it
+  else if ((type === 'wlan_sensor_down' || type === 'wlan_sensor_up') && peerId) collapseKey = `wlan:${peerId}:sensor`;
+  else if (type.startsWith('wlan_') && peerId) collapseKey = `wlan:${peerId}`;
   return { peerId, name: name ? sanitize.line(name, 80) : null, collapseKey };
 }
 
@@ -156,6 +160,10 @@ function gatewayFacts(lang, peerId) {
   if (when) out.push({ label: text.t(lang, 'push.fact.last_seen'), value: when });
   const routes = db.prepare('SELECT COUNT(*) AS n FROM routes WHERE enabled = 1 AND target_peer_id = ?').get(peerId).n;
   out.push({ label: text.t(lang, 'push.fact.routes'), value: String(routes) });
+  // Hausalarm: while the gateway is away its WLAN guard cannot warn (docs/feature-wlan-guard.md, question 11)
+  try {
+    if (require('../wlanGuard').guards(peerId)) out.push({ label: text.t(lang, 'push.fact.wlan_guard'), value: text.t(lang, 'push.fact.wlan_guard_silent') });
+  } catch { /* no guard */ }
   return out;
 }
 
@@ -263,6 +271,7 @@ function emitActivity(type, message, opts = {}) {
   // A type may bring its own text in the server language (push.body.<type>,
   // e.g. where to look in the admin UI); otherwise the activity message.
   const body = sanitize.body(text.has(lang, `push.body.${type}`) ? text.t(lang, `push.body.${type}`) : message);
+  if (WLAN_EVENTS.has(ev.eventId)) return wlanAlarm({ type, ev, rule, ctx, lang, title, body, details: opts.details });
   if (rules.RECOVERY_TYPES.has(type)) return recover({ type, ev, rule, ctx, lang, title, body });
   return publish({
     eventId: ev.eventId, eventType: type, topic: ev.topic, source: 'system', priority: rule.priority,
@@ -465,6 +474,114 @@ function revoke(id) {
     if (row.state === 'sent' || row.state === 'delivered') stream.send(row.token_id, 'revoke', { ids: [id] });
   }
   publishBus(id);
+}
+
+// ─── Hausalarm (WLAN guard, docs/feature-wlan-guard.md) ─────────────────
+// One alarm per collapse key wlan:<gateway> across both rows: "mittel"
+// (wlan_outage) and "hoch" (wlan_attack). The text, facts and data.wlan come
+// prepared from services/wlanGuard.js (details.push). An event of the same or
+// a lower level while an alarm is shown updates that notification in place
+// (same id, new seqs — the apps replace it without ringing again); "mittel" →
+// "hoch" withdraws the old one and rings anew; wlan_clear / wlan_sensor_up end
+// it like a recovery (rule.recovery of the alarm's row, silent by default).
+
+const WLAN_EVENTS = new Set(['wlan_attack', 'wlan_outage']);
+const WLAN_RANK = { wlan_outage: 1, wlan_attack: 2 };
+
+function wlanPush(details) {
+  const p = details && typeof details === 'object' ? details.push : null;
+  return p && typeof p === 'object' && !Array.isArray(p) ? p : {};
+}
+
+function wlanData(lang, eventId, p, peerId, recovery) {
+  const data = { route: 'gateways' };
+  if (Array.isArray(p.facts) && p.facts.length) data.facts = p.facts;
+  if (p.wlan && typeof p.wlan === 'object') data.wlan = p.wlan;
+  if (!recovery) {
+    // no "1 h stumm" on the alarm "hoch"
+    data.actions = [
+      { id: 'details', label: text.t(lang, 'push.action.details'), type: 'open_app_route', target: 'gateways' },
+      peerId ? { id: 'portal', label: text.t(lang, 'push.action.portal'), type: 'open_portal', target: `/gateways#gw/${peerId}/wlan` } : null,
+      { id: 'ack', label: text.t(lang, 'push.action.seen'), type: 'ack' },
+      eventId === 'wlan_outage' ? { id: 'mute_1h', label: text.t(lang, 'push.action.mute_1h'), type: 'mute_1h' } : null,
+    ].filter(Boolean);
+  }
+  return sanitize.data(data).data;
+}
+
+function openWlan(collapseKey) {
+  return [...openAlarms('wlan_outage', collapseKey), ...openAlarms('wlan_attack', collapseKey)].sort((a, b) => a.id - b.id);
+}
+
+/** Same notification, new text: re-queued under new seqs for its people now. */
+function wlanReplace(cur, fields) {
+  store.updateNotification(cur.id, { ...fields, updated_at: store.iso() });
+  publishBus(cur.id);
+  const notif = store.getNotification(cur.id);
+  const meta = store.parseJson(cur.meta, {}) || {};
+  const rows = store.requeue(cur.id, resolveFor(notif, meta.route || {}));
+  return { id: cur.id, updated: true, devices: rows.length, ...pushRows(rows) };
+}
+
+function wlanAlarm({ type, ev, rule, ctx, lang, title, body, details }) {
+  if (!ctx.collapseKey) return null;
+  const p = wlanPush(details);
+  const t = p.title ? sanitize.title(p.title) : title;
+  const b = p.body ? sanitize.body(p.body) : body;
+  const open = openWlan(ctx.collapseKey);
+  if (rules.RECOVERY_TYPES.has(type)) {
+    if (!open.length) return null;
+    const held = open.filter((a) => a.release_at);
+    const shown = open.filter((a) => !a.release_at);
+    const alarmMailed = open.some((a) => a.email_state === 'sent');
+    for (const a of held) { store.deleteNotification(a.id); publishBus(a.id); }
+    if (!shown.length) { remember(type, { id: null, dropMail: true }); return { id: null, cancelled: held.map((a) => a.id) }; }
+    for (const a of shown) revoke(a.id);
+    const last = shown[shown.length - 1];
+    const lastRule = rules.get(last.event_id) || rule;
+    if (lastRule.recovery === 'off') { remember(type, { id: null, dropMail: !alarmMailed }); return { id: null, revoked: shown.map((a) => a.id) }; }
+    const meta = store.parseJson(last.meta, {}) || {};
+    const silent = lastRule.recovery === 'silent';
+    const r = publish({
+      eventId: ev.eventId, eventType: type, topic: ev.topic, source: 'system', priority: silent ? 'info' : 'normal',
+      title: t, body: b, data: wlanData(lang, ev.eventId, p, ctx.peerId, true), collapseKey: ctx.collapseKey, silent,
+      target: { recipients: lastRule.recipients },
+    }, { rule: null, route: meta.route || { recipients: lastRule.recipients, peerId: ctx.peerId }, emitKey: type });
+    if (!alarmMailed) lastEmit.set(type, { ...lastEmit.get(type), dropMail: true });
+    return r;
+  }
+  const data = wlanData(lang, ev.eventId, p, ctx.peerId, false);
+  const cur = open.length ? open[open.length - 1] : null;
+  if (cur && !cur.release_at && WLAN_RANK[cur.event_id] >= WLAN_RANK[ev.eventId]) {
+    const r = wlanReplace(cur, { title: t, body: b, data });
+    remember(type, { id: null, dropMail: true }); // an update mails nothing
+    return r;
+  }
+  for (const a of open) {
+    if (a.release_at) { store.deleteNotification(a.id); publishBus(a.id); } else revoke(a.id);
+  }
+  return publish({
+    eventId: ev.eventId, eventType: type, topic: ev.topic, source: 'system', priority: rule.priority,
+    title: t, body: b, data, collapseKey: ctx.collapseKey, target: { recipients: rule.recipients },
+  }, { rule: { ...rule, bundle_s: 0 }, route: { recipients: rule.recipients, peerId: ctx.peerId }, emitKey: type });
+}
+
+/**
+ * The figures of a running alarm changed (services/wlanGuard.js, at most every
+ * 60 s): the shown notification of `collapseKey` gets the new text and facts,
+ * without an activity entry, mail or ring. → result or null (none shown).
+ */
+function wlanUpdate(collapseKey, push) {
+  if (!config.value('enabled')) return null;
+  const open = openWlan(String(collapseKey || '')).filter((a) => !a.release_at);
+  if (!open.length) return null;
+  const cur = open[open.length - 1];
+  const p = push && typeof push === 'object' ? push : {};
+  const lang = text.serverLang();
+  const fields = { data: wlanData(lang, cur.event_id, p, Number(String(collapseKey).split(':')[1]) || null, false) };
+  if (p.title) fields.title = sanitize.title(p.title);
+  if (p.body) fields.body = sanitize.body(p.body);
+  return wlanReplace(cur, fields);
 }
 
 // ─── E-mail ─────────────────────────────────────────────────────────────
@@ -746,5 +863,5 @@ function _resetForTest() { lastEmit.clear(); }
 module.exports = {
   emitActivity, webhookAllowed, publish, claimMail, sweepEmail, releaseHeld, tick, revoke, emitPlugin,
   sendManual, sendTest, resend, onAck, markRead, syncRead, topicsForUser, writeDelivery, pushRows, licensed,
-  coreContext, coreTitle, coreFacts, sendMailNow, deliverLate, _resetForTest,
+  coreContext, coreTitle, coreFacts, sendMailNow, deliverLate, wlanUpdate, _resetForTest,
 };

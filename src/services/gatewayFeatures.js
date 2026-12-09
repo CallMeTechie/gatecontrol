@@ -23,6 +23,8 @@
 //     ai       { enabled, source, lanUrl, lanApi, lanPin, gpu }  phase 3c, step 3: Lokale KI (services/ai/local.js)
 //     cameras  { enabled, nobodyHome, credRev, subnets, cameras }  phase 3c, step 4: Kameras (services/homeCameras.js)
 //     transcode { enabled, roots, software, trashDays, quality, … }  „Videos umwandeln“ (services/homeTranscode.js)
+//     wlanguard { enabled, watch: { devices, minDown, intervalSec, sensorGateway }, sensor }  „WLAN-Wächter“
+//              (Hausalarm, services/wlanGuard.js, docs/feature-wlan-guard.md) — only while switched on
 //     internal_dns { server, domains, primary, resolve } | null   "Namen im VPN" (services/vpnNames.js): the zones
 //              of the device names and whether the gateway resolves them for its home network (the switch
 //              "VPN-Namen im Heimnetz auflösen", off by default; one value for every gateway of a home network,
@@ -94,6 +96,8 @@ const DEFAULTS = Object.freeze({
   // the name resolves in the VPN only while this is on (services/dns.js)
   // fingerprintPort: "Zweiter Port für Geräte mit Fingerabdruck (8884)" — only together with enabled (off by default)
   mqttVpnCert: { enabled: false, fingerprintPort: false },
+  // „WLAN-Wächter“ (Hausalarm, services/wlanGuard.js): the outage watcher, one gateway per home network
+  wlanguard: { enabled: false, devices: [], minDown: 2 },
 });
 
 // Memory of the parts (MB), contract §6 — guide values for the hint only (deCONZ ≈ 90 MB with a
@@ -154,6 +158,7 @@ function normalize(raw) {
     setupPage: { status: bool((r.setupPage || {}).status, DEFAULTS.setupPage.status) },
     setupPageVpn: { enabled: bool((r.setupPageVpn || {}).enabled, DEFAULTS.setupPageVpn.enabled) },
     mqttVpnCert: mqttVpnCertSettings(r.mqttVpnCert),
+    wlanguard: require('./wlanGuard').normalizeSettings(r.wlanguard),
   };
 }
 
@@ -194,7 +199,7 @@ function applyPatch(current, patch, { ipv6 = false } = {}) {
   const p = patch && typeof patch === 'object' && !Array.isArray(patch) ? patch : null;
   if (!p) throw new FeatureError('invalid', 'invalid body');
   const out = JSON.parse(JSON.stringify(current));
-  const allowed = { netwatch: ['enabled', 'portscan'], inetq: ['enabled', 'speedtest', 'targets'], presence: ['enabled'], ups: ['enabled', 'host', 'port', 'name'], notify: ['outage', 'ups'], print: ['enabled', 'manual', 'convert', 'ocr', 'office'], radio: ['zigbee', 'ble', 'stack', 'thread', 'sticks'], ai: ['enabled', 'source', 'lanUrl', 'lanApi', 'lanPin', 'gpu'], cameras: ['enabled', 'subnets', 'storagePath'], transcode: ['enabled', 'roots', 'uid', 'gid', 'software', 'trashDays', 'quality'], setupPage: ['status'], setupPageVpn: ['enabled'], mqttVpnCert: ['enabled', 'fingerprintPort'] };
+  const allowed = { netwatch: ['enabled', 'portscan'], inetq: ['enabled', 'speedtest', 'targets'], presence: ['enabled'], ups: ['enabled', 'host', 'port', 'name'], notify: ['outage', 'ups'], print: ['enabled', 'manual', 'convert', 'ocr', 'office'], radio: ['zigbee', 'ble', 'stack', 'thread', 'sticks'], ai: ['enabled', 'source', 'lanUrl', 'lanApi', 'lanPin', 'gpu'], cameras: ['enabled', 'subnets', 'storagePath'], transcode: ['enabled', 'roots', 'uid', 'gid', 'software', 'trashDays', 'quality'], setupPage: ['status'], setupPageVpn: ['enabled'], mqttVpnCert: ['enabled', 'fingerprintPort'], wlanguard: ['enabled', 'devices', 'minDown'] };
   let any = false;
   for (const [k, v] of Object.entries(p)) {
     if (!allowed[k]) continue; // other keys (lanDiscovery, edge) are handled by the route
@@ -208,6 +213,9 @@ function applyPatch(current, patch, { ipv6 = false } = {}) {
       } else if (k === 'cameras') {
         // Kameras: the switch and extra private networks the gateway may reach (services/homeCameras.js)
         try { out.cameras[f] = require('./homeCameras').patchField(f, val); } catch (e) { throw new FeatureError(e.code === 'invalid_host' ? 'invalid_host' : 'invalid', e.message); }
+      } else if (k === 'wlanguard') {
+        // „WLAN-Wächter“: the switch, the watched devices, from how many devices gone an alarm (services/wlanGuard.js)
+        try { out.wlanguard[f] = require('./wlanGuard').patchField(f, val, current.wlanguard); } catch (e) { throw new FeatureError('invalid', e.message); }
       } else if (k === 'transcode') {
         // „Videos umwandeln“: switch, media folders, the DSM user, „ohne Grafik“ (services/homeTranscode.js)
         try { out.transcode[f] = require('./homeTranscode').patchField(f, val); } catch (e) { throw new FeatureError('invalid', e.message); }
@@ -279,7 +287,7 @@ function set(peerId, patch, { ip, user } = {}) {
   db().prepare(`INSERT INTO gateway_features (peer_id, settings, updated_at) VALUES (?, ?, ?)
     ON CONFLICT(peer_id) DO UPDATE SET settings = excluded.settings, updated_at = excluded.updated_at`)
     .run(g.id, JSON.stringify(after), Date.now());
-  const changed = FEATURE_KEYS.concat(['notify', 'print', 'radio', 'ai', 'cameras', 'transcode', 'setupPage', 'setupPageVpn', 'mqttVpnCert']).filter((k) => JSON.stringify(before[k]) !== JSON.stringify(after[k]));
+  const changed = FEATURE_KEYS.concat(['notify', 'print', 'radio', 'ai', 'cameras', 'transcode', 'setupPage', 'setupPageVpn', 'mqttVpnCert', 'wlanguard']).filter((k) => JSON.stringify(before[k]) !== JSON.stringify(after[k]));
   // the name mqtt-<gateway>.<device area> exists in the VPN only while the switch is on
   if (changed.includes('mqttVpnCert')) {
     try { require('./dns').rebuildNow(); } catch (e) { logger.warn({ err: e.message }, 'hosts file not rebuilt after the MQTT device certificate switch'); }
@@ -291,6 +299,10 @@ function set(peerId, patch, { ip, user } = {}) {
       });
     } catch (e) { logger.debug({ err: e.message }, 'gateway features activity not written'); }
     notifyGateway(g.id);
+  }
+  // „WLAN-Wächter“: one watcher per home network — switched on here, off on the others
+  if (changed.includes('wlanguard')) {
+    try { require('./wlanGuard').afterSet(g.id, before.wlanguard, after.wlanguard); } catch (e) { logger.warn({ err: e.message }, 'wlan guard: home network not checked'); }
   }
   return after;
 }
@@ -344,6 +356,9 @@ function configPayload(peerId) {
     ...mqttVpnCertPayload(peerId, s),
     // "Namen im VPN": the zones of the device names (capability `dns-vpn-names`; an older gateway ignores it)
     internal_dns: internalDns(peerId),
+    // „WLAN-Wächter“ (capability `wlanguard`; an older gateway ignores it) — only while switched on, so no
+    // other gateway's hash changes
+    ...wlanGuardPayload(peerId, s),
     // "Zertifikat für die Namen" passed on to this gateway (off by default; only when allowed):
     // { wildcard, fingerprint, not_after } — the gateway fetches certificate and key itself
     // (GET /api/v1/gateway/vpn-cert). Absent otherwise, so no other gateway's hash changes.
@@ -357,6 +372,17 @@ function configPayload(peerId) {
  * label of `vpn_cert.host` (the gateway's device name in the device area) — without a shared
  * certificate or a name there is none, and the gateway keeps the port closed (no_name / no_cert).
  */
+function wlanGuardPayload(peerId, s) {
+  if (!s.wlanguard.enabled) return {};
+  try {
+    const w = require('./wlanGuard').configPayload(peerId, s);
+    return w ? { wlanguard: w } : {};
+  } catch (e) {
+    logger.error({ err: e.message, peerId }, 'features.wlanguard not built — sent as switched off');
+    return {};
+  }
+}
+
 function setupPageVpnPayload(s, cert) {
   if (!s.setupPageVpn.enabled) return {};
   const host = cert && typeof cert.host === 'string' && cert.device_zone && cert.host.endsWith('.' + cert.device_zone) ? cert.host : null;
@@ -543,6 +569,9 @@ function support(tel) {
     minGatewayMqttVpnCert: MIN_GATEWAY_MQTT_VPN_CERT,
     // port 8884 with the self-made certificate next to the device certificate
     mqttFingerprintPort: !!(caps && caps.includes('mqtt-fingerprint-port')),
+    // „WLAN-Wächter“ (Hausalarm): stage 1, the outage watcher; stage 2, the radio sensor on a Pi with a stick
+    wlanguard: !!(caps && caps.includes('wlanguard')),
+    wlanguardSensor: !!(caps && caps.includes('wlanguard-sensor')),
     minGatewayMqttFingerprintPort: MIN_GATEWAY_MQTT_FP_PORT,
     version: typeof t.gateway_version === 'string' ? t.gateway_version : null, minGateway: MIN_GATEWAY, minGateway3b: MIN_GATEWAY_3B, minGatewayPrint: MIN_GATEWAY_PRINT, minGatewayPrintConvert: MIN_GATEWAY_PRINT_CONVERT, minGatewayRadio: MIN_GATEWAY_RADIO, minGatewayAi: MIN_GATEWAY_AI, minGatewayCameras: MIN_GATEWAY_CAMERAS, minGatewayTranscode: MIN_GATEWAY_TRANSCODE,
   };

@@ -364,7 +364,7 @@ describe('API', () => {
     assert.equal(body.canFamily, true);
     assert.equal(body.groups[0].source, 'core');
     assert.equal(body.groups[0].label, 'GateControl');
-    assert.deepEqual(body.groups[0].topics.map((t) => t.id), ['security', 'devices', 'services', 'system', 'network', 'admin_notice']);
+    assert.deepEqual(body.groups[0].topics.map((t) => t.id), ['security', 'devices', 'services', 'system', 'network', 'alarm', 'admin_notice']);
     // labels in the session's language (the admin agent: English)
     assert.deepEqual(topicOf(body, 'security'), { id: 'security', label: text.topicLabel('security', 'en'), dest: 'inbox', locked: true, familySetBy: null });
     const g = body.groups.find((x) => x.source === 'plugin:rt-school');
@@ -400,7 +400,7 @@ describe('API', () => {
     const { body } = await appGet(annaDev).expect(200);
     assert.equal(body.sink, true);
     assert.equal(body.canFamily, false);
-    assert.deepEqual(body.groups[0].topics.map((t) => t.id), ['devices', 'services', 'admin_notice']);
+    assert.deepEqual(body.groups[0].topics.map((t) => t.id), ['devices', 'services', 'alarm', 'admin_notice']);
     assert.equal((await appPut(annaDev, { topic: 'security', dest: 'own' }).expect(404)).body.error, 'unknown_topic');
     assert.equal((await appPut(annaDev, { topic: TOPIC, dest: 'family' }).expect(403)).body.error, 'family_not_allowed');
     const r = await appPut(annaDev, { topic: TOPIC, dest: 'own' }).expect(200);

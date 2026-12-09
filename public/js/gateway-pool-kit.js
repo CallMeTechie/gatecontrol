@@ -438,6 +438,17 @@
     return { shown: list.slice(0, max), more: list.slice(max) };
   }
 
+  /**
+   * The badge "WLAN-Wache" of a fleet card from `wlan_guard` of GET /api/v1/gateways → { tone, key } or null
+   * (no badge: a gateway without the capability wlanguard). red = alarm or radio sensor down, green = with
+   * a running radio sensor, grey = the outage watcher alone.
+   */
+  const WLAN_BADGE = { alarm: 'red', sensor: 'green', watch: 'grey' };
+  function wlanBadge(w) {
+    if (!w || typeof w !== 'object' || !WLAN_BADGE[w.state]) return null;
+    return { tone: WLAN_BADGE[w.state], key: 'gwp.card.wlan_guard', hint: 'gwp.card.wlan_guard_' + w.state };
+  }
+
   /** A tab whose function is switched off (shown muted, "· aus"). */
   function tabOff(d, tab) {
     if (!d || !d.features) return false;
@@ -449,6 +460,7 @@
     if (tab === 'edge') return !!d.edge && !d.edge.enabled;
     if (tab === 'mqtt') return !!d.edge && !(d.edge.enabled && d.edge.mqtt);
     if (tab === 'radio') return !!d.radio && !d.radio.enabled;
+    if (tab === 'wlan') return !(f.wlanguard && f.wlanguard.enabled);
     return false;
   }
 
@@ -474,6 +486,6 @@
     cidr, subnetsOf, subnets6Of, sameLan, suggestion,
     healthChecks, overall,
     clock, liveOf, pollDelay,
-    FEATURE_GROUPS, groupOf, featureStates, featureChips, CHIP_KEYS, CHIP_LIMIT, tabOff, memoryOf,
+    FEATURE_GROUPS, groupOf, featureStates, featureChips, CHIP_KEYS, CHIP_LIMIT, tabOff, memoryOf, wlanBadge,
   };
 });
