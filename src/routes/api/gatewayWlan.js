@@ -5,7 +5,10 @@
 // requireAuth + apiLimiter + CSRF + requireAdmin (routes/api/index.js). Admin SESSION only.
 //
 //   GET  /:id/wlan                                    state, watched devices, candidates, sensor, recipients
-//   PUT  /:id/wlan        { enabled?, devices?, minDown? }   the settings (stored as features.wlanguard)
+//   PUT  /:id/wlan        { enabled?, devices?, minDown?, sensor? }   the settings (stored as features.wlanguard)
+//                         sensor: { enabled?, networks?: [key] | 'auto', channel?, sensitivity?, scan?: true, restart?: true }
+//                         — the radio sensor (stage 2) of THIS gateway (the one with the stick); networks by
+//                         name and band as GET …/wlan lists them, never by address
 //   GET  /:id/wlan/events?filter=all|alarms|radio|outage&before=<id>&limit=50   the event log
 //   POST /:id/wlan/ack    { kind?: 'attack'|'sensor' }  "Gesehen" for the running alarm
 
@@ -49,6 +52,7 @@ router.put('/:id/wlan', requireAdminSession, handle((req) => {
   const b = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
   const patch = {};
   for (const k of ['enabled', 'devices', 'minDown']) if (b[k] !== undefined) patch[k] = b[k];
+  if (b.sensor !== undefined) patch.sensor = wlan.sensorRequest(g.id, b.sensor, wlan.gatewayTelemetry(g.id));
   if (!Object.keys(patch).length) throw Object.assign(new Error('nothing to change'), { code: 'invalid' });
   // the change itself is logged as gateway_features_changed (services/gatewayFeatures.js)
   features.set(g.id, { wlanguard: patch }, { ip: req.ip, user: who(req) });

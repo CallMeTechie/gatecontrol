@@ -10,7 +10,12 @@
 //   eventLine(e)                 { kindKey, levelTone, levelKey, parts: [{ key, params }] } of a log row
 //   badge(view)                  { tone, key } of the tab badge or null
 //   duration(ms)                 { key, params } "1 min 50 s"
-//   FILTERS, TOLERANCES
+//   sensorStick(s)               { lead: [{ key, params }], meta: [{ key, params }] } the stick lines of the radio sensor
+//   networkLine(n)               { name: { key, params }, meta: [{ key, params }], devices: { key, params } } of a network
+//   channelChoices(s)            the choices of "Kanal": follow (now X) and fixed X
+//   sensitivityText(level, th)   { key, params } "Mittel: Alarm ab 20 Frames in 10 s oder 5 an alle."
+//   withNetwork(nets, key, on)   the chosen networks after a tick (keys; [] = automatic)
+//   FILTERS, TOLERANCES, SENSITIVITIES
 (function (root, factory) {
   const api = factory();
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
@@ -19,6 +24,64 @@
 
   const FILTERS = ['all', 'alarms', 'radio', 'outage'];
   const TOLERANCES = ['auto', 'normal', 'long'];
+  const SENSITIVITIES = ['low', 'medium', 'high'];
+  const DEFAULT_TH = { low: { frames: 50, broadcast: 20 }, medium: { frames: 20, broadcast: 5 }, high: { frames: 8, broadcast: 2 } };
+
+  function bandKey(b) { return b === '2.4+5' ? 'gwl.sensor.bands_both' : (b === '5' ? 'gwl.sensor.band_5' : 'gwl.sensor.bands_24'); }
+
+  /** The stick: chip, band, monitor mode — then interface, driver, watchdog, since. Never an address. */
+  function sensorStick(s) {
+    const x = s || {};
+    const lead = [{ key: 'gwl.sensor.stick', params: {} }];
+    if (x.chip) lead.push({ key: 'gwl.sensor.chip', params: { chip: x.chip } });
+    if (x.bands) lead.push({ key: bandKey(x.bands), params: {} });
+    if (x.monitor === true) lead.push({ key: 'gwl.sensor.monitor_yes', params: {} });
+    else if (x.monitor === false) lead.push({ key: 'gwl.sensor.no_monitor', params: {} });
+    const meta = [];
+    if (x.iface) meta.push({ key: 'gwl.sensor.iface', params: { iface: x.iface } });
+    if (x.driverName) meta.push({ key: x.driver === 'external' ? 'gwl.sensor.driver_out' : 'gwl.sensor.driver_in', params: { name: x.driverName } });
+    else if (x.driver === 'external') meta.push({ key: 'gwl.sensor.driver_external', params: {} });
+    if (x.state === 'ready') meta.push({ key: 'gwl.sensor.watchdog', params: {} });
+    if (x.since && x.state === 'ready') meta.push({ key: 'gwl.sensor.since', params: { at: x.since } });
+    return { lead, meta };
+  }
+
+  /** A network of the radio sensor: name and band (hidden: "verborgenes Netz"), channel, signal, watched devices. */
+  function networkLine(n) {
+    const x = n || {};
+    const name = x.ssid ? { key: 'gwl.sensor.net_name', params: { name: x.ssid } } : { key: 'gwl.sensor.net_hidden', params: {} };
+    const meta = [{ key: bandKey(x.band), params: {} }];
+    if (Array.isArray(x.channels) && x.channels.length) meta.push({ key: 'gwl.sensor.net_channel', params: { ch: x.channels.join(', ') } });
+    if (x.rssi != null) meta.push({ key: 'gwl.sensor.net_rssi', params: { dbm: '\u2212' + Math.abs(x.rssi) } });
+    const d = Number(x.devices) || 0;
+    const devices = d === 0 ? { key: 'gwl.sensor.net_dev_none', params: {} } : (d === 1 ? { key: 'gwl.sensor.net_dev_one', params: {} } : { key: 'gwl.sensor.net_dev_n', params: { n: d } });
+    return { name, meta, devices };
+  }
+
+  /** "Kanal": follow the network (now X) or fixed X — fixed only with a known channel. */
+  function channelChoices(s) {
+    const x = s || {};
+    const cfg = x.settings || {};
+    const ch = typeof cfg.channel === 'number' ? cfg.channel : x.channel;
+    const out = [{ value: 'follow', key: x.channel ? 'gwl.sensor.ch_follow' : 'gwl.sensor.ch_follow_unknown', params: { ch: x.channel || '' } }];
+    if (ch) out.push({ value: String(ch), key: 'gwl.sensor.ch_fixed', params: { ch } });
+    return out;
+  }
+
+  function sensitivityText(level, th) {
+    const lv = SENSITIVITIES.indexOf(level) >= 0 ? level : 'medium';
+    const t = (th && th[lv]) || DEFAULT_TH[lv];
+    return { key: 'gwl.sensor.sens_text', params: { level: { key: 'gwl.sensor.sens.' + lv }, frames: t.frames, bcast: t.broadcast } };
+  }
+
+  /** The chosen networks (keys) after ticking `key` on/off; none left = automatic. */
+  function withNetwork(nets, key, on) {
+    const list = (Array.isArray(nets) ? nets : []).filter((n) => n && n.selected).map((n) => n.key);
+    const i = list.indexOf(key);
+    if (on && i < 0) list.push(key);
+    if (!on && i >= 0) list.splice(i, 1);
+    return list;
+  }
 
   function levelTag(level) {
     if (level === 'high') return { tone: 'red', key: 'gwl.level.high' };
@@ -113,5 +176,6 @@
     return null;
   }
 
-  return { FILTERS, TOLERANCES, levelTag, deviceTag, minDownChoices, withDevice, eventLine, badge, duration };
+  return { FILTERS, TOLERANCES, SENSITIVITIES, levelTag, deviceTag, minDownChoices, withDevice, eventLine, badge, duration,
+    sensorStick, networkLine, channelChoices, sensitivityText, withNetwork };
 });

@@ -3,14 +3,15 @@
 // WLAN-Wächter (Hausalarm), server side — contract and rules in
 // docs/feature-wlan-guard.md.
 //
-// Stage 1 (this file, gateway capability `wlanguard`): the outage watcher of
-// one gateway per home network checks the watched devices every 15 s and
-// reports what changed (POST /api/v1/gateway/wlanguard). Stage 2 (radio
-// sensor "wlanwache", capability `wlanguard-sensor`) will report `deauth`
-// and `channel` through the same endpoint; their shape is checked here
-// already, so the correlation below needs no change then.
+// Stage 1 (gateway capability `wlanguard`): the outage watcher of one gateway
+// per home network checks the watched devices every 15 s and reports what
+// changed (POST /api/v1/gateway/wlanguard). Stage 2 (radio sensor
+// "wlanwache" on a Pi with a USB Wi-Fi stick, capability `wlanguard-sensor`)
+// reports `deauth`, `channel`, `sensor_down`/`sensor_up` through the same
+// endpoint; its settings live on the gateway with the stick (they work
+// whether the watcher runs there or on another gateway, e.g. the NAS).
 //
-//   settings   gateway_features.settings.wlanguard { enabled, devices, minDown }
+//   settings   gateway_features.settings.wlanguard { enabled, devices, minDown, sensor }
 //              (gatewayFeatures.js stores them; normalizeSettings / patchField here)
 //   config     features.wlanguard of the config pull — only while switched on
 //   ingest     the gateway's events → log rows (wlan_events), incidents
@@ -45,6 +46,10 @@ const KINDS = new Set(['device_down', 'device_up', 'outage', 'clear', 'sensor_do
 const CAUSES = ['router_or_power', 'wifi_or_ap', 'deauth'];
 const LOG_FILTERS = { all: null, alarms: ['alarm', 'clear'], radio: ['deauth', 'channel', 'sensor'], outage: ['device', 'outage', 'alarm', 'clear'] };
 const UID_RE = /^[A-Za-z0-9._:-]{1,64}$/;
+const SENSITIVITIES = ['low', 'medium', 'high'];
+const MAX_BSSIDS = 16;
+// thresholds of the radio sensor (10-s window per BSSID) — the gateway decides, the page explains
+const THRESHOLDS = Object.freeze({ low: { frames: 50, broadcast: 20 }, medium: { frames: 20, broadcast: 5 }, high: { frames: 8, broadcast: 2 } });
 const MAC_RE = /^[0-9a-f]{2}(?::[0-9a-f]{2}){5}$/;
 // gateway release with the outage watcher — the hint "needs a newer gateway" (the capability decides)
 const MIN_GATEWAY = '1.52.0';
@@ -79,7 +84,57 @@ function num(v, min, max) { return typeof v === 'number' && Number.isFinite(v) &
 
 // ─── Settings (gateway_features.settings.wlanguard) ────────────────────
 
-const DEFAULTS = Object.freeze({ enabled: false, devices: [], minDown: 2 });
+const SENSOR_DEFAULTS = Object.freeze({ enabled: false, bssids: [], nets: [], channel: 'follow', sensitivity: 'medium', scanAt: 0, restartAt: 0 });
+const DEFAULTS = Object.freeze({ enabled: false, devices: [], minDown: 2, sensor: SENSOR_DEFAULTS });
+
+/** A fixed channel (2.4 GHz 1–14, 5 GHz 32–144 / 149–177) or 'follow'. */
+function normChannel(v) {
+  if (v === 'follow') return 'follow';
+  if (!Number.isInteger(v)) return null;
+  if ((v >= 1 && v <= 14) || (v >= 32 && v <= 144 && v % 4 === 0) || (v >= 149 && v <= 177 && (v - 149) % 4 === 0)) return v;
+  return null;
+}
+
+function normBand(v) { return v === '2.4' || v === '5' ? v : null; }
+
+/** A chosen network by name and band ({ ssid, band }; ssid null = hidden network, then by channel). */
+function normNet(n) {
+  if (!n || typeof n !== 'object') return null;
+  const ssid = typeof n.ssid === 'string' && n.ssid.length <= 32 ? n.ssid : null;
+  const band = normBand(n.band);
+  const channel = int(n.channel, 1, 196);
+  if (!band || (ssid == null && channel == null)) return null;
+  return ssid != null ? { ssid, band } : { ssid: null, band, channel };
+}
+
+/** Stored settings of the radio sensor (stage 2) → { enabled, bssids, nets, channel, sensitivity, scanAt, restartAt } */
+function normalizeSensor(raw) {
+  const r = raw && typeof raw === 'object' ? raw : {};
+  const bssids = [];
+  for (const b of Array.isArray(r.bssids) ? r.bssids : []) {
+    const m = normMac(b);
+    if (m && !bssids.includes(m)) bssids.push(m);
+    if (bssids.length >= MAX_BSSIDS) break;
+  }
+  const nets = [];
+  for (const n of Array.isArray(r.nets) ? r.nets : []) {
+    const x = normNet(n);
+    if (x && !nets.some((y) => netKey(y) === netKey(x))) nets.push(x);
+    if (nets.length >= MAX_BSSIDS) break;
+  }
+  return {
+    enabled: r.enabled === true, bssids, nets,
+    channel: normChannel(r.channel) || 'follow',
+    sensitivity: SENSITIVITIES.includes(r.sensitivity) ? r.sensitivity : 'medium',
+    scanAt: int(r.scanAt, 1, Number.MAX_SAFE_INTEGER) || 0,
+    restartAt: int(r.restartAt, 1, Number.MAX_SAFE_INTEGER) || 0,
+  };
+}
+
+/** The key of a network on the page: name and band, never an address (hidden: band and channel). */
+function netKey(n) {
+  return n.ssid != null ? `${n.band}|${n.ssid}` : `${n.band}|#${n.channel}`;
+}
 
 function normMinDown(v) {
   if (v === 'all') return 'all';
@@ -98,7 +153,7 @@ function normalizeSettings(raw) {
     devices.push({ mac, tolerance: TOLERANCES.includes(d.tolerance) ? d.tolerance : 'auto', addedAt: int(d.addedAt, 1, Number.MAX_SAFE_INTEGER) || 0 });
     if (devices.length >= MAX_DEVICES) break;
   }
-  return { enabled: typeof r.enabled === 'boolean' ? r.enabled : DEFAULTS.enabled, devices, minDown: normMinDown(r.minDown) };
+  return { enabled: typeof r.enabled === 'boolean' ? r.enabled : DEFAULTS.enabled, devices, minDown: normMinDown(r.minDown), sensor: normalizeSensor(r.sensor) };
 }
 
 /** One field of PUT …/features { wlanguard: { … } } → the new value (cur: the stored settings). */
@@ -126,7 +181,98 @@ function patchField(field, val, cur, now = Date.now()) {
     }
     return out;
   }
+  if (field === 'sensor') return patchSensor(val, cur && cur.sensor, now);
   throw new WlanGuardError('invalid', `wlanguard.${field}: unknown`);
+}
+
+/**
+ * wlanguard.sensor of PUT …/features or …/wlan: { enabled?, bssids?, nets?, channel?, sensitivity?, scan?: true,
+ * restart?: true } merged into the stored settings. `scan` asks the sensor for a new search of the own
+ * networks, `restart` for a new start of the stick (both: a new id in the config pull).
+ */
+function patchSensor(val, cur, now = Date.now()) {
+  if (!val || typeof val !== 'object' || Array.isArray(val)) throw new WlanGuardError('invalid', 'wlanguard.sensor: an object');
+  const out = { ...normalizeSensor(cur) };
+  for (const [k, v] of Object.entries(val)) {
+    if (k === 'enabled') {
+      if (typeof v !== 'boolean') throw new WlanGuardError('invalid', 'wlanguard.sensor.enabled: true or false');
+      out.enabled = v;
+    } else if (k === 'bssids') {
+      if (!Array.isArray(v) || v.length > MAX_BSSIDS || v.some((b) => !normMac(b))) throw new WlanGuardError('invalid', `wlanguard.sensor.bssids: up to ${MAX_BSSIDS} addresses`);
+      out.bssids = [...new Set(v.map(normMac))];
+    } else if (k === 'nets') {
+      if (!Array.isArray(v) || v.length > MAX_BSSIDS || v.some((n) => !normNet(n))) throw new WlanGuardError('invalid', 'wlanguard.sensor.nets: [{ ssid, band }]');
+      out.nets = v.map(normNet);
+    } else if (k === 'channel') {
+      if (normChannel(v) == null) throw new WlanGuardError('invalid', "wlanguard.sensor.channel: 'follow' or a channel");
+      out.channel = normChannel(v);
+    } else if (k === 'sensitivity') {
+      if (!SENSITIVITIES.includes(v)) throw new WlanGuardError('invalid', 'wlanguard.sensor.sensitivity: low, medium or high');
+      out.sensitivity = v;
+    } else if (k === 'scan' || k === 'restart') {
+      if (v !== true) throw new WlanGuardError('invalid', `wlanguard.sensor.${k}: true`);
+      out[k === 'scan' ? 'scanAt' : 'restartAt'] = Math.max(now, (out[k === 'scan' ? 'scanAt' : 'restartAt'] || 0) + 1);
+    } else throw new WlanGuardError('invalid', `wlanguard.sensor.${k}: unknown`);
+  }
+  return out;
+}
+
+/** The radio sensor's networks as the gateway reported them (telemetry, with BSSIDs — server side only). */
+function reportedNetworks(tel) {
+  const w = tel && tel.features && tel.features.wlanguard && typeof tel.features.wlanguard === 'object' ? tel.features.wlanguard : {};
+  const x = w.sensor && typeof w.sensor === 'object' ? w.sensor : {};
+  const out = [];
+  for (const n of Array.isArray(x.networks) ? x.networks.slice(0, MAX_BSSIDS) : []) {
+    const bssid = normMac(n && n.bssid);
+    const band = normBand(n && n.band);
+    if (!bssid || !band) continue;
+    const ssid = typeof n.ssid === 'string' && n.ssid.trim() ? n.ssid.trim().slice(0, 32) : null;
+    out.push({ bssid, ssid, band, channel: int(n.channel, 1, 196), rssi: int(n.rssi, -120, 0), devices: int(n.devices, 0, 64) || 0 });
+  }
+  return out;
+}
+
+/**
+ * The networks of the radio sensor for the page, grouped by name and band (a mesh has several BSSIDs per
+ * name) — no addresses: [{ key, ssid, band, channels, rssi, devices, selected }]
+ */
+function networksView(tel, sensor) {
+  const by = new Map();
+  for (const n of reportedNetworks(tel)) {
+    const key = netKey(n);
+    const g = by.get(key) || { key, ssid: n.ssid, band: n.band, channels: [], rssi: null, devices: 0, selected: false };
+    if (n.channel && !g.channels.includes(n.channel)) g.channels.push(n.channel);
+    if (n.rssi != null && (g.rssi == null || n.rssi > g.rssi)) g.rssi = n.rssi;
+    g.devices += n.devices;
+    if (sensor.bssids.includes(n.bssid) || sensor.nets.some((x) => netKey(x) === key)) g.selected = true;
+    by.set(key, g);
+  }
+  return [...by.values()].map((g) => ({ ...g, channels: g.channels.sort((a, b) => a - b) }))
+    .sort((a, b) => b.devices - a.devices || (b.rssi == null ? -200 : b.rssi) - (a.rssi == null ? -200 : a.rssi));
+}
+
+/**
+ * PUT …/wlan { sensor: { enabled?, networks?: [key] | 'auto', channel?, sensitivity?, scan?, restart? } } of the
+ * gateway with the stick → the patch for wlanguard.sensor. The page names networks by their key (name and
+ * band); the BSSIDs come from the networks the gateway reported. 'auto' / []: the networks of the watched devices.
+ */
+function sensorRequest(peerId, body, tel) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) throw new WlanGuardError('invalid', 'sensor: an object');
+  const out = {};
+  for (const k of ['enabled', 'channel', 'sensitivity', 'scan', 'restart']) if (body[k] !== undefined) out[k] = body[k];
+  if (body.networks !== undefined) {
+    if (body.networks === 'auto') { out.bssids = []; out.nets = []; } else {
+      if (!Array.isArray(body.networks) || body.networks.length > MAX_BSSIDS || body.networks.some((k) => typeof k !== 'string')) throw new WlanGuardError('invalid', 'sensor.networks: a list of networks or auto');
+      const nets = reportedNetworks(tel);
+      const keys = [...new Set(body.networks)];
+      const unknown = keys.filter((k) => !nets.some((n) => netKey(n) === k));
+      if (unknown.length) throw new WlanGuardError('invalid', 'sensor.networks: unknown network — search again');
+      out.bssids = nets.filter((n) => keys.includes(netKey(n))).map((n) => n.bssid).slice(0, MAX_BSSIDS);
+      out.nets = keys.map((k) => { const n = nets.find((x) => netKey(x) === k); return n.ssid != null ? { ssid: n.ssid, band: n.band } : { ssid: null, band: n.band, channel: n.channel }; });
+    }
+  }
+  if (!Object.keys(out).length) throw new WlanGuardError('invalid', 'sensor: nothing to change');
+  return out;
 }
 
 function settingsOf(peerId) {
@@ -157,6 +303,12 @@ function gatewayRows(ids) {
 function telemetry(row) {
   const h = json(row && row.last_health, {}) || {};
   return h.telemetry && typeof h.telemetry === 'object' ? h.telemetry : {};
+}
+
+/** The last telemetry of one gateway ({} if unknown). */
+function gatewayTelemetry(peerId) {
+  const r = gatewayRows([Number(peerId)])[0];
+  return r ? telemetry(r) : {};
 }
 
 function caps(tel) { return Array.isArray(tel.capabilities) ? tel.capabilities.filter((x) => typeof x === 'string') : []; }
@@ -203,19 +355,46 @@ function afterSet(peerId, before, after) {
  */
 function configPayload(peerId, s) {
   const w = s && s.wlanguard ? s.wlanguard : settingsOf(peerId);
-  if (!w.enabled) return null;
+  const sensorOn = !!(w.sensor && w.sensor.enabled);
+  if (!w.enabled && !sensorOn) return null;
   let sensor = null;
-  try { const sg = sensorGateway(peerId); sensor = sg ? { mac: sg.mac } : null; } catch (e) { logger.debug({ err: e.message }, 'wlan guard: sensor gateway unknown'); }
+  if (w.enabled) {
+    try { const sg = sensorGateway(peerId); sensor = sg ? { mac: sg.mac } : null; } catch (e) { logger.debug({ err: e.message }, 'wlan guard: sensor gateway unknown'); }
+  }
   return {
-    enabled: true,
-    watch: {
+    enabled: !!w.enabled,
+    watch: w.enabled ? {
       devices: w.devices.map((d) => ({ mac: d.mac, tolerance: d.tolerance, learnUntil: (d.addedAt || 0) + LEARN_MS })),
       minDown: effectiveMinDown(w),
       intervalSec: INTERVAL_S,
       sensorGateway: sensor,
-    },
-    // stage 2 (wlanwache): iface, bssids, channel, sensitivity — off until then
-    sensor: { enabled: false },
+    } : { devices: [], minDown: 1, intervalSec: INTERVAL_S, sensorGateway: null },
+    // stage 2 (wlanwache): on the gateway with the stick, whether the watcher runs here or elsewhere
+    sensor: sensorOn ? sensorPayload(peerId, w.sensor) : { enabled: false },
+  };
+}
+
+/**
+ * features.wlanguard.sensor: the chosen BSSIDs (plus those the last search found under a chosen name and
+ * band — a new mesh node joins), empty = the networks of the watched devices; the watched devices of the
+ * home network's watcher (only for the search); scan / restart ids.
+ */
+function sensorPayload(peerId, x) {
+  const bssids = x.bssids.slice();
+  if (x.nets.length) {
+    let tel = {};
+    try { tel = gatewayTelemetry(peerId); } catch { tel = {}; }
+    const keys = new Set(x.nets.map(netKey));
+    for (const n of reportedNetworks(tel)) if (keys.has(netKey(n)) && !bssids.includes(n.bssid)) bssids.push(n.bssid);
+  }
+  let stations = [];
+  try {
+    const ws = settingsOf(watcherOf(peerId));
+    if (ws.enabled) stations = ws.devices.map((d) => d.mac);
+  } catch { stations = []; }
+  return {
+    enabled: true, iface: 'auto', bssids: bssids.slice(0, MAX_BSSIDS), channel: x.channel, sensitivity: x.sensitivity,
+    stations: stations.slice(0, MAX_DEVICES), scan: x.scanAt || 0, restart: x.restartAt || 0,
   };
 }
 
@@ -829,14 +1008,23 @@ function sensorOf(tel) {
   const w = t.features && t.features.wlanguard && typeof t.features.wlanguard === 'object' ? t.features.wlanguard : {};
   const x = w.sensor && typeof w.sensor === 'object' ? w.sensor : null;
   const str = (v, n) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, n) : null);
+  const th = x && x.threshold && typeof x.threshold === 'object' ? x.threshold : null;
   const base = x ? {
-    chip: str(x.chip, 40), bands: x.bands === '2.4+5' ? '2.4+5' : (x.bands === '2.4' ? '2.4' : null),
+    chip: str(x.chip, 40), bands: ['2.4+5', '2.4', '5'].includes(x.bands) ? x.bands : null,
     monitor: x.monitor === true ? true : (x.monitor === false ? false : null), driver: x.driver === 'external' ? 'external' : (x.driver === 'kernel' ? 'kernel' : null),
+    driverName: str(x.driverName, 32), iface: typeof x.iface === 'string' && /^[A-Za-z0-9_.-]{1,15}$/.test(x.iface) ? x.iface : null,
     since: iso(normTime(x.since)), lastSeen: iso(normTime(x.lastSeen)), restarts: int(x.restarts, 0, 1000),
+    reason: typeof x.reason === 'string' && /^[a-z_]{1,32}$/.test(x.reason) ? x.reason : null,
+    channel: int(x.channel, 1, 196), follow: x.follow !== false, bssids: int(x.bssids, 0, 64) || 0, auto: x.auto !== false,
+    scanning: x.scanning === true, scannedAt: iso(normTime(x.scannedAt)), scan: int(x.scan, 0, Number.MAX_SAFE_INTEGER),
+    flooding: x.flooding === true, deauthHour: int(x.deauthHour, 0, 1e9),
+    sensitivity: SENSITIVITIES.includes(x.sensitivity) ? x.sensitivity : null,
+    threshold: th ? { frames: int(th.frames, 1, 1000), broadcast: int(th.broadcast, 1, 1000), windowSec: int(th.windowSec, 1, 600) || 10 } : null,
   } : {};
   const hasCap = caps(t).includes('wlanguard-sensor');
   if (!x || (!hasCap && !base.chip)) return { state: 'none', ...base };
   if (x.monitor === false || x.state === 'unsuitable') return { state: 'unsuitable', ...base };
+  if (x.state === 'off') return { state: 'off', ...base };
   if (['down', 'failed', 'error'].includes(x.state)) return { state: 'down', ...base };
   if (x.state === 'running' && hasCap) return { state: 'ready', ...base };
   return { state: base.chip ? 'down' : 'none', ...base };
@@ -902,6 +1090,13 @@ function view(peerId, now = Date.now()) {
   const sensorInc = openIncident(host ? host.id : id, 'sensor') || openIncident(id, 'sensor');
   const sensor = host ? { ...sensorOf(telemetry(host)), gatewayId: host.id, gatewayName: host.name, onThis: host.id === id } : { state: 'none', gatewayId: null, gatewayName: null, onThis: false };
   if (sensorInc) sensor.state = 'down';
+  if (host) {
+    // the settings of the gateway with the stick; networks by name and band, never an address
+    const hs = settingsOf(host.id).sensor;
+    sensor.settings = { enabled: hs.enabled, channel: hs.channel, sensitivity: hs.sensitivity, auto: !hs.bssids.length && !hs.nets.length, scanAt: iso(hs.scanAt) };
+    sensor.networks = networksView(telemetry(host), hs);
+    sensor.thresholds = THRESHOLDS;
+  }
   const sg = s.enabled ? sensorGateway(sid) : null;
   const level = attack ? attack.level : (sensorInc ? 'medium' : 'quiet');
   return {
@@ -991,6 +1186,6 @@ function guards(peerId) {
 module.exports = {
   WlanGuardError, MIN_GATEWAY, MAX_DEVICES, LEARN_MS, INTERVAL_S, CORRELATE_MS, QUIET_MS, UPDATE_MS, RETENTION_DAYS, MAX_EVENTS, MAX_REPORT,
   TOLERANCES, CAUSES, LOG_FILTERS, DEFAULTS,
-  normalizeSettings, patchField, effectiveMinDown, configPayload, afterSet, watcherOf, sensorGateway, homeIds,
+  normalizeSettings, normalizeSensor, patchField, sensorRequest, gatewayTelemetry, networksView, netKey, THRESHOLDS, effectiveMinDown, configPayload, afterSet, watcherOf, sensorGateway, homeIds,
   ingest, parseEvent, tick, onAck, ack, prune, events, view, pushFor, guards, badge, sensorOf, featurePart,
 };

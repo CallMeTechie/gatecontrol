@@ -526,3 +526,135 @@ describe('radio sensor variants (stage 2 telemetry)', () => {
     }
   });
 });
+
+describe('radio sensor settings (stage 2)', () => {
+  const AP = 'aa:bb:cc:00:00:01';
+  const AP2 = 'aa:bb:cc:00:00:04';     // second node of the mesh, same name
+  const AP5 = 'aa:bb:cc:00:00:02';
+  const GUEST = 'aa:bb:cc:00:00:03';
+  const home = () => new Map([[gw.peer.id, [gw.peer.id, gw2.peer.id]], [gw2.peer.id, [gw.peer.id, gw2.peer.id]]]);
+  const piTel = (sensor) => ({
+    gateway_version: '1.52.0', capabilities: ['netwatch', 'wlanguard', 'wlanguard-sensor'],
+    features: { wlanguard: { enabled: false, sensor: {
+      state: 'running', chip: 'MT7601U', bands: '2.4', monitor: true, driver: 'kernel', driverName: 'mt7601u', iface: 'wlan1',
+      channel: 6, follow: true, bssids: 1, deauthHour: 2, threshold: { frames: 20, broadcast: 5, windowSec: 10 },
+      networks: [
+        { bssid: AP, ssid: 'Heimnetz', band: '2.4', channel: 6, rssi: -48, devices: 3 },
+        { bssid: AP2, ssid: 'Heimnetz', band: '2.4', channel: 1, rssi: -60, devices: 0 },
+        { bssid: AP5, ssid: 'Heimnetz', band: '5', channel: 36, rssi: -61, devices: 0 },
+        { bssid: GUEST, ssid: 'Gäste', band: '2.4', channel: 6, rssi: -49, devices: 0 },
+      ], ...sensor } } },
+  });
+  beforeEach(() => { reset(); homeNetwork.homeMap = home; });
+  after(() => {
+    homeNetwork.homeMap = realHomeMap;
+    setTelemetry(gw2, {});
+    db.prepare('UPDATE gateway_features SET settings = json_remove(settings, \'$.wlanguard.sensor\') WHERE peer_id = ?').run(gw2.peer.id);
+  });
+  const piConfig = async () => (await gwReq('get', '/config', gw2.apiToken).expect(200)).body.features.wlanguard;
+
+  it('on the Pi with the stick, the watcher on another gateway: features.wlanguard carries only the sensor', async () => {
+    setTelemetry(gw2, piTel());
+    // watcher on gw (devices CAM1…CAM4 from above), sensor on gw2
+    assert.equal(wlan.watcherOf(gw2.peer.id), gw.peer.id);
+    assert.equal('wlanguard' in (await gwReq('get', '/config', gw2.apiToken).expect(200)).body.features, false, 'off: absent');
+    await adminApi('put', gw2.peer.id, '/wlan').send({ sensor: { enabled: true } }).expect(200);
+    const w = await piConfig();
+    assert.equal(w.enabled, false, 'no watcher here');
+    assert.deepEqual(w.watch.devices, []);
+    assert.equal(w.sensor.enabled, true);
+    assert.deepEqual(w.sensor.bssids, [], 'automatic: the networks of the watched devices');
+    assert.equal(w.sensor.channel, 'follow');
+    assert.equal(w.sensor.sensitivity, 'medium');
+    assert.deepEqual(w.sensor.stations, require('../src/services/gatewayFeatures').get(gw.peer.id).wlanguard.devices.map((d) => d.mac), 'the watcher’s devices, for the search');
+    // the watcher's own config pull is unchanged by the sensor
+    assert.deepEqual((await gwReq('get', '/config').expect(200)).body.features.wlanguard.sensor, { enabled: false });
+  });
+
+  it('the tab lists the networks by name and band — never an address; choosing one stores its BSSIDs', async () => {
+    setTelemetry(gw2, piTel());
+    await adminApi('put', gw2.peer.id, '/wlan').send({ sensor: { enabled: true } }).expect(200);
+    const v = (await adminApi('get', gw2.peer.id, '/wlan').expect(200)).body.wlan;
+    assert.equal(v.sensor.state, 'ready');
+    assert.equal(v.sensor.gatewayId, gw2.peer.id);
+    assert.deepEqual(v.sensor.settings, { enabled: true, channel: 'follow', sensitivity: 'medium', auto: true, scanAt: null });
+    assert.deepEqual(v.sensor.networks.map((n) => [n.key, n.ssid, n.band, n.channels, n.devices, n.selected]),
+      [['2.4|Heimnetz', 'Heimnetz', '2.4', [1, 6], 3, false], ['2.4|Gäste', 'Gäste', '2.4', [6], 0, false], ['5|Heimnetz', 'Heimnetz', '5', [36], 0, false]]);
+    assert.doesNotMatch(JSON.stringify(v.sensor), /([0-9a-f]{2}:){5}[0-9a-f]{2}/, 'no MAC/BSSID in the sensor part of the page');
+    // the tab of the watcher shows the same sensor (it sits on the Pi)
+    const vw = (await adminApi('get', gw.peer.id, '/wlan').expect(200)).body.wlan;
+    assert.equal(vw.sensor.gatewayId, gw2.peer.id);
+    assert.equal(vw.sensor.onThis, false);
+    await adminApi('put', gw2.peer.id, '/wlan').send({ sensor: { networks: ['2.4|Heimnetz'], channel: 6, sensitivity: 'high' } }).expect(200);
+    const s = require('../src/services/gatewayFeatures').get(gw2.peer.id).wlanguard.sensor;
+    assert.deepEqual(s.bssids, [AP, AP2], 'both nodes of the mesh');
+    assert.deepEqual(s.nets, [{ ssid: 'Heimnetz', band: '2.4' }]);
+    const w = await piConfig();
+    assert.deepEqual([w.sensor.bssids, w.sensor.channel, w.sensor.sensitivity], [[AP, AP2], 6, 'high']);
+    // a new node found later under the same name and band joins without a click
+    const tel = piTel();
+    tel.features.wlanguard.sensor.networks.push({ bssid: 'aa:bb:cc:00:00:05', ssid: 'Heimnetz', band: '2.4', channel: 11, rssi: -70, devices: 0 });
+    setTelemetry(gw2, tel);
+    assert.deepEqual((await piConfig()).sensor.bssids, [AP, AP2, 'aa:bb:cc:00:00:05']);
+    // back to automatic
+    await adminApi('put', gw2.peer.id, '/wlan').send({ sensor: { networks: 'auto' } }).expect(200);
+    assert.deepEqual((await piConfig()).sensor.bssids, []);
+  });
+
+  it('search again / restart: a new id in the config pull; wrong values are refused', async () => {
+    setTelemetry(gw2, piTel());
+    await adminApi('put', gw2.peer.id, '/wlan').send({ sensor: { enabled: true } }).expect(200);
+    const t0 = Date.now();
+    await adminApi('put', gw2.peer.id, '/wlan').send({ sensor: { scan: true } }).expect(200);
+    const a = (await piConfig()).sensor.scan;
+    assert.ok(a >= t0);
+    await adminApi('put', gw2.peer.id, '/wlan').send({ sensor: { scan: true } }).expect(200);
+    assert.ok((await piConfig()).sensor.scan > a, 'a second click: a new id');
+    await adminApi('put', gw2.peer.id, '/wlan').send({ sensor: { restart: true } }).expect(200);
+    assert.ok((await piConfig()).sensor.restart >= t0);
+    for (const bad of [{ networks: ['2.4|Nachbar'] }, { channel: 99 }, { channel: 'auto' }, { sensitivity: 'paranoid' }, { enabled: 'ja' }, { bssid: AP }, {}, 'x']) {
+      await adminApi('put', gw2.peer.id, '/wlan').send({ sensor: bad }).expect(400);
+    }
+  });
+
+  it('sensorOf: off, ready with the counters; the badge stays grey while off', () => {
+    const off = wlan.sensorOf(piTel({ state: 'off' }));
+    assert.equal(off.state, 'off');
+    const on = wlan.sensorOf(piTel());
+    assert.deepEqual([on.state, on.channel, on.bssids, on.deauthHour, on.iface, on.driverName, on.threshold.frames], ['ready', 6, 1, 2, 'wlan1', 'mt7601u', 20]);
+    assert.equal(wlan.badge(gw2.peer.id, piTel({ state: 'off' })).state, 'watch');
+  });
+
+  it('correlation across gateways: the Pi reports the flood, the NAS the outage → "hoch" on the watcher', async () => {
+    setTelemetry(gw2, piTel());
+    const t = Date.now();
+    await report([{ id: uid('o'), kind: 'outage', down: [CAM1, CAM2], routerDown: false, at: t - 30000 }]).expect(200);
+    await report([{ id: uid('x'), kind: 'deauth', bssid: AP, channel: 6, frames: 412, broadcast: 380, rssi: -71, beaconRssi: -48, reason: 7, spoofed: true, windowSec: 10, at: t }], gw2.apiToken).expect(200);
+    const n = wlanNotifs(gw.peer.id).filter((x) => !x.revoked_at);
+    assert.equal(n[n.length - 1].event_id, 'wlan_attack');
+    assert.equal(n[n.length - 1].priority, 'critical');
+    assert.equal(n[n.length - 1].collapse_key, `wlan:${gw.peer.id}`);
+    assert.doesNotMatch(JSON.stringify(n[n.length - 1].data), /aa:bb:cc/);
+    // and the other way round: flood first on the Pi, then a device gone at the watcher
+    reset();
+    await report([{ id: uid('x'), kind: 'deauth', bssid: AP, channel: 6, frames: 40, broadcast: 5, at: t }], gw2.apiToken).expect(200);
+    let m = wlanNotifs(gw.peer.id);
+    assert.equal(m[m.length - 1].event_id, 'wlan_outage', 'flood alone: "mittel"');
+    await report([{ id: uid('d'), kind: 'device_down', mac: CAM1, at: t + 60000 }]).expect(200);
+    m = wlanNotifs(gw.peer.id).filter((x) => !x.revoked_at);
+    assert.equal(m[m.length - 1].event_id, 'wlan_attack');
+  });
+
+  it('sensor_down from the watchdog of the Pi, then sensor_up: the sensor’s own alarm', async () => {
+    setTelemetry(gw2, piTel());
+    await report([{ id: uid('s'), kind: 'sensor_down', source: 'watchdog', reason: 'unplugged', at: Date.now() }], gw2.apiToken).expect(200);
+    let n = wlanNotifs(gw2.peer.id);
+    assert.equal(n.length, 1);
+    assert.equal(n[0].collapse_key, `wlan:${gw2.peer.id}:sensor`);
+    assert.equal(n[0].title, 'Funk-Sensor ausgefallen');
+    assert.equal((await adminApi('get', gw2.peer.id, '/wlan').expect(200)).body.wlan.sensor.state, 'down');
+    await report([{ id: uid('s'), kind: 'sensor_up', source: 'watchdog', at: Date.now() }], gw2.apiToken).expect(200);
+    n = wlanNotifs(gw2.peer.id);
+    assert.ok(n[0].revoked_at || n.some((x) => x.event_type === 'wlan_sensor_up'));
+  });
+});

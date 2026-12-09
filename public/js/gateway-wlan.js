@@ -120,6 +120,24 @@
   }
 
   // ═══ Zustand ═══════════════════════════════════════════════════════════
+  // "Kanal 6 · 2,4 GHz · 1 BSSID · bereit" — a count, never the addresses
+  function sensorRow(s) {
+    const x = s || { state: 'none' };
+    const parts = [];
+    if (x.state === 'ready' && x.channel) parts.push(t('gwl.sensor.net_channel', { ch: x.channel }));
+    if (x.state === 'ready' && x.bands) parts.push(t(x.bands === '2.4+5' ? 'gwl.sensor.bands_both' : (x.bands === '5' ? 'gwl.sensor.band_5' : 'gwl.sensor.bands_24')));
+    if (x.state === 'ready') parts.push(t('gwl.state.bssids', { n: x.bssids || 0 }));
+    parts.push(t('gwl.sensor.state.' + x.state));
+    if (x.state === 'ready') parts.push(t(x.scanning ? 'gwl.sensor.scanning' : 'gwl.sensor.watchdog'));
+    return parts.join(' · ');
+  }
+  function deauthRow(s) {
+    const lv = (s.settings && s.settings.sensitivity) || s.sensitivity || 'medium';
+    const th = (s.thresholds && s.thresholds[lv]) || s.threshold || { frames: 20 };
+    return t('gwl.state.deauth_hour', { n: s.deauthHour, state: t(s.flooding ? 'gwl.state.deauth_flood' : 'gwl.state.deauth_normal'),
+      level: t('gwl.sensor.sens.' + lv), frames: th.frames });
+  }
+
   function stateCard(g, d) {
     const st = d.state || {};
     const lt = K.levelTag(st.level);
@@ -144,11 +162,12 @@
     const rows = [
       [t('gwl.state.watch'), !d.settings.enabled ? t('gwl.state.off') : (down == null ? t('gwl.state.waiting')
         : t('gwl.state.reachable', { n: Math.max(0, watched - down), total: watched })) + ' · ' + where + ' · ' + t('gwl.state.every', { s: (d.limits && d.limits.intervalSec) || 15 })],
-      [t('gwl.state.sensor'), t('gwl.sensor.state.' + ((d.sensor && d.sensor.state) || 'none'))],
+      [t('gwl.state.sensor'), sensorRow(d.sensor)],
+      d.sensor && d.sensor.state === 'ready' && d.sensor.deauthHour != null ? [t('gwl.state.deauth'), deauthRow(d.sensor)] : null,
       [t('gwl.state.router'), st.router && st.router.up === true ? t('gwl.state.router_up') : st.router && st.router.up === false ? t('gwl.state.router_down') : '—'],
       [t('gwl.state.last'), st.lastCheckAt ? U.fmtTime(st.lastCheckAt, true) : '—'],
     ];
-    nodes.push(h('dl', { class: 'gwl-kv' }, rows.map((r) => [h('dt', { text: r[0] }), h('dd', { text: r[1] })]).flat()));
+    nodes.push(h('dl', { class: 'gwl-kv' }, rows.filter(Boolean).map((r) => [h('dt', { text: r[0] }), h('dd', { text: r[1] })]).flat()));
     if (st.lastError) nodes.push(U.note('warn', [t('gwl.state.error', { msg: st.lastError })]));
     const rc = d.recipients || {};
     nodes.push(h('p', { class: 'gwe-d', 'data-wlan-recipients': String(rc.people || 0) }, [
@@ -158,28 +177,100 @@
     return section('state', t('gwl.state.title'), U.tag(lt.tone, t(lt.key), true), nodes);
   }
 
-  // ═══ Funk-Sensor (stage 2) — variants: kein Stick, Stick ungeeignet, ausgefallen, bereit ═══════
+  // ═══ Funk-Sensor (stage 2) — variants: kein Stick, Stick ungeeignet, aus, ausgefallen, bereit ═══════
+  // The settings live on the gateway with the stick (sensor.gatewayId); networks by name and band only.
+  function putSensor(g, s, patch, okMsg) {
+    const target = s.gatewayId || g.peer_id;
+    return U.api('PUT', url(target, '/wlan'), { sensor: patch }).then(() => load(g.peer_id, true)).then(() => {
+      if (okMsg) U.toast(okMsg);
+      redraw(); badges(g.peer_id);
+    });
+  }
+  function line(parts) { return parts.map((p) => t(p.key, tp(p.params))).join(' · '); }
   function sensorCard(g, d) {
     const s = d.sensor || { state: 'none' };
-    const st = ['none', 'unsuitable', 'down', 'ready'].indexOf(s.state) >= 0 ? s.state : 'none';
-    const tone = { none: 'grey', unsuitable: 'amber', down: 'red', ready: 'green' }[st];
+    const st = ['none', 'unsuitable', 'off', 'down', 'ready'].indexOf(s.state) >= 0 ? s.state : 'none';
+    const tone = { none: 'grey', unsuitable: 'amber', off: 'grey', down: 'red', ready: 'green' }[st];
+    const cfg = s.settings || null;
     const nodes = [h('p', { class: 'gwe-d', text: t('gwl.sensor.lead') })];
-    const stick = s.chip ? [t('gwl.sensor.stick'), s.chip, s.bands === '2.4+5' ? t('gwl.sensor.bands_both') : (s.bands ? t('gwl.sensor.bands_24') : null)].filter(Boolean).join(' · ') : null;
+    const stick = K.sensorStick({ ...s, state: st });
+    const stickNode = s.chip ? h('div', { class: 'gwl-stick', 'data-wlan-stick': '' }, [
+      h('strong', { text: line(stick.lead) }),
+      stick.meta.length ? h('span', { class: 'gwe-d gwe-muted', text: line(stick.meta) }) : null,
+    ]) : null;
     if (st === 'none') {
       nodes.push(U.note('info', [h('strong', { text: t('gwl.sensor.none') }), ' ', t('gwl.sensor.none_text')]));
       nodes.push(h('p', { class: 'gwe-d' }, [t('gwl.sensor.recommend'), ' ', U.guide('feat.wlan')]));
     } else if (st === 'unsuitable') {
-      if (stick) nodes.push(h('p', { class: 'gwe-d', 'data-wlan-stick': '' }, [h('strong', { text: stick }), ' · ', t('gwl.sensor.no_monitor'), s.driver === 'external' ? ' · ' + t('gwl.sensor.driver_external') : '']));
+      if (stickNode) nodes.push(stickNode);
       nodes.push(U.note('warn', [t('gwl.sensor.unsuitable_text'), ' ', U.guide('feat.wlan')]));
     } else if (st === 'down') {
-      if (stick) nodes.push(h('p', { class: 'gwe-d', 'data-wlan-stick': '' }, [h('strong', { text: stick }), ' · ', t('gwl.sensor.not_answering'),
+      if (s.chip) nodes.push(h('p', { class: 'gwe-d', 'data-wlan-stick': '' }, [h('strong', { text: [t('gwl.sensor.stick'), s.chip].join(' · ') }), ' · ', t('gwl.sensor.not_answering'),
         s.lastSeen ? ' · ' + t('gwl.sensor.last_seen', { at: U.fmtTime(s.lastSeen) }) : '', s.restarts ? ' · ' + t('gwl.sensor.restarts', { n: s.restarts }) : '']));
-      nodes.push(U.note('crit', [t('gwl.sensor.down_text')]));
+      nodes.push(U.note('crit', [t('gwl.sensor.down_text'), s.reason && has('gwl.sensor.reason.' + s.reason) ? ' ' + t('gwl.sensor.reason.' + s.reason) : '']));
+      nodes.push(h('div', { class: 'gwe-actions' }, [
+        actBtn(t('gwl.sensor.restart'), 'gwl-sensor-restart', 'btn-ghost btn-sm', () => putSensor(g, s, { restart: true }, t('gwl.sensor.restart_done'))),
+        h('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'data-fk': 'gwl-to-log', text: t('gwl.sensor.to_log'), on: { click: () => {
+          const log = cur && cur.box.querySelector('[data-wlan="log"]');
+          if (log) log.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        } } }),
+      ]));
     } else {
-      if (stick) nodes.push(h('p', { class: 'gwe-d', 'data-wlan-stick': '' }, [h('strong', { text: stick }), ' · ', t('gwl.sensor.monitor_ok')]));
-      nodes.push(h('p', { class: 'gwe-d gwe-muted', text: s.onThis ? t('gwl.sensor.later') : t('gwl.sensor.on_other', { name: s.gatewayName || '—' }) }));
+      if (stickNode) nodes.push(stickNode);
+      if (st === 'off') nodes.push(U.note('info', [t('gwl.sensor.off_text')]));
+      if (!s.onThis && s.gatewayName) nodes.push(h('p', { class: 'gwe-d gwe-muted', text: t('gwl.sensor.on_other', { name: s.gatewayName }) }));
     }
-    return section('sensor', t('gwl.sensor.title'), U.tag(tone, t('gwl.sensor.state.' + st), true), nodes);
+    if (cfg && (st === 'ready' || st === 'off' || st === 'down')) nodes.push(...sensorSettings(g, s, cfg));
+    const sw = cfg && st !== 'none' && st !== 'unsuitable'
+      ? U.switchBtn(cfg.enabled, t('gwl.sensor.switch'), 'gwl-sensor-sw', () => {
+        sw.disabled = true;
+        putSensor(g, s, { enabled: !cfg.enabled }, t(cfg.enabled ? 'gwl.sensor.off_done' : 'gwl.sensor.on_done')).catch(fail);
+      })
+      : null;
+    const right = h('div', { class: 'gwl-head-r' }, [U.tag(tone, t('gwl.sensor.state.' + st), true), sw]);
+    return section('sensor', t('gwl.sensor.title'), right, nodes);
+  }
+
+  // networks (by name and band), channel, sensitivity — as in the mock-up, never an address
+  function sensorSettings(g, s, cfg) {
+    const out = [];
+    const nets = Array.isArray(s.networks) ? s.networks : [];
+    out.push(h('h4', { class: 'gwl-h4', text: t('gwl.sensor.nets') }));
+    if (nets.length) {
+      const list = h('ul', { class: 'gwl-devs', 'data-wlan-nets': String(nets.length) });
+      nets.forEach((n, i) => {
+        const l = K.networkLine(n);
+        const cb = h('input', { type: 'checkbox', id: 'gwl-net-' + i, 'data-fk': 'gwl-net-' + i, checked: !!n.selected });
+        cb.addEventListener('change', () => {
+          cb.disabled = true;
+          const keys = K.withNetwork(nets, n.key, cb.checked);
+          putSensor(g, s, { networks: keys.length ? keys : 'auto' }, null).catch(fail);
+        });
+        list.appendChild(h('li', { class: 'gwl-dev', 'data-wlan-net': '' }, [
+          cb, h('label', { for: 'gwl-net-' + i, class: 'gwl-dev-t' }, [h('strong', { text: line([l.name, l.meta[0]]) }), h('span', { class: 'gwe-d gwe-muted', text: line(l.meta.slice(1)) })]),
+          U.tag(n.devices ? 'green' : 'grey', t(l.devices.key, tp(l.devices.params))),
+        ]));
+      });
+      out.push(list);
+      if (cfg.auto) out.push(h('p', { class: 'gwe-d gwe-muted', text: t('gwl.sensor.nets_auto') }));
+    } else {
+      out.push(h('p', { class: 'gwe-d', text: t('gwl.sensor.nets_none') }));
+    }
+    const scanBtn = actBtn(s.scanning ? t('gwl.sensor.scanning') : t('gwl.sensor.scan'), 'gwl-sensor-scan', 'btn-ghost btn-sm',
+      () => putSensor(g, s, { scan: true }, t('gwl.sensor.scan_started')));
+    if (s.scanning || !cfg.enabled) scanBtn.disabled = true;
+    out.push(h('p', { class: 'gwe-d gwe-muted' }, [s.scannedAt ? t('gwl.sensor.nets_found', { at: U.fmtTime(s.scannedAt) }) : t('gwl.sensor.nets_foreign'), ' ', scanBtn]));
+    const chs = K.channelChoices(s).map((c) => ({ value: c.value, label: t(c.key, tp(c.params)) }));
+    out.push(h('div', { class: 'gwl-row' }, [h('span', { class: 'gwe-d', text: t('gwl.sensor.channel') }),
+      seg(t('gwl.sensor.channel'), 'gwl-ch-', chs, cfg.channel === 'follow' ? 'follow' : String(cfg.channel),
+        (v) => putSensor(g, s, { channel: v === 'follow' ? 'follow' : Number(v) }, null).catch(fail))]));
+    out.push(h('p', { class: 'gwe-d gwe-muted', text: t('gwl.sensor.ch_hint') }));
+    const sens = K.SENSITIVITIES.map((v) => ({ value: v, label: t('gwl.sensor.sens.' + v) }));
+    out.push(h('div', { class: 'gwl-row' }, [h('span', { class: 'gwe-d', text: t('gwl.sensor.sens') }),
+      seg(t('gwl.sensor.sens'), 'gwl-sens-', sens, cfg.sensitivity, (v) => putSensor(g, s, { sensitivity: v }, null).catch(fail))]));
+    const st = K.sensitivityText(cfg.sensitivity, s.thresholds);
+    out.push(h('p', { class: 'gwe-d gwe-muted', 'data-wlan-threshold': cfg.sensitivity, text: t(st.key, tp(st.params)) }));
+    return out;
   }
 
   // ═══ Ausfall-Wächter ══════════════════════════════════════════════════

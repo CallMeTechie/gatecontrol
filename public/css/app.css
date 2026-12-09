@@ -10021,6 +10021,9 @@ a.lg-ev-msg:hover{color:var(--teal)}
 .gwl-log th,.gwl-log td{text-align:left; vertical-align:top; padding:6px 8px; border-bottom:1px solid var(--border-light)}
 .gwl-log td:first-child{white-space:nowrap}
 .gw-wlan-badge{margin-top:6px}
+.gwl-head-r{display:flex; align-items:center; gap:10px; flex-wrap:wrap}
+.gwl-stick{display:flex; flex-direction:column; gap:2px; margin:6px 0; overflow-wrap:anywhere}
+.gwl-h4{margin:12px 0 0; font-size:14px}
 .gwr-body{display:flex; flex-direction:column; gap:8px}
 .gwr-head{display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px}
 .gwr-h{margin:0; font-size:16px; flex:1 1 auto; min-width:0}

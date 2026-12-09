@@ -850,10 +850,34 @@ router is gone too, "router or power", otherwise "radio interference or access
 point". A single device that is gone only shows in the event log. Once every
 device has been back for 60 s, a silent **all clear** follows with the duration.
 
-**Alarm "high"** needs the radio sensor (USB Wi-Fi stick on the Pi, stage 2):
+**Alarm "high"** comes with the radio sensor (USB Wi-Fi stick on the Pi, stage 2):
 when it sees a deauth flood while a watched device is gone (± 2 min), the alarm
-"high" rings even in "Do not disturb". Until then the card "Radio sensor" shows
-"no sensor".
+"high" rings even in "Do not disturb". A flood alone is "medium" ("Deauth attack,
+devices still connected").
+
+**Setting up the radio sensor:**
+
+1. Plug a USB Wi-Fi stick with **MediaTek MT7601U** (2.4 GHz only, about 5–10 €)
+   into the Pi, ideally on a short extension cable. The Pi must be on Ethernet.
+   The gateway finds the stick while running; the card "Radio sensor" shows the
+   chip, the band and whether monitor mode works. Other sticks with monitor mode
+   work too, Realtek sticks mostly don't ("stick unsuitable").
+2. Switch "Radio sensor" on. It first looks for your own networks: those the
+   devices of the outage watcher are connected to. The page never shows
+   neighbouring networks and no addresses – only name and band.
+3. Under "Network" choose which networks it guards (none = automatically the
+   networks of the watched devices); "Search again" after changing the router.
+4. "Channel": "Follow the network" (default) or fixed. Better set a fixed channel
+   in the router.
+5. "Sensitivity": Low (≥ 50 frames in 10 s or 20 to everyone, for mesh and
+   apartment buildings), Medium (≥ 20 or 5, default) or High (≥ 8 or 2).
+
+The sensor only listens and stores no content – only counters, channel and
+signal strength. If the disconnect frames are far (≥ 15 dB) from your router's
+signal, "probably spoofed" is added. If the stick is unplugged or hangs, a
+watchdog restarts it up to three times; then "Radio sensor failed" comes in the
+topic "Home alarm", and a silent all-clear once it is back. With the outage
+watcher on the Synology, the radio sensor stays on the Pi – both work together.
 
 **Battery cameras:** Newly watched devices learn for 7 days. A device with
 dropouts is marked ("learning: 2 dropouts") and with the tolerance "automatic"

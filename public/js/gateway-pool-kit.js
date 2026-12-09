@@ -468,7 +468,7 @@
     if (tab === 'edge') return !!d.edge && !d.edge.enabled;
     if (tab === 'mqtt') return !!d.edge && !(d.edge.enabled && d.edge.mqtt);
     if (tab === 'radio') return !!d.radio && !d.radio.enabled;
-    if (tab === 'wlan') return !(f.wlanguard && f.wlanguard.enabled);
+    if (tab === 'wlan') return !(f.wlanguard && (f.wlanguard.enabled || (f.wlanguard.sensor && f.wlanguard.sensor.enabled)));
     return false;
   }
 

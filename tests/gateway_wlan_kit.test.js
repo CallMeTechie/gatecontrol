@@ -69,6 +69,48 @@ describe('gateway-wlan-kit', () => {
   });
 });
 
+describe('radio sensor (stage 2) on the page', () => {
+  it('the stick: chip, band, monitor mode, then interface, driver, watchdog — no address', () => {
+    const s = K.sensorStick({ state: 'ready', chip: 'MT7601U', bands: '2.4', monitor: true, iface: 'wlan1', driver: 'kernel', driverName: 'mt7601u', since: '2026-12-02T10:00:00Z' });
+    assert.deepEqual(s.lead.map((p) => p.key), ['gwl.sensor.stick', 'gwl.sensor.chip', 'gwl.sensor.bands_24', 'gwl.sensor.monitor_yes']);
+    assert.deepEqual(s.meta.map((p) => p.key), ['gwl.sensor.iface', 'gwl.sensor.driver_in', 'gwl.sensor.watchdog', 'gwl.sensor.since']);
+    const bad = K.sensorStick({ state: 'unsuitable', chip: 'RTL8811AU', bands: '2.4+5', monitor: false, driver: 'external', driverName: '88xxau' });
+    assert.deepEqual(bad.lead.map((p) => p.key).slice(2), ['gwl.sensor.bands_both', 'gwl.sensor.no_monitor']);
+    assert.equal(bad.meta.find((p) => /driver/.test(p.key)).key, 'gwl.sensor.driver_out');
+  });
+
+  it('a network by name and band; hidden; cameras; signal with a real minus', () => {
+    const l = K.networkLine({ key: '2.4|Heimnetz', ssid: 'Heimnetz', band: '2.4', channels: [1, 6], rssi: -48, devices: 3 });
+    assert.deepEqual(l.name, { key: 'gwl.sensor.net_name', params: { name: 'Heimnetz' } });
+    assert.deepEqual(l.meta.map((p) => p.key), ['gwl.sensor.bands_24', 'gwl.sensor.net_channel', 'gwl.sensor.net_rssi']);
+    assert.equal(l.meta[1].params.ch, '1, 6');
+    assert.equal(l.meta[2].params.dbm, '\u221248');
+    assert.deepEqual(l.devices, { key: 'gwl.sensor.net_dev_n', params: { n: 3 } });
+    assert.equal(K.networkLine({ band: '5', devices: 0 }).name.key, 'gwl.sensor.net_hidden');
+    assert.equal(K.networkLine({ band: '5', devices: 1 }).devices.key, 'gwl.sensor.net_dev_one');
+  });
+
+  it('channel choices, sensitivity text, choosing networks', () => {
+    assert.deepEqual(K.channelChoices({ channel: 6, settings: { channel: 'follow' } }).map((c) => [c.value, c.key]), [['follow', 'gwl.sensor.ch_follow'], ['6', 'gwl.sensor.ch_fixed']]);
+    assert.deepEqual(K.channelChoices({ channel: null, settings: { channel: 'follow' } }).map((c) => c.value), ['follow'], 'fixed only with a known channel');
+    assert.deepEqual(K.channelChoices({ channel: 1, settings: { channel: 11 } }).map((c) => c.value), ['follow', '11']);
+    assert.deepEqual(K.sensitivityText('medium').params, { level: { key: 'gwl.sensor.sens.medium' }, frames: 20, bcast: 5 });
+    assert.equal(K.sensitivityText('high').params.frames, 8);
+    assert.equal(K.sensitivityText('quatsch').params.frames, 20);
+    const nets = [{ key: 'a', selected: true }, { key: 'b', selected: false }];
+    assert.deepEqual(K.withNetwork(nets, 'b', true), ['a', 'b']);
+    assert.deepEqual(K.withNetwork(nets, 'a', false), [], 'none left = automatic');
+    for (const v of K.SENSITIVITIES) assert.ok(de['gwl.sensor.sens.' + v] && en['gwl.sensor.sens.' + v], v);
+    assert.equal(de['gwl.sensor.state.off'], 'aus');
+  });
+
+  it('the page never prints a BSSID: the sensor part works with keys (name and band)', () => {
+    const src = read('public/js/gateway-wlan.js');
+    assert.doesNotMatch(src, /\.bssid\b/);
+    assert.match(src, /networks: keys\.length \? keys : 'auto'/);
+  });
+});
+
 describe('badge "WLAN-Wache" of the fleet card', () => {
   it('red / green / grey from wlan_guard; no badge without the capability', () => {
     assert.equal(PK.wlanBadge(null), null);
@@ -103,6 +145,7 @@ describe('badge "WLAN-Wache" of the fleet card', () => {
   it('the tab "WLAN-Wächter" is off while the guard is off', () => {
     assert.equal(PK.tabOff({ features: { wlanguard: { enabled: false } } }, 'wlan'), true);
     assert.equal(PK.tabOff({ features: { wlanguard: { enabled: true } } }, 'wlan'), false);
+    assert.equal(PK.tabOff({ features: { wlanguard: { enabled: false, sensor: { enabled: true } } } }, 'wlan'), false, 'the radio sensor alone');
   });
 });
 
@@ -120,7 +163,7 @@ describe('static contract', () => {
     for (const k of used) assert.ok(de[k] !== undefined && en[k] !== undefined, k);
     for (const f of K.FILTERS) assert.ok(de['gwl.log.f.' + f], f);
     for (const tol of K.TOLERANCES) assert.ok(de['gwl.tol.' + tol], tol);
-    for (const st of ['none', 'unsuitable', 'down', 'ready']) assert.ok(de['gwl.sensor.state.' + st] && en['gwl.sensor.state.' + st], st);
+    for (const st of ['none', 'unsuitable', 'off', 'down', 'ready']) assert.ok(de['gwl.sensor.state.' + st] && en['gwl.sensor.state.' + st], st);
     assert.match(de['gwl.sensor.recommend'], /MT7601U/);
   });
 

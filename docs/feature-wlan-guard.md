@@ -1,8 +1,9 @@
 # WLAN-Wächter (Hausalarm): Vertrag Gateway ↔ Server ↔ App
 
-Status: **Stufe 1 umgesetzt** (Ausfall-Wächter im Gateway-Prozess, Server,
-Portal). Stufe 2 (Funk-Sensor `wlanwache` am Pi) und die Android-App bauen auf
-diesem Vertrag auf; was dafür schon vorbereitet ist, steht jeweils dabei.
+Status: **Stufe 1 und Stufe 2 umgesetzt** (Ausfall-Wächter im Gateway-Prozess;
+Funk-Sensor `wlanwache` als eigener Dienst am Pi mit USB-WLAN-Stick, Gateway-Seite:
+`docs/wlanguard.md` „Stufe 2“; Server, Portal). Die Android-App baut auf diesem
+Vertrag auf.
 
 Code: `src/services/wlanGuard.js` (Einstellungen, Bericht, Korrelation,
 Protokoll), `src/services/notify/hub.js` (Abschnitt „Hausalarm“: Ersetzen,
@@ -22,8 +23,10 @@ Hochstufen, Entwarnung), `src/routes/api/gatewayWlan.js` (Admin-API),
 
 ## 1. Server → Gateway: Config-Pull `features.wlanguard`
 
-Nur vorhanden, solange der Wächter auf diesem Gateway an ist (fehlt es: aus;
-so ändert sich der Config-Hash anderer Gateways nicht).
+Nur vorhanden, solange der Wächter **oder der Funk-Sensor** auf diesem Gateway an
+ist (fehlt es: aus; so ändert sich der Config-Hash anderer Gateways nicht). Läuft
+hier nur der Funk-Sensor (Wächter auf der NAS), ist `enabled: false` und `watch`
+leer.
 
 ```js
 features.wlanguard = {
@@ -37,9 +40,22 @@ features.wlanguard = {
     intervalSec: 15,
     sensorGateway: null,             // oder { mac: 'aa:bb:cc:00:00:20' }: den Pi mit dem Funk-Sensor mitprüfen
   },
-  sensor: { enabled: false },        // Stufe 2: iface, bssids, channel, sensitivity
+  sensor: {                          // Stufe 2, nur am Gateway mit dem Stick; aus: { enabled: false }
+    enabled: true,
+    iface: 'auto',
+    bssids: ['aa:bb:cc:00:00:01'],   // gewählte Netze (+ beim Suchlauf gefundene BSSIDs mit gewähltem Namen und Band); [] = automatisch
+    channel: 'follow',               // oder fester Kanal
+    sensitivity: 'medium',           // low | medium | high
+    stations: ['aa:bb:cc:00:00:11'], // überwachte Geräte des Wächters im Heimnetz (nur für die Suche nach den eigenen Netzen)
+    scan: 1765400000000,             // neue Kennung = „Neu suchen“, 0 = keine
+    restart: 0,                      // neue Kennung = „Sensor neu starten“
+  },
 }
 ```
+
+Gespeichert in `gateway_features.settings.wlanguard.sensor` des Gateways mit dem
+Stick: `{ enabled, bssids, nets: [{ ssid, band }], channel, sensitivity, scanAt,
+restartAt }` (`nets`: Auswahl nach Name und Band).
 
 * `tolerance`: `normal` = weg nach 3 Prüfungen ohne Antwort (≈ 45 s), `long` =
   6 Prüfungen (≈ 90 s), `auto` = `long`, sobald das Gerät in der Lernphase
@@ -81,14 +97,20 @@ Zustand für das Portal: `telemetry.features.wlanguard` im Heartbeat:
   router: { up: true|false|null },
   devices: [{ mac, state: 'up'|'down'|'unknown', since, misses, dropouts, learning, tolerance: 'normal'|'long' }],
   sensorGateway: { mac, state } | null,
-  sensor: { state: 'running'|'down'|'unsuitable', chip: 'MT7601U', bands: '2.4'|'2.4+5',
-            monitor: true|false, driver: 'kernel'|'external', since, lastSeen, restarts } | null }   // Stufe 2
+  sensor: { state: 'running'|'off'|'down'|'unsuitable', phase, chip: 'MT7601U', bands: '2.4'|'5'|'2.4+5',
+            monitor: true|false, driver: 'kernel'|'external', driverName, iface, since, lastSeen, restarts, reason,
+            channel, follow, bssids /* Anzahl */, auto, scanning, scannedAt, scan, flooding, deauthHour,
+            sensitivity, threshold: { frames, broadcast, windowSec },
+            networks: [{ bssid, ssid, band, channel, rssi, devices, own }] /* nur eigene Netze, ≤ 16 */ } | null }   // Stufe 2
 ```
 
-Der Server leitet daraus die Sensor-Varianten des Portals ab (`wlanGuard.sensorOf`):
-`none` („kein Stick“, Hinweis mit Empfehlung MT7601U), `unsuitable` (Stick ohne
-Monitor-Modus), `down` („ausgefallen“, rot; auch bei offenem `sensor_down`),
-`ready` (bereit).
+Fähigkeit `wlanguard-sensor`: solange ein USB-WLAN-Stick erkannt oder der Sensor
+eingeschaltet ist. Der Server leitet daraus die Sensor-Varianten des Portals ab
+(`wlanGuard.sensorOf`): `none` („kein Stick“, Hinweis mit Empfehlung MT7601U),
+`unsuitable` (Stick ohne Monitor-Modus), `off` (Stick da, Sensor aus), `down`
+(„ausgefallen“, rot; auch bei offenem `sensor_down`), `ready` (bereit). Die BSSIDs
+der `networks` bleiben im Server: das Portal zeigt die Netze nur nach Name und
+Band (`key = <band>|<ssid>`, verborgenes Netz `<band>|#<kanal>`).
 
 ## 3. Korrelation im Server
 
@@ -192,9 +214,16 @@ Regeln für die App:
 | Methode | Pfad | Zweck |
 |---|---|---|
 | GET | `/api/v1/gateways/:id/wlan` | Zustand, Geräte (überwacht zuerst, dann der Netzwerk-Wächter), Heimnetz-Auswahl, Sensor, Empfänger |
-| PUT | `/api/v1/gateways/:id/wlan` | `{ enabled?, devices?: [{ mac, tolerance? }], minDown?: 1…16 │ 'all' }` |
+| PUT | `/api/v1/gateways/:id/wlan` | `{ enabled?, devices?: [{ mac, tolerance? }], minDown?: 1…16 │ 'all', sensor? }` |
 | GET | `/api/v1/gateways/:id/wlan/events?filter=all│alarms│radio│outage&before=<id>&limit=50` | Ereignisprotokoll des Heimnetzes |
 | POST | `/api/v1/gateways/:id/wlan/ack` | `{ kind?: 'attack'│'sensor' }` „Gesehen“ |
+
+`sensor` (an das Gateway mit dem Stick, `sensor.gatewayId` aus GET): `{ enabled?,
+networks?: [key] │ 'auto', channel?: 'follow' │ <kanal>, sensitivity?, scan?: true,
+restart?: true }` – Netze nur über ihren Schlüssel aus `sensor.networks`, nie über
+eine Adresse. GET liefert dazu `sensor.settings { enabled, channel, sensitivity,
+auto, scanAt }`, `sensor.networks [{ key, ssid, band, channels, rssi, devices,
+selected }]` und `sensor.thresholds`.
 
 Die Einstellungen liegen in `gateway_features.settings.wlanguard`
 (`PUT /:id/features { wlanguard: {...} }` geht auch). In der Gateway-Liste trägt
@@ -226,11 +255,15 @@ laufendem Funk-Sensor), `watch` (grau: nur Ausfall-Wächter).
 Zeilenarten: `alarm` (ein Vorfall, wird nachgeführt), `clear`, `device`
 (Einzelgerät mit Dauer), `sensor`, `deauth`, `channel`.
 
-## 7. Stufe 2 — was noch fehlt
+## 7. Stufe 2 — Funk-Sensor
 
-* Gateway: Dienst `wlanwache`, `features.wlanguard.sensor` mit `iface`,
-  `bssids`, `channel: 'follow'│<n>`, `sensitivity: 'low'│'medium'│'high'`,
-  Fähigkeit `wlanguard-sensor`, `telemetry.features.wlanguard.sensor`.
-* Server: Sensor-Einstellungen im Reiter (BSSID-Liste aus dem Suchlauf,
-  Empfindlichkeit). Korrelation, Texte, `facts` und `data.wlan.radio` stehen
-  schon.
+* Gateway (`gatecontrol-gateway`, `docs/wlanguard.md` „Stufe 2“): Dienst
+  `wlanwache` (eigener Container, nur `NET_ADMIN`/`NET_RAW`), C-Hilfsprogramm
+  `gc-wlanwache`, Watchdog, Kanal folgen, Suche nach den eigenen Netzen; Pi-Image
+  mit Firmware, udev-Regel (NetworkManager `unmanaged`), Erkennung beim
+  Einstecken.
+* Server: Sensor-Einstellungen im Reiter „WLAN-Wächter“ (Schalter, Netz nach Name
+  und Band, Kanal, Empfindlichkeit, „Neu suchen“, „Sensor neu starten“),
+  `features.wlanguard.sensor` im Config-Pull, Varianten und Stick-Anzeige.
+  `deauth` eines Sensor-Pi geht über `watcherOf` in den Vorfall des
+  Wächter-Gateways ein – zusammen mit einem Gerät weg (± 2 Min.) „hoch“.
