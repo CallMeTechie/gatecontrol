@@ -81,8 +81,14 @@ Zustand für das Portal: `telemetry.features.wlanguard` im Heartbeat:
   router: { up: true|false|null },
   devices: [{ mac, state: 'up'|'down'|'unknown', since, misses, dropouts, learning, tolerance: 'normal'|'long' }],
   sensorGateway: { mac, state } | null,
-  sensor: { state: 'running'|'down'|… } | null }   // Stufe 2
+  sensor: { state: 'running'|'down'|'unsuitable', chip: 'MT7601U', bands: '2.4'|'2.4+5',
+            monitor: true|false, driver: 'kernel'|'external', since, lastSeen, restarts } | null }   // Stufe 2
 ```
+
+Der Server leitet daraus die Sensor-Varianten des Portals ab (`wlanGuard.sensorOf`):
+`none` („kein Stick“, Hinweis mit Empfehlung MT7601U), `unsuitable` (Stick ohne
+Monitor-Modus), `down` („ausgefallen“, rot; auch bei offenem `sensor_down`),
+`ready` (bereit).
 
 ## 3. Korrelation im Server
 
@@ -193,9 +199,24 @@ Regeln für die App:
 Die Einstellungen liegen in `gateway_features.settings.wlanguard`
 (`PUT /:id/features { wlanguard: {...} }` geht auch). In der Gateway-Liste trägt
 `GET /api/v1/gateways` je Gateway `wlan_guard`: `null` ohne die Fähigkeit
-`wlanguard`, sonst `{ state }` für das Abzeichen „WLAN-Wache“:
+`wlanguard`, sonst `{ state, armed, watched, sensor, runsOn }` für das Abzeichen „WLAN-Wache“:
 `alarm` (rot: Alarm läuft oder Funk-Sensor ausgefallen), `sensor` (grün: mit
 laufendem Funk-Sensor), `watch` (grau: nur Ausfall-Wächter).
+
+### Portal-Stellen
+
+* Reiter **„WLAN-Wächter“** direkt nach „Funk“: Zustand, Funk-Sensor (Varianten
+  oben), Ausfall-Wächter mit überwachten Geräten, Ereignisprotokoll,
+  PMF-Hinweis. Der Ausfall-Wächter läuft standardmäßig auf dem Gateway selbst;
+  „läuft auf“ schaltet ihn auf ein anderes Gateway des Heimnetzes (z. B. die
+  NAS) um, die überwachten Geräte ziehen mit. Der Reiter eines Gateways zeigt
+  und ändert dann die Einstellungen dieses Wächter-Gateways (`settingsGatewayId`).
+* Reiter „Funktionen“, Gruppe „Heimnetz im Blick“: Schalter „WLAN-Wächter“
+  (Übersicht `wlan`: `enabled`, `here`, `runsOn`, `watched`, `sensor`).
+* Zustand der Übersicht: Prüfpunkt „WLAN-Wächter scharf: n Geräte überwacht …“
+  bzw. Alarm; Kopf der Detailseite und Karte der Gateway-Liste: Abzeichen
+  „WLAN-Wache“; Reiter „Funk“: Zeile des USB-WLAN-Sticks (nur Anzeige).
+* Keine Adressen auf den Seiten: weder IP noch MAC werden angezeigt.
 
 ## 6. Protokoll und Aufbewahrung
 

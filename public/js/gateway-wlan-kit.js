@@ -63,7 +63,7 @@
   }
 
   function names(list) {
-    return (Array.isArray(list) ? list : []).map((x) => (x && (x.name || x.mac)) || '').filter(Boolean);
+    return (Array.isArray(list) ? list : []).map((x) => (x && x.name) || '').filter(Boolean);
   }
 
   const LEVEL_KEY = { high: 'gwl.lvl.high', medium: 'gwl.lvl.medium', info: 'gwl.lvl.info', ok: 'gwl.lvl.ok' };
@@ -88,7 +88,7 @@
     } else if (e.kind === 'clear') {
       parts.push({ key: 'gwl.ev.back_after', params: { dur: duration(d.duration_ms) } });
     } else if (e.kind === 'device') {
-      parts.push({ key: 'gwl.ev.device', params: { name: d.name || d.mac || '—' } });
+      parts.push(d.name ? { key: 'gwl.ev.device', params: { name: d.name } } : { key: 'gwl.ev.unnamed', params: {} });
       if (e.end_at) parts.push({ key: 'gwl.ev.for', params: { dur: duration(Date.parse(e.end_at) - Date.parse(e.at)) } });
       else parts.push({ key: 'gwl.ev.still_gone', params: {} });
       parts.push({ key: 'gwl.ev.no_push', params: {} });

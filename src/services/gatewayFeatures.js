@@ -864,6 +864,8 @@ function overview(peerId) {
     timezone: { tz, utc: tz === 'UTC' || tz === 'Etc/UTC' },
     vpnNames: vpnNamesPart(g),
     setupPageVpn: setupPageVpnPart(g, tel, s),
+    // „WLAN-Wächter“ (Hausalarm): the row of "Heimnetz im Blick" — on, where it runs, the radio sensor
+    wlan: (() => { try { return require('./wlanGuard').featurePart(g.id, tel); } catch (e) { logger.debug({ err: e.message }, 'wlan guard part unavailable'); return null; } })(),
     home,
   };
 }

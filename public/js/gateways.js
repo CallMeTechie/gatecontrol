@@ -580,6 +580,13 @@
         chips.appendChild(a);
       });
     }
+    // badge "WLAN-Wache" (Hausalarm), as on the fleet card
+    var wbh = PK && PK.wlanBadge ? PK.wlanBadge(g.wlan_guard) : null;
+    if (wbh) {
+      var wth = tagEl(wbh.tone, T(wbh.key, 'WLAN-Wache'), true);
+      wth.title = T(wbh.hint, ''); wth.dataset.wlanGuard = g.wlan_guard.state; wth.classList.add('gw-wlan-head');
+      chips.appendChild(wth);
+    }
     var setupDone = !!tel0.state_dir_writable;
     chips.appendChild(tagEl(setupDone ? 'green' : 'amber', T(setupDone ? 'gwp.head.au_on' : 'gwp.head.au_off'), true));
     // no WireGuard PresharedKey: Mehr › "Schlüssel erneuern …" gives it one (gateway-manage.js)

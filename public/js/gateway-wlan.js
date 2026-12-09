@@ -86,9 +86,11 @@
     }, 15000);
   }
 
+  // the settings live on the gateway the outage watcher runs on (this one by default)
   function put(id, patch, okMsg) {
-    return U.api('PUT', url(id, '/wlan'), patch).then((j) => {
-      entry(id).data = j.wlan; entry(id).at = Date.now();
+    const d0 = entry(id).data;
+    const target = d0 && d0.settingsGatewayId ? d0.settingsGatewayId : id;
+    return U.api('PUT', url(target, '/wlan'), patch).then(() => load(id, true)).then(() => {
       if (okMsg) U.toast(okMsg);
       redraw(); badges(id);
       if (window.GCGatewayNet && window.GCGatewayNet.reloadFeatures) window.GCGatewayNet.reloadFeatures(id).then(() => badges(id), () => {});
@@ -137,10 +139,12 @@
     }
     const watched = st.watched || 0;
     const down = st.down == null ? null : st.down;
+    const runsOn = d.watcherId && d.watcherId !== g.peer_id ? (d.home || []).find((x) => x.id === d.watcherId) : null;
+    const where = runsOn ? t('gwl.state.runs_on_other', { name: runsOn.name }) : t('gwl.state.runs_here');
     const rows = [
-      [t('gwl.state.watch'), !d.settings.enabled ? t('gwl.state.off') : down == null ? t('gwl.state.waiting')
-        : t('gwl.state.reachable', { n: Math.max(0, watched - down), total: watched })],
-      [t('gwl.state.sensor'), d.sensor && d.sensor.present ? t('gwl.state.sensor_present') : t('gwl.state.no_sensor')],
+      [t('gwl.state.watch'), !d.settings.enabled ? t('gwl.state.off') : (down == null ? t('gwl.state.waiting')
+        : t('gwl.state.reachable', { n: Math.max(0, watched - down), total: watched })) + ' · ' + where + ' · ' + t('gwl.state.every', { s: (d.limits && d.limits.intervalSec) || 15 })],
+      [t('gwl.state.sensor'), t('gwl.sensor.state.' + ((d.sensor && d.sensor.state) || 'none'))],
       [t('gwl.state.router'), st.router && st.router.up === true ? t('gwl.state.router_up') : st.router && st.router.up === false ? t('gwl.state.router_down') : '—'],
       [t('gwl.state.last'), st.lastCheckAt ? U.fmtTime(st.lastCheckAt, true) : '—'],
     ];
@@ -154,13 +158,28 @@
     return section('state', t('gwl.state.title'), U.tag(lt.tone, t(lt.key), true), nodes);
   }
 
-  // ═══ Funk-Sensor (stage 2) ════════════════════════════════════════════
+  // ═══ Funk-Sensor (stage 2) — variants: kein Stick, Stick ungeeignet, ausgefallen, bereit ═══════
   function sensorCard(g, d) {
-    const s = d.sensor || {};
+    const s = d.sensor || { state: 'none' };
+    const st = ['none', 'unsuitable', 'down', 'ready'].indexOf(s.state) >= 0 ? s.state : 'none';
+    const tone = { none: 'grey', unsuitable: 'amber', down: 'red', ready: 'green' }[st];
     const nodes = [h('p', { class: 'gwe-d', text: t('gwl.sensor.lead') })];
-    if (!s.present) nodes.push(U.note('info', [h('strong', { text: t('gwl.sensor.none') }), ' ', t('gwl.sensor.none_text')]));
-    else nodes.push(h('p', { class: 'gwe-d', text: t('gwl.sensor.later') }));
-    return section('sensor', t('gwl.sensor.title'), U.tag(s.present ? 'green' : 'grey', t(s.present ? 'gwl.sensor.ready' : 'gwl.sensor.none_tag')), nodes);
+    const stick = s.chip ? [t('gwl.sensor.stick'), s.chip, s.bands === '2.4+5' ? t('gwl.sensor.bands_both') : (s.bands ? t('gwl.sensor.bands_24') : null)].filter(Boolean).join(' · ') : null;
+    if (st === 'none') {
+      nodes.push(U.note('info', [h('strong', { text: t('gwl.sensor.none') }), ' ', t('gwl.sensor.none_text')]));
+      nodes.push(h('p', { class: 'gwe-d' }, [t('gwl.sensor.recommend'), ' ', U.guide('feat.wlan')]));
+    } else if (st === 'unsuitable') {
+      if (stick) nodes.push(h('p', { class: 'gwe-d', 'data-wlan-stick': '' }, [h('strong', { text: stick }), ' · ', t('gwl.sensor.no_monitor'), s.driver === 'external' ? ' · ' + t('gwl.sensor.driver_external') : '']));
+      nodes.push(U.note('warn', [t('gwl.sensor.unsuitable_text'), ' ', U.guide('feat.wlan')]));
+    } else if (st === 'down') {
+      if (stick) nodes.push(h('p', { class: 'gwe-d', 'data-wlan-stick': '' }, [h('strong', { text: stick }), ' · ', t('gwl.sensor.not_answering'),
+        s.lastSeen ? ' · ' + t('gwl.sensor.last_seen', { at: U.fmtTime(s.lastSeen) }) : '', s.restarts ? ' · ' + t('gwl.sensor.restarts', { n: s.restarts }) : '']));
+      nodes.push(U.note('crit', [t('gwl.sensor.down_text')]));
+    } else {
+      if (stick) nodes.push(h('p', { class: 'gwe-d', 'data-wlan-stick': '' }, [h('strong', { text: stick }), ' · ', t('gwl.sensor.monitor_ok')]));
+      nodes.push(h('p', { class: 'gwe-d gwe-muted', text: s.onThis ? t('gwl.sensor.later') : t('gwl.sensor.on_other', { name: s.gatewayName || '—' }) }));
+    }
+    return section('sensor', t('gwl.sensor.title'), U.tag(tone, t('gwl.sensor.state.' + st), true), nodes);
   }
 
   // ═══ Ausfall-Wächter ══════════════════════════════════════════════════
@@ -171,11 +190,15 @@
     // "Ausfall-Wächter läuft auf": one gateway of the home network
     const home = Array.isArray(d.home) ? d.home : [];
     if (home.length > 1) {
-      const choices = home.map((x) => ({ value: String(x.id), label: x.name + (x.platform === 'synology' ? ' · ' + t('gwl.watch.nas') : '') }));
-      const curId = d.watcherId == null ? '' : String(d.watcherId);
+      const selfSensor = home.some((x) => x.self && x.sensor);
+      const choices = home.map((x) => ({ value: String(x.id), label: x.name + (x.platform === 'synology' ? ' (' + t('gwl.watch.nas') + ')' : '')
+        + ' · ' + (x.self ? t('gwl.watch.this') : t(selfSensor ? 'gwl.watch.checks_this' : 'gwl.watch.other')) }));
+      // by default on this gateway itself
+      const curId = d.watcherId == null ? String(id) : String(d.watcherId);
       nodes.push(h('div', { class: 'gwl-row' }, [h('span', { class: 'gwe-d', text: t('gwl.watch.runs_on') }),
         seg(t('gwl.watch.runs_on'), 'gwl-on-', choices, curId, (v) => {
-          U.api('PUT', url(v, '/wlan'), { enabled: true }).then(() => { U.toast(t('gwl.watch.moved')); return reload(id); }).catch(fail);
+          // the watched devices move along
+          U.api('PUT', url(v, '/wlan'), { enabled: true, devices: s.devices, minDown: s.minDown }).then(() => { U.toast(t('gwl.watch.moved')); return reload(id); }).catch(fail);
         })]));
       nodes.push(h('p', { class: 'gwe-d gwe-muted', text: t('gwl.watch.nas_hint') }));
     }
@@ -187,7 +210,7 @@
     const max = (d.limits && d.limits.maxDevices) || 16;
     const list = h('ul', { class: 'gwl-devs', 'data-wlan-devices': String(s.devices.length) });
     (d.devices || []).forEach((dev, i) => {
-      const label = dev.name || dev.vendor || dev.mac;
+      const label = dev.name || dev.vendor || t('gwl.dev.unnamed');
       const cb = h('input', { type: 'checkbox', id: 'gwl-dev-' + i, 'data-fk': 'gwl-dev-' + dev.mac, checked: !!dev.watched });
       if (!dev.watched && s.devices.length >= max) cb.disabled = true;
       cb.addEventListener('change', () => {
@@ -195,7 +218,9 @@
         put(id, { devices: K.withDevice(s.devices, dev.mac, cb.checked) }, null).catch(fail);
       });
       const tg = K.deviceTag(dev);
-      const meta = [dev.mac, dev.ip, dev.randomMac ? t('gwl.dev.random') : null].filter(Boolean).join(' · ');
+      // no addresses on the page (MAC and IP stay keys)
+      const meta = [dev.name && dev.vendor ? dev.vendor : null, dev.learnDay ? t('gwl.dev.learn_day', { d: dev.learnDay, n: (d.limits && d.limits.learnDays) || 7 }) : null,
+        dev.randomMac ? t('gwl.dev.random') : null].filter(Boolean).join(' · ');
       const tol = dev.watched ? h('select', { class: 'form-select gwl-tol', 'data-fk': 'gwl-tol-' + dev.mac, 'aria-label': t('gwl.dev.tolerance_for', { name: label }) },
         K.TOLERANCES.map((x) => h('option', { value: x, text: t('gwl.tol.' + x) }))) : null;
       if (tol) {
@@ -212,7 +237,8 @@
     if (d.sensorGateway) {
       nodes.push(h('p', { class: 'gwe-d', 'data-wlan-sensor-gw': '' }, t('gwl.watch.sensor_gw', { name: d.sensorGateway.name, state: t('gwl.devstate.' + (d.sensorGateway.state || 'unknown')) })));
     }
-    nodes.push(h('p', { class: 'gwe-d gwe-muted', text: t('gwl.watch.router') }));
+    nodes.push(h('div', { class: 'gwl-dev gwl-router' }, [h('span', { class: 'gwl-dev-t' }, [h('strong', { text: t('gwl.watch.router_name') }),
+      h('span', { class: 'gwe-d gwe-muted', text: t('gwl.watch.router') })]), U.tag('grey', t('gwl.watch.router_always'))]));
     const n = s.devices.length;
     const choices = K.minDownChoices(n).map((v) => ({ value: String(v), label: v === 'all' ? t('gwl.watch.min_all') : t('gwl.watch.min_n', { n: v }) }));
     nodes.push(h('div', { class: 'gwl-row' }, [h('span', { class: 'gwe-d', text: t('gwl.watch.min') }),
@@ -269,6 +295,35 @@
     cur.box.replaceChildren(...nodes);
   }
 
+  // ─── The row in "Heimnetz im Blick" (tab "Funktionen") ─────────────────
+  function featureRow(id, d, changed) {
+    const w = d.wlan;
+    if (!w) return null;
+    const old = !w.supported;
+    const target = w.runsOn ? w.runsOn.id : id;
+    const sw = U.switchBtn(!!w.enabled, t('gwl.row.title'), 'gwn-f-wlan', () => {
+      const next = sw.getAttribute('aria-checked') !== 'true';
+      sw.disabled = true;
+      sw.setAttribute('aria-checked', next ? 'true' : 'false');
+      U.api('PUT', url(target, '/wlan'), { enabled: next })
+        .then(() => { U.toast(t(next ? 'gwl.watch.on_done' : 'gwl.watch.off_done')); delete cache[String(id)]; return changed(id); })
+        .catch((e) => { sw.disabled = false; sw.setAttribute('aria-checked', next ? 'false' : 'true'); D.alert({ message: errText(e), danger: true }); });
+    }, old && !w.enabled);
+    const extra = [];
+    if (old) extra.push(h('span', { class: 'gwn-hint', 'data-wlan-old': '' }, [U.icon('info', 14), t('gwl.row.old', { min: w.minGateway, version: (d.support && d.support.version) || '—' })]));
+    else {
+      const parts = [t('gwl.row.sensor', { state: w.sensor && w.sensor.chip ? w.sensor.chip + ' · ' + t('gwl.sensor.state.' + w.sensor.state) : t('gwl.sensor.state.' + ((w.sensor && w.sensor.state) || 'none')) })];
+      if (w.enabled) parts.push(t('gwl.row.watched', { n: w.watched || 0 }));
+      if (w.runsOn) parts.push(t('gwl.row.runs_on', { name: w.runsOn.name || '—' }));
+      extra.push(h('span', { class: 'gwe-d', 'data-wlan-row': '' }, parts.join(' · ')));
+    }
+    extra.push(h('a', { href: '#gw/' + encodeURIComponent(String(id)) + '/wlan', class: 'gwn-link', text: t('gwl.row.to_tab') }));
+    return h('div', { class: 'gwn-fr', 'data-feature': 'wlan' }, [
+      h('div', { class: 'gwn-fr-t' }, [h('strong', { text: t('gwl.row.title') }), h('span', { class: 'gwe-d' }, [t('gwl.row.text'), ' ', U.guide('feat.wlan')]), ...extra]),
+      sw,
+    ]);
+  }
+
   // ─── Badge ────────────────────────────────────────────────────────────
   function badge(node, id) {
     node.replaceChildren();
@@ -289,5 +344,5 @@
   function prefetch(g) { load(g.peer_id, false).then(() => badges(g.peer_id), () => {}); }
   function unmount() { cur = null; if (timer) { clearTimeout(timer); timer = null; } }
 
-  window.GCGatewayWlan = { mount, unmount, prefetch, badge, _cache: cache };
+  window.GCGatewayWlan = { mount, unmount, prefetch, badge, featureRow, _cache: cache };
 })();

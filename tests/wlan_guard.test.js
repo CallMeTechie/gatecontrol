@@ -422,7 +422,10 @@ describe('admin API of the tab', () => {
     assert.equal(haustuer.longTolerance, true);
     assert.equal(v.state.level, 'quiet');
     assert.equal(v.state.router.up, true);
-    assert.equal(v.sensor.present, false, '"kein Sensor"');
+    assert.equal(v.sensor.state, 'none', '"kein Stick"');
+    assert.equal(v.settingsGatewayId, gw.peer.id, 'by default on the gateway itself');
+    // no addresses on the page: no IP, the MAC only as the key of a row
+    assert.equal(JSON.stringify(v).includes('192.168.'), false);
     assert.equal(v.recipients.people >= 1, true);
     assert.equal(v.limits.retentionDays, 90);
     assert.equal(v.limits.learnDays, 7);
@@ -460,15 +463,19 @@ describe('badge "WLAN-Wache" in the gateway list', () => {
   it('none without the capability; grey (watcher only), green (with a running sensor), red (alarm / sensor down)', async () => {
     assert.equal(wlan.badge(gw2.peer.id, {}), null);
     assert.equal(wlan.badge(gw2.peer.id, { capabilities: ['netwatch'] }), null);
-    assert.deepEqual(wlan.badge(gw.peer.id, { capabilities: ['wlanguard'] }), { state: 'watch' });
-    assert.deepEqual(wlan.badge(gw.peer.id, { capabilities: ['wlanguard', 'wlanguard-sensor'], features: { wlanguard: { sensor: { state: 'running' } } } }), { state: 'sensor' });
-    assert.deepEqual(wlan.badge(gw.peer.id, { capabilities: ['wlanguard', 'wlanguard-sensor'], features: { wlanguard: { sensor: { state: 'down' } } } }), { state: 'alarm' });
-    assert.deepEqual(wlan.badge(gw.peer.id, { capabilities: ['wlanguard'], features: { wlanguard: { sensorGateway: { state: 'down' } } } }), { state: 'alarm' });
+    const st = (tel) => wlan.badge(gw.peer.id, tel).state;
+    assert.equal(st({ capabilities: ['wlanguard'] }), 'watch');
+    assert.deepEqual(wlan.badge(gw.peer.id, { capabilities: ['wlanguard'] }), { state: 'watch', armed: true, watched: 4, sensor: 'none', runsOn: null });
+    assert.equal(st({ capabilities: ['wlanguard', 'wlanguard-sensor'], features: { wlanguard: { sensor: { state: 'running', chip: 'MT7601U', monitor: true } } } }), 'sensor');
+    assert.equal(st({ capabilities: ['wlanguard', 'wlanguard-sensor'], features: { wlanguard: { sensor: { state: 'down', chip: 'MT7601U' } } } }), 'alarm');
+    assert.equal(st({ capabilities: ['wlanguard'], features: { wlanguard: { sensorGateway: { state: 'down' } } } }), 'alarm');
+    // a stick without monitor mode: no sensor, still grey
+    assert.equal(st({ capabilities: ['wlanguard'], features: { wlanguard: { sensor: { chip: 'RTL8811AU', monitor: false } } } }), 'watch');
     await report([{ id: uid('o'), kind: 'outage', down: [CAM1, CAM2], routerDown: false, at: Date.now() }]).expect(200);
-    assert.deepEqual(wlan.badge(gw.peer.id, { capabilities: ['wlanguard'] }), { state: 'alarm' });
+    assert.equal(wlan.badge(gw.peer.id, { capabilities: ['wlanguard'] }).state, 'alarm');
     reset();
     await report([{ id: uid('s'), kind: 'sensor_down', source: 'watchdog', reason: 'unplugged', at: Date.now() }]).expect(200);
-    assert.deepEqual(wlan.badge(gw.peer.id, { capabilities: ['wlanguard', 'wlanguard-sensor'], features: { wlanguard: { sensor: { state: 'running' } } } }), { state: 'alarm' });
+    assert.equal(wlan.badge(gw.peer.id, { capabilities: ['wlanguard', 'wlanguard-sensor'], features: { wlanguard: { sensor: { state: 'running' } } } }).state, 'alarm');
   });
 
   it('GET /api/v1/gateways carries wlan_guard per gateway', async () => {
@@ -478,7 +485,44 @@ describe('badge "WLAN-Wache" in the gateway list', () => {
     const list = r.body.gateways || r.body;
     const a = list.find((x) => x.peer_id === gw.peer.id);
     const b = list.find((x) => x.peer_id === gw2.peer.id);
-    assert.deepEqual(a.wlan_guard, { state: 'watch' });
+    assert.equal(a.wlan_guard.state, 'watch');
+    assert.equal(a.wlan_guard.armed, true);
     assert.equal(b.wlan_guard, null);
+  });
+});
+
+describe('radio sensor variants (stage 2 telemetry)', () => {
+  it('kein Stick / Stick ungeeignet / ausgefallen / bereit', () => {
+    assert.equal(wlan.sensorOf({}).state, 'none');
+    assert.equal(wlan.sensorOf({ capabilities: ['wlanguard'] }).state, 'none');
+    const bad = wlan.sensorOf({ capabilities: ['wlanguard'], features: { wlanguard: { sensor: { chip: 'RTL8811AU', bands: '2.4+5', monitor: false, driver: 'external' } } } });
+    assert.deepEqual([bad.state, bad.chip, bad.bands, bad.driver], ['unsuitable', 'RTL8811AU', '2.4+5', 'external']);
+    const down = wlan.sensorOf({ capabilities: ['wlanguard', 'wlanguard-sensor'], features: { wlanguard: { sensor: { state: 'down', chip: 'MT7601U', restarts: 3 } } } });
+    assert.deepEqual([down.state, down.restarts], ['down', 3]);
+    assert.equal(wlan.sensorOf({ capabilities: ['wlanguard', 'wlanguard-sensor'], features: { wlanguard: { sensor: { state: 'running', chip: 'MT7601U', monitor: true } } } }).state, 'ready');
+  });
+
+  it('the features overview carries the row of "Heimnetz im Blick"', async () => {
+    const r = await adminApi('get', gw.peer.id, '/features').expect(200);
+    assert.equal(r.body.gateway.wlan.enabled, true);
+    assert.equal(r.body.gateway.wlan.here, true);
+    assert.equal(r.body.gateway.wlan.runsOn, null);
+    assert.equal(r.body.gateway.wlan.sensor.state, 'none');
+  });
+
+  it('the watcher on another gateway (e.g. the NAS): the tab of this one edits that one', async () => {
+    homeNetwork.homeMap = () => new Map([[gw.peer.id, [gw.peer.id, gw2.peer.id]], [gw2.peer.id, [gw.peer.id, gw2.peer.id]]]);
+    try {
+      await adminApi('put', gw2.peer.id, '/wlan').send({ enabled: true, devices: [{ mac: CAM1 }, { mac: CAM2 }], minDown: 2 }).expect(200);
+      const v = (await adminApi('get', gw.peer.id, '/wlan').expect(200)).body.wlan;
+      assert.equal(v.settingsGatewayId, gw2.peer.id);
+      assert.equal(v.watcherId, gw2.peer.id);
+      assert.deepEqual(v.settings.devices.map((d) => d.mac), [CAM1, CAM2]);
+      assert.deepEqual(v.home.map((x) => [x.self, x.watcher]), [[true, false], [false, true]]);
+      assert.equal(wlan.featurePart(gw.peer.id, {}).runsOn.id, gw2.peer.id);
+    } finally {
+      await adminApi('put', gw.peer.id, '/wlan').send({ enabled: true }).expect(200);
+      homeNetwork.homeMap = realHomeMap;
+    }
   });
 });

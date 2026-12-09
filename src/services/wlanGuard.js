@@ -816,23 +816,69 @@ function recipientsOf() {
   } catch { return { people: 0, enabled: false }; }
 }
 
-/** GET …/wlan — everything the tab shows. */
+/**
+ * The radio sensor (stage 2) as a gateway reports it in telemetry.features.wlanguard.sensor →
+ * { state: 'none' | 'unsuitable' | 'ready' | 'down', chip, bands, monitor, driver, since, lastSeen, restarts }.
+ *   none        no capability `wlanguard-sensor` and no stick reported ("kein Stick")
+ *   unsuitable  a Wi-Fi stick without monitor mode ("Stick ungeeignet")
+ *   ready       the sensor runs
+ *   down        the watchdog gave up / the stick does not answer ("ausgefallen")
+ */
+function sensorOf(tel) {
+  const t = tel && typeof tel === 'object' ? tel : {};
+  const w = t.features && t.features.wlanguard && typeof t.features.wlanguard === 'object' ? t.features.wlanguard : {};
+  const x = w.sensor && typeof w.sensor === 'object' ? w.sensor : null;
+  const str = (v, n) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, n) : null);
+  const base = x ? {
+    chip: str(x.chip, 40), bands: x.bands === '2.4+5' ? '2.4+5' : (x.bands === '2.4' ? '2.4' : null),
+    monitor: x.monitor === true ? true : (x.monitor === false ? false : null), driver: x.driver === 'external' ? 'external' : (x.driver === 'kernel' ? 'kernel' : null),
+    since: iso(normTime(x.since)), lastSeen: iso(normTime(x.lastSeen)), restarts: int(x.restarts, 0, 1000),
+  } : {};
+  const hasCap = caps(t).includes('wlanguard-sensor');
+  if (!x || (!hasCap && !base.chip)) return { state: 'none', ...base };
+  if (x.monitor === false || x.state === 'unsuitable') return { state: 'unsuitable', ...base };
+  if (['down', 'failed', 'error'].includes(x.state)) return { state: 'down', ...base };
+  if (x.state === 'running' && hasCap) return { state: 'ready', ...base };
+  return { state: base.chip ? 'down' : 'none', ...base };
+}
+
+/** The gateway of the home network with a radio sensor (its row) or null; this one first. */
+function sensorHost(id, rows) {
+  const self = rows.find((r) => r.id === id);
+  if (self && sensorOf(telemetry(self)).state !== 'none') return self;
+  return rows.find((r) => r.id !== id && sensorOf(telemetry(r)).state !== 'none') || null;
+}
+
+/**
+ * GET …/wlan — everything the tab shows. The outage watcher runs on this gateway by default; it can run on
+ * another gateway of the home network instead (e.g. the NAS) — then the tab shows and edits the settings of
+ * that gateway (`settingsGatewayId`). No IP addresses go to the page; MAC addresses only as keys of the
+ * device list (the page does not print them).
+ */
 function view(peerId, now = Date.now()) {
   const g = require('./gatewayFeatures').needGateway(peerId);
   const id = g.id;
-  const s = settingsOf(id);
   const rows = gatewayRows(homeIds(id));
+  const watcher = watcherOf(id);
+  const sid = settingsOf(watcher).enabled ? watcher : id;
+  const s = settingsOf(sid);
   const self = rows.find((r) => r.id === id) || { id, name: g.name, platform: null, last_health: g.last_health };
+  const srow = rows.find((r) => r.id === sid) || self;
   const tel = telemetry(self);
-  const c = caps(tel);
-  const wt = tel.features && tel.features.wlanguard && typeof tel.features.wlanguard === 'object' ? tel.features.wlanguard : null;
+  const stel = telemetry(srow);
+  const wt = stel.features && stel.features.wlanguard && typeof stel.features.wlanguard === 'object' ? stel.features.wlanguard : null;
   const live = new Map();
   for (const d of wt && Array.isArray(wt.devices) ? wt.devices : []) { const mac = normMac(d && d.mac); if (mac) live.set(mac, d); }
   const names = deviceNames(id);
   const watched = new Map(s.devices.map((d) => [d.mac, d]));
-  const cands = db().prepare('SELECT id, mac, name, hostname, vendor, ip, online, last_seen, random_mac FROM netwatch_devices WHERE peer_id = ? ORDER BY lower(COALESCE(name, hostname, vendor, mac))').all(id);
-  const devices = [];
-  const listed = new Set();
+  const cands = [];
+  const seenMac = new Set();
+  for (const gid of [sid, id]) {
+    for (const r of db().prepare('SELECT id, mac, name, hostname, vendor, online, random_mac FROM netwatch_devices WHERE peer_id = ? ORDER BY lower(COALESCE(name, hostname, vendor, mac))').all(gid)) {
+      const mac = normMac(r.mac);
+      if (mac && !seenMac.has(mac)) { seenMac.add(mac); cands.push({ ...r, mac }); }
+    }
+  }
   const devOut = (mac, nw) => {
     const w = watched.get(mac) || null;
     const l = live.get(mac) || null;
@@ -841,29 +887,34 @@ function view(peerId, now = Date.now()) {
       mac, deviceId: nw ? nw.id : null,
       name: nw ? (nw.name || nw.hostname || null) : (names.get(mac) ? names.get(mac).name : null),
       vendor: nw ? nw.vendor : (names.get(mac) ? names.get(mac).vendor : null),
-      ip: nw ? nw.ip : null, online: nw ? nw.online === 1 : null, randomMac: nw ? nw.random_mac === 1 : false,
+      online: nw ? nw.online === 1 : null, randomMac: nw ? nw.random_mac === 1 : false,
       watched: !!w, tolerance: w ? w.tolerance : null, learning: !!(learnUntil && learnUntil > now), learnUntil: iso(learnUntil),
+      learnDay: w && w.addedAt && learnUntil > now ? Math.min(LEARN_MS / DAY_MS, Math.floor((now - w.addedAt) / DAY_MS) + 1) : null,
       state: l && ['up', 'down', 'unknown'].includes(l.state) ? l.state : null, since: l ? iso(normTime(l.since, now)) : null,
       dropouts: l && int(l.dropouts, 0, 1e6) != null ? l.dropouts : null, longTolerance: l ? l.tolerance === 'long' : null,
     };
   };
-  for (const d of s.devices) { devices.push(devOut(d.mac, cands.find((x) => normMac(x.mac) === d.mac) || null)); listed.add(d.mac); }
-  for (const nw of cands) { const mac = normMac(nw.mac); if (mac && !listed.has(mac)) { devices.push(devOut(mac, nw)); listed.add(mac); } }
-  const watcher = watcherOf(id);
-  const attack = openIncident(watcher, 'attack');
-  const sensorInc = openIncident(id, 'sensor');
-  const sg = s.enabled ? sensorGateway(id) : null;
+  const devices = [];
+  for (const d of s.devices) devices.push(devOut(d.mac, cands.find((x) => x.mac === d.mac) || null));
+  for (const nw of cands) if (!watched.has(nw.mac)) devices.push(devOut(nw.mac, nw));
+  const attack = openIncident(sid, 'attack');
+  const host = sensorHost(id, rows);
+  const sensorInc = openIncident(host ? host.id : id, 'sensor') || openIncident(id, 'sensor');
+  const sensor = host ? { ...sensorOf(telemetry(host)), gatewayId: host.id, gatewayName: host.name, onThis: host.id === id } : { state: 'none', gatewayId: null, gatewayName: null, onThis: false };
+  if (sensorInc) sensor.state = 'down';
+  const sg = s.enabled ? sensorGateway(sid) : null;
   const level = attack ? attack.level : (sensorInc ? 'medium' : 'quiet');
   return {
     gateway: { id, name: g.name, platform: self.platform || null, version: typeof tel.gateway_version === 'string' ? tel.gateway_version : null },
-    supported: c.includes('wlanguard'),
+    supported: caps(tel).includes('wlanguard'),
     minGateway: MIN_GATEWAY,
-    settings: { enabled: s.enabled, minDown: s.minDown, effectiveMinDown: effectiveMinDown(s), devices: s.devices.map((d) => ({ mac: d.mac, tolerance: d.tolerance, addedAt: iso(d.addedAt) })) },
+    settingsGatewayId: sid,
+    settings: { enabled: s.enabled, minDown: s.minDown, effectiveMinDown: effectiveMinDown(s), devices: s.devices.map((d) => ({ mac: d.mac, tolerance: d.tolerance })) },
     limits: { maxDevices: MAX_DEVICES, intervalSec: INTERVAL_S, learnDays: LEARN_MS / DAY_MS, retentionDays: RETENTION_DAYS, maxEvents: MAX_EVENTS },
-    // "Ausfall-Wächter läuft auf": one gateway of the home network
+    // "Ausfall-Wächter läuft auf": this gateway by default, or another gateway of the home network
     home: rows.map((r) => {
       const t = telemetry(r);
-      return { id: r.id, name: r.name, platform: r.platform || null, supported: caps(t).includes('wlanguard'), sensor: caps(t).includes('wlanguard-sensor'), watcher: settingsOf(r.id).enabled };
+      return { id: r.id, name: r.name, platform: r.platform || null, self: r.id === id, supported: caps(t).includes('wlanguard'), sensor: sensorOf(t).state !== 'none', watcher: settingsOf(r.id).enabled };
     }),
     watcherId: settingsOf(watcher).enabled ? watcher : null,
     state: {
@@ -878,35 +929,58 @@ function view(peerId, now = Date.now()) {
       sensorIncident: incidentOut(sensorInc),
     },
     devices,
-    sensorGateway: sg ? { gatewayId: sg.gatewayId, name: sg.name, mac: sg.mac, state: wt && wt.sensorGateway && ['up', 'down', 'unknown'].includes(wt.sensorGateway.state) ? wt.sensorGateway.state : null } : null,
-    // stage 2 (wlanwache): "kein Sensor" until a gateway of the home network reports one
-    sensor: { present: rows.some((r) => caps(telemetry(r)).includes('wlanguard-sensor')), gatewayId: (rows.find((r) => caps(telemetry(r)).includes('wlanguard-sensor')) || {}).id || null },
+    sensorGateway: sg ? { gatewayId: sg.gatewayId, name: sg.name, state: wt && wt.sensorGateway && ['up', 'down', 'unknown'].includes(wt.sensorGateway.state) ? wt.sensorGateway.state : null } : null,
+    // stage 2 (wlanwache): the variants "kein Stick", "Stick ungeeignet", "ausgefallen", "bereit"
+    sensor,
     recipients: recipientsOf(),
   };
 }
 
 /**
- * The badge "WLAN-Wache" of the fleet card (GET /api/v1/gateways `wlan_guard`): only for a gateway with the
- * capability `wlanguard`, else null. → { state: 'alarm' | 'sensor' | 'watch' }
- *   alarm   an alarm runs (outage watcher or radio sensor), or the radio sensor is down / unreachable  (red)
- *   sensor  the radio sensor (stage 2, `wlanguard-sensor`) reports and runs                          (green)
- *   watch   the outage watcher only, no sensor                                                       (grey)
+ * The badge "WLAN-Wache" (fleet card, head of the detail page) and the check in "Zustand": only for a
+ * gateway with the capability `wlanguard`, else null.
+ * → { state: 'alarm' | 'sensor' | 'watch', armed, watched, sensor: none | unsuitable | ready | down, runsOn }
+ *   alarm   an alarm runs (outage watcher or radio sensor), or the radio sensor is down     (red)
+ *   sensor  the radio sensor (stage 2, `wlanguard-sensor`) reports and runs                 (green)
+ *   watch   the outage watcher only, no sensor                                              (grey)
  */
 function badge(peerId, tel) {
   const t = tel && typeof tel === 'object' ? tel : {};
-  const c = caps(t);
-  if (!c.includes('wlanguard')) return null;
+  if (!caps(t).includes('wlanguard')) return null;
   const id = Number(peerId);
   const w = t.features && t.features.wlanguard && typeof t.features.wlanguard === 'object' ? t.features.wlanguard : {};
-  const sensor = w.sensor && typeof w.sensor === 'object' ? w.sensor : null;
+  const sensor = sensorOf(t).state;
+  let watcher = id;
   let alarm = false;
+  let watched = 0;
+  let armed = false;
   try {
-    alarm = !!openIncident(id, 'sensor') || (settingsOf(id).enabled && !!openIncident(id, 'attack'))
-      || !!openIncident(watcherOf(id), 'attack');
+    watcher = watcherOf(id);
+    const ws = settingsOf(watcher);
+    armed = ws.enabled;
+    watched = armed ? ws.devices.length : 0;
+    alarm = !!openIncident(id, 'sensor') || (armed && !!openIncident(watcher, 'attack'));
   } catch { alarm = false; }
-  if (alarm || (sensor && ['down', 'failed', 'error'].includes(sensor.state)) || (w.sensorGateway && w.sensorGateway.state === 'down')) return { state: 'alarm' };
-  if (c.includes('wlanguard-sensor') && sensor && sensor.state === 'running') return { state: 'sensor' };
-  return { state: 'watch' };
+  const out = { armed, watched, sensor, runsOn: armed && watcher !== id ? watcher : null };
+  if (alarm || sensor === 'down' || (w.sensorGateway && w.sensorGateway.state === 'down')) return { state: 'alarm', ...out };
+  if (sensor === 'ready') return { state: 'sensor', ...out };
+  return { state: 'watch', ...out };
+}
+
+/** The row "WLAN-Wächter" of the card "Heimnetz im Blick" (features overview `wlan`). */
+function featurePart(peerId, tel) {
+  const id = Number(peerId);
+  const t = tel && typeof tel === 'object' ? tel : {};
+  const watcher = watcherOf(id);
+  const ws = settingsOf(watcher);
+  const own = settingsOf(id);
+  const sensor = sensorOf(t);
+  return {
+    supported: caps(t).includes('wlanguard'), minGateway: MIN_GATEWAY,
+    // on: the guard of this home network is armed (here or on another gateway)
+    enabled: ws.enabled, here: own.enabled, runsOn: ws.enabled && watcher !== id ? { id: watcher, name: gatewayName(watcher) } : null,
+    watched: ws.enabled ? ws.devices.length : own.devices.length, sensor: { state: sensor.state, chip: sensor.chip || null },
+  };
 }
 
 /** Hint for the push "Gateway offline" of a gateway with the guard (docs: question 11). */
@@ -918,5 +992,5 @@ module.exports = {
   WlanGuardError, MIN_GATEWAY, MAX_DEVICES, LEARN_MS, INTERVAL_S, CORRELATE_MS, QUIET_MS, UPDATE_MS, RETENTION_DAYS, MAX_EVENTS, MAX_REPORT,
   TOLERANCES, CAUSES, LOG_FILTERS, DEFAULTS,
   normalizeSettings, patchField, effectiveMinDown, configPayload, afterSet, watcherOf, sensorGateway, homeIds,
-  ingest, parseEvent, tick, onAck, ack, prune, events, view, pushFor, guards, badge,
+  ingest, parseEvent, tick, onAck, ack, prune, events, view, pushFor, guards, badge, sensorOf, featurePart,
 };

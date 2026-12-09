@@ -81,6 +81,25 @@ describe('badge "WLAN-Wache" of the fleet card', () => {
     assert.match(read('public/js/gateways.js'), /PK\.wlanBadge\(g\.wlan_guard\)/);
   });
 
+  it('the check in "Zustand" and the row in "Heimnetz im Blick"', () => {
+    const base = { health: { telemetry: {}, config_hash: 'x' } };
+    const find = (g) => PK.healthChecks({ ...base, ...g }, { status: 'online' }).find((c) => /wlan/.test(c.key));
+    assert.equal(find({}), undefined);
+    assert.equal(find({ wlan_guard: { state: 'watch', armed: false } }), undefined, 'not armed: no check');
+    assert.deepEqual(find({ wlan_guard: { state: 'sensor', armed: true, watched: 3, sensor: 'ready' } }), { tone: 'ok', key: 'gwp.state.wlan_sensor', params: { n: 3 }, link: 'wlan' });
+    assert.equal(find({ wlan_guard: { state: 'watch', armed: true, watched: 3, sensor: 'none' } }).key, 'gwp.state.wlan_watch');
+    assert.equal(find({ wlan_guard: { state: 'alarm', armed: true } }).tone, 'bad');
+    assert.equal(PK.groupOf('wlan'), 'home');
+    assert.deepEqual(PK.FEATURE_GROUPS.find((g) => g.key === 'home').features, ['netwatch', 'presence', 'wlan', 'lan']);
+    assert.ok(PK.featureStates({ features: {}, wlan: { supported: true, enabled: true } }).some((x) => x.key === 'wlan' && x.on));
+    assert.match(read('public/js/gateway-net.js'), /rows\.set\('wlan', wlanRow\)/);
+    assert.match(read('public/js/gateway-wlan.js'), /'data-feature': 'wlan'/);
+    assert.match(read('public/js/gateways.js'), /gw-wlan-head/, 'the badge in the head of the detail page');
+    assert.match(read('public/js/gateway-radio.js'), /data-radio-wlan-stick/, 'the stick row in the tab "Funk"');
+    assert.ok(de['gwp.fname.wlan'] && en['gwp.fname.wlan']);
+    for (const k of ['gwp.state.wlan_alarm', 'gwp.state.wlan_sensor', 'gwp.state.wlan_watch', 'gwr.stick.wlan', 'gwr.stick.wlan_note']) assert.ok(de[k] && en[k], k);
+  });
+
   it('the tab "WLAN-Wächter" is off while the guard is off', () => {
     assert.equal(PK.tabOff({ features: { wlanguard: { enabled: false } } }, 'wlan'), true);
     assert.equal(PK.tabOff({ features: { wlanguard: { enabled: true } } }, 'wlan'), false);
@@ -101,6 +120,8 @@ describe('static contract', () => {
     for (const k of used) assert.ok(de[k] !== undefined && en[k] !== undefined, k);
     for (const f of K.FILTERS) assert.ok(de['gwl.log.f.' + f], f);
     for (const tol of K.TOLERANCES) assert.ok(de['gwl.tol.' + tol], tol);
+    for (const st of ['none', 'unsuitable', 'down', 'ready']) assert.ok(de['gwl.sensor.state.' + st] && en['gwl.sensor.state.' + st], st);
+    assert.match(de['gwl.sensor.recommend'], /MT7601U/);
   });
 
   it('no innerHTML; the scripts are loaded in order and the tab is wired', () => {
