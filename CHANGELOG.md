@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.338.0] — 2026-12-09
+
+### Features
+- WLAN-Wächter Stufe 2 – Einstellungen des Funk-Sensors im Reiter „WLAN-Wächter“ (#622)
+
+---
+
 ## [1.337.0] — 2026-12-09
 
 ### Features
