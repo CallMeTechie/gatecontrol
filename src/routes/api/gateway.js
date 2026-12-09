@@ -307,6 +307,12 @@ router.post('/presence', express.json({ limit: '64kb' }), phase3a((peerId, body)
   return {};
 }));
 
+/**
+ * POST /api/v1/gateway/wlanguard — { events: [{ id, kind, at, … }] } (≤ 100): the WLAN guard ("Hausalarm",
+ * services/wlanGuard.js, docs/feature-wlan-guard.md) → { accepted, ignored }
+ */
+router.post('/wlanguard', express.json({ limit: '64kb' }), phase3a((peerId, body) => require('../../services/wlanGuard').ingest(peerId, body)));
+
 /** GET /api/v1/gateway/speedtest/down?bytes=N — random bytes (≤ 100 MB), streamed */
 router.get('/speedtest/down', (req, res) => require('../../services/inetq').speedDown(req, res));
 

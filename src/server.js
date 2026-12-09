@@ -384,6 +384,11 @@ async function start() {
     });
     setInterval(task('cleanup.periodic', retryCleanup), 6 * 60 * 60 * 1000);
 
+    // „WLAN-Wächter“ (Hausalarm, services/wlanGuard.js): an all-clear waiting for the radio to stay quiet,
+    // the figures of a running alarm (at most every 60 s); the log keeps 90 days / 1000 rows per gateway.
+    setInterval(task('wlanguard.tick', async () => require('./services/wlanGuard').tick()), 60 * 1000);
+    setInterval(task('wlanguard.prune', async () => require('./services/wlanGuard').prune()), 6 * 60 * 60 * 1000);
+
     // Kiosk devices (docs/feature-kiosk-devices.md): expired pairing codes go
     // at once, expired devices are logged (kiosk_expired), revoked/expired
     // devices are deleted after 30 days. Hourly, and once at start.

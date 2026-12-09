@@ -211,7 +211,7 @@ describe('GET /api/v1/client/push — stream', () => {
     assert.equal(hello.data.via, 'direct');
     assert.equal(hello.data.unread, 1);
     const ids = hello.data.topics.map((t) => t.id);
-    assert.deepEqual(ids.slice(0, 3), ['devices', 'services', 'admin_notice']);
+    assert.deepEqual(ids.slice(0, 4), ['devices', 'services', 'alarm', 'admin_notice'], 'the Hausalarm is not admin-only');
     assert.ok(!ids.includes('security'), 'security is admin-only');
     assert.equal(hello.data.topics.find((t) => t.id === 'devices').label, 'Devices & gateways', 'in the person’s language');
     s.close();

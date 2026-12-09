@@ -828,6 +828,54 @@ fit (Zigbee firmware for zigbee2mqtt, RCP firmware for Thread). “Stick missing
 chosen by hand is not plugged in – plug it back in or set it to “Automatic” under “Radio
 sticks”.
 
+## Wi-Fi guard (home alarm)
+
+**What for:** The gateway notices when Wi-Fi devices such as cameras are cut off
+the network – by a deauth attack, a jammer or a power cut – and warns your phone
+at once. The message comes in the topic **"Home alarm"** of the notifications.
+
+**Switching it on:**
+
+1. "Gateways" → your gateway → tab **"Wi-Fi guard"**.
+2. Switch "Outage watcher" on.
+3. Tick the cameras under "watched devices" (16 at most). The list comes from
+   the network watch, which must be on.
+4. Choose "Alarm from": 2 devices (default), 3 devices or all.
+
+**What happens:** The gateway checks the devices every 15 s (neighbour table,
+unicast ARP, one ping). A device counts as gone after 3 checks without an answer
+(≈ 45 s). When as many devices as "Alarm from" are gone within 60 s, the alarm
+**"medium"** ("Several devices unreachable") comes with the likely cause: if the
+router is gone too, "router or power", otherwise "radio interference or access
+point". A single device that is gone only shows in the event log. Once every
+device has been back for 60 s, a silent **all clear** follows with the duration.
+
+**Alarm "high"** needs the radio sensor (USB Wi-Fi stick on the Pi, stage 2):
+when it sees a deauth flood while a watched device is gone (± 2 min), the alarm
+"high" rings even in "Do not disturb". Until then the card "Radio sensor" shows
+"no sensor".
+
+**Battery cameras:** Newly watched devices learn for 7 days. A device with
+dropouts is marked ("learning: 2 dropouts") and with the tolerance "automatic"
+gets 90 s instead of 45 s. You can set the tolerance per device or untick it.
+
+**Where it runs:** There is exactly one outage watcher per home network. With a
+gateway on the Synology and one on the Pi, choose the Synology under "Outage
+watcher runs on" – it then checks the Pi with the radio sensor as well.
+
+**Who gets the message:** All admins by default. Under "Notifications" →
+"Rules" → "Home alarm" you can add more people or groups; the home alarm is not
+admin-only. The message names devices, never MAC addresses.
+
+**Log:** Every outage, all clear and single device is in the event log of the
+tab, also without a push. It keeps 90 days, at most 1000 events per gateway,
+figures only.
+
+**Limits:** Detection is no protection. Switch on PMF (802.11w) and, where
+possible, WPA3 in the router and connect the gateway by cable. If the internet
+at home fails, no Wi-Fi warning gets out, only "Gateway offline" – which then
+says "Wi-Fi guard cannot report".
+
 ## Local AI
 
 **What for:** An AI model in the home network instead of the cloud. Drive and Mail

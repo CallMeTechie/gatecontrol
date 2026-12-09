@@ -1488,6 +1488,9 @@
     // Funk (phase 3c, step 2): Zigbee, Bluetooth, Thread — the row of gateway-radio.js; the old
     // Zigbee row only for a server answer without it
     const radioRow = d.radio && window.GCGatewayRadio ? window.GCGatewayRadio.featureRow(id, d, (gid) => reloadFeatures(gid)) : null;
+    // „WLAN-Wächter“ (Hausalarm) in „Heimnetz im Blick“ — the row of gateway-wlan.js
+    const wlanRow = d.wlan && window.GCGatewayWlan ? window.GCGatewayWlan.featureRow(id, d, (gid) => reloadFeatures(gid)) : null;
+    if (wlanRow) rows.set('wlan', wlanRow);
     if (radioRow) rows.set('radio', radioRow);
     else if (d.zigbee) {
       rows.set('zigbee', featRow(t('gwn.feat.zigbee'), t(d.zigbee.enabled ? 'gwn.feat.zigbee_on' : 'gwn.feat.zigbee_found'),

@@ -40,6 +40,7 @@ const router = Router();
  *     reserve_routes: [{ id, domain, …, peer_id, peer_name }],   // pinned to a pool partner: it only
  *                                   // checks their targets (gateways.reserveRoutesFor)
  *     location: { id, name, city, country } | null,   // Gateway-Standort (services/gatewayLocations.js)
+ *     wlan_guard: { state: 'alarm'|'sensor'|'watch' } | null,  // badge "WLAN-Wache" (services/wlanGuard.js badge)
  *     features_on: ['print', 'cameras', …],  // switched-on functions for the chips of the fleet card
  *                                   // (services/gatewayFeatures.js enabledKeys, names: gwp.fname.<key>)
  *     vpn_cert: { state, fingerprint, not_after, current_fingerprint, stale_since, min_version } | null,
@@ -155,6 +156,11 @@ router.get('/', (req, res) => {
       g.location = locations.get(g.peer_id) || null;
       g.vpn_cert = vpnCerts.get(g.peer_id) || null;
       g.discovery = require('../../services/gateways').getDiscoverySettings(g.peer_id) || { enabled: 0, active_scan: 0 };
+      // badge "WLAN-Wache" (Hausalarm): null without the capability wlanguard
+      try { g.wlan_guard = require('../../services/wlanGuard').badge(g.peer_id, g.health && g.health.telemetry); } catch (err) {
+        logger.debug({ err: err.message, peerId: g.peer_id }, 'wlan guard badge unavailable');
+        g.wlan_guard = null;
+      }
       try { g.features_on = gatewayFeatures.enabledKeys(g.peer_id, g.health && g.health.telemetry); } catch (err) {
         logger.debug({ err: err.message, peerId: g.peer_id }, 'switched-on functions unavailable');
         g.features_on = [];

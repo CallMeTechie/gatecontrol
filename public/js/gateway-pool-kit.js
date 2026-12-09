@@ -352,6 +352,12 @@
     }
     if (!away) out.push(h.config_hash ? { tone: 'ok', key: 'gwp.state.synced' } : { tone: 'warn', key: 'gwp.state.sync_unknown' });
     if (c.fresh) out.push({ tone: 'warn', key: c.fresh === 1 ? 'gwp.state.new_one' : 'gwp.state.new', params: { n: c.fresh }, link: 'net' });
+    // „WLAN-Wächter“ (Hausalarm): armed, with the radio sensor — or the alarm / the sensor down
+    const wg = g && g.wlan_guard;
+    if (!away && wg && wg.armed) {
+      if (wg.state === 'alarm') out.push({ tone: 'bad', key: 'gwp.state.wlan_alarm', link: 'wlan' });
+      else out.push({ tone: 'ok', key: wg.sensor === 'ready' ? 'gwp.state.wlan_sensor' : 'gwp.state.wlan_watch', params: { n: wg.watched || 0 }, link: 'wlan' });
+    }
     if (g.update_available && c.latest) out.push({ tone: 'info', key: 'gwp.state.update', params: { version: c.latest } });
     // a Proxmox LXC gateway (runtime native) on Node < 22: newer gateways need Node ≥ 22.20, and only
     // `install-pve.sh update` on the Proxmox host lifts it (the page offers the command to copy)
@@ -373,7 +379,8 @@
   // The cards of the tab and the rows (data-feature of gateway-net.js /
   // gateway-home.js) they hold.
   const FEATURE_GROUPS = [
-    { key: 'home', features: ['netwatch', 'presence', 'lan'] },
+    // wlan: „WLAN-Wächter“ (Hausalarm) — in „Heimnetz im Blick“ after the presence
+    { key: 'home', features: ['netwatch', 'presence', 'wlan', 'lan'] },
     // phase 3c: printers and scanners, radio (Zigbee, Bluetooth, Thread; later also cameras)
     // phase 3c, step 3: the local AI between printing and radio (as in the design)
     // phase 3c, step 4: the cameras right after printing (as in the design)
@@ -413,6 +420,7 @@
     if (d.transcode && (d.transcode.platform !== 'rpi' || d.transcode.enabled)) add('transcode', d.transcode.enabled);
     if (d.ai) add('ai', d.ai.enabled);
     if (d.edge) { add('edge', d.edge.enabled); add('mqtt', d.edge.enabled && d.edge.mqtt); }
+    if (d.wlan && (d.wlan.supported || d.wlan.enabled)) add('wlan', d.wlan.enabled);
     if (d.radio) add('radio', d.radio.enabled);
     else if (d.zigbee) add('zigbee', d.zigbee.enabled);
     add('ups', f.ups && f.ups.enabled);
@@ -438,6 +446,17 @@
     return { shown: list.slice(0, max), more: list.slice(max) };
   }
 
+  /**
+   * The badge "WLAN-Wache" of a fleet card from `wlan_guard` of GET /api/v1/gateways → { tone, key } or null
+   * (no badge: a gateway without the capability wlanguard). red = alarm or radio sensor down, green = with
+   * a running radio sensor, grey = the outage watcher alone.
+   */
+  const WLAN_BADGE = { alarm: 'red', sensor: 'green', watch: 'grey' };
+  function wlanBadge(w) {
+    if (!w || typeof w !== 'object' || !WLAN_BADGE[w.state]) return null;
+    return { tone: WLAN_BADGE[w.state], key: 'gwp.card.wlan_guard', hint: 'gwp.card.wlan_guard_' + w.state };
+  }
+
   /** A tab whose function is switched off (shown muted, "· aus"). */
   function tabOff(d, tab) {
     if (!d || !d.features) return false;
@@ -449,6 +468,7 @@
     if (tab === 'edge') return !!d.edge && !d.edge.enabled;
     if (tab === 'mqtt') return !!d.edge && !(d.edge.enabled && d.edge.mqtt);
     if (tab === 'radio') return !!d.radio && !d.radio.enabled;
+    if (tab === 'wlan') return !(f.wlanguard && f.wlanguard.enabled);
     return false;
   }
 
@@ -474,6 +494,6 @@
     cidr, subnetsOf, subnets6Of, sameLan, suggestion,
     healthChecks, overall,
     clock, liveOf, pollDelay,
-    FEATURE_GROUPS, groupOf, featureStates, featureChips, CHIP_KEYS, CHIP_LIMIT, tabOff, memoryOf,
+    FEATURE_GROUPS, groupOf, featureStates, featureChips, CHIP_KEYS, CHIP_LIMIT, tabOff, memoryOf, wlanBadge,
   };
 });

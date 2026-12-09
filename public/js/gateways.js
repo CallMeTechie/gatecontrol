@@ -268,6 +268,13 @@
     }
     var feats = featureChips(g);
     if (feats) wrap.appendChild(feats);
+    // badge "WLAN-Wache" (Hausalarm): only gateways with the capability wlanguard
+    var wb = PK && PK.wlanBadge ? PK.wlanBadge(g.wlan_guard) : null;
+    if (wb) {
+      var wt = el('span', 'tag tag-' + wb.tone + ' tag-dot gw-wlan-badge', T(wb.key, 'WLAN-Wache'));
+      wt.title = T(wb.hint, ''); wt.dataset.wlanGuard = g.wlan_guard.state;
+      wrap.appendChild(wt);
+    }
     var zr = zigbeeRadio(t);
     if (zr) { var zt = el('span', 'tag tag-blue gw-radio', zr); wrap.appendChild(zt); }
     // (Update-check moved to the header icon button above.)
@@ -572,6 +579,13 @@
         a.href = '#pool/' + p.id; a.dataset.fk = 'gw-pool-chip:' + p.id;
         chips.appendChild(a);
       });
+    }
+    // badge "WLAN-Wache" (Hausalarm), as on the fleet card
+    var wbh = PK && PK.wlanBadge ? PK.wlanBadge(g.wlan_guard) : null;
+    if (wbh) {
+      var wth = tagEl(wbh.tone, T(wbh.key, 'WLAN-Wache'), true);
+      wth.title = T(wbh.hint, ''); wth.dataset.wlanGuard = g.wlan_guard.state; wth.classList.add('gw-wlan-head');
+      chips.appendChild(wth);
     }
     var setupDone = !!tel0.state_dir_writable;
     chips.appendChild(tagEl(setupDone ? 'green' : 'amber', T(setupDone ? 'gwp.head.au_on' : 'gwp.head.au_off'), true));
@@ -1478,12 +1492,12 @@
     if (location.hash) history.replaceState(null, '', location.pathname + location.search);
     showFleet();
   }
-  var TAB_NAMES = ['features', 'net', 'inet', 'dns', 'cache', 'radio', 'edge', 'mqtt'];
+  var TAB_NAMES = ['features', 'net', 'inet', 'dns', 'cache', 'radio', 'wlan', 'edge', 'mqtt'];
   function route() {
     var h = location.hash || '';
     var dm = DOCS && docsView ? DOCS.parseHash(h) : null;
     if (dm) { showDocs(dm); return; }
-    // #gw/<id>, #gw/<id>/features, …/net, …/inet, …/dns, …/cache, …/radio, …/edge, …/mqtt (an unknown tab shows the overview)
+    // #gw/<id>, #gw/<id>/features, …/net, …/inet, …/dns, …/cache, …/radio, …/wlan, …/edge, …/mqtt (an unknown tab shows the overview)
     var m = h.match(/^#gw\/([^/]+)(?:\/([a-z]+))?$/);
     if (m) {
       var tabName = TAB_NAMES.indexOf(m[2]) >= 0 ? m[2] : 'overview';

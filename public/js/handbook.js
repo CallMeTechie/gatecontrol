@@ -45,6 +45,7 @@
     'feat.cache': { de: '05-funktionen.md#zwischenspeicher', en: '05-features.md#home-cache' },
     'feat.print': { de: '05-funktionen.md#drucken--scannen', en: '05-features.md#print--scan' },
     'feat.radio': { de: '05-funktionen.md#funk-zigbee-bluetooth-thread', en: '05-features.md#radio-zigbee-bluetooth-thread' },
+    'feat.wlan': { de: '05-funktionen.md#wlan-wächter-hausalarm', en: '05-features.md#wi-fi-guard-home-alarm' },
     'feat.ai': { de: '05-funktionen.md#lokale-ki', en: '05-features.md#local-ai' },
     'feat.cameras': { de: '05-funktionen.md#kameras', en: '05-features.md#cameras' },
     'feat.transcode': { de: '05-funktionen.md#videos-umwandeln', en: '05-features.md#convert-videos' },

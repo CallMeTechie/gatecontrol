@@ -10003,6 +10003,24 @@ a.lg-ev-msg:hover{color:var(--teal)}
 /* Gateway › tab "Funk" (phase 3c, step 2: public/js/gateway-radio.js) */
 .gwr-lead{max-width:860px; margin:0 0 4px}
 .gwr-grid{display:grid; grid-template-columns:repeat(auto-fit,minmax(min(380px,100%),1fr)); gap:16px; align-items:start}
+/* Gateway › tab "WLAN-Wächter" (Hausalarm, public/js/gateway-wlan.js) */
+.gwl-panel{display:flex; flex-direction:column; gap:16px}
+.gwl-grid{display:grid; grid-template-columns:repeat(auto-fit,minmax(min(380px,100%),1fr)); gap:16px; align-items:start}
+.gwl-kv,.gwl-facts{display:grid; grid-template-columns:max-content 1fr; gap:4px 16px; margin:8px 0}
+.gwl-kv dt,.gwl-facts dt{color:var(--text-muted)}
+.gwl-kv dd,.gwl-facts dd{margin:0; min-width:0; overflow-wrap:anywhere}
+.gwl-row{display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; margin:10px 0}
+.gwl-devs{list-style:none; margin:8px 0; padding:0; display:flex; flex-direction:column}
+.gwl-dev{display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; padding:8px 0; border-bottom:1px solid var(--border-light)}
+.gwl-dev:last-child{border-bottom:0}
+.gwl-dev-t{display:flex; flex-direction:column; flex:1 1 200px; min-width:0; cursor:pointer}
+.gwl-dev-t span{overflow-wrap:anywhere}
+.gwl-tol{width:auto; max-width:100%}
+.gwl-log-wrap{overflow-x:auto; max-width:100%}
+.gwl-log{width:100%; border-collapse:collapse; font-size:13px}
+.gwl-log th,.gwl-log td{text-align:left; vertical-align:top; padding:6px 8px; border-bottom:1px solid var(--border-light)}
+.gwl-log td:first-child{white-space:nowrap}
+.gw-wlan-badge{margin-top:6px}
 .gwr-body{display:flex; flex-direction:column; gap:8px}
 .gwr-head{display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px}
 .gwr-h{margin:0; font-size:16px; flex:1 1 auto; min-width:0}

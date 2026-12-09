@@ -656,6 +656,19 @@
       nodes.push(h('section', { class: 'gwr-sticks-box', 'data-radio': 'sticks', 'aria-labelledby': 'gwr-sticks-h' }, [h('h3', { class: 'gwr-h', id: 'gwr-sticks-h', text: t('gwr.stick.title') }), st,
         h('p', { class: 'gwe-d gwe-muted', text: t('gwr.stick.one') }), old]));
     }
+    // the USB Wi-Fi stick of the radio sensor (WLAN-Wächter, stage 2): only shown here, steered in its own tab
+    const wf = window.GCGatewayNet && window.GCGatewayNet.features ? window.GCGatewayNet.features(cur.g.peer_id) : null;
+    const ws = wf && wf.wlan && wf.wlan.sensor;
+    if (ws && ws.chip) {
+      nodes.push(h('section', { class: 'gwr-sticks-box', 'data-radio': 'wlan-stick', 'aria-labelledby': 'gwr-wlan-h' }, [
+        h('h3', { class: 'gwr-h', id: 'gwr-wlan-h', text: t('gwr.stick.wlan_title') }),
+        h('ul', { class: 'gwr-sticks' }, h('li', { class: 'gwr-stick', 'data-radio-wlan-stick': '' }, [
+          h('strong', { text: t('gwr.stick.wlan', { chip: ws.chip }) }), ' ',
+          h('a', { class: 'gwn-link', href: '#gw/' + encodeURIComponent(String(cur.g.peer_id)) + '/wlan', text: t('gwr.stick.wlan_tab') }),
+          h('p', { class: 'gwe-d gwe-muted', text: t('gwr.stick.wlan_note') }),
+        ])),
+      ]));
+    }
     const nas = nasCard(cur.g, d);
     if (nas) nodes.push(nas);
     cur.box.replaceChildren(...nodes);

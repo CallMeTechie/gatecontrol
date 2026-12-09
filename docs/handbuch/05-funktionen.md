@@ -861,6 +861,58 @@ Router immer wieder, passt meist die Firmware des Sticks nicht (Zigbee-Firmware 
 zigbee2mqtt, RCP-Firmware für Thread). „Stick fehlt“: der von Hand gewählte Stick
 steckt nicht – unter „Funksticks“ wieder einstecken oder auf „Automatisch“ stellen.
 
+## WLAN-Wächter (Hausalarm)
+
+**Wofür:** Das Gateway merkt, wenn WLAN-Geräte wie Kameras vom Netz getrennt
+werden – durch einen Deauth-Angriff, einen Störsender oder einen Stromausfall –
+und warnt sofort am Handy. Die Meldung kommt im Thema **„Hausalarm“** der
+Benachrichtigungen.
+
+**So schaltest du ihn ein:**
+
+1. „Gateways“ → dein Gateway → Reiter **„WLAN-Wächter“**.
+2. Schalter „Ausfall-Wächter“ an.
+3. Unter „überwachte Geräte“ die Kameras ankreuzen (höchstens 16). Die Liste
+   kommt aus dem Netzwerk-Wächter – der muss an sein.
+4. „Alarm ab“ wählen: 2 Geräte (Standard), 3 Geräte oder alle.
+
+**Was passiert:** Das Gateway prüft die Geräte alle 15 s (Nachbartabelle,
+Unicast-ARP, ein Ping). Ein Gerät gilt nach 3 Prüfungen ohne Antwort (≈ 45 s)
+als weg. Sind so viele Geräte wie bei „Alarm ab“ innerhalb von 60 s weg, kommt
+der Alarm **„mittel“** („Mehrere Geräte nicht erreichbar“) mit der vermuteten
+Ursache: Ist auch der Router weg, steht „Router oder Strom“ da, sonst
+„Funkstörung oder Access Point“. Ein einzelnes Gerät, das weg ist, steht nur im
+Ereignisprotokoll. Sind alle Geräte 60 s lang wieder da, kommt eine lautlose
+**Entwarnung** mit Dauer.
+
+**Alarm „hoch“** gibt es erst mit dem Funk-Sensor (USB-WLAN-Stick am Pi, Stufe 2):
+Sieht er eine Deauth-Flut und ist zugleich ein überwachtes Gerät weg (± 2 Min.),
+klingelt der Alarm „hoch“ auch bei „Nicht stören“. Bis dahin zeigt die Karte
+„Funk-Sensor“ „kein Sensor“.
+
+**Akku-Kameras:** Neu überwachte Geräte sind 7 Tage in der Lernphase. Ein Gerät
+mit Aussetzern wird markiert („Lernphase: 2 Aussetzer“) und bekommt bei der
+Toleranz „Automatisch“ 90 s statt 45 s. Du kannst die Toleranz je Gerät fest
+einstellen oder das Gerät abwählen.
+
+**Wo er läuft:** Es gibt genau einen Ausfall-Wächter je Heimnetz. Hast du ein
+Gateway auf der Synology und eines auf dem Pi, wähle oben „Ausfall-Wächter läuft
+auf“ die Synology – dann prüft sie auch den Pi mit dem Funk-Sensor.
+
+**Wer die Meldung bekommt:** Standardmäßig alle Admins. Unter
+„Benachrichtigungen“ → „Regeln“ → „Hausalarm“ kannst du weitere Personen oder
+Gruppen eintragen; der Hausalarm ist nicht nur für Admins. Die Mitteilung nennt
+Gerätenamen, nie MAC-Adressen.
+
+**Protokoll:** Jeder Ausfall, jede Entwarnung und jedes einzelne Gerät steht im
+Ereignisprotokoll des Reiters, auch ohne Push. Es hält 90 Tage, höchstens 1000
+Ereignisse je Gateway, nur Kennwerte.
+
+**Grenzen:** Erkennung ist kein Schutz. Schalte im Router PMF (802.11w) und, wo
+möglich, WPA3 ein und schließe das Gateway per Kabel an. Fällt das Internet zu
+Hause aus, kommt keine WLAN-Warnung heraus, nur „Gateway offline“ – dort steht
+dann der Hinweis „WLAN-Wächter kann nicht melden“.
+
 ## Lokale KI
 
 **Wofür:** Ein KI-Modell im Heimnetz statt in der Cloud. Drive und Mail fassen

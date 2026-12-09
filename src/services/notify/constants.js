@@ -10,19 +10,21 @@ const PRIORITY_RANK = { info: 0, normal: 1, high: 2, critical: 3 };
 // always delivered and cannot be unsubscribed.
 // `network` (phase 3a): the home network behind the gateways — new devices,
 // internet outages, the UPS — admin-only as well.
-const CORE_TOPICS = ['security', 'devices', 'services', 'system', 'network', 'admin_notice'];
+// `alarm` (Hausalarm, docs/feature-wlan-guard.md): the WLAN guard of the gateways — not admin-only, so the
+// rule can add household members; never routed into a chat.
+const CORE_TOPICS = ['security', 'devices', 'services', 'system', 'network', 'alarm', 'admin_notice'];
 const ADMIN_ONLY_TOPICS = new Set(['security', 'system', 'network']);
 const LOCKED_TOPICS = new Set(['admin_notice']);
 // Topics that always go to the GateControl inbox — never into a chat
 // (chatRoutes.js, docs/plugins.md "Notifications in chats").
-const ROUTE_LOCKED_TOPICS = new Set(['security', 'admin_notice']);
+const ROUTE_LOCKED_TOPICS = new Set(['security', 'alarm', 'admin_notice']);
 
 // CATALOGUE group → topic.
-const GROUP_TOPIC = { security: 'security', peers: 'devices', routes: 'services', system: 'system', network: 'network' };
+const GROUP_TOPIC = { security: 'security', peers: 'devices', routes: 'services', system: 'system', network: 'network', alarm: 'alarm' };
 
 // Plugin topic ids (plugin.json notifyTopics[].id) and the full topic name.
 const PLUGIN_TOPIC_ID_RE = /^[a-z][a-z0-9_-]{0,31}$/;
-const TOPIC_RE = /^(?:security|devices|services|system|network|admin_notice|plugin:[a-z0-9]+(?:-[a-z0-9]+)*:[a-z][a-z0-9_-]{0,31})$/;
+const TOPIC_RE = /^(?:security|devices|services|system|network|alarm|admin_notice|plugin:[a-z0-9]+(?:-[a-z0-9]+)*:[a-z][a-z0-9_-]{0,31})$/;
 
 const DELIVERY_STATES = ['queued', 'sent', 'delivered', 'read', 'dismissed', 'expired', 'suppressed'];
 const ACK_STATES = ['delivered', 'read', 'dismissed'];

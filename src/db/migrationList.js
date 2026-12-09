@@ -4529,6 +4529,51 @@ const migrations = [
     detect: (db) => hasColumn(db, 'peers', 'keys_rotated_at') && hasColumn(db, 'peers', 'keys_fetched_at')
       && hasColumn(db, 'gateway_meta', 'rekey_public_key') && hasColumn(db, 'gateway_meta', 'rekey_expired_at'),
   },
+  {
+    version: 167,
+    name: 'wlan_guard',
+    // "WLAN-Wächter" (Hausalarm, docs/feature-wlan-guard.md): the event log of a gateway's outage watcher (stage 1)
+    // and, later, of its radio sensor "wlanwache" (stage 2), plus the incidents the server correlates from them.
+    //   wlan_events     one row per log line of the portal: uid = the gateway's event id (duplicates of a retried
+    //                   report are dropped), kind device|outage|alarm|clear|sensor|deauth|channel, level
+    //                   info|medium|high|ok, at / end_at in epoch ms, incident_id (an alarm's lines), data JSON
+    //                   (counters and device addresses only, never frames). 90 days, at most 1000 per gateway.
+    //   wlan_incidents  the alarm of a collapse key wlan:<gateway> (kind 'attack') or wlan:<gateway>:sensor (kind
+    //                   'sensor'): level medium|high, cause, started/ended, a clear waiting for the radio to stay
+    //                   quiet (clear_pending_at), the last push, "Gesehen" (acked_at/acked_by), data JSON.
+    sql: `
+      CREATE TABLE IF NOT EXISTS wlan_incidents (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        peer_id INTEGER NOT NULL REFERENCES peers(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL,
+        level TEXT NOT NULL,
+        cause TEXT,
+        started_at INTEGER NOT NULL,
+        ended_at INTEGER,
+        clear_pending_at INTEGER,
+        last_push_at INTEGER,
+        acked_at INTEGER,
+        acked_by TEXT,
+        data TEXT,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_wlan_incidents_open ON wlan_incidents(peer_id, kind, ended_at);
+      CREATE TABLE IF NOT EXISTS wlan_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        peer_id INTEGER NOT NULL REFERENCES peers(id) ON DELETE CASCADE,
+        uid TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        level TEXT NOT NULL,
+        at INTEGER NOT NULL,
+        end_at INTEGER,
+        incident_id INTEGER,
+        data TEXT,
+        created_at INTEGER NOT NULL,
+        UNIQUE (peer_id, uid)
+      );
+      CREATE INDEX IF NOT EXISTS idx_wlan_events_peer_at ON wlan_events(peer_id, at);`,
+    detect: (db) => tableExists(db, 'wlan_events') && tableExists(db, 'wlan_incidents'),
+  },
 ];
 
 module.exports = { migrations };
