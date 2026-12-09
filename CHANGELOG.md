@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.337.0] — 2026-12-09
+
+### Features
+- WLAN-Wächter Stufe 1 – Thema Hausalarm, Korrelation, Reiter und Abzeichen (#620)
+
+---
+
 ## [1.336.0] — 2026-12-05
 
 ### Features
