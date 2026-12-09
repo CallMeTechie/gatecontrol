@@ -134,7 +134,7 @@ module.exports = (ctx) => {
         // a full load (not only the hash): the page comes in German
         await loadFresh(page, `${BASE}/gateways#gw/${GW}/features`);
         await theme(page, 'dark');
-        step('home: nine tabs with Funktionen, DNS-Filter, Zwischenspeicher and Funk', await until(page, () => [...document.querySelectorAll('.gwe-tabs [role="tab"]')].map((b) => b.dataset.tab).join(',') === 'overview,features,net,inet,dns,cache,radio,edge,mqtt'));
+        step('home: ten tabs with Funktionen, DNS-Filter, Zwischenspeicher, Funk and WLAN-Wächter', await until(page, () => [...document.querySelectorAll('.gwe-tabs [role="tab"]')].map((b) => b.dataset.tab).join(',') === 'overview,features,net,inet,dns,cache,radio,wlan,edge,mqtt'));
         step('home: switched-off functions: their tabs muted with "· aus"', await until(page, () => {
           const off = (t) => { const b = document.getElementById('gwe-tab-' + t); return b && b.classList.contains('gwe-tab-is-off') && !b.querySelector('[data-gwe-off]').hidden; };
           return off('dns') && off('cache');

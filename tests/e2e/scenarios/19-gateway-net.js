@@ -131,7 +131,7 @@ module.exports = (ctx) => {
           const c = document.querySelector('.gwn-fsum');
           return c && c.querySelector('[data-fon="netwatch"]') && /#gw\/\d+\/features$/.test((c.querySelector('a.btn') || {}).href || '');
         }));
-        step('net: nine tabs, Funktionen after Übersicht, then Netzwerk and Internet', await page.evaluate(() => [...document.querySelectorAll('.gwe-tabs [role="tab"]')].map((b) => b.dataset.tab).join(',') === 'overview,features,net,inet,dns,cache,radio,edge,mqtt'));
+        step('net: ten tabs, Funktionen after Übersicht, then Netzwerk and Internet', await page.evaluate(() => [...document.querySelectorAll('.gwe-tabs [role="tab"]')].map((b) => b.dataset.tab).join(',') === 'overview,features,net,inet,dns,cache,radio,wlan,edge,mqtt'));
         step('net: tab Funktionen opens', await goTab(page, GW, 'features'));
         step('net: switches for watch, internet, presence, UPS, edge; Funk (radio) and LAN discovery from what exists', await until(page, () => {
           const f = (k) => document.querySelector(`#gwe-tabpanel .gwn-features [data-feature="${k}"]`);

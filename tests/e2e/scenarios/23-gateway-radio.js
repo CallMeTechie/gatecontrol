@@ -134,9 +134,9 @@ module.exports = (ctx) => {
           const a = document.querySelector(sel + ' a[data-guide="feat.radio"]');
           return !!a && /\/gateways#gw\/\d+\/handbook\/funk-zigbee-bluetooth-thread$/.test(a.href) && a.target === '_blank';
         }, row));
-        step('radio: the tab "Funk" sits between "Zwischenspeicher" and "Edge-Plugins"', await page.evaluate(() => {
+        step('radio: the tab "Funk" sits between "Zwischenspeicher" and "WLAN-Wächter"', await page.evaluate(() => {
           const ids = [...document.querySelectorAll('.gwe-tabs [data-tab]')].map((b) => b.getAttribute('data-tab'));
-          return ids.indexOf('radio') === ids.indexOf('cache') + 1 && ids.indexOf('edge') === ids.indexOf('radio') + 1
+          return ids.indexOf('radio') === ids.indexOf('cache') + 1 && ids.indexOf('wlan') === ids.indexOf('radio') + 1
             && /Funk/.test(document.getElementById('gwe-tab-radio').textContent);
         }));
         await goTab(page, GW, 'radio');
