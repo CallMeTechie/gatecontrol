@@ -885,10 +885,35 @@ Ursache: Ist auch der Router weg, steht „Router oder Strom“ da, sonst
 Ereignisprotokoll. Sind alle Geräte 60 s lang wieder da, kommt eine lautlose
 **Entwarnung** mit Dauer.
 
-**Alarm „hoch“** gibt es erst mit dem Funk-Sensor (USB-WLAN-Stick am Pi, Stufe 2):
+**Alarm „hoch“** gibt es mit dem Funk-Sensor (USB-WLAN-Stick am Pi, Stufe 2):
 Sieht er eine Deauth-Flut und ist zugleich ein überwachtes Gerät weg (± 2 Min.),
-klingelt der Alarm „hoch“ auch bei „Nicht stören“. Bis dahin zeigt die Karte
-„Funk-Sensor“ „kein Sensor“.
+klingelt der Alarm „hoch“ auch bei „Nicht stören“. Eine Flut allein ergibt
+„mittel“ („Deauth-Angriff, Geräte noch verbunden“).
+
+**Funk-Sensor einrichten:**
+
+1. Einen USB-WLAN-Stick mit **MediaTek MT7601U** (nur 2,4 GHz, ca. 5–10 €) an den
+   Pi stecken, am besten mit kurzem Verlängerungskabel. Der Pi muss per Kabel am
+   Netz hängen. Das Gateway erkennt den Stick im Betrieb; die Karte „Funk-Sensor“
+   zeigt Chip, Band und ob der Monitor-Modus geht. Andere Sticks mit
+   Monitor-Modus gehen auch, Realtek-Sticks meist nicht („Stick ungeeignet“).
+2. Schalter „Funk-Sensor“ an. Er sucht zuerst die eigenen Netze: die, in denen
+   die überwachten Geräte des Ausfall-Wächters hängen. Fremde Netze der
+   Nachbarschaft zeigt die Seite nie, und keine Adressen – nur Name und Band.
+3. Unter „Netz“ wählen, welche Netze er bewacht (keins gewählt = automatisch die
+   Netze der überwachten Geräte), „Neu suchen“ nach einem Router-Wechsel.
+4. „Kanal“: „Dem Netz folgen“ (Standard) oder fest. Besser im Router den Kanal
+   fest einstellen.
+5. „Empfindlichkeit“: Niedrig (≥ 50 Frames in 10 s oder 20 an alle, für Mesh und
+   Mehrfamilienhaus), Mittel (≥ 20 bzw. 5, Standard) oder Hoch (≥ 8 bzw. 2).
+
+Der Sensor lauscht nur und speichert keine Inhalte, nur Zähler, Kanal und
+Signalstärke. Liegt die Signalstärke der Trennungs-Frames weit (≥ 15 dB) neben
+der des eigenen Routers, steht „vermutlich gefälscht“ dabei. Wird der Stick
+abgezogen oder hängt er, startet ihn ein Watchdog bis zu dreimal neu; danach
+kommt „Funk-Sensor ausgefallen“ im Thema „Hausalarm“, ist er wieder da, eine
+lautlose Entwarnung. Steht der Ausfall-Wächter auf der Synology, bleibt der
+Funk-Sensor trotzdem am Pi – beides arbeitet zusammen.
 
 **Akku-Kameras:** Neu überwachte Geräte sind 7 Tage in der Lernphase. Ein Gerät
 mit Aussetzern wird markiert („Lernphase: 2 Aussetzer“) und bekommt bei der

@@ -24,7 +24,8 @@
 //     cameras  { enabled, nobodyHome, credRev, subnets, cameras }  phase 3c, step 4: Kameras (services/homeCameras.js)
 //     transcode { enabled, roots, software, trashDays, quality, … }  „Videos umwandeln“ (services/homeTranscode.js)
 //     wlanguard { enabled, watch: { devices, minDown, intervalSec, sensorGateway }, sensor }  „WLAN-Wächter“
-//              (Hausalarm, services/wlanGuard.js, docs/feature-wlan-guard.md) — only while switched on
+//              (Hausalarm, services/wlanGuard.js, docs/feature-wlan-guard.md) — only while the watcher or the
+//              radio sensor (stage 2) of this gateway is switched on
 //     internal_dns { server, domains, primary, resolve } | null   "Namen im VPN" (services/vpnNames.js): the zones
 //              of the device names and whether the gateway resolves them for its home network (the switch
 //              "VPN-Namen im Heimnetz auflösen", off by default; one value for every gateway of a home network,
@@ -97,7 +98,8 @@ const DEFAULTS = Object.freeze({
   // fingerprintPort: "Zweiter Port für Geräte mit Fingerabdruck (8884)" — only together with enabled (off by default)
   mqttVpnCert: { enabled: false, fingerprintPort: false },
   // „WLAN-Wächter“ (Hausalarm, services/wlanGuard.js): the outage watcher, one gateway per home network
-  wlanguard: { enabled: false, devices: [], minDown: 2 },
+  // sensor: the radio sensor (stage 2) on the gateway with the USB Wi-Fi stick
+  wlanguard: { enabled: false, devices: [], minDown: 2, sensor: { enabled: false, bssids: [], nets: [], channel: 'follow', sensitivity: 'medium', scanAt: 0, restartAt: 0 } },
 });
 
 // Memory of the parts (MB), contract §6 — guide values for the hint only (deCONZ ≈ 90 MB with a
@@ -199,7 +201,7 @@ function applyPatch(current, patch, { ipv6 = false } = {}) {
   const p = patch && typeof patch === 'object' && !Array.isArray(patch) ? patch : null;
   if (!p) throw new FeatureError('invalid', 'invalid body');
   const out = JSON.parse(JSON.stringify(current));
-  const allowed = { netwatch: ['enabled', 'portscan'], inetq: ['enabled', 'speedtest', 'targets'], presence: ['enabled'], ups: ['enabled', 'host', 'port', 'name'], notify: ['outage', 'ups'], print: ['enabled', 'manual', 'convert', 'ocr', 'office'], radio: ['zigbee', 'ble', 'stack', 'thread', 'sticks'], ai: ['enabled', 'source', 'lanUrl', 'lanApi', 'lanPin', 'gpu'], cameras: ['enabled', 'subnets', 'storagePath'], transcode: ['enabled', 'roots', 'uid', 'gid', 'software', 'trashDays', 'quality'], setupPage: ['status'], setupPageVpn: ['enabled'], mqttVpnCert: ['enabled', 'fingerprintPort'], wlanguard: ['enabled', 'devices', 'minDown'] };
+  const allowed = { netwatch: ['enabled', 'portscan'], inetq: ['enabled', 'speedtest', 'targets'], presence: ['enabled'], ups: ['enabled', 'host', 'port', 'name'], notify: ['outage', 'ups'], print: ['enabled', 'manual', 'convert', 'ocr', 'office'], radio: ['zigbee', 'ble', 'stack', 'thread', 'sticks'], ai: ['enabled', 'source', 'lanUrl', 'lanApi', 'lanPin', 'gpu'], cameras: ['enabled', 'subnets', 'storagePath'], transcode: ['enabled', 'roots', 'uid', 'gid', 'software', 'trashDays', 'quality'], setupPage: ['status'], setupPageVpn: ['enabled'], mqttVpnCert: ['enabled', 'fingerprintPort'], wlanguard: ['enabled', 'devices', 'minDown', 'sensor'] };
   let any = false;
   for (const [k, v] of Object.entries(p)) {
     if (!allowed[k]) continue; // other keys (lanDiscovery, edge) are handled by the route
@@ -214,7 +216,7 @@ function applyPatch(current, patch, { ipv6 = false } = {}) {
         // Kameras: the switch and extra private networks the gateway may reach (services/homeCameras.js)
         try { out.cameras[f] = require('./homeCameras').patchField(f, val); } catch (e) { throw new FeatureError(e.code === 'invalid_host' ? 'invalid_host' : 'invalid', e.message); }
       } else if (k === 'wlanguard') {
-        // „WLAN-Wächter“: the switch, the watched devices, from how many devices gone an alarm (services/wlanGuard.js)
+        // „WLAN-Wächter“: the switch, the watched devices, from how many devices gone an alarm, the radio sensor (services/wlanGuard.js)
         try { out.wlanguard[f] = require('./wlanGuard').patchField(f, val, current.wlanguard); } catch (e) { throw new FeatureError('invalid', e.message); }
       } else if (k === 'transcode') {
         // „Videos umwandeln“: switch, media folders, the DSM user, „ohne Grafik“ (services/homeTranscode.js)
@@ -356,8 +358,8 @@ function configPayload(peerId) {
     ...mqttVpnCertPayload(peerId, s),
     // "Namen im VPN": the zones of the device names (capability `dns-vpn-names`; an older gateway ignores it)
     internal_dns: internalDns(peerId),
-    // „WLAN-Wächter“ (capability `wlanguard`; an older gateway ignores it) — only while switched on, so no
-    // other gateway's hash changes
+    // „WLAN-Wächter“ (capability `wlanguard`; an older gateway ignores it) — only while the watcher or the radio
+    // sensor is switched on here, so no other gateway's hash changes
     ...wlanGuardPayload(peerId, s),
     // "Zertifikat für die Namen" passed on to this gateway (off by default; only when allowed):
     // { wildcard, fingerprint, not_after } — the gateway fetches certificate and key itself
@@ -373,7 +375,7 @@ function configPayload(peerId) {
  * certificate or a name there is none, and the gateway keeps the port closed (no_name / no_cert).
  */
 function wlanGuardPayload(peerId, s) {
-  if (!s.wlanguard.enabled) return {};
+  if (!s.wlanguard.enabled && !(s.wlanguard.sensor && s.wlanguard.sensor.enabled)) return {};
   try {
     const w = require('./wlanGuard').configPayload(peerId, s);
     return w ? { wlanguard: w } : {};
