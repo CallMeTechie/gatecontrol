@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.343.0] — 2026-12-10
+
+### Features
+- Zuordnung „Gast (Besuch)“ für Heimnetz-Geräte (#628)
+
+---
+
 ## [1.342.0] — 2026-12-10
 
 ### Features
