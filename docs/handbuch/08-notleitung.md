@@ -33,9 +33,9 @@ braucht sie meist nicht.
 
 ## Voraussetzungen
 
-- Ein Gateway mit Version **1.54.0** oder neuer. Im Reiter **„Notleitung“**
+- Ein Gateway mit Version **1.54.0** oder neuer. Im Reiter **„Notleitung & DHCP“**
   steht unter „Was dieses Gateway kann“, ob es auf deiner Plattform geht
-  (Selbsttest des Gateways).
+  (Selbsttest des Gateways, siehe [Was mein Gateway kann](#was-mein-gateway-kann-selbsttest)).
 - Ein **LTE- oder 5G-Router** mit mindestens einem LAN-Anschluss, bei dem du in
   der Oberfläche einstellen kannst:
   - eine **feste LAN-Adresse** des Routers,
@@ -151,7 +151,7 @@ deine anderen Geräte haben wie gewohnt Internet.
 
 ### 8.4 Notleitung in GateControl einschalten
 
-1. „Gateways“ → dein Gateway → Reiter **„Notleitung“**.
+1. „Gateways“ → dein Gateway → Reiter **„Notleitung & DHCP“**.
 2. Unter **„Was dieses Gateway kann“** muss „Ersatzleitung für den eigenen
    Tunnel“ mit Haken stehen. Steht dort ein Grund, lies
    [Fehlersuche](#fehlersuche).
@@ -220,7 +220,7 @@ Meldung klingelt auch bei „Nicht stören“. Eine Störung nur beim Anbieter
 ## Datenverbrauch und Kosten
 
 Die Werte sind Schätzungen. Wie viel es wirklich ist, zeigt der Reiter
-„Notleitung“ („Volumen (Monat)“, „Heute“).
+„Notleitung & DHCP“ („Volumen (Monat)“, „Heute“).
 
 | Posten | Bereitschaft (Festnetz läuft) | Notbetrieb (je Tag) |
 |---|---|---|
@@ -269,7 +269,7 @@ Haushalte. Achte auf:
 
 ## Plattformen
 
-Ob es geht, zeigt der **Selbsttest** des Gateways im Reiter „Notleitung“. Die
+Ob es geht, zeigt der **Selbsttest** des Gateways im Reiter „Notleitung & DHCP“. Die
 Tabelle sagt, was zu erwarten ist.
 
 | Plattform | Notleitung | Hinweise |
@@ -285,9 +285,257 @@ Tabelle sagt, was zu erwarten ist.
 Für Synology und Proxmox gibt es ein [Testprotokoll](../testprotokoll-notleitung.md),
 mit dem du vorab prüfst, ob deine Plattform es kann.
 
+## Was mein Gateway kann (Selbsttest)
+
+Die Notleitung ist der erste Baustein. Später kann GateControl noch mehr im
+Heimnetz übernehmen: die **Adressvergabe (DHCP)** und für ausgewählte Geräte
+eine **Router-Adresse**, die bei einem Festnetz-Ausfall über den Ersatzrouter
+weiterleitet („Haus-Failover“). Ob das auf deinem Gateway geht, hängt von der
+Plattform ab: Raspberry Pi, NAS, Proxmox oder ein anderer Linux-Rechner bringen
+unterschiedliche Kernel, Rechte und Firewalls mit.
+
+Deshalb **prüft jedes Gateway selbst**, was bei ihm geht, und meldet es dem
+Server. Du siehst das Ergebnis, bevor du etwas einschaltest. Eingeschaltet
+wird dabei nichts: In dieser Version gibt es nur die Anzeige.
+
+### Wo sehe ich das?
+
+- „Gateways“ → dein Gateway → Reiter **„Notleitung & DHCP“** → Karte
+  **„Was dieses Gateway kann“**. Dort steht jeder Baustein mit Ergebnis, Grund
+  und Abhilfe, darunter „Wer vergibt heute Adressen?“, wann zuletzt geprüft
+  wurde und der Knopf **„Erneut prüfen“**.
+- Weiter unten im selben Reiter: **„Alle Gateways: was sie können“**. Die
+  Tabelle zeigt alle Gateways, nach Heimnetz gruppiert. Sie ist die Grundlage
+  für die spätere Verteilung der Rollen (wer DHCP macht, wer die Router-Adresse
+  hält, wer Reserve ist).
+- Die Karte **„DHCP und Haus-Failover“** ist ausgegraut und trägt „kommt mit
+  einer späteren Version“. Einstellen lässt sich dort noch nichts.
+
+### Wann prüft das Gateway?
+
+- **Bei jedem Start**, also auch nach jedem Update (etwa 15 Sekunden nach dem
+  Start, damit das Netz schon steht).
+- Auf Knopfdruck mit **„Erneut prüfen“**. Das Gateway bekommt den Auftrag mit
+  der nächsten Konfiguration (sofort) und prüft dann alles neu, auch die
+  Notleitung. Das dauert meist unter 10 Sekunden. Nützlich, nachdem du etwas
+  geändert hast, z. B. die compose-Datei oder einen Dienst auf dem NAS.
+
+Der Knopf braucht Gateway-Version **1.55.0** oder neuer. Ältere Gateways zeigen
+„Update nötig“.
+
+### Was wird geprüft?
+
+| Baustein | Was das Gateway prüft | Wofür später |
+|---|---|---|
+| **Ersatzleitung für den eigenen Tunnel** | Policy-Routing mit eigener Tabelle, Schnittstelle des Heimnetzes, Tunnel, Datenzähler (der Test aus Schritt 1) | Notleitung |
+| **Weiterleiten mit NAT** | ob Weiterleiten (`ip_forward`) an ist oder sich einschalten ließe, Policy-Routing mit eigener Tabelle, MASQUERADE mit dem iptables des Gateways (sonst nftables), ob die Firewall des Hosts Weiterleiten sperrt | Haus-Failover: Geräte über den Ersatzrouter ins Internet bringen |
+| **Schwebende Router-Adresse (VRRP)** | keepalived vorhanden, Recht `NET_RAW` (VRRP und „gratuitous ARP“), eine zusätzliche Adresse setzen und wieder löschen, Multicast für VRRP | eine Router-Adresse, die bei Ausfall eines Gateways zum anderen wandert |
+| **DHCP-Server im Heimnetz** | Port 67 frei und öffnenbar, Broadcasts, Recht `NET_RAW`; ob der DHCP-Server (Kea) schon da ist | Adressvergabe im Heimnetz |
+| **Wer vergibt heute Adressen?** | eine vorsichtige Anfrage an den DHCP-Server im Heimnetz (siehe unten) | Grundlage für die spätere Umstellung |
+
+### Was ändert der Selbsttest? Nichts dauerhaft.
+
+- **Prüfregeln und Prüfadressen** sind sofort wieder weg. Sie nutzen Adressen
+  aus Bereichen, die nur für Dokumentation reserviert sind und in keinem
+  Heimnetz vorkommen, und eine eigene Prüftabelle, die GateControl sonst nicht
+  verwendet.
+- Die Prüfkette für NAT wird **von keiner Kette angesprungen** und gleich
+  wieder gelöscht. Fehlt die NAT-Tabelle, legt der Selbsttest sie **nicht** an
+  (sie bliebe bis zum Neustart geladen), sondern nimmt eine eigene
+  nftables-Prüftabelle und löscht sie danach.
+- **Weiterleiten (`ip_forward`) wird nur gelesen**, nie gesetzt.
+- Die zusätzliche Adresse gilt nur für das Gateway selbst (`scope host`) und
+  ist nach Sekundenbruchteilen wieder weg. Es geht **kein VRRP-Paket** und kein
+  ARP ins Netz.
+- Port 67 wird nur kurz geöffnet. Anfragen von Geräten **beantwortet das
+  Gateway nicht**, es vergibt keine Adresse.
+- Jede Prüfung hat eine Zeitgrenze. Läuft sie ab oder wird das Gateway gerade
+  beendet, nimmt es alles zurück, was die Prüfung schon gesetzt hatte. Auch nach
+  einem Absturz räumt der nächste Start eventuelle Reste weg.
+- **Die compose-Datei, das Pi-Image und der Proxmox-Installer bleiben
+  unverändert.** Braucht ein Baustein mehr Rechte, sagt der Selbsttest genau
+  das, statt es heimlich zu ändern.
+
+### Was bedeuten die Ergebnisse?
+
+| Anzeige | Bedeutung |
+|---|---|
+| ✓ **geht** | Auf diesem Gateway ist der Baustein möglich. Darunter steht, womit (z. B. „MASQUERADE mit iptables (legacy)“). |
+| – **geht nicht** | Der Baustein ist hier nicht möglich. Darunter stehen der **Grund** und die **Abhilfe**. |
+| ? **nicht prüfbar** | Der Selbsttest konnte es nicht feststellen, ohne etwas dauerhaft zu ändern oder Daten zu verschicken, die stören könnten. Grund und Abhilfe stehen darunter. |
+| · **noch kein Ergebnis** | Das Gateway hat noch nichts gemeldet (gerade gestartet, offline oder zu alt). |
+
+Graue Zeilen wie **„DHCP-Hochverfügbarkeit … kommt mit einer späteren
+Version“** sind Bausteine, die erst mit DHCP kommen. Mit nur einem Gateway
+steht bei der schwebenden Router-Adresse außerdem „braucht ein zweites Gateway
+im Heimnetz“: Eine Adresse, die zum anderen Gateway wandert, braucht eben ein
+anderes Gateway.
+
+### Wer vergibt heute Adressen?
+
+Wenn GateControl später DHCP übernehmen soll, muss klar sein, wer das heute
+tut, meist der Heimrouter. Das Gateway fragt dafür **einmal vorsichtig** nach:
+Es schickt eine **DHCP-Informationsanfrage (DHCPINFORM)**. Mit ihr fragt ein
+Gerät, das seine Adresse schon hat, nur nach Einstellungen. Ein DHCP-Server
+antwortet darauf, **vergibt aber keine Adresse** und legt nichts an. Windows
+Server erkennt fremde DHCP-Server auf dieselbe Weise.
+
+| Anzeige | Bedeutung |
+|---|---|
+| **Heimrouter** | Der Heimrouter (Standard-Gateway) vergibt die Adressen. Der Normalfall. |
+| **bitte ansehen** – „ein anderes Gerät (Hersteller)“ | Nicht der Heimrouter vergibt die Adressen, sondern z. B. ein NAS, ein Pi-hole oder ein zweiter Router. Der Hersteller kommt aus der MAC-Adresse. |
+| **mehrere** | Mehr als ein DHCP-Server antwortet. Das führt zu falschen Adressen, z. B. wenn der Ersatzrouter nach einem Werksreset wieder DHCP macht. Schnell beheben (siehe 8.2). |
+| **unbekannt** – „Keine Antwort“ | Niemand hat geantwortet. Manche Router beantworten diese Anfrage nicht. Das heißt nicht, dass es keinen DHCP-Server gibt. |
+| „Nicht prüfbar: Port 68 gehört dem DHCP-Client …“ | Der Rechner holt sich seine eigene Adresse per DHCP. Dann fasst der Selbsttest den Port nicht an. Wer die Adressen vergibt, steht auch in der Oberfläche des Heimrouters. |
+
+Die Adressen der DHCP-Server gehen nicht an den Server. Gemeldet wird nur, ob
+es der Heimrouter ist, und der Hersteller.
+
+### Typische Gründe je Plattform
+
+#### Raspberry Pi (Pi-Image)
+
+Das Pi-Image bringt alles mit: Rechte, keepalived, iptables, nftables. Meist
+stehen alle Bausteine auf „geht“.
+
+- **DHCP: „Port 67 ist belegt“** – auf dem Pi läuft ein DHCP-Dienst (z. B.
+  Pi-hole mit DHCP oder dnsmasq). Erst ausschalten, wenn GateControl später DHCP
+  übernehmen soll.
+- **Pi 3B+:** Alles geht, aber das Netz hängt am USB-2-Bus. Als Reserve oder in
+  einem Haushalt mit einem Gateway und wenigen Geräten ist das in Ordnung.
+
+#### Synology DSM
+
+- **DHCP: „Port 67 ist belegt“** – auf dem NAS läuft das Paket **„DHCP
+  Server“** oder der DHCP-Server einer Netzwerkschnittstelle
+  („Systemsteuerung“ → „Netzwerk“ → „Netzwerkschnittstelle“ → „Bearbeiten“).
+  Nichts überstürzen: Erst ausschalten, wenn GateControl später DHCP übernimmt.
+- **Weiterleiten: „Policy-Routing nicht verfügbar“** – ältere DSM-Kernel haben
+  kein Policy-Routing. DSM aktualisieren. Geht es dann noch nicht, übernimmt ein
+  anderes Gateway (z. B. ein Pi) diese Rolle.
+- **Weiterleiten: „Die NAT-Tabelle fehlt“ / „MASQUERADE fehlt“** – DSM (Kernel
+  4.4) kennt nur legacy-iptables. Das Gateway-Image bringt genau das mit. Läuft
+  Container Manager, sind die NAT-Module meist geladen.
+- **Weiterleiten: „ip_forward ist auf dem Host aus“** – mit Container Manager
+  ist es meist an. Sonst in DSM unter „Aufgabenplaner“ eine Aufgabe „beim
+  Hochfahren“ als root anlegen: `sysctl -w net.ipv4.ip_forward=1`.
+- **Schwebende Router-Adresse:** Mit Open vSwitch liegt sie auf `ovs_eth0`;
+  das erkennt das Gateway selbst. Die DSM-Firewall darf VRRP (Protokoll 112)
+  zwischen den Gateways nicht sperren. Das lässt sich nur mit einem echten
+  Wechsel prüfen und kommt ins [Testprotokoll](../testprotokoll-notleitung.md).
+- **Rechte:** Fehlt `NET_RAW` oder `NET_BIND_SERVICE`, stammt die compose-Datei
+  aus einer alten Vorlage. Im Container Manager das Projekt mit der aktuellen
+  compose-Datei neu erstellen ([Kapitel 6](06-gateway-aktualisieren.md#63-synology-compose-datei-erneuern)).
+
+#### Proxmox LXC (nativer Installer)
+
+Das Gateway läuft im Container als root ohne Docker.
+
+- **Schwebende Router-Adresse: „keepalived ist nicht installiert“** – der
+  Installer bringt es nicht mit. Im Container `apt install keepalived`
+  ausführen. Der Dienst bleibt aus, GateControl startet ihn erst mit einer
+  späteren Version.
+- **Hinweis „Proxmox: IP-Filter oder MAC-Filter“** – ist in der Firewall des
+  Container-Netzwerkgeräts „IP-Filter“ an, blockt sie die schwebende Adresse.
+  Ohne echten Wechsel lässt sich das nicht prüfen. Für die spätere Funktion
+  „IP-Filter“ ausschalten oder die Adresse dort erlauben.
+- **Weiterleiten: „NAT-Tabelle fehlt“, „MASQUERADE fehlt“ oder „noch nicht
+  geladen“** – ein LXC-Container lädt keine Kernel-Module. Auf dem
+  **Proxmox-Host** `modprobe iptable_nat nft_masq` ausführen und dauerhaft in
+  `/etc/modules` eintragen, dann „Erneut prüfen“.
+- **Weiterleiten: Hinweis „Weiterleiten ist noch aus“** – im LXC darf das
+  Gateway `ip_forward` später selbst setzen. Nichts zu tun.
+
+#### Proxmox VM, Linux mit Docker (Debian, Ubuntu, …)
+
+- **DHCP: „Port 67 ist belegt“** – auf dem Rechner läuft schon ein DHCP-Dienst
+  (z. B. `dnsmasq`, `isc-dhcp-server`, Pi-hole, ein Container mit DHCP). Beenden
+  oder ein anderes Gateway für DHCP vorsehen.
+- **Weiterleiten: Hinweis „FORWARD: DROP“** – Docker sperrt weitergeleitete
+  Pakete standardmäßig. Die spätere Version trägt eigene Regeln dafür ein. Du
+  musst nichts tun.
+- **Hinweis „Virtuelle Maschine: Spoofing-Schutz“** – Hypervisoren (Proxmox-
+  Firewall, VMware, Hyper-V) können VRRP und fremde MAC-/IP-Adressen blocken.
+  Für die spätere Funktion dort „MAC-Adress-Spoofing“ bzw. „Promiscuous Mode“
+  erlauben.
+- **Eine VM im NAT-Modus** wird schon heute nicht unterstützt. Das Gateway
+  braucht eine Bridge ins Heimnetz.
+
+#### Andere (QNAP, Unraid, Docker Desktop)
+
+Für QNAP und Unraid gibt es keine Zusage. Nur der Selbsttest entscheidet. Docker
+Desktop (Windows, macOS) hat kein echtes Host-Netz und ist für Gateways
+ungeeignet.
+
+### Rechte in der compose-Datei
+
+Die aktuelle Vorlage enthält schon alle Rechte, die die späteren Bausteine
+brauchen. **Neue Rechte kommen nicht dazu.**
+
+```yaml
+    network_mode: host
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_ADMIN         # Tunnel, Adressen, Regeln
+      - NET_BIND_SERVICE  # Ports unter 1024 (DHCP: 67)
+      - NET_RAW           # VRRP, gratuitous ARP, DHCP
+      - SETGID
+      - SETUID
+```
+
+Meldet der Selbsttest „NET_RAW fehlt“ oder „NET_BIND_SERVICE fehlt“, ist die
+compose-Datei älter. Nimm die aktuelle aus dem Assistenten bzw. aus
+[Kapitel 6](06-gateway-aktualisieren.md) und erstelle den Container neu. Der
+Selbsttest ändert die compose-Datei nie selbst.
+
+### Einzelne Prüfungen abschalten
+
+Wer eine Prüfung nicht laufen lassen will, schaltet sie über eine Variable in
+der `gateway.env` (oder unter `environment:` in der compose-Datei) ab:
+
+```sh
+GC_SELFTEST_SKIP=dhcpServers        # nur die Anfrage „Wer vergibt Adressen?“
+GC_SELFTEST_SKIP=vip,dhcp           # mehrere, durch Komma getrennt
+GC_SELFTEST_SKIP=all                # alle neuen Prüfungen
+```
+
+Mögliche Namen: `routing`, `vip`, `dhcp`, `dhcpServers`. Die Prüfung der
+Notleitung selbst lässt sich nicht abschalten. Abgeschaltete Prüfungen
+erscheinen als „nicht prüfbar – abgeschaltet“.
+
+### Fehlersuche beim Selbsttest
+
+| Symptom | Ursache | Lösung |
+|---|---|---|
+| Alle neuen Bausteine „noch kein Ergebnis“, „Update nötig“ | Gateway älter als 1.55.0 | Gateway aktualisieren ([Kapitel 6](06-gateway-aktualisieren.md)). |
+| „Das Gateway hat noch kein Ergebnis gemeldet“ | Gateway gerade gestartet oder offline | 30 Sekunden warten. Ist es offline, erst die Verbindung reparieren. |
+| „Prüfung angefordert“ bleibt stehen | Gateway hat die Konfiguration noch nicht abgeholt | Gateway online? Reiter „Übersicht“ ansehen. Nach spätestens einer Minute holt es sie ab. |
+| „Erneut prüfen“ ist ausgegraut | Prüfung läuft gerade oder Gateway zu alt | Kurz warten bzw. aktualisieren. |
+| „nicht prüfbar – Zeit abgelaufen“ | Ein Befehl hing (z. B. eine stark belastete Firewall) | „Erneut prüfen“. Bleibt es dabei, das Protokoll ansehen (unten). |
+| DHCP „geht nicht: Port 67 ist belegt“, obwohl du keinen DHCP-Dienst kennst | NAS-Paket, Pi-hole, dnsmasq eines anderen Containers im Host-Netz | Auf dem Rechner `ss -lunp \| grep ':67 '` zeigt, wer den Port hält. |
+| „Wer vergibt heute Adressen?“ zeigt **mehrere** | zweiter DHCP-Server im Heimnetz | Den unerwünschten abschalten (häufig: Ersatzrouter nach Werksreset, siehe 8.2). |
+| Ergebnis passt nicht zur Plattform | Ergebnis vom letzten Start | „Erneut prüfen“. |
+
+**Protokoll des Gateways:** Jeder Lauf schreibt eine Zeile
+`platform check: done` mit dem Ergebnis je Baustein:
+
+```sh
+docker compose logs gateway 2>&1 | grep "platform check"   # Docker (im Ordner der compose-Datei)
+journalctl -u gatecontrol-gateway | grep "platform check"  # Proxmox LXC (nativ)
+```
+
+Auf Synology: Container Manager → „Container“ → Gateway-Container →
+„Protokoll“ → nach `platform check` suchen.
+
+Die Technik dahinter (jede Probe im Detail, Telemetrie-Felder) steht in
+[feature-platform-check.md](../feature-platform-check.md). Zum Nachprüfen von
+Hand auf Synology und Proxmox: [Testprotokoll](../testprotokoll-notleitung.md),
+Schritte 9 bis 13.
+
 ## Testen: So prüfst du, ob es funktioniert
 
-**Kurztest ohne Ausfall:** Reiter „Notleitung“ → **„Jetzt testen“**. Erwartet:
+**Kurztest ohne Ausfall:** Reiter „Notleitung & DHCP“ → **„Jetzt testen“**. Erwartet:
 „Letzter Test … · ok · … ms“, Abzeichen „Notleitung bereit“, im
 Ereignisprotokoll eine Zeile „Test · ok“.
 

@@ -47,6 +47,8 @@ router.use('/gateways', require('./gatewayRadio'));
 router.use('/gateways', require('./gatewayWlan'));
 // „Notleitung“: the tab of a gateway (admin session only, routes/api/gatewayUplink.js)
 router.use('/gateways', require('./gatewayUplink'));
+// „Was dieses Gateway kann“: the self-test of a gateway and of all gateways (routes/api/gatewayPlatform.js)
+router.use('/gateways', require('./gatewayPlatform'));
 // phase 3c, step 4: the cameras of a gateway (admin session only, routes/api/gatewayCameras.js)
 router.use('/gateways', require('./gatewayCameras'));
 router.use('/gateways', require('./gatewayLocations').gatewayRouter);

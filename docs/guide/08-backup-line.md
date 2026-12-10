@@ -32,9 +32,9 @@ not need it.
 
 ## Requirements
 
-- A gateway with version **1.54.0** or newer. In the tab **"Backup line"**,
+- A gateway with version **1.54.0** or newer. In the tab **"Backup line & DHCP"**,
   "What this gateway can do" tells whether it works on your platform (the
-  gateway's self-test).
+  gateway's self-test, see [What my gateway can do](#what-my-gateway-can-do-self-test)).
 - An **LTE or 5G router** with at least one LAN port whose web interface lets you
   set:
   - a **fixed LAN address** of the router,
@@ -148,7 +148,7 @@ your other devices have internet as usual.
 
 ### 8.4 Switch the backup line on in GateControl
 
-1. "Gateways" → your gateway → tab **"Backup line"**.
+1. "Gateways" → your gateway → tab **"Backup line & DHCP"**.
 2. Under **"What this gateway can do"**, "Backup line for its own tunnel" must
    be ticked. If a reason is shown, read [Troubleshooting](#troubleshooting).
 3. Card **"Settings"**:
@@ -211,7 +211,7 @@ only (router answers) does not raise it.
 
 ## Data usage and costs
 
-The values are estimates. The tab "Backup line" shows the real figures
+The values are estimates. The tab "Backup line & DHCP" shows the real figures
 ("Volume (month)", "Today").
 
 | Item | Standby (landline works) | Backup mode (per day) |
@@ -262,7 +262,7 @@ Watch out for:
 ## Platforms
 
 Whether it works is shown by the gateway's **self-test** in the tab "Backup
-line". The table says what to expect.
+line & DHCP". The table says what to expect.
 
 | Platform | Backup line | Notes |
 |---|---|---|
@@ -277,9 +277,251 @@ line". The table says what to expect.
 For Synology and Proxmox there is a [test protocol](../testprotokoll-notleitung.md)
 (German) to check beforehand whether your platform can do it.
 
+## What my gateway can do (self-test)
+
+The backup line is the first building block. Later GateControl can take over
+more in the home network: **handing out addresses (DHCP)** and, for selected
+devices, a **router address** that forwards over the backup router during a
+landline outage ("house failover"). Whether that works on your gateway depends
+on the platform: a Raspberry Pi, a NAS, Proxmox or another Linux machine come
+with different kernels, permissions and firewalls.
+
+That is why **every gateway checks for itself** what works on it and reports it
+to the server. You see the result before you switch anything on. Nothing is
+switched on by the check: in this version there is only the display.
+
+### Where do I see it?
+
+- "Gateways" → your gateway → tab **"Backup line & DHCP"** → card **"What this
+  gateway can do"**. Every building block is listed with its result, the reason
+  and what to do, followed by "Who hands out addresses today?", when it was last
+  checked and the button **"Check again"**.
+- Further down in the same tab: **"All gateways: what they can do"**. The table
+  shows all gateways grouped by home network. It is the basis for assigning the
+  roles later (who does DHCP, who holds the router address, who is standby).
+- The card **"DHCP and house failover"** is greyed out and says "comes with a
+  later version". There is nothing to set there yet.
+
+### When does the gateway check?
+
+- **At every start**, so also after every update (about 15 seconds after the
+  start, once the network is up).
+- On request with **"Check again"**. The gateway gets the order with its next
+  configuration (right away) and checks everything again, the backup line
+  included. That usually takes less than 10 seconds. Useful after you changed
+  something, e.g. the compose file or a service on the NAS.
+
+The button needs gateway version **1.55.0** or newer. Older gateways show
+"update needed".
+
+### What is checked?
+
+| Building block | What the gateway checks | What for later |
+|---|---|---|
+| **Backup line for its own tunnel** | policy routing with its own table, the home network interface, the tunnel, the data counter (the test of step 1) | backup line |
+| **Forwarding with NAT** | whether forwarding (`ip_forward`) is on or could be switched on, policy routing with its own table, MASQUERADE with the gateway's iptables (otherwise nftables), whether the host firewall blocks forwarding | house failover: get devices online over the backup router |
+| **Floating router address (VRRP)** | keepalived present, the `NET_RAW` capability (VRRP and "gratuitous ARP"), setting and removing an additional address, multicast for VRRP | a router address that moves to the other gateway when one fails |
+| **DHCP server in the home network** | port 67 free and openable, broadcasts, the `NET_RAW` capability; whether the DHCP server (Kea) is already there | handing out addresses in the home network |
+| **Who hands out addresses today?** | one careful request to the DHCP server in the home network (see below) | basis for the later switch-over |
+
+### What does the self-test change? Nothing permanently.
+
+- **Test rules and test addresses** are removed at once. They use addresses
+  from ranges reserved for documentation that never occur in a home network,
+  and a separate test table GateControl does not use otherwise.
+- The test chain for NAT is **not jumped to from any chain** and deleted right
+  away. If the NAT table is missing, the self-test does **not** create it (it
+  would stay loaded until the next reboot) but uses a separate nftables test
+  table and deletes it afterwards.
+- **Forwarding (`ip_forward`) is only read**, never set.
+- The additional address only applies to the gateway itself (`scope host`) and
+  is gone after a split second. **No VRRP packet** and no ARP is sent.
+- Port 67 is opened only briefly. The gateway **does not answer** requests from
+  devices and hands out no address.
+- Every check has a time limit. If it runs out or the gateway is shutting down,
+  it takes back everything the check had set. Even after a crash, the next
+  start removes any leftovers.
+- **The compose file, the Pi image and the Proxmox installer stay unchanged.**
+  If a building block needs more permissions, the self-test says exactly that
+  instead of changing it behind your back.
+
+### What do the results mean?
+
+| Display | Meaning |
+|---|---|
+| ✓ **works** | The building block is possible on this gateway. Below it says with what (e.g. "MASQUERADE with iptables (legacy)"). |
+| – **does not work** | The building block is not possible here. Below are the **reason** and **what to do**. |
+| ? **cannot be checked** | The self-test could not find out without changing something permanently or sending data that could disturb. Reason and what to do are shown below. |
+| · **no result yet** | The gateway has not reported anything yet (just started, offline or too old). |
+
+Grey rows such as **"DHCP high availability … comes with a later version"**
+are building blocks that come with DHCP. With only one gateway the floating
+router address also says "needs a second gateway in the home network": an
+address that moves to the other gateway needs another gateway.
+
+### Who hands out addresses today?
+
+If GateControl is to take over DHCP later, it has to be clear who does it
+today, usually the home router. The gateway asks **once, carefully**: it sends
+a **DHCP information request (DHCPINFORM)**. With it, a device that already has
+its address only asks for settings. A DHCP server answers it **but hands out no
+address** and creates nothing. Windows Server detects foreign DHCP servers the
+same way.
+
+| Display | Meaning |
+|---|---|
+| **home router** | The home router (default gateway) hands out the addresses. The normal case. |
+| **please check** – "another device (maker)" | Not the home router but e.g. a NAS, a Pi-hole or a second router hands out the addresses. The maker comes from the MAC address. |
+| **several** | More than one DHCP server answers. That leads to wrong addresses, e.g. when the backup router does DHCP again after a factory reset. Fix it quickly (see 8.2). |
+| **unknown** – "No answer" | Nobody answered. Some routers do not answer this request. That does not mean there is no DHCP server. |
+| "Cannot be checked: port 68 belongs to the DHCP client …" | The machine gets its own address by DHCP. Then the self-test leaves the port alone. The home router's interface also shows who hands out addresses. |
+
+The DHCP servers' addresses are not sent to the server. Only whether it is the
+home router, and the maker, are reported.
+
+### Typical reasons per platform
+
+#### Raspberry Pi (Pi image)
+
+The Pi image brings everything: permissions, keepalived, iptables, nftables.
+Usually all building blocks show "works".
+
+- **DHCP: "Port 67 is taken"** – a DHCP service runs on the Pi (e.g. Pi-hole
+  with DHCP or dnsmasq). Switch it off only when GateControl is to take over
+  DHCP later.
+- **Pi 3B+:** everything works, but the network sits on the USB 2 bus. As a
+  standby or in a household with one gateway and few devices that is fine.
+
+#### Synology DSM
+
+- **DHCP: "Port 67 is taken"** – the NAS runs the **"DHCP Server"** package or
+  the DHCP server of a network interface ("Control Panel" → "Network" →
+  "Network Interface" → "Edit"). No rush: switch it off only when GateControl
+  takes over DHCP later.
+- **Forwarding: "Policy routing is not available"** – older DSM kernels have no
+  policy routing. Update DSM. If it still does not work, another gateway (e.g. a
+  Pi) takes this role.
+- **Forwarding: "The NAT table is missing" / "MASQUERADE is missing"** – DSM
+  (kernel 4.4) only knows legacy iptables, which is exactly what the gateway
+  image brings. With Container Manager running, the NAT modules are usually
+  loaded.
+- **Forwarding: "ip_forward is off on the host"** – with Container Manager it is
+  usually on. Otherwise create a task "at boot-up" as root in DSM's "Task
+  Scheduler": `sysctl -w net.ipv4.ip_forward=1`.
+- **Floating router address:** with Open vSwitch it sits on `ovs_eth0`; the
+  gateway finds that itself. The DSM firewall must not block VRRP (protocol 112)
+  between the gateways. That can only be checked with a real switch-over and is
+  part of the [test protocol](../testprotokoll-notleitung.md) (German).
+- **Permissions:** if `NET_RAW` or `NET_BIND_SERVICE` is missing, the compose
+  file comes from an old template. Recreate the project in Container Manager
+  with the current compose file ([chapter 6](06-updating-a-gateway.md#63-synology-renewing-the-compose-file)).
+
+#### Proxmox LXC (native installer)
+
+The gateway runs in the container as root without Docker.
+
+- **Floating router address: "keepalived is not installed"** – the installer
+  does not bring it. Run `apt install keepalived` in the container. The service
+  stays off; GateControl starts it only with a later version.
+- **Hint "Proxmox: IP filter or MAC filter"** – if "IP filter" is on in the
+  firewall of the container's network device, it blocks the floating address.
+  That cannot be checked without a real switch-over. For the later function,
+  switch "IP filter" off or allow the address there.
+- **Forwarding: "NAT table missing", "MASQUERADE missing" or "not loaded yet"**
+  – an LXC container cannot load kernel modules. Run
+  `modprobe iptable_nat nft_masq` on the **Proxmox host**, add them permanently
+  to `/etc/modules`, then "Check again".
+- **Forwarding: hint "Forwarding is still off"** – in LXC the gateway may set
+  `ip_forward` itself later. Nothing to do.
+
+#### Proxmox VM, Linux with Docker (Debian, Ubuntu, …)
+
+- **DHCP: "Port 67 is taken"** – a DHCP service already runs on the machine
+  (e.g. `dnsmasq`, `isc-dhcp-server`, Pi-hole, a container with DHCP). Stop it
+  or plan another gateway for DHCP.
+- **Forwarding: hint "FORWARD: DROP"** – Docker blocks forwarded packets by
+  default. The later version adds its own rules for it. Nothing to do.
+- **Hint "Virtual machine: spoofing protection"** – hypervisors (Proxmox
+  firewall, VMware, Hyper-V) can block VRRP and foreign MAC/IP addresses. For
+  the later function allow "MAC address spoofing" or "promiscuous mode" there.
+- **A VM in NAT mode** is not supported today either. The gateway needs a bridge
+  into the home network.
+
+#### Others (QNAP, Unraid, Docker Desktop)
+
+There is no promise for QNAP and Unraid; only the self-test decides. Docker
+Desktop (Windows, macOS) has no real host network and is not suited for
+gateways.
+
+### Permissions in the compose file
+
+The current template already contains every permission the later building
+blocks need. **No new permissions are added.**
+
+```yaml
+    network_mode: host
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_ADMIN         # tunnel, addresses, rules
+      - NET_BIND_SERVICE  # ports below 1024 (DHCP: 67)
+      - NET_RAW           # VRRP, gratuitous ARP, DHCP
+      - SETGID
+      - SETUID
+```
+
+If the self-test reports "NET_RAW is missing" or "NET_BIND_SERVICE is
+missing", the compose file is older. Take the current one from the assistant or
+from [chapter 6](06-updating-a-gateway.md) and recreate the container. The
+self-test never changes the compose file itself.
+
+### Switching single checks off
+
+To keep a check from running, switch it off with a variable in `gateway.env`
+(or under `environment:` in the compose file):
+
+```sh
+GC_SELFTEST_SKIP=dhcpServers        # only the request "who hands out addresses?"
+GC_SELFTEST_SKIP=vip,dhcp           # several, separated by commas
+GC_SELFTEST_SKIP=all                # all new checks
+```
+
+Possible names: `routing`, `vip`, `dhcp`, `dhcpServers`. The check of the
+backup line itself cannot be switched off. Switched-off checks show as "cannot
+be checked – switched off".
+
+### Troubleshooting the self-test
+
+| Symptom | Cause | Solution |
+|---|---|---|
+| All new building blocks "no result yet", "update needed" | gateway older than 1.55.0 | Update the gateway ([chapter 6](06-updating-a-gateway.md)). |
+| "The gateway has not reported a result yet" | gateway just started or offline | Wait 30 seconds. If it is offline, fix the connection first. |
+| "Check requested" stays | the gateway has not fetched its configuration yet | Is the gateway online? See the tab "Overview". It fetches it within a minute at the latest. |
+| "Check again" is greyed out | a check is running or the gateway is too old | Wait a moment or update. |
+| "cannot be checked – took too long" | a command hung (e.g. a heavily loaded firewall) | "Check again". If it stays, look at the log (below). |
+| DHCP "does not work: port 67 is taken" although you know of no DHCP service | NAS package, Pi-hole, dnsmasq of another container in the host network | On the machine, `ss -lunp \| grep ':67 '` shows who holds the port. |
+| "Who hands out addresses today?" shows **several** | a second DHCP server in the home network | Switch off the unwanted one (often: the backup router after a factory reset, see 8.2). |
+| Result does not fit the platform | result from the last start | "Check again". |
+
+**Gateway log:** every run writes a line `platform check: done` with the
+result per building block:
+
+```sh
+docker compose logs gateway 2>&1 | grep "platform check"   # Docker (in the compose file's folder)
+journalctl -u gatecontrol-gateway | grep "platform check"  # Proxmox LXC (native)
+```
+
+On Synology: Container Manager → "Container" → gateway container → "Log" →
+search for `platform check`.
+
+The technical details (every probe, telemetry fields) are in
+[feature-platform-check.md](../feature-platform-check.md). To check by hand on
+Synology and Proxmox: [test protocol](../testprotokoll-notleitung.md) (German),
+steps 9 to 13.
+
 ## Testing: how to check that it works
 
-**Quick test without an outage:** tab "Backup line" → **"Test now"**. Expected:
+**Quick test without an outage:** tab "Backup line & DHCP" → **"Test now"**. Expected:
 "Last test … · ok · … ms", badge "Backup line ready", a row "Test · ok" in the
 event log.
 

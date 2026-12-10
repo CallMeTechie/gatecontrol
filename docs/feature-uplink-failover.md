@@ -208,9 +208,10 @@ telemetry.uplink: {                                   // nie eine Adresse
 }
 ```
 
-`platformCheck` ist die gemeinsame Grundlage der späteren Schritte: weitere
-Fähigkeiten (`routing`, `vip`, `dhcp`, `dhcp-ha`) kommen mit eigenem Eintrag
-dazu. Der Server übernimmt nur bekannte Werte (`statusOf`, `platformOf`).
+`platformCheck` ist die gemeinsame Grundlage der späteren Schritte. Schritt 2
+ergänzt `routing`, `vip`, `dhcp` und den Hinweis `dhcpServers` samt „Erneut
+prüfen“ (Fähigkeit `platform-check`): [feature-platform-check.md](feature-platform-check.md).
+Der Server übernimmt nur bekannte Werte (`statusOf`, `platformOf`).
 
 **Selbsttest** (beim Start, ohne Wirkung auf das Netz): `wg show` (Tunnel da?),
 Prüfregel `from 192.0.2.254/32 lookup 7302` und Prüfroute
@@ -278,11 +279,12 @@ Gateway `uplink`: `null` (aus) oder `{ state: 'backup'│'ready'│'down'│'unk
 
 ### Portal
 
-* Reiter **„Notleitung“** (`#gw/<id>/lte`) direkt nach „Internet“: Hinweis
+* Reiter **„Notleitung & DHCP“** (`#gw/<id>/lte`, bis Schritt 2 „Notleitung“) direkt nach „Internet“: Hinweis
   „Festnetz weg – Notleitung aktiv“ mit Weg (Gateway → Ersatzrouter → Server),
   Karte „Notleitung“ (Schalter „Ersatzleitung verwenden“, Zustand, Ersatzrouter,
   Geräte-Adapter „keiner (nur Wegprüfung)“, letzter Test, Volumen mit Balken,
-  „Jetzt testen“), Karte „Was dieses Gateway kann“ (Selbsttest mit Grund),
+  „Jetzt testen“), Karte „Was dieses Gateway kann“ (Selbsttest mit Grund, ab Schritt 2 alle Bausteine:
+  [feature-platform-check.md](feature-platform-check.md)),
   Karte „Einstellungen“ mit Kurzhilfe je Feld und Verweis aufs Handbuch, Karte
   „Heimnetz“ (ab 2 Gateways), Grenzen, Ereignisprotokoll.
 * Abzeichen in Gateway-Liste und Kopf der Detailseite: **„Notleitung bereit“**

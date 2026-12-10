@@ -10057,6 +10057,34 @@ a.lg-ev-msg:hover{color:var(--teal)}
 .gwu-log .tag{white-space:normal}
 .gwu-strips{display:flex; flex-direction:column; gap:8px; margin:0 0 14px}
 .gwu-strip{display:flex; flex-wrap:wrap; align-items:center; gap:8px 14px; padding:10px 14px; border-radius:12px; border:1px solid var(--amber-bd); background:var(--amber-bg); font-size:13.5px}
+/* „Was dieses Gateway kann“ (gateway-platform.js, docs/feature-platform-check.md) */
+.gpc-list{list-style:none; margin:4px 0 0; padding:0}
+.gpc-row{display:grid; grid-template-columns:22px minmax(0,1fr); gap:8px; padding:8px 0; border-bottom:1px dashed var(--border-light); font-size:13px}
+.gpc-row:last-child{border-bottom:0}
+.gpc-main{min-width:0; display:flex; flex-direction:column; gap:3px}
+.gpc-head{display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px 10px}
+.gpc-t{font-weight:700; overflow-wrap:anywhere}
+.gpc-d{margin:0; font-size:12.5px; line-height:1.45; overflow-wrap:anywhere}
+.gpc-why{color:var(--text-2)}
+.gpc-fix strong{font-weight:700}
+.gpc-hint,.gpc-muted{color:var(--text-muted)}
+.gpc-ic{font-weight:800; text-align:center}
+.gpc-ic-ok{color:var(--green)}
+.gpc-ic-no{color:var(--red)}
+.gpc-ic-untestable{color:var(--amber)}
+.gpc-ic-unknown{color:var(--text-muted)}
+.gpc-later{opacity:.7}
+.gpc-servers{display:flex; flex-direction:column; gap:4px; margin-top:10px; padding-top:10px; border-top:1px solid var(--border-light)}
+.gpc-srv{list-style:none; margin:2px 0; padding:0; display:flex; flex-wrap:wrap; gap:6px}
+.gpc-run{margin-top:10px; font-weight:600}
+.gpc-off{opacity:.75}
+.gpc-off .gwe-top h3{color:var(--text-2)}
+.gpc-wrap{margin-top:8px}
+.gpc-table caption{caption-side:top; text-align:left; font-weight:700; font-size:12.5px; padding:4px 0}
+.gpc-table th[scope=row]{font-weight:600; text-align:left; overflow-wrap:anywhere}
+.gpc-table td{white-space:nowrap}
+.gpc-table tr.gpc-self th[scope=row] a{font-weight:800}
+@media (max-width:640px){ .gpc-cell-t{display:none} }
 .gwl-stick{display:flex; flex-direction:column; gap:2px; margin:6px 0; overflow-wrap:anywhere}
 .gwl-h4{margin:12px 0 0; font-size:14px}
 .gwr-body{display:flex; flex-direction:column; gap:8px}

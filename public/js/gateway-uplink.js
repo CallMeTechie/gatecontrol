@@ -1,8 +1,9 @@
 'use strict';
 
-// Gateway detail › tab "Notleitung" (docs/feature-uplink-failover.md): the backup line of this gateway over
-// any LTE/5G router in the home network — state ("Notleitung bereit" / "über LTE"), the backup router, the
-// last test, the data volume, what this gateway can do (self-test), the settings with short help and the
+// Gateway detail › tab "Notleitung & DHCP" (docs/feature-uplink-failover.md): the backup line of this gateway
+// over any LTE/5G router in the home network — state ("Notleitung bereit" / "über LTE"), the backup router, the
+// last test, the data volume, what this gateway can do (self-test, gateway-platform.js), the greyed card of
+// the later DHCP / house failover, the settings with short help, the overview of all gateways and the
 // event log. gateway-edge.js builds the tab bar and hands the tab to this module. Data: the admin API
 // /api/v1/gateways/:id/uplink (session + CSRF, routes/api/gatewayUplink.js).
 //
@@ -80,8 +81,14 @@
     U.restoreFocus(cur.box, fk);
   }
   function badges(id) { if (E.fillBadges) E.fillBadges(document, id); }
+  // „Was dieses Gateway kann“ and the overview of all gateways (gateway-platform.js)
+  const P = window.GCGatewayPlatform || null;
+  function reloadPlatform(id) {
+    if (!P) return Promise.resolve();
+    return Promise.all([P.load(id, true), P.loadOverview(true)]).catch(() => {});
+  }
   function reload(id) {
-    return Promise.all([load(id, true), loadLog(id, false)]).then(() => { redraw(); badges(id); }, () => redraw());
+    return Promise.all([load(id, true), loadLog(id, false), reloadPlatform(id)]).then(() => { redraw(); badges(id); }, () => redraw());
   }
   // every 10 s while the tab is open: the gateway checks at that pace
   function schedule() {
@@ -292,10 +299,13 @@
     nodes.push(h('p', { class: 'gwe-d gwu-lead' }, [t('gwu.lead'), ' ', U.guide('feat.uplink')]));
     const hr = hero(d);
     if (hr) nodes.push(hr);
-    nodes.push(h('div', { class: 'gwl-grid gwu-grid' }, [stateCard(cur.g, d), capCard(cur.g, d)]));
+    nodes.push(h('div', { class: 'gwl-grid gwu-grid' }, [stateCard(cur.g, d), P ? P.capCard(cur.g) : capCard(cur.g, d)]));
+    // DHCP und Haus-Failover: a later version (greyed, as the design says for this step)
+    if (P) nodes.push(P.houseCard(cur.g));
     nodes.push(settingsCard(cur.g, d));
     const home = homeCard(cur.g, d);
     if (home) nodes.push(home);
+    if (P) nodes.push(P.overviewCard(cur.g));
     nodes.push(U.note('info', [h('strong', { text: t('gwu.limits.title') }), ' ', t('gwu.limits.text'), ' ', U.guide('feat.uplink')]));
     nodes.push(logCard(cur.g, d));
     cur.box.replaceChildren(...nodes);
@@ -317,6 +327,7 @@
     cur = { box, g, tab, ctx: ctx || {} };
     if (!same) entry(g.peer_id).form = null;
     box.classList.add('gwe-panel', 'gwu-panel');
+    if (P) P.onChange(redraw);
     draw();
     Promise.all([load(g.peer_id, false), loadLog(g.peer_id, false)]).then(() => { redraw(); badges(g.peer_id); schedule(); }, () => redraw());
   }
