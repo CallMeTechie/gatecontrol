@@ -27,7 +27,8 @@ const KEEP_MS = 24 * 60 * 60 * 1000;
 const MAX_ROWS = 5000;
 const EVENTS_DEFAULT = 100;
 const EVENTS_MAX = 500;
-const KINDS = ['attack', 'outage', 'deauth', 'sensor'];
+// line: landline gone (cause "router", services/uplinkFailover.js) and watched devices gone within ± 2 min
+const KINDS = ['attack', 'outage', 'deauth', 'sensor', 'line'];
 
 class HomeAlarmError extends Error {
   constructor(code, message) { super(message || code); this.code = code; }
@@ -53,7 +54,7 @@ function kindOf(inc) {
     if (r && KINDS.includes(r.kind)) return r.kind;
   } catch { /* table missing: computed below */ }
   const d = inc.data || {};
-  if (inc.level === 'high') return 'attack';
+  if (inc.level === 'high') return d.line && !d.deauth ? 'line' : 'attack';
   return d.deauth && !d.maxDown && !count(d.down) ? 'deauth' : 'outage';
 }
 
@@ -112,7 +113,7 @@ function record(inc, type, kind, now = Date.now()) {
   }
 }
 
-/** wlanGuard.announce() / onSensorDown(): a new incident or a higher level. kind: attack | outage | deauth | sensor */
+/** wlanGuard.announce() / onSensorDown(): a new incident or a higher level. kind: attack | outage | deauth | sensor | line */
 function raised(inc, kind, now) { return record(inc, 'raised', kind, now); }
 
 /** wlanGuard.finish(): the all-clear of an incident. */

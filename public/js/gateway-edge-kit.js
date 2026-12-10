@@ -16,7 +16,8 @@
   // 'features': tab "Funktionen" — the switches of the gateway (public/js/gateway-net.js)
   // 'radio' (phase 3c, step 2): tab "Funk" (public/js/gateway-radio.js)
   // 'wlan': tab "WLAN-Wächter" (Hausalarm, public/js/gateway-wlan.js)
-  const TABS = ['overview', 'features', 'net', 'inet', 'dns', 'cache', 'radio', 'wlan', 'edge', 'mqtt'];
+  // 'lte': „Notleitung“ (gateway-uplink.js), after „Internet“ as in the approved mockup
+  const TABS = ['overview', 'features', 'net', 'inet', 'lte', 'dns', 'cache', 'radio', 'wlan', 'edge', 'mqtt'];
 
   /**
    * #gw/<id>[/<tab>] → { id, tab } (tab 'overview' when absent or unknown); null for any other hash.

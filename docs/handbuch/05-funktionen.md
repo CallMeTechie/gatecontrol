@@ -955,6 +955,13 @@ möglich, WPA3 ein und schließe das Gateway per Kabel an. Fällt das Internet z
 Hause aus, kommt keine WLAN-Warnung heraus, nur „Gateway offline“ – dort steht
 dann der Hinweis „WLAN-Wächter kann nicht melden“.
 
+## Notleitung
+
+**Wofür:** Fällt das Festnetz aus, hält das Gateway seine Verbindung zum Server
+über einen LTE- oder 5G-Router im Heimnetz. Alarme kommen weiter an. Reiter
+**„Notleitung“** des Gateways, standardmäßig aus. Einrichtung, Ablauf, Kosten und
+Fehlersuche: [Kapitel 8](08-notleitung.md).
+
 ## Lokale KI
 
 **Wofür:** Ein KI-Modell im Heimnetz statt in der Cloud. Drive und Mail fassen

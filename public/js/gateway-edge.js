@@ -393,6 +393,8 @@
       if (which === 'radio') { if (window.GCGatewayRadio && window.GCGatewayNet) window.GCGatewayRadio.badge(b, id, window.GCGatewayNet.features(id)); return; }
       // tab "WLAN-Wächter" (Hausalarm, gateway-wlan.js)
       if (which === 'wlan') { if (window.GCGatewayWlan) window.GCGatewayWlan.badge(b, id); return; }
+      // tab "Notleitung" (gateway-uplink.js)
+      if (which === 'lte') { if (window.GCGatewayUplink) window.GCGatewayUplink.badge(b, id); return; }
       b.replaceChildren();
       b.className = 'gwe-tab-badge';
       if (!d) return;
@@ -1300,6 +1302,17 @@
       return;
     }
     if (window.GCGatewayWlan) window.GCGatewayWlan.unmount();
+    // tab "Notleitung" lives in gateway-uplink.js
+    if (tab === 'lte' && window.GCGatewayUplink) {
+      cur = null;
+      if (window.GCGatewayNet) window.GCGatewayNet.unmount();
+      if (window.GCGatewayHome) window.GCGatewayHome.unmount();
+      window.GCGatewayUplink.mount(box, g, tab, ctx || {});
+      if (window.GCGatewayNet) window.GCGatewayNet.prefetch(g);
+      load(g.peer_id, false).then(() => fillBadges(document, g.peer_id), () => {});
+      return;
+    }
+    if (window.GCGatewayUplink) window.GCGatewayUplink.unmount();
     if ((tab === 'dns' || tab === 'cache') && window.GCGatewayHome) {
       cur = null;
       if (window.GCGatewayNet) window.GCGatewayNet.unmount();
@@ -1319,8 +1332,9 @@
     if (window.GCGatewayNet) window.GCGatewayNet.prefetch(g);
     if (window.GCGatewayHome) window.GCGatewayHome.prefetch(g);
     if (window.GCGatewayWlan) window.GCGatewayWlan.prefetch(g);
+    if (window.GCGatewayUplink) window.GCGatewayUplink.prefetch(g);
   }
-  function unmount() { cur = null; if (window.GCGatewayNet) window.GCGatewayNet.unmount(); if (window.GCGatewayHome) window.GCGatewayHome.unmount(); if (window.GCGatewayRadio) window.GCGatewayRadio.unmount(); if (window.GCGatewayWlan) window.GCGatewayWlan.unmount(); }
+  function unmount() { cur = null; if (window.GCGatewayNet) window.GCGatewayNet.unmount(); if (window.GCGatewayHome) window.GCGatewayHome.unmount(); if (window.GCGatewayRadio) window.GCGatewayRadio.unmount(); if (window.GCGatewayWlan) window.GCGatewayWlan.unmount(); if (window.GCGatewayUplink) window.GCGatewayUplink.unmount(); }
 
   // Building blocks shared with the tabs "Netzwerk" / "Internet" (gateway-net.js)
   const ui = { t, api, errText, icon, tag, card, note, guide, chip, switchBtn, fmtTime, fmtDate, openDialog, errorBox, showErr, bigNote, whatsNew, restoreFocus, focusKey, toast, copyBtn, LANG };

@@ -45,6 +45,8 @@ router.use('/gateways', require('./gatewayHome'));
 router.use('/gateways', require('./gatewayRadio'));
 // „WLAN-Wächter“ (Hausalarm): the tab of a gateway (admin session only, routes/api/gatewayWlan.js)
 router.use('/gateways', require('./gatewayWlan'));
+// „Notleitung“: the tab of a gateway (admin session only, routes/api/gatewayUplink.js)
+router.use('/gateways', require('./gatewayUplink'));
 // phase 3c, step 4: the cameras of a gateway (admin session only, routes/api/gatewayCameras.js)
 router.use('/gateways', require('./gatewayCameras'));
 router.use('/gateways', require('./gatewayLocations').gatewayRouter);

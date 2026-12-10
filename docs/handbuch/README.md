@@ -16,8 +16,9 @@ Möglichkeit, Befehle in ein Terminal zu kopieren.
 5. [Funktionen der Heim-Gateways](05-funktionen.md) – Netzwerk-Wächter, Internetqualität, Anwesenheit, USV, DNS-Filter, DNS-Schutz für VPN-Geräte, Zwischenspeicher.
 6. [Bestehendes Gateway aktualisieren](06-gateway-aktualisieren.md) – alte Compose-Datei auf den aktuellen Stand bringen.
 7. [FAQ und Fehlerbehebung](07-faq.md) – typische Meldungen und ihre Lösung.
+8. [Notleitung](08-notleitung.md) – Ersatz-Internet über einen LTE-/5G-Router: Einrichtung, Ablauf bei einem Ausfall, Datenverbrauch, Testen, Fehlersuche.
 
-Die Kapitel 3 bis 7 (alles rund um die Gateways) findest du auch direkt in
+Die Kapitel 3 bis 8 (alles rund um die Gateways) findest du auch direkt in
 GateControl: im Gateway unter „Mehr“ → **„Handbuch“**, mit
 Inhaltsverzeichnis. Daneben zeigt **„Versionen“**, was sich in jeder
 Gateway-Version geändert hat ([3.8](03-gateway-einrichten.md#38-versionen-und-handbuch)).

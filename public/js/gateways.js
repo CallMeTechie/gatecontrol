@@ -37,6 +37,8 @@
   var last = [], latest = '', openId = null, openPool = null, routed = false;
   // Pools on this page (gateway-pool-kit.js: pure rules, gateway-pools-ui.js: views and dialogs)
   var PK = window.GCGatewayPoolKit;
+  // „Notleitung“: badge and the strip of a home network on the backup line (gateway-uplink-kit.js)
+  var UK = window.GCGatewayUplinkKit;
   var P = window.GCGatewayPools;
   // Gateway-Standorte (gateway-locations.js): dialogs, sections per location, tags
   var L = window.GCGatewayLocations;
@@ -274,6 +276,13 @@
       var wt = el('span', 'tag tag-' + wb.tone + ' tag-dot gw-wlan-badge', T(wb.key, 'WLAN-Wache'));
       wt.title = T(wb.hint, ''); wt.dataset.wlanGuard = g.wlan_guard.state;
       wrap.appendChild(wt);
+    }
+    // badge "Notleitung bereit" / "über LTE" (gateway-uplink-kit.js): only while the backup line is switched on
+    var ub = UK ? UK.listBadge(g.uplink) : null;
+    if (ub) {
+      var ut = el('span', 'tag tag-' + ub.tone + (ub.dot ? ' tag-dot' : '') + ' gw-uplink-badge', T(ub.key, ''));
+      ut.title = T(ub.hint, ''); ut.dataset.uplink = g.uplink.state;
+      wrap.appendChild(ut);
     }
     var zr = zigbeeRadio(t);
     if (zr) { var zt = el('span', 'tag tag-blue gw-radio', zr); wrap.appendChild(zt); }
@@ -586,6 +595,13 @@
       var wth = tagEl(wbh.tone, T(wbh.key, 'WLAN-Wache'), true);
       wth.title = T(wbh.hint, ''); wth.dataset.wlanGuard = g.wlan_guard.state; wth.classList.add('gw-wlan-head');
       chips.appendChild(wth);
+    }
+    // badge "Notleitung bereit" / "über LTE", as on the fleet card
+    var ubh = UK ? UK.listBadge(g.uplink) : null;
+    if (ubh) {
+      var uth = tagEl(ubh.tone, T(ubh.key, ''), ubh.dot);
+      uth.title = T(ubh.hint, ''); uth.dataset.uplink = g.uplink.state; uth.classList.add('gw-uplink-head');
+      chips.appendChild(uth);
     }
     var setupDone = !!tel0.state_dir_writable;
     chips.appendChild(tagEl(setupDone ? 'green' : 'amber', T(setupDone ? 'gwp.head.au_on' : 'gwp.head.au_off'), true));
@@ -1492,12 +1508,12 @@
     if (location.hash) history.replaceState(null, '', location.pathname + location.search);
     showFleet();
   }
-  var TAB_NAMES = ['features', 'net', 'inet', 'dns', 'cache', 'radio', 'wlan', 'edge', 'mqtt'];
+  var TAB_NAMES = ['features', 'net', 'inet', 'lte', 'dns', 'cache', 'radio', 'wlan', 'edge', 'mqtt'];
   function route() {
     var h = location.hash || '';
     var dm = DOCS && docsView ? DOCS.parseHash(h) : null;
     if (dm) { showDocs(dm); return; }
-    // #gw/<id>, #gw/<id>/features, …/net, …/inet, …/dns, …/cache, …/radio, …/wlan, …/edge, …/mqtt (an unknown tab shows the overview)
+    // #gw/<id>, #gw/<id>/features, …/net, …/inet, …/lte, …/dns, …/cache, …/radio, …/wlan, …/edge, …/mqtt (an unknown tab shows the overview)
     var m = h.match(/^#gw\/([^/]+)(?:\/([a-z]+))?$/);
     if (m) {
       var tabName = TAB_NAMES.indexOf(m[2]) >= 0 ? m[2] : 'overview';
@@ -1677,6 +1693,7 @@
     }
     tiles.push(kpi('warn', upd, T('gateways.kpi_update', 'Update')));
     kpis.replaceChildren.apply(kpis, tiles);
+    uplinkStrips();
     grid.replaceChildren.apply(grid, last.length ? fleet() : [emptyFleet()]);
     if (pendingDetail && last.some(function (x) { return String(x.peer_id) === pendingDetail; })) { showDetail(pendingDetail, pendingTab); return; }
     if (!routed) { routed = true; route(); }
@@ -1686,6 +1703,25 @@
       var dg = last.find(function (x) { return String(x.peer_id) === docsId; });
       if (dg) DOCS.update({ gateway: dg, latest: latest }); else goFleet();
     }
+  }
+  // „Festnetz weg seit … · Notleitung aktiv seit … · n Gateways über LTE“ — one strip per home network
+  function uplinkStrips() {
+    var box = document.getElementById('gw-uplink-strips');
+    if (!box) {
+      box = el('div', 'gwu-strips'); box.id = 'gw-uplink-strips';
+      if (grid && grid.parentNode) grid.parentNode.insertBefore(box, grid);
+    }
+    var list = UK ? UK.strips(last) : [];
+    box.hidden = !list.length;
+    box.replaceChildren.apply(box, list.map(function (s) {
+      var row = el('div', 'gwu-strip');
+      row.setAttribute('role', 'status'); row.dataset.uplinkHome = s.home;
+      row.appendChild(el('b', null, T('gwp.uplink.strip_title', 'Festnetz weg')));
+      if (s.lostAt) row.appendChild(el('span', null, TT('gwp.uplink.strip_lost', { at: clockTime(s.lostAt) })));
+      if (s.since) row.appendChild(el('span', null, TT('gwp.uplink.strip_since', { at: clockTime(s.since) })));
+      row.appendChild(el('span', 'tag tag-amber tag-dot', TT(s.n === 1 ? 'gwp.uplink.strip_one' : 'gwp.uplink.strip_n', { n: s.n })));
+      return row;
+    }));
   }
   var loading = null;
   function load(force) {

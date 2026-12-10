@@ -10025,6 +10025,38 @@ a.lg-ev-msg:hover{color:var(--teal)}
 .gwl-log td:first-child{white-space:nowrap}
 .gw-wlan-badge{margin-top:6px}
 .gwl-head-r{display:flex; align-items:center; gap:10px; flex-wrap:wrap}
+/* Gateway › Notleitung (gateway-uplink.js, docs/feature-uplink-failover.md) */
+.gwu-panel{display:flex; flex-direction:column; gap:16px}
+.gwu-grid{align-items:stretch}
+.gwu-sw{display:flex; align-items:center; justify-content:space-between; gap:12px; padding:4px 0 8px; border-bottom:1px dashed var(--border-light)}
+.gwu-kv dd{display:flex; flex-direction:column; gap:4px; align-items:flex-start}
+.gwu-meter{width:100%; max-width:240px; height:8px; border-radius:999px; background:var(--border-light); overflow:hidden}
+.gwu-meter > span{display:block; height:100%; border-radius:999px; background:var(--accent)}
+.gwu-meter-warn > span{background:var(--amber)}
+.gwu-caps{list-style:none; margin:4px 0 0; padding:0}
+.gwu-caps li{display:grid; grid-template-columns:22px 1fr; gap:8px; padding:6px 0; border-bottom:1px dashed var(--border-light); font-size:13px}
+.gwu-caps li:last-child{border-bottom:0}
+.gwu-y{color:var(--green); font-weight:800}
+.gwu-n{color:var(--red); font-weight:800}
+.gwu-q{color:var(--text-muted); font-weight:800}
+.gwu-form{display:grid; grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr)); gap:12px 16px; margin:8px 0}
+.gwu-field{display:flex; flex-direction:column; gap:4px; min-width:0}
+.gwu-field label{font-size:12.5px; font-weight:700; color:var(--text-2)}
+.gwu-field .form-hint{margin:0}
+.gwu-form-msg{color:var(--red); margin:4px 0}
+.gwu-hero .gwu-hero-t{font-size:15px}
+.gwu-path{display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-top:8px; font-size:12.5px}
+.gwu-node{border:1px solid var(--border); border-radius:8px; padding:3px 8px; font-weight:600}
+.gwu-node-off{opacity:.55; text-decoration:line-through}
+.gwu-node-on{border-color:var(--amber)}
+.gwu-arrow{color:var(--text-muted); font-weight:700}
+.gwu-home{list-style:none; margin:6px 0 0; padding:0}
+.gwu-home-row{display:flex; justify-content:space-between; align-items:center; gap:12px; padding:6px 0; border-bottom:1px solid var(--border-light)}
+.gwu-home-row:last-child{border-bottom:0}
+.gwu-home-n{font-weight:600; min-width:0; overflow-wrap:anywhere}
+.gwu-log .tag{white-space:normal}
+.gwu-strips{display:flex; flex-direction:column; gap:8px; margin:0 0 14px}
+.gwu-strip{display:flex; flex-wrap:wrap; align-items:center; gap:8px 14px; padding:10px 14px; border-radius:12px; border:1px solid var(--amber-bd); background:var(--amber-bg); font-size:13.5px}
 .gwl-stick{display:flex; flex-direction:column; gap:2px; margin:6px 0; overflow-wrap:anywhere}
 .gwl-h4{margin:12px 0 0; font-size:14px}
 .gwr-body{display:flex; flex-direction:column; gap:8px}

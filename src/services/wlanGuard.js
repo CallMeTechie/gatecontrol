@@ -552,6 +552,18 @@ function pushFor(inc, { clear = false, now = Date.now() } = {}) {
     if (ever.length) facts.push(f('down_max', T.t(lang, 'push.wlan.of', { n: String(d.maxDown || ever.length), total: String(watched.length || ever.length) })));
     if (inc.cause) facts.push(f('cause', T.t(lang, 'push.wlan.cause.' + inc.cause)));
     facts.push(f('since', fmtTime(inc.started_at, lang)));
+  } else if (d.line && kind === 'outage' && level === 'high') {
+    // Notleitung: landline gone and devices gone within ± 2 min — raised to "hoch"; the notice itself
+    // comes through the backup line
+    const total = watched.length || down.length || ever.length;
+    const n = down.length || ever.length;
+    const after = inc.started_at >= d.line.lostAt;
+    title = T.t(lang, 'push.wlan.title.line');
+    body = T.t(lang, after ? 'push.wlan.body.line_after' : 'push.wlan.body.line_before', { time: fmtTime(d.line.lostAt, lang), n: String(n), total: String(total) });
+    facts.push(f('stage', T.t(lang, 'push.wlan.stage.raised')));
+    facts.push(f('down', T.t(lang, 'push.wlan.of', { n: String(n), total: String(total) })));
+    facts.push(f('line', T.t(lang, 'push.wlan.line_down')));
+    facts.push(f('since', fmtTime(inc.started_at, lang)));
   } else {
     if (kind === 'attack') title = T.t(lang, 'push.wlan.title.attack');
     else if (kind === 'deauth') title = T.t(lang, 'push.wlan.title.deauth');
@@ -591,6 +603,8 @@ function pushFor(inc, { clear = false, now = Date.now() } = {}) {
       state: down.includes(m) ? 'down' : (ever.includes(m) ? 'back' : 'up'),
     })),
     ...(deauth ? { radio: { channel: deauth.channel ?? null, frames: deauth.frames ?? null, broadcast: deauth.broadcast ?? null, rssi: deauth.rssi ?? null, beacon_rssi: deauth.beaconRssi ?? null, spoofed: deauth.spoofed === true, window_s: deauth.windowSec || 10 } } : {}),
+    // Notleitung: the landline was gone too (cause "router") — the reason for "hoch" without a radio finding
+    ...(d.line ? { line: { lost_at: iso(d.line.lostAt), cause: d.line.cause || 'router' } } : {}),
   };
   return { title, body, facts: facts.filter(Boolean).slice(0, 6), wlan };
 }
@@ -614,13 +628,15 @@ function announce(inc, reason) {
   const d = inc.data || {};
   let type = PUSH_TYPE[inc.level] || 'wlan_outage';
   if (inc.level !== 'high' && d.deauth && !(d.down || []).length) type = 'wlan_deauth';
-  const text = type === 'wlan_attack' ? `WLAN attack detected on gateway "${gw}"`
+  const lineOnly = d.line && !d.deauth;
+  const text = type === 'wlan_attack' && lineOnly ? `Landline down and watched devices unreachable on gateway "${gw}"`
+    : type === 'wlan_attack' ? `WLAN attack detected on gateway "${gw}"`
     : type === 'wlan_deauth' ? `Deauthentication flood on gateway "${gw}", devices still connected`
       : `Several watched devices unreachable on gateway "${gw}"`;
   saveIncident(inc, { last_push_at: Date.now(), data: { ...d, dirty: false } });
   emit(type, inc, text + (reason ? ` (${reason})` : ''), inc.level === 'high' ? 'error' : 'warning');
   // hook homeAlarm of the plugins with permissions.homeAlarm (a new incident or a higher level; refresh() is none)
-  alarmHook('raised', inc, type === 'wlan_attack' ? 'attack' : type === 'wlan_deauth' ? 'deauth' : 'outage');
+  alarmHook('raised', inc, type === 'wlan_attack' ? (lineOnly ? 'line' : 'attack') : type === 'wlan_deauth' ? 'deauth' : 'outage');
 }
 
 /** Hausalarm for plugins (services/homeAlarm.js) — best-effort, never in the way of the guard. */
@@ -660,7 +676,7 @@ function syncAlarmRow(inc) {
   updateRow(row.id, {
     level: inc.level,
     end_at: inc.ended_at || null,
-    data: { down: d.down || [], ever: d.ever || [], watched: (d.watched || []).length, maxDown: d.maxDown || 0, routerDown: d.routerDown ?? null, cause: inc.cause, deauth: d.deauth || null },
+    data: { down: d.down || [], ever: d.ever || [], watched: (d.watched || []).length, maxDown: d.maxDown || 0, routerDown: d.routerDown ?? null, cause: inc.cause, deauth: d.deauth || null, line: d.line || null },
   });
 }
 
@@ -705,7 +721,10 @@ function onOutage(peerId, ev) {
   if (!inc) {
     const data = { down: ev.down, ever: ev.down.slice(), watched: watchedList(watcher, ev), routerDown: ev.routerDown, maxDown: ev.down.length,
       outage: true, deauth: near ? near.data : null };
-    const level = near ? 'high' : 'medium';
+    // Notleitung: the landline gone with the home router within ± 2 min → "hoch" (docs/feature-uplink-failover.md)
+    const line = near ? null : lineLoss(peerId, ev.startedAt || ev.at);
+    if (line) data.line = line;
+    const level = near || line ? 'high' : 'medium';
     inc = createIncident(watcher, 'attack', level, causeOf(data), ev.startedAt || ev.at, data);
     addRow(watcher, { uid: ev.id, kind: 'alarm', level, at: inc.started_at, incidentId: inc.id, data: {} });
     syncAlarmRow(inc);
@@ -719,6 +738,34 @@ function onOutage(peerId, ev) {
   // a radio flood within ± 2 min and devices gone: "hoch"
   raiseTo(inc, inc.data.deauth && ev.down.length ? 'high' : inc.level, inc.data.deauth ? 'deauth and outage' : null);
   return inc;
+}
+
+/** The landline loss (cause "router") of the home network around `at` (services/uplinkFailover.js) → { lostAt, cause } | null */
+function lineLoss(peerId, at) {
+  try {
+    const l = require('./uplinkFailover').lineLossNear(peerId, at);
+    return l ? { lostAt: l.lostAt, cause: l.cause } : null;
+  } catch { return null; }
+}
+
+/**
+ * Notleitung: a gateway of the home network lost the landline with the home router (`lostAt`). A running alarm
+ * "mittel" of the WLAN guard that began within ± 2 min becomes "hoch" (design, question "Hochstufen im Hausalarm": the provider
+ * alone never raises it). → the raised incidents
+ */
+function onLineLoss(peerId, lostAt, cause = 'router') {
+  if (cause !== 'router' || !Number.isFinite(lostAt)) return [];
+  const raised = [];
+  const watchers = new Set(homeIds(peerId).map((id) => watcherOf(id)));
+  for (const w of watchers) {
+    const inc = openIncident(w, 'attack');
+    if (!inc || inc.level === 'high' || Math.abs(inc.started_at - lostAt) > CORRELATE_MS) continue;
+    if (!(inc.data.down || []).length && !(inc.data.ever || []).length) continue;
+    inc.data = { ...inc.data, line: { lostAt, cause } };
+    raiseTo(inc, 'high', 'landline down and devices gone');
+    raised.push(inc);
+  }
+  return raised;
 }
 
 function onDeauth(peerId, ev) {
@@ -1226,6 +1273,7 @@ function guards(peerId) {
 }
 
 module.exports = {
+  onLineLoss,
   WlanGuardError, MIN_GATEWAY, MAX_DEVICES, LEARN_MS, INTERVAL_S, CORRELATE_MS, QUIET_MS, UPDATE_MS, RETENTION_DAYS, MAX_EVENTS, MAX_REPORT,
   TOLERANCES, CAUSES, LOG_FILTERS, DEFAULTS,
   normalizeSettings, normalizeSensor, patchField, sensorRequest, gatewayTelemetry, networksView, netKey, THRESHOLDS, effectiveMinDown, configPayload, afterSet, watcherOf, sensorGateway, homeIds,

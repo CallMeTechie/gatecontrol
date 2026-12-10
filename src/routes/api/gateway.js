@@ -313,6 +313,21 @@ router.post('/presence', express.json({ limit: '64kb' }), phase3a((peerId, body)
  */
 router.post('/wlanguard', express.json({ limit: '64kb' }), phase3a((peerId, body) => require('../../services/wlanGuard').ingest(peerId, body)));
 
+/**
+ * POST /api/v1/gateway/uplink — { events: [{ id, kind, at, … }] } (≤ 50): the backup line ("Notleitung",
+ * services/uplinkFailover.js, docs/feature-uplink-failover.md) → { accepted, ignored }
+ */
+router.post('/uplink', express.json({ limit: '32kb' }), phase3a((peerId, body) => require('../../services/uplinkFailover').ingest(peerId, body)));
+
+/**
+ * GET /api/v1/gateway/uplink/test — the test run of the backup line: the gateway asks over TLS from its
+ * second address (through the backup router). Tiny on purpose (≤ 200 bytes, it is paid mobile data).
+ */
+router.get('/uplink/test', (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.json({ ok: true, t: Date.now() });
+});
+
 /** GET /api/v1/gateway/speedtest/down?bytes=N — random bytes (≤ 100 MB), streamed */
 router.get('/speedtest/down', (req, res) => require('../../services/inetq').speedDown(req, res));
 
