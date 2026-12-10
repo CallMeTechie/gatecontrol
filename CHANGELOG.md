@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.340.0] — 2026-12-10
+
+### Features
+- Geräte umbenennen und MAC-Adresse im Reiter „WLAN-Wächter“ (#625)
+
+---
+
 ## [1.339.0] — 2026-12-10
 
 ### Features
