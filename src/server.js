@@ -388,6 +388,8 @@ async function start() {
     // the figures of a running alarm (at most every 60 s); the log keeps 90 days / 1000 rows per gateway.
     setInterval(task('wlanguard.tick', async () => require('./services/wlanGuard').tick()), 60 * 1000);
     setInterval(task('wlanguard.prune', async () => require('./services/wlanGuard').prune()), 6 * 60 * 60 * 1000);
+    // „Notleitung“ (services/uplinkFailover.js): the log keeps 90 days / 1000 rows per gateway
+    setInterval(task('uplink.prune', async () => require('./services/uplinkFailover').prune()), 6 * 60 * 60 * 1000);
 
     // Kiosk devices (docs/feature-kiosk-devices.md): expired pairing codes go
     // at once, expired devices are logged (kiosk_expired), revoked/expired

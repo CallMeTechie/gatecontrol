@@ -100,6 +100,9 @@ const DEFAULTS = Object.freeze({
   // „WLAN-Wächter“ (Hausalarm, services/wlanGuard.js): the outage watcher, one gateway per home network
   // sensor: the radio sensor (stage 2) on the gateway with the USB Wi-Fi stick
   wlanguard: { enabled: false, devices: [], minDown: 2, sensor: { enabled: false, bssids: [], nets: [], channel: 'follow', sensitivity: 'medium', scanAt: 0, restartAt: 0 } },
+  // „Notleitung“ (services/uplinkFailover.js, docs/feature-uplink-failover.md): off by default; the address of
+  // the backup router and the own second address are admin input (shown in the settings fields only)
+  uplink: { enabled: false, router: '', prefix: 24, address: '', addressAuto: true, testIntervalMin: 30, limitMb: 500, testAt: 0 },
 });
 
 // Memory of the parts (MB), contract §6 — guide values for the hint only (deCONZ ≈ 90 MB with a
@@ -161,6 +164,7 @@ function normalize(raw) {
     setupPageVpn: { enabled: bool((r.setupPageVpn || {}).enabled, DEFAULTS.setupPageVpn.enabled) },
     mqttVpnCert: mqttVpnCertSettings(r.mqttVpnCert),
     wlanguard: require('./wlanGuard').normalizeSettings(r.wlanguard),
+    uplink: require('./uplinkFailover').normalizeSettings(r.uplink),
   };
 }
 
@@ -201,7 +205,7 @@ function applyPatch(current, patch, { ipv6 = false } = {}) {
   const p = patch && typeof patch === 'object' && !Array.isArray(patch) ? patch : null;
   if (!p) throw new FeatureError('invalid', 'invalid body');
   const out = JSON.parse(JSON.stringify(current));
-  const allowed = { netwatch: ['enabled', 'portscan'], inetq: ['enabled', 'speedtest', 'targets'], presence: ['enabled'], ups: ['enabled', 'host', 'port', 'name'], notify: ['outage', 'ups'], print: ['enabled', 'manual', 'convert', 'ocr', 'office'], radio: ['zigbee', 'ble', 'stack', 'thread', 'sticks'], ai: ['enabled', 'source', 'lanUrl', 'lanApi', 'lanPin', 'gpu'], cameras: ['enabled', 'subnets', 'storagePath'], transcode: ['enabled', 'roots', 'uid', 'gid', 'software', 'trashDays', 'quality'], setupPage: ['status'], setupPageVpn: ['enabled'], mqttVpnCert: ['enabled', 'fingerprintPort'], wlanguard: ['enabled', 'devices', 'minDown', 'sensor'] };
+  const allowed = { netwatch: ['enabled', 'portscan'], inetq: ['enabled', 'speedtest', 'targets'], presence: ['enabled'], ups: ['enabled', 'host', 'port', 'name'], notify: ['outage', 'ups'], print: ['enabled', 'manual', 'convert', 'ocr', 'office'], radio: ['zigbee', 'ble', 'stack', 'thread', 'sticks'], ai: ['enabled', 'source', 'lanUrl', 'lanApi', 'lanPin', 'gpu'], cameras: ['enabled', 'subnets', 'storagePath'], transcode: ['enabled', 'roots', 'uid', 'gid', 'software', 'trashDays', 'quality'], setupPage: ['status'], setupPageVpn: ['enabled'], mqttVpnCert: ['enabled', 'fingerprintPort'], wlanguard: ['enabled', 'devices', 'minDown', 'sensor'], uplink: ['enabled', 'router', 'prefix', 'address', 'testIntervalMin', 'limitMb', 'test'] };
   let any = false;
   for (const [k, v] of Object.entries(p)) {
     if (!allowed[k]) continue; // other keys (lanDiscovery, edge) are handled by the route
@@ -218,6 +222,10 @@ function applyPatch(current, patch, { ipv6 = false } = {}) {
       } else if (k === 'wlanguard') {
         // „WLAN-Wächter“: the switch, the watched devices, from how many devices gone an alarm, the radio sensor (services/wlanGuard.js)
         try { out.wlanguard[f] = require('./wlanGuard').patchField(f, val, current.wlanguard); } catch (e) { throw new FeatureError('invalid', e.message); }
+      } else if (k === 'uplink') {
+        // „Notleitung“: switch, backup router, prefix, own address (empty = automatic), test interval, data limit,
+        // "Jetzt testen" (services/uplinkFailover.js; checked against the other gateways in set → finalize)
+        try { out.uplink[f] = require('./uplinkFailover').patchField(f, val); } catch (e) { throw new FeatureError('invalid', e.message); }
       } else if (k === 'transcode') {
         // „Videos umwandeln“: switch, media folders, the DSM user, „ohne Grafik“ (services/homeTranscode.js)
         try { out.transcode[f] = require('./homeTranscode').patchField(f, val); } catch (e) { throw new FeatureError('invalid', e.message); }
@@ -286,10 +294,15 @@ function set(peerId, patch, { ip, user } = {}) {
   const before = get(g.id);
   const caps = telemetryOf(g).capabilities;
   const after = applyPatch(before, patch, { ipv6: Array.isArray(caps) && caps.includes('ipv6-lan') });
+  // „Notleitung“: capability, router before switching on, the own address (automatic or checked), "Jetzt testen"
+  if (patch && patch.uplink) {
+    const raw = { ...after.uplink, test: patch.uplink.test };
+    try { after.uplink = require('./uplinkFailover').finalize(g.id, before.uplink, raw, patch.uplink, telemetryOf(g)); } catch (e) { throw new FeatureError(e.code || 'invalid', e.message); }
+  }
   db().prepare(`INSERT INTO gateway_features (peer_id, settings, updated_at) VALUES (?, ?, ?)
     ON CONFLICT(peer_id) DO UPDATE SET settings = excluded.settings, updated_at = excluded.updated_at`)
     .run(g.id, JSON.stringify(after), Date.now());
-  const changed = FEATURE_KEYS.concat(['notify', 'print', 'radio', 'ai', 'cameras', 'transcode', 'setupPage', 'setupPageVpn', 'mqttVpnCert', 'wlanguard']).filter((k) => JSON.stringify(before[k]) !== JSON.stringify(after[k]));
+  const changed = FEATURE_KEYS.concat(['notify', 'print', 'radio', 'ai', 'cameras', 'transcode', 'setupPage', 'setupPageVpn', 'mqttVpnCert', 'wlanguard', 'uplink']).filter((k) => JSON.stringify(before[k]) !== JSON.stringify(after[k]));
   // the name mqtt-<gateway>.<device area> exists in the VPN only while the switch is on
   if (changed.includes('mqttVpnCert')) {
     try { require('./dns').rebuildNow(); } catch (e) { logger.warn({ err: e.message }, 'hosts file not rebuilt after the MQTT device certificate switch'); }
@@ -361,6 +374,9 @@ function configPayload(peerId) {
     // „WLAN-Wächter“ (capability `wlanguard`; an older gateway ignores it) — only while the watcher or the radio
     // sensor is switched on here, so no other gateway's hash changes
     ...wlanGuardPayload(peerId, s),
+    // „Notleitung“ (capability `failover-uplink`; an older gateway ignores it) — only while switched on here,
+    // so no other gateway's hash changes
+    ...uplinkPayload(s),
     // "Zertifikat für die Namen" passed on to this gateway (off by default; only when allowed):
     // { wildcard, fingerprint, not_after } — the gateway fetches certificate and key itself
     // (GET /api/v1/gateway/vpn-cert). Absent otherwise, so no other gateway's hash changes.
@@ -381,6 +397,16 @@ function wlanGuardPayload(peerId, s) {
     return w ? { wlanguard: w } : {};
   } catch (e) {
     logger.error({ err: e.message, peerId }, 'features.wlanguard not built — sent as switched off');
+    return {};
+  }
+}
+
+function uplinkPayload(s) {
+  try {
+    const u = require('./uplinkFailover').configPayload(s);
+    return u ? { uplink: u } : {};
+  } catch (e) {
+    logger.error({ err: e.message }, 'features.uplink not built — sent as switched off');
     return {};
   }
 }

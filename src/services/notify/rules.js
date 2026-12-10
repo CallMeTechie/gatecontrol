@@ -47,10 +47,14 @@ const CORE_DEFAULTS = {
   // Hausalarm (topic alarm, docs/feature-wlan-guard.md): "hoch" is critical (through quiet hours), "mittel" high
   wlan_attack: { priority: 'critical' },
   wlan_outage: { priority: 'high' },
+  // Notleitung (docs/feature-uplink-failover.md): "Internet ausgefallen – Notleitung aktiv" high, the all-clear
+  // silent (recovery); the backup line's own notices (failed, unstable, volume) normal
+  uplink_state: { priority: 'high' },
+  uplink_backup: { priority: 'normal' },
 };
 
 // Event types that end an alarm of their row (same collapse key).
-const RECOVERY_TYPES = new Set(['gateway_alive', 'gateway_recovered', 'route_up', 'resource_recovered', 'ups_on_line', 'dns_filter_up', 'wlan_clear', 'wlan_sensor_up']);
+const RECOVERY_TYPES = new Set(['gateway_alive', 'gateway_recovered', 'route_up', 'resource_recovered', 'ups_on_line', 'dns_filter_up', 'wlan_clear', 'wlan_sensor_up', 'uplink_restored', 'uplink_backup_up']);
 
 const BY_TYPE = new Map();
 for (const ev of notifications.EVENTS) for (const t of ev.types) BY_TYPE.set(t, ev);

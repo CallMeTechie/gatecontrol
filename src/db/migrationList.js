@@ -4598,6 +4598,28 @@ const migrations = [
       CREATE INDEX IF NOT EXISTS idx_home_alarm_events_incident ON home_alarm_events(incident_id);`,
     detect: (db) => tableExists(db, 'home_alarm_events'),
   },
+  {
+    version: 169,
+    name: 'uplink_events',
+    // „Notleitung“ (services/uplinkFailover.js, docs/feature-uplink-failover.md): the events of the backup line
+    // of each gateway — failover, restored, backup_down/up, unstable, volume, both_down, test. uid = the
+    // gateway's event id (a retried report is stored once); data = counters, times, causes — never an address.
+    // Kept 90 days, at most 1000 rows per gateway.
+    sql: `
+      CREATE TABLE IF NOT EXISTS uplink_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        peer_id INTEGER NOT NULL REFERENCES peers(id) ON DELETE CASCADE,
+        uid TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        at INTEGER NOT NULL,
+        data TEXT,
+        created_at INTEGER NOT NULL,
+        UNIQUE (peer_id, uid)
+      );
+      CREATE INDEX IF NOT EXISTS idx_uplink_events_peer_at ON uplink_events(peer_id, at);
+      CREATE INDEX IF NOT EXISTS idx_uplink_events_kind_at ON uplink_events(kind, at);`,
+    detect: (db) => tableExists(db, 'uplink_events'),
+  },
 ];
 
 module.exports = { migrations };

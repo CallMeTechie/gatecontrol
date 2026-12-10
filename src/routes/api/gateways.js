@@ -41,6 +41,8 @@ const router = Router();
  *                                   // checks their targets (gateways.reserveRoutesFor)
  *     location: { id, name, city, country } | null,   // Gateway-Standort (services/gatewayLocations.js)
  *     wlan_guard: { state: 'alarm'|'sensor'|'watch' } | null,  // badge "WLAN-Wache" (services/wlanGuard.js badge)
+ *     uplink: { state: 'backup'|'ready'|'down'|'unknown'|'unsupported', home, lostAt?, since? } | null,
+ *                                   // badge "Notleitung bereit" / "über LTE" (services/uplinkFailover.js badge)
  *     features_on: ['print', 'cameras', …],  // switched-on functions for the chips of the fleet card
  *                                   // (services/gatewayFeatures.js enabledKeys, names: gwp.fname.<key>)
  *     vpn_cert: { state, fingerprint, not_after, current_fingerprint, stale_since, min_version } | null,
@@ -160,6 +162,11 @@ router.get('/', (req, res) => {
       try { g.wlan_guard = require('../../services/wlanGuard').badge(g.peer_id, g.health && g.health.telemetry); } catch (err) {
         logger.debug({ err: err.message, peerId: g.peer_id }, 'wlan guard badge unavailable');
         g.wlan_guard = null;
+      }
+      // badge "Notleitung bereit" / "über LTE" (services/uplinkFailover.js): null while switched off; never an address
+      try { g.uplink = require('../../services/uplinkFailover').badge(g.peer_id, g.health && g.health.telemetry); } catch (err) {
+        logger.debug({ err: err.message, peerId: g.peer_id }, 'uplink badge unavailable');
+        g.uplink = null;
       }
       try { g.features_on = gatewayFeatures.enabledKeys(g.peer_id, g.health && g.health.telemetry); } catch (err) {
         logger.debug({ err: err.message, peerId: g.peer_id }, 'switched-on functions unavailable');

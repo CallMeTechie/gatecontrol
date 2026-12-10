@@ -917,6 +917,13 @@ possible, WPA3 in the router and connect the gateway by cable. If the internet
 at home fails, no Wi-Fi warning gets out, only "Gateway offline" – which then
 says "Wi-Fi guard cannot report".
 
+## Backup line
+
+**What for:** if the landline fails, the gateway keeps its connection to the
+server through an LTE or 5G router in the home network. Alarms still get
+through. Tab **"Backup line"** of the gateway, off by default. Set-up, sequence,
+costs and troubleshooting: [chapter 8](08-backup-line.md).
+
 ## Local AI
 
 **What for:** An AI model in the home network instead of the cloud. Drive and Mail

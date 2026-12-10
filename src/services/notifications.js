@@ -95,6 +95,11 @@ const CATALOGUE = [
     // phase 3b: the DNS filter of a gateway stopped answering (gateway offline
     // longer than 5 minutes, port 53 taken) — and its return
     { id: 'dns_filter', types: ['dns_filter_down', 'dns_filter_up'] },
+    // Notleitung (docs/feature-uplink-failover.md): the landline of a home network is gone and the gateways
+    // use the backup router ("Internet ausgefallen – Notleitung aktiv"), the silent all-clear ("wieder
+    // normal"); the backup line itself failed / works again, the landline is unstable, the volume at 80 % / used up
+    { id: 'uplink_state', types: ['uplink_failover', 'uplink_restored'] },
+    { id: 'uplink_backup', types: ['uplink_backup_down', 'uplink_backup_up', 'uplink_unstable', 'uplink_volume'] },
   ] },
   // Hausalarm (docs/feature-wlan-guard.md): the WLAN guard of a gateway. wlan_attack = alarm "hoch" (radio
   // sensor and outage watcher both, critical); wlan_outage = alarm "mittel" (one stage alone: several watched
