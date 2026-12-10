@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.342.0] — 2026-12-10
+
+### Features
+- „Was dieses Gateway kann“ – Selbsttest der Heimnetz-Bausteine (Schritt 2) (#627)
+
+---
+
 ## [1.341.0] — 2026-12-10
 
 ### Features
