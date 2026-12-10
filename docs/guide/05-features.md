@@ -895,6 +895,12 @@ admin-only. The message names devices, never MAC addresses.
 tab, also without a push. It keeps 90 days, at most 1000 events per gateway,
 figures only.
 
+**Plugins:** A plugin with the permission "Receive home alarm events" (for
+example Smart Home) learns when a "medium" or "high" alarm starts and when the
+all clear comes – with level, kind, gateway and the number of devices, never
+device addresses or names. The permission is shown in the install dialog; an
+update that newly needs it asks again.
+
 **Limits:** Detection is no protection. Switch on PMF (802.11w) and, where
 possible, WPA3 in the router and connect the gateway by cable. If the internet
 at home fails, no Wi-Fi warning gets out, only "Gateway offline" – which then

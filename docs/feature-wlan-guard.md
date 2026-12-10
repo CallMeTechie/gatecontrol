@@ -267,3 +267,32 @@ Zeilenarten: `alarm` (ein Vorfall, wird nachgeführt), `clear`, `device`
   `features.wlanguard.sensor` im Config-Pull, Varianten und Stick-Anzeige.
   `deauth` eines Sensor-Pi geht über `watcherOf` in den Vorfall des
   Wächter-Gateways ein – zusammen mit einem Gerät weg (± 2 Min.) „hoch“.
+
+## 8. Plugins (`permissions.homeAlarm`)
+
+Plugins mit der Berechtigung `homeAlarm` („Hausalarm-Ereignisse empfangen“)
+erfahren jeden **Übergang** eines Vorfalls – etwa das Smart-Home-Plugin für
+Ketten mit dem Auslöser „Hausalarm“. Code: `src/services/homeAlarm.js`; die
+Schnittstelle steht in `docs/plugins.md` „Home alarm“.
+
+| Übergang | ausgelöst in | Hook-Payload |
+|---|---|---|
+| neuer Vorfall „mittel“ oder „hoch“ (`wlan_outage`, `wlan_deauth`, `wlan_attack`) | `announce()` | `type: 'raised'`, `level`, `kind: outage \| deauth \| attack` |
+| Hochstufen „mittel“ → „hoch“ | `raiseTo()` → `announce()` | `type: 'raised'`, `level: 'high'`, `kind: 'attack'` |
+| Funk-Sensor ausgefallen (`wlan_sensor_down`) | `onSensorDown()` | `type: 'raised'`, `level: 'medium'`, `kind: 'sensor'` |
+| Entwarnung (`wlan_clear`, `wlan_sensor_up`) | `finish()` | `type: 'cleared'`, `level: 'clear'` |
+
+* Neue Zahlen eines laufenden Alarms (`refresh()`, höchstens alle 60 s) sind
+  kein Übergang und lösen keinen Hook aus.
+* Der Hook `homeAlarm` geht nur an laufende Plugins mit der Berechtigung, wird
+  nicht abgewartet (10 s je Aufruf, Fehler im Plugin-Protokoll) und hält den
+  Wächter nie auf – wie `homePresence`, `devicesChanged` und `cameraEvent`.
+* Jeder Übergang wird einmal gespeichert (`home_alarm_events`, Migration 168,
+  24 Stunden) mit der Kennung `wa:<Gateway>:<Vorfall>:<Stufe>` und einem
+  steigenden Cursor `seq`. `gc.homeAlarm.events({ after })` liefert, was ein
+  Plugin während eines Neustarts (Plugin, Update, Server) verpasst hat.
+* Payload: Stufe, Art, Ursache, Gateway (Kennung und Name), Vorfall, Beginn,
+  Ende, Zeitpunkt und nur die Zahlen `watched` und `down`. Nie MAC-Adressen,
+  BSSIDs oder Gerätenamen – wie bei den Mitteilungen.
+* Die Einstufung bleibt im Server: Ein Gateway allein kennt „hoch“ nicht. Ketten,
+  die auf den Hausalarm reagieren, laufen deshalb am Server.

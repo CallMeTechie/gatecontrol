@@ -198,6 +198,8 @@
     if (perm.transcode) rows.push({ label: t('plugins.perm.transcode'), value: t('plugins.perm.transcode_on') });
     // "Meine Orte" of the user profile (gc.places)
     if (perm.places) rows.push({ label: t('plugins.perm.places'), value: t('plugins.perm.places_on') });
+    // the alarms of the WLAN-Wächter (gc.homeAlarm, hook homeAlarm): level, kind, gateway and counters, no addresses
+    if (perm.homeAlarm) rows.push({ label: t('plugins.perm.home_alarm'), value: t('plugins.perm.home_alarm_on') });
     // remote access (gc.remote): sessions to devices, the key vault, ports through the gateways — sensitive, named first
     if (perm.remote) rows.unshift({ label: t('plugins.perm.remote'), value: t('plugins.perm.remote_on') });
     // DNS protection of the VPN devices: a sensitive permission, named first and marked

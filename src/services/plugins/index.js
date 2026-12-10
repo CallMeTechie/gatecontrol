@@ -164,6 +164,8 @@ function permissionSummary(m, lang) {
     profile: Array.isArray(p.profile) ? p.profile : [],
     // "Meine Orte" of the user profile (gc.places)
     places: !!p.places,
+    // the alarms of the WLAN-Wächter (Hausalarm): level, kind, gateway, counters — no addresses (gc.homeAlarm)
+    homeAlarm: !!p.homeAlarm,
     // phase 3c: printers and scanners at home through the gateways (gc.print)
     print: !!p.print,
     // phase 3c, step 2: the Bluetooth sensors of the gateways (gc.radio)

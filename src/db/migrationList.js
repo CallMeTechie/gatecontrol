@@ -4574,6 +4574,30 @@ const migrations = [
       CREATE INDEX IF NOT EXISTS idx_wlan_events_peer_at ON wlan_events(peer_id, at);`,
     detect: (db) => tableExists(db, 'wlan_events') && tableExists(db, 'wlan_incidents'),
   },
+  {
+    version: 168,
+    name: 'home_alarm_events',
+    // Hausalarm for plugins (permissions.homeAlarm, services/homeAlarm.js, docs/plugins.md "Home alarm"): one row
+    // per transition of a WLAN-Wächter incident that the hook homeAlarm announced — raised (new or a higher level)
+    // or cleared. id = the cursor `seq` of gc.homeAlarm.events({ after }) (AUTOINCREMENT: never reused, also after
+    // pruning); uid = the event id 'wa:<gateway>:<incident>:<level>' (a transition is recorded once); payload = the
+    // hook's payload (counters only, never MAC or BSSID). Kept 24 hours.
+    sql: `
+      CREATE TABLE IF NOT EXISTS home_alarm_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        uid TEXT NOT NULL UNIQUE,
+        peer_id INTEGER NOT NULL,
+        incident_id INTEGER NOT NULL,
+        type TEXT NOT NULL,
+        level TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        at INTEGER NOT NULL,
+        payload TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_home_alarm_events_at ON home_alarm_events(at);
+      CREATE INDEX IF NOT EXISTS idx_home_alarm_events_incident ON home_alarm_events(incident_id);`,
+    detect: (db) => tableExists(db, 'home_alarm_events'),
+  },
 ];
 
 module.exports = { migrations };

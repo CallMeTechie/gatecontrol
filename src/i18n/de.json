@@ -12091,6 +12091,8 @@
   "plugins.perm.profile_field.phones": "freigegebene Telefonnummern",
   "plugins.perm.places": "Meine Orte",
   "plugins.perm.places_on": "liest die Orte aus dem Profil (nur, was die Person für den Betrachter freigibt) und meldet, wo es sie nutzt",
+  "plugins.perm.home_alarm": "Hausalarm-Ereignisse empfangen",
+  "plugins.perm.home_alarm_on": "erfährt, wann der WLAN-Wächter einen Hausalarm auslöst oder entwarnt (Stufe, Art, Gateway, Anzahl der Geräte) – nie Geräteadressen oder Gerätenamen",
   "us.settings.button": "Einstellungen",
   "us.settings.title": "Einstellungen der Benutzer",
   "us.settings.lead": "Gelten für alle Profile auf diesem Server.",

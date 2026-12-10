@@ -344,6 +344,7 @@ unsigned build of the same id.
     "vpnDns": true,
     "bridges": true,
     "places": true,
+    "homeAlarm": true,
     "groups": "read",
     "ai": { "purpose": { "de": "Dokumente erkennen", "en": "Recognise documents" }, "capabilities": ["text", "vision"] },
     "cloudImport": { "purpose": { "de": "Dateien aus Google Drive und OneDrive übernehmen", "en": "Take files from Google Drive and OneDrive" } }
@@ -1110,6 +1111,7 @@ module.exports = {
 | `gc.devices.list({ userId })` | since 1.193.0: the person's GateControl apps `[{ id, name, platform, clientType, appVersion, online, lastSeen, via }]` (`devices`) — see "Devices" |
 | `gc.notify({ …, users, devices, silent, data })` | since 1.193.0: only to these devices of `users`; `silent: true` a data notification without display (`devices`) — see "Devices" |
 | `gc.homeNetwork.presence.list()` / `.on(handler)` / `.consent(userId)` / `.setConsent(userId, on)` / `.devices(userId)` / `.setCounts(userId, deviceId, on)` | since 1.230.0: who is at home by their phone in the home network — only people who agreed themselves, never MAC/IP addresses (`homePresence`) — see "Presence over the home network" |
+| `gc.homeAlarm.on(handler)` / `.events({ after, limit })` / `.state()` / `.gateways()` | the WLAN-Wächter's alarms (raised / cleared) with level, kind, cause, gateway and counters, a cursor to fetch what was missed — never MAC addresses or BSSIDs (`homeAlarm`) — see "Home alarm" |
 | `gc.homeNetwork.internet.status(userId)` / `.pause(userId, untilISO \| minutes)` / `.resume(userId)` / `.extend(userId, minutes)` | since 1.231.0: the home DNS filter of a person — pause the internet, suspend the profile's times; changes only on behalf of a signed-in person (`homeInternet`), since 1.259.0 also for the person an automation names (`{ actor }`) — see "Internet at home" |
 | `gc.homeCache.offer({ mediaId, kind, userIds, priority })` / `.withdraw(mediaId)` / `.lanHint(sha256 \| { mediaId }, req)` | since 1.231.0: keep the plugin's files on the gateways' home caches and send an app in the home network there (`homeCache`) — see "Home cache"; since 1.249.0 also GateControl's previews of them (`preview`, `.lanHints([…], req)`) |
 | `gc.vpnDns.status()` / `.get()` / `.set(patch)` / `.devices()` / `.lists()` / `.stats()` / `.test(domain, who)` / `.pause(target)` / `.resume(target)` / `.pauses()` / `.log(query)` / `.restart()` / `.on(handler)` … | since 1.264.0: the DNS protection of the VPN devices — the host filters (its own filter service behind dnsmasq), the plugin sets lists, own entries and profiles for groups, people and devices, suspends the protection and reads counters; changes on behalf of a signed-in person or `{ actor }` (`vpnDns`) — see "DNS protection" |
@@ -3057,6 +3059,99 @@ No library, no CDN (`public/js/plugin-camera-player.js`). Without the script (an
 `ERR_CAMERA_NOT_READY`, `ERR_CAMERA_SERVICE_MISSING`, `ERR_CAMERA_LIMIT`, `ERR_CAMERA_TLS` (1.242.0:
 the camera's HTTPS certificate is not trusted — offer "Zertifikat nicht prüfen"). Who may
 see which camera is the plugin's to decide.
+
+## Home alarm (`permissions.homeAlarm`)
+
+The alarms of the **WLAN-Wächter** (docs/feature-wlan-guard.md) for a plugin —
+the Smart Home plugin starts its chains "Hausalarm" with them (outside lights on
+when an attack is detected). The server classifies: "hoch" (radio flood and a
+watched device gone within ± 2 min), "mittel" (one stage alone, or the radio
+sensor down) and the all-clear. A plugin with the permission hears every
+**transition** of an incident and can fetch what it missed. Code:
+`src/services/homeAlarm.js` (called from `wlanGuard.announce()`,
+`onSensorDown()` and `finish()`), host API `homeAlarmCall` in
+`src/services/plugins/hostApi.js`.
+
+```json
+"permissions": { "homeAlarm": true }
+```
+
+The install dialog shows it as "Hausalarm-Ereignisse empfangen"; an update that
+adds it asks again. Without it `gc.homeAlarm` does not exist in the plugin
+process and the host answers `ERR_HOME_ALARM_DENIED`. An older GateControl
+ignores the key and `gc.homeAlarm` is missing — check for it at run time.
+
+| Call | Answer / rule |
+|---|---|
+| `gc.homeAlarm.on(handler)` → `off()` | hook `homeAlarm`: `handler(event)` on every transition (below). Delivered to every running plugin with the permission, 10 s per call, **never awaited** (best-effort like `homePresence`, `devicesChanged`, `cameraEvent`); errors land in the plugin's log (`homeAlarm failed: …`). Not repeated — use `events` |
+| `gc.homeAlarm.events({ after?, limit? })` | `{ events, cursor, more }` — the transitions with `seq > after`, oldest first, at most 24 hours back; `limit` 1…500 (default 100), `more` = there are further ones. `cursor` = the last `seq` returned; with nothing newer the newest `seq` there is (lower than `after` only after the store was reset, e.g. a restored backup — then store it) |
+| `gc.homeAlarm.state()` | the open incidents, newest first: `[{ incidentId, gatewayId, gateway, kind, level: 'high' \| 'medium', cause, startedAt, clearPending, watched, down }]` |
+| `gc.homeAlarm.gateways()` | `[{ id, name, watcher, sensor }]` — the gateways whose WLAN-Wächter can raise an alarm (`watcher`: the outage watcher runs there, `sensor`: the radio sensor) — for a plugin's editor |
+
+The event (hook payload and `events[]`):
+
+```js
+{
+  id: 'wa:12:7:high',          // unique per transition (gateway, incident, level) — deduplicate with it
+  seq: 4711,                   // the cursor: rises, never reused
+  type: 'raised' | 'cleared',  // raised: a new incident or a higher level (mittel → hoch)
+  level: 'high' | 'medium' | 'clear',
+  kind: 'attack' | 'outage' | 'deauth' | 'sensor',
+  cause: 'deauth' | 'router_or_power' | 'wifi_or_ap' | null,   // null for the radio sensor
+  incidentId: 7, gatewayId: 12, gateway: 'Gateway Zuhause',
+  startedAt: '2026-12-09T01:14:07.000Z', endedAt: null,         // endedAt: the all-clear's time (cleared)
+  at: '2026-12-09T01:15:02.000Z',                               // when the server registered the transition
+  watched: 4, down: 2          // counters only; null for the radio sensor; down 0 on cleared
+}
+```
+
+| `level` / `kind` | when |
+|---|---|
+| `high` / `attack` | radio flood and ≥ 1 watched device gone within ± 2 min; `cause` is always `deauth` |
+| `medium` / `outage` | enough watched devices gone (`cause` `router_or_power` or `wifi_or_ap`) |
+| `medium` / `deauth` | a radio flood, devices still connected (`cause` `deauth`) |
+| `medium` / `sensor` | the radio sensor failed or is unreachable |
+| `clear` | the all-clear of that incident (`kind` as raised): every device back ≥ 60 s and the radio quiet for 2 min; for the sensor: back |
+
+* One event per transition: a new incident, a higher level (an incident that
+  turns from "mittel" into "hoch" gives a second `raised`), the all-clear. New
+  figures of a running alarm (pushed at most every 60 s) are **no** event.
+* Never a MAC address, a BSSID or a device name — counters and the gateway's
+  name only, as in the contract of the pushes.
+* Nothing is lost across a restart (plugin, update, server): keep the last
+  `seq` you handled (in the plugin's settings or storage), call
+  `events({ after })` in `start()` and deduplicate by `id`. Events delivered
+  late (a gateway that buffered its reports) carry the real `startedAt` —
+  decide yourself how old an alarm may be to still act on it.
+* Who sees it: the plugin decides; the alarm data go to administrators by
+  default (topic "Hausalarm" of the notifications).
+
+```js
+module.exports = {
+  async start(gc) {
+    if (!gc.homeAlarm) return;                           // an older GateControl
+    const s = (await gc.storage.get('alarm')) || { seq: null, seen: [] };
+    const handle = async (ev) => {
+      if (s.seen.includes(ev.id)) return;
+      s.seen = s.seen.concat(ev.id).slice(-50);
+      s.seq = Math.max(s.seq || 0, ev.seq);
+      await gc.storage.set('alarm', s);
+      if (Date.now() - Date.parse(ev.startedAt) > 10 * 60 * 1000) return;   // too late to switch
+      if (ev.type === 'raised' && ev.level === 'high') { /* outside lights on */ }
+    };
+    gc.homeAlarm.on(handle);
+    // what came while the plugin was not running (first start: the last 24 hours — the age check above skips old ones)
+    for (let more = true; more;) {
+      const r = await gc.homeAlarm.events({ after: s.seq || 0 });
+      for (const ev of r.events) await handle(ev);
+      more = r.more;
+    }
+  },
+};
+```
+
+Errors: `ERR_INVALID` (`after` not an integer ≥ 0, `limit` outside 1…500),
+`ERR_HOME_ALARM_DENIED`.
 
 ## Video conversion (`permissions.transcode`)
 
