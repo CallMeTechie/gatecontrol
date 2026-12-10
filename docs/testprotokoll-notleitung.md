@@ -1,11 +1,14 @@
-# Testprotokoll Notleitung: Synology DSM und Proxmox
+# Testprotokoll Notleitung und Heimnetz-Bausteine: Synology DSM und Proxmox
 
 Mit diesem Protokoll prüfst du **vorab**, ob deine Plattform die Notleitung
-kann – bevor du sie im Portal einschaltest. Es gehört zum Entwurf
+kann – bevor du sie im Portal einschaltest (Teil 1, Schritte 1–8). Teil 2
+(Schritte 9–13) prüft die Bausteine der späteren Schritte: Weiterleiten mit NAT,
+schwebende Router-Adresse (VRRP), DHCP und wer heute Adressen vergibt. Es gehört zum Entwurf
 „Plattform-Tests vor dem Bau“ und ergänzt den Selbsttest des Gateways
-(Reiter „Notleitung“ → „Was dieses Gateway kann“).
+(Reiter „Notleitung & DHCP“ → „Was dieses Gateway kann“).
 
-Technik: [feature-uplink-failover.md](feature-uplink-failover.md). Handbuch:
+Technik: [feature-uplink-failover.md](feature-uplink-failover.md),
+[feature-platform-check.md](feature-platform-check.md). Handbuch:
 [Kapitel 8](handbuch/08-notleitung.md).
 
 **Dauer:** etwa 15 Minuten. **Risiko:** gering – jeder Schritt räumt am Ende auf.
@@ -27,6 +30,8 @@ Ersetze in allen Befehlen:
 Die Tabelle `7399` und die Priorität `7399` sind Prüfwerte, die GateControl selbst
 nicht verwendet. `192.0.2.254` und `198.51.100.254` sind Adressen aus dem
 Dokumentationsbereich, die nie in Gebrauch sind.
+
+## Teil 1: Notleitung
 
 ## Vorbereitung
 
@@ -145,10 +150,174 @@ ip -4 rule show | grep -c 7399
 ## Schritt 8: Selbsttest im Portal
 
 Gateway auf Version 1.54.0 oder neuer bringen, dann im Portal: „Gateways“ →
-Gateway → Reiter **„Notleitung“** → „Was dieses Gateway kann“.
+Gateway → Reiter **„Notleitung & DHCP“** → „Was dieses Gateway kann“.
 
 **Melden:** steht „Ersatzleitung für den eigenen Tunnel“ mit Haken? Falls nein:
 der angezeigte Grund. Und „Datenzähler: …“ (ganzer Verkehr oder nur Tunnel).
+
+## Teil 2: Bausteine für DHCP und Haus-Failover
+
+Diese Schritte prüfen von Hand, was der Selbsttest „Was dieses Gateway kann“
+automatisch prüft ([feature-platform-check.md](feature-platform-check.md),
+[Handbuch](handbuch/08-notleitung.md#was-mein-gateway-kann-selbsttest)):
+Weiterleiten mit NAT, eine schwebende Router-Adresse (VRRP), DHCP und wer heute
+Adressen vergibt. Dazu kommt, was der Selbsttest **nicht** prüfen kann: ob
+VRRP zwischen zwei Gateways wirklich durch die Firewall kommt.
+
+**Dauer:** etwa 20 Minuten. **Risiko:** gering. Jeder Schritt räumt am Ende
+auf. Kein Schritt vergibt Adressen oder leitet Verkehr anderer Geräte um.
+Schritt 12 braucht **zwei** Gateways (oder ein Gateway und einen zweiten
+Linux-Rechner) im selben Heimnetz.
+
+Zusätzliche Platzhalter:
+
+| Platzhalter | Bedeutung | Beispiel (nur Beispiel!) |
+|---|---|---|
+| `<LAN-IP>` | LAN-Adresse dieses Gateways | `198.51.100.20` |
+| `<PEER-IP>` | LAN-Adresse des zweiten Gateways (Schritt 12) | `198.51.100.21` |
+| `<VIP>` | freie Adresse im Heimnetz, nur für den Test | `198.51.100.250` |
+
+`<VIP>` muss wirklich frei sein: Sie darf weder im Bereich des DHCP-Servers
+liegen noch einem Gerät gehören (`ping -c 2 <VIP>` darf nicht antworten).
+
+## Schritt 9: Weiterleiten und NAT
+
+```sh
+cat /proc/sys/net/ipv4/ip_forward
+cat /proc/net/ip_tables_names
+iptables -V
+iptables -w -n -L FORWARD | head -n 1
+iptables -w -t nat -N GC_PROBE_TEST && \
+  iptables -w -t nat -A GC_PROBE_TEST -s 192.0.2.253/32 -d 198.51.100.253/32 -j MASQUERADE && echo NAT_OK
+iptables -w -t nat -F GC_PROBE_TEST; iptables -w -t nat -X GC_PROBE_TEST
+```
+
+Steht in `ip_tables_names` keine Zeile `nat`, legt der vorletzte Befehl die
+nat-Tabelle an (sie bleibt bis zum Neustart geladen – harmlos, aber eine
+Änderung). Dann stattdessen mit nftables prüfen, falls vorhanden:
+
+```sh
+nft add table ip gc_probe_test && nft add chain ip gc_probe_test probe && \
+  nft add rule ip gc_probe_test probe ip saddr 192.0.2.253 ip daddr 198.51.100.253 masquerade && echo NFT_OK
+nft delete table ip gc_probe_test
+```
+
+**Erwartet:** `NAT_OK` (oder `NFT_OK`). **Melden:** `ip_forward` (0/1), ob
+`nat` geladen war, `iptables -V`, die FORWARD-Zeile (`policy ACCEPT` oder
+`policy DROP`) und `NAT_OK`/`NFT_OK` bzw. die Fehlermeldung.
+
+- **Synology:** DSM kennt nur legacy-iptables. Eine Meldung „Table does not
+  exist“ oder „Couldn't load target MASQUERADE“ bitte wörtlich melden.
+- **Proxmox LXC:** Fehlt `nat`, auf dem **Host** `modprobe iptable_nat` und
+  den Schritt im Container wiederholen.
+
+## Schritt 10: zusätzliche Adresse und gratuitous ARP
+
+```sh
+grep CapEff /proc/self/status
+keepalived --version 2>&1 | head -n 1
+ip -o link show dev <IF>
+ip -4 addr add 192.0.2.252/32 dev <IF> scope host && echo VIPADDR_OK
+ip -4 -o addr show dev <IF> | grep 192.0.2.252
+ip -4 addr del 192.0.2.252/32 dev <IF>
+```
+
+**Erwartet:** `VIPADDR_OK`, in der Link-Zeile `MULTICAST` und `BROADCAST`.
+**Melden:** `CapEff` (Zahl), keepalived-Version oder „nicht gefunden“, Flags der
+Schnittstelle, `VIPADDR_OK` bzw. Fehler.
+
+- **Proxmox LXC:** keepalived fehlt im nativen Installer –
+  `apt install keepalived` (der Dienst bleibt aus) und wiederholen.
+
+## Schritt 11: Port 67 (DHCP)
+
+```sh
+grep -i ':0043 ' /proc/net/udp && echo PORT67_BUSY || echo PORT67_FREE
+grep -i ':0044 ' /proc/net/udp && echo PORT68_BUSY || echo PORT68_FREE
+```
+
+Auf dem Host (nicht im Container) zeigt `ss -lunp | grep -E ':(67|68) '`, wer
+die Ports hält.
+
+**Erwartet:** `PORT67_FREE`. **Melden:** beide Zeilen; bei `BUSY` den Dienst
+aus `ss` (z. B. `dnsmasq`, das Synology-Paket „DHCP Server“, `dhclient`).
+
+- **Synology:** Paket-Zentrum → ist „DHCP Server“ installiert? Systemsteuerung
+  → Netzwerk → Netzwerkschnittstelle → Bearbeiten → „DHCP-Server“ an?
+  **Nichts ausschalten**, nur melden.
+
+## Schritt 12: VRRP zwischen zwei Gateways (Firewall)
+
+Prüft, was der Selbsttest nicht kann: ob VRRP-Pakete (Protokoll 112) zwischen
+zwei Gateways ankommen und die schwebende Adresse wechselt. Nur mit einer
+**freien** `<VIP>`. Auf beiden Rechnern im Gateway-Container (Synology, Docker)
+bzw. im LXC als root.
+
+Datei `/tmp/gc-vrrp-test.conf` auf **Gateway A** (auf B dasselbe mit
+`priority 100`, `unicast_src_ip <PEER-IP>` und `unicast_peer { <LAN-IP> }`):
+
+```text
+vrrp_instance GC_TEST {
+  state BACKUP
+  interface <IF>
+  virtual_router_id 249
+  priority 150
+  advert_int 1
+  nopreempt
+  unicast_src_ip <LAN-IP>
+  unicast_peer { <PEER-IP> }
+  virtual_ipaddress { <VIP>/32 dev <IF> }
+}
+```
+
+`virtual_router_id 249` nur verwenden, wenn im Heimnetz kein anderer
+VRRP-Router mit dieser Nummer läuft. Dann auf beiden:
+
+```sh
+keepalived -n -l -D -f /tmp/gc-vrrp-test.conf -p /tmp/gc-vrrp.pid -r /tmp/gc-vrrp-r.pid
+```
+
+In einem zweiten Fenster `ip -4 addr show dev <IF> | grep <VIP>` auf beiden:
+Genau **eines** der beiden hat `<VIP>`. Von einem dritten Gerät `ping <VIP>`
+laufen lassen, dann keepalived auf dem Halter mit `Strg+C` beenden: Nach etwa
+3–4 Sekunden hat das andere `<VIP>`, der Ping läuft nach ein bis zwei Verlusten
+weiter.
+
+**Aufräumen** (beide): keepalived beenden, dann
+
+```sh
+ip -4 addr del <VIP>/32 dev <IF> 2>/dev/null; rm -f /tmp/gc-vrrp-test.conf /tmp/gc-vrrp*.pid
+```
+
+**Melden:** ob genau einer die Adresse hatte, wie viele Pings beim Wechsel
+fehlten und ob es mit eingeschalteter Firewall genauso geht.
+
+- **Synology:** DSM-Firewall an? Dann eine Regel „Protokoll 112 von `<PEER-IP>`
+  erlauben“ nötig? Melden.
+- **Proxmox:** Firewall des Netzwerkgeräts an? „IP-Filter“ und „MAC-Filter“
+  einzeln an/aus probieren und melden, was den Wechsel blockt.
+- **VM:** im Hypervisor „MAC-Spoofing“/„Promiscuous Mode“ an oder aus?
+
+## Schritt 13: Wer vergibt heute Adressen? / Selbsttest im Portal
+
+Im Portal: „Gateways“ → Gateway → Reiter **„Notleitung & DHCP“** → „Was dieses
+Gateway kann“ → **„Erneut prüfen“**. Nach etwa 10 Sekunden steht „Zuletzt
+geprüft …“.
+
+**Melden:** für jede Zeile („Ersatzleitung für den eigenen Tunnel“,
+„Weiterleiten mit NAT“, „Schwebende Router-Adresse (VRRP)“, „DHCP-Server im
+Heimnetz“) das Abzeichen und den angezeigten Grund, dazu „Wer vergibt heute
+Adressen?“. Stimmt das mit den Schritten 9–12 überein? Danach prüfen, dass
+nichts übrig ist:
+
+```sh
+ip -4 rule show | grep -c 7399
+ip -4 -o addr show | grep -c '192\.0\.2\.25[23]'
+iptables -w -t nat -S 2>/dev/null | grep -c GC_PROBE
+nft list tables 2>/dev/null | grep -c gc_probe
+```
+
+**Erwartet:** viermal `0`.
 
 ## Rückmeldung (Vorlage)
 
@@ -168,5 +337,10 @@ Schritt 5 Zähler:       ok, … Bytes / Fehler: …
 Schritt 6 Firewall:     wie ohne / blockiert durch: …
 Schritt 7 aufgeräumt:   ja (0) / nein
 Schritt 8 Selbsttest:   Haken / Grund: … ; Zähler: …
+Schritt 9 NAT:          ip_forward 0/1 ; nat geladen ja/nein ; FORWARD policy … ; NAT_OK / NFT_OK / Fehler: …
+Schritt 10 Adresse:     CapEff … ; keepalived … ; Flags … ; VIPADDR_OK / Fehler: …
+Schritt 11 Port 67/68:  PORT67_FREE/BUSY (Dienst: …) ; PORT68_FREE/BUSY
+Schritt 12 VRRP:        einer hält die Adresse ja/nein ; Pings verloren … ; mit Firewall: wie ohne / blockiert durch: …
+Schritt 13 Selbsttest:  Ersatzleitung … ; Weiterleiten … ; Router-Adresse … ; DHCP … ; Wer vergibt: … ; Reste 0/0/0/0
 Besonderheiten:         …
 ```
