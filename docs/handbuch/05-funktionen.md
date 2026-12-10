@@ -933,6 +933,12 @@ Gerätenamen, nie MAC-Adressen.
 Ereignisprotokoll des Reiters, auch ohne Push. Es hält 90 Tage, höchstens 1000
 Ereignisse je Gateway, nur Kennwerte.
 
+**Plugins:** Ein Plugin mit der Berechtigung „Hausalarm-Ereignisse empfangen“
+(zum Beispiel Smart Home) erfährt, wann ein Alarm „mittel“ oder „hoch“ beginnt
+und wann die Entwarnung kommt – mit Stufe, Art, Gateway und der Anzahl der
+Geräte, nie mit Geräteadressen oder Gerätenamen. Die Berechtigung steht im
+Installationsdialog; ein Update, das sie neu braucht, fragt noch einmal.
+
 **Grenzen:** Erkennung ist kein Schutz. Schalte im Router PMF (802.11w) und, wo
 möglich, WPA3 ein und schließe das Gateway per Kabel an. Fällt das Internet zu
 Hause aus, kommt keine WLAN-Warnung heraus, nur „Gateway offline“ – dort steht

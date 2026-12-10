@@ -190,7 +190,9 @@ class PluginProcess {
       // gc.remote: permissions.remote (remote access, version 2 — services/remote)
       remote: perms.remote === true,
       // gc.places: permissions.places ("Meine Orte" of the user profile — services/places.js)
-      places: perms.places === true };
+      places: perms.places === true,
+      // gc.homeAlarm: permissions.homeAlarm (the WLAN-Wächter's alarms — services/homeAlarm.js)
+      homeAlarm: perms.homeAlarm === true };
     child.send({ t: 'init', plugin: { id: p.id, version: p.version, entry, filesDir: files, features } });
   }
 

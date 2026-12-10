@@ -671,6 +671,38 @@ async function deliverCameraEvent(ev) {
   return { handled: cameraHandlers.length };
 }
 
+// gc.homeAlarm (permissions.homeAlarm, docs/plugins.md "Home alarm"): the WLAN-Wächter's alarms — raised / cleared
+// with level, kind, cause, gateway and counters; a cursor (seq) to fetch what was missed. Never MAC addresses or BSSIDs.
+const homeAlarmHandlers = [];
+
+function makeHomeAlarm() {
+  const o = (x) => (x && typeof x === 'object' ? x : {});
+  return Object.freeze({
+    /** state() → [{ incidentId, gatewayId, gateway, kind, level, cause, startedAt, clearPending, watched, down }] — the open incidents */
+    state: () => hostCall('homeAlarm.state', {}),
+    /** events({ after?, limit? }) → { events: [payload of the hook, oldest first], cursor, more } — ≤ 24 h back */
+    events: (opts) => hostCall('homeAlarm.events', { opts: { after: o(opts).after, limit: o(opts).limit } }),
+    /** gateways() → [{ id, name, watcher, sensor }] — the gateways whose WLAN-Wächter can raise an alarm */
+    gateways: () => hostCall('homeAlarm.gateways', {}),
+    /** on(handler({ id, seq, type, level, kind, cause, incidentId, gatewayId, gateway, startedAt, endedAt, at, watched, down })) → off() */
+    on: (handler) => {
+      if (typeof handler !== 'function') throw new TypeError('gc.homeAlarm.on(handler)');
+      homeAlarmHandlers.push(handler);
+      return () => { const i = homeAlarmHandlers.indexOf(handler); if (i >= 0) homeAlarmHandlers.splice(i, 1); };
+    },
+  });
+}
+
+async function deliverHomeAlarm(ev) {
+  const arg = Object.freeze({ ...(ev && typeof ev === 'object' ? ev : {}) });
+  for (const fn of homeAlarmHandlers.slice()) {
+    try { await fn(arg); } catch (err) {
+      send({ t: 'log', level: 'error', message: 'gc.homeAlarm.on handler failed: ' + String((err && (err.stack || err.message)) || err).slice(0, 900) });
+    }
+  }
+  return { handled: homeAlarmHandlers.length };
+}
+
 // gc.transcode (permissions.transcode, docs/plugins.md "Video conversion", the gateway's docs/transcode.md):
 // jobs for the service umwandeln on the gateways — the plugin decides which files, when and in which order
 const transcodeHandlers = [];
@@ -925,6 +957,7 @@ function makeGc(info) {
     ...(features.print ? { print: makePrint() } : {}),
     ...(features.radio ? { radio: makeRadio() } : {}),
     ...(features.cameras ? { cameras: makeCameras() } : {}),
+    ...(features.homeAlarm ? { homeAlarm: makeHomeAlarm() } : {}),
     ...(features.transcode ? { transcode: makeTranscode() } : {}),
     ...(features.vpnDns ? { vpnDns: makeVpnDns() } : {}),
     ...(features.bridges ? { bridges: makeBridges() } : {}),
@@ -1389,6 +1422,9 @@ async function handleCall(method, payload) {
     case 'cameraEvent':
       // an event of a camera in the home network (gc.cameras.on) — answer ignored
       return deliverCameraEvent(payload);
+    case 'homeAlarm':
+      // a transition of the WLAN-Wächter: raised / cleared (gc.homeAlarm.on) — answer ignored
+      return deliverHomeAlarm(payload);
     case 'transcodeChanged':
       // a report of the service umwandeln on a gateway (gc.transcode.on) — answer ignored
       return deliverTranscode(payload);

@@ -2048,6 +2048,34 @@ async function camerasCall(plugin, op, args) {
   throw new HostApiError('ERR_UNKNOWN_API', 'unknown host API');
 }
 
+// ─── Hausalarm (permissions.homeAlarm) ────────────────────────────────
+//
+// gc.homeAlarm.state() / events({ after, limit }) / gateways() and the hook
+// homeAlarm (gc.homeAlarm.on) — services/homeAlarm.js, docs/plugins.md
+// "Home alarm". The WLAN-Wächter's transitions (raised / cleared) with level,
+// kind, cause, gateway and counters; never a MAC address or a BSSID.
+
+function homeAlarmCall(plugin, op, args) {
+  need(plugin.manifest.permissions && plugin.manifest.permissions.homeAlarm === true, 'ERR_HOME_ALARM_DENIED', 'this plugin has no homeAlarm permission');
+  const ha = require('../homeAlarm');
+  const a = args && typeof args === 'object' ? args : {};
+  try {
+    switch (op) {
+      case 'state': return ha.state();
+      case 'gateways': return ha.gateways();
+      case 'events': {
+        const o = a.opts && typeof a.opts === 'object' ? a.opts : {};
+        return ha.events({ after: o.after == null ? 0 : o.after, limit: o.limit == null ? undefined : o.limit });
+      }
+      default: break;
+    }
+  } catch (e) {
+    if (e instanceof ha.HomeAlarmError) throw new HostApiError('ERR_INVALID', e.message);
+    throw e;
+  }
+  throw new HostApiError('ERR_UNKNOWN_API', 'unknown host API');
+}
+
 // ─── Videos umwandeln (permissions.transcode) ─────────────────────────
 //
 // gc.transcode.available() / report() / status() / probe() / submit() / cancel() /
@@ -2806,6 +2834,9 @@ async function handle(plugin, api, args, ctx) {
     case 'cameras.available': case 'cameras.list': case 'cameras.discover': case 'cameras.test': case 'cameras.add': case 'cameras.update':
     case 'cameras.remove': case 'cameras.snapshot': case 'cameras.snapshotUrl': case 'cameras.live': case 'cameras.events': case 'cameras.deleteEvent':
       return camerasCall(plugin, api.slice('cameras.'.length), args);
+    // Hausalarm (permissions.homeAlarm, homeAlarm.js)
+    case 'homeAlarm.state': case 'homeAlarm.events': case 'homeAlarm.gateways':
+      return homeAlarmCall(plugin, api.slice('homeAlarm.'.length), args);
     // Videos umwandeln (permissions.transcode, homeTranscode.js)
     case 'transcode.available': case 'transcode.report': case 'transcode.status': case 'transcode.probe': case 'transcode.submit':
     case 'transcode.cancel': case 'transcode.pause': case 'transcode.resume': case 'transcode.ack': case 'transcode.restore':

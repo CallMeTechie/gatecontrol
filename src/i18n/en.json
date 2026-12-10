@@ -12091,6 +12091,8 @@
   "plugins.perm.profile_field.phones": "shared phone numbers",
   "plugins.perm.places": "My places",
   "plugins.perm.places_on": "reads the places of the profile (only what the person shares with the viewer) and reports where it uses them",
+  "plugins.perm.home_alarm": "Receive home alarm events",
+  "plugins.perm.home_alarm_on": "learns when the Wi-Fi guard raises or clears a home alarm (level, kind, gateway, number of devices) – never device addresses or device names",
   "us.settings.button": "Settings",
   "us.settings.title": "User settings",
   "us.settings.lead": "Apply to every profile on this server.",

@@ -17,6 +17,8 @@
 //   ingest     the gateway's events → log rows (wlan_events), incidents
 //              (wlan_incidents), notifications of the topic "alarm"
 //   view       the tab "WLAN-Wächter" of the gateway page
+//   plugins    every transition (raised / cleared) → hook homeAlarm of the plugins with
+//              permissions.homeAlarm and gc.homeAlarm.events (services/homeAlarm.js)
 //
 // Levels: "hoch" (high) = radio flood and ≥ 1 watched device gone within
 // ± 2 min → wlan_attack (critical); "mittel" (medium) = one stage alone →
@@ -617,6 +619,16 @@ function announce(inc, reason) {
       : `Several watched devices unreachable on gateway "${gw}"`;
   saveIncident(inc, { last_push_at: Date.now(), data: { ...d, dirty: false } });
   emit(type, inc, text + (reason ? ` (${reason})` : ''), inc.level === 'high' ? 'error' : 'warning');
+  // hook homeAlarm of the plugins with permissions.homeAlarm (a new incident or a higher level; refresh() is none)
+  alarmHook('raised', inc, type === 'wlan_attack' ? 'attack' : type === 'wlan_deauth' ? 'deauth' : 'outage');
+}
+
+/** Hausalarm for plugins (services/homeAlarm.js) — best-effort, never in the way of the guard. */
+function alarmHook(type, inc, kind) {
+  try {
+    const ha = require('./homeAlarm');
+    if (type === 'cleared') ha.cleared(inc); else ha.raised(inc, kind);
+  } catch (e) { logger.debug({ err: e.message }, 'wlan guard: home alarm hook failed'); }
 }
 
 /** New figures of a running alarm: pushed now when the last push is ≥ 60 s old, else by tick(). */
@@ -668,12 +680,14 @@ function finish(inc, at, uid) {
     const row = db().prepare("SELECT id FROM wlan_events WHERE incident_id = ? AND kind = 'sensor' ORDER BY id LIMIT 1").get(inc.id);
     if (row) updateRow(row.id, { end_at: at });
     emit('wlan_sensor_up', inc, `Radio sensor of gateway "${gatewayName(inc.peer_id) || inc.peer_id}" back`, 'success', { clear: true });
+    alarmHook('cleared', inc);
     return;
   }
   const d = inc.data || {};
   addRow(inc.peer_id, { uid: uid || `clear:${inc.id}`, kind: 'clear', level: 'ok', at, incidentId: inc.id,
     data: { duration_ms: at - inc.started_at, maxDown: d.maxDown || 0, watched: (d.watched || []).length, cause: inc.cause } });
   emit('wlan_clear', inc, `All clear on gateway "${gatewayName(inc.peer_id) || inc.peer_id}": watched devices back`, 'success', { clear: true });
+  alarmHook('cleared', inc);
 }
 
 function watchedList(watcherId, ev) {
@@ -777,6 +791,7 @@ function onSensorDown(peerId, ev, names) {
   addRow(peerId, { uid: ev.id, kind: 'sensor', level: 'medium', at: ev.at, incidentId: inc.id, data });
   saveIncident(inc, { last_push_at: Date.now() });
   emit('wlan_sensor_down', inc, `Radio sensor of gateway "${gatewayName(peerId) || peerId}" ${ev.source === 'watchdog' ? 'failed' : 'unreachable'}`, 'warning');
+  alarmHook('raised', inc, 'sensor');
 }
 
 // ─── Reports of the gateway ────────────────────────────────────────────
