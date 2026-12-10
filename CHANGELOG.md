@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.341.0] — 2026-12-10
+
+### Features
+- Notleitung – Ersatz-Internet über LTE/5G für die Gateways (Schritt 1) (#626)
+
+---
+
 ## [1.340.0] — 2026-12-10
 
 ### Features
