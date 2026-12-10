@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.339.0] — 2026-12-10
+
+### Features
+- Hook und Berechtigung homeAlarm für Hausalarm-Ereignisse (#624)
+
+---
+
 ## [1.338.0] — 2026-12-09
 
 ### Features
