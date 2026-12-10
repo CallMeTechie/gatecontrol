@@ -112,7 +112,7 @@ function macsFor(peerId) {
   return db().prepare(`SELECT d.mac FROM netwatch_devices d
       JOIN presence_consent c ON c.user_id = d.owner_user_id AND c.enabled = 1
       JOIN users u ON u.id = d.owner_user_id AND u.enabled = 1
-    WHERE d.peer_id = ? AND d.presence = 1 ORDER BY d.mac LIMIT ?`).all(peerId, MAX_MACS).map((r) => r.mac);
+    WHERE d.peer_id = ? AND d.presence = 1 AND d.guest = 0 ORDER BY d.mac LIMIT ?`).all(peerId, MAX_MACS).map((r) => r.mac);
 }
 
 // ─── Reports of the gateway ────────────────────────────────────────────

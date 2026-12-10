@@ -4620,6 +4620,18 @@ const migrations = [
       CREATE INDEX IF NOT EXISTS idx_uplink_events_kind_at ON uplink_events(kind, at);`,
     detect: (db) => tableExists(db, 'uplink_events'),
   },
+  {
+    version: 170,
+    name: 'netwatch_guest',
+    // "Gast (Besuch)" in the network watch (services/netwatch.js): a device of a friend who visits and may use
+    // the WLAN. A mark beside the status, not a status of its own: a guest IS known (status 'known': no "new"
+    // notice, not "Im Blick") — every place that asks for 'new' / 'known' / 'watch' stays as it is; the mark only
+    // says "belongs to nobody of the household": no owner, never counting for presence (netwatch.update()
+    // keeps guest = 1 → status 'known', owner_user_id NULL, presence 0). The merge of a home network
+    // (mergedState) takes it with the other decisions. Existing rows stay as they are (0).
+    sql: 'ALTER TABLE netwatch_devices ADD COLUMN guest INTEGER NOT NULL DEFAULT 0;',
+    detect: (db) => hasColumn(db, 'netwatch_devices', 'guest'),
+  },
 ];
 
 module.exports = { migrations };

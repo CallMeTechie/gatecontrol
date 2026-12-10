@@ -9,7 +9,8 @@
 //   GET    /:id/features                    switches + hardware hints + RAM estimate
 //   PUT    /:id/features                    { netwatch?, inetq?, presence?, ups?, notify?, lanDiscovery? }
 //   GET    /:id/netwatch?q=&filter=         devices, KPIs, last scan
-//   PUT    /:id/netwatch/devices/:deviceId  { name?, ownerUserId?, status?: known|watch, presence? }
+//   PUT    /:id/netwatch/devices/:deviceId  { name?, ownerUserId?, status?: known|watch, presence?, guest? }
+//                                           guest: "Gast (Besuch)" — known, nobody's, no presence
 //   DELETE /:id/netwatch/devices/:deviceId  forget the device
 //   POST   /:id/netwatch/scan               "Jetzt scannen" (gateway management API)
 //   GET    /:id/inetq?range=24h|7d|30d      now, speed, UPS, history, outages

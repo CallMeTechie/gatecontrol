@@ -1125,7 +1125,7 @@ function view(peerId, now = Date.now()) {
   const cands = [];
   const seenMac = new Set();
   for (const gid of [sid, id]) {
-    for (const r of db().prepare('SELECT id, mac, name, hostname, vendor, online, random_mac FROM netwatch_devices WHERE peer_id = ? ORDER BY lower(COALESCE(name, hostname, vendor, mac))').all(gid)) {
+    for (const r of db().prepare('SELECT id, mac, name, hostname, vendor, online, random_mac, guest FROM netwatch_devices WHERE peer_id = ? ORDER BY lower(COALESCE(name, hostname, vendor, mac))').all(gid)) {
       const mac = normMac(r.mac);
       if (mac && !seenMac.has(mac)) { seenMac.add(mac); cands.push({ ...r, mac }); }
     }
@@ -1141,6 +1141,8 @@ function view(peerId, now = Date.now()) {
       hostname: nw ? nw.hostname || null : null, named: !!(nw && nw.name), renamable: !!nw,
       vendor: nw ? nw.vendor : (names.get(mac) ? names.get(mac).vendor : null),
       online: nw ? nw.online === 1 : null, randomMac: nw ? nw.random_mac === 1 : false,
+      // "Gast (Besuch)" in the network watch: shown marked, never proposed (last, unticked) — ticking it stays possible
+      guest: !!(nw && nw.guest === 1),
       watched: !!w, tolerance: w ? w.tolerance : null, learning: !!(learnUntil && learnUntil > now), learnUntil: iso(learnUntil),
       learnDay: w && w.addedAt && learnUntil > now ? Math.min(LEARN_MS / DAY_MS, Math.floor((now - w.addedAt) / DAY_MS) + 1) : null,
       state: l && ['up', 'down', 'unknown'].includes(l.state) ? l.state : null, since: l ? iso(normTime(l.since, now)) : null,
@@ -1149,7 +1151,9 @@ function view(peerId, now = Date.now()) {
   };
   const devices = [];
   for (const d of s.devices) devices.push(devOut(d.mac, cands.find((x) => x.mac === d.mac) || null));
-  for (const nw of cands) if (!watched.has(nw.mac)) devices.push(devOut(nw.mac, nw));
+  // the household's devices first; guests (netwatch "Gast") after them — they are not proposed
+  for (const nw of cands) if (!watched.has(nw.mac) && nw.guest !== 1) devices.push(devOut(nw.mac, nw));
+  for (const nw of cands) if (!watched.has(nw.mac) && nw.guest === 1) devices.push(devOut(nw.mac, nw));
   const attack = openIncident(sid, 'attack');
   const host = sensorHost(id, rows);
   const sensorInc = openIncident(host ? host.id : id, 'sensor') || openIncident(id, 'sensor');
