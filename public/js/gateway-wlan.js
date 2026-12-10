@@ -328,7 +328,9 @@
       }
       list.appendChild(h('li', { class: 'gwl-dev', 'data-wlan-dev': dev.mac }, [
         cb, h('span', { class: 'gwl-dev-t' }, [h('label', { for: 'gwl-dev-' + i }, [h('strong', { text: label })]), ml.length ? meta : null]),
-        tg ? U.tag(tg.tone, t(tg.key, tp(tg.params))) : null, tol, rn,
+        tg ? U.tag(tg.tone, t(tg.key, tp(tg.params))) : null,
+        // a guest of the network watch ("Gast (Besuch)"): marked, not proposed — ticking it stays possible
+        dev.guest ? h('span', { class: 'tag tag-blue', 'data-wlan-guest': dev.mac, text: t('gwl.dev.guest') }) : null, tol, rn,
       ]));
     });
     if (!(d.devices || []).length) nodes.push(U.note('info', [t('gwl.watch.no_devices')]));

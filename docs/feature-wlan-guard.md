@@ -66,6 +66,10 @@ restartAt }` (`nets`: Auswahl nach Name und Band).
   Fähigkeit `wlanguard-sensor` und findet dessen MAC über `telemetry.lan_ip` in
   den Geräten des Netzwerk-Wächters des Wächter-Gateways.
 * Der Router (Default-Gateway) wird immer mitgeprüft, ohne in der Liste zu stehen.
+* Gäste: Ein Gerät, das im Netzwerk-Wächter als „Gast (Besuch)“ eingeordnet ist
+  (`netwatch_devices.guest`), steht in `GET …/wlan` mit `guest: true` hinter den
+  Geräten des Haushalts und ist nicht angehakt – es wird nicht vorgeschlagen.
+  Von Hand anhaken bleibt möglich; dann wird es wie jedes andere überwacht.
 
 ## 2. Gateway → Server: `POST /api/v1/gateway/wlanguard`
 
@@ -213,7 +217,7 @@ Regeln für die App:
 
 | Methode | Pfad | Zweck |
 |---|---|---|
-| GET | `/api/v1/gateways/:id/wlan` | Zustand, Geräte (überwacht zuerst, dann der Netzwerk-Wächter), Heimnetz-Auswahl, Sensor, Empfänger |
+| GET | `/api/v1/gateways/:id/wlan` | Zustand, Geräte (überwacht zuerst, dann der Netzwerk-Wächter, Gäste zuletzt), Heimnetz-Auswahl, Sensor, Empfänger |
 | PUT | `/api/v1/gateways/:id/wlan` | `{ enabled?, devices?: [{ mac, tolerance? }], minDown?: 1…16 │ 'all', sensor? }` |
 | GET | `/api/v1/gateways/:id/wlan/events?filter=all│alarms│radio│outage&before=<id>&limit=50` | Ereignisprotokoll des Heimnetzes |
 | POST | `/api/v1/gateways/:id/wlan/ack` | `{ kind?: 'attack'│'sensor' }` „Gesehen“ |

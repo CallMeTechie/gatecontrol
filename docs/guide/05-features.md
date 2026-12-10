@@ -97,6 +97,17 @@ You can switch “Check open ports” off separately. You see the devices in the
 
 **Check:** Your devices show up in the tab “Network”.
 
+**Guests:** For the phone of a friend who visits regularly and may use the
+Wi-Fi, choose **“Guest (visitor)”** under “Belongs to” and confirm with
+“Confirm as guest”. A guest counts as known: no “New device” notice, not
+“Watched”. But it belongs to nobody of the household, never counts for the
+family presence and is not proposed in the Wi-Fi guard (it is listed last
+there, marked “Guest” and unticked – you can still tick it). In the device list
+it carries the badge “Guest”; the filter “Guests” shows only them. With “Edit”
+you can turn it back into a household device, a person's device or “Watched”
+at any time. If the phone uses a random (private) address, it may change it now
+and then – the guest then shows up as a new device again.
+
 ## Internet quality
 
 **What for:** Measures ping and loss every minute, the speed on a schedule, and

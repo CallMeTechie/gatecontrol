@@ -9,7 +9,8 @@
 // two new devices, a printer with telnet open), the internet quality (24 h of
 // 5-minute values, outages, a speed test). The admin side then works with the
 // real admin API: switches, the UPS dialog (wrong address → message), the
-// tab badge "2 neu", search and filter, "Neues Gerät" → "Ist meins", editing a
+// tab badge "2 neu", search and filter, "Neues Gerät" → "Ist meins" and
+// "Gast (Besuch)" (button, hints, tag, filter "Gäste"), editing a
 // device ("zählt für Anwesenheit" only with an owner), the history (24 h /
 // 7 days, chart / table), the speed-test plan. "Jetzt scannen" reaches no
 // gateway here (502, expected). Light/dark, 390 px without sideways scroll.
@@ -198,6 +199,33 @@ module.exports = (ctx) => {
         await page.click('.gwn-dlg .gwn-foot-r .btn-primary');
         step('net: "Ist meins – bestätigen" saves (real PUT); one new device left', await until(page, () => !document.querySelector('.gwn-dlg')
           && document.querySelectorAll('.gwn-newcard .gwn-newrow').length === 1 && /Wetterstation Balkon/.test(document.querySelector('.gwn-listcard tbody').textContent)));
+
+        // the other new device (a phone with a private address) → "Gast (Besuch)"
+        await page.click('.gwn-newcard [data-fk^="look:"]');
+        await until(page, () => document.activeElement && document.activeElement.id === 'gwn-d-name');
+        const mine0 = await page.evaluate(() => document.querySelector('[data-fk="gwn-d-mine"]').textContent);
+        step('net: "Gehört zu" offers "Gast (Besuch)"; the private-address hint is hidden until chosen', await page.evaluate(() => !!document.querySelector('#gwn-d-owner option[value="guest"]')
+          && document.querySelector('[data-fk="gwn-d-guest-mac"]').hidden));
+        await page.fill('#gwn-d-name', 'Handy Besuch');
+        await page.selectOption('#gwn-d-owner', 'guest');
+        step('net: guest chosen → "Als Gast bestätigen", the presence hint and the private-address hint follow', await until(page, (m0) => {
+          const b = document.querySelector('[data-fk="gwn-d-mine"]');
+          const mac = document.querySelector('[data-fk="gwn-d-guest-mac"]');
+          return b.textContent !== m0 && b.textContent.length > 3 && !mac.hidden && mac.textContent.length > 20
+            && document.querySelector('[data-fk="gwn-d-owner-hint"]').textContent.length > 20;
+        }, mine0));
+        await page.waitForTimeout(300);
+        await shot(page, 'gwnet-guest-dialog-dark', false);
+        await page.click('[data-fk="gwn-d-mine"]');
+        step('net: confirmed as guest (real PUT): no new device left, the row carries the tag "Gast"', await until(page, () => !document.querySelector('.gwn-dlg')
+          && !document.querySelector('.gwn-newcard .gwn-newrow')
+          && !!document.querySelector('.gwn-listcard tr[data-device="da:a1:19:42:10:12"][data-guest="1"] [data-fk="gwn-guest-tag"]')));
+        const gd = await api(page, 'GET', `/api/v1/gateways/${GW}/netwatch?filter=guest`);
+        step('net: the API lists it as guest — known, nobody\'s', gd.status === 200 && gd.body.devices.length === 1 && gd.body.devices[0].guest === true
+          && gd.body.devices[0].status === 'known' && gd.body.devices[0].ownerUserId === null);
+        await page.selectOption('#gwn-filter', 'guest');
+        step('net: filter "Gäste"', await until(page, () => document.querySelectorAll('.gwn-listcard tbody tr').length === 1));
+        await page.selectOption('#gwn-filter', 'all');
 
         // edit a device: presence only with an owner
         await page.click('.gwn-listcard tr[data-device="3c:22:fb:00:00:02"] [data-fk^="edit:"]');

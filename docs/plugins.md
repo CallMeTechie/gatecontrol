@@ -2611,6 +2611,14 @@ The install dialog shows it as "Anwesenheit im Heimnetz". Without it,
 Errors: `ERR_INVALID` (unknown or disabled person, wrong types),
 `ERR_NOT_PERSON`, `ERR_NOT_FOUND`, `ERR_HOME_PRESENCE_DENIED`.
 
+Guests: a device the administrator marked **"Gast (Besuch)"** in the network
+watch (a visitor's phone, `netwatch_devices.guest`, since migration 170) belongs
+to nobody — it never shows up in `presence.devices`, never counts for
+`presence.list` / the hook, and is never among the MACs a gateway watches. The
+same holds for `gc.homeNetwork.internet` (it works on a person's devices only).
+No plugin API lists the household's devices as such, so no new field is needed;
+a guest is simply never a person's device.
+
 What the gateway gets: `features.presence.macs` in its config pull holds only
 the MACs of devices that count, belong to an enabled person who agreed, and
 only while the network watch and "Anwesenheit" are switched on for that

@@ -278,6 +278,7 @@
   }
 
   function ownerCell(x) {
+    if (x.guest) return h('td', { class: 'gwe-muted', text: t('gwn.dlg.owner_guest') });
     if (x.ownerUserId == null) return h('td', { class: 'gwe-muted', text: '—' });
     return h('td', null, [x.ownerName || ('#' + x.ownerUserId), x.presence ? h('span', { class: 'gwe-muted', text: ' · ' + t('gwn.dev.presence_short') }) : null]);
   }
@@ -338,8 +339,9 @@
           edit.addEventListener('click', () => deviceDialog(g, x, x.status === 'new' ? 'new' : 'edit', d));
           const sub = [x.vendor, x.status === 'watch' ? t('gwn.status.watch') : null, alsoSeen(x)].filter(Boolean).join(' · ');
           // data-label: the column name, shown in front of the value when the table becomes cards (narrow screens)
-          return h('tr', { 'data-device': x.mac, 'data-status': x.status }, [
+          return h('tr', { 'data-device': x.mac, 'data-status': x.status, 'data-guest': x.guest ? '1' : null }, [
             h('td', { class: 'gwn-td-dev' }, [h('strong', { text: devTitle(x) }), x.status === 'new' ? h('span', { class: 'tag tag-amber gwn-newtag', text: t('gwn.status.new') }) : null,
+              x.guest ? h('span', { class: 'tag tag-blue gwn-newtag', 'data-fk': 'gwn-guest-tag', text: t('gwn.status.guest') }) : null,
               sub ? h('div', { class: 'gwe-d', text: sub }) : null]),
             label(h('td', { class: 'gwe-mono' }, [x.ip || '—', h('br'), h('span', { title: x.randomMac ? x.mac : null, text: x.randomMac ? t('gwn.dev.random_mac') : x.mac })]), 'gwn.col.address'),
             label(ownerCell(x), 'gwn.col.owner'),
@@ -376,6 +378,7 @@
   }
 
   // ─── Dialog: new device / edit device ─────────────────────────────────
+  const GUEST = 'guest'; // the choice "Gast (Besuch)" in "Gehört zu" (user ids are numbers)
   let people = null;
   function loadPeople() {
     if (people) return Promise.resolve(people);
@@ -404,9 +407,11 @@
       ...(Array.isArray(x.alsoSeenBy) && x.alsoSeenBy.length ? kv(t('gwn.dlg.also_seen'), x.alsoSeenBy.map((o) => o.name).join(', ')) : []),
     ]);
     const name = h('input', { type: 'text', id: 'gwn-d-name', class: 'form-input', maxLength: 80, autocomplete: 'off', value: x.name || '', placeholder: x.hostname || x.vendor || '' });
-    const owner = h('select', { id: 'gwn-d-owner', class: 'form-select' }, [h('option', { value: '', text: t('gwn.dlg.owner_none') })]);
+    // "Gehört zu": the household, a guest (a friend's phone that may use the WLAN — known, nobody's) or a person
+    const fixed = () => [h('option', { value: '', text: t('gwn.dlg.owner_none') }), h('option', { value: GUEST, text: t('gwn.dlg.owner_guest') })];
+    const owner = h('select', { id: 'gwn-d-owner', class: 'form-select', 'data-fk': 'gwn-d-owner' }, fixed());
     if (x.ownerUserId != null) owner.appendChild(h('option', { value: String(x.ownerUserId), text: x.ownerName || ('#' + x.ownerUserId) }));
-    owner.value = x.ownerUserId != null ? String(x.ownerUserId) : '';
+    owner.value = x.guest ? GUEST : (x.ownerUserId != null ? String(x.ownerUserId) : '');
     const counts = h('input', { type: 'checkbox', id: 'gwn-d-presence' });
     counts.checked = !!x.presence;
     const countsLabel = h('label', { class: 'gwe-check gwn-check', for: 'gwn-d-presence' }, [counts, h('span', null, [
@@ -420,13 +425,29 @@
     const fields = h('div', { class: 'gwe-grid2 gwe-grid2-tight' }, [field('gwn-d-name', t('gwn.dlg.name'), name), field('gwn-d-owner', t('gwn.dlg.owner'), owner)]);
     dlg.body.append(facts, fields);
     if (!isNew) dlg.body.append(field('gwn-d-status', t('gwn.dlg.status'), status));
-    dlg.body.append(h('p', { class: 'gwe-d', text: t('gwn.dlg.owner_hint') }));
+    const ownerHint = h('p', { class: 'gwe-d', 'data-fk': 'gwn-d-owner-hint' });
+    // a private (random) address: some phones change it now and then — the guest comes back as a new device
+    const guestMac = x.randomMac ? h('p', { class: 'gwe-d', 'data-fk': 'gwn-d-guest-mac', text: t('gwn.dlg.guest_random_mac') }) : null;
+    dlg.body.append(ownerHint);
+    if (guestMac) dlg.body.append(guestMac);
     // what is decided here holds on every gateway of the home network
     if (homeNames(d || {})) dlg.body.append(h('p', { class: 'gwe-d', 'data-fk': 'gwn-d-home', text: t('gwn.dlg.home_hint', { gateways: homeNames(d) }) }));
     if (!isNew) dlg.body.append(countsLabel);
     dlg.body.append(U.note('info', [t('gwn.dlg.unknown_hint')]), err);
+    const isGuest = () => owner.value === GUEST;
+    let mine = null;
+    function syncGuest() {
+      const g0 = isGuest();
+      ownerHint.textContent = t(g0 ? 'gwn.dlg.owner_hint_guest' : 'gwn.dlg.owner_hint');
+      if (guestMac) guestMac.hidden = !g0;
+      if (mine) mine.textContent = t(g0 ? 'gwn.dlg.guest_confirm' : 'gwn.dlg.mine');
+      // a guest is known — never "Im Blick"
+      if (g0) status.value = 'known';
+      status.disabled = g0;
+    }
     function syncPresence() {
-      const hasOwner = owner.value !== '';
+      syncGuest();
+      const hasOwner = owner.value !== '' && !isGuest();
       counts.disabled = !hasOwner;
       if (!hasOwner) counts.checked = false;
       const sel = hasOwner && x.ownerUserId != null && String(x.ownerUserId) === owner.value;
@@ -437,14 +458,15 @@
     syncPresence();
     loadPeople().then((list) => {
       const keep = owner.value;
-      owner.replaceChildren(h('option', { value: '', text: t('gwn.dlg.owner_none') }), ...list.map((p) => h('option', { value: String(p.id), text: p.label })));
+      owner.replaceChildren(...fixed(), ...list.map((p) => h('option', { value: String(p.id), text: p.label })));
       owner.value = keep;
       if (owner.value !== keep) owner.value = '';
       syncPresence();
     }, () => { /* the select keeps what it has */ });
 
     function body(extra) {
-      const b = { name: name.value.trim() || null, ownerUserId: owner.value ? Number(owner.value) : null };
+      const watching = !!(extra && extra.status === 'watch');
+      const b = { name: name.value.trim() || null, ownerUserId: owner.value && !isGuest() ? Number(owner.value) : null, guest: isGuest() && !watching };
       return Object.assign(b, extra || {});
     }
     function save(extra, okKey, btn) {
@@ -457,9 +479,10 @@
     if (isNew) {
       const later = h('button', { type: 'button', class: 'btn btn-ghost', text: t('gwn.dlg.later'), on: { click: () => dlg.close(null) } });
       const watch = h('button', { type: 'button', class: 'btn btn-ghost', text: t('gwn.dlg.watch') });
-      const mine = h('button', { type: 'button', class: 'btn btn-primary', text: t('gwn.dlg.mine') });
+      mine = h('button', { type: 'button', class: 'btn btn-primary', 'data-fk': 'gwn-d-mine', text: t('gwn.dlg.mine') });
       watch.addEventListener('click', () => save({ status: 'watch' }, 'gwn.dlg.watch_done', watch));
-      mine.addEventListener('click', () => save({ status: 'known' }, 'gwn.dlg.mine_done', mine));
+      mine.addEventListener('click', () => save({ status: 'known' }, isGuest() ? 'gwn.dlg.guest_done' : 'gwn.dlg.mine_done', mine));
+      syncGuest();
       dlg.foot.classList.add('gwn-foot-split');
       dlg.foot.append(later, h('div', { class: 'gwn-foot-r' }, [watch, mine]));
     } else {
@@ -473,7 +496,7 @@
       });
       const cancel = h('button', { type: 'button', class: 'btn btn-ghost', text: t('common.cancel'), on: { click: () => dlg.close(null) } });
       const ok = h('button', { type: 'button', class: 'btn btn-primary', text: t('common.save') });
-      ok.addEventListener('click', () => save({ status: status.value, presence: !!counts.checked && owner.value !== '' }, 'gwn.dlg.saved', ok));
+      ok.addEventListener('click', () => save({ status: isGuest() ? 'known' : status.value, presence: !!counts.checked && owner.value !== '' && !isGuest() }, 'gwn.dlg.saved', ok));
       dlg.foot.classList.add('gwn-foot-split');
       dlg.foot.append(forget, h('div', { class: 'gwn-foot-r' }, [cancel, ok]));
     }

@@ -3,11 +3,20 @@
 // Network watch of a home gateway (phase 3a, contract §2): every device the
 // gateway sees in its LAN (netwatch_devices, gateway × MAC), what an
 // administrator made of it (name, owner, status new|known|watch, counts for
-// presence) and the notification about new devices.
+// presence, guest) and the notification about new devices.
+//
+// "Gast (Besuch)" (guest = 1, migration 170): the device of a friend who
+// visits and may use the WLAN. A mark beside the status, not a status of its
+// own — a guest is known (status 'known': no "new" notice, not "Im Blick"),
+// but belongs to nobody of the household: no owner, never counting for
+// presence (homePresence / Familie, plugins), not proposed for the
+// WLAN-Wächter (wlanGuard lists it last, marked, unticked). update() keeps
+// that: guest → status 'known', owner NULL, presence 0; an owner or "Im
+// Blick" ends the guest mark.
 //
 //   ingest(peerId, body)       POST /api/v1/gateway/netwatch
 //   list(peerId, { q, filter }) admin API, tab "Netzwerk"
-//   update(peerId, id, patch)   admin API: name, owner, status, presence
+//   update(peerId, id, patch)   admin API: name, owner, status, presence, guest
 //   scan(peerId)                admin API "Jetzt scannen" → gateway POST /api/netwatch/scan
 //
 // The very first report of a gateway is its inventory: those devices are
@@ -19,7 +28,7 @@
 // Heimnetz (homeNetwork.gatewayHomes(): gateways in one failover pool, or in
 // the same LAN behind the same router): the rows stay per gateway (address,
 // online, ports, presence state are what THAT gateway sees), but what an
-// administrator decides — name, owner, status known|watch, presence — is the
+// administrator decides — name, owner, status known|watch, presence, guest — is the
 // same on every gateway of the home network:
 //   - update() / remove() change every row of the MAC in the home network;
 //   - a gateway seeing a MAC for the first time takes over the decisions of
@@ -81,7 +90,7 @@ function rowsOfMac(ids, mac) {
 
 /** Did an administrator (or the very first inventory) make something of this row? */
 function decidedRow(r) {
-  return r.decided_at != null || r.status !== 'new' || r.name != null || r.owner_user_id != null;
+  return r.decided_at != null || r.status !== 'new' || r.name != null || r.owner_user_id != null || r.guest === 1;
 }
 
 /**
@@ -102,19 +111,22 @@ function ranked(rows) {
 /**
  * What the rows of one MAC in a home network should all carry: the decisions
  * of the best row; an empty name / owner from the next row that has one
- * (with that row's presence). null when no row holds a decision.
+ * (with that row's presence) — not for a guest, who belongs to nobody.
+ * null when no row holds a decision.
  */
 function mergedState(rows) {
   const order = ranked(rows);
   const w = order[0];
   if (!w || !decidedRow(w)) return null;
   const nameRow = order.find((r) => r.name != null);
-  const ownerRow = w.owner_user_id != null ? w : order.find((r) => r.owner_user_id != null);
+  const guest = w.guest === 1 ? 1 : 0;
+  const ownerRow = guest ? null : (w.owner_user_id != null ? w : order.find((r) => r.owner_user_id != null));
   return {
     name: w.name != null ? w.name : (nameRow ? nameRow.name : null),
     owner: ownerRow ? ownerRow.owner_user_id : null,
     presence: ownerRow && ownerRow.presence === 1 ? 1 : 0,
-    status: STATUSES.includes(w.status) ? w.status : 'known',
+    guest,
+    status: guest ? 'known' : (STATUSES.includes(w.status) ? w.status : 'known'),
     decidedAt: rows.reduce((m, r) => Math.max(m, r.decided_at || 0), 0) || null,
   };
 }
@@ -175,8 +187,8 @@ function ingest(peerId, body) {
   const sel = db().prepare('SELECT id, first_seen, last_seen FROM netwatch_devices WHERE peer_id = ? AND mac = ?');
   const selHome = others.length ? db().prepare(`SELECT * FROM netwatch_devices WHERE mac = ? AND peer_id IN (${marks(others)})`) : null;
   const ins = db().prepare(`INSERT INTO netwatch_devices (peer_id, mac, ip, vendor, hostname, random_mac, online, first_seen, last_seen, ports, ports_at, status,
-      name, owner_user_id, presence, decided_at, notified_at, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+      name, owner_user_id, presence, guest, decided_at, notified_at, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
   const upd = db().prepare(`UPDATE netwatch_devices SET ip = COALESCE(?, ip), vendor = COALESCE(?, vendor), hostname = COALESCE(?, hostname),
       random_mac = ?, online = ?, first_seen = MIN(first_seen, ?), last_seen = MAX(last_seen, ?), updated_at = ? WHERE id = ?`);
   const updPorts = db().prepare('UPDATE netwatch_devices SET ports = ?, ports_at = ? WHERE id = ?');
@@ -204,11 +216,11 @@ function ingest(peerId, body) {
         const notifiedAt = notified.length ? Math.min(...notified) : null;
         let st;
         // (a known device needs no notified_at — and a fresh one would hold back the next real notice by 10 minutes)
-        if (m) st = { status: m.status, name: m.name, owner: m.owner, presence: m.presence, decidedAt: m.decidedAt, notifiedAt: m.status !== 'new' ? null : notifiedAt };
-        else if (home.length) st = { status: 'new', name: null, owner: null, presence: 0, decidedAt: null, notifiedAt };
-        else st = { status: baseline ? 'known' : 'new', name: null, owner: null, presence: 0, decidedAt: null, notifiedAt: null };
+        if (m) st = { status: m.status, name: m.name, owner: m.owner, presence: m.presence, guest: m.guest, decidedAt: m.decidedAt, notifiedAt: m.status !== 'new' ? null : notifiedAt };
+        else if (home.length) st = { status: 'new', name: null, owner: null, presence: 0, guest: 0, decidedAt: null, notifiedAt };
+        else st = { status: baseline ? 'known' : 'new', name: null, owner: null, presence: 0, guest: 0, decidedAt: null, notifiedAt: null };
         id = ins.run(peerId, d.mac, d.ip, d.vendor, d.hostname, d.randomMac ? 1 : 0, d.online ? 1 : 0, d.firstSeen, d.lastSeen,
-          null, null, st.status, st.name, st.owner, st.presence, st.decidedAt, st.notifiedAt, now, now).lastInsertRowid;
+          null, null, st.status, st.name, st.owner, st.presence, st.guest, st.decidedAt, st.notifiedAt, now, now).lastInsertRowid;
         if (st.status === 'new' && st.notifiedAt == null) fresh++;
         if (st.presence) inherited = true;
       }
@@ -330,7 +342,7 @@ function view(r, names) {
     online: r.online === 1, firstSeen: iso(r.first_seen), lastSeen: iso(r.last_seen),
     ports: Array.isArray(ports) ? ports : null, portsAt: iso(r.ports_at),
     name: r.name, ownerUserId: r.owner_user_id, ownerName: r.owner_user_id != null ? (names.get(r.owner_user_id) || null) : null,
-    status: STATUSES.includes(r.status) ? r.status : 'new', presence: r.presence === 1,
+    status: STATUSES.includes(r.status) ? r.status : 'new', presence: r.presence === 1, guest: r.guest === 1,
     presenceOnline: r.presence_online == null ? null : r.presence_online === 1, presenceAt: iso(r.presence_at),
   };
   d.risks = kit.risksOf(d);
@@ -366,14 +378,19 @@ function list(peerId, { q = '', filter = 'all' } = {}) {
   };
 }
 
-/** Change name, owner, status, presence of one device. */
+/**
+ * Change name, owner, status, presence, guest of one device. `guest: true`
+ * (only with no owner, not "Im Blick", not counting for presence) makes it
+ * a known device of nobody; an owner or status 'watch' without `guest` ends
+ * the guest mark; `guest: false` makes it a household device again.
+ */
 function update(peerId, deviceId, patch, { ip, user } = {}) {
   const id = Number(deviceId);
   const cur = Number.isSafeInteger(id) ? db().prepare('SELECT * FROM netwatch_devices WHERE id = ? AND peer_id = ?').get(id, peerId) : null;
   if (!cur) throw new NetwatchError('not_found', 'device not found');
   const p = patch && typeof patch === 'object' && !Array.isArray(patch) ? patch : null;
   if (!p) throw new NetwatchError('invalid', 'invalid body');
-  const next = { name: cur.name, owner: cur.owner_user_id, status: cur.status, presence: cur.presence === 1 };
+  const next = { name: cur.name, owner: cur.owner_user_id, status: cur.status, presence: cur.presence === 1, guest: cur.guest === 1 };
   let any = false;
   if (p.name !== undefined) {
     if (p.name !== null && typeof p.name !== 'string') throw new NetwatchError('invalid', 'name: text or null');
@@ -399,7 +416,20 @@ function update(peerId, deviceId, patch, { ip, user } = {}) {
     next.presence = p.presence;
     any = true;
   }
+  if (p.guest !== undefined) {
+    if (typeof p.guest !== 'boolean') throw new NetwatchError('invalid', 'guest: true or false');
+    if (p.guest && (p.ownerUserId != null || p.status === 'watch' || p.presence === true)) {
+      throw new NetwatchError('invalid', 'guest: a guest belongs to nobody, is known and does not count for presence');
+    }
+    next.guest = p.guest;
+    any = true;
+  } else if (next.guest && ((p.ownerUserId !== undefined && p.ownerUserId !== null) || p.status === 'watch')) {
+    // a person's device or "Im Blick": no guest any more
+    next.guest = false;
+  }
   if (!any) throw new NetwatchError('invalid', 'nothing to change');
+  // a guest: known, nobody's, never counting for presence
+  if (next.guest) { next.owner = null; next.status = 'known'; next.presence = false; }
   // counting for presence only makes sense with an owner
   if (next.owner == null) next.presence = false;
   const presenceChanged = next.presence !== (cur.presence === 1) || next.owner !== cur.owner_user_id;
@@ -407,7 +437,7 @@ function update(peerId, deviceId, patch, { ip, user } = {}) {
   const now = Date.now();
   const ids = homeIds(peerId);
   const touched = []; // [{ peer_id, owner_user_id }] whose presence MACs / owners change
-  const set = db().prepare(`UPDATE netwatch_devices SET name = ?, owner_user_id = ?, status = ?, presence = ?,
+  const set = db().prepare(`UPDATE netwatch_devices SET name = ?, owner_user_id = ?, status = ?, presence = ?, guest = ?,
       presence_online = CASE WHEN ? THEN NULL ELSE presence_online END, presence_at = CASE WHEN ? THEN NULL ELSE presence_at END,
       notified_at = COALESCE(notified_at, CASE WHEN ? <> 'new' THEN ? ELSE NULL END), decided_at = ?, updated_at = ? WHERE id = ?`);
   db().transaction(() => {
@@ -415,7 +445,7 @@ function update(peerId, deviceId, patch, { ip, user } = {}) {
     if (!rows.some((r) => r.id === cur.id)) rows.push(cur);
     for (const r of rows) {
       const pc = next.presence !== (r.presence === 1) || next.owner !== r.owner_user_id;
-      set.run(next.name, next.owner, next.status, next.presence ? 1 : 0, pc ? 1 : 0, pc ? 1 : 0, next.status, now, now, now, r.id);
+      set.run(next.name, next.owner, next.status, next.presence ? 1 : 0, next.guest ? 1 : 0, pc ? 1 : 0, pc ? 1 : 0, next.status, now, now, now, r.id);
       if (pc) touched.push(r);
     }
   })();
@@ -424,12 +454,13 @@ function update(peerId, deviceId, patch, { ip, user } = {}) {
   if (next.owner !== cur.owner_user_id) changes.push('owner');
   if (next.status !== cur.status) changes.push('status');
   if (next.presence !== (cur.presence === 1)) changes.push('presence');
+  if (next.guest !== (cur.guest === 1)) changes.push('guest');
   if (changes.length) {
     try {
       require('./activity').log('netwatch_device_changed', `Network device ${cur.mac} changed (${changes.join(', ')})`, {
         source: 'admin', ipAddress: ip, severity: 'info',
         details: {
-          peer_id: peerId, device_id: cur.id, ...(user ? { user } : {}), changes, status: next.status, owner_user_id: next.owner, presence: next.presence,
+          peer_id: peerId, device_id: cur.id, ...(user ? { user } : {}), changes, status: next.status, owner_user_id: next.owner, presence: next.presence, guest: next.guest,
           ...(ids.length > 1 ? { home_peer_ids: ids } : {}),
         },
       });
@@ -473,8 +504,9 @@ function remove(peerId, deviceId) {
 
 /**
  * Bring the rows of one MAC on several gateways of a home network to the
- * same decisions (mergedState: the row decided last wins, an empty name /
- * owner is taken from the next row that has one); a MAC that is known
+ * same decisions (mergedState: the row decided last wins — with its guest
+ * mark —, an empty name / owner is taken from the next row that has one,
+ * never for a guest); a MAC that is known
  * there is no open "new" notice any more, and a MAC already notified on one
  * gateway is not notified again on the other. Idempotent; logs one activity
  * when something changed. → { devices, rows }
@@ -489,7 +521,7 @@ function reconcileHomes() {
   let changedRows = 0;
   const peers = new Set();
   const users = new Set();
-  const set = db().prepare(`UPDATE netwatch_devices SET name = ?, owner_user_id = ?, status = ?, presence = ?, decided_at = ?, notified_at = ?,
+  const set = db().prepare(`UPDATE netwatch_devices SET name = ?, owner_user_id = ?, status = ?, presence = ?, guest = ?, decided_at = ?, notified_at = ?,
       presence_online = CASE WHEN ? THEN NULL ELSE presence_online END, presence_at = CASE WHEN ? THEN NULL ELSE presence_at END WHERE id = ?`);
   for (const ids of homes) {
     db().transaction(() => {
@@ -506,12 +538,12 @@ function reconcileHomes() {
           // known there → no open notice here (status); still new everywhere → notified once for the home network
           const notifiedAt = r.notified_at == null && status === 'new' && notified.length ? Math.min(...notified) : r.notified_at;
           const want = m
-            ? { name: m.name, owner: m.owner, status, presence: m.presence, decidedAt: m.decidedAt, notifiedAt }
-            : { name: r.name, owner: r.owner_user_id, status, presence: r.presence, decidedAt: r.decided_at, notifiedAt };
+            ? { name: m.name, owner: m.owner, status, presence: m.presence, guest: m.guest, decidedAt: m.decidedAt, notifiedAt }
+            : { name: r.name, owner: r.owner_user_id, status, presence: r.presence, guest: r.guest, decidedAt: r.decided_at, notifiedAt };
           if (want.name === r.name && want.owner === r.owner_user_id && want.status === r.status && want.presence === r.presence
-            && want.decidedAt === r.decided_at && want.notifiedAt === r.notified_at) continue;
+            && want.guest === r.guest && want.decidedAt === r.decided_at && want.notifiedAt === r.notified_at) continue;
           const pc = want.owner !== r.owner_user_id || want.presence !== r.presence;
-          set.run(want.name, want.owner, want.status, want.presence, want.decidedAt, want.notifiedAt, pc ? 1 : 0, pc ? 1 : 0, r.id);
+          set.run(want.name, want.owner, want.status, want.presence, want.guest, want.decidedAt, want.notifiedAt, pc ? 1 : 0, pc ? 1 : 0, r.id);
           changedRows++;
           any = true;
           if (pc) {

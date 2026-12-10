@@ -42,7 +42,7 @@
   }
 
   // ─── Device list ─────────────────────────────────────────────────────
-  const FILTERS = ['all', 'online', 'new', 'watch', 'ports', 'owned'];
+  const FILTERS = ['all', 'online', 'new', 'watch', 'ports', 'owned', 'guest'];
 
   /** Name shown for a device: admin name, name in the network, vendor, else null. */
   function displayName(d) {
@@ -66,6 +66,8 @@
       if (f === 'watch') return d.status === 'watch';
       if (f === 'ports') return Array.isArray(d.ports) && d.ports.length > 0;
       if (f === 'owned') return d.ownerUserId != null;
+      // "Gäste": devices of visitors (known, nobody's — services/netwatch.js)
+      if (f === 'guest') return !!d.guest;
       return true;
     });
   }

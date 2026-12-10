@@ -102,6 +102,18 @@ einmal täglich nachts offene Ports.
 
 **Prüfen:** Im Reiter „Netzwerk“ erscheinen deine Geräte.
 
+**Gäste:** Das Handy eines Freundes, der regelmäßig zu Besuch ist und ins WLAN
+darf, ordnest du unter „Gehört zu“ als **„Gast (Besuch)“** zu und bestätigst
+es mit „Als Gast bestätigen“. Ein Gast gilt als bekannt: keine Mitteilung
+„Neues Gerät“, nicht „Im Blick“. Er gehört aber niemandem im Haushalt, zählt
+nicht für die Familie-Anwesenheit und wird im WLAN-Wächter nicht zum Überwachen
+vorgeschlagen (dort steht er mit „Gast“ am Ende, nicht angehakt – anhaken kannst
+du ihn trotzdem). In der Geräteliste trägt er das Abzeichen „Gast“, der Filter
+„Gäste“ zeigt nur sie. Über „Bearbeiten“ machst du ihn jederzeit wieder zu
+einem Gerät des Haushalts, einer Person oder zu „Im Blick“. Hat das Handy eine
+zufällige (private) Adresse, kann es sie gelegentlich wechseln – dann erscheint
+der Gast erneut als neues Gerät.
+
 ## Internetqualität
 
 **Wofür:** Misst jede Minute Ping und Verlust, nach Plan die Geschwindigkeit,
