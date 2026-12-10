@@ -1323,7 +1323,7 @@
   function unmount() { cur = null; if (window.GCGatewayNet) window.GCGatewayNet.unmount(); if (window.GCGatewayHome) window.GCGatewayHome.unmount(); if (window.GCGatewayRadio) window.GCGatewayRadio.unmount(); if (window.GCGatewayWlan) window.GCGatewayWlan.unmount(); }
 
   // Building blocks shared with the tabs "Netzwerk" / "Internet" (gateway-net.js)
-  const ui = { t, api, errText, icon, tag, card, note, guide, chip, switchBtn, fmtTime, fmtDate, openDialog, errorBox, showErr, bigNote, whatsNew, restoreFocus, focusKey, toast, LANG };
+  const ui = { t, api, errText, icon, tag, card, note, guide, chip, switchBtn, fmtTime, fmtDate, openDialog, errorBox, showErr, bigNote, whatsNew, restoreFocus, focusKey, toast, copyBtn, LANG };
 
   window.GCGatewayEdge = { tabs, mount, prefetch, unmount, fillBadges, ui, _cache: cache };
 })();

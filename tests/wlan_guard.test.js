@@ -424,8 +424,9 @@ describe('admin API of the tab', () => {
     assert.equal(v.state.router.up, true);
     assert.equal(v.sensor.state, 'none', '"kein Stick"');
     assert.equal(v.settingsGatewayId, gw.peer.id, 'by default on the gateway itself');
-    // no addresses on the page: no IP, the MAC only as the key of a row
+    // no IP address on the page; the MAC address is printed in the row (to match it with the app)
     assert.equal(JSON.stringify(v).includes('192.168.'), false);
+    assert.equal(haustuer.mac, CAM3);
     assert.equal(v.recipients.people >= 1, true);
     assert.equal(v.limits.retentionDays, 90);
     assert.equal(v.limits.learnDays, 7);
@@ -454,6 +455,91 @@ describe('admin API of the tab', () => {
     assert.equal(r.body.more, true);
     const r2 = await adminApi('get', gw.peer.id, '/wlan/events?limit=2&before=' + r.body.events[1].id).expect(200);
     assert.deepEqual(r2.body.events.map((e) => e.kind), ['alarm', 'device']);
+  });
+});
+
+describe('"Umbenennen" in the tab', () => {
+  const renameApi = (mac, body) => adminApi('put', gw.peer.id, '/wlan/devices/' + encodeURIComponent(mac) + '/name').send(body);
+  const nwRow = (mac) => db.prepare('SELECT * FROM netwatch_devices WHERE peer_id = ? AND mac = ?').get(gw.peer.id, mac);
+  const CAM5 = 'aa:bb:cc:00:00:15';
+
+  before(() => {
+    addNetwatch(gw, CAM5, null, '192.168.1.15');
+    db.prepare("UPDATE netwatch_devices SET hostname = 'RingCam-15', vendor = 'Ring', random_mac = 1 WHERE peer_id = ? AND mac = ?").run(gw.peer.id, CAM5);
+  });
+  after(() => {
+    db.prepare('DELETE FROM netwatch_devices WHERE peer_id = ? AND mac = ?').run(gw.peer.id, CAM5);
+  });
+
+  it('the row carries the MAC address, the host name and whether it is private; no IP address', async () => {
+    const v = (await adminApi('get', gw.peer.id, '/wlan').expect(200)).body.wlan;
+    const cam = v.devices.find((d) => d.mac === CAM5);
+    assert.equal(cam.name, 'RingCam-15', 'without an own name: the host name');
+    assert.equal(cam.hostname, 'RingCam-15');
+    assert.equal(cam.named, false);
+    assert.equal(cam.renamable, true);
+    assert.equal(cam.randomMac, true);
+    assert.equal(JSON.stringify(v).includes('192.168.'), false);
+  });
+
+  it('an admin renames: the name of the network watch, the tab and the list "Heimnetz" follow; logged', async () => {
+    const r = await renameApi(CAM5.toUpperCase().replace(/:/g, '-'), { name: '  Ring Einfahrt  ' }).expect(200);
+    const cam = r.body.wlan.devices.find((d) => d.mac === CAM5);
+    assert.equal(cam.name, 'Ring Einfahrt');
+    assert.equal(cam.named, true);
+    assert.equal(nwRow(CAM5).name, 'Ring Einfahrt');
+    const list = (await adminApi('get', gw.peer.id, '/netwatch').expect(200)).body;
+    const all = JSON.stringify(list);
+    assert.ok(all.includes('Ring Einfahrt'), 'the list "Heimnetz" shows the new name');
+    const act = db.prepare("SELECT details FROM activity_log WHERE event_type = 'netwatch_device_changed' ORDER BY id DESC LIMIT 1").get();
+    assert.ok(act && JSON.parse(act.details).changes.includes('name'));
+  });
+
+  it('the length and the cleaning are those of the network watch (80 characters)', async () => {
+    await renameApi(CAM5, { name: 'x'.repeat(200) }).expect(200);
+    assert.equal(nwRow(CAM5).name, 'x'.repeat(80));
+  });
+
+  it('empty or null goes back to the host name', async () => {
+    await renameApi(CAM5, { name: 'Ring Hof' }).expect(200);
+    let r = await renameApi(CAM5, { name: '   ' }).expect(200);
+    assert.equal(nwRow(CAM5).name, null);
+    let cam = r.body.wlan.devices.find((d) => d.mac === CAM5);
+    assert.equal(cam.name, 'RingCam-15');
+    assert.equal(cam.named, false);
+    await renameApi(CAM5, { name: 'Ring Hof' }).expect(200);
+    r = await renameApi(CAM5, { name: null }).expect(200);
+    cam = r.body.wlan.devices.find((d) => d.mac === CAM5);
+    assert.equal(cam.name, 'RingCam-15');
+  });
+
+  it('invalid input: no name, not text, no MAC, unknown device', async () => {
+    assert.equal((await renameApi(CAM5, {}).expect(400)).body.code, 'invalid');
+    assert.equal((await renameApi(CAM5, { name: 42 }).expect(400)).body.code, 'invalid');
+    assert.equal((await renameApi('kein-mac', { name: 'x' }).expect(400)).body.code, 'invalid');
+    assert.equal((await renameApi('aa:bb:cc:00:00:99', { name: 'x' }).expect(404)).body.code, 'not_found');
+  });
+
+  it('only admins: a member session 403, an API token 401/403, nobody 401', async () => {
+    const argon2 = require('argon2');
+    const hash = await argon2.hash('Plain!Pass1234', require('../src/utils/argon2Options'));
+    db.prepare("INSERT INTO users (username, password_hash, role, self_service_enabled) VALUES ('wlan-member', ?, 'user', 1)").run(hash);
+    const a = supertest.agent(app);
+    const page = await a.get('/login');
+    const c = page.text.match(/name="_csrf"\s+value="([^"]+)"/)[1];
+    await a.post('/login').type('form').send({ username: 'wlan-member', password: 'Plain!Pass1234', _csrf: c }).expect(302);
+    const prof = await a.get('/profile').expect(200);
+    const mc = prof.text.match(/csrfToken:\s*'([^']+)'/)[1];
+    await renameApi(CAM5, { name: 'Ring Garten' }).expect(200);
+    const r = await a.put('/api/v1/gateways/' + gw.peer.id + '/wlan/devices/' + CAM5 + '/name').set('X-CSRF-Token', mc).send({ name: 'Fremd' });
+    assert.equal(r.status, 403);
+    assert.match(r.body.error, /administrator|Administrator/, 'the role gate, not the CSRF check');
+    const { rawToken } = require('../src/services/tokens').create({ name: 'wlan-rn-tok', scopes: ['full-access'] }, '127.0.0.1');
+    const t = await supertest(app).put('/api/v1/gateways/' + gw.peer.id + '/wlan/devices/' + CAM5 + '/name').set('X-API-Token', rawToken).send({ name: 'Fremd' });
+    assert.ok([401, 403].includes(t.status), String(t.status));
+    const n = await supertest(app).put('/api/v1/gateways/' + gw.peer.id + '/wlan/devices/' + CAM5 + '/name').send({ name: 'Fremd' });
+    assert.ok([401, 403].includes(n.status), String(n.status));
+    assert.equal(nwRow(CAM5).name, 'Ring Garten', 'unchanged');
   });
 });
 

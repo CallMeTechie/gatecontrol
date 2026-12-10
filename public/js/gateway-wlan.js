@@ -309,9 +309,17 @@
         put(id, { devices: K.withDevice(s.devices, dev.mac, cb.checked) }, null).catch(fail);
       });
       const tg = K.deviceTag(dev);
-      // no addresses on the page (MAC and IP stay keys)
-      const meta = [dev.name && dev.vendor ? dev.vendor : null, dev.learnDay ? t('gwl.dev.learn_day', { d: dev.learnDay, n: (d.limits && d.limits.learnDays) || 7 }) : null,
-        dev.randomMac ? t('gwl.dev.random') : null].filter(Boolean).join(' · ');
+      // "Ring · aa:bb:cc:00:00:11 · Lernphase Tag 1 von 7": the MAC address to match the device with the
+      // manufacturer's app (never an IP address); a private (random) one can change
+      const ml = K.metaLine(dev, (d.limits && d.limits.learnDays) || 7);
+      const meta = h('span', { class: 'gwe-d gwe-muted gwl-dev-m' });
+      ml.forEach((p, j) => {
+        if (j) meta.appendChild(document.createTextNode(' · '));
+        if (p.mac) meta.append(h('code', { class: 'gwe-mono gwl-mac', 'data-wlan-mac': p.mac, text: p.mac }), ' ', U.copyBtn(() => p.mac, t('gwl.dev.copy_mac', { name: label })));
+        else meta.appendChild(document.createTextNode(p.text != null ? p.text : t(p.key, p.params)));
+      });
+      const rn = dev.renamable ? actBtn(t('gwl.dev.rename'), 'gwl-rn-' + dev.mac, 'btn-ghost btn-sm', () => renameDialog(g, dev)) : null;
+      if (rn) rn.setAttribute('aria-label', t('gwl.dev.rename_for', { name: label }));
       const tol = dev.watched ? h('select', { class: 'form-select gwl-tol', 'data-fk': 'gwl-tol-' + dev.mac, 'aria-label': t('gwl.dev.tolerance_for', { name: label }) },
         K.TOLERANCES.map((x) => h('option', { value: x, text: t('gwl.tol.' + x) }))) : null;
       if (tol) {
@@ -319,12 +327,12 @@
         tol.addEventListener('change', () => { tol.disabled = true; put(id, { devices: K.withDevice(s.devices, dev.mac, true, tol.value) }, null).catch(fail); });
       }
       list.appendChild(h('li', { class: 'gwl-dev', 'data-wlan-dev': dev.mac }, [
-        cb, h('label', { for: 'gwl-dev-' + i, class: 'gwl-dev-t' }, [h('strong', { text: label }), h('span', { class: 'gwe-d gwe-muted', text: meta })]),
-        tg ? U.tag(tg.tone, t(tg.key, tp(tg.params))) : null, tol,
+        cb, h('span', { class: 'gwl-dev-t' }, [h('label', { for: 'gwl-dev-' + i }, [h('strong', { text: label })]), ml.length ? meta : null]),
+        tg ? U.tag(tg.tone, t(tg.key, tp(tg.params))) : null, tol, rn,
       ]));
     });
     if (!(d.devices || []).length) nodes.push(U.note('info', [t('gwl.watch.no_devices')]));
-    else nodes.push(list);
+    else nodes.push(h('p', { class: 'gwe-d gwe-muted', 'data-wlan-match': '', text: t('gwl.watch.match_hint') }), list);
     if (d.sensorGateway) {
       nodes.push(h('p', { class: 'gwe-d', 'data-wlan-sensor-gw': '' }, t('gwl.watch.sensor_gw', { name: d.sensorGateway.name, state: t('gwl.devstate.' + (d.sensorGateway.state || 'unknown')) })));
     }
@@ -336,6 +344,35 @@
       seg(t('gwl.watch.min'), 'gwl-min-', choices, String(s.minDown), (v) => put(id, { minDown: v === 'all' ? 'all' : Number(v) }, null).catch(fail), !n)]));
     nodes.push(h('p', { class: 'gwe-d gwe-muted', text: t('gwl.watch.single', { days: (d.limits && d.limits.learnDays) || 7 }) }));
     return section('watch', t('gwl.watch.title'), sw, nodes);
+  }
+
+  // "Umbenennen": the name of the network watch (on every gateway of the home network), empty = the host name
+  function renameDialog(g, dev) {
+    const id = g.peer_id;
+    const dlg = U.openDialog({ title: t('gwl.dev.rename_title'), returnFk: 'gwl-rn-' + dev.mac });
+    const inp = h('input', { type: 'text', id: 'gwl-rn-name', class: 'form-input', maxLength: 80, autocomplete: 'off', value: dev.named ? (dev.name || '') : '', placeholder: dev.hostname || dev.vendor || '' });
+    const err = U.errorBox();
+    dlg.body.append(
+      h('p', { class: 'gwe-d' }, [t('gwl.dev.rename_mac') + ' ', h('code', { class: 'gwe-mono', text: dev.mac }),
+        dev.hostname ? ' · ' + t('gwl.dev.rename_host', { host: dev.hostname }) : null]),
+      h('label', { class: 'form-label', for: 'gwl-rn-name', text: t('gwl.dev.rename_label') }), inp,
+      h('p', { class: 'gwe-d gwe-muted', text: t('gwl.dev.rename_hint') }), err);
+    const ok = h('button', { type: 'button', class: 'btn btn-primary', 'data-fk': 'gwl-rn-ok', text: t('common.save') });
+    dlg.foot.append(h('button', { type: 'button', class: 'btn btn-ghost', text: t('common.cancel'), on: { click: () => dlg.close(null) } }), ok);
+    ok.addEventListener('click', () => {
+      ok.disabled = true;
+      U.showErr(err, '');
+      const name = inp.value.trim() || null;
+      U.api('PUT', url(id, '/wlan/devices/' + encodeURIComponent(dev.mac) + '/name'), { name }).then((j) => {
+        const e = entry(id);
+        if (j && j.wlan) { e.data = j.wlan; e.at = Date.now(); }
+        dlg.close(true);
+        U.toast(name ? t('gwl.dev.renamed', { name }) : t('gwl.dev.rename_reset'));
+        redraw();
+      }).catch((e) => { ok.disabled = false; U.showErr(err, errText(e)); });
+    });
+    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') ok.click(); });
+    inp.focus();
   }
 
   // ═══ Ereignisprotokoll ════════════════════════════════════════════════

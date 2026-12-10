@@ -842,6 +842,16 @@ at once. The message comes in the topic **"Home alarm"** of the notifications.
    the network watch, which must be on.
 4. Choose "Alarm from": 2 devices (default), 3 devices or all.
 
+**Which device is which?** Under each name the tab shows the device's **MAC
+address**, e.g. "Ring · aa:bb:cc:00:00:11 · learning day 1 of 7", with "Copy"
+next to it. Many manufacturer apps show this address as well – the Ring app for
+example under "Device Health". Compare the two and give the device a name you
+recognise with **"Rename"**. The name applies to the whole home network: in the
+device list "Network", in the tab "Wi-Fi guard", in the log and in the home
+alarm notifications. An empty name goes back to the host name. "private address,
+may change" means the device uses a random address; it can change after a
+restart or a new connection. The tab shows no IP addresses.
+
 **What happens:** The gateway checks the devices every 15 s (neighbour table,
 unicast ARP, one ping). A device counts as gone after 3 checks without an answer
 (≈ 45 s). When as many devices as "Alarm from" are gone within 60 s, the alarm
@@ -889,7 +899,8 @@ watcher runs on" – it then checks the Pi with the radio sensor as well.
 
 **Who gets the message:** All admins by default. Under "Notifications" →
 "Rules" → "Home alarm" you can add more people or groups; the home alarm is not
-admin-only. The message names devices, never MAC addresses.
+admin-only. The message names devices, never MAC addresses – the MAC only shows
+in the tab, which only admins see.
 
 **Log:** Every outage, all clear and single device is in the event log of the
 tab, also without a push. It keeps 90 days, at most 1000 events per gateway,

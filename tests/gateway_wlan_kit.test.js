@@ -23,6 +23,16 @@ describe('gateway-wlan-kit', () => {
     assert.deepEqual(K.levelTag('quiet'), { tone: 'green', key: 'gwl.level.quiet' });
   });
 
+  it('the line under a device: vendor, MAC address (a private one can change), learning day', () => {
+    assert.deepEqual(K.metaLine({ name: 'Ring Einfahrt', vendor: 'Ring', mac: 'aa:bb:cc:00:00:11', learnDay: 1 }, 7), [
+      { text: 'Ring' }, { mac: 'aa:bb:cc:00:00:11' }, { key: 'gwl.dev.learn_day', params: { d: 1, n: 7 } }]);
+    assert.deepEqual(K.metaLine({ name: null, vendor: 'Ring', mac: 'aa:bb:cc:00:00:12', randomMac: true }, 7), [
+      { mac: 'aa:bb:cc:00:00:12' }, { key: 'gwl.dev.random', params: {} }]);
+    assert.deepEqual(K.metaLine({}, 7), []);
+    assert.match(de['gwl.dev.random'], /kann sich ändern/);
+    assert.match(en['gwl.dev.random'], /may change/);
+  });
+
   it('device rows: gone, learning with dropouts, the long tolerance, unwatched has no tag', () => {
     assert.equal(K.deviceTag({ watched: false, state: 'up' }), null);
     assert.equal(K.deviceTag({ watched: true, state: 'down', since: 'x' }).tone, 'red');
@@ -165,6 +175,18 @@ describe('static contract', () => {
     for (const tol of K.TOLERANCES) assert.ok(de['gwl.tol.' + tol], tol);
     for (const st of ['none', 'unsuitable', 'off', 'down', 'ready']) assert.ok(de['gwl.sensor.state.' + st] && en['gwl.sensor.state.' + st], st);
     assert.match(de['gwl.sensor.recommend'], /MT7601U/);
+  });
+
+  it('each device row prints its MAC address with "Kopieren" and has "Umbenennen" (the netwatch name)', () => {
+    const js = read('public/js/gateway-wlan.js');
+    assert.match(js, /h\('code', \{ class: 'gwe-mono gwl-mac', 'data-wlan-mac': p\.mac, text: p\.mac \}\), ' ', U\.copyBtn\(\(\) => p\.mac/);
+    assert.match(js, /actBtn\(t\('gwl\.dev\.rename'\), 'gwl-rn-' \+ dev\.mac/);
+    assert.match(js, /U\.api\('PUT', url\(id, '\/wlan\/devices\/' \+ encodeURIComponent\(dev\.mac\) \+ '\/name'\), \{ name \}\)/);
+    assert.match(js, /maxLength: 80/, 'the length of the network watch');
+    assert.match(js, /'data-wlan-match'/);
+    assert.match(read('public/js/gateway-edge.js'), /const ui = \{[^}]*\bcopyBtn\b/);
+    assert.match(de['gwl.watch.match_hint'], /MAC-Adresse/);
+    assert.match(en['gwl.watch.match_hint'], /MAC address/);
   });
 
   it('no innerHTML; the scripts are loaded in order and the tab is wired', () => {

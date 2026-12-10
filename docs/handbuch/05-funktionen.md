@@ -876,6 +876,17 @@ Benachrichtigungen.
    kommt aus dem Netzwerk-Wächter – der muss an sein.
 4. „Alarm ab“ wählen: 2 Geräte (Standard), 3 Geräte oder alle.
 
+**Welches Gerät ist welches?** Unter jedem Namen steht die **MAC-Adresse** des
+Geräts, z. B. „Ring · aa:bb:cc:00:00:11 · Lernphase Tag 1 von 7“, mit
+„Kopieren“ daneben. Viele Hersteller-Apps zeigen diese Adresse auch – die
+Ring-App etwa unter „Gerätezustand“. Vergleiche beide und gib dem Gerät mit
+**„Umbenennen“** einen Namen, den du wiedererkennst. Der Name gilt im ganzen
+Heimnetz: in der Geräteliste „Netzwerk“, im Reiter „WLAN-Wächter“, im Protokoll
+und in den Hausalarm-Mitteilungen. Ein leerer Name setzt auf den Hostnamen
+zurück. Steht „private Adresse, kann sich ändern“ dabei, verwendet das Gerät
+eine zufällige Adresse; sie kann sich nach einem Neustart oder neuen Verbinden
+ändern. IP-Adressen zeigt der Reiter nicht.
+
 **Was passiert:** Das Gateway prüft die Geräte alle 15 s (Nachbartabelle,
 Unicast-ARP, ein Ping). Ein Gerät gilt nach 3 Prüfungen ohne Antwort (≈ 45 s)
 als weg. Sind so viele Geräte wie bei „Alarm ab“ innerhalb von 60 s weg, kommt
@@ -927,7 +938,7 @@ auf“ die Synology – dann prüft sie auch den Pi mit dem Funk-Sensor.
 **Wer die Meldung bekommt:** Standardmäßig alle Admins. Unter
 „Benachrichtigungen“ → „Regeln“ → „Hausalarm“ kannst du weitere Personen oder
 Gruppen eintragen; der Hausalarm ist nicht nur für Admins. Die Mitteilung nennt
-Gerätenamen, nie MAC-Adressen.
+Gerätenamen, nie MAC-Adressen – die MAC steht nur im Reiter, den nur Admins sehen.
 
 **Protokoll:** Jeder Ausfall, jede Entwarnung und jedes einzelne Gerät steht im
 Ereignisprotokoll des Reiters, auch ohne Push. Es hält 90 Tage, höchstens 1000

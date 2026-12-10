@@ -1055,8 +1055,9 @@ function sensorHost(id, rows) {
 /**
  * GET …/wlan — everything the tab shows. The outage watcher runs on this gateway by default; it can run on
  * another gateway of the home network instead (e.g. the NAS) — then the tab shows and edits the settings of
- * that gateway (`settingsGatewayId`). No IP addresses go to the page; MAC addresses only as keys of the
- * device list (the page does not print them).
+ * that gateway (`settingsGatewayId`). No IP addresses go to the page. The MAC address of a device is
+ * printed in its row (to match it with the manufacturer's app, e.g. "Gerätezustand" in the Ring app) —
+ * on this admin page only, never in a push or a plugin hook.
  */
 function view(peerId, now = Date.now()) {
   const g = require('./gatewayFeatures').needGateway(peerId);
@@ -1089,6 +1090,8 @@ function view(peerId, now = Date.now()) {
     return {
       mac, deviceId: nw ? nw.id : null,
       name: nw ? (nw.name || nw.hostname || null) : (names.get(mac) ? names.get(mac).name : null),
+      // "Umbenennen": the own name of the network watch over the host name; empty = back to the host name
+      hostname: nw ? nw.hostname || null : null, named: !!(nw && nw.name), renamable: !!nw,
       vendor: nw ? nw.vendor : (names.get(mac) ? names.get(mac).vendor : null),
       online: nw ? nw.online === 1 : null, randomMac: nw ? nw.random_mac === 1 : false,
       watched: !!w, tolerance: w ? w.tolerance : null, learning: !!(learnUntil && learnUntil > now), learnUntil: iso(learnUntil),
@@ -1147,6 +1150,30 @@ function view(peerId, now = Date.now()) {
 }
 
 /**
+ * "Umbenennen" in the tab: the name of the device in the network watch (netwatch.update, on every gateway
+ * of the home network) — the list "Heimnetz", the tab and every other place that shows netwatch names
+ * follow. `name` empty or null = back to the host name. The device is looked up by its MAC among the
+ * devices the tab lists (this gateway and the gateway the outage watcher runs on).
+ */
+function rename(peerId, mac, name, meta = {}) {
+  const g = require('./gatewayFeatures').needGateway(peerId);
+  const m = normMac(mac);
+  if (!m) throw new WlanGuardError('invalid', 'mac: a MAC address');
+  if (name !== null && typeof name !== 'string') throw new WlanGuardError('invalid', 'name: text or null');
+  const watcher = watcherOf(g.id);
+  const gids = [...new Set([settingsOf(watcher).enabled ? watcher : g.id, g.id, ...homeIds(g.id)])];
+  let row = null;
+  for (const gid of gids) {
+    row = db().prepare('SELECT id, peer_id, mac FROM netwatch_devices WHERE peer_id = ?').all(gid).find((r) => normMac(r.mac) === m) || null;
+    if (row) break;
+  }
+  if (!row) throw new WlanGuardError('not_found', 'device not found');
+  const nw = require('./netwatch');
+  nw.update(row.peer_id, row.id, { name: typeof name === 'string' && name.trim() ? name : null }, { ip: meta.ip, user: meta.user });
+  return view(g.id);
+}
+
+/**
  * The badge "WLAN-Wache" (fleet card, head of the detail page) and the check in "Zustand": only for a
  * gateway with the capability `wlanguard`, else null.
  * → { state: 'alarm' | 'sensor' | 'watch', armed, watched, sensor: none | unsuitable | ready | down, runsOn }
@@ -1202,5 +1229,5 @@ module.exports = {
   WlanGuardError, MIN_GATEWAY, MAX_DEVICES, LEARN_MS, INTERVAL_S, CORRELATE_MS, QUIET_MS, UPDATE_MS, RETENTION_DAYS, MAX_EVENTS, MAX_REPORT,
   TOLERANCES, CAUSES, LOG_FILTERS, DEFAULTS,
   normalizeSettings, normalizeSensor, patchField, sensorRequest, gatewayTelemetry, networksView, netKey, THRESHOLDS, effectiveMinDown, configPayload, afterSet, watcherOf, sensorGateway, homeIds,
-  ingest, parseEvent, tick, onAck, ack, prune, events, view, pushFor, guards, badge, sensorOf, featurePart,
+  ingest, parseEvent, tick, onAck, ack, prune, events, view, rename, pushFor, guards, badge, sensorOf, featurePart,
 };

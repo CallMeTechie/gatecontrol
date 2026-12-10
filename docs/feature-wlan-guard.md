@@ -217,6 +217,7 @@ Regeln für die App:
 | PUT | `/api/v1/gateways/:id/wlan` | `{ enabled?, devices?: [{ mac, tolerance? }], minDown?: 1…16 │ 'all', sensor? }` |
 | GET | `/api/v1/gateways/:id/wlan/events?filter=all│alarms│radio│outage&before=<id>&limit=50` | Ereignisprotokoll des Heimnetzes |
 | POST | `/api/v1/gateways/:id/wlan/ack` | `{ kind?: 'attack'│'sensor' }` „Gesehen“ |
+| PUT | `/api/v1/gateways/:id/wlan/devices/:mac/name` | `{ name }` „Umbenennen“: der Name im Netzwerk-Wächter, leer oder `null` = zurück zum Hostnamen |
 
 `sensor` (an das Gateway mit dem Stick, `sensor.gatewayId` aus GET): `{ enabled?,
 networks?: [key] │ 'auto', channel?: 'follow' │ <kanal>, sensitivity?, scan?: true,
@@ -245,7 +246,22 @@ laufendem Funk-Sensor), `watch` (grau: nur Ausfall-Wächter).
 * Zustand der Übersicht: Prüfpunkt „WLAN-Wächter scharf: n Geräte überwacht …“
   bzw. Alarm; Kopf der Detailseite und Karte der Gateway-Liste: Abzeichen
   „WLAN-Wache“; Reiter „Funk“: Zeile des USB-WLAN-Sticks (nur Anzeige).
-* Keine Adressen auf den Seiten: weder IP noch MAC werden angezeigt.
+* Jede Geräte-Zeile zeigt unter dem Namen Hersteller, **MAC-Adresse** (Monospace,
+  mit „Kopieren“) und die Lernphase, z. B. „Ring · aa:bb:cc:00:00:11 · Lernphase
+  Tag 1 von 7“. Bei einer zufälligen (privaten) Adresse steht „private Adresse,
+  kann sich ändern“ dabei. So lässt sich ein Gerät mit der App des Herstellers
+  zuordnen (die Ring-App zeigt die MAC unter „Gerätezustand“); ein Hinweis über
+  der Liste sagt das. IP-Adressen zeigt der Reiter weiterhin nicht.
+* **„Umbenennen“** an jedem Gerät (überwacht oder nicht) öffnet einen Dialog und
+  speichert den Namen über den Netzwerk-Wächter (`netwatch.update`, gleiche
+  Prüfung und Länge, höchstens 80 Zeichen, auf allen Gateways des Heimnetzes,
+  Protokoll `netwatch_device_changed`). Der Name erscheint damit auch in der
+  Geräteliste „Netzwerk“, im Ereignisprotokoll und in den Hausalarm-Mitteilungen.
+  Leer = zurück zum Hostnamen. Nur Admins (Sitzung + CSRF). GET liefert je Gerät
+  dazu `hostname`, `named` (eigener Name gesetzt) und `renamable` (Eintrag im
+  Netzwerk-Wächter vorhanden).
+* Die MAC-Adresse steht nur auf dieser Admin-Seite: Mitteilungen (Titel, Text,
+  `facts`, `data.wlan`) und der Plugin-Hook `homeAlarm` bleiben ohne MAC.
 
 ## 6. Protokoll und Aufbewahrung
 

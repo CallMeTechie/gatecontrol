@@ -10013,8 +10013,11 @@ a.lg-ev-msg:hover{color:var(--teal)}
 .gwl-devs{list-style:none; margin:8px 0; padding:0; display:flex; flex-direction:column}
 .gwl-dev{display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; padding:8px 0; border-bottom:1px solid var(--border-light)}
 .gwl-dev:last-child{border-bottom:0}
-.gwl-dev-t{display:flex; flex-direction:column; flex:1 1 200px; min-width:0; cursor:pointer}
+.gwl-dev-t{display:flex; flex-direction:column; flex:1 1 200px; min-width:0}
+.gwl-dev-t label{cursor:pointer}
 .gwl-dev-t span{overflow-wrap:anywhere}
+.gwl-dev-m .gwl-mac{font-size:11.5px; color:var(--text-2); user-select:all}
+.gwl-dev-m .gwe-copy{padding:0 6px; min-height:0; height:auto; line-height:1.6; font-size:11px; vertical-align:baseline}
 .gwl-tol{width:auto; max-width:100%}
 .gwl-log-wrap{overflow-x:auto; max-width:100%}
 .gwl-log{width:100%; border-collapse:collapse; font-size:13px}
