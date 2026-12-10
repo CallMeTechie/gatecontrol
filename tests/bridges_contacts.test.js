@@ -176,7 +176,13 @@ describe('createDmByRef', () => {
     await assert.rejects(asPerson(annaId, false, () => call('bridges.createDmByRef', { userId: annaId, network: 'whatsapp', ref: kim.ref })), (e) => e.code === 'ERR_NOT_PERSON', 'a changing request');
     bridge.logins.set(`@gc_${benId}:${S}`, [{ id: 'login-b', name: '+491700000002', state_event: 'CONNECTED', timestamp: Date.now() }]);
     await assert.rejects(startByRef(kim.ref, benId), (e) => e.code === 'ERR_INVALID' && e.reason === 'expired_ref', 'Anna’s reference is not Ben’s');
-    for (const bad of ['', 'k' + 'A'.repeat(60), kim.ref.slice(0, -2) + 'AA', 'x', null, 42]) {
+    // same length, broken seal: the last two characters replaced by others than the reference has — the second to
+    // last always differs, and it always carries full bits, so the bytes differ (a fixed 'AA' hit a reference ending
+    // in 'AA' about once in 4096 runs)
+    const c = kim.ref.at(-2) === 'A' ? 'B' : 'A';
+    const tampered = kim.ref.slice(0, -2) + c + c;
+    assert.notEqual(tampered, kim.ref);
+    for (const bad of ['', 'k' + 'A'.repeat(60), tampered, 'x', null, 42]) {
       await assert.rejects(startByRef(bad), (e) => e.code === 'ERR_INVALID');
     }
     assert.equal(bridges._openContactRef(annaId, 'whatsapp', kim.ref, Date.now() + 29 * 60000) !== null, true);
