@@ -7,6 +7,8 @@
 //   deviceTag(d)                 { tone, key, params } of a device row (erreichbar / weg seit / Lernphase …)
 //   minDownChoices(n)            the choices of "Alarm ab": 2, 3 and "alle" — only what n devices allow
 //   withDevice(devices, mac, on, tolerance?)   the list for PUT …/wlan { devices } after a tick / a choice
+//   metaLine(dev, learnDays)     the line under a device name: [{ text } | { mac } | { key, params }] — vendor,
+//                                MAC address (a private one with "kann sich ändern"), learning day
 //   eventLine(e)                 { kindKey, levelTone, levelKey, parts: [{ key, params }] } of a log row
 //   badge(view)                  { tone, key } of the tab badge or null
 //   duration(ms)                 { key, params } "1 min 50 s"
@@ -116,6 +118,19 @@
   }
 
   /** The watched devices after switching `mac` on/off or choosing its tolerance (order kept, new ones last). */
+  /** "Ring · aa:bb:cc:00:00:11 · Lernphase Tag 1 von 7" — the MAC address to match the device with its app. */
+  function metaLine(dev, learnDays) {
+    const x = dev || {};
+    const out = [];
+    if (x.name && x.vendor) out.push({ text: x.vendor });
+    if (x.mac) {
+      out.push({ mac: x.mac });
+      if (x.randomMac) out.push({ key: 'gwl.dev.random', params: {} });
+    }
+    if (x.learnDay) out.push({ key: 'gwl.dev.learn_day', params: { d: x.learnDay, n: learnDays || 7 } });
+    return out;
+  }
+
   function withDevice(devices, mac, on, tolerance) {
     const list = (Array.isArray(devices) ? devices : []).map((d) => ({ mac: d.mac, tolerance: d.tolerance || 'auto' }));
     const i = list.findIndex((d) => d.mac === mac);
@@ -176,6 +191,6 @@
     return null;
   }
 
-  return { FILTERS, TOLERANCES, SENSITIVITIES, levelTag, deviceTag, minDownChoices, withDevice, eventLine, badge, duration,
+  return { FILTERS, TOLERANCES, SENSITIVITIES, levelTag, deviceTag, minDownChoices, withDevice, metaLine, eventLine, badge, duration,
     sensorStick, networkLine, channelChoices, sensitivityText, withNetwork };
 });

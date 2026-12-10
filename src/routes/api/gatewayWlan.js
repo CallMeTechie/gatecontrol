@@ -11,6 +11,8 @@
 //                         name and band as GET …/wlan lists them, never by address
 //   GET  /:id/wlan/events?filter=all|alarms|radio|outage&before=<id>&limit=50   the event log
 //   POST /:id/wlan/ack    { kind?: 'attack'|'sensor' }  "Gesehen" for the running alarm
+//   PUT  /:id/wlan/devices/:mac/name  { name }          "Umbenennen": the name in the network watch
+//                         (as PUT …/netwatch/devices/:deviceId { name }); empty or null = the host name
 
 const { Router } = require('express');
 const { requireAdminSession } = require('../../middleware/auth');
@@ -73,6 +75,14 @@ router.post('/:id/wlan/ack', requireAdminSession, handle((req) => {
   const inc = wlan.ack(kind === 'sensor' ? g.id : wlan.watcherOf(g.id), who(req), kind);
   if (!inc) throw Object.assign(new Error('no running alarm to acknowledge'), { code: 'not_running' });
   return { wlan: wlan.view(g.id) };
+}));
+
+router.put('/:id/wlan/devices/:mac/name', requireAdminSession, handle((req) => {
+  const g = gw(req);
+  const b = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+  if (!Object.prototype.hasOwnProperty.call(b, 'name')) throw Object.assign(new Error('name: text or null'), { code: 'invalid' });
+  // logged as netwatch_device_changed (services/netwatch.js)
+  return { wlan: wlan.rename(g.id, req.params.mac, b.name, { ip: req.ip, user: who(req) }) };
 }));
 
 module.exports = router;
