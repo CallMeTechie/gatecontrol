@@ -385,8 +385,10 @@ function resolveDevices(peerId, macs, n, allowGuests, vip) {
 
 function newAuth() {
   const abc = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
-  const b = crypto.randomBytes(8);
-  return [...b].map((x) => abc[x % abc.length]).join('');
+  // crypto.randomInt: gleichverteilt (kein Modulo-Versatz auf Zufallsbytes)
+  let out = '';
+  for (let i = 0; i < 8; i++) out += abc[crypto.randomInt(0, abc.length)];
+  return out;
 }
 
 /** VRID of the home: 10 … 49 — outside the range Scan-Egress uses (51 … 250). */
@@ -854,5 +856,5 @@ function badge(peerId) {
 module.exports = {
   normalizeSettings, parsePatch, save, enable, disable, tick, configPayload, dhcpPart, ipv4OnlyFor, parseEvent, onEvent, view, badge, status,
   houseOf, candidate, vipProblems, suggestVip, readiness, drainState, pushFor, houseTel, vridFor,
-  HouseError, DEFAULTS, CAPABILITY, MIN_GATEWAY, PRIOS, MAX_DEVICES, MAX_MEMBERS, _homeState: homeState,
+  newAuth, HouseError, DEFAULTS, CAPABILITY, MIN_GATEWAY, PRIOS, MAX_DEVICES, MAX_MEMBERS, _homeState: homeState,
 };

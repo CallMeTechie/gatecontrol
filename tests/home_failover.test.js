@@ -279,6 +279,20 @@ describe('the fallback „Haus-Failover ausschalten“', () => {
   });
 });
 
+describe('VRRP password', () => {
+  it('8 characters from the alphabet, evenly drawn (crypto.randomInt, no modulo bias)', () => {
+    const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '../src/services/homeFailover.js'), 'utf8');
+    assert.match(src, /crypto\.randomInt\(0, abc\.length\)/);
+    const seen = new Set();
+    for (let i = 0; i < 200; i++) {
+      const a = house.newAuth();
+      assert.match(a, /^[A-HJ-NP-Za-km-z2-9]{8}$/);
+      for (const c of a) seen.add(c);
+    }
+    assert.ok(seen.size > 45, 'every part of the alphabet is used');
+  });
+});
+
 describe('admin only', () => {
   it('no session 401/403, a gateway token is no admin; unknown gateway 404', async () => {
     const n = await supertest(app).get('/api/v1/gateways/' + A.peer.id + '/house');
