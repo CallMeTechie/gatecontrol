@@ -51,6 +51,7 @@ telemetry.platformCheck = {
   vip:     { ok, reason, hints, keepalived, multicast },
   dhcp:    { ok, reason, hints, port67: 'free'|'busy'|null, kea },
   dhcpServers: { ok, reason, hints, method: 'inform', servers: [{ router, vendor }], count },
+  address: { ok, reason, hints, mode: 'static'|'dhcp'|'dhcp_client'|'unknown', evidence },   // Schritt 3
 }
 telemetry.platformCheckRun = { at, durationMs, trigger: 'start'|'manual', handled, running, skipped: [...] }
 ```
@@ -74,6 +75,7 @@ telemetry.platformCheckRun = { at, durationMs, trigger: 'start'|'manual', handle
 | `routing` | `no_ip_tool`, `no_permission`, `no_policy_routing`, `no_iptables`, `no_nat`, `no_masquerade`, `nat_not_loaded` (nicht prüfbar), `forward_off` |
 | `vip` | `no_lan`, `no_keepalived`, `no_net_raw`, `no_permission`, `no_address`, `no_ip_tool` |
 | `dhcp` | `no_lan`, `port_busy`, `no_bind_permission`, `port_error`, `no_broadcast`, `no_net_raw` |
+| `address` (Schritt 3) | `dhcp` (Adresse per DHCP), `dhcp_client` (DHCP-Client hält Port 68), `no_lan` |
 | `dhcpServers` (alle „nicht prüfbar“) | `no_lan`, `client_port_busy`, `no_bind_permission`, `no_broadcast`, `send_failed` |
 | jede Probe | `skipped` (abgeschaltet), `timeout`, `aborted`, `error`, `not_tested` (noch kein Lauf) |
 
@@ -89,6 +91,8 @@ telemetry.platformCheckRun = { at, durationMs, trigger: 'start'|'manual', handle
 | `filter_lxc`, `filter_vm` | vip | Filter des Hypervisors (Proxmox-IP-Filter, Spoofing-Schutz) können VRRP sperren – ohne echten Wechsel nicht prüfbar |
 | `kea_later` | dhcp | Kea ist noch nicht im Gateway (kommt mit dem DHCP-Schritt) |
 | `no_answer`, `several`, `not_router` | dhcpServers | keine Antwort / mehr als ein DHCP-Server / nicht der Heimrouter |
+| `own_kea` | dhcp | Port 67 hält der eigene Kea (DHCP-Rolle, Schritt 3) – `port67: 'own'`, `ok: true` |
+| `flags_unknown` | address | Merkmale der Adresse nicht lesbar; nur Port 68 geprüft |
 
 Der Server übernimmt nur bekannte Gründe und Hinweise (sonst `other` bzw.
 weggelassen), `vendor` als reinen Text (≤ 60 Zeichen).
@@ -280,6 +284,16 @@ Reiter **„Notleitung & DHCP“** (`#gw/<id>/lte`, bisher „Notleitung“):
 * Karte **„Alle Gateways: was sie können“**: je Heimnetz eine Tabelle (dieses
   Heimnetz zuerst) mit Notleitung, Weiterleiten/NAT, Router-Adresse, DHCP,
   fremder DHCP-Server, Zeitpunkt der Prüfung; ältere Gateways „Update nötig“.
+
+## 6a. Schritt 3: feste Adresse
+
+Seit Schritt 3 ([feature-home-dhcp.md](feature-home-dhcp.md)) prüft der
+Selbsttest auch, ob das Gateway eine **feste Adresse** hat (`address`, nur
+lesen): Flag `dynamic` bzw. endliche `valid_lft` der LAN-Adresse, Port 68
+dauerhaft belegt (DHCP-Client), nativ die Netzwerk-Konfiguration. Die Karte
+zeigt die Zeile „Feste Adresse im Heimnetz“ mit Abhilfe je Plattform, die
+Übersicht eine Spalte „Feste Adresse“. Kea ist jetzt im Image; der Hinweis
+`kea_later` erscheint nur noch bei älteren Gateways.
 
 ## 7. Grenzen dieses Schritts
 

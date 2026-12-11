@@ -390,6 +390,9 @@ async function start() {
     setInterval(task('wlanguard.prune', async () => require('./services/wlanGuard').prune()), 6 * 60 * 60 * 1000);
     // „Notleitung“ (services/uplinkFailover.js): the log keeps 90 days / 1000 rows per gateway
     setInterval(task('uplink.prune', async () => require('./services/uplinkFailover').prune()), 6 * 60 * 60 * 1000);
+    // „Adressvergabe (DHCP)“ (services/homeDhcp.js): the DHCP gateway unreachable > 5 min → notice; log 90 days
+    setInterval(task('dhcp.tick', async () => require('./services/homeDhcp').tick()), 60 * 1000);
+    setInterval(task('dhcp.prune', async () => require('./services/homeDhcp').prune()), 6 * 60 * 60 * 1000);
 
     // Kiosk devices (docs/feature-kiosk-devices.md): expired pairing codes go
     // at once, expired devices are logged (kiosk_expired), revoked/expired

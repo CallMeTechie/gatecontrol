@@ -170,7 +170,7 @@
       if (!ov.inflight && !ov.err) loadOverview(false).then(changed, changed);
       return section('all', t('gpc.all.title'), null, [ov.err ? U.note('crit', [errText(ov.err)]) : h('p', { class: 'gwe-loading', role: 'status', text: t('gwe.loading') })]);
     }
-    const cols = ['failoverUplink', 'routing', 'vip', 'dhcp'];
+    const cols = K.CHECKS;
     const homes = K.overviewHomes(ov.data, g.peer_id);
     const nodes = [h('p', { class: 'gwe-d gwe-muted', text: t('gpc.all.lead') })];
     if (!homes.length) nodes.push(h('p', { class: 'gwe-d', text: t('gpc.all.empty') }));

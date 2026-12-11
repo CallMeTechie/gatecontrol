@@ -10085,6 +10085,35 @@ a.lg-ev-msg:hover{color:var(--teal)}
 .gpc-table td{white-space:nowrap}
 .gpc-table tr.gpc-self th[scope=row] a{font-weight:800}
 @media (max-width:640px){ .gpc-cell-t{display:none} }
+/* „DHCP“ – Adressvergabe durch GateControl (gateway-dhcp.js, docs/feature-home-dhcp.md) */
+.gdh-card{min-width:0}
+.gdh-card .gwe-body{min-width:0; grid-template-columns:minmax(0,1fr)}
+.gdh-card .gwe-body > *{min-width:0}
+.gdh-card .gwl-log-wrap{max-width:100%; overflow-x:auto}
+.gdh-card .gwl-kv dd{min-width:0; overflow-wrap:anywhere}
+.gdh-h4{margin:6px 0 0; font-size:14px}
+.gdh-steps{list-style:none; margin:4px 0 0; padding:0; display:flex; flex-direction:column; gap:6px}
+.gdh-step{border:1px solid var(--border-light); border-radius:12px; padding:8px 12px}
+.gdh-step-current{border-color:var(--blue); box-shadow:0 0 0 1px var(--blue) inset}
+.gdh-step-done{opacity:.8}
+.gdh-step-h{display:flex; align-items:center; gap:10px; flex-wrap:wrap}
+.gdh-step-n{flex:none; width:24px; height:24px; border-radius:50%; display:inline-flex; align-items:center; justify-content:center; font-weight:800; font-size:12.5px; background:var(--chip, var(--bg-body)); color:var(--text-2)}
+.gdh-step-done .gdh-step-n{background:var(--green-bg, var(--green-light)); color:var(--green)}
+.gdh-step-current .gdh-step-n{background:var(--blue-bg, var(--blue-light)); color:var(--blue)}
+.gdh-step-t{font-weight:700; overflow-wrap:anywhere}
+.gdh-step-b{display:flex; flex-direction:column; gap:8px; margin-top:8px; min-width:0}
+.gdh-step-b > *{min-width:0}
+.gdh-det{border:1px solid var(--border-light); border-radius:10px; padding:6px 10px}
+.gdh-det summary{cursor:pointer; font-weight:600}
+.gdh-ol{margin:6px 0 2px; padding-left:20px; font-size:13px; line-height:1.5}
+.gdh-ol li{overflow-wrap:anywhere}
+.gdh-check{display:flex; align-items:center; gap:8px; font-weight:600}
+.gdh-table td,.gdh-table th{overflow-wrap:anywhere}
+.gdh-mono{font-family:var(--font-mono, ui-monospace, monospace); font-size:12px}
+.gdh-add{display:grid; grid-template-columns:repeat(auto-fit, minmax(140px, 1fr)); gap:8px; align-items:end}
+.gdh-log{list-style:none; margin:6px 0 0; padding:0; font-size:12.5px}
+.gdh-later{font-style:italic}
+.gdh-back{margin-top:4px}
 .gwl-stick{display:flex; flex-direction:column; gap:2px; margin:6px 0; overflow-wrap:anywhere}
 .gwl-h4{margin:12px 0 0; font-size:14px}
 .gwr-body{display:flex; flex-direction:column; gap:8px}

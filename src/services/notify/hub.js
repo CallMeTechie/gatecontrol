@@ -82,6 +82,7 @@ const ROUTE_FOR_EVENT = {
   netwatch_new_device: 'gateways', inet_outage: 'gateways', ups_state: 'gateways', dns_filter: 'gateways',
   wlan_attack: 'gateways', wlan_outage: 'gateways',
   uplink_state: 'gateways', uplink_backup: 'gateways',
+  dhcp_alarm: 'gateways', dhcp_warn: 'gateways', dhcp_state: 'gateways',
 };
 const ALARM_EVENTS = new Set(['gateway_state', 'route_state', 'resources', 'ups_state', 'dns_filter']);
 
@@ -125,6 +126,9 @@ function coreContext(type, details) {
   else if ((type === 'uplink_backup_down' || type === 'uplink_backup_up') && peerId) collapseKey = `uplink-backup:${peerId}`;
   else if (type === 'uplink_unstable' && peerId) collapseKey = `uplink-unstable:${peerId}`;
   else if (type === 'uplink_volume' && peerId) collapseKey = `uplink-volume:${peerId}`;
+  // „Adressvergabe (DHCP)“: per gateway and kind (foreign server / not running / warning / state); dhcp_ok ends
+  // the notice of its kind (details.dhcpKey)
+  else if (type.startsWith('dhcp_') && peerId) collapseKey = `dhcp-${/^[a-z]{1,10}$/.test(String(d.dhcpKey || '')) ? d.dhcpKey : 'state'}:${peerId}`;
   return { peerId, name: name ? sanitize.line(name, 80) : null, collapseKey };
 }
 
@@ -598,7 +602,7 @@ function wlanUpdate(collapseKey, push) {
 // uplink:<home>); a second gateway switching updates it in place (updateOpen); "wieder normal" ends it
 // like a recovery (rule.recovery, silent by default).
 
-const UPLINK_EVENTS = new Set(['uplink_state', 'uplink_backup']);
+const UPLINK_EVENTS = new Set(['uplink_state', 'uplink_backup', 'dhcp_alarm', 'dhcp_warn', 'dhcp_state']);
 
 function uplinkData(lang, p, peerId, recovery, opts = {}) {
   const data = { route: 'gateways' };

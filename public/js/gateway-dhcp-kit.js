@@ -1,0 +1,137 @@
+'use strict';
+
+// Pure helpers of the card „DHCP“ (Adressvergabe durch GateControl, docs/feature-home-dhcp.md — no DOM), shared
+// by public/js/gateway-dhcp.js (tab „Notleitung & DHCP“) and tests/gateway_dhcp_kit.test.js.
+//
+//   steps(view)              the guided switch-over: 7 steps [{ n, id, state: 'done'|'current'|'todo', key }]
+//   current(view)            the number of the current step (1 … 7), 8 = everything done
+//   readinessRows(view)      step 1: [{ id, ok, key, fixKey }] (capable, platform, address, service, net, role)
+//   statusTag(view)          { tone, key } the badge of the card / tab
+//   stateLine(view)          { tone, key, params } what the DHCP of this gateway does right now
+//   guideOrder(platform)     the platforms of the "fixed address" guide, this gateway's first
+//   parseExcludes(text)      "198.51.100.150-198.51.100.159, 198.51.100.170" → [{ start, end }] | null (bad)
+//   fmtExcludes(list)        the other way
+//   pickSuggestions(list)    the reservations the assistant ticks: known devices and guests, no random MACs
+(function (root, factory) {
+  const api = factory();
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  else root.GCGatewayDhcpKit = api;
+})(typeof self !== 'undefined' ? self : this, function () {
+
+  const STEPS = ['address', 'range', 'reservations', 'prepare', 'router', 'start', 'check'];
+  const PLATFORMS = ['synology', 'rpi', 'linux', 'proxmox'];
+  const IPV4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
+
+  function isV4(s) {
+    const m = IPV4.exec(String(s || '').trim());
+    return !!m && m.slice(1).every((x) => Number(x) <= 255);
+  }
+
+  function st(view) { return (view && view.status) || {}; }
+  function set(view) { return (view && view.settings) || {}; }
+
+  function done(view) {
+    const v = view || {};
+    const s = set(v);
+    const status = st(v);
+    const stage = s.stage || 'off';
+    const r = v.readiness || {};
+    const rangeOk = !!(s.rangeStart && s.rangeEnd) && !(v.problems || []).some((p) => /^range_|_in_range$|^exclude_/.test(p.code));
+    const prepared = stage !== 'off' && (status.state === 'prepared' || stage === 'on');
+    const running = stage === 'on' && (status.state === 'running' || status.state === 'reconfigured');
+    const leases = status.leases && status.leases.sinceStart > 0;
+    return {
+      address: stage !== 'off' || !!r.ready,
+      range: rangeOk,
+      reservations: !!s.reservationsChecked,
+      prepare: prepared,
+      router: stage === 'on',
+      start: running,
+      check: running && !!leases,
+    };
+  }
+
+  function current(view) {
+    const d = done(view);
+    for (let i = 0; i < STEPS.length; i++) if (!d[STEPS[i]]) return i + 1;
+    return STEPS.length + 1;
+  }
+
+  function steps(view) {
+    const d = done(view);
+    const cur = current(view);
+    return STEPS.map((id, i) => ({ n: i + 1, id, key: 'gdh.step.' + id, state: d[id] && i + 1 < cur ? 'done' : (i + 1 === cur ? 'current' : (d[id] ? 'done' : 'todo')) }));
+  }
+
+  function readinessRows(view) {
+    const r = (view && view.readiness) || {};
+    const rows = [
+      { id: 'capable', ok: !!r.capable, key: r.capable ? 'gdh.ready.capable_ok' : 'gdh.ready.capable_no', fixKey: r.capable ? null : 'gdh.ready.capable_fix' },
+      { id: 'platform', ok: r.platform === 'ok', key: 'gdh.ready.platform_' + (['ok', 'no', 'untestable'].includes(r.platform) ? r.platform : 'unknown'), fixKey: r.platform === 'ok' ? null : 'gdh.ready.platform_fix' },
+      { id: 'address', ok: r.address === 'static', key: 'gdh.ready.address_' + (['static', 'dhcp', 'dhcp_client'].includes(r.address) ? r.address : 'unknown'), fixKey: r.address === 'static' ? null : 'gdh.ready.address_fix' },
+      { id: 'service', ok: r.service === 'ready', key: 'gdh.ready.service_' + (['ready', 'stale', 'no_volume'].includes(r.service) ? r.service : 'missing'), fixKey: r.service === 'ready' ? null : 'gdh.ready.service_fix' },
+      { id: 'net', ok: !!r.net, key: r.net ? 'gdh.ready.net_ok' : 'gdh.ready.net_no', fixKey: null },
+      { id: 'role', ok: !r.role, key: r.role ? 'gdh.ready.role_taken' : 'gdh.ready.role_free', params: r.role ? { name: r.role.name || '—' } : {}, fixKey: null },
+    ];
+    return rows;
+  }
+
+  function statusTag(view) {
+    const s = set(view);
+    const status = st(view);
+    if (!view || !view.capable) return { tone: 'grey', key: 'gdh.tag.off' };
+    if (s.stage === 'off' || !s.stage) return { tone: 'grey', key: 'gdh.tag.off' };
+    if (s.stage === 'prepare') return { tone: 'blue', key: 'gdh.tag.prepare' };
+    if (status.state === 'running') return status.foreign && status.foreign.alarm ? { tone: 'red', key: 'gdh.tag.foreign' } : { tone: 'green', key: 'gdh.tag.running' };
+    if (status.state === 'waiting_foreign') return { tone: 'amber', key: 'gdh.tag.waiting' };
+    if (status.state === 'blocked_foreign') return { tone: 'red', key: 'gdh.tag.foreign' };
+    return { tone: 'red', key: 'gdh.tag.problem' };
+  }
+
+  function stateLine(view) {
+    const s = set(view);
+    const status = st(view);
+    if (!s.stage || s.stage === 'off') return { tone: 'grey', key: 'gdh.state.off', params: {} };
+    if (status.service && status.service !== 'ready') return { tone: 'red', key: 'gdh.state.service_' + status.service, params: {} };
+    if (status.problem) return { tone: 'red', key: 'gdh.problem.' + status.problem, params: {} };
+    const known = ['idle', 'invalid', 'no_lan', 'guard_unavailable', 'prepared', 'waiting_foreign', 'blocked_foreign', 'starting', 'running', 'failed', 'stopping'];
+    const state = known.includes(status.state) ? status.state : 'unknown';
+    const tone = { running: 'green', prepared: 'blue', waiting_foreign: 'amber', starting: 'blue', stopping: 'grey', idle: 'grey' }[state] || 'red';
+    let key = 'gdh.state.' + state;
+    if (state === 'prepared') key = status.foreign && status.foreign.seen ? 'gdh.state.prepared_seen' : 'gdh.state.prepared_unseen';
+    if (state === 'running' && status.foreign && status.foreign.alarm) return { tone: 'red', key: 'gdh.state.running_foreign', params: {} };
+    return { tone, key, params: { reason: status.reason || '—', detail: status.detail || '—' } };
+  }
+
+  function guideOrder(platform) {
+    const p = PLATFORMS.indexOf(platform) >= 0 ? platform : null;
+    return p ? [p].concat(PLATFORMS.filter((x) => x !== p)) : PLATFORMS.slice();
+  }
+
+  function parseExcludes(text) {
+    const parts = String(text || '').split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean);
+    const out = [];
+    for (const p of parts) {
+      const [a, b] = p.split(/[-–]/).map((x) => x && x.trim());
+      if (!isV4(a) || (b && !isV4(b))) return null;
+      out.push({ start: a, end: b || a });
+    }
+    return out.length > 16 ? null : out;
+  }
+
+  function fmtExcludes(list) {
+    return (list || []).map((x) => (x.start === x.end ? x.start : x.start + '-' + x.end)).join(', ');
+  }
+
+  function pickSuggestions(list) {
+    return (list || []).filter((x) => x && x.suggested);
+  }
+
+  function hours(h) {
+    const n = Number(h) || 0;
+    if (n >= 24 && n % 24 === 0) return { key: 'gdh.days', params: { n: n / 24 } };
+    return { key: 'gdh.hours', params: { n } };
+  }
+
+  return { STEPS, PLATFORMS, steps, current, done, readinessRows, statusTag, stateLine, guideOrder, parseExcludes, fmtExcludes, pickSuggestions, hours, isV4 };
+});

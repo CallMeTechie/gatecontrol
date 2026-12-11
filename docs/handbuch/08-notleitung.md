@@ -620,3 +620,5 @@ Zähler. Das Heimnetz ist danach wie vorher.
 
 In [feature-uplink-failover.md](../feature-uplink-failover.md) (Vertrag
 Gateway ↔ Server, Ereignisse, Zustandsautomat, Routing-Regeln).
+
+Weiter mit [Kapitel 9: Adressvergabe (DHCP) durch GateControl](09-adressvergabe-dhcp.md).

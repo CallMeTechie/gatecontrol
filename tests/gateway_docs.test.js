@@ -134,12 +134,12 @@ describe('gateway release notes (services/gatewayReleaseNotes.js)', () => {
 
 describe('gateway handbook (services/gatewayHandbook.js)', () => {
   for (const lang of ['de', 'en']) {
-    it(`${lang}: chapters 3–8 as one document with a table of contents`, () => {
+    it(`${lang}: chapters 3–9 as one document with a table of contents`, () => {
       hbook._clear();
       const r = hbook.get(lang);
       assert.equal(r.lang, lang);
-      assert.deepEqual(r.chapters.map((c) => c.file.slice(0, 3)), ['03-', '04-', '05-', '06-', '07-', '08-']);
-      assert.deepEqual(r.toc.filter((x) => x.level === 1).map((x) => x.text.slice(0, 2)), ['3.', '4.', '5.', '6.', '7.', '8.']);
+      assert.deepEqual(r.chapters.map((c) => c.file.slice(0, 3)), ['03-', '04-', '05-', '06-', '07-', '08-', '09-']);
+      assert.deepEqual(r.toc.filter((x) => x.level === 1).map((x) => x.text.slice(0, 2)), ['3.', '4.', '5.', '6.', '7.', '8.', '9.']);
       assert.ok(r.toc.every((x) => x.level <= 2));
       assert.ok(r.chapters.every((c) => c.url.startsWith(guide.BASE + guide.DIRS[lang])));
       // nothing but the renderer's own elements; no relative link, no nav line under the chapter titles

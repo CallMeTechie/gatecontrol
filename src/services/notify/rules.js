@@ -51,10 +51,15 @@ const CORE_DEFAULTS = {
   // silent (recovery); the backup line's own notices (failed, unstable, volume) normal
   uplink_state: { priority: 'high' },
   uplink_backup: { priority: 'normal' },
+  // „Adressvergabe (DHCP)“ (docs/feature-home-dhcp.md): foreign DHCP server / DHCP not running critical, the
+  // all-clear silent (recovery); no fixed address, settings refused high; started / stopped info
+  dhcp_alarm: { priority: 'critical' },
+  dhcp_warn: { priority: 'high' },
+  dhcp_state: { priority: 'info' },
 };
 
 // Event types that end an alarm of their row (same collapse key).
-const RECOVERY_TYPES = new Set(['gateway_alive', 'gateway_recovered', 'route_up', 'resource_recovered', 'ups_on_line', 'dns_filter_up', 'wlan_clear', 'wlan_sensor_up', 'uplink_restored', 'uplink_backup_up']);
+const RECOVERY_TYPES = new Set(['gateway_alive', 'gateway_recovered', 'route_up', 'resource_recovered', 'ups_on_line', 'dns_filter_up', 'wlan_clear', 'wlan_sensor_up', 'uplink_restored', 'uplink_backup_up', 'dhcp_ok']);
 
 const BY_TYPE = new Map();
 for (const ev of notifications.EVENTS) for (const t of ev.types) BY_TYPE.set(t, ev);

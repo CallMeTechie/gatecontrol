@@ -606,3 +606,5 @@ The home network is as before.
 
 In [feature-uplink-failover.md](../feature-uplink-failover.md) (contract
 gateway ↔ server, events, state machine, routing rules; German).
+
+Next: [chapter 9: address assignment (DHCP) by GateControl](09-address-assignment-dhcp.md).

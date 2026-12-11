@@ -3,13 +3,16 @@
 Mit diesem Protokoll prüfst du **vorab**, ob deine Plattform die Notleitung
 kann – bevor du sie im Portal einschaltest (Teil 1, Schritte 1–8). Teil 2
 (Schritte 9–13) prüft die Bausteine der späteren Schritte: Weiterleiten mit NAT,
-schwebende Router-Adresse (VRRP), DHCP und wer heute Adressen vergibt. Es gehört zum Entwurf
+schwebende Router-Adresse (VRRP), DHCP und wer heute Adressen vergibt. Teil 3
+(Schritte 14–21) prüft die Adressvergabe durch GateControl (DHCP-Rolle) – in einem
+Testnetz, einem eigenen VLAN oder mit einem einzelnen Testgerät. Es gehört zum Entwurf
 „Plattform-Tests vor dem Bau“ und ergänzt den Selbsttest des Gateways
 (Reiter „Notleitung & DHCP“ → „Was dieses Gateway kann“).
 
 Technik: [feature-uplink-failover.md](feature-uplink-failover.md),
-[feature-platform-check.md](feature-platform-check.md). Handbuch:
-[Kapitel 8](handbuch/08-notleitung.md).
+[feature-platform-check.md](feature-platform-check.md),
+[feature-home-dhcp.md](feature-home-dhcp.md). Handbuch:
+[Kapitel 8](handbuch/08-notleitung.md), [Kapitel 9](handbuch/09-adressvergabe-dhcp.md).
 
 **Dauer:** etwa 15 Minuten. **Risiko:** gering – jeder Schritt räumt am Ende auf.
 Nichts davon ändert die Default-Route oder das übrige Heimnetz.
@@ -319,6 +322,139 @@ nft list tables 2>/dev/null | grep -c gc_probe
 
 **Erwartet:** viermal `0`.
 
+## Teil 3: Adressvergabe durch GateControl (DHCP)
+
+Ziel: die DHCP-Rolle einmal vollständig durchspielen, **ohne** das ganze
+Heimnetz zu riskieren. Drei Wege, vom sichersten an:
+
+| Weg | Aufbau | Wann |
+|---|---|---|
+| **A · Testnetz** | Ein kleiner Switch ohne Verbindung zum Heimnetz, daran ein Test-Gateway (Pi oder VM), ein „Heimrouter“ (beliebiger Router mit DHCP) und ein Testgerät (Laptop) | am sichersten, empfohlen beim ersten Mal |
+| **B · eigenes VLAN** | Ein VLAN des Heimrouters bzw. Switches mit eigenem DHCP, darin Gateway und Testgerät | wenn das Netz VLANs kann |
+| **C · ein Testgerät im Heimnetz** | Echte Umstellung im Heimnetz zu einer ruhigen Zeit, ein Laptop als erstes Testgerät, Rückfall bereit | wenn A und B nicht gehen |
+
+Zusätzliche Platzhalter:
+
+| Platzhalter | Bedeutung | Beispiel (nur Beispiel!) |
+|---|---|---|
+| `<GW>` | feste Adresse des Gateways | `198.51.100.20` |
+| `<HEIMROUTER>` | Adresse des (Test-)Heimrouters | `198.51.100.1` |
+| `<VON>`/`<BIS>` | DHCP-Bereich | `198.51.100.100` / `198.51.100.199` |
+| `<TEST-IF>` | Netzwerkschnittstelle des Testgeräts | `eth0`, `en0` |
+
+**Vorher notieren** (für den Rückfall): Bereich, Lease-Zeit und feste
+Zuordnungen des Heimrouters.
+
+## Schritt 14: feste Adresse des Gateways
+
+Auf dem Gateway-Host:
+
+```sh
+ip -4 -o addr show dev <IF>
+grep -i ':0044 ' /proc/net/udp && echo PORT68_BUSY || echo PORT68_FREE
+```
+
+**Erwartet:** in der Adresszeile `valid_lft forever` und **kein** `dynamic`;
+`PORT68_FREE`. Im Portal unter „Was dieses Gateway kann“ › „Feste Adresse im
+Heimnetz“: **geht**.
+**Melden:** die Flags der Zeile (ohne Adresse), `PORT68_…`, Anzeige im Portal.
+
+- **Synology:** vorher „Automatisch“ → nachher „Manuell“ – beide Zustände
+  melden. Bei „Automatisch“ muss das Portal „Keine feste Adresse“ zeigen.
+
+## Schritt 15: Dienst `dhcp`
+
+```sh
+docker compose --profile dhcp up -d
+docker compose ps dhcp
+docker inspect --format '{{.HostConfig.CapAdd}} {{.HostConfig.ReadonlyRootfs}}' $(docker compose ps -q dhcp)
+docker compose exec dhcp kea-dhcp4 -v
+```
+
+**Erwartet:** `dhcp` läuft (`healthy` nach etwa einer Minute), Rechte
+`[NET_RAW NET_BIND_SERVICE]` und `true`, eine Kea-Version. Im Assistenten
+(Schritt 1): „Dienst ‚dhcp‘ läuft“. **Pi-Image:** entfällt – der Dienst wird
+in Schritt 17 selbst angelegt.
+
+## Schritt 16: Bereich und Reservierungen
+
+Im Assistenten Schritt 2: Bereich `<VON>`–`<BIS>`, eine Ausnahme, Lease-Zeiten
+lassen (3 Tage / 12 h). Schritt 3: „Aus dem Netzwerk-Wächter übernehmen“ – das
+Testgerät mit seiner jetzigen Adresse reservieren (bei Weg C auch ein Gerät mit
+Portfreigabe im Heimrouter), dazu ein Gast-Gerät, falls vorhanden.
+
+**Melden:** Zahl der vorgeschlagenen Geräte, davon angehakt, Gäste, Geräte mit
+wechselnder MAC; Fehlermeldungen, falls der Bereich abgelehnt wurde.
+
+## Schritt 17: vorbereiten – Gegenprobe
+
+Assistent Schritt 4 „Gateway-DHCP vorbereiten“. Nach höchstens 30 Sekunden:
+
+**Erwartet:** „Vorbereitet. Der DHCP des Heimrouters ist zu sehen – der Schutz
+funktioniert.“ Kea läuft **nicht**:
+
+```sh
+grep -i ':0043 ' /proc/net/udp && echo PORT67_BUSY || echo PORT67_FREE
+```
+
+→ `PORT67_FREE`. Steht dort „Kein anderer DHCP-Server zu sehen“, **abbrechen**
+und melden (Firewall, anderes Netz).
+
+## Schritt 18: Heimrouter aus, Gateway übernimmt
+
+Assistent Schritt 5: erst **„Ich habe …“ anhaken und „Erledigt“ klicken, ohne**
+den Heimrouter auszuschalten. **Erwartet:** „Wartet: der Heimrouter vergibt
+noch Adressen“, keine kritische Meldung, `PORT67_FREE`.
+
+Jetzt im (Test-)Heimrouter DHCP ausschalten. **Erwartet** nach höchstens
+30 Sekunden: „DHCP läuft“, Mitteilung „DHCP läuft“ (Info), `PORT67_BUSY`.
+**Melden:** Zeit vom Ausschalten bis „DHCP läuft“.
+
+## Schritt 19: Testgerät bekommt eine Adresse
+
+Testgerät neu verbinden (WLAN aus/an, Kabel ziehen/stecken) oder:
+
+```sh
+# Linux
+sudo dhclient -r <TEST-IF> && sudo dhclient -v <TEST-IF>
+# macOS
+sudo ipconfig set <TEST-IF> DHCP
+```
+
+**Erwartet:** reservierte Adresse (bzw. eine aus dem Bereich ohne Ausnahme),
+Router `<HEIMROUTER>`, DNS = `<GW>` bei eingeschaltetem DNS-Filter (sonst
+`<HEIMROUTER>`), Lease 3 Tage (reserviert) bzw. 12 h. Im Portal: das Gerät in
+„Aktive Leases“, Schritt 7 „Es klappt“.
+**Melden:** Adresse reserviert ja/nein, Router/DNS wie erwartet, Lease-Zeit.
+
+## Schritt 20: Schutz und Ausfälle
+
+1. **Fremder Server im Betrieb:** DHCP im Heimrouter wieder **ein**schalten,
+   30 Minuten warten (oder den Dienst neu starten:
+   `docker compose restart dhcp`). **Erwartet:** kritische Meldung „Fremder
+   DHCP-Server im Heimnetz“; nach dem Neustart startet Kea **nicht**
+   („Kea startet nicht: ein anderer DHCP-Server antwortet“). DHCP im
+   Heimrouter wieder aus → Kea startet, „DHCP wieder normal“.
+2. **Update des Gateways** (oder `docker compose restart gateway`): Kea läuft
+   weiter (`PORT67_BUSY` die ganze Zeit).
+3. **Stromausfall nachstellen** (Host neu starten): Kea läuft nach dem Start
+   wieder, auch wenn der Server nicht erreichbar ist.
+4. **Gateway aus** (nur Weg A/B): Gerät behält seine Adresse; nach 5 Minuten
+   „DHCP im Heimnetz ohne Server“.
+
+**Melden:** je Punkt erwartet ja/nein, Auffälligkeiten.
+
+## Schritt 21: Rückfall
+
+Karte „DHCP“ › „Adressvergabe zurück an den Heimrouter“ › bestätigen, dann DHCP
+im Heimrouter einschalten. **Erwartet:** `PORT67_FREE` binnen Sekunden,
+Mitteilung „DHCP gestoppt“; Testgerät bekommt nach dem Neu-Verbinden wieder
+eine Adresse vom Heimrouter. Die Lease-Datei bleibt:
+
+```sh
+docker compose exec dhcp ls -l /gc-dhcp/leases/
+```
+
 ## Rückmeldung (Vorlage)
 
 Bitte ohne echte Adressen zurückmelden – die Platzhalter reichen.
@@ -342,5 +478,14 @@ Schritt 10 Adresse:     CapEff … ; keepalived … ; Flags … ; VIPADDR_OK / F
 Schritt 11 Port 67/68:  PORT67_FREE/BUSY (Dienst: …) ; PORT68_FREE/BUSY
 Schritt 12 VRRP:        einer hält die Adresse ja/nein ; Pings verloren … ; mit Firewall: wie ohne / blockiert durch: …
 Schritt 13 Selbsttest:  Ersatzleitung … ; Weiterleiten … ; Router-Adresse … ; DHCP … ; Wer vergibt: … ; Reste 0/0/0/0
+Teil 3 Weg:             A Testnetz / B VLAN / C Testgerät im Heimnetz
+Schritt 14 Adresse:     Flags … (dynamic ja/nein, valid_lft …) ; PORT68_… ; Portal: …
+Schritt 15 Dienst dhcp: läuft/healthy ja/nein ; Rechte … ; Kea …
+Schritt 16 Vorschläge:  … Geräte, … angehakt, … Gäste, … wechselnde MAC ; Fehler: …
+Schritt 17 Gegenprobe:  Heimrouter gesehen ja/nein ; PORT67_FREE ja/nein
+Schritt 18 Übernahme:   wartet ohne Alarm ja/nein ; DHCP läuft nach … s
+Schritt 19 Testgerät:   reserviert ja/nein ; Router/DNS ok ja/nein ; Lease …
+Schritt 20 Ausfälle:    fremder Server: Alarm/Blockade ja/nein ; Update ohne Pause ja/nein ; Neustart ok ja/nein ; Gateway aus: Meldung ja/nein
+Schritt 21 Rückfall:    PORT67_FREE ja/nein ; Gerät wieder vom Heimrouter ja/nein
 Besonderheiten:         …
 ```

@@ -106,6 +106,9 @@ const DEFAULTS = Object.freeze({
   // „Was dieses Gateway kann“ (services/gatewayPlatform.js, docs/feature-platform-check.md): only the time of
   // the last "Erneut prüfen" — the self-test itself runs on the gateway at every start
   platformCheck: { runAt: 0 },
+  // „Adressvergabe (DHCP) durch GateControl“ (services/homeDhcp.js, docs/feature-home-dhcp.md): off by default;
+  // one gateway per home network, switched on only through the assistant
+  dhcp: { stage: 'off', rangeStart: '', rangeEnd: '', excludes: [], leaseKnownH: 72, leaseNewH: 12, dns: 'auto', dnsServers: [], reservations: [], reservationsChecked: false, net: null, gen: 0, stageAt: 0 },
 });
 
 // Memory of the parts (MB), contract §6 — guide values for the hint only (deCONZ ≈ 90 MB with a
@@ -169,6 +172,7 @@ function normalize(raw) {
     wlanguard: require('./wlanGuard').normalizeSettings(r.wlanguard),
     uplink: require('./uplinkFailover').normalizeSettings(r.uplink),
     platformCheck: require('./gatewayPlatform').normalizeSettings(r.platformCheck),
+    dhcp: require('./homeDhcp').normalizeSettings(r.dhcp),
   };
 }
 
@@ -209,7 +213,7 @@ function applyPatch(current, patch, { ipv6 = false } = {}) {
   const p = patch && typeof patch === 'object' && !Array.isArray(patch) ? patch : null;
   if (!p) throw new FeatureError('invalid', 'invalid body');
   const out = JSON.parse(JSON.stringify(current));
-  const allowed = { netwatch: ['enabled', 'portscan'], inetq: ['enabled', 'speedtest', 'targets'], presence: ['enabled'], ups: ['enabled', 'host', 'port', 'name'], notify: ['outage', 'ups'], print: ['enabled', 'manual', 'convert', 'ocr', 'office'], radio: ['zigbee', 'ble', 'stack', 'thread', 'sticks'], ai: ['enabled', 'source', 'lanUrl', 'lanApi', 'lanPin', 'gpu'], cameras: ['enabled', 'subnets', 'storagePath'], transcode: ['enabled', 'roots', 'uid', 'gid', 'software', 'trashDays', 'quality'], setupPage: ['status'], setupPageVpn: ['enabled'], mqttVpnCert: ['enabled', 'fingerprintPort'], wlanguard: ['enabled', 'devices', 'minDown', 'sensor'], uplink: ['enabled', 'router', 'prefix', 'address', 'testIntervalMin', 'limitMb', 'test'], platformCheck: ['run'] };
+  const allowed = { netwatch: ['enabled', 'portscan'], inetq: ['enabled', 'speedtest', 'targets'], presence: ['enabled'], ups: ['enabled', 'host', 'port', 'name'], notify: ['outage', 'ups'], print: ['enabled', 'manual', 'convert', 'ocr', 'office'], radio: ['zigbee', 'ble', 'stack', 'thread', 'sticks'], ai: ['enabled', 'source', 'lanUrl', 'lanApi', 'lanPin', 'gpu'], cameras: ['enabled', 'subnets', 'storagePath'], transcode: ['enabled', 'roots', 'uid', 'gid', 'software', 'trashDays', 'quality'], setupPage: ['status'], setupPageVpn: ['enabled'], mqttVpnCert: ['enabled', 'fingerprintPort'], wlanguard: ['enabled', 'devices', 'minDown', 'sensor'], uplink: ['enabled', 'router', 'prefix', 'address', 'testIntervalMin', 'limitMb', 'test'], platformCheck: ['run'], dhcp: ['stage', 'rangeStart', 'rangeEnd', 'excludes', 'leaseKnownH', 'leaseNewH', 'dns', 'dnsServers', 'reservations', 'reservationsChecked'] };
   let any = false;
   for (const [k, v] of Object.entries(p)) {
     if (!allowed[k]) continue; // other keys (lanDiscovery, edge) are handled by the route
@@ -230,6 +234,10 @@ function applyPatch(current, patch, { ipv6 = false } = {}) {
         // „Notleitung“: switch, backup router, prefix, own address (empty = automatic), test interval, data limit,
         // "Jetzt testen" (services/uplinkFailover.js; checked against the other gateways in set → finalize)
         try { out.uplink[f] = require('./uplinkFailover').patchField(f, val); } catch (e) { throw new FeatureError('invalid', e.message); }
+      } else if (k === 'dhcp') {
+        // „Adressvergabe (DHCP)“: range, exceptions, lease times, DNS, reservations, the stage of the assistant
+        // (services/homeDhcp.js; checked against the gateway and its home network in set → finalize)
+        try { out.dhcp[f] = require('./homeDhcp').patchField(f, val); } catch (e) { throw new FeatureError(e.code || 'invalid', e.message); }
       } else if (k === 'platformCheck') {
         // „Erneut prüfen“ (services/gatewayPlatform.js; the time is set in set → finalize)
         try { require('./gatewayPlatform').patchField(f, val); } catch (e) { throw new FeatureError('invalid', e.message); }
@@ -310,10 +318,14 @@ function set(peerId, patch, { ip, user } = {}) {
   if (patch && patch.platformCheck) {
     try { after.platformCheck = require('./gatewayPlatform').finalize(before.platformCheck, after.platformCheck, patch.platformCheck, telemetryOf(g)); } catch (e) { throw new FeatureError(e.code || 'invalid', e.message); }
   }
+  // „Adressvergabe (DHCP)“: stage (ready gateway, one per home network), settings against its network, gen
+  if (patch && patch.dhcp) {
+    try { after.dhcp = require('./homeDhcp').finalize(g.id, before.dhcp, after.dhcp, patch.dhcp, telemetryOf(g)); } catch (e) { throw new FeatureError(e.code || 'invalid', e.message); }
+  }
   db().prepare(`INSERT INTO gateway_features (peer_id, settings, updated_at) VALUES (?, ?, ?)
     ON CONFLICT(peer_id) DO UPDATE SET settings = excluded.settings, updated_at = excluded.updated_at`)
     .run(g.id, JSON.stringify(after), Date.now());
-  const changed = FEATURE_KEYS.concat(['notify', 'print', 'radio', 'ai', 'cameras', 'transcode', 'setupPage', 'setupPageVpn', 'mqttVpnCert', 'wlanguard', 'uplink', 'platformCheck']).filter((k) => JSON.stringify(before[k]) !== JSON.stringify(after[k]));
+  const changed = FEATURE_KEYS.concat(['notify', 'print', 'radio', 'ai', 'cameras', 'transcode', 'setupPage', 'setupPageVpn', 'mqttVpnCert', 'wlanguard', 'uplink', 'platformCheck', 'dhcp']).filter((k) => JSON.stringify(before[k]) !== JSON.stringify(after[k]));
   // the name mqtt-<gateway>.<device area> exists in the VPN only while the switch is on
   if (changed.includes('mqttVpnCert')) {
     try { require('./dns').rebuildNow(); } catch (e) { logger.warn({ err: e.message }, 'hosts file not rebuilt after the MQTT device certificate switch'); }
@@ -391,6 +403,9 @@ function configPayload(peerId) {
     // „Erneut prüfen“ (capability `platform-check`; an older gateway ignores it) — only after the button was
     // used for this gateway, so no other gateway's hash changes
     ...platformCheckPayload(s),
+    // „Adressvergabe (DHCP)“ (capability `dhcp`; an older gateway ignores it) — only for the gateway with the
+    // role while prepared / on, so no other gateway's hash changes
+    ...dhcpPayload(peerId, s),
     // "Zertifikat für die Namen" passed on to this gateway (off by default; only when allowed):
     // { wildcard, fingerprint, not_after } — the gateway fetches certificate and key itself
     // (GET /api/v1/gateway/vpn-cert). Absent otherwise, so no other gateway's hash changes.
@@ -421,6 +436,16 @@ function uplinkPayload(s) {
     return u ? { uplink: u } : {};
   } catch (e) {
     logger.error({ err: e.message }, 'features.uplink not built — sent as switched off');
+    return {};
+  }
+}
+
+function dhcpPayload(peerId, s) {
+  try {
+    const d = require('./homeDhcp').configPayload(peerId, s);
+    return d ? { dhcp: d } : {};
+  } catch (e) {
+    logger.error({ err: e.message, peerId }, 'features.dhcp not built — sent as switched off');
     return {};
   }
 }
