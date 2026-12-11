@@ -9,15 +9,34 @@ Peer-Dialog. Der Assistent führt in vier Schritten durch Anlage, Einrichtung un
    Der Standort ist ein Gateway-Standort (optional, [feature-gateway-locations.md](feature-gateway-locations.md)):
    ein vorhandener oder „Neuer Standort …“, der direkt vor dem Gateway angelegt wird.
    Eine Peer-Gruppe setzt der Assistent nicht mehr.
-2. **Nur Raspberry Pi:** Modell (Hinweis zur Leistung; Zero 2 W nur WLAN), LAN oder WLAN
-   (SSID, Passwort, verstecktes Netz; WPA2 bzw. WPA2/WPA3-Mischbetrieb), Zigbee automatisch/aus,
-   erweitert: Gerätename, Zeitzone, WLAN-Land, SSH-Public-Key.
+2. **Nur Raspberry Pi:** Modell (Hinweis zur Leistung), Zigbee automatisch/aus, erweitert:
+   Gerätename, Zeitzone, SSH-Public-Key. Ein Gateway läuft am LAN-Kabel — keine Netzwerk-Auswahl
+   mehr. Nur der Pi Zero 2 W (kein LAN-Anschluss) fragt sein WLAN ab (SSID, Passwort, WLAN-Land,
+   verstecktes Netz; WPA2 bzw. WPA2/WPA3-Mischbetrieb); ein USB-LAN-Adapter ist als Option genannt.
+   Ein Modellwechsel blendet nur ein und aus, Eingaben bleiben. Nach dem Anlegen bzw. „Weiter“
+   speichert `PUT /api/v1/gateways/:id/setup-extras` Gerätename (nur ein eigener), Zeitzone,
+   SSH-Schlüssel (Typ + Schlüssel, ohne Kommentar) und Zigbee „aus“ in `gateway_meta.setup_extras`
+   (Migration 173, serverseitig geprüft). Sie stehen in jeder gateway.env dieses Gateways
+   (`GC_HOSTNAME`, `GC_PI_TIMEZONE`, `GC_PI_ZIGBEE`, `GC_PI_SSH_AUTHORIZED_KEY`); das Pi-Image
+   übernimmt sie wie `settings.txt`, eine `settings.txt` auf der Karte hat Vorrang. Das
+   WLAN-Passwort geht nie an den Server.
 3. **„Gateway anlegen“** ruft den bestehenden Endpunkt `POST /api/v1/peers` mit
    `{ is_gateway: true, platform, location_id }` auf — gleiche Rechte, CSRF- und Lizenzprüfungen
    (`gateway_peers` → 403 mit `feature`). Danach steht `#setup/<id>` in der Adresse, ein
    Neuladen setzt die Einrichtung fort statt ein zweites Gateway anzulegen.
 4. **Schritt 3 je Plattform**
-   - *Raspberry Pi:* Link auf das Image des neuesten Releases bei der Update-Quelle (ACTIV.8;
+   - *Raspberry Pi mit LAN-Anschluss (5, 4, 3 B+):* Image, Imager („Gerät wählen“ nach dem Modell
+     aus Schritt 2: `gateway-kit.js` `piImagerDevice`, der Pi 3 B+ steht unter „Raspberry Pi 3“;
+     das Modell merkt sich der Browser je Gateway für „Einrichtung fortsetzen“, unbekannt: kein
+     Modell genannt), LAN-Kabel, die Einrichtungsseite des Pi (`http://gatecontrol.local`, sonst
+     `http://<Adresse>:8642`), Serveradresse + Einrichtungscode wie bei Synology/Linux — der Code
+     entsteht erst mit „Pi läuft – Code anzeigen“ (10 Minuten), „Neuen Code erzeugen“, der
+     Schritt geht beim Einlösen von selbst weiter. Keine Einrichtungsdatei.
+   - *Pi Zero 2 W:* zusätzlich die Einrichtungsdatei mit dem WLAN; der Code-Weg nur mit
+     USB-LAN-Adapter. Den Code einlösen rotiert die Tokens: eine vorher geladene Datei gilt dann
+     nicht mehr (gesagt im Schritt; danach fragt der Download nach). Die Datei herunterladen
+     lässt einen Code gültig.
+   - *Raspberry Pi (Image und Datei):* Link auf das Image des neuesten Releases bei der Update-Quelle (ACTIV.8;
      Name/Größe/sha256 aus `services/gatewayRelease.js`; noch unbekannt: kein Link, der Hinweis
      „Update-Quelle nicht erreichbar“), **`gatecontrol-setup.zip` wird im
      Browser gebaut** (`gatecontrol/gateway.env` + `gatecontrol/settings.txt`, ZIP ohne

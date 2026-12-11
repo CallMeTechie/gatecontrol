@@ -4675,6 +4675,15 @@ const migrations = [
       );`,
     detect: (db) => tableExists(db, 'dhcp_ha_certs'),
   },
+  {
+    version: 173,
+    name: 'gateway_setup_extras',
+    // Raspberry Pi with a LAN port, set up by server address + setup code (no setup file): what step 2 of
+    // the assistant chose (own host name, time zone, SSH key, Zigbee off — JSON, services/gateways.js
+    // setSetupExtras). It goes into the gateway.env of the pairing, the Pi image applies it.
+    sql: `ALTER TABLE gateway_meta ADD COLUMN setup_extras TEXT;`,
+    detect: (db) => hasColumn(db, 'gateway_meta', 'setup_extras'),
+  },
 ];
 
 module.exports = { migrations };

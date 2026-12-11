@@ -14,6 +14,9 @@
 //   zipStored           a small ZIP writer (stored, no compression, UTF-8
 //                       names) → Uint8Array; also used for the NAS package
 //   suggestHostname     "Pi Keller" → "gc-pi-keller"
+//   piModelName         'pi3bplus' → "Raspberry Pi 3 B+" (the model of step 2)
+//   piImagerDevice      'pi3bplus' → "Raspberry Pi 3" (its entry under
+//                       "Gerät wählen" in the Raspberry Pi Imager)
 //   nasTaskCommand      the DSM task-scheduler command for update.sh
 (function (root, factory) {
   const api = factory();
@@ -1097,6 +1100,27 @@
     return null;
   }
 
+  // The models of step 2 and their entry under "Gerät wählen" / "Choose device" in the
+  // Raspberry Pi Imager (its device list: "Raspberry Pi 3" covers 3 A+/B/B+, "Raspberry Pi 4"
+  // the 4 B and 400, "Raspberry Pi 5" the 5 and 500). Unknown → null (the caller says "your Pi").
+  const PI_MODEL_NAMES = { pi5: 'Raspberry Pi 5', pi4: 'Raspberry Pi 4', pi3bplus: 'Raspberry Pi 3 B+', pizero2w: 'Raspberry Pi Zero 2 W' };
+  const PI_IMAGER_DEVICES = { pi5: 'Raspberry Pi 5', pi4: 'Raspberry Pi 4', pi3bplus: 'Raspberry Pi 3', pizero2w: 'Raspberry Pi Zero 2 W' };
+  function piModelName(model) { return Object.prototype.hasOwnProperty.call(PI_MODEL_NAMES, model) ? PI_MODEL_NAMES[model] : null; }
+  function piImagerDevice(model) { return Object.prototype.hasOwnProperty.call(PI_IMAGER_DEVICES, model) ? PI_IMAGER_DEVICES[model] : null; }
+
+  /**
+   * A Pi with a LAN port that reaches its home network over WLAN (telemetry.lan_wifi of the
+   * gateway: its LAN address sits on a wireless interface). Gateways run on the LAN cable; such a
+   * gateway keeps working, the portal asks to switch to LAN. The Pi Zero 2 W has no LAN port:
+   * WLAN is its normal way (no hint).
+   */
+  function wifiUplinkUnsupported(telemetry) {
+    const t = telemetry && typeof telemetry === 'object' ? telemetry : {};
+    if (t.lan_wifi !== true) return false;
+    const model = t.hardware && typeof t.hardware.model === 'string' ? t.hardware.model : '';
+    return /Raspberry Pi/i.test(model) && !/Zero/i.test(model);
+  }
+
   /** "Pi Keller" → "gc-pi-keller" (ASCII folding of the German umlauts, max 63). */
   function suggestHostname(name) {
     let s = String(name || '').toLowerCase()
@@ -1317,6 +1341,6 @@
   return {
     PLATFORMS, PI_MODELS, DELIVERY_URL, IMAGER_REPO_URL, INSTALL_SCRIPT_URL, NAS_DIR, DECONZ_PORT,
     buildCompose, checkSsid, checkPsk, checkHostname, checkCountry, checkTimezone, checkSshKey,
-    suggestHostname, buildSettingsTxt, crc32, zipStored, piSetupZip, nasTaskCommand, pairingCommand, pveUpdateCommand, versionAtLeast,
+    suggestHostname, piModelName, piImagerDevice, wifiUplinkUnsupported, buildSettingsTxt, crc32, zipStored, piSetupZip, nasTaskCommand, pairingCommand, pveUpdateCommand, versionAtLeast,
   };
 });
