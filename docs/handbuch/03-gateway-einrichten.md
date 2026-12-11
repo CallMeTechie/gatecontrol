@@ -34,9 +34,12 @@ abschalten und entfernen: [3.7 Gateway verwalten](#37-gateway-verwalten).
    „… hat sich gemeldet“ → „Tunnel steht“ → „Hardware erkannt“.
 8. Klicke „Fertig – zum Gateway“.
 
-Du kannst den Assistenten jederzeit schließen. Das Gateway erscheint dann als
-Karte mit „wartet auf ersten Start“. Mit „Einrichtung fortsetzen“ geht es
-weiter, wo du aufgehört hast.
+Du kannst den Assistenten jederzeit schließen, auch während Schritt 4 wartet –
+die Einrichtung läuft auf dem Gerät weiter. Das Gateway meldet sich von selbst
+beim Server; GateControl sucht es nicht im Netz und braucht keine IP-Adresse.
+Das Gateway erscheint dann als Karte mit „wartet auf ersten Start“. Mit
+„Einrichtung fortsetzen“ siehst du den Stand und es geht weiter, wo du
+aufgehört hast.
 
 ### Die Einrichtungsseite des Gateways
 
