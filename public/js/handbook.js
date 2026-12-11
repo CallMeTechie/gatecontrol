@@ -52,6 +52,8 @@
     'feat.platform': { de: '08-notleitung.md#was-mein-gateway-kann-selbsttest', en: '08-backup-line.md#what-my-gateway-can-do-self-test' },
     // chapter 9: the address assignment (DHCP) by GateControl (card „DHCP“, gateway-dhcp.js)
     'feat.dhcp': { de: '09-adressvergabe-dhcp.md', en: '09-address-assignment-dhcp.md' },
+    // chapter 10: the house failover (card „Haus-Failover“, gateway-house.js)
+    'feat.house': { de: '10-haus-failover.md', en: '10-house-failover.md' },
     'feat.ai': { de: '05-funktionen.md#lokale-ki', en: '05-features.md#local-ai' },
     'feat.cameras': { de: '05-funktionen.md#kameras', en: '05-features.md#cameras' },
     'feat.transcode': { de: '05-funktionen.md#videos-umwandeln', en: '05-features.md#convert-videos' },

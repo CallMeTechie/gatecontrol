@@ -239,6 +239,15 @@ scenarios/39-gateway-dhcp-ha.js „DHCP“ › Ausfallschutz ohne Mocks (zwei Se
                         aktiv“ statt der Warnung, Karte des standby, primary weg →
                         „Adressvergabe übernommen von …“ und die Warnung zurück,
                         hell/dunkel, 390 px
+scenarios/40-gateway-house.js „Haus-Failover“ ohne Mocks (zwei Seed-Gateways in einem
+                        Pool, DHCP und Notleitung gesetzt): Karte aktiv statt grau,
+                        Router-Adresse im DHCP-Bereich abgelehnt, Vorschlag, Haupt-
+                        gateway und Reserve, Geräte (Gast ausgeblendet, Fernseher
+                        „nicht empfohlen“), Checkliste, Einschalten → Config-Pull
+                        (Priorität 150/100, gleiches Kennwort, dhcp.house), Kennwort
+                        nicht auf der Seite, wer die Adresse hält, „über LTE“ mit
+                        Meldung, Halter weg → „Router-Adresse gewechselt“, Rückfall
+                        (DHCP nennt den Heimrouter, Adresse bleibt), hell/dunkel, 390 px
 ```
 
 ## Ablauf

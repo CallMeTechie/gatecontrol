@@ -122,12 +122,15 @@
     }
     if (step.id === 'router') {
       const cb = h('input', { type: 'checkbox', id: 'gdh-router-off', 'data-fk': 'gdh-router-off', checked: !!e.routerOff });
-      cb.addEventListener('change', () => { e.routerOff = cb.checked; changed(); });
+      const start = btn(t('gdh.s5.button'), 'gdh-start', 'btn-primary btn-sm', () => act(id, 'POST', '/dhcp/start', undefined, 'gdh.s5.sent'), s.stage !== 'prepare' || !e.routerOff);
+      // the tick is kept in the cache (survives every redraw) and enables the button right away – not only with the
+      // next redraw, which can be held back or come late
+      cb.addEventListener('change', () => { e.routerOff = cb.checked; start.disabled = s.stage !== 'prepare' || !e.routerOff; changed(); });
       return [
         para('gdh.s5.lead'),
         routerGuide('off'),
         h('label', { class: 'gdh-check', for: 'gdh-router-off' }, [cb, ' ', t('gdh.s5.confirm')]),
-        h('div', { class: 'gwe-actions' }, [btn(t('gdh.s5.button'), 'gdh-start', 'btn-primary btn-sm', () => act(id, 'POST', '/dhcp/start', undefined, 'gdh.s5.sent'), s.stage !== 'prepare' || !e.routerOff)]),
+        h('div', { class: 'gwe-actions' }, [start]),
       ];
     }
     if (step.id === 'start') return [para('gdh.s6.lead'), h('p', { class: 'gwe-d', 'data-dhcp-state': status.state || '', text: tk(K.stateLine(d)) })];

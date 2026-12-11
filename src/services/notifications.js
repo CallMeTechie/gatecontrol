@@ -109,6 +109,12 @@ const CATALOGUE = [
     // step 4 „Ausfallschutz“: a partner took over the address assignment / the partner is back (synced); the lease
     // sync is disturbed (certificate, clock, blocked channel, both hand out) / fine again; the backup took over
     { id: 'dhcp_ha', types: ['dhcp_ha_takeover', 'dhcp_ha_back', 'dhcp_ha_trouble', 'dhcp_ha_ok', 'dhcp_ha_backup'] },
+    // step 5 „Haus-Failover“ (docs/feature-house-failover.md): the selected devices go over LTE ("Haus-Failover aktiv
+    // über LTE") and the silent all-clear ("wieder normal"); the router address moved to another gateway; the data
+    // volume of the devices over LTE at 80 % / used up
+    { id: 'house_state', types: ['house_lte', 'house_normal'] },
+    { id: 'house_router', types: ['house_router'] },
+    { id: 'house_volume', types: ['house_volume'] },
   ] },
   // Hausalarm (docs/feature-wlan-guard.md): the WLAN guard of a gateway. wlan_attack = alarm "hoch" (radio
   // sensor and outage watcher both, critical); wlan_outage = alarm "mittel" (one stage alone: several watched

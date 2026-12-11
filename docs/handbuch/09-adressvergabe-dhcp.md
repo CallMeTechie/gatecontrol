@@ -541,3 +541,6 @@ In [feature-home-dhcp.md](../feature-home-dhcp.md) (Vertrag Gateway ↔ Server,
 Kea-Konfiguration, Schutzmechanismen). Die Prüfung von Hand steht im
 [Testprotokoll](../testprotokoll-notleitung.md), Teil 3 (ein Gateway) und Teil 4
 (Ausfallschutz).
+
+Weiter mit [Kapitel 10: Haus-Failover](10-haus-failover.md) – ausgewählte Geräte
+bleiben bei einem Festnetz-Ausfall über LTE online.

@@ -109,6 +109,9 @@ const DEFAULTS = Object.freeze({
   // „Adressvergabe (DHCP) durch GateControl“ (services/homeDhcp.js, docs/feature-home-dhcp.md): off by default;
   // one gateway per home network, switched on only through the assistant
   dhcp: { stage: 'off', rangeStart: '', rangeEnd: '', excludes: [], leaseKnownH: 72, leaseNewH: 12, dns: 'auto', dnsServers: [], reservations: [], reservationsChecked: false, net: null, gen: 0, stageAt: 0, ha: null },
+  // „Haus-Failover“ (services/homeFailover.js, docs/feature-house-failover.md): off by default; stored on ONE gateway
+  // of the home network, written only through its own API (writeHouse)
+  house: { stage: 'off', vip: '', members: [], devices: [], allowGuests: false, limitMb: 2048, dayLimitMb: 300, rateKbit: 2048, vrid: 0, auth: '', gen: 0, stageAt: 0, offAt: 0 },
 });
 
 // Memory of the parts (MB), contract §6 — guide values for the hint only (deCONZ ≈ 90 MB with a
@@ -124,6 +127,11 @@ class FeatureError extends Error {
 
 function db() { return getDb(); }
 function bool(v, d) { return typeof v === 'boolean' ? v : d; }
+
+/** Settings for the activity log: the VRRP password of the house failover never goes there. */
+function logged(s) {
+  return s && s.house ? { ...s, house: { ...s.house, auth: s.house.auth ? '•' : '' } } : s;
+}
 
 /** The sub-switch (port 8884) only counts with the main switch: without it, it is stored as off. */
 function mqttVpnCertSettings(raw) {
@@ -173,6 +181,7 @@ function normalize(raw) {
     uplink: require('./uplinkFailover').normalizeSettings(r.uplink),
     platformCheck: require('./gatewayPlatform').normalizeSettings(r.platformCheck),
     dhcp: require('./homeDhcp').normalizeSettings(r.dhcp),
+    house: require('./homeFailover').normalizeSettings(r.house),
   };
 }
 
@@ -333,7 +342,7 @@ function set(peerId, patch, { ip, user } = {}) {
   if (changed.length) {
     try {
       require('./activity').log('gateway_features_changed', `Gateway features changed on "${g.name}" (${changed.join(', ')})`, {
-        source: 'admin', ipAddress: ip, severity: 'info', details: { peer_id: g.id, ...(user ? { user } : {}), changed, features: after },
+        source: 'admin', ipAddress: ip, severity: 'info', details: { peer_id: g.id, ...(user ? { user } : {}), changed, features: logged(after) },
       });
     } catch (e) { logger.debug({ err: e.message }, 'gateway features activity not written'); }
     notifyGateway(g.id);
@@ -363,10 +372,31 @@ function writeDhcp(peerId, dhcp, { ip, user, why } = {}) {
     .run(g.id, JSON.stringify(after), Date.now());
   try {
     require('./activity').log('gateway_features_changed', `Gateway features changed on "${g.name}" (dhcp${why ? `: ${why}` : ''})`, {
-      source: 'admin', ipAddress: ip, severity: 'info', details: { peer_id: g.id, ...(user ? { user } : {}), changed: ['dhcp'], features: after },
+      source: 'admin', ipAddress: ip, severity: 'info', details: { peer_id: g.id, ...(user ? { user } : {}), changed: ['dhcp'], features: logged(after) },
     });
   } catch (e) { logger.debug({ err: e.message }, 'gateway features activity not written'); }
   notifyGateway(g.id);
+  return after;
+}
+
+/**
+ * Store the house failover settings (services/homeFailover.js) of the gateway that owns them for its home network —
+ * the checks (router address, members, devices, readiness) are done there. Logged like a change (without the VRRP
+ * password); the gateways concerned are told by homeFailover.
+ */
+function writeHouse(peerId, house, { ip, user, why } = {}) {
+  const g = needGateway(peerId);
+  const before = get(g.id);
+  const after = normalize({ ...before, house });
+  db().prepare(`INSERT INTO gateway_features (peer_id, settings, updated_at) VALUES (?, ?, ?)
+    ON CONFLICT(peer_id) DO UPDATE SET settings = excluded.settings, updated_at = excluded.updated_at`)
+    .run(g.id, JSON.stringify(after), Date.now());
+  try {
+    const shown = logged(after);
+    require('./activity').log('gateway_features_changed', `Gateway features changed on "${g.name}" (house${why ? `: ${why}` : ''})`, {
+      source: 'admin', ipAddress: ip, severity: 'info', details: { peer_id: g.id, ...(user ? { user } : {}), changed: ['house'], features: shown },
+    });
+  } catch (e) { logger.debug({ err: e.message }, 'gateway features activity not written'); }
   return after;
 }
 
@@ -431,6 +461,9 @@ function configPayload(peerId) {
     // „Adressvergabe (DHCP)“ (capability `dhcp`; an older gateway ignores it) — only for the gateway with the
     // role while prepared / on, so no other gateway's hash changes
     ...dhcpPayload(peerId, s),
+    // „Haus-Failover“ (capability `house-failover`; an older gateway ignores it) — only for the gateways holding the
+    // router address while on / in the fallback, so no other gateway's hash changes
+    ...housePayload(peerId),
     // "Zertifikat für die Namen" passed on to this gateway (off by default; only when allowed):
     // { wildcard, fingerprint, not_after } — the gateway fetches certificate and key itself
     // (GET /api/v1/gateway/vpn-cert). Absent otherwise, so no other gateway's hash changes.
@@ -471,6 +504,16 @@ function dhcpPayload(peerId, s) {
     return d ? { dhcp: d } : {};
   } catch (e) {
     logger.error({ err: e.message, peerId }, 'features.dhcp not built — sent as switched off');
+    return {};
+  }
+}
+
+function housePayload(peerId) {
+  try {
+    const h = require('./homeFailover').configPayload(peerId);
+    return h ? { house: h } : {};
+  } catch (e) {
+    logger.error({ err: e.message, peerId }, 'features.house not built — sent as switched off');
     return {};
   }
 }
@@ -942,7 +985,7 @@ function overview(peerId) {
   return {
     id: g.id,
     name: g.name,
-    features: s,
+    features: logged(s),
     support: support(tel),
     hardware: {
       model: typeof hw.model === 'string' ? hw.model : null,
@@ -1053,5 +1096,5 @@ module.exports = {
   mqttVpnName, mqttVpnRecords, mqttVpnCertPart, MIN_GATEWAY_MQTT_VPN_CERT, MIN_GATEWAY_MQTT_FP_PORT, MQTT_FP_PORT,
   DEFAULTS, MIN_GATEWAY, MIN_GATEWAY_3B, MIN_GATEWAY_PRINT, MIN_GATEWAY_PRINT_CONVERT, MIN_GATEWAY_RADIO, MIN_GATEWAY_AI, MIN_GATEWAY_CAMERAS, MIN_GATEWAY_TRANSCODE, MIN_GATEWAY_SETUP_PAGE_VPN, SPEEDTEST_PLANS, MEM_MB, FeatureError, timezone,
   normalize, get, set, applyPatch, configPayload, support, overview, enabledKeys, CHIP_KEYS, memoryEstimate, boardOf, speedLimit, zigbeeOf,
-  needGateway, telemetryOf, gatewayPeer, notifyGateway, notifyAllGateways, internalDns, vpnNamesProblem, publicIpv4, writeDhcp,
+  needGateway, telemetryOf, gatewayPeer, notifyGateway, notifyAllGateways, internalDns, vpnNamesProblem, publicIpv4, writeDhcp, writeHouse, logged,
 };

@@ -74,8 +74,11 @@
   }
   function redraw() {
     if (!cur || !cur.box.isConnected) return;
-    // typing in the settings: the next poll does not take the field away
-    if (cur.box.contains(document.activeElement) && /^(INPUT|SELECT)$/.test(document.activeElement.tagName)) return;
+    // typing in the settings: the next poll does not take the field away. A checkbox or radio does not hold the
+    // redraw back – its state lives in the cards' caches and the focus comes back (data-fk); otherwise a tick would
+    // only show its effect (e.g. an enabled button) with some later redraw
+    const a = document.activeElement;
+    if (cur.box.contains(a) && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName) && !(a.tagName === 'INPUT' && /^(checkbox|radio)$/i.test(a.type))) return;
     const fk = cur.box.contains(document.activeElement) ? U.focusKey() : null;
     draw();
     U.restoreFocus(cur.box, fk);
@@ -85,9 +88,11 @@
   const P = window.GCGatewayPlatform || null;
   // „Adressvergabe (DHCP)“ (gateway-dhcp.js): the card „DHCP“ with the assistant
   const DH = window.GCGatewayDhcp || null;
+  // „Haus-Failover“ (gateway-house.js): the card with router address, roles, devices and status
+  const HF = window.GCGatewayHouse || null;
   function reloadPlatform(id) {
     if (!P) return Promise.resolve();
-    return Promise.all([P.load(id, true), P.loadOverview(true), DH ? DH.load(id, true) : null]).catch(() => {});
+    return Promise.all([P.load(id, true), P.loadOverview(true), DH ? DH.load(id, true) : null, HF ? HF.load(id, true) : null]).catch(() => {});
   }
   function reload(id) {
     return Promise.all([load(id, true), loadLog(id, false), reloadPlatform(id)]).then(() => { redraw(); badges(id); }, () => redraw());
@@ -305,6 +310,8 @@
     // DHCP (step 3): one gateway hands out the addresses — the card with the assistant; the house failover and
     // DHCP high availability stay a later version (named in the card)
     if (DH) nodes.push(DH.card(cur.g));
+    // „Haus-Failover“ (step 5): the card is active now; without the script the greyed one of step 2
+    if (HF) nodes.push(HF.card(cur.g));
     else if (P) nodes.push(P.houseCard(cur.g));
     nodes.push(settingsCard(cur.g, d));
     const home = homeCard(cur.g, d);
@@ -333,6 +340,7 @@
     box.classList.add('gwe-panel', 'gwu-panel');
     if (P) P.onChange(redraw);
     if (DH) DH.onChange(redraw);
+    if (HF) HF.onChange(redraw);
     draw();
     Promise.all([load(g.peer_id, false), loadLog(g.peer_id, false)]).then(() => { redraw(); badges(g.peer_id); schedule(); }, () => redraw());
   }

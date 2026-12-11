@@ -83,6 +83,7 @@ const ROUTE_FOR_EVENT = {
   wlan_attack: 'gateways', wlan_outage: 'gateways',
   uplink_state: 'gateways', uplink_backup: 'gateways',
   dhcp_alarm: 'gateways', dhcp_warn: 'gateways', dhcp_state: 'gateways', dhcp_ha: 'gateways',
+  house_state: 'gateways', house_router: 'gateways', house_volume: 'gateways',
 };
 const ALARM_EVENTS = new Set(['gateway_state', 'route_state', 'resources', 'ups_state', 'dns_filter']);
 
@@ -128,6 +129,10 @@ function coreContext(type, details) {
   else if (type === 'uplink_volume' && peerId) collapseKey = `uplink-volume:${peerId}`;
   // „Adressvergabe (DHCP)“: per gateway and kind (foreign server / not running / warning / state); dhcp_ok ends
   // the notice of its kind (details.dhcpKey)
+  // „Haus-Failover“: one notice per home network for the way (LTE / wieder normal), the router address, the volume
+  else if ((type === 'house_lte' || type === 'house_normal') && num(d.home)) collapseKey = `house:${num(d.home)}`;
+  else if (type === 'house_router' && num(d.home)) collapseKey = `house-router:${num(d.home)}`;
+  else if (type === 'house_volume' && num(d.home)) collapseKey = `house-volume:${num(d.home)}`;
   else if (type.startsWith('dhcp_') && peerId) collapseKey = `dhcp-${/^[a-z]{1,10}$/.test(String(d.dhcpKey || '')) ? d.dhcpKey : 'state'}:${peerId}`;
   return { peerId, name: name ? sanitize.line(name, 80) : null, collapseKey };
 }
@@ -602,7 +607,7 @@ function wlanUpdate(collapseKey, push) {
 // uplink:<home>); a second gateway switching updates it in place (updateOpen); "wieder normal" ends it
 // like a recovery (rule.recovery, silent by default).
 
-const UPLINK_EVENTS = new Set(['uplink_state', 'uplink_backup', 'dhcp_alarm', 'dhcp_warn', 'dhcp_state', 'dhcp_ha']);
+const UPLINK_EVENTS = new Set(['uplink_state', 'uplink_backup', 'dhcp_alarm', 'dhcp_warn', 'dhcp_state', 'dhcp_ha', 'house_state', 'house_router', 'house_volume']);
 
 function uplinkData(lang, p, peerId, recovery, opts = {}) {
   const data = { route: 'gateways' };

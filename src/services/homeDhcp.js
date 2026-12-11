@@ -505,6 +505,12 @@ function payloadFor(primaryId, peerId, d, role) {
     reservations: d.reservations.map((r) => ({ mac: r.mac, ip: r.ip, name: r.name || null })),
   };
   if (d.ha) out.ha = haBlock(primaryId, d, role);
+  // step 5 „Haus-Failover“: the selected devices get the floating router address (option 3) and the DNS filters of the
+  // gateways holding it (option 6) — the same on every DHCP gateway (primary, standby, backup)
+  try {
+    const house = require('./homeFailover').dhcpPart(primaryId);
+    if (house) out.house = house;
+  } catch (e) { logger.warn({ err: e.message }, 'dhcp: house part not built'); }
   return out;
 }
 
@@ -1252,7 +1258,7 @@ function badge(peerId, tel) {
 module.exports = {
   normalizeSettings, patchField, finalize, configPayload, problemsOf, pools, readiness, statusOf, addressState, netOf,
   suggestRange, suggestReservations, suggest, ingest, parseEvent, parseLeases, tick, prune, events, view, badge, leasesOf,
-  pushFor, splitPools, settingsOf, roleHolder, _down: down,
+  pushFor, splitPools, settingsOf, roleHolder, _down: down, online: alive,
   // step 4: failover
   groupOf, roleOf, haCandidate, haView, haBlock, haStatusOf, haLive, certOf, parseCert, afterSet, notifyGroup, backupState, activateBackup, normHa,
   _channel: channel, _lastHaState: lastHaState,

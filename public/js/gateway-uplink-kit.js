@@ -115,12 +115,13 @@
     return rows;
   }
 
-  const EVENT_KINDS = ['failover', 'restored', 'both_down', 'backup_down', 'backup_up', 'unstable', 'volume', 'test'];
+  const EVENT_KINDS = ['failover', 'restored', 'both_down', 'backup_down', 'backup_up', 'unstable', 'volume', 'test', 'house_role', 'house_path', 'house_volume'];
   function eventLine(e) {
     const x = e || {};
     const d = x.data || {};
     const kind = EVENT_KINDS.indexOf(x.kind) >= 0 ? x.kind : 'other';
-    const tone = { failover: 'amber', restored: 'green', both_down: 'red', backup_down: 'red', backup_up: 'green', unstable: 'amber', volume: d.level === 'exhausted' ? 'red' : 'amber', test: d.ok ? 'green' : 'red' }[kind] || 'grey';
+    const tone = { failover: 'amber', restored: 'green', both_down: 'red', backup_down: 'red', backup_up: 'green', unstable: 'amber', volume: d.level === 'exhausted' ? 'red' : 'amber', test: d.ok ? 'green' : 'red',
+      house_role: d.role === 'master' ? 'green' : (d.role === 'fault' ? 'red' : 'blue'), house_path: d.path === 'lte' ? 'amber' : 'green', house_volume: d.level === 'exhausted' ? 'red' : 'amber' }[kind] || 'grey';
     const parts = [];
     if (kind === 'failover') parts.push({ key: 'gwu.cause.' + (['router', 'isp'].indexOf(d.cause) >= 0 ? d.cause : 'unknown'), params: {} });
     if (kind === 'restored') {
@@ -136,6 +137,10 @@
       if (!d.ok && d.reason) parts.push({ key: 'gwu.reason_backup.' + d.reason, params: {} });
       if (d.active) parts.push({ key: 'gwu.log.test_active', params: {} });
     }
+    // Haus-Failover (step 5): the role of the router address, the way of the selected devices, their data pot
+    if (kind === 'house_role') parts.push({ key: 'gwu.log.house_role.' + (['master', 'backup', 'fault', 'off'].indexOf(d.role) >= 0 ? d.role : 'backup'), params: {} });
+    if (kind === 'house_path') parts.push({ key: d.path === 'lte' ? 'gwu.log.house_path_lte' : 'gwu.log.house_path_lan', params: {} });
+    if (kind === 'house_volume') parts.push({ key: d.level === 'exhausted' ? 'gwu.log.house_volume_exhausted' : 'gwu.log.house_volume_warn', params: { bytes: d.bytes || 0, limit: d.limitBytes || 0, period: d.period === 'day' ? 'day' : 'month' } });
     return { kindKey: 'gwu.log.kind.' + kind, tone, parts };
   }
 

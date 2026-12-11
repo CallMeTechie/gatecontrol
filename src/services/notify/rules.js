@@ -58,10 +58,14 @@ const CORE_DEFAULTS = {
   dhcp_state: { priority: 'info' },
   // step 4 „Ausfallschutz“: taken over / sync disturbed / backup took over high; partner back, sync fine silent (recovery)
   dhcp_ha: { priority: 'high' },
+  // step 5 „Haus-Failover“: over LTE high, the all-clear silent (recovery); the router address moved high; volume normal
+  house_state: { priority: 'high' },
+  house_router: { priority: 'high' },
+  house_volume: { priority: 'normal' },
 };
 
 // Event types that end an alarm of their row (same collapse key).
-const RECOVERY_TYPES = new Set(['gateway_alive', 'gateway_recovered', 'route_up', 'resource_recovered', 'ups_on_line', 'dns_filter_up', 'wlan_clear', 'wlan_sensor_up', 'uplink_restored', 'uplink_backup_up', 'dhcp_ok', 'dhcp_ha_back', 'dhcp_ha_ok']);
+const RECOVERY_TYPES = new Set(['gateway_alive', 'gateway_recovered', 'route_up', 'resource_recovered', 'ups_on_line', 'dns_filter_up', 'wlan_clear', 'wlan_sensor_up', 'uplink_restored', 'uplink_backup_up', 'dhcp_ok', 'dhcp_ha_back', 'dhcp_ha_ok', 'house_normal']);
 
 const BY_TYPE = new Map();
 for (const ev of notifications.EVENTS) for (const t of ev.types) BY_TYPE.set(t, ev);

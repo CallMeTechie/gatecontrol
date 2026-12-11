@@ -51,6 +51,8 @@ router.use('/gateways', require('./gatewayUplink'));
 router.use('/gateways', require('./gatewayPlatform'));
 // „Adressvergabe (DHCP)“: the card „DHCP“ of a gateway (admin session only, routes/api/gatewayDhcp.js)
 router.use('/gateways', require('./gatewayDhcp'));
+// „Haus-Failover“: the card „Haus-Failover“ of a gateway (admin session only, routes/api/gatewayHouse.js)
+router.use('/gateways', require('./gatewayHouse'));
 // phase 3c, step 4: the cameras of a gateway (admin session only, routes/api/gatewayCameras.js)
 router.use('/gateways', require('./gatewayCameras'));
 router.use('/gateways', require('./gatewayLocations').gatewayRouter);
