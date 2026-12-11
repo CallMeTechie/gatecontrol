@@ -164,13 +164,12 @@
           <p class="gwz-d" id="gwz-model-hint" aria-live="polite"></p>
         </fieldset>
 
-        <fieldset class="gwz-fieldset">
-          <legend>{{ t('gwiz.s2.network') }}</legend>
-          <div class="gwz-seg">
-            <label><input type="radio" name="gwz-net" value="lan"><span>{{ t('gwiz.s2.net_lan') }}</span></label>
-            <label><input type="radio" name="gwz-net" value="wifi"><span>{{ t('gwiz.s2.net_wifi') }}</span></label>
-          </div>
-          <div class="gwz-wifi" id="gwz-wifi" hidden>
+        {# A Pi with a LAN port: LAN cable only, set up by server address + setup code. The Pi Zero 2 W
+           has no port: WLAN (name, password, country) through the setup file — or a USB LAN adapter. #}
+        <p class="gwz-note gwz-info" id="gwz-lan-note">{{ t('gwiz.s2.lan_only') }}</p>
+        <fieldset class="gwz-fieldset" id="gwz-wifi" hidden>
+          <legend>{{ t('gwiz.s2.wifi_zero') }}</legend>
+          <div class="gwz-wifi">
             <div class="gwz-grid2">
               <div class="gwz-field">
                 <label for="gwz-ssid">{{ t('gwiz.s2.ssid') }}</label>
@@ -181,6 +180,11 @@
                 <label for="gwz-psk">{{ t('gwiz.s2.psk') }}</label>
                 <input type="password" id="gwz-psk" autocomplete="new-password" spellcheck="false" aria-describedby="gwz-psk-err">
                 <span class="gwz-ferr" id="gwz-psk-err" hidden></span>
+              </div>
+              <div class="gwz-field">
+                <label for="gwz-country">{{ t('gwiz.s2.country') }}</label>
+                <input type="text" id="gwz-country" maxlength="2" autocomplete="off" spellcheck="false" aria-describedby="gwz-country-err">
+                <span class="gwz-ferr" id="gwz-country-err" hidden></span>
               </div>
             </div>
             <label class="gwz-check"><input type="checkbox" id="gwz-hidden"> {{ t('gwiz.s2.hidden') }}</label>
@@ -211,20 +215,20 @@
               <select id="gwz-tz" aria-describedby="gwz-tz-err"></select>
               <span class="gwz-ferr" id="gwz-tz-err" hidden></span>
             </div>
-            <div class="gwz-field">
-              <label for="gwz-country">{{ t('gwiz.s2.country') }}</label>
-              <input type="text" id="gwz-country" maxlength="2" autocomplete="off" spellcheck="false" aria-describedby="gwz-country-err">
-              <span class="gwz-ferr" id="gwz-country-err" hidden></span>
-            </div>
             {% include "aurora/partials/gateway-ssh-choice.njk" %}
           </div>
         </details>
       </section>
 
-      {# ── Step 3: Raspberry Pi ── #}
+      {# ── Step 3: Raspberry Pi — two ways by the model of step 2 (gateway-wizard.js renderPiWay) ──
+         A Pi with a LAN port: image → Imager → LAN cable → its setup page (http://gatecontrol.local) →
+         server address + setup code (made by "Pi läuft – Code anzeigen", 10 min); no setup file, the
+         settings of step 2 travel with the pairing. The Pi Zero 2 W (WLAN): the setup file
+         (gatecontrol-setup.zip: gateway.env + settings.txt), the code only with a USB LAN adapter. #}
       <section class="gwz-step" data-step="3" data-platform="rpi" hidden>
         <p class="gwz-lead" id="gwz-pi-need"></p>
         {% if handbookUrl %}<p class="gwz-d gwz-guide"><a href="{{ handbookUrl('gw.rpi') }}" target="_blank" rel="noopener noreferrer" data-guide="gw.rpi">{{ t('gwiz.guide') }}</a></p>{% endif %}
+        <p class="gwz-note gwz-info" id="gwz-pi-way-note" hidden></p>
         <ol class="gwz-st">
           <li>
             <h3>{{ t('gwiz.pi.dl_title') }}</h3>
@@ -234,39 +238,78 @@
                 <span id="gwz-pi-image-label">{{ t('gwiz.pi.dl_image') }}</span>
               </a>
               <span class="gwz-d" id="gwz-pi-image-missing" role="status" hidden>{{ t('gwiz.pi.dl_image_missing') }}</span>
-              <button type="button" class="btn btn-secondary" id="gwz-pi-setup">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>
-                <span>{{ t('gwiz.pi.dl_setup') }}</span>
-              </button>
             </div>
-            <p>{{ t('gwiz.pi.dl_hint') }}</p>
-            <p class="gwz-d" id="gwz-pi-summary">{{ t('gwiz.pi.summary') }} <span id="gwz-pi-summary-text"></span> · <button type="button" class="gwz-link" id="gwz-pi-edit">{{ t('gwiz.pi.summary_edit') }}</button></p>
-            <p class="gwz-d gwz-rotate-note" hidden>{{ t('gwiz.rotate_note') }}</p>
           </li>
           <li>
             <h3>{{ t('gwiz.pi.imager_title') }}</h3>
             <ol class="gwz-sub">
               <li><a href="https://www.raspberrypi.com/software/" target="_blank" rel="noopener noreferrer">Raspberry Pi Imager</a> {{ t('gwiz.pi.imager_1_post') }}</li>
-              <li><span class="gwz-k">{{ t('gwiz.pi.imager_device') }}</span> → <strong id="gwz-pi-imager-device">Raspberry Pi</strong></li>
+              <li><span class="gwz-k">{{ t('gwiz.pi.imager_device') }}</span> → <strong id="gwz-pi-imager-device">Raspberry Pi</strong> <span class="gwz-d" id="gwz-pi-imager-note"></span></li>
               <li>{{ t('gwiz.pi.imager_3') }}</li>
               <li><span class="gwz-k">{{ t('gwiz.pi.imager_storage') }}</span> → {{ t('gwiz.pi.imager_4') }}</li>
               <li>{{ t('gwiz.pi.imager_5') }}</li>
               <li>{{ t('gwiz.pi.imager_6') }}</li>
             </ol>
           </li>
-          <li>
+          {# the Pi Zero 2 W only: the setup file with its WLAN #}
+          <li id="gwz-pi-file-step" hidden>
             <h3>{{ t('gwiz.pi.copy_title') }}</h3>
+            <div class="gwz-row">
+              <button type="button" class="btn btn-secondary" id="gwz-pi-setup">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>
+                <span>{{ t('gwiz.pi.dl_setup') }}</span>
+              </button>
+            </div>
+            <p class="gwz-d" id="gwz-pi-summary">{{ t('gwiz.pi.summary') }} <span id="gwz-pi-summary-text"></span> · <button type="button" class="gwz-link" id="gwz-pi-edit">{{ t('gwiz.pi.summary_edit') }}</button></p>
             <p>{{ t('gwiz.pi.copy_text') }}</p>
             <pre class="gwz-tree">bootfs/
 └─ gatecontrol/
    ├─ gateway.env
    └─ settings.txt</pre>
+            <p class="gwz-d">{{ t('gwiz.pi.dl_hint') }}</p>
+            <p class="gwz-d">{{ t('gwiz.pi.file_vs_code') }}</p>
+            <p class="gwz-d gwz-rotate-note" hidden>{{ t('gwiz.rotate_note') }}</p>
           </li>
           <li>
-            <h3>{{ t('gwiz.pi.start_title') }}</h3>
-            <p>{{ t('gwiz.pi.start_text') }}</p>
+            <h3 id="gwz-pi-start-title">{{ t('gwiz.pi.start_title') }}</h3>
+            <p id="gwz-pi-start-text">{{ t('gwiz.pi.start_text') }}</p>
+            <p id="gwz-pi-file-fail" hidden>{{ t('gwiz.pi.file_fail') }} <button type="button" class="gwz-link" id="gwz-pi-code-way">{{ t('gwiz.pi.file_fail_code') }}</button></p>
+          </li>
+          <li class="gwz-pi-code-li">
+            <h3>{{ t('gwiz.pi.page_title') }}</h3>
+            <p>{{ t('gwiz.pi.page_text') }} <code class="gwz-k">http://gatecontrol.local</code></p>
+            <p class="gwz-d">{{ t('gwiz.pi.page_hint') }}</p>
+          </li>
+          <li class="gwz-pi-code-li">
+            <h3>{{ t('gwiz.cw.s3_title') }}</h3>
+            <p>{{ t('gwiz.pi.code_text') }}</p>
+            <div class="gwz-row" id="gwz-pc-show-row">
+              <button type="button" class="btn btn-primary" id="gwz-pc-show">{{ t('gwiz.pi.code_show') }}</button>
+            </div>
+            <div class="gwz-pc-box" id="gwz-pc-box" hidden>
+              <div class="gwz-pairbox">
+                <div class="gwz-pair">
+                  <span class="gwz-pair-l" id="gwz-pc-server-l">{{ t('gwiz.cw.server') }}</span>
+                  <strong class="gwz-pair-v" id="gwz-pc-server" aria-labelledby="gwz-pc-server-l"></strong>
+                  <button type="button" class="btn btn-ghost btn-sm" data-gwz-copy="gwz-pc-server" aria-label="{{ t('gwiz.cw.copy_server') }}">{{ t('gwiz.copy') }}</button>
+                </div>
+                <div class="gwz-pair">
+                  <span class="gwz-pair-l" id="gwz-pc-code-l">{{ t('gwiz.cw.code') }}</span>
+                  <strong class="gwz-pair-v" id="gwz-pc-code" aria-labelledby="gwz-pc-code-l"></strong>
+                  <span class="gwz-pair-t" id="gwz-pc-countdown"></span>
+                  <button type="button" class="btn btn-ghost btn-sm" data-gwz-copy="gwz-pc-code" aria-label="{{ t('gwiz.cw.copy_code') }}">{{ t('gwiz.copy') }}</button>
+                </div>
+              </div>
+              <p class="gwz-d">{{ t('gwiz.cw.once') }} <button type="button" class="gwz-link" id="gwz-pc-regen">{{ t('gwiz.cw.regen') }}</button></p>
+              <div class="gwz-wait" id="gwz-pc-wait" role="status"><span class="gwz-spin" aria-hidden="true"></span><span id="gwz-pc-wait-text">{{ t('gwiz.cw.wait') }}</span></div>
+            </div>
           </li>
         </ol>
+        <details class="gwz-details" id="gwz-pi-trouble">
+          <summary id="gwz-pi-trouble-title">{{ t('gwiz.pi.trouble_title') }}</summary>
+          <p id="gwz-pi-trouble-1"></p>
+          <p id="gwz-pi-trouble-2"></p>
+        </details>
         <details class="gwz-details">
           <summary>{{ t('gwiz.pi.alt_title') }}</summary>
           <p>{{ t('gwiz.pi.alt_text') }}</p>
@@ -493,6 +536,8 @@
             <span class="gwz-d" id="gwz-smarthome-msg" role="status" hidden></span>
           </span></li>
         </ul>
+        {#- the gateway reports to the server by itself (outbound): closing does not stop anything -#}
+        <div class="gwz-note gwz-info" id="gwz-bg-note">{{ t('gwiz.s4.bg_note') }}</div>
         <div class="gwz-note gwz-warn" id="gwz-help" hidden>
           <strong>{{ t('gwiz.s4.help_title') }}</strong> <span id="gwz-help-text"></span>
         </div>

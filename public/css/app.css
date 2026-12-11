@@ -2169,6 +2169,10 @@ table tbody tr:last-child td { border-bottom: none; }
 .gwz-spin { width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--line-2); border-top-color: var(--teal); animation: btnSpin 1s linear infinite; flex: none; }
 .gwz-wait.done { color: var(--text); border-color: var(--teal-dim, var(--line-2)); }
 .gwz-wait.done .gwz-spin { animation: none; border-color: var(--teal); background: var(--teal); }
+/* the Pi: server address + setup code after "Pi läuft – Code anzeigen" */
+.gwz-pc-box { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
+.gwz-pc-box[hidden] { display: none; }
+.gwz-pc-box > p { margin: 0; }
 @media (prefers-reduced-motion: reduce) { .gwz-spin { animation: none; } }
 .gwm-renew .modal-body { display: flex; flex-direction: column; gap: 14px; }
 .gwm-renew .modal-body p { margin: 0; }

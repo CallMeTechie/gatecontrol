@@ -34,13 +34,16 @@ switch off and remove: [3.7 Managing a gateway](#37-managing-a-gateway).
    “… has reported” → “Tunnel is up” → “Hardware detected”.
 8. Click “Done – to the gateway”.
 
-You can close the assistant at any time. The gateway then shows as a card with
-“waiting for first start”. “Continue set-up” takes you back to where you left off.
+You can close the assistant at any time, also while step 4 is waiting – the
+set-up goes on on the device. The gateway reports to the server by itself;
+GateControl does not search for it on the network and needs no IP address.
+The gateway then shows as a card with “waiting for first start”. “Continue
+set-up” shows the progress and takes you back to where you left off.
 
 ### The setup page of the gateway
 
-On a Synology and on a Linux machine there is nothing left to download that
-contains access data. The gateway starts without an access file and, as long
+On a Synology, on a Linux machine and on a Raspberry Pi with a LAN port there
+is nothing left to download that contains access data. The gateway starts without an access file and, as long
 as it is not connected, shows a page of its own in the home network:
 
 ```
@@ -78,8 +81,9 @@ file gateway.env (the way before)”. These files contain the access key of the
 gateway. Every new download creates a new key – only the file downloaded last
 is valid. If the gateway was already connected, the assistant asks first,
 because the running gateway loses its connection otherwise. The Raspberry Pi
-and Proxmox are set up as before (sections [3.3](#33-raspberry-pi) and
-[3.5](#35-proxmox)).
+has its own steps ([3.3](#33-raspberry-pi)): the page at
+`http://gatecontrol.local`, the set-up file for the Pi Zero 2 W. Proxmox is
+set up as before ([3.5](#35-proxmox)).
 
 **Check:** Under “Gateways” there is a card with the name of your gateway.
 
@@ -178,32 +182,86 @@ current file, see [chapter 4](04-edge-and-smart-home.md#compose-file-outdated).
 
 ## 3.3 Raspberry Pi
 
-You need: a Raspberry Pi 3 B+, 4, 5 or Zero 2 W, a microSD card (at least
+You need: a Raspberry Pi 5, 4, 3 B+ or Zero 2 W, a microSD card (at least
 16 GB, class A1/A2), a PC with a card reader and the free
 [Raspberry Pi Imager](https://www.raspberrypi.com/software/). No Docker or
 Linux knowledge is needed.
 
-### Steps
+There are two ways, depending on the model:
 
-1. In the assistant choose “Raspberry Pi” and click “Next”.
+- **Pi with a LAN port** (Pi 5, 4, 3 B+): LAN cable only, no set-up file.
+  You enter the server address and a setup code on the page of the Pi. The
+  built-in WLAN of the Pi stays off.
+- **Pi Zero 2 W (WLAN):** it has no LAN port. It connects via WLAN; the WLAN
+  details go onto the card with the set-up file.
+
+In the assistant you choose the model in step 2. Step 3 then shows exactly
+the matching way. If you switch the model, everything you entered stays.
+
+### Pi with a LAN port (Pi 5, 4, 3 B+)
+
+1. Choose “Raspberry Pi” in the assistant and click “Next”.
 2. **Step 2 – “Set up the Raspberry Pi”:**
    - “Model”: your Pi.
-   - “Network”: “LAN cable” (more reliable) or “WLAN” with name and password.
-     The Pi supports WPA2 and WPA2/WPA3 mixed mode, not WPA3 only.
    - “Zigbee radio”: “Detect automatically” (for RaspBee II or ConBee) or “Off”.
-   - “Advanced (optional)”: device name, time zone, WLAN country, SSH key.
-     Without an SSH key, SSH stays off.
-3. Click “Create gateway and continue”.
-4. Download **both files**: the “Pi image” (`.img.xz`) and the “Set-up file
-   (gatecontrol-setup.zip)”.
+   - “Advanced (optional)”: device name, time zone, SSH key. Without an SSH
+     key, SSH stays off.
+3. Click “Create gateway and continue”. GateControl stores your settings of
+   step 2 for this gateway. The Pi gets them when it connects; no file is
+   needed.
+4. Download the “Pi image” (`.img.xz`).
 5. Start the Raspberry Pi Imager:
-   1. “Choose device” → your Pi.
+   1. “Choose device” → the entry the assistant names. It follows your
+      model: “Raspberry Pi 5”, “Raspberry Pi 4” or “Raspberry Pi 3”. The
+      Pi 3 B+ is listed under “Raspberry Pi 3”.
    2. “Choose OS” → at the very bottom “Use custom” → the `.img.xz` file. Do not unpack it.
    3. “Choose storage” → your card.
-   4. At “Apply OS customisation?” choose **No** – WLAN etc. come from the set-up file.
+   4. At “Apply OS customisation?” choose **No**.
    5. “Write” and wait (about 5–10 minutes).
+6. Eject the card safely, put it into the Pi, connect the **LAN cable to the
+   router**, power on. The first start takes 3–5 minutes.
+7. In the browser of a device in the same home network, open the page of the
+   Pi: `http://gatecontrol.local`. That is the Pi's name as long as it is not
+   connected. If your router or computer does not resolve `.local` names,
+   take the Pi's address from the device list of your router:
+   `http://<address of the Pi>:8642`. If you gave the Pi a name of its own in
+   the Imager, the page is `http://<name>.local`. The Pi shows “Connect to
+   GateControl”.
+8. In the assistant click “Pi is running – show the code”. Enter the
+   **server address** and the **setup code** on the page of the Pi; both can
+   be copied. The code works for 10 minutes and once, so it only appears at
+   the press of the button. If it has expired, click “New code”.
+9. After “Connect” the Pi fetches its access data and your settings. The
+   assistant goes on to step 4 by itself.
+
+More about the page: [The setup page of the gateway](#the-setup-page-of-the-gateway).
+
+**Your settings on the code way:** without a device name of its own the Pi
+calls itself `gc-<name of the gateway>`. An own name, the time zone, the SSH
+key and “Zigbee: Off” reach the Pi when it connects. The device name works
+with every Pi image. Time zone, SSH key and “Zigbee: Off” need a current Pi
+image; an older one runs with `Europe/Berlin`, without SSH and with Zigbee
+detection – then switch Zigbee off under “Radio”. A `settings.txt` on the
+card wins.
+
+**Check:** the assistant shows “Pi has reported in” and “Tunnel is up”.
+
+### Pi Zero 2 W (WLAN)
+
+1. Choose “Raspberry Pi” in the assistant and click “Next”.
+2. **Step 2:** “Model” → “Pi Zero 2 W”. The WLAN fields appear below:
+   - “WLAN name (SSID)” and “WLAN password”. The Zero 2 W only uses the
+     2.4 GHz band, with WPA2 or the WPA2/WPA3 mixed mode. WPA3-only and WPA
+     Enterprise do not work.
+   - “WLAN country (radio rules)”, for example `DE`.
+   - “Zigbee radio” and “Advanced” as above.
+3. Click “Create gateway and continue”.
+4. Download the “Pi image” and the “Set-up file (gatecontrol-setup.zip)”.
+5. Write the image with the Raspberry Pi Imager as above. “Choose device” →
+   “Raspberry Pi Zero 2 W”.
 6. Unplug the card and plug it in again. A drive **`bootfs`** appears.
-7. Unpack `gatecontrol-setup.zip` directly onto `bootfs` so that it looks like this:
+7. Unpack `gatecontrol-setup.zip` **directly** onto `bootfs`, not into a
+   folder of its own. Then it looks like this:
 
    ```
    bootfs/
@@ -212,21 +270,49 @@ Linux knowledge is needed.
       └─ settings.txt
    ```
 
-8. Eject the card safely, put it into the Pi, plug in the LAN cable (if used), power on.
-9. In the assistant click “Pi is plugged in – next”. The first start takes 3–5 minutes.
+8. Eject the card safely, put it into the Pi, power on.
+9. Click “Pi is plugged in – next” in the assistant. The first start takes 3–5 minutes.
 
-The Pi takes over `gateway.env`, the WLAN password and the SSH key at the start
-and then deletes them from the card. Do not leave the card lying around until then.
+The Pi takes over `gateway.env`, the WLAN password and the SSH key at start-up
+and then deletes them from the card. Do not leave the card lying around until
+then. The WLAN password never goes to the server.
 
-**Check:** The assistant shows “Pi has reported” and “Tunnel is up”. Nothing
-after 10 minutes? Put the card into the PC: the file
-`bootfs/gatecontrol/STATUS.txt` names the reason.
+**With a USB LAN adapter** (for example with RTL8152/RTL8153 or AX88179) the
+code way without a file works on the Zero 2 W as well: in step 3 click “use
+server address and setup code”.
+
+**File and code together:** downloading the set-up file does not invalidate a
+code on screen. The other way round it does: when you connect the Pi by
+code, it gets a new access key, and a set-up file downloaded before no longer
+works. Do not put it on the card afterwards, or the Pi takes over the old key
+at the next start. If the Pi was already connected, the assistant asks before
+a new file.
+
+### Troubleshooting
+
+- **The page of the Pi does not open (Pi with a LAN port):** are the lights
+  at the LAN port on? The Pi only connects by cable. Wait 3–5 minutes after
+  power-on. Instead of `gatecontrol.local` use the address from the device
+  list of your router (`http://<address of the Pi>:8642`).
+- **The Zero 2 W does not report in or shows “Connect to GateControl”:** it
+  did not find the set-up file. Often the ZIP was unpacked into a sub-folder,
+  like `bootfs/gatecontrol-setup/gatecontrol/…`. Right is
+  `bootfs/gatecontrol/gateway.env`. Move the folder `gatecontrol` directly
+  into `bootfs` and restart the Pi. Or, with a USB LAN adapter, take the code
+  way.
+- **Nothing after 10 minutes:** put the card into the PC. The file
+  `bootfs/gatecontrol/STATUS.txt` names the reason.
+- **WLAN on a Pi with a LAN port:** new installations have the built-in WLAN
+  off. A Pi that already runs on WLAN stays online after an update. “Device &
+  software” then shows “WLAN operation is no longer supported – please switch
+  to LAN”.
 
 ### settings.txt
 
 The file `bootfs/gatecontrol/settings.txt` has one setting per line,
-`NAME=VALUE`, **without quotes**. The assistant fills it for you. The most
-important entries:
+`NAME=VALUE`, **without quotes**. For the Pi Zero 2 W the assistant fills it for
+you. A Pi with a LAN port does not need it, but you can still edit it by hand;
+it wins. The most important entries:
 
 | Entry | Meaning |
 |---|---|
@@ -234,7 +320,7 @@ important entries:
 | `ZIGBEE` | `auto`, `on` or `off` |
 | `EDGE` | `on` (default) or `off` – edge container and MQTT broker |
 | `TIMEZONE` | Time zone of the Pi, e.g. `Europe/Berlin` |
-| `WIFI_SSID`, `WIFI_PSK`, `WIFI_COUNTRY`, `WIFI_HIDDEN` | WLAN |
+| `WIFI_SSID`, `WIFI_PSK`, `WIFI_COUNTRY`, `WIFI_HIDDEN` | WLAN – Pi Zero 2 W only |
 | `SSH_AUTHORIZED_KEY` | public SSH key (user `gcadmin`) |
 | `CACHE_DIR` | Folder for the [home cache](05-features.md#home-cache), best on a USB drive |
 

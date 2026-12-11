@@ -273,3 +273,33 @@ describe('compose and commands', () => {
   });
 });
 
+
+describe('Pi models: name of step 2 and the entry in the Raspberry Pi Imager', () => {
+  it('each model has its Imager device ("Raspberry Pi 3" covers the 3 B+)', () => {
+    assert.deepEqual(kit.PI_MODELS.map((m) => [kit.piModelName(m), kit.piImagerDevice(m)]), [
+      ['Raspberry Pi 5', 'Raspberry Pi 5'],
+      ['Raspberry Pi 4', 'Raspberry Pi 4'],
+      ['Raspberry Pi 3 B+', 'Raspberry Pi 3'],
+      ['Raspberry Pi Zero 2 W', 'Raspberry Pi Zero 2 W'],
+    ]);
+  });
+  it('unknown model → null (no guess), no prototype keys', () => {
+    for (const m of [undefined, null, '', 'pi2', 'toString', '__proto__']) {
+      assert.equal(kit.piModelName(m), null);
+      assert.equal(kit.piImagerDevice(m), null);
+    }
+  });
+});
+
+describe('WLAN uplink of a gateway (portal hint)', () => {
+  it('only a Pi with a LAN port on WLAN; the Zero 2 W and LAN are fine', () => {
+    const tel = (model, wifi) => ({ lan_wifi: wifi, hardware: { model } });
+    assert.equal(kit.wifiUplinkUnsupported(tel('Raspberry Pi 4 Model B Rev 1.5', true)), true);
+    assert.equal(kit.wifiUplinkUnsupported(tel('Raspberry Pi 3 Model B Plus Rev 1.3', true)), true);
+    assert.equal(kit.wifiUplinkUnsupported(tel('Raspberry Pi Zero 2 W Rev 1.0', true)), false);
+    assert.equal(kit.wifiUplinkUnsupported(tel('Raspberry Pi 4 Model B Rev 1.5', false)), false);
+    assert.equal(kit.wifiUplinkUnsupported(tel('Synology DS920+', true)), false);
+    assert.equal(kit.wifiUplinkUnsupported({}), false);
+    assert.equal(kit.wifiUplinkUnsupported(null), false);
+  });
+});

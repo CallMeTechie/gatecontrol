@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.349.1] — 2026-12-11
+
+### Fixes
+- Pi-Assistent – Einrichtungscode für den Pi, Modell im Imager (#635)
+
+---
+
+## [1.349.0] — 2026-12-11
+
+### Features
+- Assistent Schritt 4 – Hinweis „Fenster schließen, Einrichtung läuft weiter“ (#634)
+
+---
+
 ## [1.348.0] — 2026-12-11
 
 ### Features

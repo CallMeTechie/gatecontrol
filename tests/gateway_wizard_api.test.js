@@ -234,6 +234,53 @@ describe('set-up through the setup page of the gateway (server address + setup c
   });
 });
 
+describe('Raspberry Pi with a LAN port: the settings of step 2 travel with the pairing', () => {
+  let id;
+  const ED = 'ssh-ed25519 ' + Buffer.concat([
+    Buffer.from([0, 0, 0, 11]), Buffer.from('ssh-ed25519'), Buffer.from([0, 0, 0, 32]), crypto.randomBytes(32),
+  ]).toString('base64');
+  const pairEnv = async () => {
+    const code = (await post(`/api/v1/peers/${id}/gateway-pairing-code`).expect(200)).body.code;
+    return (await agent.post('/api/v1/gateway/pair').send({ code }).expect(200)).body.envContent;
+  };
+  it('without settings the gateway.env of the pairing has no extra lines', async () => {
+    id = (await post('/api/v1/peers', { name: 'Pi Flur', is_gateway: true, platform: 'rpi' }).expect(201)).body.peer.id;
+    const env = await pairEnv();
+    assert.doesNotMatch(env, /GC_HOSTNAME=|GC_PI_/);
+  });
+  it('PUT …/setup-extras stores name, time zone, SSH key (type + key only) and Zigbee off — the pairing hands them over', async () => {
+    const r = await agent.put(`/api/v1/gateways/${id}/setup-extras`).set('X-CSRF-Token', csrf)
+      .send({ hostname: 'GC-Flur', timezone: 'Europe/Vienna', ssh_key: ED + ' admin@laptop', zigbee: 'off' }).expect(200);
+    assert.deepEqual(r.body.extras, { hostname: 'gc-flur', timezone: 'Europe/Vienna', ssh_key: true, zigbee: 'off' });
+    const env = await pairEnv();
+    assert.match(env, /^GC_HOSTNAME=gc-flur$/m);
+    assert.match(env, /^GC_PI_TIMEZONE=Europe\/Vienna$/m);
+    assert.match(env, /^GC_PI_ZIGBEE=off$/m);
+    assert.ok(env.split('\n').includes('GC_PI_SSH_AUTHORIZED_KEY=' + ED), 'the comment stays behind');
+    assert.doesNotMatch(env, /admin@laptop/);
+    // the file way (rotate) carries the same lines
+    const rot = await post(`/api/v1/peers/${id}/gateway-env/rotate`).expect(200);
+    assert.match(rot.body.envContent, /^GC_PI_TIMEZONE=Europe\/Vienna$/m);
+  });
+  it('wrong values → 400 with the field, nothing stored; {} clears; zigbee auto adds nothing', async () => {
+    for (const [body, field] of [[{ hostname: 'bad name!' }, 'hostname'], [{ timezone: 'Mars/Base' }, 'timezone'],
+      [{ ssh_key: 'ssh-rsa AAAAB3' }, 'ssh_key'], [{ zigbee: 'on\nGC_API_TOKEN=x' }, 'zigbee'], [{ timezone: 'Europe/Berlin\nGC_X=1' }, 'timezone']]) {
+      const r = await agent.put(`/api/v1/gateways/${id}/setup-extras`).set('X-CSRF-Token', csrf).send(body).expect(400);
+      assert.equal(r.body.field, field);
+    }
+    assert.match(await pairEnv(), /^GC_HOSTNAME=gc-flur$/m, 'the stored settings stay');
+    await agent.put(`/api/v1/gateways/${id}/setup-extras`).set('X-CSRF-Token', csrf).send({ zigbee: 'auto' }).expect(200);
+    assert.equal(db.prepare('SELECT setup_extras FROM gateway_meta WHERE peer_id = ?').get(id).setup_extras, null);
+    assert.doesNotMatch(await pairEnv(), /GC_HOSTNAME=|GC_PI_/);
+    await agent.put(`/api/v1/gateways/${id}/setup-extras`).send({}).expect(403);
+    await agent.put('/api/v1/gateways/999999/setup-extras').set('X-CSRF-Token', csrf).send({}).expect(404);
+  });
+  it('a row changed behind the server adds nothing it would not accept', () => {
+    assert.deepEqual(gateways.setupExtrasLines('{"hostname":"x\\nGC_API_TOKEN=1","timezone":"Europe/Berlin"}'), []);
+    assert.deepEqual(gateways.setupExtrasLines('not json'), []);
+  });
+});
+
 describe('setup-info', () => {
   const DL = 'https://dl.activ8.dev/callmetechie/gatecontrol-gateway';
   it('Pi image of the latest release (name with version, size, link at the update source) or null', async () => {

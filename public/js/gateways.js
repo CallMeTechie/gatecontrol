@@ -383,6 +383,13 @@
     }
     if (t.default_gateway_ip) { if (lan.childNodes.length) lan.appendChild(document.createTextNode(' · ')); lan.appendChild(document.createTextNode(TT('gwp.dev.router') + ' ')); lan.appendChild(el('code', null, t.default_gateway_ip)); }
     body.appendChild(kvRow(T('gwp.dev.lan', 'Heimnetz'), lan.childNodes.length ? lan : '—'));
+    // a Pi with a LAN port on WLAN (installed before "LAN cable only"): keeps working, asked to switch
+    var gkit = window.GCGatewayKit;
+    if (gkit && gkit.wifiUplinkUnsupported && gkit.wifiUplinkUnsupported(t)) {
+      var wv = tagEl('amber', T('gwp.dev.wifi_unsupported', 'WLAN-Betrieb wird nicht mehr unterstützt – bitte auf LAN umstellen'), true);
+      wv.dataset.fk = 'gw-wifi-uplink';
+      body.appendChild(kvRow(T('gwp.dev.uplink', 'Verbindung'), wv));
+    }
     var upd = [t.last_pull_at ? agoT(t.last_pull_at) : T('gateways.last_pull_never', 'never')];
     var dg = shortDigest(t); if (dg) upd.push(TT('gwp.dev.image', { digest: dg }));
     body.appendChild(kvRow(T('gwp.dev.updated', 'Letztes Update'), upd.join(' · ')));
