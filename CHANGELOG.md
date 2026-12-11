@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.348.0] — 2026-12-11
+
+### Features
+- Lastverteilung – zwei Router-Adressen im Haus-Failover (Schritt 6) (#633)
+
+---
+
 ## [1.347.0] — 2026-12-11
 
 ### Features
