@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.349.0] — 2026-12-11
+
+### Features
+- Assistent Schritt 4 – Hinweis „Fenster schließen, Einrichtung läuft weiter“ (#634)
+
+---
+
 ## [1.348.0] — 2026-12-11
 
 ### Features
