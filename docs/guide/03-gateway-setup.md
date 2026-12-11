@@ -34,8 +34,11 @@ switch off and remove: [3.7 Managing a gateway](#37-managing-a-gateway).
    “… has reported” → “Tunnel is up” → “Hardware detected”.
 8. Click “Done – to the gateway”.
 
-You can close the assistant at any time. The gateway then shows as a card with
-“waiting for first start”. “Continue set-up” takes you back to where you left off.
+You can close the assistant at any time, also while step 4 is waiting – the
+set-up goes on on the device. The gateway reports to the server by itself;
+GateControl does not search for it on the network and needs no IP address.
+The gateway then shows as a card with “waiting for first start”. “Continue
+set-up” shows the progress and takes you back to where you left off.
 
 ### The setup page of the gateway
 

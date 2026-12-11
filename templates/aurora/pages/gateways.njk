@@ -497,6 +497,8 @@
             <span class="gwz-d" id="gwz-smarthome-msg" role="status" hidden></span>
           </span></li>
         </ul>
+        {#- the gateway reports to the server by itself (outbound): closing does not stop anything -#}
+        <div class="gwz-note gwz-info" id="gwz-bg-note">{{ t('gwiz.s4.bg_note') }}</div>
         <div class="gwz-note gwz-warn" id="gwz-help" hidden>
           <strong>{{ t('gwiz.s4.help_title') }}</strong> <span id="gwz-help-text"></span>
         </div>

@@ -176,6 +176,14 @@
       back.textContent = T('gwiz.s4.again', 'Anleitung nochmal');
       next.textContent = T('gwiz.s4.finish', 'Fertig – zum Gateway');
     }
+    // while step 4 waits, the × says that closing does not stop the set-up on the device
+    var x = overlay.querySelector('.modal-head [data-gwz-close]');
+    if (x) {
+      var waiting = state.step === 4 && !(state.status && state.status.connected);
+      var label = waiting ? T('gwiz.s4.close_bg', 'Schließen – die Einrichtung läuft weiter') : T('gwiz.close', 'Schließen');
+      x.setAttribute('aria-label', label);
+      x.setAttribute('title', label);
+    }
     next.disabled = !!state.busy;
     renderStep1(); renderStep2(); renderStep3();
   }
@@ -756,6 +764,7 @@
     var help = !st.connected && state.step4Since && (Date.now() - state.step4Since > HELP_AFTER_MS);
     $('gwz-help-text').textContent = T('gwiz.s4.help_' + (state.platform || 'linux'), T('gwiz.s4.help_linux', ''));
     show($('gwz-help'), !!help);
+    show($('gwz-bg-note'), !st.connected);
   }
 
   function connectSmarthome() {

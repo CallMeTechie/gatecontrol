@@ -192,6 +192,18 @@ module.exports = (ctx) => {
       step('step 4: created ✓, waiting for the first contact',
         await stepShown(page, 4) && await until(page, () => document.querySelector('[data-check="created"]').dataset.state === 'done'
           && document.querySelector('[data-check="contact"]').dataset.state === 'wait'));
+      step('while waiting: the hint "close this window – the set-up goes on", the × says so, the Pi line names STATUS.txt',
+        await visible(page, '#gwz-bg-note') && await page.evaluate(() => {
+          const x = document.querySelector('#gwz-overlay .modal-head [data-gwz-close]');
+          const want = JSON.parse(document.getElementById('gwiz-i18n').textContent)['gwiz.s4.close_bg'];
+          return /IP/.test(document.getElementById('gwz-bg-note').textContent) && !!want
+            && x.getAttribute('aria-label') === want && x.getAttribute('title') === want
+            && /STATUS\.txt/.test(document.querySelector('[data-check="contact"] [data-sub]').textContent);
+        }));
+      await shot(page, 'gwz-step4-wait-dark');
+      await theme(page, 'light');
+      await shot(page, 'gwz-step4-wait-light');
+      await theme(page, 'dark');
       await page.route(new RegExp(`/api/v1/gateways/${GW.nas}/setup-status`), (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, gateway: {
         peer_id: GW.nas, name: 'Pi E2E', platform: 'rpi', enabled: true, created_at: Date.now() - 600000, first_seen_at: Date.now() - 60000,
         connected: true, tunnel_up: true, status: 'online', gateway_version: '1.17.0', hostname: 'gc-pi-e2e', lan_ip: '192.168.20.5',
@@ -208,6 +220,8 @@ module.exports = (ctx) => {
         await until(page, () => !document.getElementById('gwz-phoscon-lan').hidden && /http:\/\/gc-pi-e2e:8090/.test(document.getElementById('gwz-phoscon-lan').textContent)
           && !document.getElementById('gwz-phoscon').offsetParent && !document.getElementById('gwz-smarthome').offsetParent
           && !!document.getElementById('gwz-smarthome-open').offsetParent));
+      step('connected → the close hint goes away',
+        await until(page, () => document.getElementById('gwz-bg-note').hidden));
       await shot(page, 'gwz-step4-dark');
       await page.click('#gwz-next');
       step('"Fertig – zum Gateway" closes and opens the detail view',
