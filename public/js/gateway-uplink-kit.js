@@ -139,6 +139,8 @@
     }
     // Haus-Failover (step 5): the role of the router address, the way of the selected devices, their data pot
     if (kind === 'house_role') parts.push({ key: 'gwu.log.house_role.' + (['master', 'backup', 'fault', 'off'].indexOf(d.role) >= 0 ? d.role : 'backup'), params: {} });
+    // step 6 (load balancing): which of the two router addresses
+    if (kind === 'house_role' && (d.vip === 'A' || d.vip === 'B')) parts.push({ key: 'gwu.log.house_vip', params: { vip: d.vip } });
     if (kind === 'house_path') parts.push({ key: d.path === 'lte' ? 'gwu.log.house_path_lte' : 'gwu.log.house_path_lan', params: {} });
     if (kind === 'house_volume') parts.push({ key: d.level === 'exhausted' ? 'gwu.log.house_volume_exhausted' : 'gwu.log.house_volume_warn', params: { bytes: d.bytes || 0, limit: d.limitBytes || 0, period: d.period === 'day' ? 'day' : 'month' } });
     return { kindKey: 'gwu.log.kind.' + kind, tone, parts };

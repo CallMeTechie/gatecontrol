@@ -89,6 +89,62 @@ describe('gateway-house-kit', () => {
   });
 });
 
+describe('gateway-house-kit: load balancing (step 6)', () => {
+  const on = (st, o = {}) => view({ settings: { ...view().settings, stage: 'on', vip: '198.51.100.10', vipB: '198.51.100.11', lb: 'on', ...o }, status: st });
+  it('tag: off → none; distributed; one holds both; nobody holds B; two hold B; fallback', () => {
+    assert.equal(K.lbTag(view()), null);
+    assert.deepEqual(K.lbTag(on({ holder: { id: 1 }, holderB: { id: 2 } })), { tone: 'green', key: 'ghf.lb.tag.on' });
+    assert.deepEqual(K.lbTag(on({ holder: { id: 2 }, holderB: { id: 2 } })), { tone: 'amber', key: 'ghf.lb.tag.one' });
+    assert.equal(K.lbTag(on({ holder: { id: 1 }, holderB: null })).key, 'ghf.lb.tag.no_b');
+    assert.equal(K.lbTag(on({ holder: { id: 1 }, holderB: { id: 2 }, splitB: true })).tone, 'red');
+    assert.equal(K.lbTag(on({}, { lb: 'drain' })).key, 'ghf.lb.tag.drain');
+  });
+  it('member line per address (null: the step-5 line)', () => {
+    assert.equal(K.lbMemberLine({ online: true, holds: false, holdsB: false }), null);
+    assert.equal(K.lbMemberLine({ online: false, holds: true }), null);
+    assert.equal(K.lbMemberLine({ online: true, holds: true, holdsB: false }).key, 'ghf.lb.m.a');
+    assert.equal(K.lbMemberLine({ online: true, holdsB: true, path: 'lte' }).key, 'ghf.lb.m.b_lte');
+    assert.deepEqual(K.lbMemberLine({ online: true, holds: true, holdsB: true }), { tone: 'amber', key: 'ghf.lb.m.both' });
+  });
+  it('checklist: house on, two gateways, address B', () => {
+    const rows = K.lbChecklist(view({ lb: { ready: { ok: false, problems: ['house_needed', 'lb_two_gateways', 'vip_in_range'] }, capable: [{ id: 1 }] } }));
+    assert.deepEqual(rows.map((r) => [r.ok, r.key]), [[false, 'ghf.lb.check.house'], [false, 'ghf.err.lb_two_gateways'], [false, 'ghf.err.vip_in_range']]);
+    const ok = K.lbChecklist(view({ lb: { ready: { ok: true, problems: [] }, capable: [{ id: 1 }, { id: 2 }] } }));
+    assert.ok(ok.every((r) => r.ok));
+    assert.equal(ok[1].params.n, 2);
+  });
+  it('rows: the address per device; the unsaved local choice wins and is marked; counts', () => {
+    const v = on({}, { devices: [{ mac: 'a', ip: '198.51.100.50', via: 'A' }, { mac: 'b', ip: '198.51.100.51', via: 'B' }, { mac: 'c', ip: '198.51.100.52' }] });
+    const rows = K.lbRows(v, { c: 'B' });
+    assert.deepEqual(rows.map((r) => [r.mac, r.via, r.changed]), [['a', 'A', false], ['b', 'B', false], ['c', 'B', true]]);
+    assert.deepEqual(K.lbCount(rows), { A: 1, B: 2 });
+  });
+  it('address B: the same quick check as A, and never A', () => {
+    const v = on({});
+    assert.equal(K.vipBCheck(v, ''), 'ghf.err.vip_b_required');
+    assert.equal(K.vipBCheck(v, '198.51.100.150'), 'ghf.err.vip_in_range');
+    assert.equal(K.vipBCheck(v, '192.0.2.11'), 'ghf.err.vip_outside');
+    assert.equal(K.vipBCheck(v, '198.51.100.10'), 'ghf.lb.err.same');
+    assert.equal(K.vipBCheck(v, '198.51.100.11'), null);
+  });
+  it('fallback line', () => {
+    assert.equal(K.lbDrainLine(view()), null);
+    assert.deepEqual(K.lbDrainLine(view({ lb: { drain: { renewed: 1, total: 2, until: '2026-12-12T10:00:00.000Z' } } })).params, { n: 1, m: 2, until: '2026-12-12T10:00:00.000Z' });
+  });
+  it('the card: the switch, the per-device choice, the off dialog with the lease hint; the log names the address', () => {
+    const js = read('public/js/gateway-house.js');
+    assert.match(js, /\/house\/lb\/enable/);
+    assert.match(js, /\/house\/lb\/disable/);
+    assert.match(js, /data-house-via/);
+    assert.match(de['ghf.lb.off.s2'], /Lease-Verlängerung/);
+    assert.match(de['ghf.lb.not_faster'], /nicht schneller/);
+    for (const k of ['title.router_vip', 'title.router_back', 'body.router_vip', 'body.router_back', 'body.volume_shared', 'fact.address']) assert.ok(de['push.house.' + k] && en['push.house.' + k], k);
+    const U = require('../public/js/gateway-uplink-kit');
+    assert.deepEqual(U.eventLine({ kind: 'house_role', data: { role: 'master', vip: 'B' } }).parts[1], { key: 'gwu.log.house_vip', params: { vip: 'B' } });
+    assert.ok(de['gwu.log.house_vip'] && en['gwu.log.house_vip']);
+  });
+});
+
 describe('gateway-house.js: texts, safety, page', () => {
   it('every key the card and the kit use exists in German and English; ghf keys in the same order', () => {
     const js = read('public/js/gateway-house.js') + read('public/js/gateway-house-kit.js');

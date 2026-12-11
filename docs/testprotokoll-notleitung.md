@@ -9,6 +9,8 @@ Testnetz, einem eigenen VLAN oder mit einem einzelnen Testgerät. Teil 4 (Schrit
 22–29) prüft den Ausfallschutz mit zwei Gateways (einen abschalten, Leases
 prüfen, Abgleich nach der Rückkehr). Teil 5 (Schritte 30–37) prüft das
 Haus-Failover (schwebende Router-Adresse, Festnetz weg, Gateway weg, Rückfall).
+Teil 6 (Schritte 38–45) prüft die Lastverteilung mit zwei Router-Adressen
+(Verteilung, ein Gateway weg, Rückkehr, Rückfall).
 Es gehört zum Entwurf
 „Plattform-Tests vor dem Bau“ und ergänzt den Selbsttest des Gateways
 (Reiter „Notleitung & DHCP“ → „Was dieses Gateway kann“).
@@ -747,6 +749,150 @@ ip -4 rule show | grep -c '730[89]'          # 0
 
 **Melden:** alles weg ja/nein.
 
+## Teil 6: Lastverteilung mit zwei Router-Adressen
+
+Voraussetzung: Teil 5 ist erfolgreich (Haus-Failover läuft mit `<GW1>` als
+Hauptgateway und `<GW2>` als Reserve), auf beiden eine Gateway-Version mit
+Lastverteilung (Karte „Was dieses Gateway kann“ zeigt sie nicht eigens – die
+Karte „Haus-Failover“ bietet den Schalter an). Dazu **zwei Testgeräte**.
+Zusätzliche Platzhalter:
+
+| Platzhalter | Bedeutung | Beispiel (nur Beispiel!) |
+|---|---|---|
+| `<VIPB>` | zweite freie Router-Adresse, außerhalb des DHCP-Bereichs | `198.51.100.11` |
+| `<TEST2>` | Adresse des zweiten Testgeräts (Reservierung) | `198.51.100.61` |
+
+**Dauer:** etwa 30 Minuten (davon 5 mit gezogenem Festnetz). **Risiko:** nur
+die beiden Testgeräte sind betroffen.
+
+## Schritt 38: Einrichten
+
+Karte „Haus-Failover“ → „Einstellungen ändern“: `<TEST2>` zusätzlich anhaken →
+„Speichern“. Abschnitt „Lastverteilung (zwei Router-Adressen)“: Adresse B
+`<VIPB>` (oder „Vorschlag übernehmen“) → „Adresse B speichern“ → drei Haken
+grün → Schalter einschalten → bestätigen.
+
+Probe auf beiden Gateways:
+
+```sh
+ip -4 addr show dev <IF> | grep -E '<VIP>|<VIPB>'   # GW1 nur <VIP>, GW2 nur <VIPB>
+grep -c vrrp_instance /run/gc-house/keepalived.conf  # 2
+grep -E 'priority|preempt' /run/gc-house/keepalived.conf
+                                                      # GW1: 150 / 100, GW2: 100 / 150; preempt_delay 60, kein nopreempt
+cat /run/gc-house/state /run/gc-house/state.b         # GW1: MASTER / BACKUP, GW2: BACKUP / MASTER
+iptables -w -S GC_HOUSE_FWD                           # beide Testgeräte, auf beiden Gateways
+```
+
+**Erwartet:** Karte „Hält Adresse A: `<GW1>`“, „Hält Adresse B: `<GW2>`“,
+Abzeichen „verteilt“. In der Tabelle „Verteilung der Geräte“ steht ein
+Testgerät auf A, das andere auf B (sonst eines umstellen und „Verteilung
+speichern“).
+
+**Melden:** Adressen richtig verteilt ja/nein, Prioritäten gekreuzt ja/nein.
+
+## Schritt 39: Testgeräte übernehmen ihre Adresse
+
+Beide Testgeräte vom WLAN trennen und neu verbinden. Auf jedem Gerät:
+
+```sh
+# Linux
+ip route | grep default          # das eine: via <VIP>, das andere: via <VIPB>
+# macOS
+route -n get default | grep gateway
+```
+
+Eine Seite im Browser öffnen. Auf beiden Gateways steigen die Zähler der
+Weiterleitung nur für „ihr“ Gerät:
+
+```sh
+iptables -w -nvL GC_HOUSE_FWD
+```
+
+**Melden:** Router richtig ja/nein, Internet auf beiden ja/nein.
+
+## Schritt 40: Festnetz weg
+
+Kabel zwischen Heimrouter und Anschluss ziehen. **Erwartet:** nach etwa 35–40 s
+Karte „über LTE“, **eine** Meldung „Haus-Failover aktiv über LTE“. Beide
+Testgeräte laden Seiten weiter. Auf **beiden** Gateways:
+
+```sh
+iptables -w -t nat -nvL GC_HOUSE_NAT     # MASQUERADE mit steigenden Zählern – zwei NAT-Wege
+ip -4 route show table 7310              # default via <ROUTER>
+```
+
+**Melden:** Sekunden bis „über LTE“, beide online ja/nein, NAT auf beiden ja/nein.
+
+## Schritt 41: ein Gateway weg (bei gezogenem Festnetz)
+
+Auf `<GW2>` den Gateway-Container stoppen (`docker compose stop gateway`) oder
+beim Pi den Strom ziehen. `ping` vom Testgerät an Adresse B auf eine Adresse
+im Internet mitlaufen lassen.
+
+**Erwartet:** nach etwa 1 s (ordentlich beendet) bzw. 3–4 s (Strom weg) hält
+`<GW1>` **beide** Adressen, Meldung „Adresse B übernommen von `<GW1>`“, Abzeichen
+„ein Gateway hält beide“. Das Testgerät an A merkt nichts, das an B hat einen
+kurzen Aussetzer.
+
+```sh
+ip -4 addr show dev <IF> | grep -E '<VIP>|<VIPB>'   # auf GW1: beide
+```
+
+**Melden:** Sekunden bis zur Übernahme, Pings verloren, Meldung ja/nein.
+
+## Schritt 42: Gateway zurück
+
+`<GW2>` wieder starten. Uhr mitlaufen lassen.
+
+**Erwartet:** etwa eine Minute nach dem Start holt `<GW2>` Adresse B zurück,
+`<GW1>` hält nur noch A, Meldung „Adresse B wieder bei `<GW2>`“, Abzeichen
+„verteilt“. Das Testgerät an B hat beim Zurückholen einen kurzen Aussetzer
+(über LTE bauen sich seine Verbindungen einmal neu auf).
+
+```sh
+ip -4 route show table 7310              # auf GW2 wieder: default via <ROUTER> (nach dem Neustart neu gesetzt)
+```
+
+**Melden:** Sekunden bis zum Zurückholen, Meldung ja/nein, Testgerät an B
+wieder online ja/nein.
+
+## Schritt 43: Festnetz zurück
+
+Kabel wieder stecken. **Erwartet:** nach 3 Minuten stabil „Notleitung aus“,
+„Haus-Failover wieder normal“ kommt erst, wenn **beide** Gateways wieder über
+den Heimrouter gehen (eine stille Meldung). NAT-Zeilen und Tabelle 7310 auf
+beiden leer.
+
+## Schritt 44: gemeinsamer Topf (nur mit Zeit)
+
+Tagesgrenze auf 2 MB stellen, Festnetz ziehen, auf **beiden** Testgeräten je
+ein Video starten. **Erwartet:** Meldung 80 %, dann „verbraucht“ mit dem
+Zusatz „Der Topf gilt gemeinsam für beide Router-Adressen“ – obwohl jedes
+Gateway für sich weniger als 2 MB gezählt hat. Beide Testgeräte sind über LTE
+gesperrt, Gateways und Alarme laufen. Grenze zurück → Sperre weg (spätestens
+nach einer Minute).
+
+**Melden:** Sperre bei der Summe ja/nein, Meldung einmal ja/nein.
+
+## Schritt 45: Rückfall „Lastverteilung aus“
+
+Schalter ausschalten → Dialog „Lastverteilung ausschalten“ bestätigen.
+**Erwartet:** Karte „Rückfall der Lastverteilung läuft: 0 von 1 Geräten an
+Adresse B …“, `<VIPB>` bleibt auf `<GW2>`. Testgerät an B neu verbinden: Router
+= `<VIP>`, die Karte zählt „1 von 1“, spätestens nach einer Minute ist die
+Lastverteilung aus. Danach:
+
+```sh
+ip -4 addr show dev <IF> | grep -c <VIPB>            # 0 auf beiden
+grep -c vrrp_instance /run/gc-house/keepalived.conf  # 1
+grep -c nopreempt /run/gc-house/keepalived.conf      # 1 (wieder wie Teil 5)
+ls /run/gc-house/state.b 2>/dev/null                 # weg
+```
+
+`<VIP>` war die ganze Zeit auf `<GW1>` (kein Aussetzer am Testgerät an A).
+
+**Melden:** Fortschritt ja/nein, B weg ja/nein, A ohne Aussetzer ja/nein.
+
 ## Rückmeldung (Vorlage)
 
 Bitte ohne echte Adressen zurückmelden – die Platzhalter reichen.
@@ -795,5 +941,13 @@ Schritt 34 Gateway weg: Übernahme nach … s ; Pings verloren … ; Meldung ja/
 Schritt 35 zurück:      normal nach … ; Regeln/NAT weg ja/nein ; Meldung ja/nein
 Schritt 36 Störungen:   zwei Halter angezeigt ja/nein ; Topf: Sperre nur Geräte ja/nein
 Schritt 37 Rückfall:    Fortschritt ja/nein ; alles weg ja/nein
+Schritt 38 Lastvert.:   A/B verteilt ja/nein ; Prioritäten gekreuzt ja/nein
+Schritt 39 Testgeräte:  Router richtig ja/nein ; Internet beide ja/nein
+Schritt 40 Festnetz:    über LTE nach … s ; NAT auf beiden ja/nein
+Schritt 41 GW2 weg:     beide auf GW1 nach … s ; Pings verloren … ; Meldung ja/nein
+Schritt 42 GW2 zurück:  B zurück nach … s ; Meldung ja/nein ; Testgerät B online ja/nein
+Schritt 43 zurück:      „wieder normal“ erst nach beiden ja/nein
+Schritt 44 Topf:        Sperre bei der Summe ja/nein
+Schritt 45 Rückfall:    B weg ja/nein ; A ohne Aussetzer ja/nein
 Besonderheiten:         …
 ```

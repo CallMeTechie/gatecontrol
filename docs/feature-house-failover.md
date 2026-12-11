@@ -4,8 +4,8 @@ Schritt 5 des Entwurfs „Notleitung, DHCP und Haus-Failover“. Ausgewählte
 Geräte bekommen per DHCP eine schwebende Router-Adresse (VRRP) der Gateways.
 Das Gateway, das sie hält, reicht ihren Verkehr normal an den Heimrouter
 weiter und bei aktiver Notleitung über den Ersatzrouter (LTE) mit NAT.
-Optional, standardmäßig aus, **eine** Adresse je Heimnetz (Lastverteilung mit
-zwei Adressen ist Schritt 6).
+Optional, standardmäßig aus, **eine** Adresse je Heimnetz – optional eine
+zweite für die Lastverteilung (Schritt 6, [Abschnitt 10](#10-lastverteilung-mit-zwei-router-adressen-schritt-6)).
 
 Baut auf: [feature-uplink-failover.md](feature-uplink-failover.md) (Schritt 1),
 [feature-platform-check.md](feature-platform-check.md) (Schritt 2),
@@ -13,7 +13,7 @@ Baut auf: [feature-uplink-failover.md](feature-uplink-failover.md) (Schritt 1),
 Gateway-Seite: gatecontrol-gateway `src/house/`, `docs/house-failover.md`.
 Anleitung: Handbuch [Kapitel 10](handbuch/10-haus-failover.md) /
 Guide [chapter 10](guide/10-house-failover.md). Prüfung von Hand:
-[Testprotokoll](testprotokoll-notleitung.md), Teil 5.
+[Testprotokoll](testprotokoll-notleitung.md), Teil 5 (Lastverteilung: Teil 6).
 
 Code: `src/services/homeFailover.js` (Einstellungen, Prüfungen, Config-Pull,
 Ereignisse, Meldungen, Ansicht, Takt), `src/routes/api/gatewayHouse.js`
@@ -192,3 +192,157 @@ Ereignisprotokoll der Notleitung zeigt die `house_*`-Zeilen.
   Fehlercode mit Text, kein innerHTML, Seite lädt Skripte und Texte,
   Handbuch-Verweis.
 * Browser-Szenario `gatewayhouse` (`tests/e2e/scenarios/40-gateway-house.js`).
+
+## 10. Lastverteilung mit zwei Router-Adressen (Schritt 6)
+
+Optional, standardmäßig aus, alles im Kern. Eine zweite schwebende Adresse B;
+normal hält das Hauptgateway (`members[0]`) Adresse A und die erste Reserve
+(`members[1]`) Adresse B. Die ausgewählten Geräte sind **fest** auf A oder B
+verteilt. Fällt ein Gateway aus, hält das andere beide; kommt es zurück, holt
+es seine Adresse nach `LB_PREEMPT_S` (60 s) zurück. **Keine** Umverteilung
+nach Auslastung. Mit nur einem fähigen Gateway bleibt es bei einer Adresse wie
+in Schritt 5. Gateway-Seite: `docs/house-failover.md` „Lastverteilung“.
+
+### 10.1 Einstellungen (zusätzlich in `settings.house`)
+
+```js
+{
+  lb: 'off' | 'on' | 'drain',     // drain: Rückfall „Lastverteilung aus“ läuft
+  vipB: '192.0.2.11',             // Adresse B (Prüfung wie A, nie A)
+  vridB: 10 … 49,                 // beim ersten Speichern von B: (vrid − 10 + 20) % 40 + 10 – nie die VRID von A
+  lbAt, lbOffAt,                  // Zeitpunkte (Einschalten, Beginn des Rückfalls)
+  devices: [{ mac, ip, name, via: 'A' | 'B' }],   // feste Verteilung
+}
+```
+
+`lb` ist nur gültig mit `vipB`, `vridB` und mindestens zwei Mitgliedern
+(sonst `off`). Schaltet sich das Haus-Failover ganz aus (`stage: 'off'`),
+endet auch die Lastverteilung.
+
+### 10.2 Prüfungen und Angebot
+
+* **Angebot** (`lbCapable`): der Schalter erscheint nur, wenn mindestens zwei
+  Gateways des Heimnetzes `routing` **und** `vip` bestanden haben, die
+  Fähigkeit `house-lb` melden und **online** sind (`alive` **oder** frischer
+  Heartbeat innerhalb `gateway_down_threshold_s`).
+* **Adresse B** (`vipProblems(vipB, …, own = vipB, other = vip)`): dieselben
+  Regeln wie A (`vip_outside`, `vip_in_range`, `vip_taken`), dazu
+  `vip_taken`, wenn sie A ist; umgekehrt darf A nicht B werden. Vorschlag:
+  `suggestVip` ohne A. Die Geräte dürfen keine der beiden Adressen haben.
+* **Einschalten** (`lbReadiness`): `house_needed` (Haus-Failover nicht `on`),
+  `lb_two_gateways` (kein Angebot), `lb_members_required` (< 2 Mitglieder),
+  `lb_update` (Hauptgateway oder erste Reserve ohne `house-lb`),
+  `lb_member_not_ready` (nicht bereit oder offline), `vip_b_required` bzw. die
+  Codes der Adressprüfung.
+* Im Betrieb: Hauptgateway/erste Reserve nur gegen Gateways mit `house-lb`
+  tauschen; `vipB: ''` → `lb_on` (erst ausschalten).
+
+### 10.3 Verteilung
+
+* **Vorschlag** (`proposal`): abwechselnd A, B, A, … in der Reihenfolge der
+  Geräte – beim Einschalten, wenn noch kein Gerät auf B steht, und mit
+  `PUT { assign: 'auto' }`.
+* **Je Gerät**: `PUT { assign: { <MAC>: 'A' | 'B' } }` (nur ausgewählte
+  Geräte, sonst `device_unknown`).
+* **Neue Geräte** (`keepVia`): bekannte behalten ihre Adresse, neue kommen an
+  die Adresse mit weniger Geräten.
+* Nichts verschiebt sich von selbst (kein Takt ändert `via`).
+
+### 10.4 Config-Pull
+
+`features.house` der Mitglieder bei `lb` `on`/`drain` zusätzlich:
+
+```js
+b: { vip: vipB, vrid: vridB, priority: PRIOS_B[idx] /* 100, 150, 50, 25 – gekreuzt */, devices: [IPv4 der Geräte auf B] },
+preemptDelayS: 60,              // statt nopreempt: die normale Verteilung stellt sich wieder ein
+block: 'day' | 'month',         // nur wenn der gemeinsame Topf voll ist (10.6)
+```
+
+`features.dhcp.house` (alle DHCP-Gateways, auch mit Ausfallschutz) nur bei
+`lb: 'on'`: `routerB: vipB` und je Gerät `via`. Während des Rückfalls
+(`drain`) fehlen beide → alle Geräte bekommen Option 3 = A, B bleibt aber im
+`features.house` der Mitglieder.
+
+### 10.5 Status und Meldungen
+
+* `houseTel` liest zusätzlich `lb`, `vips[]` (B: `role`, `holds`), `blocked`,
+  `problemB`. `holds`/`role` bleiben Adresse A.
+* `status()`: je Mitglied `holdsB`, `roleB`, `priorityB`, `problemB`; dazu
+  `holderB`, `splitB`, `blocked`. `path` ist `lte`, sobald ein Halter (A
+  oder B) über LTE geht.
+* Ereignisse `house_role` mit `vip: 'A'|'B'` (fehlt = A). Je Heimnetz merkt
+  sich `homeState` die Halter beider Adressen.
+
+| Meldung | Wann |
+|---|---|
+| „Adresse B übernommen von …“ (`house_router`, hoch) | ein anderes Mitglied hält B als bisher (ebenso A mit Lastverteilung) |
+| „Adresse B wieder bei …“ (`house_router`) | das normale Gateway der Adresse hat sie zurückgeholt |
+| „Haus-Failover aktiv über LTE“ / „wieder normal“ | wie Schritt 5; „wieder normal“ erst, wenn **kein** Halter mehr über LTE geht |
+| „80 % / verbraucht“ (`house_volume`) mit „Der Topf gilt gemeinsam …“ | Summe der Mitglieder (10.6), einmal je Stufe und Zeitraum |
+
+Nie Adressen in Meldungen – nur Ort, Gateway-Namen, „Adresse A/B“.
+
+### 10.6 Gemeinsamer Topf „Geräte“
+
+Mit Lastverteilung leiten zwei Gateways gleichzeitig über LTE; jedes zählt nur
+seine eigenen Bytes. Der Server summiert (`potOf`): „heute“ eines Mitglieds
+zählt nur, wenn sein letzter Bericht von heute ist (ein offline-Gateway trägt
+den gestrigen Tag nicht weiter), ebenso der Monat. Summe ≥ Grenze → `block`
+im Config-Pull aller Mitglieder (die Gateways sperren die Geräte über LTE).
+`tick()` prüft jede Minute (`potTick`), meldet 80 % und „verbraucht“ einmal
+und benachrichtigt die Mitglieder, wenn sich die Sperre ändert. Die eigenen
+`house_volume`-Ereignisse der Gateways lösen dann keine Meldung aus. Neuer
+Tag/Monat (die Zähler der Gateways beginnen neu) oder eine höhere Grenze heben
+die Sperre auf. Ohne Lastverteilung bleibt es bei Schritt 5.
+
+### 10.7 Rückfall „Lastverteilung aus“
+
+`POST …/house/lb/disable` → `lb: 'drain'`, `lbOffAt` (ohne Geräte auf B
+sofort `off`). DHCP nennt allen Geräten A; die Gateways halten B weiter.
+`tick()`: alle Geräte auf B haben eine Lease mit `cltt ≥ lbOffAt` **oder** die
+Lease-Zeit bekannter Geräte ist vorbei → `lb: 'off'`, `b` verschwindet aus dem
+Config-Pull, keepalived lädt ohne B neu (A bleibt). `{ now: true }` → sofort
+`off`.
+
+### 10.8 Admin-API (nur Admin-Sitzung)
+
+| Methode | Pfad | |
+|---|---|---|
+| PUT | `/api/v1/gateways/:id/house` | zusätzlich `{ vipB?, assign? }` – `assign: 'auto'` oder `{ MAC: 'A'|'B' }` |
+| POST | `/api/v1/gateways/:id/house/lb/enable` | Einschalten (409/400 mit dem ersten Grund) |
+| POST | `/api/v1/gateways/:id/house/lb/disable` | `{ now? }` Rückfall bzw. sofort aus |
+
+`GET …/house` liefert zusätzlich `settings.lb/vipB/vridB/lbAt/lbOffAt`,
+`settings.devices[].via`, `devices[].via` und `lb: { offered, ready, capable,
+minGateway, vip: { problems, suggestion }, proposal, drain, preemptS, roles }`.
+
+Fehlercodes zusätzlich: `lb_two_gateways`, `house_needed`, `lb_update`,
+`lb_member_not_ready`, `lb_on` (409), `lb_members_required`,
+`vip_b_required` (400).
+
+### 10.9 Portal
+
+Karte „Haus-Failover“, solange sie `on` ist: Abschnitt **„Lastverteilung (zwei
+Router-Adressen)“** – Schalter (nur angeboten, sonst Hinweis mit Grund;
+Einschalten fragt nach, Ausschalten öffnet den Rückfall-Dialog mit der
+Lease-Verlängerung), „Normal: Adresse A bei …, Adresse B bei …“, Adresse B mit
+derselben Schnellprüfung und Vorschlag, Liste vor dem Einschalten, Tabelle
+„Verteilung der Geräte“ (Auswahl A/B je Gerät, ungespeicherte Zeilen markiert –
+die Auswahl übersteht jedes Neuzeichnen –, „Verteilung speichern“, „Vorschlag
+übernehmen“), Zähler je Adresse, Hinweise „wirkt bei der Lease-Verlängerung“
+und „nicht schneller“; Fortschritt des Rückfalls, „Adresse B jetzt
+entfernen“. Status: Adresse/Halter je Adresse, Abzeichen „verteilt“ / „ein
+Gateway hält beide“ / „niemand hält Adresse B“ / „zwei halten Adresse B“,
+Priorität „A / B“ je Gateway, Zustand „hält A und B“. Texte `ghf.lb.*`.
+
+### 10.10 Tests
+
+* `tests/home_failover_lb.test.js`: Angebot (zwei fähige Gateways, frischer
+  Heartbeat zählt), Prüfung von B, nichts im Config-Pull vor dem Einschalten,
+  gekreuzte Prioritäten, `preemptDelayS`, Kea-Option je Gerät, Vorschlag,
+  Änderung je Gerät, neue Geräte gleichmäßig, Status je Adresse, „übernommen“/
+  „wieder bei“, „wieder normal“ erst nach dem letzten Halter, gemeinsamer
+  Topf, Rückfall bis „aus“, sofort aus, nur Admins.
+* `tests/gateway_house_kit.test.js`: Regeln der Lastverteilung (Abzeichen,
+  Zeile je Gateway, Liste, Verteilung, Prüfung von B, Rückfall), Texte de/en.
+* Browser-Szenario `gatewayhouselb` (`tests/e2e/scenarios/41-gateway-house-lb.js`).

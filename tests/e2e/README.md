@@ -248,6 +248,15 @@ scenarios/40-gateway-house.js „Haus-Failover“ ohne Mocks (zwei Seed-Gateways
                         nicht auf der Seite, wer die Adresse hält, „über LTE“ mit
                         Meldung, Halter weg → „Router-Adresse gewechselt“, Rückfall
                         (DHCP nennt den Heimrouter, Adresse bleibt), hell/dunkel, 390 px
+scenarios/41-gateway-house-lb.js „Lastverteilung (zwei Router-Adressen)“ ohne Mocks (Haus-
+                        Failover über die Admin-API an): Abschnitt angeboten, Adresse B
+                        im DHCP-Bereich und = A abgelehnt, Vorschlag, Schalter →
+                        Config-Pull (gekreuzte Prioritäten, gleiche VRID für B,
+                        Option 3 je Gerät), Vorschlag abwechselnd, Gerät umstellen –
+                        die ungespeicherte Wahl übersteht ein Neuzeichnen –, Halter A/B
+                        aus den Heartbeats, „ein Gateway hält beide“ mit Meldung
+                        „Adresse B übernommen von …“, „wieder bei …“, Rückfall (DHCP
+                        alle auf A, B bleibt), hell/dunkel, 390 px
 ```
 
 ## Ablauf

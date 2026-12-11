@@ -18,7 +18,7 @@ Möglichkeit, Befehle in ein Terminal zu kopieren.
 7. [FAQ und Fehlerbehebung](07-faq.md) – typische Meldungen und ihre Lösung.
 8. [Notleitung](08-notleitung.md) – Ersatz-Internet über einen LTE-/5G-Router: Einrichtung, Ablauf bei einem Ausfall, Datenverbrauch, Testen, Fehlersuche.
 9. [Adressvergabe (DHCP) durch GateControl](09-adressvergabe-dhcp.md) – ein Gateway vergibt die Adressen im Heimnetz: feste Adresse des Gateways, Umstellung mit Assistent, Ausfall, Rückfall, Reservierungen, Fehlersuche; mit zwei oder mehr Gateways der Ausfallschutz (hot-standby, backup, Ports, Uhrzeit).
-10. [Haus-Failover](10-haus-failover.md) – ausgewählte Geräte (Kamera, Türgong, Smart Home) gehen bei einem Festnetz-Ausfall über LTE: schwebende Router-Adresse, Voraussetzungen, geeignete Geräte, Einrichtung, Ablauf bei Ausfall, Datenverbrauch, IPv6, Rückfall, Fehlersuche, FAQ.
+10. [Haus-Failover](10-haus-failover.md) – ausgewählte Geräte (Kamera, Türgong, Smart Home) gehen bei einem Festnetz-Ausfall über LTE: schwebende Router-Adresse, Voraussetzungen, geeignete Geräte, Einrichtung, Ablauf bei Ausfall, Datenverbrauch, IPv6, Rückfall, Fehlersuche, FAQ – und die optionale Lastverteilung mit zwei Gateways (zwei Router-Adressen).
 
 Die Kapitel 3 bis 10 (alles rund um die Gateways) findest du auch direkt in
 GateControl: im Gateway unter „Mehr“ → **„Handbuch“**, mit
