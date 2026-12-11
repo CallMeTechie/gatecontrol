@@ -50,6 +50,8 @@
     'feat.uplink': { de: '08-notleitung.md', en: '08-backup-line.md' },
     // „Was dieses Gateway kann“ (self-test of the later home-network building blocks, gateway-platform.js)
     'feat.platform': { de: '08-notleitung.md#was-mein-gateway-kann-selbsttest', en: '08-backup-line.md#what-my-gateway-can-do-self-test' },
+    // chapter 9: the address assignment (DHCP) by GateControl (card „DHCP“, gateway-dhcp.js)
+    'feat.dhcp': { de: '09-adressvergabe-dhcp.md', en: '09-address-assignment-dhcp.md' },
     'feat.ai': { de: '05-funktionen.md#lokale-ki', en: '05-features.md#local-ai' },
     'feat.cameras': { de: '05-funktionen.md#kameras', en: '05-features.md#cameras' },
     'feat.transcode': { de: '05-funktionen.md#videos-umwandeln', en: '05-features.md#convert-videos' },

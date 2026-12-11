@@ -320,6 +320,12 @@ router.post('/wlanguard', express.json({ limit: '64kb' }), phase3a((peerId, body
 router.post('/uplink', express.json({ limit: '32kb' }), phase3a((peerId, body) => require('../../services/uplinkFailover').ingest(peerId, body)));
 
 /**
+ * POST /api/v1/gateway/dhcp — { events: [{ id, kind, at, … }] (≤ 50), leases?: { at, startedAt, list } }: the DHCP
+ * role (services/homeDhcp.js, docs/feature-home-dhcp.md) → { accepted, ignored, leases }
+ */
+router.post('/dhcp', express.json({ limit: '512kb' }), phase3a((peerId, body) => require('../../services/homeDhcp').ingest(peerId, body)));
+
+/**
  * GET /api/v1/gateway/uplink/test — the test run of the backup line: the gateway asks over TLS from its
  * second address (through the backup router). Tiny on purpose (≤ 200 bytes, it is paid mobile data).
  */

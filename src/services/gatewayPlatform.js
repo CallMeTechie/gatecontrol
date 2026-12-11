@@ -19,7 +19,8 @@ const { getDb } = require('../db/connection');
 const CAPABILITY = 'platform-check';
 // the gateway release with src/platform (the capability decides; the version is only the hint "update needed")
 const MIN_GATEWAY = '1.55.0';
-const CHECKS = ['failoverUplink', 'routing', 'vip', 'dhcp'];
+// address: fixed address in the home network (step 3 — the condition of the DHCP role)
+const CHECKS = ['failoverUplink', 'routing', 'vip', 'dhcp', 'address'];
 const STATUSES = ['ok', 'no', 'untestable', 'unknown'];
 // reasons the server passes on (anything else becomes 'other'); hints likewise
 const REASONS = new Set([
@@ -33,12 +34,16 @@ const REASONS = new Set([
   'port_busy', 'no_bind_permission', 'no_broadcast', 'port_error',
   // dhcpServers
   'client_port_busy', 'send_failed',
+  // address (step 3): the gateway gets its own address by DHCP / a DHCP client holds port 68
+  'dhcp', 'dhcp_client',
   // every probe
   'skipped', 'timeout', 'aborted', 'error', 'not_tested',
 ]);
 const HINTS = new Set([
   'forward_policy_drop', 'forward_off_settable', 'forward_unknown', 'nat_not_loaded',
   'unicast_only', 'filter_lxc', 'filter_vm', 'kea_later', 'no_answer', 'several', 'not_router',
+  // step 3: Kea of the DHCP role holds port 67; the flags of the address were not readable
+  'own_kea', 'flags_unknown',
 ]);
 const MIN_RUN_GAP_MS = 10 * 1000;
 
@@ -93,7 +98,11 @@ function entryOf(name, raw) {
   if (name === 'vip') out.multicast = typeof raw.multicast === 'boolean' ? raw.multicast : null;
   if (name === 'dhcp') {
     out.kea = raw.kea === true;
-    out.port67 = raw.port67 === 'free' || raw.port67 === 'busy' ? raw.port67 : null;
+    out.port67 = ['free', 'busy', 'own'].includes(raw.port67) ? raw.port67 : null;
+  }
+  if (name === 'address') {
+    out.mode = ['static', 'dhcp', 'dhcp_client', 'unknown'].includes(raw.mode) ? raw.mode : 'unknown';
+    out.evidence = (Array.isArray(raw.evidence) ? raw.evidence : []).filter((x) => typeof x === 'string' && /^[a-z_]{1,24}$/.test(x)).slice(0, 6);
   }
   return out;
 }

@@ -515,7 +515,7 @@
 {#- "Anleitung" links: help topic → heading of the handbook inside the app (services/gatewayHandbook.js topicAnchors) -#}
 {% include theme + "/partials/vpn-names-data.njk" %}
 <script type="application/json" id="gw-handbook-topics" nonce="{{ cspNonce }}">{{ gwHandbookTopics | default('{}') | safe }}</script>
-<script type="application/json" id="gwiz-i18n" data-prefixes="gwiz. gwe. gwn. gwh. gwp. gwr. gwl. gwu. gpc. gwd. gateway_pools. common. vn." nonce="{{ cspNonce }}">{{ gwizI18n | default('{}') | safe }}</script>
+<script type="application/json" id="gwiz-i18n" data-prefixes="gwiz. gwe. gwn. gwh. gwp. gwr. gwl. gwu. gpc. gdh. gwd. gateway_pools. common. vn." nonce="{{ cspNonce }}">{{ gwizI18n | default('{}') | safe }}</script>
 {% endblock %}
 {% block scripts %}<script src="/js/handbook.js?v={{ appVersion }}"></script>
 <script src="/js/gateway-kit.js?v={{ appVersion }}"></script>
@@ -535,6 +535,8 @@
 <script src="/js/gateway-uplink-kit.js?v={{ appVersion }}"></script>
 <script src="/js/gateway-platform-kit.js?v={{ appVersion }}"></script>
 <script src="/js/gateway-platform.js?v={{ appVersion }}"></script>
+<script src="/js/gateway-dhcp-kit.js?v={{ appVersion }}"></script>
+<script src="/js/gateway-dhcp.js?v={{ appVersion }}"></script>
 <script src="/js/gateway-uplink.js?v={{ appVersion }}"></script>
 <script src="/js/gateway-pools-ui.js?v={{ appVersion }}"></script>
 <script src="/js/gateway-docs-kit.js?v={{ appVersion }}"></script>

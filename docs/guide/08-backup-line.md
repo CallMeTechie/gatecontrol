@@ -299,8 +299,11 @@ switched on by the check: in this version there is only the display.
 - Further down in the same tab: **"All gateways: what they can do"**. The table
   shows all gateways grouped by home network. It is the basis for assigning the
   roles later (who does DHCP, who holds the router address, who is standby).
-- The card **"DHCP and house failover"** is greyed out and says "comes with a
-  later version". There is nothing to set there yet.
+- The card **"DHCP"** in the same tab: there a gateway takes over the address
+  assignment of the home network – with an assistant ([chapter 9](09-address-assignment-dhcp.md)).
+  The row **"Fixed address in the home network"** in "What this gateway can do"
+  is the most important requirement for it. House failover and DHCP high
+  availability come later.
 
 ### When does the gateway check?
 
@@ -606,3 +609,5 @@ The home network is as before.
 
 In [feature-uplink-failover.md](../feature-uplink-failover.md) (contract
 gateway ↔ server, events, state machine, routing rules; German).
+
+Next: [chapter 9: address assignment (DHCP) by GateControl](09-address-assignment-dhcp.md).

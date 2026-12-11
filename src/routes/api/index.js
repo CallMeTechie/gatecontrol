@@ -49,6 +49,8 @@ router.use('/gateways', require('./gatewayWlan'));
 router.use('/gateways', require('./gatewayUplink'));
 // „Was dieses Gateway kann“: the self-test of a gateway and of all gateways (routes/api/gatewayPlatform.js)
 router.use('/gateways', require('./gatewayPlatform'));
+// „Adressvergabe (DHCP)“: the card „DHCP“ of a gateway (admin session only, routes/api/gatewayDhcp.js)
+router.use('/gateways', require('./gatewayDhcp'));
 // phase 3c, step 4: the cameras of a gateway (admin session only, routes/api/gatewayCameras.js)
 router.use('/gateways', require('./gatewayCameras'));
 router.use('/gateways', require('./gatewayLocations').gatewayRouter);

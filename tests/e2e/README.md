@@ -224,6 +224,14 @@ scenarios/37-plugin-targets.js Einstellungen › Plugins › <Plugin> › Einste
                         wie bisher; mit assignTargets keine Ziele auf der Karte (kein
                         Formular, keine Liste) – nur der Schalter „Geräte im lokalen
                         Netz suchen“ bleibt; ohne localDiscovery keine Karte; 390 px
+scenarios/38-gateway-dhcp.js Gateway › „Notleitung & DHCP“ › Karte „DHCP“ ohne Mocks
+                        (Heartbeat, Netzwerk-Wächter, Ereignisse und Leases über die
+                        Gateway-API): Assistent Schritt 1 ohne feste Adresse (Anleitung
+                        DSM zuerst, API 409 no_static), Bereich mit Vorschlag,
+                        Reservierungen aus dem Netzwerk-Wächter samt Gast, vorbereiten
+                        (Config-Pull mode prepare, Heimrouter gesehen), Heimrouter aus
+                        (mode on), „DHCP läuft“ mit Lease-Liste, Rückfall-Dialog →
+                        features.dhcp weg, hell/dunkel, 390 px
 ```
 
 ## Ablauf

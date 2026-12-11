@@ -4,7 +4,7 @@
 // public/js/gateway-platform.js (tab „Notleitung & DHCP“) and tests/gateway_platform_kit.test.js.
 //
 //   rows(view)                 [{ id, status, tone, icon, titleKey, okKey, reasonKey, reasonParams, fixKeys, hints }]
-//                              one row per building block (failoverUplink, routing, vip, dhcp)
+//                              one row per building block (failoverUplink, routing, vip, dhcp, address)
 //   laterRows(view)            [{ key, noteKey }] building blocks of a later version (greyed)
 //   serversRow(view)           { tone, key, params, items: [{ router, vendor }] } "who hands out addresses today"
 //   runLine(view)              { key, params } "Zuletzt geprüft …" / "Prüfung läuft …" / "angefordert"
@@ -17,7 +17,8 @@
   else root.GCGatewayPlatformKit = api;
 })(typeof self !== 'undefined' ? self : this, function () {
 
-  const CHECKS = ['failoverUplink', 'routing', 'vip', 'dhcp'];
+  // address: fixed address in the home network (step 3, the condition of the DHCP role)
+  const CHECKS = ['failoverUplink', 'routing', 'vip', 'dhcp', 'address'];
   const TONE = { ok: 'green', no: 'red', untestable: 'amber', unknown: 'grey' };
   const ICON = { ok: '✓', no: '–', untestable: '?', unknown: '·' };
   const PLATFORMS = ['rpi', 'synology', 'proxmox', 'linux'];
@@ -43,7 +44,8 @@
     if (id === 'failoverUplink') return e.counter === 'wireguard' ? 'gpc.ok.failoverUplink_wireguard' : 'gpc.ok.failoverUplink';
     if (id === 'routing') return e.backend === 'legacy' ? 'gpc.ok.routing_legacy' : 'gpc.ok.routing_nft';
     if (id === 'vip') return e.multicast === false ? 'gpc.ok.vip_unicast' : 'gpc.ok.vip';
-    if (id === 'dhcp') return e.kea ? 'gpc.ok.dhcp_kea' : 'gpc.ok.dhcp';
+    if (id === 'dhcp') return e.port67 === 'own' ? 'gpc.ok.dhcp_own' : (e.kea ? 'gpc.ok.dhcp_kea' : 'gpc.ok.dhcp');
+    if (id === 'address') return 'gpc.ok.address';
     return null;
   }
 

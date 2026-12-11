@@ -308,8 +308,11 @@ wird dabei nichts: In dieser Version gibt es nur die Anzeige.
   Tabelle zeigt alle Gateways, nach Heimnetz gruppiert. Sie ist die Grundlage
   für die spätere Verteilung der Rollen (wer DHCP macht, wer die Router-Adresse
   hält, wer Reserve ist).
-- Die Karte **„DHCP und Haus-Failover“** ist ausgegraut und trägt „kommt mit
-  einer späteren Version“. Einstellen lässt sich dort noch nichts.
+- Die Karte **„DHCP“** im selben Reiter: Dort übernimmt ein Gateway die
+  Adressvergabe im Heimnetz – mit Assistent ([Kapitel 9](09-adressvergabe-dhcp.md)).
+  Die Zeile **„Feste Adresse im Heimnetz“** in „Was dieses Gateway kann“ ist die
+  wichtigste Voraussetzung dafür. Haus-Failover und DHCP-Hochverfügbarkeit
+  kommen später.
 
 ### Wann prüft das Gateway?
 
@@ -620,3 +623,5 @@ Zähler. Das Heimnetz ist danach wie vorher.
 
 In [feature-uplink-failover.md](../feature-uplink-failover.md) (Vertrag
 Gateway ↔ Server, Ereignisse, Zustandsautomat, Routing-Regeln).
+
+Weiter mit [Kapitel 9: Adressvergabe (DHCP) durch GateControl](09-adressvergabe-dhcp.md).

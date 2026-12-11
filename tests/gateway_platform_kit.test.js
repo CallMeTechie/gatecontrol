@@ -28,9 +28,23 @@ const view = (o = {}) => ({
 });
 
 describe('gateway platform kit', () => {
+  it('address (step 3): fixed address ok / per DHCP with the remedy of the platform; own Kea on port 67', () => {
+    const v = view();
+    v.gateway = { platform: 'synology' };
+    v.checks.address = { status: 'no', reason: 'dhcp_client', hints: [], mode: 'dhcp_client', evidence: ['client_port'] };
+    v.checks.dhcp = { status: 'ok', reason: null, hints: ['own_kea'], kea: true, port67: 'own' };
+    const r = K.rows(v);
+    const a = r.find((x) => x.id === 'address');
+    assert.equal(a.reasonKey, 'gpc.reason.dhcp_client');
+    assert.deepEqual(a.fixKeys, ['gpc.fix.dhcp_client.synology', 'gpc.fix.dhcp_client']);
+    assert.equal(r.find((x) => x.id === 'dhcp').okKey, 'gpc.ok.dhcp_own');
+    v.checks.address = { status: 'ok', reason: null, hints: [], mode: 'static', evidence: ['permanent'] };
+    assert.equal(K.rows(v).find((x) => x.id === 'address').okKey, 'gpc.ok.address');
+  });
+
   it('rows: status, ok text, reason, remedy for the platform first, hints, the note for one gateway', () => {
     const r = K.rows(view());
-    assert.deepEqual(r.map((x) => x.id), ['failoverUplink', 'routing', 'vip', 'dhcp']);
+    assert.deepEqual(r.map((x) => x.id), ['failoverUplink', 'routing', 'vip', 'dhcp', 'address']);
     assert.equal(r[1].okKey, 'gpc.ok.routing_legacy');
     assert.equal(r[2].okKey, 'gpc.ok.vip_unicast');
     assert.equal(r[2].noteKey, 'gpc.note.vip_single');
@@ -89,7 +103,7 @@ describe('gateway platform kit', () => {
     ['other', 'update', 'not_reported'].forEach((r) => keys.add('gpc.reason.' + r));
     for (const h of platform.HINTS) keys.add('gpc.hint.' + h);
     for (const c of platform.CHECKS) { keys.add('gpc.check.' + c); keys.add('gpc.all.col.' + c); }
-    ['gpc.ok.failoverUplink', 'gpc.ok.failoverUplink_wireguard', 'gpc.ok.routing_legacy', 'gpc.ok.routing_nft', 'gpc.ok.vip', 'gpc.ok.vip_unicast', 'gpc.ok.dhcp', 'gpc.ok.dhcp_kea',
+    ['gpc.ok.failoverUplink', 'gpc.ok.failoverUplink_wireguard', 'gpc.ok.routing_legacy', 'gpc.ok.routing_nft', 'gpc.ok.vip', 'gpc.ok.vip_unicast', 'gpc.ok.dhcp', 'gpc.ok.dhcp_kea', 'gpc.ok.dhcp_own', 'gpc.ok.address',
       'gpc.note.vip_single', 'gpc.later.dhcp_ha', 'gpc.later.needs_second', 'gpc.later.version', 'gpc.later.tag', 'gpc.fix.update',
       'gpc.servers.router', 'gpc.servers.other', 'gpc.servers.other_vendor', 'gpc.servers.several', 'gpc.servers.none', 'gpc.servers.untestable', 'gpc.servers.unknown',
       'gpc.servers.tag_green', 'gpc.servers.tag_amber', 'gpc.servers.tag_red', 'gpc.servers.tag_grey', 'gpc.servers.item_router', 'gpc.servers.item_other', 'gpc.servers.method', 'gpc.servers.title',

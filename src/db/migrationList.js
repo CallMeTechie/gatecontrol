@@ -4632,6 +4632,34 @@ const migrations = [
     sql: 'ALTER TABLE netwatch_devices ADD COLUMN guest INTEGER NOT NULL DEFAULT 0;',
     detect: (db) => hasColumn(db, 'netwatch_devices', 'guest'),
   },
+  {
+    version: 171,
+    name: 'dhcp_events_leases',
+    // „Adressvergabe (DHCP) durch GateControl“ (services/homeDhcp.js, docs/feature-home-dhcp.md): the events of
+    // the DHCP role of a gateway (started, stopped, failed, foreign DHCP server, …; uid = the gateway's event id,
+    // a retried report is stored once; kept 90 days, at most 1000 rows per gateway) and the last lease list the
+    // gateway reported (one row per gateway, JSON). Admin view only.
+    sql: `
+      CREATE TABLE IF NOT EXISTS dhcp_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        peer_id INTEGER NOT NULL REFERENCES peers(id) ON DELETE CASCADE,
+        uid TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        at INTEGER NOT NULL,
+        data TEXT,
+        created_at INTEGER NOT NULL,
+        UNIQUE (peer_id, uid)
+      );
+      CREATE INDEX IF NOT EXISTS idx_dhcp_events_peer_at ON dhcp_events(peer_id, at);
+      CREATE TABLE IF NOT EXISTS dhcp_leases (
+        peer_id INTEGER PRIMARY KEY REFERENCES peers(id) ON DELETE CASCADE,
+        at INTEGER NOT NULL,
+        started_at INTEGER,
+        data TEXT NOT NULL DEFAULT '[]',
+        updated_at INTEGER NOT NULL
+      );`,
+    detect: (db) => tableExists(db, 'dhcp_events') && tableExists(db, 'dhcp_leases'),
+  },
 ];
 
 module.exports = { migrations };

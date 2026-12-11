@@ -100,6 +100,12 @@ const CATALOGUE = [
     // normal"); the backup line itself failed / works again, the landline is unstable, the volume at 80 % / used up
     { id: 'uplink_state', types: ['uplink_failover', 'uplink_restored'] },
     { id: 'uplink_backup', types: ['uplink_backup_down', 'uplink_backup_up', 'uplink_unstable', 'uplink_volume'] },
+    // „Adressvergabe (DHCP)“ (docs/feature-home-dhcp.md): a foreign DHCP server in the home network, the DHCP of
+    // the gateway not running (Kea stopped, gateway unreachable) — and its all-clear; the gateway hands out
+    // addresses without a fixed address of its own, Kea refused the settings; the role started / stopped
+    { id: 'dhcp_alarm', types: ['dhcp_foreign', 'dhcp_down', 'dhcp_ok'] },
+    { id: 'dhcp_warn', types: ['dhcp_no_static', 'dhcp_invalid'] },
+    { id: 'dhcp_state', types: ['dhcp_started', 'dhcp_stopped'] },
   ] },
   // Hausalarm (docs/feature-wlan-guard.md): the WLAN guard of a gateway. wlan_attack = alarm "hoch" (radio
   // sensor and outage watcher both, critical); wlan_outage = alarm "mittel" (one stage alone: several watched

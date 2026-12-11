@@ -83,9 +83,11 @@
   function badges(id) { if (E.fillBadges) E.fillBadges(document, id); }
   // „Was dieses Gateway kann“ and the overview of all gateways (gateway-platform.js)
   const P = window.GCGatewayPlatform || null;
+  // „Adressvergabe (DHCP)“ (gateway-dhcp.js): the card „DHCP“ with the assistant
+  const DH = window.GCGatewayDhcp || null;
   function reloadPlatform(id) {
     if (!P) return Promise.resolve();
-    return Promise.all([P.load(id, true), P.loadOverview(true)]).catch(() => {});
+    return Promise.all([P.load(id, true), P.loadOverview(true), DH ? DH.load(id, true) : null]).catch(() => {});
   }
   function reload(id) {
     return Promise.all([load(id, true), loadLog(id, false), reloadPlatform(id)]).then(() => { redraw(); badges(id); }, () => redraw());
@@ -300,8 +302,10 @@
     const hr = hero(d);
     if (hr) nodes.push(hr);
     nodes.push(h('div', { class: 'gwl-grid gwu-grid' }, [stateCard(cur.g, d), P ? P.capCard(cur.g) : capCard(cur.g, d)]));
-    // DHCP und Haus-Failover: a later version (greyed, as the design says for this step)
-    if (P) nodes.push(P.houseCard(cur.g));
+    // DHCP (step 3): one gateway hands out the addresses — the card with the assistant; the house failover and
+    // DHCP high availability stay a later version (named in the card)
+    if (DH) nodes.push(DH.card(cur.g));
+    else if (P) nodes.push(P.houseCard(cur.g));
     nodes.push(settingsCard(cur.g, d));
     const home = homeCard(cur.g, d);
     if (home) nodes.push(home);
@@ -328,6 +332,7 @@
     if (!same) entry(g.peer_id).form = null;
     box.classList.add('gwe-panel', 'gwu-panel');
     if (P) P.onChange(redraw);
+    if (DH) DH.onChange(redraw);
     draw();
     Promise.all([load(g.peer_id, false), loadLog(g.peer_id, false)]).then(() => { redraw(); badges(g.peer_id); schedule(); }, () => redraw());
   }
