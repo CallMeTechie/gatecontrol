@@ -31,6 +31,16 @@ result on each of these routes: “… reaches the target” or “… does not 
 the target”. That way you see before an outage whether the reserve could take
 the route over.
 
+The same check applies to **every** gateway in the pool, the one working right
+now included. If one of them does not reach a target, it says “does not reach
+all targets” – on the reserve “reserve does not reach all targets”, on the
+active gateway “working now, does not reach all targets”. Under “Reach
+checked” the pool page names which gateway misses which target. **Not
+counted** are routes you switched off (listed with “switched off”) and routes
+set to “Only when needed” (the target is off on purpose, e.g. a PC with
+Wake-on-LAN). Such targets never cause “does not reach all targets” or
+“partly protected”.
+
 For that the reserve also gets the TCP routes of its partner and opens
 their listen ports. If that fails (for instance because the port is already
 taken on its device), it shows “degraded” and names route, port and reason in

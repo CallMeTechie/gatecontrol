@@ -57,17 +57,23 @@
   const STATUS_TONE = { protected: 'green', partial: 'amber', on_reserve: 'amber', no_reserve: 'amber', single: 'amber', down: 'red', off: 'grey' };
   function statusTone(status) { return STATUS_TONE[status] || 'grey'; }
 
+  /** The pool's switched-on routes (a switched-off route is in no gateway config). */
+  function liveRoutes(pool) {
+    return ((pool && pool.routes) || []).filter((r) => r && r.enabled !== 0 && r.enabled !== false);
+  }
   /**
-   * What the reserve check of a member found missing: { k, n, missing } —
-   * k of the n routes it stands by for (the pool's routes and the routes
-   * pinned to its partners: `total` of the server) keep their target
+   * What the reach check of a member found missing: { k, n, missing } —
+   * k of the n routes it serves or stands by for (the pool's routes and the
+   * routes pinned to its partners: `total` of the server) keep their target
    * reachable through it — or null when it reaches every target it reported
-   * on or reports nothing (no data: no claim either way).
+   * on or reports nothing (no data: no claim either way). Same rules for
+   * every member, the serving one included; switched-off routes and routes
+   * "nur bei Bedarf" are never missing (gatewayPoolState.reserveOf).
    */
   function reserveGap(pool, member) {
     const r = member && member.reserve;
     if (!r || !(r.checked > 0) || r.reachable >= r.checked) return null;
-    const n = r.total || ((pool && pool.routes) || []).length || r.checked;
+    const n = r.total || liveRoutes(pool).length || r.checked;
     const missing = r.missing || [];
     return { k: Math.max(0, n - (missing.length || (r.checked - r.reachable))), n, missing };
   }
@@ -85,11 +91,43 @@
     return reserveGap(pool, nextStandby(pool)) ? 'partial' : st;
   }
 
+  /**
+   * The short state of a member (i18n gwp.mstate.<key>) — the same words on
+   * the pool chip of the gateway page, the pool card and the pool page:
+   * active / lb_active / standby, each with "_partial" when the member does
+   * not reach every target (reserveGap), recovering, offline, updating,
+   * restarting.
+   */
+  function stateKey(pool, member) {
+    if (!member) return 'offline';
+    const lb = pool && pool.mode === 'load_balancing';
+    const gap = reserveGap(pool, member) ? '_partial' : '';
+    if (member.state === 'active') return (lb ? 'lb_active' : 'active') + gap;
+    if (member.state === 'standby') return 'standby' + gap;
+    if (member.state === 'offline' && (member.live_state === 'updating' || member.live_state === 'restarting')) return member.live_state;
+    return member.state === 'recovering' ? 'recovering' : 'offline';
+  }
+
+  /**
+   * The route_reachability entries of a gateway that count: without the
+   * routes "nur bei Bedarf" (g.on_demand_route_ids — their target is off on
+   * purpose, like on the dashboard). The routes card still lists them.
+   */
+  function checkedReach(g) {
+    const h = (g && g.health) || {};
+    const rr = Array.isArray(h.route_reachability) ? h.route_reachability : [];
+    const off = new Set(((g && g.on_demand_route_ids) || []).map(String));
+    return off.size ? rr.filter((r) => r && !off.has(String(r.route_id))) : rr;
+  }
+
   /** Tag of a member in a pool: { tone, key, params } (i18n gwp.role.*). */
   function roleOf(pool, member, now) {
     const n = member.priority_rank || rankOf(pool, member);
     const lb = pool && pool.mode === 'load_balancing';
-    if (member.state === 'active') return { tone: 'blue', key: lb ? 'gwp.role.lb_active' : 'gwp.role.active', params: { n } };
+    if (member.state === 'active') {
+      const key = (lb ? 'gwp.role.lb_active' : 'gwp.role.active') + (reserveGap(pool, member) ? '_partial' : '');
+      return { tone: key.endsWith('_partial') ? 'amber' : 'blue', key, params: { n } };
+    }
     if (member.state === 'standby') {
       return reserveGap(pool, member) ? { tone: 'amber', key: 'gwp.role.standby_partial', params: { n } } : { tone: 'grey', key: 'gwp.role.standby', params: { n } };
     }
@@ -345,7 +383,7 @@
         : { tone: 'info', key: 'gwp.state.l4_direct', params: l4Params(e), note: l4Note(e) });
     });
     if (c.failback) out.push({ tone: 'info', key: c.failback.key, params: { left: c.failback.left || '—' }, until: c.failback.until });
-    const rr = Array.isArray(h.route_reachability) ? h.route_reachability : [];
+    const rr = checkedReach(g);
     if (rr.length && !away) {
       const up = rr.filter((r) => r && r.reachable).length;
       out.push({ tone: up === rr.length ? 'ok' : (up === 0 ? 'bad' : 'warn'), key: 'gwp.state.routes', params: { up, n: rr.length } });
@@ -489,7 +527,7 @@
 
   return {
     parsePoolHash, poolsOf, memberOf, fleetGroups, statusTone, roleOf, rankOf, activeMember, standbys,
-    reserveGap, nextStandby, effectiveStatus,
+    reserveGap, nextStandby, effectiveStatus, stateKey, liveRoutes, checkedReach,
     duration, COOLDOWN_PRESETS, proposeCooldown, presetFor,
     cidr, subnetsOf, subnets6Of, sameLan, suggestion,
     healthChecks, overall,

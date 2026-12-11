@@ -306,6 +306,17 @@
     return { card: c, top: top, body: body };
   }
   function tagEl(tone, text, dot) { return el('span', 'tag tag-' + tone + (dot ? ' tag-dot' : ''), text); }
+  // head chip "ohne PSK": a button that opens "Schlüssel erneuern …" — the dialog picks the
+  // automatic way (the gateway fetches the keys itself) or says what is needed (update / setup code)
+  function noPskChip(g) {
+    var title = T('gwp.keys.nopsk_title', '');
+    if (!window.GCGatewayManage) { var sp = tagEl('amber', T('gwp.keys.nopsk', 'ohne PSK')); sp.classList.add('pl-mini'); sp.title = title; return sp; }
+    var b = el('button', 'tag tag-amber pl-mini gw-nopsk', T('gwp.keys.nopsk', 'ohne PSK'));
+    b.type = 'button'; b.title = title; b.setAttribute('aria-label', T('gwp.keys.nopsk', 'ohne PSK') + ' – ' + title);
+    b.dataset.fk = 'gw-nopsk'; b.dataset.act = 'psk-add';
+    b.addEventListener('click', function () { window.GCGatewayManage.run('gm-rekey', g.peer_id, g); });
+    return b;
+  }
   function shortDigest(t) {
     if (!t.image_digest) return null;
     var di = String(t.image_digest); var at = di.lastIndexOf('@sha256:'); if (at !== -1) di = di.slice(at + 8);
@@ -378,7 +389,16 @@
     if (g.vpn_cert) body.appendChild(kvRow(T('gwp.dev.vpn_cert', 'Zertifikat für die Namen'), vpnCertVal(g.vpn_cert)));
     // WireGuard keys ("Schlüssel erneuern", docs/feature-key-rotation.md)
     if (g.has_preshared_key != null) {
-      body.appendChild(kvRow(T('gwp.keys.psk', 'PresharedKey'), T(g.has_preshared_key ? 'gwp.keys.psk_present' : 'gwp.keys.psk_missing'), g.has_preshared_key ? null : 'kr-missing-v'));
+      var pskV = T(g.has_preshared_key ? 'gwp.keys.psk_present' : 'gwp.keys.psk_missing');
+      if (!g.has_preshared_key && window.GCGatewayManage) {
+        var pskBox = el('span', null, pskV + ' · ');
+        var pskBtn = el('button', 'gwn-linkbtn', T('gwp.keys.psk_add', 'PresharedKey nachrüsten …'));
+        pskBtn.type = 'button'; pskBtn.dataset.fk = 'gw-psk-add'; pskBtn.dataset.act = 'psk-add';
+        pskBtn.addEventListener('click', function () { window.GCGatewayManage.run('gm-rekey', g.peer_id, g); });
+        pskBox.appendChild(pskBtn);
+        pskV = pskBox;
+      }
+      body.appendChild(kvRow(T('gwp.keys.psk', 'PresharedKey'), pskV, g.has_preshared_key ? null : 'kr-missing-v'));
       var kd = keysDate(g.keys_created_at);
       if (kd) body.appendChild(kvRow(T('gwp.keys.created', 'Schlüssel erzeugt'), TT(g.keys_rotated_at ? 'gwp.keys.created_rotated' : 'gwp.keys.created_pairing', { date: kd })));
     }
@@ -583,8 +603,10 @@
     if (P && PK) {
       PK.poolsOf(P.pools(), g.peer_id).forEach(function (p) {
         var m = PK.memberOf(p, g.peer_id);
-        var a = el('a', 'tag tag-blue gw-pool-chip', TT('gwp.head.pool_chip', { name: p.name, role: T('gwp.mstate.' + (m && m.state === 'active' && p.mode === 'load_balancing' ? 'lb_active'
-          : (m && m.state === 'standby' && PK.reserveGap(p, m) ? 'standby_partial' : (m ? m.state : 'offline')))) }));
+        // the same words as on the pool card: "… erreicht nicht alle Ziele" for any member, the serving one too
+        var sk = PK.stateKey(p, m);
+        var a = el('a', 'tag tag-' + (/_partial$/.test(sk) ? 'amber' : 'blue') + ' gw-pool-chip', TT('gwp.head.pool_chip', { name: p.name, role: T('gwp.mstate.' + sk) }));
+        a.dataset.state = sk;
         a.href = '#pool/' + p.id; a.dataset.fk = 'gw-pool-chip:' + p.id;
         chips.appendChild(a);
       });
@@ -605,8 +627,9 @@
     }
     var setupDone = !!tel0.state_dir_writable;
     chips.appendChild(tagEl(setupDone ? 'green' : 'amber', T(setupDone ? 'gwp.head.au_on' : 'gwp.head.au_off'), true));
-    // no WireGuard PresharedKey: Mehr › "Schlüssel erneuern …" gives it one (gateway-manage.js)
-    if (g.has_preshared_key === false) { var np = tagEl('amber', T('gwp.keys.nopsk', 'ohne PSK')); np.classList.add('pl-mini'); np.title = T('gwp.keys.nopsk_title', ''); chips.appendChild(np); }
+    // no WireGuard PresharedKey: the chip opens "Schlüssel erneuern …" (gateway-manage.js) right
+    // away — the way that gives the gateway one (automatic on a current gateway, no new setup)
+    if (g.has_preshared_key === false) chips.appendChild(noPskChip(g));
     left.appendChild(chips);
     ph.appendChild(left);
 
@@ -712,13 +735,16 @@
   function routesCard(g) {
     var h = g.health || {};
     var rr = h.route_reachability || [];
+    // routes "nur bei Bedarf" (their target is off on purpose): listed, not counted
+    var offIds = new Set((g.on_demand_route_ids || []).map(String));
+    var counted = PK && PK.checkedReach ? PK.checkedReach(g) : rr;
     var cfg = g.routes || [];
     var cfgById = {}; cfg.forEach(function (rc) { cfgById[rc.id] = rc; });
     // routes pinned to a pool partner: this gateway only checks their targets as the reserve
     var rsvById = {}; (g.reserve_routes || []).forEach(function (rc) { rsvById[rc.id] = rc; });
-    var upN = rr.filter(function (r) { return r.reachable; }).length;
-    var pillCls = (rr.length && upN === rr.length) ? 'green' : (upN === 0 ? 'red' : 'amber');
-    var c = cardFrame(T('gwp.routes.title', 'Routen über dieses Gateway'), rr.length ? tagEl(pillCls, TT('gwp.routes.reach', { up: upN, n: rr.length })) : null, 'routes', 'full gwo-routes');
+    var upN = counted.filter(function (r) { return r.reachable; }).length;
+    var pillCls = (counted.length && upN === counted.length) ? 'green' : (upN === 0 ? 'red' : 'amber');
+    var c = cardFrame(T('gwp.routes.title', 'Routen über dieses Gateway'), counted.length ? tagEl(pillCls, TT('gwp.routes.reach', { up: upN, n: counted.length })) : null, 'routes', 'full gwo-routes');
     c.card.classList.add('full');
     var body = c.body;
     if (rr.length) {
@@ -743,6 +769,11 @@
           tr.dataset.reserve = '1';
           dom.appendChild(document.createTextNode(' '));
           dom.appendChild(tagEl('grey', TT('gwp.routes.reserve_for', { name: rsv.peer_name || ('#' + rsv.peer_id) })));
+        }
+        if (offIds.has(String(r.route_id))) {
+          tr.dataset.onDemand = '1';
+          dom.appendChild(document.createTextNode(' '));
+          dom.appendChild(tagEl('grey', T('gwp.routes.on_demand', 'nur bei Bedarf')));
         }
         tr.appendChild(dom);
         tr.appendChild(el('td', 'sub', rc.target_lan_host ? rc.target_lan_host + (rc.target_lan_port ? ':' + rc.target_lan_port : '') : '—'));

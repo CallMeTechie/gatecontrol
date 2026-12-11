@@ -327,7 +327,7 @@
       // already under way (the dialog was closed): follow it again
       if (st.state === 'pending') return rekeyFollow(id, g, st);
       if (st.can_auto) return rekeyAuto(id, g);
-      return rekeyPairing(id, g);
+      return rekeyPairing(id, g, st.reason);
     }).catch(function (e) { return fail(e.message); });
   }
   // 7 · the automatic way
@@ -422,13 +422,18 @@
     return d.promise;
   }
   // 7c · the fallback: pair again, the new keys become active with the setup code
-  function rekeyPairing(id, g) {
+  // reason (GET …/rekey): 'no_capability' — an older gateway version: an update first makes the
+  // automatic way possible (no setup code, the tunnel keeps running until the switch)
+  function rekeyPairing(id, g, reason) {
     var name = (g && g.name) || '';
     return knowsSetupPage(id, g).then(function (knows) {
       var d = D.dialog({ title: T('gwm.rekey_title') });
       rkHead(d, name, 'danger', 'alert');
       d.body.appendChild(el('div', { class: 'gwm-warn red' }, [el('strong', { text: T('gwm.rekey_old_t') }),
         el('div', { text: knows ? T('gwm.rekey_old_b') : T('gwm.rekey_file_text', { name: name }) })]));
+      if (reason === 'no_capability' || reason === 'config_readonly') {
+        d.body.appendChild(el('p', { class: 'zn-dialog-detail kr-m0', 'data-rekey-hint': reason, text: T('gwm.rekey_hint_' + reason) }));
+      }
       d.body.appendChild(el('p', { class: 'zn-dialog-detail kr-m0', text: T('gwm.rekey_pair_active') }));
       var err = el('div', { class: 'zn-field-error', role: 'alert' }); err.hidden = true;
       d.body.appendChild(err);

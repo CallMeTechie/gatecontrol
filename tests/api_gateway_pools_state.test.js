@@ -96,6 +96,49 @@ test('state: reserve check from the standby\'s own route_reachability; nothing w
   assert.equal((await getState()).pools[0].status, 'protected');
 });
 
+test('state: switched-off routes and routes "nur bei Bedarf" never count as missing; the serving member is checked by the same rules', async () => {
+  // both gateways report the targets of a switched-off route and an on-demand route as not reachable
+  // (a stale heartbeat, a sleeping machine): neither is a gap, for the reserve nor for the active one
+  const rr = (extra) => ({ route_reachability: [{ route_id: 300, reachable: true }, { route_id: 301, reachable: false }, { route_id: 302, reachable: false }, ...extra] });
+  gateway(31, 'Haupt', { health: rr([{ route_id: 303, reachable: false }]) });
+  gateway(32, 'Reserve', { health: rr([{ route_id: 303, reachable: true }]) });
+  const id = await pool('Zuhause', [31, 32]);
+  route(300, 'a.example.com', { target_pool_id: id });
+  route(301, 'aus.example.com', { target_pool_id: id });
+  route(302, 'schlaf.example.com', { target_pool_id: id });
+  route(303, 'fest.example.com', { target_peer_id: 32 });
+  db.prepare('UPDATE routes SET enabled = 0 WHERE id = 301').run();
+  db.prepare('UPDATE routes SET on_demand = 1 WHERE id = 302').run();
+  const p = (await getState()).pools[0];
+  const haupt = p.members.find((m) => m.peer_id === 31);
+  const reserve = p.members.find((m) => m.peer_id === 32);
+  assert.equal(haupt.state, 'active');
+  assert.deepEqual(reserve.reserve, { total: 2, checked: 1, reachable: 1, missing: [] },
+    'switched off: not in total; on demand: in total (a failover keeps it), never checked');
+  // the serving member gets the same check: the route pinned to its partner is out of its reach
+  assert.deepEqual(haupt.reserve, { total: 3, checked: 2, reachable: 1, missing: [{ id: 303, domain: 'fest.example.com' }] });
+  assert.equal(p.status, 'protected', 'the next reserve reaches every target that counts');
+  assert.deepEqual(p.routes.map((r) => [r.id, r.enabled, r.on_demand]), [[300, 1, false], [301, 0, false], [302, 1, true]]);
+  // a pinned route "nur bei Bedarf" gets no reserve verdict either
+  db.prepare('UPDATE routes SET on_demand = 1 WHERE id = 303').run();
+  const p2 = (await getState()).pools[0];
+  assert.equal(p2.pinned_routes.find((r) => r.id === 303).reserve, null);
+  assert.equal(p2.pinned_routes.find((r) => r.id === 303).on_demand, true);
+  assert.equal(p2.members.find((m) => m.peer_id === 31).reserve.missing.length, 0);
+});
+
+test('GET /api/v1/gateways: on_demand_route_ids names the reported routes "nur bei Bedarf"', async () => {
+  gateway(41, 'Haupt', { health: { route_reachability: [{ route_id: 400, reachable: true }, { route_id: 401, reachable: false }] } });
+  route(400, 'a.example.com', { target_peer_id: 41 });
+  route(401, 'pc.example.com', { target_peer_id: 41 });
+  route(402, 'b.example.com', { target_peer_id: 41 });
+  db.prepare('UPDATE routes SET on_demand = 1 WHERE id IN (401, 402)').run();
+  const r = await agent.get('/api/v1/gateways');
+  assert.equal(r.status, 200);
+  const g = r.body.gateways.find((x) => x.peer_id === 41);
+  assert.deepEqual(g.on_demand_route_ids, [401], 'only routes the gateway reports on');
+});
+
 test('state: offline first member → on_reserve; recovering shows the failback time; none alive → down', async () => {
   gateway(21, 'DS918', { alive: false, lastSeen: Date.now() - 600000 });
   gateway(22, 'Pi');

@@ -376,6 +376,14 @@ your gateway and then “More” at the top right. Under “Manage” you find:
   without this page and gateways with a read-only folder `config` get a new
   file as before instead (the assistant at step 3, “Download gateway.env
   again”).
+- **Renew keys …** – gives the gateway a new WireGuard key pair **and a
+  PresharedKey**. A current gateway fetches the new keys by itself; you do not
+  need to be in its home network, and the tunnel keeps running with the old
+  key until the gateway has fetched them. It then restarts (about 30 seconds
+  without routes). If it does not fetch them within 15 minutes, the old key
+  stays valid – nothing is lost. Older gateways (or ones with a read-only
+  folder `config`) are paired again with a setup code instead; the dialog then
+  says that updating the gateway makes the automatic way possible.
 - **Change proxy port …** – the port on which the gateway takes requests in the
   tunnel (default 8080; on a Synology e.g. 18080 when 8080 is taken).
 - **Disable …** – cuts the tunnel. Routes through this gateway cannot be
@@ -387,6 +395,29 @@ your gateway and then “More” at the top right. Under “Manage” you find:
 
 **Check:** After “Change name and group …” the new name is on the card and in
 the list of gateways.
+
+### Gateway security: the badge “no PSK”
+
+A PresharedKey (PSK) is an extra WireGuard key that the server and the gateway
+share – it protects the tunnel against future quantum computers as well. New
+gateways get one at setup. Gateways set up with an older GateControl version
+often have none; since GateControl shows it, the head of their page carries the
+badge **“no PSK”** and “Device & software” says “missing” at “PresharedKey”.
+The tunnel works all the same; GateControl changes nothing about it by itself.
+
+To add the PSK: click the badge “no PSK” (or “Add a PresharedKey …” next to
+“missing”). That opens “Renew keys” (see above) right away. On a current
+gateway you only confirm – it fetches the keys and the PSK by itself, without a
+new setup. If the gateway is too old for that, update it first
+([chapter 6](06-updating-a-gateway.md)) and click again. Afterwards the badge
+is gone.
+
+Does that apply to gateways in a pool too? Yes, every gateway has its own key;
+renew them one after the other. While a gateway restarts, the reserve steps in
+as with any short outage once it takes longer than the set threshold. For
+devices such as phones and laptops the page “Peers / Clients” has the hint
+“without PresharedKey”; devices with the GateControl app get their PSK
+automatically when the server starts.
 
 ## 3.8 Versions and manual
 

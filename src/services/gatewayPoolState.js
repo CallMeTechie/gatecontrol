@@ -21,6 +21,15 @@
 // route says whether the member that would take it over reaches its target
 // (`reserve`). A gateway that has not pulled that config yet reports nothing
 // about a route — no claim either way.
+//
+// Same rules for EVERY member, the serving one included: `reserve` says what
+// the member reaches, whatever its state (the gateways page shows "erreicht
+// nicht alle Ziele" for the active member too). Left out of the check (never
+// "missing", never counted as checked): switched-off routes (enabled = 0 —
+// they are not in any gateway config) and routes "nur bei Bedarf"
+// (routes.on_demand: the target is off on purpose, dashboardProblems treats
+// them the same way). They still count in `total` — a failover does not lose
+// them.
 
 const { getDb } = require('../db/connection');
 const gatewayPool = require('./gatewayPool');
@@ -64,16 +73,22 @@ function reachabilityOf(row) {
   return byId;
 }
 
+/** A route whose target the reach check looks at: switched on, not "nur bei Bedarf". */
+function checkable(route) {
+  return route.enabled !== 0 && !route.on_demand;
+}
+
 /**
- * What a member reports about the LAN targets of `routes` — the pool's routes
- * and the routes pinned to its partners.
+ * What a member reports about the LAN targets of `routes` (switched-on routes)
+ * — the pool's routes and the routes pinned to its partners. Routes "nur bei
+ * Bedarf" count in `total` but are never checked.
  * null when it reports nothing about them (offline, older gateway, no routes).
  */
 function reserveOf(row, routes) {
   if (!routes.length) return null;
   const byId = reachabilityOf(row);
   if (!byId) return null;
-  const checked = routes.filter((r) => byId.has(r.id));
+  const checked = routes.filter((r) => checkable(r) && byId.has(r.id));
   if (!checked.length) return null;
   const missing = checked.filter((r) => !byId.get(r.id).reachable).map((r) => ({ id: r.id, domain: r.domain }));
   return { total: routes.length, checked: checked.length, reachable: checked.length - missing.length, missing };
@@ -129,14 +144,14 @@ function poolState(db, pool, meta, maxCooldown, live) {
   const members = gatewayPool.listMembers(pool.id);
   const serving = servingIds(pool, members, meta);
   const routes = db.prepare(`
-    SELECT id, domain, route_type, target_lan_host, target_lan_port, l4_listen_port, enabled
+    SELECT id, domain, route_type, target_lan_host, target_lan_port, l4_listen_port, enabled, on_demand
     FROM routes WHERE target_pool_id = ? AND target_kind = 'gateway'
     ORDER BY domain COLLATE NOCASE, id`).all(pool.id);
   const enabledRoutes = routes.filter((r) => r.enabled === 1);
   const ids = members.map((m) => m.peer_id);
   // Routes pinned to a member (its home: where it returns to after a failover)
   const pinned = ids.length ? db.prepare(`
-    SELECT r.id, r.domain, r.route_type, r.target_lan_host, r.target_lan_port, r.enabled,
+    SELECT r.id, r.domain, r.route_type, r.target_lan_host, r.target_lan_port, r.enabled, r.on_demand,
            COALESCE(r.original_peer_id, r.target_peer_id) AS peer_id,
            CASE WHEN r.original_peer_id IS NOT NULL THEN 1 ELSE 0 END AS failed_over
     FROM routes r
@@ -170,7 +185,8 @@ function poolState(db, pool, meta, maxCooldown, live) {
       last_seen_at: r ? r.last_seen_at || null : null,
       went_down_at: r ? r.went_down_at || null : null,
       failback_at: state === 'recovering' ? r.recovered_first_hb_at + cooldown * 1000 : null,
-      // the pool's routes and the routes pinned to its partners
+      // what it reaches: the pool's routes and the routes pinned to its
+      // partners — for every member, the serving one too
       reserve: reserveOf(r, enabledRoutes.concat(pinnedChecked.filter((x) => x.peer_id !== m.peer_id))),
     };
   });
@@ -181,7 +197,7 @@ function poolState(db, pool, meta, maxCooldown, live) {
   const reach = new Map();
   const reachOf = (id) => { if (!reach.has(id)) reach.set(id, reachabilityOf(meta.get(id))); return reach.get(id); };
   const pinnedReserve = (route) => {
-    if (!pool.enabled || route.enabled !== 1 || route.failed_over === 1) return null;
+    if (!pool.enabled || !checkable(route) || route.failed_over === 1) return null;
     const next = members.find((m) => m.peer_id !== route.peer_id && meta.get(m.peer_id) && meta.get(m.peer_id).alive === 1);
     if (!next) return null;
     const hit = (reachOf(next.peer_id) || new Map()).get(route.id);
@@ -189,7 +205,7 @@ function poolState(db, pool, meta, maxCooldown, live) {
     return { peer_id: next.peer_id, name: meta.get(next.peer_id).name, reachable: !!hit.reachable };
   };
   const pinnedOut = pinned.map((r) => ({
-    ...r, failed_over: r.failed_over === 1, peer_name: meta.get(r.peer_id) ? meta.get(r.peer_id).name : null,
+    ...r, failed_over: r.failed_over === 1, on_demand: r.on_demand === 1, peer_name: meta.get(r.peer_id) ? meta.get(r.peer_id).name : null,
     reserve: pinnedReserve(r),
   }));
   const rdp = db.prepare('SELECT COUNT(*) AS n FROM rdp_routes WHERE gateway_pool_id = ?').get(pool.id).n;
@@ -204,7 +220,7 @@ function poolState(db, pool, meta, maxCooldown, live) {
     status: statusOf(pool, members, states),
     active_peer_ids: serving,
     members: states,
-    routes,
+    routes: routes.map((r) => ({ ...r, on_demand: r.on_demand === 1 })),
     rdp_routes: rdp,
     pinned_routes: pinnedOut,
     ...historyOf(db, pool.id, meta),

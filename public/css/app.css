@@ -10232,6 +10232,10 @@ a.lg-ev-msg:hover{color:var(--teal)}
 .gw-pool-chip{text-decoration:none}
 .gw-pool-chip:hover{border-color:var(--blue)}
 .gw-pool-chip:focus-visible{outline:2px solid var(--teal); outline-offset:2px}
+/* "ohne PSK" in the gateway head: a button that opens "Schlüssel erneuern" */
+.gw-nopsk{cursor:pointer; line-height:inherit}
+.gw-nopsk:hover{border-color:var(--amber)}
+.gw-nopsk:focus-visible{outline:2px solid var(--teal); outline-offset:2px}
 .gw-head-actions{flex-wrap:wrap}
 .gw-head-actions .btn{min-height:44px}
 .gw-more{position:relative; display:flex}

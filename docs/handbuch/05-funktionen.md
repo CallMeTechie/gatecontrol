@@ -32,6 +32,16 @@ das Ergebnis an jeder dieser Routen: „… erreicht das Ziel“ oder „… err
 das Ziel nicht“. So siehst du vor einem Ausfall, ob die Reserve die Route
 übernehmen könnte.
 
+Dieselbe Prüfung gilt für **jedes** Gateway im Pool, auch für das, das gerade
+arbeitet. Erreicht eines ein Ziel nicht, steht an ihm „erreicht nicht alle
+Ziele“ – bei der Reserve „Reserve erreicht nicht alle Ziele“, beim aktiven
+Gateway „arbeitet gerade, erreicht nicht alle Ziele“. Unter „Erreichbarkeit
+geprüft“ nennt die Pool-Seite, welches Gateway welches Ziel nicht erreicht.
+**Nicht mitgezählt** werden Routen, die du ausgeschaltet hast (sie stehen in
+der Liste mit „ausgeschaltet“), und Routen mit „Nur bei Bedarf“ (das Ziel
+läuft absichtlich nicht dauerhaft, etwa ein PC mit Wake-on-LAN). Solche Ziele
+lösen weder „erreicht nicht alle Ziele“ noch „teilweise geschützt“ aus.
+
 Dafür bekommt die Reserve auch die TCP-Routen ihres Partners und öffnet
 deren Listen-Ports. Gelingt das nicht (etwa weil der Port auf ihrem Gerät
 schon belegt ist), zeigt sie „degradiert“ und nennt im „Zustand“ Route, Port

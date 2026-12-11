@@ -116,6 +116,29 @@ geht den Dateiweg: die nächste neue `gateway.env` (`POST /api/v1/peers/:id/gate
 NAS-Paket) aktiviert die Schlüssel. Ein einfaches „Zugang erneuern“ verwirft wartende Schlüssel.
 Wartende Schlüssel kommen nie in ein Backup.
 
+## Abzeichen „ohne PSK“ (Gateway)
+
+Ein Gateway ohne PresharedKey (`GET /api/v1/gateways` → `has_preshared_key: false`) zeigt im
+Kopf das Abzeichen „ohne PSK“. Es ist ein Knopf (`gateways.js` `noPskChip`, `data-act="psk-add"`):
+ein Klick öffnet direkt „Schlüssel erneuern“ (`GCGatewayManage.run('gm-rekey', …)`), ohne den
+Umweg über Mehr › Verwalten. Neben „PresharedKey: fehlt“ unter „Gerät & Software“ steht derselbe
+Weg als „PresharedKey nachrüsten …“. Es gibt **keinen** eigenen Endpunkt „nur PSK“: der
+automatische Weg oben ist bereits der sichere Übergang — der Server stellt erst um, wenn das
+Gateway die neuen Schlüssel mit seinem alten Token abgeholt hat; holt es sie nicht binnen
+15 Minuten ab, bleibt der alte Schlüssel gültig. Schlüssel und PSK stehen nie in der Oberfläche,
+in Protokollen oder Mitteilungen (nur der Präfix des Public Keys).
+
+Kann das Gateway den automatischen Weg nicht (`reason`), sagt der Rückfall-Dialog warum:
+`no_capability` → `gwm.rekey_hint_no_capability` („Gateway zuerst aktualisieren“),
+`config_readonly` → `gwm.rekey_hint_config_readonly`.
+
+Woher Gateways ohne PSK kommen: `presharedKeys.backfill` füllt beim Start nur Peers mit App;
+Gateways lässt es aus (ein PSK nur auf der Serverseite würde den Tunnel trennen) und meldet sie
+als Warnung. Das betrifft jedes Gateway einzeln, auch Pool-Mitglieder (nacheinander erneuern;
+den kurzen Neustart deckt der Pool ab, wenn er länger als die Schwelle dauert). Client-Peers ohne
+App (heruntergeladene `.conf`) behalten ihren Hinweis in der Peer-Liste und bekommen den PSK
+über „Schlüssel erneuern“ mit neuer Konfiguration.
+
 ## Traffic
 
 `services/traffic.js` zählt je Public Key. Nach der Umstellung ist der alte Schlüssel aus dem
