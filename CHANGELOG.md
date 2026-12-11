@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.345.0] — 2026-12-11
+
+### Features
+- Ausfallschutz der Adressvergabe – zwei Gateways teilen sich DHCP (Schritt 4) (#630)
+
+---
+
 ## [1.344.0] — 2026-12-11
 
 ### Features
