@@ -31,6 +31,8 @@ const MAX_EVENTS = 1000;
 const MAX_REPORT = 50;
 const UID_RE = /^[A-Za-z0-9._:-]{1,64}$/;
 const KINDS = new Set(['failover', 'restored', 'both_down', 'backup_down', 'backup_up', 'unstable', 'volume', 'test']);
+// „Haus-Failover“ (services/homeFailover.js): the gateways send its events with this report
+const HOUSE_KINDS = new Set(['house_role', 'house_path', 'house_volume']);
 const CAUSES = ['router', 'isp', 'unknown'];
 const BACKUP_REASONS = ['router', 'server', 'lost', 'error'];
 // the gateway release with src/uplink (the capability decides; the version is only the hint "update needed")
@@ -372,10 +374,11 @@ function normTime(v, now) {
 
 function parseEvent(e, now) {
   if (!e || typeof e !== 'object' || Array.isArray(e)) return null;
-  if (typeof e.id !== 'string' || !UID_RE.test(e.id) || !KINDS.has(e.kind)) return null;
+  if (typeof e.id !== 'string' || !UID_RE.test(e.id) || !(KINDS.has(e.kind) || HOUSE_KINDS.has(e.kind))) return null;
   const at = normTime(e.at, now);
   if (!at) return null;
   const out = { id: e.id, kind: e.kind, at };
+  if (HOUSE_KINDS.has(e.kind)) return require('./homeFailover').parseEvent(e, out);
   const t = (v) => normTime(v, now);
   const n = (v, max) => (Number.isSafeInteger(v) && v >= 0 && v <= max ? v : null);
   switch (e.kind) {
@@ -498,6 +501,13 @@ function ingest(peerId, body, now = Date.now()) {
         case 'test':
           addRow(id, { uid: ev.id, kind: ev.kind, at: ev.at, data: { ok: ev.ok, reason: ev.reason, ms: ev.ms, active: ev.active } });
           break;
+        case 'house_role': case 'house_path': case 'house_volume': {
+          // „Haus-Failover“: the row for the log, then the notices (services/homeFailover.js)
+          const { id: _u, kind: _k, at: _a, ...data } = ev;
+          addRow(id, { uid: ev.id, kind: ev.kind, at: ev.at, data });
+          require('./homeFailover').onEvent(id, ev);
+          break;
+        }
         default: break;
       }
       accepted++;

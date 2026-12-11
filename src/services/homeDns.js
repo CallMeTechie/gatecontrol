@@ -520,7 +520,17 @@ function configPayload(peerId, now = Date.now()) {
     defaultProfile: s.profiles[0].id,
     pauses: hi.entriesFor(peerId, 'pause', now),
     extensions: hi.entriesFor(peerId, 'extend', now),
+    // „Haus-Failover“ (services/homeFailover.js): the selected devices get no AAAA answers ("nur IPv4") from the DNS
+    // filters of the gateways holding the router address — only there, so no other gateway's hash changes
+    ...ipv4Only(peerId),
   };
+}
+
+function ipv4Only(peerId) {
+  try {
+    const macs = require('./homeFailover').ipv4OnlyFor(peerId);
+    return macs.length ? { ipv4Only: macs } : {};
+  } catch { return {}; }
 }
 
 // ─── Times of a profile ────────────────────────────────────────────────

@@ -79,7 +79,7 @@ router.get('/:id/netwatch', requireAdminSession, handle((req) => {
   const q = typeof req.query.q === 'string' ? req.query.q : '';
   const filter = typeof req.query.filter === 'string' ? req.query.filter : 'all';
   const tel = features.telemetryOf(g);
-  return { gateway: { id: g.id, name: g.name, features: features.get(g.id), support: features.support(tel) }, ...require('../../services/netwatch').list(g.id, { q, filter }) };
+  return { gateway: { id: g.id, name: g.name, features: features.logged(features.get(g.id)), support: features.support(tel) }, ...require('../../services/netwatch').list(g.id, { q, filter }) };
 }));
 
 router.put('/:id/netwatch/devices/:deviceId', requireAdminSession, handle((req) => {
@@ -125,7 +125,7 @@ router.get('/:id/inetq', requireAdminSession, handle((req) => {
   const g = gw(req);
   const tel = features.telemetryOf(g);
   const range = typeof req.query.range === 'string' ? req.query.range : '24h';
-  return { gateway: { id: g.id, name: g.name, features: features.get(g.id), support: features.support(tel), speedLimit: features.speedLimit(features.boardOf(tel.hardware && tel.hardware.model)) },
+  return { gateway: { id: g.id, name: g.name, features: features.logged(features.get(g.id)), support: features.support(tel), speedLimit: features.speedLimit(features.boardOf(tel.hardware && tel.hardware.model)) },
     ...require('../../services/inetq').view(g.id, range, tel) };
 }));
 

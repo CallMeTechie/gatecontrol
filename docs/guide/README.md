@@ -18,8 +18,9 @@ commands into a terminal.
 7. [FAQ and troubleshooting](07-faq.md) – typical messages and how to fix them.
 8. [Backup line](08-backup-line.md) – backup internet over an LTE/5G router: set-up, what happens in an outage, data usage, testing, troubleshooting.
 9. [Address assignment (DHCP) by GateControl](09-address-assignment-dhcp.md) – a gateway hands out the addresses in the home network: fixed address of the gateway, switch-over with the assistant, outage, fallback, reservations, troubleshooting; with two or more gateways the failover (hot-standby, backup, ports, clock).
+10. [House failover](10-house-failover.md) – selected devices (camera, doorbell, smart home) go over LTE when the landline fails: floating router address, requirements, suitable devices, set-up, what happens during an outage, data usage, IPv6, fallback, troubleshooting, FAQ.
 
-Chapters 3 to 9 (everything about gateways) are also inside GateControl: on
+Chapters 3 to 10 (everything about gateways) are also inside GateControl: on
 the gateway under “More” → **“Manual”**, with a table of contents. Next to it,
 **“Versions”** shows what changed in each gateway version
 ([3.8](03-gateway-setup.md#38-versions-and-manual)).

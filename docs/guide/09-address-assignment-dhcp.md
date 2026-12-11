@@ -527,3 +527,6 @@ In [feature-home-dhcp.md](../feature-home-dhcp.md) (contract gateway ↔ server,
 Kea configuration, protections; German). The manual check is in the
 [test protocol](../testprotokoll-notleitung.md), part 3 (one gateway) and part 4
 (failover) (German).
+
+Next: [chapter 10: house failover](10-house-failover.md) – selected devices stay
+online over LTE when the landline fails.

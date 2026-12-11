@@ -392,6 +392,8 @@ async function start() {
     setInterval(task('uplink.prune', async () => require('./services/uplinkFailover').prune()), 6 * 60 * 60 * 1000);
     // „Adressvergabe (DHCP)“ (services/homeDhcp.js): the DHCP gateway unreachable > 5 min → notice; log 90 days
     setInterval(task('dhcp.tick', async () => require('./services/homeDhcp').tick()), 60 * 1000);
+    // „Haus-Failover“: the fallback ends once every selected device renewed its lease (services/homeFailover.js)
+    setInterval(task('house.tick', async () => require('./services/homeFailover').tick()), 60 * 1000);
     setInterval(task('dhcp.prune', async () => require('./services/homeDhcp').prune()), 6 * 60 * 60 * 1000);
 
     // Kiosk devices (docs/feature-kiosk-devices.md): expired pairing codes go

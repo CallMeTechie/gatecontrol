@@ -7,14 +7,17 @@ schwebende Router-Adresse (VRRP), DHCP und wer heute Adressen vergibt. Teil 3
 (Schritte 14–21) prüft die Adressvergabe durch GateControl (DHCP-Rolle) – in einem
 Testnetz, einem eigenen VLAN oder mit einem einzelnen Testgerät. Teil 4 (Schritte
 22–29) prüft den Ausfallschutz mit zwei Gateways (einen abschalten, Leases
-prüfen, Abgleich nach der Rückkehr). Es gehört zum Entwurf
+prüfen, Abgleich nach der Rückkehr). Teil 5 (Schritte 30–37) prüft das
+Haus-Failover (schwebende Router-Adresse, Festnetz weg, Gateway weg, Rückfall).
+Es gehört zum Entwurf
 „Plattform-Tests vor dem Bau“ und ergänzt den Selbsttest des Gateways
 (Reiter „Notleitung & DHCP“ → „Was dieses Gateway kann“).
 
 Technik: [feature-uplink-failover.md](feature-uplink-failover.md),
 [feature-platform-check.md](feature-platform-check.md),
 [feature-home-dhcp.md](feature-home-dhcp.md). Handbuch:
-[Kapitel 8](handbuch/08-notleitung.md), [Kapitel 9](handbuch/09-adressvergabe-dhcp.md).
+[Kapitel 8](handbuch/08-notleitung.md), [Kapitel 9](handbuch/09-adressvergabe-dhcp.md),
+[Kapitel 10](handbuch/10-haus-failover.md); [feature-house-failover.md](feature-house-failover.md).
 
 **Dauer:** etwa 15 Minuten. **Risiko:** gering – jeder Schritt räumt am Ende auf.
 Nichts davon ändert die Default-Route oder das übrige Heimnetz.
@@ -613,6 +616,137 @@ Karte „DHCP“ › „Ausfallschutz ausschalten“. **Erwartet:** `<GW1>` verg
 (neu gestartet, ohne Hook), `<GW2>` stoppt Kea; die Warnung „ein Gateway“ ist
 wieder da. Danach Rückfall wie in Schritt 21, falls gewünscht.
 
+## Teil 5: Haus-Failover (schwebende Router-Adresse)
+
+Voraussetzung: Teil 3 (Adressvergabe durch GateControl läuft), die Notleitung
+(Teil 1) auf jedem beteiligten Gateway, Schritt 12 (VRRP zwischen den
+Gateways) erfolgreich. Am besten mit zwei Gateways `<GW1>`, `<GW2>` und einem
+**Testgerät** (Handy oder Notebook), das nicht wichtig ist. Zusätzliche
+Platzhalter:
+
+| Platzhalter | Bedeutung | Beispiel (nur Beispiel!) |
+|---|---|---|
+| `<VIP>` | freie Router-Adresse im Heimnetz, außerhalb des DHCP-Bereichs | `198.51.100.10` |
+| `<TEST>` | Adresse des Testgeräts (Reservierung) | `198.51.100.60` |
+
+**Dauer:** etwa 30 Minuten (davon 10 mit gezogenem Festnetz). **Risiko:** nur
+das Testgerät geht über die Router-Adresse; alle anderen Geräte bleiben beim
+Heimrouter.
+
+## Schritt 30: Selbsttest und Notleitung
+
+Karte „Was dieses Gateway kann“ auf `<GW1>` und `<GW2>`: „Weiterleiten mit NAT“
+und „Schwebende Router-Adresse“ grün, Notleitung eingeschaltet und „bereit“.
+DNS-Filter im Reiter „Funktionen“ an.
+
+**Melden:** Haken ja/nein, Backend (legacy | nf_tables).
+
+## Schritt 31: Einrichten
+
+Karte „Haus-Failover“ → „Einrichten …“: Router-Adresse `<VIP>` (oder
+„Vorschlag übernehmen“), Hauptgateway `<GW1>`, Reserve `<GW2>`, nur das
+Testgerät anhaken → „Speichern“ → alle Punkte unter „Vor dem Einschalten“ grün
+→ „Einschalten“.
+
+Probe auf beiden Gateways (im Container bzw. LXC):
+
+```sh
+ip -4 addr show dev <IF> | grep <VIP>          # genau EINES hat die Adresse
+ls -l /run/gc-house/                           # keepalived.conf 0600, check.sh/notify.sh 0755
+cat /run/gc-house/state                        # MASTER bzw. BACKUP
+iptables -w -S GC_HOUSE_FWD                    # eine Zeile mit -s <TEST>/32 -j ACCEPT
+iptables -w -t nat -S GC_HOUSE_NAT             # leer (normaler Betrieb)
+ip -4 rule show | grep -c '730[89]'           # 0 (keine Regeln der Tabelle haus)
+```
+
+**Erwartet:** Karte „Hält die Adresse: `<GW1>`“, „Weg der Geräte: Festnetz“.
+Das Kennwort steht in `keepalived.conf`, aber nirgends im Portal.
+
+## Schritt 32: Testgerät übernimmt die Router-Adresse
+
+Testgerät vom WLAN trennen und neu verbinden. Auf dem Gerät prüfen:
+
+```sh
+# Linux
+ip route | grep default          # default via <VIP>
+# macOS
+route -n get default | grep gateway
+```
+
+DNS des Geräts = LAN-Adresse eines Gateways. Eine Seite im Browser öffnen.
+`nslookup -type=AAAA <beliebige Domain> <Gateway-Adresse>` vom Testgerät:
+**keine** AAAA-Antwort (nur IPv4).
+
+**Melden:** Router = `<VIP>` ja/nein, Internet ja/nein, AAAA leer ja/nein.
+
+## Schritt 33: Festnetz weg
+
+Wie Schritt 6 der Notleitung: das Kabel zwischen Heimrouter und Anschluss
+ziehen (nicht den Strom des Heimrouters). Uhr mitlaufen lassen.
+
+**Erwartet:** nach etwa 35 s „Notleitung aktiv“, nach etwa 35–40 s Karte „über
+LTE“, Meldung „Haus-Failover aktiv über LTE“. Testgerät: Seite lädt weiter
+(eventuell einmal neu laden). Auf dem haltenden Gateway:
+
+```sh
+ip -4 rule show | grep 7309              # from <TEST> iif <IF> lookup 7310
+ip -4 route show table 7310              # default via <ROUTER>
+iptables -w -t nat -nvL GC_HOUSE_NAT     # MASQUERADE mit steigenden Zählern
+```
+
+Ein anderes (nicht ausgewähltes) Gerät hat **kein** Internet – erwartet.
+
+**Melden:** Sekunden bis „über LTE“, Testgerät online ja/nein, Volumen der
+Geräte in der Karte nach 5 Minuten.
+
+## Schritt 34: Gateway weg (bei gezogenem Festnetz)
+
+Auf `<GW1>` den Gateway-Container stoppen (`docker compose stop gateway`) –
+oder bei einem Pi den Strom ziehen.
+
+**Erwartet:** nach etwa 1 s (ordentlich beendet) bzw. 3–4 s (Strom weg) hält
+`<GW2>` die Adresse, Meldung „Router-Adresse gewechselt zu `<GW2>`“. Das
+Testgerät bleibt online (ein kurzer Aussetzer, laufende Verbindungen bauen sich
+neu auf). Danach `<GW1>` wieder starten: es wird **Reserve** und nimmt die
+Adresse nicht zurück.
+
+**Melden:** Sekunden bis zur Übernahme, Pings verloren (`ping` vom Testgerät
+auf eine Adresse im Internet), Meldung ja/nein.
+
+## Schritt 35: Festnetz zurück
+
+Kabel wieder stecken. **Erwartet:** nach 3 Minuten stabil „Notleitung aus“,
+wenige Sekunden später Karte „Festnetz (Heimrouter)“, stille Meldung
+„Haus-Failover wieder normal“ mit Dauer. Regeln der Tabelle haus und NAT-Zeilen
+sind weg (Befehle aus Schritt 33 → leer).
+
+## Schritt 36: Firewall und Störungen (nur mit Testnetz oder Zeit)
+
+1. **VRRP blockiert:** auf `<GW2>` Protokoll 112 von `<GW1>` sperren.
+   **Erwartet:** nach wenigen Sekunden halten beide die Adresse, die Karte zeigt
+   „Zwei Gateways halten die Router-Adresse“. Sperre aufheben → eines gibt ab.
+2. **Topf „Geräte“:** Tagesgrenze auf 1 MB stellen, Festnetz ziehen, auf dem
+   Testgerät ein Video starten. **Erwartet:** Meldung 80 %, dann „verbraucht“,
+   das Testgerät ist über LTE gesperrt, Gateways und Alarme laufen weiter.
+   Grenze zurück → Sperre weg.
+
+## Schritt 37: Rückfall
+
+Karte → „Haus-Failover ausschalten“. **Erwartet:** Karte „Rückfall läuft: 0 von
+1 Geräten“, `<VIP>` bleibt auf einem Gateway. Testgerät neu verbinden: Router =
+Heimrouter, die Karte zählt „1 von 1“, spätestens nach einer Minute ist das
+Haus-Failover aus. Auf beiden Gateways:
+
+```sh
+ip -4 addr show dev <IF> | grep -c <VIP>     # 0
+ls /run/gc-house/ 2>/dev/null                # keine keepalived.conf mehr
+iptables -w -S | grep -c GC_HOUSE            # 0
+iptables -w -t nat -S | grep -c GC_HOUSE     # 0
+ip -4 rule show | grep -c '730[89]'          # 0
+```
+
+**Melden:** alles weg ja/nein.
+
 ## Rückmeldung (Vorlage)
 
 Bitte ohne echte Adressen zurückmelden – die Platzhalter reichen.
@@ -653,5 +787,13 @@ Schritt 26 primary aus: Übernahme nach … s ; Adresse gleich ja/nein ; Meldung
 Schritt 27 zurück:      Abgleich ja/nein ; neue Lease auch auf GW1 ja/nein ; Meldung „Partner wieder da“ ja/nein
 Schritt 28 Störungen:   Kanal: Meldung nach … ; Uhrzeit: Meldung/terminated ja/nein ; beide aus: Meldung ja/nein
 Schritt 29 aus:         GW1 allein ja/nein ; Warnung zurück ja/nein
+Schritt 30 Selbsttest:  Weiterleiten/Router-Adresse Haken ja/nein ; Backend … ; Notleitung bereit ja/nein
+Schritt 31 Einrichten:  genau einer hält <VIP> ja/nein ; Rechte 0600 ja/nein ; Kennwort im Portal sichtbar ja/nein
+Schritt 32 Testgerät:   Router = <VIP> ja/nein ; Internet ja/nein ; AAAA leer ja/nein
+Schritt 33 Festnetz:    über LTE nach … s ; Testgerät online ja/nein ; Meldung ja/nein ; Volumen …
+Schritt 34 Gateway weg: Übernahme nach … s ; Pings verloren … ; Meldung ja/nein ; GW1 zurück als Reserve ja/nein
+Schritt 35 zurück:      normal nach … ; Regeln/NAT weg ja/nein ; Meldung ja/nein
+Schritt 36 Störungen:   zwei Halter angezeigt ja/nein ; Topf: Sperre nur Geräte ja/nein
+Schritt 37 Rückfall:    Fortschritt ja/nein ; alles weg ja/nein
 Besonderheiten:         …
 ```

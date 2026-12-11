@@ -10114,6 +10114,20 @@ a.lg-ev-msg:hover{color:var(--teal)}
 .gdh-log{list-style:none; margin:6px 0 0; padding:0; font-size:12.5px}
 .gdh-later{font-style:italic}
 .gdh-back{margin-top:4px}
+/* Haus-Failover (gateway-house.js) */
+.ghf-card{min-width:0}
+.ghf-card .gwe-body{min-width:0; grid-template-columns:minmax(0,1fr)}
+.ghf-card .gwe-body > *{min-width:0}
+.ghf-card .gwl-log-wrap{max-width:100%; overflow-x:auto}
+.ghf-card .gwl-kv dd{min-width:0; overflow-wrap:anywhere}
+.ghf-list{list-style:none; margin:4px 0 0; padding:0; display:flex; flex-direction:column; gap:4px; font-size:13px}
+.ghf-list li{overflow-wrap:anywhere}
+.ghf-opts{display:flex; flex-wrap:wrap; gap:6px 16px; font-size:13px}
+.ghf-check{display:inline-flex; align-items:center; gap:6px}
+.ghf-ready{display:flex; flex-direction:column; gap:6px; min-width:0}
+.ghf-status{display:flex; flex-direction:column; gap:8px; min-width:0}
+.ghf-form{display:flex; flex-direction:column; gap:8px; min-width:0}
+.ghf-devices td:first-child{width:36px}
 .gwl-stick{display:flex; flex-direction:column; gap:2px; margin:6px 0; overflow-wrap:anywhere}
 .gwl-h4{margin:12px 0 0; font-size:14px}
 .gwr-body{display:flex; flex-direction:column; gap:8px}

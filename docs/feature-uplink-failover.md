@@ -314,3 +314,16 @@ Dauer – keine Adressen.
   der LAN-Adresse. Admin-Passwort des Ersatzrouters ändern (Handbuch).
 * Mitteilungen gehen nur an Admins (Thema `network`); Hausalarm-Meldungen
   (`alarm`) tragen keine Adressen.
+
+## 12. Haus-Failover (Schritt 5)
+
+Das Haus-Failover ([feature-house-failover.md](feature-house-failover.md)) nutzt
+die Notleitung jedes Gateways, das die schwebende Router-Adresse halten soll:
+ohne eingeschaltete Notleitung ist ein Gateway nicht wählbar (`no_uplink`).
+Seine Ereignisse `house_role`, `house_path`, `house_volume` kommen mit diesem
+Bericht (`POST /api/v1/gateway/uplink`), landen als Zeilen in `uplink_events`
+(Ereignisprotokoll des Reiters) und werden an `homeFailover.onEvent`
+weitergegeben. `telemetry.uplink.bytes` trägt zusätzlich `devToday`/`devMonth`
+(Topf „Geräte“). Das Limit der Notleitung gilt weiter nur für den Verkehr der
+Gateways; die Geräte haben eigene Grenzen.
+
