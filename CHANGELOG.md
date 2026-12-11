@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.346.0] — 2026-12-11
+
+### Features
+- Haus-Failover – schwebende Router-Adresse für ausgewählte Geräte (Schritt 5) (#631)
+
+---
+
 ## [1.345.0] — 2026-12-11
 
 ### Features
