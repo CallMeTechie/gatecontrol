@@ -108,7 +108,7 @@ const DEFAULTS = Object.freeze({
   platformCheck: { runAt: 0 },
   // „Adressvergabe (DHCP) durch GateControl“ (services/homeDhcp.js, docs/feature-home-dhcp.md): off by default;
   // one gateway per home network, switched on only through the assistant
-  dhcp: { stage: 'off', rangeStart: '', rangeEnd: '', excludes: [], leaseKnownH: 72, leaseNewH: 12, dns: 'auto', dnsServers: [], reservations: [], reservationsChecked: false, net: null, gen: 0, stageAt: 0 },
+  dhcp: { stage: 'off', rangeStart: '', rangeEnd: '', excludes: [], leaseKnownH: 72, leaseNewH: 12, dns: 'auto', dnsServers: [], reservations: [], reservationsChecked: false, net: null, gen: 0, stageAt: 0, ha: null },
 });
 
 // Memory of the parts (MB), contract §6 — guide values for the hint only (deCONZ ≈ 90 MB with a
@@ -213,7 +213,7 @@ function applyPatch(current, patch, { ipv6 = false } = {}) {
   const p = patch && typeof patch === 'object' && !Array.isArray(patch) ? patch : null;
   if (!p) throw new FeatureError('invalid', 'invalid body');
   const out = JSON.parse(JSON.stringify(current));
-  const allowed = { netwatch: ['enabled', 'portscan'], inetq: ['enabled', 'speedtest', 'targets'], presence: ['enabled'], ups: ['enabled', 'host', 'port', 'name'], notify: ['outage', 'ups'], print: ['enabled', 'manual', 'convert', 'ocr', 'office'], radio: ['zigbee', 'ble', 'stack', 'thread', 'sticks'], ai: ['enabled', 'source', 'lanUrl', 'lanApi', 'lanPin', 'gpu'], cameras: ['enabled', 'subnets', 'storagePath'], transcode: ['enabled', 'roots', 'uid', 'gid', 'software', 'trashDays', 'quality'], setupPage: ['status'], setupPageVpn: ['enabled'], mqttVpnCert: ['enabled', 'fingerprintPort'], wlanguard: ['enabled', 'devices', 'minDown', 'sensor'], uplink: ['enabled', 'router', 'prefix', 'address', 'testIntervalMin', 'limitMb', 'test'], platformCheck: ['run'], dhcp: ['stage', 'rangeStart', 'rangeEnd', 'excludes', 'leaseKnownH', 'leaseNewH', 'dns', 'dnsServers', 'reservations', 'reservationsChecked'] };
+  const allowed = { netwatch: ['enabled', 'portscan'], inetq: ['enabled', 'speedtest', 'targets'], presence: ['enabled'], ups: ['enabled', 'host', 'port', 'name'], notify: ['outage', 'ups'], print: ['enabled', 'manual', 'convert', 'ocr', 'office'], radio: ['zigbee', 'ble', 'stack', 'thread', 'sticks'], ai: ['enabled', 'source', 'lanUrl', 'lanApi', 'lanPin', 'gpu'], cameras: ['enabled', 'subnets', 'storagePath'], transcode: ['enabled', 'roots', 'uid', 'gid', 'software', 'trashDays', 'quality'], setupPage: ['status'], setupPageVpn: ['enabled'], mqttVpnCert: ['enabled', 'fingerprintPort'], wlanguard: ['enabled', 'devices', 'minDown', 'sensor'], uplink: ['enabled', 'router', 'prefix', 'address', 'testIntervalMin', 'limitMb', 'test'], platformCheck: ['run'], dhcp: ['stage', 'rangeStart', 'rangeEnd', 'excludes', 'leaseKnownH', 'leaseNewH', 'dns', 'dnsServers', 'reservations', 'reservationsChecked', 'ha'] };
   let any = false;
   for (const [k, v] of Object.entries(p)) {
     if (!allowed[k]) continue; // other keys (lanDiscovery, edge) are handled by the route
@@ -338,10 +338,35 @@ function set(peerId, patch, { ip, user } = {}) {
     } catch (e) { logger.debug({ err: e.message }, 'gateway features activity not written'); }
     notifyGateway(g.id);
   }
+  // „Adressvergabe (DHCP)“ with failover: the partners' config changes with the primary's settings
+  if (changed.includes('dhcp')) {
+    try { require('./homeDhcp').afterSet(g.id, before.dhcp, after.dhcp); } catch (e) { logger.warn({ err: e.message }, 'dhcp: partners not told'); }
+  }
   // „WLAN-Wächter“: one watcher per home network — switched on here, off on the others
   if (changed.includes('wlanguard')) {
     try { require('./wlanGuard').afterSet(g.id, before.wlanguard, after.wlanguard); } catch (e) { logger.warn({ err: e.message }, 'wlan guard: home network not checked'); }
   }
+  return after;
+}
+
+/**
+ * Store the DHCP settings of a gateway directly — only for the failover's role swap ("backup einspringen
+ * lassen", services/homeDhcp.js activateBackup), which moves the role from one gateway to another and so cannot
+ * go through the stage rules of `set`. Logged like a change; the gateway is told.
+ */
+function writeDhcp(peerId, dhcp, { ip, user, why } = {}) {
+  const g = needGateway(peerId);
+  const before = get(g.id);
+  const after = normalize({ ...before, dhcp });
+  db().prepare(`INSERT INTO gateway_features (peer_id, settings, updated_at) VALUES (?, ?, ?)
+    ON CONFLICT(peer_id) DO UPDATE SET settings = excluded.settings, updated_at = excluded.updated_at`)
+    .run(g.id, JSON.stringify(after), Date.now());
+  try {
+    require('./activity').log('gateway_features_changed', `Gateway features changed on "${g.name}" (dhcp${why ? `: ${why}` : ''})`, {
+      source: 'admin', ipAddress: ip, severity: 'info', details: { peer_id: g.id, ...(user ? { user } : {}), changed: ['dhcp'], features: after },
+    });
+  } catch (e) { logger.debug({ err: e.message }, 'gateway features activity not written'); }
+  notifyGateway(g.id);
   return after;
 }
 
@@ -1028,5 +1053,5 @@ module.exports = {
   mqttVpnName, mqttVpnRecords, mqttVpnCertPart, MIN_GATEWAY_MQTT_VPN_CERT, MIN_GATEWAY_MQTT_FP_PORT, MQTT_FP_PORT,
   DEFAULTS, MIN_GATEWAY, MIN_GATEWAY_3B, MIN_GATEWAY_PRINT, MIN_GATEWAY_PRINT_CONVERT, MIN_GATEWAY_RADIO, MIN_GATEWAY_AI, MIN_GATEWAY_CAMERAS, MIN_GATEWAY_TRANSCODE, MIN_GATEWAY_SETUP_PAGE_VPN, SPEEDTEST_PLANS, MEM_MB, FeatureError, timezone,
   normalize, get, set, applyPatch, configPayload, support, overview, enabledKeys, CHIP_KEYS, memoryEstimate, boardOf, speedLimit, zigbeeOf,
-  needGateway, telemetryOf, gatewayPeer, notifyGateway, notifyAllGateways, internalDns, vpnNamesProblem, publicIpv4,
+  needGateway, telemetryOf, gatewayPeer, notifyGateway, notifyAllGateways, internalDns, vpnNamesProblem, publicIpv4, writeDhcp,
 };

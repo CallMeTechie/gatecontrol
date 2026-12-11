@@ -232,6 +232,13 @@ scenarios/38-gateway-dhcp.js Gateway › „Notleitung & DHCP“ › Karte „DH
                         (Config-Pull mode prepare, Heimrouter gesehen), Heimrouter aus
                         (mode on), „DHCP läuft“ mit Lease-Liste, Rückfall-Dialog →
                         features.dhcp weg, hell/dunkel, 390 px
+scenarios/39-gateway-dhcp-ha.js „DHCP“ › Ausfallschutz ohne Mocks (zwei Seed-Gateways in
+                        einem Pool = ein Heimnetz): Selbsttest-Zeile „DHCP-Ausfallschutz“,
+                        standby wählen, Zertifikate über die Gateway-API, Config-Pull
+                        (primary fertig, standby erst nach dem primary), „Ausfallschutz
+                        aktiv“ statt der Warnung, Karte des standby, primary weg →
+                        „Adressvergabe übernommen von …“ und die Warnung zurück,
+                        hell/dunkel, 390 px
 ```
 
 ## Ablauf

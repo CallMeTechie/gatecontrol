@@ -311,8 +311,9 @@ wird dabei nichts: In dieser Version gibt es nur die Anzeige.
 - Die Karte **„DHCP“** im selben Reiter: Dort übernimmt ein Gateway die
   Adressvergabe im Heimnetz – mit Assistent ([Kapitel 9](09-adressvergabe-dhcp.md)).
   Die Zeile **„Feste Adresse im Heimnetz“** in „Was dieses Gateway kann“ ist die
-  wichtigste Voraussetzung dafür. Haus-Failover und DHCP-Hochverfügbarkeit
-  kommen später.
+  wichtigste Voraussetzung dafür. Mit zwei Gateways gibt es dort den
+  Ausfallschutz (Zeile **„DHCP-Ausfallschutz“** im Selbsttest); das
+  Haus-Failover kommt später.
 
 ### Wann prüft das Gateway?
 
@@ -368,8 +369,8 @@ Der Knopf braucht Gateway-Version **1.55.0** oder neuer. Ältere Gateways zeigen
 | ? **nicht prüfbar** | Der Selbsttest konnte es nicht feststellen, ohne etwas dauerhaft zu ändern oder Daten zu verschicken, die stören könnten. Grund und Abhilfe stehen darunter. |
 | · **noch kein Ergebnis** | Das Gateway hat noch nichts gemeldet (gerade gestartet, offline oder zu alt). |
 
-Graue Zeilen wie **„DHCP-Hochverfügbarkeit … kommt mit einer späteren
-Version“** sind Bausteine, die erst mit DHCP kommen. Mit nur einem Gateway
+Die Zeile **„DHCP-Ausfallschutz“** beantwortet drei Fragen: HA-Hook von Kea
+vorhanden? Partner erreichbar? Uhrzeit synchron? Mit nur einem Gateway
 steht bei der schwebenden Router-Adresse außerdem „braucht ein zweites Gateway
 im Heimnetz“: Eine Adresse, die zum anderen Gateway wandert, braucht eben ein
 anderes Gateway.

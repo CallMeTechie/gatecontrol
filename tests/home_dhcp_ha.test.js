@@ -1,0 +1,282 @@
+'use strict';
+
+// „Ausfallschutz“ of the address assignment (step 4, DHCP-HA, docs/feature-home-dhcp.md): roles per home network
+// (primary = the gateway that hands out, standby, optional backup), only gateways with `dhcp-ha`, a passed
+// self-test, a fixed address and the service dhcp; features.dhcp with `ha` for every member (certificates,
+// pending until the primary runs with the hook); the transition from step 3; certificates (never a key); the
+// notices (taken over, partner back, sync disturbed); the unreachable watch with two partners; the backup button
+// (role swap); admin only. Addresses from RFC 5737 only; the certificates in fixtures are public test certificates.
+
+const { describe, it, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const supertest = require('supertest');
+const { setup, teardown, getCsrf } = require('./helpers/setup');
+const CERTS = require('./fixtures/dhcp-ha-certs.json');
+
+let app, agent, csrf, db, A, B, C, D, dhcp, homeNetwork, real;
+
+const gwReq = (method, path, token) => supertest(app)[method]('/api/v1/gateway' + path).set('Authorization', 'Bearer ' + token);
+const adminApi = (method, id, path) => agent[method]('/api/v1/gateways/' + id + path).set('X-CSRF-Token', csrf);
+const IP = { A: '198.51.100.20', B: '198.51.100.21', C: '198.51.100.22', D: '198.51.100.23' };
+
+function tel(ip, extra = {}, dhcpExtra = {}) {
+  return {
+    gateway_version: '1.57.0', runtime: 'container', capabilities: ['netwatch', 'platform-check', 'dhcp', 'dhcp-ha'],
+    lan_ip: ip, default_gateway_ip: '198.51.100.1', lan_subnets: [{ iface: 'eth0', cidr: '198.51.100.0/24', primary: true }],
+    platformCheck: {
+      dhcp: { ok: true, reason: null, hints: [], port67: 'free', kea: true },
+      address: { ok: true, reason: null, hints: [], mode: 'static', evidence: ['permanent'] },
+      dhcpHa: { ok: true, reason: null, hints: [], hook: true, port: 'free', partner: 'none', clock: 'ok', clockSkewS: 0.3 },
+    },
+    dhcp: { service: 'ready', mode: 'off', gen: 0, applied: 0, problem: null, state: 'idle', address: { ok: true, mode: 'static', evidence: ['permanent'], at: Date.now() }, ...dhcpExtra },
+    ...extra,
+  };
+}
+function setTelemetry(g, t, alive = 1, seen = Date.now()) {
+  db.prepare('UPDATE gateway_meta SET last_health = ?, alive = ?, last_seen_at = ? WHERE peer_id = ?').run(JSON.stringify({ telemetry: t }), alive, seen, g.peer.id);
+}
+const settings = (g) => require('../src/services/gatewayFeatures').get(g.peer.id).dhcp;
+const config = async (g) => (await gwReq('get', '/config', g.apiToken).expect(200)).body.features.dhcp;
+const haState = (state, extra = {}) => ({ ha: { role: 'primary', pending: false, active: true, state, serving: true, ...extra } });
+const activity = (type) => db.prepare('SELECT event_type, details FROM activity_log WHERE event_type = ? ORDER BY id').all(type);
+
+before(async () => {
+  ({ app, agent } = await setup());
+  csrf = getCsrf();
+  require('../src/services/license')._overrideForTest({ gateway_peers: 10 });
+  const gateways = require('../src/services/gateways');
+  A = await gateways.createGateway({ name: 'NAS eins' });
+  B = await gateways.createGateway({ name: 'NAS zwei' });
+  C = await gateways.createGateway({ name: 'Pi Wache' });
+  D = await gateways.createGateway({ name: 'Anderes Haus' });
+  gateways.notifyConfigChanged = async () => {};
+  db = require('../src/db/connection').getDb();
+  dhcp = require('../src/services/homeDhcp');
+  homeNetwork = require('../src/services/homeNetwork');
+  real = { homeOf: homeNetwork.homeOf, gatewayHomes: homeNetwork.gatewayHomes, homeMap: homeNetwork.homeMap };
+  const home = [A.peer.id, B.peer.id, C.peer.id];
+  homeNetwork.homeOf = (id) => (home.includes(Number(id)) ? home.slice() : [Number(id)]);
+  homeNetwork.gatewayHomes = () => [home, [D.peer.id]];
+  homeNetwork.homeMap = () => new Map([...home.map((x) => [x, home]), [D.peer.id, [D.peer.id]]]);
+  setTelemetry(A, tel(IP.A));
+  setTelemetry(B, tel(IP.B));
+  setTelemetry(C, tel(IP.C));
+  setTelemetry(D, tel(IP.D));
+});
+
+after(() => { Object.assign(homeNetwork, real); teardown(); });
+
+describe('step 3 first, then the failover', () => {
+  it('before the switch-over: 409 ha_needs_on; A hands out alone (step 3)', async () => {
+    await adminApi('put', A.peer.id, '/dhcp').send({ rangeStart: '198.51.100.100', rangeEnd: '198.51.100.199', reservationsChecked: true }).expect(200);
+    await adminApi('post', A.peer.id, '/dhcp/prepare').expect(200);
+    const r = await adminApi('put', A.peer.id, '/dhcp/ha').send({ standby: B.peer.id });
+    assert.deepEqual([r.status, r.body.code], [409, 'ha_needs_on']);
+    await adminApi('post', A.peer.id, '/dhcp/start').expect(200);
+    const f = await config(A);
+    assert.equal(f.mode, 'on');
+    assert.equal(f.ha, undefined, 'one gateway: exactly as in step 3');
+    assert.equal(await config(B), undefined);
+    const v = (await adminApi('get', A.peer.id, '/dhcp').expect(200)).body.dhcp;
+    assert.deepEqual([v.ha.role, v.ha.configured, v.ha.protected], ['primary', false, false]);
+    assert.deepEqual(v.ha.candidates.map((c) => [c.id, c.ok]), [[B.peer.id, true], [C.peer.id, true]]);
+  });
+
+  it('only suitable gateways: no dhcp-ha / self-test failed / no fixed address / other router / address in the range / other home', async () => {
+    const tryStandby = async (id) => (await adminApi('put', A.peer.id, '/dhcp/ha').send({ standby: id })).body.code;
+    setTelemetry(B, tel(IP.B, { capabilities: ['platform-check', 'dhcp'] }));
+    assert.equal(await tryStandby(B.peer.id), 'ha_not_capable');
+    const t = tel(IP.B);
+    t.platformCheck.dhcpHa = { ok: false, reason: 'no_hook', hints: [] };
+    setTelemetry(B, t);
+    assert.equal(await tryStandby(B.peer.id), 'ha_platform');
+    const v = (await adminApi('get', A.peer.id, '/dhcp').expect(200)).body.dhcp;
+    assert.deepEqual(v.ha.candidates.find((c) => c.id === B.peer.id).reasons, ['ha_platform']);
+    setTelemetry(B, tel(IP.B, {}, { address: { ok: false, mode: 'dhcp_client', evidence: [], at: Date.now() } }));
+    assert.equal(await tryStandby(B.peer.id), 'no_static');
+    setTelemetry(B, tel(IP.B, { default_gateway_ip: '198.51.100.2' }));
+    assert.equal(await tryStandby(B.peer.id), 'ha_other_net');
+    setTelemetry(B, tel('198.51.100.150'));
+    assert.equal(await tryStandby(B.peer.id), 'ha_self_in_range');
+    setTelemetry(B, tel(IP.B));
+    assert.equal(await tryStandby(D.peer.id), 'ha_not_in_home');
+    assert.equal(await tryStandby(A.peer.id), 'ha_same', 'not itself');
+    const r = await adminApi('put', A.peer.id, '/dhcp/ha').send({ backup: C.peer.id });
+    assert.deepEqual([r.status, r.body.code], [400, 'ha_backup_needs_standby']);
+    assert.equal(settings(A).ha, null, 'nothing stored');
+  });
+
+  it('standby + backup: every member gets features.dhcp with ha (same range, own address, partners), pending without certificates', async () => {
+    const gen0 = settings(A).gen;
+    const v = (await adminApi('put', A.peer.id, '/dhcp/ha').send({ standby: B.peer.id, backup: C.peer.id }).expect(200)).body.dhcp;
+    assert.equal(v.ha.configured, true);
+    assert.deepEqual(settings(A).ha.standby, { id: B.peer.id, self: IP.B });
+    assert.ok(settings(A).gen > gen0);
+    const [fa, fb, fc] = [await config(A), await config(B), await config(C)];
+    assert.deepEqual([fa.ha.role, fb.ha.role, fc.ha.role], ['primary', 'standby', 'backup']);
+    assert.deepEqual([fa.self, fb.self, fc.self], [IP.A, IP.B, IP.C]);
+    assert.deepEqual(fb.range, fa.range);
+    assert.deepEqual(fb.reservations, fa.reservations);
+    assert.equal(fa.ha.port, 8647);
+    assert.deepEqual(fa.ha.peers.map((p) => [p.name, p.ip, p.role, p.cert]), [
+      [`gc-${A.peer.id}`, IP.A, 'primary', null], [`gc-${B.peer.id}`, IP.B, 'standby', null], [`gc-${C.peer.id}`, IP.C, 'backup', null]]);
+    assert.ok(fa.ha.pending && fb.ha.pending && fc.ha.pending);
+    assert.equal(await config(D), undefined, 'another home network is not touched');
+  });
+
+  it('certificates: stored once per gateway, a key is refused; then the primary is complete, the standby waits for the live primary', async () => {
+    const bad = await gwReq('post', '/dhcp', A.apiToken).send({ events: [], ha: { cert: '-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n' } });
+    assert.equal(bad.status, 400);
+    await gwReq('post', '/dhcp', A.apiToken).send({ events: [], ha: { cert: 'kein Zertifikat' } }).expect(400);
+    for (const [g, k] of [[A, 'a'], [B, 'b'], [C, 'c']]) {
+      const r = (await gwReq('post', '/dhcp', g.apiToken).send({ events: [], ha: { cert: CERTS[k] } }).expect(200)).body;
+      assert.match(r.ha.certSha256, /^[0-9a-f]{64}$/);
+    }
+    const fa = await config(A);
+    assert.equal(fa.ha.pending, false);
+    assert.ok(fa.ha.peers.every((p) => p.cert && p.cert.includes('BEGIN CERTIFICATE')));
+    assert.ok(!JSON.stringify(fa).includes('PRIVATE'));
+    assert.equal((await config(B)).ha.pending, true, 'the primary does not run with the hook yet');
+    // A runs with the hook (partner-down: B not there yet) → B and C may start
+    setTelemetry(A, tel(IP.A, {}, { mode: 'on', state: 'running', ...haState('partner-down') }));
+    assert.equal((await config(B)).ha.pending, false);
+    assert.equal((await config(C)).ha.pending, false);
+  });
+
+  it('the ha_state event of the primary is enough (before its next heartbeat)', async () => {
+    setTelemetry(A, tel(IP.A, {}, { mode: 'on', state: 'running' }));
+    dhcp._lastHaState.clear();
+    assert.equal((await config(B)).ha.pending, true);
+    await gwReq('post', '/dhcp', A.apiToken).send({ events: [{ id: 'a-1', kind: 'ha_state', at: Date.now(), state: 'partner-down', prev: 'waiting', role: 'primary' }] }).expect(200);
+    assert.equal((await config(B)).ha.pending, false);
+    assert.equal(activity('dhcp_ha_takeover').length, 0, 'a primary starting alone is no takeover');
+  });
+
+  it('view: both hot-standby → protected, sync ok with time and clock difference', async () => {
+    const now = Date.now();
+    setTelemetry(A, tel(IP.A, {}, { mode: 'on', state: 'running', ...haState('hot-standby', { partner: { state: 'hot-standby', inTouch: true, age: 2 }, beat: { reachable: true, ok: true, skewS: 0.2, at: now } }) }));
+    setTelemetry(B, tel(IP.B, {}, { mode: 'on', state: 'running', ...haState('hot-standby', { role: 'standby', serving: false, syncAt: now - 60_000, partner: { state: 'hot-standby', inTouch: true, age: 1 }, beat: { reachable: true, ok: true, skewS: -0.2, at: now } }) }));
+    setTelemetry(C, tel(IP.C, {}, { mode: 'on', state: 'running', ...haState('backup', { role: 'backup', serving: false }) }));
+    const v = (await adminApi('get', A.peer.id, '/dhcp').expect(200)).body.dhcp;
+    assert.equal(v.ha.protected, true);
+    assert.deepEqual([v.ha.sync.state, v.ha.sync.contactAgeS, v.ha.sync.skewS], ['ok', 1, -0.2]);
+    assert.ok(v.ha.sync.at);
+    assert.deepEqual(v.ha.members.map((m) => [m.role, m.state, m.certKnown]), [['primary', 'hot-standby', true], ['standby', 'hot-standby', true], ['backup', 'backup', true]]);
+    assert.deepEqual(v.ha.serving, { id: A.peer.id, name: 'NAS eins', role: 'primary' });
+    assert.equal(v.ha.backup.canActivate, false);
+    assert.equal(v.ha.backup.why, 'partners_online');
+    const vb = (await adminApi('get', B.peer.id, '/dhcp').expect(200)).body.dhcp;
+    assert.deepEqual([vb.ha.role, vb.ha.primaryId], ['standby', A.peer.id]);
+    // DNS auto: the DNS filters of both active partners when on, else the home router
+    assert.deepEqual((await config(B)).dns, { mode: 'router', servers: [] });
+  });
+});
+
+describe('notices', () => {
+  it('taken over (standby partner-down after hot-standby) / partner back / sync disturbed / fine again — never an address', async () => {
+    const now = Date.now();
+    const post = (g, events) => gwReq('post', '/dhcp', g.apiToken).send({ events }).expect(200);
+    await post(B, [{ id: 'b-1', kind: 'ha_state', at: now - 3000, state: 'partner-down', prev: 'hot-standby', role: 'standby' }]);
+    await post(B, [{ id: 'b-2', kind: 'ha_state', at: now - 2000, state: 'hot-standby', prev: 'partner-down', role: 'standby' }]);
+    await post(A, [{ id: 'a-2', kind: 'ha_trouble', at: now - 1000, reason: 'clock', role: 'primary' }, { id: 'a-3', kind: 'ha_ok', at: now, was: 'clock' }]);
+    await post(B, [{ id: 'b-3', kind: 'ha_split', at: now, role: 'standby' }]);
+    const take = activity('dhcp_ha_takeover');
+    assert.equal(take.length, 1);
+    const push = JSON.parse(take[0].details).push;
+    assert.match(push.body, /NAS zwei/);
+    assert.match(push.body, /NAS eins/);
+    assert.equal(activity('dhcp_ha_back').length, 1);
+    assert.equal(activity('dhcp_ha_trouble').length, 2);
+    assert.equal(activity('dhcp_ha_ok').length, 1);
+    const all = db.prepare("SELECT details FROM activity_log WHERE event_type LIKE 'dhcp_ha_%'").all().map((r) => JSON.parse(r.details).push);
+    assert.ok(!JSON.stringify(all).includes('198.51.100'));
+    const rules = require('../src/services/notify/rules');
+    assert.deepEqual(rules.eventForType('dhcp_ha_takeover'), { eventId: 'dhcp_ha', group: 'network', topic: 'network' });
+    assert.equal(rules.get('dhcp_ha').priority, 'high');
+    assert.ok(rules.RECOVERY_TYPES.has('dhcp_ha_back') && rules.RECOVERY_TYPES.has('dhcp_ha_ok'));
+    const evs = (await adminApi('get', B.peer.id, '/dhcp/events').expect(200)).body.events;
+    assert.ok(evs.some((e) => e.kind === 'ha_state' && e.data.state === 'partner-down' && e.data.prev === 'hot-standby'));
+  });
+
+  it('unreachable watch with two partners: primary gone alone → no "ohne Server"; both gone → once', () => {
+    dhcp._down.clear();
+    const old = Date.now() - 6 * 60 * 1000;
+    db.prepare('UPDATE gateway_meta SET alive = 0, last_seen_at = ? WHERE peer_id = ?').run(old, A.peer.id);
+    assert.deepEqual(dhcp.tick().filter((x) => x.type === 'dhcp_down'), [], 'the standby still hands out');
+    db.prepare('UPDATE gateway_meta SET alive = 0, last_seen_at = ? WHERE peer_id = ?').run(old, B.peer.id);
+    assert.deepEqual(dhcp.tick().map((x) => x.type), ['dhcp_down']);
+    db.prepare('UPDATE gateway_meta SET alive = 1, last_seen_at = ? WHERE peer_id IN (?, ?)').run(Date.now(), A.peer.id, B.peer.id);
+    assert.deepEqual(dhcp.tick().map((x) => x.type), ['dhcp_ok']);
+  });
+
+  it('both online but the channel is blocked for 2 minutes → "Abgleich gestört" (channel) once; fine → all-clear', () => {
+    dhcp._channel.clear();
+    const t0 = Date.now();
+    setTelemetry(B, tel(IP.B, {}, { mode: 'on', state: 'running', ...haState('partner-down', { role: 'standby', beat: { reachable: false, ok: false, error: 'timeout', at: t0 } }) }));
+    assert.deepEqual(dhcp.tick(t0).filter((x) => x.type.startsWith('dhcp_ha')), []);
+    assert.deepEqual(dhcp.tick(t0 + dhcp.CHANNEL_TROUBLE_MS + 1000).map((x) => x.type), ['dhcp_ha_trouble']);
+    assert.deepEqual(dhcp.tick(t0 + dhcp.CHANNEL_TROUBLE_MS + 2000), [], 'once');
+    setTelemetry(B, tel(IP.B, {}, { mode: 'on', state: 'running', ...haState('hot-standby', { role: 'standby', beat: { reachable: true, ok: true, skewS: 0.1, at: t0 } }) }));
+    assert.deepEqual(dhcp.tick(t0 + dhcp.CHANNEL_TROUBLE_MS + 3000).map((x) => x.type), ['dhcp_ha_ok']);
+    const last = activity('dhcp_ha_trouble').pop();
+    assert.match(JSON.parse(last.details).push.body, /8647/);
+  });
+});
+
+describe('backup button and access', () => {
+  it('backup only when primary AND standby are gone for 2 minutes and the backup is online; then the roles swap', async () => {
+    let r = await adminApi('post', A.peer.id, '/dhcp/ha/activate-backup');
+    assert.deepEqual([r.status, r.body.code], [409, 'ha_partners_online']);
+    const now = Date.now();
+    db.prepare('UPDATE gateway_meta SET alive = 0, last_seen_at = ? WHERE peer_id IN (?, ?)').run(now - 30_000, A.peer.id, B.peer.id);
+    r = await adminApi('post', A.peer.id, '/dhcp/ha/activate-backup');
+    assert.equal(r.body.code, 'ha_too_soon');
+    const v0 = (await adminApi('get', A.peer.id, '/dhcp').expect(200)).body.dhcp;
+    assert.deepEqual([v0.ha.backup.canActivate, v0.ha.backup.why], [false, 'too_soon']);
+    db.prepare('UPDATE gateway_meta SET alive = 0, last_seen_at = ? WHERE peer_id IN (?, ?)').run(now - 3 * 60 * 1000, A.peer.id, B.peer.id);
+    db.prepare('UPDATE gateway_meta SET alive = 0 WHERE peer_id = ?').run(C.peer.id);
+    assert.equal((await adminApi('post', A.peer.id, '/dhcp/ha/activate-backup')).body.code, 'ha_backup_offline');
+    db.prepare('UPDATE gateway_meta SET alive = 1, last_seen_at = ? WHERE peer_id = ?').run(now, C.peer.id);
+    const sw = (await adminApi('post', A.peer.id, '/dhcp/ha/activate-backup').expect(200)).body;
+    assert.deepEqual(sw.swapped, { primary: C.peer.id, standby: A.peer.id, backup: B.peer.id });
+    assert.equal(settings(C).stage, 'on');
+    assert.equal(settings(C).net.self, IP.C);
+    assert.deepEqual(settings(C).ha.standby, { id: A.peer.id, self: IP.A });
+    assert.equal(settings(A).stage, 'off');
+    const [fa, fc] = [await config(A), await config(C)];
+    assert.deepEqual([fc.ha.role, fa.ha.role, (await config(B)).ha.role], ['primary', 'standby', 'backup']);
+    assert.equal(fa.self, IP.A);
+    assert.deepEqual(fc.range, fa.range, 'same settings');
+    assert.equal(activity('dhcp_ha_backup').length, 1);
+  });
+
+  it('switching the failover off: the partners get no features.dhcp any more; the primary hands out alone', async () => {
+    db.prepare('UPDATE gateway_meta SET alive = 1, last_seen_at = ? WHERE peer_id IN (?, ?, ?)').run(Date.now(), A.peer.id, B.peer.id, C.peer.id);
+    await adminApi('put', C.peer.id, '/dhcp/ha').send({ standby: null, backup: null }).expect(200);
+    assert.equal(settings(C).ha, null);
+    assert.equal(await config(A), undefined);
+    assert.equal(await config(B), undefined);
+    const fc = await config(C);
+    assert.equal(fc.mode, 'on');
+    assert.equal(fc.ha, undefined);
+    // the weak point is back: one gateway
+    const v = (await adminApi('get', C.peer.id, '/dhcp').expect(200)).body.dhcp;
+    assert.deepEqual([v.ha.configured, v.ha.protected], [false, false]);
+  });
+
+  it('only admins: PUT /dhcp/ha and the backup button need an admin session; a gateway token is refused', async () => {
+    const n = await supertest(app).put('/api/v1/gateways/' + C.peer.id + '/dhcp/ha').send({ standby: A.peer.id });
+    assert.ok([401, 403].includes(n.status), String(n.status));
+    const t = await supertest(app).post('/api/v1/gateways/' + C.peer.id + '/dhcp/ha/activate-backup').set('Authorization', 'Bearer ' + C.apiToken);
+    assert.ok([401, 403].includes(t.status), String(t.status));
+  });
+
+  it('"Zurück an den Heimrouter" with failover: everything off for all members', async () => {
+    await adminApi('put', C.peer.id, '/dhcp/ha').send({ standby: A.peer.id }).expect(200);
+    assert.equal((await config(A)).ha.role, 'standby');
+    await adminApi('post', C.peer.id, '/dhcp/stop').expect(200);
+    assert.equal(settings(C).ha, null);
+    assert.equal(await config(A), undefined);
+    assert.equal(await config(C), undefined);
+  });
+});

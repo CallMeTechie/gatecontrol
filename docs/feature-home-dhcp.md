@@ -5,8 +5,11 @@ Haus-Failover“, Abschnitt 2f und Reihenfolge Punkt 3). Ein Gateway je Heimnetz
 vergibt die Adressen mit **ISC Kea DHCPv4**, **ohne Hochverfügbarkeit**.
 Standardmäßig aus; eingeschaltet nur über den Assistenten.
 
-Noch **nicht** dabei: DHCP-HA (Kea-Paar, Backup), schwebende Router-Adressen /
-Haus-Failover, Lastverteilung.
+Seit **Schritt 4** optional mit **Ausfallschutz** (DHCP-HA): primary + standby
+(Kea hot-standby), optional ein backup mit Lease-Kopie – siehe
+[Abschnitt 10](#10-ausfallschutz-dhcp-ha-schritt-4). Noch **nicht** dabei:
+schwebende Router-Adressen / Haus-Failover, Lastverteilung, automatisches
+Einspringen des backup.
 
 * Gateway: `gatecontrol-gateway` `src/dhcp/` (`config.js`, `guard.js`,
   `leases.js`, `supervisor.js`, `main.js`, `manager.js`),
@@ -20,7 +23,8 @@ Haus-Failover, Lastverteilung.
 
 ## Grundsätze
 
-1. **Standardmäßig aus, genau ein Gateway je Heimnetz.** Der Server lehnt
+1. **Standardmäßig aus, ein Gateway je Heimnetz vergibt** (mit Ausfallschutz
+   dazu ein standby und optional ein backup). Der Server lehnt
    „vorbereiten“ ab, solange ein anderes Gateway desselben Heimnetzes die Rolle
    hat (`409 role_taken`).
 2. **Nur mit fester Adresse.** Ein Gateway mit DHCP-bezogener eigener Adresse
@@ -210,3 +214,175 @@ Karte aus Schritt 2):
   (Entwurf: spätere Stufe).
 * Der Dienst `dhcp` folgt dem automatischen Update nicht (gewollt: keine
   Pause der Adressvergabe).
+
+## 10. Ausfallschutz (DHCP-HA, Schritt 4)
+
+Optional, standardmäßig aus; ohne Ausfallschutz ändert sich nichts gegenüber
+Schritt 3. Gateway: `src/dhcp/ha.js` (dort `docs/dhcp.md` „Ausfallschutz“).
+
+### 10.1 Rollen und Einstellungen
+
+Die Rollen hängen am **primary** (dem Gateway mit `stage: 'on'`):
+
+```js
+gateway_features.settings.dhcp.ha = {
+  standby: { id, self },        // Gateway-ID und seine feste LAN-Adresse (beim Zuweisen aus dem Heartbeat)
+  backup: { id, self } | null,  // nur mit standby
+  port: 8647, at,               // Zeitpunkt der letzten Rollenänderung
+  swappedAt,                    // letzter Rollentausch („backup einspringen lassen“)
+}
+```
+
+`PUT /api/v1/gateways/:id/dhcp/ha { standby, backup }` (am primary; `null/null`
+schaltet aus) → `homeDhcp.finalize` → `buildHa`:
+
+| Prüfung | Fehler |
+|---|---|
+| primary vergibt (`stage: 'on'`) | `409 ha_needs_on` |
+| primary: Fähigkeit `dhcp-ha`, `platformCheck.dhcpHa` bestanden | `409 ha_not_capable`, `ha_platform` |
+| backup nur mit standby, beide verschieden, nicht der primary | `400 ha_backup_needs_standby`, `ha_same` |
+| Partner im selben Heimnetz | `409 ha_not_in_home` |
+| Partner: `dhcp-ha`, Selbsttest `dhcpHa` (ok oder nur `partner_*`), feste Adresse, Dienst `dhcp` bereit, Heimnetz gemeldet | `ha_not_capable`, `ha_platform`, `no_static`, `no_service`, `no_net` |
+| gleiches Netz **und** gleicher Heimrouter | `409 ha_other_net` |
+| Adresse des Partners nicht im Bereich, nicht reserviert | `409 ha_self_in_range`, `ha_self_reserved` |
+| Partner hat keine eigene DHCP-Rolle | `409 role_taken` |
+
+Ein schon eingetragener Partner bleibt bei vorübergehenden Gründen
+(`no_service`, `ha_platform`) eingetragen. Rückfall (`stage: 'off'`) löscht
+`ha`. Jede Änderung der Rollen erhöht `gen`.
+
+### 10.2 `features.dhcp` für jedes Mitglied
+
+`homeDhcp.configPayload`: der primary wie in Schritt 3, **standby und backup**
+mit denselben Einstellungen (Bereich, Ausnahmen, Reservierungen,
+Lease-Zeiten, DNS) und ihrer eigenen `self`, dazu:
+
+```js
+features.dhcp.ha = {
+  role: 'primary' | 'standby' | 'backup', port: 8647,
+  pending,                                // siehe unten
+  peers: [{ name: 'gc-<id>', ip, role, cert: '<PEM>' | null }],   // öffentliche Zertifikate aus dhcp_ha_certs
+}
+```
+
+* **DNS `auto` mit Ausfallschutz:** die DNS-Filter **beider** aktiven Partner
+  (die einen laufen haben), sonst der Heimrouter – nie gemischt.
+* **`pending`:** solange ein Zertifikat fehlt – und für standby/backup, solange
+  der primary nicht mit dem HA-Hook läuft (`telemetry.dhcp.ha.active` oder sein
+  letztes `ha_state`-Ereignis). Der primary vergibt pending weiter allein (ohne
+  Hook), standby/backup halten Kea aus. So kann ein standby nie allein vergeben,
+  weil er den primary noch nicht findet (Kea: `waiting` → `partner-down`).
+* Ein neues Zertifikat und jedes `ha_state` des primary schicken den anderen
+  Mitgliedern „Config geändert“; Rollenänderungen alle alten und neuen
+  (`afterSet`).
+
+### 10.3 Zertifikate und Sicherheit des Abgleichs
+
+* Jedes Gateway erzeugt sein Schlüsselpaar selbst (EC P-256, IP-Adresse im
+  Zertifikat, Server- **und** Client-Zweck); der **private Schlüssel verlässt
+  das Gateway nie**.
+* `POST /api/v1/gateway/dhcp { ha: { cert } }` (Gateway-Token): genau ein
+  PEM-Zertifikat ≤ 4 KB; ein Schlüssel wird abgelehnt (`400`). Gespeichert in
+  `dhcp_ha_certs` (Migration 172; `peer_id`, `cert`, `sha256`); Antwort
+  `ha: { certSha256 }`.
+* Der Server verteilt nur die öffentlichen Zertifikate der Partner – damit
+  entscheidet er, **wem** vertraut wird. Geheime Zugangsdaten gibt es keine.
+* Kea: HA+MT mit eigenem Listener auf `https://<LAN-Adresse>:8647/`,
+  `require-client-certs: true` (gegenseitiges TLS gegen die Vertrauensliste),
+  `restrict-commands: true` (nur Befehle des Abgleichs). Kea 2.4/2.6 kennt am
+  Listener **keine Basic-Auth**; der Control-Agent mit Basic-Auth würde alle
+  Befehle (auch `config-set`, `shutdown`) öffnen – deshalb nicht.
+* Live geprüft (Gateway-CI `dhcp-ha`): ohne Client-Zertifikat und mit fremdem
+  Zertifikat abgelehnt; mit Partner-Zertifikat nur `ha-heartbeat`, `config-get`
+  abgelehnt.
+* Nie Zertifikate, Schlüssel oder Adressen in Telemetrie, Protokoll oder
+  Benachrichtigungen.
+
+### 10.4 Kea-Konfiguration (Gateway)
+
+`hot-standby`, `heartbeat-delay` 10 s, `max-response-delay` 30 s,
+**`max-unacked-clients: 0`** (übernimmt nach 30 s Stille, ohne auf wartende
+Geräte zu warten – im ruhigen Heimnetz kämen sonst nie genug zusammen),
+`max-ack-delay` 5 s, `sync-timeout` 60 s, `wait-backup-ack: false`,
+`auto-failover` nur für die aktiven. Multi-Threading 2 Threads (Voraussetzung
+des Listeners). Pools auf allen Partnern gleich (die Adressen **aller** Partner
+sind ausgenommen). Steuer-Socket `/run/kea/ctl/kea4.sock` (0750) für
+`status-get`.
+
+### 10.5 Zustände und Telemetrie
+
+```js
+telemetry.capabilities += 'dhcp-ha'
+telemetry.dhcp.ha = { role, pending, why, hook, certSha256, active, state, since, serving,
+  partner: { role, state, inTouch, interrupted, age, unackedLeft },
+  beat: { reachable, ok, error, state, skewS, rttMs, at }, syncAt, split, trouble }
+```
+
+| Kea-Zustand | Bedeutung | Portal |
+|---|---|---|
+| `waiting` | gestartet, sucht den Partner | „sucht den Partner“ |
+| `syncing` | holt die Leases (Partner pausiert ≤ 60 s) | „gleicht ab“ |
+| `ready` | abgeglichen | „abgeglichen, gleich bereit“ |
+| `hot-standby` | Normalbetrieb | primary „antwortet“, standby „bereit, bekommt jede Lease“ |
+| `partner-down` | Partner seit 30 s still, vergibt allein | „vergibt allein (partner-down)“ |
+| `backup` | Lease-Kopie | „Lease-Kopie“ |
+| `terminated` | HA beendet (meist Uhrzeit) | „Abgleich beendet (Neustart nötig)“ |
+
+`why` (pending): `cert_unknown`, `peer_cert`, `no_hook`, `no_volume`, `server`,
+`service_update` (Dienst `dhcp` aus altem Image).
+
+### 10.6 Ereignisse und Benachrichtigungen (Thema „Netzwerk“)
+
+Neue Ereignisse in `POST /dhcp`: `ha_state { state, prev, role, partner }`,
+`ha_trouble { reason: tls|clock|terminated }`, `ha_ok`, `ha_split`,
+`ha_split_clear`; `reconfigured { restart: true }` bei neuer HA-Form.
+
+| Zeile `dhcp_ha` (hoch) | Auslöser |
+|---|---|
+| `dhcp_ha_takeover` „Adressvergabe übernommen“ | `ha_state partner-down` nach `hot-standby`/`ready`/`syncing` (nicht beim Start des primary aus `waiting`) |
+| `dhcp_ha_back` „Partner wieder da“ (Entwarnung) | `ha_state hot-standby` nach `partner-down` |
+| `dhcp_ha_trouble` „Abgleich gestört“ | `ha_trouble`, `ha_split`, Server-Takt: beide online, einer meldet den Partner 2 Min. unerreichbar/`partner-down` (`channel`) |
+| `dhcp_ha_ok` (Entwarnung) | `ha_ok`, `ha_split_clear`, Kanal wieder frei |
+| `dhcp_ha_backup` „Backup vergibt die Adressen“ | Rollentausch |
+
+„DHCP im Heimnetz ohne Server“ (`dhcp_down`) kommt mit Ausfallschutz erst, wenn
+**primary und standby** länger als 5 Min. weg sind. Texte nennen Gateway-Namen,
+nie Adressen.
+
+### 10.7 backup einspringen lassen
+
+`POST /api/v1/gateways/:id/dhcp/ha/activate-backup` (am primary): nur wenn
+primary **und** standby offline sind, beide seit ≥ 2 Min., und der backup online
+ist (`409 ha_partners_online`, `ha_too_soon`, `ha_backup_offline`,
+`ha_no_backup`). Dann Rollentausch: backup → primary (übernimmt die
+Einstellungen mit seiner `self`), alter primary → standby (`stage: 'off'`),
+alter standby → backup (`gatewayFeatures.writeDhcp`, protokolliert). Kommen die
+alten zurück, gleichen sie ab; ein alter Stand startet nicht (der Wächter sieht
+den neuen primary als fremden Server, bis der neue Stand da ist). Automatisches
+Einspringen: später.
+
+### 10.8 Ansicht und Portal
+
+`GET …/dhcp` liefert `ha`: Rolle dieses Gateways, primary, Mitglieder (Zustand,
+online, bedient, Partner, Herzschlag mit Zeitabweichung, Zeitpunkt des
+Abgleichs, Leases, Zertifikat bekannt), Kandidaten mit Gründen, Abgleich
+(`ok|syncing|pending|partner_down|broken|unknown`, Zeitpunkt, letzter Kontakt,
+Zeitabweichung), `protected` (beide hot-standby und online), wer gerade
+antwortet, backup-Knopf (`canActivate`, Grund).
+
+Karte „DHCP“ › Abschnitt **„Ausfallschutz“**: Rollen wählen (nicht wählbare
+Gateways mit Grund), Tabelle der Partner, Abgleich, Meldungen („Adressvergabe
+übernommen von …“, „Abgleich gestört“), Knopf „Backup jetzt einspringen lassen“,
+Partner ändern, ausschalten. Die **Warnung zur Schwachstelle** wird zu „Ausfallschutz
+aktiv“, solange beide laufen, und kommt als „Nur noch ein Gateway vergibt“
+zurück, sobald einer fehlt. Auf standby/backup: „Standby für …“ mit Link.
+
+### 10.9 Grenzen
+
+* Kein automatisches Einspringen des backup, keine schwebende Router-Adresse,
+  keine Lastverteilung (load-balancing).
+* Ein backup holt beim Start keine alten Leases (nur neue Aktualisierungen);
+  Reservierungen hat er über die Einstellungen.
+* Der Dienst `dhcp` folgt dem Auto-Update nicht: nach dem Update einmal
+  `docker compose up -d dhcp` je Partner (sonst `service_update`).
+* Proxmox-LXC nativ: weiterhin ohne Dienst `dhcp`.

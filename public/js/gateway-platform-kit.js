@@ -4,8 +4,9 @@
 // public/js/gateway-platform.js (tab „Notleitung & DHCP“) and tests/gateway_platform_kit.test.js.
 //
 //   rows(view)                 [{ id, status, tone, icon, titleKey, okKey, reasonKey, reasonParams, fixKeys, hints }]
-//                              one row per building block (failoverUplink, routing, vip, dhcp, address)
-//   laterRows(view)            [{ key, noteKey }] building blocks of a later version (greyed)
+//                              one row per building block (failoverUplink, routing, vip, dhcp, address, dhcpHa);
+//                              dhcpHa also has `details` [{ key, params }]: hook, partner, clock
+//   laterRows(view)            [{ key, noteKey }] building blocks of a later version (greyed) — none since step 4
 //   serversRow(view)           { tone, key, params, items: [{ router, vendor }] } "who hands out addresses today"
 //   runLine(view)              { key, params } "Zuletzt geprüft …" / "Prüfung läuft …" / "angefordert"
 //   overviewHomes(ov, id)      the home networks of the overview, the one of gateway `id` first
@@ -18,7 +19,8 @@
 })(typeof self !== 'undefined' ? self : this, function () {
 
   // address: fixed address in the home network (step 3, the condition of the DHCP role)
-  const CHECKS = ['failoverUplink', 'routing', 'vip', 'dhcp', 'address'];
+  // dhcpHa: partner of the DHCP failover (step 4)
+  const CHECKS = ['failoverUplink', 'routing', 'vip', 'dhcp', 'address', 'dhcpHa'];
   const TONE = { ok: 'green', no: 'red', untestable: 'amber', unknown: 'grey' };
   const ICON = { ok: '✓', no: '–', untestable: '?', unknown: '·' };
   const PLATFORMS = ['rpi', 'synology', 'proxmox', 'linux'];
@@ -46,7 +48,20 @@
     if (id === 'vip') return e.multicast === false ? 'gpc.ok.vip_unicast' : 'gpc.ok.vip';
     if (id === 'dhcp') return e.port67 === 'own' ? 'gpc.ok.dhcp_own' : (e.kea ? 'gpc.ok.dhcp_kea' : 'gpc.ok.dhcp');
     if (id === 'address') return 'gpc.ok.address';
+    if (id === 'dhcpHa') return e.partner === 'ok' ? 'gpc.ok.dhcpHa_partner' : 'gpc.ok.dhcpHa';
     return null;
+  }
+
+  /** dhcpHa: the three questions of the self-test — hook there? partner reachable? clock in sync? */
+  function haDetails(e) {
+    if (!e || e.status === 'unknown') return [];
+    const out = [{ key: e.hook ? 'gpc.ha.hook_ok' : 'gpc.ha.hook_no', params: {} }];
+    out.push({ key: 'gpc.ha.partner_' + (['none', 'ok', 'unreachable', 'tls', 'unknown'].indexOf(e.partner) >= 0 ? e.partner : 'none'), params: {} });
+    const skew = e.clockSkewS == null ? null : Math.abs(e.clockSkewS);
+    if (e.clock === 'ok') out.push({ key: e.clockSource === 'partner' ? 'gpc.ha.clock_ok_partner' : 'gpc.ha.clock_ok', params: { s: skew == null ? '—' : String(skew).replace('.', ',') } });
+    else if (e.clock === 'skew') out.push({ key: skew == null ? 'gpc.ha.clock_skew_cert' : 'gpc.ha.clock_skew', params: { s: skew == null ? '—' : String(Math.round(skew)) } });
+    else out.push({ key: 'gpc.ha.clock_unknown', params: {} });
+    return out;
   }
 
   function rows(view) {
@@ -56,13 +71,19 @@
     return CHECKS.map((id) => {
       const e = checks[id] || { status: 'unknown', reason: null, hints: [] };
       let status = TONE[e.status] ? e.status : 'unknown';
-      let reason = e.reason;
+      // dhcpHa: a busy port is the sync port 8647/TCP, not 67
+      let reason = id === 'dhcpHa' && e.reason === 'port_busy' ? 'ha_port_busy' : e.reason;
       const reasonParams = {};
       // the new blocks need a gateway with the self-test; step 1 (failoverUplink) reports on its own
       if (id !== 'failoverUplink' && !v.capable) {
         status = 'unknown';
         reason = v.supported ? 'not_reported' : 'update';
         reasonParams.min = v.minGateway || '—';
+      } else if (id === 'dhcpHa' && !v.haCapable) {
+        // the failover block came with a later gateway release
+        status = 'unknown';
+        reason = 'update';
+        reasonParams.min = v.minGatewayHa || '—';
       }
       const row = {
         id, status, tone: TONE[status], icon: ICON[status], titleKey: 'gpc.check.' + id,
@@ -72,17 +93,19 @@
         fixKeys: status === 'no' || status === 'untestable' ? fixKeys(reason, platform) : (reason === 'update' ? ['gpc.fix.update'] : []),
         hints: status === 'unknown' ? [] : hintKeys(e.hints, platform),
         noteKey: null,
+        details: id === 'dhcpHa' && status !== 'unknown' ? haDetails(e) : [],
       };
+      // one gateway alone: the failover needs a second one
+      if (id === 'dhcpHa' && status === 'ok' && v.home && v.home.size < 2) row.noteKey = 'gpc.note.ha_single';
       // one gateway alone: the floating address needs a second one (as in the approved mockup)
       if (id === 'vip' && status === 'ok' && v.home && v.home.size < 2) row.noteKey = 'gpc.note.vip_single';
       return row;
     });
   }
 
-  function laterRows(view) {
-    const v = view || {};
-    const single = !(v.home && v.home.size >= 2);
-    return [{ key: 'gpc.later.dhcp_ha', noteKey: single ? 'gpc.later.needs_second' : 'gpc.later.version' }];
+  function laterRows() {
+    // step 4: the DHCP failover is a real building block now (dhcpHa) — nothing left for later here
+    return [];
   }
 
   function serversRow(view) {
@@ -120,5 +143,5 @@
     return { tone: TONE[st], icon: ICON[st], key: 'gpc.status.' + st, reasonKey: e.reason ? 'gpc.reason.' + e.reason : null };
   }
 
-  return { CHECKS, TONE, ICON, PLATFORMS, rows, laterRows, serversRow, runLine, overviewHomes, cell, fixKeys };
+  return { CHECKS, TONE, ICON, PLATFORMS, rows, laterRows, haDetails, serversRow, runLine, overviewHomes, cell, fixKeys };
 });

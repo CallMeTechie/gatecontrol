@@ -357,8 +357,8 @@ The button needs gateway version **1.55.0** or newer. Older gateways show
 | ? **cannot be checked** | The self-test could not find out without changing something permanently or sending data that could disturb. Reason and what to do are shown below. |
 | · **no result yet** | The gateway has not reported anything yet (just started, offline or too old). |
 
-Grey rows such as **"DHCP high availability … comes with a later version"**
-are building blocks that come with DHCP. With only one gateway the floating
+The row **"DHCP failover"** answers three questions: Kea's HA hook present?
+Partner reachable? Clock in sync? With only one gateway the floating
 router address also says "needs a second gateway in the home network": an
 address that moves to the other gateway needs another gateway.
 

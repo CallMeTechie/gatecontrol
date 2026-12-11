@@ -84,7 +84,7 @@ describe('view and admin API', () => {
     const v = (await adminApi('get', gw.peer.id, '/platform-check').expect(200)).body.platform;
     assert.equal(v.capable, true);
     assert.equal(v.gateway.platform, 'synology');
-    assert.deepEqual(Object.keys(v.checks), ['failoverUplink', 'routing', 'vip', 'dhcp', 'address']);
+    assert.deepEqual(Object.keys(v.checks), ['failoverUplink', 'routing', 'vip', 'dhcp', 'address', 'dhcpHa']);
     assert.equal(v.checks.dhcp.reason, 'port_busy');
     assert.equal(v.dhcpServers.count, 2);
     assert.equal(v.run.at, 1700000000000);

@@ -17,7 +17,7 @@ Möglichkeit, Befehle in ein Terminal zu kopieren.
 6. [Bestehendes Gateway aktualisieren](06-gateway-aktualisieren.md) – alte Compose-Datei auf den aktuellen Stand bringen.
 7. [FAQ und Fehlerbehebung](07-faq.md) – typische Meldungen und ihre Lösung.
 8. [Notleitung](08-notleitung.md) – Ersatz-Internet über einen LTE-/5G-Router: Einrichtung, Ablauf bei einem Ausfall, Datenverbrauch, Testen, Fehlersuche.
-9. [Adressvergabe (DHCP) durch GateControl](09-adressvergabe-dhcp.md) – ein Gateway vergibt die Adressen im Heimnetz: feste Adresse des Gateways, Umstellung mit Assistent, Ausfall, Rückfall, Reservierungen, Fehlersuche.
+9. [Adressvergabe (DHCP) durch GateControl](09-adressvergabe-dhcp.md) – ein Gateway vergibt die Adressen im Heimnetz: feste Adresse des Gateways, Umstellung mit Assistent, Ausfall, Rückfall, Reservierungen, Fehlersuche; mit zwei oder mehr Gateways der Ausfallschutz (hot-standby, backup, Ports, Uhrzeit).
 
 Die Kapitel 3 bis 9 (alles rund um die Gateways) findest du auch direkt in
 GateControl: im Gateway unter „Mehr“ → **„Handbuch“**, mit

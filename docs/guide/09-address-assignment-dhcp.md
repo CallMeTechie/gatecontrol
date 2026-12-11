@@ -6,11 +6,13 @@ A gateway can take over the **address assignment** of the home network from
 the home router. This chapter explains what that is, when it is worth it, how
 to switch over, what happens during an outage and how to go back at any time.
 
-> **State of this version:** the address assignment runs on **exactly one**
-> gateway per home network – without a standby. If that gateway is down longer
-> than the lease time, devices lose their address. Two gateways sharing the
-> leases (high availability) come in a later version. Read
-> [“What happens during an outage?”](#what-happens-during-an-outage) first.
+> **State of this version:** the address assignment runs on one gateway per
+> home network. With only that one there is no standby: if it is down longer
+> than the lease time, devices lose their address. With a **second gateway** you
+> can optionally switch on the
+> [failover](#with-two-or-more-gateways-failover) – then the other one takes
+> over. Read [“What happens during an outage?”](#what-happens-during-an-outage)
+> first.
 
 ## What is DHCP? (in plain words)
 
@@ -250,7 +252,9 @@ address “since the start”.
 - **Notifications** (Settings › Notifications, topic “network”): “Foreign DHCP
   server”, “DHCP in the home network without a server” and “DHCP back to normal”
   (critical), “DHCP gateway without a fixed address”, “DHCP settings refused”
-  (high), “DHCP running / stopped” (info).
+  (high), “DHCP running / stopped” (info). With the failover also: “Address
+  assignment taken over”, “Sync disturbed”, “Backup hands out the addresses”
+  (high), “Partner back” and “Sync fine again” (all-clear).
 
 ## What happens during an outage?
 
@@ -262,6 +266,9 @@ address “since the start”.
 | **Power cut, everything restarts** | The service `dhcp` starts Kea again with the stored settings – even without the server. Before that it checks that no other DHCP server answers. |
 | **The whole gateway** (device off, broken) | Devices keep their address until their lease ends (known up to 3 days, new up to 12 h). **New** devices get no address. After the lease ends devices lose their address. GateControl reports “DHCP in the home network without a server” after 5 minutes. |
 | **Kea crashes** | The gateway restarts Kea after 5 s, 30 s, 2 min, 10 min – each time only after checking for foreign DHCP servers. Notification “DHCP in the home network without a server”, then “back to normal”. |
+
+With two gateways this looks different – see the
+[failover](#what-happens-when-one-two-or-all-gateways-fail).
 
 **What to do if the gateway is down for longer?** Switch the DHCP server back on
 in the home router ([fallback](#fallback-address-assignment-back-to-the-home-router)).
@@ -283,6 +290,163 @@ In the card **“DHCP”**: **“Address assignment back to the home router”**
 
 **Without the portal** (gateway off, no internet): only step 2. Nothing else is
 needed.
+
+## With two or more gateways (failover)
+
+A second gateway in the same home network defuses the weak point “one
+gateway”: both share the address assignment. If one fails, the other carries
+on – with all leases. Optionally a third gateway keeps a copy as a reserve.
+Off by default; with only one gateway everything stays as described above.
+
+### How hot-standby works (in plain words)
+
+Think of two tills in a shop, but only one is open:
+
+- **primary** – the gateway that already hands out the addresses. It answers
+  every request of the devices.
+- **standby** – the second gateway. It does not answer the devices, but the
+  primary reports **every** address it hands out to it right away (the “lease
+  sync”). So it always knows which device has which address.
+- Every 10 seconds both ask each other: “still alive?” If the primary is silent
+  for **30 seconds**, the standby takes over on its own (state `partner-down`)
+  and answers all requests from then on.
+- When the primary returns, it first fetches all leases from the standby
+  (`syncing`), reports ready (`ready`) and takes over again. The standby waits
+  again (`hot-standby`).
+- **backup** (optional, a third gateway) – also receives every lease but **never
+  jumps in on its own**. Only when primary **and** standby fail can you let it
+  jump in from the portal.
+
+The software is the same as before: ISC Kea with its built-in failover (the
+“HA hook”, mode hot-standby).
+
+### What happens when one, two or all gateways fail?
+
+| What fails | Sequence | For the devices |
+|---|---|---|
+| **standby** | The primary notices within 30 s and carries on alone (`partner-down`). When the standby returns, it fetches the leases and is ready again. In the portal: “Only one gateway hands out addresses”. | nothing |
+| **primary** | 0 s: primary gone · ≈ 10 s: the next heartbeat is missing · ≈ 30 s: the standby takes over (`partner-down`), notification **“Address assignment taken over”** · from then on the standby answers. When the primary returns: sync (`syncing`, up to 60 s pause of the address assignment), then hot-standby again, notification **“Partner back”**. | Whoever needs a new address within the 30 s waits briefly (devices ask again on their own). Existing addresses stay. |
+| **primary and standby** | After 5 minutes: **“DHCP in the home network without a server”**. With a backup: after 2 minutes you can let it jump in from the portal. Without a backup: as with one gateway – devices keep their address until the lease ends, then fall back to the home router. | known devices up to 3 days, new ones up to 12 h |
+| **all** (backup too) | As with one gateway: devices keep their address until the lease ends; new devices get none. [Fallback](#fallback-address-assignment-back-to-the-home-router) by hand. | as above |
+| **only the link between the gateways** (firewall) | Both run but cannot reach each other: the standby thinks the primary is gone and hands out addresses as well. After 2 minutes GateControl reports **“Sync disturbed”**; the standby also notices on its checks that the primary still answers. | Two servers hand out – fix quickly (open port 8647/TCP). |
+| **internet / GateControl server** | nothing – the sync runs directly in the home network. | nothing |
+
+### Requirements
+
+For **every** gateway in the failover:
+
+- the same requirements as above: **fixed address**, service `dhcp`, the same
+  home network and **the same home router**;
+- a gateway version with failover and, in the self-test (“What this gateway can
+  do”), the row **“DHCP failover”** passed: HA hook present, partner reachable
+  (once one is assigned), clock in sync;
+- the gateway's address is **not** in the DHCP range and not reserved for a
+  device;
+- **clock by NTP** (see below) and **port 8647/TCP** open between the gateways.
+
+Only gateways that meet all of this can be chosen. The others are listed with
+the reason (e.g. “update needed”, “no fixed address”).
+
+### Setting it up step by step
+
+1. **Set up one gateway first** – the switch-over above (9.1 to 9.7). The
+   failover comes afterwards.
+2. Update **all** gateways and re-create the service `dhcp` **once**:
+   `docker compose up -d dhcp` (the service does not follow the automatic
+   update; short pause, leases stay). The Pi image does this itself at its next
+   start.
+3. Check NTP on all gateways, open port 8647/TCP between them.
+4. In the portal, at the gateway that already hands out the addresses:
+   **“Backup line & DHCP” › card “DHCP” › “Set up failover …”**.
+5. Choose the **standby**, optionally a **backup**. Save.
+6. The gateways set themselves up (one or two minutes): each creates its
+   certificate, the primary restarts with the failover (short pause), then the
+   standby fetches all leases.
+7. Done when the card shows **“Failover active”**: primary “answers”, standby
+   “ready, receives every lease”, lease sync “running”.
+
+### Moving on from the one-gateway version
+
+- Your existing gateway automatically becomes the **primary**. It keeps handing
+  out addresses during the whole setup; its leases are kept.
+- Until all certificates are there it hands out alone as before. The standby
+  only starts once the primary runs with the failover – so a newly added gateway
+  never hands out alone.
+- Settings, reservations and the fallback stay with the primary; the standby
+  only shows “standby for …”.
+
+### Clock, firewall and ports between the gateways
+
+| What | Value | Why |
+|---|---|---|
+| Port | **8647/TCP**, both directions, home network only | lease sync and heartbeat |
+| Port | 67/UDP (as before) | DHCP for the devices |
+| Clock | difference below 10 s (self-test); Kea warns from 30 s and ends the failover from 60 s | Kea compares the clocks at every heartbeat |
+
+- **Synology:** Control Panel › Security › Firewall › edit rules: allow port
+  8647 (TCP) from the home network – on both NAS. NTP: Control Panel › Regional
+  Options › Time › “Synchronize with an NTP server”.
+- **Raspberry Pi:** no real-time clock – `systemd-timesyncd` must run
+  (`timedatectl` shows “System clock synchronized: yes”). With the backup line,
+  NTP must also work over it.
+- **Linux/Proxmox:** open the firewall (ufw, nftables, Proxmox firewall) for
+  port 8647/TCP between the gateways.
+
+**Security:** the sync is encrypted (TLS) and both sides present a
+certificate. Each gateway creates its own key pair; the private key never
+leaves the gateway. GateControl only hands out the partners' public
+certificates – only those are accepted, and even a partner may only send the
+commands of the sync. The sync only uses the home network address, never the
+internet or the tunnel.
+
+### The backup role
+
+- A third gateway (e.g. a Raspberry Pi) receives every lease but **never hands
+  out on its own** – not even when primary and standby fail.
+- If **both** fail, the card shows **“Let the backup jump in now”** after 2
+  minutes. After confirming, the roles swap: the backup becomes primary, the old
+  primary standby, the old standby backup. When those two return, they sync
+  first and never hand out alone.
+- While primary or standby can be reached, the button is locked.
+- The backup jumping in automatically comes in a later version.
+
+### Troubleshooting (failover)
+
+| Symptom | Cause | Remedy |
+|---|---|---|
+| A gateway cannot be chosen: “update needed (failover)” | Older gateway version | Update the gateway |
+| “self-test ‘Failover’ not passed” | HA hook missing or wrong clock | Look at the row “DHCP failover” in the self-test; update + `docker compose up -d dhcp`; switch NTP on |
+| Partner stays at “re-create the service ‘dhcp’” | The service `dhcp` is from the old image | Run `docker compose up -d dhcp` on that gateway |
+| “address lies in the DHCP range” | The gateway has an address from the range | Shrink the range or give the gateway an address outside it |
+| Partner stays at “waits for the primary” | The primary does not run with the failover yet | Wait a few minutes; check the primary's state |
+| **“Sync disturbed”**, both online, standby “hands out alone” | Port 8647/TCP blocked between the gateways | Firewall rule on both gateways, see above |
+| “Both gateways hand out addresses” | As above – they cannot reach each other | Open port 8647/TCP at once; if needed switch the failover off |
+| “certificate refused” | A gateway has a new certificate (new address, set up again) the partner does not know yet | Restart both gateways; if that does not help, switch the failover off and on again |
+| “clocks differ” / “sync ended” | NTP missing on a gateway | Switch NTP on, then `docker compose restart dhcp` on both |
+| After the primary failed, new devices get no address for 30 s | As designed: the standby waits 30 s before taking over | nothing to do |
+| The backup button is grey | Primary or standby can still be reached, or both have been gone for less than 2 minutes | wait; the reason is shown below the button |
+
+### FAQ about the failover
+
+**Do the devices notice when a gateway fails?** Hardly. They keep their
+address; only whoever needs a new one in the first 30 seconds waits briefly.
+
+**Why not let both answer at the same time (load balancing)?** DHCP creates
+hardly any load in a home network. Hot-standby is simpler and needs no split of
+the addresses.
+
+**Can I add more than three gateways?** One primary, one standby, one backup.
+Further gateways stay without a DHCP role.
+
+**What happens when a gateway is updated?** The gateway container restarts, Kea
+in the service `dhcp` keeps running – the failover notices nothing.
+
+**How do I switch the failover off?** Card “DHCP” › “Switch failover off”. The
+primary then hands out alone again; standby and backup stop. “Back to the home
+router” ends everything at once.
+
+**Which port, which software?** Port 8647/TCP between the gateways, ISC Kea with
+the HA hook (libdhcp_ha) in mode hot-standby.
 
 ## Reservations and guests
 
@@ -335,8 +499,8 @@ gateway starts its DHCP server only once the home router is silent.
 ### Can the home router step in as a standby when the gateway fails?
 
 No. A home router whose DHCP is off does not switch it back on by itself. The
-fallback is done by hand (one switch in the home router). With two gateways
-(later version) the second one steps in.
+fallback is done by hand (one switch in the home router). With two gateways the
+second one steps in – see the [failover](#with-two-or-more-gateways-failover).
 
 ### Do I need the backup line for this?
 
@@ -361,4 +525,5 @@ Notifications name no addresses.
 
 In [feature-home-dhcp.md](../feature-home-dhcp.md) (contract gateway ↔ server,
 Kea configuration, protections; German). The manual check is in the
-[test protocol](../testprotokoll-notleitung.md), part 3 (German).
+[test protocol](../testprotokoll-notleitung.md), part 3 (one gateway) and part 4
+(failover) (German).

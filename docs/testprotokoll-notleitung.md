@@ -5,7 +5,9 @@ kann – bevor du sie im Portal einschaltest (Teil 1, Schritte 1–8). Teil 2
 (Schritte 9–13) prüft die Bausteine der späteren Schritte: Weiterleiten mit NAT,
 schwebende Router-Adresse (VRRP), DHCP und wer heute Adressen vergibt. Teil 3
 (Schritte 14–21) prüft die Adressvergabe durch GateControl (DHCP-Rolle) – in einem
-Testnetz, einem eigenen VLAN oder mit einem einzelnen Testgerät. Es gehört zum Entwurf
+Testnetz, einem eigenen VLAN oder mit einem einzelnen Testgerät. Teil 4 (Schritte
+22–29) prüft den Ausfallschutz mit zwei Gateways (einen abschalten, Leases
+prüfen, Abgleich nach der Rückkehr). Es gehört zum Entwurf
 „Plattform-Tests vor dem Bau“ und ergänzt den Selbsttest des Gateways
 (Reiter „Notleitung & DHCP“ → „Was dieses Gateway kann“).
 
@@ -455,6 +457,162 @@ eine Adresse vom Heimrouter. Die Lease-Datei bleibt:
 docker compose exec dhcp ls -l /gc-dhcp/leases/
 ```
 
+## Teil 4: Ausfallschutz mit zwei Gateways (DHCP-HA)
+
+Ziel: zwei Gateways teilen sich die Adressvergabe (Kea hot-standby). Ein
+Gateway abschalten, prüfen, dass das andere übernimmt und die Leases hat;
+zurückschalten, prüfen, dass abgeglichen wird. Am sichersten wieder im
+**Testnetz (Weg A)** oder **VLAN (Weg B)** aus Teil 3.
+
+Voraussetzung: Teil 3 ist durch (ein Gateway vergibt, Schritt 19 ok), auf
+**beiden** Gateways läuft die Version mit Ausfallschutz und der Dienst `dhcp`
+wurde nach dem Update neu erstellt (`docker compose up -d dhcp`).
+
+Zusätzliche Platzhalter:
+
+| Platzhalter | Bedeutung | Beispiel (nur Beispiel!) |
+|---|---|---|
+| `<GW1>` | feste Adresse des ersten Gateways (primary) | `198.51.100.20` |
+| `<GW2>` | feste Adresse des zweiten Gateways (standby) | `198.51.100.21` |
+| `<MAC-NEU>` | MAC eines zweiten Testgeräts (oder des Testgeräts nach Wechsel) | `02:00:00:00:00:77` |
+
+## Schritt 22: Uhrzeit und Port 8647
+
+Auf **beiden** Gateways (Host):
+
+```sh
+date -u +%s
+# Synology/Linux mit systemd:
+timedatectl 2>/dev/null | grep -i synchron
+```
+
+Die beiden Zahlen dürfen höchstens ein paar Sekunden auseinanderliegen.
+
+Port 8647 zwischen den Gateways (auf `<GW1>`, Dienst `dhcp` läuft, Ausfallschutz
+noch aus):
+
+```sh
+docker compose exec dhcp node -e "require('net').createServer().listen(8647,'<GW1>',function(){console.log('LISTEN_OK');setTimeout(()=>process.exit(0),20000)})"
+```
+
+und gleichzeitig auf `<GW2>`:
+
+```sh
+docker compose exec dhcp node -e "const s=require('net').connect(8647,'<GW1>',()=>{console.log('CONNECT_OK');s.end()});s.on('error',e=>console.log('CONNECT_FAIL',e.code))"
+```
+
+**Erwartet:** `LISTEN_OK` und `CONNECT_OK`. `CONNECT_FAIL ETIMEDOUT` heißt:
+Firewall blockt (Synology: Systemsteuerung › Sicherheit › Firewall, Regel für
+Port 8647/TCP aus dem Heimnetz).
+
+**Melden:** Zeitabweichung in s, `CONNECT_OK` ja/nein, mit Firewall an/aus.
+
+## Schritt 23: Selbsttest „DHCP-Ausfallschutz“
+
+Reiter „Notleitung & DHCP“ › „Was dieses Gateway kann“ › „Erneut prüfen“ – auf
+beiden Gateways. **Erwartet:** Zeile „DHCP-Ausfallschutz“ mit Haken:
+„HA-Hook von Kea vorhanden und ladbar“, „Partner: noch keiner“, „Uhrzeit
+synchron“.
+
+```sh
+docker compose exec dhcp ls /usr/lib/kea/hooks/
+```
+
+**Erwartet:** `libdhcp_ha.so` und `libdhcp_lease_cmds.so`.
+
+## Schritt 24: Ausfallschutz einschalten
+
+Beim Gateway `<GW1>`: Karte „DHCP“ › „Ausfallschutz einrichten …“ › Standby =
+`<GW2>` › Speichern. Nach ein bis zwei Minuten:
+
+```sh
+# auf <GW1> und <GW2>
+docker compose logs --since 5m dhcp | grep -o 'HA_[A-Z_]*' | sort | uniq -c
+ls -l /var/lib/docker/volumes/*dhcp-data*/_data/ha/ 2>/dev/null || docker compose exec dhcp ls -l /gc-dhcp/ha/
+```
+
+**Erwartet:**
+- Karte: „Ausfallschutz aktiv“, `<GW1>` „antwortet“, `<GW2>` „bereit, bekommt
+  jede Lease“, Lease-Abgleich „läuft“, Zeitabweichung unter 1 s.
+- Im Protokoll u. a. `HA_STATE_TRANSITION`, `HA_SYNC_SUCCESSFUL` (auf `<GW2>`),
+  `HA_LEASES_SYNC_LEASE_PAGE_RECEIVED`.
+- `/gc-dhcp/ha/`: `cert.pem`, `key.pem`, `peers.pem`, alle `-rw-------`.
+- Das Testgerät aus Teil 3 behält seine Adresse.
+
+Prüfen, dass der Steuerkanal fremde Teilnehmer abweist (von einem dritten
+Rechner im Heimnetz):
+
+```sh
+curl -sk --max-time 5 https://<GW1>:8647/ -d '{"command":"ha-heartbeat"}' ; echo "RC=$?"
+```
+
+**Erwartet:** keine Antwort mit `"result"`, sondern ein TLS-Fehler (`RC=35`
+oder `56`): ohne Partner-Zertifikat kein Zugang.
+
+## Schritt 25: Leases auf beiden
+
+Testgerät neu verbinden (bzw. ein zweites Gerät), dann auf **beiden**:
+
+```sh
+docker compose exec dhcp sh -c "grep -i '<MAC-NEU>' /gc-dhcp/leases/kea-leases4.csv | tail -1"
+```
+
+**Erwartet:** dieselbe Adresse auf `<GW1>` und `<GW2>` (der standby bekommt jede
+Lease sofort).
+
+## Schritt 26: primary abschalten
+
+Auf `<GW1>`: `docker compose stop dhcp` (oder das Gerät ausschalten). Zeit
+nehmen.
+
+**Erwartet:**
+- nach ≈ 30 s: Karte bei `<GW1>`: „Adressvergabe übernommen von `<GW2>`“,
+  `<GW2>` „vergibt allein (partner-down)“; Mitteilung „Adressvergabe
+  übernommen“ (Thema „Netzwerk“).
+- Testgerät neu verbinden: Adresse von `<GW2>`:
+
+```sh
+# Linux
+sudo dhclient -r <TEST-IF>; sudo dhclient -v <TEST-IF> 2>&1 | grep -i 'DHCPACK\|from'
+```
+
+- Die Adresse ist dieselbe wie vorher (die Lease stand beim standby).
+- Keine Meldung „DHCP im Heimnetz ohne Server“.
+
+**Melden:** Sekunden bis zur Übernahme, Adresse gleich ja/nein.
+
+## Schritt 27: primary zurück – Abgleich
+
+Ein **neues** Gerät (oder `<MAC-NEU>`) holt sich bei `<GW2>` eine Adresse, solange
+`<GW1>` aus ist. Dann auf `<GW1>`: `docker compose start dhcp`.
+
+**Erwartet:**
+- `<GW1>`: `syncing` → `ready` → `hot-standby` (Karte), bis 60 s kurze Pause
+  der Adressvergabe; Mitteilung „Partner wieder da“.
+- Die Lease des neuen Geräts steht danach auch auf `<GW1>` (Befehl aus Schritt
+  25).
+- `<GW1>` antwortet wieder, `<GW2>` ist wieder „bereit“.
+
+## Schritt 28: Störungen (nur Weg A/B)
+
+1. **Steuerkanal blockiert:** auf `<GW2>` die Firewall-Regel für 8647
+   entfernen. **Erwartet:** nach etwa 2 Minuten „Abgleich gestört“, die Karte
+   zeigt „Beide Gateways vergeben Adressen“ bzw. `<GW2>` „vergibt allein“. Regel
+   wieder an → „Abgleich wieder in Ordnung“.
+2. **Uhrzeit:** auf `<GW2>` NTP aus und die Uhr um 2 Minuten verstellen.
+   **Erwartet:** Selbsttest „Uhrzeit weicht ab“, Meldung „Abgleich gestört“
+   (Uhrzeit), Kea beendet den Ausfallschutz (`terminated`). NTP wieder an,
+   `docker compose restart dhcp` auf beiden.
+3. **Beide aus** (`docker compose stop dhcp` auf beiden): nach 5 Minuten „DHCP im
+   Heimnetz ohne Server“. Mit backup: nach 2 Minuten wird der Knopf „Backup jetzt
+   einspringen lassen“ aktiv; nach dem Bestätigen vergibt der backup.
+
+## Schritt 29: Ausfallschutz aus
+
+Karte „DHCP“ › „Ausfallschutz ausschalten“. **Erwartet:** `<GW1>` vergibt allein
+(neu gestartet, ohne Hook), `<GW2>` stoppt Kea; die Warnung „ein Gateway“ ist
+wieder da. Danach Rückfall wie in Schritt 21, falls gewünscht.
+
 ## Rückmeldung (Vorlage)
 
 Bitte ohne echte Adressen zurückmelden – die Platzhalter reichen.
@@ -487,5 +645,13 @@ Schritt 18 Übernahme:   wartet ohne Alarm ja/nein ; DHCP läuft nach … s
 Schritt 19 Testgerät:   reserviert ja/nein ; Router/DNS ok ja/nein ; Lease …
 Schritt 20 Ausfälle:    fremder Server: Alarm/Blockade ja/nein ; Update ohne Pause ja/nein ; Neustart ok ja/nein ; Gateway aus: Meldung ja/nein
 Schritt 21 Rückfall:    PORT67_FREE ja/nein ; Gerät wieder vom Heimrouter ja/nein
+Schritt 22 Uhr/Port:    Abweichung … s ; CONNECT_OK ja/nein (Firewall an: …)
+Schritt 23 Selbsttest:  DHCP-Ausfallschutz Haken ja/nein ; Hook-Dateien da ja/nein
+Schritt 24 Einschalten: aktiv nach … s ; Zeitabweichung … ; Rechte 0600 ja/nein ; curl ohne Zertifikat abgelehnt ja/nein
+Schritt 25 Leases:      auf beiden gleich ja/nein
+Schritt 26 primary aus: Übernahme nach … s ; Adresse gleich ja/nein ; Meldung ja/nein
+Schritt 27 zurück:      Abgleich ja/nein ; neue Lease auch auf GW1 ja/nein ; Meldung „Partner wieder da“ ja/nein
+Schritt 28 Störungen:   Kanal: Meldung nach … ; Uhrzeit: Meldung/terminated ja/nein ; beide aus: Meldung ja/nein
+Schritt 29 aus:         GW1 allein ja/nein ; Warnung zurück ja/nein
 Besonderheiten:         …
 ```

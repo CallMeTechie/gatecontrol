@@ -106,6 +106,9 @@ const CATALOGUE = [
     { id: 'dhcp_alarm', types: ['dhcp_foreign', 'dhcp_down', 'dhcp_ok'] },
     { id: 'dhcp_warn', types: ['dhcp_no_static', 'dhcp_invalid'] },
     { id: 'dhcp_state', types: ['dhcp_started', 'dhcp_stopped'] },
+    // step 4 „Ausfallschutz“: a partner took over the address assignment / the partner is back (synced); the lease
+    // sync is disturbed (certificate, clock, blocked channel, both hand out) / fine again; the backup took over
+    { id: 'dhcp_ha', types: ['dhcp_ha_takeover', 'dhcp_ha_back', 'dhcp_ha_trouble', 'dhcp_ha_ok', 'dhcp_ha_backup'] },
   ] },
   // Hausalarm (docs/feature-wlan-guard.md): the WLAN guard of a gateway. wlan_attack = alarm "hoch" (radio
   // sensor and outage watcher both, critical); wlan_outage = alarm "mittel" (one stage alone: several watched
