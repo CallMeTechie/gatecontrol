@@ -24,6 +24,8 @@ const CORE_DEFAULTS = {
   ip_block: { priority: 'high', bundle_s: 300 },
   vpn_misuse: { priority: 'critical' },
   malware: { priority: 'high' },
+  // „Fernwartung per SSH“: every session on a gateway is news for every administrator
+  gateway_ssh: { priority: 'high' },
   // Every device connect/disconnect would ping every admin's phone: listed
   // in the inbox only, app push off until an admin turns it on.
   peer_connection: { priority: 'info', app: false },

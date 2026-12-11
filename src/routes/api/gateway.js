@@ -203,6 +203,11 @@ router.post('/heartbeat', express.json({ limit: '16kb' }), (req, res) => {
 
   gateways.handleHeartbeat(peerId, body);
 
+  // „Fernwartung per SSH“: the gateway reports its SSH host key — pinned (services/gatewaySsh/gateway.js)
+  try { require('../../services/gatewaySsh/gateway').onHeartbeat(peerId, body); } catch (err) {
+    logger.warn({ err: err.message, peerId }, 'gateway ssh host key not processed');
+  }
+
   // UPS status in the telemetry (phase 3a): a change to battery / back is a notice
   try { require('../../services/inetq').onHeartbeat(peerId, body); } catch (err) {
     logger.warn({ err: err.message, peerId }, 'UPS status not processed');

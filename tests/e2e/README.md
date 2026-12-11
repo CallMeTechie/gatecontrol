@@ -257,6 +257,13 @@ scenarios/41-gateway-house-lb.js „Lastverteilung (zwei Router-Adressen)“ ohn
                         aus den Heartbeats, „ein Gateway hält beide“ mit Meldung
                         „Adresse B übernommen von …“, „wieder bei …“, Rückfall (DHCP
                         alle auf A, B bleibt), hell/dunkel, 390 px
+scenarios/42-gateway-ssh.js „Fernwartung per SSH“ ohne Mocks: Einstellungen (aus →
+                        erlauben → „Jetzt erzeugen“, nur Fingerprint und öffentliche
+                        Zeile), Karte im Tab „Funktionen“ (Schalter, Config-Pull,
+                        Host-Key aus dem Heartbeat), „Terminal öffnen“ mit falscher und
+                        richtiger Bestätigung → Terminal-Seite des Kerns, Synology mit
+                        Zeile zum Kopieren, Pi-Assistent Schritt 2 (Standard „Kein SSH“),
+                        Erneuern → Abschließen → Widerrufen, hell/dunkel, 390 px
 ```
 
 ## Ablauf

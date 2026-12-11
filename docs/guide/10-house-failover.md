@@ -614,3 +614,5 @@ done, then set the new address B and switch it on again.
 In [feature-house-failover.md](../feature-house-failover.md), section 10 (the
 contract gateway ↔ server). The manual check is in the
 [test protocol](../testprotokoll-notleitung.md), part 6.
+
+Next: [chapter 11: Remote maintenance over SSH](11-remote-maintenance-ssh.md) – a terminal on the gateway, right in the portal.
