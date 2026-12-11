@@ -1062,7 +1062,71 @@ function buildEnvContent(row, apiToken, pushToken) {
     `WG_ALLOWED_IPS=10.8.0.1/32`,
     `WG_DNS=10.8.0.1`,
   ];
-  return lines.join('\n') + '\n';
+  return lines.concat(setupExtrasLines(row.setup_extras)).join('\n') + '\n';
+}
+
+// ─── Settings of the assistant for a Pi that pairs by code ────────────────
+// A Raspberry Pi with a LAN port is set up without a setup file: server address + setup code on
+// its setup page. What step 2 chose beyond that ("Erweitert": host name, time zone, SSH key;
+// Zigbee "Aus") is stored here and travels in the gateway.env of the pairing — the Pi image
+// (gatecontrol-start) takes it like settings.txt; a settings.txt on the card wins. GC_HOSTNAME is
+// the key every gateway already knows; the GC_PI_* keys an older image ignores.
+
+/** Validated → { hostname?, timezone?, ssh_key?, zigbee? } or throws { code: 'invalid', field }. */
+function normalizeSetupExtras(input) {
+  const kit = require('../../public/js/gateway-kit');
+  const o = input && typeof input === 'object' ? input : {};
+  const out = {};
+  const bad = (field) => { const e = new Error('invalid_setup_extras'); e.code = 'invalid'; e.field = field; throw e; };
+  const hostname = String(o.hostname == null ? '' : o.hostname).trim().toLowerCase();
+  if (hostname) { if (kit.checkHostname(hostname)) bad('hostname'); out.hostname = hostname; }
+  const timezone = String(o.timezone == null ? '' : o.timezone).trim();
+  if (timezone) {
+    let known = [];
+    try { known = Intl.supportedValuesOf('timeZone'); } catch { known = []; }
+    if (kit.checkTimezone(timezone, known)) bad('timezone');
+    out.timezone = timezone;
+  }
+  const ssh = String(o.ssh_key == null ? '' : o.ssh_key).trim();
+  if (ssh) {
+    if (kit.checkSshKey(ssh)) bad('ssh_key');
+    // type and key only: the comment is free text and has no use on the Pi
+    out.ssh_key = ssh.split(/\s+/).slice(0, 2).join(' ');
+  }
+  if (o.zigbee != null && o.zigbee !== '') {
+    if (o.zigbee !== 'auto' && o.zigbee !== 'off') bad('zigbee');
+    if (o.zigbee === 'off') out.zigbee = 'off';
+  }
+  return out;
+}
+
+/** Store (or clear with {}) the settings of a gateway → the stored object. */
+function setSetupExtras(peerId, input) {
+  const extras = normalizeSetupExtras(input);
+  const json = Object.keys(extras).length ? JSON.stringify(extras) : null;
+  const r = getDb().prepare('UPDATE gateway_meta SET setup_extras = ? WHERE peer_id = ?').run(json, peerId);
+  if (!r.changes) throw new Error('not_a_gateway');
+  return extras;
+}
+
+function setupExtrasOf(raw) {
+  if (!raw) return {};
+  try {
+    // stored only through setSetupExtras — checked again, a bad row adds nothing
+    return normalizeSetupExtras(JSON.parse(raw));
+  } catch { return {}; }
+}
+
+/** The gateway.env lines of the stored settings ([] without any). */
+function setupExtrasLines(raw) {
+  const x = setupExtrasOf(raw);
+  const lines = [];
+  if (x.hostname) lines.push(`GC_HOSTNAME=${x.hostname}`);
+  if (x.timezone) lines.push(`GC_PI_TIMEZONE=${x.timezone}`);
+  if (x.zigbee) lines.push(`GC_PI_ZIGBEE=${x.zigbee}`);
+  if (x.ssh_key) lines.push(`GC_PI_SSH_AUTHORIZED_KEY=${x.ssh_key}`);
+  if (!lines.length) return [];
+  return ['', '# Einstellungen aus dem Gateway-Assistenten (Raspberry Pi; settings.txt auf der Karte hat Vorrang)'].concat(lines);
 }
 
 /**
@@ -1073,7 +1137,7 @@ function buildEnvContent(row, apiToken, pushToken) {
 function buildEnvForPeer(peerId, apiToken, pushToken) {
   const db = getDb();
   const row = db.prepare(`
-    SELECT p.*, gm.api_port, gm.proxy_port FROM peers p
+    SELECT p.*, gm.api_port, gm.proxy_port, gm.setup_extras FROM peers p
     JOIN gateway_meta gm ON gm.peer_id = p.id
     WHERE p.id=? AND p.peer_type='gateway'
   `).get(peerId);
@@ -1088,7 +1152,7 @@ function buildEnvForPeer(peerId, apiToken, pushToken) {
 function rotateGatewayTokens(peerId) {
   const db = getDb();
   const row = db.prepare(`
-    SELECT p.*, gm.api_port, gm.proxy_port FROM peers p
+    SELECT p.*, gm.api_port, gm.proxy_port, gm.setup_extras FROM peers p
     JOIN gateway_meta gm ON gm.peer_id = p.id
     WHERE p.id=? AND p.peer_type='gateway'
   `).get(peerId);
@@ -1650,6 +1714,8 @@ module.exports = {
   PLATFORMS,
   normalizePlatform,
   setPlatform,
+  setSetupExtras,
+  setupExtrasLines,
   createGateway,
   getGatewayConfig,
   reserveRoutesFor,

@@ -2,8 +2,9 @@
 //
 //   1  name, location (Gateway-Standort: one of the list or "Neuer Standort …",
 //      created right before the gateway — docs/feature-gateway-locations.md), platform
-//   2  Raspberry Pi only: model, LAN/WLAN, Zigbee, advanced (host name, time
-//      zone, WLAN country, SSH key)
+//   2  Raspberry Pi only: model, Zigbee, advanced (host name, time zone, SSH
+//      key); a gateway runs on the LAN cable — only the Pi Zero 2 W (no LAN
+//      port) asks for its WLAN (name, password, country)
 //   →  "Gateway anlegen": POST /api/v1/peers { is_gateway, platform, location_id } —
 //      the same endpoint, rights, CSRF and licence checks as before (a new
 //      location first: POST /api/v1/gateway-locations)
@@ -13,11 +14,17 @@
 //      server address and a setup code (POST …/gateway-pairing-code, 10 min)
 //      on http://<address>:8642; the step goes on by itself once the code is
 //      redeemed. The file way (Synology package / gateway.env) stays one
-//      click away (state.way = 'file').
+//      click away (state.way = 'file'). A Pi with a LAN port the same way: image,
+//      Imager, LAN cable, its setup page (http://gatecontrol.local), server
+//      address + setup code ("Pi läuft – Code anzeigen", made only then: 10 min);
+//      no setup file — the settings of step 2 go to the server (PUT …/setup-extras)
+//      and travel in the gateway.env of the pairing. The Pi Zero 2 W: the setup
+//      file with its WLAN (gatecontrol-setup.zip), the code only with a USB LAN
+//      adapter (state.piCodeWay).
 //   4  live status (GET /api/v1/gateways/:id/setup-status, polled with
 //      back-off and on gc:gateway events)
 //
-// The WLAN password and the SSH key never leave the browser: settings.txt and
+// The WLAN password (Pi Zero 2 W) never leaves the browser: settings.txt and
 // the ZIP are made here (GCGatewayKit), the gateway.env comes from the server
 // (creation response, else POST …/gateway-env/rotate). The env lives only in
 // memory. Every name/host from the server goes in with textContent.
@@ -45,18 +52,17 @@
   function $(id) { return document.getElementById(id); }
   function show(node, on) { if (node) node.hidden = !on; }
 
-  var MODEL_DEVICE = { pi5: 'Raspberry Pi 5', pi4: 'Raspberry Pi 4', pi3bplus: 'Raspberry Pi 3', pizero2w: 'Raspberry Pi Zero 2 W' };
-  var MODEL_NAME = { pi5: 'Raspberry Pi 5', pi4: 'Raspberry Pi 4', pi3bplus: 'Raspberry Pi 3 B+', pizero2w: 'Raspberry Pi Zero 2 W' };
   var HELP_AFTER_MS = 10 * 60 * 1000;
 
   var state;
   function freshState() {
     return {
       step: 1, platform: null, peerId: null, name: '', locationId: '', newLoc: null, newLocId: null, created: false, createdAt: null,
-      env: null, everConnected: false, busy: false,
+      env: null, everConnected: false, redeemed: false, busy: false, piCodeShown: false, piCodeWay: false,
       // Synology/Linux: 'code' = setup page of the gateway, 'file' = download gateway.env (the way before)
       way: 'code', pair: null, cwTimer: null, cwPoll: null, cwDone: false,
-      pi: { model: 'pi4', net: 'lan', zigbee: 'auto', ssid: '', psk: '', hidden: false, hostname: '', hostnameDirty: false,
+      // modelKnown: chosen in step 2 (or remembered for this gateway) — else step 3 names no model
+      pi: { model: 'pi4', modelKnown: false, zigbee: 'auto', ssid: '', psk: '', hidden: false, hostname: '', hostnameDirty: false,
         tz: browserTz(), country: browserCountry(), ssh: '' },
       info: null, status: null, step4Since: 0, pollTimer: null, pollDelay: 3000, pairTimer: null, pairExpires: 0,
     };
@@ -294,13 +300,12 @@
   function fillStep2() {
     var p = state.pi;
     setRadio('gwz-model', p.model);
-    setRadio('gwz-net', p.net);
     setRadio('gwz-zigbee', p.zigbee);
     $('gwz-ssid').value = p.ssid;
     $('gwz-psk').value = p.psk;
     $('gwz-hidden').checked = !!p.hidden;
-    $('gwz-hostname').value = p.hostname;
     $('gwz-country').value = p.country;
+    $('gwz-hostname').value = p.hostname;
     $('gwz-ssh').value = p.ssh;
     var tz = $('gwz-tz');
     if (!tz.options.length) {
@@ -321,48 +326,83 @@
     if (state.step !== 2) return;
     var p = state.pi;
     $('gwz-model-hint').textContent = T('gwiz.model.' + p.model, '');
-    // The Zero 2 W has no LAN port.
-    var lan = overlay.querySelector('input[name="gwz-net"][value="lan"]');
-    if (lan) lan.disabled = p.model === 'pizero2w';
-    show($('gwz-wifi'), p.net === 'wifi');
+    // a gateway runs on the LAN cable — the Zero 2 W has no port: its WLAN (or a USB LAN adapter).
+    // Switching the model only shows/hides: what was typed stays.
+    var zero = p.model === 'pizero2w';
+    $('gwz-lan-note').textContent = zero ? T('gwiz.s2.lan_only_zero', '') : T('gwiz.s2.lan_only', '');
+    show($('gwz-wifi'), zero);
+  }
+  function isZero() { return state.pi.model === 'pizero2w'; }
+  // The model of step 2, remembered per gateway in this browser: "Einrichtung fortsetzen" and a
+  // reload (#setup/<id>) start at step 3 and still name the right Pi (nothing secret in it).
+  var MODEL_KEY = 'gc-gwiz-pi-model:';
+  function rememberModel() {
+    if (!state.peerId || !state.pi.modelKnown) return;
+    try { localStorage.setItem(MODEL_KEY + state.peerId, state.pi.model); } catch (e) { /* private mode */ }
+  }
+  function recallModel(id) {
+    var m = null;
+    try { m = localStorage.getItem(MODEL_KEY + id); } catch (e) { m = null; }
+    if (m && kit.piModelName(m)) { state.pi.model = m; state.pi.modelKnown = true; }
   }
   function readStep2() {
     var p = state.pi;
     p.model = radioValue('gwz-model') || p.model;
-    p.net = radioValue('gwz-net') || p.net;
-    if (p.model === 'pizero2w') p.net = 'wifi';
+    p.modelKnown = true;
+    rememberModel();
     p.zigbee = radioValue('gwz-zigbee') || p.zigbee;
     p.ssid = $('gwz-ssid').value;
     p.psk = $('gwz-psk').value;
     p.hidden = $('gwz-hidden').checked;
+    p.country = $('gwz-country').value.trim().toUpperCase();
     var hn = $('gwz-hostname').value.trim().toLowerCase();
     if (hn !== p.hostname) p.hostnameDirty = true;
     p.hostname = hn;
     p.tz = $('gwz-tz').value;
-    p.country = $('gwz-country').value.trim().toUpperCase();
     p.ssh = $('gwz-ssh').value.trim();
   }
   function settings() {
     var p = state.pi;
-    return kit.buildSettingsTxt({ hostname: p.hostname, zigbee: p.zigbee, timezone: p.tz, network: p.net, ssid: p.ssid, psk: p.psk,
-      country: p.country, hidden: p.hidden, sshKey: p.ssh, knownTimezones: knownTimezones() });
+    // WLAN only for the Pi Zero 2 W (no LAN port) — every other Pi runs on the LAN cable
+    return kit.buildSettingsTxt({ hostname: p.hostname, zigbee: p.zigbee, timezone: p.tz, network: isZero() ? 'wifi' : 'lan',
+      ssid: p.ssid, psk: p.psk, country: p.country, hidden: p.hidden, sshKey: p.ssh, knownTimezones: knownTimezones() });
   }
   function showSettingsErrors(errors) {
-    var map = { ssid: 'gwz-ssid', psk: 'gwz-psk', hostname: 'gwz-hostname', timezone: 'gwz-tz', country: 'gwz-country', sshKey: 'gwz-ssh' };
+    var map = { ssid: 'gwz-ssid', psk: 'gwz-psk', country: 'gwz-country', hostname: 'gwz-hostname', timezone: 'gwz-tz', sshKey: 'gwz-ssh' };
     Object.keys(map).forEach(function (k) { fieldError(map[k], errors[k] || null); });
     var first = Object.keys(map).find(function (k) { return errors[k]; });
     if (first) {
-      if (['hostname', 'timezone', 'country', 'sshKey'].indexOf(first) >= 0 && !(first === 'country' && state.pi.net !== 'wifi')) $('gwz-advanced').open = true;
-      if (first === 'country') $('gwz-advanced').open = true;
+      if (['hostname', 'timezone', 'sshKey'].indexOf(first) >= 0) $('gwz-advanced').open = true;
       $(map[first]).focus();
     }
     return !!first;
+  }
+  // The settings of step 2 a Pi gets with the pairing (no setup file): an own name (else it names
+  // itself gc-<name>), the time zone, the SSH key, Zigbee "Aus". Stored on the server, they go into
+  // the gateway.env the setup code hands out — the WLAN password never does.
+  function extrasBody() {
+    var p = state.pi;
+    return { hostname: p.hostnameDirty && p.hostname !== kit.suggestHostname(state.name) ? p.hostname : '',
+      timezone: p.tz, ssh_key: p.ssh, zigbee: p.zigbee };
+  }
+  function saveExtras() {
+    return api('PUT', '/api/v1/gateways/' + state.peerId + '/setup-extras', extrasBody()).then(function (d) {
+      if (d.ok) return true;
+      var map = { hostname: 'gwz-hostname', timezone: 'gwz-tz', ssh_key: 'gwz-ssh' };
+      if (d.field && map[d.field]) { go(2); $('gwz-advanced').open = true; fieldError(map[d.field], d.field === 'ssh_key' ? 'ssh_invalid' : d.field + '_invalid'); }
+      setError(T('gwiz.err.extras', 'Die Einstellungen konnten nicht gespeichert werden.'));
+      return false;
+    }).catch(function () { setError(T('gwiz.err.extras', 'Die Einstellungen konnten nicht gespeichert werden.')); return false; });
   }
   function step2Next() {
     readStep2();
     var s = settings();
     if (showSettingsErrors(s.errors || {})) return;
-    if (state.created) { go(3); return; }
+    if (state.created) {
+      state.busy = true; render();
+      saveExtras().then(function (ok) { state.busy = false; if (ok) go(3); else render(); });
+      return;
+    }
     createGateway();
   }
 
@@ -403,11 +443,15 @@
       state.platformLocked = true;
       state.peerId = d.peer.id;
       state.createdAt = Date.now();
+      rememberModel();
       state.env = d.gateway && d.gateway.envContent ? d.gateway.envContent : null;
       // A reload continues here (#setup/<id>) instead of creating a second one.
       try { history.replaceState(null, '', location.pathname + location.search + '#setup/' + d.peer.id); } catch (e) { /* ignore */ }
       notifyList();
-      go(3);
+      if (state.platform !== 'rpi') { go(3); return; }
+      // the Pi: the settings of step 2 for the pairing (the gateway exists — a failure stays on step 2 with "Weiter")
+      state.busy = true;
+      saveExtras().then(function (ok) { state.busy = false; if (ok) go(3); else { state.step = 2; render(); } });
     }).catch(function (err) {
       state.busy = false;
       if (err && err.loc) {
@@ -425,7 +469,8 @@
   /** gateway.env: from the creation response, else new tokens (asks first when the gateway already ran). */
   function ensureEnv() {
     if (state.env) return Promise.resolve(state.env);
-    var ask = state.everConnected
+    // a redeemed setup code gave the gateway its key: a new file would take it away again
+    var ask = state.everConnected || state.redeemed
       ? D.confirm({ message: T('gwiz.rotate_confirm', ''), danger: true, okLabel: T('gwiz.rotate_ok', 'Neu erzeugen') })
       : Promise.resolve(true);
     return ask.then(function (ok) {
@@ -442,7 +487,7 @@
   // ── Step 3 ──
   function enterStep3() {
     if (state.platform === 'proxmox') loadPairing();
-    if (way() === 'code') { loadCode(); startCodePoll(); }
+    if (codeOn()) { loadCode(); startCodePoll(); }
   }
   function fmtMB(n) { return n ? Math.round(n / 1048576) + ' MB' : ''; }
   // "Ausführliche Anleitung im Handbuch" of every platform: the handbook of the
@@ -467,8 +512,11 @@
     var info = state.info || {};
     if (state.platform === 'rpi') {
       var p = state.pi;
-      $('gwz-pi-need').textContent = T('gwiz.pi.need', '', { model: MODEL_NAME[p.model] || 'Raspberry Pi' });
-      $('gwz-pi-imager-device').textContent = MODEL_DEVICE[p.model] || 'Raspberry Pi';
+      // the model of step 2 and its name in the Imager; unknown (an older set-up): no guess
+      var known = p.modelKnown && kit.piModelName(p.model);
+      $('gwz-pi-need').textContent = T('gwiz.pi.need', '', { model: known ? kit.piModelName(p.model) : T('gwiz.pi.model_any', 'Raspberry Pi') });
+      $('gwz-pi-imager-device').textContent = known ? kit.piImagerDevice(p.model) : T('gwiz.pi.imager_device_any', 'dein Modell');
+      $('gwz-pi-imager-note').textContent = known ? T('gwiz.pi.imager_note_' + p.model, '') : T('gwiz.pi.imager_note_any', '');
       var a = $('gwz-pi-image');
       var img = info.rpi_image;
       if (img && img.url) {
@@ -484,11 +532,12 @@
       $('gwz-imager-url').textContent = info.imager_repo_url || kit.IMAGER_REPO_URL;
       var sum = $('gwz-pi-summary');
       if (sum) {
-        var bits = [p.net === 'wifi' ? T('gwiz.pi.sum_wifi', 'WLAN „{{ssid}}“', { ssid: p.ssid }) : T('gwiz.s2.net_lan', 'LAN-Kabel'),
+        var bits = [T('gwiz.pi.sum_wifi', 'WLAN „{{ssid}}“', { ssid: p.ssid }),
           T('gwiz.pi.sum_zigbee_' + p.zigbee, 'Zigbee'), p.hostname || kit.suggestHostname(state.name)];
         if (p.ssh) bits.push(T('gwiz.pi.sum_ssh', 'SSH mit Schlüssel'));
         $('gwz-pi-summary-text').textContent = bits.join(' · ');
       }
+      renderPiWay();
     }
     if (way() === 'code') { renderCodeWay(); return; }
     if (state.platform === 'synology') {
@@ -499,6 +548,43 @@
       $('gwz-linux-net-hint').textContent = T('gwiz.linux.net_hint_' + net, '');
       $('gwz-linux-update').href = '/api/v1/gateways/' + state.peerId + '/update-sh';
     }
+  }
+
+  // Step 3 of the Pi by its model: a Pi with a LAN port pairs by code (no file); the Pi Zero 2 W
+  // gets the setup file with its WLAN, the code only with a USB LAN adapter (state.piCodeWay).
+  function piExtrasNamed() {
+    var p = state.pi;
+    var x = extrasBody();
+    var names = [];
+    if (x.hostname) names.push(T('gwiz.pi.extra_hostname', 'Gerätename {{v}}', { v: x.hostname }));
+    if (p.tz && p.tz !== 'Europe/Berlin') names.push(T('gwiz.pi.extra_timezone', 'Zeitzone {{v}}', { v: p.tz }));
+    if (p.ssh) names.push(T('gwiz.pi.extra_ssh', 'SSH-Schlüssel'));
+    if (p.zigbee === 'off') names.push(T('gwiz.pi.extra_zigbee_off', 'Zigbee aus'));
+    return names;
+  }
+  function andList(items) {
+    if (items.length < 2) return items.join('');
+    return items.slice(0, -1).join(', ') + T('gwiz.pi.and', ' und ') + items[items.length - 1];
+  }
+  function renderPiWay() {
+    var zero = isZero();
+    var note = $('gwz-pi-way-note');
+    var extras = zero ? [] : piExtrasNamed();
+    note.textContent = zero ? T('gwiz.pi.way_zero', '')
+      : (extras.length ? T('gwiz.pi.way_extras', '', { list: andList(extras) }) : '');
+    show(note, !!note.textContent);
+    show($('gwz-pi-file-step'), zero);
+    $('gwz-pi-start-title').textContent = T(zero ? 'gwiz.pi.start_title_zero' : 'gwiz.pi.start_title', '');
+    $('gwz-pi-start-text').textContent = T(zero ? 'gwiz.pi.start_text_zero' : 'gwiz.pi.start_text', '');
+    var codeWay = !zero || state.piCodeWay;
+    show($('gwz-pi-file-fail'), !codeWay);
+    overlay.querySelectorAll('.gwz-pi-code-li').forEach(function (li) { li.hidden = !codeWay; });
+    show($('gwz-pc-show-row'), !state.piCodeShown);
+    show($('gwz-pc-box'), !!state.piCodeShown);
+    $('gwz-pi-trouble-title').textContent = T(zero ? 'gwiz.pi.trouble_title_zero' : 'gwiz.pi.trouble_title', '');
+    $('gwz-pi-trouble-1').textContent = T(zero ? 'gwiz.pi.trouble_zero_1' : 'gwiz.pi.trouble_lan_1', '');
+    $('gwz-pi-trouble-2').textContent = T(zero ? 'gwiz.pi.trouble_zero_2' : 'gwiz.pi.trouble_lan_2', '');
+    if (state.piCodeShown) renderCode();
   }
 
   function downloadPiSetup() {
@@ -528,6 +614,9 @@
   }
 
   // ── Step 3, Synology/Linux through the setup page of the gateway ──
+  // (and the Pi behind "Pi zeigt „Mit GateControl verbinden“?": the same code in its own fields)
+  function codeOn() { return way() === 'code' || (state.platform === 'rpi' && state.piCodeShown); }
+  function codeEl(s) { return $((state.platform === 'rpi' ? 'gwz-pc-' : 'gwz-cw-') + s); }
   function cwNet() { return state.platform === 'linux' ? (radioValue('gwz-cw-net') || 'host') : 'host'; }
   function cwCompose() { return kit.buildCompose({ platform: state.platform, network: cwNet() }); }
   function renderCodeWay() {
@@ -555,14 +644,14 @@
   }
   function renderCode() {
     var p = state.pair;
-    $('gwz-cw-server').textContent = p ? p.server : '…';
-    $('gwz-cw-code').textContent = p ? p.code : T('gwiz.pve.generating', 'Wird erzeugt …');
+    codeEl('server').textContent = p ? p.server : '…';
+    codeEl('code').textContent = p ? p.code : T('gwiz.pve.generating', 'Wird erzeugt …');
     tickCode();
-    $('gwz-cw-wait').classList.toggle('done', !!state.cwDone);
-    $('gwz-cw-wait-text').textContent = state.cwDone ? T('gwiz.cw.redeemed', '') : T('gwiz.cw.wait', '');
+    codeEl('wait').classList.toggle('done', !!state.cwDone);
+    codeEl('wait-text').textContent = state.cwDone ? T('gwiz.cw.redeemed', '') : T('gwiz.cw.wait', '');
   }
   function tickCode() {
-    var el = $('gwz-cw-countdown');
+    var el = codeEl('countdown');
     var p = state.pair;
     if (!p) { el.textContent = ''; return; }
     var ms = p.expiresAt - Date.now();
@@ -577,8 +666,8 @@
     renderCode();
     var id = state.peerId;
     api('POST', '/api/v1/peers/' + id + '/gateway-pairing-code', {}).then(function (d) {
-      if (!state || state.peerId !== id || state.step !== 3 || way() !== 'code') return;
-      if (!d.ok || !d.code) { $('gwz-cw-code').textContent = '—'; setError(d.error || T('gwiz.err.generic', 'Das hat nicht geklappt.')); return; }
+      if (!state || state.peerId !== id || state.step !== 3 || !codeOn()) return;
+      if (!d.ok || !d.code) { codeEl('code').textContent = '—'; setError(d.error || T('gwiz.err.generic', 'Das hat nicht geklappt.')); return; }
       // a server before the two fields: CODE@host
       var server = d.server || String(d.token || '').split('@')[1] || location.host;
       state.pair = { code: d.code, server: server, expiresAt: d.expiresAt };
@@ -593,22 +682,25 @@
     state.cwPoll = setTimeout(pollCode, 3000);
   }
   function pollCode() {
-    if (!state || !isOpen() || state.step !== 3 || way() !== 'code') return;
+    if (!state || !isOpen() || state.step !== 3 || !codeOn()) return;
     var id = state.peerId;
     var pair = state.pair;
     api('GET', '/api/v1/gateways/' + id + '/setup-status').then(function (d) {
       // only the answer for the code on screen; one "redeemed" is enough (a live event can ask twice)
-      if (!state || state.peerId !== id || state.step !== 3 || way() !== 'code' || state.pair !== pair || state.cwDone) return;
+      if (!state || state.peerId !== id || state.step !== 3 || !codeOn() || state.pair !== pair || state.cwDone) return;
       var pr = d.ok && d.gateway && d.gateway.pairing;
       if (pr && pair && pr.consumed_at && pr.expires_at === pair.expiresAt) {
         state.cwDone = true;
+        // redeeming rotated the tokens: the gateway.env of the creation is no longer valid
+        state.env = null;
+        state.redeemed = true;
         state.status = d.gateway;
         renderCode();
         // kept in cwPoll: leaving step 3 (stopCode) cancels it — no late jump to step 4 after "Anleitung nochmal"
         if (state.cwPoll) clearTimeout(state.cwPoll);
         state.cwPoll = setTimeout(function () {
           if (state) state.cwPoll = null;
-          if (state && state.peerId === id && state.step === 3 && way() === 'code' && state.pair === pair && isOpen()) go(4);
+          if (state && state.peerId === id && state.step === 3 && codeOn() && state.pair === pair && isOpen()) go(4);
         }, 1200);
         return;
       }
@@ -808,8 +900,9 @@
     $('gwz-loc-more').open = false;
     fieldError('gwz-loc-name', null);
     show($('gwz-platform-err'), false);
-    ['gwz-ssid', 'gwz-psk', 'gwz-hostname', 'gwz-tz', 'gwz-country', 'gwz-ssh'].forEach(function (id) { fieldError(id, null); });
+    ['gwz-ssid', 'gwz-psk', 'gwz-country', 'gwz-hostname', 'gwz-tz', 'gwz-ssh'].forEach(function (id) { fieldError(id, null); });
     $('gwz-advanced').open = false;
+    $('gwz-pi-trouble').open = false;
     var msg = $('gwz-smarthome-msg'); if (msg) { delete msg.dataset.keep; msg.textContent = ''; msg.hidden = true; }
     setError('');
   }
@@ -840,6 +933,7 @@
         state.platform = g.platform;
         state.platformLocked = !!g.platform;
         state.pi.hostname = kit.suggestHostname(g.name);
+        recallModel(state.peerId);
         state.locationId = g.location_id ? String(g.location_id) : '';
         $('gwz-name').value = g.name;
         if (state.platform) go(3);
@@ -873,7 +967,10 @@
     if (e.target.closest('#gwz-pve-regen')) { loadPairing(); return; }
     var wy = e.target.closest('[data-gwz-way]');
     if (wy) { state.way = wy.getAttribute('data-gwz-way') === 'file' ? 'file' : 'code'; go(3); return; }
-    if (e.target.closest('#gwz-cw-regen')) { setError(''); loadCode(); startCodePoll(); return; }
+    if (e.target.closest('#gwz-cw-regen') || e.target.closest('#gwz-pc-regen')) { setError(''); loadCode(); startCodePoll(); return; }
+    // the Pi: the code only once the Pi runs (it lasts 10 minutes)
+    if (e.target.closest('#gwz-pc-show')) { setError(''); state.piCodeShown = true; render(); loadCode(); startCodePoll(); return; }
+    if (e.target.closest('#gwz-pi-code-way')) { state.piCodeWay = true; render(); var sb = $('gwz-pc-show'); if (sb && sb.offsetParent) sb.focus(); return; }
     if (e.target.closest('#gwz-cw-download')) { saveBlob(new Blob([cwCompose()], { type: 'text/yaml' }), 'docker-compose.yml'); return; }
     if (e.target.closest('#gwz-cw-package')) { downloadPackage(); return; }
     if (e.target.closest('#gwz-smarthome')) { connectSmarthome(); return; }
@@ -897,7 +994,7 @@
       renderStep1();
       if (e.target.value === 'new') $('gwz-loc-name').focus();
     }
-    else if (n === 'gwz-model' || n === 'gwz-net' || n === 'gwz-zigbee') { readStep2(); renderStep2(); }
+    else if (n === 'gwz-model' || n === 'gwz-zigbee') { readStep2(); renderStep2(); }
     else if (n === 'gwz-linux-net' || n === 'gwz-cw-net') renderStep3();
   });
   $('gwz-back').addEventListener('click', function () {
@@ -937,7 +1034,7 @@
   });
   var evDeb = null;
   function onLive() {
-    if (state && state.step === 3 && isOpen() && way() === 'code') {
+    if (state && state.step === 3 && isOpen() && codeOn()) {
       if (state.cwDone) return; // redeemed: the step goes on by itself already
       if (state.cwPoll) clearTimeout(state.cwPoll);
       state.cwPoll = setTimeout(pollCode, 600);

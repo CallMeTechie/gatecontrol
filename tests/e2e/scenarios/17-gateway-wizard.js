@@ -3,7 +3,10 @@
 // Gateways › "Gateway hinzufügen" (docs/feature-gateway-wizard.md): the
 // waiting cards of the seeded gateways (never reported), the assistant for a
 // Raspberry Pi (field checks, licence refusal from the real API, creation,
-// gatecontrol-setup.zip built in the browser — downloaded, unpacked, checked),
+// Pi Zero 2 W with its WLAN — gatecontrol-setup.zip built in the browser, downloaded,
+// unpacked, checked; switching the model keeps the input; then a Pi 3 B+ — Imager
+// device "Raspberry Pi 3", no setup file, the settings of step 2 to the server,
+// "Pi läuft – Code anzeigen", a new code, redeemed → step 4 by itself),
 // the live status (first a real, then a mocked "connected" status with
 // hardware + RaspBee II), "Fertig" → detail view; "Einrichtung fortsetzen"
 // on an older gateway → platform Synology → the set-up through the setup page
@@ -109,10 +112,23 @@ module.exports = (ctx) => {
       // ── Step 2 (Pi) ──
       step('Pi → step 2 "Raspberry Pi einstellen"', await stepShown(page, 2));
       step('host name prefilled from the name', (await page.inputValue('#gwz-hostname').catch(() => '')) === 'gc-pi-e2e');
-      await page.click('#gwz-overlay label:has(input[name="gwz-net"][value="wifi"])');
-      step('WLAN shows SSID + password', await visible(page, '#gwz-ssid') && await visible(page, '#gwz-psk'));
+      // a Pi with a LAN port: LAN cable only, no WLAN fields
+      step('Pi 4 (default): "needs a LAN cable", no network choice and no WLAN fields',
+        !(await page.isVisible('#gwz-ssid')) && !(await page.$('input[name="gwz-net"]'))
+        && /LAN/.test(await page.textContent('#gwz-lan-note')));
+      // the Pi Zero 2 W has no LAN port: its WLAN goes into the setup file
+      await page.click('#gwz-overlay label:has(input[name="gwz-model"][value="pizero2w"])');
+      step('Pi Zero 2 W: WLAN name, password and country, the USB LAN adapter as an option',
+        await visible(page, '#gwz-ssid') && await visible(page, '#gwz-psk') && await visible(page, '#gwz-country')
+        && /USB/.test(await page.textContent('#gwz-lan-note')));
       await page.fill('#gwz-ssid', 'E2E-WLAN #1');
       await page.fill('#gwz-psk', 'short');
+      // switching the model keeps what was typed
+      await page.click('#gwz-overlay label:has(input[name="gwz-model"][value="pi3bplus"])');
+      step('another model hides the WLAN fields at once', await until(page, () => document.getElementById('gwz-wifi').hidden));
+      await page.click('#gwz-overlay label:has(input[name="gwz-model"][value="pizero2w"])');
+      step('… and back on the Zero the input is still there', await visible(page, '#gwz-ssid')
+        && (await page.inputValue('#gwz-ssid')) === 'E2E-WLAN #1' && (await page.inputValue('#gwz-psk')) === 'short');
       await page.click('#gwz-next');
       step('PSK 8–63 checked in the browser', await visible(page, '#gwz-psk-err'));
       await page.fill('#gwz-psk', 'geheim-e2e-123');
@@ -173,6 +189,14 @@ module.exports = (ctx) => {
       step('Imager repository URL: from the update source, only copied ("Copy address"), never shown',
         imager.text === 'https://dl.activ8.dev/callmetechie/gatecontrol-gateway/latest/gatecontrol-rpi-imager.json' && imager.hidden === true && !imager.shown
         && /Copy address|Adresse kopieren/.test(imager.btn || ''), JSON.stringify(imager));
+      const piText = () => page.evaluate(() => ({
+        device: document.getElementById('gwz-pi-imager-device').textContent, note: document.getElementById('gwz-pi-imager-note').textContent,
+        need: document.getElementById('gwz-pi-need').textContent, file: !document.getElementById('gwz-pi-file-step').hidden,
+        code: [...document.querySelectorAll('.gwz-pi-code-li')].every((li) => !li.hidden), fail: !document.getElementById('gwz-pi-file-fail').hidden,
+      }));
+      const z = await piText();
+      step('Pi Zero 2 W: Imager device "Raspberry Pi Zero 2 W", the setup file is the way, the code only with a USB LAN adapter',
+        z.device === 'Raspberry Pi Zero 2 W' && /Zero 2 W/.test(z.need) && z.file && !z.code && z.fail, JSON.stringify(z));
       const zip = await download(page, '#gwz-pi-setup');
       let entries = [];
       try { entries = unzip(zip.data); } catch (e) { step('gatecontrol-setup.zip unpacks', false, String(e)); }
@@ -185,10 +209,58 @@ module.exports = (ctx) => {
         && /^WIFI_SSID=E2E-WLAN #1$/m.test(settings) && /^WIFI_PSK=geheim-e2e-123$/m.test(settings)
         && /^WIFI_COUNTRY=[A-Z]{2}$/m.test(settings) && /^WIFI_HIDDEN=0$/m.test(settings) && settings.includes('SSH_AUTHORIZED_KEY=' + key), settings);
       await theme(page, 'dark');
-      await shot(page, 'gwz-step3-pi-dark');
+      await shot(page, 'gwz-step3-pi-zero-dark');
+
+      // ── a Pi with a LAN port: back to the settings, Pi 3 B+, the way by setup code ──
+      let extrasBody = null;
+      page.on('request', (r) => { if (r.method() === 'PUT' && r.url().endsWith(`/api/v1/gateways/${GW.nas}/setup-extras`)) extrasBody = r.postDataJSON(); });
+      await page.click('#gwz-pi-edit');
+      step('"ändern" → step 2 with the settings', await stepShown(page, 2) && (await page.inputValue('#gwz-ssid')) === 'E2E-WLAN #1');
+      await page.click('#gwz-overlay label:has(input[name="gwz-model"][value="pi3bplus"])');
+      await page.click('#gwz-overlay label:has(input[name="gwz-zigbee"][value="off"])');
+      await page.click('#gwz-next');
+      step('Pi 3 B+ → step 3; the settings of step 2 go to the server for the pairing (no WLAN password)',
+        await stepShown(page, 3, 'rpi') && await until(page, () => true) && !!extrasBody && extrasBody.zigbee === 'off'
+        && extrasBody.ssh_key === key && !JSON.stringify(extrasBody).includes('geheim'), JSON.stringify(extrasBody));
+      const l = await piText();
+      step('Pi 3 B+: Imager device "Raspberry Pi 3" (with the note), no setup file, the setup page and the code',
+        l.device === 'Raspberry Pi 3' && /3 B\+/.test(l.note) && /Raspberry Pi 3 B\+/.test(l.need) && !l.file && l.code && !l.fail, JSON.stringify(l));
+      step('the setup page of the Pi: gatecontrol.local and the address from the router (port 8642)',
+        await page.evaluate(() => { const li = document.querySelector('.gwz-pi-code-li'); return /gatecontrol\.local/.test(li.textContent) && /:8642/.test(li.textContent); }));
+      step('the extras travel with the pairing (note names SSH key and Zigbee off)', /SSH/.test(await page.textContent('#gwz-pi-way-note')));
+      step('no code before "Pi läuft – Code anzeigen" (it lasts 10 minutes)', await visible(page, '#gwz-pc-show') && !(await page.isVisible('#gwz-pc-box')));
+      await page.click('#gwz-pc-show');
+      await until(page, (re) => new RegExp(re).test(document.getElementById('gwz-pc-code').textContent), CODE_RE.source);
+      const pc = await page.evaluate(() => ({ server: document.getElementById('gwz-pc-server').textContent, code: document.getElementById('gwz-pc-code').textContent,
+        left: document.getElementById('gwz-pc-countdown').textContent }));
+      step('server address and setup code with copy buttons and countdown', pc.server === SERVER && CODE_RE.test(pc.code) && /\d:\d\d/.test(pc.left)
+        && await page.$$eval('[data-gwz-copy="gwz-pc-server"], [data-gwz-copy="gwz-pc-code"]', (b) => b.length === 2), JSON.stringify([pc.server, pc.left]));
+      await page.click('#gwz-pc-regen');
+      await until(page, (old) => { const t = document.getElementById('gwz-pc-code').textContent; return t !== old && /^[A-F0-9]{4}-/.test(t); }, pc.code);
+      const pc2 = await page.textContent('#gwz-pc-code');
+      step('"Neuen Code erzeugen": another code, the one before is gone', CODE_RE.test(pc2) && pc2 !== pc.code
+        && (await page.request.post(BASE + '/api/v1/gateway/pair', { data: { code: pc.code } })).status() === 400);
+      await theme(page, 'light');
+      await shot(page, 'gwz-step3-pi-lan-light');
+      await page.$eval('#gwz-overlay .gwz-body', (b) => { b.scrollTop = b.scrollHeight; });
+      await shot(page, 'gwz-step3-pi-lan-code-light');
+      await page.setViewportSize({ width: 390, height: 844 });
+      const ovPi = await overflow(page);
+      step('390 px: no horizontal scrolling in the Pi step', ovPi <= 0, `overflow ${ovPi}px`);
+      await shot(page, 'gwz-step3-pi-lan-390-light');
+      await page.setViewportSize({ width: 1440, height: 1000 });
+      await theme(page, 'dark');
+      // the Pi redeems the code on its setup page: the env carries the settings, the assistant goes on by itself
+      const piPair = await page.request.post(BASE + '/api/v1/gateway/pair', { data: { code: pc2 } });
+      const piEnv = piPair.status() === 200 ? (await piPair.json()).envContent : '';
+      step('redeemed by the Pi → gateway.env with Zigbee off and the SSH key', /^GC_PI_ZIGBEE=off$/m.test(piEnv) && /^GC_PI_SSH_AUTHORIZED_KEY=ssh-ed25519 /m.test(piEnv));
+      await page.evaluate(() => document.dispatchEvent(new CustomEvent('gc:gateway', { detail: {} })));
 
       // ── Step 4: real status first, then a mocked "connected" one ──
-      await page.click('#gwz-next');
+      step('the assistant goes on by itself once the code is redeemed (step 4)', await stepShown(page, 4) || await until(page, () => {
+        const sec = [...document.querySelectorAll('#gwz-overlay .gwz-step')].filter((x) => !x.hidden);
+        return sec.length === 1 && sec[0].dataset.step === '4';
+      }, null, 12000));
       step('step 4: created ✓, waiting for the first contact',
         await stepShown(page, 4) && await until(page, () => document.querySelector('[data-check="created"]').dataset.state === 'done'
           && document.querySelector('[data-check="contact"]').dataset.state === 'wait'));

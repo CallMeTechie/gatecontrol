@@ -507,6 +507,24 @@ router.put('/:id/platform', (req, res) => {
 });
 
 /**
+ * PUT /api/v1/gateways/:id/setup-extras { hostname?, timezone?, ssh_key?, zigbee? } — what step 2 of
+ * the assistant chose for a Raspberry Pi that pairs by setup code (no setup file). Goes into the
+ * gateway.env of the pairing (services/gateways.js setupExtrasLines). {} clears it.
+ */
+router.put('/:id/setup-extras', (req, res) => {
+  const row = _gatewayIdOr404(req, res);
+  if (!row) return;
+  try {
+    const extras = require('../../services/gateways').setSetupExtras(row.id, req.body || {});
+    res.json({ ok: true, extras: { hostname: extras.hostname || null, timezone: extras.timezone || null, ssh_key: !!extras.ssh_key, zigbee: extras.zigbee || 'auto' } });
+  } catch (err) {
+    if (err.code === 'invalid') return res.status(400).json({ ok: false, error: 'invalid', field: err.field });
+    logger.error({ error: err.message, peerId: row.id }, 'Failed to store the setup settings of a gateway');
+    res.status(500).json({ ok: false, error: req.t('common.error') });
+  }
+});
+
+/**
  * Synology set-up package gatecontrol-gateway-nas.zip (compose, config/gateway.env,
  * update.sh). The env needs plaintext tokens, which the server only has at
  * creation — so this rotates them, like "gateway.env herunterladen"
