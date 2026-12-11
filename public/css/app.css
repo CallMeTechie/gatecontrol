@@ -10767,3 +10767,54 @@ a.gwp-mrow-n{color:var(--teal)}
   .kr-qr{grid-template-columns:1fr}
   .kr-mix{grid-template-columns:1fr}
 }
+/* Fernwartung per SSH of a gateway (services/gatewaySsh): "SSH · <gateway> · gcadmin" in the terminal's toolbar */
+.rterm-gw { font-family: var(--font-mono); font-size: 11px; font-weight: 600; color: #d7dde4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+/* Pi-Assistent › Erweitert › „SSH-Schlüssel für Fernwartung“ (partials/gateway-ssh-choice.njk) */
+.gwz-sshc { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.gwz-sshc-l { font-size: 13px; font-weight: 600; color: var(--text); padding: 0; margin-bottom: 2px; }
+.gwz-sshc-opt { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border: 1px solid var(--line-2); border-radius: var(--r-sm); cursor: pointer; font-size: 13px; }
+.gwz-sshc-opt:has(input:checked) { border-color: var(--teal); background: color-mix(in srgb, var(--teal) 7%, transparent); }
+.gwz-sshc-opt input { margin-top: 3px; accent-color: var(--teal); }
+.gwz-sshc-t { display: flex; flex-direction: column; gap: 3px; min-width: 0; color: var(--text); }
+.gwz-sshc-t .gwz-d { font-weight: 400; color: var(--text-2); }
+.gwz-sshc-dis { opacity: .6; cursor: not-allowed; }
+.gwz-sshc-key { font-family: var(--font-mono); font-size: 12px; word-break: break-all; }
+.gwz-sshc-new { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 0 12px 4px 38px; font-size: 12.5px; }
+.gwz-sshc-new[hidden], .gwz-sshc-ownkey[hidden] { display: none; }
+.gwz-sshc-ownkey { padding-left: 26px; }
+.gwz-sshc-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+/* Gateway › Funktionen › „Fernwartung per SSH“ (gateway-ssh.js) */
+.gwssh-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.gwssh-row-t { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.gwssh-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 14px; margin: 4px 0; font-size: 13px; }
+.gwssh-facts dt { color: var(--text-2); }
+.gwssh-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.gwssh-line { margin: 0; padding: 10px 12px; border-radius: var(--r-sm); border: 1px solid var(--line-2); background: var(--surface-2, var(--surface)); font-size: 12px; white-space: pre-wrap; word-break: break-all; }
+.gwssh-userrow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.gwssh-userrow .form-input { max-width: 220px; }
+.gwssh-checks { list-style: none; margin: 0 0 8px; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.gwssh-check { display: flex; align-items: center; gap: 8px; }
+.gwssh-check-ok svg { color: var(--green); }
+.gwssh-check-warn svg { color: var(--amber); }
+.gwssh-how { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+.gwssh-code { max-width: 160px; letter-spacing: .2em; font-family: var(--font-mono); }
+.gwssh-hk code { word-break: break-all; }
+@media (max-width: 600px) { .gwssh-facts { grid-template-columns: 1fr; } .gwssh-facts dd { margin-bottom: 6px; } }
+/* Einstellungen › Fernwartung per SSH (settings-gateway-ssh.js) */
+.gssh-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 14px; margin: 10px 0; font-size: 13px; }
+.gssh-fact { display: contents; }
+.gssh-fact-l { color: var(--pg-muted, var(--text-2)); }
+.gssh-fact-v { min-width: 0; overflow-wrap: anywhere; }
+.gssh-pub { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; font-size: 13px; }
+.gssh-pubkey { flex: 1 1 260px; min-width: 0; word-break: break-all; font-size: 12px; }
+.gssh-gws { margin: 6px 0; }
+.gssh-gw { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 0; }
+.gssh-acts, .gssh-new { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0 4px; }
+@media (max-width: 600px) { .gssh-facts { grid-template-columns: 1fr; } }
+.gwz-sshc-muted textarea { opacity: .7; }
+#gssh-body { padding: 14px 20px 18px; border-top: 1px solid var(--pg-line); display: flex; flex-direction: column; gap: 10px; }
+#gssh-body .gssh-facts, #gssh-body .gssh-acts, #gssh-body .gssh-new { margin: 0; }
+#gssh-body .gssh-used { margin-top: 4px; }
+#gssh-err:not([hidden]) { margin: 0 20px 14px; }
+@media (max-width: 600px) { #gssh-body { padding: 12px 16px 16px; } }
+.gwz-sshc-h { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

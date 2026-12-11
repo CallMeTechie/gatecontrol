@@ -30,6 +30,12 @@
 // licence, or for maxTicketMs after it was opened (reconnects in between mint
 // new tokens). Nothing of this is persisted: a restart ends every ticket (the
 // rows of the open tunnels are closed as "server_restart").
+//
+// The core's own tickets (createCore — "Fernwartung per SSH" of the gateways, services/gatewaySsh): the same
+// page, token and terminal, but no plugin and no licence. Only services/gatewaySsh/access.js creates them, after
+// its own checks (administrator, re-authentication, the gateway, the key). Their owner is a reserved id
+// ("core:gateway-ssh") that no plugin id can be (no ":"), so gc.remote.end / sessions / recordings of a plugin
+// never see them, and they never go to an app (claimApp). Their activity is logged as gateway_ssh_*.
 
 const crypto = require('node:crypto');
 const config = require('../../../config/default');
@@ -75,6 +81,11 @@ const OPTION_RULES = Object.freeze({
   // version 10: the keyboard layout guacd assumes at the RDP server (server-layout); without it the person's language decides
   keyboard_layout: require('../guacSettings').KEYBOARD_LAYOUTS,
 });
+
+// owners of the core's own tickets (createCore) — never a plugin id
+const CORE_OWNERS = new Set(['core:gateway-ssh']);
+function isCore(t) { return !!(t && t.core && CORE_OWNERS.has(t.pluginId)); }
+function coreAccess() { return require('../gatewaySsh/access'); }
 
 const tickets = new Map(); // ref → ticket
 const senderRefs = new Map(); // senderRef of a screen ticket → its ref
@@ -217,6 +228,47 @@ async function create(plugin, a) {
   // (the terminal of the core connects from the same address)
   const from = target.listener ? null : targets.hubIp();
   return { ref, url: '/remote/session/' + ref, expiresAt: new Date(now + ttlS * 1000).toISOString(), mode, protocol, engine, record, from };
+}
+
+/**
+ * CORE ONLY (services/gatewaySsh/access.js, after its own checks) — a terminal ticket of the core: the SSH terminal
+ * to `core.host:core.port` as `core.username`, key and host key decided by access.js when the connection is made.
+ * { owner, user, target: { id, name }, record, core: { host, port, username, peerId, idleMs } } → { ref, url, expiresAt, record }
+ */
+function createCore(o) {
+  const owner = String(o && o.owner);
+  if (!CORE_OWNERS.has(owner)) throw new SessionError('invalid', 'not a core owner');
+  const user = userOf(o.user);
+  const tid = String(o.target && o.target.id);
+  if (!/^[A-Za-z0-9_.:-]{1,64}$/.test(tid)) throw new SessionError('invalid', 'target.id');
+  const c = o.core && typeof o.core === 'object' ? o.core : {};
+  if (typeof c.host !== 'string' || !c.host || !Number.isInteger(c.port) || typeof c.username !== 'string' || !c.username) throw new SessionError('invalid', 'core endpoint');
+  const pre = admit({ pluginId: owner, targetId: tid, userId: user.id });
+  if (!pre.ok) throw new SessionError('limit', pre.reason);
+  sweep();
+  if (tickets.size >= TICKETS_MAX) throw new SessionError('limit', 'too_many_tickets');
+  const ref = crypto.randomBytes(32).toString('base64url');
+  const now = Date.now();
+  const record = o.record === true;
+  tickets.set(ref, {
+    kind: 'session', ref, pluginId: owner, userId: user.id, target: { id: tid, name: o.target.name ? String(o.target.name).slice(0, 120) : null },
+    protocol: 'ssh', engine: 'term', mode: 'control', record, tmux: null, credential: null, options: {},
+    core: { host: c.host, port: c.port, username: c.username, peerId: c.peerId || null, idleMs: Number.isInteger(c.idleMs) && c.idleMs > 0 ? c.idleMs : 0 },
+    createdAt: now, openBy: now + TTL_DEFAULT_S * 1000, claimedBy: null, claimedAt: null, expiresAt: null, tokens: 0,
+  });
+  return { ref, url: '/remote/session/' + ref, expiresAt: new Date(now + TTL_DEFAULT_S * 1000).toISOString(), record };
+}
+
+/** CORE ONLY — end the core's tickets and open terminals of `owner` (optionally one target): key revoked, switched off. */
+function endCore(owner, reason = 'ended_by_core', targetId = null) {
+  if (!CORE_OWNERS.has(owner)) return 0;
+  let n = 0;
+  for (const [ref, t] of tickets) {
+    if (t.pluginId !== owner || (targetId && t.target.id !== targetId)) continue;
+    for (const id of liveOf(ref)) { closeLive(id, reason); n++; }
+    tickets.delete(ref);
+  }
+  return n;
 }
 
 function screenMaxMs() {
@@ -369,6 +421,9 @@ function claim(ref, userId, sid, now = Date.now()) {
 /** A session ticket opened by an app (POST /api/v1/client/remote/term-token): bound to that app token. */
 function claimApp(ref, userId, tokenId, now = Date.now()) {
   if (tokenId == null) return null;
+  // the core's tickets are for the browser only (gateway remote maintenance: apps come later)
+  const known = tickets.get(ref);
+  if (known && isCore(known)) return null;
   const t = claim(ref, userId, 'app:' + String(tokenId), now);
   return t && t.kind === 'session' ? t : null;
 }
@@ -393,6 +448,18 @@ function pluginOf(pluginId) {
  */
 async function mint(t, { clientIp, via = 'browser', role = 'viewer', language = null } = {}) {
   if (!t || t.kind !== 'session') return { ok: false, status: 404, code: 'not_found' };
+  if (isCore(t)) {
+    // the core's terminal: its own conditions (still allowed, key there), no plugin, no licence
+    if (via !== 'browser') return { ok: false, status: 404, code: 'not_found' };
+    const why = coreAccess().admitTicket(t);
+    if (why) return { ok: false, status: 409, code: why };
+    const adm = admit({ pluginId: t.pluginId, targetId: t.target.id, userId: t.userId });
+    if (!adm.ok) return { ok: false, status: 429, code: 'limit_reached' };
+    let r;
+    try { r = require('./term').mintToken(t, { via }); } catch { return { ok: false, status: 429, code: 'limit_reached' }; }
+    t.tokens++;
+    return { ok: true, ...r, engine: 'term' };
+  }
   const plugin = pluginOf(t.pluginId);
   if (!plugin || !running(plugin.id)) return { ok: false, status: 503, code: 'plugin_unavailable' };
   if (!licensed(plugin)) return { ok: false, status: 403, code: 'unlicensed' };
@@ -470,6 +537,11 @@ function admitTunnel(conn) {
 function admitTerm(entry) {
   const t = entry ? tickets.get(entry.ref) : null;
   if (!t || t.kind !== 'session' || t.engine !== 'term' || t.userId !== entry.userId || !t.claimedBy || Date.now() >= t.expiresAt) return { ok: false, reason: 'ticket_gone' };
+  if (isCore(t)) {
+    if (entry.via !== 'browser' || coreAccess().admitTicket(t)) return { ok: false, reason: 'ticket_gone' };
+    const ca = admit({ pluginId: t.pluginId, targetId: t.target.id, userId: t.userId });
+    return ca.ok ? { ok: true, ticket: t } : ca;
+  }
   const plugin = pluginOf(t.pluginId);
   if (!plugin || !running(plugin.id) || !licensed(plugin)) return { ok: false, reason: 'plugin_unavailable' };
   const a = admit({ pluginId: t.pluginId, targetId: t.target.id, userId: t.userId });
@@ -542,6 +614,7 @@ function opened(conn, { clientIp, close, engine = 'guac', via = 'browser' } = {}
   }
   live.set(id, { ref: conn.remoteRef, close: typeof close === 'function' ? close : () => {} });
   const row = { ...db().prepare('SELECT * FROM remote_sessions WHERE id = ?').get(id), ref: conn.remoteRef };
+  if (CORE_OWNERS.has(row.plugin_id)) return id; // the core logs its own start once connected (started → gatewaySsh)
   try {
     require('../activity').log('remote_session_started', `Remote session started: "${row.target_name || row.target_id}" (${row.protocol}, ${row.mode}) via plugin "${row.plugin_id}"`, {
       source: 'plugin', severity: 'info', ipAddress: clientIp || null,
@@ -563,6 +636,7 @@ function started(id, { recordingId = null, hostKey = null } = {}) {
   }
   const row = db().prepare('SELECT * FROM remote_sessions WHERE id = ?').get(id);
   if (!row) return;
+  if (CORE_OWNERS.has(row.plugin_id)) { try { coreAccess().sessionStarted(row, { hostKey }); } catch (e) { logger.warn({ err: e.message }, 'gateway ssh start not logged'); } return; }
   const l = live.get(id);
   emit(row.plugin_id, eventOf({ ...row, ref: l ? l.ref : null }, 'start', hostKey ? { hostKey } : {}));
 }
@@ -584,6 +658,10 @@ function end(id, reason = 'normal') {
   db().prepare("UPDATE remote_sessions SET status = 'ended', ended_at = datetime('now'), duration_seconds = ?, end_reason = ? WHERE id = ?").run(dur, reason, id);
   // guacd's recording of this tunnel is complete now: seal it (one file at a time, in the background)
   if (row.recording_id && row.engine !== 'term') { try { require('./recordings').finishGuac(row.recording_id, { durationSeconds: dur }); } catch { /* best-effort */ } }
+  if (CORE_OWNERS.has(row.plugin_id)) {
+    try { coreAccess().sessionEnded(row, { durationSeconds: dur, reason }); } catch (e) { logger.warn({ err: e.message }, 'gateway ssh end not logged'); }
+    return { id, durationSeconds: dur, reason };
+  }
   try {
     require('../activity').log('remote_session_ended', `Remote session ended: "${row.target_name || row.target_id}" (${dur}s, ${reason}) via plugin "${row.plugin_id}"`, {
       source: 'plugin', severity: 'info', details: { plugin: row.plugin_id, sessionId: id, targetId: row.target_id, userId: row.user_id, durationSeconds: dur, reason },
@@ -677,6 +755,6 @@ function _resetForTest() {
 function _ticketForTest(ref) { return process.env.NODE_ENV === 'test' ? tickets.get(ref) || null : null; }
 
 module.exports = {
-  SessionError, create, createScreen, claimSender, dropScreenTicket, screenAborted, screenMode, admitScreen, createPlayback, claim, claimApp, playbackOf, mint, admitTunnel, admitTerm, pluginOfTicket, opened, started, heartbeat, end, endFor, endAllFor, list,
+  SessionError, create, createCore, endCore, isCore, CORE_OWNERS, createScreen, claimSender, dropScreenTicket, screenAborted, screenMode, admitScreen, createPlayback, claim, claimApp, playbackOf, mint, admitTunnel, admitTerm, pluginOfTicket, opened, started, heartbeat, end, endFor, endAllFor, list,
   activeCount, closeLeftovers, PROTOCOLS, MODES, ENGINES, WS_PATH, REF_RE, OPTION_RULES, _resetForTest, _ticketForTest, _hookMs: null,
 };

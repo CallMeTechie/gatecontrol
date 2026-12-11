@@ -637,3 +637,5 @@ aus, warten bis der Rückfall fertig ist, dann neue Adresse B und wieder ein.
 In [feature-house-failover.md](../feature-house-failover.md), Abschnitt 10
 (Vertrag Gateway ↔ Server). Die Prüfung von Hand steht im
 [Testprotokoll](../testprotokoll-notleitung.md), Teil 6.
+
+Weiter mit [Kapitel 11: Fernwartung per SSH](11-fernwartung-ssh.md) – ein Terminal auf dem Gateway, direkt im Portal.

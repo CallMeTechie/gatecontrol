@@ -31,7 +31,7 @@
   // Settings sections (settings.njk data-section, /settings/<section>; the
   // start page is /settings, the plugin area /settings/plugins).
   const SETTINGS = [
-    'start', 'domains', 'netzwerk', 'daten', 'anmeldung', 'geraete', 'ipsperre', 'routenschutz', 'virenscan', 'gruppen', 'richtlinien', 'splittunnel',
+    'start', 'domains', 'netzwerk', 'daten', 'anmeldung', 'geraete', 'ipsperre', 'routenschutz', 'virenscan', 'fernwartung', 'gruppen', 'richtlinien', 'splittunnel',
     'clientupdates', 'email', 'benachrichtigungen', 'webhooks', 'monitoring', 'geoip', 'portal', 'plugins', 'ki', 'backup',
     'updates', 'lizenz', 'gefahr',
   ].map((tab) => ({ tab, key: 'st.nav.' + tab }));
