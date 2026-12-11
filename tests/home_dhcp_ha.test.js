@@ -165,6 +165,13 @@ describe('step 3 first, then the failover', () => {
     assert.deepEqual(v.ha.serving, { id: A.peer.id, name: 'NAS eins', role: 'primary' });
     assert.equal(v.ha.backup.canActivate, false);
     assert.equal(v.ha.backup.why, 'partners_online');
+    // a gateway back after an outage: the pool failback keeps `alive` 0 during its cooldown although the
+    // heartbeats are fresh again — for the DHCP failover it is online (its Kea state is current)
+    db.prepare('UPDATE gateway_meta SET alive = 0, went_down_at = ?, recovered_first_hb_at = ?, last_seen_at = ? WHERE peer_id = ?').run(now - 5 * 60_000, now - 10_000, now, B.peer.id);
+    const vc = (await adminApi('get', A.peer.id, '/dhcp').expect(200)).body.dhcp;
+    assert.deepEqual([vc.ha.protected, vc.ha.sync.state, vc.ha.members[1].online], [true, 'ok', true]);
+    assert.equal(vc.ha.backup.why, 'partners_online', 'no backup button while the standby still sends heartbeats');
+    db.prepare('UPDATE gateway_meta SET alive = 1, went_down_at = NULL, recovered_first_hb_at = NULL WHERE peer_id = ?').run(B.peer.id);
     const vb = (await adminApi('get', B.peer.id, '/dhcp').expect(200)).body.dhcp;
     assert.deepEqual([vb.ha.role, vb.ha.primaryId], ['standby', A.peer.id]);
     // DNS auto: the DNS filters of both active partners when on, else the home router
@@ -228,13 +235,13 @@ describe('backup button and access', () => {
     let r = await adminApi('post', A.peer.id, '/dhcp/ha/activate-backup');
     assert.deepEqual([r.status, r.body.code], [409, 'ha_partners_online']);
     const now = Date.now();
-    db.prepare('UPDATE gateway_meta SET alive = 0, last_seen_at = ? WHERE peer_id IN (?, ?)').run(now - 30_000, A.peer.id, B.peer.id);
+    db.prepare('UPDATE gateway_meta SET alive = 0, last_seen_at = ? WHERE peer_id IN (?, ?)').run(now - 100_000, A.peer.id, B.peer.id);
     r = await adminApi('post', A.peer.id, '/dhcp/ha/activate-backup');
     assert.equal(r.body.code, 'ha_too_soon');
     const v0 = (await adminApi('get', A.peer.id, '/dhcp').expect(200)).body.dhcp;
     assert.deepEqual([v0.ha.backup.canActivate, v0.ha.backup.why], [false, 'too_soon']);
     db.prepare('UPDATE gateway_meta SET alive = 0, last_seen_at = ? WHERE peer_id IN (?, ?)').run(now - 3 * 60 * 1000, A.peer.id, B.peer.id);
-    db.prepare('UPDATE gateway_meta SET alive = 0 WHERE peer_id = ?').run(C.peer.id);
+    db.prepare('UPDATE gateway_meta SET alive = 0, last_seen_at = ? WHERE peer_id = ?').run(now - 3 * 60 * 1000, C.peer.id);
     assert.equal((await adminApi('post', A.peer.id, '/dhcp/ha/activate-backup')).body.code, 'ha_backup_offline');
     db.prepare('UPDATE gateway_meta SET alive = 1, last_seen_at = ? WHERE peer_id = ?').run(now, C.peer.id);
     const sw = (await adminApi('post', A.peer.id, '/dhcp/ha/activate-backup').expect(200)).body;

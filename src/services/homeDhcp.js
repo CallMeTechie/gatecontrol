@@ -598,10 +598,26 @@ function haBlock(primaryId, d, role) {
   return { role, port: d.ha.port || HA_PORT, pending, peers };
 }
 
-function alive(peerId) {
+/** Heartbeat threshold of the gateway watchdog (setting gateway_down_threshold_s, default 90 s). */
+function downThresholdMs() {
+  try {
+    const r = db().prepare("SELECT value FROM settings WHERE key = 'gateway_down_threshold_s'").get();
+    const n = parseInt(r && r.value, 10);
+    return (Number.isFinite(n) && n > 0 ? n : 90) * 1000;
+  } catch { return 90 * 1000; }
+}
+
+/**
+ * Is a partner of the failover online? `alive` — or a fresh heartbeat: after an outage the pool failback keeps
+ * `alive` at 0 for its cooldown (services/gatewayHealth.js) although the gateway reports again; its Kea state is
+ * current then, and it must count as online (no "Nur noch ein Gateway", no backup button).
+ */
+function alive(peerId, now = Date.now()) {
   try {
     const r = db().prepare('SELECT alive, last_seen_at FROM gateway_meta WHERE peer_id = ?').get(Number(peerId));
-    return { online: !!r && r.alive === 1, lastSeen: r ? Number(r.last_seen_at) || 0 : 0 };
+    const lastSeen = r ? Number(r.last_seen_at) || 0 : 0;
+    const fresh = !!lastSeen && now - lastSeen <= downThresholdMs();
+    return { online: !!r && (r.alive === 1 || fresh), lastSeen };
   } catch { return { online: false, lastSeen: 0 }; }
 }
 
