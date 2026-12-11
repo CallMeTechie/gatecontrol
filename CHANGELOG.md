@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.347.0] — 2026-12-11
+
+### Features
+- Pool-Erreichbarkeit für jedes Mitglied, „ohne PSK“ führt direkt zum Nachrüsten (#632)
+
+---
+
 ## [1.346.0] — 2026-12-11
 
 ### Features
