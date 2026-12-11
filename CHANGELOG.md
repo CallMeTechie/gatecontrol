@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.344.0] — 2026-12-11
+
+### Features
+- Adressvergabe (DHCP) durch GateControl – Karte „DHCP“ mit Assistent (Schritt 3) (#629)
+
+---
+
 ## [1.343.0] — 2026-12-10
 
 ### Features
