@@ -121,6 +121,10 @@ describe('gateway-house.js: texts, safety, page', () => {
     assert.match(njk, /data-prefixes="[^"]*\bghf\. /);
     assert.match(read('src/routes/index.js'), /'ghf\.'/);
     assert.match(read('public/js/gateway-uplink.js'), /HF\.card\(cur\.g\)/);
+    // a ticked checkbox never holds the redraw of the tab back (its state is in the caches); the DHCP assistant's
+    // "Erledigt" follows its tick at once (the regression of gatewaydhcp in the long browser run)
+    assert.match(read('public/js/gateway-uplink.js'), /checkbox\|radio/);
+    assert.match(read('public/js/gateway-dhcp.js'), /start\.disabled = s\.stage !== 'prepare' \|\| !e\.routerOff/);
   });
 
   it('the handbook topic feat.house points to chapter 10 in both languages, and the chapters exist', () => {

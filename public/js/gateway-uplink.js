@@ -74,8 +74,11 @@
   }
   function redraw() {
     if (!cur || !cur.box.isConnected) return;
-    // typing in the settings: the next poll does not take the field away
-    if (cur.box.contains(document.activeElement) && /^(INPUT|SELECT)$/.test(document.activeElement.tagName)) return;
+    // typing in the settings: the next poll does not take the field away. A checkbox or radio does not hold the
+    // redraw back – its state lives in the cards' caches and the focus comes back (data-fk); otherwise a tick would
+    // only show its effect (e.g. an enabled button) with some later redraw
+    const a = document.activeElement;
+    if (cur.box.contains(a) && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName) && !(a.tagName === 'INPUT' && /^(checkbox|radio)$/i.test(a.type))) return;
     const fk = cur.box.contains(document.activeElement) ? U.focusKey() : null;
     draw();
     U.restoreFocus(cur.box, fk);

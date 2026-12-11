@@ -143,7 +143,7 @@
     ]);
     mainSel.addEventListener('change', () => { f.main = mainSel.value ? Number(mainSel.value) : null; f.reserves = f.reserves.filter((x) => x !== f.main); changed(); });
     const reserves = h('ul', { class: 'ghf-list' }, cands.filter((c) => c.id !== f.main).map((c) => {
-      const box = h('input', { type: 'checkbox', id: 'ghf-r-' + c.id, 'data-house-reserve': String(c.id), checked: f.reserves.includes(c.id), disabled: !c.ok && !f.reserves.includes(c.id) });
+      const box = h('input', { type: 'checkbox', id: 'ghf-r-' + c.id, 'data-fk': 'ghf-r-' + c.id, 'data-house-reserve': String(c.id), checked: f.reserves.includes(c.id), disabled: !c.ok && !f.reserves.includes(c.id) });
       box.addEventListener('change', () => { f.reserves = box.checked ? f.reserves.concat(c.id) : f.reserves.filter((x) => x !== c.id); });
       return h('li', { 'data-house-cand': String(c.id), 'data-ok': c.ok ? '1' : '0' }, [box, ' ', h('label', { for: 'ghf-r-' + c.id, text: c.name || '#' + c.id }), c.ok ? null : h('span', { class: 'gwe-muted', text: ' – ' + reason(c) })]);
     }));
@@ -152,7 +152,7 @@
     guests.addEventListener('change', () => { e.guests = guests.checked; changed(); });
     const list = K.deviceRows(v, e.guests);
     const devRows = list.map((d) => {
-      const box = h('input', { type: 'checkbox', 'aria-label': t('ghf.dev.pick', { name: d.name || d.mac }), 'data-house-pick': d.mac, checked: f.devices.includes(d.mac), disabled: d.guest && !f.allowGuests && !f.devices.includes(d.mac) });
+      const box = h('input', { type: 'checkbox', 'aria-label': t('ghf.dev.pick', { name: d.name || d.mac }), 'data-fk': 'ghf-pick-' + d.mac, 'data-house-pick': d.mac, checked: f.devices.includes(d.mac), disabled: d.guest && !f.allowGuests && !f.devices.includes(d.mac) });
       box.addEventListener('change', () => { f.devices = box.checked ? f.devices.concat(d.mac) : f.devices.filter((x) => x !== d.mac); });
       const hint = K.deviceHint(d);
       return h('tr', { 'data-house-device': d.mac, 'data-selected': d.selected ? '1' : '0' }, [
