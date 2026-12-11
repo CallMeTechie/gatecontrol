@@ -7,9 +7,10 @@ oder die Smart-Home-Zentrale – auch dann online, wenn das Festnetz ausfällt.
 Dieses Kapitel erklärt, wie es funktioniert, was du dafür brauchst, wie du es
 einrichtest, was bei einem Ausfall passiert und wie du es wieder ausschaltest.
 
-> **Stand dieser Version:** eine schwebende Router-Adresse je Heimnetz. Zwei
-> Adressen mit Lastverteilung kommen in einem späteren Schritt. Das
-> Haus-Failover ist optional und standardmäßig aus.
+> **Stand dieser Version:** eine schwebende Router-Adresse je Heimnetz – und
+> optional eine zweite für die
+> [Lastverteilung mit zwei Gateways](#lastverteilung-mit-zwei-gateways).
+> Beides ist optional und standardmäßig aus.
 
 ## Was ist das? (in einfachen Worten)
 
@@ -206,7 +207,10 @@ Wechsel dauert dann nur etwa eine Sekunde.
 
 Kommt das alte Gateway zurück, nimmt es die Adresse **nicht** wieder an sich.
 Das ist Absicht: kein Hin und Her. Das Hauptgateway hält die Adresse erst
-wieder, wenn das andere einmal ausfällt oder beide neu starten.
+wieder, wenn das andere einmal ausfällt oder beide neu starten. (Mit
+eingeschalteter [Lastverteilung](#lastverteilung-mit-zwei-gateways) ist das
+anders: dort holt ein zurückkehrendes Gateway seine Adresse nach einer Minute
+zurück.)
 
 ### Alle Gateways fallen aus
 
@@ -342,7 +346,8 @@ laufende Verbindungen ab). Welches Gateway sie gerade hält, zeigt die Karte.
 
 ### Kann ich zwei Router-Adressen haben, damit sich die Gateways die Last teilen?
 
-Noch nicht – das ist der nächste Schritt (Lastverteilung).
+Ja, mit der [Lastverteilung mit zwei Gateways](#lastverteilung-mit-zwei-gateways)
+(unten). Sie ist optional und standardmäßig aus.
 
 ### Ist die VRRP-Verbindung zwischen den Gateways geschützt?
 
@@ -363,3 +368,272 @@ wird der Hausalarm „hoch“. Das Haus-Failover ändert daran nichts.
 In [feature-house-failover.md](../feature-house-failover.md) (Vertrag
 Gateway ↔ Server, Rollen, Meldungen). Die Prüfung von Hand steht im
 [Testprotokoll](../testprotokoll-notleitung.md), Teil 5.
+
+## Lastverteilung mit zwei Gateways
+
+Hast du zwei (oder mehr) geeignete Gateways, kannst du die ausgewählten Geräte
+auf **zwei schwebende Router-Adressen** verteilen: **Adresse A** und
+**Adresse B**. Normal hält das Hauptgateway Adresse A und die erste Reserve
+Adresse B. So leiten **beide** Gateways im Alltag Geräte weiter. Fällt eines
+aus, hält das andere beide Adressen. Die Lastverteilung ist **optional und
+standardmäßig aus** – ohne sie läuft das Haus-Failover wie oben beschrieben mit
+einer Adresse.
+
+```text
+                 Adresse A (z. B. 192.0.2.10)    Adresse B (z. B. 192.0.2.11)
+Hauptgateway     hält A (Priorität 150)          Reserve für B (100)
+erste Reserve    Reserve für A (100)             hält B (Priorität 150)
+weitere          Reserve für beide (50, 25)      Reserve für beide (50, 25)
+
+Kamera, Alarmanlage   → Router = Adresse A
+Türgong, Smart Home   → Router = Adresse B
+```
+
+### Was sie bringt – und was nicht
+
+**Sie bringt:**
+
+- **Beide Wege sind ständig in Gebrauch.** Jedes der zwei Gateways leitet
+  jeden Tag Geräte weiter – im Notbetrieb auch beide über LTE. Ein Fehler (eine
+  Firewall-Regel, ein vergessenes Update, ein Problem mit der zweiten Adresse)
+  fällt so im Alltag auf und nicht erst beim Ausfall.
+- **Die Arbeit ist verteilt.** Weiterleiten und Umrechnen (NAT) teilen sich zwei
+  Gateways. Das entlastet schwächere Hardware, etwa einen Pi mit USB-2-Netz.
+- **Ein Ausfall trifft zunächst nur die Hälfte.** Fällt ein Gateway aus, haben
+  nur die Geräte an seiner Adresse einen Aussetzer von 3–4 Sekunden; die
+  anderen merken nichts.
+
+**Sie bringt nicht:**
+
+- **Kein schnelleres Internet.** Jedes Gerät geht weiter über **ein** Gateway
+  und **eine** Leitung – normal den Heimrouter, im Notbetrieb den
+  Ersatzrouter. Es gibt keine Bündelung von Leitungen und keine doppelte
+  Bandbreite.
+- **Keine automatische Verteilung nach Auslastung.** Welches Gerät über welche
+  Adresse geht, legst du fest (mit einem Vorschlag von GateControl). Nichts
+  verschiebt sich von selbst – das wäre schwer nachvollziehbar und würde im
+  Notbetrieb laufende Verbindungen abreißen.
+- **Kein Ersatz für den Rückfall.** Fallen **alle** Gateways aus, haben die
+  ausgewählten Geräte kein Internet – wie ohne Lastverteilung.
+
+Bei wenigen Geräten mit wenig Verkehr (Türgong, Sensoren) ist die geteilte
+Last selten entscheidend. Der eigentliche Nutzen ist, dass beide Wege erprobt
+bleiben.
+
+### Voraussetzungen
+
+| Was | Warum |
+|---|---|
+| **Haus-Failover ist eingeschaltet** (siehe oben) | die Lastverteilung erweitert es |
+| **zwei Gateways**, die den Selbsttest „Weiterleiten mit NAT“ und „Schwebende Router-Adresse“ bestanden haben **und online** sind | sonst bietet die Karte den Schalter gar nicht an |
+| beide sind im Haus-Failover dabei: **Hauptgateway** und **erste Reserve** | sie halten normal Adresse A bzw. B |
+| eine Gateway-Version mit Lastverteilung (Fähigkeit `house-lb`) auf beiden | ältere Gateways kennen Adresse B nicht |
+| eine **zweite freie Adresse** im Heimnetz, außerhalb des DHCP-Bereichs | Adresse B |
+| Notleitung auf beiden | wie beim Haus-Failover, damit beide im Notbetrieb über LTE leiten |
+
+„Online“ heißt: Der Server hat in den letzten Minuten (Grenze „Gateway gilt
+als ausgefallen“, Standard 90 s) einen Heartbeat bekommen. Ein Gateway, das
+gerade aus einer Pool-Wartezeit zurückkommt, zählt also schon.
+
+Es kommen **keine neuen Rechte** und keine neuen Ports dazu. Zwischen den
+Gateways muss VRRP (IP-Protokoll 112) durchkommen – das ist schon für das
+Haus-Failover nötig.
+
+### Einrichtung
+
+Karte **„Haus-Failover“** → Abschnitt **„Lastverteilung (zwei
+Router-Adressen)“**. Der Abschnitt erscheint, solange das Haus-Failover an ist.
+
+1. **Adresse B wählen.** Es gelten dieselben Regeln wie für Adresse A: im
+   Heimnetz, außerhalb des DHCP-Bereichs, frei (kein Gerät, keine
+   Reservierung, keine Lease, kein Gateway, nicht der Heimrouter) – und
+   **nicht** Adresse A. „Vorschlag übernehmen“ setzt eine freie Adresse ein.
+   Ein Beispiel: Adresse A `192.0.2.10`, Adresse B `192.0.2.11`.
+   → **„Adresse B speichern“**.
+2. **Liste prüfen.** Drei Haken müssen grün sein: Haus-Failover an, zwei
+   Gateways bereit, Adresse B frei. Ein roter Punkt nennt den Grund.
+3. **Schalter „Lastverteilung (zwei Router-Adressen)“** einschalten und
+   bestätigen.
+4. GateControl verteilt die Geräte **abwechselnd** (A, B, A, B, …), wenn du
+   noch keine eigene Verteilung gespeichert hast. Die Tabelle „Verteilung der
+   Geräte“ zeigt für jedes Gerät die Router-Adresse und über welches Gateway
+   es normal geht.
+
+Danach richten die Gateways Adresse B ein (innerhalb von etwa 10–30
+Sekunden). Die Karte zeigt „Hält Adresse A“ und „Hält Adresse B“, das
+Abzeichen oben rechts zeigt **„verteilt“**.
+
+**Wann wirkt es?** Die Geräte an Adresse B bekommen sie bei ihrer **nächsten
+Lease-Verlängerung** – spätestens nach der halben Lease-Zeit (bei bekannten
+Geräten mit 3 Tagen also nach etwa 36 Stunden). Schneller: das Gerät kurz vom
+WLAN trennen oder neu starten. Bis dahin gehen sie weiter über Adresse A –
+das ist kein Fehler, sie haben die ganze Zeit Internet.
+
+### Verteilung ändern
+
+In der Tabelle **„Verteilung der Geräte“** wählst du je Gerät „Adresse A“ oder
+„Adresse B“. Geänderte Zeilen sind mit „nicht gespeichert“ markiert, bis du
+**„Verteilung speichern“** drückst. Deine Auswahl bleibt erhalten, auch wenn
+sich die Karte zwischendurch aktualisiert.
+
+- **„Vorschlag übernehmen (abwechselnd)“** verteilt alle Geräte neu: A, B, A,
+  B, … in der Reihenfolge der Liste. Bei einer geraden Zahl von Geräten sind
+  beide Adressen gleich voll.
+- **Neue Geräte** (unter „Einstellungen ändern“ angehakt) kommen automatisch
+  an die Adresse mit weniger Geräten. Bestehende Geräte bleiben, wo sie sind.
+- Die Zeile unter der Tabelle zählt die Geräte je Adresse.
+- Eine Änderung wirkt wie oben bei der **nächsten Lease-Verlängerung**. Bis
+  dahin halten die Gateways beide Adressen – kein Gerät verliert das Internet.
+
+**Tipps zur Verteilung:**
+
+- Geräte mit mehr Verkehr (eine Kamera mit Bewegungsclips) auf beide Adressen
+  aufteilen, nicht alle auf eine.
+- Hat ein Gateway schwächere Hardware (Pi mit USB-2-Netz), gib ihm die Geräte
+  mit wenig Verkehr. Welche Adresse welches Gateway normal hält, steht über
+  der Tabelle: „Normal: Adresse A bei …, Adresse B bei …“.
+- Wer ein Gateway später gezielt entlasten will, verschiebt einzelne Geräte
+  von Hand. GateControl verschiebt nie von selbst.
+
+### Verhalten bei Ausfall
+
+**Ein Gateway fällt aus** (Strom, Update, Absturz):
+
+| Zeit | Was passiert |
+|---|---|
+| t = 0 | z. B. die erste Reserve (hält Adresse B) ist weg |
+| ≈ 3–4 s | Das Hauptgateway übernimmt Adresse B und hält jetzt **beide** Adressen |
+| ≈ 5 s | Die Geräte an B gehen über das Hauptgateway – im Notbetrieb über LTE |
+| kurz danach | Meldung **„Adresse B übernommen von …“** (Thema Netzwerk); die Karte zeigt „ein Gateway hält beide“ |
+
+Die Geräte an Adresse A merken nichts. Bei einem **Update** gibt das Gateway
+seine Adresse vorher ordentlich ab – dann dauert der Wechsel nur etwa eine
+Sekunde.
+
+**Das Gateway kommt zurück:**
+
+| Zeit | Was passiert |
+|---|---|
+| t = 0 | Das Gateway läuft wieder und meldet sich |
+| 60 s | Es holt **seine** Adresse zurück (die mit seiner höheren Priorität) |
+| kurz danach | Meldung **„Adresse B wieder bei …“**; die Karte zeigt wieder „verteilt“ |
+
+Die Wartezeit von einer Minute verhindert ein Hin und Her, wenn ein Gateway
+wackelt (zum Beispiel mehrmals neu startet). Beim Zurückholen haben die
+Geräte dieser Adresse einen kurzen Aussetzer; im Notbetrieb über LTE bauen
+sich ihre laufenden Verbindungen einmal neu auf.
+
+**Das Festnetz fällt aus:** Beide Gateways schalten ihre Notleitung um und
+leiten ihre Geräte über den Ersatzrouter – jedes mit eigener Umrechnung
+(NAT). Es kommt wie gewohnt **eine** Meldung „Haus-Failover aktiv über LTE“.
+„Haus-Failover wieder normal“ kommt erst, wenn **beide** Gateways wieder über
+den Heimrouter gehen.
+
+**Beide Gateways fallen aus:** Kein Gateway hält eine Adresse – die
+ausgewählten Geräte haben kein Internet, auch wenn der Heimrouter läuft. Ein
+weiteres Gateway (Reserve mit Priorität 50/25) übernimmt beide Adressen, wenn
+es eines gibt. Sonst hilft der [Rückfall](#rückfall-haus-failover-ausschalten).
+
+**Datenvolumen:** Der Topf „Geräte“ (Grenze im Monat und am Tag) gilt
+**gemeinsam für beide Adressen**. Jedes Gateway zählt, was es über LTE
+weiterleitet; der Server zählt beide zusammen. Ist die Summe bei 80 %, kommt
+eine Meldung, bei 100 % eine zweite – dann sperren **beide** Gateways die
+ausgewählten Geräte über LTE (mit dem Zusatz „Der Topf gilt gemeinsam für beide
+Router-Adressen“). Gateways und Alarme laufen weiter. Ein neuer Tag bzw.
+Monat oder eine höhere Grenze heben die Sperre auf. Die Drosselung gilt wie
+bisher je Gerät.
+
+### Rückfall: Lastverteilung ausschalten
+
+Schalter **„Lastverteilung (zwei Router-Adressen)“** ausschalten. Der Dialog
+erklärt den Ablauf:
+
+1. **Ab sofort** nennt DHCP **allen** ausgewählten Geräten wieder **Adresse
+   A**.
+2. Die Geräte an Adresse B übernehmen das bei ihrer **nächsten
+   Lease-Verlängerung** – spätestens nach der halben Lease-Zeit. Schneller:
+   Gerät neu verbinden.
+3. **Bis dahin halten die Gateways Adresse B weiter.** Kein Gerät verliert das
+   Internet. Die Karte zeigt „Rückfall der Lastverteilung läuft: 1 von 2
+   Geräten an Adresse B haben Adresse A übernommen“.
+4. Haben alle Geräte an B gewechselt (oder ist die Lease-Zeit bekannter Geräte
+   vorbei), entfernen die Gateways Adresse B von selbst. Adresse A bleibt die
+   ganze Zeit, wo sie ist – das Haus-Failover läuft ohne Unterbrechung weiter
+   wie mit einer Adresse.
+
+**„Adresse B jetzt entfernen“** (während der Rückfall läuft) entfernt sie
+sofort. Geräte, die B noch eingetragen haben, sind dann bis zur nächsten
+Lease-Verlängerung ohne Internet.
+
+Schaltest du das **ganze Haus-Failover** aus, endet die Lastverteilung mit
+ihm; beim nächsten Einschalten ist sie wieder aus.
+
+### Fehlersuche
+
+| Symptom | Ursache | Lösung |
+|---|---|---|
+| Abschnitt zeigt „Nicht verfügbar: Es braucht zwei Gateways …“ | weniger als zwei Gateways mit bestandenem Selbsttest, neuer Version und Heartbeat | Karte „Was dieses Gateway kann“ auf beiden prüfen; Gateway-Update; ein offline-Gateway starten |
+| Schalter grau, Punkt „Hauptgateway und erste Reserve brauchen ein Gateway-Update“ | eines der beiden kennt Adresse B nicht | Update ([Kapitel 6](06-gateway-aktualisieren.md)) |
+| Punkt „Hauptgateway und mindestens eine Reserve wählen“ | nur ein Gateway im Haus-Failover | unter „Einstellungen ändern“ eine Reserve anhaken |
+| „Adresse B muss sich von Adresse A unterscheiden“ / „belegt“ / „im DHCP-Bereich“ | Adresse B passt nicht | „Vorschlag übernehmen“ oder eine andere freie Adresse außerhalb des Bereichs |
+| Gerät hat nach dem Umstellen noch Adresse A als Router | Lease noch nicht verlängert | warten (halbe Lease-Zeit) oder Gerät neu verbinden |
+| Abzeichen „ein Gateway hält beide“ bleibt | das andere Gateway ist weg oder nicht bereit | Zeile des Gateways in der Tabelle: „offline“, „gestört“? Gateway starten; nach dem Start dauert es eine Minute |
+| Abzeichen „niemand hält Adresse B“ | kein erreichbares Gateway hat B, z. B. beide Partner weg oder keepalived-Fehler | Zustand der Gateways prüfen; die Geräte an B haben so lange kein Internet |
+| **„Zwei Gateways halten Adresse B“** | VRRP kommt zwischen den Gateways nicht an | wie beim Haus-Failover: Protokoll 112 zwischen den Gateways erlauben, Proxmox-/Hypervisor-Filter prüfen |
+| Adresse wechselt immer wieder hin und her | ein Gateway startet ständig neu oder verliert kurz das Netz | Ursache am Gateway beheben (Strom, Kabel, Speicher); notfalls Lastverteilung aus, dann gibt es nur noch Adresse A ohne Zurückholen |
+| Nach einem Wechsel im Notbetrieb: Geräte an einer Adresse kurz offline | laufende Verbindungen werden beim Wechsel bewusst neu aufgebaut | normal; nach wenigen Sekunden wieder da |
+| Meldung „Datenvolumen der Geräte verbraucht“, obwohl jedes Gateway wenig zeigt | der Topf gilt für die Summe beider | Grenze erhöhen oder Geräte mit viel Verkehr abwählen |
+| Gateway-Zeile nennt bei B einen Fehler (`bad_vip_b` u. ä.) | das Gateway hat Adresse B verworfen, A läuft weiter | Adresse B neu speichern; Server und Gateway auf aktuellem Stand? |
+
+### FAQ zur Lastverteilung
+
+#### Wird mein Internet schneller?
+
+Nein. Jedes Gerät geht über ein Gateway und eine Leitung. Die Lastverteilung
+verteilt nur die Arbeit des Weiterleitens auf zwei Gateways und hält beide
+Wege in Übung.
+
+#### Warum verteilt GateControl nicht automatisch nach Auslastung?
+
+Eine Änderung der Router-Adresse wirkt erst bei der nächsten
+Lease-Verlängerung – also nach Stunden. Bis dahin hätte sich die Last längst
+wieder geändert. Außerdem reißt jeder Wechsel im Notbetrieb die laufenden
+Verbindungen ab. Bei wenigen ausgewählten Geräten bringt es kaum etwas. Eine
+feste, nachvollziehbare Verteilung ist hier besser.
+
+#### Brauche ich dafür ein drittes Gateway?
+
+Nein. Zwei reichen. Ein drittes ist Reserve für **beide** Adressen und
+übernimmt, wenn beide anderen ausfallen.
+
+#### Warum holt ein Gateway „seine“ Adresse zurück – beim Haus-Failover mit einer Adresse aber nicht?
+
+Mit einer Adresse gibt es nichts zu verteilen; jeder Wechsel wäre nur ein
+unnötiger Aussetzer. Mit zwei Adressen soll sich die Verteilung nach einem
+Ausfall wieder einstellen, sonst hielte auf Dauer ein Gateway beide. Die
+Minute Wartezeit fängt ein wackelndes Gateway ab.
+
+#### Was passiert mit dem Datenvolumen, wenn beide Gateways über LTE leiten?
+
+Beide zählen, der Server addiert. Die Grenzen gelten für die Summe – so kann
+die Lastverteilung den Topf nicht verdoppeln.
+
+#### Funktioniert das mit DHCP-Ausfallschutz (zwei DHCP-Gateways)?
+
+Ja. Alle DHCP-Gateways bekommen dieselben Reservierungen mit Adresse A oder B
+je Gerät. Welches Gateway gerade DHCP macht und welches welche Router-Adresse
+hält, ist unabhängig voneinander.
+
+#### Kann ich Adresse B später ändern?
+
+Ja, auch während die Lastverteilung läuft („Adresse B speichern“). Die
+Gateways übernehmen die neue Adresse, Adresse A bleibt dabei, wo sie ist. Die
+Geräte an B bekommen die neue Adresse bei ihrer nächsten Lease-Verlängerung –
+bis dahin haben sie über die alte keinen Router. Besser: erst Lastverteilung
+aus, warten bis der Rückfall fertig ist, dann neue Adresse B und wieder ein.
+
+#### Wo steht die Technik dahinter?
+
+In [feature-house-failover.md](../feature-house-failover.md), Abschnitt 10
+(Vertrag Gateway ↔ Server). Die Prüfung von Hand steht im
+[Testprotokoll](../testprotokoll-notleitung.md), Teil 6.

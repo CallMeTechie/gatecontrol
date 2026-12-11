@@ -7,9 +7,10 @@ home hub, for example – stay online even when the landline fails. This chapter
 explains how it works, what you need, how to set it up, what happens during an
 outage and how to switch it off again.
 
-> **State of this version:** one floating router address per home network. Two
-> addresses with load balancing come in a later step. The house failover is
-> optional and off by default.
+> **State of this version:** one floating router address per home network – and
+> optionally a second one for the
+> [load balancing with two gateways](#load-balancing-with-two-gateways). Both
+> are optional and off by default.
 
 ## What is it? (in plain words)
 
@@ -203,7 +204,9 @@ switch then takes only about a second.
 
 When the old gateway returns, it does **not** take the address back. That is on
 purpose: no back and forth. The main gateway only holds the address again after
-the other one fails once or both restart.
+the other one fails once or both restart. (With the
+[load balancing](#load-balancing-with-two-gateways) switched on this is
+different: there a returning gateway takes its address back after one minute.)
 
 ### All gateways fail
 
@@ -335,7 +338,8 @@ open connections). The card shows which gateway holds it right now.
 
 ### Can I have two router addresses so the gateways share the load?
 
-Not yet – that is the next step (load balancing).
+Yes, with the [load balancing with two gateways](#load-balancing-with-two-gateways)
+(below). It is optional and off by default.
 
 ### Is the VRRP connection between the gateways protected?
 
@@ -356,3 +360,257 @@ that.
 In [feature-house-failover.md](../feature-house-failover.md) (contract gateway ↔
 server, roles, notices). The manual check is in the
 [test protocol](../testprotokoll-notleitung.md), part 5.
+
+## Load balancing with two gateways
+
+If you have two (or more) suitable gateways, you can spread the selected
+devices over **two floating router addresses**: **address A** and **address
+B**. Normally the main gateway holds address A and the first reserve address B.
+So **both** gateways forward devices every day. If one fails, the other holds
+both addresses. The load balancing is **optional and off by default** – without
+it the house failover works as described above with one address.
+
+```text
+                 Address A (e.g. 192.0.2.10)     Address B (e.g. 192.0.2.11)
+main gateway     holds A (priority 150)          reserve for B (100)
+first reserve    reserve for A (100)             holds B (priority 150)
+further ones     reserve for both (50, 25)       reserve for both (50, 25)
+
+camera, alarm system      → router = address A
+doorbell, smart home hub  → router = address B
+```
+
+### What it brings – and what not
+
+**It brings:**
+
+- **Both ways are in use all the time.** Each of the two gateways forwards
+  devices every day – during an outage both over LTE. A fault (a firewall rule,
+  a forgotten update, a problem with the second address) shows up in everyday
+  use and not only during an outage.
+- **The work is shared.** Forwarding and address translation (NAT) are split
+  over two gateways. That relieves weaker hardware, such as a Pi with a USB-2
+  network port.
+- **A failure first hits only half.** If a gateway fails, only the devices on
+  its address have a gap of 3–4 seconds; the others notice nothing.
+
+**It does not bring:**
+
+- **No faster internet.** Every device still goes through **one** gateway and
+  **one** line – normally the home router, during an outage the backup router.
+  Lines are not bundled and the bandwidth does not double.
+- **No automatic distribution by load.** You decide which device uses which
+  address (with a proposal from GateControl). Nothing moves by itself – that
+  would be hard to follow and would cut running connections during an outage.
+- **No replacement for the fallback.** If **all** gateways fail, the selected
+  devices have no internet – as without load balancing.
+
+With few devices and little traffic (doorbell, sensors) the shared load rarely
+matters. The real benefit is that both ways stay tested.
+
+### Requirements
+
+| What | Why |
+|---|---|
+| **The house failover is on** (see above) | the load balancing extends it |
+| **two gateways** that passed the self-test "Forwarding with NAT" and "Floating router address" **and are online** | otherwise the card does not even offer the switch |
+| both take part in the house failover: **main gateway** and **first reserve** | they normally hold address A and B |
+| a gateway version with load balancing (capability `house-lb`) on both | older gateways do not know address B |
+| a **second free address** in the home network, outside the DHCP range | address B |
+| the backup line on both | as for the house failover, so both forward over LTE during an outage |
+
+"Online" means: the server got a heartbeat within the last minutes (the limit
+"gateway counts as failed", 90 s by default). A gateway that is just coming back
+from a pool's waiting time already counts.
+
+**No new privileges** and no new ports. VRRP (IP protocol 112) must pass between
+the gateways – that is already needed for the house failover.
+
+### Set-up
+
+Card **"House failover"** → section **"Load balancing (two router
+addresses)"**. The section appears while the house failover is on.
+
+1. **Choose address B.** The same rules as for address A apply: in the home
+   network, outside the DHCP range, free (no device, no reservation, no lease,
+   no gateway, not the home router) – and **not** address A. "Use the suggestion"
+   fills in a free address. Example: address A `192.0.2.10`, address B
+   `192.0.2.11`. → **"Save address B"**.
+2. **Check the list.** Three ticks must be green: house failover on, two
+   gateways ready, address B free. A red point names the reason.
+3. Switch on **"Load balancing (two router addresses)"** and confirm.
+4. GateControl distributes the devices **alternately** (A, B, A, B, …) if you
+   have not saved a distribution of your own yet. The table "Distribution of the
+   devices" shows the router address of every device and through which gateway
+   it normally goes.
+
+The gateways then set up address B (within about 10–30 seconds). The card shows
+"Holds address A" and "Holds address B", the badge at the top right shows
+**"distributed"**.
+
+**When does it apply?** The devices on address B get it at their **next lease
+renewal** – at the latest after half the lease time (about 36 hours for known
+devices with 3 days). Faster: briefly disconnect the device from the Wi-Fi or
+restart it. Until then they keep using address A – that is not an error, they
+have internet all the time.
+
+### Change the distribution
+
+In the table **"Distribution of the devices"** choose "Address A" or "Address B"
+per device. Changed rows are marked "not saved" until you press **"Save
+distribution"**. Your choice stays even when the card refreshes in between.
+
+- **"Use the proposal (alternating)"** distributes all devices anew: A, B, A,
+  B, … in the order of the list. With an even number of devices both addresses
+  are equally full.
+- **New devices** (ticked under "Change settings") automatically go to the
+  address with fewer devices. Existing devices stay where they are.
+- The line below the table counts the devices per address.
+- A change applies, as above, at the **next lease renewal**. Until then the
+  gateways hold both addresses – no device loses the internet.
+
+**Tips for the distribution:**
+
+- Split devices with more traffic (a camera with motion clips) over both
+  addresses, not all onto one.
+- If one gateway has weaker hardware (a Pi with USB-2 network), give it the
+  devices with little traffic. Which gateway normally holds which address is
+  shown above the table: "Normally: address A at …, address B at …".
+- To relieve a gateway later, move single devices by hand. GateControl never
+  moves anything by itself.
+
+### Behaviour during an outage
+
+**A gateway fails** (power, update, crash):
+
+| Time | What happens |
+|---|---|
+| t = 0 | e.g. the first reserve (holds address B) is gone |
+| ≈ 3–4 s | The main gateway takes over address B and now holds **both** addresses |
+| ≈ 5 s | The devices on B go through the main gateway – during an outage over LTE |
+| shortly after | Notice **"Address B taken over by …"** (topic network); the card shows "one gateway holds both" |
+
+The devices on address A notice nothing. During an **update** the gateway hands
+its address over properly first – the switch then takes about one second.
+
+**The gateway comes back:**
+
+| Time | What happens |
+|---|---|
+| t = 0 | The gateway runs again and reports |
+| 60 s | It takes **its** address back (the one with its higher priority) |
+| shortly after | Notice **"Address B back at …"**; the card shows "distributed" again |
+
+The waiting time of one minute prevents back and forth when a gateway is
+unstable (for example restarts several times). When the address is taken back,
+the devices on it have a short gap; over LTE their running connections are set
+up anew once.
+
+**The landline fails:** Both gateways switch their backup line and forward their
+devices over the backup router – each with its own address translation (NAT).
+As usual **one** notice "House failover active over LTE" comes. "House failover
+back to normal" only comes once **both** gateways go through the home router
+again.
+
+**Both gateways fail:** No gateway holds an address – the selected devices have
+no internet, even if the home router runs. A further gateway (reserve with
+priority 50/25) takes over both addresses if there is one. Otherwise the
+[fallback](#fallback-switch-the-house-failover-off) helps.
+
+**Data volume:** The pot "devices" (limit per month and per day) is **shared by
+both addresses**. Each gateway counts what it forwards over LTE; the server adds
+both up. At 80 % of the sum a notice comes, at 100 % a second one – then
+**both** gateways block the selected devices over LTE (with the note "The pot is
+shared by both router addresses"). Gateways and alarms keep running. A new day
+or month or a higher limit lifts the block. The throttle still applies per
+device.
+
+### Fallback: switch the load balancing off
+
+Switch **"Load balancing (two router addresses)"** off. The dialog explains the
+steps:
+
+1. **From now on** DHCP gives **every** selected device **address A** again.
+2. The devices on address B take this over at their **next lease renewal** – at
+   the latest after half the lease time. Faster: reconnect the device.
+3. **Until then the gateways keep address B.** No device loses the internet. The
+   card shows "Fallback of the load balancing running: 1 of 2 devices on address
+   B took over address A".
+4. Once every device on B has switched (or the lease time of known devices is
+   over), the gateways remove address B by themselves. Address A stays where it
+   is the whole time – the house failover continues without a gap, as with one
+   address.
+
+**"Remove address B now"** (while the fallback runs) removes it at once. Devices
+that still use B are then without internet until their next lease renewal.
+
+If you switch off the **whole house failover**, the load balancing ends with it;
+the next time it is switched on, the load balancing is off again.
+
+### Troubleshooting
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| The section shows "Not available: it needs two gateways …" | fewer than two gateways with a passed self-test, the new version and a heartbeat | check the card "What this gateway can do" on both; update a gateway; start an offline one |
+| Switch grey, point "The main gateway and the first reserve need a gateway update" | one of the two does not know address B | update ([chapter 6](06-updating-a-gateway.md)) |
+| Point "Choose a main gateway and at least one reserve" | only one gateway takes part in the house failover | tick a reserve under "Change settings" |
+| "Address B must differ from address A" / "taken" / "in the DHCP range" | address B does not fit | "Use the suggestion" or another free address outside the range |
+| A device still has address A as router after the change | lease not renewed yet | wait (half the lease time) or reconnect the device |
+| Badge "one gateway holds both" stays | the other gateway is gone or not ready | the gateway's row in the table: "offline", "disturbed"? start the gateway; after the start it takes a minute |
+| Badge "nobody holds address B" | no reachable gateway has B, e.g. both partners gone or a keepalived fault | check the gateways' state; the devices on B have no internet meanwhile |
+| **"Two gateways hold address B"** | VRRP does not get through between the gateways | as for the house failover: allow protocol 112 between the gateways, check Proxmox/hypervisor filters |
+| An address keeps moving back and forth | a gateway restarts all the time or briefly loses the network | fix the cause at the gateway (power, cable, memory); if need be switch the load balancing off, then there is only address A without taking back |
+| After a switch during an outage: devices on one address briefly offline | running connections are set up anew on purpose | normal; back after a few seconds |
+| Notice "Data volume of the devices used up" although each gateway shows little | the pot is for the sum of both | raise the limit or deselect devices with much traffic |
+| The gateway row names an error for B (`bad_vip_b` and similar) | the gateway dropped address B, A keeps running | save address B again; server and gateway up to date? |
+
+### FAQ on the load balancing
+
+#### Will my internet get faster?
+
+No. Every device goes through one gateway and one line. The load balancing only
+spreads the forwarding over two gateways and keeps both ways in practice.
+
+#### Why does GateControl not distribute by load automatically?
+
+A change of the router address only applies at the next lease renewal – after
+hours. By then the load has long changed again. Besides, every switch during an
+outage cuts the running connections. With few selected devices it hardly helps.
+A fixed, understandable distribution is better here.
+
+#### Do I need a third gateway for it?
+
+No. Two are enough. A third one is reserve for **both** addresses and takes
+over when both others fail.
+
+#### Why does a gateway take "its" address back – but not with one address?
+
+With one address there is nothing to distribute; every switch would only be an
+unnecessary gap. With two addresses the distribution should return after an
+outage, otherwise one gateway would hold both for good. The minute of waiting
+catches an unstable gateway.
+
+#### What happens to the data volume when both gateways forward over LTE?
+
+Both count, the server adds up. The limits apply to the sum – so the load
+balancing cannot double the pot.
+
+#### Does it work with the DHCP failover (two DHCP gateways)?
+
+Yes. All DHCP gateways get the same reservations with address A or B per
+device. Which gateway does DHCP and which holds which router address are
+independent of each other.
+
+#### Can I change address B later?
+
+Yes, also while the load balancing runs ("Save address B"). The gateways take
+over the new address, address A stays where it is. The devices on B get the new
+address at their next lease renewal – until then they have no router over the
+old one. Better: switch the load balancing off first, wait until the fallback is
+done, then set the new address B and switch it on again.
+
+#### Where is the technology described?
+
+In [feature-house-failover.md](../feature-house-failover.md), section 10 (the
+contract gateway ↔ server). The manual check is in the
+[test protocol](../testprotokoll-notleitung.md), part 6.

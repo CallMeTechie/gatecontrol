@@ -6,7 +6,7 @@
 // Selected devices of the home network get a floating router address (VRRP) of the gateways instead of the home
 // router (DHCP option 3, through their reservation). The gateway that holds the address passes their traffic to the
 // home router — and over the backup router (LTE) while its backup line is active. Off by default; ONE floating
-// address per home network for now (load balancing with two addresses is step 6).
+// address per home network — or two with the load balancing of step 6 (below).
 //
 //   settings   gateway_features.settings.house of ONE gateway of the home network (the owner): { stage: off|on|drain,
 //              vip, members: [gateway id] (order = priority, the first is the main gateway), devices: [{ mac, ip, name }],
@@ -19,6 +19,13 @@
 //   view       the card „Haus-Failover“ of the tab „Notleitung & DHCP“
 //   tick       every minute: the fallback ("Haus-Failover ausschalten") ends once every device renewed its lease
 //
+// Load balancing (step 6, optional, off by default): a second floating address B (own VRID, crossed priorities: the
+// main gateway prefers A, the first reserve prefers B), the selected devices FIXED on A or B (proposal: alternating,
+// changeable per device). One gateway gone → the other holds both; back → it takes "its" address back after
+// LB_PREEMPT_S. No automatic redistribution by load. The data pot "Geräte" is shared by both addresses (the server
+// sums the members and tells them to block). Fallback "Lastverteilung aus": DHCP names A for every device, B stays until
+// the devices on B renewed their lease.
+//
 // Requires: DHCP by GateControl (step 3/4), the backup line on every member (step 1), the self-test `routing` and
 // `vip` passed (step 2), a fixed address, the capability `house-failover`, a DNS filter on at least one member.
 // The VRRP password and the addresses appear in the admin view and the config pull only — never in notifications.
@@ -28,6 +35,15 @@ const { getDb } = require('../db/connection');
 const logger = require('../utils/logger');
 
 const CAPABILITY = 'house-failover';
+// step 6: the gateway knows the second address (features.house.b)
+const CAPABILITY_LB = 'house-lb';
+const MIN_GATEWAY_LB = '1.59.0';
+const LB_STAGES = ['off', 'on', 'drain'];
+// crossed priorities: the main gateway prefers A, the first reserve prefers B; further gateways are reserve for both
+const PRIOS_B = [100, 150, 50, 25];
+// a gateway that comes back takes "its" address back after this many seconds (keepalived preempt_delay)
+const LB_PREEMPT_S = 60;
+const WARN_RATIO = 0.8;
 // the gateway release with src/house (the capability decides; the version is only the hint "update needed")
 const MIN_GATEWAY = '1.58.0';
 const STAGES = ['off', 'on', 'drain'];
@@ -44,7 +60,8 @@ const AUTH_RE = /^[A-Za-z0-9]{8}$/;
 const STREAM_RE = /\b(tv|fernseh\w*|chromecast|roku|fire\s?tv|apple\s?tv|shield|playstation|ps[45]|xbox|nintendo|sonos|beamer|receiver|media)\b/i;
 const SUGGEST_RE = /(kamera|camera|cam\b|ipcam|gong|klingel|doorbell|door|t[üu]r|smart|zentrale|hub\b|bridge|homematic|ccu|hue|knx|zigbee|shelly|alarm|sensor|rauch|smoke|heizung|thermostat|wallbox)/i;
 
-const DEFAULTS = Object.freeze({ stage: 'off', vip: '', members: [], devices: [], allowGuests: false, limitMb: 2048, dayLimitMb: 300, rateKbit: 2048, vrid: 0, auth: '', gen: 0, stageAt: 0, offAt: 0 });
+const DEFAULTS = Object.freeze({ stage: 'off', vip: '', members: [], devices: [], allowGuests: false, limitMb: 2048, dayLimitMb: 300, rateKbit: 2048, vrid: 0, auth: '', gen: 0, stageAt: 0, offAt: 0,
+  lb: 'off', vipB: '', vridB: 0, lbAt: 0, lbOffAt: 0 });
 
 class HouseError extends Error {
   constructor(code, message) { super(message || code); this.code = code; }
@@ -107,7 +124,7 @@ function normDevice(x) {
   const mac = normMac(x.mac);
   const ip = usableHost(x.ip) ? x.ip.trim() : '';
   if (!mac || !ip) return null;
-  return { mac, ip, name: text(x.name, 60) };
+  return { mac, ip, name: text(x.name, 60), via: x.via === 'B' ? 'B' : 'A' };
 }
 
 function normalizeSettings(raw) {
@@ -124,6 +141,8 @@ function normalizeSettings(raw) {
   const vip = usableHost(r.vip) ? r.vip.trim() : '';
   const ts = (v) => (Number.isSafeInteger(v) && v > 0 ? v : 0);
   const stage = STAGES.includes(r.stage) && vip && members.length ? r.stage : 'off';
+  const vipB = usableHost(r.vipB) && r.vipB.trim() !== vip ? r.vipB.trim() : '';
+  const vridB = int(r.vridB, 1, 255, 0);
   return {
     stage,
     vip,
@@ -138,6 +157,12 @@ function normalizeSettings(raw) {
     gen: ts(r.gen),
     stageAt: ts(r.stageAt),
     offAt: ts(r.offAt),
+    // step 6: load balancing with a second address (only with B, its VRID and at least two members)
+    lb: LB_STAGES.includes(r.lb) && vipB && vridB && members.length >= 2 ? r.lb : 'off',
+    vipB,
+    vridB,
+    lbAt: ts(r.lbAt),
+    lbOffAt: ts(r.lbOffAt),
   };
 }
 
@@ -219,7 +244,7 @@ function candidate(id, net) {
   try { n = dhcp().netOf(tel); } catch { n = null; }
   if (!n) reasons.push('no_net');
   else if (net && (n.subnet !== net.subnet || n.router !== net.router)) reasons.push('other_net');
-  return { id: Number(id), name: gatewayName(id), ok: !reasons.length, reasons, online: online(id).online, self: n ? n.self : null, filter: filterOn(id),
+  return { id: Number(id), name: gatewayName(id), ok: !reasons.length, reasons, online: online(id).online, self: n ? n.self : null, filter: filterOn(id), lb: caps(tel).includes(CAPABILITY_LB),
     platform: { routing: pc.routing ? (pc.routing.ok === true ? 'ok' : (pc.routing.ok === false ? 'no' : 'untestable')) : 'unknown', vip: pc.vip ? (pc.vip.ok === true ? 'ok' : (pc.vip.ok === false ? 'no' : 'untestable')) : 'unknown',
       routingReason: pc.routing && typeof pc.routing.reason === 'string' ? pc.routing.reason.slice(0, 32) : null, vipReason: pc.vip && typeof pc.vip.reason === 'string' ? pc.vip.reason.slice(0, 32) : null } };
 }
@@ -295,7 +320,7 @@ function takenAddresses(peerId, n, now = Date.now()) {
  * The router address against the home network → [code] (empty = fine). `own`: the address the house failover already
  * uses — the network watch sees it on the gateway holding it, that does not make it taken.
  */
-function vipProblems(vip, peerId, n, now = Date.now(), own = null) {
+function vipProblems(vip, peerId, n, now = Date.now(), own = null, other = null) {
   if (!vip) return ['vip_required'];
   if (!n) return ['dhcp_needed'];
   if (!usableHost(vip) || !inNet(vip, n.net)) return ['vip_outside'];
@@ -303,14 +328,15 @@ function vipProblems(vip, peerId, n, now = Date.now(), own = null) {
   const out = [];
   if (n.range.start && n.range.end && v4Int(vip) >= v4Int(n.range.start) && v4Int(vip) <= v4Int(n.range.end)) out.push('vip_in_range');
   const why = takenAddresses(peerId, n, now).get(vip);
-  if (why && !(own && vip === own && why === 'device')) out.push('vip_taken');
+  if ((why && !(own && vip === own && why === 'device')) || (other && vip === other)) out.push('vip_taken');
   return out;
 }
 
 /** A free router address: from the top of the network down, outside the DHCP range, not in use. */
-function suggestVip(peerId, n, now = Date.now()) {
+function suggestVip(peerId, n, now = Date.now(), skip = []) {
   if (!n) return null;
   const taken = takenAddresses(peerId, n, now);
+  for (const ip of skip) if (ip) taken.set(ip, 'vip');
   const base = v4Int(n.net.network);
   const last = (base | (~maskOf(n.net.prefix) >>> 0)) >>> 0;
   const inRange = (x) => n.range.start && n.range.end && x >= v4Int(n.range.start) && x <= v4Int(n.range.end);
@@ -323,7 +349,7 @@ function suggestVip(peerId, n, now = Date.now()) {
 
 // ─── Patch, finalize ───────────────────────────────────────────────────
 
-const FIELDS = ['vip', 'members', 'devices', 'allowGuests', 'limitMb', 'dayLimitMb', 'rateKbit'];
+const FIELDS = ['vip', 'members', 'devices', 'allowGuests', 'limitMb', 'dayLimitMb', 'rateKbit', 'vipB', 'assign'];
 
 /** PUT …/house → a checked patch; throws HouseError('invalid') */
 function parsePatch(body) {
@@ -353,6 +379,24 @@ function parsePatch(body) {
     if (typeof b.allowGuests !== 'boolean') throw new HouseError('invalid', 'house.allowGuests: true or false');
     out.allowGuests = b.allowGuests;
   }
+  if (b.vipB !== undefined) {
+    const s = typeof b.vipB === 'string' ? b.vipB.trim() : null;
+    if (s === null || (s !== '' && !usableHost(s))) throw new HouseError('invalid', 'house.vipB: an IPv4 address');
+    out.vipB = s;
+  }
+  if (b.assign !== undefined) {
+    // 'auto' = the proposal (alternating); or { mac: 'A'|'B' } for single devices
+    if (b.assign === 'auto') out.assign = 'auto';
+    else if (b.assign && typeof b.assign === 'object' && !Array.isArray(b.assign) && Object.keys(b.assign).length <= MAX_DEVICES) {
+      const m = {};
+      for (const [k, v] of Object.entries(b.assign)) {
+        const mac = normMac(k);
+        if (!mac || (v !== 'A' && v !== 'B')) throw new HouseError('invalid', 'house.assign: { MAC: "A" | "B" } or "auto"');
+        m[mac] = v;
+      }
+      out.assign = m;
+    } else throw new HouseError('invalid', 'house.assign: { MAC: "A" | "B" } or "auto"');
+  }
   for (const k of ['limitMb', 'dayLimitMb', 'rateKbit']) {
     if (b[k] === undefined) continue;
     const [min, max] = LIMIT[k];
@@ -364,7 +408,7 @@ function parsePatch(body) {
 }
 
 /** The selected devices (MACs) → [{ mac, ip, name }] from reservations, leases and the network watch; HouseError on a bad one */
-function resolveDevices(peerId, macs, n, allowGuests, vip) {
+function resolveDevices(peerId, macs, n, allowGuests, vip, vipB = '') {
   const watch = watchDevices(peerId);
   const res = new Map((n ? n.reservations : []).map((r) => [r.mac, r]));
   const leases = leaseMap(n);
@@ -376,7 +420,7 @@ function resolveDevices(peerId, macs, n, allowGuests, vip) {
     if (!w && !r) throw new HouseError('device_unknown', `house.devices: ${mac} is not a device of this home network`);
     if (((w && w.guest) || (r && r.guest)) && !allowGuests) throw new HouseError('guest_device', `house.devices: ${mac} is a guest device`);
     const ip = (r && r.ip) || (leases.get(mac) || {}).ip || (w && w.ip ? String(w.ip).trim() : '');
-    if (!n || !inNet(ip, n.net) || edgeOf(ip, n.net) || ip === n.router || ip === vip || gwIps.has(ip)) throw new HouseError('device_address', `house.devices: ${mac} has no usable address in the home network`);
+    if (!n || !inNet(ip, n.net) || edgeOf(ip, n.net) || ip === n.router || ip === vip || (vipB && ip === vipB) || gwIps.has(ip)) throw new HouseError('device_address', `house.devices: ${mac} has no usable address in the home network`);
     if (used.has(ip)) throw new HouseError('device_address', `house.devices: two devices share ${ip}`);
     used.add(ip);
     return { mac, ip, name: text((r && r.name) || (w && (w.name || w.hostname)) || null, 60) };
@@ -393,6 +437,56 @@ function newAuth() {
 
 /** VRID of the home: 10 … 49 — outside the range Scan-Egress uses (51 … 250). */
 function vridFor(peerId) { return 10 + (homeKey(peerId) % 40); }
+/** VRID of address B: also 10 … 49, always another than A's */
+function vridBFor(vridA) { return 10 + ((((vridA || 10) - 10) + 20) % 40); }
+
+// ─── Load balancing (step 6) ───────────────────────────────────────────
+
+/** The proposal: alternating A, B, A, … in the order of the devices (even counts → evenly split). */
+function proposal(devices) { return devices.map((d, i) => ({ ...d, via: i % 2 ? 'B' : 'A' })); }
+
+/**
+ * Keep the address of known devices, give new ones the address with fewer devices (evenly) — the distribution is fixed;
+ * nothing moves by itself.
+ */
+function keepVia(devices, before) {
+  const was = new Map((before || []).map((d) => [d.mac, d.via === 'B' ? 'B' : 'A']));
+  const out = devices.map((d) => ({ ...d, via: was.get(d.mac) || null }));
+  for (const d of out) {
+    if (d.via) continue;
+    const a = out.filter((x) => x.via === 'A').length;
+    const b = out.filter((x) => x.via === 'B').length;
+    d.via = b < a ? 'B' : 'A';
+  }
+  return out;
+}
+
+/**
+ * Gateways of the home that could take part (the switch is only offered when at least two do): routing + vip passed,
+ * the capability house-lb, online (alive or a fresh heartbeat).
+ */
+function lbCapable(peerId, n) {
+  return homeIds(peerId).map((id) => candidate(id, n)).filter((c) => c.lb && c.online && !c.reasons.some((r) => ['not_capable', 'no_routing', 'no_vip'].includes(r)));
+}
+
+/** Readiness for „Lastverteilung einschalten“ → { ok, problems: [code], offered } */
+function lbReadiness(peerId, s, n, now = Date.now()) {
+  const problems = [];
+  const offered = lbCapable(peerId, n).length >= 2;
+  if (!offered) problems.push('lb_two_gateways');
+  if (s.stage !== 'on') problems.push('house_needed');
+  if (s.members.length < 2) problems.push('lb_members_required');
+  else {
+    for (const id of s.members.slice(0, 2)) {
+      const c = candidate(id, n);
+      if (!c.lb) { problems.push('lb_update'); break; }
+      if (!c.online || !c.ok) { problems.push('lb_member_not_ready'); break; }
+    }
+  }
+  if (!s.vipB) problems.push('vip_b_required');
+  else problems.push(...vipProblems(s.vipB, peerId, n, now, s.vipB, s.vip).filter((c) => c !== 'dhcp_needed' && c !== 'vip_required'));
+  return { ok: !problems.length, problems: [...new Set(problems)], offered };
+}
 
 /** Readiness for "Einschalten" → { ok, items: { dhcp, vip, members, devices, dnsFilter }, problems: [code] } */
 function readiness(peerId, s, n, now = Date.now()) {
@@ -443,11 +537,27 @@ function save(peerId, body, meta = {}, now = Date.now()) {
   if (patch.members) {
     for (const id of patch.members) if (!home.includes(id)) throw new HouseError('not_in_home', `gateway ${id} is not in this home network`);
   }
-  if (patch.devices) next.devices = resolveDevices(peerId, patch.devices, n, next.allowGuests, next.vip);
-  else if (patch.allowGuests === false || patch.vip !== undefined) next.devices = resolveDevices(peerId, before.devices.map((d) => d.mac), n, next.allowGuests, next.vip);
   if (patch.vip) {
-    const vp = vipProblems(patch.vip, peerId, n, now, before.vip);
+    const vp = vipProblems(patch.vip, peerId, n, now, before.vip, next.vipB);
     if (vp.length) throw new HouseError(vp[0], `house.vip: ${vp[0]}`);
+  }
+  // step 6: the second address — the same checks as the first, and never the first
+  if (patch.vipB) {
+    const vp = vipProblems(patch.vipB, peerId, n, now, before.vipB, next.vip);
+    if (vp.length) throw new HouseError(vp[0], `house.vipB: ${vp[0]}`);
+  }
+  if (patch.devices) next.devices = keepVia(resolveDevices(peerId, patch.devices, n, next.allowGuests, next.vip, next.vipB), before.devices);
+  else if (patch.allowGuests === false || patch.vip !== undefined || patch.vipB !== undefined) next.devices = keepVia(resolveDevices(peerId, before.devices.map((d) => d.mac), n, next.allowGuests, next.vip, next.vipB), before.devices);
+  if (patch.vipB === '' && before.lb !== 'off') throw new HouseError('lb_on', 'switch the load balancing off first');
+  if (patch.assign === 'auto') next.devices = proposal(next.devices);
+  else if (patch.assign) {
+    for (const mac of Object.keys(patch.assign)) if (!next.devices.some((d) => d.mac === mac)) throw new HouseError('device_unknown', `house.assign: ${mac} is not a selected device`);
+    next.devices = next.devices.map((d) => (patch.assign[d.mac] ? { ...d, via: patch.assign[d.mac] } : d));
+  }
+  if (before.lb === 'on' && patch.members && (next.members.length < 2 || next.members.slice(0, 2).join() !== before.members.slice(0, 2).join())) {
+    // the two gateways that hold A and B normally must stay able to
+    for (const id of next.members.slice(0, 2)) if (!candidate(id, n).lb) throw new HouseError('lb_update', `gateway ${id} does not know the load balancing yet`);
+    if (next.members.length < 2) throw new HouseError('lb_members_required', 'the load balancing needs two gateways');
   }
   if (before.stage !== 'off') {
     if (!next.vip) throw new HouseError('vip_required', 'the router address is needed while the house failover is on');
@@ -459,7 +569,7 @@ function save(peerId, body, meta = {}, now = Date.now()) {
     }
     if (!next.devices.length) throw new HouseError('devices_required', 'at least one device');
   }
-  const out = normalizeSettings({ ...next, gen: (before.gen || 0) + 1 });
+  const out = normalizeSettings({ ...next, vridB: next.vipB ? (before.vridB || vridBFor(before.vrid || vridFor(peerId))) : before.vridB, gen: (before.gen || 0) + 1 });
   write(owner, out, meta, 'house');
   notifyAll(peerId, before, out);
   return out;
@@ -474,7 +584,7 @@ function enable(peerId, meta = {}, now = Date.now()) {
   const r = readiness(peerId, s, n, now);
   if (!r.ok) throw new HouseError(r.problems[0], `the house failover cannot be switched on: ${r.problems[0]}`);
   // devices again against the network as it is now (addresses from reservations/leases)
-  const devices = resolveDevices(peerId, s.devices.map((d) => d.mac), n, s.allowGuests, s.vip);
+  const devices = keepVia(resolveDevices(peerId, s.devices.map((d) => d.mac), n, s.allowGuests, s.vip, s.vipB), s.devices);
   const out = normalizeSettings({ ...s, devices, stage: 'on', stageAt: now, offAt: 0, gen: (s.gen || 0) + 1, vrid: s.vrid || vridFor(peerId), auth: s.auth || newAuth() });
   write(owner, out, meta, 'house on');
   notifyAll(peerId, s, out);
@@ -492,10 +602,53 @@ function disable(peerId, { force = false } = {}, meta = {}, now = Date.now()) {
   const s = settingsOf(owner);
   if (s.stage === 'off') return s;
   const stage = force ? 'off' : 'drain';
-  const out = normalizeSettings({ ...s, stage, stageAt: now, offAt: s.stage === 'drain' ? s.offAt : now, gen: (s.gen || 0) + 1 });
+  const out = normalizeSettings({ ...s, stage, stageAt: now, offAt: s.stage === 'drain' ? s.offAt : now, gen: (s.gen || 0) + 1, ...(stage === 'off' ? { lb: 'off' } : {}) });
   write(owner, out, meta, stage === 'off' ? 'house off' : 'house fallback');
   notifyAll(peerId, s, out);
   return out;
+}
+
+/**
+ * „Lastverteilung einschalten“: address B on the second gateway, the devices fixed on A or B (all on A so far → the
+ * proposal). The DHCP gives the devices on B address B at their next lease renewal.
+ */
+function lbEnable(peerId, meta = {}, now = Date.now()) {
+  const owner = owners(peerId);
+  const s = settingsOf(owner);
+  if (s.lb === 'on') return s;
+  const n = homeNet(peerId);
+  const r = lbReadiness(peerId, s, n, now);
+  if (!r.ok) throw new HouseError(r.problems[0], `the load balancing cannot be switched on: ${r.problems[0]}`);
+  const devices = s.devices.some((d) => d.via === 'B') ? s.devices : proposal(s.devices);
+  const out = normalizeSettings({ ...s, devices, lb: 'on', lbAt: now, lbOffAt: 0, vridB: s.vridB || vridBFor(s.vrid), gen: (s.gen || 0) + 1 });
+  write(owner, out, meta, 'house load balancing on');
+  notifyAll(peerId, s, out);
+  return out;
+}
+
+/**
+ * „Lastverteilung aus“ (the fallback): from now on DHCP gives every selected device address A; address B stays until
+ * the devices on B renewed their lease (or the lease time of known devices is over). `now: true` removes B at once.
+ */
+function lbDisable(peerId, { force = false } = {}, meta = {}, now = Date.now()) {
+  const owner = owners(peerId);
+  const s = settingsOf(owner);
+  if (s.lb === 'off') return s;
+  const lb = force || !s.devices.some((d) => d.via === 'B') ? 'off' : 'drain';
+  const out = normalizeSettings({ ...s, lb, lbAt: now, lbOffAt: s.lb === 'drain' ? s.lbOffAt : now, gen: (s.gen || 0) + 1 });
+  write(owner, out, meta, lb === 'off' ? 'house load balancing off' : 'house load balancing fallback');
+  notifyAll(peerId, s, out);
+  return out;
+}
+
+/** The fallback of the load balancing: which devices on B renewed their lease after lbOffAt? */
+function lbDrainState(s, n, now = Date.now()) {
+  if (s.lb !== 'drain') return null;
+  const onB = s.devices.filter((d) => d.via === 'B');
+  const leases = leaseMap(n);
+  const done = onB.filter((d) => { const l = leases.get(d.mac); return l && l.cltt >= s.lbOffAt; }).map((d) => d.mac);
+  const maxMs = ((n && n.leaseKnownH) || 72) * 3600 * 1000;
+  return { renewed: done.length, total: onB.length, done, since: iso(s.lbOffAt), until: iso(s.lbOffAt + maxMs), finished: done.length >= onB.length || now - s.lbOffAt >= maxMs };
 }
 
 /** The fallback: which devices already got the home router (renewed their lease after offAt)? */
@@ -514,10 +667,22 @@ function tick(now = Date.now()) {
   try { rows = db().prepare('SELECT peer_id, settings FROM gateway_features').all(); } catch { return out; }
   for (const r of rows) {
     const s = normalizeSettings((json(r.settings, {}) || {}).house);
+    if (s.stage === 'on' && s.lb !== 'off') potTick(r.peer_id, s, now);
+    if (s.lb === 'drain' && s.stage === 'on') {
+      const lst = lbDrainState(s, homeNet(r.peer_id), now);
+      if (lst && lst.finished) {
+        const next = normalizeSettings({ ...s, lb: 'off', lbAt: now, gen: (s.gen || 0) + 1 });
+        try {
+          write(r.peer_id, next, {}, 'house load balancing fallback finished');
+          notifyAll(r.peer_id, s, next);
+          out.push(r.peer_id);
+        } catch (e) { logger.warn({ err: e.message }, 'house: load balancing fallback not finished'); }
+      }
+    }
     if (s.stage !== 'drain') continue;
     const st = drainState(r.peer_id, s, homeNet(r.peer_id), now);
     if (st && st.finished) {
-      const next = normalizeSettings({ ...s, stage: 'off', stageAt: now, gen: (s.gen || 0) + 1 });
+      const next = normalizeSettings({ ...s, stage: 'off', stageAt: now, gen: (s.gen || 0) + 1, lb: 'off' });
       try {
         write(r.peer_id, next, {}, 'house fallback finished');
         notifyAll(r.peer_id, s, next);
@@ -527,6 +692,68 @@ function tick(now = Date.now()) {
   }
   return out;
 }
+
+// ─── The shared data pot "Geräte" (several gateways forward over LTE) ───
+
+function dayKey(ms) { const d = new Date(ms); return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`; }
+function monthKey(ms) { const d = new Date(ms); return `${d.getFullYear()}-${d.getMonth() + 1}`; }
+
+/**
+ * The bytes of every member over LTE, summed — a member's "today" only counts while its last report is from today (an
+ * offline gateway does not keep yesterday's bytes in today's sum), the same for the month.
+ */
+function potOf(s, now = Date.now()) {
+  let today = 0;
+  let month = 0;
+  for (const id of s.members) {
+    const h = houseTel(telemetryOf(id));
+    if (!h) continue;
+    const seen = online(id).lastSeen || 0;
+    if (seen && dayKey(seen) === dayKey(now)) today += h.bytes.today;
+    if (seen && monthKey(seen) === monthKey(now)) month += h.bytes.month;
+  }
+  const limit = s.limitMb * MB;
+  const dayLimit = s.dayLimitMb * MB;
+  const block = (limit && month >= limit) ? 'month' : ((dayLimit && today >= dayLimit) ? 'day' : null);
+  return { today, month, limit, dayLimit, block };
+}
+
+/**
+ * Block of the shared pot for the config pull — only with the load balancing (two gateways forward at the same time;
+ * with one address the holder's own count is the total, as in step 5).
+ */
+function blockFor(s, now = Date.now()) {
+  if (s.stage !== 'on' || s.lb === 'off') return null;
+  return potOf(s, now).block;
+}
+
+/** Per home: the levels already told for the shared pot ("<period key>:w|x") — a notice once per level and period. */
+const potTold = new Map();
+function potTick(owner, s, now = Date.now()) {
+  const home = homeKey(owner);
+  const p = potOf(s, now);
+  const told = potTold.get(home) || {};
+  const check = (period, bytes, limit, key) => {
+    if (!limit) return;
+    const level = bytes >= limit ? 'exhausted' : (bytes >= limit * WARN_RATIO ? 'warn' : null);
+    if (!level) return;
+    const mark = `${key}:${level === 'exhausted' ? 'x' : 'w'}`;
+    if (told[period] === mark || (level === 'warn' && told[period] === `${key}:x`)) return;
+    told[period] = mark;
+    emit('volume', owner, { level, period, bytes, limitBytes: limit, at: now, shared: true }, s);
+  };
+  check('month', p.month, p.limit, monthKey(now));
+  check('day', p.today, p.dayLimit, dayKey(now));
+  potTold.set(home, told);
+  // the block changes the config pull of the members — tell them now instead of at their next poll
+  const was = potBlocked.get(home) || null;
+  if (was !== p.block) {
+    potBlocked.set(home, p.block);
+    for (const id of s.members) { try { require('./gatewayFeatures').notifyGateway(id); } catch { /* next poll */ } }
+  }
+  return p;
+}
+const potBlocked = new Map();
 
 // ─── Config pull ───────────────────────────────────────────────────────
 
@@ -541,10 +768,18 @@ function configPayload(peerId) {
   const n = homeNet(id);
   if (!n) return null;
   const peers = s.members.filter((m) => m !== id).map((m) => { try { const x = dhcp().netOf(telemetryOf(m)); return x ? x.self : null; } catch { return null; } }).filter(usableHost);
-  return {
+  const out = {
     enabled: true, mode: s.stage === 'drain' ? 'drain' : 'on', gen: s.gen, vip: s.vip, prefix: n.net.prefix, vrid: s.vrid, priority: PRIOS[idx] || 25,
     peers, auth: s.auth, router: n.router, devices: s.devices.map((d) => d.ip), limitMb: s.limitMb, dayLimitMb: s.dayLimitMb, rateKbit: s.rateKbit,
   };
+  // step 6: address B with crossed priorities (also while its fallback runs: the devices on B keep it until they renewed)
+  if (s.lb !== 'off' && s.vipB && s.vridB) {
+    out.b = { vip: s.vipB, vrid: s.vridB, priority: PRIOS_B[idx] || 25, devices: s.devices.filter((d) => d.via === 'B').map((d) => d.ip) };
+    out.preemptDelayS = LB_PREEMPT_S;
+  }
+  const block = blockFor(s);
+  if (block) out.block = block;
+  return out;
 }
 
 /** features.dhcp.house for the DHCP gateways (homeDhcp.payloadFor) — only while on: { router, dns, devices } */
@@ -554,6 +789,8 @@ function dhcpPart(peerId) {
   const s = h.settings;
   // DNS: only the DNS filters of the gateways with the router address (never the home router) — they answer "IPv4 only"
   const dns = s.members.filter(filterOn).map((m) => { try { const x = dhcp().netOf(telemetryOf(m)); return x ? x.self : null; } catch { return null; } }).filter(usableHost).slice(0, 2);
+  // step 6: only while the load balancing is on — during its fallback every device gets address A again
+  if (s.lb === 'on' && s.vipB) return { router: s.vip, routerB: s.vipB, dns, devices: s.devices.map((d) => ({ mac: d.mac, ip: d.ip, via: d.via === 'B' ? 'B' : 'A' })) };
   return { router: s.vip, dns, devices: s.devices.map((d) => ({ mac: d.mac, ip: d.ip })) };
 }
 
@@ -582,6 +819,14 @@ function houseTel(tel) {
     keepalived: { running: !!(x.keepalived && x.keepalived.running), restarts: n(x.keepalived && x.keepalived.restarts) || 0 },
     hints: (Array.isArray(x.hints) ? x.hints : []).map(code).filter(Boolean).slice(0, 8),
     problem: typeof x.problem === 'string' ? (/^[a-z_]{1,32}$/.test(x.problem) ? x.problem : 'error') : null,
+    // step 6: role per address; holds/role above stay address A
+    lb: x.lb === true,
+    b: (() => {
+      const v = (Array.isArray(x.vips) ? x.vips : []).find((e) => e && e.name === 'B');
+      return v ? { role: ['starting', 'master', 'backup', 'fault'].includes(v.role) ? v.role : null, holds: v.holds === true, since: n(v.since) } : null;
+    })(),
+    blocked: x.blocked === 'day' || x.blocked === 'month' ? x.blocked : null,
+    problemB: typeof x.problemB === 'string' && /^[a-z_]{1,32}$/.test(x.problemB) ? x.problemB : null,
   };
 }
 
@@ -591,7 +836,8 @@ function status(s) {
     const tel = telemetryOf(id);
     const h = houseTel(tel);
     const on = online(id);
-    return { id, name: gatewayName(id), priority: PRIOS[i] || 25, main: i === 0, online: on.online, lastSeen: iso(on.lastSeen),
+    return { id, name: gatewayName(id), priority: PRIOS[i] || 25, priorityB: PRIOS_B[i] || 25, main: i === 0, online: on.online, lastSeen: iso(on.lastSeen),
+      holdsB: !!(h && on.online && h.b && h.b.holds), roleB: h && on.online && h.b ? h.b.role : null, lb: !!(h && h.lb), problemB: h ? h.problemB : null,
       state: h ? h.state : null, role: h && on.online ? h.role : null, holds: !!(h && on.online && h.holds), path: h ? h.path : null, pathSince: iso(h && h.pathSince),
       exhausted: !!(h && h.exhausted), keepalived: h ? h.keepalived.running : false, hints: h ? h.hints : [], problem: h ? h.problem : null, gen: h ? h.gen : 0,
       bytes: h ? h.bytes : { today: 0, month: 0 }, devBytes: h ? h.devBytes : [], limitBytes: h ? h.limitBytes : 0, dayLimitBytes: h ? h.dayLimitBytes : 0,
@@ -599,6 +845,7 @@ function status(s) {
   });
   const holders = members.filter((m) => m.holds);
   const holder = holders[0] || null;
+  const holdersB = members.filter((m) => m.holdsB);
   // bytes over LTE: summed over the members (each counts what it forwarded)
   const today = members.reduce((a, m) => a + m.bytes.today, 0);
   const month = members.reduce((a, m) => a + m.bytes.month, 0);
@@ -608,6 +855,12 @@ function status(s) {
     path: holder ? holder.path : null, pathSince: holder ? holder.pathSince : null,
     bytes: { today, month }, perDevice, limitBytes: s.limitMb * MB, dayLimitBytes: s.dayLimitMb * MB, exhausted: members.some((m) => m.exhausted),
     allOffline: s.members.length > 0 && members.every((m) => !m.online),
+    // step 6: who holds address B; the path of the devices is "lte" when any holder goes over LTE
+    lb: s.lb !== 'off',
+    holderB: s.lb !== 'off' && holdersB[0] ? { id: holdersB[0].id, name: holdersB[0].name } : null,
+    splitB: s.lb !== 'off' && holdersB.length > 1,
+    ...(s.lb !== 'off' && holdersB.some((m) => m.path === 'lte') ? { path: 'lte' } : {}),
+    blocked: blockFor(s),
   };
 }
 
@@ -620,6 +873,8 @@ function parseEvent(e, out) {
     out.role = e.role;
     out.was = ROLES.includes(e.was) ? e.was : null;
     out.path = e.path === 'lte' || e.path === 'lan' ? e.path : null;
+    // step 6: which address (missing = A, as in step 5)
+    if (e.vip === 'B' || e.vip === 'A') out.vip = e.vip;
     return out;
   }
   if (e.kind === 'house_path') {
@@ -645,15 +900,17 @@ const homeState = new Map();
 function stateOf(s, home) {
   let st = homeState.get(home);
   if (st) return st;
-  st = { path: 'lan', holder: null, since: null };
+  st = { path: 'lan', holder: null, holderB: null, since: null };
   try {
     const ids = s.members.length ? s.members : [home];
     const rows = db().prepare(`SELECT peer_id, kind, at, data FROM uplink_events WHERE peer_id IN (${ids.map(() => '?').join(',')}) AND kind IN ('house_role', 'house_path') ORDER BY at, id`).all(...ids);
     for (const r of rows) {
       const d = json(r.data, {}) || {};
-      if (r.kind === 'house_role') {
+      if (r.kind === 'house_role' && d.vip === 'B') {
+        if (d.role === 'master') st.holderB = r.peer_id; else if (st.holderB === r.peer_id) st.holderB = null;
+      } else if (r.kind === 'house_role') {
         if (d.role === 'master') { st.holder = r.peer_id; if (d.path) st.path = d.path; } else if (st.holder === r.peer_id) st.holder = null;
-      } else if (r.kind === 'house_path' && (d.master || st.holder === r.peer_id)) { st.path = d.path; st.since = r.at; }
+      } else if (r.kind === 'house_path' && (d.master || st.holder === r.peer_id || st.holderB === r.peer_id)) { st.path = d.path; st.since = r.at; }
     }
   } catch { /* fresh */ }
   homeState.set(home, st);
@@ -697,6 +954,16 @@ function pushFor(kind, peerId, ev, s) {
       facts: [f('duration', T.t(lang, 'push.house.minutes', { n: minutes }))].filter(Boolean),
     };
   }
+  if (kind === 'router' && ev.vip) {
+    // step 6: „Adresse B übernommen von …“ / „Adresse A wieder bei …“ (its normal gateway took it back)
+    const prev = ev.prev ? (gatewayName(ev.prev) || `#${ev.prev}`) : '—';
+    const back = ev.back === true;
+    return {
+      title: T.t(lang, back ? 'push.house.title.router_back' : 'push.house.title.router_vip', { gateway: gw, vip: ev.vip }),
+      body: T.t(lang, back ? 'push.house.body.router_back' : 'push.house.body.router_vip', { place, gateway: gw, prev, vip: ev.vip }),
+      facts: [f('address', ev.vip), f('gateway', gw), f('prev', prev), f('since', fmtClock(ev.at, lang))].filter(Boolean),
+    };
+  }
   if (kind === 'router') {
     const prev = ev.prev ? (gatewayName(ev.prev) || `#${ev.prev}`) : '—';
     return {
@@ -709,7 +976,7 @@ function pushFor(kind, peerId, ev, s) {
     const level = ev.level === 'exhausted' ? 'exhausted' : 'warn';
     return {
       title: T.t(lang, 'push.house.title.volume_' + level),
-      body: T.t(lang, `push.house.body.volume_${level}_${ev.period === 'day' ? 'day' : 'month'}`, { place, used: fmtMb(ev.bytes, lang), limit: fmtMb(ev.limitBytes, lang) }),
+      body: T.t(lang, `push.house.body.volume_${level}_${ev.period === 'day' ? 'day' : 'month'}`, { place, used: fmtMb(ev.bytes, lang), limit: fmtMb(ev.limitBytes, lang) }) + (ev.shared ? ' ' + T.t(lang, 'push.house.body.volume_shared') : ''),
       facts: [f('volume', T.t(lang, 'push.house.volume_of', { used: fmtMb(ev.bytes, lang), limit: fmtMb(ev.limitBytes, lang) }))].filter(Boolean),
     };
   }
@@ -740,6 +1007,8 @@ function pathChange(st, peerId, path, at, s) {
     st.since = at;
     emit('lte', peerId, { at }, s);
   } else if (path === 'lan' && st.path === 'lte') {
+    // step 6: two holders — "back to normal" only once no other holder still goes over LTE
+    if (s && s.lb !== 'off' && s.members.some((m) => m !== peerId && (() => { const h = houseTel(telemetryOf(m)); return h && online(m).online && (h.holds || (h.b && h.b.holds)) && h.path === 'lte'; })())) return;
     const since = st.since;
     st.path = 'lan';
     st.since = at;
@@ -758,20 +1027,29 @@ function onEvent(peerId, ev) {
   if (!h || h.settings.stage === 'off' || !h.settings.members.includes(id)) return;
   const s = h.settings;
   const st = stateOf(s, homeKey(id));
-  if (ev.kind === 'house_role') {
+  if (ev.kind === 'house_role' && ev.vip === 'B') {
+    // step 6: address B — „Adresse B übernommen von …“, or „wieder bei …“ when its normal gateway takes it back
+    if (ev.role === 'master') {
+      const prev = st.holderB;
+      st.holderB = id;
+      if (prev && prev !== id) emit('router', id, { at: ev.at, prev, vip: 'B', back: s.members[1] === id }, s);
+      if (ev.path) pathChange(st, id, ev.path, ev.at, s);
+    } else if (st.holderB === id) st.holderB = null;
+  } else if (ev.kind === 'house_role') {
     if (ev.role === 'master') {
       const prev = st.holder;
       st.holder = id;
-      if (prev && prev !== id) emit('router', id, { at: ev.at, prev }, s);
+      if (prev && prev !== id) emit('router', id, { at: ev.at, prev, ...(s.lb !== 'off' ? { vip: 'A', back: s.members[0] === id } : {}) }, s);
       if (ev.path) pathChange(st, id, ev.path, ev.at, s);
     } else if (st.holder === id) st.holder = null;
   } else if (ev.kind === 'house_path') {
-    if (ev.master || st.holder === id || (!st.holder && (houseTel(telemetryOf(id)) || {}).holds)) {
+    if (ev.master || st.holder === id || st.holderB === id || (!st.holder && (houseTel(telemetryOf(id)) || {}).holds)) {
       if (!st.holder) st.holder = id;
       pathChange(st, id, ev.path, ev.at, s);
     }
   } else if (ev.kind === 'house_volume') {
-    emit('volume', id, ev, s);
+    // load balancing: the server watches the shared pot (potTick) — one gateway's own count is not the total
+    if (s.lb === 'off') emit('volume', id, ev, s);
   }
   try { require('./eventBus').publish('house', { peer_id: id }); } catch { /* best-effort */ }
 }
@@ -810,6 +1088,7 @@ function view(peerId, now = Date.now()) {
   const macs = new Set([...watch.keys(), ...s.devices.map((d) => d.mac)]);
   // the router address and the gateways themselves are no devices to choose
   const gwIps = new Set(home.map((x) => telemetryOf(x).lan_ip).filter(Boolean));
+  if (s.vipB) gwIps.add(s.vipB);
   const cutoff = now - SEEN_DAYS * 24 * 3600 * 1000;
   const devices = [...macs].map((mac) => {
     const w = watch.get(mac) || null;
@@ -823,15 +1102,18 @@ function view(peerId, now = Date.now()) {
       mac, ip, name, guest, selected: sel.has(mac), reserved: !!r, randomMac: !!(w && w.random_mac === 1), online: !!(w && w.online === 1),
       lastSeen: w ? iso(Number(w.last_seen)) : null, hint, suggested: !guest && !hint && SUGGEST_RE.test(`${name || ''} ${(w && w.hostname) || ''} ${(w && w.vendor) || ''}`),
       bytesToday: st && sel.has(mac) ? st.perDevice[sel.get(mac)] || 0 : null,
+      via: chosen ? chosen.via : null,
       recent: !w || Number(w.last_seen) >= cutoff,
     };
   }).filter((d) => d.selected || (d.recent && (!n || inNet(d.ip, n.net)) && d.ip !== s.vip && !gwIps.has(d.ip))).sort((a, b) => Number(b.selected) - Number(a.selected) || (a.ip && b.ip ? v4Int(a.ip) - v4Int(b.ip) : 0));
   const cands = home.map((x) => candidate(x, n));
+  const lbReady = lbReadiness(id, s, n, now);
   return {
     capability: CAPABILITY, capable, supported: capable || versionAtLeast(version, MIN_GATEWAY), minGateway: MIN_GATEWAY, gateway: { version },
     owner: h ? { id: owner, name: gatewayName(owner) } : null, me: id, member: s.members.includes(id), homeSize: home.length,
-    settings: { stage: s.stage, vip: s.vip, members: s.members.slice(), devices: s.devices.map((d) => ({ mac: d.mac, ip: d.ip, name: d.name })), allowGuests: s.allowGuests,
-      limitMb: s.limitMb, dayLimitMb: s.dayLimitMb, rateKbit: s.rateKbit, vrid: s.vrid || null, gen: s.gen, stageAt: iso(s.stageAt), offAt: iso(s.offAt) },
+    settings: { stage: s.stage, vip: s.vip, members: s.members.slice(), devices: s.devices.map((d) => ({ mac: d.mac, ip: d.ip, name: d.name, via: d.via })), allowGuests: s.allowGuests,
+      limitMb: s.limitMb, dayLimitMb: s.dayLimitMb, rateKbit: s.rateKbit, vrid: s.vrid || null, gen: s.gen, stageAt: iso(s.stageAt), offAt: iso(s.offAt),
+      lb: s.lb, vipB: s.vipB, vridB: s.vridB || null, lbAt: iso(s.lbAt), lbOffAt: iso(s.lbOffAt) },
     net: n ? { subnet: n.subnet, router: n.router, range: n.range, dhcpOn: n.dhcpOn, primary: { id: n.primary, name: gatewayName(n.primary) }, ha: n.ha, leaseKnownH: n.leaseKnownH } : null,
     vip: { problems: s.vip ? vipProblems(s.vip, id, n, now, s.vip) : [], suggestion: suggestVip(id, n, now) },
     candidates: cands,
@@ -839,6 +1121,13 @@ function view(peerId, now = Date.now()) {
     status: st,
     drain: drainState(id, s, n, now),
     ready: readiness(id, s, n, now),
+    // step 6: the switch „Lastverteilung“ — offered with at least two capable gateways online
+    lb: {
+      offered: lbReady.offered, ready: lbReady, capable: lbCapable(id, n).map((c) => ({ id: c.id, name: c.name })), minGateway: MIN_GATEWAY_LB,
+      vip: { problems: s.vipB ? vipProblems(s.vipB, id, n, now, s.vipB, s.vip) : [], suggestion: suggestVip(id, n, now, [s.vip]) },
+      proposal: proposal(s.devices).map((d) => ({ mac: d.mac, via: d.via })), drain: lbDrainState(s, n, now), preemptS: LB_PREEMPT_S,
+      roles: s.members.slice(0, 2).map((m, i) => ({ id: m, name: gatewayName(m), vip: i === 0 ? 'A' : 'B' })),
+    },
     limits: { members: MAX_MEMBERS, devices: MAX_DEVICES, priorities: PRIOS, limitMb: LIMIT.limitMb, dayLimitMb: LIMIT.dayLimitMb, rateKbit: LIMIT.rateKbit },
   };
 }
@@ -850,11 +1139,14 @@ function badge(peerId) {
   const t = houseTel(telemetryOf(peerId));
   if (h.settings.stage === 'drain') return { state: 'drain' };
   if (!t || t.state !== 'active') return { state: 'problem' };
-  return { state: t.holds ? (t.path === 'lte' ? 'lte' : 'holds') : 'reserve' };
+  const holds = t.holds || !!(t.b && t.b.holds);
+  return { state: holds ? (t.path === 'lte' ? 'lte' : 'holds') : 'reserve' };
 }
 
 module.exports = {
   normalizeSettings, parsePatch, save, enable, disable, tick, configPayload, dhcpPart, ipv4OnlyFor, parseEvent, onEvent, view, badge, status,
   houseOf, candidate, vipProblems, suggestVip, readiness, drainState, pushFor, houseTel, vridFor,
-  newAuth, HouseError, DEFAULTS, CAPABILITY, MIN_GATEWAY, PRIOS, MAX_DEVICES, MAX_MEMBERS, _homeState: homeState,
+  lbEnable, lbDisable, lbReadiness, lbDrainState, lbCapable, proposal, keepVia, vridBFor, potOf, blockFor, potTick,
+  newAuth, HouseError, DEFAULTS, CAPABILITY, CAPABILITY_LB, MIN_GATEWAY, MIN_GATEWAY_LB, PRIOS, PRIOS_B, LB_PREEMPT_S, MAX_DEVICES, MAX_MEMBERS, _homeState: homeState,
+  _pot: { told: potTold, blocked: potBlocked },
 };

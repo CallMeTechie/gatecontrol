@@ -12,6 +12,14 @@
 //   vipCheck(v, value)         key | null — format, network, DHCP range (the server checks "free")
 //   drainLine(v)               { key, params } | null
 //   bytes(n)                   "12 MB"
+// Load balancing (step 6, two router addresses):
+//   lbTag(v)                   { tone, key } | null — distributed, one holds both, B nobody, two hold B, fallback
+//   lbMemberLine(m)            { tone, key } | null — holds A, B or both (null: the step-5 line applies)
+//   lbChecklist(v)             [{ ok, key, params }]
+//   lbRows(v, assign)          the selected devices with their address (the local, unsaved choice wins)
+//   lbCount(rows)              { A, B }
+//   vipBCheck(v, value)        key | null — like vipCheck, and never address A
+//   lbDrainLine(v)             { key, params } | null
 (function (root) {
   function v4(ip) {
     const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(String(ip || '').trim());
@@ -109,7 +117,63 @@
     return (x < 10 ? Math.round(x * 10) / 10 : Math.round(x)) + ' MB';
   }
 
-  const api = { statusTag, memberLine, checklist, deviceRows, deviceHint, vipCheck, drainLine, bytes };
+  // ─── Load balancing (step 6) ───────────────────────────────────────────
+  function lbTag(v) {
+    const s = (v && v.settings) || {};
+    if (!s.lb || s.lb === 'off') return null;
+    if (s.lb === 'drain') return { tone: 'amber', key: 'ghf.lb.tag.drain' };
+    const st = v.status || {};
+    if (st.splitB) return { tone: 'red', key: 'ghf.lb.tag.split' };
+    if (!st.holderB) return { tone: 'red', key: 'ghf.lb.tag.no_b' };
+    if (st.holder && st.holderB && st.holder.id === st.holderB.id) return { tone: 'amber', key: 'ghf.lb.tag.one' };
+    return { tone: 'green', key: 'ghf.lb.tag.on' };
+  }
+
+  function lbMemberLine(m) {
+    const x = m || {};
+    if (!x.online || !(x.holds || x.holdsB)) return null;
+    const lte = x.path === 'lte';
+    if (x.holds && x.holdsB) return { tone: 'amber', key: lte ? 'ghf.lb.m.both_lte' : 'ghf.lb.m.both' };
+    return { tone: lte ? 'amber' : 'green', key: x.holdsB ? (lte ? 'ghf.lb.m.b_lte' : 'ghf.lb.m.b') : (lte ? 'ghf.lb.m.a_lte' : 'ghf.lb.m.a') };
+  }
+
+  function lbChecklist(v) {
+    const r = (v && v.lb && v.lb.ready) || { problems: [] };
+    const p = new Set(r.problems || []);
+    const vipCodes = ['vip_b_required', 'vip_outside', 'vip_in_range', 'vip_taken'];
+    const vipBad = vipCodes.find((c) => p.has(c));
+    const gwBad = ['lb_two_gateways', 'lb_members_required', 'lb_update', 'lb_member_not_ready'].find((c) => p.has(c));
+    return [
+      { ok: !p.has('house_needed'), key: p.has('house_needed') ? 'ghf.lb.check.house' : 'ghf.lb.check.house_ok', params: {} },
+      { ok: !gwBad, key: gwBad ? 'ghf.err.' + gwBad : 'ghf.lb.check.gateways_ok', params: { n: ((v && v.lb && v.lb.capable) || []).length } },
+      { ok: !vipBad, key: vipBad ? 'ghf.err.' + vipBad : 'ghf.lb.check.vip_ok', params: {} },
+    ];
+  }
+
+  function lbRows(v, assign) {
+    const a = assign || {};
+    const names = new Map(((v && v.devices) || []).map((d) => [d.mac, d.name]));
+    return (((v && v.settings) || {}).devices || []).map((d) => ({ mac: d.mac, ip: d.ip, name: d.name || names.get(d.mac) || null, via: a[d.mac] || d.via || 'A', changed: !!a[d.mac] && a[d.mac] !== (d.via || 'A') }));
+  }
+
+  function lbCount(rows) {
+    return (rows || []).reduce((c, r) => { c[r.via === 'B' ? 'B' : 'A'] += 1; return c; }, { A: 0, B: 0 });
+  }
+
+  function vipBCheck(v, value) {
+    const k = vipCheck(v, value);
+    if (k) return k === 'ghf.err.vip_required' ? 'ghf.err.vip_b_required' : k;
+    const a = v && v.settings && v.settings.vip;
+    return a && String(value).trim() === a ? 'ghf.lb.err.same' : null;
+  }
+
+  function lbDrainLine(v) {
+    const d = v && v.lb && v.lb.drain;
+    if (!d) return null;
+    return { key: 'ghf.lb.drain.progress', params: { n: d.renewed, m: d.total, until: d.until } };
+  }
+
+  const api = { statusTag, memberLine, checklist, deviceRows, deviceHint, vipCheck, drainLine, bytes, lbTag, lbMemberLine, lbChecklist, lbRows, lbCount, vipBCheck, lbDrainLine };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.GCGatewayHouseKit = api;
 })(typeof window !== 'undefined' ? window : globalThis);
