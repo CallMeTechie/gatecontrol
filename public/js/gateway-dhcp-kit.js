@@ -12,6 +12,13 @@
 //   parseExcludes(text)      "198.51.100.150-198.51.100.159, 198.51.100.170" → [{ start, end }] | null (bad)
 //   fmtExcludes(list)        the other way
 //   pickSuggestions(list)    the reservations the assistant ticks: known devices and guests, no random MACs
+//   — step 4 „Ausfallschutz“ —
+//   weakNote(view)           which note about the weak point: 'protected' | 'one_left' | 'weak' | 'member'
+//   haMemberLine(m)          { tone, key, params } what one partner does right now (answers, gets every lease, …)
+//   haSyncLine(view)         { tone, key, params } the lease sync (ok, pending, taken over, disturbed)
+//   haNotices(view)          [{ tone, key, params }] "Adressvergabe übernommen von …", "Abgleich gestört", …
+//   haOptions(view, role)    [{ id, name, ok, reasonKey, selected }] the gateways a role can be given to
+//   skew(s)                  "0,2 s" — clock difference for the view
 (function (root, factory) {
   const api = factory();
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
@@ -133,5 +140,78 @@
     return { key: 'gdh.hours', params: { n } };
   }
 
-  return { STEPS, PLATFORMS, steps, current, done, readinessRows, statusTag, stateLine, guideOrder, parseExcludes, fmtExcludes, pickSuggestions, hours, isV4 };
+  // ─── step 4: failover ───────────────────────────────────────────────
+  function ha(view) { return (view && view.ha) || {}; }
+
+  function weakNote(view) {
+    const h = ha(view);
+    if (h.role && h.role !== 'primary') return 'member';
+    if (h.protected) return 'protected';
+    if (h.configured) return 'one_left';
+    return 'weak';
+  }
+
+  function skew(sec) {
+    if (sec == null || !isFinite(sec)) return '—';
+    const a = Math.abs(Number(sec));
+    return (a < 10 ? a.toFixed(1) : String(Math.round(a))).replace('.', ',') + ' s';
+  }
+
+  const WHY = ['cert_unknown', 'peer_cert', 'no_hook', 'no_volume', 'server', 'service_update'];
+
+  function haMemberLine(m) {
+    const x = m || {};
+    const role = x.role === 'standby' || x.role === 'backup' ? x.role : 'primary';
+    if (!x.online) return { tone: 'red', key: 'gdh.ha.m.offline', params: {} };
+    if (x.pending) return { tone: 'blue', key: 'gdh.ha.m.pending_' + (WHY.indexOf(x.why) >= 0 ? x.why : 'server'), params: {} };
+    if (x.split) return { tone: 'red', key: 'gdh.ha.m.split', params: {} };
+    if (x.trouble === 'terminated' || x.state === 'terminated') return { tone: 'red', key: 'gdh.ha.m.terminated', params: {} };
+    switch (x.state) {
+      case 'hot-standby': return role === 'primary' ? { tone: 'green', key: 'gdh.ha.m.answers', params: {} } : (role === 'standby' ? { tone: 'green', key: 'gdh.ha.m.standby', params: {} } : { tone: 'green', key: 'gdh.ha.m.backup', params: {} });
+      case 'backup': return { tone: 'green', key: 'gdh.ha.m.backup', params: {} };
+      case 'partner-down': return { tone: 'amber', key: 'gdh.ha.m.partner_down', params: {} };
+      case 'syncing': return { tone: 'blue', key: 'gdh.ha.m.syncing', params: {} };
+      case 'ready': return { tone: 'blue', key: 'gdh.ha.m.ready', params: {} };
+      case 'waiting': return { tone: 'blue', key: 'gdh.ha.m.waiting', params: {} };
+      default: return { tone: 'grey', key: 'gdh.ha.m.unknown', params: {} };
+    }
+  }
+
+  function haSyncLine(view) {
+    const h = ha(view);
+    const sy = h.sync;
+    if (!h.configured || !sy) return { tone: 'grey', key: 'gdh.ha.sync.off', params: {} };
+    const params = { at: sy.at || null, age: sy.contactAgeS == null ? '—' : String(sy.contactAgeS), skew: skew(sy.skewS) };
+    const tone = { ok: 'green', syncing: 'blue', pending: 'blue', partner_down: 'amber', broken: 'red', unknown: 'grey' }[sy.state] || 'grey';
+    return { tone, key: 'gdh.ha.sync.' + (['ok', 'syncing', 'pending', 'partner_down', 'broken', 'unknown'].indexOf(sy.state) >= 0 ? sy.state : 'unknown'), params };
+  }
+
+  function haNotices(view) {
+    const h = ha(view);
+    const out = [];
+    if (!h.configured) return out;
+    const ms = h.members || [];
+    const sb = ms.find((m) => m.role === 'standby');
+    const pr = ms.find((m) => m.role === 'primary');
+    if (sb && sb.state === 'partner-down') out.push({ tone: 'warn', key: 'gdh.ha.n.takeover', params: { name: sb.name || '—', partner: (pr && pr.name) || '—' } });
+    else if (pr && pr.state === 'partner-down' && pr.active) out.push({ tone: 'warn', key: 'gdh.ha.n.alone', params: { name: pr.name || '—', partner: (sb && sb.name) || '—' } });
+    const bad = ms.find((m) => m.trouble || m.split);
+    if (bad) out.push({ tone: 'crit', key: 'gdh.ha.n.trouble_' + (bad.split ? 'split' : (['tls', 'clock', 'terminated'].indexOf(bad.trouble) >= 0 ? bad.trouble : 'other')), params: { name: bad.name || '—' } });
+    if (h.backup && h.backup.canActivate) out.push({ tone: 'crit', key: 'gdh.ha.n.both_gone', params: {} });
+    if (h.swappedAt) out.push({ tone: 'info', key: 'gdh.ha.n.swapped', params: { at: h.swappedAt } });
+    return out;
+  }
+
+  function haOptions(view, role) {
+    const h = ha(view);
+    const cur = (h.members || []).find((m) => m.role === role);
+    return (h.candidates || []).map((c) => ({
+      id: c.id, name: c.name || ('#' + c.id), ok: !!c.ok || !!(cur && cur.id === c.id),
+      reasonKey: c.ok ? null : 'gdh.ha.why.' + ((c.reasons || [])[0] || 'other'),
+      selected: !!(cur && cur.id === c.id),
+    }));
+  }
+
+  return { STEPS, PLATFORMS, steps, current, done, readinessRows, statusTag, stateLine, guideOrder, parseExcludes, fmtExcludes, pickSuggestions, hours, isV4,
+    weakNote, haMemberLine, haSyncLine, haNotices, haOptions, skew };
 });

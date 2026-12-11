@@ -273,8 +273,8 @@ Reiter **„Notleitung & DHCP“** (`#gw/<id>/lte`, bisher „Notleitung“):
 * Karte **„Was dieses Gateway kann“** neben „Notleitung“: je Baustein Symbol
   (✓ – ? ·), Abzeichen („geht“, „geht nicht“, „nicht prüfbar“, „noch kein
   Ergebnis“), womit es geht, Grund, Abhilfe (plattformgenau, sonst allgemein),
-  Hinweise. Ausgegraut: „DHCP-Hochverfügbarkeit – kommt mit einer späteren
-  Version“ (mit einem Gateway: „braucht ein zweites Gateway im Heimnetz“). Bei
+  Hinweise. Seit Schritt 4 statt der grauen Zeile der Baustein
+  „DHCP-Ausfallschutz“ (Abschnitt 6b). Bei
   „Schwebende Router-Adresse“ mit nur einem Gateway: „braucht ein zweites
   Gateway“. Darunter „Wer vergibt heute Adressen?“, „Zuletzt geprüft … (Dauer
   … s)“, „Der Selbsttest ändert nichts dauerhaft …“, Knopf **„Erneut prüfen“**
@@ -295,13 +295,44 @@ zeigt die Zeile „Feste Adresse im Heimnetz“ mit Abhilfe je Plattform, die
 Übersicht eine Spalte „Feste Adresse“. Kea ist jetzt im Image; der Hinweis
 `kea_later` erscheint nur noch bei älteren Gateways.
 
+## 6b. Schritt 4: DHCP-Ausfallschutz (`dhcpHa`)
+
+Der in Schritt 2 graue Baustein ist jetzt echt. Gateway (`src/platform/probes.js
+dhcpHa`, Fähigkeit `dhcp-ha`, ab Gateway 1.57.0):
+
+```js
+telemetry.platformCheck.dhcpHa = {
+  ok, reason: null|'no_lan'|'no_hook'|'no_kea'|'service_update'|'hook_broken'|'port_busy'|'clock_skew'|'partner_unreachable'|'partner_tls',
+  hints: ['port_untested'|'clock_unknown'|'ha_pending'|'ha_starting'|'service_missing'],
+  hook: true|false, port: 'free'|'busy'|'own'|null, partner: 'none'|'ok'|'unreachable'|'tls'|'unknown',
+  clock: 'ok'|'skew'|'unknown', clockSkewS, clockSource: 'partner'|'internet'|'cert_error'|null,
+}
+```
+
+* **Hook vorhanden?** `libdhcp_ha.so` + `libdhcp_lease_cmds.so` im Hook-Ordner,
+  dann `kea-dhcp4 -t` mit einer Wegwerf-Konfiguration (lädt die Bibliotheken).
+  Der Dienst `dhcp` muss den Hook auch haben (`service_update`: alter Dienst,
+  nach dem Update nicht neu erstellt).
+* **Port** 8647/TCP auf der LAN-Adresse frei (oder vom eigenen Kea gehalten).
+* **Partner erreichbar?** Nur mit Rolle im Ausfallschutz: Herzschlag des Dienstes
+  `dhcp` an den Partner (TLS mit Client-Zertifikat).
+* **Uhrzeit synchron?** Abweichung zum Partner, sonst zu einer Zeitquelle;
+  Grenze 10 s.
+
+Server: `gatewayPlatform.js` nimmt `dhcpHa` in `CHECKS` auf (Felder `hook`,
+`port`, `partner`, `clock`, `clockSkewS`, `clockSource`), `view.haCapable` und
+`minGatewayHa`. Die Karte zeigt die drei Fragen als eigene Zeilen
+(`gpc.ha.*`); ohne `dhcp-ha` „Update nötig (ab 1.57.0)“; ein belegter Port heißt
+hier `ha_port_busy` (8647, nicht 67). Die graue Zeile „später“ entfällt.
+Wählbar als Partner im Ausfallschutz ist ein Gateway nur mit `dhcpHa.ok` (oder
+nur dem Partner als Grund: `partner_unreachable`, `partner_tls`).
+
 ## 7. Grenzen dieses Schritts
 
 * Nur Anzeige; Rollen, DHCP, VRRP und Routing kommen in den nächsten Schritten.
 * Nicht ohne echten Wechsel prüfbar: ob Firewalls des Hosts oder Hypervisors
   VRRP zwischen zwei Gateways durchlassen und ob Broadcasts vom Switch
   wirklich ankommen. Dafür das [Testprotokoll](testprotokoll-notleitung.md).
-* Kea ist noch nicht im Image; `dhcp` prüft die Voraussetzungen (Port, Rechte,
-  Broadcast), nicht den Start von Kea. `dhcp-ha` (Steuerkanal, HA-Hook) kommt mit
-  dem DHCP-HA-Schritt.
+* `dhcp` prüft die Voraussetzungen (Port, Rechte, Broadcast), nicht den Start
+  von Kea. `dhcpHa` lädt den HA-Hook mit `kea-dhcp4 -t` (seit Schritt 4).
 * Nur IPv4.

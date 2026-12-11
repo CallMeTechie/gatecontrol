@@ -20,7 +20,10 @@ const CAPABILITY = 'platform-check';
 // the gateway release with src/platform (the capability decides; the version is only the hint "update needed")
 const MIN_GATEWAY = '1.55.0';
 // address: fixed address in the home network (step 3 — the condition of the DHCP role)
-const CHECKS = ['failoverUplink', 'routing', 'vip', 'dhcp', 'address'];
+// dhcpHa: the gateway can be a partner of the DHCP failover (step 4: hook, port, partner, clock)
+const CHECKS = ['failoverUplink', 'routing', 'vip', 'dhcp', 'address', 'dhcpHa'];
+// the gateway release with the failover (capability `dhcp-ha`)
+const MIN_GATEWAY_HA = '1.57.0';
 const STATUSES = ['ok', 'no', 'untestable', 'unknown'];
 // reasons the server passes on (anything else becomes 'other'); hints likewise
 const REASONS = new Set([
@@ -36,6 +39,10 @@ const REASONS = new Set([
   'client_port_busy', 'send_failed',
   // address (step 3): the gateway gets its own address by DHCP / a DHCP client holds port 68
   'dhcp', 'dhcp_client',
+  // dhcpHa (step 4)
+  'no_hook', 'no_kea', 'service_update', 'hook_broken', 'clock_skew', 'partner_unreachable', 'partner_tls',
+  // (the card says 'ha_port_busy' for dhcpHa's port_busy: the sync port 8647/TCP)
+  'ha_port_busy',
   // every probe
   'skipped', 'timeout', 'aborted', 'error', 'not_tested',
 ]);
@@ -44,6 +51,8 @@ const HINTS = new Set([
   'unicast_only', 'filter_lxc', 'filter_vm', 'kea_later', 'no_answer', 'several', 'not_router',
   // step 3: Kea of the DHCP role holds port 67; the flags of the address were not readable
   'own_kea', 'flags_unknown',
+  // step 4 (dhcpHa)
+  'port_untested', 'clock_unknown', 'ha_pending', 'ha_starting', 'service_missing',
 ]);
 const MIN_RUN_GAP_MS = 10 * 1000;
 
@@ -99,6 +108,14 @@ function entryOf(name, raw) {
   if (name === 'dhcp') {
     out.kea = raw.kea === true;
     out.port67 = ['free', 'busy', 'own'].includes(raw.port67) ? raw.port67 : null;
+  }
+  if (name === 'dhcpHa') {
+    out.hook = raw.hook === true;
+    out.port = ['free', 'busy', 'own'].includes(raw.port) ? raw.port : null;
+    out.partner = ['none', 'ok', 'unreachable', 'tls', 'unknown'].includes(raw.partner) ? raw.partner : 'none';
+    out.clock = ['ok', 'skew', 'unknown'].includes(raw.clock) ? raw.clock : 'unknown';
+    out.clockSkewS = Number.isFinite(raw.clockSkewS) ? Math.round(raw.clockSkewS * 10) / 10 : null;
+    out.clockSource = ['partner', 'internet', 'cert_error'].includes(raw.clockSource) ? raw.clockSource : null;
   }
   if (name === 'address') {
     out.mode = ['static', 'dhcp', 'dhcp_client', 'unknown'].includes(raw.mode) ? raw.mode : 'unknown';
@@ -215,6 +232,9 @@ function view(peerId) {
   return {
     capability: CAPABILITY,
     capable,
+    // the failover block needs the gateway release that knows it (capability `dhcp-ha`)
+    haCapable: caps(tel).includes('dhcp-ha'),
+    minGatewayHa: MIN_GATEWAY_HA,
     supported: capable || versionAtLeast(version, MIN_GATEWAY),
     minGateway: MIN_GATEWAY,
     gateway: { version, platform: platformKind(id, tel), runtime: tel.runtime === 'native' || tel.runtime === 'container' ? tel.runtime : null },
@@ -263,5 +283,5 @@ function overview() {
 
 module.exports = {
   view, overview, entryOf, serversOf, runOf, checksOf, platformKind, normalizeSettings, patchField, finalize, configPayload,
-  PlatformError, CAPABILITY, MIN_GATEWAY, CHECKS, STATUSES, REASONS, HINTS, MIN_RUN_GAP_MS,
+  PlatformError, CAPABILITY, MIN_GATEWAY, MIN_GATEWAY_HA, CHECKS, STATUSES, REASONS, HINTS, MIN_RUN_GAP_MS,
 };

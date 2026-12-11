@@ -1,7 +1,7 @@
 'use strict';
 
 // Card „DHCP“ in the tab „Notleitung & DHCP“ (docs/feature-home-dhcp.md): the address assignment of the home
-// network by ONE gateway (step 3, no high availability yet) — the role in the home network, the state (Kea,
+// network by one gateway (step 3) and, since step 4, the „Ausfallschutz“ with a standby and a backup — the role in the home network, the state (Kea,
 // foreign DHCP server, leases), the guided switch-over (7 steps), settings (range, exceptions, lease times,
 // DNS), reservations from the network watch (guests included), the active leases, the event log and the
 // fallback "Adressvergabe zurück an den Heimrouter". Data: /api/v1/gateways/:id/dhcp (session + CSRF).
@@ -258,6 +258,120 @@
     ]);
   }
 
+  // ─── Step 4: Ausfallschutz ────────────────────────────────────────────
+  function weakNode(d) {
+    const s = d.settings;
+    const w = K.weakNote(d);
+    const hv = d.ha || {};
+    const text = t('gdh.weak.text', { known: tk(K.hours(s.leaseKnownH)), fresh: tk(K.hours(s.leaseNewH)) });
+    if (w === 'protected') return U.note('info', [h('strong', { text: t('gdh.ha.protected_title') + ' ' }), t('gdh.ha.protected_text')]);
+    if (w === 'one_left') return U.note('warn', [h('strong', { text: t('gdh.ha.one_left_title') + ' ' }), t('gdh.ha.one_left_text') + ' ' + text]);
+    if (w === 'member') return U.note('info', [t('gdh.ha.member_' + hv.role, { name: hv.primaryName || '—' })]);
+    return U.note('warn', [h('strong', { text: t('gdh.weak.title') + ' ' }), text]);
+  }
+
+  function haForm(g, d, onDone) {
+    const id = g.peer_id;
+    const hv = d.ha || {};
+    const sel = (role) => {
+      const opts = K.haOptions(d, role);
+      const n = h('select', { id: 'gdh-ha-' + role, class: 'input', 'data-fk': 'gdh-ha-' + role }, [
+        h('option', { value: '', text: t('gdh.ha.none') }),
+        ...opts.map((o) => h('option', { value: String(o.id), selected: o.selected, disabled: !o.ok, text: o.ok ? o.name : o.name + ' – ' + t(o.reasonKey) })),
+      ]);
+      return n;
+    };
+    const sb = sel('standby');
+    const bk = sel('backup');
+    const reasons = (hv.candidates || []).filter((c) => !c.ok).map((c) => h('li', { 'data-dhcp-ha-cand': String(c.id) }, [h('strong', { text: (c.name || '#' + c.id) + ': ' }), (c.reasons || []).map((r) => t('gdh.ha.why.' + r)).join(' · ')]));
+    const save = btn(t('gdh.ha.save'), 'gdh-ha-save', 'btn-primary btn-sm', () => {
+      if (!sb.value && bk.value) { D.alert({ message: t('gdh.err.ha_backup_needs_standby'), danger: true }); return Promise.resolve(); }
+      return act(id, 'PUT', '/dhcp/ha', { standby: sb.value ? Number(sb.value) : null, backup: bk.value ? Number(bk.value) : null }, 'gdh.ha.saved').then(onDone);
+    });
+    return h('div', { class: 'gdh-ha-form', 'data-dhcp-ha-form': '' }, [
+      h('div', { class: 'gwu-form' }, [
+        field('gdh-ha-standby', t('gdh.ha.role_standby'), sb, t('gdh.ha.role_standby_help')),
+        field('gdh-ha-backup', t('gdh.ha.role_backup'), bk, t('gdh.ha.role_backup_help')),
+      ]),
+      reasons.length ? details(t('gdh.ha.why_title'), [h('ul', { class: 'gdh-log' }, reasons)]) : null,
+      para('gdh.ha.ports', { port: hv.port || 8647 }, 'gwe-d gwe-muted'),
+      h('div', { class: 'gwe-actions' }, [save, U.guide('feat.dhcp')]),
+    ]);
+  }
+
+  function haSection(g, d) {
+    const id = g.peer_id;
+    const e = entry(id);
+    const hv = d.ha || {};
+    const s = d.settings;
+    if (hv.role && hv.role !== 'primary') {
+      // this gateway is a partner: show its part, the settings live on the primary
+      const me = (hv.members || []).find((m) => m.id === id) || {};
+      const ln = K.haMemberLine(me);
+      return h('div', { class: 'gdh-ha', 'data-dhcp-ha': hv.role }, [
+        h('h4', { class: 'gdh-h4', text: t('gdh.ha.title') }),
+        kv([
+          [t('gdh.ha.kv.role'), U.tag('blue', t('gdh.ha.role.' + hv.role))],
+          [t('gdh.ha.kv.state'), h('span', { 'data-dhcp-ha-state': me.state || '', text: t(ln.key, ln.params) })],
+          [t('gdh.ha.kv.primary'), h('a', { href: '#gw/' + encodeURIComponent(String(hv.primaryId)) + '/lte', text: hv.primaryName || '—' })],
+        ]),
+      ]);
+    }
+    if (s.stage !== 'on' || !hv.homeSize || hv.homeSize < 2) {
+      return hv.homeSize >= 2 && s.stage !== 'off' ? h('div', { class: 'gdh-ha', 'data-dhcp-ha': 'later' }, [h('h4', { class: 'gdh-h4', text: t('gdh.ha.title') }), para('gdh.ha.after_on', null, 'gwe-d gwe-muted')]) : null;
+    }
+    const nodes = [h('h4', { class: 'gdh-h4', text: t('gdh.ha.title') }), para('gdh.ha.lead', null, 'gwe-d gwe-muted')];
+    const pr = hv.primaryReady || {};
+    if (!pr.capable || !pr.platform) {
+      nodes.push(U.note('info', [t(!pr.capable ? 'gdh.ha.primary_update' : 'gdh.ha.primary_platform', { min: hv.minGateway || '—', reason: pr.platformReason || '—' })]));
+      return h('div', { class: 'gdh-ha', 'data-dhcp-ha': 'unavailable' }, nodes);
+    }
+    if (!hv.configured) {
+      nodes.push(para('gdh.ha.how', null, 'gwe-d'));
+      nodes.push(e.haOpen ? haForm(g, d, () => { e.haOpen = false; changed(); }) : h('div', { class: 'gwe-actions' }, [btn(t('gdh.ha.setup'), 'gdh-ha-setup', 'btn-primary btn-sm', () => { e.haOpen = true; changed(); }), U.guide('feat.dhcp')]));
+      return h('div', { class: 'gdh-ha', 'data-dhcp-ha': 'off' }, nodes);
+    }
+    K.haNotices(d).forEach((n) => nodes.push(U.note(n.tone, [t(n.key, { ...n.params, at: n.params.at ? clock(n.params.at) : '—' })])));
+    const rows = (hv.members || []).map((m) => {
+      const ln = K.haMemberLine(m);
+      const facts = [];
+      if (!m.online) facts.push(t('gdh.ha.f.last_seen', { at: m.lastSeen ? clock(m.lastSeen) : '—' }));
+      else if (m.role !== 'backup' && m.beat) facts.push(t(m.beat.ok ? 'gdh.ha.f.channel_ok' : (m.beat.error === 'tls' ? 'gdh.ha.f.channel_tls' : 'gdh.ha.f.channel_no')));
+      if (m.online && m.role !== 'backup' && m.beat && m.beat.skewS != null) facts.push(t('gdh.ha.f.skew', { s: K.skew(m.beat.skewS) }));
+      if (m.leases) facts.push(t('gdh.ha.f.leases', { n: m.leases.n }));
+      if (m.role === 'standby') facts.push(t('gdh.ha.f.takes_over'));
+      if (m.role === 'backup') facts.push(t('gdh.ha.f.no_jump'));
+      return h('tr', { 'data-dhcp-ha-member': m.role, 'data-state': m.state || '' }, [
+        h('td', null, [m.id === id ? h('strong', { text: m.name || '—' }) : h('a', { href: '#gw/' + encodeURIComponent(String(m.id)) + '/lte', text: m.name || '—' })]),
+        h('td', null, U.tag(m.role === 'primary' ? 'green' : (m.role === 'standby' ? 'blue' : 'grey'), t('gdh.ha.role.' + m.role))),
+        h('td', null, [U.tag(ln.tone, t(ln.key, ln.params))]),
+        h('td', { class: 'gwe-muted', text: facts.join(' · ') || '—' }),
+      ]);
+    });
+    nodes.push(h('div', { class: 'gwl-log-wrap' }, h('table', { class: 'gwl-log gdh-table gdh-ha-table' }, [
+      h('thead', null, h('tr', null, ['gdh.ha.col.gateway', 'gdh.ha.col.role', 'gdh.ha.col.state', 'gdh.ha.col.facts'].map((k) => h('th', { scope: 'col', text: t(k) })))),
+      h('tbody', null, rows),
+    ])));
+    const sy = K.haSyncLine(d);
+    nodes.push(kv([
+      [t('gdh.ha.kv.mode'), h('span', { text: t('gdh.ha.mode') })],
+      [t('gdh.ha.kv.sync'), h('span', { 'data-dhcp-ha-sync': (d.ha.sync && d.ha.sync.state) || '' }, [U.tag(sy.tone, t(sy.key, { ...sy.params, at: sy.params.at ? clock(sy.params.at) : '—' }))])],
+      [t('gdh.ha.kv.serving'), h('span', { text: hv.serving ? hv.serving.name + ' (' + t('gdh.ha.role.' + hv.serving.role) + ')' : '—' })],
+    ]));
+    // backup: never on its own — the button, only when primary and standby are both gone for 2 minutes
+    const b = hv.backup || {};
+    if (b.why !== 'no_backup') {
+      const go = btn(t('gdh.ha.backup.button'), 'gdh-ha-backup', b.canActivate ? 'btn-danger btn-sm' : 'btn-ghost btn-sm', () => D.confirm({ title: t('gdh.ha.backup.title'), message: t('gdh.ha.backup.confirm'), danger: true, okLabel: t('gdh.ha.backup.ok') }).then((yes) => (yes ? act(id, 'POST', '/dhcp/ha/activate-backup', undefined, 'gdh.ha.backup.sent') : null)), !b.canActivate);
+      nodes.push(h('div', { class: 'gdh-ha-backup' }, [go, para('gdh.ha.backup.why_' + (b.why || 'ok'), { s: b.waitS || '—' }, 'gwe-d gwe-muted')]));
+    }
+    nodes.push(e.haOpen ? haForm(g, d, () => { e.haOpen = false; changed(); }) : h('div', { class: 'gwe-actions' }, [
+      btn(t('gdh.ha.change'), 'gdh-ha-change', 'btn-ghost btn-sm', () => { e.haOpen = true; changed(); }),
+      btn(t('gdh.ha.off'), 'gdh-ha-off', 'btn-ghost btn-sm', () => D.confirm({ title: t('gdh.ha.off_title'), message: t('gdh.ha.off_confirm'), okLabel: t('gdh.ha.off') }).then((yes) => (yes ? act(id, 'PUT', '/dhcp/ha', { standby: null, backup: null }, 'gdh.ha.saved') : null))),
+      U.guide('feat.dhcp'),
+    ]));
+    return h('div', { class: 'gdh-ha', 'data-dhcp-ha': 'on' }, nodes);
+  }
+
   // ─── Leases, log, fallback ────────────────────────────────────────────
   function leasesBlock(d) {
     const l = (d.leases && d.leases.list) || [];
@@ -296,6 +410,11 @@
     });
   }
 
+  function haRoleOf(d, gid) {
+    const m = ((d.ha && d.ha.members) || []).find((x) => x.id === gid);
+    return m && m.role !== 'primary' ? m.role : null;
+  }
+
   // ═══ The card ═══════════════════════════════════════════════════════════
   function card(g) {
     const id = g.peer_id;
@@ -321,8 +440,9 @@
       nodes.push(U.note('warn', [h('strong', { text: t('gdh.weak.title') + ' ' }), t('gdh.weak.text', { known: tk(K.hours(s.leaseKnownH)), fresh: tk(K.hours(s.leaseNewH)) })]));
       return sec(nodes, U.tag(tag.tone, t(tag.key)));
     }
-    // the weak point of step 3 — always visible
-    nodes.push(U.note('warn', [h('strong', { text: t('gdh.weak.title') + ' ' }), t('gdh.weak.text', { known: tk(K.hours(s.leaseKnownH)), fresh: tk(K.hours(s.leaseNewH)) })]));
+    // the weak point of step 3 — always visible; with the failover running on two gateways it is defused, with
+    // only one of them left the warning is back (step 4)
+    nodes.push(weakNode(d));
     // role in the home network: exactly one gateway
     const home = (d.home && d.home.gateways) || [];
     if (home.length > 1) {
@@ -330,7 +450,7 @@
         para('gdh.role.lead', null, 'gwe-d gwe-muted'),
         h('ul', { class: 'gwu-home' }, home.map((x) => h('li', { class: 'gwu-home-row', 'data-dhcp-home': String(x.id) }, [
           x.me ? h('strong', { class: 'gwu-home-n', text: x.name || '—' }) : h('a', { class: 'gwu-home-n', href: '#gw/' + encodeURIComponent(String(x.id)) + '/lte', text: x.name || '—' }),
-          x.stage !== 'off' ? U.tag('green', t('gdh.role.has')) : (x.capable ? U.tag('grey', t('gdh.role.can')) : U.tag('grey', t('gdh.role.cannot'))),
+          x.stage !== 'off' ? U.tag('green', t('gdh.role.has')) : (haRoleOf(d, x.id) ? U.tag('blue', t('gdh.ha.role.' + haRoleOf(d, x.id))) : (x.capable ? U.tag('grey', t('gdh.role.can')) : U.tag('grey', t('gdh.role.cannot')))),
         ]))),
       ]));
     }
@@ -350,9 +470,10 @@
       ]));
       if (status.foreign && status.foreign.alarm) nodes.push(U.note('crit', [h('strong', { text: t('gdh.foreign_alarm.title') + ' ' }), t('gdh.foreign_alarm.text')]));
       if (status.address && status.address.ok === false) nodes.push(U.note('crit', [h('strong', { text: t('gdh.nostatic.title') + ' ' }), t('gdh.nostatic.text')]));
-    } else if (d.readiness && d.readiness.role) {
+    } else if (d.readiness && d.readiness.role && !(d.ha && d.ha.role)) {
       nodes.push(U.note('info', [t('gdh.role.other', { name: d.readiness.role.name || '—' })]));
     }
+    nodes.push(haSection(g, d));
     // the guided switch-over until the gateway hands out addresses and devices got one
     if (K.current(d) <= K.STEPS.length && !(d.readiness && d.readiness.role && s.stage === 'off')) {
       if (s.stage === 'off' && !e.open) {
@@ -369,7 +490,7 @@
       nodes.push(h('div', { class: 'gwe-actions gdh-back' }, [fallback(g, d), U.guide('feat.dhcp')]));
     }
     nodes.push(h('p', { class: 'gwe-d gwe-muted', text: t('gdh.ipv6') }));
-    nodes.push(h('p', { class: 'gwe-d gwe-muted gdh-later', text: t('gdh.later') }));
+    nodes.push(h('p', { class: 'gwe-d gwe-muted gdh-later', text: t('gdh.later_ha') }));
     return sec(nodes, U.tag(tag.tone, t(tag.key)));
   }
 

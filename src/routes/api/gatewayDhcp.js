@@ -12,6 +12,9 @@
 //   POST /:id/dhcp/start              assistant step 5/6: the home router's DHCP is off — the gateway starts
 //   POST /:id/dhcp/stop               "Adressvergabe zurück an den Heimrouter"
 //   GET  /:id/dhcp/events?before=<id>&limit=50
+//   PUT  /:id/dhcp/ha  { standby: <gateway id> | null, backup: <gateway id> | null }   step 4: partners of the failover
+//                                     (on the gateway that hands out the addresses; null/null switches it off)
+//   POST /:id/dhcp/ha/activate-backup  primary AND standby gone for 2 min → the backup takes over (role swap)
 
 const { Router } = require('express');
 const { requireAdminSession } = require('../../middleware/auth');
@@ -25,6 +28,9 @@ const STATUS = {
   not_found: 404, invalid: 400, duplicate_mac: 400, duplicate_ip: 400, range_required: 400, range_outside: 400, range_order: 400,
   self_in_range: 400, router_in_range: 400, exclude_outside: 400, reservation_outside: 400, reservation_taken: 400, dns_required: 400,
   range_empty: 400, no_net: 409, not_capable: 409, role_taken: 409, no_static: 409, platform_no_dhcp: 409, no_service: 409, prepare_first: 409,
+  // step 4: failover
+  ha_backup_needs_standby: 400, ha_same: 400, ha_needs_on: 409, ha_not_capable: 409, ha_platform: 409, ha_not_in_home: 409, ha_other_net: 409,
+  ha_self_in_range: 409, ha_self_reserved: 409, ha_off: 409, ha_no_backup: 409, ha_partners_online: 409, ha_too_soon: 409, ha_backup_offline: 409,
 };
 
 function fail(res, err) {
@@ -72,6 +78,20 @@ for (const [path, stage] of [['prepare', 'prepare'], ['start', 'on'], ['stop', '
     return { dhcp: dhcp.view(g.id) };
   }));
 }
+
+router.put('/:id/dhcp/ha', requireAdminSession, handle((req) => {
+  const g = gw(req);
+  const b = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+  const pick = (v) => (v === undefined || v === null || v === '' ? null : Number(v));
+  features.set(g.id, { dhcp: { ha: { standby: pick(b.standby), backup: pick(b.backup) } } }, { ip: req.ip, user: who(req) });
+  return { dhcp: dhcp.view(g.id) };
+}));
+
+router.post('/:id/dhcp/ha/activate-backup', requireAdminSession, handle((req) => {
+  const g = gw(req);
+  const r = dhcp.activateBackup(g.id, { ip: req.ip, user: who(req) });
+  return { swapped: r, dhcp: dhcp.view(r.primary) };
+}));
 
 router.get('/:id/dhcp/events', requireAdminSession, handle((req) => {
   const g = gw(req);

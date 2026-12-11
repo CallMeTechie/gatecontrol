@@ -82,7 +82,7 @@ const ROUTE_FOR_EVENT = {
   netwatch_new_device: 'gateways', inet_outage: 'gateways', ups_state: 'gateways', dns_filter: 'gateways',
   wlan_attack: 'gateways', wlan_outage: 'gateways',
   uplink_state: 'gateways', uplink_backup: 'gateways',
-  dhcp_alarm: 'gateways', dhcp_warn: 'gateways', dhcp_state: 'gateways',
+  dhcp_alarm: 'gateways', dhcp_warn: 'gateways', dhcp_state: 'gateways', dhcp_ha: 'gateways',
 };
 const ALARM_EVENTS = new Set(['gateway_state', 'route_state', 'resources', 'ups_state', 'dns_filter']);
 
@@ -602,7 +602,7 @@ function wlanUpdate(collapseKey, push) {
 // uplink:<home>); a second gateway switching updates it in place (updateOpen); "wieder normal" ends it
 // like a recovery (rule.recovery, silent by default).
 
-const UPLINK_EVENTS = new Set(['uplink_state', 'uplink_backup', 'dhcp_alarm', 'dhcp_warn', 'dhcp_state']);
+const UPLINK_EVENTS = new Set(['uplink_state', 'uplink_backup', 'dhcp_alarm', 'dhcp_warn', 'dhcp_state', 'dhcp_ha']);
 
 function uplinkData(lang, p, peerId, recovery, opts = {}) {
   const data = { route: 'gateways' };

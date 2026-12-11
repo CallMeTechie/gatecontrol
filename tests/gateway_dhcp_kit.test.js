@@ -84,6 +84,74 @@ describe('gateway-dhcp-kit: the guided switch-over', () => {
   });
 });
 
+describe('gateway-dhcp-kit: Ausfallschutz (step 4)', () => {
+  const member = (o) => ({ id: 1, name: 'NAS eins', role: 'primary', online: true, active: true, state: 'hot-standby', pending: false, ...o });
+  const ha = (o = {}) => view({ settings: { ...view().settings, stage: 'on' }, ha: { role: 'primary', configured: true, protected: false, members: [], candidates: [], ...o } });
+
+  it('weak point: protected with both partners, "one left" when one is missing, the old warning without failover, a note on a member', () => {
+    assert.equal(K.weakNote(view()), 'weak');
+    assert.equal(K.weakNote(ha({ protected: true })), 'protected');
+    assert.equal(K.weakNote(ha({ protected: false })), 'one_left');
+    assert.equal(K.weakNote(view({ ha: { role: 'standby', configured: true } })), 'member');
+    assert.equal(K.weakNote(view({ ha: { role: 'primary', configured: false } })), 'weak');
+  });
+
+  it('member line: answers / receives every lease / copy / took over / syncing / pending with reason / offline / split', () => {
+    assert.equal(K.haMemberLine(member()).key, 'gdh.ha.m.answers');
+    assert.equal(K.haMemberLine(member({ role: 'standby' })).key, 'gdh.ha.m.standby');
+    assert.equal(K.haMemberLine(member({ role: 'backup', state: 'backup' })).key, 'gdh.ha.m.backup');
+    assert.deepEqual(K.haMemberLine(member({ role: 'standby', state: 'partner-down' })), { tone: 'amber', key: 'gdh.ha.m.partner_down', params: {} });
+    assert.equal(K.haMemberLine(member({ state: 'syncing' })).key, 'gdh.ha.m.syncing');
+    assert.equal(K.haMemberLine(member({ pending: true, why: 'service_update' })).key, 'gdh.ha.m.pending_service_update');
+    assert.equal(K.haMemberLine(member({ pending: true, why: 'nonsense' })).key, 'gdh.ha.m.pending_server');
+    assert.equal(K.haMemberLine(member({ online: false })).tone, 'red');
+    assert.equal(K.haMemberLine(member({ split: true })).key, 'gdh.ha.m.split');
+    assert.equal(K.haMemberLine(member({ state: 'terminated' })).key, 'gdh.ha.m.terminated');
+  });
+
+  it('sync line and notices: "Adressvergabe übernommen von …", "Abgleich gestört", both gone', () => {
+    assert.equal(K.haSyncLine(view()).key, 'gdh.ha.sync.off');
+    const ok = K.haSyncLine(ha({ sync: { state: 'ok', at: '2026-12-11T01:00:00.000Z', contactAgeS: 2, skewS: -0.24 } }));
+    assert.deepEqual([ok.tone, ok.key, ok.params.age, ok.params.skew], ['green', 'gdh.ha.sync.ok', '2', '0,2 s']);
+    assert.equal(K.haSyncLine(ha({ sync: { state: 'partner_down' } })).tone, 'amber');
+    const n = K.haNotices(ha({ members: [member({ online: false, state: 'hot-standby' }), member({ id: 2, name: 'NAS zwei', role: 'standby', state: 'partner-down' })] }));
+    assert.deepEqual(n.map((x) => x.key), ['gdh.ha.n.takeover']);
+    assert.deepEqual(n[0].params, { name: 'NAS zwei', partner: 'NAS eins' });
+    assert.deepEqual(K.haNotices(ha({ members: [member({ trouble: 'tls' })] })).map((x) => x.key), ['gdh.ha.n.trouble_tls']);
+    assert.deepEqual(K.haNotices(ha({ members: [member({ split: true })], backup: { canActivate: true } })).map((x) => x.key), ['gdh.ha.n.trouble_split', 'gdh.ha.n.both_gone']);
+    assert.deepEqual(K.haNotices(view()), []);
+  });
+
+  it('options: suitable gateways selectable, the others with their reason; the current partner stays selected', () => {
+    const v = ha({ members: [member(), member({ id: 7, role: 'standby' })], candidates: [{ id: 7, name: 'NAS zwei', ok: false, reasons: ['no_service'] }, { id: 9, name: 'Pi', ok: false, reasons: ['no_static'] }, { id: 11, name: 'Mini', ok: true, reasons: [] }] });
+    assert.deepEqual(K.haOptions(v, 'standby').map((o) => [o.id, o.ok, o.selected, o.reasonKey]), [[7, true, true, 'gdh.ha.why.no_service'], [9, false, false, 'gdh.ha.why.no_static'], [11, true, false, null]]);
+    assert.equal(K.skew(null), '—');
+    assert.equal(K.skew(42.4), '42 s');
+  });
+
+  it('every key the failover can produce exists in German and English', () => {
+    const keys = [];
+    ['offline', 'split', 'terminated', 'answers', 'standby', 'backup', 'partner_down', 'syncing', 'ready', 'waiting', 'unknown',
+      'pending_cert_unknown', 'pending_peer_cert', 'pending_no_hook', 'pending_no_volume', 'pending_server', 'pending_service_update'].forEach((k) => keys.push('gdh.ha.m.' + k));
+    ['off', 'ok', 'syncing', 'pending', 'partner_down', 'broken', 'unknown'].forEach((k) => keys.push('gdh.ha.sync.' + k));
+    ['takeover', 'alone', 'trouble_tls', 'trouble_clock', 'trouble_terminated', 'trouble_split', 'trouble_other', 'both_gone', 'swapped'].forEach((k) => keys.push('gdh.ha.n.' + k));
+    ['ok', 'partners_online', 'too_soon', 'backup_offline'].forEach((k) => keys.push('gdh.ha.backup.why_' + k));
+    ['primary', 'standby', 'backup'].forEach((k) => keys.push('gdh.ha.role.' + k));
+    ['standby', 'backup'].forEach((k) => keys.push('gdh.ha.member_' + k));
+    const dhcp = require('../src/services/homeDhcp');
+    assert.equal(dhcp.HA_PORT, 8647);
+    ['ha_not_in_home', 'ha_same', 'ha_not_capable', 'ha_platform', 'no_static', 'no_service', 'no_net', 'ha_other_net', 'ha_self_in_range', 'ha_self_reserved', 'role_taken', 'other'].forEach((k) => keys.push('gdh.ha.why.' + k));
+    ['ha_state', 'ha_trouble', 'ha_ok', 'ha_split', 'ha_split_clear'].forEach((k) => keys.push('gdh.log.' + k));
+    ['dhcp_ha_takeover', 'dhcp_ha_back', 'dhcp_ha_trouble', 'dhcp_ha_ok', 'dhcp_ha_backup'].forEach((k) => keys.push('push.type.' + k));
+    ['tls', 'clock', 'terminated', 'split', 'channel', 'other'].forEach((k) => keys.push('push.dhcp.body.ha_trouble_' + k));
+    ['ha_takeover', 'ha_back', 'ha_trouble', 'ha_ok', 'ha_backup'].forEach((k) => keys.push('push.dhcp.title.' + k));
+    keys.push('st.event.dhcp_ha');
+    assert.deepEqual(keys.filter((k) => !de[k] || !en[k]), []);
+    // never an address in the push texts of the failover
+    assert.ok(keys.filter((k) => k.startsWith('push.')).every((k) => !/\d+\.\d+\.\d+\.\d+/.test(de[k] + en[k])));
+  });
+});
+
 describe('gateway-dhcp.js: texts, safety, page', () => {
   it('every key the card and the kit use exists in German and English; gdh keys in the same order', () => {
     const js = read('public/js/gateway-dhcp.js') + read('public/js/gateway-dhcp-kit.js');
@@ -95,6 +163,7 @@ describe('gateway-dhcp.js: texts, safety, page', () => {
     for (const p of K.PLATFORMS) { keys.add(`gdh.static.${p}.title`); keys.add(`gdh.static.${p}.s1`); }
     for (const m of ['auto', 'router', 'custom']) keys.add('gdh.form.dns_' + m);
     for (const k of ['started', 'stopped', 'reconfigured', 'failed', 'invalid', 'foreign', 'foreign_clear', 'no_static', 'refused']) keys.add('gdh.log.' + k);
+    for (const k of ['pending_', 'why.', 'sync.', 'n.trouble_', 'backup.why_', 'role.', 'member_']) keys.delete('gdh.ha.' + k.replace(/[._]$/, ''));
     const STATUS = require('../src/services/homeDhcp');
     assert.ok(STATUS.DhcpError);
     const missing = [...keys].filter((k) => !de[k] || !en[k]);

@@ -4660,6 +4660,21 @@ const migrations = [
       );`,
     detect: (db) => tableExists(db, 'dhcp_events') && tableExists(db, 'dhcp_leases'),
   },
+  {
+    version: 172,
+    name: 'dhcp_ha_certs',
+    // Ausfallschutz der Adressvergabe (DHCP-HA, services/homeDhcp.js, docs/feature-home-dhcp.md): the PUBLIC
+    // certificate each gateway created for the lease sync with its partners (its private key never leaves the
+    // gateway). The server hands every partner the certificates of the others — that list is what Kea trusts.
+    sql: `
+      CREATE TABLE IF NOT EXISTS dhcp_ha_certs (
+        peer_id INTEGER PRIMARY KEY REFERENCES peers(id) ON DELETE CASCADE,
+        cert TEXT NOT NULL,
+        sha256 TEXT NOT NULL,
+        updated_at INTEGER NOT NULL
+      );`,
+    detect: (db) => tableExists(db, 'dhcp_ha_certs'),
+  },
 ];
 
 module.exports = { migrations };

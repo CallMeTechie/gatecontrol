@@ -16,6 +16,14 @@
 //   tick       every minute: the DHCP gateway unreachable for > 5 min → "DHCP-Gateway nicht erreichbar"
 //
 // Addresses (range, router, reservations, leases) appear in the admin view only — never in notifications.
+//
+// Step 4 „Ausfallschutz“ (DHCP-HA, optional, off by default): the gateway that hands out the addresses (primary)
+// gets a standby and optionally a backup — settings.dhcp.ha of the primary { standby: { id, self }, backup, port,
+// at, swappedAt }. Every member gets features.dhcp with `ha` (role, partners, their PUBLIC certificates from
+// dhcp_ha_certs). The standby only gets a finished `ha` once the primary runs with the HA hook. Only gateways
+// with the capability `dhcp-ha`, a passed self-test `dhcpHa`, a fixed address and the service `dhcp` can be
+// partners. The backup never jumps in on its own: activateBackup() swaps the roles when primary and standby are
+// both gone for 2 minutes (button in the portal).
 
 const { getDb } = require('../db/connection');
 const logger = require('../utils/logger');
@@ -35,14 +43,23 @@ const UNREACHABLE_MS = 5 * 60 * 1000;
 const LEASE_H = { min: 1, max: 720 };
 const UID_RE = /^[A-Za-z0-9._:-]{1,64}$/;
 const MAC_RE = /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/;
-const KINDS = new Set(['started', 'stopped', 'reconfigured', 'failed', 'invalid', 'foreign', 'foreign_clear', 'no_static', 'refused']);
+const KINDS = new Set(['started', 'stopped', 'reconfigured', 'failed', 'invalid', 'foreign', 'foreign_clear', 'no_static', 'refused', 'ha_state', 'ha_trouble', 'ha_ok', 'ha_split', 'ha_split_clear']);
 const STATES = ['idle', 'invalid', 'no_lan', 'guard_unavailable', 'prepared', 'waiting_foreign', 'blocked_foreign', 'starting', 'running', 'failed', 'stopping'];
 const SERVICE = ['ready', 'stale', 'missing', 'no_volume'];
 const ADDRESS_MODES = ['static', 'dhcp', 'dhcp_client', 'unknown'];
+// step 4: failover
+const HA_CAPABILITY = 'dhcp-ha';
+const MIN_GATEWAY_HA = '1.57.0';
+const HA_PORT = 8647;
+const HA_KINDS = new Set(['ha_state', 'ha_trouble', 'ha_ok', 'ha_split', 'ha_split_clear']);
+const HA_PAIRED = ['hot-standby', 'ready', 'syncing'];
+const BACKUP_AFTER_MS = 2 * 60 * 1000;
+const CHANNEL_TROUBLE_MS = 2 * 60 * 1000;
+const MAX_CERT = 4096;
 
 const DEFAULTS = Object.freeze({
   stage: 'off', rangeStart: '', rangeEnd: '', excludes: [], leaseKnownH: 72, leaseNewH: 12, dns: 'auto', dnsServers: [],
-  reservations: [], reservationsChecked: false, net: null, gen: 0, stageAt: 0,
+  reservations: [], reservationsChecked: false, net: null, gen: 0, stageAt: 0, ha: null,
 });
 
 class DhcpError extends Error {
@@ -164,6 +181,18 @@ function normNet(n) {
   return { subnet: `${net.network}/${net.prefix}`, router: n.router.trim(), self: n.self.trim() };
 }
 
+/** settings.dhcp.ha of the primary → { standby: { id, self }, backup, port, at, swappedAt } | null */
+function normHa(h) {
+  if (!h || typeof h !== 'object') return null;
+  const m = (x) => (x && typeof x === 'object' && Number.isSafeInteger(x.id) && x.id > 0 && usableHost(x.self) ? { id: x.id, self: x.self.trim() } : null);
+  const standby = m(h.standby);
+  if (!standby) return null;
+  let backup = m(h.backup);
+  if (backup && (backup.id === standby.id || backup.self === standby.self)) backup = null;
+  const ts = (v) => (Number.isSafeInteger(v) && v > 0 ? v : 0);
+  return { standby, backup, port: HA_PORT, at: ts(h.at), swappedAt: ts(h.swappedAt) };
+}
+
 function normalizeSettings(raw) {
   const r = raw && typeof raw === 'object' ? raw : {};
   const res = [];
@@ -189,6 +218,7 @@ function normalizeSettings(raw) {
     net,
     gen: Number.isSafeInteger(r.gen) && r.gen > 0 ? r.gen : 0,
     stageAt: Number.isSafeInteger(r.stageAt) && r.stageAt > 0 ? r.stageAt : 0,
+    ha: normHa(r.ha),
   };
 }
 
@@ -231,6 +261,13 @@ function patchField(field, val) {
     case 'reservationsChecked':
       if (typeof val !== 'boolean') throw new DhcpError('invalid', 'dhcp.reservationsChecked: true or false');
       return val;
+    case 'ha': {
+      // { standby: <gateway id> | null, backup: <gateway id> | null } — checked against the gateways in finalize
+      if (val === null) return { standby: null, backup: null, request: true };
+      const id = (v) => (v === null || v === undefined ? null : (Number.isSafeInteger(v) && v > 0 ? v : NaN));
+      if (!val || typeof val !== 'object' || Number.isNaN(id(val.standby)) || Number.isNaN(id(val.backup))) throw new DhcpError('invalid', 'dhcp.ha: { standby: id | null, backup: id | null }');
+      return { standby: id(val.standby), backup: id(val.backup), request: true };
+    }
     default:
       throw new DhcpError('invalid', `dhcp.${field}: unknown`);
   }
@@ -385,7 +422,9 @@ function needReady(r) {
  * the network taken from the gateway when preparing, a new `gen` whenever what the gateway gets changes.
  */
 function finalize(peerId, before, after, patch, tel, now = Date.now()) {
-  const out = normalizeSettings({ ...after, net: after.net || before.net });
+  // the raw request (normalize() in gatewayFeatures drops a bare { standby: id }): checked again here
+  const haReq = patch && patch.ha !== undefined ? patchField('ha', patch.ha) : null;
+  const out = normalizeSettings({ ...after, net: after.net || before.net, ha: haReq ? before.ha : after.ha });
   const wants = patch && patch.stage;
   if (wants === 'prepare' && before.stage === 'off') {
     const r = readiness(peerId, tel);
@@ -410,30 +449,298 @@ function finalize(peerId, before, after, patch, tel, now = Date.now()) {
     const probs = out.stage === 'off' && !net ? [] : problemsOf(out, net).filter((p) => p.code !== 'range_required' || out.stage !== 'off');
     if (probs.length) throw new DhcpError(probs[0].code, `dhcp: ${probs[0].code}`);
   }
-  const relevant = (s) => JSON.stringify([s.stage, s.rangeStart, s.rangeEnd, s.excludes, s.leaseKnownH, s.leaseNewH, s.dns, s.dnsServers, s.reservations, s.net]);
+  // step 4: partners of the failover (only while the primary hands out the addresses)
+  if (haReq) out.ha = buildHa(peerId, out, before.ha, haReq, tel, now);
+  if (out.stage === 'off') out.ha = null;
+  if (out.ha) {
+    // the partners' addresses are not handed out and not reserved for a device
+    for (const m of [out.ha.standby, out.ha.backup].filter(Boolean)) {
+      if (out.reservations.some((r) => r.ip === m.self)) throw new DhcpError('ha_self_reserved', `dhcp: a reservation uses the address of gateway "${gatewayName(m.id) || m.id}"`);
+    }
+  }
+  const relevant = (s) => JSON.stringify([s.stage, s.rangeStart, s.rangeEnd, s.excludes, s.leaseKnownH, s.leaseNewH, s.dns, s.dnsServers, s.reservations, s.net, s.ha && [s.ha.standby, s.ha.backup]]);
   if (out.stage !== 'off' && relevant(out) !== relevant(before)) out.gen = (before.gen || 0) + 1;
   return out;
 }
 
-/** features.dhcp of the config pull — only for the gateway with the role, while prepared / on. */
+/** DNS filter of a gateway switched on? */
+function filterOn(peerId) {
+  try { return require('./homeDns').get(peerId).enabled === true; } catch { return false; }
+}
+
+/**
+ * features.dhcp of the config pull — for the gateway with the role (primary) while prepared / on, and since
+ * step 4 for the partners of its failover (standby, backup) with the same settings and their own address.
+ */
 function configPayload(peerId, s) {
+  const id = Number(peerId);
   const d = s && s.dhcp ? s.dhcp : null;
+  if (d && d.stage !== 'off' && d.net) return payloadFor(id, id, d, 'primary');
+  const g = groupOf(id);
+  if (!g || g.primary === id) return null;
+  const m = g.members.find((x) => x.id === id);
+  return m ? payloadFor(g.primary, id, g.settings, m.role) : null;
+}
+
+function payloadFor(primaryId, peerId, d, role) {
   if (!d || d.stage === 'off' || !d.net) return null;
+  const self = role === 'primary' ? d.net.self : (memberOf(d, peerId) || {}).self;
+  if (!self) return null;
+  const active = d.ha ? [{ id: primaryId, self: d.net.self }, d.ha.standby] : [{ id: primaryId, self: d.net.self }];
   let dns;
   if (d.dns === 'router') dns = { mode: 'router', servers: [] };
   else if (d.dns === 'custom' && d.dnsServers.length) dns = { mode: 'list', servers: d.dnsServers.slice() };
-  else {
+  else if (d.ha) {
+    // auto with failover: the DNS filters of both active partners (those running one), never the home router as second
+    const servers = active.filter((m) => filterOn(m.id)).map((m) => m.self).slice(0, 2);
+    dns = servers.length ? { mode: 'list', servers } : { mode: 'router', servers: [] };
+  } else {
     // auto: the DNS filter of this gateway when it runs, else the home router — never both
-    let filter = false;
-    try { filter = require('./homeDns').get(peerId).enabled === true; } catch { filter = false; }
-    dns = { mode: filter ? 'self' : 'router', servers: [] };
+    dns = { mode: filterOn(peerId) ? 'self' : 'router', servers: [] };
   }
-  return {
-    mode: d.stage, gen: d.gen, subnet: d.net.subnet, router: d.net.router, self: d.net.self,
+  const out = {
+    mode: d.stage, gen: d.gen, subnet: d.net.subnet, router: d.net.router, self,
     range: { start: d.rangeStart, end: d.rangeEnd }, excludes: d.excludes.map((x) => ({ start: x.start, end: x.end })),
     leaseKnownS: d.leaseKnownH * 3600, leaseNewS: d.leaseNewH * 3600, dns,
     reservations: d.reservations.map((r) => ({ mac: r.mac, ip: r.ip, name: r.name || null })),
   };
+  if (d.ha) out.ha = haBlock(primaryId, d, role);
+  return out;
+}
+
+// ─── Step 4: failover (DHCP-HA) ────────────────────────────────────────
+
+function haName(id) { return `gc-${Number(id)}`; }
+function memberOf(d, peerId) {
+  if (!d || !d.ha) return null;
+  return [d.ha.standby, d.ha.backup].find((m) => m && m.id === Number(peerId)) || null;
+}
+
+/** The failover of the home network of `peerId` → { primary, settings, members: [{ id, role, self }] } | null */
+function groupOf(peerId) {
+  for (const id of homeIds(peerId)) {
+    const s = settingsOf(id);
+    if (s.stage === 'off' || !s.net) continue;
+    const members = [{ id, role: 'primary', self: s.net.self }];
+    if (s.ha) {
+      members.push({ id: s.ha.standby.id, role: 'standby', self: s.ha.standby.self });
+      if (s.ha.backup) members.push({ id: s.ha.backup.id, role: 'backup', self: s.ha.backup.self });
+    }
+    return { primary: id, settings: s, members };
+  }
+  return null;
+}
+
+/** 'primary' | 'standby' | 'backup' | null — the role of a gateway in its home network's failover */
+function roleOf(peerId) {
+  const g = groupOf(peerId);
+  if (!g || !g.settings.ha) return null;
+  const m = g.members.find((x) => x.id === Number(peerId));
+  return m ? m.role : null;
+}
+
+function certOf(peerId) {
+  try {
+    const r = db().prepare('SELECT cert, sha256, updated_at FROM dhcp_ha_certs WHERE peer_id = ?').get(Number(peerId));
+    return r ? { pem: r.cert, sha256: r.sha256, at: r.updated_at } : null;
+  } catch { return null; }
+}
+
+/** A gateway's public certificate: exactly one PEM certificate, ≤ 4 KB → { pem, sha256 } | null */
+function parseCert(pem) {
+  if (typeof pem !== 'string' || pem.length > MAX_CERT) return null;
+  const blocks = pem.match(/-----BEGIN CERTIFICATE-----[\sA-Za-z0-9+/=]+-----END CERTIFICATE-----/g) || [];
+  if (blocks.length !== 1) return null;
+  try {
+    const crypto = require('node:crypto');
+    const x = new crypto.X509Certificate(blocks[0]);
+    return { pem: blocks[0].trim() + '\n', sha256: crypto.createHash('sha256').update(x.raw).digest('hex') };
+  } catch { return null; }
+}
+
+/** The raw failover state of a gateway's heartbeat (telemetry.dhcp.ha) — known values only, never an address. */
+function haStatusOf(tel) {
+  const d = tel && tel.dhcp && typeof tel.dhcp === 'object' ? tel.dhcp : null;
+  const h = d && d.ha && typeof d.ha === 'object' ? d.ha : null;
+  if (!h) return null;
+  const code = (v) => (typeof v === 'string' && /^[a-z_-]{1,32}$/.test(v) ? v : null);
+  const n = (v) => (Number.isFinite(v) ? v : null);
+  const p = h.partner && typeof h.partner === 'object' ? h.partner : null;
+  const b = h.beat && typeof h.beat === 'object' ? h.beat : null;
+  return {
+    role: ['primary', 'standby', 'backup'].includes(h.role) ? h.role : null,
+    pending: h.pending === true, why: code(h.why), hook: h.hook === true,
+    certSha256: typeof h.certSha256 === 'string' && /^[0-9a-f]{64}$/.test(h.certSha256) ? h.certSha256 : null,
+    active: h.active === true, state: code(h.state), since: n(h.since), serving: typeof h.serving === 'boolean' ? h.serving : null,
+    partner: p ? { state: code(p.state), inTouch: p.inTouch === true, interrupted: p.interrupted === true, age: n(p.age) } : null,
+    beat: b ? { reachable: b.reachable === true, ok: b.ok === true, error: code(b.error), skewS: n(b.skewS), at: n(b.at) } : null,
+    syncAt: n(h.syncAt), split: h.split === true, trouble: code(h.trouble),
+  };
+}
+
+/** The primary runs with the HA hook (so the standby may start its sync) — heartbeat or its last ha_state event */
+const lastHaState = new Map();
+function haLive(tel, primaryId = null) {
+  const h = haStatusOf(tel);
+  if (h && h.active && h.state && h.state !== 'terminated') return true;
+  const e = primaryId != null ? lastHaState.get(Number(primaryId)) : null;
+  return !!(e && e.state && e.state !== 'terminated' && Date.now() - e.at < 10 * 60 * 1000);
+}
+
+/** features.dhcp.ha for a member: role, port, partners with their public certificates, pending */
+function haBlock(primaryId, d, role) {
+  const members = [{ id: primaryId, role: 'primary', self: d.net.self }, { ...d.ha.standby, role: 'standby' }, ...(d.ha.backup ? [{ ...d.ha.backup, role: 'backup' }] : [])];
+  const peers = members.map((m) => { const c = certOf(m.id); return { name: haName(m.id), ip: m.self, role: m.role, cert: c ? c.pem : null }; });
+  const allCerts = peers.every((p) => p.cert);
+  // the standby/backup only start once the primary runs with the hook — otherwise the standby would find no
+  // partner and hand out addresses on its own (partner-down)
+  const pending = !allCerts || (role !== 'primary' && !haLive(telemetryOf(primaryId), primaryId));
+  return { role, port: d.ha.port || HA_PORT, pending, peers };
+}
+
+/** Heartbeat threshold of the gateway watchdog (setting gateway_down_threshold_s, default 90 s). */
+function downThresholdMs() {
+  try {
+    const r = db().prepare("SELECT value FROM settings WHERE key = 'gateway_down_threshold_s'").get();
+    const n = parseInt(r && r.value, 10);
+    return (Number.isFinite(n) && n > 0 ? n : 90) * 1000;
+  } catch { return 90 * 1000; }
+}
+
+/**
+ * Is a partner of the failover online? `alive` — or a fresh heartbeat: after an outage the pool failback keeps
+ * `alive` at 0 for its cooldown (services/gatewayHealth.js) although the gateway reports again; its Kea state is
+ * current then, and it must count as online (no "Nur noch ein Gateway", no backup button).
+ */
+function alive(peerId, now = Date.now()) {
+  try {
+    const r = db().prepare('SELECT alive, last_seen_at FROM gateway_meta WHERE peer_id = ?').get(Number(peerId));
+    const lastSeen = r ? Number(r.last_seen_at) || 0 : 0;
+    const fresh = !!lastSeen && now - lastSeen <= downThresholdMs();
+    return { online: !!r && (r.alive === 1 || fresh), lastSeen };
+  } catch { return { online: false, lastSeen: 0 }; }
+}
+
+function haPlatformOk(tel) {
+  const pc = tel && tel.platformCheck && tel.platformCheck.dhcpHa;
+  if (!pc || typeof pc !== 'object') return { ok: false, reason: 'not_tested' };
+  // a partner that is unreachable right now does not make the platform unfit
+  if (pc.ok === true || ['partner_unreachable', 'partner_tls'].includes(pc.reason)) return { ok: true, reason: null };
+  return { ok: false, reason: typeof pc.reason === 'string' && /^[a-z_]{1,32}$/.test(pc.reason) ? pc.reason : 'other' };
+}
+
+/**
+ * Can gateway `id` be a partner of the failover of `primaryId`? → { id, name, online, ok, reasons: [code], platformReason }
+ * Only gateways that report `dhcp-ha`, passed the self-test, have a fixed address, the service dhcp and the same
+ * home network (subnet, router) — and whose address is not handed out.
+ */
+function haCandidate(primaryId, id, d) {
+  const tel = telemetryOf(id);
+  const reasons = [];
+  const pf = haPlatformOk(tel);
+  if (!homeIds(primaryId).includes(Number(id))) reasons.push('ha_not_in_home');
+  if (Number(id) === Number(primaryId)) reasons.push('ha_same');
+  if (!caps(tel).includes(HA_CAPABILITY)) reasons.push('ha_not_capable');
+  else if (!pf.ok) reasons.push('ha_platform');
+  const addr = addressState(tel);
+  if (!addr || addr.ok !== true) reasons.push('no_static');
+  const st = statusOf(tel);
+  if (!st || st.service !== 'ready') reasons.push('no_service');
+  const net = netOf(tel);
+  if (!net) reasons.push('no_net');
+  else if (d && d.net && (net.subnet !== d.net.subnet || net.router !== d.net.router)) reasons.push('ha_other_net');
+  else if (d && d.rangeStart && d.rangeEnd && v4Int(net.self) >= v4Int(d.rangeStart) && v4Int(net.self) <= v4Int(d.rangeEnd)) reasons.push('ha_self_in_range');
+  if (net && d && d.reservations.some((r) => r.ip === net.self)) reasons.push('ha_self_reserved');
+  if (Number(id) !== Number(primaryId) && settingsOf(id).stage !== 'off') reasons.push('role_taken');
+  return { id: Number(id), name: gatewayName(id), online: alive(id).online, ok: !reasons.length, reasons, self: net ? net.self : null, platformReason: pf.reason };
+}
+
+/** finalize: the requested partners → settings.dhcp.ha (or null) — or a DhcpError with the first reason */
+function buildHa(primaryId, d, before, req, tel, now) {
+  if (!req || req.standby == null) {
+    if (req && req.backup != null) throw new DhcpError('ha_backup_needs_standby', 'dhcp.ha: a backup needs a standby');
+    return null;
+  }
+  if (d.stage !== 'on') throw new DhcpError('ha_needs_on', 'the failover comes after the switch-over: this gateway must hand out the addresses first');
+  if (!caps(tel).includes(HA_CAPABILITY)) throw new DhcpError('ha_not_capable', 'this gateway cannot share the address assignment yet — update it');
+  if (!haPlatformOk(tel).ok) throw new DhcpError('ha_platform', 'the self-test says the failover cannot run on this gateway');
+  if (req.backup != null && req.backup === req.standby) throw new DhcpError('ha_same', 'standby and backup must be different gateways');
+  const keep = (role, id) => (before && before[role] && before[role].id === id ? before[role] : null);
+  const member = (role, id) => {
+    const c = haCandidate(primaryId, id, d);
+    // a member that is already in the failover keeps its place even while offline
+    const kept = keep(role, id) || keep(role === 'standby' ? 'backup' : 'standby', id);
+    if (kept && c.reasons.every((r) => ['no_service', 'ha_platform'].includes(r))) return { id, self: kept.self };
+    if (!c.ok) throw new DhcpError(c.reasons[0], `gateway "${c.name || id}" cannot be a partner: ${c.reasons[0]}`);
+    return { id, self: c.self };
+  };
+  const standby = member('standby', req.standby);
+  const backup = req.backup != null ? member('backup', req.backup) : null;
+  const same = before && before.standby && before.standby.id === standby.id && ((before.backup && before.backup.id) || null) === (backup ? backup.id : null);
+  return { standby, backup, port: HA_PORT, at: same ? before.at : now, swappedAt: before ? before.swappedAt || 0 : 0 };
+}
+
+/** After a change of a primary's settings: its partners (old and new) pull their config again. */
+function afterSet(peerId, before, after) {
+  const ids = new Set();
+  for (const h of [before && before.ha, after && after.ha]) {
+    if (!h) continue;
+    for (const m of [h.standby, h.backup]) if (m && m.id !== Number(peerId)) ids.add(m.id);
+  }
+  for (const id of ids) {
+    try { require('./gatewayFeatures').notifyGateway(id); } catch { /* next poll */ }
+  }
+  return [...ids];
+}
+
+/** Tell the other members of the failover of `peerId` that their config changed (new certificate, primary live). */
+function notifyGroup(peerId) {
+  const g = groupOf(peerId);
+  if (!g || !g.settings.ha) return [];
+  const out = [];
+  for (const m of g.members) {
+    if (m.id === Number(peerId)) continue;
+    try { require('./gatewayFeatures').notifyGateway(m.id); out.push(m.id); } catch { /* next poll */ }
+  }
+  return out;
+}
+
+/**
+ * „backup einspringen lassen“: only when primary AND standby are both gone for 2 minutes and the backup is
+ * online. The backup becomes the primary (it holds a copy of every lease), the old primary its standby, the old
+ * standby the backup — so a returning gateway syncs first and never hands out addresses on its own.
+ * → { canActivate, why, since } for the view
+ */
+function backupState(primaryId, d, now = Date.now()) {
+  if (!d || !d.ha || !d.ha.backup) return { canActivate: false, why: 'no_backup', since: null };
+  const p = alive(primaryId);
+  const s = alive(d.ha.standby.id);
+  const b = alive(d.ha.backup.id);
+  if (p.online || s.online) return { canActivate: false, why: 'partners_online', since: null };
+  const since = Math.max(p.lastSeen, s.lastSeen) || null;
+  if (since && now - since < BACKUP_AFTER_MS) return { canActivate: false, why: 'too_soon', since, waitS: Math.ceil((BACKUP_AFTER_MS - (now - since)) / 1000) };
+  if (!b.online) return { canActivate: false, why: 'backup_offline', since };
+  return { canActivate: true, why: null, since };
+}
+
+function activateBackup(primaryId, meta = {}, now = Date.now()) {
+  const id = Number(primaryId);
+  const d = settingsOf(id);
+  if (d.stage === 'off' || !d.ha) throw new DhcpError('ha_off', 'this gateway has no failover');
+  const st = backupState(id, d, now);
+  if (!st.canActivate) throw new DhcpError(st.why === 'no_backup' ? 'ha_no_backup' : 'ha_' + st.why, `the backup cannot take over: ${st.why}`);
+  const B = d.ha.backup;
+  const S = d.ha.standby;
+  const F = require('./gatewayFeatures');
+  const next = {
+    ...d, stage: 'on', stageAt: now, gen: (d.gen || 0) + 1, net: { ...d.net, self: B.self },
+    ha: { standby: { id, self: d.net.self }, backup: { id: S.id, self: S.self }, port: d.ha.port || HA_PORT, at: now, swappedAt: now },
+  };
+  F.writeDhcp(B.id, next, { ...meta, why: 'backup takes over' });
+  F.writeDhcp(id, { ...d, stage: 'off', stageAt: now, gen: (d.gen || 0) + 1, ha: null }, { ...meta, why: 'backup took over' });
+  try { F.notifyGateway(S.id); } catch { /* next poll */ }
+  emit('ha_backup', B.id, { at: now, data: {} });
+  return { primary: B.id, standby: id, backup: S.id };
 }
 
 // ─── Suggestions (assistant step 2 and 3) ──────────────────────────────
@@ -518,6 +825,14 @@ function parseEvent(e, now) {
   }
   if (e.kind === 'stopped') data.why = code(e.why);
   if (e.kind === 'no_static' || e.kind === 'refused') { data.mode = ADDRESS_MODES.includes(e.mode) ? e.mode : null; data.problem = code(e.problem); }
+  if (HA_KINDS.has(e.kind)) {
+    const st = (v) => (typeof v === 'string' && /^[a-z-]{1,32}$/.test(v) ? v : null);
+    data.role = ['primary', 'standby', 'backup'].includes(e.role) ? e.role : null;
+    if (e.kind === 'ha_state') { data.state = st(e.state); data.prev = st(e.prev); data.partner = st(e.partner); }
+    if (e.kind === 'ha_trouble') data.reason = ['tls', 'clock', 'terminated'].includes(e.reason) ? e.reason : 'other';
+    if (e.kind === 'ha_ok') data.was = st(e.was);
+  }
+  if (e.kind === 'reconfigured' && e.restart === true) data.restart = true;
   return { id: e.id, kind: e.kind, at, data };
 }
 
@@ -571,6 +886,20 @@ function pushFor(kind, peerId, ev) {
   if (kind === 'ok') return { title: T.t(lang, 'push.dhcp.title.ok'), body: T.t(lang, 'push.dhcp.body.ok', p), facts: [] };
   if (kind === 'started') return { title: T.t(lang, 'push.dhcp.title.started'), body: T.t(lang, 'push.dhcp.body.started', p), facts: [] };
   if (kind === 'stopped') return { title: T.t(lang, 'push.dhcp.title.stopped'), body: T.t(lang, 'push.dhcp.body.stopped', p), facts: [] };
+  // step 4: failover — the partner's name, never an address
+  if (kind.startsWith('ha_')) {
+    const g = groupOf(peerId);
+    const other = g ? g.members.find((m) => m.id !== Number(peerId) && m.role !== 'backup') : null;
+    const q = { ...p, partner: other ? (gatewayName(other.id) || `#${other.id}`) : '—' };
+    if (kind === 'ha_takeover') return { title: T.t(lang, 'push.dhcp.title.ha_takeover'), body: T.t(lang, 'push.dhcp.body.ha_takeover', q), facts: [] };
+    if (kind === 'ha_back') return { title: T.t(lang, 'push.dhcp.title.ha_back'), body: T.t(lang, 'push.dhcp.body.ha_back', q), facts: [] };
+    if (kind === 'ha_ok') return { title: T.t(lang, 'push.dhcp.title.ha_ok'), body: T.t(lang, 'push.dhcp.body.ha_ok', q), facts: [] };
+    if (kind === 'ha_backup') return { title: T.t(lang, 'push.dhcp.title.ha_backup'), body: T.t(lang, 'push.dhcp.body.ha_backup', q), facts: [] };
+    if (kind === 'ha_trouble') {
+      const r = ev && ev.data && ['tls', 'clock', 'terminated', 'split', 'channel'].includes(ev.data.reason) ? ev.data.reason : 'other';
+      return { title: T.t(lang, 'push.dhcp.title.ha_trouble'), body: T.t(lang, 'push.dhcp.body.ha_trouble_' + r, q), facts: [] };
+    }
+  }
   return null;
 }
 
@@ -583,12 +912,18 @@ const ACTIVITY = {
   invalid: { type: 'dhcp_invalid', severity: 'warning', key: 'warn', msg: (gw) => `DHCP settings of gateway "${gw}" refused by Kea` },
   started: { type: 'dhcp_started', severity: 'info', key: 'state', msg: (gw) => `Gateway "${gw}" hands out the addresses of the home network` },
   stopped: { type: 'dhcp_stopped', severity: 'info', key: 'state', msg: (gw) => `Gateway "${gw}" stopped handing out addresses` },
+  // step 4: failover
+  ha_takeover: { type: 'dhcp_ha_takeover', severity: 'warning', key: 'hatake', msg: (gw) => `Gateway "${gw}" took over the address assignment (partner down)` },
+  ha_back: { type: 'dhcp_ha_back', severity: 'success', key: 'hatake', msg: (gw) => `The DHCP partner of gateway "${gw}" is back, leases synced` },
+  ha_trouble: { type: 'dhcp_ha_trouble', severity: 'warning', key: 'hatrouble', msg: (gw) => `Lease sync of gateway "${gw}" disturbed` },
+  ha_ok: { type: 'dhcp_ha_ok', severity: 'success', key: 'hatrouble', msg: (gw) => `Lease sync of gateway "${gw}" fine again` },
+  ha_backup: { type: 'dhcp_ha_backup', severity: 'warning', key: 'habackup', msg: (gw) => `Backup gateway "${gw}" hands out the addresses now` },
 };
 
 function emit(kind, peerId, ev) {
   const a = ACTIVITY[kind];
   if (!a) return;
-  const pushKind = kind === 'foreign_clear' || kind === 'up' ? 'ok' : (kind === 'foreign' ? 'foreign' : kind);
+  const pushKind = kind === 'foreign_clear' || kind === 'up' ? 'ok' : kind;
   try {
     require('./activity').log(a.type, a.msg(gatewayName(peerId) || peerId), {
       source: 'gateway', severity: a.severity,
@@ -607,6 +942,20 @@ const down = new Map();
 function ingest(peerId, body, now = Date.now()) {
   const events = body && Array.isArray(body.events) ? body.events : null;
   if (!events) throw new DhcpError('invalid', 'events must be an array');
+  // step 4: the gateway's PUBLIC certificate for the lease sync (never a key)
+  let haCert = null;
+  if (body.ha && typeof body.ha === 'object' && body.ha.cert !== undefined) {
+    if (typeof body.ha.cert === 'string' && /PRIVATE KEY/.test(body.ha.cert)) throw new DhcpError('invalid', 'ha.cert: a certificate, never a key');
+    const c = parseCert(body.ha.cert);
+    if (!c) throw new DhcpError('invalid', 'ha.cert: one PEM certificate');
+    const old = certOf(peerId);
+    if (!old || old.sha256 !== c.sha256) {
+      db().prepare(`INSERT INTO dhcp_ha_certs (peer_id, cert, sha256, updated_at) VALUES (?, ?, ?, ?)
+        ON CONFLICT(peer_id) DO UPDATE SET cert = excluded.cert, sha256 = excluded.sha256, updated_at = excluded.updated_at`).run(Number(peerId), c.pem, c.sha256, now);
+      notifyGroup(peerId);
+    }
+    haCert = c.sha256;
+  }
   if (events.length > MAX_REPORT) throw new DhcpError('invalid', `at most ${MAX_REPORT} events`);
   const id = Number(peerId);
   const parsed = [];
@@ -627,6 +976,7 @@ function ingest(peerId, body, now = Date.now()) {
       } else if (ev.kind === 'stopped' && ev.data.why === 'off') emit('stopped', id, ev);
       else if (ev.kind === 'no_static') emit('no_static', id, ev);
       else if (ev.kind === 'invalid') emit('invalid', id, ev);
+      else if (HA_KINDS.has(ev.kind)) haEvent(id, ev);
       accepted++;
     } catch (e) {
       logger.error({ err: e.message, peerId: id, kind: ev.kind }, 'dhcp: event not processed');
@@ -643,7 +993,23 @@ function ingest(peerId, body, now = Date.now()) {
   if (accepted || leases) {
     try { require('./eventBus').publish('dhcp', { peer_id: id }); } catch { /* best-effort */ }
   }
-  return { accepted, ignored, leases: leases ? leases.list.length : null };
+  return { accepted, ignored, leases: leases ? leases.list.length : null, ...(haCert ? { ha: { certSha256: haCert } } : {}) };
+}
+
+/** Notices of the failover: taken over, partner back, sync disturbed / fine again. */
+function haEvent(id, ev) {
+  const d = ev.data || {};
+  if (ev.kind === 'ha_state') {
+    // the primary runs with the hook now → its standby/backup may start (their config changes)
+    if (d.role === 'primary') {
+      lastHaState.set(id, { state: d.state, at: Date.now() });
+      notifyGroup(id);
+    }
+    if (d.state === 'partner-down' && HA_PAIRED.includes(d.prev)) emit('ha_takeover', id, ev);
+    else if (d.state === 'hot-standby' && d.prev === 'partner-down') emit('ha_back', id, ev);
+  } else if (ev.kind === 'ha_trouble') emit('ha_trouble', id, ev);
+  else if (ev.kind === 'ha_split') emit('ha_trouble', id, { ...ev, data: { ...d, reason: 'split' } });
+  else if (ev.kind === 'ha_ok' || ev.kind === 'ha_split_clear') emit('ha_ok', id, ev);
 }
 
 /** Every minute: the DHCP gateway unreachable > 5 min → one notice; back → "läuft wieder". */
@@ -659,7 +1025,14 @@ function tick(now = Date.now()) {
     const id = r.peer_id;
     if (s.stage !== 'on') { if (down.get(id) === 'unreachable') down.delete(id); continue; }
     const seen = Number(r.last_seen_at) || 0;
-    const gone = r.alive !== 1 && seen && now - seen > UNREACHABLE_MS;
+    let gone = r.alive !== 1 && seen && now - seen > UNREACHABLE_MS;
+    // step 4: with a standby, the home network is without DHCP only when both active partners are gone
+    if (s.ha) {
+      const sb = alive(s.ha.standby.id);
+      const sbGone = !sb.online && (!sb.lastSeen || now - sb.lastSeen > UNREACHABLE_MS);
+      gone = gone && sbGone;
+      channelCheck(id, s, r.alive === 1, sb.online, now, out);
+    }
     if (gone && !down.has(id)) {
       down.set(id, 'unreachable');
       emit('down', id, { reason: 'unreachable', at: now });
@@ -671,6 +1044,36 @@ function tick(now = Date.now()) {
     }
   }
   return out;
+}
+
+/**
+ * Both active partners online, but one of them reports its partner unreachable (or took over) for 2 minutes:
+ * the sync channel is blocked (firewall, port 8647) → "Abgleich gestört"; fine again → the all-clear.
+ */
+const channel = new Map();
+function channelCheck(primaryId, s, primaryOn, standbyOn, now, out) {
+  const members = [primaryId, s.ha.standby.id];
+  let bad = false;
+  if (primaryOn && standbyOn) {
+    for (const id of members) {
+      const h = haStatusOf(telemetryOf(id));
+      if (h && h.active && (h.state === 'partner-down' || (h.beat && h.beat.reachable === false))) bad = true;
+    }
+  }
+  const c = channel.get(primaryId) || { since: 0, open: false };
+  if (bad) {
+    if (!c.since) c.since = now;
+    if (!c.open && now - c.since >= CHANNEL_TROUBLE_MS) {
+      c.open = true;
+      emit('ha_trouble', primaryId, { at: now, data: { reason: 'channel' } });
+      out.push({ peerId: primaryId, type: 'dhcp_ha_trouble' });
+    }
+  } else {
+    if (c.open) { emit('ha_ok', primaryId, { at: now, data: {} }); out.push({ peerId: primaryId, type: 'dhcp_ha_ok' }); }
+    c.since = 0;
+    c.open = false;
+  }
+  channel.set(primaryId, c);
 }
 
 function prune(peerId = null, now = Date.now()) {
@@ -717,6 +1120,72 @@ function platformKind(peerId, tel) {
   try { return require('./gatewayPlatform').platformKind(peerId, tel); } catch { return null; }
 }
 
+function leaseCount(peerId, now = Date.now()) {
+  try {
+    const row = db().prepare('SELECT at, data FROM dhcp_leases WHERE peer_id = ?').get(Number(peerId));
+    if (!row) return null;
+    return { n: (json(row.data, []) || []).filter((l) => !l.expires || l.expires > now).length, at: iso(row.at) };
+  } catch { return null; }
+}
+
+/**
+ * The section „Ausfallschutz“ of the card: role of this gateway, the members with state, the sync, the
+ * candidates (with the reasons why not), the backup button. Never a certificate.
+ */
+function haView(peerId, tel, now = Date.now()) {
+  const id = Number(peerId);
+  const g = groupOf(id);
+  const home = homeIds(id);
+  const capable = caps(tel).includes(HA_CAPABILITY);
+  const base = { capable, minGateway: MIN_GATEWAY_HA, port: HA_PORT, homeSize: home.length, role: null, primaryId: null, primaryName: null, configured: false, members: [], candidates: [], backup: null, protected: false, serving: null, sync: null };
+  if (!g) return base;
+  const d = g.settings;
+  const role = d.ha ? (g.members.find((m) => m.id === id) || {}).role || null : (g.primary === id ? 'primary' : null);
+  const members = g.members.map((m) => {
+    const t = m.id === id ? tel : telemetryOf(m.id);
+    const h = haStatusOf(t);
+    const c = certOf(m.id);
+    const a = alive(m.id);
+    return {
+      id: m.id, name: gatewayName(m.id), role: m.role, self: m.self, online: a.online, lastSeen: iso(a.lastSeen),
+      state: h ? h.state : null, active: !!(h && h.active), serving: h ? h.serving : null, pending: h ? h.pending : null, why: h ? h.why : null,
+      partner: h ? h.partner : null, beat: h && h.beat ? { reachable: h.beat.reachable, ok: h.beat.ok, error: h.beat.error, skewS: h.beat.skewS, at: iso(h.beat.at) } : null,
+      syncAt: h ? iso(h.syncAt) : null, trouble: h ? h.trouble : null, split: !!(h && h.split),
+      certKnown: !!c, certCurrent: !!(c && h && h.certSha256 && h.certSha256 === c.sha256), leases: leaseCount(m.id, now), capable: caps(t).includes(HA_CAPABILITY),
+    };
+  });
+  const candidates = g.primary === id || !d.ha ? home.filter((x) => x !== g.primary).map((x) => {
+    const c = haCandidate(g.primary, x, d);
+    return { id: c.id, name: c.name, online: c.online, ok: c.ok, reasons: c.reasons, platformReason: c.platformReason, role: (members.find((m) => m.id === x) || {}).role || null };
+  }) : [];
+  const act = members.filter((m) => m.role !== 'backup');
+  // who answers right now: an online member that serves (the one in partner-down first) — never stale telemetry
+  const servingM = act.filter((m) => m.online && m.serving === true).sort((x, y) => Number(y.state === 'partner-down') - Number(x.state === 'partner-down'))[0] || null;
+  const bothUp = d.ha && act.length === 2 && act.every((m) => m.online && m.active && m.state === 'hot-standby');
+  const sb = members.find((m) => m.role === 'standby');
+  let sync = null;
+  if (d.ha) {
+    let state = 'ok';
+    if (act.some((m) => m.pending)) state = 'pending';
+    else if (act.some((m) => m.trouble || m.split)) state = 'broken';
+    else if (act.some((m) => m.state === 'partner-down')) state = 'partner_down';
+    else if (act.some((m) => m.state === 'syncing' || m.state === 'waiting' || m.state === 'ready')) state = 'syncing';
+    else if (!bothUp) state = 'unknown';
+    const pb = members.find((m) => m.role === 'primary');
+    sync = { state, at: (sb && sb.syncAt) || null, contactAgeS: sb && sb.partner && Number.isFinite(sb.partner.age) ? sb.partner.age : (pb && pb.partner && Number.isFinite(pb.partner.age) ? pb.partner.age : null),
+      skewS: (sb && sb.beat && sb.beat.skewS != null) ? sb.beat.skewS : (pb && pb.beat ? pb.beat.skewS : null) };
+  }
+  const primaryCaps = haPlatformOk(telemetryOf(g.primary));
+  return {
+    ...base, role, primaryId: g.primary, primaryName: gatewayName(g.primary), configured: !!d.ha, members, candidates,
+    primaryReady: { capable: caps(telemetryOf(g.primary)).includes(HA_CAPABILITY), platform: primaryCaps.ok, platformReason: primaryCaps.reason, on: d.stage === 'on' },
+    backup: d.ha ? backupState(g.primary, d, now) : null,
+    protected: !!bothUp,
+    serving: servingM ? { id: servingM.id, name: servingM.name, role: servingM.role } : null,
+    sync, setupAt: d.ha ? iso(d.ha.at) : null, swappedAt: d.ha && d.ha.swappedAt ? iso(d.ha.swappedAt) : null,
+  };
+}
+
 /** Everything the card „DHCP“ shows. Addresses only here (admin page). */
 function view(peerId) {
   const id = Number(peerId);
@@ -748,10 +1217,12 @@ function view(peerId) {
     problems: s.rangeStart || s.stage !== 'off' ? problemsOf(s, net) : [],
     pools: p,
     dnsFilter: filter,
-    dnsShown: s.dns === 'custom' ? s.dnsServers : (s.dns === 'router' || !filter ? [net ? net.router : null].filter(Boolean) : [net ? net.self : null].filter(Boolean)),
+    dnsShown: s.ha && s.stage !== 'off' && s.net ? (() => { const x = payloadFor(id, id, s, 'primary').dns; return x.mode === 'router' ? [s.net.router] : (x.mode === 'self' ? [s.net.self] : x.servers); })()
+      : (s.dns === 'custom' ? s.dnsServers : (s.dns === 'router' || !filter ? [net ? net.router : null].filter(Boolean) : [net ? net.self : null].filter(Boolean))),
     leases: leasesOf(id, s),
     home: { gateways: homeRows, size: homeRows.length },
     limits: { leaseH: LEASE_H, excludes: MAX_EXCLUDES, reservations: MAX_RESERVATIONS },
+    ha: haView(id, tel),
     defaults: { leaseKnownH: DEFAULTS.leaseKnownH, leaseNewH: DEFAULTS.leaseNewH },
   };
 }
@@ -782,5 +1253,8 @@ module.exports = {
   normalizeSettings, patchField, finalize, configPayload, problemsOf, pools, readiness, statusOf, addressState, netOf,
   suggestRange, suggestReservations, suggest, ingest, parseEvent, parseLeases, tick, prune, events, view, badge, leasesOf,
   pushFor, splitPools, settingsOf, roleHolder, _down: down,
-  DhcpError, DEFAULTS, MIN_GATEWAY, CAPABILITY, RETENTION_DAYS, MAX_EVENTS, UNREACHABLE_MS, STATES,
+  // step 4: failover
+  groupOf, roleOf, haCandidate, haView, haBlock, haStatusOf, haLive, certOf, parseCert, afterSet, notifyGroup, backupState, activateBackup, normHa,
+  _channel: channel, _lastHaState: lastHaState,
+  DhcpError, DEFAULTS, MIN_GATEWAY, MIN_GATEWAY_HA, CAPABILITY, HA_CAPABILITY, HA_PORT, BACKUP_AFTER_MS, CHANNEL_TROUBLE_MS, RETENTION_DAYS, MAX_EVENTS, UNREACHABLE_MS, STATES,
 };

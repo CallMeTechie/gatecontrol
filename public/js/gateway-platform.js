@@ -80,6 +80,7 @@
   function rowNode(r) {
     const lines = [];
     if (r.okKey) lines.push(h('p', { class: 'gpc-d', text: t(r.okKey) }));
+    (r.details || []).forEach((x) => lines.push(h('p', { class: 'gpc-d gpc-detail', 'data-platform-detail': x.key.split('.').pop(), text: t(x.key, x.params) })));
     if (r.reasonKey) lines.push(h('p', { class: 'gpc-d gpc-why', text: has(r.reasonKey) ? t(r.reasonKey, r.reasonParams) : t('gpc.reason.other') }));
     const fix = first(r.fixKeys, r.reasonParams);
     if (fix) lines.push(h('p', { class: 'gpc-d gpc-fix' }, [h('strong', { text: t('gpc.fix_label') + ' ' }), fix]));

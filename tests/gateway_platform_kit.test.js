@@ -44,7 +44,7 @@ describe('gateway platform kit', () => {
 
   it('rows: status, ok text, reason, remedy for the platform first, hints, the note for one gateway', () => {
     const r = K.rows(view());
-    assert.deepEqual(r.map((x) => x.id), ['failoverUplink', 'routing', 'vip', 'dhcp', 'address']);
+    assert.deepEqual(r.map((x) => x.id), ['failoverUplink', 'routing', 'vip', 'dhcp', 'address', 'dhcpHa']);
     assert.equal(r[1].okKey, 'gpc.ok.routing_legacy');
     assert.equal(r[2].okKey, 'gpc.ok.vip_unicast');
     assert.equal(r[2].noteKey, 'gpc.note.vip_single');
@@ -64,9 +64,27 @@ describe('gateway platform kit', () => {
     assert.equal(K.rows(view({ capable: false, supported: true }))[2].reasonKey, 'gpc.reason.not_reported');
   });
 
-  it('later rows: needs a second gateway with one, the version note with two', () => {
-    assert.deepEqual(K.laterRows(view()), [{ key: 'gpc.later.dhcp_ha', noteKey: 'gpc.later.needs_second' }]);
-    assert.equal(K.laterRows(view({ home: { size: 3 } }))[0].noteKey, 'gpc.later.version');
+  it('step 4: no later rows any more – dhcpHa is a real building block', () => {
+    assert.deepEqual(K.laterRows(view()), []);
+  });
+
+  it('dhcpHa (step 4): hook, partner, clock as lines; update needed before the release; port 8647 busy; one gateway alone', () => {
+    const v = view({ haCapable: true, minGatewayHa: '1.57.0', home: { size: 2 } });
+    v.checks.dhcpHa = { status: 'ok', reason: null, hints: [], hook: true, port: 'own', partner: 'ok', clock: 'ok', clockSkewS: 0.2, clockSource: 'partner' };
+    let r = K.rows(v).find((x) => x.id === 'dhcpHa');
+    assert.equal(r.okKey, 'gpc.ok.dhcpHa_partner');
+    assert.deepEqual(r.details.map((x) => x.key), ['gpc.ha.hook_ok', 'gpc.ha.partner_ok', 'gpc.ha.clock_ok_partner']);
+    assert.equal(r.details[2].params.s, '0,2');
+    assert.equal(r.noteKey, null);
+    v.checks.dhcpHa = { status: 'no', reason: 'clock_skew', hints: [], hook: true, port: 'free', partner: 'none', clock: 'skew', clockSkewS: -42 };
+    r = K.rows(v).find((x) => x.id === 'dhcpHa');
+    assert.deepEqual([r.reasonKey, r.fixKeys[0], r.details[2].key, r.details[2].params.s], ['gpc.reason.clock_skew', 'gpc.fix.clock_skew.synology', 'gpc.ha.clock_skew', '42']);
+    v.checks.dhcpHa = { status: 'no', reason: 'port_busy', hints: [], hook: true };
+    assert.equal(K.rows(v).find((x) => x.id === 'dhcpHa').reasonKey, 'gpc.reason.ha_port_busy');
+    v.checks.dhcpHa = { status: 'ok', reason: null, hints: [], hook: true, partner: 'none', clock: 'ok', clockSkewS: 1 };
+    assert.equal(K.rows({ ...v, home: { size: 1 } }).find((x) => x.id === 'dhcpHa').noteKey, 'gpc.note.ha_single');
+    const old = K.rows(view({ haCapable: false, minGatewayHa: '1.57.0' })).find((x) => x.id === 'dhcpHa');
+    assert.deepEqual([old.status, old.reasonKey, old.reasonParams.min], ['unknown', 'gpc.reason.update', '1.57.0']);
   });
 
   it('who hands out addresses: router, other (maker), several, none, untestable, unknown', () => {
@@ -103,7 +121,9 @@ describe('gateway platform kit', () => {
     ['other', 'update', 'not_reported'].forEach((r) => keys.add('gpc.reason.' + r));
     for (const h of platform.HINTS) keys.add('gpc.hint.' + h);
     for (const c of platform.CHECKS) { keys.add('gpc.check.' + c); keys.add('gpc.all.col.' + c); }
-    ['gpc.ok.failoverUplink', 'gpc.ok.failoverUplink_wireguard', 'gpc.ok.routing_legacy', 'gpc.ok.routing_nft', 'gpc.ok.vip', 'gpc.ok.vip_unicast', 'gpc.ok.dhcp', 'gpc.ok.dhcp_kea', 'gpc.ok.dhcp_own', 'gpc.ok.address',
+    ['gpc.ok.failoverUplink', 'gpc.ok.failoverUplink_wireguard', 'gpc.ok.routing_legacy', 'gpc.ok.routing_nft', 'gpc.ok.vip', 'gpc.ok.vip_unicast', 'gpc.ok.dhcp', 'gpc.ok.dhcp_kea', 'gpc.ok.dhcp_own', 'gpc.ok.address', 'gpc.ok.dhcpHa', 'gpc.ok.dhcpHa_partner', 'gpc.note.ha_single',
+      'gpc.ha.hook_ok', 'gpc.ha.hook_no', 'gpc.ha.partner_none', 'gpc.ha.partner_ok', 'gpc.ha.partner_unreachable', 'gpc.ha.partner_tls', 'gpc.ha.partner_unknown',
+      'gpc.ha.clock_ok', 'gpc.ha.clock_ok_partner', 'gpc.ha.clock_skew', 'gpc.ha.clock_skew_cert', 'gpc.ha.clock_unknown',
       'gpc.note.vip_single', 'gpc.later.dhcp_ha', 'gpc.later.needs_second', 'gpc.later.version', 'gpc.later.tag', 'gpc.fix.update',
       'gpc.servers.router', 'gpc.servers.other', 'gpc.servers.other_vendor', 'gpc.servers.several', 'gpc.servers.none', 'gpc.servers.untestable', 'gpc.servers.unknown',
       'gpc.servers.tag_green', 'gpc.servers.tag_amber', 'gpc.servers.tag_red', 'gpc.servers.tag_grey', 'gpc.servers.item_router', 'gpc.servers.item_other', 'gpc.servers.method', 'gpc.servers.title',
