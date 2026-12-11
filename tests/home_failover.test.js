@@ -265,7 +265,12 @@ describe('the fallback „Haus-Failover ausschalten“', () => {
     assert.equal(house.view(A.peer.id).settings.stage, 'off');
   });
 
-  it('switch on again, then „Jetzt ganz ausschalten“ ends it at once', async () => {
+  it('switch on again (the network watch saw the router address on the holder – still free for itself), then „Jetzt ganz ausschalten“', async () => {
+    const now = Date.now();
+    db.prepare(`INSERT INTO netwatch_devices (peer_id, mac, ip, name, status, guest, online, first_seen, last_seen, created_at) VALUES (?, '00:00:5e:00:53:20', ?, NULL, 'new', 0, 1, ?, ?, ?)`).run(A.peer.id, VIP, now, now, now);
+    const v0 = (await adminApi('get', A.peer.id, '/house').expect(200)).body.house;
+    assert.deepEqual(v0.vip.problems, []);
+    assert.equal(v0.devices.some((d) => d.ip === VIP), false, 'the router address is no device to choose');
     await adminApi('post', A.peer.id, '/house/enable').expect(200);
     assert.ok((await config(B)).house);
     const v = (await adminApi('post', A.peer.id, '/house/disable').send({ now: true }).expect(200)).body.house;

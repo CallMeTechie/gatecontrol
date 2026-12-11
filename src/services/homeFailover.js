@@ -291,8 +291,11 @@ function takenAddresses(peerId, n, now = Date.now()) {
   return out;
 }
 
-/** The router address against the home network → [code] (empty = fine) */
-function vipProblems(vip, peerId, n, now = Date.now()) {
+/**
+ * The router address against the home network → [code] (empty = fine). `own`: the address the house failover already
+ * uses — the network watch sees it on the gateway holding it, that does not make it taken.
+ */
+function vipProblems(vip, peerId, n, now = Date.now(), own = null) {
   if (!vip) return ['vip_required'];
   if (!n) return ['dhcp_needed'];
   if (!usableHost(vip) || !inNet(vip, n.net)) return ['vip_outside'];
@@ -300,7 +303,7 @@ function vipProblems(vip, peerId, n, now = Date.now()) {
   const out = [];
   if (n.range.start && n.range.end && v4Int(vip) >= v4Int(n.range.start) && v4Int(vip) <= v4Int(n.range.end)) out.push('vip_in_range');
   const why = takenAddresses(peerId, n, now).get(vip);
-  if (why) out.push('vip_taken');
+  if (why && !(own && vip === own && why === 'device')) out.push('vip_taken');
   return out;
 }
 
@@ -393,7 +396,7 @@ function vridFor(peerId) { return 10 + (homeKey(peerId) % 40); }
 function readiness(peerId, s, n, now = Date.now()) {
   const problems = [];
   if (!n || !n.dhcpOn) problems.push('dhcp_needed');
-  const vp = vipProblems(s.vip, peerId, n, now).filter((c) => c !== 'dhcp_needed');
+  const vp = vipProblems(s.vip, peerId, n, now, s.vip).filter((c) => c !== 'dhcp_needed');
   problems.push(...vp);
   if (!s.members.length) problems.push('members_required');
   const cands = s.members.map((id) => candidate(id, n));
@@ -441,7 +444,7 @@ function save(peerId, body, meta = {}, now = Date.now()) {
   if (patch.devices) next.devices = resolveDevices(peerId, patch.devices, n, next.allowGuests, next.vip);
   else if (patch.allowGuests === false || patch.vip !== undefined) next.devices = resolveDevices(peerId, before.devices.map((d) => d.mac), n, next.allowGuests, next.vip);
   if (patch.vip) {
-    const vp = vipProblems(patch.vip, peerId, n, now).filter((c) => !(c === 'vip_taken' && patch.vip === before.vip));
+    const vp = vipProblems(patch.vip, peerId, n, now, before.vip);
     if (vp.length) throw new HouseError(vp[0], `house.vip: ${vp[0]}`);
   }
   if (before.stage !== 'off') {
@@ -803,6 +806,8 @@ function view(peerId, now = Date.now()) {
   const sel = new Map(s.devices.map((d, i) => [d.mac, i]));
   const st = s.members.length ? status(s) : null;
   const macs = new Set([...watch.keys(), ...s.devices.map((d) => d.mac)]);
+  // the router address and the gateways themselves are no devices to choose
+  const gwIps = new Set(home.map((x) => telemetryOf(x).lan_ip).filter(Boolean));
   const cutoff = now - SEEN_DAYS * 24 * 3600 * 1000;
   const devices = [...macs].map((mac) => {
     const w = watch.get(mac) || null;
@@ -818,7 +823,7 @@ function view(peerId, now = Date.now()) {
       bytesToday: st && sel.has(mac) ? st.perDevice[sel.get(mac)] || 0 : null,
       recent: !w || Number(w.last_seen) >= cutoff,
     };
-  }).filter((d) => d.selected || (d.recent && (!n || inNet(d.ip, n.net)))).sort((a, b) => Number(b.selected) - Number(a.selected) || (a.ip && b.ip ? v4Int(a.ip) - v4Int(b.ip) : 0));
+  }).filter((d) => d.selected || (d.recent && (!n || inNet(d.ip, n.net)) && d.ip !== s.vip && !gwIps.has(d.ip))).sort((a, b) => Number(b.selected) - Number(a.selected) || (a.ip && b.ip ? v4Int(a.ip) - v4Int(b.ip) : 0));
   const cands = home.map((x) => candidate(x, n));
   return {
     capability: CAPABILITY, capable, supported: capable || versionAtLeast(version, MIN_GATEWAY), minGateway: MIN_GATEWAY, gateway: { version },
@@ -826,7 +831,7 @@ function view(peerId, now = Date.now()) {
     settings: { stage: s.stage, vip: s.vip, members: s.members.slice(), devices: s.devices.map((d) => ({ mac: d.mac, ip: d.ip, name: d.name })), allowGuests: s.allowGuests,
       limitMb: s.limitMb, dayLimitMb: s.dayLimitMb, rateKbit: s.rateKbit, vrid: s.vrid || null, gen: s.gen, stageAt: iso(s.stageAt), offAt: iso(s.offAt) },
     net: n ? { subnet: n.subnet, router: n.router, range: n.range, dhcpOn: n.dhcpOn, primary: { id: n.primary, name: gatewayName(n.primary) }, ha: n.ha, leaseKnownH: n.leaseKnownH } : null,
-    vip: { problems: s.vip ? vipProblems(s.vip, id, n, now).filter((c) => !(c === 'vip_taken' && s.stage !== 'off')) : [], suggestion: suggestVip(id, n, now) },
+    vip: { problems: s.vip ? vipProblems(s.vip, id, n, now, s.vip) : [], suggestion: suggestVip(id, n, now) },
     candidates: cands,
     devices,
     status: st,
