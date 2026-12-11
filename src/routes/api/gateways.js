@@ -80,6 +80,13 @@ router.get('/', (req, res) => {
       ORDER BY domain
     `);
 
+    // Routes "nur bei Bedarf" (routes.on_demand): their target is off on purpose.
+    // The gateway still probes them; the page lists them but leaves them out of
+    // "x von n erreichbar" (gateway-pool-kit.js checkedReach), like the dashboard.
+    const onDemandIds = new Set(db.prepare(
+      "SELECT id FROM routes WHERE target_kind = 'gateway' AND enabled = 1 AND on_demand = 1"
+    ).all().map((r) => r.id));
+
     const liveStates = liveState.all();
     const gateways = rows.map((row) => {
       let health = {};
@@ -130,6 +137,9 @@ router.get('/', (req, res) => {
         keys_rotated_at: row.keys_rotated_at || null,
         health,
         routes: routeStmt.all(row.id),
+        on_demand_route_ids: onDemandIds.size && Array.isArray(health.route_reachability)
+          ? health.route_reachability.filter((r) => r && onDemandIds.has(r.route_id)).map((r) => r.route_id)
+          : [],
         reserve_routes: gatewaysSvc.reserveRoutesFor(row.id),
         l4_listeners: gatewaysSvc.l4ListenerNotes(row.id, health),
         update_state: _ust.state,

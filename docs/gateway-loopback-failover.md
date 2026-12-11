@@ -59,6 +59,16 @@ Routes with loopback targets can be permanently moved to a different gateway via
 
 A gateway that is the failover home (`original_peer_id`) of pivoted loopback routes cannot be deleted. The API returns HTTP 409 (Conflict) until all such routes are restored or relocated.
 
+## Reach Check of Every Member
+
+`gatewayPoolState.reserveOf` computes `members[].reserve = { total, checked, reachable, missing }` for **every** member of a pool, the serving one included, from the member's own `route_reachability` (last heartbeat, alive members only). The same rules for all of them:
+
+- Counted in `total`: the switched-on routes of the pool and the switched-on routes pinned to the member's partners (`PARTNER_PINNED`). A switched-off route (`routes.enabled = 0`) is in no gateway config and never counts; a stale entry for it in a heartbeat is ignored.
+- Checked (and possibly `missing`): only those of them without `routes.on_demand` ("Nur bei Bedarf" — the target is off on purpose; `dashboardProblems` treats it the same way). An on-demand route stays in `total`: a failover does not lose it. Pinned routes "nur bei Bedarf" get no `pinned_routes[].reserve` verdict either.
+- `status: 'partial'` stays a property of the **next standby** (a failover would lose a target).
+
+The page uses one helper for the words (`gateway-pool-kit.js` `stateKey`): `active` / `lb_active` / `standby`, each with `_partial` when `reserveGap` finds a missing target — the pool chip in the gateway head, the pool card of the gateway overview and the member list of the pool page (`gwp.mstate.*`, `gwp.role.*`). "Erreichbarkeit geprüft" on the pool page lists every alive member. `GET /api/v1/gateways` adds `on_demand_route_ids` (reported routes "nur bei Bedarf"): "Routen über dieses Gateway" lists them with the note "nur bei Bedarf" and leaves them out of "x / n erreichbar" and the "Zustand" check (`checkedReach`). The pool's `routes` carry `enabled` and `on_demand`; switched-off ones are listed as "ausgeschaltet" and not counted.
+
 ## Cross-LAN Caveat
 
 The automatic rewrite only works if the serving sibling gateway can reach the home gateway's LAN IP on the same LAN segment. If the home gateway's host is completely offline (not just the gateway container), the service is unavailable regardless of target rewriting. This is a fundamental network limitation, not a design flaw.

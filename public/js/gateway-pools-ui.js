@@ -136,10 +136,13 @@
   }
 
   // ─── Fleet: the group of a pool ───────────────────────────────────────
-  function routeCount(p) { return (p.routes || []).length; }
+  // switched-off routes are in no gateway config: they are listed, never counted
+  const isOn = (r) => r && r.enabled !== 0 && r.enabled !== false;
+  function routeCount(p) { return PK.liveRoutes(p).length; }
+  function pinnedOn(p) { return (p.pinned_routes || []).filter(isOn); }
   // what the pool keeps reachable: its own routes plus the routes pinned to a member (gatewayHealth
   // pivots those to an alive sibling on an outage) — shown in the group, the banner and the routes card
-  function safeCount(p) { return routeCount(p) + (p.mode === 'load_balancing' ? 0 : (p.pinned_routes || []).length); }
+  function safeCount(p) { return routeCount(p) + (p.mode === 'load_balancing' ? 0 : pinnedOn(p).length); }
   function groupSection(p, cards) {
     const hid = 'gwp-g-' + p.id;
     const status = PK.effectiveStatus(p);
@@ -159,18 +162,17 @@
   }
 
   // ─── Overview: the card "Pool" ────────────────────────────────────────
+  // the same rules for every member (PK.stateKey): "… erreicht nicht alle Ziele" for the serving one too
   function stateTag(p, m) {
-    if (m.state === 'standby' && PK.reserveGap(p, m)) return h('span', { class: 'tag tag-amber', 'data-state': 'standby_partial', text: t('gwp.mstate.standby_partial') });
+    const key = PK.stateKey(p, m);
     // away on purpose (live state): "Update läuft" / "startet neu" instead of a plain offline
-    if (m.state === 'offline' && (m.live_state === 'updating' || m.live_state === 'restarting')) {
-      return h('span', { class: 'tag tag-blue', 'data-state': m.live_state, text: t('gwp.mstate.' + m.live_state) });
-    }
+    if (key === 'updating' || key === 'restarting') return h('span', { class: 'tag tag-blue', 'data-state': key, text: t('gwp.mstate.' + key) });
+    if (/_partial$/.test(key)) return h('span', { class: 'tag tag-amber', 'data-state': key, text: t('gwp.mstate.' + key) });
     const r = PK.roleOf(p, m);
-    const key = { active: p.mode === 'load_balancing' ? 'gwp.mstate.lb_active' : 'gwp.mstate.active', standby: 'gwp.mstate.standby', recovering: 'gwp.mstate.recovering', offline: 'gwp.mstate.offline' }[m.state];
-    return h('span', { class: 'tag tag-' + (r.tone === 'blue' ? 'green' : r.tone === 'grey' ? 'green' : r.tone), 'data-state': m.state, text: t(key || 'gwp.mstate.offline') });
+    return h('span', { class: 'tag tag-' + (r.tone === 'blue' ? 'green' : r.tone === 'grey' ? 'green' : r.tone), 'data-state': m.state, text: t('gwp.mstate.' + key) });
   }
   function routesOfSelf(p, selfId) {
-    return routeCount(p) + (p.pinned_routes || []).filter((r) => String(r.peer_id) === String(selfId)).length;
+    return routeCount(p) + pinnedOn(p).filter((r) => String(r.peer_id) === String(selfId)).length;
   }
   /** The plain sentence: what happens when the serving gateway fails, and when it comes back. */
   function outageSentence(p, selfId) {
@@ -426,13 +428,14 @@
       list.appendChild(li);
     });
     c.body.appendChild(list);
-    // the reserve check: what the standbys report about the targets of the pool's routes
-    const checked = members.filter((m) => m.state !== 'active' && m.reserve);
+    // the reach check: what every alive member (the serving one too) reports about the targets of
+    // the pool's routes — switched-off routes and routes "nur bei Bedarf" are left out (server)
+    const checked = members.filter((m) => (m.state === 'active' || m.state === 'standby') && m.reserve);
     if (checked.length) {
       const bad = checked.filter((m) => m.reserve.reachable < m.reserve.checked);
       const text = bad.length
-        ? bad.map((m) => t('gwp.mem.reserve_missing', { name: memberName(m), list: m.reserve.missing.map((x) => x.domain).join(', ') })).join(' ')
-        : t('gwp.mem.reserve_ok', { names: checked.map(memberName).join(', ') });
+        ? bad.map((m) => t('gwp.mem.reserve_missing', { name: memberName(m), list: (m.reserve.missing || []).map((x) => x.domain).join(', ') })).join(' ')
+        : t(checked.length === 1 ? 'gwp.mem.reserve_ok' : 'gwp.mem.reserve_ok_many', { names: checked.map(memberName).join(', ') });
       c.body.appendChild(h('div', { class: 'gwp-reserve gwp-reserve-' + (bad.length ? 'warn' : 'ok'), 'data-reserve': bad.length ? 'missing' : 'ok' },
         [svg(bad.length ? IC.warn : IC.shield, 18), h('p', null, [h('strong', { text: t('gwp.mem.reserve_title') }), ' ', text, bad.length ? ' ' + t('gwp.mem.reserve_why') : ''])]));
     }
@@ -558,8 +561,10 @@
     right.append(mig);
     const c = U.card(t('gwp.rt.title'), right, { id: 'rt', cls: 'gwp-routes' });
     const rows = [];
-    (p.routes || []).forEach((r) => rows.push(h('div', { class: 'gwp-li', 'data-route': String(r.id) }, [
-      h('span', { class: 'gwp-li-m', text: r.domain || ('#' + r.id) }), h('code', { class: 'gwe-mono', text: target(r) })])));
+    // switched off / "nur bei Bedarf": listed with a note — neither counts in the reach check
+    const note = (r) => (!isOn(r) ? U.tag('grey', t('gwp.rt.off')) : (r.on_demand ? U.tag('grey', t('gwp.routes.on_demand')) : null));
+    (p.routes || []).forEach((r) => rows.push(h('div', { class: 'gwp-li', 'data-route': String(r.id), 'data-off': isOn(r) ? null : '1' }, [
+      h('span', { class: 'gwp-li-m', text: r.domain || ('#' + r.id) }), note(r), h('code', { class: 'gwe-mono', text: target(r) })])));
     const pinned = p.mode === 'load_balancing' ? [] : (p.pinned_routes || []);
     pinned.forEach((r) => {
       const take = h('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'data-fk': 'gwp-take:' + r.id, text: t('gwp.rt.take'), disabled: !!r.failed_over, title: r.failed_over ? t('gwp.rt.failed_over') : null });
@@ -574,9 +579,9 @@
       const rs = r.reserve && typeof r.reserve.reachable === 'boolean' ? r.reserve : null;
       const chk = rs ? h('span', { class: 'tag tag-' + (rs.reachable ? 'green' : 'amber'), 'data-reserve': rs.reachable ? 'ok' : 'missing',
         text: t(rs.reachable ? 'gwp.rt.pinned_ok' : 'gwp.rt.pinned_missing', { name: nameOf(rs.peer_id, rs.name) }) }) : null;
-      rows.push(h('div', { class: 'gwp-li gwp-li-pinned', 'data-route': String(r.id), 'data-pinned': '1' }, [
+      rows.push(h('div', { class: 'gwp-li gwp-li-pinned', 'data-route': String(r.id), 'data-pinned': '1', 'data-off': isOn(r) ? null : '1' }, [
         h('span', { class: 'gwp-li-m' }, [r.domain || ('#' + r.id), ' ', h('span', { class: 'gwe-d', text: '· ' + t('gwp.rt.pinned', { name: nameOf(r.peer_id, r.peer_name) }) })]),
-        chk, take]));
+        note(r), chk, take]));
     });
     if (!rows.length) c.body.appendChild(h('p', { class: 'gwe-empty', text: t('gwp.rt.none') }));
     const all = !!ui.all['rt:' + p.id];

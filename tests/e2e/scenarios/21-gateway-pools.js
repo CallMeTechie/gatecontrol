@@ -87,12 +87,20 @@ module.exports = (ctx) => {
       const fake = (id, name, platform, t, routes) => ({ peer_id: id, name, hostname: null, ip: '10.8.0.' + (id - 9200), status: 'online', state: 'online', reachable: true, alive: true, last_seen_at: now - 12000,
         health: { telemetry: t, overall_healthy: true, http_proxy_healthy: true, api_healthy: true, dns_resolve_ok: true, config_hash: 'a91f3c00' }, routes,
         platform, never_connected: false, update_available: false, discovery: { enabled: 0 } });
+      // "ohne PSK" (docs/feature-key-rotation.md): the head chip of e2e-gw-home opens "Schlüssel erneuern"
+      let noPsk = false;
+      let rekeyState = { can_auto: true, reason: 'ok', state: 'none' };
+      await page.route(/\/api\/v1\/gateways\/\d+\/rekey$/, (r) => r.fulfill({ status: 200, contentType: 'application/json',
+        body: JSON.stringify({ ok: true, rekey: { mode: null, requested_at: null, expires_at: null, done_at: null, expired_at: null, heartbeat_after_done: false, has_preshared_key: false, ...rekeyState } }) }));
+      let rotateCalls = 0; // the dialogs are only opened and closed: nothing may be sent
+      await page.route(/\/api\/v1\/gateways\/\d+\/rotate-keys$/, (r) => { rotateCalls++; r.fulfill({ status: 500, contentType: 'application/json', body: '{"ok":false,"error":"e2e"}' }); });
       await page.route(/\/api\/v1\/gateways(\?.*)?$/, async (r) => {
         const res = await r.fetch();
         const j = await res.json();
         const seeded = (j.gateways || []).filter((g) => g.peer_id === HOME || g.peer_id === NAS).map((g) => ({
           ...g, status: 'online', state: 'online', reachable: true, alive: true, failback_at: null, expected_back_by: null, offline_since: null,
           never_connected: false, last_seen_at: now - 12000, platform: g.peer_id === HOME ? 'synology' : 'rpi',
+          has_preshared_key: noPsk && g.peer_id === HOME ? false : true,
           health: { ...(g.health || {}), overall_healthy: true, http_proxy_healthy: true, api_healthy: true, dns_resolve_ok: true, config_hash: 'a91f3c00',
             route_reachability: [{ route_id: 9501, reachable: true, latency_ms: 3 }],
             telemetry: { ...((g.health && g.health.telemetry) || {}), ...tel('192.168.1.0/24', '192.168.1.1', g.peer_id === HOME ? 'Synology DS918+' : 'Raspberry Pi 4 Model B') } },
@@ -127,6 +135,12 @@ module.exports = (ctx) => {
       // the reserve check of e2e-gw-nas: one target of the pool's routes not reachable (false: no data)
       let reserveData = true;
       let pinnedReach = true; // … and of the route pinned to e2e-gw-home: does the reserve reach its target
+      // the same check for the serving member (gatewayPoolState: `reserve` of every member) and a
+      // switched-off route of the pool — listed, never counted, never "missing"
+      let activeMiss = false;
+      let offRoute = false;
+      const OFF = { id: 9599, domain: 'aus.example.com', route_type: 'http', target_lan_host: '192.0.2.50', target_lan_port: 80, l4_listen_port: null, enabled: 0 };
+      const missOf = (p) => ({ total: p.routes.length, checked: p.routes.length, reachable: p.routes.length - 1, missing: [{ id: p.routes[p.routes.length - 1].id, domain: p.routes[p.routes.length - 1].domain }] });
       const alive = { [HOME]: true, [NAS]: true, [FH]: true, [PIFH]: true };
       const names = { [HOME]: 'e2e-gw-home', [NAS]: 'e2e-gw-nas', [FH]: 'Ferienhaus', [PIFH]: 'Pi Ferienhaus' };
       const stateOf = (p) => {
@@ -137,13 +151,14 @@ module.exports = (ctx) => {
         const members = ms.map((m) => ({ peer_id: m.peer_id, priority: m.priority, name: names[m.peer_id], platform: null, last_seen_at: now - 12000, went_down_at: null,
           failback_at: back(m.peer_id) ? live.failbackAt : null, live_state: 'online', reachable: true, failback_takes_routes: back(m.peer_id) ? false : null,
           state: back(m.peer_id) ? 'recovering' : serving.includes(m.peer_id) ? 'active' : (alive[m.peer_id] ? 'standby' : 'offline'),
-          reserve: reserveData && !serving.includes(m.peer_id) && m.peer_id === NAS ? { total: p.routes.length, checked: p.routes.length, reachable: p.routes.length - 1, missing: [{ id: p.routes[p.routes.length - 1].id, domain: p.routes[p.routes.length - 1].domain }] } : null }));
+          reserve: reserveData && !serving.includes(m.peer_id) && m.peer_id === NAS ? missOf(p)
+            : (activeMiss && serving.includes(m.peer_id) ? missOf(p) : null) }));
         // like an older server: "protected" even when the reserve misses a target — the page
         // must still show "teilweise geschützt" (gateway-pool-kit.js effectiveStatus)
         const up = members.filter((m) => m.state === 'active' || m.state === 'standby').length;
         const status = members.length < 2 ? 'single' : (members[0].state === 'active' ? (up > 1 ? 'protected' : 'no_reserve') : 'on_reserve');
         return { id: p.id, name: p.name, mode: p.mode, lb_policy: p.lb_policy, failback_cooldown_s: p.failback_cooldown_s, outage_message: p.outage_message, enabled: true,
-          status, active_peer_ids: serving, members, routes: p.routes, rdp_routes: p.rdp_routes,
+          status, active_peer_ids: serving, members, routes: offRoute && p.id === 1 ? p.routes.concat([OFF]) : p.routes, rdp_routes: p.rdp_routes,
           // the reserve check of a pinned route (gatewayPoolState): the member that would take it over reaches its target
           pinned_routes: p.pinned.map((x) => ({ ...x, peer_name: names[x.peer_id], reserve: reserveData && x.peer_id === HOME && alive[NAS] && !back(NAS) ? { peer_id: NAS, name: names[NAS], reachable: pinnedReach } : null })),
           history: p.history.map((e) => ({ ...e, from_name: names[e.from_peer_id], to_name: names[e.to_peer_id] })), last_switch_at: p.history.length ? p.history[0].at : null,
@@ -246,6 +261,28 @@ module.exports = (ctx) => {
             && /1 von 2 Routen/.test(pc.querySelector('[data-outage]').textContent) && pc.querySelector('[data-state="standby_partial"]')
             && pc.querySelector(`a[href="#gw/${n}"]`);
         }, NAS));
+        // "ohne PSK": the head chip is a button that opens "Schlüssel erneuern" (no extra menu step)
+        noPsk = true;
+        await page.evaluate(() => document.dispatchEvent(new CustomEvent('gc:gateway')));
+        step('detail: "ohne PSK" in the head is a button; "PresharedKey nachrüsten …" next to "fehlt"; the tunnel address stays in the head', await until(page, () => {
+          const b = document.querySelector('.gw-head button.gw-nopsk[data-act="psk-add"]');
+          return !!b && b.type === 'button' && !!b.title && !!document.querySelector('.gwo-dev [data-fk="gw-psk-add"]') && /10\.8\.0\.|\d+\.\d+\.\d+\.\d+/.test(document.querySelector('.gw-head').textContent);
+        }));
+        await shot(page, 'gw-nopsk-head', false);
+        await page.click('.gw-head button.gw-nopsk');
+        step('detail: the chip opens the automatic "Schlüssel erneuern" of a current gateway (no request sent yet)', await until(page, () => !!document.getElementById('gwm-rekey-ok')));
+        await page.keyboard.press('Escape');
+        await until(page, () => !document.getElementById('gwm-rekey-ok'));
+        rekeyState = { can_auto: false, reason: 'no_capability', state: 'none' };
+        await page.click('.gwo-dev [data-fk="gw-psk-add"]');
+        step('detail: an older gateway: the pairing way with the hint "Gateway aktualisieren"', await until(page, () => !!document.getElementById('gwm-rekey-pair')
+          && !!document.querySelector('[data-rekey-hint="no_capability"]') && /aktualisier/i.test(document.querySelector('[data-rekey-hint="no_capability"]').textContent)));
+        await page.keyboard.press('Escape');
+        await until(page, () => !document.getElementById('gwm-rekey-pair'));
+        step('detail: nothing was changed (no rotate-keys request)', rotateCalls === 0);
+        noPsk = false;
+        await page.evaluate(() => document.dispatchEvent(new CustomEvent('gc:gateway')));
+        await until(page, () => !document.querySelector('.gw-head .gw-nopsk'));
         step('detail: technical rows in "Technische Details" (closed), route table with reachability', await page.evaluate(() => {
           const d = document.querySelector('.gwo-dev details.gwo-tech');
           return d && !d.open && /Node/.test(d.textContent) && document.querySelector('.gwo-routes table.gw-routes');
@@ -357,6 +394,26 @@ module.exports = (ctx) => {
         reserveData = true;
         await page.evaluate(() => document.dispatchEvent(new CustomEvent('gc:gateway')));
         await until(page, () => !!document.querySelector('.gwp-banner[data-status="partial"]'));
+        // the serving member misses a target too, and the pool has a switched-off route
+        activeMiss = true;
+        offRoute = true;
+        await page.evaluate(() => document.dispatchEvent(new CustomEvent('gc:gateway')));
+        step('pool: the serving member says "erreicht nicht alle Ziele" by the same rules; the check names both members', await until(page, ([h, n]) => {
+          const v = document.getElementById('gw-pool-view');
+          const rs = v.querySelector('.gwp-reserve[data-reserve="missing"]');
+          return !!v.querySelector(`.gwp-mlist li[data-peer="${h}"] [data-state="active_partial"]`) && !!v.querySelector(`.gwp-mlist li[data-peer="${n}"] [data-state="standby_partial"]`)
+            && !!rs && rs.textContent.includes('e2e-gw-home') && rs.textContent.includes('e2e-gw-nas') && !/aus\.example/.test(rs.textContent);
+        }, [HOME, NAS]));
+        step('pool: a switched-off route is listed as "ausgeschaltet" and not counted (still 3 routes, "1 von 2")', await page.evaluate(() => {
+          const rt = document.querySelector('.gwp-routes');
+          const off = rt.querySelector('.gwp-li[data-route="9599"][data-off="1"]');
+          return !!off && /ausgeschaltet/.test(off.textContent) && rt.querySelector('.gwp-card-r .tag').textContent === '3'
+            && /1 von 2 Routen/.test(document.querySelector('.gwp-banner').textContent);
+        }));
+        activeMiss = false;
+        offRoute = false;
+        await page.evaluate(() => document.dispatchEvent(new CustomEvent('gc:gateway')));
+        await until(page, () => !document.querySelector('.gwp-mlist [data-state="active_partial"]') && !document.querySelector('.gwp-li[data-route="9599"]'));
         // "In den Pool nehmen"
         await page.click('[data-fk="gwp-take:9503"]');
         step('pool: "In den Pool nehmen" uses migrate-routes; the route is in the pool afterwards', await until(page, () => !document.querySelector('.gwp-li-pinned')

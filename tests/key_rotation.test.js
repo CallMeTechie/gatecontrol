@@ -245,6 +245,26 @@ describe('rights: admin in a browser session only', () => {
     }
     assert.equal(peerRow(id).public_key, before);
   });
+
+  it('a member (role user) gets 403 on the gateway rekey API — "ohne PSK" nachrüsten is for admins only', async () => {
+    const argon2 = require('argon2');
+    const hash = await argon2.hash('Plain!Pass1234', require('../src/utils/argon2Options'));
+    db.prepare('INSERT INTO users (username, password_hash, role, self_service_enabled) VALUES (?, ?, ?, 1)').run('rk-member', hash, 'user');
+    const a = supertest.agent(ctx.app);
+    const page = await a.get('/login').expect(200);
+    const loginCsrf = page.text.match(/name="_csrf"\s+value="([^"]+)"/)[1];
+    await a.post('/login').type('form').send({ username: 'rk-member', password: 'Plain!Pass1234', _csrf: loginCsrf }).expect(302);
+    const gw = await gateways.createGateway({ name: 'member-gw' });
+    db.prepare('UPDATE peers SET preshared_key_encrypted = NULL WHERE id = ?').run(gw.peer.id);
+    const before = peerRow(gw.peer.id).public_key;
+    assert.equal((await a.get(`/api/v1/gateways/${gw.peer.id}/rekey`)).status, 403);
+    const prof = await a.get('/profile');
+    const m = /name="csrf-token" content="([^"]+)"|data-csrf="([^"]+)"/.exec(prof.text || '');
+    const r = await a.post(`/api/v1/gateways/${gw.peer.id}/rotate-keys`).set('X-CSRF-Token', m ? (m[1] || m[2]) : '').send({ mode: 'auto' });
+    assert.equal(r.status, 403);
+    assert.equal(peerRow(gw.peer.id).public_key, before);
+    assert.equal(peerRow(gw.peer.id).preshared_key_encrypted, null, 'nothing set without the gateway');
+  });
 });
 
 describe('gateway: automatic way (POST /api/v1/gateway/rekey)', () => {

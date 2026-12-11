@@ -76,6 +76,46 @@ describe('gateway-pool-kit: hash, groups, roles, status', () => {
     assert.equal(PK.effectiveStatus({ ...p, status: 'partial' }), 'partial', 'the server may say it itself');
   });
 
+  it('reach check: the same rules for every member — the serving one says "erreicht nicht alle Ziele" too', () => {
+    const miss = { total: 3, checked: 2, reachable: 1, missing: [{ id: 2, domain: 'b.example.com' }] };
+    const ok = { total: 3, checked: 2, reachable: 2, missing: [] };
+    const pool = (a, b, extra) => ({ mode: 'failover', status: 'protected', active_peer_ids: [1], ...extra,
+      routes: [{ id: 1, enabled: 1 }, { id: 2, enabled: 1 }, { id: 3, enabled: 1, on_demand: true }, { id: 4, enabled: 0 }],
+      members: [{ peer_id: 1, priority: 1, state: 'active', reserve: a }, { peer_id: 2, priority: 2, state: 'standby', reserve: b }] });
+    const both = pool(miss, miss);
+    assert.equal(PK.stateKey(both, both.members[0]), 'active_partial');
+    assert.equal(PK.stateKey(both, both.members[1]), 'standby_partial');
+    assert.deepEqual(PK.roleOf(both, both.members[0]), { tone: 'amber', key: 'gwp.role.active_partial', params: { n: 1 } });
+    assert.deepEqual(PK.reserveGap(both, both.members[0]), { k: 2, n: 3, missing: miss.missing });
+    const fine = pool(ok, ok);
+    assert.equal(PK.stateKey(fine, fine.members[0]), 'active');
+    assert.equal(PK.stateKey(fine, fine.members[1]), 'standby');
+    assert.deepEqual(PK.roleOf(fine, fine.members[0]), { tone: 'blue', key: 'gwp.role.active', params: { n: 1 } });
+    const lb = pool(miss, ok, { mode: 'load_balancing', active_peer_ids: [1, 2] });
+    lb.members[1].state = 'active';
+    assert.equal(PK.stateKey(lb, lb.members[0]), 'lb_active_partial');
+    assert.equal(PK.stateKey(lb, lb.members[1]), 'lb_active');
+    assert.equal(PK.roleOf(lb, lb.members[0]).key, 'gwp.role.lb_active_partial');
+    // no data: no claim; away on purpose; offline
+    assert.equal(PK.stateKey(pool(null, null), pool(null, null).members[0]), 'active');
+    assert.equal(PK.stateKey(both, { peer_id: 3, state: 'offline', live_state: 'updating' }), 'updating');
+    assert.equal(PK.stateKey(both, { peer_id: 3, state: 'recovering' }), 'recovering');
+    assert.equal(PK.stateKey(both, null), 'offline');
+    // a switched-off route is not counted (the fallback count when the server sends no total)
+    assert.deepEqual(PK.liveRoutes(both).map((r) => r.id), [1, 2, 3]);
+    assert.equal(PK.reserveGap(both, { state: 'standby', reserve: { checked: 2, reachable: 1, missing: [] } }).n, 3);
+  });
+
+  it('checkedReach: routes "nur bei Bedarf" do not count in "x von n Routen erreichbar"', () => {
+    const g = gw(1, { on_demand_route_ids: [7], health: { telemetry: {}, route_reachability: [{ route_id: 6, reachable: true }, { route_id: 7, reachable: false }] } });
+    assert.deepEqual(PK.checkedReach(g).map((r) => r.route_id), [6]);
+    assert.equal(PK.checkedReach(gw(2)).length, 0);
+    const checks = PK.healthChecks(g, { status: 'online' });
+    const routes = checks.find((c) => c.key === 'gwp.state.routes');
+    assert.deepEqual(routes.params, { up: 1, n: 1 });
+    assert.equal(routes.tone, 'ok');
+  });
+
   it('reserve check: the gap counts against what the member stands by for (pool routes + routes pinned to its partners)', () => {
     // one pool route, two routes pinned to the partner — the standby misses one of the pinned ones
     const miss = { total: 3, checked: 3, reachable: 2, missing: [{ id: 9, domain: 'drucker.example.com' }] };
@@ -388,7 +428,8 @@ describe('the views: texts and safety', () => {
     for (const k of ['port_in_use', 'permission_denied', 'address_unavailable', 'error']) keys.add('gwp.state.l4_' + k);
     for (const k of ['protected', 'partial', 'on_reserve', 'no_reserve', 'single', 'down', 'off']) { keys.add('gwp.status.' + k); keys.add('gwp.status_short.' + k); }
     for (const k of ['ok', 'tight', 'too_much']) keys.add('gwp.feat.level_' + k);
-    for (const k of ['active', 'lb_active', 'standby', 'standby_partial', 'recovering', 'offline', 'updating', 'restarting']) keys.add('gwp.mstate.' + k);
+    for (const k of ['active', 'lb_active', 'standby', 'standby_partial', 'active_partial', 'lb_active_partial', 'recovering', 'offline', 'updating', 'restarting']) keys.add('gwp.mstate.' + k);
+    for (const k of ['active_partial', 'lb_active_partial']) keys.add('gwp.role.' + k);
     // live state: keys built from the state
     for (const k of ['updating', 'restarting']) {
       for (const x of ['gwp.live.', 'gwp.role.', 'gwp.state.', 'gwp.mem.', 'gwp.ban.first_']) keys.add(x + k);

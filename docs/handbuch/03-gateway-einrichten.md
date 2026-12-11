@@ -383,6 +383,15 @@ Gateways verwaltest du nur noch auf der Seite „Gateways“ – die Seite
   Ältere Gateways ohne diese Seite und Gateways mit nur lesbarem Ordner
   `config` bekommen stattdessen wie bisher eine neue Datei (der Assistent bei
   Schritt 3, „gateway.env neu herunterladen“).
+- **Schlüssel erneuern …** – gibt dem Gateway ein neues WireGuard-Schlüsselpaar
+  **und einen PresharedKey**. Ein aktuelles Gateway holt die neuen Schlüssel
+  selbst ab; du musst nicht ins Heimnetz, und der Tunnel läuft mit dem alten
+  Schlüssel weiter, bis das Gateway sie abgeholt hat. Danach startet es neu
+  (etwa 30 Sekunden ohne Routen). Holt es sie nicht innerhalb von 15 Minuten
+  ab, bleibt der alte Schlüssel gültig – nichts geht verloren. Ältere Gateways
+  (oder solche mit nur lesbarem Ordner `config`) werden stattdessen mit einem
+  Einrichtungscode neu gekoppelt; der Dialog sagt dann, dass ein Update des
+  Gateways den automatischen Weg möglich macht.
 - **Proxy-Port ändern …** – der Port, auf dem das Gateway im Tunnel Anfragen
   annimmt (Standard 8080; auf einer Synology z. B. 18080, wenn 8080 belegt ist).
 - **Deaktivieren …** – trennt den Tunnel. Routen über dieses Gateway sind
@@ -394,6 +403,30 @@ Gateways verwaltest du nur noch auf der Seite „Gateways“ – die Seite
 
 **Prüfen:** Nach „Name und Gruppe ändern …“ steht der neue Name in der Karte
 und in der Liste der Gateways.
+
+### Gateway-Sicherheit: das Abzeichen „ohne PSK“
+
+Ein PresharedKey (PSK) ist ein zusätzlicher WireGuard-Schlüssel, den Server
+und Gateway teilen – er schützt den Tunnel auch gegen künftige
+Quantencomputer. Neue Gateways bekommen ihn bei der Einrichtung. Gateways, die
+mit einer älteren GateControl-Version eingerichtet wurden, haben oft keinen;
+seit GateControl das anzeigt, steht im Kopf ihrer Seite das Abzeichen
+**„ohne PSK“** und unter „Gerät & Software“ bei „PresharedKey“ „fehlt“. Der
+Tunnel funktioniert trotzdem; GateControl ändert daran von sich aus nichts.
+
+So rüstest du den PSK nach: Klicke auf das Abzeichen „ohne PSK“ (oder auf
+„PresharedKey nachrüsten …“ neben „fehlt“). Das öffnet direkt „Schlüssel
+erneuern“ (siehe oben). Bei einem aktuellen Gateway bestätigst du nur – es
+holt Schlüssel und PSK selbst ab, ohne neue Einrichtung. Ist das Gateway zu
+alt dafür, aktualisiere es zuerst ([Kapitel 6](06-gateway-aktualisieren.md))
+und klicke dann noch einmal. Danach verschwindet das Abzeichen.
+
+Gilt das auch für Gateways in einem Pool? Ja, jedes Gateway hat seinen eigenen
+Schlüssel; erneuere sie nacheinander. Während ein Gateway neu startet,
+springt im Pool wie bei jedem kurzen Ausfall die Reserve ein, wenn es länger
+als die eingestellte Schwelle dauert. Für Geräte wie Handys und Laptops gibt
+es den Hinweis „ohne PresharedKey“ auf der Seite „Peers / Clients“; Geräte
+mit GateControl-App bekommen ihren PSK beim Start des Servers automatisch.
 
 ## 3.8 Versionen und Handbuch
 
