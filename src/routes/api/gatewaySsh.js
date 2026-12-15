@@ -28,7 +28,7 @@ const logger = require('../../utils/logger');
 
 const STATUS = {
   invalid: 400, not_found: 404, forbidden: 403, not_allowed: 409, no_key: 409, no_rotation: 409, rotation_running: 409, unreadable: 409,
-  not_capable: 409, user_required: 400, switched_off: 409, key_unreadable: 409, no_address: 409, session_open: 409, limit: 429,
+  not_capable: 409, image_outdated: 409, user_required: 400, switched_off: 409, key_unreadable: 409, no_address: 409, session_open: 409, limit: 429,
   reauth_failed: 403, reauth_expired: 409, reauth_locked: 429, rate_limited: 429, not_manual: 409, auth_failed: 403, password_auth_off: 409,
   host_key_unpinned: 409, host_key_mismatch: 409, host_key_rejected: 409, unreachable: 502, timeout: 504, write_failed: 502, key_test_failed: 502,
   recording_unavailable: 409,
