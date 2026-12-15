@@ -26,6 +26,8 @@
 //     wlanguard { enabled, watch: { devices, minDown, intervalSec, sensorGateway }, sensor }  „WLAN-Wächter“
 //              (Hausalarm, services/wlanGuard.js, docs/feature-wlan-guard.md) — only while the watcher or the
 //              radio sensor (stage 2) of this gateway is switched on
+//     ssh      { enabled, keys, from }  „Fernwartung per SSH“ (services/gatewaySsh, docs/feature-gateway-ssh.md): GateControl's
+//              public key line(s) and the hub address — only while allowed, a key exists and this gateway's switch is on
 //     internal_dns { server, domains, primary, resolve } | null   "Namen im VPN" (services/vpnNames.js): the zones
 //              of the device names and whether the gateway resolves them for its home network (the switch
 //              "VPN-Namen im Heimnetz auflösen", off by default; one value for every gateway of a home network,
@@ -112,6 +114,8 @@ const DEFAULTS = Object.freeze({
   // „Haus-Failover“ (services/homeFailover.js, docs/feature-house-failover.md): off by default; stored on ONE gateway
   // of the home network, written only through its own API (writeHouse)
   house: { stage: 'off', vip: '', members: [], devices: [], allowGuests: false, limitMb: 2048, dayLimitMb: 300, rateKbit: 2048, vrid: 0, auth: '', gen: 0, stageAt: 0, offAt: 0 },
+  // „Fernwartung per SSH“ (services/gatewaySsh): off by default; written only through its own admin API (writeSsh)
+  ssh: { enabled: false, user: null },
 });
 
 // Memory of the parts (MB), contract §6 — guide values for the hint only (deCONZ ≈ 90 MB with a
@@ -182,6 +186,7 @@ function normalize(raw) {
     platformCheck: require('./gatewayPlatform').normalizeSettings(r.platformCheck),
     dhcp: require('./homeDhcp').normalizeSettings(r.dhcp),
     house: require('./homeFailover').normalizeSettings(r.house),
+    ssh: require('./gatewaySsh/gateway').normalizeSettings(r.ssh),
   };
 }
 
@@ -380,6 +385,28 @@ function writeDhcp(peerId, dhcp, { ip, user, why } = {}) {
 }
 
 /**
+ * Store the switch of „Fernwartung per SSH“ (services/gatewaySsh/gateway.js — the checks are done there). Logged like
+ * a change; the gateway is told to pull its config (its line comes or goes).
+ */
+function writeSsh(peerId, ssh, { ip, user } = {}) {
+  const g = needGateway(peerId);
+  const before = get(g.id);
+  const after = normalize({ ...before, ssh });
+  db().prepare(`INSERT INTO gateway_features (peer_id, settings, updated_at) VALUES (?, ?, ?)
+    ON CONFLICT(peer_id) DO UPDATE SET settings = excluded.settings, updated_at = excluded.updated_at`)
+    .run(g.id, JSON.stringify(after), Date.now());
+  if (JSON.stringify(before.ssh) !== JSON.stringify(after.ssh)) {
+    try {
+      require('./activity').log('gateway_ssh_switched', `SSH remote maintenance ${after.ssh.enabled ? 'switched on' : 'switched off'} on gateway "${g.name}"`, {
+        source: 'admin', ipAddress: ip, severity: 'info', details: { peer_id: g.id, peer_name: g.name, ...(user ? { user } : {}), enabled: after.ssh.enabled, account: after.ssh.user },
+      });
+    } catch (e) { logger.debug({ err: e.message }, 'gateway ssh activity not written'); }
+    notifyGateway(g.id);
+  }
+  return after;
+}
+
+/**
  * Store the house failover settings (services/homeFailover.js) of the gateway that owns them for its home network —
  * the checks (router address, members, devices, readiness) are done there. Logged like a change (without the VRRP
  * password); the gateways concerned are told by homeFailover.
@@ -464,6 +491,9 @@ function configPayload(peerId) {
     // „Haus-Failover“ (capability `house-failover`; an older gateway ignores it) — only for the gateways holding the
     // router address while on / in the fallback, so no other gateway's hash changes
     ...housePayload(peerId),
+    // „Fernwartung per SSH“ (capability `ssh-remote`; an older gateway ignores it) — only while switched on for this
+    // gateway, so no other gateway's hash changes
+    ...sshPayload(peerId, s),
     // "Zertifikat für die Namen" passed on to this gateway (off by default; only when allowed):
     // { wildcard, fingerprint, not_after } — the gateway fetches certificate and key itself
     // (GET /api/v1/gateway/vpn-cert). Absent otherwise, so no other gateway's hash changes.
@@ -514,6 +544,16 @@ function housePayload(peerId) {
     return h ? { house: h } : {};
   } catch (e) {
     logger.error({ err: e.message, peerId }, 'features.house not built — sent as switched off');
+    return {};
+  }
+}
+
+function sshPayload(peerId, s) {
+  try {
+    const p = require('./gatewaySsh/gateway').configPayload(peerId, s.ssh);
+    return p ? { ssh: p } : {};
+  } catch (e) {
+    logger.error({ err: e.message, peerId }, 'features.ssh not built — sent as switched off');
     return {};
   }
 }
@@ -1096,5 +1136,5 @@ module.exports = {
   mqttVpnName, mqttVpnRecords, mqttVpnCertPart, MIN_GATEWAY_MQTT_VPN_CERT, MIN_GATEWAY_MQTT_FP_PORT, MQTT_FP_PORT,
   DEFAULTS, MIN_GATEWAY, MIN_GATEWAY_3B, MIN_GATEWAY_PRINT, MIN_GATEWAY_PRINT_CONVERT, MIN_GATEWAY_RADIO, MIN_GATEWAY_AI, MIN_GATEWAY_CAMERAS, MIN_GATEWAY_TRANSCODE, MIN_GATEWAY_SETUP_PAGE_VPN, SPEEDTEST_PLANS, MEM_MB, FeatureError, timezone,
   normalize, get, set, applyPatch, configPayload, support, overview, enabledKeys, CHIP_KEYS, memoryEstimate, boardOf, speedLimit, zigbeeOf,
-  needGateway, telemetryOf, gatewayPeer, notifyGateway, notifyAllGateways, internalDns, vpnNamesProblem, publicIpv4, writeDhcp, writeHouse, logged,
+  needGateway, telemetryOf, gatewayPeer, notifyGateway, notifyAllGateways, internalDns, vpnNamesProblem, publicIpv4, writeDhcp, writeHouse, writeSsh, logged,
 };

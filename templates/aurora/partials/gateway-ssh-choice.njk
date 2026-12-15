@@ -1,0 +1,34 @@
+{#- Pi-Assistent, Schritt 2 › Erweitert: „SSH-Schlüssel für Fernwartung“ (public/js/gateway-ssh-choice.js,
+    docs/feature-gateway-ssh.md). Kein SSH (Standard) / GateControl-Schlüssel (Schalter am Server, der Pi holt die
+    Zeile nach dem ersten Verbinden per Config-Pull — nichts auf der SD-Karte) / eigener Schlüssel (#gwz-ssh, wie
+    bisher in settings.txt). -#}
+<fieldset class="gwz-span2 gwz-sshc" id="gwz-sshc">
+  <legend class="gwz-sshc-l">{{ t('gwp.ssh.wiz.title') }}</legend>
+  <label class="gwz-sshc-opt" id="gwz-sshc-gc-row">
+    <input type="radio" name="gwz-sshc" value="gatecontrol" id="gwz-sshc-gc">
+    <span class="gwz-sshc-t"><span class="gwz-sshc-h"><strong>{{ t('gwp.ssh.wiz.gc') }}</strong><span class="tag tag-green">{{ t('gwp.ssh.wiz.recommended') }}</span></span>
+      <span class="gwz-d">{{ t('gwp.ssh.wiz.gc_d') }}</span>
+      <span class="gwz-d gwz-sshc-key" id="gwz-sshc-key" hidden></span>
+      <span class="gwz-d" id="gwz-sshc-off" hidden>{{ t('gwp.ssh.wiz.off') }} <a href="/settings/fernwartung" target="_blank" rel="noopener noreferrer">{{ t('gwp.ssh.wiz.allow_link') }}</a></span>
+    </span>
+  </label>
+  <div class="gwz-sshc-new" id="gwz-sshc-new" hidden>
+    <span class="gwz-d">{{ t('gwp.ssh.wiz.no_key') }}</span>
+    <button type="button" class="btn btn-secondary btn-sm" id="gwz-sshc-generate">{{ t('gwp.ssh.wiz.generate') }}</button>
+    <span class="gwz-d">{{ t('gwp.ssh.wiz.generate_d') }}</span>
+  </div>
+  <label class="gwz-sshc-opt">
+    <input type="radio" name="gwz-sshc" value="own" id="gwz-sshc-own">
+    <span class="gwz-sshc-t"><strong>{{ t('gwp.ssh.wiz.own') }}</strong><span class="gwz-d">{{ t('gwp.ssh.wiz.own_d') }}</span></span>
+  </label>
+  <div class="gwz-field gwz-sshc-ownkey" id="gwz-sshc-ownkey">
+    <label for="gwz-ssh" class="gwz-sshc-sr">{{ t('gwiz.s2.ssh') }}</label>
+    <textarea id="gwz-ssh" rows="2" spellcheck="false" placeholder="{{ t('gwiz.s2.ssh_ph') }}" aria-describedby="gwz-ssh-err"></textarea>
+    <span class="gwz-ferr" id="gwz-ssh-err" hidden></span>
+  </div>
+  <label class="gwz-sshc-opt">
+    <input type="radio" name="gwz-sshc" value="none" id="gwz-sshc-none" checked>
+    <span class="gwz-sshc-t"><strong>{{ t('gwp.ssh.wiz.none') }}</strong><span class="gwz-d">{{ t('gwp.ssh.wiz.none_d') }}</span></span>
+  </label>
+  <p class="gwz-d gwz-ferr" id="gwz-sshc-err" role="alert" hidden></p>
+</fieldset>

@@ -31,6 +31,8 @@ function targetIdOf(v) {
   return s;
 }
 
+// source: 'trust' (a person confirmed it), 'plugin' (gc.remote.hostKeys.pin), 'gateway' (the core's gateway remote
+// maintenance: reported by the gateway in its authenticated heartbeat — services/gatewaySsh/gateway.js)
 function view(r) {
   return { targetId: r.target_id, alg: r.alg, sha256: r.sha256, source: r.source, pinnedBy: r.pinned_by == null ? null : r.pinned_by, pinnedAt: r.created_at ? new Date(r.created_at + 'Z').toISOString() : null };
 }
@@ -113,7 +115,7 @@ function restoreBackup(rows) {
   for (const r of rows) {
     if (!r || typeof r.plugin_id !== 'string' || r.plugin_id.length > 64 || typeof r.target_id !== 'string' || !TARGET_RE.test(r.target_id)) continue;
     if (!ALG_RE.test(String(r.alg || '')) || !SHA256_RE.test(String(r.sha256 || ''))) continue;
-    ins.run(r.plugin_id, r.target_id, r.alg, r.sha256, r.source === 'plugin' ? 'plugin' : 'trust', Number.isSafeInteger(r.pinned_by) ? r.pinned_by : null,
+    ins.run(r.plugin_id, r.target_id, r.alg, r.sha256, (r.source === 'plugin' || r.source === 'gateway') ? r.source : 'trust', Number.isSafeInteger(r.pinned_by) ? r.pinned_by : null,
       typeof r.created_at === 'string' && r.created_at.length <= 40 ? r.created_at : new Date().toISOString().slice(0, 19).replace('T', ' '));
     n++;
   }

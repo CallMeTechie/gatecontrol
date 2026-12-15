@@ -75,6 +75,7 @@ const NAMED_TYPES = new Set([
   'route_up', 'route_created', 'route_deleted', 'resource_alert', 'resource_recovered',
   'support_bundle_uploaded', 'storage_target_unreachable', 'storage_target_recovered',
   'netwatch_new_device', 'inet_outage', 'ups_on_battery', 'ups_on_line', 'dns_filter_down', 'dns_filter_up',
+  'gateway_ssh_started', 'gateway_ssh_denied', 'gateway_ssh_host_key_changed',
 ]);
 const ROUTE_FOR_EVENT = {
   gateway_state: 'gateways', peer_connection: 'vpn', peer_lifecycle: 'vpn', peer_expired: 'vpn',
@@ -105,7 +106,9 @@ function coreContext(type, details) {
   }
   if (!name && d.resource) name = String(d.resource).toUpperCase();
   let collapseKey = null;
-  if (type.startsWith('gateway_') && peerId) collapseKey = `gateway:${peerId}`;
+  // „Fernwartung per SSH“: its own key — a gateway coming back must not revoke the notice of a session
+  if (type.startsWith('gateway_ssh_') && peerId) collapseKey = `gateway-ssh:${peerId}`;
+  else if (type.startsWith('gateway_') && peerId) collapseKey = `gateway:${peerId}`;
   else if ((type === 'route_down' || type === 'route_up') && num(d.routeId)) collapseKey = `route:${num(d.routeId)}`;
   else if (type.startsWith('resource_') && d.resource) collapseKey = `resource:${sanitize.line(d.resource, 20)}`;
   else if (['login_failed', 'login_2fa_failed', 'passkey_login_failed', 'app_signin_failed'].includes(type)) collapseKey = 'login_failed';

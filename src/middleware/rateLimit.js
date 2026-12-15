@@ -62,6 +62,19 @@ const passkeyManageLimiter = rateLimit({
   },
 });
 
+// „Fernwartung per SSH“ (routes/api/gatewaySsh.js): confirmation, session, the manual way — per person; the
+// confirmation itself also locks after 5 failures (services/gatewaySsh/access.js)
+const gatewaySshLimiter = rateLimit({
+  windowMs: 10 * 60 * 1000,
+  max: 60,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => `gateway-ssh:${(req.session && req.session.userId) || ipKeyGenerator(req.ip)}`,
+  handler: (req, res) => {
+    res.status(429).json({ ok: false, code: 'rate_limited', error: req.t('error.rate_limit.login') });
+  },
+});
+
 const apiLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: (req) => (req.session && req.session.userId)
@@ -478,7 +491,7 @@ const sessionLocalsLimiter = rateLimit({
   },
 });
 
-module.exports = { sessionLocalsLimiter, pluginApiLimiter, pluginPageLimiter, pluginCatalogLimiter, pluginCatalogRefreshLimiter, loginLimiter, twoFactorSetupLimiter, passkeyLoginLimiter, passkeyManageLimiter, apiLimiter, routeAuthLoginLimiter, routeAuthCodeLimiter, uploadLimiter, hostnameReportLimiter, gatewayApiLimiter, gatewayCacheLimiter, gatewayBulkLimiter, gatewayBudget, gatewayAuthLimiter, gatewayPairLimiter, clientEnrollLimiter, shareRedeemLimiter,
+module.exports = { sessionLocalsLimiter, pluginApiLimiter, pluginPageLimiter, pluginCatalogLimiter, pluginCatalogRefreshLimiter, loginLimiter, twoFactorSetupLimiter, passkeyLoginLimiter, passkeyManageLimiter, gatewaySshLimiter, apiLimiter, routeAuthLoginLimiter, routeAuthCodeLimiter, uploadLimiter, hostnameReportLimiter, gatewayApiLimiter, gatewayCacheLimiter, gatewayBulkLimiter, gatewayBudget, gatewayAuthLimiter, gatewayPairLimiter, clientEnrollLimiter, shareRedeemLimiter,
   eventStreamLimiter, portalApiLimiter, portalPageLimiter, portalPinLimiter, portalLinkLimiter, portalPinSetLimiter, homeNetworkLimiter, serviceOpenLimiter, routeAppRedeemLimiter,
   pushStreamLimiter, pushTestLimiter, notifySendLimiter };
 

@@ -1640,6 +1640,8 @@
       list.forEach((r) => c.body.appendChild(r));
       out.push(c.card);
     });
+    // „Fernwartung per SSH“ (gateway-ssh.js, docs/feature-gateway-ssh.md): its own card with its own data
+    if (window.GCGatewaySsh) out.push(window.GCGatewaySsh.card(g));
     // "Ein Schalter genügt" and "Hinweise statt Verbote" (phase 3c) — once the gateway offers the local AI
     if (d.ai || d.cameras) {
       out.push(h('div', { class: 'gwn-fhints' }, [
