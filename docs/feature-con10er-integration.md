@@ -191,3 +191,45 @@ Beim Bau des GateControl-Servers festgelegt; ergänzt den Vertrag, ohne ihm zu w
 - GateControl: API-Tests für Scope-Grenzen (fremde Installation → 403), Konflikte, gesperrte Felder (409 `locked_field` in der normalen Routen-API für verwaltete Routen), `PUT /routes` idempotent (zweiter Aufruf → alle `unchanged`).
 - Gateway: Router (längster Präfix), Host-Guard (169.254.169.254, 127.0.0.1, Host-IP abgelehnt), SNI-Demux, mTLS ohne/mit falschem Zertifikat abgelehnt.
 - CON10ER: httptest-Mock dieses Vertrags, Abgleich-Diff, Modus-Vorschlag.
+
+## 10. Ergänzungen V0.2 (15.12.2026): Lücken aus dem Mockup-Abgleich
+
+Gilt zusätzlich zu §1–§9, `api_level` bleibt 1. Alle Felder sind additiv. Ein Client erkennt die Ergänzungen an der Capability `con10er-v0.2` in `GET info`. Fehlt sie, zeigt der Client die Werte als „unbekannt“ an.
+
+### 10.1 `GET /info`
+Neu ist `token: {"created_at":"ISO","created_by":"admin","scope":"integration","last_used_at":"ISO|null"}`. Es beschreibt das aufrufende Token.
+
+### 10.2 Gateway-Objekt
+Neu ist `requests_per_minute` (Zahl, Mittel der letzten 5 Minuten aus dem Zugriffslog, über alle verwalteten Routen dieses Gateways; `null`, wenn kein Log vorliegt).
+
+### 10.3 `POST /gateways/:id/check`
+Prüft synchron die Richtung GateControl → Gateway, mit Timeout 10 s. Die Antwort:
+```json
+{"ok":true,
+ "gc_to_gateway":{"ok":true,"latency_ms":23,"error":null},
+ "port_reachable":{"ok":true,"error":null},
+ "probe":{"ok":true,"status":200,"error":null}}
+```
+- `gc_to_gateway`: Ein `mgmtCall` auf `status` über den aktiven Transport (tunnel: Tunnel-IP, direct: mTLS-Endpunkt mit SNI `api.gw.internal`, local: `local_address`).
+- `port_reachable`: nur bei direct, nämlich ob ein TLS-Handshake auf `endpoint.host:port` von GateControl aus gelingt. Bei anderen Modi `null`.
+- `probe`: Das Gateway beantwortet eine Probe-Anfrage auf seinem HTTP-Proxy mit dem Host-Header `probe.gw.internal`, und zwar ohne Weiterleitung, Antwort `200 {"ok":true,"gateway":"<name>"}`. GateControl ruft sie über denselben Weg wie echte Routen ab (Caddy-Upstream bzw. `http.gw.internal`). Damit sind Datenweg und Zertifikat des Gateways geprüft, ohne dass eine öffentliche Route nötig ist.
+- Gateway offline → `503 gateway_offline`, aber trotzdem mit dem Objekt (Felder `ok:false`).
+
+### 10.4 RouteSpec: WAF und TLS für L4
+- `http.waf` (bool, optional): Wie bei `route_login` setzt GateControl `waf_enabled` nur **beim Anlegen** und wenn CON10ER den Wert ändert. Ohne die Lizenz `waf` gilt `status:"applied"` mit dem Hinweis `error:{"code":"license_limit","field":"waf"}` und die Route ohne WAF (kein Fehler für die Route selbst).
+- `l4.tls` (`"none"|"terminate"`, Standard `none`): Bei `terminate` beendet GateControl TLS für `domain` mit einem eigenen ACME-Zertifikat (caddy-l4 `l4_tls_mode=terminate`) und leitet Klartext-TCP ans Gateway weiter. Dafür muss `domain` gesetzt sein und auf GateControl zeigen. Das Ergebnis meldet `tls` wie bei HTTP-Routen. `passthrough` gibt es für verwaltete Routen nicht.
+
+### 10.5 Gateway: freigegebene Ziele außerhalb der Projektnetze
+Als Ausnahme vom Host-Guard (§5.2) darf CON10ER genau eine Adresse freigeben, über die das Gateway die CON10ER-Oberfläche selbst erreicht: `GC_ALLOW_TARGETS=host.docker.internal:8443` in der `gateway.env`. CON10ER schreibt sie dazu; GateControl liefert sie nicht. Erlaubt ist eine kommagetrennte Liste von `host:port`, höchstens 4 Einträge. Erlaubt ist nur genau dieser Port. Die Auflösung von `host.docker.internal` (per `extra_hosts: host-gateway`) darf dabei auch die Bridge-Gateway-IP sein. Metadaten- und Link-Local-Adressen bleiben immer gesperrt.
+
+## 11. Präzisierungen zu V0.2 aus der Server-Umsetzung
+
+1. **`info.token.created_by`**: GateControl hält nicht fest, wer ein Token angelegt hat; Tokens legt nur eine Admin-Sitzung an. Der Wert ist der Benutzername des Token-Besitzers, ohne Besitzer `"admin"`. `scope` ist `integration`, bei einem Test-Token `full-access`.
+2. **`requests_per_minute`**: Gezählt werden die Einträge des Zugriffslogs (Caddy `access.log`, nur HTTP) der letzten 5 Minuten für die Domains der verwalteten Routen dieses Gateways, geteilt durch 5 und auf eine Nachkommastelle gerundet. Wenn `access.log` fehlt, ist der Wert `null`. TCP-Routen tauchen im Zugriffslog nicht auf.
+3. **`POST /gateways/:id/check`**:
+   - `gc_to_gateway` ist ein `GET /api/status` an die Verwaltungs-API des Gateways. Der Status-Endpunkt des Gateways ist ein GET, `mgmtCall` sendet POST.
+   - `probe` schickt GateControl selbst (nicht über Caddy) an dasselbe Ziel, das Caddy für echte Routen nutzt: Tunnel-IP bzw. `local_address` mit `proxy_port`, bei direct der mTLS-Endpunkt mit SNI `http.gw.internal` und Client-Zertifikat.
+   - Alle drei Prüfungen laufen parallel, mit zusammen höchstens 10 s.
+   - Bei `gc_to_gateway.ok=false` antwortet der Server mit `503 {"ok":false,"error":{"code":"gateway_offline",…},"gc_to_gateway":…,"port_reachable":…,"probe":…}`.
+4. **Kanonische RouteSpec (Idempotenz)**: `http.waf` geht nur in den Vergleich ein, wenn CON10ER es schickt; `l4.tls` nur, wenn es `terminate` ist. Vorhandene Routen melden deshalb nach dem Update weiter `unchanged`. `GET /routes` liefert beide Felder immer.
+5. **`l4.tls=terminate`**: Mehrere TLS-Einträge mit verschiedenen Domains dürfen sich einen Port teilen (SNI). Ein Konflikt besteht mit einem Klartext-Eintrag auf dem Port oder mit einem TLS-Eintrag derselben Domain. UDP mit `terminate` ist `invalid`.
