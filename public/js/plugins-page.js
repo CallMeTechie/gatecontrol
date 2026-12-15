@@ -1686,7 +1686,7 @@
     const r = await req('GET', API + '/' + enc(p.id) + '/legacy');
     if (!r.ok || !r.legacy) return;
     const L = r.legacy;
-    if (!L.available && !L.imported) return;
+    if (L.dismissed || (!L.available && !L.imported)) return;
     const box = el('section', { class: 'pgx-banner pg-legacy', id: 'pg-legacy', role: 'region', 'aria-labelledby': 'pg-legacy-title', 'data-tone': L.imported ? 'good' : 'warn' });
     const text = el('span', { class: 'pgx-grow' }, [el('b', { id: 'pg-legacy-title', text: t('plugins.legacy.title') + '. ' })]);
     box.appendChild(text);
@@ -1700,7 +1700,12 @@
       if (L.imported) text.appendChild(el('span', { class: 'pgx-muted', text: t('plugins.legacy.rerun_hint') + ' ' }));
       box.appendChild(el('button', { type: 'button', class: 'st-btn st-btn-sm' + (L.imported ? '' : ' st-btn-primary'), id: 'pg-legacy-go',
         text: t(L.imported ? 'plugins.legacy.rerun' : 'plugins.legacy.go'), on: { click: async (e) => {
-          if (!(await D.confirm({ title: t('plugins.legacy.confirm_title'), message: t('plugins.legacy.confirm_text'), okLabel: t('plugins.legacy.go') }))) return;
+          // since 1.351.0 "Erneut übernehmen" warns plainly: everything set up in the plugin since then is replaced
+          const ask = L.imported
+            ? { title: t('plugins.legacy.rerun_title'), message: t('plugins.legacy.rerun_text', { date: P.fmtDate(L.imported.at, lang), summary: legacySummary(L.counts) }),
+              okLabel: t('plugins.legacy.rerun_ok'), danger: true }
+            : { title: t('plugins.legacy.confirm_title'), message: t('plugins.legacy.confirm_text'), okLabel: t('plugins.legacy.go') };
+          if (!(await D.confirm(ask))) return;
           const b = e.target;
           b.disabled = true;
           const res = await req('POST', API + '/' + enc(p.id) + '/legacy/import', { confirm: true });
@@ -1709,6 +1714,18 @@
           toast(t('plugins.legacy.ok', { summary: legacySummary(res.counts) }));
           renderManage();
         } } }));
+    }
+    if (L.imported || L.available) {
+      box.appendChild(el('button', { type: 'button', class: 'st-btn st-btn-sm', id: 'pg-legacy-dismiss', text: t('plugins.legacy.dismiss'), on: { click: async (e) => {
+        if (!(await D.confirm({ title: t('plugins.legacy.dismiss_title'), message: t('plugins.legacy.dismiss_text'), okLabel: t('plugins.legacy.dismiss') }))) return;
+        const b = e.target;
+        b.disabled = true;
+        const res = await req('POST', API + '/' + enc(p.id) + '/legacy/dismiss', { confirm: true });
+        b.disabled = false;
+        if (!res.ok) { toast(res.error, 'error'); return; }
+        toast(t('plugins.legacy.dismissed'));
+        clear(slot);
+      } } }));
     }
     clear(slot);
     slot.appendChild(box);
@@ -1885,9 +1902,20 @@
       };
       const strip = (a) => { const o = Object.assign({}, a); delete o.display; return o; };
       if (!d.assigned.length) list.appendChild(el('li', { class: 'pgx-muted', text: t('plugins.tg.none') }));
+      // since 1.351.0 removing an entry in the middle leaves an empty place ({ kind: 'none' }): plugins refer to their
+      // targets by index (Smart Home: each gateway's target_index), so the entries after it must keep theirs
+      // (a single target is simply removed); an empty place itself goes only from the end of the list
+      const removeAt = (i) => {
+        const cur = d.assigned.map(strip);
+        if (!d.multiple) return [];
+        if (cur[i].kind === 'none') return cur.slice(0, i);
+        return cur.map((a, j) => (j === i ? { kind: 'none' } : a));
+      };
+      const last = d.assigned.length - 1;
       d.assigned.forEach((a, i) => list.appendChild(el('li', null, [
-        pill(t('plugins.tg.kind_' + a.kind), 'off'), el('span', { class: 'st-mono', text: a.display }),
-        el('button', { type: 'button', class: 'st-btn st-btn-sm', text: t('plugins.tg.remove'), on: { click: () => save(d.assigned.filter((_, j) => j !== i).map(strip)) } }),
+        pill(t('plugins.tg.kind_' + a.kind), a.missing ? 'warn' : 'off'), el('span', { class: 'st-mono', text: a.display }),
+        a.kind === 'none' && i !== last ? null
+          : el('button', { type: 'button', class: 'st-btn st-btn-sm', text: t('plugins.tg.remove'), on: { click: () => save(removeAt(i)) } }),
       ])));
       row.appendChild(list);
       const kind = el('select', { class: 'st-select', 'aria-label': t('plugins.tg.title') }, ['route', 'peer', 'host'].map((k) => el('option', { value: k, text: t('plugins.tg.kind_' + k) })));

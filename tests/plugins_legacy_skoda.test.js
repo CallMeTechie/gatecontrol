@@ -95,7 +95,7 @@ describe('the signed first-party plugin gatecontrol-skoda', () => {
   it('is offered the import of the built-in data', async () => {
     const r = await agent.get(`${API}/${ID}/legacy`).expect(200);
     assert.deepEqual(r.body.legacy, { dataset: 'skoda', eligible: true, reason: null, available: true,
-      counts: { accounts: 2, vehicles: 2, owners: 1 }, imported: null, running: true });
+      counts: { accounts: 2, vehicles: 2, owners: 1 }, imported: null, running: true, dismissed: false });
   });
 
   it('hands exactly the skoda tables to the plugin, secrets decrypted, no home target', async () => {

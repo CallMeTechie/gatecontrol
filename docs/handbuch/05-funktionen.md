@@ -848,7 +848,8 @@ Dienst (deCONZ, zigbee2mqtt, Border Router) selbst den gewählten Stick.
 sucht 3 Minuten. Gerät in den Kopplungsmodus bringen (meist Knopf 5 s drücken). Das
 neue Gerät erscheint mit „neu“; „In Smart Home benennen“ öffnet es im Plugin Smart
 Home. Mit deCONZ: Ist Smart Home noch nicht verbunden, steht dort „Im Smart Home
-einbinden“ – GateControl legt die Route an und gibt deCONZ kurz frei. Mit zigbee2mqtt
+einbinden“ – GateControl legt die Route an, gibt deCONZ kurz frei und das Plugin
+verbindet das Gateway sofort selbst ([Kapitel 4](04-edge-und-smart-home.md#zigbee-mit-deconz-raspberry-pi)). Mit zigbee2mqtt
 erscheinen die Geräte von selbst in Smart Home (Quelle „Funk“ des Gateways); der
 Reiter listet sie mit ihren Werten, „Entfernen“ meldet ein Gerät aus dem Zigbee-Netz ab.
 

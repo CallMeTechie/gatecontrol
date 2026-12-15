@@ -171,12 +171,34 @@ the edge part runs, and has its “Log”.
 ### Zigbee with deCONZ (Raspberry Pi)
 
 If your Pi has a RaspBee II or ConBee, the assistant offers “Add to Smart Home”
-in step 4. GateControl then creates an internal route to deCONZ (only reachable
-over the VPN) and gives it to the Smart Home plugin. Then choose “Connect
-gateway” in the plugin. With gateway 1.25.0+ GateControl opens deCONZ briefly by
-itself – “Unlock gateway” in Phoscon is then not needed. The same works in the tab
-“Radio” of the gateway, where you also switch Zigbee on and off and pair devices
+in step 4. One click is enough: GateControl creates an internal route to deCONZ
+(only reachable over the VPN), gives it to the Smart Home plugin, opens deCONZ
+briefly (gateway 1.25.0+) – and the plugin fetches its key right away and creates
+the gateway with the name of your GateControl gateway. The message says how many
+lights and sensors it found. A gateway already connected in the plugin is only
+updated. The same works in the tab “Radio” of the gateway, where you also switch
+Zigbee on and off and pair devices
 ([chapter 5](05-features.md#radio-zigbee-bluetooth-thread)).
+
+**If it does not work**, the message says why:
+
+- *deCONZ did not give GateControl a key* – older gateways do not open deCONZ by
+  themselves. Open Phoscon › Settings › Gateway › Advanced, click “Authenticate
+  app”, then click “Add to Smart Home” again within 60 seconds.
+- *The Smart Home plugin is not running / switched off* – switch it on under
+  Settings › Plugins, then click again.
+- *The plugin cannot reach deCONZ* – is the radio service (Zigbee with deCONZ)
+  running? Wait a minute and click again.
+- With an older Smart Home plugin (before 1.25.0) the plugin does not connect by
+  itself yet: click “Connect Phoscon” in the plugin within 60 seconds.
+
+**Replaced an old Phoscon device?** Add the new gateway the same way – it joins as
+one more gateway. If you deleted the old device's route, its access target in the
+plugin reads “Route deleted (#…)”; the other gateways keep their target. Delete the
+old gateway in the plugin itself. “Import again” under “Data of the built-in
+integration” replaces **all** gateways, devices, owners and rules of the plugin with
+the old state – the new gateway too. If you no longer need the old data, choose
+“Stop offering the old data” there.
 
 **Check:** The Zigbee devices show up in the Smart Home plugin.
 

@@ -369,6 +369,18 @@ function markImported(dataset) {
   try { require('../settings').set(MARKER_PREFIX + dataset, new Date().toISOString()); } catch { /* the record stays the source of truth */ }
 }
 
+// "Alte Daten nicht mehr anbieten" (since 1.351.0): per plugin; the detail page shows no banner and no
+// "Erneut übernehmen" any more, the built-in data stay untouched. "Alles löschen" (forget) offers them again.
+const DISMISSED_PREFIX = 'plugins.legacy_dismissed.';
+
+function dismiss(pluginId) {
+  require('../settings').set(DISMISSED_PREFIX + pluginId, new Date().toISOString());
+}
+
+function dismissed(pluginId) {
+  try { return !!require('../settings').get(DISMISSED_PREFIX + pluginId); } catch { return false; }
+}
+
 /** Was this dataset's built-in data ever imported into its plugin? */
 function everImported(pluginId) {
   const def = defOf(pluginId);
@@ -418,6 +430,7 @@ function pendingImport(plugin) {
     if (!plugin || !plugin.id) return null;
     const def = defOf(plugin.id);
     if (!def || !def.installedNotice) return null;
+    if (dismissed(plugin.id)) return null;
     const counts = def.source.counts();
     if (!Object.values(counts).some((n) => n > 0)) return null;
     const manageUrl = `/settings/plugins/manage/${encodeURIComponent(plugin.id)}`;
@@ -464,11 +477,13 @@ function record(pluginId) {
  */
 function forget(pluginId) {
   try { getDb().prepare('DELETE FROM plugin_legacy_imports WHERE plugin_id = ?').run(pluginId); } catch { /* table missing */ }
+  try { require('../settings').set(DISMISSED_PREFIX + pluginId, ''); } catch { /* best effort */ }
 }
 
 /**
- * What the detail page shows; null for plugins without a mapped dataset.
- * @returns {null|{dataset, eligible, reason, available, counts, imported, running}}
+ * What the detail page shows; null for plugins without a mapped dataset. `dismissed`: an administrator
+ * chose "Alte Daten nicht mehr anbieten" (the page shows nothing).
+ * @returns {null|{dataset, eligible, reason, available, counts, imported, running, dismissed}}
  */
 function status(plugin) {
   const def = defOf(plugin && plugin.id);
@@ -483,6 +498,7 @@ function status(plugin) {
     counts,
     imported: record(plugin.id),
     running: runtime.info(plugin.id).state === 'running',
+    dismissed: dismissed(plugin.id),
   };
 }
 
@@ -577,4 +593,4 @@ async function runImport(pluginId, { ip } = {}) {
   }
 }
 
-module.exports = { LegacyError, DATASETS, defOf, status, runImport, forget, eligibility, pendingMoves, pendingImport, markRestored, everImported, movedPage, releaseUrl };
+module.exports = { LegacyError, DATASETS, defOf, status, runImport, forget, dismiss, dismissed, eligibility, pendingMoves, pendingImport, markRestored, everImported, movedPage, releaseUrl };

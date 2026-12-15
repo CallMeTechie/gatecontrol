@@ -826,6 +826,27 @@ host, which checks it against three target classes:
    (e.g. Medien › Quellen: the route of a source is its target). Without the
    permission the card stays as before. The admin API (`…/targets`) is
    unchanged.
+   **Empty places** (since 1.351.0): plugins refer to an assignment by its
+   index (e.g. Smart Home: each gateway's `target_index`), so no assignment may
+   move. Deleting a route turns each assignment of it into `{ kind: 'none',
+   routeId }` in place (plugin log "… deleted — the place stays empty"); the
+   *Zugriffsziele* card removes an entry in the middle the same way (`{ kind:
+   'none' }`; an empty place at the end can be removed). An empty place resolves
+   like an unassigned index (`ERR_NET_DENIED` "no target assigned");
+   `gc.net.targets()` lists it with `missing: true` and the label "Route gelöscht
+   (#105)" / "leer (entfernt)" — a page leaves it out of its choices. Saving a
+   list that still names a deleted route there keeps the place instead of
+   failing with `unknown_route`; `GC.targets.set` may keep `{ kind: 'none' }`
+   entries. A route's label is "<description or gateway name> (<domain>)".
+   **Connect from the gateway page** (`connectFromGateway`, since 1.351.0): the
+   gateway page's "Im Smart Home einbinden" assigns a route to the first-party
+   Smart Home plugin's target `gateway` and then calls this hook with `{ target,
+   index, name (the GateControl gateway), unlocked (deCONZ takes new keys for 60 s) }`
+   (≤ 60 s). The plugin connects what is behind it at once and answers `{ ok: true,
+   gateway, counts }` or `{ ok: false, code }` (codes, not exceptions — an error
+   thrown loses its code on the way). A plugin without the hook answers `{
+   supported: false }` (the host's feature test) and the page asks the
+   administrator to connect in the plugin.
 3. **localDiscovery** — UDP broadcast on the declared ports in the server's
    own local networks (no Docker/WireGuard interfaces), only after the
    administrator allows it per plugin. Answers come with their source address;
@@ -1025,6 +1046,9 @@ module.exports = {
   },
   async legacyImport(snapshot, gc) {        // optional, first-party only: built-in data handed over once
     return { ok: true };                    // (see "Built-in data import" below)
+  },
+  async connectFromGateway({ target, index, name, unlocked }, gc) {  // optional (homeTargets, since 1.351.0): "Im Smart Home
+    return { ok: true, gateway: { id, name, created }, counts: {} };  // einbinden" on a gateway — see "Network" below
   },
   async mediaAccess({ user, mediaId, owner, mime }, gc) {  // optional (`media`): may this viewer read the file?
     return false;                           // true only; no hook → the uploader only (see "Media")

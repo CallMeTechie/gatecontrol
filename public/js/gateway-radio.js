@@ -39,7 +39,19 @@
     const code = e && e.code;
     if (code && has('gwr.err.' + code)) return t('gwr.err.' + code);
     if (code && has('gwn.err.' + code)) return t('gwn.err.' + code);
+    // "Im Smart Home einbinden" (POST …/smarthome): the codes of the gateway assistant
+    if (code && has('gwiz.err.' + code)) return t('gwiz.err.' + code);
+    // any other coded answer: the server's own (translated) message instead of "Das hat nicht geklappt"
+    if (code && code !== 'network' && e.message && !/^HTTP \d/.test(e.message)) return e.message;
     return U.errText(e);
+  }
+  /** The toast after "Im Smart Home einbinden": connected (with what the plugin found) or "Phoscon verbinden" in the plugin. */
+  function linkedText(j, g) {
+    const sh = (j && j.smarthome) || {};
+    if (sh.state !== 'connected') return t('gwr.connected_smarthome_manual');
+    const c = sh.counts || {};
+    const n = (k) => (Number.isInteger(c[k]) ? c[k] : 0);
+    return t('gwr.connected_smarthome', { name: (sh.gateway && sh.gateway.name) || (g && g.name) || '', lights: n('lights') + n('plugs'), sensors: n('sensors') + n('switches') + n('thermostats') });
   }
   function nf(v, digits) {
     if (v == null || !Number.isFinite(Number(v))) return '—';
@@ -144,7 +156,7 @@
     if (sh.installed && link && (kind === 'ble' || sh.assigned)) return h('a', { class: 'gwn-link', href: link, 'data-radio-name': kind, text: t('gwr.to_smarthome') });
     if (sh.installed && kind === 'zigbee' && !sh.assigned) {
       return actBtn(t('gwr.connect_smarthome'), 'gwr-connect-' + mac, 'btn-ghost btn-sm', () => U.api('POST', url(d.gateway.id, '/smarthome'), {})
-        .then(() => { U.toast(t('gwr.connected_smarthome')); return reload(d.gateway.id); }));
+        .then((j) => { U.toast(linkedText(j, d.gateway)); return reload(d.gateway.id); }));
     }
     return h('a', { class: 'gwn-link', href: '/settings/plugins/catalog/' + K.SMARTHOME, text: t('gwr.install_smarthome') });
   }

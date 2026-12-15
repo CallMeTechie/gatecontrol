@@ -103,8 +103,20 @@ mit Hinweis.
 keine da ist — eine **interne** HTTP-Route über dieses Gateway auf `127.0.0.1:8090` an
 (Vorschlag `phoscon-<name>.<GC_DNS_DOMAIN>`, Lizenzgrenzen wie beim Anlegen einer Route) und weist
 sie dem Zugriffsziel `gateway` des Plugins `gatecontrol-smarthome` zu (Aktivitätslog
-`plugin_target_changed`). Den deCONZ-API-Schlüssel holt danach das Plugin („Gateway verbinden“,
-in Phoscon „Gateway entsperren“). „Phoscon öffnen“ erscheint nur, wenn diese Route existiert,
+`plugin_target_changed`). Leere Plätze und Zuweisungen gelöschter Routen bleiben stehen (die
+Plugin-Gateways verweisen per Index auf ihr Ziel), die neue Route wird angehängt; eine volle Liste
+wird vor dem Anlegen der Route abgelehnt, scheitert die Zuweisung, wird eine eben angelegte Route
+wieder gelöscht (`target_failed`). Ausgeschaltetes Plugin: `plugin_disabled`.
+
+Danach gibt GateControl deCONZ 60 s frei (`homeRadio.unlock`) und ruft seit 1.351.0 den Hook
+`connectFromGateway({ target, index, name, unlocked })` des Plugins auf
+(`gatewayWizard.linkSmarthome`): das Plugin holt den deCONZ-Schlüssel und legt sein Gateway mit dem
+Namen des GateControl-Gateways an bzw. aktualisiert das, das dieses Ziel schon nutzt. Antwort
+`smarthome: { state: 'connected', gateway: { id, name, created }, counts }`; ein Plugin ohne den Hook
+(älter) → `{ state: 'manual' }` (dort „Phoscon verbinden“). Fehlercodes mit übersetzter Meldung
+(`gwiz.err.<code>`): `plugin_not_running`, `smarthome_key` (Hinweis auf Phoscon „App
+authentifizieren“), `smarthome_unreachable`, `smarthome_failed`. Route und Zuweisung bleiben dabei
+stehen – ein zweiter Klick ist idempotent. „Phoscon öffnen“ erscheint nur, wenn diese Route existiert,
 sonst der Hinweis `http://<hostname>:8090` im Heimnetz.
 
 ## Gateway-Seite und Peers

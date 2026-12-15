@@ -1330,6 +1330,18 @@ async function remove(id) {
 
   if (route.bundle_id) cleanupEmptyBundles(db, [route.bundle_id]);
 
+  // plugins' access targets (Zugriffsziele) on this route become empty places — in place, so the
+  // other assignments keep their index (plugins refer to them by index, services/plugins/targets.js)
+  try {
+    const released = require('./plugins/targets').releaseRoute(id);
+    if (released.length) {
+      const reg = require('./plugins/registry');
+      for (const r of released) {
+        try { reg.addLog(r.pluginId, 'info', `access target "${r.targetId}" #${r.index + 1}: route ${route.domain || id} deleted — the place stays empty`); } catch { /* log best effort */ }
+      }
+    }
+  } catch (err) { logger.warn({ err: err?.message ?? String(err), routeId: id }, 'releasing plugin targets of a deleted route failed'); }
+
   activity.log('route_deleted', `Route "${route.domain}" deleted`, {
     source: 'admin',
     severity: 'warning',

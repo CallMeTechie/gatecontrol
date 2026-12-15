@@ -817,7 +817,8 @@ zigbee2mqtt, border router) itself.
 searches for 3 minutes. Put the device into pairing mode (usually hold its button for
 5 s). The new device shows up as “new”; “Name it in Smart Home” opens it in the Smart
 Home plugin. With deCONZ: if Smart Home is not connected yet, “Add to Smart Home” creates
-the route and opens deCONZ briefly. With zigbee2mqtt the devices show up in Smart Home by
+the route, opens deCONZ briefly and the plugin connects the gateway right away
+([chapter 4](04-edge-and-smart-home.md#zigbee-with-deconz-raspberry-pi)). With zigbee2mqtt the devices show up in Smart Home by
 themselves (source “Radio” of the gateway); the tab lists them with their values,
 “Remove” takes a device out of the Zigbee network.
 
