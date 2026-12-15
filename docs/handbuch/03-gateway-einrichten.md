@@ -10,6 +10,7 @@ gemeldet hat. Danach folgst du der Anleitung für dein Gerät:
 - [3.3 Raspberry Pi](#33-raspberry-pi)
 - [3.4 Linux-Rechner mit Docker](#34-linux-rechner-mit-docker)
 - [3.5 Proxmox](#35-proxmox)
+- [3.9 Container-Gateways (CON10ER)](#39-container-gateways-con10er)
 
 Wo die Gateways stehen, ordnest du mit [Standorten](#36-standorte). Umbenennen,
 abschalten und entfernen: [3.7 Gateway verwalten](#37-gateway-verwalten).
@@ -544,5 +545,55 @@ wurde, einen Link zu den Versionen auf GitHub.
 
 **Prüfen:** „Mehr“ → „Versionen“ zeigt bei der Version deines Gateways
 „Installiert“.
+
+
+## 3.9 Container-Gateways (CON10ER)
+
+[CON10ER](https://github.com/CallMeTechie/CON10ER) verwaltet Container auf
+eigenen Hosts und kann GateControl als öffentlichen Eingang nutzen. Dafür
+startet CON10ER auf jedem Host ein schlankes **Container-Gateway** und legt
+dessen Routen selbst an. Du richtest dafür in GateControl nur einen Zugang ein:
+
+1. Öffne „Benutzer“, wähle dein Konto, Reiter „Geräte & Zugänge“, und klicke
+   auf „API-Zugang erstellen“ (braucht die Lizenzfunktion für API-Tokens).
+2. Wähle das Recht **„CON10ER-Integration“** und sonst nichts.
+3. Trage den angezeigten Schlüssel (`gc_…`) in CON10ER ein. Beim ersten
+   Kontakt bindet sich der Schlüssel an diese eine CON10ER-Installation; eine
+   andere Installation kann ihn danach nicht mehr benutzen.
+
+Alles Weitere erledigt CON10ER: Gateway anlegen, koppeln, Routen abgleichen.
+
+**So erkennst du sie:**
+
+- Auf der Seite „Gateways“ tragen sie das Abzeichen **„CON10ER-Container“**
+  mit dem Verbindungsweg (Tunnel, Direkt oder Lokal). Die Heimnetz-Reiter
+  (DHCP, WLAN, Funk, Kameras, Notleitung …) und der Update-Knopf fehlen dort:
+  die Version bestimmt CON10ER.
+- Ihre Routen stehen auf der Seite „Routen“ als eigene Karten mit dem Hinweis
+  **„in CON10ER verwaltet“**. Sie gehören zu keiner Domain-Zone.
+
+**Was du in GateControl ändern kannst:** den Schutz – Routen-Login, WAF,
+IP- und Länderfilter, Rate-Limit, Bot-Blocker, mTLS und Header. Klicke dazu
+auf der Karte auf „Schutz einstellen“.
+
+**Was gesperrt ist:** Domain, Ziel, Typ, Ports, Ein/Aus und „Aus dem Internet
+erreichbar“. Das stellst du in CON10ER ein; GateControl lehnt eine Änderung mit
+dem Hinweis „Dieses Feld wird in CON10ER verwaltet“ ab.
+
+**Verbindungswege:**
+
+| Weg | Wann | Was GateControl tut |
+|---|---|---|
+| Tunnel | Heimserver ohne feste IP | WireGuard wie beim Home-Gateway |
+| Direkt | Server mit fester IP | verbindet sich per mTLS auf einen Port des Hosts (Standard 8443); dafür hat GateControl eine eigene Gateway-CA |
+| Lokal | GateControl läuft auf demselben Host | spricht das Gateway direkt im Docker-Netz `con10er-gc` an |
+
+Die Domain einer CON10ER-Route muss selbst auf deinen GateControl-Server zeigen
+(A/AAAA-Eintrag) **oder** einen TXT-Eintrag
+`_gatecontrol-challenge.<domain>` mit `gc-verify=<Installations-ID>` haben. Die
+Hauptdomain muss dafür nicht in GateControl hinterlegt sein.
+
+**Prüfen:** Auf „Gateways“ steht beim Gateway „CON10ER-Container“, und die
+Routen zeigen „in CON10ER verwaltet“.
 
 Weiter mit [Kapitel 4: Edge-Plugins und Smart Home](04-edge-und-smart-home.md).

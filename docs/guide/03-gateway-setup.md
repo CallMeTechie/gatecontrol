@@ -10,6 +10,7 @@ reported. Then follow the guide for your device:
 - [3.3 Raspberry Pi](#33-raspberry-pi)
 - [3.4 Linux machine with Docker](#34-linux-machine-with-docker)
 - [3.5 Proxmox](#35-proxmox)
+- [3.9 Container gateways (CON10ER)](#39-container-gateways-con10er)
 
 You keep track of where the gateways are with [locations](#36-locations). Rename,
 switch off and remove: [3.7 Managing a gateway](#37-managing-a-gateway).
@@ -530,5 +531,55 @@ on GitHub.
 
 **Check:** “More” → “Versions” shows “Installed” next to your gateway's
 version.
+
+
+## 3.9 Container gateways (CON10ER)
+
+[CON10ER](https://github.com/CallMeTechie/CON10ER) manages containers on its
+own hosts and can use GateControl as their public entrance. For this, CON10ER
+starts a slim **container gateway** on every host and creates its routes
+itself. In GateControl you only set up one access:
+
+1. Open “Users”, pick your account, tab “Devices & access”, and click
+   “Create API access” (needs the licence feature for API tokens).
+2. Choose the right **“CON10ER integration”** and nothing else.
+3. Enter the key shown (`gc_…`) in CON10ER. On the first contact the key binds
+   itself to this one CON10ER installation; no other installation can use it
+   after that.
+
+CON10ER does the rest: create the gateway, pair it, sync the routes.
+
+**How to spot them:**
+
+- On the page “Gateways” they carry the badge **“CON10ER container”** with the
+  connection (tunnel, direct or local). The home network tabs (DHCP, WLAN,
+  radio, cameras, backup line …) and the update button are missing there:
+  CON10ER decides the version.
+- Their routes appear on the page “Routes” as cards of their own with the note
+  **“managed in CON10ER”**. They belong to no domain zone.
+
+**What you can change in GateControl:** the protection – route login, WAF, IP
+and country filter, rate limit, bot blocker, mTLS and headers. Click
+“Protection” on the card.
+
+**What is locked:** domain, target, type, ports, on/off and “reachable from the
+internet”. You change those in CON10ER; GateControl refuses a change with the
+note “This field is managed in CON10ER”.
+
+**Connections:**
+
+| Connection | When | What GateControl does |
+|---|---|---|
+| Tunnel | home server without a fixed IP | WireGuard as with the home gateway |
+| Direct | server with a fixed IP | connects with mTLS to one port of the host (default 8443); GateControl has its own gateway CA for it |
+| Local | GateControl runs on the same host | talks to the gateway directly in the Docker network `con10er-gc` |
+
+The domain of a CON10ER route must itself point to your GateControl server
+(A/AAAA record) **or** carry a TXT record `_gatecontrol-challenge.<domain>`
+with `gc-verify=<installation id>`. The main domain does not have to be added
+in GateControl for this.
+
+**Check:** on “Gateways” the gateway shows “CON10ER container”, and the routes
+show “managed in CON10ER”.
 
 Continue with [chapter 4: Edge plugins and Smart Home](04-edge-and-smart-home.md).
