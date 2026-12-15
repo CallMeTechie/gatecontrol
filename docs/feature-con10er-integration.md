@@ -170,7 +170,22 @@ Richtung Gateway → GateControl in allen Modi: HTTPS an `GC_SERVER_URL` mit `gc
 - Ports im Container: `proxy_port` 8080 (HTTP), `api_port` 9876, `GC_DIRECT_PORT` 8443. CON10ER veröffentlicht nur im Modus direct den Port 8443 auf dem Host.
 - Healthcheck: `GET /api/status` auf `api_port` (lokal), liefert `{"ok":true,"transport":"…","paired":bool,"server_reachable":bool,"version":"…"}`.
 
-## 8. Tests (Vertragstests)
+## 8. Präzisierungen aus der Server-Umsetzung (V0.1, 15.12.2026)
+
+Beim Bau des GateControl-Servers festgelegt; ergänzt den Vertrag, ohne ihm zu widersprechen. Die Kopien in gatecontrol-gateway und CON10ER sind nachzuziehen.
+
+1. **config_hash (§5.1/§5.3), Übergang.** Das Paket `@callmetechie/gatecontrol-config-hash` (≤ 1.3.x) hasht nicht generisch: sein Schema verwirft unbekannte Felder (`paths` in HTTP-Einträgen, `profile`, `transport`, `direct` oben). Bis eine Paketversion sie kennt, faltet der Server sie selbst ein, wie schon `features` und `udp_routes`, und **nur wenn sie vorkommen** (Home-Gateways behalten ihren Hash):
+   `h = sha256(h + "\ncon10er\n" + stableJson({profile, transport, direct, paths: {"<routeId>": paths}}))`, `stableJson` = Schlüssel sortiert, Arrays in ihrer Reihenfolge, ohne Leerzeichen; `paths` nur für Einträge mit mindestens einem Pfad, nach `prefix` sortiert; fehlende Werte als `null`. Das Container-Gateway rechnet dasselbe. Sobald das Paket die Felder kennt, entfällt die Faltung (neue `CONFIG_HASH_VERSION`).
+2. **`GC_DIRECT_PORT`** ist der Port aus `endpoint.port` (Standard 8443). CON10ER veröffentlicht ihn 1:1 (`<port>:<port>`).
+3. **`POST /gateways`** antwortet `201` für ein neues Gateway, `200` für ein vorhandenes `external_ref`. Der Peer-Name ist in GateControl eindeutig; bei Kollision hängt GateControl `-2`, `-3` … an.
+4. **`PATCH /gateways/:id`** mit geändertem `transport` liefert zusätzlich `pairing` (neuer Kopplungscode). Die neue `gateway.env` (bei `tunnel` mit WireGuard-Schlüsseln) holt CON10ER damit über `/api/v1/gateway/pair`. Ein Wechsel nach `direct` wird abgelehnt (`invalid`, `field: transport`), solange UDP-Routen auf das Gateway zeigen.
+5. **`PUT /routes`**: `config_hash` ist der Hash über die gespeicherten RouteSpecs der Installation (nicht der Gateway-Config). Scheitert der Caddy-Abgleich, wird alles zurückgerollt; jede geänderte Route meldet dann `status:"error"`, `code:"invalid"`. Die Domain-Prüfung gilt für jede Route mit `domain` (auch L4). Ein Konflikt mit dem Hostnamen gilt für jede fremde Route mit diesem Namen; innerhalb der Installation nur HTTP ↔ HTTP.
+6. **`route_login` und `ip_allow`** setzt GateControl beim Anlegen und danach nur, wenn CON10ER den Wert ändert. Änderungen in GateControl dazwischen bleiben.
+7. **`locked_field`** in GateControls eigener Routen-API hat deren Format: `{"ok":false,"error":"<Text>","code":"locked_field","field":"<Feld>"}` (HTTP 409). Gesperrt sind auch Ein/Aus (`/toggle`, `/batch`, `/bulk`), Löschen (`DELETE`, `field: route`) und `/relocate`. Ein unveränderter Wert eines gesperrten Felds (das Formular schickt alles) ist erlaubt.
+8. **Heartbeat-Felder** dürfen oben oder unter `telemetry` stehen. `local_address` übernimmt GateControl nur als private IPv4 oder ULA.
+9. **Pools**: Gateways mit `transport=direct` nimmt ein Gateway-Pool nicht als Ziel (ein Caddy-Handler, ein Transport).
+
+## 9. Tests (Vertragstests)
 - GateControl: API-Tests für Scope-Grenzen (fremde Installation → 403), Konflikte, gesperrte Felder (409 `locked_field` in der normalen Routen-API für verwaltete Routen), `PUT /routes` idempotent (zweiter Aufruf → alle `unchanged`).
 - Gateway: Router (längster Präfix), Host-Guard (169.254.169.254, 127.0.0.1, Host-IP abgelehnt), SNI-Demux, mTLS ohne/mit falschem Zertifikat abgelehnt.
 - CON10ER: httptest-Mock dieses Vertrags, Abgleich-Diff, Modus-Vorschlag.
