@@ -372,7 +372,12 @@
     if (st.touchlink) btns.push(actBtn(t('gwr.tl.btn'), 'gwr-tl', 'btn-ghost btn-sm', () => touchlinkDialog(g, d)));
     if (btns.length) out.push(h('div', { class: 'gwr-fw-a', 'data-radio-fw-actions': '' }, btns));
     if (st.old) {
-      out.push(h('p', { class: 'gwe-d gwe-muted', 'data-radio-fw-old': '' }, [t('gwr.fw.old', { version: d.minFirmwareGateway || '1.62.0' }), ' ', versionsLink(g, 'gwr.releases')]));
+      const up = d.firmwareUpgrade || {};
+      const min = up.minVersion || d.minFirmwareGateway || '1.62.0';
+      // a Raspberry Pi with an older image: the host parts never come with an update (handbook 6.5)
+      if (up.reason === 'image') out.push(U.note('info', [h('strong', { 'data-radio-fw-old': 'image', text: t('gwr.fw.image_t') }), ' ',
+        t(up.imageVersion ? 'gwr.fw.old_image' : 'gwr.fw.old_image_unknown', { version: min, image: up.imageVersion || '' }), ' ', U.guide('update.pi_image')]));
+      else out.push(h('p', { class: 'gwe-d gwe-muted', 'data-radio-fw-old': 'gateway' }, [t('gwr.fw.old', { version: min }), ' ', versionsLink(g, 'gwr.releases')]));
     }
     return out;
   }
@@ -380,7 +385,12 @@
   /** Why an offered update cannot start: the compose file / Pi image is too old, no flasher, … */
   function fwReasonNote(g, d, reason) {
     if (reason === 'service_outdated') {
-      if (d.gateway.platform === 'rpi') return U.note('warn', [h('span', { 'data-radio-fw-reason': reason, text: t('gwr.fw.reason.service_outdated_pi') }), ' ', versionsLink(g, 'gwr.releases')]);
+      const up = d.firmwareUpgrade || {};
+      if (up.reason === 'image' || d.gateway.platform === 'rpi') {
+        return U.note('warn', [h('strong', { 'data-radio-fw-reason': reason, 'data-radio-fw-image': '', text: t('gwr.fw.image_t') }), ' ',
+          t(up.imageVersion ? 'gwr.fw.reason.service_outdated_pi' : 'gwr.fw.reason.service_outdated_pi_unknown', { version: up.minVersion || d.minFirmwareGateway || '1.62.0', image: up.imageVersion || '' }),
+          ' ', U.guide('update.pi_image')]);
+      }
       const dl = window.GCGatewayCompose ? actBtn(t('gwr.compose'), 'gwr-fw-compose', 'btn-ghost btn-sm', () => { window.GCGatewayCompose.open(cur ? cur.g : g, 'gwr-fw-compose'); }) : null;
       return U.note('warn', [h('span', { 'data-radio-fw-reason': reason, text: t('gwr.fw.reason.service_outdated') }), ' ', dl]);
     }
@@ -428,7 +438,7 @@
 
     function confirmView() {
       if (d.alarm && d.alarm.armed) { alarmLocked(d.alarm); return; }
-      if (st.reason) { locked([h('span', { 'data-radio-fw-locked': st.reason, text: t('gwr.fw.reason.' + st.reason) })]); return; }
+      if (st.reason) { setView('locked', t('gwr.fw.locked_title')); dlg.body.append(fwReasonNote(g, d, st.reason)); dlg.foot.append(closeBtn()); return; }
       setView('confirm');
       const facts = h('dl', { class: 'gwr-facts' }, [
         factRow(t('gwr.fw.f.module'), (f.module || z.model || '—') + (z.device ? ' · /dev/' + z.device : '')),

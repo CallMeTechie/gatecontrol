@@ -142,6 +142,28 @@ describe('the tab knows what the gateway can', () => {
     assert.equal(o.touchlinkSupported, false);
     assert.equal(o.firmwareSupported, false);
     assert.equal(o.alarm, null);
+    assert.deepEqual(o.firmwareUpgrade, { reason: 'gateway', minVersion: '1.62.0', imageVersion: null }, 'a Pi that names no image version: the gateway update first (as the SSH remote maintenance)');
+    assert.equal(v.firmwareUpgrade, null);
+  });
+
+  it('what is missing: a Pi with an older image needs a new image (no update brings it), Synology/Linux a gateway update or the compose file', () => {
+    const tel = (caps, version, image, fw) => ({ gateway_version: version, capabilities: caps, hardware: image ? { platform: 'rpi-image', image_version: image } : {},
+      features: { radio: radioTel({ fw }) } });
+    // Pi, old image, old gateway: a new image (the auto-update never brings the watcher)
+    assert.deepEqual(hr.firmwareUpgrade(tel(CAPS, '1.61.1', '1.58.0', null), 'rpi'), { reason: 'image', minVersion: '1.62.0', imageVersion: '1.58.0' });
+    // Pi with a new image but an older gateway: the gateway update is enough
+    assert.equal(hr.firmwareUpgrade(tel(CAPS, '1.61.1', '1.62.0', null), 'rpi').reason, 'gateway');
+    // Pi with the capability but an old watcher (service_outdated): always the image
+    assert.equal(hr.firmwareUpgrade(tel(NEW_CAPS, '1.62.0', '1.62.0', fwTel({ reason: 'service_outdated' })), 'rpi').reason, 'image');
+    // Synology / Linux: the gateway update, then the compose file (service_outdated → no image)
+    assert.deepEqual(hr.firmwareUpgrade(tel(CAPS, '1.61.1', null, null), 'synology'), { reason: 'gateway', minVersion: '1.62.0', imageVersion: null });
+    assert.equal(hr.firmwareUpgrade(tel(NEW_CAPS, '1.62.0', null, fwTel({ reason: 'service_outdated' })), 'linux').reason, 'gateway');
+    // nothing missing
+    assert.equal(hr.firmwareUpgrade(tel(NEW_CAPS, '1.62.0', '1.62.0', fwTel()), 'rpi'), null);
+    // the SSH remote maintenance keeps its rule (same helper)
+    const ssh = require('../src/services/gatewaySsh/gateway');
+    assert.equal(ssh.upgradeReason('rpi', { gateway_version: '1.61.1', hardware: { image_version: '1.55.0' } }, '1.60.0'), 'image');
+    assert.equal(ssh.upgradeReason('linux', { gateway_version: '1.50.0' }, '1.60.0'), 'gateway');
   });
 
   it('an older gateway: every call → 409 gateway_unsupported, the gateway is never asked', async () => {

@@ -1123,6 +1123,25 @@ function onHeartbeat(peerId, body) {
   return logFirmwareResult(g, cleanFirmware(fu));
 }
 
+/**
+ * What the Zigbee firmware update still needs on this gateway (the same rule as the SSH remote maintenance,
+ * gatewaySsh/gateway.js upgradeReason): { reason: 'gateway' | 'image', minVersion, imageVersion } or null.
+ * 'image': a Raspberry Pi whose image is older than MIN_FIRMWARE_GATEWAY — the deCONZ watcher and the RaspBee
+ * reset belong to the image, no update brings them (handbook 6.5). Asked when the capability is missing, or the
+ * gateway answers reason service_outdated.
+ */
+function firmwareUpgrade(tel, platform) {
+  const t = tel && typeof tel === 'object' ? tel : {};
+  if (!supported(t)) return null;
+  const f = firmwareSupported(t) ? (telemetryRadio(t) || { zigbee: {} }).zigbee.firmwareUpdate : null;
+  if (firmwareSupported(t) && !(f && f.reason === 'service_outdated')) return null;
+  const ssh = require('./gatewaySsh/gateway');
+  let reason = ssh.upgradeReason(platform, t, MIN_FIRMWARE_GATEWAY);
+  // the capability is there, the watcher is old: on a Pi that is always the image
+  if (firmwareSupported(t) && platform === 'rpi') reason = 'image';
+  return { reason, minVersion: MIN_FIRMWARE_GATEWAY, imageVersion: platform === 'rpi' ? ssh.imageVersionOf(t) : null };
+}
+
 /** The badge "Zigbee-Update" of the gateway list: { module, installed, latest } or null. */
 function firmwareBadge(tel) {
   if (!firmwareSupported(tel)) return null;
@@ -1349,6 +1368,7 @@ async function view(peerId, { live = true } = {}) {
     touchlinkSupported: touchlinkSupported(tel),
     firmwareSupported: firmwareSupported(tel),
     minFirmwareGateway: MIN_FIRMWARE_GATEWAY,
+    firmwareUpgrade: firmwareUpgrade(tel, platform),
     alarm: firmwareSupported(tel) ? alarmState(g.id) : null,
     live: fresh,
     radio,
@@ -1368,7 +1388,7 @@ module.exports = {
   normalizeSettings, enabledOf, normalizeSticks, patchSticks, stickPlan, setStick, assignSupported, configPayload, telemetryRadio, cleanSensor, ingestBle, sensorsOf, setSensor, removeSensor, pluginSensors,
   keysRev, keysFor, ingestZigbee, zigbeeDevicesOf, pluginZigbee, zigbeeCommand, removeZigbee, cleanCommand,
   threadForm, threadJoin, threadDataset,
-  MIN_FIRMWARE_GATEWAY, cleanFirmware, cleanBackupList, cleanTouchlinkState, cleanTouchlinkResult, touchlinkSupported, firmwareSupported, alarmState,
+  MIN_FIRMWARE_GATEWAY, cleanFirmware, cleanBackupList, cleanTouchlinkState, cleanTouchlinkResult, touchlinkSupported, firmwareSupported, firmwareUpgrade, alarmState,
   touchlinkScan, touchlinkResult, touchlinkAction, firmwareStatus, firmwareUpdate, backupDownload, logFirmwareResult, onHeartbeat, firmwareBadge, _loggedJobs: loggedJobs,
   housekeeping, pair, unlock, retry, liveStatus, overview, view, composeWantsZigbee, composeWantsZ2m, composeWantsThread, composeHint, supported, stacksSupported, platformOf,
 };

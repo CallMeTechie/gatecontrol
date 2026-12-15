@@ -894,7 +894,9 @@ abzuziehen.
 Gateway 1.62.0“). Auf Synology/Linux braucht der Dienst `deconz` den Wächter der
 aktuellen Compose-Datei – ist er älter, steht in der Zigbee-Karte
 „docker-compose.yml herunterladen“; einmal herunterladen und das Projekt neu erstellen. Auf dem Raspberry
-Pi braucht es dafür ein neueres Gateway-Image.
+Pi gehören Wächter und Reset des RaspBee zum **Pi-Image**: Sie kommen mit keinem
+Update, nur mit einem neu geflashten Image ab 1.62.0 – die Zigbee-Karte sagt dann
+„Neues Pi-Image nötig“ ([6.5](06-gateway-aktualisieren.md#65-raspberry-pi-neues-image-flashen)).
 
 **So geht es:**
 

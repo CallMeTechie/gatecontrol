@@ -859,7 +859,10 @@ stick.
 **Requirements:** gateway **1.62.0** or newer (older ones show “from gateway 1.62.0” at
 Zigbee). On Synology/Linux the service `deconz` needs the watcher of the current compose
 file – if it is older, the Zigbee card shows “Download docker-compose.yml”; download it
-once and recreate the project. On the Raspberry Pi it needs a newer gateway image.
+once and recreate the project. On the Raspberry Pi the watcher and the RaspBee reset
+belong to the **Pi image**: they come with no update, only with a newly flashed image from
+1.62.0 on – the Zigbee card then says “New Pi image needed”
+([6.5](06-updating-a-gateway.md#65-raspberry-pi-flashing-a-new-image)).
 
 **How it works:**
 

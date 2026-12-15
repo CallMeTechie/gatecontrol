@@ -444,10 +444,13 @@ module.exports = (ctx) => {
 
         step('radio/fw: heartbeat of a gateway without radio-firmware / radio-touchlink', await heartbeat('1.61.1', FW_OLD_CAPS, fwTel(null)) === 200);
         await reloadRadio();
-        step('radio/fw: older gateway → no buttons, "ab Gateway 1.62.0" with the link to the versions', await until(page, (sel) => {
+        step('radio/fw: a Pi with an older image → no buttons, "Neues Pi-Image nötig" (image 1.61.1, no update promised) with the handbook 6.5', await until(page, (sel) => {
           const c = document.querySelector(sel);
-          const o = c && c.querySelector('[data-radio-fw-old]');
-          return !!o && /ab Gateway 1\.62\.0/.test(o.textContent) && !!o.querySelector('[data-versions-link]') && !c.querySelector('[data-radio-fw-actions]');
+          const o = c && c.querySelector('[data-radio-fw-old="image"]');
+          const n = o && o.closest('.gwe-note');
+          const a = n && n.querySelector('a[data-guide="update.pi_image"]');
+          return !!o && /Neues Pi-Image nötig/.test(n.textContent) && /Image ab 1\.62\.0 \(auf dem Pi: 1\.61\.1\)/.test(n.textContent) && /mit keinem Update/.test(n.textContent)
+            && !/nächsten/.test(n.textContent) && !!a && /\/handbook\/6-5-raspberry-pi-neues-image-flashen$/.test(a.href) && !c.querySelector('[data-radio-fw-actions]');
         }, zcard, 20000));
 
         step('radio/fw: heartbeat with radio-firmware, radio-touchlink and an offered firmware', await heartbeat('1.62.0', FW_CAPS, fwTel(offer())) === 200);

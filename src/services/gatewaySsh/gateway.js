@@ -105,12 +105,22 @@ function modeOf(row, tel) {
  */
 function updateReason(row, tel) {
   if (modeOf(row, tel) !== 'update') return null;
-  if (platformOf(row, tel) !== 'rpi') return 'gateway';
+  return upgradeReason(platformOf(row, tel), tel, MIN_VERSION);
+}
+
+/**
+ * What a gateway without a function that needs host parts from `minVersion` on is missing: 'gateway' (update the
+ * gateway; Synology/Linux renew their compose file themselves) | 'image' (a Pi whose image is older — the
+ * auto-update never renews the host parts, only a newly flashed image does). Also used by the Zigbee firmware
+ * update (services/homeRadio.js).
+ */
+function upgradeReason(platform, tel, minVersion) {
+  if (platform !== 'rpi') return 'gateway';
   const { compareSemver } = require('../../utils/version');
   const hw = tel && tel.hardware && typeof tel.hardware === 'object' ? tel.hardware : {};
-  if (compareSemver(String(hw.image_version || ''), MIN_VERSION) === -1) return 'image';
+  if (compareSemver(String(hw.image_version || ''), minVersion) === -1) return 'image';
   // gateway new enough and still no capability: the image lacks the host parts (whatever version it reports)
-  if (compareSemver(String((tel && tel.gateway_version) || ''), MIN_VERSION) >= 0) return 'image';
+  if (compareSemver(String((tel && tel.gateway_version) || ''), minVersion) >= 0) return 'image';
   return 'gateway';
 }
 
@@ -346,6 +356,6 @@ function view(peerId) {
 }
 
 module.exports = {
-  CAPABILITY, MIN_VERSION, targetId, gatewayRow, telemetryOf, vpnIp, reported, modeOf, updateReason, platformOf, settingsOf, normalizeSettings, configPayload, usernameOf, manualLine,
+  CAPABILITY, MIN_VERSION, targetId, gatewayRow, telemetryOf, vpnIp, reported, modeOf, updateReason, upgradeReason, imageVersionOf, platformOf, settingsOf, normalizeSettings, configPayload, usernameOf, manualLine,
   set, onHeartbeat, writePin, pinOf, usage, maybeFinishRotation, view, lastSession, online,
 };
