@@ -350,7 +350,8 @@ function applyVpnCertTls(caddyConfig, tlsDomains) {
   });
   tls.automation.policies.unshift(vpn.policy);
   // the main wildcard, and the device area's while passing on is on (never served by Caddy)
-  tls.certificates = { ...(tls.certificates || {}), automate: [...(vpn.subjects || [vpn.subject])] };
+  const automate = (tls.certificates && tls.certificates.automate) || [];
+  tls.certificates = { ...(tls.certificates || {}), automate: [...new Set([...automate, ...(vpn.subjects || [vpn.subject])])] };
   return covered;
 }
 
@@ -687,6 +688,13 @@ function buildCaddyConfig(injectedRoutes, options = {}) {
           'X-Gateway-Target': [lanTarget],
           'X-Gateway-Target-Domain': [route.domain],
         };
+        // Caddy applies `delete` AFTER `set` (HeaderOps.ApplyTo): listed in
+        // both, the headers never reached the gateway. `set` replaces a
+        // client-supplied value anyway, so they leave the delete list here.
+        // Without X-Gateway-Target-Domain the gateway falls back to Host —
+        // which over the mTLS transport (direct) is the upstream address.
+        reverseProxy.headers.request.delete = reverseProxy.headers.request.delete
+          .filter((h) => h !== 'X-Gateway-Target' && h !== 'X-Gateway-Target-Domain');
       }
     }
 
@@ -780,6 +788,11 @@ function buildCaddyConfig(injectedRoutes, options = {}) {
     // http.gw.internal. The LAN side scheme stays the gateway's business.
     if (reverseProxy.handler === 'reverse_proxy' && gatewayEp && gatewayEp.tls) {
       reverseProxy.transport = { protocol: 'http', tls: caddyTls(gatewayEp) };
+      // With a TLS transport Caddy sends the upstream address as Host; the
+      // contract (§6.2) wants the route's domain there (the target sees it).
+      reverseProxy.headers = reverseProxy.headers || {};
+      reverseProxy.headers.request = reverseProxy.headers.request || {};
+      reverseProxy.headers.request.set = { ...(reverseProxy.headers.request.set || {}), Host: ['{http.request.hostport}'] };
     }
 
     if (route.backend_https && route.target_kind !== 'gateway') {
@@ -1072,7 +1085,15 @@ function buildCaddyConfig(injectedRoutes, options = {}) {
   // Alias FQDNs (§A) are hostnames of their own for Caddy: they join the
   // subjects right after their primary name.
   const aliasSubjects = Object.values(caddyRoutes).flatMap(s => (Array.isArray(s._aliasFqdns) ? s._aliasFqdns : []));
-  const tlsDomains = [...new Set([...Object.keys(caddyRoutes), ...aliasSubjects, ...portalHosts, ...vpnOnlyHosts, gcHost].filter(Boolean))]
+  // L4 entries with TLS terminated by Caddy (l4_tls_mode=terminate) need a
+  // certificate for their domain too. Caddy only manages the names of the
+  // http app by itself, so names that are not also an HTTP route are put
+  // into tls.certificates.automate below — otherwise the listener has no
+  // certificate ("no certificate available") and never asks the CA.
+  const l4TlsDomains = [...new Set(l4Routes
+    .filter(r => r.enabled && r.l4_tls_mode === 'terminate' && r.domain)
+    .map(r => String(r.domain).toLowerCase()))];
+  const tlsDomains = [...new Set([...Object.keys(caddyRoutes), ...aliasSubjects, ...portalHosts, ...vpnOnlyHosts, gcHost, ...l4TlsDomains].filter(Boolean))]
     .filter(d => !pausedSet.has(String(d).toLowerCase()));
   // Names below the zone of the device names (internal routes, home./server.<zone>)
   // never ask Let's Encrypt themselves: the wildcard covers them
@@ -1084,6 +1105,11 @@ function buildCaddyConfig(injectedRoutes, options = {}) {
   } catch (err) { logger.warn({ err: err.message }, 'vpn names: zone unavailable'); }
   const tlsConfig = buildTlsAutomation(tlsDomains, { ...config.caddy, email: effectiveAcmeEmail() }, [...forceInternal, ...zoneHosts]);
   if (tlsConfig) caddyConfig.apps.tls = tlsConfig;
+  const httpNames = new Set(Object.keys(caddyRoutes).map(d => String(d).toLowerCase()));
+  const l4Automate = l4TlsDomains.filter(d => !httpNames.has(d) && !pausedSet.has(d));
+  if (tlsConfig && l4Automate.length > 0) {
+    tlsConfig.certificates = { ...(tlsConfig.certificates || {}), automate: [...new Set([...((tlsConfig.certificates && tlsConfig.certificates.automate) || []), ...l4Automate])] };
+  }
   // Wildcard certificate of the VPN zone (services/vpnCert.js): its own
   // policy with the DNS challenge, first in the list; the names under the zone
   // that Caddy serves leave the other policies and get the wildcard from the
