@@ -1,0 +1,176 @@
+# CON10ER-Integration: Schnittstellenvertrag
+
+Status: Entwurf V0 (15.12.2026), verbindlich für GateControl-Server, gatecontrol-gateway (Container-Profil) und CON10ER 0.3.0. Wer davon abweicht, ändert zuerst dieses Dokument, in allen drei Repositories gleich (Kopie in CON10ER: `docs/gatecontrol-vertrag.md`).
+
+Hintergrund: CON10ER (selbst gehostete Container-Verwaltung) nutzt GateControl optional als öffentlichen Eingang. Pro CON10ER-Host läuft ein schlankes Container-Gateway aus der Codebasis des Home-Gateways (`GC_PROFILE=container`). CON10ER verwaltet seine Routen deklarativ über eine eigene API mit eigenem Token-Scope.
+
+## 1. Entscheidungen
+
+| # | Entscheidung |
+|---|---|
+| E1 | **Keine eigene Lizenzfunktion.** Es gelten die vorhandenen Lizenzwerte (`api_tokens`, `http_routes`, `l4_routes`, `gateway_peers`, `gateway_http_targets`, `gateway_tcp_routing`, `route_auth`, …). Container-Gateways zählen als `gateway_peers`. Ohne `api_tokens` kann kein Integrations-Token angelegt werden. |
+| E2 | Eine CON10ER-Installation verbindet sich mit **genau einem** GateControl-Server. Ein GateControl-Server kann **mehrere** CON10ER-Installationen bedienen. Getrennt wird über die Installations-ID. |
+| E3 | Zertifikate: Caddy-ACME **pro Hostname** (HTTP-01/TLS-ALPN) wie bei jeder Route. Keine Wildcards, kein DNS-01 für Routen in diesem Schritt. |
+| E4 | Pfad-Routen werden geliefert (Abschnitt 5.3). |
+| E5 | Eigentum: Domain, Ziel, Typ, Ports, Ein/Aus und `external_enabled` gehören CON10ER und sind in GateControl gesperrt. Schutz (Route-Login, WAF, IP/Geo-Filter über die Oberfläche, Rate-Limit, Bot-Blocker, mTLS, Header) gehört GateControl; CON10ER liest ihn nur und verlinkt. |
+| E6 | Ein Hostname oder L4-Port, den es in GateControl bereits (manuell oder durch eine andere Installation) gibt, wird **nicht** übernommen. Die Antwort meldet einen Konflikt. |
+| E7 | Kopplung automatisch über das Integrations-Token, kein manueller Code in CON10ER. |
+| E8 | Die Gateway-Version bestimmt CON10ER (Image per Digest gepinnt). GateControl stößt bei Container-Gateways kein Self-Update an; `selfUpdate` antwortet „managed“. |
+| E9 | Basic Auth mit mehreren Benutzern entfällt. CON10ER kennt nur den Schalter „Routen-Login“, der in GateControl `route_auth` aktiviert; die Anmeldemethode stellt man in GateControl ein. |
+
+## 2. Begriffe
+
+| Begriff | Bedeutung |
+|---|---|
+| Installation | Eine CON10ER-Instanz, ID `installation_id` (UUID, von CON10ER erzeugt, stabil). |
+| Integrations-Token | `gc_…`-Token mit Scope `integration`, angelegt von einer Admin-Sitzung in GateControl. Bindet sich beim ersten `POST /register` an genau eine Installation. |
+| Container-Gateway | Gateway-Peer mit `gateway_meta.kind='container'`, `managed_by=<installation_id>`, `external_ref=<CON10ER-Environment-ID>`. |
+| Modus / `transport` | `tunnel` (WireGuard, ausgehend vom Gateway), `direct` (GateControl → mTLS auf einen Port des Hosts), `local` (GateControl und Gateway auf derselben Maschine, Netz `con10er-gc`). |
+| Verwaltete Route | Route mit `managed_by=<installation_id>` und `external_ref=<CON10ER-Routen-ID>`. |
+
+## 3. Versionen
+
+- `api_level`: **1**. CON10ER verlangt `api_level >= 1` und lehnt höhere Hauptlevel nicht ab, solange `api_level_min <= 1`.
+- GateControl liefert in `GET info` beides: `api_level` (aktuell) und `api_level_min` (ältester noch unterstützter).
+- Container-Gateway: Image `ghcr.io/callmetechie/gatecontrol-gateway-container:<version>`; Mindestversion für api_level 1: die erste Version mit Container-Profil (wird beim Release eingetragen).
+
+## 4. Integrations-API (GateControl)
+
+Basis: `<server_url>/api/v1/integrations/con10er`. Authentifizierung: `Authorization: Bearer gc_…` mit Scope `integration` (oder `full-access`, dann **ohne** Bindung; nur für Tests). Jede Anfrage außer `register` und `info` trägt `X-Con10er-Installation: <installation_id>`; passt sie nicht zur Bindung des Tokens → 403 `installation_mismatch`.
+
+Fehlerformat überall: `{"ok":false,"error":{"code":"<code>","message":"<Text>","field":"<optional>"}}`, Erfolg `{"ok":true, …}`.
+
+| Code | HTTP | Bedeutung |
+|---|---|---|
+| `unauthorized` | 401 | Token fehlt/ungültig |
+| `forbidden_scope` | 403 | Scope reicht nicht |
+| `installation_mismatch` | 403 | Token gehört zu anderer Installation |
+| `license_limit` | 402 | Lizenzwert erreicht/fehlt; `field` nennt den Lizenzschlüssel |
+| `conflict_domain` | 409 | Hostname gehört manuell oder fremd |
+| `conflict_port` | 409 | L4-Port belegt |
+| `locked_field` | 409 | (nur GateControl-Oberfläche/API) Feld gehört CON10ER |
+| `invalid` | 400 | Validierung; `field` gesetzt |
+| `not_found` | 404 | |
+| `gateway_offline` | 503 | Gateway nicht erreichbar (nur bei synchronen Aufrufen) |
+
+### 4.1 `POST /register`
+Body `{"installation_id":"<uuid>","name":"con10er.example.de","con10er_version":"0.3.0"}`. Bindet das Token (idempotent für dieselbe ID; andere ID → 403 `installation_mismatch`). Antwort `{"ok":true,"installation_id":"…"}`.
+
+### 4.2 `GET /info`
+```json
+{"ok":true,
+ "gatecontrol_version":"1.350.0","api_level":1,"api_level_min":1,
+ "server_url":"https://gc.example.de",
+ "public_ipv4":"203.0.113.5","public_ipv6":"2001:db8:5::5",
+ "wireguard_port":51820,
+ "installation_id":"…|null",
+ "license":{"plan":"pro","api_tokens":true,"http_routes":{"used":12,"limit":100},
+   "l4_routes":{"used":2,"limit":20},"gateway_peers":{"used":5,"limit":10},
+   "gateway_tcp_routing":true,"route_auth":true,"waf":true},
+ "capabilities":["transport-tunnel","transport-direct","transport-local","path-routes"],
+ "acme":{"email":"admin@example.de","staging":false},
+ "ui_url":"https://gc.example.de"}
+```
+`limit: -1` = unbegrenzt.
+
+### 4.3 Gateways
+- `GET /gateways` → `{"ok":true,"gateways":[Gateway…]}` (nur eigene Installation).
+- `POST /gateways` Body `{"external_ref":"env-12","name":"srv-hetzner-01","transport":"direct","endpoint":{"host":"198.51.100.44","port":8443}}` (`endpoint` nur bei `direct`, Pflicht). Antwort `{"ok":true,"gateway":Gateway,"pairing":{"code":"…","expires_at":"ISO"}}`. Gibt es für `external_ref` schon ein Gateway → 200 mit dem bestehenden und einem **neuen** Kopplungscode.
+- `PATCH /gateways/:id` Body `{"transport":…, "endpoint":…, "name":…}` → Gateway. Wechsel des Transports invalidiert WireGuard-Peer bzw. Zertifikat; das Gateway erhält die Änderung per Config-Pull und schreibt sich neu ein (Abschnitt 6.3).
+- `DELETE /gateways/:id` → löscht Gateway **und** alle verwalteten Routen, die es als Ziel haben.
+
+`Gateway`:
+```json
+{"id":17,"external_ref":"env-12","name":"srv-hetzner-01","transport":"direct",
+ "endpoint":{"host":"198.51.100.44","port":8443},
+ "paired":true,"alive":true,"last_seen":"ISO","version":"1.60.0",
+ "capabilities":["profile-container","docker-dns","transport-direct","path-routes"],
+ "networks":["shop-prod_default","con10er-gc"],"local_address":null,
+ "tunnel_ip":"10.8.0.17|null","route_count":4,"config_hash":"…"}
+```
+
+**Kopplung**: CON10ER löst den Code selbst über den vorhandenen öffentlichen Endpunkt ein: `POST /api/v1/gateway/pair` mit `{"code":"…","profile":"container"}`. Die Antwort ist die `gateway.env` (wie heute, plus `GC_PROFILE=container`, `GC_TRANSPORT=<transport>`, `GC_DIRECT_PORT=<port>` bei direct). Bei `tunnel` enthält sie wie heute WireGuard-Schlüssel und Tunnel-IP; bei `direct`/`local` **keine** WireGuard-Werte. CON10ER legt die Datei verschlüsselt ab und schreibt sie per Docker-Archive-API nach `/config/gateway.env` ins Volume des Gateways (nie als Umgebungsvariable).
+
+### 4.4 Routen (deklarativ)
+`PUT /routes` Body:
+```json
+{"routes":[RouteSpec…]}
+```
+Ersetzt die **gesamte** Menge der verwalteten Routen dieser Installation: fehlende anlegen, abweichende ändern, nicht mehr genannte löschen. Alles in **einem** Caddy-Abgleich mit Rollback. Routen mit Konflikt werden ausgelassen, die anderen trotzdem angewendet (kein Alles-oder-nichts). Antwort:
+```json
+{"ok":true,"config_hash":"…","results":[
+ {"external_ref":"r-41","id":301,"status":"applied|unchanged|conflict|error",
+  "error":{"code":"conflict_domain","message":"…"}|null,
+  "tls":{"status":"pending|valid|error|paused|none","not_after":"ISO|null"},
+  "ui_url":"https://gc.example.de/routes/301"}]}
+```
+`GET /routes` → `{"ok":true,"routes":[RouteState…]}`: RouteSpec plus `id`, `tls`, `ui_url` und nur lesbar `protection: {"route_auth":"password|email|totp|null","waf":bool,"ip_filter":bool,"rate_limit":bool,"bot_blocker":bool}`.
+
+`RouteSpec`:
+```json
+{"external_ref":"r-41","domain":"shop.example.de","type":"http","gateway_id":17,"enabled":true,
+ "http":{"target":{"host":"shop-prod-web-1","port":8080},
+   "paths":[{"prefix":"/api","target":{"host":"shop-prod-api-1","port":3000},"strip_prefix":false}],
+   "backend_https":false,"https_redirect":true,"hsts":true,"max_body_mb":0,
+   "route_login":false,"ip_allow":["198.51.100.0/24"]},
+ "l4":null}
+```
+L4: `"type":"l4","http":null,"l4":{"protocol":"tcp","listen_port":2222,"target":{"host":"git-ssh-1","port":22}}`. `udp` nur bei `transport=tunnel`, sonst `invalid`.
+
+Abbildung in GateControl: `domain`; `route_type`; `target_kind='gateway'`, `target_peer_id=gateway_id`, `target_lan_host/port=target`; `external_enabled=1` immer; `https_enabled=https_redirect`; `hsts_enabled`; `max_body_mb`; `backend_https`; `route_auth_enabled=route_login` (Methode in GateControl, Standard Passwort); `ip_filter` Whitelist aus `ip_allow` (leer = aus); `l4_listen_port`; neue Spalte `paths` (JSON). Verwaltete Routen werden **keiner Domain-Zone automatisch zugeordnet** (`hosts.assignRoute`/`domainZones.applyGateway` überspringen `managed_by IS NOT NULL`).
+
+Validierung: `domain` gültiger FQDN, eindeutig über alle Routen; `paths[].prefix` beginnt mit `/`, ohne `..`, max. 32 Einträge, eindeutig; `target.host` `[a-zA-Z0-9._-]{1,253}`, `port` 1–65535; `listen_port` 1–65535 und nicht in der Sperrliste (22, 80, 443, 51820, Admin-Ports von GateControl).
+
+Domain-Prüfung (`routeDomainPolicy`): Für verwaltete Routen gilt statt der Basisdomain-Prüfung: Der **Hostname selbst** (A/AAAA) zeigt auf `public_ipv4`/`public_ipv6` **oder** es gibt einen TXT `_gatecontrol-challenge.<domain>` mit dem Wert `gc-verify=<installation_id>`. Schlägt sie fehl → `status:"error"`, `code:"invalid"`, `field:"domain"`, Route wird nicht angelegt. (`?skip_dns_check=1` nur mit Scope `full-access`, für Tests.)
+
+### 4.5 Zertifikate und Log
+- `GET /certificates` → `{"ok":true,"certificates":[{"domain":"…","status":"valid|pending|error|paused","issuer":"Let's Encrypt","not_after":"ISO","error":"…|null","last_attempt":"ISO"}]}` (nur Domains der Installation; Quelle `tlsGuard`).
+- `POST /certificates/:domain/retry` → `{"ok":true}`.
+- `GET /access-log?since=ISO&limit=200` → `{"ok":true,"entries":[{"ts":"ISO","domain":"…","path":"/…","status":200,"method":"GET","duration_ms":12,"client_ip":"…","gateway_id":17}]}` (nur Domains der Installation, max. 1000).
+
+## 5. Gateway-Konfiguration (Config-Pull)
+
+### 5.1 Zusätzliche Felder in `GET /api/v1/gateway/config` für Container-Gateways
+```json
+{"transport":"direct","direct":{"port":8443},"profile":"container", …bisherige Felder…}
+```
+Die Routeneinträge behalten ihr Format; HTTP-Einträge bekommen optional `paths` (5.3). `config_hash` umfasst die neuen Felder (Paket `@callmetechie/gatecontrol-config-hash`; falls es Felder generisch hasht, reicht das; sonst neue Version mit `paths`).
+
+### 5.2 Docker-DNS-Ziele und Host-Guard (Gateway)
+Ziele sind Namen, die der Docker-Resolver `127.0.0.11` auflöst (Containername `<projekt>-<dienst>-<n>` oder Alias). Vor jeder Verbindung prüft das Gateway: Die **aufgelöste** IP liegt in einem Subnetz eines eigenen Interfaces (Netze werden nachträglich angehängt: Liste bei jedem Aufruf frisch, höchstens 5 s gecacht). Sonst 502 und Log `target_outside_attached_networks`. Loopback, Link-Local, Metadaten-IP und das Netz `con10er-gc` (außer im Modus local für die API) sind immer gesperrt.
+
+### 5.3 Pfad-Routen
+HTTP-Eintrag: `"paths":[{"prefix":"/api","target_host":"…","target_port":3000,"strip_prefix":false}]`. Das Gateway wählt den **längsten passenden Präfix** (Segmentgrenze: `/api` passt auf `/api` und `/api/x`, nicht auf `/apix`), sonst das Standardziel. Caddy bleibt bei einer Route pro Domain. `strip_prefix:true` entfernt den Präfix vor der Weiterleitung.
+
+## 6. Transporte
+
+### 6.1 tunnel
+Wie das Home-Gateway, nur im Bridge-Netz: wireguard-go im eigenen Netz-Namespace, Rechte nur `NET_ADMIN` + `/dev/net/tun`. Caddy → `<tunnel_ip>:<proxy_port>`, L4 → `<tunnel_ip>:<listen_port>`, Push → `<tunnel_ip>:<api_port>`.
+
+### 6.2 direct (mTLS)
+- **Gateway-CA** in GateControl (eigener Schlüssel, `data/gateway-ca/`, ECDSA P-256, 10 Jahre). Daraus: ein **Client-Zertifikat für GateControl** (Caddy und `mgmtCall`) und pro Gateway ein **Server-Zertifikat**.
+- Das Gateway erzeugt beim ersten Start seinen Schlüssel selbst und holt sein Zertifikat mit `POST /api/v1/gateway/cert` (Auth `gc_gw_…`, Body `{"csr":"PEM"}` → `{"cert":"PEM","ca":"PEM","not_after":"ISO"}`), Laufzeit 90 Tage, Erneuerung ab 30 Tagen Rest. Der Schlüssel verlässt das Gateway nie.
+- Listener `:<GC_DIRECT_PORT>` (Standard 8443) TLS 1.3, **Pflicht-Client-Zertifikat** der Gateway-CA mit CN `gatecontrol`. SNI-Demultiplex:
+  - `http.gw.internal` → HTTP-Proxy (Host-Header = Routen-Domain)
+  - `api.gw.internal` → Verwaltungs-API (`config-changed`, `status`, `probe`)
+  - `l4-<routeId>.gw.internal` → TCP-Weiterleitung zum Ziel der L4-Route
+- GateControl: Caddy `reverse_proxy` mit `transport.http.tls` (Client-Zertifikat, Root = Gateway-CA, `server_name` wie oben); L4 per caddy-l4 Upstream mit TLS und SNI. **Kein** WireGuard-Peer. Alle Stellen, die bisher die Tunnel-IP als Gateway-Adresse nutzen, laufen über `gatewayEndpoint(peerId)` → `{scheme, host, port, tls}`.
+- UDP: nicht unterstützt.
+
+### 6.3 local
+Gateway im Docker-Netz `con10er-gc` (von CON10ER angelegt), Klartext. Es meldet im Herzschlag `local_address` (seine IP in `con10er-gc`). GateControl (Caddy im Host-Netz) wählt `http://<local_address>:<proxy_port>` und für L4 `<local_address>:<listen_port>` direkt an; Push ebenso. Nur erlaubt, wenn `local_address` in einem privaten Netz liegt. Kein Zertifikat, kein WireGuard.
+
+### 6.4 Gemeinsam
+Richtung Gateway → GateControl in allen Modi: HTTPS an `GC_SERVER_URL` mit `gc_gw_…`-Token (Config-Pull 300 s, `config/check`, Herzschlag 30 s, `rekey`). Herzschlag-Zusatzfelder: `profile`, `transport`, `networks` (Namen), `local_address`, `capabilities` (`profile-container`, `docker-dns`, `transport-direct`, `transport-local`, `path-routes`).
+
+## 7. Container-Gateway (Image)
+- `GC_PROFILE=container` startet nur den Kern (Config, Sync, Proxy HTTP/TCP/UDP, API, Herzschlag, Rekey, Selbsttest). Keine Heimnetz-Module.
+- Image `gatecontrol-gateway-container`, node:alpine, `wireguard-go` + `wireguard-tools`, nicht root (Modus tunnel: root im Container nur für `wg`, dann Rechte abgeben ist erlaubt).
+- Volumes: `/config` (gateway.env, Schlüssel, Zertifikat), sonst `read_only`.
+- Ports im Container: `proxy_port` 8080 (HTTP), `api_port` 9876, `GC_DIRECT_PORT` 8443. CON10ER veröffentlicht nur im Modus direct den Port 8443 auf dem Host.
+- Healthcheck: `GET /api/status` auf `api_port` (lokal), liefert `{"ok":true,"transport":"…","paired":bool,"server_reachable":bool,"version":"…"}`.
+
+## 8. Tests (Vertragstests)
+- GateControl: API-Tests für Scope-Grenzen (fremde Installation → 403), Konflikte, gesperrte Felder (409 `locked_field` in der normalen Routen-API für verwaltete Routen), `PUT /routes` idempotent (zweiter Aufruf → alle `unchanged`).
+- Gateway: Router (längster Präfix), Host-Guard (169.254.169.254, 127.0.0.1, Host-IP abgelehnt), SNI-Demux, mTLS ohne/mit falschem Zertifikat abgelehnt.
+- CON10ER: httptest-Mock dieses Vertrags, Abgleich-Diff, Modus-Vorschlag.
