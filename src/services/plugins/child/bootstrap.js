@@ -1442,6 +1442,14 @@ async function handleCall(method, payload) {
       // /api/v1/client/rdp* — { op, id, query, body, user, ip } → { handled: false } | { status, body, credential? } | { guac }
       if (typeof plugin.clientFacade !== 'function') return { handled: false };
       return (await plugin.clientFacade(payload, gc)) || { handled: false };
+    case 'connectFromGateway': {
+      // optional (homeTargets, since 1.351.0): "Im Smart Home einbinden" on a GateControl gateway assigned a route to
+      // the plugin's target — { target, index, name, unlocked } → { ok, gateway?, counts?, code? }. Without the hook
+      // { supported: false }: the host then asks the administrator to connect in the plugin (feature test of the host)
+      if (typeof plugin.connectFromGateway !== 'function') return { supported: false };
+      const out = await plugin.connectFromGateway(payload, gc);
+      return Object.assign({}, out && typeof out === 'object' ? out : { ok: false }, { supported: true });
+    }
     case 'legacyImport':
       // built-in data handed over once by the host (first-party plugins only, src/services/plugins/legacy.js)
       if (typeof plugin.legacyImport !== 'function') throw new Error('this plugin cannot import built-in data');

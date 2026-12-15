@@ -12,9 +12,17 @@
 //   connectSmarthome(id)   "Im Smart Home einbinden": an internal HTTP route to
 //                          the gateway itself (127.0.0.1:8090, deCONZ/Phoscon)
 //                          assigned to the Smart Home plugin's access target
-//                          "gateway" — both idempotent. The deCONZ API key is
-//                          then fetched by the plugin (Phoscon "Gateway
-//                          entsperren").
+//                          "gateway" — both idempotent; a route created here
+//                          goes again when the assignment fails. Empty places
+//                          and deleted routes in the plugin's list are left as
+//                          they are (other plugin gateways keep their index).
+//   linkSmarthome(id, …)   then (since 1.351.0) the plugin's hook
+//                          connectFromGateway: it fetches the deCONZ API key
+//                          (the route unlocked deCONZ for 60 s before) and
+//                          creates — or updates — its gateway with the name of
+//                          this GateControl gateway. A plugin without the hook
+//                          (older version): the administrator connects in the
+//                          plugin ("Phoscon verbinden"), as before.
 //
 // Nothing here returns tokens or the gateway.env.
 
@@ -201,9 +209,18 @@ async function connectSmarthome(peerId, opts = {}) {
   if (!plugin) throw new WizardError('plugin_missing', 409);
   if (!decl) throw new WizardError('plugin_no_target', 409);
 
+  if (plugin.enabled === false) throw new WizardError('plugin_disabled', 409);
+
   const license = require('./license');
   const db = getDb();
+  const targets = require('./plugins/targets');
+  const max = decl.multiple ? 32 : 1;
   let route = findDeconzRoute(row.id, row.lan_ip);
+  // a free place is checked before a route is created (a full list left a route behind before 1.351.0)
+  const assignedAt = (rid) => (targets.assignments(plugin.id)[SMARTHOME_TARGET] || []).findIndex((a) => a && a.kind === 'route' && a.routeId === rid);
+  if ((!route || assignedAt(route.id) < 0) && (targets.assignments(plugin.id)[SMARTHOME_TARGET] || []).length >= max) {
+    throw new WizardError('plugin_targets_full', 409, route ? { route_id: route.id } : {});
+  }
   let created = false;
   if (!route) {
     const httpCount = db.prepare("SELECT COUNT(*) AS n FROM routes WHERE route_type = 'http' OR route_type IS NULL").get().n;
@@ -236,18 +253,27 @@ async function connectSmarthome(peerId, opts = {}) {
     created = true;
   }
 
-  const targets = require('./plugins/targets');
   const list = (targets.assignments(plugin.id)[SMARTHOME_TARGET] || []).slice();
   let index = list.findIndex((a) => a && a.kind === 'route' && a.routeId === route.id);
   let assignedNow = false;
   if (index < 0) {
-    if (list.length >= (decl.multiple ? 32 : 1)) throw new WizardError('plugin_targets_full', 409, { route_id: route.id });
+    // appended: an empty place (a deleted route) is never reused — a plugin gateway may still point at it
     list.push({ kind: 'route', routeId: route.id });
-    const out = targets.assign(plugin, SMARTHOME_TARGET, list);
+    let out;
+    try {
+      out = targets.assign(plugin, SMARTHOME_TARGET, list);
+    } catch (err) {
+      // the route and the assignment belong together: a route created for it goes again
+      if (created) {
+        try { await require('./routes').remove(route.id); } catch (e) { logger.warn({ err: e.message, routeId: route.id }, 'removing the route of a failed Smart Home link failed'); }
+      }
+      if (err instanceof targets.TargetError) { logger.info({ code: err.code, peerId }, 'Smart Home access target not set'); throw new WizardError('target_failed', 409); }
+      throw err;
+    }
     index = out.length - 1;
     assignedNow = true;
     try {
-      require('./plugins/registry').addLog(plugin.id, 'info', `access target "${SMARTHOME_TARGET}" set by an administrator (gateway assistant): ${out.map(targets.display).join(', ')}`);
+      require('./plugins/registry').addLog(plugin.id, 'info', `access target "${SMARTHOME_TARGET}" set by an administrator (gateway assistant): ${out.map((a) => targets.display(a)).join(', ')}`);
     } catch (err) { logger.debug({ err: err.message }, 'plugin log write failed'); }
     require('./activity').log('plugin_target_changed', `Plugin "${plugin.name}": access target "${SMARTHOME_TARGET}" assigned`, {
       source: 'admin', ipAddress: opts.ip || null, severity: 'info',
@@ -261,6 +287,63 @@ async function connectSmarthome(peerId, opts = {}) {
   };
 }
 
+// what the plugin's hook answers (code) → the error of "Im Smart Home einbinden" (gwiz.err.<code>)
+const LINK_ERRORS = {
+  DECONZ_LINK_BUTTON_NOT_PRESSED: 'smarthome_key',
+  DECONZ_NO_KEY: 'smarthome_key',
+  DECONZ_UNREACHABLE: 'smarthome_unreachable',
+  DECONZ_BAD_RESPONSE: 'smarthome_unreachable',
+  SMARTHOME_NO_TARGET: 'smarthome_unreachable',
+  SMARTHOME_TARGET_DENIED: 'smarthome_unreachable',
+};
+const LINK_TIMEOUT_MS = 60000;
+
+/**
+ * Second half of "Im Smart Home einbinden" (since 1.351.0): the Smart Home plugin connects its gateway
+ * for the access target `index` itself (hook connectFromGateway — API key from deCONZ, its gateway
+ * created or updated with `name`, a first sync).
+ * @returns {Promise<{state:'connected', gateway:{id,name,created}, counts:object}|{state:'manual'}>}
+ *          manual: the plugin has no hook (an older version) — "Phoscon verbinden" in the plugin
+ * @throws {WizardError} plugin_not_running, smarthome_key, smarthome_unreachable, smarthome_failed
+ */
+async function linkSmarthome(peerId, { index, unlocked } = {}) {
+  const row = gatewayRow(peerId);
+  if (!row) throw new WizardError('not_found', 404);
+  const { plugin } = smarthomePlugin();
+  if (!plugin) throw new WizardError('plugin_missing', 409);
+  const runtime = require('./plugins/runtime');
+  let out;
+  try {
+    out = await runtime.call(plugin.id, 'connectFromGateway', { target: SMARTHOME_TARGET, index, name: row.name, unlocked: !!unlocked }, LINK_TIMEOUT_MS);
+  } catch (err) {
+    if (err && err.code === 'ERR_NOT_RUNNING') throw new WizardError('plugin_not_running', 409);
+    logger.warn({ err: err && err.message, peerId }, 'Smart Home plugin could not connect the gateway');
+    throw new WizardError('smarthome_failed', 502);
+  }
+  if (!out || out.supported === false) return { state: 'manual' };
+  if (out.ok !== true) {
+    const code = out && typeof out.code === 'string' ? out.code : '';
+    const mapped = LINK_ERRORS[code] || (/^DECONZ_HTTP_/.test(code) ? 'smarthome_unreachable' : 'smarthome_failed');
+    logger.info({ peerId, code: code.slice(0, 60) }, 'Smart Home plugin did not connect the gateway');
+    throw new WizardError(mapped, 502);
+  }
+  const g = out.gateway && typeof out.gateway === 'object' ? out.gateway : {};
+  const counts = {};
+  for (const [k, v] of Object.entries(out.counts && typeof out.counts === 'object' ? out.counts : {})) {
+    if (/^[a-z_]{1,20}$/.test(k) && Number.isInteger(v) && v >= 0) counts[k] = v;
+  }
+  try {
+    require('./activity').log('smarthome_gateway_linked', `Gateway "${row.name}" connected in the Smart Home plugin`, {
+      source: 'admin', severity: 'info', details: { gateway: row.id, plugin: plugin.id, index, created: g.created === true },
+    });
+  } catch { /* best effort */ }
+  return {
+    state: 'connected',
+    gateway: { id: Number.isInteger(g.id) ? g.id : null, name: typeof g.name === 'string' ? g.name.slice(0, 100) : row.name, created: g.created === true },
+    counts,
+  };
+}
+
 /** Whether the gateway ever reported (for the client: a re-download then breaks a running gateway). */
 function everConnected(peerId) {
   const row = gatewayRow(peerId);
@@ -269,5 +352,5 @@ function everConnected(peerId) {
 
 module.exports = {
   SMARTHOME_PLUGIN, SMARTHOME_TARGET, HARDWARE_MIN_VERSION, WizardError,
-  setupStatus, connectSmarthome, findDeconzRoute, suggestDeconzDomain, everConnected, gatewayRow,
+  setupStatus, connectSmarthome, linkSmarthome, findDeconzRoute, suggestDeconzDomain, everConnected, gatewayRow,
 };

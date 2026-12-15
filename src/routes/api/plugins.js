@@ -325,7 +325,7 @@ router.get('/:id/targets', (req, res) => {
   res.json({
     ok: true,
     declared: targets.declared(p).map((t) => ({ id: t.id, label: loc(t.label, l), protocols: t.protocols, multiple: t.multiple,
-      assigned: (as[t.id] || []).map((a) => ({ ...a, display: targets.display(a) })) })),
+      assigned: (as[t.id] || []).map((a) => ({ ...a, display: targets.display(a, l), ...(targets.isMissing(a) ? { missing: true } : {}) })) })),
     discovery: decl ? { udp: decl.udp, granted: targets.discoveryGranted(p.id) } : null,
     choices: targets.choices(),
   });
@@ -341,12 +341,12 @@ function setTarget(req, res, p, list, viaPage) {
     const out = targets.assign(p, String(req.params.target), list);
     const reg = require('../../services/plugins/registry');
     const how = viaPage ? 'set from the plugin’s page by an administrator' : 'set by an administrator';
-    reg.addLog(p.id, 'info', `access target "${req.params.target}" ${how}: ${out.map(targets.display).join(', ') || '—'}`);
+    reg.addLog(p.id, 'info', `access target "${req.params.target}" ${how}: ${out.map((a) => targets.display(a)).join(', ') || '—'}`);
     require('../../services/activity').log('plugin_target_changed', `Plugin "${p.name}": access target "${req.params.target}" ${out.length ? 'assigned' : 'removed'}${viaPage ? ' (on the plugin’s page)' : ''}`, {
       source: 'admin', ipAddress: req.ip, severity: 'info',
       details: { plugin: p.id, target: req.params.target, assigned: out, ...(viaPage ? { via: 'plugin_page' } : {}) },
     });
-    res.json({ ok: true, assigned: out.map((a) => ({ ...a, display: targets.display(a) })) });
+    res.json({ ok: true, assigned: out.map((a) => ({ ...a, display: targets.display(a, lang(req)) })) });
   } catch (e) {
     if (e instanceof targets.TargetError) return res.status(400).json({ ok: false, code: e.code, error: tr(req, 'plugins.err.target_' + e.code, tr(req, 'plugins.err.invalid', 'Invalid request')) });
     fail(req, res, e);
@@ -382,7 +382,7 @@ router.get('/:id/page-targets', (req, res) => {
   res.json({
     ok: true,
     targets: targets.declared(p).map((t) => ({ id: t.id, label: loc(t.label, l), protocols: t.protocols, multiple: t.multiple,
-      assigned: (as[t.id] || []).map((a, index) => ({ index, ...a, display: targets.display(a) })) })),
+      assigned: (as[t.id] || []).map((a, index) => ({ index, ...a, display: targets.display(a, l), ...(targets.isMissing(a) ? { missing: true } : {}) })) })),
     routes: ch.routes,
     peers: ch.peers,
   });
@@ -397,7 +397,8 @@ router.put('/:id/page-targets/:target', (req, res) => {
   const current = (targets.assignments(p.id)[String(req.params.target)] || []).filter((a) => a.kind === 'host').map((a) => JSON.stringify(a));
   for (const a of list) {
     const kind = a && typeof a === 'object' ? a.kind : null;
-    if (kind === 'route' || kind === 'peer') continue;
+    // 'none': an empty place (a deleted route) the page keeps so the later entries keep their index
+    if (kind === 'route' || kind === 'peer' || kind === 'none') continue;
     let same = false;
     if (kind === 'host') { try { same = current.includes(JSON.stringify(targets.normalise(a))); } catch { same = false; } }
     if (!same) return res.status(400).json({ ok: false, code: 'invalid_target', error: tr(req, 'plugins.err.target_invalid_target', 'Invalid request') });
@@ -487,6 +488,21 @@ router.post('/:id/legacy/import', async (req, res) => {
     }
     fail(req, res, e);
   }
+});
+
+// "Alte Daten nicht mehr anbieten": the banner of the built-in data goes for good; the data stay untouched
+router.post('/:id/legacy/dismiss', (req, res) => {
+  const p = pluginParam(req, res);
+  if (!p) return;
+  if (!req.body || req.body.confirm !== true) return res.status(400).json({ ok: false, code: 'invalid', error: tr(req, 'plugins.err.invalid', 'Invalid request') });
+  try {
+    if (!legacy.defOf(p.id)) return res.status(404).json({ ok: false, code: 'not_found', error: tr(req, 'plugins.err.not_found', 'Not found') });
+    legacy.dismiss(p.id);
+    require('../../services/activity').log('plugin_legacy_dismissed', `Plugin "${p.name}": built-in data no longer offered`, {
+      source: 'admin', ipAddress: req.ip, severity: 'info', details: { plugin: p.id },
+    });
+    res.json({ ok: true, legacy: legacy.status(plugins.get(p.id)) });
+  } catch (e) { fail(req, res, e); }
 });
 
 // ─── Media (plugin.json `media`, services/plugins/media.js) ─────

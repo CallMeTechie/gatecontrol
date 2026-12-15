@@ -676,7 +676,12 @@ router.post('/:id/compose', (req, res) => {
   res.send(text);
 });
 
-/** "Im Smart Home einbinden": internal route 127.0.0.1:8090 + Smart Home access target (idempotent). */
+/**
+ * "Im Smart Home einbinden" in one click: internal route 127.0.0.1:8090 + Smart Home access target
+ * (idempotent), deCONZ unlocked for 60 s, then (since 1.351.0) the plugin connects its gateway itself
+ * (gatewayWizard.linkSmarthome) → { ok, route, target, unlocked, smarthome: { state: 'connected', gateway,
+ * counts } | { state: 'manual' } }. Errors carry `code` (gwiz.err.<code>) and the translated `error`.
+ */
 router.post('/:id/smarthome', async (req, res) => {
   if (req.tokenAuth) return res.status(403).json({ ok: false, error: 'session_required' });
   const row = _gatewayIdOr404(req, res);
@@ -689,15 +694,16 @@ router.post('/:id/smarthome', async (req, res) => {
     // without the link button in Phoscon (a gateway without the function: nothing happens)
     let unlocked = false;
     try { unlocked = !!(await require('../../services/homeRadio').unlock(row.id)).accepted; } catch { unlocked = false; }
-    res.json({ ok: true, ...out, unlocked });
+    const smarthome = await wizard.linkSmarthome(row.id, { index: out.target.index, unlocked });
+    res.json({ ok: true, ...out, unlocked, smarthome });
   } catch (err) {
     if (err instanceof wizard.WizardError) {
       const key = 'gwiz.err.' + err.code;
       const msg = req.t(key);
-      return res.status(err.status).json({ ok: false, code: err.code, error: msg && msg !== key ? msg : req.t('common.error'), ...(err.feature ? { feature: err.feature } : {}) });
+      return res.status(err.status).json({ ok: false, code: err.code, error: msg && msg !== key ? msg : req.t('gwiz.err.generic'), ...(err.feature ? { feature: err.feature } : {}) });
     }
     logger.error({ error: err.message, peerId: row.id }, 'Smart Home link of gateway failed');
-    res.status(500).json({ ok: false, error: req.t('common.error') });
+    res.status(500).json({ ok: false, code: 'internal', error: req.t('gwiz.err.generic') });
   }
 });
 

@@ -71,6 +71,61 @@ describe('declared, unassigned', () => {
   });
 });
 
+describe('a deleted route keeps the places of the other assignments (1.351.0)', () => {
+  const list = () => targets.assignments('hello').device || [];
+  it('deleting a route turns its assignment into an empty place in place — later indices stay', async () => {
+    const gw = peer('Pi Flur', '10.8.0.41', 'gateway');
+    const a = route({ domain: 'alt.home.example', description: 'Altes Phoscon' });
+    const b = route({ domain: 'neu.home.example', target_kind: 'gateway', target_peer_id: gw, target_lan_host: '127.0.0.1', target_lan_port: 8090 });
+    await assign('device', [{ kind: 'route', routeId: a }, { kind: 'route', routeId: b }]).expect(200);
+    await require('../src/services/routes').remove(a);
+    assert.deepEqual(list(), [{ kind: 'none', routeId: a }, { kind: 'route', routeId: b }]);
+    // the plugin sees the place as missing, the other one unchanged at index 1
+    const mine = targets.listFor(plugins.get('hello')).find((t) => t.id === 'device').assigned;
+    assert.deepEqual(mine.map((x) => [x.index, !!x.missing]), [[0, true], [1, false]]);
+    assert.equal(mine[0].label, targets.display({ kind: 'none', routeId: a })); // the server's language
+    assert.equal(targets.display(list()[0], 'de'), `Route gelöscht (#${a})`);
+    assert.equal(targets.display(list()[0], 'en'), `Route deleted (#${a})`);
+    // a gateway route without a description: the gateway's name and the domain
+    assert.equal(mine[1].label, 'Pi Flur (neu.home.example)');
+    await assert.rejects(targets.resolve(plugins.get('hello'), 'device', 0, 'tcp', { port: 6444 }), (e) => e.code === 'unassigned');
+    const log = db.prepare("SELECT message FROM plugin_logs WHERE plugin_id = 'hello' AND message LIKE '%deleted — the place stays empty%'").get();
+    assert.ok(log, 'the plugin log says so');
+  });
+  it('the card shows the place with its text and saving the list again works (no unknown_route)', async () => {
+    const r = await agent.get(API + '/hello/targets').expect(200);
+    const dev = r.body.declared.find((d) => d.id === 'device');
+    assert.equal(dev.assigned[0].kind, 'none');
+    assert.equal(dev.assigned[0].missing, true);
+    assert.match(dev.assigned[0].display, /^Route (gelöscht|deleted) \(#\d+\)$/);
+    const pid = peer('Klima Flur', '10.8.0.42');
+    const strip = (x) => { const o = { ...x }; delete o.display; delete o.missing; return o; };
+    const out = await assign('device', dev.assigned.map(strip).concat([{ kind: 'peer', peerId: pid }])).expect(200);
+    assert.deepEqual(out.body.assigned.map((x) => x.kind), ['none', 'route', 'peer']);
+  });
+  it('a route assignment saved again after its route went (older pages) becomes the empty place, a new unknown route is refused', async () => {
+    const c = route({ domain: 'weg.home.example' });
+    await assign('device', [{ kind: 'route', routeId: c }]).expect(200);
+    db.prepare('DELETE FROM routes WHERE id = ?').run(c); // gone without routes.remove (an older server)
+    assert.equal(targets.display(list()[0], 'de'), `Route gelöscht (#${c})`);
+    const r = await assign('device', [{ kind: 'route', routeId: c }, { kind: 'host', host: 'klima.home.example' }]).expect(200);
+    assert.deepEqual(r.body.assigned[0], { kind: 'none', routeId: c, display: targets.display({ kind: 'none', routeId: c }, 'en') });
+    assert.equal((await assign('device', [{ kind: 'route', routeId: 999998 }]).expect(400)).body.code, 'unknown_route');
+  });
+  it('a route with a description is shown by it', () => {
+    const d = route({ domain: 'phoscon-pi.gc.internal', description: 'Phoscon/deCONZ – Pi Keller' });
+    assert.equal(targets.display({ kind: 'route', routeId: d }), 'Phoscon/deCONZ – Pi Keller (phoscon-pi.gc.internal)');
+  });
+  it('the plugin’s own page may keep an empty place', async () => {
+    // page-targets need permissions.network.assignTargets — hello has none: refused before any check
+    const r = await agent.put(API + '/hello/page-targets/device').set('X-CSRF-Token', csrf).send({ assigned: [{ kind: 'none' }] });
+    assert.equal(r.status, 403);
+    assert.deepEqual(targets.normalise({ kind: 'none', routeId: 5 }), { kind: 'none', routeId: 5 });
+    assert.deepEqual(targets.normalise({ kind: 'none', routeId: 'x' }), { kind: 'none' });
+    await assign('device', []).expect(200);
+  });
+});
+
 describe('assigned by the administrator', () => {
   it('the API lists declared targets and the routes/peers to choose from', async () => {
     const gw = peer('Gateway Wohnung', '10.8.0.20', 'gateway');
@@ -91,11 +146,11 @@ describe('assigned by the administrator', () => {
   it('a gateway route resolves to the companion proxy with X-Gateway-Target-Domain', async () => {
     const rid = db.prepare("SELECT id FROM routes WHERE domain = 'phoscon.home.example'").get().id;
     const r = await assign('gateway', [{ kind: 'route', routeId: rid }]).expect(200);
-    assert.equal(r.body.assigned[0].display, 'phoscon.home.example');
+    assert.equal(r.body.assigned[0].display, 'Gateway Wohnung (phoscon.home.example)');
     const ep = await targets.resolve(plugins.get('hello'), 'gateway', 0, 'http');
     assert.deepEqual({ scheme: ep.scheme, host: ep.host, port: ep.port, address: ep.address, headers: ep.headers },
       { scheme: 'http', host: '10.8.0.20', port: 8080, address: '10.8.0.20', headers: { 'x-gateway-target-domain': 'phoscon.home.example' } });
-    const act = db.prepare("SELECT message FROM activity_log WHERE event_type = 'plugin_target_changed'").get();
+    const act = db.prepare("SELECT message FROM activity_log WHERE event_type = 'plugin_target_changed' AND message NOT LIKE '%\"device\"%' ORDER BY id").get();
     assert.match(act.message, /gateway/);
   });
   it('end to end through the plugin: a direct HTTP route goes to its backend', async (t) => {

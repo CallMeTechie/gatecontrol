@@ -141,7 +141,7 @@ describe('the signed first-party plugin', () => {
 
   it('is offered the import of the built-in data', async () => {
     const r = await agent.get(`${API}/${ID}/legacy`).expect(200);
-    assert.deepEqual({ ...r.body.legacy, counts: undefined }, { dataset: 'smarthome', eligible: true, reason: null, available: true, counts: undefined, imported: null, running: true });
+    assert.deepEqual({ ...r.body.legacy, counts: undefined }, { dataset: 'smarthome', eligible: true, reason: null, available: true, counts: undefined, imported: null, running: true, dismissed: false });
     const other = await agent.get(`${API}/hello-none/legacy`).expect(404);
     assert.equal(other.body.code, 'not_found');
   });
@@ -161,7 +161,7 @@ describe('the signed first-party plugin', () => {
     assert.deepEqual(Object.keys(snap).sort(), ['dataset', 'exportedAt', 'gateways', 'owners', 'resources', 'rules', 'schema']);
     assert.deepEqual(snap.gateways.map((g) => [g.id, g.name, g.enabled, g.api_key, g.target && g.target.index]),
       [[1, 'Wohnung', true, SECRET_KEY, 0], [2, 'Garten', false, null, 1]]);
-    assert.equal(snap.gateways[0].target.label, 'phoscon-a.example.com');
+    assert.equal(snap.gateways[0].target.label, 'GW (phoscon-a.example.com)', 'the gateway of the route and its domain');
     assert.ok(!('route_id' in snap.gateways[0]), 'route ids stay in the host');
     assert.deepEqual(snap.resources[0].capabilities, { on: true, bri: true, color: 'ct' });
     assert.deepEqual(snap.resources[0].state, { on: true, bri: 40 });
@@ -222,6 +222,18 @@ describe('the signed first-party plugin', () => {
   });
 
   const marker = () => db.prepare("SELECT value FROM settings WHERE key = 'plugins.legacy_imported.smarthome'").get();
+  it('"Alte Daten nicht mehr anbieten": needs a confirmation, hides the offer for good, touches no data', async () => {
+    await agent.post(`${API}/${ID}/legacy/dismiss`).set('X-CSRF-Token', csrf).send({}).expect(400);
+    const before = db.prepare('SELECT COUNT(*) AS c FROM smarthome_gateways').get().c;
+    const r = await agent.post(`${API}/${ID}/legacy/dismiss`).set('X-CSRF-Token', csrf).send({ confirm: true }).expect(200);
+    assert.equal(r.body.legacy.dismissed, true);
+    assert.equal((await agent.get(`${API}/${ID}/legacy`).expect(200)).body.legacy.dismissed, true);
+    assert.equal(db.prepare('SELECT COUNT(*) AS c FROM smarthome_gateways').get().c, before, 'the built-in data stay');
+    assert.equal((await agent.get(`${API}/${ID}/legacy`)).body.legacy.imported.runs, 2, 'the import record stays');
+    assert.ok(db.prepare("SELECT 1 FROM activity_log WHERE event_type = 'plugin_legacy_dismissed'").get());
+    assert.equal((await agent.post(`${API}/hello-none/legacy/dismiss`).set('X-CSRF-Token', csrf).send({ confirm: true })).status, 404);
+  });
+
   const noticeShown = async () => {
     const out = [];
     for (const url of ['/dashboard', '/settings/plugins']) out.push(/data-builtin-moved=/.test((await agent.get(url).expect(200)).text));
@@ -263,6 +275,7 @@ describe('the signed first-party plugin', () => {
     assert.equal(await runtime.waitRunning(ID), true);
     const st = (await agent.get(`${API}/${ID}/legacy`).expect(200)).body.legacy;
     assert.deepEqual([st.available, st.eligible, st.imported], [true, true, null], 'offered as not imported yet');
+    assert.equal(st.dismissed, false, '"Alles löschen" offers the old data again');
     assert.equal((await importNow().expect(200)).body.legacy.imported.runs, 1);
     await agent.post(`${API}/${ID}/uninstall`).set('X-CSRF-Token', csrf).send({ mode: 'wipe', confirm: 'Smart Home' }).expect(200);
     assert.deepEqual(legacy.pendingMoves(), []);

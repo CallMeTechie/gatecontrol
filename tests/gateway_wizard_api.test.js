@@ -325,9 +325,20 @@ describe('"Im Smart Home einbinden"', () => {
   let id;
   const registry = () => require('../src/services/plugins/registry');
   const targets = () => require('../src/services/plugins/targets');
+  // the plugin process (hook connectFromGateway, since 1.351.0) is stood in for: `hook` answers
+  const runtime = require('../src/services/plugins/runtime');
+  const realCall = runtime.call;
+  const calls = [];
+  let hook = () => ({ supported: true, ok: true, gateway: { id: 1, name: 'Pi Zigbee', created: true }, counts: { lights: 3, plugs: 1, sensors: 2 } });
   before(async () => {
     id = (await post('/api/v1/peers', { name: 'Pi Zigbee', is_gateway: true, platform: 'rpi' }).expect(201)).body.peer.id;
+    runtime.call = async (pid, method, payload) => {
+      if (method !== 'connectFromGateway') return realCall(pid, method, payload);
+      calls.push({ pid, payload });
+      return hook(payload);
+    };
   });
+  after(() => { runtime.call = realCall; });
   it('plugin not installed → 409 plugin_missing, no route created', async () => {
     const r = await post(`/api/v1/gateways/${id}/smarthome`).expect(409);
     assert.equal(r.body.code, 'plugin_missing');
@@ -345,6 +356,9 @@ describe('"Im Smart Home einbinden"', () => {
     assert.equal(r.body.target.index, 0);
     assert.equal(r.body.target.assigned_now, true);
     assert.equal(r.body.plugin_url, '/plugins/gatecontrol-smarthome');
+    // one click: the plugin connected its gateway with this gateway's name
+    assert.deepEqual(r.body.smarthome, { state: 'connected', gateway: { id: 1, name: 'Pi Zigbee', created: true }, counts: { lights: 3, plugs: 1, sensors: 2 } });
+    assert.deepEqual(calls.at(-1), { pid: 'gatecontrol-smarthome', payload: { target: 'gateway', index: 0, name: 'Pi Zigbee', unlocked: false } });
     const route = db.prepare('SELECT * FROM routes WHERE id = ?').get(r.body.route.id);
     assert.equal(route.domain, 'phoscon-zigbee.gc.internal');
     assert.equal(route.target_kind, 'gateway');
@@ -388,6 +402,75 @@ describe('"Im Smart Home einbinden"', () => {
   });
   it('without CSRF → 403', async () => {
     await agent.post(`/api/v1/gateways/${id}/smarthome`).send({}).expect(403);
+  });
+  it('an older plugin without the hook: route + assignment, then "Phoscon verbinden" in the plugin (state manual)', async () => {
+    hook = () => ({ supported: false });
+    const r = await post(`/api/v1/gateways/${id}/smarthome`).expect(200);
+    assert.deepEqual(r.body.smarthome, { state: 'manual' });
+  });
+  it('the plugin’s answers become codes with clear messages (key, unreachable, not running, other)', async () => {
+    hook = () => ({ supported: true, ok: false, code: 'DECONZ_LINK_BUTTON_NOT_PRESSED' });
+    let r = await post(`/api/v1/gateways/${id}/smarthome`).expect(502);
+    assert.equal(r.body.code, 'smarthome_key');
+    assert.match(r.body.error, /App authentifizieren|Authenticate app/);
+    hook = () => ({ supported: true, ok: false, code: 'DECONZ_HTTP_502' });
+    r = await post(`/api/v1/gateways/${id}/smarthome`).expect(502);
+    assert.equal(r.body.code, 'smarthome_unreachable');
+    hook = () => ({ supported: true, ok: false, code: 'SOMETHING_ELSE' });
+    r = await post(`/api/v1/gateways/${id}/smarthome`).expect(502);
+    assert.equal(r.body.code, 'smarthome_failed');
+    hook = () => { throw Object.assign(new Error('plugin is not running'), { code: 'ERR_NOT_RUNNING' }); };
+    r = await post(`/api/v1/gateways/${id}/smarthome`).expect(409);
+    assert.equal(r.body.code, 'plugin_not_running');
+    assert.notEqual(r.body.error, 'gwiz.err.plugin_not_running');
+    hook = () => ({ supported: true, ok: true, gateway: { id: 1, name: 'Pi Zigbee', created: false }, counts: {} });
+  });
+  it('a dead assignment (route #… deleted before 1.351.0) is left alone: the new gateway is appended, no 500', async () => {
+    const gwId = (await post('/api/v1/peers', { name: 'Pi Neu', is_gateway: true, platform: 'rpi' }).expect(201)).body.peer.id;
+    const list = targets().assignments('gatecontrol-smarthome').gateway;
+    // what the installation had: an assignment of a route that is gone
+    db.prepare("INSERT INTO plugin_targets (plugin_id, target_id, idx, assignment) VALUES ('gatecontrol-smarthome', 'gateway', ?, ?)")
+      .run(list.length, JSON.stringify({ kind: 'route', routeId: 999105 }));
+    const r = await post(`/api/v1/gateways/${gwId}/smarthome`).expect(200);
+    assert.equal(r.body.target.index, list.length + 1, 'after the dead place');
+    const now = targets().assignments('gatecontrol-smarthome').gateway;
+    assert.deepEqual(now.slice(0, list.length), list, 'the others keep their index');
+    assert.deepEqual(now[list.length], { kind: 'none', routeId: 999105 });
+    assert.equal(calls.at(-1).payload.index, list.length + 1);
+    assert.equal(calls.at(-1).payload.name, 'Pi Neu');
+  });
+  it('deleting the route later keeps the places of the other gateways', async () => {
+    const before = targets().assignments('gatecontrol-smarthome').gateway;
+    const first = before.findIndex((a) => a.kind === 'route');
+    await require('../src/services/routes').remove(before[first].routeId);
+    const now = targets().assignments('gatecontrol-smarthome').gateway;
+    assert.equal(now.length, before.length);
+    assert.deepEqual(now[first], { kind: 'none', routeId: before[first].routeId });
+    for (let i = 0; i < now.length; i++) if (i !== first) assert.deepEqual(now[i], before[i]);
+  });
+  it('the assignment fails → the route created for it goes again (409 target_failed)', async () => {
+    const gwId = (await post('/api/v1/peers', { name: 'Pi Drei', is_gateway: true, platform: 'rpi' }).expect(201)).body.peer.id;
+    const t = targets();
+    const realAssign = t.assign;
+    t.assign = () => { throw new t.TargetError('unknown_route'); };
+    try {
+      const r = await post(`/api/v1/gateways/${gwId}/smarthome`).expect(409);
+      assert.equal(r.body.code, 'target_failed');
+    } finally { t.assign = realAssign; }
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM routes WHERE target_peer_id = ?').get(gwId).n, 0, 'no route left behind');
+  });
+  it('a full list (one gateway only) and a switched-off plugin: refused before a route is created', async () => {
+    const manifest = (multiple) => ({ id: 'gatecontrol-smarthome', name: { de: 'Smart Home', en: 'Smart Home' }, version: '1.6.1', publisher: 'CallMeTechie',
+      permissions: { network: { homeTargets: [{ id: 'gateway', label: 'Phoscon/deCONZ-Gateway', protocols: ['http'], proto: { http: true, tcp: [], udp: [] }, multiple }] } } });
+    const gwId = (await post('/api/v1/peers', { name: 'Pi Vier', is_gateway: true, platform: 'rpi' }).expect(201)).body.peer.id;
+    registry().upsert({ manifest: manifest(false), signature: 'trusted', enabled: true });
+    let r = await post(`/api/v1/gateways/${gwId}/smarthome`).expect(409);
+    assert.equal(r.body.code, 'plugin_targets_full');
+    registry().upsert({ manifest: manifest(true), signature: 'trusted', enabled: false });
+    r = await post(`/api/v1/gateways/${gwId}/smarthome`).expect(409);
+    assert.equal(r.body.code, 'plugin_disabled');
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM routes WHERE target_peer_id = ?').get(gwId).n, 0);
+    registry().upsert({ manifest: manifest(true), signature: 'trusted', enabled: true });
   });
 });
 

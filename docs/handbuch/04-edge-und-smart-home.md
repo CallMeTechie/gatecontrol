@@ -175,12 +175,36 @@ der Edge-Teil läuft, und hat sein „Protokoll“.
 ### Zigbee mit deCONZ (Raspberry Pi)
 
 Hat dein Pi ein RaspBee II oder einen ConBee, bietet der Assistent in Schritt 4
-„Im Smart Home einbinden“ an. GateControl legt dann eine interne Route zu
-deCONZ an (nur über das VPN erreichbar) und gibt sie dem Smart-Home-Plugin.
-Danach im Plugin „Gateway verbinden“ wählen. Mit Gateway 1.25.0+ gibt GateControl
-deCONZ dabei kurz selbst frei – „Gateway entsperren“ in Phoscon ist dann nicht nötig.
-Dasselbe geht im Reiter „Funk“ des Gateways, dort schaltest du Zigbee auch ein und aus
-und lernst Geräte an ([Kapitel 5](05-funktionen.md#funk-zigbee-bluetooth-thread)).
+„Im Smart Home einbinden“ an. Ein Klick genügt: GateControl legt eine interne Route
+zu deCONZ an (nur über das VPN erreichbar), gibt sie dem Smart-Home-Plugin, gibt
+deCONZ kurz frei (Gateway 1.25.0+) – und das Plugin holt sich sofort seinen Schlüssel
+und legt das Gateway mit dem Namen deines GateControl-Gateways an. Die Meldung sagt,
+wie viele Lichter und Sensoren es gefunden hat. War das Gateway im Plugin schon
+verbunden, wird es nur aktualisiert. Dasselbe geht im Reiter „Funk“ des Gateways,
+dort schaltest du Zigbee auch ein und aus und lernst Geräte an
+([Kapitel 5](05-funktionen.md#funk-zigbee-bluetooth-thread)).
+
+**Wenn es nicht klappt**, sagt die Meldung, woran es liegt:
+
+- *deCONZ hat GateControl keinen Schlüssel gegeben* – ältere Gateways geben deCONZ
+  nicht selbst frei. Öffne Phoscon › Einstellungen › Gateway › Erweitert, klicke
+  „App authentifizieren“ und dann innerhalb von 60 Sekunden noch einmal auf
+  „Im Smart Home einbinden“.
+- *Das Smart-Home-Plugin läuft gerade nicht / ist ausgeschaltet* – unter
+  Einstellungen › Plugins einschalten, dann erneut klicken.
+- *Das Plugin erreicht deCONZ nicht* – läuft der Funk-Dienst (Zigbee mit deCONZ)?
+  Eine Minute warten und erneut klicken.
+- Mit einer älteren Version des Smart-Home-Plugins (vor 1.25.0) verbindet das Plugin
+  noch nicht selbst: dann im Plugin innerhalb von 60 Sekunden „Phoscon verbinden“
+  klicken.
+
+**Altes Phoscon-Gerät ersetzt?** Das neue Gateway bindest du genauso ein – es kommt
+als weiteres Gateway dazu. Hast du die Route des alten Geräts gelöscht, steht im
+Plugin bei dessen Zugriffsziel „Route gelöscht (#…)“; die übrigen Gateways behalten
+ihr Ziel. Das alte Gateway löschst du im Plugin selbst. „Erneut übernehmen“ bei
+„Daten der eingebauten Integration“ ersetzt **alle** Gateways, Geräte, Besitzer und
+Regeln des Plugins durch den alten Stand – auch das neue Gateway. Brauchst du die
+alten Daten nicht mehr, wähle dort „Alte Daten nicht mehr anbieten“.
 
 **Prüfen:** Im Smart-Home-Plugin erscheinen die Zigbee-Geräte.
 

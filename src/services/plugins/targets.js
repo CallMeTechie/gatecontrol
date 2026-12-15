@@ -9,6 +9,14 @@
 //   { kind: 'peer',  peerId, port?, scheme? }     a VPN peer
 //   { kind: 'host',  host, port?, scheme? }       a host, domain (also an
 //                                                 internal-only one) or IP
+//   { kind: 'none',  routeId? }                   an empty place (since 1.351.0): what was
+//                                                 here is gone (a deleted route, or removed
+//                                                 from the middle of the list). The place
+//                                                 stays so that the later assignments keep
+//                                                 their index — plugins refer to an
+//                                                 assignment by its index (the Smart Home
+//                                                 plugin's gateways: target_index). It
+//                                                 resolves like an unassigned index.
 // The plugin only ever names the id (gc.net.fetchTarget('gateway', '/api'),
 // gc.net.tcpTarget('ac', { index })) — it cannot reach any home or VPN address
 // nobody assigned. Transport, as GateControl itself reaches these targets:
@@ -84,6 +92,10 @@ function intIn(v, lo, hi) {
 function normalise(a) {
   if (!a || typeof a !== 'object') throw new TargetError('invalid_target');
   const scheme = a.scheme === 'https' ? 'https' : 'http';
+  if (a.kind === 'none') {
+    const routeId = a.routeId == null ? null : intIn(a.routeId, 1, 2 ** 31);
+    return routeId ? { kind: 'none', routeId } : { kind: 'none' };
+  }
   if (a.kind === 'route') {
     const routeId = intIn(a.routeId, 1, 2 ** 31);
     if (!routeId) throw new TargetError('invalid_target');
@@ -109,12 +121,30 @@ function normalise(a) {
   throw new TargetError('invalid_target');
 }
 
-/** Replace the assignments of one declared target. */
+/** Is there a route with this id? */
+function routeExists(routeId) {
+  return !!getDb().prepare('SELECT 1 FROM routes WHERE id = ?').get(routeId);
+}
+
+/**
+ * Replace the assignments of one declared target. A route assignment whose route is gone is kept
+ * as an empty place ({ kind: 'none', routeId }) when it was assigned before — a list read back
+ * and saved again (another entry added) then no longer fails with unknown_route; a NEW assignment
+ * of a missing route still does.
+ */
 function assign(plugin, targetId, list) {
   const decl = declared(plugin).find((t) => t.id === targetId);
   if (!decl) throw new TargetError('unknown_target');
   if (!Array.isArray(list) || list.length > (decl.multiple ? 32 : 1)) throw new TargetError('too_many_targets');
-  const norm = list.map(normalise);
+  const before = new Set((assignments(plugin.id)[targetId] || [])
+    .filter((a) => a && (a.kind === 'route' || a.kind === 'none') && a.routeId).map((a) => Number(a.routeId)));
+  const norm = list.map((a) => {
+    if (a && typeof a === 'object' && a.kind === 'route') {
+      const routeId = intIn(a.routeId, 1, 2 ** 31);
+      if (routeId && before.has(routeId) && !routeExists(routeId)) return { kind: 'none', routeId };
+    }
+    return normalise(a);
+  });
   const db = getDb();
   db.transaction(() => {
     db.prepare('DELETE FROM plugin_targets WHERE plugin_id = ? AND target_id = ?').run(plugin.id, targetId);
@@ -124,18 +154,74 @@ function assign(plugin, targetId, list) {
   return norm;
 }
 
+/**
+ * A route is deleted (routes.remove): every assignment of it, of every plugin, becomes an empty
+ * place { kind: 'none', routeId } — in place, so no other assignment changes its index.
+ * @returns {Array<{pluginId, targetId, index}>} what was released
+ */
+function releaseRoute(routeId) {
+  const id = Number(routeId);
+  if (!Number.isInteger(id) || id < 1) return [];
+  const db = getDb();
+  const out = [];
+  const upd = db.prepare('UPDATE plugin_targets SET assignment = ? WHERE plugin_id = ? AND target_id = ? AND idx = ?');
+  db.transaction(() => {
+    for (const r of db.prepare("SELECT plugin_id, target_id, idx, assignment FROM plugin_targets WHERE target_id != ? AND assignment LIKE '%route%'").all(DISCOVERY)) {
+      let a;
+      try { a = JSON.parse(r.assignment); } catch { continue; }
+      if (!a || a.kind !== 'route' || Number(a.routeId) !== id) continue;
+      upd.run(JSON.stringify({ kind: 'none', routeId: id }), r.plugin_id, r.target_id, r.idx);
+      out.push({ pluginId: r.plugin_id, targetId: r.target_id, index: r.idx });
+    }
+  })();
+  return out;
+}
+
 // ─── Display ────────────────────────────────────
+
+function tr(lang, key, params, fallback) {
+  let s;
+  try {
+    const i18n = require('../../middleware/i18n');
+    let l = lang;
+    if (!l) { try { l = require('../../../config/default').i18n.defaultLanguage; } catch { l = 'de'; } }
+    s = i18n.translate(l, key, params);
+  } catch { s = key; }
+  if (s !== key) return s;
+  let f = fallback;
+  for (const [k, v] of Object.entries(params || {})) f = f.split(`{{${k}}}`).join(String(v));
+  return f;
+}
 
 function peerIp(peerId) {
   const p = getDb().prepare('SELECT name, allowed_ips, enabled FROM peers WHERE id = ?').get(peerId);
   return p ? { name: p.name, ip: String(p.allowed_ips || '').split(',')[0].split('/')[0].trim(), enabled: p.enabled === 1 } : null;
 }
 
-/** Short text of an assignment for the UI ("phoscon.example.com (Route)"). */
-function display(a) {
+/** Is this assignment an empty place or a route that is gone? (gc.net.targets: `missing`) */
+function isMissing(a) {
+  if (!a || a.kind === 'none') return true;
+  return a.kind === 'route' && !routeExists(a.routeId);
+}
+
+/**
+ * Short text of an assignment for the UI, in `lang` (default: the server's language):
+ * a route "<description or gateway name> (<domain>)" ("Phoscon/deCONZ – Pi Keller (phoscon-pi.gc.internal)"),
+ * only the domain without either; a deleted route "Route gelöscht (#105)"; an empty place "leer".
+ */
+function display(a, lang) {
+  if (!a || a.kind === 'none') {
+    return a && a.routeId
+      ? tr(lang, 'plugins.tg.route_deleted', { id: a.routeId }, 'Route deleted (#{{id}})')
+      : tr(lang, 'plugins.tg.slot_empty', null, 'empty');
+  }
   if (a.kind === 'route') {
-    const r = getDb().prepare('SELECT domain, route_type, l4_listen_port FROM routes WHERE id = ?').get(a.routeId);
-    return r ? (r.route_type === 'l4' ? `${r.domain || 'L4'}:${r.l4_listen_port}` : r.domain) : `#${a.routeId}`;
+    const r = getDb().prepare(`SELECT r.domain, r.route_type, r.l4_listen_port, r.description, r.target_kind, p.name AS gw_name
+      FROM routes r LEFT JOIN peers p ON p.id = r.target_peer_id WHERE r.id = ?`).get(a.routeId);
+    if (!r) return tr(lang, 'plugins.tg.route_deleted', { id: a.routeId }, 'Route deleted (#{{id}})');
+    const where = r.route_type === 'l4' ? `${r.domain || 'L4'}:${r.l4_listen_port}` : r.domain;
+    const name = String(r.description || (r.target_kind === 'gateway' ? r.gw_name || '' : '')).replace(/\s+/g, ' ').trim().slice(0, 80);
+    return name && where ? `${name} (${where})` : (name || where || `#${a.routeId}`);
   }
   if (a.kind === 'peer') {
     const p = peerIp(a.peerId);
@@ -222,7 +308,7 @@ async function resolve(plugin, id, index, proto, opts = {}) {
   const list = assignments(plugin.id)[id] || [];
   const i = Number.isInteger(index) ? index : 0;
   const a = list[i];
-  if (!a) throw new TargetError('unassigned', `no target assigned for ${id} — an administrator assigns it in Settings → Plugins`);
+  if (!a || a.kind === 'none') throw new TargetError('unassigned', `no target assigned for ${id} — an administrator assigns it in Settings → Plugins`);
   const declPorts = (decl.proto[proto] || []).length ? netPolicy.parsePorts(decl.proto[proto]) : null;
   const wantPort = (p) => {
     const port = intIn(p, 1, 65535) || (declPorts ? declPorts[0][0] : null);
@@ -273,13 +359,17 @@ async function resolve(plugin, id, index, proto, opts = {}) {
   return { scheme, host, port, headers, ...addr };
 }
 
-/** Targets the plugin may use, for gc.net.targets(). */
+/**
+ * Targets the plugin may use, for gc.net.targets(). `missing: true` (since 1.351.0): an empty place or a
+ * deleted route — the index is kept, but nothing is reachable there (a page leaves it out of its choices).
+ */
 function listFor(plugin) {
   const as = assignments(plugin.id);
-  return declared(plugin).map((t) => ({ id: t.id, protocols: t.protocols, assigned: (as[t.id] || []).map((a, index) => ({ index, label: display(a) })) }));
+  return declared(plugin).map((t) => ({ id: t.id, protocols: t.protocols,
+    assigned: (as[t.id] || []).map((a, index) => (isMissing(a) ? { index, label: display(a), missing: true } : { index, label: display(a) })) }));
 }
 
 module.exports = {
   DISCOVERY, TargetError, declared, discoveryDecl, assignments, assign, normalise, discoveryGranted, setDiscovery, removeAll,
-  display, choices, resolve, listFor, checkAddress,
+  display, isMissing, releaseRoute, choices, resolve, listFor, checkAddress,
 };

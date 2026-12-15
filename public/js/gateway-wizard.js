@@ -879,6 +879,15 @@
         btn.disabled = false;
         var msg = $('gwz-smarthome-msg');
         if (!d.ok) { msg.textContent = d.error || T('gwiz.err.generic', 'Das hat nicht geklappt.'); msg.dataset.keep = '1'; show(msg, true); return; }
+        // since 1.351.0 the plugin connects the gateway itself (or, an older plugin: "Phoscon verbinden" there)
+        var sh = d.smarthome || {};
+        if (window.showToast) {
+          var c = sh.counts || {};
+          var n = function (k) { return typeof c[k] === 'number' ? c[k] : 0; };
+          window.showToast(sh.state === 'connected'
+            ? T('gwr.connected_smarthome', '', { name: (sh.gateway && sh.gateway.name) || state.name || '', lights: n('lights') + n('plugs'), sensors: n('sensors') + n('switches') + n('thermostats') })
+            : T('gwr.connected_smarthome_manual', ''), sh.state === 'connected' ? 'success' : 'info');
+        }
         delete msg.dataset.keep;
         poll();
       });
