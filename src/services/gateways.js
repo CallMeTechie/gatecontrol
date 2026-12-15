@@ -434,7 +434,7 @@ function stableJson(v) {
  * without the key stay byte-identical). The gateway computes the same.
  */
 function hashOfConfig(cfg) {
-  const { features, udp_routes: udpRoutes, profile, transport, direct, ...rest } = cfg || {};
+  const { features, udp_routes: udpRoutes, ...rest } = cfg || {};
   let h = libComputeConfigHash(rest);
   if (features !== undefined && features !== null) {
     h = 'sha256:' + crypto.createHash('sha256').update(h + '\n' + stableJson(features), 'utf8').digest('hex');
@@ -444,20 +444,10 @@ function hashOfConfig(cfg) {
   if (udpRoutes !== undefined && udpRoutes !== null) {
     h = 'sha256:' + crypto.createHash('sha256').update(h + '\nudp_routes\n' + stableJson(udpRoutes), 'utf8').digest('hex');
   }
-  // CON10ER (docs/feature-con10er-integration.md §5.1/§5.3): the shared schema
-  // (config-hash <= 1.3.x) strips `paths` from the HTTP entries and the
-  // container fields at the top. Until a package version knows them they are
-  // folded in here — only when present, so every config without them (all
-  // home gateways) keeps its hash:
-  //   sha256(h + "\ncon10er\n" + stableJson({ profile, transport, direct, paths: { <routeId>: paths } }))
-  const paths = {};
-  for (const r of Array.isArray(rest.routes) ? rest.routes : []) {
-    if (r && Array.isArray(r.paths) && r.paths.length) paths[String(r.id)] = r.paths;
-  }
-  if (profile !== undefined || transport !== undefined || direct !== undefined || Object.keys(paths).length) {
-    const extra = { profile: profile ?? null, transport: transport ?? null, direct: direct ?? null, paths };
-    h = 'sha256:' + crypto.createHash('sha256').update(h + '\ncon10er\n' + stableJson(extra), 'utf8').digest('hex');
-  }
+  // CON10ER (docs/feature-con10er-integration.md §5.1/§5.3): `paths` of the
+  // HTTP entries and `profile`, `transport`, `direct` at the top are part of the
+  // shared schema since config-hash 1.4.0 (nullish, no default: a config without
+  // them — every home gateway — keeps its hash).
   return h;
 }
 
@@ -1577,6 +1567,10 @@ async function startRekey(peerId, { mode = 'auto', setupCode = true } = {}) {
   if (mode !== 'auto' && mode !== 'pairing') throw _rekeyError('invalid_mode');
   const row = _rekeyRow(peerId);
   if (!row) throw _rekeyError('not_a_gateway');
+  // WireGuard keys exist only with the transport tunnel; a direct/local container
+  // gateway renews its certificate itself (POST /api/v1/gateway/cert)
+  const tr = getDb().prepare('SELECT transport FROM gateway_meta WHERE peer_id = ?').get(peerId);
+  if (tr && tr.transport && tr.transport !== 'tunnel') throw _rekeyError('not_tunnel');
   if (mode === 'auto' && !rekeySupport(row.last_health).auto) throw _rekeyError('rekey_unsupported');
   const keys = await peers.newKeys();
   const now = Date.now();

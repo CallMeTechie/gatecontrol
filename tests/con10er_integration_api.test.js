@@ -313,6 +313,10 @@ describe('container heartbeat, certificate, self-update', () => {
     fs.rmSync(tmp, { recursive: true, force: true });
   });
 
+  test('rekey (WireGuard keys) only with the transport tunnel', async () => {
+    await assert.rejects(require('../src/services/gateways').startRekey(gwDirect, { mode: 'pairing' }), (e) => e.code === 'not_tunnel');
+  });
+
   test('a container gateway gets no self-update: "managed"', async () => {
     const r = await agent.post('/api/v1/gateways/' + gwTunnel + '/update').set('X-CSRF-Token', csrf).send({});
     assert.equal(r.status, 409);
@@ -325,7 +329,7 @@ describe('PUT /routes — declarative', () => {
   let manualId;
   test('creates routes in one Caddy sync; the second identical PUT reports every route unchanged', async () => {
     const body = { routes: [
-      spec('r-1', 'shop.example.de', gwTunnel, { http: { paths: [{ prefix: '/api', target: { host: 'shop-prod-api-1', port: 3000 }, strip_prefix: false }] } }),
+      spec('r-1', 'shop.example.de', gwTunnel, { http: { paths: [{ prefix: '/api', target: { host: 'api.shop-prod_default', port: 3000 }, strip_prefix: false }] } }),
       spec('r-2', 'blog.example.de', gwDirect, { http: { hsts: true, max_body_mb: 50 } }),
       l4spec('r-3', 2222, gwDirect),
     ] };
@@ -346,7 +350,7 @@ describe('PUT /routes — declarative', () => {
     assert.equal(row.target_kind, 'gateway');
     assert.equal(row.external_enabled, 1);
     assert.equal(row.bundle_id, null, 'no host, no zone');
-    assert.deepEqual(JSON.parse(row.paths), [{ prefix: '/api', target_host: 'shop-prod-api-1', target_port: 3000, strip_prefix: false }]);
+    assert.deepEqual(JSON.parse(row.paths), [{ prefix: '/api', target_host: 'api.shop-prod_default', target_port: 3000, strip_prefix: false }]);
     const r2row = db.prepare("SELECT * FROM routes WHERE external_ref = 'r-2'").get();
     assert.equal(r2row.hsts_enabled, 1);
     assert.equal(r2row.max_body_mb, 50);
@@ -588,7 +592,7 @@ describe('gateway config with paths and the container fields', () => {
     assert.equal(cfg.profile, 'container');
     assert.equal(cfg.transport, 'tunnel');
     const shop = cfg.routes.find((r) => r.domain === 'shop.example.de');
-    assert.deepEqual(shop.paths, [{ prefix: '/api', target_host: 'shop-prod-api-1', target_port: 3000, strip_prefix: false }]);
+    assert.deepEqual(shop.paths, [{ prefix: '/api', target_host: 'api.shop-prod_default', target_port: 3000, strip_prefix: false }]);
     const direct = gateways.getGatewayConfig(gwDirect);
     assert.deepEqual(direct.direct, { port: 8443 });
     const h1 = gateways.hashOfConfig(cfg);
