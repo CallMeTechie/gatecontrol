@@ -737,6 +737,20 @@ describe('contract V0.2', () => {
     assert.ok(require('../src/services/con10er').certificates(INST_A).some((c) => c.domain === 'pg.example.de'));
   });
 
+  test('https_redirect false: the name gets no HTTP→HTTPS redirect, true gets one', async () => {
+    const cur = await routesOf();
+    const out = await put([...cur, spec('h-1', 'plainhttp.example.de', gwTunnel, { http: { https_redirect: false } })]);
+    assert.equal(out.results.find((x) => x.external_ref === 'h-1').status, 'applied');
+    const cfg = require('../src/services/caddyConfig').buildCaddyConfig();
+    const redirect = cfg.apps.http.servers.srv0.routes.find((r) => r['@id'] === 'gc_https_redirect');
+    const hosts = redirect.match[0].host;
+    assert.equal(hosts.filter((h) => h === 'plainhttp.example.de').length, 0);
+    assert.equal(hosts.filter((h) => h === 'shop.example.de').length, 1);
+    // the name is served on port 80 by its own route (Caddy's automatic redirects come after it)
+    const own = cfg.apps.http.servers.srv0.routes.findIndex((r) => (r.match || []).some((m) => (m.host || []).some((h) => h === 'plainhttp.example.de')));
+    assert.ok(own > cfg.apps.http.servers.srv0.routes.indexOf(redirect));
+  });
+
   describe('POST /gateways/:id/check', () => {
     let server, pushToken, seenCn = null;
     before(async () => {

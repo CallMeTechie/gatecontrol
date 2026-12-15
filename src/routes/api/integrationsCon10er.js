@@ -16,6 +16,7 @@ const express = require('express');
 const tokens = require('../../services/tokens');
 const con10er = require('../../services/con10er');
 const logger = require('../../utils/logger');
+const { integrationAuthLimiter, integrationLimiter } = require('../../middleware/rateLimit');
 
 const router = express.Router();
 const { IntegrationError } = con10er;
@@ -85,7 +86,10 @@ function handle(fn) {
 }
 
 router.use(express.json({ limit: '2mb' }));
+// requests without a valid token: per IP, strict; with one: per installation (contract §11)
+router.use(integrationAuthLimiter);
 router.use(authenticate);
+router.use(integrationLimiter);
 
 router.post('/register', handle(async (req, res) => {
   const out = con10er.register(req.integration, req.body);
