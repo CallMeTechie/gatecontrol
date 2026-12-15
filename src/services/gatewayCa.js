@@ -147,43 +147,72 @@ function csrError(message) {
   return err;
 }
 
+const CSR_RE = /^-----BEGIN CERTIFICATE REQUEST-----\r?\n([A-Za-z0-9+/=\r\n]{64,12000})-----END CERTIFICATE REQUEST-----$/;
+
+/**
+ * Strict shape check of a CSR from the network: exactly one PEM block of
+ * base64 lines, at most CSR_MAX characters, whose DER is one ASN.1 SEQUENCE
+ * of at most 8 KB. → the normalised PEM (64-character lines). Throws invalid_csr.
+ */
+function normalizeCsr(csrPem) {
+  const csr = typeof csrPem === 'string' ? csrPem.trim() : '';
+  const m = csr.length <= CSR_MAX ? CSR_RE.exec(csr) : null;
+  if (!m) throw csrError('csr must be one PEM certificate request');
+  const b64 = m[1].replace(/[\r\n]/g, '');
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(b64)) throw csrError('csr must be one PEM certificate request');
+  const der = Buffer.from(b64, 'base64');
+  if (der.length < 64 || der.length > 8192 || der[0] !== 0x30) throw csrError('csr is no DER certificate request');
+  return '-----BEGIN CERTIFICATE REQUEST-----\n' + der.toString('base64').replace(/(.{64})/g, '$1\n').replace(/\n$/, '')
+    + '\n-----END CERTIFICATE REQUEST-----\n';
+}
+
 /**
  * Sign a gateway's CSR → { cert, ca, not_after }. The CSR only contributes
  * its public key (signature checked): subject, names and usages come from
  * here — CN gw-<peerId>, *.gw.internal, serverAuth, 90 days.
+ *
+ * Nothing that came over the network is written to a file: the checked CSR
+ * goes to openssl on stdin; the file openssl signs from holds the public key
+ * as Node re-encoded it after checking its type. File names are fixed. The
+ * certificate is checked (CN, issuer, key) before it is handed out.
  */
 function signGatewayCsr(peerId, csrPem) {
-  const csr = typeof csrPem === 'string' ? csrPem.trim() : '';
-  if (!csr || csr.length > CSR_MAX || !/^-----BEGIN CERTIFICATE REQUEST-----[\s\S]+-----END CERTIFICATE REQUEST-----$/.test(csr)) {
-    throw csrError('csr must be one PEM certificate request');
-  }
+  const id = Number(peerId);
+  if (!Number.isInteger(id) || id <= 0) throw new Error('invalid peer id');
+  const csr = normalizeCsr(csrPem);
+  let key;
+  try {
+    openssl(['req', '-noout', '-verify'], { input: csr });
+    key = crypto.createPublicKey(openssl(['req', '-noout', '-pubkey'], { input: csr }).toString('utf8'));
+  } catch { throw csrError('csr signature invalid'); }
+  const det = key.asymmetricKeyDetails || {};
+  const okKey = (key.asymmetricKeyType === 'ec' && ['prime256v1', 'secp384r1'].includes(det.namedCurve))
+    || (key.asymmetricKeyType === 'rsa' && det.modulusLength >= 2048)
+    || key.asymmetricKeyType === 'ed25519';
+  if (!okKey) throw csrError('key type not accepted (ECDSA P-256/P-384, RSA >= 2048, Ed25519)');
+  const pubPem = key.export({ type: 'spki', format: 'pem' });
   const f = ensure();
   const tmp = tmpDir();
   try {
-    const csrFile = path.join(tmp, 'gw.csr');
     const pubFile = path.join(tmp, 'pub.pem');
     const ext = path.join(tmp, 'ext.cnf');
     const out = path.join(tmp, 'gw.crt');
-    fs.writeFileSync(csrFile, csr + '\n');
-    try {
-      openssl(['req', '-in', csrFile, '-noout', '-verify']);
-      fs.writeFileSync(pubFile, openssl(['req', '-in', csrFile, '-noout', '-pubkey']));
-    } catch { throw csrError('csr signature invalid'); }
-    const key = crypto.createPublicKey(fs.readFileSync(pubFile, 'utf8'));
-    const det = key.asymmetricKeyDetails || {};
-    const okKey = (key.asymmetricKeyType === 'ec' && ['prime256v1', 'secp384r1'].includes(det.namedCurve))
-      || (key.asymmetricKeyType === 'rsa' && det.modulusLength >= 2048)
-      || key.asymmetricKeyType === 'ed25519';
-    if (!okKey) throw csrError('key type not accepted (ECDSA P-256/P-384, RSA >= 2048, Ed25519)');
+    fs.writeFileSync(pubFile, pubPem, { mode: 0o600 });
     fs.writeFileSync(ext, 'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\n'
       + 'extendedKeyUsage=serverAuth\nsubjectAltName=' + SERVER_SANS.join(',') + '\n');
-    openssl(['x509', '-new', '-force_pubkey', pubFile, '-subj', '/CN=gw-' + Number(peerId),
+    openssl(['x509', '-new', '-force_pubkey', pubFile, '-subj', '/CN=gw-' + id,
       '-CA', f.caCrt, '-CAkey', f.caKey, '-days', String(SERVER_DAYS), '-sha256',
       '-set_serial', '0x' + crypto.randomBytes(12).toString('hex'),
       '-extfile', ext, '-out', out]);
     const cert = fs.readFileSync(out, 'utf8');
-    const notAfter = new Date(new crypto.X509Certificate(cert).validTo).toISOString();
-    return { cert, ca: fs.readFileSync(f.caCrt, 'utf8'), not_after: notAfter };
+    const caPemText = fs.readFileSync(f.caCrt, 'utf8');
+    const x = new crypto.X509Certificate(cert);
+    const caX = new crypto.X509Certificate(caPemText);
+    if (x.subject !== 'CN=gw-' + id || !x.checkIssued(caX) || !x.verify(caX.publicKey)
+        || x.publicKey.export({ type: 'spki', format: 'pem' }) !== pubPem) {
+      throw new Error('issued certificate failed its check');
+    }
+    return { cert, ca: caPemText, not_after: new Date(x.validTo).toISOString() };
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 }
 
@@ -194,7 +223,7 @@ function serverName(purpose, routeId) {
 }
 
 module.exports = {
-  ensure, caPem, clientCredentials, clientFiles, signGatewayCsr, serverName, caDir,
+  ensure, caPem, clientCredentials, clientFiles, signGatewayCsr, normalizeCsr, serverName, caDir,
   CLIENT_CN, SNI_SUFFIX, SERVER_DAYS, RENEW_BELOW_DAYS,
   _setDirForTest,
 };
