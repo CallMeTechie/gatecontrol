@@ -76,7 +76,8 @@
     }
     if (e.err) body.appendChild(U.note('warn', [errText(e.err)]));
     if (st.kind === 'update') {
-      body.appendChild(U.note('info', [h('strong', { text: t('gwp.ssh.update_t') }), ' ', t('gwp.ssh.update_d')]));
+      const n = K.updateNote(v);
+      body.appendChild(U.note('info', [h('strong', { text: t(n.titleKey) }), ' ', t(n.textKey, n.params)]));
       return;
     }
     if (st.kind === 'not_allowed' || st.kind === 'no_key' || st.kind === 'unreadable') {

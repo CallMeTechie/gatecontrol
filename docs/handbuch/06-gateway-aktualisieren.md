@@ -63,6 +63,7 @@ zusätzliche Container oder Ordner brauchen, kommen deshalb nicht von selbst:
 | Funk: zigbee2mqtt, Thread Border Router | nach 1.31.0 | Dienste `zigbee2mqtt` und `otbr` (nur wenn gewählt), Volumes `z2m-data` und `otbr-data` |
 | Office-Dateien drucken | 1.33.0 | Dienst `office`, Volume `office-ctl` |
 | MQTT mit Gerätezertifikat (Port 8883) und zweiter TLS-Port 8884 | 1.44.0 / 1.45.0 | im Dienst `gateway` das Volume `edge-mqtt-conf` unter `/gc-mqtt-conf` (das Gateway schreibt die Broker-Dateien) |
+| Zigbee: Firmware des Funkmoduls aktualisieren | 1.62.0 | im Dienst `deconz` der neue Wächter (nimmt Firmware-Aufträge an, meldet `deconz.caps`) – sonst „docker-compose.yml herunterladen“ in der Zigbee-Karte (Raspberry Pi: neues Image, siehe 6.5) |
 
 Das Volume `edge-mqtt-conf` steht seit Gateway 1.23.0 (Server 1.234.0) in jeder
 neu erzeugten Compose-Datei. Ist deine Datei älter, schreibt noch der
@@ -85,9 +86,11 @@ Du brauchst dieses Kapitel, wenn du eines davon siehst:
 - deine Compose-Datei hat keine Zeile mit `gateway-cache` oder keinen Dienst `edge`,
 - der Schalter „Gerätezertifikat verwenden“ in Edge › MQTT erscheint nicht,
   obwohl das Gateway 1.44.0 oder neuer ist.
+- in der Zigbee-Karte steht beim Firmware-Update, dass der deCONZ-Dienst zu alt ist.
 
-Das **Raspberry-Pi-Image** pflegt seine Compose-Datei selbst. Dieses Kapitel
-gilt für **Synology** und **Linux/Docker**.
+Dieses Kapitel gilt für **Synology** und **Linux/Docker**. Beim
+**Raspberry-Pi-Image** gehören Compose-Datei und Dienste auf dem Pi zum Image
+selbst – siehe [6.5](#65-raspberry-pi-neues-image-flashen).
 
 ## 6.3 Synology: Compose-Datei erneuern
 
@@ -157,6 +160,43 @@ discarded.“ Das ist harmlos, du musst nichts tun. Mehr dazu in der
    ```
 
 **Prüfen:** `sudo docker compose ps` zeigt `gateway`, `edge` und `mqtt` als laufend.
+
+## 6.5 Raspberry Pi: neues Image flashen
+
+Auch auf dem Raspberry Pi tauscht das Auto-Update **nur die Container** aus.
+Was zum Pi-Image selbst gehört – die Compose-Datei, die Dienste auf dem Pi
+(systemd) und ihre Skripte – bleibt auf dem Stand, mit dem die SD-Karte
+geflasht wurde. Funktionen, die so einen Dienst brauchen, kommen auf einem
+älteren Pi deshalb **mit keinem Update**, zum Beispiel:
+
+| Funktion | braucht Pi-Image ab |
+|---|---|
+| Fernwartung per SSH mit dem GateControl-Schlüssel | 1.60.0 |
+| Zigbee: Firmware des Funkmoduls aktualisieren (deCONZ-Wächter, Reset des RaspBee) | 1.62.0 |
+
+GateControl sagt das an der Funktion selbst: „Neues Pi-Image nötig“ (statt
+„Gateway-Update nötig“) zusammen mit dem Stand des Images auf dem Pi.
+
+So kommt der Pi auf ein aktuelles Image – Routen und Einstellungen in
+GateControl bleiben erhalten:
+
+1. **Zigbee sichern** (nur mit RaspBee/ConBee): In Phoscon unter „Gateway“ →
+   „Sicherungsoption“ eine Sicherung anlegen und herunterladen. Das neue Image
+   beginnt mit einem leeren deCONZ – ohne Sicherung müssen alle Geräte neu
+   angelernt werden.
+2. In GateControl das Gateway öffnen → „Zugang erneuern …“. Den
+   **Einrichtungscode** und die **Serveradresse** bereithalten (der Code gilt
+   eine begrenzte Zeit).
+3. Das aktuelle **Pi-Image** herunterladen (Assistent „Gateway hinzufügen“ →
+   „Raspberry Pi“, siehe [3.3](03-gateway-einrichten.md#33-raspberry-pi)) und
+   mit dem Raspberry Pi Imager auf die SD-Karte schreiben. Eigene Angaben in
+   `settings.txt` (WLAN, SSH-Schlüssel, Zeitzone) neu eintragen.
+4. Pi starten, im Heimnetz `http://<Adresse des Pi>:8642` öffnen und
+   Serveradresse und Einrichtungscode aus Schritt 2 eingeben.
+5. Zigbee: in Phoscon die Sicherung aus Schritt 1 wiederherstellen.
+
+**Prüfen:** Die Gateway-Karte zeigt das Gateway wieder als verbunden, und an
+der Funktion steht nicht mehr „Neues Pi-Image nötig“.
 
 ## Beispieldatei Synology
 

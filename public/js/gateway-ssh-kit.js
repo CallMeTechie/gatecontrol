@@ -4,6 +4,7 @@
 // (card in the tab „Funktionen“ and the dialog „Terminal öffnen“), public/js/settings-gateway-ssh.js (card
 // „GateControl-SSH-Schlüssel“), public/js/gateway-ssh-choice.js (Pi assistant) and tests/gateway_ssh_kit.test.js.
 //
+//   updateNote(view)       { titleKey, textKey, params } — why a gateway in mode 'update' cannot do it yet
 //   cardState(view)        { kind, tone, key } — what the card says first: off | not_allowed | no_key | update |
 //                          pending | active | error | manual | manual_off | unreadable
 //   facts(view)            [{ key, value | valueKey, params, mono }] the rows of the card (never an address)
@@ -19,15 +20,30 @@
 })(typeof self !== 'undefined' ? self : this, function () {
 
   const USER_RE = /^[a-z_][a-z0-9_.-]{0,31}\$?$/i;
-  const ERRORS = ['invalid', 'not_found', 'forbidden', 'not_allowed', 'no_key', 'no_rotation', 'rotation_running', 'unreadable', 'not_capable',
+  const ERRORS = ['invalid', 'not_found', 'forbidden', 'not_allowed', 'no_key', 'no_rotation', 'rotation_running', 'unreadable', 'not_capable', 'image_outdated',
     'user_required', 'switched_off', 'key_unreadable', 'no_address', 'session_open', 'limit', 'reauth_failed', 'reauth_expired', 'reauth_locked',
     'rate_limited', 'not_manual', 'auth_failed', 'password_auth_off', 'host_key_unpinned', 'host_key_mismatch', 'host_key_rejected', 'unreachable',
     'timeout', 'write_failed', 'key_test_failed', 'network', 'passkey_cancelled', 'passkey_unsupported'];
   const USAGE_TONE = { confirmed: 'green', waiting: 'amber', old: 'amber', offline: 'grey', manual: 'blue', update: 'grey', line_present: 'red' };
 
+  function isImage(v) { return !!(v && v.update && v.update.reason === 'image'); }
+
+  // The note of a gateway that cannot do it yet: a too old gateway version (a gateway update brings it) or a Pi whose
+  // image misses the host parts (the auto-update never renews them — only a newly flashed image does).
+  function updateNote(v) {
+    const u = (v && v.update) || {};
+    const min = typeof u.minVersion === 'string' ? u.minVersion : '';
+    if (isImage(v)) {
+      return u.imageVersion
+        ? { titleKey: 'gwp.ssh.update_image_t', textKey: 'gwp.ssh.update_image_d', params: { min, image: u.imageVersion } }
+        : { titleKey: 'gwp.ssh.update_image_t', textKey: 'gwp.ssh.update_image_d_unknown', params: { min } };
+    }
+    return { titleKey: 'gwp.ssh.update_t', textKey: 'gwp.ssh.update_d', params: { min } };
+  }
+
   function cardState(v) {
     if (!v) return { kind: 'loading', tone: 'grey', key: 'gwp.ssh.state.loading' };
-    if (v.mode === 'update') return { kind: 'update', tone: 'grey', key: 'gwp.ssh.state.update' };
+    if (v.mode === 'update') return { kind: 'update', tone: 'grey', key: isImage(v) ? 'gwp.ssh.state.update_image' : 'gwp.ssh.state.update' };
     if (!v.allowed) return { kind: 'not_allowed', tone: 'grey', key: 'gwp.ssh.state.not_allowed' };
     if (!v.key) return { kind: 'no_key', tone: 'grey', key: 'gwp.ssh.state.no_key' };
     if (!v.key.readable) return { kind: 'unreadable', tone: 'red', key: 'gwp.ssh.state.unreadable' };
@@ -89,5 +105,5 @@
 
   function userOk(name) { return typeof name === 'string' && USER_RE.test(name.trim()); }
 
-  return { cardState, facts, confirmMethod, usageTone, errorKey, userOk, durationText, ERRORS, USAGE_TONE };
+  return { cardState, updateNote, facts, confirmMethod, usageTone, errorKey, userOk, durationText, ERRORS, USAGE_TONE };
 });

@@ -1,5 +1,26 @@
 # Changelog
 
+## [1.352.0] — 2026-12-15
+
+### Features
+- Zigbee-Firmware-Update und Touchlink (#643)
+
+---
+
+## [1.351.1] — 2026-12-15
+
+### Fixes
+- „Neues Pi-Image nötig“ statt falschem Update-Versprechen bei der SSH-Fernwartung (#642)
+
+---
+
+## [1.351.0] — 2026-12-15
+
+### Features
+- „Im Smart Home einbinden“ verbindet das Gateway mit einem Klick (#641)
+
+---
+
 ## [1.350.1] — 2026-12-15
 
 ### Features

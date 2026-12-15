@@ -45,6 +45,8 @@
     'feat.cache': { de: '05-funktionen.md#zwischenspeicher', en: '05-features.md#home-cache' },
     'feat.print': { de: '05-funktionen.md#drucken--scannen', en: '05-features.md#print--scan' },
     'feat.radio': { de: '05-funktionen.md#funk-zigbee-bluetooth-thread', en: '05-features.md#radio-zigbee-bluetooth-thread' },
+    // chapter 6.5: a Raspberry Pi needs a newly flashed image (host parts never come with an update)
+    'update.pi_image': { de: '06-gateway-aktualisieren.md#65-raspberry-pi-neues-image-flashen', en: '06-updating-a-gateway.md#65-raspberry-pi-flashing-a-new-image' },
     'feat.wlan': { de: '05-funktionen.md#wlan-wächter-hausalarm', en: '05-features.md#wi-fi-guard-home-alarm' },
     // chapter 8: the backup line ("Notleitung", tab of a gateway)
     'feat.uplink': { de: '08-notleitung.md', en: '08-backup-line.md' },

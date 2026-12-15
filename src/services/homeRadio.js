@@ -79,7 +79,23 @@ const Z_THERMO_BOOL = { boost: 'boost', window_detection: 'windowDetection', win
 const Z_GW_CAP_RE = /^(radio|z2m)(-[a-z0-9]{1,24}){0,4}$/;
 // values of a zigbee2mqtt device besides those of the Bluetooth sensors
 const Z_VALUES = { on: 'bool', bri: [0, 100], ct: [100, 1000], pos: [0, 100], linkquality: [0, 255] };
-const ZB_STATES = ['off', 'no_stick', 'stick_missing', 'unsupported', 'service_missing', 'starting', 'running', 'key_needed', 'error'];
+// updating: the firmware of the radio module is being written (gateway with radio-firmware)
+const ZB_STATES = ['off', 'no_stick', 'stick_missing', 'unsupported', 'service_missing', 'starting', 'running', 'key_needed', 'updating', 'error'];
+// Firmware of the radio module and Touchlink (gateway docs/radio.md "Firmware des Funkmoduls", "Touchlink";
+// capabilities radio-firmware and radio-touchlink)
+const FW_VERSION_RE = /^0x[0-9a-f]{8}$/;
+const FW_REASONS = ['not_running', 'key_needed', 'service_outdated', 'no_flasher', 'unknown_module', 'not_deconz'];
+const FW_STEPS = ['backup', 'download', 'stop', 'flash', 'start', 'check'];
+const FW_JOB_STATES = ['running', 'done', 'failed'];
+const FW_HINTS = ['retry_later', 'old_firmware_running', 'restore_backup', 'power_cycle_then_retry'];
+const FW_JOB_ID_RE = /^[0-9a-f]{12}$/;
+const BACKUP_ID_RE = /^\d{8}-\d{6}-[0-9a-f]{6}$/;
+const BACKUP_MAX_BYTES = 32 * 1024 * 1024;
+const TL_STATES = ['idle', 'scanning', 'identifying', 'resetting'];
+const TL_SIGNALS = ['strong', 'medium', 'weak'];
+const TL_MAX = 16;
+const IEEE_IN_RE = /^(0x[0-9a-f]{16}|([0-9a-f]{2}:){7}[0-9a-f]{2})$/;
+const CODE_RE = /^[a-z0-9_]{1,40}$/;
 const ZB_SERVICES = ['managed', 'absent', 'image', 'missing'];
 const BLE_STATES = ['off', 'no_adapter', 'starting', 'running', 'error'];
 // values of a sensor: [min, max] for numbers, 'bool' for flags (everything else is dropped)
@@ -227,7 +243,9 @@ function telemetryRadio(tel) {
       permitUntil: isoOrNull(z.permitUntil),
       recent,
       error: cleanError(z.error),
+      firmwareUpdate: cleanFirmware(z.firmwareUpdate),
     },
+    touchlink: cleanTouchlinkState(r.touchlink),
     zigbee2mqtt: zt ? {
       want: zt.want === true,
       service: oneOf(zt.service, ZB_SERVICES, 'missing'),
@@ -277,6 +295,122 @@ function telemetryRadio(tel) {
       forwarding: typeof th.forwarding === 'boolean' ? th.forwarding : null,
       error: cleanError(th.error),
     },
+  };
+}
+
+// ─── Firmware of the radio module and Touchlink (telemetry, input of the gateway) ─
+
+function intIn(v, lo, hi) { return Number.isInteger(v) && v >= lo && v <= hi ? v : null; }
+function fwVersion(v) { return typeof v === 'string' && FW_VERSION_RE.test(v.toLowerCase()) ? v.toLowerCase() : null; }
+function boolOrNull(v) { return typeof v === 'boolean' ? v : null; }
+function codeOf(v) { return typeof v === 'string' && CODE_RE.test(v) ? v : null; }
+
+/**
+ * telemetry.features.radio.zigbee.firmwareUpdate (and …/firmware/status) → the view or null.
+ * deCONZ sticks name `0x…` versions; zigbee2mqtt only the stick and its own firmware text (reason not_deconz).
+ */
+function cleanFirmware(f) {
+  if (!f || typeof f !== 'object') return null;
+  const j = f.job && typeof f.job === 'object' ? f.job : null;
+  const res = j && j.result && typeof j.result === 'object' ? j.result : null;
+  const err = j && j.error && typeof j.error === 'object' ? j.error : null;
+  const latest = fwVersion(f.latest);
+  const job = j && typeof j.id === 'string' && FW_JOB_ID_RE.test(j.id) ? {
+    id: j.id,
+    state: oneOf(j.state, FW_JOB_STATES, 'failed'),
+    step: oneOf(j.step, FW_STEPS),
+    progress: intIn(j.progress, 0, 100),
+    attempt: intIn(j.attempt, 1, 9),
+    module: clean(j.module, 48) || null,
+    from: fwVersion(j.from),
+    to: fwVersion(j.to),
+    startedAt: isoOrNull(j.startedAt),
+    finishedAt: isoOrNull(j.finishedAt),
+    backup: typeof j.backup === 'string' && BACKUP_ID_RE.test(j.backup) ? j.backup : null,
+    error: err && codeOf(err.code) ? { code: err.code, hint: oneOf(err.hint, FW_HINTS) } : null,
+    result: res ? {
+      version: fwVersion(res.version),
+      channel: intIn(res.channel, 11, 26),
+      sameChannel: boolOrNull(res.sameChannel),
+      sameNetwork: boolOrNull(res.sameNetwork),
+      devicesBack: intIn(res.devicesBack, 0, 99999),
+      devicesTotal: intIn(res.devicesTotal, 0, 99999),
+      durationS: intIn(res.durationS, 0, 86400),
+    } : null,
+  } : null;
+  return {
+    module: clean(f.module, 48) || null,
+    installed: fwVersion(f.installed) || clean(f.installed, 32) || null,
+    latest,
+    available: f.available === true && !!latest,
+    checkedAt: isoOrNull(f.checkedAt),
+    canUpdate: f.canUpdate === true && !!latest,
+    reason: oneOf(f.reason, FW_REASONS),
+    job,
+    backups: intIn(f.backups, 0, 99) || 0,
+    lastBackupAt: isoOrNull(f.lastBackupAt),
+  };
+}
+
+/** The backups of the Zigbee network on the gateway ([{ id, at, size }], newest first, at most 10). */
+function cleanBackupList(list) {
+  return (Array.isArray(list) ? list : []).slice(0, 10)
+    .filter((b) => b && typeof b === 'object' && typeof b.id === 'string' && BACKUP_ID_RE.test(b.id))
+    .map((b) => ({ id: b.id, at: isoOrNull(b.at), size: intIn(b.size, 0, BACKUP_MAX_BYTES) }));
+}
+
+function cleanTouchlinkLast(l) {
+  if (!l || typeof l !== 'object' || (l.action !== 'identify' && l.action !== 'reset')) return null;
+  return { action: l.action, ieee: typeof l.ieee === 'string' && ZB_MAC_RE.test(l.ieee) ? l.ieee : null, ok: l.ok === true, at: isoOrNull(l.at), error: codeOf(l.error) };
+}
+function cleanTouchlinkError(e) {
+  return e && typeof e === 'object' && codeOf(e.code) ? { code: e.code, at: isoOrNull(e.at) } : null;
+}
+
+/** telemetry.features.radio.touchlink (state and counts only) → the view or null. */
+function cleanTouchlinkState(t) {
+  if (!t || typeof t !== 'object') return null;
+  return {
+    state: oneOf(t.state, TL_STATES, 'idle'),
+    found: intIn(t.found, 0, TL_MAX) || 0,
+    foreign: intIn(t.foreign, 0, TL_MAX) || 0,
+    scannedAt: isoOrNull(t.scannedAt),
+    last: cleanTouchlinkLast(t.last),
+    error: cleanTouchlinkError(t.error),
+  };
+}
+
+/** One hit of a Touchlink scan → the view or null. */
+function cleanTouchlinkHit(r) {
+  if (!r || typeof r !== 'object' || typeof r.ieee !== 'string' || !ZB_MAC_RE.test(r.ieee.toLowerCase())) return null;
+  return {
+    ieee: r.ieee.toLowerCase(),
+    channel: intIn(r.channel, 11, 26),
+    rssi: intIn(r.rssi, -127, 20),
+    signal: oneOf(r.signal, TL_SIGNALS),
+    panId: intIn(r.panId, 0, 0xffff),
+    factoryNew: boolOrNull(r.factoryNew),
+    own: r.own === true,
+    manufacturer: clean(r.manufacturer, 48) || null,
+    model: clean(r.model, 48) || null,
+    name: clean(r.name, 48) || null,
+  };
+}
+
+/**
+ * The answer of …/touchlink/result → { state, scannedAt, results, own, last, error }: lamps that belong to
+ * this gateway already (`own`) are left out — only their number stays (the dialog never offers to reset them).
+ */
+function cleanTouchlinkResult(t) {
+  const s = t && typeof t === 'object' ? t : {};
+  const hits = (Array.isArray(s.results) ? s.results : []).slice(0, TL_MAX).map(cleanTouchlinkHit).filter(Boolean);
+  return {
+    state: oneOf(s.state, TL_STATES, 'idle'),
+    scannedAt: isoOrNull(s.scannedAt),
+    results: hits.filter((x) => !x.own),
+    own: hits.filter((x) => x.own).length,
+    last: cleanTouchlinkLast(s.last),
+    error: cleanTouchlinkError(s.error),
   };
 }
 
@@ -725,8 +859,8 @@ function housekeeping(now = Date.now()) {
 
 // ─── Management calls (server → gateway) ───────────────────────────────
 
-function mgmt(peerId, p, body, timeoutMs) {
-  return require('./gateways').mgmtCall(peerId, p, body || {}, timeoutMs);
+function mgmt(peerId, p, body, timeoutMs, opts) {
+  return opts ? require('./gateways').mgmtCall(peerId, p, body || {}, timeoutMs, opts) : require('./gateways').mgmtCall(peerId, p, body || {}, timeoutMs);
 }
 
 function gatewayOf(peerId) { return require('./gatewayFeatures').needGateway(peerId); }
@@ -760,8 +894,13 @@ function needStacks(g) {
 // only for the hint texts (the switch goes by the capability): the last gateway release without them
 const LAST_WITHOUT_STACKS = '1.31.0';
 const LAST_WITHOUT_ASSIGN = '1.33.1';
+// the first gateway release with Touchlink and the firmware update (capabilities radio-touchlink, radio-firmware;
+// gatecontrol-gateway #100) — only for the hint "ab Gateway …", the buttons go by the capability
+const MIN_FIRMWARE_GATEWAY = '1.62.0';
 const ANSWERS = { not_running: 'not_running', key_needed: 'key_needed', feature_disabled: 'unavailable', deconz_failed: 'deconz_failed', invalid_request: 'invalid',
-  has_network: 'has_network', no_network: 'no_network', otbr_failed: 'otbr_failed', not_found: 'not_found' };
+  has_network: 'has_network', no_network: 'no_network', otbr_failed: 'otbr_failed', not_found: 'not_found',
+  busy: 'busy', firmware_update: 'firmware_update', no_update: 'no_update', service_outdated: 'service_outdated', no_flasher: 'no_flasher',
+  unknown_module: 'unknown_module', not_deconz: 'not_deconz' };
 
 async function zigbeeCall(peerId, p, body) {
   const g = gatewayOf(peerId);
@@ -818,12 +957,198 @@ async function threadDataset(peerId) {
 
 /** The live state of the gateway (the tab "Funk"), null when it does not answer. */
 async function liveStatus(peerId) {
-  const r = await mgmt(peerId, '/api/radio/status', {}, 4000);
+  // 24 sensors, 64 zigbee2mqtt devices, the Touchlink hits and the backups: more than the 16 KB of a plain call
+  const r = await mgmt(peerId, '/api/radio/status', {}, 4000, { maxBytes: 256 * 1024 });
   if (!r || r.status !== 200 || !r.body || !r.body.radio) return null;
   const t = telemetryRadio({ features: { radio: r.body.radio } });
   const list = Array.isArray(r.body.radio.zigbeeDevices) ? r.body.radio.zigbeeDevices : null;
   if (t && list) t.zigbeeDevices = list.slice(0, MAX_ZIGBEE).map(cleanZigbeeDevice).filter(Boolean).map((z) => ({ ...z, seenAt: iso(z.seenAt) }));
+  if (t && t.zigbee.firmwareUpdate && Array.isArray(r.body.radio.zigbeeBackups)) t.zigbee.firmwareUpdate.backupList = cleanBackupList(r.body.radio.zigbeeBackups);
   return t;
+}
+
+// ─── Touchlink and the firmware of the radio module (capabilities radio-touchlink, radio-firmware) ─
+
+/** Can the gateway reset lamps over Touchlink? Its capability `radio-touchlink` says so. */
+function touchlinkSupported(tel) {
+  return !!(supported(tel) && tel.capabilities.includes('radio-touchlink'));
+}
+/** Can the gateway write the firmware of a deCONZ radio module? Its capability `radio-firmware` says so. */
+function firmwareSupported(tel) {
+  return !!(supported(tel) && tel.capabilities.includes('radio-firmware'));
+}
+function needCap(g, cap) {
+  const tel = needSupport(g);
+  if (!tel.capabilities.includes(cap)) throw new RadioError('gateway_unsupported', 'the gateway is too old for this (from ' + MIN_FIRMWARE_GATEWAY + ')');
+  return tel;
+}
+function answerError(r) {
+  if (!r) return new RadioError('gateway_unreachable', 'the gateway does not answer');
+  if (r.status === 404) return new RadioError('not_found', 'not in the last search');
+  const err = r.body && typeof r.body.error === 'string' ? r.body.error : null;
+  return new RadioError(ANSWERS[err] || 'gateway_error', err || ('gateway answered ' + r.status));
+}
+function needIeee(v) {
+  const m = typeof v === 'string' ? v.trim().toLowerCase() : '';
+  if (!IEEE_IN_RE.test(m)) throw new RadioError('invalid', 'invalid lamp address');
+  return m;
+}
+
+/**
+ * The home alarm of this gateway's home network (WLAN-Wächter, services/wlanGuard.js): armed here or on
+ * another gateway of the same home network. While it is armed, the firmware update is locked (Zigbee
+ * sensors would be silent for about 2 minutes). → { armed, gatewayId, gateway }
+ */
+function alarmState(peerId) {
+  const id = Number(peerId);
+  try {
+    const g = gatewayOf(id);
+    const p = require('./wlanGuard').featurePart(g.id, require('./gatewayFeatures').telemetryOf(g));
+    return { armed: p.enabled === true, gatewayId: p.runsOn ? p.runsOn.id : g.id, gateway: p.runsOn ? p.runsOn.name : null };
+  } catch (e) {
+    logger.debug({ err: e.message, peerId: id }, 'home alarm state unavailable');
+    return { armed: false, gatewayId: id, gateway: null };
+  }
+}
+
+/** "Suchen": a Touchlink scan (≈ 15 s, zigbee2mqtt up to 2 min); the hits come with touchlinkResult(). */
+async function touchlinkScan(peerId) {
+  const g = gatewayOf(peerId);
+  needCap(g, 'radio-touchlink');
+  const r = await mgmt(g.id, '/api/radio/zigbee/touchlink/scan', {}, 8000);
+  if (r && r.status === 202) return { accepted: true };
+  throw answerError(r);
+}
+
+/** The state of Touchlink and the hits of the last scan (lamps of this gateway left out). */
+async function touchlinkResult(peerId) {
+  const g = gatewayOf(peerId);
+  needCap(g, 'radio-touchlink');
+  const r = await mgmt(g.id, '/api/radio/zigbee/touchlink/result', {}, 6000);
+  if (r && r.status === 200 && r.body && r.body.touchlink) return { touchlink: cleanTouchlinkResult(r.body.touchlink) };
+  throw answerError(r);
+}
+
+/** "Blinken lassen" / "Zurücksetzen" of a lamp from the last scan (reset: the gateway opens the network 60 s itself). */
+async function touchlinkAction(peerId, action, ieee) {
+  if (action !== 'identify' && action !== 'reset') throw new RadioError('invalid', 'action: identify or reset');
+  const m = needIeee(ieee);
+  const g = gatewayOf(peerId);
+  needCap(g, 'radio-touchlink');
+  const r = await mgmt(g.id, '/api/radio/zigbee/touchlink/' + action, { ieee: m }, 8000);
+  if (r && r.status === 202) return { accepted: true };
+  throw answerError(r);
+}
+
+/** The firmware of the radio module: installed, offered, the job, the backups (check: compare now). */
+async function firmwareStatus(peerId, check = false) {
+  const g = gatewayOf(peerId);
+  needCap(g, 'radio-firmware');
+  const r = await mgmt(g.id, '/api/radio/zigbee/firmware/status', check ? { check: true } : {}, 15000, { maxBytes: 64 * 1024 });
+  if (r && r.status === 200 && r.body && r.body.firmware) {
+    const f = cleanFirmware(r.body.firmware);
+    f.backupList = cleanBackupList(r.body.firmware.backupList);
+    logFirmwareResult(g, f);
+    return { firmware: f, alarm: alarmState(g.id) };
+  }
+  throw answerError(r);
+}
+
+/**
+ * "Jetzt aktualisieren": exactly the offered version (0x + 8 hex). Locked while the home alarm is armed
+ * (RadioError alarm_armed) — the gateway itself does not know the alarm.
+ */
+async function firmwareUpdate(peerId, version) {
+  const v = typeof version === 'string' ? version.trim().toLowerCase() : '';
+  if (!FW_VERSION_RE.test(v)) throw new RadioError('invalid', 'version: 0x and 8 hex digits');
+  const g = gatewayOf(peerId);
+  needCap(g, 'radio-firmware');
+  const a = alarmState(g.id);
+  if (a.armed) throw Object.assign(new RadioError('alarm_armed', 'the home alarm is armed — switch it off for the update'), { alarm: a });
+  const r = await mgmt(g.id, '/api/radio/zigbee/firmware/update', { version: v }, 10000);
+  if (r && r.status === 202) return { accepted: true, version: v };
+  throw answerError(r);
+}
+
+/** A backup of the Zigbee network (deCONZ export with the network key) → { body: Buffer, filename }. */
+async function backupDownload(peerId, id) {
+  if (typeof id !== 'string' || !BACKUP_ID_RE.test(id)) throw new RadioError('invalid', 'invalid backup');
+  const g = gatewayOf(peerId);
+  needCap(g, 'radio-firmware');
+  let r;
+  try {
+    r = await require('./gateways').mgmtBinary(g.id, '/api/radio/zigbee/backup/download', { method: 'POST', body: { id }, maxBytes: BACKUP_MAX_BYTES + 1024, totalMs: 60000, headerMs: 15000 });
+  } catch (e) {
+    throw new RadioError(e && e.code === 'too_large' ? 'gateway_error' : 'gateway_unreachable', 'the gateway does not answer');
+  }
+  if (r.status === 200 && /gzip/.test(r.type) && r.body.length > 0) return { body: r.body, filename: 'zigbee-backup-' + id + '.tar.gz' };
+  if (r.status === 404) throw new RadioError('not_found', 'the gateway does not have this backup any more');
+  throw new RadioError(r.status === 400 ? 'invalid' : 'gateway_error', 'gateway answered ' + r.status);
+}
+
+// the result of a firmware job in the activity log — once per job (heartbeat, tab, status)
+const loggedJobs = new Set();
+function logFirmwareResult(g, f) {
+  const j = f && f.job;
+  if (!j || (j.state !== 'done' && j.state !== 'failed') || loggedJobs.has(j.id)) return false;
+  const at = Date.parse(j.finishedAt || '');
+  if (Number.isFinite(at) && Date.now() - at > 7 * 24 * 3600 * 1000) { loggedJobs.add(j.id); return false; }
+  const ev = j.state === 'done' ? 'gateway_zigbee_firmware_done' : 'gateway_zigbee_firmware_failed';
+  try {
+    const seen = db().prepare("SELECT 1 FROM activity_log WHERE event_type IN ('gateway_zigbee_firmware_done', 'gateway_zigbee_firmware_failed') AND json_extract(details, '$.job') = ? LIMIT 1").get(j.id);
+    loggedJobs.add(j.id);
+    if (seen) return false;
+    const res = j.result || {};
+    const text = j.state === 'done'
+      ? `Zigbee firmware of the ${j.module || 'radio module'} updated to ${(res.version || j.to || '?')} on gateway "${g.name}"`
+      : `Zigbee firmware update of the ${j.module || 'radio module'} failed on gateway "${g.name}" (${(j.error && j.error.code) || 'error'})`;
+    require('./activity').log(ev, text, {
+      source: 'gateway', severity: j.state === 'done' ? 'success' : 'warning',
+      details: { peer_id: g.id, job: j.id, module: j.module, from: j.from, to: j.to, ...(j.error ? { code: j.error.code, hint: j.error.hint } : {}),
+        ...(j.result ? { channel_same: res.sameChannel, network_same: res.sameNetwork, devices_back: res.devicesBack, devices_total: res.devicesTotal } : {}) },
+    });
+    return true;
+  } catch (e) {
+    logger.debug({ err: e.message }, 'zigbee firmware result not logged');
+    return false;
+  }
+}
+
+/** Heartbeat of a gateway: a finished firmware job goes into the activity log (once). */
+function onHeartbeat(peerId, body) {
+  const r = body && body.telemetry && body.telemetry.features && body.telemetry.features.radio;
+  const fu = r && r.zigbee && r.zigbee.firmwareUpdate;
+  if (!fu || !fu.job) return false;
+  const g = gatewayOf(peerId);
+  return logFirmwareResult(g, cleanFirmware(fu));
+}
+
+/**
+ * What the Zigbee firmware update still needs on this gateway (the same rule as the SSH remote maintenance,
+ * gatewaySsh/gateway.js upgradeReason): { reason: 'gateway' | 'image', minVersion, imageVersion } or null.
+ * 'image': a Raspberry Pi whose image is older than MIN_FIRMWARE_GATEWAY — the deCONZ watcher and the RaspBee
+ * reset belong to the image, no update brings them (handbook 6.5). Asked when the capability is missing, or the
+ * gateway answers reason service_outdated.
+ */
+function firmwareUpgrade(tel, platform) {
+  const t = tel && typeof tel === 'object' ? tel : {};
+  if (!supported(t)) return null;
+  const f = firmwareSupported(t) ? (telemetryRadio(t) || { zigbee: {} }).zigbee.firmwareUpdate : null;
+  if (firmwareSupported(t) && !(f && f.reason === 'service_outdated')) return null;
+  const ssh = require('./gatewaySsh/gateway');
+  let reason = ssh.upgradeReason(platform, t, MIN_FIRMWARE_GATEWAY);
+  // the capability is there, the watcher is old: on a Pi that is always the image
+  if (firmwareSupported(t) && platform === 'rpi') reason = 'image';
+  return { reason, minVersion: MIN_FIRMWARE_GATEWAY, imageVersion: platform === 'rpi' ? ssh.imageVersionOf(t) : null };
+}
+
+/** The badge "Zigbee-Update" of the gateway list: { module, installed, latest } or null. */
+function firmwareBadge(tel) {
+  if (!firmwareSupported(tel)) return null;
+  const t = telemetryRadio(tel);
+  const f = t && t.zigbee.firmwareUpdate;
+  if (!f || !f.available || (f.job && f.job.state === 'running')) return null;
+  return { module: f.module, installed: f.installed, latest: f.latest };
 }
 
 // ─── Sticks set by hand ────────────────────────────────────────────────
@@ -1028,6 +1353,7 @@ async function view(peerId, { live = true } = {}) {
   let zigbeeDevices = [];
   if (settings.stack === 'zigbee2mqtt') zigbeeDevices = radio && Array.isArray(radio.zigbeeDevices) ? radio.zigbeeDevices : zigbeeDevicesOf(g.id);
   if (radio) delete radio.zigbeeDevices;
+  if (radio && radio.zigbee && radio.zigbee.firmwareUpdate) logFirmwareResult(g, radio.zigbee.firmwareUpdate);
   const memTotal = Number(hw.mem_total || tel.mem_total) || null;
   return {
     gateway: { id: g.id, name: g.name, version: typeof tel.gateway_version === 'string' ? tel.gateway_version : null, model: typeof hw.model === 'string' ? hw.model : null, platform,
@@ -1039,6 +1365,11 @@ async function view(peerId, { live = true } = {}) {
     minGateway: MIN_GATEWAY,
     lastWithoutStacks: LAST_WITHOUT_STACKS,
     lastWithoutAssign: LAST_WITHOUT_ASSIGN,
+    touchlinkSupported: touchlinkSupported(tel),
+    firmwareSupported: firmwareSupported(tel),
+    minFirmwareGateway: MIN_FIRMWARE_GATEWAY,
+    firmwareUpgrade: firmwareUpgrade(tel, platform),
+    alarm: firmwareSupported(tel) ? alarmState(g.id) : null,
     live: fresh,
     radio,
     sticks: stickPlan(settings, radio),
@@ -1057,5 +1388,7 @@ module.exports = {
   normalizeSettings, enabledOf, normalizeSticks, patchSticks, stickPlan, setStick, assignSupported, configPayload, telemetryRadio, cleanSensor, ingestBle, sensorsOf, setSensor, removeSensor, pluginSensors,
   keysRev, keysFor, ingestZigbee, zigbeeDevicesOf, pluginZigbee, zigbeeCommand, removeZigbee, cleanCommand,
   threadForm, threadJoin, threadDataset,
+  MIN_FIRMWARE_GATEWAY, cleanFirmware, cleanBackupList, cleanTouchlinkState, cleanTouchlinkResult, touchlinkSupported, firmwareSupported, firmwareUpgrade, alarmState,
+  touchlinkScan, touchlinkResult, touchlinkAction, firmwareStatus, firmwareUpdate, backupDownload, logFirmwareResult, onHeartbeat, firmwareBadge, _loggedJobs: loggedJobs,
   housekeeping, pair, unlock, retry, liveStatus, overview, view, composeWantsZigbee, composeWantsZ2m, composeWantsThread, composeHint, supported, stacksSupported, platformOf,
 };

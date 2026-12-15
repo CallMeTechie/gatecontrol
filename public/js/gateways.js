@@ -167,6 +167,16 @@
     var names = { 'raspbee2-conbee2': onGpio ? 'RaspBee II' : 'ConBee II', conbee3: 'ConBee III', 'raspbee-conbee-1': onGpio ? 'RaspBee' : 'ConBee', 'conbee-usb': 'ConBee' };
     return (names[r.type] || T('gwiz.s4.zigbee_radio', 'Funkmodul')) + ' · Zigbee';
   }
+  // "Zigbee-Update" (zigbee_update of GET /api/v1/gateways): a link to the tab "Funk", where the update starts
+  function zigbeeUpdateBadge(g) {
+    var u = g && g.zigbee_update;
+    if (!u || !u.latest) return null;
+    var a = el('a', 'tag tag-amber tag-dot gw-zbupdate', T('gwp.card.zigbee_update', 'Zigbee-Update'));
+    a.href = '#gw/' + encodeURIComponent(String(g.peer_id)) + '/radio';
+    a.title = TT('gwp.card.zigbee_update_hint', { module: u.module || 'Zigbee', installed: u.installed || '—', latest: u.latest });
+    a.dataset.zigbeeUpdate = u.latest;
+    return a;
+  }
   // The switched-on functions of a gateway as chips (features_on of GET
   // /api/v1/gateways, gateway-pool-kit.js featureChips): three names, the rest
   // behind "+N" — a link to the tab "Funktionen", where the switches are.
@@ -287,6 +297,9 @@
     }
     var zr = zigbeeRadio(t);
     if (zr) { var zt = el('span', 'tag tag-blue gw-radio', zr); wrap.appendChild(zt); }
+    // badge "Zigbee-Update": a newer checked firmware for the deCONZ radio module (services/homeRadio.js firmwareBadge)
+    var zu = zigbeeUpdateBadge(g);
+    if (zu) wrap.appendChild(zu);
     // (Update-check moved to the header icon button above.)
     return wrap;
   }
@@ -637,6 +650,9 @@
       wth.title = T(wbh.hint, ''); wth.dataset.wlanGuard = g.wlan_guard.state; wth.classList.add('gw-wlan-head');
       chips.appendChild(wth);
     }
+    // badge "Zigbee-Update", as on the fleet card
+    var zuh = zigbeeUpdateBadge(g);
+    if (zuh) { zuh.classList.add('gw-zbupdate-head'); chips.appendChild(zuh); }
     // badge "Notleitung bereit" / "über LTE", as on the fleet card
     var ubh = UK ? UK.listBadge(g.uplink) : null;
     if (ubh) {

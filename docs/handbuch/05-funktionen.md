@@ -884,6 +884,83 @@ Router immer wieder, passt meist die Firmware des Sticks nicht (Zigbee-Firmware 
 zigbee2mqtt, RCP-Firmware für Thread). „Stick fehlt“: der von Hand gewählte Stick
 steckt nicht – unter „Funksticks“ wieder einstecken oder auf „Automatisch“ stellen.
 
+### Firmware des Funkmoduls aktualisieren
+
+**Wofür:** Die Firmware von **RaspBee II, ConBee II und ConBee III** (mit deCONZ)
+aktualisierst du direkt in GateControl – ohne Phoscon, ohne SSH und ohne den Stick
+abzuziehen.
+
+**Voraussetzungen:** Gateway **1.62.0** oder neuer (ältere zeigen bei Zigbee „ab
+Gateway 1.62.0“). Auf Synology/Linux braucht der Dienst `deconz` den Wächter der
+aktuellen Compose-Datei – ist er älter, steht in der Zigbee-Karte
+„docker-compose.yml herunterladen“; einmal herunterladen und das Projekt neu erstellen. Auf dem Raspberry
+Pi gehören Wächter und Reset des RaspBee zum **Pi-Image**: Sie kommen mit keinem
+Update, nur mit einem neu geflashten Image ab 1.62.0 – die Zigbee-Karte sagt dann
+„Neues Pi-Image nötig“ ([6.5](06-gateway-aktualisieren.md#65-raspberry-pi-neues-image-flashen)).
+
+**So geht es:**
+
+1. Einmal am Tag vergleicht das Gateway die laufende Firmware mit der neuesten
+   geprüften. Gibt es eine neuere, steht in der Zigbee-Karte **„Firmware-Update
+   verfügbar“** mit „Installiert … · verfügbar …“ und wann zuletzt geprüft wurde; in
+   der Gateway-Liste trägt das Gateway das Abzeichen **„Zigbee-Update“**. Geschrieben
+   wird nie von selbst.
+2. **„Firmware aktualisieren …“** zeigt Modul, installierte und neue Version. Das
+   dauert **etwa 2 Minuten**; in der Zeit ist Zigbee aus (Lampen schalten nicht,
+   Sensoren melden nichts, Ketten mit Zigbee-Geräten warten). Häkchen setzen, dann
+   „Jetzt aktualisieren“.
+3. Vorher legt GateControl immer eine **Sicherung des Zigbee-Netzes** an (wie „Backup“
+   in Phoscon, mit dem Netzschlüssel). Die letzten drei bleiben auf dem Gateway;
+   „Sicherung herunterladen“ geht nur für Admins.
+4. Das Fenster zeigt die Schritte (sichern, Firmware laden und prüfen, deCONZ anhalten,
+   schreiben, deCONZ starten, prüfen). **Du kannst es schließen** – das Update läuft
+   auf dem Gateway weiter, der Stand steht in der Zigbee-Karte. Gateway jetzt nicht
+   ausschalten und den Stick nicht abziehen.
+5. Danach steht da, ob Kanal und Netz gleich geblieben sind und wie viele Geräte zurück
+   sind. Batteriegeräte melden sich oft erst nach ein paar Minuten.
+
+**Woher die Firmware kommt:** Jedes Gateway-Release trägt eine Liste geprüfter
+Versionen mit SHA-256. Das Gateway lädt die Datei erst beim Update beim Hersteller
+(dresden elektronik) und schreibt nur genau diese Datei – nie eine ältere Version.
+
+**Gesperrt bei scharfem Hausalarm:** Solange der Hausalarm (WLAN-Wächter) dieses
+Heimnetzes scharf ist, lehnt GateControl das Update ab – sonst würden Zigbee-Sensoren
+2 Minuten nichts melden. Im Reiter „WLAN-Wächter“ kurz unscharf schalten, aktualisieren,
+wieder scharf schalten.
+
+**Wenn etwas schiefgeht:** Schlägt das Schreiben fehl, läuft deCONZ mit der alten
+Firmware weiter – später noch einmal versuchen. Antwortet das Modul gar nicht mehr:
+den Pi bzw. den Stick 10 Sekunden stromlos machen, dann noch einmal „Firmware
+aktualisieren“ (das Modul wartet im Bootloader). Haben sich Kanal oder Netz geändert und
+Geräte melden sich nicht zurück: die Sicherung in Phoscon unter Gateway › Backup
+einspielen. Andere Sticks (zigbee2mqtt): GateControl zeigt nur die Version – für ein
+Update das Werkzeug des Herstellers nehmen.
+
+Im Aktivitätsprotokoll stehen jeder Start (mit Person und Version), das Ergebnis, eine
+Sperre durch den Hausalarm und jeder Download einer Sicherung.
+
+### Lampe zurücksetzen (Touchlink)
+
+**Wofür:** Eine Lampe aus einem anderen Zigbee-Netz (Hue-Bridge, IKEA-Gateway …) zu
+diesem Gateway holen – ohne sie fünfmal aus- und einzuschalten. Geht mit deCONZ und mit
+zigbee2mqtt, mit vielen Lampen (Philips Hue, IKEA, Ledvance/Osram, Innr), meist nicht
+mit Sensoren, Schaltern und Tuya-Geräten. Braucht Gateway **1.62.0** oder neuer.
+
+1. Zigbee-Karte → **„Lampe zurücksetzen (Touchlink) …“**.
+2. Lampe höchstens **50 cm** neben das Gateway halten (oder das Gateway zur Lampe
+   bringen), einschalten, andere Lampen in der Nähe ausschalten.
+3. **„Suchen“** – etwa 15 Sekunden (zigbee2mqtt bis zu 2 Minuten). Die Liste zeigt die
+   Lampen mit Signalstärke, die stärkste oben. Lampen, die schon zu diesem Gateway
+   gehören, erscheinen nicht.
+4. Erst **„Blinken lassen“**, dann **„Zurücksetzen“** – so triffst du sicher die
+   richtige Lampe. Zurücksetzen löscht ihre Einstellungen im alten Netz.
+5. Danach öffnet das Gateway das Netz von selbst für **60 Sekunden** – ein eigener
+   Klick auf „Anlernen starten“ ist nicht nötig. Die Lampe blinkt kurz und erscheint in
+   Smart Home.
+
+Touchlink hat absichtlich eine sehr kurze Reichweite – so kann niemand von draußen
+deine Lampen zurücksetzen. Jedes Zurücksetzen steht im Aktivitätsprotokoll.
+
 ## WLAN-Wächter (Hausalarm)
 
 **Wofür:** Das Gateway merkt, wenn WLAN-Geräte wie Kameras vom Netz getrennt

@@ -80,8 +80,12 @@ Server liegt und **den Tresor nie verlässt**:
   die SD-Karte.
 - **Bestehendes Gateway:** Gateway öffnen → Tab **„Funktionen“** → Karte
   **„Fernwartung per SSH“** → Schalter ein.
-- Steht dort **„Update nötig“**, ist das Image älter. Nach dem nächsten
-  Image-Update lässt sich die Funktion einschalten.
+- Steht dort **„Update nötig“**, ist die Gateway-Version älter als 1.60.0.
+  Nach dem Update auf 1.60.0 oder neuer lässt sich die Funktion einschalten.
+- Steht dort **„Neues Pi-Image nötig“**, wurde die SD-Karte mit einem Image vor
+  1.60.0 geflasht. Die Funktion braucht einen Dienst auf dem Pi selbst, den
+  ein Gateway-Update nicht nachliefert – nur ein neu geflashtes Image
+  ([6.5](06-gateway-aktualisieren.md#65-raspberry-pi-neues-image-flashen)).
 
 **Prüfen:** Nach ein bis zwei Minuten zeigt die Karte „Status: SSH an, nur
 Schlüssel“ und „Host-Key: gepinnt SHA256:…“.
@@ -151,7 +155,8 @@ auf (zum Beispiel im Passwort-Manager).
 
 | Meldung | Was hilft |
 |---|---|
-| „Update nötig“ | Gateway bzw. Pi-Image aktualisieren ([Kapitel 6](06-gateway-aktualisieren.md)). |
+| „Update nötig“ | Gateway aktualisieren ([Kapitel 6](06-gateway-aktualisieren.md)). |
+| „Neues Pi-Image nötig“ | Aktuelles Pi-Image flashen ([6.5](06-gateway-aktualisieren.md#65-raspberry-pi-neues-image-flashen)); ein Gateway-Update hilft hier nicht. |
 | „Wird eingerichtet“ bleibt stehen | Ist das Gateway online? Der Schlüssel kommt mit dem nächsten Abgleich. Auf dem Pi: `journalctl -u gatecontrol-ssh -b`. |
 | Fehler „Die VPN-Adresse liegt noch auf keiner Schnittstelle“ | Tunnel prüfen; nach dem nächsten Start des Gateways wird es erneut angewendet. |
 | Fehler „openssh-server fehlt“ | Proxmox-LXC: `apt-get install openssh-server`. |

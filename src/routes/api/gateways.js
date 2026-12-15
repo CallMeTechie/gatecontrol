@@ -187,6 +187,11 @@ router.get('/', (req, res) => {
         logger.debug({ err: err.message, peerId: g.peer_id }, 'uplink badge unavailable');
         g.uplink = null;
       }
+      // badge "Zigbee-Update": a newer firmware for the deCONZ radio module (capability radio-firmware), else null
+      try { g.zigbee_update = require('../../services/homeRadio').firmwareBadge(g.health && g.health.telemetry); } catch (err) {
+        logger.debug({ err: err.message, peerId: g.peer_id }, 'zigbee firmware badge unavailable');
+        g.zigbee_update = null;
+      }
       try { g.features_on = gatewayFeatures.enabledKeys(g.peer_id, g.health && g.health.telemetry); } catch (err) {
         logger.debug({ err: err.message, peerId: g.peer_id }, 'switched-on functions unavailable');
         g.features_on = [];

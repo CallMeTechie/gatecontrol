@@ -6,7 +6,11 @@
 //
 //   mode   auto     the gateway applies GateControl's line itself (capability `ssh-remote`: the Pi image with
 //                   gatecontrol-ssh.path, a Proxmox LXC running natively)
-//          update   a Pi / Proxmox gateway that does not know it yet ("Gateway-Update nötig")
+//          update   a Pi / Proxmox gateway that does not know it yet; updateReason() says why:
+//                   gateway  the gateway version is older than MIN_VERSION → a gateway update brings it
+//                   image    a Pi whose image is older than MIN_VERSION: the function needs host parts of the Pi image
+//                            (gatecontrol-ssh.path + root script). The auto-update renews only the containers, never
+//                            these — only a newly flashed image brings them; never promise "after the next update"
 //          manual   Docker and Synology: the container must not touch the host's SSH — the admin copies the line
 //                   (or lets GateControl put it in once with a password, manual.js); never automatic
 //
@@ -21,6 +25,8 @@ const logger = require('../../utils/logger');
 
 const OWNER = keys.OWNER;
 const CAPABILITY = 'ssh-remote';
+// the first gateway version and the first Pi image with the function (gatecontrol-ssh, hardware.json ssh_start)
+const MIN_VERSION = '1.60.0';
 const USER_RE = /^[a-z_][a-z0-9_.-]{0,31}\$?$/i;
 const SHA_RE = /^[A-Za-z0-9+/]{43}$/;
 const FP_RE = /^SHA256:[A-Za-z0-9+/]{43}$/;
@@ -93,6 +99,37 @@ function modeOf(row, tel) {
   return 'manual';
 }
 
+/**
+ * Why a gateway in mode 'update' cannot do it yet: 'gateway' (its version is too old) | 'image' (a Pi whose image
+ * misses the host parts — a gateway update does not renew them) | null (not in mode 'update').
+ */
+function updateReason(row, tel) {
+  if (modeOf(row, tel) !== 'update') return null;
+  return upgradeReason(platformOf(row, tel), tel, MIN_VERSION);
+}
+
+/**
+ * What a gateway without a function that needs host parts from `minVersion` on is missing: 'gateway' (update the
+ * gateway; Synology/Linux renew their compose file themselves) | 'image' (a Pi whose image is older — the
+ * auto-update never renews the host parts, only a newly flashed image does). Also used by the Zigbee firmware
+ * update (services/homeRadio.js).
+ */
+function upgradeReason(platform, tel, minVersion) {
+  if (platform !== 'rpi') return 'gateway';
+  const { compareSemver } = require('../../utils/version');
+  const hw = tel && tel.hardware && typeof tel.hardware === 'object' ? tel.hardware : {};
+  if (compareSemver(String(hw.image_version || ''), minVersion) === -1) return 'image';
+  // gateway new enough and still no capability: the image lacks the host parts (whatever version it reports)
+  if (compareSemver(String((tel && tel.gateway_version) || ''), minVersion) >= 0) return 'image';
+  return 'gateway';
+}
+
+/** The image version a Pi reports (x.y.z) or null. */
+function imageVersionOf(tel) {
+  const v = tel && tel.hardware && typeof tel.hardware === 'object' ? tel.hardware.image_version : null;
+  return typeof v === 'string' && /^\d{1,6}\.\d{1,6}\.\d{1,6}$/.test(v.trim()) ? v.trim() : null;
+}
+
 /** The stored switch of the gateway: { enabled, user } (user: the account on a manual host; gcadmin otherwise). */
 function settingsOf(peerId) {
   return require('../gatewayFeatures').get(peerId).ssh;
@@ -151,7 +188,10 @@ function set(peerId, patch, { user = null, ip = null } = {}) {
   if (next.enabled && !cur.enabled) {
     if (!keys.enabled()) throw new keys.GatewaySshError('not_allowed', 'the SSH remote maintenance is switched off in the settings');
     if (!keys.state().current) throw new keys.GatewaySshError('no_key', 'create the GateControl SSH key first');
-    if (mode === 'update') throw new keys.GatewaySshError('not_capable', 'this gateway needs an update first');
+    if (mode === 'update') {
+      if (updateReason(row, tel) === 'image') throw new keys.GatewaySshError('image_outdated', 'this Pi needs a newly flashed image first');
+      throw new keys.GatewaySshError('not_capable', 'this gateway needs an update first');
+    }
   }
   if (mode === 'manual' && next.enabled && !next.user) throw new keys.GatewaySshError('user_required', 'the account on this computer is needed');
   require('../gatewayFeatures').writeSsh(row.id, next, { ip, user });
@@ -301,7 +341,9 @@ function view(peerId) {
     peerId: row.id, name: row.name,
     allowed: keys.enabled(),
     key: s.current ? { fingerprint: 'SHA256:' + s.current.fingerprint, readable: keys.readable(s.current), rotating: !!s.next } : null,
-    mode, platform: platformOf(row, tel), enabled: st.enabled, user: mode === 'manual' ? st.user : 'gcadmin',
+    mode, platform: platformOf(row, tel),
+    update: mode === 'update' ? { reason: updateReason(row, tel), minVersion: MIN_VERSION, imageVersion: imageVersionOf(tel) } : null,
+    enabled: st.enabled, user: mode === 'manual' ? st.user : 'gcadmin',
     online: online(row.id),
     reported: r ? { state: r.state, sshd: r.sshd, listen: r.listen, ownKeys: r.ownKeys, error: r.error, at: r.at, applied: r.applied.map(which) } : null,
     linePresent: !!(r && r.applied.length && (!st.enabled || !keys.enabled() || !s.current)),
@@ -314,6 +356,6 @@ function view(peerId) {
 }
 
 module.exports = {
-  CAPABILITY, targetId, gatewayRow, telemetryOf, vpnIp, reported, modeOf, platformOf, settingsOf, normalizeSettings, configPayload, usernameOf, manualLine,
+  CAPABILITY, MIN_VERSION, targetId, gatewayRow, telemetryOf, vpnIp, reported, modeOf, updateReason, upgradeReason, imageVersionOf, platformOf, settingsOf, normalizeSettings, configPayload, usernameOf, manualLine,
   set, onHeartbeat, writePin, pinOf, usage, maybeFinishRotation, view, lastSession, online,
 };
