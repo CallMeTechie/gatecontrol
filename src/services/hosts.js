@@ -196,6 +196,9 @@ function assignRoute(routeId, opts = {}) {
   const db = getDb();
   const route = db.prepare('SELECT * FROM routes WHERE id = ?').get(routeId);
   if (!route || isRdpOwned(db, route)) return null;
+  // Routes a CON10ER installation owns (docs/feature-con10er-integration.md
+  // §4.4) join no host and no zone: the zone's gateway must never re-target them.
+  if (route.managed_by != null) return null;
   const fqdn = route.domain ? normalizeHost(route.domain) : null;
   if (route.bundle_id != null) {
     if (opts.previousDomain === undefined) return route.bundle_id;

@@ -1,7 +1,6 @@
 'use strict';
 
 const crypto = require('node:crypto');
-const http = require('node:http');
 const { getDb } = require('../db/connection');
 const { encrypt, decrypt } = require('../utils/crypto');
 const { hashToken } = require('../middleware/gatewayAuth');
@@ -37,6 +36,70 @@ function _decryptPushToken(encrypted, peerId) {
     logger.warn({ err: err.message, peerId }, 'Gateway push token decrypt failed — treating gateway as unreachable');
     return null;
   }
+}
+
+/**
+ * Connection to a gateway's management API (push, status, probe, …) along
+ * its transport (services/gatewayEndpoint.js): tunnel and local plain HTTP to
+ * <address>:<api_port>, direct HTTPS with the client certificate of the
+ * gateway CA and SNI api.gw.internal. `row` needs allowed_ips, transport,
+ * endpoint_host, endpoint_port, local_address and api_port.
+ * conn.request(options, cb) works like http.request without host/port; a
+ * gateway without a usable address yields a request that fails with an
+ * 'error' event — the callers' "unreachable" path.
+ */
+function _mgmtConn(row) {
+  const { endpointOf, requestOptions } = require('./gatewayEndpoint');
+  const ep = row ? endpointOf(row, 'api') : null;
+  return {
+    ep,
+    request(options, cb) {
+      if (!ep) return _deadRequest();
+      let r;
+      try { r = requestOptions(ep, options); } catch (err) { return _deadRequest(err.message); }
+      return r.mod.request(r.options, cb);
+    },
+  };
+}
+
+/**
+ * GET /api/status of a gateway's management API along its transport, for the
+ * check of CON10ER (contract §10.3). → { ok, latency_ms, error } — never throws.
+ */
+function mgmtStatus(peerId, timeoutMs = 10000) {
+  const row = getDb().prepare(`
+    SELECT p.allowed_ips, gm.transport, gm.endpoint_host, gm.endpoint_port, gm.local_address, gm.api_port, gm.push_token_encrypted
+    FROM gateway_meta gm JOIN peers p ON p.id = gm.peer_id WHERE gm.peer_id = ?`).get(peerId);
+  if (!row) return Promise.resolve({ ok: false, latency_ms: null, error: 'not_a_gateway' });
+  const pushToken = _decryptPushToken(row.push_token_encrypted, peerId);
+  if (!pushToken) return Promise.resolve({ ok: false, latency_ms: null, error: 'no_gateway_token' });
+  const conn = _mgmtConn(row);
+  if (!conn.ep) return Promise.resolve({ ok: false, latency_ms: null, error: 'no_address' });
+  const t0 = Date.now();
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (v) => { if (done) return; done = true; clearTimeout(timer); resolve(v); };
+    const req = conn.request({ path: '/api/status', method: 'GET', timeout: timeoutMs, headers: { 'X-Gateway-Token': pushToken } }, (res) => {
+      res.resume();
+      res.on('end', () => finish({ ok: res.statusCode === 200, latency_ms: Date.now() - t0, error: res.statusCode === 200 ? null : 'http_' + res.statusCode }));
+      res.on('error', () => finish({ ok: false, latency_ms: null, error: 'connection_lost' }));
+    });
+    const timer = setTimeout(() => { req.destroy(); finish({ ok: false, latency_ms: null, error: 'timeout' }); }, timeoutMs);
+    req.on('error', (err) => finish({ ok: false, latency_ms: null, error: err.code || err.message }));
+    req.on('timeout', () => { req.destroy(); finish({ ok: false, latency_ms: null, error: 'timeout' }); });
+    req.end();
+  });
+}
+
+function _deadRequest(message = 'gateway has no address for its transport') {
+  const { EventEmitter } = require('node:events');
+  const req = new EventEmitter();
+  req.destroyed = false;
+  req.end = () => { setImmediate(() => req.emit('error', new Error(message))); return req; };
+  req.destroy = () => { req.destroyed = true; return req; };
+  req.setTimeout = () => req;
+  req.write = () => true;
+  return req;
 }
 
 const _smCache = new Map(); // peerId → StateMachine
@@ -75,12 +138,16 @@ function generateTokens() {
  */
 // Where a gateway runs (gateway assistant, docs/feature-gateway-wizard.md);
 // NULL for gateways created before it.
-const PLATFORMS = ['rpi', 'synology', 'proxmox', 'linux'];
+// 'con10er': a container gateway CON10ER runs on one of its hosts (docs/feature-con10er-integration.md).
+const PLATFORMS = ['rpi', 'synology', 'proxmox', 'linux', 'con10er'];
+// gateway_meta.kind: 'home' (the home gateway, every gateway before) | 'container' (CON10ER)
+const KINDS = ['home', 'container'];
 function normalizePlatform(v) {
   return PLATFORMS.includes(v) ? v : null;
 }
 
-async function createGateway({ name, apiPort = DEFAULT_API_PORT, proxyPort = 8080, platform = null, groupId = null, locationId = null }) {
+async function createGateway({ name, apiPort = DEFAULT_API_PORT, proxyPort = 8080, platform = null, groupId = null, locationId = null,
+  kind = 'home', managedBy = null, externalRef = null, transport = 'tunnel', endpointHost = null, endpointPort = null }) {
   const db = getDb();
 
   const limit = license.getFeatureLimit('gateway_peers');
@@ -94,12 +161,21 @@ async function createGateway({ name, apiPort = DEFAULT_API_PORT, proxyPort = 808
 
   const { apiToken, apiTokenHash, pushToken, pushTokenEncrypted } = generateTokens();
 
+  const gwKind = KINDS.includes(kind) ? kind : 'home';
+  const gwTransport = require('./gatewayEndpoint').TRANSPORTS.includes(transport) ? transport : 'tunnel';
   db.prepare(`
-    INSERT INTO gateway_meta (peer_id, api_port, proxy_port, api_token_hash, push_token_encrypted, created_at, platform, location_id)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(peer.id, apiPort, proxyPort, apiTokenHash, pushTokenEncrypted, Date.now(), normalizePlatform(platform), locationId || null);
+    INSERT INTO gateway_meta (peer_id, api_port, proxy_port, api_token_hash, push_token_encrypted, created_at, platform, location_id,
+                              kind, managed_by, external_ref, transport, endpoint_host, endpoint_port)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(peer.id, apiPort, proxyPort, apiTokenHash, pushTokenEncrypted, Date.now(), normalizePlatform(platform), locationId || null,
+    gwKind, managedBy || null, externalRef || null, gwTransport,
+    gwTransport === 'direct' ? (endpointHost || null) : null, gwTransport === 'direct' ? (endpointPort || null) : null);
 
-  logger.info({ peerId: peer.id, peerName: name, apiPort, proxyPort, platform: normalizePlatform(platform), locationId: locationId || null }, 'Gateway created');
+  // Only a tunnel gateway is a WireGuard peer: peers.create wrote the new peer
+  // into wg0.conf before its gateway_meta row existed — take it out again.
+  if (gwTransport !== 'tunnel') await peers.rewriteWgConfig();
+
+  logger.info({ peerId: peer.id, peerName: name, apiPort, proxyPort, platform: normalizePlatform(platform), locationId: locationId || null, kind: gwKind, transport: gwTransport }, 'Gateway created');
 
   return { peer, apiToken, pushToken };
 }
@@ -138,7 +214,7 @@ function getGatewayConfig(peerId) {
   // the reserve reaches it (gatewayPoolState.reserveOf).
   const httpRoutes = db.prepare(`
     SELECT r.id, r.domain, r.target_kind, r.target_lan_host, r.target_lan_port,
-           r.backend_https, r.backend_tls_fingerprint, r.wol_enabled, r.wol_mac,
+           r.backend_https, r.backend_tls_fingerprint, r.wol_enabled, r.wol_mac, r.paths,
            ${HOME_PEER} AS home_peer_id, gm_home.lan_ip AS home_lan_ip
     FROM routes r
     LEFT JOIN gateway_meta gm_home ON gm_home.peer_id = ${HOME_PEER}
@@ -173,8 +249,14 @@ function getGatewayConfig(peerId) {
   // the LAN targets of its TCP/UDP routes itself, and Caddy's listener holds
   // their ports on this host — a listener of the gateway could never bind
   // (EADDRINUSE) and is not asked for.
-  const me = db.prepare('SELECT allowed_ips FROM peers WHERE id = ?').get(peerId);
-  const l4ServedByServer = !!(me && require('./gatewayColocation').isColocatedTunnelIp(me.allowed_ips));
+  const me = db.prepare(`SELECT p.allowed_ips, gm.kind, gm.transport, gm.endpoint_port
+    FROM peers p LEFT JOIN gateway_meta gm ON gm.peer_id = p.id WHERE p.id = ?`).get(peerId);
+  const l4ServedByServer = !!(me && (me.transport || 'tunnel') === 'tunnel'
+    && require('./gatewayColocation').isColocatedTunnelIp(me.allowed_ips));
+  // Container gateway (CON10ER, docs/feature-con10er-integration.md §5.1): its
+  // profile and transport travel in the config; a home gateway's config stays as it was.
+  const container = !!(me && me.kind === 'container');
+  const transport = container ? (me.transport || 'tunnel') : null;
 
   // A loopback target (127.0.0.1) means the host of the route's HOME gateway.
   // On any other gateway — the sibling serving it after a failover, or a
@@ -266,6 +348,9 @@ function getGatewayConfig(peerId) {
         : {}),
       wol_enabled: !!r.wol_enabled,
       ...(r.wol_mac ? { wol_mac: r.wol_mac } : {}),
+      // Path routes (§5.3): only when the entry has any — the gateway picks the
+      // longest matching prefix, else the default target above.
+      ...(() => { const paths = require('./routePaths').configPaths(r.paths); return paths.length ? { paths } : {}; })(),
     })),
     l4_routes: l4Served.filter(r => !isUdp(r)).map(l4Listener).filter(Boolean),
     // { id, listen_port, target_lan_host, target_lan_port } — the gateway's
@@ -280,6 +365,11 @@ function getGatewayConfig(peerId) {
     // Phase 3a: network watch, internet quality, presence, UPS (services/gatewayFeatures.js).
     // Not part of the shared config-hash schema — computeConfigHash adds it to the hash itself.
     features: require('./gatewayFeatures').configPayload(peerId),
+    ...(container ? {
+      profile: 'container',
+      transport,
+      ...(transport === 'direct' ? { direct: { port: Number(me.endpoint_port) || DEFAULT_DIRECT_PORT } } : {}),
+    } : {}),
   };
 }
 
@@ -383,6 +473,10 @@ function hashOfConfig(cfg) {
   if (udpRoutes !== undefined && udpRoutes !== null) {
     h = 'sha256:' + crypto.createHash('sha256').update(h + '\nudp_routes\n' + stableJson(udpRoutes), 'utf8').digest('hex');
   }
+  // CON10ER (docs/feature-con10er-integration.md §5.1/§5.3): `paths` of the
+  // HTTP entries and `profile`, `transport`, `direct` at the top are part of the
+  // shared schema since config-hash 1.4.0 (nullish, no default: a config without
+  // them — every home gateway — keeps its hash).
   return h;
 }
 
@@ -418,6 +512,57 @@ function _isHeartbeatHealthy(health) {
   if (tcp.some((l) => l && l.status === 'listener_failed')) return false;
 
   return true;
+}
+
+/**
+ * Container gateway fields of a heartbeat (docs/feature-con10er-integration.md
+ * §6.4): profile, transport, networks, local_address, capabilities — at the
+ * top level, or (like the home gateway's fields) under `telemetry`. Everything
+ * but local_address is read from last_health (handleHeartbeat stores the whole
+ * body). local_address is the dial target of the transport `local`: stored
+ * only when it is a private IPv4 / ULA, cleared when the gateway reports none;
+ * a change re-syncs Caddy for a local gateway. Never throws.
+ */
+function recordContainerHeartbeat(peerId, body) {
+  try {
+    const b = body && typeof body === 'object' ? body : {};
+    const tel = b.telemetry && typeof b.telemetry === 'object' ? b.telemetry : {};
+    const pick = (k) => (b[k] !== undefined ? b[k] : tel[k]);
+    const profile = pick('profile');
+    const raw = pick('local_address');
+    if (profile !== 'container' && raw === undefined) return;
+    const db = getDb();
+    const meta = db.prepare('SELECT kind, transport, local_address FROM gateway_meta WHERE peer_id = ?').get(peerId);
+    if (!meta) return;
+    const { isUsableLocalAddress } = require('./gatewayEndpoint');
+    let next = null;
+    if (typeof raw === 'string' && raw.length <= 45 && isUsableLocalAddress(raw.trim())) next = raw.trim().toLowerCase();
+    if ((meta.local_address || null) === next) return;
+    db.prepare('UPDATE gateway_meta SET local_address = ? WHERE peer_id = ?').run(next, peerId);
+    if (meta.transport === 'local') {
+      logger.info({ peerId, local_address: next }, 'Local address of a container gateway changed — rebuilding the Caddy config');
+      require('./caddySync').requestCaddySync().catch((err) => logger.warn({ err: err.message, peerId }, 'Caddy sync after a local address change failed'));
+    }
+  } catch (err) {
+    logger.debug({ err: err.message, peerId }, 'container heartbeat fields not recorded');
+  }
+}
+
+/** Container fields of the stored heartbeat → { profile, transport, networks, capabilities }. */
+function containerTelemetry(lastHealth) {
+  let h = lastHealth;
+  if (typeof h === 'string') { try { h = JSON.parse(h); } catch { h = null; } }
+  const b = h && typeof h === 'object' ? h : {};
+  const tel = b.telemetry && typeof b.telemetry === 'object' ? b.telemetry : {};
+  const pick = (k) => (b[k] !== undefined ? b[k] : tel[k]);
+  const strList = (v, max) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string' && x.length <= 128).slice(0, max) : []);
+  return {
+    profile: typeof pick('profile') === 'string' ? pick('profile').slice(0, 32) : null,
+    transport: typeof pick('transport') === 'string' ? pick('transport').slice(0, 16) : null,
+    networks: strList(pick('networks'), 64),
+    capabilities: strList(pick('capabilities'), 64),
+    version: typeof tel.gateway_version === 'string' ? tel.gateway_version : (typeof b.version === 'string' ? b.version : null),
+  };
 }
 
 function handleHeartbeat(peerId, health) {
@@ -631,7 +776,7 @@ function recordTrafficSnapshot(peerId, { rx_bytes, tx_bytes, active_connections 
 async function notifyConfigChanged(peerId) {
   const db = getDb();
   const row = db.prepare(`
-    SELECT p.allowed_ips, gm.api_port, gm.push_token_encrypted
+    SELECT p.allowed_ips, gm.transport, gm.endpoint_host, gm.endpoint_port, gm.local_address, gm.api_port, gm.push_token_encrypted
     FROM gateway_meta gm JOIN peers p ON p.id = gm.peer_id
     WHERE gm.peer_id = ?
   `).get(peerId);
@@ -639,12 +784,10 @@ async function notifyConfigChanged(peerId) {
 
   const pushToken = _decryptPushToken(row.push_token_encrypted, peerId);
   if (!pushToken) return;
-  const ip = _peerIp(row.allowed_ips);
+  const conn = _mgmtConn(row);
 
   await new Promise((resolve) => {
-    const req = http.request({
-      host: ip,
-      port: row.api_port,
+    const req = conn.request({
       path: '/api/config-changed',
       method: 'POST',
       timeout: 2000,
@@ -672,7 +815,7 @@ async function notifyConfigChanged(peerId) {
 async function notifyWol(peerId, { mac, lan_host, timeout_ms = 60000 }) {
   const db = getDb();
   const row = db.prepare(`
-    SELECT p.allowed_ips, gm.api_port, gm.push_token_encrypted
+    SELECT p.allowed_ips, gm.transport, gm.endpoint_host, gm.endpoint_port, gm.local_address, gm.api_port, gm.push_token_encrypted
     FROM gateway_meta gm JOIN peers p ON p.id = gm.peer_id
     WHERE gm.peer_id = ?
   `).get(peerId);
@@ -680,13 +823,11 @@ async function notifyWol(peerId, { mac, lan_host, timeout_ms = 60000 }) {
 
   const pushToken = _decryptPushToken(row.push_token_encrypted, peerId);
   if (!pushToken) return null;
-  const ip = _peerIp(row.allowed_ips);
+  const conn = _mgmtConn(row);
   const payload = JSON.stringify({ mac, lan_host, timeout_ms });
 
   return new Promise((resolve) => {
-    const req = http.request({
-      host: ip,
-      port: row.api_port,
+    const req = conn.request({
       path: '/api/wol',
       method: 'POST',
       timeout: timeout_ms + 5000,
@@ -718,18 +859,18 @@ async function notifyWol(peerId, { mac, lan_host, timeout_ms = 60000 }) {
 async function notifyLanScan(peerId, { request_id, subnets, category_mode, categories, active_scan, timeout_ms = 45000 }) {
   const db = getDb();
   const row = db.prepare(`
-    SELECT p.allowed_ips, gm.api_port, gm.push_token_encrypted
+    SELECT p.allowed_ips, gm.transport, gm.endpoint_host, gm.endpoint_port, gm.local_address, gm.api_port, gm.push_token_encrypted
     FROM gateway_meta gm JOIN peers p ON p.id = gm.peer_id
     WHERE gm.peer_id = ?
   `).get(peerId);
   if (!row) return null;
   const pushToken = _decryptPushToken(row.push_token_encrypted, peerId);
   if (!pushToken) return null;
-  const ip = _peerIp(row.allowed_ips);
+  const conn = _mgmtConn(row);
   const payload = JSON.stringify({ request_id, subnets, category_mode, categories, active_scan, timeout_ms });
   return new Promise((resolve) => {
-    const req = http.request({
-      host: ip, port: row.api_port, path: '/api/lan-scan', method: 'POST', timeout: 7000,
+    const req = conn.request({
+      path: '/api/lan-scan', method: 'POST', timeout: 7000,
       headers: { 'X-Gateway-Token': pushToken, 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) },
     }, (res) => {
       let body = ''; res.on('data', c => body += c);
@@ -751,18 +892,18 @@ async function notifyLanScan(peerId, { request_id, subnets, category_mode, categ
 async function mgmtCall(peerId, path, payload = {}, timeoutMs = 7000, { maxBytes = 16384 } = {}) {
   const db = getDb();
   const row = db.prepare(`
-    SELECT p.allowed_ips, gm.api_port, gm.push_token_encrypted
+    SELECT p.allowed_ips, gm.transport, gm.endpoint_host, gm.endpoint_port, gm.local_address, gm.api_port, gm.push_token_encrypted
     FROM gateway_meta gm JOIN peers p ON p.id = gm.peer_id
     WHERE gm.peer_id = ?
   `).get(peerId);
   if (!row) return null;
   const pushToken = _decryptPushToken(row.push_token_encrypted, peerId);
   if (!pushToken) return null;
-  const ip = _peerIp(row.allowed_ips);
+  const conn = _mgmtConn(row);
   const data = JSON.stringify(payload || {});
   return new Promise((resolve) => {
-    const req = http.request({
-      host: ip, port: row.api_port, path, method: 'POST', timeout: timeoutMs,
+    const req = conn.request({
+      path, method: 'POST', timeout: timeoutMs,
       headers: { 'X-Gateway-Token': pushToken, 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) },
     }, (res) => {
       let body = '';
@@ -789,14 +930,14 @@ async function mgmtCall(peerId, path, payload = {}, timeoutMs = 7000, { maxBytes
 function mgmtStream(peerId, path, payload, { totalMs = 600000, idleMs = 120000, connectMs = 5000, maxBytes = 2 * 1024 * 1024, onLine, signal } = {}) {
   const fail = (code, message) => Object.assign(new Error(message || code), { code });
   const row = getDb().prepare(`
-    SELECT p.allowed_ips, gm.api_port, gm.push_token_encrypted
+    SELECT p.allowed_ips, gm.transport, gm.endpoint_host, gm.endpoint_port, gm.local_address, gm.api_port, gm.push_token_encrypted
     FROM gateway_meta gm JOIN peers p ON p.id = gm.peer_id
     WHERE gm.peer_id = ?
   `).get(peerId);
   if (!row) return Promise.reject(fail('unreachable', 'not a gateway'));
   const pushToken = _decryptPushToken(row.push_token_encrypted, peerId);
   if (!pushToken) return Promise.reject(fail('unreachable', 'no gateway token'));
-  const ip = _peerIp(row.allowed_ips);
+  const conn = _mgmtConn(row);
   const data = JSON.stringify(payload || {});
   return new Promise((resolve, reject) => {
     let done = false;
@@ -812,8 +953,8 @@ function mgmtStream(peerId, path, payload, { totalMs = 600000, idleMs = 120000, 
     };
     const stop = (code, message) => { req.destroy(); finish(reject, fail(code, message)); };
     const kick = () => { clearTimeout(idle); idle = setTimeout(() => stop('timeout', 'no progress from the gateway'), idleMs); };
-    const req = http.request({
-      host: ip, port: row.api_port, path, method: 'POST', agent: false,
+    const req = conn.request({
+      path, method: 'POST', agent: false,
       headers: { 'X-Gateway-Token': pushToken, 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data), Accept: 'application/x-ndjson' },
     }, (res) => {
       if (res.statusCode !== 200) {
@@ -878,14 +1019,14 @@ function mgmtStream(peerId, path, payload, { totalMs = 600000, idleMs = 120000, 
 function mgmtRequest(peerId, path, { method = 'GET', body = null, headers = {}, connectMs = 5000, headerMs = 15000, signal } = {}) {
   const fail = (code, message) => Object.assign(new Error(message || code), { code });
   const row = getDb().prepare(`
-    SELECT p.allowed_ips, gm.api_port, gm.push_token_encrypted
+    SELECT p.allowed_ips, gm.transport, gm.endpoint_host, gm.endpoint_port, gm.local_address, gm.api_port, gm.push_token_encrypted
     FROM gateway_meta gm JOIN peers p ON p.id = gm.peer_id
     WHERE gm.peer_id = ?
   `).get(peerId);
   if (!row) return Promise.reject(fail('unreachable', 'not a gateway'));
   const pushToken = _decryptPushToken(row.push_token_encrypted, peerId);
   if (!pushToken) return Promise.reject(fail('unreachable', 'no gateway token'));
-  const ip = _peerIp(row.allowed_ips);
+  const conn = _mgmtConn(row);
   const data = body == null ? null : JSON.stringify(body);
   const extra = {};
   if (typeof headers.range === 'string' && /^bytes=\d*-\d*$/.test(headers.range)) extra.Range = headers.range;
@@ -893,8 +1034,8 @@ function mgmtRequest(peerId, path, { method = 'GET', body = null, headers = {}, 
     let done = false;
     const timers = [];
     const finish = (fn, v) => { if (done) return; done = true; for (const t of timers) clearTimeout(t); fn(v); };
-    const req = http.request({
-      host: ip, port: row.api_port, path, method, agent: false,
+    const req = conn.request({
+      path, method, agent: false,
       headers: { 'X-Gateway-Token': pushToken, ...extra, ...(data != null ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) } : {}) },
     }, (res) => finish(resolve, res));
     timers.push(setTimeout(() => { req.destroy(); finish(reject, fail('timeout', 'the gateway did not answer in time')); }, headerMs));
@@ -941,18 +1082,18 @@ async function mgmtBinary(peerId, path, opts = {}) {
 async function probeGatewayTarget(peerId, host, port) {
   const db = getDb();
   const row = db.prepare(`
-    SELECT p.allowed_ips, gm.api_port, gm.push_token_encrypted
+    SELECT p.allowed_ips, gm.transport, gm.endpoint_host, gm.endpoint_port, gm.local_address, gm.api_port, gm.push_token_encrypted
     FROM gateway_meta gm JOIN peers p ON p.id = gm.peer_id
     WHERE gm.peer_id = ?
   `).get(peerId);
   if (!row) return null;
   const pushToken = _decryptPushToken(row.push_token_encrypted, peerId);
   if (!pushToken) return null;
-  const ip = _peerIp(row.allowed_ips);
+  const conn = _mgmtConn(row);
   const payload = JSON.stringify({ host, port });
   return new Promise((resolve) => {
-    const req = http.request({
-      host: ip, port: row.api_port, path: '/api/probe', method: 'POST', timeout: 5000,
+    const req = conn.request({
+      path: '/api/probe', method: 'POST', timeout: 5000,
       headers: { 'X-Gateway-Token': pushToken, 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) },
     }, (res) => {
       let body = ''; res.on('data', c => body += c);
@@ -1025,7 +1166,11 @@ function _getServerWgEndpoint() {
   return host ? `${host}:${port}` : '';
 }
 
+// Container port of the direct (mTLS) listener when no endpoint port is known.
+const DEFAULT_DIRECT_PORT = 8443;
+
 function buildEnvContent(row, apiToken, pushToken) {
+  if (row.kind === 'container') return buildContainerEnvContent(row, apiToken, pushToken);
   const ip = _peerIp(row.allowed_ips);
   const privateKey = row.private_key_encrypted ? decrypt(row.private_key_encrypted) : '';
   const presharedKey = row.preshared_key_encrypted ? decrypt(row.preshared_key_encrypted) : '';
@@ -1063,6 +1208,54 @@ function buildEnvContent(row, apiToken, pushToken) {
     `WG_DNS=10.8.0.1`,
   ];
   return lines.concat(setupExtrasLines(row.setup_extras)).join('\n') + '\n';
+}
+
+/**
+ * gateway.env of a container gateway (docs/feature-con10er-integration.md §4.3):
+ * the keys of the home gateway plus GC_PROFILE=container and GC_TRANSPORT;
+ * GC_DIRECT_PORT with `direct`. WireGuard keys and the tunnel IP only with
+ * `tunnel` — a direct or local gateway has no WireGuard peer on the server.
+ */
+function buildContainerEnvContent(row, apiToken, pushToken) {
+  const transport = require('./gatewayEndpoint').TRANSPORTS.includes(row.transport) ? row.transport : 'tunnel';
+  const lines = [
+    `# GateControl Container Gateway (CON10ER) — Pairing Config`,
+    `# Generated: ${new Date().toISOString()}`,
+    `# Peer: ${row.name} (ID: ${row.id})`,
+    ``,
+    `GC_SERVER_URL=${process.env.GC_BASE_URL || 'https://gatecontrol.example.com'}`,
+    `GC_API_TOKEN=${apiToken}`,
+    `GC_GATEWAY_TOKEN=${pushToken}`,
+    `GC_PROFILE=container`,
+    `GC_TRANSPORT=${transport}`,
+    // the name of the gateway for its probe answer (probe.gw.internal, contract §10.3);
+    // peer names are [A-Za-z0-9 ._-], nothing that could break the env file
+    `GC_GATEWAY_NAME=${String(row.name || '').replace(/[^A-Za-z0-9 ._-]/g, '')}`,
+    `GC_PROXY_PORT=${row.proxy_port || 8080}`,
+    `GC_API_PORT=${row.api_port}`,
+    `GC_HEARTBEAT_INTERVAL_S=30`,
+    `GC_POLL_INTERVAL_S=300`,
+  ];
+  if (transport === 'direct') lines.push(`GC_DIRECT_PORT=${Number(row.endpoint_port) || DEFAULT_DIRECT_PORT}`);
+  if (transport === 'tunnel') {
+    const ip = _peerIp(row.allowed_ips);
+    const privateKey = row.private_key_encrypted ? decrypt(row.private_key_encrypted) : '';
+    const presharedKey = row.preshared_key_encrypted ? decrypt(row.preshared_key_encrypted) : '';
+    lines.push(
+      `GC_TUNNEL_IP=${ip}`,
+      ``,
+      `# WireGuard config inline`,
+      `WG_PRIVATE_KEY=${privateKey}`,
+      `WG_PUBLIC_KEY=${row.public_key || ''}`,
+      `WG_PRESHARED_KEY=${presharedKey}`,
+      `WG_ENDPOINT=${_getServerWgEndpoint()}`,
+      `WG_SERVER_PUBLIC_KEY=${_getServerWgPublicKey()}`,
+      `WG_ADDRESS=${ip}/32`,
+      `WG_ALLOWED_IPS=10.8.0.1/32`,
+      `WG_DNS=10.8.0.1`,
+    );
+  }
+  return lines.join('\n') + '\n';
 }
 
 // ─── Settings of the assistant for a Pi that pairs by code ────────────────
@@ -1137,7 +1330,7 @@ function setupExtrasLines(raw) {
 function buildEnvForPeer(peerId, apiToken, pushToken) {
   const db = getDb();
   const row = db.prepare(`
-    SELECT p.*, gm.api_port, gm.proxy_port, gm.setup_extras FROM peers p
+    SELECT p.*, gm.api_port, gm.proxy_port, gm.setup_extras, gm.kind, gm.transport, gm.endpoint_port FROM peers p
     JOIN gateway_meta gm ON gm.peer_id = p.id
     WHERE p.id=? AND p.peer_type='gateway'
   `).get(peerId);
@@ -1152,7 +1345,7 @@ function buildEnvForPeer(peerId, apiToken, pushToken) {
 function rotateGatewayTokens(peerId) {
   const db = getDb();
   const row = db.prepare(`
-    SELECT p.*, gm.api_port, gm.proxy_port, gm.setup_extras FROM peers p
+    SELECT p.*, gm.api_port, gm.proxy_port, gm.setup_extras, gm.kind, gm.transport, gm.endpoint_port FROM peers p
     JOIN gateway_meta gm ON gm.peer_id = p.id
     WHERE p.id=? AND p.peer_type='gateway'
   `).get(peerId);
@@ -1406,6 +1599,10 @@ async function startRekey(peerId, { mode = 'auto', setupCode = true } = {}) {
   if (mode !== 'auto' && mode !== 'pairing') throw _rekeyError('invalid_mode');
   const row = _rekeyRow(peerId);
   if (!row) throw _rekeyError('not_a_gateway');
+  // WireGuard keys exist only with the transport tunnel; a direct/local container
+  // gateway renews its certificate itself (POST /api/v1/gateway/cert)
+  const tr = getDb().prepare('SELECT transport FROM gateway_meta WHERE peer_id = ?').get(peerId);
+  if (tr && tr.transport && tr.transport !== 'tunnel') throw _rekeyError('not_tunnel');
   if (mode === 'auto' && !rekeySupport(row.last_health).auto) throw _rekeyError('rekey_unsupported');
   const keys = await peers.newKeys();
   const now = Date.now();
@@ -1530,7 +1727,7 @@ function pairingState(peerId) {
  * 400 (never existed / expired) without leaking which is which to the
  * client — both surface as 400.
  */
-function redeemPairingCode(rawCode, sourceIp) {
+function redeemPairingCode(rawCode, sourceIp, { profile = null } = {}) {
   const db = getDb();
   if (typeof rawCode !== 'string' || !/^[A-F0-9]{4}(-[A-F0-9]{4}){3}$/.test(rawCode)) {
     const err = new Error('invalid_format');
@@ -1540,6 +1737,21 @@ function redeemPairingCode(rawCode, sourceIp) {
 
   const codeHash = _hashPairingCode(rawCode);
   const now = Date.now();
+
+  // `profile: "container"` (CON10ER redeems the code of a container gateway):
+  // the code must belong to a container gateway — checked BEFORE the code is
+  // consumed, so a mix-up does not burn it. Unknown/expired codes fall through
+  // to the generic answer below.
+  if (profile != null) {
+    const owner = db.prepare(`SELECT gm.kind FROM gateway_pairing_codes c JOIN gateway_meta gm ON gm.peer_id = c.peer_id
+      WHERE c.code_hash = ? AND c.consumed_at IS NULL AND c.expires_at > ?`).get(codeHash, now);
+    const want = profile === 'container' ? 'container' : 'home';
+    if (owner && (owner.kind || 'home') !== want) {
+      const err = new Error('profile_mismatch');
+      err.code = 'profile_mismatch';
+      throw err;
+    }
+  }
 
   // Atomic mark-consumed: only succeeds if the code is unconsumed and
   // unexpired. Two concurrent installers redeeming the same code can
@@ -1638,17 +1850,21 @@ function _clearUpdateTracking(peerId) {
 
 async function notifySelfUpdate(peerId, { request_id, target_version } = {}) {
   const db = getDb();
-  const row = db.prepare(`SELECT p.allowed_ips, gm.api_port, gm.push_token_encrypted
+  // A container gateway is updated by CON10ER (image pinned by digest,
+  // docs/feature-con10er-integration.md E8): never pushed from here.
+  const kindRow = db.prepare('SELECT kind FROM gateway_meta WHERE peer_id = ?').get(peerId);
+  if (kindRow && kindRow.kind === 'container') return { ok: false, skipped: 'managed' };
+  const row = db.prepare(`SELECT p.allowed_ips, gm.transport, gm.endpoint_host, gm.endpoint_port, gm.local_address, gm.api_port, gm.push_token_encrypted
     FROM gateway_meta gm JOIN peers p ON p.id = gm.peer_id WHERE gm.peer_id = ?`).get(peerId);
   if (!row) return { ok: false };
   const pushToken = _decryptPushToken(row.push_token_encrypted, peerId);
   if (!pushToken) return { ok: false };
-  const ip = _peerIp(row.allowed_ips);
+  const conn = _mgmtConn(row);
   const payload = JSON.stringify({ request_id, target_version });
   return new Promise((resolve) => {
     let body = '';
-    const req = http.request({
-      host: ip, port: row.api_port, path: '/api/self-update', method: 'POST', timeout: 5000,
+    const req = conn.request({
+      path: '/api/self-update', method: 'POST', timeout: 5000,
       headers: { 'X-Gateway-Token': pushToken, 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) },
     }, (res) => {
       res.on('data', (c) => { body += c; });
@@ -1669,17 +1885,17 @@ function _mergeHealth(stored, fresh) {
 async function refreshHealth(peerId) {
   const db = getDb();
   const row = db.prepare(`
-    SELECT p.allowed_ips, p.peer_type, gm.api_port, gm.push_token_encrypted, gm.last_health
+    SELECT p.allowed_ips, gm.transport, gm.endpoint_host, gm.endpoint_port, gm.local_address, p.peer_type, gm.api_port, gm.push_token_encrypted, gm.last_health
     FROM gateway_meta gm JOIN peers p ON p.id = gm.peer_id WHERE gm.peer_id = ?
   `).get(peerId);
   if (!row || row.peer_type !== 'gateway') return null;
 
   const pushToken = _decryptPushToken(row.push_token_encrypted, peerId);
   if (!pushToken) return null;
-  const ip = _peerIp(row.allowed_ips);
+  const conn = _mgmtConn(row);
   const fresh = await new Promise((resolve) => {
     let body = '';
-    const req = http.request({ host: ip, port: row.api_port, path: '/api/status', method: 'GET', timeout: 5000,
+    const req = conn.request({ path: '/api/status', method: 'GET', timeout: 5000,
       headers: { 'X-Gateway-Token': pushToken } }, (res) => {
       if (res.statusCode !== 200) { res.resume(); return resolve(null); }
       res.on('data', (c) => { body += c; if (body.length > 65536) req.destroy(); });
@@ -1717,6 +1933,10 @@ module.exports = {
   setSetupExtras,
   setupExtrasLines,
   createGateway,
+  KINDS,
+  recordContainerHeartbeat,
+  containerTelemetry,
+  buildContainerEnvContent,
   getGatewayConfig,
   reserveRoutesFor,
   l4ListenerNotes,
@@ -1731,6 +1951,7 @@ module.exports = {
   notifyWol,
   notifyLanScan,
   mgmtCall,
+  mgmtStatus,
   mgmtStream,
   mgmtRequest,
   mgmtBinary,

@@ -189,12 +189,14 @@
 
   const CLIENT_SCOPES = ['client', 'client:services', 'client:rdp', 'client:traffic', 'client:dns'];
   const APP_PRESET = ['client', 'client:services', 'client:rdp', 'client:traffic', 'client:dns'];
-  const ADMIN_SCOPES = ['read-only', 'peers', 'routes', 'settings', 'webhooks', 'logs', 'system'];
+  const ADMIN_SCOPES = ['read-only', 'peers', 'routes', 'settings', 'webhooks', 'logs', 'system', 'integration'];
   const MEMBER_CAP = ['client', 'client:services', 'client:traffic', 'client:dns', 'client:rdp'];
   const RIGHT_KEY = {
     'client': 'client', 'client:services': 'services', 'client:rdp': 'rdp', 'client:traffic': 'traffic', 'client:dns': 'dns',
     'full-access': 'full', 'read-only': 'read', 'peers': 'peers',
     'routes': 'routes', 'settings': 'settings', 'webhooks': 'webhooks', 'logs': 'logs', 'system': 'system', 'gateway': 'gateway', 'backup': 'backup',
+    // CON10ER (docs/feature-con10er-integration.md): only /api/v1/integrations/con10er
+    'integration': 'integration',
   };
   function rightLabel(scope) { return RIGHT_KEY[scope] ? T('us.right.' + RIGHT_KEY[scope]) : scope; }
   function rightText(scope) { return RIGHT_KEY[scope] ? T('us.right.' + RIGHT_KEY[scope] + '_d') : ''; }

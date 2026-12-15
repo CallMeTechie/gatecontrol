@@ -1662,6 +1662,15 @@ async function bulkUpdate(input) {
 function resolveCompanionUrl(routeId) {
   const route = getById(routeId);
   if (!route || !route.target_peer_ip) return null;
+  // A container gateway (services/gatewayEndpoint.js): its local address in
+  // plain text; a direct (mTLS) gateway is no plain HTTP base URL → null.
+  if (route.target_peer_id != null) {
+    const ep = require('./gatewayEndpoint').gatewayEndpoint(route.target_peer_id, 'http');
+    if (ep && ep.transport !== 'tunnel') {
+      return ep.tls ? null : { baseUrl: 'http://' + require('./gatewayEndpoint').dialOf(ep), domain: route.domain };
+    }
+    if (!ep && getDb().prepare("SELECT 1 FROM gateway_meta WHERE peer_id = ? AND transport != 'tunnel'").get(route.target_peer_id)) return null;
+  }
   const peerIp = String(route.target_peer_ip).split('/')[0];
   // Same port Caddy uses for this gateway: the per-gateway proxy_port
   // (DSM hosts often can't bind 8080), falling back to the 8080 default.

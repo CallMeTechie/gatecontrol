@@ -126,6 +126,11 @@ const MAC_RE = /^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$/;
 const CIDR_RE = /^(\d{1,3}\.){3}\d{1,3}\/\d{1,2}$/;
 const FINGERPRINT_RE = /^[0-9a-f]{64}$/;
 
+const isPathEntry = (p) => !!p && typeof p === 'object' && typeof p.prefix === 'string' && /^\/[^\s]*$/.test(p.prefix)
+  && typeof p.target_host === 'string' && p.target_host.length > 0 && Number.isInteger(p.target_port) && p.target_port >= 1 && p.target_port <= 65535
+  && typeof p.strip_prefix === 'boolean';
+// strip: only the four known keys
+const pathEntry = (p) => ({ prefix: p.prefix, target_host: p.target_host, target_port: p.target_port, strip_prefix: p.strip_prefix });
 const isInt = (v) => typeof v === 'number' && Number.isInteger(v);
 const isPort = (v) => isInt(v) && v >= 1 && v <= 65535;
 const isStr = (v) => typeof v === 'string' && v.length > 0;
@@ -137,7 +142,7 @@ const nullish = (v) => v === null || v === undefined;
  * gehen damit nicht in den Hash ein; genau darauf verlässt sich
  * src/services/gateways.js.
  *
- * Stand: Paketversion 1.3.0 (package-lock.json). Seit 1.3.0 KENNT das Schema
+ * Stand: Paketversion 1.4.0 (package-lock.json; paths, profile, transport, direct seit 1.4.0). Seit 1.3.0 KENNT das Schema
  * backend_tls_fingerprint auf HTTP-Routen: optional, genau 64 Hex-Zeichen in
  * Kleinbuchstaben (wie GATEWAY_FINGERPRINT_RE in gateways.js). Ist es gesetzt,
  * bleibt es beim Parsen erhalten und ändert den Hash; ein falsch geformter
@@ -157,7 +162,7 @@ function shape(obj, fields, where, issues) {
       else { issues.push(`${where}.${name}: required`); continue; }
     }
     if (!spec.check(v)) { issues.push(`${where}.${name}: invalid (${JSON.stringify(v)})`); continue; }
-    out[name] = v;
+    out[name] = spec.map ? spec.map(v) : v;
   }
   return out;
 }
@@ -173,6 +178,9 @@ const HTTP_ROUTE = {
   backend_tls_fingerprint: { check: (v) => typeof v === 'string' && FINGERPRINT_RE.test(v), optional: true },
   wol_enabled: { check: (v) => typeof v === 'boolean', default: false },
   wol_mac: { check: (v) => isStr(v) && MAC_RE.test(v), optional: true },
+  // config-hash >= 1.4.0 (CON10ER path routes): every field of an entry required,
+  // the list itself nullish without default — a route without paths hashes as before.
+  paths: { check: (v) => Array.isArray(v) && v.length <= 32 && v.every(isPathEntry), optional: true, map: (v) => v.map(pathEntry) },
 };
 
 const L4_ROUTE = {
@@ -211,6 +219,16 @@ const GatewayConfigSchema = {
       l4_routes: list('l4_routes', L4_ROUTE),
       egress_routes: list('egress_routes', EGRESS_ROUTE),
     };
+    // config-hash >= 1.4.0 (CON10ER container gateways): nullish, no default
+    if (!nullish(raw.profile)) {
+      if (raw.profile === 'home' || raw.profile === 'container') out.profile = raw.profile; else issues.push('profile: invalid');
+    }
+    if (!nullish(raw.transport)) {
+      if (['tunnel', 'direct', 'local'].includes(raw.transport)) out.transport = raw.transport; else issues.push('transport: invalid');
+    }
+    if (!nullish(raw.direct)) {
+      if (raw.direct && typeof raw.direct === 'object' && isPort(raw.direct.port)) out.direct = { port: raw.direct.port }; else issues.push('direct: invalid');
+    }
     if (!isInt(out.config_hash_version) || out.config_hash_version < 1) issues.push('config_hash_version: invalid');
     if (!isInt(out.peer_id) || out.peer_id <= 0) issues.push('peer_id: invalid');
     if (issues.length) throw new ConfigSchemaError(issues);

@@ -96,6 +96,33 @@ const apiLimiter = rateLimit({
   },
 });
 
+// CON10ER integration API (routes/api/integrationsCon10er.js, contract §11).
+// Errors in the contract's format { ok: false, error: { code, message } }.
+function integrationRateLimited(req, res) {
+  res.status(429).json({ ok: false, error: { code: 'rate_limited', message: 'Too many requests — try again later' } });
+}
+// Refused requests only (no, an implausible or an unknown token, wrong scope),
+// per IP — called by the router's authenticate for exactly those requests, so a
+// valid token is never locked out by failures from the same address or NAT.
+const integrationAuthLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: () => Math.max(1, config.auth.rateLimitIntegrationAuth),
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => `c10-auth:${ipKeyGenerator(req.ip)}`,
+  handler: integrationRateLimited,
+});
+// After authentication, per installation (an unbound token: per token): one
+// budget however many addresses the installation calls from.
+const integrationLimiter = rateLimit({
+  windowMs: 5 * 60 * 1000,
+  max: () => Math.max(1, config.auth.rateLimitIntegration),
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => (req.integration && req.integration.bound ? `c10:inst:${req.integration.bound}` : `c10:tok:${req.integration ? req.integration.tokenId : ipKeyGenerator(req.ip)}`),
+  handler: integrationRateLimited,
+});
+
 const routeAuthLoginLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 5,
@@ -493,7 +520,7 @@ const sessionLocalsLimiter = rateLimit({
 
 module.exports = { sessionLocalsLimiter, pluginApiLimiter, pluginPageLimiter, pluginCatalogLimiter, pluginCatalogRefreshLimiter, loginLimiter, twoFactorSetupLimiter, passkeyLoginLimiter, passkeyManageLimiter, gatewaySshLimiter, apiLimiter, routeAuthLoginLimiter, routeAuthCodeLimiter, uploadLimiter, hostnameReportLimiter, gatewayApiLimiter, gatewayCacheLimiter, gatewayBulkLimiter, gatewayBudget, gatewayAuthLimiter, gatewayPairLimiter, clientEnrollLimiter, shareRedeemLimiter,
   eventStreamLimiter, portalApiLimiter, portalPageLimiter, portalPinLimiter, portalLinkLimiter, portalPinSetLimiter, homeNetworkLimiter, serviceOpenLimiter, routeAppRedeemLimiter,
-  pushStreamLimiter, pushTestLimiter, notifySendLimiter };
+  pushStreamLimiter, pushTestLimiter, notifySendLimiter, integrationAuthLimiter, integrationLimiter };
 
 // POST /api/v1/client/actions/:plugin/:id — plugin quick actions of the apps
 // (shortcuts, Quick Settings tiles, widget): 30 runs per minute and device.

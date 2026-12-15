@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+### Features
+- CON10ER-Integration (docs/feature-con10er-integration.md): Integrations-API `/api/v1/integrations/con10er` mit eigenem Token-Recht `integration`, das sich an eine CON10ER-Installation bindet; Container-Gateways mit den Verbindungswegen Tunnel, Direkt (mTLS über eine eigene Gateway-CA, `POST /api/v1/gateway/cert`) und Lokal; deklarativer Routen-Abgleich in einem Caddy-Abgleich mit Rollback, Konflikte statt Alles-oder-nichts; Pfad-Routen; Domain-Prüfung über den Hostnamen selbst oder einen TXT-Eintrag `_gatecontrol-challenge`. Von CON10ER verwaltete Routen sind in GateControl gesperrt (409 `locked_field`), ihr Schutz bleibt einstellbar; Container-Gateways tragen ein eigenes Abzeichen, ohne Heimnetz-Reiter und ohne Update-Knopf (Handbuch 3.9)
+
 ## [1.350.0] — 2026-12-15
 
 ### Features

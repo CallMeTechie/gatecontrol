@@ -66,6 +66,12 @@ const config = {
     rateLimitGatewayBulk: envInt('GC_RATE_LIMIT_GATEWAY_BULK', 3000),
     // Public app setup-code redeem (POST /api/v1/client/enroll), per IP / 5 min.
     rateLimitEnroll: envInt('GC_RATE_LIMIT_ENROLL', 10),
+    // CON10ER integration API (/api/v1/integrations/con10er, contract §11):
+    // per installation (or token) and 5 minutes — an installation with two
+    // gateways polls ~6 requests/min when idle, a PUT /routes burst comes on top.
+    rateLimitIntegration: envInt('GC_RATE_LIMIT_INTEGRATION', 600),
+    // …and requests without a valid token, per IP and 15 minutes (brute force on tokens).
+    rateLimitIntegrationAuth: envInt('GC_RATE_LIMIT_INTEGRATION_AUTH', 20),
   },
 
   wireguard: {

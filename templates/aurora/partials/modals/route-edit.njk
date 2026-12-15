@@ -46,6 +46,8 @@
       {# ═══ Ziel & Ports ═══════════════════════════════════ #}
       <section class="rt-ee-panel edit-route-panel" data-panel="target" id="ee-panel-target" aria-labelledby="ee-h-target">
         <h3 class="rt-ee-panel-title" id="ee-h-target">{{ t('entry_editor.sec_target') }}</h3>
+        {# a route CON10ER owns (routes.managed_by): entry-editor.js shows this and locks the target #}
+        <div class="rt-hint rt-ee-con10er" id="ee-con10er-locked" role="note" hidden>{{ t('entry.con10er_locked') }}</div>
         <div class="rt-grid2">
           {# Entry name (docs/feature-next-package.md S3 §3) #}
           <div class="rt-field" id="edit-route-label-group">

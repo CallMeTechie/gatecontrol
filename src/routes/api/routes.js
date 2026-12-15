@@ -14,6 +14,7 @@ const { settledWithin } = require('../../services/routesSync');
 const { requireLimit, requireFeatureField, requireFeature } = require('../../middleware/license');
 const { getDb } = require('../../db/connection');
 const { checkDomainPolicy } = require('../../services/routeDomainPolicy');
+const ownership = require('../../services/routeOwnership');
 const multer = require('multer');
 const path = require('node:path');
 const fs = require('node:fs');
@@ -96,6 +97,21 @@ function validateBrandingUpload(req, res) {
 }
 
 const router = Router();
+
+// Routes a CON10ER installation owns (routes.managed_by, docs/feature-con10er-
+// integration.md E5): a change of a locked field → 409 locked_field.
+function lockManaged(fieldsOf) {
+  return (req, res, next) => {
+    const route = getDb().prepare('SELECT * FROM routes WHERE id = ?').get(Number(req.params.id));
+    if (route && ownership.isManaged(route)) {
+      const field = fieldsOf(req, route);
+      if (field) return ownership.lockedResponse(req, res, field);
+    }
+    next();
+  };
+}
+const lockBody = lockManaged((req, route) => ownership.lockedChange(route, req.body || {}));
+const lockAlways = (field) => lockManaged(() => field);
 
 const httpRouteCountFn = () => getDb().prepare("SELECT COUNT(*) as count FROM routes WHERE route_type = 'http' OR route_type IS NULL").get().count;
 const l4RouteCountFn = () => getDb().prepare("SELECT COUNT(*) as count FROM routes WHERE route_type = 'l4'").get().count;
@@ -245,6 +261,9 @@ router.post('/relocate', async (req, res) => {
   const db = getDb();
   const targetPeerId = parseInt(req.body && req.body.target_peer_id, 10);
   const items = Array.isArray(req.body && req.body.items) ? req.body.items : null;
+  if (items && ownership.managedAmong(db, items.map((it) => it && it.id)).length) {
+    return ownership.lockedResponse(req, res, 'target_peer_id');
+  }
   if (!Number.isInteger(targetPeerId)) return res.status(400).json({ ok: false, code: 'target_peer_id_required', error: req.t('error.routes.relocate_target_required') });
   if (!items || items.length === 0) return res.status(400).json({ ok: false, code: 'items_required', error: req.t('error.routes.relocate_items_required') });
 
@@ -296,6 +315,9 @@ router.post('/batch', async (req, res) => {
     if (!Array.isArray(ids) || ids.length === 0) {
       return res.status(400).json({ ok: false, error: req.t('error.batch.no_ids') });
     }
+    if (ownership.managedAmong(getDb(), ids).length) {
+      return ownership.lockedResponse(req, res, action === 'delete' ? 'route' : 'enabled');
+    }
 
     const job = routes.batch(action, ids);
     // delete: the answer budget of DELETE /:id (below) — after it 202
@@ -336,6 +358,8 @@ router.post('/bulk', async (req, res) => {
   try {
     const license = require('../../services/license');
     const { plans, set } = routes.planBulkUpdate(req.body);
+    const lockedSet = ['enabled', 'external_enabled'].find((k) => set[k] !== undefined);
+    if (lockedSet && plans.some((p) => ownership.isManaged(p.row))) return ownership.lockedResponse(req, res, lockedSet);
     if (set.waf_enabled && !license.hasFeature('waf')) return deny('waf');
     if (set.monitoring_enabled && !license.hasFeature('uptime_monitoring')) return deny('uptime_monitoring');
     if (set.enabled) {
@@ -669,6 +693,7 @@ router.post('/',
  * PUT /api/routes/:id — Update route
  */
 router.put('/:id',
+  lockBody,
   requireFeatureField('acl_enabled', 'peer_acl'),
   requireFeatureField('acl_people', 'peer_acl'),
   requireFeatureField('ip_filter_enabled', 'ip_access_control'),
@@ -892,7 +917,7 @@ router.put('/:id',
 // seconds). Later: 202 { pending: true }, the sync completes in the
 // background with the same rollback; a failure restores the row and is
 // announced on the routes event (`sync: 'failed'`).
-router.delete('/:id', async (req, res) => {
+router.delete('/:id', lockAlways('route'), async (req, res) => {
   try {
     const job = routes.remove(req.params.id);
     const done = await settledWithin(job, config.caddy.answerBudgetMs);
@@ -911,7 +936,7 @@ router.delete('/:id', async (req, res) => {
 /**
  * PUT /api/routes/:id/toggle — Toggle route enabled/disabled
  */
-router.put('/:id/toggle', async (req, res) => {
+router.put('/:id/toggle', lockAlways('enabled'), async (req, res) => {
   try {
     // Check if trying to enable and limit would be exceeded
     const existing = routes.getById(req.params.id);

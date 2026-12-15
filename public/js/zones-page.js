@@ -375,7 +375,7 @@
       el('span', { class: 'rt-arrow', 'aria-hidden': 'true' }, [icon('arrow', 14)]),
       el('span', { class: 'rt-to', text: line.to }),
       name ? el('span', { class: 'rt-line-name od-name', text: name.value }) : null,
-      notes.map((n) => el('span', { class: 'rt-note' + (n.id === 'rdp' ? ' rt-note-purple' : n.id === 'udp_gateway' ? ' rt-note-amber' : ''), text: noteText(n), title: n.id === 'udp_gateway' ? t('zones.note_udp_gateway_hint') : null })),
+      notes.map((n) => el('span', { class: 'rt-note' + (n.id === 'rdp' ? ' rt-note-purple' : n.id === 'udp_gateway' ? ' rt-note-amber' : n.id === 'con10er' ? ' rt-note-teal rt-note-con10er' : ''), text: noteText(n), title: n.id === 'udp_gateway' ? t('zones.note_udp_gateway_hint') : n.id === 'con10er' ? t('zones.note_con10er_hint') : null })),
       e.enabled ? null : el('span', { class: 'rt-note rt-note-off', text: t('zones.note_off') }),
       // Body limit / mTLS tags (secopt-ui.js) and the certificate problem tag
       // (tls-ui.js, opens the certificate detail).
@@ -393,7 +393,7 @@
     const sfx = zone.unassigned ? '' : (apex ? ' ' + zone.domain : '.' + zone.domain);
     const desc = [];
     if (host.description) desc.push(host.description);
-    if (host.template && host.template !== 'rdp') desc.push(t('host.template_badge', { name: t('template.' + host.template) }));
+    if (host.template && host.template !== 'rdp' && host.template !== 'con10er') desc.push(t('host.template_badge', { name: t('template.' + host.template) }));
     const lines = V.visibleEntries(host, state.f);
     const selected = V.selectableEntries(host, state.f);
     const fqdn = host.fqdn || label;
@@ -401,9 +401,13 @@
     const shields = (host.entries || []).filter((e) => !V.isL4(e) && !e.rdp_owned)
       .map((e) => UI.shieldEl(e, { onPick: (k) => fixProtection(e, host, zone, k) })).filter(Boolean);
 
+    // A card of a route CON10ER owns (no host): only its protection is edited here.
+    const managedLead = host.id == null && host.managed_by ? (host.entries || []).find((e) => e.managed_by) : null;
     const edit = host.id != null
       ? el('button', { type: 'button', class: 'btn btn-secondary rt-btn rt-btn-sm rt-edit-host', dataset: { rtFocus: 'he-' + host.id }, 'aria-label': t('zones.edit_host_named', { host: fqdn }), on: { click: () => openHost(host.id) } }, [icon('pencil', 14), el('span', { class: 'rt-edit-text', text: t('zones.edit') })])
-      : el('a', { href: '/rdp', class: 'btn btn-secondary rt-btn rt-btn-sm', title: t('entry.rdp_hint') }, [icon('rdp', 14), t('entry.rdp_link')]);
+      : managedLead
+        ? el('button', { type: 'button', class: 'btn btn-secondary rt-btn rt-btn-sm rt-edit-protection', title: t('zones.note_con10er_hint'), on: { click: () => { if (HD) HD.openOptions(managedLead, host, zone, { section: 'security' }); } } }, [icon('sliders', 14), el('span', { class: 'rt-edit-text', text: t('entry.con10er_protect') })])
+        : el('a', { href: '/rdp', class: 'btn btn-secondary rt-btn rt-btn-sm', title: t('entry.rdp_hint') }, [icon('rdp', 14), t('entry.rdp_link')]);
     const more = host.id != null ? el('button', {
       type: 'button', class: 'rt-more zn-ibtn', 'aria-label': t('zones.more_actions', { host: fqdn }), title: t('zones.more_actions', { host: fqdn }),
       'aria-haspopup': 'menu', 'aria-expanded': 'false', dataset: { rtFocus: 'hm-' + host.id },

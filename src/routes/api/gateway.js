@@ -25,12 +25,20 @@ const router = express.Router();
  */
 router.post('/pair', gatewayPairLimiter, express.json({ limit: '1kb' }), (req, res) => {
   const code = req.body && typeof req.body.code === 'string' ? req.body.code.trim().toUpperCase() : '';
+  // `profile`: "container" (CON10ER, docs/feature-con10er-integration.md §4.3) or "home"; absent = as before
+  const rawProfile = req.body ? req.body.profile : undefined;
+  if (rawProfile !== undefined && rawProfile !== null && rawProfile !== 'container' && rawProfile !== 'home') {
+    return res.status(400).json({ ok: false, error: 'invalid_profile' });
+  }
   try {
-    const { envContent } = gateways.redeemPairingCode(code, req.ip);
+    const { envContent } = gateways.redeemPairingCode(code, req.ip, { profile: rawProfile || null });
     res.json({ ok: true, envContent });
   } catch (err) {
     if (err.code === 'invalid_or_expired') {
       return res.status(400).json({ ok: false, error: 'invalid_or_expired' });
+    }
+    if (err.code === 'profile_mismatch') {
+      return res.status(409).json({ ok: false, error: 'profile_mismatch' });
     }
     logger.error({ error: err.message }, 'Failed to redeem gateway pairing code');
     res.status(500).json({ ok: false, error: 'pair_failed' });
@@ -96,6 +104,33 @@ router.get('/vpn-cert', (req, res) => {
   res.set('Cache-Control', 'no-store');
   if (!r.ok) return res.status(r.code === 'not_allowed' || r.code === 'not_from_vpn' ? 403 : 404).json({ ok: false, error: r.code });
   res.json(r);
+});
+
+/**
+ * POST /api/v1/gateway/cert — server certificate for the transport `direct`
+ * (docs/feature-con10er-integration.md §6.2). The gateway sends a CSR of the
+ * key it created itself; the gateway CA signs it (90 days, *.gw.internal).
+ *   Body { csr: "PEM" } → 200 { cert, ca, not_after }
+ *   400 { error: 'invalid_csr' }   409 { error: 'not_direct' } (another transport)
+ */
+router.post('/cert', express.json({ limit: '24kb' }), (req, res) => {
+  const peerId = req.gateway.peer_id;
+  res.set('Cache-Control', 'no-store');
+  const db = require('../../db/connection').getDb();
+  const meta = db.prepare('SELECT transport FROM gateway_meta WHERE peer_id = ?').get(peerId);
+  if (!meta || meta.transport !== 'direct') return res.status(409).json({ ok: false, error: 'not_direct' });
+  try {
+    const out = require('../../services/gatewayCa').signGatewayCsr(peerId, req.body && req.body.csr);
+    db.prepare('UPDATE gateway_meta SET cert_not_after = ? WHERE peer_id = ?').run(out.not_after, peerId);
+    require('../../services/activity').log('gateway_cert_issued',
+      `Certificate issued for gateway ${req.gateway.peer_name || peerId} (direct transport)`,
+      { source: 'system', severity: 'info', details: { peerId, not_after: out.not_after } });
+    res.json({ ok: true, ...out });
+  } catch (err) {
+    if (err.code === 'invalid_csr') return res.status(400).json({ ok: false, error: 'invalid_csr', message: err.message });
+    logger.error({ err: err.message, peerId }, 'Gateway certificate could not be issued');
+    res.status(500).json({ ok: false, error: 'cert_failed' });
+  }
 });
 
 /** GET /api/v1/gateway/config/check?hash=sha256:... */
@@ -200,6 +235,12 @@ router.post('/heartbeat', express.json({ limit: '16kb' }), (req, res) => {
       db.prepare('UPDATE gateway_meta SET lan_ip = ? WHERE peer_id = ?').run(ip, peerId);
     }
   }
+
+  // Container gateways (docs/feature-con10er-integration.md §6.3/§6.4): the
+  // address in the network `con10er-gc` (transport local). Self-reported and a
+  // dial target of Caddy: only a private IPv4 / ULA is taken, an empty value
+  // clears it. Profile, transport, networks and capabilities stay in last_health.
+  gateways.recordContainerHeartbeat(peerId, body);
 
   gateways.handleHeartbeat(peerId, body);
 

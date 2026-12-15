@@ -583,7 +583,11 @@ async function rewriteWgConfig(opts = {}) {
 async function _rewriteWgConfigInner({ strict = false } = {}) {
   const now = new Date();
   const db = getDb();
-  const peers = db.prepare('SELECT * FROM peers WHERE enabled = 1').all()
+  // A gateway with the transport `direct` or `local` (container gateways of
+  // CON10ER, services/gatewayEndpoint.js) is no WireGuard peer: its tunnel IP
+  // stays reserved, but wg0.conf does not carry it.
+  const peers = db.prepare(`SELECT p.* FROM peers p LEFT JOIN gateway_meta gm ON gm.peer_id = p.id
+    WHERE p.enabled = 1 AND (gm.transport IS NULL OR gm.transport = 'tunnel')`).all()
     .filter(p => !require('./accessRules').isDenied('peer', p.id, now));
 
   try {

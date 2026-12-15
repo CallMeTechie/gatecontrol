@@ -162,6 +162,9 @@ function buildL4Route(route, tlsMode, internalOnlyRanges) {
   const upstreams = (Array.isArray(route._poolUpstreams) && route._poolUpstreams.length > 0)
     ? route._poolUpstreams.map(addr => ({ dial: [upstreamDial(addr, proto)] }))
     : [{ dial: [upstreamDial(target, proto)] }];
+  // Container gateway with the transport `direct` (caddyConfig): TLS to the
+  // gateway's one port, client certificate + SNI l4-<routeId>.gw.internal.
+  if (route._upstreamTls) for (const u of upstreams) u.tls = route._upstreamTls;
 
   const proxyHandler = { handler: 'proxy', upstreams };
   if (route._poolLbPolicy && upstreams.length > 1) {
