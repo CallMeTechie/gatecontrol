@@ -7,6 +7,9 @@
   var K = window.GCTermKit;
   var cfg = JSON.parse(document.getElementById('rterm-cfg').textContent);
   var i18n = JSON.parse(document.getElementById('rterm-i18n').textContent);
+  // Fernwartung per SSH of a gateway: the core's texts (services/gatewaySsh) over those of the plugin
+  var gwI18n = document.getElementById('rterm-i18n-gw');
+  if (gwI18n) { try { var o = JSON.parse(gwI18n.textContent); Object.keys(o).forEach(function (k) { i18n[k] = o[k]; }); } catch (e) { /* plugin texts */ } }
   var ref = typeof cfg.ref === 'string' && /^[A-Za-z0-9_-]{43}$/.test(cfg.ref) ? cfg.ref : null;
   var view = cfg.mode === 'view';
   var $ = function (id) { return document.getElementById(id); };
@@ -101,7 +104,7 @@
           if (!view) term.focus();
         } else if (m.t === 'exit') {
           exited = true;
-          state('disconnected', T('exited'));
+          state('disconnected', i18n['exited_' + m.reason] != null ? T('exited_' + m.reason) : T('exited'));
         } else if (m.t === 'error') {
           if (K.isFinal(m.code)) fail(m.code);
           else $('rterm-reconnect-sub').textContent = m.code;
@@ -143,7 +146,7 @@
   $('rterm-distrust').addEventListener('click', function () { show('rterm-hostkey', false); sendJson({ t: 'distrust' }); });
   $('rterm-retry').addEventListener('click', function () { attempt = 0; connect(); });
   /* fixed addresses only — never one taken from the page */
-  $('rterm-back').addEventListener('click', function () { location.href = '/portal'; });
+  $('rterm-back').addEventListener('click', function () { location.href = cfg.back === 'gateways' ? '/gateways' : '/portal'; });
   $('rterm-btn-fullscreen').addEventListener('click', function () {
     var el = document.documentElement;
     if (document.fullscreenElement) document.exitFullscreen(); else if (el.requestFullscreen) el.requestFullscreen();

@@ -1,8 +1,8 @@
 'use strict';
 
 // The handbook of the Gateways page: the gateway chapters of the user guide
-// (docs/handbuch in German, docs/guide in English — chapters 3 to 10: setting
-// up, edge and Smart Home, features, updating, FAQ, backup line, DHCP) as ONE document, rendered
+// (docs/handbuch in German, docs/guide in English — chapters 3 to 11: setting
+// up, edge and Smart Home, features, updating, FAQ, backup line, DHCP, house failover, remote maintenance over SSH) as ONE document, rendered
 // with the safe renderer of the plugin handbooks (services/plugins/markdown.js:
 // every character escaped, only its own elements written). The Gateways page
 // shows it like the tab "Handbuch" of a plugin (public/js/gateway-docs.js,
@@ -22,7 +22,7 @@ const guide = require('../../public/js/handbook');
 
 const DOCS = process.env.GC_HANDBOOK_DIR || path.join(__dirname, '..', '..', 'docs');
 // the chapters of the gateways (by their number; both languages have the same files)
-const CHAPTERS = ['03', '04', '05', '06', '07', '08', '09', '10'];
+const CHAPTERS = ['03', '04', '05', '06', '07', '08', '09', '10', '11'];
 const MAX_FILE = 512 * 1024;
 const TOC_LEVEL = 2; // chapters and their sections; the FAQ questions stay in the text
 

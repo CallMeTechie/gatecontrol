@@ -27,6 +27,10 @@
 // confirms the fingerprint first, a different key blocks (host_key_mismatch).
 // tmux: options.tmux { attach | create: <name> } runs `tmux new -A -s <name>` (the name checked
 // strictly, quoted), without tmux on the target a normal shell (ready.tmux.available false).
+//
+// A ticket of the core (sessions.createCore — "Fernwartung per SSH" of the gateways): no plugin; the endpoint is
+// the gateway's VPN address, key and host key come from services/gatewaySsh/access.js when the connection is made
+// (connect()), the session ends after its idle time (core.idleMs) and at the end of the ticket.
 
 const crypto = require('node:crypto');
 const config = require('../../../config/default');
@@ -121,7 +125,7 @@ function ssh2() { return require('ssh2'); }
  * Errors: TermError auth_failed | unreachable | timeout | host_key_* (set by verify via o.reject).
  * Version 9 (keySetup.js): `authHandler` — ssh2's, to decide on the methods the target offers; `readyTimeout` in ms.
  */
-function connectSsh({ host, port, secret, verify, onClient, authHandler, readyTimeout }) {
+function connectSsh({ host, port, secret, verify, onClient, authHandler, readyTimeout, algorithms }) {
   return new Promise((resolve, reject) => {
     const { Client } = ssh2();
     const { fingerprint } = require('./sshkeys');
@@ -156,6 +160,8 @@ function connectSsh({ host, port, secret, verify, onClient, authHandler, readyTi
       },
     };
     if (typeof authHandler === 'function') opts.authHandler = authHandler;
+    // the core's terminal to a gateway: only the host key type that is pinned (the gateway reports its ed25519 key)
+    if (algorithms && typeof algorithms === 'object') opts.algorithms = algorithms;
     if (secret.password) opts.password = String(secret.password);
     if (secret.privateKey) {
       opts.privateKey = String(secret.privateKey);
@@ -426,6 +432,15 @@ function run(ws, ticket, { via = 'browser', clientIp = null } = {}) {
     let paused = false;
     let reason = 'normal';
     const control = ticket.mode !== 'view';
+    // the core's ticket (gateway remote maintenance): idle limit and the hard end of the ticket
+    const core = ticket.core ? require('../gatewaySsh/access') : null;
+    let lastActive = Date.now();
+    const idleMs = ticket.core && ticket.core.idleMs ? ticket.core.idleMs : 0;
+    const limits = idleMs ? setInterval(() => {
+      if (Date.now() - lastActive >= idleMs) { reason = 'idle'; finish({ code: null, reason: 'idle' }); return; }
+      if (ticket.expiresAt && Date.now() >= ticket.expiresAt) { reason = 'time_limit'; finish({ code: null, reason: 'time_limit' }); }
+    }, Math.min(30000, idleMs)) : null;
+    if (limits && limits.unref) limits.unref();
 
     const hb = setInterval(() => {
       if (missed >= config.guac.heartbeatMisses) { reason = 'heartbeat'; finish(); return; }
@@ -450,6 +465,7 @@ function run(ws, ticket, { via = 'browser', clientIp = null } = {}) {
       ended = true;
       clearInterval(hb);
       clearInterval(drain);
+      if (limits) clearInterval(limits);
       clearTimeout(helloTimer);
       if (pendingTrust) { pendingTrust(false); pendingTrust = null; }
       if (rec) { try { rec.close(); } catch { /* closed */ } }
@@ -475,6 +491,7 @@ function run(ws, ticket, { via = 'browser', clientIp = null } = {}) {
       if (isBinary) {
         if (stream && control) {
           if (data.length > MAX_FRAME) return;
+          lastActive = Date.now();
           try { stream.write(data); } catch { /* closed */ }
         }
         return;
@@ -506,25 +523,34 @@ function run(ws, ticket, { via = 'browser', clientIp = null } = {}) {
     });
 
     async function start() {
-      const plugin = sessions.pluginOfTicket(ticket);
-      if (!plugin) throw new TermError('plugin_unavailable');
+      const plugin = core ? null : sessions.pluginOfTicket(ticket);
+      if (!core && !plugin) throw new TermError('plugin_unavailable');
       sid = sessions.opened({
         remoteRef: ticket.ref, remotePlugin: ticket.pluginId, remoteTarget: ticket.target.id, remoteUser: ticket.userId,
         protocol: 'ssh', remoteMode: ticket.mode,
       }, { clientIp, engine: 'term', via, close: (why) => { reason = why || 'ended_by_plugin'; finish({ code: null, reason: why || 'ended_by_plugin' }); } });
       let ep;
-      try { ep = await pluginTarget(plugin, ticket.target); } catch (e) { throw new TermError('target_' + ((e && e.code) || 'invalid')); }
-      if (!ep.host) throw new TermError('listener_required');
-      const secret = secretOf(ticket.pluginId, ticket.credential);
+      let secret;
+      // the core: endpoint, key and host key policy of services/gatewaySsh/access.js (never a plugin's)
+      const cc = core ? core.connect(ticket) : null;
+      if (cc) {
+        ep = { host: cc.host, port: cc.port };
+        secret = cc.secret;
+      } else {
+        try { ep = await pluginTarget(plugin, ticket.target); } catch (e) { throw new TermError('target_' + ((e && e.code) || 'invalid')); }
+        if (!ep.host) throw new TermError('listener_required');
+        secret = secretOf(ticket.pluginId, ticket.credential);
+      }
       let hostKey = null;
       let hostKeyNew = false;
       client = await connectSsh({
         host: ep.host, port: ep.port, secret,
+        algorithms: cc ? cc.algorithms : undefined,
         onClient: (c) => { client = c; },
         verify: async (fp) => {
           hostKey = fp;
           if (ended) return false;
-          const r = hostKeys.check(ticket.pluginId, ticket.target.id, fp, { userId: ticket.userId, targetName: ticket.target.name });
+          const r = cc ? cc.check(fp) : hostKeys.check(ticket.pluginId, ticket.target.id, fp, { userId: ticket.userId, targetName: ticket.target.name });
           if (r === 'ok') return true;
           if (r === 'mismatch') throw new TermError('host_key_mismatch');
           // first connection: the person confirms the fingerprint (view mode cannot)
@@ -536,7 +562,8 @@ function run(ws, ticket, { via = 'browser', clientIp = null } = {}) {
             if (t.unref) t.unref();
           });
           if (!ok) throw new TermError('host_key_rejected');
-          hostKeys.pin(ticket.pluginId, { targetId: ticket.target.id, alg: fp.alg, sha256: fp.sha256 }, { source: 'trust', userId: ticket.userId });
+          if (cc) cc.pin(fp);
+          else hostKeys.pin(ticket.pluginId, { targetId: ticket.target.id, alg: fp.alg, sha256: fp.sha256 }, { source: 'trust', userId: ticket.userId });
           hostKeyNew = true;
           return true;
         },

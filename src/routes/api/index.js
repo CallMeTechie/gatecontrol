@@ -49,6 +49,8 @@ router.use('/gateways', require('./gatewayWlan'));
 router.use('/gateways', require('./gatewayUplink'));
 // „Was dieses Gateway kann“: the self-test of a gateway and of all gateways (routes/api/gatewayPlatform.js)
 router.use('/gateways', require('./gatewayPlatform'));
+// „Fernwartung per SSH“: the switch, the terminal, the manual way per gateway (routes/api/gatewaySsh.js)
+router.use('/gateways', require('./gatewaySsh').gwRouter);
 // „Adressvergabe (DHCP)“: the card „DHCP“ of a gateway (admin session only, routes/api/gatewayDhcp.js)
 router.use('/gateways', require('./gatewayDhcp'));
 // „Haus-Failover“: the card „Haus-Failover“ of a gateway (admin session only, routes/api/gatewayHouse.js)
@@ -60,6 +62,8 @@ router.use('/gateways', require('./gateways'));
 router.use('/gateway-pools', require('./gatewayPools'));
 // Gateway-Standorte (docs/feature-gateway-locations.md)
 router.use('/gateway-locations', require('./gatewayLocations'));
+// „GateControl-SSH-Schlüssel“ (Einstellungen › Fernwartung): create, renew, revoke (routes/api/gatewaySsh.js)
+router.use('/gateway-ssh', require('./gatewaySsh').keyRouter);
 // edge parts of plugins on gateways + the gateways' MQTT brokers (session only, routes/api/edge.js)
 router.use('/edge', require('./edge'));
 router.use('/egress-routes', require('./egressRoutes'));

@@ -215,11 +215,7 @@
               <select id="gwz-tz" aria-describedby="gwz-tz-err"></select>
               <span class="gwz-ferr" id="gwz-tz-err" hidden></span>
             </div>
-            <div class="gwz-field gwz-span2">
-              <label for="gwz-ssh">{{ t('gwiz.s2.ssh') }}</label>
-              <textarea id="gwz-ssh" rows="2" spellcheck="false" placeholder="{{ t('gwiz.s2.ssh_ph') }}" aria-describedby="gwz-ssh-err"></textarea>
-              <span class="gwz-ferr" id="gwz-ssh-err" hidden></span>
-            </div>
+            {% include "aurora/partials/gateway-ssh-choice.njk" %}
           </div>
         </details>
       </section>
@@ -566,6 +562,7 @@
 <script src="/js/gateway-kit.js?v={{ appVersion }}"></script>
 <script src="/js/gateway-location-kit.js?v={{ appVersion }}"></script>
 <script src="/js/gateway-wizard.js?v={{ appVersion }}"></script>
+<script src="/js/gateway-ssh-choice.js?v={{ appVersion }}"></script>
 <script src="/js/gateway-edge-kit.js?v={{ appVersion }}"></script>
 <script src="/js/gateway-edge.js?v={{ appVersion }}"></script>
 <script src="/js/gateway-pool-kit.js?v={{ appVersion }}"></script>
@@ -580,6 +577,9 @@
 <script src="/js/gateway-uplink-kit.js?v={{ appVersion }}"></script>
 <script src="/js/gateway-platform-kit.js?v={{ appVersion }}"></script>
 <script src="/js/gateway-platform.js?v={{ appVersion }}"></script>
+<script src="/js/webauthn.js?v={{ appVersion }}"></script>
+<script src="/js/gateway-ssh-kit.js?v={{ appVersion }}"></script>
+<script src="/js/gateway-ssh.js?v={{ appVersion }}"></script>
 <script src="/js/gateway-dhcp-kit.js?v={{ appVersion }}"></script>
 <script src="/js/gateway-dhcp.js?v={{ appVersion }}"></script>
 <script src="/js/gateway-house-kit.js?v={{ appVersion }}"></script>

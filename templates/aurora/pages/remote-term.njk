@@ -87,6 +87,7 @@
       <span id="rterm-pill-dot" class="rdp-dot"></span>
       <span id="rterm-status">{{ t('rdp.session.status.connecting') }}</span>
     </span>
+    {% if term.gateway %}<span class="rterm-gw" id="rterm-gw">{{ t('remote.term.gw_head', { target: term.target, user: term.gateway.user }) }}</span>{% endif %}
     {% if term.record %}<span class="rterm-rec" id="rterm-recbadge" title="{{ t('remote.term.rec_title') }}"><span class="rdp-dot"></span>{{ t('remote.term.rec_badge') }}</span>{% endif %}
     <span class="rterm-note" id="rterm-note"></span>
     <span class="rdp-spacer"></span>
@@ -102,7 +103,7 @@
 <script src="/js/remote-term-kit.js?v={{ appVersion }}"></script>
 
 {# JSON island 1: the ticket (only its exact shape is used), CSRF, mode, recording, tmux name — no secret #}
-<script type="application/json" id="rterm-cfg" nonce="{{ cspNonce }}">{{ { ref: remoteRef, csrf: csrfToken, mode: term.mode, record: term.record, tmux: term.tmux } | dump | safe }}</script>
+<script type="application/json" id="rterm-cfg" nonce="{{ cspNonce }}">{{ { ref: remoteRef, csrf: csrfToken, mode: term.mode, record: term.record, tmux: term.tmux, back: 'gateways' if term.gateway else 'portal' } | dump | safe }}</script>
 {# JSON island 2: texts #}
 <script type="application/json" id="rterm-i18n" nonce="{{ cspNonce }}">{{ {
   connecting: t('rdp.session.status.connecting'), connected: t('rdp.session.status.connected'), reconnecting: t('rdp.session.status.reconnecting'),
@@ -117,6 +118,16 @@
   'remote.term.err.limit_reached': t('remote.term.err.limit_reached'), 'remote.term.err.not_found': t('remote.term.err.not_found'),
   'remote.term.err.failed': t('remote.term.err.failed')
 } | dump | safe }}</script>
+{# Fernwartung per SSH of a gateway: the texts of the core (no plugin to point at) replace those of the plugin #}
+{% if term.gateway %}<script type="application/json" id="rterm-i18n-gw" nonce="{{ cspNonce }}">{{ {
+  'remote.term.err.host_key_mismatch': t('remote.term.gw_err.host_key_mismatch'), 'remote.term.err.host_key_unpinned': t('remote.term.gw_err.host_key_unpinned'),
+  'remote.term.err.auth_failed': t('remote.term.gw_err.auth_failed'), 'remote.term.err.credential_unreadable': t('remote.term.gw_err.credential_unreadable'),
+  'remote.term.err.not_found': t('remote.term.gw_err.not_found'), 'remote.term.err.unreachable': t('remote.term.gw_err.unreachable'),
+  'remote.term.err.not_allowed': t('remote.term.gw_err.not_allowed'), 'remote.term.err.switched_off': t('remote.term.gw_err.not_allowed'),
+  'remote.term.err.no_key': t('remote.term.gw_err.not_allowed'), 'remote.term.err.key_unreadable': t('remote.term.gw_err.credential_unreadable'),
+  exited_idle: t('remote.term.gw_exit.idle'), exited_time_limit: t('remote.term.gw_exit.time_limit'), exited_key_revoked: t('remote.term.gw_exit.key_revoked'),
+  exited_switched_off: t('remote.term.gw_exit.switched_off')
+} | dump | safe }}</script>{% endif %}
 <script src="/js/remote-term.js?v={{ appVersion }}"></script>
 </body>
 </html>

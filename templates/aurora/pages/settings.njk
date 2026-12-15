@@ -158,6 +158,7 @@
   ipsperre: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM5.6 5.6l12.8 12.8',
   routenschutz: 'M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4M12 15v2',
   virenscan: 'M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10zM12 8v5M12 16v.5',
+  fernwartung: 'M4 5h16v14H4zM8 10l3 2-3 2M13 15h4',
   gruppen: 'M16 11a4 4 0 1 0-8 0 4 4 0 0 0 8 0zM4 21c0-4 4-6 8-6s8 2 8 6',
   richtlinien: 'M9 11l3 3 8-8M20 12v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9',
   splittunnel: 'M6 3v12a6 6 0 0 0 6 6M18 3v6a6 6 0 0 1-6 6',
@@ -184,7 +185,7 @@
 } %}
 {% set navGroups = [
   { id: 'system', items: [['domains', ''], ['netzwerk', ''], ['daten', '']] },
-  { id: 'security', items: [['anmeldung', ''], ['geraete', 'machine_binding'], ['ipsperre', ''], ['routenschutz', ''], ['virenscan', '']] },
+  { id: 'security', items: [['anmeldung', ''], ['geraete', 'machine_binding'], ['ipsperre', ''], ['routenschutz', ''], ['virenscan', ''], ['fernwartung', '']] },
   { id: 'clients', items: [['gruppen', ''], ['richtlinien', ''], ['splittunnel', 'split_tunnel_preset'], ['clientupdates', '']] },
   { id: 'notify', items: [['email', ''], ['benachrichtigungen', ''], ['webhooks', 'webhooks']] },
   { id: 'observe', items: [['monitoring', '']] },
@@ -907,6 +908,30 @@
   </div>
 </section>
 
+{# ══ Sicherheit · Fernwartung per SSH (services/gatewaySsh, public/js/settings-gateway-ssh.js) ═══ #}
+<section class="st-section"{{ secAttrs('fernwartung') }}>
+  {% call pageHead('fernwartung', t('st.nav.fernwartung'), t('st.desc.fernwartung')) %}{% endcall %}
+  <section class="pgx-card stx-card" aria-labelledby="gssh-c-key" id="gssh-card" data-gssh>
+    {% call cardHead('gssh-c-key', t('st.gssh.title'), t('st.gssh.desc')) %}
+      <span class="tag" id="gssh-state" hidden></span>
+    {% endcall %}
+    <div class="st-row" data-st-row="gssh-enabled">
+      <div class="st-row-text"><label class="st-label" for="gssh-enabled" id="gssh-enabled-label">{{ t('st.gssh.allow') }}</label><span class="st-hint" id="gssh-enabled-hint">{{ t('st.gssh.allow_hint') }}</span></div>
+      <div class="st-row-ctl"><button type="button" class="st-switch" role="switch" aria-checked="false" id="gssh-enabled" aria-labelledby="gssh-enabled-label" aria-describedby="gssh-enabled-hint"><span class="st-knob" aria-hidden="true"></span></button></div>
+    </div>
+    <div id="gssh-body" aria-live="polite"><p class="st-empty">{{ t('common.loading') }}</p></div>
+    <span class="st-err st-err-block" id="gssh-err" role="alert" hidden></span>
+  </section>
+  <div class="stx-box" data-tone="info">
+    <ul class="stx-facts">
+      <li>{{ t('st.gssh.fact_private') }}</li>
+      <li>{{ t('st.gssh.fact_tunnel') }}</li>
+      <li>{{ t('st.gssh.fact_admins') }}</li>
+      <li>{{ t('st.gssh.fact_backup') }}</li>
+    </ul>
+  </div>
+</section>
+
 {# ══ Clients · Peer-Gruppen & Tags ════════════════════════════════════ #}
 <section class="st-section"{{ secAttrs('gruppen') }}>
   {% call pageHead('gruppen', t('st.nav.gruppen'), t('st.desc.gruppen')) %}
@@ -1571,5 +1596,7 @@ chmod +x update.sh</pre>
 <script src="/js/settings-ai.js?v={{ appVersion }}"></script>
 <script src="/js/settings-security.js?v={{ appVersion }}"></script>
 <script src="/js/settings-scan.js?v={{ appVersion }}"></script>
+<script src="/js/gateway-ssh-kit.js?v={{ appVersion }}"></script>
+<script src="/js/settings-gateway-ssh.js?v={{ appVersion }}"></script>
 <script src="/js/settings.js?v={{ appVersion }}"></script>
 {% endblock %}

@@ -47,6 +47,9 @@ const CATALOGUE = [
     { id: 'vpn_misuse', types: ['vpn_key_shared', 'vpn_new_country'] },
     // Virus scan (services/scan): a finding, the scanner not reachable, old signatures.
     { id: 'malware', types: ['malware_found', 'malware_scanner_unreachable', 'malware_signatures_old'] },
+    // „Fernwartung per SSH“ (services/gatewaySsh): an SSH session on a gateway started, one was refused (wrong
+    // confirmation, host key not matching), the host key of a gateway changed (reinstalled)
+    { id: 'gateway_ssh', types: ['gateway_ssh_started', 'gateway_ssh_denied', 'gateway_ssh_host_key_changed'] },
   ] },
   { id: 'peers', events: [
     { id: 'peer_connection', types: ['peer_connected', 'peer_disconnected'] },

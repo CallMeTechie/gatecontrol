@@ -69,7 +69,10 @@ function page(req, res) {
   }
   if (t.engine === 'term') {
     return res.render(`${theme}/pages/remote-term.njk`, {
-      title: res.locals.t('remote.term.title'), remoteRef: t.ref, term: { mode: t.mode, record: !!t.record, tmux: t.tmux ? (t.tmux.attach || t.tmux.create) : null, target: t.target.name || null },
+      title: res.locals.t('remote.term.title'), remoteRef: t.ref,
+      // gateway: the core's terminal of „Fernwartung per SSH“ (services/gatewaySsh) — its own texts, back to the gateways
+      term: { mode: t.mode, record: !!t.record, tmux: t.tmux ? (t.tmux.attach || t.tmux.create) : null, target: t.target.name || null,
+        gateway: t.core ? { user: t.core.username } : null },
     });
   }
   const o = t.options || {};

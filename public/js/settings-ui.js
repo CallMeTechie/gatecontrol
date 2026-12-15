@@ -21,7 +21,7 @@
 
   // 'start' is /settings itself (the former section "Übersicht" lives on
   // there); every other section has its own address /settings/<section>.
-  const SECTIONS = ['start', 'domains', 'netzwerk', 'daten', 'anmeldung', 'geraete', 'ipsperre', 'routenschutz', 'virenscan', 'gruppen', 'richtlinien',
+  const SECTIONS = ['start', 'domains', 'netzwerk', 'daten', 'anmeldung', 'geraete', 'ipsperre', 'routenschutz', 'virenscan', 'fernwartung', 'gruppen', 'richtlinien',
     'splittunnel', 'clientupdates', 'email', 'benachrichtigungen', 'webhooks', 'monitoring', 'geoip',
     'portal', 'plugins', 'ki', 'backup', 'updates', 'lizenz', 'gefahr'];
 
