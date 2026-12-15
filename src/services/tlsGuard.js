@@ -460,6 +460,11 @@ function extractHost(obj) {
   return h ? normHost(h) : null;
 }
 
+/** The obtain job was aborted (config reload, shutdown), not refused. */
+function isCanceled(error) {
+  return /\bcontext canceled\b/i.test(String(error || ''));
+}
+
 /**
  * One JSON line of Caddy's tls.log → { kind: 'error'|'success', host, error,
  * attempt, retrying_in, max_duration, at, logger, msg } or null (irrelevant).
@@ -476,10 +481,17 @@ function parseTlsLogLine(line) {
     return { kind: 'success', ...base };
   }
   if (/could not get certificate|will retry/.test(msg)) {
+    const error = extractError(obj);
+    // Caddy cancels a running ACME job on every config reload and starts it
+    // again with the new config ("context canceled"). Such an aborted attempt
+    // says nothing about the CA or the domain and must not count towards the
+    // attempt cap: a burst of syncs (e.g. CON10ER applying several routes)
+    // would otherwise pause the host before the CA was ever asked.
+    if (isCanceled(error)) return null;
     const attempt = Number.isFinite(Number(obj.attempt)) && obj.attempt !== null && obj.attempt !== undefined ? Number(obj.attempt) : null;
     return {
       kind: 'error', ...base,
-      error: extractError(obj),
+      error,
       attempt,
       retrying_in: parseDurationSeconds(obj.retrying_in),
       max_duration: parseDurationSeconds(obj.max_duration),

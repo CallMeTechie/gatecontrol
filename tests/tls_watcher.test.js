@@ -44,6 +44,10 @@ test('parseTlsLogLine: fixture lines', () => {
   assert.equal(s.kind, 'success'); assert.equal(s.host, H);
   assert.equal(tlsGuard.parseTlsLogLine(L.renewed()).kind, 'success');
 
+  // An obtain job aborted by a config reload is no attempt (no pause after a burst of syncs).
+  assert.equal(tlsGuard.parseTlsLogLine(L.issuerErr(H, '[x.example.com] finalizing order https://ca/my-order/1: context canceled (ca=https://ca/dir)')), null);
+  assert.equal(tlsGuard.parseTlsLogLine(L.retry(1, H, '[x.example.com] Obtain: creating new order: fetching new nonce from server: context canceled')), null);
+
   // Defensive: other shapes, strings, garbage.
   assert.equal(tlsGuard.parseTlsLogLine('not json'), null);
   assert.equal(tlsGuard.parseTlsLogLine('{"msg":"will retry"}'), null, 'no identifier → ignored');
