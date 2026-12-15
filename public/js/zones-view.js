@@ -760,6 +760,8 @@
     const name = V.entryName(e);
     if (name) out.push({ id: 'name', value: name });
     if (e.rdp_owned) out.push({ id: 'rdp' });
+    // a route CON10ER owns (routes.managed_by): domain, target, ports and on/off are locked here
+    if (e.managed_by) out.push({ id: 'con10er' });
     if (V.isOnDemand(e)) out.push({ id: 'on_demand' });
     if (V.isL4(e)) {
       const pl = V.entryPortLabel(e);

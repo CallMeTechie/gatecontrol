@@ -3348,6 +3348,7 @@
     syncHstsDup();
     renderSummaries();
     renderFlow();
+    applyManagedLock(route);
     state.snapshot = formSnapshot();
     renderChanges();
     window.openModal(MODAL_ID);
@@ -3357,6 +3358,49 @@
     if (focusEl && typeof focusEl.scrollIntoView === 'function') focusEl.scrollIntoView({ block: 'nearest' });
     var firstTab = modal.querySelector('.rt-ee-tab[aria-current="page"]');
     if (firstTab) firstTab.focus();
+  }
+
+  // A route CON10ER owns (routes.managed_by, docs/feature-con10er-integration.md):
+  // domain, target, type, ports, on/off and the internet access are CON10ER's.
+  // The controls are locked here and never sent (the server refuses a change
+  // with 409 locked_field); the protection stays editable.
+  var MANAGED_LOCKED = ['domain', 'route_type', 'target_kind', 'target_peer_id', 'target_pool_id', 'target_lan_host',
+    'target_lan_port', 'target_port', 'target_ip', 'peer_id', 'l4_protocol', 'l4_listen_port', 'l4_tls_mode', 'enabled', 'external_enabled'];
+  function isManaged() { return !!(state.route && state.route.managed_by); }
+  function applyManagedLock(route) {
+    var managed = !!(route && route.managed_by);
+    var note = byId('ee-con10er-locked');
+    if (note) note.hidden = !managed;
+    ['ee-kind-group', 'ee-domain-legacy', 'ee-fs-target', 'ee-fs-outer'].forEach(function (cid) {
+      var box = byId(cid);
+      if (!box) return;
+      box.querySelectorAll('input, select, textarea, button').forEach(function (n) {
+        if (managed) { if (!n.disabled) { n.disabled = true; n.setAttribute('data-c10-locked', '1'); } }
+        else if (n.getAttribute('data-c10-locked')) { n.removeAttribute('data-c10-locked'); n.disabled = false; }
+      });
+    });
+    var ext = byId('edit-route-external');
+    if (ext) {
+      ext.classList.toggle('disabled', managed);
+      ext.style.pointerEvents = managed ? 'none' : '';
+      ext.setAttribute('aria-disabled', managed ? 'true' : 'false');
+    }
+  }
+  // the stored target of a managed route (what the form would send if it could change it)
+  function managedTarget(route) {
+    var l4 = route.route_type === 'l4';
+    return {
+      route_type: l4 ? 'l4' : 'http',
+      l4_protocol: l4 ? (route.l4_protocol || 'tcp') : undefined,
+      l4_listen_port: l4 ? String(route.l4_listen_port || '') : undefined,
+      l4_tls_mode: l4 ? (route.l4_tls_mode || 'none') : undefined,
+      target_port: String(route.target_lan_port || route.target_port || ''),
+      target_kind: 'gateway',
+      domain: route.domain || '',
+      target_peer_id: route.target_peer_id,
+      target_pool_id: null,
+      target_lan_host: route.target_lan_host || '',
+    };
   }
 
   function close() {
@@ -3440,7 +3484,7 @@
 
   async function save(btn) {
     var id = byId('edit-route-id').value;
-    var target = readTargetFields();
+    var target = isManaged() ? managedTarget(state.route) : readTargetFields();
     var description = byId('edit-route-desc').value.trim();
     var labelEl = byId('edit-route-label');
     var label = labelEl ? labelEl.value.trim() : '';
@@ -3624,6 +3668,7 @@
         payload.basic_auth_user = basic_auth_user.trim();
         if (basic_auth_password.trim()) payload.basic_auth_password = basic_auth_password.trim();
       }
+      if (isManaged()) MANAGED_LOCKED.forEach(function (k) { delete payload[k]; });
       var data = await window.api.put('/api/routes/' + id, payload);
       if (!data.ok) {
         if (data.code === 'LABEL_INVALID') {

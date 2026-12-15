@@ -246,6 +246,7 @@
       }
       tags.appendChild(rt);
     }
+    if (isContainer(g)) tags.appendChild(containerTag(g));
     var nr = (g.routes || []).length;
     if (!role && nr) tags.appendChild(el('span', 'tag tag-grey', TT(nr === 1 ? 'gwp.card.routes_one' : 'gwp.card.routes', { n: nr })));
     var lt = L && !byLoc ? L.cardTag(g) : null;
@@ -306,6 +307,16 @@
     return { card: c, top: top, body: body };
   }
   function tagEl(tone, text, dot) { return el('span', 'tag tag-' + tone + (dot ? ' tag-dot' : ''), text); }
+  // Container gateway of CON10ER (docs/feature-con10er-integration.md): its own badge with the
+  // transport; CON10ER decides its version and it has none of the home network functions.
+  function isContainer(g) { return !!(g && g.kind === 'container'); }
+  function containerTag(g) {
+    var tr = g.transport === 'direct' || g.transport === 'local' ? g.transport : 'tunnel';
+    var tag = el('span', 'tag tag-purple gw-container-badge', T('gwp.kind.container', 'CON10ER-Container') + ' · ' + T('gwp.transport.' + tr, tr));
+    tag.title = T('gwp.kind.container_hint', '');
+    tag.dataset.transport = tr;
+    return tag;
+  }
   // head chip "ohne PSK": a button that opens "Schlüssel erneuern …" — the dialog picks the
   // automatic way (the gateway fetches the keys itself) or says what is needed (update / setup code)
   function noPskChip(g) {
@@ -537,7 +548,8 @@
     var back = el('button', 'gw-back', '← ' + T('gwp.back', 'Alle Gateways')); back.dataset.act = 'back'; back.type = 'button'; back.dataset.fk = 'gw-back';
     root.appendChild(back);
     root.appendChild(detailHead(g));
-    var E = window.GCGatewayEdge;
+    // a container gateway has no home network tabs: only the overview
+    var E = isContainer(g) ? null : window.GCGatewayEdge;
     var tab = E ? openTab : 'overview';
     if (tab !== 'net') netExtra = null;
     var panel = el('div', 'gw-tabpanel');
@@ -633,7 +645,10 @@
       chips.appendChild(uth);
     }
     var setupDone = !!tel0.state_dir_writable;
-    chips.appendChild(tagEl(setupDone ? 'green' : 'amber', T(setupDone ? 'gwp.head.au_on' : 'gwp.head.au_off'), true));
+    if (isContainer(g)) {
+      chips.appendChild(containerTag(g));
+      chips.appendChild(tagEl('grey', T('gwp.head.managed_update', 'aktualisiert CON10ER'), false));
+    } else chips.appendChild(tagEl(setupDone ? 'green' : 'amber', T(setupDone ? 'gwp.head.au_on' : 'gwp.head.au_off'), true));
     // no WireGuard PresharedKey: the chip opens "Schlüssel erneuern …" (gateway-manage.js) right
     // away — the way that gives the gateway one (automatic on a current gateway, no new setup)
     if (g.has_preshared_key === false) chips.appendChild(noPskChip(g));
@@ -644,7 +659,7 @@
     var rc = el('button', 'btn btn-ghost', T('gateways.recheck', 'Neu prüfen')); rc.type = 'button'; rc.dataset.id = g.peer_id; rc.dataset.act = 'recheck'; rc.dataset.fk = 'gw-recheck';
     if (probing[g.peer_id]) setBusy(rc, true);
     act.appendChild(rc);
-    if (g.update_available) {
+    if (g.update_available && !isContainer(g)) {
       var migrated = !!tel0.state_dir_writable;
       var up = el('button', 'btn btn-primary gw-update', T('gateways.update_to', 'Update auf') + ' ' + (latest || ''));
       up.type = 'button'; up.dataset.act = 'update'; up.dataset.id = g.peer_id; up.dataset.fk = 'gw-update';
@@ -670,8 +685,8 @@
     }
     // "Nur docker-compose.yml herunterladen" (gateway-edge.js): the current compose, no new keys —
     // not for the Pi image, which keeps its compose itself.
-    if (window.GCGatewayCompose && g.platform !== 'rpi') item('compose', T('gwe.compose.button', 'Nur docker-compose.yml herunterladen'));
-    item('setup', T(setupDone ? 'gwp.menu.setup_done' : 'gwp.menu.setup', 'Auto-Update einrichten'));
+    if (window.GCGatewayCompose && g.platform !== 'rpi' && !isContainer(g)) item('compose', T('gwe.compose.button', 'Nur docker-compose.yml herunterladen'));
+    if (!isContainer(g)) item('setup', T(setupDone ? 'gwp.menu.setup_done' : 'gwp.menu.setup', 'Auto-Update einrichten'));
     // "update.sh herunterladen": the server's copy (byte-identical to deploy/update.sh of the pinned gateway
     // release, CI drift check; link() below is hoisted) — it updates the gateway AND recreates the edge container; replaces an old copy
     var ush = link('update-sh', T('gwp.menu.update_sh', 'update.sh herunterladen'), '/api/v1/gateways/' + encodeURIComponent(g.peer_id) + '/update-sh');
