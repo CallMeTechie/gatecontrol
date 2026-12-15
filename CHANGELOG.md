@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.352.0] — 2026-12-15
+
+### Features
+- Zigbee-Firmware-Update und Touchlink (#643)
+
+---
+
 ## [1.351.1] — 2026-12-15
 
 ### Fixes
