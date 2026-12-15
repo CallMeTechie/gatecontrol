@@ -306,14 +306,20 @@ async function start() {
     gatewayProbe.startProbe({
       listGateways: () => {
         const { getDb } = require('./db/connection');
+        // Where the gateway's API answers along its transport
+        // (services/gatewayEndpoint.js): tunnel IP, local address or the direct
+        // endpoint — a TCP connect is the probe in every case.
+        const { endpointOf } = require('./services/gatewayEndpoint');
         return getDb().prepare(`
-          SELECT gm.peer_id, gm.api_port, gm.last_seen_at,
-                 -- Extract bare IP from peers.allowed_ips (first CIDR, drop mask)
-                 SUBSTR(p.allowed_ips, 1, INSTR(p.allowed_ips || '/', '/') - 1) AS ip
+          SELECT gm.peer_id, gm.api_port, gm.last_seen_at, p.allowed_ips,
+                 gm.transport, gm.endpoint_host, gm.endpoint_port, gm.local_address
           FROM gateway_meta gm
           JOIN peers p ON p.id = gm.peer_id
           WHERE p.enabled = 1 AND p.peer_type = 'gateway'
-        `).all();
+        `).all().map((r) => {
+          const ep = endpointOf(r, 'api');
+          return { peer_id: r.peer_id, last_seen_at: r.last_seen_at, ip: ep ? ep.host : null, api_port: ep ? ep.port : null };
+        });
       },
       recordProbeResult: gatewaysSvc.recordProbeResult,
       logger,

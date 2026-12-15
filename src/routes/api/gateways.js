@@ -64,7 +64,8 @@ router.get('/', (req, res) => {
              COALESCE(p.keys_rotated_at, p.created_at) AS keys_created_at, p.keys_rotated_at,
              gm.api_port, gm.last_seen_at, gm.last_health,
              gm.update_request_id, gm.update_requested_at, gm.update_target_version,
-             gm.platform, gm.created_at, gm.first_seen_at
+             gm.platform, gm.created_at, gm.first_seen_at,
+             gm.kind, gm.managed_by, gm.external_ref, gm.transport, gm.endpoint_host, gm.endpoint_port, gm.local_address
       FROM peers p
       JOIN gateway_meta gm ON gm.peer_id = p.id
       WHERE p.peer_type = 'gateway' AND p.enabled = 1
@@ -119,6 +120,14 @@ router.get('/', (req, res) => {
         hostname_source: row.hostname_source || null,
         ip: row.allowed_ips ? row.allowed_ips.split('/')[0] : null,
         api_port: row.api_port,
+        // CON10ER container gateway (docs/feature-con10er-integration.md): kind, owner, transport.
+        // The page shows its own badge and hides the home network tabs and the update button.
+        kind: row.kind === 'container' ? 'container' : 'home',
+        managed_by: row.managed_by || null,
+        external_ref: row.external_ref || null,
+        transport: row.transport || 'tunnel',
+        endpoint: row.transport === 'direct' && row.endpoint_host ? { host: row.endpoint_host, port: row.endpoint_port } : null,
+        local_address: row.local_address || null,
         status,
         state: live.state,
         reachable: live.reachable,
@@ -314,6 +323,9 @@ router.post('/:id/update', async (req, res) => {
   if (!row || row.peer_type !== 'gateway' || !row.enabled) {
     return res.status(404).json({ ok: false, error: 'not_found' });
   }
+  // a container gateway is updated by CON10ER (image pinned by digest)
+  const kindRow = db.prepare('SELECT kind FROM gateway_meta WHERE peer_id = ?').get(id);
+  if (kindRow && kindRow.kind === 'container') return res.status(409).json({ ok: false, error: 'managed', code: 'managed' });
   const license = require('../../services/license');
   if (!license.hasFeature('gateway_fleet')) {
     return res.status(403).json({ ok: false, error: 'gateway_fleet not licensed' });

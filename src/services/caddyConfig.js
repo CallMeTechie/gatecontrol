@@ -161,6 +161,20 @@ function _peerIp(allowedIps) {
   return (allowedIps || '').split('/')[0].split(',')[0].trim();
 }
 
+const { endpointOf, dialOf, caddyTls } = require('./gatewayEndpoint');
+
+/** Endpoint of a route's pinned gateway from the joined target_peer_* columns. */
+function gatewayEndpointOfRoute(route, purpose, { gatewayProxyPort = 8080 } = {}) {
+  return endpointOf({
+    allowed_ips: route.target_peer_allowed_ips,
+    transport: route.target_peer_transport,
+    endpoint_host: route.target_peer_endpoint_host,
+    endpoint_port: route.target_peer_endpoint_port,
+    local_address: route.target_peer_local_address,
+    proxy_port: route.target_peer_proxy_port || gatewayProxyPort,
+  }, purpose, { routeId: route.id, listenPort: route.l4_listen_port });
+}
+
 // Resolve a target_pool_id route to its current upstream(s). Peer-pinned
 // routes don't go through here — they read target_peer_allowed_ips directly
 // in buildCaddyConfig because failover is now done by pivoting
@@ -184,7 +198,7 @@ function resolveRouteUpstreams(route, options = {}) {
   const fallbackPort = options.gatewayProxyPort || 8080;
 
   const peerLookup = db.prepare(`
-    SELECT p.id, p.allowed_ips, gm.proxy_port
+    SELECT p.id, p.allowed_ips, gm.proxy_port, gm.transport, gm.endpoint_host, gm.endpoint_port, gm.local_address
     FROM peers p
     LEFT JOIN gateway_meta gm ON gm.peer_id = p.id
     WHERE p.id = ?
@@ -202,9 +216,17 @@ function resolveRouteUpstreams(route, options = {}) {
     ? (() => { const id = gatewayPool.resolveActivePeer(route.target_pool_id, snapshot); return id ? [id] : []; })()
     : gatewayPool.resolveActivePeers(route.target_pool_id, snapshot);
   if (peerIds.length === 0) return { peers: [], outage: true };
-  const peers = peerIds.map(id => peerLookup.get(id));
+  // Members are dialled in plain text (one transport per handler): a member
+  // with the transport `direct` (mTLS) or without an address is left out.
+  const { endpointOf } = require('./gatewayEndpoint');
+  const peers = peerIds.map(id => peerLookup.get(id)).filter(Boolean).map((p) => {
+    if (!p.transport || p.transport === 'tunnel') return { id: p.id, ip: _peerIp(p.allowed_ips), port: p.proxy_port || fallbackPort };
+    const ep = endpointOf({ ...p, proxy_port: p.proxy_port || fallbackPort }, 'http');
+    return ep && !ep.tls ? { id: p.id, ip: ep.host, port: ep.port } : null;
+  }).filter(Boolean);
+  if (peers.length === 0) return { peers: [], outage: true };
   return {
-    peers: peers.map(p => ({ id: p.id, ip: _peerIp(p.allowed_ips), port: p.proxy_port || fallbackPort })),
+    peers,
     outage: false,
     lb_policy: pool.mode === 'load_balancing' ? pool.lb_policy : null,
     pool,
@@ -398,6 +420,8 @@ function buildCaddyConfig(injectedRoutes, options = {}) {
     SELECT r.*, p.allowed_ips, p.name AS peer_name,
            gp.allowed_ips AS target_peer_allowed_ips, gp.name AS target_peer_name,
            gm.proxy_port AS target_peer_proxy_port, gm.last_seen_at AS target_peer_last_seen,
+           gm.transport AS target_peer_transport, gm.endpoint_host AS target_peer_endpoint_host,
+           gm.endpoint_port AS target_peer_endpoint_port, gm.local_address AS target_peer_local_address,
            gm_home.lan_ip AS home_lan_ip,
            sb.aliases AS host_aliases, sb.alias_mode AS host_alias_mode,
            sb.domain_id AS host_domain_id, d.tls_min_version AS zone_tls_min_version
@@ -507,6 +531,13 @@ function buildCaddyConfig(injectedRoutes, options = {}) {
     // alive sibling's.
     let gatewayPeerIp = null;
     let poolUpstreams = null;
+    // Where Caddy reaches a pinned gateway (services/gatewayEndpoint.js): the
+    // tunnel IP as before, or for a container gateway its direct endpoint
+    // (mTLS, SNI http.gw.internal) or its local address. null = no address
+    // yet (direct without endpoint, local before the first heartbeat) → the
+    // offline page below.
+    let gatewayEp = null;
+    let gatewayNoAddress = false;
     if (route.target_kind === 'gateway') {
       if (route.target_pool_id) {
         const resolved = resolveRouteUpstreams(route, { gatewayProxyPort });
@@ -518,7 +549,9 @@ function buildCaddyConfig(injectedRoutes, options = {}) {
       } else if (route.target_peer_ip) {
         gatewayPeerIp = route.target_peer_ip;
       } else if (route.target_peer_allowed_ips) {
-        gatewayPeerIp = route.target_peer_allowed_ips.split('/')[0];
+        gatewayEp = gatewayEndpointOfRoute(route, 'http', { gatewayProxyPort });
+        if (gatewayEp) gatewayPeerIp = gatewayEp.host;
+        else gatewayNoAddress = true;
       }
     }
 
@@ -554,7 +587,7 @@ function buildCaddyConfig(injectedRoutes, options = {}) {
       // Use the peer-specific proxy_port from the JOIN (DSM hosts often
       // can't bind 8080), fall back to the global default.
       const pinPort = route.target_peer_proxy_port || gatewayProxyPort;
-      upstreams = [{ dial: `${gatewayPeerIp}:${pinPort}` }];
+      upstreams = [{ dial: gatewayEp ? dialOf(gatewayEp) : `${gatewayPeerIp}:${pinPort}` }];
     } else if (hasMultipleBackends) {
       upstreams = backends.map(b => ({ dial: `${b.ip}:${b.port}` }));
     } else {
@@ -600,7 +633,7 @@ function buildCaddyConfig(injectedRoutes, options = {}) {
     let reverseProxy;
     const gatewayAway = !!route.gateway_offline
       || (!route.target_pool_id && route.target_peer_id != null && offlineGateways.has(route.target_peer_id));
-    if (route.target_kind === 'gateway' && (gatewayAway || loopbackOutage)) {
+    if (route.target_kind === 'gateway' && (gatewayAway || loopbackOutage || gatewayNoAddress)) {
       const html = renderMaintenancePage({
         gateway_name: route.gateway_name || route.target_peer_name || '',
         gateway_last_seen: route.gateway_last_seen || lastSeenText(route.target_peer_last_seen),
@@ -741,6 +774,14 @@ function buildCaddyConfig(injectedRoutes, options = {}) {
     // poolUpstreams (gatewayPeerIp stays null) and dial the pool members'
     // proxy port just the same — plain HTTP. They used to get the
     // insecure_skip_verify transport here and failed with 502.
+    // Container gateway with the transport `direct` (docs/feature-con10er-
+    // integration.md §6.2): the hop to the gateway is TLS with GateControl's
+    // client certificate, the gateway CA as the only root and SNI
+    // http.gw.internal. The LAN side scheme stays the gateway's business.
+    if (reverseProxy.handler === 'reverse_proxy' && gatewayEp && gatewayEp.tls) {
+      reverseProxy.transport = { protocol: 'http', tls: caddyTls(gatewayEp) };
+    }
+
     if (route.backend_https && route.target_kind !== 'gateway') {
       const verify = !!route.backend_tls_verify;
       if (verify) {
@@ -1469,6 +1510,20 @@ function buildCaddyConfig(injectedRoutes, options = {}) {
       } else if (route.peer_id && route.allowed_ips) {
         // Peer-route: upstream = peer's WG IP + route.target_port.
         route.target_ip = route.allowed_ips.split('/')[0];
+      } else if (route.target_kind === 'gateway' && route.target_peer_allowed_ips
+          && route.target_peer_transport && route.target_peer_transport !== 'tunnel') {
+        // Container gateway (docs/feature-con10er-integration.md §6.2/§6.3):
+        // direct → its one mTLS port with SNI l4-<routeId>.gw.internal (no
+        // UDP), local → its address in con10er-gc + listen port, plain.
+        const ep = gatewayEndpointOfRoute(route, 'l4', { gatewayProxyPort });
+        if (!ep || (ep.tls && route.l4_protocol === 'udp')) {
+          logger.warn({ routeId: route.id, transport: route.target_peer_transport },
+            'L4 route: container gateway has no usable address for this route — listener left out');
+          continue;
+        }
+        route.target_ip = ep.host.includes(':') ? '[' + ep.host + ']' : ep.host;
+        route.target_port = ep.port;
+        if (ep.tls) route._upstreamTls = caddyTls(ep);
       } else if (route.target_kind === 'gateway' && route.target_peer_allowed_ips) {
         // Gateway-route: upstream = gateway-peer's WG IP + l4_listen_port.
         // The gateway container runs its own TcpProxyManager bound to
