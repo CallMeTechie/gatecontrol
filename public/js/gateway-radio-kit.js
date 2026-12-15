@@ -19,6 +19,13 @@
 //   threadTone(state) / keyTone(keyState) / matterReady(thread) / validKey(text)
 //   STICK_CHOICES              the choices per stick: auto (default) | zigbee | thread | none
 //   stickHintKeys(row, stack)  the i18n keys of the hints of a row of "Funksticks" (stickPlan of the server)
+//   fwState(d)                 what the Zigbee card says about the firmware of the radio module and which buttons it shows
+//   fwSteps(job)               the steps of a firmware job [{ step, state: done | run | wait | fail }]
+//   fwErrorKeys(job)           { text, hint } i18n keys of a failed firmware job
+//   fwAgo(iso, now)            { key, n } of "geprüft vor …" (minutes, hours, days) or null
+//   fwDuration(s)              "1:48"
+//   tlHits(touchlink)          the hits of a Touchlink search to offer (never lamps of this gateway), strongest first
+//   tlName(hit) / tlShortIeee(ieee) / tlDone(touchlink, ieee, since)
 (function (root, factory) {
   const api = factory();
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
@@ -30,7 +37,7 @@
 
   function zigbeeTone(state) {
     if (state === 'running') return 'green';
-    if (state === 'starting' || state === 'key_needed' || state === 'service_missing' || state === 'stick_missing') return 'amber';
+    if (state === 'updating' || state === 'starting' || state === 'key_needed' || state === 'service_missing' || state === 'stick_missing') return 'amber';
     if (state === 'error') return 'red';
     return 'grey';
   }
@@ -158,6 +165,125 @@
     return out;
   }
 
+  // ─── Firmware of the radio module and Touchlink (gateway capabilities radio-firmware, radio-touchlink) ───
+  const FW_STEPS = ['backup', 'download', 'stop', 'flash', 'start', 'check'];
+  const FW_ERRORS = ['backup_failed', 'download_failed', 'checksum_mismatch', 'interrupted', 'service_stopped', 'timeout', 'flash_failed',
+    'version_mismatch', 'network_changed', 'module_not_responding'];
+  const FW_HINTS = ['retry_later', 'old_firmware_running', 'restore_backup', 'power_cycle_then_retry'];
+  const FW_REASONS = ['not_running', 'key_needed', 'service_outdated', 'no_flasher', 'unknown_module', 'not_deconz'];
+  const TL_ERRORS = ['busy', 'timeout', 'z2m_error', 'reset_failed', 'pair_failed'];
+
+  /**
+   * The firmware part of the Zigbee card (d = GET …/radio):
+   *   { mode, firmware, job, update, touchlink, old, reason }
+   *   mode     'update' (newer firmware offered) | 'current' (the newest checked one runs) | 'running' (a job runs)
+   *            | 'info' (only the version, e.g. zigbee2mqtt) | null (nothing known)
+   *   update   show "Firmware aktualisieren …" (deCONZ stick, capability radio-firmware, an update or a running job)
+   *   touchlink show "Lampe zurücksetzen (Touchlink) …" (capability radio-touchlink, Zigbee runs)
+   *   old      the gateway is older than both functions: the hint "ab Gateway …"
+   *   reason   why an offered update cannot start now (service_outdated, no_flasher, …) or null
+   */
+  function fwState(d) {
+    const s = (d && d.settings) || {};
+    const z2m = (s.stack || 'deconz') === 'zigbee2mqtt';
+    const r = (d && d.radio) || {};
+    const z = z2m ? (r.zigbee2mqtt || {}) : (r.zigbee || {});
+    const f = r.zigbee && r.zigbee.firmwareUpdate ? r.zigbee.firmwareUpdate : null;
+    const job = f && f.job ? f.job : null;
+    const running = !!(job && job.state === 'running');
+    let mode = null;
+    if (running) mode = 'running';
+    else if (f && !z2m && f.available && f.latest) mode = 'update';
+    else if (f && !z2m && f.installed && f.latest) mode = 'current';
+    else if (f && f.installed) mode = 'info';
+    const deconzStick = !z2m && (r.sticks || []).some((x) => x && x.deconz);
+    const on = z.state === 'running' || z.state === 'updating';
+    return {
+      mode,
+      firmware: f,
+      job,
+      update: !!(d && d.firmwareSupported && !z2m && (mode === 'update' || running)),
+      touchlink: !!(d && d.touchlinkSupported && z.state === 'running' && !running),
+      old: !!(d && d.supported && !d.firmwareSupported && !d.touchlinkSupported && on && (z2m || deconzStick)),
+      reason: f && !running && FW_REASONS.includes(f.reason) && f.reason !== 'not_deconz' ? f.reason : null,
+    };
+  }
+
+  /** The steps of a job for the dialog "Firmware wird geschrieben": done before the current one, the current one runs. */
+  function fwSteps(job) {
+    const at = job && FW_STEPS.indexOf(job.step);
+    return FW_STEPS.map((step, i) => {
+      let state = 'wait';
+      if (!job) return { step, state };
+      if (job.state === 'done') state = 'done';
+      else if (at < 0) state = 'wait';
+      else if (i < at) state = 'done';
+      else if (i === at) state = job.state === 'failed' ? 'fail' : 'run';
+      return { step, state, progress: i === at && step === 'flash' && Number.isInteger(job.progress) ? job.progress : null };
+    });
+  }
+
+  /** The texts of a failed job: what happened and what to do (the gateway's hint). */
+  function fwErrorKeys(job) {
+    const e = (job && job.error) || {};
+    return {
+      text: 'gwr.fw.err.' + (FW_ERRORS.includes(e.code) ? e.code : 'other'),
+      hint: 'gwr.fw.hint.' + (FW_HINTS.includes(e.hint) ? e.hint : 'retry_later'),
+    };
+  }
+
+  /** "geprüft vor 5 Min." / "vor 2 h" / "vor 3 Tagen" */
+  function fwAgo(iso, now) {
+    const m = sinceMinutes(iso, now);
+    if (m == null) return null;
+    if (m < 60) return { key: 'gwr.fw.ago_min', n: Math.max(1, m) };
+    if (m < 48 * 60) return { key: 'gwr.fw.ago_h', n: Math.floor(m / 60) };
+    return { key: 'gwr.fw.ago_d', n: Math.floor(m / 1440) };
+  }
+  function fwDuration(s) {
+    if (s == null || s === '') return '—';
+    const n = Number(s);
+    if (!Number.isFinite(n) || n < 0) return '—';
+    return Math.floor(n / 60) + ':' + String(Math.round(n) % 60).padStart(2, '0');
+  }
+
+  const IEEE_RE = /^([0-9a-f]{2}:){7}[0-9a-f]{2}$/;
+  const SIGNAL_RANK = { strong: 0, medium: 1, weak: 2 };
+  /** Lamps to offer: valid address, never one of this gateway (`own`), strongest signal first. */
+  function tlHits(tl) {
+    const list = (tl && Array.isArray(tl.results) ? tl.results : []).filter((x) => x && !x.own && IEEE_RE.test(String(x.ieee || '')));
+    return list.map((x, i) => ({ x, i })).sort((a, b) => {
+      const ra = a.x.signal in SIGNAL_RANK ? SIGNAL_RANK[a.x.signal] : 3;
+      const rb = b.x.signal in SIGNAL_RANK ? SIGNAL_RANK[b.x.signal] : 3;
+      if (ra !== rb) return ra - rb;
+      if (Number.isFinite(a.x.rssi) && Number.isFinite(b.x.rssi) && a.x.rssi !== b.x.rssi) return b.x.rssi - a.x.rssi;
+      return a.i - b.i;
+    }).map((y) => y.x);
+  }
+  /** "Philips · LCA001", else the name, else null (the dialog says "Lampe"). */
+  function tlName(hit) {
+    if (!hit) return null;
+    const parts = [hit.manufacturer, hit.model].filter(Boolean);
+    if (parts.length) return parts.join(' · ');
+    return hit.name || null;
+  }
+  /** "00:17:88:01:…:4f" */
+  function tlShortIeee(ieee) {
+    const p = String(ieee || '').split(':');
+    return p.length === 8 ? p.slice(0, 4).join(':') + ':…:' + p[7] : String(ieee || '');
+  }
+  /**
+   * Has the gateway finished `action` for `ieee` since `since` (ISO of the last result before the click)?
+   * → null (still running) | { ok, error }
+   */
+  function tlDone(tl, action, ieee, since) {
+    const l = tl && tl.last;
+    if (!tl || tl.state !== 'idle' || !l || l.action !== action || l.ieee !== ieee) return null;
+    if (since && l.at && Date.parse(l.at) <= Date.parse(since)) return null;
+    return { ok: l.ok === true, error: TL_ERRORS.includes(l.error) ? l.error : (l.ok ? null : 'other') };
+  }
+
   return { zigbeeTone, zigbeeText, bleTone, valueParts, sensorTags, secondsLeft, sinceMinutes, badge, rowSticks, smarthomeLink, stackFor, stickHint, smallBoard, threadTone, keyTone, matterReady, validKey,
-    stickHintKeys, STICK_CHOICES, SMARTHOME };
+    stickHintKeys, STICK_CHOICES, SMARTHOME,
+    fwState, fwSteps, fwErrorKeys, fwAgo, fwDuration, tlHits, tlName, tlShortIeee, tlDone, FW_STEPS, FW_ERRORS, FW_HINTS, FW_REASONS, TL_ERRORS };
 });

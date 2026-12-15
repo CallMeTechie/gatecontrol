@@ -3,7 +3,9 @@
 // The docker-compose.yml of the gateway assistant (public/js/gateway-kit.js
 // buildCompose — also the NAS package and the "only docker-compose.yml"
 // download) against docker-compose.example.yml of gatecontrol-gateway, checked
-// in as tests/fixtures/gateway-compose/docker-compose.example.yml (copy of
+// in as tests/fixtures/gateway-compose/docker-compose.example.yml (the service deconz from
+// gatecontrol-gateway main 6480a04, 2026-12-15 / #100: the watcher takes firmware jobs — fwjob.env → fwjob.state,
+// backup of deCONZ.tar.gz, GCFFlasher on the device deCONZ uses, deconz.caps fw1/flasher; the rest a copy of
 // gatecontrol-gateway main e847cfb, 2026-11-27 / v1.50.0: service umwandeln in the profile umwandeln, volume umw-ctl, the
 // gateway mounts /gc-umw; before that gatecontrol-gateway fix/mqtt-key-0600, 2026-11-21: the mqtt watcher copies certificate and key into its tmpfs /run/gc-mqtt-tls (0600); before that feat/gateway-einrichtungsseite, 2026-11-11: setup page — ./config writable, GC_SETUP_PORT, /dev/net/tun unchanged in `devices`; before that feat/print-ocr-office, 2026-11-07 / v1.33.0: service office in the profile office, volume office-ctl, the gateway mounts /gc-office; before that feat/funk-z2m-thread-ble with zigbee2mqtt (profile zigbee2mqtt) and otbr (profile thread), volumes z2m-data and otbr-data). When the gateway
 // changes its example, copy it again — this test then shows what buildCompose
@@ -104,6 +106,10 @@ describe('gateway compose: assistant vs docker-compose.example.yml of the gatewa
     // gateway >= 1.25.0: deCONZ only in the profile zigbee (nobody pulls the image without a stick), the
     // gateway mounts the control volume radio-ctl
     assert.equal(ex.services.deconz.profiles, 'profiles: ["zigbee"]');
+    // gateway #100 (Zigbee firmware update): the watcher takes firmware jobs and names what it can in deconz.caps;
+    // without it the gateway reports service_outdated
+    assert.match(ex.services.deconz.entrypoint, /fwjob\.env/);
+    assert.match(ex.services.deconz.entrypoint, /echo fw1; if \[ -x \/usr\/bin\/GCFFlasher_internal \]; then echo flasher; fi/);
     assert.match(exGw.volumes, /source: radio-ctl/);
     assert.deepEqual(listOf(exGw.cap_add), ['NET_ADMIN', 'NET_BIND_SERVICE', 'NET_RAW', 'SETGID', 'SETUID']);
     // setup page of the gateway: ./config writable (the gateway stores gateway.env itself) and the port of the
@@ -135,6 +141,17 @@ describe('gateway compose: assistant vs docker-compose.example.yml of the gatewa
         assert.deepEqual(z.services.deconz, want);
         assert.equal(z.volumes, ex.volumes);
         assert.deepEqual(z.services.gateway, got.services.gateway);
+      });
+      it('zigbee: the deCONZ watcher takes firmware jobs (backup, flash with GCFFlasher, deconz.caps) — no new rights', () => {
+        const text = kit.buildCompose({ platform, network: 'host', zigbee: true });
+        const d = parse(text).services.deconz;
+        for (const re of [/fwjob\.env/, /ACTION=\\\(\[a-z\]/, /backup\)/, /GCFFlasher_internal -t 60 -d "\/dev\/\$\$fd"/, /sha256sum "\$\$C\/\$\$f"/, /deconz\.caps/, /fd="\$\$dv"; DECONZ_DEVICE=/]) {
+          assert.match(d.entrypoint, re, String(re));
+        }
+        // the same three tty majors, no privileged, no GPIO
+        assert.deepEqual(listOf(d.device_cgroup_rules), ['"c 166:* rmw"', '"c 188:* rmw"', '"c 204:* rmw"']);
+        assert.equal(d.privileged, undefined);
+        assert.ok(!/gpiochip/.test(text));
       });
       it('ai: the service ki exactly as in the example, without the profile', () => {
         const a = parse(kit.buildCompose({ platform, network: 'host', ai: true }));
@@ -186,6 +203,17 @@ describe('gateway compose: assistant vs docker-compose.example.yml of the gatewa
         }
         assert.equal(z.volumes, ex.volumes);
         assert.deepEqual(z.services.gateway, got.services.gateway);
+      });
+      it('zigbee: the deCONZ watcher takes firmware jobs (backup, flash with GCFFlasher, deconz.caps) — no new rights', () => {
+        const text = kit.buildCompose({ platform, network: 'host', zigbee: true });
+        const d = parse(text).services.deconz;
+        for (const re of [/fwjob\.env/, /ACTION=\\\(\[a-z\]/, /backup\)/, /GCFFlasher_internal -t 60 -d "\/dev\/\$\$fd"/, /sha256sum "\$\$C\/\$\$f"/, /deconz\.caps/, /fd="\$\$dv"; DECONZ_DEVICE=/]) {
+          assert.match(d.entrypoint, re, String(re));
+        }
+        // the same three tty majors, no privileged, no GPIO
+        assert.deepEqual(listOf(d.device_cgroup_rules), ['"c 166:* rmw"', '"c 188:* rmw"', '"c 204:* rmw"']);
+        assert.equal(d.privileged, undefined);
+        assert.ok(!/gpiochip/.test(text));
       });
       it('office: the service office exactly as in the example, without the profile', () => {
         const o = parse(kit.buildCompose({ platform, network: 'host', office: true }));

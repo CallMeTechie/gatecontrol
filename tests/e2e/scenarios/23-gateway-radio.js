@@ -21,6 +21,13 @@
 // nicht verwenden" with real changes (the config pull carries features.radio.sticks),
 // an unplugged chosen stick ("nicht eingesteckt", zigbee2mqtt "Stick fehlt"), and
 // back to automatic.
+// Then the firmware of the radio module and Touchlink (capabilities radio-firmware, radio-touchlink):
+// an older gateway says "ab Gateway 1.62.0"; a newer one with an offered firmware shows the row
+// "Firmware-Update verfügbar", the badge "Zigbee-Update" in the gateway list and both buttons; the
+// confirm dialog (facts, about 2 minutes, backup, the box to tick) — sent for real, the stub gateway
+// does not answer; with the home alarm armed the dialog is locked; a running job shows its steps
+// ("Fenster schließen ist gefahrlos"), a finished one its result (channel/network, devices back,
+// backup download), a failed one the hint; Touchlink: preparing, the search (no answer → message).
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -416,6 +423,256 @@ module.exports = (ctx) => {
         await until(page, (sel) => { const r = document.querySelector(sel); return !!r && r.getAttribute('data-radio-choice') === 'auto'; }, rowSel(SID.e), 15000);
         const cfg5 = await (await page.request.fetch(BASE + '/api/v1/gateway/config', { headers: { Authorization: 'Bearer ' + token } })).json();
         step('radio: all automatic again → no sticks in the config pull', cfg5.features.radio.sticks === undefined, JSON.stringify(cfg5.features.radio));
+        // ── firmware of the radio module and Touchlink ──
+        const FW_OLD_CAPS = [...CAPS, 'radio', 'radio-stacks', 'radio-stick-assign'];
+        const FW_CAPS = [...FW_OLD_CAPS, 'radio-touchlink', 'radio-firmware'];
+        const stackDeconz = await api(page, 'PUT', '/api/v1/gateways/' + GW + '/features', { radio: { stack: 'deconz', zigbee: null, thread: false } });
+        step('radio/fw: back to deCONZ (real PUT)', stackDeconz.status === 200, 'status ' + stackDeconz.status);
+        const fwTel = (fw, extra = {}) => {
+          const t = radioTel(Date.now(), false);
+          t.sticks = [{ kind: 'zigbee', model: 'RaspBee II', bus: 'uart', tty: 'ttyAMA0', deconz: true, use: 'deconz' }, t.sticks[2]];
+          t.zigbee = { ...t.zigbee, model: 'RaspBee II', device: 'ttyAMA0', devices: 9, recent: [], ...(fw ? { firmwareUpdate: fw } : {}), ...extra };
+          return t;
+        };
+        const offer = (over = {}) => ({ module: 'RaspBee II', installed: '0x26780700', latest: '0x26800700', available: true, checkedAt: new Date(Date.now() - 2 * 3600e3).toISOString(),
+          canUpdate: true, reason: null, job: null, backups: 1, lastBackupAt: new Date(Date.now() - 86400e3).toISOString(), ...over });
+        const fwJob = (state, over = {}) => ({ id: 'a1b2c3d4e5f6', state, step: state === 'running' ? 'flash' : 'check', progress: state === 'running' ? 62 : null, attempt: 1,
+          module: 'RaspBee II', from: '0x26780700', to: '0x26800700', startedAt: new Date(Date.now() - 110e3).toISOString(), finishedAt: state === 'running' ? null : new Date().toISOString(),
+          backup: '20261215-100000-a1b2c3', error: null, result: state === 'done' ? { version: '0x26800700', channel: 15, sameChannel: true, sameNetwork: true, devicesBack: 7, devicesTotal: 9, durationS: 108 } : null, ...over });
+        const zcard = '[data-radio="zigbee"]';
+        const reloadRadio = async () => { await fresh(page); await page.reload(); await goTab(page, GW, 'radio'); };
+
+        step('radio/fw: heartbeat of a gateway without radio-firmware / radio-touchlink', await heartbeat('1.61.1', FW_OLD_CAPS, fwTel(null)) === 200);
+        await reloadRadio();
+        step('radio/fw: older gateway → no buttons, "ab Gateway 1.62.0" with the link to the versions', await until(page, (sel) => {
+          const c = document.querySelector(sel);
+          const o = c && c.querySelector('[data-radio-fw-old]');
+          return !!o && /ab Gateway 1\.62\.0/.test(o.textContent) && !!o.querySelector('[data-versions-link]') && !c.querySelector('[data-radio-fw-actions]');
+        }, zcard, 20000));
+
+        step('radio/fw: heartbeat with radio-firmware, radio-touchlink and an offered firmware', await heartbeat('1.62.0', FW_CAPS, fwTel(offer())) === 200);
+        await reloadRadio();
+        step('radio/fw: "Firmware-Update verfügbar", installed / available / checked, both buttons', await until(page, (sel) => {
+          const c = document.querySelector(sel);
+          const row = c && c.querySelector('[data-radio-fw="update"]');
+          const btns = c ? [...c.querySelectorAll('[data-radio-fw-actions] button')].map((b) => b.textContent) : [];
+          return !!row && /Firmware-Update verfügbar/.test(row.textContent) && /Installiert 0x26780700 · verfügbar 0x26800700 \(geprüft vor 2 h\)/.test(row.textContent)
+            && btns.join('|') === 'Firmware aktualisieren …|Lampe zurücksetzen (Touchlink) …' && !c.querySelector('[data-radio-fw-old]');
+        }, zcard, 20000));
+        await view(page, 'gwradio-fw-card-dark', 1800);
+
+        await page.click(zcard + ' [data-fk="gwr-fw"]');
+        step('radio/fw: confirm dialog — module, installed, new, checksum, about 2 minutes, backup; "Jetzt aktualisieren" only after the tick', await until(page, () => {
+          const d = document.querySelector('[data-radio-fw-dialog]');
+          const ok = d && d.querySelector('[data-radio-fw-ok]');
+          return !!d && d.getAttribute('data-view') === 'confirm' && /Firmware des RaspBee II aktualisieren/.test(d.textContent) && /ttyAMA0/.test(d.textContent)
+            && /0x26780700/.test(d.querySelector('[data-radio-fw-installed]').textContent) && /0x26800700/.test(d.querySelector('[data-radio-fw-latest]').textContent)
+            && /SHA-256/.test(d.textContent) && /etwa 2 Minuten/.test(d.textContent) && /Sicherung des Zigbee-Netzes/.test(d.textContent) && !!ok && ok.disabled;
+        }));
+        await view(page, 'gwradio-fw-confirm-dark', 1000);
+        await theme(page, 'light');
+        await view(page, 'gwradio-fw-confirm-light', 1000);
+        await page.click('[data-radio-fw-ack]');
+        step('radio/fw: the tick unlocks "Jetzt aktualisieren"', await until(page, () => { const b = document.querySelector('[data-radio-fw-ok]'); return !!b && !b.disabled; }));
+        await page.click('[data-radio-fw-ok]');
+        step('radio/fw: sent for real — the stub gateway does not answer → message in the dialog, nothing else', await until(page, () => {
+          const d = document.querySelector('[data-radio-fw-dialog]');
+          const e = d && d.querySelector('.gwe-err');
+          return !!e && !e.hidden && /Gateway antwortet gerade nicht/.test(e.textContent) && d.getAttribute('data-view') === 'confirm';
+        }, null, 20000));
+        ctx.allow((p) => p.kind === 'http' && p.status === 502 && /\/radio\/zigbee\//.test(p.url), (p) => p.kind === 'console' && /status of 502/.test(p.text));
+        await page.keyboard.press('Escape');
+        await page.setViewportSize({ width: 390, height: 900 });
+        await page.waitForTimeout(300);
+        const o4 = await overflow(page);
+        step('radio/fw: 390 px with the firmware row: no sideways scroll', o4 <= 0, 'overflow ' + o4);
+        await page.setViewportSize({ width: 1440, height: 1000 });
+
+        // the badge "Zigbee-Update" in the gateway list (links to the tab "Funk")
+        await loadFresh(page, BASE + '/gateways');
+        step('radio/fw: gateway list: badge "Zigbee-Update" with the versions, links to the tab "Funk"', await until(page, (id) => {
+          const b = document.querySelector('.gw.unit[data-id="' + id + '"] .gw-zbupdate');
+          return !!b && /Zigbee-Update/.test(b.textContent) && /0x26780700 → 0x26800700/.test(b.title) && b.getAttribute('href') === '#gw/' + id + '/radio';
+        }, GW, 20000));
+
+        // the home alarm armed → locked with a clear message
+        const feat0 = withDb((db) => { const r = db.prepare('SELECT settings FROM gateway_features WHERE peer_id = ?').get(GW); return r ? r.settings : null; });
+        withDb((db) => {
+          const st = JSON.parse(feat0 || '{}');
+          st.wlanguard = { ...(st.wlanguard || {}), enabled: true };
+          db.prepare('UPDATE gateway_features SET settings = ? WHERE peer_id = ?').run(JSON.stringify(st), GW);
+        });
+        await loadFresh(page, `${BASE}/gateways#gw/${GW}/radio`);
+        await goTab(page, GW, 'radio');
+        await until(page, (sel) => !!document.querySelector(sel + ' [data-fk="gwr-fw"]'), zcard, 20000);
+        await page.click(zcard + ' [data-fk="gwr-fw"]');
+        step('radio/fw: home alarm armed → "Update nicht möglich", disarm first, link to the WLAN-Wächter', await until(page, (id) => {
+          const d = document.querySelector('[data-radio-fw-dialog]');
+          const l = d && d.querySelector('[data-radio-fw-alarm-link]');
+          return !!d && d.getAttribute('data-view') === 'locked' && /Update nicht möglich/.test(d.textContent) && /Hausalarm \(WLAN-Wächter\) ist scharf/.test(d.textContent)
+            && /unscharf/.test(d.textContent) && !!l && l.getAttribute('href') === '#gw/' + id + '/wlan' && !d.querySelector('[data-radio-fw-ok]');
+        }, GW));
+        await view(page, 'gwradio-fw-locked-light', 900);
+        await page.keyboard.press('Escape');
+        const locked = await api(page, 'POST', '/api/v1/gateways/' + GW + '/radio/zigbee/firmware/update', { version: '0x26800700' });
+        step('radio/fw: the server refuses too (409 alarm_armed)', locked.status === 409 && locked.body && locked.body.code === 'alarm_armed', JSON.stringify(locked.body));
+        ctx.allow((p) => p.kind === 'http' && p.status === 409 && /\/radio\/zigbee\/firmware\/update/.test(p.url));
+        withDb((db) => db.prepare('UPDATE gateway_features SET settings = ? WHERE peer_id = ?').run(feat0, GW));
+        await theme(page, 'dark');
+
+        // a running job: the steps from the gateway; closing is harmless
+        step('radio/fw: heartbeat: the firmware is being written (62 %)', await heartbeat('1.62.0', FW_CAPS, fwTel(offer({ job: fwJob('running') }), { state: 'updating' })) === 200);
+        await reloadRadio();
+        step('radio/fw: card: "Firmware wird aktualisiert", state "Firmware wird aktualisiert", no Touchlink meanwhile', await until(page, (sel) => {
+          const c = document.querySelector(sel);
+          return !!c && !!c.querySelector('[data-radio-fw="running"]') && /Firmware schreiben · 62 %/.test(c.textContent)
+            && c.querySelector('[data-radio-state]').getAttribute('data-radio-state') === 'updating' && !c.querySelector('[data-fk="gwr-tl"]');
+        }, zcard, 20000));
+        await page.click(zcard + ' [data-fk="gwr-fw"]');
+        step('radio/fw: progress: steps done / running / waiting, 62 %, "nicht ausschalten", "Fenster schließen" is harmless', await until(page, () => {
+          const d = document.querySelector('[data-radio-fw-dialog]');
+          if (!d || d.getAttribute('data-view') !== 'progress') return false;
+          const st = [...d.querySelectorAll('.gwr-step')].map((x) => x.getAttribute('data-state')).join(',');
+          const bar = d.querySelector('.gwr-bar');
+          return st === 'done,done,done,run,wait,wait' && !!bar && bar.getAttribute('aria-valuenow') === '62' && /nicht ausschalten/.test(d.textContent)
+            && /Du kannst das Fenster schließen/.test(d.querySelector('[data-radio-fw-closeok]').textContent);
+        }));
+        await view(page, 'gwradio-fw-progress-dark', 1000);
+        await page.keyboard.press('Escape');
+
+        // finished: the result with the backup
+        step('radio/fw: heartbeat: done (7 of 9 devices back, 1:48)', await heartbeat('1.62.0', FW_CAPS, fwTel(offer({ installed: '0x26800700', available: false, job: fwJob('done') }), { firmware: '0x26800700' })) === 200);
+        await reloadRadio();
+        step('radio/fw: card: "Firmware 0x26800700 · aktuell" and the outcome with "Details"', await until(page, (sel) => {
+          const c = document.querySelector(sel);
+          return !!c && /Firmware 0x26800700 · aktuell/.test(c.textContent) && !!c.querySelector('[data-radio-fw-done]') && !c.querySelector('[data-fk="gwr-fw"]');
+        }, zcard, 20000));
+        await page.click(zcard + ' [data-fk="gwr-fw-details"]');
+        step('radio/fw: result: runs with 0x26800700, channel 15 unchanged, 7 of 9 back, 1:48, backup download', await until(page, (id) => {
+          const d = document.querySelector('[data-radio-fw-dialog]');
+          const a = d && d.querySelector('[data-radio-backup]');
+          return !!d && d.getAttribute('data-view') === 'result' && /RaspBee II läuft mit 0x26800700/.test(d.textContent) && /15 · unverändert/.test(d.textContent)
+            && /7 von 9/.test(d.textContent) && /1:48/.test(d.textContent) && !!a && a.getAttribute('href') === '/api/v1/gateways/' + id + '/radio/zigbee/backups/20261215-100000-a1b2c3';
+        }, GW));
+        await view(page, 'gwradio-fw-result-dark', 1000);
+        await page.keyboard.press('Escape');
+
+        // failed: the hint of the gateway
+        step('radio/fw: heartbeat: failed (module does not answer)', await heartbeat('1.62.0', FW_CAPS, fwTel(offer({ job: fwJob('failed', { step: 'flash', error: { code: 'module_not_responding', hint: 'power_cycle_then_retry' } }) }))) === 200);
+        await reloadRadio();
+        await until(page, (sel) => !!document.querySelector(sel + ' [data-radio-fw-failed]'), zcard, 20000);
+        await page.click(zcard + ' [data-fk="gwr-fw-details"]');
+        step('radio/fw: failed: what happened and what to do (10 s without power, then again)', await until(page, () => {
+          const d = document.querySelector('[data-radio-fw-dialog]');
+          return !!d && d.getAttribute('data-view') === 'result' && /Update fehlgeschlagen/.test(d.textContent) && /antwortet nicht mehr/.test(d.textContent)
+            && d.querySelector('[data-radio-fw-hint]').getAttribute('data-radio-fw-hint') === 'power_cycle_then_retry' && /10 Sekunden stromlos/.test(d.textContent);
+        }));
+        await page.keyboard.press('Escape');
+
+        // Touchlink
+        step('radio/tl: heartbeat: offered firmware again, Zigbee running', await heartbeat('1.62.0', FW_CAPS, fwTel(offer())) === 200);
+        await reloadRadio();
+        await until(page, (sel) => !!document.querySelector(sel + ' [data-fk="gwr-tl"]'), zcard, 20000);
+        await page.click(zcard + ' [data-fk="gwr-tl"]');
+        step('radio/tl: prepare: 50 cm, switch on, others off, "Suchen" (about 15 s), which lamps', await until(page, () => {
+          const d = document.querySelector('[data-radio-tl-dialog]');
+          return !!d && d.getAttribute('data-view') === 'prepare' && /50 cm/.test(d.textContent) && /etwa 15 Sekunden/.test(d.textContent)
+            && /Philips Hue, IKEA/.test(d.textContent) && !!d.querySelector('[data-radio-tl-scan]');
+        }));
+        await view(page, 'gwradio-tl-prepare-dark', 900);
+        await page.click('[data-radio-tl-scan]');
+        step('radio/tl: "Suchen" sent for real — the stub gateway does not answer → message, back to "Suchen"', await until(page, () => {
+          const d = document.querySelector('[data-radio-tl-dialog]');
+          const e = d && d.querySelector('.gwe-err');
+          const b = d && d.querySelector('[data-radio-tl-scan]');
+          return !!e && !e.hidden && /Gateway antwortet gerade nicht/.test(e.textContent) && !!b && !b.disabled;
+        }, null, 20000));
+        ctx.allow((p) => p.kind === 'http' && p.status === 502 && /\/radio\/zigbee\//.test(p.url), (p) => p.kind === 'console' && /status of 502/.test(p.text));
+        await page.keyboard.press('Escape');
+        // the whole flow with a gateway that answers (page.route stands in for the gateway's management API):
+        // search → list (own lamp hidden, strongest first) → blink → reset → "sucht jetzt ein Netz, Anlernen läuft"
+        const LAMP = '00:17:88:01:0a:0b:0c:4f';
+        const IKEA = '90:fd:9f:ff:fe:01:02:21';
+        const tl = { state: 'idle', scannedAt: null, results: [], own: 0, last: null, error: null, polls: 0, calls: [] };
+        const json = (route, body) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+        await page.route('**/api/v1/gateways/' + GW + '/radio/zigbee/touchlink**', async (route) => {
+          const req = route.request();
+          const u = new URL(req.url());
+          if (req.method() === 'GET') {
+            tl.polls += 1;
+            if (tl.state === 'scanning' && tl.polls >= 2) {
+              Object.assign(tl, { state: 'idle', scannedAt: new Date().toISOString(), own: 1, results: [
+                { ieee: IKEA, channel: 11, rssi: -80, signal: 'weak', panId: 4660, factoryNew: false, own: false, manufacturer: 'IKEA', model: 'TRADFRI bulb E27', name: null },
+                { ieee: LAMP, channel: 11, rssi: -52, signal: 'strong', panId: 6699, factoryNew: false, own: false, manufacturer: 'Philips', model: 'LCA001', name: null }] });
+            } else if (tl.state === 'resetting' && tl.polls >= 2) {
+              Object.assign(tl, { state: 'idle', last: { action: 'reset', ieee: LAMP, ok: true, at: new Date(Date.now() + 1000).toISOString(), error: null } });
+            }
+            const { polls, calls, ...out } = tl;
+            return json(route, { ok: true, touchlink: out });
+          }
+          const action = u.pathname.split('/').pop();
+          tl.calls.push([action, req.postDataJSON ? req.postDataJSON() : null]);
+          tl.polls = 0;
+          if (action === 'scan') tl.state = 'scanning';
+          if (action === 'reset') tl.state = 'resetting';
+          return json(route, { ok: true, accepted: true });
+        });
+        await page.click(zcard + ' [data-fk="gwr-tl"]');
+        await until(page, () => !!document.querySelector('[data-radio-tl-scan]'));
+        await page.click('[data-radio-tl-scan]');
+        step('radio/tl: search → "Gefunden: 2 Lampen", strongest first, own lamp hidden (counted), blink and reset per lamp', await until(page, ([a, b]) => {
+          const d = document.querySelector('[data-radio-tl-dialog]');
+          if (!d || d.getAttribute('data-view') !== 'list') return false;
+          const rows = [...d.querySelectorAll('[data-radio-tl-hit]')].map((x) => x.getAttribute('data-radio-tl-hit'));
+          const first = d.querySelector('[data-radio-tl-hit]');
+          return /Gefunden: 2 Lampen/.test(d.textContent) && rows.join(',') === [a, b].join(',') && /Philips · LCA001/.test(first.textContent)
+            && /00:17:88:01:…:4f · Signal stark · anderes Netz/.test(first.textContent) && !!first.querySelector('[data-radio-tl-identify]') && !!first.querySelector('[data-radio-tl-reset]')
+            && d.querySelector('[data-radio-tl-own]').getAttribute('data-radio-tl-own') === '1' && /Erst „Blinken lassen“/.test(d.textContent);
+        }, [LAMP, IKEA], 20000));
+        await view(page, 'gwradio-tl-list-dark', 1000);
+        await page.click('[data-radio-tl-identify="' + LAMP + '"]');
+        await page.waitForTimeout(600);
+        step('radio/tl: "Blinken lassen" sends the address of the lamp', tl.calls.some(([a, b]) => a === 'identify' && b && b.ieee === LAMP), JSON.stringify(tl.calls));
+        await page.click('[data-radio-tl-reset="' + LAMP + '"]');
+        step('radio/tl: reset → "Philips · LCA001 sucht jetzt ein Netz", pairing runs (countdown), "Weitere Lampe" / "Fertig"', await until(page, () => {
+          const d = document.querySelector('[data-radio-tl-dialog]');
+          const left = d && d.querySelector('[data-radio-tl-left]');
+          return !!d && d.getAttribute('data-view') === 'done' && /Philips · LCA001 sucht jetzt ein Netz/.test(d.textContent) && !!left && /Das Anlernen läuft schon \(noch \d+ s\)/.test(left.textContent)
+            && !!d.querySelector('[data-radio-tl-more]');
+        }, null, 20000));
+        step('radio/tl: the reset named the lamp for the activity log', tl.calls.some(([a, b]) => a === 'reset' && b && b.ieee === LAMP && b.name === 'Philips · LCA001'), JSON.stringify(tl.calls));
+        await view(page, 'gwradio-tl-done-dark', 900);
+        await page.keyboard.press('Escape');
+        await page.unroute('**/api/v1/gateways/' + GW + '/radio/zigbee/touchlink**');
+
+        // the update with a gateway that answers: confirm → progress (steps from job.step) → result
+        const fw = { job: null, polls: 0, sent: null };
+        await page.route('**/api/v1/gateways/' + GW + '/radio/zigbee/firmware/**', async (route) => {
+          const req = route.request();
+          if (/\/update$/.test(req.url())) {
+            fw.sent = req.postDataJSON();
+            fw.job = fwJob('running', { step: 'backup', progress: null });
+            return json(route, { ok: true, accepted: true, version: fw.sent.version });
+          }
+          fw.polls += 1;
+          if (fw.job && fw.polls === 2) fw.job = fwJob('running', { step: 'flash', progress: 40 });
+          if (fw.job && fw.polls >= 4) fw.job = fwJob('done');
+          return json(route, { ok: true, firmware: { ...offer(), job: fw.job, backupList: [] }, alarm: { armed: false, gatewayId: GW, gateway: null } });
+        });
+        await page.click(zcard + ' [data-fk="gwr-fw"]');
+        await until(page, () => !!document.querySelector('[data-radio-fw-ack]'));
+        await page.click('[data-radio-fw-ack]');
+        await page.click('[data-radio-fw-ok]');
+        step('radio/fw: "Jetzt aktualisieren" sends exactly the offered version, the dialog shows the steps', await until(page, () => {
+          const d = document.querySelector('[data-radio-fw-dialog]');
+          return !!d && d.getAttribute('data-view') === 'progress' && !!d.querySelector('.gwr-step[data-state="run"]');
+        }, null, 15000) && !!fw.sent && fw.sent.version === '0x26800700', JSON.stringify(fw.sent));
+        step('radio/fw: writing shows its progress, then the result', await until(page, () => {
+          const d = document.querySelector('[data-radio-fw-dialog]');
+          return !!d && d.getAttribute('data-view') === 'result' && /RaspBee II läuft mit 0x26800700/.test(d.textContent);
+        }, null, 30000));
+        await page.keyboard.press('Escape');
+        await page.unroute('**/api/v1/gateways/' + GW + '/radio/zigbee/firmware/**');
         await theme(page, 'dark');
       } finally {
         await api(page, 'POST', '/api/v1/settings/language', { language: lang0 }).catch(() => {});

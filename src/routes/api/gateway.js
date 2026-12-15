@@ -249,6 +249,11 @@ router.post('/heartbeat', express.json({ limit: '16kb' }), (req, res) => {
     logger.warn({ err: err.message, peerId }, 'gateway ssh host key not processed');
   }
 
+  // Funk: a finished update of the Zigbee firmware goes into the activity log once (services/homeRadio.js)
+  try { require('../../services/homeRadio').onHeartbeat(peerId, body); } catch (err) {
+    logger.warn({ err: err.message, peerId }, 'zigbee firmware result not processed');
+  }
+
   // UPS status in the telemetry (phase 3a): a change to battery / back is a notice
   try { require('../../services/inetq').onHeartbeat(peerId, body); } catch (err) {
     logger.warn({ err: err.message, peerId }, 'UPS status not processed');

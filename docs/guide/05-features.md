@@ -850,6 +850,76 @@ fit (Zigbee firmware for zigbee2mqtt, RCP firmware for Thread). “Stick missing
 chosen by hand is not plugged in – plug it back in or set it to “Automatic” under “Radio
 sticks”.
 
+### Updating the firmware of the radio module
+
+**What for:** You update the firmware of **RaspBee II, ConBee II and ConBee III** (with
+deCONZ) right in GateControl – without Phoscon, without SSH and without unplugging the
+stick.
+
+**Requirements:** gateway **1.62.0** or newer (older ones show “from gateway 1.62.0” at
+Zigbee). On Synology/Linux the service `deconz` needs the watcher of the current compose
+file – if it is older, the Zigbee card shows “Download docker-compose.yml”; download it
+once and recreate the project. On the Raspberry Pi it needs a newer gateway image.
+
+**How it works:**
+
+1. Once a day the gateway compares the running firmware with the newest checked one. If
+   there is a newer one, the Zigbee card says **“Firmware update available”** with
+   “Installed … · available …” and when it last checked; in the gateway list the gateway
+   carries the badge **“Zigbee update”**. Nothing is ever written by itself.
+2. **“Update firmware …”** shows the module, the installed and the new version. It takes
+   **about 2 minutes**; during that time Zigbee is off (lamps do not switch, sensors report
+   nothing, chains with Zigbee devices wait). Tick the box, then “Update now”.
+3. Before that, GateControl always makes a **backup of the Zigbee network** (like
+   “Backup” in Phoscon, with the network key). The last three stay on the gateway;
+   “Download backup” is for admins only.
+4. The window shows the steps (back up, download and check the firmware, stop deCONZ,
+   write, start deCONZ, check). **You can close it** – the update keeps running on the
+   gateway, its state is shown in the Zigbee card. Do not switch the gateway off now and
+   do not unplug the stick.
+5. Afterwards it says whether channel and network stayed the same and how many devices
+   are back. Battery devices often report only after a few minutes.
+
+**Where the firmware comes from:** every gateway release carries a list of checked
+versions with SHA-256. The gateway downloads the file from the manufacturer (dresden
+elektronik) only for the update and writes exactly this file – never an older version.
+
+**Locked while the home alarm is armed:** as long as the home alarm (Wi-Fi guard) of this
+home network is armed, GateControl refuses the update – Zigbee sensors would report
+nothing for 2 minutes. Disarm it for a moment in the tab “Wi-Fi guard”, update, arm it
+again.
+
+**If something goes wrong:** if writing fails, deCONZ keeps running with the old firmware
+– try again later. If the module does not answer at all: cut the power of the Pi or the
+stick for 10 seconds, then “Update firmware” again (the module waits in its boot loader).
+If channel or network changed and devices do not come back: restore the backup in
+Phoscon under Gateway › Backup. Other sticks (zigbee2mqtt): GateControl only shows the
+version – use the manufacturer's tool for an update.
+
+The activity log lists every start (with person and version), the outcome, a refusal
+because of the home alarm and every download of a backup.
+
+### Resetting a lamp (Touchlink)
+
+**What for:** bring a lamp from another Zigbee network (Hue Bridge, IKEA gateway …) to
+this gateway – without switching it off and on five times. Works with deCONZ and with
+zigbee2mqtt, with many lamps (Philips Hue, IKEA, Ledvance/Osram, Innr), mostly not with
+sensors, switches and Tuya devices. Needs gateway **1.62.0** or newer.
+
+1. Zigbee card → **“Reset a lamp (Touchlink) …”**.
+2. Hold the lamp at most **50 cm** from the gateway (or bring the gateway to the lamp),
+   switch it on, switch other lamps nearby off.
+3. **“Search”** – about 15 seconds (zigbee2mqtt up to 2 minutes). The list shows the
+   lamps with their signal strength, the strongest on top. Lamps that already belong to
+   this gateway do not show up.
+4. First **“Let it blink”**, then **“Reset”** – so you surely hit the right lamp.
+   Resetting deletes its settings in the old network.
+5. Then the gateway opens the network by itself for **60 seconds** – no extra click on
+   “Start pairing” needed. The lamp blinks briefly and shows up in Smart Home.
+
+Touchlink has a very short range on purpose – so nobody outside can reset your lamps.
+Every reset is in the activity log.
+
 ## Wi-Fi guard (home alarm)
 
 **What for:** The gateway notices when Wi-Fi devices such as cameras are cut off
