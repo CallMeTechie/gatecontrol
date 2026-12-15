@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.353.0] — 2026-12-15
+
+### Features
+- „Im Smart Home einbinden“ von der Statusseite des Gateways (#644)
+
+---
+
 ## [1.352.0] — 2026-12-15
 
 ### Features
