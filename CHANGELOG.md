@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.350.0] — 2026-12-15
+
+### Features
+- Fernwartung per SSH mit dem GateControl-SSH-Schlüssel (#636)
+
+---
+
 ## [1.349.1] — 2026-12-11
 
 ### Fixes
