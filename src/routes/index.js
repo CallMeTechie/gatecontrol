@@ -826,6 +826,11 @@ router.get('/remote/session/:ref/recording', portalPageLimiter, portalIdentity, 
 // ─── Portal pages: /portal, /auto (login link of the apps), "Wer bist du?" ──
 router.use(require('./portal'));
 
+// ─── CON10ER integration (docs/feature-con10er-integration.md) ──
+// Own token authentication (scope `integration`, bound to one installation)
+// and the contract's error format — before the generic /api/v1 router.
+router.use('/api/v1/integrations/con10er', apiLimiter, require('./api/integrationsCon10er'));
+
 // ─── API routes ────────────────────────────────────
 router.use('/api/v1', requireAuth, apiLimiter, require('./api'));
 
