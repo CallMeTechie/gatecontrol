@@ -23,6 +23,9 @@ const VALID_SCOPES = [
   'peers', 'routes', 'settings', 'webhooks', 'logs', 'system', 'backup',
   'client', 'client:services', 'client:traffic', 'client:dns', 'client:rdp',
   'gateway',
+  // CON10ER (docs/feature-con10er-integration.md): only /api/v1/integrations/con10er,
+  // bound to one installation by its first POST /register (api_tokens.installation_id).
+  'integration',
 ];
 
 // Scopes that existed once (the Pi-hole integration). Stored tokens are
@@ -43,6 +46,8 @@ const SCOPE_MAP = [
   ['/api/v1/client', 'client'],
   // Gateway scope
   ['/api/v1/gateway', 'gateway'],
+  // CON10ER integration (routes/api/integrationsCon10er.js)
+  ['/api/v1/integrations/con10er', 'integration'],
   // Server resource scopes
   ['/api/v1/peers', 'peers'],
   ['/api/v1/routes', 'routes'],
@@ -333,6 +338,28 @@ function bindPeer(tokenId, peerId) {
 }
 
 /**
+ * Bind an `integration` token to a CON10ER installation (first POST /register).
+ * → true when bound to exactly this installation now (also when it already
+ * was), false when it belongs to another one. Atomic: two first requests with
+ * different ids cannot both win.
+ */
+function bindInstallation(tokenId, installationId) {
+  const db = getDb();
+  const res = db.prepare('UPDATE api_tokens SET installation_id = ? WHERE id = ? AND installation_id IS NULL').run(installationId, tokenId);
+  const row = db.prepare('SELECT installation_id, name FROM api_tokens WHERE id = ?').get(tokenId);
+  if (!row || row.installation_id !== installationId) return false;
+  if (res.changes > 0) {
+    logger.info({ tokenId, installationId }, 'API token bound to a CON10ER installation');
+    try {
+      activity.log('token_installation_bound', `Token "${row.name}" bound to CON10ER installation ${installationId}`, {
+        source: 'api', severity: 'info', details: { tokenId, installationId },
+      });
+    } catch (err) { logger.warn({ err: err.message }, 'activity log write failed (token_installation_bound)'); }
+  }
+  return true;
+}
+
+/**
  * Machine binding state as the server applies it (licence + setting
  * machine_binding.mode). `mode` is the stored setting ('off' | 'global' |
  * 'individual'), `licensed` whether the licence carries machine_binding.
@@ -566,6 +593,8 @@ function formatToken(row) {
     device_role: row.device_role === 'household' ? 'household' : 'personal',
     set_up_by: row.set_up_by == null ? null : row.set_up_by,
     device_role_pinned: row.device_role_pinned === 1 ? 1 : 0,
+    // CON10ER installation an `integration` token is bound to (null = not yet)
+    installation_id: row.installation_id || null,
   };
 }
 
@@ -643,6 +672,7 @@ module.exports = {
   update,
   revoke,
   bindPeer,
+  bindInstallation,
   bindMachineFingerprint,
   resetMachineBinding,
   setMachineBindingEnabled,

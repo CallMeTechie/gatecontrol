@@ -4684,6 +4684,47 @@ const migrations = [
     sql: `ALTER TABLE gateway_meta ADD COLUMN setup_extras TEXT;`,
     detect: (db) => hasColumn(db, 'gateway_meta', 'setup_extras'),
   },
+  {
+    version: 174,
+    name: 'con10er_integration',
+    // CON10ER integration (docs/feature-con10er-integration.md, services/con10er.js):
+    //   gateway_meta.kind            'home' (every gateway so far) | 'container' (CON10ER container gateway)
+    //   gateway_meta.managed_by      the CON10ER installation that owns the gateway (installation_id)
+    //   gateway_meta.external_ref    CON10ER's id of the environment (host) the gateway runs on
+    //   gateway_meta.transport       'tunnel' (WireGuard, as before) | 'direct' (mTLS to endpoint_host:endpoint_port)
+    //                                | 'local' (same machine, plain HTTP to local_address from the heartbeat)
+    //   gateway_meta.cert_not_after  end of the server certificate the gateway CA issued (transport direct)
+    //   routes.managed_by / external_ref  routes owned by a CON10ER installation (locked fields, no host)
+    //   routes.paths                 path routes of an HTTP entry: JSON [{ prefix, target_host, target_port, strip_prefix }]
+    //   routes.managed_spec          the last RouteSpec CON10ER sent (canonical JSON) — PUT /routes compares against it
+    //   api_tokens.installation_id   the installation an `integration` token is bound to (first POST /register)
+    //   con10er_installations        name and version an installation reported
+    sql: `
+      ALTER TABLE gateway_meta ADD COLUMN kind TEXT NOT NULL DEFAULT 'home';
+      ALTER TABLE gateway_meta ADD COLUMN managed_by TEXT;
+      ALTER TABLE gateway_meta ADD COLUMN external_ref TEXT;
+      ALTER TABLE gateway_meta ADD COLUMN transport TEXT NOT NULL DEFAULT 'tunnel';
+      ALTER TABLE gateway_meta ADD COLUMN endpoint_host TEXT;
+      ALTER TABLE gateway_meta ADD COLUMN endpoint_port INTEGER;
+      ALTER TABLE gateway_meta ADD COLUMN local_address TEXT;
+      ALTER TABLE gateway_meta ADD COLUMN cert_not_after TEXT;
+      CREATE UNIQUE INDEX IF NOT EXISTS ux_gateway_meta_managed_ref ON gateway_meta(managed_by, external_ref) WHERE managed_by IS NOT NULL;
+      ALTER TABLE routes ADD COLUMN managed_by TEXT;
+      ALTER TABLE routes ADD COLUMN external_ref TEXT;
+      ALTER TABLE routes ADD COLUMN paths TEXT;
+      ALTER TABLE routes ADD COLUMN managed_spec TEXT;
+      CREATE UNIQUE INDEX IF NOT EXISTS ux_routes_managed_ref ON routes(managed_by, external_ref) WHERE managed_by IS NOT NULL;
+      ALTER TABLE api_tokens ADD COLUMN installation_id TEXT;
+      CREATE TABLE IF NOT EXISTS con10er_installations (
+        installation_id TEXT PRIMARY KEY,
+        name TEXT,
+        con10er_version TEXT,
+        registered_at TEXT NOT NULL DEFAULT (datetime('now')),
+        last_seen_at TEXT
+      );`,
+    detect: (db) => hasColumn(db, 'gateway_meta', 'transport') && hasColumn(db, 'routes', 'managed_by')
+      && hasColumn(db, 'api_tokens', 'installation_id') && tableExists(db, 'con10er_installations'),
+  },
 ];
 
 module.exports = { migrations };
