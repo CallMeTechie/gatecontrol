@@ -12,6 +12,9 @@
 //   window.GCGatewayRadio.featureRow(id, d, changed) → the row for the card (d = the features overview)
 //   window.GCGatewayRadio.badge(node, id)            → the badge of the tab
 //   window.GCGatewayRadio.prefetch(g) / unmount()
+//   window.GCGatewayRadio.request(id, 'smarthome')  → once the tab of gateway `id` has its data: ask (with a
+//                                                      confirmation) and add it to Smart Home — the link
+//                                                      #gw/<id>/radio/smarthome of the gateway's status page
 //
 // Pure rules live in gateway-radio-kit.js. Nothing here uses innerHTML.
 (function () {
@@ -1103,10 +1106,37 @@
     cur = { box, g, tab, ctx: ctx || {} };
     box.classList.add('gwe-panel', 'gwr-panel');
     draw();
-    load(g.peer_id, false).then(() => { redraw(); schedule(); }, () => redraw());
+    load(g.peer_id, false).then(() => { redraw(); schedule(); runPending(); }, () => redraw());
+  }
+
+  // ─── „Im Smart Home einbinden“ from the status page in the home network ──
+  // That page is open without a login, so its button only leads here: nothing happens without the
+  // confirmation of a signed-in administrator, and a foreign link can at most open this question.
+  let pending = null; // { id, action }
+  function request(id, action) {
+    if (action !== 'smarthome') return;
+    pending = { id: String(id), action };
+    if (cur && String(cur.g.peer_id) === pending.id && entry(pending.id).data) runPending();
+  }
+  function runPending() {
+    if (!pending || !cur || String(cur.g.peer_id) !== pending.id) return;
+    const d = entry(pending.id).data;
+    if (!d) return;
+    pending = null;
+    const g = cur.g;
+    const step = K.deeplinkStep(d);
+    if (step === 'already') { U.toast(t('gwr.deeplink.already', { name: g.name || '' })); return; }
+    if (step !== 'confirm') { D.alert({ title: t('gwr.connect_smarthome'), message: t('gwr.deeplink.' + step) }); return; }
+    D.confirm({ title: t('gwr.connect_smarthome'), message: t('gwr.deeplink.confirm', { name: g.name || '' }), detail: t('gwr.deeplink.detail'), okLabel: t('gwr.connect_smarthome') })
+      .then((ok) => {
+        if (!ok) return null;
+        return U.api('POST', url(g.peer_id, '/smarthome'), {})
+          .then((j) => { U.toast(linkedText(j, g)); return reload(g.peer_id); })
+          .catch((e) => D.alert({ message: errText(e), danger: true }));
+      });
   }
   function prefetch() { /* the tab loads live from the gateway; nothing to prefetch */ }
   function unmount() { cur = null; if (timer) { clearTimeout(timer); timer = null; } }
 
-  window.GCGatewayRadio = { mount, unmount, prefetch, featureRow, badge, _cache: cache };
+  window.GCGatewayRadio = { mount, unmount, prefetch, featureRow, badge, request, _cache: cache };
 })();

@@ -52,7 +52,7 @@
 
       <form method="POST" action="/login">
         <input type="hidden" name="_csrf" value="{{ csrfToken }}">
-        {% if returnTo %}<input type="hidden" name="returnTo" value="{{ returnTo }}">{% endif %}
+        <input type="hidden" name="returnTo" id="au-return-to" value="{{ returnTo }}">
         <div class="form-group">
           <label class="form-label" for="username">{{ t('auth.username_directory') if (directoryLogin and directoryLogin.password) else t('auth.username') }}</label>
           <input class="form-input" type="text" id="username" name="username" autocomplete="username" autofocus required maxlength="256">
@@ -97,6 +97,13 @@
   <script src="/js/login-passkey.js?v={{ appVersion }}"></script>
   {% endif %}
   <script nonce="{{ cspNonce }}">
+    // „Im Smart Home einbinden“ from a gateway's status page (/gateways#gw/<id>/radio/smarthome): the
+    // fragment survives the redirect to /login but not the form — carry it in returnTo (the server checks it)
+    (function () {
+      var rt = document.getElementById('au-return-to');
+      var m = /^#gw\/([1-9][0-9]{0,8})\/radio\/smarthome$/.exec(window.location.hash || '');
+      if (rt && !rt.value && m) rt.value = '/gateways#gw/' + m[1] + '/radio/smarthome';
+    })();
     (function () {
       var btn = document.getElementById('au-pw-toggle');
       var pw = document.getElementById('password');

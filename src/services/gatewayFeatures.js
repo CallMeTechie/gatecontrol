@@ -470,7 +470,9 @@ function configPayload(peerId) {
     // status page of the gateway in its home network (capability `setup-page`; an older gateway ignores it);
     // switched on, also over HTTPS from the VPN (capability `setup-page-vpn`): vpn_https and vpn_name — absent
     // while off, so no other gateway's hash changes
-    setup_page: { status: s.setupPage.status, ...setupPageVpnPayload(s, share.vpn_cert) },
+    // smarthome: true → the status page shows „Im Smart Home einbinden“, a link to #gw/<id>/radio/smarthome
+    // (capability `setup-page-smarthome`; only while offered, so no other gateway's hash changes)
+    setup_page: { status: s.setupPage.status, ...setupPageVpnPayload(s, share.vpn_cert), ...setupPageSmarthomePayload(peerId, s) },
     // switched on only: port 8883 of the broker with the device wildcard (capability `mqtt-vpn-cert`; an older
     // gateway ignores it) — { vpn_cert: true, vpn_name: mqtt-<gateway> }; absent while off, no other hash changes
     ...mqttVpnCertPayload(peerId, s),
@@ -564,6 +566,23 @@ function platformCheckPayload(s) {
     return p ? { platform_check: p } : {};
   } catch (e) {
     logger.error({ err: e.message }, 'features.platform_check not built — left out');
+    return {};
+  }
+}
+
+/**
+ * `smarthome` of `features.setup_page`: the status page of the gateway in its home network offers
+ * „Im Smart Home einbinden“ (gateway src/setup/controller.js) — only for a gateway that names
+ * `setup-page-smarthome`, with the status page on and while gatewayWizard.smarthomeOffer says so.
+ */
+function setupPageSmarthomePayload(peerId, s) {
+  if (!s.setupPage.status) return {};
+  try {
+    const caps = telemetryOf(gatewayPeer(peerId)).capabilities;
+    if (!Array.isArray(caps) || !caps.includes('setup-page-smarthome')) return {};
+    return require('./gatewayWizard').smarthomeOffer(peerId, s.radio) ? { smarthome: true } : {};
+  } catch (e) {
+    logger.warn({ err: e.message, peerId }, 'features.setup_page.smarthome not built — left out');
     return {};
   }
 }

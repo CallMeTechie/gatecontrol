@@ -85,6 +85,22 @@ function smarthomeAssignment(pluginId, routeId) {
   return list.findIndex((a) => a && a.kind === 'route' && a.routeId === routeId);
 }
 
+/**
+ * „Im Smart Home einbinden“ auf der Statusseite des Gateways im Heimnetz anbieten (features.setup_page.smarthome)?
+ * Nur mit installiertem, eingeschaltetem Smart-Home-Plugin, das das Zugriffsziel erklärt, Zigbee mit deCONZ (nicht
+ * aus) und solange die deCONZ-Route dieses Gateways dort noch nicht zugewiesen ist. Der Knopf dort führt nur hierher
+ * (#gw/<id>/radio/smarthome); eingebunden wird nach der Anmeldung mit Bestätigung (public/js/gateway-radio.js).
+ */
+function smarthomeOffer(peerId, radio) {
+  if (!radio || radio.stack === 'zigbee2mqtt' || radio.zigbee === false) return false;
+  const { plugin, decl } = smarthomePlugin();
+  if (!plugin || !decl || plugin.enabled === false) return false;
+  const row = gatewayRow(peerId);
+  if (!row || row.enabled !== 1) return false;
+  const route = findDeconzRoute(row.id, row.lan_ip);
+  return !route || smarthomeAssignment(plugin.id, route.id) < 0;
+}
+
 function radioLabel(r) {
   const t = r.type || '';
   if (t === 'raspbee2-conbee2') return r.device && /ttyAMA|serial0|ttyS/.test(r.device) ? 'RaspBee II' : 'ConBee II';
@@ -352,5 +368,5 @@ function everConnected(peerId) {
 
 module.exports = {
   SMARTHOME_PLUGIN, SMARTHOME_TARGET, HARDWARE_MIN_VERSION, WizardError,
-  setupStatus, connectSmarthome, linkSmarthome, findDeconzRoute, suggestDeconzDomain, everConnected, gatewayRow,
+  setupStatus, connectSmarthome, linkSmarthome, findDeconzRoute, suggestDeconzDomain, everConnected, gatewayRow, smarthomeOffer,
 };

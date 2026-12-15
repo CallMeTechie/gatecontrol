@@ -1582,6 +1582,18 @@
     var h = location.hash || '';
     var dm = DOCS && docsView ? DOCS.parseHash(h) : null;
     if (dm) { showDocs(dm); return; }
+    // #gw/<id>/radio/smarthome: „Im Smart Home einbinden“ from the gateway's status page in its home network —
+    // the tab "Funk" asks once (with a confirmation, gateway-radio.js), the address keeps only #gw/<id>/radio
+    var sm = h.match(/^#gw\/([^/]+)\/radio\/smarthome$/);
+    if (sm) {
+      var sid; try { sid = decodeURIComponent(sm[1]); } catch (e) { sid = null; }
+      if (sid !== null) {
+        if (window.GCGatewayRadio && window.GCGatewayRadio.request) window.GCGatewayRadio.request(sid, 'smarthome');
+        try { history.replaceState(null, '', location.pathname + location.search + '#gw/' + encodeURIComponent(sid) + '/radio'); } catch (e) { /* ignore */ }
+        showDetail(sid, 'radio');
+        return;
+      }
+    }
     // #gw/<id>, #gw/<id>/features, …/net, …/inet, …/lte, …/dns, …/cache, …/radio, …/wlan, …/edge, …/mqtt (an unknown tab shows the overview)
     var m = h.match(/^#gw\/([^/]+)(?:\/([a-z]+))?$/);
     if (m) {

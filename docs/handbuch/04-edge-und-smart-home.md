@@ -184,6 +184,15 @@ verbunden, wird es nur aktualisiert. Dasselbe geht im Reiter „Funk“ des Gate
 dort schaltest du Zigbee auch ein und aus und lernst Geräte an
 ([Kapitel 5](05-funktionen.md#funk-zigbee-bluetooth-thread)).
 
+**Von der Statusseite des Gateways aus.** Öffnest du im Heimnetz die Seite des
+Gateways (`http://<Adresse des Gateways>:8642`), steht dort unter „Dienste auf
+diesem Gateway“ bei Zigbee „Phoscon öffnen“ und – solange das Gateway noch nicht
+im Smart Home ist – „Im Smart Home einbinden ↗“. Der Knopf öffnet GateControl beim
+richtigen Gateway im Reiter „Funk“; nach der Anmeldung fragt GateControl einmal
+nach und bindet nach deiner Bestätigung ein. Die Seite im Heimnetz selbst ändert
+nichts. Gilt in Phoscon noch das Werkspasswort, zeigt sie gelb den Hinweis, eins
+anzulegen – tu das beim ersten Öffnen von Phoscon.
+
 **Wenn es nicht klappt**, sagt die Meldung, woran es liegt:
 
 - *deCONZ hat GateControl keinen Schlüssel gegeben* – ältere Gateways geben deCONZ
