@@ -22,7 +22,7 @@ function portalHost() {
  * TLDs are carved out (free-text, internal CA). Collision guard applies to all.
  */
 // `routeType` is reserved for future L4-vs-HTTP policy differentiation; currently unused by design.
-function checkDomainPolicy(domain, { currentDomain = null, routeType = 'http' } = {}) {
+function checkDomainPolicy(domain, { currentDomain = null, routeType = 'http', skipBaseVerification = false } = {}) {
   const host = norm(domain);
   if (!host) return { error: null };                          // L4-none etc.
   if (currentDomain && host === norm(currentDomain)) return { error: null }; // grandfathering
@@ -54,8 +54,9 @@ function checkDomainPolicy(domain, { currentDomain = null, routeType = 'http' } 
   if (device) return { error: 'device_name', device };
   if (vpnNames.insideDeviceZone(host)) return { error: null, internalOnly: true, zone: vpnNames.current().primary };
 
-  // Verified-only for public TLDs; carve-out for non-public.
-  if (isPublicDomain(host)) {
+  // Verified-only for public TLDs; carve-out for non-public. Routes of CON10ER
+  // (skipBaseVerification) prove the name itself instead: checkManagedDomain.
+  if (!skipBaseVerification && isPublicDomain(host)) {
     const base = baseDomain(host);
     if (!base || !domains.isVerified(base)) return { error: 'public_domain_use_verified' };
   }
@@ -91,4 +92,51 @@ function internalOnlyDomain(domain) {
   try { return require('./vpnNames').insideDeviceZone(host); } catch { return false; }
 }
 
-module.exports = { checkDomainPolicy, internalOnlyDomain };
+// ─── Domains of routes a CON10ER installation owns ────────────────────────
+// (docs/feature-con10er-integration.md §4.4) — instead of the verified base
+// domain: the hostname ITSELF points at this server (A/AAAA = public IPv4/IPv6,
+// no foreign address), or the TXT record _gatecontrol-challenge.<hostname>
+// holds gc-verify=<installation_id>. The collision guard above applies as well.
+
+let _resolveTxt = (name) => require('node:dns').promises.resolveTxt(name);
+function _setTxtResolverForTest(fn) { if (process.env.NODE_ENV === 'test') _resolveTxt = fn || ((name) => require('node:dns').promises.resolveTxt(name)); }
+
+const TXT_PREFIX = '_gatecontrol-challenge.';
+
+/** TXT values of a name, each record's chunks joined; [] on NXDOMAIN/no data/error. */
+async function txtValues(name) {
+  try {
+    const recs = await Promise.race([
+      _resolveTxt(name),
+      new Promise((_, reject) => { const t = setTimeout(() => reject(new Error('timeout')), 5000); if (t.unref) t.unref(); }),
+    ]);
+    return (Array.isArray(recs) ? recs : []).map((r) => (Array.isArray(r) ? r.join('') : String(r)).trim());
+  } catch { return []; }
+}
+
+/**
+ * → { ok: true, via: 'address' | 'txt' } | { ok: false, code, detail? }
+ * codes: domain_collision, device_name, device_zone*, not_public, server_ip_unknown, domain_not_pointing
+ */
+async function checkManagedDomain(domain, installationId) {
+  const host = norm(domain);
+  const pol = checkDomainPolicy(host, { skipBaseVerification: true });
+  if (pol.error) return { ok: false, code: pol.error };
+  if (pol.internalOnly) return { ok: false, code: 'device_zone' };
+  if (!isPublicDomain(host)) return { ok: false, code: 'not_public' };
+
+  const want = 'gc-verify=' + String(installationId || '');
+  if (installationId && (await txtValues(TXT_PREFIX + host)).includes(want)) return { ok: true, via: 'txt' };
+
+  const server = await domains.getServerPublicIps();
+  if (!server.v4 && !server.v6) return { ok: false, code: 'server_ip_unknown' };
+  let r;
+  try { r = await domains.resolveHost(host); } catch { return { ok: false, code: 'domain_not_pointing', detail: 'resolver' }; }
+  const canon = domains.canonIp;
+  const mine = new Set([server.v4, server.v6].filter(Boolean).map(canon));
+  const all = [...(r.v4 || []), ...(r.v6 || [])].map(canon);
+  if (all.length && all.every((a) => mine.has(a))) return { ok: true, via: 'address' };
+  return { ok: false, code: 'domain_not_pointing', detail: all.length ? 'foreign address ' + all.find((a) => !mine.has(a)) : 'no address' };
+}
+
+module.exports = { checkDomainPolicy, internalOnlyDomain, checkManagedDomain, _setTxtResolverForTest };

@@ -432,9 +432,11 @@ function buildHost(bundle, entries, zone, ctx) {
     aliases,
     alias_mode: aliasModeOf(bundle),
     alias_fqdns: aliasFqdns(fqdn, aliases),
-    name: bundle ? bundle.name : (lead ? (lead.description || 'Remote Desktop') : 'Remote Desktop'),
+    name: bundle ? bundle.name : (lead ? (lead.description || (lead.managed_by ? (lead.domain || 'CON10ER') : 'Remote Desktop')) : 'Remote Desktop'),
     description: bundle ? (bundle.description || null) : null,
-    template: bundle ? (bundle.template || null) : 'rdp',
+    // host-less: RDP-owned entries, or a route a CON10ER installation owns
+    template: bundle ? (bundle.template || null) : (lead && lead.managed_by ? 'con10er' : 'rdp'),
+    managed_by: !bundle && lead && lead.managed_by ? lead.managed_by : null,
     lan_host: target && target.kind !== 'peer' ? (gwEntry ? gwEntry.target_lan_host : null) : null,
     gateway_override: !!(bundle && bundle.gateway_override),
     target: describeTarget(target, ctx),
@@ -509,7 +511,7 @@ function listZones() {
   }
   const orphans = [];
   for (const e of loose) {
-    const hostId = e.target_lan_host ? bundleByLan.get(e.target_lan_host) : null;
+    const hostId = e.target_lan_host && !e.managed_by ? bundleByLan.get(e.target_lan_host) : null;
     if (hostId != null) entriesByBundle.get(hostId).push(e);
     else orphans.push(e);
   }
@@ -620,9 +622,10 @@ async function applyGateway(domainId, input) {
   const zone = zoneRowOr404(db, domainId);
   const target = validateTarget(input, db);
 
+  // Routes owned by CON10ER (managed_by) are never re-targeted by a zone.
   const rows = db.prepare(`
     SELECT r.* FROM routes r JOIN service_bundles sb ON sb.id = r.bundle_id
-    WHERE sb.domain_id = ? AND sb.gateway_override = 0
+    WHERE sb.domain_id = ? AND sb.gateway_override = 0 AND r.managed_by IS NULL
   `).all(zone.id);
   // UDP first: an entry without a LAN address could get one, a UDP entry
   // cannot go behind a gateway at all.
