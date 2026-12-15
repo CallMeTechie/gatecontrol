@@ -108,7 +108,7 @@ describe('with permissions.network.assignTargets', () => {
 
   it('assigns a route like the card and records it', async () => {
     const r = await agent.put(API + '/hello/page-targets/gateway').set('X-CSRF-Token', csrf).send({ assigned: [{ kind: 'route', routeId: gwRoute }] }).expect(200);
-    assert.deepEqual(r.body.assigned.map((a) => [a.kind, a.routeId, a.display]), [['route', gwRoute, 'jellyfin.example.com']]);
+    assert.deepEqual(r.body.assigned.map((a) => [a.kind, a.routeId, a.display]), [['route', gwRoute, 'Gateway Wohnung (jellyfin.example.com)']], 'a gateway route: the gateway and the domain (1.351.0)');
     const card = await agent.get(API + '/hello/targets').expect(200);
     assert.deepEqual(card.body.declared.find((d) => d.id === 'gateway').assigned.map((a) => a.routeId), [gwRoute]);
     const log = db.prepare("SELECT message, details, source FROM activity_log WHERE event_type = 'plugin_target_changed' ORDER BY id DESC LIMIT 1").get();
