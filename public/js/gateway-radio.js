@@ -93,7 +93,8 @@
     const d = entry(cur.g.peer_id).data;
     const z = d && d.radio && d.radio.zigbee;
     const left = z ? K.secondsLeft(z.permitUntil) : 0;
-    if (left <= 0 && !(z && z.state === 'starting')) return;
+    const fwRunning = K.fwState(d).mode === 'running';
+    if (left <= 0 && !(z && z.state === 'starting') && !fwRunning) return;
     timer = setTimeout(() => {
       timer = null;
       if (!cur || !cur.box.isConnected) return;
@@ -249,6 +250,7 @@
     const hint = zigbeeHint(g, d, z);
     if (hint) nodes.push(hint);
     if (z.state === 'running') nodes.push(pairBox(id, z));
+    fwNodes(g, d).forEach((n) => nodes.push(n));
     (z.recent || []).forEach((dev) => nodes.push(recentRow(d, dev)));
     if (z.state === 'running' && d.smarthome && d.smarthome.installed && !d.smarthome.assigned && !(z.recent || []).length) {
       nodes.push(h('div', { class: 'gwr-li' }, [h('span', { class: 'gwr-li-t gwe-d', text: t('gwr.zb.smarthome_hint') }), smarthomeAction(d, 'zigbee', '00:00:00:00:00:00:00:00')]));
@@ -311,6 +313,382 @@
     return U.note('warn', [h('span', { 'data-radio-compose': '', text: t(key) }), ' ', dl]);
   }
 
+  // ═══ Firmware of the radio module and Touchlink ═══════════════════════
+  // (gateway capabilities radio-firmware and radio-touchlink, its docs/radio.md; the server locks the
+  // update while the home alarm is armed). The jobs run on the gateway: closing a dialog is harmless.
+  const FW_POLL_MS = 2000;
+  const TL_POLL_MS = 2000;
+
+  function agoText(iso) {
+    const a = K.fwAgo(iso);
+    return a ? t(a.key, { n: a.n }) : null;
+  }
+  function backupHref(id, backup) { return url(id, '/radio/zigbee/backups/' + encodeURIComponent(backup)); }
+  function backupLink(id, backup, cls) {
+    return h('a', { class: cls || 'btn btn-ghost', href: backupHref(id, backup), download: 'zigbee-backup-' + backup + '.tar.gz', 'data-radio-backup': backup, text: t('gwr.fw.backup_dl') });
+  }
+
+  /** The lines of the Zigbee card about the firmware and the buttons "Firmware aktualisieren …" / "Lampe zurücksetzen (Touchlink) …". */
+  function fwNodes(g, d) {
+    const st = K.fwState(d);
+    const f = st.firmware;
+    const out = [];
+    const z2m = (d.settings.stack || 'deconz') === 'zigbee2mqtt';
+    if (st.mode === 'update') {
+      const checked = agoText(f.checkedAt);
+      out.push(h('div', { class: 'gwr-fw', 'data-radio-fw': 'update' }, [
+        h('div', { class: 'gwr-fw-t' }, [
+          h('span', null, [h('strong', { text: t('gwr.fw.available') }), ' ', U.tag('blue', t('gwr.new'))]),
+          h('span', { class: 'gwe-d', text: t('gwr.fw.versions', { installed: f.installed || '—', latest: f.latest }) + (checked ? ' ' + t('gwr.fw.checked', { ago: checked }) : '') }),
+        ]),
+      ]));
+    } else if (st.mode === 'running') {
+      const j = st.job;
+      out.push(h('div', { class: 'gwr-fw', 'data-radio-fw': 'running' }, [
+        h('div', { class: 'gwr-fw-t' }, [
+          h('strong', { text: t('gwr.fw.running_title') }),
+          h('span', { class: 'gwe-d', text: t('gwr.fw.step.' + (j.step || 'backup')) + (Number.isInteger(j.progress) ? ' · ' + j.progress + ' %' : '') }),
+        ]),
+      ]));
+    } else if (st.mode === 'current') {
+      out.push(h('p', { class: 'gwe-d gwe-muted', 'data-radio-fw': 'current', text: t('gwr.fw.current', { v: f.installed }) }));
+    } else if (st.mode === 'info' && z2m) {
+      out.push(h('p', { class: 'gwe-d gwe-muted', 'data-radio-fw': 'info', text: t('gwr.fw.z2m', { v: f.installed }) }));
+    }
+    // a job that ended within the last day: the outcome stays visible on the card
+    const j = st.job;
+    const recent = j && j.state !== 'running' && K.sinceMinutes(j.finishedAt) != null && K.sinceMinutes(j.finishedAt) < 24 * 60;
+    if (recent && j.state === 'failed') {
+      const ek = K.fwErrorKeys(j);
+      out.push(U.note('crit', [h('span', { 'data-radio-fw-failed': j.error ? j.error.code : 'other', text: t('gwr.fw.failed_card') + ' ' + t(ek.text) }), ' ',
+        actBtn(t('gwr.fw.details'), 'gwr-fw-details', 'btn-ghost btn-sm', () => fwDialog(g, d, 'result'))]));
+    } else if (recent && j.state === 'done' && K.sinceMinutes(j.finishedAt) < 60) {
+      out.push(U.note('info', [h('span', { 'data-radio-fw-done': '', text: t('gwr.fw.done_card', { v: (j.result && j.result.version) || j.to || '' }) }), ' ',
+        actBtn(t('gwr.fw.details'), 'gwr-fw-details', 'btn-ghost btn-sm', () => fwDialog(g, d, 'result'))]));
+    }
+    if (st.mode === 'update' && st.reason && d.firmwareSupported) out.push(fwReasonNote(g, d, st.reason));
+    const btns = [];
+    if (st.update) btns.push(actBtn(t(st.mode === 'running' ? 'gwr.fw.show_progress' : 'gwr.fw.update_btn'), 'gwr-fw', 'btn-ghost btn-sm', () => fwDialog(g, d, st.mode === 'running' ? 'progress' : 'confirm')));
+    if (st.touchlink) btns.push(actBtn(t('gwr.tl.btn'), 'gwr-tl', 'btn-ghost btn-sm', () => touchlinkDialog(g, d)));
+    if (btns.length) out.push(h('div', { class: 'gwr-fw-a', 'data-radio-fw-actions': '' }, btns));
+    if (st.old) {
+      const up = d.firmwareUpgrade || {};
+      const min = up.minVersion || d.minFirmwareGateway || '1.62.0';
+      // a Raspberry Pi with an older image: the host parts never come with an update (handbook 6.5)
+      if (up.reason === 'image') out.push(U.note('info', [h('strong', { 'data-radio-fw-old': 'image', text: t('gwr.fw.image_t') }), ' ',
+        t(up.imageVersion ? 'gwr.fw.old_image' : 'gwr.fw.old_image_unknown', { version: min, image: up.imageVersion || '' }), ' ', U.guide('update.pi_image')]));
+      else out.push(h('p', { class: 'gwe-d gwe-muted', 'data-radio-fw-old': 'gateway' }, [t('gwr.fw.old', { version: min }), ' ', versionsLink(g, 'gwr.releases')]));
+    }
+    return out;
+  }
+
+  /** Why an offered update cannot start: the compose file / Pi image is too old, no flasher, … */
+  function fwReasonNote(g, d, reason) {
+    if (reason === 'service_outdated') {
+      const up = d.firmwareUpgrade || {};
+      if (up.reason === 'image' || d.gateway.platform === 'rpi') {
+        return U.note('warn', [h('strong', { 'data-radio-fw-reason': reason, 'data-radio-fw-image': '', text: t('gwr.fw.image_t') }), ' ',
+          t(up.imageVersion ? 'gwr.fw.reason.service_outdated_pi' : 'gwr.fw.reason.service_outdated_pi_unknown', { version: up.minVersion || d.minFirmwareGateway || '1.62.0', image: up.imageVersion || '' }),
+          ' ', U.guide('update.pi_image')]);
+      }
+      const dl = window.GCGatewayCompose ? actBtn(t('gwr.compose'), 'gwr-fw-compose', 'btn-ghost btn-sm', () => { window.GCGatewayCompose.open(cur ? cur.g : g, 'gwr-fw-compose'); }) : null;
+      return U.note('warn', [h('span', { 'data-radio-fw-reason': reason, text: t('gwr.fw.reason.service_outdated') }), ' ', dl]);
+    }
+    return U.note('info', [h('span', { 'data-radio-fw-reason': reason, text: t('gwr.fw.reason.' + reason) })]);
+  }
+
+  function factRow(label, value, attr) {
+    return h('div', Object.assign({ class: 'gwr-fact' }, attr || {}), [h('dt', { text: label }), h('dd', null, value)]);
+  }
+
+  /**
+   * The dialog "Firmware aktualisieren": confirm → progress → result (or locked / failed).
+   * view: 'confirm' | 'progress' | 'result'
+   */
+  function fwDialog(g, d, view) {
+    const id = g.peer_id;
+    const st = K.fwState(d);
+    const f = st.firmware || {};
+    const z = (d.radio && d.radio.zigbee) || {};
+    const dlg = U.openDialog({ title: t('gwr.fw.title', { module: f.module || z.model || t('gwr.fw.module') }), wide: true, cls: 'gwr-fwdlg', returnFk: 'gwr-fw' });
+    dlg.box.setAttribute('data-radio-fw-dialog', '');
+    let open = true;
+    let timer2 = null;
+    dlg.promise.then(() => { open = false; if (timer2) clearTimeout(timer2); reload(id); });
+    const setView = (name, title) => {
+      dlg.box.setAttribute('data-view', name);
+      const ht = dlg.box.querySelector('.modal-title, h2, h3');
+      if (ht && title) ht.textContent = title;
+      dlg.body.replaceChildren();
+      dlg.foot.replaceChildren();
+    };
+    const closeBtn = (label) => h('button', { type: 'button', class: 'btn btn-primary', 'data-fk': 'gwr-fw-close', text: label || t('common.close'), on: { click: () => dlg.close(null) } });
+
+    function locked(textNodes) {
+      setView('locked', t('gwr.fw.locked_title'));
+      dlg.body.append(U.note('warn', textNodes));
+      dlg.foot.append(closeBtn());
+    }
+    function alarmLocked(a) {
+      const al = a || d.alarm || {};
+      const link = h('a', { class: 'gwn-link', href: '#gw/' + encodeURIComponent(String(al.gatewayId || id)) + '/wlan', 'data-radio-fw-alarm-link': '', text: t('gwr.fw.alarm_link'),
+        on: { click: () => dlg.close(null) } });
+      locked([h('span', { 'data-radio-fw-locked': 'alarm', text: t('gwr.fw.alarm') }), ' ', h('span', { text: t('gwr.fw.alarm_do') }), ' ', link]);
+    }
+
+    function confirmView() {
+      if (d.alarm && d.alarm.armed) { alarmLocked(d.alarm); return; }
+      if (st.reason) { setView('locked', t('gwr.fw.locked_title')); dlg.body.append(fwReasonNote(g, d, st.reason)); dlg.foot.append(closeBtn()); return; }
+      setView('confirm');
+      const facts = h('dl', { class: 'gwr-facts' }, [
+        factRow(t('gwr.fw.f.module'), (f.module || z.model || '—') + (z.device ? ' · /dev/' + z.device : '')),
+        factRow(t('gwr.fw.f.installed'), f.installed || '—', { 'data-radio-fw-installed': '' }),
+        factRow(t('gwr.fw.f.new'), f.latest + ' · Dresden Elektronik', { 'data-radio-fw-latest': '' }),
+        factRow(t('gwr.fw.f.check'), t('gwr.fw.f.check_v')),
+      ]);
+      const ck = h('input', { type: 'checkbox', id: 'gwr-fw-ack', 'data-radio-fw-ack': '' });
+      const err = U.errorBox();
+      dlg.body.append(facts,
+        h('p', { class: 'gwe-d' }, [t('gwr.fw.duration_a'), ' ', h('strong', { text: t('gwr.fw.duration') }), t('gwr.fw.duration_b')]),
+        h('p', { class: 'gwe-d', text: t('gwr.fw.backup_text') }),
+        h('label', { class: 'gwr-ack', for: 'gwr-fw-ack' }, [ck, ' ', h('span', { text: t('gwr.fw.ack') })]),
+        err);
+      const ok = h('button', { type: 'button', class: 'btn btn-primary', 'data-fk': 'gwr-fw-ok', 'data-radio-fw-ok': '', text: t('gwr.fw.now'), disabled: true });
+      ck.addEventListener('change', () => { ok.disabled = !ck.checked; });
+      dlg.foot.append(h('button', { type: 'button', class: 'btn btn-ghost', text: t('common.cancel'), on: { click: () => dlg.close(null) } }), ok);
+      ok.addEventListener('click', () => {
+        if (!ck.checked) return;
+        ok.disabled = true;
+        U.showErr(err, '');
+        U.api('POST', url(id, '/radio/zigbee/firmware/update'), { version: f.latest })
+          .then(() => { progressView(null); poll(); })
+          .catch((e) => {
+            if (e && e.code === 'alarm_armed') { alarmLocked(e.body && e.body.alarm); return; }
+            U.showErr(err, errText(e));
+            ok.disabled = !ck.checked;
+          });
+      });
+    }
+
+    let stepsBox = null;
+    let liveNote = null;
+    function progressView(job) {
+      if (dlg.box.getAttribute('data-view') !== 'progress') {
+        setView('progress', t('gwr.fw.progress_title'));
+        stepsBox = h('ol', { class: 'gwr-steps', 'data-radio-fw-steps': '' });
+        liveNote = h('p', { class: 'gwe-d gwe-muted', role: 'status', 'data-radio-fw-live': '' });
+        dlg.body.append(stepsBox,
+          U.note('warn', [h('span', { text: t('gwr.fw.keep_power') })]),
+          h('p', { class: 'gwe-d', 'data-radio-fw-closeok': '', text: t('gwr.fw.close_ok') }),
+          liveNote);
+        dlg.foot.append(closeBtn());
+      }
+      stepsBox.replaceChildren(...K.fwSteps(job || { state: 'running', step: 'backup' }).map((s, i) => h('li', { class: 'gwr-step', 'data-state': s.state, 'data-step': s.step }, [
+        h('span', { class: 'gwr-step-ic', 'aria-hidden': 'true', text: s.state === 'done' ? '✓' : (s.state === 'fail' ? '!' : String(i + 1)) }),
+        h('span', { class: 'gwr-step-t', text: t('gwr.fw.step.' + s.step) }),
+        s.progress != null ? h('span', { class: 'gwr-step-p', text: s.progress + ' %' }) : null,
+        s.progress != null ? bar(s.progress) : null,
+      ])));
+    }
+
+    function bar(pct) {
+      const fill = h('span');
+      fill.style.width = pct + '%';   // a property, not a style attribute (CSP)
+      return h('span', { class: 'gwr-bar', role: 'progressbar', 'aria-label': t('gwr.fw.step.flash'), 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(pct) }, fill);
+    }
+
+    function resultView(job) {
+      const ok = job.state === 'done';
+      const res = job.result || {};
+      setView('result', t(ok ? 'gwr.fw.done_title' : 'gwr.fw.failed_title'));
+      if (ok) {
+        const same = res.sameChannel !== false && res.sameNetwork !== false;
+        dlg.body.append(h('p', { class: 'gwr-fw-ok', 'data-radio-fw-result': 'done' }, [U.icon('check', 18), ' ', t('gwr.fw.runs_with', { module: job.module || f.module || '', v: res.version || job.to || '' })]),
+          h('dl', { class: 'gwr-facts' }, [
+            factRow(t('gwr.fw.f.net'), (res.channel ? String(res.channel) + ' · ' : '') + t(same ? 'gwr.fw.same' : 'gwr.fw.changed'), { 'data-radio-fw-same': same ? 'true' : 'false' }),
+            factRow(t('gwr.fw.f.back'), Number.isInteger(res.devicesBack) && Number.isInteger(res.devicesTotal)
+              ? t('gwr.fw.back', { n: res.devicesBack, total: res.devicesTotal }) + (res.devicesBack < res.devicesTotal ? ' ' + t('gwr.fw.back_later') : '') : '—'),
+            factRow(t('gwr.fw.f.duration'), K.fwDuration(res.durationS)),
+          ]));
+        if (!same) dlg.body.append(U.note('warn', [t('gwr.fw.hint.restore_backup')]));
+      } else {
+        const ek = K.fwErrorKeys(job);
+        dlg.body.append(U.note('crit', [h('span', { 'data-radio-fw-result': job.error ? job.error.code : 'other', text: t(ek.text) })]),
+          h('p', { class: 'gwe-d', 'data-radio-fw-hint': (job.error && job.error.hint) || 'retry_later', text: t(ek.hint) }));
+      }
+      const btns = [];
+      if (job.backup) btns.push(backupLink(id, job.backup));
+      btns.push(closeBtn(t('gwr.fw.finish')));
+      dlg.foot.append(...btns);
+    }
+
+    function poll() {
+      if (!open) return;
+      U.api('POST', url(id, '/radio/zigbee/firmware/status'), {}).then((j) => {
+        if (!open) return;
+        const job = j.firmware && j.firmware.job;
+        if (liveNote) liveNote.textContent = '';
+        if (job && job.state !== 'running') { resultView(job); return; }
+        progressView(job);
+        timer2 = setTimeout(poll, FW_POLL_MS);
+      }, () => {
+        // deCONZ is down on purpose for a while; the gateway answers again
+        if (!open) return;
+        if (liveNote) liveNote.textContent = t('gwr.fw.no_answer');
+        timer2 = setTimeout(poll, FW_POLL_MS * 2);
+      });
+    }
+
+    if (view === 'progress') { progressView(st.job); poll(); }
+    else if (view === 'result' && st.job) resultView(st.job);
+    else confirmView();
+    return dlg.promise;
+  }
+
+  /** The dialog "Lampe zurücksetzen (Touchlink)": prepare → search → choose (blink, reset) → pairing runs 60 s. */
+  function touchlinkDialog(g, d) {
+    const id = g.peer_id;
+    const z2m = (d.settings.stack || 'deconz') === 'zigbee2mqtt';
+    const dlg = U.openDialog({ title: t('gwr.tl.title'), wide: true, cls: 'gwr-tldlg', returnFk: 'gwr-tl' });
+    dlg.box.setAttribute('data-radio-tl-dialog', '');
+    let open = true;
+    let timer2 = null;
+    let tick = null;
+    dlg.promise.then(() => { open = false; if (timer2) clearTimeout(timer2); if (tick) clearInterval(tick); reload(id); });
+    const setView = (name) => { dlg.box.setAttribute('data-view', name); dlg.body.replaceChildren(); dlg.foot.replaceChildren(); };
+    const cancel = (label) => h('button', { type: 'button', class: 'btn btn-ghost', text: label || t('common.cancel'), on: { click: () => dlg.close(null) } });
+    const get = () => U.api('GET', url(id, '/radio/zigbee/touchlink'));
+    const tlErr = (code) => t(K.TL_ERRORS.includes(code) ? 'gwr.tl.err.' + code : 'gwr.tl.err.other');
+
+    function prepare(msg) {
+      setView('prepare');
+      dlg.body.append(h('p', { class: 'gwe-d', text: t('gwr.tl.intro') }),
+        h('ol', { class: 'gwr-tl-how' }, [t('gwr.tl.how1'), t('gwr.tl.how2'), t(z2m ? 'gwr.tl.how3_z2m' : 'gwr.tl.how3')].map((x) => h('li', { text: x }))),
+        h('p', { class: 'gwe-d gwe-muted', text: t('gwr.tl.which') }));
+      const err = U.errorBox();
+      dlg.body.append(err);
+      if (msg) U.showErr(err, msg);
+      const go = h('button', { type: 'button', class: 'btn btn-primary', 'data-fk': 'gwr-tl-scan', 'data-radio-tl-scan': '', text: t('gwr.tl.search') });
+      dlg.foot.append(cancel(), go);
+      go.addEventListener('click', () => { go.disabled = true; U.showErr(err, ''); scan().catch((e) => { U.showErr(err, errText(e)); go.disabled = false; }); });
+    }
+
+    function waiting(textKey, params) {
+      setView('wait');
+      dlg.body.append(h('div', { class: 'gw-progress', role: 'presentation' }), h('p', { class: 'gwe-d', role: 'status', 'data-radio-tl-wait': '', text: t(textKey, params) }));
+      dlg.foot.append(cancel());
+    }
+
+    // poll the result until `done(tl)` gives an answer (or 150 s pass)
+    function until(done, ms) {
+      const end = Date.now() + (ms || 150000);
+      return new Promise((resolve, reject) => {
+        const step = () => {
+          if (!open) return;
+          get().then((j) => {
+            if (!open) return;
+            const v = done(j.touchlink);
+            if (v) { resolve(v); return; }
+            if (Date.now() > end) { reject(Object.assign(new Error(t('gwr.tl.err.timeout')), { code: 'timeout' })); return; }
+            timer2 = setTimeout(step, TL_POLL_MS);
+          }, (e) => {
+            if (Date.now() > end) { reject(e); return; }
+            timer2 = setTimeout(step, TL_POLL_MS * 2);
+          });
+        };
+        timer2 = setTimeout(step, TL_POLL_MS);
+      });
+    }
+
+    function scan() {
+      return get().catch(() => ({ touchlink: null })).then((j0) => {
+        const before = j0.touchlink || {};
+        return U.api('POST', url(id, '/radio/zigbee/touchlink/scan'), {}).then(() => {
+          waiting(z2m ? 'gwr.tl.searching_z2m' : 'gwr.tl.searching');
+          let seenBusy = false;
+          return until((tl) => {
+            if (!tl) return null;
+            if (tl.state !== 'idle') { seenBusy = true; return null; }
+            const fresh = tl.scannedAt && tl.scannedAt !== before.scannedAt;
+            const failed = tl.error && (!before.error || tl.error.at !== before.error.at);
+            if (fresh || failed || seenBusy) return tl;
+            return null;
+          }, 150000).then((tl) => {
+            if (tl.error && (!before.error || tl.error.at !== before.error.at) && !(tl.scannedAt && tl.scannedAt !== before.scannedAt)) { prepare(tlErr(tl.error.code)); return; }
+            list(tl);
+          }, (e) => prepare(errText(e)));
+        });
+      });
+    }
+
+    function list(tl) {
+      const hits = K.tlHits(tl);
+      setView('list');
+      const head = h('p', { class: 'gwe-d', 'data-radio-tl-found': String(hits.length) }, [h('strong', { text: hits.length ? t(hits.length === 1 ? 'gwr.tl.found_one' : 'gwr.tl.found', { n: hits.length }) : t('gwr.tl.none') })]);
+      dlg.body.append(head);
+      const err = U.errorBox();
+      if (!hits.length) dlg.body.append(h('p', { class: 'gwe-d', text: t('gwr.tl.none_text') }));
+      hits.forEach((x) => {
+        const name = K.tlName(x) || t('gwr.tl.lamp');
+        const parts = [K.tlShortIeee(x.ieee)];
+        if (x.signal) parts.push(t('gwr.tl.signal.' + x.signal));
+        parts.push(t(x.factoryNew ? 'gwr.tl.factory_new' : 'gwr.tl.other_net'));
+        const blink = h('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'data-radio-tl-identify': x.ieee, text: t('gwr.tl.identify') });
+        const reset = h('button', { type: 'button', class: 'btn btn-danger btn-sm', 'data-radio-tl-reset': x.ieee, text: t('gwr.tl.reset') });
+        blink.addEventListener('click', () => {
+          blink.disabled = true;
+          U.showErr(err, '');
+          U.api('POST', url(id, '/radio/zigbee/touchlink/identify'), { ieee: x.ieee })
+            .then(() => U.toast(t('gwr.tl.blinking', { name })), (e) => U.showErr(err, errText(e)))
+            .finally(() => { setTimeout(() => { blink.disabled = false; }, 3000); });
+        });
+        reset.addEventListener('click', () => {
+          reset.disabled = true;
+          U.showErr(err, '');
+          const since = tl.last && tl.last.at;
+          U.api('POST', url(id, '/radio/zigbee/touchlink/reset'), { ieee: x.ieee, name: K.tlName(x) || '' }).then(() => {
+            waiting('gwr.tl.resetting', { name });
+            return until((s) => K.tlDone(s, 'reset', x.ieee, since), 90000).then((r) => {
+              if (r.ok) done(name);
+              else if (r.error === 'pair_failed') done(name, true);
+              else { list(tl); U.showErr(dlg.body.querySelector('.gwe-err'), tlErr(r.error)); }
+            }, (e) => { list(tl); U.showErr(dlg.body.querySelector('.gwe-err'), errText(e)); });
+          }, (e) => { U.showErr(err, errText(e)); reset.disabled = false; });
+        });
+        dlg.body.append(h('div', { class: 'gwr-li', 'data-radio-tl-hit': x.ieee }, [
+          h('span', { class: 'gwr-li-t' }, [h('strong', { text: name }), h('span', { class: 'gwe-d', text: parts.join(' · ') })]),
+          h('span', { class: 'gwr-li-r' }, [blink, reset]),
+        ]));
+      });
+      if (tl.own > 0) dlg.body.append(h('p', { class: 'gwe-d gwe-muted', 'data-radio-tl-own': String(tl.own), text: t(tl.own === 1 ? 'gwr.tl.own_one' : 'gwr.tl.own', { n: tl.own }) }));
+      if (hits.length) dlg.body.append(U.note('info', [t('gwr.tl.blink_first')]));
+      dlg.body.append(err);
+      const again = h('button', { type: 'button', class: 'btn btn-ghost', 'data-radio-tl-again': '', text: t('gwr.tl.again') });
+      again.addEventListener('click', () => { again.disabled = true; scan().catch((e) => { U.showErr(err, errText(e)); again.disabled = false; }); });
+      dlg.foot.append(cancel(t('common.close')), again);
+    }
+
+    function done(name, pairFailed) {
+      setView('done');
+      if (pairFailed) {
+        dlg.body.append(U.note('warn', [h('span', { 'data-radio-tl-done': 'pair_failed', text: t('gwr.tl.err.pair_failed') })]));
+      } else {
+        const left = h('span', { 'data-radio-tl-left': '' });
+        const end = Date.now() + 60000;
+        const upd = () => { const s = Math.max(0, Math.round((end - Date.now()) / 1000)); left.textContent = s > 0 ? t('gwr.tl.pairing_left', { n: s }) : t('gwr.tl.pairing_over'); if (s <= 0 && tick) { clearInterval(tick); tick = null; } };
+        upd();
+        tick = setInterval(upd, 1000);
+        dlg.body.append(h('p', { class: 'gwr-fw-ok', 'data-radio-tl-done': 'ok' }, [U.icon('check', 18), ' ', t('gwr.tl.done', { name })]),
+          h('p', { class: 'gwe-d' }, [left, ' ', t('gwr.tl.done_text')]));
+      }
+      const more = h('button', { type: 'button', class: 'btn btn-ghost', 'data-radio-tl-more': '', text: t('gwr.tl.more'), on: { click: () => { if (tick) { clearInterval(tick); tick = null; } prepare(); } } });
+      dlg.foot.append(more, h('button', { type: 'button', class: 'btn btn-primary', text: t('gwr.fw.finish'), on: { click: () => dlg.close(null) } }));
+    }
+
+    prepare();
+    return dlg.promise;
+  }
+
   /** Hints, not bans: small board, firmware of multi sticks. */
   function boardNote(d, what) {
     if (!K.smallBoard(d.gateway)) return null;
@@ -345,6 +723,7 @@
     if (hint) nodes.push(hint);
     if (on) { const b = boardNote(d, 'z2m'); if (b) nodes.push(b); }
     if (z.state === 'running') nodes.push(pairBox(id, z));
+    fwNodes(g, d).forEach((n) => nodes.push(n));
     (z.recent || []).forEach((dev) => nodes.push(recentRow(d, dev)));
     const devs = (d.zigbeeDevices || []);
     if (devs.length) {

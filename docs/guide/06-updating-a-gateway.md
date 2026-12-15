@@ -61,6 +61,7 @@ containers or folders therefore do not arrive by themselves:
 | Radio: zigbee2mqtt, Thread border router | newer than 1.31.0 | services `zigbee2mqtt` and `otbr` (only when chosen), volumes `z2m-data` and `otbr-data` |
 | Print office files | 1.33.0 | service `office`, volume `office-ctl` |
 | MQTT with the device certificate (port 8883) and second TLS port 8884 | 1.44.0 / 1.45.0 | in the service `gateway` the volume `edge-mqtt-conf` at `/gc-mqtt-conf` (the gateway writes the broker files) |
+| Zigbee: updating the firmware of the radio module | 1.62.0 | in the service `deconz` the new watcher (takes firmware jobs, reports `deconz.caps`) – otherwise “Download docker-compose.yml” in the Zigbee card (Raspberry Pi: a new image, see 6.5) |
 
 The volume `edge-mqtt-conf` is in every newly created compose file since
 gateway 1.23.0 (server 1.234.0). If your file is older, the edge container
@@ -83,6 +84,7 @@ You need this chapter if you see one of these:
 - your compose file has no line with `gateway-cache` or no service `edge`,
 - the switch “Use the device certificate” in Edge › MQTT does not show,
   although the gateway is 1.44.0 or newer.
+- the Zigbee card says at the firmware update that the deCONZ service is too old.
 
 This chapter is for **Synology** and **Linux/Docker**. On the **Raspberry Pi
 image** the compose file and the services on the Pi belong to the image itself –
@@ -166,6 +168,7 @@ any update, for example:
 | Feature | needs Pi image from |
 |---|---|
 | Remote maintenance over SSH with the GateControl key | 1.60.0 |
+| Zigbee: updating the firmware of the radio module (deCONZ watcher, RaspBee reset) | 1.62.0 |
 
 GateControl says so at the feature itself: “New Pi image needed” (instead of
 “Gateway update needed”) together with the version of the image on the Pi.

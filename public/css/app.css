@@ -10161,6 +10161,30 @@ a.lg-ev-msg:hover{color:var(--teal)}
 .gwr-stick-hints{list-style:none; margin:4px 0 0; padding:0; display:flex; flex-direction:column; gap:2px}
 .gwr-stick-hints li{display:flex; gap:4px; align-items:flex-start}
 .gwr-stick-hints li svg{flex:0 0 auto; margin-top:2px}
+/* Zigbee: firmware of the radio module and Touchlink (gateway-radio.js fwNodes, fwDialog, touchlinkDialog) */
+.gwr-fw{display:flex; flex-wrap:wrap; gap:8px 14px; align-items:center; padding:10px 12px; border-radius:var(--r-sm); background:var(--bg); border:1px solid var(--line)}
+.gwr-fw-t{flex:1 1 240px; min-width:0; display:flex; flex-direction:column; gap:2px; font-size:13.5px; overflow-wrap:anywhere}
+.gwr-fw-a{display:flex; flex-wrap:wrap; gap:8px; align-items:center}
+.gwr-facts{display:grid; grid-template-columns:minmax(0,max-content) minmax(0,1fr); gap:6px 16px; margin:0 0 12px; font-size:13.5px}
+.gwr-fact{display:contents}
+.gwr-facts dt{color:var(--muted)}
+.gwr-facts dd{margin:0; font-weight:600; overflow-wrap:anywhere}
+.gwr-ack{display:flex; gap:8px; align-items:flex-start; margin:10px 0; font-size:13.5px; cursor:pointer}
+.gwr-ack input{margin-top:3px; flex:0 0 auto}
+.gwr-steps{list-style:none; margin:0 0 12px; padding:0; display:flex; flex-direction:column; gap:8px; font-size:13.5px}
+.gwr-step{display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px}
+.gwr-step-ic{flex:0 0 auto; width:22px; height:22px; border-radius:50%; display:inline-flex; align-items:center; justify-content:center; font-size:12px; font-weight:700; border:1px solid var(--line); color:var(--muted)}
+.gwr-step[data-state="done"] .gwr-step-ic{background:var(--green-bg); border-color:var(--green-bd); color:var(--green)}
+.gwr-step[data-state="run"]{font-weight:700}
+.gwr-step[data-state="run"] .gwr-step-ic{border-color:var(--accent); color:var(--accent)}
+.gwr-step[data-state="fail"] .gwr-step-ic{background:var(--red-bg); border-color:var(--red-bd); color:var(--red)}
+.gwr-step[data-state="wait"] .gwr-step-t{color:var(--muted)}
+.gwr-step-t{flex:1 1 160px; min-width:0}
+.gwr-step-p{font-variant-numeric:tabular-nums}
+.gwr-bar{flex:1 1 100%; height:6px; border-radius:3px; background:var(--line); overflow:hidden; margin-left:32px}
+.gwr-bar>span{display:block; height:100%; background:var(--accent); border-radius:3px}
+.gwr-fw-ok{display:flex; align-items:center; gap:6px; font-weight:600; color:var(--green)}
+.gwr-tl-how{margin:0 0 10px; padding-left:20px; display:flex; flex-direction:column; gap:4px; font-size:13.5px}
 
 .gwh-chk strong{font-weight:600}
 .gwh-lists{gap:6px}

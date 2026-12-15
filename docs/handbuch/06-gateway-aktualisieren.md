@@ -63,6 +63,7 @@ zusätzliche Container oder Ordner brauchen, kommen deshalb nicht von selbst:
 | Funk: zigbee2mqtt, Thread Border Router | nach 1.31.0 | Dienste `zigbee2mqtt` und `otbr` (nur wenn gewählt), Volumes `z2m-data` und `otbr-data` |
 | Office-Dateien drucken | 1.33.0 | Dienst `office`, Volume `office-ctl` |
 | MQTT mit Gerätezertifikat (Port 8883) und zweiter TLS-Port 8884 | 1.44.0 / 1.45.0 | im Dienst `gateway` das Volume `edge-mqtt-conf` unter `/gc-mqtt-conf` (das Gateway schreibt die Broker-Dateien) |
+| Zigbee: Firmware des Funkmoduls aktualisieren | 1.62.0 | im Dienst `deconz` der neue Wächter (nimmt Firmware-Aufträge an, meldet `deconz.caps`) – sonst „docker-compose.yml herunterladen“ in der Zigbee-Karte (Raspberry Pi: neues Image, siehe 6.5) |
 
 Das Volume `edge-mqtt-conf` steht seit Gateway 1.23.0 (Server 1.234.0) in jeder
 neu erzeugten Compose-Datei. Ist deine Datei älter, schreibt noch der
@@ -85,6 +86,7 @@ Du brauchst dieses Kapitel, wenn du eines davon siehst:
 - deine Compose-Datei hat keine Zeile mit `gateway-cache` oder keinen Dienst `edge`,
 - der Schalter „Gerätezertifikat verwenden“ in Edge › MQTT erscheint nicht,
   obwohl das Gateway 1.44.0 oder neuer ist.
+- in der Zigbee-Karte steht beim Firmware-Update, dass der deCONZ-Dienst zu alt ist.
 
 Dieses Kapitel gilt für **Synology** und **Linux/Docker**. Beim
 **Raspberry-Pi-Image** gehören Compose-Datei und Dienste auf dem Pi zum Image
@@ -170,6 +172,7 @@ geflasht wurde. Funktionen, die so einen Dienst brauchen, kommen auf einem
 | Funktion | braucht Pi-Image ab |
 |---|---|
 | Fernwartung per SSH mit dem GateControl-Schlüssel | 1.60.0 |
+| Zigbee: Firmware des Funkmoduls aktualisieren (deCONZ-Wächter, Reset des RaspBee) | 1.62.0 |
 
 GateControl sagt das an der Funktion selbst: „Neues Pi-Image nötig“ (statt
 „Gateway-Update nötig“) zusammen mit dem Stand des Images auf dem Pi.

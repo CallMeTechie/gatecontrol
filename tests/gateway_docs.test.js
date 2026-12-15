@@ -429,7 +429,8 @@ describe('GET /api/v1/gateways/releases, /handbook and the page', () => {
       const src = fs.readFileSync(path.join(ROOT, 'public/js', f), 'utf8');
       assert.equal((src.match(/href: GW_RELEASES/g) || []).length, 0, f + ': no link to the releases on GitHub built by hand');
       assert.match(src, /window\.GCGatewayDocs\.versionsHref\(g\) : GW_RELEASES/, f);
-      assert.equal((src.match(/versionsLink\(/g) || []).length, 4, f + ': three hints and the helper');
+      // gateway-radio.js: also "ab Gateway …" (firmware update / Touchlink); a Pi with an older image leads to handbook 6.5 instead
+      assert.equal((src.match(/versionsLink\(/g) || []).length, f === 'gateway-radio.js' ? 5 : 4, f + ': the hints and the helper');
     }
   });
 

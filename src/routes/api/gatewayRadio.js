@@ -14,6 +14,13 @@
 //   POST   /:id/radio/thread/join         { dataset } join the network of another border router (TLV hex, never stored)
 //   POST   /:id/radio/thread/dataset      the active dataset for a Matter controller (audited, never stored)
 //   PUT    /:id/radio/sticks              { id, use: auto | zigbee | thread | none } set a stick by hand (capability radio-stick-assign)
+//   POST   /:id/radio/zigbee/touchlink/scan              "Suchen" — lamps of other Zigbee networks nearby (capability radio-touchlink)
+//   GET    /:id/radio/zigbee/touchlink                   state and hits of the last search (lamps of this gateway left out)
+//   POST   /:id/radio/zigbee/touchlink/identify { ieee } "Blinken lassen"
+//   POST   /:id/radio/zigbee/touchlink/reset    { ieee } "Zurücksetzen" — the gateway opens the network 60 s itself (audited)
+//   POST   /:id/radio/zigbee/firmware/status    { check? } firmware of the radio module, job, backups (capability radio-firmware)
+//   POST   /:id/radio/zigbee/firmware/update    { version } "Jetzt aktualisieren" — locked while the home alarm is armed (audited)
+//   GET    /:id/radio/zigbee/backups/:backup             a backup of the Zigbee network (gzip, holds the network key; no-store)
 // The switches themselves go through PUT /:id/features { radio: { zigbee, ble } }.
 
 const { Router } = require('express');
@@ -27,12 +34,14 @@ const router = Router();
 const STATUS = {
   not_found: 404, invalid: 400, invalid_key: 400, invalid_dataset: 400, gateway_unsupported: 409, unavailable: 409, not_running: 409, key_needed: 409,
   has_network: 409, no_network: 409, gateway_unreachable: 502, gateway_error: 502, deconz_failed: 502, otbr_failed: 502,
+  busy: 409, firmware_update: 409, no_update: 409, service_outdated: 409, no_flasher: 409, unknown_module: 409, not_deconz: 409, alarm_armed: 409,
 };
 
 function fail(res, err) {
   const code = (err && err.code) || 'internal';
   if (!STATUS[code]) logger.error({ err: err && err.message }, 'gateway radio admin API failed');
-  return res.status(STATUS[code] || 500).json({ ok: false, code, error: STATUS[code] ? err.message : 'internal error' });
+  const extra = code === 'alarm_armed' && err.alarm ? { alarm: err.alarm } : {};
+  return res.status(STATUS[code] || 500).json({ ok: false, code, error: STATUS[code] ? err.message : 'internal error', ...extra });
 }
 
 const handle = (fn) => async (req, res) => {
@@ -111,6 +120,45 @@ router.put('/:id/radio/sticks', requireAdminSession, handle((req) => {
   // the change itself is logged as gateway_features_changed (services/gatewayFeatures.js)
   return radio.setStick(g.id, req.body, { ip: req.ip, user });
 }));
+
+// ─── Touchlink and the firmware of the radio module ───────────────────
+router.post('/:id/radio/zigbee/touchlink/scan', requireAdminSession, handle(async (req) => radio.touchlinkScan(gw(req).id)));
+router.get('/:id/radio/zigbee/touchlink', requireAdminSession, handle(async (req) => radio.touchlinkResult(gw(req).id)));
+router.post('/:id/radio/zigbee/touchlink/identify', requireAdminSession, handle(async (req) => radio.touchlinkAction(gw(req).id, 'identify', req.body && req.body.ieee)));
+router.post('/:id/radio/zigbee/touchlink/reset', requireAdminSession, handle(async (req) => {
+  const g = gw(req);
+  const r = await radio.touchlinkAction(g.id, 'reset', req.body && req.body.ieee);
+  const ieee = String(req.body.ieee).trim().toLowerCase();
+  const name = typeof (req.body && req.body.name) === 'string' ? req.body.name.replace(/\p{Cc}/gu, ' ').trim().slice(0, 60) : '';
+  audit(req, g, 'gateway_zigbee_touchlink_reset', `Lamp ${ieee}${name ? ' (' + name + ')' : ''} reset over Touchlink on gateway "${g.name}"`, { ieee, ...(name ? { lamp: name } : {}) });
+  return r;
+}));
+
+router.post('/:id/radio/zigbee/firmware/status', requireAdminSession, handle(async (req) => radio.firmwareStatus(gw(req).id, !!(req.body && req.body.check === true))));
+router.post('/:id/radio/zigbee/firmware/update', requireAdminSession, handle(async (req) => {
+  const g = gw(req);
+  const version = req.body && req.body.version;
+  let r;
+  try { r = await radio.firmwareUpdate(g.id, version); } catch (e) {
+    if (e && e.code === 'alarm_armed') audit(req, g, 'gateway_zigbee_firmware_locked', `Zigbee firmware update refused on gateway "${g.name}": the home alarm is armed`, { to: String(version || '').toLowerCase() });
+    throw e;
+  }
+  audit(req, g, 'gateway_zigbee_firmware_update', `Zigbee firmware update to ${r.version} started on gateway "${g.name}"`, { to: r.version });
+  return r;
+}));
+// the backup holds the Zigbee network key: admin session only, passed through as it is, never cached
+router.get('/:id/radio/zigbee/backups/:backup', requireAdminSession, async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  try {
+    const g = gw(req);
+    const b = await radio.backupDownload(g.id, req.params.backup);
+    audit(req, g, 'gateway_zigbee_backup_downloaded', `Backup ${req.params.backup} of the Zigbee network downloaded from gateway "${g.name}"`, { backup: req.params.backup });
+    res.set('Content-Type', 'application/gzip');
+    res.set('Content-Disposition', `attachment; filename="${b.filename}"`);
+    res.set('X-Content-Type-Options', 'nosniff');
+    return res.end(b.body);
+  } catch (e) { return fail(res, e); }
+});
 
 router.delete('/:id/radio/sensors/:mac', requireAdminSession, handle((req) => radio.removeSensor(gw(req).id, req.params.mac)));
 

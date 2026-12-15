@@ -821,7 +821,7 @@ function memoryEstimate(peerId, s, tel) {
   // deCONZ: what the gateway reports (phase 3c, step 2), else the radio of the Pi image
   const rt = require('./homeRadio').telemetryRadio(tel);
   const z = zigbeeOf(tel);
-  if (rt ? ['running', 'starting', 'key_needed', 'error'].includes(rt.zigbee.state) : (z && (z.enabled || z.detected))) parts.push({ key: 'deconz', mb: MEM_MB.deconz });
+  if (rt ? ['running', 'starting', 'key_needed', 'updating', 'error'].includes(rt.zigbee.state) : (z && (z.enabled || z.detected))) parts.push({ key: 'deconz', mb: MEM_MB.deconz });
   // zigbee2mqtt and the Thread border router: what is switched on (the gateway starts them when a stick is there)
   if (s.radio && s.radio.stack === 'zigbee2mqtt' && s.radio.zigbee !== false) parts.push({ key: 'zigbee2mqtt', mb: MEM_MB.zigbee2mqtt });
   if (s.radio && s.radio.thread) parts.push({ key: 'otbr', mb: MEM_MB.otbr });

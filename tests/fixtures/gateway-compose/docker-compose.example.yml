@@ -271,12 +271,36 @@ services:
       - /bin/sh
       - -c
       - |
-        C=/gc-radio; p=""; s=""; st=idle; dt=-
+        C=/gc-radio; p=""; s=""; st=idle; dt=-; fd=""; fj=""
         say() { st="$$1"; dt="$${2:--}"; printf '%s %s %s\n' "$$st" "$$dt" "$$(date +%s)" >"$$C/.deconz.state" && mv -f "$$C/.deconz.state" "$$C/deconz.state"; }
         halt() { if [ -n "$$p" ]; then kill "$$p" 2>/dev/null; wait "$$p" 2>/dev/null; fi; p=""; }
         dead() { [ ! -e "/proc/$$1" ] || grep -q '^State:[[:space:]]*Z' "/proc/$$1/status" 2>/dev/null; }
+        # Firmware-Aufträge des Gateways (docs/radio.md „Firmware des Funkmoduls“): fwjob.env → fwjob.state
+        fs() { printf '%s %s %s %s\n' "$$1" "$$2" "$$3" "$$(date +%s)" >"$$C/.fwjob.state" && mv -f "$$C/.fwjob.state" "$$C/fwjob.state"; }
+        fw() {
+          j="$$(sed -n 's/^JOB=\([0-9a-f]\{12\}\)$$/\1/p' "$$C/fwjob.env")"
+          if [ -z "$$j" ] || [ "$$j" = "$$fj" ]; then return 0; fi
+          fj="$$j"; a="$$(sed -n 's/^ACTION=\([a-z]\{1,8\}\)$$/\1/p' "$$C/fwjob.env")"
+          case "$$a" in
+            backup)
+              b=/opt/deCONZ/deCONZ.tar.gz
+              if [ -f "$$b" ] && [ "$$(stat -c %s "$$b")" -le 33554432 ] && cp "$$b" "$$C/.backup.tar.gz" && mv -f "$$C/.backup.tar.gz" "$$C/backup.tar.gz"; then fs "$$j" backup_ok 0; else fs "$$j" backup_failed 1; fi ;;
+            flash)
+              f="$$(sed -n 's/^FILE=\(fw-[0-9a-f]\{12\}\.gcf\)$$/\1/p' "$$C/fwjob.env")"
+              h="$$(sed -n 's/^SHA256=\([0-9a-f]\{64\}\)$$/\1/p' "$$C/fwjob.env")"
+              if [ -z "$$f" ] || [ -z "$$h" ] || [ -z "$$fd" ] || [ ! -c "/dev/$$fd" ] || [ ! -x /usr/bin/GCFFlasher_internal ]; then fs "$$j" invalid 1; return 0; fi
+              if [ "$$(sha256sum "$$C/$$f" | cut -d' ' -f1)" != "$$h" ]; then fs "$$j" invalid sha; return 0; fi
+              halt; fs "$$j" flashing 0
+              timeout 600 /usr/bin/GCFFlasher_internal -t 60 -d "/dev/$$fd" -f "$$C/$$f" >"$$C/fwjob.log" 2>&1 & q=$$!
+              while ! dead "$$q"; do say flash "$$fd"; sleep 2; done
+              wait "$$q"; r=$$?; s=""; fs "$$j" flash_done "$$r" ;;
+            *) fs "$$j" invalid 1 ;;
+          esac
+        }
+        { echo fw1; if [ -x /usr/bin/GCFFlasher_internal ]; then echo flasher; fi; } >"$$C/.deconz.caps" && mv -f "$$C/.deconz.caps" "$$C/deconz.caps"
         trap 'halt; say idle; exit 0' TERM INT
         while :; do
+          if [ -f "$$C/fwjob.env" ]; then fw; fi
           if [ -f "$$C/zigbee.env" ]; then
             n="$$(cksum <"$$C/zigbee.env")"
             if [ -n "$$p" ] && dead "$$p"; then wait "$$p"; say exit "$$?"; p=""; sleep 8; fi
@@ -289,9 +313,9 @@ services:
                 ttyACM*:166|ttyUSB*:188|ttyAMA*:204)
                   rm -f "/dev/$$dv"
                   if mknod "/dev/$$dv" c $$mm && chgrp dialout "/dev/$$dv" && chmod 660 "/dev/$$dv"; then
-                    DECONZ_DEVICE="/dev/$$dv" DECONZ_BAUDRATE="$${bd:-0}" /start.sh & p=$$!; say running "$$dv"
-                  else say wait mknod; fi ;;
-                *) say wait invalid ;;
+                    fd="$$dv"; DECONZ_DEVICE="/dev/$$dv" DECONZ_BAUDRATE="$${bd:-0}" /start.sh & p=$$!; say running "$$dv"
+                  else fd=""; say wait mknod; fi ;;
+                *) fd=""; say wait invalid ;;
               esac
             else say "$$st" "$$dt"; fi
           else
