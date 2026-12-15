@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.351.0] — 2026-12-15
+
+### Features
+- „Im Smart Home einbinden“ verbindet das Gateway mit einem Klick (#641)
+
+---
+
 ## [1.350.1] — 2026-12-15
 
 ### Features

@@ -115,10 +115,19 @@ Docker/Synology).
 | Proxmox (LXC, nativ) | derselbe Skript-Aufruf direkt aus dem Dienst; nur der LXC; lief sshd schon, bleibt seine globale Konfiguration |
 | Docker / Synology | keine Fähigkeit; „Schlüsselzeile kopieren“ oder „Einmalig mit Passwort einrichten“ (`manual.js`) |
 
+Ohne Fähigkeit steht ein Pi oder Proxmox-LXC auf `mode: 'update'`; `view().update.reason` sagt, was hilft
+(`gateway.js` `updateReason`, ab `MIN_VERSION` 1.60.0):
+
+- `gateway` – die Gateway-Version ist älter: das nächste Gateway-Update bringt die Funktion („Update nötig“).
+- `image` – ein Pi, dessen Image älter ist (oder ein aktuelles Gateway ohne die Fähigkeit): Path-Unit und Skript
+  gehören zum Pi-Image, das Auto-Update erneuert nur die Container. Nur ein neu geflashtes Image hilft
+  („Neues Pi-Image nötig“, Handbuch 6.5); Einschalten antwortet `409 image_outdated`.
+
 ## Tests
 
 - Server: `tests/gateway_ssh.test.js` (Schlüssel, Nichtherausgabe in API/Log/Aktivität, nur Admins, Re-Auth,
   Config-Pull, Host-Key-Pin, Terminal gegen einen ssh2-Server, Leerlauf, Rotation, Widerruf, Docker/Synology),
-  `tests/gateway_ssh_kit.test.js` (Karten-Logik, Seiten, Texte), Browser-Szenario `gatewayssh`.
+  `tests/gateway_ssh_kit.test.js` (Karten-Logik, Seiten, Texte), `tests/gateway_ssh_update_reason.test.js` (Update oder
+  neues Pi-Image), Browser-Szenario `gatewayssh`.
 - Gateway: `tests/ssh_remote.test.js`, `rpi/tests/test-gatecontrol-ssh.sh`, `tests/live/ssh-live.sh` (echter sshd
   im Netz-Namensraum: Anmeldung nur vom Hub, sshd nur auf der VPN-Adresse, keine Weiterleitung).
