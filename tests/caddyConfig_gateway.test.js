@@ -107,9 +107,12 @@ describe('caddyConfig: gateway-typed routes', () => {
     }];
     const config = buildCaddyConfig(routes);
     const tls = config.apps.tls;
-    assert.ok(tls && tls.certificates && tls.certificates.automate.includes('vault.example.com'), 'terminated L4 name must be automated');
-    assert.ok(!tls.certificates.automate.includes('off.example.com'), 'disabled entry gets no certificate');
-    assert.ok(tls.automation.policies.some((p) => (p.subjects || []).includes('vault.example.com')), 'and covered by the ACME policy');
+    // exact host lists (no substring tests on host names)
+    assert.ok(tls && tls.certificates, 'certificates block');
+    assert.deepEqual(tls.certificates.automate, ['vault.example.com'], 'terminated L4 name automated, the disabled entry not');
+    const subjects = tls.automation.policies.flatMap((p) => p.subjects || []);
+    assert.equal(subjects.filter((h) => h === 'vault.example.com').length, 1, 'and covered by the ACME policy');
+    assert.equal(subjects.filter((h) => h === 'off.example.com').length, 0, 'disabled entry in no policy');
   });
 
   it('gateway-typed HTTP route gets @id field for Admin-API patches', () => {
