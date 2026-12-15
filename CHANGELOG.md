@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.351.1] — 2026-12-15
+
+### Fixes
+- „Neues Pi-Image nötig“ statt falschem Update-Versprechen bei der SSH-Fernwartung (#642)
+
+---
+
 ## [1.351.0] — 2026-12-15
 
 ### Features
