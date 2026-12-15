@@ -148,6 +148,17 @@ function safeReturnTo(v) {
   return /^\/portal(?:[/?#]|$)/.test(p) ? p : null;
 }
 
+// The one admin page a login may return to: „Im Smart Home einbinden“ from a
+// gateway's status page in its home network (/gateways#gw/<id>/radio/smarthome).
+// The fragment never reaches the server on its own — the login page copies it
+// into the form (login.njk). The target is rebuilt from the number, so request
+// text never chooses the path; anything else → null.
+const GATEWAY_LINK_RE = /^\/gateways#gw\/([1-9][0-9]{0,8})\/radio\/smarthome$/;
+function safeGatewayLink(v) {
+  const m = typeof v === 'string' ? GATEWAY_LINK_RE.exec(v) : null;
+  return m ? `/gateways#gw/${Number(m[1])}/radio/smarthome` : null;
+}
+
 // Paths below /api/v1 that a session WITHOUT the admin role may still use:
 // its own profile, password, language, 2FA and portal PIN, the session probe
 // and the own devices (/api/v1/me/*, always scoped to the session's own
@@ -222,4 +233,4 @@ function homeFor(user) {
   return user && user.role === 'admin' ? '/dashboard' : '/profile';
 }
 
-module.exports = { requireAuth, requireAdmin, requireAdminSession, guestOnly, safeReturnTo, SELF_SERVICE_PATHS, extractToken, isAdminSession, sessionAllowed, homeFor };
+module.exports = { requireAuth, requireAdmin, requireAdminSession, guestOnly, safeReturnTo, safeGatewayLink, SELF_SERVICE_PATHS, extractToken, isAdminSession, sessionAllowed, homeFor };

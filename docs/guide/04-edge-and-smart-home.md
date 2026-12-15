@@ -180,6 +180,15 @@ updated. The same works in the tab “Radio” of the gateway, where you also sw
 Zigbee on and off and pair devices
 ([chapter 5](05-features.md#radio-zigbee-bluetooth-thread)).
 
+**From the status page of the gateway.** If you open the page of the gateway in
+the home network (`http://<address of the gateway>:8642`), “Services on this
+gateway” shows “Open Phoscon” for Zigbee and – as long as the gateway is not in
+Smart Home yet – “Add to Smart Home ↗”. The button opens GateControl at the right
+gateway in the tab “Radio”; after you sign in, GateControl asks once and adds it
+after you confirm. The page in the home network changes nothing by itself. While
+Phoscon still has its factory password, it shows a yellow hint to set one – do
+that the first time you open Phoscon.
+
 **If it does not work**, the message says why:
 
 - *deCONZ did not give GateControl a key* – older gateways do not open deCONZ by

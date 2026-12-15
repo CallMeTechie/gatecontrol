@@ -8,7 +8,13 @@ const config = require('../../config/default');
 const logger = require('../utils/logger');
 const lockout = require('../services/lockout');
 const activity = require('../services/activity');
-const { safeReturnTo, homeFor } = require('../middleware/auth');
+const { safeReturnTo: portalReturnTo, safeGatewayLink, homeFor } = require('../middleware/auth');
+
+// returnTo of a login: the portal (middleware/auth.safeReturnTo) or the one gateway link of the
+// status page in the home network (safeGatewayLink); anything else → null.
+function safeReturnTo(v) {
+  return portalReturnTo(v) || safeGatewayLink(v);
+}
 const usersService = require('../services/users');
 const argon2Options = require('../utils/argon2Options');
 const twoFactor = require('../services/adminTwoFactor');
@@ -124,7 +130,10 @@ function enterPendingPwChange(req, res, pending, done) {
  */
 const PORTAL_PREFIX = '/portal';
 function postLoginTarget(returnTo, user) {
-  const safe = safeReturnTo(returnTo);
+  // „Im Smart Home einbinden“ from a gateway's status page: only an administrator goes there
+  const gw = safeGatewayLink(returnTo);
+  if (gw) return user && user.role === 'admin' ? gw : homeFor(user);
+  const safe = portalReturnTo(returnTo);
   if (!safe || !safe.startsWith(PORTAL_PREFIX)) return homeFor(user);
   const rest = safe.slice(PORTAL_PREFIX.length);
   if (rest && !/^[/?#]/.test(rest)) return homeFor(user);

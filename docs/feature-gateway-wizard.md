@@ -119,6 +119,29 @@ authentifizieren“), `smarthome_unreachable`, `smarthome_failed`. Route und Zuw
 stehen – ein zweiter Klick ist idempotent. „Phoscon öffnen“ erscheint nur, wenn diese Route existiert,
 sonst der Hinweis `http://<hostname>:8090` im Heimnetz.
 
+### Von der Statusseite des Gateways im Heimnetz
+
+Die Statusseite des Gateways (Port 8642, ohne Anmeldung) zeigt bei Zigbee mit deCONZ den Knopf
+„Im Smart Home einbinden ↗“ – nur einen Link nach `/gateways#gw/<id>/radio/smarthome`, dort löst er
+nichts aus. GateControl bietet ihn im Config-Pull an (`features.setup_page.smarthome: true`), nur für
+Gateways mit der Capability `setup-page-smarthome`, bei eingeschalteter Statusseite und solange
+`gatewayWizard.smarthomeOffer` gilt: Smart-Home-Plugin installiert, eingeschaltet, mit Zugriffsziel,
+Zigbee mit deCONZ (nicht aus) und die deCONZ-Route dieses Gateways dort noch nicht zugewiesen. So
+ändert sich der Hash nur bei diesen Gateways.
+
+Der Link öffnet das Gateway im Reiter „Funk“ (`gateways.js` ersetzt die Adresse sofort durch
+`#gw/<id>/radio`) und fragt einmal mit Bestätigung, ob eingebunden werden soll
+(`gateway-radio.js` `request`/`runPending`, Entscheidung `gateway-radio-kit.deeplinkStep`:
+`install` | `z2m` | `already` | `not_running` | `confirm`). Erst nach „Im Smart Home einbinden“ im
+Dialog geht `POST …/smarthome` – ein fremder Link kann höchstens die Frage öffnen.
+
+Ohne Sitzung leitet GateControl auf `/login` um; das Fragment bleibt dabei im Browser. Die
+Anmeldeseite trägt genau dieses Muster in `returnTo` ein (`login.njk`), der Server prüft es
+(`middleware/auth.safeGatewayLink`: nur `/gateways#gw/<Zahl>/radio/smarthome`, aus der Zahl neu
+gebaut) und schickt nach Passwort, Passkey, zweitem Faktor oder neuem Passwort dorthin zurück – nur
+Administratoren, alle anderen auf ihre Startseite. Anmeldung über einen Verzeichnisdienst (SSO) nimmt
+das Fragment nicht mit.
+
 ## Gateway-Seite und Peers
 
 - Knopf „Gateway hinzufügen“ (`#add`), Karten „wartet auf ersten Start“ mit „Einrichtung

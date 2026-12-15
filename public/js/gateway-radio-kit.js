@@ -13,6 +13,8 @@
 //   badge(d)                   { tone, key, params } of the tab badge, or null (d = the features overview)
 //   rowSticks(sticks)          the names for "Gefunden: …" of the row "Funk"
 //   smarthomeLink(kind, mac)   the deep link "In Smart Home benennen"
+//   deeplinkStep(d)            #gw/<id>/radio/smarthome (status page in the home network): what the tab does —
+//                              'install' | 'z2m' | 'already' | 'not_running' | 'confirm' (d = the tab's data)
 //   stackFor(stick)            'deconz' | 'zigbee2mqtt' | 'thread' | null — what fits a stick best
 //   stickHint(stick, stack)    { key } of "Dieser Stick passt zu zigbee2mqtt" … or null
 //   smallBoard(gateway)        Pi 3 / Zero (≤ 1 GB): hint before zigbee2mqtt / Thread (never a ban)
@@ -158,6 +160,16 @@
     return out;
   }
 
+  /** „Im Smart Home einbinden“ from the gateway's status page: only 'confirm' leads to the question (never straight to the action). */
+  function deeplinkStep(d) {
+    const sh = (d && d.smarthome) || {};
+    if (!sh.installed) return 'install';
+    if (((d.settings && d.settings.stack) || 'deconz') === 'zigbee2mqtt') return 'z2m';
+    if (sh.assigned) return 'already';
+    const z = (d.radio && d.radio.zigbee) || {};
+    return z.state === 'running' ? 'confirm' : 'not_running';
+  }
+
   return { zigbeeTone, zigbeeText, bleTone, valueParts, sensorTags, secondsLeft, sinceMinutes, badge, rowSticks, smarthomeLink, stackFor, stickHint, smallBoard, threadTone, keyTone, matterReady, validKey,
-    stickHintKeys, STICK_CHOICES, SMARTHOME };
+    stickHintKeys, deeplinkStep, STICK_CHOICES, SMARTHOME };
 });
