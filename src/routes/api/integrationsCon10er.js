@@ -99,13 +99,13 @@ router.get('/info', handle(async (req, res) => {
     const h = String(req.get('X-Con10er-Installation') || '').trim().toLowerCase();
     if (con10er.isUuid(h)) installationId = h;
   }
-  res.json({ ok: true, ...(await con10er.info(installationId)) });
+  res.json({ ok: true, ...(await con10er.info(installationId, it.tokenId)) });
 }));
 
 router.use(requireInstallation);
 
 router.get('/gateways', handle(async (req, res) => {
-  res.json({ ok: true, gateways: con10er.listGateways(req.installationId) });
+  res.json({ ok: true, gateways: await con10er.listGateways(req.installationId) });
 }));
 
 router.post('/gateways', handle(async (req, res) => {
@@ -121,6 +121,14 @@ router.patch('/gateways/:id', handle(async (req, res) => {
 router.delete('/gateways/:id', handle(async (req, res) => {
   const out = await con10er.deleteGateway(req.installationId, req.params.id);
   res.json({ ok: true, ...out });
+}));
+
+router.post('/gateways/:id/check', handle(async (req, res) => {
+  const out = await con10er.checkGateway(req.installationId, req.params.id);
+  if (out.status === 503) {
+    return res.status(503).json({ ok: false, error: { code: 'gateway_offline', message: 'the gateway does not answer' }, ...out.body });
+  }
+  res.json({ ok: true, ...out.body });
 }));
 
 router.put('/routes', handle(async (req, res) => {

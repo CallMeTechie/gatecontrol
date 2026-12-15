@@ -62,6 +62,35 @@ function _mgmtConn(row) {
   };
 }
 
+/**
+ * GET /api/status of a gateway's management API along its transport, for the
+ * check of CON10ER (contract §10.3). → { ok, latency_ms, error } — never throws.
+ */
+function mgmtStatus(peerId, timeoutMs = 10000) {
+  const row = getDb().prepare(`
+    SELECT p.allowed_ips, gm.transport, gm.endpoint_host, gm.endpoint_port, gm.local_address, gm.api_port, gm.push_token_encrypted
+    FROM gateway_meta gm JOIN peers p ON p.id = gm.peer_id WHERE gm.peer_id = ?`).get(peerId);
+  if (!row) return Promise.resolve({ ok: false, latency_ms: null, error: 'not_a_gateway' });
+  const pushToken = _decryptPushToken(row.push_token_encrypted, peerId);
+  if (!pushToken) return Promise.resolve({ ok: false, latency_ms: null, error: 'no_gateway_token' });
+  const conn = _mgmtConn(row);
+  if (!conn.ep) return Promise.resolve({ ok: false, latency_ms: null, error: 'no_address' });
+  const t0 = Date.now();
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (v) => { if (done) return; done = true; clearTimeout(timer); resolve(v); };
+    const req = conn.request({ path: '/api/status', method: 'GET', timeout: timeoutMs, headers: { 'X-Gateway-Token': pushToken } }, (res) => {
+      res.resume();
+      res.on('end', () => finish({ ok: res.statusCode === 200, latency_ms: Date.now() - t0, error: res.statusCode === 200 ? null : 'http_' + res.statusCode }));
+      res.on('error', () => finish({ ok: false, latency_ms: null, error: 'connection_lost' }));
+    });
+    const timer = setTimeout(() => { req.destroy(); finish({ ok: false, latency_ms: null, error: 'timeout' }); }, timeoutMs);
+    req.on('error', (err) => finish({ ok: false, latency_ms: null, error: err.code || err.message }));
+    req.on('timeout', () => { req.destroy(); finish({ ok: false, latency_ms: null, error: 'timeout' }); });
+    req.end();
+  });
+}
+
 function _deadRequest(message = 'gateway has no address for its transport') {
   const { EventEmitter } = require('node:events');
   const req = new EventEmitter();
@@ -1199,6 +1228,9 @@ function buildContainerEnvContent(row, apiToken, pushToken) {
     `GC_GATEWAY_TOKEN=${pushToken}`,
     `GC_PROFILE=container`,
     `GC_TRANSPORT=${transport}`,
+    // the name of the gateway for its probe answer (probe.gw.internal, contract §10.3);
+    // peer names are [A-Za-z0-9 ._-], nothing that could break the env file
+    `GC_GATEWAY_NAME=${String(row.name || '').replace(/[^A-Za-z0-9 ._-]/g, '')}`,
     `GC_PROXY_PORT=${row.proxy_port || 8080}`,
     `GC_API_PORT=${row.api_port}`,
     `GC_HEARTBEAT_INTERVAL_S=30`,
@@ -1919,6 +1951,7 @@ module.exports = {
   notifyWol,
   notifyLanScan,
   mgmtCall,
+  mgmtStatus,
   mgmtStream,
   mgmtRequest,
   mgmtBinary,

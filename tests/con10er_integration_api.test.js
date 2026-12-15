@@ -144,7 +144,12 @@ describe('authentication, scope and binding', () => {
     assert.equal(b.api_level_min, 1);
     assert.equal(b.installation_id, INST_A);
     assert.equal(b.public_ipv4, '203.0.113.5');
-    assert.deepEqual(b.capabilities, ['transport-tunnel', 'transport-direct', 'transport-local', 'path-routes']);
+    assert.deepEqual(b.capabilities, ['transport-tunnel', 'transport-direct', 'transport-local', 'path-routes', 'con10er-v0.2']);
+    // contract §10.1: the calling token
+    assert.equal(b.token.scope, 'integration');
+    assert.equal(b.token.created_by, 'admin');
+    assert.match(b.token.created_at, /^\d{4}-\d\d-\d\dT/);
+    assert.ok(b.token.last_used_at === null || /T/.test(b.token.last_used_at));
     assert.deepEqual(Object.keys(b.license.http_routes).sort(), ['limit', 'used']);
     assert.equal(b.license.gateway_peers.limit, -1);
   });
@@ -222,6 +227,7 @@ describe('gateways', () => {
     assert.match(env, /^GC_PROFILE=container$/m);
     assert.match(env, /^GC_TRANSPORT=direct$/m);
     assert.match(env, /^GC_DIRECT_PORT=8443$/m);
+    assert.match(env, /^GC_GATEWAY_NAME=srv-vps$/m);
     assert.match(env, /^GC_API_TOKEN=gc_gw_[0-9a-f]+$/m);
     assert.doesNotMatch(env, /WG_PRIVATE_KEY|GC_TUNNEL_IP/);
     const local = (await pair(await codeOf(gwLocal))).body.envContent;
@@ -655,6 +661,132 @@ describe('domain check of managed routes', () => {
     assert.equal(st['d-2'].status, 'error');
     assert.equal(st['d-2'].error.code, 'invalid');
     assert.equal(st['d-2'].error.field, 'domain');
+  });
+});
+
+describe('contract V0.2', () => {
+  const routesOf = async () => (await call('get', tokA, '/routes', INST_A)).body.routes.map(({ id, tls, ui_url, protection, ...s }) => s);
+  const put = async (routes) => (await call('put', tokFull, '/routes?skip_dns_check=1', INST_A, { routes })).body;
+
+  test('requests_per_minute: null without access log, the 5-minute mean with one', async () => {
+    const logFile = require('../src/services/accessLog').LOG_FILE;
+    fs.rmSync(logFile, { force: true });
+    let g = (await call('get', tokA, '/gateways', INST_A)).body.gateways.find((x) => x.id === gwTunnel);
+    assert.equal(g.requests_per_minute, null);
+    fs.mkdirSync(require('node:path').dirname(logFile), { recursive: true });
+    const now = Date.now() / 1000;
+    const line = (host, ts) => JSON.stringify({ ts, status: 200, duration: 0.01, request: { host, uri: '/', method: 'GET', remote_ip: '198.51.100.1' } });
+    const lines = [line('shop.example.de', now - 3600)];  // older than 5 minutes (the log is in time order)
+    for (let i = 0; i < 10; i++) lines.push(line('shop.example.de', now - 30));
+    lines.push(line('blog.example.de', now - 10));       // another gateway
+    lines.push(line('manual.example.de', now - 10));     // not managed
+    fs.writeFileSync(logFile, lines.join('\n') + '\n');
+    const gws = (await call('get', tokA, '/gateways', INST_A)).body.gateways;
+    assert.equal(gws.find((x) => x.id === gwTunnel).requests_per_minute, 2);
+    assert.equal(gws.find((x) => x.id === gwDirect).requests_per_minute, 0.2);
+  });
+
+  test('http.waf: set on create and when CON10ER changes it; without licence applied with a hint', async () => {
+    const license = require('../src/services/license');
+    license._overrideForTest({ waf: true });
+    let cur = await routesOf();
+    let out = await put([...cur, spec('w-1', 'waf.example.de', gwTunnel, { http: { waf: true } })]);
+    const w1 = out.results.find((x) => x.external_ref === 'w-1');
+    assert.equal(w1.status, 'applied', JSON.stringify(w1));
+    assert.equal(w1.error, null);
+    assert.equal(db.prepare('SELECT waf_enabled FROM routes WHERE id = ?').get(w1.id).waf_enabled, 1);
+    // an admin switches it off in GateControl; the unchanged spec keeps that
+    db.prepare('UPDATE routes SET waf_enabled = 0 WHERE id = ?').run(w1.id);
+    cur = await routesOf();
+    const sent = cur.map((x) => (x.external_ref === 'w-1' ? { ...x, http: { ...x.http, waf: true } } : x));
+    out = await put(sent);
+    assert.equal(out.results.find((x) => x.external_ref === 'w-1').status, 'unchanged');
+    assert.equal(db.prepare('SELECT waf_enabled FROM routes WHERE id = ?').get(w1.id).waf_enabled, 0);
+    // other specs without waf stay unchanged after the update
+    assert.ok(out.results.filter((x) => x.external_ref !== 'w-1').every((x) => x.status === 'unchanged'));
+    license._overrideForTest({ waf: false });
+    out = await put([...sent, spec('w-2', 'waf2.example.de', gwTunnel, { http: { waf: true } })]);
+    const w2 = out.results.find((x) => x.external_ref === 'w-2');
+    assert.equal(w2.status, 'applied');
+    assert.deepEqual({ code: w2.error.code, field: w2.error.field }, { code: 'license_limit', field: 'waf' });
+    assert.equal(db.prepare('SELECT waf_enabled FROM routes WHERE id = ?').get(w2.id).waf_enabled, 0);
+    license._overrideForTest({ waf: true });
+  });
+
+  test('l4.tls terminate: SNI shares a port, plain entry collides; Caddy terminates and dials the gateway', async () => {
+    const cur = await routesOf();
+    const t = (ref, domain, port, tls, gw = gwDirect) => ({ external_ref: ref, domain, type: 'l4', gateway_id: gw, enabled: true, http: null,
+      l4: { protocol: 'tcp', listen_port: port, target: { host: 'db.shop-prod_default', port: 5432 }, ...(tls ? { tls } : {}) } });
+    const out = await put([...cur, t('t-1', 'pg.example.de', 6543, 'terminate'), t('t-2', 'pg2.example.de', 6543, 'terminate'),
+      t('t-3', null, 6543, null), t('t-4', null, 6544, 'terminate'), t('t-5', 'pg3.example.de', 6545, 'passthrough')]);
+    const st = Object.fromEntries(out.results.map((x) => [x.external_ref, x]));
+    assert.equal(st['t-1'].status, 'applied', JSON.stringify(st['t-1']));
+    assert.equal(st['t-2'].status, 'applied', JSON.stringify(st['t-2']));
+    assert.equal(st['t-3'].error.code, 'conflict_port');
+    assert.equal(st['t-4'].error.field, 'domain');
+    assert.equal(st['t-5'].error.field, 'l4.tls');
+    assert.ok(['pending', 'valid', 'error', 'paused'].includes(st['t-1'].tls.status));
+    assert.equal(db.prepare('SELECT l4_tls_mode FROM routes WHERE id = ?').get(st['t-1'].id).l4_tls_mode, 'terminate');
+    const got = (await call('get', tokA, '/routes', INST_A)).body.routes.find((x) => x.external_ref === 't-1');
+    assert.equal(got.l4.tls, 'terminate');
+    const cfg = require('../src/services/caddyConfig').buildCaddyConfig();
+    const srv = Object.values(cfg.apps.layer4.servers).find((x) => x.listen.includes('tcp/:6543'));
+    const r = srv.routes.find((x) => JSON.stringify(x.match || []).includes('pg.example.de'));
+    assert.equal(r.handle[0].handler, 'tls');
+    assert.equal(r.handle[1].upstreams[0].tls.server_name, 'l4-' + st['t-1'].id + '.gw.internal');
+    assert.ok(require('../src/services/con10er').certificates(INST_A).some((c) => c.domain === 'pg.example.de'));
+  });
+
+  describe('POST /gateways/:id/check', () => {
+    let server, pushToken, seenCn = null;
+    before(async () => {
+      const os = require('node:os');
+      const tmp = fs.mkdtempSync(require('node:path').join(os.tmpdir(), 'gc-gwsrv-'));
+      const keyFile = require('node:path').join(tmp, 'k.pem');
+      execFileSync('openssl', ['ecparam', '-genkey', '-name', 'prime256v1', '-noout', '-out', keyFile]);
+      const csr = execFileSync('openssl', ['req', '-new', '-key', keyFile, '-subj', '/CN=gw']).toString();
+      const signed = require('../src/services/gatewayCa').signGatewayCsr(gwDirect, csr);
+      pushToken = require('../src/services/gateways').rotateGatewayTokens(gwDirect).pushToken;
+      server = require('node:https').createServer({
+        key: fs.readFileSync(keyFile), cert: signed.cert, ca: signed.ca, requestCert: true, rejectUnauthorized: true, minVersion: 'TLSv1.3',
+      }, (req, res) => {
+        seenCn = req.socket.getPeerCertificate().subject.CN;
+        res.setHeader('Content-Type', 'application/json');
+        if (req.url === '/api/status' && req.headers['x-gateway-token'] === pushToken) return res.end(JSON.stringify({ ok: true }));
+        if (req.headers.host === 'probe.gw.internal') return res.end(JSON.stringify({ ok: true, gateway: 'srv-vps' }));
+        res.statusCode = 404; res.end('{}');
+      });
+      await new Promise((r) => server.listen(0, '127.0.0.1', r));
+      db.prepare("UPDATE gateway_meta SET endpoint_host = '127.0.0.1', endpoint_port = ? WHERE peer_id = ?").run(server.address().port, gwDirect);
+      fs.rmSync(tmp, { recursive: true, force: true });
+    });
+    after(() => new Promise((r) => server.close(r)));
+
+    test('direct: status, TLS handshake and probe over mTLS', async () => {
+      const r = await call('post', tokA, '/gateways/' + gwDirect + '/check', INST_A);
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      assert.equal(r.body.ok, true);
+      assert.equal(r.body.gc_to_gateway.ok, true);
+      assert.ok(Number.isInteger(r.body.gc_to_gateway.latency_ms));
+      assert.deepEqual(r.body.port_reachable, { ok: true, error: null });
+      assert.deepEqual(r.body.probe, { ok: true, status: 200, error: null });
+      assert.equal(seenCn, 'gatecontrol');
+    });
+
+    test('offline: 503 gateway_offline with the object; another installation gets 404', async () => {
+      db.prepare("UPDATE gateway_meta SET endpoint_port = 1 WHERE peer_id = ?").run(gwDirect);
+      const r = await call('post', tokA, '/gateways/' + gwDirect + '/check', INST_A);
+      assert.equal(r.status, 503);
+      assert.equal(r.body.error.code, 'gateway_offline');
+      assert.equal(r.body.gc_to_gateway.ok, false);
+      assert.equal(r.body.port_reachable.ok, false);
+      assert.equal(r.body.probe.ok, false);
+      assert.equal((await call('post', tokB, '/gateways/' + gwDirect + '/check', INST_B)).status, 404);
+      // tunnel: no port check
+      const t = await call('post', tokA, '/gateways/' + gwTunnel + '/check', INST_A);
+      assert.equal(t.body.port_reachable, null);
+      db.prepare("UPDATE gateway_meta SET endpoint_host = '198.51.100.44', endpoint_port = 8443 WHERE peer_id = ?").run(gwDirect);
+    });
   });
 });
 

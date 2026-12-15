@@ -214,6 +214,7 @@ Prüft synchron die Richtung GateControl → Gateway, mit Timeout 10 s. Die Antw
 - `port_reachable`: nur bei direct, nämlich ob ein TLS-Handshake auf `endpoint.host:port` von GateControl aus gelingt. Bei anderen Modi `null`.
 - `probe`: Das Gateway beantwortet eine Probe-Anfrage auf seinem HTTP-Proxy mit dem Host-Header `probe.gw.internal`, und zwar ohne Weiterleitung, Antwort `200 {"ok":true,"gateway":"<name>"}`. GateControl ruft sie über denselben Weg wie echte Routen ab (Caddy-Upstream bzw. `http.gw.internal`). Damit sind Datenweg und Zertifikat des Gateways geprüft, ohne dass eine öffentliche Route nötig ist.
 - Gateway offline → `503 gateway_offline`, aber trotzdem mit dem Objekt (Felder `ok:false`).
+- Präzisierung: Beim Koppeln mit `profile: container` schreibt GateControl zusätzlich `GC_GATEWAY_NAME=<Gateway-Name>` in die `gateway.env`. Die Probe-Antwort (`"gateway":"<name>"`) nimmt diesen Wert, ohne ihn den Rechnernamen.
 
 ### 10.4 RouteSpec: WAF und TLS für L4
 - `http.waf` (bool, optional): Wie bei `route_login` setzt GateControl `waf_enabled` nur **beim Anlegen** und wenn CON10ER den Wert ändert. Ohne die Lizenz `waf` gilt `status:"applied"` mit dem Hinweis `error:{"code":"license_limit","field":"waf"}` und die Route ohne WAF (kein Fehler für die Route selbst).

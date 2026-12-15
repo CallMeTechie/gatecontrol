@@ -25,7 +25,10 @@ const routePaths = require('./routePaths');
 
 const API_LEVEL = 1;
 const API_LEVEL_MIN = 1;
-const CAPABILITIES = ['transport-tunnel', 'transport-direct', 'transport-local', 'path-routes'];
+// con10er-v0.2: the additions of contract §10 (info.token, requests_per_minute, check, http.waf, l4.tls)
+const CAPABILITIES = ['transport-tunnel', 'transport-direct', 'transport-local', 'path-routes', 'con10er-v0.2'];
+const RPM_WINDOW_MS = 5 * 60 * 1000;
+const CHECK_TIMEOUT_MS = 10 * 1000;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const REF_RE = /^[A-Za-z0-9._:-]{1,128}$/;
 const HOST_RE = /^[a-zA-Z0-9._-]{1,253}$/;
@@ -107,8 +110,28 @@ function limitInfo(key, used) {
   return { used, limit: license.getFeatureLimit(key) };
 }
 
+/** contract §10.1: the calling token → { created_at, created_by, scope, last_used_at } or null */
+function tokenInfo(tokenId) {
+  if (tokenId == null) return null;
+  const row = getDb().prepare('SELECT created_at, last_used_at, user_id, scopes FROM api_tokens WHERE id = ?').get(tokenId);
+  if (!row) return null;
+  let scopes = [];
+  try { scopes = JSON.parse(row.scopes) || []; } catch { scopes = []; }
+  let createdBy = 'admin';
+  if (row.user_id != null) {
+    const u = getDb().prepare('SELECT username FROM users WHERE id = ?').get(row.user_id);
+    if (u && u.username) createdBy = u.username;
+  }
+  return {
+    created_at: sqlIso(row.created_at),
+    created_by: createdBy,
+    scope: scopes.includes('integration') ? 'integration' : (scopes.includes('full-access') ? 'full-access' : null),
+    last_used_at: sqlIso(row.last_used_at),
+  };
+}
+
 /** GET /info */
-async function info(installationId) {
+async function info(installationId, tokenId = null) {
   const license = require('./license');
   const db = getDb();
   let ips = { v4: null, v6: null };
@@ -140,6 +163,7 @@ async function info(installationId) {
     capabilities: CAPABILITIES.slice(),
     acme: { email: acmeEmail || null, staging: /staging/i.test(acmeCa) },
     ui_url: baseUrl(),
+    token: tokenInfo(tokenId),
   };
 }
 
@@ -158,7 +182,7 @@ function gatewayRow(installationId, id) {
   return getDb().prepare(GW_SELECT + ' AND p.id = ?').get(installationId, n) || null;
 }
 
-function formatGateway(row) {
+function formatGateway(row, rpm) {
   const gateways = require('./gateways');
   const tel = gateways.containerTelemetry(row.last_health);
   const routeCount = getDb().prepare("SELECT COUNT(*) AS n FROM routes WHERE target_kind = 'gateway' AND target_peer_id = ?").get(row.id).n;
@@ -183,11 +207,59 @@ function formatGateway(row) {
     route_count: routeCount,
     config_hash: hash,
     cert_not_after: row.cert_not_after || null,
+    // contract §10.2: mean of the last 5 minutes from the access log, null without a log
+    requests_per_minute: rpm === undefined ? null : rpm,
   };
 }
 
-function listGateways(installationId) {
-  return getDb().prepare(GW_SELECT + ' ORDER BY p.id').all(installationId).map(formatGateway);
+/** sqlite datetime ('YYYY-MM-DD HH:MM:SS', UTC) or ISO → ISO, else null. */
+function sqlIso(v) {
+  if (!v) return null;
+  const s = String(v);
+  const ms = Date.parse(s.includes('T') ? s : s.replace(' ', 'T') + 'Z');
+  return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
+}
+
+/**
+ * Requests per minute per gateway (contract §10.2): entries of Caddy's
+ * access.log in the last 5 minutes for the domains of this installation's
+ * routes on each gateway, / 5. → Map(peerId → number | null); null for every
+ * gateway when there is no access log.
+ */
+async function requestsPerMinute(installationId, peerIds) {
+  const accessLog = require('./accessLog');
+  const out = new Map(peerIds.map((id) => [id, null]));
+  if (!require('node:fs').existsSync(accessLog.LOG_FILE)) return out;
+  for (const id of peerIds) out.set(id, 0);
+  const peerOf = new Map();
+  for (const r of getDb().prepare("SELECT domain, target_peer_id FROM routes WHERE managed_by = ? AND domain IS NOT NULL AND domain != ''").all(installationId)) {
+    if (out.has(r.target_peer_id)) peerOf.set(String(r.domain).toLowerCase(), r.target_peer_id);
+  }
+  const counts = new Map();
+  if (peerOf.size) {
+    let all = [];
+    try { all = await accessLog.entries(); } catch (err) { logger.debug({ err: err.message }, 'con10er: access log unreadable'); return new Map(peerIds.map((id) => [id, null])); }
+    const since = Date.now() - RPM_WINDOW_MS;
+    for (let i = all.length - 1; i >= 0; i--) {
+      const e = all[i];
+      if (e.ts < since) break;
+      const pid = peerOf.get(String(e.host || '').toLowerCase().replace(/:\d+$/, ''));
+      if (pid != null) counts.set(pid, (counts.get(pid) || 0) + 1);
+    }
+  }
+  for (const id of peerIds) out.set(id, Math.round(((counts.get(id) || 0) / 5) * 10) / 10);
+  return out;
+}
+
+async function formatGatewayWithRpm(installationId, row) {
+  const rpm = await requestsPerMinute(installationId, [row.id]);
+  return formatGateway(row, rpm.get(row.id));
+}
+
+async function listGateways(installationId) {
+  const rows = getDb().prepare(GW_SELECT + ' ORDER BY p.id').all(installationId);
+  const rpm = await requestsPerMinute(installationId, rows.map((r) => r.id));
+  return rows.map((r) => formatGateway(r, rpm.get(r.id)));
 }
 
 function parseTransport(v, field = 'transport') {
@@ -229,7 +301,7 @@ async function createGateway(installationId, body) {
   const b = body || {};
   if (typeof b.external_ref !== 'string' || !REF_RE.test(b.external_ref)) throw bad('external_ref must match [A-Za-z0-9._:-]{1,128}', 'external_ref');
   const existing = getDb().prepare(GW_SELECT + ' AND gm.external_ref = ?').get(installationId, b.external_ref);
-  if (existing) return { status: 200, gateway: formatGateway(existing), pairing: pairingOut(existing.id) };
+  if (existing) return { status: 200, gateway: await formatGatewayWithRpm(installationId, existing), pairing: pairingOut(existing.id) };
 
   const transport = parseTransport(b.transport === undefined ? 'tunnel' : b.transport);
   const endpoint = transport === 'direct' ? parseEndpoint(b.endpoint) : null;
@@ -255,7 +327,7 @@ async function createGateway(installationId, body) {
       source: 'api', severity: 'info', details: { peerId: created.peer.id, installation_id: installationId, external_ref: b.external_ref, transport },
     });
   } catch { /* best effort */ }
-  return { status: 201, gateway: formatGateway(gatewayRow(installationId, created.peer.id)), pairing: pairingOut(created.peer.id) };
+  return { status: 201, gateway: await formatGatewayWithRpm(installationId, gatewayRow(installationId, created.peer.id)), pairing: pairingOut(created.peer.id) };
 }
 
 function notFound(what = 'gateway') { return new IntegrationError(404, 'not_found', what + ' not found'); }
@@ -315,7 +387,79 @@ async function patchGateway(installationId, id, body) {
     try { await require('./caddyConfig').syncToCaddy(); } catch (err) { logger.warn({ err: err.message, peerId: row.id }, 'Caddy sync after a gateway transport change failed'); }
   }
   require('./gateways').notifyConfigChanged(row.id).catch(() => {});
-  return { gateway: formatGateway(gatewayRow(installationId, row.id)), ...(pairing ? { pairing } : {}) };
+  return { gateway: await formatGatewayWithRpm(installationId, gatewayRow(installationId, row.id)), ...(pairing ? { pairing } : {}) };
+}
+
+/** Direct transport: does a TLS handshake (mTLS, SNI api.gw.internal) to endpoint host:port succeed? */
+function tlsHandshake(ep, timeoutMs) {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (v) => { if (done) return; done = true; clearTimeout(timer); try { sock.destroy(); } catch { /* gone */ } resolve(v); };
+    let sock;
+    const timer = setTimeout(() => finish({ ok: false, error: 'timeout' }), timeoutMs);
+    try {
+      const creds = require('./gatewayCa').clientCredentials();
+      sock = require('node:tls').connect({
+        host: ep.host, port: ep.port, servername: ep.tls.server_name,
+        cert: creds.cert, key: creds.key, ca: creds.ca, minVersion: 'TLSv1.3',
+      }, () => finish({ ok: true, error: null }));
+      sock.on('error', (err) => finish({ ok: false, error: err.code || err.message }));
+    } catch (err) { finish({ ok: false, error: err.message }); }
+  });
+}
+
+/** Probe through the data path (contract §10.3): Host probe.gw.internal to the proxy, as Caddy dials it. */
+function probeRequest(ep, timeoutMs) {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (v) => { if (done) return; done = true; clearTimeout(timer); resolve(v); };
+    let req;
+    const timer = setTimeout(() => { if (req) req.destroy(); finish({ ok: false, status: null, error: 'timeout' }); }, timeoutMs);
+    try {
+      const r = require('./gatewayEndpoint').requestOptions(ep, { path: '/', method: 'GET', agent: false, headers: { Host: 'probe.gw.internal', Accept: 'application/json' } });
+      req = r.mod.request(r.options, (res) => {
+        let body = '';
+        res.setEncoding('utf8');
+        res.on('data', (c) => { if (body.length < 4096) body += c; });
+        res.on('end', () => {
+          let j = null;
+          try { j = JSON.parse(body); } catch { j = null; }
+          const ok = res.statusCode === 200 && !!(j && j.ok === true);
+          finish({ ok, status: res.statusCode, error: ok ? null : (res.statusCode === 200 ? 'unexpected_body' : 'http_' + res.statusCode) });
+        });
+      });
+      req.on('error', (err) => finish({ ok: false, status: null, error: err.code || err.message }));
+      req.end();
+    } catch (err) { finish({ ok: false, status: null, error: err.message }); }
+  });
+}
+
+/**
+ * POST /gateways/:id/check (contract §10.3): GateControl → gateway, synchronous,
+ * at most 10 s, the three checks in parallel.
+ * → { status: 200|503, body: { gc_to_gateway, port_reachable, probe } }
+ */
+async function checkGateway(installationId, id) {
+  const row = gatewayRow(installationId, id);
+  if (!row) throw notFound();
+  const meta = getDb().prepare(`SELECT p.allowed_ips, gm.transport, gm.endpoint_host, gm.endpoint_port, gm.local_address, gm.proxy_port, gm.api_port
+    FROM gateway_meta gm JOIN peers p ON p.id = gm.peer_id WHERE gm.peer_id = ?`).get(row.id);
+  const { endpointOf } = require('./gatewayEndpoint');
+  const transport = meta.transport || 'tunnel';
+  const httpEp = endpointOf(meta, 'http');
+  const apiEp = endpointOf(meta, 'api');
+  const t = CHECK_TIMEOUT_MS;
+  const [status, port, probe] = await Promise.all([
+    require('./gateways').mgmtStatus(row.id, t),
+    transport === 'direct' ? (apiEp ? tlsHandshake(apiEp, t) : Promise.resolve({ ok: false, error: 'no_address' })) : Promise.resolve(null),
+    httpEp ? probeRequest(httpEp, t) : Promise.resolve({ ok: false, status: null, error: 'no_address' }),
+  ]);
+  const body = {
+    gc_to_gateway: { ok: !!status.ok, latency_ms: status.ok ? status.latency_ms : null, error: status.ok ? null : status.error },
+    port_reachable: port,
+    probe,
+  };
+  return { status: status.ok ? 200 : 503, body };
 }
 
 /** DELETE /gateways/:id — the gateway and every route of this installation that targets it. */
@@ -404,13 +548,15 @@ function normalizeSpec(raw, gwOf) {
     if (!Number.isInteger(maxBody) || maxBody < 0 || maxBody > 4096) throw bad('max_body_mb must be 0..4096', 'http.max_body_mb');
     const backendHttps = bool(h.backend_https, false, 'http.backend_https');
     const routeLogin = bool(h.route_login, false, 'http.route_login');
+    // contract §10.4: optional; only in the canonical spec when sent (older specs stay unchanged)
+    const waf = h.waf === undefined || h.waf === null ? undefined : bool(h.waf, false, 'http.waf');
     const ipAllow = ipAllowRules(h.ip_allow);
     const spec = {
       external_ref: raw.external_ref, domain, type, gateway_id: gw.id, enabled,
       http: {
         target, paths: paths.map((p) => ({ prefix: p.prefix, target: { host: p.target_host, port: p.target_port }, strip_prefix: p.strip_prefix })),
         backend_https: backendHttps, https_redirect: httpsRedirect, hsts, max_body_mb: maxBody,
-        route_login: routeLogin, ip_allow: ipAllow.map((r) => r.value),
+        route_login: routeLogin, ip_allow: ipAllow.map((r) => r.value), waf,
       },
       l4: null,
     };
@@ -422,7 +568,7 @@ function normalizeSpec(raw, gwOf) {
         https_enabled: httpsRedirect ? 1 : 0, hsts_enabled: hsts ? 1 : 0, max_body_mb: maxBody,
         backend_https: backendHttps ? 1 : 0, enabled: enabled ? 1 : 0, paths: routePaths.toColumn(paths),
       },
-      routeLogin, ipAllow,
+      routeLogin, ipAllow, waf,
     };
   }
 
@@ -436,18 +582,23 @@ function normalizeSpec(raw, gwOf) {
   if (!Number.isInteger(listen) || listen < 1 || listen > 65535) throw bad('listen_port must be 1..65535', 'l4.listen_port');
   if (isPortBlocked(listen) || EXTRA_BLOCKED_PORTS.includes(listen)) throw bad('listen_port ' + listen + ' is reserved', 'l4.listen_port');
   const target = hostTarget(l.target, 'l4.target');
+  // contract §10.4: TLS for L4 — none (default) or terminate (GateControl's own certificate, plain TCP to the gateway)
+  const tls = l.tls === undefined || l.tls === null ? 'none' : l.tls;
+  if (tls !== 'none' && tls !== 'terminate') throw bad('tls must be none or terminate', 'l4.tls');
+  if (tls === 'terminate' && protocol !== 'tcp') throw bad('tls terminate needs protocol tcp', 'l4.tls');
+  if (tls === 'terminate' && !domain) throw bad('tls terminate needs a domain', 'domain');
   const spec = {
     external_ref: raw.external_ref, domain, type, gateway_id: gw.id, enabled,
-    http: null, l4: { protocol, listen_port: listen, target },
+    http: null, l4: { protocol, listen_port: listen, target, ...(tls === 'terminate' ? { tls } : {}) },
   };
   return {
     ref: raw.external_ref, spec, gw,
     cols: {
       domain, route_type: 'l4', target_peer_id: gw.id, target_lan_host: target.host, target_lan_port: target.port,
-      target_port: target.port, l4_protocol: protocol, l4_listen_port: String(listen), l4_tls_mode: 'none',
+      target_port: target.port, l4_protocol: protocol, l4_listen_port: String(listen), l4_tls_mode: tls,
       https_enabled: 0, hsts_enabled: 0, max_body_mb: 0, backend_https: 0, enabled: enabled ? 1 : 0, paths: null,
     },
-    routeLogin: false, ipAllow: [],
+    routeLogin: false, ipAllow: [], waf: undefined,
   };
 }
 
@@ -507,8 +658,10 @@ function specOfRow(row) {
       max_body_mb: Number(row.max_body_mb) || 0,
       route_login: base.http ? !!base.http.route_login : false,
       ip_allow: base.http && Array.isArray(base.http.ip_allow) ? base.http.ip_allow : [],
+      waf: !!row.waf_enabled,
     } : null,
-    l4: type === 'l4' ? { protocol: row.l4_protocol === 'udp' ? 'udp' : 'tcp', listen_port: Number(row.l4_listen_port), target } : null,
+    l4: type === 'l4' ? { protocol: row.l4_protocol === 'udp' ? 'udp' : 'tcp', listen_port: Number(row.l4_listen_port), target,
+      tls: row.l4_tls_mode === 'terminate' ? 'terminate' : 'none' } : null,
   };
 }
 
@@ -519,7 +672,7 @@ function getRoutes(installationId) {
   return rows.map((r) => ({
     ...specOfRow(r),
     id: r.id,
-    tls: r.route_type === 'l4' ? { status: 'none', not_after: null } : tlsShape(tls.get(r.domain)),
+    tls: hasCert(r) ? tlsShape(tls.get(r.domain)) : { status: 'none', not_after: null },
     ui_url: uiUrl(r.id),
     protection: protectionOf(r),
   }));
@@ -551,17 +704,25 @@ function conflictOf(db, installationId, plan, keptIds, claimed) {
     }
   }
   if (c.route_type === 'l4') {
-    const rows = db.prepare(`SELECT id, managed_by, l4_listen_port FROM routes WHERE route_type = 'l4' AND l4_protocol = ? AND enabled = 1`).all(c.l4_protocol);
+    const rows = db.prepare(`SELECT id, managed_by, l4_listen_port, l4_tls_mode, domain FROM routes WHERE route_type = 'l4' AND l4_protocol = ? AND enabled = 1`).all(c.l4_protocol);
     const port = Number(c.l4_listen_port);
+    const sni = c.l4_tls_mode && c.l4_tls_mode !== 'none';
     const { parsePortRange } = require('../utils/validate');
     for (const r of rows) {
       if (plan.existing && r.id === plan.existing.id) continue;
       if (r.managed_by === installationId && !keptIds.has(r.id)) continue;
       const range = parsePortRange(r.l4_listen_port);
-      if (range && port >= range.start && port <= range.end) return { code: 'conflict_port', message: 'listen port ' + port + ' is already in use' };
+      if (!range || port < range.start || port > range.end) continue;
+      // TLS entries share a port by SNI: only a plain entry or the same name collides (§11.5)
+      const otherSni = r.l4_tls_mode && r.l4_tls_mode !== 'none';
+      if (sni && otherSni && String(r.domain || '').toLowerCase() !== c.domain) continue;
+      return { code: 'conflict_port', message: 'listen port ' + port + ' is already in use' };
     }
     const key = c.l4_protocol + ':' + port;
-    if (claimed.ports.has(key)) return { code: 'conflict_port', message: 'listen port ' + port + ' twice in this request' };
+    const claimedSni = claimed.ports.get(key);
+    if (claimedSni !== undefined && !(sni && claimedSni !== null && !claimedSni.has(c.domain))) {
+      return { code: 'conflict_port', message: 'listen port ' + port + ' twice in this request' };
+    }
   }
   return null;
 }
@@ -579,6 +740,24 @@ function applyRouteLogin(db, routeId, on) {
     db.prepare('DELETE FROM route_auth_sessions WHERE route_id = ?').run(routeId);
     db.prepare('DELETE FROM route_auth WHERE route_id = ?').run(routeId);
   }
+}
+
+function applyWaf(db, routeId, on) {
+  const cur = db.prepare('SELECT waf_enabled FROM routes WHERE id = ?').get(routeId);
+  if (!cur || !!cur.waf_enabled === !!on) return;
+  db.prepare('UPDATE routes SET waf_enabled = ?, waf_mode_changed_at = ? WHERE id = ?').run(on ? 1 : 0, new Date().toISOString(), routeId);
+}
+
+/** Canonical text of a spec for the unchanged check: without http.waf. */
+function specKey(spec) {
+  if (!spec || typeof spec !== 'object') return '';
+  const copy = { ...spec };
+  if (copy.http && typeof copy.http === 'object') { const { waf, ...h } = copy.http; copy.http = h; }
+  return stableJson(copy);
+}
+
+function hasCert(r) {
+  return r.route_type === 'l4' ? r.l4_tls_mode === 'terminate' : true;
 }
 
 function applyIpAllow(db, routeId, rules) {
@@ -634,12 +813,15 @@ async function putRoutes(installationId, body, { skipDnsCheck = false } = {}) {
     plan.existing = existing;
     plan.res = res;
     plan.canon = stableJson(plan.spec);
+    // the comparison leaves http.waf out: it is decided on its own (wafChanged below)
+    plan.cmp = specKey(plan.spec);
     plans.push(plan);
     resultOf.set(ref, res);
   }
 
   // 2. what changes: unchanged / conflict / license / DNS
-  const claimed = { domains: new Set(), ports: new Set() };
+  // ports: key → null (a plain entry holds it) or Set of SNI names sharing it
+  const claimed = { domains: new Set(), ports: new Map() };
   const counts = {
     http: db.prepare("SELECT COUNT(*) AS n FROM routes WHERE route_type = 'http' OR route_type IS NULL").get().n,
     l4: db.prepare("SELECT COUNT(*) AS n FROM routes WHERE route_type = 'l4'").get().n,
@@ -657,7 +839,13 @@ async function putRoutes(installationId, body, { skipDnsCheck = false } = {}) {
   const applicable = [];
   for (const plan of plans) {
     const { res, existing } = plan;
-    if (existing && existing.managed_spec === plan.canon) {
+    const prevSpecRaw = existing && existing.managed_spec ? (() => { try { return JSON.parse(existing.managed_spec); } catch { return null; } })() : null;
+    // WAF (§10.4) like route_login: a change is a value that differs from what CON10ER sent
+    // last — or, never sent before, from the route's current state (GET /routes shows it)
+    const prevWaf = prevSpecRaw && prevSpecRaw.http && typeof prevSpecRaw.http.waf === 'boolean'
+      ? prevSpecRaw.http.waf : (existing ? !!existing.waf_enabled : undefined);
+    plan.wafChanged = plan.waf !== undefined && (!existing || prevWaf !== plan.waf);
+    if (existing && prevSpecRaw && specKey(prevSpecRaw) === plan.cmp && !plan.wafChanged) {
       plan.unchanged = true;
     }
     const conflict = conflictOf(db, installationId, plan, keepIds, claimed);
@@ -667,7 +855,13 @@ async function putRoutes(installationId, body, { skipDnsCheck = false } = {}) {
       continue;
     }
     if (plan.cols.route_type === 'http') claimed.domains.add(plan.cols.domain);
-    else claimed.ports.add(plan.cols.l4_protocol + ':' + Number(plan.cols.l4_listen_port));
+    else {
+      const key = plan.cols.l4_protocol + ':' + Number(plan.cols.l4_listen_port);
+      if (plan.cols.l4_tls_mode && plan.cols.l4_tls_mode !== 'none') {
+        if (!claimed.ports.has(key)) claimed.ports.set(key, new Set());
+        claimed.ports.get(key).add(plan.cols.domain);
+      } else claimed.ports.set(key, null);
+    }
     if (plan.unchanged) { res.status = 'unchanged'; continue; }
 
     // licence (only what this route would add)
@@ -693,6 +887,10 @@ async function putRoutes(installationId, body, { skipDnsCheck = false } = {}) {
     const loginChanged = !existing || !prevSpec || !prevSpec.http || !!prevSpec.http.route_login !== plan.routeLogin;
     const allowChanged = !existing || !prevSpec || !prevSpec.http || stableJson(prevSpec.http.ip_allow || []) !== stableJson(plan.spec.http ? plan.spec.http.ip_allow : []);
     plan.loginChanged = loginChanged;
+    plan.wafHint = null;
+    if (plan.waf === true && plan.wafChanged && !license.hasFeature('waf')) {
+      plan.wafHint = licenseError('waf', 'WAF is not licensed — the route is applied without WAF');
+    }
     plan.allowChanged = allowChanged;
     if (!lic && plan.routeLogin && loginChanged && !license.hasFeature('route_auth')) lic = licenseError('route_auth', 'route login is not licensed');
     if (!lic && plan.ipAllow.length && allowChanged && !license.hasFeature('ip_access_control')) lic = licenseError('ip_access_control', 'IP filter is not licensed');
@@ -731,7 +929,7 @@ async function putRoutes(installationId, body, { skipDnsCheck = false } = {}) {
           target_lan_host: c.target_lan_host, target_lan_port: c.target_lan_port, target_port: c.target_port,
           https_enabled: !!c.https_enabled, hsts_enabled: !!c.hsts_enabled, max_body_mb: c.max_body_mb,
           backend_https: !!c.backend_https, external_enabled: true,
-          ...(c.route_type === 'l4' ? { l4_protocol: c.l4_protocol, l4_listen_port: c.l4_listen_port, l4_tls_mode: 'none' } : {}),
+          ...(c.route_type === 'l4' ? { l4_protocol: c.l4_protocol, l4_listen_port: c.l4_listen_port, l4_tls_mode: c.l4_tls_mode } : {}),
           description: sanitize('CON10ER ' + plan.ref).slice(0, 200),
         }, { skipSync: true });
         created.push(row.id);
@@ -739,6 +937,7 @@ async function putRoutes(installationId, body, { skipDnsCheck = false } = {}) {
           .run(installationId, plan.ref, c.paths, plan.canon, c.enabled, row.id);
         if (c.route_type === 'http') {
           applyRouteLogin(db, row.id, plan.routeLogin);
+          if (plan.wafChanged) applyWaf(db, row.id, plan.waf && !plan.wafHint);
           applyIpAllow(db, row.id, plan.ipAllow);
         }
         plan.res.id = row.id;
@@ -756,12 +955,14 @@ async function putRoutes(installationId, body, { skipDnsCheck = false } = {}) {
           WHERE id = @id`).run({ ...c, managed_spec: plan.canon, id });
         if (c.route_type === 'http') {
           if (plan.loginChanged) applyRouteLogin(db, id, plan.routeLogin);
+          if (plan.wafChanged) applyWaf(db, id, plan.waf && !plan.wafHint);
           if (plan.allowChanged) applyIpAllow(db, id, plan.ipAllow);
         } else {
           applyRouteLogin(db, id, false);
         }
       }
       plan.res.status = 'applied';
+      if (plan.wafHint) plan.res.error = plan.wafHint;
       applied.push(plan);
     } catch (err) {
       logger.warn({ err: err.message, ref: plan.ref }, 'con10er: route not applied');
@@ -828,7 +1029,8 @@ async function putRoutes(installationId, body, { skipDnsCheck = false } = {}) {
     for (const pid of peersToNotify) gateways.notifyConfigChanged(pid).catch(() => {});
     try { require('./dns').rebuildNow(); } catch (err) { logger.debug({ err: err.message }, 'con10er: DNS rebuild failed'); }
     for (const p of applied) {
-      if (p.cols.route_type === 'http' && p.cols.https_enabled && (!p.existing || p.existing.domain !== p.cols.domain)) {
+      const wantsCert = p.cols.route_type === 'http' ? !!p.cols.https_enabled : p.cols.l4_tls_mode === 'terminate';
+      if (wantsCert && (!p.existing || p.existing.domain !== p.cols.domain || p.existing.l4_tls_mode !== p.cols.l4_tls_mode)) {
         require('./tlsGuard').guardHost(p.cols.domain).catch(() => {});
       }
     }
@@ -843,12 +1045,12 @@ async function putRoutes(installationId, body, { skipDnsCheck = false } = {}) {
   }
 
   // 6. TLS per result
-  const domainOfId = new Map(db.prepare('SELECT id, domain, route_type FROM routes WHERE managed_by = ?').all(installationId).map((r) => [r.id, r]));
+  const domainOfId = new Map(db.prepare('SELECT id, domain, route_type, l4_tls_mode FROM routes WHERE managed_by = ?').all(installationId).map((r) => [r.id, r]));
   const tls = tlsByDomain([...domainOfId.values()].map((r) => r.domain));
   for (const res of results) {
     const r = res.id != null ? domainOfId.get(res.id) : null;
     if (!r) { if (res.status !== 'conflict' && res.status !== 'error') { res.id = null; } continue; }
-    res.tls = r.route_type === 'l4' ? { status: 'none', not_after: null } : tlsShape(tls.get(r.domain));
+    res.tls = hasCert(r) ? tlsShape(tls.get(r.domain)) : { status: 'none', not_after: null };
     if (res.status === 'error' || res.status === 'conflict') continue;
     if (!res.error) res.error = null;
   }
@@ -867,7 +1069,7 @@ function installationHash(installationId) {
 
 function installationDomains(installationId) {
   return [...new Set(getDb().prepare(`SELECT domain FROM routes WHERE managed_by = ? AND domain IS NOT NULL AND domain != ''
-    AND (route_type = 'http' OR route_type IS NULL)`).all(installationId).map((r) => r.domain))];
+    AND (route_type = 'http' OR route_type IS NULL OR l4_tls_mode = 'terminate')`).all(installationId).map((r) => r.domain))];
 }
 
 function certificates(installationId) {
@@ -936,6 +1138,6 @@ async function accessLog(installationId, { since, limit } = {}) {
 module.exports = {
   API_LEVEL, API_LEVEL_MIN, CAPABILITIES, IntegrationError, isUuid,
   register, touchInstallation, info,
-  listGateways, createGateway, patchGateway, deleteGateway, gatewayRow, formatGateway,
+  listGateways, createGateway, patchGateway, deleteGateway, checkGateway, gatewayRow, formatGateway, requestsPerMinute,
   putRoutes, getRoutes, normalizeSpec, certificates, retryCertificate, accessLog, installationHash,
 };
