@@ -749,6 +749,11 @@ describe('contract V0.2', () => {
     // the name is served on port 80 by its own route (Caddy's automatic redirects come after it)
     const own = cfg.apps.http.servers.srv0.routes.findIndex((r) => (r.match || []).some((m) => (m.host || []).some((h) => h === 'plainhttp.example.de')));
     assert.ok(own > cfg.apps.http.servers.srv0.routes.indexOf(redirect));
+    // the TLS status shows the certificate Caddy holds, redirect or not
+    require('../src/services/tlsGuard').writeRow('plainhttp.example.de', { state: 'issued', not_after: '2027-03-01T00:00:00.000Z', issuer: 'Pebble' });
+    const got = (await call('get', tokA, '/routes', INST_A)).body.routes.find((x) => x.external_ref === 'h-1');
+    assert.deepEqual(got.tls, { status: 'valid', not_after: '2027-03-01T00:00:00.000Z' });
+    assert.ok(require('../src/services/con10er').certificates(INST_A).some((c) => c.domain === 'plainhttp.example.de' && c.status === 'valid'));
   });
 
   describe('POST /gateways/:id/check', () => {

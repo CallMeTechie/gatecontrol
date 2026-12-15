@@ -51,15 +51,24 @@ test('one budget per installation, whichever token or address calls; 429 in the 
   cfg.rateLimitIntegration = 600;
 });
 
-test('requests without a valid token count per IP and strictly', async () => {
+test('refused requests count per IP; a blocked IP still lets valid tokens through', async () => {
   cfg.rateLimitIntegrationAuth = 3;
   const ip = '192.0.2.77';
   for (let i = 0; i < 3; i++) assert.equal((await get('gc_' + 'f'.repeat(96), null, ip)).status, 401);
-  const blocked = await get('gc_' + 'e'.repeat(96), null, ip);
-  assert.equal(blocked.status, 429);
-  assert.equal(blocked.body.error.code, 'rate_limited');
-  // successful requests from another address never count against it
-  for (let i = 0; i < 5; i++) assert.equal((await get(tokB, INST_B, '192.0.2.78')).status, 200);
+  // blocked: an unknown (plausible) token, an implausible one and none at all → 429
+  for (const tok of ['gc_' + 'e'.repeat(96), 'gc_not-a-token', null]) {
+    const r = await get(tok, null, ip);
+    assert.equal(r.status, 429, String(tok));
+    assert.equal(r.body.error.code, 'rate_limited');
+  }
+  // the same address with a valid token: 200 (only the installation budget counts)
+  for (let i = 0; i < 3; i++) assert.equal((await get(tokB, INST_B, ip)).status, 200);
+  // a valid token without the scope is refused like a wrong one
+  const tokens = require('../src/services/tokens');
+  const routesOnly = tokens.create({ name: 'routes-only', scopes: ['routes'] }, '127.0.0.1').rawToken;
+  assert.equal((await get(routesOnly, null, ip)).status, 429);
+  assert.equal((await get(routesOnly, null, '192.0.2.79')).status, 403);
+  // another address is not affected
   assert.equal((await get(null, null, '192.0.2.78')).status, 401);
   cfg.rateLimitIntegrationAuth = 20;
 });

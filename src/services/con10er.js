@@ -613,7 +613,16 @@ function tlsByDomain(domains) {
   const list = [...new Set(domains.filter(Boolean))];
   if (!list.length) return new Map();
   try {
-    return new Map(require('./tlsGuard').statusFor(list).map((h) => [h.host, h]));
+    const tlsGuard = require('./tlsGuard');
+    // A name without HTTPS redirect counts as kind 'none' in the TLS guard, yet
+    // Caddy holds a certificate for it all the same: report the stored row.
+    return new Map(tlsGuard.statusFor(list).map((h) => {
+      if (h.kind === 'none' || h.state === 'none') {
+        const row = tlsGuard.getRow(h.host);
+        if (row && row.state && row.state !== 'internal') return [h.host, { ...h, state: row.state, not_after: row.not_after || null, issuer: row.issuer || null, last_error: row.last_error || null, last_attempt_at: row.last_attempt_at || null }];
+      }
+      return [h.host, h];
+    }));
   } catch (err) {
     logger.warn({ err: err.message }, 'con10er: tls status unavailable');
     return new Map();

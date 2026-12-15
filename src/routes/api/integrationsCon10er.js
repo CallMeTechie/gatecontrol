@@ -37,21 +37,35 @@ function extractToken(req) {
 }
 
 /** Token auth with the contract's errors → req.integration = { tokenId, fullAccess, bound } */
+// A token as tokens.js makes them: gc_ + 48 random bytes in hex. Anything
+// else is refused without a database lookup.
+const PLAUSIBLE_TOKEN = /^gc_[0-9a-f]{32,256}$/;
+
+/**
+ * Token auth with the contract's errors → req.integration = { tokenId, fullAccess, bound }.
+ * Order (contract §11.6): the token first (one SHA-256 lookup). A valid one
+ * never meets the per-IP limiter — only the per-installation budget counts.
+ * Every refused request (missing, implausible, unknown, wrong scope) goes
+ * through integrationAuthLimiter: per IP, 429 once the address used its
+ * budget of failures — for refused requests only.
+ */
 function authenticate(req, res, next) {
+  const deny = (status, code, message) => integrationAuthLimiter(req, res, () => fail(res, status, code, message));
   const raw = extractToken(req);
-  if (!raw || raw.startsWith('gc_gw_')) return fail(res, 401, 'unauthorized', 'API token missing');
+  if (!raw || raw.startsWith('gc_gw_')) return deny(401, 'unauthorized', 'API token missing');
+  if (!PLAUSIBLE_TOKEN.test(raw)) return deny(401, 'unauthorized', 'API token invalid or expired');
   const token = tokens.authenticate(raw);
-  if (!token) return fail(res, 401, 'unauthorized', 'API token invalid or expired');
+  if (!token) return deny(401, 'unauthorized', 'API token invalid or expired');
   let scopes = token.scopes || [];
   if (token.user_id) {
     const users = require('../../services/users');
-    if (!users.isEnabled(token.user_id)) return fail(res, 401, 'unauthorized', 'The owner of the token is disabled');
+    if (!users.isEnabled(token.user_id)) return deny(401, 'unauthorized', 'The owner of the token is disabled');
     const owner = users.getById(token.user_id);
     if (owner) scopes = users.filterScopesForRole(scopes, owner.role);
   }
   const fullAccess = scopes.includes('full-access');
   if (!fullAccess && !scopes.includes('integration')) {
-    return fail(res, 403, 'forbidden_scope', 'The token needs the scope integration');
+    return deny(403, 'forbidden_scope', 'The token needs the scope integration');
   }
   req.tokenAuth = true;
   req.tokenId = token.id;
@@ -86,8 +100,7 @@ function handle(fn) {
 }
 
 router.use(express.json({ limit: '2mb' }));
-// requests without a valid token: per IP, strict; with one: per installation (contract §11)
-router.use(integrationAuthLimiter);
+// with a valid token: per installation; refused requests: per IP, strict (inside authenticate, contract §11.6)
 router.use(authenticate);
 router.use(integrationLimiter);
 

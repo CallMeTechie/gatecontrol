@@ -88,15 +88,14 @@ const apiLimiter = rateLimit({
 function integrationRateLimited(req, res) {
   res.status(429).json({ ok: false, error: { code: 'rate_limited', message: 'Too many requests — try again later' } });
 }
-// Before authentication, per IP: only requests that end without a valid token
-// count (401 unauthorized / 403 forbidden_scope) — strict, against guessing tokens.
+// Refused requests only (no, an implausible or an unknown token, wrong scope),
+// per IP — called by the router's authenticate for exactly those requests, so a
+// valid token is never locked out by failures from the same address or NAT.
 const integrationAuthLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: () => Math.max(1, config.auth.rateLimitIntegrationAuth),
   standardHeaders: true,
   legacyHeaders: false,
-  skipSuccessfulRequests: true,
-  requestWasSuccessful: (req) => !!req.integration,
   keyGenerator: (req) => `c10-auth:${ipKeyGenerator(req.ip)}`,
   handler: integrationRateLimited,
 });
