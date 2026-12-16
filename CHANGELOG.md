@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.353.1] — 2026-12-16
 
 ### Added
 - **Raspberry Pi: Teile auf dem Pi kommen mit dem Update, Nachrüst-Befehl statt neuem Image** (Handbuch 6.5, Gateway ab 1.64.0 mit dem Host-Updater `gatecontrol-host-update`). Neu `services/gatewayHostParts.js`: liest `telemetry.hardware.host_bundle` (`updater`, `version`, `ok`, `error` – vom Fehler nur der Code), `RETROFIT_COMMAND` (liest den Installer aus dem Image des laufenden Gateway-Containers, kein Download) und `info()` für die Oberfläche. `upgradeReason()` (Fernwartung per SSH, Zigbee-Firmware-Update) kennt den neuen Grund **`host`**: ein Pi mit altem Image, aber mit Host-Updater, zeigt nicht mehr „Neues Pi-Image nötig“, sondern „Kommt mit dem Update“ (mit altem Gateway weiter „Update nötig“; schlug der letzte Lauf fehl, steht der Grund dabei). Ein Pi ohne Host-Updater zeigt bei „Neues Pi-Image nötig“ den **Nachrüst-Befehl zum Kopieren** als Alternative zum Neu-Flashen, mit dem Hinweis, vorher das Gateway zu aktualisieren, solange es älter als 1.64.0 ist. Handbuch 6.5 (de/en) neu gegliedert: „Ohne neues Image: einmal nachrüsten“ und „Neu flashen“; Kapitel 5, 6.2 und 11 angepasst.
