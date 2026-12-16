@@ -142,7 +142,10 @@ describe('the tab knows what the gateway can', () => {
     assert.equal(o.touchlinkSupported, false);
     assert.equal(o.firmwareSupported, false);
     assert.equal(o.alarm, null);
-    assert.deepEqual(o.firmwareUpgrade, { reason: 'gateway', minVersion: '1.62.0', imageVersion: null }, 'a Pi that names no image version: the gateway update first (as the SSH remote maintenance)');
+    const { hostParts, ...fu } = o.firmwareUpgrade;
+    assert.deepEqual(fu, { reason: 'gateway', minVersion: '1.62.0', imageVersion: null }, 'a Pi that names no image version: the gateway update first (as the SSH remote maintenance)');
+    assert.equal(hostParts.updater, false, 'a Pi without the host updater: the retrofit command');
+    assert.equal(hostParts.retrofitReady, false, 'gateway 1.61.1 does not carry the installer yet');
     assert.equal(v.firmwareUpgrade, null);
   });
 
@@ -150,7 +153,9 @@ describe('the tab knows what the gateway can', () => {
     const tel = (caps, version, image, fw) => ({ gateway_version: version, capabilities: caps, hardware: image ? { platform: 'rpi-image', image_version: image } : {},
       features: { radio: radioTel({ fw }) } });
     // Pi, old image, old gateway: a new image (the auto-update never brings the watcher)
-    assert.deepEqual(hr.firmwareUpgrade(tel(CAPS, '1.61.1', '1.58.0', null), 'rpi'), { reason: 'image', minVersion: '1.62.0', imageVersion: '1.58.0' });
+    const hp = require('../src/services/gatewayHostParts');
+    assert.deepEqual(hr.firmwareUpgrade(tel(CAPS, '1.61.1', '1.58.0', null), 'rpi'), { reason: 'image', minVersion: '1.62.0', imageVersion: '1.58.0',
+      hostParts: { updater: false, version: null, ok: null, error: null, retrofit: hp.RETROFIT_COMMAND, retrofitReady: false } });
     // Pi with a new image but an older gateway: the gateway update is enough
     assert.equal(hr.firmwareUpgrade(tel(CAPS, '1.61.1', '1.62.0', null), 'rpi').reason, 'gateway');
     // Pi with the capability but an old watcher (service_outdated): always the image
@@ -160,6 +165,13 @@ describe('the tab knows what the gateway can', () => {
     assert.equal(hr.firmwareUpgrade(tel(NEW_CAPS, '1.62.0', null, fwTel({ reason: 'service_outdated' })), 'linux').reason, 'gateway');
     // nothing missing
     assert.equal(hr.firmwareUpgrade(tel(NEW_CAPS, '1.62.0', '1.62.0', fwTel()), 'rpi'), null);
+    // a Pi with the host updater (old image): the watcher comes with the next gateway update — no new image
+    const withUpdater = (caps, version, fw, hb) => ({ ...tel(caps, version, '1.58.0', fw), hardware: { platform: 'rpi-image', image_version: '1.58.0', host_bundle: hb } });
+    const hb = { updater: true, version: '1.64.0', ok: true, at: 1765800000000, error: null };
+    assert.equal(hr.firmwareUpgrade(withUpdater(CAPS, '1.61.1', null, hb), 'rpi').reason, 'gateway', 'first the gateway, the host parts follow it');
+    const up = hr.firmwareUpgrade(withUpdater(NEW_CAPS, '1.64.0', fwTel({ reason: 'service_outdated' }), { ...hb, ok: false, error: 'stack_failed: der Container' }), 'rpi');
+    assert.equal(up.reason, 'host');
+    assert.deepEqual(up.hostParts, { updater: true, version: '1.64.0', ok: false, error: 'stack_failed', retrofit: null, retrofitReady: false });
     // the SSH remote maintenance keeps its rule (same helper)
     const ssh = require('../src/services/gatewaySsh/gateway');
     assert.equal(ssh.upgradeReason('rpi', { gateway_version: '1.61.1', hardware: { image_version: '1.55.0' } }, '1.60.0'), 'image');

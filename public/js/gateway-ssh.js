@@ -78,6 +78,8 @@
     if (st.kind === 'update') {
       const n = K.updateNote(v);
       body.appendChild(U.note('info', [h('strong', { text: t(n.titleKey) }), ' ', t(n.textKey, n.params)]));
+      // a Pi: the retrofit command (no host updater yet) or why the last attempt of the host updater failed
+      if (U.hostParts && v.update && v.update.hostParts) U.hostParts(v.update.hostParts).forEach((x) => body.appendChild(x));
       return;
     }
     if (st.kind === 'not_allowed' || st.kind === 'no_key' || st.kind === 'unreadable') {

@@ -377,22 +377,37 @@
     if (st.old) {
       const up = d.firmwareUpgrade || {};
       const min = up.minVersion || d.minFirmwareGateway || '1.62.0';
-      // a Raspberry Pi with an older image: the host parts never come with an update (handbook 6.5)
-      if (up.reason === 'image') out.push(U.note('info', [h('strong', { 'data-radio-fw-old': 'image', text: t('gwr.fw.image_t') }), ' ',
-        t(up.imageVersion ? 'gwr.fw.old_image' : 'gwr.fw.old_image_unknown', { version: min, image: up.imageVersion || '' }), ' ', U.guide('update.pi_image')]));
-      else out.push(h('p', { class: 'gwe-d gwe-muted', 'data-radio-fw-old': 'gateway' }, [t('gwr.fw.old', { version: min }), ' ', versionsLink(g, 'gwr.releases')]));
+      // a Raspberry Pi without the host updater and an older image: retrofit once or flash a new image (handbook 6.5);
+      // with the host updater the host parts come with the next gateway update
+      if (up.reason === 'image') {
+        out.push(U.note('info', [h('strong', { 'data-radio-fw-old': 'image', text: t('gwr.fw.image_t') }), ' ',
+          t(up.imageVersion ? 'gwr.fw.old_image' : 'gwr.fw.old_image_unknown', { version: min, image: up.imageVersion || '' }), ' ', U.guide('update.pi_image')]));
+        hostPartsNodes(up).forEach((x) => out.push(x));
+      } else if (up.reason === 'host') {
+        out.push(U.note('info', [h('strong', { 'data-radio-fw-old': 'host', text: t('gwr.fw.host_t') }), ' ', t('gwr.fw.host_d', { version: min })]));
+        hostPartsNodes(up).forEach((x) => out.push(x));
+      } else out.push(h('p', { class: 'gwe-d gwe-muted', 'data-radio-fw-old': 'gateway' }, [t('gwr.fw.old', { version: min }), ' ', versionsLink(g, 'gwr.releases')]));
     }
     return out;
+  }
+
+  /** The host parts of a Pi (retrofit command / failed attempt), [] elsewhere */
+  function hostPartsNodes(up) {
+    return U.hostParts && up && up.hostParts ? U.hostParts(up.hostParts) : [];
   }
 
   /** Why an offered update cannot start: the compose file / Pi image is too old, no flasher, … */
   function fwReasonNote(g, d, reason) {
     if (reason === 'service_outdated') {
       const up = d.firmwareUpgrade || {};
+      if (up.reason === 'host') {
+        return h('div', {}, [U.note('info', [h('strong', { 'data-radio-fw-reason': reason, 'data-radio-fw-host': '', text: t('gwr.fw.host_t') }), ' ',
+          t('gwr.fw.reason.service_outdated_host', { version: up.minVersion || d.minFirmwareGateway || '1.62.0' })]), ...hostPartsNodes(up)]);
+      }
       if (up.reason === 'image' || d.gateway.platform === 'rpi') {
-        return U.note('warn', [h('strong', { 'data-radio-fw-reason': reason, 'data-radio-fw-image': '', text: t('gwr.fw.image_t') }), ' ',
+        return h('div', {}, [U.note('warn', [h('strong', { 'data-radio-fw-reason': reason, 'data-radio-fw-image': '', text: t('gwr.fw.image_t') }), ' ',
           t(up.imageVersion ? 'gwr.fw.reason.service_outdated_pi' : 'gwr.fw.reason.service_outdated_pi_unknown', { version: up.minVersion || d.minFirmwareGateway || '1.62.0', image: up.imageVersion || '' }),
-          ' ', U.guide('update.pi_image')]);
+          ' ', U.guide('update.pi_image')]), ...hostPartsNodes(up)]);
       }
       const dl = window.GCGatewayCompose ? actBtn(t('gwr.compose'), 'gwr-fw-compose', 'btn-ghost btn-sm', () => { window.GCGatewayCompose.open(cur ? cur.g : g, 'gwr-fw-compose'); }) : null;
       return U.note('warn', [h('span', { 'data-radio-fw-reason': reason, text: t('gwr.fw.reason.service_outdated') }), ' ', dl]);

@@ -170,6 +170,23 @@
     b.addEventListener('click', () => copyText(getText(), b));
     return b;
   }
+  // Host parts of a Raspberry Pi (services/gatewayHostParts.js info(), handbook 6.5): without the host updater the
+  // retrofit command to copy (run once on the Pi); with it, why the last attempt failed. [] when nothing to say.
+  function hostParts(hp) {
+    if (!hp || typeof hp !== 'object') return [];
+    if (hp.updater) {
+      return hp.ok === false
+        ? [note('warn', [h('span', { 'data-host-parts': 'failed', text: t('gwhp.failed', { error: hp.error || '?' }) }), ' ', guide('update.pi_image')])]
+        : [];
+    }
+    if (typeof hp.retrofit !== 'string' || !hp.retrofit) return [];
+    return [h('div', { class: 'gwh-retrofit', 'data-host-parts': 'retrofit' }, [
+      h('p', { class: 'gwe-d' }, [h('strong', { text: t('gwhp.retrofit_t') }), ' ', t('gwhp.retrofit_d')]),
+      hp.retrofitReady ? null : h('p', { class: 'gwe-d', 'data-host-parts-first': '', text: t('gwhp.retrofit_first') }),
+      h('pre', { class: 'gwssh-line gwe-mono', 'data-host-parts-cmd': '', text: hp.retrofit }),
+      h('div', { class: 'gwe-actions' }, [copyBtn(() => hp.retrofit, t('gwhp.copy')), guide('update.pi_image')]),
+    ])];
+  }
   // Tab stays inside an open dialog (GCDialog brings Escape and focus return).
   function trapFocus(d) {
     d.box.addEventListener('keydown', (e) => {
@@ -1337,7 +1354,7 @@
   function unmount() { cur = null; if (window.GCGatewayNet) window.GCGatewayNet.unmount(); if (window.GCGatewayHome) window.GCGatewayHome.unmount(); if (window.GCGatewayRadio) window.GCGatewayRadio.unmount(); if (window.GCGatewayWlan) window.GCGatewayWlan.unmount(); if (window.GCGatewayUplink) window.GCGatewayUplink.unmount(); }
 
   // Building blocks shared with the tabs "Netzwerk" / "Internet" (gateway-net.js)
-  const ui = { t, api, errText, icon, tag, card, note, guide, chip, switchBtn, fmtTime, fmtDate, openDialog, errorBox, showErr, bigNote, whatsNew, restoreFocus, focusKey, toast, copyBtn, LANG };
+  const ui = { t, api, errText, icon, tag, card, note, guide, chip, switchBtn, fmtTime, fmtDate, openDialog, errorBox, showErr, bigNote, whatsNew, restoreFocus, focusKey, toast, copyBtn, hostParts, LANG };
 
   window.GCGatewayEdge = { tabs, mount, prefetch, unmount, fillBadges, ui, _cache: cache };
 })();

@@ -80,9 +80,11 @@ public part, which ends with `gatecontrol:server`.
 - If it says **“Update needed”**, the gateway version is older than 1.60.0.
   After the update to 1.60.0 or newer you can switch it on.
 - If it says **“New Pi image needed”**, the SD card was flashed with an image
-  before 1.60.0. The feature needs a service on the Pi itself that a gateway
-  update does not bring – only a newly flashed image does
-  ([6.5](06-updating-a-gateway.md#65-raspberry-pi-flashing-a-new-image)).
+  before 1.60.0. The feature needs a service on the Pi itself. Retrofit once
+  (the command is shown at the card) or flash again
+  ([6.5](06-updating-a-gateway.md#65-raspberry-pi-flashing-a-new-image)); afterwards such parts come with every update.
+- If it says **“Comes with the update”**, the Pi already has the host updater:
+  the next gateway update brings the service.
 
 **Check:** After a minute or two the card shows “Status: SSH on, key only” and
 “Host key: pinned SHA256:…”.
@@ -148,7 +150,8 @@ example in your password manager).
 | Message | What helps |
 |---|---|
 | “Update needed” | Update the gateway ([chapter 6](06-updating-a-gateway.md)). |
-| “New Pi image needed” | Flash the current Pi image ([6.5](06-updating-a-gateway.md#65-raspberry-pi-flashing-a-new-image)); a gateway update does not help here. |
+| “Comes with the update” | The Pi has the host updater: the next gateway update brings the parts on the Pi ([6.5](06-updating-a-gateway.md#65-raspberry-pi-flashing-a-new-image)). |
+| “New Pi image needed” | Retrofit once (command at the card) or flash a current Pi image ([6.5](06-updating-a-gateway.md#65-raspberry-pi-flashing-a-new-image)); a gateway update alone does not help here. |
 | “Being set up” stays | Is the gateway online? The key comes with the next sync. On the Pi: `journalctl -u gatecontrol-ssh -b`. |
 | Error “The VPN address is not on any interface yet” | Check the tunnel; the next start of the gateway applies it again. |
 | Error “openssh-server is missing” | Proxmox LXC: `apt-get install openssh-server`. |

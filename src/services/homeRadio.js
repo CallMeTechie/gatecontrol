@@ -1125,10 +1125,11 @@ function onHeartbeat(peerId, body) {
 
 /**
  * What the Zigbee firmware update still needs on this gateway (the same rule as the SSH remote maintenance,
- * gatewaySsh/gateway.js upgradeReason): { reason: 'gateway' | 'image', minVersion, imageVersion } or null.
- * 'image': a Raspberry Pi whose image is older than MIN_FIRMWARE_GATEWAY — the deCONZ watcher and the RaspBee
- * reset belong to the image, no update brings them (handbook 6.5). Asked when the capability is missing, or the
- * gateway answers reason service_outdated.
+ * gatewaySsh/gateway.js upgradeReason): { reason: 'gateway' | 'host' | 'image', minVersion, imageVersion, hostParts }
+ * or null. The deCONZ watcher and the RaspBee reset are host parts of the Raspberry Pi: 'host' — the Pi has the host
+ * updater, they come with the next gateway update; 'image' — no host updater and an image older than
+ * MIN_FIRMWARE_GATEWAY: retrofit once or flash a new image (handbook 6.5). Asked when the capability is missing, or
+ * the gateway answers reason service_outdated.
  */
 function firmwareUpgrade(tel, platform) {
   const t = tel && typeof tel === 'object' ? tel : {};
@@ -1137,9 +1138,11 @@ function firmwareUpgrade(tel, platform) {
   if (firmwareSupported(t) && !(f && f.reason === 'service_outdated')) return null;
   const ssh = require('./gatewaySsh/gateway');
   let reason = ssh.upgradeReason(platform, t, MIN_FIRMWARE_GATEWAY);
-  // the capability is there, the watcher is old: on a Pi that is always the image
-  if (firmwareSupported(t) && platform === 'rpi') reason = 'image';
-  return { reason, minVersion: MIN_FIRMWARE_GATEWAY, imageVersion: platform === 'rpi' ? ssh.imageVersionOf(t) : null };
+  const hostParts = require('./gatewayHostParts');
+  // the capability is there, the watcher is old: on a Pi those are its host parts
+  if (firmwareSupported(t) && platform === 'rpi') reason = hostParts.hasUpdater(t) ? 'host' : 'image';
+  return { reason, minVersion: MIN_FIRMWARE_GATEWAY, imageVersion: platform === 'rpi' ? ssh.imageVersionOf(t) : null,
+    ...(platform === 'rpi' ? { hostParts: hostParts.info(t) } : {}) };
 }
 
 /** The badge "Zigbee-Update" of the gateway list: { module, installed, latest } or null. */
