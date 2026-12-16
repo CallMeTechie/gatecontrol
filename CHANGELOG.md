@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.355.1] — 2026-12-16
+
+### Fixes
+- Caddy mit Go 1.27.5 und x/net 0.64.0, Kamera-Token nur in kanonischer Schreibweise (#650)
+
+---
+
 ## [1.355.0] — 2026-12-16
 
 ### Features
