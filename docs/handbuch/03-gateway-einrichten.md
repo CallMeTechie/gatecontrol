@@ -343,6 +343,7 @@ Ein falscher Wert steht danach in `STATUS.txt`. Alle Einträge erklärt die
 
 **Zigbee:** Erkennt der Pi ein RaspBee II oder ConBee, startet er deCONZ mit.
 Öffne dann Phoscon (`http://<IP-des-Pi>:8090`) und setze **sofort** ein Passwort.
+Soll Amazon Alexa die Geräte finden: [Für Amazon Alexa freigeben](05-funktionen.md#für-amazon-alexa-freigeben).
 
 ## 3.4 Linux-Rechner mit Docker
 

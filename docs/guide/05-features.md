@@ -843,12 +843,59 @@ yet. If the gateway host does not forward IPv6, the tab says so: without
 the Thread devices. Matter devices on Wi-Fi already work through Smart Home.
 
 **If something is stuck:** “approval needed” means deCONZ has a Phoscon password and does
-not let GateControl in – once in Phoscon (port 8090 of the gateway) Gateway › Advanced ›
+not let GateControl in – once in Phoscon (port 8090 of the gateway, with “Share with Amazon
+Alexa” port 80) Gateway › Advanced ›
 “Authenticate app”, then “Try again”. “MQTT off” at zigbee2mqtt: “Switch on edge and MQTT”.
 If zigbee2mqtt or the border router keeps stopping, the stick's firmware usually does not
 fit (Zigbee firmware for zigbee2mqtt, RCP firmware for Thread). “Stick missing”: the stick
 chosen by hand is not plugged in – plug it back in or set it to “Automatic” under “Radio
 sticks”.
+
+### Share with Amazon Alexa
+
+**What for:** Amazon Echo/Alexa should find the Zigbee lamps, plugs and sensors of the
+gateway (“Alexa, turn on the hallway light”). Alexa finds them only through Phoscon's Hue
+bridge emulation – and that only works when Phoscon runs on **port 80**. On the Raspberry
+Pi, port 80 otherwise belongs to the gateway's page in the home network.
+
+**Requirements:**
+
+- **Raspberry Pi image** with RaspBee or ConBee and the Zigbee service **deCONZ**. With
+  zigbee2mqtt the switch is greyed out (“Only works with deCONZ/Phoscon”). Docker on a NAS
+  or a Linux machine and Proxmox (LXC) do not show it.
+- A gateway that knows the switch; the deCONZ service needs the compose file from host
+  update 1.64.0 on. If it is older, the card says “For Alexa the deCONZ service on the Pi
+  needs the new compose file” – it comes with the next gateway update.
+- A **Phoscon password** (Phoscon asks for it when you open it the first time).
+- Echo and gateway in the same home network (Alexa searches via UPnP, which does not cross
+  routers).
+
+**Switching on:** tab “Radio” → Zigbee card → **“Share with Amazon Alexa”** (default: off).
+The gateway frees port 80 and restarts deCONZ on port 80 (takes a few seconds). Then:
+
+- **Phoscon:** `http://<address of the gateway>` (no port). The WebSocket stays on 8091.
+- **The gateway's page in the home network:** only `http://<address of the gateway>:8642`
+  – it shows the note “Shared with Amazon Alexa”.
+- **Routes:** routes to Phoscon of this gateway (e.g. the one of “Add to Smart Home”) are
+  moved from 8090 to 80 by GateControl itself, and back when you switch off. The Smart
+  Home plugin follows the route; nothing to do there.
+
+**In the Alexa app:**
+
+1. If you had another gateway in Alexa before (e.g. an old Phoscon box), delete its
+   devices in the Alexa app, otherwise they show up twice.
+2. In GateControl press **“Pair Alexa (60 s)”** (shown once Phoscon runs on port 80). It
+   opens deCONZ for new apps for 60 seconds – Alexa creates its own access. Alternatively
+   in Phoscon › Settings › Gateway › Advanced › “Authenticate app”.
+3. Within those 60 seconds tap **“Discover devices”** in the Alexa app (or “Alexa,
+   discover devices”).
+
+**Switching off:** switch off – Phoscon runs on port 8090 again, the gateway's page gets
+port 80 back. The devices in Alexa stop responding.
+
+**If Alexa finds nothing:** does Phoscon open at `http://<address of the gateway>`? Phoscon
+password set? “Pair Alexa” pressed and searched within 60 seconds? Echo in the same network
+(no guest Wi-Fi, no client isolation)? Then search again.
 
 ### Updating the firmware of the radio module
 
@@ -1213,7 +1260,8 @@ the compose line is missing ([chapter 7](07-faq.md#home-cache-folder-not-writabl
 
 Every gateway has a small page of its own in the home network:
 `http://<address of the gateway>:8642` (Raspberry Pi image also
-`http://<name>.local`). Before the set-up you enter the server address and the
+`http://<name>.local` – not while “Share with Amazon Alexa” is on: then port 80 belongs to
+Phoscon). Before the set-up you enter the server address and the
 setup code there ([chapter 3](03-gateway-setup.md#the-setup-page-of-the-gateway)).
 Afterwards it only shows the state: which server the gateway is connected to,
 the last contact, whether the VPN tunnel is up, the version and the address in

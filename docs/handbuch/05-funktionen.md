@@ -877,12 +877,61 @@ am Host finden Controller im Heimnetz die Thread-Geräte nicht. Matter-Geräte i
 gehen schon jetzt über Smart Home.
 
 **Wenn etwas hakt:** „Freigabe nötig“ heißt: deCONZ hat ein Phoscon-Passwort und lässt
-GateControl nicht hinein – einmal in Phoscon (Port 8090 des Gateways) Gateway ›
+GateControl nicht hinein – einmal in Phoscon (Port 8090 des Gateways, mit „Für Amazon Alexa
+freigeben“ Port 80) Gateway ›
 Erweitert › „App authentifizieren“, dann „Erneut versuchen“. „MQTT aus“ bei
 zigbee2mqtt: „Edge und MQTT einschalten“. Beendet sich zigbee2mqtt oder der Border
 Router immer wieder, passt meist die Firmware des Sticks nicht (Zigbee-Firmware für
 zigbee2mqtt, RCP-Firmware für Thread). „Stick fehlt“: der von Hand gewählte Stick
 steckt nicht – unter „Funksticks“ wieder einstecken oder auf „Automatisch“ stellen.
+
+### Für Amazon Alexa freigeben
+
+**Wofür:** Amazon Echo/Alexa soll die Zigbee-Lampen, -Steckdosen und -Sensoren des
+Gateways finden („Alexa, schalte das Flurlicht ein“). Alexa findet sie nur über die
+Hue-Bridge-Emulation von Phoscon – und die geht nur, wenn Phoscon auf **Port 80**
+läuft. Auf dem Raspberry Pi hat Port 80 sonst die Seite des Gateways im Heimnetz.
+
+**Voraussetzungen:**
+
+- **Raspberry-Pi-Image** mit RaspBee oder ConBee und dem Zigbee-Dienst **deCONZ**.
+  Mit zigbee2mqtt ist der Schalter ausgegraut („Geht nur mit deCONZ/Phoscon“). Docker
+  auf einer NAS oder einem Linux-Rechner und Proxmox (LXC) zeigen ihn nicht.
+- Ein Gateway, das den Schalter kennt; der deCONZ-Dienst braucht die Compose-Datei ab
+  dem Host-Update 1.64.0. Ist sie älter, steht dort „Für Alexa braucht der deCONZ-Dienst
+  auf dem Pi die neue Compose-Datei“ – sie kommt mit dem nächsten Gateway-Update.
+- Ein **Phoscon-Passwort** (Phoscon fragt beim ersten Öffnen danach).
+- Echo und Gateway im selben Heimnetz (Alexa sucht per UPnP, das geht nicht über
+  Router-Grenzen hinweg).
+
+**Einschalten:** Reiter „Funk“ → Karte Zigbee → **„Für Amazon Alexa freigeben“**
+(Standard: aus). Das Gateway gibt Port 80 frei und startet deCONZ auf Port 80 neu
+(dauert einige Sekunden). Danach gilt:
+
+- **Phoscon:** `http://<Adresse des Gateways>` (ohne Port). Der WebSocket bleibt auf 8091.
+- **Seite des Gateways im Heimnetz:** nur noch `http://<Adresse des Gateways>:8642` –
+  dort steht auch der Hinweis „Für Amazon Alexa freigegeben“.
+- **Routen:** Routen auf Phoscon dieses Gateways (z. B. die von „Im Smart Home
+  einbinden“) stellt GateControl selbst von 8090 auf 80 um, beim Ausschalten zurück.
+  Das Plugin Smart Home folgt der Route, dort ist nichts zu tun.
+
+**In der Alexa-App:**
+
+1. Hattest du vorher ein anderes Gateway (z. B. eine alte Phoscon-Box) in Alexa: dessen
+   Geräte in der Alexa-App löschen, sonst stehen sie doppelt da.
+2. In GateControl **„Alexa koppeln (60 s)“** drücken (erscheint, sobald Phoscon auf
+   Port 80 läuft). Das gibt deCONZ 60 Sekunden für neue Apps frei – Alexa legt sich dabei
+   einen eigenen Zugang an. Alternativ in Phoscon › Einstellungen › Gateway › Erweitert ›
+   „App authentifizieren“.
+3. Innerhalb dieser 60 Sekunden in der Alexa-App **„Geräte suchen“** (oder „Alexa, suche
+   neue Geräte“).
+
+**Ausschalten:** Schalter aus – Phoscon läuft wieder auf Port 8090, die Seite des
+Gateways bekommt Port 80 zurück. Die Geräte in Alexa reagieren dann nicht mehr.
+
+**Wenn Alexa nichts findet:** Läuft Phoscon unter `http://<Adresse des Gateways>`?
+Phoscon-Passwort gesetzt? „Alexa koppeln“ gedrückt und innerhalb von 60 Sekunden gesucht?
+Echo im selben Netz (kein Gäste-WLAN, keine Client-Isolation)? Dann noch einmal suchen.
 
 ### Firmware des Funkmoduls aktualisieren
 
@@ -1261,7 +1310,8 @@ fehlt der Ordner oder die Compose-Zeile ([Kapitel 7](07-faq.md#zwischenspeicher-
 
 Jedes Gateway hat im Heimnetz eine eigene kleine Seite:
 `http://<Adresse des Gateways>:8642` (Raspberry-Pi-Image zusätzlich
-`http://<Name>.local`). Vor der Einrichtung gibst du dort Serveradresse und
+`http://<Name>.local` – nicht, solange „Für Amazon Alexa freigeben“ an ist: dann gehört
+Port 80 Phoscon). Vor der Einrichtung gibst du dort Serveradresse und
 Einrichtungscode ein ([Kapitel 3](03-gateway-einrichten.md#die-einrichtungsseite-des-gateways)).
 Danach zeigt sie nur noch den Zustand: mit welchem Server das Gateway
 verbunden ist, den letzten Kontakt, ob der VPN-Tunnel steht, die Version und

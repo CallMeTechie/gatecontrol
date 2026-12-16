@@ -253,6 +253,8 @@
     const hint = zigbeeHint(g, d, z);
     if (hint) nodes.push(hint);
     if (z.state === 'running') nodes.push(pairBox(id, z));
+    const ax = alexaBox(g, d);
+    if (ax) nodes.push(ax);
     fwNodes(g, d).forEach((n) => nodes.push(n));
     (z.recent || []).forEach((dev) => nodes.push(recentRow(d, dev)));
     if (z.state === 'running' && d.smarthome && d.smarthome.installed && !d.smarthome.assigned && !(z.recent || []).length) {
@@ -270,6 +272,33 @@
       h('div', { class: 'gwr-pair-t' }, [h('strong', { text: t('gwr.zb.pair_title') }), h('span', { class: 'gwe-d', text: t('gwr.zb.pair_text') })]),
       h('div', { class: 'gwr-pair-a' }, [pairBtn, h('span', { class: 'gwe-d', role: 'status', 'data-radio-countdown': '', text: '' })]),
     ]);
+  }
+
+  /**
+   * „Für Amazon Alexa freigeben“ (gateway capability radio-alexa, Raspberry Pi image): Phoscon on port 80 so that
+   * Alexa finds the devices (Hue bridge emulation); greyed with zigbee2mqtt. „Alexa koppeln“ opens deCONZ 60 s
+   * for the Echo's own key (POST …/radio/zigbee/unlock).
+   */
+  function alexaBox(g, d) {
+    const a = K.alexaState(d);
+    if (!a) return null;
+    const id = g.peer_id;
+    const sw = U.switchBtn(a.on, t('gwr.alexa.title'), 'gwr-alexa', () => toggle(sw, (v) => putRadio(id, { alexa: v }, t(v ? 'gwr.alexa.on_done' : 'gwr.alexa.off_done'))), a.disabled);
+    const parts = [h('div', { class: 'gwr-pair-t' }, [h('strong', { text: t('gwr.alexa.title') }), h('span', { class: 'gwe-d', text: t('gwr.alexa.text') })]),
+      h('div', { class: 'gwr-pair-a' }, [sw])];
+    const box = h('div', { class: 'gwr-pair', 'data-radio-alexa': a.on ? 'on' : 'off' }, parts);
+    const out = [box];
+    if (a.note) {
+      const kids = [h('span', { 'data-radio-alexa-note': a.note.replace('gwr.alexa.', ''), text: t(a.note, { port: a.port }) })];
+      if (a.note === 'gwr.alexa.reason.service_outdated') kids.push(' ', versionsLink(g, 'gwr.releases'));
+      if (a.pair) {
+        kids.push(' ', actBtn(t('gwr.alexa.pair'), 'gwr-alexa-pair', 'btn-ghost btn-sm', () => U.api('POST', url(id, '/radio/zigbee/unlock'), {})
+          .then(() => U.toast(t('gwr.alexa.pair_done')))));
+      }
+      out.push(U.note(a.tone === 'warn' ? 'warn' : 'info', kids));
+    }
+    if (a.on && a.note === 'gwr.alexa.active') out.push(h('p', { class: 'gwe-d gwe-muted', 'data-radio-alexa-steps': '', text: t('gwr.alexa.steps') }));
+    return h('div', { class: 'gwr-alexa' }, out);
   }
 
   function recentRow(d, dev) {
@@ -300,7 +329,7 @@
     }
     if (st === 'service_missing' || d.compose === 'compose' || d.compose === 'image') return composeNote(g, d, 'gwr.zb.compose');
     if (st === 'key_needed') {
-      return U.note('warn', [t('gwr.zb.key_needed'), ' ', actBtn(t('gwr.retry'), 'gwr-retry', 'btn-ghost btn-sm', () => U.api('POST', url(d.gateway.id, '/radio/zigbee/retry'), {}).then(() => reload(d.gateway.id)))]);
+      return U.note('warn', [t('gwr.zb.key_needed', { port: d.deconzPort === 80 ? 80 : 8090 }), ' ', actBtn(t('gwr.retry'), 'gwr-retry', 'btn-ghost btn-sm', () => U.api('POST', url(d.gateway.id, '/radio/zigbee/retry'), {}).then(() => reload(d.gateway.id)))]);
     }
     if (st === 'starting') return U.note('info', [t('gwr.zb.starting')]);
     if (st === 'error') {
@@ -741,6 +770,8 @@
     if (hint) nodes.push(hint);
     if (on) { const b = boardNote(d, 'z2m'); if (b) nodes.push(b); }
     if (z.state === 'running') nodes.push(pairBox(id, z));
+    const ax = alexaBox(g, d);
+    if (ax) nodes.push(ax);
     fwNodes(g, d).forEach((n) => nodes.push(n));
     (z.recent || []).forEach((dev) => nodes.push(recentRow(d, dev)));
     const devs = (d.zigbeeDevices || []);

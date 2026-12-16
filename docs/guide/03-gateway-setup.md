@@ -332,6 +332,7 @@ A wrong value is then named in `STATUS.txt`. All entries are explained in the
 
 **Zigbee:** If the Pi detects a RaspBee II or ConBee, it starts deCONZ as well.
 Then open Phoscon (`http://<IP-of-the-Pi>:8090`) and set a password **right away**.
+Should Amazon Alexa find the devices: [Share with Amazon Alexa](05-features.md#share-with-amazon-alexa).
 
 ## 3.4 Linux machine with Docker
 

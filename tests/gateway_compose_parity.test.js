@@ -3,7 +3,9 @@
 // The docker-compose.yml of the gateway assistant (public/js/gateway-kit.js
 // buildCompose — also the NAS package and the "only docker-compose.yml"
 // download) against docker-compose.example.yml of gatecontrol-gateway, checked
-// in as tests/fixtures/gateway-compose/docker-compose.example.yml (the service deconz from
+// in as tests/fixtures/gateway-compose/docker-compose.example.yml (the watcher of the service deconz from
+// gatecontrol-gateway feat/radio-alexa, 2026-12-16 / #103: WEB_PORT=80 in zigbee.env, deconz.caps web80 — only with
+// GC_DECONZ_WEB80=1, which only the Pi image sets; the healthcheck asks the port from zigbee.env; the rest of the service deconz from
 // gatecontrol-gateway main 6480a04, 2026-12-15 / #100: the watcher takes firmware jobs — fwjob.env → fwjob.state,
 // backup of deCONZ.tar.gz, GCFFlasher on the device deCONZ uses, deconz.caps fw1/flasher; the rest a copy of
 // gatecontrol-gateway main e847cfb, 2026-11-27 / v1.50.0: service umwandeln in the profile umwandeln, volume umw-ctl, the

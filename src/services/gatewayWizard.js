@@ -8,7 +8,8 @@
 //                          → hardware (telemetry.hardware, gateway ≥ 1.17.0)
 //                          → Zigbee radio (hardware.radios) → deCONZ (the
 //                          route_reachability the gateway reports for its
-//                          127.0.0.1:8090 route, when there is one)
+//                          127.0.0.1:8090 route, when there is one; port 80
+//                          with „Für Amazon Alexa freigeben“, homeRadio.deconzPort)
 //   connectSmarthome(id)   "Im Smart Home einbinden": an internal HTTP route to
 //                          the gateway itself (127.0.0.1:8090, deCONZ/Phoscon)
 //                          assigned to the Smart Home plugin's access target
@@ -56,8 +57,17 @@ function parseHealth(raw) {
 const str = (v, max = 120) => (typeof v === 'string' && v ? v.slice(0, max) : null);
 const num = (v) => (Number.isFinite(Number(v)) && v !== null && v !== '' ? Number(v) : null);
 
-/** The deCONZ/Phoscon route of a gateway: HTTP via this gateway to itself on :8090. */
-function findDeconzRoute(peerId, lanIp) {
+/** The port of deCONZ/Phoscon on this gateway: 8090, with „Für Amazon Alexa freigeben“ 80 (what the gateway reports). */
+function deconzPort(peerId) {
+  try { return require('./homeRadio').deconzPort(peerId); } catch { return kit.DECONZ_PORT; }
+}
+
+/**
+ * The deCONZ/Phoscon route of a gateway: HTTP via this gateway to itself on :8090 — with Alexa on :80 (a route still
+ * on :8090 counts as well until the heartbeat has moved it).
+ */
+function findDeconzRoute(peerId, lanIp, port = deconzPort(peerId)) {
+  const ports = port === kit.DECONZ_PORT ? [port] : [port, kit.DECONZ_PORT];
   const hosts = ['127.0.0.1', 'localhost'];
   if (lanIp) hosts.push(String(lanIp));
   if (lanIp && String(lanIp).includes(':')) hosts.push(`[${lanIp}]`);
@@ -65,9 +75,9 @@ function findDeconzRoute(peerId, lanIp) {
   return getDb().prepare(`
     SELECT id, domain, https_enabled, enabled, external_enabled FROM routes
     WHERE target_kind = 'gateway' AND target_peer_id = ? AND (route_type = 'http' OR route_type IS NULL)
-      AND target_lan_port = ? AND target_lan_host IN (${ph})
-    ORDER BY enabled DESC, id LIMIT 1
-  `).get(peerId, kit.DECONZ_PORT, ...hosts) || null;
+      AND target_lan_port IN (${ports.map(() => '?').join(',')}) AND target_lan_host IN (${ph})
+    ORDER BY target_lan_port = ? DESC, enabled DESC, id LIMIT 1
+  `).get(peerId, ...ports, ...hosts, port) || null;
 }
 
 function smarthomePlugin() {
@@ -195,6 +205,8 @@ function setupStatus(peerId) {
     radios,
     zigbee,
     deconz,
+    // the port of Phoscon in the home network (80 with „Für Amazon Alexa freigeben“)
+    deconz_port: deconzPort(row.id),
     smarthome: {
       installed: !!plugin,
       target_declared: !!decl,
@@ -214,7 +226,7 @@ function suggestDeconzDomain(row) {
 
 /**
  * "Im Smart Home einbinden" — idempotent: an existing route of this gateway to
- * 127.0.0.1:8090 is reused, an existing assignment kept.
+ * 127.0.0.1:8090 (80 with Alexa) is reused, an existing assignment kept.
  * @param {number} peerId
  * @param {{domain?: string, ip?: string}} opts
  */
@@ -260,8 +272,8 @@ async function connectSmarthome(peerId, opts = {}) {
       target_kind: 'gateway',
       target_peer_id: row.id,
       target_lan_host: '127.0.0.1',
-      target_lan_port: kit.DECONZ_PORT,
-      target_port: kit.DECONZ_PORT,
+      target_lan_port: deconzPort(row.id),
+      target_port: deconzPort(row.id),
       external_enabled: false,
       description: `Phoscon/deCONZ – ${row.name}`.slice(0, 200),
     });

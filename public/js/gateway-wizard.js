@@ -825,7 +825,7 @@
       else {
         show(ph, false);
         var host = st.hostname || (state.platform === 'rpi' && state.pi.hostname) || (st.lan_ip && st.lan_ip.indexOf(':') >= 0 ? '[' + st.lan_ip + ']' : st.lan_ip);
-        lan.textContent = host ? T('gwiz.s4.phoscon_lan', 'Phoscon im Heimnetz: {{url}}', { url: 'http://' + host + ':' + kit.DECONZ_PORT }) : '';
+        lan.textContent = host ? T('gwiz.s4.phoscon_lan', 'Phoscon im Heimnetz: {{url}}', { url: 'http://' + host + ((st.deconz_port || kit.DECONZ_PORT) === 80 ? '' : ':' + (st.deconz_port || kit.DECONZ_PORT)) }) : '';
         show(lan, !!host);
       }
       var sh = st.smarthome || {};

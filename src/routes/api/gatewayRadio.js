@@ -7,6 +7,7 @@
 //   GET    /:id/radio                     switches, sticks, Zigbee, Bluetooth, Thread, sensors (live from the gateway)
 //   POST   /:id/radio/zigbee/pair         { seconds? } "Anlernen starten" (3 minutes)
 //   POST   /:id/radio/zigbee/retry        get deCONZ's API key again
+//   POST   /:id/radio/zigbee/unlock       „Alexa koppeln“: deCONZ takes new API keys for 60 s (Echo, audited)
 //   PUT    /:id/radio/sensors/:mac        { accepted?, name?, key? } "Übernehmen" / rename / key of an encrypted sensor
 //   DELETE /:id/radio/sensors/:mac        forget a sensor
 //   POST   /:id/radio/zigbee/remove       { ieee } a zigbee2mqtt device leaves the network
@@ -74,6 +75,14 @@ router.post('/:id/radio/zigbee/pair', requireAdminSession, handle(async (req) =>
 }));
 
 router.post('/:id/radio/zigbee/retry', requireAdminSession, handle(async (req) => radio.retry(gw(req).id)));
+
+// „Alexa koppeln“ („Für Amazon Alexa freigeben“): the Echo creates its own key with POST /api — only while deCONZ is unlocked
+router.post('/:id/radio/zigbee/unlock', requireAdminSession, handle(async (req) => {
+  const g = gw(req);
+  const r = await radio.unlock(g.id);
+  audit(req, g, 'gateway_zigbee_unlocked', `deCONZ unlocked for 60 s on gateway "${g.name}" (new apps such as Alexa)`, {});
+  return r;
+}));
 
 router.put('/:id/radio/sensors/:mac', requireAdminSession, handle((req) => {
   const g = gw(req);
