@@ -690,8 +690,12 @@ function sign(kind, subject, pluginId, ttlS) {
 function verify(token) {
   const m = /^([A-Za-z0-9_-]{16,400})\.([A-Za-z0-9_-]{43})$/.exec(String(token || ''));
   if (!m) return null;
-  const want = crypto.createHmac('sha256', key()).update(m[1]).digest();
-  const got = Buffer.from(m[2], 'base64url');
+  // Compared as text, not decoded: the last of the 43 characters carries only
+  // 4 bits of the HMAC, and Buffer.from(…, 'base64url') ignores the other 2.
+  // Decoded, four different spellings of the same signature would pass; only
+  // the one spelling sign() produces is accepted.
+  const want = Buffer.from(b64u(crypto.createHmac('sha256', key()).update(m[1]).digest()));
+  const got = Buffer.from(m[2]);
   if (got.length !== want.length || !crypto.timingSafeEqual(got, want)) return null;
   const p = json(Buffer.from(m[1], 'base64url').toString('utf8'));
   if (!p || !FILES[p.k] || typeof p.s !== 'string' || !Number.isSafeInteger(p.e) || p.e < Date.now() / 1000) return null;
