@@ -10,7 +10,11 @@
 //   2. log in with the password (only in memory for this call — never stored, logged or answered);
 //   3. the line (same options as on the Pi: from="<hub>", no forwarding, no user rc, comment gatecontrol:server)
 //      replaces an older GateControl line of this server, other lines stay;
-//   4. a login with GateControl's key only — failed: the line goes again.
+//   4. a login with GateControl's key only — failed: the line goes again;
+//   5. the line is registered (core_key_lines, kind manual_gw): a renewal rewrites it by a login with the key, no
+//      password again (rotation.js).
+//
+// During a renewal both lines go in (and the test takes the new key).
 
 const keys = require('./keys');
 const gw = require('./gateway');
@@ -82,9 +86,10 @@ async function install(session, peerId, body, { ip = null } = {}) {
     confirmedFp = fp;
     return true;
   };
-  const line = gw.manualLine();
-  const k = keys.privateKeyFor(null);
-  if (!line || !k) throw new ManualError('no_key', 'there is no usable GateControl SSH key');
+  const lineList = gw.manualLines();
+  const fps = keys.fingerprints();
+  const k = fps.length ? keys.privateKeyOf(fps[fps.length - 1]) : null;
+  if (!lineList.length || !k) throw new ManualError('no_key', 'there is no usable GateControl SSH key');
 
   // 1 + 2: host key, then the password (or keyboard-interactive) — only when the computer offers one
   let method = null;
@@ -116,7 +121,7 @@ async function install(session, peerId, body, { ip = null } = {}) {
   // the host key the person confirmed is pinned now (the password was sent to exactly this host)
   if (!pinned && confirmedFp) gw.writePin(row.id, confirmedFp, { source: 'trust', userId: session && session.userId });
   try {
-    const w = await execOnce(c, 'sh -s', { timeoutMs: STEP_MS, maxBytes: 64 * 1024, stdin: ks.keyScript(keys.COMMENT, [line]) });
+    const w = await execOnce(c, 'sh -s', { timeoutMs: STEP_MS, maxBytes: 64 * 1024, stdin: ks.keyScript(keys.COMMENT, lineList) });
     if (w.code !== 0 || !/^gcok \d+ /m.test(w.out || '')) throw new ManualError('write_failed', 'the line could not be written');
   } catch (e) {
     if (e instanceof ManualError) throw e;
@@ -137,6 +142,10 @@ async function install(session, peerId, body, { ip = null } = {}) {
   } finally { if (tc) { try { tc.end(); } catch { /* closed */ } } }
 
   gw.set(row.id, { user: username, ...(gw.settingsOf(row.id).enabled ? {} : { enabled: true }) }, { user: session && session.username, ip });
+  const lines = require('./lines');
+  lines.upsert(lines.OWNER, tid, { name: row.name, kind: 'manual_gw', account: username, comment: keys.COMMENT, target: null, from: [require('../remote/targets').hubIp()],
+    applied: fps, offered: fps, helper: false, state: 'ok', error: null, ok: true });
+  require('./hooks').gateway(row.id, 'line_changed');
   activity('gateway_ssh_key_installed', `GateControl SSH key put in for account "${username}" on the computer of gateway "${row.name}" (once, with a password)`,
     { peer_id: row.id, peer_name: row.name, account: username }, ip);
   return { ok: true, user: username };

@@ -8,6 +8,10 @@ Technische Beschreibung. Für Anwender: [Handbuch, Kapitel 11](handbuch/11-fernw
 Ein SSH-Schlüssel je Server für die Wartung der eigenen Gateways. **Kernfunktion**: kein Plugin, keine Lizenz des
 Plugins „Fernzugriff“. Global optional und standardmäßig aus, nur Administratoren.
 
+Seit gc.remote Version 11 ist derselbe Schlüssel auch die Anmeldeart **„GateControl-Schlüssel“** im Plugin
+„Fernzugriff“ (SSH-Geräte, Linux-Agent-Rechner), Gateways mit Fernwartung stehen dort als Geräte, und ein
+Schlüsselwechsel erreicht jede Stelle, an der die Zeile steht (Abschnitt „Im Fernzugriff“ unten).
+
 ## Bausteine
 
 | Datei | Aufgabe |
@@ -16,6 +20,11 @@ Plugins „Fernzugriff“. Global optional und standardmäßig aus, nur Administ
 | `src/services/gatewaySsh/gateway.js` | Schalter je Gateway (`gateway_features.settings.ssh`), `features.ssh` im Config-Pull, Host-Key-Pin aus dem Heartbeat, Karte der Gateway-Seite, Nutzung je Gateway |
 | `src/services/gatewaySsh/access.js` | der enge Kern-Zugang zu `term.js`: Admin-Prüfung, erneute Bestätigung, Kern-Ticket, Host-Key-Politik, Aktivitätslog |
 | `src/services/gatewaySsh/manual.js` | Docker/Synology: Zeile einmalig per Passwort eintragen (Skript von `keySetup.js`) |
+| `src/services/gatewaySsh/lines.js` | „Wo steht die Zeile“: Tabelle `core_key_lines` (Geräte, Agents, Docker/Synology), Zustände, „Wird verwendet von“ |
+| `src/services/gatewaySsh/coreKey.js` | der Schlüssel im Fernzugriff: Verweis `gc:server`, `secretFor` für `term.js`, `info`, `agentKeys`, `report` |
+| `src/services/gatewaySsh/forPlugin.js` | Gateways für das Plugin: `gatewaySsh.list`, `gatewaySsh.open` (Kern-Ticket mit Bestätigung auf der Seite) |
+| `src/services/gatewaySsh/rotation.js` | Schlüsselwechsel über alle Zeilen: Wiederholungsjob, Abschluss automatisch oder mit Warnliste, Entfernen vor dem Widerruf |
+| `src/services/gatewaySsh/hooks.js` | Hooks `gatewaySshChanged` / `coreKeyChanged` an Plugins mit `permissions.remote` |
 | `src/routes/api/gatewaySsh.js` | Admin-API (nur Browser-Sitzung eines Administrators, kein API-Token) |
 | `src/services/remote/sessions.js` | `createCore` / `endCore`: Tickets des Kerns (Besitzer `core:gateway-ssh`) |
 | `src/services/remote/term.js` | `run()`: für Kern-Tickets Endpunkt, Schlüssel und Host-Key aus `access.connect()`; Leerlauf- und Zeitgrenze |
@@ -30,13 +39,27 @@ Plugins „Fernzugriff“. Global optional und standardmäßig aus, nur Administ
 - Nie angezeigt, exportiert, heruntergeladen oder geloggt. `keys.privateKeyFor()` ist die einzige Stelle, die ihn
   entschlüsselt – aufgerufen nur von `access.connect()` (Terminal) und `manual.install()` (Anmeldetest).
 - Sichtbar: Typ, Fingerprint (`SHA256:…` wie `ssh-keygen -l`), öffentliche Zeile, Erzeugt am/von.
-- **Erneuern**: zweiter Schlüssel `next`; der Config-Pull trägt beide Zeilen. Sobald jedes eingeschaltete Gateway mit
-  Fähigkeit `ssh-remote` den neuen Fingerprint in `telemetry.features.ssh.applied` meldet, wird `next` zu `current`
-  und der alte private Schlüssel gelöscht (`gateway.maybeFinishRotation`, bei jedem Heartbeat). „Jetzt abschließen“
-  erzwingt es. Erinnerung nach 365 Tagen.
-- **Widerrufen**: beide privaten Schlüssel sofort gelöscht, offene Sitzungen beendet (`endCore … key_revoked`),
-  `features.ssh` entfällt, die Zeile geht beim nächsten Pull. Gateways, die noch `applied` melden, stehen als
-  „Zeile noch vorhanden“.
+- **Schlüssel wechseln** (früher „Erneuern“): zweiter Schlüssel `next`; beide gelten bis zum Abschluss.
+  - Gateways mit Fähigkeit `ssh-remote`: der Config-Pull trägt beide Zeilen, das Gateway meldet den neuen Fingerprint
+    in `telemetry.features.ssh.applied`.
+  - Linux-Agent mit Helfer: das Plugin reicht beide Schlüssel (`coreKey.agentKeys`) im Heartbeat weiter, der Agent
+    meldet `ssh.applied` (`coreKey.report`, bis 60 s Verzug).
+  - Docker/Synology (`manual_gw`), Geräte des Plugins und ältere Agents ohne Helfer: der Job `rotation.js` (alle
+    5 Minuten, sofort nach dem Start; höchstens 3 gleichzeitig, 20 je Lauf) meldet sich **mit dem Schlüssel an, den die
+    Zeile hat** (kein Passwort, kein TOFU: nur mit angeheftetem Host-Key), schreibt die Zeilen aller gültigen Schlüssel,
+    testet den neuen und stellt bei Fehlschlag die alten Zeilen wieder her (`keySetup.updateLine`). Abgelehnt →
+    `missing` (stündlich neu), nicht erreichbar → `offline` (alle 5 Minuten neu).
+  - Abschluss automatisch, sobald nichts mehr offen ist (`rotation.maybeFinish`, nach jedem Heartbeat und Joblauf).
+    Sonst „Jetzt abschließen …“ nur mit Warnliste: `POST /key/rotate/finish { force: true, acknowledged: [ids] }`
+    (fehlt eine ID → `409 acknowledge_required` mit `open`). Pull-Gateways „kommen nach“, alle anderen sind danach
+    ausgesperrt. Ein zweiter Lauf nimmt die alte Zeile überall heraus. Läuft ein Wechsel länger als 14 Tage, zeigt die
+    Karte einen Hinweis. Erinnerung nach 365 Tagen.
+  - Behobener Befund: Docker/Synology-Gateways zählten früher nicht mit und waren nach dem Abschluss ausgesperrt.
+- **Widerrufen**: beide privaten Schlüssel sofort gelöscht, offene Sitzungen beendet – des Kerns
+  (`endCore … key_revoked`) und alle Plugin-Sitzungen mit `gc:server` (`sessions.endCoreKey`); `features.ssh` entfällt,
+  die Zeile geht beim nächsten Pull. Auf Wunsch vorher `removeLines: true`: Anmeldung mit dem Schlüssel und Zeile
+  heraus, wo es noch geht (`rotation.removeEverywhere`). Was bleibt, steht als „Zeile noch vorhanden“ (Entfernen /
+  Vergessen je Zeile).
 - Backup: `remote_vault` ist im Backup (Chiffretext). Mit anderem `GC_ENCRYPTION_KEY` → `readable: false` →
   „Neu erzeugen“ ersetzt ihn; der neue öffentliche Teil geht per Pull an alle Gateways.
 
@@ -91,13 +114,47 @@ jede Verbindung des Terminals durch den Tunnel. Teil des Config-Hash (`features`
 6. Log: `gateway_ssh_started` (Meldung an alle Admins, Katalog „Sicherheit“ → „SSH-Sitzung auf einem Gateway“),
    `gateway_ssh_ended`, `gateway_ssh_denied`; Zeilen in `remote_sessions` mit `plugin_id = core:gateway-ssh`.
 
+## Im Fernzugriff (gc.remote Version 11)
+
+Vertrag für Plugin und Linux-Agent: [docs/plugins.md](plugins.md) „Remote access“.
+
+- **Einstellungen**: `gateway_ssh.remote` „Auch im Fernzugriff verwenden“ (Standard an, wirkt nur mit
+  `gateway_ssh.enabled` und einem Schlüssel), `gateway_ssh.share` „Gateways im Fernzugriff freigeben“ (Standard aus).
+- **Verweis statt Schlüssel**: das Plugin speichert `gc:server` als Anmeldung eines Geräts. `term.js secretOf` →
+  `coreKey.secretFor`: nur wenn erlaubt, eine Zeile für genau dieses Plugin und Ziel registriert ist (das Ziel zeigt
+  noch dorthin, wo es bei der Registrierung zeigte) und der Host-Key gepinnt ist. Erst dann wird der private Schlüssel
+  (`keys.privateKeyStrict`: nur ein Schlüssel, den die Zeile hat) für die Verbindung entschlüsselt. Nie für guacd,
+  nie in Antworten, Logs, Tickets oder Exporten.
+- **Kein Gateway**: die VPN-Adressen der Gateways und der Hub selbst sind nie Ziel (`ERR_REMOTE_CORE_KEY_GATEWAY`) –
+  sonst käme ein Plugin an den Kernregeln vorbei.
+- **Registrieren**: `installKey { coreKey: true, actorId }` (einmal Passwort, Host-Key zuerst, beide Zeilen während
+  eines Wechsels, Test), `coreKey.lineFor` + `testKey { credential: 'gc:server' }` (Kopierweg), `coreKey.adopt`
+  (Gerätschlüssel → GateControl-Schlüssel, Anmeldung mit dem alten Schlüssel, gleicher Kommentar), `coreKey.report`
+  (Agent). Wählen darf nur ein Administrator in einer laufenden Anfrage. Zeilen haben `no-user-rc`.
+- **`core_key_lines`** (Migration 175): `plugin_id`, `target_id`, `kind` (`target` | `agent` | `manual_gw`), `account`,
+  `comment` (`gatecontrol:<id>`, `gatecontrol-agent:<deviceId>`, `gatecontrol:server`), `target_json`, `from_json`,
+  `applied_json` (Fingerprints in der Zeile), `state` (`ok` | `pending` | `offline` | `missing` | `error` |
+  `line_present`), `helper`, Zeiten. Im Backup (ohne Schlüssel). `keyScript` akzeptiert auch `gatecontrol-agent:`.
+- **Gateways im Plugin**: `gatewaySsh.list()` (nur eingeschaltete, keine Adresse), `gatewaySsh.open({ peerId, user })` →
+  Kern-Ticket mit `reauth: 'page'`: die Terminal-Seite zeigt vor dem ersten Token den Bestätigungsdialog
+  (`POST /remote/session/<ref>/reauth`, `/confirm` – Passkey, sonst 2FA, sonst Passwort; dieselbe Sperre nach 5
+  Fehlversuchen), `mint` antwortet vorher `409 reauth_required`. Danach gelten Pin, eine Sitzung je Gateway und Person
+  (über beide Oberflächen), Leerlauf, 8 h, Aufzeichnung (im Dialog abwählbar) und Log; `gateway_ssh_started`/`_denied`
+  tragen `via: <plugin>` und `source: 'remote'`. Nicht-Admins nur mit `share` (sonst `forbidden`); beim Ausschalten
+  enden deren Sitzungen. Nur Browser.
+- **Hooks**: `gatewaySshChanged` (an/aus, umbenannt, gelöscht, deaktiviert, Fernwartung verboten, Schlüssel
+  erzeugt/gewechselt/widerrufen, Freigabe geändert) und `coreKeyChanged` (Phasen des Schlüssels).
+- **Gateway gelöscht** (`peers.remove`/`batch`): Sitzungen enden, der Pin `gw-<id>` wird gelöscht (behobener Befund),
+  eine registrierte Docker/Synology-Zeile steht als „Zeile noch vorhanden“.
+
 ## Admin-API
 
 | Methode | Pfad | |
 |---|---|---|
-| GET/PUT | `/api/v1/gateway-ssh` | Karte; `{ enabled }` |
+| GET/PUT | `/api/v1/gateway-ssh` | Karte mit `usage` (Gateways, Agents, Geräte – Name, Art, Zustand) und `pending`; `{ enabled?, remote?, share? }` |
 | POST | `/api/v1/gateway-ssh/key` | erzeugen (auch „Neu erzeugen“ bei unlesbarem Schlüssel) |
-| POST | `/api/v1/gateway-ssh/key/rotate`, `/key/rotate/finish`, `/key/revoke` | erneuern, abschließen, widerrufen |
+| POST | `/api/v1/gateway-ssh/key/rotate`, `/key/rotate/finish` `{ force, acknowledged }`, `/key/revoke` `{ removeLines }` | wechseln, abschließen, widerrufen |
+| POST | `/api/v1/gateway-ssh/key/lines/retry`, `/key/lines/:id/retry`, `/:id/remove`, `/:id/forget` | offene erneut versuchen, eine Zeile erneut / entfernen / vergessen |
 | GET/PUT | `/api/v1/gateways/:id/ssh` | Karte des Gateways; `{ enabled, user }` |
 | POST | `/api/v1/gateways/:id/ssh/reauth`, `/session` | Bestätigung, Ticket |
 | POST | `/api/v1/gateways/:id/ssh/scan`, `/install` | Docker/Synology: Host-Key, Zeile einmalig per Passwort |
@@ -125,7 +182,10 @@ Ohne Fähigkeit steht ein Pi oder Proxmox-LXC auf `mode: 'update'`; `view().upda
 
 ## Tests
 
-- Server: `tests/gateway_ssh.test.js` (Schlüssel, Nichtherausgabe in API/Log/Aktivität, nur Admins, Re-Auth,
+- Server: `tests/gateway_ssh_remote.test.js` (Version 11: `gc:server` nur registriert + gepinnt, nie ein Gateway, nie
+  der Schlüssel in Antworten/Log, installKey/lineFor/testKey/adopt, Wechsel per Anmeldung mit altem Schlüssel,
+  Abschluss nur mit Warnliste, Widerruf beendet Plugin-Sitzungen, Gateway-Ticket mit Bestätigung auf der Seite und
+  einer Sitzung je Gateway, Agent-Meldung, Pin beim Löschen weg, Hooks), `tests/gateway_ssh.test.js` (Schlüssel, Nichtherausgabe in API/Log/Aktivität, nur Admins, Re-Auth,
   Config-Pull, Host-Key-Pin, Terminal gegen einen ssh2-Server, Leerlauf, Rotation, Widerruf, Docker/Synology),
   `tests/gateway_ssh_kit.test.js` (Karten-Logik, Seiten, Texte), `tests/gateway_ssh_update_reason.test.js` (Update oder
   neues Pi-Image), Browser-Szenario `gatewayssh`.

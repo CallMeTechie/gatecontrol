@@ -252,8 +252,8 @@ after(async () => {
 beforeEach(() => keySetup._resetForTest());
 
 describe('version 9', () => {
-  it('gc.remote.version is 10', async () => {
-    assert.equal((await pget('/has')).version, 10);
+  it('gc.remote.version is 11', async () => {
+    assert.equal((await pget('/has')).version, 11);
   });
 });
 
@@ -311,7 +311,7 @@ describe('installKey: the own account', () => {
     assert.equal(r.attemptsLeft, 4);
     assert.equal(r.fingerprint.alg, 'ssh-ed25519');
     assert.match(r.publicKey, /^ssh-ed25519 \S+ gatecontrol:dev-12$/);
-    assert.equal(r.line, `from="127.0.0.1",no-agent-forwarding,no-X11-forwarding,no-port-forwarding ${r.publicKey}`);
+    assert.equal(r.line, `from="127.0.0.1",no-agent-forwarding,no-X11-forwarding,no-port-forwarding,no-user-rc ${r.publicKey}`);
     assert.deepEqual(d.keys(), [foreign, r.line], 'the foreign line stays, GateControl\'s comes once');
     assert.equal(fs.statSync(path.join(d.homes.kim, '.ssh')).mode & 0o777, 0o700);
     assert.equal(fs.statSync(r.path).mode & 0o777, 0o600);
@@ -349,7 +349,7 @@ describe('installKey: the own account', () => {
     const d = await dev('dev-13');
     const r = await installed('dev-13', { restrictFrom: false });
     assert.deepEqual(r.from, []);
-    assert.ok(r.line.startsWith('no-agent-forwarding,no-X11-forwarding,no-port-forwarding ssh-ed25519 '));
+    assert.ok(r.line.startsWith('no-agent-forwarding,no-X11-forwarding,no-port-forwarding,no-user-rc ssh-ed25519 '));
     assert.deepEqual(d.keys(), [r.line]);
     const meta = vault.info(ID, r.credential);
     assert.deepEqual([meta.has.username, meta.has.password, meta.has.privateKey, meta.label], [true, false, true, 'dev-13']);
@@ -438,7 +438,7 @@ describe('installKey: errors with their step', () => {
     assert.deepEqual(d.log.auth, ['kim:none']);
     assert.equal(r.fromGuessed, true);
     assert.deepEqual(r.from, [targets.hubIp()]);
-    assert.match(r.line, /^from="[0-9.]+",no-agent-forwarding,no-X11-forwarding,no-port-forwarding ssh-ed25519 \S+ gatecontrol:dev-nopw$/);
+    assert.match(r.line, /^from="[0-9.]+",no-agent-forwarding,no-X11-forwarding,no-port-forwarding,no-user-rc ssh-ed25519 \S+ gatecontrol:dev-nopw$/);
     assert.equal(vault.info(ID, r.credential).publicKey, r.publicKey);
     // before the line is there
     const t0 = (await rcall('testKey', { target: target('dev-nopw'), credential: r.credential })).result;

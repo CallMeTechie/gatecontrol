@@ -10842,3 +10842,30 @@ a.gwp-mrow-n{color:var(--teal)}
 #gssh-err:not([hidden]) { margin: 0 20px 14px; }
 @media (max-width: 600px) { #gssh-body { padding: 12px 16px 16px; } }
 .gwz-sshc-h { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+/* GateControl-Schlüssel im Fernzugriff (version 11): the confirmation of a gateway opened from the plugin on the terminal page */
+.rdp-em-icon--info { background: var(--blue-lt); border-color: var(--blue-bd); color: var(--blue); }
+.rterm-confirm .rdp-em-body { text-align: left; }
+.rterm-confirm .rdp-em-icon { margin-left: 0; }
+.rterm-confirm-how { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+.rterm-confirm-how .rdp-em-text { margin-top: 0; }
+.rterm-confirm-in { width: 100%; max-width: 280px; }
+.rterm-confirm-in[inputmode="numeric"] { max-width: 160px; letter-spacing: .2em; font-family: var(--font-mono); }
+.rterm-confirm-hint { font-size: 12px; color: var(--text-3, var(--text-2)); }
+.rterm-confirm-rec { display: flex; align-items: center; gap: 8px; margin-top: 14px; font-size: 13.5px; color: var(--text-1); }
+.rterm-confirm-err { margin-top: 10px; font-size: 13px; color: var(--red); }
+/* Einstellungen › GateControl-SSH-Schlüssel: „Wird verwendet von“, the renewal with progress per target */
+.gssh-usage { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; font-size: 13px; }
+.gssh-usage-v { flex: 1 1 auto; min-width: 0; }
+.gssh-groups { display: flex; flex-direction: column; gap: 10px; }
+.gssh-group-h { font-size: 12px; font-weight: 600; color: var(--pg-muted, var(--text-2)); text-transform: uppercase; letter-spacing: .04em; margin: 0; }
+.gssh-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; padding: 6px 0; border-bottom: 1px solid var(--pg-line, var(--border)); }
+.gssh-row:last-child { border-bottom: 0; }
+.gssh-row-t { display: flex; flex-direction: column; min-width: 0; flex: 1 1 200px; }
+.gssh-row-d { font-size: 12px; color: var(--pg-muted, var(--text-2)); overflow-wrap: anywhere; }
+.gssh-row-a { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.gssh-rot-h { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.gssh-progress { height: 6px; border-radius: 999px; background: var(--pg-line, var(--border)); overflow: hidden; }
+.gssh-progress > span { display: block; height: 100%; background: var(--green); }
+.gssh-warnlist { list-style: none; margin: 8px 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.gssh-warnlist li { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; }
+.gssh-ack { display: flex; align-items: flex-start; gap: 8px; margin-top: 10px; font-size: 13px; }

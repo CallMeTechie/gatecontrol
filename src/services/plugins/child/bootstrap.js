@@ -784,8 +784,12 @@ async function deliverTranscode(ev) {
 // the screen relay of phones (version 4; mode control version 5) and PCs (mouse and keyboard, version 6), the targets of
 // „Gerät hinzufügen“ (candidates, scan, listenPort 'auto', wake by the network watch — version 7), GateControl's key onto a
 // device (hostKeys.scan, installKey, testKey, removeKey), tmux windows and kill, device codes of the Linux agent
-// (enrollment.*) — version 9 — and the hook remoteSession
+// (enrollment.*) — version 9 —, the GateControl SSH key of the core (credential 'gc:server', coreKey.*) and the
+// gateways with „Fernwartung per SSH“ (gatewaySsh.*) — version 11 — and the hooks remoteSession, gatewaySshChanged,
+// coreKeyChanged
 const remoteHandlers = [];
+const gatewaySshHandlers = [];
+const coreKeyHandlers = [];
 
 function makeRemote() {
   const o = (x) => (x && typeof x === 'object' ? x : {});
@@ -793,7 +797,7 @@ function makeRemote() {
   /** listener.remove(key) → { removed } — a shared route (of an old RDP route) stays */
   listener.remove = (key) => hostCall('remote.listener.remove', { key }, 60000);
   return Object.freeze({
-    version: 10, // 10: options.keyboard_layout, RDP without a password never tries NLA (src/services/remote/index.js)
+    version: 11, // 11: the GateControl SSH key (gc:server, coreKey.*), gatewaySsh.*, no-user-rc (src/services/remote/index.js)
     /** session({ user, target, protocol: rdp|vnc|ssh|telnet, engine?: guac|term, mode?: view|control, record?, credential?, options?: { …, tmux? }, ttlS? }) → { ref, url, expiresAt, mode, protocol, engine, record, from } */
     session: (opts) => hostCall('remote.session', o(opts), 30000),
     /** screen({ viewer, sender: { user, device }, target: { id, name? }, mode?: 'view'|'control' (control: version 5), ttlS? }) → { ref, url, expiresAt, senderRef, senderExpiresAt, mode, protocol: 'screen', engine: 'screen', record } (version 4) */
@@ -841,6 +845,28 @@ function makeRemote() {
     testKey: (target, opts) => hostCall('remote.testKey', { ...o(opts), target: o(target) }, 60000),
     /** removeKey(target, { credential }) → { removedRemote: true, found, path } | { removedRemote: false, reason } (version 9) */
     removeKey: (target, opts) => hostCall('remote.removeKey', { ...o(opts), target: o(target) }, 60000),
+    coreKey: Object.freeze({
+      /** info() → { allowed, fingerprint, next, rotating, reference: 'gc:server', lines: [{ targetId, kind, state, account, keys, error }] } (version 11) */
+      info: () => hostCall('remote.coreKey.info', {}),
+      /** lineFor(target, { account, actorId, restrictFrom? }) → { lines, line, from, comment, fingerprints, account, credential: 'gc:server' } — to copy, then testKey(target, { credential: 'gc:server' }) */
+      lineFor: (target, opts) => hostCall('remote.coreKey.lineFor', { ...o(opts), target: o(target) }, 60000),
+      /** adopt(target, { credential, actorId, kind?: 'target'|'agent', deviceId?, account? }) → { ok, credential: 'gc:server', account, from, fingerprints, error? } — from the device's own key, no password */
+      adopt: (target, opts) => hostCall('remote.coreKey.adopt', { ...o(opts), target: o(target) }, 75000),
+      /** update(target) → { targetId, kind, state, account, keys, error } — the renewal's step for this line now */
+      update: (target) => hostCall('remote.coreKey.update', { target: o(target) }, 75000),
+      /** agentKeys() → { allowed, keys: ['ssh-ed25519 AAAA…'], fingerprints, from: [hub], rotating } — what a Linux agent writes itself */
+      agentKeys: () => hostCall('remote.coreKey.agentKeys', {}),
+      /** report(target, { deviceId, account, applied: ['SHA256:…'], helper }) → { state, credential: 'gc:server' | null } — what the agent put in */
+      report: (target, opts) => hostCall('remote.coreKey.report', { ...o(opts), target: o(target) }),
+      /** forget(targetId) → { removed } — the entry of the core's list only */
+      forget: (targetId) => hostCall('remote.coreKey.forget', { targetId }),
+    }),
+    gatewaySsh: Object.freeze({
+      /** list() → { allowed, share, gateways: [{ peerId, name, mode, platform, user, online, setup: ok|open|update, canOpen, keyState, lastSession }] } (version 11) */
+      list: () => hostCall('remote.gatewaySsh.list', {}),
+      /** open({ peerId, user, record? }) → { ref, url, expiresAt, record, recordAvailable, confirm: 'page' } — a ticket of the core: GC.openSession(ref) asks for the confirmation */
+      open: (opts) => hostCall('remote.gatewaySsh.open', o(opts), 30000),
+    }),
     enrollment: Object.freeze({
       /** create({ actorId, userId?, name? }) → { ticket, code, expiresAt, url } — a device code for the Linux agent, only for an administrator in a request (version 9) */
       create: (opts) => hostCall('remote.enrollment.create', o(opts)),
@@ -877,13 +903,28 @@ function makeRemote() {
       /** remove(id) → { removed } */
       remove: (id) => hostCall('remote.recordings.remove', { id }),
     }),
-    /** on('session', handler({ phase: start|end|abort|recording_viewed, sessionId, ref, targetId, userId, protocol, mode, engine, via, record, recordingId, startedAt, hostKey?, reason?, durationSeconds?, endedAt? })) → off() */
+    /**
+     * on('session', handler({ phase: start|end|abort|recording_viewed, sessionId, ref, targetId, userId, protocol, mode, engine, via, record, recordingId, startedAt, hostKey?, reason?, durationSeconds?, endedAt? })) → off()
+     * on('gatewaySsh', handler({ changed: [{ peerId, name, enabled, mode, reason }] })) → off() (version 11)
+     * on('coreKey', handler({ phase: created|started|finished|revoked|allowed|not_allowed, fingerprint, next, allowed })) → off() (version 11)
+     */
     on: (name, handler) => {
-      if (name !== 'session' || typeof handler !== 'function') throw new TypeError("gc.remote.on('session', handler)");
-      remoteHandlers.push(handler);
-      return () => { const i = remoteHandlers.indexOf(handler); if (i >= 0) remoteHandlers.splice(i, 1); };
+      const list = name === 'session' ? remoteHandlers : (name === 'gatewaySsh' ? gatewaySshHandlers : (name === 'coreKey' ? coreKeyHandlers : null));
+      if (!list || typeof handler !== 'function') throw new TypeError("gc.remote.on('session' | 'gatewaySsh' | 'coreKey', handler)");
+      list.push(handler);
+      return () => { const i = list.indexOf(handler); if (i >= 0) list.splice(i, 1); };
     },
   });
+}
+
+async function deliverRemoteList(list, what, ev) {
+  const arg = Object.freeze({ ...(ev && typeof ev === 'object' ? ev : {}) });
+  for (const fn of list.slice()) {
+    try { await fn(arg); } catch (err) {
+      send({ t: 'log', level: 'error', message: `gc.remote.on('${what}') handler failed: ` + String((err && (err.stack || err.message)) || err).slice(0, 900) });
+    }
+  }
+  return { handled: list.length };
 }
 
 async function deliverRemoteSession(ev) {
@@ -1462,6 +1503,12 @@ async function handleCall(method, payload) {
     case 'remoteSession':
       // a session of gc.remote started / ended / was aborted (gc.remote.on('session')) — answer ignored
       return deliverRemoteSession(payload);
+    case 'gatewaySshChanged':
+      // gateways with „Fernwartung per SSH“ changed (gc.remote.on('gatewaySsh'), version 11) — answer ignored
+      return deliverRemoteList(gatewaySshHandlers, 'gatewaySsh', payload);
+    case 'coreKeyChanged':
+      // the GateControl SSH key changed (gc.remote.on('coreKey'), version 11) — answer ignored
+      return deliverRemoteList(coreKeyHandlers, 'coreKey', payload);
     case 'clientFacade':
       // optional (permissions.remote, the plugin of the dataset remote after the take-over): answer the old app API
       // /api/v1/client/rdp* — { op, id, query, body, user, ip } → { handled: false } | { status, body, credential? } | { guac }

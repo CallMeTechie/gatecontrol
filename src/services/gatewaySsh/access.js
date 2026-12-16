@@ -14,6 +14,12 @@
 //
 // Tickets are made by sessions.createCore (owner core:gateway-ssh); term.js asks connect() for endpoint, key and
 // host key policy when the connection is made. The private key is resolved only there and never leaves the core.
+//
+// Version 11 — a gateway opened from the plugin „Fernzugriff“ (forPlugin.js, gc.remote.gatewaySsh.open): the same core
+// ticket, made without the confirmation; the session page asks for it before the first token (beginTicket /
+// confirmTicket, the same methods and lock-out), then the same rules hold — one session per gateway and person (counted
+// over both pages), the pinned host key, the recording, the log (with the plugin as the way in). A person who is no
+// administrator only while „Gateways im Fernzugriff freigeben“ is on (the plugin checked its own rights before).
 
 const argon2 = require('argon2');
 const keys = require('./keys');
@@ -94,11 +100,16 @@ async function confirm(session, peerId, body, { ip = null } = {}) {
   if (session) delete session.gatewaySshReauth; // single use, also on failure
   const u = userRow(session && session.userId);
   if (!isAdmin(u)) throw new AccessError('forbidden', 'administrators only');
+  return verifyConfirmation(u, peerId, pending, body, { ip });
+}
+
+/** The check of a confirmation of person `u` (pending: { challenge, at, peerId, userId }) → the method or AccessError. */
+async function verifyConfirmation(u, peerId, pending, body, { ip = null, via = null } = {}) {
   const deny = (code, why) => {
     failAdd(u.id);
     const row = gw.gatewayRow(peerId);
-    activity('gateway_ssh_denied', `SSH session on gateway "${row ? row.name : peerId}" refused for "${u.username}": ${why}`,
-      { peer_id: Number(peerId), peer_name: row ? row.name : null, user: u.username, userId: u.id, reason: why }, { ip, severity: 'warning' });
+    activity('gateway_ssh_denied', `SSH session on gateway "${row ? row.name : peerId}" refused for "${u.username}": ${why}${via ? ` (via plugin "${via}")` : ''}`,
+      { peer_id: Number(peerId), peer_name: row ? row.name : null, user: u.username, userId: u.id, reason: why, ...(via ? { via, source: 'remote' } : {}) }, { ip, severity: 'warning' });
     return new AccessError(code, 'the confirmation failed');
   };
   if (!failTake(u.id)) throw deny('reauth_locked', 'too many failed confirmations');
@@ -177,15 +188,69 @@ async function open(session, peerId, body, { ip = null } = {}) {
   return { url: t.url, record: t.record, recordAvailable: recordOk };
 }
 
+/** May person `u` open a gateway (from the plugin when `via`)? Administrators; others only while sharing is on. */
+function mayOpen(u, via) {
+  if (!u || u.enabled !== 1) return false;
+  if (isAdmin(u)) return true;
+  return !!via && keys.shareAllowed();
+}
+
 /** Before every token: still allowed? (sessions.mint / admitTerm) → null | the reason */
 function admitTicket(t) {
   try {
     const peerId = t.core && t.core.peerId;
     precheck(peerId);
     const u = userRow(t.userId);
-    if (!isAdmin(u)) return 'forbidden';
+    if (!mayOpen(u, t.core && t.core.via)) return 'forbidden';
+    // a ticket of the plugin: the session page asked for the confirmation first
+    if (t.core && t.core.reauth === 'page' && !t.core.reauthedAt) return 'reauth_required';
     return null;
   } catch (e) { return (e && e.code) || 'not_allowed'; }
+}
+
+// ─── The confirmation on the session page (a ticket of the plugin, version 11) ─────────
+
+/** Step 1 on the page: what the person confirms with → { methods, passkeyOptions?, gateway, user, record } */
+async function beginTicket(t) {
+  if (!t || !t.core || t.core.reauth !== 'page') throw new AccessError('not_found', 'no such ticket');
+  const u = userRow(t.userId);
+  if (!mayOpen(u, t.core.via)) throw new AccessError('forbidden', 'not allowed');
+  const row = precheck(t.core.peerId);
+  const methods = methodsFor(u.id);
+  const out = { methods, gateway: row.name, user: t.core.username, record: { available: t.core.recordAvailable, on: !!t.record } };
+  if (methods.passkey) {
+    const { options, challenge } = await require('../adminPasskeys').beginAuthentication();
+    t.core.pending = { challenge, at: Date.now(), peerId: row.id, userId: u.id };
+    out.passkeyOptions = options;
+  } else {
+    t.core.pending = { challenge: null, at: Date.now(), peerId: row.id, userId: u.id };
+  }
+  return out;
+}
+
+/**
+ * Step 2 on the page: the confirmation → { ok, record } — the ticket may mint tokens now. One session per gateway and
+ * person (counted over the gateway page and the plugin), `record: false` only when the person switched it off.
+ */
+async function confirmTicket(t, body, { ip = null } = {}) {
+  if (!t || !t.core || t.core.reauth !== 'page') throw new AccessError('not_found', 'no such ticket');
+  const pending = t.core.pending;
+  t.core.pending = null; // single use, also on failure
+  const u = userRow(t.userId);
+  if (!mayOpen(u, t.core.via)) throw new AccessError('forbidden', 'not allowed');
+  const row = precheck(t.core.peerId);
+  const method = await verifyConfirmation(u, row.id, pending, body, { ip, via: t.core.via });
+  if (activeOf(row.id, u.id) > 0) throw new AccessError('session_open', 'you already have a session on this gateway');
+  const wantRecord = !(body && body.record === false);
+  t.record = !!(t.core.recordAvailable && wantRecord);
+  t.core.reauthedAt = Date.now();
+  logger.info({ peerId: row.id, userId: u.id, method, via: t.core.via }, 'gateway ssh: plugin ticket confirmed');
+  return { ok: true, record: t.record };
+}
+
+/** „Gateways im Fernzugriff freigeben“ switched off: sessions of people who are no administrators end. */
+function endShared(reason) {
+  return require('../remote/sessions').endCore(OWNER, reason, null, (t) => !isAdmin(userRow(t.userId)));
 }
 
 /**
@@ -231,12 +296,13 @@ function peerOfTarget(targetId) {
   return m ? Number(m[1]) : null;
 }
 
-function sessionStarted(row, { hostKey = null } = {}) {
+function sessionStarted(row, { hostKey = null, via = null } = {}) {
   const peerId = peerOfTarget(row.target_id);
   const u = userRow(row.user_id);
   const name = row.target_name || `peer-${peerId}`;
-  activity('gateway_ssh_started', `SSH session on gateway "${name}" started by "${u ? u.username : row.user_id}"${row.record === 1 ? ' (recorded)' : ' (not recorded)'}`,
-    { peer_id: peerId, peer_name: name, user: u ? u.username : null, userId: row.user_id, sessionId: row.id, record: row.record === 1, hostKey }, { ip: row.client_ip || null });
+  // the way in: the gateway page, or the plugin „Fernzugriff“ (source remote)
+  activity('gateway_ssh_started', `SSH session on gateway "${name}" started by "${u ? u.username : row.user_id}"${row.record === 1 ? ' (recorded)' : ' (not recorded)'}${via ? ` via plugin "${via}"` : ''}`,
+    { peer_id: peerId, peer_name: name, user: u ? u.username : null, userId: row.user_id, sessionId: row.id, record: row.record === 1, hostKey, ...(via ? { via, source: 'remote' } : {}) }, { ip: row.client_ip || null });
 }
 
 function sessionEnded(row, { durationSeconds, reason }) {
@@ -263,4 +329,7 @@ function playback(session, peerId, recordingId) {
 
 function _resetForTest() { if (process.env.NODE_ENV === 'test') fails.clear(); }
 
-module.exports = { _sshPort: null, sshPort, OWNER, IDLE_MS, AccessError, methodsFor, begin, confirm, open, precheck, admitTicket, connect, sessionStarted, sessionEnded, endAll, endFor, playback, _resetForTest };
+module.exports = {
+  _sshPort: null, sshPort, OWNER, IDLE_MS, AccessError, methodsFor, begin, confirm, open, precheck, admitTicket, mayOpen, beginTicket, confirmTicket, endShared,
+  activeOf, userRow, isAdmin, connect, sessionStarted, sessionEnded, endAll, endFor, playback, _resetForTest,
+};

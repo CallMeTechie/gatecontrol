@@ -152,6 +152,14 @@ function pushControl(fn) {
   }
 }
 
+/**
+ * „Fernwartung per SSH“ of a gateway (services/gatewaySsh/gateway.js peerChanged): deleted → its sessions end, its
+ * pinned host key goes; disabled / renamed → the plugin „Fernzugriff“ hears it. Never throws.
+ */
+function gatewaySshPeerChanged(before, after) {
+  try { if (before && before.peer_type === 'gateway') require('./gatewaySsh/gateway').peerChanged(before, after); } catch (err) { logger.debug({ err: err.message }, 'gateway ssh peer change not handled'); }
+}
+
 /** Fields of a peer row that end up in its client config (getClientConfig). */
 const CONFIG_FIELDS = ['private_key_encrypted', 'preshared_key_encrypted', 'allowed_ips', 'dns', 'persistent_keepalive'];
 
@@ -253,7 +261,9 @@ async function update(id, data) {
   );
 
   // Before the WireGuard rewrite: a disabled device still hears it through the tunnel.
-  announcePeerChange(peer, db.prepare('SELECT * FROM peers WHERE id = ?').get(id));
+  const updated = db.prepare('SELECT * FROM peers WHERE id = ?').get(id);
+  announcePeerChange(peer, updated);
+  gatewaySshPeerChanged(peer, updated);
 
   await rewriteWgConfig();
 
@@ -301,6 +311,7 @@ async function remove(id) {
     db.prepare('DELETE FROM peers WHERE id = ?').run(id);
     require('./accessRules').deleteForTarget('peer', id);
   })();
+  gatewaySshPeerChanged(peer, null);
 
   // Unlink routes pointing to this peer
   db.prepare('UPDATE routes SET peer_id = NULL WHERE peer_id = ?').run(id);
@@ -365,6 +376,7 @@ async function toggle(id) {
 
   const newState = peer.enabled ? 0 : 1;
   db.prepare('UPDATE peers SET enabled = ?, updated_at = datetime(\'now\') WHERE id = ?').run(newState, id);
+  gatewaySshPeerChanged(peer, { ...peer, enabled: newState });
 
   // Before the WireGuard rewrite / removePeer: the device still hears it through the tunnel.
   pushControl((control) => control.peerState([peer.id], !!newState));
@@ -721,6 +733,7 @@ async function batch(action, ids) {
   }
 
   const names = existing.map(p => p.name);
+  const gatewaysBefore = db.prepare(`SELECT id, name, enabled, peer_type FROM peers WHERE peer_type = 'gateway' AND id IN (${placeholders})`).all(...ids);
   // Collect public keys before deletion for explicit removal from running interface
   const pubKeys = (action === 'disable' || action === 'delete')
     ? db.prepare(`SELECT public_key FROM peers WHERE id IN (${placeholders})`).all(...ids).map(p => p.public_key).filter(Boolean)
@@ -751,6 +764,7 @@ async function batch(action, ids) {
   if (action === 'enable' || action === 'disable') {
     pushControl((control) => control.peerState(existing.map((p) => p.id), action === 'enable'));
   }
+  for (const g of gatewaysBefore) gatewaySshPeerChanged(g, action === 'delete' ? null : { ...g, enabled: action === 'enable' ? 1 : 0 });
 
   await rewriteWgConfig();
 

@@ -75,8 +75,14 @@ describe('gateway-ssh-kit: what the card says', () => {
     for (const code of K.ERRORS) used.add('gwp.ssh.err.' + code);
     for (const k of ['gwp.ssh.state.loading', 'gwp.ssh.state.update', 'gwp.ssh.state.not_allowed', 'gwp.ssh.state.no_key', 'gwp.ssh.state.unreadable', 'gwp.ssh.state.manual', 'gwp.ssh.state.off', 'gwp.ssh.state.error', 'gwp.ssh.state.active', 'gwp.ssh.state.pending']) used.add(k);
     for (const s of ['confirmed', 'waiting', 'offline', 'old', 'manual', 'update', 'line_present']) used.add('st.gssh.gw_' + s);
+    // version 11: the states of every target, the groups, the reasons (settings-gateway-ssh.js)
+    for (const s of ['confirmed', 'waiting', 'offline', 'old', 'missing', 'error', 'update', 'manual', 'line_present', 'pending']) used.add('st.gssh.st_' + s);
+    for (const g of ['gateways', 'agents', 'devices']) used.add('st.gssh.group_' + g);
+    for (const g of ['gateway', 'agent', 'device']) used.add('st.gssh.group1_' + g);
+    for (const w of ['auth_failed', 'unreachable', 'timeout', 'host_key_unpinned', 'host_key_mismatch', 'key_test_failed', 'write_failed', 'not_posix', 'old_key', 'gateway_gone', 'switched_off', 'no_address', 'no_key', 'failed']) used.add('st.gssh.why.' + w);
     // prefixes the scripts complete at run time (gwp.ssh.mode.manual_<docker|synology>, st.gssh.gw_<state>, …) are no keys
-    const DYNAMIC = new Set(['gwp.ssh.mode.manual_', 'gwp.ssh.fact.host_key_', 'st.gssh.gw_', 'st.gssh.err', 'gwp.ssh.err', 'gwp.ssh.err_gw', 'remote.term.gw_err', 'remote.term.gw_exit']);
+    const DYNAMIC = new Set(['gwp.ssh.mode.manual_', 'gwp.ssh.fact.host_key_', 'st.gssh.gw_', 'st.gssh.err', 'gwp.ssh.err', 'gwp.ssh.err_gw', 'remote.term.gw_err', 'remote.term.gw_exit',
+      'st.gssh.st_', 'st.gssh.group_', 'st.gssh.group1_']);
     const missing = [...used].filter((k) => !DYNAMIC.has(k) && (!(k in de) || !(k in en)));
     assert.deepEqual(missing, []);
     for (const m of ['docker', 'synology']) assert.ok(('gwp.ssh.mode.manual_' + m) in de);

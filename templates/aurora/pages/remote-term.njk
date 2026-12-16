@@ -47,6 +47,29 @@
       </div>
     </div>
 
+    {# A gateway opened from the plugin „Fernzugriff“: the fresh confirmation of the core before the first token
+       (the same dialog as on the gateway page — services/gatewaySsh/access.js confirmTicket) #}
+    {% if term.gateway and term.gateway.confirm %}
+    <div id="rterm-confirm" class="rdp-error-veil" style="display:none" role="dialog" aria-modal="true" aria-labelledby="rterm-confirm-h">
+      <div class="rdp-error-modal rterm-confirm">
+        <div class="rdp-em-bar rdp-em-bar--info"></div>
+        <div class="rdp-em-body">
+          <div class="rdp-em-icon rdp-em-icon--info"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.5" cy="15.5" r="4.5"/><path d="m10.7 12.3 9.3-9.3M17 6l3 3M14 9l2 2"/></svg></div>
+          <h2 id="rterm-confirm-h">{{ t('remote.term.gw_confirm_title', { target: term.target }) }}</h2>
+          <p class="rdp-em-text" id="rterm-confirm-text">{{ t('remote.term.gw_confirm_text', { user: term.gateway.user }) }}</p>
+          <div class="rterm-confirm-how" id="rterm-confirm-how"></div>
+          {% if term.gateway.recordAvailable %}<label class="rterm-confirm-rec" for="rterm-confirm-rec"><input type="checkbox" id="rterm-confirm-rec"{% if term.record %} checked{% endif %}> {{ t('remote.term.gw_confirm_rec') }}</label>
+          {% else %}<p class="rdp-em-text rterm-confirm-norec">{{ t('remote.term.gw_confirm_norec') }}</p>{% endif %}
+          <p class="rterm-confirm-err" id="rterm-confirm-err" role="alert" hidden></p>
+        </div>
+        <div class="rdp-em-actions">
+          <button class="btn btn-ghost" type="button" id="rterm-confirm-cancel">{{ t('common.cancel') }}</button>
+          <button class="btn btn-primary" type="button" id="rterm-confirm-ok" disabled>{{ t('remote.term.gw_confirm_ok') }}</button>
+        </div>
+      </div>
+    </div>
+    {% endif %}
+
     {# First connection: confirm the host key #}
     <div id="rterm-hostkey" class="rdp-error-veil" style="display:none" role="dialog" aria-modal="true" aria-labelledby="rterm-hostkey-h">
       <div class="rdp-error-modal">
@@ -101,9 +124,10 @@
 <script src="/vendor/xterm/xterm.js?v={{ appVersion }}"></script>
 <script src="/vendor/xterm/addon-fit.js?v={{ appVersion }}"></script>
 <script src="/js/remote-term-kit.js?v={{ appVersion }}"></script>
+{% if term.gateway and term.gateway.confirm %}<script src="/js/webauthn.js?v={{ appVersion }}"></script>{% endif %}
 
 {# JSON island 1: the ticket (only its exact shape is used), CSRF, mode, recording, tmux name — no secret #}
-<script type="application/json" id="rterm-cfg" nonce="{{ cspNonce }}">{{ { ref: remoteRef, csrf: csrfToken, mode: term.mode, record: term.record, tmux: term.tmux, back: 'gateways' if term.gateway else 'portal' } | dump | safe }}</script>
+<script type="application/json" id="rterm-cfg" nonce="{{ cspNonce }}">{{ { ref: remoteRef, csrf: csrfToken, mode: term.mode, record: term.record, tmux: term.tmux, back: 'gateways' if (term.gateway and not term.gateway.via) else 'portal', confirm: (true if (term.gateway and term.gateway.confirm) else false) } | dump | safe }}</script>
 {# JSON island 2: texts #}
 <script type="application/json" id="rterm-i18n" nonce="{{ cspNonce }}">{{ {
   connecting: t('rdp.session.status.connecting'), connected: t('rdp.session.status.connected'), reconnecting: t('rdp.session.status.reconnecting'),
@@ -116,7 +140,9 @@
   'remote.term.err.timeout': t('remote.term.err.timeout'), 'remote.term.err.credential_required': t('remote.term.err.credential_required'),
   'remote.term.err.credential_unreadable': t('remote.term.err.credential_unreadable'), 'remote.term.err.recording_unavailable': t('remote.term.err.recording_unavailable'),
   'remote.term.err.limit_reached': t('remote.term.err.limit_reached'), 'remote.term.err.not_found': t('remote.term.err.not_found'),
-  'remote.term.err.failed': t('remote.term.err.failed')
+  'remote.term.err.failed': t('remote.term.err.failed'),
+  'remote.term.err.core_key_off': t('remote.term.err.core_key_off'), 'remote.term.err.core_key_not_installed': t('remote.term.err.core_key_not_installed'),
+  'remote.term.err.core_key_host_unpinned': t('remote.term.err.core_key_host_unpinned'), 'remote.term.err.core_key_gateway': t('remote.term.err.core_key_gateway')
 } | dump | safe }}</script>
 {# Fernwartung per SSH of a gateway: the texts of the core (no plugin to point at) replace those of the plugin #}
 {% if term.gateway %}<script type="application/json" id="rterm-i18n-gw" nonce="{{ cspNonce }}">{{ {
@@ -126,7 +152,16 @@
   'remote.term.err.not_allowed': t('remote.term.gw_err.not_allowed'), 'remote.term.err.switched_off': t('remote.term.gw_err.not_allowed'),
   'remote.term.err.no_key': t('remote.term.gw_err.not_allowed'), 'remote.term.err.key_unreadable': t('remote.term.gw_err.credential_unreadable'),
   exited_idle: t('remote.term.gw_exit.idle'), exited_time_limit: t('remote.term.gw_exit.time_limit'), exited_key_revoked: t('remote.term.gw_exit.key_revoked'),
-  exited_switched_off: t('remote.term.gw_exit.switched_off')
+  exited_switched_off: t('remote.term.gw_exit.switched_off'), exited_gateway_deleted: t('remote.term.gw_exit.gateway_deleted'),
+  exited_gateway_disabled: t('remote.term.gw_exit.switched_off'), exited_not_allowed: t('remote.term.gw_exit.switched_off'), exited_share_off: t('remote.term.gw_exit.share_off'),
+  confirm_passkey: t('remote.term.gw_confirm_passkey'), confirm_totp: t('remote.term.gw_confirm_totp'), confirm_password: t('remote.term.gw_confirm_password'),
+  confirm_password_hint: t('remote.term.gw_confirm_password_hint'), confirm_loading: t('common.loading'),
+  'confirm_err.reauth_failed': t('remote.term.gw_confirm_err.reauth_failed'), 'confirm_err.reauth_expired': t('remote.term.gw_confirm_err.reauth_expired'),
+  'confirm_err.reauth_locked': t('remote.term.gw_confirm_err.reauth_locked'), 'confirm_err.session_open': t('remote.term.gw_confirm_err.session_open'),
+  'confirm_err.forbidden': t('remote.term.gw_confirm_err.forbidden'), 'confirm_err.passkey_cancelled': t('remote.term.gw_confirm_err.passkey_cancelled'),
+  'confirm_err.passkey_unsupported': t('remote.term.gw_confirm_err.passkey_unsupported'), 'confirm_err.rate_limited': t('remote.term.gw_confirm_err.reauth_locked'),
+  confirm_generic: t('remote.term.gw_confirm_err.generic'), 'remote.term.err.reauth_required': t('remote.term.gw_confirm_err.reauth_expired'),
+  'remote.term.err.forbidden': t('remote.term.gw_confirm_err.forbidden')
 } | dump | safe }}</script>{% endif %}
 <script src="/js/remote-term.js?v={{ appVersion }}"></script>
 </body>

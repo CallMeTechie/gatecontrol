@@ -84,6 +84,8 @@ const OPTION_RULES = Object.freeze({
 
 // owners of the core's own tickets (createCore) — never a plugin id
 const CORE_OWNERS = new Set(['core:gateway-ssh']);
+// version 11: the credential of a plugin session that uses the GateControl SSH key of the core (never a vault handle)
+const CORE_KEY_REF = 'gc:server';
 function isCore(t) { return !!(t && t.core && CORE_OWNERS.has(t.pluginId)); }
 function coreAccess() { return require('../gatewaySsh/access'); }
 
@@ -204,7 +206,11 @@ async function create(plugin, a) {
   const ep = await targets.endpoint(plugin, target);
   if (!ep.host) throw new SessionError('listener_required', 'a LAN target of a gateway needs a listener (gc.remote.listener)');
   const credential = o.credential == null ? null : String(o.credential);
-  if (credential != null) {
+  if (credential === CORE_KEY_REF) {
+    // version 11: the GateControl SSH key of the core — the terminal only, a registered target with a pinned host key
+    if (engine !== 'term') throw new SessionError('invalid', 'credential gc:server: engine term only');
+    require('../gatewaySsh/coreKey').admit(plugin.id, target);
+  } else if (credential != null) {
     const meta = vault.isHandle(credential) ? vault.info(plugin.id, credential) : null;
     if (!meta) throw new SessionError('credential_not_found', 'no such vault entry of this plugin');
     if (!meta.readable) throw new SessionError('credential_unreadable', 'the vault entry cannot be read (server key changed) — enter it again');
@@ -233,7 +239,10 @@ async function create(plugin, a) {
 /**
  * CORE ONLY (services/gatewaySsh/access.js, after its own checks) — a terminal ticket of the core: the SSH terminal
  * to `core.host:core.port` as `core.username`, key and host key decided by access.js when the connection is made.
- * { owner, user, target: { id, name }, record, core: { host, port, username, peerId, idleMs } } → { ref, url, expiresAt, record }
+ * { owner, user, target: { id, name }, record, core: { host, port, username, peerId, idleMs, reauth?: 'page', via? } }
+ * → { ref, url, expiresAt, record }
+ * reauth 'page' (version 11, a gateway opened from the plugin „Fernzugriff“): the session page asks for the fresh
+ * confirmation before the first token (access.js confirmTicket); `via` names the plugin for the activity log.
  */
 function createCore(o) {
   const owner = String(o && o.owner);
@@ -253,18 +262,36 @@ function createCore(o) {
   tickets.set(ref, {
     kind: 'session', ref, pluginId: owner, userId: user.id, target: { id: tid, name: o.target.name ? String(o.target.name).slice(0, 120) : null },
     protocol: 'ssh', engine: 'term', mode: 'control', record, tmux: null, credential: null, options: {},
-    core: { host: c.host, port: c.port, username: c.username, peerId: c.peerId || null, idleMs: Number.isInteger(c.idleMs) && c.idleMs > 0 ? c.idleMs : 0 },
+    core: {
+      host: c.host, port: c.port, username: c.username, peerId: c.peerId || null, idleMs: Number.isInteger(c.idleMs) && c.idleMs > 0 ? c.idleMs : 0,
+      reauth: c.reauth === 'page' ? 'page' : null, reauthedAt: null, via: typeof c.via === 'string' ? c.via.slice(0, 64) : null,
+      recordAvailable: c.recordAvailable === true,
+    },
     createdAt: now, openBy: now + TTL_DEFAULT_S * 1000, claimedBy: null, claimedAt: null, expiresAt: null, tokens: 0,
   });
   return { ref, url: '/remote/session/' + ref, expiresAt: new Date(now + TTL_DEFAULT_S * 1000).toISOString(), record };
 }
 
-/** CORE ONLY — end the core's tickets and open terminals of `owner` (optionally one target): key revoked, switched off. */
-function endCore(owner, reason = 'ended_by_core', targetId = null) {
+/**
+ * CORE ONLY — end the core's tickets and open terminals of `owner` (optionally one target, optionally only those
+ * `filter(ticket)` picks): key revoked, switched off, shared no more.
+ */
+function endCore(owner, reason = 'ended_by_core', targetId = null, filter = null) {
   if (!CORE_OWNERS.has(owner)) return 0;
   let n = 0;
   for (const [ref, t] of tickets) {
-    if (t.pluginId !== owner || (targetId && t.target.id !== targetId)) continue;
+    if (t.pluginId !== owner || (targetId && t.target.id !== targetId) || (filter && !filter(t))) continue;
+    for (const id of liveOf(ref)) { closeLive(id, reason); n++; }
+    tickets.delete(ref);
+  }
+  return n;
+}
+
+/** CORE ONLY — every plugin ticket and terminal that uses the GateControl SSH key ends (revoked, not released any more). */
+function endCoreKey(reason = 'key_revoked') {
+  let n = 0;
+  for (const [ref, t] of tickets) {
+    if (t.credential !== CORE_KEY_REF || CORE_OWNERS.has(t.pluginId)) continue;
     for (const id of liveOf(ref)) { closeLive(id, reason); n++; }
     tickets.delete(ref);
   }
@@ -481,8 +508,13 @@ async function mint(t, { clientIp, via = 'browser', role = 'viewer', language = 
   if (!ep.host) return { ok: false, status: 409, code: 'listener_required' };
   if (t.engine === 'term') {
     // the terminal of the core: the secret is taken from the vault only when the connection is made
-    const meta = t.credential ? vault.info(t.pluginId, t.credential) : null;
-    if (!meta || !meta.readable) return { ok: false, status: 409, code: 'credential_unreadable' };
+    if (t.credential === CORE_KEY_REF) {
+      // version 11: the core's key — still released, the target still registered, its host key pinned
+      try { require('../gatewaySsh/coreKey').admit(t.pluginId, t.target); } catch (e) { return { ok: false, status: 409, code: (e && e.code) || 'core_key_off' }; }
+    } else {
+      const meta = t.credential ? vault.info(t.pluginId, t.credential) : null;
+      if (!meta || !meta.readable) return { ok: false, status: 409, code: 'credential_unreadable' };
+    }
     let r;
     try { r = require('./term').mintToken(t, { via }); } catch { return { ok: false, status: 429, code: 'limit_reached' }; }
     t.tokens++;
@@ -636,8 +668,12 @@ function started(id, { recordingId = null, hostKey = null } = {}) {
   }
   const row = db().prepare('SELECT * FROM remote_sessions WHERE id = ?').get(id);
   if (!row) return;
-  if (CORE_OWNERS.has(row.plugin_id)) { try { coreAccess().sessionStarted(row, { hostKey }); } catch (e) { logger.warn({ err: e.message }, 'gateway ssh start not logged'); } return; }
   const l = live.get(id);
+  if (CORE_OWNERS.has(row.plugin_id)) {
+    const tk = l ? tickets.get(l.ref) : null;
+    try { coreAccess().sessionStarted(row, { hostKey, via: tk && tk.core ? tk.core.via : null }); } catch (e) { logger.warn({ err: e.message }, 'gateway ssh start not logged'); }
+    return;
+  }
   emit(row.plugin_id, eventOf({ ...row, ref: l ? l.ref : null }, 'start', hostKey ? { hostKey } : {}));
 }
 
@@ -755,6 +791,6 @@ function _resetForTest() {
 function _ticketForTest(ref) { return process.env.NODE_ENV === 'test' ? tickets.get(ref) || null : null; }
 
 module.exports = {
-  SessionError, create, createCore, endCore, isCore, CORE_OWNERS, createScreen, claimSender, dropScreenTicket, screenAborted, screenMode, admitScreen, createPlayback, claim, claimApp, playbackOf, mint, admitTunnel, admitTerm, pluginOfTicket, opened, started, heartbeat, end, endFor, endAllFor, list,
+  SessionError, create, createCore, endCore, endCoreKey, CORE_KEY_REF, isCore, CORE_OWNERS, createScreen, claimSender, dropScreenTicket, screenAborted, screenMode, admitScreen, createPlayback, claim, claimApp, playbackOf, mint, admitTunnel, admitTerm, pluginOfTicket, opened, started, heartbeat, end, endFor, endAllFor, list,
   activeCount, closeLeftovers, PROTOCOLS, MODES, ENGINES, WS_PATH, REF_RE, OPTION_RULES, _resetForTest, _ticketForTest, _hookMs: null,
 };

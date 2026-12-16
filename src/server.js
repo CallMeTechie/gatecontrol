@@ -114,6 +114,8 @@ async function start() {
     try {
       require('./tunnel/termTunnel').attachTermTunnel(server);
       require('./services/remote/recordings').startTimers();
+      // „Schlüssel wechseln“ over every registered line of the GateControl SSH key (services/gatewaySsh/rotation.js)
+      require('./services/gatewaySsh/rotation').start();
     } catch (err) {
       logger.warn({ err: err.message }, 'remote terminal attach skipped');
     }
@@ -492,6 +494,7 @@ const shutdown = createShutdownHandler({
     () => require('./services/logProblems').stop(),
     () => { require('./services/diskHealth').stop().catch(() => {}); },
     () => stopLicenseRefresh(),
+    () => require('./services/gatewaySsh/rotation').stop(),
     () => require('./services/gatewayProbe').stopProbe(),
     () => require('./services/gatewayLiveState').stopTicker(),
     () => require('./services/gatewayHealth').stopWatchdog(),

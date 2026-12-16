@@ -232,9 +232,18 @@ function pluginTarget(plugin, target) {
   return require('./targets').endpoint(plugin, target);
 }
 
-function secretOf(pluginId, credential) {
+/**
+ * The secret of a credential when the connection is made. Version 11: the reference 'gc:server' — the GateControl SSH key
+ * of the core, only for a target the core registered for this plugin with a pinned host key (gatewaySsh/coreKey.js);
+ * `target` (normalised) is needed then.
+ */
+function secretOf(pluginId, credential, target = null) {
   const vault = require('./vault');
   if (credential == null) throw new TermError('credential_required', 'an SSH session needs a vault entry with the username');
+  if (credential === 'gc:server') {
+    if (!target || !target.id) throw new TermError('core_key_not_installed', 'the GateControl SSH key needs a registered target');
+    return require('../gatewaySsh/coreKey').secretFor(pluginId, target);
+  }
   if (!vault.isHandle(String(credential))) throw new TermError('credential_not_found', 'no such vault entry of this plugin');
   const s = vault.resolve(pluginId, String(credential));
   if (!s) {
@@ -305,7 +314,7 @@ async function tmuxConnect(plugin, target, o) {
   const t = require('./targets').normalise(target);
   const ep = await pluginTarget(plugin, t);
   if (!ep.host) throw new TermError('listener_required', 'a LAN target of a gateway needs a listener (gc.remote.listener)');
-  const secret = secretOf(plugin.id, o.credential);
+  const secret = secretOf(plugin.id, o.credential, t);
   const hostKeys = require('./hostKeys');
   const c = await connectSsh({
     host: ep.host, port: ep.port, secret,
@@ -539,7 +548,7 @@ function run(ws, ticket, { via = 'browser', clientIp = null } = {}) {
       } else {
         try { ep = await pluginTarget(plugin, ticket.target); } catch (e) { throw new TermError('target_' + ((e && e.code) || 'invalid')); }
         if (!ep.host) throw new TermError('listener_required');
-        secret = secretOf(ticket.pluginId, ticket.credential);
+        secret = secretOf(ticket.pluginId, ticket.credential, ticket.target);
       }
       let hostKey = null;
       let hostKeyNew = false;

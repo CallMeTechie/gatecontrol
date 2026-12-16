@@ -46,6 +46,16 @@ const CALLS = {
   'enrollment.create': (gc, a) => gc.remote.enrollment.create(a),
   'enrollment.status': (gc, a) => gc.remote.enrollment.status(a.ticket),
   'enrollment.revoke': (gc, a) => gc.remote.enrollment.revoke(a.ticket),
+  // version 11 (the GateControl SSH key of the core, gateways with „Fernwartung per SSH“)
+  'coreKey.info': (gc) => gc.remote.coreKey.info(),
+  'coreKey.lineFor': (gc, a) => gc.remote.coreKey.lineFor(a.target, a.opts),
+  'coreKey.adopt': (gc, a) => gc.remote.coreKey.adopt(a.target, a.opts),
+  'coreKey.update': (gc, a) => gc.remote.coreKey.update(a.target),
+  'coreKey.agentKeys': (gc) => gc.remote.coreKey.agentKeys(),
+  'coreKey.report': (gc, a) => gc.remote.coreKey.report(a.target, a.opts),
+  'coreKey.forget': (gc, a) => gc.remote.coreKey.forget(a.targetId),
+  'gatewaySsh.list': (gc) => gc.remote.gatewaySsh.list(),
+  'gatewaySsh.open': (gc, a) => gc.remote.gatewaySsh.open(a),
 };
 
 let chain = Promise.resolve();
@@ -54,6 +64,11 @@ const keep = (gc, key, v) => { chain = chain.then(async () => { const l = (await
 module.exports = {
   async start(gc) {
     if (gc.remote) gc.remote.on('session', (ev) => keep(gc, 'events', ev));
+    // version 11: the hooks gatewaySshChanged / coreKeyChanged
+    if (gc.remote && gc.remote.version >= 11) {
+      gc.remote.on('gatewaySsh', (ev) => keep(gc, 'gatewayEvents', ev));
+      gc.remote.on('coreKey', (ev) => keep(gc, 'keyEvents', ev));
+    }
   },
   async request(req, gc) {
     const b = req.body || {};
@@ -64,6 +79,8 @@ module.exports = {
     }
     if (req.path === '/has') return { json: { ok: true, remote: !!gc.remote, version: gc.remote ? gc.remote.version : null } };
     if (req.path === '/events') return { json: { ok: true, result: (await gc.storage.get('events')) || [] } };
+    if (req.path === '/gatewayEvents') return { json: { ok: true, result: (await gc.storage.get('gatewayEvents')) || [] } };
+    if (req.path === '/keyEvents') return { json: { ok: true, result: (await gc.storage.get('keyEvents')) || [] } };
     if (req.path === '/snapshot') return { json: { ok: true, result: (await gc.storage.get('snapshot')) || null } };
     if (req.path === '/facade') { await gc.storage.set('facade', b.answer === undefined ? null : b.answer); return { json: { ok: true } }; }
     if (req.path === '/facadeCalls') return { json: { ok: true, result: (await gc.storage.get('facadeCalls')) || [] } };

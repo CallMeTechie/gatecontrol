@@ -13,10 +13,13 @@
   var ERRORS = ['host_key_mismatch', 'host_key_rejected', 'host_key_unpinned', 'auth_failed', 'key_unreadable', 'unreachable', 'timeout',
     'credential_required', 'credential_unreadable', 'recording_unavailable', 'limit_reached', 'not_found',
     // Fernwartung per SSH of a gateway (services/gatewaySsh): switched off, no key — the page of the core says why
-    'not_allowed', 'switched_off', 'no_key'];
+    'not_allowed', 'switched_off', 'no_key',
+    // version 11: the GateControl SSH key in the plugin (gc:server), a gateway ticket of the plugin without its confirmation
+    'core_key_off', 'core_key_not_installed', 'core_key_host_unpinned', 'core_key_gateway', 'reauth_required', 'forbidden'];
   // codes after which a reconnect cannot help — the page shows the error and stops
   var FINAL = ['host_key_mismatch', 'host_key_rejected', 'host_key_unpinned', 'auth_failed', 'key_unreadable', 'credential_required',
-    'credential_unreadable', 'recording_unavailable', 'not_found', 'plugin_unavailable', 'unlicensed', 'not_allowed', 'switched_off', 'no_key'];
+    'credential_unreadable', 'recording_unavailable', 'not_found', 'plugin_unavailable', 'unlicensed', 'not_allowed', 'switched_off', 'no_key',
+    'core_key_off', 'core_key_not_installed', 'core_key_host_unpinned', 'core_key_gateway', 'reauth_required', 'forbidden'];
 
   /** The i18n key of an error code (unknown → remote.term.err.failed). */
   function errorKey(code) {

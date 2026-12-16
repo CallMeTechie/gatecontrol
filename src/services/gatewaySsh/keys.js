@@ -14,8 +14,15 @@
 //   * Widerrufen: both private keys are deleted at once — nobody can log in with them any more; the lines leave the
 //     gateways with their next config pull (worthless until then).
 //
-// Settings rows (public data only — no secret): gateway_ssh.enabled ('true' | 'false', default off) and
-// gateway_ssh.keys (JSON { current, next, rotatedAt } with handle, fingerprint, publicKey, createdAt, createdBy).
+// Settings rows (public data only — no secret): gateway_ssh.enabled ('true' | 'false', default off),
+// gateway_ssh.keys (JSON { current, next, rotatedAt } with handle, fingerprint, publicKey, createdAt, createdBy),
+// gateway_ssh.remote („Auch im Fernzugriff verwenden“, default on — only in force while gateway_ssh.enabled) and
+// gateway_ssh.share („Gateways im Fernzugriff freigeben“: non-administrators may open a gateway through the plugin,
+// default off).
+//
+// The key in the plugin „Fernzugriff“ (gc.remote version 11, coreKey.js): the plugin only ever holds the reserved
+// reference `gc:server`; the terminal of the core puts the private key in when it connects, and only for a target the
+// core registered (lines.js) whose host key is pinned. A renewal reaches every line (rotation.js).
 
 const settings = require('../settings');
 const vault = require('../remote/vault');
@@ -26,6 +33,10 @@ const OWNER = 'core:gateway-ssh';
 const COMMENT = 'gatecontrol:server';
 const K_ENABLED = 'gateway_ssh.enabled';
 const K_KEYS = 'gateway_ssh.keys';
+const K_REMOTE = 'gateway_ssh.remote';
+const K_SHARE = 'gateway_ssh.share';
+// a renewal that runs longer than this gets a note on the card (most targets have the new key after minutes)
+const ROTATION_NOTE_DAYS = 14;
 const REMIND_DAYS = 365;
 const LABEL = 'GateControl-SSH-Schlüssel';
 
@@ -39,13 +50,60 @@ function activity(type, message, details, { ip = null, severity = 'info' } = {})
 
 function enabled() { return settings.get(K_ENABLED, 'false') === 'true'; }
 
+/** „Auch im Fernzugriff verwenden“ as set (default on). */
+function remoteSetting() { return settings.get(K_REMOTE, 'true') !== 'false'; }
+
+/** May the plugin „Fernzugriff“ use the key now? (remote maintenance allowed, the switch on, a key there) */
+function remoteAllowed() { return enabled() && remoteSetting() && !!state().current; }
+
+/** „Gateways im Fernzugriff freigeben“ (default off): non-administrators may open a gateway through the plugin. */
+function shareAllowed() { return settings.get(K_SHARE, 'false') === 'true'; }
+
+function hooks() { return require('./hooks'); }
+
+/** Sessions of plugins that use the key end (key revoked, use in the plugin switched off). */
+function endPluginSessions(reason) {
+  try { require('../remote/sessions').endCoreKey(reason); } catch (e) { logger.debug({ err: e.message }, 'core key sessions not ended'); }
+}
+
+function setRemote(on, { user = null, ip = null } = {}) {
+  if (typeof on !== 'boolean') throw new GatewaySshError('invalid', 'remote: true or false');
+  const was = remoteSetting();
+  settings.set(K_REMOTE, on ? 'true' : 'false');
+  if (was !== on) {
+    activity(on ? 'gateway_ssh_remote_allowed' : 'gateway_ssh_remote_disallowed', on ? 'GateControl SSH key may be used in the plugin "Fernzugriff"' : 'GateControl SSH key no longer used in the plugin "Fernzugriff"', { user }, { ip });
+    if (!on) endPluginSessions('not_allowed');
+    hooks().coreKey(on ? 'allowed' : 'not_allowed');
+  }
+  return on;
+}
+
+function setShare(on, { user = null, ip = null } = {}) {
+  if (typeof on !== 'boolean') throw new GatewaySshError('invalid', 'share: true or false');
+  const was = shareAllowed();
+  settings.set(K_SHARE, on ? 'true' : 'false');
+  if (was !== on) {
+    activity(on ? 'gateway_ssh_share_allowed' : 'gateway_ssh_share_disallowed', on ? 'Gateways may be shared with people in the plugin "Fernzugriff"' : 'Gateways no longer shared in the plugin "Fernzugriff"', { user }, { ip, severity: on ? 'warning' : 'info' });
+    // a person who is no administrator loses an open session now
+    if (!on) { try { require('./access').endShared('share_off'); } catch (e) { logger.debug({ err: e.message }, 'shared gateway sessions not ended'); } }
+    hooks().allGateways('share_changed');
+  }
+  return on;
+}
+
 function setEnabled(on, { user = null, ip = null } = {}) {
   if (typeof on !== 'boolean') throw new GatewaySshError('invalid', 'enabled: true or false');
   const was = enabled();
   settings.set(K_ENABLED, on ? 'true' : 'false');
   if (was !== on) {
     activity(on ? 'gateway_ssh_allowed' : 'gateway_ssh_disallowed', on ? 'SSH remote maintenance of gateways allowed' : 'SSH remote maintenance of gateways switched off', { user }, { ip });
+    if (!on) {
+      try { require('./access').endAll('not_allowed'); } catch (e) { logger.debug({ err: e.message }, 'gateway ssh sessions not ended'); }
+      endPluginSessions('not_allowed');
+    }
     notifyAll();
+    hooks().allGateways(on ? 'allowed' : 'not_allowed');
+    hooks().coreKey(on ? 'allowed' : 'not_allowed');
   }
   return on;
 }
@@ -97,6 +155,8 @@ function generate({ user = null, ip = null } = {}) {
   save({ current, next: null, rotatedAt: null });
   activity('gateway_ssh_key_created', `GateControl SSH key created (SHA256:${current.fingerprint})`, { fingerprint: current.fingerprint, user }, { ip });
   notifyAll();
+  hooks().allGateways('key_created');
+  hooks().coreKey('created');
   return view();
 }
 
@@ -110,6 +170,9 @@ function rotate({ user = null, ip = null } = {}) {
   save({ ...s, next });
   activity('gateway_ssh_key_rotation_started', `GateControl SSH key renewal started (new SHA256:${next.fingerprint})`, { old: s.current.fingerprint, new: next.fingerprint, user }, { ip });
   notifyAll();
+  hooks().coreKey('started');
+  // the lines outside the gateways (Docker/Synology, devices, older agents): logged in with the old key, both put in
+  try { require('./rotation').kick(); } catch (e) { logger.debug({ err: e.message }, 'gateway ssh rotation job not started'); }
   return view();
 }
 
@@ -126,6 +189,10 @@ function finishRotation({ user = null, ip = null, forced = false } = {}) {
   activity('gateway_ssh_key_rotated', `GateControl SSH key renewed (SHA256:${s.next.fingerprint})${forced ? ' — finished by hand' : ''}`,
     { old: s.current ? s.current.fingerprint : null, new: s.next.fingerprint, forced, user }, { ip });
   notifyAll();
+  hooks().allGateways('key_rotated');
+  hooks().coreKey('finished');
+  // a second run takes the old line out everywhere (only the new one stays)
+  try { require('./rotation').kick(); } catch (e) { logger.debug({ err: e.message }, 'gateway ssh rotation job not started'); }
   return view();
 }
 
@@ -137,9 +204,14 @@ function revoke({ user = null, ip = null } = {}) {
   save({ current: null, next: null, rotatedAt: null });
   activity('gateway_ssh_key_revoked', `GateControl SSH key revoked (SHA256:${s.current ? s.current.fingerprint : s.next.fingerprint}) — the private key is deleted`,
     { fingerprints: [s.current, s.next].filter(Boolean).map((e) => e.fingerprint), user }, { ip, severity: 'warning' });
-  // open sessions with the key end now
+  // open sessions with the key end now — the core's and those of plugins that used it (gc:server)
   try { require('./access').endAll('key_revoked'); } catch (e) { logger.debug({ err: e.message }, 'gateway ssh sessions not ended'); }
+  endPluginSessions('key_revoked');
+  // every line that is still somewhere is worthless now: the list says so („Zeile noch vorhanden“)
+  try { require('./lines').markAll('line_present'); } catch (e) { logger.debug({ err: e.message }, 'core key lines not marked'); }
   notifyAll();
+  hooks().allGateways('key_revoked');
+  hooks().coreKey('revoked');
   return view();
 }
 
@@ -147,6 +219,31 @@ function revoke({ user = null, ip = null } = {}) {
 function publicLines() {
   const s = state();
   return [s.current, s.next].filter(Boolean).map((e) => e.publicKey);
+}
+
+/** The fingerprints (SHA256:…) of the keys in force: current, and next during a renewal. */
+function fingerprints() {
+  const s = state();
+  return [s.current, s.next].filter(Boolean).map((e) => 'SHA256:' + e.fingerprint);
+}
+
+/**
+ * CORE ONLY — the newest key a target holds (`applied`, its fingerprints), and only such a key: no fallback to a key
+ * the target never got (the terminal of a plugin target, coreKey.js). → { privateKey, fingerprint } | null
+ */
+function privateKeyStrict(appliedFingerprints) {
+  const applied = Array.isArray(appliedFingerprints) ? appliedFingerprints : [];
+  const s = state();
+  const entry = [s.next, s.current].filter(Boolean).find((e) => applied.includes('SHA256:' + e.fingerprint));
+  if (!entry) return null;
+  const sec = vault.resolve(OWNER, entry.handle);
+  if (!sec || !sec.privateKey) return null;
+  return { privateKey: sec.privateKey, fingerprint: entry.fingerprint };
+}
+
+/** CORE ONLY — the private key of one fingerprint (SHA256:…) or null (the renewal's test of the new key). */
+function privateKeyOf(fp) {
+  return privateKeyStrict([fp]);
 }
 
 /**
@@ -177,7 +274,12 @@ function entryView(e) {
 /** What the card „GateControl-SSH-Schlüssel“ shows. No secret. */
 function view() {
   const s = state();
-  return { enabled: enabled(), key: entryView(s.current), next: entryView(s.next), rotatedAt: s.rotatedAt, remindDays: REMIND_DAYS };
+  const nextView = entryView(s.next);
+  if (nextView) nextView.note = nextView.ageDays !== null && nextView.ageDays >= ROTATION_NOTE_DAYS;
+  return {
+    enabled: enabled(), remote: remoteSetting(), share: shareAllowed(), key: entryView(s.current), next: nextView, rotatedAt: s.rotatedAt,
+    remindDays: REMIND_DAYS, rotationNoteDays: ROTATION_NOTE_DAYS,
+  };
 }
 
 /** Every gateway pulls its config anew (the lines changed). */
@@ -190,5 +292,6 @@ function notifyAll() {
 }
 
 module.exports = {
-  OWNER, COMMENT, GatewaySshError, enabled, setEnabled, state, generate, rotate, finishRotation, revoke, publicLines, privateKeyFor, view, readable, REMIND_DAYS,
+  OWNER, COMMENT, GatewaySshError, enabled, setEnabled, remoteSetting, remoteAllowed, setRemote, shareAllowed, setShare, state, generate, rotate, finishRotation, revoke,
+  publicLines, fingerprints, privateKeyFor, privateKeyStrict, privateKeyOf, view, readable, REMIND_DAYS, ROTATION_NOTE_DAYS,
 };
