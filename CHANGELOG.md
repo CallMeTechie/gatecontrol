@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.354.0] — 2026-12-16
+
+### Features
+- Funk-Aktionen des Administrators für Plugin-Seiten (gc.radio) (#647)
+
+---
+
 ## [1.353.1] — 2026-12-16
 
 ### Added
