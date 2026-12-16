@@ -142,6 +142,17 @@ gebaut) und schickt nach Passwort, Passkey, zweitem Faktor oder neuem Passwort d
 Administratoren, alle anderen auf ihre Startseite. Anmeldung über einen Verzeichnisdienst (SSO) nimmt
 das Fragment nicht mit.
 
+### Aus dem Smart-Home-Plugin („Gateway ersetzen“, seit 1.354.0)
+
+Das Plugin bindet ein Gateway über `gc.radio.connectSmarthome(gatewayId, { actorId })` selbst ein
+(`hostApi.radioConnect`): dieselben drei Schritte wie `POST …/smarthome` (`connectSmarthome`,
+`homeRadio.unlock`, `linkSmarthome` mit dem Hook `connectFromGateway`), nur für das Plugin
+`gatecontrol-smarthome` und nur, solange die Anfrage eines Administrators an das Plugin läuft (eine
+ändernde, `personContext`). Fehler kommen als `ERR_SMARTHOME_LINK` mit dem Code des Knopfs als
+`reason`. Welche Gateways in Frage kommen, sagt `gc.radio.gateways` (`smarthome.offer` =
+`smarthomeOffer`, `smarthome.index` = der Platz der deCONZ-Route im Zugriffsziel). Siehe
+docs/plugins.md, „The administrator's actions of Gateway › Funk“.
+
 ## Gateway-Seite und Peers
 
 - Knopf „Gateway hinzufügen“ (`#add`), Karten „wartet auf ersten Start“ mit „Einrichtung

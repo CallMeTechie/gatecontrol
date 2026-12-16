@@ -207,8 +207,15 @@ anzulegen – tu das beim ersten Öffnen von Phoscon.
   noch nicht selbst: dann im Plugin innerhalb von 60 Sekunden „Phoscon verbinden“
   klicken.
 
-**Altes Phoscon-Gerät ersetzt?** Das neue Gateway bindest du genauso ein – es kommt
-als weiteres Gateway dazu. Hast du die Route des alten Geräts gelöscht, steht im
+**Altes Phoscon-Gerät ersetzt?** Am bequemsten geht es im Smart-Home-Plugin selbst: Ist
+das alte Gateway zwei Tage offline, schlägt die Seite „Gateway ersetzen“ vor. Im Dialog
+bindest du das neue Gateway mit einem Klick ein („Im Smart Home einbinden“ – dasselbe wie
+hier), startest das Anlernen mit Restzeit und siehst die neu gefundenen Geräte, die das
+Plugin über ihre Zigbee-Adresse (IEEE) den alten Einträgen zuordnet – Namen, Räume,
+Besitzer und Logikketten bleiben. Mit Gateway 1.62.0+ setzt du dort auch Lampen in der
+Nähe per Touchlink zurück. Dafür braucht es GateControl 1.354.0 und Smart Home 1.27.0;
+sonst bleibt der Weg über den Reiter „Funk“. Von Hand: Das neue Gateway bindest du genauso
+ein – es kommt als weiteres Gateway dazu. Hast du die Route des alten Geräts gelöscht, steht im
 Plugin bei dessen Zugriffsziel „Route gelöscht (#…)“; die übrigen Gateways behalten
 ihr Ziel. Das alte Gateway löschst du im Plugin selbst. „Erneut übernehmen“ bei
 „Daten der eingebauten Integration“ ersetzt **alle** Gateways, Geräte, Besitzer und

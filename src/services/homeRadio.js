@@ -922,6 +922,31 @@ function unlock(peerId) { return zigbeeCall(peerId, '/api/radio/zigbee/unlock', 
 /** "Erneut versuchen" after key_needed. */
 function retry(peerId) { return zigbeeCall(peerId, '/api/radio/zigbee/retry', {}); }
 
+/**
+ * The pairing of the gateway's Zigbee network right now (gc.radio.pairState, "Gateway ersetzen" in the Smart Home
+ * plugin): live from the gateway when it answers, else its last heartbeat → { stack, live, permitUntil (ISO | null:
+ * closed), recent: [{ ieee, type, name, model, manufacturer, at }] } — the devices that joined last (deCONZ or
+ * zigbee2mqtt, whichever runs).
+ */
+async function pairState(peerId) {
+  const g = gatewayOf(peerId);
+  const tel = needSupport(g);
+  let radio = telemetryRadio(tel);
+  let live = false;
+  const alive = db().prepare('SELECT alive FROM gateway_meta WHERE peer_id = ?').get(g.id);
+  const l = alive && alive.alive === 1 ? await liveStatus(g.id).catch(() => null) : null;
+  if (l) { radio = l; live = true; }
+  const z2m = settingsOf(g.id).stack === 'zigbee2mqtt';
+  const part = radio ? (z2m ? radio.zigbee2mqtt : radio.zigbee) : null;
+  const until = part && part.permitUntil && Date.parse(part.permitUntil) > Date.now() ? part.permitUntil : null;
+  return {
+    stack: z2m ? 'zigbee2mqtt' : 'deconz',
+    live,
+    permitUntil: until,
+    recent: (part && Array.isArray(part.recent) ? part.recent : []).map((d) => ({ ieee: d.mac, type: d.type, name: d.name, model: d.model, manufacturer: d.manufacturer, at: d.at })),
+  };
+}
+
 // ─── Thread (OpenThread Border Router on the gateway) ──────────────────
 
 const NETWORK_NAME_RE = /^[A-Za-z0-9 ._-]{1,16}$/;
@@ -1393,5 +1418,5 @@ module.exports = {
   threadForm, threadJoin, threadDataset,
   MIN_FIRMWARE_GATEWAY, cleanFirmware, cleanBackupList, cleanTouchlinkState, cleanTouchlinkResult, touchlinkSupported, firmwareSupported, firmwareUpgrade, alarmState,
   touchlinkScan, touchlinkResult, touchlinkAction, firmwareStatus, firmwareUpdate, backupDownload, logFirmwareResult, onHeartbeat, firmwareBadge, _loggedJobs: loggedJobs,
-  housekeeping, pair, unlock, retry, liveStatus, overview, view, composeWantsZigbee, composeWantsZ2m, composeWantsThread, composeHint, supported, stacksSupported, platformOf,
+  housekeeping, pair, pairState, unlock, retry, liveStatus, overview, view, composeWantsZigbee, composeWantsZ2m, composeWantsThread, composeHint, supported, stacksSupported, platformOf,
 };

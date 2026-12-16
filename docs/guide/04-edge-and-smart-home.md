@@ -201,8 +201,15 @@ that the first time you open Phoscon.
 - With an older Smart Home plugin (before 1.25.0) the plugin does not connect by
   itself yet: click “Connect Phoscon” in the plugin within 60 seconds.
 
-**Replaced an old Phoscon device?** Add the new gateway the same way – it joins as
-one more gateway. If you deleted the old device's route, its access target in the
+**Replaced an old Phoscon device?** The easiest way is in the Smart Home plugin itself:
+once the old gateway has been offline for two days, the page proposes “Replace gateway”.
+In the dialog you connect the new gateway with one click (“Add to Smart Home” – the
+same as here), start pairing with the time left and see the newly found devices, which the
+plugin matches to the old entries by their Zigbee address (IEEE) – names, rooms, owners
+and logic chains stay. With gateway 1.62.0+ you can also reset lamps nearby over
+Touchlink there. This needs GateControl 1.354.0 and Smart Home 1.27.0; otherwise use the
+tab “Radio”. By hand: add the new gateway the same way – it joins as one more gateway.
+If you deleted the old device's route, its access target in the
 plugin reads “Route deleted (#…)”; the other gateways keep their target. Delete the
 old gateway in the plugin itself. “Import again” under “Data of the built-in
 integration” replaces **all** gateways, devices, owners and rules of the plugin with

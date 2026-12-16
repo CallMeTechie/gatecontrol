@@ -1997,16 +1997,113 @@ async function printCall(plugin, op, args, ctx) {
 // gc.radio.command({ id, set }) — zigbeeCommand(): switch one of them
 // ({ on, bri, ct, xy, hue, sat, cover, pos }, checked; the gateway sends it).
 
+//
+// Since 1.354.0 the administrator's actions of Gateway › Funk, for a plugin page ("Gateway ersetzen" in Smart Home) —
+// only for an administrator whose request to this plugin is in flight right now (personContext.js; a changing one
+// for the actions), the same as the admin API of the tab (routes/api/gatewayRadio.js) and logged like it:
+// gc.radio.gateways(actorId) — the gateways with their radio (stack, pairing, Touchlink; for the Smart Home plugin
+// also whether "Im Smart Home einbinden" is offered and the index of its access target);
+// gc.radio.pair(gatewayId, { seconds, actorId }) / pairState(gatewayId, actorId) — "Anlernen starten" and its
+// remaining time with the devices that joined last; gc.radio.touchlinkScan / touchlinkResult / touchlinkIdentify /
+// touchlinkReset (capability radio-touchlink); gc.radio.connectSmarthome(gatewayId, actorId) — "Im Smart Home
+// einbinden" (only the Smart Home plugin: route, access target, deCONZ unlocked, its hook connectFromGateway).
+
+const RADIO_ADMIN_OPS = new Set(['gateways', 'pair', 'pairState', 'touchlinkScan', 'touchlinkResult', 'touchlinkIdentify', 'touchlinkReset', 'connectSmarthome']);
+const RADIO_READS = new Set(['gateways', 'pairState', 'touchlinkResult']);
+// what "Im Smart Home einbinden" answers (gatewayWizard WizardError codes) → the host error
+const RADIO_LINK_CODES = { not_found: 'ERR_NOT_FOUND', plugin_not_running: 'ERR_NOT_RUNNING' };
+
+/** The administrator behind a radio action: signed in, enabled, his request to this plugin in flight. → { id, username } */
+function radioActor(plugin, actorId, write) {
+  const id = Number(actorId);
+  need(Number.isSafeInteger(id) && id > 0, 'ERR_INVALID', 'actorId: the administrator of the request');
+  const u = db().prepare('SELECT username, role, enabled FROM users WHERE id = ?').get(id);
+  need(u && u.enabled === 1 && u.role === 'admin' && require('./personContext').has(plugin.id, id, { write }), 'ERR_FORBIDDEN',
+    write ? 'only an administrator, in a changing request of his to this plugin' : 'only an administrator, in a request of his to this plugin');
+  return { id, username: u.username };
+}
+
+function radioAudit(plugin, actor, g, event, text, details = {}) {
+  try {
+    require('../activity').log(event, text, { source: 'admin', severity: 'info', details: { peer_id: g.id, user: actor.username, plugin: plugin.id, ...details } });
+  } catch { /* best-effort */ }
+}
+
+/** gc.radio.gateways(): every enabled gateway with the radio function. */
+function radioGateways(plugin) {
+  const hr = require('../homeRadio');
+  const gf = require('../gatewayFeatures');
+  const wizard = require('../gatewayWizard');
+  const own = plugin.id === wizard.SMARTHOME_PLUGIN;
+  const rows = db().prepare("SELECT p.id, m.alive FROM peers p JOIN gateway_meta m ON m.peer_id = p.id WHERE p.enabled = 1 AND p.peer_type = 'gateway' ORDER BY p.name, p.id").all();
+  const out = [];
+  for (const r of rows) {
+    let g;
+    try { g = gf.needGateway(r.id); } catch { continue; }
+    const tel = gf.telemetryOf(g);
+    if (!hr.supported(tel)) continue;
+    const s = hr.normalizeSettings(gf.get(g.id).radio);
+    const item = { id: g.id, name: g.name, online: r.alive === 1, stack: s.zigbee === false ? null : s.stack, touchlink: hr.touchlinkSupported(tel) };
+    if (own) {
+      const st = wizard.setupStatus(g.id);
+      item.smarthome = { offer: wizard.smarthomeOffer(g.id, s), index: st && st.smarthome.assigned ? st.smarthome.index : null };
+    }
+    out.push(item);
+  }
+  return { gateways: out };
+}
+
+/** gc.radio.connectSmarthome(): what POST /api/v1/gateways/:id/smarthome does, for the Smart Home plugin itself. */
+async function radioConnect(plugin, gatewayId) {
+  const wizard = require('../gatewayWizard');
+  need(plugin.id === wizard.SMARTHOME_PLUGIN, 'ERR_FORBIDDEN', 'only the Smart Home plugin');
+  const g = require('../gatewayFeatures').needGateway(gatewayId);
+  try {
+    const out = await wizard.connectSmarthome(g.id, {});
+    let unlocked = false;
+    try { unlocked = !!(await require('../homeRadio').unlock(g.id)).accepted; } catch { unlocked = false; }
+    // logged by the wizard (plugin_target_changed, smarthome_gateway_linked)
+    const smarthome = await wizard.linkSmarthome(g.id, { index: out.target.index, unlocked });
+    return { index: out.target.index, routeCreated: out.route.created, unlocked, smarthome };
+  } catch (e) {
+    if (e instanceof wizard.WizardError) throw new HostApiError(RADIO_LINK_CODES[e.code] || 'ERR_SMARTHOME_LINK', e.message, e.code);
+    throw e;
+  }
+}
+
 async function radioCall(plugin, op, args) {
   need(plugin.manifest.permissions && plugin.manifest.permissions.radio === true, 'ERR_RADIO_DENIED', 'this plugin has no radio permission');
   const hr = require('../homeRadio');
   const a = args && typeof args === 'object' ? args : {};
+  const actor = RADIO_ADMIN_OPS.has(op) ? radioActor(plugin, a.actorId, !RADIO_READS.has(op)) : null;
   try {
     if (op === 'sensors') return hr.pluginSensors();
     if (op === 'zigbee') return hr.pluginZigbee();
     if (op === 'command') return await hr.zigbeeCommand(a.id, a.set);
+    if (op === 'gateways') return radioGateways(plugin);
+    if (op === 'connectSmarthome') return await radioConnect(plugin, a.gatewayId);
+    const g = require('../gatewayFeatures').needGateway(a.gatewayId);
+    if (op === 'pairState') return await hr.pairState(g.id);
+    if (op === 'touchlinkResult') return (await hr.touchlinkResult(g.id)).touchlink;
+    if (op === 'pair') {
+      need(a.seconds == null || (Number.isInteger(a.seconds) && a.seconds >= 60 && a.seconds <= 254), 'ERR_INVALID', 'seconds: 60…254');
+      const seconds = a.seconds == null ? 180 : a.seconds;
+      const r = await hr.pair(g.id, seconds);
+      radioAudit(plugin, actor, g, 'gateway_zigbee_pairing', `Zigbee pairing started on gateway "${g.name}"`, {});
+      return { accepted: r.accepted === true, seconds, permitUntil: new Date(Date.now() + seconds * 1000).toISOString() };
+    }
+    if (op === 'touchlinkScan') return await hr.touchlinkScan(g.id);
+    if (op === 'touchlinkIdentify') return await hr.touchlinkAction(g.id, 'identify', a.ieee);
+    if (op === 'touchlinkReset') {
+      const r = await hr.touchlinkAction(g.id, 'reset', a.ieee);
+      const ieee = String(a.ieee).trim().toLowerCase();
+      const name = typeof a.name === 'string' ? a.name.replace(/\p{Cc}/gu, ' ').trim().slice(0, 60) : '';
+      radioAudit(plugin, actor, g, 'gateway_zigbee_touchlink_reset', `Lamp ${ieee}${name ? ' (' + name + ')' : ''} reset over Touchlink on gateway "${g.name}"`, { ieee, ...(name ? { lamp: name } : {}) });
+      return r;
+    }
   } catch (e) {
-    if (e instanceof hr.RadioError) throw new HostApiError(hr.HOST_CODES[e.code] || 'ERR_RADIO_FAILED', e.message);
+    if (e instanceof hr.RadioError) throw new HostApiError(hr.HOST_CODES[e.code] || 'ERR_RADIO_FAILED', e.message, e.code);
+    if (e instanceof require('../gatewayFeatures').FeatureError && e.code === 'not_found') throw new HostApiError('ERR_NOT_FOUND', 'gateway not found');
     throw e;
   }
   throw new HostApiError('ERR_UNKNOWN_API', 'unknown host API');
@@ -2347,6 +2444,8 @@ function callTimeout(api, args) {
   // gc.mail: a connect within its timeoutMs, big messages and SMTP sends longer (mail/index.js)
   if (api.startsWith('mail.')) return require('./mail').callTimeout(api, args);
   if (api === 'http.fetchImage') return 20000;
+  // gc.radio.connectSmarthome: route, access target, then the plugin's own hook connectFromGateway (≤ 60 s)
+  if (api === 'radio.connectSmarthome') return 75000;
   // gc.remote.installKey: log in, sudo, write, test — within 40 s (keySetup.TOTAL_MS) and the login before it
   if (api === 'remote.installKey') return 70000;
   if (api === 'remote.testKey' || api === 'remote.removeKey' || api === 'remote.tmux.kill' || api === 'remote.tmux.list') return 45000;
@@ -2830,6 +2929,10 @@ async function handle(plugin, api, args, ctx) {
     case 'radio.sensors': return radioCall(plugin, 'sensors');
     case 'radio.zigbee': return radioCall(plugin, 'zigbee');
     case 'radio.command': return radioCall(plugin, 'command', args);
+    // the administrator's actions of Gateway › Funk for a plugin page (since 1.354.0)
+    case 'radio.gateways': case 'radio.pair': case 'radio.pairState': case 'radio.touchlinkScan': case 'radio.touchlinkResult':
+    case 'radio.touchlinkIdentify': case 'radio.touchlinkReset': case 'radio.connectSmarthome':
+      return radioCall(plugin, api.slice('radio.'.length), args);
     // Kameras (permissions.cameras, homeCameras.js — phase 3c, step 4)
     case 'cameras.available': case 'cameras.list': case 'cameras.discover': case 'cameras.test': case 'cameras.add': case 'cameras.update':
     case 'cameras.remove': case 'cameras.snapshot': case 'cameras.snapshotUrl': case 'cameras.live': case 'cameras.events': case 'cameras.deleteEvent':

@@ -3025,6 +3025,43 @@ Only gateways with
 “zigbee2mqtt” chosen count; switched back to deCONZ, their devices are gone
 from the list. On an older GateControl `gc.radio.zigbee` is missing — check for it.
 
+**The administrator's actions of Gateway › Funk** (GateControl 1.354.0 and newer — check
+`typeof gc.radio.pair === 'function'`). A plugin page may start what the tab "Funk" offers, so the
+administrator need not leave it (the Smart Home plugin: "Gateway ersetzen"). Every call names
+`actorId`, the administrator whose request to this plugin is in flight right now — a changing one
+(POST/PUT/PATCH/DELETE) for the actions, any one for the reads; anybody else, a request that is over
+or one to another plugin is `ERR_FORBIDDEN`. The actions are logged like those of the tab, with the
+administrator and the plugin.
+
+```js
+const o = { actorId: req.user.id };
+const { gateways } = await gc.radio.gateways(o);
+// [{ id: 7, name: 'Pi Keller', online: true, stack: 'deconz' | 'zigbee2mqtt' | null (Zigbee off), touchlink: true,
+//    smarthome: { offer: false, index: 0 } }]  — smarthome only for the Smart Home plugin: "Im Smart Home einbinden"
+//    offered, and the index of its access target "gateway" this gateway's deCONZ route has (null: none)
+await gc.radio.pair(7, { ...o, seconds: 180 });       // "Anlernen starten" (60–254 s) → { accepted, seconds, permitUntil }
+await gc.radio.pairState(7, o);                       // → { stack, live, permitUntil (null: closed),
+                                                      //     recent: [{ ieee, type: 'light'|'sensor', name, model, manufacturer, at }] }
+await gc.radio.touchlinkScan(7, o);                   // ≈ 15 s (zigbee2mqtt up to 2 min) → { accepted }
+await gc.radio.touchlinkResult(7, o);                 // → { state: 'idle'|'scanning'|…, scannedAt, own,
+                                                      //     results: [{ ieee, signal, rssi, channel, factoryNew, manufacturer, model, name }], last, error }
+await gc.radio.touchlinkIdentify(7, ieee, o);         // "Blinken lassen" → { accepted }
+await gc.radio.touchlinkReset(7, ieee, { ...o, name: 'Decke' });  // "Zurücksetzen" (the gateway opens the network 60 s itself)
+await gc.radio.connectSmarthome(7, o);                // Smart Home plugin only: "Im Smart Home einbinden"
+// → { index, routeCreated, unlocked, smarthome: { state: 'connected', gateway, counts } | { state: 'manual' } }
+```
+
+`pairState` reads the gateway live (its last heartbeat while it does not answer — `live: false`);
+`recent` are the devices that joined last, of the stack that runs. Touchlink needs a gateway with the
+capability `radio-touchlink` (gateway 1.62.0+, `touchlink: true`), else `ERR_RADIO_NOT_RUNNING` with
+`reason: 'gateway_unsupported'`; lamps of this gateway are left out of `results` (only `own` counts
+them). Errors of the gateway carry the tab's code as `reason` (`not_running`, `busy`, `invalid`, …);
+an unknown gateway is `ERR_NOT_FOUND`. `connectSmarthome` does what the button "Im Smart Home
+einbinden" does — the internal route to deCONZ, the access target, deCONZ unlocked for 60 s and then
+the plugin's own hook `connectFromGateway` (so it takes up to a minute); its errors are
+`ERR_SMARTHOME_LINK` with the button's code as `reason` (`plugin_targets_full`, `smarthome_key`,
+`smarthome_unreachable`, `limit_http_routes`, …).
+
 A plugin page can be opened at one thing: `/plugins/<id>[/<page>]?focus=<kind>:<value>`
 hands `focus` (`^[a-z]{2,12}:[A-Za-z0-9:._-]{1,64}$`) on to the page's frame as
 the query `?focus=…` (read it from `location.search` in the frame). GateControl
