@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.357.0] — 2026-12-16
+
+### Features
+- Liste der verbundenen Clients und Tasmota-Einstellungen im Reiter MQTT (#651)
+
+---
+
 ## [1.356.0] — 2026-12-16
 
 ### Features
