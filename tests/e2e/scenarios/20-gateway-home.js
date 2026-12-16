@@ -156,11 +156,28 @@ module.exports = (ctx) => {
         step('home: switched off → "DNS-Filter ist aus" with a button', await visible(page, '#gwe-tabpanel .gwe-big button.btn-primary'));
         await page.click('#gwe-tabpanel .gwe-big button.btn-primary');
         step('home: switched on (real PUT) → the status card with its switch', await until(page, () => { const s = document.querySelector('#gwe-tabpanel [data-fk="gwh-dns-sw"]'); return s && s.getAttribute('aria-checked') === 'true'; }));
-        const t0 = Date.now() - 20 * MIN;
-        const rep = (from, extra) => ({ period: { from, to: from + 5 * MIN }, queries: 24105, blocked: 4340, cached: 14700, avgMs: 4,
+        // Reports count for the day of period.from in the server's time zone (homeDns.ingest; serverTz: TZ, else the
+        // runtime's zone — the server runs on this machine). Both must lie in today: shortly after midnight 20 minutes
+        // back is yesterday, so start no earlier than today's first millisecond; one-minute periods (the server takes
+        // an end up to 5 minutes ahead).
+        const LEN = MIN;
+        const t0 = (() => {
+          const envTz = (process.env.TZ || '').trim().replace(/^:/, '');
+          let tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+          try { if (envTz) { new Intl.DateTimeFormat('en-US', { timeZone: envTz }); tz = envTz; } } catch { /* invalid TZ: runtime zone */ }
+          const fmt = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' });
+          const day = (ms) => fmt.format(new Date(ms));
+          const now = Date.now();
+          let lo = now - 20 * MIN;
+          if (day(lo) === day(now)) return lo;
+          let hi = now;
+          while (hi - lo > 1) { const mid = Math.floor((lo + hi) / 2); if (day(mid) === day(now)) hi = mid; else lo = mid; }
+          return hi;
+        })();
+        const rep = (from, extra) => ({ period: { from, to: from + LEN }, queries: 24105, blocked: 4340, cached: 14700, avgMs: 4,
           topBlocked: [{ domain: 'doubleclick.net', count: 1706, profileId: 'default' }, { domain: 'app-measurement.com', count: 1490, profileId: 'default' }, { domain: 'samsungads.com', count: 602, profileId: 'default' }],
           byProfile: { default: { queries: 20000, blocked: 4000 } }, clientsSeen: ['3c:22:fb:00:00:02', TIM, '00:11:32:aa:bb:01'], ...extra });
-        step('home: DNS statistics (two reports)', await gw('/dns', rep(t0)) === 200 && await gw('/dns', rep(t0 + 5 * MIN)) === 200);
+        step('home: DNS statistics (two reports)', await gw('/dns', rep(t0)) === 200 && await gw('/dns', rep(t0 + LEN)) === 200);
         await fresh(page);
         await goTab(page, GW, 'overview');
         await goTab(page, GW, 'dns');

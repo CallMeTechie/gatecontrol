@@ -264,9 +264,21 @@ describe('profiles: people and devices of the network watch → MAC addresses', 
 });
 
 describe('statistics: POST /api/v1/gateway/dns', () => {
-  const t0 = Date.now() - 10 * MIN;
+  // Reports count for the day of period.from (server time zone). Both periods of the test must lie in today —
+  // shortly after midnight 10 minutes back is yesterday, so start no earlier than today's first millisecond
+  // (and with periods of one minute, whose end the server accepts up to 5 minutes ahead).
+  const LEN = MIN;
+  const t0 = (() => {
+    const { dayKey } = require('../src/services/homeDns');
+    const now = Date.now();
+    let lo = now - 10 * MIN;
+    if (dayKey(lo) === dayKey(now)) return lo;
+    let hi = now; // dayKey(lo) = yesterday, dayKey(hi) = today: the first millisecond of today
+    while (hi - lo > 1) { const mid = Math.floor((lo + hi) / 2); if (dayKey(mid) === dayKey(now)) hi = mid; else lo = mid; }
+    return hi;
+  })();
   const report = (from, extra) => ({
-    period: { from, to: from + 5 * MIN }, queries: 1000, blocked: 180, cached: 610, avgMs: 4,
+    period: { from, to: from + LEN }, queries: 1000, blocked: 180, cached: 610, avgMs: 4,
     topBlocked: [{ domain: 'DoubleClick.net', count: 120, profileId: 'default' }, { domain: 'tiktok.com', count: 30, profileId: null }],
     byProfile: { default: { queries: 800, blocked: 150 } },
     clientsSeen: [PHONE, TIM, TV.toUpperCase().replace(/:/g, '-')],
@@ -276,7 +288,7 @@ describe('statistics: POST /api/v1/gateway/dns', () => {
   it('adds a report to the day; the same period again counts once', async () => {
     await gwReq('post', '/dns').send(report(t0)).expect(200);
     await gwReq('post', '/dns').send(report(t0)).expect(200);
-    await gwReq('post', '/dns').send(report(t0 + 5 * MIN, { queries: 500, blocked: 20, cached: 100, avgMs: 10, topBlocked: [{ domain: 'doubleclick.net', count: 5, profileId: 'default' }], clientsSeen: [PHONE] })).expect(200);
+    await gwReq('post', '/dns').send(report(t0 + LEN, { queries: 500, blocked: 20, cached: 100, avgMs: 10, topBlocked: [{ domain: 'doubleclick.net', count: 5, profileId: 'default' }], clientsSeen: [PHONE] })).expect(200);
     const v = (await admin('get', '/dns').expect(200)).body;
     assert.equal(v.today.queries, 1500);
     assert.equal(v.today.blocked, 200);
