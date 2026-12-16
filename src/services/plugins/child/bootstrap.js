@@ -618,7 +618,32 @@ function makeRadio() {
     zigbee: () => hostCall('radio.zigbee', {}),
     /** command(id, set) — set { on, bri 0…100, ct, xy, hue 0…65535, sat 0…254, cover, pos } → { accepted } */
     command: (id, set) => hostCall('radio.command', { id, set }, 15000),
+    // since 1.354.0: the administrator's actions of Gateway › Funk for a plugin page — `o.actorId` is the
+    // administrator whose request to this plugin is in flight (a changing one for the actions), else ERR_FORBIDDEN
+    /** gateways({ actorId }) → { gateways: [{ id, name, online, stack: 'deconz'|'zigbee2mqtt'|null, touchlink, smarthome?: { offer, index } }] } */
+    gateways: (o) => hostCall('radio.gateways', radioOpts(o)),
+    /** pair(gatewayId, { actorId, seconds? 60…254 }) → { accepted, seconds, permitUntil } — "Anlernen starten" */
+    pair: (gatewayId, o) => hostCall('radio.pair', { ...radioOpts(o), gatewayId }, 15000),
+    /** pairState(gatewayId, { actorId }) → { stack, live, permitUntil, recent: [{ ieee, type, name, model, manufacturer, at }] } */
+    pairState: (gatewayId, o) => hostCall('radio.pairState', { ...radioOpts(o), gatewayId }, 15000),
+    /** touchlinkScan(gatewayId, { actorId }) → { accepted } — the hits come with touchlinkResult (capability radio-touchlink) */
+    touchlinkScan: (gatewayId, o) => hostCall('radio.touchlinkScan', { ...radioOpts(o), gatewayId }, 15000),
+    /** touchlinkResult(gatewayId, { actorId }) → { state, scannedAt, results: [{ ieee, signal, rssi, channel, factoryNew, manufacturer, model, name }], own, last, error } */
+    touchlinkResult: (gatewayId, o) => hostCall('radio.touchlinkResult', { ...radioOpts(o), gatewayId }, 15000),
+    /** touchlinkIdentify(gatewayId, ieee, { actorId }) / touchlinkReset(gatewayId, ieee, { actorId, name? }) → { accepted } */
+    touchlinkIdentify: (gatewayId, ieee, o) => hostCall('radio.touchlinkIdentify', { ...radioOpts(o), gatewayId, ieee }, 15000),
+    touchlinkReset: (gatewayId, ieee, o) => hostCall('radio.touchlinkReset', { ...radioOpts(o), gatewayId, ieee }, 15000),
+    /** connectSmarthome(gatewayId, { actorId }) → { index, routeCreated, unlocked, smarthome } — Smart Home plugin only */
+    connectSmarthome: (gatewayId, o) => hostCall('radio.connectSmarthome', { ...radioOpts(o), gatewayId }, 80000),
   });
+}
+
+function radioOpts(o) {
+  const x = o && typeof o === 'object' ? o : {};
+  const out = { actorId: x.actorId };
+  if (x.seconds !== undefined) out.seconds = x.seconds;
+  if (typeof x.name === 'string') out.name = x.name;
+  return out;
 }
 
 // gc.cameras (permissions.cameras, phase 3c step 4, docs/plugins.md "Cameras"): cameras in the home networks
