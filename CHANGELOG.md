@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.356.0] — 2026-12-16
+
+### Features
+- Für Amazon Alexa freigeben im Funk-Reiter (#649)
+
+---
+
 ## [1.355.1] — 2026-12-16
 
 ### Fixes
