@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.355.0] — 2026-12-16
+
+### Features
+- GateControl-Schlüssel im Fernzugriff und Schlüsselwechsel über alle Ziele (#648)
+
+---
+
 ## [1.354.0] — 2026-12-16
 
 ### Features
