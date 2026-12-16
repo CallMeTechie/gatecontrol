@@ -87,8 +87,9 @@ You need this chapter if you see one of these:
 - the Zigbee card says at the firmware update that the deCONZ service is too old.
 
 This chapter is for **Synology** and **Linux/Docker**. On the **Raspberry Pi
-image** the compose file and the services on the Pi belong to the image itself –
-see [6.5](#65-raspberry-pi-flashing-a-new-image).
+image** the compose file and the services on the Pi come with the gateway update
+(host updater; older images retrofit once) – see
+[6.5](#65-raspberry-pi-flashing-a-new-image).
 
 ## 6.3 Synology: renewing the compose file
 
@@ -159,19 +160,54 @@ is harmless, you do not need to do anything. More in the
 
 ## 6.5 Raspberry Pi: flashing a new image
 
-On the Raspberry Pi, too, the auto-update renews **only the containers**. What
-belongs to the Pi image itself – the compose file, the services on the Pi
-(systemd) and their scripts – stays as it was when the SD card was flashed.
-Features that need such a service therefore do **not** reach an older Pi with
-any update, for example:
+On the Raspberry Pi the auto-update renews the containers. What lives on the Pi
+itself – the compose file, the services on the Pi (systemd) and their scripts,
+the **host parts** – comes with the update as well from gateway 1.64.0 on: after
+a good update the **host updater** on the Pi takes the host parts from the new
+gateway image, checks every file (fixed list, checksums), backs up the old
+version and puts everything back if something fails. It never touches settings,
+deCONZ data or Zigbee pairings.
 
-| Feature | needs Pi image from |
+A Pi flashed with an **older image** does not have the host updater yet.
+Features with parts on the Pi only reach it once it is retrofitted or flashed
+again, for example:
+
+| Feature | needs host parts from |
 |---|---|
 | Remote maintenance over SSH with the GateControl key | 1.60.0 |
 | Zigbee: updating the firmware of the radio module (deCONZ watcher, RaspBee reset) | 1.62.0 |
 
-GateControl says so at the feature itself: “New Pi image needed” (instead of
-“Gateway update needed”) together with the version of the image on the Pi.
+GateControl says so at the feature itself:
+
+| Shown | Meaning |
+|---|---|
+| “Comes with the update” | The Pi has the host updater. The parts arrive with the next gateway update by themselves – nothing to do. If the last attempt failed, the reason is shown; it is repeated with the next update (by hand on the Pi: `sudo gatecontrol-host-update`). |
+| “New Pi image needed” | The Pi does not have the host updater yet. Retrofit it once (below) **or** flash it again. |
+
+### Without a new image: retrofit once
+
+1. Update the gateway in GateControl to **1.64.0 or later** (6.1).
+2. Log in on the Pi – keyboard and screen, or SSH in the home network, as a
+   user with `sudo` – and run this command **once**. GateControl shows it at
+   the feature, ready to copy:
+
+   ```sh
+   sudo docker run --rm --pull never --network none --entrypoint cat "$(sudo docker inspect -f '{{.Image}}' gatecontrol-gateway-gateway-1)" /opt/rpi-host-bundle/nachruesten > ~/gc-nachruesten && sudo python3 -I ~/gc-nachruesten --nachruesten; rm -f ~/gc-nachruesten
+   ```
+
+   The command downloads nothing from the internet: it reads the installer from
+   the gateway image already running on the Pi. If the compose file is new,
+   the stack restarts once (like at boot, about a minute). Through “Open
+   terminal” in GateControl the session may drop then – the command still
+   finishes.
+3. At the end it says “Fertig: Host-Teile … installiert”. If it says
+   `no_bundle`, the gateway is still older than 1.64.0 – do step 1 first.
+   Running it a second time does no harm.
+
+**Check:** after the next heartbeat (≤ 1 minute) the feature no longer says
+“New Pi image needed”; from now on the host parts come with every update.
+
+### Flashing again
 
 This is how the Pi gets a current image – routes and settings in GateControl
 stay:

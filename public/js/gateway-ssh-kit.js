@@ -27,12 +27,15 @@
   const USAGE_TONE = { confirmed: 'green', waiting: 'amber', old: 'amber', offline: 'grey', manual: 'blue', update: 'grey', line_present: 'red' };
 
   function isImage(v) { return !!(v && v.update && v.update.reason === 'image'); }
+  function isHost(v) { return !!(v && v.update && v.update.reason === 'host'); }
 
-  // The note of a gateway that cannot do it yet: a too old gateway version (a gateway update brings it) or a Pi whose
-  // image misses the host parts (the auto-update never renews them — only a newly flashed image does).
+  // The note of a gateway that cannot do it yet: a too old gateway version (a gateway update brings it), a Pi with the
+  // host updater (its host parts come with the next update) or a Pi without it whose image misses the host parts
+  // (retrofit once or flash a new image — no update alone brings them).
   function updateNote(v) {
     const u = (v && v.update) || {};
     const min = typeof u.minVersion === 'string' ? u.minVersion : '';
+    if (isHost(v)) return { titleKey: 'gwp.ssh.update_host_t', textKey: 'gwp.ssh.update_host_d', params: { min } };
     if (isImage(v)) {
       return u.imageVersion
         ? { titleKey: 'gwp.ssh.update_image_t', textKey: 'gwp.ssh.update_image_d', params: { min, image: u.imageVersion } }
@@ -43,7 +46,7 @@
 
   function cardState(v) {
     if (!v) return { kind: 'loading', tone: 'grey', key: 'gwp.ssh.state.loading' };
-    if (v.mode === 'update') return { kind: 'update', tone: 'grey', key: isImage(v) ? 'gwp.ssh.state.update_image' : 'gwp.ssh.state.update' };
+    if (v.mode === 'update') return { kind: 'update', tone: 'grey', key: isImage(v) ? 'gwp.ssh.state.update_image' : (isHost(v) ? 'gwp.ssh.state.update_host' : 'gwp.ssh.state.update') };
     if (!v.allowed) return { kind: 'not_allowed', tone: 'grey', key: 'gwp.ssh.state.not_allowed' };
     if (!v.key) return { kind: 'no_key', tone: 'grey', key: 'gwp.ssh.state.no_key' };
     if (!v.key.readable) return { kind: 'unreadable', tone: 'red', key: 'gwp.ssh.state.unreadable' };

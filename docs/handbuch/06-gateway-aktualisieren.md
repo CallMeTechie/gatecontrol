@@ -89,8 +89,9 @@ Du brauchst dieses Kapitel, wenn du eines davon siehst:
 - in der Zigbee-Karte steht beim Firmware-Update, dass der deCONZ-Dienst zu alt ist.
 
 Dieses Kapitel gilt für **Synology** und **Linux/Docker**. Beim
-**Raspberry-Pi-Image** gehören Compose-Datei und Dienste auf dem Pi zum Image
-selbst – siehe [6.5](#65-raspberry-pi-neues-image-flashen).
+**Raspberry-Pi-Image** kommen Compose-Datei und Dienste auf dem Pi mit dem
+Gateway-Update (Host-Updater; ältere Images einmal nachrüsten) – siehe
+[6.5](#65-raspberry-pi-neues-image-flashen).
 
 ## 6.3 Synology: Compose-Datei erneuern
 
@@ -163,19 +164,55 @@ discarded.“ Das ist harmlos, du musst nichts tun. Mehr dazu in der
 
 ## 6.5 Raspberry Pi: neues Image flashen
 
-Auch auf dem Raspberry Pi tauscht das Auto-Update **nur die Container** aus.
-Was zum Pi-Image selbst gehört – die Compose-Datei, die Dienste auf dem Pi
-(systemd) und ihre Skripte – bleibt auf dem Stand, mit dem die SD-Karte
-geflasht wurde. Funktionen, die so einen Dienst brauchen, kommen auf einem
-älteren Pi deshalb **mit keinem Update**, zum Beispiel:
+Das Auto-Update tauscht auf dem Raspberry Pi die Container aus. Was auf dem Pi
+selbst liegt – die Compose-Datei, die Dienste auf dem Pi (systemd) und ihre
+Skripte, die **Host-Teile** – kommt ab Gateway 1.64.0 ebenfalls mit dem Update:
+Nach einem gelungenen Update holt der **Host-Updater** auf dem Pi die Host-Teile
+aus dem neuen Gateway-Image, prüft jede Datei (feste Liste, Prüfsummen), sichert
+die alte Fassung und nimmt bei einem Fehler alles zurück. Einstellungen,
+deCONZ-Daten und Zigbee-Kopplungen fasst er nicht an.
 
-| Funktion | braucht Pi-Image ab |
+Ein Pi, der mit einem **älteren Image** geflasht wurde, hat den Host-Updater
+noch nicht. Funktionen mit Teilen auf dem Pi kommen dort erst, wenn er
+nachgerüstet oder neu geflasht ist, zum Beispiel:
+
+| Funktion | braucht Host-Teile ab |
 |---|---|
 | Fernwartung per SSH mit dem GateControl-Schlüssel | 1.60.0 |
 | Zigbee: Firmware des Funkmoduls aktualisieren (deCONZ-Wächter, Reset des RaspBee) | 1.62.0 |
 
-GateControl sagt das an der Funktion selbst: „Neues Pi-Image nötig“ (statt
-„Gateway-Update nötig“) zusammen mit dem Stand des Images auf dem Pi.
+GateControl sagt das an der Funktion selbst:
+
+| Anzeige | Bedeutung |
+|---|---|
+| „Kommt mit dem Update“ | Der Pi hat den Host-Updater. Die Teile kommen mit dem nächsten Gateway-Update von selbst – nichts zu tun. Ist der letzte Versuch fehlgeschlagen, steht der Grund dabei; er wird beim nächsten Update wiederholt (von Hand am Pi: `sudo gatecontrol-host-update`). |
+| „Neues Pi-Image nötig“ | Der Pi hat den Host-Updater noch nicht. Einmal nachrüsten (unten) **oder** neu flashen. |
+
+### Ohne neues Image: einmal nachrüsten
+
+1. Das Gateway in GateControl auf **1.64.0 oder neuer** aktualisieren (6.1).
+2. Am Pi anmelden – mit Tastatur und Bildschirm oder per SSH im Heimnetz, als
+   Benutzer mit `sudo` – und diesen Befehl **einmal** ausführen. GateControl
+   zeigt ihn an der Funktion zum Kopieren an:
+
+   ```sh
+   sudo docker run --rm --pull never --network none --entrypoint cat "$(sudo docker inspect -f '{{.Image}}' gatecontrol-gateway-gateway-1)" /opt/rpi-host-bundle/nachruesten > ~/gc-nachruesten && sudo python3 -I ~/gc-nachruesten --nachruesten; rm -f ~/gc-nachruesten
+   ```
+
+   Der Befehl lädt nichts aus dem Internet: Er liest den Installer aus dem
+   Gateway-Image, das auf dem Pi schon läuft. Ist die Compose-Datei neu,
+   startet der Stack einmal neu (wie beim Booten, etwa eine Minute). Über
+   „Terminal öffnen“ in GateControl kann die Sitzung dabei abreißen – der
+   Befehl arbeitet trotzdem zu Ende.
+3. Am Ende steht „Fertig: Host-Teile … installiert“. Steht dort `no_bundle`, ist
+   das Gateway noch älter als 1.64.0 – erst Schritt 1. Ein zweites Mal
+   ausführen schadet nicht.
+
+**Prüfen:** Nach dem nächsten Herzschlag (≤ 1 Minute) steht an der Funktion
+nicht mehr „Neues Pi-Image nötig“; ab jetzt kommen die Host-Teile mit jedem
+Update.
+
+### Neu flashen
 
 So kommt der Pi auf ein aktuelles Image – Routen und Einstellungen in
 GateControl bleiben erhalten:

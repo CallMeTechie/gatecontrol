@@ -449,9 +449,15 @@ module.exports = (ctx) => {
           const o = c && c.querySelector('[data-radio-fw-old="image"]');
           const n = o && o.closest('.gwe-note');
           const a = n && n.querySelector('a[data-guide="update.pi_image"]');
-          return !!o && /Neues Pi-Image nötig/.test(n.textContent) && /Image ab 1\.62\.0 \(auf dem Pi: 1\.61\.1\)/.test(n.textContent) && /mit keinem Update/.test(n.textContent)
+          return !!o && /Neues Pi-Image nötig/.test(n.textContent) && /Teile ab 1\.62\.0 \(Image auf dem Pi: 1\.61\.1\)/.test(n.textContent) && /mit keinem Update/.test(n.textContent)
             && !/nächsten/.test(n.textContent) && !!a && /\/handbook\/6-5-raspberry-pi-neues-image-flashen$/.test(a.href) && !c.querySelector('[data-radio-fw-actions]');
         }, zcard, 20000));
+        step('radio/fw: without the host updater the retrofit command to copy (no download, gateway update first)', await page.evaluate((sel) => {
+          const r = document.querySelector(sel + ' [data-host-parts="retrofit"]');
+          const cmd = r && r.querySelector('[data-host-parts-cmd]');
+          return !!cmd && /^sudo docker run --rm --pull never --network none /.test(cmd.textContent) && !/curl|wget|https?:/.test(cmd.textContent)
+            && !!r.querySelector('[data-host-parts-first]') && !!r.querySelector('button.gwe-copy');
+        }, zcard));
 
         step('radio/fw: heartbeat with radio-firmware, radio-touchlink and an offered firmware', await heartbeat('1.62.0', FW_CAPS, fwTel(offer())) === 200);
         await reloadRadio();

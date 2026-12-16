@@ -8,9 +8,11 @@
 //                   gatecontrol-ssh.path, a Proxmox LXC running natively)
 //          update   a Pi / Proxmox gateway that does not know it yet; updateReason() says why:
 //                   gateway  the gateway version is older than MIN_VERSION → a gateway update brings it
-//                   image    a Pi whose image is older than MIN_VERSION: the function needs host parts of the Pi image
-//                            (gatecontrol-ssh.path + root script). The auto-update renews only the containers, never
-//                            these — only a newly flashed image brings them; never promise "after the next update"
+//                   host     a Pi with the host updater (gatecontrol-host-update, services/gatewayHostParts.js) whose
+//                            host parts are not there yet: they come with the next gateway update by themselves
+//                   image    a Pi whose image is older than MIN_VERSION and has no host updater: the function needs host
+//                            parts (gatecontrol-ssh.path + root script) that no update brings — the retrofit command
+//                            once, or a newly flashed image; never promise "after the next update"
 //          manual   Docker and Synology: the container must not touch the host's SSH — the admin copies the line
 //                   (or lets GateControl put it in once with a password, manual.js); never automatic
 //
@@ -110,13 +112,17 @@ function updateReason(row, tel) {
 
 /**
  * What a gateway without a function that needs host parts from `minVersion` on is missing: 'gateway' (update the
- * gateway; Synology/Linux renew their compose file themselves) | 'image' (a Pi whose image is older — the
- * auto-update never renews the host parts, only a newly flashed image does). Also used by the Zigbee firmware
+ * gateway; Synology/Linux renew their compose file themselves) | 'host' (a Pi with the host updater: the host parts
+ * come with the next gateway update) | 'image' (a Pi without the host updater whose image is older — the
+ * auto-update does not renew its host parts: retrofit once or flash a new image). Also used by the Zigbee firmware
  * update (services/homeRadio.js).
  */
 function upgradeReason(platform, tel, minVersion) {
   if (platform !== 'rpi') return 'gateway';
   const { compareSemver } = require('../../utils/version');
+  const hostParts = require('../gatewayHostParts');
+  // with the host updater the host parts follow the gateway: first the gateway, then they come along
+  if (hostParts.hasUpdater(tel)) return hostParts.atLeast(tel && tel.gateway_version, minVersion) ? 'host' : 'gateway';
   const hw = tel && tel.hardware && typeof tel.hardware === 'object' ? tel.hardware : {};
   if (compareSemver(String(hw.image_version || ''), minVersion) === -1) return 'image';
   // gateway new enough and still no capability: the image lacks the host parts (whatever version it reports)
@@ -342,7 +348,8 @@ function view(peerId) {
     allowed: keys.enabled(),
     key: s.current ? { fingerprint: 'SHA256:' + s.current.fingerprint, readable: keys.readable(s.current), rotating: !!s.next } : null,
     mode, platform: platformOf(row, tel),
-    update: mode === 'update' ? { reason: updateReason(row, tel), minVersion: MIN_VERSION, imageVersion: imageVersionOf(tel) } : null,
+    update: mode === 'update' ? { reason: updateReason(row, tel), minVersion: MIN_VERSION, imageVersion: imageVersionOf(tel),
+      ...(platformOf(row, tel) === 'rpi' ? { hostParts: require('../gatewayHostParts').info(tel) } : {}) } : null,
     enabled: st.enabled, user: mode === 'manual' ? st.user : 'gcadmin',
     online: online(row.id),
     reported: r ? { state: r.state, sshd: r.sshd, listen: r.listen, ownKeys: r.ownKeys, error: r.error, at: r.at, applied: r.applied.map(which) } : null,
