@@ -210,7 +210,20 @@ describe('gc.cameras in a plugin process', () => {
     assert.ok(mgmt.some((m) => m.path === `/api/cameras/events/${ev.id}/clip.mp4` && m.range === 'bytes=0-9'));
     const tok = ev.clipUrl.split('/')[2];
     await supertest(app).get(`/camera-media/${tok}/index.m3u8`).expect(404);
-    await supertest(app).get(`/camera-media/${tok.slice(0, -2)}xx/clip.mp4`).expect(404);
+    // A changed signature character is refused. The replacement always differs
+    // from the original (before, "…xx" was sometimes already there, or decoded
+    // to the same bytes — see the next check — and the clip came back 206).
+    const alt = (c) => (c === 'A' ? 'B' : 'A');
+    await supertest(app).get(`/camera-media/${tok.slice(0, -2)}${alt(tok.at(-2))}${tok.at(-1)}/clip.mp4`).expect(404);
+    // The last character holds only 4 bits of the HMAC: the three other
+    // characters with the same upper 4 bits decode to the same bytes, but are
+    // not the signature sign() wrote, so they are refused as well.
+    const B64U = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+    const last = B64U.indexOf(tok.at(-1));
+    for (let i = last & ~3; i < (last & ~3) + 4; i++) {
+      if (i === last) continue;
+      await supertest(app).get(`/camera-media/${tok.slice(0, -1)}${B64U[i]}/clip.mp4`).expect(404);
+    }
     const forged = hc.sign('live', camId, 'other-plugin', 60);
     await supertest(app).get(`/camera-media/${forged}/index.m3u8`).expect(404);
   });

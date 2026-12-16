@@ -26,8 +26,11 @@ require (
 	go.uber.org/zap v1.28.0
 	// x/crypto: GO-2026-5932 (openpgp) ist seit v0.59.0 behoben (enthält
 	// Commit 2f1f834330b2, zuvor als Pseudo-Version gepinnt).
-	golang.org/x/crypto v0.59.0 // indirect; CVE-2026-56854, GO-2026-5932
-	golang.org/x/net v0.62.0 // indirect; CVE-2026-46600, CVE-2026-78669, GO-2026-6860, GO-2026-6866
+	golang.org/x/crypto v0.60.0 // indirect; CVE-2026-56854, GO-2026-5932
+	// x/net: CVE-2026-97044 (IDNA ohne Längengrenze) und CVE-2026-97047
+	// (sehr viele Header eines Backends) sind seit v0.64.0 behoben; x/crypto
+	// kommt per MVS mit (v0.60.0).
+	golang.org/x/net v0.64.0 // indirect; CVE-2026-46600, CVE-2026-78669, GO-2026-6860, GO-2026-6866, CVE-2026-97044, CVE-2026-97047
 	golang.org/x/text v0.44.0 // indirect; CVE-2026-56852
 	// Mindestversionen erzwingen Fixes, die der Plugin-Graph sonst nicht
 	// hereinzieht (Trivy HIGH im Caddy-Binary). MVS übernimmt sie in den

@@ -41,6 +41,10 @@
 # silently moved with every Caddy release), CADDY_VERSION is set explicitly,
 # caddy-plugins/mirror/go.mod requires the same version, and the build fails
 # if the binary reports any other version. A Caddy bump changes all four.
+# The digest also fixes the Go toolchain the binary is built with (its stdlib
+# ends up in the image): Docker rebuilds the same tag for every Go patch
+# release, so a stdlib CVE in the Trivy scan means a new digest of the same
+# tag. Currently Go 1.27.5 (stdlib CVE-2026-97044/97047/97048/97049/97053).
 #
 # Every --with module is pinned (reproducible build): defender, caddy-l4,
 # caddy-ratelimit, caddy-brotli and caddy-trace were unversioned before, so
@@ -48,7 +52,7 @@
 # @latest resolved to when they were pinned (the same modules the images were
 # built with). An update is a deliberate change here, like the others;
 # tests/check_waf_modules.test.js fails on an unpinned --with line.
-FROM caddy:2.11.9-builder@sha256:f9beaa5ddbe7df6f26ebbcf9cbf44e05a1917b9bba464f0c3229038d7e2e6e13 AS caddy-builder
+FROM caddy:2.11.9-builder@sha256:409a9e515de42fb07fda78ac23b0c37f75d6a039858c399cad3de5c1c97eeeeb AS caddy-builder
 ENV CADDY_VERSION=v2.11.9
 COPY caddy-plugins/mirror /tmp/caddy-mirror
 RUN for attempt in 1 2 3; do \
