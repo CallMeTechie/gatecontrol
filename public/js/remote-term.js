@@ -168,7 +168,96 @@
   });
   window.addEventListener('beforeunload', function () { stopped = true; if (ws) { try { ws.close(); } catch (e) { /* closed */ } } });
 
-  if (cfg.record) {
+  // ─── A gateway opened from the plugin „Fernzugriff“: the fresh confirmation of the core first (version 11) ───
+  function post(path, body) {
+    return fetch('/remote/session/' + ref + path, {
+      method: 'POST', credentials: 'same-origin', headers: { 'X-CSRF-Token': cfg.csrf, 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}),
+    }).then(function (r) {
+      return r.json().then(function (b) {
+        if (!r.ok || !b.ok) { var e = new Error(b.error || 'failed'); e.code = b.error || (r.status === 429 ? 'rate_limited' : 'generic'); throw e; }
+        return b;
+      }, function () { var e = new Error('failed'); e.code = r.status === 429 ? 'rate_limited' : 'generic'; throw e; });
+    });
+  }
+
+  function confirmFirst() {
+    var how = $('rterm-confirm-how');
+    var err = $('rterm-confirm-err');
+    var ok = $('rterm-confirm-ok');
+    var rec = $('rterm-confirm-rec');
+    var method = 'password';
+    var opts = null;
+    var input = null;
+    function showErr(code) {
+      var k = 'confirm_err.' + code;
+      err.textContent = i18n[k] != null ? T(k) : T('confirm_generic');
+      err.hidden = false;
+    }
+    function begin() {
+      ok.disabled = true;
+      how.textContent = T('confirm_loading');
+      post('/reauth', {}).then(function (j) {
+        method = j.methods && j.methods.passkey ? 'passkey' : (j.methods && j.methods.totp ? 'totp' : 'password');
+        opts = j.passkeyOptions || null;
+        how.textContent = '';
+        var p = document.createElement('p');
+        p.className = 'rdp-em-text';
+        p.textContent = T('confirm_' + method);
+        how.appendChild(p);
+        input = null;
+        if (method !== 'passkey') {
+          input = document.createElement('input');
+          input.className = 'form-input rterm-confirm-in';
+          input.id = 'rterm-confirm-in';
+          input.setAttribute('aria-label', T('confirm_' + method));
+          if (method === 'totp') { input.type = 'text'; input.inputMode = 'numeric'; input.autocomplete = 'one-time-code'; input.maxLength = 6; input.placeholder = '123456'; }
+          else { input.type = 'password'; input.autocomplete = 'current-password'; input.maxLength = 256; }
+          input.addEventListener('keydown', function (ev) { if (ev.key === 'Enter') { ev.preventDefault(); go(); } });
+          how.appendChild(input);
+          if (method === 'password') { var h = document.createElement('p'); h.className = 'rterm-confirm-hint'; h.textContent = T('confirm_password_hint'); how.appendChild(h); }
+          input.focus();
+        } else ok.focus();
+        ok.disabled = false;
+      }, function (e) { how.textContent = ''; showErr(e.code); });
+    }
+    function go() {
+      err.hidden = true;
+      ok.disabled = true;
+      var body = { record: rec ? rec.checked : false };
+      var W = window.GCWebAuthn;
+      var step = Promise.resolve();
+      if (method === 'passkey') {
+        if (!W || !W.supported()) { showErr('passkey_unsupported'); begin(); return; }
+        step = W.authenticate(opts).then(function (pk) { body.passkey = pk; }, function (pe) { var x = new Error('cancel'); x.code = W.isCancel && W.isCancel(pe) ? 'passkey_cancelled' : 'reauth_failed'; throw x; });
+      } else if (method === 'totp') body.code = input.value.replace(/\s+/g, '');
+      else body.password = input.value;
+      step.then(function () { return post('/confirm', body); }).then(function (j) {
+        if (input) input.value = '';
+        show('rterm-confirm', false);
+        cfg.record = !!j.record;
+        var badge = $('rterm-recbadge');
+        if (badge) badge.style.display = j.record ? '' : 'none';
+        connect();
+      }, function (e) {
+        if (input) input.value = '';
+        showErr(e.code);
+        // a used confirmation is gone: ask anew (a session already open: stop here)
+        if (e.code !== 'session_open' && e.code !== 'forbidden') begin();
+      });
+    }
+    ok.addEventListener('click', go);
+    $('rterm-confirm-cancel').addEventListener('click', function () {
+      stopped = true;
+      try { window.close(); } catch (e) { /* not ours */ }
+      location.href = '/portal';
+    });
+    show('rterm-confirm', true);
+    begin();
+  }
+
+  if (cfg.confirm) {
+    confirmFirst();
+  } else if (cfg.record) {
     show('rterm-recnote', true);
     $('rterm-recnote-ok').focus();
     $('rterm-recnote-ok').addEventListener('click', function () { show('rterm-recnote', false); connect(); });

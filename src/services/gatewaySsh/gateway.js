@@ -165,13 +165,22 @@ function usernameOf(peerId, row, tel) {
   return 'gcadmin';
 }
 
-/** The line to copy for a manual host (Docker, Synology): the same options the Pi's script sets. */
-function manualLine() {
-  const s = keys.state();
-  if (!s.current) return null;
+/**
+ * The lines for a manual host (Docker, Synology): the same options the Pi's script sets — one per key in force (during
+ * a renewal both, so a copy made then keeps working after the end).
+ */
+function manualLines() {
   const hub = require('../remote/targets').hubIp();
-  const f = s.current.publicKey.split(' ');
-  return `from="${hub}",no-port-forwarding,no-agent-forwarding,no-X11-forwarding,no-user-rc ${f[0]} ${f[1]} ${keys.COMMENT}`;
+  return keys.publicLines().map((pub) => {
+    const f = pub.split(' ');
+    return `from="${hub}",no-port-forwarding,no-agent-forwarding,no-X11-forwarding,no-user-rc ${f[0]} ${f[1]} ${keys.COMMENT}`;
+  });
+}
+
+/** The line(s) to copy for a manual host, one per row — or null without a key. */
+function manualLine() {
+  const l = manualLines();
+  return l.length ? l.join('\n') : null;
 }
 
 /** Switch the remote maintenance of one gateway on or off (admin). manual hosts: `user` = the account to log in as. */
@@ -202,9 +211,13 @@ function set(peerId, patch, { user = null, ip = null } = {}) {
   if (mode === 'manual' && next.enabled && !next.user) throw new keys.GatewaySshError('user_required', 'the account on this computer is needed');
   require('../gatewayFeatures').writeSsh(row.id, next, { ip, user });
   if (cur.enabled && !next.enabled) {
-    // switched off: open sessions to it end now; the line leaves the gateway with the next pull
+    // switched off: open sessions to it end now; the line leaves the gateway with the next pull (Docker/Synology: it
+    // stays on the computer — the list says „Zeile noch vorhanden“ until it is removed or forgotten)
     try { require('./access').endFor(row.id, 'switched_off'); } catch (e) { logger.debug({ err: e.message }, 'gateway ssh sessions not ended'); }
+    markManualLine(row.id, 'switched_off');
   }
+  if (cur.enabled !== next.enabled) require('./hooks').gateway(row.id, next.enabled ? 'switched_on' : 'switched_off');
+  else if (cur.user !== next.user) require('./hooks').gateway(row.id, 'line_changed');
   return view(row.id);
 }
 
@@ -302,14 +315,46 @@ function usage() {
   return out;
 }
 
-/** A renewal is over once every switched-on gateway that applies the key itself confirmed the new one. */
+/**
+ * A renewal is over once every switched-on gateway that applies the key itself confirmed the new one — and every
+ * registered line (Docker/Synology, devices, agents) has it (rotation.js).
+ */
 function maybeFinishRotation() {
-  const s = keys.state();
-  if (!s.next) return false;
-  const list = usage().filter((g) => g.mode === 'auto' && g.state !== 'line_present');
-  if (list.some((g) => g.state !== 'confirmed')) return false;
-  keys.finishRotation({ user: 'system' });
-  return true;
+  return require('./rotation').maybeFinish();
+}
+
+/** The registered line of a Docker/Synology gateway is not wanted any more (switched off, gateway gone). */
+function markManualLine(peerId, why) {
+  try {
+    const lines = require('./lines');
+    const r = lines.get(lines.OWNER, targetId(peerId));
+    if (r) lines.setState(r.id, 'line_present', { error: why });
+  } catch (e) { logger.debug({ err: e.message }, 'gateway ssh manual line not marked'); }
+}
+
+/**
+ * The gateway peer changed (services/peers.js): deleted → its sessions end, its pinned host key goes (a new gateway
+ * under the same id must not inherit it), a registered line stays listed as „Zeile noch vorhanden“; disabled → its
+ * sessions end; renamed / enabled → the plugin hears it. `before`: the row before (name, enabled), `after`: null when deleted.
+ */
+function peerChanged(before, after) {
+  if (!before || before.peer_type !== 'gateway') return;
+  const id = Number(before.id);
+  const hooks = require('./hooks');
+  try {
+    if (!after) {
+      try { require('./access').endFor(id, 'gateway_deleted'); } catch { /* none open */ }
+      try { db().prepare('DELETE FROM remote_host_keys WHERE plugin_id = ? AND target_id = ?').run(OWNER, targetId(id)); } catch { /* table missing */ }
+      markManualLine(id, 'gateway_gone');
+      hooks.gateway(id, 'gateway_deleted', { name: before.name });
+      return;
+    }
+    if ((before.enabled ? 1 : 0) !== (after.enabled ? 1 : 0)) {
+      if (!after.enabled) { try { require('./access').endFor(id, 'gateway_disabled'); } catch { /* none open */ } }
+      hooks.gateway(id, after.enabled ? 'gateway_enabled' : 'gateway_disabled', { name: after.name });
+    }
+    if (before.name !== after.name) hooks.gateway(id, 'renamed', { name: after.name });
+  } catch (e) { logger.debug({ err: e.message }, 'gateway ssh: peer change not handled'); }
 }
 
 // ─── The card on the gateway page ──────────────────────────────────────
@@ -364,5 +409,5 @@ function view(peerId) {
 
 module.exports = {
   CAPABILITY, MIN_VERSION, targetId, gatewayRow, telemetryOf, vpnIp, reported, modeOf, updateReason, upgradeReason, imageVersionOf, platformOf, settingsOf, normalizeSettings, configPayload, usernameOf, manualLine,
-  set, onHeartbeat, writePin, pinOf, usage, maybeFinishRotation, view, lastSession, online,
+  manualLines, set, onHeartbeat, writePin, pinOf, usage, maybeFinishRotation, markManualLine, peerChanged, view, lastSession, online,
 };

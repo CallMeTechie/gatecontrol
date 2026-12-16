@@ -170,6 +170,8 @@ module.exports = (ctx) => {
       await page.click('.gcd-dialog .gcd-ok').catch(() => {});
       step('gateway ssh: renewal running, the Pi waits for the new key', await until(page, () => !!document.getElementById('gssh-finish')));
       await page.click('#gssh-finish');
+      // targets still open: the warning list with its tick first (version 11)
+      await page.click('#gssh-finish-ack', { timeout: 3000 }).catch(() => {});
       await page.click('.gcd-dialog .gcd-ok').catch(() => {});
       step('gateway ssh: „Jetzt abschließen“ → one key again', await until(page, () => !document.getElementById('gssh-finish') && !!document.getElementById('gssh-pubkey')));
       const r = await api(page, 'GET', '/api/v1/gateway-ssh');

@@ -9,7 +9,8 @@
 //                          pending | active | error | manual | manual_off | unreadable
 //   facts(view)            [{ key, value | valueKey, params, mono }] the rows of the card (never an address)
 //   confirmMethod(m)       'passkey' | 'totp' | 'password' — what the confirmation dialog asks for
-//   usageTone(state)       tone of a gateway in the list of the key card
+//   usageTone(state)       tone of a gateway / agent / device in the list of the key card
+//   usageSummary(view)     „Wird verwendet von“ and the renewal's progress (counts, total, done, open, groups)
 //   errorKey(code)         i18n key of an API error code (unknown → generic)
 //   userOk(name)           a plausible account name for Docker/Synology
 //   durationText(s)        "12 Min." / "1 Std. 5 Min." (keys + params)
@@ -24,7 +25,9 @@
     'user_required', 'switched_off', 'key_unreadable', 'no_address', 'session_open', 'limit', 'reauth_failed', 'reauth_expired', 'reauth_locked',
     'rate_limited', 'not_manual', 'auth_failed', 'password_auth_off', 'host_key_unpinned', 'host_key_mismatch', 'host_key_rejected', 'unreachable',
     'timeout', 'write_failed', 'key_test_failed', 'network', 'passkey_cancelled', 'passkey_unsupported'];
-  const USAGE_TONE = { confirmed: 'green', waiting: 'amber', old: 'amber', offline: 'grey', manual: 'blue', update: 'grey', line_present: 'red' };
+  const USAGE_TONE = { confirmed: 'green', waiting: 'amber', old: 'amber', offline: 'grey', manual: 'blue', update: 'grey', line_present: 'red',
+    // version 11: lines of devices and agents (core_key_lines)
+    missing: 'red', error: 'red', pending: 'blue' };
 
   function isImage(v) { return !!(v && v.update && v.update.reason === 'image'); }
   function isHost(v) { return !!(v && v.update && v.update.reason === 'host'); }
@@ -104,9 +107,27 @@
 
   function usageTone(state) { return USAGE_TONE[state] || 'grey'; }
 
+  /**
+   * „Wird verwendet von“ and the renewal's progress from GET /api/v1/gateway-ssh (version 11):
+   * { counts: { gateways, agents, devices }, total, done, open, groups: [{ kind, items }] } — items without the
+   * entries that do not count (an Update nötig, Zeile noch vorhanden, Test offen count as not done but not open).
+   */
+  function usageSummary(v) {
+    const u = (v && v.usage) || { gateways: [], agents: [], devices: [], counts: { gateways: 0, agents: 0, devices: 0 } };
+    const pending = (v && Array.isArray(v.pending)) ? v.pending : [];
+    const counted = (x) => x.state !== 'line_present' && x.state !== 'pending' && x.state !== 'update' && !(x.kind === 'gateway' && x.mode === 'manual' && !x.lineId);
+    const all = [...(u.gateways || []), ...(u.agents || []), ...(u.devices || [])].filter(counted);
+    const total = all.length;
+    const open = pending.length;
+    return {
+      counts: u.counts || { gateways: 0, agents: 0, devices: 0 }, total, open, done: Math.max(0, total - open),
+      groups: [{ kind: 'gateways', items: u.gateways || [] }, { kind: 'agents', items: u.agents || [] }, { kind: 'devices', items: u.devices || [] }].filter((g) => g.items.length),
+    };
+  }
+
   function errorKey(code) { return 'gwp.ssh.err.' + (ERRORS.indexOf(code) >= 0 ? code : 'generic'); }
 
   function userOk(name) { return typeof name === 'string' && USER_RE.test(name.trim()); }
 
-  return { cardState, updateNote, facts, confirmMethod, usageTone, errorKey, userOk, durationText, ERRORS, USAGE_TONE };
+  return { cardState, updateNote, facts, confirmMethod, usageTone, usageSummary, errorKey, userOk, durationText, ERRORS, USAGE_TONE };
 });

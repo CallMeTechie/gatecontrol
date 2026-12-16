@@ -919,6 +919,14 @@
       <div class="st-row-text"><label class="st-label" for="gssh-enabled" id="gssh-enabled-label">{{ t('st.gssh.allow') }}</label><span class="st-hint" id="gssh-enabled-hint">{{ t('st.gssh.allow_hint') }}</span></div>
       <div class="st-row-ctl"><button type="button" class="st-switch" role="switch" aria-checked="false" id="gssh-enabled" aria-labelledby="gssh-enabled-label" aria-describedby="gssh-enabled-hint"><span class="st-knob" aria-hidden="true"></span></button></div>
     </div>
+    <div class="st-row" data-st-row="gssh-remote">
+      <div class="st-row-text"><label class="st-label" for="gssh-remote" id="gssh-remote-label">{{ t('st.gssh.remote') }}</label><span class="st-hint" id="gssh-remote-hint">{{ t('st.gssh.remote_hint') }}</span></div>
+      <div class="st-row-ctl"><button type="button" class="st-switch" role="switch" aria-checked="false" id="gssh-remote" aria-labelledby="gssh-remote-label" aria-describedby="gssh-remote-hint"><span class="st-knob" aria-hidden="true"></span></button></div>
+    </div>
+    <div class="st-row" data-st-row="gssh-share">
+      <div class="st-row-text"><label class="st-label" for="gssh-share" id="gssh-share-label">{{ t('st.gssh.share') }}</label><span class="st-hint" id="gssh-share-hint">{{ t('st.gssh.share_hint') }}</span></div>
+      <div class="st-row-ctl"><button type="button" class="st-switch" role="switch" aria-checked="false" id="gssh-share" aria-labelledby="gssh-share-label" aria-describedby="gssh-share-hint"><span class="st-knob" aria-hidden="true"></span></button></div>
+    </div>
     <div id="gssh-body" aria-live="polite"><p class="st-empty">{{ t('common.loading') }}</p></div>
     <span class="st-err st-err-block" id="gssh-err" role="alert" hidden></span>
   </section>
@@ -927,6 +935,7 @@
       <li>{{ t('st.gssh.fact_private') }}</li>
       <li>{{ t('st.gssh.fact_tunnel') }}</li>
       <li>{{ t('st.gssh.fact_admins') }}</li>
+      <li>{{ t('st.gssh.fact_remote') }}</li>
       <li>{{ t('st.gssh.fact_backup') }}</li>
     </ul>
   </div>

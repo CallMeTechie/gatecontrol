@@ -120,19 +120,68 @@ On a Synology, SSH must be on in DSM (Control Panel → Terminal & SNMP).
 **Check:** The terminal shows “SSH · <gateway> · gcadmin” on top and a prompt
 like `gcadmin@gw-keller:~$`.
 
-## Renewing or revoking the key
+## Using the key in Remote access too
 
-- **Renew …** (recommended after 12 months – the card reminds you): GateControl
-  creates a new key and sends **both** lines. The old one stays valid until
-  every switched-on gateway confirmed the new one. Then the old private key is
-  deleted. Offline gateways are listed as “offline, waiting” or “still old”.
-  **“Finish now”** ends the renewal at once. Lines added by hand (Docker,
-  Synology) you renew yourself.
+The same key is the sign-in **“GateControl key”** in the plugin **“Remote
+access”** – for SSH devices and for computers with the Linux agent. The switch
+**“Also use in Remote access”** on the card is on by default (it only takes
+effect while remote maintenance is allowed).
+
+- Only an administrator can **choose** the GateControl key. Who may use a
+  device is still decided by the device's rights.
+- **Adding it:** “Add automatically” (username and password once, the host key
+  is checked first, the password is not stored) or “Add the line yourself”
+  (copy, paste on the device, “Test”).
+- **Switching over:** a device with its own device key is switched with
+  “Switch to the GateControl key” – without a password, GateControl signs in
+  with the old key.
+- **Safe:** the plugin only knows the reference “GateControl key”, never the
+  key. GateControl puts the key in when it connects, only for registered
+  devices with a pinned host key and never for a gateway. Every line is only
+  valid from the server's address (`from=`), without forwarding and without
+  `~/.ssh/rc` (`no-user-rc`).
+
+**Gateways in Remote access:** gateways with remote maintenance switched on show
+up in Remote access by themselves (badge “Remote maintenance”). “Open terminal
+…” opens GateControl's terminal: it asks for your confirmation first (passkey,
+2FA code or password), there is one session per gateway and person, the session
+is recorded (can be switched off) and is in the activity log marked “via Remote
+access”. By default only administrators see gateways there. With **“Share
+gateways in Remote access”** (off by default) a gateway can be shared with users
+there – the confirmation stays.
+
+**Used by:** the card counts the gateways, agent computers and devices that hold
+the line. “List” shows every place with its state – also “line still present”
+after a revocation (with “Remove” and “Forget”).
+
+## Changing or revoking the key
+
+- **Change key …** (recommended after 12 months – the card reminds you):
+  GateControl creates a new key. Both stay valid until the change is finished.
+  - Gateways (Pi, Proxmox) fetch it with their sync.
+  - Agent computers with a current agent get it with their heartbeat.
+  - For Docker/Synology, devices and older agents GateControl signs in with the
+    old key and adds the new one – **without a password**. A job retries every
+    5 minutes, for offline targets over days too.
+  - The card shows the progress (“7 of 9”) and per target “done”, “waiting”,
+    “offline, waiting”, “old active, new missing”, “missing” or “update needed”.
+    “Retry open ones” starts a run at once.
+  - When all are done, GateControl finishes by itself, deletes the old private
+    key and takes the old line out everywhere.
+  - **“Finish now …”** works at any time, but only with the **warning list** and
+    the tick “I have read the list”: gateways that sync “follow later”, every
+    other open target is locked out afterwards until you add the line again (in
+    Remote access “Add with password …”).
+  - If a change runs longer than 14 days, a note appears.
 - **Revoke …**: the private key is **deleted at once**. Nobody can sign in with
-  it any more, open sessions end. The public line leaves the gateways with
-  their next sync – it is worthless until then. The list shows “line still
-  present” until every gateway caught up.
+  it any more, open sessions end – in Remote access too. With the tick **“Remove
+  the lines everywhere first (a try)”** GateControl first signs in to devices,
+  Docker/Synology and older agents and takes the line out. If you suspect a
+  leak, revoke at once without the tick. The public line leaves the gateways
+  with their next sync – it is worthless until then. The list shows “line still
+  present” until every place caught up.
 - **Lock out one gateway only:** switch remote maintenance off on its page.
+- **Gateway deleted:** open sessions end, its pinned host key is deleted too.
 
 ## Backup note (GC_ENCRYPTION_KEY)
 
@@ -182,8 +231,12 @@ tunnel, after it first connected.
 
 #### Can a plugin use the key?
 
-No. The key belongs to the core. No plugin can read it, list it or open
-sessions with it.
+Never read it. The key belongs to the core; no plugin can read, list or export
+it. The plugin “Remote access” may use it as a sign-in (switch “Also use in
+Remote access”): it only knows the reference, GateControl puts the key in when
+it connects – only for registered devices with a pinned host key, never for a
+gateway. The plugin opens gateways only through GateControl's terminal with the
+confirmation.
 
 #### Does it work from the Android or Windows app?
 

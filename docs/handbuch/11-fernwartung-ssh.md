@@ -125,21 +125,72 @@ SNMP).
 **Prüfen:** Das Terminal zeigt oben „SSH · <Gateway> · gcadmin“ und eine
 Eingabeaufforderung wie `gcadmin@gw-keller:~$`.
 
-## Schlüssel erneuern bzw. widerrufen
+## Den Schlüssel auch im Fernzugriff verwenden
 
-- **Erneuern …** (empfohlen nach 12 Monaten – die Karte erinnert dich):
-  GateControl erzeugt einen neuen Schlüssel und verteilt **beide** Zeilen. Der
-  alte gilt, bis jedes eingeschaltete Gateway den neuen bestätigt hat. Danach
-  wird der alte private Schlüssel gelöscht. Offline-Gateways stehen in der
-  Liste als „offline, wartet“ bzw. „noch alt“. Mit **„Jetzt abschließen“**
-  beendest du die Erneuerung sofort. Von Hand eingetragene Zeilen (Docker,
-  Synology) erneuerst du selbst.
+Derselbe Schlüssel ist im Plugin **„Fernzugriff“** die Anmeldeart
+**„GateControl-Schlüssel“** – für SSH-Geräte und für Rechner mit dem
+Linux-Agent. Der Schalter **„Auch im Fernzugriff verwenden“** in der Karte ist
+standardmäßig an (er wirkt nur, solange die Fernwartung erlaubt ist).
+
+- **Wählen** darf den GateControl-Schlüssel nur ein Administrator. Wer ein
+  Gerät benutzen darf, regeln wie bisher die Rechte des Geräts.
+- **Eintragen:** „Automatisch eintragen“ (einmal Benutzer und Passwort, der
+  Host-Schlüssel wird zuerst geprüft, das Passwort wird nicht gespeichert) oder
+  „Zeile selbst eintragen“ (kopieren, auf dem Gerät einfügen, „Testen“).
+- **Umstellen:** Ein Gerät mit eigenem Gerätschlüssel stellst du per Knopf
+  „Auf GateControl-Schlüssel umstellen“ um – ohne Passwort, GateControl meldet
+  sich mit dem alten Schlüssel an.
+- **Sicher:** Das Plugin kennt nur den Verweis „GateControl-Schlüssel“, nie den
+  Schlüssel. GateControl setzt ihn erst beim Verbinden ein, nur für eingetragene
+  Geräte mit angeheftetem Host-Schlüssel und nie für ein Gateway. Jede Zeile
+  gilt nur von der Adresse des Servers (`from=`), ohne Weiterleitung und ohne
+  `~/.ssh/rc` (`no-user-rc`).
+
+**Gateways im Fernzugriff:** Gateways mit eingeschalteter Fernwartung erscheinen
+im Fernzugriff von selbst (Abzeichen „Fernwartung“). „Terminal öffnen …“ öffnet
+das Terminal von GateControl: Es fragt zuerst nach deiner Bestätigung (Passkey,
+2FA-Code oder Passwort), es gilt eine Sitzung je Gateway und Person, die Sitzung
+wird aufgezeichnet (abwählbar) und steht im Aktivitätslog mit dem Vermerk
+„über Fernzugriff“. Standardmäßig sehen Gateways dort nur Administratoren. Mit
+**„Gateways im Fernzugriff freigeben“** (standardmäßig aus) kannst du ein
+Gateway im Fernzugriff an Nutzer freigeben – die Bestätigung bleibt.
+
+**Wird verwendet von:** Die Karte zählt Gateways, Agent-Rechner und Geräte, an
+denen die Zeile steht. „Liste“ zeigt jede Stelle mit ihrem Zustand – auch
+„Zeile noch vorhanden“ nach einem Widerruf (mit „Entfernen“ und „Vergessen“).
+
+## Schlüssel wechseln bzw. widerrufen
+
+- **Schlüssel wechseln …** (empfohlen nach 12 Monaten – die Karte erinnert
+  dich): GateControl erzeugt einen neuen Schlüssel. Bis zum Abschluss gelten
+  beide.
+  - Gateways (Pi, Proxmox) holen ihn mit dem Abgleich.
+  - Agent-Rechner mit aktuellem Agent bekommen ihn mit dem Heartbeat.
+  - Bei Docker/Synology, bei Geräten und bei älteren Agents meldet sich
+    GateControl mit dem alten Schlüssel an und trägt den neuen ein – **ohne
+    Passwort**. Ein Job versucht es alle 5 Minuten erneut, bei Offline-Zielen
+    auch über Tage.
+  - Die Karte zeigt den Fortschritt („7 von 9“) und je Ziel „fertig“, „wartet“,
+    „offline, wartet“, „alt aktiv, neu fehlt“, „fehlt“ oder „Update nötig“.
+    „Offene erneut versuchen“ startet sofort einen Lauf.
+  - Sind alle fertig, schließt GateControl selbst ab, löscht den alten privaten
+    Schlüssel und nimmt die alte Zeile überall heraus.
+  - **„Jetzt abschließen …“** geht jederzeit, aber nur mit **Warnliste** und
+    Häkchen „Ich habe die Liste gelesen“: Gateways mit Abgleich „kommen nach“,
+    alle anderen offenen Ziele sind danach ausgesperrt, bis du die Zeile neu
+    einträgst (im Fernzugriff „Mit Passwort eintragen …“).
+  - Läuft ein Wechsel länger als 14 Tage, erscheint ein Hinweis.
 - **Widerrufen …**: Der private Schlüssel wird **sofort gelöscht**. Damit kann
-  sich niemand mehr anmelden, offene Sitzungen enden. Die öffentliche Zeile
-  verschwindet beim nächsten Abgleich von den Gateways – bis dahin ist sie
-  wertlos. Die Liste zeigt „Zeile noch vorhanden“, bis jedes Gateway
-  nachgezogen hat.
+  sich niemand mehr anmelden, offene Sitzungen enden – auch im Fernzugriff. Mit
+  dem Häkchen **„Zeilen vorher überall entfernen (Versuch)“** meldet sich
+  GateControl vorher bei Geräten, Docker/Synology und älteren Agents an und
+  nimmt die Zeile heraus. Bei Verdacht auf Abfluss widerrufst du ohne Häkchen
+  sofort. Die öffentliche Zeile verschwindet beim nächsten Abgleich von den
+  Gateways – bis dahin ist sie wertlos. Die Liste zeigt „Zeile noch
+  vorhanden“, bis jede Stelle nachgezogen hat.
 - **Nur ein Gateway sperren:** Schalte die Fernwartung auf dessen Seite aus.
+- **Gateway gelöscht:** Offene Sitzungen enden, der angeheftete Host-Schlüssel
+  wird mit gelöscht.
 
 ## Backup-Hinweis (GC_ENCRYPTION_KEY)
 
@@ -191,8 +242,13 @@ Teil, durch den Tunnel, nach dem ersten Verbinden.
 
 #### Kann ein Plugin den Schlüssel benutzen?
 
-Nein. Der Schlüssel gehört dem Kern. Kein Plugin kann ihn lesen, auflisten oder
-damit Sitzungen öffnen.
+Lesen nie. Der Schlüssel gehört dem Kern, kein Plugin kann ihn lesen, auflisten
+oder exportieren. Das Plugin „Fernzugriff“ darf ihn als Anmeldeart verwenden
+(Schalter „Auch im Fernzugriff verwenden“): Es kennt nur den Verweis,
+GateControl setzt den Schlüssel beim Verbinden selbst ein – nur für
+eingetragene Geräte mit angeheftetem Host-Schlüssel, nie für ein Gateway.
+Gateways öffnet auch das Plugin nur über das Terminal von GateControl mit
+Bestätigung.
 
 #### Geht das auch aus der Android- oder Windows-App?
 

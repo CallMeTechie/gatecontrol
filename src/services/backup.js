@@ -481,6 +481,8 @@ function exportTables(db) {
       remote_vault: require('./remote/vault').exportBackup(),
       // pinned SSH host keys of gc.remote (stage 3): a restore trusts no key anew
       remote_host_keys: require('./remote/hostKeys').exportBackup(),
+      // where lines of the GateControl SSH key stand (services/gatewaySsh/lines.js): addresses, accounts, fingerprints — no key
+      core_key_lines: require('./gatewaySsh/lines').exportBackup(),
       api_tokens: apiTokens,
       tags,
       gateway_locations: gatewayLocations,
@@ -1009,6 +1011,7 @@ async function restoreBackup(backup) {
     ai: aiData,
     remote_vault: remoteVault,
     remote_host_keys: remoteHostKeys,
+    core_key_lines: coreKeyLines,
     api_tokens: apiTokens = [],
     tags = [],
     gateway_locations: gatewayLocations = [],
@@ -1290,6 +1293,9 @@ async function restoreBackup(backup) {
     }
     if (Array.isArray(remoteHostKeys)) {
       try { require('./remote/hostKeys').restoreBackup(remoteHostKeys); } catch (err) { logger.warn({ err: err.message }, 'backup restore: remote host keys skipped'); }
+    }
+    if (Array.isArray(coreKeyLines)) {
+      try { require('./gatewaySsh/lines').restoreBackup(coreKeyLines); } catch (err) { logger.warn({ err: err.message }, 'backup restore: core key lines skipped'); }
     }
 
     // Restore rdp_routes (re-map gateway_peer_id)

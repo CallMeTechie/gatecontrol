@@ -16,6 +16,9 @@
  * POST /remote/session/:ref/token      a fresh single-use token (60 s) for a connect / reconnect — guacamole
  *                                      or gc-term.v1 (engine term) or gc-screen.v1 (engine screen, the viewer).
  * GET  /remote/session/:ref/recording  the decrypted recording of a playback ticket (asciicast or .guac).
+ * POST /remote/session/:ref/reauth     a gateway opened from the plugin „Fernzugriff“ (version 11): what the fresh
+ *                                      confirmation asks for (passkey options, else 2FA code, else password)
+ * POST /remote/session/:ref/confirm    { passkey | code | password, record? } — the confirmation; tokens only after it
  *
  * The ref is never logged.
  */
@@ -72,7 +75,7 @@ function page(req, res) {
       title: res.locals.t('remote.term.title'), remoteRef: t.ref,
       // gateway: the core's terminal of „Fernwartung per SSH“ (services/gatewaySsh) — its own texts, back to the gateways
       term: { mode: t.mode, record: !!t.record, tmux: t.tmux ? (t.tmux.attach || t.tmux.create) : null, target: t.target.name || null,
-        gateway: t.core ? { user: t.core.username } : null },
+        gateway: t.core ? { user: t.core.username, confirm: t.core.reauth === 'page' && !t.core.reauthedAt, via: t.core.via ? 'remote' : null, recordAvailable: !!t.core.recordAvailable } : null },
     });
   }
   const o = t.options || {};
@@ -125,4 +128,42 @@ async function recording(req, res) {
   }
 }
 
-module.exports = { page, token, recording };
+/** The confirmation of a gateway ticket of the plugin (services/gatewaySsh/access.js beginTicket / confirmTicket). */
+const GW_STATUS = { forbidden: 403, not_found: 404, reauth_failed: 403, reauth_expired: 409, reauth_locked: 429, session_open: 409, not_allowed: 409, switched_off: 409,
+  no_key: 409, key_unreadable: 409, not_capable: 409, user_required: 409, no_address: 409 };
+
+function gatewayTicket(req) {
+  const t = ticketOf(req);
+  return t && t.core && t.core.reauth === 'page' ? t : null;
+}
+
+async function reauth(req, res) {
+  noStore(res);
+  const t = gatewayTicket(req);
+  if (!t) return res.status(404).json({ ok: false, error: 'not_found' });
+  try {
+    const r = await require('../services/gatewaySsh/access').beginTicket(t);
+    return res.json({ ok: true, ...r });
+  } catch (err) {
+    const code = (err && err.code) || 'failed';
+    if (!GW_STATUS[code]) logger.warn({ err: err && err.message }, 'gateway ssh page confirmation failed');
+    return res.status(GW_STATUS[code] || 500).json({ ok: false, error: GW_STATUS[code] ? code : 'failed' });
+  }
+}
+
+async function confirm(req, res) {
+  noStore(res);
+  const t = gatewayTicket(req);
+  if (!t) return res.status(404).json({ ok: false, error: 'not_found' });
+  const b = req.body && typeof req.body === 'object' ? req.body : {};
+  try {
+    const r = await require('../services/gatewaySsh/access').confirmTicket(t, { passkey: b.passkey, code: b.code, password: b.password, record: b.record }, { ip: req.ip });
+    return res.json({ ok: true, record: r.record });
+  } catch (err) {
+    const code = (err && err.code) || 'failed';
+    if (!GW_STATUS[code]) logger.warn({ err: err && err.message }, 'gateway ssh page confirmation failed');
+    return res.status(GW_STATUS[code] || 500).json({ ok: false, error: GW_STATUS[code] ? code : 'failed' });
+  }
+}
+
+module.exports = { page, token, recording, reauth, confirm };

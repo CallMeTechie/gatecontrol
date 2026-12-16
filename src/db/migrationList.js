@@ -4725,6 +4725,42 @@ const migrations = [
     detect: (db) => hasColumn(db, 'gateway_meta', 'transport') && hasColumn(db, 'routes', 'managed_by')
       && hasColumn(db, 'api_tokens', 'installation_id') && tableExists(db, 'con10er_installations'),
   },
+  {
+    version: 175,
+    name: 'core_key_lines',
+    // „GateControl-Schlüssel im Fernzugriff“ (docs/feature-gateway-ssh.md, services/gatewaySsh/lines.js): where a line
+    // of the GateControl SSH key (the one key of the core) stands outside the gateways that pull it themselves —
+    //   plugin_id    the plugin that named the target (gc.remote), or core:gateway-ssh for a Docker/Synology gateway
+    //   target_id    the plugin's target id (dev-12) or gw-<peer id>
+    //   kind         target (a device of the plugin) | agent (a Linux agent writes the line itself) | manual_gw
+    //   account      the account whose authorized_keys holds the line; comment: the last word of the line
+    //   target_json  the target as the plugin named it (normalised; never in an answer); from_json: from= addresses
+    //   applied_json the fingerprints (SHA256:…) of the GateControl keys the line holds now
+    //   state        ok | pending | offline | missing | error | line_present; helper: an agent that applies itself
+    sql: `
+      CREATE TABLE IF NOT EXISTS core_key_lines (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        plugin_id TEXT NOT NULL,
+        target_id TEXT NOT NULL,
+        target_name TEXT,
+        kind TEXT NOT NULL DEFAULT 'target',
+        account TEXT,
+        comment TEXT NOT NULL,
+        target_json TEXT,
+        from_json TEXT,
+        applied_json TEXT,
+        offered_json TEXT,
+        helper INTEGER NOT NULL DEFAULT 0,
+        state TEXT NOT NULL DEFAULT 'pending',
+        error TEXT,
+        last_try_at TEXT,
+        last_ok_at TEXT,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+        UNIQUE (plugin_id, target_id)
+      );`,
+    detect: (db) => tableExists(db, 'core_key_lines'),
+  },
 ];
 
 module.exports = { migrations };

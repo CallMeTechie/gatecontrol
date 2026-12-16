@@ -91,12 +91,12 @@ describe('permission remote', () => {
     assert.equal(bad.ok, false);
     assert.ok(bad.errors.includes('permissions.remote: invalid'));
   });
-  it('installs with the permission shown; gc.remote version 10 exists', async () => {
+  it('installs with the permission shown; gc.remote version 11 exists', async () => {
     const r = await install(remotePackage());
     assert.equal(r.plugin.permissions.remote, true, 'shown in the install dialog');
     let has = null;
     for (let i = 0; i < 50 && !has; i++) { try { has = await pget('/has'); } catch { await wait(100); } }
-    assert.deepEqual([has.remote, has.version], [true, 10]);
+    assert.deepEqual([has.remote, has.version], [true, 11]);
   });
 });
 

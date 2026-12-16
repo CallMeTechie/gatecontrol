@@ -5,12 +5,21 @@
 // requireAdmin (routes/api/index.js). No answer ever carries the private key; only fingerprint and public line.
 //
 //   /api/v1/gateway-ssh
-//     GET    /                      the card „GateControl-SSH-Schlüssel“: allowed, key, renewal, use per gateway
-//     PUT    /                      { enabled } — „SSH-Fernwartung für Gateways erlauben“
+//     GET    /                      the card „GateControl-SSH-Schlüssel“: allowed, key, renewal, use per gateway, and
+//                                    `usage` (gateways, agents, devices — name, kind, state; never an address),
+//                                    `pending` (what keeps a renewal open)
+//     PUT    /                      { enabled?, remote?, share? } — „SSH-Fernwartung für Gateways erlauben“, „Auch im
+//                                    Fernzugriff verwenden“, „Gateways im Fernzugriff freigeben“
 //     POST   /key                   „Jetzt erzeugen“ (also „Neu erzeugen“ for a key this server cannot read)
-//     POST   /key/rotate            „Erneuern …“
-//     POST   /key/rotate/finish     „Jetzt abschließen“ (gateways that did not confirm keep only the old line)
-//     POST   /key/revoke            „Widerrufen …“ — the private key is deleted at once
+//     POST   /key/rotate            „Schlüssel wechseln …“
+//     POST   /key/rotate/finish     „Jetzt abschließen …“ { force?, acknowledged?: [ids] } — with open targets only
+//                                    when each was acknowledged (409 acknowledge_required + `open` otherwise)
+//     POST   /key/revoke            „Widerrufen …“ { removeLines? } — the private key is deleted at once (before: the
+//                                    lines out wherever a login with the key still works, when asked)
+//     POST   /key/lines/retry       „Offene erneut versuchen“
+//     POST   /key/lines/:id/retry   „Erneut versuchen“ for one line
+//     POST   /key/lines/:id/remove  take one line out (a login with the key) and forget it
+//     POST   /key/lines/:id/forget  forget one entry of the list
 //
 //   /api/v1/gateways/:id/ssh
 //     GET    /                      the card „Fernwartung per SSH“ of the gateway
@@ -31,7 +40,7 @@ const STATUS = {
   not_capable: 409, image_outdated: 409, user_required: 400, switched_off: 409, key_unreadable: 409, no_address: 409, session_open: 409, limit: 429,
   reauth_failed: 403, reauth_expired: 409, reauth_locked: 429, rate_limited: 429, not_manual: 409, auth_failed: 403, password_auth_off: 409,
   host_key_unpinned: 409, host_key_mismatch: 409, host_key_rejected: 409, unreachable: 502, timeout: 504, write_failed: 502, key_test_failed: 502,
-  recording_unavailable: 409,
+  recording_unavailable: 409, acknowledge_required: 409,
 };
 
 function svc() { return require('../../services/gatewaySsh'); }
@@ -49,6 +58,7 @@ function fail(res, err) {
   const extra = {};
   if (err && err.hostKey) extra.hostKey = err.hostKey;
   if (err && err.retryAfter) extra.retryAfter = err.retryAfter;
+  if (err && Array.isArray(err.open)) extra.open = err.open;
   // never the message of a device or a library: the code says it
   return res.status(STATUS[code] || 500).json({ ok: false, code, error: STATUS[code] ? String(err.message || code).slice(0, 200) : 'internal error', ...extra });
 }
@@ -68,13 +78,18 @@ keyRouter.use(gatewaySshLimiter, requireAdminSession);
 
 function keyView() {
   const s = svc();
-  return { ssh: { ...s.keys.view(), gateways: s.gateway.usage() } };
+  return { ssh: { ...s.keys.view(), gateways: s.gateway.usage(), usage: s.lines.usageAll(), pending: s.rotation.pending() } };
 }
 
 keyRouter.get('/', handle(() => keyView()));
 
 keyRouter.put('/', handle((req) => {
-  svc().keys.setEnabled(req.body && req.body.enabled, { user: who(req), ip: req.ip });
+  const b = req.body && typeof req.body === 'object' ? req.body : {};
+  const by = { user: who(req), ip: req.ip };
+  if (b.enabled === undefined && b.remote === undefined && b.share === undefined) throw Object.assign(new Error('enabled, remote or share'), { code: 'invalid' });
+  if (b.enabled !== undefined) svc().keys.setEnabled(b.enabled, by);
+  if (b.remote !== undefined) svc().keys.setRemote(b.remote, by);
+  if (b.share !== undefined) svc().keys.setShare(b.share, by);
   return keyView();
 }));
 
@@ -87,9 +102,27 @@ keyRouter.post('/key/rotate', handle((req) => {
   return keyView();
 }));
 
-keyRouter.post('/key/rotate/finish', handle((req) => { svc().keys.finishRotation({ user: who(req), ip: req.ip, forced: true }); return keyView(); }));
+keyRouter.post('/key/rotate/finish', handle((req) => {
+  const b = req.body && typeof req.body === 'object' ? req.body : {};
+  const r = svc().rotation.finish({ force: b.force === true, acknowledged: Array.isArray(b.acknowledged) ? b.acknowledged.slice(0, 1000) : [], user: who(req), ip: req.ip });
+  return { ...keyView(), lockedOut: r.lockedOut };
+}));
 
-keyRouter.post('/key/revoke', handle((req) => { svc().keys.revoke({ user: who(req), ip: req.ip }); return keyView(); }));
+keyRouter.post('/key/revoke', handle(async (req) => {
+  const b = req.body && typeof req.body === 'object' ? req.body : {};
+  // „Zeilen vorher überall entfernen (Versuch)“: only while the key is still there
+  const removed = b.removeLines === true ? await svc().rotation.removeEverywhere() : null;
+  svc().keys.revoke({ user: who(req), ip: req.ip });
+  return { ...keyView(), removed };
+}));
+
+keyRouter.post('/key/lines/retry', handle(async () => ({ ...(await svc().rotation.retryAll()), ...keyView() })));
+
+keyRouter.post('/key/lines/:id/retry', handle(async (req) => ({ line: await svc().rotation.retry(req.params.id), ...keyView() })));
+
+keyRouter.post('/key/lines/:id/remove', handle(async (req) => ({ result: await svc().rotation.removeOne(req.params.id), ...keyView() })));
+
+keyRouter.post('/key/lines/:id/forget', handle((req) => ({ result: svc().rotation.forgetOne(req.params.id), ...keyView() })));
 
 // ─── /api/v1/gateways/:id/ssh ───
 

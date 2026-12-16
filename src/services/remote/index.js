@@ -31,7 +31,12 @@
 // 9: tmux.list with windows, tmux.kill, enrollment.create / status / revoke — „Linux-Gerät mit Agent“ of the plugin
 // 10: session options.keyboard_layout (guacd server-layout; else the browser's language), RDP without a password
 //     never tries NLA (security tls, Windows shows its sign-in screen)
-const VERSION = 10;
+// 11: the GateControl SSH key of the core as a way to log in („GateControl-Schlüssel“): the reference 'gc:server' for
+//     session (engine term) / tmux.* / testKey / removeKey, installKey { coreKey: true, actorId }, coreKey.info / lineFor /
+//     adopt / update / agentKeys / report / forget; gateways with „Fernwartung per SSH“: gatewaySsh.list / open (a ticket
+//     of the core with its confirmation on the session page); hooks gatewaySshChanged and coreKeyChanged; key lines
+//     with no-user-rc (services/gatewaySsh, docs/feature-gateway-ssh.md)
+const VERSION = 11;
 
 const sessions = require('./sessions');
 const vault = require('./vault');
@@ -50,7 +55,8 @@ function hostCode(code) {
   return GENERIC[code] || ('ERR_REMOTE_' + String(code || 'failed').toUpperCase());
 }
 
-const KNOWN = [sessions.SessionError, vault.VaultError, targets.TargetError, recordings.RecordingError, term.TermError, hostKeys.HostKeyError, screen.ScreenError, enrollment.EnrollmentError];
+const KNOWN = [sessions.SessionError, vault.VaultError, targets.TargetError, recordings.RecordingError, term.TermError, hostKeys.HostKeyError, screen.ScreenError, enrollment.EnrollmentError,
+  require('../gatewaySsh/access').AccessError];
 
 /**
  * One gc.remote call (hostApi.js remoteCall — the permission is checked there).
@@ -95,6 +101,16 @@ async function call(plugin, op, args) {
     case 'enrollment.create': return enrollment.create(plugin, a);
     case 'enrollment.status': return enrollment.status(plugin, a.ticket);
     case 'enrollment.revoke': return enrollment.revoke(plugin, a.ticket);
+    // version 11: the GateControl SSH key of the core and the gateways with „Fernwartung per SSH“
+    case 'coreKey.info': return coreKey().info(plugin);
+    case 'coreKey.lineFor': return keySetup.lineFor(plugin, a.target, a);
+    case 'coreKey.adopt': return keySetup.adoptKey(plugin, a.target, a);
+    case 'coreKey.update': return coreKey().update(plugin, a.target);
+    case 'coreKey.agentKeys': return coreKey().agentKeys();
+    case 'coreKey.report': return coreKey().report(plugin, a.target, a);
+    case 'coreKey.forget': return coreKey().forget(plugin, a.targetId);
+    case 'gatewaySsh.list': return require('../gatewaySsh/forPlugin').list();
+    case 'gatewaySsh.open': return require('../gatewaySsh/forPlugin').open(plugin, a);
     default: {
       const e = new Error('unknown host API');
       e.code = 'unknown_api';
@@ -102,6 +118,8 @@ async function call(plugin, op, args) {
     }
   }
 }
+
+function coreKey() { return require('../gatewaySsh/coreKey'); }
 
 function isServiceError(e) { return KNOWN.some((C) => e instanceof C); }
 
@@ -115,6 +133,8 @@ async function pluginRemoved(pluginId, mode) {
   pluginStopped(pluginId);
   try { await targets.removeAllListeners(pluginId); } catch { /* best-effort */ }
   if (mode === 'wipe') {
+    // the lines of the GateControl key on its devices stay there: the list of the core shows them as „Zeile noch vorhanden“
+    try { require('../gatewaySsh/lines').orphanPlugin(pluginId); } catch { /* table missing */ }
     vault.forget(pluginId);
     recordings.forget(pluginId);
     hostKeys.forget(pluginId);
