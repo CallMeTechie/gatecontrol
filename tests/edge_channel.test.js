@@ -772,6 +772,41 @@ describe('MQTT accounts', () => {
     assert.deepEqual(r.body.gateway.mqtt.status, { running: true, tls: null, clients: 2, accounts: [{ user: 'a', connected: true, lastSeen: '2026-11-05T10:00:00Z' }] });
   });
 
+  it('MQTT clients: the list of connected clients is kept, checked and capped; older gateways send none', async () => {
+    const since = '2026-11-05T10:00:00.000Z';
+    h.reportStatus({ plugins: [], mqtt: { running: true, clients: 3, untracked: 1, accounts: [{ user: 'konto1', connected: true, lastSeen: since }], clientList: [
+      { id: 'tasmota_ABC123', user: 'konto1', ip: '192.168.1.50', since, protocol: '3.1.1', tls: false, password: 'never kept' },
+      { id: 'plug\u0000-2', user: 'konto1', ip: 'not-an-ip', since: 'yesterday', protocol: '9', tls: 'yes' },
+      { user: 'no id' }, 'nonsense',
+    ] } });
+    await sleep(150);
+    let g = (await agent.get(`${API}/gateways/${gwA.peer.id}`).expect(200)).body.gateway;
+    assert.deepEqual(g.mqtt.status, { running: true, tls: null, clients: 3, untracked: 1, accounts: [{ user: 'konto1', connected: true, lastSeen: since }], clientList: [
+      { id: 'tasmota_ABC123', user: 'konto1', ip: '192.168.1.50', since, protocol: '3.1.1', tls: false },
+      { id: 'plug -2', user: 'konto1', ip: null, since: null, protocol: null, tls: null },
+    ] });
+    // at most 256 entries, IDs cut to 64 characters
+    const many = Array.from({ length: 300 }, (_, i) => ({ id: 'c' + i + 'x'.repeat(100), user: 'konto1', ip: '192.168.1.' + (i % 250), since, protocol: '5.0', tls: true }));
+    h.reportStatus({ plugins: [], mqtt: { running: true, clients: 300, accounts: [], clientList: many.slice(0, 200) } });
+    await sleep(150);
+    g = (await agent.get(`${API}/gateways/${gwA.peer.id}`).expect(200)).body.gateway;
+    assert.equal(g.mqtt.status.clientList.length, 200);
+    assert.equal(g.mqtt.status.clientList[0].id.length, 64);
+    assert.equal('untracked' in g.mqtt.status, false, 'untracked 0 → left out');
+    hub._setForTest({ limits: { statusClients: 5 } });
+    try {
+      h.reportStatus({ plugins: [], mqtt: { running: true, clients: 300, accounts: [], clientList: many.slice(0, 20) } });
+      await sleep(150);
+      g = (await agent.get(`${API}/gateways/${gwA.peer.id}`).expect(200)).body.gateway;
+      assert.equal(g.mqtt.status.clientList.length, 5);
+    } finally { hub._setForTest({ limits: null }); }
+    // an older gateway: no list, no untracked — nothing invented
+    h.reportStatus({ plugins: [], mqtt: { running: true, clients: 1, accounts: [] } });
+    await sleep(150);
+    g = (await agent.get(`${API}/gateways/${gwA.peer.id}`).expect(200)).body.gateway;
+    assert.deepEqual(g.mqtt.status, { running: true, tls: null, clients: 1, accounts: [] });
+  });
+
   it('TLS on port 8883: the gateway says whether it makes the certificate itself, and reports fingerprint and certificate', async () => {
     // the hello above carried no mqtt.tlsCert: an older gateway — the page locks the switch ("Gateway-Update nötig")
     let g = (await agent.get(`${API}/gateways/${gwA.peer.id}`).expect(200)).body.gateway;

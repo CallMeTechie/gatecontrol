@@ -88,6 +88,31 @@ Only needed if devices such as Shelly, Tasmota or ESPHome should report via MQTT
 4. Enter the “Address” shown (port 1883) and the account in the device.
 
 **Check:** The “Status” shows “running” and the number of connected clients goes up.
+Below it the list “Connected clients” shows each client’s ID, account, IP
+address, since when it is connected, the MQTT version and whether it uses TLS.
+The account then shows “connected”.
+
+**Each account may only use its own topics.** What an account may use is shown
+in the column “Topics” of the account list (e.g. `tasmota/<account>/#`). A device
+that reports on other topics stays connected – but the broker lets none of its
+messages through.
+
+**Tasmota:** create the account with the template “Tasmota” (topics
+`tasmota/<account>/#`). In Tasmota under *Configuration › MQTT*:
+
+- **Host:** the address shown, **Port** 1883
+- **User/Password:** the account
+- **Topic:** the account name (not `tasmota_%06X`)
+- **Full Topic:** `tasmota/%topic%/%prefix%/`
+
+With the default `%prefix%/%topic%/` Tasmota reports on `tele/…`, `stat/…` and
+`cmnd/…` – the account lets none of that through. The account list shows the
+matching command for the Tasmota console next to a Tasmota account, ready to copy
+(`Backlog Topic <account>; FullTopic tasmota/%topic%/%prefix%/`).
+
+**Restarted?** After a restart of the gateway service the card also counts
+clients that were connected before (“more clients without details”); they show
+up in the list as soon as they reconnect. Until then the account shows “unknown”.
 
 ### Encrypted connections (TLS, port 8883)
 

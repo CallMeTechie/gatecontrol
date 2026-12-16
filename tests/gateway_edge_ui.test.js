@@ -360,6 +360,50 @@ describe('gateway-edge-kit: MQTT accounts as the server takes them', () => {
     assert.equal(K.accountStatus({ username: 'a', locked: true }, st).key, 'locked');
     assert.equal(K.accountStatus({ username: 'a', locked: false }, st).key, 'connected');
     assert.equal(K.accountStatus({ username: 'b', locked: false }, st).key, 'idle');
+    // clients connected before the gateway watched the broker: a not-connected account is "unknown", not "idle"
+    assert.equal(K.accountStatus({ username: 'b', locked: false }, { running: true, untracked: 1, accounts: [] }).key, 'unknown');
+    assert.equal(K.accountStatus({ username: 'a', locked: false }, { running: true, untracked: 1, accounts: [{ user: 'a', connected: true }] }).key, 'connected');
+    assert.equal(K.accountStatus({ username: 'b', locked: false }, { running: false, untracked: 1, accounts: [] }).key, 'idle');
+  });
+
+  it('MQTT clients: the list under the broker status, older gateways, untracked clients', () => {
+    const c = { id: 'tasmota_ABC123', user: 'konto1', ip: '192.168.1.50', since: '2026-11-05T10:00:00.000Z', protocol: '3.1.1', tls: false };
+    assert.equal(K.clientsView(null), null);
+    assert.equal(K.clientsView({ running: false, clients: 1, clientList: [c] }), null);
+    assert.equal(K.clientsView({ running: true, clients: 0, clientList: [] }), null, 'nothing connected: no block');
+    assert.equal(K.clientsView({ running: true, clients: 0 }), null, 'older gateway, nothing connected: no hint either');
+    assert.deepEqual(K.clientsView({ running: true, clients: 2 }), { list: [], more: 0, untracked: 0, needsUpdate: true });
+    assert.deepEqual(K.clientsView({ running: true, clients: 1, clientList: [c] }), { list: [c], more: 0, untracked: 0, needsUpdate: false });
+    assert.deepEqual(K.clientsView({ running: true, clients: 3, untracked: 1, clientList: [c] }), { list: [c], more: 1, untracked: 1, needsUpdate: false });
+    assert.deepEqual(K.clientsView({ running: true, clients: 2, untracked: 2, clientList: [] }), { list: [], more: 0, untracked: 2, needsUpdate: false });
+    assert.equal(K.clientConnection(c, 'TLS', 'ohne TLS'), 'MQTT 3.1.1 · ohne TLS');
+    assert.equal(K.clientConnection({ protocol: '5.0', tls: true }, 'TLS', 'ohne TLS'), 'MQTT 5.0 · TLS');
+    assert.equal(K.clientConnection({ protocol: null, tls: null }, 'TLS', 'ohne TLS'), '');
+    for (const k of ['acc.unknown', 'clients_list', 'cl.user', 'cl.since', 'cl.tls', 'cl.plain', 'clients_more', 'clients_untracked', 'clients_untracked_one', 'clients_update',
+      'setup.tasmota', 'setup.copy_tasmota']) {
+      assert.ok(de['gwe.mqtt.' + k] && en['gwe.mqtt.' + k], 'gwe.mqtt.' + k);
+    }
+    // the page never shows more than the gateway reported (no passwords anywhere in the block)
+    const block = /function clientsBlock[\s\S]*?\n  }\n/.exec(EDGE_JS)[0];
+    assert.doesNotMatch(block, /password/i);
+  });
+
+  it('Tasmota: the account row says what to enter (topic = account, full topic tasmota/%topic%/%prefix%/)', () => {
+    const acc = { username: 'steckdose-flur', acl: [{ access: 'readwrite', topic: 'tasmota/steckdose-flur/#' }] };
+    assert.deepEqual(K.deviceSetup(acc), { kind: 'tasmota', topic: 'steckdose-flur', fullTopic: 'tasmota/%topic%/%prefix%/',
+      command: 'Backlog Topic steckdose-flur; FullTopic tasmota/%topic%/%prefix%/' });
+    assert.equal(K.deviceSetup({ username: 'x', acl: [{ access: 'readwrite', topic: 'devices/x/#' }] }), null);
+    assert.equal(K.deviceSetup({ username: 'x', acl: [{ access: 'readwrite', topic: 'tasmota/other/#' }] }), null);
+    assert.equal(K.deviceSetup({ username: 'x' }), null);
+    // the full topic lands below what the account may: tasmota/<account>/<prefix>/…
+    const full = K.TASMOTA_FULL_TOPIC.replace('%topic%', acc.username).replace('%prefix%', 'tele') + 'STATE';
+    assert.equal(full, 'tasmota/steckdose-flur/tele/STATE');
+    // the template's hint says the same
+    assert.ok(de['gwe.mqtt.tpl_d.tasmota'].includes(K.TASMOTA_FULL_TOPIC) && en['gwe.mqtt.tpl_d.tasmota'].includes(K.TASMOTA_FULL_TOPIC));
+    // the handbook too (DE + EN)
+    for (const f of ['docs/handbuch/04-edge-und-smart-home.md', 'docs/guide/04-edge-and-smart-home.md']) {
+      assert.ok(read(f).includes('`' + K.TASMOTA_FULL_TOPIC + '`'), f);
+    }
   });
 });
 

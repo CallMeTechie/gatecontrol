@@ -414,7 +414,44 @@
     const list = status && Array.isArray(status.accounts) ? status.accounts : [];
     const s = list.find((x) => x.user === account.username);
     if (s && s.connected) return { key: 'connected', tone: 'green' };
+    // clients connected before the gateway watched the broker: this account may be one of them
+    if (status && status.running && status.untracked > 0) return { key: 'unknown', tone: 'grey' };
     return { key: 'idle', tone: 'grey' };
+  }
+
+  /**
+   * The connected clients under the broker's status (only while it runs): { list, more, untracked, needsUpdate }.
+   * `needsUpdate`: clients connected, but the gateway sends no list yet (older gateway). null = nothing to show.
+   */
+  function clientsView(status) {
+    if (!status || !status.running) return null;
+    const n = Number(status.clients) || 0;
+    const untracked = Number(status.untracked) || 0;
+    const list = Array.isArray(status.clientList) ? status.clientList : null;
+    if (!list) return n > 0 ? { list: [], more: 0, untracked: 0, needsUpdate: true } : null;
+    if (!list.length && !untracked) return null;
+    return { list, more: Math.max(0, n - untracked - list.length), untracked, needsUpdate: false };
+  }
+
+  /** "MQTT 3.1.1 · TLS" for a client of the list; only what the gateway reported. */
+  function clientConnection(c, tlsLabel, plainLabel) {
+    const parts = [];
+    if (c && c.protocol) parts.push('MQTT ' + c.protocol);
+    if (c && c.tls === true) parts.push(tlsLabel);
+    else if (c && c.tls === false) parts.push(plainLabel);
+    return parts.join(' · ');
+  }
+
+  // Tasmota publishes under %prefix%/%topic%/ (tele/…, stat/…, cmnd/…) unless told otherwise; the account
+  // (template "Tasmota") may only tasmota/<user>/# — the same set-up as the smart home plugin's manual one
+  const TASMOTA_FULL_TOPIC = 'tasmota/%topic%/%prefix%/';
+
+  /** What to enter in the device for an account, or null: { kind, topic, fullTopic, command } (Tasmota console). */
+  function deviceSetup(account) {
+    const user = account && account.username;
+    const acl = account && Array.isArray(account.acl) ? account.acl : [];
+    if (!user || !acl.some((x) => x && x.topic === 'tasmota/' + user + '/#')) return null;
+    return { kind: 'tasmota', topic: user, fullTopic: TASMOTA_FULL_TOPIC, command: 'Backlog Topic ' + user + '; FullTopic ' + TASMOTA_FULL_TOPIC };
   }
 
   // ─── Errors and the log ─────────────────────────────────
@@ -470,7 +507,7 @@
     TABS, STATES, REASONS, reasonDoc, reasonTopic, parseHash, hashFor, pluginState, boundaryState, pluginControl, summary, capabilityRows, capabilityKeys, needsMqtt,
     memoryHint, ramLabel, EDGE_BASE_MB, PER_PLUGIN_MB,
     ACCOUNTS_MAX, TOPICS_MAX, USER_RE, ACCESS, TEMPLATES, template, usernameProblem, topicOk, plannedTopics, accountBody,
-    topicPrefix, brokerAddress, fingerprintText, tlsView, vpnCertView, fpPortView, brokerStatus, accountStatus, errorKey, LOG_FILTERS, logLabel, mdnsName, nativeGateway,
+    topicPrefix, brokerAddress, fingerprintText, tlsView, vpnCertView, fpPortView, brokerStatus, accountStatus, clientsView, clientConnection, deviceSetup, TASMOTA_FULL_TOPIC, errorKey, LOG_FILTERS, logLabel, mdnsName, nativeGateway,
     verNewer, edgeStale, gatewayVersionOf,
   };
 });

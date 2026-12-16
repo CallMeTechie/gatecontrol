@@ -3931,6 +3931,13 @@ input[type=date]:focus, select:focus {
 .gwe-table tr:last-child td{border-bottom:0}
 .gwe-table .gwe-user{font-weight:600; white-space:nowrap}
 .gwe-topics div + div{margin-top:3px}
+.gwe-topics .gwe-setup{display:flex; flex-wrap:wrap; gap:4px 8px; align-items:center; margin-top:6px; font-family:var(--font-ui); font-size:12px}
+.gwe-clients-wrap{display:grid; gap:6px; margin-top:12px}
+.gwe-clients-h{margin:0; font-size:13px}
+.gwe-clients{list-style:none; margin:0; padding:0; border:1px solid var(--line); border-radius:var(--r-sm); max-height:260px; overflow-y:auto}
+.gwe-clients li{display:flex; flex-wrap:wrap; gap:2px 10px; align-items:baseline; padding:7px 10px; border-bottom:1px solid var(--line); font-size:12.5px; overflow-wrap:anywhere}
+.gwe-clients li:last-child{border-bottom:0}
+.gwe-client-id{font-weight:600; color:var(--text)}
 .gwe-actions-cell{width:1%}
 .gwe-row-actions{display:flex; gap:6px; justify-content:flex-end}
 .gwe-foot{font-size:12px}

@@ -92,6 +92,32 @@ Nur nötig, wenn Geräte wie Shelly, Tasmota oder ESPHome über MQTT melden soll
 4. Im Gerät die angezeigte „Adresse“ (Port 1883) und das Konto eintragen.
 
 **Prüfen:** Der „Status“ zeigt „läuft“, und die Zahl der verbundenen Clients steigt.
+Darunter steht die Liste „Verbundene Clients“: je Client die Client-ID, das
+Konto, die IP-Adresse, seit wann er verbunden ist, die MQTT-Version und ob TLS
+genutzt wird. Beim Konto steht dann „verbunden“.
+
+**Jedes Konto darf nur seine Topics.** Was ein Konto darf, steht in der
+Kontenliste in der Spalte „Topics“ (z. B. `tasmota/<Konto>/#`). Meldet ein Gerät
+auf anderen Topics, bleibt es verbunden – seine Meldungen lässt der Broker aber
+nicht durch.
+
+**Tasmota:** Konto mit der Vorlage „Tasmota“ anlegen (Topics `tasmota/<Konto>/#`).
+In Tasmota unter *Einstellungen › MQTT*:
+
+- **Host:** die angezeigte Adresse, **Port** 1883
+- **Benutzer/Passwort:** das Konto
+- **Topic:** der Name des Kontos (nicht `tasmota_%06X`)
+- **Full Topic:** `tasmota/%topic%/%prefix%/`
+
+Mit dem Standard `%prefix%/%topic%/` meldet Tasmota auf `tele/…`, `stat/…` und
+`cmnd/…` – das lässt das Konto nicht durch. Die Kontenliste zeigt beim
+Tasmota-Konto den passenden Befehl für die Tasmota-Konsole zum Kopieren
+(`Backlog Topic <Konto>; FullTopic tasmota/%topic%/%prefix%/`).
+
+**Neu gestartet?** Nach einem Neustart des Gateway-Dienstes zählt die Karte
+Clients, die schon vorher verbunden waren, mit („weitere Clients ohne
+Einzelheiten“); sie erscheinen in der Liste, sobald sie neu verbinden. Das
+Konto zeigt bis dahin „unbekannt“.
 
 ### Verschlüsselt verbinden (TLS, Port 8883)
 
