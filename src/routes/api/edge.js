@@ -19,6 +19,8 @@
 //   POST   /gateways/:id/mqtt/accounts                 { username, label, topics: [{ topic, access }], vendorPrefix } → password once
 //   PUT    /gateways/:id/mqtt/accounts/:accountId      { locked }
 //   POST   /gateways/:id/mqtt/accounts/:accountId/password   → a new password, once
+//   POST   /gateways/:id/mqtt/accounts/:accountId/fix   { password?, httpUser? } — "Korrigieren": the gateway sets the
+//          device's topics (the device password only for this call, never stored) → { family, topic }
 //   DELETE /gateways/:id/mqtt/accounts/:accountId
 //   GET    /plugins/:pluginId                          a plugin's edge part on every gateway
 
@@ -37,6 +39,9 @@ router.use((req, res, next) => {
 const STATUS = {
   not_found: 404, plugin_not_found: 404, account_not_found: 404, not_assigned: 404, no_edge: 409,
   caps_mismatch: 409, unsigned_blocked: 409, exists: 409, limit: 409, confirm_mismatch: 400, invalid: 400, unknown_capability: 400,
+  // "Korrigieren" — never 401 (the page would read that as a lost session)
+  not_connected: 409, device_auth_required: 409, device_auth_failed: 409, device_unsupported: 422, device_unsupported_topic: 422,
+  device_unreachable: 502, device_error: 502, gateway_offline: 503, gateway_too_old: 409, mqtt_off: 409,
 };
 
 function lang(req) { return req.language === 'en' ? 'en' : 'de'; }
@@ -136,6 +141,14 @@ router.post('/gateways/:id/mqtt/accounts/:accountId/password', handle((req, res)
   res.set('Cache-Control', 'no-store');
   res.json({ ok: true, account: r.account, password: r.password });
 }));
+
+router.post('/gateways/:id/mqtt/accounts/:accountId/fix', (req, res) => {
+  const b = req.body || {};
+  res.set('Cache-Control', 'no-store');
+  edge.mqttFix(gatewayId(req), req.params.accountId, { password: b.password, httpUser: b.httpUser }, { ip: req.ip })
+    .then((r) => res.json({ ok: true, family: r.family, topic: r.topic }))
+    .catch((e) => fail(res, e));
+});
 
 router.delete('/gateways/:id/mqtt/accounts/:accountId', handle((req, res) => {
   edge.mqttRemove(gatewayId(req), req.params.accountId, { ip: req.ip });

@@ -114,6 +114,19 @@ Mit dem Standard `%prefix%/%topic%/` meldet Tasmota auf `tele/…`, `stat/…` u
 Tasmota-Konto den passenden Befehl für die Tasmota-Konsole zum Kopieren
 (`Backlog Topic <Konto>; FullTopic tasmota/%topic%/%prefix%/`).
 
+**„sendet auf gesperrte Topics“:** Ist ein Gerät mit seinem Konto verbunden, kam
+aber seit über einer Minute nichts auf den Topics des Kontos, steht beim Konto
+statt „verbunden“ der Hinweis **„sendet auf gesperrte Topics“** – typisch für
+Tasmota mit dem Standard-Full-Topic `%prefix%/%topic%/`, ein Topic, das nicht
+dem Kontonamen entspricht, oder einen Shelly mit seinem Standard-Präfix. Mit
+**„Korrigieren“** stellt das Gateway die Topics im verbundenen Gerät passend
+ein: Tasmota bekommt Topic = Konto und Full Topic `tasmota/%topic%/%prefix%/`,
+ein Shelly den Präfix `shellies/<Konto>` (bzw. `devices/<Konto>`); das Gerät
+verbindet sich danach neu. Hat das Gerät ein Passwort, fragt der Dialog danach –
+es gilt nur für diese eine Anfrage und wird nicht gespeichert. Das braucht ein
+aktuelles Gateway (sonst „Dafür braucht das Gateway ein Update“). Konten für
+Programme (z. B. Home Assistant mit `tasmota/#`) prüft das Gateway nicht.
+
 **Neu gestartet?** Nach einem Neustart des Gateway-Dienstes zählt die Karte
 Clients, die schon vorher verbunden waren, mit („weitere Clients ohne
 Einzelheiten“); sie erscheinen in der Liste, sobald sie neu verbinden. Das

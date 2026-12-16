@@ -352,8 +352,11 @@ class Conn {
         clients: Number.isSafeInteger(m.mqtt.clients) && m.mqtt.clients >= 0 ? m.mqtt.clients : 0,
         // the clients behind that number (same source on the gateway as accounts[].connected)
         ...clientsOf(m.mqtt),
+        // topics (gateway ≥ the topic check, feature mqtt-topic-check): 'ok' | 'silent' — a device account that is
+        // connected but sends nothing on its allowed topics (it sends on blocked ones); left out: not checked / not known
         accounts: accounts.filter((x) => x && typeof x.user === 'string').map((x) => ({
           user: str(x.user, 64), connected: x.connected === true, lastSeen: str(x.lastSeen, 40),
+          ...(x.topics === 'ok' || x.topics === 'silent' ? { topics: x.topics } : {}),
         })),
       });
     }

@@ -407,6 +407,34 @@ describe('gateway-edge-kit: MQTT accounts as the server takes them', () => {
   });
 });
 
+describe('gateway-edge: "sendet auf gesperrte Topics" and "Korrigieren"', () => {
+  it('a connected account that sends nothing on its topics is amber with a fix; texts de + en', () => {
+    const st = { running: true, accounts: [{ user: 'steckdose1', connected: true, topics: 'silent' }, { user: 'flur', connected: true, topics: 'ok' }, { user: 'alt', connected: true }] };
+    assert.deepEqual(K.accountStatus({ username: 'steckdose1', locked: false }, st), { key: 'silent', tone: 'amber', fix: true });
+    assert.deepEqual(K.accountStatus({ username: 'flur', locked: false }, st), { key: 'connected', tone: 'green' });
+    assert.deepEqual(K.accountStatus({ username: 'alt', locked: false }, st), { key: 'connected', tone: 'green' }, 'older gateway: no topic check');
+    assert.equal(K.accountStatus({ username: 'steckdose1', locked: true }, st).key, 'locked');
+    for (const k of ['acc.silent', 'fix.hint', 'fix.open', 'fix.open_for', 'fix.title', 'fix.intro', 'fix.user', 'fix.pw', 'fix.pw_hint', 'fix.ok', 'fix.done']) {
+      assert.ok(de['gwe.mqtt.' + k] && en['gwe.mqtt.' + k], 'gwe.mqtt.' + k);
+    }
+    assert.equal(de['gwe.mqtt.acc.silent'], 'sendet auf gesperrte Topics');
+    for (const c of ['not_connected', 'device_auth_required', 'device_auth_failed', 'device_unsupported', 'device_unsupported_topic', 'device_unreachable', 'device_error', 'gateway_offline', 'gateway_too_old', 'mqtt_off']) {
+      assert.equal(K.errorKey(c, 409), 'gwe.err.' + c);
+    }
+  });
+
+  it('the dialog sends the device password once and forgets it; the handbook explains it (DE + EN)', () => {
+    const dlg = /function fixDialog[\s\S]*?\n  }\n/.exec(EDGE_JS)[0];
+    assert.match(dlg, /type: 'password'/);
+    assert.match(dlg, /autocomplete: 'off'/);
+    assert.match(dlg, /dlg\.promise\.then\(\(\) => \{ pw\.value = ''; \}\)/);
+    assert.doesNotMatch(dlg, /localStorage|sessionStorage/);
+    assert.match(dlg, /'\/fix'/);
+    assert.ok(read('docs/handbuch/04-edge-und-smart-home.md').includes('sendet auf gesperrte Topics'));
+    assert.ok(read('docs/guide/04-edge-and-smart-home.md').includes('sends on blocked topics'));
+  });
+});
+
 describe('gateway-edge: texts and errors', () => {
   it('every error code of the admin API has an understandable text (de + en)', () => {
     const api = read('src/routes/api/edge.js');

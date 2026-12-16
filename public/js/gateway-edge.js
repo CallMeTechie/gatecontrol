@@ -1150,7 +1150,7 @@
         h('td', { text: acc.label || '—' }),
         topics,
         h('td', { title: acc.createdBy || null, text: by }),
-        h('td', null, tag(st.tone, t('gwe.mqtt.acc.' + st.key), true)),
+        h('td', null, st.fix ? [tag(st.tone, t('gwe.mqtt.acc.' + st.key), true), fixBlock(g, acc)] : tag(st.tone, t('gwe.mqtt.acc.' + st.key), true)),
         h('td', { class: 'gwe-actions-cell' }, actions),
       ]));
     });
@@ -1158,6 +1158,51 @@
       h('table', { class: 'gwe-table' }, [thead, tbody])));
     c.body.appendChild(h('p', { class: 'gwe-d gwe-foot', text: t('gwe.mqtt.plugin_note') }));
     return c.card;
+  }
+
+  // "sendet auf gesperrte Topics": what that means and "Korrigieren" (the gateway sets the topics in the device)
+  function fixBlock(g, acc) {
+    const b = h('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'data-fk': 'fix:' + acc.id, text: t('gwe.mqtt.fix.open') });
+    b.setAttribute('aria-label', t('gwe.mqtt.fix.open_for', { user: acc.username }));
+    b.addEventListener('click', () => fixDialog(g, acc));
+    return h('div', { class: 'gwe-fix' }, [h('span', { class: 'gwe-muted', text: t('gwe.mqtt.fix.hint') }), b]);
+  }
+
+  // ─── Dialog: "Korrigieren" ────────────────────────────────────────────
+  // The device password is sent for this one request (to the gateway, then to the device) — never stored.
+  function fixDialog(g, acc) {
+    const dlg = openDialog({ title: t('gwe.mqtt.fix.title', { user: acc.username }), cls: 'gwe-fixdlg', returnFk: 'fix:' + acc.id });
+    const hu = h('input', { type: 'text', id: 'gwe-fix-user', class: 'form-input', autocomplete: 'off', spellcheck: 'false', maxLength: 64, value: 'admin' });
+    const pw = h('input', { type: 'password', id: 'gwe-fix-pw', class: 'form-input', autocomplete: 'off', maxLength: 128, 'aria-describedby': 'gwe-fix-pw-hint' });
+    const err = errorBox();
+    const setup = K.deviceSetup(acc);
+    dlg.body.append(
+      h('p', { class: 'gwe-intro', text: t('gwe.mqtt.fix.intro') }),
+      ...(setup ? [h('p', { class: 'form-hint', text: t('gwe.mqtt.setup.' + setup.kind, { topic: setup.topic, full: setup.fullTopic }) })] : []),
+      h('div', { class: 'gwe-grid2 gwe-grid2-tight' }, [
+        h('div', { class: 'gwe-field' }, [h('label', { class: 'form-label', for: 'gwe-fix-user', text: t('gwe.mqtt.fix.user') }), hu]),
+        h('div', { class: 'gwe-field' }, [h('label', { class: 'form-label', for: 'gwe-fix-pw', text: t('gwe.mqtt.fix.pw') }), pw,
+          h('span', { class: 'form-hint', id: 'gwe-fix-pw-hint', text: t('gwe.mqtt.fix.pw_hint') })]),
+      ]),
+      err);
+    const go = h('button', { type: 'button', class: 'btn btn-primary', text: t('gwe.mqtt.fix.ok') });
+    dlg.foot.append(h('button', { type: 'button', class: 'btn btn-ghost', text: t('common.cancel'), on: { click: () => dlg.close(null) } }), go);
+    // closing forgets the password
+    dlg.promise.then(() => { pw.value = ''; });
+    go.addEventListener('click', () => {
+      go.disabled = true;
+      showErr(err, '');
+      const body = { httpUser: hu.value.trim() || 'admin' };
+      if (pw.value) body.password = pw.value;
+      api('POST', gwUrl(g.peer_id, '/mqtt/accounts/' + encodeURIComponent(acc.id) + '/fix'), body)
+        .then((j) => { dlg.close(true); toast(t('gwe.mqtt.fix.done', { user: acc.username, topic: j.topic || '' })); return reload(g.peer_id); })
+        .catch((e) => {
+          go.disabled = false;
+          showErr(err, errText(e));
+          if (e.code === 'device_auth_required' || e.code === 'device_auth_failed') pw.focus();
+        });
+    });
+    go.focus();
   }
 
   function iconBtn(ic, label, fk, onClick, danger) {
