@@ -21,6 +21,7 @@
 // it ascends per plugin but has gaps.
 
 const crypto = require('node:crypto');
+const net = require('node:net');
 const url = require('node:url');
 const WebSocket = require('ws');
 const store = require('./store');
@@ -44,6 +45,7 @@ const LIMITS = Object.freeze({
   deliverTimeoutMs: 15000,      // the plugin process takes one event
   statusPlugins: 64,
   statusAccounts: 500,
+  statusClients: 256,           // connected MQTT clients in a status frame (the gateway sends up to 128)
   authFailuresPerWindow: 30,    // per IP and 5 minutes
 });
 let limits = { ...LIMITS };
@@ -99,6 +101,34 @@ function windowCount(map, key, perSecond) {
 }
 
 function str(v, max) { return typeof v === 'string' ? v.replace(/[\0-\x1f\x7f]/g, ' ').slice(0, max) : null; }
+
+const MQTT_PROTOCOLS = new Set(['3.1', '3.1.1', '5.0']);
+
+/**
+ * The connected MQTT clients from a status frame (gateway ≥ the version with `clientList`):
+ * { clientList: [{ id, user, ip, since, protocol, tls }] } — never a password; older gateways send
+ * no list → {} (the page then says the list needs a gateway update). `untracked`: clients that were
+ * connected before the gateway watched the broker's messages (counted, no details).
+ */
+function clientsOf(m) {
+  const out = {};
+  if (Array.isArray(m.clientList)) {
+    out.clientList = m.clientList.slice(0, limits.statusClients)
+      .filter((c) => c && typeof c === 'object' && typeof c.id === 'string' && c.id)
+      .map((c) => {
+        const since = typeof c.since === 'string' ? new Date(c.since) : null;
+        return {
+          id: str(c.id, 64), user: str(c.user, 64),
+          ip: typeof c.ip === 'string' && net.isIP(c.ip) ? c.ip : null,
+          since: since && !Number.isNaN(since.getTime()) ? since.toISOString() : null,
+          protocol: MQTT_PROTOCOLS.has(c.protocol) ? c.protocol : null,
+          tls: typeof c.tls === 'boolean' ? c.tls : null,
+        };
+      });
+  }
+  if (Number.isSafeInteger(m.untracked) && m.untracked > 0) out.untracked = m.untracked;
+  return out;
+}
 
 /**
  * The certificate of the gateway's MQTT TLS listener from a status frame:
@@ -320,6 +350,8 @@ class Conn {
         // port 8884 with the self-made certificate next to the device certificate (fingerprint + PEM to copy)
         ...(tls === 'on' ? tlsFpOf(m.mqtt) : {}),
         clients: Number.isSafeInteger(m.mqtt.clients) && m.mqtt.clients >= 0 ? m.mqtt.clients : 0,
+        // the clients behind that number (same source on the gateway as accounts[].connected)
+        ...clientsOf(m.mqtt),
         accounts: accounts.filter((x) => x && typeof x.user === 'string').map((x) => ({
           user: str(x.user, 64), connected: x.connected === true, lastSeen: str(x.lastSeen, 40),
         })),

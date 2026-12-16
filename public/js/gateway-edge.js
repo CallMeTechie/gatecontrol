@@ -952,9 +952,36 @@
     const md = mdnsName(g, d);
     if (md) rows.appendChild(kv(t('gwe.mqtt.k_mdns'), [h('code', { class: 'gwe-mono', text: md }), ' ', h('span', { class: 'gwe-muted', text: '(mDNS)' })]));
     c.body.appendChild(rows);
+    if (st.key === 'running') { const cl = clientsBlock(d.mqtt.status); if (cl) c.body.appendChild(cl); }
     if (st.reason) c.body.appendChild(note(st.reason === 'gateway_offline' ? 'info' : 'warn', reasonText(g, d, st.reason)));
     if (native && st.reason !== 'edge_missing') c.body.appendChild(nativeNote());
     return c.card;
+  }
+
+  // the connected clients below the status: ID, account, address, since, protocol/TLS — what the gateway reports
+  function clientsBlock(status) {
+    const v = K.clientsView(status);
+    if (!v) return null;
+    const wrap = h('div', { class: 'gwe-clients-wrap' });
+    if (v.list.length) {
+      wrap.appendChild(h('p', { class: 'gwe-k gwe-clients-h', id: 'gwe-clients-h', text: t('gwe.mqtt.clients_list') }));
+      wrap.appendChild(h('ul', { class: 'gwe-clients', 'aria-labelledby': 'gwe-clients-h' }, v.list.map((x) => {
+        const conn = K.clientConnection(x, t('gwe.mqtt.cl.tls'), t('gwe.mqtt.cl.plain'));
+        return h('li', { 'data-client': x.id }, [
+          h('span', { class: 'gwe-mono gwe-client-id', text: x.id }),
+          h('span', { class: 'gwe-muted' }, [
+            x.user ? t('gwe.mqtt.cl.user', { user: x.user }) : null,
+            x.ip ? [' · ', h('span', { class: 'gwe-mono', text: x.ip })] : null,
+            x.since ? ' · ' + t('gwe.mqtt.cl.since', { time: fmtTime(x.since) }) : null,
+            conn ? ' · ' + conn : null,
+          ].flat().filter(Boolean)),
+        ]);
+      })));
+    }
+    if (v.more) wrap.appendChild(h('p', { class: 'gwe-d', text: t('gwe.mqtt.clients_more', { n: v.more }) }));
+    if (v.untracked) wrap.appendChild(h('p', { class: 'gwe-d', text: t(v.untracked === 1 ? 'gwe.mqtt.clients_untracked_one' : 'gwe.mqtt.clients_untracked', { n: v.untracked }) }));
+    if (v.needsUpdate) wrap.appendChild(h('p', { class: 'gwe-d', text: t('gwe.mqtt.clients_update') }));
+    return wrap;
   }
 
   function tlsCard(g, d) {
@@ -1105,6 +1132,14 @@
         ? t('gwe.mqtt.by_plugin', { plugin: plugins.get(acc.pluginId) || acc.pluginId })
         : t('gwe.mqtt.by_admin', { date: fmtDate(acc.createdAt) });
       const topics = h('td', { class: 'gwe-mono gwe-topics' }, acc.acl.map((x) => h('div', null, [x.topic, x.access !== 'readwrite' ? h('span', { class: 'gwe-muted', text: ' (' + t('gwe.mqtt.access.' + x.access) + ')' }) : null])));
+      // what to enter in the device so its topics fit the account (Tasmota: Topic + Full Topic)
+      const setup = K.deviceSetup(acc);
+      if (setup) {
+        topics.appendChild(h('div', { class: 'gwe-setup' }, [
+          h('span', { class: 'gwe-muted', text: t('gwe.mqtt.setup.' + setup.kind, { topic: setup.topic, full: setup.fullTopic }) }),
+          copyBtn(() => setup.command, t('gwe.mqtt.setup.copy_' + setup.kind, { user: acc.username })),
+        ]));
+      }
       const actions = h('div', { class: 'gwe-row-actions' }, [
         iconBtn('key', t('gwe.mqtt.pw_for', { user: acc.username }), 'pw:' + acc.id, () => newPassword(g, d, acc)),
         iconBtn(acc.locked ? 'unlock' : 'lock', t(acc.locked ? 'gwe.mqtt.unlock_for' : 'gwe.mqtt.lock_for', { user: acc.username }), 'lock:' + acc.id, () => setLocked(g, acc, !acc.locked)),
