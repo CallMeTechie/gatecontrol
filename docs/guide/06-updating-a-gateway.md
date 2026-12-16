@@ -197,7 +197,9 @@ GateControl says so at the feature itself:
 
    The command downloads nothing from the internet: it reads the installer from
    the gateway image already running on the Pi. If the compose file is new,
-   the stack restarts once (like at boot, about a minute).
+   the stack restarts once (like at boot, about a minute). Through “Open
+   terminal” in GateControl the session may drop then – the command still
+   finishes.
 3. At the end it says “Fertig: Host-Teile … installiert”. If it says
    `no_bundle`, the gateway is still older than 1.64.0 – do step 1 first.
    Running it a second time does no harm.

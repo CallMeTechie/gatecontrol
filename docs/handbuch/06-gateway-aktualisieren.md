@@ -201,7 +201,9 @@ GateControl sagt das an der Funktion selbst:
 
    Der Befehl lädt nichts aus dem Internet: Er liest den Installer aus dem
    Gateway-Image, das auf dem Pi schon läuft. Ist die Compose-Datei neu,
-   startet der Stack einmal neu (wie beim Booten, etwa eine Minute).
+   startet der Stack einmal neu (wie beim Booten, etwa eine Minute). Über
+   „Terminal öffnen“ in GateControl kann die Sitzung dabei abreißen – der
+   Befehl arbeitet trotzdem zu Ende.
 3. Am Ende steht „Fertig: Host-Teile … installiert“. Steht dort `no_bundle`, ist
    das Gateway noch älter als 1.64.0 – erst Schritt 1. Ein zweites Mal
    ausführen schadet nicht.
