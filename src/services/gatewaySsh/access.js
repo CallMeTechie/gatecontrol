@@ -130,7 +130,9 @@ async function verifyConfirmation(u, peerId, pending, body, { ip = null, via = n
   }
   const pw = typeof b.password === 'string' ? b.password : '';
   let ok = false;
-  if (pw && u.password_hash && u.password_hash !== '!') { try { ok = await argon2.verify(u.password_hash, pw); } catch { ok = false; } }
+  // the stored hash decides, never the input: an empty password is simply verified (and fails)
+  const hash = u.password_hash && u.password_hash !== '!' ? u.password_hash : null;
+  if (hash) { try { ok = await argon2.verify(hash, pw); } catch { ok = false; } }
   if (!ok) throw deny('reauth_failed', 'password wrong');
   return 'password';
 }
