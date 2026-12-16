@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.358.0] — 2026-12-16
+
+### Features
+- „sendet auf gesperrte Topics“ mit „Korrigieren“ im Reiter MQTT (#652)
+
+---
+
 ## [1.357.0] — 2026-12-16
 
 ### Features
