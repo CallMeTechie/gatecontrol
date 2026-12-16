@@ -28,6 +28,8 @@
 //   fwDuration(s)              "1:48"
 //   tlHits(touchlink)          the hits of a Touchlink search to offer (never lamps of this gateway), strongest first
 //   tlName(hit) / tlShortIeee(ieee) / tlDone(touchlink, ieee, since)
+//   alexaState(d)              „Für Amazon Alexa freigeben“: null (gateway without radio-alexa) or
+//                              { on, disabled, note: i18n key, tone, pair (button „Alexa koppeln“), port }
 (function (root, factory) {
   const api = factory();
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
@@ -285,6 +287,32 @@
     return { ok: l.ok === true, error: TL_ERRORS.includes(l.error) ? l.error : (l.ok ? null : 'other') };
   }
 
+  // „Für Amazon Alexa freigeben“ (gateway capability radio-alexa): why it does not run (gateway telemetry zigbee.alexa.reason)
+  const ALEXA_REASONS = ['stack', 'zigbee_off', 'service_outdated', 'not_running'];
+  /**
+   * The line „Für Amazon Alexa freigeben“ of the Zigbee card (d = the tab's data): hidden without the capability,
+   * greyed with zigbee2mqtt, the note by the gateway's state (switching, active with „Alexa koppeln“, why not).
+   */
+  function alexaState(d) {
+    if (!d || !d.alexaSupported) return null;
+    const z2m = ((d.settings && d.settings.stack) || 'deconz') === 'zigbee2mqtt';
+    const set = !!(d.settings && d.settings.alexa);
+    const a = (d.radio && d.radio.zigbee && d.radio.zigbee.alexa) || null;
+    const port = d.deconzPort === 80 ? 80 : 8090;
+    const out = { on: set && !z2m, disabled: z2m || !d.supported, note: null, tone: 'info', pair: false, port };
+    if (z2m) { out.note = 'gwr.alexa.z2m'; return out; }
+    if (!set) return out;
+    const st = a ? a.state : null;
+    if (st === 'active' || (!a && port === 80)) { out.note = 'gwr.alexa.active'; out.tone = 'ok'; out.pair = true; return out; }
+    if (st === 'unavailable') {
+      out.note = 'gwr.alexa.reason.' + (ALEXA_REASONS.includes(a.reason) ? a.reason : 'not_running');
+      out.tone = a.reason === 'service_outdated' ? 'warn' : 'info';
+      return out;
+    }
+    out.note = 'gwr.alexa.switching';
+    return out;
+  }
+
   /** „Im Smart Home einbinden“ from the gateway's status page: only 'confirm' leads to the question (never straight to the action). */
   function deeplinkStep(d) {
     const sh = (d && d.smarthome) || {};
@@ -297,5 +325,6 @@
 
   return { zigbeeTone, zigbeeText, bleTone, valueParts, sensorTags, secondsLeft, sinceMinutes, badge, rowSticks, smarthomeLink, stackFor, stickHint, smallBoard, threadTone, keyTone, matterReady, validKey,
     stickHintKeys, deeplinkStep, STICK_CHOICES, SMARTHOME,
-    fwState, fwSteps, fwErrorKeys, fwAgo, fwDuration, tlHits, tlName, tlShortIeee, tlDone, FW_STEPS, FW_ERRORS, FW_HINTS, FW_REASONS, TL_ERRORS };
+    fwState, fwSteps, fwErrorKeys, fwAgo, fwDuration, tlHits, tlName, tlShortIeee, tlDone, FW_STEPS, FW_ERRORS, FW_HINTS, FW_REASONS, TL_ERRORS,
+    alexaState, ALEXA_REASONS };
 });

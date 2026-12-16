@@ -31,6 +31,13 @@
 // and reports per stick what is chosen (choice), what it serves (use) and a
 // hint (note). Conflicts are hints, never bans (stickPlan()). The Smart Home plugin
 // gets the devices of zigbee2mqtt through gc.radio.zigbee() / gc.radio.command().
+//
+// „Für Amazon Alexa freigeben“ (settings.radio.alexa, capability radio-alexa — only the Raspberry Pi image,
+// the gateway's docs/radio.md): deCONZ/Phoscon runs on port 80 (Alexa finds the devices through the Hue bridge
+// emulation), the gateway's own page stays on port 8642. The gateway reports the port deCONZ really uses
+// (telemetry zigbee.webPort, 8090 | 80); everything here follows it: the Phoscon links, the route of „Im Smart
+// Home einbinden“ (gatewayWizard.js) and the routes of this gateway to its own deCONZ, which the heartbeat moves
+// from 8090 to 80 and back (syncDeconzRoutes; back only the routes moved here).
 
 const { getDb } = require('../db/connection');
 const logger = require('../utils/logger');
@@ -97,6 +104,11 @@ const TL_MAX = 16;
 const IEEE_IN_RE = /^(0x[0-9a-f]{16}|([0-9a-f]{2}:){7}[0-9a-f]{2})$/;
 const CODE_RE = /^[a-z0-9_]{1,40}$/;
 const ZB_SERVICES = ['managed', 'absent', 'image', 'missing'];
+// deCONZ/Phoscon on the gateway: port 8090, with „Für Amazon Alexa freigeben“ 80 (gateway capability radio-alexa)
+const DECONZ_PORT = 8090;
+const ALEXA_PORT = 80;
+const ALEXA_STATES = ['off', 'switching', 'active', 'unavailable'];
+const ALEXA_REASONS = ['stack', 'zigbee_off', 'service_outdated', 'not_running'];
 const BLE_STATES = ['off', 'no_adapter', 'starting', 'running', 'error'];
 // values of a sensor: [min, max] for numbers, 'bool' for flags (everything else is dropped)
 const VALUES = {
@@ -157,10 +169,10 @@ function patchSticks(val) {
   return normalizeSticks(val);
 }
 
-/** features.radio of the stored settings (any shape) → { zigbee: true|false|null, ble, stack, thread, sticks } */
+/** features.radio of the stored settings (any shape) → { zigbee: true|false|null, ble, stack, thread, sticks, alexa } */
 function normalizeSettings(raw) {
   const r = raw && typeof raw === 'object' ? raw : {};
-  return { zigbee: typeof r.zigbee === 'boolean' ? r.zigbee : null, ble: r.ble === true, stack: oneOf(r.stack, STACKS, 'deconz'), thread: r.thread === true, sticks: normalizeSticks(r.sticks) };
+  return { zigbee: typeof r.zigbee === 'boolean' ? r.zigbee : null, ble: r.ble === true, stack: oneOf(r.stack, STACKS, 'deconz'), thread: r.thread === true, sticks: normalizeSticks(r.sticks), alexa: r.alexa === true };
 }
 
 function settingsOf(peerId) { return require('./gatewayFeatures').get(peerId).radio; }
@@ -172,6 +184,8 @@ function configPayload(peerId) {
   if (s.stack !== 'deconz') out.stack = s.stack;
   if (s.thread) out.thread = true;
   if (s.sticks.length) out.sticks = s.sticks.map((e) => ({ id: e.id, use: e.use }));
+  // „Für Amazon Alexa freigeben“: only with deCONZ and only when on (older hashes stay)
+  if (s.alexa && s.stack !== 'zigbee2mqtt') out.alexa = true;
   const rev = s.ble ? keysRev(peerId) : null;
   if (rev) out.bleKeys = rev;
   return out;
@@ -244,6 +258,9 @@ function telemetryRadio(tel) {
       recent,
       error: cleanError(z.error),
       firmwareUpdate: cleanFirmware(z.firmwareUpdate),
+      // the port deCONZ/Phoscon runs on (80 with „Für Amazon Alexa freigeben“); an older gateway: 8090
+      webPort: z.webPort === ALEXA_PORT ? ALEXA_PORT : DECONZ_PORT,
+      alexa: cleanAlexa(z.alexa),
     },
     touchlink: cleanTouchlinkState(r.touchlink),
     zigbee2mqtt: zt ? {
@@ -296,6 +313,12 @@ function telemetryRadio(tel) {
       error: cleanError(th.error),
     },
   };
+}
+
+/** telemetry.features.radio.zigbee.alexa → { enabled, available, reason, state } or null (gateway without it). */
+function cleanAlexa(a) {
+  if (!a || typeof a !== 'object') return null;
+  return { enabled: a.enabled === true, available: a.available === true, reason: oneOf(a.reason, ALEXA_REASONS), state: oneOf(a.state, ALEXA_STATES, 'off') };
 }
 
 // ─── Firmware of the radio module and Touchlink (telemetry, input of the gateway) ─
@@ -1140,8 +1163,85 @@ function logFirmwareResult(g, f) {
 }
 
 /** Heartbeat of a gateway: a finished firmware job goes into the activity log (once). */
+// ─── „Für Amazon Alexa freigeben“ (capability radio-alexa) ─────────────
+
+/** Can the gateway move deCONZ/Phoscon to port 80 for Alexa? Its capability `radio-alexa` says so (Raspberry Pi image). */
+function alexaSupported(tel) {
+  return !!(supported(tel) && tel.capabilities.includes('radio-alexa'));
+}
+
+/** The port deCONZ/Phoscon runs on at this gateway now: what it reports (80 with Alexa), else 8090. */
+function deconzPort(peerId) {
+  try {
+    const t = telemetryRadio(require('./gatewayFeatures').telemetryOf(gatewayOf(peerId)));
+    return t && t.zigbee.webPort === ALEXA_PORT ? ALEXA_PORT : DECONZ_PORT;
+  } catch { return DECONZ_PORT; }
+}
+
+const movedKey = (peerId) => 'radio_alexa_routes_' + peerId;
+function movedRoutes(peerId) {
+  try {
+    const v = JSON.parse(require('./settings').get(movedKey(peerId), '[]'));
+    return Array.isArray(v) ? v.filter((x) => Number.isSafeInteger(x) && x > 0) : [];
+  } catch { return []; }
+}
+
+/** HTTP routes of this gateway to its own deCONZ on `port` (loopback or its LAN address). */
+function ownDeconzRoutes(peerId, port) {
+  const hosts = ['127.0.0.1', 'localhost'];
+  const row = db().prepare('SELECT lan_ip FROM gateway_meta WHERE peer_id = ?').get(peerId);
+  const lan = row && row.lan_ip ? String(row.lan_ip) : null;
+  if (lan) hosts.push(lan);
+  if (lan && lan.includes(':')) hosts.push(`[${lan}]`);
+  return db().prepare(`SELECT id FROM routes WHERE target_kind = 'gateway' AND target_peer_id = ? AND (route_type = 'http' OR route_type IS NULL)
+    AND target_lan_port = ? AND target_lan_host IN (${hosts.map(() => '?').join(',')}) ORDER BY id`).all(peerId, port, ...hosts);
+}
+
+const syncing = new Set();
+/**
+ * The routes of this gateway to its own deCONZ follow the port it reports: to 80 every such route on 8090
+ * (remembered), back to 8090 only the routes moved here (a route someone pointed at port 80 stays).
+ * Through routes.update (config of the gateway, Caddy, events). → the ids moved.
+ */
+async function syncDeconzRoutes(peerId, port) {
+  if ((port !== ALEXA_PORT && port !== DECONZ_PORT) || syncing.has(peerId)) return [];
+  const settings = require('./settings');
+  const moved = movedRoutes(peerId);
+  let ids;
+  if (port === ALEXA_PORT) ids = ownDeconzRoutes(peerId, DECONZ_PORT).map((r) => r.id);
+  else {
+    ids = moved.filter((id) => db().prepare("SELECT 1 FROM routes WHERE id = ? AND target_kind = 'gateway' AND target_peer_id = ? AND target_lan_port = ?").get(id, peerId, ALEXA_PORT));
+    if (!ids.length && moved.length) settings.set(movedKey(peerId), '[]');
+  }
+  if (!ids.length) return [];
+  syncing.add(peerId);
+  try {
+    const done = [];
+    for (const id of ids) {
+      try { await require('./routes').update(id, { target_lan_port: port }); done.push(id); } catch (e) { logger.warn({ err: e.message, routeId: id, port }, 'deCONZ route not moved (Alexa)'); }
+    }
+    const next = port === ALEXA_PORT ? [...new Set(moved.concat(done))] : moved.filter((id) => !done.includes(id) && ids.includes(id));
+    settings.set(movedKey(peerId), JSON.stringify(next));
+    if (done.length) {
+      let name = String(peerId);
+      try { name = gatewayOf(peerId).name; } catch { /* gone */ }
+      try {
+        require('./activity').log('gateway_deconz_routes_moved', `Routes to deCONZ/Phoscon on gateway "${name}" moved to port ${port}${port === ALEXA_PORT ? ' (Amazon Alexa)' : ''}`, {
+          source: 'system', severity: 'info', details: { peer_id: peerId, port, routes: done },
+        });
+      } catch { /* best-effort */ }
+    }
+    return done;
+  } finally { syncing.delete(peerId); }
+}
+
 function onHeartbeat(peerId, body) {
   const r = body && body.telemetry && body.telemetry.features && body.telemetry.features.radio;
+  // „Für Amazon Alexa freigeben“: routes to deCONZ follow the port the gateway reports (only a gateway that names it)
+  const wp = r && r.zigbee && (r.zigbee.webPort === ALEXA_PORT || r.zigbee.webPort === DECONZ_PORT) ? r.zigbee.webPort : null;
+  if (wp !== null && (wp === ALEXA_PORT || movedRoutes(peerId).length)) {
+    syncDeconzRoutes(peerId, wp).catch((e) => logger.warn({ err: e.message }, 'deCONZ routes not synced (Alexa)'));
+  }
   const fu = r && r.zigbee && r.zigbee.firmwareUpdate;
   if (!fu || !fu.job) return false;
   const g = gatewayOf(peerId);
@@ -1395,6 +1495,9 @@ async function view(peerId, { live = true } = {}) {
     lastWithoutAssign: LAST_WITHOUT_ASSIGN,
     touchlinkSupported: touchlinkSupported(tel),
     firmwareSupported: firmwareSupported(tel),
+    // „Für Amazon Alexa freigeben“ (capability radio-alexa) and the port Phoscon runs on now
+    alexaSupported: alexaSupported(tel),
+    deconzPort: radio && radio.zigbee && radio.zigbee.webPort === ALEXA_PORT ? ALEXA_PORT : DECONZ_PORT,
     minFirmwareGateway: MIN_FIRMWARE_GATEWAY,
     firmwareUpgrade: firmwareUpgrade(tel, platform),
     alarm: firmwareSupported(tel) ? alarmState(g.id) : null,
@@ -1418,5 +1521,6 @@ module.exports = {
   threadForm, threadJoin, threadDataset,
   MIN_FIRMWARE_GATEWAY, cleanFirmware, cleanBackupList, cleanTouchlinkState, cleanTouchlinkResult, touchlinkSupported, firmwareSupported, firmwareUpgrade, alarmState,
   touchlinkScan, touchlinkResult, touchlinkAction, firmwareStatus, firmwareUpdate, backupDownload, logFirmwareResult, onHeartbeat, firmwareBadge, _loggedJobs: loggedJobs,
+  DECONZ_PORT, ALEXA_PORT, alexaSupported, deconzPort, syncDeconzRoutes, ownDeconzRoutes,
   housekeeping, pair, pairState, unlock, retry, liveStatus, overview, view, composeWantsZigbee, composeWantsZ2m, composeWantsThread, composeHint, supported, stacksSupported, platformOf,
 };

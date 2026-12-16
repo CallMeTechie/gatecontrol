@@ -19,7 +19,8 @@
 //     cache    { enabled, … }          phase 3b: home cache (services/homeCache.js)
 //     print    { enabled, manual, convert, ocr, office }  phase 3c: Drucken & Scannen (services/homePrint.js);
 //              convert: PDF für Drucker ohne PDF im Gateway umwandeln (Standard an)
-//     radio    { zigbee, ble, stack, thread, sticks } phase 3c, step 2: Funk (services/homeRadio.js; zigbee null = automatic)
+//     radio    { zigbee, ble, stack, thread, sticks, alexa } phase 3c, step 2: Funk (services/homeRadio.js; zigbee null = automatic;
+//              alexa: „Für Amazon Alexa freigeben“, deCONZ on port 80 — capability radio-alexa)
 //     ai       { enabled, source, lanUrl, lanApi, lanPin, gpu }  phase 3c, step 3: Lokale KI (services/ai/local.js)
 //     cameras  { enabled, nobodyHome, credRev, subnets, cameras }  phase 3c, step 4: Kameras (services/homeCameras.js)
 //     transcode { enabled, roots, software, trashDays, quality, … }  „Videos umwandeln“ (services/homeTranscode.js)
@@ -82,7 +83,7 @@ const DEFAULTS = Object.freeze({
   ups: { enabled: false, host: '', port: 3493, name: null },
   notify: { outage: true, ups: true },
   print: { enabled: false, manual: [], convert: true, ocr: false, office: false },
-  radio: { zigbee: null, ble: false, stack: 'deconz', thread: false, sticks: [] },
+  radio: { zigbee: null, ble: false, stack: 'deconz', thread: false, sticks: [], alexa: false },
   ai: { enabled: false, source: 'service', lanUrl: null, lanApi: 'ollama', lanPin: null, gpu: 'off' },
   cameras: { enabled: false, subnets: [], storagePath: null },
   // „Videos umwandeln“: the folders, the DSM user of the service, „ohne Grafik“; trashDays/quality from the plugin
@@ -227,7 +228,7 @@ function applyPatch(current, patch, { ipv6 = false } = {}) {
   const p = patch && typeof patch === 'object' && !Array.isArray(patch) ? patch : null;
   if (!p) throw new FeatureError('invalid', 'invalid body');
   const out = JSON.parse(JSON.stringify(current));
-  const allowed = { netwatch: ['enabled', 'portscan'], inetq: ['enabled', 'speedtest', 'targets'], presence: ['enabled'], ups: ['enabled', 'host', 'port', 'name'], notify: ['outage', 'ups'], print: ['enabled', 'manual', 'convert', 'ocr', 'office'], radio: ['zigbee', 'ble', 'stack', 'thread', 'sticks'], ai: ['enabled', 'source', 'lanUrl', 'lanApi', 'lanPin', 'gpu'], cameras: ['enabled', 'subnets', 'storagePath'], transcode: ['enabled', 'roots', 'uid', 'gid', 'software', 'trashDays', 'quality'], setupPage: ['status'], setupPageVpn: ['enabled'], mqttVpnCert: ['enabled', 'fingerprintPort'], wlanguard: ['enabled', 'devices', 'minDown', 'sensor'], uplink: ['enabled', 'router', 'prefix', 'address', 'testIntervalMin', 'limitMb', 'test'], platformCheck: ['run'], dhcp: ['stage', 'rangeStart', 'rangeEnd', 'excludes', 'leaseKnownH', 'leaseNewH', 'dns', 'dnsServers', 'reservations', 'reservationsChecked', 'ha'] };
+  const allowed = { netwatch: ['enabled', 'portscan'], inetq: ['enabled', 'speedtest', 'targets'], presence: ['enabled'], ups: ['enabled', 'host', 'port', 'name'], notify: ['outage', 'ups'], print: ['enabled', 'manual', 'convert', 'ocr', 'office'], radio: ['zigbee', 'ble', 'stack', 'thread', 'sticks', 'alexa'], ai: ['enabled', 'source', 'lanUrl', 'lanApi', 'lanPin', 'gpu'], cameras: ['enabled', 'subnets', 'storagePath'], transcode: ['enabled', 'roots', 'uid', 'gid', 'software', 'trashDays', 'quality'], setupPage: ['status'], setupPageVpn: ['enabled'], mqttVpnCert: ['enabled', 'fingerprintPort'], wlanguard: ['enabled', 'devices', 'minDown', 'sensor'], uplink: ['enabled', 'router', 'prefix', 'address', 'testIntervalMin', 'limitMb', 'test'], platformCheck: ['run'], dhcp: ['stage', 'rangeStart', 'rangeEnd', 'excludes', 'leaseKnownH', 'leaseNewH', 'dns', 'dnsServers', 'reservations', 'reservationsChecked', 'ha'] };
   let any = false;
   for (const [k, v] of Object.entries(p)) {
     if (!allowed[k]) continue; // other keys (lanDiscovery, edge) are handled by the route
@@ -331,6 +332,12 @@ function set(peerId, patch, { ip, user } = {}) {
   // „Was dieses Gateway kann“: "Erneut prüfen" only for a gateway that knows it, at most every 10 s
   if (patch && patch.platformCheck) {
     try { after.platformCheck = require('./gatewayPlatform').finalize(before.platformCheck, after.platformCheck, patch.platformCheck, telemetryOf(g)); } catch (e) { throw new FeatureError(e.code || 'invalid', e.message); }
+  }
+  // „Für Amazon Alexa freigeben“: switching it on needs the capability (Raspberry Pi image) and deCONZ;
+  // switching it off always works
+  if (patch && patch.radio && patch.radio.alexa === true && !before.radio.alexa) {
+    if (!require('./homeRadio').alexaSupported(telemetryOf(g))) throw new FeatureError('gateway_unsupported', 'radio.alexa: this gateway cannot move deCONZ to port 80 (Raspberry Pi image, gateway with radio-alexa)');
+    if (after.radio.stack === 'zigbee2mqtt') throw new FeatureError('invalid', 'radio.alexa: only with deCONZ (not zigbee2mqtt)');
   }
   // „Adressvergabe (DHCP)“: stage (ready gateway, one per home network), settings against its network, gen
   if (patch && patch.dhcp) {
