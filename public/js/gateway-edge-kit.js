@@ -413,6 +413,8 @@
     if (account.locked) return { key: 'locked', tone: 'grey' };
     const list = status && Array.isArray(status.accounts) ? status.accounts : [];
     const s = list.find((x) => x.user === account.username);
+    // connected, but nothing on its allowed topics for a while (gateway topic check): it sends on blocked ones
+    if (s && s.connected && s.topics === 'silent') return { key: 'silent', tone: 'amber', fix: true };
     if (s && s.connected) return { key: 'connected', tone: 'green' };
     // clients connected before the gateway watched the broker: this account may be one of them
     if (status && status.running && status.untracked > 0) return { key: 'unknown', tone: 'grey' };
@@ -457,7 +459,10 @@
   // ─── Errors and the log ─────────────────────────────────
 
   const ERROR_CODES = ['not_found', 'plugin_not_found', 'account_not_found', 'not_assigned', 'no_edge', 'caps_mismatch',
-    'unsigned_blocked', 'exists', 'limit', 'confirm_mismatch', 'invalid', 'unknown_capability', 'session_required', 'forbidden', 'network'];
+    'unsigned_blocked', 'exists', 'limit', 'confirm_mismatch', 'invalid', 'unknown_capability', 'session_required', 'forbidden', 'network',
+    // "Korrigieren" (the gateway sets the device's topics)
+    'not_connected', 'device_auth_required', 'device_auth_failed', 'device_unsupported', 'device_unsupported_topic', 'device_unreachable',
+    'device_error', 'gateway_offline', 'gateway_too_old', 'mqtt_off'];
 
   /** API error → i18n key (gwe.err.<code>). */
   function errorKey(code, status) {

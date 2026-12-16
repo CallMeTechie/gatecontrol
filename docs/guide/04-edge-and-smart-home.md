@@ -110,6 +110,19 @@ With the default `%prefix%/%topic%/` Tasmota reports on `tele/…`, `stat/…` a
 matching command for the Tasmota console next to a Tasmota account, ready to copy
 (`Backlog Topic <account>; FullTopic tasmota/%topic%/%prefix%/`).
 
+**“sends on blocked topics”:** when a device is connected with its account but
+nothing has arrived on the account's topics for over a minute, the account shows
+**“sends on blocked topics”** instead of “connected” – typical for Tasmota with the
+default full topic `%prefix%/%topic%/`, a topic that is not the account name, or a
+Shelly with its default prefix. **“Fix”** lets the gateway set the topics in the
+connected device: Tasmota gets topic = account and full topic
+`tasmota/%topic%/%prefix%/`, a Shelly the prefix `shellies/<account>` (or
+`devices/<account>`); the device then reconnects. If the device has a password,
+the dialog asks for it – it is used for this one request only and not stored.
+This needs an up-to-date gateway (otherwise “The gateway needs an update for
+this”). Accounts for programs (e.g. Home Assistant with `tasmota/#`) are not
+checked.
+
 **Restarted?** After a restart of the gateway service the card also counts
 clients that were connected before (“more clients without details”); they show
 up in the list as soon as they reconnect. Until then the account shows “unknown”.

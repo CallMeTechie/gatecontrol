@@ -3932,6 +3932,7 @@ input[type=date]:focus, select:focus {
 .gwe-table .gwe-user{font-weight:600; white-space:nowrap}
 .gwe-topics div + div{margin-top:3px}
 .gwe-topics .gwe-setup{display:flex; flex-wrap:wrap; gap:4px 8px; align-items:center; margin-top:6px; font-family:var(--font-ui); font-size:12px}
+.gwe-fix{display:flex; flex-wrap:wrap; gap:4px 8px; align-items:center; margin-top:6px; font-size:12px; max-width:260px}
 .gwe-clients-wrap{display:grid; gap:6px; margin-top:12px}
 .gwe-clients-h{margin:0; font-size:13px}
 .gwe-clients{list-style:none; margin:0; padding:0; border:1px solid var(--line); border-radius:var(--r-sm); max-height:260px; overflow-y:auto}

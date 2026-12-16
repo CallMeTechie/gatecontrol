@@ -772,6 +772,65 @@ describe('MQTT accounts', () => {
     assert.deepEqual(r.body.gateway.mqtt.status, { running: true, tls: null, clients: 2, accounts: [{ user: 'a', connected: true, lastSeen: '2026-11-05T10:00:00Z' }] });
   });
 
+  it('Topic check: accounts[].topics ok | silent is kept, anything else left out', async () => {
+    h.reportStatus({ plugins: [], mqtt: { running: true, clients: 2, accounts: [
+      { user: 'steckdose1', connected: true, lastSeen: '2026-11-05T10:00:00Z', topics: 'silent' },
+      { user: 'flur', connected: true, lastSeen: '2026-11-05T10:00:00Z', topics: 'ok' },
+      { user: 'x', connected: false, lastSeen: null, topics: 'weird' },
+    ] } });
+    await sleep(150);
+    const g = (await agent.get(`${API}/gateways/${gwA.peer.id}`).expect(200)).body.gateway;
+    assert.deepEqual(g.mqtt.status.accounts, [
+      { user: 'steckdose1', connected: true, lastSeen: '2026-11-05T10:00:00Z', topics: 'silent' },
+      { user: 'flur', connected: true, lastSeen: '2026-11-05T10:00:00Z', topics: 'ok' },
+      { user: 'x', connected: false, lastSeen: null },
+    ]);
+  });
+
+  it('Korrigieren: the gateway sets the device topics (password passed through, never kept); errors and older gateways', async () => {
+    const gateways = require('../src/services/gateways');
+    const orig = gateways.mgmtCall;
+    const calls = [];
+    let answer = null;
+    gateways.mgmtCall = async (peerId, path, payload, timeoutMs) => { calls.push({ peerId, path, payload, timeoutMs }); return answer; };
+    try {
+      const created = await post(`/gateways/${gwA.peer.id}/mqtt/accounts`, { username: 'steckdose1', label: 'Tasmota', vendorPrefix: 'tasmota' }).expect(201);
+      const id = created.body.account.id;
+      const url = `/gateways/${gwA.peer.id}/mqtt/accounts/${id}/fix`;
+      answer = { status: 200, body: { ok: true, family: 'tasmota', topic: 'tasmota/steckdose1' } };
+      const r = await post(url, { password: 'geraete-pw', httpUser: 'admin' }).expect(200);
+      assert.deepEqual(r.body, { ok: true, family: 'tasmota', topic: 'tasmota/steckdose1' });
+      assert.equal(r.headers['cache-control'], 'no-store');
+      assert.deepEqual(calls[0], { peerId: gwA.peer.id, path: '/api/mqtt/fix', payload: { user: 'steckdose1', password: 'geraete-pw', httpUser: 'admin' }, timeoutMs: 30000 });
+      // the activity log names the account, never the password
+      const act = db.prepare("SELECT message, details FROM activity_log WHERE event_type = 'gateway_mqtt_account_fixed' ORDER BY id DESC LIMIT 1").get();
+      assert.ok(act && act.message.includes('steckdose1'));
+      assert.equal(JSON.stringify(act).includes('geraete-pw'), false);
+      // without a password: nothing is sent for it
+      await post(url, {}).expect(200);
+      assert.deepEqual(calls[1].payload, { user: 'steckdose1' });
+      const cases = [
+        [{ status: 401, body: { error: 'auth_required' } }, 409, 'device_auth_required'],
+        [{ status: 401, body: { error: 'auth_failed' } }, 409, 'device_auth_failed'],
+        [{ status: 409, body: { error: 'not_connected' } }, 409, 'not_connected'],
+        [{ status: 422, body: { error: 'unsupported_topic' } }, 422, 'device_unsupported_topic'],
+        [{ status: 502, body: { error: 'unreachable' } }, 502, 'device_unreachable'],
+        [{ status: 404, body: null }, 409, 'gateway_too_old'],
+        [{ status: 503, body: { error: 'mqtt_unavailable' } }, 409, 'gateway_too_old'],
+        [null, 503, 'gateway_offline'],
+      ];
+      for (const [a, status, code] of cases) {
+        answer = a;
+        const e = await post(url, { password: 'x' });
+        assert.equal(e.status, status, code);
+        assert.equal(e.body.code, code);
+      }
+      assert.equal((await post(`/gateways/${gwA.peer.id}/mqtt/accounts/999999/fix`, {})).status, 404);
+      assert.equal((await post(url, { password: 'x'.repeat(200) })).status, 400);
+      await agent.delete(`${API}/gateways/${gwA.peer.id}/mqtt/accounts/${id}`).set('X-CSRF-Token', csrf).expect(200);
+    } finally { gateways.mgmtCall = orig; }
+  });
+
   it('MQTT clients: the list of connected clients is kept, checked and capped; older gateways send none', async () => {
     const since = '2026-11-05T10:00:00.000Z';
     h.reportStatus({ plugins: [], mqtt: { running: true, clients: 3, untracked: 1, accounts: [{ user: 'konto1', connected: true, lastSeen: since }], clientList: [

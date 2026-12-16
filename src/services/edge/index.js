@@ -571,6 +571,39 @@ function mqttRemove(peerId, id, { ip } = {}) {
   hub.refresh(g.id);
 }
 
+// "Korrigieren" (gateway feature mqtt-topic-check): the gateway sets the device's topics over HTTP (Tasmota Topic +
+// FullTopic, Shelly prefix) — only at the address of the account's current session. The device password is passed
+// through for this one call, never stored, never logged (neither here nor in the activity log).
+const FIX_ERRORS = {
+  not_connected: 'not_connected', not_found: 'account_not_found', auth_required: 'device_auth_required', auth_failed: 'device_auth_failed',
+  unsupported: 'device_unsupported', unsupported_topic: 'device_unsupported_topic', unreachable: 'device_unreachable', device_error: 'device_error',
+  not_enabled: 'mqtt_off', mqtt_unavailable: 'gateway_too_old', bad_request: 'invalid',
+};
+const FIX_TIMEOUT_MS = 30000;
+
+async function mqttFix(peerId, id, body, { ip, mgmtCall } = {}) {
+  const g = needGateway(peerId);
+  const a = needAccount(g, id);
+  const b = body && typeof body === 'object' ? body : {};
+  const password = typeof b.password === 'string' && b.password ? b.password : null;
+  if (password && password.length > 128) throw new EdgeAdminError('invalid', 'invalid device password');
+  const httpUser = typeof b.httpUser === 'string' && b.httpUser.trim() ? b.httpUser.trim() : null;
+  if (httpUser && (httpUser.length > 64 || /[\0-\x1f\x7f:"\\]/.test(httpUser))) throw new EdgeAdminError('invalid', 'invalid device user name');
+  const call = mgmtCall || require('../gateways').mgmtCall;
+  const r = await call(g.id, '/api/mqtt/fix', { user: a.username, ...(password ? { password } : {}), ...(httpUser ? { httpUser } : {}) }, FIX_TIMEOUT_MS);
+  if (!r) throw new EdgeAdminError('gateway_offline', 'the gateway does not answer');
+  const code = r.body && typeof r.body.error === 'string' ? r.body.error : null;
+  if (r.status === 404 && !code) throw new EdgeAdminError('gateway_too_old', 'the gateway cannot correct device topics yet');
+  if (r.status < 200 || r.status >= 300 || !r.body || r.body.ok !== true) throw new EdgeAdminError(FIX_ERRORS[code] || 'device_error', 'the device topics were not corrected');
+  const family = ['tasmota', 'shelly1', 'shelly2'].includes(r.body.family) ? r.body.family : null;
+  const topic = typeof r.body.topic === 'string' ? r.body.topic.slice(0, 128) : null;
+  log('gateway_mqtt_account_fixed', `Device topics of MQTT account "${a.username}" corrected on gateway "${g.name}"`, {
+    source: 'admin', ipAddress: ip, severity: 'info', details: { peer_id: g.id, username: a.username, family, topic },
+  });
+  hub.refresh(g.id);
+  return { family, topic };
+}
+
 // ─── Plugin lifecycle ───────────────────────────
 
 /**
@@ -786,7 +819,7 @@ function hostMqtt(plugin, op, args) {
 
 module.exports = {
   gateways, overview, pluginOverview, setSettings, enablePlugin, disablePlugin, approveOptional, revokeOptional, approveAllOptional, revokeAllOptional, logs,
-  mqttAccounts, mqttCreate, mqttSetLocked, mqttResetPassword, mqttRemove,
+  mqttAccounts, mqttCreate, mqttSetLocked, mqttResetPassword, mqttRemove, mqttFix,
   onPluginInstalled, onPluginRemoved, hostGateways, hostCapabilities, hostRequestCapability, hostCall, hostConfigure, hostMqtt, stateOf, channelOf, heartbeatOf,
   EdgeAdminError, CONFIRM_WORDS, REQUEST_EVERY_MS, EDGE_MIN_GATEWAY, EDGE_ISOLATED_MIN_GATEWAY, EDGE_OPTIONAL_MIN_GATEWAY, EDGE_OPTIONAL_LAN_MIN_GATEWAY, optionalCapsSupported, optionalLanSupported, optionalKeySupported, edgeOutdatedOf,
 };
