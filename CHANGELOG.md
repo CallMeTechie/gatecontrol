@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.359.1] — 2026-12-17
+
+### Fixes
+- „Kette öffnen“ der Zigbee-Diagnose führt auf die Logikketten-Seite des Smart-Home-Plugins (#654)
+
+---
+
 ## [1.359.0] — 2026-12-17
 
 ### Features
