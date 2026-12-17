@@ -36,7 +36,8 @@
     backup_restored: ['from', 'at'], channel_missing: ['channel'], no_router_room: ['room'], server_chain: ['chain'],
   };
   const SEV = ['bad', 'warn', 'info'];
-  const PATH_RE = /^#[A-Za-z0-9/_:.-]{0,120}$/;
+  // a path inside the Smart Home plugin (services/zigbeeDiag.js hintPath): a page with a focus, a bare focus or a hash
+  const PATH_RE = /^(?=.)(?:#[A-Za-z0-9/_:.-]{0,120}|(?:\/[a-z0-9][a-z0-9_-]{0,39})?(?:\?focus=[a-z]{2,12}:[A-Za-z0-9:._-]{1,64})?)$/;
   const STEPS = ['backup', 'announce', 'switch', 'verify'];
 
   function grade(score) {

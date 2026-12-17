@@ -58,7 +58,7 @@ function diag(stack) {
     findings: [
       { id: 'n', code: 'router_nightly', severity: 'bad', devices: [LAMP1, LAMP2], params: { from: '22:30', days: 7 } },
       { id: 'room', code: 'no_router_room', severity: 'bad', devices: [MOTION], params: { room: 'Wintergarten' }, server: true },
-      { id: 'chain', code: 'server_chain', severity: 'warn', devices: [], params: { chain: 'Wintergarten Licht bei Bewegung' }, server: true, path: '#chains/c12' },
+      { id: 'chain', code: 'server_chain', severity: 'warn', devices: [], params: { chain: 'Wintergarten Licht bei Bewegung' }, server: true, path: '/rules?focus=chain:12' },
       { id: 'wifi', code: 'wifi_overlap', severity: 'warn', devices: [], params: { wifi: 3, zigbee: 15, best: 25 } },
       { id: 'usb', code: 'usb3', severity: 'info', devices: [], params: { name: 'USB-Festplatte' } },
       { id: 'b', code: 'backup_restored', severity: 'info', devices: [], params: { from: '2026-11-06T00:00:00.000Z', at: '2026-12-14T00:00:00.000Z' } },
@@ -200,7 +200,7 @@ module.exports = (ctx) => {
             && /Router jeden Tag zur gleichen Zeit weg/.test(night.textContent) && /„Lampe Wintergarten 1, Lampe Wintergarten 2“ ist seit 7 Tagen jeden Tag ab etwa 22:30/.test(night.textContent)
             && /Empfehlung: Wandschalter der Lampen anlassen/.test(night.textContent)
             && /Kein fester Router in „Wintergarten“/.test(fs[1].textContent)
-            && !!chain && chain.getAttribute('href') === '/plugins/gatecontrol-smarthome#chains/c12'
+            && !!chain && chain.getAttribute('href') === '/plugins/gatecontrol-smarthome/rules?focus=chain:12'
             && /Sicherung vom 06\.11\.2026 wurde am 14\.12\.2026 eingespielt/.test(backup.textContent) && !/\{\{/.test(document.querySelector(s).textContent);
         }, sec));
         step('diag: room view — gateway, rooms from Smart Home, "R" for routers, Wintergarten without a permanent router', await page.evaluate((s) => {
