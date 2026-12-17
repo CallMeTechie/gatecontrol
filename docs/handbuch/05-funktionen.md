@@ -1011,6 +1011,100 @@ mit Sensoren, Schaltern und Tuya-Geräten. Braucht Gateway **1.62.0** oder neuer
 Touchlink hat absichtlich eine sehr kurze Reichweite – so kann niemand von draußen
 deine Lampen zurücksetzen. Jedes Zurücksetzen steht im Aktivitätsprotokoll.
 
+### Zigbee-Diagnose
+
+**Wofür:** Wenn ein Schalter „manchmal“ nichts schaltet oder ein Bewegungsmelder die
+Lampen oft nicht einschaltet: Die Diagnose zeigt, wie gut das Zigbee-Netz läuft, welche
+Geräte Probleme haben und warum – mit einer konkreten Empfehlung zu jedem Befund.
+Nur für Administratoren, im Reiter **„Funk“** unter den Karten. Braucht Gateway
+**1.67.0** oder neuer (sonst steht dort „ab Gateway 1.67.0“).
+
+**Ehrlich vorweg:** deCONZ (Phoscon) gibt die Signalqualität einzelner Verbindungen
+(LQI/RSSI) und die Nachbartabellen über seine Schnittstelle nicht heraus. Mit deCONZ
+arbeitet die Diagnose deshalb mit „zuletzt gesehen“, erreichbar und Aussetzern,
+Batterie, den Ereignissen in Echtzeit und dem Zustand des Gateways. Mit **zigbee2mqtt**
+gibt es zusätzlich die Verbindungsqualität je Gerät und eine echte Netzwerkkarte.
+
+Was du siehst:
+
+- **Gesamtnote** von 0 bis 100 (gut, mäßig, schlecht) mit den Kennzahlen „Geräte
+  erreichbar“, „Aussetzer in 24 h“, Kanal mit Vorschlag und deCONZ-Neustarts in 7 Tagen.
+  Ein Klick auf eine Kennzahl springt zum passenden Teil. Das Gateway rechnet alle
+  15 Minuten neu, **„Neu prüfen“** sofort.
+- **Befunde und Empfehlungen**, Rot zuerst – z. B. „Router jeden Tag zur gleichen Zeit
+  weg“ (Lampe am Wandschalter), „Viele Aussetzer“, „Kein fester Router in Wintergarten“,
+  „WLAN liegt auf dem Zigbee-Kanal“, „USB-3-Gerät direkt am Pi“, „Unterspannung am Pi“
+  oder „Kette … läuft am Server“. Dazu die passenden Knöpfe: „Gerät ansehen“,
+  „Neu koppeln …“, „Kette öffnen“, „Kanal wechseln …“.
+- **Raumansicht** (deCONZ): die Geräte nach Raum mit Ampel und „R“ für Router. Räume
+  und Namen kommen aus dem Smart-Home-Plugin, sonst die Namen aus deCONZ. Es gibt
+  keine Verbindungslinien, weil deCONZ nicht verrät, wer über wen funkt. Das Bild zeigt
+  trotzdem das Wichtigste: Hat jeder Raum mit Batteriegeräten einen Router, der immer
+  Strom hat?
+- **Netzwerkkarte** (zigbee2mqtt): Linien nach Verbindungsqualität gefärbt (gut ab LQI
+  130, mäßig 60–129, schwach unter 60), Endgeräte gestrichelt an ihrem Router.
+  **„Karte neu aufnehmen“** – höchstens alle 10 Minuten, weil die Abfrage selbst
+  Funkverkehr erzeugt.
+- **Geräteliste**, sortiert nach Zustand, filterbar nach Raum und Art. „Aussetzer“
+  zählt, wie oft ein Gerät in 24 Stunden von erreichbar auf nicht erreichbar gefallen
+  ist. Ein Klick auf ein Gerät zeigt den **Verlauf über 7 Tage** (ein Kästchen je
+  Stunde) – so fallen Muster wie „jede Nacht weg“ auf.
+- **Funkkanäle und WLAN:** die Zigbee-Kanäle 11–26 und darüber die WLAN-Netze, die das
+  Gateway empfängt – nur Kanal, Breite und Stärke, **keine Netznamen und keine
+  Adressen**. Gemessen wird alle 6 Stunden und mit **„WLAN neu messen“**. Hat der Pi
+  kein eingebautes WLAN, steht dort „WLAN der Umgebung nicht messbar“.
+- **Störquellen am Gateway:** USB-3-Geräte, Unterspannung, WLAN des Pi, deCONZ-Neustarts,
+  Firmware des Funkmoduls, Verbindung zum Funkmodul und Bluetooth. Auf NAS oder Linux
+  fehlen die Zeilen, die dort nicht messbar sind.
+
+**Kanal wechseln (geführt, nie automatisch):** deCONZ sagt einen Kanalwechsel nur den
+Routern an. Batteriegeräte (Schalter, Bewegungsmelder) schlafen und müssen sich den
+neuen Kanal selbst suchen – manche schaffen das nicht (bekannt bei älteren Aqara/Xiaomi
+und einigen Tuya-Geräten) und müssen neu gekoppelt werden. Oft ist es einfacher, den
+**WLAN-Router auf Kanal 1, 6 oder 11** zu stellen; das kostet keine Kopplung.
+
+1. **„Kanal wechseln …“** zeigt den jetzigen und den vorgeschlagenen Kanal (mit deCONZ
+   nur **11, 15, 20 oder 25** – andere nimmt deCONZ nicht an) und wie viele Router und
+   Batteriegeräte betroffen sind.
+2. **Jetzt** oder **heute Nacht um 03:00** wählen. Eine Sicherung des Zigbee-Netzes
+   entsteht immer vorher. Häkchen setzen, **„Wechsel planen“**.
+3. Der Fortschritt zeigt Sicherung, Ansage an die Router, Umstellen und wie viele Geräte
+   sich zurückmelden. Das Fenster zu schließen ist gefahrlos.
+4. Die **Nachkontrolle** läuft 24 Stunden und listet Geräte, die nicht gefolgt sind –
+   je mit **„Neu koppeln …“** (öffnet das Netz für 3 Minuten; Name, Raum und Ketten
+   bleiben erhalten). **„Zurück auf Kanal …“** ist derselbe Wechsel in die andere
+   Richtung.
+
+Gesperrt ist der Wechsel, solange der **Hausalarm scharf** ist (Zigbee-Melder wären
+einige Minuten stumm), während eines **Firmware-Updates** und wenn **deCONZ nicht
+läuft**. Ein für 03:00 geplanter Wechsel wird kurz vorher noch einmal geprüft; geht er
+dann nicht, kommt eine Mitteilung und er entfällt. Mit zigbee2mqtt gibt es nur die
+Empfehlung und diese Anleitung – je nach Stick müssen nach einem Wechsel alle Geräte
+neu gekoppelt werden. Start, Sperre, Abbruch und Ergebnis stehen im Aktivitätsprotokoll.
+
+**Mitteilungen (Thema „Zigbee-Funk“):** für Administratoren standardmäßig an, unter
+Benachrichtigungen › Regeln einstellbar:
+
+- Gerät nicht mehr gesehen – Router nach 1 Stunde, Batteriegeräte nach dem Doppelten
+  ihres üblichen Meldeabstands (mindestens 25 Stunden).
+- Router ist täglich zur gleichen Zeit weg („Wandschalter?“) – einmal, nicht jeden Tag.
+- deCONZ ist neu gestartet oder das Funkmodul war getrennt.
+- Unterspannung am Pi.
+- Nach einem Kanalwechsel: Geräte, die nicht gefolgt sind (nach 30 Minuten und nach
+  24 Stunden), und ein geplanter Wechsel, der nicht ausgeführt werden konnte.
+
+„Batterie schwach“ kommt weiter vom Smart-Home-Plugin und nicht doppelt.
+
+**Zeitleiste „Was ist passiert?“:** Das Gateway merkt sich 48 Stunden lang, was die
+Zigbee-Geräte gemeldet haben (nur auf dem Gateway, höchstens 5000 Einträge). Das
+Smart-Home-Plugin zeigt daraus je Logikkette, ob der Auslöser ankam, die Kette auslöste
+und das Gerät reagierte. GateControl holt die Einträge nur, wenn du sie ansiehst.
+
+**Was technisch nicht geht:** Signal je Gerät und Netzwerkkarte mit Linien bei deCONZ,
+die Auslastung der Zigbee-Kanäle messen (andere Störer wie Babyphone oder Mikrowelle
+sieht die Kanal-Ansicht nicht), Sendeleistung, und eine Garantie, dass alle Geräte einem
+Kanalwechsel folgen – die gibt es bei keinem Zigbee-System.
+
 ## WLAN-Wächter (Hausalarm)
 
 **Wofür:** Das Gateway merkt, wenn WLAN-Geräte wie Kameras vom Netz getrennt

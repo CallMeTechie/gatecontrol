@@ -85,6 +85,7 @@ const ROUTE_FOR_EVENT = {
   uplink_state: 'gateways', uplink_backup: 'gateways',
   dhcp_alarm: 'gateways', dhcp_warn: 'gateways', dhcp_state: 'gateways', dhcp_ha: 'gateways',
   house_state: 'gateways', house_router: 'gateways', house_volume: 'gateways',
+  zigbee_device: 'gateways', zigbee_service: 'gateways', zigbee_channel: 'gateways',
 };
 const ALARM_EVENTS = new Set(['gateway_state', 'route_state', 'resources', 'ups_state', 'dns_filter']);
 
@@ -136,6 +137,10 @@ function coreContext(type, details) {
   else if ((type === 'house_lte' || type === 'house_normal') && num(d.home)) collapseKey = `house:${num(d.home)}`;
   else if (type === 'house_router' && num(d.home)) collapseKey = `house-router:${num(d.home)}`;
   else if (type === 'house_volume' && num(d.home)) collapseKey = `house-volume:${num(d.home)}`;
+  // „Zigbee-Funk“: per gateway and kind (devices, deCONZ / power, channel)
+  else if ((type === 'zigbee_device_gone' || type === 'zigbee_router_nightly') && peerId) collapseKey = `zigbee-${type === 'zigbee_device_gone' ? 'gone' : 'nightly'}:${peerId}`;
+  else if ((type === 'zigbee_deconz_restarted' || type === 'zigbee_undervoltage') && peerId) collapseKey = `zigbee-${type === 'zigbee_undervoltage' ? 'power' : 'deconz'}:${peerId}`;
+  else if (type.startsWith('zigbee_channel_') && peerId) collapseKey = `zigbee-channel:${peerId}`;
   else if (type.startsWith('dhcp_') && peerId) collapseKey = `dhcp-${/^[a-z]{1,10}$/.test(String(d.dhcpKey || '')) ? d.dhcpKey : 'state'}:${peerId}`;
   return { peerId, name: name ? sanitize.line(name, 80) : null, collapseKey };
 }
@@ -249,6 +254,12 @@ function coreFacts(lang, type, details, ctx) {
       const c = Number(d.charge);
       return [f('charge', Number.isFinite(c) ? `${Math.round(c)} %` : null),
         f('runtime', Number.isFinite(Number(d.runtime_min)) && d.runtime_min !== null ? text.t(lang, 'push.fact.minutes', { count: String(Math.round(Number(d.runtime_min))) }) : null)].filter(Boolean);
+    }
+    // „Zigbee-Funk“: the devices by name, the gateway, the channel
+    if (type.startsWith('zigbee_')) {
+      const names = Array.isArray(d.names) ? d.names.filter((x) => typeof x === 'string').slice(0, 6).map((x) => sanitize.line(x, 48)).join(', ') : null;
+      return [f('zigbee_devices', names || null), f('zigbee_gateway', ctx.name), f('zigbee_channel', num(d.channel)),
+        f('zigbee_from', type === 'zigbee_router_nightly' && typeof d.from === 'string' && /^\d{2}:\d{2}$/.test(d.from) ? d.from : null)].filter(Boolean);
     }
     if (type === 'cert_expiring' || type === 'tls_expiring') {
       const days = Number(d.days_left != null ? d.days_left : d.days);

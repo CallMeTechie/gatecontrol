@@ -264,6 +264,15 @@ scenarios/42-gateway-ssh.js „Fernwartung per SSH“ ohne Mocks: Einstellungen 
                         richtiger Bestätigung → Terminal-Seite des Kerns, Synology mit
                         Zeile zum Kopieren, Pi-Assistent Schritt 2 (Standard „Kein SSH“),
                         Erneuern → Abschließen → Widerrufen, hell/dunkel, 390 px
+scenarios/43-gateway-radio-diag.js „Zigbee-Diagnose“ im Reiter „Funk“: älteres Gateway
+                        („braucht Gateway 1.67.0“), dann 1.67.0 mit radio-diag/radio-channel,
+                        Antworten der Server-API per page.route: Note mit Kennzahlen,
+                        Befunde (Rot zuerst, Empfehlung, „Kette öffnen“), Raumansicht,
+                        Geräteliste mit Filter und 7-Tage-Verlauf, Kanäle 11–26 mit WLAN,
+                        Störquellen; Kanalwechsel gesperrt bei scharfem Hausalarm, Planen
+                        (Häkchen, 03:00 → geplant → abgebrochen), Jetzt → Fortschritt →
+                        Nachkontrolle („Neu koppeln …“, „Zurück auf Kanal 15“);
+                        zigbee2mqtt: Netzwerkkarte nach LQI, nur Empfehlung; hell/dunkel, 390 px
 ```
 
 ## Ablauf

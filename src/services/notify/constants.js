@@ -12,19 +12,21 @@ const PRIORITY_RANK = { info: 0, normal: 1, high: 2, critical: 3 };
 // internet outages, the UPS — admin-only as well.
 // `alarm` (Hausalarm, docs/feature-wlan-guard.md): the WLAN guard of the gateways — not admin-only, so the
 // rule can add household members; never routed into a chat.
-const CORE_TOPICS = ['security', 'devices', 'services', 'system', 'network', 'alarm', 'admin_notice'];
-const ADMIN_ONLY_TOPICS = new Set(['security', 'system', 'network']);
+// `radio` („Zigbee-Funk“, services/zigbeeDiag.js): the Zigbee network of the gateways — devices gone, a router gone every
+// day at the same time, deCONZ restarted, undervoltage, devices that did not follow a change of the channel; admins only.
+const CORE_TOPICS = ['security', 'devices', 'services', 'system', 'network', 'alarm', 'radio', 'admin_notice'];
+const ADMIN_ONLY_TOPICS = new Set(['security', 'system', 'network', 'radio']);
 const LOCKED_TOPICS = new Set(['admin_notice']);
 // Topics that always go to the GateControl inbox — never into a chat
 // (chatRoutes.js, docs/plugins.md "Notifications in chats").
 const ROUTE_LOCKED_TOPICS = new Set(['security', 'alarm', 'admin_notice']);
 
 // CATALOGUE group → topic.
-const GROUP_TOPIC = { security: 'security', peers: 'devices', routes: 'services', system: 'system', network: 'network', alarm: 'alarm' };
+const GROUP_TOPIC = { security: 'security', peers: 'devices', routes: 'services', system: 'system', network: 'network', alarm: 'alarm', radio: 'radio' };
 
 // Plugin topic ids (plugin.json notifyTopics[].id) and the full topic name.
 const PLUGIN_TOPIC_ID_RE = /^[a-z][a-z0-9_-]{0,31}$/;
-const TOPIC_RE = /^(?:security|devices|services|system|network|alarm|admin_notice|plugin:[a-z0-9]+(?:-[a-z0-9]+)*:[a-z][a-z0-9_-]{0,31})$/;
+const TOPIC_RE = /^(?:security|devices|services|system|network|alarm|radio|admin_notice|plugin:[a-z0-9]+(?:-[a-z0-9]+)*:[a-z][a-z0-9_-]{0,31})$/;
 
 const DELIVERY_STATES = ['queued', 'sent', 'delivered', 'read', 'dismissed', 'expired', 'suppressed'];
 const ACK_STATES = ['delivered', 'read', 'dismissed'];

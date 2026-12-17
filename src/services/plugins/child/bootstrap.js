@@ -635,6 +635,9 @@ function makeRadio() {
     touchlinkReset: (gatewayId, ieee, o) => hostCall('radio.touchlinkReset', { ...radioOpts(o), gatewayId, ieee }, 15000),
     /** connectSmarthome(gatewayId, { actorId }) → { index, routeCreated, unlocked, smarthome } — Smart Home plugin only */
     connectSmarthome: (gatewayId, o) => hostCall('radio.connectSmarthome', { ...radioOpts(o), gatewayId }, 80000),
+    // since the Zigbee diagnosis: the events of a gateway's Zigbee network (48 h ring buffer on the gateway, capability radio-diag)
+    /** events(gatewayId, { actorId, since?, ieee? (one or up to 32), limit? 1…2000 }) → { gateway: { id, name, online }, events: [{ t, kind, ieee?, rule?, value }] } */
+    events: (gatewayId, o) => hostCall('radio.events', { ...radioOpts(o), gatewayId }, 20000),
   });
 }
 
@@ -643,6 +646,9 @@ function radioOpts(o) {
   const out = { actorId: x.actorId };
   if (x.seconds !== undefined) out.seconds = x.seconds;
   if (typeof x.name === 'string') out.name = x.name;
+  if (x.since !== undefined) out.since = x.since;
+  if (x.ieee !== undefined) out.ieee = x.ieee;
+  if (x.limit !== undefined) out.limit = x.limit;
   return out;
 }
 

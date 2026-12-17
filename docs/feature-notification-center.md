@@ -153,6 +153,11 @@ CREATE TABLE IF NOT EXISTS notify_device_prefs (   -- vom Gerät gemeldet
   Admins; `admin_notice` (manuelle Nachrichten, Tests) ist immer an.
   Zuordnung der `CATALOGUE`-Gruppen: security → `security`, peers → `devices`,
   routes → `services`, system → `system`.
+  Später dazugekommen: `network` (Heimnetz, nur Admins), `alarm` (Hausalarm) und
+  `radio` („Zigbee-Funk“, `services/zigbeeDiag.js`: Gerät nicht mehr gesehen,
+  Router täglich weg, deCONZ neu gestartet, Unterspannung, Kanalwechsel – nur
+  Admins, standardmäßig an); Gruppen network → `network`, alarm → `alarm`,
+  radio → `radio`.
 * Plugin-Themen: `plugin:<id>:<topic>`, deklariert in der `plugin.json` des
   Plugins (siehe unten).
 

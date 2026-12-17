@@ -1087,6 +1087,9 @@
     }
     nodes.push(h('p', { class: 'gwe-d gwr-lead' }, [t('gwr.lead'), ' ', U.guide('feat.radio')]));
     nodes.push(h('div', { class: 'gwr-grid' }, [zigbeeCard(cur.g, d), bleCard(cur.g, d), threadCard(cur.g, d)]));
+    // „Zigbee-Diagnose“ (gateway-radio-diag.js): score, findings, room view / network map, devices, channels, interference
+    const dg = window.GCGatewayRadioDiag ? window.GCGatewayRadioDiag.section(cur.g, d) : null;
+    if (dg) nodes.push(dg);
     const st = stickList(cur.g, d);
     if (st) {
       const old = d.supported && !d.assignSupported
@@ -1182,7 +1185,7 @@
       });
   }
   function prefetch() { /* the tab loads live from the gateway; nothing to prefetch */ }
-  function unmount() { cur = null; if (timer) { clearTimeout(timer); timer = null; } }
+  function unmount() { cur = null; if (timer) { clearTimeout(timer); timer = null; } if (window.GCGatewayRadioDiag) window.GCGatewayRadioDiag.unmount(); }
 
   window.GCGatewayRadio = { mount, unmount, prefetch, featureRow, badge, request, _cache: cache };
 })();

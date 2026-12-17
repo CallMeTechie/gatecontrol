@@ -3062,6 +3062,42 @@ the plugin's own hook `connectFromGateway` (so it takes up to a minute); its err
 `ERR_SMARTHOME_LINK` with the button's code as `reason` (`plugin_targets_full`, `smarthome_key`,
 `smarthome_unreachable`, `limit_http_routes`, …).
 
+**Zigbee events (`gc.radio.events`, the Zigbee diagnosis):** the gateway keeps what the devices of its
+Zigbee network reported for 48 hours (a ring buffer on the gateway, at most 5000 entries; gateway with the
+capability `radio-diag`, 1.67.0+). The Smart Home plugin builds its timeline „Was ist passiert?“ per chain
+from it. GateControl fetches the entries from the gateway only on this call and stores nothing; like
+`pairState` it is a read for an administrator whose request to this plugin is in flight (`actorId`).
+
+```js
+const { gateway, events } = await gc.radio.events(7, { actorId: req.user.id, since: '2026-12-17T18:00:00Z', ieee: '00:17:88:01:0a:0b:0c:4f', limit: 500 });
+// gateway: { id, name, online }
+// events: [{ t: ISO with ms, kind: 'trigger' | 'rule' | 'state' | 'reach' | 'cmd', ieee?, rule?, value }]
+//   value: a number, a flag, a text (≤ 80) or an object of up to 8 such values — as the gateway reports it
+```
+
+`since` (ISO), `ieee` (one device or a list of up to 32, e.g. the devices of a chain) and `limit` (1–2000, default 500 — the newest) are optional. A gateway without
+`radio-diag` is `ERR_RADIO_NOT_RUNNING` with `reason: 'gateway_unsupported'`, an offline one
+`ERR_GATEWAY_UNREACHABLE`.
+
+**Hook `zigbeeDiag` (Smart Home plugin only, optional):** the tab "Funk" › "Zigbee-Diagnose" asks the
+running Smart Home plugin for names and rooms of a gateway's Zigbee devices and for chains that should
+move to deCONZ (≤ 3 s, best-effort — without the hook it shows the names of deCONZ and no rooms):
+
+```js
+// payload: { gatewayId, devices: [{ mac, name }] }
+async zigbeeDiag({ gatewayId, devices }) {
+  return {
+    devices: [{ mac: '00:17:88:01:0a:0b:0c:4f', name: 'Lampe Wintergarten 1', room: 'Wintergarten' }],
+    // a chain that runs on the server with a deCONZ trigger → the finding „Kette … läuft am Server“ with "Kette öffnen"
+    hints: [{ code: 'server_chain', chain: { id: 'c12', name: 'Wintergarten Licht bei Bewegung' }, path: '#chains/c12' }],
+  };
+}
+```
+
+`path` is a hash inside the plugin page (`^#[A-Za-z0-9/_:.-]{0,120}$`), anything else is dropped. From
+the rooms the diagnosis adds the finding „Kein fester Router in …“ (a room with battery devices and no
+router that always has power).
+
 A plugin page can be opened at one thing: `/plugins/<id>[/<page>]?focus=<kind>:<value>`
 hands `focus` (`^[a-z]{2,12}:[A-Za-z0-9:._-]{1,64}$`) on to the page's frame as
 the query `?focus=…` (read it from `location.search` in the frame). GateControl
