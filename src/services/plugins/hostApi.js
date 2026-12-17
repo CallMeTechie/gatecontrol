@@ -2008,8 +2008,11 @@ async function printCall(plugin, op, args, ctx) {
 // touchlinkReset (capability radio-touchlink); gc.radio.connectSmarthome(gatewayId, actorId) — "Im Smart Home
 // einbinden" (only the Smart Home plugin: route, access target, deCONZ unlocked, its hook connectFromGateway).
 
-const RADIO_ADMIN_OPS = new Set(['gateways', 'pair', 'pairState', 'touchlinkScan', 'touchlinkResult', 'touchlinkIdentify', 'touchlinkReset', 'connectSmarthome']);
-const RADIO_READS = new Set(['gateways', 'pairState', 'touchlinkResult']);
+// gc.radio.events(gatewayId, { actorId, since, ieee, limit }) — the Zigbee events of a gateway (last 48 hours, its ring
+// buffer; capability radio-diag) for the timeline „Was ist passiert?“ of the Smart Home plugin: fetched from the
+// gateway only on this call, never stored here (services/zigbeeDiag.js events).
+const RADIO_ADMIN_OPS = new Set(['gateways', 'pair', 'pairState', 'touchlinkScan', 'touchlinkResult', 'touchlinkIdentify', 'touchlinkReset', 'connectSmarthome', 'events']);
+const RADIO_READS = new Set(['gateways', 'pairState', 'touchlinkResult', 'events']);
 // what "Im Smart Home einbinden" answers (gatewayWizard WizardError codes) → the host error
 const RADIO_LINK_CODES = { not_found: 'ERR_NOT_FOUND', plugin_not_running: 'ERR_NOT_RUNNING' };
 
@@ -2084,6 +2087,11 @@ async function radioCall(plugin, op, args) {
     if (op === 'connectSmarthome') return await radioConnect(plugin, a.gatewayId);
     const g = require('../gatewayFeatures').needGateway(a.gatewayId);
     if (op === 'pairState') return await hr.pairState(g.id);
+    if (op === 'events') {
+      const alive = db().prepare('SELECT alive FROM gateway_meta WHERE peer_id = ?').get(g.id);
+      const out = await require('../zigbeeDiag').events(g.id, { since: a.since, ieee: a.ieee, limit: a.limit });
+      return { gateway: { id: g.id, name: g.name, online: !!(alive && alive.alive === 1) }, events: out.events };
+    }
     if (op === 'touchlinkResult') return (await hr.touchlinkResult(g.id)).touchlink;
     if (op === 'pair') {
       need(a.seconds == null || (Number.isInteger(a.seconds) && a.seconds >= 60 && a.seconds <= 254), 'ERR_INVALID', 'seconds: 60…254');
@@ -2932,7 +2940,7 @@ async function handle(plugin, api, args, ctx) {
     case 'radio.command': return radioCall(plugin, 'command', args);
     // the administrator's actions of Gateway › Funk for a plugin page (since 1.354.0)
     case 'radio.gateways': case 'radio.pair': case 'radio.pairState': case 'radio.touchlinkScan': case 'radio.touchlinkResult':
-    case 'radio.touchlinkIdentify': case 'radio.touchlinkReset': case 'radio.connectSmarthome':
+    case 'radio.touchlinkIdentify': case 'radio.touchlinkReset': case 'radio.connectSmarthome': case 'radio.events':
       return radioCall(plugin, api.slice('radio.'.length), args);
     // Kameras (permissions.cameras, homeCameras.js — phase 3c, step 4)
     case 'cameras.available': case 'cameras.list': case 'cameras.discover': case 'cameras.test': case 'cameras.add': case 'cameras.update':

@@ -64,6 +64,10 @@ const CORE_DEFAULTS = {
   house_state: { priority: 'high' },
   house_router: { priority: 'high' },
   house_volume: { priority: 'normal' },
+  // „Zigbee-Funk“ (topic radio): normal — a lamp gone is no alarm
+  zigbee_device: { priority: 'normal' },
+  zigbee_service: { priority: 'normal' },
+  zigbee_channel: { priority: 'normal' },
 };
 
 // Event types that end an alarm of their row (same collapse key).

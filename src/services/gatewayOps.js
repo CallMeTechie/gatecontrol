@@ -80,6 +80,8 @@ function start() {
   every(MINUTE, () => withTask('print.housekeeping', () => require('./homePrint').housekeeping()));
   every(HOUR, () => withTask('print.files', () => require('./homePrint').sweepFiles()));
   every(HOUR, () => withTask('radio.sensors', () => require('./homeRadio').housekeeping()));
+  // Zigbee-Diagnose: a change of the channel planned for 03:00, the notices „Zigbee-Funk“ (every 15 minutes per gateway)
+  every(MINUTE, () => withTask('radio.zigbeeDiag', () => require('./zigbeeDiag').tick()));
   every(HOUR, () => withTask('cameras.events', () => require('./homeCameras').housekeeping()));
   // the hourly jobs apart from each other (one hour, shifted): a stall names one of them, not both
   const later = (ms, fn) => { const t = setTimeout(fn, ms); if (t.unref) t.unref(); timers.push(t); };

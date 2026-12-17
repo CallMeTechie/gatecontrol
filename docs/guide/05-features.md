@@ -971,6 +971,98 @@ sensors, switches and Tuya devices. Needs gateway **1.62.0** or newer.
 Touchlink has a very short range on purpose – so nobody outside can reset your lamps.
 Every reset is in the activity log.
 
+### Zigbee diagnosis
+
+**What for:** when a switch “sometimes” does nothing or a motion sensor often does not
+switch the lamps on: the diagnosis shows how well the Zigbee network runs, which devices
+have trouble and why – with a concrete recommendation for each finding. For
+administrators only, in the tab **“Radio”** below the cards. Needs gateway **1.67.0** or
+newer (otherwise it says “from gateway 1.67.0”).
+
+**Honestly first:** deCONZ (Phoscon) does not give out the signal quality of single
+links (LQI/RSSI) or the neighbour tables over its interface. With deCONZ the diagnosis
+therefore works with “last seen”, reachable and drop-outs, battery, the events in real
+time and the state of the gateway. With **zigbee2mqtt** there is also the link quality
+per device and a real network map.
+
+What you see:
+
+- **Overall score** from 0 to 100 (good, fair, poor) with “devices reachable”,
+  “drop-outs in 24 h”, the channel with a proposal and the deCONZ restarts in 7 days.
+  A click on a figure jumps to its part. The gateway works it out every 15 minutes,
+  **“Check again”** at once.
+- **Findings and recommendations**, red first – e.g. “Router gone every day at the same
+  time” (lamp at the wall switch), “Many drop-outs”, “No permanent router in
+  Conservatory”, “Wi-Fi sits on the Zigbee channel”, “USB 3 device right at the Pi”,
+  “Undervoltage at the Pi” or “Chain … runs on the server”. With the matching buttons:
+  “Show device”, “Pair again …”, “Open chain”, “Change channel …”.
+- **Room view** (deCONZ): the devices by room with a traffic light and “R” for routers.
+  Rooms and names come from the Smart Home plugin, otherwise the names from deCONZ.
+  There are no lines, because deCONZ does not tell who talks over whom. The picture
+  still shows what matters most: does every room with battery devices have a router
+  that always has power?
+- **Network map** (zigbee2mqtt): lines coloured by link quality (good from LQI 130, fair
+  60–129, weak below 60), end devices dashed at their router. **“Take the map again”** –
+  at most every 10 minutes, because the query causes radio traffic itself.
+- **Device list**, sorted by state, filtered by room and kind. “Drop-outs” counts how
+  often a device went from reachable to unreachable in 24 hours. A click on a device
+  shows its **history over 7 days** (one box per hour) – patterns such as “gone every
+  night” stand out.
+- **Radio channels and Wi-Fi:** the Zigbee channels 11–26 with the Wi-Fi networks the
+  gateway receives above them – only channel, width and strength, **no network names and
+  no addresses**. Measured every 6 hours and with **“Measure Wi-Fi again”**. Without
+  built-in Wi-Fi it says “The Wi-Fi around cannot be measured”.
+- **Sources of interference at the gateway:** USB 3 devices, undervoltage, the Pi’s
+  Wi-Fi, deCONZ restarts, firmware of the radio module, the link to the radio module and
+  Bluetooth. On a NAS or Linux the rows that cannot be measured there are missing.
+
+**Changing the channel (guided, never automatic):** deCONZ announces a change of the
+channel to the routers only. Battery devices (switches, motion sensors) sleep and have
+to find the new channel themselves – some do not manage (known for older Aqara/Xiaomi
+and some Tuya devices) and have to be paired again. Often it is easier to set the
+**Wi-Fi router to channel 1, 6 or 11**; that costs no pairing.
+
+1. **“Change channel …”** shows the current and the proposed channel (with deCONZ only
+   **11, 15, 20 or 25** – deCONZ takes no others) and how many routers and battery
+   devices are affected.
+2. Choose **now** or **tonight at 03:00**. A backup of the Zigbee network is always made
+   first. Tick the box, **“Plan the change”**.
+3. The progress shows the backup, the announcement to the routers, the switch and how
+   many devices report back. Closing the window is safe.
+4. The **check** runs for 24 hours and lists the devices that did not follow – each with
+   **“Pair again …”** (opens the network for 3 minutes; name, room and chains stay).
+   **“Back to channel …”** is the same change in the other direction.
+
+The change is locked while the **home alarm is armed** (Zigbee sensors would be silent
+for some minutes), during a **firmware update** and when **deCONZ is not running**. A
+change planned for 03:00 is checked again shortly before; if it cannot run then, a
+notice comes and it is dropped. With zigbee2mqtt there is only the recommendation and
+this guide – depending on the stick every device has to be paired again after a change.
+Start, lock, cancel and result are in the activity log.
+
+**Notifications (topic “Zigbee radio”):** on by default for administrators, adjustable
+under Notifications › Rules:
+
+- Device not seen any more – routers after 1 hour, battery devices after twice their
+  usual interval (at least 25 hours).
+- A router is gone every day at the same time (“wall switch?”) – once, not every day.
+- deCONZ restarted or the radio module was disconnected.
+- Undervoltage at the Pi.
+- After a change of the channel: devices that did not follow (after 30 minutes and after
+  24 hours), and a planned change that could not run.
+
+“Battery low” still comes from the Smart Home plugin and not twice.
+
+**Timeline “What happened?”:** the gateway keeps what the Zigbee devices reported for
+48 hours (only on the gateway, at most 5000 entries). The Smart Home plugin shows per
+logic chain whether the trigger arrived, the chain fired and the device reacted.
+GateControl fetches the entries only when you look at them.
+
+**What is technically not possible:** signal per device and a network map with lines
+with deCONZ, measuring how busy the Zigbee channels are (other sources such as baby
+monitors or microwaves do not show in the channel view), the transmit power, and a
+guarantee that every device follows a change of the channel – no Zigbee system has one.
+
 ## Wi-Fi guard (home alarm)
 
 **What for:** The gateway notices when Wi-Fi devices such as cameras are cut off

@@ -1500,7 +1500,9 @@ async function view(peerId, { live = true } = {}) {
     deconzPort: radio && radio.zigbee && radio.zigbee.webPort === ALEXA_PORT ? ALEXA_PORT : DECONZ_PORT,
     minFirmwareGateway: MIN_FIRMWARE_GATEWAY,
     firmwareUpgrade: firmwareUpgrade(tel, platform),
-    alarm: firmwareSupported(tel) ? alarmState(g.id) : null,
+    alarm: firmwareSupported(tel) || require('./zigbeeDiag').channelSupported(tel) ? alarmState(g.id) : null,
+    // Zigbee-Diagnose (services/zigbeeDiag.js): what the gateway can (radio-diag, radio-channel, radio-netmap), its summary
+    diag: require('./zigbeeDiag').viewPart(tel),
     live: fresh,
     radio,
     sticks: stickPlan(settings, radio),

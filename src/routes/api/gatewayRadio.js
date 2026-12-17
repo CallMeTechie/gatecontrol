@@ -22,12 +22,23 @@
 //   POST   /:id/radio/zigbee/firmware/status    { check? } firmware of the radio module, job, backups (capability radio-firmware)
 //   POST   /:id/radio/zigbee/firmware/update    { version } "Jetzt aktualisieren" — locked while the home alarm is armed (audited)
 //   GET    /:id/radio/zigbee/backups/:backup             a backup of the Zigbee network (gzip, holds the network key; no-store)
+// Zigbee-Diagnose (services/zigbeeDiag.js; capabilities radio-diag, radio-channel, radio-netmap):
+//   POST   /:id/radio/zigbee/diag             { refresh? } score, findings, devices (names/rooms of Smart Home), host, channel, Wi-Fi
+//   POST   /:id/radio/zigbee/diag/wifi        { rescan? } „WLAN neu messen“ (channel, width, signal — never names)
+//   POST   /:id/radio/zigbee/netmap           zigbee2mqtt: „Karte neu aufnehmen“ (at most every 10 minutes)
+//   GET    /:id/radio/zigbee/netmap           the last map (nodes, links with LQI)
+//   POST   /:id/radio/zigbee/channel/plan     the best channel, a score per channel, what locks a change now
+//   POST   /:id/radio/zigbee/channel/change   { channel, at: now | night, confirm: true } — locked while the home alarm is armed,
+//                                             the firmware is updated or deCONZ is not running (audited)
+//   POST   /:id/radio/zigbee/channel/status   the job (planned, running, checking 24 h, done, failed)
+//   POST   /:id/radio/zigbee/channel/cancel   drop a change planned for the night (audited)
 // The switches themselves go through PUT /:id/features { radio: { zigbee, ble } }.
 
 const { Router } = require('express');
 const { requireAdminSession } = require('../../middleware/auth');
 const radio = require('../../services/homeRadio');
 const features = require('../../services/gatewayFeatures');
+const diag = require('../../services/zigbeeDiag');
 const logger = require('../../utils/logger');
 
 const router = Router();
@@ -36,12 +47,14 @@ const STATUS = {
   not_found: 404, invalid: 400, invalid_key: 400, invalid_dataset: 400, gateway_unsupported: 409, unavailable: 409, not_running: 409, key_needed: 409,
   has_network: 409, no_network: 409, gateway_unreachable: 502, gateway_error: 502, deconz_failed: 502, otbr_failed: 502,
   busy: 409, firmware_update: 409, no_update: 409, service_outdated: 409, no_flasher: 409, unknown_module: 409, not_deconz: 409, alarm_armed: 409,
+  same: 409, no_wifi: 409, too_soon: 409, not_z2m: 409,
 };
 
 function fail(res, err) {
   const code = (err && err.code) || 'internal';
   if (!STATUS[code]) logger.error({ err: err && err.message }, 'gateway radio admin API failed');
-  const extra = code === 'alarm_armed' && err.alarm ? { alarm: err.alarm } : {};
+  const extra = code === 'alarm_armed' && err.alarm ? { alarm: err.alarm } : (code === 'too_soon' && Number.isInteger(err.retryAfter) ? { retryAfter: err.retryAfter } : {});
+  if ((code === 'no_wifi' || code === 'too_soon') && typeof err.reason === 'string') extra.reason = err.reason;
   return res.status(STATUS[code] || 500).json({ ok: false, code, error: STATUS[code] ? err.message : 'internal error', ...extra });
 }
 
@@ -168,6 +181,39 @@ router.get('/:id/radio/zigbee/backups/:backup', requireAdminSession, async (req,
     return res.end(b.body);
   } catch (e) { return fail(res, e); }
 });
+
+// ─── Zigbee-Diagnose and the guided change of the channel ─────────────
+router.post('/:id/radio/zigbee/diag', requireAdminSession, handle(async (req) => ({ diag: await diag.diagnosis(gw(req).id, { refresh: !!(req.body && req.body.refresh === true) }) })));
+router.post('/:id/radio/zigbee/diag/wifi', requireAdminSession, handle(async (req) => diag.wifi(gw(req).id, !!(req.body && req.body.rescan === true))));
+router.post('/:id/radio/zigbee/netmap', requireAdminSession, handle(async (req) => diag.netmapStart(gw(req).id)));
+router.get('/:id/radio/zigbee/netmap', requireAdminSession, handle(async (req) => diag.netmapResult(gw(req).id)));
+router.post('/:id/radio/zigbee/channel/plan', requireAdminSession, handle(async (req) => diag.channelPlan(gw(req).id)));
+router.post('/:id/radio/zigbee/channel/status', requireAdminSession, handle(async (req) => diag.channelStatus(gw(req).id)));
+router.post('/:id/radio/zigbee/channel/change', requireAdminSession, handle(async (req) => {
+  const g = gw(req);
+  const b = req.body || {};
+  let user = null;
+  try { const u = require('../../services/users').getById(req.session.userId); user = u ? u.username : null; } catch { user = null; }
+  const to = Number(b.channel);
+  let r;
+  try { r = await diag.channelChange(g.id, b, { user }); } catch (e) {
+    if (e && (e.code === 'alarm_armed' || e.code === 'firmware_update' || e.code === 'not_running')) {
+      audit(req, g, 'gateway_zigbee_channel_locked', `Change of the Zigbee channel refused on gateway "${g.name}" (${e.code})`, { to: Number.isInteger(to) ? to : null, reason: e.code });
+    }
+    throw e;
+  }
+  const night = r.job && r.job.state === 'scheduled';
+  audit(req, g, 'gateway_zigbee_channel_change', night
+    ? `Change of the Zigbee channel to ${to} planned for ${r.job.at} on gateway "${g.name}"`
+    : `Change of the Zigbee channel to ${to} started on gateway "${g.name}"`, { to, from: r.job ? r.job.from : null, planned: night, ...(night ? { at: r.job.at } : {}) });
+  return r;
+}));
+router.post('/:id/radio/zigbee/channel/cancel', requireAdminSession, handle(async (req) => {
+  const g = gw(req);
+  const r = diag.channelCancel(g.id);
+  audit(req, g, 'gateway_zigbee_channel_cancel', `Planned change of the Zigbee channel to ${r.job.to} cancelled on gateway "${g.name}"`, { to: r.job.to });
+  return r;
+}));
 
 router.delete('/:id/radio/sensors/:mac', requireAdminSession, handle((req) => radio.removeSensor(gw(req).id, req.params.mac)));
 
