@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.359.0] — 2026-12-17
+
+### Features
+- Zigbee-Diagnose im Reiter „Funk“ mit geführtem Kanalwechsel und Thema „Zigbee-Funk“ (#653)
+
+---
+
 ## [1.358.0] — 2026-12-16
 
 ### Features
