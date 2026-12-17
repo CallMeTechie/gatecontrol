@@ -77,3 +77,5 @@ Gateways mit `radio-diag`, die online sind und deren Zigbee läuft; Zustand je G
 
 - `gc.radio.events(gatewayId, { actorId, since?, ieee? (eine oder bis 32), limit? 1–2000 })` → `{ gateway, events }` (docs/plugins.md).
 - Hook `zigbeeDiag({ gatewayId, devices })` → `{ devices: [{ mac, name, room }], hints: [{ code: 'server_chain', chain, path }] }`.
+  `path` (Ziel von „Kette öffnen“) ist relativ zur Plugin-Seite: `/rules?focus=chain:<id>`, `?focus=…` oder `#…`;
+  `#chain:<id>` wird zu `/rules?focus=chain:<id>`, alles andere (Schema, Host, `//`, `..`) fällt weg (`zigbeeDiag.hintPath`).

@@ -218,7 +218,14 @@ describe('the tab', () => {
         devices: [{ mac: LAMP1, name: 'Lampe Wintergarten 1', room: 'Wintergarten' }, { mac: LAMP2, room: 'Wintergarten' }, { mac: MOTION, name: 'Bewegung WG', room: 'Wintergarten' },
           { mac: SWITCH, room: 'Küche' }, { mac: KITCHEN, room: 'Küche' }, { mac: 'bad', room: 'x' }],
         hints: [{ code: 'server_chain', chain: { id: 'c12', name: 'Wintergarten Licht bei Bewegung' }, path: '#chains/c12' },
-          { code: 'server_chain', chain: { id: 'c13', name: 'Böse' }, path: 'https://example.invalid/' }, { code: 'other' }],
+          { code: 'server_chain', chain: { id: 'c13', name: 'Böse' }, path: 'https://example.invalid/' }, { code: 'other' },
+          // Smart Home 1.29.0: #chain:<id> → its page "Logikketten" with the focus; a page with a focus as it is; nothing outside
+          { code: 'server_chain', chain: { id: '14', name: 'Alt' }, path: '#chain:14' },
+          { code: 'server_chain', chain: { id: '15', name: 'Neu' }, path: '/rules?focus=chain:15' },
+          { code: 'server_chain', chain: { id: '16', name: 'Fremd' }, path: '//example.invalid/rules' },
+          { code: 'server_chain', chain: { id: '17', name: 'Schema' }, path: 'javascript:alert(1)' },
+          { code: 'server_chain', chain: { id: '18', name: 'Hoch' }, path: '/rules/../../admin' },
+          { code: 'server_chain', chain: { id: '19', name: 'Mehr' }, path: '/rules?focus=chain:19&next=https://x' }],
       };
     };
     try {
@@ -230,7 +237,8 @@ describe('the tab', () => {
       const room = d.findings.filter((f) => f.code === 'no_router_room');
       assert.deepEqual(room.map((f) => [f.params.room, f.severity, f.devices]), [['Wintergarten', 'bad', [MOTION]]], 'the lamps are gone every night: no permanent router; Küche has one');
       const chains = d.findings.filter((f) => f.code === 'server_chain');
-      assert.deepEqual(chains.map((f) => [f.params.chain, f.path]), [['Wintergarten Licht bei Bewegung', '#chains/c12'], ['Böse', null]], 'only a hash inside the plugin');
+      assert.deepEqual(chains.map((f) => [f.params.chain, f.path]), [['Wintergarten Licht bei Bewegung', '#chains/c12'], ['Böse', null], ['Alt', '/rules?focus=chain:14'],
+        ['Neu', '/rules?focus=chain:15'], ['Fremd', null], ['Schema', null], ['Hoch', null], ['Mehr', null]], 'only a path inside the plugin');
       // a hook that fails or is slow: the diagnosis comes anyway
       runtime.call = async () => { throw Object.assign(new Error('timeout'), { code: 'ERR_TIMEOUT' }); };
       const d2 = (await admin('post', '/radio/zigbee/diag').send({}).expect(200)).body.diag;
@@ -555,6 +563,11 @@ describe('pure rules of the tab (gateway-radio-diag-kit.js)', () => {
     assert.deepEqual([u.known, u.keys.title, u.params.code, u.actions], [false, 'gwr.diag.f.other.title', 'future_code', []]);
     assert.deepEqual(K.finding({ code: 'server_chain', severity: 'warn', params: { chain: 'x' } }).actions, [], 'no path: no link');
     assert.deepEqual(K.finding({ code: 'server_chain', severity: 'warn', path: '#c/1' }).actions, ['chain']);
+    assert.deepEqual(K.finding({ code: 'server_chain', severity: 'warn', path: '/rules?focus=chain:12' }).actions, ['chain']);
+    for (const bad of ['', '//example.invalid/', 'https://example.invalid/', 'javascript:alert(1)', '/rules/../x', '/rules?focus=chain:1&x=2']) {
+      const f = K.finding({ code: 'server_chain', severity: 'warn', path: bad });
+      assert.deepEqual([f.actions, f.path], [[], null], 'no link: ' + bad);
+    }
     assert.deepEqual(K.finding({ code: 'wifi_overlap', severity: 'warn' }).actions, ['channel']);
   });
 

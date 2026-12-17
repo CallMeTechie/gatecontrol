@@ -3089,12 +3089,16 @@ async zigbeeDiag({ gatewayId, devices }) {
   return {
     devices: [{ mac: '00:17:88:01:0a:0b:0c:4f', name: 'Lampe Wintergarten 1', room: 'Wintergarten' }],
     // a chain that runs on the server with a deCONZ trigger → the finding „Kette … läuft am Server“ with "Kette öffnen"
-    hints: [{ code: 'server_chain', chain: { id: 'c12', name: 'Wintergarten Licht bei Bewegung' }, path: '#chains/c12' }],
+    hints: [{ code: 'server_chain', chain: { id: 'c12', name: 'Wintergarten Licht bei Bewegung' }, path: '/rules?focus=chain:c12' }],
   };
 }
 ```
 
-`path` is a hash inside the plugin page (`^#[A-Za-z0-9/_:.-]{0,120}$`), anything else is dropped. From
+`path` is where "Kette öffnen" leads, always relative to `/plugins/gatecontrol-smarthome`: a page of the plugin with an
+optional focus (`/rules?focus=chain:12` — `/<page>` is `[a-z0-9][a-z0-9_-]{0,39}`, the focus as below), a bare focus
+(`?focus=chain:12`) or a hash (`#…`, `^#[A-Za-z0-9/_:.-]{0,120}$`); anything else (a scheme, a host, `//`, `..`, other
+query parameters) is dropped. `#chain:<id>` (Smart Home 1.29.0) is read as `/rules?focus=chain:<id>`, because a hash does
+not reach the page's frame. From
 the rooms the diagnosis adds the finding „Kein fester Router in …“ (a room with battery devices and no
 router that always has power).
 

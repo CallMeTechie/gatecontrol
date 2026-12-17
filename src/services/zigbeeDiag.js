@@ -396,6 +396,20 @@ function viewPart(tel) {
 
 // ─── names and rooms of the Smart Home plugin (hook zigbeeDiag) ───────
 
+// Where „Kette öffnen" of a hint leads — always inside the Smart Home plugin (/plugins/gatecontrol-smarthome + path):
+// a page of it with an optional focus (`/rules?focus=chain:12`, the focus as routes/plugins.js takes it), a bare focus
+// (`?focus=chain:12`) or a hash (`#…`). Never a scheme, a host, `//`, `..` or anything else.
+const HINT_PATH_RE = /^(?=.)(?:#[A-Za-z0-9/_:.-]{0,120}|(?:\/[a-z0-9][a-z0-9_-]{0,39})?(?:\?focus=[a-z]{2,12}:[A-Za-z0-9:._-]{1,64})?)$/;
+// Smart Home 1.29.0 sends `#chain:<id>`, which never reaches the page's frame: → its page "Logikketten" with that focus
+const LEGACY_CHAIN_RE = /^#chain:([0-9]{1,10})$/;
+/** A hint's path → a safe relative path inside the plugin, or null. */
+function hintPath(v) {
+  if (typeof v !== 'string' || !v || v.length > 140) return null;
+  const m = LEGACY_CHAIN_RE.exec(v);
+  if (m) return `/rules?focus=chain:${m[1]}`;
+  return HINT_PATH_RE.test(v) ? v : null;
+}
+
 /**
  * Ask the Smart Home plugin for names, rooms and hints of a gateway's devices (best-effort, ≤ 3 s).
  * → { devices: Map(mac → { name, room }), hints: [{ code, chain: { id, name }, path }], rooms: bool } — empty without it.
@@ -424,8 +438,8 @@ async function pluginInfo(peerId, devices) {
     const name = clean(x.chain.name, 60);
     const id = typeof x.chain.id === 'string' || Number.isSafeInteger(x.chain.id) ? clean(String(x.chain.id), 40) : '';
     if (!name || !id) continue;
-    // a path inside the plugin page only (#…), never a link elsewhere
-    const p = typeof x.path === 'string' && /^#[A-Za-z0-9/_:.-]{0,120}$/.test(x.path) ? x.path : null;
+    // a path inside the plugin only (a page with a focus, or a hash), never a link elsewhere
+    const p = hintPath(x.path);
     out.hints.push({ code: 'server_chain', chain: { id, name }, path: p });
   }
   return out;
@@ -878,6 +892,7 @@ async function tick(now = Date.now()) {
 }
 
 module.exports = {
+  hintPath,
   MIN_DIAG_GATEWAY, DECONZ_CHANNELS, POLL_MS,
   cleanDiag, cleanFinding, cleanDevice, cleanWifi, cleanPlan, cleanJob, cleanNetmap, cleanEvent, cleanSummary, macOf, grade,
   diagSupported, channelSupported, netmapSupported, viewPart, serverFindings, pluginInfo,
