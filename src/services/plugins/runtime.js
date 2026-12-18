@@ -254,6 +254,8 @@ class PluginProcess {
           ...(e && Number.isInteger(e.status) && e.code === 'ERR_HTTP' ? { status: e.status } : {}),
           // gc.mail (since 1.216.0): what the mail server answered (≤ 200 characters, without the credentials)
           ...(e && typeof e.serverText === 'string' ? { serverText: e.serverText.slice(0, 200) } : {}),
+          // gc.mail: the server's response code only ('UNAVAILABLE', '454'), never its text
+          ...(e && typeof e.code === 'string' && e.code.startsWith('ERR_MAIL_') && typeof e.responseCode === 'string' && /^[A-Z0-9][A-Z0-9_.-]{0,39}$/.test(e.responseCode) ? { responseCode: e.responseCode } : {}),
           // a host API error's reason (gc.print ERR_PRINT_FORMAT: why the file cannot be printed)
           ...(e && e.code && typeof e.reason === 'string' && /^[a-z][a-z0-9_]{0,39}$/.test(e.reason) ? { reason: e.reason } : {}),
           // the field of an ERR_INVALID / ERR_DUPLICATE (gc.places version 2: create / update / search)

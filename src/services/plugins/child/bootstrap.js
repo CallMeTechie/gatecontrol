@@ -235,7 +235,8 @@ function onMailEvent(m) {
   if (m.ev === 'error') {
     const d = m.data || {};
     // without a listener an 'error' event would end the plugin process
-    if (s.listenerCount('error')) s.emit('error', Object.assign(new Error(d.message || 'mail session error'), { code: d.code || 'ERR_MAIL_PROTOCOL' }));
+    if (s.listenerCount('error')) s.emit('error', Object.assign(new Error(d.message || 'mail session error'), { code: d.code || 'ERR_MAIL_PROTOCOL' },
+      typeof d.responseCode === 'string' ? { responseCode: d.responseCode } : {}));
     return;
   }
   if (m.ev === 'exists' || m.ev === 'expunge' || m.ev === 'flags') s.emit(m.ev, m.data || {});
@@ -1575,6 +1576,8 @@ process.on('message', (msg) => {
     else {
       p.reject(Object.assign(new Error(msg.error || 'host call failed'), { code: msg.code || undefined }, Number.isInteger(msg.status) ? { status: msg.status } : {},
         typeof msg.serverText === 'string' ? { serverText: msg.serverText } : {},
+        // gc.mail: the server's response code ('UNAVAILABLE', '454'), never its text
+        typeof msg.responseCode === 'string' ? { responseCode: msg.responseCode } : {},
         // why (gc.print ERR_PRINT_FORMAT: file_type | damaged | printer | gateway_update | convert_off | office_off | office_missing)
         typeof msg.reason === 'string' ? { reason: msg.reason } : {},
         // gc.places version 2: the field of ERR_INVALID / ERR_DUPLICATE, "Genutzt von" of ERR_IN_USE

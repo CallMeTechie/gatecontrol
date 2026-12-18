@@ -251,6 +251,46 @@ describe('mail servers: public addresses only, the four ports, TLS always', () =
     for (const port of [25, 2525, 993, 143]) assert.equal(await code('smtp', { host: HOST, port }), 'ERR_NETWORK_DENIED', `smtp ${port}`);
   });
 
+  it('mapError: a login the server cannot check right now is ERR_MAIL_NET, only a refusal is ERR_MAIL_AUTH; responseCode without the text', () => {
+    const map = (o) => net().mapError(Object.assign(new Error(o.message || 'Command failed'), o), ['s3cret-pass']);
+    // imapflow: every NO/BAD to LOGIN / AUTHENTICATE sets authenticationFailed
+    for (const rc of ['UNAVAILABLE', 'LIMIT', 'INUSE', 'SERVERBUG', 'THROTTLED']) {
+      const e = map({ authenticationFailed: true, responseStatus: 'NO', serverResponseCode: rc, response: `[${rc}] try later s3cret-pass` });
+      assert.equal(e.code, 'ERR_MAIL_NET', rc);
+      assert.equal(e.responseCode, rc);
+      assert.doesNotMatch(e.serverText, /s3cret-pass/);
+    }
+    const lower = map({ authenticationFailed: true, serverResponseCode: 'unavailable' });
+    assert.equal(lower.code, 'ERR_MAIL_NET');
+    assert.equal(lower.responseCode, 'UNAVAILABLE');
+    const thr = map({ code: 'ETHROTTLE', responseStatus: 'BAD', response: 'Request is throttled' });
+    assert.equal(thr.code, 'ERR_MAIL_NET');
+    // real refusals stay ERR_MAIL_AUTH
+    const af = map({ authenticationFailed: true, serverResponseCode: 'AUTHENTICATIONFAILED', response: 'invalid credentials' });
+    assert.equal(af.code, 'ERR_MAIL_AUTH');
+    assert.equal(af.responseCode, 'AUTHENTICATIONFAILED');
+    for (const rc of ['AUTHORIZATIONFAILED', 'EXPIRED', 'CONTACTADMIN', 'PRIVACYREQUIRED']) {
+      assert.equal(map({ authenticationFailed: true, serverResponseCode: rc }).code, 'ERR_MAIL_AUTH', rc);
+    }
+    const plain = map({ authenticationFailed: true, response: 'login failed' });
+    assert.equal(plain.code, 'ERR_MAIL_AUTH', 'without a code');
+    assert.equal(plain.responseCode, undefined);
+    assert.equal(map({ code: 'AUTHENTICATIONFAILED' }).code, 'ERR_MAIL_AUTH');
+    // nodemailer: EAUTH with a 4xx status is temporary, 5xx a refusal
+    const t = map({ code: 'EAUTH', responseCode: 454, response: '454 4.7.0 Temporary authentication failure' });
+    assert.equal(t.code, 'ERR_MAIL_NET');
+    assert.equal(t.responseCode, '454');
+    const r = map({ code: 'EAUTH', responseCode: 535, response: '535 5.7.8 bad credentials s3cret-pass' });
+    assert.equal(r.code, 'ERR_MAIL_AUTH');
+    assert.equal(r.responseCode, '535');
+    assert.doesNotMatch(r.serverText, /s3cret-pass/);
+    assert.equal(map({ code: 'EAUTH', response: 'Missing credentials' }).code, 'ERR_MAIL_AUTH', 'EAUTH without a status');
+    assert.equal(map({ code: 'ENOAUTH' }).code, 'ERR_MAIL_AUTH');
+    // only a code, never text: a server response code that is not a plain token is left out
+    assert.equal(map({ authenticationFailed: true, serverResponseCode: 'BAD CODE s3cret-pass' }).responseCode, undefined);
+    assert.equal(map({ code: 'EENVELOPE', responseCode: 550, response: '550 no such user' }).responseCode, '550');
+  });
+
   it('never in plain text: the security has to fit the port', async () => {
     assert.equal(await code('imap', { host: HOST, port: 993, security: 'starttls' }), 'ERR_INVALID');
     assert.equal(await code('imap', { host: HOST, port: 143, security: 'tls' }), 'ERR_INVALID');
@@ -399,6 +439,20 @@ describe('gc.mail.imap through the plugin process', () => {
     assert.equal(imapPlain.state.commands.some((x) => x.cmd === 'LOGIN'), false, 'the password never went out in plain text');
   });
 
+  it('a login the server cannot check right now (NO [UNAVAILABLE] …) is ERR_MAIL_NET with responseCode, a refusal ERR_MAIL_AUTH', async () => {
+    for (const rc of ['UNAVAILABLE', 'LIMIT', 'INUSE', 'SERVERBUG', 'THROTTLED']) {
+      const r = await connect({ auth: { user: `busy-${rc}`, pass: 's3cret-pass' } });
+      assert.equal(r.code, 'ERR_MAIL_NET', `${rc}: ${JSON.stringify(r)}`);
+      assert.equal(r.responseCode, rc);
+    }
+    const a = await connect({ auth: { user: 'bob', pass: 'wrong-pass-123' } });
+    assert.equal(a.code, 'ERR_MAIL_AUTH');
+    assert.equal(a.responseCode, 'AUTHENTICATIONFAILED');
+    const n = await connect({ auth: { user: 'nocode', pass: 'wrong-pass-123' } });
+    assert.equal(n.code, 'ERR_MAIL_AUTH', 'a NO without a code');
+    assert.equal(n.responseCode, undefined);
+  });
+
   it('error codes: ERR_MAIL_AUTH (serverText without credentials), ERR_MAIL_NET (certificate), ERR_NETWORK_DENIED, ERR_INVALID', async () => {
     const a = await connect({ auth: { user: 'bob', pass: 'wrong-pass-123' } });
     assert.equal(a.code, 'ERR_MAIL_AUTH');
@@ -535,6 +589,16 @@ describe('gc.mail.smtp.verify (since 1.217.0)', () => {
     const tlsCmds = smtpStarttls.state.commands.slice(m);
     assert.deepEqual(tlsCmds.filter((x) => !x.secure).map((x) => x.cmd), ['EHLO', 'STARTTLS'], 'AUTH only after STARTTLS');
     assert.equal((await verify({ auth: { user: 'bob@example.com', accessToken: 'good-token' } })).ok, true, 'XOAUTH2');
+  });
+
+  it('454 Temporary authentication failure is ERR_MAIL_NET with responseCode, 535 ERR_MAIL_AUTH', async () => {
+    const t = await verify({ auth: { user: 'busy', pass: 'nope-nope' } });
+    assert.equal(t.code, 'ERR_MAIL_NET', JSON.stringify(t));
+    assert.equal(t.responseCode, '454');
+    assert.doesNotMatch(t.serverText, /nope-nope/);
+    const a = await verify({ auth: { user: 'bob', pass: 'nope-nope' } });
+    assert.equal(a.code, 'ERR_MAIL_AUTH');
+    assert.equal(a.responseCode, '535');
   });
 
   it('the error codes of smtp.send: ERR_MAIL_AUTH (serverText without the password), ERR_MAIL_NET, ERR_NETWORK_DENIED, ERR_INVALID', async () => {

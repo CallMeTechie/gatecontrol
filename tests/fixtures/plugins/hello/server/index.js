@@ -166,7 +166,7 @@ module.exports = {
         if (typeof fn !== 'function') return { status: 404, json: { ok: false, error: 'no such function' } };
         try { return { json: { ok: true, result: await fn(...(Array.isArray(b.args) ? b.args : [])) } }; } catch (e) {
           return { status: 400, json: { ok: false, code: e.code || null, error: e.message, ...(e.status ? { status: e.status } : {}),
-            ...(e.serverText !== undefined ? { serverText: e.serverText } : {}) } };
+            ...(e.serverText !== undefined ? { serverText: e.serverText } : {}), ...(e.responseCode !== undefined ? { responseCode: e.responseCode } : {}) } };
         }
       }
       case '/mail': {
@@ -199,7 +199,8 @@ module.exports = {
           }
           return { status: 400, json: { ok: false, error: 'unknown op' } };
         } catch (e) {
-          return { status: 400, json: { ok: false, code: e.code || null, error: e.message, ...(e.serverText !== undefined ? { serverText: e.serverText } : {}), ...(e.status ? { status: e.status } : {}) } };
+          return { status: 400, json: { ok: false, code: e.code || null, error: e.message, ...(e.serverText !== undefined ? { serverText: e.serverText } : {}),
+            ...(e.responseCode !== undefined ? { responseCode: e.responseCode } : {}), ...(e.status ? { status: e.status } : {}) } };
         }
       }
       case '/events':

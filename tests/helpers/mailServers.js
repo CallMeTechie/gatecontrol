@@ -151,6 +151,10 @@ function imapServer(opts) {
       if (cmd === 'LOGIN') {
         const m = /^"?([^" ]+)"? "?([^"]*)"?$/.exec(args) || [];
         if (opts.users && opts.users[m[1]] === m[2]) { send(`${tag} OK [CAPABILITY ${caps(true)}] logged in`); return; }
+        // RFC 5530: the server cannot check the login right now (user "busy-<CODE>")
+        const busy = /^busy-([A-Z]+)$/.exec(m[1] || '');
+        if (busy) { send(`${tag} NO [${busy[1]}] try again later`); return; }
+        if (m[1] === 'nocode') { send(`${tag} NO login failed`); return; }
         send(`${tag} NO [AUTHENTICATIONFAILED] invalid credentials for ${m[1]} (password ${m[2]})`);
         return;
       }
@@ -344,6 +348,7 @@ function smtpServer(opts) {
         if (/^PLAIN$/i.test(mech)) {
           const [, user, pass] = Buffer.from(b64 || '', 'base64').toString('utf8').split('\0');
           if (opts.users && opts.users[user] === pass) send('235 2.7.0 ok');
+          else if (user === 'busy') send('454 4.7.0 Temporary authentication failure');
           else send(`535 5.7.8 bad credentials for ${user} (${pass})`);
           return;
         }
