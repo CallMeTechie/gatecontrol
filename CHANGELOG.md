@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.359.3] — 2026-12-18
+
+### Fixes
+- Bump-Commit ohne Tag und Release übernehmen (adopt) (#656)
+
+---
+
 ## [1.359.2] — 2026-12-18
 
 ### Fixes
