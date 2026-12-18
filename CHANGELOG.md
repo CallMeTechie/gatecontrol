@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.359.2] — 2026-12-18
+
+### Fixes
+- vorübergehende Login-Fehler nicht als ERR_MAIL_AUTH melden (#655)
+
+---
+
 ## [1.359.1] — 2026-12-17
 
 ### Fixes
