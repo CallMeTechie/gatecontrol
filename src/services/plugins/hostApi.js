@@ -2395,7 +2395,8 @@ async function mailCall(plugin, api, args, ctx) {
   } catch (e) {
     if (e instanceof HostApiError) throw e;
     if (e instanceof mail.MailError) {
-      throw Object.assign(new HostApiError(e.code, String(e.message).slice(0, 300)), typeof e.serverText === 'string' ? { serverText: e.serverText } : {});
+      throw Object.assign(new HostApiError(e.code, String(e.message).slice(0, 300)), typeof e.serverText === 'string' ? { serverText: e.serverText } : {},
+        typeof e.responseCode === 'string' ? { responseCode: e.responseCode } : {});
     }
     throw e;
   }

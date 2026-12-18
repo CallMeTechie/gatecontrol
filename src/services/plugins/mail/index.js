@@ -405,7 +405,10 @@ async function imapConnect(plugin, args, ctx, opts = {}) {
   client.on('exists', (d) => emit(s, 'exists', { path: d.path, count: Number(d.count) || 0, prevCount: Number(d.prevCount) || 0 }));
   client.on('expunge', (d) => emit(s, 'expunge', { path: d.path, seq: d.seq == null ? null : Number(d.seq), uid: d.uid == null ? null : Number(d.uid), vanished: !!d.vanished }));
   client.on('flags', (d) => emit(s, 'flags', { path: d.path, seq: d.seq == null ? null : Number(d.seq), uid: d.uid == null ? null : Number(d.uid), modseq: num(d.modseq), flags: d.flags ? [...d.flags] : [] }));
-  client.on('error', (e) => emit(s, 'error', { code: net.mapError(e, s.secrets).code, message: net.serverText((e && e.message) || 'error', s.secrets) }));
+  client.on('error', (e) => {
+    const m = net.mapError(e, s.secrets);
+    emit(s, 'error', { code: m.code, message: net.serverText((e && e.message) || 'error', s.secrets), ...(m.responseCode ? { responseCode: m.responseCode } : {}) });
+  });
   client.on('close', () => { if (!s.closed) closeSession(s, true); });
   const si = client.serverInfo;
   return {

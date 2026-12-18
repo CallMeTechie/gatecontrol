@@ -4637,8 +4637,8 @@ same file as `.ics` attachment (nodemailer `icalEvent`) — only from
 
 | code | when |
 |---|---|
-| `ERR_MAIL_AUTH` | the server refused the login; `serverText` (≤ 200 characters, user, password and token removed) |
-| `ERR_MAIL_NET` | not reachable, not found, timeout, TLS (certificate, no STARTTLS), the session is closed; `dav.request`: more than 5 redirects |
+| `ERR_MAIL_AUTH` | the server refused the login (IMAP `AUTHENTICATIONFAILED` or a `NO` without a code, SMTP 5xx such as 535); `serverText` (≤ 200 characters, user, password and token removed) |
+| `ERR_MAIL_NET` | not reachable, not found, timeout, TLS (certificate, no STARTTLS), the session is closed; the server could not check the login right now (IMAP `NO [UNAVAILABLE]`, `[LIMIT]`, `[INUSE]`, `[SERVERBUG]`, `[THROTTLED]`, a throttled command; SMTP `EAUTH` with 4xx such as 454) — try again later, the credentials are not known to be wrong; `dav.request`: more than 5 redirects |
 | `ERR_MAIL_PROTOCOL` | anything else the server answered (`serverText` where there is one) |
 | `ERR_MAIL_REJECTED` | SMTP refused the mail or every recipient; `serverText` |
 | `ERR_MAIL_LIMIT` | `maxConnections` reached, a message over `maxBytes` / 50 MB; `dav.request`: an answer over `maxBytes`, a body over 2 MB, too many requests waiting |
@@ -4648,7 +4648,11 @@ same file as `.ics` attachment (nodemailer `icalEvent`) — only from
 | `ERR_MAIL_DENIED` | no `permissions.mail` (`dav.request`: no `permissions.mail.dav`) |
 | `ERR_MEDIA_DENIED` / `ERR_MEDIA_QUOTA` / `ERR_MEDIA_TOO_LARGE` | media needed but not declared / quota full / file too large |
 
-`serverText` comes as a property of the error (`e.serverText`).
+`serverText` comes as a property of the error (`e.serverText`). Where the
+server sent one, `e.responseCode` carries only its code, never its text: the
+IMAP response code in capitals (`'UNAVAILABLE'`, `'AUTHENTICATIONFAILED'`) or
+the SMTP status as a string (`'454'`, `'535'`) — on the errors of the calls and
+on the session's `'error'` event.
 
 ## Cloud import (`permissions.cloudImport`)
 

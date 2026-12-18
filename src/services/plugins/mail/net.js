@@ -106,27 +106,66 @@ function isTlsError(e) {
     || /certificate|self.signed|altnames|TLS|SSL|STARTTLS/i.test(String(e.message || ''))));
 }
 
+// IMAP response codes (RFC 5530 and the throttling of large providers) that say
+// the server could not check the login right now, not that it is wrong.
+const TRANSIENT_AUTH_CODES = new Set(['UNAVAILABLE', 'LIMIT', 'INUSE', 'SERVERBUG', 'THROTTLED']);
+const RESPONSE_CODE_RE = /^[A-Z][A-Z0-9_.-]{0,39}$/;
+
+/** The server's response code of `e` as a short string ('UNAVAILABLE', '454'), or null — never its text. */
+function responseCodeOf(e) {
+  if (!e) return null;
+  if (typeof e.serverResponseCode === 'string') {
+    const c = e.serverResponseCode.trim().toUpperCase();
+    if (RESPONSE_CODE_RE.test(c)) return c;
+  }
+  const n = Number(e.responseCode);
+  if (Number.isInteger(n) && n >= 200 && n <= 599) return String(n);
+  return null;
+}
+
+/** A failed login the server may accept later: IMAP NO [UNAVAILABLE] …, ETHROTTLE, SMTP EAUTH with a 4xx status. */
+function isTransientAuth(e, code) {
+  if (code === 'ETHROTTLE') return true;
+  const rc = responseCodeOf(e);
+  if (rc && TRANSIENT_AUTH_CODES.has(rc)) return true;
+  const n = Number(e && e.responseCode);
+  return code === 'EAUTH' && Number.isInteger(n) && n >= 400 && n < 500;
+}
+
 /**
  * An error of imapflow / nodemailer → MailError with the contract's codes:
  * ERR_MAIL_AUTH (login refused, serverText), ERR_MAIL_NET (unreachable,
- * timeout, TLS), ERR_MAIL_REJECTED (SMTP refused the mail, serverText),
- * ERR_MAIL_PROTOCOL (anything else the server answered).
+ * timeout, TLS, a login the server could not check right now), ERR_MAIL_REJECTED
+ * (SMTP refused the mail, serverText), ERR_MAIL_PROTOCOL (anything else the
+ * server answered). With `responseCode` where the server sent one: the IMAP
+ * response code (e.g. 'UNAVAILABLE', 'AUTHENTICATIONFAILED') or the SMTP
+ * status ('454', '535') — only the code, never the server's text.
  */
 function mapError(e, secrets) {
   if (e instanceof MailError) return e;
   const code = String((e && e.code) || '');
   const text = serverText((e && (e.responseText || e.response || e.serverResponseCode)) || '', secrets);
+  const rc = responseCodeOf(e);
+  const withRc = (o) => (rc ? Object.assign(o || {}, { responseCode: rc }) : o);
   if ((e && e.authenticationFailed) || code === 'EAUTH' || code === 'ENOAUTH' || code === 'EOAUTH2' || code === 'AUTHENTICATIONFAILED') {
-    return new MailError('ERR_MAIL_AUTH', 'the server refused the login', { serverText: text });
+    if (isTransientAuth(e, code)) {
+      // the server could not check the login right now (RFC 5530 UNAVAILABLE …, SMTP 4xx):
+      // not a refusal of the credentials — the plugin may try again later
+      return new MailError('ERR_MAIL_NET', 'the server cannot check the login right now', withRc({ serverText: text }));
+    }
+    return new MailError('ERR_MAIL_AUTH', 'the server refused the login', withRc({ serverText: text }));
+  }
+  if (code === 'ETHROTTLE') {
+    return new MailError('ERR_MAIL_NET', 'the server is throttling the connection', withRc(text ? { serverText: text } : null));
   }
   if (isTlsError(e) || NET_CODES.has(code)) {
     const what = isTlsError(e) ? 'tls' : 'net';
     return new MailError('ERR_MAIL_NET', serverText(`${what === 'tls' ? 'TLS: ' : ''}${(e && e.message) || code}`, secrets) || 'the server is not reachable');
   }
   if (code === 'EENVELOPE' || code === 'EMESSAGE' || (e && Number(e.responseCode) >= 500 && Number(e.responseCode) < 600)) {
-    return new MailError('ERR_MAIL_REJECTED', 'the server refused the message', { serverText: text });
+    return new MailError('ERR_MAIL_REJECTED', 'the server refused the message', withRc({ serverText: text }));
   }
-  return new MailError('ERR_MAIL_PROTOCOL', serverText((e && e.message) || 'mail server error', secrets) || 'mail server error', text ? { serverText: text } : null);
+  return new MailError('ERR_MAIL_PROTOCOL', serverText((e && e.message) || 'mail server error', secrets) || 'mail server error', withRc(text ? { serverText: text } : null));
 }
 
-module.exports = { PORTS, MailError, fail, need, endpoint, connectPort, tlsOptions, serverText, mapError, isTlsError, _setTestSeams, MIN_TLS };
+module.exports = { PORTS, MailError, fail, need, endpoint, connectPort, tlsOptions, serverText, mapError, responseCodeOf, isTlsError, _setTestSeams, MIN_TLS };
