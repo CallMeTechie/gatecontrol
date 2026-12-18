@@ -21,7 +21,8 @@ jobs:
     name: Release needed?
     runs-on: ubuntu-latest
     outputs:
-      release: ${{ steps.check.outputs.release }}
+      release: ${{ steps.open.outputs.release }}
+      releasable: ${{ steps.check.outputs.release }}
     steps:
       - name: Check commit type
         id: check
@@ -42,6 +43,36 @@ jobs:
           fi
           echo "release=$RELEASE" >> "$GITHUB_OUTPUT"
           echo "First line: $FIRST_LINE -> release=$RELEASE"
+
+      # A version that master already names but that has no tag or no GitHub
+      # release (a run broke off between the bump push and the release) must be
+      # finished by the next push, whatever its commit type — a ci/docs/chore
+      # commit included. The release job then adopts or resumes it
+      # (scripts/release-state.js) and skips the commit itself.
+      - name: Unfinished version on master?
+        id: open
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASABLE: ${{ steps.check.outputs.release }}
+        run: |
+          set -euo pipefail
+          VERSION=$(gh api "repos/$GITHUB_REPOSITORY/contents/package.json?ref=master" \
+            -H 'Accept: application/vnd.github.raw+json' | jq -r .version)
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::no version on master: $VERSION"; exit 1; }
+          OPEN=false
+          for path in "git/ref/tags/v$VERSION" "releases/tags/v$VERSION"; do
+            # only "not found" means open; any other error stops the run
+            if ! err=$(gh api "repos/$GITHUB_REPOSITORY/$path" --silent 2>&1); then
+              if [[ "$err" == *"HTTP 404"* ]]; then OPEN=true; else echo "$err"; exit 1; fi
+            fi
+          done
+          RELEASE=$RELEASABLE
+          if [ "$OPEN" = true ]; then
+            RELEASE=true
+            echo "::notice::v$VERSION on master has no tag or no GitHub release - the release job finishes it"
+          fi
+          echo "release=$RELEASE" >> "$GITHUB_OUTPUT"
+          echo "master v$VERSION open=$OPEN, commit releasable=$RELEASABLE -> release=$RELEASE"
 
   security-gate:
     name: Security Gate
@@ -80,10 +111,22 @@ jobs:
           NODE_ENV: test
 
   release:
+    name: release (pass ${{ matrix.pass }})
     needs: [decide, test, security-gate]
     runs-on: ubuntu-latest
-    # decide skips ci/docs/test/style/chore commits, incl. our own version bump (no loop)
+    # decide skips ci/docs/test/style/chore commits, incl. our own version bump
+    # (no loop), unless a version on master is unfinished
     if: needs.decide.outputs.release == 'true'
+    # One pass does one thing (scripts/release-state.js). Two passes, one after
+    # the other: pass 1 finishes an unfinished version (adopt/resume) or makes
+    # the normal release; pass 2 sees the new state and releases the pushed
+    # commit if it is releasable and not shipped yet — otherwise it skips. In a
+    # normal run pass 2 always skips (the bump of pass 1 follows the commit).
+    strategy:
+      max-parallel: 1
+      fail-fast: true
+      matrix:
+        pass: [1, 2]
 
     steps:
       # The current master, not the pushed commit: runs are serialized by the
@@ -130,19 +173,22 @@ jobs:
         env:
           TAG: ${{ steps.bump.outputs.tag }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASABLE: ${{ needs.decide.outputs.releasable }}
         run: |
-          # release: normal run. resume: a version bump after this commit and
-          # its tag exist but no GitHub release (a re-run after a failure behind
-          # the tag push) -> build the image and the release for that tag.
-          # skip: already released. Logic in scripts/release-state.js
+          # release: normal run. resume: a version's tag exists but no GitHub
+          # release (failure behind the tag push) -> build the image and the
+          # release for that tag. adopt: a bump commit is on master without tag
+          # and release (failure between bump push and tag push) -> build from
+          # exactly that commit, tag it, release it; no new bump. skip: already
+          # released or nothing to do. Logic in scripts/release-state.js
           # (tests/release_state.test.js).
           node scripts/release-state.js "$TAG"
 
-      - name: Check out the existing tag (resume)
-        if: steps.state.outputs.mode == 'resume'
+      - name: Check out the version to finish (resume/adopt)
+        if: steps.state.outputs.mode == 'resume' || steps.state.outputs.mode == 'adopt'
         env:
-          TAG: ${{ steps.state.outputs.tag }}
-        run: git checkout --detach "refs/tags/$TAG"
+          SHA: ${{ steps.state.outputs.sha }}
+        run: git checkout --detach "$SHA"
 
       - name: Update version in package.json
         if: steps.state.outputs.mode == 'release'
@@ -255,6 +301,19 @@ jobs:
           sum deploy/setup.sh setup.sh
           sum .env.example default.env.example
           sum update.sh update.sh
+
+      # adopt: tag the adopted bump commit only now that image and release
+      # files are built — until then "no tag" keeps the version adoptable.
+      - name: Tag the adopted bump commit (adopt)
+        if: steps.state.outputs.mode == 'adopt'
+        env:
+          TAG: ${{ steps.state.outputs.tag }}
+          SHA: ${{ steps.state.outputs.sha }}
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor "$SHA" origin/master || { echo "::error::$SHA is not on master"; exit 1; }
+          git tag "$TAG" "$SHA"
+          git push origin "refs/tags/$TAG"
 
       - name: Create GitHub Release
         if: steps.state.outputs.mode != 'skip'
