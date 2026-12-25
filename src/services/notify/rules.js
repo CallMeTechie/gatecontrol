@@ -66,6 +66,8 @@ const CORE_DEFAULTS = {
   house_volume: { priority: 'normal' },
   // „Zigbee-Funk“ (topic radio): normal — a lamp gone is no alarm
   zigbee_device: { priority: 'normal' },
+  // a weak radio link (short drop-outs every day at the same time): lower than a device gone
+  zigbee_weak: { priority: 'info' },
   zigbee_service: { priority: 'normal' },
   zigbee_channel: { priority: 'normal' },
 };

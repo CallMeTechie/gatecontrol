@@ -1087,7 +1087,11 @@ Benachrichtigungen › Regeln einstellbar:
 
 - Gerät nicht mehr gesehen – Router nach 1 Stunde, Batteriegeräte nach dem Doppelten
   ihres üblichen Meldeabstands (mindestens 25 Stunden).
-- Router ist täglich zur gleichen Zeit weg („Wandschalter?“) – einmal, nicht jeden Tag.
+- Router ist täglich zur gleichen Zeit lange weg („Wandschalter?“) – einmal, nicht jeden Tag;
+  nach 7 Tagen ohne diesen Befund wieder. Kurze Aussetzer täglich zur gleichen Zeit (oder weg,
+  während andere Router im selben Raum erreichbar waren) melden sich milder als „Router mit
+  täglichen Aussetzern“ – eher eine schwache Funkverbindung. Ein Gerät gilt erst nach 10 Minuten
+  am Stück als weg; WLAN-Scan, Sicherung und Neustarts des Gateways zählen nicht mit.
 - deCONZ ist neu gestartet oder das Funkmodul war getrennt.
 - Unterspannung am Pi.
 - Nach einem Kanalwechsel: Geräte, die nicht gefolgt sind (nach 30 Minuten und nach

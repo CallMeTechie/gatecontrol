@@ -13,7 +13,7 @@ const PRIORITY_RANK = { info: 0, normal: 1, high: 2, critical: 3 };
 // `alarm` (Hausalarm, docs/feature-wlan-guard.md): the WLAN guard of the gateways — not admin-only, so the
 // rule can add household members; never routed into a chat.
 // `radio` („Zigbee-Funk“, services/zigbeeDiag.js): the Zigbee network of the gateways — devices gone, a router gone every
-// day at the same time, deCONZ restarted, undervoltage, devices that did not follow a change of the channel; admins only.
+// day at the same time (or dropping out briefly: a weak radio link), deCONZ restarted, undervoltage, devices that did not follow a change of the channel; admins only.
 const CORE_TOPICS = ['security', 'devices', 'services', 'system', 'network', 'alarm', 'radio', 'admin_notice'];
 const ADMIN_ONLY_TOPICS = new Set(['security', 'system', 'network', 'radio']);
 const LOCKED_TOPICS = new Set(['admin_notice']);

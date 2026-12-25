@@ -39,7 +39,8 @@ function translate(lang, key, params) {
 
   if (params) {
     for (const [k, v] of Object.entries(params)) {
-      text = text.replace(new RegExp(`\\{\\{${k}\\}\\}`, 'g'), v);
+      // a function: a value with „$&“ or „$1“ (a device name, a room) is put in as it is
+      text = text.replace(new RegExp(`\\{\\{${k}\\}\\}`, 'g'), () => String(v));
     }
   }
 

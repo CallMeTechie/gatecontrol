@@ -1045,7 +1045,11 @@ under Notifications › Rules:
 
 - Device not seen any more – routers after 1 hour, battery devices after twice their
   usual interval (at least 25 hours).
-- A router is gone every day at the same time (“wall switch?”) – once, not every day.
+- A router is gone for long every day at the same time (“wall switch?”) – once, not every
+  day; again after 7 days without this finding. Short drop-outs every day at the same time
+  (or gone while other routers in the same room were reachable) come as the milder “Router
+  drops out every day” – more likely a weak radio link. A device counts as gone only after
+  10 minutes in a row; the gateway's own Wi-Fi scan, backup and restarts do not count.
 - deCONZ restarted or the radio module was disconnected.
 - Undervoltage at the Pi.
 - After a change of the channel: devices that did not follow (after 30 minutes and after

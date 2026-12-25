@@ -85,7 +85,7 @@ const ROUTE_FOR_EVENT = {
   uplink_state: 'gateways', uplink_backup: 'gateways',
   dhcp_alarm: 'gateways', dhcp_warn: 'gateways', dhcp_state: 'gateways', dhcp_ha: 'gateways',
   house_state: 'gateways', house_router: 'gateways', house_volume: 'gateways',
-  zigbee_device: 'gateways', zigbee_service: 'gateways', zigbee_channel: 'gateways',
+  zigbee_device: 'gateways', zigbee_weak: 'gateways', zigbee_service: 'gateways', zigbee_channel: 'gateways',
 };
 const ALARM_EVENTS = new Set(['gateway_state', 'route_state', 'resources', 'ups_state', 'dns_filter']);
 
@@ -139,6 +139,7 @@ function coreContext(type, details) {
   else if (type === 'house_volume' && num(d.home)) collapseKey = `house-volume:${num(d.home)}`;
   // „Zigbee-Funk“: per gateway and kind (devices, deCONZ / power, channel)
   else if ((type === 'zigbee_device_gone' || type === 'zigbee_router_nightly') && peerId) collapseKey = `zigbee-${type === 'zigbee_device_gone' ? 'gone' : 'nightly'}:${peerId}`;
+  else if (type === 'zigbee_router_flaky' && peerId) collapseKey = `zigbee-flaky:${peerId}`;
   else if ((type === 'zigbee_deconz_restarted' || type === 'zigbee_undervoltage') && peerId) collapseKey = `zigbee-${type === 'zigbee_undervoltage' ? 'power' : 'deconz'}:${peerId}`;
   else if (type.startsWith('zigbee_channel_') && peerId) collapseKey = `zigbee-channel:${peerId}`;
   else if (type.startsWith('dhcp_') && peerId) collapseKey = `dhcp-${/^[a-z]{1,10}$/.test(String(d.dhcpKey || '')) ? d.dhcpKey : 'state'}:${peerId}`;
@@ -255,11 +256,12 @@ function coreFacts(lang, type, details, ctx) {
       return [f('charge', Number.isFinite(c) ? `${Math.round(c)} %` : null),
         f('runtime', Number.isFinite(Number(d.runtime_min)) && d.runtime_min !== null ? text.t(lang, 'push.fact.minutes', { count: String(Math.round(Number(d.runtime_min))) }) : null)].filter(Boolean);
     }
-    // „Zigbee-Funk“: the devices by name, the gateway, the channel
+    // „Zigbee-Funk“: the device(s) by name, the gateway, the channel, from … to
     if (type.startsWith('zigbee_')) {
-      const names = Array.isArray(d.names) ? d.names.filter((x) => typeof x === 'string').slice(0, 6).map((x) => sanitize.line(x, 48)).join(', ') : null;
-      return [f('zigbee_devices', names || null), f('zigbee_gateway', ctx.name), f('zigbee_channel', num(d.channel)),
-        f('zigbee_from', type === 'zigbee_router_nightly' && typeof d.from === 'string' && /^\d{2}:\d{2}$/.test(d.from) ? d.from : null)].filter(Boolean);
+      const z = zigbeeValues(d);
+      const daily = type === 'zigbee_router_nightly' || type === 'zigbee_router_flaky';
+      return [f(z.count === 1 ? 'zigbee_device' : 'zigbee_devices', z.names || null), f('zigbee_gateway', ctx.name), f('zigbee_channel', num(d.channel)),
+        f('zigbee_from', daily ? z.from : null), f('zigbee_to', daily ? z.to : null)].filter(Boolean);
     }
     if (type === 'cert_expiring' || type === 'tls_expiring') {
       const days = Number(d.days_left != null ? d.days_left : d.days);
@@ -269,6 +271,52 @@ function coreFacts(lang, type, details, ctx) {
     logger.debug({ err: err.message, type }, 'notify: facts unavailable');
   }
   return [];
+}
+
+const HHMM_RE = /^\d{2}:\d{2}$/;
+
+/** The values of a „Zigbee-Funk“ notice (activity details): names (at most 6, then „…“), their count, from, to. */
+function zigbeeValues(d) {
+  const all = Array.isArray(d.names) ? d.names.filter((x) => typeof x === 'string' && x.trim()) : [];
+  const names = all.slice(0, 6).map((x) => sanitize.line(x, 48)).join(', ') + (all.length > 6 ? ', …' : '');
+  const devices = Array.isArray(d.devices) ? d.devices.length : 0;
+  return {
+    names: names || null,
+    count: all.length || devices,
+    from: typeof d.from === 'string' && HHMM_RE.test(d.from) ? d.from : null,
+    to: typeof d.to === 'string' && HHMM_RE.test(d.to) ? d.to : null,
+  };
+}
+
+/**
+ * The text of a core event in the server language: push.body.<type> (with a variant for one device „_one“ and for the
+ * reason of a „Zigbee-Funk“ notice) filled with the values of its details; null when the type has no own text.
+ */
+function coreBody(lang, type, details, ctx) {
+  const d = details && typeof details === 'object' ? details : {};
+  const base = `push.body.${type}`;
+  if (!type.startsWith('zigbee_')) return text.has(lang, base) ? text.t(lang, base) : null;
+  const z = zigbeeValues(d);
+  const dash = '–';
+  const reason = typeof d.reason === 'string' && /^[a-z0-9_]{1,40}$/.test(d.reason) ? d.reason : null;
+  const params = {
+    names: z.names || dash,
+    count: String(z.count || 0),
+    gateway: ctx.name || dash,
+    from: z.from || dash,
+    to: z.to || dash,
+    minutes: Number.isSafeInteger(d.minutes) && d.minutes > 0 ? String(d.minutes) : dash,
+    room: typeof d.room === 'string' && d.room ? sanitize.line(d.room, 40) : dash,
+    channel: num(d.channel) ? String(num(d.channel)) : dash,
+    reason: reason ? (text.has(lang, `push.zigbee.reason.${reason}`) ? text.t(lang, `push.zigbee.reason.${reason}`) : reason) : dash,
+  };
+  // the variant: the room check (router_weak_daily), deCONZ lost the radio module; then one device or several
+  let key = base;
+  if (type === 'zigbee_router_flaky' && d.finding === 'router_weak_daily' && d.room) key += '_room';
+  if (type === 'zigbee_deconz_restarted' && (reason === 'rf_lost' || reason === 'auto_reconnect')) key += '_rf';
+  if (z.count === 1 && text.has(lang, `${key}_one`)) key += '_one';
+  if (!text.has(lang, key)) key = base;
+  return text.has(lang, key) ? text.t(lang, key, params) : null;
 }
 
 function coreData(lang, eventId, alarm, facts = null) {
@@ -299,8 +347,11 @@ function emitActivity(type, message, opts = {}) {
   const lang = text.serverLang();
   const title = coreTitle(lang, type, ctx.name) || sanitize.title(message) || type;
   // A type may bring its own text in the server language (push.body.<type>,
-  // e.g. where to look in the admin UI); otherwise the activity message.
-  const body = sanitize.body(text.has(lang, `push.body.${type}`) ? text.t(lang, `push.body.${type}`) : message);
+  // e.g. where to look in the admin UI; „Zigbee-Funk“ with the values of its
+  // details); otherwise the activity message.
+  let own = null;
+  try { own = coreBody(lang, type, opts.details, ctx); } catch (err) { logger.debug({ err: err.message, type }, 'notify: own text unavailable'); }
+  const body = sanitize.body(own || message);
   if (WLAN_EVENTS.has(ev.eventId)) return wlanAlarm({ type, ev, rule, ctx, lang, title, body, details: opts.details });
   if (UPLINK_EVENTS.has(ev.eventId)) return uplinkNotice({ type, ev, rule, ctx, lang, title, body, details: opts.details });
   if (rules.RECOVERY_TYPES.has(type)) return recover({ type, ev, rule, ctx, lang, title, body });
@@ -947,5 +998,5 @@ function _resetForTest() { lastEmit.clear(); }
 module.exports = {
   emitActivity, webhookAllowed, publish, claimMail, sweepEmail, releaseHeld, tick, revoke, emitPlugin,
   sendManual, sendTest, resend, onAck, markRead, syncRead, topicsForUser, writeDelivery, pushRows, licensed,
-  coreContext, coreTitle, coreFacts, sendMailNow, deliverLate, wlanUpdate, updateOpen, _resetForTest,
+  coreContext, coreTitle, coreFacts, coreBody, sendMailNow, deliverLate, wlanUpdate, updateOpen, _resetForTest,
 };

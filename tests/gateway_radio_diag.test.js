@@ -492,6 +492,162 @@ describe('notices of the topic „Zigbee-Funk“', () => {
   });
 });
 
+describe('the fix of the daily pattern: room check, notices that are not locked for good, texts with values', () => {
+  const g = () => ({ id: gw.peer.id, name: 'Pi Funk' });
+  beforeEach(() => { settingsSet('zigbee_diag_notice_' + gw.peer.id, 'null'); });
+  // 7 days: gone 22:00–06:00 ('0') or always there ('1')
+  const hist = (gone) => { let s = ''; for (let d = 0; d < 7; d += 1) for (let h = 0; h < 24; h += 1) s += gone && (h >= 22 || h < 6) ? '0' : '1'; return s; };
+  const withRooms = (findings, rooms, histories) => {
+    const d = zd.cleanDiag(diagAnswer({ score: 58, findings, devices: [
+      { mac: LAMP1, name: 'Lampe 1', kind: 'router', power: 'mains', reachable: true, state: 'bad', reasons: ['router_nightly'], history: histories[LAMP1] },
+      { mac: LAMP2, name: 'Lampe 2', kind: 'router', power: 'mains', reachable: true, state: 'ok', reasons: [], history: histories[LAMP2] },
+      { mac: KITCHEN, name: 'Küchenlicht', kind: 'router', power: 'mains', reachable: true, state: 'ok', reasons: [], history: histories[KITCHEN] },
+    ] }));
+    for (const x of d.devices) x.room = rooms[x.mac] || null;
+    return d;
+  };
+  const nightlyOf1 = () => [{ id: 'router_nightly:' + LAMP1, code: 'router_nightly', severity: 'bad', devices: [LAMP1], params: { from: '22:00', to: '06:00', days: 7, minutes: 480 } }];
+
+  it('an older gateway: no short24h, no minutes; a newer one: both pass', () => {
+    const d = zd.cleanDiag(diagAnswer());
+    assert.equal(d.devices.find((x) => x.mac === LAMP1).short24h, null);
+    const n = zd.cleanDiag(diagAnswer({ findings: [{ id: 'f', code: 'router_flaky_daily', severity: 'warn', devices: [LAMP1], params: { from: '03:00', to: '03:03', days: 7, minutes: 3 } }],
+      devices: [{ mac: LAMP1, kind: 'router', short24h: 4, history: hist(false) }] }));
+    assert.equal(n.devices[0].short24h, 4);
+    assert.deepEqual(n.findings[0].params, { from: '03:00', to: '03:03', days: 7, minutes: 3 });
+  });
+
+  it('room check: another router of the room reachable while it was gone → weak radio link (warn), score and state follow', () => {
+    const d = withRooms(nightlyOf1(), { [LAMP1]: 'Wohnzimmer', [LAMP2]: 'Wohnzimmer', [KITCHEN]: 'Küche' }, { [LAMP1]: hist(true), [LAMP2]: hist(false), [KITCHEN]: hist(false) });
+    assert.equal(zd.roomCheck(d), 1);
+    const f = d.findings.find((x) => x.devices.includes(LAMP1));
+    assert.deepEqual([f.code, f.severity, f.params.room, f.params.to, f.id], ['router_weak_daily', 'warn', 'Wohnzimmer', '06:00', 'router_weak_daily:' + LAMP1]);
+    assert.equal(d.score, 58 + 11);
+    const dev = d.devices.find((x) => x.mac === LAMP1);
+    assert.deepEqual([dev.state, dev.reasons], ['warn', ['router_weak_daily']]);
+    // the other router was gone too (same switch?), only one in another room, no rooms: stays router_nightly
+    const same = withRooms(nightlyOf1(), { [LAMP1]: 'Wohnzimmer', [LAMP2]: 'Wohnzimmer' }, { [LAMP1]: hist(true), [LAMP2]: hist(true), [KITCHEN]: hist(false) });
+    assert.equal(zd.roomCheck(same), 0);
+    assert.equal(same.score, 58);
+    const other = withRooms(nightlyOf1(), { [LAMP1]: 'Wohnzimmer', [KITCHEN]: 'Küche' }, { [LAMP1]: hist(true), [LAMP2]: hist(false), [KITCHEN]: hist(false) });
+    assert.equal(zd.roomCheck(other), 0);
+    const none = withRooms(nightlyOf1(), {}, { [LAMP1]: hist(true), [LAMP2]: hist(false), [KITCHEN]: hist(false) });
+    assert.equal(zd.roomCheck(none), 0);
+    // too few hours known of the other router
+    assert.equal(zd.upWhileDown(hist(true), '-'.repeat(165) + '111'), false);
+    assert.equal(zd.upWhileDown(hist(true), hist(false)), true);
+  });
+
+  it('room check in the tab (plugin rooms): the finding the tab shows', async () => {
+    answers['/api/radio/zigbee/diag'] = { status: 200, body: { diag: diagAnswer({ score: 58, findings: nightlyOf1(), devices: [
+      { mac: LAMP1, name: 'Lampe 1', kind: 'router', power: 'mains', reachable: true, state: 'bad', reasons: ['router_nightly'], history: hist(true) },
+      { mac: LAMP2, name: 'Lampe 2', kind: 'router', power: 'mains', reachable: true, state: 'ok', reasons: [], history: hist(false) },
+    ] }) } };
+    const registry = require('../src/services/plugins/registry');
+    const runtime = require('../src/services/plugins/runtime');
+    const keep = { get: registry.get, info: runtime.info, call: runtime.call };
+    registry.get = (id) => (id === 'gatecontrol-smarthome' ? { id } : keep.get(id));
+    runtime.info = () => ({ state: 'running' });
+    runtime.call = async () => ({ devices: [{ mac: LAMP1, room: 'Wohnzimmer' }, { mac: LAMP2, room: 'Wohnzimmer' }] });
+    try {
+      const d = (await admin('post', '/radio/zigbee/diag').send({}).expect(200)).body.diag;
+      assert.deepEqual(d.findings.map((f) => f.code), ['router_weak_daily']);
+      assert.equal(d.score, 69);
+      assert.equal(d.grade, 'fair');
+      assert.equal(lastActivity('zigbee_router_flaky').event_type, 'zigbee_router_flaky', 'the notice of the tab: the milder one');
+      assert.equal(JSON.parse(lastActivity('zigbee_router_flaky').details).room, 'Wohnzimmer');
+    } finally { Object.assign(registry, { get: keep.get }); Object.assign(runtime, { info: keep.info, call: keep.call }); }
+  });
+
+  it('notices: the milder one once, a later wall switch again; the lock ends after 7 days without the finding; the old list is kept', () => {
+    const flaky = zd.cleanDiag(diagAnswer({ findings: [{ id: 'f', code: 'router_flaky_daily', severity: 'warn', devices: [LAMP1], params: { from: '03:00', to: '03:03', days: 5, minutes: 3 } }] }));
+    const nightly = zd.cleanDiag(diagAnswer({ findings: [{ id: 'n', code: 'router_nightly', severity: 'bad', devices: [LAMP1], params: { from: '22:30', to: '06:10', days: 7, minutes: 460 } }] }));
+    const empty = zd.cleanDiag(diagAnswer({ findings: [] }));
+    assert.deepEqual(zd.noticeFromDiag(g(), flaky), ['zigbee_router_flaky']);
+    const det = JSON.parse(lastActivity('zigbee_router_flaky').details);
+    assert.deepEqual([det.names, det.from, det.to, det.minutes, det.finding], [['Lampe 1'], '03:00', '03:03', 3, 'router_flaky_daily']);
+    assert.equal(lastActivity('zigbee_router_flaky').severity, 'info');
+    assert.deepEqual(zd.noticeFromDiag(g(), flaky), [], 'once');
+    assert.deepEqual(zd.noticeFromDiag(g(), nightly), ['zigbee_router_nightly'], 'a wall switch after all: news');
+    assert.deepEqual(zd.noticeFromDiag(g(), flaky), [], 'back to the milder one: no news');
+    assert.deepEqual(zd.noticeFromDiag(g(), nightly), []);
+    // 6 days without the finding: still locked; 7 days: free again
+    const key = 'zigbee_diag_notice_' + gw.peer.id;
+    const age = (days) => { const st = JSON.parse(settingsGet(key)); st.daily[LAMP1].s = Date.now() - days * 24 * 3600e3; settingsSet(key, JSON.stringify(st)); };
+    age(6);
+    assert.deepEqual(zd.noticeFromDiag(g(), empty), []);
+    assert.ok(JSON.parse(settingsGet(key)).daily[LAMP1], 'kept');
+    age(7);
+    zd.noticeFromDiag(g(), empty);
+    assert.equal(JSON.parse(settingsGet(key)).daily[LAMP1], undefined, 'released');
+    assert.deepEqual(zd.noticeFromDiag(g(), nightly), ['zigbee_router_nightly']);
+    // the state of the version before: a list, locked as a wall switch from now on
+    settingsSet(key, JSON.stringify({ nightly: [LAMP1], restartLast: 0 }));
+    assert.deepEqual(zd.noticeFromDiag(g(), nightly), []);
+    const st = JSON.parse(settingsGet(key));
+    assert.equal(st.nightly, undefined);
+    assert.equal(st.daily[LAMP1].t, 'nightly');
+  });
+
+  it('the catalogue: the milder notice has its own row (topic radio, priority info) and collapse key', () => {
+    const rules = require('../src/services/notify/rules');
+    assert.deepEqual(rules.eventForType('zigbee_router_flaky'), { eventId: 'zigbee_weak', group: 'radio', topic: 'radio' });
+    const rule = rules.get('zigbee_weak');
+    assert.deepEqual([rule.enabled, rule.ch_app, rule.recipients.admins, rule.priority], [true, true, true, 'info']);
+    assert.equal(rules.get('zigbee_device').priority, 'normal');
+    const hub = require('../src/services/notify/hub');
+    assert.equal(hub.coreContext('zigbee_router_flaky', { peer_id: gw.peer.id, peer_name: 'Pi Funk' }).collapseKey, 'zigbee-flaky:' + gw.peer.id);
+  });
+
+  it('texts: push.body.<type> with the values (DE/EN, one device or several), facts device/devices and until', () => {
+    const hub = require('../src/services/notify/hub');
+    const ctx = { name: 'Pi Funk', peerId: gw.peer.id };
+    const one = { names: ['Lampe 1'], devices: [LAMP1], from: '22:30', to: '06:10' };
+    const two = { names: ['Lampe 1', 'Lampe 2'], devices: [LAMP1, LAMP2], from: '22:30', to: '06:10' };
+    assert.equal(hub.coreBody('de', 'zigbee_router_nightly', one, ctx), 'Der Router Lampe 1 am Gateway „Pi Funk“ ist jeden Tag ab etwa 22:30 bis etwa 06:10 nicht erreichbar. Hängt er an einem Wandschalter?');
+    assert.equal(hub.coreBody('de', 'zigbee_router_nightly', two, ctx), 'Die Router Lampe 1, Lampe 2 am Gateway „Pi Funk“ sind jeden Tag ab etwa 22:30 bis etwa 06:10 nicht erreichbar. Hängen sie an einem Wandschalter?');
+    assert.equal(hub.coreBody('en', 'zigbee_router_nightly', one, ctx), 'The router Lampe 1 on gateway “Pi Funk” is unreachable every day from about 22:30 until about 06:10. Is it on a wall switch?');
+    assert.match(hub.coreBody('de', 'zigbee_router_flaky', { ...one, from: '03:00', to: '03:03', finding: 'router_flaky_daily' }, ctx), /^Der Router Lampe 1 .* gegen 03:00 kurze Aussetzer \(bis etwa 03:03\)/);
+    assert.match(hub.coreBody('de', 'zigbee_router_flaky', { ...two, finding: 'router_weak_daily', room: 'Wohnzimmer' }, ctx), /^Die Router .* im Raum „Wohnzimmer“ aber schon/);
+    assert.match(hub.coreBody('en', 'zigbee_router_flaky', { ...one, finding: 'router_weak_daily', room: 'Wohnzimmer' }, ctx), /^The router Lampe 1 .* in the room “Wohnzimmer” are not/);
+    assert.equal(hub.coreBody('de', 'zigbee_device_gone', one, ctx), 'Lampe 1 am Gateway „Pi Funk“ hat sich nicht mehr gemeldet.');
+    assert.equal(hub.coreBody('de', 'zigbee_deconz_restarted', { reason: 'rf_lost' }, ctx), 'deCONZ am Gateway „Pi Funk“ hatte die Verbindung zum Funkmodul verloren und wurde neu gestartet.');
+    assert.equal(hub.coreBody('en', 'zigbee_deconz_restarted', { reason: 'exit' }, ctx), 'deCONZ on gateway “Pi Funk” started again.');
+    assert.match(hub.coreBody('de', 'zigbee_undervoltage', { count: 4, now: true }, ctx), /^Das Gateway „Pi Funk“ meldet Unterspannung/);
+    assert.equal(hub.coreBody('de', 'zigbee_channel_missing', { ...two, channel: 25 }, ctx), '2 Zigbee-Geräte am Gateway „Pi Funk“ sind dem Wechsel auf Kanal 25 nicht gefolgt: Lampe 1, Lampe 2.');
+    assert.equal(hub.coreBody('de', 'zigbee_channel_skipped', { channel: 20, reason: 'alarm_armed' }, ctx), 'Der geplante Wechsel des Zigbee-Kanals auf 20 am Gateway „Pi Funk“ lief nicht (Hausalarm scharf). Bitte neu planen.');
+    assert.match(hub.coreBody('en', 'zigbee_channel_skipped', { channel: 20, reason: 'some_code' }, ctx), /\(some_code\)/);
+    // missing values: a dash, never {{to}}; special characters of a name stay as they are
+    assert.doesNotMatch(hub.coreBody('de', 'zigbee_router_nightly', { names: ['$& $1 Lampe'], devices: [LAMP1] }, ctx), /\{\{|undefined/);
+    assert.match(hub.coreBody('de', 'zigbee_router_nightly', { names: ['$& $1 Lampe'], devices: [LAMP1] }, ctx), /Router \$& \$1 Lampe .* ab etwa – bis etwa –/);
+    // more than 6 names: cut with …
+    const many = { names: ['a', 'b', 'c', 'd', 'e', 'f', 'g'], devices: [] };
+    assert.match(hub.coreBody('de', 'zigbee_device_gone', many, ctx), /^a, b, c, d, e, f, … am Gateway/);
+    // facts: Gerät / Geräte, ab / bis
+    const facts = (lang, type, d) => hub.coreFacts(lang, type, d, ctx).map((x) => `${x.label}=${x.value}`);
+    assert.deepEqual(facts('de', 'zigbee_router_nightly', one), ['Gerät=Lampe 1', 'Gateway=Pi Funk', 'ab=22:30', 'bis=06:10']);
+    assert.deepEqual(facts('de', 'zigbee_router_flaky', two), ['Geräte=Lampe 1, Lampe 2', 'Gateway=Pi Funk', 'ab=22:30', 'bis=06:10']);
+    assert.deepEqual(facts('en', 'zigbee_device_gone', one), ['Device=Lampe 1', 'Gateway=Pi Funk']);
+    assert.deepEqual(facts('en', 'zigbee_channel_missing', { ...two, channel: 25 }), ['Devices=Lampe 1, Lampe 2', 'Gateway=Pi Funk', 'Channel=25']);
+    assert.ok(!facts('de', 'zigbee_device_gone', one).some((x) => x.startsWith('ab=')), 'from/until only for the daily ones');
+  });
+
+  it('a notice through the activity log: the notification carries the text in the server language with the values', () => {
+    settingsSet('zigbee_diag_notice_' + gw.peer.id, 'null');
+    const d = zd.cleanDiag(diagAnswer({ findings: [{ id: 'f', code: 'router_flaky_daily', severity: 'warn', devices: [LAMP1, LAMP2], params: { from: '03:00', to: '03:05', days: 6, minutes: 4 } }] }));
+    zd.noticeFromDiag(g(), d);
+    const n = db.prepare("SELECT * FROM notifications WHERE event_type = 'zigbee_router_flaky' ORDER BY id DESC LIMIT 1").get();
+    assert.ok(n, 'a notification');
+    assert.equal(n.topic, 'radio');
+    assert.ok(['Router mit täglichen Aussetzern', 'Router drops out every day'].includes(n.title), n.title);
+    assert.match(n.body, /Lampe 1, Lampe 2/);
+    assert.match(n.body, /03:00/);
+    assert.doesNotMatch(n.body, /\{\{/);
+    assert.match(String(n.data || ''), /03:05/);
+    assert.equal(n.collapse_key, 'zigbee-flaky:' + gw.peer.id);
+  });
+});
+
 describe('host API gc.radio.events', () => {
   let hostApi, ctx, adminId;
   const PLUGIN = { id: 'gatecontrol-smarthome', manifest: { id: 'gatecontrol-smarthome', permissions: { radio: true } } };
