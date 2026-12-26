@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.359.4] — 2026-12-26
+
+### Fixes
+- Mitteilungen „Zigbee-Funk“ übersetzt, Raumprüfung und Freigabe nach 7 Tagen (#659)
+
+---
+
 ## [1.359.3] — 2026-12-18
 
 ### Fixes
