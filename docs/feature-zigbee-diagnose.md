@@ -36,13 +36,24 @@ Sperren, Mitteilungen, Minuten-Takt), `src/routes/api/gatewayRadio.js` (Admin-AP
 
 ## Befunde
 
-Vom Gateway: `router_nightly`, `flaps`, `device_gone`, `battery_low`, `battery_flaps`, `wifi_overlap`, `usb3`,
+Vom Gateway: `router_nightly` (täglich zur selben Zeit lange weg, im Mittel ≥ 30 Min.: Wandschalter?),
+`router_flaky_daily` (täglich zur selben Zeit kurze Aussetzer: schwache Funkverbindung?, ab Gateway mit dem Fix des
+Tagesmusters), `flaps`, `device_gone`, `battery_low`, `battery_flaps`, `wifi_overlap`, `usb3`,
 `undervoltage`, `restarts`, `rf_disconnected`, `pi_location`, `backup_restored`, `channel_missing` – je mit
 `severity` (`bad` \| `warn` \| `info`), `devices`, `params` (≤ 8 einfache Werte). Ein unbekannter Code erscheint
 als „Befund „…““ mit seiner Schwere.
 
 Vom Server: `no_router_room` (nur mit Räumen des Plugins: ein Raum mit Batteriegeräten ohne Router mit
-Dauerstrom; ein Router mit `router_nightly` zählt nicht) und `server_chain` (Hinweis des Plugins).
+Dauerstrom; ein Router mit `router_nightly` oder `router_weak_daily` zählt nicht) und `server_chain` (Hinweis des
+Plugins).
+
+**Raumprüfung** (nur der Server kennt die Räume des Plugins, darum hier und nicht am Gateway): Für jeden Befund
+`router_nightly` prüft der Server, ob ein anderer Router mit Dauerstrom im selben Raum in den Stunden, in denen der
+Router weg war (`history` `0`), erreichbar war (`1` in ≥ 80 % und mindestens 4 dieser Stunden). Gilt das für alle
+Router des Befunds, wird daraus `router_weak_daily` (warn, `params.room`): ein Wandschalter hätte den ganzen Raum
+getrennt, eher ist die Funkverbindung schwach. Die Note steigt um den Unterschied der Gewichte (15 − 4), Zustand
+und Grund der Router folgen. Gilt für das Tab und für die Mitteilungen (der 15-Minuten-Takt holt dafür auch Namen
+und Räume des Plugins).
 
 ## Kanalwechsel
 
@@ -58,18 +69,25 @@ Dauerstrom; ein Router mit `router_nightly` zählt nicht) und `server_chain` (Hi
 
 ## Mitteilungen (Thema `radio`, „Zigbee-Funk“)
 
-Nur Administratoren, Regel standardmäßig an (Priorität normal). Der Server fragt `diag` alle 15 Minuten bei
+Nur Administratoren, Regel standardmäßig an (Priorität normal, `zigbee_weak` info). Der Server fragt `diag` alle 15 Minuten bei
 Gateways mit `radio-diag`, die online sind und deren Zigbee läuft; Zustand je Gateway in
 `settings.zigbee_diag_notice_<id>`.
 
 | Zeile | Typen | wann |
 |---|---|---|
 | `zigbee_device` | `zigbee_device_gone` | Befund `device_gone` neu für ein Gerät (Schwellen rechnet das Gateway: Router 1 h, Batterie 2× Meldeabstand, ≥ 25 h); wieder gesehen → beim nächsten Mal erneut |
-| | `zigbee_router_nightly` | Befund `router_nightly`, einmal je Gerät |
+| | `zigbee_router_nightly` | Befund `router_nightly`, einmal je Gerät; erneut, wenn das Gerät 7 Tage ohne Befund war (oder nach einer milderen Mitteilung) |
+| `zigbee_weak` | `zigbee_router_flaky` | Befund `router_flaky_daily` oder `router_weak_daily`, einmal je Gerät; erneut nach 7 Tagen ohne Befund |
 | `zigbee_service` | `zigbee_deconz_restarted` | `restarts.last` neu und jünger als 6 h |
 | | `zigbee_undervoltage` | Zähler steigt (erstes Mal: wenn `now`) |
 | `zigbee_channel` | `zigbee_channel_missing` | nach dem Wechsel: Geräte in `missing`, nach 30 min und nach 24 h |
 | | `zigbee_channel_skipped` | geplanter Wechsel um 03:00 nicht ausführbar |
+
+Texte: `push.type.<Typ>` (Titel) und `push.body.<Typ>` in der Sprache des Servers mit den Werten aus den
+Details der Aktivität (`{{names}}`, `{{gateway}}`, `{{from}}`, `{{to}}`, `{{room}}`, `{{channel}}`, `{{count}}`,
+`{{reason}}`); Varianten `_one` (ein Gerät), `_room` (Raumprüfung) und `_rf` (Funkmodul verloren). Fehlt ein Wert,
+steht „–“. Facts: `Gerät`/`Geräte` je nach Anzahl, `Gateway`, `Kanal`, bei den täglichen `ab`/`bis`. Android und
+Windows zeigen Titel, Text und Facts generisch an.
 
 „Batterie schwach“ bleibt beim Smart-Home-Plugin (`battery_low`) und wird nicht doppelt geschickt.
 

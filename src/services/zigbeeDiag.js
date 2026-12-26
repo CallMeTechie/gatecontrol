@@ -21,8 +21,15 @@
 // Notices (topic radio „Zigbee-Funk“, admins, on by default): every 15 minutes the server asks the diagnosis of
 // gateways with radio-diag (online, Zigbee running) and reports from its findings: device_gone (router after 1 h,
 // battery devices after twice their usual interval, at least 25 h — the gateway works that out), router_nightly
-// (once per device), restarts / rf_disconnected (when restarts.last is new), undervoltage (when its count grows) and,
+// ("Wandschalter?") and the milder router_flaky_daily / router_weak_daily (once per device, again after 7 days without
+// the finding), restarts / rf_disconnected (when restarts.last is new), undervoltage (when its count grows) and,
 // after a change of the channel, the devices that did not follow (after 30 minutes and after 24 hours).
+// The texts of the notices are i18n keys push.body.<type> with the values of the activity details (notify/hub.js).
+//
+// Rooms are known only here (Smart Home plugin), so the server checks router_nightly against the other routers of
+// the same room: were they reachable in the hours the router was gone, a wall switch is unlikely (it would cut the
+// room) — the finding becomes router_weak_daily (warn, "schwache Funkverbindung") and the score moves up by the
+// difference of the weights (bad 15 − warn 4).
 // „Batterie schwach“ comes from the Smart Home plugin already and is not sent again.
 
 const { getDb } = require('../db/connection');
@@ -67,6 +74,13 @@ const NIGHT_MIN = 3 * 60;
 const CHECK_30_MS = 30 * 60 * 1000;
 const CHECK_24_MS = 24 * 3600 * 1000;
 const RECENT_RESTART_MS = 6 * 3600 * 1000;
+// a router gone daily: notified once per device, again after 7 days without the finding
+const DAILY_RELEASE_MS = 7 * 24 * 3600 * 1000;
+const DAILY_KINDS = { router_nightly: 'nightly', router_flaky_daily: 'flaky', router_weak_daily: 'flaky' };
+// the room check: another router of the room reachable in ≥ 80 % (and at least 4) of the hours the router was gone
+const WEAK_UP_SHARE = 0.8;
+const WEAK_MIN_HOURS = 4;
+const WEIGHT_GAIN = 15 - 4;
 const SMARTHOME_PLUGIN = 'gatecontrol-smarthome';
 const ANSWERS = {
   not_running: 'not_running', key_needed: 'not_running', feature_disabled: 'unavailable', busy: 'busy', firmware_update: 'firmware_update',
@@ -172,6 +186,8 @@ function cleanDevice(d) {
     lastSeen: isoOrNull(d.lastSeen),
     reachable: boolOrNull(d.reachable),
     flaps24h: intIn(d.flaps24h, 0, 99999),
+    // short drop-outs (< 10 min) in 24 h — only gateways from the fix of the daily pattern send it
+    short24h: intIn(d.short24h, 0, 99999),
     battery: intIn(d.battery, 0, 100),
     lqi: intIn(d.lqi, 0, 255),
     parent: macOf(d.parent),
@@ -452,7 +468,7 @@ async function pluginInfo(peerId, devices) {
 function serverFindings(diag, info) {
   const out = [];
   const nightly = new Set();
-  for (const f of diag.findings) if (f.code === 'router_nightly') f.devices.forEach((m) => nightly.add(m));
+  for (const f of diag.findings) if (f.code === 'router_nightly' || f.code === 'router_weak_daily') f.devices.forEach((m) => nightly.add(m));
   if (info.rooms) {
     const rooms = new Map();
     for (const d of diag.devices) {
@@ -474,6 +490,74 @@ function serverFindings(diag, info) {
     out.push({ id: 'server_chain:' + x.chain.id, code: 'server_chain', severity: 'warn', devices: [], params: { chain: x.chain.name }, since: null, server: true, path: x.path });
   }
   return out;
+}
+
+/** Was another router of the room reachable (`b`) in the hours `a` was gone? Histories end with the newest hour. */
+function upWhileDown(a, b) {
+  let up = 0;
+  let known = 0;
+  for (let i = 1; i <= Math.min(a.length, b.length); i += 1) {
+    if (a[a.length - i] !== '0') continue;
+    const y = b[b.length - i];
+    if (y === '-') continue;
+    known += 1;
+    if (y === '1') up += 1;
+  }
+  return up >= WEAK_MIN_HOURS && up / known >= WEAK_UP_SHARE;
+}
+
+/**
+ * The room check of router_nightly (in place, needs the rooms of the plugin): every router of the finding has another
+ * router with mains in its room that was reachable while it was gone → router_weak_daily (warn) with the room; the score
+ * and the state of those routers follow. → the number of findings changed
+ */
+function roomCheck(diag) {
+  const byMac = new Map(diag.devices.map((x) => [x.mac, x]));
+  const daily = new Set();
+  for (const f of diag.findings) if (DAILY_KINDS[f.code]) f.devices.forEach((m) => daily.add(m));
+  const touched = new Set();
+  let changed = 0;
+  for (const f of diag.findings) {
+    if (f.code !== 'router_nightly' || !f.devices.length) continue;
+    let room = null;
+    const weak = f.devices.every((m) => {
+      const dev = byMac.get(m);
+      if (!dev || !dev.room || !dev.history) return false;
+      const hit = diag.devices.some((o) => o.mac !== m && o.room === dev.room && o.kind === 'router' && o.power !== 'battery' && !daily.has(o.mac)
+        && o.history && upWhileDown(dev.history, o.history));
+      if (hit && !room) room = dev.room;
+      return hit;
+    });
+    if (!weak) continue;
+    f.code = 'router_weak_daily';
+    f.id = ('router_weak_daily:' + f.devices[0]).slice(0, 64);
+    f.severity = 'warn';
+    f.params = { ...f.params, room };
+    f.devices.forEach((m) => touched.add(m));
+    changed += 1;
+  }
+  if (!changed) return 0;
+  if (Number.isInteger(diag.score)) diag.score = Math.min(100, diag.score + changed * WEIGHT_GAIN);
+  for (const m of touched) {
+    const dev = byMac.get(m);
+    if (!dev) continue;
+    dev.reasons = dev.reasons.map((r) => (r === 'router_nightly' ? 'router_weak_daily' : r));
+    const sev = diag.findings.filter((f) => f.devices.includes(m) && f.severity !== 'info').map((f) => f.severity);
+    dev.state = sev.includes('bad') ? 'bad' : (sev.length || dev.reachable === false ? 'warn' : 'ok');
+  }
+  return changed;
+}
+
+/** Names and rooms of the plugin onto the diagnosis, then the room check. → the plugin's info */
+async function enrich(peerId, d) {
+  const info = await pluginInfo(peerId, d.devices);
+  for (const dev of d.devices) {
+    const p = info.devices.get(dev.mac);
+    dev.room = p ? p.room : null;
+    if (p && p.name) { dev.sourceName = dev.name; dev.name = p.name; }
+  }
+  if (info.rooms) roomCheck(d);
+  return info;
 }
 
 function sortFindings(list) {
@@ -506,12 +590,7 @@ async function diagnosis(peerId, { refresh = false } = {}) {
   const g = gatewayOf(peerId);
   const tel = needCap(g, 'radio-diag');
   const d = await fetchDiag(g.id, refresh);
-  const info = await pluginInfo(g.id, d.devices);
-  for (const dev of d.devices) {
-    const p = info.devices.get(dev.mac);
-    dev.room = p ? p.room : null;
-    if (p && p.name) { dev.sourceName = dev.name; dev.name = p.name; }
-  }
+  const info = await enrich(g.id, d);
   d.findings = sortFindings(d.findings.concat(serverFindings(d, info)));
   d.grade = grade(d.score);
   d.rooms = info.rooms;
@@ -736,36 +815,73 @@ function notice(type, text, g, details, severity = 'warning') {
   } catch (e) { logger.debug({ err: e.message }, 'zigbee notice not logged'); return false; }
 }
 
+/** The lock of the daily notices: { mac: { t: 'nightly' | 'flaky', s: last time with the finding (ms) } } (old: a list). */
+function dailyLock(st, now) {
+  const out = {};
+  if (Array.isArray(st.nightly)) for (const m of st.nightly) if (typeof m === 'string' && MAC_RE.test(m)) out[m] = { t: 'nightly', s: now };
+  if (st.daily && typeof st.daily === 'object' && !Array.isArray(st.daily)) {
+    for (const [m, e] of Object.entries(st.daily)) {
+      if (MAC_RE.test(m) && e && typeof e === 'object' && Number.isFinite(e.s)) out[m] = { t: e.t === 'nightly' ? 'nightly' : 'flaky', s: e.s };
+    }
+  }
+  return out;
+}
+
+const plural = (list, word) => word + (list.length > 1 ? 's' : '');
+
 /**
  * Findings → notices, each once (state per gateway in settings zigbee_diag_notice_<id>): device_gone per device until
- * it is back, router_nightly once per device for good, deCONZ restarted / radio disconnected when restarts.last is new
- * (and recent), undervoltage when the count grows. → the types sent
+ * it is back; a router gone daily (router_nightly → zigbee_router_nightly, router_flaky_daily / router_weak_daily →
+ * zigbee_router_flaky) once per device, again after 7 days without the finding (a milder one does not hide a later
+ * router_nightly); deCONZ restarted / radio disconnected when restarts.last is new (and recent), undervoltage when the
+ * count grows. → the types sent
  */
 function noticeFromDiag(g, diag) {
   const st = readJson(noticeKey(g.id)) || {};
+  const now = Date.now();
   const sent = [];
   const gone = st.gone && typeof st.gone === 'object' ? st.gone : {};
-  const nightly = Array.isArray(st.nightly) ? st.nightly : [];
+  const daily = dailyLock(st, now);
+  const dailyNow = new Set();
   const goneNow = new Set();
   const fresh = [];
   for (const f of diag.findings) {
     if (f.code === 'device_gone') {
       for (const m of f.devices) { goneNow.add(m); if (!gone[m]) { gone[m] = Date.now(); fresh.push({ mac: m, power: f.params.power === 'battery' ? 'battery' : 'mains', hours: f.params.hours }); } }
     }
-    if (f.code === 'router_nightly') {
-      const list = f.devices.filter((m) => !nightly.includes(m));
-      if (list.length) {
-        nightly.push(...list);
-        const names = list.map((m) => nameOf(diag, m));
-        if (notice('zigbee_router_nightly', `Zigbee router${list.length > 1 ? 's' : ''} ${names.join(', ')} on gateway "${g.name}" gone every day at the same time${f.params.from ? ' (from ' + f.params.from + ')' : ''} — a wall switch?`,
-          g, { devices: list, names, from: f.params.from || null, to: f.params.to || null })) sent.push('zigbee_router_nightly');
-      }
+    const kind = DAILY_KINDS[f.code];
+    if (!kind) continue;
+    const list = [];
+    for (const m of f.devices) {
+      dailyNow.add(m);
+      const e = daily[m];
+      if (!e || (kind === 'nightly' && e.t !== 'nightly')) list.push(m);
+      daily[m] = { t: kind === 'nightly' || (e && e.t === 'nightly') ? 'nightly' : 'flaky', s: now };
     }
+    if (!list.length) continue;
+    const names = list.map((m) => nameOf(diag, m));
+    const p = f.params || {};
+    const when = p.from ? ` (from ${p.from}${p.to ? ' to ' + p.to : ''})` : '';
+    const details = { devices: list, names, from: p.from || null, to: p.to || null, minutes: Number.isInteger(p.minutes) ? p.minutes : null, room: p.room || null, finding: f.code };
+    let type; let text;
+    if (kind === 'nightly') {
+      type = 'zigbee_router_nightly';
+      text = `Zigbee ${plural(list, 'router')} ${names.join(', ')} on gateway "${g.name}" gone every day at the same time${when} — a wall switch?`;
+    } else if (f.code === 'router_weak_daily') {
+      type = 'zigbee_router_flaky';
+      text = `Zigbee ${plural(list, 'router')} ${names.join(', ')} on gateway "${g.name}" not reachable every day at the same time${when}, other routers in the room "${p.room}" were — a weak radio link?`;
+    } else {
+      type = 'zigbee_router_flaky';
+      text = `Zigbee ${plural(list, 'router')} ${names.join(', ')} on gateway "${g.name}" drop out briefly every day at the same time${when} — a weak radio link?`;
+    }
+    if (notice(type, text, g, details, kind === 'nightly' ? 'warning' : 'info') && !sent.includes(type)) sent.push(type);
   }
   for (const m of Object.keys(gone)) if (!goneNow.has(m)) delete gone[m];
+  // the lock ends after 7 days without the finding
+  for (const m of Object.keys(daily)) if (!dailyNow.has(m) && now - daily[m].s >= DAILY_RELEASE_MS) delete daily[m];
   if (fresh.length) {
     const names = fresh.map((x) => nameOf(diag, x.mac));
-    if (notice('zigbee_device_gone', `Zigbee device${fresh.length > 1 ? 's' : ''} ${names.join(', ')} on gateway "${g.name}" not seen any more`, g,
+    if (notice('zigbee_device_gone', `Zigbee ${plural(fresh, 'device')} ${names.join(', ')} on gateway "${g.name}" not seen any more`, g,
       { devices: fresh.map((x) => x.mac), names, power: fresh.map((x) => x.power) })) sent.push('zigbee_device_gone');
   }
   const rs = diag.restarts;
@@ -786,7 +902,9 @@ function noticeFromDiag(g, diag) {
     }
     st.under = uv.count;
   }
-  writeJson(noticeKey(g.id), { ...st, gone, nightly: nightly.slice(-256) });
+  const keep = Object.entries(daily).sort((a, b) => b[1].s - a[1].s).slice(0, 256);
+  const { nightly: _old, ...rest } = st; // eslint-disable-line no-unused-vars
+  writeJson(noticeKey(g.id), { ...rest, gone, daily: Object.fromEntries(keep) });
   return sent;
 }
 
@@ -857,6 +975,8 @@ async function pollOne(g, now) {
   let diag = null;
   try {
     diag = await fetchDiag(g.id, false);
+    // names and rooms of the plugin: the notices name the devices like the tab, and the room check applies
+    try { await enrich(g.id, diag); } catch (e) { logger.debug({ err: e.message }, 'zigbee plugin info not added'); }
     noticeFromDiag(g, diag);
   } catch (e) { logger.debug({ err: e.message, peerId: g.id }, 'zigbee diagnosis not fetched'); }
   const s = readJson(jobKey(g.id));
@@ -895,7 +1015,7 @@ module.exports = {
   hintPath,
   MIN_DIAG_GATEWAY, DECONZ_CHANNELS, POLL_MS,
   cleanDiag, cleanFinding, cleanDevice, cleanWifi, cleanPlan, cleanJob, cleanNetmap, cleanEvent, cleanSummary, macOf, grade,
-  diagSupported, channelSupported, netmapSupported, viewPart, serverFindings, pluginInfo,
+  diagSupported, channelSupported, netmapSupported, viewPart, serverFindings, pluginInfo, roomCheck, upWhileDown,
   diagnosis, wifi, events, netmapStart, netmapResult,
   channelPlan, channelChange, channelCancel, channelStatus, planned, nextNight, lockOf,
   noticeFromDiag, noticeFromJob, runPlanned, pollOne, tick,

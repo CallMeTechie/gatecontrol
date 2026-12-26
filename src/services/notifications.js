@@ -129,11 +129,14 @@ const CATALOGUE = [
   ] },
   // „Zigbee-Funk“ (services/zigbeeDiag.js, the draft "Zigbee-Diagnose"): a Zigbee device not seen any more (router after
   // 1 hour, battery devices after twice their usual interval, at least 25 hours), a router gone every day at the same
-  // time (once per device: "Wandschalter?"), deCONZ restarted or the radio module disconnected, undervoltage at the Pi;
+  // time (once per device, again after 7 days without it: "Wandschalter?"), the milder zigbee_router_flaky (short drop-outs
+  // every day at the same time, or gone while the other routers of the room were not: a weak radio link — its own row,
+  // priority info), deCONZ restarted or the radio module disconnected, undervoltage at the Pi;
   // after a change of the channel the devices that did not follow, and a planned change that could not run.
   // „Batterie schwach“ comes from the Smart Home plugin. Topic "radio": admins only, on by default.
   { id: 'radio', events: [
     { id: 'zigbee_device', types: ['zigbee_device_gone', 'zigbee_router_nightly'] },
+    { id: 'zigbee_weak', types: ['zigbee_router_flaky'] },
     { id: 'zigbee_service', types: ['zigbee_deconz_restarted', 'zigbee_undervoltage'] },
     { id: 'zigbee_channel', types: ['zigbee_channel_missing', 'zigbee_channel_skipped'] },
   ] },

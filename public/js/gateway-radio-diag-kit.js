@@ -20,18 +20,19 @@
   else root.GCGatewayRadioDiagKit = api;
 })(typeof self !== 'undefined' ? self : this, function () {
 
-  // codes the tab knows (gateway docs/radio.md "Diagnose", the server adds no_router_room and server_chain)
-  const CODES = ['router_nightly', 'flaps', 'device_gone', 'battery_low', 'battery_flaps', 'wifi_overlap', 'usb3', 'undervoltage', 'restarts',
+  // codes the tab knows (gateway docs/radio.md "Diagnose", the server adds no_router_room and server_chain and turns
+  // router_nightly into router_weak_daily when other routers of the room were reachable)
+  const CODES = ['router_nightly', 'router_flaky_daily', 'router_weak_daily', 'flaps', 'device_gone', 'battery_low', 'battery_flaps', 'wifi_overlap', 'usb3', 'undervoltage', 'restarts',
     'rf_disconnected', 'pi_location', 'backup_restored', 'channel_missing', 'no_router_room', 'server_chain'];
   // what a finding offers to do: device = "Gerät ansehen", repair = "Anleitung neu koppeln", chain = "Kette öffnen",
   // channel = "Kanal wechseln …"
   const ACTIONS = {
-    router_nightly: ['device'], flaps: ['device', 'repair'], device_gone: ['device', 'repair'], battery_low: ['device'], battery_flaps: ['device'],
+    router_nightly: ['device'], router_flaky_daily: ['device'], router_weak_daily: ['device'], flaps: ['device', 'repair'], device_gone: ['device', 'repair'], battery_low: ['device'], battery_flaps: ['device'],
     wifi_overlap: ['channel'], no_router_room: ['device', 'repair'], server_chain: ['chain'], channel_missing: ['device', 'repair'],
   };
   // the params each text uses — a missing one shows as "–", never as {{name}}
   const PARAMS = {
-    router_nightly: ['from', 'days'], flaps: ['count'], device_gone: ['hours'], battery_low: ['battery'], battery_flaps: ['battery', 'count'],
+    router_nightly: ['from', 'to', 'days'], router_flaky_daily: ['from', 'to', 'days', 'minutes'], router_weak_daily: ['from', 'to', 'days', 'room'], flaps: ['count'], device_gone: ['hours'], battery_low: ['battery'], battery_flaps: ['battery', 'count'],
     wifi_overlap: ['wifi', 'zigbee', 'best'], usb3: ['name'], undervoltage: ['count'], restarts: ['count'], rf_disconnected: ['minutes'],
     backup_restored: ['from', 'at'], channel_missing: ['channel'], no_router_room: ['room'], server_chain: ['chain'],
   };
