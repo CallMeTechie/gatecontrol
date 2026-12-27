@@ -37,6 +37,7 @@ describe('replacing', () => {
 
   it('a name of a device from a tool is searched at any place', () => {
     assert.equal(make().name('tabletkimalt'), 'tablet[Person-1]alt');
+    assert.deepEqual(make().toJSON().entries, [], 'only who comes up gets a number');
   });
 
   it('addresses: IPv4, IPv6 in every spelling, networks, MAC, mail, domains', () => {
@@ -159,24 +160,24 @@ describe('what a model can', () => {
 
   it('OpenAI and Gemini: rules by series, a series nobody knows gets the safe steps', () => {
     const e = (id) => efforts.openai(id).efforts.join();
-    assert.equal(e('gpt-5'), 'minimal,low,medium,high');
-    assert.equal(e('gpt-5.1'), 'none,low,medium,high');
-    assert.equal(e('gpt-5.4-mini'), 'none,low,medium,high,xhigh');
-    assert.equal(e('gpt-5.5-pro'), 'medium,high,xhigh');
-    assert.equal(e('gpt-5-pro'), '', 'one single step is no choice');
+    assert.equal(e('gpt-5-test'), 'minimal,low,medium,high');
+    assert.equal(e('gpt-5.1-test'), 'none,low,medium,high');
+    assert.equal(e('gpt-5.4-mini-test'), 'none,low,medium,high,xhigh');
+    assert.equal(e('gpt-5.5-pro-test'), 'medium,high,xhigh');
+    assert.equal(e('gpt-5-pro-test'), '', 'one single step is no choice');
     assert.equal(e('gpt-6.4-astra'), 'low,medium,high,xhigh,max');
     assert.equal(e('gpt-6.4-luna'), 'none,low,medium,high,xhigh,max');
     assert.equal(e('gpt-9'), 'low,medium,high');
     assert.equal(e('gpt-4.9'), '');
     assert.equal(e('o9-mini'), 'low,medium,high');
-    assert.equal(efforts.openai('gpt-3.5-turbo').tools, false);
+    assert.equal(efforts.openai('gpt-3.5-turbo-test').tools, false);
     const g = (id, m) => efforts.gemini(id, m);
-    assert.equal(g('gemini-4-neon').efforts.join(), 'low,medium,high,xhigh');
+    assert.equal(g('gemini-4-neon-test').efforts.join(), 'low,medium,high,xhigh');
     assert.equal(g('gemini-3-pro-x').efforts.join(), 'low,high');
     assert.equal(g('gemini-9-new').efforts.join(), '');
     assert.equal(g('gemini-9-new').tools, true);
-    assert.deepEqual(g('gemini-2.5-flash-lite').budgets.medium, 8192);
-    assert.equal(g('gemini-3.8-flash-tts').tools, false);
-    assert.deepEqual(g('gemini-4-neon', { thinking: false }).efforts, []);
+    assert.deepEqual(g('gemini-2.5-flash-lite-test').budgets.medium, 8192);
+    assert.equal(g('gemini-3.8-flash-tts-test').tools, false);
+    assert.deepEqual(g('gemini-4-neon-test', { thinking: false }).efforts, []);
   });
 });

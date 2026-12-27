@@ -245,7 +245,7 @@ async function work(run) {
       for (const call of wanted) {
         const why2 = stopReason(run);
         if (why2) throw new AssistantError(why2);
-        results.push(calls < MAX_STEPS ? await lookup(run, call, s) : { id: call.id, name: call.name, error: true, text: prompt.REFUSED.limit });
+        results.push(calls < MAX_STEPS ? await lookup(run, call) : { id: call.id, name: call.name, error: true, text: prompt.REFUSED.limit });
         calls += 1;
       }
       add(null, { role: 'tool', results });
@@ -286,13 +286,13 @@ async function round(run, o) {
 }
 
 /** One tool call of the model → its result message. The server decides, the call only asks. */
-async function lookup(run, call, s) {
+async function lookup(run, call) {
   const started = Date.now();
   const tool = tools.TOOLS.get(call.name);
   const step = { n: run.data.steps.length + 1, tool: known(call.name), label: { key: `assistant.step.${known(call.name)}` }, state: 'running', foreignText: tool ? tool.foreignText : false, at: new Date().toISOString(), durationMs: null };
   run.data.steps.push(step);
   emit(run, 'step', { step: { ...step } });
-  const ctx = { lang: run.lang, areas: s.areas, name: (v) => run.redactor.name(v), now: started };
+  const ctx = { lang: run.lang, areas: settings.get().areas, name: (v) => run.redactor.name(v), now: started };
   const settle = (state, label) => {
     step.state = state;
     if (label) step.label = { key: label.key, params: redactParams(run, label.params) };

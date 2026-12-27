@@ -168,7 +168,8 @@ function rows(sql) {
 
 /** Users, domains and device names as they are now. */
 function knowledge() {
-  const users = rows('SELECT id, username, display_name, email FROM users ORDER BY id');
+  // accounts GateControl made for itself name nobody
+  const users = rows('SELECT id, username, display_name, email FROM users WHERE system_account IS NULL ORDER BY id');
   const domains = new Set();
   const addDomain = (v) => {
     const d = String(v || '').trim().toLowerCase().replace(/^\*\./, '').replace(/\.$/, '');
@@ -231,9 +232,9 @@ class Redactor {
       ? new RegExp(`(?<![\\p{L}\\p{N}_-])(?:\\*\\.)?(?:[\\p{L}\\p{N}_-]{1,63}\\.){0,8}(?:${[...known.domains].sort((a, b) => b.length - a.length).map(esc).join('|')})(?![\\p{L}\\p{N}_-]|\\.[\\p{L}\\p{N}])`, 'giu') : null;
     this.knownDevices = known.devices;
     // known device names a short person name hides in ("laptopkim"): taken apart wherever they stand
-    this.hidden = new Map();
-    for (const d of known.devices) if (this.personRe && this._people(d, true) !== this._people(d, false)) this.hidden.set(d.toLowerCase(), true);
-    this.hiddenRe = this.hidden.size ? wordRe([...this.hidden.keys()]) : null;
+    const hides = (d) => [...d.matchAll(this.personRe)].some((m) => [...m[0]].length < MIN_ANYWHERE && !shortNameFits(d, m.index, m[0]));
+    const hidden = this.personRe ? known.devices.filter(hides).map((d) => d.toLowerCase()) : [];
+    this.hiddenRe = hidden.length ? wordRe([...new Set(hidden)]) : null;
     this._deviceRe();
   }
 
