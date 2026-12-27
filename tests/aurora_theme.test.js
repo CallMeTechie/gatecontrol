@@ -78,6 +78,16 @@ describe('aurora theme — mobile sidebar scrim contract', () => {
   });
 });
 
+describe('aurora theme — the navigation at tablet width', () => {
+  it('nothing moves the sidebar away above 980 px, where there is no menu button', () => {
+    const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'css', 'app.css'), 'utf8');
+    const wide = css.split(/@media\s*\(max-width:\s*/).slice(1).filter((b) => parseInt(b, 10) > 980);
+    assert.ok(wide.length > 3);
+    // the first rule set of each block is enough to look at up to its closing brace at line start
+    for (const b of wide) assert.doesNotMatch(b.split(/\n\}/)[0], /(^|\n)\s*\.sidebar\s*\{[^}]*translateX\(-/, `max-width: ${parseInt(b, 10)}px`);
+  });
+});
+
 describe('aurora theme — A-global color leak regression (Task 3)', () => {
   it('app.css has overrides for btn-primary:hover, btn-danger:hover, the pool mode buttons, and non-circular --blue-bd', () => {
     const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'css', 'app.css'), 'utf8');
