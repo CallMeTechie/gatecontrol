@@ -292,6 +292,19 @@ module.exports = (ctx) => {
         }).length);
         step(`390 px: no floating plus on ${url}`, !plus && fixed === 0 && await visible(page, '.bottom-nav'), `${fixed} round fixed element(s)`);
       }
+      // the navigation can be reached at every width: in place, or behind the menu button
+      const lost = [];
+      for (const width of [1100, 1024, 1000, 981, 980, 901]) {
+        await page.setViewportSize({ width, height: 860 });
+        await page.goto(BASE + '/dashboard');
+        await page.waitForTimeout(350); // the drawer slides out
+        const nav = await page.evaluate(() => ({
+          menu: document.querySelector('.sidebar').getBoundingClientRect().left >= 0,
+          button: getComputedStyle(document.getElementById('sidebar-toggle')).display !== 'none',
+        }));
+        if (nav.menu === nav.button) lost.push(`${width} ${JSON.stringify(nav)}`);
+      }
+      step('901–1100 px: the menu stands on the left or behind its button, never neither', !lost.length, lost.join(', '));
       await page.setViewportSize({ width: 1440, height: 1000 });
       await page.unroute('**/api/v1/dashboard/updates*');
       // Leave the dashboard before the next scenario (its timers keep polling).

@@ -1795,19 +1795,6 @@ table tbody tr:last-child td { border-bottom: none; }
   .two-col { grid-template-columns: 1fr; }
 }
 
-@media (max-width: 1024px) {
-  .sidebar {
-    transform: translateX(-100%);
-  }
-  .sidebar.open {
-    transform: translateX(0);
-    box-shadow: var(--shadow-xl);
-  }
-  .main-wrap {
-    margin-left: 0;
-  }
-}
-
 @media (max-width: 900px) {
   /* Show sidebar toggle button */
   .sidebar-toggle { display: flex; }
