@@ -23,7 +23,7 @@
   /** A text the server side owns (assistant.sent.*), else the interface's own. */
   function serverText(key, own) { const s = t(key); return s === key ? t(own) : s; }
   /** What still goes out — above all names of people without an account. Stands wherever replacing is explained. */
-  const notReplaced = () => serverText('assistant.sent.not_replaced', 'assistant.ui.not_replaced');
+  const notReplaced = () => serverText('assistant.sent.not_replaced', 'assistant.ui.not_replaced') + ' ' + t('assistant.ui.names_help');
   const tn = (key, n, params) => t(key + (n === 1 ? '_one' : '_other'), Object.assign({ n }, params || {}));
   function clear(node) { while (node && node.firstChild) node.removeChild(node.firstChild); }
 

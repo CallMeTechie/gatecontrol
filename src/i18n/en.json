@@ -5843,6 +5843,7 @@
   "assistant.ui.at_provider": "With the provider",
   "assistant.ui.wording": "Wording",
   "assistant.ui.wording_hint": "This is exactly what went to the provider, in this order.",
+  "assistant.ui.names_help": "For device names, “Replace device names too” helps, in your own question it does not.",
   "assistant.ui.not_replaced": "Not replaced: names of people without a GateControl account, for example guests, children or “Anna’s room”. Names of devices and rooms, times and states are sent as well.",
   "assistant.ui.history": "Earlier conversations",
   "assistant.ui.history_empty": "There are no conversations yet.",

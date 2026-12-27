@@ -5843,6 +5843,7 @@
   "assistant.ui.at_provider": "Beim Anbieter",
   "assistant.ui.wording": "Wortlaut",
   "assistant.ui.wording_hint": "Genau so ging es an den Anbieter, in dieser Reihenfolge.",
+  "assistant.ui.names_help": "In Gerätenamen hilft „Auch Gerätenamen ersetzen“, in deiner eigenen Frage nicht.",
   "assistant.ui.not_replaced": "Nicht ersetzt: Namen von Menschen ohne GateControl-Konto, zum Beispiel Gäste, Kinder oder „Annas Zimmer“. Auch Namen von Geräten und Räumen, Uhrzeiten und Zustände gehen mit.",
   "assistant.ui.history": "Frühere Gespräche",
   "assistant.ui.history_empty": "Es gibt noch keine Gespräche.",

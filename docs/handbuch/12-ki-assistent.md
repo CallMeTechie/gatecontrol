@@ -99,7 +99,8 @@ Kennwörter werden ganz entfernt. Trag sie trotzdem nie in eine Frage ein.
 
 > **Wichtig:** Namen von Menschen **ohne GateControl-Konto** kennt GateControl
 > nicht und ersetzt sie nicht. Das gilt zum Beispiel für Gäste, Kinder oder ein
-> Gerät namens „Annas Zimmer“.
+> Gerät namens „Annas Zimmer“. In Gerätenamen hilft **„Auch Gerätenamen
+> ersetzen“**, in deiner eigenen Frage nicht. Lass solche Namen dort weg.
 
 Meldungen, Mitteilungen und Protokolle gehen nie im Wortlaut hinaus, nur Art,
 Zeit und Anzahl.

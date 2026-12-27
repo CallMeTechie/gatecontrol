@@ -96,7 +96,8 @@ completely. Still, never put them into a question.
 
 > **Important:** GateControl does not know the names of people **without a
 > GateControl account** and does not replace them. Examples are guests, children
-> or a device called “Anna's room”.
+> or a device called “Anna's room”. For device names, **“Replace device names
+> too”** helps, in your own question it does not. Leave such names out there.
 
 Alerts, notifications and logs never go out in their wording, only their kind,
 time and number.
