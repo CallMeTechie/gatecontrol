@@ -5774,7 +5774,7 @@
   "assistant.ui.kept_looked_one": "Your question is saved. So far one thing was looked up, nothing changed.",
   "assistant.ui.kept_looked_other": "Your question is saved. So far {{n}} things were looked up, nothing changed.",
   "assistant.ui.budget_title": "Limit reached",
-  "assistant.ui.budget_text": "Your limit of {{limit}} for this month is used up. It continues on the 1st. You can still search the handbook yourself.",
+  "assistant.ui.budget_text": "Your limit of {{limit}} for this month is not enough for another question. It continues on the 1st, or you raise it. You can still search the handbook yourself.",
   "assistant.ui.no_provider_title": "No provider",
   "assistant.ui.no_provider_text": "No AI provider is ready for the assistant yet. You need a key from Claude, ChatGPT, Gemini or OpenRouter. If you have already entered it under “AI providers”, choose the provider below.",
   "assistant.ui.no_model_title": "No model",

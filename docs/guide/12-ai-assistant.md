@@ -124,7 +124,7 @@ The provider charges for every question. GateControl keeps count and stops at th
 
 - The limit is for the assistant only. Plugins such as Mail and Drive have their
   own budget under “AI providers”. The page shows both and the sum.
-- You get a notification at 80%. Once the limit is reached, it answers again on
+- You get a notification at 80%. Once the rest is not enough for a question, it answers again on
   the 1st of the next month, or as soon as you raise the limit.
 - At €0 only free models answer.
 - Where it says “estimated”, GateControl does not know the exact price. The

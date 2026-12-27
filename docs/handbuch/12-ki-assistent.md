@@ -127,7 +127,7 @@ Der Anbieter berechnet jede Frage. GateControl zählt mit und stoppt beim
 
 - Das Limit gilt nur für den Assistenten. Plugins wie Mail und Drive haben ein
   eigenes Budget unter „KI-Anbieter“. Die Seite zeigt beide und die Summe.
-- Bei 80 % bekommst du eine Mitteilung. Ist das Limit erreicht, antwortet er
+- Bei 80 % bekommst du eine Mitteilung. Reicht der Rest für keine Frage mehr, antwortet er
   erst ab dem 1. des nächsten Monats wieder, oder sobald du es erhöhst.
 - Bei 0 € antworten nur kostenlose Modelle.
 - Steht „geschätzt“ dabei, kennt GateControl den genauen Preis nicht. Maßgeblich

@@ -5774,7 +5774,7 @@
   "assistant.ui.kept_looked_one": "Deine Frage ist gespeichert. Bis hierher wurde 1-mal nachgesehen, nichts geändert.",
   "assistant.ui.kept_looked_other": "Deine Frage ist gespeichert. Bis hierher wurde {{n}}-mal nachgesehen, nichts geändert.",
   "assistant.ui.budget_title": "Limit erreicht",
-  "assistant.ui.budget_text": "Dein Limit von {{limit}} für diesen Monat ist aufgebraucht. Ab dem 1. geht es weiter. Das Handbuch kannst du weiter selbst durchsuchen.",
+  "assistant.ui.budget_text": "Dein Limit von {{limit}} für diesen Monat reicht für keine weitere Frage. Ab dem 1. geht es weiter, oder du erhöhst es. Das Handbuch kannst du weiter selbst durchsuchen.",
   "assistant.ui.no_provider_title": "Kein Anbieter",
   "assistant.ui.no_provider_text": "Für den Assistenten ist noch kein KI-Anbieter bereit. Du brauchst einen Schlüssel bei Claude, ChatGPT, Gemini oder OpenRouter. Hast du ihn unter „KI-Anbieter“ schon eingetragen, wähle den Anbieter unten aus.",
   "assistant.ui.no_model_title": "Kein Modell",
