@@ -15,7 +15,17 @@
 //   set.fail      { '<path prefix>': status } answers with that error
 
 const BASE = '/api/v1/assistant';
-const PLACES = { gateway_radio: 'Zuhause, Funk', gateway_lte: 'Zuhause, Notleitung & DHCP', gateway: 'Zuhause', dashboard: 'Dashboard', gateways: 'Gateways', certificates: 'Zertifikate', users: 'Benutzer', other: 'Weitere Seite' };
+// every page of the contract, worded like assistant.page.* of the server; the tabs of a gateway carry its name
+const GATEWAY = 'Zuhause';
+const PLACES = {
+  dashboard: 'Dashboard', peers: 'Peers / Clients', gateways: 'Gateways', routes: 'Domains / Routen', certificates: 'Zertifikate', users: 'Benutzer', groups: 'Gruppen',
+  directory: 'Verzeichnis', waf: 'Web Application Firewall', security: 'Sicherheits-Check', logs: 'Logs & Monitoring', support_bundles: 'Support-Pakete',
+  notifications: 'Benachrichtigungen', settings: 'Einstellungen', settings_ai: 'Einstellungen, KI-Anbieter', settings_backup: 'Einstellungen, Backups',
+  settings_updates: 'Einstellungen, Updates', settings_network: 'Einstellungen, VPN & Netzwerk', plugins: 'Plugins', profile: 'Profil', other: 'GateControl',
+  gateway: GATEWAY, gateway_features: `${GATEWAY}, Funktionen`, gateway_net: `${GATEWAY}, Netzwerk`, gateway_inet: `${GATEWAY}, Internet`,
+  gateway_lte: `${GATEWAY}, Notleitung & DHCP`, gateway_dns: `${GATEWAY}, DNS-Filter`, gateway_cache: `${GATEWAY}, Zwischenspeicher`, gateway_radio: `${GATEWAY}, Funk`,
+  gateway_wlan: `${GATEWAY}, WLAN-Wächter`, gateway_edge: `${GATEWAY}, Edge-Plugins`, gateway_mqtt: `${GATEWAY}, MQTT`, gateway_handbook: `${GATEWAY}, Handbuch`,
+};
 const E5 = ['low', 'medium', 'high', 'xhigh', 'max'];
 const E3 = ['low', 'medium', 'high'];
 const model = (id, name, efforts, maker, extra) => ({ id, name, maker: maker || null, price: { input: 3, output: 15, estimated: false }, efforts, effortDefault: efforts.length ? 'medium' : null, contextTokens: 200000, deprecated: false, ...extra });
@@ -175,6 +185,7 @@ function create() {
     if (m === 'GET' && p === '/budget') return json(res, 200, { ok: true, ...budget() });
     if (m === 'GET' && p === '/suggestions') {
       const page = url.searchParams.get('page');
+      if (!PLACES[page]) return no(res, 400, 'invalid', { field: 'context' });
       const id = Number(url.searchParams.get('id')) || null;
       const q = page === 'gateway_radio' ? ['Warum meldet er den Router täglich weg?', 'Lohnt sich ein anderer Zigbee-Kanal?', 'Welche Geräte haben gerade Probleme?', 'Was ist seit gestern auf diesem Gateway passiert?']
         : ['Gibt es gerade Probleme?', 'Welche Updates stehen an?', 'Laufen Zertifikate bald ab?'];
@@ -253,4 +264,4 @@ function create() {
   return { handle, pageState: () => ({ enabled: S.settings.enabled && S.aiEnabled, activeRunId: running() ? running().view.id : null }) };
 }
 
-module.exports = { create };
+module.exports = { create, PLACES };

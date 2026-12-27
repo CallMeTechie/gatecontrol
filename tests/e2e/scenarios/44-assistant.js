@@ -313,8 +313,8 @@ module.exports = (ctx) => {
           for (const u of pages) {
             await go(page, u);
             await page.waitForTimeout(250);
-            const r = await page.evaluate(() => { const m = document.querySelector('.main').getBoundingClientRect(); return { over: document.documentElement.scrollWidth - window.innerWidth, main: Math.round(m.width), open: document.documentElement.classList.contains('as-open') }; });
-            if (r.over > 0 || !r.open || r.main < 730) bad.push(`${w} ${u} ${JSON.stringify(r)}`);
+            const r = await page.evaluate(() => { const m = document.querySelector('.main').getBoundingClientRect(); return { label: document.getElementById('as-ctx-l').textContent, over: document.documentElement.scrollWidth - window.innerWidth, main: Math.round(m.width), open: document.documentElement.classList.contains('as-open') }; });
+            if (r.over > 0 || !r.open || r.main < 730 || /^[a-z_]+$/.test(r.label)) bad.push(`${w} ${u} ${JSON.stringify(r)}`);
           }
         }
         step('assistant: every page keeps its room beside the sidebar (1440, 1280) and under it (1024)', !bad.length, bad.join(' | '));

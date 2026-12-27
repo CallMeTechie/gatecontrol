@@ -41,6 +41,31 @@ describe('the open page as the contract names it', () => {
   });
 });
 
+describe('„Du siehst: …“ names every page', () => {
+  const pages = [...new Set([...Object.values(K.PAGES), ...Object.values(K.GATEWAY_TABS), 'gateway', 'other'])].sort();
+  it('the stand-in of the browser test has a label for every page, never the bare id', () => {
+    const { PLACES } = require('./e2e/assistant-mock');
+    assert.deepEqual(Object.keys(PLACES).sort(), pages);
+    for (const id of pages) assert.notEqual(PLACES[id], id, id);
+  });
+  // The labels (assistant.page.*) and the contract belong to the server side: with it in the tree, every
+  // page of the contract is one the interface knows and has a text in both languages, and every target too.
+  const contract = path.join(__dirname, '..', 'docs', 'feature-ki-assistent.md');
+  if (fs.existsSync(contract)) {
+    it('every page id of the contract has a text in German and English', () => {
+      const rows = fs.readFileSync(contract, 'utf8').split('\n').filter((l) => /^\| `(?:dashboard|gateway)`/.test(l));
+      const ids = rows.flatMap((l) => [...l.split('|')[1].matchAll(/`([a-z_]+)`/g)].map((m) => m[1]));
+      assert.deepEqual([...ids].sort(), pages);
+      for (const lang of ['de', 'en']) {
+        const texts = JSON.parse(read('src', 'i18n', `${lang}.json`));
+        for (const key of [...ids.map((i) => `assistant.page.${i}`), ...K.TARGETS.map((i) => `assistant.target.${i}`)]) {
+          assert.ok(typeof texts[key] === 'string' && texts[key].trim() && texts[key] !== key.split('.').pop(), `${lang}: ${key}`);
+        }
+      }
+    });
+  }
+});
+
 describe('buttons of an answer', () => {
   it('only the fixed list and only addresses of this portal', () => {
     assert.equal(K.targetHref({ id: 'gateway_radio', href: '/gateways#gw/3/radio' }), '/gateways#gw/3/radio');
