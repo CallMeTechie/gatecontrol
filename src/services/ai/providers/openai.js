@@ -8,7 +8,7 @@
 // models take function calls only there. Stateless (store: false): every
 // output item goes back unchanged, the encrypted reasoning items included.
 
-const { requestJson, base, textOf, ProviderError } = require('./http');
+const { requestJson, readChat, count, base, textOf, ProviderError } = require('./http');
 const schemaLib = require('../schema');
 const efforts = require('./efforts');
 
@@ -89,6 +89,16 @@ async function chat(o) {
     body.tool_choice = o.toolChoice === 'none' ? 'none' : 'auto';
   }
   const j = await requestJson({ url: `${base('openai', HOST)}/v1/responses`, headers: headers(o.key), body, timeoutMs: o.timeoutMs, secrets: [o.key], signal: o.signal });
+  return readChat(j, chatUsage, () => readRound(j, o));
+}
+
+/** Tokens of an answer; null: the provider did not say. */
+function chatUsage(j) {
+  const u = j.usage;
+  return { usage: u && typeof u === 'object' ? { inputTokens: count(u.input_tokens), outputTokens: count(u.output_tokens) } : null, costUsd: null };
+}
+
+function readRound(j, o) {
   if (j.status === 'failed') throw new ProviderError('server', String((j.error && j.error.message) || 'the provider reported a failure').slice(0, 200));
   const out = Array.isArray(j.output) ? j.output : [];
   let text = '';
@@ -105,15 +115,11 @@ async function chat(o) {
   }
   const why = j.incomplete_details && j.incomplete_details.reason;
   if (why === 'content_filter') refused = true;
-  const u = j.usage || {};
-  const input = Number(u.input_tokens) || 0;
   return {
     text, calls: why ? [] : calls,
     finish: refused ? 'refused' : (why ? 'length' : (calls.length ? 'tools' : 'stop')),
     raw: { provider: 'openai', model: o.model, content: out },
     opaque: out.some((it) => it && it.type === 'reasoning'),
-    usage: { inputTokens: input, outputTokens: Number(u.output_tokens) || 0 },
-    costUsd: null,
   };
 }
 

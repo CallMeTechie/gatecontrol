@@ -12,7 +12,7 @@ const assert = require('node:assert/strict');
 const { setup, teardown } = require('./helpers/setup');
 
 const AREAS = { gateways: true, homenet: true, domains: true, messages: true, people: true };
-let db, tools, gw, gw2, uid;
+let db, tools, gw, gw2, uid, context;
 let canaries = 0;
 
 const columns = (t) => db.prepare(`PRAGMA table_info(${t})`).all();
@@ -29,8 +29,18 @@ function fill(table, given) {
 }
 
 const SECRETS = ['CANARY', 'PRIVKEY', '198.51.100', '203.0.113', '192.168.77', '10.8.0.', 'aa:bb:cc', '00:15:8d', '2001:db8', 'geheim', 'gc_', 'BEGIN '];
-async function run(name, args = {}, lang = 'de') {
-  const r = await tools.run(name, args, { lang, areas: AREAS, name: (v) => v, now: Date.now() });
+/** The real context with a redactor of its own; what it replaced is put back for reading. */
+function makeContext(areas = AREAS, lang = 'de') {
+  const { Redactor } = require('../src/services/assistant/redact');
+  const redactor = new Redactor(null);
+  return Object.assign(require('../src/services/assistant/tools/context')(redactor, { lang, areas }), { redactor });
+}
+async function run(name, args = {}, areas = AREAS) {
+  context = makeContext(areas);
+  const r = await tools.run(name, args, context);
+  r.sent = r.text;
+  r.text = context.redactor.restore(r.text);
+  assert.ok(!/Kim|Muster|cloud\.example/i.test(r.sent), r.sent);
   for (const s of SECRETS) assert.ok(!r.text.toLowerCase().includes(s.toLowerCase()), `${name}: ${s} in\n${r.text}`);
   return r;
 }
@@ -43,6 +53,7 @@ const TEL = {
   hardware: { platform: 'rpi-image', serial: 'CANARY-serial' }, secretField: 'CANARY-tel',
   platformCheck: { failoverUplink: { ok: true, extra: 'CANARY' }, routing: { ok: false, reason: 'no_nat', detail: 'CANARY' }, vip: { ok: true }, dhcp: { ok: true, kea: true }, address: { ok: true, mode: 'static', ip: '192.168.77.9' }, dhcpHa: { ok: null, reason: 'boese CANARY' },
     dhcpServers: { ok: true, count: 1, servers: [{ router: false, vendor: 'CANARY-vendor', ip: '192.168.77.66' }] } },
+  features: { radio: { stack: 'deconz', zigbee: { state: 'running', diag: { score: 64 } } } },
   platformCheckRun: { at: Date.now() - 60000, trigger: 'start' },
   dhcp: { service: 'ready', mode: 'on', state: 'running', reason: null, foreign: { seen: true, alarm: true, servers: [{ ip: '192.168.77.66', router: false }] }, leases: { active: 3, list: ['CANARY'] }, address: { ok: true, mode: 'static' } },
   uplink: { enabled: true, state: 'standby', active: 'lan', backup: { state: 'ok', lastTestAt: Date.now() - 1000, lastTestOk: true, router: '192.168.77.2' }, bytes: { gwToday: 1 }, exhausted: false },
@@ -75,7 +86,11 @@ before(async () => {
     basic_auth_user: 'CANARY-user', basic_auth_password_hash: 'CANARY-hash', label: 'CANARY-label' });
   db.prepare("INSERT INTO tls_status (host, state, last_error_code, last_error, last_attempt_at, not_after, attempts) VALUES ('cloud.example.com', 'failed', 'dns', 'CANARY 198.51.100.1', ?, ?, 3)").run(iso(now), iso(now + 9 * 86400000));
   db.prepare("INSERT INTO activity_log (event_type, message, details, source, ip_address, severity) VALUES ('peer_created', 'Peer \"Laptop\" created from 198.51.100.7 / aa:bb:cc:dd:ee:ff password=geheim', '{\"x\":\"CANARY\"}', 'admin', '198.51.100.7', 'warning')").run();
-  for (const n of [{ event_id: 'zigbee_device', event_type: 'zigbee_router_nightly', topic: 'radio', source: 'system', title: 'Router täglich weg', body: 'CANARY-body' },
+  const peer = db.prepare("SELECT id FROM peers WHERE name = 'Laptop'").get().id;
+  for (const [type, d, m] of [['gateway_down', { peerId: gw }, 'CANARY-a'], ['peer_connected', { peerId: peer }, 'CANARY-b'], ['route_down', { routeId: 1, domain: 'CANARY.example' }, 'CANARY-c'], ['ganz_neu', { peerId: gw, text: 'CANARY' }, 'CANARY-d']]) {
+    db.prepare("INSERT INTO activity_log (event_type, message, details, source, severity) VALUES (?, ?, ?, 'system', 'error')").run(type, m, JSON.stringify(d));
+  }
+  for (const n of [{ event_id: 'zigbee_device', event_type: 'zigbee_router_nightly', topic: 'radio', source: 'system', title: 'CANARY-title', body: 'CANARY-body', collapse_key: `zigbee-nightly:${gw}` },
     { event_id: 'plugin:gatecontrol-mail:new', event_type: 'plugin_notice', topic: 'plugin:gatecontrol-mail:new', source: 'plugin:gatecontrol-mail', title: 'CANARY-mail', body: 'CANARY' },
     { event_id: 'manual', event_type: null, topic: 'admin_notice', source: `manual:${uid}`, title: 'CANARY-manual', body: 'CANARY' }]) fill('notifications', { ...n, priority: 'normal', count: 2, silent: 0, created_at: iso(now), data: '{"facts":"CANARY"}', target: '{"type":"CANARY"}', meta: '{"x":"CANARY"}' });
   db.prepare("INSERT INTO gateway_features (peer_id, settings) VALUES (?, ?)").run(gw, JSON.stringify({ uplink: { enabled: true, router: '192.168.77.2', address: '192.168.77.3' }, radio: { zigbee: true } }));
@@ -103,12 +118,20 @@ describe('field selection', () => {
     await assert.rejects(run('gateway_selftest'), (e) => e.code === 'not_found' && /Werkstatt/.test(e.message));
   });
 
-  it('zigbee_diagnosis: asks without a new measurement and sends no notice', async () => {
+  it('zigbee_diagnosis: from what the server has, asks no gateway; says so when there is nothing', async () => {
+    const diag = require('../src/services/zigbeeDiag');
+    await assert.rejects(run('zigbee_diagnosis', { gateway: gw }), (e) => e.code === 'unavailable' && /noch keinen gespeicherten Stand/.test(e.message));
+    assert.equal(asked.length, 0);
+    // the 15-minute poll of the server, as it runs anyway
+    diag._lastPoll.clear();
+    assert.equal(await diag.pollOne({ id: gw, name: 'Zuhause', last_health: JSON.stringify({ telemetry: TEL }) }, Date.now()), true);
+    const n = asked.length;
     const notes = db.prepare('SELECT COUNT(*) AS n FROM notifications').get().n;
     const r = await run('zigbee_diagnosis', { gateway: gw });
-    assert.deepEqual(asked.at(-1), [gw, '/api/radio/zigbee/diag', {}]);
-    assert.deepEqual(labels(r.text), ['Art', 'Auffällige Geräte', 'Aussetzer in 24 Stunden', 'Befund', 'Befunde', 'Beschreibung', 'Empfehlung', 'Empfohlener Kanal', 'Erreichbar', 'Gateway', 'Gerät', 'Geräte', 'Kanal', 'Neustarts in 7 Tagen', 'Note', 'Schwere', 'Stand', 'Strom', 'Zigbee läuft', 'Zuletzt gesehen'].filter((l) => l !== 'Aussetzer in 24 Stunden'));
+    assert.equal(asked.length, n, 'no request to the gateway');
+    assert.deepEqual(labels(r.text), ['Alter in Minuten', 'Art', 'Auffällige Geräte', 'Befund', 'Befunde', 'Beschreibung', 'Empfehlung', 'Empfohlener Kanal', 'Erreichbar', 'Gateway', 'Gerät', 'Geräte', 'Kanal', 'Neustarts in 7 Tagen', 'Note', 'Schwere', 'Stand', 'Strom', 'Zigbee läuft', 'Zuletzt gesehen']);
     assert.match(r.text, /Note: 64 von 100 \(mäßig\)/);
+    assert.match(r.text, /Alter in Minuten: 0/);
     assert.match(r.text, /seit 9 Tagen jeden Tag ab etwa 23:00 bis etwa 06:00/);
     assert.match(r.text, /WLAN auf Kanal 6 überdeckt Zigbee-Kanal 15/);
     assert.equal(db.prepare('SELECT COUNT(*) AS n FROM notifications').get().n, notes);
@@ -132,6 +155,12 @@ describe('field selection', () => {
     assert.deepEqual(labels(r.text), ['App-Version', 'Besitzer', 'Gerät', 'Geräte', 'Letzter Kontakt', 'Zustand', 'eingeschaltet']);
     assert.match(r.text, /Gerät: Laptop\s+Besitzer: Kim Muster\s+eingeschaltet: ja\s+Zustand: getrennt/);
     assert.match((await run('vpn_devices', { filter: 'niemand-so' })).text, /keine gefunden/);
+    // a name cannot be tested, a placeholder that was handed out can be found
+    assert.match((await run('vpn_devices', { filter: 'kim' })).text, /keine gefunden/);
+    const ctx = makeContext();
+    await tools.run('vpn_devices', {}, ctx);
+    assert.match((await tools.run('vpn_devices', { filter: '[Person-1]' }, ctx)).text, /Gerät: Laptop/);
+    assert.match((await tools.run('routes_and_certificates', { filter: 'cloud' }, ctx)).text, /Weiterleitungen: keine/);
   });
 
   it('routes_and_certificates', async () => {
@@ -147,18 +176,23 @@ describe('field selection', () => {
     assert.match(r.text, /Problem: Zertifikat gescheitert[\s\S]*Domain: cloud\.example\.com/);
   });
 
-  it('notifications_recent: titles only of GateControl itself', async () => {
+  it('notifications_recent: never a title or a text', async () => {
     const r = await run('notifications_recent');
-    assert.deepEqual(labels(r.text), ['Anzahl', 'Art', 'Dringlichkeit', 'Mitteilungen', 'Thema', 'Titel', 'Zeit', 'Zeitraum']);
-    assert.match(r.text, /Titel: Router täglich weg/);
-    assert.equal(r.text.match(/Titel:/g).length, 1);
-    assert.equal((await run('notifications_recent', { topic: 'radio', days: 14 })).text.match(/- Zeit:/g).length, 1);
+    assert.deepEqual(labels(r.text), ['Anzahl', 'Art', 'Dringlichkeit', 'Gateway', 'Mitteilungen', 'Thema', 'Zeit', 'Zeitraum']);
+    assert.match(r.text, /Art: Router täglich zur gleichen Zeit weg[\s\S]*Gateway: Zuhause/);
+    assert.match(r.text, /Mitteilung des Plugins gatecontrol-mail/);
+    assert.match(r.text, /Nachricht eines Administrators/);
+    assert.equal((await run('notifications_recent', { topic: 'radio', days: 14 })).text.match(/Thema: Zigbee-Funk/g).length, 2, 'the made-up one and that of the poll above');
+    assert.ok(!(await run('notifications_recent', {}, { ...AREAS, gateways: false })).text.includes('Zuhause'));
   });
 
-  it('activity_and_errors: short text without addresses and passwords', async () => {
+  it('activity_and_errors: types, times and numbers; objects by their number, only in areas that are on', async () => {
     const r = await run('activity_and_errors');
-    for (const l of labels(r.text)) assert.ok(['Zeitraum', 'Aktivitäten', 'Zeit', 'Art', 'Schwere', 'Anzahl', 'Text', 'Gehäufte Fehler', 'Kennung', 'Zuerst', 'Zuletzt'].includes(l), l);
-    assert.match(r.text, /Text: Peer "Laptop" created from … \/ … password=\[entfernt\]/);
+    for (const l of labels(r.text)) assert.ok(['Zeitraum', 'Aktivitäten', 'Zuletzt', 'Art', 'Schwere', 'Anzahl', 'Zuerst', 'Gateway', 'Gerät', 'Domain', 'Weitere Arten', 'Gehäufte Fehler im Serverprotokoll', 'Fehler'].includes(l), l);
+    assert.match(r.text, /Art: Gateway ist offline[\s\S]{0,120}Gateway: Zuhause/);
+    assert.match(r.text, /Gerät: Laptop/);
+    const off = await run('activity_and_errors', {}, { ...AREAS, people: false, gateways: false, domains: false });
+    assert.ok(!/Laptop|Zuhause|example\.com/.test(off.text), off.text);
   });
 
   it('plugins_status', async () => {
@@ -184,23 +218,31 @@ describe('field selection', () => {
   });
 
   it('handbook_search and handbook_read', async () => {
-    const hits = await tools.run('handbook_search', { query: 'Zigbee Kanal' }, { lang: 'de', areas: {}, name: (v) => v });
+    const hits = await tools.run('handbook_search', { query: 'Zigbee Kanal' }, makeContext({}));
     assert.deepEqual([...new Set(labels(hits.text).filter((l) => ['book', 'section', 'Titel', 'Kapitel', 'Auszug', 'Treffer'].includes(l)))].length, 6);
-    const r = await tools.run('handbook_read', { book: 'guide', section: '05.zigbee-diagnose' }, { lang: 'de', areas: {}, name: (v) => v });
+    const r = await tools.run('handbook_read', { book: 'guide', section: '05.zigbee-diagnose' }, makeContext({}));
     assert.match(r.text, /^Kapitel: 5\. Funktionen/);
     assert.deepEqual(r.sources[0].handbook, { book: 'guide', section: '05.zigbee-diagnose' });
-    await assert.rejects(tools.run('handbook_read', { book: 'guide', section: '../../../package.json' }, { lang: 'de', areas: {}, name: (v) => v }), (e) => e.code === 'not_found');
+    await assert.rejects(tools.run('handbook_read', { book: 'guide', section: '../../../package.json' }, makeContext({})), (e) => e.code === 'not_found');
   });
 });
 
 describe('only reading', () => {
   it('every tool leaves every table as it was', async () => {
     const before = COUNTS();
-    for (const t of tools.TOOLS.values()) {
+    const n = asked.length;
+    // any connection at all is an error: the only address the assistant talks to is the provider
+    const { Socket } = require('node:net');
+    const connect = Socket.prototype.connect;
+    const opened = [];
+    Socket.prototype.connect = function spy(...a) { opened.push(a[0]); return connect.apply(this, a); };
+    try { for (const t of tools.TOOLS.values()) {
       const args = { handbook_search: { query: 'x y' }, handbook_read: { book: 'guide', section: '05.zigbee-diagnose' } }[t.name] || (t.input.properties.gateway ? { gateway: gw } : {});
-      await tools.run(t.name, args, { lang: 'de', areas: AREAS, name: (v) => v, now: Date.now() });
+      await tools.run(t.name, args, makeContext());
     }
+    } finally { Socket.prototype.connect = connect; }
+    assert.deepEqual(opened, []);
     assert.deepEqual(COUNTS(), before);
-    assert.ok(asked.every(([, p, b]) => p === '/api/radio/zigbee/diag' && !b.refresh));
+    assert.equal(asked.length, n, 'and asks no gateway');
   });
 });

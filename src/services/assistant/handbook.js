@@ -235,7 +235,7 @@ function scoreSection(book, s, terms) {
   return hits ? score * (hits / terms.length) : 0;
 }
 
-function excerptOf(s, terms) {
+function excerptOf(s, terms, whole) {
   const text = s.text.replace(/\s+/g, ' ');
   if (text.length <= EXCERPT) return text;
   const list = text.split(/(?<=[.!?:]) /);
@@ -247,11 +247,12 @@ function excerptOf(s, terms) {
     if (n > bestScore) { bestScore = n; best = i; }
   });
   const out = list.slice(best).join(' ');
+  if (whole) return out.slice(0, 4000);
   return out.length > EXCERPT ? `${out.slice(0, EXCERPT).replace(/\s\S*$/, '')} …` : out;
 }
 
-/** → [{ book, section, title, chapter, excerpt, foreign }] */
-function search(query, lang, { limit = 6 } = {}) {
+/** → [{ book, section, title, chapter, excerpt, foreign }]; whole: the excerpt not cut (the assistant replaces first, then cuts) */
+function search(query, lang, { limit = 6, whole = false } = {}) {
   const terms = [...new Set(words(String(query || '').slice(0, MAX_QUERY)))];
   if (!terms.length) return [];
   const all = [];
@@ -260,7 +261,7 @@ function search(query, lang, { limit = 6 } = {}) {
     if (score > 0 && s.text.length > 20) all.push({ s, b, score });
   }
   return all.sort((x, y) => y.score - x.score || x.s.at - y.s.at).slice(0, limit)
-    .map(({ s, b }) => ({ book: b.id, section: s.id, title: s.title, chapter: chapterLabel(b, s), excerpt: excerptOf(s, terms), foreign: !!b.foreign }));
+    .map(({ s, b }) => ({ book: b.id, section: s.id, title: s.title, chapter: chapterLabel(b, s), excerpt: excerptOf(s, terms, whole), foreign: !!b.foreign }));
 }
 
 function chapterLabel(b, s) { return b.id === 'guide' ? s.chapter : b.title; }
@@ -303,9 +304,15 @@ function section(book, id, lang) {
   return { book: b.id, id: s.id, title: s.title, chapter: chapterLabel(b, s), html: markdown.render(md).html, prev: near(b.sections[s.at - 1]), next: near(b.sections[s.at + 1]) };
 }
 
+/** The sections of the user guide alone (the words of GateControl itself, redact.js). */
+function guideSections(lang) {
+  const b = guideBook(lang);
+  return b ? b.sections : [];
+}
+
 function toc(lang) {
   return books(lang).map((b) => ({ id: b.id, title: b.title, version: b.version,
     chapters: b.chapters.map((c) => ({ id: c.id, title: c.title, sections: c.sections.map((s) => ({ id: s.id, title: s.title, level: s.level })) })) }));
 }
 
-module.exports = { HandbookError, toc, search, read, section, books, langOf, _clear: () => cache.clear(), _plain: plain };
+module.exports = { HandbookError, toc, search, read, section, books, guideSections, langOf, _clear: () => cache.clear(), _plain: plain };

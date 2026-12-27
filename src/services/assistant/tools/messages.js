@@ -1,6 +1,7 @@
 'use strict';
 
-const { when, short, say, code, version } = require('./common');
+const { when, say, code, version } = require('./common');
+const events = require('./events');
 const { getDb } = require('../../../db/connection');
 
 const SEVERITY = { error: 'Fehler', warning: 'Warnung', warn: 'Warnung', info: 'Hinweis', success: 'Erfolg' };
@@ -17,26 +18,53 @@ const REASON = { refused: 'Das Gerät antwortet, der Dienst nicht', unreachable:
 
 function problemView(p, ctx) {
   const t = p.tls || {};
+  const domain = ctx.areas.domains ? (p.entry && p.entry.fqdn) || t.host : null;
   return {
     Problem: PROBLEM[p.kind] || code(p.kind), Schwere: SEVERITY[p.severity], Seit: when(p.since) || undefined,
-    Gateway: p.gateway ? ctx.name(p.gateway.name) : undefined, 'betroffene Weiterleitungen': p.gateway && p.gateway.entries ? p.gateway.entries : undefined,
-    Domain: (p.entry && p.entry.fqdn) || t.host || undefined, Grund: p.reason ? REASON[p.reason] : (t.code ? say(ctx.lang, `tls.err.${code(t.code)}`, code(t.code)) : undefined),
+    Gateway: p.gateway && ctx.areas.gateways ? ctx.name(p.gateway.name) : undefined, 'betroffene Weiterleitungen': p.gateway && p.gateway.entries ? p.gateway.entries : undefined,
+    Domain: domain ? ctx.text(domain) : undefined, Grund: p.reason ? REASON[p.reason] : (t.code ? say(ctx.lang, `tls.err.${code(t.code)}`, code(t.code)) : undefined),
     'Tage übrig': t.days_left != null ? t.days_left : (p.license && p.license.days_left != null ? p.license.days_left : undefined),
     'Fehlerhafte Version': p.update ? version(p.update.bad_version) || undefined : undefined,
   };
 }
 
-// a title is passed on only when GateControl wrote it itself (source system, no manual message)
-function titleOf(n) {
-  return n.source === 'system' && n.topic !== 'admin_notice' && n.kind !== 'message' && !String(n.event_id).startsWith('plugin:');
+/** A listed event in GateControl's own words, any other one only as its type — never the stored text. */
+function eventLabel(type, ctx) {
+  return events.listed(type) ? say(ctx.lang, `push.type.${type}`, code(type)) : code(type) || 'unbekannt';
 }
 
-function eventName(n, ctx) {
-  if (String(n.event_id).startsWith('plugin:')) return `Plugin ${code(String(n.event_id).split(':')[1]) || ''}`.trim();
-  return say(ctx.lang, `st.event.${n.event_id}`, code(n.event_id) || 'Mitteilung');
+function noticeLabel(n, ctx) {
+  const id = String(n.event_id || '');
+  if (id.startsWith('plugin:')) return `Mitteilung des Plugins ${code(id.split(':')[1]) || '?'}`;
+  if (id === 'manual') return 'Nachricht eines Administrators';
+  return n.event_type ? eventLabel(n.event_type, ctx) : say(ctx.lang, `st.event.${code(id)}`, 'Mitteilung');
 }
+
+// the key under which the notification center joins notices of one gateway: "gateway:3", "zigbee-gone:3"
+const KEY_RE = /^(?:gateway|zigbee-[a-z]{1,12}|uplink-[a-z]{1,12}|dhcp-[a-z]{1,12}|dns|ups|inet|netwatch|wlan):(\d{1,9})(?::sensor)?$/;
+
+// error codes a program sets, never a word from a message
+const LOG_CODE_RE = /^(?:ERR_[A-Z0-9_]{2,40}|E[A-Z]{3,15}|SQLITE_[A-Z_]{2,30})$/;
 
 const CORE_TOPICS = ['security', 'devices', 'services', 'system', 'network', 'alarm', 'radio'];
+
+/**
+ * Problems of the server log: known codes with GateControl's own title, the rest as a number. The
+ * activity log is no source here — its texts belong to others (it is counted above).
+ */
+async function serverErrors(from, ctx) {
+  let problems;
+  try { problems = (await require('../../logProblems').listProblems({ from, to: Date.now(), allowed: ['server'], status: 'open' })).problems; } catch { return 'nicht abrufbar'; }
+  const known = new Map();
+  let other = 0;
+  for (const p of problems) {
+    const title = p.known && code(p.code) ? say(ctx.lang, `lg.code.${p.code}.title`, code(p.code)) : (LOG_CODE_RE.test(String(p.code || '')) ? p.code : null);
+    if (!title) { other += p.count; continue; }
+    known.set(title, { Fehler: title, Schwere: SEVERITY[p.level], Anzahl: p.count, Zuerst: when(p.first), Zuletzt: when(p.last) });
+  }
+  if (!known.size && !other) return 'keine';
+  return [...known.values()].slice(0, 15).concat(other ? [{ Fehler: 'ohne bekannte Kennung', Anzahl: other }] : []);
+}
 
 module.exports = [
   {
@@ -50,16 +78,21 @@ module.exports = [
   },
   {
     name: 'notifications_recent', level: 'read', risk: 'none', area: 'messages', foreignText: true,
-    description: 'Mitteilungen der letzten Tage: Art, Zeit, Dringlichkeit, Anzahl. Der Titel nur, wenn GateControl ihn selbst geschrieben hat, nie Texte von Plugins, Mails oder Chats.',
+    description: 'Mitteilungen der letzten Tage: Art, Zeit, Dringlichkeit, Anzahl und das betroffene Gateway. Nie der Text einer Mitteilung: Texte von Plugins, Mails, Chats und Administratoren sind ausgenommen.',
     input: { type: 'object', properties: { days: { type: 'integer', minimum: 1, maximum: 30, description: 'Tage zurück, Vorgabe 7' }, topic: { type: 'string', enum: CORE_TOPICS, description: 'nur ein Thema, z. B. radio für Zigbee-Funk' } } },
     async run({ days = 7, topic }, ctx) {
       const since = new Date(Date.now() - days * DAY_MS).toISOString();
-      const rows = getDb().prepare(`SELECT event_id, topic, source, priority, title, count, created_at FROM notifications
+      const rows = getDb().prepare(`SELECT event_id, event_type, topic, priority, count, created_at, collapse_key FROM notifications
         WHERE created_at >= ?${topic ? ' AND topic = ?' : ''} ORDER BY id DESC LIMIT 61`).all(...(topic ? [since, topic] : [since]));
+      const gateway = (n) => {
+        const e = events.listed(n.event_type);
+        const m = KEY_RE.exec(n.collapse_key || '');
+        return m && e && e.object === 'gateway' && ctx.areas[e.area] ? events.objectName(n.event_type, Number(m[1]), ctx) : undefined;
+      };
       return {
         data: { Zeitraum: `${days} Tage`, Mitteilungen: rows.length ? rows.slice(0, 60).map((n) => ({
-          Zeit: when(n.created_at), Art: eventName(n, ctx), Thema: CORE_TOPICS.includes(n.topic) ? say(ctx.lang, `push.topic.${n.topic}`, n.topic) : undefined,
-          Dringlichkeit: PRIORITY[n.priority], Titel: titleOf(n) ? short(n.title, 120) : undefined, Anzahl: n.count > 1 ? n.count : undefined,
+          Zeit: when(n.created_at), Art: noticeLabel(n, ctx), Thema: CORE_TOPICS.includes(n.topic) ? say(ctx.lang, `push.topic.${n.topic}`, n.topic) : undefined,
+          Dringlichkeit: PRIORITY[n.priority], Gateway: gateway(n), Anzahl: n.count > 1 ? n.count : undefined,
         })) : 'keine', Hinweis: rows.length > 60 ? 'nur die neuesten 60' : undefined },
         label: { key: topic ? 'assistant.step.notifications_recent_topic' : 'assistant.step.notifications_recent', params: { days, ...(topic ? { topic: say(ctx.lang, `push.topic.${topic}`, topic) } : {}) } },
         sources: [{ kind: 'tool', target: { id: 'notifications' } }],
@@ -68,25 +101,30 @@ module.exports = [
   },
   {
     name: 'activity_and_errors', level: 'read', risk: 'none', area: 'messages', foreignText: true,
-    description: 'Aktivitätsprotokoll und gehäufte Fehler der letzten Tage: Art, Zeit, Schwere, Häufigkeit, gekürzter Text ohne Adressen. Für „Was ist passiert?“ und Fehlersuche.',
+    description: 'Aktivitätsprotokoll und gehäufte Fehler der letzten Tage: Art, Zeit, Schwere, Häufigkeit und, wo bekannt, das betroffene Gateway, Gerät oder die Domain. Nie der Text eines Eintrags; Einzelheiten stehen unter Logs & Monitoring. Für „Was ist passiert?“ und Fehlersuche.',
     input: { type: 'object', properties: { days: { type: 'integer', minimum: 1, maximum: 14, description: 'Tage zurück, Vorgabe 2' }, severity: { type: 'string', enum: ['info', 'warning', 'error'], description: 'Mindestschwere, Vorgabe info' } } },
     async run({ days = 2, severity = 'info' }, ctx) {
-      const levels = { info: ['info', 'success', 'warning', 'error'], warning: ['warning', 'error'], error: ['error'] }[severity];
+      const levels = { info: ['info', 'success', 'warn', 'warning', 'error'], warning: ['warn', 'warning', 'error'], error: ['error'] }[severity];
       const from = Date.now() - days * DAY_MS;
-      const rows = getDb().prepare(`SELECT event_type, severity, message, COUNT(*) AS n, MAX(created_at) AS last FROM activity_log
-        WHERE created_at >= ? AND severity IN (${levels.map(() => '?').join(',')}) AND event_type NOT LIKE 'assistant%'
-        GROUP BY event_type, severity, message ORDER BY last DESC LIMIT 50`).all(new Date(from).toISOString().slice(0, 19).replace('T', ' '), ...levels);
-      let errors = [];
-      try {
-        // never the access log, sessions or the log lines of the plugins
-        errors = (await require('../../logProblems').listProblems({ from, to: Date.now(), allowed: ['server', 'activity'], status: 'open' })).problems.slice(0, 15);
-      } catch { errors = []; }
+      // the message is not even read: only type, severity, time and the numbers in the details
+      const rows = getDb().prepare(`SELECT event_type, severity, details, created_at FROM activity_log
+        WHERE created_at >= ? AND severity IN (${levels.map(() => '?').join(',')}) AND event_type NOT LIKE 'assistant%' ORDER BY created_at DESC, id DESC LIMIT 5000`)
+        .all(new Date(from).toISOString().slice(0, 19).replace('T', ' '), ...levels);
+      const groups = new Map();
+      for (const r of rows) {
+        const object = events.objectId(r.event_type, r.details, ctx.areas);
+        const key = `${r.event_type}|${r.severity}|${object || ''}`;
+        const g = groups.get(key);
+        if (g) { g.n += 1; g.first = r.created_at; } else groups.set(key, { ...r, object, n: 1, first: r.created_at });
+      }
+      const OBJECT = { gateway: 'Gateway', peer: 'Gerät', route: 'Domain' };
+      const list = [...groups.values()].slice(0, 60).map((g) => {
+        const e = events.listed(g.event_type);
+        const name = g.object ? events.objectName(g.event_type, g.object, ctx) : undefined;
+        return { Zuletzt: when(g.created_at), Art: eventLabel(g.event_type, ctx), Schwere: SEVERITY[g.severity], Anzahl: g.n, Zuerst: g.n > 1 ? when(g.first) : undefined, ...(name ? { [OBJECT[e.object]]: name } : {}) };
+      });
       return {
-        data: {
-          Zeitraum: `${days} Tage`,
-          Aktivitäten: rows.length ? rows.map((r) => ({ Zeit: when(r.last), Art: code(r.event_type), Schwere: SEVERITY[r.severity], Anzahl: r.n > 1 ? r.n : undefined, Text: short(r.message) })) : 'keine',
-          'Gehäufte Fehler': errors.length ? errors.map((p) => ({ Kennung: code(p.code) || undefined, Schwere: SEVERITY[p.level], Anzahl: p.count, 'Zuerst': when(p.first), 'Zuletzt': when(p.last), Text: short(p.title) })) : 'keine',
-        },
+        data: { Zeitraum: `${days} Tage`, Aktivitäten: list.length ? list : 'keine', 'Weitere Arten': groups.size > 60 ? groups.size - 60 : undefined, 'Gehäufte Fehler im Serverprotokoll': await serverErrors(from, ctx) },
         label: { key: 'assistant.step.activity_and_errors', params: { days } }, sources: [{ kind: 'tool', target: { id: 'logs' } }],
       };
     },
@@ -98,8 +136,8 @@ module.exports = [
       const STATUS = { running: 'läuft', crashed: 'abgestürzt', starting: 'startet', disabled: 'ausgeschaltet', blocked: 'darf nicht laufen' };
       const list = require('../../plugins').list(ctx.lang);
       return { data: { Plugins: list.length ? list.slice(0, 60).map((p) => ({
-        Name: short(p.name, 60), Version: version(p.version), Zustand: STATUS[p.status] || 'unbekannt', Grund: p.status === 'blocked' ? code(p.reason) || undefined : undefined,
-        'Noch zu tun': p.notices.length ? p.notices.slice(0, 5).map((n) => short(n.title, 120)) : undefined,
+        Name: ctx.text(p.name, 60), Version: version(p.version), Zustand: STATUS[p.status] || 'unbekannt', Grund: p.status === 'blocked' ? code(p.reason) || undefined : undefined,
+        'Noch zu tun': p.notices.length ? p.notices.slice(0, 5).map((n) => ctx.text(n.title, 120)) : undefined,
       })) : 'keine' }, sources: [{ kind: 'tool', target: { id: 'plugins' } }] };
     },
   },
@@ -112,8 +150,8 @@ module.exports = [
       const head = (f) => ({ Stand: STATE[f.state] || 'unbekannt', 'Zuletzt geprüft': when(f.checked_at), 'Letzte Prüfung gescheitert': f.check_failed || undefined });
       return { data: {
         Server: { ...head(s.server), Installiert: version(s.server.running_version), Verfügbar: version(s.server.latest_version), 'Automatische Updates': s.server.auto ? code(s.server.auto.mode) : undefined },
-        Plugins: { ...head(s.plugins), Installiert: s.plugins.installed, Updates: (s.plugins.updates || []).slice(0, 40).map((u) => ({ Name: short(u.name, 60), von: version(u.from), auf: version(u.to) })) },
-        Gateways: { ...head(s.gateways), Verfügbar: version(s.gateways.latest_version), Geräte: (s.gateways.items || []).slice(0, 60).map((g) => ({ Name: ctx.name(g.name), Installiert: version(g.version), 'Update verfügbar': g.update_available })) },
+        Plugins: { ...head(s.plugins), Installiert: s.plugins.installed, Updates: (s.plugins.updates || []).slice(0, 40).map((u) => ({ Name: ctx.text(u.name, 60), von: version(u.from), auf: version(u.to) })) },
+        Gateways: { ...head(s.gateways), Verfügbar: version(s.gateways.latest_version), Geräte: (s.gateways.items || []).slice(0, 60).map((g) => ({ Name: ctx.areas.gateways ? ctx.name(g.name) : undefined, Installiert: version(g.version), 'Update verfügbar': g.update_available })) },
         Apps: { ...head(s.apps), Geräte: s.apps.total, veraltet: s.apps.outdated, Apps: (s.apps.products || []).map((a) => ({ App: code(a.product), Kanal: code(a.channel), Verfügbar: version(a.latest_version), Geräte: a.total, veraltet: a.outdated })) },
       }, sources: [{ kind: 'tool', target: { id: 'settings_updates' } }] };
     },

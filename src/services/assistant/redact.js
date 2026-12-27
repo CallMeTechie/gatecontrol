@@ -6,91 +6,137 @@
 // system instruction. It
 //   - removes keys, tokens, passwords and PEM blocks ("[entfernt]", no mapping),
 //   - replaces e-mail addresses, MAC addresses, IP addresses, domains and the
-//     names of the GateControl users (also in the middle of a device name) by
-//     placeholders that stay the same for the whole conversation,
+//     names of the GateControl users (also inside other words) by placeholders
+//     that stay the same for the whole conversation,
 //   - with replaceDeviceNames also the names of devices, rooms and gateways.
-// message() / system() redact, freeze and seal for the AI service, which refuses
-// anything that did not come this way (services/ai/chat.js).
+// In doubt it replaces too much: candidates are found generously, without asking
+// what stands next to them, and only then trimmed to what they are. The text is
+// brought into one form first (compatibility characters, invisible ones out).
 //
-// restore() puts the real values back — for the display and for the arguments
-// of a tool call only, never for something that is sent.
+// Three ways in:
+//   text(raw)          text of a person, a device or the database. A placeholder
+//                      somebody typed is made harmless — it could point at others.
+//   text(raw, own)     static text of GateControl (handbook, instruction): names
+//                      only as whole words, no "password: …" rule
+//   message() / system()   text that went through text() before, once more, then
+//                      frozen and sealed for the AI service, which refuses
+//                      anything that did not come this way (services/ai/chat.js)
+//
+// Inside the pipeline a placeholder is wrapped in private marks with a random
+// word, so nothing in a text can pass for one. name(), person() and part() hand
+// tools such marked texts; text() turns them into "[Person-1]".
+//
+// restore() puts the real values back — for the display and for the search in
+// the handbook only, never for something that is sent.
 
 const net = require('node:net');
+const url = require('node:url');
+const crypto = require('node:crypto');
 const ai = require('../ai');
 
 const LABEL = Object.freeze({ person: 'Person', email: 'E-Mail', ip_internal: 'Adresse-intern', ip_external: 'Adresse-extern', mac: 'MAC', domain: 'Domain', device: 'Gerät' });
-const KIND_OF = Object.freeze(Object.fromEntries(Object.entries(LABEL).map(([k, v]) => [v, k])));
 const REMOVED = '[entfernt]';
-const TOKEN_RE = /\[(Person|E-Mail|Adresse-intern|Adresse-extern|MAC|Domain|Gerät)-(\d{1,5})\]/g;
+const KINDS = 'Person|E-Mail|Adresse-intern|Adresse-extern|MAC|Domain|Gerät';
+const TOKEN_RE = new RegExp(`\\[(${KINDS})-(\\d{1,5})\\]`, 'g');
 // what a model makes of a placeholder now and then: without brackets, with a space
-const LOOSE_RE = /\[(Person|E-Mail|Adresse-intern|Adresse-extern|MAC|Domain|Gerät)[ -](\d{1,5})\]|(?<![\p{L}\p{N}-])(Person|E-Mail|Adresse-intern|Adresse-extern|MAC|Domain|Gerät)-(\d{1,5})(?![\p{L}\p{N}])/gu;
+const LOOSE_RE = new RegExp(`\\[(${KINDS})[ -](\\d{1,5})\\]|(?<![\\p{L}\\p{N}-])(${KINDS})-(\\d{1,5})(?![\\p{L}\\p{N}])`, 'gu');
+const TYPED_RE = new RegExp(`\\[\\s{0,3}(${KINDS})[\\s_-]{0,3}(\\d{1,9})\\s{0,3}\\]|(${KINDS})-(\\d{1,9})`, 'giu');
+const OPEN = '\uE000';
+const CLOSE = '\uE001';
 
 // login names that are a role, no person — they stand in every chapter of the handbook
 const ROLE_NAMES = new Set(['admin', 'administrator', 'root']);
-const MIN_NAME = 3;
-const MIN_ANYWHERE = 5;   // from this length a name is replaced inside any word
-const MAX_ENTRIES = 5000;
+const MAX_ENTRIES = 20000;
 
 // file names of the documentation and of the gateways that look like a domain
 const FILE_NAMES = new Set(['update.sh', 'setup.sh', 'readme.md', 'install.md', 'changelog.md', 'docker-compose.yml', 'node.js', 'next.js']);
-const FILE_ENDINGS = new Set(['yml', 'yaml', 'env', 'conf', 'json', 'js', 'txt', 'log', 'tar', 'gz', 'img', 'iso', 'pem', 'crt', 'exe', 'msi', 'apk', 'html', 'service', 'csv', 'pdf', 'xml', 'ini', 'cfg', 'db', 'tgz', 'xz', 'png', 'jpg']);
+const FILE_ENDINGS = new Set(['yml', 'yaml', 'env', 'conf', 'json', 'js', 'txt', 'log', 'tar', 'gz', 'img', 'iso', 'pem', 'crt', 'exe', 'msi', 'apk', 'html', 'service', 'csv', 'pdf', 'xml', 'ini', 'cfg', 'db', 'tgz', 'xz', 'png', 'jpg', 'bak']);
+
+// ─── One form of a text ─────────────────────────
+
+/** Compatibility characters to plain ones (full width …), invisible ones and controls out, "example[.]org" → "example.org". */
+function plainForm(v) {
+  return String(v == null ? '' : v).normalize('NFKC').replace(/[\p{Cf}\p{Co}]/gu, '').replace(/[^\P{Cc}\n\t]/gu, ' ')
+    .replace(/[。｡]/g, '.').replace(/İ/g, 'I').replace(/ı/g, 'i').replace(/([A-Za-z])\p{M}+/gu, '$1').replace(/[[(](?:\.|dot|punkt)[\])]/gi, '.').replace(/ {0,3}[[(](?:at|@)[\])] {0,3}/gi, '@');
+}
+
+/** Cut a text that is replaced already, never through a placeholder. */
+function cut(text, max) {
+  if (text.length <= max) return text;
+  let s = text.slice(0, max);
+  for (const [a, b] of [[OPEN, CLOSE], ['[', ']']]) {
+    const from = s.lastIndexOf(a);
+    if (from > s.lastIndexOf(b) && max - from < 80) s = s.slice(0, from);
+  }
+  // half a surrogate pair or half a word tells more than none
+  return `${s.replace(/[\uD800-\uDBFF]$/, '').replace(/[^\s\uE001\]]{1,60}$/, '').trimEnd()} …`;
+}
 
 // ─── Secrets ────────────────────────────────────
 
 const SECRET_RES = [
   /-----BEGIN [A-Z0-9 ]{1,60}-----[\s\S]{0,20000}?(?:-----END [A-Z0-9 ]{1,60}-----|$)/g,
   // well-known shapes: GateControl, OpenAI/Anthropic/OpenRouter, Google, GitHub, Slack, AWS, JWT
-  /\bgc_[A-Za-z0-9_-]{8,}/g,
-  /\bsk-[A-Za-z0-9_-]{8,}/g,
-  /\bAIza[A-Za-z0-9_-]{8,}/g,
-  /\b(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]{16,}/g,
-  /\bxox[abprs]-[A-Za-z0-9-]{10,}/g,
-  /\bAKIA[A-Z0-9]{12,}/g,
-  /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}(?:\.[A-Za-z0-9_-]*)?/g,
+  /gc_[A-Za-z0-9_-]{8,}/g,
+  /(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{8,}/g,
+  /AIza[A-Za-z0-9_-]{8,}/g,
+  /(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]{16,}/g,
+  /xox[abprs]-[A-Za-z0-9-]{10,}/g,
+  /AKIA[A-Z0-9]{12,}/g,
+  /eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}(?:\.[A-Za-z0-9_-]*)?/g,
   // WireGuard keys (32 bytes base64) and long hex strings
-  /(?<![A-Za-z0-9+/=])[A-Za-z0-9+/]{43}=(?![A-Za-z0-9+/=])/g,
-  /(?<![A-Za-z0-9])[0-9a-fA-F]{32,}(?![A-Za-z0-9])/g,
+  /[A-Za-z0-9+/]{43}=/g,
+  /[0-9a-fA-F]{32,}/g,
 ];
-// "bearer xyz", "password: xyz", "api_key=xyz" — the value goes, the word stays
-const BEARER_RE = /\b(bearer|basic)[ \t]+[A-Za-z0-9._~+/=-]{8,}/gi;
-const KEY_VALUE_RE = /((?:api[_-]?key|access[_-]?key|private[_-]?key|preshared[_-]?key|secret|token|passwor[dt]|passwd|passphrase|kennwort|pwd|psk|pin)["']?[ \t]{0,3}[:=][ \t]{0,3})("[^"\n]{1,400}"|'[^'\n]{1,400}'|[^\s,;"'<>]{3,400})/gi;
-const URL_AUTH_RE = /([a-z][a-z0-9+.-]{1,20}:\/\/)[^\s/@]{1,200}@/gi;
-
 // any other long run of letters and digits in which both cases and digits mix: a key nobody told us about
-const RANDOM_RE = /(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{28,512}(?![A-Za-z0-9_-])/g;
+const RANDOM_RE = /[A-Za-z0-9_-]{28,}/g;
 const looksRandom = (m) => (m.match(/\d/g) || []).length >= 4 && /[a-z]/.test(m) && /[A-Z]/.test(m);
+const BEARER_RE = /\b(bearer|basic)[ \t]+[A-Za-z0-9._~+/=-]{8,}/gi;
+const URL_AUTH_RE = /([a-z][a-z0-9+.-]{1,20}:\/\/)[^\s/@]{1,200}@/gi;
+// "WLAN-Schlüssel: Sommer 2026" — a word for a secret, alone or in a compound, and a colon or an equals sign: the rest of the line goes
+const SECRET_WORD = "(?:passwor[dt]|passwd|passphrase|passcode|kennwort|schl(?:ü|ue)ssel|secret|geheimnis|token|credential|zugangsdaten|zugangscode)[\\p{L}\\p{N}_-]{0,20}|(?<!\\p{L})(?:(?:api|access|private|public)?key|pwd|pw|psk|pin|puk|tan|otp)";
+const LABELLED_RE = new RegExp(`((?:${SECRET_WORD})["'“”„]?[ \\t]{0,5}[:=]+[ \\t]{0,5})([^\\n]+)`, 'giu');
+// "das Passwort ist hunter2!" — only a word that looks like one: "das Passwort ist abgelaufen" stays a question
+const SAID_RE = new RegExp(`((?:${SECRET_WORD})["'“”„]?[ \\t]{1,5}(?:ist|war|lautet|heißt|is|was)[ \\t]{1,5}["'“”„]?)([^\\s\\d!$%&#@*+]{0,40}[\\d!$%&#@*+][^\\s]{0,200})`, 'giu');
+const HARMLESS = /^["'“”„]?(?:null|true|false|none|nein|ja|aus|an|–|-)?["'“”„]?[,;.}\]]?\s*$/i;
 
-function stripSecrets(text) {
+function stripSecrets(text, own) {
   let s = text;
   for (const re of SECRET_RES) s = s.replace(re, REMOVED);
   s = s.replace(RANDOM_RE, (m) => (looksRandom(m) ? REMOVED : m));
-  s = s.replace(BEARER_RE, `$1 ${REMOVED}`);
-  s = s.replace(KEY_VALUE_RE, (m, k, v) => (v.includes(REMOVED) || /^(?:null|true|false|none|nein|ja|aus|an)$/i.test(v) ? m : k + REMOVED));
-  return s.replace(URL_AUTH_RE, `$1${REMOVED}@`);
+  s = s.replace(BEARER_RE, `$1 ${REMOVED}`).replace(URL_AUTH_RE, `$1${REMOVED}@`);
+  if (own) return s;
+  s = s.replace(LABELLED_RE, (m, k, v) => (HARMLESS.test(v) || v.trim() === REMOVED ? m : k + REMOVED));
+  return s.replace(SAID_RE, `$1${REMOVED}`);
 }
 
 // ─── Addresses ──────────────────────────────────
 
-const EMAIL_RE = /[\p{L}\p{N}._%+-]{1,64}@[\p{L}\p{N}-]{1,63}(?:\.[\p{L}\p{N}-]{1,63}){0,8}/gu;
-const MAC_RE = /(?<![0-9A-Fa-f:.-])(?:[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}(?:(?::[0-9A-Fa-f]{2}){2})?|[0-9A-Fa-f]{2}(?:-[0-9A-Fa-f]{2}){5}(?:(?:-[0-9A-Fa-f]{2}){2})?|[0-9A-Fa-f]{4}\.[0-9A-Fa-f]{4}\.[0-9A-Fa-f]{4}|0x[0-9A-Fa-f]{16}|[0-9A-Fa-f]{12}(?=$|[^0-9A-Fa-f]))(?![0-9A-Fa-f:]|-[0-9A-Fa-f])/g;
-const V4_RE = /(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?:\/\d{1,2})?(?![\d]|\.\d)/g;
-const V6_RE = /(?<![0-9A-Za-z:.])(?:[0-9A-Fa-f:]{1,30}:(?:\d{1,3}\.){3}\d{1,3}|[0-9A-Fa-f:]{2,39})(?:%[0-9A-Za-z]{1,15})?(?:\/\d{1,3})?(?![0-9A-Za-z:])/g;
-const DOMAIN_RE = /(?<![\p{L}\p{N}_.-])(?:\*\.)?(?:[\p{L}\p{N}_](?:[\p{L}\p{N}_-]{0,61}[\p{L}\p{N}])?\.){1,10}(?:xn--[a-z0-9-]{2,59}|\p{L}{2,63})(?![\p{L}\p{N}_-])/gu;
+const EMAIL_RE = /[\p{L}\p{N}._%+'-]{1,64}@[\p{L}\p{N}_-]{1,63}(?:\.[\p{L}\p{N}_-]{1,63}){0,8}/gu;
+const HEX = '[0-9A-Fa-f]';
+// six pairs or more with one separator; the short form a:b:1:… only with colons; aabb.ccdd.eeff
+const MAC_RES = [
+  new RegExp(`(?<!${HEX})${HEX}{2}([:_.\\- ])(?:${HEX}{2}\\1){4,}${HEX}{2}(?!${HEX})`, 'g'),
+  new RegExp(`(?<!${HEX})${HEX}{1,2}(?::${HEX}{1,2}){5}(?:(?::${HEX}{1,2}){2})?(?!${HEX}|:${HEX})`, 'g'),
+  new RegExp(`(?<!${HEX})${HEX}{4}([._-])${HEX}{4}\\1${HEX}{4}(?:\\1${HEX}{4})?(?!${HEX})`, 'g'),
+];
+const HEX_RUN_RE = /(?:0x)?[0-9A-Fa-f]{12,}/g;
+const V6_RUN_RE = /[0-9A-Fa-f:.]{3,}(?:%[0-9A-Za-z_.-]{1,15})?(?:\/\d{1,3})?/g;
+const V4_RE = /(?<!\d)(\d{1,3})([._-])(\d{1,3})\2(\d{1,3})\2(\d{1,3})(?!\d)(?:\/\d{1,2}(?!\d))?/g;
+const HOST_RUN_RE = /[\p{L}\p{N}_.*-]+/gu;
 
-function v4Internal(ip) {
-  const [a, b] = ip.split('.').map(Number);
+function v4Internal([a, b]) {
   return a === 10 || a === 127 || a === 0 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254) || (a === 100 && b >= 64 && b <= 127)
     // the documentation nets of examples count as internal: they belong to nobody
     || (a === 192 && b === 0);
 }
 
 function v6Internal(ip) {
-  const s = ip.toLowerCase();
-  if (s === '::' || s === '::1') return true;
+  if (ip === '::' || ip === '::1') return true;
   // ::ffff:192.168.0.1 in the one spelling: ::ffff:c0a8:1
-  const m = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(s);
-  if (m) { const [a, b] = [parseInt(m[1], 16), parseInt(m[2], 16)]; return v4Internal([a >> 8, a & 255, b >> 8, b & 255].join('.')); }
-  return /^f[cd]/.test(s) || /^fe[89ab]/.test(s);
+  const m = /^::ffff:([0-9a-f]{1,4}):[0-9a-f]{1,4}$/.exec(ip);
+  if (m) { const a = parseInt(m[1], 16); return v4Internal([a >> 8, a & 255]); }
+  return /^f[cd]/.test(ip) || /^fe[89ab]/.test(ip);
 }
 
 /** One spelling per IPv6 address: 2001:db8::1 = 2001:0DB8:0::0001. */
@@ -98,66 +144,134 @@ function v6Canonical(ip) {
   try { return new URL(`http://[${ip}]/`).hostname.slice(1, -1); } catch { return ip.toLowerCase(); }
 }
 
-/** Texts of tool results that promise "no addresses": IP and MAC addresses go entirely. */
-function dropAddresses(text) {
-  let s = String(text == null ? '' : text).normalize('NFC');
-  s = s.replace(MAC_RE, '…');
-  s = s.replace(V6_RE, (m) => (net.isIPv6(m.split(/[%/]/)[0]) ? '…' : m));
-  return s.replace(V4_RE, (m) => (net.isIPv4(m.split('/')[0]) ? '…' : m));
+/** Part of an address: groups enough that they tell the network, though it is no whole address. */
+const v6Rest = (s) => { const g = s.split(':').filter(Boolean); return g.length >= 4 && g.some((x) => x.length >= 3) && g.every((x) => /^[0-9A-Fa-f]{1,4}$/.test(x)); };
+
+/** The IPv6 address in a run of hex digits, colons and dots: [from, to] of the longest one, null without. */
+function v6In(run, glued) {
+  if (run.length > 160) return /::|(?:[0-9A-Fa-f]{1,4}:){4}/.test(run) ? [0, run.length] : null;
+  // "src:2001:db8::1" — the c belongs to the word before
+  const first = run.indexOf(':');
+  if (glued && first > 0 && net.isIPv6(run.slice(first + 1))) return [first + 1, run.length];
+  const starts = [0];
+  const ends = [run.length];
+  for (let i = 0; i < run.length; i++) {
+    if (run[i] !== ':' && run[i] !== '.') continue;
+    starts.push(i, i + 1);
+    ends.push(i, i + 1);
+  }
+  let best = null;
+  for (const a of starts) for (const b of ends) {
+    if (b - a < 3 || (best && b - a <= best[1] - best[0])) continue;
+    const s = run.slice(a, b);
+    if (net.isIPv6(s)) best = [a, b];
+  }
+  if (best) return best;
+  const trimmed = run.replace(/^[:.]+|[:.]+$/g, '');
+  return v6Rest(trimmed) ? [run.indexOf(trimmed), run.indexOf(trimmed) + trimmed.length] : null;
+}
+
+/** The domain at the start of "kunde.example_error.log": its length, 0 when there is none. */
+function domainLength(run) {
+  const labels = run.split('.');
+  let best = 0;
+  let at = labels[0].length + 1;
+  for (let i = 1; i < labels.length; i++) {
+    const tld = /^(?:xn--[a-z0-9-]{2,59}|\p{L}{2,63})(?=$|[\d_*-])/iu.exec(labels[i]);
+    if (tld && !(FILE_ENDINGS.has(tld[0].toLowerCase()) && (i === labels.length - 1 || tld[0] !== labels[i]))) best = at + tld[0].length;
+    at += labels[i].length + 1;
+  }
+  return best;
+}
+
+function domainKey(d) {
+  const l = d.toLowerCase();
+  return url.domainToASCII(l) || l;
 }
 
 // ─── Names ──────────────────────────────────────
 
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const TRANSLIT = { ä: 'ae', ö: 'oe', ü: 'ue', ß: 'ss', æ: 'ae', ø: 'oe', å: 'aa' };
+const FROM_TWO = { ae: 'ä', oe: 'ö', ue: 'ü', ss: 'ß' };
+const isLetter = (c) => !!c && /[\p{L}\p{M}]/u.test(c);
+const isUpper = (c) => !!c && c !== c.toLowerCase();
+/** A script without upper and lower case (Chinese, Arabic …): words have no shape to go by, such a name is replaced wherever it stands. */
+const caseless = (s) => /\p{L}/u.test(s) && s.toLowerCase() === s.toUpperCase();
+const size = (s) => [...s].length;
 
-/** Spellings of one name: as written, ä → ae, and without marks (Jörg, Joerg, Jorg). */
-function spellings(name) {
-  const n = name.normalize('NFC').trim();
-  const lower = n.toLowerCase();
-  const translit = lower.replace(/[äöüßæøå]/g, (c) => TRANSLIT[c]);
-  const bare = lower.normalize('NFD').replace(/\p{M}/gu, '').replace(/ß/g, 'ss');
-  return [...new Set([lower, translit, bare])].filter((x) => [...x].length >= MIN_NAME);
+/**
+ * A name as a pattern that takes every spelling, mixed ones too: ä or ae or a, ß or
+ * ss, é or e (and the other way round), blanks as dots, dashes or nothing.
+ */
+function namePattern(name) {
+  let out = '';
+  for (let i = 0; i < name.length;) {
+    const two = name.slice(i, i + 2);
+    const c = String.fromCodePoint(name.codePointAt(i));
+    const sep = /^[\s._'’-]+/.exec(name.slice(i));
+    if (sep) { out += "[\\s._'’-]{0,3}"; i += sep[0].length; continue; }
+    if (FROM_TWO[two]) { out += `(?:${two}|${FROM_TWO[two]})`; i += 2; continue; }
+    const bare = c.normalize('NFD').replace(/\p{M}/gu, '');
+    const forms = [c, TRANSLIT[c], bare !== c && bare ? bare : null].filter(Boolean).map(esc);
+    out += forms.length > 1 ? `(?:${forms.join('|')})` : forms[0];
+    i += c.length;
+  }
+  return out;
 }
 
 /** Every string that names a person: the whole display name, its parts, the login name and its parts. */
 function namesOf(user) {
   const out = new Set();
-  const add = (v) => { for (const s of spellings(v)) out.add(s); };
   for (const v of [user.display_name, user.username]) {
-    if (typeof v !== 'string' || !v.trim()) continue;
-    if (ROLE_NAMES.has(v.trim().toLowerCase())) continue;
+    if (typeof v !== 'string') continue;
     // a login that is an address: the address rule takes it whole, its local part is a name
-    const base = v.includes('@') ? v.split('@')[0] : v;
-    add(base);
-    for (const part of base.split(/[\s._-]+/)) if (!ROLE_NAMES.has(part.toLowerCase()) && !/^\d+$/.test(part)) add(part);
+    const base = plainForm(v.includes('@') ? v.split('@')[0] : v).trim().toLowerCase();
+    if (!base || ROLE_NAMES.has(base)) continue;
+    out.add(base);
+    // an initial or a number alone names nobody
+    for (const part of base.split(/[\s._'’-]+/)) if (size(part) >= 2 && !ROLE_NAMES.has(part) && !/^\d+$/.test(part)) out.add(part);
   }
   return [...out];
 }
 
-const L = '\\p{L}';
-
-/**
- * Where a name may stand. Long names: anywhere, whatever is around them. Short
- * ones: as a word, with a genitive s, or at a change of case or a digit
- * ("KimsLaptop", "laptopKim", "kim2") — so "skim" stays "skim".
- */
-function nameRe(names) {
-  const sorted = [...new Set(names)].sort((a, b) => b.length - a.length);
-  if (!sorted.length) return null;
-  return new RegExp(sorted.map((n) => esc(n).replace(/ /g, '[ \\u00a0_.-]?')).join('|'), 'giu');
+/** The words of GateControl's own texts (handbook, interface): "Benutzer" is no Ben. */
+let vocabulary = null;
+function knownWords() {
+  if (vocabulary) return vocabulary;
+  const words = new Set();
+  const add = (t) => { for (const w of plainForm(t).toLowerCase().match(/[\p{L}\p{M}]{4,40}/gu) || []) words.add(w); };
+  try {
+    const handbook = require('./handbook');
+    for (const lang of ['de', 'en']) for (const s of handbook.guideSections(lang)) add(s.text);
+    for (const lang of ['de', 'en']) for (const v of Object.values(require(`../../i18n/${lang}.json`))) add(v);
+  } catch { /* without them more is replaced */ }
+  vocabulary = words;
+  return words;
 }
 
-const isLetter = (c) => !!c && /\p{L}|\p{M}/u.test(c);
-const isUpper = (c) => !!c && c !== c.toLowerCase();
+/** The whole word (letters only) a match stands in. */
+function wordAround(text, at, length) {
+  let a = at;
+  let b = at + length;
+  while (a > 0 && at - a < 40 && isLetter(text[a - 1])) a--;
+  while (b < text.length && b - at < 80 && isLetter(text[b])) b++;
+  return text.slice(a, b);
+}
 
-function shortNameFits(text, at, m) {
+/** A name as a word of its own, with a genitive s, or at a change of case: "Kims", "KimsLaptop", "laptopKim". */
+function standsAlone(text, at, m) {
   const before = text[at - 1];
   const next = text.slice(at + m.length, at + m.length + 2);
   const startOk = !isLetter(before) || (!isUpper(before) && isUpper(m[0]));
   let endOk = !isLetter(next[0]) || (isUpper(next[0]) && !isUpper(m[m.length - 1]));
   if (!endOk && (next[0] === 's' || next[0] === 'S')) endOk = !isLetter(next[1]) || (isUpper(next[1]) && next[0] === 's');
   return startOk && endOk;
+}
+
+/** Whole names, not inside a longer word. */
+function wordRe(names) {
+  return new RegExp(`(?<![\\p{L}\\p{N}])(?:${names.sort((a, b) => b.length - a.length).map(esc).join('|')})(?![\\p{L}\\p{N}])`, 'giu');
 }
 
 // ─── What GateControl knows ─────────────────────
@@ -171,22 +285,22 @@ function knowledge() {
   // accounts GateControl made for itself name nobody
   const users = rows('SELECT id, username, display_name, email FROM users WHERE system_account IS NULL ORDER BY id');
   const domains = new Set();
-  const addDomain = (v) => {
-    const d = String(v || '').trim().toLowerCase().replace(/^\*\./, '').replace(/\.$/, '');
+  const add = (v) => {
+    const d = plainForm(v).trim().toLowerCase().replace(/^\*\./, '').replace(/\.$/, '');
     if (d && d.includes('.') && !net.isIP(d) && d.length <= 253) domains.add(d);
   };
-  for (const r of rows('SELECT domain FROM domains')) addDomain(r.domain);
-  for (const r of rows('SELECT domain FROM routes WHERE domain IS NOT NULL')) addDomain(r.domain);
-  for (const r of rows('SELECT domain FROM service_bundles WHERE domain IS NOT NULL')) addDomain(r.domain);
-  for (const r of rows('SELECT host FROM tls_status')) addDomain(r.host);
+  for (const r of rows('SELECT domain FROM domains')) add(r.domain);
+  for (const r of rows('SELECT domain FROM routes WHERE domain IS NOT NULL')) add(r.domain);
+  for (const r of rows('SELECT domain FROM service_bundles WHERE domain IS NOT NULL')) add(r.domain);
+  for (const r of rows('SELECT host FROM tls_status')) add(r.host);
   try {
     const config = require('../../../config/default');
-    addDomain(new URL(config.app.baseUrl).hostname);
-    addDomain(config.wireguard.host);
+    add(new URL(config.app.baseUrl).hostname);
+    add(config.wireguard.host);
   } catch { /* no base URL */ }
-  try { const z = require('../vpnNames').current(); addDomain(z.primary); addDomain(z.legacy); } catch { /* no VPN names */ }
+  try { const z = require('../vpnNames').current(); add(z.primary); add(z.legacy); } catch { /* no VPN names */ }
   const devices = new Set();
-  const addDevice = (v) => { const d = String(v || '').normalize('NFC').trim(); if ([...d].length >= MIN_NAME && d.length <= 120) devices.add(d); };
+  const addDevice = (v) => { const d = plainForm(v).replace(/\s+/g, ' ').trim(); if (size(d) >= 2 && d.length <= 120) devices.add(d); };
   for (const r of rows('SELECT name, hostname FROM peers')) { addDevice(r.name); addDevice(r.hostname); }
   for (const r of rows('SELECT name, hostname FROM netwatch_devices')) { addDevice(r.name); addDevice(r.hostname); }
   return { users, domains: [...domains], devices: [...devices] };
@@ -200,11 +314,15 @@ class Redactor {
    * @param {{ replaceDeviceNames?: boolean, known?: object }} [opts]
    */
   constructor(stored, { replaceDeviceNames = false, known } = {}) {
-    this.entries = [];             // { kind, n, value, key }
+    this.entries = [];             // { kind, n, value, key, names? }
     this.byKey = new Map();        // kind:key → entry
     this.byToken = new Map();      // [Person-1] → entry
     this.count = {};
+    this.dry = false;
     this.deviceNames = replaceDeviceNames;
+    const word = crypto.randomBytes(6).toString('hex');
+    this.mark = (t) => `${OPEN}${word}|${t.slice(1, -1)}${CLOSE}`;
+    this.markRe = new RegExp(`${OPEN}${word}\\|((?:${KINDS})-\\d{1,5}|\\?)${CLOSE}`, 'gu');
     for (const e of stored && Array.isArray(stored.entries) ? stored.entries : []) {
       if (LABEL[e.kind] && Number.isSafeInteger(e.n)) this._store(e.kind, e.key, e.value, e.n, e.names);
     }
@@ -213,28 +331,21 @@ class Redactor {
 
   /** Read users, domains and devices again (new question, new names). */
   refresh(known = knowledge()) {
-    this.people = known.users.map((u) => ({ key: `u${u.id}`, label: u.display_name || u.username, names: namesOf(u), email: u.email || null })).filter((p) => p.names.length);
+    this.people = new Map(known.users.map((u) => [`u${u.id}`, { key: `u${u.id}`, label: u.display_name || u.username, names: namesOf(u) }]));
+    const all = [...this.people.values()];
     // people of earlier questions stay known, even when the account is gone or renamed
-    for (const e of this.entries) if (e.kind === 'person' && Array.isArray(e.names)) this.people.push({ key: e.key, label: e.value, names: e.names, email: null });
-    const owner = new Map();
-    for (const p of this.people) for (const n of p.names) if (!owner.has(n)) owner.set(n, p);
-    this.owner = owner;
-    // "Kim Muster" is also kim.muster, kim_muster and kimmuster
-    this.packed = new Map([...owner].reverse().map(([n, p]) => [n.replace(/[ \u00a0_.-]/g, ''), p]));
-    this.personRe = nameRe([...owner.keys()]);
-    // names of two letters ("Jo"): only as a word and written as in the account, they are too often part of others
-    this.tiny = new Map();
-    for (const u of known.users) {
-      for (const part of [u.display_name, u.username].join(' ').split(/[\s._-]+/)) if ([...part].length === 2 && isUpper(part[0])) this.tiny.set(part, { key: `u${u.id}`, label: u.display_name || u.username });
-    }
-    this.tinyRe = this.tiny.size ? new RegExp(`(?<![${L}\\p{N}])(?:${[...this.tiny.keys()].map(esc).join('|')})(?![${L}\\p{N}])`, 'gu') : null;
-    this.domainRe = known.domains.length
-      ? new RegExp(`(?<![\\p{L}\\p{N}_-])(?:\\*\\.)?(?:[\\p{L}\\p{N}_-]{1,63}\\.){0,8}(?:${[...known.domains].sort((a, b) => b.length - a.length).map(esc).join('|')})(?![\\p{L}\\p{N}_-]|\\.[\\p{L}\\p{N}])`, 'giu') : null;
+    for (const e of this.entries) if (e.kind === 'person' && Array.isArray(e.names)) all.push({ key: e.key, label: e.value, names: e.names });
+    // the first account a spelling fits owns it; longer names are tried first
+    this.names = [];
+    const seen = new Set();
+    for (const p of all) for (const n of p.names) if (!seen.has(n)) { seen.add(n); this.names.push({ p, n, pattern: namePattern(n) }); }
+    this.names.sort((a, b) => b.n.length - a.n.length);
+    this.personRe = this.names.length ? new RegExp(this.names.map((x) => x.pattern).join('|'), 'giu') : null;
+    this.owners = new Map();
+    const domains = new Set();
+    for (const d of known.domains) for (const x of [d, url.domainToUnicode(d), url.domainToASCII(d)]) if (x) domains.add(x.toLowerCase());
+    this.domainRe = domains.size ? new RegExp(`(?:\\*\\.)?(?:[\\p{L}\\p{N}_-]{1,63}\\.){0,8}(?:${[...domains].sort((a, b) => b.length - a.length).map(esc).join('|')})`, 'giu') : null;
     this.knownDevices = known.devices;
-    // known device names a short person name hides in ("laptopkim"): taken apart wherever they stand
-    const hides = (d) => [...d.matchAll(this.personRe)].some((m) => [...m[0]].length < MIN_ANYWHERE && !shortNameFits(d, m.index, m[0]));
-    const hidden = this.personRe ? known.devices.filter(hides).map((d) => d.toLowerCase()) : [];
-    this.hiddenRe = hidden.length ? wordRe([...new Set(hidden)]) : null;
     this._deviceRe();
   }
 
@@ -254,106 +365,198 @@ class Redactor {
     return e;
   }
 
-  /** The placeholder of a value (a new one the first time). */
-  token(kind, key, value, names) {
+  /** The marked placeholder of a value (a new one the first time). */
+  _token(kind, key, value, names) {
     let e = this.byKey.get(`${kind}:${key}`);
     if (!e) {
+      if (this.dry) return this.mark('[?]');
       if (this.entries.length >= MAX_ENTRIES) return REMOVED;
       e = this._store(kind, key, value, (this.count[kind] || 0) + 1, names);
     }
-    return `[${LABEL[kind]}-${e.n}]`;
+    return this.mark(`[${LABEL[kind]}-${e.n}]`);
   }
 
-  _personOf(m) {
-    const l = m.toLowerCase();
-    return this.owner.get(l) || this.packed.get(l.replace(/[ \u00a0_.-]/g, '')) || null;
-  }
-
-  _people(text, anywhere) {
-    if (!this.personRe) return text;
-    return text.replace(this.personRe, (m, ...rest) => {
-      const at = rest[rest.length - 2];
-      const p = this._personOf(m);
-      if (!p) return m;
-      if (!anywhere && [...m].length < MIN_ANYWHERE && !shortNameFits(text, at, m)) return m;
-      return this.token('person', p.key, p.label, p.names);
-    });
-  }
-
-  /** Run fn over the parts of a text that are no placeholder of this conversation. */
+  /** Run fn over the parts of a text that are no placeholder. */
   _outside(text, fn) {
     let out = '';
     let last = 0;
-    for (const m of text.matchAll(TOKEN_RE)) {
-      if (!this.byToken.has(m[0])) continue;
+    for (const m of text.matchAll(this.markRe)) {
       out += fn(text.slice(last, m.index)) + m[0];
       last = m.index + m[0].length;
     }
     return out + fn(text.slice(last));
   }
 
-  /** A name of a device, room or gateway from a tool: people inside it at any place, with the switch the whole name. */
-  name(value) {
-    if (value == null) return null;
-    const v = String(value).normalize('NFC').trim();
-    if (!v) return v;
-    if (this.deviceNames && [...v].length >= 1) {
-      const key = v.toLowerCase();
-      const known = this.byKey.has(`device:${key}`);
-      const t = this.token('device', key, v);
-      if (!known) this._deviceRe();
-      return t;
+  _personOf(m) {
+    const l = m.toLowerCase();
+    if (!this.owners.has(l)) {
+      for (const x of this.names) x.whole = x.whole || new RegExp(`^(?:${x.pattern})$`, 'iu');
+      const hit = this.names.find((x) => x.whole.test(l));
+      if (this.owners.size > 5000) this.owners.clear();
+      this.owners.set(l, hit ? hit.p : null);
     }
-    return this._outside(v, (s) => this._people(s, true));
+    return this.owners.get(l);
   }
 
-  /** Redact a text. Doing it twice changes nothing. */
-  text(value) {
-    let s = String(value == null ? '' : value).normalize('NFC');
-    s = this._outside(s, stripSecrets);
-    s = this._outside(s, (t) => t.replace(EMAIL_RE, (m) => this.token('email', m.toLowerCase(), m)));
-    s = this._outside(s, (t) => t.replace(MAC_RE, (m) => this.token('mac', m.toLowerCase().replace(/^0x|[^0-9a-f]/g, ''), m)));
-    s = this._outside(s, (t) => t.replace(V6_RE, (m) => {
-      const ip = m.split(/[%/]/)[0];
-      if (!net.isIPv6(ip) || ip === '::') return m;
-      const c = v6Canonical(ip);
-      const suffix = /\/\d+$/.exec(m);
-      return this.token(v6Internal(c) ? 'ip_internal' : 'ip_external', c + (suffix ? suffix[0] : ''), m);
-    }));
-    s = this._outside(s, (t) => t.replace(V4_RE, (m) => {
-      const ip = m.split('/')[0];
+  _people(text, own) {
+    if (!this.personRe) return text;
+    return text.replace(this.personRe, (m, ...rest) => {
+      const at = rest[rest.length - 2];
+      const p = this._personOf(m);
+      if (!p) return m;
+      if (!caseless(m) && !standsAlone(text, at, m)) {
+        // inside another word: names of one or two letters are part of nearly every word; longer ones go
+        // unless the word is one of GateControl's own ("Benutzer")
+        if (own || size(m) < 3 || knownWords().has(wordAround(text, at, m.length).toLowerCase())) return m;
+      }
+      return this._token('person', p.key, p.label, p.names);
+    });
+  }
+
+  _v6(text) {
+    return text.replace(V6_RUN_RE, (m, at) => {
+      const body = /^[0-9A-Fa-f:.]+/.exec(m)[0];
+      if (body.indexOf(':') === body.lastIndexOf(':')) return m;
+      const hit = v6In(body, /[\p{L}\p{N}]/u.test(text[at - 1] || ''));
+      if (!hit) return m;
+      const [a, b] = hit;
+      const ip = body.slice(a, b);
+      if (ip === '::') return m;
+      const c = net.isIPv6(ip) ? v6Canonical(ip) : ip.toLowerCase();
+      // zone and prefix length belong to the address
+      const tail = b === body.length ? m.slice(body.length) : '';
+      const bits = /\/\d+$/.exec(tail);
+      const token = this._token(v6Internal(c) ? 'ip_internal' : 'ip_external', c + (bits ? bits[0] : ''), ip + tail);
+      return this._v6(body.slice(0, a)) + token + (b === body.length ? '' : this._v6(m.slice(b)));
+    });
+  }
+
+  _macs(text) {
+    const token = (m) => this._token('mac', m.toLowerCase().replace(/^0x/, '').split(/[:_. -]/).map((x, i, a) => (a.length > 4 ? x.padStart(2, '0') : x)).join(''), m);
+    let s = text;
+    // numbers with blanks or dots between them may be anything, with a letter from a to f they are one
+    for (const re of MAC_RES) s = this._outside(s, (t) => t.replace(re, (m) => (/[ .]/.test(m) && !/[a-f]/i.test(m) ? m : token(m))));
+    return this._outside(s, (t) => t.replace(HEX_RUN_RE, (m) => (/^20[2-4]\d[01]\d[0-3]\d\d*$/.test(m) || (/^\d+$/.test(m) && ![12, 16].includes(m.length)) ? m : token(m))));
+  }
+
+  _hosts(text) {
+    // every run of letters, digits and dots, taken apart at double dots and the dots at its ends
+    return text.replace(HOST_RUN_RE, (run) => (run.includes('.') ? run.split(/(\.{2,}|^\.|\.$)/).map((x) => (x.length > 3 && x.includes('.') ? this._host(x) : x)).join('') : run));
+  }
+
+  _host(m) {
+    const p = this._personOf(m); // a login like kim.muster
+    if (p) return this._token('person', p.key, p.label, p.names);
+    if (FILE_NAMES.has(m.toLowerCase())) return m;
+    const n = domainLength(m);
+    return n ? this._domain(m.slice(0, n)) + m.slice(n) : m;
+  }
+
+  _domain(m) { return this._token('domain', domainKey(m), m); }
+
+  _v4(text) {
+    return text.replace(V4_RE, (m, a, sep, b, c, d) => {
+      const parts = [a, b, c, d].map(Number);
+      if (parts.some((x) => x > 255)) return m;
       // masks and "any" name nobody
-      if (/^255\.|^0\.0\.0\.0$/.test(ip)) return m;
-      return net.isIPv4(ip) ? this.token(v4Internal(ip) ? 'ip_internal' : 'ip_external', m, m) : m;
-    }));
-    const domain = (m) => this.token('domain', m.toLowerCase(), m);
-    if (this.domainRe) s = this._outside(s, (t) => t.replace(this.domainRe, domain));
-    s = this._outside(s, (t) => t.replace(DOMAIN_RE, (m) => {
-      const l = m.toLowerCase();
-      const p = this._personOf(m); // a login like kim.muster
-      if (p) return this.token('person', p.key, p.label, p.names);
-      return FILE_NAMES.has(l) || FILE_ENDINGS.has(l.slice(l.lastIndexOf('.') + 1)) ? m : domain(m);
-    }));
-    if (this.deviceRe) s = this._outside(s, (t) => t.replace(this.deviceRe, (m) => this.token('device', m.toLowerCase(), m)));
-    if (this.hiddenRe) s = this._outside(s, (t) => t.replace(this.hiddenRe, (m) => this._people(m, true)));
-    s = this._outside(s, (t) => this._people(t, false));
-    if (this.tinyRe) s = this._outside(s, (t) => t.replace(this.tinyRe, (m) => { const p = this.tiny.get(m); return this.token('person', p.key, p.label, namesOf({ display_name: p.label })); }));
-    return s;
+      if (parts[0] === 255 || parts.every((x) => x === 0)) return m;
+      const bits = /\/\d+$/.exec(m);
+      return this._token(v4Internal(parts) ? 'ip_internal' : 'ip_external', parts.join('.') + (bits ? bits[0] : ''), m);
+    });
+  }
+
+  /** Text in its one form → marked text. */
+  _pass(s0, own) {
+    let s = this._outside(s0, (t) => stripSecrets(t, own));
+    s = this._outside(s, (t) => t.replace(EMAIL_RE, (m) => this._token('email', m.toLowerCase(), m)));
+    if (this.domainRe) s = this._outside(s, (t) => t.replace(this.domainRe, (m) => this._domain(m)));
+    s = this._macs(s);
+    s = this._outside(s, (t) => this._v6(t));
+    // GateControl's own books: only what is known, or "05.zigbee" of a section number becomes a domain
+    if (!own) s = this._outside(s, (t) => this._hosts(t));
+    s = this._outside(s, (t) => this._v4(t));
+    if (this.deviceRe) s = this._outside(s, (t) => t.replace(this.deviceRe, (m) => this._token('device', m.toLowerCase(), m)));
+    return this._outside(s, (t) => this._people(t, own));
+  }
+
+  _show(s) { return s.replace(this.markRe, '[$1]'); }
+
+  /** Text without the marks of anybody else, a typed placeholder made harmless ("[Person-1]" → "(Person 1)"). */
+  _clean(raw) {
+    let out = '';
+    let last = 0;
+    const s = String(raw == null ? '' : raw);
+    const clean = (t) => plainForm(t).replace(TYPED_RE, (m, a, an, b, bn) => (a ? `(${a} ${an})` : `${b} ${bn}`));
+    for (const m of s.matchAll(this.markRe)) { out += clean(s.slice(last, m.index)) + m[0]; last = m.index + m[0].length; }
+    return out + clean(s.slice(last));
+  }
+
+  /** Redact a text; marked, for a tool that goes on working with it (cut, put together). */
+  part(raw, { own = false } = {}) { return this._pass(this._clean(raw), own); }
+
+  /** Redact a text of a person, a device or the database. */
+  text(raw, opts) { return this._show(this.part(raw, opts)); }
+
+  /** A text that was redacted before, once more: its placeholders stay, whatever else turns up goes. */
+  again(text, own = false) {
+    const s = String(text).replace(TOKEN_RE, (m) => (this.byToken.has(m) ? this.mark(m) : m));
+    return this._show(this._pass(s, own));
+  }
+
+  /** A name of a device, room or gateway: one line, people in it replaced, with the switch the whole name. */
+  name(value) {
+    if (value == null) return null;
+    const v = plainForm(value).replace(/\s+/g, ' ').trim();
+    if (!v || !this.deviceNames) return this.part(v);
+    const key = v.toLowerCase();
+    const known = this.byKey.has(`device:${key}`);
+    const t = this._token('device', key, v);
+    if (!known && !this.dry) this._deviceRe();
+    return t;
+  }
+
+  /** A user by the number of the account, whatever the name looks like; null without one. */
+  person(id) {
+    if (id == null) return null;
+    let p = this.people.get(`u${id}`);
+    if (!p) {
+      const u = rows(`SELECT id, username, display_name FROM users WHERE id = ${Number(id)}`)[0];
+      if (!u) return null;
+      p = { key: `u${u.id}`, label: u.display_name || u.username, names: namesOf(u) };
+    }
+    return this._token('person', p.key, p.label, p.names);
+  }
+
+  /**
+   * Does a value fit a filter of the model? Compared is what the model may see: a
+   * name or a domain is found by its placeholder only, so nothing can be guessed.
+   */
+  matcher(filter) {
+    const f = String(filter || '').trim().toLowerCase();
+    return (marked) => !f || this._show(marked()).toLowerCase().includes(f);
+  }
+
+  /** fn() without handing out new placeholders (unknown ones read "[?]"). */
+  looking(fn) {
+    const was = this.dry;
+    this.dry = true;
+    try { return fn(); } finally { this.dry = was; }
   }
 
   // ─── Sealed for the AI service ────────────────
 
-  system(text) { return ai.chat.seal({ text: this.text(text) }); }
+  system(text) { return ai.chat.seal({ text: this.again(text, true) }); }
 
   /**
-   * A neutral message (services/ai/chat.js) with every text redacted. The calls and
-   * the raw blocks of an answer came from the provider and go back as they are.
+   * A neutral message (services/ai/chat.js) of texts that went through text() or
+   * part(), checked once more. The calls and the raw blocks of an answer came
+   * from the provider and go back as they are.
    */
   message(m) {
-    if (m.role === 'user') return ai.chat.seal({ role: 'user', text: this.text(m.text) });
-    if (m.role === 'tool') return ai.chat.seal({ role: 'tool', results: m.results.map((r) => Object.freeze({ id: r.id, name: r.name, error: !!r.error, text: this.text(r.text) })) });
+    if (m.role === 'user') return ai.chat.seal({ role: 'user', text: this.again(m.text) });
+    if (m.role === 'tool') return ai.chat.seal({ role: 'tool', results: m.results.map((r) => Object.freeze({ id: r.id, name: r.name, error: !!r.error, text: this.again(r.text, !!r.own) })) });
     if (m.raw) return ai.chat.seal({ role: 'assistant', text: m.text || '', calls: m.calls || [], raw: m.raw });
-    return ai.chat.seal({ role: 'assistant', text: this.text(m.text), calls: [] });
+    return ai.chat.seal({ role: 'assistant', text: this.again(m.text), calls: [] });
   }
 
   // ─── Back, for the display ────────────────────
@@ -363,14 +566,6 @@ class Redactor {
       const e = this.byToken.get(`[${a || b}-${Number(an || bn)}]`);
       return e ? e.value : m;
     });
-  }
-
-  /** The strings of a tool call's arguments with the real values (the tool runs on this server). */
-  restoreArgs(v) {
-    if (typeof v === 'string') return this.restore(v);
-    if (Array.isArray(v)) return v.map((x) => this.restoreArgs(x));
-    if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, this.restoreArgs(x)]));
-    return v;
   }
 
   /** The placeholders that occur in the given texts: [{ kind, original, placeholder }]. */
@@ -383,9 +578,4 @@ class Redactor {
   toJSON() { return { v: 1, entries: this.entries }; }
 }
 
-/** Whole names, not inside a longer word. */
-function wordRe(names) {
-  return new RegExp(`(?<![${L}\\p{N}])(?:${names.sort((a, b) => b.length - a.length).map(esc).join('|')})(?![${L}\\p{N}])`, 'giu');
-}
-
-module.exports = { Redactor, knowledge, stripSecrets, dropAddresses, namesOf, REMOVED, LABEL, KIND_OF, DOMAIN_RE };
+module.exports = { Redactor, knowledge, namesOf, cut, plainForm, REMOVED, LABEL };

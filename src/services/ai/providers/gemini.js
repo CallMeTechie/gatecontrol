@@ -8,7 +8,7 @@
 // content of an answer goes back exactly as received (thoughtSignature and
 // functionCall.id included), a missing signature is a 400.
 
-const { requestJson, base, textOf, ProviderError } = require('./http');
+const { requestJson, readChat, count, base, textOf, ProviderError } = require('./http');
 const schemaLib = require('../schema');
 const efforts = require('./efforts');
 
@@ -88,6 +88,17 @@ async function chat(o) {
   }
   const url = `${base('gemini', HOST)}/v1beta/models/${encodeURIComponent(o.model)}:generateContent`;
   const j = await requestJson({ url, headers: headers(o.key), body, timeoutMs: o.timeoutMs, secrets: [o.key], signal: o.signal });
+  return readChat(j, chatUsage, () => readRound(j, o));
+}
+
+/** Tokens of an answer, thinking counts as output; null: the provider did not say. */
+function chatUsage(j) {
+  const u = j.usageMetadata;
+  if (!u || typeof u !== 'object') return { usage: null, costUsd: null };
+  return { usage: { inputTokens: count(u.promptTokenCount) + count(u.toolUsePromptTokenCount), outputTokens: count(u.candidatesTokenCount) + count(u.thoughtsTokenCount) }, costUsd: null };
+}
+
+function readRound(j, o) {
   const c = Array.isArray(j.candidates) ? j.candidates[0] : null;
   const blocked = j.promptFeedback && j.promptFeedback.blockReason;
   if (!c && !blocked) throw new ProviderError('invalid', 'the provider sent no answer');
@@ -99,15 +110,12 @@ async function chat(o) {
   }));
   const why = c ? c.finishReason : null;
   const refused = !!blocked || ['SAFETY', 'PROHIBITED_CONTENT', 'BLOCKLIST', 'SPII', 'RECITATION'].includes(why);
-  const u = j.usageMetadata || {};
   return {
     text: parts.map((p) => (p && typeof p.text === 'string' && !p.thought ? p.text : '')).join(''),
     calls: why === 'MAX_TOKENS' || refused ? [] : calls,
     finish: refused ? 'refused' : (why === 'MAX_TOKENS' ? 'length' : (calls.length ? 'tools' : 'stop')),
     raw: { provider: 'gemini', model: o.model, content: c && c.content ? { role: 'model', ...c.content } : { role: 'model', parts: [] } },
     opaque: parts.some((p) => p && p.thoughtSignature),
-    usage: { inputTokens: (Number(u.promptTokenCount) || 0) + (Number(u.toolUsePromptTokenCount) || 0), outputTokens: (Number(u.candidatesTokenCount) || 0) + (Number(u.thoughtsTokenCount) || 0) },
-    costUsd: null,
   };
 }
 

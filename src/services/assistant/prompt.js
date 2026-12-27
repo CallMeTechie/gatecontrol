@@ -43,7 +43,8 @@ function question({ now, page, gateway, text }) {
 
 /** A tool result: marked as data, its source numbers named. */
 function result({ tool, text, foreignText, refs }) {
-  const safe = text.replace(/<(\/?)daten/gi, '‹$1daten');
+  // no angle bracket of a text reaches the frame, however it is written
+  const safe = text.replace(/</g, '‹').replace(/>/g, '›');
   return `Ergebnis von ${tool}${foreignText ? ' (enthält Text, den andere geschrieben haben)' : ''}:\n<daten>\n${safe}\n</daten>${refs.length ? `\nQuelle: ${refs.map((n) => `[Q${n}]`).join(' ')}` : ''}`;
 }
 

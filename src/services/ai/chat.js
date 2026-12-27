@@ -16,13 +16,18 @@
 // calls seal()); anything else is refused before a connection is made.
 //
 // Shared with the plugins: keys, prices, the log. Separate: provider and model
-// (the caller names them), the monthly limit with its own reservations. There is
-// no fallback provider: the person chose who gets the data.
+// (the caller names them) and the monthly limit. There is no fallback provider:
+// the person chose who gets the data.
+//
+// The limit counts what may have been spent: before a request leaves, its row
+// stands in ai_requests with the highest possible price (outcome 'open'). The
+// answer corrects it. When nobody can say what it cost — cancelled, out of time, a
+// broken connection, no usage in the answer, the server gone in between — the
+// highest price stays, marked as estimated. Only a request that was turned away
+// before any work (no connection, 4xx, overloaded) costs nothing.
 
 module.exports = function createChat(core) {
   const { db, logger, providers, http, AiError } = core;
-  const reservations = new Map(); // seq → microcents
-  let seq = 0;
   const sealed = new WeakSet();
 
   const IDS = Object.freeze(['anthropic', 'openai', 'gemini', 'openrouter']);
@@ -83,15 +88,27 @@ module.exports = function createChat(core) {
     return core.priceOf(id, { model_text: m.id, model_info: m.price ? JSON.stringify({ price: m.price }) : null }, core.config());
   }
 
+  /** This month: micro = settled, open = held by requests under way. */
   function usedMicro(now = Date.now()) {
-    const r = db().prepare('SELECT COALESCE(SUM(cost_microcents), 0) AS s, COALESCE(SUM(estimated), 0) AS e FROM ai_requests WHERE at >= ? AND kind = ?').get(core.monthStart(now), core.CHAT_KIND);
-    return { micro: Number(r.s) || 0, estimated: Number(r.e) > 0 };
+    const r = db().prepare(`SELECT COALESCE(SUM(CASE WHEN outcome <> 'open' THEN cost_microcents ELSE 0 END), 0) AS s, COALESCE(SUM(CASE WHEN outcome = 'open' THEN cost_microcents ELSE 0 END), 0) AS o,
+      COALESCE(SUM(estimated), 0) AS e FROM ai_requests WHERE at >= ? AND kind = ?`).get(core.monthStart(now), core.CHAT_KIND);
+    return { micro: Number(r.s) || 0, open: Number(r.o) || 0, estimated: Number(r.e) > 0 };
   }
 
-  function reservedMicro() {
-    let s = 0;
-    for (const v of reservations.values()) s += v;
-    return s;
+  /** After a restart: requests nobody finished keep the highest price. */
+  function settleOpen() {
+    return db().prepare("UPDATE ai_requests SET outcome = 'interrupted' WHERE outcome = 'open' AND kind = ?").run(core.CHAT_KIND).changes;
+  }
+
+  /** The row of a request before it leaves. */
+  function reserve(o, estimate) {
+    return db().prepare(`INSERT INTO ai_requests (at, plugin_id, user_id, task, provider, model, kind, cost_microcents, outcome, estimated, route)
+      VALUES (?, ?, ?, 'chat', ?, ?, ?, ?, 'open', ?, 'fixed')`).run(Date.now(), core.CHAT_CALLER, o.userId || null, o.provider, o.model, core.CHAT_KIND, estimate, estimate > 0 ? 1 : 0).lastInsertRowid;
+  }
+
+  function settle(id, r) {
+    db().prepare('UPDATE ai_requests SET input_tokens = ?, output_tokens = ?, cost_microcents = ?, estimated = ?, outcome = ?, duration_ms = ? WHERE id = ?')
+      .run(r.usage ? r.usage.inputTokens : 0, r.usage ? r.usage.outputTokens : 0, r.micro, r.estimated ? 1 : 0, r.outcome, r.durationMs, id);
   }
 
   function outputTokens(effort, info) {
@@ -99,10 +116,12 @@ module.exports = function createChat(core) {
     return info && info.maxOutput ? Math.min(want, info.maxOutput) : want;
   }
 
+  // bytes, not characters: a Chinese character is a token of its own and three bytes long
+  const bytes = (s) => Buffer.byteLength(s || '');
   const textOf = (m) => {
-    if (m.role === 'tool') return m.results.reduce((n, r) => n + r.text.length, 0);
+    if (m.role === 'tool') return m.results.reduce((n, r) => n + bytes(r.text), 0);
     // the provider's own blocks travel too (signatures, thinking)
-    return (m.text || '').length + (m.raw ? JSON.stringify(m.raw.content).length : JSON.stringify(m.calls || []).length);
+    return bytes(m.text) + bytes(JSON.stringify(m.raw ? m.raw.content : m.calls || []));
   };
 
   /**
@@ -123,50 +142,57 @@ module.exports = function createChat(core) {
     const cfg = core.config();
     const price = priceFor(o.provider, { id: o.model, price: o.info ? o.info.price : null });
     const maxOutputTokens = outputTokens(o.effort, o.info);
-    const chars = o.system.text.length + o.messages.reduce((n, m) => n + textOf(m), 0) + JSON.stringify(o.tools).length;
-    // on the high side: three characters a token, the whole answer room
-    const estimate = core.microOf(Math.ceil(chars / 3), maxOutputTokens, price, cfg.eurPerUsd);
-    const base = { plugin: core.CHAT_CALLER, user: o.userId, task: 'chat', kind: core.CHAT_KIND, provider: o.provider, model: o.model, route: 'fixed' };
+    const size = bytes(o.system.text) + o.messages.reduce((n, m) => n + textOf(m), 0) + bytes(JSON.stringify(o.tools));
+    // on the high side: three bytes a token, the whole answer room
+    const estimate = core.microOf(Math.ceil(size / 3), maxOutputTokens, price, cfg.eurPerUsd);
     const started = Date.now();
-    if (estimate > 0 && usedMicro().micro + reservedMicro() + estimate > o.limitCents * 1e6) {
-      core.book({ ...base, outcome: 'ERR_AI_BUDGET' });
+    const used = usedMicro();
+    if (estimate > 0 && used.micro + used.open + estimate > o.limitCents * 1e6) {
+      settle(reserve(o, 0), { usage: null, micro: 0, estimated: false, outcome: 'ERR_AI_BUDGET', durationMs: 0 });
       fail('ERR_AI_BUDGET', 'the monthly limit of the assistant is used up');
     }
-    const rid = ++seq;
-    reservations.set(rid, estimate);
+    // no row, no request: what is not written down cannot be counted
+    const row = reserve(o, estimate);
+    /** What a request cost: said by the provider, by its tokens, else the highest price. */
+    const priced = (usage, costUsd) => {
+      if (costUsd != null) return { usage, micro: core.usdToMicro(costUsd, cfg.eurPerUsd), estimated: false };
+      if (!usage || (usage.inputTokens === 0 && usage.outputTokens === 0)) return { usage: null, micro: estimate, estimated: estimate > 0 };
+      return { usage, micro: core.microOf(usage.billedInputTokens != null ? usage.billedInputTokens : usage.inputTokens, usage.outputTokens, price, cfg.eurPerUsd), estimated: !!price.estimated };
+    };
     try {
       const r = await providers.adapter(o.provider).chat({
         key: core.keyOf(core.providerRow(o.provider)), model: o.model, info: o.info || null, effort: o.effort || null, system: o.system.text, messages: o.messages, tools: o.tools,
         toolChoice: o.toolChoice, maxOutputTokens, timeoutMs: o.timeoutMs, signal: o.signal, strictRouting: o.strictRouting,
       });
-      const micro = r.costUsd != null ? core.usdToMicro(r.costUsd, cfg.eurPerUsd)
-        : core.microOf(r.usage.billedInputTokens != null ? r.usage.billedInputTokens : r.usage.inputTokens, r.usage.outputTokens, price, cfg.eurPerUsd);
-      const estimated = r.costUsd == null && price.estimated;
-      core.book({ ...base, inputTokens: r.usage.inputTokens, outputTokens: r.usage.outputTokens, micro, estimated, outcome: r.finish === 'refused' ? 'refused' : 'ok', durationMs: Date.now() - started });
-      return { text: r.text || '', calls: r.calls, finish: r.finish, raw: r.raw, opaque: !!r.opaque, via: r.via || null, usage: r.usage, micro, estimated };
+      // something was written, though the count says nothing: the count is not to be trusted
+      const silent = r.usage && r.usage.outputTokens === 0 && (r.text || r.calls.length);
+      const c = priced(silent ? null : r.usage, r.costUsd);
+      settle(row, { ...c, outcome: r.finish === 'refused' ? 'refused' : 'ok', durationMs: Date.now() - started });
+      return { text: r.text || '', calls: r.calls, finish: r.finish, raw: r.raw, opaque: !!r.opaque, via: r.via || null, usage: c.usage, micro: c.micro, estimated: c.estimated };
     } catch (e) {
       const p = e instanceof http.ProviderError;
       if (!p) logger.warn({ err: e && e.message }, 'ai: chat request failed');
       const kind = p ? e.kind : 'invalid';
       const code = kind === 'timeout' ? 'ERR_TIMEOUT' : (kind === 'aborted' ? 'ERR_AI_ABORTED' : 'ERR_AI_PROVIDER');
-      // a request that ran into the time limit or was cancelled may still be billed by the provider: count its input
-      const lost = kind === 'timeout' || kind === 'aborted' ? core.microOf(Math.ceil(chars / 4), 0, price, cfg.eurPerUsd) : 0;
-      core.book({ ...base, micro: lost, estimated: lost > 0, outcome: code, durationMs: Date.now() - started });
+      const c = p && turnedAway(e) ? { usage: null, micro: 0, estimated: false } : priced(p ? e.usage : null, p ? e.costUsd : null);
+      settle(row, { ...c, outcome: code, durationMs: Date.now() - started });
       const err = new AiError(code, p ? e.message : 'the AI request failed');
       err.kind = kind;
       err.status = p ? e.status : null;
       err.reason = p && e.code === 'no_route' ? 'no_route' : null;
-      err.micro = lost;
+      err.micro = c.micro;
+      err.estimated = c.estimated;
       throw err;
-    } finally {
-      reservations.delete(rid);
     }
   }
 
-  function _reset() { reservations.clear(); }
+  // not sent at all, refused as a request, or overloaded: no model worked on it
+  function turnedAway(e) {
+    return e.unsent === true || (e.status >= 400 && e.status < 500 && e.status !== 408) || e.status === 503 || e.status === 529;
+  }
 
   return {
-    IDS, seal, isSealed: (m) => sealed.has(m), stateOf, models, cachedModel, round, usedMicro, reservedMicro,
-    monthKey: core.monthKey, centsOf: core.centsOf, pluginsUsedMicro: core.usedMicro, _reset,
+    IDS, seal, isSealed: (m) => sealed.has(m), stateOf, models, cachedModel, round, usedMicro, settleOpen,
+    monthKey: core.monthKey, centsOf: core.centsOf, pluginsUsedMicro: core.usedMicro,
   };
 };

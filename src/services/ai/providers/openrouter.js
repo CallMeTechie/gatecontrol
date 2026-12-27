@@ -11,7 +11,7 @@
 // OpenRouter hands a request on to other companies: strict = only those that
 // neither collect nor store data.
 
-const { requestJson, base, ProviderError } = require('./http');
+const { requestJson, readChat, count, base, ProviderError } = require('./http');
 const openai = require('./openai');
 const schemaLib = require('../schema');
 const efforts = require('./efforts');
@@ -99,6 +99,18 @@ async function chat(o) {
     if (e instanceof ProviderError && e.status === 404 && /no (allowed )?(endpoints|providers)|data policy/i.test(e.message)) e.code = 'no_route';
     throw e;
   }
+  return readChat(j, chatUsage, () => readRound(j, o));
+}
+
+/** Tokens and the real price of an answer, failed ones included; null: OpenRouter did not say. */
+function chatUsage(j) {
+  const u = j.usage;
+  if (!u || typeof u !== 'object') return { usage: null, costUsd: null };
+  const cost = u.cost == null ? NaN : Number(u.cost);
+  return { usage: { inputTokens: count(u.prompt_tokens), outputTokens: count(u.completion_tokens) }, costUsd: Number.isFinite(cost) && cost >= 0 ? cost : null };
+}
+
+function readRound(j, o) {
   const choice = Array.isArray(j.choices) ? j.choices[0] : null;
   const failed = j.error || (choice && choice.error);
   if (failed) throw new ProviderError('server', String(failed.message || 'the provider reported a failure').slice(0, 200));
@@ -108,16 +120,12 @@ async function chat(o) {
   const refused = !!msg.refusal || choice.finish_reason === 'content_filter';
   const calls = (Array.isArray(msg.tool_calls) ? msg.tool_calls : []).filter((c) => c && c.function)
     .map((c) => ({ id: String(c.id), name: String(c.function.name), args: openai.parseArgs(c.function.arguments) }));
-  const a = refused ? { text: '', usage: {}, costUsd: null } : openai.answer(j);
-  const u = j.usage || {};
   return {
-    text: a.text, calls: length || refused ? [] : calls,
+    text: refused ? '' : openai.answer(j).text, calls: length || refused ? [] : calls,
     finish: refused ? 'refused' : (length ? 'length' : (calls.length ? 'tools' : 'stop')),
     raw: { provider: 'openrouter', model: o.model, content: msg },
     opaque: Array.isArray(msg.reasoning_details) && msg.reasoning_details.length > 0,
     via: typeof j.provider === 'string' ? j.provider.slice(0, 60) : null,
-    usage: { inputTokens: Number(u.prompt_tokens) || 0, outputTokens: Number(u.completion_tokens) || 0 },
-    costUsd: a.costUsd,
   };
 }
 

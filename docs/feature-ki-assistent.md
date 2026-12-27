@@ -15,8 +15,14 @@ Code: `src/services/assistant/` (Lauf, Werkzeuge, Ersetzen, Antwort, Verlauf, Ei
 
 - **Der Server entscheidet, nie die KI.** Werkzeuge stehen in einem festen Verzeichnis, ausgeführt wird nur Stufe
   „Lesen“. Unbekannte Namen, falsche Eingaben und ausgeschaltete Bereiche werden abgelehnt.
-- **Alles, was hinausgeht, ist vorher ersetzt** (Personen, Adressen, Domains) und von Schlüsseln befreit. Der
+- **Alles, was hinausgeht, ist vorher ersetzt** (Personen mit GateControl-Konto, Adressen, Domains) und von Schlüsseln
+  befreit. **Namen ohne Konto** (Gäste, Kinder, Kontakte, „Annas Zimmer“) kennt GateControl nicht und ersetzt sie nicht;
+  die Oberfläche sagt das (`assistant.sent.not_replaced`). Der
   KI-Dienst nimmt für `chat` nur Nachrichten an, die diese Stelle durchlaufen haben (`ERR_AI_UNSEALED`).
+- **Gespeicherte Texte gehen nie hinaus.** Meldungen, Mitteilungen und Protokolle liefern nur Art, Zeit und Zahlen, auch
+  für jede künftige Art (siehe „Freitext je Werkzeug“).
+- **Netzanfragen gibt es nur an den gewählten KI-Anbieter**, für Gespräch und Modellliste. Werkzeuge fragen kein Gateway und
+  keine andere Adresse.
 - **Der Lauf gehört dem Server.** Eine getrennte Live-Verbindung oder ein Seitenwechsel beendet ihn nicht.
 - **Kein stiller Wechsel.** Antwortet der gewählte Anbieter nicht oder ist das Modell verschwunden, gibt es einen
   Fehler, nie einen anderen Empfänger.
@@ -350,7 +356,12 @@ Anfragen, kostenlose Modelle gehen), nicht gegen das Budget der Plugins, und umg
 ```
 
 `GET /api/v1/assistant/budget` liefert dasselbe allein. `level`: `ok`, `warn` (ab 80 %), `full`. Vor jeder Anfrage wird der
-höchste mögliche Preis reserviert (Eingabe geschätzt, Ausgabe bis zum Limit der Denkstufe; Denk-Tokens zählen als Ausgabe).
+höchste mögliche Preis als Zeile in `ai_requests` abgelegt (`outcome: "open"`; Eingabe geschätzt, Ausgabe bis zum Limit der
+Denkstufe, Denk-Tokens zählen als Ausgabe) und nach der Antwort berichtigt. **Lieber zu viel als zu wenig:** Sagt niemand, was
+eine Anfrage gekostet hat (abgebrochen, Zeitlimit, Verbindung weg, Antwort ohne Angabe, Neustart), bleibt der höchste Preis
+stehen und gilt als geschätzt. Nennt der Anbieter bei einem Fehler Kosten oder Tokens, zählen sie. Nichts kostet nur, was vor
+jeder Arbeit abgewiesen wurde (keine Verbindung, 4xx, überlastet).
+
 Mitteilungen einmal im Monat: `assistant_budget_warning` (80 %) und `assistant_budget_reached` (100 %), Zeile
 `assistant_budget` der Mitteilungen, getrennt von `ai_budget`.
 
@@ -386,17 +397,52 @@ Image (`.dockerignore` nimmt sie ausdrücklich auf), es wird nichts aus dem Inte
 | `current_problems` | `messages` | – | Art, Schwere, seit wann, Name des Gateways, Domain, Fehlerart, Versionen | ja |
 | `gateways_list` | `gateways` | – | Nummer, Name, online, letzter Kontakt, Version, Gerätetyp | ja |
 | `gateway_selftest` | `gateways` | `gateway` | je Prüfung Ergebnis, Grund, Hinweise; ob ein fremder DHCP-Server da ist | nein |
-| `zigbee_diagnosis` | `gateways` | `gateway` | Note, Befunde, auffällige Geräte mit Raum, Kanal | ja |
+| `zigbee_diagnosis` | `gateways` | `gateway` | letzter Stand, den der Server schon hat, mit Zeitpunkt und Alter: Note, Befunde, auffällige Geräte mit Raum, Kanal | ja |
 | `dhcp_and_backup_line` | `homenet` | `gateway` | Stufe, Zustand, was fehlt, Ausfallschutz, Notleitung, Haus-Failover | nein |
 | `dns_filter_status` | `homenet` | – | an/aus, Zahl der Profile, Summen heute, Störung | nein |
 | `vpn_devices` | `people` | `filter?` | Gerät, Besitzer, verbunden, letzter Kontakt, App veraltet | ja |
 | `routes_and_certificates` | `domains` | `filter?` | Domain, an/aus, Ziel-Gateway, Ablauf, Fehlerart | ja |
-| `notifications_recent` | `messages` | `days?`, `topic?` | Art, Zeit, Dringlichkeit; Titel nur von GateControl selbst | ja |
-| `activity_and_errors` | `messages` | `days?`, `severity?` | Art, Zeit, Schwere, Häufigkeit, gekürzter Text ohne Adressen | ja |
+| `notifications_recent` | `messages` | `days?`, `topic?` | Art, Zeit, Dringlichkeit, Anzahl, Gateway; **nie** Titel oder Text | ja |
+| `activity_and_errors` | `messages` | `days?`, `severity?` | Art, Zeit, Schwere, Häufigkeit, betroffenes Gateway, Gerät oder Domain; **nie** der Text | ja |
 | `plugins_status` | `messages` | – | Name, Version, Zustand, offene Einrichtungshinweise | ja |
 | `versions_and_updates` | `messages` | – | installiert, verfügbar, letzte Prüfung | nein |
 
 ¹ Handbücher von Plugins stammen vom Plugin: Der Lauf wird dann ebenfalls als `tainted` vermerkt.
+
+`zigbee_diagnosis` fragt das Gateway nicht. Der Server holt die Diagnose ohnehin alle 15 Minuten; genommen wird dieser Stand
+oder der vom letzten Öffnen des Reiters „Funk“. Er liegt nur im Speicher: Nach einem Neustart sagt das Werkzeug, dass es noch
+keinen gibt.
+
+`filter` findet nur, was die KI schon sieht (Platzhalter, Gerätenamen). Ein echter Name oder eine Domain trifft nie, damit
+niemand Namen durch Probieren bestätigen kann. Namen von Objekten erscheinen nur, wenn ihr Bereich eingeschaltet ist, auch in
+`current_problems`, `activity_and_errors`, `notifications_recent` und `versions_and_updates`.
+
+### Freitext je Werkzeug
+
+Was ein Werkzeug an Text weiterreicht, den nicht GateControl selbst geschrieben hat, und woher er stammt. Alles davon läuft
+durch das Ersetzen, bevor es gekürzt oder zusammengesetzt wird.
+
+| Werkzeug | Text von anderen | Herkunft |
+|---|---|---|
+| `handbook_search`, `handbook_read` | Handbücher der Plugins | Datei im signierten Paket des Plugins, für alle gleich |
+| `current_problems` | Gateway-Name, Domain | Eingabe eines Administrators |
+| `gateways_list`, `gateway_selftest`, `dhcp_and_backup_line`, `dns_filter_status` | Gateway-Name | Eingabe eines Administrators |
+| `zigbee_diagnosis` | Namen von Geräten, Räumen und Logikketten, Gateway-Name | Gateway (deCONZ, zigbee2mqtt) und Smart-Home-Plugin, eingegeben von Personen |
+| `vpn_devices` | Gerätename; Besitzer immer als Platzhalter über die Kontonummer | Administrator, Person oder App |
+| `routes_and_certificates` | Domain, Gateway-Name | Eingabe eines Administrators |
+| `notifications_recent` | Gateway-Name; Kennung des Plugins | über die Nummer nachgeschlagen; Paket |
+| `activity_and_errors` | Name von Gateway oder Gerät, Domain | über die Nummer in den Angaben nachgeschlagen |
+| `plugins_status` | Name des Plugins, Titel der Einrichtungshinweise | signiertes Paket, für alle gleich |
+| `versions_and_updates` | Name des Plugins, Gateway-Name | Paket bzw. Katalog; Administrator |
+
+**Nie weitergereicht**, von keinem Werkzeug: `activity_log.message` und `.details` (Texte von Plugins, eingetippte Anmeldenamen,
+Adressen, Mitteilungen von Administratoren), Titel und Text von `notifications`, Zeilen des Serverprotokolls, der Protokolle der
+Plugins, des Zugriffsprotokolls und der Sitzungen, `last_error` der Zertifikate, Notizen und Beschreibungen, Modell- und
+Herstellerangaben fremder Geräte.
+
+Eine feste Liste (`tools/events.js`) sagt, welche Ereignisse mit eigenen Worten von GateControl (`push.type.<art>`) und dem Namen
+des Objekts beschrieben werden. **Jede andere Art, auch jede neue, ist nur ihre Kennung, Zeit und Zahl.** Fehler im
+Serverprotokoll erscheinen nur mit bekannter Kennung (`lg.code.<kennung>.title`, `ERR_…`, `E…`), der Rest als Zahl.
 
 Immer gesperrt (`never`, ohne Schalter): Tresor, Mails, Chats, Standorte, Kamerabilder, Schlüssel und Tokens.
 
@@ -407,23 +453,33 @@ Werkzeugergebnisse, Handbuch und die Systemanweisung.
 
 | Was | Platzhalter |
 |---|---|
-| Anzeigename, Vor- und Nachname, Anmeldename aller GateControl-Benutzer, auch mitten in Gerätenamen, ohne Rücksicht auf Groß- und Kleinschreibung und Umlaut-Schreibweise (ä/ae) | `[Person-n]` |
+| Anzeigename, seine Teile und Anmeldename aller GateControl-Benutzer, auch mitten in anderen Wörtern, in jeder Schrift, Groß- und Kleinschreibung und Umlaut-Schreibweise (ä/ae/a, ß/ss) | `[Person-n]` |
 | E-Mail-Adressen | `[E-Mail-n]` |
-| IPv4, IPv6, Netze | `[Adresse-intern-n]`, `[Adresse-extern-n]` |
-| MAC-Adressen (auch 8 Byte, Zigbee) | `[MAC-n]` |
-| Domains: alle von GateControl bekannten und alles, was wie eine aussieht | `[Domain-n]` |
+| IPv4 (auch `198-51-100-7`), IPv6 in jeder Schreibweise, Netze | `[Adresse-intern-n]`, `[Adresse-extern-n]` |
+| MAC-Adressen, auch 8 Byte (Zigbee), mit jedem Trennzeichen oder ohne | `[MAC-n]` |
+| Domains: alle von GateControl bekannten als Zeichenkette an jeder Stelle, dazu alles, was wie eine aussieht | `[Domain-n]` |
 | Namen von Geräten, Räumen und Gateways, nur mit `replaceDeviceNames` | `[Gerät-n]` |
-| Schlüssel, Tokens, Kennwörter in `schlüssel=wert`-Form, PEM-Blöcke | `[entfernt]`, ohne Zuordnung |
+| Schlüssel, Tokens, PEM-Blöcke; nach „Passwort:“, „WLAN-Schlüssel:“, „key=“ und ähnlichen Wörtern der Rest der Zeile | `[entfernt]`, ohne Zuordnung |
 
+- **Im Zweifel zu viel.** Kandidaten werden großzügig gesucht, ohne auf das Zeichen davor oder danach zu achten, und erst dann
+  auf das zugeschnitten, was sie sind.
+- Vorher bekommt der Text eine Form: Vollbreite-Zeichen werden normal, unsichtbare Zeichen verschwinden, `example[.]org` wird
+  `example.org`.
+- Erst ersetzen, dann kürzen, nie mitten durch einen Platzhalter.
+- Personenfelder der Werkzeuge gehen über die Kontonummer, nicht über die Textsuche.
 - Derselbe Wert bekommt im ganzen Gespräch denselben Platzhalter, auch nach einem Anbieterwechsel.
+- Ein eingetippter Platzhalter („[Person-1]“) wird zu „(Person 1)“ und zeigt auf niemanden.
+- Im Handbuch, das für alle gleich ist, bleiben Beispieladressen von Webseiten und Abschnittsnummern stehen; bekannte Domains und
+  Namen werden auch dort ersetzt. Gesucht wird mit dem Platzhalter, nie mit dem echten Namen.
 - Rückersetzt wird nur für die Anzeige. Gespeichert wird der ersetzte Wortlaut und getrennt davon die Zuordnung, beides
   verschlüsselt.
-- Namen aus drei oder vier Buchstaben werden im Fließtext nur als Wort, mit Genitiv-s oder an einem Wechsel von Klein- zu
-  Großbuchstaben ersetzt („KimsLaptop“, nicht „skim“), in Gerätenamen an jeder Stelle. Namen aus zwei Buchstaben nur als
-  ganzes Wort in der Schreibweise des Kontos.
+- Steckt ein Name in einem Wort, das GateControl selbst benutzt („Benutzer“ bei einem Ben), bleibt das Wort. Namen aus zwei
+  Buchstaben werden nur als ganzes Wort ersetzt, in Schriften ohne Groß- und Kleinschreibung jeder Name überall.
 - Allgemeine Rollenwörter als Anmeldename (`admin`, `administrator`, `root`) werden nicht ersetzt: Sie nennen keine Person und
   kommen in jedem Handbuchkapitel vor.
-- Nicht ersetzt: Namen, die GateControl nicht kennt, Gerätetypen, Uhrzeiten, Zustände, Versionen.
+- **Nicht ersetzt:** Namen von Menschen ohne GateControl-Konto, auch in Geräte- und Raumnamen („Annas Zimmer“), Gerätetypen,
+  Uhrzeiten, Zustände, Versionen. Mit `replaceDeviceNames` gehen auch Geräte- und Raumnamen nicht hinaus, soweit GateControl sie
+  kennt. Text für die Oberfläche: `assistant.sent.not_replaced`.
 
 ## Anbieterwechsel im Gespräch
 
@@ -458,7 +514,7 @@ Einstellungen: `settings`-Zeilen `assistant.*`.
 
 `assistant.err.*` (API-Fehler), `assistant.run_err.*` (Lauf-Fehler), `assistant.step.*` (Schritte), `assistant.tool.*` (kurzer Name je Werkzeug, auch `unknown`), `assistant.target.*`, `assistant.page.*`,
 `assistant.q.*` (Beispielfragen), `assistant.area.*` und `assistant.area.*_hint`, `assistant.never.*`, `assistant.effort.*`,
-`assistant.sent.openrouter`, `assistant.link_removed`, `push.type.assistant_budget_warning`, `push.type.assistant_budget_reached`,
+`assistant.sent.openrouter`, `assistant.sent.not_replaced`, `assistant.link_removed`, `push.type.assistant_budget_warning`, `push.type.assistant_budget_reached`,
 `st.event.assistant_budget`. Texte der Oberfläche legt die Oberfläche unter `assistant.ui.*` an.
 
 ## Vorbereitet für später

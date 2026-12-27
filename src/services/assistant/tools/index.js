@@ -7,7 +7,8 @@
 //   area         handbook (always on) | gateways | homenet | domains | messages | people (switches of the settings)
 //   foreignText  the result may hold text other people or devices wrote
 //   input        a schema of the subset in services/ai/schema.js; anything else in the arguments is dropped
-//   run(args, ctx) → { data, label?, sources?, foreignText? }
+//   run(args, ctx) → { data, body?, label?, sources?, foreignText?, own? }
+//                body: text of several lines after the data; own: static text of GateControl (redact.js)
 // Later stages add entries with another level and their own gate; nothing here
 // decides from the text of the model.
 //
@@ -16,6 +17,7 @@
 // or opens an address the model named.
 
 const schemaLib = require('../../ai/schema');
+const { cut } = require('../redact');
 
 const LEVELS = Object.freeze(['read', 'change', 'critical', 'locked']);
 const RISKS = Object.freeze(['none', 'low', 'medium', 'high']);
@@ -63,7 +65,8 @@ function render(v, depth = 0) {
   const pad = '  '.repeat(depth);
   if (v == null || v === '') return '–';
   if (typeof v === 'boolean') return v ? 'ja' : 'nein';
-  if (typeof v !== 'object') return String(v);
+  // one line per value: nobody else's text opens a line of its own
+  if (typeof v !== 'object') return String(v).replace(/\s+/g, ' ');
   if (Array.isArray(v)) {
     if (!v.length) return '–';
     if (v.every((x) => x == null || typeof x !== 'object')) return v.map((x) => render(x)).join('; ');
@@ -86,15 +89,16 @@ function check(name, args, areas, tools = TOOLS) {
 }
 
 /**
- * Run one call. ctx: { lang, areas, name(value) (names of devices, rooms, gateways), now }.
- * → { text, label: { key, params }, sources: [{ kind, title, at, target?, handbook? }], foreignText }
+ * Run one call. ctx: tools/context.js; its mask() replaces whatever is left in the whole
+ * result, only then it is cut.
+ * → { text, own, label: { key, params }, sources: [{ kind, title, at, target?, handbook? }], foreignText }
  */
 async function run(name, rawArgs, ctx, tools = TOOLS) {
   const { tool, args } = check(name, rawArgs, ctx.areas, tools);
   const r = await tool.run(args, ctx);
-  let text = render(r.data).trim();
-  if (text.length > RESULT_MAX) text = `${text.slice(0, RESULT_MAX)}\n… (gekürzt)`;
-  return { text, label: r.label || { key: `assistant.step.${tool.name}` }, sources: r.sources || null, foreignText: tool.foreignText || r.foreignText === true };
+  const whole = ctx.mask(render(r.data).trim() + (r.body ? `\nText:\n${r.body}` : ''), r.own === true);
+  const text = whole.length > RESULT_MAX ? `${cut(whole, RESULT_MAX)}\n… (gekürzt)` : whole;
+  return { text, own: r.own === true, label: r.label || { key: `assistant.step.${tool.name}` }, sources: r.sources || null, foreignText: tool.foreignText || r.foreignText === true };
 }
 
 module.exports = { TOOLS, LEVELS, RISKS, AREAS, DEFAULT_AREAS, NEVER, RUNNABLE, ToolError, offered, check, run, render, define };

@@ -1,6 +1,6 @@
 'use strict';
 
-const { GATEWAY_INPUT, gateways, pickGateway, when, say, code, version, toolError } = require('./common');
+const { GATEWAY_INPUT, gateways, pickGateway, when, say, version, toolError } = require('./common');
 
 const STATES = { online: 'online', offline: 'offline', updating: 'wird aktualisiert', restarting: 'startet neu', unknown: 'unbekannt' };
 const CHECK_STATE = { ok: 'geht', no: 'geht nicht', untestable: 'nicht prüfbar', unknown: 'noch nicht geprüft' };
@@ -28,7 +28,7 @@ function findingText(f, names, ctx) {
   const known = say(ctx.lang, `gwr.diag.f.${f.code}.title`, null) !== null;
   // a text whose values are missing would show its gaps
   const fill = (key) => { const s = known ? say(ctx.lang, `gwr.diag.f.${f.code}.${key}`, null, params) : null; return s && !/\{\{/.test(s) ? s : undefined; };
-  return { Befund: fill('title') || f.code, Schwere: SEVERITY[f.severity], Geräte: names, Beschreibung: fill('text'), Empfehlung: fill('advice'), Seit: when(f.since) || undefined };
+  return { Befund: fill('title') || 'Befund, den diese Version noch nicht beschreibt', Schwere: SEVERITY[f.severity], Geräte: names, Beschreibung: fill('text'), Empfehlung: fill('advice'), Seit: when(f.since) || undefined };
 }
 
 module.exports = [
@@ -68,18 +68,17 @@ module.exports = [
   },
   {
     name: 'zigbee_diagnosis', level: 'read', risk: 'none', area: 'gateways', foreignText: true,
-    description: 'Zigbee-Diagnose eines Gateways: Note von 0 bis 100, Befunde mit Empfehlung, auffällige Geräte mit Raum, aktueller und empfohlener Kanal. Für Fragen zu Lampen, Sensoren, Aussetzern und dem Zigbee-Kanal.',
+    description: 'Letzter bekannter Stand der Zigbee-Diagnose eines Gateways (der Server holt ihn alle 15 Minuten): Note von 0 bis 100, Befunde mit Empfehlung, auffällige Geräte mit Raum, aktueller und empfohlener Kanal. Für Fragen zu Lampen, Sensoren, Aussetzern und dem Zigbee-Kanal.',
     input: { type: 'object', properties: { gateway: GATEWAY_INPUT } },
     async run({ gateway }, ctx) {
       const g = pickGateway(gateway, ctx);
       const label = { key: 'assistant.step.zigbee_diagnosis', params: { gateway: g.name } };
-      let d;
-      try { d = await require('../../zigbeeDiag').diagnosis(g.id, { notices: false }); } catch (e) {
-        const why = { gateway_unsupported: 'Dieses Gateway kann die Zigbee-Diagnose nicht (zu alt oder kein Zigbee).', gateway_unreachable: 'Das Gateway ist nicht erreichbar.', not_running: 'Zigbee läuft auf diesem Gateway nicht.' }[e && e.code];
-        const err = toolError('unavailable', why || 'Die Diagnose ist gerade nicht abrufbar.');
-        err.label = label;
-        throw err;
-      }
+      const off = (message) => { const e = toolError('unavailable', message); e.label = label; return e; };
+      let last;
+      // what the server already has: no request goes to the gateway
+      try { last = require('../../zigbeeDiag').lastDiagnosis(g.id); } catch { throw off('Dieses Gateway kann die Zigbee-Diagnose nicht (zu alt oder kein Zigbee).'); }
+      if (!last) throw off('Es gibt noch keinen gespeicherten Stand der Zigbee-Diagnose. Der Server holt ihn alle 15 Minuten, solange das Gateway erreichbar ist und Zigbee läuft. Im Reiter „Funk“ lässt er sich sofort ansehen.');
+      const d = last.diag;
       const byMac = new Map(d.devices.map((x) => [x.mac, x]));
       const nameOf = (x) => (x ? ctx.name(x.name || x.model || 'Gerät ohne Namen') : 'unbekanntes Gerät');
       const KIND = { router: 'Router', end: 'Endgerät', coordinator: 'Koordinator' };
@@ -90,17 +89,15 @@ module.exports = [
       const members = d.devices.filter((x) => x.kind !== 'coordinator');
       return {
         data: {
-          Gateway: g.name, Stand: when(d.at), 'Zigbee läuft': d.running, Note: d.score != null ? `${d.score} von 100 (${GRADE[d.grade]})` : 'keine',
+          Gateway: g.name, Stand: when(d.at) || when(last.at), 'Alter in Minuten': Math.max(0, Math.round((ctx.now - last.at) / 60000)), 'Zigbee läuft': d.running, Note: d.score != null ? `${d.score} von 100 (${GRADE[d.grade]})` : 'keine',
           Geräte: `${members.filter((x) => x.reachable !== false).length} von ${members.length} erreichbar`,
           Kanal: d.channel.current, 'Empfohlener Kanal': d.channel.best,
           Befunde: d.findings.length ? d.findings.slice(0, 20).map((f) => findingText(f, f.devices.slice(0, 8).map((m) => nameOf(byMac.get(m))), ctx)) : 'keine',
           'Auffällige Geräte': devices.length ? devices : 'keine',
           'Neustarts in 7 Tagen': d.restarts ? d.restarts.count7d : undefined,
         },
-        label, sources: [{ kind: 'tool', at: d.at, target: { id: 'gateway_radio', objectId: g.id } }],
+        label, sources: [{ kind: 'tool', at: d.at || last.at, target: { id: 'gateway_radio', objectId: g.id } }],
       };
     },
   },
 ];
-
-module.exports._code = code;

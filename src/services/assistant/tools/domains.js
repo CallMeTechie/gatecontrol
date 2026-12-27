@@ -8,11 +8,10 @@ const MAX = 80;
 module.exports = [
   {
     name: 'routes_and_certificates', level: 'read', risk: 'none', area: 'domains', foreignText: true,
-    description: 'Alle Weiterleitungen (Domains) mit an/aus und Ziel-Gateway und die Zertifikate mit Ablauf und Fehlerart. filter schränkt auf Domains ein, die den Text enthalten.',
-    input: { type: 'object', properties: { filter: { type: 'string', maxLength: 100, description: 'Teil einer Domain, auch ein Platzhalter wie [Domain-n]' } } },
+    description: 'Alle Weiterleitungen (Domains) mit an/aus und Ziel-Gateway und die Zertifikate mit Ablauf und Fehlerart. filter schränkt auf eine Domain ein: den Platzhalter angeben, zum Beispiel [Domain-n].',
+    input: { type: 'object', properties: { filter: { type: 'string', maxLength: 100, description: 'Platzhalter einer Domain' } } },
     async run({ filter }, ctx) {
-      const f = String(filter || '').trim().toLowerCase();
-      const fits = (d) => !f || String(d || '').toLowerCase().includes(f);
+      const fits = (d) => ctx.fits(filter, () => [ctx.text(d || '')]);
       const routes = require('../../routes').getAll({ limit: 1000 }).filter((r) => fits(r.domain));
       const tls = require('../../tlsGuard').listStatus().hosts.filter((h) => fits(h.host) && h.kind !== 'none');
       const cert = (h) => ({
@@ -24,11 +23,11 @@ module.exports = [
       return {
         data: {
           Weiterleitungen: routes.length ? routes.slice(0, MAX).map((r) => ({
-            Domain: r.domain || `ohne Domain (Eintrag ${r.id})`, Art: r.route_type === 'l4' ? 'TCP/UDP' : 'Web', an: r.enabled === 1,
+            Domain: r.domain ? ctx.text(r.domain) : `ohne Domain (Eintrag ${r.id})`, Art: r.route_type === 'l4' ? 'TCP/UDP' : 'Web', an: r.enabled === 1,
             Ziel: r.target_kind === 'gateway' ? (r.target_peer_name ? `Gateway ${ctx.name(r.target_peer_name)}` : 'Gateway-Verbund') : 'VPN-Gerät oder Server',
           })) : 'keine',
           'Weitere Weiterleitungen': routes.length > MAX ? routes.length - MAX : undefined,
-          Zertifikate: tls.length ? tls.sort((a, b) => rank(a) - rank(b)).slice(0, MAX).map((h) => ({ Domain: h.host, ...cert(h) })) : 'keine',
+          Zertifikate: tls.length ? tls.sort((a, b) => rank(a) - rank(b)).slice(0, MAX).map((h) => ({ Domain: ctx.text(h.host), ...cert(h) })) : 'keine',
         },
         sources: [{ kind: 'tool', target: { id: tls.some((h) => rank(h) < 0) ? 'certificates' : 'routes' } }],
       };

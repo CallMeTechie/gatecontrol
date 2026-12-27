@@ -1,10 +1,14 @@
 'use strict';
 
-// Shared by the tools: the gateway a call means, times, short texts.
+// Shared by the tools: the gateway a call means, times, codes.
+//
+// Everything somebody else wrote goes through ctx (context.js) before a tool puts it into its result:
+//   ctx.name(v)      a name of a device, room or gateway
+//   ctx.person(id)   an account by its number
+//   ctx.text(v, max) any other text: replaced first, cut afterwards
 
 const { getDb } = require('../../../db/connection');
 const text = require('../../notify/text');
-const { dropAddresses, stripSecrets } = require('../redact');
 
 function toolError(code, message) { return new (require('./index').ToolError)(code, message); }
 
@@ -38,13 +42,6 @@ function when(v) {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
-/** Text somebody else wrote: one line, short, without addresses and keys. */
-function short(v, max = 160) {
-  if (v == null) return null;
-  const s = dropAddresses(stripSecrets([...String(v)].map((c) => (c.charCodeAt(0) < 32 ? ' ' : c)).join(''))).replace(/\s+/g, ' ').trim();
-  return s.length > max ? `${s.slice(0, max)} …` : s;
-}
-
 /** A code of a service in the words of the portal, else the code. */
 function say(lang, key, fallback, params) {
   return text.has(lang, key) ? text.t(lang, key, params) : fallback;
@@ -52,6 +49,6 @@ function say(lang, key, fallback, params) {
 
 /** Only known words pass; anything a device invented becomes null. */
 function code(v) { return typeof v === 'string' && /^[a-z][a-z0-9_-]{0,40}$/i.test(v) ? v : null; }
-function version(v) { return typeof v === 'string' && /^[0-9][0-9A-Za-z.+-]{0,40}$/.test(v) ? v : null; }
+function version(v) { return typeof v === 'string' && /^\d{1,4}\.\d{1,5}(?:\.\d{1,6})?(?:[-+][0-9A-Za-z.]{1,20})?$/.test(v) ? v : null; }
 
-module.exports = { toolError, GATEWAY_INPUT, gateways, pickGateway, when, short, say, code, version };
+module.exports = { toolError, GATEWAY_INPUT, gateways, pickGateway, when, say, code, version };

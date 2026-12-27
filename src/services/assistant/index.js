@@ -26,10 +26,11 @@ const settings = require('./settings');
 const store = require('./store');
 const tools = require('./tools');
 const { when } = require('./tools/common');
+const toolContext = require('./tools/context');
 const targets = require('./targets');
 const prompt = require('./prompt');
 const answer = require('./answer');
-const { Redactor } = require('./redact');
+const { Redactor, cut } = require('./redact');
 
 const MAX_STEPS = 8;
 const QUESTION_MAX = 4000;
@@ -109,7 +110,8 @@ async function ask(o) {
   const trigger = o.trigger || 'chat';
   if (!TRIGGERS.includes(trigger)) throw new AssistantError('invalid', { field: 'trigger' });
   const question = typeof o.question === 'string' ? o.question.trim() : '';
-  if (!question || question.length > QUESTION_MAX) throw new AssistantError('invalid', { field: 'question' });
+  // a repeated question may have grown: the real names are longer than their placeholders
+  if (!question || (question.length > QUESTION_MAX && !o.retryOf)) throw new AssistantError('invalid', { field: 'question' });
   let page;
   try { page = targets.context(o.context); } catch { throw new AssistantError('invalid', { field: 'context' }); }
   if (o.conversationId != null && !store.conversation(o.userId, o.conversationId)) throw new AssistantError('not_found');
@@ -132,7 +134,7 @@ async function ask(o) {
       steps: [], refs: [], events: [], sent: { parts: [], requests: [] }, answer: null, truncated: false, retryOf: o.retryOf || null, retriedBy: null,
     };
     const id = store.createRun({ conversationId, userId: o.userId, trigger, provider: choice.provider, model: choice.model, effort: choice.effort }, data);
-    store.saveConversation(conversationId, { title: data.question.slice(0, 120), map: redactor.toJSON() });
+    store.saveConversation(conversationId, { title: cut(data.question, 120), map: redactor.toJSON() });
     const run = {
       id, conversationId, userId: o.userId, sid: o.sid, trigger, lang: o.lang, ...choice, data, redactor, abort: new AbortController(), stop: null, listeners: new Set(),
       startedAt: Date.now(), deadline: Date.now() + TIMES.runMs, lookups: 0, tainted: false, micro: 0, estimated: false, errorCode: null, state: 'running',
@@ -159,7 +161,7 @@ async function retry(userId, id, { sid, lang }) {
   const back = readerOf(row.conversation_id, userId);
   let context = data.context ? { page: data.context.page, ...(data.context.id != null ? { id: data.context.id } : {}) } : null;
   try { targets.context(context); } catch { context = null; } // the gateway is gone meanwhile
-  const r = await ask({ userId, sid, lang, question: back.restore(data.question).slice(0, QUESTION_MAX), conversationId: row.conversation_id, context, retryOf: id });
+  const r = await ask({ userId, sid, lang, question: back.restore(data.question), conversationId: row.conversation_id, context, retryOf: id });
   data.retriedBy = r.runId;
   store.saveRun(id, fieldsOf(row), data);
   return r;
@@ -279,7 +281,7 @@ async function round(run, o) {
     return r;
   } catch (e) {
     entry.outcome = e.code === 'ERR_AI_BUDGET' || e.code === 'ERR_AI_NOT_CONFIGURED' || e.code === 'ERR_AI_UNSEALED' ? 'not_sent' : 'failed';
-    if (e.micro) { run.micro += e.micro; run.estimated = true; }
+    if (e.micro) { run.micro += e.micro; run.estimated = run.estimated || !!e.estimated; }
     if (e.code === 'ERR_AI_BUDGET') settings.budgetNotice(true);
     throw e;
   }
@@ -292,7 +294,7 @@ async function lookup(run, call) {
   const step = { n: run.data.steps.length + 1, tool: known(call.name), label: { key: `assistant.step.${known(call.name)}` }, state: 'running', foreignText: tool ? tool.foreignText : false, at: new Date().toISOString(), durationMs: null };
   run.data.steps.push(step);
   emit(run, 'step', { step: { ...step } });
-  const ctx = { lang: run.lang, areas: settings.get().areas, name: (v) => run.redactor.name(v), now: started };
+  const ctx = toolContext(run.redactor, { lang: run.lang, areas: settings.get().areas, now: started });
   const settle = (state, label) => {
     step.state = state;
     if (label) step.label = { key: label.key, params: redactParams(run, label.params) };
@@ -300,20 +302,19 @@ async function lookup(run, call) {
     emit(run, 'step', { step: { ...step } });
   };
   try {
-    // placeholders the model uses in an argument mean the real value here; nothing of it goes back unreplaced
-    const r = await within(tools.run(call.name, call.args === null ? null : run.redactor.restoreArgs(call.args), ctx), TIMES.toolMs);
+    const r = await within(tools.run(call.name, call.args, ctx), TIMES.toolMs);
     run.lookups += 1;
     if (r.foreignText) run.tainted = true;
     step.foreignText = r.foreignText;
     const refs = (r.sources || []).map((src) => addRef(run, src, r.label));
     settle('ok', r.label);
-    return { id: call.id, name: call.name, error: false, text: prompt.result({ tool: step.tool, text: r.text, foreignText: r.foreignText, refs }) };
+    return { id: call.id, name: call.name, error: false, own: r.own, text: prompt.result({ tool: step.tool, text: r.text, foreignText: r.foreignText, refs }) };
   } catch (e) {
     const mine = e instanceof tools.ToolError;
     const refused = mine && ['unknown_tool', 'not_allowed', 'area_off', 'bad_input'].includes(e.code);
     if (!mine) logger.warn({ tool: step.tool, err: e && e.message }, 'assistant: tool failed');
     settle(refused ? 'refused' : 'failed', mine && e.label);
-    const why = refused ? prompt.REFUSED[e.code] + (e.code === 'bad_input' ? ` (${e.message})` : '') : (mine ? e.message : prompt.REFUSED.failed);
+    const why = refused ? prompt.REFUSED[e.code] + (e.code === 'bad_input' ? ` (${e.message})` : '') : (mine ? ctx.mask(e.message) : prompt.REFUSED.failed);
     return { id: call.id, name: call.name, error: true, text: why };
   }
 }
@@ -594,6 +595,7 @@ function prune() {
 
 /** Server start: runs of the server before are over, old history goes. */
 function start() {
+  try { ai.chat.settleOpen(); } catch (e) { logger.warn({ err: e.message }, 'assistant: open requests not settled'); }
   for (const row of store.interrupted([...active.keys()])) settleInterrupted(row);
   prune();
   if (timer) return;

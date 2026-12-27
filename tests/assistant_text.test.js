@@ -6,7 +6,7 @@
 require('./helpers/test-env');
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { Redactor, dropAddresses, REMOVED } = require('../src/services/assistant/redact');
+const { Redactor, cut, REMOVED } = require('../src/services/assistant/redact');
 const answer = require('../src/services/assistant/answer');
 const efforts = require('../src/services/ai/providers/efforts');
 
@@ -27,16 +27,18 @@ describe('replacing', () => {
       const out = r.text(s);
       assert.ok(out.includes('[Person-2]') && !/j(ö|oe|o)rg|beispiel/i.test(out), `${s} → ${out}`);
     }
-    assert.equal(r.text('Jo ist da, jo, Johann, major'), '[Person-3] ist da, jo, Johann, major');
+    assert.equal(r.text('Jo ist da, jo, Johann, major'), '[Person-3] ist da, [Person-3], Johann, major');
   });
 
-  it('short names do not tear other words apart, a role is no person', () => {
-    const r = make();
-    for (const s of ['skim', 'Kimono', 'Der Administrator hat admin-Rechte', 'Alles klar']) assert.equal(r.text(s), s);
+  it('the words of GateControl itself stay whole, a role is no person; an unknown word with a name in it does not', () => {
+    const r = new Redactor(null, { known: { ...known, users: [...known.users, { id: 9, username: 'ben', display_name: 'Ben' }, { id: 10, username: 'max', display_name: 'Max' }] } });
+    assert.equal(r.text('skim'), 's[Person-1]', 'rather too much');
+    for (const s of ['Welche Benutzer sind maximal erlaubt?', 'Der Administrator hat admin-Rechte', 'Alles klar']) assert.equal(r.text(s), s);
   });
 
   it('a name of a device from a tool is searched at any place', () => {
-    assert.equal(make().name('tabletkimalt'), 'tablet[Person-1]alt');
+    const r = make();
+    assert.equal(r.text(r.name('tabletkimalt')), 'tablet[Person-1]alt');
     assert.deepEqual(make().toJSON().entries, [], 'only who comes up gets a number');
   });
 
@@ -47,7 +49,7 @@ describe('replacing', () => {
     assert.equal(r.text('fe80::1%eth0 fd00::20 ::1 ::ffff:192.168.0.9'), '[Adresse-intern-3] [Adresse-intern-4] [Adresse-intern-5] [Adresse-intern-6]');
     assert.equal(r.text('AA:BB:CC:DD:EE:FF aa-bb-cc-dd-ee-ff aabb.ccdd.eeff 00:15:8d:00:01:02:03:04 0x00158d0001020304'), '[MAC-1] [MAC-1] [MAC-1] [MAC-2] [MAC-2]');
     assert.equal(r.text('Kim@Example.com, info@müller.example'), '[E-Mail-1], [E-Mail-2]');
-    assert.equal(r.text('cloud.example.com, *.EXAMPLE.com, MÜLLER.example, xn--mller-kva.example, unbekannt.test'), '[Domain-1], [Domain-2], [Domain-3], [Domain-4], [Domain-5]');
+    assert.equal(r.text('cloud.example.com, *.EXAMPLE.com, MÜLLER.example, xn--mller-kva.example, unbekannt.test'), '[Domain-1], [Domain-2], [Domain-3], [Domain-3], [Domain-4]', 'xn--… is the same domain');
     assert.equal(r.text('https://cloud.example.com/login'), 'https://[Domain-1]/login');
   });
 
@@ -68,7 +70,7 @@ describe('replacing', () => {
   it('stays the same over messages, after storing, and when done twice', () => {
     const r = make();
     const a = r.text('Kim an 198.51.100.24 bei cloud.example.com');
-    assert.equal(r.text(a), a);
+    assert.equal(r.again(a), a);
     const again = make(JSON.parse(JSON.stringify(r.toJSON())));
     assert.equal(again.text('JÖRG und kim an 198.51.100.24'), '[Person-2] und [Person-1] an [Adresse-extern-1]');
     // the account is gone: the name of the earlier question is still replaced
@@ -81,27 +83,31 @@ describe('replacing', () => {
     assert.equal(make().text('Deckenlampe Flur'), 'Deckenlampe Flur');
     const r = make(null, { replaceDeviceNames: true });
     assert.equal(r.text('Die deckenlampe flur ist weg'), 'Die [Gerät-1] ist weg');
-    assert.equal(r.name('Sensor Bad'), '[Gerät-2]');
+    assert.equal(r.text(r.name('Sensor Bad')), '[Gerät-2]');
     assert.equal(r.text('Sensor Bad'), '[Gerät-2]');
   });
 
-  it('the mapping lists what occurs, a foreign placeholder stays text', () => {
+  it('the mapping lists what occurs; a typed placeholder is made harmless', () => {
     const r = make();
-    const t = r.text('Kim [Person-9]');
-    assert.equal(t, '[Person-1] [Person-9]');
+    const t = r.text('Mein Platzhalter [Person-1], [person_1], Person-1 und [Person-9] und Kim');
+    assert.equal(t, 'Mein Platzhalter (Person 1), (person 1), Person 1 und (Person 9) und [Person-1]');
+    assert.equal(r.restore(t), 'Mein Platzhalter (Person 1), (person 1), Person 1 und (Person 9) und Kim Muster');
     assert.deepEqual(r.mapping([t]), [{ kind: 'person', original: 'Kim Muster', placeholder: '[Person-1]' }]);
+    // the inner marks cannot be forged either
+    assert.ok(!/\[Person-1\]/.test(make(r.toJSON()).text('\uE000abc|Person-1\uE001')));
   });
 
   it('long and hostile text is quick', () => {
     const r = make();
     const started = Date.now();
-    for (const s of ['a.', 'a-', '1:', 'a', 'password ', '-----BEGIN A', 'a@', 'kim muster ', ':', '1.', 'ab:', '[Person-']) r.text(s.repeat(Math.ceil(60000 / s.length)));
+    for (const s of ['a.', 'a-', '1:', 'a', 'password ', '-----BEGIN A', 'a@', 'kim muster ', ':', '1.', 'ab:', '[Person-', '::1 ', 'a:', '1-', 'aa.', 'ab '.repeat(3), 'key', 'key: ']) r.text(s.repeat(Math.ceil(60000 / s.length)));
     for (const s of ['[a](', '![', 'http://', 'a.b/', '**', '//', '> ', '[Q1']) answer.parse(s.repeat(Math.ceil(24000 / s.length)), { refs: new Map(), restore: (x) => x, lang: 'de', linkRemoved: '' });
     assert.ok(Date.now() - started < 5000, `${Date.now() - started} ms`);
   });
 
-  it('tools that promise no addresses drop them', () => {
-    assert.equal(dropAddresses('Login von 198.51.100.24 (2001:db8::1, aa:bb:cc:dd:ee:ff) um 14:22:05'), 'Login von … (…, …) um 14:22:05');
+  it('cutting never leaves half a placeholder or half a word', () => {
+    const t = make().text(`${'x '.repeat(20)}Kim und cloud.example.com und noch mehr`);
+    for (let n = 1; n < t.length; n++) assert.ok(!/\[[^\]]*$/.test(cut(t, n).replace(' …', '')), cut(t, n));
   });
 });
 

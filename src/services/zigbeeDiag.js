@@ -582,12 +582,27 @@ async function fetchDiag(peerId, refresh) {
   throw answerError(r && r.status === 200 ? { status: 502, body: null } : r);
 }
 
+// The newest diagnosis per gateway, as the tab shows it: from the 15-minute poll or from somebody opening the tab. Kept in
+// memory only (a restart starts empty) for the assistant, which must not send a request to a gateway.
+const latest = new Map();
+
+function remember(peerId, d) {
+  latest.set(Number(peerId), { at: Date.now(), diag: JSON.parse(JSON.stringify(d)) });
+}
+
+/** The newest diagnosis the server already has → { at (ms), diag } or null; asks nobody. Throws like diagnosis() when the gateway cannot. */
+function lastDiagnosis(peerId) {
+  const g = gatewayOf(peerId);
+  needCap(g, 'radio-diag');
+  const l = latest.get(g.id);
+  return l ? { at: l.at, diag: JSON.parse(JSON.stringify(l.diag)) } : null;
+}
+
 /**
  * The diagnosis for the tab: from the gateway, with names and rooms of the Smart Home plugin and the findings of
  * the server, sorted (bad first), with the word of the score and the state of the home alarm (channel lock).
- * notices false: only read — nothing is remembered and no notice goes out (the assistant).
  */
-async function diagnosis(peerId, { refresh = false, notices = true } = {}) {
+async function diagnosis(peerId, { refresh = false } = {}) {
   const g = gatewayOf(peerId);
   const tel = needCap(g, 'radio-diag');
   const d = await fetchDiag(g.id, refresh);
@@ -598,7 +613,8 @@ async function diagnosis(peerId, { refresh = false, notices = true } = {}) {
   d.channelSupported = channelSupported(tel);
   d.netmapSupported = netmapSupported(tel) && d.stack === 'zigbee2mqtt';
   d.job = channelSupported(tel) ? (planned(g.id) || d.channelJob) : null;
-  if (notices) { try { noticeFromDiag(g, d); } catch (e) { logger.debug({ err: e.message }, 'zigbee notices not checked'); } }
+  try { noticeFromDiag(g, d); } catch (e) { logger.debug({ err: e.message }, 'zigbee notices not checked'); }
+  remember(g.id, d);
   return d;
 }
 
@@ -977,7 +993,9 @@ async function pollOne(g, now) {
   try {
     diag = await fetchDiag(g.id, false);
     // names and rooms of the plugin: the notices name the devices like the tab, and the room check applies
-    try { await enrich(g.id, diag); } catch (e) { logger.debug({ err: e.message }, 'zigbee plugin info not added'); }
+    let info = { hints: [], rooms: false };
+    try { info = await enrich(g.id, diag); } catch (e) { logger.debug({ err: e.message }, 'zigbee plugin info not added'); }
+    remember(g.id, { ...diag, findings: sortFindings(diag.findings.concat(serverFindings(diag, info))), grade: grade(diag.score), rooms: info.rooms });
     noticeFromDiag(g, diag);
   } catch (e) { logger.debug({ err: e.message, peerId: g.id }, 'zigbee diagnosis not fetched'); }
   const s = readJson(jobKey(g.id));
@@ -1017,7 +1035,7 @@ module.exports = {
   MIN_DIAG_GATEWAY, DECONZ_CHANNELS, POLL_MS,
   cleanDiag, cleanFinding, cleanDevice, cleanWifi, cleanPlan, cleanJob, cleanNetmap, cleanEvent, cleanSummary, macOf, grade,
   diagSupported, channelSupported, netmapSupported, viewPart, serverFindings, pluginInfo, roomCheck, upWhileDown,
-  diagnosis, wifi, events, netmapStart, netmapResult,
+  diagnosis, lastDiagnosis, wifi, events, netmapStart, netmapResult,
   channelPlan, channelChange, channelCancel, channelStatus, planned, nextNight, lockOf,
   noticeFromDiag, noticeFromJob, runPlanned, pollOne, tick,
   _lastPoll: lastPoll, _hookMs: null,

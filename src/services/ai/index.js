@@ -1025,7 +1025,7 @@ function restoreBackup(d) {
 // ─── The assistant (kind 'chat', chat.js) ───────
 
 const chat = require('./chat')({
-  db, logger, enabled, config, providers, http, AiError, keyOf, providerRow, testProvider, priceOf, microOf, usdToMicro, centsOf, monthStart, monthKey, book, usedMicro,
+  db, logger, enabled, config, providers, http, AiError, keyOf, providerRow, testProvider, priceOf, microOf, usdToMicro, centsOf, monthStart, monthKey, usedMicro,
   CHAT_KIND, CHAT_CALLER, modelsTtlMs: LIMITS.modelsTtlMs, chatCache,
 });
 
@@ -1049,7 +1049,6 @@ function _resetForTest() {
   if (process.env.NODE_ENV !== 'test') return;
   windows.clear();
   reservations.clear();
-  chat._reset();
 }
 
 module.exports = {

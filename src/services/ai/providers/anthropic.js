@@ -9,7 +9,7 @@
 // (thinking blocks with their signature included) go back unchanged, and the
 // history of a run is only ever appended to: the API checks both.
 
-const { requestJson, base, textOf, ProviderError } = require('./http');
+const { requestJson, readChat, count, base, textOf, ProviderError } = require('./http');
 const schemaLib = require('../schema');
 const efforts = require('./efforts');
 
@@ -89,13 +89,23 @@ async function chat(o) {
     body.tool_choice = { type: o.toolChoice === 'none' ? 'none' : 'auto' };
   }
   const j = await requestJson({ url: `${base('anthropic', HOST)}/v1/messages`, headers: headers(o.key), body, timeoutMs: o.timeoutMs, secrets: [o.key], signal: o.signal });
+  return readChat(j, chatUsage, () => readRound(j, o));
+}
+
+/** Tokens of an answer; null: the provider did not say. Cache reads cost a tenth at most, writes a quarter more: billed as plain input of that size. */
+function chatUsage(j) {
+  const u = j.usage;
+  if (!u || typeof u !== 'object') return { usage: null, costUsd: null };
+  const plain = count(u.input_tokens);
+  const read = count(u.cache_read_input_tokens);
+  const written = count(u.cache_creation_input_tokens);
+  return { usage: { inputTokens: plain + read + written, outputTokens: count(u.output_tokens), billedInputTokens: Math.ceil(plain + read * 0.1 + written * 1.25) }, costUsd: null };
+}
+
+function readRound(j, o) {
   const blocks = Array.isArray(j.content) ? j.content : [];
   const refused = j.stop_reason === 'refusal';
   if (!blocks.length && !refused) throw new ProviderError('invalid', 'the provider sent no answer');
-  const u = j.usage || {};
-  const plain = Number(u.input_tokens) || 0;
-  const read = Number(u.cache_read_input_tokens) || 0;
-  const written = Number(u.cache_creation_input_tokens) || 0;
   return {
     text: blocks.filter((b) => b && b.type === 'text').map((b) => b.text).join(''),
     // tool inputs are only complete when the model stopped for them
@@ -104,9 +114,6 @@ async function chat(o) {
     finish: refused ? 'refused' : (j.stop_reason === 'max_tokens' || j.stop_reason === 'model_context_window_exceeded' ? 'length' : (j.stop_reason === 'tool_use' ? 'tools' : 'stop')),
     raw: { provider: 'anthropic', model: o.model, content: blocks },
     opaque: blocks.some((b) => b && (b.type === 'thinking' || b.type === 'redacted_thinking')),
-    // cache reads cost a tenth at most, writes a quarter more: billed as the equivalent of plain input
-    usage: { inputTokens: plain + read + written, outputTokens: Number(u.output_tokens) || 0, billedInputTokens: Math.ceil(plain + read * 0.1 + written * 1.25) },
-    costUsd: null,
   };
 }
 
