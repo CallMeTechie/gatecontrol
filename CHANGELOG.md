@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.360.0] — 2026-12-27
+
+### Features
+- KI-Assistent Stufe 1 – Serverteil (nur lesen, standardmäßig aus) (#661)
+
+---
+
 ## [1.359.5] — 2026-12-27
 
 ### Fixes
