@@ -248,6 +248,9 @@ async function start() {
     // AI service (docs/plugins.md "AI requests"): log retention. Best-effort.
     try { require('./services/ai').start(); }
     catch (err) { logger.warn({ err: err.message }, 'ai service not started'); }
+    // KI-Assistent (docs/feature-ki-assistent.md): close runs of the server before, history retention. Best-effort.
+    try { require('./services/assistant').start(); }
+    catch (err) { logger.warn({ err: err.message }, 'assistant not started'); }
 
     // DNS protection of the VPN devices (services/vpnDns.js): claims the DNS
     // chain again when it was on. Does nothing without a plugin that holds
@@ -492,6 +495,7 @@ const shutdown = createShutdownHandler({
     () => stopAutoBackup(),
     () => require('./utils/loopStall').stop(),
     () => require('./services/logProblems').stop(),
+    () => require('./services/assistant').stop(),
     () => { require('./services/diskHealth').stop().catch(() => {}); },
     () => stopLicenseRefresh(),
     () => require('./services/gatewaySsh/rotation').stop(),

@@ -80,6 +80,9 @@ const CATALOGUE = [
     // The monthly AI budget (docs/plugins.md "AI requests") at 80 % and used
     // up — each once a month.
     { id: 'ai_budget', types: ['ai_budget_warning', 'ai_budget_reached'] },
+    // The assistant's own monthly limit (docs/feature-ki-assistent.md), apart
+    // from the budget of the plugins: at 80 % and used up, each once a month.
+    { id: 'assistant_budget', types: ['assistant_budget_warning', 'assistant_budget_reached'] },
     // The local AI (phase 3c, step 3 — services/ai/local.js) did not answer
     // (gateway offline, service ki down, too slow) — at most once an hour.
     { id: 'ai_local', types: ['ai_local_unreachable'] },

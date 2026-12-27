@@ -1069,6 +1069,8 @@ async function restoreBackup(backup) {
     // never locks themselves out. If the backup DOES include users,
     // replace the full set.
     if (Array.isArray(users) && users.length > 0) {
+      // the assistant's history is in no backup, and the number of an account may mean somebody else now
+      require('./assistant/store').wipe();
       try { db.prepare('DELETE FROM users').run(); } catch (err) { logger.warn({ err: err.message }, 'backup restore: clearing users failed'); }
     }
 

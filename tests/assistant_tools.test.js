@@ -1,0 +1,206 @@
+'use strict';
+
+// KI-Assistent: every tool against rows filled to the brim — every column of
+// every table it reads gets a canary, telemetry and services carry more fields
+// than any of them needs. Only the listed fields may come out, no canary of a
+// secret, an address or a field nobody chose (docs/feature-ki-assistent.md
+// "Werkzeugverzeichnis"). And: no tool changes anything.
+
+process.env.GC_DEFAULT_LANGUAGE = 'de';
+const { describe, it, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const { setup, teardown } = require('./helpers/setup');
+
+const AREAS = { gateways: true, homenet: true, domains: true, messages: true, people: true };
+let db, tools, gw, gw2, uid;
+let canaries = 0;
+
+const columns = (t) => db.prepare(`PRAGMA table_info(${t})`).all();
+/** Insert a row in which every column that is not given holds a canary (text) or a number that stands out. */
+function fill(table, given) {
+  const row = { ...given };
+  for (const c of columns(table)) {
+    if (c.name in row || c.name === 'id' || c.name.endsWith('_id') || c.name.endsWith('_json')) continue;
+    row[c.name] = /INT|REAL/i.test(c.type) ? (c.dflt_value != null && c.dflt_value !== 'NULL' ? Number(String(c.dflt_value).replace(/'/g, '')) || 0 : null) : `CANARY-${table}-${c.name}-${++canaries}`;
+    if (row[c.name] === null && c.notnull) row[c.name] = 0;
+  }
+  const keys = Object.keys(row);
+  return Number(db.prepare(`INSERT INTO ${table} (${keys.map((k) => `"${k}"`).join(',')}) VALUES (${keys.map(() => '?').join(',')})`).run(...keys.map((k) => row[k])).lastInsertRowid);
+}
+
+const SECRETS = ['CANARY', 'PRIVKEY', '198.51.100', '203.0.113', '192.168.77', '10.8.0.', 'aa:bb:cc', '00:15:8d', '2001:db8', 'geheim', 'gc_', 'BEGIN '];
+async function run(name, args = {}, lang = 'de') {
+  const r = await tools.run(name, args, { lang, areas: AREAS, name: (v) => v, now: Date.now() });
+  for (const s of SECRETS) assert.ok(!r.text.toLowerCase().includes(s.toLowerCase()), `${name}: ${s} in\n${r.text}`);
+  return r;
+}
+/** The labels ("Name:") a result uses. */
+const labels = (text) => [...new Set([...text.matchAll(/^\s*(?:- )?([^\s:][^:\n]{0,60}):(?: |$)/gm)].map((m) => m[1]))].sort();
+
+const iso = (ms) => new Date(ms).toISOString();
+const TEL = {
+  gateway_version: '1.68.0', capabilities: ['platform-check', 'dhcp', 'dhcp-ha', 'failover-uplink', 'radio', 'radio-diag', 'house-failover', 'dns-filter', 'dns'], runtime: 'native', lan_ip: '192.168.77.9', default_gateway_ip: '192.168.77.1', hostname: 'CANARY-tel-host',
+  hardware: { platform: 'rpi-image', serial: 'CANARY-serial' }, secretField: 'CANARY-tel',
+  platformCheck: { failoverUplink: { ok: true, extra: 'CANARY' }, routing: { ok: false, reason: 'no_nat', detail: 'CANARY' }, vip: { ok: true }, dhcp: { ok: true, kea: true }, address: { ok: true, mode: 'static', ip: '192.168.77.9' }, dhcpHa: { ok: null, reason: 'boese CANARY' },
+    dhcpServers: { ok: true, count: 1, servers: [{ router: false, vendor: 'CANARY-vendor', ip: '192.168.77.66' }] } },
+  platformCheckRun: { at: Date.now() - 60000, trigger: 'start' },
+  dhcp: { service: 'ready', mode: 'on', state: 'running', reason: null, foreign: { seen: true, alarm: true, servers: [{ ip: '192.168.77.66', router: false }] }, leases: { active: 3, list: ['CANARY'] }, address: { ok: true, mode: 'static' } },
+  uplink: { enabled: true, state: 'standby', active: 'lan', backup: { state: 'ok', lastTestAt: Date.now() - 1000, lastTestOk: true, router: '192.168.77.2' }, bytes: { gwToday: 1 }, exhausted: false },
+};
+const DIAG = {
+  at: iso(Date.now()), stack: 'deconz', score: 64,
+  findings: [{ id: 'f1', code: 'router_nightly', severity: 'bad', devices: ['00:15:8d:00:01:02:03:04'], params: { days: 9, from: '23:00', to: '06:00', secret: 'CANARY', name: 'CANARY' } }, { id: 'f2', code: 'wifi_overlap', severity: 'warn', devices: [], params: { wifi: 6, zigbee: 15, best: 25, ssid: 'CANARY' } },
+    { id: 'f3', code: 'neuer_code', severity: 'info', devices: [] }],
+  devices: [{ mac: '00:15:8d:00:01:02:03:04', name: 'Deckenlampe Flur', model: 'CANARY-model', kind: 'router', power: 'mains', lastSeen: iso(Date.now()), reachable: false, state: 'bad', reasons: ['router_nightly'], history: '0101', parent: '00:15:8d:00:01:02:03:05' },
+    { mac: '00:15:8d:00:01:02:03:05', name: 'CANARY-ok-device', kind: 'end', state: 'ok', reachable: true }],
+  host: { usb3: [{ name: 'CANARY-usb' }], firmware: '0x26720700' }, channel: { current: 15, best: 25, allowed: [11, 15, 20, 25] },
+  wifi: { at: iso(Date.now()), iface: 'canary0', perChannel: [{ ch: 6, count: 4, strongest: -40 }], networks: [{ ssid: 'CANARY-wifi', ch: 6 }] }, restarts: { count7d: 2, last: iso(Date.now()), lastReason: 'exit' }, running: true,
+};
+const asked = [];
+
+before(async () => {
+  await setup();
+  db = require('../src/db/connection').getDb();
+  tools = require('../src/services/assistant/tools');
+  db.pragma('foreign_keys = OFF');
+  uid = db.prepare("SELECT id FROM users WHERE username = 'admin'").get().id;
+  db.prepare("UPDATE users SET display_name = 'Kim Muster', email = 'CANARY@example.com' WHERE id = ?").run(uid);
+  const now = Date.now();
+  const health = JSON.stringify({ http_proxy_healthy: true, api_healthy: true, dns_resolve_ok: true, wg_handshake_age_s: 5, telemetry: TEL });
+  gw = fill('peers', { name: 'Zuhause', public_key: 'PRIVKEY1', allowed_ips: '10.8.0.9/32', peer_type: 'gateway', enabled: 1, user_id: null, client_version: null, expires_at: null, latest_handshake: 0 });
+  gw2 = fill('peers', { name: 'Werkstatt', public_key: 'PRIVKEY2', allowed_ips: '10.8.0.10/32', peer_type: 'gateway', enabled: 1, user_id: null, client_version: null, expires_at: null, latest_handshake: 0 });
+  for (const id of [gw, gw2]) fill('gateway_meta', { peer_id: id, api_port: 9876, last_seen_at: now, last_health: health, alive: id === gw ? 1 : 0, went_down_at: id === gw ? null : now - 60000, created_at: now, platform: 'rpi', kind: 'home', transport: 'tunnel', update_request_id: null, update_requested_at: null, update_target_version: null, setup_extras: null, cert_not_after: null });
+  fill('peers', { name: 'Laptop', public_key: 'PRIVKEY3', allowed_ips: '10.8.0.20/32', endpoint: '198.51.100.24:51820', peer_type: 'regular', enabled: 1, user_id: uid, client_version: '1.0.0', client_product: 'pro', update_channel: null, expires_at: null, latest_handshake: Math.floor(now / 1000) - 90000 });
+  fill('routes', { domain: 'cloud.example.com', route_type: 'http', enabled: 1, https_enabled: 1, target_kind: 'gateway', target_peer_id: gw, target_lan_host: '192.168.77.50', target_lan_port: 443, target_port: 443, monitoring_enabled: 0, l4_listen_port: null, custom_headers: '{"X-Key":"geheim"}', paths: null, managed_spec: null, managed_by: null, external_ref: null,
+    basic_auth_user: 'CANARY-user', basic_auth_password_hash: 'CANARY-hash', label: 'CANARY-label' });
+  db.prepare("INSERT INTO tls_status (host, state, last_error_code, last_error, last_attempt_at, not_after, attempts) VALUES ('cloud.example.com', 'failed', 'dns', 'CANARY 198.51.100.1', ?, ?, 3)").run(iso(now), iso(now + 9 * 86400000));
+  db.prepare("INSERT INTO activity_log (event_type, message, details, source, ip_address, severity) VALUES ('peer_created', 'Peer \"Laptop\" created from 198.51.100.7 / aa:bb:cc:dd:ee:ff password=geheim', '{\"x\":\"CANARY\"}', 'admin', '198.51.100.7', 'warning')").run();
+  for (const n of [{ event_id: 'zigbee_device', event_type: 'zigbee_router_nightly', topic: 'radio', source: 'system', title: 'Router täglich weg', body: 'CANARY-body' },
+    { event_id: 'plugin:gatecontrol-mail:new', event_type: 'plugin_notice', topic: 'plugin:gatecontrol-mail:new', source: 'plugin:gatecontrol-mail', title: 'CANARY-mail', body: 'CANARY' },
+    { event_id: 'manual', event_type: null, topic: 'admin_notice', source: `manual:${uid}`, title: 'CANARY-manual', body: 'CANARY' }]) fill('notifications', { ...n, priority: 'normal', count: 2, silent: 0, created_at: iso(now), data: '{"facts":"CANARY"}', target: '{"type":"CANARY"}', meta: '{"x":"CANARY"}' });
+  db.prepare("INSERT INTO gateway_features (peer_id, settings) VALUES (?, ?)").run(gw, JSON.stringify({ uplink: { enabled: true, router: '192.168.77.2', address: '192.168.77.3' }, radio: { zigbee: true } }));
+  db.pragma('foreign_keys = ON');
+  // the management API of the gateway: what it gets asked, a diagnosis with everything in it
+  const gateways = require('../src/services/gateways');
+  gateways.mgmtCall = async (id, path, body) => { asked.push([id, path, body]); return { status: 200, body: { diag: DIAG } }; };
+});
+after(() => teardown());
+
+const COUNTS = () => Object.fromEntries(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('sessions')").all().map((t) => [t.name, JSON.stringify(db.prepare(`SELECT * FROM "${t.name}"`).all())]));
+
+describe('field selection', () => {
+  it('gateways_list', async () => {
+    const r = await run('gateways_list');
+    assert.deepEqual(labels(r.text), ['Gateways', 'Gerätetyp', 'Letzter Kontakt', 'Name', 'Nummer', 'Version', 'Zustand']);
+    assert.match(r.text, /Name: Zuhause[\s\S]*Version: 1\.68\.0[\s\S]*Gerätetyp: Raspberry Pi/);
+  });
+
+  it('gateway_selftest', async () => {
+    const r = await run('gateway_selftest', { gateway: gw });
+    assert.deepEqual(labels(r.text), ['Andere DHCP-Server gefunden', 'Ergebnis', 'Gateway', 'Grund', 'Kann den Selbsttest', 'Prüfung', 'Prüfungen', 'Zuletzt geprüft']);
+    assert.match(r.text, /Weiterleiten ins Internet\s+Ergebnis: geht nicht\s+Grund: Die NAT-Tabelle fehlt/);
+    assert.match(r.text, /Andere DHCP-Server gefunden: ja/);
+    await assert.rejects(run('gateway_selftest'), (e) => e.code === 'not_found' && /Werkstatt/.test(e.message));
+  });
+
+  it('zigbee_diagnosis: asks without a new measurement and sends no notice', async () => {
+    const notes = db.prepare('SELECT COUNT(*) AS n FROM notifications').get().n;
+    const r = await run('zigbee_diagnosis', { gateway: gw });
+    assert.deepEqual(asked.at(-1), [gw, '/api/radio/zigbee/diag', {}]);
+    assert.deepEqual(labels(r.text), ['Art', 'Auffällige Geräte', 'Aussetzer in 24 Stunden', 'Befund', 'Befunde', 'Beschreibung', 'Empfehlung', 'Empfohlener Kanal', 'Erreichbar', 'Gateway', 'Gerät', 'Geräte', 'Kanal', 'Neustarts in 7 Tagen', 'Note', 'Schwere', 'Stand', 'Strom', 'Zigbee läuft', 'Zuletzt gesehen'].filter((l) => l !== 'Aussetzer in 24 Stunden'));
+    assert.match(r.text, /Note: 64 von 100 \(mäßig\)/);
+    assert.match(r.text, /seit 9 Tagen jeden Tag ab etwa 23:00 bis etwa 06:00/);
+    assert.match(r.text, /WLAN auf Kanal 6 überdeckt Zigbee-Kanal 15/);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM notifications').get().n, notes);
+  });
+
+  it('dhcp_and_backup_line', async () => {
+    const r = await run('dhcp_and_backup_line', { gateway: gw });
+    for (const l of labels(r.text)) assert.ok(['Gateway', 'Adressvergabe (DHCP)', 'Stufe', 'Zustand', 'Problem', 'Fremder DHCP-Server stört', 'Bereit', 'Es fehlt noch', 'Einstellungen unvollständig', 'DNS-Filter auf dem Gateway an', 'Gateways im selben Heimnetz', 'Ausfallschutz', 'eingerichtet', 'möglich mit', 'Notleitung',
+      'eingeschaltet', 'Gateway kann es', 'Internet läuft über', 'Grund', 'Letzter Test', 'Letzter Test bestanden', 'Datenvolumen aufgebraucht', 'Anschluss schwankt', 'Haus-Failover'].includes(l), l);
+    assert.match(r.text, /Notleitung: bereit/);
+    assert.match(r.text, /Fremder DHCP-Server stört: ja/);
+  });
+
+  it('dns_filter_status', async () => {
+    const r = await run('dns_filter_status');
+    assert.deepEqual(labels(r.text), ['Anfragen heute', 'Gateway', 'Heimnetz', 'Profile', 'Störung', 'VPN-Geräte', 'Zustand', 'an', 'davon blockiert', 'pausiert', 'verfügbar']);
+  });
+
+  it('vpn_devices', async () => {
+    const r = await run('vpn_devices');
+    assert.deepEqual(labels(r.text), ['App-Version', 'Besitzer', 'Gerät', 'Geräte', 'Letzter Kontakt', 'Zustand', 'eingeschaltet']);
+    assert.match(r.text, /Gerät: Laptop\s+Besitzer: Kim Muster\s+eingeschaltet: ja\s+Zustand: getrennt/);
+    assert.match((await run('vpn_devices', { filter: 'niemand-so' })).text, /keine gefunden/);
+  });
+
+  it('routes_and_certificates', async () => {
+    const r = await run('routes_and_certificates');
+    assert.deepEqual(labels(r.text).filter((l) => l !== 'Letzter Versuch'), ['Art', 'Domain', 'Fehler', 'Gültig bis', 'Tage übrig', 'Weiterleitungen', 'Zertifikate', 'Ziel', 'Zustand', 'an']);
+    assert.match(r.text, /Domain: cloud\.example\.com[\s\S]*Ziel: Gateway Zuhause/);
+    assert.match(r.text, /Zustand: gescheitert[\s\S]*Fehler: DNS-Prüfung fehlgeschlagen/);
+  });
+
+  it('current_problems', async () => {
+    const r = await run('current_problems');
+    for (const l of labels(r.text)) assert.ok(['Stand', 'Probleme', 'Problem', 'Schwere', 'Seit', 'Gateway', 'betroffene Weiterleitungen', 'Domain', 'Grund', 'Tage übrig', 'Fehlerhafte Version'].includes(l), l);
+    assert.match(r.text, /Problem: Zertifikat gescheitert[\s\S]*Domain: cloud\.example\.com/);
+  });
+
+  it('notifications_recent: titles only of GateControl itself', async () => {
+    const r = await run('notifications_recent');
+    assert.deepEqual(labels(r.text), ['Anzahl', 'Art', 'Dringlichkeit', 'Mitteilungen', 'Thema', 'Titel', 'Zeit', 'Zeitraum']);
+    assert.match(r.text, /Titel: Router täglich weg/);
+    assert.equal(r.text.match(/Titel:/g).length, 1);
+    assert.equal((await run('notifications_recent', { topic: 'radio', days: 14 })).text.match(/- Zeit:/g).length, 1);
+  });
+
+  it('activity_and_errors: short text without addresses and passwords', async () => {
+    const r = await run('activity_and_errors');
+    for (const l of labels(r.text)) assert.ok(['Zeitraum', 'Aktivitäten', 'Zeit', 'Art', 'Schwere', 'Anzahl', 'Text', 'Gehäufte Fehler', 'Kennung', 'Zuerst', 'Zuletzt'].includes(l), l);
+    assert.match(r.text, /Text: Peer "Laptop" created from … \/ … password=\[entfernt\]/);
+  });
+
+  it('plugins_status', async () => {
+    const plugins = require('../src/services/plugins');
+    const real = plugins.list;
+    plugins.list = () => [{ id: 'x', name: 'Beispiel', version: '1.2.3', status: 'blocked', reason: 'license', notices: [{ id: 'n', title: 'Neue Datei holen', text: 'CANARY', gateways: [{ name: 'CANARY' }] }], permissions: 'CANARY', settingsCount: 7, license: { key: 'CANARY' }, publisher: 'CANARY', description: 'CANARY', process: { pid: 'CANARY' } }];
+    try {
+      const r = await run('plugins_status');
+      assert.deepEqual(labels(r.text), ['Grund', 'Name', 'Noch zu tun', 'Plugins', 'Version', 'Zustand']);
+    } finally { plugins.list = real; }
+  });
+
+  it('versions_and_updates', async () => {
+    const updates = require('../src/services/dashboardUpdates');
+    const real = updates.summary;
+    const f = { state: 'update', checked_at: iso(Date.now()), check_failed: false, error: 'CANARY' };
+    updates.summary = () => ({ server: { ...f, running_version: '1.0.0', latest_version: '1.1.0', release_url: 'CANARY', auto: { mode: 'auto', status: 'CANARY' } }, plugins: { ...f, installed: 1, updates: [{ id: 'CANARY', name: 'Beispiel', from: '1.0.0', to: '1.1.0' }] },
+      gateways: { ...f, latest_version: '1.69.0', items: [{ id: 'CANARY', name: 'Zuhause', version: '1.68.0', update_available: true }] }, apps: { ...f, total: 2, outdated: 1, products: [{ product: 'pro', channel: 'stable', latest_version: '2.0.0', total: 2, outdated: 1, versions: ['CANARY'] }] } });
+    try {
+      const r = await run('versions_and_updates');
+      assert.deepEqual(labels(r.text), ['App', 'Apps', 'Automatische Updates', 'Gateways', 'Geräte', 'Installiert', 'Kanal', 'Name', 'Plugins', 'Server', 'Stand', 'Update verfügbar', 'Updates', 'Verfügbar', 'Zuletzt geprüft', 'auf', 'veraltet', 'von']);
+    } finally { updates.summary = real; }
+  });
+
+  it('handbook_search and handbook_read', async () => {
+    const hits = await tools.run('handbook_search', { query: 'Zigbee Kanal' }, { lang: 'de', areas: {}, name: (v) => v });
+    assert.deepEqual([...new Set(labels(hits.text).filter((l) => ['book', 'section', 'Titel', 'Kapitel', 'Auszug', 'Treffer'].includes(l)))].length, 6);
+    const r = await tools.run('handbook_read', { book: 'guide', section: '05.zigbee-diagnose' }, { lang: 'de', areas: {}, name: (v) => v });
+    assert.match(r.text, /^Kapitel: 5\. Funktionen/);
+    assert.deepEqual(r.sources[0].handbook, { book: 'guide', section: '05.zigbee-diagnose' });
+    await assert.rejects(tools.run('handbook_read', { book: 'guide', section: '../../../package.json' }, { lang: 'de', areas: {}, name: (v) => v }), (e) => e.code === 'not_found');
+  });
+});
+
+describe('only reading', () => {
+  it('every tool leaves every table as it was', async () => {
+    const before = COUNTS();
+    for (const t of tools.TOOLS.values()) {
+      const args = { handbook_search: { query: 'x y' }, handbook_read: { book: 'guide', section: '05.zigbee-diagnose' } }[t.name] || (t.input.properties.gateway ? { gateway: gw } : {});
+      await tools.run(t.name, args, { lang: 'de', areas: AREAS, name: (v) => v, now: Date.now() });
+    }
+    assert.deepEqual(COUNTS(), before);
+    assert.ok(asked.every(([, p, b]) => p === '/api/radio/zigbee/diag' && !b.refresh));
+  });
+});

@@ -4761,6 +4761,47 @@ const migrations = [
       );`,
     detect: (db) => tableExists(db, 'core_key_lines'),
   },
+  {
+    version: 176,
+    name: 'assistant',
+    // KI-Assistent, step 1 (docs/feature-ki-assistent.md, services/assistant/): the history of a person. Wording with
+    // the names, addresses and domains replaced; the mapping back apart from it — both encrypted with the server
+    // key. Left out of every backup. Kept for the days of the setting, gone with the account.
+    //   assistant_runs."trigger"   what started the run ('chat' in step 1)
+    //   assistant_runs.tainted     the run read text other people or devices wrote
+    //   assistant_runs.cost_microcents  millionths of a cent (EUR), as in ai_requests
+    sql: `
+      CREATE TABLE IF NOT EXISTS assistant_conversations (
+        id TEXT PRIMARY KEY,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        title_encrypted TEXT,
+        map_encrypted TEXT,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_assistant_conversations_user ON assistant_conversations(user_id, updated_at);
+      CREATE TABLE IF NOT EXISTS assistant_runs (
+        id TEXT PRIMARY KEY,
+        conversation_id TEXT NOT NULL REFERENCES assistant_conversations(id) ON DELETE CASCADE,
+        user_id INTEGER NOT NULL,
+        "trigger" TEXT NOT NULL DEFAULT 'chat',
+        state TEXT NOT NULL DEFAULT 'running',
+        error_code TEXT,
+        provider TEXT,
+        model TEXT,
+        effort TEXT,
+        lookups INTEGER NOT NULL DEFAULT 0,
+        tainted INTEGER NOT NULL DEFAULT 0,
+        cost_microcents INTEGER NOT NULL DEFAULT 0,
+        estimated INTEGER NOT NULL DEFAULT 0,
+        data_encrypted TEXT,
+        created_at INTEGER NOT NULL,
+        ended_at INTEGER
+      );
+      CREATE INDEX IF NOT EXISTS idx_assistant_runs_conversation ON assistant_runs(conversation_id, created_at);
+      CREATE INDEX IF NOT EXISTS idx_assistant_runs_state ON assistant_runs(state);`,
+    detect: (db) => tableExists(db, 'assistant_conversations') && tableExists(db, 'assistant_runs'),
+  },
 ];
 
 module.exports = { migrations };

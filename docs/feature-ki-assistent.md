@@ -72,6 +72,12 @@ Fehlerantwort: `{ ok: false, code, error, field? }`. `error` ist übersetzt (`as
 Für die Karten aus K7: `budget` → „Limit ändern“ und „Handbuch öffnen“, `no_provider` → „Anbieter einrichten“
 (`/settings/ki`). `model_gone` erscheint hier nur, wenn die Modellliste gerade im Zwischenspeicher liegt.
 
+### Zustand in der Seite
+
+`require('services/assistant').pageState(userId)` → `{ enabled, activeRunId }`, synchron und ohne Entschlüsseln, für
+`middleware/locals.js`. `enabled` = Schalter an **und** KI-Dienst an (`GC_AI=off` blendet den Knopf aus), `activeRunId` = laufender
+Lauf dieser Person oder `null`. Ein ausgeschalteter Assistent braucht so keine zusätzliche Anfrage je Seite.
+
 ### Wiederaufnahme nach einem Seitenwechsel
 
 `GET /api/v1/assistant/current` → `{ ok, conversation }`: das zuletzt benutzte Gespräch dieser Person mit allen Läufen
@@ -153,6 +159,9 @@ neues Gespräch. Höchstens ein laufender Lauf je Person.
 | `budget` | das Limit wurde während des Laufs erreicht |
 | `internal` | unerwarteter Fehler |
 
+- Kann ein alter Eintrag nicht mehr entschlüsselt werden (anderer Serverschlüssel), kommt er mit `unreadable: true`, leerer
+  Frage und ohne Antwort.
+
 Weitere Wege: `GET /runs/:id` → `{ ok, run }`. `POST /runs/:id/cancel` → `{ ok, run }` (bei beendeten Läufen
 unverändert). `POST /runs/:id/retry` → 202 wie `POST /runs`: gleiche Frage und gleicher Seitenkontext mit den
 **jetzigen** Einstellungen; der alte Lauf bekommt `retriedBy`.
@@ -227,7 +236,7 @@ Beschriftung: `assistant.target.<id>`.
 
 `parts` ist der tatsächliche Wortlaut in der Reihenfolge des Sendens, `requests[].upTo` sagt, bis zu welchem Teil die
 jeweilige Anfrage reichte. `role`: `instructions`, `tools`, `history_question`, `history_answer`, `question` (mit dem
-Seitenkontext), `tool_call` (was die KI verlangt hat), `assistant` (Zwischentext der KI), `tool_result`. `via` nennt bei
+Seitenkontext), `tool_call` (was die KI verlangt hat; `tool` ist hier und in `steps` `"unknown"`, wenn es das Werkzeug nicht gibt), `assistant` (Zwischentext der KI), `tool_result`. `via` nennt bei
 OpenRouter die Firma, die die Anfrage bearbeitet hat (soweit OpenRouter sie nennt), `forwarding` ist dann `"openrouter"`
 für den Hinweis `assistant.sent.openrouter`. Verschlüsselte Denkblöcke des Anbieters gehen unverändert an ihn zurück; sie
 stehen nicht in der Liste, weil sie nur von ihm lesbar sind (`requests[].opaque: true`).
@@ -322,7 +331,8 @@ bei Chat Completions.
 
 **OpenRouter** reicht Anfragen an weitere Firmen durch. Voreinstellung (`openrouterStrict: true`): nur Anbieter ohne
 Datensammlung und ohne Datenspeicherung (`provider: { data_collection: "deny", zdr: true }`). Findet OpenRouter dafür
-niemanden, endet der Lauf mit `no_private_route`. Mit `false` gelten nur noch die Einstellungen im OpenRouter-Konto.
+niemanden, endet der Lauf mit `no_private_route`. `zdr` lässt nach der Dokumentation auch Endpunkte zu, die nur zur
+Missbrauchsabwehr speichern, solange im OpenRouter-Konto nicht „ZDR only“ eingestellt ist. Mit `false` gelten nur noch die Einstellungen im OpenRouter-Konto.
 
 ## Budget: zwei Töpfe
 
@@ -354,7 +364,7 @@ Funktioniert auch bei ausgeschaltetem Assistenten und ohne Anbieter („Das Hand
 | `GET /handbook/search?q=&lang=&limit=` | `{ q, results: [{ book, section, title, chapter, excerpt }] }` |
 | `GET /handbook/section?book=&section=&lang=` | `{ section: { book, id, title, chapter, html, prev, next } }` |
 
-`book`: `guide` (alle Kapitel 1 bis 11 aus `docs/handbuch` bzw. `docs/guide`) oder `plugin:<id>` (Handbuch eines installierten
+`book`: `guide` (alle Dateien `NN-*.md` aus `docs/handbuch` bzw. `docs/guide`, neue Kapitel kommen von selbst dazu) oder `plugin:<id>` (Handbuch eines installierten
 Plugins). `html` kommt aus dem sicheren Renderer der Handbücher und darf als HTML eingesetzt werden. Die Dateien liegen im
 Image (`.dockerignore` nimmt sie ausdrücklich auf), es wird nichts aus dem Internet geladen.
 
@@ -408,6 +418,9 @@ Werkzeugergebnisse, Handbuch und die Systemanweisung.
 - Derselbe Wert bekommt im ganzen Gespräch denselben Platzhalter, auch nach einem Anbieterwechsel.
 - Rückersetzt wird nur für die Anzeige. Gespeichert wird der ersetzte Wortlaut und getrennt davon die Zuordnung, beides
   verschlüsselt.
+- Namen aus drei oder vier Buchstaben werden im Fließtext nur als Wort, mit Genitiv-s oder an einem Wechsel von Klein- zu
+  Großbuchstaben ersetzt („KimsLaptop“, nicht „skim“), in Gerätenamen an jeder Stelle. Namen aus zwei Buchstaben nur als
+  ganzes Wort in der Schreibweise des Kontos.
 - Allgemeine Rollenwörter als Anmeldename (`admin`, `administrator`, `root`) werden nicht ersetzt: Sie nennen keine Person und
   kommen in jedem Handbuchkapitel vor.
 - Nicht ersetzt: Namen, die GateControl nicht kennt, Gerätetypen, Uhrzeiten, Zustände, Versionen.
@@ -443,7 +456,7 @@ Einstellungen: `settings`-Zeilen `assistant.*`.
 
 ## Texte vom Server (i18n)
 
-`assistant.err.*` (API-Fehler), `assistant.run_err.*` (Lauf-Fehler), `assistant.step.*` (Schritte), `assistant.target.*`, `assistant.page.*`,
+`assistant.err.*` (API-Fehler), `assistant.run_err.*` (Lauf-Fehler), `assistant.step.*` (Schritte), `assistant.tool.*` (kurzer Name je Werkzeug, auch `unknown`), `assistant.target.*`, `assistant.page.*`,
 `assistant.q.*` (Beispielfragen), `assistant.area.*` und `assistant.area.*_hint`, `assistant.never.*`, `assistant.effort.*`,
 `assistant.sent.openrouter`, `assistant.link_removed`, `push.type.assistant_budget_warning`, `push.type.assistant_budget_reached`,
 `st.event.assistant_budget`. Texte der Oberfläche legt die Oberfläche unter `assistant.ui.*` an.

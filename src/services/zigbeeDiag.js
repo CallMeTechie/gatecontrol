@@ -585,8 +585,9 @@ async function fetchDiag(peerId, refresh) {
 /**
  * The diagnosis for the tab: from the gateway, with names and rooms of the Smart Home plugin and the findings of
  * the server, sorted (bad first), with the word of the score and the state of the home alarm (channel lock).
+ * notices false: only read — nothing is remembered and no notice goes out (the assistant).
  */
-async function diagnosis(peerId, { refresh = false } = {}) {
+async function diagnosis(peerId, { refresh = false, notices = true } = {}) {
   const g = gatewayOf(peerId);
   const tel = needCap(g, 'radio-diag');
   const d = await fetchDiag(g.id, refresh);
@@ -597,7 +598,7 @@ async function diagnosis(peerId, { refresh = false } = {}) {
   d.channelSupported = channelSupported(tel);
   d.netmapSupported = netmapSupported(tel) && d.stack === 'zigbee2mqtt';
   d.job = channelSupported(tel) ? (planned(g.id) || d.channelJob) : null;
-  try { noticeFromDiag(g, d); } catch (e) { logger.debug({ err: e.message }, 'zigbee notices not checked'); }
+  if (notices) { try { noticeFromDiag(g, d); } catch (e) { logger.debug({ err: e.message }, 'zigbee notices not checked'); } }
   return d;
 }
 

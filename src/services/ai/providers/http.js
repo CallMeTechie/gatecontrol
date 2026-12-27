@@ -12,7 +12,7 @@ const testBase = {}; // provider id → 'http://127.0.0.1:<port>' (tests only)
 
 class ProviderError extends Error {
   /**
-   * @param {'timeout'|'rate'|'server'|'network'|'auth'|'client'|'invalid'|'test_mode'} kind
+   * @param {'timeout'|'rate'|'server'|'network'|'auth'|'client'|'invalid'|'test_mode'|'aborted'} kind
    */
   constructor(kind, message, status) {
     super(message || kind);
@@ -60,11 +60,17 @@ function errorText(json, text) {
 
 /**
  * One JSON request. → parsed JSON of a 2xx answer; ProviderError otherwise.
- * @param {{ url: string, method?: string, headers?: object, body?: object, timeoutMs: number, secrets?: string[] }} o
+ * @param {{ url: string, method?: string, headers?: object, body?: object, timeoutMs: number, secrets?: string[], signal?: AbortSignal }} o
+ *   signal: the caller gives up (ProviderError 'aborted') — the assistant's "Abbrechen"
  */
 async function requestJson(o) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), Math.max(1, o.timeoutMs));
+  const giveUp = () => ctrl.abort();
+  if (o.signal) {
+    if (o.signal.aborted) { clearTimeout(timer); throw new ProviderError('aborted', 'cancelled'); }
+    o.signal.addEventListener('abort', giveUp, { once: true });
+  }
   let res;
   let text;
   try {
@@ -80,10 +86,12 @@ async function requestJson(o) {
     text = buf.toString('utf8');
   } catch (e) {
     if (e instanceof ProviderError) throw e;
+    if (o.signal && o.signal.aborted) throw new ProviderError('aborted', 'cancelled');
     if (ctrl.signal.aborted) throw new ProviderError('timeout', 'the provider did not answer in time');
     throw new ProviderError('network', scrub(`provider not reachable: ${(e && e.cause && e.cause.code) || (e && e.message) || e}`, o.secrets));
   } finally {
     clearTimeout(timer);
+    if (o.signal) o.signal.removeEventListener('abort', giveUp);
   }
   let json = null;
   try { json = text ? JSON.parse(text) : null; } catch { json = null; }

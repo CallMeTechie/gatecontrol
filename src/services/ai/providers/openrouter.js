@@ -5,10 +5,16 @@
 // cost of a request comes with the answer (usage.cost, US dollars). A strict
 // JSON schema only for models that support structured outputs — the others
 // get the schema in the instructions (the answer is checked either way).
+//
+// chat() — the assistant (services/ai/chat.js): tools as with OpenAI, depth by
+// reasoning.effort, the answer message goes back unchanged (reasoning_details).
+// OpenRouter hands a request on to other companies: strict = only those that
+// neither collect nor store data.
 
-const { requestJson, base } = require('./http');
+const { requestJson, base, ProviderError } = require('./http');
 const openai = require('./openai');
 const schemaLib = require('../schema');
+const efforts = require('./efforts');
 
 const HOST = 'https://openrouter.ai';
 
@@ -42,6 +48,7 @@ async function listModels(key, { timeoutMs = 15000 } = {}) {
       capabilities: caps,
       structured: params.includes('structured_outputs') || params.includes('response_format'),
       price: input != null && output != null ? { input, output } : null,
+      chat: efforts.openrouter(m),
     };
   }).filter((m) => m.capabilities.includes('text'));
 }
@@ -60,4 +67,58 @@ async function complete(o) {
   return openai.answer(j);
 }
 
-module.exports = { id: 'openrouter', HOST, listModels, complete, perMillion };
+/** The neutral message list (services/ai/chat.js) → chat completion messages. */
+function chatMessages(o) {
+  const out = [{ role: 'system', content: o.system }];
+  for (const m of o.messages) {
+    if (m.role === 'user') out.push({ role: 'user', content: m.text });
+    else if (m.role === 'tool') for (const r of m.results) out.push({ role: 'tool', tool_call_id: r.id, content: r.text });
+    else if (m.raw && m.raw.provider === 'openrouter' && m.raw.model === o.model) out.push(m.raw.content);
+    else {
+      out.push({ role: 'assistant', content: m.text || null,
+        ...((m.calls || []).length ? { tool_calls: m.calls.map((c) => ({ id: c.id, type: 'function', function: { name: c.name, arguments: JSON.stringify(c.args || {}) } })) } : {}) });
+    }
+  }
+  return out;
+}
+
+/** One round of a conversation with tools — see services/ai/chat.js for o and the answer. */
+async function chat(o) {
+  const body = { model: o.model, messages: chatMessages(o), max_tokens: o.maxOutputTokens, usage: { include: true },
+    provider: { require_parameters: true, ...(o.strictRouting === false ? {} : { data_collection: 'deny', zdr: true }) } };
+  if (o.effort) body.reasoning = { effort: o.effort };
+  if (o.tools.length) {
+    body.tools = o.tools.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: schemaLib.plain(t.input) } }));
+    body.tool_choice = o.toolChoice === 'none' ? 'none' : 'auto';
+  }
+  let j;
+  try {
+    j = await requestJson({ url: `${base('openrouter', HOST)}/api/v1/chat/completions`, headers: headers(o.key), body, timeoutMs: o.timeoutMs, secrets: [o.key], signal: o.signal });
+  } catch (e) {
+    // no company is left that serves this model under these conditions
+    if (e instanceof ProviderError && e.status === 404 && /no (allowed )?(endpoints|providers)|data policy/i.test(e.message)) e.code = 'no_route';
+    throw e;
+  }
+  const choice = Array.isArray(j.choices) ? j.choices[0] : null;
+  const failed = j.error || (choice && choice.error);
+  if (failed) throw new ProviderError('server', String(failed.message || 'the provider reported a failure').slice(0, 200));
+  const msg = choice && choice.message;
+  if (!msg) throw new ProviderError('invalid', 'the provider sent no answer');
+  const length = choice.finish_reason === 'length';
+  const refused = !!msg.refusal || choice.finish_reason === 'content_filter';
+  const calls = (Array.isArray(msg.tool_calls) ? msg.tool_calls : []).filter((c) => c && c.function)
+    .map((c) => ({ id: String(c.id), name: String(c.function.name), args: openai.parseArgs(c.function.arguments) }));
+  const a = refused ? { text: '', usage: {}, costUsd: null } : openai.answer(j);
+  const u = j.usage || {};
+  return {
+    text: a.text, calls: length || refused ? [] : calls,
+    finish: refused ? 'refused' : (length ? 'length' : (calls.length ? 'tools' : 'stop')),
+    raw: { provider: 'openrouter', model: o.model, content: msg },
+    opaque: Array.isArray(msg.reasoning_details) && msg.reasoning_details.length > 0,
+    via: typeof j.provider === 'string' ? j.provider.slice(0, 60) : null,
+    usage: { inputTokens: Number(u.prompt_tokens) || 0, outputTokens: Number(u.completion_tokens) || 0 },
+    costUsd: a.costUsd,
+  };
+}
+
+module.exports = { id: 'openrouter', HOST, listModels, complete, chat, perMillion };
