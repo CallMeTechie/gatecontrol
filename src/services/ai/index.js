@@ -26,6 +26,11 @@
 //             never to the cloud; everything else as before
 //   fallback  as before; local only when the monthly budget of the cloud is
 //             used up (or no cloud provider is set up)
+// The assistant of GateControl (services/assistant/) is the one caller that is
+// no plugin: kind 'chat' (a conversation with tools), chat.js. It has its own
+// provider, model and monthly limit; its rows (caller core:assistant) are left
+// out of every number of the plugins here, and theirs out of its own.
+//
 // Local answers are slow on a CPU: they get at least 5 minutes, and cost nothing
 // (no reservation, no budget booking — still a row in the log).
 
@@ -203,6 +208,12 @@ function saveSettings(b, { ip } = {}) {
 // ─── Providers ──────────────────────────────────
 
 const modelCache = new Map(); // provider id → { at, models }
+// the same list as the assistant needs it (tools, effort, maker): providers/efforts.js
+const chatCache = new Map();
+// rows of the assistant in ai_requests: not part of the plugins' budget and usage
+const CHAT_KIND = 'chat';
+const CHAT_CALLER = 'core:assistant';
+const PLUGINS_ONLY = `kind <> '${CHAT_KIND}'`;
 
 function providerRow(id) {
   return db().prepare('SELECT * FROM ai_providers WHERE id = ?').get(id) || null;
@@ -308,10 +319,12 @@ function setProvider(id, b, { ip } = {}) {
       q.prepare('UPDATE ai_providers SET key_encrypted = ?, key_hint = ?, enabled = 1, checked_at = NULL, check_error = NULL WHERE id = ?')
         .run(require('../../utils/crypto').encrypt(key), key.slice(-4), id);
       modelCache.delete(id);
+      chatCache.delete(id);
       activity().log('ai_provider_key_set', `AI provider "${providers.NAMES[id]}": API key set`, { source: 'admin', ipAddress: ip, severity: 'info', details: { provider: id } });
     } else {
       q.prepare('UPDATE ai_providers SET key_encrypted = NULL, key_hint = NULL, enabled = 0, checked_at = NULL, check_error = NULL WHERE id = ?').run(id);
       modelCache.delete(id);
+      chatCache.delete(id);
       activity().log('ai_provider_key_removed', `AI provider "${providers.NAMES[id]}": API key removed`, { source: 'admin', ipAddress: ip, severity: 'warning', details: { provider: id } });
     }
   }
@@ -356,6 +369,7 @@ async function testProvider(id, { key: unsavedKey } = {}) {
   const list = models.map((m) => ({ id: m.id, name: m.name, capabilities: m.capabilities || providers.CAPABILITIES[id].slice(),
     ...(m.structured === false ? { structured: false } : {}), ...(m.price ? { price: m.price } : {}) }));
   modelCache.set(id, { at: Date.now(), models: list });
+  chatCache.set(id, { at: Date.now(), models: models.map((m) => ({ id: m.id, name: m.name, price: m.price || null, ...(m.chat || {}) })).filter((m) => m.tools) });
   if (row && !unsavedKey) {
     const chosen = row.model_text ? list.find((m) => m.id === row.model_text) : null;
     const caps = chosen ? chosen.capabilities : (id === 'openrouter' ? null : providers.CAPABILITIES[id].slice());
@@ -506,7 +520,7 @@ function monthKey(now = Date.now()) {
 }
 
 function usedMicro(now = Date.now()) {
-  const r = db().prepare('SELECT COALESCE(SUM(cost_microcents), 0) AS s FROM ai_requests WHERE at >= ?').get(monthStart(now));
+  const r = db().prepare(`SELECT COALESCE(SUM(cost_microcents), 0) AS s FROM ai_requests WHERE at >= ? AND ${PLUGINS_ONLY}`).get(monthStart(now));
   return Number(r.s) || 0;
 }
 
@@ -586,7 +600,7 @@ function requestsLog({ plugin, limit } = {}) {
   const n = Math.max(1, Math.min(500, Number(limit) || 100));
   const rows = plugin
     ? db().prepare('SELECT * FROM ai_requests WHERE plugin_id = ? ORDER BY id DESC LIMIT ?').all(String(plugin), n)
-    : db().prepare('SELECT * FROM ai_requests ORDER BY id DESC LIMIT ?').all(n);
+    : db().prepare(`SELECT * FROM ai_requests WHERE ${PLUGINS_ONLY} ORDER BY id DESC LIMIT ?`).all(n);
   return rows.map((r) => ({
     id: r.id, at: new Date(r.at).toISOString(), plugin: r.plugin_id, userId: r.user_id, task: r.task, provider: r.provider, model: r.model, kind: r.kind,
     inputTokens: r.input_tokens, outputTokens: r.output_tokens, mediaCount: r.media_count, costCents: centsOf(r.cost_microcents),
@@ -602,11 +616,11 @@ function usage(month) {
   const to = new Date(y, mo, 1).getTime();
   const q = (col) => db().prepare(`SELECT ${col} AS k, COUNT(*) AS n, COALESCE(SUM(cost_microcents), 0) AS micro,
     COALESCE(SUM(input_tokens), 0) AS tin, COALESCE(SUM(output_tokens), 0) AS tout
-    FROM ai_requests WHERE at >= ? AND at < ? GROUP BY k ORDER BY micro DESC`).all(from, to)
+    FROM ai_requests WHERE at >= ? AND at < ? AND ${PLUGINS_ONLY} GROUP BY k ORDER BY micro DESC`).all(from, to)
     .map((r) => ({ key: r.k, requests: r.n, costCents: centsOf(r.micro), inputTokens: r.tin, outputTokens: r.tout }));
-  const total = db().prepare('SELECT COUNT(*) AS n, COALESCE(SUM(cost_microcents), 0) AS micro, COALESCE(SUM(estimated), 0) AS est FROM ai_requests WHERE at >= ? AND at < ?').get(from, to);
+  const total = db().prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(cost_microcents), 0) AS micro, COALESCE(SUM(estimated), 0) AS est FROM ai_requests WHERE at >= ? AND at < ? AND ${PLUGINS_ONLY}`).get(from, to);
   const cfg = config();
-  const byDay = db().prepare(`SELECT at, cost_microcents AS micro FROM ai_requests WHERE at >= ? AND at < ?`).all(from, to);
+  const byDay = db().prepare(`SELECT at, cost_microcents AS micro FROM ai_requests WHERE at >= ? AND at < ? AND ${PLUGINS_ONLY}`).all(from, to);
   const days = new Map();
   for (const r of byDay) {
     const d = new Date(r.at);
@@ -1004,8 +1018,16 @@ function restoreBackup(d) {
     n++;
   }
   modelCache.clear();
+  chatCache.clear();
   return n;
 }
+
+// ─── The assistant (kind 'chat', chat.js) ───────
+
+const chat = require('./chat')({
+  db, logger, enabled, config, providers, http, AiError, keyOf, providerRow, testProvider, priceOf, microOf, usdToMicro, centsOf, monthStart, monthKey, usedMicro,
+  CHAT_KIND, CHAT_CALLER, modelsTtlMs: LIMITS.modelsTtlMs, chatCache,
+});
 
 // ─── Lifecycle ──────────────────────────────────
 
@@ -1031,6 +1053,6 @@ function _resetForTest() {
 
 module.exports = {
   enabled, config, saveSettings, view, providerView, setProvider, testProvider, pluginsList, setPolicy, policyOf, onInstalled, forgetPlugin,
-  available, status, request, usage, requestsLog, prune, start, stop, exportBackup, restoreBackup, monthStart, cleanOverrides, testLocal, callLimitMs, local,
+  available, status, request, usage, requestsLog, prune, start, stop, exportBackup, restoreBackup, monthStart, cleanOverrides, testLocal, callLimitMs, local, chat,
   AiError, LIMITS, SUPPORTED_CAPS, ALL_CAPS, K, _resetForTest, _testBase: http.testBase,
 };

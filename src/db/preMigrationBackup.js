@@ -110,6 +110,22 @@ function prune(dir, keep, logger) {
   }
 }
 
+// Never part of a copy: the conversations with the assistant (docs/feature-ki-assistent.md "Verlauf").
+const LEFT_OUT = ['assistant_runs', 'assistant_conversations'];
+
+/** Empty those tables in the copy (only when they hold anything), without a trace left in its free pages. */
+function dropPrivateHistory(db, copyPath) {
+  const filled = LEFT_OUT.filter((t) => db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(t) && db.prepare(`SELECT 1 FROM ${t} LIMIT 1`).get());
+  if (!filled.length) return;
+  const copy = new (require('better-sqlite3'))(copyPath);
+  try {
+    copy.pragma('journal_mode = DELETE');
+    copy.pragma('secure_delete = ON');
+    copy.pragma('foreign_keys = OFF');
+    for (const t of filled) copy.prepare(`DELETE FROM ${t}`).run();
+  } finally { copy.close(); }
+}
+
 /**
  * Take the snapshot. Throws (with an operator-facing message) on failure.
  *
@@ -138,6 +154,7 @@ function snapshotBeforeMigrations(db, { dbPath, fromVersion, toVersion, logger, 
     // is owner-only from the first byte (SQLite would create it 0644).
     fs.closeSync(fs.openSync(tmpPath, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL, PRIVATE_FILE_MODE));
     db.prepare('VACUUM INTO ?').run(tmpPath);
+    dropPrivateHistory(db, tmpPath);
     fs.chmodSync(tmpPath, PRIVATE_FILE_MODE);
     fs.renameSync(tmpPath, finalPath);
   } catch (err) {
