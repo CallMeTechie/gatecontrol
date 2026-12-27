@@ -48,22 +48,17 @@ describe('„Du siehst: …“ names every page', () => {
     assert.deepEqual(Object.keys(PLACES).sort(), pages);
     for (const id of pages) assert.notEqual(PLACES[id], id, id);
   });
-  // The labels (assistant.page.*) and the contract belong to the server side: with it in the tree, every
-  // page of the contract is one the interface knows and has a text in both languages, and every target too.
-  const contract = path.join(__dirname, '..', 'docs', 'feature-ki-assistent.md');
-  if (fs.existsSync(contract)) {
-    it('every page id of the contract has a text in German and English', () => {
-      const rows = fs.readFileSync(contract, 'utf8').split('\n').filter((l) => /^\| `(?:dashboard|gateway)`/.test(l));
-      const ids = rows.flatMap((l) => [...l.split('|')[1].matchAll(/`([a-z_]+)`/g)].map((m) => m[1]));
-      assert.deepEqual([...ids].sort(), pages);
-      for (const lang of ['de', 'en']) {
-        const texts = JSON.parse(read('src', 'i18n', `${lang}.json`));
-        for (const key of [...ids.map((i) => `assistant.page.${i}`), ...K.TARGETS.map((i) => `assistant.target.${i}`)]) {
-          assert.ok(typeof texts[key] === 'string' && texts[key].trim() && texts[key] !== key.split('.').pop(), `${lang}: ${key}`);
-        }
+  it('every page id of the contract has a text in German and English', () => {
+    const rows = read('docs', 'feature-ki-assistent.md').split('\n').filter((l) => /^\| `(?:dashboard|gateway)`/.test(l));
+    const ids = rows.flatMap((l) => [...l.split('|')[1].matchAll(/`([a-z_]+)`/g)].map((m) => m[1]));
+    assert.deepEqual([...ids].sort(), pages);
+    for (const lang of ['de', 'en']) {
+      const texts = JSON.parse(read('src', 'i18n', `${lang}.json`));
+      for (const key of [...ids.map((i) => `assistant.page.${i}`), ...K.TARGETS.map((i) => `assistant.target.${i}`)]) {
+        assert.ok(typeof texts[key] === 'string' && texts[key].trim() && texts[key] !== key.split('.').pop(), `${lang}: ${key}`);
       }
-    });
-  }
+    }
+  });
 });
 
 describe('buttons of an answer', () => {
@@ -194,7 +189,7 @@ describe('the scripts', () => {
     const used = new Set([...src.matchAll(/'(assistant\.ui\.[a-z0-9_.]+)'/g)].map((x) => x[1]).filter((k) => !/[._]$/.test(k)));
     for (const k of used) assert.ok(de[k] || (de[k + '_one'] && de[k + '_other']), k);
     // and no text that nothing asks for
-    const dynamic = /^assistant\.ui\.(effort|role)\.|^assistant\.ui\.pick\.state_/;
+    const dynamic = /^assistant\.ui\.role\.|^assistant\.ui\.pick\.state_/;
     for (const k of mine(de)) assert.ok(used.has(k) || used.has(k.replace(/_(one|other)$/, '')) || dynamic.test(k), `unused: ${k}`);
   });
 });

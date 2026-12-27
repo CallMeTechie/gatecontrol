@@ -282,6 +282,17 @@ describe('the server decides', () => {
     assert.equal(db.prepare('SELECT COUNT(*) AS n FROM peers').get().n, before);
   });
 
+  it('a step without a result carries the plain name of its tool, never an empty placeholder', async () => {
+    await use('anthropic', 'model-b');
+    stub.script('anthropic', { calls: [{ name: 'gateway_selftest', args: { gateway: 'alle' } }, { name: 'handbook_read', args: { book: 'guide', section: 'gibt-es-nicht' } }, { name: 'handbook_search', args: {} }] }, { text: 'Das ging nicht.' });
+    const run = await ask('Sieh nach.');
+    assert.deepEqual(run.steps.map((s) => s.label), ['Gateway-Selbsttest', 'Handbuch lesen', 'Handbuch durchsuchen']);
+    // … and so do the live events, where every step begins without one
+    const events = (await agent.get(`${A}/runs/${run.id}/events?after=0`).expect(200)).text;
+    assert.match(events, /"state":"running"/);
+    assert.doesNotMatch(events, /\{\{/);
+  });
+
   it('a tool of another level is refused even when it stands in the directory', async () => {
     const tools = require('../src/services/assistant/tools');
     let ran = false;

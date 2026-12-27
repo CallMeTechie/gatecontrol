@@ -103,7 +103,8 @@ Kennwörter werden ganz entfernt. Trag sie trotzdem nie in eine Frage ein.
 > ersetzen“**, in deiner eigenen Frage nicht. Lass solche Namen dort weg.
 
 Meldungen, Mitteilungen und Protokolle gehen nie im Wortlaut hinaus, nur Art,
-Zeit und Anzahl.
+Zeit und Anzahl. Texte von Plugins, die nicht von GateControl signiert sind,
+werden genauso ersetzt wie deine eigenen Eingaben.
 
 Das Ersetzen schützt, macht die Daten aber nicht anonym. Was der Anbieter
 speichert, regelt dein Vertrag mit ihm.

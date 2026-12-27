@@ -187,10 +187,11 @@
 
   // ══ State: who answers, what it costs, may it answer ══════════════════
   /** „Claude · <Modell> · Effort mittel“; a model that carries the provider's name says it once. */
+  function effortText(e) { return e === 'none' ? UI.effortName(e) : t('assistant.ui.effort_is', { level: UI.effortName(e).toLowerCase() }); }
   function whoText(provider, model, effort) {
     const name = K.providerName(provider);
     const own = String(model || '').toLowerCase().startsWith(name.toLowerCase());
-    return [own ? null : name, model, effort ? t('assistant.ui.effort_is', { level: UI.effortName(effort).toLowerCase() }) : null].filter(Boolean).join(' · ');
+    return [own ? null : name, model, effort ? effortText(effort) : null].filter(Boolean).join(' · ');
   }
   function pillText() {
     if (!state || !state.provider) return t('assistant.ui.pill_none');
@@ -804,13 +805,13 @@
     if (!reqs.length) add(el('p', { class: 'as-card', 'data-tone': 'info', text: t('assistant.ui.sent_nothing') }));
     else {
       add(el('ul', { class: 'as-reqs' }, reqs.map((q) => el('li', {}, [
-        el('b', { text: [q.providerName || K.providerName(q.provider), q.model, q.effort ? t('assistant.ui.effort_is', { level: UI.effortName(q.effort).toLowerCase() }) : null].filter(Boolean).join(' · ') }),
+        el('b', { text: [q.providerName || K.providerName(q.provider), q.model, q.effort ? effortText(q.effort) : null].filter(Boolean).join(' · ') }),
         el('small', { text: [clock(q.at), q.via ? t('assistant.ui.via', { name: q.via }) : null, reqs.length > 1 && q.upTo ? t('assistant.ui.up_to', { n: q.upTo }) : null,
           q.outcome && q.outcome !== 'ok' ? t('assistant.ui.outcome_failed') : null, q.opaque ? t('assistant.ui.opaque') : null].filter(Boolean).join(' · ') }),
       ]))));
     }
     if (r.forwarding === 'openrouter') {
-      add(el('p', { class: 'as-note', 'data-forwarding': '' }, [el('b', { text: t('assistant.ui.note') + ' ' }), UI.serverText('assistant.sent.openrouter', 'assistant.ui.openrouter_note')]));
+      add(el('p', { class: 'as-note', 'data-forwarding': '' }, [el('b', { text: t('assistant.ui.note') + ' ' }), t('assistant.sent.openrouter')]));
     }
     add(el('h3', { class: 'as-h', text: t('assistant.ui.replaced') }));
     if ((r.mapping || []).length) {

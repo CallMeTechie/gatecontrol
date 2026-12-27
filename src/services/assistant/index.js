@@ -294,7 +294,8 @@ async function round(run, o) {
 async function lookup(run, call) {
   const started = Date.now();
   const tool = tools.TOOLS.get(call.name);
-  const step = { n: run.data.steps.length + 1, tool: known(call.name), label: { key: `assistant.step.${known(call.name)}` }, state: 'running', foreignText: tool ? tool.foreignText : false, at: new Date().toISOString(), durationMs: null };
+  // until the result is there: the plain name of the tool (assistant.step.* needs its values, the gateway or the section)
+  const step = { n: run.data.steps.length + 1, tool: known(call.name), label: { key: `assistant.tool.${known(call.name)}` }, state: 'running', foreignText: tool ? tool.foreignText : false, at: new Date().toISOString(), durationMs: null };
   run.data.steps.push(step);
   emit(run, 'step', { step: { ...step } });
   const ctx = toolContext(run.redactor, { lang: run.lang, areas: settings.get().areas, now: started });

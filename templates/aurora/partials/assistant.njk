@@ -24,7 +24,7 @@
   <div class="as-pop" id="as-pop" role="dialog" aria-label="{{ t('assistant.ui.pick.title') }}" hidden><div class="as-pop-b" id="as-pick"></div></div>
   <form class="as-foot" id="as-form" autocomplete="off">
     <div class="as-inp">
-      <textarea id="as-q" rows="1" maxlength="4000" placeholder="{{ t('assistant.ui.ask') }}" aria-label="{{ t('assistant.ui.question') }}" enterkeyhint="send"></textarea>
+      <textarea id="as-q" rows="1" maxlength="4000" placeholder="{{ t('assistant.ui.ask') }}" aria-label="{{ t('assistant.ui.question') }}" aria-describedby="as-nopw" enterkeyhint="send"></textarea>
       <button type="submit" class="as-send" id="as-send" title="{{ t('assistant.ui.send') }}" aria-label="{{ t('assistant.ui.send') }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
       <button type="button" class="as-send as-stop" id="as-stop" title="{{ t('assistant.ui.cancel') }}" aria-label="{{ t('assistant.ui.cancel') }}" hidden><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1.5"/></svg></button>
     </div>
@@ -32,7 +32,7 @@
       <button type="button" class="as-pill" id="as-pill" aria-haspopup="dialog" aria-expanded="false" aria-controls="as-pop"><span id="as-pill-t">&nbsp;</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
       <span class="as-cost" id="as-cost">&nbsp;</span>
     </div>
-    <p class="as-fine">{{ t('assistant.ui.may_err') }} <button type="button" class="asp-link" id="as-what">{{ t('assistant.ui.what_sent') }}</button></p>
+    <p class="as-fine"><span id="as-nopw">{{ t('assistant.ui.no_passwords') }}</span> {{ t('assistant.ui.may_err') }} <button type="button" class="asp-link" id="as-what">{{ t('assistant.ui.what_sent') }}</button></p>
   </form>
 </aside>
 <script type="application/json" id="as-i18n" data-prefixes="assistant.ui. assistant.effort. assistant.tool. assistant.sent." nonce="{{ cspNonce }}">{{ assistantI18n | default('{}') | safe }}</script>

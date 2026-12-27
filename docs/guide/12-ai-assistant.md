@@ -100,7 +100,8 @@ completely. Still, never put them into a question.
 > too”** helps, in your own question it does not. Leave such names out there.
 
 Alerts, notifications and logs never go out in their wording, only their kind,
-time and number.
+time and number. Texts of plugins that are not signed by GateControl are replaced
+just like what you type yourself.
 
 Replacing protects, but it does not make the data anonymous. What the provider
 stores is governed by your contract with them.
