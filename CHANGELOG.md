@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.359.5] — 2026-12-27
+
+### Fixes
+- Menü zwischen 981 und 1024 px wieder sichtbar (#663)
+
+---
+
 ## [1.359.4] — 2026-12-26
 
 ### Fixes
