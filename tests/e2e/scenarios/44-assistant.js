@@ -76,7 +76,7 @@ module.exports = (ctx) => {
       const overflow = (p) => p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       const ask = async (p, text) => { await p.fill('#as-q', text); await p.press('#as-q', 'Enter'); };
       const fresh = async (p) => { await p.click('#as-new'); };
-      const theme = (p, m) => p.evaluate((x) => { localStorage.setItem('gc-theme-mode', x); document.documentElement.setAttribute('data-theme', x); }, m);
+      const theme = (p, m) => p.evaluate((x) => { localStorage.setItem('gc-theme-mode', x); document.documentElement.setAttribute('data-theme', x); }, m).then(() => p.waitForTimeout(500)); // the colours fade
       const go = async (p, u) => { await p.goto('about:blank'); await p.goto(B + u); };
       try {
         await page.goto(B + '/login');
