@@ -20,6 +20,7 @@ commands into a terminal.
 9. [Address assignment (DHCP) by GateControl](09-address-assignment-dhcp.md) – a gateway hands out the addresses in the home network: fixed address of the gateway, switch-over with the assistant, outage, fallback, reservations, troubleshooting; with two or more gateways the failover (hot-standby, backup, ports, clock).
 10. [House failover](10-house-failover.md) – selected devices (camera, doorbell, smart home) go over LTE when the landline fails: floating router address, requirements, suitable devices, set-up, what happens during an outage, data usage, IPv6, fallback, troubleshooting, FAQ – and the optional load balancing with two gateways (two router addresses).
 11. [Remote maintenance over SSH](11-remote-maintenance-ssh.md) – one GateControl SSH key per server: terminal in the portal, security model, set-up per platform, renewing and revoking the key, backup note, troubleshooting, FAQ.
+12. [AI assistant](12-ai-assistant.md) – questions about the handbook and the state of GateControl: switching it on, key, provider and model, privacy, costs, limits, troubleshooting.
 
 Chapters 3 to 11 (everything about gateways) are also inside GateControl: on
 the gateway under “More” → **“Manual”**, with a table of contents. Next to it,

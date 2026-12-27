@@ -1,0 +1,75 @@
+{# ══ Erweiterungen · KI-Assistent (docs/feature-ki-assistent.md) ═══════════
+   Main column: the switch, who answers (the same choice as in the sidebar,
+   public/js/assistant-pick.js), where it may look. Side column: the month's
+   limit with both pots, privacy, history, what is always locked. Switches and
+   the choice act at once; the numbers are fields of the save bar.
+   Built by public/js/settings-assistant.js. #}
+<div class="pgx-ph stx-ph">
+  <div class="pgx-ph-t">
+    <h2 class="pgx-h1" id="st-h-ki-assistent" tabindex="-1">{{ t('st.nav.ki-assistent') }}</h2>
+    <p class="pgx-sub stx-status" id="st-status-ki-assistent">{{ t('st.desc.ki-assistent') }}</p>
+  </div>
+</div>
+<div class="stx-box" data-tone="warn" id="as-s-off" role="status" hidden></div>
+
+<div class="pgx-cols stx-cols" id="as-s">
+  <div class="pgx-colm">
+    <section class="pgx-card stx-card" aria-label="{{ t('assistant.ui.set.enabled') }}">
+      <ul class="stx-rows" id="as-s-enabled"><li class="st-empty">{{ t('common.loading') }}</li></ul>
+    </section>
+
+    <section class="pgx-card stx-card" aria-labelledby="as-c-who">
+      <div class="stx-ch"><div class="stx-cht"><h3 class="stx-ct" id="as-c-who">{{ t('assistant.ui.set.who') }}</h3><p class="stx-cd">{{ t('assistant.ui.set.who_desc') }}</p></div></div>
+      <div class="as-s-pick" id="as-s-pick"></div>
+      <ul class="stx-rows" id="as-s-strict"></ul>
+    </section>
+
+    <section class="pgx-card stx-card" aria-labelledby="as-c-areas">
+      <div class="stx-ch"><div class="stx-cht"><h3 class="stx-ct" id="as-c-areas">{{ t('assistant.ui.set.areas') }}</h3><p class="stx-cd">{{ t('assistant.ui.set.areas_desc') }}</p></div></div>
+      <ul class="stx-rows" id="as-s-areas" aria-labelledby="as-c-areas"></ul>
+    </section>
+  </div>
+
+  <aside class="pgx-aside stx-aside" aria-label="{{ t('assistant.ui.set.aside') }}">
+    <section class="pgx-card stx-card" aria-labelledby="as-c-limit">
+      <div class="stx-ch"><h3 class="stx-ct stx-ct-sm" id="as-c-limit">{{ t('assistant.ui.set.limit_title') }}</h3></div>
+      <div class="st-row" data-st-row="as-limit">
+        <div class="st-row-text"><label class="st-label" for="as-limit">{{ t('assistant.ui.set.limit') }}</label><span class="st-hint" id="as-limit-hint">{{ t('assistant.ui.set.limit_hint') }}</span><span class="st-err" id="as-limit-err" role="alert" hidden></span></div>
+        <div class="st-row-ctl"><input type="text" class="st-input st-input-num" id="as-limit" data-st-field="as-limit" data-st-decimal="1" min="0" max="1000000" inputmode="decimal" autocomplete="off" aria-describedby="as-limit-hint as-limit-err"><span class="st-unit" aria-hidden="true">€</span></div>
+      </div>
+      <div class="as-s-pad">
+        <div class="ai-usage-sum"><span class="ai-usage-amount" id="as-s-used">–</span><span class="pgx-muted" id="as-s-of"></span></div>
+        <span class="st-bar-track" aria-hidden="true"><span class="st-bar-fill" id="as-s-bar" style="width:0%"></span></span>
+        <div class="pgx-kvs" id="as-s-pots"></div>
+        <p class="pgx-hint" id="as-s-note"></p>
+      </div>
+    </section>
+
+    <section class="pgx-card stx-card" aria-labelledby="as-c-privacy">
+      <div class="stx-ch"><h3 class="stx-ct stx-ct-sm" id="as-c-privacy">{{ t('assistant.ui.set.privacy') }}</h3></div>
+      <ul class="stx-rows" id="as-s-names"></ul>
+      <p class="as-s-pad pgx-hint">{{ t('assistant.ui.set.always_replaced') }}</p>
+    </section>
+
+    <section class="pgx-card stx-card" aria-labelledby="as-c-history">
+      <div class="stx-ch"><div class="stx-cht"><h3 class="stx-ct stx-ct-sm" id="as-c-history">{{ t('assistant.ui.set.history') }}</h3><p class="stx-cd">{{ t('assistant.ui.set.history_desc') }}</p></div></div>
+      <div class="st-row" data-st-row="as-days">
+        <div class="st-row-text"><label class="st-label" for="as-days">{{ t('assistant.ui.set.days') }}</label><span class="st-err" id="as-days-err" role="alert" hidden></span></div>
+        <div class="st-row-ctl"><input type="number" class="st-input st-input-num" id="as-days" data-st-field="as-days" min="1" max="365" step="1" inputmode="numeric" aria-describedby="as-days-err"><span class="st-unit" aria-hidden="true">{{ t('assistant.ui.set.days_unit') }}</span></div>
+      </div>
+      <div class="st-row" data-st-row="as-perhour">
+        <div class="st-row-text"><label class="st-label" for="as-perhour">{{ t('assistant.ui.set.per_hour') }}</label><span class="st-err" id="as-perhour-err" role="alert" hidden></span></div>
+        <div class="st-row-ctl"><input type="number" class="st-input st-input-num" id="as-perhour" data-st-field="as-perhour" min="1" max="500" step="1" inputmode="numeric" aria-describedby="as-perhour-err"></div>
+      </div>
+      <div class="as-s-pad as-s-acts">
+        <button type="button" class="pgx-btn" id="as-s-list">{{ t('assistant.ui.set.show_history') }}</button>
+        <button type="button" class="pgx-btn pgx-btn-crit" id="as-s-clear">{{ t('assistant.ui.set.clear') }}</button>
+      </div>
+    </section>
+
+    <section class="pgx-card stx-card" aria-labelledby="as-c-never">
+      <div class="stx-ch"><div class="stx-cht"><h3 class="stx-ct stx-ct-sm" id="as-c-never">{{ t('assistant.ui.set.never') }}</h3><p class="stx-cd">{{ t('assistant.ui.set.never_desc') }}</p></div></div>
+      <ul class="as-s-pad as-s-never" id="as-s-never" aria-labelledby="as-c-never"></ul>
+    </section>
+  </aside>
+</div>

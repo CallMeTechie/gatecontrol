@@ -33,10 +33,10 @@ before(async () => {
 after(() => { try { fs.rmSync(autoUpdate.STATE_FILE, { force: true }); } catch { /* gone */ } teardown(); });
 
 const SECTIONS = ['domains', 'netzwerk', 'daten', 'anmeldung', 'geraete', 'gruppen', 'richtlinien', 'splittunnel', 'clientupdates',
-  'email', 'benachrichtigungen', 'webhooks', 'monitoring', 'geoip', 'portal', 'ki', 'backup', 'updates', 'lizenz', 'gefahr'];
+  'email', 'benachrichtigungen', 'webhooks', 'monitoring', 'geoip', 'portal', 'ki', 'ki-assistent', 'backup', 'updates', 'lizenz', 'gefahr'];
 
 function visibleSections(html) {
-  return [...html.matchAll(/<section class="st-section(?: [a-z-]+)?" data-section="([a-z]+)"[^>]*>/g)]
+  return [...html.matchAll(/<section class="st-section(?: [a-z-]+)?" data-section="([a-z-]+)"[^>]*>/g)]
     .filter((m) => !/ hidden>$/.test(m[0])).map((m) => m[1]);
 }
 
@@ -56,7 +56,7 @@ describe('one address per section', () => {
       assert.deepEqual(visibleSections(html), [s]);
       assert.match(html, new RegExp(`<div class="pgx stx" id="st-page" data-section="${s}"`));
       assert.match(html, new RegExp(`href="/settings/${s}" data-section="${s}" aria-current="page"`));
-      assert.equal((html.match(/data-section="[a-z]+"[^>]* aria-current="page"/g) || []).length, 1, 'one menu entry is current');
+      assert.equal((html.match(/data-section="[a-z-]+"[^>]* aria-current="page"/g) || []).length, 1, 'one menu entry is current');
       const L = /<html lang="de"/.test(html) ? de : en;
       const label = L['st.nav.' + s];
       assert.ok(html.includes(`<h1 class="page-crumb">${L['nav.settings']} / ${label.replace(/&/g, '&amp;')}</h1>`), label);
@@ -157,7 +157,7 @@ describe('start page: GET /api/v1/settings/overview', () => {
     assert.ok(d.tiles.domains && d.tiles.backup && d.tiles.license);
     assert.ok(Array.isArray(d.attention));
     for (const id of ['domains', 'netzwerk', 'daten', 'anmeldung', 'geraete', 'gruppen', 'splittunnel', 'clientupdates', 'email',
-      'benachrichtigungen', 'webhooks', 'monitoring', 'geoip', 'portal', 'plugins', 'ki', 'backup', 'updates', 'lizenz']) {
+      'benachrichtigungen', 'webhooks', 'monitoring', 'geoip', 'portal', 'plugins', 'ki', 'ki-assistent', 'backup', 'updates', 'lizenz']) {
       assert.ok(d.states[id] && /^st\.state\.[a-z_]+$/.test(d.states[id].key), id);
     }
   });

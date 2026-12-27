@@ -14,6 +14,11 @@
 (function(){try{var s=localStorage.getItem('gc-theme-mode');var t=s||(window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');document.documentElement.setAttribute('data-theme',t);}catch(e){document.documentElement.setAttribute('data-theme','dark');}})();
 </script>
   <link rel="stylesheet" href="/css/app.css?v={{ appVersion }}">
+  {% set asOn = user and user.role == 'admin' and (assistant or activeNav == 'settings') %}
+  {% if asOn %}
+  {# KI-Assistent: open or closed and the width before the first paint (not deferred on purpose) #}
+  <script src="/js/assistant-boot.js?v={{ appVersion }}" data-user="{{ user.id }}" data-on="{{ '1' if assistant else '0' }}"></script>
+  {% endif %}
   {% block head %}{% endblock %}
 </head>
 <body>
@@ -31,6 +36,7 @@
     {% if flash.error %}<div class="flash flash-error">{{ flash.error }}</div>{% endif %}
     {% block content %}{% endblock %}
   </main>
+  {% if asOn %}{% include theme + "/partials/assistant.njk" %}{% endif %}
 </div>
 {# The bottom navigation is an admin tool; a member's navigation is the
    sidebar drawer (Mein Bereich, Konto, Portal). #}
@@ -294,6 +300,7 @@
       'st.nav.portal': {{ t('st.nav.portal') | dump | safe }}, 'st.kw.portal': {{ t('st.kw.portal') | dump | safe }},
       'st.nav.plugins': {{ t('st.nav.plugins') | dump | safe }}, 'st.kw.plugins': {{ t('st.kw.plugins') | dump | safe }},
       'st.nav.ki': {{ t('st.nav.ki') | dump | safe }}, 'st.kw.ki': {{ t('st.kw.ki') | dump | safe }},
+      'st.nav.ki-assistent': {{ t('st.nav.ki-assistent') | dump | safe }}, 'st.kw.ki-assistent': {{ t('st.kw.ki-assistent') | dump | safe }},
       'st.nav.backup': {{ t('st.nav.backup') | dump | safe }}, 'st.kw.backup': {{ t('st.kw.backup') | dump | safe }},
       'st.nav.updates': {{ t('st.nav.updates') | dump | safe }}, 'st.kw.updates': {{ t('st.kw.updates') | dump | safe }},
       'st.nav.lizenz': {{ t('st.nav.lizenz') | dump | safe }}, 'st.kw.lizenz': {{ t('st.kw.lizenz') | dump | safe }},
@@ -667,6 +674,12 @@
 <script src="/js/command-palette.js?v={{ appVersion }}"></script>
 {% if user and user.role == 'admin' %}<script src="/js/events.js?v={{ appVersion }}"></script>{% endif %}
 <script src="/js/license-hint.js?v={{ appVersion }}"></script>
+{% if asOn %}
+{# before the page scripts: the settings page uses the first two as well #}
+<script src="/js/assistant-kit.js?v={{ appVersion }}"></script>
+<script src="/js/assistant-pick.js?v={{ appVersion }}"></script>
+<script src="/js/assistant.js?v={{ appVersion }}"></script>
+{% endif %}
 {% block scripts %}{% endblock %}
 </body>
 </html>
