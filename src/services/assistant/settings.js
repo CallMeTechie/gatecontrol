@@ -118,25 +118,27 @@ async function save(b, { ip } = {}) {
   }
   if (has('areas')) {
     if (!isObj(b.areas)) throw new SettingsError('invalid', 'areas');
-    const next = { ...before.areas };
-    for (const [a, v] of Object.entries(b.areas)) {
-      if (a === 'handbook' && v === true) continue;
-      const known = SWITCHES.find((x) => x === a);
-      if (!known || typeof v !== 'boolean') throw new SettingsError('invalid', 'areas');
-      next[known] = v;
+    if (Object.keys(b.areas).some((a) => !AREAS.includes(a)) || (Object.hasOwn(b.areas, 'handbook') && b.areas.handbook !== true)) throw new SettingsError('invalid', 'areas');
+    // the names come from the fixed list, never from the input
+    const next = {};
+    for (const a of SWITCHES) {
+      const v = Object.hasOwn(b.areas, a) ? b.areas[a] : before.areas[a];
+      if (typeof v !== 'boolean') throw new SettingsError('invalid', 'areas');
+      next[a] = v;
     }
     writes.push([K.areas, JSON.stringify(next)]);
   }
   let provider = before.provider;
   if (has('provider')) {
-    if (b.provider !== null && !ai.chat.IDS.includes(b.provider)) throw new SettingsError('invalid', 'provider');
-    provider = b.provider;
+    provider = b.provider === null ? null : ai.chat.IDS.find((id) => id === b.provider);
+    if (provider === undefined) throw new SettingsError('invalid', 'provider');
     writes.push([K.provider, provider || '']);
   }
   if (has('model') || has('effort') || (has('provider') && provider)) {
     if (!provider) throw new SettingsError('invalid', 'provider');
     const picked = await pick(provider, b, has);
-    if (picked) writes.push([K.models, JSON.stringify({ ...json(K.models), [provider]: picked })]);
+    const stored = json(K.models);
+    if (picked) writes.push([K.models, JSON.stringify(Object.fromEntries(ai.chat.IDS.map((id) => [id, id === provider ? picked : choiceOf(id, stored)])))]);
   }
   for (const [k, v] of writes) settings.set(k, v);
   const after = get();

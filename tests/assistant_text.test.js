@@ -141,6 +141,18 @@ describe('the answer', () => {
   });
 });
 
+describe('handbook text', () => {
+  const { _plain: plain } = require('../src/services/assistant/handbook');
+  it('comments leave nothing behind, however they are nested', () => {
+    for (const s of ['a <!-- weg --> b', 'a <!<!-- weg -->-- weg --> b', 'a <!--<!-- weg --> b', 'a <!<!-- x -->-- b', 'a <!-- ohne Ende b', '<!-'.repeat(50) + '-', '<!-- a > b\nzweite Zeile weg --> b']) {
+      const out = plain(s);
+      assert.ok(!out.includes('<!--'), `${s} → ${out}`);
+    }
+    assert.equal(plain('a <!-- weg > weg --> b').replace(/ +/g, ' '), 'a b');
+    assert.equal(plain('Siehe [Kapitel 9](09-x.md) und ![Bild](x.png) **fett** `code`'), 'Siehe Kapitel 9 und Bild fett code');
+  });
+});
+
 describe('what a model can', () => {
   it('Anthropic and OpenRouter: from the list', () => {
     const yes = { supported: true };

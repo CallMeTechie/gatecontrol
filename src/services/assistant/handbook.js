@@ -67,10 +67,27 @@ function cut(text, slugger) {
   return out;
 }
 
+/**
+ * Text without HTML comments, cut out piece by piece: the pieces are joined by a
+ * space, so no new mark can form from what is left; a comment without an end only
+ * loses its mark.
+ */
+function dropComments(s) {
+  const out = [];
+  let at = 0;
+  for (;;) {
+    const from = s.indexOf('<!--', at);
+    if (from === -1) { out.push(s.slice(at)); break; }
+    out.push(s.slice(at, from));
+    const to = s.indexOf('-->', from + 4);
+    at = to === -1 ? from + 4 : to + 3;
+  }
+  return out.join(' ');
+}
+
 /** Markdown of a line or a section → readable text without links, pictures and marks. */
 function plain(md) {
-  return String(md)
-    .replace(/<!--[^>]{0,2000}-->/g, '')
+  return dropComments(String(md))
     .replace(/!\[([^\]\n]{0,300})\]\([^)\n]{0,1000}\)/g, '$1')
     .replace(/\[([^\]\n]{0,300})\]\([^)\n]{0,1000}\)/g, '$1')
     .replace(/\*\*|__|`/g, '');
@@ -291,4 +308,4 @@ function toc(lang) {
     chapters: b.chapters.map((c) => ({ id: c.id, title: c.title, sections: c.sections.map((s) => ({ id: s.id, title: s.title, level: s.level })) })) }));
 }
 
-module.exports = { HandbookError, toc, search, read, section, books, langOf, _clear: () => cache.clear(), _stem: stem, _words: words };
+module.exports = { HandbookError, toc, search, read, section, books, langOf, _clear: () => cache.clear(), _plain: plain };

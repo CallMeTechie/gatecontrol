@@ -156,6 +156,16 @@ describe('provider, model and depth', () => {
     await use('anthropic', 'model-b', 'medium');
   });
 
+  it('names of areas and providers come from the fixed list, never from the input', async () => {
+    const send = (json) => agent.put(`${A}/settings`).set('X-CSRF-Token', csrf).set('Content-Type', 'application/json').send(json);
+    for (const [json, field] of [['{"areas":{"__proto__":true}}', 'areas'], ['{"areas":{"constructor":true}}', 'areas'], ['{"areas":{"gateways":"ja"}}', 'areas'], ['{"provider":"__proto__"}', 'provider'], ['{"provider":["anthropic"]}', 'provider']]) {
+      assert.equal((await send(json).expect(400)).body.field, field, json);
+    }
+    assert.deepEqual(Object.keys((await settingsPut({ areas: { gateways: true, handbook: true } })).body.settings.areas), ['gateways', 'homenet', 'domains', 'messages', 'people']);
+    const stored = db.prepare("SELECT value FROM settings WHERE key = 'assistant.models'").get().value;
+    assert.deepEqual(Object.keys(JSON.parse(stored)), ['anthropic', 'openai', 'gemini', 'openrouter']);
+  });
+
   it('a model that is gone is said, never replaced', async () => {
     await use('openai', 'gpt-9-mini');
     stub.models.openai = { data: [{ id: 'gpt-9' }] };
