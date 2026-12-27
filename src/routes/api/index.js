@@ -115,6 +115,8 @@ router.use('/plugins', require('./plugins'));
 router.use('/plugin-catalog', require('./pluginCatalog'));
 // AI service gc.ai (docs/plugins.md "AI requests"): providers, budget, plugins, log (admin session only)
 router.use('/ai', require('./ai'));
+// KI-Assistent (docs/feature-ki-assistent.md): questions, progress, history, settings (admin session only)
+router.use('/assistant', require('./assistant'));
 // Former built-in integrations, now first-party plugins (their API lives
 // under /plugins/<id>/api): 410 with the plugin that provides the feature.
 for (const [path, plugin] of [['/smarthome', 'gatecontrol-smarthome'], ['/midea', 'gatecontrol-midea'], ['/skoda', 'gatecontrol-skoda']]) {

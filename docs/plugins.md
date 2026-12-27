@@ -4269,7 +4269,10 @@ hour, exchange rate, prices) and the request log.
   messages are cleaned of the key before they are stored or passed on.
 * Activity log: `ai_provider_key_set` / `ai_provider_key_removed`,
   `ai_plugin_allowed` / `ai_plugin_blocked`, `ai_settings_changed`,
-  `ai_budget_warning` / `ai_budget_reached`.
+  `ai_budget_warning` / `ai_budget_reached`. The assistant of GateControl
+  (docs/feature-ki-assistent.md) uses the same keys and prices but its own
+  provider choice and monthly limit: its requests are in none of the numbers
+  of the plugins.
 * Log `ai_requests`: metadata only (time, plugin, person, task, provider,
   model, kind, tokens, pictures, cost, duration, outcome — `ok` or the error
   code —, fallback, estimated), kept 90 days. No input, no answer.
