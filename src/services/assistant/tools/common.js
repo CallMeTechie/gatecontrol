@@ -7,8 +7,8 @@
 //   ctx.person(id)   an account by its number
 //   ctx.text(v, max) any other text: replaced first, cut afterwards
 //   ctx.version(v)   a version
-// Public text (names and notices of a plugin's package, handbooks) goes through
-// ctx.fixed(v, max). Everything else in a result is written in the tool itself.
+// Text of a plugin's package goes through ctx.plugin(signature, v, max), text that
+// is the same in every GateControl through ctx.fixed(v, max). Everything else in a result is written in the tool itself.
 
 const { getDb } = require('../../../db/connection');
 const text = require('../../notify/text');
@@ -52,7 +52,11 @@ function say(lang, key, fallback, params) {
 
 /** Only known words pass; anything a device invented becomes null. */
 function code(v) { return typeof v === 'string' && /^[a-z][a-z0-9_-]{0,40}$/i.test(v) ? v : null; }
-function version(v) { return typeof v === 'string' && /^\d{1,4}\.\d{1,5}(?:\.\d{1,6}){0,2}(?:[-+][0-9A-Za-z.]{1,20})?$/.test(v) ? v : null; }
+/**
+ * Two or three numbers, after a dash only rc, beta, alpha or dev with numbers: no room for a word. Four numbers could be an
+ * address; no field handed on here has such versions (deCONZ and firmware versions are not passed on).
+ */
+function version(v) { return typeof v === 'string' && /^\d{1,4}\.\d{1,5}(?:\.\d{1,6})?(?:-(?:rc|beta|alpha|dev)(?:[.-]?\d{1,6}){0,2})?$/.test(v) ? v : null; }
 
 // "none" would read as "there is none": the filter only knows what the model sees
 const FILTER_EMPTY = 'Mit diesem Filter nichts gefunden. Das heißt nicht, dass es nichts gibt: ohne filter erneut abfragen.';

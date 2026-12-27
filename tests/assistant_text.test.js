@@ -73,7 +73,7 @@ describe('replacing', () => {
       const out = r.text(s);
       assert.ok(!out.includes('hunter2') && out.includes(REMOVED), `${s} → ${out}`);
     }
-    for (const s of ['Schlüssel: Wie erneuere ich den?', 'Wie ändere ich mein Passwort?', 'Mein Passwort ist abgelaufen', 'Passwort zurücksetzen', 'Bypass: aus', 'Der Pass ist weg']) assert.equal(r.text(s), s);
+    for (const s of ['Schlüssel: Wie erneuere ich den?', 'Wie ändere ich mein Passwort?', 'Mein Passwort ist abgelaufen', 'Passwort zurücksetzen', 'Bypass: aus', 'Der Pass ist weg', 'Der Pass 2026 ist da', 'Pass für Lena: gültig']) assert.equal(r.text(s), s);
   });
 
   it('one MAC, one placeholder, with a label or without', () => {

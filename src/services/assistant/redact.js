@@ -14,13 +14,13 @@
 // brought into one form first (compatibility characters, invisible ones out).
 //
 // Only what varies is replaced. Text everybody can read — the instruction, the
-// handbooks (those of plugins too), labels, names of plugins, the example
-// questions — goes out as it is written: an account called "Kurz" would otherwise
+// handbooks (those of signed plugins too), labels, names of signed plugins, the
+// example questions — goes out as it is written: an account called "Kurz" would otherwise
 // be readable from the gap in a sentence everybody knows. So the ways in are:
 //   part(raw) / name() / person()   a value of a person, a device or the database,
 //                      everything replaced. A placeholder somebody typed is made
 //                      harmless — it could point at others.
-//   fixed(raw)         public text, no account changes it
+//   fixed(raw)         public text, no account changes it; only shapes of keys go
 //   plain(raw)         a checked value that only looks like an address (a version)
 //   message() / system()   values put into fixed text → frozen and sealed for the
 //                      AI service, which refuses anything that did not come this
@@ -104,7 +104,7 @@ const BEARER_RE = /\b(bearer|basic)[ \t]+[A-Za-z0-9._~+/=-]{8,}/gi;
 const URL_AUTH_RE = /([a-z][a-z0-9+.-]{1,20}:\/\/)[^\s/@]{1,200}@/gi;
 // "WLAN-Schlüssel: Sommer 2026" — a word for a secret, alone or in a compound, up to three words or a bracket after it, and a
 // colon or an equals sign: the rest of the line goes, the next line when there is nothing left on this one
-const SECRET_WORD = "(?:passwor[dt]|passwd|passphrase|passcode|kennwort|schl(?:ü|ue)ssel|secret|geheimnis|token|credential|zugangsdaten|zugangscode)[\\p{L}\\p{N}_-]{0,20}|(?<!\\p{L})(?:(?:api|access|private|public)?key|pass|pwd|pw|psk|pin|puk|tan|otp)(?!\\p{L})";
+const SECRET_WORD = "(?:passwor[dt]|passwd|passphrase|passcode|kennwort|schl(?:ü|ue)ssel|secret|geheimnis|token|credential|zugangsdaten|zugangscode)[\\p{L}\\p{N}_-]{0,20}|(?<!\\p{L})(?:(?:api|access|private|public)?key|pass(?=[\"'“”„]?[ \\t]{0,3}[:=])|pwd|pw|psk|pin|puk|tan|otp)(?!\\p{L})";
 const LABELLED_RE = new RegExp(`((?:${SECRET_WORD})["'“”„]?(?:[ \\t]{1,3}[\\p{L}\\p{N}-]{1,20}){0,3}(?:[ \\t]{0,3}\\([^()\\n]{0,40}\\))?[ \\t]{0,5}[:=]+(?:[ \\t]{0,5}\\n){0,3}[ \\t]{0,5})([^\\n]+)`, 'giu');
 // "das Passwort ist hunter2!", "Passwort hunter2" — only a word that looks like one: "das Passwort ist abgelaufen" stays a question
 const SAID_RE = new RegExp(`((?:${SECRET_WORD})["'“”„]?[ \\t]{1,5}(?:(?:ist|war|lautet|heißt|is|was)[ \\t]{1,5})?["'“”„]?)([^\\s\\d!$%&#@*+]{0,40}[\\d!$%&#@*+][^\\s]{0,200})`, 'giu');
@@ -348,7 +348,7 @@ class Redactor {
     const word = crypto.randomBytes(6).toString('hex');
     this.word = word;
     this.mark = (t) => `${OPEN}${word}|${t.slice(1, -1)}${CLOSE}`;
-    this.markRe = new RegExp(`${OPEN}${word}\\|((?:${KINDS})-\\d{1,5}|\\?|=[^${CLOSE}]{1,60})${CLOSE}`, 'gu');
+    this.markRe = new RegExp(`${OPEN}${word}\\|((?:${KINDS})-\\d{1,5}|\\?|=[^${CLOSE}]{1,200})${CLOSE}`, 'gu');
     for (const e of stored && Array.isArray(stored.entries) ? stored.entries : []) {
       if (LABEL[e.kind] && Number.isSafeInteger(e.n)) this._store(e.kind, e.key, e.value, e.n, e.names);
     }
@@ -534,11 +534,11 @@ class Redactor {
   /** Replace a value → bracket form, as it is stored. */
   text(raw) { return this._show(this.part(raw)); }
 
-  /** Public text: no account, domain or device changes it. */
-  fixed(raw) { return harmless(String(raw == null ? '' : raw).replace(/\p{Co}/gu, '')); }
+  /** Public text — the caller knows it is (tools/context.js): no account, domain or device changes it. The shapes of keys still go. */
+  fixed(raw) { return stripShapes(harmless(String(raw == null ? '' : raw).replace(/\p{Co}/gu, ''))); }
 
   /** A value the caller checked (a version): it only looks like an address. */
-  plain(v) { return v == null || v === '' ? v : `${OPEN}${this.word}|=${plainForm(v).slice(0, 60)}${CLOSE}`; }
+  plain(v) { return v == null || v === '' ? v : `${OPEN}${this.word}|=${plainForm(v).slice(0, 200)}${CLOSE}`; }
 
   /** What stands in marked text, readable. */
   show(marked) { return this._show(String(marked == null ? '' : marked)); }

@@ -128,9 +128,13 @@ function guideBook(lang) {
   if (hit && hit.sig === sig) return hit.book;
   const book = makeBook('guide', l === 'en' ? 'GateControl handbook' : 'GateControl-Handbuch', require('../../../package.json').version,
     files.map((x) => ({ id: CHAPTER_RE.exec(x.n)[1], file: x.n, text: x.r.text })));
+  book.public = true;
   cache.set(key, { sig, book });
   return book;
 }
+
+/** Is the package of a plugin the same everywhere? Only one GateControl signed; anybody can write what they like into the others. */
+const isPublic = (signature) => signature === 'trusted';
 
 function pluginBook(p, lang) {
   const hb = require('../plugins/handbook');
@@ -146,12 +150,13 @@ function pluginBook(p, lang) {
   const r = readFile(abs);
   if (!r) return null;
   const key = `plugin:${p.id}:${l}`;
-  const sig = `${p.version}:${r.sig}`;
+  const sig = `${p.version}:${p.signature}:${r.sig}`;
   const hit = cache.get(key);
   if (hit && hit.sig === sig) return hit.book;
   const name = loc(p.manifest.name, langOf(lang)) || p.name || p.id;
   const book = makeBook(`plugin:${p.id}`, name, p.version, [{ id: 'h', file: null, title: name, text: r.text }]);
   book.foreign = true;
+  book.public = isPublic(p.signature);
   cache.set(key, { sig, book });
   return book;
 }
@@ -251,8 +256,23 @@ function excerptOf(s, terms, whole) {
   return out.length > EXCERPT ? `${out.slice(0, EXCERPT).replace(/\s\S*$/, '')} …` : out;
 }
 
-/** → [{ book, section, title, chapter, excerpt, foreign }]; whole: the excerpt not cut (the assistant replaces first, then cuts) */
-function search(query, lang, { limit = 6, whole = false } = {}) {
+/** A section as somebody may see it: mask() over title and text, counted anew. */
+function masked(s, mask) {
+  const text = mask(s.text);
+  const tf = new Map();
+  const body = words(text);
+  for (const w of body) tf.set(w, (tf.get(w) || 0) + 1);
+  return { ...s, title: mask(s.title), chapter: mask(s.chapter), text, tf, len: body.length, titleWords: new Set(words(mask(s.title))), chapterWords: new Set(words(mask(s.chapter))) };
+}
+
+const MASKED_MAX = 12;
+
+/**
+ * → [{ book, section, title, chapter, excerpt, foreign, public, at }]; whole: the excerpt not cut (the assistant replaces first, then cuts).
+ * mask: replaces private values. A section that is not public counts only by what is left of it, so a search cannot
+ * test a name, and its excerpt is taken from the replaced text ("Passwort:" stays with what follows it).
+ */
+function search(query, lang, { limit = 6, whole = false, mask = null } = {}) {
   const terms = [...new Set(words(String(query || '').slice(0, MAX_QUERY)))];
   if (!terms.length) return [];
   const all = [];
@@ -260,8 +280,21 @@ function search(query, lang, { limit = 6, whole = false } = {}) {
     const score = scoreSection(b, s, terms);
     if (score > 0 && s.text.length > 20) all.push({ s, b, score });
   }
-  return all.sort((x, y) => y.score - x.score || x.s.at - y.s.at).slice(0, limit)
-    .map(({ s, b }) => ({ book: b.id, section: s.id, title: s.title, chapter: chapterLabel(b, s), excerpt: excerptOf(s, terms, whole), foreign: !!b.foreign }));
+  const order = (x, y) => y.score - x.score || x.s.at - y.s.at;
+  let list = all.sort(order);
+  if (mask) {
+    let n = 0;
+    list = list.flatMap((x) => {
+      if (x.b.public) return [x];
+      if (n >= MASKED_MAX) return [];
+      n += 1;
+      const s = masked(x.s, mask);
+      const score = scoreSection(x.b, s, terms);
+      return score > 0 ? [{ s, b: { ...x.b, title: mask(x.b.title) }, score }] : [];
+    }).sort(order);
+  }
+  return list.slice(0, limit)
+    .map(({ s, b }) => ({ book: b.id, section: s.id, title: s.title, chapter: chapterLabel(b, s), excerpt: excerptOf(s, terms, whole), foreign: !!b.foreign, public: !!b.public, at: s.at }));
 }
 
 function chapterLabel(b, s) { return b.id === 'guide' ? s.chapter : b.title; }
@@ -288,7 +321,7 @@ function read(book, id, lang, { maxChars = 6000 } = {}) {
     }
   }
   const cutOff = text.length > maxChars;
-  return { book: b.id, section: s.id, title: s.title, chapter: chapterLabel(b, s), text: cutOff ? `${text.slice(0, maxChars)} …` : text, cut: cutOff, foreign: !!b.foreign };
+  return { book: b.id, section: s.id, title: s.title, chapter: chapterLabel(b, s), text: cutOff ? `${text.slice(0, maxChars)} …` : text, cut: cutOff, foreign: !!b.foreign, public: !!b.public };
 }
 
 /** One section as HTML of the safe renderer, with its neighbours. */
@@ -315,4 +348,4 @@ function toc(lang) {
     chapters: b.chapters.map((c) => ({ id: c.id, title: c.title, sections: c.sections.map((s) => ({ id: s.id, title: s.title, level: s.level })) })) }));
 }
 
-module.exports = { HandbookError, toc, search, read, section, books, guideSections, langOf, _clear: () => cache.clear(), _plain: plain };
+module.exports = { HandbookError, toc, search, read, section, books, guideSections, isPublic, langOf, _clear: () => cache.clear(), _plain: plain };

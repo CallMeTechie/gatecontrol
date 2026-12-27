@@ -20,7 +20,8 @@ Code: `src/services/assistant/` (Lauf, Werkzeuge, Ersetzen, Antwort, Verlauf, Ei
   die Oberfläche sagt das (`assistant.sent.not_replaced`). Der
   KI-Dienst nimmt für `chat` nur Nachrichten an, die diese Stelle durchlaufen haben (`ERR_AI_UNSEALED`).
 - **Ersetzt werden nur Werte, nie öffentlicher Text.** Systemanweisung, Werkzeugbeschreibungen, Beschriftungen, Seitennamen,
-  Beispielfragen, Namen und Hinweise von Plugins sowie alle Handbücher gehen so hinaus, wie sie jeder lesen kann. Sonst
+  Beispielfragen, das Handbuch sowie Namen, Hinweise und Handbücher **signierter** Plugins gehen so hinaus, wie sie jeder
+  lesen kann (ohne Schlüssel). Sonst
   verriete die Lücke in einem bekannten Satz, dass ein Konto „Kurz“ heißt.
 - **Gespeicherte Texte gehen nie hinaus.** Meldungen, Mitteilungen und Protokolle liefern nur Art, Zeit, Zahlen und feste Fehlerkennungen, auch
   für jede künftige Art (siehe „Freitext je Werkzeug“).
@@ -431,19 +432,22 @@ weil ihre Angaben ohne es nichts bedeuten.
 
 Was ein Werkzeug an Text weiterreicht, den nicht GateControl selbst geschrieben hat, und woher er stammt. Eingaben von
 Personen und Geräten laufen durch das Ersetzen, bevor sie gekürzt oder in den festen Text des Werkzeugs gesetzt werden. Text aus
-Paketen von Plugins ist öffentlich und für alle gleich, er bleibt unverändert.
+Paketen von Plugins bleibt nur unverändert, wenn das Paket von GateControl signiert ist (`signature: "trusted"`): Dann ist er für
+alle gleich. Bei jedem anderen Plugin, auch bei fehlender oder unbekannter Signatur, wird er ersetzt wie eine Eingabe. Dessen
+Handbuch bekommt statt sprechender Kennungen Nummern (`buch-3`, `12`), die nur der Server zurückübersetzt, und die Suche zählt
+nur, was nach dem Ersetzen übrig bleibt. Schlüsselformen werden in allen Handbüchern entfernt.
 
 | Werkzeug | Text von anderen | Herkunft |
 |---|---|---|
-| `handbook_search`, `handbook_read` | Handbücher der Plugins | Datei im signierten Paket des Plugins, für alle gleich |
+| `handbook_search`, `handbook_read` | Handbücher der Plugins | Datei im Paket des Plugins; signiert: für alle gleich, sonst beliebig und ersetzt |
 | `current_problems` | Gateway-Name, Domain | Eingabe eines Administrators |
 | `gateways_list`, `gateway_selftest`, `dhcp_and_backup_line`, `dns_filter_status` | Gateway-Name | Eingabe eines Administrators |
 | `zigbee_diagnosis` | Namen von Geräten, Räumen und Logikketten, Gateway-Name | Gateway (deCONZ, zigbee2mqtt) und Smart-Home-Plugin, eingegeben von Personen |
 | `vpn_devices` | Gerätename; Besitzer immer als Platzhalter über die Kontonummer | Administrator, Person oder App |
 | `routes_and_certificates` | Domain, Gateway-Name | Eingabe eines Administrators |
-| `notifications_recent` | Gateway-Name; Kennung des Plugins | über die Nummer nachgeschlagen; Paket |
+| `notifications_recent` | Gateway-Name; Kennung des Plugins, nur wenn es signiert und installiert ist | über die Nummer nachgeschlagen; Paket |
 | `activity_and_errors` | Name von Gateway oder Gerät, Domain | über die Nummer in den Angaben nachgeschlagen |
-| `plugins_status` | Name des Plugins, Titel der Einrichtungshinweise | signiertes Paket, für alle gleich |
+| `plugins_status` | Name des Plugins, Titel der Einrichtungshinweise | Paket; signiert: für alle gleich, sonst beliebig und ersetzt |
 | `versions_and_updates` | Name des Plugins, Gateway-Name | Paket bzw. Katalog; Administrator |
 
 **Nie weitergereicht**, von keinem Werkzeug: `activity_log.message` und `.details` (Texte von Plugins, eingetippte Anmeldenamen,
@@ -480,7 +484,8 @@ Schlüsseln und Adressen gesucht, nie nach etwas, das dieses GateControl kennt.
   `example.org`.
 - Erst ersetzen, dann kürzen, nie mitten durch einen Platzhalter.
 - Folgt auf das Wort eine ganze Frage („Schlüssel: Wie erneuere ich den?“, ab drei Wörtern, ohne Ziffern), bleibt sie stehen.
-- Eine Version in einem Versionsfeld ist keine Adresse, auch mit vier Zahlen. In freiem Text wird sie ersetzt.
+- Versionsfelder geben nur zwei oder drei Zahlen heraus, dahinter höchstens `-rc`, `-beta`, `-alpha` oder `-dev` mit Zahlen. Vier
+  Zahlen könnten eine Adresse sein; Felder mit solchen Versionen (deCONZ, Firmware) gibt kein Werkzeug heraus.
 - Antworten der KI im Verlauf: Ersetzt werden nur Namen von Konten, die es damals noch nicht gab. Alles andere sind ihre eigenen Wörter.
 - Personenfelder der Werkzeuge gehen über die Kontonummer, nicht über die Textsuche.
 - Derselbe Wert bekommt im ganzen Gespräch denselben Platzhalter, auch nach einem Anbieterwechsel.

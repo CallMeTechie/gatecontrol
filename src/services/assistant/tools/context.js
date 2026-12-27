@@ -7,6 +7,7 @@
 
 const { cut } = require('../redact');
 const { version } = require('./common');
+const { isPublic } = require('../handbook');
 
 module.exports = function toolContext(redactor, { lang, areas, now = Date.now() }) {
   return {
@@ -17,9 +18,12 @@ module.exports = function toolContext(redactor, { lang, areas, now = Date.now() 
     person: (id) => redactor.person(id),
     /** Any other text; max: cut after the replacing. */
     text: (v, max) => { const t = redactor.part(v); return max ? cut(t, max) : t; },
-    /** Public text, the same in every GateControl (package of a plugin, handbook): it is not replaced, a gap would tell a name. */
+    /** Public text, the same in every GateControl (its handbook, the package of a SIGNED plugin — else plugin()): it is not replaced, a gap would tell a name. */
     fixed: (v, max) => { const t = redactor.fixed(v); return max ? cut(t, max) : t; },
-    /** A version from a field for versions: four numbers are no address there. */
+    /** Text of a plugin's package: public only when GateControl signed it; an unknown signature counts as none. */
+    plugin: (signature, v, max) => { const t = isPublic(signature) ? redactor.fixed(v) : redactor.part(v); return max ? cut(t, max) : t; },
+    /** An id the model has to give back as it is. Public ones only. */
+    plain: (v) => redactor.plain(v),
     version: (v) => redactor.plain(version(v)),
     /** Does a row fit the filter of the model? Compared is what the model may see: it finds a placeholder, it cannot test a name. */
     fits: (filter, parts) => redactor.looking(() => redactor.matcher(filter)(() => parts().join(' '))),

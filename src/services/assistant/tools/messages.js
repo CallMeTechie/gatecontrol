@@ -2,6 +2,7 @@
 
 const { when, say, code } = require('./common');
 const events = require('./events');
+const { isPublic } = require('../handbook');
 const { getDb } = require('../../../db/connection');
 
 const SEVERITY = { error: 'Fehler', warning: 'Warnung', warn: 'Warnung', info: 'Hinweis', success: 'Erfolg' };
@@ -33,9 +34,18 @@ function eventLabel(type, ctx) {
   return events.listed(type) ? say(ctx.lang, `push.type.${type}`, say(ctx.lang, `assistant.event.${type}`, code(type))) : code(type) || 'unbekannt';
 }
 
+/** The signature of an installed plugin, null when it is not (any more) there. */
+function signatureOf(id) {
+  try { const p = require('../../plugins/registry').get(id); return p ? p.signature : null; } catch { return null; }
+}
+
 function noticeLabel(n, ctx) {
   const id = String(n.event_id || '');
-  if (id.startsWith('plugin:')) return `Mitteilung des Plugins ${code(id.split(':')[1]) || '?'}`;
+  if (id.startsWith('plugin:')) {
+    // the id of a plugin GateControl did not sign, or that is gone, may be anything
+    const plugin = code(id.split(':')[1]);
+    return plugin && isPublic(signatureOf(plugin)) ? `Mitteilung des Plugins ${plugin}` : 'Mitteilung eines Plugins';
+  }
   if (id === 'manual') return 'Nachricht eines Administrators';
   return n.event_type ? eventLabel(n.event_type, ctx) : say(ctx.lang, `st.event.${code(id)}`, 'Mitteilung');
 }
@@ -134,8 +144,8 @@ module.exports = [
       const STATUS = { running: 'läuft', crashed: 'abgestürzt', starting: 'startet', disabled: 'ausgeschaltet', blocked: 'darf nicht laufen' };
       const list = require('../../plugins').list(ctx.lang);
       return { data: { Plugins: list.length ? list.slice(0, 60).map((p) => ({
-        Name: ctx.fixed(p.name, 60), Version: ctx.version(p.version), Zustand: STATUS[p.status] || 'unbekannt', Grund: p.status === 'blocked' ? code(p.reason) || undefined : undefined,
-        'Noch zu tun': p.notices.length ? p.notices.slice(0, 5).map((n) => ctx.fixed(n.title, 120)) : undefined,
+        Name: ctx.plugin(p.signature, p.name, 60), Version: ctx.version(p.version), Zustand: STATUS[p.status] || 'unbekannt', Grund: p.status === 'blocked' ? code(p.reason) || undefined : undefined,
+        'Noch zu tun': p.notices.length ? p.notices.slice(0, 5).map((n) => ctx.plugin(p.signature, n.title, 120)) : undefined,
       })) : 'keine' }, sources: [{ kind: 'tool', target: { id: 'plugins' } }] };
     },
   },
@@ -148,7 +158,7 @@ module.exports = [
       const head = (f) => ({ Stand: STATE[f.state] || 'unbekannt', 'Zuletzt geprüft': when(f.checked_at), 'Letzte Prüfung gescheitert': f.check_failed || undefined });
       return { data: {
         Server: { ...head(s.server), Installiert: ctx.version(s.server.running_version), Verfügbar: ctx.version(s.server.latest_version), 'Automatische Updates': s.server.auto ? code(s.server.auto.mode) : undefined },
-        Plugins: { ...head(s.plugins), Installiert: s.plugins.installed, Updates: (s.plugins.updates || []).slice(0, 40).map((u) => ({ Name: ctx.fixed(u.name, 60), von: ctx.version(u.from), auf: ctx.version(u.to) })) },
+        Plugins: { ...head(s.plugins), Installiert: s.plugins.installed, Updates: (s.plugins.updates || []).slice(0, 40).map((u) => ({ Name: ctx.plugin(signatureOf(u.id), u.name, 60), von: ctx.version(u.from), auf: ctx.version(u.to) })) },
         Gateways: { ...head(s.gateways), Verfügbar: ctx.version(s.gateways.latest_version), Geräte: (s.gateways.items || []).slice(0, 60).map((g) => ({ Name: ctx.areas.gateways ? ctx.name(g.name) : undefined, Installiert: ctx.version(g.version), 'Update verfügbar': g.update_available })) },
         Apps: { ...head(s.apps), Geräte: s.apps.total, veraltet: s.apps.outdated, Apps: (s.apps.products || []).map((a) => ({ App: code(a.product), Kanal: code(a.channel), Verfügbar: ctx.version(a.latest_version), Geräte: a.total, veraltet: a.outdated })) },
       }, sources: [{ kind: 'tool', target: { id: 'settings_updates' } }] };

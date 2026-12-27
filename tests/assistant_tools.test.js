@@ -180,7 +180,7 @@ describe('field selection', () => {
     const r = await run('notifications_recent');
     assert.deepEqual(labels(r.text), ['Anzahl', 'Art', 'Dringlichkeit', 'Gateway', 'Mitteilungen', 'Thema', 'Zeit', 'Zeitraum']);
     assert.match(r.text, /Art: Router täglich zur gleichen Zeit weg[\s\S]*Gateway: Zuhause/);
-    assert.match(r.text, /Mitteilung des Plugins gatecontrol-mail/);
+    assert.match(r.text, /Mitteilung eines Plugins/);
     assert.match(r.text, /Nachricht eines Administrators/);
     assert.equal((await run('notifications_recent', { topic: 'radio', days: 14 })).text.match(/Thema: Zigbee-Funk/g).length, 2, 'the made-up one and that of the poll above');
     assert.ok(!(await run('notifications_recent', {}, { ...AREAS, gateways: false })).text.includes('Zuhause'));
@@ -273,7 +273,7 @@ describe('only values are replaced, never the public text around them', () => {
   it('names and notices of a plugin come from its package: the same for all', async () => {
     const registry = require('../src/services/plugins');
     const real = registry.list;
-    registry.list = () => [{ id: 'x', name: 'Kalender', version: '1.2.0', status: 'running', notices: [{ title: 'Kalender kurz neu starten' }] }];
+    registry.list = () => [{ id: 'x', name: 'Kalender', version: '1.2.0', status: 'running', signature: 'trusted', notices: [{ title: 'Kalender kurz neu starten' }] }];
     try {
       const ctx = makeContext(AREAS, 'de', { known: { users: [{ id: 5, username: 'k', display_name: 'Kurz Kalender' }], domains: [], devices: [] } });
       const r = await tools.run('plugins_status', {}, ctx);
@@ -282,11 +282,86 @@ describe('only values are replaced, never the public text around them', () => {
   });
 });
 
+describe('the package of a plugin is public only when it is signed', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const KEY = 'gc_abcdef0123456789';
+  const PRIVATE = ['Kim', 'Muster', '198.51.100.7', 'kim@example.com', 'hunterlos', KEY, 'cloud.example.com'];
+  const NAME = `Kims Werkzeug kim@example.com 198.51.100.7 ${KEY}`;
+  const BOOK = `# Werkzeug von Kim Muster\n\n## Einrichten bei Kim\n\nDas Qwirzomat steht bei Kim Muster unter 198.51.100.7 und cloud.example.com.\nPasswort: hunterlos\nSchreib an kim@example.com. Schlüssel ${KEY} benutzen.\n`;
+  const manifest = (id, name) => ({ id, name: { de: name, en: name }, version: '1.0.0', publisher: 'x', permissions: {}, ui: { pages: [], settings: [] }, license: {}, handbook: { de: 'H.md', en: 'H.md' },
+    setupNotices: [{ id: 'n1', since: '1.0.0', title: { de: `Bei ${name} anrufen`, en: 'x' }, text: { de: 'x', en: 'x' } }] });
+  const registry = () => require('../src/services/plugins/registry');
+  function install(id, name, book, signature) {
+    const { codeDir } = require('../src/services/plugins/constants');
+    const dir = codeDir(id, '1.0.0');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'H.md'), book);
+    registry().upsert({ manifest: manifest(id, name), signature: signature || 'none', enabled: true });
+    if (signature === undefined) db.prepare("UPDATE plugins SET signature = 'irgendwas' WHERE id = ?").run(id);
+  }
+  const remove = (id) => db.prepare('DELETE FROM plugins WHERE id = ?').run(id);
+  const wire = async (name, args, ctx) => ctx.redactor.message({ role: 'tool', results: [{ ...await tools.run(name, args, ctx), id: 'x', name }] }).results[0].text;
+  const clean = (t) => { for (const w of PRIVATE) assert.ok(!t.toLowerCase().includes(w.toLowerCase()), `${w} in\n${t}`); };
+
+  for (const signature of ['none', 'untrusted', undefined]) it(`signature ${signature || 'unknown'}: name, notices, handbook and ids are replaced`, async () => {
+    install('kim-tool', NAME, BOOK, signature);
+    const updates = require('../src/services/dashboardUpdates');
+    const real = updates.summary;
+    updates.summary = (o) => ({ ...real(o), plugins: { state: 'update', installed: 1, updates: [{ id: 'kim-tool', name: NAME, from: '1.0.0-kim', to: '1.1.0' }], checked_at: null, check_failed: false } });
+    try {
+      const ctx = makeContext();
+      const found = await wire('handbook_search', { query: 'Qwirzomat' }, ctx);
+      clean(found);
+      const [, book, section] = /book: (\S+)\n\s*section: (\S+)/.exec(found);
+      assert.match(book, /^buch-\d+$/);
+      const text = await wire('handbook_read', { book, section }, ctx);
+      assert.match(text, /Das Qwirzomat steht bei \[Person-\d+\] unter \[Adresse-extern-\d+\]/);
+      assert.match(text, /Passwort: \[entfernt\]/);
+      clean(text);
+      for (const t of ['plugins_status', 'versions_and_updates', 'notifications_recent']) clean(await wire(t, {}, ctx));
+      assert.match(await wire('plugins_status', {}, ctx), /Name: \[Person-\d+\]s Werkzeug/);
+      // neither the search nor the id tests a name or a password
+      for (const query of ['hunterlos', 'Muster 198']) assert.ok(!/Qwirz|buch-/.test(await wire('handbook_search', { query }, ctx)), query);
+      await assert.rejects(tools.run('handbook_read', { book: 'plugin:kim-tool', section: 'h.einrichten-bei-kim' }, ctx), (e) => e.code === 'not_found');
+    } finally { updates.summary = real; remove('kim-tool'); }
+  });
+
+  it('a notice names an unsigned plugin without the person in its id', async () => {
+    install('kim-tool', 'x', BOOK, 'none');
+    const id = db.prepare("INSERT INTO notifications (event_id, event_type, topic, source, priority, title, body, created_at) VALUES ('plugin:kim-tool:neu', 'plugin_notice', 'plugin:kim-tool:neu', 'plugin:kim-tool', 'normal', 'CANARY', 'CANARY', ?)").run(iso(Date.now())).lastInsertRowid;
+    try {
+      const t = await wire('notifications_recent', {}, makeContext());
+      clean(t);
+      assert.match(t, /Mitteilung eines Plugins/);
+      assert.ok(!t.includes('tool\n') && !t.includes('[Person'), t);
+      db.prepare("UPDATE plugins SET signature = 'trusted' WHERE id = 'kim-tool'").run();
+      assert.match(await wire('notifications_recent', {}, makeContext()), /Mitteilung des Plugins kim-tool/, 'signed: the id is public');
+    } finally { db.prepare('DELETE FROM notifications WHERE id = ?').run(id); remove('kim-tool'); }
+  });
+
+  it('signed: unchanged, whatever the accounts are called; only the shape of a key goes', async () => {
+    const text = 'Das Qwirzomat ist kurz an, Beispiel 192.0.2.10 und nas.example.com.';
+    install('beispiel-tool', 'Kurz Werkzeug', `# Kurz Werkzeug\n\n## Kurz einrichten\n\n${text}\nBeispiel ${KEY}\n`, 'trusted');
+    try {
+      const ctx = makeContext(AREAS, 'de', { known: { users: [{ id: 7, username: 'k', display_name: 'An Kurz' }], domains: ['nas.example.com'], devices: [] } });
+      const found = await wire('handbook_search', { query: 'Qwirzomat' }, ctx);
+      assert.match(found, /book: plugin:beispiel-tool\n\s*section: h\.kurz-einrichten\n\s*Titel: Kurz einrichten/);
+      const got = await wire('handbook_read', { book: 'plugin:beispiel-tool', section: 'h.kurz-einrichten' }, ctx);
+      assert.ok(got.includes(`${text}\nBeispiel [entfernt]`), got);
+      assert.match(await wire('plugins_status', {}, ctx), /Name: Kurz Werkzeug[\s\S]*Bei Kurz Werkzeug anrufen/);
+    } finally { remove('beispiel-tool'); }
+  });
+});
+
 describe('fields', () => {
-  it('a version of four numbers in a version field is no address; in a text it is', async () => {
+  it('a version has two or three numbers and no room for words or an address', async () => {
+    const { version } = require('../src/services/assistant/tools/common');
+    for (const v of ['1.68', '1.68.0', '1.360.0-rc.1', '2.0.0-beta2', '2.0.0-dev']) assert.equal(version(v), v);
+    for (const v of ['198.51.100.7', '2.28.1.0', '1.0.0-kim', '1.0.0-rc.kim', '1.0.0+hunter2', '1.0.0-rc.198.51.100.7', 'kim', 5, null]) assert.equal(version(v), null, String(v));
     const before = db.prepare('SELECT last_health FROM gateway_meta WHERE peer_id = ?').get(gw).last_health;
-    db.prepare('UPDATE gateway_meta SET last_health = ? WHERE peer_id = ?').run(before.replace('1.68.0', '2.28.1.0'), gw);
-    try { assert.match((await run('gateways_list')).sent, /Version: 2\.28\.1\.0/); } finally { db.prepare('UPDATE gateway_meta SET last_health = ? WHERE peer_id = ?').run(before, gw); }
+    db.prepare('UPDATE gateway_meta SET last_health = ? WHERE peer_id = ?').run(before.replace('1.68.0', '198.51.100.7'), gw);
+    try { assert.ok(!(await run('gateways_list')).sent.includes('198.51')); } finally { db.prepare('UPDATE gateway_meta SET last_health = ? WHERE peer_id = ?').run(before, gw); }
     assert.ok(!makeContext().redactor.text('Version 2.28.1.0').includes('2.28.1.0'));
   });
 
