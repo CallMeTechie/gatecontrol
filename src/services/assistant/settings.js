@@ -8,7 +8,8 @@
 const settings = require('../settings');
 const ai = require('../ai');
 const activity = require('../activity');
-const { AREAS, DEFAULT_AREAS, NEVER, TOOLS } = require('./tools');
+const { AREAS, DEFAULT_AREAS, NEVER, TOOLS, offered } = require('./tools');
+const prompt = require('./prompt');
 const { LEVELS } = require('../ai/providers/efforts');
 const text = require('../notify/text');
 const logger = require('../../utils/logger');
@@ -192,6 +193,19 @@ function budget(s = get()) {
   };
 }
 
+/** Nothing can be asked any more: the limit is reached, or what is left does not cover the first request of the smallest question. */
+function usedUp(s = get()) {
+  const b = budget(s);
+  if (s.limitCents > 0 && b.assistant.level === 'full') return true;
+  if (!s.provider || !s.model) return false;
+  const info = ai.chat.cachedModel(s.provider, s.model) || null;
+  // only OpenRouter's list says what a model costs, or that it is free
+  if (!info && s.provider === 'openrouter') return false;
+  const effort = info ? (info.efforts.includes(s.effort) ? s.effort : info.effortDefault) : s.effort;
+  const least = ai.chat.priceOfRound({ provider: s.provider, model: s.model, info, effort, system: { text: prompt.system({ lang: 'de', maxSteps: 8 }) }, messages: [], tools: offered(s.areas) });
+  return least > 0 && ai.chat.usedMicro().micro + least > s.limitCents * 1e6;
+}
+
 /** The administrators hear of 80 % and of 100 % of the assistant's limit, each once a month (its own row, apart from ai_budget). */
 function budgetNotice(reachedNow = false) {
   const s = get();
@@ -221,7 +235,7 @@ function reason(s = get(), { limit = true } = {}) {
   if (!s.provider || ai.chat.stateOf(s.provider) !== 'ok') return 'no_provider';
   if (!s.model) return 'no_model';
   if (ai.chat.cachedModel(s.provider, s.model) === null) return 'model_gone';
-  if (limit && s.limitCents > 0 && budget(s).assistant.level === 'full') return 'budget';
+  if (limit && usedUp(s)) return 'budget';
   return null;
 }
 
@@ -240,4 +254,4 @@ function view(lang) {
   };
 }
 
-module.exports = { SettingsError, LIMITS, K, NAMES, get, save, models, choice, suggest, budget, budgetNotice, reason, view };
+module.exports = { SettingsError, LIMITS, K, NAMES, get, save, models, choice, suggest, budget, budgetNotice, usedUp, reason, view };

@@ -5,7 +5,7 @@
 // stored text is NEVER passed on, for no event: it holds what plugins wrote
 // (mail, chat, places), what somebody typed at the login, addresses, messages of
 // administrators. A listed event is described in GateControl's own words (i18n
-// push.type.<type>) plus the name of the gateway, device or domain, looked up by
+// push.type.<type>, assistant.event.<type>) plus the name of the gateway, device or domain, looked up by
 // its number. An event that is not listed — a new one too — is only a type, a
 // time and a number.
 //
@@ -58,4 +58,16 @@ function objectName(type, number, ctx) {
   return r ? ctx.name(r.name) : undefined;
 }
 
-module.exports = { EVENTS, listed, objectId, objectName };
+// causes a system reports, the same words everywhere — nothing else of a stored text is passed on
+const CAUSES = Object.freeze(['ENOSPC', 'EDQUOT', 'EROFS', 'EIO', 'EACCES', 'EPERM', 'ENOENT', 'EMFILE', 'ENOMEM', 'EBUSY', 'ECONNREFUSED', 'ECONNRESET', 'ECONNABORTED', 'ETIMEDOUT', 'ENOTFOUND', 'EAI_AGAIN',
+  'EHOSTUNREACH', 'EHOSTDOWN', 'ENETUNREACH', 'EPIPE', 'EADDRINUSE', 'EADDRNOTAVAIL', 'CERT_HAS_EXPIRED', 'DEPTH_ZERO_SELF_SIGNED_CERT', 'SQLITE_FULL', 'SQLITE_BUSY', 'SQLITE_CORRUPT', 'SQLITE_READONLY', 'SQLITE_IOERR']);
+const CAUSE_RE = new RegExp(`(?<![A-Za-z0-9_])(?:${CAUSES.join('|')})(?![A-Za-z0-9_])`);
+
+/** The cause a listed event names, null without one or for any other event. */
+function cause(type, message, detailsJson) {
+  if (!listed(type)) return null;
+  const m = CAUSE_RE.exec(String(message || '').slice(0, 4000)) || CAUSE_RE.exec(String(detailsJson || '').slice(0, 8000));
+  return m ? CAUSES.find((c) => c === m[0]) : null;
+}
+
+module.exports = { EVENTS, CAUSES, cause, listed, objectId, objectName };

@@ -4,11 +4,10 @@ const handbook = require('../handbook');
 const { toolError } = require('./common');
 const { cut } = require('../redact');
 
-const OWN = Object.freeze({ own: true });
 const EXCERPT = 240;
 const SECTION = 7000;
 
-const source = (r, ctx) => ({ kind: 'handbook', title: ctx.text(r.title, 200, OWN), chapter: ctx.text(r.chapter, 200, OWN), handbook: { book: r.book, section: r.section } });
+const source = (r, ctx) => ({ kind: 'handbook', title: ctx.fixed(r.title, 200), chapter: ctx.fixed(r.chapter, 200), handbook: { book: r.book, section: r.section } });
 
 module.exports = [
   {
@@ -20,8 +19,8 @@ module.exports = [
       const list = handbook.search(query, ctx.lang, { limit: 6, whole: true });
       return {
         own: true,
-        data: list.length ? { Treffer: list.map((r) => ({ book: r.book, section: r.section, Titel: ctx.text(r.title, 200, OWN), Kapitel: ctx.text(r.chapter, 200, OWN), Auszug: ctx.text(r.excerpt, EXCERPT, OWN) })) } : { Treffer: 'keine. Das Handbuch sagt dazu nichts.' },
-        label: { key: 'assistant.step.handbook_search', params: { q: ctx.text(ctx.restore(query), 80) } },
+        data: list.length ? { Treffer: list.map((r) => ({ book: r.book, section: r.section, Titel: ctx.fixed(r.title, 200), Kapitel: ctx.fixed(r.chapter, 200), Auszug: ctx.fixed(r.excerpt, EXCERPT) })) } : { Treffer: 'keine. Das Handbuch sagt dazu nichts.' },
+        label: { key: 'assistant.step.handbook_search', params: { q: cut(ctx.restore(query), 80) } },
         // an excerpt is no source yet: the section counts once it was read
         sources: [], foreignText: list.some((r) => r.foreign),
       };
@@ -35,7 +34,7 @@ module.exports = [
       let r;
       try { r = handbook.read(book, section, ctx.lang, { maxChars: 40000 }); } catch { throw toolError('not_found', 'Diesen Abschnitt gibt es nicht. book und section aus handbook_search übernehmen.'); }
       const src = source(r, ctx);
-      const whole = ctx.text(r.text, null, OWN);
+      const whole = ctx.fixed(r.text);
       return {
         own: true,
         data: { Kapitel: src.chapter, Abschnitt: src.title, ...(whole.length > SECTION ? { Hinweis: 'gekürzt' } : {}) }, body: cut(whole, SECTION),

@@ -1,6 +1,6 @@
 'use strict';
 
-const { when, version } = require('./common');
+const { when, FILTER_EMPTY } = require('./common');
 
 const MAX = 80;
 
@@ -17,10 +17,10 @@ module.exports = [
         const d = updates.decoratePeer(p, policy);
         return {
           Gerät: ctx.name(p.name), Besitzer: ctx.person(p.user_id) || 'niemand', eingeschaltet: p.enabled === 1, Zustand: p.isOnline ? 'verbunden' : 'getrennt',
-          'Letzter Kontakt': when(p.latestHandshake) || 'nie', 'App-Version': p.client_version ? (d.client_update_available || d.client_below_min ? `veraltet (${version(p.client_version) || '?'})` : 'aktuell') : undefined,
+          'Letzter Kontakt': when(p.latestHandshake) || 'nie', 'App-Version': p.client_version ? (d.client_update_available || d.client_below_min ? `veraltet (${ctx.version(p.client_version) || '?'})` : 'aktuell') : undefined,
         };
       });
-      return { data: { Geräte: list.length ? list : 'keine gefunden', 'Weitere Geräte': rows.length > MAX ? rows.length - MAX : undefined }, sources: [{ kind: 'tool', target: { id: 'peers' } }] };
+      return { data: { Geräte: list.length ? list : (filter ? FILTER_EMPTY : 'keine'), 'Weitere Geräte': rows.length > MAX ? rows.length - MAX : undefined }, sources: [{ kind: 'tool', target: { id: 'peers' } }] };
     },
   },
 ];

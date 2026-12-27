@@ -13,21 +13,27 @@
 // what stands next to them, and only then trimmed to what they are. The text is
 // brought into one form first (compatibility characters, invisible ones out).
 //
-// Three ways in:
-//   text(raw)          text of a person, a device or the database. A placeholder
-//                      somebody typed is made harmless — it could point at others.
-//   text(raw, own)     static text of GateControl (handbook, instruction): names
-//                      only as whole words, no "password: …" rule
-//   message() / system()   text that went through text() before, once more, then
-//                      frozen and sealed for the AI service, which refuses
-//                      anything that did not come this way (services/ai/chat.js)
+// Only what varies is replaced. Text everybody can read — the instruction, the
+// handbooks (those of plugins too), labels, names of plugins, the example
+// questions — goes out as it is written: an account called "Kurz" would otherwise
+// be readable from the gap in a sentence everybody knows. So the ways in are:
+//   part(raw) / name() / person()   a value of a person, a device or the database,
+//                      everything replaced. A placeholder somebody typed is made
+//                      harmless — it could point at others.
+//   fixed(raw)         public text, no account changes it
+//   plain(raw)         a checked value that only looks like an address (a version)
+//   message() / system()   values put into fixed text → frozen and sealed for the
+//                      AI service, which refuses anything that did not come this
+//                      way (services/ai/chat.js). Outside the marks only the shapes
+//                      of keys and addresses are looked for, never what this
+//                      GateControl knows: no gap depends on an account.
 //
 // Inside the pipeline a placeholder is wrapped in private marks with a random
 // word, so nothing in a text can pass for one. name(), person() and part() hand
 // tools such marked texts; text() turns them into "[Person-1]".
 //
-// restore() puts the real values back — for the display and for the search in
-// the handbook only, never for something that is sent.
+// restore() puts the real values back — for the display only, never for something
+// that is sent.
 
 const net = require('node:net');
 const url = require('node:url');
@@ -59,6 +65,9 @@ function plainForm(v) {
   return String(v == null ? '' : v).normalize('NFKC').replace(/[\p{Cf}\p{Co}]/gu, '').replace(/[^\P{Cc}\n\t]/gu, ' ')
     .replace(/[。｡]/g, '.').replace(/İ/g, 'I').replace(/ı/g, 'i').replace(/([A-Za-z])\p{M}+/gu, '$1').replace(/[[(](?:\.|dot|punkt)[\])]/gi, '.').replace(/ {0,3}[[(](?:at|@)[\])] {0,3}/gi, '@');
 }
+
+/** A typed placeholder points at nobody: "[Person-1]" → "(Person 1)". */
+const harmless = (t) => t.replace(TYPED_RE, (m, a, an, b, bn) => (a ? `(${a} ${an})` : `${b} ${bn}`));
 
 /** Cut a text that is replaced already, never through a placeholder. */
 function cut(text, max) {
@@ -93,21 +102,35 @@ const RANDOM_RE = /[A-Za-z0-9_-]{28,}/g;
 const looksRandom = (m) => (m.match(/\d/g) || []).length >= 4 && /[a-z]/.test(m) && /[A-Z]/.test(m);
 const BEARER_RE = /\b(bearer|basic)[ \t]+[A-Za-z0-9._~+/=-]{8,}/gi;
 const URL_AUTH_RE = /([a-z][a-z0-9+.-]{1,20}:\/\/)[^\s/@]{1,200}@/gi;
-// "WLAN-Schlüssel: Sommer 2026" — a word for a secret, alone or in a compound, and a colon or an equals sign: the rest of the line goes
-const SECRET_WORD = "(?:passwor[dt]|passwd|passphrase|passcode|kennwort|schl(?:ü|ue)ssel|secret|geheimnis|token|credential|zugangsdaten|zugangscode)[\\p{L}\\p{N}_-]{0,20}|(?<!\\p{L})(?:(?:api|access|private|public)?key|pwd|pw|psk|pin|puk|tan|otp)";
-const LABELLED_RE = new RegExp(`((?:${SECRET_WORD})["'“”„]?[ \\t]{0,5}[:=]+[ \\t]{0,5})([^\\n]+)`, 'giu');
-// "das Passwort ist hunter2!" — only a word that looks like one: "das Passwort ist abgelaufen" stays a question
-const SAID_RE = new RegExp(`((?:${SECRET_WORD})["'“”„]?[ \\t]{1,5}(?:ist|war|lautet|heißt|is|was)[ \\t]{1,5}["'“”„]?)([^\\s\\d!$%&#@*+]{0,40}[\\d!$%&#@*+][^\\s]{0,200})`, 'giu');
+// "WLAN-Schlüssel: Sommer 2026" — a word for a secret, alone or in a compound, up to three words or a bracket after it, and a
+// colon or an equals sign: the rest of the line goes, the next line when there is nothing left on this one
+const SECRET_WORD = "(?:passwor[dt]|passwd|passphrase|passcode|kennwort|schl(?:ü|ue)ssel|secret|geheimnis|token|credential|zugangsdaten|zugangscode)[\\p{L}\\p{N}_-]{0,20}|(?<!\\p{L})(?:(?:api|access|private|public)?key|pass|pwd|pw|psk|pin|puk|tan|otp)(?!\\p{L})";
+const LABELLED_RE = new RegExp(`((?:${SECRET_WORD})["'“”„]?(?:[ \\t]{1,3}[\\p{L}\\p{N}-]{1,20}){0,3}(?:[ \\t]{0,3}\\([^()\\n]{0,40}\\))?[ \\t]{0,5}[:=]+(?:[ \\t]{0,5}\\n){0,3}[ \\t]{0,5})([^\\n]+)`, 'giu');
+// "das Passwort ist hunter2!", "Passwort hunter2" — only a word that looks like one: "das Passwort ist abgelaufen" stays a question
+const SAID_RE = new RegExp(`((?:${SECRET_WORD})["'“”„]?[ \\t]{1,5}(?:(?:ist|war|lautet|heißt|is|was)[ \\t]{1,5})?["'“”„]?)([^\\s\\d!$%&#@*+]{0,40}[\\d!$%&#@*+][^\\s]{0,200})`, 'giu');
 const HARMLESS = /^["'“”„]?(?:null|true|false|none|nein|ja|aus|an|–|-)?["'“”„]?[,;.}\]]?\s*$/i;
+// "Schlüssel: Wie erneuere ich den?" — a whole question of three words or more, no digit in it
+const QUESTION_RE = /^(?:wie|was|warum|wieso|weshalb|wozu|wo|woher|wohin|wann|wer|wem|wen|welche[rsnm]?|kann|how|what|why|where|when|who|which|can)(?:[ \t]+[\p{L},-]{1,40}){2,40}[ \t]{0,3}\?\s*$/iu;
 
-function stripSecrets(text, own) {
+/** Keys by their shape alone. */
+function stripShapes(text) {
   let s = text;
   for (const re of SECRET_RES) s = s.replace(re, REMOVED);
   s = s.replace(RANDOM_RE, (m) => (looksRandom(m) ? REMOVED : m));
-  s = s.replace(BEARER_RE, `$1 ${REMOVED}`).replace(URL_AUTH_RE, `$1${REMOVED}@`);
-  if (own) return s;
-  s = s.replace(LABELLED_RE, (m, k, v) => (HARMLESS.test(v) || v.trim() === REMOVED ? m : k + REMOVED));
+  return s.replace(BEARER_RE, `$1 ${REMOVED}`).replace(URL_AUTH_RE, `$1${REMOVED}@`);
+}
+
+/** Keys and whatever follows a word for one. */
+function stripSecrets(text) {
+  const s = stripShapes(text).replace(LABELLED_RE, (m, k, v) => (HARMLESS.test(v) || v.trim() === REMOVED || QUESTION_RE.test(v) ? m : k + REMOVED));
   return s.replace(SAID_RE, `$1${REMOVED}`);
+}
+
+/** The words of a person as they wrote them, without keys and passwords: for their own history. */
+function withoutSecrets(raw) {
+  const form = plainForm(raw);
+  const s = stripSecrets(form);
+  return s === form ? String(raw) : s;
 }
 
 // ─── Addresses ──────────────────────────────────
@@ -115,9 +138,11 @@ function stripSecrets(text, own) {
 const EMAIL_RE = /[\p{L}\p{N}._%+'-]{1,64}@[\p{L}\p{N}_-]{1,63}(?:\.[\p{L}\p{N}_-]{1,63}){0,8}/gu;
 const HEX = '[0-9A-Fa-f]';
 // six pairs or more with one separator; the short form a:b:1:… only with colons; aabb.ccdd.eeff
+// "MAC:aa:bb:…", "xAC-…": a pair glued to a word before a whole address belongs to the word
+const GLUED_PAIR = `(?!(?<=\\p{L})${HEX}{2}(?<gs>[:_.\\- ])(?:${HEX}{1,2}\\k<gs>){5}(?:${HEX}{1,2}\\k<gs>${HEX}{1,2}\\k<gs>)?${HEX}{1,2}(?!\\k<gs>?${HEX}))`;
 const MAC_RES = [
-  new RegExp(`(?<!${HEX})${HEX}{2}([:_.\\- ])(?:${HEX}{2}\\1){4,}${HEX}{2}(?!${HEX})`, 'g'),
-  new RegExp(`(?<!${HEX})${HEX}{1,2}(?::${HEX}{1,2}){5}(?:(?::${HEX}{1,2}){2})?(?!${HEX}|:${HEX})`, 'g'),
+  new RegExp(`(?<!${HEX})${GLUED_PAIR}${HEX}{2}(?<s>[:_.\\- ])(?:${HEX}{2}\\k<s>){4,}${HEX}{2}(?!${HEX})`, 'gu'),
+  new RegExp(`(?<!${HEX})${GLUED_PAIR}${HEX}{1,2}(?::${HEX}{1,2}){5}(?:(?::${HEX}{1,2}){2})?(?!${HEX}|:${HEX})`, 'gu'),
   new RegExp(`(?<!${HEX})${HEX}{4}([._-])${HEX}{4}\\1${HEX}{4}(?:\\1${HEX}{4})?(?!${HEX})`, 'g'),
 ];
 const HEX_RUN_RE = /(?:0x)?[0-9A-Fa-f]{12,}/g;
@@ -321,8 +346,9 @@ class Redactor {
     this.dry = false;
     this.deviceNames = replaceDeviceNames;
     const word = crypto.randomBytes(6).toString('hex');
+    this.word = word;
     this.mark = (t) => `${OPEN}${word}|${t.slice(1, -1)}${CLOSE}`;
-    this.markRe = new RegExp(`${OPEN}${word}\\|((?:${KINDS})-\\d{1,5}|\\?)${CLOSE}`, 'gu');
+    this.markRe = new RegExp(`${OPEN}${word}\\|((?:${KINDS})-\\d{1,5}|\\?|=[^${CLOSE}]{1,60})${CLOSE}`, 'gu');
     for (const e of stored && Array.isArray(stored.entries) ? stored.entries : []) {
       if (LABEL[e.kind] && Number.isSafeInteger(e.n)) this._store(e.kind, e.key, e.value, e.n, e.names);
     }
@@ -387,29 +413,31 @@ class Redactor {
     return out + fn(text.slice(last));
   }
 
-  _personOf(m) {
+  /** The name a match is: { p, n }, null without one. */
+  _nameOf(m) {
     const l = m.toLowerCase();
     if (!this.owners.has(l)) {
       for (const x of this.names) x.whole = x.whole || new RegExp(`^(?:${x.pattern})$`, 'iu');
       const hit = this.names.find((x) => x.whole.test(l));
       if (this.owners.size > 5000) this.owners.clear();
-      this.owners.set(l, hit ? hit.p : null);
+      this.owners.set(l, hit || null);
     }
     return this.owners.get(l);
   }
 
-  _people(text, own) {
+  /** skip: names (as in this.names) that cannot stand for a person in this text. */
+  _people(text, skip) {
     if (!this.personRe) return text;
     return text.replace(this.personRe, (m, ...rest) => {
       const at = rest[rest.length - 2];
-      const p = this._personOf(m);
-      if (!p) return m;
+      const hit = this._nameOf(m);
+      if (!hit || (skip && skip.has(hit.n))) return m;
       if (!caseless(m) && !standsAlone(text, at, m)) {
         // inside another word: names of one or two letters are part of nearly every word; longer ones go
         // unless the word is one of GateControl's own ("Benutzer")
-        if (own || size(m) < 3 || knownWords().has(wordAround(text, at, m.length).toLowerCase())) return m;
+        if (size(m) < 3 || knownWords().has(wordAround(text, at, m.length).toLowerCase())) return m;
       }
-      return this._token('person', p.key, p.label, p.names);
+      return this._token('person', hit.p.key, hit.p.label, hit.p.names);
     });
   }
 
@@ -439,14 +467,14 @@ class Redactor {
     return this._outside(s, (t) => t.replace(HEX_RUN_RE, (m) => (/^20[2-4]\d[01]\d[0-3]\d\d*$/.test(m) || (/^\d+$/.test(m) && ![12, 16].includes(m.length)) ? m : token(m))));
   }
 
-  _hosts(text) {
+  _hosts(text, frame) {
     // every run of letters, digits and dots, taken apart at double dots and the dots at its ends
-    return text.replace(HOST_RUN_RE, (run) => (run.includes('.') ? run.split(/(\.{2,}|^\.|\.$)/).map((x) => (x.length > 3 && x.includes('.') ? this._host(x) : x)).join('') : run));
+    return text.replace(HOST_RUN_RE, (run) => (run.includes('.') ? run.split(/(\.{2,}|^\.|\.$)/).map((x) => (x.length > 3 && x.includes('.') ? this._host(x, frame) : x)).join('') : run));
   }
 
-  _host(m) {
-    const p = this._personOf(m); // a login like kim.muster
-    if (p) return this._token('person', p.key, p.label, p.names);
+  _host(m, frame) {
+    const hit = frame ? null : this._nameOf(m); // a login like kim.muster
+    if (hit) return this._token('person', hit.p.key, hit.p.label, hit.p.names);
     if (FILE_NAMES.has(m.toLowerCase())) return m;
     const n = domainLength(m);
     return n ? this._domain(m.slice(0, n)) + m.slice(n) : m;
@@ -465,43 +493,71 @@ class Redactor {
     });
   }
 
-  /** Text in its one form → marked text. */
-  _pass(s0, own) {
-    let s = this._outside(s0, (t) => stripSecrets(t, own));
+  /** A value in its one form → marked text, everything replaced. */
+  _pass(s0) {
+    let s = this._outside(s0, stripSecrets);
     s = this._outside(s, (t) => t.replace(EMAIL_RE, (m) => this._token('email', m.toLowerCase(), m)));
     if (this.domainRe) s = this._outside(s, (t) => t.replace(this.domainRe, (m) => this._domain(m)));
-    s = this._macs(s);
-    s = this._outside(s, (t) => this._v6(t));
-    // GateControl's own books: only what is known, or "05.zigbee" of a section number becomes a domain
-    if (!own) s = this._outside(s, (t) => this._hosts(t));
-    s = this._outside(s, (t) => this._v4(t));
+    s = this._addresses(s, false);
     if (this.deviceRe) s = this._outside(s, (t) => t.replace(this.deviceRe, (m) => this._token('device', m.toLowerCase(), m)));
-    return this._outside(s, (t) => this._people(t, own));
+    return this._outside(s, (t) => this._people(t));
   }
 
-  _show(s) { return s.replace(this.markRe, '[$1]'); }
+  _addresses(s0, frame) {
+    let s = this._macs(s0);
+    s = this._outside(s, (t) => this._v6(t));
+    s = this._outside(s, (t) => this._hosts(t, frame));
+    return this._outside(s, (t) => this._v4(t));
+  }
+
+  /** Fixed text with values in it: around the values only shapes count, nothing this GateControl knows. */
+  _frame(s0) {
+    const s = this._outside(this._outside(s0, stripShapes), (t) => t.replace(EMAIL_RE, (m) => this._token('email', m.toLowerCase(), m)));
+    return this._show(this._addresses(s, true));
+  }
+
+  _show(s) { return s.replace(this.markRe, (m, t) => (t[0] === '=' ? t.slice(1) : `[${t}]`)); }
 
   /** Text without the marks of anybody else, a typed placeholder made harmless ("[Person-1]" → "(Person 1)"). */
   _clean(raw) {
     let out = '';
     let last = 0;
     const s = String(raw == null ? '' : raw);
-    const clean = (t) => plainForm(t).replace(TYPED_RE, (m, a, an, b, bn) => (a ? `(${a} ${an})` : `${b} ${bn}`));
+    const clean = (t) => harmless(plainForm(t));
     for (const m of s.matchAll(this.markRe)) { out += clean(s.slice(last, m.index)) + m[0]; last = m.index + m[0].length; }
     return out + clean(s.slice(last));
   }
 
-  /** Redact a text; marked, for a tool that goes on working with it (cut, put together). */
-  part(raw, { own = false } = {}) { return this._pass(this._clean(raw), own); }
+  /** Replace a value; marked, to be cut and put into fixed text. */
+  part(raw) { return this._pass(this._clean(raw)); }
 
-  /** Redact a text of a person, a device or the database. */
-  text(raw, opts) { return this._show(this.part(raw, opts)); }
+  /** Replace a value → bracket form, as it is stored. */
+  text(raw) { return this._show(this.part(raw)); }
 
-  /** A text that was redacted before, once more: its placeholders stay, whatever else turns up goes. */
-  again(text, own = false) {
-    const s = String(text).replace(TOKEN_RE, (m) => (this.byToken.has(m) ? this.mark(m) : m));
-    return this._show(this._pass(s, own));
-  }
+  /** Public text: no account, domain or device changes it. */
+  fixed(raw) { return harmless(String(raw == null ? '' : raw).replace(/\p{Co}/gu, '')); }
+
+  /** A value the caller checked (a version): it only looks like an address. */
+  plain(v) { return v == null || v === '' ? v : `${OPEN}${this.word}|=${plainForm(v).slice(0, 60)}${CLOSE}`; }
+
+  /** What stands in marked text, readable. */
+  show(marked) { return this._show(String(marked == null ? '' : marked)); }
+
+  _marked(text) { return String(text).replace(TOKEN_RE, (m) => (this.byToken.has(m) ? this.mark(m) : m)); }
+
+  /** A value that was replaced before, once more: its placeholders stay, whatever else turns up goes. Marked. */
+  partAgain(text) { return this._pass(this._marked(text)); }
+
+  again(text) { return this._show(this.partAgain(text)); }
+
+  /**
+   * An answer of a model for the history. It never saw the names that were known
+   * then: where one stands, it is a word of its own. Only later accounts are replaced.
+   */
+  answerAgain(text, knownThen) { return this._outside(this._marked(text), (t) => this._people(t, new Set(knownThen))); }
+
+  /** The names of now, for answerAgain() later. */
+  knownNames() { return this.names.map((x) => x.n); }
 
   /** A name of a device, room or gateway: one line, people in it replaced, with the switch the whole name. */
   name(value) {
@@ -545,18 +601,20 @@ class Redactor {
 
   // ─── Sealed for the AI service ────────────────
 
-  system(text) { return ai.chat.seal({ text: this.again(text, true) }); }
+  /** The instruction: fixed text of GateControl (prompt.js), as it is. */
+  system(text) { return ai.chat.seal({ text }); }
 
   /**
-   * A neutral message (services/ai/chat.js) of texts that went through text() or
-   * part(), checked once more. The calls and the raw blocks of an answer came
-   * from the provider and go back as they are.
+   * A neutral message (services/ai/chat.js): fixed text with marked values in it.
+   * The calls and the raw blocks of an answer came from the provider and go back
+   * as they are. fixed: public text only (a handbook, an example question).
    */
   message(m) {
-    if (m.role === 'user') return ai.chat.seal({ role: 'user', text: this.again(m.text) });
-    if (m.role === 'tool') return ai.chat.seal({ role: 'tool', results: m.results.map((r) => Object.freeze({ id: r.id, name: r.name, error: !!r.error, text: this.again(r.text, !!r.own) })) });
+    const out = (text, fixed) => (fixed ? this._show(text) : this._frame(text));
+    if (m.role === 'user') return ai.chat.seal({ role: 'user', text: out(m.text, m.fixed) });
+    if (m.role === 'tool') return ai.chat.seal({ role: 'tool', results: m.results.map((r) => Object.freeze({ id: r.id, name: r.name, error: !!r.error, text: out(r.text, r.own) })) });
     if (m.raw) return ai.chat.seal({ role: 'assistant', text: m.text || '', calls: m.calls || [], raw: m.raw });
-    return ai.chat.seal({ role: 'assistant', text: this.again(m.text), calls: [] });
+    return ai.chat.seal({ role: 'assistant', text: this._show(m.text), calls: [] });
   }
 
   // ─── Back, for the display ────────────────────
@@ -578,4 +636,4 @@ class Redactor {
   toJSON() { return { v: 1, entries: this.entries }; }
 }
 
-module.exports = { Redactor, knowledge, namesOf, cut, plainForm, REMOVED, LABEL };
+module.exports = { Redactor, knowledge, namesOf, cut, plainForm, withoutSecrets, REMOVED, LABEL };

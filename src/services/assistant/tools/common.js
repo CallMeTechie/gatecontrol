@@ -6,6 +6,9 @@
 //   ctx.name(v)      a name of a device, room or gateway
 //   ctx.person(id)   an account by its number
 //   ctx.text(v, max) any other text: replaced first, cut afterwards
+//   ctx.version(v)   a version
+// Public text (names and notices of a plugin's package, handbooks) goes through
+// ctx.fixed(v, max). Everything else in a result is written in the tool itself.
 
 const { getDb } = require('../../../db/connection');
 const text = require('../../notify/text');
@@ -19,11 +22,11 @@ function gateways() {
     WHERE p.peer_type = 'gateway' AND p.enabled = 1 ORDER BY p.name COLLATE NOCASE, p.id`).all();
 }
 
-/** The gateway of a call: by its number, the only one, else an error that names the choices. */
+/** The gateway of a call (shown: its real name, for the label of the step only): by its number, the only one, else an error that names the choices. */
 function pickGateway(id, ctx) {
   const list = gateways();
   const hit = id == null ? (list.length === 1 ? list[0] : null) : list.find((g) => g.id === id);
-  if (hit) return { id: hit.id, name: ctx.name(hit.name) };
+  if (hit) return { id: hit.id, name: ctx.name(hit.name), shown: hit.name };
   if (!list.length) throw toolError('not_found', 'Es gibt kein Gateway.');
   throw toolError('not_found', `Gateway-Nummer angeben: ${list.slice(0, 40).map((g) => `${g.id} = ${ctx.name(g.name)}`).join(', ')}`);
 }
@@ -49,6 +52,9 @@ function say(lang, key, fallback, params) {
 
 /** Only known words pass; anything a device invented becomes null. */
 function code(v) { return typeof v === 'string' && /^[a-z][a-z0-9_-]{0,40}$/i.test(v) ? v : null; }
-function version(v) { return typeof v === 'string' && /^\d{1,4}\.\d{1,5}(?:\.\d{1,6})?(?:[-+][0-9A-Za-z.]{1,20})?$/.test(v) ? v : null; }
+function version(v) { return typeof v === 'string' && /^\d{1,4}\.\d{1,5}(?:\.\d{1,6}){0,2}(?:[-+][0-9A-Za-z.]{1,20})?$/.test(v) ? v : null; }
 
-module.exports = { toolError, GATEWAY_INPUT, gateways, pickGateway, when, say, code, version };
+// "none" would read as "there is none": the filter only knows what the model sees
+const FILTER_EMPTY = 'Mit diesem Filter nichts gefunden. Das heißt nicht, dass es nichts gibt: ohne filter erneut abfragen.';
+
+module.exports = { toolError, FILTER_EMPTY, GATEWAY_INPUT, gateways, pickGateway, when, say, code, version };

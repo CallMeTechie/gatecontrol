@@ -30,7 +30,7 @@ const toolContext = require('./tools/context');
 const targets = require('./targets');
 const prompt = require('./prompt');
 const answer = require('./answer');
-const { Redactor, cut } = require('./redact');
+const { Redactor, cut, withoutSecrets } = require('./redact');
 
 const MAX_STEPS = 8;
 const QUESTION_MAX = 4000;
@@ -110,31 +110,35 @@ async function ask(o) {
   const trigger = o.trigger || 'chat';
   if (!TRIGGERS.includes(trigger)) throw new AssistantError('invalid', { field: 'trigger' });
   const question = typeof o.question === 'string' ? o.question.trim() : '';
-  // a repeated question may have grown: the real names are longer than their placeholders
-  if (!question || (question.length > QUESTION_MAX && !o.retryOf)) throw new AssistantError('invalid', { field: 'question' });
+  if (!question || question.length > QUESTION_MAX) throw new AssistantError('invalid', { field: 'question' });
   let page;
   try { page = targets.context(o.context); } catch { throw new AssistantError('invalid', { field: 'context' }); }
   if (o.conversationId != null && !store.conversation(o.userId, o.conversationId)) throw new AssistantError('not_found');
   const s = settings.get();
   const why = settings.reason(s, { limit: false });
   if (why) throw new AssistantError(why);
-  if (s.limitCents > 0 && settings.budget(s).assistant.level === 'full') { settings.budgetNotice(true); throw new AssistantError('budget'); }
+  if (settings.usedUp(s)) { settings.budgetNotice(true); throw new AssistantError('budget'); }
   const busy = runningOf(o.userId);
   if (busy || starting.has(o.userId)) throw new AssistantError('busy', { runId: busy ? busy.id : null });
   starting.add(o.userId);
   try {
     const choice = await settings.choice(s);
+    // now the list of models is there, and with it the price
+    if (settings.usedUp(s)) { settings.budgetNotice(true); throw new AssistantError('budget'); }
     if (!takeRate(o.userId, s.perHour)) throw new AssistantError('rate_limit');
     const conversationId = o.conversationId || store.createConversation(o.userId);
     const conv = store.conversation(o.userId, conversationId);
     if (!conv) throw new AssistantError('not_found');
     const redactor = new Redactor(store.open(conv.map_encrypted), { replaceDeviceNames: s.replaceDeviceNames });
+    const example = targets.isExample(question);
     const data = {
-      v: 1, lang: o.lang, question: redactor.text(question), context: page ? { page: page.page, id: page.id, name: page.name ? redactor.text(redactor.name(page.name)) : null } : null,
+      // question: the wording that goes out; original: what the person wrote (without passwords), for their own eyes only
+      v: 1, lang: o.lang, original: withoutSecrets(question), example, question: example ? question : redactor.text(question), names: redactor.knownNames(),
+      context: page ? { page: page.page, id: page.id, name: page.name ? redactor.show(redactor.name(page.name)) : null, shown: page.name || null } : null,
       steps: [], refs: [], events: [], sent: { parts: [], requests: [] }, answer: null, truncated: false, retryOf: o.retryOf || null, retriedBy: null,
     };
     const id = store.createRun({ conversationId, userId: o.userId, trigger, provider: choice.provider, model: choice.model, effort: choice.effort }, data);
-    store.saveConversation(conversationId, { title: cut(data.question, 120), map: redactor.toJSON() });
+    store.saveConversation(conversationId, { title: cut(data.original, 120), map: redactor.toJSON() });
     const run = {
       id, conversationId, userId: o.userId, sid: o.sid, trigger, lang: o.lang, ...choice, data, redactor, abort: new AbortController(), stop: null, listeners: new Set(),
       startedAt: Date.now(), deadline: Date.now() + TIMES.runMs, lookups: 0, tainted: false, micro: 0, estimated: false, errorCode: null, state: 'running',
@@ -158,10 +162,9 @@ async function retry(userId, id, { sid, lang }) {
   if (active.has(id) || !['failed', 'canceled'].includes(row.state)) throw new AssistantError('not_retryable');
   const data = store.open(row.data_encrypted);
   if (!data) throw new AssistantError('not_retryable');
-  const back = readerOf(row.conversation_id, userId);
   let context = data.context ? { page: data.context.page, ...(data.context.id != null ? { id: data.context.id } : {}) } : null;
   try { targets.context(context); } catch { context = null; } // the gateway is gone meanwhile
-  const r = await ask({ userId, sid, lang, question: back.restore(data.question), conversationId: row.conversation_id, context, retryOf: id });
+  const r = await ask({ userId, sid, lang, question: data.original.slice(0, QUESTION_MAX), conversationId: row.conversation_id, context, retryOf: id });
   data.retriedBy = r.runId;
   store.saveRun(id, fieldsOf(row), data);
   return r;
@@ -193,7 +196,7 @@ function history(run) {
     const a = answer.forHistory(d.answer);
     chars += d.question.length + a.length;
     if (chars > HISTORY_CHARS || !a) break;
-    out.unshift(['history_question', { role: 'user', text: d.question }], ['history_answer', { role: 'assistant', text: a }]);
+    out.unshift(['history_question', { role: 'user', text: d.example ? d.question : run.redactor.partAgain(d.question), fixed: d.example }], ['history_answer', { role: 'assistant', text: run.redactor.answerAgain(a, d.names) }]);
   }
   return out;
 }
@@ -222,7 +225,7 @@ async function work(run) {
     };
     for (const [role, m] of history(run)) add(role, m);
     const c = data.context;
-    add('question', { role: 'user', text: prompt.question({ now: when(Date.now()), page: targets.label(c, run.lang, c && c.name), gateway: c && c.id, text: data.question }) });
+    add('question', { role: 'user', text: prompt.question({ now: when(Date.now()), page: targets.label(c, run.lang, c && c.name && redactor.partAgain(c.name)), gateway: c && c.id, text: data.example ? data.question : redactor.partAgain(data.question) }) });
 
     let calls = 0;
     for (let n = 1; n <= MAX_STEPS + 2; n++) {
@@ -297,7 +300,7 @@ async function lookup(run, call) {
   const ctx = toolContext(run.redactor, { lang: run.lang, areas: settings.get().areas, now: started });
   const settle = (state, label) => {
     step.state = state;
-    if (label) step.label = { key: label.key, params: redactParams(run, label.params) };
+    if (label) step.label = label;
     step.durationMs = Date.now() - started;
     emit(run, 'step', { step: { ...step } });
   };
@@ -314,24 +317,19 @@ async function lookup(run, call) {
     const refused = mine && ['unknown_tool', 'not_allowed', 'area_off', 'bad_input'].includes(e.code);
     if (!mine) logger.warn({ tool: step.tool, err: e && e.message }, 'assistant: tool failed');
     settle(refused ? 'refused' : 'failed', mine && e.label);
-    const why = refused ? prompt.REFUSED[e.code] + (e.code === 'bad_input' ? ` (${e.message})` : '') : (mine ? ctx.mask(e.message) : prompt.REFUSED.failed);
+    const why = refused ? prompt.REFUSED[e.code] + (e.code === 'bad_input' ? ` (${e.message})` : '') : (mine ? e.message : prompt.REFUSED.failed);
     return { id: call.id, name: call.name, error: true, text: why };
   }
 }
 
-function redactParams(run, params) {
-  if (!params) return undefined;
-  return Object.fromEntries(Object.entries(params).map(([k, v]) => [k, typeof v === 'number' ? v : run.redactor.text(v)]));
-}
-
-/** A source of this run and its number for the model. */
+/** A source of this run and its number for the model. Labels, titles and names in it are for the person: they never go out. */
 function addRef(run, src, label) {
   const key = src.kind === 'handbook' ? `h:${src.handbook.book}:${src.handbook.section}` : `t:${label.key}:${JSON.stringify(label.params || {})}`;
   const at = src.at ? new Date(src.at).toISOString() : new Date().toISOString();
   run.data.refs.push({
     q: run.data.refs.length + 1, key, kind: src.kind,
-    ...(src.kind === 'handbook' ? { title: run.redactor.text(src.title), chapter: run.redactor.text(src.chapter), handbook: src.handbook }
-      : { label: { key: label.key, params: redactParams(run, label.params) }, at, target: src.target || null }),
+    ...(src.kind === 'handbook' ? { title: src.title, chapter: src.chapter, handbook: src.handbook }
+      : { label, at, target: src.target || null }),
   });
   return run.data.refs.length;
 }
@@ -410,7 +408,7 @@ function subscribe(userId, id, { after = 0, lang, send, done }) {
   const out = (e) => {
     const body = { seq: e.seq, at: e.at };
     if (e.type === 'thinking') body.round = e.round;
-    if (e.type === 'step') body.step = stepView(e.step, run ? run.redactor : readerOf(row.conversation_id, userId), lang);
+    if (e.type === 'step') body.step = stepView(e.step, lang);
     if (e.type === 'end') body.run = view(userId, id, lang);
     send(e.type, body);
     if (e.type === 'end') done();
@@ -433,13 +431,10 @@ function readerOf(conversationId, userId) {
   return new Redactor(conv ? store.open(conv.map_encrypted) : null, { known: NOBODY });
 }
 
-function labelText(label, back, lang) {
-  const params = label.params ? Object.fromEntries(Object.entries(label.params).map(([k, v]) => [k, typeof v === 'string' ? back.restore(v) : v])) : undefined;
-  return text.t(lang, label.key, params);
-}
+const labelText = (label, lang) => text.t(lang, label.key, label.params);
 
-function stepView(s, back, lang) {
-  return { n: s.n, tool: s.tool, label: labelText(s.label, back, lang), state: s.state, foreignText: !!s.foreignText, at: s.at, durationMs: s.durationMs };
+function stepView(s, lang) {
+  return { n: s.n, tool: s.tool, label: labelText(s.label, lang), state: s.state, foreignText: !!s.foreignText, at: s.at, durationMs: s.durationMs };
 }
 
 const RETRY = new Set(['canceled', 'session_ended', 'disabled', 'server_restarted', 'timeout', 'provider_unavailable', 'provider_rejected', 'refused', 'answer_empty', 'answer_cut', 'internal', 'no_private_route', 'model_gone', 'provider_auth', 'budget']);
@@ -455,15 +450,15 @@ function answerView(data, back, lang) {
   const refs = new Map(data.refs.map((r) => [r.q, r]));
   const a = answer.parse(data.answer, { refs, restore: (s) => back.restore(s), lang, linkRemoved: text.t(lang, 'assistant.link_removed'), truncated: data.truncated });
   a.sources = a.sources.map((r) => (r.kind === 'handbook'
-    ? { n: r.n, kind: 'handbook', title: text.t(lang, 'assistant.source_handbook', { chapter: back.restore(r.chapter), title: back.restore(r.title) }), handbook: r.handbook }
-    : { n: r.n, kind: 'tool', title: labelText(r.label, back, lang), at: r.at, target: r.target ? targets.resolve(r.target.id, r.target.objectId, lang) : null }));
+    ? { n: r.n, kind: 'handbook', title: text.t(lang, 'assistant.source_handbook', { chapter: r.chapter, title: r.title }), handbook: r.handbook }
+    : { n: r.n, kind: 'tool', title: labelText(r.label, lang), at: r.at, target: r.target ? targets.resolve(r.target.id, r.target.objectId, lang) : null }));
   return a;
 }
 
 /** A row that says "running" without a live run: the server was restarted in between. */
 function settleInterrupted(row) {
   if (!row || row.state !== 'running' || active.has(row.id)) return row;
-  const data = store.open(row.data_encrypted) || { v: 1, question: '', context: null, steps: [], refs: [], events: [], sent: { parts: [], requests: [] }, answer: null };
+  const data = store.open(row.data_encrypted) || { v: 1, original: '', question: '', names: [], context: null, steps: [], refs: [], events: [], sent: { parts: [], requests: [] }, answer: null };
   for (const s of data.steps) if (s.state === 'running') s.state = 'failed';
   for (const r of data.sent.requests) if (r.outcome === 'open') r.outcome = 'failed';
   const now = Date.now();
@@ -493,8 +488,8 @@ function runView(row0, back, lang) {
   if (!data) return { ...base, question: '', context: null, steps: [], answer: null, lastSeq: 0, retryOf: null, retriedBy: null, unreadable: true };
   const c = data.context;
   return {
-    ...base, question: back.restore(data.question), context: c ? { page: c.page, id: c.id, label: targets.label(c, lang, c.name && back.restore(c.name)) } : null,
-    steps: data.steps.map((s) => stepView(s, back, lang)), answer: f.state === 'done' ? answerView(data, back, lang) : null, lastSeq: data.events.length, retryOf: data.retryOf, retriedBy: data.retriedBy,
+    ...base, question: data.original, context: c ? { page: c.page, id: c.id, label: targets.label(c, lang, c.shown) } : null,
+    steps: data.steps.map((s) => stepView(s, lang)), answer: f.state === 'done' ? answerView(data, back, lang) : null, lastSeq: data.events.length, retryOf: data.retryOf, retriedBy: data.retriedBy,
   };
 }
 
@@ -513,7 +508,7 @@ function sent(userId, id) {
   if (!data) throw new AssistantError('not_found');
   const back = readerOf(row.conversation_id, userId);
   return {
-    question: back.restore(data.question),
+    question: data.original,
     requests: data.sent.requests.map((r) => ({ ...r, providerName: settings.NAMES[r.provider] || r.provider, opaque: !!r.opaque })),
     parts: data.sent.parts, mapping: back.mapping(data.sent.parts.map((p) => p.text)), forwarding: row.provider === 'openrouter' ? 'openrouter' : null,
   };
@@ -522,7 +517,7 @@ function sent(userId, id) {
 function conversationView(conv, userId, lang) {
   const back = readerOf(conv.id, userId);
   const title = store.open(conv.title_encrypted);
-  return { id: conv.id, title: title ? back.restore(title) : '', createdAt: new Date(conv.created_at).toISOString(), updatedAt: new Date(conv.updated_at).toISOString(),
+  return { id: conv.id, title: title || '', createdAt: new Date(conv.created_at).toISOString(), updatedAt: new Date(conv.updated_at).toISOString(),
     runs: store.runsOf(conv.id).map((r) => runView(r, back, lang)) };
 }
 
@@ -541,7 +536,7 @@ function current(userId, lang) {
 function list(userId, limit) {
   return store.conversations(userId, limit).map((c) => {
     const title = store.open(c.title_encrypted);
-    return { id: c.id, title: title ? readerOf(c.id, userId).restore(title) : '', runs: c.runs, createdAt: new Date(c.created_at).toISOString(), updatedAt: new Date(c.updated_at).toISOString(), running: c.running > 0 };
+    return { id: c.id, title: title || '', runs: c.runs, createdAt: new Date(c.created_at).toISOString(), updatedAt: new Date(c.updated_at).toISOString(), running: c.running > 0 };
   });
 }
 

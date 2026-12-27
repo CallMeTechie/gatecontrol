@@ -2,8 +2,8 @@
 
 // The history of the assistant (migration 176: assistant_conversations,
 // assistant_runs). Only for the person who asked: every read and every delete
-// filters by the account. What is stored is the replaced wording and, apart
-// from it, the mapping back — both encrypted with the server key
+// filters by the account. What is stored is the wording that went out, the
+// question as the person wrote it (without passwords) and the mapping back — all encrypted with the server key
 // (utils/crypto). Never part of a backup (services/backup.js, db/preMigrationBackup.js).
 
 const crypto = require('node:crypto');
@@ -36,7 +36,7 @@ function conversation(userId, id) {
   return db().prepare('SELECT * FROM assistant_conversations WHERE id = ? AND user_id = ?').get(id, userId) || null;
 }
 
-/** title: the first question, replaced; map: the mapping of the redactor. */
+/** title: the first question, as it was written; map: the mapping of the redactor. */
 function saveConversation(id, { title, map }, now = Date.now()) {
   if (title !== undefined) db().prepare('UPDATE assistant_conversations SET title_encrypted = COALESCE(title_encrypted, ?) WHERE id = ?').run(seal(title), id);
   db().prepare('UPDATE assistant_conversations SET map_encrypted = ?, updated_at = ? WHERE id = ?').run(seal(map), now, id);

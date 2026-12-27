@@ -1,6 +1,6 @@
 'use strict';
 
-const { GATEWAY_INPUT, gateways, pickGateway, when, say, version, toolError } = require('./common');
+const { GATEWAY_INPUT, gateways, pickGateway, when, say, toolError } = require('./common');
 
 const STATES = { online: 'online', offline: 'offline', updating: 'wird aktualisiert', restarting: 'startet neu', unknown: 'unbekannt' };
 const CHECK_STATE = { ok: 'geht', no: 'geht nicht', untestable: 'nicht prüfbar', unknown: 'noch nicht geprüft' };
@@ -41,7 +41,7 @@ module.exports = [
       const list = gateways().slice(0, 60).map((g) => {
         const tel = telemetry(g);
         const s = live.get(g.id);
-        return { Nummer: g.id, Name: ctx.name(g.name), Zustand: STATES[s && s.state] || STATES.unknown, 'Letzter Kontakt': when(g.last_seen_at), Version: version(tel.gateway_version), Gerätetyp: PLATFORMS[platform.platformKind(g.id, tel)] || 'unbekannt' };
+        return { Nummer: g.id, Name: ctx.name(g.name), Zustand: STATES[s && s.state] || STATES.unknown, 'Letzter Kontakt': when(g.last_seen_at), Version: ctx.version(tel.gateway_version), Gerätetyp: PLATFORMS[platform.platformKind(g.id, tel)] || 'unbekannt' };
       });
       return { data: list.length ? { Gateways: list } : { Gateways: 'keine' }, sources: [{ kind: 'tool', target: { id: 'gateways' } }] };
     },
@@ -61,7 +61,7 @@ module.exports = [
           Prüfungen: Object.entries(NAMES).map(([k, n]) => ({ Prüfung: n, Ergebnis: CHECK_STATE[v.checks[k].status], Grund: reason(v.checks[k].reason), Hinweise: v.checks[k].hints.length ? v.checks[k].hints : undefined })),
           'Andere DHCP-Server gefunden': v.dhcpServers.status === 'ok' ? v.dhcpServers.servers.some((s) => !s.router) : 'nicht bekannt',
         },
-        label: { key: 'assistant.step.gateway_selftest', params: { gateway: g.name } },
+        label: { key: 'assistant.step.gateway_selftest', params: { gateway: g.shown } },
         sources: [{ kind: 'tool', at: v.run.at, target: { id: 'gateway', objectId: g.id } }],
       };
     },
@@ -72,7 +72,7 @@ module.exports = [
     input: { type: 'object', properties: { gateway: GATEWAY_INPUT } },
     async run({ gateway }, ctx) {
       const g = pickGateway(gateway, ctx);
-      const label = { key: 'assistant.step.zigbee_diagnosis', params: { gateway: g.name } };
+      const label = { key: 'assistant.step.zigbee_diagnosis', params: { gateway: g.shown } };
       const off = (message) => { const e = toolError('unavailable', message); e.label = label; return e; };
       let last;
       // what the server already has: no request goes to the gateway
@@ -80,7 +80,7 @@ module.exports = [
       if (!last) throw off('Es gibt noch keinen gespeicherten Stand der Zigbee-Diagnose. Der Server holt ihn alle 15 Minuten, solange das Gateway erreichbar ist und Zigbee läuft. Im Reiter „Funk“ lässt er sich sofort ansehen.');
       const d = last.diag;
       const byMac = new Map(d.devices.map((x) => [x.mac, x]));
-      const nameOf = (x) => (x ? ctx.name(x.name || x.model || 'Gerät ohne Namen') : 'unbekanntes Gerät');
+      const nameOf = (x) => (x ? (x.name ? ctx.name(x.name) : 'Gerät ohne Namen') : 'unbekanntes Gerät');
       const KIND = { router: 'Router', end: 'Endgerät', coordinator: 'Koordinator' };
       const devices = d.devices.filter((x) => x.state !== 'ok').slice(0, MAX_DEVICES).map((x) => ({
         Gerät: nameOf(x), Raum: x.room ? ctx.name(x.room) : undefined, Art: KIND[x.kind], Strom: x.power === 'battery' ? 'Batterie' : (x.power === 'mains' ? 'Netz' : undefined),

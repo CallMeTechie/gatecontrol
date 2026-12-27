@@ -23,7 +23,8 @@
 // stands in ai_requests with the highest possible price (outcome 'open'). The
 // answer corrects it. When nobody can say what it cost — cancelled, out of time, a
 // broken connection, no usage in the answer, the server gone in between — the
-// highest price stays, marked as estimated. Only a request that was turned away
+// highest price stays, marked as estimated. A provider that reports a failure of
+// its own costs the input at most. Only a request that was turned away
 // before any work (no connection, 4xx, overloaded) costs nothing.
 
 module.exports = function createChat(core) {
@@ -124,6 +125,12 @@ module.exports = function createChat(core) {
     return bytes(m.text) + bytes(JSON.stringify(m.raw ? m.raw.content : m.calls || []));
   };
 
+  /** The highest price of a round (and of its input alone), in microcents. On the high side: three bytes a token, the whole answer room. */
+  function priceOfRound(o, { inputOnly = false } = {}) {
+    const size = bytes(o.system.text) + o.messages.reduce((n, m) => n + textOf(m), 0) + bytes(JSON.stringify(o.tools));
+    return core.microOf(Math.ceil(size / 3), inputOnly ? 0 : outputTokens(o.effort, o.info), priceFor(o.provider, { id: o.model, price: o.info ? o.info.price : null }), core.config().eurPerUsd);
+  }
+
   /**
    * One round.
    * @param {{ userId, provider, model, info, effort, system: {text}, messages: object[], tools: object[],
@@ -142,9 +149,7 @@ module.exports = function createChat(core) {
     const cfg = core.config();
     const price = priceFor(o.provider, { id: o.model, price: o.info ? o.info.price : null });
     const maxOutputTokens = outputTokens(o.effort, o.info);
-    const size = bytes(o.system.text) + o.messages.reduce((n, m) => n + textOf(m), 0) + bytes(JSON.stringify(o.tools));
-    // on the high side: three bytes a token, the whole answer room
-    const estimate = core.microOf(Math.ceil(size / 3), maxOutputTokens, price, cfg.eurPerUsd);
+    const estimate = priceOfRound(o);
     const started = Date.now();
     const used = usedMicro();
     if (estimate > 0 && used.micro + used.open + estimate > o.limitCents * 1e6) {
@@ -154,9 +159,9 @@ module.exports = function createChat(core) {
     // no row, no request: what is not written down cannot be counted
     const row = reserve(o, estimate);
     /** What a request cost: said by the provider, by its tokens, else the highest price. */
-    const priced = (usage, costUsd) => {
+    const priced = (usage, costUsd, highest = estimate) => {
       if (costUsd != null) return { usage, micro: core.usdToMicro(costUsd, cfg.eurPerUsd), estimated: false };
-      if (!usage || (usage.inputTokens === 0 && usage.outputTokens === 0)) return { usage: null, micro: estimate, estimated: estimate > 0 };
+      if (!usage || (usage.inputTokens === 0 && usage.outputTokens === 0)) return { usage: null, micro: highest, estimated: highest > 0 };
       return { usage, micro: core.microOf(usage.billedInputTokens != null ? usage.billedInputTokens : usage.inputTokens, usage.outputTokens, price, cfg.eurPerUsd), estimated: !!price.estimated };
     };
     try {
@@ -174,7 +179,7 @@ module.exports = function createChat(core) {
       if (!p) logger.warn({ err: e && e.message }, 'ai: chat request failed');
       const kind = p ? e.kind : 'invalid';
       const code = kind === 'timeout' ? 'ERR_TIMEOUT' : (kind === 'aborted' ? 'ERR_AI_ABORTED' : 'ERR_AI_PROVIDER');
-      const c = p && turnedAway(e) ? { usage: null, micro: 0, estimated: false } : priced(p ? e.usage : null, p ? e.costUsd : null);
+      const c = p && turnedAway(e) ? { usage: null, micro: 0, estimated: false } : priced(p ? e.usage : null, p ? e.costUsd : null, p && gaveUp(e) ? priceOfRound(o, { inputOnly: true }) : estimate);
       settle(row, { ...c, outcome: code, durationMs: Date.now() - started });
       const err = new AiError(code, p ? e.message : 'the AI request failed');
       err.kind = kind;
@@ -191,8 +196,11 @@ module.exports = function createChat(core) {
     return e.unsent === true || (e.status >= 400 && e.status < 500 && e.status !== 408) || e.status === 503 || e.status === 529;
   }
 
+  // the provider itself said that it failed and wrote nothing: the input at most
+  function gaveUp(e) { return e.status >= 500 || e.reported === true; }
+
   return {
-    IDS, seal, isSealed: (m) => sealed.has(m), stateOf, models, cachedModel, round, usedMicro, settleOpen,
+    IDS, seal, priceOfRound, isSealed: (m) => sealed.has(m), stateOf, models, cachedModel, round, usedMicro, settleOpen,
     monthKey: core.monthKey, centsOf: core.centsOf, pluginsUsedMicro: core.usedMicro,
   };
 };

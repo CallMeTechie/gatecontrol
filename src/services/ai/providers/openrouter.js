@@ -11,7 +11,7 @@
 // OpenRouter hands a request on to other companies: strict = only those that
 // neither collect nor store data.
 
-const { requestJson, readChat, count, base, ProviderError } = require('./http');
+const { requestJson, reportedFailure, readChat, count, base, ProviderError } = require('./http');
 const openai = require('./openai');
 const schemaLib = require('../schema');
 const efforts = require('./efforts');
@@ -113,7 +113,7 @@ function chatUsage(j) {
 function readRound(j, o) {
   const choice = Array.isArray(j.choices) ? j.choices[0] : null;
   const failed = j.error || (choice && choice.error);
-  if (failed) throw new ProviderError('server', String(failed.message || 'the provider reported a failure').slice(0, 200));
+  if (failed) throw reportedFailure(failed.message);
   const msg = choice && choice.message;
   if (!msg) throw new ProviderError('invalid', 'the provider sent no answer');
   const length = choice.finish_reason === 'length';

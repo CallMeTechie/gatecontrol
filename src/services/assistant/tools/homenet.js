@@ -72,7 +72,7 @@ module.exports = [
       const g = pickGateway(gateway, ctx);
       return {
         data: { Gateway: g.name, 'Adressvergabe (DHCP)': part(() => dhcpPart(g.id, ctx)), Notleitung: part(() => uplinkPart(g.id)), 'Haus-Failover': part(() => housePart(g.id, ctx)) },
-        label: { key: 'assistant.step.dhcp_and_backup_line', params: { gateway: g.name } },
+        label: { key: 'assistant.step.dhcp_and_backup_line', params: { gateway: g.shown } },
         sources: [{ kind: 'tool', target: { id: 'gateway_lte', objectId: g.id } }],
       };
     },

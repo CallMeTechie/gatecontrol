@@ -105,4 +105,9 @@ function suggestions(ctx, areas, lang) {
   return ids.slice(0, 4).map((id) => ({ id, text: text.t(lang, `assistant.q.${id}`) }));
 }
 
-module.exports = { PAGES, TARGETS, QUESTIONS, BY_PAGE, PLAIN, GATEWAY_TABS, needsGateway, resolve, context, label, suggestions };
+/** Is this one of the example questions, word for word? Then everybody can read it. */
+function isExample(question) {
+  return Object.keys(QUESTIONS).some((id) => ['de', 'en'].some((lang) => text.t(lang, `assistant.q.${id}`) === question));
+}
+
+module.exports = { isExample, PAGES, TARGETS, QUESTIONS, BY_PAGE, PLAIN, GATEWAY_TABS, needsGateway, resolve, context, label, suggestions };

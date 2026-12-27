@@ -58,6 +58,23 @@ function errorText(json, text) {
   return String(text || '').slice(0, 200);
 }
 
+const NO_CONNECTION = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH', 'UND_ERR_CONNECT_TIMEOUT', 'EPROTO',
+  'DEPTH_ZERO_SELF_SIGNED_CERT', 'SELF_SIGNED_CERT_IN_CHAIN', 'UNABLE_TO_VERIFY_LEAF_SIGNATURE', 'UNABLE_TO_GET_ISSUER_CERT', 'UNABLE_TO_GET_ISSUER_CERT_LOCALLY', 'HOSTNAME_MISMATCH']);
+
+/** Did the request not reach the provider: no connection, no trusted one (TLS), or only somebody who points elsewhere (never followed)? */
+function neverSent(cause) {
+  if (!cause) return false;
+  const code = String(cause.code || '');
+  return NO_CONNECTION.has(code) || /^(?:CERT_|ERR_TLS_CERT_|ERR_SSL_(?:WRONG_VERSION|UNSUPPORTED_PROTOCOL|SSLV3_ALERT_HANDSHAKE|TLSV1_ALERT_PROTOCOL|TLSV1_UNRECOGNIZED))/.test(code) || cause.message === 'unexpected redirect';
+}
+
+/** A failure the provider reports in an answer that is well formed otherwise. */
+function reportedFailure(message) {
+  const e = new ProviderError('server', String(message || 'the provider reported a failure').slice(0, 200));
+  e.reported = true;
+  return e;
+}
+
 /** The body of an answer, read piece by piece: past the limit the connection ends, the rest is never loaded. */
 async function readCapped(res, ctrl) {
   const chunks = [];
@@ -102,7 +119,7 @@ async function requestJson(o) {
     if (ctrl.signal.aborted) throw new ProviderError('timeout', 'the provider did not answer in time');
     const lost = new ProviderError('network', scrub(`provider not reachable: ${(e && e.cause && e.cause.code) || (e && e.message) || e}`, o.secrets));
     // no connection at all: nothing was asked, nothing costs
-    lost.unsent = ['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH', 'UND_ERR_CONNECT_TIMEOUT'].includes(e && e.cause && e.cause.code);
+    lost.unsent = neverSent(e && e.cause);
     throw lost;
   } finally {
     clearTimeout(timer);
@@ -136,4 +153,4 @@ function textOf(part) {
   return part.label ? `${part.label}:\n${part.text}` : part.text;
 }
 
-module.exports = { requestJson, readChat, count, base, scrub, textOf, ProviderError, testBase, testMode, RESPONSE_MAX_BYTES };
+module.exports = { requestJson, reportedFailure, readChat, count, base, scrub, textOf, ProviderError, testBase, testMode, RESPONSE_MAX_BYTES };

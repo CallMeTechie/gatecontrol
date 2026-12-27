@@ -19,7 +19,10 @@ Code: `src/services/assistant/` (Lauf, Werkzeuge, Ersetzen, Antwort, Verlauf, Ei
   befreit. **Namen ohne Konto** (Gäste, Kinder, Kontakte, „Annas Zimmer“) kennt GateControl nicht und ersetzt sie nicht;
   die Oberfläche sagt das (`assistant.sent.not_replaced`). Der
   KI-Dienst nimmt für `chat` nur Nachrichten an, die diese Stelle durchlaufen haben (`ERR_AI_UNSEALED`).
-- **Gespeicherte Texte gehen nie hinaus.** Meldungen, Mitteilungen und Protokolle liefern nur Art, Zeit und Zahlen, auch
+- **Ersetzt werden nur Werte, nie öffentlicher Text.** Systemanweisung, Werkzeugbeschreibungen, Beschriftungen, Seitennamen,
+  Beispielfragen, Namen und Hinweise von Plugins sowie alle Handbücher gehen so hinaus, wie sie jeder lesen kann. Sonst
+  verriete die Lücke in einem bekannten Satz, dass ein Konto „Kurz“ heißt.
+- **Gespeicherte Texte gehen nie hinaus.** Meldungen, Mitteilungen und Protokolle liefern nur Art, Zeit, Zahlen und feste Fehlerkennungen, auch
   für jede künftige Art (siehe „Freitext je Werkzeug“).
 - **Netzanfragen gibt es nur an den gewählten KI-Anbieter**, für Gespräch und Modellliste. Werkzeuge fragen kein Gateway und
   keine andere Adresse.
@@ -48,7 +51,7 @@ Fehlerantwort: `{ ok: false, code, error, field? }`. `error` ist übersetzt (`as
 | 409 | `busy` | die Person hat schon einen laufenden Lauf, `runId` nennt ihn |
 | 409 | `not_retryable` | „Noch einmal versuchen“ geht nur bei fehlgeschlagenen und abgebrochenen Läufen |
 | 429 | `rate_limit` | zu viele Fragen dieser Person in einer Stunde |
-| 402 | `budget` | das Limit des Assistenten ist erreicht |
+| 402 | `budget` | das Limit des Assistenten ist erreicht, oder der Rest reicht für keine Frage mehr |
 | 502 | `provider_error` | die Modellliste war nicht abrufbar |
 
 ### Feature-Erkennung
@@ -76,7 +79,9 @@ Fehlerantwort: `{ ok: false, code, error, field? }`. `error` ist übersetzt (`as
 
 `reason` ist bei `ready: false` einer der Codes `disabled`, `ai_off`, `no_provider`, `no_model`, `model_gone`, `budget`.
 Für die Karten aus K7: `budget` → „Limit ändern“ und „Handbuch öffnen“, `no_provider` → „Anbieter einrichten“
-(`/settings/ki`). `model_gone` erscheint hier nur, wenn die Modellliste gerade im Zwischenspeicher liegt.
+(`/settings/ki`). `budget` steht hier schon, wenn der
+Rest des Limits die erste Anfrage der kleinsten Frage nicht mehr deckt (`budget.assistant.level` kann dann noch `warn` oder
+`ok` sein). Bei OpenRouter gilt das nur, solange die Modellliste mit den Preisen im Zwischenspeicher liegt. `model_gone` erscheint hier nur, wenn die Modellliste gerade im Zwischenspeicher liegt.
 
 ### Zustand in der Seite
 
@@ -240,6 +245,7 @@ Beschriftung: `assistant.target.<id>`.
 }
 ```
 
+`question` ist hier wie überall die Frage, wie die Person sie geschrieben hat (Passwörter und Schlüssel als „[entfernt]“).
 `parts` ist der tatsächliche Wortlaut in der Reihenfolge des Sendens, `requests[].upTo` sagt, bis zu welchem Teil die
 jeweilige Anfrage reichte. `role`: `instructions`, `tools`, `history_question`, `history_answer`, `question` (mit dem
 Seitenkontext), `tool_call` (was die KI verlangt hat; `tool` ist hier und in `steps` `"unknown"`, wenn es das Werkzeug nicht gibt), `assistant` (Zwischentext der KI), `tool_result`. `via` nennt bei
@@ -360,7 +366,8 @@ höchste mögliche Preis als Zeile in `ai_requests` abgelegt (`outcome: "open"`;
 Denkstufe, Denk-Tokens zählen als Ausgabe) und nach der Antwort berichtigt. **Lieber zu viel als zu wenig:** Sagt niemand, was
 eine Anfrage gekostet hat (abgebrochen, Zeitlimit, Verbindung weg, Antwort ohne Angabe, Neustart), bleibt der höchste Preis
 stehen und gilt als geschätzt. Nennt der Anbieter bei einem Fehler Kosten oder Tokens, zählen sie. Nichts kostet nur, was vor
-jeder Arbeit abgewiesen wurde (keine Verbindung, 4xx, überlastet).
+jeder Arbeit abgewiesen wurde (keine Verbindung, kein gültiges TLS-Zertifikat, eine Weiterleitung, 4xx, überlastet). Meldet
+der Anbieter selbst einen Fehler (5xx oder eine Fehlerantwort) ohne Verbrauch, zählt höchstens die Eingabe.
 
 Mitteilungen einmal im Monat: `assistant_budget_warning` (80 %) und `assistant_budget_reached` (100 %), Zeile
 `assistant_budget` der Mitteilungen, getrennt von `ai_budget`.
@@ -403,7 +410,7 @@ Image (`.dockerignore` nimmt sie ausdrücklich auf), es wird nichts aus dem Inte
 | `vpn_devices` | `people` | `filter?` | Gerät, Besitzer, verbunden, letzter Kontakt, App veraltet | ja |
 | `routes_and_certificates` | `domains` | `filter?` | Domain, an/aus, Ziel-Gateway, Ablauf, Fehlerart | ja |
 | `notifications_recent` | `messages` | `days?`, `topic?` | Art, Zeit, Dringlichkeit, Anzahl, Gateway; **nie** Titel oder Text | ja |
-| `activity_and_errors` | `messages` | `days?`, `severity?` | Art, Zeit, Schwere, Häufigkeit, betroffenes Gateway, Gerät oder Domain; **nie** der Text | ja |
+| `activity_and_errors` | `messages` | `days?`, `severity?` | Art, Zeit, Schwere, Häufigkeit, betroffenes Gateway, Gerät oder Domain, feste Fehlerkennung; **nie** der Text | ja |
 | `plugins_status` | `messages` | – | Name, Version, Zustand, offene Einrichtungshinweise | ja |
 | `versions_and_updates` | `messages` | – | installiert, verfügbar, letzte Prüfung | nein |
 
@@ -414,13 +421,17 @@ oder der vom letzten Öffnen des Reiters „Funk“. Er liegt nur im Speicher: N
 keinen gibt.
 
 `filter` findet nur, was die KI schon sieht (Platzhalter, Gerätenamen). Ein echter Name oder eine Domain trifft nie, damit
-niemand Namen durch Probieren bestätigen kann. Namen von Objekten erscheinen nur, wenn ihr Bereich eingeschaltet ist, auch in
-`current_problems`, `activity_and_errors`, `notifications_recent` und `versions_and_updates`.
+niemand Namen durch Probieren bestätigen kann. Findet der Filter nichts, sagt das Ergebnis, dass das nicht „gibt es nicht“
+heißt und ohne Filter erneut abzufragen ist. Namen von Objekten erscheinen nur, wenn ihr Bereich eingeschaltet ist, auch in
+`current_problems`, `activity_and_errors`, `notifications_recent` und `versions_and_updates`. **Ausnahme:** Die Werkzeuge des
+Bereichs „Heimnetz“ (`dhcp_and_backup_line`, `dns_filter_status`) nennen das Gateway auch bei ausgeschaltetem Bereich „Gateways“,
+weil ihre Angaben ohne es nichts bedeuten.
 
 ### Freitext je Werkzeug
 
-Was ein Werkzeug an Text weiterreicht, den nicht GateControl selbst geschrieben hat, und woher er stammt. Alles davon läuft
-durch das Ersetzen, bevor es gekürzt oder zusammengesetzt wird.
+Was ein Werkzeug an Text weiterreicht, den nicht GateControl selbst geschrieben hat, und woher er stammt. Eingaben von
+Personen und Geräten laufen durch das Ersetzen, bevor sie gekürzt oder in den festen Text des Werkzeugs gesetzt werden. Text aus
+Paketen von Plugins ist öffentlich und für alle gleich, er bleibt unverändert.
 
 | Werkzeug | Text von anderen | Herkunft |
 |---|---|---|
@@ -441,15 +452,17 @@ Plugins, des Zugriffsprotokolls und der Sitzungen, `last_error` der Zertifikate,
 Herstellerangaben fremder Geräte.
 
 Eine feste Liste (`tools/events.js`) sagt, welche Ereignisse mit eigenen Worten von GateControl (`push.type.<art>`) und dem Namen
-des Objekts beschrieben werden. **Jede andere Art, auch jede neue, ist nur ihre Kennung, Zeit und Zahl.** Fehler im
-Serverprotokoll erscheinen nur mit bekannter Kennung (`lg.code.<kennung>.title`, `ERR_…`, `E…`), der Rest als Zahl.
+des Objekts beschrieben werden (fehlt dort ein Text: `assistant.event.<art>`). Bei diesen Ereignissen wird der gespeicherte Text nach einer
+festen Fehlerkennung durchsucht (`CAUSES`: `ENOSPC`, `ECONNREFUSED`, `ETIMEDOUT` …) und nur diese genannt. **Jede andere Art, auch jede neue, ist nur ihre Kennung, Zeit und Zahl.** Fehler im
+Serverprotokoll erscheinen nur mit bekannter Kennung (`lg.code.<kennung>.title` oder dieselbe feste Liste), der Rest als Zahl.
 
 Immer gesperrt (`never`, ohne Schalter): Tresor, Mails, Chats, Standorte, Kamerabilder, Schlüssel und Tokens.
 
 ## Ersetzen
 
-`src/services/assistant/redact.js`, letzte Stelle vor dem Anbieter, angewandt auf Frage, Seitenkontext, Verlauf,
-Werkzeugergebnisse, Handbuch und die Systemanweisung.
+`src/services/assistant/redact.js`, letzte Stelle vor dem Anbieter, angewandt auf jeden veränderlichen Wert: Frage,
+Verlauf, Namen im Seitenkontext und die Werte in Werkzeugergebnissen. Um die Werte herum wird nur noch nach der Form von
+Schlüsseln und Adressen gesucht, nie nach etwas, das dieses GateControl kennt.
 
 | Was | Platzhalter |
 |---|---|
@@ -459,20 +472,22 @@ Werkzeugergebnisse, Handbuch und die Systemanweisung.
 | MAC-Adressen, auch 8 Byte (Zigbee), mit jedem Trennzeichen oder ohne | `[MAC-n]` |
 | Domains: alle von GateControl bekannten als Zeichenkette an jeder Stelle, dazu alles, was wie eine aussieht | `[Domain-n]` |
 | Namen von Geräten, Räumen und Gateways, nur mit `replaceDeviceNames` | `[Gerät-n]` |
-| Schlüssel, Tokens, PEM-Blöcke; nach „Passwort:“, „WLAN-Schlüssel:“, „key=“ und ähnlichen Wörtern der Rest der Zeile | `[entfernt]`, ohne Zuordnung |
+| Schlüssel, Tokens, PEM-Blöcke; nach „Passwort:“, „WLAN-Schlüssel:“, „key=“ und ähnlichen Wörtern (auch „Passwort (neu):“, „pass=“) der Rest der Zeile, ist er leer die nächste; „Passwort hunter2“ | `[entfernt]`, ohne Zuordnung |
 
 - **Im Zweifel zu viel.** Kandidaten werden großzügig gesucht, ohne auf das Zeichen davor oder danach zu achten, und erst dann
   auf das zugeschnitten, was sie sind.
 - Vorher bekommt der Text eine Form: Vollbreite-Zeichen werden normal, unsichtbare Zeichen verschwinden, `example[.]org` wird
   `example.org`.
 - Erst ersetzen, dann kürzen, nie mitten durch einen Platzhalter.
+- Folgt auf das Wort eine ganze Frage („Schlüssel: Wie erneuere ich den?“, ab drei Wörtern, ohne Ziffern), bleibt sie stehen.
+- Eine Version in einem Versionsfeld ist keine Adresse, auch mit vier Zahlen. In freiem Text wird sie ersetzt.
+- Antworten der KI im Verlauf: Ersetzt werden nur Namen von Konten, die es damals noch nicht gab. Alles andere sind ihre eigenen Wörter.
 - Personenfelder der Werkzeuge gehen über die Kontonummer, nicht über die Textsuche.
 - Derselbe Wert bekommt im ganzen Gespräch denselben Platzhalter, auch nach einem Anbieterwechsel.
 - Ein eingetippter Platzhalter („[Person-1]“) wird zu „(Person 1)“ und zeigt auf niemanden.
-- Im Handbuch, das für alle gleich ist, bleiben Beispieladressen von Webseiten und Abschnittsnummern stehen; bekannte Domains und
-  Namen werden auch dort ersetzt. Gesucht wird mit dem Platzhalter, nie mit dem echten Namen.
-- Rückersetzt wird nur für die Anzeige. Gespeichert wird der ersetzte Wortlaut und getrennt davon die Zuordnung, beides
-  verschlüsselt.
+- In den Handbüchern wird nichts ersetzt. Gesucht wird mit dem Platzhalter, nie mit dem echten Namen.
+- Rückersetzt wird nur für die Anzeige der Antwort. Gespeichert werden der gesendete Wortlaut, die Frage im Original (ohne
+  Passwörter und Schlüssel) und die Zuordnung, alles verschlüsselt. Das Original sieht nur die Person selbst.
 - Steckt ein Name in einem Wort, das GateControl selbst benutzt („Benutzer“ bei einem Ben), bleibt das Wort. Namen aus zwei
   Buchstaben werden nur als ganzes Wort ersetzt, in Schriften ohne Groß- und Kleinschreibung jeder Name überall.
 - Allgemeine Rollenwörter als Anmeldename (`admin`, `administrator`, `root`) werden nicht ersetzt: Sie nennen keine Person und

@@ -8,7 +8,7 @@
 // models take function calls only there. Stateless (store: false): every
 // output item goes back unchanged, the encrypted reasoning items included.
 
-const { requestJson, readChat, count, base, textOf, ProviderError } = require('./http');
+const { requestJson, reportedFailure, readChat, count, base, textOf, ProviderError } = require('./http');
 const schemaLib = require('../schema');
 const efforts = require('./efforts');
 
@@ -99,7 +99,7 @@ function chatUsage(j) {
 }
 
 function readRound(j, o) {
-  if (j.status === 'failed') throw new ProviderError('server', String((j.error && j.error.message) || 'the provider reported a failure').slice(0, 200));
+  if (j.status === 'failed') throw reportedFailure(j.error && j.error.message);
   const out = Array.isArray(j.output) ? j.output : [];
   let text = '';
   let refused = false;

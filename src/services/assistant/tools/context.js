@@ -2,9 +2,11 @@
 
 // What a tool gets to work with. Everything it hands on that somebody else wrote
 // is replaced here first — by the one Redactor of the conversation — and only then
-// cut or put together (docs/feature-ki-assistent.md "Ersetzen").
+// cut or put into the fixed text of the tool. Nothing replaces the finished result
+// again: a label is public, a gap in it would tell the name behind it (docs/feature-ki-assistent.md "Ersetzen").
 
 const { cut } = require('../redact');
+const { version } = require('./common');
 
 module.exports = function toolContext(redactor, { lang, areas, now = Date.now() }) {
   return {
@@ -14,12 +16,14 @@ module.exports = function toolContext(redactor, { lang, areas, now = Date.now() 
     /** An account by its number — whatever its name looks like. */
     person: (id) => redactor.person(id),
     /** Any other text; max: cut after the replacing. */
-    text: (v, max, opts) => { const t = redactor.part(v, opts); return max ? cut(t, max) : t; },
+    text: (v, max) => { const t = redactor.part(v); return max ? cut(t, max) : t; },
+    /** Public text, the same in every GateControl (package of a plugin, handbook): it is not replaced, a gap would tell a name. */
+    fixed: (v, max) => { const t = redactor.fixed(v); return max ? cut(t, max) : t; },
+    /** A version from a field for versions: four numbers are no address there. */
+    version: (v) => redactor.plain(version(v)),
     /** Does a row fit the filter of the model? Compared is what the model may see: it finds a placeholder, it cannot test a name. */
     fits: (filter, parts) => redactor.looking(() => redactor.matcher(filter)(() => parts().join(' '))),
     /** The real words, for the label of a step only: the person reads it, the model does not. */
     restore: (v) => redactor.restore(v),
-    /** The whole result once more, before it is cut to its length. */
-    mask: (v, own) => redactor.text(v, { own }),
   };
 };

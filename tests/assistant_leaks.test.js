@@ -180,10 +180,36 @@ describe('6 — the limit counts what may have been spent', () => {
     stub.script('anthropic', { raw: { content: [{ type: 'text', text: 'Ja.' }], stop_reason: 'end_turn', usage: { input_tokens: 5 } } });
     await ask('Halbe Angabe?');
     assert.ok(booked().c > 1e6 && booked().e === 1, 'an answer without its output counted');
-    stub.script('anthropic', { status: 500 });
-    await ask('500?');
-    assert.ok(booked().c > 1e6);
     for (const status of [401, 429, 529]) { stub.script('anthropic', { status }); await ask('Weg?'); assert.deepEqual([booked().c, booked().e], [0, 0], String(status)); }
+  });
+
+  it('a failure the provider reports costs the input at most; no trusted connection and a redirect cost nothing', async () => {
+    stub.script('anthropic', { text: 'Ja.', delayMs: 300 });
+    const { run } = (await post(`${A}/runs`, { question: 'Voll?' }).expect(202)).body;
+    await sleep(60);
+    const full = booked();
+    assert.equal(full.outcome, 'open');
+    await settled(run.id);
+    for (const status of [500, 502, 504]) { stub.script('anthropic', { status }); await ask('Kaputt?'); assert.ok(booked().c > 0 && booked().c < full.c / 4 && booked().e === 1, `${status}: ${booked().c} of ${full.c}`); }
+    const real = global.fetch;
+    try {
+      for (const cause of [{ code: 'DEPTH_ZERO_SELF_SIGNED_CERT' }, { code: 'CERT_HAS_EXPIRED' }, { code: 'ERR_TLS_CERT_ALTNAME_INVALID' }, { message: 'unexpected redirect' }]) {
+        global.fetch = async () => { throw Object.assign(new TypeError('fetch failed'), { cause }); };
+        await ask('Verbindung?');
+        assert.deepEqual([booked().c, booked().e], [0, 0], JSON.stringify(cause));
+      }
+      global.fetch = async () => { throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNRESET' } }); };
+      await ask('Abriss?');
+      assert.ok(booked().c >= full.c * 0.9, 'broken off after sending: the highest price');
+    } finally { global.fetch = real; }
+    // a real redirect of a real server, never followed
+    const http = require('node:http');
+    const server = http.createServer((q, s) => { s.writeHead(307, { location: `${stub.base}/anthropic/v1/messages` }); s.end(); });
+    await new Promise((r) => { server.listen(0, '127.0.0.1', r); });
+    const base = ai._testBase.anthropic;
+    stub.reset();
+    try { ai._testBase.anthropic = `http://127.0.0.1:${server.address().port}`; await ask('Woanders?'); } finally { ai._testBase.anthropic = base; server.close(); server.closeAllConnections(); }
+    assert.deepEqual([booked().c, stub.calls.length], [0, 0]);
   });
 
   it('the server goes down in the middle: the row stays with its price', async () => {
@@ -195,13 +221,53 @@ describe('6 — the limit counts what may have been spent', () => {
   });
 });
 
+describe('N1, N3 — accounts called like everyday words', () => {
+  it('instruction, frame, page and example questions are what everybody can read; the person sees their own words', async () => {
+    const prompt = require('../src/services/assistant/prompt');
+    const ids = [user('kurz1', 'An Kurz'), user('seite1', 'Frage Seite'), user('ben1', 'Ben Berg'), user('warum1', 'Warum Probleme')];
+    try {
+      stub.script('anthropic', { calls: [{ name: 'handbook_read', args: { book: 'guide', section: '05.zigbee-diagnose' } }] }, { text: 'Es ist kurz an.' });
+      const run = await ask('Bitte zwei Farben anzeigen, Ben fragt', { context: { page: 'plugins' } });
+      const first = stub.calls[0].body;
+      assert.equal(first.system[0].text, prompt.system({ lang: 'de', maxSteps: 8 }));
+      assert.match(first.messages[0].content[0].text, /^Jetzt: [\d: -]+\nOffene Seite: Plugins\nFrage: Bitte zwei Far\[Person-\d+\] anzeigen, \[Person-\d+\] fragt$/);
+      const book = require('../src/services/assistant/handbook').read('guide', '05.zigbee-diagnose', 'de', { maxChars: 40000 });
+      const got = stub.calls[1].body.messages.at(-1).content[0].content;
+      assert.ok(got.includes(book.text.slice(0, 1500).replace(/</g, '‹').replace(/>/g, '›')), got.slice(0, 600));
+      assert.equal(run.question, 'Bitte zwei Farben anzeigen, Ben fragt');
+      const sent = (await agent.get(`${A}/runs/${run.id}/sent`).expect(200)).body;
+      assert.equal(sent.question, 'Bitte zwei Farben anzeigen, Ben fragt');
+      assert.match(sent.parts.find((p) => p.role === 'question').text, /Far\[Person-\d+\] anzeigen/);
+      const conv = (await agent.get(`${A}/conversations/${run.conversationId}`).expect(200)).body.conversation;
+      assert.equal(conv.title, 'Bitte zwei Farben anzeigen, Ben fragt');
+      // the words of the model stay in the history, an example question is public
+      stub.reset();
+      stub.script('anthropic', { text: 'Ja.' });
+      await ask('Gibt es gerade Probleme?', { conversationId: run.conversationId });
+      const m = stub.calls[0].body.messages.map((x) => (typeof x.content === 'string' ? x.content : x.content[0].text));
+      assert.match(m[0], /zwei Far\[Person-\d+\] anzeigen/);
+      assert.equal(m[1], 'Es ist kurz an.');
+      assert.match(m[2], /Frage: Gibt es gerade Probleme\?$/);
+    } finally { for (const id of ids) db.prepare('DELETE FROM users WHERE id = ?').run(id); }
+  });
+
+  it('a repeated question is the one that was asked; passwords are not kept', async () => {
+    stub.script('anthropic', { status: 400 });
+    const run = await ask('Ultimativ [Person-1], Passwort (neu): hunter2');
+    assert.equal(run.question, 'Ultimativ [Person-1], Passwort (neu): [entfernt]');
+    stub.script('anthropic', { text: 'Ja.' });
+    const again = await settled((await post(`${A}/runs/${run.id}/retry`).expect(202)).body.run.id);
+    assert.equal(again.question, run.question);
+  });
+});
+
 describe('8 — small ones', () => {
   it('a typed placeholder points at nobody', async () => {
     db.prepare("UPDATE users SET display_name = 'Kim Muster' WHERE id = ?").run(adminId);
     stub.script('anthropic', { text: 'Ja.' });
     const run = await ask('Mein Platzhalter [Person-1] und Kim Muster');
     assert.match(stub.wire(), /Mein Platzhalter \(Person 1\) und \[Person-\d+\]/);
-    assert.equal(run.question, 'Mein Platzhalter (Person 1) und Kim Muster');
+    assert.equal(run.question, 'Mein Platzhalter [Person-1] und Kim Muster', 'the person sees their own words');
   });
 
   it('the handbook: section numbers stay usable, a name is not searched for', async () => {
@@ -232,8 +298,8 @@ describe('8 — small ones', () => {
   });
 
   it('a filter cannot test a name', async () => {
-    for (const f of ['gross', 'großmann', 'jo']) assert.match(await look({ name: 'vpn_devices', args: { filter: f } }), /keine gefunden/, f);
-    assert.match(await look({ name: 'routes_and_certificates', args: { filter: 'kunde' } }), /Weiterleitungen: keine/);
+    for (const f of ['gross', 'großmann', 'jo']) assert.match(await look({ name: 'vpn_devices', args: { filter: f } }), /Mit diesem Filter nichts gefunden/, f);
+    assert.match(await look({ name: 'routes_and_certificates', args: { filter: 'kunde' } }), /Weiterleitungen: Mit diesem Filter nichts gefunden/);
   });
 
   it('an endless answer of a provider is cut off while it is read', async () => {

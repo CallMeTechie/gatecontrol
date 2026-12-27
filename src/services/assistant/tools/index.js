@@ -8,7 +8,7 @@
 //   foreignText  the result may hold text other people or devices wrote
 //   input        a schema of the subset in services/ai/schema.js; anything else in the arguments is dropped
 //   run(args, ctx) → { data, body?, label?, sources?, foreignText?, own? }
-//                body: text of several lines after the data; own: static text of GateControl (redact.js)
+//                body: text of several lines after the data; own: nothing but public text (redact.js)
 // Later stages add entries with another level and their own gate; nothing here
 // decides from the text of the model.
 //
@@ -89,14 +89,13 @@ function check(name, args, areas, tools = TOOLS) {
 }
 
 /**
- * Run one call. ctx: tools/context.js; its mask() replaces whatever is left in the whole
- * result, only then it is cut.
- * → { text, own, label: { key, params }, sources: [{ kind, title, at, target?, handbook? }], foreignText }
+ * Run one call. ctx: tools/context.js.
+ * → { text (values still marked, redact.js), own, label: { key, params }, sources: [{ kind, title, at, target?, handbook? }], foreignText }
  */
 async function run(name, rawArgs, ctx, tools = TOOLS) {
   const { tool, args } = check(name, rawArgs, ctx.areas, tools);
   const r = await tool.run(args, ctx);
-  const whole = ctx.mask(render(r.data).trim() + (r.body ? `\nText:\n${r.body}` : ''), r.own === true);
+  const whole = render(r.data).trim() + (r.body ? `\nText:\n${r.body}` : '');
   const text = whole.length > RESULT_MAX ? `${cut(whole, RESULT_MAX)}\n… (gekürzt)` : whole;
   return { text, own: r.own === true, label: r.label || { key: `assistant.step.${tool.name}` }, sources: r.sources || null, foreignText: tool.foreignText || r.foreignText === true };
 }

@@ -67,6 +67,37 @@ describe('replacing', () => {
     assert.ok(!JSON.stringify(r.toJSON()).includes('geheim'), 'not even in the mapping');
   });
 
+  it('spellings of passwords; a whole question after the word stays readable', () => {
+    const r = make();
+    for (const s of ['pass=hunter2', 'Pass: hunter2', 'Passwort hunter2', 'Passwort (neu): hunter2', 'Passwort:\nhunter2', 'Passwort:\n\n  hunter2', 'Passwort für das WLAN: hunter2', 'PIN 4711hunter2', 'Token hunter2x', 'key: hunter2 wie geht das?', 'Passwort: Wie hunter2?']) {
+      const out = r.text(s);
+      assert.ok(!out.includes('hunter2') && out.includes(REMOVED), `${s} → ${out}`);
+    }
+    for (const s of ['Schlüssel: Wie erneuere ich den?', 'Wie ändere ich mein Passwort?', 'Mein Passwort ist abgelaufen', 'Passwort zurücksetzen', 'Bypass: aus', 'Der Pass ist weg']) assert.equal(r.text(s), s);
+  });
+
+  it('one MAC, one placeholder, with a label or without', () => {
+    const r = make();
+    assert.equal(r.text('MAC:aa:bb:cc:dd:ee:ff aa:bb:cc:dd:ee:ff mac-aa-bb-cc-dd-ee-ff MAC_AA_BB_CC_DD_EE_FF'), 'MAC:[MAC-1] [MAC-1] mac-[MAC-1] MAC_[MAC-1]');
+    assert.equal(r.text('MAC:00:15:8d:00:01:02:03:04 00:15:8d:00:01:02:03:04'), 'MAC:[MAC-2] [MAC-2]');
+    assert.ok(!/bb.cc/i.test(r.text('ramAC:bb:cc:dd:ee:ff, xAC:15:8d:00:01:02:03:04')));
+  });
+
+  it('fixed text goes out as it is, whatever the accounts are called', () => {
+    const r = new Redactor(null, { known: { users: [{ id: 1, username: 'kurz', display_name: 'An Kurz' }], domains: ['gc.internal'], devices: ['Router'] }, replaceDeviceNames: true });
+    const s = 'Erwähne sie kurz, setze ans Ende den Router von gc.internal.';
+    assert.equal(r.system(s).text, s);
+    assert.equal(r.fixed(s), s);
+    assert.equal(r.message({ role: 'user', text: `Seite: kurz an\nFrage: ${r.part('An Kurz am Router')}` }).text, 'Seite: kurz an\nFrage: [Person-1] am [Gerät-1]');
+  });
+
+  it('an answer in the history: the words of the model stay, an account made later goes', () => {
+    const r = new Redactor(null, { known: { users: [{ id: 1, username: 'x1', display_name: 'Kurz' }], domains: [], devices: [] } });
+    const then = r.knownNames();
+    r.refresh({ users: [{ id: 1, username: 'x1', display_name: 'Kurz' }, { id: 2, username: 'x2', display_name: 'Lena' }], domains: [], devices: [] });
+    assert.equal(r.show(r.answerAgain('Das ist kurz weg, Lena fragt.', then)), 'Das ist kurz weg, [Person-1] fragt.');
+  });
+
   it('stays the same over messages, after storing, and when done twice', () => {
     const r = make();
     const a = r.text('Kim an 198.51.100.24 bei cloud.example.com');

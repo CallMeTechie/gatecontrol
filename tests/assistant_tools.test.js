@@ -30,16 +30,16 @@ function fill(table, given) {
 
 const SECRETS = ['CANARY', 'PRIVKEY', '198.51.100', '203.0.113', '192.168.77', '10.8.0.', 'aa:bb:cc', '00:15:8d', '2001:db8', 'geheim', 'gc_', 'BEGIN '];
 /** The real context with a redactor of its own; what it replaced is put back for reading. */
-function makeContext(areas = AREAS, lang = 'de') {
+function makeContext(areas = AREAS, lang = 'de', opts = {}) {
   const { Redactor } = require('../src/services/assistant/redact');
-  const redactor = new Redactor(null);
+  const redactor = new Redactor(null, opts);
   return Object.assign(require('../src/services/assistant/tools/context')(redactor, { lang, areas }), { redactor });
 }
 async function run(name, args = {}, areas = AREAS) {
   context = makeContext(areas);
   const r = await tools.run(name, args, context);
-  r.sent = r.text;
-  r.text = context.redactor.restore(r.text);
+  r.sent = context.redactor.message({ role: 'tool', results: [{ ...r, id: 'x', name }] }).results[0].text;
+  r.text = context.redactor.restore(r.sent);
   assert.ok(!/Kim|Muster|cloud\.example/i.test(r.sent), r.sent);
   for (const s of SECRETS) assert.ok(!r.text.toLowerCase().includes(s.toLowerCase()), `${name}: ${s} in\n${r.text}`);
   return r;
@@ -154,13 +154,13 @@ describe('field selection', () => {
     const r = await run('vpn_devices');
     assert.deepEqual(labels(r.text), ['App-Version', 'Besitzer', 'Gerät', 'Geräte', 'Letzter Kontakt', 'Zustand', 'eingeschaltet']);
     assert.match(r.text, /Gerät: Laptop\s+Besitzer: Kim Muster\s+eingeschaltet: ja\s+Zustand: getrennt/);
-    assert.match((await run('vpn_devices', { filter: 'niemand-so' })).text, /keine gefunden/);
+    assert.match((await run('vpn_devices', { filter: 'niemand-so' })).text, /ohne filter erneut abfragen/);
     // a name cannot be tested, a placeholder that was handed out can be found
-    assert.match((await run('vpn_devices', { filter: 'kim' })).text, /keine gefunden/);
+    assert.match((await run('vpn_devices', { filter: 'kim' })).text, /ohne filter erneut abfragen/);
     const ctx = makeContext();
     await tools.run('vpn_devices', {}, ctx);
     assert.match((await tools.run('vpn_devices', { filter: '[Person-1]' }, ctx)).text, /Gerät: Laptop/);
-    assert.match((await tools.run('routes_and_certificates', { filter: 'cloud' }, ctx)).text, /Weiterleitungen: keine/);
+    assert.match((await tools.run('routes_and_certificates', { filter: 'cloud' }, ctx)).text, /Weiterleitungen: Mit diesem Filter nichts gefunden/);
   });
 
   it('routes_and_certificates', async () => {
@@ -244,5 +244,66 @@ describe('only reading', () => {
     assert.deepEqual(opened, []);
     assert.deepEqual(COUNTS(), before);
     assert.equal(asked.length, n, 'and asks no gateway');
+  });
+});
+
+describe('only values are replaced, never the public text around them', () => {
+  const argsOf = (t) => ({ handbook_search: { query: 'Zigbee Kanal' }, handbook_read: { book: 'guide', section: '05.zigbee-diagnose' } }[t.name] || (t.input.properties.gateway ? { gateway: gw } : {}));
+  const isValue = (w) => /zuhause|werkstatt|laptop|deckenlampe|flur/i.test(w) || ['zuhause', 'werkstatt', 'laptop', 'deckenlampe', 'flur', 'cloud.example.com'].some((v) => v.includes(w.toLowerCase())); // in the values of this test
+  async function everything(known, replaceDeviceNames) {
+    const ctx = makeContext({ ...AREAS, people: true }, 'de', { known, replaceDeviceNames });
+    const out = {};
+    for (const t of tools.TOOLS.values()) out[t.name] = ctx.redactor.message({ role: 'tool', results: [{ ...await tools.run(t.name, argsOf(t), ctx), id: 'x', name: t.name }] }).results[0].text.replace(/\d+/g, '0');
+    return out;
+  }
+
+  it('accounts and devices called like every word of the results change nothing (14 tools)', async () => {
+    const base = { users: [{ id: uid, username: 'qqxx', display_name: 'Qqxx Zzyy' }], domains: ['cloud.example.com'], devices: [] };
+    for (const devices of [false, true]) {
+      const plain = await everything(base, devices);
+      assert.equal(Object.keys(plain).length, 14);
+      const words = [...new Set(Object.values(plain).join(' ').replace(/\[[^\]]*\]/g, ' ').match(/[\p{L}]{2,}/gu))].filter((w) => !isValue(w));
+      assert.ok(words.length > 300 && words.includes('ja') && words.includes('Router') && words.includes('Gerät'), String(words.length));
+      const users = [...base.users, ...words.map((w, i) => ({ id: 1000 + i, username: `konto${i}qq`, display_name: w }))];
+      const got = await everything({ ...base, users, devices: devices ? words : [] }, devices);
+      for (const [name, text] of Object.entries(plain)) assert.equal(got[name], text, name);
+    }
+  });
+
+  it('names and notices of a plugin come from its package: the same for all', async () => {
+    const registry = require('../src/services/plugins');
+    const real = registry.list;
+    registry.list = () => [{ id: 'x', name: 'Kalender', version: '1.2.0', status: 'running', notices: [{ title: 'Kalender kurz neu starten' }] }];
+    try {
+      const ctx = makeContext(AREAS, 'de', { known: { users: [{ id: 5, username: 'k', display_name: 'Kurz Kalender' }], domains: [], devices: [] } });
+      const r = await tools.run('plugins_status', {}, ctx);
+      assert.match(ctx.redactor.show(r.text), /Name: Kalender[\s\S]*Kalender kurz neu starten/);
+    } finally { registry.list = real; }
+  });
+});
+
+describe('fields', () => {
+  it('a version of four numbers in a version field is no address; in a text it is', async () => {
+    const before = db.prepare('SELECT last_health FROM gateway_meta WHERE peer_id = ?').get(gw).last_health;
+    db.prepare('UPDATE gateway_meta SET last_health = ? WHERE peer_id = ?').run(before.replace('1.68.0', '2.28.1.0'), gw);
+    try { assert.match((await run('gateways_list')).sent, /Version: 2\.28\.1\.0/); } finally { db.prepare('UPDATE gateway_meta SET last_health = ? WHERE peer_id = ?').run(before, gw); }
+    assert.ok(!makeContext().redactor.text('Version 2.28.1.0').includes('2.28.1.0'));
+  });
+
+  it('a cause from the fixed list is passed on for listed events, nothing else of the text', async () => {
+    const add = (type, m, d) => db.prepare("INSERT INTO activity_log (event_type, message, details, source, severity) VALUES (?, ?, ?, 'system', 'error')").run(type, m, JSON.stringify(d || {}));
+    add('autobackup_failed', 'CANARY ENOSPC: no space left on CANARY-disk');
+    add('route_down', 'CANARY', { routeId: 1, error: 'connect ECONNREFUSED 198.51.100.7:443' });
+    add('plugin_notice', 'CANARY ETIMEDOUT');
+    add('storage_target_unreachable', 'CANARY EGEHEIM MYETIMEDOUTX');
+    const r = await run('activity_and_errors');
+    assert.match(r.text, /Fehlerkennung: ENOSPC/);
+    assert.match(r.text, /Fehlerkennung: ECONNREFUSED/);
+    assert.ok(!/ETIMEDOUT|EGEHEIM|198\.51/.test(r.text), r.text);
+  });
+
+  it('every listed event has words in both languages', () => {
+    const { EVENTS } = require('../src/services/assistant/tools/events');
+    for (const lang of ['de', 'en']) { const t = require(`../src/i18n/${lang}.json`); for (const e of Object.keys(EVENTS)) assert.ok(t[`push.type.${e}`] || t[`assistant.event.${e}`], `${lang} ${e}`); }
   });
 });

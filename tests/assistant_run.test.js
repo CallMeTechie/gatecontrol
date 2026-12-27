@@ -321,7 +321,7 @@ describe('what leaves the server', () => {
     const wire = stub.wire();
     for (const bad of ['Kim', 'kim@', '198.51.100.24', 'vpn.example.com', 'geheim123', '10.8.0.77', 'PSKSECRET', 'c2VjcmV0']) assert.ok(!wire.includes(bad), bad);
     assert.ok(wire.includes('[Person-1]sLaptop'));
-    assert.match(run.question, /Laptop von Kim Muster seit gestern.*kim@example\.com, 198\.51\.100\.24, vpn\.example\.com, Passwort: \[entfernt\]/);
+    assert.match(run.question, /Laptop von Kim seit gestern.*kim@example\.com, 198\.51\.100\.24, vpn\.example\.com, Passwort: \[entfernt\]/);
     assert.match(run.answer.text, /Laptop von Kim Muster ist getrennt\. Siehe vpn\.example\.com und 198\.51\.100\.24/);
     const sent = (await agent.get(`${A}/runs/${run.id}/sent`).expect(200)).body;
     assert.deepEqual(sent.requests.map((r) => [r.provider, r.model, r.effort, r.outcome, r.opaque]), [['anthropic', 'model-b', 'medium', 'ok', true], ['anthropic', 'model-b', 'medium', 'ok', false]]);
@@ -563,8 +563,8 @@ describe('two pots', () => {
 
   it('a limit of zero: no paid request, a free model answers', async () => {
     await settingsPut({ limitCents: 0 });
-    const run = await ask('Paid?');
-    assert.deepEqual([run.error.code, run.error.action], ['budget', 'limit']);
+    assert.equal((await post(`${A}/runs`, { question: 'Paid?' }).expect(402)).body.code, 'budget');
+    assert.equal((await agent.get(A).expect(200)).body.reason, 'budget');
     assert.equal(stub.calls.length, 0);
     await use('openrouter', 'vendor/free');
     stub.script('openrouter', { raw: { choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: 'Gern.' } }], usage: { prompt_tokens: 1, completion_tokens: 1, cost: 0 } } });
@@ -578,8 +578,10 @@ describe('two pots', () => {
   it('reserves the answer room of the depth', async () => {
     // 1.10 € left: enough for "low" (8000 tokens), not for "max" (32000) at the high default prices
     await settingsPut({ limitCents: 110, effort: 'max' });
-    assert.equal((await ask('Tief?')).error.code, 'budget');
+    assert.equal((await agent.get(A).expect(200)).body.reason, 'budget', 'said before somebody asks');
+    assert.equal((await post(`${A}/runs`, { question: 'Tief?' }).expect(402)).body.code, 'budget');
     await settingsPut({ effort: 'low' });
+    assert.equal((await agent.get(A).expect(200)).body.reason, null);
     stub.script('anthropic', { text: 'Ja.' });
     assert.equal((await ask('Kurz?')).state, 'done');
     assert.equal(stub.calls[0].body.max_tokens, 8000);
