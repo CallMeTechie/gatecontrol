@@ -75,6 +75,7 @@
       ? [switchRow('as-s-strict-on', s.openrouterStrict, t('assistant.ui.set.strict'), t('assistant.ui.set.strict_hint'), (on) => ({ openrouterStrict: on }))] : []);
     fillRows($('as-s-areas'), (d.areas || []).map((a) => switchRow('as-area-' + a.id, a.on, a.label, a.hint, (on) => ({ areas: { [a.id]: on } }), { locked: a.locked })));
     fillRows($('as-s-names'), [switchRow('as-s-dev', s.replaceDeviceNames, t('assistant.ui.set.names'), t('assistant.ui.set.names_hint'), (on) => ({ replaceDeviceNames: on }))]);
+    $('as-s-not').textContent = UI.notReplaced();
     const never = $('as-s-never');
     clear(never);
     (d.never || []).forEach((n) => never.appendChild(el('li', { class: 'pgx-pill', text: n.label })));

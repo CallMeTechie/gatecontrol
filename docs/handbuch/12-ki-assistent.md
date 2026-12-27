@@ -88,15 +88,21 @@ Modellen findet sich dann niemand, und du bekommst eine Fehlermeldung.
 
 Aus „Laptop von Kim“ wird zum Beispiel „Laptop von [Person-1]“. In der Antwort
 setzt dein Server die richtigen Namen wieder ein. Schlüssel, Tokens und
-Kennwörter werden ganz entfernt.
+Kennwörter werden ganz entfernt. Trag sie trotzdem nie in eine Frage ein.
 
 **Trotzdem übertragen werden:**
 
 - der übrige Text deiner Frage,
 - Namen von Geräten, Räumen und Gateways. Das schaltest du mit **„Auch
   Gerätenamen ersetzen“** ab. Die Antworten werden dadurch ungenauer,
-- Uhrzeiten, Zustände und Versionen,
-- Namen, die GateControl nicht kennt, etwa von Nachbarn.
+- Uhrzeiten, Zustände und Versionen.
+
+> **Wichtig:** Namen von Menschen **ohne GateControl-Konto** kennt GateControl
+> nicht und ersetzt sie nicht. Das gilt zum Beispiel für Gäste, Kinder oder ein
+> Gerät namens „Annas Zimmer“.
+
+Meldungen, Mitteilungen und Protokolle gehen nie im Wortlaut hinaus, nur Art,
+Zeit und Anzahl.
 
 Das Ersetzen schützt, macht die Daten aber nicht anonym. Was der Anbieter
 speichert, regelt dein Vertrag mit ihm.
@@ -125,6 +131,8 @@ Der Anbieter berechnet jede Frage. GateControl zählt mit und stoppt beim
 - Bei 0 € antworten nur kostenlose Modelle.
 - Steht „geschätzt“ dabei, kennt GateControl den genauen Preis nicht. Maßgeblich
   ist die Rechnung des Anbieters.
+- Auch eine abgebrochene oder gescheiterte Frage kann etwas kosten. Sagt der
+  Anbieter nicht wie viel, zählt GateControl den höchstmöglichen Betrag.
 
 **Sparen:** kleineres Modell, niedrigerer Effort, für ein neues Thema ein neues
 Gespräch.

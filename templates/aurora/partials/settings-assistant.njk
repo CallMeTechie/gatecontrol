@@ -48,7 +48,10 @@
     <section class="pgx-card stx-card" aria-labelledby="as-c-privacy">
       <div class="stx-ch"><h3 class="stx-ct stx-ct-sm" id="as-c-privacy">{{ t('assistant.ui.set.privacy') }}</h3></div>
       <ul class="stx-rows" id="as-s-names"></ul>
-      <p class="as-s-pad pgx-hint">{{ t('assistant.ui.set.always_replaced') }}</p>
+      <div class="as-s-pad as-s-priv">
+        <p class="pgx-hint">{{ t('assistant.ui.set.always_replaced') }}</p>
+        <p class="asp-note" id="as-s-not"></p>
+      </div>
     </section>
 
     <section class="pgx-card stx-card" aria-labelledby="as-c-history">

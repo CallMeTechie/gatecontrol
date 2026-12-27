@@ -85,15 +85,21 @@ then, and you get an error message.
 
 “Kim's laptop” becomes “[Person-1]'s laptop”, for example. In the answer your
 server puts the right names back. Keys, tokens and passwords are removed
-completely.
+completely. Still, never put them into a question.
 
 **Sent nevertheless:**
 
 - the rest of your question,
 - names of devices, rooms and gateways. **“Replace device names too”** stops
   that. Answers become less precise,
-- times, states and versions,
-- names GateControl does not know, for example of neighbours.
+- times, states and versions.
+
+> **Important:** GateControl does not know the names of people **without a
+> GateControl account** and does not replace them. Examples are guests, children
+> or a device called “Anna's room”.
+
+Alerts, notifications and logs never go out in their wording, only their kind,
+time and number.
 
 Replacing protects, but it does not make the data anonymous. What the provider
 stores is governed by your contract with them.
@@ -122,6 +128,8 @@ The provider charges for every question. GateControl keeps count and stops at th
 - At €0 only free models answer.
 - Where it says “estimated”, GateControl does not know the exact price. The
   provider's bill is what counts.
+- A cancelled or failed question can cost something too. If the provider does not
+  say how much, GateControl counts the highest possible amount.
 
 **Saving money:** a smaller model, a lower effort, a new conversation for a new
 topic.

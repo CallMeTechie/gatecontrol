@@ -11178,6 +11178,7 @@ html.as-sizing iframe{pointer-events:none}
 /* settings page */
 .as-s-pick{padding:0 20px 20px}
 .as-s-pad{padding:4px 20px 18px; margin:0}
+.as-s-priv{display:grid; gap:10px} .as-s-priv p{margin:0}
 .as-s-acts{display:flex; flex-wrap:wrap; gap:8px; padding-top:14px; border-top:1px solid var(--pg-line)}
 .as-s-never{list-style:none; display:flex; flex-wrap:wrap; gap:7px}
 .stx-card .as-s-pad .st-bar-track{display:block; height:8px; margin-top:8px; border-radius:99px; background:var(--pg-line2)}

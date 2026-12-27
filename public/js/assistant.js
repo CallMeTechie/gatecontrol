@@ -500,7 +500,7 @@
       const r = await get('/current'); // eslint-disable-line no-await-in-loop
       const runs = r.ok && r.conversation ? r.conversation.runs || [] : [];
       const last = runs[runs.length - 1];
-      if (last && last.question === q && Date.now() - Date.parse(last.createdAt) < 120000) { setConv(r.conversation); tab.set(mine('asking'), null); return; }
+      if (last && K.sameQuestion(q, last.question) && Date.now() - Date.parse(last.createdAt) < 120000) { setConv(r.conversation); tab.set(mine('asking'), null); return; }
       await new Promise((ok) => { setTimeout(ok, 400); }); // eslint-disable-line no-await-in-loop
     }
     tab.set(mine('asking'), null);
@@ -651,7 +651,7 @@
   /** The running run when it is this very question, asked a moment ago. */
   async function sameQuestion(id, question) {
     const g = await get('/runs/' + encodeURIComponent(id));
-    return g.ok && g.run.question === question && Date.now() - Date.parse(g.run.createdAt) < 120000 ? g : null;
+    return g.ok && K.sameQuestion(question, g.run.question) && Date.now() - Date.parse(g.run.createdAt) < 120000 ? g : null;
   }
   function begun(run) {
     const c = conv && conv.id === run.conversationId ? conv : { id: run.conversationId, runs: [] };
@@ -781,11 +781,10 @@
     const d = dialog(t('assistant.ui.what_sent'));
     const list = (k) => el('ul', { class: 'as-dl' }, t(k).split('\n').map((x) => el('li', { text: x })));
     [el('p', { text: t('assistant.ui.what.intro') }), el('h3', { class: 'as-h', text: t('assistant.ui.what.replaced') }), list('assistant.ui.what.replaced_list'),
-      el('h3', { class: 'as-h', text: t('assistant.ui.what.still') }), list('assistant.ui.what.still_list'),
+      el('h3', { class: 'as-h', text: t('assistant.ui.what.still') }), list('assistant.ui.what.still_list'), el('p', { class: 'as-note', 'data-not-replaced': '', text: UI.notReplaced() }),
       el('p', { class: 'as-mu', text: t('assistant.ui.what.end') })].forEach((n) => d.body.appendChild(n));
   }
 
-  const FORWARDED = 'assistant.sent.openrouter'; // the server's text about OpenRouter
   const ROLE = { instructions: 1, tools: 1, history_question: 1, history_answer: 1, question: 1, tool_call: 1, assistant: 1, tool_result: 1 };
   function toolName(id) { const k = 'assistant.tool.' + id; const s = t(k); return s === k ? String(id || '') : s; }
   function partTitle(p) {
@@ -811,8 +810,7 @@
       ]))));
     }
     if (r.forwarding === 'openrouter') {
-      const s = t(FORWARDED);
-      add(el('p', { class: 'as-note', 'data-forwarding': '' }, [el('b', { text: t('assistant.ui.note') + ' ' }), s === FORWARDED ? t('assistant.ui.openrouter_note') : s]));
+      add(el('p', { class: 'as-note', 'data-forwarding': '' }, [el('b', { text: t('assistant.ui.note') + ' ' }), UI.serverText('assistant.sent.openrouter', 'assistant.ui.openrouter_note')]));
     }
     add(el('h3', { class: 'as-h', text: t('assistant.ui.replaced') }));
     if ((r.mapping || []).length) {
@@ -821,6 +819,7 @@
         el('tbody', {}, r.mapping.map((m) => el('tr', {}, [el('td', { text: String(m.original) }), el('td', {}, [el('code', { text: String(m.placeholder) })])]))),
       ])]));
     } else add(el('p', { class: 'as-mu', text: t('assistant.ui.replaced_none') }));
+    add(el('p', { class: 'as-note', 'data-not-replaced': '', text: UI.notReplaced() }));
     if ((r.parts || []).length) {
       add(el('h3', { class: 'as-h', text: t('assistant.ui.wording') }));
       add(el('p', { class: 'as-mu', text: t('assistant.ui.wording_hint') }));
@@ -830,7 +829,6 @@
         d.body.appendChild(x);
       });
     }
-    add(el('p', { class: 'as-mu', text: t('assistant.ui.not_replaced') }));
   }
 
   async function historyDialog() {

@@ -89,6 +89,21 @@
     return ((run && run.steps) || []).filter((s) => s.state === 'ok').length;
   }
 
+  /**
+   * Whether a run's question is the one just typed: the server puts it into a plain form, makes typed
+   * placeholders harmless („[Person-1]“ → „(Person 1)“) and removes keys („[entfernt]“) — only letters
+   * and digits count, and around what was removed the rest has to stand in the same order.
+   */
+  function sameQuestion(typed, kept) {
+    const bare = (s) => { let v = String(s == null ? '' : s); try { v = v.normalize('NFKC'); } catch (_) { /* old engines */ } return v.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ''); };
+    const parts = String(kept == null ? '' : kept).split('[entfernt]').map(bare);
+    const all = bare(typed);
+    if (parts.length === 1) return !!all && all === parts[0];
+    if (!parts.some(Boolean) || !all.startsWith(parts[0])) return false;
+    let at = 0;
+    return parts.every((p) => { const i = all.indexOf(p, at); at = i + p.length; return i >= 0; });
+  }
+
   // ── Models ──
   function norm(s) {
     let v = String(s == null ? '' : s).toLowerCase();
@@ -139,6 +154,6 @@
   }
   function percent(used, limit) { return limit > 0 ? Math.min(100, Math.max(0, (used / limit) * 100)) : (used > 0 ? 100 : 0); }
 
-  return { BASE, PROVIDERS, TARGETS, PAGES, GATEWAY_TABS, providerName, contextOf, sameContext, targetHref, isRunning, applyEvent, mergeStep, newerRun, lookupsOf,
+  return { BASE, PROVIDERS, TARGETS, PAGES, GATEWAY_TABS, providerName, contextOf, sameContext, targetHref, isRunning, applyEvent, mergeStep, newerRun, lookupsOf, sameQuestion,
     groupModels, countMatches, effortIndex, euro, centsOf, percent };
 });

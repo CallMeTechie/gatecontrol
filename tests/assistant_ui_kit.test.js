@@ -99,6 +99,13 @@ describe('a run and its live events', () => {
     assert.equal(K.newerRun(run, ended), ended);
     assert.equal(K.newerRun({ ...run, lastSeq: 4 }, run).lastSeq, 4);
   });
+  it('the question comes back in the plain form of the server and is still recognised', () => {
+    assert.equal(K.sameQuestion('Warum ist [Person-1] weg?', 'Warum ist (Person 1) weg?'), true);
+    assert.equal(K.sameQuestion('Ruf example[.]org auf', 'Ruf example.org auf'), true);
+    assert.equal(K.sameQuestion('Passwort: geheim123', 'Passwort: [entfernt]'), true);
+    assert.equal(K.sameQuestion('Mein Schlüssel abc stimmt nicht', 'Mein Schlüssel [entfernt] stimmt nicht'), true);
+    for (const [a, b] of [['Eins', 'Zwei'], ['', ''], ['Eins', '[entfernt]'], ['Eins und zwei', 'Zwei [entfernt] eins'], ['Eins', undefined]]) assert.equal(K.sameQuestion(a, b), false, `${a} | ${b}`);
+  });
   it('a state of a later version counts as running until it has ended', () => {
     assert.equal(K.isRunning({ state: 'waiting' }), true);
     for (const s of ['done', 'failed', 'canceled']) assert.equal(K.isRunning({ state: s }), false);

@@ -200,8 +200,8 @@ module.exports = (ctx) => {
         // ── What was sent ──
         await page.click('.as-run:last-of-type .as-rfoot .asp-link >> nth=0');
         await visible(page, '.as-dlg .as-map');
-        const sent = await page.evaluate(() => ({ rows: document.querySelectorAll('.as-map tbody tr').length, parts: document.querySelectorAll('.as-part').length, img: document.querySelectorAll('.as-dlg img').length, who: document.querySelector('.as-reqs').textContent, fwd: !!document.querySelector('[data-forwarding]') }));
-        step('assistant: "what was sent": table, wording, provider, model, effort', sent.rows === 5 && sent.parts === 5 && !sent.img && /Claude.*beispiel-mittel.*Effort mittel/.test(sent.who) && !sent.fwd, JSON.stringify(sent));
+        const sent = await page.evaluate(() => ({ rows: document.querySelectorAll('.as-map tbody tr').length, parts: document.querySelectorAll('.as-part').length, img: document.querySelectorAll('.as-dlg img').length, who: document.querySelector('.as-reqs').textContent, fwd: !!document.querySelector('[data-forwarding]'), not: /ohne GateControl-Konto/.test((document.querySelector('.as-dlg [data-not-replaced]') || {}).textContent || '') }));
+        step('assistant: "what was sent": table, wording, provider, model, effort', sent.rows === 5 && sent.parts === 5 && !sent.img && /Claude.*beispiel-mittel.*Effort mittel/.test(sent.who) && !sent.fwd && sent.not, JSON.stringify(sent));
         await shot(page, 'assistant-sent', false);
         await page.keyboard.press('Escape');
         step('assistant: Escape closes the dialog, the sidebar stays', (await count(page, '.as-dlg')) === 0 && await isOpen(page));
@@ -377,7 +377,7 @@ module.exports = (ctx) => {
         await go(page, '/settings/ki-assistent');
         await visible(page, '#as-s-pick select');
         const st = await page.evaluate(() => ({ areas: document.querySelectorAll('#as-s-areas li').length, sw: document.querySelectorAll('#as-s-areas [role=switch]').length, never: document.querySelectorAll('#as-s-never li').length, strict: !!document.getElementById('as-s-strict-on'), limit: document.getElementById('as-limit').value, sum: document.querySelector('#as-s-pots b').textContent }));
-        step('assistant: settings: areas (handbook locked on), always locked, limit and both pots', st.areas === 6 && st.sw === 5 && st.never === 6 && st.strict && st.limit === '20' && /30,00/.test(st.sum), JSON.stringify(st));
+        step('assistant: settings: areas (handbook locked on), always locked, limit and both pots', /ohne GateControl-Konto/.test(await page.textContent('#as-s-not')) && st.areas === 6 && st.sw === 5 && st.never === 6 && st.strict && st.limit === '20' && /30,00/.test(st.sum), JSON.stringify(st));
         await page.fill('#as-limit', '35,5');
         const sum = await until(page, () => /45,50/.test(document.querySelector('#as-s-pots b').textContent));
         await page.click('#st-save');
