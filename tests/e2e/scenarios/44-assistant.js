@@ -179,16 +179,23 @@ module.exports = (ctx) => {
         step('assistant: "new conversation" and a half-typed question survive the next page', await visible(page, '#as-start') && (await page.inputValue('#as-q')) === 'Halb getippt');
         await page.fill('#as-q', '');
 
-        // ── A hostile answer stays text ──
+        // ── A hostile answer stays text: what stands in the DOM counts, in any spelling ──
+        const HOSTILE = '<img src=x onerror="window.__hacked=1"><a href="https://evil.example">klick</a> ![x](https://evil.example/p.png)<SCRIPT>window.__hacked=1</SCRIPT ><IMG SRC=x OnError=window.__hacked=1><A HREF="javascript:window.__hacked=1">x</A><scr<script>ipt>window.__hacked=1</scr</script>ipt><IFRAME srcdoc="<script>parent.__hacked=1</script>">';
         await mock({ next: { steps: ['Routen <img src=x onerror=window.__hacked=1>'], answer: {
-          blocks: [{ type: 'p', spans: [{ text: '<img src=x onerror="window.__hacked=1"><a href="https://evil.example">klick</a> ![x](https://evil.example/p.png)' }] },
+          blocks: [{ type: 'p', spans: [{ text: HOSTILE }] },
             { type: 'html', html: '<b>nope</b>' }, { type: 'p', spans: [{ text: 'x'.repeat(400) }, { source: 9 }] }],
           targets: [{ id: 'dashboard', label: 'Böse', href: 'https://evil.example/' }, { id: 'evil', label: 'Böse', href: '/dashboard' }, { id: 'dashboard', label: 'Böse', href: '//evil.example' }, { id: 'dashboard', label: 'Zum Dashboard', href: '/dashboard' }],
           sources: [{ n: 1, kind: 'tool', title: '<b>Quelle</b>', at: '@now', target: { id: 'logs', label: 'x', href: 'javascript:alert(1)' } }], text: 'x', truncated: false } } });
         await ask(page, '<script>window.__hacked=1</script>');
         await lastState(page, 'done');
-        const evil = await page.evaluate(() => { const r = document.querySelector('.as-run:last-of-type'); return { hacked: !!window.__hacked, tags: r.querySelectorAll('img, script, iframe').length, links: [...r.querySelectorAll('a')].map((a) => a.getAttribute('href')), text: /<img src=x/.test(r.textContent), wide: document.getElementById('as-log').scrollWidth - document.getElementById('as-log').clientWidth }; });
-        step('assistant: HTML, links and foreign targets of an answer stay text; endless words wrap', !evil.hacked && !evil.tags && evil.links.length === 0 && evil.text && evil.wide <= 0, JSON.stringify(evil));
+        const evil = await page.evaluate((text) => {
+          const r = document.querySelector('.as-run:last-of-type');
+          const p = r.querySelector('.as-a p');
+          const log = document.getElementById('as-log');
+          return { hacked: !!window.__hacked, elements: r.querySelectorAll('script, img, a, iframe, [href], [src], [onerror]').length, node: p.childNodes.length === 1 && p.firstChild.nodeType === Node.TEXT_NODE && p.firstChild.nodeValue === text,
+            question: r.querySelector('.as-q').firstChild.nodeValue, step: r.querySelector('.as-steps li').textContent, wide: log.scrollWidth - log.clientWidth };
+        }, HOSTILE);
+        step('assistant: HTML, links and foreign targets of an answer are one unchanged text node, no element; endless words wrap', !evil.hacked && evil.elements === 0 && evil.node && evil.question === '<script>window.__hacked=1</script>' && evil.step.includes('<img src=x') && evil.wide <= 0, JSON.stringify(evil));
 
         // ── What was sent ──
         await page.click('.as-run:last-of-type .as-rfoot .asp-link >> nth=0');
@@ -221,6 +228,10 @@ module.exports = (ctx) => {
         await mock({ next: { refuse: { status: 429, code: 'rate_limit' } } });
         await ask(page, 'Zu oft gefragt');
         step('assistant: too many questions → says so, the question stays in the field', await visible(page, '[data-notice="rate_limit"]') && (await page.inputValue('#as-q')) === 'Zu oft gefragt' && (await count(page, '.as-run')) === n0 + 1);
+        await mock({ next: { refuse: { status: 402, code: 'budget' } } });
+        await page.press('#as-q', 'Enter');
+        step('assistant: refused by the limit although it can answer in general (limit 0, paid model) → says so with "change the limit"', await visible(page, '[data-notice="budget"] a[href="/settings/ki-assistent"]') && (await page.inputValue('#as-q')) === 'Zu oft gefragt');
+        await page.fill('#as-q', '');
         // the answer to the question gets lost, the run exists
         await mock({ next: { drop: true, ms: 100 } });
         await ask(page, 'Antwort verloren');
@@ -243,6 +254,8 @@ module.exports = (ctx) => {
         step('assistant: the handbook works without a provider, as clean text', await until(page, () => { const a = document.querySelector('.as-hbdoc'); return !!a && !!a.querySelector('h2') && !a.querySelector('a, img, [onclick], [id]') && /Befunde/.test(a.textContent); }));
         await page.keyboard.press('Escape');
         await mock({ set: { reason: null } });
+        await page.evaluate(() => new BroadcastChannel('gc-assistant').postMessage({ k: 'cfg' })); // as another tab says it
+        step('assistant: able to answer again → card gone, example questions back, without a reload', await until(page, () => !document.querySelector('#as-log [data-reason]') && !!document.querySelector('.as-sugb') && !document.getElementById('as-q').disabled));
 
         // ── The session ended, the server is away ──
         await mock({ set: { fail: { '/': 401 } } });

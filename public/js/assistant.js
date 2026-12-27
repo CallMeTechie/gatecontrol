@@ -231,7 +231,7 @@
     renderState();
     return true;
   }
-  async function refreshState() { applyState(await call('GET', '')); renderCards(); }
+  async function refreshState() { applyState(await call('GET', '')); renderStart(); renderCards(); }
 
   // ══ Drawing ═══════════════════════════════════════════════════════════
   function spans(list, run) {
@@ -410,6 +410,8 @@
       el('div', { class: 'as-links' }, [btn(t('assistant.ui.history'), historyDialog, 'asp-link'), btn(t('assistant.ui.open_handbook'), () => handbookDialog({}), 'asp-link')]),
     ]);
   }
+  /** The start screen follows the state (example questions only when it can answer) and the page. */
+  function renderStart() { const s = $('as-start'); if (s) s.replaceWith(startNode()); }
   function render() {
     clear(log);
     const runs = conv ? conv.runs : [];
@@ -517,11 +519,11 @@
       const same = before && before.id === c.conversation.id;
       const next = c.conversation;
       if (same) next.runs = (next.runs || []).map((r) => K.newerRun(before.runs.find((x) => x.id === r.id), r));
-      if (!same || JSON.stringify(next.runs) !== JSON.stringify(before.runs)) { const top = log.scrollTop; setConv(next, same); render(); if (same) log.scrollTop = top; else toEnd(); } else renderCards();
-    } else if (c && c.status === 404) { tab.set(mine('conv'), 'new'); setConv(null); render(); } else renderCards();
+      if (!same || JSON.stringify(next.runs) !== JSON.stringify(before.runs)) { const top = log.scrollTop; setConv(next, same); render(); if (same) log.scrollTop = top; else toEnd(); } else { renderStart(); renderCards(); }
+    } else if (c && c.status === 404) { tab.set(mine('conv'), 'new'); setConv(null); render(); } else { renderStart(); renderCards(); }
     controls();
     follow();
-    if (!suggested) { await loadContext(); const s = $('as-start'); if (s) s.replaceWith(startNode()); }
+    if (!suggested) { await loadContext(); renderStart(); }
   }
   function sessionEnded() {
     stopLive();
@@ -550,8 +552,7 @@
     clearTimeout(ctxTimer);
     ctxTimer = setTimeout(async () => {
       await loadContext();
-      const s = $('as-start');
-      if (s) s.replaceWith(startNode());
+      renderStart();
     }, 250);
   }
   window.addEventListener('hashchange', pageChanged);
@@ -671,10 +672,13 @@
     if (r.status === 401 || (r.status === 403 && !r.code)) { render(); sessionEnded(); return; }
     if (r.code === 'disabled') { hideAll(); return; }
     const actions = [];
-    if (r.code === 'busy' && r.runId) actions.push(btn(t('assistant.ui.show_running'), () => showRun(r.runId), 'as-btn as-pri'));
-    if (['budget', 'no_provider', 'no_model', 'model_gone', 'ai_off'].includes(r.code)) await refreshState(); // the card with the fitting button
-    else notice = { code: r.code || String(r.status), text: r.error || t('assistant.ui.err_generic'), actions: r.code === 'effort_invalid' ? [helpButton('model')] : actions };
+    const reason = REASON[r.code];
+    if (reason) await refreshState(); // mostly a card with the fitting button …
     if (gone) return;
+    if (r.code === 'busy' && r.runId) actions.push(btn(t('assistant.ui.show_running'), () => showRun(r.runId), 'as-btn as-pri'));
+    if (r.code === 'effort_invalid') actions.push(helpButton('model'));
+    if (reason && state && state.ready) actions.push(helpButton(reason.action)); // … but not for this one question alone (limit 0 and a paid model)
+    if (!reason || (state && state.ready)) notice = { code: r.code || String(r.status), text: r.error || t('assistant.ui.err_generic'), actions };
     render();
     toEnd();
     input.focus({ preventScroll: true });

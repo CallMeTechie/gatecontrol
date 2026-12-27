@@ -10,10 +10,13 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const Module = require('node:module');
+const sanitizeHtml = require('sanitize-html');
 const { setup, teardown, getAgent } = require('./helpers/setup');
 const K = require('../public/js/assistant-kit');
 const B = require('../public/js/assistant-boot');
 
+// The page without its scripts, read by an HTML parser (any spelling of the tags), attributes kept.
+const withoutScripts = (html) => sanitizeHtml(html, { allowedTags: false, allowedAttributes: false, allowVulnerableTags: true, exclusiveFilter: (f) => f.tag === 'script' });
 const read = (...p) => fs.readFileSync(path.join(__dirname, '..', ...p), 'utf8');
 
 describe('the open page as the contract names it', () => {
@@ -200,6 +203,8 @@ describe('what a page carries', () => {
     const strings = JSON.parse(/id="as-i18n"[^>]*>([^<]*)</.exec(html)[1]);
     assert.ok(strings['assistant.ui.title']);
     assert.ok(Object.keys(strings).every((k) => k.startsWith('assistant.')));
-assert.equal(html.replace(/<script[\s\S]*?<\/script>/g, '').includes('assistant.ui.'), false, 'no raw key shown');
+    const probe = withoutScripts('<p title="x">a</p><SCRIPT>b</SCRIPT >');
+    assert.ok(probe.includes('title="x"') && probe.includes('a') && !probe.includes('b'), probe);
+    assert.equal(withoutScripts(html).includes('assistant.ui.'), false, 'no raw key shown');
   });
 });
