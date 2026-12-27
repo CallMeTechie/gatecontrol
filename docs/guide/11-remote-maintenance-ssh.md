@@ -251,3 +251,5 @@ without an own key the Pi switches SSH off again.
 
 In [feature-gateway-ssh.md](../feature-gateway-ssh.md) and in the
 [gateway repository](https://github.com/CallMeTechie/gatecontrol-gateway/blob/main/docs/deployment/raspberry-pi.md).
+
+Continue with [chapter 12: AI assistant](12-ai-assistant.md) – ask instead of searching.

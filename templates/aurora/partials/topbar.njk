@@ -12,6 +12,13 @@
     <span class="cp-trigger-label">{{ t('nav.search') }}</span>
     <kbd class="cp-kbd" id="cp-kbd">{{ 'Strg K' if language == 'de' else 'Ctrl K' }}</kbd>
   </button>
+  {# KI-Assistent (assistant.js): opens the sidebar; administrators only, and only while it is switched on. #}
+  {% if user and user.role == 'admin' and (assistant or activeNav == 'settings') %}
+  <button type="button" class="as-open-btn" id="as-open" aria-controls="as-panel" aria-expanded="false" title="{{ t('assistant.ui.title') }}" aria-label="{{ t('assistant.ui.title') }}"{% if not assistant %} hidden{% endif %}>
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.8 4.7 4.7 1.8-4.7 1.8L12 16l-1.8-4.7-4.7-1.8 4.7-1.8z"/><path d="M18.5 14.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/></svg>
+    <span>{{ t('assistant.ui.title') }}</span>
+  </button>
+  {% endif %}
   {# WireGuard state (app.js GC.setWgState): text and colour always change together.
      Admin-only — the state comes from the admin API. #}
   {% if user and user.role == 'admin' %}

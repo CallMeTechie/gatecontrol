@@ -171,6 +171,7 @@
   portal: 'M3 9l9-6 9 6v11H3zM9 20v-6h6v6',
   plugins: 'M14 4h-4v3H7v4h3v3h4v-3h3V7h-3zM5 20h14',
   ki: 'M12 3l1.8 4.7 4.7 1.8-4.7 1.8L12 16l-1.8-4.7-4.7-1.8 4.7-1.8zM18.5 14.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z',
+  'ki-assistent': 'M4 5h16v11H9l-5 4zM9 10.5h.01M12 10.5h.01M15 10.5h.01',
   backup: 'M12 3v12M7 10l5 5 5-5M4 21h16',
   updates: 'M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5',
   lizenz: 'M15 7a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM12 10v11M12 14h3M12 18h2',
@@ -190,7 +191,7 @@
   { id: 'notify', items: [['email', ''], ['benachrichtigungen', ''], ['webhooks', 'webhooks']] },
   { id: 'observe', items: [['monitoring', '']] },
   { id: 'integrations', items: [['geoip', ''], ['portal', '']] },
-  { id: 'extensions', items: [['plugins', ''], ['ki', '']] },
+  { id: 'extensions', items: [['plugins', ''], ['ki', ''], ['ki-assistent', '']] },
   { id: 'maintenance', items: [['backup', ''], ['updates', ''], ['lizenz', ''], ['gefahr', '']] }
 ] %}
 {% set cur = stSection or 'start' %}
@@ -1189,6 +1190,11 @@
 {% include "aurora/partials/settings-ai.njk" %}
 </section>
 
+{# ══ Erweiterungen · KI-Assistent ═════════════════════════════════════ #}
+<section class="st-section"{{ secAttrs('ki-assistent') }}>
+{% include "aurora/partials/settings-assistant.njk" %}
+</section>
+
 {# ══ Wartung · Backups ════════════════════════════════════════════════ #}
 <section class="st-section"{{ secAttrs('backup') }}>
   {% set abOff = not has('scheduled_backups') %}
@@ -1594,7 +1600,7 @@ chmod +x update.sh</pre>
 
 <script type="application/json" id="st-catalogue" nonce="{{ cspNonce }}">{{ notifyCatalogue | default('[]') | safe }}</script>
 {# All st.* strings plus the prefixes the helper scripts read (src/routes/index.js, stringsWithPrefix). #}
-<script type="application/json" id="st-i18n" data-prefixes="st. settings. offsite. premig. autoupdate. autobackup. updatesh. client_policy. client_updates. tags. peer_groups. license. common. security.lockout. error.settings. error.webhooks. error.peer_groups. error.client_policy. error.client_updates. error.wireguard. plugins. ai." nonce="{{ cspNonce }}">{{ settingsI18n | default('{}') | safe }}</script>
+<script type="application/json" id="st-i18n" data-prefixes="st. settings. offsite. premig. autoupdate. autobackup. updatesh. client_policy. client_updates. tags. peer_groups. license. common. security.lockout. error.settings. error.webhooks. error.peer_groups. error.client_policy. error.client_updates. error.wireguard. plugins. assistant.ui. ai." nonce="{{ cspNonce }}">{{ settingsI18n | default('{}') | safe }}</script>
 {% endblock %}
 
 {% block scripts %}
@@ -1603,6 +1609,7 @@ chmod +x update.sh</pre>
 <script src="/js/client-policy-form.js?v={{ appVersion }}"></script>
 <script src="/js/settings-ui.js?v={{ appVersion }}"></script>
 <script src="/js/settings-ai.js?v={{ appVersion }}"></script>
+<script src="/js/settings-assistant.js?v={{ appVersion }}"></script>
 <script src="/js/settings-security.js?v={{ appVersion }}"></script>
 <script src="/js/settings-scan.js?v={{ appVersion }}"></script>
 <script src="/js/gateway-ssh-kit.js?v={{ appVersion }}"></script>

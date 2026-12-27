@@ -1,0 +1,38 @@
+{# KI-Assistent (docs/feature-ki-assistent.md): the sidebar on every admin page.
+   Only rendered for administrators and only while the assistant is switched on
+   (middleware/locals.js `assistant`) — on the settings page also when it is
+   off, so that switching it on shows the button at once. Part of .app, below
+   the topbar: dialogs, menus and the topbar's dropdown lie above it. Open or
+   closed and the width come from the script in the layout's head, before the
+   first paint. Built by public/js/assistant.js; every text of an answer is a
+   text node. #}
+<button type="button" class="as-grip" id="as-grip" aria-controls="as-panel" aria-expanded="false"{% if not assistant %} hidden{% endif %}><span>{{ t('assistant.ui.title') }}</span></button>
+<aside class="as-panel" id="as-panel" aria-labelledby="as-title" data-user="{{ user.id }}" data-run="{{ (assistant.activeRunId if assistant) or '' }}"{% if not assistant %} hidden{% endif %}>
+  <div class="as-size" id="as-size" role="separator" tabindex="0" aria-orientation="vertical" aria-label="{{ t('assistant.ui.resize') }}" aria-controls="as-panel" aria-valuemin="320" aria-valuemax="640" aria-valuenow="400"></div>
+  <div class="as-head">
+    <h2 class="as-title" id="as-title">{{ t('assistant.ui.title') }}</h2>
+    <button type="button" class="icon-btn" id="as-new" title="{{ t('assistant.ui.new') }}" aria-label="{{ t('assistant.ui.new') }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+    <button type="button" class="icon-btn" id="as-close" title="{{ t('assistant.ui.close') }}" aria-label="{{ t('assistant.ui.close') }}">
+      <svg class="as-ic-in" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+      <svg class="as-ic-x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+    </button>
+  </div>
+  <p class="as-ctx" id="as-ctx">{{ t('assistant.ui.you_see') }} <b id="as-ctx-l">{{ title }}</b></p>
+  <div class="as-log" id="as-log" tabindex="0" role="region" aria-label="{{ t('assistant.ui.log') }}"></div>
+  <p class="st-sr" id="as-live" aria-live="polite"></p>
+  <div class="as-scrim" id="as-scrim" hidden></div>
+  <div class="as-pop" id="as-pop" role="dialog" aria-label="{{ t('assistant.ui.pick.title') }}" hidden><div class="as-pop-b" id="as-pick"></div></div>
+  <form class="as-foot" id="as-form" autocomplete="off">
+    <div class="as-inp">
+      <textarea id="as-q" rows="1" maxlength="4000" placeholder="{{ t('assistant.ui.ask') }}" aria-label="{{ t('assistant.ui.question') }}" aria-describedby="as-nopw" enterkeyhint="send"></textarea>
+      <button type="submit" class="as-send" id="as-send" title="{{ t('assistant.ui.send') }}" aria-label="{{ t('assistant.ui.send') }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
+      <button type="button" class="as-send as-stop" id="as-stop" title="{{ t('assistant.ui.cancel') }}" aria-label="{{ t('assistant.ui.cancel') }}" hidden><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1.5"/></svg></button>
+    </div>
+    <div class="as-meta">
+      <button type="button" class="as-pill" id="as-pill" aria-haspopup="dialog" aria-expanded="false" aria-controls="as-pop"><span id="as-pill-t">&nbsp;</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+      <span class="as-cost" id="as-cost">&nbsp;</span>
+    </div>
+    <p class="as-fine"><span id="as-nopw">{{ t('assistant.ui.no_passwords') }}</span> {{ t('assistant.ui.may_err') }} <button type="button" class="asp-link" id="as-what">{{ t('assistant.ui.what_sent') }}</button></p>
+  </form>
+</aside>
+<script type="application/json" id="as-i18n" data-prefixes="assistant.ui. assistant.effort. assistant.tool. assistant.sent." nonce="{{ cspNonce }}">{{ assistantI18n | default('{}') | safe }}</script>

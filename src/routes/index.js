@@ -328,7 +328,7 @@ function profileLocals(req, res) {
 // data-prefixes must list the same ones).
 const SETTINGS_I18N_PREFIXES = ['st.', 'settings.', 'offsite.', 'premig.', 'autoupdate.', 'autobackup.', 'updatesh.', 'client_policy.',
   'client_updates.', 'tags.', 'peer_groups.', 'license.', 'common.', 'security.lockout.', 'error.settings.',
-  'error.webhooks.', 'error.peer_groups.', 'error.client_policy.', 'error.client_updates.', 'error.wireguard.', 'plugins.', 'ai.'];
+  'error.webhooks.', 'error.peer_groups.', 'error.client_policy.', 'error.client_updates.', 'error.wireguard.', 'plugins.', 'assistant.ui.', 'ai.'];
 
 // "Name im VPN" with the device (Peers, Gateways — public/js/vpn-names.js):
 // the zones and the reserved names as one JSON island

@@ -264,6 +264,14 @@ scenarios/42-gateway-ssh.js „Fernwartung per SSH“ ohne Mocks: Einstellungen 
                         richtiger Bestätigung → Terminal-Seite des Kerns, Synology mit
                         Zeile zum Kopieren, Pi-Assistent Schritt 2 (Standard „Kein SSH“),
                         Erneuern → Abschließen → Widerrufen, hell/dunkel, 390 px
+scenarios/44-assistant.js KI-Assistent: eigene App (app-assistant.js) mit Attrappe des
+                        Serverteils laut Vertrag (assistant-mock.js, echte Live-Ereignisse):
+                        aus = nichts auf der Seite und keine Anfrage, Griff und Knopf, Seite
+                        wechseln während eines Laufs (kein Sprung der Breite), zwei Tabs,
+                        abbrechen, verlorene Antwort, alle Fehlerfälle, Limit, kein Schlüssel,
+                        Sitzung abgelaufen, 404, feindliche Antwort nur als Text, „Das wurde
+                        gesendet“, Anbieter/Modell/Effort, Einstellungen, zwölf Seiten neben
+                        der Leiste bei 1440, 1280 und 1024 px, Mitglied, hell/dunkel, 390 px
 scenarios/43-gateway-radio-diag.js „Zigbee-Diagnose“ im Reiter „Funk“: älteres Gateway
                         („braucht Gateway 1.67.0“), dann 1.67.0 mit radio-diag/radio-channel,
                         Antworten der Server-API per page.route: Note mit Kennzahlen,

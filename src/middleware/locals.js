@@ -7,6 +7,20 @@ const { getDb } = require('../db/connection');
 // the default_theme setting nor GC_DEFAULT_THEME select a template set any more.
 const THEME = 'aurora';
 
+/**
+ * AI assistant: `assistant` ({ enabled, activeRunId }) while it is switched on,
+ * else null; its strings also on the settings page, where it is switched on.
+ */
+const ASSISTANT_I18N_PREFIXES = ['assistant.ui.', 'assistant.effort.', 'assistant.tool.', 'assistant.sent.'];
+function assistantLocals(userId, lang, path) {
+  let state = null;
+  try { state = require('../services/assistant').pageState(userId); } catch { state = null; }
+  const assistant = state && state.enabled ? state : null;
+  if (!assistant && !path.startsWith('/settings')) return { assistant };
+  const strings = require('./i18n').stringsWithPrefix(lang === 'en' ? 'en' : 'de', ASSISTANT_I18N_PREFIXES);
+  return { assistant, assistantI18n: JSON.stringify(strings).replace(/</g, '\\u003c') };
+}
+
 function injectLocals(req, res, next) {
   // App config available in all templates
   res.locals.appName = config.app.name;
@@ -69,6 +83,9 @@ function injectLocals(req, res, next) {
         try { res.locals.notifyQueued = require('../services/notify/admin').queuedBadge(); } catch { res.locals.notifyQueued = 0; }
         // "Support-Pakete" badge: bundles no admin opened yet.
         res.locals.supportUnviewed = require('../services/supportBundles').unviewedCount();
+        // AI assistant (docs/feature-ki-assistent.md): its sidebar and button are part of
+        // the page only while it is switched on, so a server without it is asked nothing.
+        Object.assign(res.locals, assistantLocals(user.id, lang, req.path));
         // "Gateways" badge: gateways that are offline right now (same rule as
         // the dashboard problem "Gateway offline").
         try { res.locals.gatewaysOffline = require('../services/dashboardProblems').offlineGateways(db).length; } catch { res.locals.gatewaysOffline = 0; }

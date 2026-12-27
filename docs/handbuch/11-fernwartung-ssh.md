@@ -263,3 +263,5 @@ Gateway; ohne eigenen Schlüssel schaltet der Pi SSH wieder ab.
 
 In [feature-gateway-ssh.md](../feature-gateway-ssh.md) und im
 [Gateway-Repository](https://github.com/CallMeTechie/gatecontrol-gateway/blob/main/docs/deployment/raspberry-pi.md).
+
+Weiter mit [Kapitel 12: KI-Assistent](12-ki-assistent.md) – Fragen stellen, statt zu suchen.

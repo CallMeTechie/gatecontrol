@@ -138,10 +138,20 @@ const pages = fs.readdirSync(PAGES_DIR).filter((f) => f.endsWith('.njk')).map(pa
 const globalScripts = new Set();
 for (const m of read('templates/aurora/layout.njk').matchAll(/\/js\/([A-Za-z0-9_.-]+\.js)/g)) globalScripts.add(m[1]);
 
+// The sidebar of the AI assistant is part of the layout (partials/assistant.njk)
+// and brings its own prefix island (middleware/locals.js); its scripts run only
+// where that partial is rendered.
+const assistantKeys = new Set();
+{
+  const m = read('templates/aurora/partials/assistant.njk').match(/type="application\/json" id="as-i18n" data-prefixes="([^"]+)"/);
+  for (const prefix of m[1].split(/\s+/)) for (const k of Object.keys(de)) if (k.startsWith(prefix)) assistantKeys.add(k);
+}
+
 // script file → the keys the browser has where that script runs (whitelist plus
 // the islands of every page that loads it; a script on two pages must work on
 // both, so the intersection of the pages' island sets is what it may rely on).
 function deliveredTo(file) {
+  if (/^assistant(-[a-z]+)?\.js$/.test(file)) return new Set([...whitelist, ...assistantKeys]);
   if (globalScripts.has(file)) return whitelist;
   const loading = pages.filter((p) => p.scripts.has(file));
   if (!loading.length) return null; // not loaded by an Aurora page (portal, route-auth …)

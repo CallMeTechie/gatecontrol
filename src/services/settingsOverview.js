@@ -228,6 +228,7 @@ function sectionStates(src) {
   }
   if (src.plugins) st('plugins', 'installed', { n: src.plugins.installed });
   if (src.ai) st('ki', src.ai.enabled ? 'providers' : 'ai_off', src.ai.enabled ? { n: src.ai.active } : {});
+  tryRead('ki-assistent', () => st('ki-assistent', settings.get('assistant.enabled', '0') === '1' ? 'on' : 'off'));
   if (src.backup) st('backup', src.backup.last ? 'last_backup' : 'no_backup', src.backup.last ? { at: src.backup.last.at } : {});
   if (src.updates) st('updates', src.updates.lastAction === 'waiting_window' ? 'update_ready' : 'mode_' + (src.updates.mode === 'manual' ? 'manual' : 'auto'));
   if (src.license) st('lizenz', 'plan', { plan: src.license.plan });

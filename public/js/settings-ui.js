@@ -23,7 +23,7 @@
   // there); every other section has its own address /settings/<section>.
   const SECTIONS = ['start', 'domains', 'netzwerk', 'daten', 'anmeldung', 'geraete', 'ipsperre', 'routenschutz', 'virenscan', 'fernwartung', 'gruppen', 'richtlinien',
     'splittunnel', 'clientupdates', 'email', 'benachrichtigungen', 'webhooks', 'monitoring', 'geoip',
-    'portal', 'plugins', 'ki', 'backup', 'updates', 'lizenz', 'gefahr'];
+    'portal', 'plugins', 'ki', 'ki-assistent', 'backup', 'updates', 'lizenz', 'gefahr'];
 
   // The twelve tabs of the old page (links: /settings#backup from the
   // security check and the dashboard, ?tab=general, the quick search).

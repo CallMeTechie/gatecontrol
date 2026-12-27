@@ -10987,3 +10987,235 @@ a.gwp-mrow-n{color:var(--teal)}
 .gssh-warnlist { list-style: none; margin: 8px 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .gssh-warnlist li { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; }
 .gssh-ack { display: flex; align-items: flex-start; gap: 8px; margin-top: 10px; font-size: 13px; }
+
+/* ============================================================================
+ * KI-Assistent (as-, asp-): sidebar on every admin page (partials/assistant.njk,
+ * public/js/assistant.js), the choice of provider / model / effort shared with
+ * the settings page (assistant-pick.js), docs/feature-ki-assistent.md.
+ *
+ * The sidebar is part of .app and lies below the topbar and below every dialog
+ * and menu of the pages. Three widths of the window (the same as in
+ * assistant.js):
+ *   ≥ 1200 px  beside the page: .main gives way; where the page would get less
+ *              than 981 px, the navigation folds to its icons (html.as-rail), so
+ *              the content keeps at least 730 px
+ *   761–1199   over the page
+ *   ≤ 760 px   the whole screen; the choice is a sheet from below
+ * Open or closed, the width and the folded navigation are set on <html> before
+ * the first paint (assistant-boot.js); transitions only run while html.as-anim is set (opening and
+ * closing by hand), so nothing moves when a page loads.
+ * ============================================================================ */
+:root{--as-ac:var(--teal); --as-on:var(--btn-text); --as-warn:var(--amber); --as-cw:clamp(320px, var(--as-w, 400px), max(320px, calc(100vw - 800px)))}
+[data-theme="light"]{--as-ac:var(--teal-dim); --as-warn:#7d5710}
+
+.as-open-btn{display:inline-flex; align-items:center; gap:8px; height:38px; padding:0 13px; border:1px solid var(--line-2); border-radius:11px; background:var(--teal-soft); color:var(--as-ac);
+  font:600 13.5px var(--font-body); white-space:nowrap; cursor:pointer; position:relative; flex:0 0 auto}
+.as-open-btn[hidden],.as-grip[hidden],.as-panel[hidden],.as-panel [hidden]{display:none !important}
+.as-open-btn:hover{border-color:var(--as-ac)}
+.as-open-btn svg{width:17px; height:17px}
+.as-open-btn[data-mark]::after,.as-grip[data-mark]::after{content:""; position:absolute; top:-3px; right:-3px; width:11px; height:11px; border-radius:50%; background:var(--coral); border:2px solid var(--surface)}
+.as-grip[data-mark]::after{right:auto; left:-4px; top:-4px}
+.as-open-btn[data-mark="run"]::after,.as-grip[data-mark="run"]::after{background:var(--as-ac); animation:pulse 2.4s infinite}
+.as-open-btn:focus-visible,.as-grip:focus-visible,.as-panel button:focus-visible,.as-panel a:focus-visible,.as-panel summary:focus-visible,.as-panel select:focus-visible,.as-panel input:focus-visible,
+.as-log:focus-visible,.asp-link:focus-visible,.asp-p:focus-visible,.as-dlg button:focus-visible,.as-dlg summary:focus-visible{outline:2px solid var(--as-ac); outline-offset:2px}
+.as-log:focus-visible{outline-offset:-3px}
+
+/* narrow enough for the free margin of the page: it never covers a control */
+.as-grip{position:fixed; right:0; top:50%; transform:translateY(-50%); z-index:70; writing-mode:vertical-rl; width:28px; padding:14px 0; display:grid; place-items:center; border:0; border-radius:11px 0 0 11px;
+  background:var(--as-ac); color:var(--as-on); font:700 13px/1 var(--font-body); letter-spacing:.01em; cursor:pointer}
+html.as-open .as-grip{display:none}
+@media (max-width:980px){.as-grip{display:none}}
+
+.as-panel{position:fixed; top:var(--topbar-h); right:0; bottom:0; width:var(--as-cw); z-index:80; display:flex; flex-direction:column; min-width:0; background:var(--surface); color:var(--text);
+  border-left:1px solid var(--line-2); font-size:14.5px; transform:translateX(100%); visibility:hidden}
+html.as-open .as-panel{transform:none; visibility:visible}
+html.as-anim .as-panel{transition:transform .28s ease, visibility .28s}
+html.as-sizing{cursor:ew-resize; user-select:none}
+html.as-sizing iframe{pointer-events:none}
+.as-size{position:absolute; left:-4px; top:0; bottom:0; width:8px; cursor:ew-resize; z-index:4; touch-action:none}
+.as-size:hover,.as-size:focus-visible,html.as-sizing .as-size{background:linear-gradient(90deg, transparent 3px, var(--as-ac) 3px, var(--as-ac) 5px, transparent 5px); outline:0}
+
+@media (min-width:1200px){
+  html.as-open .main{margin-right:var(--as-cw)}
+  html.as-anim .main{transition:margin-right .28s ease}
+  html.as-anim .app{transition:grid-template-columns .28s ease}
+  /* the navigation folded to its icons */
+  html.as-rail{--sidebar-w:68px}
+  html.as-rail .app-brand{padding:0; justify-content:center}
+  html.as-rail .app-brand .nm,html.as-rail .nav-section-label:first-child,html.as-rail .nav-fold-btn > *{display:none}
+  html.as-rail .sidebar{padding:12px 10px 24px; overflow-x:hidden}
+  html.as-rail .nav-section-label{height:1px; margin:8px 6px; padding:0; overflow:hidden; background:var(--line); font-size:0}
+  html.as-rail .nav-fold-btn{display:none}
+  html.as-rail .nav-item{justify-content:center; gap:0; height:42px; padding:0; margin-left:0; font-size:0; flex:none}
+  html.as-rail .nav-item.active::before{left:-10px}
+  html.as-rail .nav-item .nav-badge:not([hidden]){position:absolute; top:7px; right:8px; width:9px; height:9px; min-width:0; margin:0; padding:0; border:0; border-radius:50%; font-size:0; background:currentColor}
+  /* what a page fixes to the right edge of the window moves along */
+  html.as-open .sh-bulkbar{right:calc(30px + var(--as-cw))}
+  html.as-open .batch-bar{left:calc((100% - var(--as-cw)) / 2)}
+  html.as-open .toast,html.as-open .flash:not(.main .flash){right:calc(24px + var(--as-cw))}
+}
+@media (max-width:1199px){.as-panel{width:min(var(--as-w, 400px), calc(100vw - 120px)); box-shadow:-18px 0 40px -26px rgba(0,0,0,.7)}}
+@media (max-width:900px){.as-panel{bottom:calc(64px + env(safe-area-inset-bottom))}}
+
+.as-head{display:flex; align-items:center; gap:8px; padding:9px 12px 9px 16px; min-height:56px; border-bottom:1px solid var(--line)}
+.as-title{flex:1; min-width:0; margin:0; font:700 16px/1.25 var(--font-display); color:var(--text)}
+.as-ic-x{display:none}
+.as-panel .icon-btn:disabled{opacity:.45; cursor:default; transform:none}
+.as-ctx{margin:0; padding:7px 16px; font-size:13px; color:var(--muted); background:var(--surface-2); border-bottom:1px solid var(--line); white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.as-ctx b{color:var(--text); font-weight:600}
+.as-log{flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain; padding:16px; display:flex; flex-direction:column; gap:22px; position:relative}
+.as-log > *{flex:0 0 auto; min-width:0}
+.as-panel p,.as-dlg p{margin:0}
+.as-mu,.asp-mu{color:var(--muted); font-size:13px; line-height:1.45}
+
+.as-run{display:grid; grid-template-columns:minmax(0,1fr); gap:12px}
+.as-q{justify-self:end; max-width:88%; padding:9px 13px; border-radius:14px 14px 3px 14px; background:var(--surface-3); white-space:pre-wrap; overflow-wrap:anywhere}
+.as-steps{border:1px solid var(--line); border-radius:11px; font-size:13.5px; overflow:hidden}
+.as-steps summary,.as-steps-0{display:flex; align-items:center; gap:9px; padding:8px 11px; background:var(--surface-2); cursor:pointer; list-style:none}
+.as-steps summary::-webkit-details-marker{display:none}
+.as-steps summary::after{content:""; width:7px; height:7px; margin:0 3px 3px auto; border:solid var(--muted); border-width:0 2px 2px 0; transform:rotate(45deg); flex:none}
+.as-steps[open] summary::after{transform:rotate(225deg); margin-bottom:-3px}
+.as-steps summary:focus-visible{outline-offset:-2px !important}
+.as-steps-0{cursor:default; border:1px solid var(--line); border-radius:11px}
+.as-steps b{font-weight:600}
+.as-steps ol{list-style:none; margin:0; padding:0}
+.as-steps li{display:flex; gap:9px; padding:7px 11px; border-top:1px solid var(--line); color:var(--muted); overflow-wrap:anywhere}
+.as-steps li > span{min-width:0}
+.as-steps li small{font-size:12.5px}
+.as-steps li svg{width:15px; height:15px; flex:none; margin-top:3px; color:var(--as-ac)}
+.as-steps li[data-state="failed"] svg,.as-steps li[data-state="refused"] svg{color:var(--as-warn)}
+.as-spin{width:14px; height:14px; border-radius:50%; border:2px solid var(--line-2); border-top-color:var(--as-ac); animation:as-spin .9s linear infinite; flex:none}
+@keyframes as-spin{to{transform:rotate(360deg)}}
+
+.as-a{display:grid; grid-template-columns:minmax(0,1fr); gap:10px; line-height:1.55; overflow-wrap:anywhere}
+.as-a ul,.as-a ol,.as-dl{margin:0; padding-left:20px; display:grid; gap:5px}
+.as-h{margin:4px 0 0; font:700 14.5px/1.3 var(--font-display); color:var(--text)}
+.as-note,.asp-note{padding:9px 11px; border-radius:10px; font-size:13.5px; line-height:1.5; background:var(--amber-bg)}
+.as-note b,.asp-note b{color:var(--as-warn)}
+.as-ref{display:inline-grid; place-items:center; min-width:19px; height:19px; margin:0 1px; padding:0 5px; border:0; border-radius:99px; background:var(--teal-soft); color:var(--as-ac); font:700 11.5px/1 var(--font-body); vertical-align:2px; cursor:pointer}
+.as-acts,.as-links,.as-rfoot{display:flex; flex-wrap:wrap; align-items:center; gap:8px}
+.as-acts:empty{display:none}
+.as-links,.as-rfoot{gap:4px 16px; font-size:13px}
+.as-rfoot .as-mu{flex:1 1 100%; font-size:12.5px; overflow-wrap:anywhere}
+.as-btn{display:inline-flex; align-items:center; justify-content:center; min-height:38px; max-width:100%; padding:7px 14px; border:1px solid var(--line-2); border-radius:10px; background:var(--surface-2); color:var(--text); font:600 13.5px/1.3 var(--font-body); text-decoration:none; text-align:left; cursor:pointer; overflow-wrap:anywhere}
+.as-btn:hover{border-color:var(--as-ac)}
+.as-pri{border-color:transparent; background:var(--as-ac); color:var(--as-on); font-weight:700}
+.as-pri:hover{filter:brightness(1.06)}
+.as-earlier{align-self:center}
+.asp-link{display:inline; padding:0; border:0; background:none; color:var(--as-ac); font:inherit; font-weight:600; text-decoration:underline; text-decoration-color:color-mix(in srgb, currentColor 40%, transparent); text-underline-offset:3px; text-align:left; cursor:pointer}
+.asp-link:hover{text-decoration-color:currentColor}
+.as-src{padding-top:9px; border-top:1px solid var(--line); font-size:13px; color:var(--muted)}
+.as-src > b{color:var(--text)}
+.as-src ul{list-style:none; margin:5px 0 0; padding:0; gap:4px}
+.as-src li{display:flex; gap:8px; align-items:baseline; border-radius:6px}
+.as-src li:focus{outline:2px solid var(--as-ac); outline-offset:2px}
+.as-srcn{flex:none; min-width:17px; text-align:center; font-weight:700; font-size:12px; color:var(--as-ac)}
+
+.as-cards{display:grid; gap:12px}
+.as-card{display:grid; gap:9px; padding:12px 14px; border:1px solid var(--line-2); border-radius:12px; background:var(--surface-2); font-size:14px; line-height:1.5; overflow-wrap:anywhere}
+.as-card[data-tone="warn"]{border-color:var(--amber-bd); background:var(--amber-bg)}
+.as-start{display:grid; gap:10px}
+.as-hello{margin:0; font:700 17px/1.25 var(--font-display); color:var(--text)}
+.as-start > .as-mu{font-size:14px}
+.as-sug{display:grid; gap:8px; margin:4px 0}
+.as-sug:empty{display:none}
+.as-sugb{padding:10px 13px; border:1px solid var(--line-2); border-radius:11px; background:var(--surface); color:var(--text); font:600 14px/1.4 var(--font-body); text-align:left; cursor:pointer; overflow-wrap:anywhere}
+.as-sugb:hover{border-color:var(--as-ac)}
+
+.as-foot{display:grid; grid-template-columns:minmax(0,1fr); gap:8px; padding:12px 14px calc(10px + env(safe-area-inset-bottom)); border-top:1px solid var(--line); background:var(--surface)}
+.as-inp{display:flex; align-items:flex-end; gap:6px; padding:5px 5px 5px 13px; border:1px solid var(--line-2); border-radius:12px; background:var(--surface-2)}
+.as-inp:focus-within{border-color:var(--as-ac); box-shadow:0 0 0 3px var(--glow1)}
+.as-inp textarea,.as-inp textarea:focus{flex:1; min-width:0; height:auto; min-height:0; max-height:140px; margin:0; padding:7px 0; border:0; border-radius:0; outline:0; box-shadow:none; background:transparent; color:var(--text); font:400 15px/1.45 var(--font-body); resize:none; overflow-y:auto}
+.as-inp textarea::placeholder{color:var(--muted); opacity:1}
+.as-send{flex:none; width:36px; height:36px; display:grid; place-items:center; border:0; border-radius:9px; background:var(--as-ac); color:var(--as-on); cursor:pointer}
+.as-send:disabled{background:var(--surface-3); color:var(--muted); cursor:default}
+.as-send svg{width:18px; height:18px}
+.as-stop{background:var(--text); color:var(--surface)}
+.as-meta{display:flex; align-items:center; justify-content:space-between; gap:6px 10px; flex-wrap:wrap}
+.as-pill{display:inline-flex; align-items:center; gap:6px; min-width:0; max-width:100%; min-height:30px; padding:4px 10px 4px 12px; border:1px solid var(--line-2); border-radius:99px; background:var(--surface-2); color:var(--text); font:600 13px/1.3 var(--font-body); cursor:pointer}
+.as-pill:hover{border-color:var(--as-ac)}
+.as-pill > span{min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.as-pill svg{width:13px; height:13px; flex:none}
+.as-cost{font-size:12.5px; color:var(--muted)}
+.as-cost[data-level="warn"],.as-cost[data-level="full"]{color:var(--as-warn); font-weight:600}
+.as-fine{font-size:12.5px; color:var(--muted)}
+
+/* provider, model, effort */
+.as-pop{position:absolute; left:10px; right:10px; bottom:130px; z-index:3; overflow:auto; overscroll-behavior:contain; padding:15px; border:1px solid var(--line-2); border-radius:16px; background:var(--surface); box-shadow:var(--modal-shadow)}
+.as-scrim{display:none}
+.as-pop-b,.as-s-pick{display:grid; grid-template-columns:minmax(0,1fr); gap:14px}
+.asp-part{display:grid; grid-template-columns:minmax(0,1fr); gap:6px}
+.asp-lb{display:flex; justify-content:space-between; gap:8px; margin:0; font:600 13.5px/1.4 var(--font-body); color:var(--text)}
+.asp-val{color:var(--as-ac); font-weight:700}
+.asp-prov{display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:7px}
+.asp-p{min-height:52px; padding:8px 11px; border:1px solid var(--line-2); border-radius:11px; background:var(--surface); color:var(--text); font:600 14px/1.35 var(--font-body); text-align:left; cursor:pointer}
+.asp-p:hover{border-color:var(--as-ac)}
+.asp-p b,.asp-p small{display:block}
+.asp-p b{font-weight:600}
+.asp-p small{font-weight:400; font-size:12.5px; color:var(--muted)}
+.asp-p[aria-pressed="true"]{border-color:var(--as-ac); background:var(--teal-soft); box-shadow:inset 0 0 0 1px var(--as-ac)}
+.asp-p:not([data-state="ok"]):not([aria-pressed="true"]) b{color:var(--muted)}
+.as-panel .asp-sel,.as-panel .asp-search,.stx .asp-sel,.stx .asp-search{width:100%; max-width:none; height:42px; margin:0; padding:0 11px; border:1px solid var(--line-2); border-radius:10px; background:var(--surface-2); color:var(--text); font:500 14px var(--font-body); box-sizing:border-box}
+.asp-sel option,.asp-sel optgroup{background:var(--surface); color:var(--text)}
+.asp-range{width:100%; margin:4px 0 0; accent-color:var(--as-ac)}
+.asp-tk{display:flex; justify-content:space-between; gap:10px; font-size:12.5px; color:var(--muted)}
+.asp-err{color:var(--red); font-size:13px; line-height:1.45}
+.as-s-pick p,.as-pop p{margin:0}
+
+/* settings page */
+.as-s-pick{padding:0 20px 20px}
+.as-s-pad{padding:4px 20px 18px; margin:0}
+.as-s-priv{display:grid; gap:10px} .as-s-priv p{margin:0}
+.as-s-acts{display:flex; flex-wrap:wrap; gap:8px; padding-top:14px; border-top:1px solid var(--pg-line)}
+.as-s-never{list-style:none; display:flex; flex-wrap:wrap; gap:7px}
+.stx-card .as-s-pad .st-bar-track{display:block; height:8px; margin-top:8px; border-radius:99px; background:var(--pg-line2)}
+.stx-card .as-s-pad .st-bar-fill{display:block; height:8px; border-radius:99px; background:var(--pg-acc)}
+.stx-card .as-s-pad .st-bar-warn{background:var(--pg-warn)}
+
+/* dialogs: what was sent, history, handbook */
+.as-dlg .gcd-body{display:grid; grid-template-columns:minmax(0,1fr); gap:12px; font-size:14px; line-height:1.55; overflow-wrap:anywhere}
+.as-dlg .as-reqs,.as-hist{list-style:none; margin:0; padding:0; display:grid; gap:6px}
+.as-reqs li{padding:9px 12px; border:1px solid var(--line); border-radius:11px; background:var(--surface-2)}
+.as-reqs b,.as-reqs small,.as-histb b,.as-histb small{display:block}
+.as-reqs small,.as-histb small{color:var(--muted); font-size:12.5px}
+.as-tw{border:1px solid var(--line); border-radius:11px; overflow:hidden}
+.as-map{width:100%; border-collapse:collapse; table-layout:fixed; font-size:13.5px}
+.as-map th,.as-map td{padding:8px 12px; text-align:left; vertical-align:top; border-top:1px solid var(--line); overflow-wrap:anywhere; background:none; text-transform:none; letter-spacing:0; font-size:13.5px; color:var(--text)}
+.as-map thead th{border-top:0; background:var(--surface-2); color:var(--muted); font-weight:600}
+.as-map code{font:500 13px var(--font-mono); background:none; padding:0; color:var(--as-ac)}
+.as-part{border:1px solid var(--line); border-radius:11px; overflow:hidden}
+.as-part > summary{padding:9px 12px; background:var(--surface-2); font-weight:600; cursor:pointer}
+.as-part > summary:focus-visible{outline-offset:-2px}
+.as-part > pre{margin:0; padding:10px 12px; max-height:340px; overflow:auto; border-top:1px solid var(--line); background:none; font:500 12.5px/1.55 var(--font-mono); color:var(--text); white-space:pre-wrap; overflow-wrap:anywhere}
+.as-part > .as-hist{padding:6px}
+.as-hist li{display:flex; align-items:center; gap:8px}
+.as-histb{flex:1; min-width:0; padding:9px 12px; border:1px solid var(--line); border-radius:11px; background:var(--surface-2); color:var(--text); font:400 14px/1.4 var(--font-body); text-align:left; cursor:pointer; overflow-wrap:anywhere}
+.as-histb:hover{border-color:var(--as-ac)}
+.as-hb{display:grid; grid-template-columns:minmax(0,1fr); gap:10px}
+.as-hbdoc:focus{outline:0}
+.as-hbdoc img{display:none}
+.as-hbdoc table{display:block; overflow-x:auto}
+
+@media (max-width:1100px){.as-open-btn{width:38px; padding:0; justify-content:center} .as-open-btn span{display:none}}
+@media (max-width:760px){
+  /* the whole screen: above the topbar and the bottom navigation (outside .app) */
+  html.as-open,html.as-open body{overflow:hidden}
+  html.as-open .app{z-index:101}
+  .as-panel{top:0; bottom:0; left:0; width:auto; height:100dvh; border-left:0; box-shadow:none; z-index:120; font-size:15px}
+  .as-size{display:none}
+  .as-ic-in{display:none} .as-ic-x{display:block}
+  .as-head{padding-top:calc(9px + env(safe-area-inset-top))}
+  .as-panel .icon-btn{width:44px; height:44px}
+  .as-send{width:42px; height:42px}
+  .as-inp textarea,.as-inp textarea:focus{font-size:16px; padding:9px 0}
+  .as-pill{min-height:38px}
+  .as-panel .asp-sel,.as-panel .asp-search{height:46px; font-size:16px}
+  .as-scrim{display:block; position:absolute; inset:0; z-index:2; background:var(--bg-overlay)}
+  .as-pop{left:0; right:0; bottom:0; max-height:86dvh; padding:20px 16px calc(24px + env(safe-area-inset-bottom)); border-width:1px 0 0; border-radius:22px 22px 0 0; animation:as-sheet .22s ease}
+}
+@keyframes as-sheet{from{transform:translateY(24px); opacity:0} to{transform:none; opacity:1}}
+@media (prefers-reduced-motion:reduce){
+  html.as-anim .as-panel,html.as-anim .main{transition:none}
+  .as-pop,.as-spin,.as-open-btn[data-mark]::after,.as-grip[data-mark]::after{animation:none}
+}
+@media print{.as-panel,.as-grip{display:none !important} html.as-open .main{margin-right:0 !important}}
