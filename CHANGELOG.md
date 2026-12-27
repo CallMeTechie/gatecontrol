@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.361.0] — 2026-12-27
+
+### Features
+- KI-Assistent Stufe 1 – Seitenleiste und Einstellungen (#662)
+
+---
+
 ## [1.360.0] — 2026-12-27
 
 ### Features
