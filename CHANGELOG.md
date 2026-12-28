@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.363.1] — 2026-12-28
+
+### Fixes
+- Bestätigung vor dem Herunterladen einer Sicherung (#676)
+
+---
+
 ## [1.363.0] — 2026-12-28
 
 ### Features
