@@ -145,7 +145,7 @@
     if (!reports.length) return;
     box.append(el('h2', { class: 'apv-h', text: t('assistant.ui.report.all') }), el('ul', { class: 'as-hist' }, reports.map((x) => {
       const b = el('button', { type: 'button', class: 'as-histb', 'data-report': x.id, on: { click: () => { address('report=' + encodeURIComponent(x.id)); showReport(x); } } });
-      b.append(el('b', { text: week(x) }), el('small', {}, P.rich(x.title)));
+      b.append(el('b', { text: week(x) }), el('small', {}, W.rich(x.title)));
       return el('li', {}, [b]);
     })));
   }
@@ -162,8 +162,8 @@
   const rows = (list, text) => el('ul', { class: 'awr-list' }, list.map((x) => el('li', {}, [el('bdi', { class: 'apl-v', text: String(x.name || '') }), ' ' + text(x)])));
   function fine(r) {
     const out = [];
-    if (r.backups) out.push(t('assistant.ui.report.backups', { n: num(r.backups.complete), all: num(r.backups.all) }));
-    if (r.certificates) out.push(t('assistant.ui.report.certs', { n: num(r.certificates.valid), all: num(r.certificates.all) }));
+    if (r.backups) out.push(r.backups.all ? t('assistant.ui.report.backups', { n: num(r.backups.complete), all: num(r.backups.all) }) : t('assistant.ui.report.backups_none'));
+    if (r.certificates && r.certificates.all) out.push(t('assistant.ui.report.certs', { n: num(r.certificates.valid), all: num(r.certificates.all) }));
     return out.map((text) => el('p', { text }));
   }
   function showReport(r) {
@@ -179,13 +179,13 @@
     box.append(el('p', {}, [back]), ...[
       el('section', { class: 'awr-card', id: 'awr-top', tabindex: '-1' }, [
         el('p', { class: 'apl-sm', text: week(r) }),
-        el('div', { class: 'awd-line' }, [el('h2', { class: 'awo-t' }, P.rich(r.title)), P.chip(t(r.by === 'ai' ? 'assistant.ui.watch.by_ai' : 'assistant.ui.watch.by_rule'), '')]),
-        el('p', {}, P.rich(r.say)),
+        el('div', { class: 'awd-line' }, [el('h2', { class: 'awo-t' }, W.rich(r.title)), P.chip(t(r.by === 'ai' ? 'assistant.ui.watch.by_ai' : 'assistant.ui.watch.by_rule'), '')]),
+        el('p', {}, W.rich(r.say)),
         r.partial ? el('p', { class: 'apl-sm', 'data-partial': '', text: t('assistant.ui.report.partial') }) : null,
       ]),
       el('div', { class: 'awr-tiles' }, [tile(num(n.open || 0), t('assistant.ui.report.open')), tile(num(n.self || 0), t('assistant.ui.report.self')), tile(num(n.plansApproved || 0), t('assistant.ui.report.approved')), tile(K.euro(n.costCents, lang), t('assistant.ui.report.cost'))]),
       (r.todo || []).length ? card(t('assistant.ui.report.todo'), [el('ul', { class: 'awr-list' }, r.todo.map((x) => el('li', {}, [
-        el('a', { class: 'asp-link', href: '/approvals?observation=' + encodeURIComponent(x.observationId) }, P.rich(x.title)), x.planId ? document.createTextNode(' · ' + t('assistant.ui.watch.with_plan')) : null])))]) : null,
+        el('a', { class: 'asp-link', href: '/approvals?observation=' + encodeURIComponent(x.observationId) }, W.rich(x.title)), x.planId ? document.createTextNode(' · ' + t('assistant.ui.watch.with_plan')) : null])))]) : null,
       (r.gateways || []).length ? card(t('assistant.ui.report.gateways'), bars(r.gateways)) : null,
       (r.internet || []).length ? card(t('assistant.ui.report.internet'), [rows(r.internet, (x) => [tn('assistant.ui.report.outages', x.outages || 0), against(x.outages, x.outagesBefore)].filter(Boolean).join(' · '))]) : null,
       (r.zigbee || []).length ? card(t('assistant.ui.report.zigbee'), [rows(r.zigbee, (x) => [t('assistant.ui.report.score', { n: num(x.score) }), against(x.score, x.scoreBefore)].filter(Boolean).join(' · '))]) : null,

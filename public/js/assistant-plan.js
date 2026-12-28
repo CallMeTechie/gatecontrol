@@ -46,7 +46,8 @@
     } catch (_) { return ''; }
   }
   const some = (x) => K.pieces(x).length > 0;
-  function rich(x) { return K.pieces(x).map((p) => (p.value ? el('bdi', { class: 'apl-v', text: p.text }) : document.createTextNode(p.text))); }
+  /** `calm`: a bare count („3-mal“) is no name and stands in the sentence as it is. */
+  function rich(x, calm) { return K.pieces(x).map((p) => (p.value && !(calm && /^\d{1,6}$/.test(p.text)) ? el('bdi', { class: 'apl-v', text: p.text }) : document.createTextNode(p.text))); }
   const plain = (x) => K.pieces(x).map((p) => p.text).join('');
   const own = (key, params) => ({ text: t(key, params) }); // a sentence of the page in the form of the plan's texts
   function say(text) { const n = document.getElementById('apv-live') || document.getElementById('as-live'); if (n && text) n.textContent = text; }

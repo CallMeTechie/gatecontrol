@@ -23,6 +23,7 @@
   const ARM_MS = 600;
   const SETTINGS = '/settings/ki-assistent';
   const some = (x) => K.pieces(x).length > 0;
+  const rich = (x) => P.rich(x, true);
   const euro = (c) => K.euro(c, lang);
   const link = (text, href, cls) => el('a', { class: cls || 'as-btn', href, text });
   const sm = (text) => el('p', { class: 'apl-sm', text });
@@ -220,7 +221,7 @@
   }
   function endNode(o) {
     if (!o.end || !some(o.end.text)) return null; // the text says who, the line at the top when
-    return el('p', { class: 'apl-note', 'data-end': o.end.code || '', 'data-tone': o.end.code === 'plan' || o.end.code === 'solved' || o.end.code === 'person' ? 'good' : '' }, P.rich(o.end.text));
+    return el('p', { class: 'apl-note', 'data-end': o.end.code || '', 'data-tone': o.end.code === 'plan' || o.end.code === 'solved' || o.end.code === 'person' ? 'good' : '' }, rich(o.end.text));
   }
   function muteMenu(u, rev) {
     const mute = (scope) => () => OBS.send(u, 'mute', 'POST', '/mute', { rev, scope });
@@ -244,15 +245,15 @@
     const chips = [m.full && o.state === 'open' ? null : P.chip(word, tone), m.full ? P.chip(t(s.ai ? 'assistant.ui.watch.by_ai' : 'assistant.ui.watch.by_rule'), '') : null, o.again ? P.chip(t('assistant.ui.watch.again'), 'warn') : null];
     let ev = null;
     if (m.full && (o.evidence || []).length) {
-      ev = el('details', { class: 'awo-ev' }, [el('summary', { 'data-k': 'ev', text: t('assistant.ui.watch.evidence', { n: o.evidence.length }) }), el('ul', {}, o.evidence.map((e) => el('li', {}, P.rich(e))))]);
+      ev = el('details', { class: 'awo-ev' }, [el('summary', { 'data-k': 'ev', text: t('assistant.ui.watch.evidence', { n: o.evidence.length }) }), el('ul', {}, o.evidence.map((e) => el('li', {}, rich(e))))]);
       ev.open = m.ev !== false;
       ev.addEventListener('toggle', () => { m.ev = ev.open; });
     }
     return [
-      el('h3', { class: 'awo-t' }, P.rich(o.title)),
+      el('h3', { class: 'awo-t' }, rich(o.title)),
       sm(metaText(o)),
       el('div', { class: 'apl-chips' }, chips),
-      m.full || o.state === 'open' ? el('p', { class: 'awo-say', 'data-by': s.ai ? 'ai' : 'rule' }, P.rich(s.text)) : null,
+      m.full || o.state === 'open' ? el('p', { class: 'awo-say', 'data-by': s.ai ? 'ai' : 'rule' }, rich(s.text)) : null,
       ev,
       m.full && s.ai ? el('p', {}, [OBS.button(u, 'sent', t('assistant.ui.watch.sent'), 'asp-link', () => sentDialog(o.id))]) : null,
     ].concat(m.full ? explainNodes(u, o) : [], endNode(o));
@@ -266,7 +267,7 @@
     const out = [OBS.noteNode(u)];
     const acts = [];
     if (m.full && !plan && o.state === 'open' && o.planNote && some(o.planNote.text)) {
-      out.push(el('div', { class: 'apl-note', 'data-plan-note': o.planNote.code || '' }, [el('p', {}, P.rich(o.planNote.text)),
+      out.push(el('div', { class: 'apl-note', 'data-plan-note': o.planNote.code || '' }, [el('p', {}, rich(o.planNote.text)),
         o.planNote.code === 'area_off' ? el('div', { class: 'as-acts' }, [link(t('assistant.ui.plan.open_settings'), SETTINGS + '#as-c-plans')]) : null]));
     }
     if (!m.full) {
@@ -331,7 +332,7 @@
 
   /** An observation as a button of the sidebar's start view. */
   function obsButton(o, onClick) {
-    return el('button', { type: 'button', class: 'awo-go', 'data-go-obs': o.id, on: { click: onClick } }, [el('b', {}, P.rich(o.title)), el('small', { text: metaText(o, true) }),
+    return el('button', { type: 'button', class: 'awo-go', 'data-go-obs': o.id, on: { click: onClick } }, [el('b', {}, rich(o.title)), el('small', { text: metaText(o, true) }),
       P.chip(t(planLive(o) ? 'assistant.ui.watch.with_plan' : 'assistant.ui.watch.hint_only'), planLive(o) ? 'warn' : '')]);
   }
   /** Very many alerts at once (`flood` of the state). */
@@ -366,7 +367,7 @@
     }
     return el('section', { class: 'apl awd', 'data-card': '', 'data-order': u.id, 'data-state': u.ui.gone ? 'gone' : String(o.state), tabindex: '-1', 'aria-label': t('assistant.ui.order.new'), 'aria-busy': u.busy ? 'true' : null }, [
       el('div', { class: 'apl-head' }, [el('b', { text: t('assistant.ui.order.new') }), u.ui.gone ? null : orderChip(o)]),
-      el('dl', { class: 'awd-kv' }, (o.card || []).map((r) => el('div', {}, [el('dt', { text: String(r.label || '') }), el('dd', {}, P.rich(r))]))),
+      el('dl', { class: 'awd-kv' }, (o.card || []).map((r) => el('div', {}, [el('dt', { text: String(r.label || '') }), el('dd', {}, rich(r))]))),
       el('div', { class: 'apl-foot' }, foot),
     ]);
   }
@@ -398,11 +399,11 @@
     ];
     const why = o.state !== 'paused' ? null : (o.pause === 'creator' ? t('assistant.ui.order.pause_creator', { name: byName(o) }) : (o.pause === 'restored' ? t('assistant.ui.order.pause_restored') : null));
     return frame([
-      el('div', { class: 'awd-line' }, [el('h3', { class: 'awo-t' }, P.rich(o.title)), orderChip(o)]),
-      some(o.often) ? el('p', { class: 'apl-sm' }, P.rich(o.often)) : null,
+      el('div', { class: 'awd-line' }, [el('h3', { class: 'awo-t' }, rich(o.title)), orderChip(o)]),
+      some(o.often) ? el('p', { class: 'apl-sm' }, rich(o.often)) : null,
       sm([o.cost === 'none' ? t('assistant.ui.order.free') : '', t('assistant.ui.order.by', { name: byName(o) }), o.lastFiredAt ? t('assistant.ui.order.fired', { when: P.when(o.lastFiredAt) }) : t('assistant.ui.order.fired_never')].filter(Boolean).join(' · ')),
       why ? el('p', { class: 'apl-note', 'data-pause': o.pause, text: why }) : null,
-      o.problem && some(o.problem.text) ? el('p', { class: 'apl-note', 'data-tone': 'warn', 'data-problem': o.problem.code || '' }, P.rich(o.problem.text)) : null,
+      o.problem && some(o.problem.text) ? el('p', { class: 'apl-note', 'data-tone': 'warn', 'data-problem': o.problem.code || '' }, rich(o.problem.text)) : null,
       ORD.noteNode(u),
       acts.some(Boolean) ? el('div', { class: 'as-acts' }, acts) : null,
     ], String(o.state));
@@ -414,5 +415,5 @@
   }
   const ORD = kind({ path: '/watch/orders/', field: 'order', event: 'gc:assistant_order', draw: drawOrder });
 
-  window.GCAssistantWatch = { observations: OBS, orders: ORD, obsButton, floodNode };
+  window.GCAssistantWatch = { observations: OBS, orders: ORD, obsButton, floodNode, rich };
 }());
