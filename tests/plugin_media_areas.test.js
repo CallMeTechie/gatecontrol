@@ -346,7 +346,7 @@ describe('admin API', () => {
     const r = await agent.get(`${API}/${PID}/media/areas`).expect(200);
     assert.ok(r.body.areas.some((a) => a.area === 'photos'));
     assert.deepEqual(r.body.targets.map((t) => t.label).sort(), ['Platte A', 'Platte B']);
-    assert.deepEqual(Object.keys(r.body.cache).sort(), ['cached', 'default', 'limit', 'pending']);
+    assert.deepEqual(Object.keys(r.body.cache).sort(), ['cached', 'default', 'kept', 'limit', 'pending']);
     let p = await agent.put(`${API}/${PID}/media/areas/photos`).set('X-CSRF-Token', csrf).send({ quotaBytes: 5 * GB }).expect(200);
     assert.equal(p.body.area.quota, 5 * GB);
     p = await agent.put(`${API}/${PID}/media/areas/photos`).set('X-CSRF-Token', csrf).send({ quotaBytes: null }).expect(200);

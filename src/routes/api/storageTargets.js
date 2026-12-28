@@ -15,6 +15,12 @@
  *   GET    /api/v1/storage-targets/:id
  *   PATCH  /api/v1/storage-targets/:id          change (a secret left empty keeps the stored one)
  *   DELETE /api/v1/storage-targets/:id          remove (409 while an area uses it)
+ *   GET    /api/v1/storage-targets/:id/usage    what keeps it in use: per area files, and which exist only there
+ *   POST   /api/v1/storage-targets/:id/retire       stop using a target that is gone (409 reachable while it answers)
+ *   POST   /api/v1/storage-targets/:id/reactivate   use it again (409 unreachable | files_missing { areas })
+ *   GET    /api/v1/storage-targets/:id/lost.csv     the files that are only there (area, path, version, bytes, date, SHA-256)
+ *   POST   /api/v1/storage-targets/:id/remove-for-good { name, to, filesGone?, copiesGone? } remove a target that is gone although it is used:
+ *                                               the areas go on at `to` (null = this server), files without a copy here go
  *   POST   /api/v1/storage-targets/:id/check    check the stored target (result kept on it)
  *   POST   /api/v1/storage-targets/:id/trust    { fingerprint } "Diesem Gerät vertrauen" / "Neues
  *                                               Zertifikat vertrauen": store the certificate the
@@ -30,7 +36,8 @@ const logger = require('../../utils/logger');
 const router = express.Router();
 router.use(requireAdminSession);
 
-const STATUS = { invalid: 400, not_found: 404, in_use: 409, limit: 409, cert_mismatch: 409, not_trustable: 409 };
+const STATUS = { invalid: 400, not_found: 404, in_use: 409, limit: 409, cert_mismatch: 409, not_trustable: 409, reachable: 409, unreachable: 409, files_missing: 409,
+  name: 400, unclear: 409, refuses: 409, bad_place: 409, no_space: 409, plugin_old: 409 };
 
 function tr(req, key, fallback, params) {
   const s = req.t ? req.t(key, params) : key;
@@ -41,8 +48,8 @@ function fail(req, res, e) {
   const code = e && e.code;
   if (STATUS[code]) {
     const field = e.field || null;
-    return res.status(STATUS[code]).json({ ok: false, code, field, ...(e.reason ? { reason: e.reason } : {}),
-      error: field ? tr(req, `plugins.stg.err.field_${field}`, tr(req, 'plugins.stg.err.invalid', 'Invalid input')) : tr(req, `plugins.stg.err.${code}`, e.message) });
+    return res.status(STATUS[code]).json({ ok: false, code, field, ...(e.reason ? { reason: e.reason } : {}), ...(e.areas ? { areas: e.areas } : {}), ...(e.check ? { check: e.check } : {}),
+      error: field ? tr(req, `plugins.stg.err.field_${field}`, tr(req, 'plugins.stg.err.invalid', 'Invalid input')) : tr(req, `plugins.stg.err.${code}`, e.message, { areas: (e.areas || []).join(', '), plugins: (e.plugins || []).join(', ') }) });
   }
   logger.warn({ err: e && e.message }, 'storage target request failed');
   return res.status(500).json({ ok: false, code: 'internal', error: tr(req, 'plugins.stg.err.internal', 'Internal error') });
@@ -155,6 +162,59 @@ router.post('/:id/check', async (req, res) => {
   try {
     const r = await targets.check(req.params.id);
     res.json({ ok: true, check: r, target: targets.get(req.params.id) });
+  } catch (e) { fail(req, res, e); }
+});
+
+router.get('/:id/usage', async (req, res) => {
+  const t = targets.get(req.params.id);
+  if (!t) return res.status(404).json({ ok: false, code: 'not_found', error: tr(req, 'plugins.stg.err.not_found', 'Not found') });
+  try { res.json({ ok: true, areas: await require('../../services/plugins/mediaAreas').targetUsage(t.id) }); } catch (e) { fail(req, res, e); }
+});
+
+// a target that is gone (services/plugins/mediaAreas.js "Retired targets")
+for (const op of ['retire', 'reactivate']) {
+  router.post(`/:id/${op}`, async (req, res) => {
+    try {
+      const t = await require('../../services/plugins/mediaAreas')[op](req.params.id);
+      const event = op === 'retire' ? 'storage_target_retired' : 'storage_target_reactivated';
+      activity.log(event, `Storage target "${t.label}" ${op === 'retire' ? 'retired' : 'in use again'}`, { source: 'admin', ipAddress: req.ip, severity: op === 'retire' ? 'warning' : 'info', details: { id: t.id } });
+      res.json({ ok: true, target: t });
+    } catch (e) { fail(req, res, e); }
+  });
+}
+
+/** A CSV cell: quoted, and never a formula for a spreadsheet. */
+function cell(v) {
+  const s = v == null ? '' : String(v);
+  return '"' + (/^[=+\-@\t\r]/.test(s) ? "'" + s : s).replace(/"/g, '""') + '"';
+}
+
+router.get('/:id/lost.csv', async (req, res) => {
+  const t = targets.get(req.params.id);
+  if (!t) return res.status(404).json({ ok: false, code: 'not_found', error: tr(req, 'plugins.stg.err.not_found', 'Not found') });
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', 'attachment; filename="lost-files.csv"');
+  res.setHeader('Cache-Control', 'no-store');
+  const cols = ['plugin', 'area', 'path', 'version', 'bytes', 'date', 'sha256'];
+  res.write('\ufeff' + cols.map((c) => cell(tr(req, `plugins.stg.csv_${c}`, c))).join(';') + '\r\n');
+  try {
+    await require('../../services/plugins/mediaAreas').lostFiles(t.id, async (rows) => {
+      const text = rows.map((r) => [r.plugin, r.label || r.area, r.path, r.version, r.bytes, r.created_at, r.sha256].map(cell).join(';') + '\r\n').join('');
+      if (!res.write(text) && !res.destroyed) await new Promise((resolve) => { res.once('drain', resolve); res.once('close', resolve); });
+    });
+    res.end();
+  } catch (e) {
+    logger.warn({ err: e.message }, 'list of lost files failed');
+    res.destroy();
+  }
+});
+
+router.post('/:id/remove-for-good', async (req, res) => {
+  const b = body(req);
+  try {
+    const t = await require('../../services/plugins/mediaAreas').removeForGood(req.params.id, { name: b.name, to: b.to == null ? null : b.to, filesGone: b.filesGone, copiesGone: b.copiesGone });
+    log(req, 'storage_target_removing', `Storage target "${t.label}": removal for good started (${t.removing.total} files)`, { id: t.id, total: t.removing.total, to: b.to == null ? null : Number(b.to) });
+    res.json({ ok: true, target: t });
   } catch (e) { fail(req, res, e); }
 });
 
