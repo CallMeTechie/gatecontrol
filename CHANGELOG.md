@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.361.1] — 2026-12-28
+
+### Fixes
+- Dokumenterkennung mit neueren Claude-Modellen (#664)
+
+---
+
 ## [1.361.0] — 2026-12-27
 
 ### Features
