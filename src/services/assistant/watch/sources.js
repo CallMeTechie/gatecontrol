@@ -5,10 +5,10 @@
 // decided here: engine.js waits, bundles and closes.
 //
 // A finding: { rule, key, gateway?, level 1–3, variant, params, evidence: [text], since?, lastAt, count?, wait (ms),
-//   action?: { id, params } | { note }, facts?, names?, told: [[event type, collapse key?]] }
+//   action?: { id, params } | { note }, facts?, names?, told: [[event type, collapse key?, host?]] }
 //   lastAt: the newest sign of it (now for a condition that holds)
 //   action: the one plan that fits — its target is an object of this finding, nobody can put in another
-//   told:   the notifications of GateControl itself that say the same
+//   told:   the notifications of GateControl itself that say the same; host: one notice names several certificates
 //
 // People are no source: no presence, no VPN use, no pages, no children's devices, no alarm, no camera.
 
@@ -73,7 +73,7 @@ function cert(ctx) {
     out.push({
       rule: 'cert', key: `cert:${h.host}`, level: left == null || left >= 7 ? 1 : (left >= 2 ? 2 : 3), variant: left == null && variant !== 'expiring' ? `${variant}_none` : variant, params: { domain: h.host, ...(left != null ? { days: left } : {}) },
       evidence: [until ? ev('cert_until', { until: { at: until } }) : ev('cert_never'), h.attempts ? ev('cert_attempts', { count: h.attempts }) : null, h.last_error_code ? ev('cert_reason', { why: { t: `tls.err.${CERT_REASONS.includes(why) ? why : 'other'}` } }) : null].filter(Boolean),
-      lastAt: ctx.now, wait: variant === 'failed' ? HOUR : 10 * MIN, action: { id: 'cert_retry', params: { host: h.host } }, told: [['tls_renewal_failed'], ['tls_expiring']],
+      lastAt: ctx.now, wait: variant === 'failed' ? HOUR : 10 * MIN, action: { id: 'cert_retry', params: { host: h.host } }, told: [['tls_renewal_failed', 'tls', h.host], ['tls_expiring', 'tls', h.host]],
     });
   }
   return out;
@@ -235,7 +235,7 @@ function gatewayUpdate(ctx) {
     if (!f || !f.confirmed) continue;
     const reason = UPDATE_REASONS.has(f.reason) ? f.reason : 'unknown';
     out.push({ rule: 'gateway_update', key: `gateway_update:${g.id}`, gateway: g.id, level: 1, variant: reason === 'no_space' ? 'no_space' : 'failed', params: { gateway: g.name, reason: { t: `push.gateway_update.reason.${reason}` } },
-      evidence: [ev('up_reason', { reason: { t: `push.gateway_update.reason.${reason}` } }), ev('up_versions', { running: version(f.running), target: version(f.target) })], since: Number(f.at) || null, lastAt: ctx.now, wait: 10 * MIN, told: [['gateway_update_failed', `gateway-update:${g.id}`]] });
+      evidence: [ev('up_reason', { reason: { t: `push.gateway_update.reason.${reason}` } }), ev('up_versions', { running: version(f.running), wanted: version(f.target) })], since: Number(f.at) || null, lastAt: ctx.now, wait: 10 * MIN, told: [['gateway_update_failed', `gateway-update:${g.id}`]] });
   }
   return out;
 }
@@ -393,6 +393,8 @@ async function collect({ now, areas, present }) {
   for (const [rule, r] of Object.entries(RULES)) {
     if (areas[r.area] === 'off') continue;
     if (!off && rule === 'gateway') { broken.add(rule); continue; }
+    // one rule after the other, the server goes on in between
+    await new Promise((resolve) => { setImmediate(resolve); });
     try { findings.push(...await COLLECT[rule](ctx)); } catch (e) { broken.add(rule); logger.warn({ err: e.message, rule }, 'assistant watch: a source is not readable'); }
   }
   return { findings, offline: ctx.offline, unknown: (rule, key) => broken.has(rule) || dark.has(key) || (only.has(rule) && !only.get(rule).has(key)) };

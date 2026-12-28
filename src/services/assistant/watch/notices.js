@@ -16,12 +16,22 @@ const time = require('./time');
 const log = planNotices.log;
 const HOUR = 3600000;
 
-/** Did GateControl itself already tell the same? told: [[event type, collapse key?]] */
+/** One notice for several certificates: did an entry of the log behind it name this one? */
+function toldHost(type, key, host, row) {
+  const from = new Date(row.first_at - 14 * time.DAY).toISOString().slice(0, 19).replace('T', ' ');
+  const said = getDb().prepare(`SELECT a.created_at FROM activity_log a, json_each(CASE WHEN json_valid(a.details) THEN a.details ELSE '{}' END, '$.items') i
+    WHERE a.event_type = ? AND a.created_at >= ? AND json_extract(i.value, '$.host') = ? ORDER BY a.id DESC LIMIT 1`).get(type, from, host);
+  if (!said) return false;
+  // … and it became a notification (the rule is on)
+  return !!getDb().prepare('SELECT 1 FROM notifications WHERE event_type = ? AND collapse_key = ? AND updated_at >= ? LIMIT 1').get(type, key, new Date(Date.parse(`${said.created_at.replace(' ', 'T')}Z`) - 60000).toISOString());
+}
+
+/** Did GateControl itself already tell the same? told: [[event type, collapse key?, host?]] */
 function told(f, row) {
   if (!f || !f.told || !f.told.length) return false;
   const since = new Date(row.first_at - HOUR).toISOString();
   const seen = getDb().prepare('SELECT 1 FROM notifications WHERE event_type = ? AND updated_at >= ? AND (? IS NULL OR collapse_key = ?) LIMIT 1');
-  return f.told.some(([type, key]) => !!seen.get(type, since, key || null, key || null));
+  return f.told.some(([type, key, host]) => (host ? toldHost(type, key, host, row) : !!seen.get(type, since, key || null, key || null)));
 }
 
 function revoke(key) {
@@ -68,8 +78,9 @@ function tell({ now, findings, flood }) {
     if (told(findings.get(`${row.rule}|${row.key}`), row)) store.set(row.id, { notice: 'told' });
     else due.push(row);
   }
-  if (!due.length || time.within(s.quiet, now)) return 0;
-  const many = due.length > 1 || flood;
+  // a flood is told once; what comes up while it lasts waits for its end
+  if (!due.length || time.within(s.quiet, now) || (flood && flood.told)) return 0;
+  const many = due.length > 1;
   if (!room(now, s.maxNotices)) { for (const row of due) store.set(row.id, { notice: 'limit' }); return 0; }
   if (many) {
     // solved while it was held back: only the number
@@ -77,6 +88,7 @@ function tell({ now, findings, flood }) {
     const solved = store.where("state = 'self' AND ended_at >= ? AND opened_at IS NOT NULL AND notified_at IS NULL", first).length;
     log('assistant_watch_digest', `AI assistant: ${due.length} observations`, { count: due.length, solved });
   } else single(due[0]);
+  if (flood) flood.told = true;
   for (const row of due) store.set(row.id, { notice: many ? 'digest' : 'sent', notified_at: now });
   return 1;
 }

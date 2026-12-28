@@ -4947,6 +4947,7 @@ const migrations = [
     //   assistant_observations.check_at    after a finished plan: when to look whether it helped
     //   assistant_watch_events             counted events of the activity log and measurements, 35 days
     //   assistant_watch_memory             rejected suggestions per action and place
+    //   assistant_orders.picked            what of a draft the model chose, the person did not say it; tainted: it had read text of others
     //   assistant_experience               per action and trigger, the ground for a later step
     //   assistant_plans.origin             why the server proposed it (text, JSON)
     //   ai_requests.origin                 NULL: the conversation; 'watch' | 'report': the pot of the watching
@@ -5040,7 +5041,9 @@ const migrations = [
         fired_today INTEGER NOT NULL DEFAULT 0,
         count INTEGER NOT NULL DEFAULT 0,
         memory TEXT,
-        problem TEXT
+        problem TEXT,
+        tainted INTEGER NOT NULL DEFAULT 0,
+        picked TEXT
       );
       CREATE INDEX IF NOT EXISTS idx_assistant_orders_state ON assistant_orders(state, created_at);
       CREATE TABLE IF NOT EXISTS assistant_reports (

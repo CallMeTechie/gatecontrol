@@ -337,15 +337,18 @@ function knowledge() {
 class Redactor {
   /**
    * @param {object} [stored]  toJSON() of an earlier question of the conversation
-   * @param {{ replaceDeviceNames?: boolean, known?: object }} [opts]
+   * @param {{ replaceDeviceNames?: boolean, cover?: boolean, known?: object }} [opts]
+   *   cover: the conversation is about something the server noticed by itself: names of devices, rooms and gateways go
+   *   everywhere but in what the person types, whatever the switch says — also in every later question (kept in toJSON)
    */
-  constructor(stored, { replaceDeviceNames = false, known } = {}) {
+  constructor(stored, { replaceDeviceNames = false, cover = false, known } = {}) {
     this.entries = [];             // { kind, n, value, key, names? }
     this.byKey = new Map();        // kind:key → entry
     this.byToken = new Map();      // [Person-1] → entry
     this.count = {};
     this.dry = false;
     this.deviceNames = replaceDeviceNames;
+    this.cover = cover || !!(stored && stored.cover === true);
     const word = crypto.randomBytes(6).toString('hex');
     this.word = word;
     this.mark = (t) => `${OPEN}${word}|${t.slice(1, -1)}${CLOSE}`;
@@ -377,7 +380,7 @@ class Redactor {
   }
 
   _deviceRe() {
-    if (!this.deviceNames) { this.deviceRe = null; return; }
+    if (!this.deviceNames && !this.cover) { this.deviceRe = null; return; }
     const list = this.knownDevices.map((d) => d.toLowerCase());
     for (const e of this.entries) if (e.kind === 'device') list.push(e.key);
     this.deviceRe = list.length ? wordRe([...new Set(list)]) : null;
@@ -495,12 +498,13 @@ class Redactor {
   }
 
   /** A value in its one form → marked text, everything replaced. */
-  _pass(s0) {
+  _pass(s0, typed = false) {
     let s = this._outside(s0, stripSecrets);
     s = this._outside(s, (t) => t.replace(EMAIL_RE, (m) => this._token('email', m.toLowerCase(), m)));
     if (this.domainRe) s = this._outside(s, (t) => t.replace(this.domainRe, (m) => this._domain(m)));
     s = this._addresses(s, false);
-    if (this.deviceRe) s = this._outside(s, (t) => t.replace(this.deviceRe, (m) => this._token('device', m.toLowerCase(), m)));
+    // with cover alone the words of the person stay as in step 1
+    if (this.deviceRe && (this.deviceNames || !typed)) s = this._outside(s, (t) => t.replace(this.deviceRe, (m) => this._token('device', m.toLowerCase(), m)));
     return this._outside(s, (t) => this._people(t));
   }
 
@@ -532,8 +536,8 @@ class Redactor {
   /** Replace a value; marked, to be cut and put into fixed text. */
   part(raw) { return this._pass(this._clean(raw)); }
 
-  /** Replace a value → bracket form, as it is stored. */
-  text(raw) { return this._show(this.part(raw)); }
+  /** Replace what a person typed → bracket form, as it is stored. */
+  text(raw) { return this._show(this._pass(this._clean(raw), true)); }
 
   /** Public text — the caller knows it is (tools/context.js): no account, domain or device changes it. The shapes of keys still go. */
   fixed(raw) { return stripShapes(harmless(String(raw == null ? '' : raw).replace(/\p{Co}/gu, ''))); }
@@ -547,7 +551,7 @@ class Redactor {
   _marked(text) { return String(text).replace(TOKEN_RE, (m) => (this.byToken.has(m) ? this.mark(m) : m)); }
 
   /** A value that was replaced before, once more: its placeholders stay, whatever else turns up goes. Marked. */
-  partAgain(text) { return this._pass(this._marked(text)); }
+  partAgain(text, { typed = false } = {}) { return this._pass(this._marked(text), typed); }
 
   again(text) { return this._show(this.partAgain(text)); }
 
@@ -560,11 +564,11 @@ class Redactor {
   /** The names of now, for answerAgain() later. */
   knownNames() { return this.names.map((x) => x.n); }
 
-  /** A name of a device, room or gateway: one line, people in it replaced, with the switch the whole name. */
+  /** A name of a device, room or gateway: one line, people in it replaced, with the switch (or cover) the whole name. */
   name(value) {
     if (value == null) return null;
     const v = plainForm(value).replace(/\s+/g, ' ').trim();
-    if (!v || !this.deviceNames) return this.part(v);
+    if (!v || (!this.deviceNames && !this.cover)) return this.part(v);
     const key = v.toLowerCase();
     const known = this.byKey.has(`device:${key}`);
     const t = this._token('device', key, v);
@@ -657,7 +661,7 @@ class Redactor {
     return [...seen].map((t) => ({ kind: this.byToken.get(t).kind, original: this.byToken.get(t).value, placeholder: t }));
   }
 
-  toJSON() { return { v: 1, entries: this.entries }; }
+  toJSON() { return { v: 1, entries: this.entries, ...(this.cover ? { cover: true } : {}) }; }
 }
 
 module.exports = { Redactor, knowledge, namesOf, cut, plainForm, withoutSecrets, REMOVED, LABEL };

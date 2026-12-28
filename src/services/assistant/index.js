@@ -119,7 +119,7 @@ async function ask(o) {
   // an observation belongs to the first question of a conversation; later ones carry it with the history
   if (o.observationId != null && o.conversationId != null) throw new AssistantError('invalid', { field: 'observationId' });
   let about = null;
-  if (o.observationId != null) { try { about = watching.forQuestion(o.observationId, o.lang); } catch (e) { if (e instanceof watching.WatchError) throw new AssistantError('not_found'); throw e; } }
+  if (o.observationId != null) { try { about = watching.forQuestion(o.observationId); } catch (e) { if (e instanceof watching.WatchError) throw new AssistantError('not_found'); throw e; } }
   if (o.conversationId != null && !store.conversation(o.userId, o.conversationId)) throw new AssistantError('not_found');
   const s = settings.get();
   const why = settings.reason(s, { limit: false });
@@ -136,13 +136,13 @@ async function ask(o) {
     const conversationId = o.conversationId || store.createConversation(o.userId);
     const conv = store.conversation(o.userId, conversationId);
     if (!conv) throw new AssistantError('not_found');
-    const redactor = new Redactor(store.open(conv.map_encrypted), { replaceDeviceNames: s.replaceDeviceNames });
+    const redactor = new Redactor(store.open(conv.map_encrypted), { replaceDeviceNames: s.replaceDeviceNames, cover: !!about });
     const example = targets.isExample(question);
     const data = {
       // question: the wording that goes out; original: what the person wrote (without passwords), for their own eyes only
       v: 1, lang: o.lang, original: withoutSecrets(question), example, question: example ? question : redactor.text(question), names: redactor.knownNames(),
       context: page ? { page: page.page, id: page.id, name: page.name ? redactor.show(redactor.name(page.name)) : null, shown: page.name || null } : null,
-      ...(o.observed || (about && about.area && s.areas[about.area] === true) ? { observation: o.observed || observed(about, redactor) } : {}),
+      ...(o.observed || (about && about.area && s.areas[about.area] === true) ? { observation: o.observed || about.text(redactor, o.lang) } : {}),
       steps: [], refs: [], events: [], sent: { parts: [], requests: [] }, answer: null, truncated: false, retryOf: o.retryOf || null, retriedBy: null,
     };
     const id = store.createRun({ conversationId, userId: o.userId, trigger, provider: choice.provider, model: choice.model, effort: choice.effort }, data);
@@ -161,12 +161,6 @@ async function ask(o) {
     if (e instanceof settings.SettingsError) throw new AssistantError(e.code, { field: e.field });
     throw e;
   } finally { starting.delete(o.userId); }
-}
-
-/** An observation as the model may read it: the names in it replaced like in the result of a tool. */
-function observed({ area, spans }, redactor) {
-  const value = (v) => (/^(?:\d{1,6}|\d{2}:\d{2})$/.test(v) ? v : redactor.show(area === 'domains' ? redactor.part(v) : redactor.name(v)));
-  return spans.map((line) => line.map((x) => (x.value ? value(x.text) : x.text)).join('')).join('\n');
 }
 
 /** „Noch einmal versuchen“: the same question and page with the settings of now. */
@@ -210,7 +204,7 @@ function history(run) {
     const a = answer.forHistory(d.answer);
     chars += d.question.length + a.length;
     if (chars > HISTORY_CHARS || !a) break;
-    out.unshift(['history_question', { role: 'user', text: aboutText(run, d) + (d.example ? d.question : run.redactor.partAgain(d.question)), fixed: d.example && !d.observation }], ['history_answer', { role: 'assistant', text: run.redactor.answerAgain(a + plans.forHistory(d.proposed) + (d.ordered ? '\n[Entwurf eines Auftrags vorgelegt]' : ''), d.names) }]);
+    out.unshift(['history_question', { role: 'user', text: aboutText(run, d) + (d.example ? d.question : run.redactor.partAgain(d.question, { typed: true })), fixed: d.example && !d.observation }], ['history_answer', { role: 'assistant', text: run.redactor.answerAgain(a + plans.forHistory(d.proposed) + (d.ordered ? '\n[Entwurf eines Auftrags vorgelegt]' : ''), d.names) }]);
   }
   return out;
 }
@@ -245,7 +239,7 @@ async function work(run) {
     for (const [role, m] of history(run)) add(role, m);
     const c = data.context;
     if (data.observation) run.tainted = true;
-    add('question', { role: 'user', text: aboutText(run, data) + prompt.question({ now: when(Date.now()), page: targets.label(c, run.lang, c && c.name && redactor.partAgain(c.name)), gateway: c && c.id, text: data.example ? data.question : redactor.partAgain(data.question) }) });
+    add('question', { role: 'user', text: aboutText(run, data) + prompt.question({ now: when(Date.now()), page: targets.label(c, run.lang, c && c.name && redactor.partAgain(c.name)), gateway: c && c.id, text: data.example ? data.question : redactor.partAgain(data.question, { typed: true }) }) });
 
     let calls = 0;
     for (let n = 1; n <= MAX_STEPS + 2; n++) {
@@ -360,7 +354,8 @@ function proposeOrder(run, call) {
   let answer;
   try {
     if (run.data.ordered) throw new watching.orders.OrderError('one_per_question');
-    const { order } = watching.orders.propose({ args: call.args, redactor: run.redactor, lang: run.lang, readAreas: settings.get().areas, originals: wordsOf(run), page: run.data.context ? run.data.context.id : null, actor: plans.admin(run.userId), conversationId: run.conversationId, over: () => !!stopReason(run) });
+    const tainted = run.tainted || store.runsOf(run.conversationId).some((r) => r.tainted === 1);
+    const { order } = watching.orders.propose({ args: call.args, redactor: run.redactor, lang: run.lang, readAreas: settings.get().areas, originals: wordsOf(run), page: run.data.context ? run.data.context.id : null, actor: plans.admin(run.userId), conversationId: run.conversationId, tainted, over: () => !!stopReason(run) });
     run.data.ordered = order.id;
     step.state = 'ok';
     step.orderId = order.id;

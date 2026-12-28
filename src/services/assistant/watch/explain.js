@@ -70,7 +70,7 @@ function plain(raw, max = TEXT_MAX) {
 
 const PLACE_RE = /(?<![\p{L}\p{N}-])((?:Gateway|Gerät|Raum)-\d{1,2})(?![\p{L}\p{N}])/gu;
 /** The stored text with the real names → { text, spans }; an unknown placeholder stays as it is. */
-function view(stored, names) {
+function view(stored, names, show = clean) {
   if (!stored) return null;
   const spans = [];
   let last = 0;
@@ -78,7 +78,7 @@ function view(stored, names) {
   for (const m of stored.matchAll(PLACE_RE)) {
     if (!names || !Object.hasOwn(names, m[1])) continue;
     add(stored.slice(last, m.index), false);
-    add(clean(names[m[1]]), true);
+    add(show(names[m[1]]), true);
     last = m.index + m[0].length;
   }
   add(stored.slice(last), false);
@@ -90,7 +90,7 @@ const current = new Set(); // the requests under way
 function abort() { for (const c of current) c.abort(); }
 
 /**
- * One request. → { text, sent: { at, provider, model, instructions, text, micro, estimated } }; throws { code: 'budget' | 'not_ready' | 'provider' | 'empty' | 'aborted', sent? }
+ * One request. → { text, sent: { at, provider, model, instructions, text, micro, estimated } }; throws { code: 'budget' | 'not_ready' | 'day_limit' | 'provider' | 'empty' | 'aborted', sent? }
  */
 async function ask(origin, list, { alive }) {
   const fail = (code, sent) => Object.assign(new Error(code), { code, sent });
@@ -107,6 +107,8 @@ async function ask(origin, list, { alive }) {
   const mine = new AbortController();
   current.add(mine);
   try {
+    // counted once more where nothing waits any more: round() writes its row before the first await
+    if (origin === 'watch' && usedToday() >= PER_DAY) throw fail('day_limit');
     const r = await ai.chat.round({ userId: null, provider: choice.provider, model: choice.model, info: choice.info, effort: choice.info.efforts[0] || null, system, messages: [message], tools: [], toolChoice: 'none',
       limitCents: s.limitCents, pot: { origin, limitCents: settings.get().budgetCents }, maxOutput: MAX_OUTPUT, timeoutMs: TIMES.callMs, signal: mine.signal, strictRouting: s.openrouterStrict });
     sent.micro = r.micro;
@@ -116,7 +118,7 @@ async function ask(origin, list, { alive }) {
     if (!text) throw fail('empty', sent);
     return { text, sent };
   } catch (e) {
-    if (e.sent) throw e;
+    if (e.sent || e.code === 'day_limit') throw e;
     if (!alive() || mine.signal.aborted) throw fail('aborted', sent);
     if (e.code === 'ERR_AI_BUDGET') throw fail('budget');
     if (e.code === 'ERR_AI_NOT_CONFIGURED') throw fail('not_ready');

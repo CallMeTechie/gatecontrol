@@ -173,7 +173,7 @@ async function explainOne(row, now, alive) {
   } catch (e) {
     if (!e.code) logger.warn({ err: e.message }, 'assistant watch: explanation failed');
     if (e.code === 'aborted') keep({ ai_state: 'none', ...sentOf(e.sent) });
-    else if (e.code === 'budget' || e.code === 'not_ready') keep({ ai_state: 'blocked', ai_reason: e.code, ai_tries: row.ai_tries });
+    else if (['budget', 'not_ready', 'day_limit'].includes(e.code)) keep({ ai_state: 'blocked', ai_reason: e.code, ai_tries: row.ai_tries });
     else if (row.ai_tries + 1 >= 2) keep({ ai_state: 'failed', ...sentOf(e.sent) });
     else keep({ ai_state: 'retry', ai_next_at: now + explain.TIMES.retryMs, ...sentOf(e.sent) });
   }
@@ -197,7 +197,7 @@ async function explainAll(now, alive) {
 function countFlood(now) {
   news = news.filter((x) => now - x.at < TIMES.floodMs);
   const n = new Set(news.map((x) => x.what)).size;
-  if (n >= FLOOD) flood = { since: flood ? flood.since : now, count: Math.max(n, flood ? flood.count : 0), last: now };
+  if (n >= FLOOD) flood = { since: flood ? flood.since : now, count: Math.max(n, flood ? flood.count : 0), last: now, told: !!flood && flood.told };
   else if (flood && now - flood.last >= TIMES.floodMs) flood = null;
 }
 
@@ -224,7 +224,8 @@ async function tick(now = Date.now(), { look = false } = {}) {
     if (!alive()) return;
     countFlood(now);
     syncPlans(now);
-    if (look || now - lookedAt >= TIMES.lookMs) {
+    const looks = look || now - lookedAt >= TIMES.lookMs;
+    if (looks) {
       const seen = await sources.collect({ now, areas: s.areas, present: (rule, key) => { const r = store.latest(rule, key); return !!r && r.present === 1; } });
       if (!alive()) return;
       getDb().transaction(() => engine.judge(seen, { now, hooks }))();
@@ -232,12 +233,11 @@ async function tick(now = Date.now(), { look = false } = {}) {
       lookedAt = now;
       await suggestAll(now, alive);
       if (!alive()) return;
-      // before the explanation: an answer of a provider may take minutes
       notices.tell({ now, findings, flood });
-      await explainAll(now, alive);
-      if (!alive()) return;
     }
     if (s.orders) { await orders.check(now, { alive, quiet: s.quiet }); if (!alive()) return; }
+    // last, what may wait minutes for a provider
+    if (looks) { await explainAll(now, alive); if (!alive()) return; }
     if (s.report) await report.make(now, { alive, areas: s.areas, since: settings.state().since });
   } catch (e) { logger.warn({ err: e && e.message, stack: e && e.stack }, 'assistant watch: look failed'); } finally { busy = false; }
 }
@@ -370,9 +370,12 @@ function unmuteRule(rule, who) {
 async function requestPlan(id, { rev }, who, lang) {
   const actor = person(who);
   mustRun();
+  syncPlans();
+  // somebody was faster: that says more than „it looks different now“
+  const had = need(id);
+  if (planOpen(had)) throw new WatchError('plan_open', { planId: had.plan_id });
   const row = shownTo(id, rev, lang);
   if (row.state !== 'open') throw new WatchError('closed', { state: row.state });
-  if (planOpen(row)) throw new WatchError('plan_open', { planId: row.plan_id });
   const no = (code, p) => new WatchError('no_plan', { reason: code, message: { code, p } });
   if (!row.action || !row.action.id) throw no(row.action ? row.action.note : 'action');
   const why = policy.suggest(planActions.get(row.action.id));
@@ -441,12 +444,31 @@ function settingsView(lang) {
 /** Checks of GateControl nobody has ever set, as PUT /api/v1/settings/alerts takes them: [{ field, suggested }] */
 const offers = () => Object.entries(require('../../alertChecks').suggestions()).map(([key, suggested]) => ({ field: key.replace(/^alerts\./, ''), suggested }));
 
-/** For a question about an observation (services/assistant/index.js): its text and the read area it needs. */
-function forQuestion(id, lang) {
+/**
+ * For a question about an observation (services/assistant/index.js). text(redactor, lang): what the model reads. Every name is
+ * replaced on its own before it gets into a sentence: a list that was cut first would leave half a name nobody recognises.
+ */
+function forQuestion(id) {
   const row = need(id);
-  const v = view(row, lang);
-  return { area: sources.RULES[row.rule].read, spans: [v.title, v.say, ...v.evidence, v.explanation.text].filter(Boolean).map((t) => t.spans) };
+  const area = sources.RULES[row.rule].read;
+  const text0 = (redactor, lang) => {
+    const cover = (v, domain = false) => redactor.show(domain ? redactor.part(v) : redactor.name(v));
+    const names = Object.fromEntries(Object.entries(row.names || {}).map(([k, v]) => [k, cover(v)]));
+    const value = (k, v) => {
+      if (typeof v !== 'string' || PLAIN_VALUE.has(k)) return v;
+      if (k !== 'names') return cover(v, k === 'domain');
+      const list = Object.entries(names).filter(([x]) => x.startsWith('Gerät-')).map(([, x]) => x);
+      return list.length ? list.slice(0, 5).join(', ') + (list.length > 5 ? ', …' : '') : '–';
+    };
+    const line = (t) => { const r = text.render({ k: t.k, p: Object.fromEntries(Object.entries(t.p || {}).map(([k, v]) => [k, value(k, v)])) }, lang); return r && r.text; };
+    const base = `assistant.watch.${row.rule}.${row.variant}`;
+    const said = row.ai_state === 'done' && row.ai_text ? explain.view(row.ai_text, names, (v) => v) : null;
+    return [line({ k: `${base}.title`, p: row.params }), line({ k: `${base}.say`, p: row.params }), ...(row.evidence || []).map(line), said && said.text].filter(Boolean).join('\n');
+  };
+  return { area, text: text0 };
 }
+// written by the server or checked against a form: times and versions
+const PLAIN_VALUE = new Set(['clock', 'from', 'to', 'running', 'wanted']);
 
 // ─── Lifecycle ──────────────────────────────────
 
@@ -482,7 +504,7 @@ function afterRestore(now = Date.now()) {
   settings.allOff();
   halt(now);
   const db = getDb();
-  for (const o of store.where("state IN ('open', 'mute')")) engine.put(o, { state: 'done', ended_at: now, end_code: 'restored', end_by: null, notice: null });
+  for (const o of store.where("state IN ('open', 'mute')")) { notices.withdraw(o); engine.put(o, { state: 'done', ended_at: now, end_code: 'restored', end_by: null, notice: null }); }
   db.prepare("DELETE FROM assistant_observations WHERE state = 'pending'").run();
   // no place of then is found again, no button leads to somebody else's gateway
   db.prepare("UPDATE assistant_observations SET key = 'restored:' || id, gateway = NULL, action = NULL, facts = NULL, present = 0, wait_since = NULL, check_at = NULL").run();

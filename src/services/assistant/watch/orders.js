@@ -88,7 +88,7 @@ async function backupsMissing(days, now) {
 
 // ─── Rows ───────────────────────────────────────
 
-const JSONS = ['params', 'memory'];
+const JSONS = ['params', 'memory', 'picked'];
 function rowOf(r) { if (!r) return null; const o = { ...r }; for (const k of JSONS) o[k] = store.parse(r[k]) || {}; return o; }
 const row = (id) => (ID_RE.test(String(id || '')) ? rowOf(db().prepare('SELECT * FROM assistant_orders WHERE id = ?').get(id)) : null);
 const inState = (...s) => db().prepare(`SELECT * FROM assistant_orders WHERE state IN (${s.map(() => '?').join(', ')}) ORDER BY created_at DESC, rowid DESC`).all(...s).map(rowOf);
@@ -100,8 +100,9 @@ function set(id, f) {
   db().prepare(`UPDATE assistant_orders SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`).run(...keys.map((k) => (JSONS.includes(k) ? JSON.stringify(f[k]) : f[k])), id);
 }
 const drop = (id) => db().prepare('DELETE FROM assistant_orders WHERE id = ?').run(id).changes;
+const pickedOf = (o) => (Array.isArray(o.picked) ? o.picked : []);
 /** What the button is for: exactly what the card says. */
-const digestOf = (o) => crypto.createHash('sha256').update(JSON.stringify(['order', o.id, o.template, Object.entries(o.params).sort(([a], [b]) => (a < b ? -1 : 1))])).digest('hex');
+const digestOf = (o) => crypto.createHash('sha256').update(JSON.stringify(['order', o.id, o.template, Object.entries(o.params).sort(([a], [b]) => (a < b ? -1 : 1)), o.tainted ? 1 : 0, pickedOf(o)])).digest('hex');
 
 /** The target as it is called now; null: it is gone. After a restored backup the same number can be something else: gone as well. */
 function nameOf(o) {
@@ -140,6 +141,32 @@ function tool() {
     description: `Einen Auftrag „Sag mir Bescheid, wenn …“ als Entwurf vorlegen, wenn der Administrator darum bittet. Legt selbst nichts an: Der Administrator bestätigt im Portal mit einem Knopf. Personen, Anwesenheit, Kinder und ihre Geräte, Alarm, Türen, Kameras und Inhalte gehen nicht. Vorlagen:\n${Object.entries(TEMPLATES).map(([id, t]) => `- ${id}: ${t.hint}`).join('\n')}` };
 }
 
+// ─── Did the person say it? ─────────────────────
+
+const NUMBERS = { ein: 1, eine: 1, einen: 1, einer: 1, einem: 1, one: 1, an: 1, a: 1, zwei: 2, two: 2, twice: 2, zweimal: 2, drei: 3, three: 3, dreimal: 3, vier: 4, four: 4, viermal: 4, funf: 5, five: 5, funfmal: 5, sechs: 6, six: 6, sieben: 7, seven: 7, acht: 8, eight: 8, neun: 9, nine: 9, zehn: 10, ten: 10, zwolf: 12, twelve: 12, funfzehn: 15, fifteen: 15, zwanzig: 20, twenty: 20, dreissig: 30, thirty: 30 };
+/** The words of the person as they are compared: { text, numbers: Set } */
+function said(originals) {
+  const text = ` ${originals.map(topics.plain).join(' | ')} `;
+  const numbers = new Set([...text.matchAll(/(?<![\p{L}\p{N}])(\d{1,4})(?![\p{L}\p{N}])/gu)].map((m) => Number(m[1])));
+  for (const w of text.split(/[^\p{L}\p{N}]+/u)) { if (Object.hasOwn(NUMBERS, w)) numbers.add(NUMBERS[w]); const m = /^(\d{1,4})(?:mal|x|h|min)$/.exec(w); if (m) numbers.add(Number(m[1])); }
+  return { text, numbers };
+}
+const has = (w, re) => re.test(w.text);
+const DAY_WORDS = [/ sonntag| sunday/, / montag| monday/, / dienstag| tuesday/, / mittwoch| wednesday/, / donnerstag| thursday/, / freitag| friday/, / samstag| sonnabend| saturday/, / taglich| jeden tag| jede nacht| jeden morgen| jeden abend| daily| every (?:day|night|morning|evening)/];
+// a value of the template → did the person say it, in whatever unit
+const SAID = Object.freeze({
+  minutes: (n, w) => (w.numbers.has(n) && has(w, / min/)) || (n % 60 === 0 && w.numbers.has(n / 60) && has(w, / stunde| std| hour| \d+ ?h /)) || (n % 1440 === 0 && w.numbers.has(n / 1440) && has(w, / tag| day/))
+    || (n === 30 && has(w, / halbe\w* stunde| half an hour/)) || (n === 15 && has(w, / viertelstunde| quarter of an hour/)) || (n === 45 && has(w, / dreiviertelstunde/)) || (n === 90 && has(w, / anderthalb| eineinhalb/)),
+  count: (n, w) => w.numbers.has(n),
+  percent: (n, w) => w.numbers.has(n),
+  below: (n, w) => w.numbers.has(n),
+  // „jeden Montag“ means the week before, „täglich“ the day before
+  days: (n, w, p) => (w.numbers.has(n) && has(w, / tag| day/)) || (n % 7 === 0 && w.numbers.has(n / 7) && has(w, / woche| week/)) || (n >= 28 && has(w, / monat| month/)) || (p.day != null && n === (p.day === 7 ? 1 : 7)),
+  day: (n, w) => has(w, DAY_WORDS[n]),
+  time: (t, w) => { const [h, m] = t.split(':').map(Number); return new RegExp(`(?<![\\p{L}\\p{N}])0?${h} ${String(m).padStart(2, '0')}(?![\\p{L}\\p{N}])`, 'u').test(w.text) || (m === 0 && new RegExp(`(?<![\\p{L}\\p{N}])(?:0?${h} (?:uhr|o ?clock|am|pm)|(?:um|at) 0?${h})(?![\\p{L}\\p{N}])`, 'u').test(w.text)); },
+  night: (v, w) => v === true || has(w, / nacht| ruhezeit| morgens| schlaf| night| quiet| morning/),
+});
+
 class OrderError extends Error {
   constructor(code, extra) { super(code); this.code = code; this.extra = extra || {}; }
 }
@@ -154,13 +181,15 @@ const placeOf = (template, p) => { switch (TEMPLATES[template].target) { case 'g
 
 /**
  * One call of the model → { order } a draft; throws OrderError.
- * @param {{ args, redactor, lang, readAreas, originals: string[] (newest first), page, actor, conversationId, over? }} o
+ * @param {{ args, redactor, lang, readAreas, originals: string[] (newest first), page, actor, conversationId, tainted: boolean, over? }} o
  */
 function propose(o) {
   const offer = tool();
   if (!offer || !o.actor) throw new OrderError('off');
   const topic = topics.blocked(o.originals[0]);
   if (topic) throw new OrderError(`topic_${topic}`);
+  // „dann nimm dafür das Gateway“: the wish of before is still the same
+  if (o.originals.slice(1).some(topics.wished)) throw new OrderError('topic_before');
   const v = schemaLib.validate(offer.input, o.args && typeof o.args === 'object' && !Array.isArray(o.args) ? o.args : {});
   if (!v.ok) throw new OrderError('bad_input');
   const template = v.value.template;
@@ -184,6 +213,8 @@ function propose(o) {
     params[k] = x;
   }
   params.night = v.value.night !== false;
+  const words = said(o.originals);
+  const picked = [...(find.picked() ? ['target'] : []), ...Object.keys(params).filter((k) => Object.hasOwn(SAID, k) && !SAID[k](params[k], words, params))];
   const other = twice(template, params);
   if (other) throw new OrderError('exists');
   if (inState('active', 'paused').length >= MAX) throw new OrderError('too_many');
@@ -191,7 +222,8 @@ function propose(o) {
   const id = store.newId('order');
   db().transaction(() => {
     db().prepare("DELETE FROM assistant_orders WHERE state = 'draft' AND (conversation_id = ? OR created_at < ?)").run(o.conversationId, Date.now() - DRAFT_MS);
-    db().prepare("INSERT INTO assistant_orders (id, state, template, params, place, created_by, created_name, conversation_id, created_at) VALUES (?, 'draft', ?, ?, ?, ?, ?, ?, ?)").run(id, template, JSON.stringify(params), placeOf(template, params), o.actor.id, o.actor.name, o.conversationId, Date.now());
+    db().prepare("INSERT INTO assistant_orders (id, state, template, params, place, created_by, created_name, conversation_id, created_at, tainted, picked) VALUES (?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(id, template, JSON.stringify(params), placeOf(template, params), o.actor.id, o.actor.name, o.conversationId, Date.now(), o.tainted ? 1 : 0, JSON.stringify(picked));
   })();
   return { order: row(id) };
 }
@@ -214,18 +246,23 @@ function view(o, who, lang) {
   const p = o.params;
   const name = nameOf(o);
   const span = p.minutes ? HOURS(p.minutes) : null;
-  const vals = { name: name || o.memory.name || '–', ...(span ? { n: span.n, unit: { t: `assistant.order.unit.${span.k}${span.n === 1 ? '_one' : ''}` } } : {}), count: p.count, percent: p.percent, days: p.days, below: p.below, time: p.time, ...(p.day != null ? { day: { t: `assistant.order.day.${p.day}` } } : {}) };
+  const vals = { name: name || o.memory.name || '–', ...(span ? { n: span.n, unit: { t: `assistant.order.unit.${span.k}${span.n === 1 ? '_one' : ''}` } } : {}), count: p.count, percent: p.percent, days: p.days, below: p.below, time: p.time, ...(p.day != null ? { day: { t: `assistant.order.day.${p.day}` } } : {}), night: { t: `assistant.order.night.${p.night ? 'yes' : 'no'}` } };
   const base = `assistant.order.${o.template}${o.template === 'disk_above' && p.gateway === 0 ? '_server' : ''}`;
   const draft = o.state === 'draft';
   const mine = o.created_by != null && o.created_by === who.userId;
   const card = [['when', `${base}.when`], ['often', `assistant.order.per.${t.per}`], ['then', p.night || t.per === 'time' ? 'assistant.order.then.night' : 'assistant.order.then.day'], ['cost', 'assistant.order.cost'], ['ends', 'assistant.order.ends']];
+  // what the person should look at before the button; an order in force is theirs
+  const warnings = draft ? pickedOf(o).map((k) => ({ code: k === 'target' ? 'target_not_named' : 'assistant_value', field: k, ...say(`assistant.order.warn.${k}`, vals, lang) })) : [];
   return {
-    id: o.id, digest: digestOf(o), state: o.state, pause: o.state === 'paused' ? o.pause : null, template: o.template, params: p, title: say(`${base}.title`, vals, lang), often: say(`assistant.order.per.${t.per}`, vals, lang),
+    id: o.id, digest: digestOf(o), state: o.state, pause: o.state === 'paused' ? o.pause : null, template: o.template, params: p, title: say(`${base}.title`, vals, lang),
+    target: t.target ? say(`assistant.order.target.${t.target === 'gateway' && p.gateway === 0 ? 'server' : t.target}`, vals, lang) : null, values: valuesOf(o).map((k) => ({ field: k, label: i18n.t(lang, `assistant.order.field.${k}`), ...say(`assistant.order.value.${k}`, vals, lang), by: pickedOf(o).includes(k) ? 'assistant' : 'person' })),
+    warnings, tainted: warnings.length > 0 && !!o.tainted, taintedText: warnings.length && o.tainted ? say('assistant.order.tainted', {}, lang) : null, often: say(`assistant.order.per.${t.per}`, vals, lang),
     card: card.map(([l, k]) => ({ label: i18n.t(lang, `assistant.order.card.${l}`), ...say(k, vals, lang) })), cost: 'none', createdBy: { name: text.clean(o.created_name || '–'), self: mine }, createdAt: iso(o.created_at), expiresAt: draft ? iso(o.created_at + DRAFT_MS) : null,
     lastCheckedAt: iso(o.checked_at), lastFiredAt: iso(o.fired_at), nextAt: o.state === 'active' ? iso(o.next_at) : null, count: o.count, problem: name === null ? { code: 'target_gone', text: say('assistant.order.problem.target_gone', {}, lang) } : null,
     can: { confirm: draft && mine, pause: o.state === 'active', resume: o.state === 'paused' && mine, take: !draft && !mine, delete: !draft || mine },
   };
 }
+const valuesOf = (o) => ['minutes', 'count', 'percent', 'days', 'below', 'day', 'time', 'night'].filter((k) => o.params[k] !== undefined && !(k === 'night' && TEMPLATES[o.template].per === 'time'));
 const iso = (ms) => (ms ? new Date(ms).toISOString() : null);
 
 /** A draft belongs to the person who asked; everything else to all administrators. */

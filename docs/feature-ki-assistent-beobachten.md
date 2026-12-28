@@ -48,11 +48,11 @@ Im allgemeinen Strom `/api/v1/events` gibt es `assistant_observation` mit `{ id,
 | Einschalten | Der Lesezeiger steht am Ende des Protokolls. Vergangenes löst nichts aus, ein jetzt noch bestehendes Problem schon |
 | Neustart | Lesezeiger, Wartezeiten und Zähler sind gespeichert. In den ersten 15 Minuten kein Urteil. Ausfälle von Gateways, die in den 15 Minuten nach einem Start gemeldet werden, zählen nicht |
 | Eigene Einträge | Alles mit `source: "assistant"` oder `details.actor: "assistant"` löst nie etwas aus |
-| Großer Rückstand | Scheiben zu 2.000 Nummern mit Pause dazwischen, der Zeiger wird je Scheibe zusammen mit dem Ergebnis gespeichert |
+| Großer Rückstand | Scheiben von höchstens etwa 10 ms Arbeit mit Pause dazwischen, der Zeiger wird je Scheibe zusammen mit dem Ergebnis gespeichert |
 | Uhrsprung über 5 Minuten | wie ein Neustart: 15 Minuten kein Urteil, Wartezeiten beginnen neu, Zeiten in der Zukunft gelten als jetzt |
 | Quelle nicht lesbar | gilt als „unbekannt“, nie als „gelöst“ |
 | Dieselbe Sache kommt wieder | innerhalb von 7 Tagen zur alten Beobachtung (`episodes`). Ab dem dritten Mal `again: true`, dann ohne Abwarten |
-| Meldungsflut | Ab 30 verschiedenen Meldungen (Art und Stelle) in 10 Minuten, gezählt werden dabei auch Störungen von Weiterleitungen, DNS-Filter und Funk: `flood`. Vorschläge und KI pausieren, eine einzige gesammelte Mitteilung. Vorbei nach 10 ruhigen Minuten |
+| Meldungsflut | Ab 30 verschiedenen Meldungen (Art und Stelle) in 10 Minuten, gezählt werden dabei auch Störungen von Weiterleitungen, DNS-Filter und Funk: `flood`. Vorschläge und KI pausieren, eine einzige Mitteilung, was währenddessen dazukommt, wartet auf das Ende. Vorbei nach 10 ruhigen Minuten |
 | Sicherung eingespielt | Alles „Aus“, offene Beobachtungen geschlossen (`restored`), Aufträge pausiert (`restored`), Stummschaltungen einzelner Stellen und gemerkte Ablehnungen gelöscht, weil Nummern jetzt anderes bedeuten können |
 
 ## Die Regeln
@@ -129,7 +129,7 @@ Not-Aus und Aufheben bleiben `POST /plans/stop-all` und `POST /plans/resume` (St
 | 409 | `digest` | der Entwurf ist nicht der gezeigte |
 | 409 | `stopped` / `disabled` | Not-Aus ist an / Assistent, Bereich oder Aufträge sind aus |
 | 409 | `no_plan` | es lässt sich kein Plan vorlegen; `reason` (Code eines Schritts oder aus `planNote`), `error` sagt es im Satz |
-| 409 | `plan_open` | dazu ist schon ein Plan offen (`planId`) |
+| 409 | `plan_open` | dazu ist schon ein Plan offen (`planId`); geht vor `changed` |
 | 409 | `explain_off` | KI-Hilfe nicht erlaubt, schon erklärt, Tageszahl oder Budget erreicht (`reason`) |
 | 409 | `exists` / `covered` | den Auftrag gibt es schon (`orderId`) / das meldet eine feste Regel (`rule`) |
 | 409 | `too_many` | 20 Aufträge |
@@ -152,7 +152,7 @@ Not-Aus und Aufheben bleiben `POST /plans/stop-all` und `POST /plans/resume` (St
 
 - `state`: `open` offen, `done` erledigt, `self` von selbst gelöst, `mute` stumm. Wartendes (noch nicht reif) wird nicht gezeigt.
 - `rev`: Stand des Gezeigten (Zustand, Stufe, Titel, Text, Plan). Bei `done`, `mute` und `plan` mitschicken. Neue Belege allein ändern ihn nicht.
-- **Jeder Text in diesem Vertrag** ist `{ text, spans }` oder `null`, nie eine bloße Zeichenkette: `title`, `say`, `evidence[]`, `explanation.text`, `end.text`, `planNote.text`, `problem.text`, `often`, `card[]` (mit `label` dazu), `origin.text`, Titel und Sätze der Berichte.
+- **Jeder Text in diesem Vertrag** ist `{ text, spans }` oder `null`, nie eine bloße Zeichenkette: `title`, `say`, `evidence[]`, `explanation.text`, `end.text`, `planNote.text`, `problem.text`, `target`, `values[]`, `warnings[]`, `taintedText`, `often`, `card[]` (mit `label` dazu), `origin.text`, Titel und Sätze der Berichte.
   `spans[].value: true` ist ein echter Wert. Als Textknoten einsetzen. Sprache der lesenden Person (eine KI-Erklärung in der Sprache des Servers). Bloße Zeichenketten sind nur feste Beschriftungen (`label`, `hint`, `area.label`) und Namen in Tabellen (`gateways[].name`).
 - `by`: `rule` („Feste Regel, ohne KI“) oder `ai` („Mit KI erklärt“, genau dann ist `explanation.state` `done`). `say` ist immer der Text der festen Regel; ist `explanation.text` da, steht er **zusätzlich** zur Verfügung und ersetzt ihn in der Anzeige.
 - `explanation.state`: `none` (keine vorgesehen), `waiting` (kommt gleich), `retry` (Anbieter antwortete nicht, neuer Versuch um `nextAt`), `done`, `failed` (kein weiterer Versuch von selbst), `blocked` (`reason`: `not_allowed`, `read_area_off`, `day_limit`, `budget`, `not_ready`, `flood`).
@@ -162,7 +162,9 @@ Not-Aus und Aufheben bleiben `POST /plans/stop-all` und `POST /plans/resume` (St
 
 ### Nachfragen im Gespräch
 
-`POST /api/v1/assistant/runs` nimmt zusätzlich `observationId`, **nur bei der ersten Frage eines neuen Gesprächs** (zusammen mit `conversationId`: 400 `invalid`, `field: "observationId"`). Folgefragen tragen den Verlauf ohnehin mit. Der Server legt der Frage den Text der Beobachtung bei, ersetzt wie ein Werkzeugergebnis und als Text von Fremden markiert.
+`POST /api/v1/assistant/runs` nimmt zusätzlich `observationId`, **nur bei der ersten Frage eines neuen Gesprächs** (zusammen mit `conversationId`: 400 `invalid`, `field: "observationId"`). Folgefragen tragen den Verlauf ohnehin mit. Der Server legt der Frage den Text der Beobachtung bei, als Text von Fremden markiert.
+**Namen gehen dabei nie hinaus**, unabhängig vom Schalter „Gerätenamen ersetzen“ aus Stufe 1: Geräte, Räume, Gateways und Speicherziele werden einzeln ersetzt, bevor der Satz entsteht. Das gilt für das ganze Gespräch, auch für Folgefragen,
+Werkzeugergebnisse und einen neuen Versuch. Nur was der Mensch selbst tippt, bleibt wie in Stufe 1. Aus Aufträgen und Wochenberichten geht nichts in ein Gespräch über.
 Ist der Lesebereich aus Stufe 1 dafür aus (`certs` → `domains`, `gateways`/`zigbee`/`internet`/`devices` → `gateways`, `backups` → `messages`), bleibt die Beilage weg. Beobachtungen aus `devices` werden nie beigelegt.
 
 ## KI-Erklärung
@@ -190,7 +192,8 @@ Nur feste Vorlagen mit Zielen aus GateControl. Prüfen kostet nichts und braucht
 Dazu bei jeder Vorlage `night: true\|false` (auch in der Ruhezeit melden, Vorgabe `true`; bei `false` erst danach, wenn es dann noch gilt).
 
 - **KI:** Steht `orders` an, bekommt das Gespräch das Werkzeug `propose_order`. Es füllt die Vorlage und legt einen **Entwurf** an, sonst nichts. Der Lauf hat dann `orderId` (sonst `null`), der Schritt `propose_order` in `steps` ebenfalls. Angelegt wird mit `POST /orders/:id/confirm`. Ein Entwurf ändert sich nie; ein neuer im selben Gespräch hat eine neue `id` und löscht den alten. Entwürfe verfallen nach 24 Stunden.
-- **Gesperrte Themen** prüft der Server an den Worten des Menschen, nicht nur in der Anweisung: Personen (auch Namen der Konten), Anwesenheit, Kinder und ihre Geräte, Alarm und Türen, Kameras, Inhalte (Mails, Chats, aufgerufene Seiten). Es gibt dafür auch keine Vorlage und kein Ziel.
+- **Was die KI ausgesucht hat**, zeigt die Karte: `warnings` nennt ein Ziel oder einen Wert, den der Mensch in diesem Gespräch nicht gesagt hat („eine Stunde“ sind 60 Minuten, „jeden Montag“ sind 7 Tage). `tainted: true`: Sie hatte vorher Text gelesen, den andere geschrieben haben, **und** es gibt mindestens eine Warnung; dann `taintedText` groß zeigen. Die Prüfsumme deckt beides ab.
+- **Gesperrte Themen** prüft der Server an den Worten des Menschen, nicht nur in der Anweisung. Wurde im selben Gespräch schon etwas Gesperrtes gewünscht, geht dort kein Auftrag mehr (neues Gespräch nötig): Personen (auch Namen der Konten), Anwesenheit, Kinder und ihre Geräte, Alarm und Türen, Kameras, Inhalte (Mails, Chats, aufgerufene Seiten). Es gibt dafür auch keine Vorlage und kein Ziel.
 - **Doppelt:** gleiche Vorlage und gleiches Ziel → `exists`. Was eine feste Regel meldet (Zertifikat unter 15 Tagen, Laufwerk ab 90 %) → `covered`.
 - **Mitteilung** nur an die Person des Auftrags. Ist sie kein aktiver Administrator mehr: Auftrag `paused`, `pause: "creator"`; ein anderer kann ihn mit `take` übernehmen.
 - **Zeit:** Zeitzone des Servers. Gibt es die Uhrzeit am Tag der Umstellung nicht, läuft er direkt danach; gibt es sie zweimal, nur beim ersten Mal. Verpasste Läufe werden bis 12 Stunden später einmal nachgeholt.
@@ -198,7 +201,9 @@ Dazu bei jeder Vorlage `night: true\|false` (auch in der Ruhezeit melden, Vorgab
 ```json
 {
   "id": "order_…", "digest": "<64 Zeichen>", "state": "active", "pause": null, "template": "gateway_away", "params": { "gateway": 3, "minutes": 60, "night": true },
-  "title": { "text": "…", "spans": [] }, "often": { "text": "…", "spans": [] },
+  "title": { "text": "…", "spans": [] }, "target": { "text": "Gateway „Zuhause“", "spans": [] },
+  "values": [ { "field": "minutes", "label": "Dauer", "text": "1 Stunde", "spans": [], "by": "person" } ],
+  "warnings": [ { "code": "target_not_named", "field": "target", "text": "…", "spans": [] } ], "tainted": false, "taintedText": null, "often": { "text": "…", "spans": [] },
   "card": [ { "label": "Wann?", "text": "…", "spans": [] } ],
   "cost": "none", "createdBy": { "name": "Alex Muster", "self": true }, "createdAt": "…", "expiresAt": null,
   "lastCheckedAt": "…", "lastFiredAt": null, "nextAt": null, "count": 0, "problem": null,
@@ -206,7 +211,8 @@ Dazu bei jeder Vorlage `night: true\|false` (auch in der Ruhezeit melden, Vorgab
 }
 ```
 
-`state`: `draft`, `active`, `paused`. `pause`: `person`, `creator`, `restored`. `problem`: `null` oder `{ code: "target_gone", text }`.
+`target`: das Ziel, `null` bei `backup_check`. `values[].field`: `minutes`, `count`, `percent`, `days`, `below`, `day`, `time`, `night`; `by`: `person` oder `assistant`. `warnings[].code`: `target_not_named` oder `assistant_value`, `field` nennt das Ziel (`target`) oder den Wert.
+`warnings`, `tainted` und `taintedText` gibt es nur am Entwurf, danach sind sie `[]`, `false`, `null`. `state`: `draft`, `active`, `paused`. `pause`: `person`, `creator`, `restored`. `problem`: `null` oder `{ code: "target_gone", text }`.
 
 ## Wochenbericht
 
@@ -267,7 +273,7 @@ Mit `ai.report` schreibt die KI `say` (`by: "ai"`), höchstens zwei Sätze, und 
 
 - **Portal-Ziele** leiten auf die Anmeldung der Verwaltung weiter und danach auf `/approvals?observation=<id>`, `/approvals?tab=observations`, `/approvals?tab=orders`, `/approvals?report=<Woche>` (Seite der Oberfläche).
 - **Der Text nennt nie Namen oder Domains**, nur Thema, Zahlen und Risiko. Einen Knopf „Nicht mehr melden“ gibt es dort nicht.
-- **Nichts doppelt:** Hat GateControl zu derselben Sache schon selbst eine Mitteilung erzeugt, kommt vom Assistenten keine, auch nicht mit Plan. Die Zahl im Menü und das Portal zeigen ihn.
+- **Nichts doppelt:** Hat GateControl zu derselben Sache schon selbst eine Mitteilung erzeugt (bei Zertifikaten: für genau diese Domain), kommt vom Assistenten keine, auch nicht mit Plan. Die Zahl im Menü und das Portal zeigen ihn.
 - Höchstens `maxNotices` am Tag, Aufträge zählen eigens (3 je Auftrag, 10 je Person). Was darüber liegt, steht nur im Verlauf.
 - **Ruhezeit** sammelt; danach eine Mitteilung über das, was dann noch offen ist. Alarm, Sicherheit und alle anderen Mitteilungen von GateControl laufen unverändert vorbei: Der Assistent bündelt oder verschiebt nur seine eigenen.
 - Gelöst, erledigt oder stumm: Die Mitteilung wird zurückgezogen.

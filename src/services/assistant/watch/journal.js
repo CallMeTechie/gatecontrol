@@ -8,14 +8,18 @@
 // Read in slices of ids with a pause in between: a long backlog never holds the
 // server. The place and what a slice brought are stored in one transaction.
 
+const { performance } = require('node:perf_hooks');
 const { getDb } = require('../../../db/connection');
 const settings = require('./settings');
 const store = require('./store');
 const { homeOf } = require('./sources');
 
-const SLICE = 2000;
+const SLICE = 2000;  // ids asked for at once …
+const ROWS = 500;  // … the entries of them taken out at once …
+const SLICE_MS = 10;  // … and how long they are worked on without a pause
 const MIN = 60000;
 const START_MS = 15 * MIN; // right after a start every gateway looks gone
+const RECENT_MS = 10 * MIN; // older ones say nothing about a flood now
 const SAME_MS = 5 * MIN;   // two ways of the server tell the same outage
 
 // event → the area it belongs to, null: only counted for a flood
@@ -35,7 +39,7 @@ const timeOf = (v, now) => { const t = Date.parse(`${String(v).replace(' ', 'T')
 function own(row, d) { return row.source === 'assistant' || d.actor === 'assistant'; }
 
 /** One entry → what the rules count. on: areas that are watched; s: { lastStart } of the reading, changed here. → an outage of the internet to note, or null */
-function take(row, d, { on, s, now }) {
+function take(row, d, { on, s, now, home }) {
   const at = timeOf(row.created_at, now);
   const type = row.event_type;
   if (type === 'system_start') { s.lastStart = Math.max(s.lastStart || 0, at); return null; }
@@ -59,7 +63,7 @@ function take(row, d, { on, s, now }) {
     const last = store.lastEvent(['gw_flap'], id);
     if (!last || at - last.at >= 3600000) store.addEvent('gw_flap', id, at, num(d.flap_count) || 0);
   } else if (type === 'netwatch_new_device') store.addEvent('new_device', id, at, num(d.count) || 1);
-  else if (type === 'inet_outage') return { gateway: Math.min(...homeOf(id)), reported: id, minutes: num(d.minutes) || 1, at };
+  else if (type === 'inet_outage') return { gateway: home(id), reported: id, minutes: num(d.minutes) || 1, at };
   return null;
 }
 
@@ -75,20 +79,29 @@ async function read({ now, on, alive, outage }) {
   const last = end();
   // nothing remembered yet, or the log was replaced: from here on
   if (!Number.isSafeInteger(cursor) || cursor > last) { const s = settings.state(); settings.setState({ cursor: last, since: s.since || now }); return news; }
+  // the home networks are the same for the whole reading: working them out costs more than an entry
+  const homes = new Map();
+  const home = (id) => { if (!homes.has(id)) homes.set(id, Math.min(...homeOf(id))); return homes.get(id); };
   const next = db.prepare(`SELECT MIN(id) AS n FROM activity_log WHERE id > ?`);
-  const slice = db.prepare(`SELECT id, event_type, details, source, created_at FROM activity_log WHERE id > ? AND id <= ? AND event_type IN (${MARKS}) ORDER BY id`);
+  const slice = db.prepare(`SELECT id, event_type, details, source, created_at FROM activity_log WHERE id > ? AND id <= ? AND event_type IN (${MARKS}) ORDER BY id LIMIT ${ROWS}`);
   while (cursor < last) {
     const first = next.get(cursor).n;
     if (first == null) break;
-    const to = Math.min(last, first - 1 + SLICE);
+    let to = Math.min(last, first - 1 + SLICE);
     const s = { lastStart: settings.state().lastStart };
     db.transaction(() => {
-      for (const row of slice.all(first - 1, to, ...Object.keys(TYPES))) {
+      const until = performance.now() + SLICE_MS;
+      const rows = slice.all(first - 1, to, ...Object.keys(TYPES));
+      if (rows.length === ROWS) to = rows[ROWS - 1].id;
+      for (const row of rows) {
+        // enough for one go: this one is the first of the next
+        if (performance.now() > until && row.id > first) { to = row.id - 1; break; }
         const d = store.parse(row.details) || {};
         if (own(row, d)) continue;
-        const o = take(row, d, { on, s, now });
+        const o = take(row, d, { on, s, now, home });
         if (o) outage(o);
-        if (!QUIET.has(row.event_type)) news.push({ at: timeOf(row.created_at, now), what: `${row.event_type}:${num(d.peer_id ?? d.peerId ?? d.routeId ?? d.targetId ?? d.target_id) || row.event_type}` });
+        const at = timeOf(row.created_at, now);
+        if (!QUIET.has(row.event_type) && now - at < RECENT_MS) news.push({ at, what: `${row.event_type}:${num(d.peer_id ?? d.peerId ?? d.routeId ?? d.targetId ?? d.target_id) || row.event_type}` });
       }
       settings.setState({ cursor: to, lastStart: s.lastStart });
     })();
