@@ -648,7 +648,7 @@ function exportStorageTargets(db, peerNameById) {
       try { config = JSON.parse(t.config_json || '{}'); } catch { config = {}; }
       if (config.via && config.via.kind === 'peer') config.via = { kind: 'peer', peer_name: peerNameById.get(config.via.peerId) || null, port: config.via.port || null };
       else if (config.via && config.via.kind === 'route') config.via = { kind: 'route', route_domain: routeDomain.get(config.via.routeId) || null };
-      return { target_ref: t.id, kind: t.kind, label: t.label, config, secret_enc: t.secret_enc || null, created_at: t.created_at, updated_at: t.updated_at };
+      return { target_ref: t.id, kind: t.kind, label: t.label, config, secret_enc: t.secret_enc || null, retired_at: t.retired_at || null, created_at: t.created_at, updated_at: t.updated_at };
     });
   } catch (err) {
     logger.warn({ err: err.message }, 'backup export: storage targets skipped');
@@ -666,8 +666,8 @@ function exportStorageTargets(db, peerNameById) {
 function restoreStorageTargets(db, rows, { peerIdMap, routeIdByDomain }) {
   if (!columnsOf(db, 'storage_targets').length) return 0;
   try { db.prepare('DELETE FROM storage_targets').run(); } catch (err) { logger.warn({ err: err.message }, 'backup restore: clearing storage targets failed'); return 0; }
-  const ins = db.prepare(`INSERT INTO storage_targets (id, kind, label, config_json, secret_enc, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, COALESCE(?, datetime('now')), COALESCE(?, datetime('now')))`);
+  const ins = db.prepare(`INSERT INTO storage_targets (id, kind, label, config_json, secret_enc, created_at, updated_at, retired_at)
+    VALUES (?, ?, ?, ?, ?, COALESCE(?, datetime('now')), COALESCE(?, datetime('now')), ?)`);
   let n = 0;
   for (const t of rows || []) {
     if (!t || !Number.isSafeInteger(t.target_ref) || t.target_ref < 1 || !['local', 'smb', 'webdav', 's3', 'gdrive', 'onedrive'].includes(t.kind) || typeof t.label !== 'string') continue;
@@ -676,7 +676,7 @@ function restoreStorageTargets(db, rows, { peerIdMap, routeIdByDomain }) {
     else if (config.via && config.via.kind === 'route') config.via = { kind: 'route', routeId: (config.via.route_domain && routeIdByDomain.get(config.via.route_domain)) || 0 };
     try {
       ins.run(t.target_ref, t.kind, t.label.slice(0, 60), JSON.stringify(config), typeof t.secret_enc === 'string' ? t.secret_enc : null,
-        t.created_at || null, t.updated_at || null);
+        t.created_at || null, t.updated_at || null, typeof t.retired_at === 'string' ? t.retired_at : null);
       n++;
     } catch (err) { logger.warn({ err: err.message }, 'storage target restore skipped'); }
   }
