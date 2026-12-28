@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.363.0] — 2026-12-28
+
+### Features
+- KI-Assistent Stufe 2 – Oberfläche für Pläne und Freigaben (#671)
+
+---
+
 ## [1.362.0] — 2026-12-28
 
 ### Features
