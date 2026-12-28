@@ -288,6 +288,26 @@ describe('another login confirms again', () => {
     assert.equal((await w.approve(p).expect(403)).body.code, 'confirm_required');
   });
 
+  it('with a passkey only the passkey counts, on the challenge of this confirmation', async () => {
+    const { SoftAuthenticator } = require('./helpers/softWebauthn');
+    const who = await w.makeLogin('schluessel', 'admin', 'Alex Probe');
+    const mine = new SoftAuthenticator();
+    const o = (await who.post('/api/v1/profile/passkeys/register/options', { currentPassword: 'OtherPass123!', password: 'OtherPass123!' }).expect(200)).body.data;
+    const { response, credential } = mine.create(o);
+    await who.post('/api/v1/profile/passkeys/register', { name: 'Handy', response }).expect(200);
+    const p = await w.propose('Schalte fotos.example.com aus.', off);
+    const c = (await confirm(who, p).expect(200)).body;
+    assert.deepEqual([c.methods, !!c.passkeyOptions.challenge], [{ passkey: true, totp: false, password: false }, true]);
+    assert.equal((await w.approve(p, 1, who, { confirmation: { password: 'OtherPass123!' } }).expect(403)).body.code, 'confirm_failed');
+    const old = mine.get(c.passkeyOptions, credential);
+    await confirm(who, p).expect(200);
+    assert.equal((await w.approve(p, 1, who, { confirmation: { passkey: old } }).expect(403)).body.code, 'confirm_failed', 'the challenge of the one before');
+    const again = (await confirm(who, p).expect(200)).body;
+    await w.approve(p, 1, who, { confirmation: { passkey: mine.get(again.passkeyOptions, credential) } }).expect(202);
+    const r = await w.rest(p.id);
+    assert.deepEqual([r.state, r.decision.by], ['done', 'Alex Probe']);
+  });
+
   it('five wrong tries lock it, also the right password then; rejecting needs none', async () => {
     const p = await w.propose('Schalte fotos.example.com aus.', off);
     const second = await w.makeLogin('zweite', 'admin', 'Alex Probe');

@@ -49,7 +49,7 @@ async function world() {
     gateway_version: '1.67.0', capabilities: ['platform-check', 'radio', 'radio-stacks', 'radio-diag', 'radio-channel'], hardware: { platform: 'rpi-image' },
     features: { radio: { enabled: true, stack: 'deconz', sticks: [], zigbee: { stack: 'deconz', want: true, service: 'managed', state: 'running', channel: 15 }, ble: { enabled: false, state: 'off' }, thread: { sticks: 0, models: [], otbr: false } } }, ...extra } }), alive, Date.now(), w.gateway);
   w.telemetry();
-  w.peer = (name, user = null) => Number(w.db.prepare("INSERT INTO peers (name, public_key, allowed_ips, enabled, peer_type, user_id) VALUES (?, ?, ?, 1, 'regular', ?)").run(name, `k-${name}`, `10.8.0.${100 + (w.n = (w.n || 0) + 1)}/32`, user).lastInsertRowid);
+  w.peer = (name, user = null) => Number(w.db.prepare("INSERT INTO peers (name, public_key, allowed_ips, enabled, peer_type, user_id) VALUES (?, ?, ?, 1, 'regular', ?)").run(name, `k-${w.n = (w.n || 0) + 1}`, `10.8.0.${100 + w.n}/32`, user).lastInsertRowid);
   w.route = (domain, x = {}) => Number(w.db.prepare('INSERT INTO routes (domain, target_ip, target_port, enabled, route_type, https_enabled, external_enabled, l4_listen_port, l4_protocol, l4_tls_mode, managed_by, target_kind, target_peer_id) VALUES (?, ?, 80, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)')
     .run(domain, '10.8.0.5', x.enabled ?? 1, x.type || 'http', x.external ?? 0, x.port || null, x.type === 'l4' ? 'tcp' : null, x.type === 'l4' ? 'none' : null, x.managed || null, x.gateway ? 'gateway' : 'peer', x.gateway || null).lastInsertRowid);
   w.device = w.peer('Laptop-Alt');

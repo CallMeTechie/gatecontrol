@@ -24,6 +24,7 @@ service state-change → eventBus.publish(type, payload)
 | `gc:peer` | `peerStatus` online/offline transition | `{ peerId, name, connected }` |
 | `gc:activity` | `activity.log` (every row) | `{ id, eventType, message, severity, createdAt }` |
 | `gc:monitor` | `monitor.checkRoute` route-status / circuit | `{ routeId, domain, status }` or `{ routeId, domain, circuit }` |
+| `gc:assistant_plan` | `services/assistant/plans/live.js` (a plan of the AI assistant changed) | `{ id, state }` |
 | `gc:reconnected` | client, on (re)connect | — (pages refetch state) |
 
 Payloads are small refresh-triggers: the client dispatches a `gc:*` DOM event and each page calls its existing refresh function (`loadLogs`, `refreshAll`, `loadPeers`, `loadRoutes`). No new rendering logic.

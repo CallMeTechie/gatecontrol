@@ -142,7 +142,7 @@ zählen gemeinsam mit denen der SSH-Fernwartung. Zur Sitzung der Bitte speichert
 - **Jeder Text des Plans hat dieselbe Form** `{ text, spans }` oder ist `null`: `steps[].title`, `before`, `after`, `note`, `warnings[]` (mit `code` dazu), `steps[].result` und
   `result.title`, `result.text`, `result.help`. Nie eine bloße Zeichenkette. `spans[].value: true` ist ein echter Wert (Name, Domain): Die Oberfläche hebt ihn ab, damit ein
   Gerätename nie wie Plantext aussieht. Alles als Textknoten einsetzen. Die Sprache ist die der lesenden Person.
-- `can.approve`: erlaubte Werte für `upTo`, leer = keine Freigabe möglich. Bei `done` und `interrupted` mit wartenden Schritten sind es
+- `can.approve`: erlaubte Werte für `upTo`, leer = keine Freigabe möglich (auch bei Not-Aus). Bei `done` und `interrupted` mit wartenden Schritten sind es
   die Schritte danach („Schritt 2 auch ausführen“); auch das ist eine eigene Freigabe mit allen Prüfungen.
 - `needsConfirm`: Diese Sitzung muss `approve` und `undo` bestätigen.
 - `replacedBy`: der Plan, der diesen offenen Plan im Gespräch ersetzt hat. `renewedAs`: der Plan, der aus diesem über `renew` entstand; dessen `renewedFrom` zeigt zurück.
@@ -151,9 +151,9 @@ zählen gemeinsam mit denen der SSH-Fernwartung. Zur Sitzung der Bitte speichert
 - `tainted: true`: Der Assistent hatte im Gespräch Text gelesen, den andere geschrieben haben (etwa Gerätenamen). Text:
   `assistant.plan.tainted`. In Stufe 2 ein Hinweis, in Stufe 4 eine Sperre.
 - `warnings[].code`: `assistant_value` (diesen Wert hat der Assistent vorgeschlagen, er stammt weder vom Menschen noch aus GateControl),
-  `public` (Route ist aus dem Internet erreichbar), `vpn_too`, `home_too`, `repair` (Zigbee), `offline` und weitere mit eigenem Text.
+  `public` (Route ist aus dem Internet erreichbar), `tcp`, `page_all`, `home_too`, `vpn_too`, `offline`, `repair` (Zigbee), `backup_drop`, `backup_drops`. Unbekannte Codes einfach mit ihrem Text zeigen.
 - `result` (nach dem Ende, sonst `null`): `{ code, title, text, help }`. `title` ist immer da; `text` ist der Satz des Schritts, an dem es hing, `help` sagt, was hilft, beide können `null` sein. `code` ist `done`, `partly`, `undone`, `failed`, `changed`, `attention`, `interrupted`
-  oder der Grund eines Abbruchs (`stopped`, `disabled`, `area_off`, `approver`, `restored`). Der Bericht kostet nichts, ihn schreibt der Server.
+  oder der Grund eines Abbruchs (`stopped`, `disabled`, `area_off`, `approver`, `restored`) oder das Tageslimit (`daily_limit`); bei `rejected`, `replaced` und `expired` der Zustand selbst. Der Bericht kostet nichts, ihn schreibt der Server.
 
 ### Ereignisse
 
@@ -207,15 +207,15 @@ Weg „Name eintippen und neu anmelden“.
 
 | `id` | Bereich | Risiko | Zurück | Verglichen wird | Weg im Code | Besonderheit |
 |---|---|---|---|---|---|---|
-| `selftest_run` | `checks` | niedrig | nicht nötig | Gateway | `gatewayFeatures.set` | wartet bis 90 s auf das neue Ergebnis |
+| `selftest_run` | `checks` | niedrig | nicht nötig | Gateway | `gatewayFeatures.set` | Gateway erreichbar; wartet bis 90 s auf das neue Ergebnis |
 | `zigbee_check` | `checks` | niedrig | nicht nötig | Gateway | `zigbeeDiag.diagnosis` | |
 | `backup_create` | `backups` | niedrig | nicht nötig | welche Sicherungen wegfallen | `autobackup.runBackup` | höchstens eine am Tag; nennt die Sicherung, die wegfällt |
 | `problem_mute` | `problems` | mittel | ja | Zustand der Meldung | `logProblems.setState` | feste Liste stummschaltbarer Fehler; nie, wenn Sicherheit oder Alarm dahintersteckt |
 | `device_rename`, `gateway_rename` | `names` | niedrig | ja | Name | `peers.update` | Namensregeln des Portals, Name noch frei |
-| `dns_block`, `dns_allow` | `dns` | niedrig | ja, nur dieser Eintrag | dieser Eintrag im Profil | `homeDns.updateProfile` | ändert die **jetzige** Liste um genau einen Eintrag; nie ganze Endungen (`*.de`), nie GateControl selbst |
-| `route_on`, `route_off` | `routes` | mittel | ja | Domain und an/aus | `routes.setEnabled` | eindeutig ein oder aus; Lizenzgrenze; nie Portal, GateControl oder die benutzte Adresse; nie Routen von CON10ER |
+| `dns_block`, `dns_allow` | `dns` | niedrig | ja, nur dieser Eintrag | dieser Eintrag im Profil (die Texte nennen die Seite, nicht die Zahl der Einträge: verglichen wird genau, was dasteht) | `homeDns.updateProfile` | ändert die **jetzige** Liste um genau einen Eintrag; nie ganze Endungen (`*.de`), nie GateControl selbst |
+| `route_on`, `route_off` | `routes` | mittel | ja | Domain, an/aus, Ziel, aus dem Internet erreichbar | `routes.setEnabled` | eindeutig ein oder aus; Lizenzgrenze; nie Portal, GateControl oder die benutzte Adresse; nie Routen von CON10ER |
 | `cert_retry` | `routes` | niedrig | nein | Zustand und Ablauf | `tlsGuard.retryHost` | nur nach bestandener Vorprüfung, je Domain einmal am Tag, nie ein gesundes Zertifikat |
-| `zigbee_channel` | `zigbee` | mittel | bis 03:00 | Kanal, geplanter Wechsel | `zigbeeDiag.channelChangeLogged` | nur nachts um 03:00; Sperren (Hausalarm, Firmware) wie im Portal |
+| `zigbee_channel` | `zigbee` | mittel | bis 03:00 | Kanal, geplanter Wechsel | `zigbeeDiag.channelChangeLogged` | nur nachts um 03:00; wird erst nach 03:00 freigegeben, gilt der Plan als überholt (`changed`), denn er nennt den Zeitpunkt; Sperren (Hausalarm, Firmware) wie im Portal |
 
 Zu bleiben: Benutzer und Rechte, Schlüssel und Tresor, VPN, Firewall, DHCP, Notleitung, Alarm und Türen, Sicherungen löschen oder
 einspielen, die eigenen Einstellungen (`locked` in den Einstellungen).
@@ -278,8 +278,8 @@ Empfänger: Administratoren (Thema „System“). **Der Text nennt nie Namen ode
 - **Ablehnen:** kommt über die Empfangsbestätigung der App (`push/ack`) an. Der Server prüft: Mitteilung stammt vom Kern, wurde diesem Gerät zugestellt, die Person ist
   jetzt ein aktiver Administrator, der Plan ist noch `open`. Bei jedem anderen Zustand passiert nichts.
 - **Gesperrtes Handy:** Android führt solche Knöpfe ohne Entsperren aus (`authRequired = false`), wer das Handy in der Hand hat, kann also ablehnen. Schlimmste Folge: Der
-  Plan ist abgelehnt, nichts wurde geändert, und er lässt sich mit einem Klick neu vorlegen. Windows zeigt den Knopf nur in der angemeldeten Sitzung oder, je nach
-  Windows-Einstellung, auf dem Sperrbildschirm; die Folge ist dieselbe.
+  Plan ist abgelehnt, nichts wurde geändert, und er lässt sich mit einem Klick neu vorlegen. Die Windows-App fragt vor diesem Knopf ebenfalls
+  nichts; ob er auf dem Sperrbildschirm erscheint, entscheidet Windows. Die Folge ist dieselbe.
 
 ## Protokoll
 
