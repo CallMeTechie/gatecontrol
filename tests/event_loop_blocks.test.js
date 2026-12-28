@@ -372,7 +372,11 @@ describe(`Ereignisschleife < ${LIMIT_MS} ms bei ${N} Einträgen`, () => {
   it('the cache clean-up when the cache is over its limit', async (t) => {
     db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(areas.CACHE_SETTING, String(areas.CACHE_MIN));
     db.prepare('UPDATE plugin_media SET bytes = ? WHERE local = 1').run(1024 * 1024);
+    // each copy is dropped only after the target confirmed its own
+    const size = db.prepare('SELECT remote_size FROM plugin_media WHERE remote_key = ?');
+    areas._setDriverForTest(async () => ({ head: async (k) => ({ size: size.get(k).remote_size }) }));
     const r = await maxLag(() => areas.evict());
+    areas._setDriverForTest(null);
     assertLoopFree(r, 'evict', LIMIT_MS, t);
     assert.equal(r.result, 1000, 'at most 1000 a run');
     db.prepare("DELETE FROM settings WHERE key = ?").run(areas.CACHE_SETTING);

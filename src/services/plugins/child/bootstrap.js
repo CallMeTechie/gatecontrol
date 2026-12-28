@@ -1218,6 +1218,7 @@ function makeGc(info) {
       // since 1.207.0 move(versionId, { path }) restores a version, move(id, { path: null }) takes a file off its path
       move: (id, opts) => hostCall('media.move', { id, opts: opts == null ? {} : opts }),
       version: (id) => hostCall('media.version', { id }),
+      restore: (id, from) => hostCall('media.restore', { id, from }, 32 * 60 * 1000),
       areas: Object.freeze({
         ensure: (area, opts) => hostCall('media.areas.ensure', { area, opts: opts == null ? {} : opts }),
         info: (area) => hostCall('media.areas.info', { area }),

@@ -4804,6 +4804,28 @@ const migrations = [
   },
   {
     version: 177,
+    name: 'storage_target_retired',
+    // A storage target that is gone (docs/storage-targets.md "Retired targets", plugins/mediaAreas.js):
+    //   storage_targets.retired_at       the administrator retired it: no access, nothing about it is dropped here
+    //   storage_targets.failing_*        since when it fails (ms), whether the administrators were told, the error —
+    //                                    kept over a restart (one message per outage, no copy dropped right after a start)
+    //   storage_targets.removing_*       being removed for good since, files to go through, kept here, lost (removeForGood)
+    //   plugin_media_changes.lost        a removed file whose bytes went with a storage target (nobody deleted it)
+    sql: `
+      ALTER TABLE storage_targets ADD COLUMN retired_at TEXT;
+      ALTER TABLE storage_targets ADD COLUMN failing_since INTEGER;
+      ALTER TABLE storage_targets ADD COLUMN failing_alerted INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE storage_targets ADD COLUMN failing_error TEXT;
+      ALTER TABLE storage_targets ADD COLUMN removing_at TEXT;
+      ALTER TABLE storage_targets ADD COLUMN removing_total INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE storage_targets ADD COLUMN removing_kept INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE storage_targets ADD COLUMN removing_lost INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE storage_targets ADD COLUMN removing_error TEXT;
+      ALTER TABLE plugin_media_changes ADD COLUMN lost INTEGER NOT NULL DEFAULT 0;`,
+    detect: (db) => hasColumn(db, 'storage_targets', 'retired_at') && hasColumn(db, 'plugin_media_changes', 'lost'),
+  },
+  {
+    version: 178,
     name: 'gateway_update_failure',
     // Why the last self-update of a gateway failed, with its log (services/gatewayUpdateReport.js), JSON
     sql: `

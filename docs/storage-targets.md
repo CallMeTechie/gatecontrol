@@ -332,12 +332,18 @@ GET    /api/v1/storage-targets/:id          → { target }
 PATCH  /api/v1/storage-targets/:id          { label, …settings, …secrets }   (a secret left empty keeps the stored one)
 DELETE /api/v1/storage-targets/:id
 POST   /api/v1/storage-targets/:id/check    → { check, target }
+GET    /api/v1/storage-targets/:id/usage    → { areas: [{ plugin, pluginName, area, label, count, bytes, here, waiting, only }] }   (here / waiting / only: { count, bytes })
+GET    /api/v1/storage-targets/:id/lost.csv the files that are only on the target
+POST   /api/v1/storage-targets/:id/retire       → { target }   (409 reachable)
+POST   /api/v1/storage-targets/:id/reactivate   → { target }   (409 unreachable, files_missing { areas })
+POST   /api/v1/storage-targets/:id/remove-for-good { name, to, filesGone?, copiesGone? } → { target }   (400 name, 409 reachable, unclear, refuses { reason }, bad_place, no_space, plugin_old)
 POST   /api/v1/storage-targets/:id/trust    { fingerprint } → { cert, replaced, check, target }   ("Diesem Gerät vertrauen", see "Trusting a NAS")
 ```
 
 A view: `{ id, kind, label, config, secretSet: { <field>: boolean }, needsSecret,
 display, tlsCaInfo, encrypted, ranges, check: { at, ok, error, free, total } | null, usedBy:
-[{ kind, plugin, area, label }], createdAt, updatedAt }` — never a secret.
+[{ kind, plugin, area, label }], retired, failing, removing: { at, total, kept, lost, error } | null,
+createdAt, updatedAt }` — never a secret.
 `check`: `{ ok, error, message, free, total, steps: [{ step, ok }] }`, after a `tls`,
 `tls_changed`, `not_tls` or `tls_handshake` failure also `tls` (see "Certificates") and, for the
 latter two, `sys` (e.g. `ERR_SSL_WRONG_VERSION_NUMBER`); `trusted: { auto, cert }`
@@ -352,13 +358,75 @@ WebDAV PATCH without `via` keeps the stored one), `409 limit` (50
 targets), `409 cert_mismatch` / `409 not_trustable` (trust). Activity:
 `storage_target_created`, `storage_target_changed`, `storage_target_deleted`,
 `storage_target_cert_remembered`, `storage_target_cert_changed`,
-`storage_target_cert_trusted` (never a secret).
+`storage_target_cert_trusted`, `storage_target_retired`, `storage_target_reactivated`,
+`storage_target_removing`, `storage_target_removed` (never a secret).
+
+## Targets that are gone
+
+What is on this server may then be the last copy, so nothing of it is dropped
+on its own (`services/plugins/mediaAreas.js`, since migration 177):
+
+- Since when a target fails is kept on its row (`failing_since`): a restart
+  neither repeats `storage_target_unreachable` nor forgets the outage.
+- The cache drops a local copy only after the target has just confirmed its
+  own (`head`, the size), and none of a target that fails or is retired. These
+  copies are `cache.kept` and do not count against the cache size.
+- Files missing on a target after an outage (more than 5, or 10 % of the area),
+  or all files of an area at any time, are never taken for deleted: the scan
+  stops with `mass_missing` and asks (docs/plugins.md "Readable files"). An
+  empty or another disk under the same address deletes nothing.
+
+### Retired targets
+
+*Stilllegen* (`retire`) for a target that does not answer (or answers without
+any of its files): no access, no scans, no deletions there, no messages. No
+file, media id or journal entry changes, so no client sees a deletion. Its
+areas say `retired`, new files wait on this server, reading a file without a
+copy here answers `503`. *Wieder aktivieren* (`reactivate`) only when the target
+answers and a sample of files of every area is there.
+
+### Removing a target for good
+
+*Löschen* of a target in use explains what keeps it (`usage`). For one that is
+gone the dialog also offers *Endgültig entfernen* (`remove-for-good`): the
+label has to be typed, the files that are only there can be downloaded as CSV
+first. Refused while the target answers and has its files, or answers and they
+cannot be checked (`unclear`). When it answers with another error than "no
+answer" (login, certificate, folder), the files are most likely still there:
+`refuses` with the `reason`, the dialog says so and asks for a tick
+(`filesGone`). Then, in the
+background and in batches of 100 files (`removing_*` on the row, goes on after a
+restart, no way back):
+
+1. the areas go on at `to` (null: this server);
+2. a file with a whole copy here stays, with its media id, at the new place —
+   on this server it needs no more room and is no cache copy any more;
+3. the entry of every other file goes with its previews and public links, and
+   into the journal as `removed` with `lost: true`: the plugin removes its own
+   (Drive: versions, trash, albums; its clients then delete their copies too);
+4. deletions still due on the target and the target itself go.
+
+An entry goes only when there is surely no file here. "No such file" in a media
+folder that is there, or a wrong size, counts; it is looked at once more inside
+the transaction, so bytes that come back meanwhile (`gc.media.restore`) stay.
+Any other error of the disk or a missing media folder stops the run
+(`removing.error` `local_io`), as does a batch in which not one copy that should
+be here is (`copies_missing`: a volume not mounted?). Both are tried again with
+every run of the worker; `copies_missing` also goes on when the administrator
+confirms it (`copiesGone`). Activity `storage_target_removal_stopped`.
+
+A plugin that keeps older versions has to know `lost` (it asks
+`gc.media.areas.changes(area, { lost: true })`), else it would delete the
+versions of a lost file that are still here: `409 plugin_old` until it is
+updated and running.
 
 ## Storage
 
 Table `storage_targets` (migration 114): `id, kind, label, config_json,
 secret_enc, created_at, updated_at, checked_at, check_ok, check_error,
-free_bytes, total_bytes`. `secret_enc` is the JSON of the secret fields,
+free_bytes, total_bytes`, since migration 177 `retired_at, failing_since,
+failing_alerted, failing_error, removing_at, removing_total, removing_kept,
+removing_lost, removing_error`. `secret_enc` is the JSON of the secret fields,
 encrypted with `GC_ENCRYPTION_KEY` (`utils/crypto`, like
 `directories.secret_enc`). A secret that cannot be decrypted (a backup from a
 server with another key) makes the target show "Passwort neu eingeben"
@@ -380,7 +448,7 @@ targets; the administrator picks the target per area in the plugin's
 settings. The page *Plugins › Speicher* also shows the **cache** — local
 copies of files kept on targets — and sets its size (`PUT
 /api/v1/storage-targets/cache { limitBytes | null }`, default 5 GB; `GET
-/api/v1/storage-targets` answers `cache: { cached, pending, limit, default }`).
+/api/v1/storage-targets` answers `cache: { cached, kept, pending, limit, default }`).
 `usedBy` of a target lists the areas on it (or moving to it) and plugins that
 still have files there. Folder, SMB and WebDAV drivers have `files: true`
 (readable files, docs/plugins.md "Readable files") and `list(prefix)` →
@@ -391,6 +459,9 @@ sealed blocks only.
 
 ## Tests
 
+`tests/storage_target_retired.test.js`: a WebDAV server that goes away, comes
+back empty or with its files — the cache, the scans, retire / reactivate,
+`gc.media.restore`, removing for good.
 `tests/storage_targets.test.js` (API, validation, secrets, the check against a
 folder, "in use", SigV4 against AWS's documented example, addresses, backup)
 and `tests/storage_targets_via.test.js` (WebDAV through stand-in L4, gateway

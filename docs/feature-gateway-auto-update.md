@@ -106,7 +106,7 @@ both `layout.njk` GC.t whitelists.
 
 ## Bericht nach einem gescheiterten Update
 
-`services/gatewayUpdateReport.js`, Spalte `gateway_meta.update_failure` (Migration 177). Quellen:
+`services/gatewayUpdateReport.js`, Spalte `gateway_meta.update_failure` (Migration 178). Quellen:
 
 - **Heartbeat, jedes Gateway:** `last_pull_ok: false` oder weiter die alte Version → gescheitert, mit Ziel- und laufender Version, ohne Protokoll. `ok: true` mit alter Version heißt `not_changed` (Download gescheitert, nichts zurückgerollt).
 - **`POST /api/v1/gateway/update-report`** (Gateway-Token), gesendet von Gateways ab der Fassung mit `src/update/report.js`: `{ source: 'host'|'start', request_id, target_version, running_version, phase, reason, exit_code, oom, restarts, rolled_back, at, log }`. `start` kommt von der neuen Version selbst, kurz bevor sie sich beendet; das wirkt auch, wenn danach eine ältere Version ohne Berichte läuft. `host` kommt von der wieder laufenden Version. Antwort `{ ok, accepted }`; ein Bericht zu einem überholten Update wird verworfen.
