@@ -198,7 +198,7 @@ describe('WebDAV through a VPN device: remembered on first contact, a change ref
       assert.equal(t.body.tls.cert.device, 'synology');
       assert.equal(offsite().getTarget(id).config.tls_ca.trim(), certs.syn.cert.trim(), 'the stored certificate stays');
       // an upload is refused the same way; the list shows the hint
-      await req('put', `${API}/offsite`, { passphrase: 'offsite passphrase 42' }).expect(200);
+      await req('put', `${API}/offsite`, { confirm: { password: 'TestPass123!' }, passphrase: 'offsite passphrase 42' }).expect(200);
       const run = await req('post', `${API}/targets/${id}/run`, {});
       assert.equal(run.status, 502);
       assert.equal(run.body.hint, 'cert_changed');
@@ -300,7 +300,7 @@ describe('S3 through a VPN device ("Verbindung") with the trust handling', () =>
     assert.equal(t.status, 200, JSON.stringify(t.body));
     assert.equal(t.body.trusted.device, 'synology');
     assert.equal(offsite().getTarget(c.body.target.id).config.tls_ca_info[0].fingerprint, fpOf(certs.syn.cert));
-    await req('put', `${API}/offsite`, { passphrase: 'offsite passphrase 42' }).expect(200);
+    await req('put', `${API}/offsite`, { confirm: { password: 'TestPass123!' }, passphrase: 'offsite passphrase 42' }).expect(200);
     const run = await req('post', `${API}/targets/${c.body.target.id}/run`, {});
     assert.equal(run.status, 200, JSON.stringify(run.body));
     assert.ok(s3srv.objects.get(`nas/${run.body.file}`).subarray(0, 5).toString() === 'GCBK1');
@@ -358,7 +358,7 @@ describe('SMB: "Verbindung verschlüsseln (SMB3)"', () => {
     assert.equal(r.body.hint, 'smb_no_encryption');
     assert.equal(r.body.error, smb().NO_ENCRYPTION_TEXT);
     assert.ok(records().some((x) => x.args.includes('--client-protection=encrypt')));
-    await req('put', `${API}/offsite`, { passphrase: 'offsite passphrase 42' }).expect(200);
+    await req('put', `${API}/offsite`, { confirm: { password: 'TestPass123!' }, passphrase: 'offsite passphrase 42' }).expect(200);
     await req('post', `${API}/targets/${t.id}/run`, {});
     assert.equal((await req('get', `${API}/targets`)).body.targets.find((x) => x.id === t.id).last_error_hint, 'smb_no_encryption');
     // switched off: it connects without

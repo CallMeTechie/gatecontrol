@@ -637,7 +637,10 @@ Zuordnung*) defaults to OpenLDAP / Synology:
 | Account filter | `(\|(objectClass=inetOrgPerson)(objectClass=posixAccount))` | |
 | Group filter | `(\|(objectClass=groupOfNames)(objectClass=groupOfUniqueNames)(objectClass=posixGroup))` | |
 
-**Secrets.** The bind password and the Entra client secret are stored
+**Secrets.** A stored password is only ever sent to the address it was entered
+for: once host, port, encryption (TLS name, CA certificate) or service account —
+for Entra tenant or client id — differ, test and save ask for it again (400
+`SECRET_AGAIN`). The bind password and the Entra client secret are stored
 encrypted with the server key (`GC_ENCRYPTION_KEY`, like licence keys) and are
 never returned by the API or shown in the UI (only a mask); leaving the field
 empty keeps the stored value.

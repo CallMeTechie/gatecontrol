@@ -323,7 +323,8 @@ describe('Health', () => {
 // ─── Backup API ─────────────────────────────────────
 describe('Backup API', () => {
   it('GET /api/v1/settings/backup downloads backup', async () => {
-    const res = await agent.get('/api/v1/settings/backup').expect(200);
+    const res = await agent.get('/api/v1/settings/backup')
+      .set('X-GC-Confirm', await require('./helpers/confirm').confirmToken(agent, csrf, 'GET', '/api/v1/settings/backup')).expect(200);
     assert.ok(res.headers['content-disposition']);
   });
 });

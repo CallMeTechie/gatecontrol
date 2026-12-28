@@ -202,7 +202,7 @@ describe('WebDAV through a VPN peer with an own certificate (the DS218+ of the r
   });
 
   it('over the API: create, test, run (a decryptable archive), files, restore test', async () => {
-    await req('put', `${API}/offsite`, { passphrase: PASS }).expect(200);
+    await req('put', `${API}/offsite`, { confirm: { password: 'TestPass123!' }, passphrase: PASS }).expect(200);
     const c = await req('post', `${API}/targets`, { name: 'DS218+', type: 'webdav', keep: 3, config: cfgOf() });
     assert.equal(c.status, 201, JSON.stringify(c.body));
     const t = c.body.target;

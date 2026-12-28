@@ -356,6 +356,54 @@ test('restoring a backup: administrator session and confirmation, no API token',
   }
 });
 
+test('downloading a backup, every way: administrator session, confirmation for this file, never by the address', async () => {
+  const w = me();
+  const auto = require('../src/services/autobackup');
+  const file = await auto.runBackup();
+  const paths = ['/settings/backup', `/settings/autobackup/download/${file}`, '/settings/backup/pre-migration/gatecontrol-v1-v2-20200103-000000.db'];
+  const api = require('../src/services/tokens').create({ name: 'voll', scopes: ['full-access'], userId: adminId() }, '127.0.0.1').rawToken;
+  for (const p of paths) {
+    const r = await w.get(p).expect(403);
+    assert.deepEqual([r.body.code, r.body.level], ['REAUTH_REQUIRED', 'strong'], p);
+    assert.equal((await supertest(app).get('/api/v1' + p).set('Authorization', 'Bearer ' + api)).status, 403, p);
+  }
+  const ask = (p) => confirmWith(w, () => ({ password: PW }), p, { method: 'GET', level: 'strong' }).then((r) => r.body.data.token);
+  // a token in the address does nothing, one of another file neither
+  const t = await ask(paths[1]);
+  await w.get(`${paths[1]}?confirm=${t}&X-GC-Confirm=${t}`).expect(403);
+  await w.get(paths[0], {}, { token: t }).expect(403);
+  const ok = await ask(paths[1]);
+  const got = await w.get(paths[1], {}, { token: ok }).expect(200);
+  assert.equal(got.headers['cache-control'], 'no-store');
+  assert.match(got.headers['content-disposition'], /^attachment/);
+  await w.get(paths[1], {}, { token: ok }).expect(403);
+  assert.equal(events('backup_downloaded').length, 1);
+  await w.get(paths[0], {}, { token: await ask(paths[0]) }).expect(200);
+  // the passphrase of the archives on external targets
+  await w.put('/settings/backup/offsite', { passphrase: 'eine neue Passphrase 1' }).expect(403);
+  await w.put('/settings/backup/offsite', { passphrase: 'eine neue Passphrase 1', confirm: { password: PW } }).expect(200);
+  // a member never
+  const argon2 = require('argon2');
+  member('mia', await argon2.hash('Mia!Pass12345', require('../src/utils/argon2Options')));
+  const m = await signIn('mia', 'Mia!Pass12345');
+  for (const p of paths) assert.equal((await m.get(p)).status, 403, p);
+});
+
+test('downloading a backup: a factor that counts is needed; right after removing the last one the password does', async () => {
+  const w = me();
+  const uid = adminId();
+  const { id } = await addPasskey(w);
+  const p = '/settings/backup';
+  agePasskey(id);
+  const weak = (await confirmWith(w, () => ({ password: PW }), p, { method: 'GET' })).body.data.token;
+  const r = await w.get(p, {}, { token: weak }).expect(403);
+  assert.deepEqual([r.body.methods.passkey, r.body.methods.password], [true, false]);
+  await w.post(`/profile/passkeys/${id}/delete`, { password: PW }).expect(200);
+  assert.equal(reauth.methodsFor(uid).held, true);
+  const t = (await confirmWith(w, () => ({ password: PW }), p, { method: 'GET', level: 'strong' })).body.data.token;
+  await w.get(p, {}, { token: t }).expect(200);
+});
+
 test('directory connection, switching an administrator on, full access: each asks', async () => {
   const w = me();
   const c = { confirm: { password: PW } };

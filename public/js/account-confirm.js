@@ -3,7 +3,7 @@
 // „Bist du es?“ before a change of the sign-in (src/middleware/confirmIdentity.js): the server answers such a request
 // with 403 REAUTH_REQUIRED, window.api (app.js) asks here and sends it once more with the token of the confirmation.
 // The dialog is the shared one (gc-dialog.js); passkeys go through webauthn.js where the page loads it.
-//   GCConfirm.ask({ method, path, level })  → Promise<token | null> (null: cancelled) — for exactly this request;
+//   GCConfirm.ask({ method, path, level, text? })  → Promise<token | null> (null: cancelled) — for exactly this request;
 //                                             level: from the answer REAUTH_REQUIRED
 (function () {
   const D = window.GCDialog;
@@ -39,7 +39,7 @@
     let go = () => {};
     const d = D.dialog({ title: t('confirm.title'), onEnter: () => go() });
     const ok = el('button', { type: 'button', class: 'btn btn-primary gcd-ok', id: 'gcc-ok', text: t('confirm.ok'), on: { click: () => go() } });
-    d.body.append(el('p', { class: 'zn-dialog-msg gcd-msg', text: t('confirm.text') }), how, err, more);
+    d.body.append(el('p', { class: 'zn-dialog-msg gcd-msg', text: what.text || t('confirm.text') }), how, err, more);
     d.foot.append(el('button', { type: 'button', class: 'btn btn-ghost gcd-cancel', text: t('common.cancel'), on: { click: () => d.close(null) } }), ok);
     ok.disabled = true;
     const showErr = (text) => { err.textContent = text || ''; err.hidden = !text; };

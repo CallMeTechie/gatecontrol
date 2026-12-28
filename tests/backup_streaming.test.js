@@ -165,7 +165,8 @@ describe('backup with several MB of plugin data', () => {
   });
 
   it('the download is streamed, compact like res.json, and complete', async () => {
-    const { result: res, maxGap } = await whileTicking(() => agent.get('/api/v1/settings/backup').buffer(true)
+    const ok = await require('./helpers/confirm').confirmToken(agent, csrf, 'GET', '/api/v1/settings/backup');
+    const { result: res, maxGap } = await whileTicking(() => agent.get('/api/v1/settings/backup').set('X-GC-Confirm', ok).buffer(true)
       .parse((r, cb) => { const c = []; r.on('data', (d) => c.push(d)); r.on('end', () => cb(null, Buffer.concat(c))); }));
     assert.equal(res.status, 200);
     assert.match(res.headers['content-type'], /^application\/json; charset=utf-8$/);

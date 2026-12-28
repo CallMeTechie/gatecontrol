@@ -17,7 +17,8 @@
  *       selectedGroups, selfEnroll } — selfEnroll: the accounts of this
  *       directory may set up own devices (services/users.js mayEnroll),
  *       default off
- *       secret: undefined / '' = keep, string = replace, null = clear
+ *       secret: undefined / '' = keep, string = replace, null = clear; keep only while host, port, TLS and bind
+ *       name stay (secretFor → SECRET_AGAIN), so the stored one never goes to another address
  *   remove(id, { confirmName, actor, ip }) — the imported groups are
  *       archived (access through them ends), links, conflicts and runs go;
  *       the accounts stay (as local accounts without password).
@@ -113,6 +114,22 @@ function cleanConfig(kind, input) {
     out.groupFilter = out.groupFilter || '';
   }
   return out;
+}
+
+// Where the stored secret goes and how it is protected on the way.
+const DESTINATION = { ldap: ['host', 'port', 'security', 'tlsServerName', 'caCert', 'bindDn'], entra: ['tenantId', 'clientId'] };
+
+/** Is `config` (cleaned) another destination than the stored one? Then the stored secret must not be sent there. */
+function newDestination(row, config) {
+  const was = row.config || {};
+  const text = (v) => (v == null ? '' : String(v));
+  return DESTINATION[row.kind === 'entra' ? 'entra' : 'ldap'].some((k) => text(was[k]) !== text(config[k]));
+}
+
+/** The stored secret for a changed `config` of `row`; throws SECRET_AGAIN when it has to be entered again. */
+function secretFor(row, config) {
+  if (newDestination(row, config)) throw codedError('SECRET_AGAIN', 'the address changed: enter the password again', { field: 'secret' });
+  return secretOf(row);
 }
 
 function cleanSelected(list) {
@@ -316,7 +333,10 @@ function update(id, patch = {}, { actor = null, ip = null } = {}) {
     // Fields left out keep their value (the form may send only what changed).
     const merged = { ...row.config, ...(p.config || {}) };
     if (p.config && p.config.attrs && row.config.attrs) merged.attrs = { ...row.config.attrs, ...p.config.attrs };
-    put('config_json', JSON.stringify(cleanConfig(row.kind, merged)), 'config');
+    const config = cleanConfig(row.kind, merged);
+    // a new address, port, TLS setting or bind name with the stored password: enter it again
+    if (row.secret_enc && !secretValue(p.secret)) secretFor(row, config);
+    put('config_json', JSON.stringify(config), 'config');
   }
   const secret = secretValue(p.secret);
   if (secret === null) throw codedError('INVALID_SECRET', 'the secret cannot be removed', { field: 'secret' });
@@ -366,5 +386,5 @@ function remove(id, { confirmName, actor = null, ip = null } = {}) {
 
 module.exports = {
   KINDS, MASK, INTERVAL_MIN, INTERVAL_MAX, INTERVAL_DEFAULT, FULL_HOURS_MIN, FULL_HOURS_MAX, FULL_HOURS_DEFAULT,
-  list, get, load, secretOf, create, update, remove, cleanConfig, cleanSelected, redirectUri, shape, toId, fingerprint,
+  list, get, load, secretOf, secretFor, create, update, remove, cleanConfig, cleanSelected, redirectUri, shape, toId, fingerprint,
 };

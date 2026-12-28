@@ -9,7 +9,7 @@ const { test, describe, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { setup, teardown, getAgent } = require('./helpers/setup');
+const { setup, teardown, getAgent, getCsrf } = require('./helpers/setup');
 
 let config;
 let conn;
@@ -220,6 +220,11 @@ describe('migration runner snapshot', () => {
 });
 
 describe('GET /api/v1/settings/backup/pre-migration', () => {
+  /** A download asks „Bist du es?“ first (middleware/confirmIdentity.js). */
+  const take = async (name) => {
+    const p = '/api/v1/settings/backup/pre-migration/' + name;
+    return getAgent().get(p).set('X-GC-Confirm', await require('./helpers/confirm').confirmToken(getAgent(), getCsrf(), 'GET', p));
+  };
   before(() => {
     // Back to the DB holding the login session; all DBs share one data dir,
     // hence one snapshot directory.
@@ -239,7 +244,9 @@ describe('GET /api/v1/settings/backup/pre-migration', () => {
   });
 
   test('downloads a snapshot as attachment', async () => {
-    const res = await getAgent().get('/api/v1/settings/backup/pre-migration/gatecontrol-v1-v2-20200103-000000.db')
+    const p = '/api/v1/settings/backup/pre-migration/gatecontrol-v1-v2-20200103-000000.db';
+    assert.equal((await getAgent().get(p)).body.code, 'REAUTH_REQUIRED');
+    const res = await getAgent().get(p).set('X-GC-Confirm', await require('./helpers/confirm').confirmToken(getAgent(), getCsrf(), 'GET', p))
       .buffer(true).parse((r, cb) => { const c = []; r.on('data', (d) => c.push(d)); r.on('end', () => cb(null, Buffer.concat(c))); });
     assert.equal(res.status, 200);
     assert.match(res.headers['content-disposition'], /attachment; filename="gatecontrol-v1-v2-20200103-000000\.db"/);
@@ -247,12 +254,12 @@ describe('GET /api/v1/settings/backup/pre-migration', () => {
   });
 
   test('strict name validation: 400 for bad names, 404 for unknown', async () => {
-    const bad = await getAgent().get('/api/v1/settings/backup/pre-migration/..%2Fexisting.db');
+    const bad = await take('..%2Fexisting.db');
     assert.equal(bad.status, 400);
     assert.equal(bad.body.code, 'INVALID_NAME');
-    const bad2 = await getAgent().get('/api/v1/settings/backup/pre-migration/gatecontrol.db');
+    const bad2 = await take('gatecontrol.db');
     assert.equal(bad2.status, 400);
-    const missing = await getAgent().get('/api/v1/settings/backup/pre-migration/gatecontrol-v9-v10-20990101-000000.db');
+    const missing = await take('gatecontrol-v9-v10-20990101-000000.db');
     assert.equal(missing.status, 404);
   });
 

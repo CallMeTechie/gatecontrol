@@ -9,7 +9,8 @@
  *
  *   GET    /api/v1/directories                        list with state and counts
  *   POST   /api/v1/directories                        create { kind, name, config, secret, … }
- *   POST   /api/v1/directories/test                   test unsaved settings { kind, config, secret[, id] }
+ *   POST   /api/v1/directories/test                   test unsaved settings { kind, config, secret[, id] }; the stored
+ *                                                      secret of `id` only for the stored address (else SECRET_AGAIN)
  *   GET    /api/v1/directories/:id                    one directory
  *   PATCH  /api/v1/directories/:id                    change (secret: '' or absent = keep)
  *   DELETE /api/v1/directories/:id?confirm=<name>     remove (groups archived, accounts stay)
@@ -58,6 +59,7 @@ const ERRORS = {
   INVALID_TENANT: [400, 'error.directory.invalid_tenant'],
   INVALID_CLIENT: [400, 'error.directory.invalid_client'],
   INVALID_SECRET: [400, 'error.directory.invalid_secret'],
+  SECRET_AGAIN: [400, 'error.directory.secret_again'],
   INVALID_CA: [400, 'error.directory.invalid_ca'],
   INVALID_INTERVAL: [400, 'error.directory.invalid_interval'],
   INVALID_FULL_INTERVAL: [400, 'error.directory.invalid_full_interval'],
@@ -128,7 +130,7 @@ router.post('/test', async (req, res) => {
     if (!store.KINDS.includes(kind)) return fail(req, res, Object.assign(new Error('kind'), { code: 'INVALID_KIND' }));
     const merged = { ...((base && base.config) || {}), ...((b.config && typeof b.config === 'object') ? b.config : {}) };
     const config = store.cleanConfig(kind, merged);
-    const secret = typeof b.secret === 'string' && b.secret && b.secret !== store.MASK ? b.secret : (base ? store.secretOf(base) : '');
+    const secret = typeof b.secret === 'string' && b.secret && b.secret !== store.MASK ? b.secret : (base ? store.secretFor(base, config) : '');
     const adapter = adapters.adapterForDraft({ id: base ? base.id : 0, kind, config }, secret);
     try {
       const result = await adapter.test();

@@ -74,16 +74,16 @@ describe('off-site settings', () => {
   it('passphrase is write-only; include_key defaults to true', async () => {
     let res = await getAgent().get(`${API}/offsite`);
     assert.deepEqual(res.body, { ok: true, passphrase_set: false, include_key: true });
-    res = await agentReq('put', `${API}/offsite`, { passphrase: 'too short' });
+    res = await agentReq('put', `${API}/offsite`, { confirm: { password: 'TestPass123!' }, passphrase: 'too short' });
     assert.equal(res.status, 400);
     assert.equal(res.body.code, 'PASSPHRASE_TOO_SHORT');
-    res = await agentReq('put', `${API}/offsite`, { passphrase: PASS, include_key: true });
+    res = await agentReq('put', `${API}/offsite`, { confirm: { password: 'TestPass123!' }, passphrase: PASS, include_key: true });
     assert.deepEqual(res.body, { ok: true, passphrase_set: true, include_key: true });
     const stored = require('../src/services/settings').get('backup.offsite.passphrase_enc');
     assert.ok(stored && !stored.includes(PASS), 'stored encrypted');
     res = await getAgent().get(`${API}/offsite`);
     assert.ok(!JSON.stringify(res.body).includes(PASS));
-    res = await agentReq('put', `${API}/offsite`, { include_key: 'yes' });
+    res = await agentReq('put', `${API}/offsite`, { confirm: { password: 'TestPass123!' }, include_key: 'yes' });
     assert.equal(res.status, 400);
   });
 });
@@ -173,7 +173,7 @@ describe('targets CRUD + validation', () => {
   it('license gate scheduled_backups on changes and transfers (reads stay open)', async () => {
     license._overrideForTest({ scheduled_backups: false });
     try {
-      for (const [m, u, b] of [['post', `${API}/targets`, { name: 'x', type: 'webdav', config: { url: 'https://x/' } }], ['put', `${API}/offsite`, { include_key: true }], ['post', `${API}/targets/${davId}/run`, {}], ['post', `${API}/targets/${davId}/test`, {}], ['get', `${API}/ssh-key`]]) {
+      for (const [m, u, b] of [['post', `${API}/targets`, { name: 'x', type: 'webdav', config: { url: 'https://x/' } }], ['put', `${API}/offsite`, { confirm: { password: 'TestPass123!' }, include_key: true }], ['post', `${API}/targets/${davId}/run`, {}], ['post', `${API}/targets/${davId}/test`, {}], ['get', `${API}/ssh-key`]]) {
         const res = await agentReq(m, u, b);
         assert.equal(res.status, 403, `${m} ${u}`);
         assert.equal(res.body.feature, 'scheduled_backups');

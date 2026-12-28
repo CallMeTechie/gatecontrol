@@ -273,7 +273,7 @@ describe('visible in the overview', () => {
   });
 
   it('off-site: the target list and the restore test show the incomplete archive', async () => {
-    await agent.put(`${BK}/offsite`).set('X-CSRF-Token', csrf).send({ passphrase: PASS }).expect(200);
+    await agent.put(`${BK}/offsite`).set('X-CSRF-Token', csrf).send({ passphrase: PASS, confirm: { password: 'TestPass123!' } }).expect(200);
     const res = await post(`${BK}/targets`, { name: 'NAS', type: 'webdav', keep: 3, config: { url: `${davBase}/dav/gc/` } });
     assert.equal(res.status, 201, JSON.stringify(res.body));
     targetId = res.body.target.id;
@@ -301,7 +301,8 @@ describe('visible in the overview', () => {
   });
 
   it('the download says so in a header', async () => {
-    const res = await withCap(1 * MB, () => agent.get('/api/v1/settings/backup').buffer(true)
+    const ok = await require('./helpers/confirm').confirmToken(agent, csrf, 'GET', '/api/v1/settings/backup');
+    const res = await withCap(1 * MB, () => agent.get('/api/v1/settings/backup').set('X-GC-Confirm', ok).buffer(true)
       .parse((rs, cb) => { const c = []; rs.on('data', (d) => c.push(d)); rs.on('end', () => cb(null, Buffer.concat(c))); }));
     assert.equal(res.status, 200);
     assert.equal(res.headers['x-gc-backup-incomplete'], '1');

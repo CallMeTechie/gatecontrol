@@ -115,7 +115,7 @@ describe('POST /targets/:id/verify — error codes', () => {
   });
 
   it('409 NO_REMOTE_BACKUP when the target holds no archive', async () => {
-    await req('put', `${API}/offsite`, { passphrase: PASS });
+    await req('put', `${API}/offsite`, { confirm: { password: 'TestPass123!' }, passphrase: PASS });
     dav.put('some-other-file.txt', Buffer.from('not ours'));
     const res = await verify();
     assert.equal(res.status, 409);
