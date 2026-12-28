@@ -1432,6 +1432,8 @@ async function restoreBackup(backup) {
     // their plugins): replaced only when the backup carries them.
     builtinRows = require('./builtinBackup').restoreAll(db, builtinIntegrations, { userIdByName });
     settlePlans();
+    // … and nothing the assistant noticed or was told to watch goes on by itself (docs/feature-ki-assistent-beobachten.md)
+    require('./assistant/watch').afterRestore();
   });
 
   restore();

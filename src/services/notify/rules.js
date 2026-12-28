@@ -75,6 +75,10 @@ const CORE_DEFAULTS = {
   assistant_plan: { priority: 'normal' },
   assistant_plan_result: { priority: 'normal' },
   assistant_plan_attention: { priority: 'critical' },
+  // what the assistant noticed by itself: never louder than what GateControl says about it
+  assistant_watch: { priority: 'normal' },
+  assistant_order: { priority: 'normal' },
+  assistant_report: { priority: 'info' },
 };
 
 // Event types that end an alarm of their row (same collapse key).

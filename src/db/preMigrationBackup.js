@@ -112,7 +112,8 @@ function prune(dir, keep, logger) {
 
 // Never part of a copy: the conversations with the assistant (docs/feature-ki-assistent.md "Verlauf") and its plans
 // (docs/feature-ki-assistent-plaene.md: an open plan must not come back with an old database).
-const LEFT_OUT = ['assistant_runs', 'assistant_conversations', 'assistant_plan_events', 'assistant_plan_steps', 'assistant_plans'];
+// … and what it noticed, its orders and reports (docs/feature-ki-assistent-beobachten.md).
+const LEFT_OUT = ['assistant_observations', 'assistant_watch_events', 'assistant_watch_mutes', 'assistant_watch_memory', 'assistant_orders', 'assistant_reports', 'assistant_runs', 'assistant_conversations', 'assistant_plan_events', 'assistant_plan_steps', 'assistant_plans'];
 
 /** Empty those tables in the copy (only when they hold anything), without a trace left in its free pages. */
 function dropPrivateHistory(db, copyPath) {

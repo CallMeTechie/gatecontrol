@@ -92,6 +92,10 @@ const ROUTE_FOR_EVENT = {
 const ALARM_EVENTS = new Set(['gateway_state', 'route_state', 'resources', 'ups_state', 'dns_filter']);
 
 const PLAN_ID_RE = /^plan_[0-9a-f]{24}$/;
+const OBS_ID_RE = /^obs_[0-9a-f]{24}$/;
+const ORDER_ID_RE = /^order_[0-9a-f]{24}$/;
+const WEEK_RE = /^\d{4}-W\d{2}$/;
+const WATCH_AREAS = new Set(['certs', 'backups', 'gateways', 'zigbee', 'internet', 'devices']);
 
 function num(v) {
   const n = Number(v);
@@ -150,6 +154,12 @@ function coreContext(type, details) {
   else if (type.startsWith('zigbee_channel_') && peerId) collapseKey = `zigbee-channel:${peerId}`;
   // plans of the assistant: one notice per plan, taken back when somebody decided
   else if (type.startsWith('assistant_plan_') && PLAN_ID_RE.test(String(d.planId || ''))) collapseKey = `assistant-plan:${d.planId}`;
+  // … also one the server laid out by itself; an observation, several at once, an order, the weekly report
+  else if (type === 'assistant_watch_plan' && PLAN_ID_RE.test(String(d.planId || ''))) collapseKey = `assistant-plan:${d.planId}`;
+  else if (type === 'assistant_watch_note' && OBS_ID_RE.test(String(d.observationId || ''))) collapseKey = `assistant-obs:${d.observationId}`;
+  else if (type === 'assistant_watch_digest') collapseKey = 'assistant-watch:digest';
+  else if (type === 'assistant_order_fired' && ORDER_ID_RE.test(String(d.orderId || ''))) collapseKey = `assistant-order:${d.orderId}`;
+  else if (type === 'assistant_week_report') collapseKey = 'assistant-report';
   else if (type.startsWith('dhcp_') && peerId) collapseKey = `dhcp-${/^[a-z]{1,10}$/.test(String(d.dhcpKey || '')) ? d.dhcpKey : 'state'}:${peerId}`;
   return { peerId, name: name ? sanitize.line(name, 80) : null, collapseKey };
 }
@@ -308,6 +318,13 @@ function coreBody(lang, type, details, ctx) {
     const one = num(d.steps) === 1 && text.has(lang, `${base}_one`) ? '_one' : '';
     return text.has(lang, base) ? text.t(lang, base + one, { count: String(num(d.steps) || 0), risk: text.t(lang, `push.plan.risk_${d.risk === 'medium' ? 'medium' : 'low'}`) }) : null;
   }
+  if (type.startsWith('assistant_')) {
+    // the area is a word of a fixed list, everything else a number
+    const area = WATCH_AREAS.has(d.area) ? text.t(lang, `assistant.watch.area.${d.area}`) : '–';
+    const n = type === 'assistant_week_report' ? num(d.open) || 0 : num(d.solved) || 0;
+    const key = type === 'assistant_watch_digest' || type === 'assistant_week_report' ? `${base}${n === 0 ? '_none' : (n === 1 ? '_one' : '')}` : base;
+    return text.has(lang, key) ? text.t(lang, key, { area, total: String(num(d.count) || 0), count: String(n), risk: text.t(lang, `push.plan.risk_${d.risk === 'medium' ? 'medium' : 'low'}`) }) : null;
+  }
   if (type === 'gateway_update_failed') {
     const ver = (v) => (typeof v === 'string' && /^[0-9A-Za-z.-]{1,40}$/.test(v) ? v : '–');
     const why = `push.gateway_update.reason.${/^[a-z_]{1,20}$/.test(String(d.reason || '')) ? d.reason : 'unknown'}`;
@@ -358,6 +375,14 @@ function planData(lang, planId) {
   ] }, { core: true }).data;
 }
 
+/** „Ansehen“ on what the assistant noticed: a page of the portal that leads on to the administration. */
+function watchData(lang, type, d) {
+  const target = { assistant_watch_note: OBS_ID_RE.test(String(d.observationId || '')) ? `/portal/observation/${d.observationId}` : null, assistant_watch_digest: '/portal/observations', assistant_order_fired: '/portal/orders',
+    assistant_week_report: WEEK_RE.test(String(d.report || '')) ? `/portal/report/${d.report}` : null }[type];
+  return sanitize.data({ route: 'inbox', ...(target ? { actions: [{ id: 'plan_view', label: text.t(lang, 'push.action.plan_view'), type: 'open_portal', target }] } : {}) }, { core: true }).data;
+}
+const WATCH_NOTES = new Set(['assistant_watch_note', 'assistant_watch_digest', 'assistant_order_fired', 'assistant_week_report']);
+
 /**
  * Hook of activity.log(): a catalogue event becomes a notification when its
  * rule is enabled with the app channel. Returns { id, devices, held } or null.
@@ -380,13 +405,15 @@ function emitActivity(type, message, opts = {}) {
   const body = sanitize.body(own || message);
   if (WLAN_EVENTS.has(ev.eventId)) return wlanAlarm({ type, ev, rule, ctx, lang, title, body, details: opts.details });
   if (UPLINK_EVENTS.has(ev.eventId)) return uplinkNotice({ type, ev, rule, ctx, lang, title, body, details: opts.details });
+  // an order is the business of the person who gave it
+  const only = type === 'assistant_order_fired' ? [num(opts.details && opts.details.userId)].filter(Boolean) : null;
   if (rules.RECOVERY_TYPES.has(type)) return recover({ type, ev, rule, ctx, lang, title, body });
   return publish({
     eventId: ev.eventId, eventType: type, topic: ev.topic, source: 'system', priority: rule.priority,
     title, body, collapseKey: ctx.collapseKey,
-    data: type === 'assistant_plan_waiting' && ctx.collapseKey ? planData(lang, opts.details.planId) : coreData(lang, ev.eventId, ALARM_EVENTS.has(ev.eventId), coreFacts(lang, type, opts.details, ctx)),
-    target: { recipients: rule.recipients },
-  }, { rule, route: { recipients: rule.recipients, peerId: ctx.peerId }, emitKey: type });
+    data: (type === 'assistant_plan_waiting' || type === 'assistant_watch_plan') && ctx.collapseKey ? planData(lang, opts.details.planId) : WATCH_NOTES.has(type) ? watchData(lang, type, opts.details || {}) : coreData(lang, ev.eventId, ALARM_EVENTS.has(ev.eventId), coreFacts(lang, type, opts.details, ctx)),
+    target: only ? { users: only } : { recipients: rule.recipients },
+  }, { rule, route: only ? { users: only } : { recipients: rule.recipients, peerId: ctx.peerId }, emitKey: type });
 }
 
 /** Should the generic webhook go out for this activity type (rule ch_webhook)? */

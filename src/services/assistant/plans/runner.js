@@ -25,7 +25,7 @@ const text = require('./text');
 
 const QUIET_MS = 30000; // a plan that is through sooner is seen by the person who approved it
 
-const usedToday = (now = Date.now()) => store.usedSince(midnight(now));
+const usedToday = (trigger = 'chat', now = Date.now()) => store.usedSince(midnight(now), trigger);
 
 /** The plan while it still is ours to run, null otherwise. */
 function alive(id, phase) {
@@ -51,15 +51,15 @@ function gate(plan, step) {
   const who = policy.admin(plan.decided_by);
   if (!who) return 'approver';
   if (policy.decide({ action: actions.get(step.action), trigger: plan.trigger, tainted: !!plan.tainted, actor: who }) !== 'ask') return 'area_off';
-  if (usedToday() >= settings.get().perDay) return 'daily_limit';
+  if (usedToday(plan.trigger) >= settings.get().perDay) return 'daily_limit';
   return null;
 }
 
 function settle(plan, step, state, { result = null, code = null } = {}) {
   store.setStep(plan.id, step.n, { state, code, result, endedAt: Date.now() });
   live.emit(plan.id, 'step', step.n);
-  if (state === 'ok') store.count(step.action, result && result.open ? 'unconfirmed' : 'done');
-  else if (['failed', 'rolled_back', 'attention'].includes(state)) store.count(step.action, 'failed');
+  if (state === 'ok') store.count(step.action, result && result.open ? 'unconfirmed' : 'done', plan.trigger);
+  else if (['failed', 'rolled_back', 'attention'].includes(state)) store.count(step.action, 'failed', plan.trigger);
   if (['ok', 'failed', 'rolled_back', 'attention'].includes(state)) {
     notices.log('assistant_plan_step', `AI assistant, approved by ${plan.decided_name}: step ${step.n} (${step.action}) ${state === 'ok' ? (result && result.open ? 'done, not confirmed yet' : 'done and checked') : state.replace('_', ' ')}${code ? ` (${code})` : ''}`,
       { planId: plan.id, planStep: step.n, action: step.action, target: step.params, outcome: state, code, approvedBy: plan.decided_name }, { severity: state === 'ok' ? 'info' : 'warning' });
@@ -153,7 +153,7 @@ function callOff(name) {
     const step = store.doneSteps('zigbee_channel').find((s) => s.plan_id === x.plan && s.params.gateway === x.gateway);
     if (!step) continue;
     store.setStep(x.plan, step.n, { left: null });
-    store.count(step.action, 'undone');
+    store.count(step.action, 'undone', store.plan(x.plan).trigger);
     settle(store.plan(x.plan), step, 'undone', { result: text.make('assistant.plan.ok.undone') });
   }
   return n;
@@ -213,7 +213,7 @@ async function undoStep(plan, step, who, phaseAlive) {
   }
   if (error) { settle(plan, step, 'attention', { result: errText(error), code: error.code }); return 'attention'; }
   store.setStep(plan.id, step.n, { left: null });
-  store.count(step.action, 'undone');
+  store.count(step.action, 'undone', plan.trigger);
   settle(plan, step, 'undone', { result: text.make('assistant.plan.ok.undone') });
   notices.log('assistant_plan_undone', `AI assistant, asked for by ${who}: step ${step.n} (${step.action}) taken back`, { planId: plan.id, planStep: step.n, action: step.action, target: step.params, approvedBy: who });
   return 'undone';

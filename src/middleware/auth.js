@@ -169,6 +169,19 @@ function safePlanLink(v) {
   return m ? `/approvals?plan=plan_${hex12(m[1])}${hex12(m[2])}` : null;
 }
 
+// The same for what the assistant noticed by itself (docs/feature-ki-assistent-beobachten.md): one observation, one weekly
+// report, the lists. Put together anew from fixed parts and numbers, like the plan. Anything else → null.
+const WATCH_LINK_RE = /^\/approvals\?(?:observation=obs_([0-9a-f]{12})([0-9a-f]{12})|report=(\d{4})-W(\d{2})|tab=(observations|orders))$/;
+function safeWatchLink(v) {
+  const m = typeof v === 'string' ? WATCH_LINK_RE.exec(v) : null;
+  if (!m) return null;
+  if (m[1]) return `/approvals?observation=obs_${hex12(m[1])}${hex12(m[2])}`;
+  if (m[3]) return `/approvals?report=${Number(m[3])}-W${String(Number(m[4])).padStart(2, '0')}`;
+  return m[5] === 'orders' ? '/approvals?tab=orders' : '/approvals?tab=observations';
+}
+/** Any page „Freigaben“ of the assistant a login may return to. */
+const safeApprovalsLink = (v) => safePlanLink(v) || safeWatchLink(v);
+
 // Paths below /api/v1 that a session WITHOUT the admin role may still use:
 // its own profile, password, language, 2FA and portal PIN, the session probe
 // and the own devices (/api/v1/me/*, always scoped to the session's own
@@ -231,7 +244,7 @@ function requireAdminSession(req, res, next) {
 function guestOnly(req, res, next) {
   if (req.session && req.session.userId) {
     const returnTo = req.query && req.query.returnTo;
-    const plan = safePlanLink(returnTo);
+    const plan = safeApprovalsLink(returnTo);
     if (plan) return res.redirect(plan);
     // the portal: the fixed prefix and what follows it in the checked path
     const portal = safeReturnTo(returnTo);
@@ -248,4 +261,4 @@ function homeFor(user) {
   return user && user.role === 'admin' ? '/dashboard' : '/profile';
 }
 
-module.exports = { requireAuth, requireAdmin, requireAdminSession, guestOnly, safeReturnTo, safeGatewayLink, safePlanLink, SELF_SERVICE_PATHS, extractToken, isAdminSession, sessionAllowed, homeFor };
+module.exports = { requireAuth, requireAdmin, requireAdminSession, guestOnly, safeReturnTo, safeGatewayLink, safePlanLink, safeWatchLink, safeApprovalsLink, SELF_SERVICE_PATHS, extractToken, isAdminSession, sessionAllowed, homeFor };

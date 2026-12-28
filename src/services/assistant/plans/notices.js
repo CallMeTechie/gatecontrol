@@ -34,7 +34,7 @@ function notice(type, plan) {
 /** Somebody decided: the question disappears from every phone. */
 function withdraw(id) {
   try {
-    const rows = getDb().prepare("SELECT id FROM notifications WHERE collapse_key = ? AND event_type = 'assistant_plan_waiting' AND revoked_at IS NULL").all(keyOf(id));
+    const rows = getDb().prepare("SELECT id FROM notifications WHERE collapse_key = ? AND event_type IN ('assistant_plan_waiting', 'assistant_watch_plan') AND revoked_at IS NULL").all(keyOf(id));
     for (const r of rows) require('../../notify/hub').revoke(r.id);
   } catch (e) { logger.warn({ err: e.message }, 'assistant plan: notice not withdrawn'); }
 }
@@ -42,7 +42,7 @@ function withdraw(id) {
 /** The plan a waiting notice of the core is about, null for anything else (a plugin can write any key into its own). */
 function planOfNotice(notificationId) {
   const n = getDb().prepare('SELECT source, event_type, collapse_key FROM notifications WHERE id = ?').get(notificationId);
-  if (!n || n.source !== 'system' || n.event_type !== 'assistant_plan_waiting') return null;
+  if (!n || n.source !== 'system' || !['assistant_plan_waiting', 'assistant_watch_plan'].includes(n.event_type)) return null;
   const id = String(n.collapse_key || '').replace(/^assistant-plan:/, '');
   return store.isId(id) ? id : null;
 }

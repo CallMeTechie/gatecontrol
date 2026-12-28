@@ -35,8 +35,9 @@ Im allgemeinen Strom `/api/v1/events` gibt es `assistant_observation` mit `{ id,
 
 ## Ablauf
 
-1. **Lesen.** Jede Minute das Protokoll (`activity_log`) ab einem gespeicherten Lesezeiger, in Scheiben, dazu alle zwei Minuten der jetzige Stand (`dashboardProblems` ohne Zugriffsprotokoll, Gateways, Zigbee-Diagnose, Internetausfälle, Laufwerke, Speicherziele). Kein Gateway wird dafür gefragt.
+1. **Lesen.** Jede Minute das Protokoll (`activity_log`) ab einem gespeicherten Lesezeiger, in Scheiben, dazu alle zwei Minuten der jetzige Stand aus denselben Quellen wie die Probleme auf dem Dashboard (Zertifikate, Sicherungen, Gateways) sowie Zigbee-Diagnose, Internetausfälle, Laufwerke und Speicherziele. Kein Gateway wird dafür gefragt.
 2. **Abwarten.** Je Regel, siehe unten. Ist es vorher vorbei: „von selbst gelöst“, ohne Mitteilung und ohne KI.
+   Ein Zertifikat, das gerade neu angefordert ist, gilt solange als „unbekannt“.
 3. **Bündeln.** Gleiche Regel, gleiche Stelle: eine Beobachtung mit Zähler. Was an einem Gateway hängt, das gerade weg ist, zählt bei diesem mit (`attached`) und wird keine eigene Beobachtung.
 4. **Vorschlagen**, wenn der Bereich auf „Auch vorschlagen“ steht, die Regel eine Aktion hat und die Vorprüfung besteht.
 5. **Erklären** mit KI, nur bei erlaubter KI-Hilfe und wenn mehrere Spuren zusammenkommen.
@@ -66,7 +67,7 @@ Im allgemeinen Strom `/api/v1/events` gibt es `assistant_observation` mit `{ id,
 | `zigbee` | `zigbee` | Befund „Gerät weg“ oder „täglich zur selben Zeit weg“ der Diagnose; eine Beobachtung je Gateway, sie nennt die Geräte | 60 Min. | Befund weg | `zigbee_channel` ab 3 Geräten und nur, wenn GateControl selbst einen besseren Kanal nennt, sonst `zigbee_check` | ja (`zigbee`), ab 2 Geräten |
 | `backup` | `backups` | letzte Sicherung unvollständig, gescheitert oder überfällig (doppelter Abstand); externes Ziel gescheitert | 30 Min., externes Ziel 60 Min. | nächste vollständige Sicherung bzw. Ziel wieder gut | `backup_create` für die eigene Sicherung, wenn Platz da ist | nie |
 | `storage` | `backups` | Speicherziel 15 Min. nicht erreichbar | enthalten | Ziel wieder da | – | nie |
-| `disk` | `backups` | Laufwerk des Servers oder eines Gateways über der eingestellten Schwelle (ohne Schwelle: 90 %) oder nach dem Verlauf in höchstens 14 Tagen voll | 60 Min. | 5 Punkte darunter | – | nie |
+| `disk` | `backups` | Laufwerk des Servers oder eines Gateways über der eingestellten Schwelle (ohne Schwelle: 90 %; dieselbe Schwelle für Server und Gateways) oder nach dem Verlauf in höchstens 14 Tagen voll | 60 Min. | 5 Punkte darunter | – | nie |
 | `internet` | `internet` | mindestens 3 Ausfälle in 24 Stunden, oder an 4 von 7 Tagen zur selben Zeit | – | 24 Stunden ohne Auslöser | – | ja (`gateways`) |
 | `device` | `devices` | „Neues Gerät im Netz“: nur Zahl, Zeit und Gateway | 10 Min. | zugeordnet oder nach 7 Tagen | – | nie |
 
@@ -156,7 +157,7 @@ Not-Aus und Aufheben bleiben `POST /plans/stop-all` und `POST /plans/resume` (St
 - `by`: `rule` („Feste Regel, ohne KI“) oder `ai` („Mit KI erklärt“, genau dann ist `explanation.state` `done`). `say` ist immer der Text der festen Regel; ist `explanation.text` da, steht er **zusätzlich** zur Verfügung und ersetzt ihn in der Anzeige.
 - `explanation.state`: `none` (keine vorgesehen), `waiting` (kommt gleich), `retry` (Anbieter antwortete nicht, neuer Versuch um `nextAt`), `done`, `failed` (kein weiterer Versuch von selbst), `blocked` (`reason`: `not_allowed`, `read_area_off`, `day_limit`, `budget`, `not_ready`, `flood`).
 - `end`: `{ code, text, by, at }` oder `null`. `code`: `plan`, `person`, `solved`, `muted`, `area_off`, `restored`, `aged` (nach 7 Tagen von selbst zu).
-- `planNote`: `null` oder `{ code, text }`, warum kein Plan dabei ist: `area_off` (Aktionsbereich steht auf „Aus“), `watch_only`, `room` (genug offene Vorschläge), `rejected`, `paused` (30 Tage), `expired`, `flood`, `no_space`, `gateway_offline`, `daily_limit` oder ein Code aus `assistant.plan.err.*`. Regeln ohne Aktion haben `null`.
+- `planNote`: `null` oder `{ code, text }`, warum kein Plan dabei ist: `area_off` (Aktionsbereich steht auf „Aus“), `watch_only`, `room` (genug offene Vorschläge), `rejected`, `paused` (30 Tage), `expired`, `flood`, `no_space`, `gateway_offline`, `daily_limit`, `failed` (der Plan hat nicht geklappt) oder ein Code aus `assistant.plan.err.*`. Regeln ohne Aktion haben `null`.
 - `can.plan`: ein Plan lässt sich anfordern. `go`: Knopf zur passenden Seite oder `null`.
 
 ### Nachfragen im Gespräch
@@ -243,14 +244,14 @@ Mit `ai.report` schreibt die KI `say` (`by: "ai"`), höchstens zwei Sätze, und 
   "mutedRules": [ { "rule": "device", "label": "…" } ],
   "stopped": null,
   "experience": [ { "action": "backup_create", "trigger": "watch", "proposed": 3, "approved": 2, "rejected": 1, "expired": 0, "withdrawn": 0, "done": 2, "unconfirmed": 0, "failed": 0, "undone": 0, "helped": 2, "notHelped": 0 } ],
-  "offers": [ { "id": "disk", "field": "resource_disk_threshold", "current": 0, "suggested": 90 }, { "id": "backup_days", "field": "backup_reminder_days", "current": 0, "suggested": 7 } ]
+  "offers": [ { "field": "resource_disk_threshold", "suggested": 85 }, { "field": "backup_reminder_days", "suggested": 14 } ]
 }
 ```
 
 - `internet` und `devices` haben kein `suggest`. Steht `areas[].mode` auf `suggest` und eine Aktion darin auf `off`, kommt kein Plan: Hinweis mit Knopf, der über `PUT /plans/settings` den Bereich `area` auf `ask` stellt.
 - `ai[].blocked`: `null` oder `read_area_off` (Lesebereich „Gateways“ ist aus). `quiet.from` = `quiet.to`: keine Ruhezeit.
 - `budgetCents` ist ein Teil des Monatslimits aus Stufe 1, nie zusätzlich, und höchstens so groß. `restCents`: was für eigene Fragen mindestens bleibt.
-- `offers`: Prüfungen von GateControl, die noch auf 0 stehen (leer, wenn beide an sind oder die Lizenz `email_alerts` fehlt). Gespeichert wird mit dem vorhandenen Weg `PUT /api/v1/settings/alerts`: `disk` ist das Feld `resource_disk_threshold` (0–100 %), `backup_days` ist `backup_reminder_days` (0–365 Tage).
+- `offers`: Prüfungen von GateControl, für die noch **nie** ein Wert gespeichert wurde, mit dem Vorschlag aus `alertChecks.suggestions()` (sonst `[]`, auch ohne Lizenz `email_alerts`). Übernehmen: `PUT /api/v1/settings/alerts` mit `{ [field]: suggested }`; „Aus lassen“ speichert `0` und das Angebot verschwindet.
 - Bereich auf „Aus“: offene Beobachtungen darin werden geschlossen (`area_off`), ihre Pläne zurückgezogen. Von „Auch vorschlagen“ auf „Beobachten“: nur die Pläne.
 - Wer etwas ändert, steht im Protokoll (`assistant_watch_settings_changed`, `source: "admin"`).
 
