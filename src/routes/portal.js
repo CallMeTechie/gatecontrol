@@ -9,6 +9,7 @@
  *   GET  /portal                 the portal (redesign "variant A": tabs)
  *   GET  /auto?t=<ticket>[&next=<tab>]  one-time login link of the apps
  *                                (next: portalTickets.portalNext, else /portal)
+ *   GET  /portal/observation/<id>, /portal/observations, /portal/orders, /portal/report/<week>   the same for what it noticed
  *   GET  /portal/plan/<id>       „Ansehen“ on a plan of the assistant: to the sign-in of the administration
  *   GET  /portal/who             "Wer bist du?" on a shared device
  *   POST /portal/who             pick a person + portal PIN
@@ -293,6 +294,21 @@ router.get('/portal/plan/:id', portalPageLimiter, (req, res) => {
   if (!m) return res.redirect('/portal');
   return res.redirect(`${String(config.app.baseUrl).replace(/\/+$/, '')}/login?returnTo=${encodeURIComponent(`/approvals?plan=plan_${m[1]}`)}`);
 });
+
+// The same for what the assistant noticed by itself (docs/feature-ki-assistent-beobachten.md)
+const toApprovals = (res, query) => res.redirect(`${String(config.app.baseUrl).replace(/\/+$/, '')}/login?returnTo=${encodeURIComponent(`/approvals?${query}`)}`);
+router.get('/portal/observation/:id', portalPageLimiter, (req, res) => {
+  noStore(res);
+  const m = /^obs_([0-9a-f]{24})$/.exec(String(req.params.id));
+  return m ? toApprovals(res, `observation=obs_${m[1]}`) : res.redirect('/portal');
+});
+router.get('/portal/report/:id', portalPageLimiter, (req, res) => {
+  noStore(res);
+  const m = /^(\d{4})-W(\d{2})$/.exec(String(req.params.id));
+  return m ? toApprovals(res, `report=${Number(m[1])}-W${m[2]}`) : res.redirect('/portal');
+});
+router.get('/portal/observations', portalPageLimiter, (req, res) => { noStore(res); return toApprovals(res, 'tab=observations'); });
+router.get('/portal/orders', portalPageLimiter, (req, res) => { noStore(res); return toApprovals(res, 'tab=orders'); });
 
 // ─── "Wer bist du?" ────────────────────────────────────────────────────────
 function renderWho(req, res, { status = 200, error = null, selected = null } = {}) {

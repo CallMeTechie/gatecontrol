@@ -182,10 +182,10 @@ describe('a plan', () => {
     await w.go(p);
     await w.me.put(`${w.A}/settings`, { enabled: false }).expect(200);
     try {
-      assert.deepEqual(state(), { enabled: false, activeRunId: null, hasPlans: true });
+      assert.deepEqual(state(), { enabled: false, activeRunId: null, hasPlans: true, hasWatchData: false });
       const member = w.H.makeUser('Gast', {});
       const former = w.H.makeUser('Ehemals', { role: 'admin', enabled: 0 });
-      for (const id of [member, former, null]) assert.ok(!('hasPlans' in state(id)), String(id));
+      for (const id of [member, former, null]) assert.ok(!('hasPlans' in state(id)) && !('hasWatchData' in state(id)), String(id));
       await w.me.post(`${w.P}/${p.id}/undo`, { digest: p.digest }).expect(202);
       assert.equal((await w.rest(p.id)).steps[0].state, 'undone');
     } finally { await w.me.put(`${w.A}/settings`, { enabled: true }).expect(200); }

@@ -29,6 +29,7 @@ const WAIT_MS = 2 * 60000; // „Ein Plan wartet“ after that
 const TICK_MS = 15000;
 const CONTINUES = new Set(['done', 'interrupted']);
 
+const watch = () => require('../watch');
 const iso = (ms) => (ms ? new Date(ms).toISOString() : null);
 
 // ─── Views ──────────────────────────────────────
@@ -56,6 +57,16 @@ function resultView(p, steps, lang) {
   return { code, unconfirmed, title: (unconfirmed.length && at(`assistant.plan.result.${code}_open`)) || at(`assistant.plan.result.${code}`) || text.render({ k: 'assistant.plan.result.failed' }, lang), text: stuck ? text.render(stuck.result, lang) : null, help: stuck ? at(`assistant.plan.help.${stuck.code}`) : at(`assistant.plan.help.result_${code}`) };
 }
 
+/** Laid out by the server itself: no account asked for it. */
+const own = (p) => p.trigger === 'watch' && p.requested_name == null;
+/** Why the server laid it out, null for a plan somebody asked for in a conversation. */
+function originView(p, lang) {
+  if (!p.origin) return null;
+  let t = null;
+  try { t = JSON.parse(p.origin); } catch { return null; }
+  return { observationId: p.observation_id, text: text.render(t, lang) };
+}
+
 /** who: { userId, sid } — the person who reads. */
 function view(p, who, lang) {
   const steps = store.steps(p.id);
@@ -63,7 +74,8 @@ function view(p, who, lang) {
   const conversation = p.conversation_id && p.requested_by === who.userId && getDb().prepare('SELECT 1 FROM assistant_conversations WHERE id = ? AND user_id = ?').get(p.conversation_id, who.userId);
   const approve = settings.stopped() ? [] : approvable(p, steps);
   return {
-    id: p.id, state: p.state, phase: p.phase, trigger: p.trigger, requestedBy: { name: text.clean(p.requested_name), self: p.requested_by != null && p.requested_by === who.userId },
+    id: p.id, state: p.state, phase: p.phase, trigger: p.trigger,
+    requestedBy: own(p) ? { name: i18n.t(lang, 'assistant.watch.actor'), self: false, assistant: true } : { name: text.clean(p.requested_name), self: p.requested_by != null && p.requested_by === who.userId }, origin: originView(p, lang),
     risk: notices.highest(steps), digest: p.digest,
     // the row keeps whether text of others was read at all; the big hint is for a plan in which the model chose something
     tainted: !!p.tainted && steps.some((s) => s.texts.warnings.some((x) => x.code === 'target_not_named' || x.code === 'assistant_value')), createdAt: iso(p.created_at), expiresAt: iso(p.expires_at), startedAt: iso(p.started_at), endedAt: iso(p.ended_at),
@@ -113,7 +125,7 @@ function checkApprove(id, { digest, upTo }, actor) {
   if (settings.stopped()) throw new PlanApiError('stopped');
   const todo = steps.filter((s) => s.state === 'waiting' && s.n <= upTo);
   if (todo.some((s) => policy.decide({ action: ACTIONS.get(s.action), trigger: p.trigger, tainted: !!p.tainted, actor }) !== 'ask')) throw new PlanApiError('area_off');
-  const left = Math.max(0, settings.get().perDay - runner.usedToday());
+  const left = Math.max(0, settings.get().perDay - runner.usedToday(p.trigger));
   if (todo.length > left) throw new PlanApiError('daily_limit', { left });
   const other = store.running();
   if (other) throw new PlanApiError('other_running', { planId: other.id });
@@ -172,7 +184,7 @@ async function approve(id, body, who) {
     won = store.move(id, p.state, 'running', { phase: 'apply', back_to: null, decision: 'approved', decided_by: actor.id, decided_name: actor.name, decided_at: now, decided_via: 'portal', approved_upto: body.upTo, approve_host: who.host || null, stop_requested: 0, result_code: null, started_at: now, ended_at: null });
   } catch (e) { if (!/UNIQUE/.test(e.message)) throw e; throw new PlanApiError('other_running', { planId: (store.running() || {}).id || null }); }
   if (!won) throw closed(need(id));
-  for (const s of todo) store.count(s.action, 'approved');
+  for (const s of todo) store.count(s.action, 'approved', p.trigger);
   notices.withdraw(id);
   notices.log('assistant_plan_approved', `Plan of the AI assistant approved by ${actor.username}: steps ${todo.map((s) => s.n).join(', ')}`,
     { planId: id, userId: actor.id, user: actor.username, steps: todo.map((s) => ({ n: s.n, action: s.action, target: s.params })), digest: p.digest }, { source: 'admin', ip: who.ip });
@@ -188,7 +200,7 @@ function reject(id, who, via = 'portal') {
   const actor = person(who);
   if (!store.move(id, 'open', 'rejected', { decision: 'rejected', decided_by: actor.id, decided_name: actor.name, decided_at: Date.now(), decided_via: via, ended_at: Date.now() })) throw p.state === 'expired' ? new PlanApiError('expired') : closed(p);
   store.setSteps(id, 'waiting', 'skipped');
-  for (const s of store.steps(id)) store.count(s.action, 'rejected');
+  for (const s of store.steps(id)) store.count(s.action, 'rejected', p.trigger);
   notices.withdraw(id);
   notices.log('assistant_plan_rejected', `Plan of the AI assistant rejected by ${actor.username}${via === 'notification' ? ' (notification)' : ''}`, { planId: id, userId: actor.id, user: actor.username, via }, { source: 'admin', ip: who.ip });
   live.emit(id, 'ended');
@@ -250,7 +262,7 @@ async function renew(id, who, { replace = false } = {}) {
     }
   }
   check();
-  const plan = propose.save({ actor, trigger: old.trigger, tainted: !!old.tainted, host: old.request_host || who.host, conversationId: conversation, runId: null, renewedFrom: id,
+  const plan = propose.save({ actor, trigger: old.trigger, tainted: !!old.tainted, host: old.request_host || who.host, conversationId: conversation, runId: null, renewedFrom: id, observationId: old.observation_id, origin: old.origin ? JSON.parse(old.origin) : null,
     // the login of the first question stays the one that need not confirm: else this would be a way around it
     session: old.request_session }, steps);
   store.set(id, { renewed_as: plan.id });
@@ -264,6 +276,7 @@ function cancelOpen(code, test = () => true) {
   let n = 0;
   for (const p of store.inState('open')) {
     if (!test(p, store.steps(p.id)) || !store.move(p.id, 'open', 'canceled', { result_code: code, ended_at: Date.now() })) continue;
+    if (code === 'resolved') for (const s of store.steps(p.id)) store.experienced(s.action, 'withdrawn', p.trigger);
     store.setSteps(p.id, 'waiting', 'skipped');
     notices.withdraw(p.id);
     live.emit(p.id, 'ended');
@@ -293,6 +306,8 @@ function settingsView(lang) {
 async function stopAll(who) {
   const actor = person(who);
   if (!settings.stopped()) settings.setStopped({ by: actor.name, at: Date.now() });
+  // the watching and the orders stop with it, an explanation under way is given up
+  watch().halt();
   const canceled = cancelOpen('stopped');
   const calledOff = runner.callOff(actor.name);
   const still = require('../../zigbeeDiag').assistantPlanned().length;
@@ -307,6 +322,7 @@ async function resume(body, who) {
   const actor = person(who);
   if (!settings.stopped()) return;
   settings.setStopped(null);
+  watch().halt();
   notices.log('assistant_plans_resumed', `AI assistant: changes allowed again by ${actor.username}`, { userId: actor.id, user: actor.username }, { source: 'admin', ip: who.ip, severity: 'warning' });
 }
 
@@ -348,6 +364,7 @@ function onAck(changed, action, userId) {
 function tidy(now = Date.now()) {
   for (const p of store.inState('open')) {
     if (!over(p, now) || !store.move(p.id, 'open', 'expired', { ended_at: now })) continue;
+    for (const s of store.steps(p.id)) if (s.state === 'waiting') store.experienced(s.action, 'expired', p.trigger);
     store.setSteps(p.id, 'waiting', 'skipped');
     notices.withdraw(p.id);
     live.emit(p.id, 'ended');
@@ -357,7 +374,8 @@ function tidy(now = Date.now()) {
 function tick(now = Date.now()) {
   tidy(now);
   if (!settings.get().notify) return;
-  for (const p of store.inState('open')) if (p.notified_at == null && now - p.created_at >= WAIT_MS) { store.set(p.id, { notified_at: now }); notices.notice('assistant_plan_waiting', p); }
+  // a plan of the server itself is told by its observation (watch/notices.js), with quiet hours and a limit of its own
+  for (const p of store.inState('open')) if (!own(p) && p.notified_at == null && now - p.created_at >= WAIT_MS) { store.set(p.id, { notified_at: now }); notices.notice('assistant_plan_waiting', p); }
 }
 
 let timer = null;
@@ -401,5 +419,5 @@ function beforeRestore() {
 
 module.exports = {
   PlanError, PlanApiError, NAME: propose.NAME, tool: propose.tool, propose: propose.propose, forHistory: propose.forHistory, said: propose.said, accepted: propose.accepted, refused: propose.refused, sessionHash: store.sessionHash, admin: policy.admin, anyAdmin: () => ({ id: 0 }), any: store.any,
-  get, list, summary, approve, reject, stop, undo, renew, beginConfirm, beginResume, saveSettings, settingsView, stopAll, resume, cancelOpen, subscribe, onAck, start, halt, tick, beforeRestore, WAIT_MS,
+  get, list, summary, approve, reject, stop, undo, renew, beginConfirm, beginResume, saveSettings, settingsView, stopAll, resume, cancelOpen, own, subscribe, onAck, start, halt, tick, tidy, beforeRestore, WAIT_MS,
 };

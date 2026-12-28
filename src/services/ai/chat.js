@@ -96,6 +96,12 @@ module.exports = function createChat(core) {
     return { micro: Number(r.s) || 0, open: Number(r.o) || 0, estimated: Number(r.e) > 0 };
   }
 
+  /** What the watching (docs/feature-ki-assistent-beobachten.md) spent of its own pot this month: micro with the requests under way. */
+  function potMicro(now = Date.now()) {
+    const r = db().prepare('SELECT COALESCE(SUM(cost_microcents), 0) AS s, COALESCE(SUM(estimated), 0) AS e FROM ai_requests WHERE at >= ? AND kind = ? AND origin IS NOT NULL').get(core.monthStart(now), core.CHAT_KIND);
+    return { micro: Number(r.s) || 0, estimated: Number(r.e) > 0 };
+  }
+
   /** After a restart: requests nobody finished keep the highest price. */
   function settleOpen() {
     return db().prepare("UPDATE ai_requests SET outcome = 'interrupted' WHERE outcome = 'open' AND kind = ?").run(core.CHAT_KIND).changes;
@@ -103,8 +109,8 @@ module.exports = function createChat(core) {
 
   /** The row of a request before it leaves. */
   function reserve(o, estimate) {
-    return db().prepare(`INSERT INTO ai_requests (at, plugin_id, user_id, task, provider, model, kind, cost_microcents, outcome, estimated, route)
-      VALUES (?, ?, ?, 'chat', ?, ?, ?, ?, 'open', ?, 'fixed')`).run(Date.now(), core.CHAT_CALLER, o.userId || null, o.provider, o.model, core.CHAT_KIND, estimate, estimate > 0 ? 1 : 0).lastInsertRowid;
+    return db().prepare(`INSERT INTO ai_requests (at, plugin_id, user_id, task, provider, model, kind, cost_microcents, outcome, estimated, route, origin)
+      VALUES (?, ?, ?, 'chat', ?, ?, ?, ?, 'open', ?, 'fixed', ?)`).run(Date.now(), core.CHAT_CALLER, o.userId || null, o.provider, o.model, core.CHAT_KIND, estimate, estimate > 0 ? 1 : 0, o.pot ? o.pot.origin : null).lastInsertRowid;
   }
 
   function settle(id, r) {
@@ -112,8 +118,9 @@ module.exports = function createChat(core) {
       .run(r.usage ? r.usage.inputTokens : 0, r.usage ? r.usage.outputTokens : 0, r.micro, r.estimated ? 1 : 0, r.outcome, r.durationMs, id);
   }
 
-  function outputTokens(effort, info) {
-    const want = effort ? OUTPUT_TOKENS[effort] : OUTPUT_DEFAULT;
+  // cap: a request that asks for a few sentences only
+  function outputTokens(effort, info, cap) {
+    const want = Math.min(effort ? OUTPUT_TOKENS[effort] : OUTPUT_DEFAULT, cap || Infinity);
     return info && info.maxOutput ? Math.min(want, info.maxOutput) : want;
   }
 
@@ -128,13 +135,14 @@ module.exports = function createChat(core) {
   /** The highest price of a round (and of its input alone), in microcents. On the high side: three bytes a token, the whole answer room. */
   function priceOfRound(o, { inputOnly = false } = {}) {
     const size = bytes(o.system.text) + o.messages.reduce((n, m) => n + textOf(m), 0) + bytes(JSON.stringify(o.tools));
-    return core.microOf(Math.ceil(size / 3), inputOnly ? 0 : outputTokens(o.effort, o.info), priceFor(o.provider, { id: o.model, price: o.info ? o.info.price : null }), core.config().eurPerUsd);
+    return core.microOf(Math.ceil(size / 3), inputOnly ? 0 : outputTokens(o.effort, o.info, o.maxOutput), priceFor(o.provider, { id: o.model, price: o.info ? o.info.price : null }), core.config().eurPerUsd);
   }
 
   /**
    * One round.
    * @param {{ userId, provider, model, info, effort, system: {text}, messages: object[], tools: object[],
-   *   toolChoice: 'auto'|'none', limitCents: number, timeoutMs: number, signal?: AbortSignal, strictRouting?: boolean }} o
+   *   toolChoice: 'auto'|'none', limitCents: number, timeoutMs: number, signal?: AbortSignal, strictRouting?: boolean,
+   *   maxOutput?: number, pot?: { origin: 'watch'|'report', limitCents: number } }} o  pot: a request nobody asked for; it counts for its own limit too
    * → { text, calls, finish, raw, opaque, via, usage: { inputTokens, outputTokens }, micro, estimated }
    * Throws AiError: ERR_AI_NOT_CONFIGURED, ERR_AI_UNSEALED, ERR_AI_BUDGET, or ERR_AI_PROVIDER / ERR_TIMEOUT / ERR_AI_ABORTED with
    * `kind` (the kind of the provider failure) and `reason` ('no_route').
@@ -148,11 +156,11 @@ module.exports = function createChat(core) {
     }
     const cfg = core.config();
     const price = priceFor(o.provider, { id: o.model, price: o.info ? o.info.price : null });
-    const maxOutputTokens = outputTokens(o.effort, o.info);
+    const maxOutputTokens = outputTokens(o.effort, o.info, o.maxOutput);
     const estimate = priceOfRound(o);
     const started = Date.now();
     const used = usedMicro();
-    if (estimate > 0 && used.micro + used.open + estimate > o.limitCents * 1e6) {
+    if (estimate > 0 && (used.micro + used.open + estimate > o.limitCents * 1e6 || (o.pot && potMicro().micro + estimate > o.pot.limitCents * 1e6))) {
       settle(reserve(o, 0), { usage: null, micro: 0, estimated: false, outcome: 'ERR_AI_BUDGET', durationMs: 0 });
       fail('ERR_AI_BUDGET', 'the monthly limit of the assistant is used up');
     }
@@ -200,7 +208,7 @@ module.exports = function createChat(core) {
   function gaveUp(e) { return e.status >= 500 || e.reported === true; }
 
   return {
-    IDS, seal, priceOfRound, isSealed: (m) => sealed.has(m), stateOf, models, cachedModel, round, usedMicro, settleOpen,
+    IDS, seal, priceOfRound, isSealed: (m) => sealed.has(m), stateOf, models, cachedModel, round, usedMicro, potMicro, settleOpen,
     monthKey: core.monthKey, centsOf: core.centsOf, pluginsUsedMicro: core.usedMicro,
   };
 };

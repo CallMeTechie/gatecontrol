@@ -99,6 +99,11 @@ const CATALOGUE = [
     { id: 'assistant_plan', types: ['assistant_plan_waiting'] },
     { id: 'assistant_plan_result', types: ['assistant_plan_done', 'assistant_plan_failed'] },
     { id: 'assistant_plan_attention', types: ['assistant_plan_attention'] },
+    // What the assistant noticed by itself (docs/feature-ki-assistent-beobachten.md): a suggestion, an observation, several
+    // at once; an order of an administrator (only that person gets it); the weekly report. The texts name nobody and nothing.
+    { id: 'assistant_watch', types: ['assistant_watch_plan', 'assistant_watch_note', 'assistant_watch_digest'] },
+    { id: 'assistant_order', types: ['assistant_order_fired'] },
+    { id: 'assistant_report', types: ['assistant_week_report'] },
     // The local AI (phase 3c, step 3 — services/ai/local.js) did not answer
     // (gateway offline, service ki down, too slow) — at most once an hour.
     { id: 'ai_local', types: ['ai_local_unreachable'] },
