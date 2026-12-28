@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.362.0] — 2026-12-28
+
+### Features
+- KI-Assistent Stufe 2 – Pläne mit Freigabe (Serverteil, standardmäßig aus) (#669)
+
+---
+
 ## [1.361.5] — 2026-12-28
 
 ### Fixes
