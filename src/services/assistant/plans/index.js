@@ -388,6 +388,6 @@ function beforeRestore() {
 }
 
 module.exports = {
-  PlanError, PlanApiError, NAME: propose.NAME, tool: propose.tool, propose: propose.propose, forHistory: propose.forHistory, said: propose.said, accepted: propose.accepted, refused: propose.refused, sessionHash: store.sessionHash, admin: policy.admin, anyAdmin: () => ({ id: 0 }),
+  PlanError, PlanApiError, NAME: propose.NAME, tool: propose.tool, propose: propose.propose, forHistory: propose.forHistory, said: propose.said, accepted: propose.accepted, refused: propose.refused, sessionHash: store.sessionHash, admin: policy.admin, anyAdmin: () => ({ id: 0 }), any: store.any,
   get, list, summary, approve, reject, stop, undo, renew, beginConfirm, beginResume, saveSettings, settingsView, stopAll, resume, cancelOpen, subscribe, onAck, start, halt, tick, beforeRestore, WAIT_MS,
 };

@@ -31,7 +31,9 @@ Code: `src/services/assistant/plans/` (Vorschlag, Speicherung, Freigabe, Ablauf,
 ```
 
 `enabled`: mindestens ein Bereich steht auf „Fragen“. `feature.stage` ist dann weiter die Stufe des Gesprächs (1).
-`pageState()` (Seitenaufbau) hat bei eingeschaltetem Assistenten zusätzlich `openPlans` (Zahl für einen Hinweis im Menü).
+`pageState()` (Seitenaufbau) hat bei eingeschaltetem Assistenten zusätzlich `openPlans` (Zahl für einen Hinweis im Menü). Für Administratoren hat es immer `hasPlans: true|false`,
+auch bei ausgeschaltetem Assistenten: Gibt es Pläne, bleibt der Menüpunkt „Freigaben“ für „Rückgängig machen“ erreichbar. Für alle anderen fehlt das Feld. `middleware/locals.js` gibt
+`assistant` bei ausgeschaltetem Assistenten als `null` weiter; die Oberfläche reicht `hasPlans` dort getrennt durch.
 
 Jeder Lauf hat `planId` (der Plan, den er vorgelegt hat, sonst `null`). Der Schritt `propose_plan` erscheint in `steps` wie ein
 Werkzeugaufruf und trägt bei Erfolg ebenfalls `planId`; er zählt nicht in `lookups`, `changes` bleibt 0.

@@ -91,6 +91,7 @@ function counts() {
   for (const [k, w] of Object.entries(GROUP)) out[k] = db().prepare(`SELECT COUNT(*) AS n FROM assistant_plans WHERE ${w}`).get().n;
   return out;
 }
+const any = () => db().prepare('SELECT EXISTS (SELECT 1 FROM assistant_plans) AS n').get().n === 1;
 const inState = (state) => db().prepare('SELECT * FROM assistant_plans WHERE state = ? ORDER BY created_at, rowid').all(state);
 const running = () => inState('running')[0] || null;
 
@@ -130,4 +131,4 @@ function forgetNumbers() {
   db().prepare("UPDATE assistant_plans SET requested_by = NULL, decided_by = NULL, undo_by = NULL, request_session = NULL, conversation_id = NULL, run_id = NULL, renewed_as = COALESCE(renewed_as, '')").run();
 }
 
-module.exports = { isId, same, digestOf, sessionHash, create, plan, steps, move, set, setStep, setSteps, GROUP, list, counts, inState, running, usedSince, ran, doneSteps, addEvent, events, lastSeq, count, stats, prune, forgetNumbers };
+module.exports = { isId, same, digestOf, sessionHash, create, plan, steps, move, set, setStep, setSteps, GROUP, list, counts, any, inState, running, usedSince, ran, doneSteps, addEvent, events, lastSeq, count, stats, prune, forgetNumbers };

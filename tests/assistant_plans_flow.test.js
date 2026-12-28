@@ -174,6 +174,23 @@ describe('a plan', () => {
     setRoute(1);
   });
 
+  it('the pages know whether there are plans, also while the assistant is off; nobody else is told', async () => {
+    const state = (id = w.adminId) => w.assistant.pageState(id);
+    assert.deepEqual([state().hasPlans, state().openPlans], [false, 0]);
+    const p = await w.propose('Schalte fotos.example.com aus.', off);
+    assert.deepEqual([state().hasPlans, state().openPlans], [true, 1]);
+    await w.go(p);
+    await w.me.put(`${w.A}/settings`, { enabled: false }).expect(200);
+    try {
+      assert.deepEqual(state(), { enabled: false, activeRunId: null, hasPlans: true });
+      const member = w.H.makeUser('Gast', {});
+      const former = w.H.makeUser('Ehemals', { role: 'admin', enabled: 0 });
+      for (const id of [member, former, null]) assert.ok(!('hasPlans' in state(id)), String(id));
+      await w.me.post(`${w.P}/${p.id}/undo`, { digest: p.digest }).expect(202);
+      assert.equal((await w.rest(p.id)).steps[0].state, 'undone');
+    } finally { await w.me.put(`${w.A}/settings`, { enabled: true }).expect(200); }
+  });
+
   it('lists by state, for every administrator, without the conversation of somebody else', async () => {
     const p = await w.propose('Schalte fotos.example.com aus.', off);
     const other = await w.makeLogin('liste', 'admin', 'Alex Probe');

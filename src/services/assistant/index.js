@@ -614,14 +614,19 @@ function status(userId) {
   };
 }
 
-/** For every admin page (middleware/locals.js): is the button shown, does a run go on? One settings row and the live runs, nothing is decrypted. */
+/**
+ * For every admin page (middleware/locals.js): is the button shown, does a run go on? One settings row and the live runs, nothing is decrypted.
+ * hasPlans, for administrators only and also while the assistant is off: „Freigaben“ stays reachable, a plan can still be taken back.
+ */
 function pageState(userId) {
   let enabled = false;
   try { enabled = ai.enabled() && require('../settings').get(settings.K.enabled, '0') === '1'; } catch { enabled = false; }
   const run = enabled ? runningOf(userId) : null;
   let open = null;
   if (enabled) { try { const p = plans.summary(); open = p.enabled || p.open ? p.open : null; } catch { open = null; } }
-  return { enabled, activeRunId: run ? run.id : null, ...(open !== null ? { openPlans: open } : {}) };
+  let has = null;
+  try { has = plans.admin(userId) ? plans.any() : null; } catch { has = null; }
+  return { enabled, activeRunId: run ? run.id : null, ...(open !== null ? { openPlans: open } : {}), ...(has !== null ? { hasPlans: has } : {}) };
 }
 
 async function saveSettings(b, opts) {
