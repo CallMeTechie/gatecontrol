@@ -559,6 +559,17 @@ describe('LAN server: names and IPv6, the API key, "Verbindung testen"', () => {
     // back at the old address it works as before; a new key or none for the new one
     await put(AI + '/local', lan(A)).expect(200);
     assert.equal(local.credentialsFor(pi.peer.id).key, LAN_KEY);
+    // the same server with https, its certificate pinned, renewed (another pin), the pin removed: the key stays
+    setTel(pi, { ai: aiTel({ supports: SUPPORTS.concat('lanPin') }) });
+    const S = A.replace('http:', 'https:');
+    for (const lanPin of ['a1b2c3d4'.repeat(8), 'd4c3b2a1'.repeat(8), null]) {
+      await put(AI + '/local', lan(S, { lanPin })).expect(200);
+      assert.equal(local.credentialsFor(pi.peer.id).key, LAN_KEY, String(lanPin));
+      assert.equal(require('../src/services/gatewayFeatures').get(pi.peer.id).ai.lanPin, lanPin);
+    }
+    // back to http, or another host with a pin of its own: asked
+    assert.equal((await put(AI + '/local', lan(A))).body.code, 'secret_again');
+    assert.equal((await put(AI + '/local', lan('https://192.168.1.21:8000', { lanPin: 'a1b2c3d4'.repeat(8) }))).body.code, 'secret_again');
     await put(AI + '/local', lan(B, { lanKey: 'sk-other-1111' })).expect(200);
     assert.equal(local.credentialsFor(pi.peer.id).key, 'sk-other-1111');
     await put(AI + '/local', lan(A, { lanKey: null })).expect(200);

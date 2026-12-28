@@ -55,6 +55,7 @@
 const net = require('node:net');
 const crypto = require('node:crypto');
 const { getDb } = require('../../db/connection');
+const { same } = require('../storedSecret');
 const logger = require('../../utils/logger');
 const { isPrivateIpv4 } = require('../../utils/validate');
 const http = require('./providers/http');
@@ -294,7 +295,7 @@ function bindKey(id, before) {
 
 /** The revision of the key for this gateway: only the chosen one with the LAN server the key was entered for gets one. */
 function keyRevFor(id) {
-  if (peerId() !== id || keyUrl() !== settingsOf(id).lanUrl) return null;
+  if (peerId() !== id || !same(keyUrl(), settingsOf(id).lanUrl)) return null;
   const r = keyRow();
   if (!r || !r.key_encrypted) return null;
   const rev = settings().get(K.keyRev, null);
@@ -761,7 +762,7 @@ async function probe(b) {
   const cur = peerId() ? gatewayOf(peerId()) : null;
   const saved = cur ? settingsOf(cur.id) : null;
   const savedUrl = saved ? saved.lanUrl : null;
-  const key = b.lanKey ? b.lanKey : (keyUrl() === u ? storedKey() : null);
+  const key = b.lanKey ? b.lanKey : (same(keyUrl(), u) ? storedKey() : null);
   // the pin: the one confirmed on the page, else the stored one of the saved server; only with https
   let pin = null;
   if (b.lanPin !== undefined && b.lanPin !== null && b.lanPin !== '') {
@@ -792,7 +793,7 @@ async function probe(b) {
 
 /**
  * Save the setup: { source, peerId, model, lanUrl?, lanApi?, lanKey?, lanPin?, gpu? }.
- * lanKey: a string replaces the key, null or '' removes it, missing keeps it — only for the same lanUrl, else
+ * lanKey: a string replaces the key, null or '' removes it, missing keeps it — only for the same server, else
  * secret_again.
  * lanPin (https): the fingerprint of the certificate the admin confirmed — a string pins it,
  * null or '' removes the pin, missing keeps it (a new address forgets it).
@@ -840,8 +841,10 @@ function setup(b, { ip, user } = {}) {
   const prev = providerRow();
   const hadKey = !!(prev && prev.key_encrypted);
   const pinBefore = settingsOf(g.id).lanPin;
-  if (source === 'lan' && keyChange === undefined && hadKey && keyUrl() && keyUrl() !== patch.lanUrl) {
-    throw new LocalError('secret_again', 'the address changed: enter the API key again or remove it');
+  if (source === 'lan' && keyChange === undefined && hadKey && keyUrl()) {
+    // a pin or https for the same server keeps the key; another host or port does not
+    if (!same(keyUrl(), patch.lanUrl)) throw new LocalError('secret_again', 'the address changed: enter the API key again or remove it');
+    settings().set(K.keyUrl, patch.lanUrl);
   }
   // the key first: the config pull the feature change pushes carries its new revision
   if (keyChange !== undefined && (keyChange || hadKey)) setKey(keyChange, patch.lanUrl);

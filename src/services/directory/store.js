@@ -117,8 +117,9 @@ function cleanConfig(kind, input) {
   return out;
 }
 
-// Where the stored secret goes and how it is protected on the way.
-const DESTINATION = { ldap: ['host', 'port', 'security', 'tlsServerName', 'caCert', 'bindDn'], entra: ['tenantId', 'clientId'] };
+// Where the stored secret goes and how it is protected on the way. Not the CA certificate: a renewed one of the same
+// server (still checked against its name) needs no new password.
+const DESTINATION = { ldap: ['host', 'port', 'security', 'tlsServerName', 'bindDn'], entra: ['tenantId', 'clientId'] };
 
 /** Is `config` (cleaned) another destination than the stored one? Then the stored secret must not be sent there. */
 function newDestination(row, config) {

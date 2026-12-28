@@ -337,6 +337,8 @@ module.exports = (ctx) => {
         await page.goto(BASE + '/settings/ki');
         await theme(page, 'light');
         await until(page, () => !!document.getElementById('ai-local-url'), null, 15000);
+        // another server than ki-pc.local, whose key is stored: it would be asked again — this one needs none
+        await page.click('#ai-local-key-remove');
         await page.fill('#ai-local-url', TLS_URL);
         await page.selectOption('#ai-local-api', 'ollama');
         await page.click('#ai-local-connect');

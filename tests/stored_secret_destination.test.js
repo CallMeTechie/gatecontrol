@@ -23,6 +23,14 @@ after(teardown);
 const req = (m, p, b) => getAgent()[m](p).set('X-CSRF-Token', getCsrf()).send(b);
 const { decrypt } = require('../src/utils/crypto');
 
+it('the same server, encrypted now or with another certificate, is no new destination', () => {
+  const { same } = require('../src/services/storedSecret');
+  for (const [a, b, ok] of [['http://nas.example.com:5005', 'https://nas.example.com:5005', true], ['http://nas.example.com', 'https://nas.example.com', true],
+    ['http://nas.example.com:80', 'https://nas.example.com:443', true], ['https://nas.example.com', 'http://nas.example.com', false],
+    ['http://nas.example.com:5005', 'https://nas.example.com:5006', false], ['http://nas.example.com', 'https://other.example.com', false],
+    [null, '', true], ['a', 'b', false]]) assert.equal(same(a, b), ok, `${a} → ${b}`);
+});
+
 describe('mail (SMTP)', () => {
   const S = '/api/v1/smtp/settings';
   const base = { host: 'mail.example.com', port: 587, user: 'gate', from: 'gate@example.com', secure: false };
@@ -164,6 +172,13 @@ describe('off-site backup targets', () => {
       assert.equal(cfgOf(id)[k.field], 'geheim-2');
     });
   }
+
+  it('http → https on the same port keeps the password, back to http asks', async () => {
+    const id = (await req('post', `${API}/targets`, { name: 'auf', type: 'webdav', config: { url: 'http://dav.example.com:5006/a/', username: 'gc', password: 'geheim-1' } }).expect(201)).body.target.id;
+    await req('put', `${API}/targets/${id}`, { config: { url: 'https://dav.example.com:5006/a/', tls_ca: CA_PEM } }).expect(200);
+    assert.equal(cfgOf(id).password, 'geheim-1');
+    assert.equal((await req('put', `${API}/targets/${id}`, { config: { url: 'http://dav.example.com:5006/a/' } })).body.code, 'SECRET_AGAIN');
+  });
 
   it('"Speicherziel übernehmen" copies the password only for that storage target\'s address and user', async () => {
     const src = require('../src/services/storageTargets').create('webdav', { label: 'Quelle', url: 'https://quelle.example.com/drive/', username: 'gc', password: 'kopie-1' });
