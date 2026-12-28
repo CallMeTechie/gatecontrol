@@ -11,7 +11,8 @@
 //   - Whatever changes something is a real click on its button (event.isTrusted)
 //     and sends the state of exactly what the card shows (`rev` of an
 //     observation, `digest` of an order). Buttons that have just appeared wait a
-//     moment (ARM_MS): the second click of a double click never lands on them.
+//     moment (ARM_MS), counted for the card on show: one opened again waits as
+//     well. So the second click of a double click never lands on them.
 //   - One request per observation or order at a time.
 (function () {
   const UI = window.GCAssistantUI;
@@ -19,7 +20,7 @@
   const P = window.GCAssistantPlans;
   const D = window.GCDialog;
   if (!UI || !P) return;
-  const { t, tn, el, clear, call, lang } = UI;
+  const { t, tn, el, clear, call, lang, onTell } = UI;
   const ARM_MS = 600;
   const SETTINGS = '/settings/ki-assistent';
   const some = (x) => K.pieces(x).length > 0;
@@ -28,6 +29,13 @@
   const link = (text, href, cls) => el('a', { class: cls || 'as-btn', href, text });
   const sm = (text) => el('p', { class: 'apl-sm', text });
   function say(text) { const n = document.getElementById('apv-live') || document.getElementById('as-live'); if (n && text) n.textContent = text; }
+
+  // what the settings and the emergency stop change, here in another tab or anywhere else (the activity log is told to every page)
+  const RULES = /^assistant_(?:plans_stopped|plans_resumed|plans_settings_changed|watch_settings_changed|settings_changed)$/;
+  function onRules(fn) {
+    onTell((m) => { if (m.k === 'cfg' || m.k === 'off') fn(); });
+    document.addEventListener('gc:activity', (e) => { if (e.detail && RULES.test(String(e.detail.eventType || ''))) fn(); });
+  }
 
   // refusals with a way out; every other one is the server's sentence alone
   const toSettings = () => link(t('assistant.ui.plan.open_settings'), SETTINGS);
@@ -43,10 +51,10 @@
    */
   function kind(o) {
     const known = new Map(); // id → { id, x, missing, busy, note, ui, armed, turn }
-    const mounts = new Set(); // { host, id, opts, sig, seen, full, … }
+    const mounts = new Set(); // { host, id, opts, sig, seen, full, armed, … }
     const path = (id) => o.path + encodeURIComponent(id);
     function entry(id) {
-      if (!known.has(id)) known.set(id, { id, x: null, missing: false, busy: null, note: null, ui: {}, armed: { sig: null, at: 0 }, turn: 0 });
+      if (!known.has(id)) known.set(id, { id, x: null, missing: false, busy: null, note: null, ui: {}, armed: 0, turn: 0 });
       return known.get(id);
     }
     function live() { mounts.forEach((m) => { if (!m.host.isConnected && m.seen) mounts.delete(m); }); return Array.from(mounts); }
@@ -101,8 +109,9 @@
       if (sig === m.sig) return; // the same picture stays: a click that has begun is not lost
       m.sig = sig;
       const x = u.x || {};
-      const what = JSON.stringify([x.state, x.rev, x.digest, x.can, u.ui]);
-      if (u.armed.sig !== what) u.armed = { sig: what, at: Date.now() };
+      const shows = JSON.stringify([x.state, x.rev, x.digest, x.can, u.ui, m.full]);
+      if (!m.armed || m.armed.shows !== shows) m.armed = { shows, at: Date.now() };
+      u.armed = m.armed.at; // of the card drawn now
       const a = document.activeElement;
       const had = m.host.contains(a) && !(m.keep && m.keep.contains(a));
       if (had && a.dataset.k) m.focus = a.dataset.k;
@@ -120,7 +129,7 @@
     function redraw() { live().forEach(fill); }
     /** Shows one in `host` and keeps it up to date. */
     function mount(host, id, opts) {
-      const m = { host, id, opts: opts || {}, sig: null, seen: false, focus: null, full: !(opts && opts.brief) };
+      const m = { host, id, opts: opts || {}, sig: null, seen: false, focus: null, armed: null, full: !(opts && opts.brief) };
       mounts.add(m);
       fill(m);
     }
@@ -133,10 +142,10 @@
       if (u.busy) b.disabled = true;
       return b;
     }
-    /** A button that decides: not before it has been on show for a moment. */
+    /** A button that decides: not before this card has shown it for a moment. */
     function decide(u, key, text, cls, onClick) {
       const b = button(u, key, text, cls, onClick);
-      const left = u.armed.at + ARM_MS - Date.now();
+      const left = u.armed + ARM_MS - Date.now();
       if (left > 0 && !u.busy) { b.disabled = true; setTimeout(() => { b.disabled = false; }, left); } // busy later → drawn anew
       return b;
     }
@@ -150,6 +159,7 @@
     }
     document.addEventListener(o.event, lookSoon);
     document.addEventListener('gc:reconnected', lookSoon);
+    onRules(lookSoon);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) lookSoon(); });
     return { entry, get, put, refresh, need, send, mount, settle, redraw, button, decide, noteNode, lookSoon };
   }
@@ -243,7 +253,7 @@
     const s = K.obsSay(o);
     const tone = K.obsMark(o).tone;
     const word = planLive(o) && o.state === 'open' && !m.full ? t('assistant.ui.watch.with_plan') : stateWord(o);
-    const chips = [m.full && o.state === 'open' ? null : P.chip(word, tone), m.full ? P.chip(t(s.ai ? 'assistant.ui.watch.by_ai' : 'assistant.ui.watch.by_rule'), '') : null, o.again ? P.chip(t('assistant.ui.watch.again'), 'warn') : null];
+    const chips = [m.full && o.state === 'open' ? null : P.chip(word, tone), m.full || (s.ai && o.state === 'open') ? P.chip(t(s.ai ? 'assistant.ui.watch.by_ai' : 'assistant.ui.watch.by_rule'), '') : null, o.again ? P.chip(t('assistant.ui.watch.again'), 'warn') : null];
     let ev = null;
     if (m.full && (o.evidence || []).length) {
       ev = el('details', { class: 'awo-ev' }, [el('summary', { 'data-k': 'ev', text: t('assistant.ui.watch.evidence', { n: o.evidence.length }) }), el('ul', {}, o.evidence.map((e) => el('li', {}, rich(e))))]);
@@ -376,6 +386,7 @@
         ORD.button(u, 'change', t('assistant.ui.order.change'), 'as-btn', () => { u.ui = { change: true }; ORD.redraw(); if (m.opts.change) m.opts.change(); }),
         can.delete ? ORD.decide(u, 'drop', t('assistant.ui.order.drop'), 'as-btn', () => remove(u)) : null,
       ]));
+      if (!can.confirm) foot.push(el('div', { class: 'apl-note', 'data-tone': 'warn', 'data-not-now': '' }, [el('p', { text: t('assistant.ui.order.not_now') }), el('div', { class: 'as-acts' }, [toSettings()])]));
       if (u.ui.change) foot.push(sm(t('assistant.ui.order.change_text')));
       foot.push(sm(o.expiresAt ? t('assistant.ui.order.nothing_until', { when: P.when(o.expiresAt) }) : t('assistant.ui.order.nothing')));
     }
@@ -430,5 +441,5 @@
   }
   const ORD = kind({ path: '/watch/orders/', field: 'order', event: 'gc:assistant_order', draw: drawOrder });
 
-  window.GCAssistantWatch = { observations: OBS, orders: ORD, obsButton, floodNode, rich };
+  window.GCAssistantWatch = { observations: OBS, orders: ORD, obsButton, floodNode, rich, onRules };
 }());

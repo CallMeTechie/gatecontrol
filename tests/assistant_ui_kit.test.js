@@ -235,6 +235,10 @@ describe('observations and orders', () => {
     // an order is only made here, by the button of its card
     for (const f of ['assistant.js', 'assistant-watch-page.js', 'assistant-approvals.js']) assert.doesNotMatch(read('public', 'js', f), /\/confirm/, f);
   });
+  it('the waiting time of a button belongs to the card on show, not to the thing it shows', () => {
+    assert.match(read('public', 'js', 'assistant-watch.js'), /JSON\.stringify\(\[x\.state, x\.rev, x\.digest, x\.can, u\.ui, m\.full\]\);\n\s+if \(!m\.armed/);
+    assert.match(read('public', 'js', 'assistant-plan.js'), /const was = m\.armed\.get\(id\);/);
+  });
   it('the sidebar only counts what comes in, it never opens for it', () => {
     const src = read('public', 'js', 'assistant.js');
     const body = /addEventListener\('gc:assistant_observation', \(\) => \{([\s\S]*?)\n  \}\);/.exec(src)[1];

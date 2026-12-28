@@ -105,6 +105,9 @@ async function make(now, { alive, areas, since }) {
   return w.id;
 }
 
+/** Rows of a table with the names as everywhere else: no direction characters, one line, cut. */
+const named = (list) => list && list.map(({ id, ...x }) => { void id; return { ...x, name: text.clean(x.name) }; });
+
 function view(r, lang) {
   const d = r.data;
   const n = d.numbers;
@@ -114,7 +117,7 @@ function view(r, lang) {
   void _n;
   return {
     id: r.id, from: new Date(from).toISOString(), to: new Date(to).toISOString(), partial, quiet: r.quiet === 1, by: r.ai_text ? 'ai' : 'rule', title: t(title, { count: n.open }),
-    say: r.ai_text ? { text: r.ai_text, spans: [{ text: r.ai_text }] } : (r.quiet ? t('say.quiet') : t('say.numbers', { opened: n.opened, self: n.self })), numbers: n, ...parts, zigbee: d.zigbee && d.zigbee.map(({ id, ...z }) => z),
+    say: r.ai_text ? { text: r.ai_text, spans: [{ text: r.ai_text }] } : (r.quiet ? t('say.quiet') : t('say.numbers', { opened: n.opened, self: n.self })), numbers: n, ...parts, gateways: named(d.gateways), internet: named(d.internet), zigbee: named(d.zigbee),
     todo: todo.map((x) => { const o = store.get(x.observationId); const p = o && o.plan_id ? planStore.plan(o.plan_id) : null; return { observationId: x.observationId, title: text.render(wording(x.title), lang), planId: p && p.state === 'open' ? p.id : null }; }),
   };
 }

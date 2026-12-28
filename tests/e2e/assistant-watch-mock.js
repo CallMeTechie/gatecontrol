@@ -90,7 +90,7 @@ function create({ emit, json, now, plans }) {
     v.can = { done: o.state === 'open' && !(p && p.v.state === 'running'), mute: o.state === 'open' && !(p && p.v.state === 'running'), unmute: o.state === 'mute', plan: o.state === 'open' && !live && !!of && !plans.stopped(), explain: ['retry', 'failed'].includes(o.explanation.state) };
     return v;
   }
-  const oview = (o) => ({ ...o, can: { confirm: o.state === 'draft', pause: o.state === 'active', resume: o.state === 'paused' && o.pause !== 'creator', take: o.pause === 'creator', delete: true } });
+  const oview = (o) => { const go = !plans.stopped() && S.settings.orders; return { ...o, can: { confirm: go && o.state === 'draft', pause: o.state === 'active', resume: go && o.state === 'paused' && o.pause !== 'creator', take: go && o.pause === 'creator', delete: true } }; };
   function order(of, more) {
     const o = { id: id('order'), digest: crypto.randomBytes(32).toString('hex'), state: 'draft', pause: null, params: {}, cost: 'none', createdBy: { name: 'Alex Muster', self: true }, createdAt: now(), expiresAt: new Date(Date.now() + 86400000).toISOString(), lastCheckedAt: null, lastFiredAt: null, nextAt: null, count: 0, problem: null, target: null, values: [], warnings: [], tainted: false, taintedText: null, ...DRAFTS[of](), ...more };
     S.orders.push(o);

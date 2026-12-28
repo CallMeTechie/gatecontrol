@@ -60,6 +60,8 @@
     clear(f);
     if (area === 'observations' && !report && w.flood) f.append(W.floodNode(w.flood));
   }
+  /** „Auftrag erteilen“: only while the sentence would be taken. */
+  function giveButton() { const panel = $('as-panel'); $('apv-dnew').hidden = !(st.ready && st.watch.orders && st.watch.orders.enabled && !st.watch.stopped && panel && !panel.hidden); }
   function view() {
     $('apv-plans').hidden = area !== 'plans';
     $('apv-obs').hidden = area !== 'observations' || !!report;
@@ -67,6 +69,7 @@
     $('apv-orders').hidden = area !== 'orders';
     tabs();
     hint();
+    giveButton();
   }
   function address(q) { history.replaceState(null, '', location.pathname + (q ? '?' + q : '')); }
 
@@ -243,8 +246,6 @@
     orders.orders.forEach((o) => list.appendChild(item(W.orders, o.id)));
     if (!orders.orders.length) list.appendChild(empty('assistant.ui.order.empty'));
     W.orders.settle();
-    const panel = $('as-panel');
-    $('apv-dnew').hidden = !(st.ready && st.watch.orders && st.watch.orders.enabled && !st.watch.stopped && panel && !panel.hidden);
     $('apv-dmax').textContent = t('assistant.ui.order.max', { n: orders.max });
   }
   async function moreOrders() {
@@ -272,10 +273,12 @@
 
   const later = (fn) => { let timer = null; return () => { if (!on) return; clearTimeout(timer); timer = setTimeout(fn, 400); }; };
   /** Flood, stop and warming up may have changed with it. */
-  const again = async () => { const s = await call('GET', ''); if (s.ok && s.watch) { st = s; hint(); } more(); };
+  const again = async () => { const s = await call('GET', ''); if (s.ok && s.watch) { st = s; hint(); giveButton(); } more(); };
   document.addEventListener('gc:assistant_observation', later(again));
   document.addEventListener('gc:assistant_observation', (e) => { if (on && reports && e.detail && e.detail.state === 'report') loadReports(); });
   document.addEventListener('gc:assistant_order', later(moreOrders));
+  W.onRules(later(again));
+  document.addEventListener('gc:reconnected', later(again));
   document.addEventListener('visibilitychange', () => { if (on && !document.hidden) { again(); moreOrders(); } });
 
   /** → true when the address leads to the observations or the orders: then the plans are read when they are opened (`plans`). */

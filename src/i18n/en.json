@@ -6180,6 +6180,7 @@
   "assistant.ui.order.picked": "picked by the assistant",
   "assistant.ui.order.drop": "Discard",
   "assistant.ui.order.dropped": "Discarded. Nothing was created.",
+  "assistant.ui.order.not_now": "It cannot be created right now: the emergency stop is on, or orders are switched off.",
   "assistant.ui.order.nothing": "Nothing has been created yet.",
   "assistant.ui.order.nothing_until": "Nothing has been created yet. The draft is valid until {{when}}.",
   "assistant.ui.order.created": "Order created.",

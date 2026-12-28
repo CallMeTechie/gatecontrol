@@ -300,7 +300,7 @@ function view(o, who, lang) {
     warnings, tainted: warnings.length > 0 && !!o.tainted, taintedText: warnings.length && o.tainted ? say('assistant.order.tainted', {}, lang) : null, often: say(`assistant.order.per.${t.per}`, vals, lang),
     card: card.map(([l, k]) => ({ label: i18n.t(lang, `assistant.order.card.${l}`), ...say(k, vals, lang) })), cost: 'none', createdBy: { name: text.clean(o.created_name || '–'), self: mine }, createdAt: iso(o.created_at), expiresAt: draft ? iso(o.created_at + DRAFT_MS) : null,
     lastCheckedAt: iso(o.checked_at), lastFiredAt: iso(o.fired_at), nextAt: o.state === 'active' ? iso(o.next_at) : null, count: o.count, problem: name === null ? { code: 'target_gone', text: say('assistant.order.problem.target_gone', {}, lang) } : null,
-    can: { confirm: draft && mine, pause: o.state === 'active', resume: o.state === 'paused' && mine, take: !draft && !mine, delete: !draft || mine },
+    can: { confirm: draft && mine && open(), pause: o.state === 'active', resume: o.state === 'paused' && mine && open(), take: !draft && !mine && open(), delete: !draft || mine }, // what would be refused is not offered
   };
 }
 const valuesOf = (o) => ['minutes', 'count', 'percent', 'days', 'below', 'day', 'time', 'night'].filter((k) => o.params[k] !== undefined && !(k === 'night' && TEMPLATES[o.template].per === 'time'));

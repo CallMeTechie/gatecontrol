@@ -610,7 +610,8 @@
     if (!applyState(st)) { if (!gone) sessionEnded(); return; }
     let r = c;
     if (r && !r.ok && r.status === 404 && kept && kept !== 'new') { tab.set(mine('conv'), null); r = await get('/current'); }
-    about = W && state && state.watch ? tab.get(mine('about')) : null; // an observation was on show on the page before
+    about = watched() ? tab.get(mine('about')) : null; // an observation was on show on the page before
+    if (state && !about) tab.set(mine('about'), null); // switched off meanwhile: it does not come back later
     if (r && r.ok && !about) setConv(r.conversation);
     await takeUpQuestion();
     if (conv === null) await Promise.all([sug, loadNoticed()]); // no empty start screen that fills up a moment later
@@ -652,6 +653,7 @@
     if (!applyState(st)) { if (!gone) sessionEnded(); return; }
     if (!id) await loadNoticed();
     if (asking) return;
+    if (about && !watched()) { leaveObs(); render(); }
     if (about) { controls(); return; } // the observation keeps itself up to date
     if (c && c.ok && c.conversation) {
       const before = conv;

@@ -172,6 +172,7 @@ function create(emit = () => {}) {
     if (body.reset) reset();
     if (body.set) Object.entries(body.set).forEach(([k, v]) => { S[k] = v && typeof v === 'object' && !Array.isArray(v) && S[k] && !['fail'].includes(k) ? { ...S[k], ...v } : v; });
     if ('next' in body) S.next = body.next;
+    if (body.say) emit(body.say, 'activity');
     if (body.unreadable) unreadable([...S.runs.values()].pop());
     json(res, 200, { plans: plans.control(body.plans || {}), watch: watch.control(body.watch || {}), asked: S.asked || null, calls: S.calls, runs: [...S.runs.values()].map((r) => ({ id: r.view.id, state: r.view.state, listeners: r.listeners.size })) });
   }

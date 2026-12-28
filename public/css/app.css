@@ -11222,6 +11222,7 @@ html.as-sizing iframe{pointer-events:none}
 .apl-warns{display:grid; gap:6px}
 .apl-warn{padding:8px 10px; border-radius:10px; background:var(--amber-bg); font-size:13.5px}
 .apl-warn[data-code="assistant_value"],.apl-warn[data-code="target_not_named"]{box-shadow:inset 3px 0 0 var(--as-warn); padding-left:13px; font-weight:600}
+.apl-foot > .apl-warn[data-code="tainted"]{box-shadow:inset 3px 0 0 var(--as-warn); padding:11px 12px 11px 15px; font-weight:600; font-size:14.5px}
 .apl-more > summary{width:max-content; max-width:100%; color:var(--as-ac); font-weight:600; font-size:13px; cursor:pointer}
 .apl-more[open] > summary{margin-bottom:7px}
 .awo button:focus-visible,.awo a:focus-visible,.awo summary:focus-visible,.awr button:focus-visible,.awr a:focus-visible,.as-hist button:focus-visible,.apl-more > summary:focus-visible,.apl button:focus-visible,.apl a:focus-visible,.apv button:focus-visible,.apv a:focus-visible,.apv summary:focus-visible{outline:2px solid var(--as-ac); outline-offset:2px}

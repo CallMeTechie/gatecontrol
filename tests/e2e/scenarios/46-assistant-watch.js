@@ -73,6 +73,19 @@ module.exports = (ctx) => {
         await mock({ reset: true, set: { plansOn: true, watchOn: true } });
         step('watch: known but all off → everything as before', await same());
 
+        // an observation left open is not fetched any more once everything is off
+        await fresh();
+        const [left] = (await watch({ add: ['update'] })).ids;
+        await go('/dashboard');
+        await page.click('[data-go-obs="' + left + '"]');
+        await visible(page, SIDE + ' [data-obs="' + left + '"]');
+        await mock({ watch: { areas: Object.fromEntries(Object.keys(ON).map((k) => [k, 'off'])), settings: { orders: false, report: false } } });
+        const calls0 = (await mock({})).calls.length;
+        await go('/dashboard');
+        await visible(page, '#as-start .as-sugb');
+        const after = (await mock({})).calls.slice(calls0).filter((c) => /\/watch/.test(c));
+        step('watch: switched off → an observation left open is neither fetched nor shown', !after.length && !(await count(SIDE)), after.join());
+
         // ── The number at the button; the sidebar never opens by itself ──
         await page.click('#as-close');
         await fresh();
@@ -206,13 +219,43 @@ module.exports = (ctx) => {
         await until((s) => document.querySelector(s).dataset.state === 'active', card);
         const made = await posts(/confirm/);
         step('watch: created once by its button, with the checksum of the card', made.length === 1 && /^[0-9a-f]{64}$/.test(made[0].body.digest) && /Auftrag angelegt/.test(await text(card)));
+        // opened again: the second click of a double click never lands on its button
+        await page.click('#as-new');
+        await mock({ next: { steps: [], ms: 30, order: 'away', answer: answer('So habe ich es verstanden:') } });
+        await page.fill('#as-q', 'Ungelesen, bitte.');
+        await page.press('#as-q', 'Enter');
+        await visible(page, card + ' [data-k="confirm"]');
+        const reopen = async () => { await page.click('#as-new'); await page.click('#as-start .as-links button:first-of-type'); await page.click('.as-histb:has-text("Ungelesen, bitte.")'); await visible(page, card + ' [data-k="confirm"]'); };
+        await reopen();
+        await page.waitForTimeout(700);
+        const spot = await page.locator(card + ' [data-k="confirm"]').boundingBox();
+        await reopen();
+        await page.mouse.click(spot.x + spot.width / 2, spot.y + spot.height / 2);
+        await page.waitForTimeout(400);
+        step('watch: an order opened again: its button waits a moment, a double click on the entry creates nothing unread', (await posts(/confirm/)).length === made.length, String((await posts(/confirm/)).length - made.length));
+        await visible(page, card + ' [data-k="confirm"]:not(:disabled)');
+        // the emergency stop elsewhere: the draft says so and offers no button that would be refused
+        await mock({ plans: { set: { stopped: { by: 'Kim Muster', at: new Date().toISOString() } } } });
+        await page.evaluate(() => new BroadcastChannel('gc-assistant').postMessage({ k: 'cfg' }));
+        const held = await until((s) => !document.querySelector(s + ' [data-k="confirm"]') && !!document.querySelector(s + ' [data-not-now] a[href="/settings/ki-assistent"]'), card);
+        await mock({ plans: { set: { stopped: null } } });
+        await page.evaluate(() => new BroadcastChannel('gc-assistant').postMessage({ k: 'cfg' }));
+        step('watch: emergency stop → a draft says that nothing can be created now, and goes on afterwards', held && await visible(page, card + ' [data-k="confirm"]:not(:disabled)'));
+        await press(card, 'drop');
+        await until((s) => /Verworfen/.test(document.querySelector(s).textContent), card);
+        await page.click('#as-start .as-links button:first-of-type').catch(() => {});
+        await page.click('#as-new');
+        await mock({ next: { steps: [], ms: 30, order: 'away', answer: answer('So:') } });
+        await page.fill('#as-q', 'Noch einmal die Werkstatt.');
+        await page.press('#as-q', 'Enter');
+        await until(() => document.querySelectorAll('#as-log .awd').length === 1);
         await mock({ next: { steps: [], ms: 30, order: 'inet', answer: answer('So:') } });
         await page.fill('#as-q', 'Und beim Internet auch.');
         await page.press('#as-q', 'Enter');
         await until(() => document.querySelectorAll('#as-log .awd').length === 2);
         const picked = await page.evaluate(() => { const c = [...document.querySelectorAll('#as-log .awd')]; const go = c[1].querySelector('[data-k="confirm"]').getBoundingClientRect().top; const marks = [...c[1].querySelectorAll('.apl-warn, .awd-vals')];
-          return { first: c[0].querySelectorAll('.apl-warn, [data-by="assistant"]').length, codes: [...c[1].querySelectorAll('.apl-warn')].map((x) => x.dataset.code).join(), by: [...c[1].querySelectorAll('.awd-vals [data-by]')].map((x) => x.dataset.by).join(), above: marks.every((x) => x.getBoundingClientRect().bottom <= go), html: c[1].querySelectorAll('img, script').length, hacked: !!window.__hacked }; });
-        step('watch: target and values with who picked them, the warnings, all above the button and all text', picked.first === 0 && picked.codes === 'target_not_named,assistant_value,tainted' && picked.by === 'assistant,assistant,person' && picked.above && !picked.html && !picked.hacked, JSON.stringify(picked));
+          return { first: c[0].querySelectorAll('.apl-warn, [data-by="assistant"]').length, codes: [...c[1].querySelectorAll('.apl-warn')].map((x) => x.dataset.code).join(), by: [...c[1].querySelectorAll('.awd-vals [data-by]')].map((x) => x.dataset.by).join(), above: marks.every((x) => x.getBoundingClientRect().bottom <= go), loud: ['fontWeight', 'boxShadow'].every((k) => { const [a, b] = ['tainted', 'target_not_named'].map((x) => getComputedStyle(c[1].querySelector('[data-code="' + x + '"]'))[k]); return a === b && a !== 'none'; }), html: c[1].querySelectorAll('img, script').length, hacked: !!window.__hacked }; });
+        step('watch: target and values with who picked them, the warnings, all above the button and all text', picked.first === 0 && picked.codes === 'target_not_named,assistant_value,tainted' && picked.by === 'assistant,assistant,person' && picked.above && picked.loud && !picked.html && !picked.hacked, JSON.stringify(picked));
         await page.evaluate(() => [...document.querySelectorAll('#as-log .awd')].pop().scrollIntoView());
         await both('watch-1280-order-warnings');
         await page.click('#as-log .as-run:last-of-type [data-k="drop"]:not(:disabled)');
@@ -235,6 +278,8 @@ module.exports = (ctx) => {
         step('watch: observations: open, done, solved by themselves, muted; the reports below; the address', filt === 'Offen (3),Erledigt (1),Von selbst gelöst (1),Stumm (1)' && await visible(page, '#apv-reports [data-report="2026-W52"]') && /tab=observations$/.test(page.url()), filt);
         await page.waitForTimeout(600);
         await both('watch-1280-approvals-observations', true);
+        const short = await page.evaluate(() => [...document.querySelectorAll('#apv-olist .awo')].map((n) => /Mit KI erklärt/.test(n.querySelector('.apl-chips').textContent)).join());
+        step('watch: the short form says as well who explained it', short === 'false,true,false', short);
         await press('#apv-olist li:nth-child(3)', 'look');
         const full = await until(() => { const c = document.querySelector('#apv-olist li:nth-child(3)'); return c.querySelectorAll('.awo-ev li').length === 2 && !c.querySelector('[data-k="look"]') && document.activeElement === c.querySelector('.awo'); });
         await press('#apv-olist li:nth-child(3)', 'done');
@@ -246,6 +291,26 @@ module.exports = (ctx) => {
         step('watch: „Wieder melden“', await until(() => document.querySelector('#apv-olist .awo').dataset.state === 'open'));
         await press('#apv-olist', 'mute');
         step('watch: muting Zigbee says that it holds for the whole gateway', /alle Zigbee-Geräte dieses Gateways/.test(await text('#apv-olist .awo-menu')));
+
+        // „Ansehen“ unfolds it: the second click of a double click never lands on „Plan anfordern“
+        const [fl2] = (await watch({ add: ['flaky'] })).ids;
+        await watch({ change: { id: fl2, of: 'selftest', evidence: [], explanation: { state: 'none', text: null, at: null, nextAt: null, reason: null }, planNote: null } });
+        const ROW = '#apv-olist [data-obs="' + fl2 + '"]';
+        await go('/approvals?tab=observations');
+        await press(ROW, 'look');
+        await visible(page, ROW + ' [data-k="plan"]:not(:disabled)');
+        const at = await page.locator(ROW + ' [data-k="plan"]').boundingBox();
+        await go('/approvals?tab=observations');
+        await visible(page, ROW + ' [data-k="done"]:not(:disabled)');
+        const plans0 = (await posts(/\/plan$/)).length;
+        await press(ROW, 'look');
+        await visible(page, ROW + ' [data-k="plan"]');
+        await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
+        await page.waitForTimeout(400);
+        const asked2 = (await posts(/\/plan$/)).length - plans0;
+        step('watch: … and the second click of a double click on it asks for no plan', asked2 === 0 && await visible(page, ROW + ' [data-k="plan"]:not(:disabled)'), String(asked2));
+        await press(ROW, 'done');
+        await until((s) => document.querySelector(s).dataset.state === 'done', ROW);
 
         // the addresses of the notifications
         await go('/approvals?observation=' + (await watch()).obs.slice(-1)[0].id);
@@ -260,7 +325,13 @@ module.exports = (ctx) => {
         const tabOrd = await until(() => document.querySelectorAll('#apv-dlist .awo').length === 2);
         step('watch: every address of a notification leads to its place, a gone one says so', direct && goneObs && tabObs && goneRep && tabOrd, JSON.stringify({ direct, goneObs, tabObs, goneRep, tabOrd }));
 
-        // orders
+        // orders; the emergency stop pressed elsewhere is seen on the open page
+        const stopNow = (v) => mock({ plans: { set: { stopped: v } }, say: { eventType: v ? 'assistant_plans_stopped' : 'assistant_plans_resumed' } });
+        await visible(page, '#apv-dnew');
+        await stopNow({ by: 'Kim Muster', at: new Date().toISOString() });
+        const seenStop = await until(() => /Not-Aus ist an/.test(document.getElementById('apv-whint').textContent) && document.getElementById('apv-dnew').hidden);
+        await stopNow(null);
+        step('watch: the emergency stop pressed elsewhere reaches the open page, and its end too', seenStop && await until(() => document.getElementById('apv-whint').hidden && !document.getElementById('apv-dnew').hidden));
         await page.waitForTimeout(700);
         await both('watch-1280-approvals-orders');
         const ORDER = '#apv-dlist li:nth-child(1)';

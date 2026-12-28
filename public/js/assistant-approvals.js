@@ -138,6 +138,14 @@
   let timer = null;
   document.addEventListener('gc:assistant_plan', () => { clearTimeout(timer); timer = setTimeout(more, 400); });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) more(); });
+  /** The emergency stop or a switch, pressed elsewhere: what holds stands on the open page as well. */
+  let ruleTimer = null;
+  const rules = () => {
+    clearTimeout(ruleTimer);
+    ruleTimer = setTimeout(async () => { const st = await call('GET', ''); if (plans && st.ok && st.plans) { plans = st.plans; general(); } }, 300);
+  };
+  if (window.GCAssistantWatch) window.GCAssistantWatch.onRules(rules);
+  document.addEventListener('gc:reconnected', rules);
 
   GROUPS.forEach((g) => $('apv-t-' + g).addEventListener('click', () => {
     if (location.search) history.replaceState(null, '', location.pathname);

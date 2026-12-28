@@ -213,6 +213,33 @@ module.exports = (ctx) => {
         await page.click('#as-log .as-run:first-of-type [data-k="reject"]');
         await until(page, () => !document.querySelector('#as-log .apl[data-state="open"]'));
 
+        // ── A plan opened again: the second click of a double click never lands on its button ──
+        await page.click('#as-new');
+        await propose('one', 'Ungelesen, bitte.');
+        const reopen = async () => {
+          await page.click('#as-new');
+          await page.click('#as-start .as-links button:first-of-type');
+          await page.click('.as-histb:has-text("Ungelesen, bitte.")');
+        };
+        await reopen();
+        await visible(page, LAST + '[data-k="go"]:not(:disabled)');
+        await page.waitForTimeout(700);
+        const spot = await page.locator(LAST + '[data-k="go"]').boundingBox();
+        const until0 = (await plans()).approvals.length;
+        await reopen();
+        await visible(page, LAST + '[data-k="go"]');
+        await page.mouse.click(spot.x + spot.width / 2, spot.y + spot.height / 2);
+        await page.waitForTimeout(400);
+        const unread = (await plans()).approvals.length - until0;
+        await page.waitForTimeout(500);
+        step('plans: opened again, its buttons wait a moment: a double click on the entry approves nothing unread', unread === 0 && await visible(page, LAST + '[data-k="go"]:not(:disabled)'), String(unread));
+        await press(page, 'other');
+        await visible(page, LAST + '[data-k="back"]');
+        await page.click(LAST + '[data-k="back"]');
+        step('plans: … nor a double click on "back to the plan"', await page.evaluate((q) => document.querySelector(q + '[data-k="go"]').disabled, LAST));
+        await press(page, 'reject');
+        await planState(page, 'rejected');
+
         // ── A hostile plan stays text ──
         await page.click('#as-new');
         await propose('hostile');

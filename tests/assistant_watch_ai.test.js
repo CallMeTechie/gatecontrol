@@ -304,6 +304,17 @@ describe('the weekly report', () => {
     await w.pass(20);
     assert.equal((await w.me.get(`${w.W}/reports`)).body.reports.length, 0, 'deleted stays deleted');
   });
+  it('names stand in it as everywhere else: no direction characters, one line, not endless; also in an old report', async () => {
+    const R = require('../src/services/assistant/watch/report');
+    await w.set({ report: true });
+    w.db.prepare('UPDATE peers SET name = ? WHERE id = ?').run(`Zu\u202Ehause\n${'x'.repeat(300)}`, w.gateway);
+    const l = time.lastWeek(monday(0, 480));
+    const id = await R.make(monday(0, 480), { alive: () => true, areas: { ...w.OFF.areas, gateways: 'watch', internet: 'watch', zigbee: 'watch' }, since: l.from });
+    const r = (await w.me.get(`${w.W}/reports/${id}`).expect(200)).body.report;
+    const names = [r.gateways, r.internet, r.zigbee].flat().filter(Boolean).map((x) => x.name);
+    assert.ok(names.length > 0);
+    for (const n of names) { assert.ok(n.startsWith('Zuhause xxx'), n); assert.ok([...n].length <= 120, String(n.length)); }
+  });
   it('a quiet week: a report that says so, no notice, no request', async () => {
     await w.set({ areas: { certs: 'watch' }, report: true, ai: { report: true } });
     await w.look();
