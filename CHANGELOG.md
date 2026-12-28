@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.361.2] — 2026-12-28
+
+### Fixes
+- Abgleich großer Speicherziele hält den Server nicht mehr auf (#674)
+
+---
+
 ## [1.361.1] — 2026-12-28
 
 ### Fixes
