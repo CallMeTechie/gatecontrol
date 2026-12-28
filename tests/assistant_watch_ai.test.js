@@ -221,6 +221,11 @@ describe('notices', () => {
     assert.equal(w.db.prepare("SELECT revoked_at FROM notifications WHERE event_type = 'gateway_offline'").get().revoked_at, null, 'the one of GateControl stays as it is');
   });
   it('three a day; the rest only in the list; the next day again', async () => {
+    // from noon on: the 70 minutes of this test must not run over midnight
+    const time = require('../src/services/assistant/watch/time');
+    const l = time.local(w.t + w.DAY);
+    w.t = time.at(l.y, l.m, l.d, 12 * 60);
+    w.watch.halt(0);
     await w.set({ areas: { certs: 'watch' }, maxNotices: 3 });
     for (let i = 0; i < 5; i++) { w.cert(`d${i}.example.com`, 'paused', 9); await w.pass(14); }
     assert.equal((await w.obs()).length, 5);
