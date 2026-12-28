@@ -4802,6 +4802,15 @@ const migrations = [
       CREATE INDEX IF NOT EXISTS idx_assistant_runs_state ON assistant_runs(state);`,
     detect: (db) => tableExists(db, 'assistant_conversations') && tableExists(db, 'assistant_runs'),
   },
+  {
+    version: 177,
+    name: 'gateway_update_failure',
+    // Why the last self-update of a gateway failed, with its log (services/gatewayUpdateReport.js), JSON
+    sql: `
+      ALTER TABLE gateway_meta ADD COLUMN update_failure TEXT;
+    `,
+    detect: (db) => hasColumn(db, 'gateway_meta', 'update_failure'),
+  },
 ];
 
 module.exports = { migrations };

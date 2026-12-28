@@ -67,6 +67,8 @@ const CATALOGUE = [
     // autobackup_incomplete: a backup in which a plugin part is missing (services/autobackup.js)
     { id: 'backup_problem', types: ['backup_reminder', 'autobackup_failed', 'autobackup_incomplete'] },
     { id: 'update', types: ['update_installed', 'update_rolled_back', 'update_failed'], free: true },
+    // The self-update of a gateway failed (services/gatewayUpdateReport.js): once per update
+    { id: 'gateway_update', types: ['gateway_update_failed'] },
     { id: 'resources', types: ['resource_alert', 'resource_recovered'] },
     // A storage target (docs/storage-targets.md) has failed for 15 minutes —
     // plugin media wait on this server — and works again.
