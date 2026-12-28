@@ -539,7 +539,7 @@ router.put('/:id/media/settings', (req, res) => {
 
 // ─── Media areas (plugin.json media.areas, services/plugins/mediaAreas.js) ─────
 
-const AREA_STATUS = { not_found: 404, invalid: 400, no_areas: 404 };
+const AREA_STATUS = { not_found: 404, invalid: 400, no_areas: 404, retired: 409 };
 
 router.get('/:id/media/areas', async (req, res) => {
   const p = pluginParam(req, res);
@@ -547,7 +547,7 @@ router.get('/:id/media/areas', async (req, res) => {
   const areas = require('../../services/plugins/mediaAreas');
   if (!areas.declared(p)) return res.status(404).json({ ok: false, code: 'no_areas', error: tr(req, 'plugins.err.not_found', 'Plugin not found') });
   const targetsList = require('../../services/storageTargets').list()
-    .map((t) => ({ id: t.id, kind: t.kind, label: t.label, display: t.display, check: t.check, encrypted: t.encrypted, files: t.kind !== 's3' }));
+    .map((t) => ({ id: t.id, kind: t.kind, label: t.label, display: t.display, check: t.check, encrypted: t.encrypted, files: t.kind !== 's3', retired: t.retired }));
   try {
     res.json({ ok: true, areas: await areas.list(p.id, { admin: true }), targets: targetsList, cache: areas.cacheStats() });
   } catch (e) {
@@ -606,7 +606,9 @@ router.post('/:id/media/areas/:area/scan', async (req, res) => {
 router.post('/:id/media/areas/:area/confirm-removals', async (req, res) => {
   const x = areaParam(req, res);
   if (!x) return;
-  x.areas.confirmRemovals(x.p.id, x.area);
+  try { x.areas.confirmRemovals(x.p.id, x.area); } catch (e) {
+    return res.status(AREA_STATUS[e.code] || 400).json({ ok: false, code: e.code || 'invalid', error: tr(req, 'plugins.areas.err_' + (e.code || 'invalid'), e.message) });
+  }
   require('../../services/activity').log('plugin_media_area_removals', `Plugin "${x.p.name}": removals in area "${x.area}" confirmed`, {
     source: 'admin', ipAddress: req.ip, severity: 'warning', details: { plugin: x.p.id, area: x.area },
   });
