@@ -8,6 +8,8 @@
 
 const { Router } = require('express');
 const { requireAdminSession } = require('../../middleware/auth');
+const { confirmIdentity } = require('../../middleware/confirmIdentity');
+const tokens = require('../../services/tokens');
 const enrollment = require('../../services/clientEnrollment');
 const qrcode = require('../../services/qrcode');
 const logger = require('../../utils/logger');
@@ -81,6 +83,8 @@ router.post('/', async (req, res) => {
         const stErr = validateSplitTunnelPreset(body.split_tunnel_override);
         if (stErr) return res.status(400).json({ ok: false, error: stErr });
       }
+      // a code for a token with full access (routes/api/tokens.js)
+      if (tokens.isFullAccess(body.scopes) && !(await confirmIdentity(req, res, { level: 'admin' }))) return undefined;
       result = createTokenCodeFromBody(body);
     } else {
       const { peerId, userId, scopes, machineBinding } = body;

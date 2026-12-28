@@ -3,7 +3,8 @@
 // „Bist du es?“ before a change of the sign-in (src/middleware/confirmIdentity.js): the server answers such a request
 // with 403 REAUTH_REQUIRED, window.api (app.js) asks here and sends it once more with the token of the confirmation.
 // The dialog is the shared one (gc-dialog.js); passkeys go through webauthn.js where the page loads it.
-//   GCConfirm.ask()  → Promise<token | null> (null: cancelled)
+//   GCConfirm.ask({ method, path, level })  → Promise<token | null> (null: cancelled) — for exactly this request;
+//                                             level: from the answer REAUTH_REQUIRED
 (function () {
   const D = window.GCDialog;
   if (!D) return;
@@ -22,13 +23,15 @@
     return j.data;
   }
 
+  const when = (iso) => new Date(iso).toLocaleString(document.documentElement.lang || undefined, { dateStyle: 'short', timeStyle: 'short' });
+
   // passkeys belong to one address of the server; under another name the browser would only refuse
   function passkeyPossible(rpId) {
     const W = window.GCWebAuthn;
     return !!(W && W.supported()) && (!rpId || rpId === window.location.hostname);
   }
 
-  async function run() {
+  async function run(what) {
     const how = el('div', { class: 'gcc-how' });
     const more = el('div', { class: 'gcc-more' });
     const err = el('div', { class: 'zn-field-error gcd-error', role: 'alert' });
@@ -53,7 +56,11 @@
       more.textContent = '';
       input = null;
       ok.disabled = !method;
-      if (!method) { showErr(t('confirm.err.signin')); return; }
+      if (!method) {
+        const passkeyOnly = m.passkey && !m.totp && !m.password;
+        showErr(m.held ? t('confirm.held', { time: when(m.waiting) }) : t(passkeyOnly ? 'confirm.passkey_elsewhere' : 'confirm.err.signin'));
+        return;
+      }
       if (method === 'passkey') how.append(el('p', { class: 'form-hint', text: t('confirm.passkey') }));
       else {
         input = el('input', method === 'code'
@@ -61,7 +68,7 @@
           : { type: 'password', id: 'gcc-input', class: 'form-input zn-input', autocomplete: 'current-password', maxLength: 1024 });
         how.append(el('label', { class: 'form-label', for: 'gcc-input', text: t('confirm.' + method) }), input);
       }
-      if (m.waiting) how.append(el('span', { class: 'form-hint', text: t('confirm.waiting', { time: new Date(m.waiting).toLocaleString(document.documentElement.lang || undefined, { dateStyle: 'short', timeStyle: 'short' }) }) }));
+      if (m.waiting) how.append(el('span', { class: 'form-hint', text: t('confirm.waiting', { time: when(m.waiting) }) }));
       can.filter((k) => k !== method).forEach((k) => more.append(el('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'data-gcc': k, text: t('confirm.use_' + k), on: { click: () => { method = k; showErr(''); draw(); } } })));
       (input || ok).focus();
     }
@@ -69,7 +76,7 @@
     // a used confirmation is gone: every try begins anew
     async function begin() {
       ok.disabled = true;
-      try { ticket = await post('begin'); draw(); } catch (e) { showErr(e.message); }
+      try { ticket = await post('begin', { for: { method: what.method, path: what.path }, level: what.level }); draw(); } catch (e) { showErr(e.message); }
     }
 
     go = async () => {
@@ -97,9 +104,9 @@
   }
 
   let open = null;
-  function ask() {
+  function ask(what) {
     // one dialog at a time; the next request gets its own afterwards (a token is for one request)
-    const next = (open || Promise.resolve()).then(run, run);
+    const next = (open || Promise.resolve()).then(() => run(what));
     open = next.catch(() => null);
     return next;
   }

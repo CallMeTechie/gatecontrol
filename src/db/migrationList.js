@@ -4824,6 +4824,14 @@ const migrations = [
       ALTER TABLE plugin_media_changes ADD COLUMN lost INTEGER NOT NULL DEFAULT 0;`,
     detect: (db) => hasColumn(db, 'storage_targets', 'retired_at') && hasColumn(db, 'plugin_media_changes', 'lost'),
   },
+  {
+    version: 180,
+    name: 'user_factor_removed',
+    // When a person removed the own last factor that counted (2FA, passkey): the password alone does for strong actions
+    // only a waiting time later (services/reauth.js). NULL: never, or reset by another administrator.
+    sql: 'ALTER TABLE users ADD COLUMN factor_removed_at TEXT;',
+    detect: (db) => hasColumn(db, 'users', 'factor_removed_at'),
+  },
 ];
 
 module.exports = { migrations };

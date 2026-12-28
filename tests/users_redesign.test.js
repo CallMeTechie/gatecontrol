@@ -215,7 +215,7 @@ describe('users admin API', () => {
     const owner = await makeUser('patch-member');
     const t = tokens().create({ name: 'Patch me', scopes: ['read-only'] }, '127.0.0.1').token;
     const capped = await agent.patch(`/api/v1/tokens/${t.id}`).set('X-CSRF-Token', csrf)
-      .send({ user_id: owner, scopes: ['client', 'peers', 'full-access'] }).expect(200);
+      .send({ user_id: owner, scopes: ['client', 'peers', 'full-access'], confirm: { password: 'TestPass123!' } }).expect(200);
     assert.deepEqual(capped.body.token.scopes, ['client']);
     assert.deepEqual(capped.body.dropped.sort(), ['full-access', 'peers']);
     const exp = new Date(Date.now() + 86400000 * 30).toISOString();

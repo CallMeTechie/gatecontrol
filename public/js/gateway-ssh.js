@@ -223,13 +223,19 @@
     let opts = null;
     let method = 'password';
     let input = null;
+    const when = (iso) => new Date(iso).toLocaleString(document.documentElement.lang || undefined, { dateStyle: 'short', timeStyle: 'short' });
     const start = () => U.api('POST', url(g.peer_id, '/reauth'), {}).then((j) => {
       method = K.confirmMethod(j.methods);
       opts = j.passkeyOptions || null;
       // a factor set up less than a day ago does not count yet (services/reauth.js)
       const waiting = j.methods && j.methods.waiting
-        ? h('p', { class: 'gwe-d gwe-muted', text: t('gwp.ssh.dlg_waiting', { time: new Date(j.methods.waiting).toLocaleString(document.documentElement.lang || undefined, { dateStyle: 'short', timeStyle: 'short' }) }) }) : null;
-      if (method === 'none') { how.replaceChildren(...[waiting].filter(Boolean)); U.showErr(err, t(K.errorKey('reauth_no_method'))); return; }
+        ? h('p', { class: 'gwe-d gwe-muted', text: t('gwp.ssh.dlg_waiting', { time: when(j.methods.waiting) }) }) : null;
+      if (method === 'none') {
+        const held = !!j.methods.held;
+        how.replaceChildren(...[held ? h('p', { class: 'gwe-d gwe-muted', text: t('gwp.ssh.dlg_held', { time: when(j.methods.waiting) }) }) : waiting].filter(Boolean));
+        U.showErr(err, t(K.errorKey(held ? 'reauth_held' : 'reauth_no_method')));
+        return;
+      }
       if (method === 'passkey') {
         how.replaceChildren(h('p', { class: 'gwe-d', text: t('gwp.ssh.dlg_passkey') }));
         input = null;

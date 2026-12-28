@@ -227,7 +227,7 @@ describe('Token API Integration', () => {
       const res = await agent
         .post('/api/v1/tokens')
         .set('x-csrf-token', csrf)
-        .send({ name: 'Full Access Token', scopes: ['full-access'] })
+        .send({ name: 'Full Access Token', scopes: ['full-access'], confirm: { password: 'TestPass123!' } })
         .expect(201);
       assert.equal(res.body.ok, true);
       assert.deepEqual(res.body.details.scopes, ['full-access']);
@@ -295,7 +295,7 @@ describe('Token API Integration', () => {
       const res2 = await agent
         .post('/api/v1/tokens')
         .set('x-csrf-token', csrf)
-        .send({ name: 'Scope Test Full', scopes: ['full-access'] })
+        .send({ name: 'Scope Test Full', scopes: ['full-access'], confirm: { password: 'TestPass123!' } })
         .expect(201);
       fullToken = res2.body.token;
     });

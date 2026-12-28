@@ -6,6 +6,7 @@ const logger = require('../../utils/logger');
 const { validateSplitTunnelPreset } = require('../../utils/validate');
 const { requireFeature } = require('../../middleware/license');
 const activity = require('../../services/activity');
+const { confirmIdentity } = require('../../middleware/confirmIdentity');
 
 const router = Router();
 
@@ -31,7 +32,7 @@ router.get('/', (req, res) => {
  * POST /api/v1/tokens — Create a new token
  * Token auth CANNOT create tokens (escalation prevention)
  */
-router.post('/', requireFeature('api_tokens'), (req, res) => {
+router.post('/', requireFeature('api_tokens'), async (req, res) => {
   // Block token-based auth from creating tokens
   if (req.tokenAuth) {
     return res.status(403).json({ ok: false, error: req.t('error.tokens.no_escalation') });
@@ -59,6 +60,9 @@ router.post('/', requireFeature('api_tokens'), (req, res) => {
         return res.status(400).json({ ok: false, error: stErr });
       }
     }
+
+    // a token with full access goes on after the session: not without a fresh confirmation
+    if (tokens.isFullAccess(scopes) && !(await confirmIdentity(req, res, { level: 'admin' }))) return undefined;
 
     const result = tokens.create({
       name: name.trim(),
@@ -114,7 +118,7 @@ router.put('/:id/assign', (req, res) => {
  * Scopes are capped by the role of the (new) owner; the answer lists the
  * requested scopes that were dropped (`dropped`).
  */
-router.patch('/:id', (req, res) => {
+router.patch('/:id', async (req, res) => {
   if (req.tokenAuth) {
     return res.status(403).json({ ok: false, error: req.t('error.tokens.no_escalation') });
   }
@@ -158,6 +162,12 @@ router.patch('/:id', (req, res) => {
         }
       }
     }
+    // full access given to an existing token, or such a token made to last longer
+    const was = tokens.getById(id);
+    const had = !!was && tokens.isFullAccess(was.scopes);
+    const ends = (v) => (v ? new Date(v).getTime() : Infinity);
+    if (was && ((!had && tokens.isFullAccess(data.scopes)) || (had && data.expiresAt !== undefined && ends(data.expiresAt) > ends(was.expires_at)))
+      && !(await confirmIdentity(req, res, { level: 'admin' }))) return undefined;
     const result = tokens.update(id, data, { ip: req.ip, actorId: req.session && req.session.userId });
     if (usageChange) {
       try {

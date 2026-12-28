@@ -336,7 +336,7 @@ describe('the terminal of the core: re-authentication before every session', () 
       assert.equal(later.status, 200, JSON.stringify(later.body));
       sessions.endCore(OWNER, 'test');
     } finally {
-      require('../src/services/adminTwoFactor').disable(adminId);
+      require('../src/services/adminTwoFactor').resetByAdmin(adminId, 0);
       access._resetForTest();
     }
   });

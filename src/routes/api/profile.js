@@ -10,7 +10,7 @@ const { getDb } = require('../../db/connection');
 const twoFactor = require('../../services/adminTwoFactor');
 const { twoFactorSetupLimiter, confirmLimiter } = require('../../middleware/rateLimit');
 const { isRequired } = require('../../middleware/twoFactorPolicy');
-const { confirmIdentity, refuse } = require('../../middleware/confirmIdentity');
+const { confirmIdentity, refuse, targetFrom } = require('../../middleware/confirmIdentity');
 const reauth = require('../../services/reauth');
 const logger = require('../../utils/logger');
 
@@ -42,17 +42,25 @@ router.use('/passkeys', require('./profilePasskeys'));
 
 // ─── „Bist du es?“ before a change of the sign-in (middleware/confirmIdentity.js) ───
 // The request that follows carries the token in X-GC-Confirm.
-const CONFIRM_PURPOSE = 'account';
+const confirmPurpose = (req) => `account:${req.sessionID}`; // a ticket belongs to the session that began it
 // A setup is finished in the browser session that began it (and confirmed for it).
 const SETUP_TTL_MS = 30 * 60 * 1000;
 
-/** POST /api/v1/profile/confirm/begin → { id, methods: { passkey, totp, password, waiting? }, passkeyOptions? } */
+/**
+ * POST /api/v1/profile/confirm/begin { for: { method, path }, level? } — the request it is for and the level that request
+ * asked for (REAUTH_REQUIRED) → { id, methods: { passkey, totp, password, waiting? }, passkeyOptions? }
+ */
 router.post('/confirm/begin', confirmLimiter, async (req, res) => {
   try {
     res.set('Cache-Control', 'no-store');
-    res.json({ ok: true, data: await reauth.begin(req.session.userId, CONFIRM_PURPOSE, { any: true }) });
+    const b = req.body && typeof req.body === 'object' ? req.body : {};
+    const target = targetFrom(b.for);
+    if (!target) return res.status(400).json({ ok: false, error: req.t('confirm.err.failed'), code: 'INVALID' });
+    // the level only picks what the dialog offers; the request itself decides (confirmIdentity)
+    const data = await reauth.begin(req.session.userId, confirmPurpose(req), { any: true, strong: b.level === 'strong', admin: b.level === 'admin', target });
+    return res.json({ ok: true, data });
   } catch (err) {
-    fail(res, err, req);
+    return fail(res, err, req);
   }
 });
 
@@ -61,9 +69,10 @@ router.post('/confirm/finish', confirmLimiter, async (req, res) => {
   try {
     res.set('Cache-Control', 'no-store');
     const b = req.body && typeof req.body === 'object' ? req.body : {};
-    const r = await reauth.finish(b.id, req.session.userId, CONFIRM_PURPOSE, { password: b.password, code: b.code, passkey: b.passkey });
+    const r = await reauth.finish(b.id, req.session.userId, confirmPurpose(req),
+      { password: b.password, code: b.code, passkey: b.passkey }, { sid: req.sessionID });
     if (!r.method) return refuse(req, res, r);
-    return res.json({ ok: true, data: { token: reauth.grant(req.session.userId, req.sessionID) } });
+    return res.json({ ok: true, data: { token: reauth.grant(req.session.userId, req.sessionID, r.target, r.method) } });
   } catch (err) {
     return fail(res, err, req);
   }
@@ -108,10 +117,13 @@ router.post('/2fa/confirm', twoFactorSetupLimiter, async (req, res) => {
   }
 });
 
-/** POST /api/v1/profile/2fa/recovery-codes { password? } (confirmed) → fresh codes */
+/**
+ * POST /api/v1/profile/2fa/recovery-codes (confirmed) → fresh codes. With a factor that counts only that confirms: such
+ * a code switches 2FA off, so the password alone must not make new ones.
+ */
 router.post('/2fa/recovery-codes', twoFactorSetupLimiter, async (req, res) => {
   try {
-    if (!(await confirmIdentity(req, res, { password: true }))) return;
+    if (!(await confirmIdentity(req, res, { password: true, level: 'strong' }))) return;
     const recovery_codes = await twoFactor.regenerateRecoveryCodes(req.session.userId, req.ip);
     res.json({ ok: true, data: { recovery_codes } });
   } catch (err) {
@@ -136,17 +148,17 @@ router.post('/2fa/disable', twoFactorSetupLimiter, async (req, res) => {
       return res.status(409).json({ ok: false, error: req.t('two_fa.error_not_enabled'), code: 'NOT_ENABLED' });
     }
     if (reauth.accountMethods(userId).password) {
-      const r = await reauth.verifyDirect(userId, { password: req.body.password });
+      const r = await reauth.verifyDirect(userId, { password: req.body.password }, { sid: req.sessionID });
       if (!r.method && r.code === 'failed' && !r.reason) {
         return res.status(400).json({ ok: false, error: req.t('error.settings.password_incorrect'), code: 'PASSWORD_INVALID' });
       }
       if (!r.method) return refuse(req, res, r);
     }
-    if (!reauth.mayTry(userId)) return refuse(req, res, { code: 'locked', why: 'too many failed confirmations' });
+    if (!reauth.mayTry(userId, req.sessionID)) return refuse(req, res, { code: 'locked', why: 'too many failed confirmations' });
     const code = typeof req.body.code === 'string' ? req.body.code.trim() : '';
     // each check refuses an empty or malformed input itself
     if (!twoFactor.verifyCode(userId, code) && !(await twoFactor.verifyRecoveryCode(userId, code))) {
-      reauth.failed(userId);
+      reauth.failed(userId, req.sessionID);
       return res.status(400).json({ ok: false, error: req.t('two_fa.error_code_invalid'), code: 'CODE_INVALID' });
     }
     twoFactor.disable(userId, req.ip);

@@ -2984,9 +2984,9 @@
     if (!$('st-rs-passrow').hidden && $('st-rs-pass').value) fd.append('passphrase', $('st-rs-pass').value);
     return fd;
   }
-  async function restoreCall(url) {
+  async function restoreCall(url, token) {
     try {
-      const resp = await fetch(url, { method: 'POST', credentials: 'same-origin', headers: { 'X-CSRF-Token': window.GC.csrfToken }, body: restoreForm() });
+      const resp = await fetch(url, { method: 'POST', credentials: 'same-origin', headers: { 'X-CSRF-Token': window.GC.csrfToken, ...(token ? { 'X-GC-Confirm': token } : {}) }, body: restoreForm() });
       return await resp.json();
     } catch (err) { return { ok: false, error: err.message }; }
   }
@@ -3022,9 +3022,13 @@
     if (!rsReady) return;
     const detail = t('settings.restore_warning_detail') + (rsPluginAware ? ' ' + t('settings.restore_warning_plugins') : '');
     if (!(await D.confirm({ title: t('settings.restore_confirm'), message: t('settings.restore_warning'), detail, okLabel: t('settings.restore_confirm_ok'), danger: true }))) return;
-    busy(e.currentTarget, true);
-    const r = await restoreCall('/api/v1/settings/restore');
-    busy(e.currentTarget, false);
+    // „Bist du es?“ before the file goes out (it can be large)
+    const btn = $('st-rs-go');
+    const token = await window.GCConfirm.ask({ method: 'POST', path: '/api/v1/settings/restore', level: 'admin' });
+    if (!token) return;
+    busy(btn, true);
+    const r = await restoreCall('/api/v1/settings/restore', token);
+    busy(btn, false);
     if (r.ok) {
       const x = r.restored;
       await D.alert({ title: t('settings.restore_done_title'), message: t('settings.restore_done', { peers: x.peers, routes: x.routes, settings: x.settings, webhooks: x.webhooks }) });

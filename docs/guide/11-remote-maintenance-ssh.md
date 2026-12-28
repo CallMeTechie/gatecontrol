@@ -44,6 +44,8 @@ leaves the safe**:
    **2FA app**. (Without a passkey and without 2FA you confirm with your
    password – better set up one of the two.) A new passkey or new 2FA counts
    here only **24 hours** after it was set up; until then you confirm as before.
+   If you remove your last passkey or 2FA yourself, the password is enough here
+   only 24 hours later as well.
 6. **Everything is logged.** Every session is in the activity log (“SSH session
    on gateway … started/ended”), every administrator gets a notification. With
    a recordings drive set up, the session is recorded (screen output only, no

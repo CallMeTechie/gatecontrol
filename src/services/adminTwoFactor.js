@@ -170,7 +170,8 @@ function clear(userId, { eventType, message, ip, details } = {}) {
 function disable(userId, ip) {
   const row = getRow(userId);
   if (!row) throw Object.assign(new Error('User not found'), { code: 'NOT_FOUND' });
-  clear(userId, { eventType: 'user_2fa_disabled', message: `Two-factor login disabled for user "${row.username}"`, ip });
+  // the own last factor: the password alone waits for strong actions (services/reauth.js)
+  require('./reauth').noteRemoval(userId, () => clear(userId, { eventType: 'user_2fa_disabled', message: `Two-factor login disabled for user "${row.username}"`, ip }));
   logger.info({ userId }, 'Admin 2FA disabled');
 }
 
@@ -183,6 +184,7 @@ function resetByAdmin(userId, adminUserId, ip) {
     ip,
     details: { byUserId: adminUserId },
   });
+  if (adminUserId !== userId) require('./reauth').clearRemoval(userId);
   logger.info({ userId, adminUserId }, 'Admin 2FA reset by administrator');
 }
 

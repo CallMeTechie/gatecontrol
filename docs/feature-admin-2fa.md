@@ -61,21 +61,32 @@ Schnittstelle. Route-Auth hat bereits TOTP (`otpauth`, QR über
 Eine offene Sitzung allein ändert keine Anmeldung. Gefragt wird bei: 2FA einrichten,
 abschalten, neue Wiederherstellungscodes, Passkey anlegen und löschen, eigene
 E-Mail-Adresse; in der Benutzerverwaltung bei neuem Administrator, Rolle, Passwort,
-Einladung, E-Mail-Adresse, Zurücksetzen von 2FA und Passkeys. Die Passwortänderung
+Einladung, E-Mail-Adresse, Wiedereinschalten eines Administrators, Zurücksetzen von 2FA
+und Passkeys; außerdem beim Einspielen einer Sicherung, bei der Verzeichnisanbindung
+(anlegen, ändern, Konto zusammenführen) und bei API-Token mit Vollzugriff. Die Passwortänderung
 verlangt wie bisher das aktuelle Passwort.
 
-- Ohne Bestätigung: 403 `REAUTH_REQUIRED { methods }`. Die Oberfläche fragt dann
-  (`POST /api/v1/profile/confirm/begin` → `{ id, methods, passkeyOptions? }`,
+- Ohne Bestätigung: 403 `REAUTH_REQUIRED { methods, level? }`. Die Oberfläche fragt dann
+  (`POST /api/v1/profile/confirm/begin { for: { method, path }, level? }` → `{ id, methods, passkeyOptions? }`,
   `POST …/confirm/finish { id, password | code | passkey }` → `{ token }`) und schickt
-  dieselbe Anfrage mit `X-GC-Confirm: <token>` noch einmal. Der Token gilt für eine
-  Anfrage, 2 Minuten, nur in derselben Browser-Sitzung. In einem Schritt geht es mit
+  dieselbe Anfrage mit `X-GC-Confirm: <token>` noch einmal. Der Token gilt für genau
+  diese Anfrage (Methode und Pfad), einmal, 2 Minuten, nur in derselben Browser-Sitzung. In einem Schritt geht es mit
   `confirm: { password | code }` im Body.
 - Es zählt das Passwort (auch das des Verzeichnisses bei AD/LDAP), ein Passkey oder
-  ein 2FA-Code. 5 Fehlversuche in 10 Minuten sperren (429 `REAUTH_LOCKED`),
-  gemeinsam mit der Bestätigung der SSH-Fernwartung.
+  ein 2FA-Code. 5 Fehlversuche in 10 Minuten sperren die Sitzung, 20 das Konto
+  (429 `REAUTH_LOCKED`), gemeinsam mit der Bestätigung der SSH-Fernwartung.
+- **Stufen** (`accountMethods`): Eigenes Konto: jeder Weg. `strong` (neue
+  Wiederherstellungscodes): gibt es einen zählenden Faktor, nur mit ihm. `admin`
+  (alles, was einen Administrator verschaffen kann: Benutzerverwaltung außer
+  Einladung und E-Mail-Adresse, Sicherung, Verzeichnis, Vollzugriff): wie `strong`,
+  und nicht mit dem Passwort allein, solange die Wartezeit unten läuft.
 - **Wartezeit:** Ein Passkey oder eine 2FA zählt in Bestätigungen erst 24 Stunden nach
   dem Einrichten (`FACTOR_WAIT_MS`); bis dahin zählt der ältere Faktor bzw. das
   Passwort. Die Anmeldung geht damit sofort.
+- **Letzten Faktor selbst entfernt** (`users.factor_removed_at`, Migration 180): War es
+  der letzte, der zählte, genügt das Passwort allein für SSH und Stufe `admin` erst
+  24 Stunden später (`methods.held`, 403 `FACTOR_REMOVED`). Anmeldung und eigenes
+  Konto gehen weiter. Setzt ein **anderer** Administrator zurück, zählt das Passwort sofort.
 - **Niemand wird ausgesperrt:** Ein Konto ohne Passwort und ohne zählenden Faktor
   (Anmeldung mit Microsoft) meldet sich neu an und hat dann 5 Minuten
   (sonst 403 `SIGNIN_REQUIRED`). Ist die App weg, schaltet Passwort +

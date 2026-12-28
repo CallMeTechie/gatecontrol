@@ -68,8 +68,8 @@ async function addPasskey(w, body = { password: PW }, by = auth) {
 const ageTotp = (uid, h = 25) => db().prepare("UPDATE users SET totp_confirmed_at = datetime('now', ?) WHERE id = ?").run(`-${h} hours`, uid);
 const agePasskey = (id, h = 25) => db().prepare("UPDATE admin_passkeys SET created_at = datetime('now', ?) WHERE id = ?").run(`-${h} hours`, id);
 
-async function confirmWith(w, make) {
-  const b = (await w.post('/profile/confirm/begin').expect(200)).body.data;
+async function confirmWith(w, make, path = '/profile/2fa/setup', { method = 'POST', level } = {}) {
+  const b = (await w.post('/profile/confirm/begin', { for: { method, path: '/api/v1' + path }, level }).expect(200)).body.data;
   return w.post('/profile/confirm/finish', { id: b.id, ...(await make(b)) });
 }
 const events = (type) => db().prepare('SELECT * FROM activity_log WHERE event_type = ?').all(type);
@@ -140,6 +140,14 @@ test('password, 2FA code and passkey confirm; the token is for one request of th
   const other = await signIn('admin', PW);
   await other.post('/profile/2fa/setup', {}, { token: t1 }).expect(403);
   await w.post('/profile/2fa/setup', {}, { token: t1 }).expect(403); // spent by that try
+  // … nor for another request, whatever was asked for
+  const wrong = (await confirmWith(w, () => ({ password: PW }))).body.data.token;
+  await w.post('/users', { username: 'neu', role: 'admin', password: 'Neues!Pass123' }, { token: wrong }).expect(403);
+  await w.post('/profile/confirm/begin', { for: { method: 'POST', path: '//x' } }).expect(400);
+  await w.post('/profile/confirm/begin').expect(400);
+  // the ticket of one session is nothing in another
+  const tk = (await w.post('/profile/confirm/begin', { for: { method: 'POST', path: '/api/v1/profile/2fa/setup' } }).expect(200)).body.data;
+  assert.equal((await other.post('/profile/confirm/finish', { id: tk.id, password: PW }).expect(400)).body.code, 'REAUTH_EXPIRED');
   const t2 = (await confirmWith(w, () => ({ password: PW }))).body.data.token;
   const secret = (await w.post('/profile/2fa/setup', {}, { token: t2 }).expect(200)).body.data.secret;
   await w.post('/profile/passkeys/register/options', {}, { token: t2 }).expect(403);
@@ -147,36 +155,44 @@ test('password, 2FA code and passkey confirm; the token is for one request of th
   forgetCodes();
   ageTotp(uid);
 
-  const t3 = (await confirmWith(w, () => ({ code: totp(secret) }))).body.data.token;
+  const t3 = (await confirmWith(w, () => ({ code: totp(secret) }), '/profile/passkeys/register/options')).body.data.token;
   const o = (await w.post('/profile/passkeys/register/options', {}, { token: t3 }).expect(200)).body.data;
   const { response, credential } = auth.create(o);
   const pk = (await w.post('/profile/passkeys/register', { name: 'A', response }).expect(200)).body.data;
   agePasskey(pk.id);
 
-  const r4 = await confirmWith(w, (b) => ({ passkey: auth.get(b.passkeyOptions, credential) }));
+  const r4 = await confirmWith(w, (b) => ({ passkey: auth.get(b.passkeyOptions, credential) }), `/profile/passkeys/${pk.id}/delete`);
   assert.equal(r4.status, 200);
   await w.post(`/profile/passkeys/${pk.id}/delete`, {}, { token: r4.body.data.token }).expect(200);
 });
 
-test('five wrong confirmations lock, over all ways together', async () => {
+test('five wrong confirmations lock this session, over all ways together — not the person elsewhere', async () => {
   const w = me();
+  const own = await signIn('admin', PW);
   await w.post('/profile/2fa/setup', { password: 'a' }).expect(400);
   await w.put('/settings/password', { current_password: 'b', new_password: 'Other!Pass123' }).expect(400);
   await w.put('/settings/profile', { email: 'x@example.com', confirm: { password: 'c' } }).expect(400);
   await confirmWith(w, () => ({ password: 'd' }));
-  await w.delete(`/users/${adminId()}/2fa`, {}).expect(400);
   await w.post('/profile/passkeys/register/options', { password: 'e' }).expect(400);
-  const r = await w.post('/profile/2fa/setup', { password: PW }).expect(429);
-  assert.equal(r.body.code, 'REAUTH_LOCKED');
+  assert.equal((await w.post('/profile/2fa/setup', { password: PW }).expect(429)).body.code, 'REAUTH_LOCKED');
   assert.ok(events('security_confirm_failed').length >= 4);
   assert.ok(!JSON.stringify(events('security_confirm_failed')).includes(PW));
+  // the person changes the password in the own session — and the other one is signed out
+  await own.put('/settings/password', { current_password: PW, new_password: 'Other!Pass123' }).expect(200);
+  await w.get('/ping').expect(401);
+});
+
+test('over all sessions together an account takes 20 wrong ones', () => {
+  const id = adminId();
+  for (let s = 0; s < 4; s++) for (let i = 0; i < 5; i++) { assert.equal(reauth.mayTry(id, 's' + s), true); reauth.failed(id, 's' + s); }
+  assert.equal(reauth.mayTry(id, 'neu'), false);
 });
 
 test('password change: the current one is checked first; a weak new one or an empty field is no failed try', async () => {
   const w = me();
   const change = (current_password, new_password) => w.put('/settings/password', { current_password, new_password });
   for (let i = 0; i < 6; i++) { await change(PW, 'x').expect(400); await change('', 'Other!Pass123').expect(400); await change(PW).expect(400); }
-  assert.equal(reauth.mayTry(adminId()), true);
+  assert.equal(db().prepare("SELECT COUNT(*) AS n FROM activity_log WHERE event_type = 'security_confirm_failed'").get().n, 0);
   // with a weak new one a wrong password counts all the same, also several at once
   const r = await Promise.all(Array.from({ length: 7 }, () => change('wrong', 'x')));
   assert.deepEqual(r.map((x) => x.status).sort(), [400, 400, 400, 400, 400, 429, 429]);
@@ -233,10 +249,10 @@ test('a new factor counts only after the waiting time; until then the password o
   c = await pk.beginAuthentication();
   assert.equal((await reauth.check({ id: uid }, c.challenge, { passkey: auth.get(c.options, a.credential) })).method, 'passkey');
 
-  // replaced: the waiting time starts again
+  // removed by another administrator and replaced: the waiting time of the new one starts again
   await w.post('/profile/2fa/disable', { password: PW, code: (forgetCodes(), totp(secret)) }).expect(200);
   await enable2fa(w);
-  await w.post(`/profile/passkeys/${a.id}/delete`, { password: PW }).expect(200);
+  require('../src/services/adminPasskeys').remove(uid, a.id, null, { byAdmin: true });
   assert.deepEqual([m().passkey, m().totp, m().password], [false, false, true]);
 });
 
@@ -259,7 +275,111 @@ test('lost phone: a recovery code instead of the app code switches 2FA off, then
   await w.post('/profile/2fa/disable', { password: 'wrong', code: codes[0] }).expect(400);
   assert.equal((await w.post('/profile/2fa/disable', { password: PW, code: 'AAAAA-AAAAA' }).expect(400)).body.code, 'CODE_INVALID');
   await w.post('/profile/2fa/disable', { password: PW, code: codes[0] }).expect(200);
+  // the own account goes on with the password at once …
+  assert.equal(reauth.accountMethods(adminId()).password, true);
+  await signIn('admin', PW);
+  await w.put('/settings/profile', { email: 'ich@example.com', confirm: { password: PW } }).expect(200);
+  // … strong actions only after the waiting time
+  const m = reauth.methodsFor(adminId());
+  assert.deepEqual([m.password, m.held, m.none], [false, true, true]);
+  assert.equal((await reauth.check({ id: adminId() }, null, { password: PW })).reason, 'held');
+  db().prepare("UPDATE users SET factor_removed_at = datetime('now', '-25 hours') WHERE id = ?").run(adminId());
   assert.deepEqual(reauth.methodsFor(adminId()), { passkey: false, totp: false, password: true });
+});
+
+// ─── The stronger factor cannot be stripped off with the password ───────
+
+test('with a factor that counts the password alone makes no recovery codes and hands out no administrator', async () => {
+  const w = me();
+  const uid = adminId();
+  const { secret, codes } = await enable2fa(w);
+  // not yet counting: the password does
+  await w.post('/profile/2fa/recovery-codes', { password: PW }).expect(200);
+  ageTotp(uid);
+  const no = await w.post('/profile/2fa/recovery-codes', { password: PW }).expect(400);
+  assert.equal(no.body.code, 'FACTOR_NEEDED');
+  const asked = await w.post('/profile/2fa/recovery-codes').expect(403);
+  assert.deepEqual([asked.body.level, asked.body.methods.password, asked.body.methods.totp], ['strong', false, true]);
+  assert.equal((await w.post('/profile/2fa/disable', { password: PW, code: codes[0] }).expect(400)).body.code, 'CODE_INVALID', 'replaced above');
+  reauth._resetForTest();
+  const admin = { username: 'neu', role: 'admin', password: 'Neues!Pass123' };
+  assert.equal((await w.post('/users', { ...admin, confirm: { password: PW } }).expect(400)).body.code, 'FACTOR_NEEDED');
+  // a token of the weaker question (level left out) does not do either
+  const weak = (await confirmWith(w, () => ({ password: PW }), '/users')).body.data.token;
+  assert.equal((await w.post('/users', admin, { token: weak }).expect(403)).body.code, 'REAUTH_REQUIRED');
+  forgetCodes();
+  await w.post('/users', { ...admin, confirm: { code: totp(secret) } }).expect(201);
+  forgetCodes();
+  await w.post('/profile/2fa/recovery-codes', { confirm: { code: totp(secret) } }).expect(200);
+});
+
+test('the own last factor removed: the password alone neither opens strong actions nor makes an administrator', async () => {
+  const w = me();
+  const uid = adminId();
+  const a = await addPasskey(w);
+  agePasskey(a.id);
+  const b = await addPasskey(w, { password: PW }, new SoftAuthenticator());
+  agePasskey(b.id);
+  await w.post(`/profile/passkeys/${b.id}/delete`, { password: PW }).expect(200);
+  assert.equal(reauth.methodsFor(uid).passkey, true, 'one is left: nothing changes');
+  await w.post(`/profile/passkeys/${a.id}/delete`, { password: PW }).expect(200);
+  assert.equal(reauth.methodsFor(uid).held, true);
+  const r = await w.post('/users', { username: 'neu', role: 'admin', password: 'Neues!Pass123', confirm: { password: PW } }).expect(403);
+  assert.equal(r.body.code, 'FACTOR_REMOVED');
+  // a new factor right away does not shorten it
+  await enable2fa(w);
+  assert.equal(reauth.methodsFor(uid).held, true);
+  // the user list says nothing of it
+  assert.ok(!('factor_removed_at' in (await w.get('/users').expect(200)).body.users[0]));
+  // removing a factor that never counted starts nothing
+  db().prepare('UPDATE users SET factor_removed_at = NULL WHERE id = ?').run(uid);
+  const c = await addPasskey(w);
+  await w.post(`/profile/passkeys/${c.id}/delete`, { password: PW }).expect(200);
+  assert.equal(reauth.methodsFor(uid).password, true);
+});
+
+// ─── More ways to an administrator ──────────────────────────────────────
+
+test('restoring a backup: administrator session and confirmation, no API token', async () => {
+  const w = me();
+  const file = Buffer.from('{}');
+  const send = (h = {}) => { const r = agent.post('/api/v1/settings/restore').set('X-CSRF-Token', csrf); for (const [k, v] of Object.entries(h)) r.set(k, v); return r.attach('backup', file, 'b.json'); };
+  assert.equal((await send().expect(403)).body.code, 'REAUTH_REQUIRED');
+  const other = (await confirmWith(w, () => ({ password: PW }), '/settings/restore/preview')).body.data.token;
+  await send({ 'X-GC-Confirm': other }).expect(403);
+  const t = (await confirmWith(w, () => ({ password: PW }), '/settings/restore', { level: 'admin' })).body.data.token;
+  assert.ok([400, 500].includes((await send({ 'X-GC-Confirm': t })).status), 'confirmed: now the file itself is refused');
+  const api = require('../src/services/tokens').create({ name: 'voll', scopes: ['full-access'], userId: adminId() }, '127.0.0.1').rawToken;
+  for (const p of ['/settings/restore', '/settings/RESTORE/', '/settings/restore/preview', '/settings/backup']) {
+    const r = await supertest(app)[p.endsWith('backup') ? 'get' : 'post']('/api/v1' + p).set('Authorization', 'Bearer ' + api);
+    assert.equal(r.status, 403, p);
+  }
+});
+
+test('directory connection, switching an administrator on, full access: each asks', async () => {
+  const w = me();
+  const c = { confirm: { password: PW } };
+  const need = async (r) => { const x = await r; assert.equal(x.status, 403, x.req.path); assert.equal(x.body.code, 'REAUTH_REQUIRED', x.req.path); };
+  await need(w.post('/directories', { kind: 'ldap', name: 'x' }));
+  await need(w.patch('/directories/1', { enabled: true }));
+  await need(w.post('/directories/1/conflicts/1/merge'));
+
+  const id = (await w.post('/users', { username: 'aus', role: 'admin', password: 'Aus!Pass12345', ...c }).expect(201)).body.user.id;
+  await w.put(`/users/${id}/toggle`).expect(200);
+  await need(w.put(`/users/${id}/toggle`));
+  assert.equal(db().prepare('SELECT enabled FROM users WHERE id = ?').get(id).enabled, 0);
+  await w.put(`/users/${id}/toggle`, c).expect(200);
+
+  const full = { name: 'voll', scopes: ['full-access'] };
+  await need(w.post('/tokens', full));
+  await need(w.post(`/users/${adminId()}/tokens`, full));
+  await need(w.post('/enrollment', { ...full, kind: 'token', userId: adminId() }));
+  const small = (await w.post('/tokens', { name: 'klein', scopes: ['read-only'] }).expect(201)).body.details.id;
+  await need(w.patch(`/tokens/${small}`, { scopes: ['full-access'] }));
+  await w.patch(`/tokens/${small}`, { scopes: ['full-access'], expires_at: new Date(Date.now() + 86400000).toISOString(), ...c }).expect(200);
+  await w.patch(`/tokens/${small}`, { name: 'umbenannt', scopes: ['full-access'] }).expect(200);
+  await need(w.patch(`/tokens/${small}`, { expires_at: null }));
+  await w.post('/tokens', { ...full, ...c }).expect(201);
 });
 
 test('forced 2FA: the confirmation is reachable before the setup', async () => {

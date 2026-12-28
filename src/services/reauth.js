@@ -17,9 +17,18 @@
 //   finish(id, user, purpose, body)         → { method } | { code: 'expired' | 'failed' | 'locked', why, reason? }
 //   verifyDirect(user, body)                password or code without a ticket (2) → the same answer
 //   verifyLocalPassword(user, password)      the stored password, before it is replaced
-//   grant(user, sid) / takeGrant(...)       a single-use proof of a confirmation for one request of that session
+//   grant(user, sid, target, method) / takeGrant(...)       a single-use proof of a confirmation for one request of that session
 //
-// Failures count together: 5 in 10 minutes. Tickets and grants live in this process, not in the session: taking one
+//   admin level ({ admin: true })           a change that can hand out an administrator (new administrator, role, password
+//                                           of others, restore of a backup, directory, full-access token …): with a
+//                                           factor that counts the password alone is not enough (2)
+//
+// Removing the own last factor that counts (noteRemoval, users.factor_removed_at) starts the waiting time for the
+// password as well: strong actions (1) and the admin level take it alone only after FACTOR_WAIT_MS. The own account
+// goes on, signing in too. A reset by ANOTHER administrator (clearRemoval) counts at once.
+//
+// Failures: 5 in 10 minutes per browser session (`sid`) and 20 per account — a session in wrong hands does not lock the
+// person out of the others. Tickets and grants live in this process, not in the session: taking one
 // out of the map is one step, so two requests at once can never both use it. Gone after a restart.
 
 const crypto = require('node:crypto');
@@ -27,13 +36,16 @@ const argon2 = require('argon2');
 const logger = require('../utils/logger');
 
 const TTL_MS = 2 * 60 * 1000;
-const FAIL_MAX = 5;
+const FAIL_MAX = 5;            // per account and session
+const FAIL_MAX_ACCOUNT = 20;   // per account, over all sessions
 const FAIL_WINDOW_MS = 10 * 60 * 1000;
 const MAX_TICKETS = 500;
 const FACTOR_WAIT_MS = 24 * 60 * 60 * 1000;
-const fails = new Map();   // user id → [ms]
-const tickets = new Map(); // id → { userId, purpose, challenge, any, at }
-const grants = new Map();  // token → { userId, sid, at }
+const fails = new Map();   // user id → [{ at, sid }]
+const tickets = new Map(); // id → { userId, purpose, challenge, any, admin, target, at }
+const grants = new Map();  // token → { userId, sid, target, method, at }
+
+function db() { return require('../db/connection').getDb(); }
 
 // ─── Factors and their waiting time ───
 
@@ -67,13 +79,36 @@ function split(userId) {
   // the factors that would be asked for first, but do not count yet
   const fresh = passkey ? [] : [...f.passkeys, ...(f.totp !== null && !totp ? [f.totp] : [])];
   const waiting = fresh.length ? new Date(Math.min(...fresh.map(sqlMs)) + FACTOR_WAIT_MS).toISOString() : null;
-  return { passkey, totp, waiting };
+  return { passkey, totp, waiting, held: passkey || totp ? null : heldUntil(userId) };
 }
+
+/** Does this person have a factor that counts? */
+function hasFactor(userId) { const s = split(userId); return s.passkey || s.totp; }
+
+// ─── The own last factor removed ───
+
+/** ISO time until which the password alone does not do for strong actions, or null. */
+function heldUntil(userId) {
+  const r = db().prepare('SELECT factor_removed_at FROM users WHERE id = ?').get(userId);
+  const end = r && r.factor_removed_at ? sqlMs(r.factor_removed_at) + FACTOR_WAIT_MS : 0;
+  return end > Date.now() ? new Date(end).toISOString() : null;
+}
+
+/** Run `remove` (a person removes an own factor); was it the last one that counted, the waiting time starts. */
+function noteRemoval(userId, remove) {
+  const before = hasFactor(userId);
+  const r = remove();
+  if (before && !hasFactor(userId)) db().prepare("UPDATE users SET factor_removed_at = datetime('now') WHERE id = ?").run(userId);
+  return r;
+}
+
+/** Another administrator reset a factor: the password counts at once. */
+function clearRemoval(userId) { db().prepare('UPDATE users SET factor_removed_at = NULL WHERE id = ?').run(userId); }
 
 // ─── The password: of this server, or of the company directory ───
 
 function account(userId) {
-  return require('../db/connection').getDb().prepare('SELECT * FROM users WHERE id = ? AND enabled = 1').get(userId) || null;
+  return db().prepare('SELECT * FROM users WHERE id = ? AND enabled = 1').get(userId) || null;
 }
 
 /** 'directory' (LDAP / Active Directory checks it) | 'local' | null (no password to ask for). */
@@ -101,31 +136,43 @@ async function checkPassword(u, password) {
 /**
  * (1) Which confirmation this person gives: passkey > 2FA code > password (only without both). `waiting` (ISO time):
  * a newer factor counts from then on. `none`: nothing to confirm with (a company account without a password here).
+ * `held`: the own last factor was removed a moment ago, the password counts again from `waiting` on (also `none`).
  */
 function methodsFor(userId) {
   const s = split(userId);
   const out = { passkey: s.passkey, totp: s.totp, password: !s.passkey && !s.totp };
   if (s.waiting) out.waiting = s.waiting;
+  if (s.held) return { ...out, password: false, none: true, held: true, waiting: s.held };
   if (out.password) { const u = account(userId); if (u && !passwordKind(u)) out.none = true; }
   return out;
 }
 
-/** (2) Everything this person can confirm a change of the sign-in with. */
-function accountMethods(userId) {
+/**
+ * (2) Everything this person can confirm a change of the sign-in with. strong: with a factor that counts, only that.
+ * admin: the same, and the password alone not right after the own last factor was removed (`held`).
+ */
+function accountMethods(userId, { strong = false, admin = false } = {}) {
   const s = split(userId);
   const u = account(userId);
   const out = { passkey: s.passkey, totp: s.totp, password: !!(u && passwordKind(u)) };
+  if ((strong || admin) && (s.passkey || s.totp)) out.password = false;
   if (s.waiting) out.waiting = s.waiting;
+  if (admin && s.held) return { ...out, password: false, held: true, waiting: s.held };
   if (!out.passkey && !out.totp && !out.password) out.none = true;
   return out;
 }
 
-function mayTry(userId, now = Date.now()) {
-  const list = (fails.get(userId) || []).filter((t) => now - t < FAIL_WINDOW_MS);
+/** sid: the browser session that tries; without one all such tries count as one session. */
+function mayTry(userId, sid = null, now = Date.now()) {
+  const list = (fails.get(userId) || []).filter((f) => now - f.at < FAIL_WINDOW_MS);
   fails.set(userId, list);
-  return list.length < FAIL_MAX;
+  return list.length < FAIL_MAX_ACCOUNT && list.filter((f) => f.sid === sid).length < FAIL_MAX;
 }
-function failed(userId) { fails.set(userId, [...(fails.get(userId) || []), Date.now()]); }
+function failed(userId, sid = null) {
+  const f = { at: Date.now(), sid };
+  fails.set(userId, [...(fails.get(userId) || []), f]);
+  return f;
+}
 
 const no = (why, reason) => ({ code: 'failed', why, ...(reason ? { reason } : {}) });
 
@@ -152,67 +199,73 @@ async function check(u, challenge, body) {
   const m = methodsFor(u.id);
   if (m.passkey) return byPasskey(u, challenge, b);
   if (m.totp) return byCode(u, b);
+  if (m.held) return no('last factor removed too recently', 'held');
   if (m.none) return no('nothing to confirm with', 'no_method');
   const full = account(u.id);
   return full ? byPassword(full, b) : no('no such account');
 }
 
 /** (2) Any one of them: what was sent is checked, each only when it counts for this account. */
-async function checkAny(u, challenge, body) {
+async function checkAny(u, challenge, body, level) {
   const b = body && typeof body === 'object' ? body : {};
-  const m = accountMethods(u.id);
+  const m = accountMethods(u.id, level);
   if (m.none) return no('nothing to confirm with', 'no_method');
   if (b.passkey) return m.passkey ? byPasskey(u, challenge, b) : no('passkey does not count yet', 'waiting');
   if (b.code) return m.totp ? byCode(u, b) : no('2FA does not count yet', 'waiting');
-  return m.password ? byPassword(u, b) : no('password not possible');
+  if (m.held) return no('last factor removed too recently', 'held');
+  return m.password ? byPassword(u, b) : no('password not enough', 'factor_needed');
 }
 
 /** Counted before it is known: tries at the same time cannot get past the limit. */
-async function counted(userId, fn) {
-  if (!mayTry(userId)) return { code: 'locked', why: 'too many failed confirmations' };
+async function counted(userId, sid, fn) {
+  if (!mayTry(userId, sid)) return { code: 'locked', why: 'too many failed confirmations' };
   const u = account(userId);
   if (!u) return no('no such account');
-  failed(userId);
+  const f = failed(userId, sid);
   const r = await fn(u);
   // nothing typed is no try
-  if (r.method || r.reason === 'empty') fails.set(userId, (fails.get(userId) || []).slice(0, -1));
+  if (r.method || r.reason === 'empty') fails.set(userId, (fails.get(userId) || []).filter((x) => x !== f));
   else logger.warn({ userId, why: r.why }, 'confirmation failed');
   return r;
 }
 
 // ─── Tickets ───
 
-/** purpose: any string; finish() takes exactly the same one. any: (2) instead of (1). */
-async function begin(userId, purpose, { any = false } = {}) {
-  const m = any ? accountMethods(userId) : methodsFor(userId);
+/**
+ * purpose: any string; finish() takes exactly the same one. any: (2) instead of (1), with its level (strong / admin);
+ * target: what a grant of it is for (handed back by finish).
+ */
+async function begin(userId, purpose, { any = false, strong = false, admin = false, target = null } = {}) {
+  const m = any ? accountMethods(userId, { strong, admin }) : methodsFor(userId);
   const methods = any ? m : { ...m, totp: m.totp && !m.passkey }; // (1): the one that is asked for
   const c = methods.passkey ? await require('./adminPasskeys').beginAuthentication() : null;
   const now = Date.now();
   for (const [id, t] of tickets) if (now - t.at > TTL_MS || (t.userId === userId && t.purpose === purpose)) tickets.delete(id);
   while (tickets.size >= MAX_TICKETS) tickets.delete(tickets.keys().next().value);
   const id = crypto.randomBytes(24).toString('hex');
-  tickets.set(id, { userId, purpose, challenge: c ? c.challenge : null, any, at: now });
+  tickets.set(id, { userId, purpose, challenge: c ? c.challenge : null, any, strong, admin, target, at: now });
   return { id, methods, ...(c ? { passkeyOptions: c.options } : {}) };
 }
 
-async function finish(id, userId, purpose, body) {
+async function finish(id, userId, purpose, body, { sid = null } = {}) {
   const t = typeof id === 'string' ? tickets.get(id) : null;
   tickets.delete(id); // single use, also on failure
-  if (!mayTry(userId)) return { code: 'locked', why: 'too many failed confirmations' };
+  if (!mayTry(userId, sid)) return { code: 'locked', why: 'too many failed confirmations' };
   if (!t || t.userId !== userId || t.purpose !== purpose || Date.now() - t.at > TTL_MS) return { code: 'expired', why: 'no confirmation begun for this' };
-  return counted(userId, (u) => (t.any ? checkAny(u, t.challenge, body) : check(u, t.challenge, body)));
+  const r = await counted(userId, sid, (u) => (t.any ? checkAny(u, t.challenge, body, t) : check(u, t.challenge, body)));
+  return r.method && t.target ? { ...r, target: t.target } : r;
 }
 
 /** (2) with a password or a code only; a passkey needs a ticket (its challenge). */
-function verifyDirect(userId, body) {
+function verifyDirect(userId, body, { sid = null, strong = false, admin = false } = {}) {
   const b = body && typeof body === 'object' ? body : {};
-  return counted(userId, (u) => checkAny(u, null, { password: b.password, code: b.code }));
+  return counted(userId, sid, (u) => checkAny(u, null, { password: b.password, code: b.code }, { strong, admin }));
 }
 
 /** The password stored on this server only (before it is replaced); an empty input fails, but does not count. */
-function verifyLocalPassword(userId, password) {
+function verifyLocalPassword(userId, password, { sid = null } = {}) {
   const pw = typeof password === 'string' ? password : '';
-  return counted(userId, async (u) => {
+  return counted(userId, sid, async (u) => {
     let ok = false;
     try { ok = await argon2.verify(u.password_hash, pw); } catch { ok = false; }
     if (ok) return { method: 'password' };
@@ -222,25 +275,26 @@ function verifyLocalPassword(userId, password) {
 
 // ─── Grants ───
 
-/** After a confirmation: the proof for the one request it was given for, only in the same browser session. */
-function grant(userId, sid) {
+/** After a confirmation: the proof for the one request (`target`) it was given for, only in the same browser session. */
+function grant(userId, sid, target, method) {
   const now = Date.now();
   for (const [k, g] of grants) if (now - g.at > TTL_MS) grants.delete(k);
   while (grants.size >= MAX_TICKETS) grants.delete(grants.keys().next().value);
   const token = crypto.randomBytes(24).toString('hex');
-  grants.set(token, { userId, sid, at: now });
+  grants.set(token, { userId, sid, target, method, at: now });
   return token;
 }
 
-function takeGrant(token, userId, sid) {
+/** → the method it was confirmed with, or null. Used up by the first try, also a wrong one. */
+function takeGrant(token, userId, sid, target) {
   const g = typeof token === 'string' ? grants.get(token) : null;
-  if (!g) return false;
+  if (!g) return null;
   grants.delete(token);
-  return g.userId === userId && !!sid && g.sid === sid && Date.now() - g.at <= TTL_MS;
+  return g.userId === userId && !!sid && g.sid === sid && !!target && g.target === target && Date.now() - g.at <= TTL_MS ? g.method : null;
 }
 
 module.exports = {
-  methodsFor, accountMethods, mayTry, failed, check, begin, finish, verifyDirect, verifyLocalPassword, grant, takeGrant,
-  TTL_MS, FAIL_MAX, FACTOR_WAIT_MS,
+  methodsFor, accountMethods, hasFactor, noteRemoval, clearRemoval, mayTry, failed, check, begin, finish, verifyDirect, verifyLocalPassword, grant, takeGrant,
+  TTL_MS, FAIL_MAX, FAIL_MAX_ACCOUNT, FACTOR_WAIT_MS,
   _resetForTest: () => { if (process.env.NODE_ENV === 'test') { fails.clear(); tickets.clear(); grants.clear(); } },
 };

@@ -208,13 +208,15 @@ async function finishRegistration(userId, { response, expectedChallenge, name, i
 
 /**
  * Delete one of the user's own passkeys. Removing the last one is fine:
- * password (+ TOTP) login always stays available.
+ * password (+ TOTP) login always stays available. byAdmin: another administrator removes it (the password counts at
+ * once); else the own last factor starts the waiting time of services/reauth.js.
  */
-function remove(userId, passkeyId, ip) {
+function remove(userId, passkeyId, ip, { byAdmin = false } = {}) {
   const db = getDb();
   const row = db.prepare('SELECT id, name FROM admin_passkeys WHERE id = ? AND user_id = ?').get(passkeyId, userId);
   if (!row) throw err('NOT_FOUND', 'Passkey not found');
-  db.prepare('DELETE FROM admin_passkeys WHERE id = ? AND user_id = ?').run(passkeyId, userId);
+  const drop = () => db.prepare('DELETE FROM admin_passkeys WHERE id = ? AND user_id = ?').run(passkeyId, userId);
+  if (byAdmin) { drop(); require('./reauth').clearRemoval(userId); } else require('./reauth').noteRemoval(userId, drop);
   const user = db.prepare('SELECT username FROM users WHERE id = ?').get(userId);
   activity.log('passkey_removed', `Passkey "${row.name}" removed for user "${user ? user.username : userId}"`, {
     source: 'admin', ipAddress: ip, severity: 'warning', details: { userId, passkeyId: row.id },

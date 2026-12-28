@@ -186,7 +186,7 @@ describe('client enrollment — token codes (wizard, scripts, Windows)', () => {
   const issueToken = (body) => issue({ kind: 'token', ...body });
 
   it('a token code carries any scope, including full-access, and mints on redeem', async () => {
-    const res = await issueToken({ name: 'Home Assistant', scopes: ['full-access'], userId: 1 });
+    const res = await issueToken({ name: 'Home Assistant', scopes: ['full-access'], userId: 1, confirm: { password: 'TestPass123!' } });
     assert.equal(res.status, 201, JSON.stringify(res.body));
     assert.deepEqual(res.body.scopes, ['full-access']);
     assert.match(res.body.link, /^gatecontrol:\/\/enroll\?/);
@@ -238,7 +238,7 @@ describe('client enrollment — token codes (wizard, scripts, Windows)', () => {
 
   it('role user cannot receive admin scopes through a code', async () => {
     const u = await users.create({ username: 'enroll-token-user', role: 'user', password: 'Secret123!x' });
-    const res = await issueToken({ name: 'x', scopes: ['full-access'], userId: u.id });
+    const res = await issueToken({ name: 'x', scopes: ['full-access'], userId: u.id, confirm: { password: 'TestPass123!' } });
     assert.equal(res.status, 400);
   });
 

@@ -45,7 +45,8 @@ Server liegt und **den Tresor nie verlässt**:
    **2FA-App**. (Wer weder Passkey noch 2FA hat, bestätigt mit dem Passwort –
    richte besser eines von beiden ein.) Ein neuer Passkey oder eine neue 2FA
    zählt hier erst **24 Stunden** nach dem Einrichten; bis dahin bestätigst du
-   wie bisher.
+   wie bisher. Entfernst du selbst deinen letzten Passkey bzw. deine 2FA, genügt
+   das Passwort hier ebenfalls erst nach 24 Stunden.
 6. **Alles steht im Protokoll.** Jede Sitzung steht im Aktivitätslog
    („SSH-Sitzung auf Gateway … gestartet/beendet“), alle Administratoren
    bekommen eine Benachrichtigung. Ist ein Aufzeichnungs-Laufwerk eingerichtet,

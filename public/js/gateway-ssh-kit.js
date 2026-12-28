@@ -23,7 +23,7 @@
 
   const USER_RE = /^[a-z_][a-z0-9_.-]{0,31}\$?$/i;
   const ERRORS = ['invalid', 'not_found', 'forbidden', 'not_allowed', 'no_key', 'no_rotation', 'rotation_running', 'unreadable', 'not_capable', 'image_outdated',
-    'user_required', 'switched_off', 'key_unreadable', 'no_address', 'session_open', 'limit', 'reauth_failed', 'reauth_expired', 'reauth_locked', 'reauth_waiting', 'reauth_no_method', 'reauth_unavailable',
+    'user_required', 'switched_off', 'key_unreadable', 'no_address', 'session_open', 'limit', 'reauth_failed', 'reauth_expired', 'reauth_locked', 'reauth_waiting', 'reauth_no_method', 'reauth_unavailable', 'reauth_held',
     'rate_limited', 'not_manual', 'auth_failed', 'password_auth_off', 'host_key_unpinned', 'host_key_mismatch', 'host_key_rejected', 'unreachable',
     'timeout', 'write_failed', 'key_test_failed', 'network', 'passkey_cancelled', 'passkey_unsupported'];
   const USAGE_TONE = { confirmed: 'green', waiting: 'amber', old: 'amber', offline: 'grey', manual: 'blue', update: 'grey', line_present: 'red',

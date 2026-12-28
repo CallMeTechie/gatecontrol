@@ -204,7 +204,7 @@
         var hint = j.methods && j.methods.waiting
           ? T('confirm_waiting').replace('{{time}}', new Date(j.methods.waiting).toLocaleString(document.documentElement.lang || undefined, { dateStyle: 'short', timeStyle: 'short' }))
           : (method === 'password' ? T('confirm_password_hint') : '');
-        if (j.methods && j.methods.none) { showErr('reauth_no_method'); return; }
+        if (j.methods && j.methods.none) { showErr(j.methods.held ? 'reauth_held' : 'reauth_no_method'); return; }
         var p = document.createElement('p');
         p.className = 'rdp-em-text';
         p.textContent = T('confirm_' + method);

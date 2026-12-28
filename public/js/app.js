@@ -70,7 +70,7 @@ async function fetchConfirmed(url, init) {
   let body = null;
   try { body = await res.clone().json(); } catch { return res; }
   if (!body || body.code !== 'REAUTH_REQUIRED') return res;
-  const token = await window.GCConfirm.ask();
+  const token = await window.GCConfirm.ask({ method: init.method, path: url, level: body.level });
   if (!token) return res;
   return fetch(url, { ...init, headers: { ...init.headers, 'X-CSRF-Token': window.GC.csrfToken, 'X-GC-Confirm': token } });
 }

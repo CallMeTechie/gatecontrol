@@ -78,7 +78,7 @@ router.put('/password', async (req, res) => {
 
     // First the lock and the stored password, whatever else was sent; wrong passwords count with every other
     // confirmation (services/reauth.js), an empty field or a right password with a weak new one does not.
-    const checked = await reauth.verifyLocalPassword(user.id, current_password);
+    const checked = await reauth.verifyLocalPassword(user.id, current_password, { sid: req.sessionID });
     if (!checked.method) {
       if (checked.code === 'locked') return refuse(req, res, checked);
       return res.status(400).json({ ok: false, error: req.t(checked.reason === 'empty' ? 'error.settings.password_required' : 'error.settings.password_incorrect') });

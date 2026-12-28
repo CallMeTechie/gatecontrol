@@ -337,7 +337,7 @@ describe('a large backup is restored within the limits (scaled down)', () => {
 
   it('POST /restore with the JSON file: the plugin data comes back, the upload is removed', async () => {
     fs.rmSync(path.join(constants.filesDir('hello'), 'big'), { recursive: true, force: true });
-    const res = await agent.post('/api/v1/settings/restore').set('X-CSRF-Token', csrf).attach('backup', file);
+    const res = await agent.post('/api/v1/settings/restore').set('X-CSRF-Token', csrf).set('X-GC-Confirm', await require('./helpers/confirm').confirmToken(agent, csrf, 'POST', '/api/v1/settings/restore')).attach('backup', file);
     assert.equal(res.status, 200, JSON.stringify(res.body));
     assert.equal(res.body.restored.plugins, 1, JSON.stringify(res.body.restored.plugins_skipped));
     for (const [rel, h] of bigHashes) assert.equal(sha(fs.readFileSync(path.join(constants.filesDir('hello'), rel))), h, rel);
@@ -366,7 +366,7 @@ describe('a large backup is restored within the limits (scaled down)', () => {
     assert.equal(res.body.summary.plugins, 1);
     assert.deepEqual(res.body.summary.plugins_incomplete, []);
     fs.rmSync(path.join(constants.filesDir('hello'), 'big'), { recursive: true, force: true });
-    res = await agent.post('/api/v1/settings/restore').set('X-CSRF-Token', csrf).field('passphrase', PASS).attach('backup', arch);
+    res = await agent.post('/api/v1/settings/restore').set('X-CSRF-Token', csrf).set('X-GC-Confirm', await require('./helpers/confirm').confirmToken(agent, csrf, 'POST', '/api/v1/settings/restore')).field('passphrase', PASS).attach('backup', arch);
     assert.equal(res.status, 200, JSON.stringify(res.body));
     assert.equal(res.body.restored.plugins, 1);
     for (const [rel, h] of bigHashes) assert.equal(sha(fs.readFileSync(path.join(constants.filesDir('hello'), rel))), h, rel);
