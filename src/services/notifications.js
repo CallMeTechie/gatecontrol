@@ -59,6 +59,9 @@ const CATALOGUE = [
     { id: 'peer_lifecycle', types: ['peer_created', 'peer_deleted'] },
     { id: 'peer_expired', types: ['peer_expired'] },
     { id: 'gateway_state', types: ['gateway_down', 'gateway_alive', 'gateway_offline', 'gateway_recovered'] },
+    // A gateway keeps going away and coming back (services/gatewayFlap.js): once per episode, and its end.
+    // Meanwhile the row above stays silent unless the gateway stays away.
+    { id: 'gateway_flap', types: ['gateway_flap_warning', 'gateway_flap_ended'] },
   ] },
   { id: 'routes', events: [
     { id: 'route_state', types: ['route_down', 'route_up'], free: true },
@@ -67,12 +70,15 @@ const CATALOGUE = [
   { id: 'system', events: [
     { id: 'system_restart', types: ['system_start', 'wg_restart'] },
     { id: 'backup_restored', types: ['backup_restored'] },
-    // autobackup_incomplete: a backup in which a plugin part is missing (services/autobackup.js)
-    { id: 'backup_problem', types: ['backup_reminder', 'autobackup_failed', 'autobackup_incomplete'] },
+    // autobackup_incomplete: a backup in which a plugin part is missing (services/autobackup.js);
+    // offsite_backup_*: the copy on an external target (services/offsite), once per disturbance
+    { id: 'backup_problem', types: ['backup_reminder', 'autobackup_failed', 'autobackup_incomplete', 'offsite_backup_failed', 'offsite_backup_recovered'] },
+    // Certificates (services/certAlerts.js): not issued / renewed, runs out soon, fine again — once per disturbance
+    { id: 'certificates', types: ['tls_renewal_failed', 'tls_expiring', 'tls_recovered'] },
     { id: 'update', types: ['update_installed', 'update_rolled_back', 'update_failed'], free: true },
     // The self-update of a gateway failed (services/gatewayUpdateReport.js): once per update
     { id: 'gateway_update', types: ['gateway_update_failed'] },
-    { id: 'resources', types: ['resource_alert', 'resource_recovered'] },
+    { id: 'resources', types: ['resource_alert', 'resource_recovered', 'gateway_disk_alert', 'gateway_disk_recovered'] },
     // A storage target (docs/storage-targets.md) has failed for 15 minutes —
     // plugin media wait on this server — and works again.
     { id: 'storage_problem', types: ['storage_target_unreachable', 'storage_target_recovered'] },
@@ -256,7 +262,10 @@ function setEmailTypes(types) {
 
 // Types added to an existing row later: mailed when the row's older type is
 // on (the stored list of an installation predates the new type).
-const LATER_TYPES = { autobackup_incomplete: 'autobackup_failed' };
+const LATER_TYPES = {
+  autobackup_incomplete: 'autobackup_failed', offsite_backup_failed: 'autobackup_failed', offsite_backup_recovered: 'autobackup_failed',
+  gateway_disk_alert: 'resource_alert', gateway_disk_recovered: 'resource_recovered',
+};
 
 function wantsEmail(type) {
   const list = emailTypes();

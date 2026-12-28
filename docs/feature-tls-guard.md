@@ -352,3 +352,18 @@ direkt nach der Zeile mit `"host.create"`.
 - Zertifikatsseite: Kacheln aus `summary`; „Gültig“ enthält ablaufende Zertifikate, „Probleme“ = pausiert + fehlgeschlagen + ablaufend. Link zur Zone: `/routes?domain=<id>&host=<id>`.
 - LAN-Erkennung: Pool-Mitglieder über `GET /api/v1/gateway-pools/:id/members`; die Lizenz (403) ist erst beim ersten Aufruf bekannt und wird im Dialog gemeldet. Übernehmen löscht eine gewählte Vorlage; ist L4 für die Zone nicht erlaubt, wird aus einem Nicht-HTTP-Port ein HTTPS-Eintrag.
 - `tls-ui.js` wird auch auf der Einstellungsseite geladen (Texte für `dns_check` und die Record-Anzeige).
+
+## Mitteilungen (`services/certAlerts.js`)
+
+Alle 5 Minuten wird `listStatus()` mit dem zuletzt Gemeldeten verglichen (Einstellung
+`tls.alert_state`, übersteht Neustarts). Katalogzeile `certificates`, `collapse_key` `tls`:
+
+- `tls_renewal_failed` – pausiert (sofort bei Grund `attempts`; bei `preflight` ohne
+  bisheriges Zertifikat nach 1 h) oder seit 24 h nur Fehlversuche (`max_attempts = 0`).
+- `tls_expiring` – weniger als `EXPIRING_DAYS` übrig.
+- `tls_recovered` – wieder `issued`; `pending` nach „Erneut versuchen“ zählt nicht.
+
+`details`: `{ count, open, items: [{ host, state, reason, code, attempts, days_left, not_after }] }`.
+Ein Prüflauf schreibt je Art einen Eintrag. Je Zertifikat und Störung einmal; der erste Lauf
+merkt sich Vorhandenes still. `open` = gemeldete, noch offene; die Entwarnung kommt erst bei 0.
+`tls_paused` bleibt ein reiner Protokolleintrag.

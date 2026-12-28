@@ -1104,6 +1104,13 @@
     {% call cardHead('st-c-checks', t('st.checks.title'), t('st.checks.desc'), PRO) %}{% endcall %}
     {% set chkOff = not has('email_alerts') %}
     {% if chkOff %}{{ lockNote('email_alerts') }}{% endif %}
+    <div class="stx-box" data-tone="info" id="st-al-suggest" hidden>
+      <p id="st-al-suggest-text"></p>
+      <div class="st-li-actions">
+        <button type="button" class="pgx-btn pgx-btn-sm pgx-btn-pri" id="st-al-suggest-on">{{ t('st.checks.suggest_on') }}</button>
+        <button type="button" class="pgx-btn pgx-btn-sm" id="st-al-suggest-off">{{ t('st.checks.suggest_off') }}</button>
+      </div>
+    </div>
     {{ numRow('st-al-backup', 'al-backup', t('st.checks.backup'), t('st.checks.backup_hint'), t('st.unit.days'), 0, 365, disabled=chkOff) }}
     {{ numRow('st-al-cpu', 'al-cpu', t('st.checks.cpu'), '', '%', 0, 100, disabled=chkOff) }}
     {{ numRow('st-al-ram', 'al-ram', t('st.checks.ram'), '', '%', 0, 100, disabled=chkOff) }}

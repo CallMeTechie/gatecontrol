@@ -175,12 +175,12 @@ const activity = require('./activity');
 const webhook = require('./webhook');
 const liveState = require('./gatewayLiveState');
 
-/** The offline alarm of the health path (activity gateway_down → notifications, webhook). */
+/** The offline alarm of the health path (activity gateway_down → notifications, webhook). late: 'update' | 'flap' */
 function sendDownAlarm(peerId, peerLabel, late) {
   const label = peerLabel || (getDb().prepare('SELECT name FROM peers WHERE id = ?').get(peerId) || {}).name || `peer #${peerId}`;
-  const msg = late ? `Gateway ${label} is offline (did not come back after its update)` : `Gateway ${label} is offline`;
+  const msg = `Gateway ${label} is offline${late === 'flap' ? ' and stays away' : late ? ' (did not come back after its update)' : ''}`;
   activity.log('gateway_down', msg, {
-    source: 'system', severity: 'warn', details: late ? { peerId, after_update: true } : { peerId },
+    source: 'system', severity: 'warn', details: { peerId, ...(late === 'flap' ? { after_flapping: true } : late ? { after_update: true } : {}) },
   });
   webhook.notify('gateway_state_change', `Gateway ${label} offline`, { peer_id: peerId, alive: false }).catch((err) => { logger.debug({ err: err.message, peerId }, 'gateway_state_change webhook failed'); });
 }
@@ -315,6 +315,8 @@ async function _onTransition(peerId, transition) {
   const gatewayPool = require('./gatewayPool');
   let routesPivoted = false;
   let affectedPeers = new Set();
+  if (transition === 'alive_to_down') require('./gatewayFlap').noteChange(peerId, 'down');
+  else if (transition === 'cooldown_to_alive') require('./gatewayFlap').noteChange(peerId, 'up');
 
   switch (transition) {
     case 'alive_to_down': {
@@ -328,6 +330,14 @@ async function _onTransition(peerId, transition) {
         activity.log('gateway_update_restart', `Gateway ${peerLabel} restarts for an update (offline alarm held back)`, {
           source: 'system', severity: 'info', details: { peerId, expected_back_by: expected.until },
         });
+      } else if (require('./gatewayFlap').isActive(peerId)) {
+        // keeps going away and coming back: people know (gatewayFlap.js); the
+        // log and the webhooks get it, the alarm follows if it stays away
+        liveState.holdAlarm(peerId, 'health');
+        activity.log('gateway_down', `Gateway ${peerLabel} is offline`, {
+          source: 'system', severity: 'warn', quiet: true, details: { peerId, flapping: true },
+        });
+        webhook.notify('gateway_state_change', `Gateway ${peerLabel} offline`, { peer_id: peerId, alive: false }).catch((err) => { logger.debug({ err: err.message, peerId }, 'gateway_state_change webhook failed'); });
       } else {
         sendDownAlarm(peerId, peerLabel);
       }
@@ -378,7 +388,13 @@ async function _onTransition(peerId, transition) {
     case 'first_alive': {
       // Back from an expected restart whose offline alarm was held: no
       // "online again" alarm either — nobody was told it was away.
-      if (liveState.takeHeldAlarm(peerId, 'health') != null) {
+      const held = liveState.takeHeldAlarm(peerId, 'health') != null;
+      if (held && require('./gatewayFlap').isActive(peerId)) {
+        activity.log('gateway_alive', `Gateway ${peerLabel} is online`, {
+          source: 'system', severity: 'info', quiet: true, details: { peerId, flapping: true },
+        });
+        webhook.notify('gateway_state_change', `Gateway ${peerLabel} online`, { peer_id: peerId, alive: true }).catch((err) => { logger.debug({ err: err.message, peerId }, 'gateway_state_change webhook failed'); });
+      } else if (held) {
         activity.log('gateway_update_back', `Gateway ${peerLabel} is back after its update`, {
           source: 'system', severity: 'info', details: { peerId },
         });
@@ -449,9 +465,9 @@ async function watchdogTick() {
  * gateway did not come back in time: send them now.
  */
 function releaseHeldAlarms() {
-  return liveState.releaseHeldAlarms((peerId, path) => {
-    if (path === 'legacy') require('./gateways')._releaseLegacyOfflineAlarm(peerId);
-    else if ((getDb().prepare('SELECT alive FROM gateway_meta WHERE peer_id = ?').get(peerId) || {}).alive === 0) sendDownAlarm(peerId, null, true);
+  return liveState.releaseHeldAlarms((peerId, path, heldAt, why) => {
+    if (path === 'legacy') require('./gateways')._releaseLegacyOfflineAlarm(peerId, why);
+    else if ((getDb().prepare('SELECT alive FROM gateway_meta WHERE peer_id = ?').get(peerId) || {}).alive === 0) sendDownAlarm(peerId, null, why);
   });
 }
 

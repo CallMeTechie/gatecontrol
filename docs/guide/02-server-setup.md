@@ -292,6 +292,36 @@ experts with their own CA.
 
 Continue with [chapter 3: Setting up a gateway](03-gateway-setup.md).
 
+### What GateControl warns you about
+
+The notifications go to the administrators. Who gets them, and whether by app, e-mail
+or webhook, is set under Notifications › Rules. On the lock screen these messages show
+no names and no domains; you see the details after opening them.
+
+- **Certificates:** when a certificate could not be issued or renewed, and when one runs
+  out in less than 14 days although it should renew by itself. Several at once arrive as
+  one notification. The all-clear comes when all reported ones are fine again. For a new
+  entry whose DNS does not fit yet, the notification waits an hour.
+- **Backup on an external target:** once when it fails and once when it works again.
+  Further failed attempts are only in the log.
+- **Gateway keeps dropping out:** once, when a gateway was away at least three times
+  within an hour. While that goes on, not every drop-out brings “Gateway offline”. If it
+  stays away, “Gateway offline” arrives about 5 minutes after its last sign of life. After
+  an hour without a drop-out the all-clear follows. Switching to another gateway and
+  webhooks do not wait.
+- **Disk space:** the disk of the server and those of the gateways, with the same
+  threshold. A full gateway is also listed on the dashboard under “Problems”. Older
+  gateways that do not report their disk space are skipped.
+- **No backup for … days.**
+
+What was already broken at the time of the update is not reported afterwards. Only a full
+disk of a gateway is reported after a day, if it is still full then.
+
+The thresholds for disk space and a missing backup are under Settings › Notifications ›
+“Regular checks” (licence “E-mail notifications”). New installations start with 85% and
+14 days. On existing ones nothing changes by itself: if you never set the checks, the page
+offers you these values. A saved 0 means “off” and stays that way.
+
 ## 2.11 Names in the VPN
 
 Every VPN device can get a name. You then reach your office computer, for
