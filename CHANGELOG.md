@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.364.0] — 2026-12-28
+
+### Features
+- KI-Assistent Stufe 3 – Oberfläche für Beobachtungen, Aufträge und Wochenbericht (#680)
+
+---
+
 ## [1.363.3] — 2026-12-28
 
 ### Fixes
