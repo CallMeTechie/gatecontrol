@@ -39,6 +39,9 @@ const CATALOGUE = [
     { id: 'login_failed', types: ['login_failed', 'login_2fa_failed', 'passkey_login_failed', 'app_signin_failed'] },
     { id: 'account_locked', types: ['account_locked'] },
     { id: 'password_changed', types: ['password_changed'] },
+    // The sign-in of an account changed (services/loginFactors.js): 2FA on / off / reset, passkey added / removed, new
+    // recovery codes. The person concerned also gets an own message.
+    { id: 'login_factor', types: ['user_2fa_enabled', 'passkey_added', 'user_2fa_recovery_regenerated', 'user_2fa_disabled', 'passkey_removed', 'user_2fa_reset'] },
     { id: 'waf_ip_banned', types: ['waf_ip_banned'] },
     // IP block over every entry point (services/ipBlock.js): a ban of one
     // day (third ban in a row) and many bans at once.

@@ -213,6 +213,7 @@ describe('settings/backup — backup, restore, autobackup, clear-logs', () => {
     const res = await agent
       .post('/api/v1/settings/restore')
       .set('X-CSRF-Token', csrf)
+      .set('X-GC-Confirm', await require('./helpers/confirm').confirmToken(agent, csrf, 'POST', '/api/v1/settings/restore'))
       .expect(400);
     assert.equal(res.body.ok, false);
   });

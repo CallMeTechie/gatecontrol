@@ -5,52 +5,17 @@
 // checked by the /api/v1 aggregator and once more on each POST here
 // (idempotent; makes the protection visible at the route).
 //
-// Adding and removing a passkey needs a fresh authentication: either the
-// session was established less than REAUTH_WINDOW_MS ago, or the request
-// carries the current password (which then refreshes the window).
+// Adding and removing a passkey needs a fresh confirmation (middleware/confirmIdentity.js): password, a passkey that
+// counts already or a 2FA code — an open session, however young, is not enough.
 
 const { Router } = require('express');
-const argon2 = require('argon2');
-const { getDb } = require('../../db/connection');
 const passkeys = require('../../services/adminPasskeys');
 const { passkeyManageLimiter } = require('../../middleware/rateLimit');
 const { csrfProtection } = require('../../middleware/csrf');
+const { confirmIdentity } = require('../../middleware/confirmIdentity');
 const logger = require('../../utils/logger');
 
-const REAUTH_WINDOW_MS = 5 * 60 * 1000;
-
 const router = Router();
-
-async function passwordMatches(userId, password) {
-  if (typeof password !== 'string' || !password) return false;
-  const row = getDb().prepare('SELECT password_hash FROM users WHERE id = ?').get(userId);
-  if (!row || !row.password_hash || row.password_hash === '!') return false;
-  try { return await argon2.verify(row.password_hash, password); } catch { return false; }
-}
-
-function recentlyAuthenticated(req) {
-  const at = Math.max(Number(req.session.authAt) || 0, Number(req.session.reauthAt) || 0);
-  return at > 0 && Date.now() - at <= REAUTH_WINDOW_MS;
-}
-
-/**
- * Re-auth gate. Resolves true when the caller may proceed; otherwise the
- * 403 REAUTH_REQUIRED / 400 PASSWORD_INVALID answer has been sent.
- */
-async function requireReauth(req, res) {
-  const password = req.body && req.body.password;
-  if (typeof password === 'string' && password) {
-    if (await passwordMatches(req.session.userId, password)) {
-      req.session.reauthAt = Date.now();
-      return true;
-    }
-    res.status(400).json({ ok: false, error: req.t('error.settings.password_incorrect'), code: 'PASSWORD_INVALID' });
-    return false;
-  }
-  if (recentlyAuthenticated(req)) return true;
-  res.status(403).json({ ok: false, error: req.t('passkey.error_reauth'), code: 'REAUTH_REQUIRED' });
-  return false;
-}
 
 function fail(res, err, req) {
   const map = { NOT_FOUND: 404, LIMIT: 409, DUPLICATE: 409, UNAVAILABLE: 503, NO_CHALLENGE: 400, VERIFY_FAILED: 400, INVALID: 400 };
@@ -68,7 +33,7 @@ function fail(res, err, req) {
   return res.status(status).json({ ok: false, error: req.t(keys[err && err.code] || 'common.error'), code: (err && err.code) || 'ERROR' });
 }
 
-/** GET /api/v1/profile/passkeys — list + whether add/remove needs the password */
+/** GET /api/v1/profile/passkeys — list; reauth_required: add/remove ask for a confirmation (always) */
 router.get('/', (req, res) => {
   const rp = passkeys.getRelyingParty();
   res.json({
@@ -76,7 +41,7 @@ router.get('/', (req, res) => {
     data: {
       available: !!rp,
       origin: rp ? rp.origin : null,
-      reauth_required: !recentlyAuthenticated(req),
+      reauth_required: true,
       max: passkeys.MAX_PASSKEYS_PER_USER,
       passkeys: passkeys.list(req.session.userId),
     },
@@ -86,7 +51,7 @@ router.get('/', (req, res) => {
 /** POST /api/v1/profile/passkeys/register/options { password? } → PublicKeyCredentialCreationOptionsJSON */
 router.post('/register/options', passkeyManageLimiter, csrfProtection, async (req, res) => {
   try {
-    if (!(await requireReauth(req, res))) return;
+    if (!(await confirmIdentity(req, res, { password: true }))) return;
     const { options, challenge } = await passkeys.beginRegistration(req.session.userId);
     req.session.passkeyRegistration = { challenge, at: Date.now(), userId: req.session.userId };
     res.json({ ok: true, data: options });
@@ -121,7 +86,7 @@ router.post('/:id/delete', passkeyManageLimiter, csrfProtection, async (req, res
   try {
     const id = parseInt(req.params.id, 10);
     if (!Number.isInteger(id) || id <= 0) return fail(res, { code: 'NOT_FOUND' }, req);
-    if (!(await requireReauth(req, res))) return;
+    if (!(await confirmIdentity(req, res, { password: true }))) return;
     passkeys.remove(req.session.userId, id, req.ip);
     res.json({ ok: true });
   } catch (err) {
@@ -130,4 +95,3 @@ router.post('/:id/delete', passkeyManageLimiter, csrfProtection, async (req, res
 });
 
 module.exports = router;
-module.exports.REAUTH_WINDOW_MS = REAUTH_WINDOW_MS;

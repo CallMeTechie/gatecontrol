@@ -28,6 +28,7 @@
 
 const express = require('express');
 const { requireAdminSession } = require('../../middleware/auth');
+const { requireConfirmation } = require('../../middleware/confirmIdentity');
 const store = require('../../services/directory/store');
 const sync = require('../../services/directory/sync');
 const adapters = require('../../services/directory/adapters');
@@ -36,6 +37,9 @@ const logger = require('../../utils/logger');
 
 const router = express.Router();
 router.use(requireAdminSession);
+// Who may sign in with which password is decided by the directory: a new connection, every change of one and joining an
+// account with an entry need a fresh confirmation.
+const confirmed = requireConfirmation({ level: 'admin' });
 
 const ERRORS = {
   NOT_FOUND: [404, 'error.directory.not_found'],
@@ -105,7 +109,7 @@ router.get('/', (req, res) => {
   try { res.json({ ok: true, directories: store.list() }); } catch (err) { fail(req, res, err); }
 });
 
-router.post('/', (req, res) => {
+router.post('/', confirmed, (req, res) => {
   try {
     const d = store.create(req.body || {}, opts(req));
     res.status(201).json({ ok: true, directory: d });
@@ -143,7 +147,7 @@ router.get('/:id', (req, res) => {
   } catch (err) { fail(req, res, err); }
 });
 
-router.patch('/:id', (req, res) => {
+router.patch('/:id', confirmed, (req, res) => {
   try {
     res.json({ ok: true, directory: store.update(req.params.id, req.body || {}, opts(req)) });
   } catch (err) { fail(req, res, err); }
@@ -230,7 +234,7 @@ router.get('/:id/conflicts', (req, res) => {
 });
 
 for (const action of ['merge', 'separate']) {
-  router.post(`/:id/conflicts/:conflictId/${action}`, (req, res) => {
+  router.post(`/:id/conflicts/:conflictId/${action}`, ...(action === 'merge' ? [confirmed] : []), (req, res) => {
     const d = dirOr404(req, res);
     if (!d) return undefined;
     try {

@@ -24,10 +24,6 @@
         <label class="pf-field-label" for="pk-name">{{ t('passkey.name_label') }}</label>
         <input type="text" class="form-input pf-input" id="pk-name" maxlength="64" placeholder="{{ t('passkey.name_placeholder') }}" autocomplete="off">
       </div>
-      <div class="pf-grow" id="pk-add-reauth" hidden>
-        <label class="pf-field-label" for="pk-add-password">{{ t('passkey.reauth_hint') }}</label>
-        <input type="password" class="form-input pf-input" id="pk-add-password" autocomplete="current-password" placeholder="{{ t('two_fa.password_label') }}">
-      </div>
       <div class="pf-actions">
         <button type="button" class="btn btn-ghost pf-btn" data-pk-cancel="pk-form-add">{{ t('two_fa.cancel') }}</button>
         <button type="button" class="btn btn-primary pf-btn" id="pk-btn-add-confirm">{{ t('passkey.add_confirm') }}</button>
@@ -41,10 +37,6 @@
   <div class="pf-expand pf-expand-danger" id="pk-form-delete" hidden>
     <div class="tf-hint pf-strong" id="pk-delete-text"></div>
     <div class="pf-inline pf-inline-end">
-      <div class="pf-grow" id="pk-delete-reauth" hidden>
-        <label class="pf-field-label" for="pk-delete-password">{{ t('passkey.reauth_hint') }}</label>
-        <input type="password" class="form-input pf-input" id="pk-delete-password" autocomplete="current-password" placeholder="{{ t('two_fa.password_label') }}">
-      </div>
       <div class="pf-actions">
         <button type="button" class="btn btn-ghost pf-btn" data-pk-cancel="pk-form-delete">{{ t('two_fa.cancel') }}</button>
         <button type="button" class="btn btn-danger pf-btn" id="pk-btn-delete-confirm">{{ t('passkey.remove') }}</button>

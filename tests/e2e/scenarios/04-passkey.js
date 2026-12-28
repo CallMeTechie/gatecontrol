@@ -56,10 +56,17 @@ module.exports = (ctx) => {
         const before = await passkeyCount(page);
         await page.click('#pk-btn-add');
         step('add form opens', await visible(page, '#pk-form-add'));
-        // Just logged in → no password prompt (recent-login window).
-        step('recent login needs no password', !(await page.isVisible('#pk-add-reauth')));
         await page.fill('#pk-name', 'E2E virtual key');
         await page.click('#pk-btn-add-confirm');
+        // „Bist du es?“ — also right after the sign-in (docs/feature-admin-passkeys.md)
+        step('adding asks whether it is you', await visible(page, '#gcc-input'));
+        await shot(page, 'confirm-identity');
+        await page.fill('#gcc-input', 'wrong-password');
+        await page.click('#gcc-ok');
+        step('a wrong password is said, the dialog stays', await visible(page, '.gcd-dialog .gcd-error:not([hidden])') && (await passkeyCount(page)) === before);
+        await page.waitForSelector('#gcc-ok:not([disabled])', { timeout: 5000 }).catch(() => {});
+        await page.fill('#gcc-input', FIXTURES.admin.password);
+        await page.click('#gcc-ok');
         await page.waitForFunction((n) => document.querySelectorAll('#pk-list [data-passkey-id]').length > n, before, { timeout: 10000 }).catch(() => {});
         const after = await passkeyCount(page);
         step('passkey is listed after registration', after === before + 1, `${before} → ${after}`);
@@ -88,6 +95,10 @@ module.exports = (ctx) => {
         await item.locator('[data-pk-remove]').click();
         step('remove asks for confirmation', await visible(page, '#pk-form-delete'));
         await page.click('#pk-btn-delete-confirm');
+        // the new passkey does not count here yet: the password is asked
+        step('removing asks for the password', await visible(page, '#gcc-input') && (await page.getAttribute('#gcc-input', 'type')) === 'password');
+        await page.fill('#gcc-input', FIXTURES.admin.password);
+        await page.click('#gcc-ok');
         await page.waitForFunction((n) => document.querySelectorAll('#pk-list [data-passkey-id]').length < n, after, { timeout: 10000 }).catch(() => {});
         step('passkey is gone after removal', (await passkeyCount(page)) === before);
 
@@ -97,6 +108,8 @@ module.exports = (ctx) => {
         step('password login still works afterwards', /\/dashboard/.test(page.url()), page.url());
         await logout(page);
       } finally {
+        // on purpose: the question itself (403, then the same request again) and the wrong password (400)
+        ctx.allow((p) => p.kind === 'console' && /status of 40[03]/.test(p.text) && /\/api\/v1\/profile\/(confirm\/finish|passkeys\/)/.test(p.at || ''));
         await cdp.send('WebAuthn.removeVirtualAuthenticator', { authenticatorId }).catch(() => {});
         await cdp.send('WebAuthn.disable').catch(() => {});
         await cdp.detach().catch(() => {});

@@ -1327,6 +1327,7 @@
       doc.removeEventListener('keydown', onKey, true);
       overlay.remove();
       if (prev && prev.focus && doc.contains(prev)) { try { prev.focus(); } catch (_) { /* cosmetic */ } }
+      if (o.onClose) o.onClose();
     }
     function onKey(e) { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } }
     cancel.addEventListener('click', close);
@@ -1748,8 +1749,28 @@
   }
 
   /** A change → the whole profile back. Returns Promise<true | error text>. */
+  // „Bist du es?“ — another e-mail address of a signed-in account (src/middleware/confirmIdentity.js): the password, else
+  // the code of the 2FA app. → Promise<{ password } | { code } | null>
+  function askConfirm(methods) {
+    return new Promise(function (resolve) {
+      var byCode = !(methods && methods.password) && !!(methods && methods.totp);
+      var input = el('input', byCode
+        ? { type: 'text', class: 'pt-grp-input', maxlength: 6, inputmode: 'numeric', autocomplete: 'one-time-code' }
+        : { type: 'password', class: 'pt-grp-input', maxlength: 1024, autocomplete: 'current-password' });
+      var dlg = grpDialog({
+        title: T('myprofile.confirm.title'), text: T('myprofile.confirm.text'), okLabel: T('myprofile.confirm.ok'),
+        fields: [field(T(byCode ? 'myprofile.confirm.code' : 'myprofile.confirm.password'), input)],
+        onOk: function () { resolve(byCode ? { code: input.value.replace(/\s+/g, '') } : { password: input.value }); return true; },
+        onClose: function () { resolve(null); },
+      });
+      input.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); dlg.box.querySelector('.pt-btn-primary').click(); } });
+    });
+  }
   function saveProfile(method, url, body, okText) {
     return send(method, url, body).then(function (res) {
+      if (res.status !== 403 || !res.body || res.body.code !== 'REAUTH_REQUIRED' || !(res.body.methods.password || res.body.methods.totp)) return res;
+      return askConfirm(res.body.methods).then(function (c) { return c ? send(method, url, Object.assign({}, body, { confirm: c })) : res; });
+    }).then(function (res) {
       if (res.status >= 200 && res.status < 300 && res.body && res.body.ok) {
         if (res.body.profile) { pf.data = res.body.profile; renderProfile(); }
         toast(okText || T('myprofile.saved'));

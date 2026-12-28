@@ -20,6 +20,7 @@ const CORE_DEFAULTS = {
   login_failed: { priority: 'high', bundle_s: 300 },
   account_locked: { priority: 'critical' },
   password_changed: { priority: 'high' },
+  login_factor: { priority: 'high' },
   waf_ip_banned: { priority: 'high', bundle_s: 300 },
   ip_block: { priority: 'high', bundle_s: 300 },
   vpn_misuse: { priority: 'critical' },

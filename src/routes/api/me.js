@@ -37,6 +37,7 @@ const qrcode = require('../../services/qrcode');
 const { isDeviceToken } = require('../../services/userVisibility');
 const { avatarWriteLimiter, profileWriteLimiter } = require('../../middleware/rateLimit');
 const profileApi = require('./profileApi');
+const { confirmIdentity } = require('../../middleware/confirmIdentity');
 const { avatarUpload, handlers: avatarHandlers } = require('./avatarApi');
 
 /** The web session's account (the /api/v1/me mount). */
@@ -201,7 +202,10 @@ const ownAvatar = avatarHandlers((req) => req.meUserId, (req) => ({ actorId: req
  * members without "Mein Bereich" (portal session): GET /profile answers picture and colour as before plus `profile`;
  * PATCH /profile, /profile/phones…, /profile/emails…, GET /profile/export.
  */
-const ownProfile = profileApi.handlers((req) => req.meUserId, (req) => ({ actorId: req.meUserId, ip: req.ip, source: 'user' }));
+// Another main e-mail address: confirmed by a person signed in with an account; a portal session (link of the app,
+// PIN) has no password behind it and changes no sign-in.
+const confirmEmail = async (req, res) => webSessionUser(req) !== req.meUserId || confirmIdentity(req, res);
+const ownProfile = profileApi.handlers((req) => req.meUserId, (req) => ({ actorId: req.meUserId, ip: req.ip, source: 'user' }), { confirmEmail });
 router.get('/profile', ownProfile.get);
 profileApi.mount(router, ownProfile, { write: [profileWriteLimiter] });
 router.put('/avatar', avatarWriteLimiter, avatarUpload, ownAvatar.putAvatar);

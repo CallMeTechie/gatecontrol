@@ -131,12 +131,13 @@ async function confirmSetup(userId, code, ip) {
   activity.log('user_2fa_enabled', `Two-factor login enabled for user "${row.username}"`, {
     source: 'admin', ipAddress: ip, severity: 'info', details: { userId },
   });
+  require('./loginFactors').tellPerson(userId, 'user_2fa_enabled');
   logger.info({ userId }, 'Admin 2FA enabled');
   return { ok: true, recovery_codes };
 }
 
 /**
- * Replace the recovery codes (caller has verified the password).
+ * Replace the recovery codes (the caller asked for a confirmation, middleware/confirmIdentity.js).
  */
 async function regenerateRecoveryCodes(userId, ip) {
   const row = getRow(userId);
@@ -146,6 +147,7 @@ async function regenerateRecoveryCodes(userId, ip) {
   activity.log('user_2fa_recovery_regenerated', `Recovery codes regenerated for user "${row.username}"`, {
     source: 'admin', ipAddress: ip, severity: 'info', details: { userId },
   });
+  require('./loginFactors').tellPerson(userId, 'user_2fa_recovery_regenerated');
   return recovery_codes;
 }
 
@@ -161,13 +163,15 @@ function clear(userId, { eventType, message, ip, details } = {}) {
   db.prepare('DELETE FROM admin_totp_used WHERE user_id = ?').run(userId);
   if (eventType) {
     activity.log(eventType, message, { source: 'admin', ipAddress: ip, severity: 'warning', details: { userId, ...(details || {}) } });
+    require('./loginFactors').tellPerson(userId, eventType);
   }
 }
 
 function disable(userId, ip) {
   const row = getRow(userId);
   if (!row) throw Object.assign(new Error('User not found'), { code: 'NOT_FOUND' });
-  clear(userId, { eventType: 'user_2fa_disabled', message: `Two-factor login disabled for user "${row.username}"`, ip });
+  // the own last factor: the password alone waits for strong actions (services/reauth.js)
+  require('./reauth').noteRemoval(userId, () => clear(userId, { eventType: 'user_2fa_disabled', message: `Two-factor login disabled for user "${row.username}"`, ip }));
   logger.info({ userId }, 'Admin 2FA disabled');
 }
 
@@ -180,6 +184,7 @@ function resetByAdmin(userId, adminUserId, ip) {
     ip,
     details: { byUserId: adminUserId },
   });
+  if (adminUserId !== userId) require('./reauth').clearRemoval(userId);
   logger.info({ userId, adminUserId }, 'Admin 2FA reset by administrator');
 }
 

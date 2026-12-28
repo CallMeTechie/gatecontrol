@@ -32,6 +32,9 @@ const VALID_SCOPES = [
 // cleaned by a migration; a request that still names one is told so.
 const RETIRED_SCOPES = ['pihole', 'pihole:control'];
 
+/** Does this list of scopes give full access? */
+function isFullAccess(scopes) { return Array.isArray(scopes) && scopes.includes('full-access'); }
+
 /**
  * Map API path prefixes to required scopes
  * Order matters: more specific paths must come first
@@ -665,6 +668,7 @@ function assignToUser(tokenId, userId) {
 }
 
 module.exports = {
+  isFullAccess,
   create,
   list,
   getById,

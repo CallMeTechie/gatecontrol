@@ -13,6 +13,7 @@ const { withTask } = require('../../../utils/loopStall');
 const { requireFeature } = require('../../../middleware/license');
 const { checkRanges, hasErrors, sendFieldErrors } = require('../../../utils/settingsValidate');
 const { uploadLimiter } = require('../../../middleware/rateLimit');
+const { requireConfirmation } = require('../../../middleware/confirmIdentity');
 const gcbk = require('../../../services/offsite/gcbk');
 
 // Backups carry plugin code and data since format 5 (≤ 512 MB raw, see
@@ -151,9 +152,10 @@ router.post('/restore/preview', uploadLimiter, upload.single('backup'), async (r
 });
 
 /**
- * POST /api/settings/restore — Restore from backup file
+ * POST /api/settings/restore — Restore from backup file. A backup brings every account with its password and factors:
+ * administrator session and a fresh confirmation (header X-GC-Confirm), asked before the file is taken.
  */
-router.post('/restore', uploadLimiter, upload.single('backup'), async (req, res) => {
+router.post('/restore', requireAdminSession, uploadLimiter, requireConfirmation({ level: 'admin' }), upload.single('backup'), async (req, res) => {
   try {
     if (!req.file) {
       return res.status(400).json({ ok: false, error: req.t('error.backup.no_file') });

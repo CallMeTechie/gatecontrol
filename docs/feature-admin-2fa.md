@@ -36,12 +36,15 @@ Schnittstelle. Route-Auth hat bereits TOTP (`otpauth`, QR über
 
 ## Einrichten (Profil)
 
-- `POST /api/v1/profile/2fa/setup` → erzeugt Geheimnis (noch nicht aktiv),
+- `POST /api/v1/profile/2fa/setup` (**mit Bestätigung**, siehe „Bestätigung vor
+  Änderungen“) → erzeugt Geheimnis (noch nicht aktiv),
   liefert `{ secret, otpauth_url }`; die Seite zeichnet den QR-Code clientseitig.
-- `POST /api/v1/profile/2fa/confirm { code }` → aktiviert, liefert einmalig die
+- `POST /api/v1/profile/2fa/confirm { code }` → aktiviert (nur in der Sitzung, die
+  die Einrichtung begonnen hat, 30 Minuten), liefert einmalig die
   `recovery_codes` (Klartext, danach nur Hashes).
-- `POST /api/v1/profile/2fa/recovery-codes { password }` → neue Codes.
-- `POST /api/v1/profile/2fa/disable { password, code }` → deaktiviert
+- `POST /api/v1/profile/2fa/recovery-codes` (mit Bestätigung) → neue Codes.
+- `POST /api/v1/profile/2fa/disable { password, code }` → deaktiviert; `code` ist der
+  App-Code oder ein Wiederherstellungscode; ein Konto ohne Passwort schickt nur den Code
   (verweigert 409 `TWO_FA_REQUIRED`, wenn `security.require_2fa` aktiv ist).
 - Alle vier verlangen eine volle Session und CSRF; `setup`/`confirm` sind über
   `loginLimiter`-ähnliches Limit geschützt.
@@ -51,6 +54,49 @@ Schnittstelle. Route-Auth hat bereits TOTP (`otpauth`, QR über
 - Einstellungen → Sicherheit: Schalter „2FA für alle Admins verlangen“
   (`PUT /api/v1/settings/security { require_2fa }`), Warnung, wenn der
   aktuelle Admin selbst noch kein 2FA hat.
+
+## Bestätigung vor Änderungen („Bist du es?“)
+
+`src/services/reauth.js`, `src/middleware/confirmIdentity.js`, `public/js/account-confirm.js`.
+Eine offene Sitzung allein ändert keine Anmeldung. Gefragt wird bei: 2FA einrichten,
+abschalten, neue Wiederherstellungscodes, Passkey anlegen und löschen, eigene
+E-Mail-Adresse; in der Benutzerverwaltung bei neuem Administrator, Rolle, Passwort,
+Einladung, E-Mail-Adresse, Wiedereinschalten eines Administrators, Zurücksetzen von 2FA
+und Passkeys; außerdem beim Einspielen einer Sicherung, bei der Verzeichnisanbindung
+(anlegen, ändern, Konto zusammenführen) und bei API-Token mit Vollzugriff. Die Passwortänderung
+verlangt wie bisher das aktuelle Passwort.
+
+- Ohne Bestätigung: 403 `REAUTH_REQUIRED { methods, level? }`. Die Oberfläche fragt dann
+  (`POST /api/v1/profile/confirm/begin { for: { method, path }, level? }` → `{ id, methods, passkeyOptions? }`,
+  `POST …/confirm/finish { id, password | code | passkey }` → `{ token }`) und schickt
+  dieselbe Anfrage mit `X-GC-Confirm: <token>` noch einmal. Der Token gilt für genau
+  diese Anfrage (Methode und Pfad), einmal, 2 Minuten, nur in derselben Browser-Sitzung. In einem Schritt geht es mit
+  `confirm: { password | code }` im Body.
+- Es zählt das Passwort (auch das des Verzeichnisses bei AD/LDAP), ein Passkey oder
+  ein 2FA-Code. 5 Fehlversuche in 10 Minuten sperren die Sitzung, 20 das Konto
+  (429 `REAUTH_LOCKED`), gemeinsam mit der Bestätigung der SSH-Fernwartung.
+- **Stufen** (`accountMethods`): Eigenes Konto: jeder Weg. `strong` (neue
+  Wiederherstellungscodes): gibt es einen zählenden Faktor, nur mit ihm. `admin`
+  (alles, was einen Administrator verschaffen kann: Benutzerverwaltung außer
+  Einladung und E-Mail-Adresse, Sicherung, Verzeichnis, Vollzugriff): wie `strong`,
+  und nicht mit dem Passwort allein, solange die Wartezeit unten läuft.
+- **Wartezeit:** Ein Passkey oder eine 2FA zählt in Bestätigungen erst 24 Stunden nach
+  dem Einrichten (`FACTOR_WAIT_MS`); bis dahin zählt der ältere Faktor bzw. das
+  Passwort. Die Anmeldung geht damit sofort.
+- **Letzten Faktor selbst entfernt** (`users.factor_removed_at`, Migration 180): War es
+  der letzte, der zählte, genügt das Passwort allein für SSH und Stufe `admin` erst
+  24 Stunden später (`methods.held`, 403 `FACTOR_REMOVED`). Anmeldung und eigenes
+  Konto gehen weiter. Setzt ein **anderer** Administrator zurück, zählt das Passwort sofort.
+- **Niemand wird ausgesperrt:** Ein Konto ohne Passwort und ohne zählenden Faktor
+  (Anmeldung mit Microsoft) meldet sich neu an und hat dann 5 Minuten
+  (sonst 403 `SIGNIN_REQUIRED`). Ist die App weg, schaltet Passwort +
+  Wiederherstellungscode die 2FA ab. Nach dem Zurücksetzen durch einen
+  Administrator zählt sofort wieder das Passwort.
+- Ohne Bestätigung bleibt die E-Mail-Adresse in den Apps (Geräte-Token) und in einer
+  Portal-Sitzung ohne Konto-Anmeldung: sie ist dort keine Anmeldung.
+- Jede Änderung steht im Aktivitätslog und in der Benachrichtigungszeile
+  `login_factor` (Administratoren); ein Mitglied bekommt zusätzlich eine eigene
+  Mitteilung (`src/services/loginFactors.js`). Fehlversuche: `security_confirm_failed`.
 
 ## Oberfläche
 

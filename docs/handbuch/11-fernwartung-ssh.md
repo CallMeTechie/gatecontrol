@@ -43,7 +43,10 @@ Server liegt und **den Tresor nie verlässt**:
 5. **Nur Administratoren, mit Bestätigung.** Vor **jeder** Sitzung bestätigst
    du dich noch einmal: mit deinem **Passkey**, sonst mit dem Code deiner
    **2FA-App**. (Wer weder Passkey noch 2FA hat, bestätigt mit dem Passwort –
-   richte besser eines von beiden ein.)
+   richte besser eines von beiden ein.) Ein neuer Passkey oder eine neue 2FA
+   zählt hier erst **24 Stunden** nach dem Einrichten; bis dahin bestätigst du
+   wie bisher. Entfernst du selbst deinen letzten Passkey bzw. deine 2FA, genügt
+   das Passwort hier ebenfalls erst nach 24 Stunden.
 6. **Alles steht im Protokoll.** Jede Sitzung steht im Aktivitätslog
    („SSH-Sitzung auf Gateway … gestartet/beendet“), alle Administratoren
    bekommen eine Benachrichtigung. Ist ein Aufzeichnungs-Laufwerk eingerichtet,
@@ -216,7 +219,7 @@ auf (zum Beispiel im Passwort-Manager).
 | Fehler „openssh-server fehlt“ | Proxmox-LXC: `apt-get install openssh-server`. |
 | Terminal: „Host-Schlüssel stimmt nicht“ | Wurde der Pi neu installiert? Dann meldet er seinen neuen Host-Key im nächsten Heartbeat selbst, danach geht es wieder. Sonst: nicht verbinden – das kann ein Angriff sein. |
 | Terminal: „Anmeldung abgelehnt“ | Status auf der Gateway-Seite prüfen (Schlüssel angekommen?). Docker/Synology: Zeile im richtigen Konto? |
-| „Die Bestätigung hat nicht geklappt“ | Passkey bzw. 2FA-Code noch einmal; nach fünf Fehlversuchen zehn Minuten warten. |
+| „Die Bestätigung hat nicht geklappt“ | Passkey bzw. 2FA-Code noch einmal; nach fünf Fehlversuchen zehn Minuten warten. Ein Passkey zählt erst 24 Stunden nach dem Einrichten. |
 | „Ohne Aufzeichnung“ | Es ist kein Aufzeichnungs-Laufwerk eingerichtet. Die Sitzung läuft trotzdem und steht im Protokoll. |
 
 Auf dem Pi kannst du nachsehen:
