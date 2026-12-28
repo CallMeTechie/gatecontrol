@@ -5,12 +5,12 @@
 // notices are held back in the quiet hours, limited and bundled; everything
 // else of GateControl goes its way as before.
 
-const { getDb } = require('../../../db/connection');
 const logger = require('../../../utils/logger');
 const planNotices = require('../plans/notices');
 const planStore = require('../plans/store');
 const settings = require('./settings');
 const store = require('./store');
+const { Pace } = require('./pace');
 const time = require('./time');
 
 const log = planNotices.log;
@@ -19,25 +19,25 @@ const HOUR = 3600000;
 /** One notice for several certificates: did an entry of the log behind it name this one? */
 function toldHost(type, key, host, row) {
   const from = new Date(row.first_at - 14 * time.DAY).toISOString().slice(0, 19).replace('T', ' ');
-  const said = getDb().prepare(`SELECT a.event_type, a.created_at FROM activity_log a, json_each(CASE WHEN json_valid(a.details) THEN a.details ELSE '{}' END, '$.items') i
+  const said = store.sql(`SELECT a.event_type, a.created_at FROM activity_log a, json_each(CASE WHEN json_valid(a.details) THEN a.details ELSE '{}' END, '$.items') i
     WHERE a.event_type IN (?, 'tls_recovered') AND a.created_at >= ? AND json_extract(i.value, '$.host') = ? ORDER BY a.id DESC LIMIT 1`).get(type, from, host);
   // fine again since then: what is wrong now is something new
   if (!said || said.event_type !== type) return false;
   // … and it became a notification (the rule is on)
-  return !!getDb().prepare('SELECT 1 FROM notifications WHERE event_type = ? AND collapse_key = ? AND updated_at >= ? LIMIT 1').get(type, key, new Date(Date.parse(`${said.created_at.replace(' ', 'T')}Z`) - 60000).toISOString());
+  return !!store.sql('SELECT 1 FROM notifications WHERE event_type = ? AND collapse_key = ? AND updated_at >= ? LIMIT 1').get(type, key, new Date(Date.parse(`${said.created_at.replace(' ', 'T')}Z`) - 60000).toISOString());
 }
 
 /** Did GateControl itself already tell the same? told: [[event type, collapse key?, host?]] */
 function told(f, row) {
   if (!f || !f.told || !f.told.length) return false;
   const since = new Date(row.first_at - HOUR).toISOString();
-  const seen = getDb().prepare('SELECT 1 FROM notifications WHERE event_type = ? AND updated_at >= ? AND (? IS NULL OR collapse_key = ?) LIMIT 1');
+  const seen = store.sql('SELECT 1 FROM notifications WHERE event_type = ? AND updated_at >= ? AND (? IS NULL OR collapse_key = ?) LIMIT 1');
   return f.told.some(([type, key, host]) => (host ? toldHost(type, key, host, row) : !!seen.get(type, since, key || null, key || null)));
 }
 
 function revoke(key) {
   try {
-    for (const r of getDb().prepare("SELECT id FROM notifications WHERE collapse_key = ? AND source = 'system' AND revoked_at IS NULL").all(key)) require('../../notify/hub').revoke(r.id);
+    for (const r of store.sql("SELECT id FROM notifications WHERE collapse_key = ? AND source = 'system' AND revoked_at IS NULL").all(key)) require('../../notify/hub').revoke(r.id);
   } catch (e) { logger.warn({ err: e.message }, 'assistant watch: notice not withdrawn'); }
 }
 const DIGEST = 'assistant-watch:digest';
@@ -45,7 +45,7 @@ const DIGEST = 'assistant-watch:digest';
 function withdraw(row) {
   if (row.notice !== 'sent' && row.notice !== 'digest') return;
   revoke(`assistant-obs:${row.id}`);
-  if (row.notice === 'digest' && !store.where("state = 'open' AND notice = 'digest' AND id <> ?", row.id).length) revoke(DIGEST);
+  if (row.notice === 'digest' && !store.ids("state = 'open' AND notice = 'digest' AND id <> ? LIMIT 1", row.id).length) revoke(DIGEST);
 }
 
 const openPlan = (row) => { const p = row.plan_id ? planStore.plan(row.plan_id) : null; return p && p.state === 'open' ? p : null; };
@@ -61,6 +61,9 @@ function room(now, max) {
 }
 const sentToday = (now) => { const s = settings.state(); return s.day === time.local(now).date ? s.notices || 0 : 0; };
 
+/** In one statement: a notice that went out is noted for all it was about, or it would go out again. */
+function mark(rows, notice, at) { store.sql('UPDATE assistant_observations SET notice = ?, notified_at = COALESCE(?, notified_at) WHERE id IN (SELECT value FROM json_each(?))').run(notice, at, JSON.stringify(rows.map((r) => r.id))); }
+
 function single(row) {
   const p = openPlan(row);
   if (p) {
@@ -72,17 +75,25 @@ function single(row) {
 /**
  * Tell what is due. findings: Map(rule|key → finding) of this look; flood: { … } | null
  */
-function tell({ now, findings, flood }) {
+async function tell({ now, findings, flood, alive }) {
   const s = settings.get();
-  const due = [];
-  for (const row of store.where("state = 'open' AND notice = 'due' ORDER BY level DESC, opened_at")) {
+  let due = [];
+  const pace = new Pace();
+  for (const id of store.ids("state = 'open' AND notice = 'due' ORDER BY level DESC, opened_at")) {
+    // in the quiet hours this comes round every two minutes, with everything that waits
+    if (await pace.breathe() && !alive()) return 0;
+    const row = store.get(id);
+    if (!row || row.state !== 'open' || row.notice !== 'due') continue;
     if (told(findings.get(`${row.rule}|${row.key}`), row)) store.set(row.id, { notice: 'told' });
     else due.push(row);
   }
+  // somebody may have dealt with one of them in a pause
+  const still = new Set(store.ids("state = 'open' AND notice = 'due'"));
+  due = due.filter((r) => still.has(r.id));
   // a flood is told once; what comes up while it lasts waits for its end
   if (!due.length || time.within(s.quiet, now) || (flood && flood.told)) return 0;
   const many = due.length > 1;
-  if (!room(now, s.maxNotices)) { for (const row of due) store.set(row.id, { notice: 'limit' }); return 0; }
+  if (!room(now, s.maxNotices)) { mark(due, 'limit', null); return 0; }
   if (many) {
     // solved while it was held back: only the number
     const first = Math.min(...due.map((r) => r.opened_at));
@@ -90,7 +101,7 @@ function tell({ now, findings, flood }) {
     log('assistant_watch_digest', `AI assistant: ${due.length} observations`, { count: due.length, solved });
   } else single(due[0]);
   if (flood) flood.told = true;
-  for (const row of due) store.set(row.id, { notice: many ? 'digest' : 'sent', notified_at: now });
+  mark(due, many ? 'digest' : 'sent', now);
   return 1;
 }
 

@@ -1,8 +1,7 @@
 'use strict';
 
 // From findings to observations (docs/feature-ki-assistent-beobachten.md
-// "Ablauf"): wait, bundle, see again, close. Synchronous and without the
-// model; the caller (index.js) reads the sources before and proposes, explains
+// "Ablauf"): wait, bundle, see again, close. Without the model; the caller (index.js) reads the sources before and proposes, explains
 // and tells afterwards.
 //
 // A row is the memory of one place. `present`: the condition held at the last
@@ -10,7 +9,9 @@
 // it gets worse, or a finished plan turns out not to have helped.
 
 const eventBus = require('../../eventBus');
+const { getDb } = require('../../../db/connection');
 const store = require('./store');
+const { Pace, turn } = require('./pace');
 const { RULES } = require('./sources');
 
 const MIN = 60000;
@@ -48,24 +49,34 @@ function close(row, code, { now, by = null, state = 'done', hooks, extra = {} })
 }
 
 /**
- * One look.
+ * One look. Place by place: each is read, judged and written on its own, so a stop in between leaves nothing half done and
+ * the next look goes on from what is stored.
  * @param {{ findings, unknown, offline }} seen  sources.collect()
- * @param {{ now: number, hooks }} o
+ * @param {{ now: number, hooks, alive: () => boolean }} o
  */
-function judge(seen, { now, hooks }) {
+async function judge(seen, { now, hooks, alive }) {
   const list = attach(seen);
-  const keys = new Set();
-  for (const f of list.findings) { keys.add(`${f.rule}|${f.key}`); one(f, now, hooks); }
-  for (const row of store.held()) {
-    if (keys.has(`${row.rule}|${row.key}`)) continue;
-    if (seen.unknown(row.rule, row.key) || list.hidden(row)) continue;
-    // muted, and it does not hold (any more): with the end of the mute it is history
-    if (row.state === 'mute' && !store.muteOf(row.rule, row.key, now)) { put(row, { ...closed, state: 'self', present: 0, ended_at: now, end_code: 'solved', end_by: null }); continue; }
-    if (!row.present) continue;
-    const since = row.absent_since || now;
-    if (now - since < CLEAR_MS) { if (!row.absent_since) store.set(row.id, { absent_since: now }); continue; }
-    over(row, now, hooks);
+  const keys = new Set(list.findings.map((f) => `${f.rule}|${f.key}`));
+  const todo = [...list.findings.map((f) => () => one(f, now, hooks)), ...store.heldIds().map((id) => () => gone(store.get(id), { now, hooks, keys, seen, list }))];
+  const pace = new Pace();
+  const some = getDb().transaction((from) => { let i = from; do { todo[i](); i += 1; } while (i < todo.length && !pace.over); return i; });
+  for (let i = 0; i < todo.length;) {
+    if (!alive()) return;
+    pace.begin();
+    i = some(i);
+    if (i < todo.length) await turn();
   }
+}
+
+/** A row nobody found this time: hidden, unknown, or really over. */
+function gone(row, { now, hooks, keys, seen, list }) {
+  if (!row || keys.has(`${row.rule}|${row.key}`) || seen.unknown(row.rule, row.key) || list.hidden(row)) return;
+  // muted, and it does not hold (any more): with the end of the mute it is history
+  if (row.state === 'mute' && !store.muteOf(row.rule, row.key, now)) { put(row, { ...closed, state: 'self', present: 0, ended_at: now, end_code: 'solved', end_by: null }); return; }
+  if (!row.present) return;
+  const since = row.absent_since || now;
+  if (now - since < CLEAR_MS) { if (!row.absent_since) store.set(row.id, { absent_since: now }); return; }
+  over(row, now, hooks);
 }
 
 /** What hangs on a gateway that is away counts there and is no observation of its own. */
@@ -139,15 +150,16 @@ function refresh(row, f, now) {
   return same ? store.set(row.id, fields) : put(row, fields);
 }
 
-/** A short outage of the internet that is over: straight to „von selbst gelöst“. */
-function passed({ gateway, name, minutes, at }, now) {
+/** Short outages of the internet that are over: straight to „von selbst gelöst“. count: several of one home, at: the newest */
+function passed({ gateway, name, minutes, at, count = 1 }, now) {
+  if (now - at >= SAME_MS) return; // nothing of a week ago is news
   const key = `internet:${gateway}`;
   const row = store.latest('internet', key);
   const f = { level: 1, variant: 'short', params: { gateway: name, minutes }, evidence: [], lastAt: at };
   if (row && (row.present || row.state === 'mute')) return;
-  if (row && row.ended_at && now - row.ended_at < SAME_MS && row.variant === 'short') { emit(store.set(row.id, { ...shown(f, now), present: 0, count: row.count + 1, ended_at: Math.min(now, at) })); return; }
+  if (row && row.ended_at && now - row.ended_at < SAME_MS && row.variant === 'short') { emit(store.set(row.id, { ...shown(f, now), present: 0, count: row.count + count, ended_at: Math.min(now, at) })); return; }
   const start = at - minutes * MIN;
-  emit(store.insert({ rule: 'internet', area: 'internet', key, gateway, state: 'self', first_at: start, episodes: [start], ...shown(f, now), present: 0, ended_at: Math.min(now, at), end_code: 'solved', count: 1 }));
+  emit(store.insert({ rule: 'internet', area: 'internet', key, gateway, state: 'self', first_at: start, episodes: [start], ...shown(f, now), present: 0, ended_at: Math.min(now, at), end_code: 'solved', count }));
 }
 
 module.exports = { judge, open, close, over, passed, put, emit, MUTE_MS, SAME_MS, CLEAR_MS, AGAIN };

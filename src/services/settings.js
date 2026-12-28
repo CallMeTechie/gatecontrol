@@ -3,12 +3,19 @@
 const { getDb } = require('../db/connection');
 const logger = require('../utils/logger');
 
+// One statement per open database: a setting is read thousands of times, and the garbage collector clears
+// thousands of forgotten statements in one go (100 ms and more without a break).
+const reading = new WeakMap();
+function readRow() {
+  const db = getDb();
+  if (!reading.has(db)) reading.set(db, db.prepare('SELECT value FROM settings WHERE key = ?'));
+  return reading.get(db);
+}
 /**
  * Get a setting value by key
  */
 function get(key, defaultValue = null) {
-  const db = getDb();
-  const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
+  const row = readRow().get(key);
   return row ? row.value : defaultValue;
 }
 
