@@ -77,7 +77,7 @@ Alle Administratoren sehen dieselben Pläne. `conversationId` steht nur für die
 | `POST /:id/renew` `{ replace? }` | „Als neuen Plan vorlegen“ / „Neuen Plan machen“: dieselben noch nicht erledigten Schritte mit frisch gelesenen Werten, ohne KI. **201** `{ plan }`. Ist im selben Gespräch ein anderer Plan offen: 409 `would_replace`, erst mit `replace: true` tritt der neue an seine Stelle |
 | `GET /:id/events?after=N` | Fortschritt (Server-Sent Events) |
 | `GET /settings`, `PUT /settings` | siehe Einstellungen |
-| `POST /stop-all` | Not-Aus, ohne Bestätigung. Antwort wie `GET /settings`, dazu `calledOff` (Zahl abgesagter Kanalwechsel). Ist `planned` darin nicht leer, ließ sich etwas **nicht** absagen: deutlich zeigen |
+| `POST /stop-all` | Not-Aus, ohne Bestätigung. Antwort wie `GET /settings`, dazu `calledOff` (Zahl abgesagter Kanalwechsel). Ist `planned` darin nicht leer, ließ sich etwas **nicht** absagen: deutlich zeigen. Ist `sending` nicht leer, geht ein Wechsel gerade ans Gateway und ist nicht mehr aufzuhalten: „Ein Wechsel läuft gerade“ zeigen |
 | `POST /resume/confirm`, `POST /resume` `{ confirmation }` | Änderungen wieder erlauben, **immer** mit Bestätigung. Antwort beider wie `GET /settings` bzw. `{ methods, passkeyOptions? }` |
 
 | HTTP | `code` | Bedeutung |
@@ -157,7 +157,7 @@ zählen gemeinsam mit denen der SSH-Fernwartung. Zur Sitzung der Bitte speichert
 - `steps[].confirmed`: `true` = nachgeprüft, `false` = ausgeführt, die Bestätigung steht noch aus (Zertifikat noch nicht ausgestellt, Gateway oder Webserver ließ sich nicht fragen, nach einem
   Neustart nur nachgesehen), `null` = nicht (erfolgreich) gelaufen. `result.unconfirmed` zählt diese Schritte auf, zum Beispiel `[2]`; dann heißt der Titel „Erledigt, eine Bestätigung steht noch aus“ statt „geprüft“.
 - `warnings[].code`: `target_not_named` (dieses Ziel hat der Assistent ausgesucht, der Mensch hat es nicht genannt), `assistant_value` (diesen Wert hat der Assistent vorgeschlagen, er stammt weder vom Menschen noch aus GateControl),
-  `public_guarded`, `public_open` (Route ist aus dem Internet erreichbar, mit oder ohne Zugriffsschutz davor), `readable_name` (lesbare Form einer `xn--`-Domain), `allow_wins` (geht vor jede Sperrliste), `tcp`, `page_all`, `home_too`, `vpn_too`, `offline`, `repair` (Zigbee), `backup_drop`, `backup_drops`. Unbekannte Codes einfach mit ihrem Text zeigen.
+  `public_guarded`, `public_open` (Route ist aus dem Internet erreichbar, mit oder ohne Zugriffsschutz davor; als Schutz zählt nur, was Fremde wirklich abhält: Zugriffsliste mit Einträgen, IP-Erlaubtliste, Anmeldung, Client-Zertifikat; bei TCP nur die IP-Erlaubtliste), `readable_name` (lesbare Form einer `xn--`-Domain), `allow_wins` (geht vor jede Sperrliste), `tcp`, `page_all`, `home_too`, `vpn_too`, `offline`, `repair` (Zigbee), `backup_drop`, `backup_drops`. Unbekannte Codes einfach mit ihrem Text zeigen.
 - `result` (nach dem Ende, sonst `null`): `{ code, title, text, help, unconfirmed }`. `title` ist immer da; `text` ist der Satz des Schritts, an dem es hing, `help` sagt, was hilft, beide können `null` sein. `code` ist `done`, `partly`, `undone`, `failed`, `changed`, `attention`, `interrupted`
   oder der Grund eines Abbruchs (`stopped`, `disabled`, `area_off`, `approver`, `restored`) oder das Tageslimit (`daily_limit`); bei `rejected`, `replaced` und `expired` der Zustand selbst. Der Bericht kostet nichts, ihn schreibt der Server.
 
@@ -219,7 +219,7 @@ Weg „Name eintippen und neu anmelden“.
 |---|---|---|---|---|---|---|
 | `selftest_run` | `checks` | niedrig | nicht nötig | Gateway | `gatewayFeatures.set` | Gateway erreichbar; wartet bis 90 s auf das neue Ergebnis |
 | `zigbee_check` | `checks` | niedrig | nicht nötig | Gateway | `zigbeeDiag.diagnosis` | |
-| `backup_create` | `backups` | niedrig | nicht nötig | welche Sicherungen wegfallen | `autobackup.runBackup` | höchstens eine geschriebene Datei am Tag, auch wenn sie unvollständig war; nennt die Sicherung, die wegfällt |
+| `backup_create` | `backups` | niedrig | nicht nötig | welche Sicherungen wegfallen | `autobackup.runBackup` | höchstens eine geschriebene Datei am Tag, auch wenn sie unvollständig war oder danach etwas scheiterte; nennt die Sicherung, die wegfällt |
 | `problem_mute` | `problems` | mittel | ja | Zustand der Meldung | `logProblems.setState` | kurze feste Liste (langsamer Speicher, blockierter Server); nie, wenn in 7 Tagen ein Plugin, Sicherheit oder Alarm dahintersteckt. Gilt nur für Einträge ohne Plugin: Meldet später ein Plugin denselben Fehler, ist er wieder offen |
 | `device_rename`, `gateway_rename` | `names` | niedrig | ja | Name | `peers.update` | Namensregeln des Portals, Name noch frei |
 | `dns_block`, `dns_allow` | `dns` | niedrig, erlauben mittel | ja, nur dieser Eintrag | dieser Eintrag im Profil (die Texte nennen die Seite, nicht die Zahl der Einträge: verglichen wird genau, was dasteht) | `homeDns.updateProfile` | ändert die **jetzige** Liste um genau einen Eintrag; nie ganze Endungen (`*.de`), nie GateControl selbst |
@@ -246,7 +246,7 @@ einspielen, die eigenen Einstellungen (`locked` in den Einstellungen).
 7. **Verfall** nach der eingestellten Zeit (Vorgabe 24 Stunden), gemessen ab dem Vorlegen. Das gilt auch für den Rest eines angefangenen Plans.
 8. **Not-Aus:** offene Pläne werden abgebrochen, ein laufender Schritt wird fertig, dann ist Schluss. Ein für 03:00 geplanter Kanalwechsel
    des Assistenten wird abgesagt, auch wenn das Gateway inzwischen anders heißt, nichts meldet oder der Server dazwischen neu gestartet ist. Solange der Not-Aus an ist, führt
-   der Server um 03:00 keinen Wechsel des Assistenten aus. Was sich nicht absagen ließ, steht in `planned`. Aufheben kann ihn nur ein Mensch über `resume` mit Bestätigung, auch das Einspielen einer Sicherung hebt ihn nicht auf.
+   der Server um 03:00 keinen Wechsel des Assistenten aus. Was sich nicht absagen ließ, steht in `planned`, was genau in diesem Moment gesendet wird, in `sending`. Aufheben kann ihn nur ein Mensch über `resume` mit Bestätigung, auch das Einspielen einer Sicherung hebt ihn nicht auf.
 9. **Sicherung eingespielt:** alle offenen Pläne `canceled` (`restored`), Rücknahme alter Pläne nicht mehr möglich, weil Nummern jetzt anderes bedeuten können. Alle Bereiche stehen danach auf „Aus“.
 
 `policy.decide({ action, trigger, tainted, actor })` ist die eine Stelle, die „Aus“ (`off`) oder „Fragen“ (`ask`) antwortet.
@@ -270,7 +270,7 @@ einspielen, die eigenen Einstellungen (`locked` in den Einstellungen).
 ```
 
 `stopped`: `null` oder `{ by, at }`. Ausschalten eines Bereichs bricht offene Pläne damit ab, Ausschalten des Assistenten alle. Tageslimit: Jeder ausgeführte Schritt
-zählt (auch wenn er nicht wirkte), nicht aber einer, der schon an der Prüfung davor scheiterte; der Tag beginnt um Mitternacht in der Zeitzone des Servers. `planned`: Kanalwechsel des Assistenten, die für die Nacht vorgemerkt sind. `stats` zählt die Erfahrung je Aktion (Grundlage für Stufe 4); nicht Bestätigtes zählt getrennt, nicht als Erfolg.
+zählt (auch wenn er nicht wirkte), nicht aber einer, der schon an der Prüfung davor scheiterte; der Tag beginnt um Mitternacht in der Zeitzone des Servers. `planned`: Kanalwechsel des Assistenten, die für die Nacht vorgemerkt sind, je `{ planId, gateway, to, at }`. `sending`: solche, die gerade ans Gateway gesendet werden, je `{ planId, gateway, to }`, sonst `[]`. `stats` zählt die Erfahrung je Aktion (Grundlage für Stufe 4); nicht Bestätigtes zählt getrennt, nicht als Erfolg.
 
 ## Mitteilungen
 

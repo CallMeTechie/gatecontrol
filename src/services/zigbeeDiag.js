@@ -802,6 +802,14 @@ function assistantPlanned() {
     .map(({ gateway, p }) => ({ gateway, name: (name.get(gateway) || {}).name || null, ...p }));
 }
 
+// a change of the assistant on its way to the gateway: gateway → { to, plan }
+const underWay = new Map();
+/** Changes plans of the assistant have set that are being sent right now: [{ gateway, name, to, plan }]. */
+function assistantSending() {
+  const name = db().prepare('SELECT name FROM peers WHERE id = ?');
+  return [...underWay].map(([gateway, x]) => ({ gateway, name: (name.get(gateway) || {}).name || null, ...x }));
+}
+
 /** Drop the change this plan has set, whatever the gateway is called, reports or can do now. → was there one? */
 function callOffAssistant(peerId, plan, who = {}) {
   const p = plannedChange(peerId);
@@ -1040,6 +1048,7 @@ async function runPlanned(g, now) {
     notice('zigbee_channel_skipped', `Planned change of the Zigbee channel to ${p.to} on gateway "${g.name}" not run (${lock.code}) — plan it again`, g, { channel: p.to, reason: lock.code });
     return 'skipped';
   }
+  if (p.plan) underWay.set(g.id, { to: p.to, plan: p.plan });
   try {
     await sendChange(g, p.to);
     try { require('./activity').log('gateway_zigbee_channel_change', `Planned change of the Zigbee channel to ${p.to} started on gateway "${g.name}"`, { source: 'system', severity: 'info', details: { peer_id: g.id, to: p.to, from: p.from, planned: true, ...(p.by ? { user: p.by } : {}) } }); } catch { /* best-effort */ }
@@ -1047,7 +1056,7 @@ async function runPlanned(g, now) {
   } catch (e) {
     notice('zigbee_channel_skipped', `Planned change of the Zigbee channel to ${p.to} on gateway "${g.name}" not run (${(e && e.code) || 'error'}) — plan it again`, g, { channel: p.to, reason: (e && e.code) || 'error' });
     return 'failed';
-  }
+  } finally { underWay.delete(g.id); }
 }
 
 /** One gateway every 15 minutes: the diagnosis (notices) and, after a change of the channel, its job. */
@@ -1107,7 +1116,7 @@ module.exports = {
   cleanDiag, cleanFinding, cleanDevice, cleanWifi, cleanPlan, cleanJob, cleanNetmap, cleanEvent, cleanSummary, macOf, grade,
   diagSupported, channelSupported, netmapSupported, viewPart, serverFindings, pluginInfo, roomCheck, upWhileDown,
   diagnosis, lastDiagnosis, wifi, events, netmapStart, netmapResult,
-  channelPlan, channelChange, channelCancel, channelStatus, checkChange, channelChangeLogged, channelCancelLogged, plannedChange, assistantPlanned, callOffAssistant, planned, nextNight, lockOf,
+  channelPlan, channelChange, channelCancel, channelStatus, checkChange, channelChangeLogged, channelCancelLogged, plannedChange, assistantPlanned, assistantSending, callOffAssistant, planned, nextNight, lockOf,
   noticeFromDiag, noticeFromJob, runPlanned, pollOne, tick,
   _lastPoll: lastPoll, _hookMs: null,
 };

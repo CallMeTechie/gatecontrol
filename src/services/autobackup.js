@@ -113,21 +113,8 @@ async function runBackupNow({ offsite = true } = {}) {
   // JSON.stringify in one go blocked the event loop for 25+ s on a NAS.
   // The free space of the backup disk is checked first (code NO_SPACE).
   const { incomplete } = await backup.writeBackupFile(filepath, { mode: PRIVATE_FILE_MODE });
-
-  // Update last run time
-  settings.set('autobackup_last_run', new Date().toISOString());
-
-  // Look at the file first, clean up afterwards: old ones only make room for one that can be read again
-  const written = filesWithInfo().find((f) => f.filename === filename);
-  if (written && written.size > 0 && written.incomplete !== null) enforceRetention();
-  else logger.warn({ filename }, 'New backup could not be read back — old backups are kept');
-
-  logger.info({ filename }, 'Automatic backup created');
-  activity.log('autobackup_created', `Automatic backup created: ${filename}`, {
-    source: 'system',
-    severity: 'info',
-  });
-  if (incomplete && incomplete.length) noteIncomplete(filename, incomplete);
+  // from here on the file exists, whatever fails: the error names it
+  try { afterWrite(filename, incomplete); } catch (err) { err.backupFile = filename; throw err; }
 
   if (offsite) {
     setImmediate(() => {
@@ -138,6 +125,24 @@ async function runBackupNow({ offsite = true } = {}) {
   }
 
   return filename;
+}
+
+function afterWrite(filename, incomplete) {
+  // Update last run time
+  settings.set('autobackup_last_run', new Date().toISOString());
+
+  // Look at the file first, clean up afterwards: old ones only make room for one that can be read again
+  const written = filesWithInfo().find((f) => f.filename === filename);
+  const readable = !!written && written.size > 0 && written.incomplete !== null;
+  if (readable) enforceRetention();
+
+  logger.info({ filename }, 'Automatic backup created');
+  activity.log('autobackup_created', `Automatic backup created: ${filename}`, {
+    source: 'system',
+    severity: 'info',
+  });
+  if (!readable) noteUnreadable(filename, incomplete || []);
+  else if (incomplete && incomplete.length) noteIncomplete(filename, incomplete);
 }
 
 const PART_TEXT = { code: 'program files', database: 'database', files: 'files', media: 'media', media_areas: 'media areas' };
@@ -161,6 +166,20 @@ function noteIncomplete(filename, list) {
     source: 'system',
     severity: 'warning',
     details: { filename, plugins: list.map((p) => ({ id: p.id, name: p.name, parts: p.parts })) },
+  });
+}
+
+/**
+ * A new backup that cannot be read back: old ones are not cleaned up, so the folder grows until somebody looks. Said like an
+ * incomplete one (activity, mail, push, webhooks), not only in the log of the server.
+ */
+function noteUnreadable(filename, list) {
+  const line = list.length ? ` Also incomplete: ${incompleteLine(list)}.` : '';
+  logger.warn({ filename }, 'New backup could not be read back — old backups are kept');
+  activity.log('autobackup_incomplete', `Backup ${filename} could not be read back. Old backups are not cleaned up until a new one can be read; check the disk and its free space.${line}`, {
+    source: 'system',
+    severity: 'warning',
+    details: { filename, unreadable: true, cleanup: false, plugins: list.map((p) => ({ id: p.id, name: p.name, parts: p.parts })) },
   });
 }
 

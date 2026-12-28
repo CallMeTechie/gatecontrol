@@ -102,7 +102,7 @@ async function runStep(plan, step) {
   let error = null;
   const was = markOf(action, step.params);
   store.setStep(plan.id, step.n, { countedAt: Date.now(), was });
-  try { applied = (await as(() => action.apply(step.params, env))) || {}; } catch (e) { error = noted(e, step); }
+  try { applied = (await as(() => action.apply(step.params, env))) || {}; } catch (e) { error = noted(e, step); applied = (e && e.planApplied) || null; if (applied) store.setStep(plan.id, step.n, { applied }); }
   if (!alive(plan.id, 'apply')) return 'gone';
   const left = markOf(action, step.params);
   if (!error) {

@@ -14,17 +14,27 @@ function row(id) {
 }
 // where a route leads and what stands in front of it: whoever approves "switch on" approves this as well
 const TARGET = ['route_type', 'target_kind', 'target_ip', 'target_port', 'target_peer_id', 'target_pool_id', 'target_lan_host', 'target_lan_port', 'backend_https', 'backends', 'paths', 'l4_protocol', 'l4_listen_port', 'l4_tls_mode'];
-const GUARD = ['acl_enabled', 'acl_people', 'ip_filter_enabled', 'ip_filter_mode', 'ip_filter_rules', 'basic_auth_enabled', 'basic_auth_user', 'basic_auth_password_hash', 'mtls_enabled', 'mtls_mode', 'mtls_ca_pem', 'waf_enabled', 'waf_mode', 'bot_blocker_enabled', 'rate_limit_enabled', 'external_block_action'];
+const GUARD = ['acl_enabled', 'acl_people', 'user_ids', 'ip_filter_enabled', 'ip_filter_mode', 'ip_filter_rules', 'basic_auth_enabled', 'basic_auth_user', 'basic_auth_password_hash', 'https_enabled', 'mtls_enabled', 'mtls_mode', 'mtls_ca_pem', 'waf_enabled', 'waf_mode', 'bot_blocker_enabled', 'rate_limit_enabled', 'external_block_action'];
 const pick = (r, keys) => Object.fromEntries(keys.map((k) => [k, r[k] ?? null]));
 const all = (sql, id) => getDb().prepare(sql).all(id);
 /** One value for a lot of settings, hashes of passwords among them: only whether it changed is kept. */
 const print = (v) => crypto.createHash('sha256').update(JSON.stringify(v)).digest('hex').slice(0, 32);
 
+/** Does something really keep strangers out, the way the web server is told (caddyConfig, l4)? A switch alone does not, nor does a list of addresses to turn away. */
+function keepsOut(r, login) {
+  if (r.ip_filter_enabled && r.ip_filter_mode === 'whitelist') {
+    try { if (Array.isArray(JSON.parse(r.ip_filter_rules || '[]'))) return true; } catch { /* unreadable rules let everybody in */ }
+  }
+  if (r.route_type === 'l4') return false;
+  if (r.acl_enabled && require('../../../groupAccess').aclRanges(r).configured) return true;
+  if (r.basic_auth_enabled ? r.basic_auth_user && r.basic_auth_password_hash : login) return true;
+  return !!(r.https_enabled && r.mtls_enabled && r.mtls_ca_pem);
+}
 function guards(r) {
   const login = getDb().prepare('SELECT auth_type, two_factor_enabled, two_factor_method, email, password_hash FROM route_auth WHERE route_id = ?').get(r.id) || null;
   const rules = all("SELECT * FROM access_rules WHERE target_type = 'route' AND target_id = ? ORDER BY id", r.id);
   return {
-    on: !!(r.acl_enabled || r.basic_auth_enabled || r.ip_filter_enabled || r.mtls_enabled || login),
+    on: keepsOut(r, login),
     print: print([pick(r, GUARD), login, all('SELECT peer_id FROM route_peer_acl WHERE route_id = ? ORDER BY peer_id', r.id), all('SELECT group_id FROM route_group_acl WHERE route_id = ? ORDER BY group_id', r.id), rules]),
   };
 }

@@ -29,7 +29,10 @@ module.exports = [{
       warnings: [gone.length === 1 && ['backup_drop', { at: { at: Date.parse(gone[0].created) }, keep: d.keep }], gone.length > 1 && ['backup_drops', { count: gone.length, keep: d.keep }]],
     }) };
   },
-  async apply() { return { file: await service().runBackup() }; },
+  async apply() {
+    // written, and something failed afterwards: the file counts for the day all the same
+    try { return { file: await service().runBackup() }; } catch (e) { if (e && e.backupFile) e.planApplied = { file: e.backupFile }; throw e; }
+  },
   reached(_params, _state, { applied, since }) {
     return service().listBackupFiles().some((f) => f.size > 0 && (applied ? f.filename === applied.file : Date.parse(f.created) >= since));
   },

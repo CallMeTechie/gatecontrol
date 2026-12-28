@@ -276,6 +276,7 @@ function settingsView(lang) {
     locked: settings.LOCKED.map((id) => ({ id, label: i18n.t(lang, `assistant.plan.locked.${id}`) })), limits: { perDay: { min: settings.PER_DAY.min, max: settings.PER_DAY.max }, validHours: [...settings.VALID_HOURS] },
     today: { used: runner.usedToday(), limit: s.perDay }, stopped: (() => { const x = settings.stopped(); return x && { by: x.by, at: iso(x.at) }; })(), stats: store.stats(),
     planned: require('../../zigbeeDiag').assistantPlanned().map((x) => ({ planId: x.plan, gateway: text.clean(x.name || `#${x.gateway}`), to: x.to, at: iso(x.at) })),
+    sending: require('../../zigbeeDiag').assistantSending().map((x) => ({ planId: x.plan, gateway: text.clean(x.name || `#${x.gateway}`), to: x.to })),
   };
 }
 
@@ -286,7 +287,9 @@ async function stopAll(who) {
   const canceled = cancelOpen('stopped');
   const calledOff = runner.callOff(actor.name);
   const still = require('../../zigbeeDiag').assistantPlanned().length;
-  notices.log('assistant_plans_stopped', `AI assistant: all changes stopped by ${actor.username}`, { userId: actor.id, user: actor.username, canceled, calledOff, ...(still ? { notCalledOff: still } : {}) }, { source: 'admin', ip: who.ip, severity: 'warning' });
+  // under way to the gateway this very moment: nobody can hold it any more, but it is said
+  const sending = require('../../zigbeeDiag').assistantSending().length;
+  notices.log('assistant_plans_stopped', `AI assistant: all changes stopped by ${actor.username}`, { userId: actor.id, user: actor.username, canceled, calledOff, ...(still ? { notCalledOff: still } : {}), ...(sending ? { sending } : {}) }, { source: 'admin', ip: who.ip, severity: 'warning' });
   return { calledOff };
 }
 

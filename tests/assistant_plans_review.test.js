@@ -80,6 +80,22 @@ describe('the emergency stop and what is set for the night', () => {
     assert.deepEqual(w.gatewayCalls.map((c) => c.body), [{ channel: 11 }]);
   });
 
+  it('a change that is being sent right then cannot be held, but it is said', async () => {
+    const p = await w.propose('Wechsle den Zigbee-Kanal auf 25.', [channel()]);
+    await w.go(p);
+    const key = `zigbee_channel_plan_${w.gateway}`;
+    w.settings.set(key, JSON.stringify({ ...JSON.parse(w.settings.get(key)), at: Date.now() - 1 }));
+    let go; const held = new Promise((r) => { go = r; });
+    w.answers['/api/radio/zigbee/channel/change'] = async () => { await held; return { status: 202, body: { job: { state: 'running', to: 25 } } }; };
+    const run = zd().runPlanned(require('../src/services/gatewayFeatures').needGateway(w.gateway), Date.now());
+    const r = await stopAll();
+    assert.deepEqual([r.calledOff, r.planned, r.sending], [0, [], [{ planId: p.id, gateway: 'Zuhause', to: 25 }]]);
+    assert.equal(JSON.parse(w.log('assistant_plans_stopped').details).sending, 1);
+    go();
+    assert.equal(await run, 'sent');
+    assert.deepEqual((await w.me.get(`${w.P}/settings`)).body.sending, []);
+  });
+
   it('stopped during the step and the server ended: called off at the start', async () => {
     const p = await w.propose('Wechsle den Zigbee-Kanal auf 25.', [channel()]);
     w.store.move(p.id, 'open', 'running', { phase: 'apply', approved_upto: 1, decided_by: w.adminId, decided_name: 'Kim', started_at: Date.now() });
@@ -186,6 +202,19 @@ describe('backups', () => {
       assert.equal((await w.me.post(`${w.P}/${p.id}/renew`).expect(409)).body.reason, 'backup_today');
     });
   });
+  it('written and then failed: it counts for the day as well, a failed write does not', async () => {
+    const activity = require('../src/services/activity');
+    for (let i = 1; i <= 5; i++) put(i, GOOD);
+    await swap(bk(), 'writeBackupFile', async () => { throw new Error('disk'); }, async () => assert.equal((await w.go(await w.propose('Leg eine Sicherung an.', step))).steps[0].state, 'failed'));
+    await swap(bk(), 'writeBackupFile', writes(GOOD), () => swap(activity, 'log', null, async (log) => {
+      activity.log = (type, ...a) => { if (type === 'autobackup_created') throw new Error('full'); return log(type, ...a); };
+      const p = await w.propose('Leg eine Sicherung an.', step);
+      const r = await w.go(p);
+      assert.equal(r.steps[0].state, 'failed');
+      assert.match(w.store.steps(p.id)[0].applied.file, /^gatecontrol-/);
+      assert.match(await w.refused('Leg eine Sicherung an.', step), /heute/i);
+    }));
+  });
   it('the automatic backup: incomplete ones make room first, the last complete one never goes', async () => {
     for (let i = 1; i <= 5; i++) put(i, GOOD);
     await swap(bk(), 'writeBackupFile', writes(BAD, [{ id: 'x', name: 'X', parts: [] }]), async () => {
@@ -204,6 +233,10 @@ describe('backups', () => {
     put(1, GOOD); put(2, GOOD);
     await swap(bk(), 'writeBackupFile', writes('{"pl'), () => ab().runBackup({ offsite: false }));
     assert.equal(ab().filesWithInfo().filter((f) => Array.isArray(f.incomplete)).length, 2);
+    // nothing is cleaned up now: that is told to the administrator, not only to the log of the server
+    const said = w.log('autobackup_incomplete');
+    assert.match(said.message, /could not be read back.*not cleaned up/);
+    assert.deepEqual([said.severity, JSON.parse(said.details).unreadable], ['warning', true]);
   });
   it('surplus(): the oldest go, unknown (old) files count as complete', () => {
     const f = (name, incomplete) => ({ filename: name, incomplete });
@@ -220,7 +253,7 @@ describe('a route', () => {
   let id;
   before(() => { id = w.route('laden.example.com', { external: 1, gateway: w.gateway }); });
   const set = (cols) => w.db.prepare(`UPDATE routes SET ${Object.keys(cols).map((c) => `${c} = @${c}`).join(', ')} WHERE id = ${id}`).run(cols);
-  beforeEach(() => { set({ enabled: 0, target_lan_host: '192.0.2.10', target_lan_port: 80, acl_enabled: 1, basic_auth_enabled: 0, ip_filter_enabled: 0 }); w.db.prepare('DELETE FROM route_auth').run(); });
+  beforeEach(() => { set({ user_ids: null, acl_people: 1, ip_filter_mode: null, ip_filter_rules: null, mtls_enabled: 0, mtls_ca_pem: null, https_enabled: 1, basic_auth_user: null, basic_auth_password_hash: null, enabled: 0, target_lan_host: '192.0.2.10', target_lan_port: 80, acl_enabled: 1, basic_auth_enabled: 0, ip_filter_enabled: 0 }); w.db.prepare('DELETE FROM route_auth').run(); w.db.prepare('DELETE FROM route_peer_acl').run(); w.db.prepare('INSERT INTO route_peer_acl (route_id, peer_id) VALUES (?, ?)').run(id, w.gateway); });
   const on = [{ action: 'route_on', route: '[Domain-1]' }];
 
   it('names device and port behind it and whether something protects it', async () => {
@@ -230,8 +263,40 @@ describe('a route', () => {
     assert.deepEqual(codes(await w.propose('Schalte laden.example.com ein.', on)), ['public_open']);
     assert.ok(!JSON.stringify(w.store.steps(p.id)[0].stand).includes('password'));
   });
+  it('calls it protected only when strangers are really kept out', async () => {
+    const acl = (n) => { w.db.prepare('DELETE FROM route_peer_acl').run(); if (n) w.db.prepare('INSERT INTO route_peer_acl (route_id, peer_id) VALUES (?, ?)').run(id, w.gateway); };
+    const login = () => w.db.prepare("INSERT INTO route_auth (route_id, auth_type) VALUES (?, 'password')").run(id);
+    const rules = JSON.stringify([{ type: 'ip', value: '203.0.113.7' }]);
+    const cases = [
+      ['no guard', false, () => {}],
+      ['ACL without entries', false, () => set({ acl_enabled: 1 })],
+      ['ACL with a device', true, () => { set({ acl_enabled: 1 }); acl(1); }],
+      ['ACL with a person', true, () => set({ acl_enabled: 1, user_ids: JSON.stringify([w.adminId]) })],
+      ['a person, but persons do not count here', false, () => set({ acl_enabled: 1, acl_people: 0, user_ids: JSON.stringify([w.adminId]) })],
+      ['block list', false, () => set({ ip_filter_enabled: 1, ip_filter_mode: 'blacklist', ip_filter_rules: rules })],
+      ['allow list', true, () => set({ ip_filter_enabled: 1, ip_filter_mode: 'whitelist', ip_filter_rules: rules })],
+      ['allow list nobody can read', false, () => set({ ip_filter_enabled: 1, ip_filter_mode: 'whitelist', ip_filter_rules: '{' })],
+      ['basic auth', true, () => set({ basic_auth_enabled: 1, basic_auth_user: 'x', basic_auth_password_hash: 'y' })],
+      ['basic auth without an account', false, () => { set({ basic_auth_enabled: 1 }); login(); }],
+      ['login', true, login],
+      ['client certificate', true, () => set({ mtls_enabled: 1, mtls_ca_pem: 'pem' })],
+      ['client certificate without HTTPS', false, () => set({ mtls_enabled: 1, mtls_ca_pem: 'pem', https_enabled: 0 })],
+    ];
+    for (const [name, on2, make] of cases) {
+      w.fresh(); acl(0); w.db.prepare('DELETE FROM route_auth').run();
+      set({ acl_enabled: 0, acl_people: 1, user_ids: null, ip_filter_enabled: 0, basic_auth_enabled: 0, basic_auth_user: null, basic_auth_password_hash: null, mtls_enabled: 0, mtls_ca_pem: null, https_enabled: 1 });
+      make();
+      assert.deepEqual(codes(await w.propose('Schalte laden.example.com ein.', on)), [on2 ? 'public_guarded' : 'public_open'], name);
+    }
+    // none of the web guards stands before a TCP route
+    const tcp = w.route('tcp.example.com', { type: 'l4', port: '9100', external: 1 });
+    w.db.prepare('UPDATE routes SET enabled = 0, acl_enabled = 1, basic_auth_enabled = 1 WHERE id = ?').run(tcp);
+    w.db.prepare('INSERT INTO route_peer_acl (route_id, peer_id) VALUES (?, ?)').run(tcp, w.gateway);
+    w.fresh();
+    assert.ok(codes(await w.propose('Schalte tcp.example.com ein.', on)).includes('public_open'));
+  });
   it('another target or another protection since the plan: it stops', async () => {
-    const changes = [() => set({ target_lan_host: '192.0.2.99' }), () => set({ target_lan_port: 5000 }), () => set({ target_port: 81 }), () => set({ acl_enabled: 0 }), () => set({ basic_auth_enabled: 1 }), () => set({ ip_filter_enabled: 1 }),
+    const changes = [() => set({ target_lan_host: '192.0.2.99' }), () => set({ target_lan_port: 5000 }), () => set({ target_port: 81 }), () => set({ acl_enabled: 0 }), () => set({ basic_auth_enabled: 1 }), () => set({ ip_filter_enabled: 1 }), () => set({ user_ids: JSON.stringify([w.adminId]) }),
       () => w.db.prepare("INSERT INTO route_auth (route_id, auth_type) VALUES (?, 'password')").run(id), () => w.db.prepare('INSERT INTO route_peer_acl (route_id, peer_id) VALUES (?, ?)').run(id, w.device)];
     for (const change of changes) {
       const p = await w.propose('Schalte laden.example.com ein.', on);
