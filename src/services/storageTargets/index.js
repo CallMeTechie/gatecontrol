@@ -265,7 +265,8 @@ function view(row) {
     // retired by the administrator (plugins/mediaAreas.js retire): since when, null = in use as always
     retired: row.retired_at || null,
     failing: row.failing_since != null,
-    removing: row.removing_at ? { at: row.removing_at, total: row.removing_total, kept: row.removing_kept, lost: row.removing_lost } : null,
+    removing: row.removing_at ? { at: row.removing_at, total: row.removing_total, kept: row.removing_kept, lost: row.removing_lost,
+      error: row.removing_error && row.removing_error !== 'copies_accepted' ? row.removing_error : null } : null,
     usedBy: usedBy(row.id),
     createdAt: row.created_at, updatedAt: row.updated_at,
   };

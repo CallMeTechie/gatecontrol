@@ -184,6 +184,8 @@ module.exports = (ctx) => {
         if (url.pathname.endsWith('/7/usage')) return json({ areas: [{ plugin: 'demo', pluginName: 'Demo', area: 'fam', label: 'Familie', count: 100, bytes: 1e9, here: n(8, 5e7), waiting: n(2, 1e7), only: n(90, 9.4e8) }] });
         if (url.pathname.endsWith('/7/remove-for-good')) {
           posts.push(JSON.parse(r.request().postData()));
+          // the NAS answers after all, but refuses the login
+          if (!posts[posts.length - 1].filesGone) return r.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ ok: false, code: 'refuses', reason: 'auth', error: 'x' }) });
           state = 'removing';
           return json({ target });
         }
@@ -208,8 +210,13 @@ module.exports = (ctx) => {
       step('storage: only the typed name unlocks the removal', before && wrong && !(await page.isDisabled(ok)));
       await shot(page, 'storage-remove-for-good', false);
       await page.click(ok);
+      step('storage: a refused login is no missing NAS: it says so and locks the removal again', await visible(page, '#pgx-stg-rm-refused .pgx-note-warn') && await page.isDisabled(ok));
+      allow((p) => p.kind === 'http' && p.status === 409 && /remove-for-good$/.test(p.url), (p) => p.kind === 'console' && /status of 409/.test(p.text));
+      await shot(page, 'storage-remove-refused', false);
+      await page.check('#pgx-stg-rm-gone');
+      await page.click(ok);
       step('storage: the removal shows its progress', await visible(page, '.pgx-stg-row .pgx-pill[data-tone="blue"]'));
-      step('storage: name and place were sent', JSON.stringify(posts) === JSON.stringify([{ name: 'Alte NAS', to: null }]), JSON.stringify(posts));
+      step('storage: name and place were sent', JSON.stringify(posts) === JSON.stringify([{ name: 'Alte NAS', to: null }, { name: 'Alte NAS', to: null, filesGone: true }]), JSON.stringify(posts));
       step('storage: afterwards the target is gone from the list', await visible(page, '#pgx-stg-empty', 8000));
       await page.unroute('**/api/v1/storage-targets**');
     },

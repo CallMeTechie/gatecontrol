@@ -4820,6 +4820,7 @@ const migrations = [
       ALTER TABLE storage_targets ADD COLUMN removing_total INTEGER NOT NULL DEFAULT 0;
       ALTER TABLE storage_targets ADD COLUMN removing_kept INTEGER NOT NULL DEFAULT 0;
       ALTER TABLE storage_targets ADD COLUMN removing_lost INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE storage_targets ADD COLUMN removing_error TEXT;
       ALTER TABLE plugin_media_changes ADD COLUMN lost INTEGER NOT NULL DEFAULT 0;`,
     detect: (db) => hasColumn(db, 'storage_targets', 'retired_at') && hasColumn(db, 'plugin_media_changes', 'lost'),
   },

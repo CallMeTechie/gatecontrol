@@ -7398,6 +7398,8 @@ a.sc-item:hover { border-color: var(--teal); color: var(--teal); }
 .pgx-stg-n[data-tone="crit"] b{color:var(--pg-crit)}
 .pgx-stg-n[data-tone="good"] b{color:var(--pg-good)}
 .pgx-stg-rm-p{margin:0}
+.pgx-stg-why{display:block; margin-top:2px; font-size:12.5px}
+.pgx-stg-gone{display:flex; gap:8px; align-items:flex-start; margin-top:8px; font-weight:600}
 .pgx-stg-rm-csv{margin:0; font-size:14px}
 @media (max-width:600px){.pgx-stg-use{grid-template-columns:1fr 1fr} .pgx-stg-use .pgx-t{grid-column:1 / -1} .pgx-stg-usage{max-height:none}}
 .pgx-stg-about{margin:0; padding-left:18px; display:flex; flex-direction:column; gap:6px; font-size:14px}

@@ -10,7 +10,7 @@
 const crypto = require('node:crypto');
 process.env.GC_ENCRYPTION_KEY = process.env.GC_ENCRYPTION_KEY || crypto.randomBytes(32).toString('hex');
 
-const { describe, it, before, after } = require('node:test');
+const { describe, it, before, after, mock } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const http = require('node:http');
@@ -40,6 +40,8 @@ async function davServer() {
   const DIR = '<d:resourcetype><d:collection/></d:resourcetype>';
   const handler = (req, res) => {
     seen.push(req.method);
+    const no = o.refuse && o.refuse(req);
+    if (no) { req.resume(); res.writeHead(no); res.end(); return; }
     const chunks = [];
     req.on('data', (c) => chunks.push(c));
     req.on('end', () => {
@@ -70,7 +72,7 @@ async function davServer() {
       }
     });
   };
-  const o = { files, dirs, seen, port: 0, server: null };
+  const o = { files, dirs, seen, port: 0, server: null, refuse: null };
   o.start = () => new Promise((resolve) => { o.server = http.createServer(handler).listen(o.port, '127.0.0.1', () => { o.port = o.server.address().port; resolve(); }); });
   o.stop = () => new Promise((resolve) => { o.server.closeAllConnections(); o.server.close(() => resolve()); });
   /** Another, empty disk under the same address → a function that puts the old content back. */
@@ -95,6 +97,7 @@ const journal = async (area, o = {}) => (await gc('media.areas.changes', area, {
 const onDisk = (id) => fs.existsSync(media.fileOf(PID, id));
 const activities = (event) => db().prepare('SELECT * FROM activity_log WHERE event_type = ?').all(event);
 const setArea = (area, body) => agent.put(`${API}/${PID}/media/areas/${area}`).set('X-CSRF-Token', csrf).send(body);
+const areasPlugin = () => require('../src/services/plugins/registry').get(PID);
 const usage = async (area) => (await agent.get(`${ST}/${tid}/usage`).expect(200)).body.areas.find((x) => x.area === area);
 
 async function addFile(buf, area, p) {
@@ -413,6 +416,152 @@ describe('removed for good', () => {
     assert.equal(areas.cacheStats().kept, 0);
     const id = await addFile(Buffer.from('danach'), 'fam', 'danach.txt');
     assert.equal(areas.stateOf(rowOf(id)), 'server');
+  });
+
+  /** A dead target with `n` files here and `m` only there, being removed (the first pass not run yet). */
+  async function removing(label, area, n, m) {
+    await nas.start();
+    await newNas(label);
+    const ids = await areaWith(area, n + 1);
+    const gone = [ids.pop(), ...onlyThere(area, ids[0], m - 1)];
+    dropCopy(gone[0]);
+    await nas.stop();
+    await remove({ name: label }).expect(200);
+    return { ids, gone };
+  }
+  const error = () => targets.get(tid).removing.error;
+
+  it('an error of the disk is no missing file: nothing goes, it goes on later', async () => {
+    const { ids, gone } = await removing('NAS EIO', 'eio', 3, 2);
+    for (const code of ['EIO', 'EACCES', 'EMFILE']) {
+      const real = fs.promises.stat;
+      const m = mock.method(fs.promises, 'stat', async (p, ...a) => {
+        if (String(p) === media.fileOf(PID, ids[1])) throw Object.assign(new Error(code), { code });
+        return real.call(fs.promises, p, ...a);
+      });
+      try { await areas.runRemovals(); } finally { m.mock.restore(); }
+      assert.equal(error(), 'local_io');
+      for (const id of [...ids, ...gone]) assert.ok(rowOf(id), code);
+      assert.ok(ids.every(onDisk));
+    }
+    assert.equal(activities('storage_target_removal_stopped').length, 1, 'said once');
+    await areas.runRemovals();
+    assert.equal(targets.get(tid), null);
+    assert.ok(ids.every((id) => rowOf(id).target_id === null && onDisk(id)));
+    assert.ok(gone.every((id) => !rowOf(id)));
+  });
+
+  it('the media folder missing or empty (a volume not mounted) stops it; back, it goes on', async () => {
+    const { ids, gone } = await removing('NAS Volume', 'volume', 3, 2);
+    const dir = media.pluginDir(PID);
+    fs.renameSync(dir, dir + '-weg');
+    await areas.runRemovals();
+    assert.equal(error(), 'local_io');
+    fs.mkdirSync(dir); // the empty mount point
+    await areas.runRemovals();
+    assert.equal(error(), 'copies_missing');
+    for (const id of [...ids, ...gone]) assert.ok(rowOf(id));
+    fs.rmdirSync(dir);
+    fs.renameSync(dir + '-weg', dir);
+    await areas.runRemovals();
+    assert.equal(targets.get(tid), null);
+    assert.ok(ids.every((id) => rowOf(id).target_id === null));
+    assert.ok(gone.every((id) => !rowOf(id)));
+  });
+
+  it('copies that are really gone: it goes on after the administrator confirmed it with the name', async () => {
+    const { ids } = await removing('NAS Kopien', 'kopien', 2, 1);
+    for (const id of ids) fs.rmSync(media.fileOf(PID, id));
+    await areas.runRemovals();
+    assert.equal(error(), 'copies_missing');
+    await remove({ name: 'falsch', copiesGone: true }).expect(400);
+    await remove({ name: 'NAS Kopien' }).expect(200);
+    await areas.runRemovals();
+    assert.equal(error(), 'copies_missing', 'only with the confirmation');
+    await remove({ name: 'NAS Kopien', copiesGone: true }).expect(200);
+    await areas.runRemovals();
+    assert.equal(targets.get(tid), null);
+    assert.ok(ids.every((id) => !rowOf(id)));
+  });
+
+  it('bytes that come back while it looks stay (gc.media.restore)', async () => {
+    const { ids, gone } = await removing('NAS Wettlauf', 'wettlauf', 2, 1);
+    const same = await upload(Buffer.from('wettlauf 2'));
+    const real = fs.promises.stat;
+    let done = false;
+    const m = mock.method(fs.promises, 'stat', async (p, ...a) => {
+      const out = await real.call(fs.promises, p, ...a).then((v) => () => v, (e) => () => { throw e; });
+      // the look at the lost file is over ("not there"); its bytes come back before the pass acts on it
+      if (!done && String(p) === media.fileOf(PID, gone[0])) { done = true; await areas.restore(areasPlugin(), gone[0], same); }
+      return out();
+    });
+    try { await areas.runRemovals(); } finally { m.mock.restore(); }
+    assert.equal(done, true);
+    assert.ok(rowOf(gone[0]) && onDisk(gone[0]));
+    await areas.runRemovals(); // the next run keeps it for good
+    assert.equal(targets.get(tid), null);
+    assert.equal(rowOf(gone[0]).target_id, null);
+    assert.equal((await read(gone[0]).expect(200)).body.toString(), 'wettlauf 2');
+    assert.equal(rowOf(ids[0]).target_id, null);
+    assert.deepEqual((await journal('wettlauf')).filter((c) => c.type === 'removed'), []);
+  });
+
+  it('a copy on its way (renamed, the row not yet told) stays as well', async () => {
+    const { gone } = await removing('NAS Rename', 'rename', 1, 1);
+    const real = fs.promises.stat;
+    const file = media.fileOf(PID, gone[0]);
+    const m = mock.method(fs.promises, 'stat', async (p, ...a) => {
+      if (String(p) === file && !fs.existsSync(file)) {
+        fs.writeFileSync(file, Buffer.alloc(media.sealedSize(rowOf(gone[0]).bytes)));
+        throw Object.assign(new Error('x'), { code: 'ENOENT' });
+      }
+      return real.call(fs.promises, p, ...a);
+    });
+    try { await areas.runRemovals(); } finally { m.mock.restore(); }
+    assert.ok(rowOf(gone[0]) && onDisk(gone[0]));
+    await areas.runRemovals();
+    assert.equal(rowOf(gone[0]).target_id, null);
+  });
+
+  it('moving to this server: an error of the disk does not count the copy as gone', async () => {
+    await nas.start();
+    await newNas('NAS Umzug');
+    const [id] = await areaWith('umzug2', 1);
+    await nas.stop();
+    await setArea('umzug2', { targetId: null }).expect(200);
+    const real = fs.promises.stat;
+    const m = mock.method(fs.promises, 'stat', async (p, ...a) => {
+      if (String(p) === media.fileOf(PID, id)) throw Object.assign(new Error('EIO'), { code: 'EIO' });
+      return real.call(fs.promises, p, ...a);
+    });
+    try { await areas.tick(); } finally { m.mock.restore(); }
+    assert.deepEqual([rowOf(id).local, rowOf(id).target_id, rowOf(id).push_error], [1, tid, 'local_io']);
+    await areas.tick();
+    assert.equal(rowOf(id).target_id, null);
+    assert.equal(targets.remove(tid), true);
+  });
+
+  it('something that answers most likely has the files: a refused login asks, files that cannot be checked refuse', async () => {
+    await nas.start();
+    await newNas('NAS Login');
+    const [id] = await areaWith('login', 1);
+    nas.refuse = () => 401;
+    let r = await remove({ name: 'NAS Login' }).expect(409);
+    assert.deepEqual([r.body.code, r.body.reason], ['refuses', 'auth']);
+    assert.equal(targets.get(tid).removing, null);
+    assert.equal(targets.get(tid).retired, null);
+    nas.refuse = (req) => (req.method === 'HEAD' && /Fotos/.test(req.url) ? 403 : null);
+    r = await remove({ name: 'NAS Login', filesGone: true }).expect(409);
+    assert.equal(r.body.code, 'unclear');
+    nas.refuse = null;
+    assert.equal((await remove({ name: 'NAS Login', filesGone: true }).expect(409)).body.code, 'reachable', 'its files are there');
+    nas.refuse = () => 401;
+    await remove({ name: 'NAS Login', filesGone: true }).expect(200);
+    await areas.runRemovals();
+    assert.equal(targets.get(tid), null);
+    assert.equal((await read(id).expect(200)).body.toString(), 'login 0');
+    nas.refuse = null;
+    await nas.stop();
   });
 
   it('the areas can go on at another target that works', async () => {

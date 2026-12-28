@@ -2538,6 +2538,7 @@
 
   function checkPill(tg) {
     const c = tg.check;
+    if (tg.removing && tg.removing.error) return pill(t('plugins.stg.rm_stopped'), 'crit', true);
     if (tg.removing) return pill(t('plugins.stg.rm_running', { done: tg.removing.kept + tg.removing.lost, total: tg.removing.total }), 'blue', true);
     if (tg.retired) return pill(t('plugins.stg.retired_since', { at: fmtDateTime(tg.retired) }), 'warn', true);
     if (tg.needsSecret) return pill(t(ST_CLOUD[tg.kind] ? 'plugins.stg.needs_reconnect' : 'plugins.stg.needs_secret'), 'warn', true);
@@ -2558,7 +2559,8 @@
       const inUse = !!(tg.usedBy && tg.usedBy.length);
       // gone or in trouble: it can be retired (docs/storage-targets.md "Retired targets")
       const down = !tg.retired && (tg.failing || !!(tg.check && !tg.check.ok));
-      const err = tg.retired ? el('p', { class: 'pgx-hint', 'data-hint': 'retired', text: t('plugins.stg.retired_text') })
+      const err = tg.removing && tg.removing.error ? el('p', { class: 'pgx-stg-err', 'data-hint': 'rm_stopped', text: t('plugins.stg.rm_stopped_' + tg.removing.error) })
+        : tg.retired ? el('p', { class: 'pgx-hint', 'data-hint': 'retired', text: t('plugins.stg.retired_text') })
         : tg.check && !tg.check.ok && tg.check.error ? el('p', { class: 'pgx-stg-err', text: stgErrorText(tg.check.error) }) : null;
       const changed = !tg.retired && !!(tg.check && !tg.check.ok && /^tls_changed\b/.test(String(tg.check.error || '')));
       // SMB from before the switch: still unencrypted until it is edited
@@ -2573,7 +2575,9 @@
           encTip,
         ]),
         el('span', { class: 'pgx-stg-state' }, [checkPill(tg), tg.encrypted ? pill(t('plugins.stg.encrypted'), 'blue') : null]),
-        el('span', { class: 'pgx-acts' }, tg.removing ? [] : [
+        el('span', { class: 'pgx-acts' }, tg.removing ? [
+          tg.removing.error === 'copies_missing' ? btn(t('plugins.stg.rm_go_on'), { small: true, danger: true, action: 'go-on', onClick: () => goOnRemoving(tg) }) : null,
+        ] : [
           tg.retired ? btn(t('plugins.stg.reactivate'), { small: true, icon: I.refresh, action: 'reactivate', onClick: (e) => reactivateTarget(tg, e.currentTarget) }) : null,
           tg.retired ? null : btn(t('plugins.stg.check'), { small: true, icon: I.refresh, action: 'check', onClick: async (e) => {
             const b = e.currentTarget;
@@ -2676,19 +2680,47 @@
       el('div', { class: 'pgx-stg-f' }, [el('label', { class: 'st-label', for: 'pgx-stg-rm-name', text: t('plugins.stg.rm_name', { name: tg.label }) }), name]),
       err,
     ]));
+    // something answers, but refuses the login or fails otherwise: most likely the files are still there
+    const refused = el('div', { id: 'pgx-stg-rm-refused', role: 'alert', hidden: true });
+    let filesGone = null;
+    const showRefused = (code) => {
+      clear(refused);
+      filesGone = el('input', { type: 'checkbox', id: 'pgx-stg-rm-gone', on: { change: () => ready() } });
+      refused.appendChild(el('div', { class: 'pgx-note pgx-note-warn' }, [icon(I.alert, 18), el('span', null, [
+        el('b', { text: t(/^(auth|denied|tls|tls_changed|not_tls|tls_handshake|no_encryption|cert_mismatch)$/.test(code) ? 'plugins.stg.rm_refuses_login' : 'plugins.stg.rm_refuses_other') }),
+        el('small', { class: 'pgx-stg-why', text: stgErrorText(code) }),
+        el('label', { class: 'pgx-stg-gone', for: 'pgx-stg-rm-gone' }, [filesGone, ' ' + t('plugins.stg.rm_gone')])])]));
+      refused.hidden = false;
+      ready();
+    };
+    d.body.insertBefore(refused, list);
     const go = btn(t('plugins.stg.rm_ok'), { small: true, danger: true, action: 'remove-for-good', disabled: true, onClick: async () => {
       go.disabled = true;
       err.hidden = true;
-      const res = await req('POST', ST_API + '/' + tg.id + '/remove-for-good', { name: name.value.trim(), to: place.value === '' ? null : Number(place.value) });
+      const res = await req('POST', ST_API + '/' + tg.id + '/remove-for-good', { name: name.value.trim(), to: place.value === '' ? null : Number(place.value), ...(filesGone && filesGone.checked ? { filesGone: true } : {}) });
+      if (!res.ok && res.code === 'refuses') { showRefused(res.reason); d.body.scrollTop = 0; return; }
       if (!res.ok) { err.textContent = res.error; err.hidden = false; go.disabled = false; return; }
       d.close();
       await loadTargets();
       renderStorage();
     } });
-    name.addEventListener('input', () => { go.disabled = name.value.trim() !== tg.label; });
+    function ready() { go.disabled = name.value.trim() !== tg.label || !!(filesGone && !filesGone.checked); }
+    name.addEventListener('input', ready);
+    const last = tg.check && !tg.check.ok ? String(tg.check.error || '').split(':')[0] : '';
+    if (last && last !== 'unreachable' && !tg.retired) showRefused(last);
     if (!tg.retired) d.foot.appendChild(btn(t('plugins.stg.retire'), { small: true, ghost: true, action: 'retire', onClick: async () => { d.close(); await retireTarget(tg, null); } }));
     d.foot.appendChild(cancel);
     d.foot.appendChild(go);
+  }
+
+  /** A removal that stopped because copies here are missing: go on without them (the name typed again). */
+  async function goOnRemoving(tg) {
+    const name = await D.prompt({ title: t('plugins.stg.rm_go_on'), label: t('plugins.stg.rm_name', { name: tg.label }), hint: t('plugins.stg.rm_go_on_text'), okLabel: t('plugins.stg.rm_go_on') });
+    if (name == null) return;
+    const r = await req('POST', ST_API + '/' + tg.id + '/remove-for-good', { name, copiesGone: true });
+    if (!r.ok) toast(r.error, 'error');
+    await loadTargets();
+    renderStorage();
   }
 
   /** While a target is being removed: its progress, until it is gone from the list. */

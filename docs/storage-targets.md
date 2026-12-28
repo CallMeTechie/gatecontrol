@@ -336,13 +336,13 @@ GET    /api/v1/storage-targets/:id/usage    → { areas: [{ plugin, pluginName, 
 GET    /api/v1/storage-targets/:id/lost.csv the files that are only on the target
 POST   /api/v1/storage-targets/:id/retire       → { target }   (409 reachable)
 POST   /api/v1/storage-targets/:id/reactivate   → { target }   (409 unreachable, files_missing { areas })
-POST   /api/v1/storage-targets/:id/remove-for-good { name, to } → { target }   (400 name, 409 reachable, bad_place, no_space, plugin_old)
+POST   /api/v1/storage-targets/:id/remove-for-good { name, to, filesGone?, copiesGone? } → { target }   (400 name, 409 reachable, unclear, refuses { reason }, bad_place, no_space, plugin_old)
 POST   /api/v1/storage-targets/:id/trust    { fingerprint } → { cert, replaced, check, target }   ("Diesem Gerät vertrauen", see "Trusting a NAS")
 ```
 
 A view: `{ id, kind, label, config, secretSet: { <field>: boolean }, needsSecret,
 display, tlsCaInfo, encrypted, ranges, check: { at, ok, error, free, total } | null, usedBy:
-[{ kind, plugin, area, label }], retired, failing, removing: { at, total, kept, lost } | null,
+[{ kind, plugin, area, label }], retired, failing, removing: { at, total, kept, lost, error } | null,
 createdAt, updatedAt }` — never a secret.
 `check`: `{ ok, error, message, free, total, steps: [{ step, ok }] }`, after a `tls`,
 `tls_changed`, `not_tls` or `tls_handshake` failure also `tls` (see "Certificates") and, for the
@@ -390,7 +390,11 @@ answers and a sample of files of every area is there.
 *Löschen* of a target in use explains what keeps it (`usage`). For one that is
 gone the dialog also offers *Endgültig entfernen* (`remove-for-good`): the
 label has to be typed, the files that are only there can be downloaded as CSV
-first. Refused while the target answers and has its files. Then, in the
+first. Refused while the target answers and has its files, or answers and they
+cannot be checked (`unclear`). When it answers with another error than "no
+answer" (login, certificate, folder), the files are most likely still there:
+`refuses` with the `reason`, the dialog says so and asks for a tick
+(`filesGone`). Then, in the
 background and in batches of 100 files (`removing_*` on the row, goes on after a
 restart, no way back):
 
@@ -401,6 +405,15 @@ restart, no way back):
    into the journal as `removed` with `lost: true`: the plugin removes its own
    (Drive: versions, trash, albums; its clients then delete their copies too);
 4. deletions still due on the target and the target itself go.
+
+An entry goes only when there is surely no file here. "No such file" in a media
+folder that is there, or a wrong size, counts; it is looked at once more inside
+the transaction, so bytes that come back meanwhile (`gc.media.restore`) stay.
+Any other error of the disk or a missing media folder stops the run
+(`removing.error` `local_io`), as does a batch in which not one copy that should
+be here is (`copies_missing`: a volume not mounted?). Both are tried again with
+every run of the worker; `copies_missing` also goes on when the administrator
+confirms it (`copiesGone`). Activity `storage_target_removal_stopped`.
 
 A plugin that keeps older versions has to know `lost` (it asks
 `gc.media.areas.changes(area, { lost: true })`), else it would delete the
@@ -413,7 +426,7 @@ Table `storage_targets` (migration 114): `id, kind, label, config_json,
 secret_enc, created_at, updated_at, checked_at, check_ok, check_error,
 free_bytes, total_bytes`, since migration 177 `retired_at, failing_since,
 failing_alerted, failing_error, removing_at, removing_total, removing_kept,
-removing_lost`. `secret_enc` is the JSON of the secret fields,
+removing_lost, removing_error`. `secret_enc` is the JSON of the secret fields,
 encrypted with `GC_ENCRYPTION_KEY` (`utils/crypto`, like
 `directories.secret_enc`). A secret that cannot be decrypted (a backup from a
 server with another key) makes the target show "Passwort neu eingeben"

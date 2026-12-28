@@ -19,7 +19,7 @@
  *   POST   /api/v1/storage-targets/:id/retire       stop using a target that is gone (409 reachable while it answers)
  *   POST   /api/v1/storage-targets/:id/reactivate   use it again (409 unreachable | files_missing { areas })
  *   GET    /api/v1/storage-targets/:id/lost.csv     the files that are only there (area, path, version, bytes, date, SHA-256)
- *   POST   /api/v1/storage-targets/:id/remove-for-good { name, to } remove a target that is gone although it is used:
+ *   POST   /api/v1/storage-targets/:id/remove-for-good { name, to, filesGone?, copiesGone? } remove a target that is gone although it is used:
  *                                               the areas go on at `to` (null = this server), files without a copy here go
  *   POST   /api/v1/storage-targets/:id/check    check the stored target (result kept on it)
  *   POST   /api/v1/storage-targets/:id/trust    { fingerprint } "Diesem Gerät vertrauen" / "Neues
@@ -37,7 +37,7 @@ const router = express.Router();
 router.use(requireAdminSession);
 
 const STATUS = { invalid: 400, not_found: 404, in_use: 409, limit: 409, cert_mismatch: 409, not_trustable: 409, reachable: 409, unreachable: 409, files_missing: 409,
-  name: 400, bad_place: 409, no_space: 409, plugin_old: 409 };
+  name: 400, unclear: 409, refuses: 409, bad_place: 409, no_space: 409, plugin_old: 409 };
 
 function tr(req, key, fallback, params) {
   const s = req.t ? req.t(key, params) : key;
@@ -212,7 +212,7 @@ router.get('/:id/lost.csv', async (req, res) => {
 router.post('/:id/remove-for-good', async (req, res) => {
   const b = body(req);
   try {
-    const t = await require('../../services/plugins/mediaAreas').removeForGood(req.params.id, { name: b.name, to: b.to == null ? null : b.to });
+    const t = await require('../../services/plugins/mediaAreas').removeForGood(req.params.id, { name: b.name, to: b.to == null ? null : b.to, filesGone: b.filesGone, copiesGone: b.copiesGone });
     log(req, 'storage_target_removing', `Storage target "${t.label}": removal for good started (${t.removing.total} files)`, { id: t.id, total: t.removing.total, to: b.to == null ? null : Number(b.to) });
     res.json({ ok: true, target: t });
   } catch (e) { fail(req, res, e); }

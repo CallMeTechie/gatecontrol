@@ -946,10 +946,34 @@ async function transfer(r, want, form) {
   noteSuccess(want);
 }
 
-/** Is the sealed file of `r` here in its full size? */
+/**
+ * Is the sealed file of `r` here in its full size? Only "there is no such
+ * file" (in a media folder that is there) or another size means no. Any other
+ * error (EIO, EACCES, EMFILE …, the folder missing: a volume not mounted) says
+ * nothing about the file → StorageError local_io.
+ */
 async function wholeHere(r) {
   const M = media();
-  try { return (await fs.promises.stat(M.fileOf(r.plugin, r.id))).size === M.sealedSize(r.bytes); } catch { return false; }
+  try { return (await fs.promises.stat(M.fileOf(r.plugin, r.id))).size === M.sealedSize(r.bytes); } catch (e) {
+    if (e.code !== 'ENOENT') throw storageError('local_io', e.message);
+  }
+  try {
+    if (!(await fs.promises.stat(M.pluginDir(r.plugin))).isDirectory()) throw new Error('no folder');
+  } catch (e) {
+    // a plugin without one file here has no folder either (a new server after a restore)
+    if (e.code !== 'ENOENT' || db().prepare('SELECT 1 FROM plugin_media WHERE plugin = ? AND local = 1 LIMIT 1').get(r.plugin)) {
+      throw storageError('local_io', `the media folder is not there: ${e.message}`);
+    }
+  }
+  return false;
+}
+
+/** wholeHere() at once, for a transaction: nothing can come in between. */
+function wholeHereSync(r) {
+  const M = media();
+  let st;
+  try { st = fs.statSync(M.fileOf(r.plugin, r.id), { throwIfNoEntry: false }); } catch (e) { throw storageError('local_io', e.message); }
+  return !!st && st.size === M.sealedSize(r.bytes);
 }
 
 // rows of plugin_media looked at per slice (rowid range) by the worker's scans
@@ -1549,11 +1573,15 @@ async function retire(id) {
     try { s = await sampleFiles(row.id); } catch { s = null; }
     if (s && (!s.length || s.some((x) => x.found))) throw storageError('reachable', 'the storage target answers');
   }
+  setRetired(row);
+  return targets().get(row.id);
+}
+
+function setRetired(row) {
   db().prepare('UPDATE storage_targets SET retired_at = ?, failing_since = NULL, failing_error = NULL, failing_alerted = 0 WHERE id = ?').run(nowIso(), row.id);
   db().prepare('UPDATE plugin_media_areas SET confirm_removals = 0 WHERE target_id = ?').run(row.id);
   healthMap().delete(row.id);
   drivers.delete(row.id);
-  return targets().get(row.id);
 }
 
 /**
@@ -1635,16 +1663,25 @@ function newPlace(id, to) {
  * (journal `removed` with `lost`, so the plugin removes its own). `name`: the
  * target's label, typed. Runs in the background (runRemovals), also after a
  * restart. No way back. → the target's view (`removing`)
- * @throws {StorageError} not_found, name, reachable, bad_place, no_space, plugin_old (`plugins`)
+ * Something that answers, but refuses the login or fails in another way, most
+ * likely still has the files: `refuses` until the administrator says they are
+ * gone (`filesGone`). Called again with `copiesGone` for a removal that
+ * stopped because the copies here are missing (copies_missing): it goes on.
+ * @throws {StorageError} not_found, name, reachable, unclear, refuses (`reason`), bad_place, no_space, plugin_old (`plugins`)
  */
-async function removeForGood(id, { name, to = null } = {}) {
+async function removeForGood(id, { name, to = null, filesGone = false, copiesGone = false } = {}) {
   const row = targets().rowOf(id);
   if (!row) throw storageError('not_found', 'no such storage target');
-  if (row.removing_at) return targets().get(row.id);
   if (typeof name !== 'string' || name.trim() !== row.label) throw storageError('name', 'the name does not match');
+  if (row.removing_at) {
+    if (copiesGone === true && row.removing_error === 'copies_missing') {
+      db().prepare("UPDATE storage_targets SET removing_error = 'copies_accepted' WHERE id = ?").run(row.id);
+      if (timer) setImmediate(() => { runRemovals().catch((e) => logger.warn({ err: e.message }, 'storage target removal failed')); });
+    }
+    return targets().get(row.id);
+  }
   const place = newPlace(row.id, to);
-  // a retired one may be back with its files: then nothing is lost, the areas can move
-  if (row.retired_at && (await answersWithFiles(row.id))) throw storageError('reachable', 'the storage target answers');
+  await surelyGone(row.id, filesGone === true);
   const usage = await targetUsage(row.id);
   const here = usage.reduce((n, a) => n + a.here.bytes + a.waiting.bytes, 0);
   if (place != null) {
@@ -1653,7 +1690,7 @@ async function removeForGood(id, { name, to = null } = {}) {
     if (free != null && free < here) throw storageError('no_space', 'not enough room on the other storage target');
   }
   await needVersionsKept(row.id, usage);
-  if (!row.retired_at) await retire(row.id);
+  if (!row.retired_at) setRetired(row);
   const total = usage.reduce((n, a) => n + a.here.count + a.only.count, 0);
   db().transaction(() => {
     for (const a of db().prepare('SELECT * FROM plugin_media_areas WHERE target_id = ? OR (moving = 1 AND moving_to = ?)').all(row.id, row.id)) {
@@ -1665,16 +1702,24 @@ async function removeForGood(id, { name, to = null } = {}) {
       syncWantKeys(a.plugin, a.area);
     }
     db().prepare('DELETE FROM plugin_media_gone WHERE target_id = ?').run(row.id);
-    db().prepare('UPDATE storage_targets SET removing_at = ?, removing_total = ?, removing_kept = 0, removing_lost = 0 WHERE id = ?').run(nowIso(), total, row.id);
+    db().prepare('UPDATE storage_targets SET removing_at = ?, removing_total = ?, removing_kept = 0, removing_lost = 0, removing_error = NULL WHERE id = ?').run(nowIso(), total, row.id);
   })();
   const view = targets().get(row.id);
   if (timer) setImmediate(() => { runRemovals().catch((e) => logger.warn({ err: e.message }, 'storage target removal failed')); });
   return view;
 }
 
-async function answersWithFiles(id) {
-  if (!(await probe(id)).answers) return false;
-  try { const s = await sampleFiles(id); return !s.length || s.some((x) => x.found); } catch { return false; }
+/** Is there really nothing left of target `id`? Throws reachable, unclear or refuses (removeForGood) when there may be. */
+async function surelyGone(id, filesGone) {
+  const p = await probe(id);
+  if (p.answers) {
+    let s;
+    try { s = await sampleFiles(id); } catch (e) { throw storageError('unclear', `the storage target answers, its files cannot be checked: ${e.message}`); }
+    if (!s.length || s.some((x) => x.found)) throw storageError('reachable', 'the storage target answers');
+    return; // another or an empty disk
+  }
+  // a login, certificate or folder that is wrong: somebody is there, most likely with the files
+  if (p.check.error !== 'unreachable' && !filesGone) throw Object.assign(storageError('refuses', 'the storage target answers with an error'), { reason: p.check.error });
 }
 
 /**
@@ -1703,7 +1748,27 @@ function runRemovals() {
   return removals;
 }
 
+/** The removal of `id` stops as it is (`code`) and is tried again with the next runs. */
+function pauseRemoval(id, code, message) {
+  const row = targets().rowOf(id);
+  if (!row || row.removing_error === code) return;
+  db().prepare('UPDATE storage_targets SET removing_error = ? WHERE id = ?').run(code, id);
+  logger.warn({ target: id, code, err: message }, 'storage target removal stopped');
+  try {
+    require('../activity').log('storage_target_removal_stopped', `Storage target "${row.label}": the removal stopped (${code}) — nothing was removed that is still on this server`, {
+      source: 'system', severity: 'warning', details: { id, code },
+    });
+  } catch { /* best-effort */ }
+}
+
+/**
+ * One pass over the files of target `id`. An entry goes only when there is
+ * surely no file here: looked at again inside the transaction (a restore() or
+ * a download may have brought it back meanwhile). An error of the disk, or a
+ * batch of which not one copy that should be here is, stops the pass.
+ */
 async function removeStep(id) {
+  const accepted = () => targets().rowOf(id).removing_error === 'copies_accepted';
   const keep = db().prepare(`UPDATE plugin_media SET target_id = NULL, remote_key = NULL, stored_form = NULL, nonce_prefix = NULL, remote_size = NULL,
     remote_mtime = NULL, missing_since = NULL, push_error = NULL, local = 1 WHERE id = ? AND target_id = ?`);
   const next = db().prepare('SELECT * FROM plugin_media WHERE target_id = ? AND rowid > ? ORDER BY rowid LIMIT ?');
@@ -1715,14 +1780,26 @@ async function removeStep(id) {
     if (!batch.length) break;
     after = db().prepare('SELECT rowid AS r FROM plugin_media WHERE id = ?').get(batch[batch.length - 1].id).r;
     const here = new Set();
-    for (const r of batch) if (await wholeHere(r)) here.add(r.id);
-    db().transaction(() => {
+    try { for (const r of batch) if (await wholeHere(r)) here.add(r.id); } catch (e) {
+      if (e.code !== 'local_io') throw e;
+      pauseRemoval(id, 'local_io', e.message);
+      return;
+    }
+    // the copies that should be here (rows deleted meanwhile do not count)
+    const due = batch.filter((r) => { const now = r.local === 1 && freshRow(r.id); return now && now.target_id === id && now.local === 1; });
+    if (due.length && !due.some((r) => here.has(r.id)) && !accepted()) {
+      pauseRemoval(id, 'copies_missing', `${due.length} copies are missing`);
+      return;
+    }
+    const work = db().transaction(() => {
       let kept = 0;
       let lost = 0;
       for (const r of batch) {
         if (here.has(r.id)) { kept += keep.run(r.id, id).changes; continue; }
         const now = freshRow(r.id);
         if (!now || now.target_id !== id) continue; // deleted meanwhile
+        // its bytes came back while we looked, or are coming: the next run
+        if (now.local !== r.local || fetching.has(r.id) || wholeHereSync(r)) continue;
         media().forget(r.plugin, r.id);
         lost++;
         if (r.area == null || r.ref_count < 1) continue;
@@ -1733,11 +1810,18 @@ async function removeStep(id) {
         touched.set(k, t);
       }
       count.run(kept, lost, id);
-    })();
+    });
+    try { work(); } catch (e) {
+      if (e.code !== 'local_io') throw e;
+      pauseRemoval(id, 'local_io', e.message);
+      return;
+    }
     await new Promise((r) => setImmediate(r));
   }
   const row = targets().rowOf(id);
   if (!row) return;
+  // the pass went through: an earlier stop is over
+  if (row.removing_error && row.removing_error !== 'copies_accepted') db().prepare('UPDATE storage_targets SET removing_error = NULL WHERE id = ?').run(id);
   db().transaction(() => {
     db().prepare('DELETE FROM plugin_media_gone WHERE target_id = ?').run(id);
     if (!usageProvider(id).length) db().prepare('DELETE FROM storage_targets WHERE id = ?').run(id);
@@ -1771,7 +1855,8 @@ function unavailable(r) { return !!r && r.local === 0 && r.target_id != null && 
  * gc.media.restore(id, from): the bytes of file `id` — unavailable() — back
  * from the plugin's file `from` with the same size and SHA-256. The file keeps
  * its media id, area, path and versions; its copy here is never dropped while
- * the target is retired. `from` stays as it is. → the fresh row
+ * the target is retired. Also while the target is being removed for good: the
+ * file then stays, unless its entry has gone already (invalid). `from` stays as it is. → the fresh row
  */
 async function restore(plugin, id, fromId) {
   const M = media();
