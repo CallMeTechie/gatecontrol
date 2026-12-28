@@ -129,7 +129,7 @@ async function recording(req, res) {
 }
 
 /** The confirmation of a gateway ticket of the plugin (services/gatewaySsh/access.js beginTicket / confirmTicket). */
-const GW_STATUS = { forbidden: 403, not_found: 404, reauth_failed: 403, reauth_expired: 409, reauth_locked: 429, session_open: 409, not_allowed: 409, switched_off: 409,
+const GW_STATUS = { forbidden: 403, not_found: 404, reauth_failed: 403, reauth_waiting: 403, reauth_no_method: 403, reauth_held: 403, reauth_unavailable: 503, reauth_expired: 409, reauth_locked: 429, session_open: 409, not_allowed: 409, switched_off: 409,
   no_key: 409, key_unreadable: 409, not_capable: 409, user_required: 409, no_address: 409 };
 
 function gatewayTicket(req) {

@@ -22,8 +22,8 @@ function totp(secret, offsetSec = 0) {
   }).generate({ timestamp: Date.now() + offsetSec * 1000 });
 }
 
-async function enable2fa(a, token) {
-  const s = await a.post('/api/v1/profile/2fa/setup').set('x-csrf-token', token).send({}).expect(200);
+async function enable2fa(a, token, password = 'TestPass123!') {
+  const s = await a.post('/api/v1/profile/2fa/setup').set('x-csrf-token', token).send({ password }).expect(200);
   await a.post('/api/v1/profile/2fa/confirm').set('x-csrf-token', token).send({ code: totp(s.body.data.secret) }).expect(200);
   return s.body.data.secret;
 }
@@ -83,7 +83,7 @@ test('require_2fa: admin without 2FA is sent to the profile setup and blocked el
 
   // logout still works while blocked (another admin without 2FA)
   await agent.post('/api/v1/users').set('x-csrf-token', csrf)
-    .send({ username: 'second', role: 'admin', password: 'Second!Pass123' }).expect(201);
+    .send({ username: 'second', role: 'admin', password: 'Second!Pass123', confirm: { password: 'TestPass123!' } }).expect(201);
   const { a, location } = await loginAs('second', 'Second!Pass123');
   assert.equal(location, '/dashboard');
   const r = await a.get('/dashboard').expect(302);
@@ -106,12 +106,12 @@ test('require_2fa: disable is refused with 409 TWO_FA_REQUIRED', async () => {
 
 test('admin can reset another user\'s 2FA (activity log user_2fa_reset), not their own', async () => {
   const created = await agent.post('/api/v1/users').set('x-csrf-token', csrf)
-    .send({ username: 'colleague', role: 'admin', password: 'Colleague!Pass1' }).expect(201);
+    .send({ username: 'colleague', role: 'admin', password: 'Colleague!Pass1', confirm: { password: 'TestPass123!' } }).expect(201);
   const otherId = created.body.user.id;
 
   const { a } = await loginAs('colleague', 'Colleague!Pass1');
   const c2 = await pageCsrf(a, '/dashboard');
-  await enable2fa(a, c2);
+  await enable2fa(a, c2, 'Colleague!Pass1');
 
   let list = await agent.get('/api/v1/users').expect(200);
   let other = list.body.users.find((u) => u.id === otherId);
@@ -122,7 +122,7 @@ test('admin can reset another user\'s 2FA (activity log user_2fa_reset), not the
   assert.equal(detail.body.user.totp_enabled, 1);
   assert.equal(detail.body.user.recovery_codes, undefined);
 
-  const reset = await agent.delete(`/api/v1/users/${otherId}/2fa`).set('x-csrf-token', csrf).expect(200);
+  const reset = await agent.delete(`/api/v1/users/${otherId}/2fa`).set('x-csrf-token', csrf).send({ confirm: { password: 'TestPass123!' } }).expect(200);
   assert.equal(reset.body.user.totp_enabled, 0);
   list = await agent.get('/api/v1/users').expect(200);
   other = list.body.users.find((u) => u.id === otherId);

@@ -166,7 +166,7 @@ describe('users admin API', () => {
     await loginAs('reset-admin');
     assert.equal(sessionsOf(id), 1);
     const res = await agent.post(`/api/v1/users/${id}/password`).set('X-CSRF-Token', csrf)
-      .send({ password: 'Reset!Pass123', mustChangePassword: false }).expect(200);
+      .send({ password: 'Reset!Pass123', mustChangePassword: false, confirm: { password: 'TestPass123!' } }).expect(200);
     assert.equal(res.body.signed_out, 1);
     assert.equal(sessionsOf(id), 0);
     const { location } = await loginAs('reset-admin', 'Reset!Pass123');
@@ -179,7 +179,7 @@ describe('users admin API', () => {
   it('POST /users/:id/role: promotion without password is 400; with password works', async () => {
     const id = await makeUser('role-api');
     await agent.post(`/api/v1/users/${id}/role`).set('X-CSRF-Token', csrf).send({ role: 'admin' }).expect(400);
-    const ok = await agent.post(`/api/v1/users/${id}/role`).set('X-CSRF-Token', csrf).send({ role: 'admin', password: 'Role!Pass1234' }).expect(200);
+    const ok = await agent.post(`/api/v1/users/${id}/role`).set('X-CSRF-Token', csrf).send({ role: 'admin', password: 'Role!Pass1234', confirm: { password: 'TestPass123!' } }).expect(200);
     assert.equal(ok.body.user.role, 'admin');
     assert.equal(ok.body.user.has_password, true);
   });
@@ -215,7 +215,7 @@ describe('users admin API', () => {
     const owner = await makeUser('patch-member');
     const t = tokens().create({ name: 'Patch me', scopes: ['read-only'] }, '127.0.0.1').token;
     const capped = await agent.patch(`/api/v1/tokens/${t.id}`).set('X-CSRF-Token', csrf)
-      .send({ user_id: owner, scopes: ['client', 'peers', 'full-access'] }).expect(200);
+      .send({ user_id: owner, scopes: ['client', 'peers', 'full-access'], confirm: { password: 'TestPass123!' } }).expect(200);
     assert.deepEqual(capped.body.token.scopes, ['client']);
     assert.deepEqual(capped.body.dropped.sort(), ['full-access', 'peers']);
     const exp = new Date(Date.now() + 86400000 * 30).toISOString();
@@ -249,7 +249,7 @@ describe('users admin API', () => {
     const pk = ins(id, 'cred-a');
     const pkOther = ins(other, 'cred-b');
     await agent.delete(`/api/v1/users/${id}/passkeys/${pkOther}`).set('X-CSRF-Token', csrf).expect(404);
-    await agent.delete(`/api/v1/users/${id}/passkeys/${pk}`).set('X-CSRF-Token', csrf).expect(200);
+    await agent.delete(`/api/v1/users/${id}/passkeys/${pk}`).set('X-CSRF-Token', csrf).send({ confirm: { password: 'TestPass123!' } }).expect(200);
     assert.equal(db().prepare('SELECT COUNT(*) AS c FROM admin_passkeys WHERE id = ?').get(pk).c, 0);
     assert.equal(db().prepare('SELECT COUNT(*) AS c FROM admin_passkeys WHERE id = ?').get(pkOther).c, 1);
   });
@@ -320,7 +320,7 @@ describe('invitation to the portal sign-in', () => {
   });
 
   it('the admin creates a one-time link; only the hash is stored', async () => {
-    const res = await agent.post(`/api/v1/users/${id}/invite`).set('X-CSRF-Token', csrf).send({}).expect(201);
+    const res = await agent.post(`/api/v1/users/${id}/invite`).set('X-CSRF-Token', csrf).send({ confirm: { password: 'TestPass123!' } }).expect(201);
     link = res.body.link;
     assert.match(link, /\/invite\/[A-Za-z0-9_-]{43}$/);
     assert.equal(res.body.emailed, false);

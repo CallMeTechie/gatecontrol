@@ -125,8 +125,17 @@ const CONFIRM = { failed: 'confirm_failed', expired: 'confirm_expired', locked: 
 async function confirmed(who, purpose, body, needed) {
   if (!needed) return;
   if (!body || typeof body !== 'object') throw new PlanApiError('confirm_required');
-  const r = await reauth.finish(who.confirmId, who.userId, purpose, body);
-  if (!r.method) throw new PlanApiError(CONFIRM[r.code]);
+  const r = await reauth.finish(who.confirmId, who.userId, purpose, body, { sid: who.sid });
+  if (r.method) return;
+  // removed or lost between the two requests
+  if (r.reason === 'held' || r.reason === 'no_method') throw unavailable(reauth.methodsFor(who.userId));
+  const why = r.reason === 'waiting' || r.reason === 'unavailable' ? { reason: r.reason, message: text.make(`confirm.err.${r.reason}`) } : {};
+  throw new PlanApiError(CONFIRM[r.code], why);
+}
+/** Nothing to confirm with (now): methods says why — held, waiting (from when on), none. */
+function unavailable(methods) {
+  const at = methods && methods.waiting ? { at: Date.parse(methods.waiting) } : null;
+  return new PlanApiError('confirm_unavailable', methods ? { methods, ...(at ? { message: text.make(methods.held ? 'confirm.held' : 'confirm.waiting', { time: at }) } : {}) } : {});
 }
 const purposeOf = (what, id, digest) => `assistant-plan:${what}:${id}:${digest}`;
 
@@ -139,8 +148,8 @@ async function beginConfirm(id, { digest, for: what }, who) {
 }
 async function begin(who, purpose) {
   const r = await reauth.begin(who.userId, purpose);
-  // only a company sign-in: no passkey, no code, no password — nothing they could type would ever fit
-  if (!r) throw new PlanApiError('confirm_unavailable');
+  // only a company sign-in without a password here, or the own last factor just removed: nothing they could type would fit
+  if (!r || r.methods.none) throw unavailable(r && r.methods);
   return r;
 }
 const RESUME = 'assistant-plans:resume';

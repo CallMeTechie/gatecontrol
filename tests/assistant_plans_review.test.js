@@ -427,11 +427,12 @@ describe('confirming with the code of the 2FA app', () => {
   /** Another time window, without waiting for it: the used codes are forgotten. */
   const later = () => w.db.prepare('DELETE FROM admin_totp_used').run();
   /** A person with 2FA switched on, whatever the way there asks for. */
-  async function withCode(name) {
+  async function withCode(name, aged = true) {
     const o = await w.makeLogin(name);
-    const s = (await o.post('/api/v1/profile/2fa/setup', { password: 'OtherPass123!', currentPassword: 'OtherPass123!' }).expect(200)).body.data;
+    const s = (await o.post('/api/v1/profile/2fa/setup', { confirm: { password: 'OtherPass123!' } }).expect(200)).body.data;
     const used = codeOf(s.secret);
-    await o.post('/api/v1/profile/2fa/confirm', { code: used, password: 'OtherPass123!', currentPassword: 'OtherPass123!' }).expect(200);
+    await o.post('/api/v1/profile/2fa/confirm', { code: used, confirm: { password: 'OtherPass123!' } }).expect(200);
+    if (aged) w.ageFactors(o.id);
     return { o, secret: s.secret, used };
   }
 
@@ -471,12 +472,54 @@ describe('confirming with the code of the 2FA app', () => {
     assert.deepEqual((await o.post(`${w.P}/resume/confirm`).expect(200)).body.methods.totp, true);
     assert.equal((await o.post(`${w.P}/resume`, { confirmation: { code: codeOf(secret) } }).expect(200)).body.stopped, null);
   });
+  it('a code set up a moment ago does not count yet; the password goes on', async () => {
+    const { o, secret } = await withCode('frisch', false);
+    const p = await w.propose('Schalte fotos.example.com aus.', off);
+    const begin = async () => (await o.post(`${w.P}/${p.id}/confirm`, { digest: p.digest, for: 'approve' }).expect(200)).body.methods;
+    const m = await begin();
+    assert.deepEqual([m.totp, m.password], [false, true]);
+    assert.ok(Date.parse(m.waiting) > Date.now() + 23 * 3600000);
+    later();
+    assert.equal((await w.approve(p, 1, o, { confirmation: { code: codeOf(secret) } }).expect(403)).body.code, 'confirm_failed');
+    await begin();
+    await w.approve(p, 1, o, { confirmation: { password: 'OtherPass123!' } }).expect(202);
+    await w.rest(p.id);
+  });
+  it('after removing the own last factor the password alone does not do, and the answer says from when on', async () => {
+    const o = await w.makeLogin('entfernt');
+    const p = await w.propose('Schalte fotos.example.com aus.', off);
+    const confirm = () => o.post(`${w.P}/${p.id}/confirm`, { digest: p.digest, for: 'approve' });
+    await confirm().expect(200);
+    w.db.prepare("UPDATE users SET factor_removed_at = datetime('now') WHERE id = ?").run(o.id);
+    // begun before: not a way past it
+    const late = (await w.approve(p, 1, o, { confirmation: { password: 'OtherPass123!' } }).expect(409)).body;
+    assert.deepEqual([late.code, late.methods.held], ['confirm_unavailable', true]);
+    await stopAll(o);
+    for (const r of [await confirm().expect(409), await o.post(`${w.P}/resume/confirm`).expect(409)]) {
+      assert.deepEqual([r.body.code, r.body.methods.none, r.body.methods.held], ['confirm_unavailable', true, true]);
+      assert.ok(Date.parse(r.body.methods.waiting) > Date.now() + 23 * 3600000);
+      assert.match(r.body.error, /entfernt.*Passwort/);
+      assert.ok(!r.body.error.includes('{{'), r.body.error);
+    }
+    w.db.prepare("UPDATE users SET factor_removed_at = datetime('now', '-25 hours') WHERE id = ?").run(o.id);
+    await o.post(`${w.P}/resume/confirm`).expect(200);
+  });
+  it('wrong tries in one login do not lock the others of the same person', async () => {
+    const o = await w.makeLogin('zweimal');
+    const other = await w.login('zweimal', 'OtherPass123!');
+    const p = await w.propose('Schalte fotos.example.com aus.', off);
+    const go = async (who, password) => { await who.post(`${w.P}/${p.id}/confirm`, { digest: p.digest, for: 'approve' }).expect(200); return w.approve(p, 1, who, { confirmation: { password } }); };
+    for (let i = 0; i < 5; i++) assert.equal((await go(o, 'nein')).body.code, 'confirm_failed');
+    assert.equal((await go(o, 'OtherPass123!')).body.code, 'confirm_locked');
+    assert.equal((await go(other, 'OtherPass123!')).status, 202);
+    await w.rest(p.id);
+  });
   it('an account with nothing to confirm with hears what helps', async () => {
     const o = await w.makeLogin('firma');
     w.db.prepare("UPDATE users SET password_hash = '!' WHERE id = ?").run(o.id);
     await stopAll(o);
     const r = await o.post(`${w.P}/resume/confirm`).expect(409);
-    assert.equal(r.body.code, 'confirm_unavailable');
+    assert.deepEqual([r.body.code, r.body.methods.none, r.body.methods.held], ['confirm_unavailable', true, undefined]);
     assert.match(r.body.error, /Passkey/);
     const p = w.store.create({ trigger: 'chat', requestedBy: w.adminId, requestedName: 'x', expiresAt: Date.now() + 1e6 }, [{ action: 'route_off', area: 'routes', risk: 'medium', reversible: 'yes', params: { route: w.photos }, stand: {}, texts: { title: null, warnings: [] } }]);
     assert.equal((await o.post(`${w.P}/${p.id}/confirm`, { digest: p.digest, for: 'approve' }).expect(409)).body.code, 'confirm_unavailable');

@@ -77,9 +77,9 @@ Rate-Limit pro Benutzer:
 - `POST /register { name, response }` → speichert; Aktivität `passkey_added`.
 - `POST /:id/delete { password? }` → nur eigene; Aktivität `passkey_removed`.
 
-Re-Auth für Hinzufügen/Entfernen: Anmeldung jünger als 5 min **oder**
-aktuelles Passwort im Request (frischt das Fenster auf). Sonst 403
-`REAUTH_REQUIRED`, die Karte blendet dann das Passwortfeld ein.
+Hinzufügen und Entfernen verlangen jedes Mal eine Bestätigung (Passwort, 2FA-Code
+oder ein Passkey, der schon zählt), auch direkt nach der Anmeldung. Ablauf, Wartezeit
+und Konten ohne Passwort: `docs/feature-admin-2fa.md`, „Bestätigung vor Änderungen“.
 Höchstens 20 Passkeys pro Konto.
 
 ## Tests

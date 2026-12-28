@@ -34,7 +34,7 @@ async function inFreshStep(minLeftMs = 8000) {
 }
 
 async function enable2fa(a, token) {
-  const s = await a.post('/api/v1/profile/2fa/setup').set('x-csrf-token', token).send({}).expect(200);
+  const s = await a.post('/api/v1/profile/2fa/setup').set('x-csrf-token', token).send({ password: 'TestPass123!' }).expect(200);
   assert.ok(s.body.data.secret && s.body.data.otpauth_url.startsWith('otpauth://totp/'));
   const c = await a.post('/api/v1/profile/2fa/confirm').set('x-csrf-token', token).send({ code: totp(s.body.data.secret) }).expect(200);
   assert.equal(c.body.data.recovery_codes.length, 10);
@@ -114,7 +114,7 @@ test('setup → confirm → login with valid code; no API before the second fact
 });
 
 test('the confirmation code itself cannot be replayed at login', async () => {
-  const s = await agent.post('/api/v1/profile/2fa/setup').set('x-csrf-token', csrf).send({}).expect(200);
+  const s = await agent.post('/api/v1/profile/2fa/setup').set('x-csrf-token', csrf).send({ password: 'TestPass123!' }).expect(200);
   const code = totp(s.body.data.secret);
   await agent.post('/api/v1/profile/2fa/confirm').set('x-csrf-token', csrf).send({ code }).expect(200);
   await logout(agent, csrf);
@@ -244,7 +244,7 @@ test('without 2FA the login is unchanged; setup guards', async () => {
   const dash = await a.get('/dashboard');
   const c2 = dash.text.match(/csrfToken:\s*'([^']+)'/)[1];
   await a.post('/api/v1/profile/2fa/confirm').set('x-csrf-token', c2).send({ code: '123456' }).expect(400);
-  const s = await a.post('/api/v1/profile/2fa/setup').set('x-csrf-token', c2).send({}).expect(200);
+  const s = await a.post('/api/v1/profile/2fa/setup').set('x-csrf-token', c2).send({ password: 'TestPass123!' }).expect(200);
   const wrong = await a.post('/api/v1/profile/2fa/confirm').set('x-csrf-token', c2).send({ code: '000000' }).expect(400);
   assert.equal(wrong.body.code, 'CODE_INVALID');
   const st = await a.get('/api/v1/profile/2fa').expect(200);

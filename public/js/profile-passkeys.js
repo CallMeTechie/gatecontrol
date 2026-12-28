@@ -1,7 +1,8 @@
 'use strict';
 
 // Profile page, "Passkeys" block (docs/feature-admin-passkeys.md). Talks to
-// /api/v1/profile/passkeys/*; the WebAuthn calls go through /js/webauthn.js.
+// /api/v1/profile/passkeys/*; adding and removing ask „Bist du es?“
+// first (account-confirm.js, through window.api); the WebAuthn calls go through /js/webauthn.js.
 (function () {
   var card = document.getElementById('pk-card');
   if (!card) return;
@@ -11,7 +12,7 @@
   try { T = JSON.parse(byId('pk-i18n').textContent); } catch (e) { T = {}; }
   var t = function (k, fb) { return T[k] || fb || k; };
 
-  var state = { available: true, reauth: true, passkeys: [], origin: null, loaded: false };
+  var state = { available: true, passkeys: [], origin: null, loaded: false };
   var deleteId = null;
 
   function show(id, on) { var el = byId(id); if (el) el.hidden = !on; }
@@ -122,7 +123,6 @@
       if (data.ok) {
         state.available = !!data.data.available;
         state.origin = data.data.origin || null;
-        state.reauth = !!data.data.reauth_required;
         state.passkeys = data.data.passkeys || [];
         state.loaded = true;
       }
@@ -135,8 +135,6 @@
     clearMsg();
     show('pk-form-delete', false);
     byId('pk-name').value = '';
-    byId('pk-add-password').value = '';
-    show('pk-add-reauth', state.reauth);
     setAddForm(true);
     byId('pk-name').focus();
   }
@@ -146,16 +144,8 @@
     clearMsg();
     window.btnLoading(btn);
     try {
-      var body = {};
-      var pw = byId('pk-add-password').value;
-      if (pw) body.password = pw;
-      var opt = await window.api.post('/api/v1/profile/passkeys/register/options', body);
-      if (!opt.ok) {
-        if (opt.code === 'REAUTH_REQUIRED') { state.reauth = true; show('pk-add-reauth', true); byId('pk-add-password').focus(); }
-        msg(opt.error || t('error'));
-        return;
-      }
-      byId('pk-add-password').value = '';
+      var opt = await window.api.post('/api/v1/profile/passkeys/register/options', {});
+      if (!opt.ok) { msg(opt.error || t('error')); return; }
       var credential;
       try {
         credential = await window.GCWebAuthn.register(opt.data);
@@ -180,10 +170,8 @@
     setAddForm(false);
     if (li) { li.appendChild(delForm); delReturn = li.querySelector('[data-pk-remove]'); }
     byId('pk-delete-text').textContent = t('remove_confirm', 'Remove “{{name}}”?').replace('{{name}}', p.name);
-    byId('pk-delete-password').value = '';
-    show('pk-delete-reauth', state.reauth);
     show('pk-form-delete', true);
-    (state.reauth ? byId('pk-delete-password') : byId('pk-btn-delete-confirm')).focus();
+    byId('pk-btn-delete-confirm').focus();
   }
 
   async function doDelete() {
@@ -192,15 +180,8 @@
     clearMsg();
     window.btnLoading(btn);
     try {
-      var body = {};
-      var pw = byId('pk-delete-password').value;
-      if (pw) body.password = pw;
-      var res = await window.api.post('/api/v1/profile/passkeys/' + encodeURIComponent(deleteId) + '/delete', body);
-      if (!res.ok) {
-        if (res.code === 'REAUTH_REQUIRED') { state.reauth = true; show('pk-delete-reauth', true); byId('pk-delete-password').focus(); }
-        msg(res.error || t('error'));
-        return;
-      }
+      var res = await window.api.post('/api/v1/profile/passkeys/' + encodeURIComponent(deleteId) + '/delete', {});
+      if (!res.ok) { msg(res.error || t('error')); return; }
       deleteId = null;
       show('pk-form-delete', false);
       msg(t('removed'), 'success');
@@ -214,9 +195,7 @@
   byId('pk-btn-add').addEventListener('click', openAdd);
   byId('pk-btn-add-confirm').addEventListener('click', add);
   byId('pk-name').addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); add(); } });
-  byId('pk-add-password').addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); add(); } });
   byId('pk-btn-delete-confirm').addEventListener('click', doDelete);
-  byId('pk-delete-password').addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); doDelete(); } });
   card.querySelectorAll('[data-pk-cancel]').forEach(function (b) {
     b.addEventListener('click', function () {
       var form = b.getAttribute('data-pk-cancel');

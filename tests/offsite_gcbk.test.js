@@ -224,6 +224,7 @@ describe('restore accepts .gcbk', () => {
     const foreign = crypto.randomBytes(32).toString('hex');
     const buf = await archiveOfThisInstallation({ foreignKey: foreign });
     const res = await helpers.getAgent().post('/api/v1/settings/restore')
+      .set('X-GC-Confirm', await require('./helpers/confirm').confirmToken(helpers.getAgent(), helpers.getCsrf(), 'POST', '/api/v1/settings/restore'))
       .set('X-CSRF-Token', helpers.getCsrf()).field('passphrase', PASS)
       .attach('backup', buf, 'x.gcbk');
     assert.equal(res.status, 200, JSON.stringify(res.body));

@@ -87,7 +87,7 @@ Alle Administratoren sehen dieselben Pläne. `conversationId` steht nur für die
 | 403 | `confirm_failed` | Passkey, Code oder Passwort falsch. Neu beginnen |
 | 409 | `confirm_expired` | Bestätigung abgelaufen, schon benutzt oder für etwas anderes. Neu beginnen |
 | 429 | `confirm_locked` | zu viele Fehlversuche (5 in 10 Minuten) |
-| 409 | `confirm_unavailable` | das Konto hat weder Passkey noch 2FA noch ein Passwort (etwa nur Firmenanmeldung): erst einen Passkey einrichten |
+| 409 | `confirm_unavailable` | gerade gibt es nichts, womit sich die Person bestätigen kann. `methods` in der Antwort sagt warum: `none` immer, `held` = eben den letzten eigenen Faktor entfernt, `waiting` = Zeitpunkt, ab dem es wieder geht. Ohne `waiting`: erst einen Passkey oder 2FA einrichten. `error` passt schon dazu |
 | 404 | `not_found` | Plan gibt es nicht |
 | 409 | `closed` | schon entschieden, `state`, `by` und `at` sagen, von wem und wann |
 | 409 | `expired` | abgelaufen |
@@ -114,6 +114,8 @@ Der Server entscheidet je Anmeldesitzung und sagt es im Plan (`needsConfirm`):
 Ablauf:
 
 1. `POST /:id/confirm` → `{ methods: { passkey, totp, password }, passkeyOptions? }`. Genau eines ist `true`: Passkey, sonst Code der 2FA-App, sonst Passwort (wie bei „Fernwartung per SSH“).
+   Ein neu eingerichteter Faktor zählt erst nach 24 Stunden, bis dahin der ältere oder das Passwort; `methods.waiting` (ISO-Zeit) sagt, ab wann. Nach dem Entfernen des letzten eigenen Faktors
+   genügt das Passwort erst nach 24 Stunden wieder (`confirm_unavailable`, `methods.held`). `confirm_failed` kann `reason` haben: `waiting` (Passkey zu neu), `unavailable` (Firmenverzeichnis nicht erreichbar).
 2. Dieselbe Anfrage wie sonst, mit `confirmation: { passkey }` (Antwort des Browsers auf `passkeyOptions`), `{ code }` oder `{ password }`.
 
 Eine Bestätigung gilt 2 Minuten, einmal, nur in dieser Sitzung, für diese Person, diesen Zweck, diesen Plan und diese Prüfsumme. Auch ein Fehlversuch verbraucht sie. Die Fehlversuche

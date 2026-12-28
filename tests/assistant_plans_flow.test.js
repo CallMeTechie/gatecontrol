@@ -310,10 +310,15 @@ describe('another login confirms again', () => {
     const { SoftAuthenticator } = require('./helpers/softWebauthn');
     const who = await w.makeLogin('schluessel', 'admin', 'Alex Probe');
     const mine = new SoftAuthenticator();
-    const o = (await who.post('/api/v1/profile/passkeys/register/options', { currentPassword: 'OtherPass123!', password: 'OtherPass123!' }).expect(200)).body.data;
+    const o = (await who.post('/api/v1/profile/passkeys/register/options', { confirm: { password: 'OtherPass123!' } }).expect(200)).body.data;
     const { response, credential } = mine.create(o);
-    await who.post('/api/v1/profile/passkeys/register', { name: 'Handy', response }).expect(200);
+    await who.post('/api/v1/profile/passkeys/register', { name: 'Handy', response, confirm: { password: 'OtherPass123!' } }).expect(200);
     const p = await w.propose('Schalte fotos.example.com aus.', off);
+    // too new to count: the password goes on, and it is said from when on the passkey does
+    const fresh = (await confirm(who, p).expect(200)).body.methods;
+    assert.deepEqual([fresh.passkey, fresh.password], [false, true]);
+    assert.ok(Date.parse(fresh.waiting) > Date.now() + 23 * 3600000);
+    w.ageFactors(who.id);
     const c = (await confirm(who, p).expect(200)).body;
     assert.deepEqual([c.methods, !!c.passkeyOptions.challenge], [{ passkey: true, totp: false, password: false }, true]);
     assert.equal((await w.approve(p, 1, who, { confirmation: { password: 'OtherPass123!' } }).expect(403)).body.code, 'confirm_failed');

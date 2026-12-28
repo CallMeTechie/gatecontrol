@@ -5,7 +5,8 @@
 //
 //   * only the gateways of this server (their VPN address, port 22), only the GateControl SSH key, only the terminal;
 //   * only enabled administrators, and before EVERY session a fresh confirmation: the person's passkey, else the code
-//     of their 2FA app; only an account with neither confirms with its password;
+//     of their 2FA app; only an account with neither confirms with its password (services/reauth.js — a factor
+//     counts there from 24 hours after it was set up, the older one or the password until then);
 //   * one session per gateway and administrator, 30 minutes idle, at most 8 hours (the ticket's end);
 //   * every session in the activity log (gateway_ssh_started / _ended / _denied) and a notification to the
 //     administrators; recorded when the recordings drive is there (on by default);
@@ -72,28 +73,29 @@ async function begin(session, peerId) {
   return out;
 }
 
-/** Step 2: the confirmation → true, or AccessError reauth_failed / reauth_expired / reauth_locked (logged as denied). */
+/** Step 2: the confirmation → true, or AccessError reauth_failed / _waiting / _no_method / _unavailable / _held / _expired / _locked (logged as denied). */
 async function confirm(session, peerId, body, { ip = null } = {}) {
   const pending = session && session.gatewaySshReauth;
   if (session) delete session.gatewaySshReauth; // single use, also on failure
   const u = userRow(session && session.userId);
   if (!isAdmin(u)) throw new AccessError('forbidden', 'administrators only');
-  return verifyConfirmation(u, peerId, pending, body, { ip });
+  return verifyConfirmation(u, peerId, pending, body, { ip, sid: (session && session.id) || null });
 }
 
 /** The check of a confirmation of person `u` (pending: { challenge, at, peerId, userId }) → the method or AccessError. */
-async function verifyConfirmation(u, peerId, pending, body, { ip = null, via = null } = {}) {
+async function verifyConfirmation(u, peerId, pending, body, { ip = null, via = null, sid = null } = {}) {
   const deny = (code, why) => {
-    reauth.failed(u.id);
+    reauth.failed(u.id, sid);
     const row = gw.gatewayRow(peerId);
     activity('gateway_ssh_denied', `SSH session on gateway "${row ? row.name : peerId}" refused for "${u.username}": ${why}${via ? ` (via plugin "${via}")` : ''}`,
       { peer_id: Number(peerId), peer_name: row ? row.name : null, user: u.username, userId: u.id, reason: why, ...(via ? { via, source: 'remote' } : {}) }, { ip, severity: 'warning' });
     return new AccessError(code, 'the confirmation failed');
   };
-  if (!reauth.mayTry(u.id)) throw deny('reauth_locked', 'too many failed confirmations');
+  if (!reauth.mayTry(u.id, sid)) throw deny('reauth_locked', 'too many failed confirmations');
   if (!pending || pending.userId !== u.id || pending.peerId !== Number(peerId) || Date.now() - pending.at > REAUTH_TTL_MS) throw new AccessError('reauth_expired', 'confirm again');
   const r = await reauth.check(u, pending.challenge, body);
-  if (!r.method) throw deny('reauth_failed', r.why);
+  // waiting: only a passkey younger than the waiting time; no_method: a company account without a password here
+  if (!r.method) throw deny(['waiting', 'no_method', 'unavailable', 'held'].includes(r.reason) ? `reauth_${r.reason}` : 'reauth_failed', r.why);
   return r.method;
 }
 
@@ -201,7 +203,7 @@ async function confirmTicket(t, body, { ip = null } = {}) {
   const u = userRow(t.userId);
   if (!mayOpen(u, t.core.via)) throw new AccessError('forbidden', 'not allowed');
   const row = precheck(t.core.peerId);
-  const method = await verifyConfirmation(u, row.id, pending, body, { ip, via: t.core.via });
+  const method = await verifyConfirmation(u, row.id, pending, body, { ip, via: t.core.via, sid: t.claimedBy || null });
   if (activeOf(row.id, u.id) > 0) throw new AccessError('session_open', 'you already have a session on this gateway');
   const wantRecord = !(body && body.record === false);
   t.record = !!(t.core.recordAvailable && wantRecord);

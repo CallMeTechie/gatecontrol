@@ -76,6 +76,12 @@ async function world() {
   // the web server serves exactly the routes that are on; a test may swap this
   require('../../src/services/caddyConfig').caddyApi = async () => ({ apps: { http: { servers: { srv0: { routes: w.db.prepare("SELECT id FROM routes WHERE enabled = 1 AND route_type = 'http'").all().map((r) => ({ '@id': `gc_route_${r.id}` })) } } } } });
 
+  /** The factors of a person were set up long enough ago to count (services/reauth.js). */
+  w.ageFactors = (userId, hours = 25) => {
+    w.db.prepare("UPDATE users SET totp_confirmed_at = datetime('now', ?) WHERE id = ? AND totp_enabled = 1").run(`-${hours} hours`, userId);
+    w.db.prepare("UPDATE admin_passkeys SET created_at = datetime('now', ?) WHERE user_id = ?").run(`-${hours} hours`, userId);
+  };
+
   w.areas = (areas) => w.me.put(`${P}/settings`, { areas }).expect(200);
   w.settled = async (id, who = w.me) => {
     for (let i = 0; i < 600; i++) { const r = (await who.get(`${A}/runs/${id}`).expect(200)).body.run; if (r.state !== 'running') return r; await sleep(5); }

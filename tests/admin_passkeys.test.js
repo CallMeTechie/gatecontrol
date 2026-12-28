@@ -27,7 +27,7 @@ afterEach(teardown);
 const db = () => require('../src/db/connection').getDb();
 const events = (type) => db().prepare('SELECT * FROM activity_log WHERE event_type = ? ORDER BY id').all(type);
 
-function regOptions(a = agent, token = csrf, body = {}) {
+function regOptions(a = agent, token = csrf, body = { password: 'TestPass123!' }) {
   return a.post('/api/v1/profile/passkeys/register/options').set('x-csrf-token', token).send(body);
 }
 function regFinish(a, token, body) {
@@ -168,20 +168,18 @@ test('register: the same authenticator cannot be added twice (excludeCredentials
   assert.equal(db().prepare('SELECT COUNT(*) AS n FROM admin_passkeys').get().n, 1);
 });
 
-test('re-auth: stale session needs the current password for add and remove', async (t) => {
+test('re-auth: every add and remove needs a confirmation, however young the sign-in is', async () => {
   const { passkey } = await addPasskey('Key');
-  const { REAUTH_WINDOW_MS } = require('../src/routes/api/profilePasskeys');
-  await withClockAhead(t, REAUTH_WINDOW_MS + 60 * 1000, async () => {
-    const status = (await agent.get('/api/v1/profile/passkeys').expect(200)).body.data;
-    assert.equal(status.reauth_required, true);
-    assert.equal((await regOptions().expect(403)).body.code, 'REAUTH_REQUIRED');
-    assert.equal((await regOptions(agent, csrf, { password: 'wrong' }).expect(400)).body.code, 'PASSWORD_INVALID');
-    const del = await agent.post(`/api/v1/profile/passkeys/${passkey.id}/delete`).set('x-csrf-token', csrf).send({}).expect(403);
-    assert.equal(del.body.code, 'REAUTH_REQUIRED');
-    // Correct password: allowed, and it refreshes the window for the next call.
-    await regOptions(agent, csrf, { password: 'TestPass123!' }).expect(200);
-    await agent.post(`/api/v1/profile/passkeys/${passkey.id}/delete`).set('x-csrf-token', csrf).send({}).expect(200);
-  });
+  const status = (await agent.get('/api/v1/profile/passkeys').expect(200)).body.data;
+  assert.equal(status.reauth_required, true);
+  // signed in a moment ago, and the password was given for the passkey before: neither counts
+  assert.equal((await regOptions(agent, csrf, {}).expect(403)).body.code, 'REAUTH_REQUIRED');
+  assert.equal((await regOptions(agent, csrf, { password: 'wrong' }).expect(400)).body.code, 'PASSWORD_INVALID');
+  const del = await agent.post(`/api/v1/profile/passkeys/${passkey.id}/delete`).set('x-csrf-token', csrf).send({}).expect(403);
+  assert.equal(del.body.code, 'REAUTH_REQUIRED');
+  await regOptions().expect(200);
+  await agent.post(`/api/v1/profile/passkeys/${passkey.id}/delete`).set('x-csrf-token', csrf).send({}).expect(403);
+  await agent.post(`/api/v1/profile/passkeys/${passkey.id}/delete`).set('x-csrf-token', csrf).send({ password: 'TestPass123!' }).expect(200);
   assert.equal(db().prepare('SELECT COUNT(*) AS n FROM admin_passkeys').get().n, 0);
 });
 
@@ -192,10 +190,10 @@ test('remove: own passkey only; last one may go; password login keeps working', 
   const other = await users.create({ username: 'bob', password: 'BobPass123!x', role: 'admin' });
   db().prepare("INSERT INTO admin_passkeys (user_id, credential_id, public_key, name) VALUES (?, 'zzz', x'00', 'Bob key')").run(other.id);
   const bobKey = db().prepare("SELECT id FROM admin_passkeys WHERE credential_id = 'zzz'").get().id;
-  await agent.post(`/api/v1/profile/passkeys/${bobKey}/delete`).set('x-csrf-token', csrf).send({}).expect(404);
-  await agent.post('/api/v1/profile/passkeys/abc/delete').set('x-csrf-token', csrf).send({}).expect(404);
+  await agent.post(`/api/v1/profile/passkeys/${bobKey}/delete`).set('x-csrf-token', csrf).send({ password: 'TestPass123!' }).expect(404);
+  await agent.post('/api/v1/profile/passkeys/abc/delete').set('x-csrf-token', csrf).send({ password: 'TestPass123!' }).expect(404);
 
-  await agent.post(`/api/v1/profile/passkeys/${passkey.id}/delete`).set('x-csrf-token', csrf).send({}).expect(200);
+  await agent.post(`/api/v1/profile/passkeys/${passkey.id}/delete`).set('x-csrf-token', csrf).send({ password: 'TestPass123!' }).expect(200);
   assert.equal(db().prepare('SELECT COUNT(*) AS n FROM admin_passkeys WHERE user_id != ?').get(other.id).n, 0);
   const ev = events('passkey_removed');
   assert.equal(ev.length, 1);
@@ -260,7 +258,7 @@ test('passkey login honours a portal returnTo, ignores foreign ones', async () =
 });
 
 test('passkey login skips TOTP (passkey = MFA); password path still asks for the code', async () => {
-  const s = await agent.post('/api/v1/profile/2fa/setup').set('x-csrf-token', csrf).send({}).expect(200);
+  const s = await agent.post('/api/v1/profile/2fa/setup').set('x-csrf-token', csrf).send({ password: 'TestPass123!' }).expect(200);
   const code = new OTPAuth.TOTP({ algorithm: 'SHA1', digits: 6, period: 30, secret: OTPAuth.Secret.fromBase32(s.body.data.secret) }).generate();
   await agent.post('/api/v1/profile/2fa/confirm').set('x-csrf-token', csrf).send({ code }).expect(200);
   await addPasskey();

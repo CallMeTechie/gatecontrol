@@ -4926,6 +4926,14 @@ const migrations = [
       ALTER TABLE log_problems ADD COLUMN scope TEXT;`,
     detect: (db) => tableExists(db, 'assistant_plans') && tableExists(db, 'assistant_plan_steps') && tableExists(db, 'assistant_plan_events') && tableExists(db, 'assistant_action_stats') && hasColumn(db, 'log_problems', 'scope'),
   },
+  {
+    version: 180,
+    name: 'user_factor_removed',
+    // When a person removed the own last factor that counted (2FA, passkey): the password alone does for strong actions
+    // only a waiting time later (services/reauth.js). NULL: never, or reset by another administrator.
+    sql: 'ALTER TABLE users ADD COLUMN factor_removed_at TEXT;',
+    detect: (db) => hasColumn(db, 'users', 'factor_removed_at'),
+  },
 ];
 
 module.exports = { migrations };

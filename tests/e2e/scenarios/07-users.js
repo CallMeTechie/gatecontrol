@@ -196,7 +196,7 @@ module.exports = (ctx) => {
 
       // ── Invitation → member sign-in ──
       const kids = FIXTURES.users.kids;
-      const inv = await api(page, 'POST', `/api/v1/users/${kids}/invite`, {});
+      const inv = await api(page, 'POST', `/api/v1/users/${kids}/invite`, { confirm: { password: FIXTURES.admin.password } });
       step('an invitation link is created', inv.status === 201 && /\/invite\//.test(inv.body.link));
       await page.context().clearCookies();
       await page.goto(BASE + inv.body.link.replace(/^https?:\/\/[^/]+/, ''));
