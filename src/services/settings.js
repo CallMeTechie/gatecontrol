@@ -53,7 +53,7 @@ function getAll() {
 //   ip2location.api_key, license_key, license_signing_key_encrypted → secrets
 //   notifications.email (and the old alert_email, alerts.email,
 //   monitoring.alert_email), caddy.acme_email → operator PII
-//   alerts.check_state → internal bookkeeping of the hourly checks
+//   alerts.check_state, alerts.defaults_at, tls.alert_state, gateway.flap_state → internal bookkeeping of the hourly checks
 //   security.lockout.*, security.password.*  → lets an attacker tune brute force
 //   custom_dns, server.public_ip, server.verify_resolver → infrastructure
 //   portal.base_domain, portal.prefix → internal naming

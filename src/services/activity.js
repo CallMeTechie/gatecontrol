@@ -39,6 +39,9 @@ function log(eventType, message, options = {}) {
     severity: 'info',
     ...options,
   };
+  // quiet: people were told already (a repeated failure of the same disturbance) — the log and the webhooks
+  // still get the event, the notification center and the mail do not
+  const quiet = options.quiet === true;
   // a step of an approved plan (docs/feature-ki-assistent-plaene.md "Protokoll"): the assistant acts, not the
   // person — only in the log; notifications, webhooks and mails get the message as it is
   const actor = require('../utils/actor').current();
@@ -63,14 +66,14 @@ function log(eventType, message, options = {}) {
   // Notification center (services/notify): push to the apps per rule. Runs
   // before the e-mail so a rule with e-mail fallback can claim the mail.
   const notify = require('./notify');
-  notify.emit(eventType, message, { details, source, severity });
+  if (!quiet) notify.emit(eventType, message, { details, source, severity });
 
   // Fire webhook notifications (non-blocking) — unless the rule of this
   // catalogue row switched the webhook channel off.
   if (notify.webhookAllowed(eventType)) webhook.notify(eventType, message, details);
 
   // Fire email alert if this event type is configured (non-blocking)
-  sendEmailAlert(eventType, message, severity, details);
+  if (!quiet) sendEmailAlert(eventType, message, severity, details);
 }
 
 /**

@@ -20,6 +20,8 @@
 //   backup_failed        backup_targets.last_status
 //   backup_incomplete    the newest local backup misses a plugin part
 //                        (plugins_incomplete of the file, autobackup.latestBackupInfo)
+//   gateway_disk         a gateway reports a disk above the threshold of the
+//                        regular checks (alertChecks.fullGatewayDisks)
 //   waf_engine_missing   waf.engineAvailable() while entries have the WAF on
 //   gateway_vpn_cert_stale  a gateway in "Darf abholen" still holds an older
 //                        wildcard of the VPN names for more than 24 h
@@ -218,7 +220,7 @@ function entryHref(row, rdpIds) {
 const SEVERITY_RANK = { error: 0, warning: 1, info: 2 };
 const KIND_RANK = [
   'gateway_offline', 'entry_down', 'tls_failed', 'tls_paused', 'tls_expiring',
-  'update_failed', 'update_rolled_back', 'backup_failed', 'backup_incomplete', 'waf_engine_missing',
+  'update_failed', 'update_rolled_back', 'backup_failed', 'backup_incomplete', 'gateway_disk', 'waf_engine_missing',
   'gateway_vpn_cert_stale', 'license_upgrade', 'license_fallback', 'license_offline',
 ];
 
@@ -383,6 +385,20 @@ async function backupIncompleteProblem() {
   }];
 }
 
+function gatewayDiskProblems() {
+  let list;
+  try { list = require('./alertChecks').fullGatewayDisks(); } catch (err) { logger.warn({ err: err.message }, 'problems: gateway disks unavailable'); return []; }
+  return list.map((g) => ({
+    id: 'gateway_disk:' + g.peer_id,
+    kind: 'gateway_disk',
+    severity: 'warning',
+    href: '/gateways#gw/' + g.peer_id,
+    since: isoOf(g.since),
+    gateway: { peer_id: g.peer_id, name: g.name },
+    disk: { percent: g.percent, threshold: g.threshold },
+  }));
+}
+
 function wafEngineProblem(db) {
   let waf;
   try { waf = require('./waf'); } catch { return []; }
@@ -518,7 +534,7 @@ async function list({ now = Date.now(), access } = {}) {
   }
 
   // 3–7. Certificates (broken or expiring), update, off-site backups, WAF module, gateways with an old VPN certificate.
-  problems.push(...tlsProblems(), ...updateProblem(), ...backupProblems(db), ...(await backupIncompleteProblem()), ...wafEngineProblem(db), ...gatewayVpnCertProblems(now),
+  problems.push(...tlsProblems(), ...updateProblem(), ...backupProblems(db), ...(await backupIncompleteProblem()), ...gatewayDiskProblems(), ...wafEngineProblem(db), ...gatewayVpnCertProblems(now),
     ...licenseProblems());
 
   problems.sort((a, b) => {

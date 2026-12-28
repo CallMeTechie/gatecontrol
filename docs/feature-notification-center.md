@@ -385,6 +385,14 @@ mit `unknown_group` abgelehnt.
     werden zurückgezogen (`revoke`). Danach je nach `recovery`: `silent`
     (stille Meldung, Priorität info), `normal` oder `off`. Ohne offenen Alarm
     passiert nichts.
+  * `activity.log(…, { quiet: true })`: nur Protokoll und Webhooks, keine
+    Mitteilung und keine Mail (Wiederholung einer schon gemeldeten Störung).
+  * Schwankendes Gateway (`services/gatewayFlap.js`, Zeile `gateway_flap`): mehr
+    als 4 Wechsel in 60 Minuten → einmal `gateway_flap_warning`; solange hält
+    `gatewayLiveState` die Offline-Meldung 5 Minuten ab dem letzten
+    Lebenszeichen zurück (`details.flapping`), dann `gateway_flap_ended`
+    (`outcome: offline`) und die normale Offline-Meldung. 60 Minuten ohne
+    Wechsel → `outcome: stable`. Zustand in `gateway.flap_state`.
   * Bündeln aktualisiert die vorhandene Nachricht (Titel „3× …“) und stellt
     sie unter neuen `seq` erneut zu. Start: `login_failed` und
     `waf_ip_banned` mit 300 s.

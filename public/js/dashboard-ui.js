@@ -323,6 +323,7 @@
     ['update_rolled_back', 'dashboard.sum_update'],
     ['backup_failed', 'dashboard.sum_backup'],
     ['backup_incomplete', 'dashboard.sum_backup_incomplete'],
+    ['gateway_disk', 'dashboard.sum_gateway_disk'],
     ['waf_engine_missing', 'dashboard.sum_waf'],
     ['gateway_vpn_cert_stale', 'dashboard.sum_gateway_vpn_cert'],
     ['license_upgrade', 'dashboard.sum_license'],

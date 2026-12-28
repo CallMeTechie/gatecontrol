@@ -258,7 +258,7 @@
     gateway_offline: 'dashboard.fix_gateway', entry_down: 'dashboard.fix_entry', tls_failed: 'dashboard.fix_cert',
     tls_paused: 'dashboard.fix_cert', tls_expiring: 'dashboard.fix_cert', update_failed: 'dashboard.fix_update',
     update_rolled_back: 'dashboard.fix_update', backup_failed: 'dashboard.fix_backup', backup_incomplete: 'dashboard.fix_backup',
-    waf_engine_missing: 'dashboard.fix_waf', gateway_vpn_cert_stale: 'dashboard.fix_gateway',
+    gateway_disk: 'dashboard.fix_gateway', waf_engine_missing: 'dashboard.fix_waf', gateway_vpn_cert_stale: 'dashboard.fix_gateway',
     license_offline: 'dashboard.fix_license', license_fallback: 'dashboard.fix_license', license_upgrade: 'dashboard.fix_license',
   };
   function longDate(v) {
@@ -328,6 +328,11 @@
       }
       case 'waf_engine_missing':
         return { title: t('problems.waf_engine_missing'), detail: [t('problems.waf_engine_detail', { count: (p.waf && p.waf.routes) || 0 })] };
+      case 'gateway_disk':
+        return {
+          title: t('problems.gateway_disk', { name: (p.gateway && p.gateway.name) || '?' }),
+          detail: [t('problems.gateway_disk_detail', { percent: (p.disk && p.disk.percent) || 0, threshold: (p.disk && p.disk.threshold) || 0 })],
+        };
       case 'gateway_vpn_cert_stale':
         return {
           title: t('problems.gateway_vpn_cert_stale', { name: (p.gateway && p.gateway.name) || '?' }),
