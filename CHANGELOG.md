@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.361.5] — 2026-12-28
+
+### Fixes
+- aktuelle update.sh für Synology und Linux ausliefern (#675)
+
+---
+
 ## [1.361.4] — 2026-12-28
 
 ### Fixes

@@ -88,6 +88,11 @@ const CATALOGUE = [
     // The assistant's own monthly limit (docs/feature-ki-assistent.md), apart
     // from the budget of the plugins: at 80 % and used up, each once a month.
     { id: 'assistant_budget', types: ['assistant_budget_warning', 'assistant_budget_reached'] },
+    // Plans of the assistant (docs/feature-ki-assistent-plaene.md): one waits for a decision, one is through or
+    // was not finished, one needs a look (a step whose state is not certain). The texts name nobody and nothing.
+    { id: 'assistant_plan', types: ['assistant_plan_waiting'] },
+    { id: 'assistant_plan_result', types: ['assistant_plan_done', 'assistant_plan_failed'] },
+    { id: 'assistant_plan_attention', types: ['assistant_plan_attention'] },
     // The local AI (phase 3c, step 3 — services/ai/local.js) did not answer
     // (gateway offline, service ki down, too slow) — at most once an hour.
     { id: 'ai_local', types: ['ai_local_unreachable'] },

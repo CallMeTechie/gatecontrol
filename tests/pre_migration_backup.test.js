@@ -100,6 +100,31 @@ describe('migration runner snapshot', () => {
     } finally { copy.close(); }
   });
 
+  test('a migration below the newest recorded one still runs (180 was delivered before 179)', () => {
+    const { migrations } = require('../src/db/migrationList');
+    const all = migrations.splice(0);
+    try {
+      // the server as it was delivered: with 180, without 179
+      migrations.push(...all.filter((m) => m.version <= 180 && m.version !== 179));
+      const db = useDb('out-of-order.db');
+      runMigrations();
+      const has = (v) => db.prepare('SELECT COUNT(*) AS n FROM migration_history WHERE version = ?').get(v).n;
+      const table = () => !!db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'assistant_plans'").get();
+      assert.deepEqual([has(180), has(179), table()], [1, 0, false]);
+      db.prepare("INSERT INTO users (username, password_hash, role) VALUES ('kept', 'x', 'admin')").run();
+      // the update brings 179
+      migrations.splice(0, migrations.length, ...all.filter((m) => m.version <= 180));
+      runMigrations();
+      assert.deepEqual([has(180), has(179), table()], [1, 1, true]);
+      assert.ok(db.prepare('PRAGMA table_info(log_problems)').all().some((c) => c.name === 'scope'));
+      assert.equal(db.prepare("SELECT COUNT(*) AS n FROM users WHERE username = 'kept'").get().n, 1);
+      const snap = pmb.listSnapshots(config.app.dbPath).find((s) => /v180-v179-/.test(s.name));
+      assert.ok(snap, 'the copy before it is there');
+      runMigrations();
+      assert.equal(has(179), 1);
+    } finally { migrations.splice(0, migrations.length, ...all); }
+  });
+
   test('keeps the newest 3 snapshots', () => {
     const dir = pmb.preMigrationDir(config.app.dbPath);
     for (const ts of ['20200101-000000', '20200102-000000', '20200103-000000', '20200104-000000']) {

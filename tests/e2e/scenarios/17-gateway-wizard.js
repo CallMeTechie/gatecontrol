@@ -331,7 +331,8 @@ module.exports = (ctx) => {
       try { pkgNames = unzip(pkg.data).map((e) => e.name); } catch (e) { step('package unpacks', false, String(e)); }
       step('the package brings compose, update.sh and the empty folders — no gateway.env',
         pkg.name === 'gatecontrol-gateway-nas.zip' && ['docker-compose.yml', 'config/', 'gateway-state/', 'gateway-cache/', 'update.sh'].every((n) => pkgNames.includes(n))
-        && !pkgNames.includes('config/gateway.env') && !/gc_gw_/.test(pkg.data.toString('latin1')), pkgNames.join(','));
+        // a token, not the bare prefix: update.sh names it in the rule that masks tokens in its report
+        && !pkgNames.includes('config/gateway.env') && !/gc_gw_[0-9a-f]{8}/.test(pkg.data.toString('latin1')), pkgNames.join(','));
       await theme(page, 'light');
       await shot(page, 'gwz-step3-code-nas-light');
       await theme(page, 'dark');

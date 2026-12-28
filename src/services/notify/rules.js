@@ -71,6 +71,10 @@ const CORE_DEFAULTS = {
   zigbee_weak: { priority: 'info' },
   zigbee_service: { priority: 'normal' },
   zigbee_channel: { priority: 'normal' },
+  // Plans of the assistant: a step whose state nobody knows is urgent
+  assistant_plan: { priority: 'normal' },
+  assistant_plan_result: { priority: 'normal' },
+  assistant_plan_attention: { priority: 'critical' },
 };
 
 // Event types that end an alarm of their row (same collapse key).

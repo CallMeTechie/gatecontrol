@@ -71,9 +71,14 @@ const PORTAL_TABS = new Set(['start', 'dienste', 'zuhause', 'fahrzeug', 'netzwer
 const PLUGIN_TAB_RE = /^plg-[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const NEXT_RE = /^\/(?:portal\/?)?(?:#([a-z0-9-]{1,60}))?$/;
 
-/** Validated portal target → '/portal' or '/portal#<tab>'; null when unusable. */
+// „Ansehen“ on a waiting plan of the assistant: a page of the portal that only leads on to the sign-in of the administration
+const PLAN_RE = /^\/portal\/plan\/plan_([0-9a-f]{24})$/;
+
+/** Validated portal target → '/portal', '/portal#<tab>' or '/portal/plan/<id>'; null when unusable. */
 function portalNext(raw) {
   if (typeof raw !== 'string' || !raw || raw.length > NEXT_MAX) return null;
+  const plan = PLAN_RE.exec(raw);
+  if (plan) return `/portal/plan/plan_${plan[1]}`;
   const m = NEXT_RE.exec(raw);
   if (!m) return null;
   const tab = m[1];

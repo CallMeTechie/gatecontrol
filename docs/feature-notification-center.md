@@ -770,7 +770,7 @@ Dazu gelten diese Regeln:
   | `done` | `ack` mit `action:"done"` |
   | `ack` | `ack` mit `action` |
   | `quick_action` | `{ id, label, type, plugin, confirm, auth? }` (ab 1.169.0, nur Plugin-Pushes): `POST /api/v1/client/actions/<plugin>/<id>` mit `{"source":"notification"}`; `confirm:true` → vorher fragen; `auth:"device"` → vorher Geräteentsperrung/Biometrie (Android: `setAuthenticationRequired(true)`). Ergebnis als Hinweis bzw. aktualisierte Benachrichtigung |
-  | `callback` | `{ id, label, type }` (ab 1.181.0, nur Plugin-Pushes): `ack` mit `state:"read"` und `action:"<id>"` (wie `done`); der Server ruft daraufhin einmal pro Mitteilung und Knopf den Hook `notifyAction` des sendenden Plugins auf (docs/plugins.md „Callback buttons“). Die App zeigt kein Ergebnis an und blendet die Mitteilung wie bei `done` aus |
+  | `callback` | `{ id, label, type }` (ab 1.181.0, nur Plugin-Pushes; vom Kern allein `assistant_plan_reject`, „Ablehnen“ an einem wartenden Plan des KI-Assistenten, docs/feature-ki-assistent-plaene.md): `ack` mit `state:"read"` und `action:"<id>"` (wie `done`); der Server ruft daraufhin einmal pro Mitteilung und Knopf den Hook `notifyAction` des sendenden Plugins auf (docs/plugins.md „Callback buttons“). Die App zeigt kein Ergebnis an und blendet die Mitteilung wie bei `done` aus |
 
 #### Steuerereignisse (`event: control`, Phase 5)
 

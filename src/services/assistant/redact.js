@@ -217,6 +217,7 @@ function domainKey(d) {
 // ─── Names ──────────────────────────────────────
 
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const literal = (s) => s.split(/\s+/).map(esc).join('\\s+');
 const TRANSLIT = { ä: 'ae', ö: 'oe', ü: 'ue', ß: 'ss', æ: 'ae', ø: 'oe', å: 'aa' };
 const FROM_TWO = { ae: 'ä', oe: 'ö', ue: 'ü', ss: 'ß' };
 const isLetter = (c) => !!c && /[\p{L}\p{M}]/u.test(c);
@@ -624,6 +625,29 @@ class Redactor {
       const e = this.byToken.get(`[${a || b}-${Number(an || bn)}]`);
       return e ? e.value : m;
     });
+  }
+
+  /**
+   * The value a model gives back, in the words of the person: a placeholder of a name stands for whatever part of it
+   * was typed ("Laptop [Person-1]" → "Laptop Lena", not the whole account name). originals: what the person wrote.
+   * → { value, typed } — typed: it stands there as a whole word; null with a placeholder nobody handed out.
+   */
+  written(value, originals) {
+    const text = plainForm(value).trim();
+    let pattern = '';
+    let last = 0;
+    for (const m of text.matchAll(LOOSE_RE)) {
+      const e = this.byToken.get(`[${m[1] || m[3]}-${Number(m[2] || m[4])}]`);
+      if (!e) return null;
+      const names = [e.value, ...(e.names || [])].map((x) => plainForm(x).trim()).filter(Boolean).sort((a, b) => b.length - a.length);
+      pattern += literal(text.slice(last, m.index)) + (e.kind === 'person' ? `(?:${names.map(namePattern).join('|')})` : literal(plainForm(e.value).trim()));
+      last = m.index + m[0].length;
+    }
+    pattern += literal(text.slice(last));
+    if (!pattern) return null;
+    const re = new RegExp(`(?<![\\p{L}\\p{N}._*-])${pattern}(?![\\p{L}\\p{N}_-]|\\.[\\p{L}\\p{N}])`, 'iu');
+    for (const o of originals) { const m = re.exec(plainForm(o)); if (m) return { value: m[0], typed: true }; }
+    return { value: this.restore(text), typed: false };
   }
 
   /** The placeholders that occur in the given texts: [{ kind, original, placeholder }]. */

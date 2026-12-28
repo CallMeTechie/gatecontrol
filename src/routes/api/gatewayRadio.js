@@ -68,11 +68,17 @@ const handle = (fn) => async (req, res) => {
 
 function gw(req) { return features.needGateway(req.params.id); }
 
+/** Who acts, for the entries of the activity log. */
+function who(req) {
+  let user = null;
+  try { const u = require('../../services/users').getById(req.session.userId); user = u ? u.username : null; } catch { user = null; }
+  return { user, ip: req.ip };
+}
+
 function audit(req, g, event, text, details) {
   try {
-    let user = null;
-    try { const u = require('../../services/users').getById(req.session.userId); user = u ? u.username : null; } catch { user = null; }
-    require('../../services/activity').log(event, text, { source: 'admin', ipAddress: req.ip, severity: 'info', details: { peer_id: g.id, ...(user ? { user } : {}), ...details } });
+    const { user, ip } = who(req);
+    require('../../services/activity').log(event, text, { source: 'admin', ipAddress: ip, severity: 'info', details: { peer_id: g.id, ...(user ? { user } : {}), ...details } });
   } catch { /* best-effort */ }
 }
 
@@ -190,30 +196,9 @@ router.get('/:id/radio/zigbee/netmap', requireAdminSession, handle(async (req) =
 router.post('/:id/radio/zigbee/channel/plan', requireAdminSession, handle(async (req) => diag.channelPlan(gw(req).id)));
 router.post('/:id/radio/zigbee/channel/status', requireAdminSession, handle(async (req) => diag.channelStatus(gw(req).id)));
 router.post('/:id/radio/zigbee/channel/change', requireAdminSession, handle(async (req) => {
-  const g = gw(req);
-  const b = req.body || {};
-  let user = null;
-  try { const u = require('../../services/users').getById(req.session.userId); user = u ? u.username : null; } catch { user = null; }
-  const to = Number(b.channel);
-  let r;
-  try { r = await diag.channelChange(g.id, b, { user }); } catch (e) {
-    if (e && (e.code === 'alarm_armed' || e.code === 'firmware_update' || e.code === 'not_running')) {
-      audit(req, g, 'gateway_zigbee_channel_locked', `Change of the Zigbee channel refused on gateway "${g.name}" (${e.code})`, { to: Number.isInteger(to) ? to : null, reason: e.code });
-    }
-    throw e;
-  }
-  const night = r.job && r.job.state === 'scheduled';
-  audit(req, g, 'gateway_zigbee_channel_change', night
-    ? `Change of the Zigbee channel to ${to} planned for ${r.job.at} on gateway "${g.name}"`
-    : `Change of the Zigbee channel to ${to} started on gateway "${g.name}"`, { to, from: r.job ? r.job.from : null, planned: night, ...(night ? { at: r.job.at } : {}) });
-  return r;
+  return diag.channelChangeLogged(gw(req).id, req.body || {}, who(req));
 }));
-router.post('/:id/radio/zigbee/channel/cancel', requireAdminSession, handle(async (req) => {
-  const g = gw(req);
-  const r = diag.channelCancel(g.id);
-  audit(req, g, 'gateway_zigbee_channel_cancel', `Planned change of the Zigbee channel to ${r.job.to} cancelled on gateway "${g.name}"`, { to: r.job.to });
-  return r;
-}));
+router.post('/:id/radio/zigbee/channel/cancel', requireAdminSession, handle(async (req) => diag.channelCancelLogged(gw(req).id, who(req))));
 
 router.delete('/:id/radio/sensors/:mac', requireAdminSession, handle((req) => radio.removeSensor(gw(req).id, req.params.mac)));
 

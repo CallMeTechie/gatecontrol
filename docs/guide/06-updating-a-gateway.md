@@ -45,6 +45,37 @@ An older copy does not (edge plugins then show “Edge container outdated”, se
 one under “More” → “Download update.sh”; it replaces the old one in the folder
 of `docker-compose.yml` (then `chmod +x update.sh`).
 
+### When an update fails
+
+The gateway then keeps running on the previous version. At the top of its view
+it says “Update to … failed” with the reason, the log to read and copy, and
+“Try again”. Keys and passwords are masked in the log.
+
+The detailed log of the new version is written by the `update.sh` from gateway
+1.67.6 on. This is how it gets onto the device:
+
+- **Raspberry Pi image:** by itself with the next successful update; images
+  older than 1.64.0 need the one-off retrofit from 6.5 first.
+- **Synology and Linux:** **once by hand.** Auto-update only swaps the image,
+  never the `update.sh`. Without this step updates keep working as before, but
+  the reason is often only roughly known.
+
+To replace it, while no update is running:
+
+1. In the gateway's view, “More” → “Download update.sh”.
+2. Put the file into the folder of `docker-compose.yml` and replace the old
+   one. Synology: in File Station, usually `docker/gatecontrol-gateway`.
+3. Linux: run `chmod +x update.sh` in that folder. Synology: not needed if the
+   command of the task has `bash` in front of the path (as in
+   [chapter 3.2](03-gateway-setup.md#32-synology-nas)); otherwise add it there.
+
+Everything else stays as it is, including the cron line and
+`docker-compose.yml`. The gateway does not restart.
+
+As before, the device has to know `docker compose` (with a space; on Synology
+it comes with Container Manager). To check: `sudo docker compose version`. If
+it only knows the older `docker-compose`, `update.sh` cannot update anything.
+
 ## 6.2 Why the compose file needs extra care
 
 Auto-update **only swaps the image**. It **never** changes the compose file

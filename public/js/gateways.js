@@ -527,7 +527,7 @@
     if (!f || g.update_state === 'updating') return null;
     var key = g.peer_id + ':' + (f.at || 0);
     var st = upfLogs[key] || (upfLogs[key] = { open: false, text: null, error: false });
-    var title = f.target && f.running ? TT(f.rolled_back === false || f.reason === 'not_changed' ? 'gwp.upf.title_stay' : 'gwp.upf.title_back', { target: f.target, running: f.running }) : T('gwp.upf.title');
+    var title = f.target && f.running ? TT(f.rolled_back === false || (f.rolled_back !== true && (f.phase === 'pull' || f.reason === 'not_changed')) ? 'gwp.upf.title_stay' : 'gwp.upf.title_back', { target: f.target, running: f.running }) : T('gwp.upf.title');
     var c = cardFrame(title, null, 'update-failure', 'gwo-upf');
     var ban = el('div', 'gwo-banner gwo-banner-bad');
     var U = UI(); if (U) ban.appendChild(U.icon('warn', 20));

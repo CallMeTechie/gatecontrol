@@ -113,19 +113,8 @@ async function runBackupNow({ offsite = true } = {}) {
   // JSON.stringify in one go blocked the event loop for 25+ s on a NAS.
   // The free space of the backup disk is checked first (code NO_SPACE).
   const { incomplete } = await backup.writeBackupFile(filepath, { mode: PRIVATE_FILE_MODE });
-
-  // Update last run time
-  settings.set('autobackup_last_run', new Date().toISOString());
-
-  // Enforce retention
-  enforceRetention();
-
-  logger.info({ filename }, 'Automatic backup created');
-  activity.log('autobackup_created', `Automatic backup created: ${filename}`, {
-    source: 'system',
-    severity: 'info',
-  });
-  if (incomplete && incomplete.length) noteIncomplete(filename, incomplete);
+  // from here on the file exists, whatever fails: the error names it
+  try { afterWrite(filename, incomplete); } catch (err) { err.backupFile = filename; throw err; }
 
   if (offsite) {
     setImmediate(() => {
@@ -136,6 +125,24 @@ async function runBackupNow({ offsite = true } = {}) {
   }
 
   return filename;
+}
+
+function afterWrite(filename, incomplete) {
+  // Update last run time
+  settings.set('autobackup_last_run', new Date().toISOString());
+
+  // Look at the file first, clean up afterwards: old ones only make room for one that can be read again
+  const written = filesWithInfo().find((f) => f.filename === filename);
+  const readable = !!written && written.size > 0 && written.incomplete !== null;
+  if (readable) enforceRetention();
+
+  logger.info({ filename }, 'Automatic backup created');
+  activity.log('autobackup_created', `Automatic backup created: ${filename}`, {
+    source: 'system',
+    severity: 'info',
+  });
+  if (!readable) noteUnreadable(filename, incomplete || []);
+  else if (incomplete && incomplete.length) noteIncomplete(filename, incomplete);
 }
 
 const PART_TEXT = { code: 'program files', database: 'database', files: 'files', media: 'media', media_areas: 'media areas' };
@@ -163,15 +170,39 @@ function noteIncomplete(filename, list) {
 }
 
 /**
- * Enforce retention limit — delete oldest files exceeding the limit
+ * A new backup that cannot be read back: old ones are not cleaned up, so the folder grows until somebody looks. Said like an
+ * incomplete one (activity, mail, push, webhooks), not only in the log of the server.
+ */
+function noteUnreadable(filename, list) {
+  const line = list.length ? ` Also incomplete: ${incompleteLine(list)}.` : '';
+  logger.warn({ filename }, 'New backup could not be read back — old backups are kept');
+  activity.log('autobackup_incomplete', `Backup ${filename} could not be read back. Old backups are not cleaned up until a new one can be read; check the disk and its free space.${line}`, {
+    source: 'system',
+    severity: 'warning',
+    details: { filename, unreadable: true, cleanup: false, plugins: list.map((p) => ({ id: p.id, name: p.name, parts: p.parts })) },
+  });
+}
+
+/**
+ * Which files go when `keep` are to stay (newest first, with `incomplete`): the
+ * oldest incomplete ones, then the oldest. Never the newest file and never the
+ * last complete one — then one more than `keep` stays.
+ */
+function surplus(files, keep) {
+  const bad = (f) => Array.isArray(f.incomplete) && f.incomplete.length > 0;
+  const oldest = files.slice(1).reverse();
+  const out = [...oldest.filter(bad), ...oldest.filter((f) => !bad(f))].slice(0, Math.max(0, files.length - keep));
+  if (out.length && !bad(out[out.length - 1]) && files.every((f) => bad(f) || out.includes(f))) out.pop();
+  return out;
+}
+
+/**
+ * Enforce retention limit — delete what surplus() names
  */
 function enforceRetention() {
   const cfg = getSettings();
-  const files = listBackupFiles();
-
-  if (files.length > cfg.retention) {
-    // files are sorted newest first, so remove from the end
-    const toDelete = files.slice(cfg.retention);
+  const toDelete = surplus(filesWithInfo(), cfg.retention);
+  if (toDelete.length) {
     for (const f of toDelete) {
       try {
         fs.unlinkSync(path.join(BACKUP_DIR, f.filename));
@@ -229,6 +260,15 @@ async function listBackupFilesWithInfo() {
   }
   for (const k of incompleteCache.keys()) if (!seen.has(k)) incompleteCache.delete(k);
   return files;
+}
+
+/** The same at once (only the start of each file is read, and each file once). */
+function filesWithInfo() {
+  return listBackupFiles().map((f) => {
+    const key = `${f.filename}|${f.created}|${f.size}`;
+    if (!incompleteCache.has(key)) incompleteCache.set(key, backup.readIncompleteSync(path.join(BACKUP_DIR, f.filename)));
+    return { ...f, incomplete: incompleteCache.get(key) };
+  });
 }
 
 /** The newest local backup with its `incomplete` (listBackupFilesWithInfo), or null. */
@@ -356,6 +396,8 @@ module.exports = {
   runBackup,
   listBackupFiles,
   listBackupFilesWithInfo,
+  filesWithInfo,
+  surplus,
   latestBackupInfo,
   incompleteLine,
   deleteBackupFile,

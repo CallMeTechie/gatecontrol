@@ -1359,11 +1359,19 @@ async function remove(id) {
  * Toggle route enabled/disabled
  */
 async function toggle(id) {
+  const route = getDb().prepare('SELECT enabled FROM routes WHERE id = ?').get(id);
+  if (!route) throw new Error('Route not found');
+  return setEnabled(id, !route.enabled);
+}
+
+/** Switch a route on or off — the wanted state, not the other one (a plan of the assistant may be hours old). */
+async function setEnabled(id, on) {
   const db = getDb();
   const route = db.prepare('SELECT * FROM routes WHERE id = ?').get(id);
   if (!route) throw new Error('Route not found');
 
-  const newState = route.enabled ? 0 : 1;
+  const newState = on ? 1 : 0;
+  if ((route.enabled ? 1 : 0) === newState) return getById(id);
   db.prepare("UPDATE routes SET enabled = ?, updated_at = datetime('now') WHERE id = ?").run(newState, id);
 
   // Sync to Caddy — rollback toggle on failure
@@ -1733,6 +1741,7 @@ module.exports = {
   update,
   remove,
   toggle,
+  setEnabled,
   getCount,
   syncToCaddy,
   buildCaddyConfig,

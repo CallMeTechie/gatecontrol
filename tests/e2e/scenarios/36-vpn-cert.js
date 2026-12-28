@@ -395,7 +395,8 @@ module.exports = (ctx) => {
         // ── "Neuer Host" under the zone: internal only, no access choice ──
         const domId = db(app, (d) => d.prepare("SELECT id FROM domains WHERE domain = 'example.com'").get().id);
         await p.goto(B + '/routes');
-        await until(p, () => !!(window.GCZonesPage && window.GCZonesPage.openNewHost));
+        // the zones have to be there: without them openNewHost() says "no domain yet" and opens nothing
+        await until(p, (z) => !!(window.GCZonesPage && (window.GCZonesPage.getData() || {}).zones || []).some((x) => x.domain_id === z), domId);
         await p.evaluate((z) => window.GCZonesPage.openNewHost(z), domId);
         await until(p, () => !!document.querySelector('[data-rt-dialog="new-host"] .rt-dlg'));
         const nh = p.locator('[data-rt-dialog="new-host"]');
