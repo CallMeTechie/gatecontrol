@@ -122,7 +122,8 @@ Only the button counts. “Yes, do it” in the conversation approves nothing.
 If you asked for the plan yourself in this login, the click is enough. On your
 phone, after signing in again or for plans of other administrators, you also
 confirm with a passkey, otherwise with the code of your 2FA app, otherwise with
-your password.
+your password. A new passkey or 2FA counts for this only after 24 hours. Until
+then you confirm as before.
 
 ### While it runs and afterwards
 
@@ -151,7 +152,7 @@ and how long an open plan is valid (24 hours by default).
 
 **“Stop all changes”** cancels open plans at once. A running step still finishes,
 and a channel change scheduled for the night is called off. If something could not
-be called off, it is shown in red. To allow changes again, you confirm that it is
+be called off or is running right now, it is shown in red. To allow changes again, you confirm that it is
 you.
 
 After you restore a backup, all areas are set to “Off”. If you switch the

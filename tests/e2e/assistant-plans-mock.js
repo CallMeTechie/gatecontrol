@@ -54,7 +54,7 @@ function create({ emit, json, now }) {
   let S;
   function reset() {
     if (S) S.all.forEach((p) => clearTimeout(p.timer));
-    S = { all: [], ms: 150, used: 2, method: 'password', credential: null, tries: 0, pending: null, planned: [], calledOff: 0, unavailable: false, stopped: null, approvals: [], confirmed: [],
+    S = { all: [], ms: 150, used: 2, method: 'password', credential: null, tries: 0, pending: null, planned: [], sending: [], methods: {}, calledOff: 0, unavailable: false, stopped: null, approvals: [], confirmed: [],
       settings: { areas: Object.fromEntries(AREAS.map(([id]) => [id, 'ask'])), perDay: 10, validHours: 24, notify: true } };
   }
   reset();
@@ -135,7 +135,7 @@ function create({ emit, json, now }) {
     if (S.tries >= 5) return no(res, 'confirm_locked');
     if (S.unavailable) return no(res, 'confirm_unavailable');
     S.pending = { purpose, sid: sid(req) };
-    const methods = { passkey: S.method === 'passkey', totp: S.method === 'totp', password: S.method === 'password' };
+    const methods = { passkey: S.method === 'passkey', totp: S.method === 'totp', password: S.method === 'password', ...S.methods };
     return json(res, 200, { ok: true, methods, ...(methods.passkey ? { passkeyOptions: { challenge: 'AAAAAAAAAAAAAAAAAAAAAA', timeout: 60000, rpId: 'localhost', userVerification: 'required', allowCredentials: S.credential ? [{ id: S.credential, type: 'public-key' }] : [] } } : {}) });
   }
   /** null = confirmed, else the code of the refusal. Every try uses the confirmation up. */
@@ -152,7 +152,7 @@ function create({ emit, json, now }) {
     return null;
   }
   const settingsView = () => ({ ok: true, settings: S.settings, areas: AREAS.map(([id, label, hint]) => ({ id, label, hint, mode: S.settings.areas[id], modes: ['off', 'ask'], actions: [] })), locked: LOCKED.map(([id, label]) => ({ id, label })),
-    limits: { perDay: { min: 1, max: 50 }, validHours: [1, 12, 24] }, today: { used: S.used, limit: S.settings.perDay }, stopped: S.stopped, planned: S.planned, stats: [] });
+    limits: { perDay: { min: 1, max: 50 }, validHours: [1, 12, 24] }, today: { used: S.used, limit: S.settings.perDay }, stopped: S.stopped, planned: S.planned, sending: S.sending, stats: [] });
   function events(req, res, p, after) {
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no' });
     const write = (e) => res.write(`id: ${e.seq}\nevent: ${e.type}\ndata: ${JSON.stringify({ ...e, plan: view(p, req) })}\n\n`);

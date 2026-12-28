@@ -97,6 +97,18 @@
       el('p', { text: t('assistant.ui.set.left_help') }),
     ]);
   }
+  /** … and one is on its way to the gateway this very moment: nobody can hold it any more. */
+  function sendingNode(list) {
+    return el('div', { class: 'apl-note', 'data-tone': 'crit', role: 'alert', id: 'as-s-sending' }, [
+      el('b', { text: t('assistant.ui.set.sending') }),
+      el('ul', { class: 'as-s-left' }, list.map((p) => el('li', {}, [
+        el('bdi', { class: 'apl-v', text: String(p.gateway || '') }), ' ' + t('assistant.ui.set.sending_channel', { to: p.to }) + ' ',
+        p.planId ? el('a', { class: 'asp-link', href: '/approvals?plan=' + encodeURIComponent(p.planId), text: t('assistant.ui.set.left_plan') }) : null,
+      ]))),
+    ]);
+  }
+  let sendTimer = null; // the note goes once the change is through
+  async function refreshPlans() { const r = await call('GET', '/plans/settings'); if (r.ok) { plans = r; renderPlans(); } }
   function renderPlans() {
     document.querySelectorAll('[data-as-plans]').forEach((n) => { n.hidden = !plans; });
     if (!plans) return;
@@ -110,7 +122,10 @@
     $('as-plan-day-hint').textContent = t('assistant.ui.set.per_day_hint', { used: day.used || 0, limit: day.limit || 0 });
     const box = $('as-s-stop');
     clear(box);
+    clearTimeout(sendTimer);
     if (plans.stopped) {
+      const now = Array.isArray(plans.sending) ? plans.sending : [];
+      if (now.length) { box.append(sendingNode(now)); sendTimer = setTimeout(refreshPlans, 5000); }
       const left = Array.isArray(plans.planned) ? plans.planned : [];
       if (left.length) box.append(leftNode(left));
       box.append(el('div', { class: 'apl-note', 'data-tone': 'crit' }, [el('b', { text: t('assistant.ui.set.stopped') }), el('p', { text: t('assistant.ui.set.stopped_text') }),
@@ -189,7 +204,7 @@
     store.on(render);
     $('as-s-plans-ask').addEventListener('click', () => allTo('ask'));
     $('as-s-plans-off').addEventListener('click', () => allTo('off'));
-    UI.onTell(async (m) => { if (m.k === 'cfg' && plans) { const r = await call('GET', '/plans/settings'); if (r.ok) { plans = r; renderPlans(); } } });
+    UI.onTell((m) => { if (m.k === 'cfg' && plans) refreshPlans(); });
     $('as-s-list').addEventListener('click', () => document.dispatchEvent(new CustomEvent('gc:assistant', { detail: { history: true } })));
     $('as-s-clear').addEventListener('click', async () => {
       const ok = await window.GCDialog.confirm({ title: t('assistant.ui.set.clear'), message: t('assistant.ui.set.clear_confirm'), okLabel: t('assistant.ui.set.clear'), danger: true });

@@ -165,8 +165,11 @@
   const PLAN_ID = /^[A-Za-z0-9_-]{1,80}$/;
   /** '?plan=plan_x' → 'plan_x'; anything that is no id → null. */
   function planParam(search) { const v = new URLSearchParams(String(search || '')).get('plan'); return v && PLAN_ID.test(v) ? v : null; }
-  /** What a person confirms with (exactly one is true): 'passkey' | 'totp' | 'password'. */
-  function confirmMethod(m) { return m && m.passkey ? 'passkey' : (m && m.totp ? 'totp' : 'password'); }
+  /** What a person confirms with: 'passkey' | 'totp' | 'password' | 'none' (the account has nothing that counts yet). */
+  function confirmMethod(m) {
+    if (m && m.none) return 'none';
+    return m && m.passkey ? 'passkey' : (m && m.totp ? 'totp' : 'password');
+  }
 
   // ── Models ──
   function norm(s) {

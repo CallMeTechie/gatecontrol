@@ -127,7 +127,8 @@ Nur der Knopf zählt. „Ja, mach“ im Gespräch gibt nichts frei.
 Hast du den Plan selbst in dieser Anmeldung angefragt, reicht der Klick. Am
 Handy, nach einer neuen Anmeldung oder bei Plänen anderer Administratoren
 bestätigst du zusätzlich mit Passkey, sonst mit dem Code deiner 2FA-App, sonst
-mit dem Passwort.
+mit dem Passwort. Ein neuer Passkey oder eine neue 2FA zählt dafür erst nach 24
+Stunden, bis dahin bestätigst du wie bisher.
 
 ### Während und nach der Ausführung
 
@@ -159,7 +160,8 @@ Stunden).
 
 **„Alle Änderungen stoppen“** bricht offene Pläne sofort ab. Ein laufender
 Schritt wird noch fertig, ein für die Nacht vorgemerkter Kanalwechsel wird
-abgesagt. Ließ sich etwas nicht absagen, steht es rot darüber. Um Änderungen
+abgesagt. Ließ sich etwas nicht absagen oder läuft es gerade, steht es rot
+darüber. Um Änderungen
 wieder zu erlauben, bestätigst du, dass du es bist.
 
 Spielst du eine Sicherung ein, stehen danach alle Bereiche auf „Aus“. Schaltest du

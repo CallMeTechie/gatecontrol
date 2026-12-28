@@ -48,6 +48,9 @@
   const some = (x) => K.pieces(x).length > 0;
   function rich(x) { return K.pieces(x).map((p) => (p.value ? el('bdi', { class: 'apl-v', text: p.text }) : document.createTextNode(p.text))); }
   const plain = (x) => K.pieces(x).map((p) => p.text).join('');
+  /** The large note about foreign text: the server's words, those of the page only for a server that has none (yet). */
+  const TAINTED = 'assistant.plan.tainted';
+  function taintedText() { const s = t(TAINTED); return s === TAINTED ? t('assistant.ui.plan.tainted') : s; }
   const own = (key, params) => ({ text: t(key, params) }); // a sentence of the page in the form of the plan's texts
   function say(text) { const n = document.getElementById('apv-live') || document.getElementById('as-live'); if (n && text) n.textContent = text; }
 
@@ -183,6 +186,9 @@
       options = r.passkeyOptions || null;
       clear(how);
       input = null;
+      // a passkey or 2FA set up less than a day ago does not count here yet
+      const waiting = r.methods && r.methods.waiting ? el('p', { class: 'as-mu', 'data-waiting': '', text: t('assistant.ui.confirm.waiting', { when: when(r.methods.waiting) }) }) : null;
+      if (method === 'none') { fail(t('assistant.ui.confirm.none')); if (waiting) how.append(waiting); return; }
       if (method === 'passkey') how.append(el('p', { class: 'as-mu', text: t('assistant.ui.confirm.passkey') }));
       else {
         input = el('input', method === 'totp'
@@ -190,6 +196,7 @@
           : { type: 'password', id: 'apl-ci', class: 'form-input zn-input', autocomplete: 'current-password', maxLength: 256 });
         how.append(el('label', { class: 'form-label', for: 'apl-ci', text: t(method === 'totp' ? 'assistant.ui.confirm.totp' : 'assistant.ui.confirm.password') }), input);
       }
+      if (waiting) how.append(waiting);
       ok.disabled = false;
       (input || ok).focus();
     }
@@ -391,7 +398,7 @@
     if (p.state !== 'open') out.push(...endNodes(p, opts));
 
     const go = K.approvals(p);
-    if (go && p.tainted) out.push(el('p', { class: 'apl-warn', 'data-code': 'tainted', text: t('assistant.ui.plan.tainted') }));
+    if (go && p.tainted) out.push(el('p', { class: 'apl-warn', 'data-code': 'tainted', text: taintedText() }));
     if (u.other) {
       out.push(el('b', { text: t('assistant.ui.plan.other_title') }), sm(t('assistant.ui.plan.other_text')),
         el('div', { class: 'as-acts' }, [button(u, 'back', t('assistant.ui.plan.back'), '', () => { u.other = false; redraw(); })]));

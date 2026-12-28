@@ -12,7 +12,7 @@ const THEME = 'aurora';
  * else null; its strings also on the settings page, where it is switched on, and
  * on „Freigaben“, whose plans can be read while it is off.
  */
-const ASSISTANT_I18N_PREFIXES = ['assistant.ui.', 'assistant.effort.', 'assistant.tool.', 'assistant.sent.'];
+const ASSISTANT_I18N_PREFIXES = ['assistant.ui.', 'assistant.effort.', 'assistant.tool.', 'assistant.sent.', 'assistant.plan.tainted'];
 function assistantLocals(userId, lang, path) {
   let state = null;
   try { state = require('../services/assistant').pageState(userId); } catch { state = null; }

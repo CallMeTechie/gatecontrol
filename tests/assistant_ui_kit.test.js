@@ -165,6 +165,9 @@ describe('plans', () => {
     assert.deepEqual(K.chainOf('x', get), ['x', 'y']);
     assert.deepEqual(K.chainOf('gone', get), ['gone']);
   });
+  it('what a person confirms with', () => {
+    assert.deepEqual([{ passkey: true }, { totp: true }, { password: true }, { password: true, none: true }, undefined].map(K.confirmMethod), ['passkey', 'totp', 'password', 'none', 'password']);
+  });
   it('?plan= is an id or nothing', () => {
     assert.equal(K.planParam('?plan=plan_0a1b'), 'plan_0a1b');
     for (const s of ['', '?plan=', '?plan=../x', '?plan=%3Cimg%3E', '?x=1', `?plan=${'a'.repeat(99)}`]) assert.equal(K.planParam(s), null, s);
