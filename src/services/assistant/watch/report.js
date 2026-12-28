@@ -15,6 +15,7 @@ const settings = require('./settings');
 const sources = require('./sources');
 const store = require('./store');
 const time = require('./time');
+const wording = require('./wording');
 
 const AT = 7 * 60 + 40; // Monday, 07:40
 const LATE_DAYS = 2;    // made up until Tuesday evening
@@ -114,7 +115,7 @@ function view(r, lang) {
   return {
     id: r.id, from: new Date(from).toISOString(), to: new Date(to).toISOString(), partial, quiet: r.quiet === 1, by: r.ai_text ? 'ai' : 'rule', title: t(title, { count: n.open }),
     say: r.ai_text ? { text: r.ai_text, spans: [{ text: r.ai_text }] } : (r.quiet ? t('say.quiet') : t('say.numbers', { opened: n.opened, self: n.self })), numbers: n, ...parts, zigbee: d.zigbee && d.zigbee.map(({ id, ...z }) => z),
-    todo: todo.map((x) => { const o = store.get(x.observationId); const p = o && o.plan_id ? planStore.plan(o.plan_id) : null; return { observationId: x.observationId, title: text.render(x.title, lang), planId: p && p.state === 'open' ? p.id : null }; }),
+    todo: todo.map((x) => { const o = store.get(x.observationId); const p = o && o.plan_id ? planStore.plan(o.plan_id) : null; return { observationId: x.observationId, title: text.render(wording(x.title), lang), planId: p && p.state === 'open' ? p.id : null }; }),
   };
 }
 const list = (limit, lang) => ({ reports: db().prepare('SELECT * FROM assistant_reports ORDER BY id DESC LIMIT ?').all(Math.min(KEEP, limit)).map((r) => view(rowOf(r), lang)) });

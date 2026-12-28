@@ -19,9 +19,10 @@ const HOUR = 3600000;
 /** One notice for several certificates: did an entry of the log behind it name this one? */
 function toldHost(type, key, host, row) {
   const from = new Date(row.first_at - 14 * time.DAY).toISOString().slice(0, 19).replace('T', ' ');
-  const said = getDb().prepare(`SELECT a.created_at FROM activity_log a, json_each(CASE WHEN json_valid(a.details) THEN a.details ELSE '{}' END, '$.items') i
-    WHERE a.event_type = ? AND a.created_at >= ? AND json_extract(i.value, '$.host') = ? ORDER BY a.id DESC LIMIT 1`).get(type, from, host);
-  if (!said) return false;
+  const said = getDb().prepare(`SELECT a.event_type, a.created_at FROM activity_log a, json_each(CASE WHEN json_valid(a.details) THEN a.details ELSE '{}' END, '$.items') i
+    WHERE a.event_type IN (?, 'tls_recovered') AND a.created_at >= ? AND json_extract(i.value, '$.host') = ? ORDER BY a.id DESC LIMIT 1`).get(type, from, host);
+  // fine again since then: what is wrong now is something new
+  if (!said || said.event_type !== type) return false;
   // … and it became a notification (the rule is on)
   return !!getDb().prepare('SELECT 1 FROM notifications WHERE event_type = ? AND collapse_key = ? AND updated_at >= ? LIMIT 1').get(type, key, new Date(Date.parse(`${said.created_at.replace(' ', 'T')}Z`) - 60000).toISOString());
 }

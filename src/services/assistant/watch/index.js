@@ -39,6 +39,7 @@ const report = require('./report');
 const settings = require('./settings');
 const sources = require('./sources');
 const store = require('./store');
+const wording = require('./wording');
 
 const VERSION = 1;
 const MIN = 60000;
@@ -253,7 +254,7 @@ function revOf(row) {
   return crypto.createHash('sha256').update(JSON.stringify([row.id, row.state, row.level, row.variant, row.params, row.episodes.length, p && [p.id, p.state]])).digest('hex').slice(0, 16);
 }
 
-const render = (key, p, lang) => text.render(text.make(key, p || {}), lang);
+const render = (key, p, lang) => text.render(wording(text.make(key, p || {})), lang);
 const END = ['plan', 'person', 'solved', 'muted', 'area_off', 'restored', 'aged'];
 const areaView = (id, lang) => ({ id, label: i18n.t(lang, `assistant.watch.area.${id}`) });
 
@@ -273,7 +274,7 @@ function view(row, lang) {
   return {
     id: row.id, rev: revOf(row), rule: row.rule, area: areaView(row.area, lang), state: row.state, level: row.level, title: render(`${base}.title`, row.params, lang), say: render(`${base}.say`, row.params, lang), by: done ? 'ai' : 'rule',
     explanation: { state: row.ai_state, text: done ? explain.view(row.ai_text, row.names) : null, at: iso(row.ai_at), nextAt: row.ai_state === 'retry' ? iso(row.ai_next_at) : null, reason: row.ai_state === 'blocked' ? row.ai_reason : null },
-    evidence: (row.evidence || []).map((e) => text.render(e, lang)).filter(Boolean), count: row.count, episodes: row.episodes.length, again: row.episodes.length >= engine.AGAIN, attached: row.attached,
+    evidence: (row.evidence || []).map((e) => text.render(wording(e), lang)).filter(Boolean), count: row.count, episodes: row.episodes.length, again: row.episodes.length >= engine.AGAIN, attached: row.attached,
     firstAt: iso(row.first_at), lastAt: iso(row.last_at), openedAt: iso(row.opened_at), endedAt: row.state === 'open' ? null : iso(row.ended_at),
     end: row.state !== 'open' && END.includes(row.end_code) ? { code: row.end_code, text: render(`assistant.watch.end.${row.end_code}`, { name: row.end_by || '–' }, lang), by: row.end_by ? text.clean(row.end_by) : null, at: iso(row.ended_at) } : null,
     mutedUntil: row.state === 'mute' ? iso((store.muteOf(row.rule, row.key, Date.now()) || {}).until) : null, plan: p ? { id: p.id, state: p.state } : null, planNote: row.state === 'open' && row.action && !planOpen(row) ? noteView(row.plan_note, lang) : null,
@@ -460,7 +461,7 @@ function forQuestion(id) {
       const list = Object.entries(names).filter(([x]) => x.startsWith('Gerät-')).map(([, x]) => x);
       return list.length ? list.slice(0, 5).join(', ') + (list.length > 5 ? ', …' : '') : '–';
     };
-    const line = (t) => { const r = text.render({ k: t.k, p: Object.fromEntries(Object.entries(t.p || {}).map(([k, v]) => [k, value(k, v)])) }, lang); return r && r.text; };
+    const line = (t) => { const r = text.render(wording({ k: t.k, p: Object.fromEntries(Object.entries(t.p || {}).map(([k, v]) => [k, value(k, v)])) }), lang); return r && r.text; };
     const base = `assistant.watch.${row.rule}.${row.variant}`;
     const said = row.ai_state === 'done' && row.ai_text ? explain.view(row.ai_text, names, (v) => v) : null;
     return [line({ k: `${base}.title`, p: row.params }), line({ k: `${base}.say`, p: row.params }), ...(row.evidence || []).map(line), said && said.text].filter(Boolean).join('\n');

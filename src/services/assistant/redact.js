@@ -553,6 +553,9 @@ class Redactor {
   /** A value that was replaced before, once more: its placeholders stay, whatever else turns up goes. Marked. */
   partAgain(text, { typed = false } = {}) { return this._pass(this._marked(text), typed); }
 
+  /** A text of the server whose values were replaced one by one: only marked again. Replacing it as a whole would tell a name that is a word of the sentence by its gap. */
+  replaced(text) { return this._marked(text); }
+
   again(text) { return this._show(this.partAgain(text)); }
 
   /**

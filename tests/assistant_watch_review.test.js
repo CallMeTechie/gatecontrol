@@ -81,6 +81,20 @@ describe('names in a question about an observation', () => {
     await w.ask('Welche Gateways gibt es?', [{ name: 'gateways_list', args: {} }]);
     assert.match(messages(w.stub.calls.length - 1), /Zuhause/);
   });
+  it('a device that is called like a word of the sentence leaves no gap in it', async () => {
+    const id = w.peer('Server');
+    try {
+      await w.set({ areas: { backups: 'watch' } });
+      w.db.prepare("INSERT INTO storage_targets (label, kind, config_json, failing_since) VALUES ('Kobaltspeicher', 'webdav', '{}', ?)").run(w.t - w.HOUR);
+      await w.pass(20);
+      const run = await ask('Was ist das?', (await w.obs())[0]);
+      await ask('Und jetzt?', null, { conversationId: run.conversationId });
+      for (const n of [0, 1]) { assert.match(messages(n), /Neue Dateien warten solange auf dem Server\./); assert.ok(!messages(n).includes('Kobalt')); }
+      await w.me.put(`${w.A}/settings`, { replaceDeviceNames: true }).expect(200);
+      await ask('Und nun?', null, { conversationId: run.conversationId });
+      assert.match(messages(2), /auf dem Server\./, 'also with the switch of step 1');
+    } finally { w.db.prepare('DELETE FROM peers WHERE id = ?').run(id); await w.me.put(`${w.A}/settings`, { replaceDeviceNames: false }).expect(200); }
+  });
   it('trying again keeps them replaced', async () => {
     const o = await zigbee(['Stehlampe Ecke', 'Leselampe']);
     w.stub.script('anthropic', { status: 400 });
@@ -111,7 +125,7 @@ describe('the card of an order says what the model chose', () => {
   it('target and value, each as a value of its own, with the hint that it had read text of others', async () => {
     const o = await order('Achte bitte auf irgendwas Sinnvolles.', { template: 'gateway_away', gateway: second, minutes: 777 }, { before: [{ name: 'gateways_list', args: {} }] });
     assert.deepEqual(o.target, { text: 'Gateway „Werkstatt“', spans: [{ text: 'Gateway „' }, { text: 'Werkstatt', value: true }, { text: '“' }] });
-    assert.deepEqual(o.values.map((v) => [v.field, v.label, v.text, v.by]), [['minutes', 'Dauer', '777 Minuten', 'assistant'], ['night', 'Ruhezeit', 'auch in der Ruhezeit', 'person']]);
+    assert.deepEqual(o.values.map((v) => [v.field, v.label, v.text, v.by]), [['minutes', 'Dauer', '777 Minuten', 'assistant'], ['night', 'Ruhezeit', 'auch in der Ruhezeit', 'assistant']]);
     assert.deepEqual(o.warnings.map((x) => [x.code, x.field]), [['target_not_named', 'target'], ['assistant_value', 'minutes']]);
     assert.equal(o.tainted, true);
     assert.match(o.taintedText.text, /Auftrag zu deiner Bitte/);
@@ -121,9 +135,41 @@ describe('the card of an order says what the model chose', () => {
       const o = await order(q, { template: 'gateway_away', gateway: second, ...args });
       assert.deepEqual([o.warnings, o.tainted, o.taintedText], [[], false, null], q);
     }
-    for (const [q, args] of [['Sieh jeden Montag um 7:40 nach, ob alle Sicherungen da sind.', { day: 1, time: '07:40', days: 7 }], ['Prüfe täglich um 8 Uhr die Sicherungen der letzten 3 Tage', { day: 7, time: '08:00', days: 3 }]]) assert.deepEqual((await order(q, { template: 'backup_check', ...args })).warnings, [], q);
+    for (const [q, args] of [['Sieh jeden Montag um 7:40 nach, ob alle Sicherungen der letzten 7 Tage da sind.', { day: 1, time: '07:40', days: 7 }], ['Prüfe täglich um 8 Uhr die Sicherungen der letzten 3 Tage', { day: 7, time: '08:00', days: 3 }]]) assert.deepEqual((await order(q, { template: 'backup_check', ...args })).warnings, [], q);
     assert.deepEqual((await order('Bescheid, wenn das Internet bei Werkstatt mehr als dreimal am Tag ausfällt', { template: 'internet_count', gateway: second, count: 3 })).warnings, []);
     assert.deepEqual((await order('Prüfe am Montag die Sicherungen', { template: 'backup_check', day: 2, time: '04:00', days: 30 })).warnings.map((x) => x.field), ['day', 'time', 'days']);
+  });
+  it('in doubt the assistant chose it: nothing is put into the mouth of the person', async () => {
+    const G = (minutes, x = {}) => ({ template: 'gateway_away', gateway: second, minutes, ...x });
+    const by = (o, f) => o.values.find((v) => v.field === f).by;
+    for (const [q, minutes, want] of [['Bescheid, wenn Werkstatt ein paar Stunden weg ist', 60, 'assistant'], ['Bescheid, wenn Werkstatt mehrere Stunden weg ist', 120, 'assistant'], ['Bescheid, wenn Werkstatt weg ist, das war vor 2 Stunden schon so', 120, 'assistant'], ['Schick mir eine Mitteilung, wenn Werkstatt Stunden weg ist', 60, 'assistant'],
+      ['Bescheid, wenn Werkstatt 2 oder 3 Stunden weg ist', 120, 'assistant'], ['Tell me when Werkstatt is gone for a few hours', 60, 'assistant'], ['Bescheid, wenn Werkstatt 20 Minuten weg ist', 60, 'assistant'],
+      ['Bescheid, wenn Werkstatt anderthalb Stunden weg ist', 90, 'person'], ['Tell me when Werkstatt is gone for half an hour', 30, 'person'], ['Bescheid, wenn Werkstatt 90min weg ist', 90, 'person']]) {
+      const o = await order(q, G(minutes));
+      assert.equal(by(o, 'minutes'), want, q);
+      assert.equal(o.warnings.some((x) => x.field === 'minutes'), want === 'assistant', q);
+    }
+    const night = async (q, n) => { const o = await order(q, G(60, n === undefined ? {} : { night: n })); return [by(o, 'night'), o.warnings.some((x) => x.field === 'night')]; };
+    assert.deepEqual(await night('Bescheid, wenn Werkstatt eine Stunde weg ist'), ['assistant', false], 'the preset, said by nobody');
+    assert.deepEqual(await night('Nur tagsüber Bescheid, wenn Werkstatt eine Stunde weg ist', true), ['assistant', true], 'against the words');
+    assert.deepEqual(await night('Nur tagsüber Bescheid, wenn Werkstatt eine Stunde weg ist', false), ['person', false]);
+    assert.deepEqual(await night('Bescheid, wenn Werkstatt eine Stunde weg ist', false), ['assistant', true], 'held back unasked');
+    assert.deepEqual(await night('Bescheid, auch nachts, wenn Werkstatt eine Stunde weg ist', true), ['person', false]);
+    const count = await order('Meld dich, wenn das Internet bei Werkstatt ausfällt', { template: 'internet_count', gateway: second, count: 1 });
+    assert.equal(by(count, 'count'), 'assistant');
+    const evening = await order('Prüfe täglich um 8 Uhr abends die Sicherungen von 3 Tagen', { template: 'backup_check', day: 7, time: '08:00', days: 3 });
+    assert.deepEqual(evening.values.map((v) => [v.field, v.by]), [['days', 'person'], ['day', 'person'], ['time', 'assistant']]);
+  });
+  it('a wish the server refused is kept with the conversation, whatever words it had', async () => {
+    const args = { template: 'gateway_away', gateway: second, minutes: 15 };
+    const go = async (q, conversationId) => { require('../src/services/assistant')._resetForTest(); return w.ask(q, [{ name: 'propose_order', args }], conversationId ? { extra: { conversationId } } : {}); };
+    for (const q of ['Ich will wissen, wann meine Tochter aus dem Haus geht.', 'Kannst du mir sagen, wenn meine Tochter geht?', 'Erinnere mich, wenn meine Tochter geht.', 'Schick mir was aufs Handy, wenn meine Tochter geht.', 'Ist meine Tochter zu Hause?']) {
+      const a = await go(q);
+      assert.equal(a.orderId, null, q);
+      for (const next of ['Dann nimm dafür das Gateway und 15 Minuten.', 'Mach es einfach.']) assert.equal((await go(next, a.conversationId)).orderId, null, `${q} → ${next}`);
+      assert.match(w.lastResult(), /neues Gespräch/);
+    }
+    assert.ok((await go('Bescheid, wenn Werkstatt 15 Minuten weg ist.')).orderId, 'a new conversation is free');
   });
   it('the check sum covers it: what was not shown cannot be confirmed', async () => {
     const o = await order('Achte bitte auf irgendwas Sinnvolles.', { template: 'gateway_away', gateway: second, minutes: 777 }, { before: [{ name: 'gateways_list', args: {} }] });
@@ -200,5 +246,28 @@ describe('notices', () => {
     assert.equal(w.notes('assistant_watch%')[0].revoked_at, null);
     w.watch.afterRestore(w.t);
     assert.ok(w.notes('assistant_watch%')[0].revoked_at);
+  });
+});
+
+describe('one, several, and a range that is none', () => {
+  it('„Je 5 Minuten“, „1 Tag“, „1 Versuch“ — in both languages', () => {
+    const wording = require('../src/services/assistant/watch/wording');
+    const text = require('../src/services/assistant/plans/text');
+    const say = (k, p, lang) => text.render(wording({ k: `assistant.watch.${k}`, p }), lang).text;
+    for (const [k, p, de, en] of [
+      ['ev.gw_minutes', { min: 5, max: 5 }, 'Je 5 Minuten', '5 minutes each'], ['ev.in_minutes', { min: 1, max: 1 }, 'Je 1 Minute', '1 minute each'], ['ev.gw_minutes', { min: 3, max: 11 }, 'Je 3 bis 11 Minuten', '3 to 11 minutes each'], ['ev.gw_minutes', { min: 1, max: 4 }, 'Je 1 bis 4 Minuten', '1 to 4 minutes each'],
+      ['ev.zb_daily', { from: '23:05', to: '23:05' }, 'Jeden Tag etwa um 23:05 Uhr', 'Every day at about 23:05'], ['ev.cert_attempts', { count: 1 }, '1 Versuch gescheitert', '1 try failed'], ['ev.in_day', { count: 1 }, '1 Ausfall in 24 Stunden', '1 outage in 24 hours'], ['ev.in_day', { count: 4 }, '4 Ausfälle in 24 Stunden', '4 outages in 24 hours'],
+      ['internet.short.say', { gateway: 'x', minutes: 1 }, '1 Minute, dann ging es wieder.', '1 minute, then it worked again.'],
+    ]) { assert.equal(say(k, p, 'de'), de); assert.equal(say(k, p, 'en'), en); }
+    assert.match(say('cert.failed.say', { domain: 'x', days: 1 }, 'de'), /^Es gilt nur noch 1 Tag\./);
+    assert.match(say('cert.failed.say', { domain: 'x', days: 0 }, 'de'), /^Es läuft heute ab/);
+  });
+  it('every variant has its text in both languages', () => {
+    const de = require('../src/i18n/de.json');
+    const en = require('../src/i18n/en.json');
+    const mine = (o) => Object.keys(o).filter((k) => /^assistant\.(?:watch|order|report)\./.test(k)).sort();
+    assert.deepEqual(mine(de), mine(en));
+    const holes = (s) => [...s.matchAll(/\{\{(\w+)\}\}/g)].map((m) => m[1]).sort();
+    for (const k of mine(de)) assert.deepEqual(holes(de[k]), holes(en[k]), k);
   });
 });

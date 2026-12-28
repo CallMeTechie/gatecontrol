@@ -25,6 +25,7 @@ const sources = require('./sources');
 const store = require('./store');
 const time = require('./time');
 const topics = require('./topics');
+const wording = require('./wording');
 
 const NAME = 'propose_order';
 const MAX = 20;
@@ -142,30 +143,71 @@ function tool() {
 }
 
 // ─── Did the person say it? ─────────────────────
+// In doubt not: then the card says that the assistant chose it.
 
-const NUMBERS = { ein: 1, eine: 1, einen: 1, einer: 1, einem: 1, one: 1, an: 1, a: 1, zwei: 2, two: 2, twice: 2, zweimal: 2, drei: 3, three: 3, dreimal: 3, vier: 4, four: 4, viermal: 4, funf: 5, five: 5, funfmal: 5, sechs: 6, six: 6, sieben: 7, seven: 7, acht: 8, eight: 8, neun: 9, nine: 9, zehn: 10, ten: 10, zwolf: 12, twelve: 12, funfzehn: 15, fifteen: 15, zwanzig: 20, twenty: 20, dreissig: 30, thirty: 30 };
-/** The words of the person as they are compared: { text, numbers: Set } */
-function said(originals) {
-  const text = ` ${originals.map(topics.plain).join(' | ')} `;
-  const numbers = new Set([...text.matchAll(/(?<![\p{L}\p{N}])(\d{1,4})(?![\p{L}\p{N}])/gu)].map((m) => Number(m[1])));
-  for (const w of text.split(/[^\p{L}\p{N}]+/u)) { if (Object.hasOwn(NUMBERS, w)) numbers.add(NUMBERS[w]); const m = /^(\d{1,4})(?:mal|x|h|min)$/.exec(w); if (m) numbers.add(Number(m[1])); }
-  return { text, numbers };
+const NUMBERS = { ein: 1, eine: 1, einen: 1, einer: 1, einem: 1, one: 1, an: 1, a: 1, zwei: 2, two: 2, drei: 3, three: 3, vier: 4, four: 4, funf: 5, five: 5, sechs: 6, six: 6, sieben: 7, seven: 7, acht: 8, eight: 8, neun: 9, nine: 9, zehn: 10, ten: 10, zwolf: 12, twelve: 12, funfzehn: 15, fifteen: 15, zwanzig: 20, twenty: 20, dreissig: 30, thirty: 30 };
+const MINUTES = [[/^min(?:ute(?:n|s)?)?$/, 1], [/^(?:stunden?|std|h|hours?)$/, 60], [/^(?:tag(?:e|en)?|days?)$/, 1440]];
+const DAYS = [[/^(?:tag(?:e|en)?|days?)$/, 1], [/^(?:wochen?|weeks?)$/, 7]];
+const TIMES_A_DAY = /^(?:mal|x|ausfalle?n?|times|outages?)$/;
+const FIXED = { halbe: 30, halben: 30, half: 30, anderthalb: 90, eineinhalb: 90, zweieinhalb: 150 };
+const WEEKDAYS = [/^(?:sonntags?|sundays?)$/, /^(?:montags?|mondays?)$/, /^(?:dienstags?|tuesdays?)$/, /^(?:mittwochs?|wednesdays?)$/, /^(?:donnerstags?|thursdays?)$/, /^(?:freitags?|fridays?)$/, /^(?:samstags?|sonnabends?|saturdays?)$/];
+const DAILY = / (?:taglich|jeden (?:tag|morgen|abend)|jede nacht|daily|every (?:day|night|morning|evening)) /;
+
+/** The words of one question: { text, words, number(i) } — a number that is no time ago and no „ein paar“. */
+function said(question) {
+  const words = topics.plain(String(question || '').replace(/%/g, ' prozent ')).replace(/(?<![\p{L}\p{N}])(\d{1,4})(mal|x|h|min)(?![\p{L}\p{N}])/gu, '$1 $2').replace(/(?<![\p{L}\p{N}])(\p{L}+)mal(?![\p{L}\p{N}])/gu, (m, n) => (Object.hasOwn(NUMBERS, n) ? `${n} mal` : m)).split(' ');
+  const number = (i) => (/^\d{1,4}$/.test(words[i] || '') ? Number(words[i]) : (Object.hasOwn(NUMBERS, words[i] || '') ? NUMBERS[words[i]] : null));
+  return { text: ` ${words.join(' ')} `, words, number };
 }
-const has = (w, re) => re.test(w.text);
-const DAY_WORDS = [/ sonntag| sunday/, / montag| monday/, / dienstag| tuesday/, / mittwoch| wednesday/, / donnerstag| thursday/, / freitag| friday/, / samstag| sonnabend| saturday/, / taglich| jeden tag| jede nacht| jeden morgen| jeden abend| daily| every (?:day|night|morning|evening)/];
-// a value of the template → did the person say it, in whatever unit
-const SAID = Object.freeze({
-  minutes: (n, w) => (w.numbers.has(n) && has(w, / min/)) || (n % 60 === 0 && w.numbers.has(n / 60) && has(w, / stunde| std| hour| \d+ ?h /)) || (n % 1440 === 0 && w.numbers.has(n / 1440) && has(w, / tag| day/))
-    || (n === 30 && has(w, / halbe\w* stunde| half an hour/)) || (n === 15 && has(w, / viertelstunde| quarter of an hour/)) || (n === 45 && has(w, / dreiviertelstunde/)) || (n === 90 && has(w, / anderthalb| eineinhalb/)),
-  count: (n, w) => w.numbers.has(n),
-  percent: (n, w) => w.numbers.has(n),
-  below: (n, w) => w.numbers.has(n),
-  // „jeden Montag“ means the week before, „täglich“ the day before
-  days: (n, w, p) => (w.numbers.has(n) && has(w, / tag| day/)) || (n % 7 === 0 && w.numbers.has(n / 7) && has(w, / woche| week/)) || (n >= 28 && has(w, / monat| month/)) || (p.day != null && n === (p.day === 7 ? 1 : 7)),
-  day: (n, w) => has(w, DAY_WORDS[n]),
-  time: (t, w) => { const [h, m] = t.split(':').map(Number); return new RegExp(`(?<![\\p{L}\\p{N}])0?${h} ${String(m).padStart(2, '0')}(?![\\p{L}\\p{N}])`, 'u').test(w.text) || (m === 0 && new RegExp(`(?<![\\p{L}\\p{N}])(?:0?${h} (?:uhr|o ?clock|am|pm)|(?:um|at) 0?${h})(?![\\p{L}\\p{N}])`, 'u').test(w.text)); },
-  night: (v, w) => v === true || has(w, / nacht| ruhezeit| morgens| schlaf| night| quiet| morning/),
+/** Every number that stands right before a unit, in the smallest one. „vor 8 Tagen“ and „half an hour“ are none. */
+function measured({ words, number }, units) {
+  const out = [];
+  words.forEach((u, i) => {
+    const unit = units.find(([re]) => re.test(u));
+    const n = unit ? number(i - 1) : null;
+    if (n !== null && !['vor', 'seit', 'half', 'of'].includes(words[i - 2]) && words[i + 1] !== 'ago') out.push(n * unit[1]);
+  });
+  return out;
+}
+const FIELDS = Object.freeze({
+  minutes: (q) => {
+    const out = measured(q, MINUTES);
+    q.words.forEach((x, i) => { if (Object.hasOwn(FIXED, x) && (/^(?:stunden?|hours?)$/.test(q.words[i + 1] || '') || (x === 'half' && q.words[i + 2] === 'hour'))) out.push(FIXED[x]); if (x === 'viertelstunde') out.push(15); if (x === 'dreiviertelstunde') out.push(45); });
+    return out;
+  },
+  count: (q) => q.words.flatMap((x, i) => (TIMES_A_DAY.test(x) && q.number(i - 1) !== null ? [q.number(i - 1)] : [])),
+  percent: (q) => q.words.flatMap((x, i) => (/^(?:prozent|percent)$/.test(x) && q.number(i - 1) !== null ? [q.number(i - 1)] : [])),
+  below: (q) => q.words.flatMap((x, i) => (/^\d{1,3}$/.test(x) && ['unter', 'als', 'below', 'under', 'than', 'kleiner'].includes(q.words[i - 1]) ? [Number(x)] : [])),
+  days: (q) => measured(q, DAYS),
+  day: (q) => [...WEEKDAYS.flatMap((re, n) => (q.words.some((x) => re.test(x)) ? [n] : [])), ...(DAILY.test(q.text) ? [7] : [])],
+  time: (q) => {
+    const late = / (?:abends?|nachmittags?|pm) /.test(q.text);
+    const at = (h, m) => `${String(late && h < 12 ? h + 12 : h).padStart(2, '0')}:${m}`;
+    return [...[...q.text.matchAll(/ (\d{1,2}) ([0-5]\d)(?= )/g)].map((m) => at(Number(m[1]), m[2])), ...[...q.text.matchAll(/ (\d{1,2}) (?:uhr|o clock|am|pm)(?= (?!\d))/g)].map((m) => at(Number(m[1]), '00'))];
+  },
 });
+/** The newest question that says anything about this value has to say exactly this one. */
+function saidExactly(field, value, originals) {
+  for (const q of originals) { const all = [...new Set(FIELDS[field](said(q)))]; if (all.length) return all.length === 1 && all[0] === value; }
+  return false;
+}
+/** The quiet hours: true (said so) | false (said the opposite) | null (said nothing) */
+function nightSaid(originals) {
+  for (const q of originals) {
+    const t = said(q).text;
+    if (/ (?:nicht nachts|nachts nicht|nicht in der nacht|tagsuber|erst morgens|nur am tag|nach der ruhezeit|not at night|during the day|daytime) /.test(t)) return false;
+    if (/ (?:auch nachts|auch in der (?:nacht|ruhezeit)|jederzeit|rund um die uhr|any ?time|also at night|even at night|day and night) /.test(t)) return true;
+  }
+  return null;
+}
+/** What the model chose: [field]; 'night!' beside 'night' when that needs a look (against the words, or held back unasked). */
+function choices(params, originals) {
+  const out = Object.keys(params).filter((k) => Object.hasOwn(FIELDS, k) && !saidExactly(k, params[k], originals));
+  const night = nightSaid(originals);
+  if (night !== params.night) out.push('night');
+  if (night !== params.night && (night !== null || params.night === false)) out.push('night!');
+  return out;
+}
 
 class OrderError extends Error {
   constructor(code, extra) { super(code); this.code = code; this.extra = extra || {}; }
@@ -181,15 +223,15 @@ const placeOf = (template, p) => { switch (TEMPLATES[template].target) { case 'g
 
 /**
  * One call of the model → { order } a draft; throws OrderError.
- * @param {{ args, redactor, lang, readAreas, originals: string[] (newest first), page, actor, conversationId, tainted: boolean, over? }} o
+ * @param {{ args, redactor, lang, readAreas, originals: string[] (newest first), page, actor, conversationId, tainted: boolean, refused: boolean (a wish of this conversation was), over? }} o
  */
 function propose(o) {
   const offer = tool();
   if (!offer || !o.actor) throw new OrderError('off');
   const topic = topics.blocked(o.originals[0]);
   if (topic) throw new OrderError(`topic_${topic}`);
-  // „dann nimm dafür das Gateway“: the wish of before is still the same
-  if (o.originals.slice(1).some(topics.wished)) throw new OrderError('topic_before');
+  // „dann nimm dafür das Gateway“: the wish of before is still the same. Refused here before, or only by the model in its words
+  if (o.refused || o.originals.slice(1).some(topics.wished)) throw new OrderError('topic_before');
   const v = schemaLib.validate(offer.input, o.args && typeof o.args === 'object' && !Array.isArray(o.args) ? o.args : {});
   if (!v.ok) throw new OrderError('bad_input');
   const template = v.value.template;
@@ -213,8 +255,7 @@ function propose(o) {
     params[k] = x;
   }
   params.night = v.value.night !== false;
-  const words = said(o.originals);
-  const picked = [...(find.picked() ? ['target'] : []), ...Object.keys(params).filter((k) => Object.hasOwn(SAID, k) && !SAID[k](params[k], words, params))];
+  const picked = [...(find.picked() ? ['target'] : []), ...(t.per === 'time' ? choices({ ...params, night: undefined }, o.originals).filter((k) => !k.startsWith('night')) : choices(params, o.originals))];
   const other = twice(template, params);
   if (other) throw new OrderError('exists');
   if (inState('active', 'paused').length >= MAX) throw new OrderError('too_many');
@@ -238,7 +279,7 @@ const refused = (e) => `Nicht vorgelegt: ${i18n.t('de', `assistant.order.err.${e
 
 // ─── Views ──────────────────────────────────────
 
-const say = (key, p, lang) => text.render(text.make(key, p), lang);
+const say = (key, p, lang) => text.render(wording(text.make(key, p)), lang);
 const HOURS = (m) => (m % 60 === 0 ? { k: 'hours', n: m / 60 } : { k: 'minutes', n: m });
 
 function view(o, who, lang) {
@@ -252,7 +293,7 @@ function view(o, who, lang) {
   const mine = o.created_by != null && o.created_by === who.userId;
   const card = [['when', `${base}.when`], ['often', `assistant.order.per.${t.per}`], ['then', p.night || t.per === 'time' ? 'assistant.order.then.night' : 'assistant.order.then.day'], ['cost', 'assistant.order.cost'], ['ends', 'assistant.order.ends']];
   // what the person should look at before the button; an order in force is theirs
-  const warnings = draft ? pickedOf(o).map((k) => ({ code: k === 'target' ? 'target_not_named' : 'assistant_value', field: k, ...say(`assistant.order.warn.${k}`, vals, lang) })) : [];
+  const warnings = draft ? pickedOf(o).filter((k) => k !== 'night').map((k) => k.replace('!', '')).map((k) => ({ code: k === 'target' ? 'target_not_named' : 'assistant_value', field: k, ...say(`assistant.order.warn.${k}`, vals, lang) })) : [];
   return {
     id: o.id, digest: digestOf(o), state: o.state, pause: o.state === 'paused' ? o.pause : null, template: o.template, params: p, title: say(`${base}.title`, vals, lang),
     target: t.target ? say(`assistant.order.target.${t.target === 'gateway' && p.gateway === 0 ? 'server' : t.target}`, vals, lang) : null, values: valuesOf(o).map((k) => ({ field: k, label: i18n.t(lang, `assistant.order.field.${k}`), ...say(`assistant.order.value.${k}`, vals, lang), by: pickedOf(o).includes(k) ? 'assistant' : 'person' })),

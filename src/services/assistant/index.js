@@ -210,7 +210,7 @@ function history(run) {
 }
 
 /** The observation a question is about, marked as text of others. */
-const aboutText = (run, d) => (d.observation ? prompt.observation(run.redactor.partAgain(d.observation)) : '');
+const aboutText = (run, d) => (d.observation ? prompt.observation(run.redactor.replaced(d.observation)) : '');
 
 function part(run, role, body) {
   run.data.sent.parts.push({ n: run.data.sent.parts.length + 1, role, ...body });
@@ -354,8 +354,9 @@ function proposeOrder(run, call) {
   let answer;
   try {
     if (run.data.ordered) throw new watching.orders.OrderError('one_per_question');
-    const tainted = run.tainted || store.runsOf(run.conversationId).some((r) => r.tainted === 1);
-    const { order } = watching.orders.propose({ args: call.args, redactor: run.redactor, lang: run.lang, readAreas: settings.get().areas, originals: wordsOf(run), page: run.data.context ? run.data.context.id : null, actor: plans.admin(run.userId), conversationId: run.conversationId, tainted, over: () => !!stopReason(run) });
+    const runs = store.runsOf(run.conversationId);
+    const tainted = run.tainted || runs.some((r) => r.tainted === 1);
+    const { order } = watching.orders.propose({ args: call.args, redactor: run.redactor, lang: run.lang, readAreas: settings.get().areas, originals: wordsOf(run), page: run.data.context ? run.data.context.id : null, actor: plans.admin(run.userId), conversationId: run.conversationId, tainted, refused: runs.some((r) => (store.open(r.data_encrypted) || {}).orderRefused === true), over: () => !!stopReason(run) });
     run.data.ordered = order.id;
     step.state = 'ok';
     step.orderId = order.id;
@@ -364,6 +365,8 @@ function proposeOrder(run, call) {
   } catch (e) {
     const mine = e instanceof watching.orders.OrderError;
     if (!mine) logger.warn({ err: e && e.message }, 'assistant: order not drafted');
+    // a wish nobody may order: the conversation keeps that, however the next sentence is put
+    if (mine && e.code.startsWith('topic_')) run.data.orderRefused = true;
     step.state = 'refused';
     answer = mine ? watching.orders.refused(e) : prompt.REFUSED.failed;
   }

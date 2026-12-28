@@ -192,8 +192,8 @@ Nur feste Vorlagen mit Zielen aus GateControl. Prüfen kostet nichts und braucht
 Dazu bei jeder Vorlage `night: true\|false` (auch in der Ruhezeit melden, Vorgabe `true`; bei `false` erst danach, wenn es dann noch gilt).
 
 - **KI:** Steht `orders` an, bekommt das Gespräch das Werkzeug `propose_order`. Es füllt die Vorlage und legt einen **Entwurf** an, sonst nichts. Der Lauf hat dann `orderId` (sonst `null`), der Schritt `propose_order` in `steps` ebenfalls. Angelegt wird mit `POST /orders/:id/confirm`. Ein Entwurf ändert sich nie; ein neuer im selben Gespräch hat eine neue `id` und löscht den alten. Entwürfe verfallen nach 24 Stunden.
-- **Was die KI ausgesucht hat**, zeigt die Karte: `warnings` nennt ein Ziel oder einen Wert, den der Mensch in diesem Gespräch nicht gesagt hat („eine Stunde“ sind 60 Minuten, „jeden Montag“ sind 7 Tage). `tainted: true`: Sie hatte vorher Text gelesen, den andere geschrieben haben, **und** es gibt mindestens eine Warnung; dann `taintedText` groß zeigen. Die Prüfsumme deckt beides ab.
-- **Gesperrte Themen** prüft der Server an den Worten des Menschen, nicht nur in der Anweisung. Wurde im selben Gespräch schon etwas Gesperrtes gewünscht, geht dort kein Auftrag mehr (neues Gespräch nötig): Personen (auch Namen der Konten), Anwesenheit, Kinder und ihre Geräte, Alarm und Türen, Kameras, Inhalte (Mails, Chats, aufgerufene Seiten). Es gibt dafür auch keine Vorlage und kein Ziel.
+- **Was die KI ausgesucht hat**, zeigt die Karte: `warnings` nennt ein Ziel oder einen Wert, den der Mensch in diesem Gespräch nicht gesagt hat („eine Stunde“ sind 60 Minuten; „ein paar Stunden“ oder „jeden Montag“ nennen keine Zahl). Im Zweifel gilt ein Wert als Wahl des Assistenten (`by: "assistant"`), auch die Ruhezeit; für sie gibt es eine Warnung nur, wenn sie den Worten widerspricht oder ungefragt eingeschränkt wurde. `tainted: true`: Sie hatte vorher Text gelesen, den andere geschrieben haben, **und** es gibt mindestens eine Warnung; dann `taintedText` groß zeigen. Die Prüfsumme deckt beides ab.
+- **Gesperrte Themen** prüft der Server an den Worten des Menschen, nicht nur in der Anweisung. Hat der Server in einem Gespräch einen Auftrag deshalb abgelehnt, merkt er sich das am Gespräch: Dort geht kein Auftrag mehr (neues Gespräch nötig): Personen (auch Namen der Konten), Anwesenheit, Kinder und ihre Geräte, Alarm und Türen, Kameras, Inhalte (Mails, Chats, aufgerufene Seiten). Es gibt dafür auch keine Vorlage und kein Ziel.
 - **Doppelt:** gleiche Vorlage und gleiches Ziel → `exists`. Was eine feste Regel meldet (Zertifikat unter 15 Tagen, Laufwerk ab 90 %) → `covered`.
 - **Mitteilung** nur an die Person des Auftrags. Ist sie kein aktiver Administrator mehr: Auftrag `paused`, `pause: "creator"`; ein anderer kann ihn mit `take` übernehmen.
 - **Zeit:** Zeitzone des Servers. Gibt es die Uhrzeit am Tag der Umstellung nicht, läuft er direkt danach; gibt es sie zweimal, nur beim ersten Mal. Verpasste Läufe werden bis 12 Stunden später einmal nachgeholt.
@@ -202,7 +202,7 @@ Dazu bei jeder Vorlage `night: true\|false` (auch in der Ruhezeit melden, Vorgab
 {
   "id": "order_…", "digest": "<64 Zeichen>", "state": "active", "pause": null, "template": "gateway_away", "params": { "gateway": 3, "minutes": 60, "night": true },
   "title": { "text": "…", "spans": [] }, "target": { "text": "Gateway „Zuhause“", "spans": [] },
-  "values": [ { "field": "minutes", "label": "Dauer", "text": "1 Stunde", "spans": [], "by": "person" } ],
+  "values": [ { "field": "minutes", "label": "Dauer", "text": "2 Stunden", "spans": [], "by": "person" } ],
   "warnings": [ { "code": "target_not_named", "field": "target", "text": "…", "spans": [] } ], "tainted": false, "taintedText": null, "often": { "text": "…", "spans": [] },
   "card": [ { "label": "Wann?", "text": "…", "spans": [] } ],
   "cost": "none", "createdBy": { "name": "Alex Muster", "self": true }, "createdAt": "…", "expiresAt": null,
