@@ -1104,7 +1104,7 @@
     {% call cardHead('st-c-checks', t('st.checks.title'), t('st.checks.desc'), PRO) %}{% endcall %}
     {% set chkOff = not has('email_alerts') %}
     {% if chkOff %}{{ lockNote('email_alerts') }}{% endif %}
-    <div class="stx-box" data-tone="info" id="st-al-suggest" hidden>
+    <div class="st-note st-note-row" id="st-al-suggest" hidden>
       <p id="st-al-suggest-text"></p>
       <div class="st-li-actions">
         <button type="button" class="pgx-btn pgx-btn-sm pgx-btn-pri" id="st-al-suggest-on">{{ t('st.checks.suggest_on') }}</button>

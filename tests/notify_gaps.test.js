@@ -72,7 +72,7 @@ describe('certificates', () => {
     const [e] = logged('tls_renewal_failed');
     assert.deepEqual(e.details, { count: 1, open: 1, items: [{ host: 'a.example.com', state: 'paused', reason: 'attempts', code: 'dns', attempts: 3, days_left: 25, not_after: '2030-01-01T00:00:00.000Z' }] });
     neutral('certificates', 'example.com');
-    assert.match(notices('certificates')[0].data, /a\.example\.com/, 'the opened notice says which');
+    assert.equal(JSON.parse(notices('certificates')[0].data).facts[0].value, 'a.example.com', 'the opened notice says which');
 
     // somebody retries: neither an all-clear nor, when it fails again, a second notice
     run(host({ state: 'pending', days_left: 25 }));

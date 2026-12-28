@@ -318,7 +318,7 @@ What was already broken at the time of the update is not reported afterwards. On
 disk of a gateway is reported after a day, if it is still full then.
 
 The thresholds for disk space and a missing backup are under Settings › Notifications ›
-“Regular checks” (licence “E-mail notifications”). New installations start with 85% and
+“Periodic checks” (licence “E-mail notifications”). New installations start with 85% and
 14 days. On existing ones nothing changes by itself: if you never set the checks, the page
 offers you these values. A saved 0 means “off” and stays that way.
 
