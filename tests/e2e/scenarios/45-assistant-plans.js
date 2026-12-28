@@ -288,20 +288,28 @@ module.exports = (ctx) => {
         await press(page, 'go', '#apv-list li:nth-child(4) .apl ');
         step('plans: too many tries → says so, no field', await until(page, () => { const e = document.querySelector('.apl-confirm [role=alert]'); return !!e && /zehn Minuten/.test(e.textContent) && !document.querySelector('.apl-confirm input') && document.querySelector('.apl-confirm .gcd-ok').disabled; }));
         await page.keyboard.press('Escape');
-        await plans({ set: { tries: 0, unavailable: true } });
+        await plans({ set: { tries: 0, unavailable: { methods: { none: true } } } });
         await press(page, 'go', '#apv-list li:nth-child(4) .apl ');
         step('plans: an account with nothing to confirm with is told what to do', await until(page, () => { const e = document.querySelector('.apl-confirm [role=alert]'); return !!e && /Passkey/.test(e.textContent) && document.querySelector('.apl-confirm .gcd-ok').disabled; }));
         await page.keyboard.press('Escape');
-        await plans({ set: { unavailable: false, methods: { none: true, waiting: new Date(Date.now() + 3600000).toISOString() } } });
+        await plans({ set: { unavailable: { methods: { none: true, held: true, waiting: new Date(Date.now() + 3600000).toISOString() }, error: 'Du hast eben deinen letzten Passkey entfernt. Das Passwort allein genügt hier erst wieder ab 18:00.' } } });
         await press(page, 'go', '#apv-list li:nth-child(4) .apl ');
-        const none = await until(page, () => { const c = document.querySelector('.apl-confirm'); const e = c && c.querySelector('[role=alert]'); return !!e && /Profil einen Passkey/.test(e.textContent) && !c.querySelector('input') && c.querySelector('.gcd-ok').disabled && !!c.querySelector('[data-waiting]'); });
+        const none = await until(page, () => { const c = document.querySelector('.apl-confirm'); const e = c && c.querySelector('[role=alert]'); return !!e && /letzten Passkey entfernt.*wieder ab 18:00/.test(e.textContent) && !c.querySelector('input') && c.querySelector('.gcd-ok').disabled; });
         await page.keyboard.press('Escape');
-        await plans({ set: { methods: { waiting: new Date(Date.now() + 3600000).toISOString() } } });
+        await plans({ set: { unavailable: false, methods: { waiting: new Date(Date.now() + 3600000).toISOString() } } });
         await press(page, 'go', '#apv-list li:nth-child(4) .apl ');
         const soon = await until(page, () => { const c = document.querySelector('.apl-confirm'); return !!c && /zählt hier erst ab (heute|morgen)/.test((c.querySelector('[data-waiting]') || {}).textContent || '') && !!c.querySelector('input[type=password]') && !c.querySelector('.gcd-ok').disabled; });
+        await plans({ set: { why: { code: 'confirm_failed', reason: 'unavailable', error: 'Das Firmenverzeichnis ist gerade nicht erreichbar.' } } });
+        await page.fill('.apl-confirm input', 'egal');
+        await page.click('.apl-confirm .gcd-ok');
+        const why = await until(page, () => /Firmenverzeichnis/.test(document.querySelector('.apl-confirm [role=alert]').textContent) && !document.querySelector('.apl-confirm .gcd-ok').disabled);
+        await plans({ set: { why: { code: 'confirm_unavailable', methods: { held: true }, error: 'Eben entfernt, wieder ab 18:00.' } } });
+        await page.fill('.apl-confirm input', 'egal');
+        await page.click('.apl-confirm .gcd-ok');
+        const late = await until(page, () => /wieder ab 18:00/.test(document.querySelector('.apl-confirm [role=alert]').textContent) && !document.querySelector('.apl-confirm input') && document.querySelector('.apl-confirm .gcd-ok').disabled);
         await page.keyboard.press('Escape');
-        step('plans: nothing to confirm with, a factor that is too new: both say so', none && soon, JSON.stringify({ none, soon }));
-        await plans({ set: { methods: {} } });
+        step('plans: nothing to confirm with, a factor that is too new, the server\'s reason: all say so', none && soon && why && late, JSON.stringify({ none, soon, why, late }));
+        await plans({ set: { methods: {}, why: null, tries: 0 } });
 
         // somebody else was faster
         await plans({ change: { id: lock, state: 'rejected', lastSeq: 40, decision: { kind: 'rejected', by: 'Robin Beispiel', at: new Date().toISOString(), via: 'notification' } } });

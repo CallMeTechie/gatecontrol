@@ -157,6 +157,8 @@
   }
 
   // ══ „Bist du es?“ ═════════════════════════════════════════════════════
+  // nothing to try again now: too many tries, or nothing that counts (yet) — the server says why and from when on
+  const STUCK = { confirm_locked: 1, confirm_unavailable: 1 };
   const AGAIN = { confirm_failed: 1, confirm_expired: 1, confirm_required: 1 };
   /**
    * The fresh confirmation (contract „Erneute Bestätigung“): passkey, else the code of the 2FA app, else the
@@ -181,14 +183,13 @@
       ok.disabled = true;
       const r = await o.begin();
       if (!d.overlay.isConnected) return;
-      if (!r.ok) { if (r.code === 'confirm_locked' || r.code === 'confirm_unavailable' || r.status === 0) { clear(how); fail(r.error); } else d.close(r); return; }
+      if (!r.ok) { if (STUCK[r.code] || r.status === 0) { clear(how); fail(r.error); } else d.close(r); return; }
       method = K.confirmMethod(r.methods);
       options = r.passkeyOptions || null;
       clear(how);
       input = null;
       // a passkey or 2FA set up less than a day ago does not count here yet
       const waiting = r.methods && r.methods.waiting ? el('p', { class: 'as-mu', 'data-waiting': '', text: t('assistant.ui.confirm.waiting', { when: when(r.methods.waiting) }) }) : null;
-      if (method === 'none') { fail(t('assistant.ui.confirm.none')); if (waiting) how.append(waiting); return; }
       if (method === 'passkey') how.append(el('p', { class: 'as-mu', text: t('assistant.ui.confirm.passkey') }));
       else {
         input = el('input', method === 'totp'
@@ -218,7 +219,7 @@
       if (!d.overlay.isConnected) return; // cancelled meanwhile: nothing is sent
       if (proof) {
         const r = await o.run(proof);
-        if (r.code === 'confirm_locked') { sending = false; clear(how); fail(r.error); return; }
+        if (STUCK[r.code]) { sending = false; clear(how); fail(r.error); return; }
         if (!AGAIN[r.code]) { d.close(r); return; }
         fail(r.error);
       }

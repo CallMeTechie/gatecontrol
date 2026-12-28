@@ -128,7 +128,8 @@ Hast du den Plan selbst in dieser Anmeldung angefragt, reicht der Klick. Am
 Handy, nach einer neuen Anmeldung oder bei Plänen anderer Administratoren
 bestätigst du zusätzlich mit Passkey, sonst mit dem Code deiner 2FA-App, sonst
 mit dem Passwort. Ein neuer Passkey oder eine neue 2FA zählt dafür erst nach 24
-Stunden, bis dahin bestätigst du wie bisher.
+Stunden, bis dahin bestätigst du wie bisher. Hast du deinen letzten Passkey oder
+deine 2FA eben entfernt, lies [das hier](07-faq.md#letzten-passkey-oder-2fa-entfernt-warum-muss-ich-warten).
 
 ### Während und nach der Ausführung
 

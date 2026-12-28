@@ -5952,7 +5952,6 @@
   "assistant.ui.confirm.totp": "Code from your 2FA app",
   "assistant.ui.confirm.password": "Your password",
   "assistant.ui.confirm.waiting": "Your new passkey or 2FA counts here only from {{when}}. Until then you confirm as before.",
-  "assistant.ui.confirm.none": "Your account has nothing to confirm with here yet. Set up a passkey or 2FA in your profile. It counts after 24 hours.",
   "assistant.ui.confirm.canceled": "The passkey request was cancelled. Try again.",
   "assistant.ui.confirm.failed": "The passkey did not work. Try again.",
   "assistant.ui.confirm.unsupported": "This browser cannot use a passkey here. Open GateControl over HTTPS or use another device.",

@@ -130,10 +130,10 @@ function create({ emit, json, now }) {
   }
 
   // ── HTTP ──
-  const no = (res, code, extra) => json(res, STATUS[code] || 409, { ok: false, code, error: ERRORS[code] || code, ...extra });
+  const no = (res, c, more) => { const { code, ...extra } = typeof c === 'string' ? { code: c, ...more } : { ...c, ...more }; return json(res, STATUS[code] || 409, { ok: false, code, error: ERRORS[code] || code, ...extra }); };
   function begin(req, res, purpose) {
     if (S.tries >= 5) return no(res, 'confirm_locked');
-    if (S.unavailable) return no(res, 'confirm_unavailable');
+    if (S.unavailable) return no(res, 'confirm_unavailable', S.unavailable);
     S.pending = { purpose, sid: sid(req) };
     const methods = { passkey: S.method === 'passkey', totp: S.method === 'totp', password: S.method === 'password', ...S.methods };
     return json(res, 200, { ok: true, methods, ...(methods.passkey ? { passkeyOptions: { challenge: 'AAAAAAAAAAAAAAAAAAAAAA', timeout: 60000, rpId: 'localhost', userVerification: 'required', allowCredentials: S.credential ? [{ id: S.credential, type: 'public-key' }] : [] } } : {}) });
@@ -147,7 +147,7 @@ function create({ emit, json, now }) {
     if (!was || was.purpose !== purpose || was.sid !== sid(req)) return 'confirm_expired';
     const c = body.confirmation;
     const good = S.method === 'passkey' ? !!(c.passkey && c.passkey.response && c.passkey.response.signature) : (S.method === 'totp' ? c.code === '123456' : c.password === 'richtig');
-    if (!good) { S.tries += 1; return 'confirm_failed'; }
+    if (!good) { S.tries += 1; return S.why || 'confirm_failed'; }
     S.confirmed.push(purpose.split(' ')[0]);
     return null;
   }

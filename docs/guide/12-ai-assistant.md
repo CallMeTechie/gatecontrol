@@ -123,7 +123,8 @@ If you asked for the plan yourself in this login, the click is enough. On your
 phone, after signing in again or for plans of other administrators, you also
 confirm with a passkey, otherwise with the code of your 2FA app, otherwise with
 your password. A new passkey or 2FA counts for this only after 24 hours. Until
-then you confirm as before.
+then you confirm as before. If you have just removed your last passkey or your 2FA,
+read [this](07-faq.md#removed-the-last-passkey-or-2fa-why-do-i-have-to-wait).
 
 ### While it runs and afterwards
 
