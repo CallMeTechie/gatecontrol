@@ -5965,7 +5965,6 @@
   "assistant.ui.plan.before": "Vorher",
   "assistant.ui.plan.after": "Nachher",
   "assistant.ui.plan.details": "Einzelheiten",
-  "assistant.ui.plan.tainted": "Der Assistent hat vor diesem Plan Text gelesen, den andere geschrieben haben, zum Beispiel Gerätenamen. Prüfe, ob der Plan wirklich das ist, was du wolltest.",
   "assistant.ui.plan.go": "Ausführen",
   "assistant.ui.plan.only_one": "Nur Schritt 1",
   "assistant.ui.plan.only_to": "Nur Schritt 1 bis {{to}}",

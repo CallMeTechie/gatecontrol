@@ -48,9 +48,6 @@
   const some = (x) => K.pieces(x).length > 0;
   function rich(x) { return K.pieces(x).map((p) => (p.value ? el('bdi', { class: 'apl-v', text: p.text }) : document.createTextNode(p.text))); }
   const plain = (x) => K.pieces(x).map((p) => p.text).join('');
-  /** The large note about foreign text: the server's words, those of the page only for a server that has none (yet). */
-  const TAINTED = 'assistant.plan.tainted';
-  function taintedText() { const s = t(TAINTED); return s === TAINTED ? t('assistant.ui.plan.tainted') : s; }
   const own = (key, params) => ({ text: t(key, params) }); // a sentence of the page in the form of the plan's texts
   function say(text) { const n = document.getElementById('apv-live') || document.getElementById('as-live'); if (n && text) n.textContent = text; }
 
@@ -399,7 +396,7 @@
     if (p.state !== 'open') out.push(...endNodes(p, opts));
 
     const go = K.approvals(p);
-    if (go && p.tainted) out.push(el('p', { class: 'apl-warn', 'data-code': 'tainted', text: taintedText() }));
+    if (go && p.tainted) out.push(el('p', { class: 'apl-warn', 'data-code': 'tainted', text: t('assistant.plan.tainted') }));
     if (u.other) {
       out.push(el('b', { text: t('assistant.ui.plan.other_title') }), sm(t('assistant.ui.plan.other_text')),
         el('div', { class: 'as-acts' }, [button(u, 'back', t('assistant.ui.plan.back'), '', () => { u.other = false; redraw(); })]));

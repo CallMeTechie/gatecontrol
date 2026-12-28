@@ -5965,7 +5965,6 @@
   "assistant.ui.plan.before": "Before",
   "assistant.ui.plan.after": "After",
   "assistant.ui.plan.details": "Details",
-  "assistant.ui.plan.tainted": "Before making this plan, the assistant read text written by others, for example device names. Check that the plan really is what you wanted.",
   "assistant.ui.plan.go": "Run",
   "assistant.ui.plan.only_one": "Only step 1",
   "assistant.ui.plan.only_to": "Only steps 1 to {{to}}",
