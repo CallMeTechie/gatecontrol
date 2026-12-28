@@ -36,9 +36,9 @@ const OBS = {
     evidence: [X`Gemeldeter Grund: kein Platz mehr`, X`Gateway seit 03:24 wieder erreichbar`], count: 1, go: { id: 'gateway', label: 'Zum Gateway', href: '/gateways#gw/1' } }),
   flaky: () => ({ rule: 'gateway', area: 'gateways', title: X`${'Gartenhaus'} war diese Woche 3-mal kurz weg`, say: X`Der dritte Ausfall in 7 Tagen.`, evidence: [X`3-mal offline`], count: 3, explanation: { ...NONE, state: 'retry', nextAt: new Date(Date.now() + 1800000).toISOString() }, planNote: { code: 'area_off', ...{ text: X`Kein Plan: Der Bereich „${'Prüfen'}“ steht unter „Was darf er vorschlagen?“ auf „Aus“.` } } }),
   hostile: () => ({ rule: 'device', area: 'devices', title: X`Neues Gerät ${EVIL}`, say: X`Es heißt ${EVIL}.`, evidence: [X`${EVIL}`], count: 1, go: { id: 'gateway', label: 'Los', href: 'https://example.com/x' } }),
-  backup: () => ({ rule: 'backup', area: 'backups', state: 'done', title: X`Die letzte Sicherung war unvollständig`, say: X`Zwei Plugins fehlten darin.`, evidence: [X`22. Dezember, 02:00`], count: 1, end: { code: 'plan', text: X`Der Plan hat geholfen. Die neue Sicherung ist vollständig.`, by: 'Alex Muster', at: ago(140) } }),
+  backup: () => ({ rule: 'backup', area: 'backups', state: 'done', title: X`Die letzte Sicherung war unvollständig`, say: X`Zwei Plugins fehlten darin.`, evidence: [X`22. Dezember, 02:00`], count: 1, end: { code: 'plan', text: X`Plan freigegeben von ${'Alex Muster'}. Erledigt.`, by: 'Alex Muster', at: ago(140) } }),
   storage: () => ({ rule: 'storage', area: 'backups', state: 'self', title: X`Speicherziel ${'NAS Keller'} war nicht erreichbar`, say: X`25 Minuten lang.`, evidence: [X`25 Minuten weg`], count: 1, end: { code: 'solved', text: X`Von selbst gelöst. Es ging keine Mitteilung vom Assistenten hinaus.`, by: null, at: ago(90) } }),
-  lamp: () => ({ rule: 'zigbee', area: 'zigbee', state: 'mute', title: X`${'Lampe Garten'} fällt jeden Abend aus`, say: X`Sie ist seit 9 Tagen jeden Abend zur selben Zeit nicht erreichbar. Wahrscheinlich schaltet jemand sie am Wandschalter aus.`, evidence: [X`9 Tage hintereinander, etwa 23 bis 6 Uhr`], count: 9, mutedUntil: new Date(Date.now() + 23 * 86400000).toISOString(), end: { code: 'muted', text: X`Dazu wolltest du nichts mehr hören.`, by: 'Alex Muster', at: ago(100) } }),
+  lamp: () => ({ rule: 'zigbee', area: 'zigbee', state: 'mute', title: X`${'Lampe Garten'} fällt jeden Abend aus`, say: X`Sie ist seit 9 Tagen jeden Abend zur selben Zeit nicht erreichbar. Wahrscheinlich schaltet jemand sie am Wandschalter aus.`, evidence: [X`9 Tage hintereinander, etwa 23 bis 6 Uhr`], count: 9, mutedUntil: new Date(Date.now() + 23 * 86400000).toISOString(), end: { code: 'muted', text: X`${'Alex Muster'} wollte dazu nichts mehr hören.`, by: 'Alex Muster', at: ago(100) } }),
 };
 const row = (label, x) => ({ label, ...x });
 const DRAFTS = {
@@ -58,7 +58,7 @@ function create({ emit, json, now, plans }) {
   const id = (p) => `${p}_${crypto.randomBytes(12).toString('hex')}`;
   const rev = () => crypto.randomBytes(8).toString('hex');
   function reset() {
-    S = { obs: [], orders: [], reports: [], posts: [], refuse: null, lag: 0, flood: null, warming: false, used: 62, level: 'ok', explained: 1, offers: [{ id: 'disk', field: 'resource_disk_threshold', current: 0, suggested: 90 }, { id: 'backup_days', field: 'backup_reminder_days', current: 0, suggested: 7 }], muted: [],
+    S = { obs: [], orders: [], reports: [], posts: [], refuse: null, lag: 0, flood: null, warming: false, used: 62, level: 'ok', explained: 1, offers: [{ field: 'resource_disk_threshold', suggested: 85 }, { field: 'backup_reminder_days', suggested: 14 }], muted: [],
       settings: { areas: Object.fromEntries(AREAS.map((a) => [a[0], 'off'])), ai: { gateways: false, zigbee: false, report: false }, orders: false, report: false, quiet: { from: '22:00', to: '07:00' }, budgetCents: 500, maxOpen: 3, maxNotices: 3 } };
   }
   reset();
@@ -80,7 +80,7 @@ function create({ emit, json, now, plans }) {
   function view(o) {
     const { planId, of, ...v } = o;
     const p = planId && plans.find(planId);
-    if (p && p.v.state === 'done' && o.state === 'open') { Object.assign(o, { state: 'done', rev: rev(), end: { code: 'plan', text: X`Der Plan ist erledigt und geprüft.`, by: 'Alex Muster', at: now() } }); told(o, 'assistant_observation'); return view(o); }
+    if (p && p.v.state === 'done' && o.state === 'open') { Object.assign(o, { state: 'done', rev: rev(), end: { code: 'plan', text: X`Plan freigegeben von ${'Alex Muster'}. Erledigt.`, by: 'Alex Muster', at: now() } }); told(o, 'assistant_observation'); return view(o); }
     v.plan = p ? { id: planId, state: p.v.state } : null;
     if (p && p.v.state === 'rejected') v.planNote = { code: 'rejected', text: X`Den letzten Vorschlag hast du abgelehnt.` };
     const live = !!p && ['open', 'running'].includes(p.v.state);
@@ -129,8 +129,8 @@ function create({ emit, json, now, plans }) {
       if (what === 'sent') return reply(200, { ok: true, at: ago(2), providerName: 'Claude (Anthropic)', model: 'beispiel-mittel', costCents: 6, estimated: true, instructions: 'Erkläre die wahrscheinliche Ursache in höchstens drei Sätzen.', text: 'Gateway-1: 4-mal offline, 3 bis 11 Minuten\nInternet am selben Ort: 4 Ausfälle, gleiche Zeit\nNeustarts: 0', mapping: [{ placeholder: 'Gateway-1', original: 'Werkstatt' }] });
       if (['done', 'mute', 'plan'].includes(what) && body.rev !== o.rev) return no(res, 'changed', { observation: view(o) });
       if (what === 'plan') { if (plans.stopped()) return no(res, 'stopped'); propose(o, 'Alex Muster'); told(o, 'assistant_observation'); return reply(201, { ok: true, observation: view(o), plan: null }); }
-      if (what === 'done') { plans.withdraw(o.planId); Object.assign(o, { state: 'done', end: { code: 'person', text: X`Als erledigt markiert.`, by: 'Alex Muster', at: now() } }); }
-      if (what === 'mute') { plans.withdraw(o.planId); Object.assign(o, { state: 'mute', mutedUntil: body.scope === 'this' ? new Date(Date.now() + 30 * 86400000).toISOString() : null, end: { code: 'muted', text: X`Dazu wolltest du nichts mehr hören.`, by: 'Alex Muster', at: now() } }); if (body.scope === 'rule') S.muted.push({ rule: o.rule, label: 'Gateway immer wieder weg' }); }
+      if (what === 'done') { plans.withdraw(o.planId); Object.assign(o, { state: 'done', end: { code: 'person', text: X`Als erledigt markiert von ${'Alex Muster'}.`, by: 'Alex Muster', at: now() } }); }
+      if (what === 'mute') { plans.withdraw(o.planId); Object.assign(o, { state: 'mute', mutedUntil: body.scope === 'this' ? new Date(Date.now() + 30 * 86400000).toISOString() : null, end: { code: 'muted', text: X`${'Alex Muster'} wollte dazu nichts mehr hören.`, by: 'Alex Muster', at: now() } }); if (body.scope === 'rule') S.muted.push({ rule: o.rule, label: 'Gateway immer wieder weg' }); }
       if (what === 'unmute') Object.assign(o, { state: 'open', end: null, mutedUntil: null });
       if (what === 'explain') Object.assign(o, { explanation: { ...NONE, state: 'waiting' } });
       o.rev = rev();

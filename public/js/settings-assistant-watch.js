@@ -36,20 +36,22 @@
     sw.addEventListener('click', () => { sw.setAttribute('aria-checked', on ? 'false' : 'true'); put(patch(!on)); });
     return sw;
   }
-  const note = (text, id, action, run) => {
-    const b = action ? el('button', { type: 'button', class: 'pgx-btn', id, text: action }) : null;
-    if (b) b.addEventListener('click', async () => { if (b.disabled) return; b.disabled = true; await run(); b.disabled = false; });
-    return el('div', { class: 'as-w-hint', role: 'note' }, [el('span', { text }), b]);
-  };
+  /** A hint with what helps: acts [[id, text, run]]. */
+  const note = (text, acts) => el('div', { class: 'as-w-hint', role: 'note' }, [el('span', { text })].concat((acts || []).map(([id, label, run]) => {
+    const b = el('button', { type: 'button', class: 'pgx-btn', id, text: label });
+    b.addEventListener('click', async () => { if (b.disabled) return; b.disabled = true; await run(); b.disabled = false; });
+    return b;
+  })));
 
-  /** GateControl's own checks that still stand on 0: offered where the backups and disks are watched. */
+  const OFFER = { resource_disk_threshold: ['assistant.ui.set.offer_disk', 'assistant.ui.set.offer_disk_do'], backup_reminder_days: ['assistant.ui.set.offer_backup', 'assistant.ui.set.offer_backup_do'] };
+  /** Checks of GateControl itself that nobody has set yet: offered where the backups and disks are watched. */
   function offers() {
-    return (data.offers || []).filter((o) => o.id === 'disk' || o.id === 'backup_days').map((o) => {
-      const disk = o.id === 'disk';
-      return note(t(disk ? 'assistant.ui.set.offer_disk' : 'assistant.ui.set.offer_backup'), 'as-w-offer-' + o.id, t(disk ? 'assistant.ui.set.offer_disk_do' : 'assistant.ui.set.offer_backup_do', { n: o.suggested }), async () => {
-        const r = await window.api.put('/api/v1/settings/alerts', { [o.field]: o.suggested }).catch(() => null);
+    return (data.offers || []).filter((o) => Object.prototype.hasOwnProperty.call(OFFER, o.field)).map((o) => {
+      const save = (value) => async () => {
+        const r = await window.api.put('/api/v1/settings/alerts', { [o.field]: value }).catch(() => null);
         if (r && r.ok) await reload(); else toast((r && r.error) || t('assistant.ui.err_generic'), 'error');
-      });
+      };
+      return note(t(OFFER[o.field][0]), [['as-w-offer-' + o.field, t(OFFER[o.field][1], { n: o.suggested }), save(o.suggested)], ['as-w-offno-' + o.field, t('assistant.ui.set.offer_off'), save(0)]]);
     });
   }
   function areaRow(a) {
@@ -57,7 +59,7 @@
       type: 'button', class: 'st-seg-btn', id: 'as-w-' + a.id + '-' + m, 'data-mode': m, 'aria-pressed': a.mode === m ? 'true' : 'false', text: t('assistant.ui.set.mode_' + m), on: { click: () => { if (a.mode !== m) put({ areas: { [a.id]: m } }); } },
     })));
     const miss = K.missingAsk(a);
-    const more = miss.areas.map((x) => note(t(miss.all ? 'assistant.ui.set.no_plan' : 'assistant.ui.set.some_plans', { area: x.label }), 'as-w-ask-' + a.id + '-' + x.id, t('assistant.ui.set.to_ask'), () => host.savePlans({ areas: { [x.id]: 'ask' } })));
+    const more = miss.areas.map((x) => note(t(miss.all ? 'assistant.ui.set.no_plan' : 'assistant.ui.set.some_plans', { area: x.label }), [['as-w-ask-' + a.id + '-' + x.id, t('assistant.ui.set.to_ask'), () => host.savePlans({ areas: { [x.id]: 'ask' } })]]));
     return row(a.label, a.hint, seg, more.concat(a.id === 'backups' && a.mode !== 'off' ? offers() : []));
   }
   function limitTyped() { const c = K.centsOf($('as-w-budget').value); return c === null ? data.settings.budgetCents : c; }

@@ -274,6 +274,7 @@
   /** Flood, stop and warming up may have changed with it. */
   const again = async () => { const s = await call('GET', ''); if (s.ok && s.watch) { st = s; hint(); } more(); };
   document.addEventListener('gc:assistant_observation', later(again));
+  document.addEventListener('gc:assistant_observation', (e) => { if (on && reports && e.detail && e.detail.state === 'report') loadReports(); });
   document.addEventListener('gc:assistant_order', later(moreOrders));
   document.addEventListener('visibilitychange', () => { if (on && !document.hidden) { again(); moreOrders(); } });
 

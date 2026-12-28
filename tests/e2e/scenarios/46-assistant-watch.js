@@ -331,7 +331,7 @@ module.exports = (ctx) => {
         const fixed = await until(() => !document.getElementById('as-w-ask-certs-routes') && document.getElementById('as-plan-routes-ask').getAttribute('aria-pressed') === 'true');
         step('watch: settings: „auch vorschlagen“ without the permission says so and sets it to „fragen“', miss && fixed);
         await page.click('#as-w-backups-watch');
-        await visible(page, '#as-w-offer-disk');
+        await visible(page, '#as-w-offer-resource_disk_threshold');
         await page.click('#as-w-ai-gateways');
         await page.click('#as-w-orders');
         await until(() => document.getElementById('as-w-orders').getAttribute('aria-checked') === 'true' && document.getElementById('as-w-ai-gateways').getAttribute('aria-checked') === 'true');
@@ -350,8 +350,8 @@ module.exports = (ctx) => {
         await page.click('#as-w-unmute-device');
         const unmuted = await until(() => document.getElementById('as-w-mutedbox').hidden);
         const alerts = page.waitForRequest((r) => r.method() === 'PUT' && /\/api\/v1\/settings\/alerts$/.test(r.url())).then((r) => r.postData());
-        await page.click('#as-w-offer-disk');
-        step('watch: settings: „nie melden“ taken back; GateControl\'s own check switched on where it is kept', unmuted && await alerts === '{"resource_disk_threshold":90}');
+        await page.click('#as-w-offer-resource_disk_threshold');
+        step('watch: settings: „nie melden“ taken back; GateControl\'s own check switched on where it is kept', unmuted && await alerts === '{"resource_disk_threshold":85}');
         await page.waitForTimeout(500);
         await both('watch-1280-settings', true);
         await page.click('#as-s-stop-all');

@@ -219,9 +219,8 @@
     return [];
   }
   function endNode(o) {
-    if (!o.end) return null;
-    const by = o.end.by ? t('assistant.ui.watch.end_by', { name: o.end.by, when: P.when(o.end.at) }) : '';
-    return some(o.end.text) || by ? el('div', { class: 'apl-note', 'data-end': o.end.code || '', 'data-tone': o.state === 'mute' ? '' : 'good' }, [some(o.end.text) ? el('p', {}, P.rich(o.end.text)) : null, by ? sm(by) : null]) : null;
+    if (!o.end || !some(o.end.text)) return null; // the text says who, the line at the top when
+    return el('p', { class: 'apl-note', 'data-end': o.end.code || '', 'data-tone': o.end.code === 'plan' || o.end.code === 'solved' || o.end.code === 'person' ? 'good' : '' }, P.rich(o.end.text));
   }
   function muteMenu(u, rev) {
     const mute = (scope) => () => OBS.send(u, 'mute', 'POST', '/mute', { rev, scope });
