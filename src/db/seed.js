@@ -22,6 +22,7 @@ async function seedAdminUser() {
 
   const hash = await argon2.hash(config.auth.adminPassword, argon2Options);
 
+  const fresh = db.prepare('SELECT COUNT(*) AS n FROM users').get().n === 0;
   db.prepare(`
     INSERT INTO users (username, password_hash, display_name, role, language, theme)
     VALUES (?, ?, ?, 'admin', ?, ?)
@@ -32,6 +33,9 @@ async function seedAdminUser() {
     config.i18n.defaultLanguage,
     config.theme.defaultTheme
   );
+
+  // the first user of the first start: the regular checks begin with the recommended values
+  if (fresh) require('../services/alertChecks').markNewInstall();
 
   logger.info({ username: config.auth.adminUser }, 'Admin user created');
 }

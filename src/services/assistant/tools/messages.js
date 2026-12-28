@@ -12,7 +12,7 @@ const DAY_MS = 86400000;
 const PROBLEM = {
   gateway_offline: 'Gateway offline', entry_down: 'Weiterleitung antwortet nicht', tls_failed: 'Zertifikat gescheitert', tls_paused: 'Zertifikat angehalten nach mehreren Fehlern',
   tls_expiring: 'Zertifikat läuft bald ab', update_failed: 'Server-Update gescheitert', update_rolled_back: 'Server-Update zurückgenommen', backup_failed: 'Sicherung auf ein Ziel gescheitert',
-  backup_incomplete: 'Letzte Sicherung unvollständig', waf_engine_missing: 'Web Application Firewall fehlt', gateway_vpn_cert_stale: 'Gateway hat ein altes Zertifikat der VPN-Namen',
+  gateway_disk: 'Speicherplatz eines Gateways knapp', backup_incomplete: 'Letzte Sicherung unvollständig', waf_engine_missing: 'Web Application Firewall fehlt', gateway_vpn_cert_stale: 'Gateway hat ein altes Zertifikat der VPN-Namen',
   license_offline: 'Lizenzserver nicht erreichbar', license_fallback: 'Lizenz eingeschränkt', license_upgrade: 'Lizenz gilt für eine ältere Hauptversion',
 };
 const REASON = { refused: 'Das Gerät antwortet, der Dienst nicht', unreachable: 'Das Gerät antwortet nicht' };
@@ -51,7 +51,7 @@ function noticeLabel(n, ctx) {
 }
 
 // the key under which the notification center joins notices of one gateway: "gateway:3", "zigbee-gone:3"
-const KEY_RE = /^(?:gateway|zigbee-[a-z]{1,12}|uplink-[a-z]{1,12}|dhcp-[a-z]{1,12}|dns|ups|inet|netwatch|wlan):(\d{1,9})(?::sensor)?$/;
+const KEY_RE = /^(?:gateway|gateway-flap|gateway-disk|zigbee-[a-z]{1,12}|uplink-[a-z]{1,12}|dhcp-[a-z]{1,12}|dns|ups|inet|netwatch|wlan):(\d{1,9})(?::sensor)?$/;
 
 const CORE_TOPICS = ['security', 'devices', 'services', 'system', 'network', 'alarm', 'radio'];
 

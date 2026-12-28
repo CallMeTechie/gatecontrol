@@ -10,6 +10,7 @@ const activity = require('../../../services/activity');
 const logger = require('../../../utils/logger');
 const { hasFeature } = require('../../../services/license');
 const notifications = require('../../../services/notifications');
+const alertChecks = require('../../../services/alertChecks');
 const { validateEmail } = require('../../../utils/validate');
 const { checkRanges, hasErrors, sendFieldErrors } = require('../../../utils/settingsValidate');
 
@@ -188,16 +189,19 @@ router.get('/alerts', (req, res) => {
   const email = require('../../../services/email');
   const smtp = email.getSmtpSettings();
   const types = notifications.emailTypes();
+  const suggested = hasFeature('email_alerts') ? alertChecks.suggestions() : {};
   res.json({
     ok: true,
     data: {
       email: notifications.recipient(),
       email_events: types.join(','),
       events: notifications.eventsFromTypes(types),
-      backup_reminder_days: parseInt(settings.get('alerts.backup_reminder_days', '0'), 10) || 0,
-      resource_cpu_threshold: parseInt(settings.get('alerts.resource_cpu_threshold', '0'), 10) || 0,
-      resource_ram_threshold: parseInt(settings.get('alerts.resource_ram_threshold', '0'), 10) || 0,
-      resource_disk_threshold: parseInt(settings.get('alerts.resource_disk_threshold', '0'), 10) || 0,
+      backup_reminder_days: alertChecks.value('alerts.backup_reminder_days'),
+      resource_cpu_threshold: alertChecks.value('alerts.resource_cpu_threshold'),
+      resource_ram_threshold: alertChecks.value('alerts.resource_ram_threshold'),
+      resource_disk_threshold: alertChecks.value('alerts.resource_disk_threshold'),
+      // recommended values for the checks nobody ever set here; the page offers them, nothing is switched on by itself
+      suggestions: Object.fromEntries(Object.entries(ALERT_KEYS).filter(([, key]) => suggested[key]).map(([field, key]) => [field, suggested[key]])),
       smtp: { configured: email.isSmtpConfigured(), host: smtp.host || '' },
     },
   });
@@ -237,7 +241,7 @@ router.put('/alerts', (req, res) => {
     if (hasErrors(fields)) return sendFieldErrors(req, res, fields);
 
     if (!hasFeature('email_alerts')) {
-      const checksChanged = Object.entries(values).some(([k, v]) => String(v) !== String(parseInt(settings.get(ALERT_KEYS[k], '0'), 10) || 0));
+      const checksChanged = Object.entries(values).some(([k, v]) => String(v) !== String(alertChecks.value(ALERT_KEYS[k])));
       if (checksChanged || (types && notifications.licensedChanges(notifications.emailTypes(), types).length)) {
         return licenseError(req, res, 'email_alerts');
       }

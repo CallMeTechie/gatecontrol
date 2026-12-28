@@ -2095,6 +2095,32 @@
   // docs/feature-notification-center.md); this section only links there, so
   // `events` is neither shown nor sent from here any more.
   const ALERT_MAP = { email: 'al-email', backup_reminder_days: 'al-backup', resource_cpu_threshold: 'al-cpu', resource_ram_threshold: 'al-ram', resource_disk_threshold: 'al-disk' };
+  // Recommended values for checks nobody ever set: offered, never switched on
+  // by themselves. „Aus lassen“ stores the 0, so the question does not return.
+  let alSuggest = {};
+  function showSuggestion(s) {
+    alSuggest = s;
+    const box = $('st-al-suggest');
+    box.hidden = !Object.keys(s).length;
+    if (box.hidden) return;
+    const parts = [];
+    if (s.resource_disk_threshold) parts.push(t('st.checks.suggest_disk', { n: s.resource_disk_threshold }));
+    if (s.backup_reminder_days) parts.push(t('st.checks.suggest_backup', { n: s.backup_reminder_days }));
+    $('st-al-suggest-text').textContent = [t('st.checks.suggest_text'), ...parts].join(' ');
+  }
+  async function answerSuggestion(btn, on) {
+    busy(btn, true);
+    const fields = Object.keys(alSuggest);
+    const values = Object.fromEntries(fields.map((k) => [k, on ? alSuggest[k] : 0]));
+    const r = await api.put('/api/v1/settings/alerts', values);
+    busy(btn, false);
+    if (!r.ok) { toast(errText(r), 'error'); return; }
+    fill('benachrichtigungen', Object.fromEntries(fields.map((k) => [ALERT_MAP[k], values[k]])));
+    showSuggestion({});
+    toast(t(on ? 'st.checks.suggest_done' : 'st.checks.suggest_kept'));
+  }
+  $('st-al-suggest-on').addEventListener('click', (e) => answerSuggestion(e.currentTarget, true));
+  $('st-al-suggest-off').addEventListener('click', (e) => answerSuggestion(e.currentTarget, false));
   SECTIONS.benachrichtigungen = {
     async load() {
       const r = await get('/api/v1/settings/alerts');
@@ -2112,6 +2138,7 @@
         'al-email': d.email || '', 'al-backup': d.backup_reminder_days,
         'al-cpu': d.resource_cpu_threshold, 'al-ram': d.resource_ram_threshold, 'al-disk': d.resource_disk_threshold,
       });
+      showSuggestion(d.suggestions || {});
       this.status();
     },
     status() {

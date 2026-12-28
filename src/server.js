@@ -189,6 +189,9 @@ async function start() {
     // the ACME e-mail check. Best-effort.
     try { require('./services/tlsGuard').start(); }
     catch (err) { logger.warn({ err: err.message }, 'TLS guard start failed'); }
+    // Notices about certificates: every 5 minutes, once per disturbance
+    try { require('./services/certAlerts').start(); }
+    catch (err) { logger.warn({ err: err.message }, 'certificate notices not started'); }
 
     // WAF: audit-log watcher (waf-audit.log → waf_events, own rotation) and the
     // engine probe (caddy list-modules). Best-effort.
@@ -506,6 +509,7 @@ const shutdown = createShutdownHandler({
     () => require('./services/accessReconciler').stop(),
     () => require('./services/groupAccess').stopCaddySync(),
     () => require('./services/tlsGuard').stop(),
+    () => require('./services/certAlerts').stop(),
     () => require('./services/botBlockerCounter').stop(),
     () => require('./services/waf').stop(),
     () => require('./services/l4ConnGuard').stop(),

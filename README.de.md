@@ -120,7 +120,7 @@ GateControl ist eine selbstgehostete, containerisierte Verwaltungsplattform, die
 | **Sicherheit** | `login_failed`, `account_locked`, `password_changed` | Fehlgeschlagener Admin-Login, Kontosperrung ausgelöst, Passwort geändert |
 | **Peers** | `peer_connected`, `peer_disconnected`, `peer_created`, `peer_deleted`, `peer_expired` | Peer kommt online/geht offline via WireGuard-Handshake, Peer hinzugefügt/entfernt, Peer durch Ablauf automatisch deaktiviert |
 | **Routen** | `route_down`, `route_up`, `route_created`, `route_deleted` | Uptime-Monitor erkennt Route down/recovered, Route hinzugefügt/entfernt |
-| **System** | `system_start`, `wg_restart`, `backup_restored`, `backup_reminder`, `resource_alert` | Anwendung gestartet, WireGuard neugestartet, Backup wiederhergestellt, kein Backup seit N Tagen, CPU/RAM über Schwellwert |
+| **System** | `system_start`, `wg_restart`, `backup_restored`, `backup_reminder`, `resource_alert`, `offsite_backup_failed`, `tls_renewal_failed`, `tls_expiring`, `gateway_disk_alert` | Anwendung gestartet, WireGuard neugestartet, Backup wiederhergestellt, kein Backup seit N Tagen, CPU/RAM über Schwellwert, Sicherung auf externes Ziel gescheitert, Zertifikat nicht erneuert / läuft ab, Platte eines Gateways voll |
 
 ### Webhooks
 - Ereignisgesteuerte Benachrichtigungen an externe Dienste
