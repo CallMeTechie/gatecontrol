@@ -510,12 +510,15 @@ describe('removed for good', () => {
     const { gone } = await removing('NAS Rename', 'rename', 1, 1);
     const real = fs.promises.stat;
     const file = media.fileOf(PID, gone[0]);
+    const copy = Buffer.alloc(media.sealedSize(rowOf(gone[0]).bytes));
     const m = mock.method(fs.promises, 'stat', async (p, ...a) => {
-      if (String(p) === file && !fs.existsSync(file)) {
-        fs.writeFileSync(file, Buffer.alloc(media.sealedSize(rowOf(gone[0]).bytes)));
-        throw Object.assign(new Error('x'), { code: 'ENOENT' });
+      if (String(p) !== file) return real.call(fs.promises, p, ...a);
+      // the first look: the file is not there yet, right after it is
+      try { fs.writeFileSync(file, copy, { flag: 'wx' }); } catch (e) {
+        if (e.code !== 'EEXIST') throw e;
+        return real.call(fs.promises, p, ...a);
       }
-      return real.call(fs.promises, p, ...a);
+      throw Object.assign(new Error('x'), { code: 'ENOENT' });
     });
     try { await areas.runRemovals(); } finally { m.mock.restore(); }
     assert.ok(rowOf(gone[0]) && onDisk(gone[0]));
