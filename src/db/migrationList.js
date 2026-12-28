@@ -4825,6 +4825,15 @@ const migrations = [
     detect: (db) => hasColumn(db, 'storage_targets', 'retired_at') && hasColumn(db, 'plugin_media_changes', 'lost'),
   },
   {
+    version: 178,
+    name: 'gateway_update_failure',
+    // Why the last self-update of a gateway failed, with its log (services/gatewayUpdateReport.js), JSON
+    sql: `
+      ALTER TABLE gateway_meta ADD COLUMN update_failure TEXT;
+    `,
+    detect: (db) => hasColumn(db, 'gateway_meta', 'update_failure'),
+  },
+  {
     version: 180,
     name: 'user_factor_removed',
     // When a person removed the own last factor that counted (2FA, passkey): the password alone does for strong actions

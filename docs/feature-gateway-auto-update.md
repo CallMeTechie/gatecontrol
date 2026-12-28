@@ -104,6 +104,17 @@ both `layout.njk` GC.t whitelists.
 `src/bootstrap.js` (registration), `src/health/telemetry.js` (relay), `deploy/update.sh`,
 `deploy/systemd/*`, `docker-compose.example.yml` (`/state`), `docs/auto-update.md`.
 
+## Bericht nach einem gescheiterten Update
+
+`services/gatewayUpdateReport.js`, Spalte `gateway_meta.update_failure` (Migration 178). Quellen:
+
+- **Heartbeat, jedes Gateway:** `last_pull_ok: false` oder weiter die alte Version → gescheitert, mit Ziel- und laufender Version, ohne Protokoll. `ok: true` mit alter Version heißt `not_changed` (Download gescheitert, nichts zurückgerollt).
+- **`POST /api/v1/gateway/update-report`** (Gateway-Token), gesendet von Gateways ab der Fassung mit `src/update/report.js`: `{ source: 'host'|'start', request_id, target_version, running_version, phase, reason, exit_code, oom, restarts, rolled_back, at, log }`. `start` kommt von der neuen Version selbst, kurz bevor sie sich beendet; das wirkt auch, wenn danach eine ältere Version ohne Berichte läuft. `host` kommt von der wieder laufenden Version. Antwort `{ ok, accepted }`; ein Bericht zu einem überholten Update wird verworfen.
+
+Das Protokoll ist schon vom Gateway geschwärzt; der Server schwärzt noch einmal (`utils/supportRedact.js`, eigener Name) und kürzt auf 20 000 Zeichen. `GET /api/v1/gateways` liefert `update_failure` ohne Protokoll, `GET /api/v1/gateways/:id/update-failure` das Protokoll, `DELETE` blendet es aus. Ein neues Update oder das Erreichen der Zielversion räumt es weg.
+
+Portal: Karte oben in der Übersicht des Gateways mit Grund, Protokoll (ansehen, kopieren) und „Erneut versuchen“. Mitteilung `gateway_update_failed` (Thema System, nur Administratoren), einmal je Update.
+
 ## Out of scope / future
 
 Scheduled/automatic updates (this is admin-triggered only); per-gateway update channels
