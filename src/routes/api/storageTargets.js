@@ -36,7 +36,7 @@ const logger = require('../../utils/logger');
 const router = express.Router();
 router.use(requireAdminSession);
 
-const STATUS = { invalid: 400, not_found: 404, in_use: 409, limit: 409, cert_mismatch: 409, not_trustable: 409, reachable: 409, unreachable: 409, files_missing: 409,
+const STATUS = { secret_again: 400, invalid: 400, not_found: 404, in_use: 409, limit: 409, cert_mismatch: 409, not_trustable: 409, reachable: 409, unreachable: 409, files_missing: 409,
   name: 400, unclear: 409, refuses: 409, bad_place: 409, no_space: 409, plugin_old: 409 };
 
 function tr(req, key, fallback, params) {
@@ -49,7 +49,7 @@ function fail(req, res, e) {
   if (STATUS[code]) {
     const field = e.field || null;
     return res.status(STATUS[code]).json({ ok: false, code, field, ...(e.reason ? { reason: e.reason } : {}), ...(e.areas ? { areas: e.areas } : {}), ...(e.check ? { check: e.check } : {}),
-      error: field ? tr(req, `plugins.stg.err.field_${field}`, tr(req, 'plugins.stg.err.invalid', 'Invalid input')) : tr(req, `plugins.stg.err.${code}`, e.message, { areas: (e.areas || []).join(', '), plugins: (e.plugins || []).join(', ') }) });
+      error: field && code !== 'secret_again' ? tr(req, `plugins.stg.err.field_${field}`, tr(req, 'plugins.stg.err.invalid', 'Invalid input')) : tr(req, `plugins.stg.err.${code}`, e.message, { areas: (e.areas || []).join(', '), plugins: (e.plugins || []).join(', ') }) });
   }
   logger.warn({ err: e && e.message }, 'storage target request failed');
   return res.status(500).json({ ok: false, code: 'internal', error: tr(req, 'plugins.stg.err.internal', 'Internal error') });

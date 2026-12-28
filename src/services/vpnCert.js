@@ -40,6 +40,7 @@ const dnsPromises = require('node:dns').promises;
 const settings = require('./settings');
 const config = require('../../config/default');
 const { encrypt, decrypt } = require('../utils/crypto');
+const { samePlace } = require('./storedSecret');
 const { atomicWrite } = require('../utils/fs');
 
 function log() { return require('../utils/logger'); }
@@ -201,6 +202,8 @@ const PROVIDERS = Object.freeze({
   },
   acmedns: {
     module: 'acmedns', scope: 'txt', own_cname: true,
+    // an address of the administrator's choice: the stored password only for it (services/storedSecret.js)
+    destination: ['server_url', 'username'],
     fields: [
       { key: 'server_url', kind: 'text', required: true, file: false, check: validHttpsUrl },
       { key: 'username', kind: 'text', required: true, file: false, pattern: /^[A-Za-z0-9-]{1,64}$/ },
@@ -1041,6 +1044,10 @@ function mergeAndCheck(id, submitted) {
     if (f.check && !f.check(v)) throw validationError('field_invalid', f.key);
     values[f.key] = v;
   }
+  if (p.destination && !samePlace(p.destination.map((k) => stored[k]), p.destination.map((k) => values[k]))) {
+    const kept = p.fields.find((f) => f.kind === 'secret' && stored[f.key] && !String(sub[f.key] == null ? '' : sub[f.key]).trim());
+    if (kept) throw validationError('secret_again', kept.key);
+  }
   return values;
 }
 
@@ -1576,5 +1583,5 @@ module.exports = {
   writeSecretFiles, removeSecretFiles, secretsDir,
   redact, preflight, detect, challengeNames, normDelegate,
   startTest, testView, suggestedDelay,
-  _setNsResolverForTest, _resetForTest,
+  _mergeAndCheck: mergeAndCheck, _setNsResolverForTest, _resetForTest,
 };

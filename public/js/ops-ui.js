@@ -104,6 +104,7 @@
     UPLOAD_FAILED: ['offsite.err.upload_failed', 'Upload failed.'],
     TRANSPORT_FAILED: ['offsite.err.transport_failed', 'Connection failed.'],
     INVALID_CONFIG: ['offsite.err.invalid_config', 'Please check the field “{field}”.'],
+    SECRET_AGAIN: ['offsite.err.secret_again', 'The address, the encryption or the user was changed. Please enter the password again.'],
     INVALID_NAME: ['offsite.err.invalid_name', 'Name: 1–64 characters.'],
     INVALID_KEEP: ['offsite.err.invalid_keep', 'Keep: 1 to 365 archives.'],
     INVALID_TYPE: ['offsite.err.invalid_type', 'Unknown target type.'],

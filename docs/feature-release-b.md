@@ -171,7 +171,9 @@ Einstellungen `GET/PUT /api/v1/settings/waf`:
   (liefert `passphrase_set: bool`); `GET/POST /targets`, `PUT/DELETE /targets/:id`,
   `POST /targets/:id/test` → `{ok, detail}`, `POST /targets/:id/run` (letztes Backup jetzt
   hochladen), `GET /targets/:id/files` → Liste; `GET /ssh-key` → `{public_key}`,
-  `POST /ssh-key/rotate`. Konfiguration je Typ: sftp `{host, port, username, path}`;
+  `POST /ssh-key/rotate`. Ein leeres Kennwort-Feld behält das gespeicherte nur für dieselbe
+  Adresse, Verbindung und denselben Benutzer, sonst 400 `SECRET_AGAIN` (`services/storedSecret.js`).
+  Konfiguration je Typ: sftp `{host, port, username, path}`;
   smb `{host, port?, share, path, username, password, domain?}`; s3 `{endpoint, region,
   bucket, prefix, access_key_id, secret_access_key, path_style}`; webdav `{url, username,
   password}`. Antworten enthalten nie Geheimnisse (`has_password: true`).

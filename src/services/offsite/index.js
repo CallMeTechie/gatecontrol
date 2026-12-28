@@ -20,6 +20,7 @@ const path = require('node:path');
 const { getDb } = require('../../db/connection');
 const { encrypt, decrypt } = require('../../utils/crypto');
 const settings = require('../settings');
+const storedSecret = require('../storedSecret');
 const logger = require('../../utils/logger');
 const eventBus = require('../eventBus');
 const gcbk = require('./gcbk');
@@ -234,17 +235,44 @@ function keepSeen(type, cfg, prev) {
 }
 
 /**
+ * Where a stored secret goes (services/storedSecret.js): server, way there, account — not the folder, and
+ * not `tls_ca` (trusting the NAS's new certificate keeps the address and its password).
+ */
+function destinationOf(type, cfg) {
+  const { viaOf, originOf } = storedSecret;
+  if (type === 'smb') return [...viaOf(cfg.via, cfg.host, checkPort(cfg.port, 445)), cfg.username, cfg.domain];
+  if (type === 'webdav') return [originOf(cfg.url), ...viaOf(cfg.via), cfg.username];
+  if (type === 's3') return [originOf(require('./s3').objectUrl(cfg, '')), ...viaOf(cfg.via), cfg.access_key_id];
+  return [];
+}
+
+/**
  * Normalise a config for `type`. `prev` = stored config (secrets kept when the
- * input omits them or sends '').
+ * input omits them or sends '') — SECRET_AGAIN when the kept or copied one would
+ * go to another address or account than it was entered for.
  */
 function normalizeConfig(type, input, prev = {}) {
+  const from = {}; // secret field → the config its value was entered for (kept or copied, not typed)
+  const cfg = buildConfig(type, input, prev, from);
+  for (const [field, source] of Object.entries(from)) {
+    if (!cfg[field] || (!storedSecret.unprotected(source, cfg) && storedSecret.samePlace(destinationOf(type, source), destinationOf(type, cfg)))) continue;
+    // without an account nobody signs in: the password is of no use any more
+    if (field === 'password' && !cfg.username) cfg[field] = '';
+    else throw new OffsiteError('SECRET_AGAIN', `${field}: the address or the account changed — enter it again`, 400, field);
+  }
+  return cfg;
+}
+
+function buildConfig(type, input, prev, from) {
   const c = input && typeof input === 'object' ? input : {};
   const isNew = !prev || !Object.keys(prev).length;
   const keep = (field) => {
     const v = checkSecret(c[field], field);
     if (v === undefined || v === '') {
       const fromStorage = field === 'password' ? storagePassword(c, type) : undefined;
-      return fromStorage !== undefined ? fromStorage : (prev[field] || '');
+      if (fromStorage === undefined) { from[field] = prev; return prev[field] || ''; }
+      from[field] = sourceConfig(require('../storageTargets').rowOf(c.password_from_storage_target));
+      return fromStorage;
     }
     return v;
   };
@@ -1030,24 +1058,28 @@ function storageSources() {
   return rows.map((row) => {
     const cfg = st.configOf(row);
     const sec = st.secretOf(row);
-    let config;
-    if (row.kind === 'webdav') {
-      config = { url: cfg.url, via: cfg.via && cfg.via.kind ? cfg.via : { kind: 'host' }, username: cfg.username || '', tls_ca: cfg.tlsCa || null };
-    } else {
-      const v = cfg.via || { kind: 'host' };
-      config = {
-        host: v.kind === 'host' ? v.host : '',
-        port: v.kind === 'host' ? v.port || 445 : (v.kind === 'peer' ? v.port || 445 : null),
-        via: v.kind === 'host' ? { kind: 'host' } : v,
-        share: cfg.share, path: cfg.folder || '', username: cfg.username || '', domain: cfg.domain || '',
-        encrypt: cfg.encrypt === true,
-      };
-    }
+    const config = sourceConfig(row);
     return {
       id: row.id, kind: row.kind, label: row.label, display: st.display(row.kind, cfg), config,
       has_password: !!sec.password, password_unreadable: !!row.secret_enc && !Object.keys(sec).length,
     };
   });
+}
+
+/** The settings of a WebDAV / SMB storage target in this feature's config fields (no secret). */
+function sourceConfig(row) {
+  const cfg = require('../storageTargets').configOf(row);
+  if (row.kind === 'webdav') {
+    return { url: cfg.url, via: cfg.via && cfg.via.kind ? cfg.via : { kind: 'host' }, username: cfg.username || '', tls_ca: cfg.tlsCa || null };
+  }
+  const v = cfg.via || { kind: 'host' };
+  return {
+    host: v.kind === 'host' ? v.host : '',
+    port: v.kind === 'host' ? v.port || 445 : (v.kind === 'peer' ? v.port || 445 : null),
+    via: v.kind === 'host' ? { kind: 'host' } : v,
+    share: cfg.share, path: cfg.folder || '', username: cfg.username || '', domain: cfg.domain || '',
+    encrypt: cfg.encrypt === true,
+  };
 }
 
 // ── Restore of a JSON backup: the peer / route of a `via` ─────────────────

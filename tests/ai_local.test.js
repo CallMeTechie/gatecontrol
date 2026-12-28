@@ -538,6 +538,33 @@ describe('LAN server: names and IPv6, the API key, "Verbindung testen"', () => {
     assert.equal((await agent.get(AI + '/local').expect(200)).body.current.keySet, false);
   });
 
+  it('the stored key goes only to the server it was entered for: setup asks again, the features API does not send it', async () => {
+    const lan = (u, more = {}) => ({ source: 'lan', peerId: pi.peer.id, model: 'qwen2.5-7b-instruct', lanUrl: u, lanApi: 'openai', ...more });
+    const A = 'http://llm.fritz.box:8000';
+    const B = 'http://ki-pc.local:11434';
+    await put(AI + '/local', lan(A, { lanKey: LAN_KEY })).expect(200);
+    // a key from before the note of its address
+    db.prepare("DELETE FROM settings WHERE key = 'ai.local_key_url'").run();
+    const no = await put(AI + '/local', lan(B));
+    assert.deepEqual([no.status, no.body.code], [409, 'secret_again']);
+    assert.equal(local.credentialsFor(pi.peer.id).key, LAN_KEY, 'nothing changed');
+    // the address through the settings of the gateway: no key there, neither in the pull nor in a test
+    await put(`/api/v1/gateways/${pi.peer.id}/features`, { ai: { lanUrl: B } }).expect(200);
+    assert.deepEqual(local.credentialsFor(pi.peer.id), { rev: null, key: null });
+    setTel(nas, { ai: aiTel({ supports: SUPPORTS }) });
+    fakeGw.calls.length = 0;
+    await post(AI + '/local/probe', { peerId: nas.peer.id, lanUrl: B }).expect(200);
+    assert.equal(fakeGw.calls[0].body.key, undefined);
+    assert.equal((await put(AI + '/local', lan(B))).body.code, 'secret_again');
+    // back at the old address it works as before; a new key or none for the new one
+    await put(AI + '/local', lan(A)).expect(200);
+    assert.equal(local.credentialsFor(pi.peer.id).key, LAN_KEY);
+    await put(AI + '/local', lan(B, { lanKey: 'sk-other-1111' })).expect(200);
+    assert.equal(local.credentialsFor(pi.peer.id).key, 'sk-other-1111');
+    await put(AI + '/local', lan(A, { lanKey: null })).expect(200);
+    await put(AI + '/local', lan(B)).expect(200);
+  });
+
   it('"Verbindung testen": the gateway asks the server (nothing saved), with the typed key or the stored one for the saved address', async () => {
     setTel(nas, { ai: aiTel({ supports: SUPPORTS }) });
     const r = (await post(AI + '/local/probe', { peerId: nas.peer.id, lanUrl: 'http://[fd00::20]:11434', lanApi: 'ollama', lanKey: 'sk-typed' }).expect(200)).body;
@@ -656,7 +683,11 @@ describe('LAN server with https and a self-signed certificate: the certificate i
     return lan;
   };
 
-  before(() => { fakeGw.cert = certOf(FP); });
+  before(() => {
+    fakeGw.cert = certOf(FP);
+    // no API key here: a new address would ask for it again
+    db.prepare("UPDATE ai_providers SET key_encrypted = NULL, key_hint = NULL WHERE id = 'local'").run();
+  });
   after(() => { fakeGw.cert = null; });
 
   it('a fingerprint in any usual spelling; only with https; settings and config pull', () => {

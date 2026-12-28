@@ -30,6 +30,7 @@
 const { getDb } = require('../../db/connection');
 const { encrypt, decrypt } = require('../../utils/crypto');
 const activity = require('../activity');
+const { samePlace } = require('../storedSecret');
 const logger = require('../../utils/logger');
 
 const KINDS = Object.freeze(['ad', 'entra', 'ldap']);
@@ -121,9 +122,8 @@ const DESTINATION = { ldap: ['host', 'port', 'security', 'tlsServerName', 'caCer
 
 /** Is `config` (cleaned) another destination than the stored one? Then the stored secret must not be sent there. */
 function newDestination(row, config) {
-  const was = row.config || {};
-  const text = (v) => (v == null ? '' : String(v));
-  return DESTINATION[row.kind === 'entra' ? 'entra' : 'ldap'].some((k) => text(was[k]) !== text(config[k]));
+  const of = (c) => DESTINATION[row.kind === 'entra' ? 'entra' : 'ldap'].map((k) => c[k]);
+  return !samePlace(of(row.config || {}), of(config));
 }
 
 /** The stored secret for a changed `config` of `row`; throws SECRET_AGAIN when it has to be entered again. */
