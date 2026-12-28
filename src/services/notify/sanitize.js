@@ -53,14 +53,17 @@ function quickAction(a, opts) {
 // callback: a button whose press reaches the sending plugin's notifyAction
 // hook (docs/plugins.md "Callback buttons", services/plugins/notifyActions.js)
 const CALLBACK_ID_RE = /^[a-z0-9_-]{1,32}$/;
+// the callbacks of the core itself: rejecting a plan of the assistant (assistant/plans onAck). Never one that approves —
+// a locked Android phone runs such a button without asking who presses it
+const CORE_CALLBACKS = new Set(['assistant_plan_reject']);
 
 /**
  * A callback button of a plugin push → { id, label, type: 'callback' } or
- * null. Only in a push of a plugin (`opts.plugin`), never in a core or
- * administrator message. The app answers it with an ack naming the id.
+ * null. Only in a push of a plugin (`opts.plugin`) or, from the fixed list, of
+ * the core (`opts.core`), never in an administrator message. The app answers it with an ack naming the id.
  */
 function callback(a, opts) {
-  if (!opts || typeof opts.plugin !== 'string') return null;
+  if (!opts || (typeof opts.plugin !== 'string' && !(opts.core === true && CORE_CALLBACKS.has(a.id)))) return null;
   if (typeof a.id !== 'string' || !CALLBACK_ID_RE.test(a.id)) return null;
   const label = line(a.label, LIMITS.quickActionLabel);
   if (!label) return null;
@@ -205,4 +208,4 @@ function collapseKey(v) {
   return /^[A-Za-z0-9_.:@/-]{1,120}$/.test(s) ? s : null;
 }
 
-module.exports = { line, text, title, body, data, action, facts, portalPath, pluginPath, collapseKey, CHAT_ACTIONS, CHAT_BODY_BYTES, CALLBACK_ID_RE };
+module.exports = { line, text, title, body, data, action, facts, portalPath, pluginPath, collapseKey, CHAT_ACTIONS, CHAT_BODY_BYTES, CALLBACK_ID_RE, CORE_CALLBACKS };

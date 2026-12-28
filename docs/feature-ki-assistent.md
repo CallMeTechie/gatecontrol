@@ -1,5 +1,8 @@
 # KI-Assistent, Stufe 1: Vertrag des Serverteils
 
+**Stufe 2** (Pläne vorlegen, nach Freigabe ausführen): `docs/feature-ki-assistent-plaene.md`. Solange dort alles auf „Aus“ steht, gilt
+hier jedes Wort unverändert, auch die Systemanweisung.
+
 Status: **Serverteil**, nur lesen, nach der Installation aus. Die Oberfläche (Seitenleiste, Handyansicht,
 Einstellungen) baut auf diesem Vertrag auf.
 
@@ -25,8 +28,9 @@ Code: `src/services/assistant/` (Lauf, Werkzeuge, Ersetzen, Antwort, Verlauf, Ei
   verriete die Lücke in einem bekannten Satz, dass ein Konto „Kurz“ heißt.
 - **Gespeicherte Texte gehen nie hinaus.** Meldungen, Mitteilungen und Protokolle liefern nur Art, Zeit, Zahlen und feste Fehlerkennungen, auch
   für jede künftige Art (siehe „Freitext je Werkzeug“).
-- **Netzanfragen gibt es nur an den gewählten KI-Anbieter**, für Gespräch und Modellliste. Werkzeuge fragen kein Gateway und
-  keine andere Adresse.
+- **Netzanfragen gibt es nur an den gewählten KI-Anbieter**, für Gespräch und Modellliste. Lesewerkzeuge fragen kein Gateway und
+  keine andere Adresse. Ausnahme der Stufe 2: Ein **freigegebener** Schritt eines Plans spricht über die Dienste des Portals mit dem
+  eigenen Gateway, und die Vorprüfung eines Zertifikats fragt das DNS nach der eigenen Domain.
 - **Der Lauf gehört dem Server.** Eine getrennte Live-Verbindung oder ein Seitenwechsel beendet ihn nicht.
 - **Kein stiller Wechsel.** Antwortet der gewählte Anbieter nicht oder ist das Modell verschwunden, gibt es einen
   Fehler, nie einen anderen Empfänger.

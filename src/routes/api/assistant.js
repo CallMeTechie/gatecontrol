@@ -29,6 +29,8 @@ const logger = require('../../utils/logger');
 
 const router = Router();
 router.use(requireAdminSession);
+// plans with approval: docs/feature-ki-assistent-plaene.md
+router.use('/plans', require('./assistantPlans'));
 router.use((req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
 
 const STATUS = { invalid: 400, not_found: 404, disabled: 409, ai_off: 409, no_provider: 409, no_model: 409, model_gone: 409, effort_invalid: 409, busy: 409, not_retryable: 409, rate_limit: 429, budget: 402, provider_error: 502 };
@@ -68,7 +70,7 @@ router.get('/settings', answer((req) => settings.view(lang(req))));
 router.put('/settings', answer(async (req) => { await assistant.saveSettings(body(req), { ip: req.ip }); return settings.view(lang(req)); }));
 router.get('/providers/:id/models', answer((req) => settings.models(String(req.params.id), { refresh: req.query.refresh === '1' })));
 
-const who = (req) => ({ userId: uid(req), sid: req.sessionID, lang: lang(req) });
+const who = (req) => ({ userId: uid(req), sid: req.sessionID, lang: lang(req), host: req.hostname });
 const started = (req, r) => ({ conversationId: r.conversationId, run: assistant.view(uid(req), r.runId, lang(req)) });
 
 router.post('/runs', answer(async (req) => {

@@ -71,7 +71,7 @@ describe('off after the installation', () => {
   it('says so and answers no question', async () => {
     const s = (await agent.get(A).expect(200)).body;
     assert.deepEqual([s.enabled, s.ready, s.reason, s.feature.version], [false, false, 'disabled', 1]);
-    assert.deepEqual(assistant.pageState(adminId), { enabled: false, activeRunId: null });
+    assert.deepEqual(assistant.pageState(adminId), { enabled: false, activeRunId: null, hasPlans: false });
     const r = await post(`${A}/runs`, { question: 'Hallo?' }).expect(409);
     assert.equal(r.body.code, 'disabled');
     assert.ok(r.body.error.length > 5 && !r.body.error.startsWith('assistant.'));
@@ -446,7 +446,7 @@ describe('a run goes on by itself', () => {
     const { run } = (await post(`${A}/runs`, { question: 'Und?' }).expect(202)).body;
     assert.equal(run.state, 'running');
     assert.equal((await post(`${A}/runs`, { question: 'Noch eine?' }).expect(409)).body.runId, run.id);
-    assert.deepEqual(assistant.pageState(adminId), { enabled: true, activeRunId: run.id });
+    assert.deepEqual(assistant.pageState(adminId), { enabled: true, activeRunId: run.id, hasPlans: false });
     const first = await listen(run.id, 0, 2);
     assert.deepEqual(first.slice(0, 2).map((e) => e.type), ['started', 'thinking']);
     const cur = (await agent.get(`${A}/current`).expect(200)).body.conversation;
