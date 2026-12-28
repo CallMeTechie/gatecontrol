@@ -21,12 +21,15 @@ Code: `src/services/assistant/watch/`, `src/services/assistant/plans/suggest.js`
 `GET /api/v1/assistant` hat ab dieser Version `watch` (fehlt das Feld: Server ohne Beobachtungen, alles Folgende weglassen):
 
 ```json
-"watch": { "version": 1, "enabled": true, "stopped": false, "warming": false, "open": 3, "orders": { "enabled": true, "active": 2, "max": 20 }, "flood": null }
+"watch": { "version": 1, "enabled": true, "stopped": false, "warming": false, "open": 3, "orders": { "enabled": true, "active": 2, "max": 20 }, "flood": null, "hasData": true }
 ```
 
 `enabled`: ein Bereich, die Aufträge oder der Wochenbericht sind an und der Assistent ist es auch. `warming`: Anlaufzeit nach dem Start. `flood`: `null` oder `{ since, count }`.
 `pageState()` (Seitenaufbau, `locals.assistant`) hat zusätzlich `openObservations`, solange die Überwachung an ist. Für Administratoren hat es
-immer `hasObservations: true|false`, auch bei ausgeschaltetem Assistenten (Verlauf bleibt erreichbar). `openPlans` zählt weiter **alle** offenen Pläne, auch die vorgeschlagenen.
+immer `hasWatchData: true|false`, auch bei ausgeschaltetem Assistenten oder ausgeschalteter Überwachung: Es gibt Beobachtungen, Aufträge **oder** Wochenberichte, „Freigaben“ bleibt dafür
+erreichbar. `GET /api/v1/assistant` hat dasselbe als `watch.hasData`. `openPlans` zählt weiter **alle** offenen Pläne, auch die vorgeschlagenen.
+
+**Lesen und Löschen gehen immer**, auch wenn Assistent, Überwachung, `orders` oder `report` aus sind oder der Not-Aus an ist: alle `GET`, `DELETE /orders/:id`, `DELETE /reports/:id`, `POST /orders/:id/pause`, `/done`, `/mute`, `/unmute`.
 
 Im allgemeinen Strom `/api/v1/events` gibt es `assistant_observation` mit `{ id, state }` und `assistant_order` mit `{ id, state }`.
 
@@ -48,7 +51,7 @@ Im allgemeinen Strom `/api/v1/events` gibt es `assistant_observation` mit `{ id,
 | Uhrsprung über 5 Minuten | wie ein Neustart: 15 Minuten kein Urteil, Wartezeiten beginnen neu, Zeiten in der Zukunft gelten als jetzt |
 | Quelle nicht lesbar | gilt als „unbekannt“, nie als „gelöst“ |
 | Dieselbe Sache kommt wieder | innerhalb von 7 Tagen zur alten Beobachtung (`episodes`). Ab dem dritten Mal `again: true`, dann ohne Abwarten |
-| Meldungsflut | Ab 30 verschiedenen Meldungen in 10 Minuten: `flood`. Vorschläge und KI pausieren, eine einzige gesammelte Mitteilung. Vorbei nach 10 ruhigen Minuten |
+| Meldungsflut | Ab 30 verschiedenen Meldungen (Art und Stelle) in 10 Minuten, gezählt werden dabei auch Störungen von Weiterleitungen, DNS-Filter und Funk: `flood`. Vorschläge und KI pausieren, eine einzige gesammelte Mitteilung. Vorbei nach 10 ruhigen Minuten |
 | Sicherung eingespielt | Alles „Aus“, offene Beobachtungen geschlossen (`restored`), Aufträge pausiert (`restored`), Stummschaltungen einzelner Stellen und gemerkte Ablehnungen gelöscht, weil Nummern jetzt anderes bedeuten können |
 
 ## Die Regeln
@@ -79,10 +82,10 @@ Meldungen von außen (Anmeldungen, WAF, Sperren) sind keine Quelle.
 Nur fünf Aktionen: `selftest_run`, `zigbee_check`, `backup_create`, `cert_retry`, `zigbee_channel` (`policy.SUGGESTED`). Aktion und Ziel kommen immer aus der Regel.
 
 - Voraussetzung: Bereich hier auf `suggest` **und** der Aktionsbereich aus Stufe 2 auf `ask`. Sonst nennt `planNote` den Grund.
-- Der Plan ist ein gewöhnlicher Plan aus Stufe 2 mit `trigger: "watch"`, einem Schritt und `requestedBy: { name: "KI-Assistent", self: false, assistant: true }`. Neu an **jedem** Plan ist
+- Der Plan ist ein gewöhnlicher Plan aus Stufe 2 mit `trigger: "watch"`, einem Schritt und `requestedBy: { name: "KI-Assistent", self: false, assistant: true }` (angefordert oder neu vorgelegt: der Name des Menschen, ohne `assistant`). Neu an **jedem** Plan ist
   `origin`: `null` oder `{ "observationId": "obs_…", "text": { text, spans } }` (Text, warum er vorgelegt wurde; die Beobachtung kann inzwischen gelöscht sein).
 - **Freigabe immer mit erneuter Bestätigung** (`needsConfirm: true`), auch wenn ein Mensch den Plan angefordert oder neu vorgelegt hat.
-- Höchstens `maxOpen` offene Vorschläge. Sie zählen nicht zu den 5 und 20 der Menschen, und die der Menschen nicht hierher. Das Tageslimit (`perDay`) gilt je Auslöser getrennt.
+- Höchstens `maxOpen` offene Vorschläge von selbst. Sie zählen nicht zu den 5 und 20 der Menschen, und deren Pläne nicht hierher. Das Tageslimit (`perDay`) gilt je Auslöser getrennt.
 - Löst sich das Problem, wird der offene Plan zurückgezogen: `canceled`, `result.code: "resolved"`. Ein laufender Plan läuft zu Ende.
 - Einmal abgelehnt: erst wieder, wenn etwas Neues passiert (neue Episode oder höhere Stufe). Zweimal: 30 Tage Pause für diese Aktion an dieser Stelle. Abgelaufen: kein neuer Plan von selbst. Anfordern kann ihn ein Mensch jederzeit.
 - Nach einem fertigen Plan ist die Beobachtung `done` (`plan`). Nach der Prüffrist (24 Stunden, Zigbee-Kanal 3 Tage) sieht der Server nach: Besteht das Problem noch, ist sie wieder `open`.
@@ -97,22 +100,22 @@ Fehler: `{ ok: false, code, error, … }`, `error` ist übersetzt (`assistant.wa
 |---|---|
 | `GET /observations?state=open\|done\|self\|mute&limit=50` | `{ observations: [Beobachtung], counts: { open, done, self, mute } }`, neueste zuerst |
 | `GET /observations/:id` | `{ observation }` |
-| `POST /observations/:id/done` | „Ist erledigt“. Bleibt zu, bis es weg war und wiederkommt oder schlimmer wird. Ein offener Plan wird zurückgezogen |
-| `POST /observations/:id/mute` `{ scope: "this" \| "rule" }` | „Nur diese Sache, 30 Tage“ / „Solche Beobachtungen nie“. Ein offener Plan wird zurückgezogen |
+| `POST /observations/:id/done` `{ rev }` | „Ist erledigt“. Bleibt zu, bis es weg war und wiederkommt oder schlimmer wird. Ein offener Plan wird zurückgezogen |
+| `POST /observations/:id/mute` `{ rev, scope: "this" \| "rule" }` | „Nur diese Sache, 30 Tage“ / „Solche Beobachtungen nie“. Ein offener Plan wird zurückgezogen |
 | `POST /observations/:id/unmute` | „Wieder melden“; hebt auch eine Stummschaltung der ganzen Regel auf |
-| `POST /observations/:id/plan` | Plan anfordern. **201** `{ observation, plan }` |
+| `POST /observations/:id/plan` `{ rev }` | Plan anfordern. **201** `{ observation, plan }`. Der Plan gehört dann der anfordernden Person (`requestedBy`) und zählt zu ihren offenen Plänen |
 | `POST /observations/:id/explain` | „Jetzt erneut versuchen“, nur bei `explanation.state: "retry"` oder `"failed"`. **202** `{ observation }` |
 | `GET /observations/:id/sent` | „Was wurde gesendet?“: `{ at, providerName, model, costCents, estimated, instructions, text, mapping: [ { placeholder, original } ] }` |
 | `GET /settings`, `PUT /settings` | siehe Einstellungen |
 | `POST /unmute-rule` `{ rule }` | „Solche Beobachtungen nie“ zurücknehmen. Antwort wie `GET /settings` |
 | `GET /orders` | `{ orders: [Auftrag], max }`, ohne Entwürfe |
-| `GET /orders/templates` | `{ templates: [Vorlage] }` mit den wählbaren Zielen |
-| `POST /orders` `{ template, params }` | von Hand anlegen. **201** `{ order }` |
 | `GET /orders/:id` | `{ order }`, auch ein Entwurf (nur für die Person, die gefragt hat) |
-| `POST /orders/:id/confirm` | Entwurf der KI anlegen, nur die Person, die gefragt hat. **201** |
-| `POST /orders/:id/pause`, `/resume`, `/take` | pausieren, fortsetzen, übernehmen (Mitteilungen gehen dann an mich) |
-| `DELETE /orders/:id` | löschen, auch „Verwerfen“ eines Entwurfs |
-| `GET /reports`, `GET /reports/:id` | Wochenberichte, neueste zuerst; `:id` ist `2026-W52` |
+| `POST /orders/:id/confirm` `{ digest }` | Entwurf der KI anlegen, nur die Person, die gefragt hat. **201** `{ order }`. Von Hand lässt sich kein Auftrag anlegen: Er entsteht nur aus dem Gespräch und diesem Knopf |
+| `POST /orders/:id/pause`, `/resume`, `/take` | pausieren, fortsetzen, übernehmen (Mitteilungen gehen dann an mich): `{ order }` |
+| `DELETE /orders/:id` | löschen, auch „Verwerfen“ eines Entwurfs: `{}` |
+| `GET /reports?limit=26` | `{ reports: [Wochenbericht] }`, neueste zuerst, jeder vollständig |
+| `GET /reports/:id` | `{ report }`; `:id` ist `2026-W52` |
+| `DELETE /reports/:id` | löschen: `{}` |
 
 Not-Aus und Aufheben bleiben `POST /plans/stop-all` und `POST /plans/resume` (Stufe 2). Der Knopf gilt jetzt für alles.
 
@@ -121,6 +124,8 @@ Not-Aus und Aufheben bleiben `POST /plans/stop-all` und `POST /plans/resume` (St
 | 400 | `invalid` | Eingabe falsch (`field`) |
 | 404 | `not_found` | gibt es nicht (oder ein fremder Entwurf) |
 | 409 | `closed` | passt nicht zum jetzigen Zustand (`state`) |
+| 409 | `changed` | die Beobachtung sieht nicht mehr so aus wie gezeigt (`rev` passt nicht oder fehlt); `observation` in der Antwort ist der jetzige Stand |
+| 409 | `digest` | der Entwurf ist nicht der gezeigte |
 | 409 | `stopped` / `disabled` | Not-Aus ist an / Assistent, Bereich oder Aufträge sind aus |
 | 409 | `no_plan` | es lässt sich kein Plan vorlegen; `reason` (Code eines Schritts oder aus `planNote`), `error` sagt es im Satz |
 | 409 | `plan_open` | dazu ist schon ein Plan offen (`planId`) |
@@ -132,7 +137,7 @@ Not-Aus und Aufheben bleiben `POST /plans/stop-all` und `POST /plans/resume` (St
 
 ```json
 {
-  "id": "obs_…", "rule": "gateway", "area": { "id": "gateways", "label": "Gateways" }, "state": "open", "level": 1,
+  "id": "obs_…", "rev": "3f0c…", "rule": "gateway", "area": { "id": "gateways", "label": "Gateways" }, "state": "open", "level": 1,
   "title": { "text": "…", "spans": [] }, "say": { "text": "…", "spans": [] }, "by": "rule",
   "explanation": { "state": "none", "text": null, "at": null, "nextAt": null, "reason": null },
   "evidence": [ { "text": "…", "spans": [] } ],
@@ -145,7 +150,9 @@ Not-Aus und Aufheben bleiben `POST /plans/stop-all` und `POST /plans/resume` (St
 ```
 
 - `state`: `open` offen, `done` erledigt, `self` von selbst gelöst, `mute` stumm. Wartendes (noch nicht reif) wird nicht gezeigt.
-- Texte haben die Form aus Stufe 2: `{ text, spans }` mit `value: true` für echte Werte. Als Textknoten einsetzen. Sprache der lesenden Person.
+- `rev`: Stand des Gezeigten (Zustand, Stufe, Titel, Text, Plan). Bei `done`, `mute` und `plan` mitschicken. Neue Belege allein ändern ihn nicht.
+- **Jeder Text in diesem Vertrag** ist `{ text, spans }` oder `null`, nie eine bloße Zeichenkette: `title`, `say`, `evidence[]`, `explanation.text`, `end.text`, `planNote.text`, `problem.text`, `often`, `card[]` (mit `label` dazu), `origin.text`, Titel und Sätze der Berichte.
+  `spans[].value: true` ist ein echter Wert. Als Textknoten einsetzen. Sprache der lesenden Person (eine KI-Erklärung in der Sprache des Servers). Bloße Zeichenketten sind nur feste Beschriftungen (`label`, `hint`, `area.label`) und Namen in Tabellen (`gateways[].name`).
 - `by`: `rule` („Feste Regel, ohne KI“) oder `ai` („Mit KI erklärt“, genau dann ist `explanation.state` `done`). `say` ist immer der Text der festen Regel; ist `explanation.text` da, steht er **zusätzlich** zur Verfügung und ersetzt ihn in der Anzeige.
 - `explanation.state`: `none` (keine vorgesehen), `waiting` (kommt gleich), `retry` (Anbieter antwortete nicht, neuer Versuch um `nextAt`), `done`, `failed` (kein weiterer Versuch von selbst), `blocked` (`reason`: `not_allowed`, `read_area_off`, `day_limit`, `budget`, `not_ready`, `flood`).
 - `end`: `{ code, text, by, at }` oder `null`. `code`: `plan`, `person`, `solved`, `muted`, `area_off`, `restored`, `aged` (nach 7 Tagen von selbst zu).
@@ -154,7 +161,7 @@ Not-Aus und Aufheben bleiben `POST /plans/stop-all` und `POST /plans/resume` (St
 
 ### Nachfragen im Gespräch
 
-`POST /api/v1/assistant/runs` nimmt zusätzlich `observationId`. Der Server legt der Frage den Text der Beobachtung bei, ersetzt wie ein Werkzeugergebnis und als Text von Fremden markiert.
+`POST /api/v1/assistant/runs` nimmt zusätzlich `observationId`, **nur bei der ersten Frage eines neuen Gesprächs** (zusammen mit `conversationId`: 400 `invalid`, `field: "observationId"`). Folgefragen tragen den Verlauf ohnehin mit. Der Server legt der Frage den Text der Beobachtung bei, ersetzt wie ein Werkzeugergebnis und als Text von Fremden markiert.
 Ist der Lesebereich aus Stufe 1 dafür aus (`certs` → `domains`, `gateways`/`zigbee`/`internet`/`devices` → `gateways`, `backups` → `messages`), bleibt die Beilage weg. Beobachtungen aus `devices` werden nie beigelegt.
 
 ## KI-Erklärung
@@ -181,7 +188,7 @@ Nur feste Vorlagen mit Zielen aus GateControl. Prüfen kostet nichts und braucht
 
 Dazu bei jeder Vorlage `night: true\|false` (auch in der Ruhezeit melden, Vorgabe `true`; bei `false` erst danach, wenn es dann noch gilt).
 
-- **KI:** Steht `orders` an, bekommt das Gespräch das Werkzeug `propose_order`. Es füllt die Vorlage und legt einen **Entwurf** an, sonst nichts. Der Lauf hat dann `orderId` (sonst `null`), der Schritt `propose_order` in `steps` ebenfalls. Angelegt wird mit `POST /orders/:id/confirm`. Ein neuer Entwurf im selben Gespräch ersetzt den alten. Entwürfe verfallen nach 24 Stunden.
+- **KI:** Steht `orders` an, bekommt das Gespräch das Werkzeug `propose_order`. Es füllt die Vorlage und legt einen **Entwurf** an, sonst nichts. Der Lauf hat dann `orderId` (sonst `null`), der Schritt `propose_order` in `steps` ebenfalls. Angelegt wird mit `POST /orders/:id/confirm`. Ein Entwurf ändert sich nie; ein neuer im selben Gespräch hat eine neue `id` und löscht den alten. Entwürfe verfallen nach 24 Stunden.
 - **Gesperrte Themen** prüft der Server an den Worten des Menschen, nicht nur in der Anweisung: Personen (auch Namen der Konten), Anwesenheit, Kinder und ihre Geräte, Alarm und Türen, Kameras, Inhalte (Mails, Chats, aufgerufene Seiten). Es gibt dafür auch keine Vorlage und kein Ziel.
 - **Doppelt:** gleiche Vorlage und gleiches Ziel → `exists`. Was eine feste Regel meldet (Zertifikat unter 15 Tagen, Laufwerk ab 90 %) → `covered`.
 - **Mitteilung** nur an die Person des Auftrags. Ist sie kein aktiver Administrator mehr: Auftrag `paused`, `pause: "creator"`; ein anderer kann ihn mit `take` übernehmen.
@@ -189,7 +196,7 @@ Dazu bei jeder Vorlage `night: true\|false` (auch in der Ruhezeit melden, Vorgab
 
 ```json
 {
-  "id": "order_…", "state": "active", "pause": null, "template": "gateway_away", "params": { "gateway": 3, "minutes": 60, "night": true },
+  "id": "order_…", "digest": "<64 Zeichen>", "state": "active", "pause": null, "template": "gateway_away", "params": { "gateway": 3, "minutes": 60, "night": true },
   "title": { "text": "…", "spans": [] }, "often": { "text": "…", "spans": [] },
   "card": [ { "label": "Wann?", "text": "…", "spans": [] } ],
   "cost": "none", "createdBy": { "name": "Alex Muster", "self": true }, "createdAt": "…", "expiresAt": null,
@@ -198,7 +205,7 @@ Dazu bei jeder Vorlage `night: true\|false` (auch in der Ruhezeit melden, Vorgab
 }
 ```
 
-`state`: `draft`, `active`, `paused`. `pause`: `person`, `creator`, `restored`. `problem`: `null` oder `{ code: "target_gone", text }`. Vorlagen: `{ id, label, params: [ { id, type: "number"|"time"|"choice"|"bool", min?, max?, def?, options?: [ { value, label } ] } ] }`.
+`state`: `draft`, `active`, `paused`. `pause`: `person`, `creator`, `restored`. `problem`: `null` oder `{ code: "target_gone", text }`.
 
 ## Wochenbericht
 
@@ -236,14 +243,14 @@ Mit `ai.report` schreibt die KI `say` (`by: "ai"`), höchstens zwei Sätze, und 
   "mutedRules": [ { "rule": "device", "label": "…" } ],
   "stopped": null,
   "experience": [ { "action": "backup_create", "trigger": "watch", "proposed": 3, "approved": 2, "rejected": 1, "expired": 0, "withdrawn": 0, "done": 2, "unconfirmed": 0, "failed": 0, "undone": 0, "helped": 2, "notHelped": 0 } ],
-  "offers": [ { "id": "disk", "current": 0, "suggested": 90 }, { "id": "backup_days", "current": 0, "suggested": 7 } ]
+  "offers": [ { "id": "disk", "field": "resource_disk_threshold", "current": 0, "suggested": 90 }, { "id": "backup_days", "field": "backup_reminder_days", "current": 0, "suggested": 7 } ]
 }
 ```
 
 - `internet` und `devices` haben kein `suggest`. Steht `areas[].mode` auf `suggest` und eine Aktion darin auf `off`, kommt kein Plan: Hinweis mit Knopf, der über `PUT /plans/settings` den Bereich `area` auf `ask` stellt.
 - `ai[].blocked`: `null` oder `read_area_off` (Lesebereich „Gateways“ ist aus). `quiet.from` = `quiet.to`: keine Ruhezeit.
 - `budgetCents` ist ein Teil des Monatslimits aus Stufe 1, nie zusätzlich, und höchstens so groß. `restCents`: was für eigene Fragen mindestens bleibt.
-- `offers`: Prüfungen von GateControl, die noch auf 0 stehen; gespeichert wird über die vorhandenen Benachrichtigungs-Einstellungen.
+- `offers`: Prüfungen von GateControl, die noch auf 0 stehen (leer, wenn beide an sind oder die Lizenz `email_alerts` fehlt). Gespeichert wird mit dem vorhandenen Weg `PUT /api/v1/settings/alerts`: `disk` ist das Feld `resource_disk_threshold` (0–100 %), `backup_days` ist `backup_reminder_days` (0–365 Tage).
 - Bereich auf „Aus“: offene Beobachtungen darin werden geschlossen (`area_off`), ihre Pläne zurückgezogen. Von „Auch vorschlagen“ auf „Beobachten“: nur die Pläne.
 - Wer etwas ändert, steht im Protokoll (`assistant_watch_settings_changed`, `source: "admin"`).
 
