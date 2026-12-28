@@ -5,7 +5,8 @@
 //
 //   * only the gateways of this server (their VPN address, port 22), only the GateControl SSH key, only the terminal;
 //   * only enabled administrators, and before EVERY session a fresh confirmation: the person's passkey, else the code
-//     of their 2FA app; only an account with neither confirms with its password;
+//     of their 2FA app; only an account with neither confirms with its password (services/reauth.js — a factor
+//     counts there from 24 hours after it was set up, the older one or the password until then);
 //   * one session per gateway and administrator, 30 minutes idle, at most 8 hours (the ticket's end);
 //   * every session in the activity log (gateway_ssh_started / _ended / _denied) and a notification to the
 //     administrators; recorded when the recordings drive is there (on by default);
@@ -21,17 +22,14 @@
 // over both pages), the pinned host key, the recording, the log (with the plugin as the way in). A person who is no
 // administrator only while „Gateways im Fernzugriff freigeben“ is on (the plugin checked its own rights before).
 
-const argon2 = require('argon2');
 const keys = require('./keys');
 const gw = require('./gateway');
+const reauth = require('../reauth');
 const logger = require('../../utils/logger');
 
 const OWNER = keys.OWNER;
 const IDLE_MS = 30 * 60 * 1000;
 const REAUTH_TTL_MS = 2 * 60 * 1000;
-const FAIL_MAX = 5;
-const FAIL_WINDOW_MS = 10 * 60 * 1000;
-const fails = new Map(); // userId → [ms]
 // the SSH port of a gateway (22; the tests set another one on their ssh2 server)
 function sshPort() { return Number.isInteger(module.exports._sshPort) ? module.exports._sshPort : 22; }
 
@@ -53,26 +51,7 @@ function activity(type, message, details, { ip = null, severity = 'info', source
 
 // ─── Re-authentication ─────────────────────────────────────────────────
 
-/** Which confirmation this person gives: passkey (if any) > 2FA code > password (only without both). */
-function methodsFor(userId) {
-  let passkeys = 0;
-  let available = false;
-  try {
-    const pk = require('../adminPasskeys');
-    available = pk.isAvailable();
-    passkeys = available ? pk.count(userId) : 0;
-  } catch { passkeys = 0; }
-  let totp = false;
-  try { totp = require('../adminTwoFactor').isEnabled(userId); } catch { totp = false; }
-  return { passkey: passkeys > 0, totp, password: !(passkeys > 0) && !totp };
-}
-
-function failTake(userId, now = Date.now()) {
-  const list = (fails.get(userId) || []).filter((t) => now - t < FAIL_WINDOW_MS);
-  fails.set(userId, list);
-  return list.length < FAIL_MAX;
-}
-function failAdd(userId) { const l = fails.get(userId) || []; l.push(Date.now()); fails.set(userId, l); }
+const { methodsFor } = reauth;
 
 /**
  * Step 1 of „Terminal öffnen“: what the person confirms with → { methods, passkeyOptions? }. A passkey challenge is
@@ -94,7 +73,7 @@ async function begin(session, peerId) {
   return out;
 }
 
-/** Step 2: the confirmation → true, or AccessError reauth_failed / reauth_expired / reauth_locked (logged as denied). */
+/** Step 2: the confirmation → true, or AccessError reauth_failed / _waiting / _no_method / _unavailable / _expired / _locked (logged as denied). */
 async function confirm(session, peerId, body, { ip = null } = {}) {
   const pending = session && session.gatewaySshReauth;
   if (session) delete session.gatewaySshReauth; // single use, also on failure
@@ -106,35 +85,18 @@ async function confirm(session, peerId, body, { ip = null } = {}) {
 /** The check of a confirmation of person `u` (pending: { challenge, at, peerId, userId }) → the method or AccessError. */
 async function verifyConfirmation(u, peerId, pending, body, { ip = null, via = null } = {}) {
   const deny = (code, why) => {
-    failAdd(u.id);
+    reauth.failed(u.id);
     const row = gw.gatewayRow(peerId);
     activity('gateway_ssh_denied', `SSH session on gateway "${row ? row.name : peerId}" refused for "${u.username}": ${why}${via ? ` (via plugin "${via}")` : ''}`,
       { peer_id: Number(peerId), peer_name: row ? row.name : null, user: u.username, userId: u.id, reason: why, ...(via ? { via, source: 'remote' } : {}) }, { ip, severity: 'warning' });
     return new AccessError(code, 'the confirmation failed');
   };
-  if (!failTake(u.id)) throw deny('reauth_locked', 'too many failed confirmations');
+  if (!reauth.mayTry(u.id)) throw deny('reauth_locked', 'too many failed confirmations');
   if (!pending || pending.userId !== u.id || pending.peerId !== Number(peerId) || Date.now() - pending.at > REAUTH_TTL_MS) throw new AccessError('reauth_expired', 'confirm again');
-  const b = body && typeof body === 'object' ? body : {};
-  const methods = methodsFor(u.id);
-  if (methods.passkey) {
-    if (!b.passkey || typeof b.passkey !== 'object' || !pending.challenge) throw deny('reauth_failed', 'passkey missing');
-    let res;
-    try { res = await require('../adminPasskeys').finishAuthentication({ response: b.passkey, expectedChallenge: pending.challenge }); } catch { throw deny('reauth_failed', 'passkey not verified'); }
-    if (!res || !res.user || res.user.id !== u.id) throw deny('reauth_failed', 'passkey of another account');
-    return 'passkey';
-  }
-  if (methods.totp) {
-    const code = typeof b.code === 'string' ? b.code : '';
-    if (!require('../adminTwoFactor').verifyCode(u.id, code)) throw deny('reauth_failed', '2FA code wrong');
-    return 'totp';
-  }
-  const pw = typeof b.password === 'string' ? b.password : '';
-  let ok = false;
-  // the stored hash decides, never the input: an empty password is simply verified (and fails)
-  const hash = u.password_hash && u.password_hash !== '!' ? u.password_hash : null;
-  if (hash) { try { ok = await argon2.verify(hash, pw); } catch { ok = false; } }
-  if (!ok) throw deny('reauth_failed', 'password wrong');
-  return 'password';
+  const r = await reauth.check(u, pending.challenge, body);
+  // waiting: only a passkey younger than the waiting time; no_method: a company account without a password here
+  if (!r.method) throw deny(['waiting', 'no_method', 'unavailable'].includes(r.reason) ? `reauth_${r.reason}` : 'reauth_failed', r.why);
+  return r.method;
 }
 
 // ─── Tickets ───────────────────────────────────────────────────────────
@@ -329,7 +291,7 @@ function playback(session, peerId, recordingId) {
   try { return rec.stream({ id: OWNER }, recordingId, { user: u.id }); } catch (e) { throw new AccessError((e && e.code) || 'failed', 'no playback'); }
 }
 
-function _resetForTest() { if (process.env.NODE_ENV === 'test') fails.clear(); }
+function _resetForTest() { if (process.env.NODE_ENV === 'test') reauth._resetForTest(); }
 
 module.exports = {
   _sshPort: null, sshPort, OWNER, IDLE_MS, AccessError, methodsFor, begin, confirm, open, precheck, admitTicket, mayOpen, beginTicket, confirmTicket, endShared,

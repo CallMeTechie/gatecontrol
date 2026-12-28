@@ -2781,6 +2781,9 @@ body.rdp-session-body {
 .zn-dialog-detail { margin-top: 8px; font-size: 12.5px; line-height: 1.5; color: var(--text-2); }
 .zn-dialog-body > .zn-dialog-detail:first-child { margin: 0 0 12px; }
 .zn-dialog-body > .form-hint { margin: -8px 0 12px; }
+.gcc-how { margin-top: 14px; }
+.gcc-how > .form-hint { display: block; margin-top: 8px; }
+.gcc-more { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .zn-radios { display: flex; gap: 16px; flex-wrap: wrap; }
 .zn-radio { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer; }
 .zn-domain-status { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; }

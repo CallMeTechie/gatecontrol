@@ -8,7 +8,8 @@
 //   cardState(view)        { kind, tone, key } — what the card says first: off | not_allowed | no_key | update |
 //                          pending | active | error | manual | manual_off | unreadable
 //   facts(view)            [{ key, value | valueKey, params, mono }] the rows of the card (never an address)
-//   confirmMethod(m)       'passkey' | 'totp' | 'password' — what the confirmation dialog asks for
+//   confirmMethod(m)       'passkey' | 'totp' | 'password' | 'none' — what the confirmation dialog asks for (none: an
+//                          account that has nothing to confirm with yet)
 //   usageTone(state)       tone of a gateway / agent / device in the list of the key card
 //   usageSummary(view)     „Wird verwendet von“ and the renewal's progress (counts, total, done, open, groups)
 //   errorKey(code)         i18n key of an API error code (unknown → generic)
@@ -22,7 +23,7 @@
 
   const USER_RE = /^[a-z_][a-z0-9_.-]{0,31}\$?$/i;
   const ERRORS = ['invalid', 'not_found', 'forbidden', 'not_allowed', 'no_key', 'no_rotation', 'rotation_running', 'unreadable', 'not_capable', 'image_outdated',
-    'user_required', 'switched_off', 'key_unreadable', 'no_address', 'session_open', 'limit', 'reauth_failed', 'reauth_expired', 'reauth_locked',
+    'user_required', 'switched_off', 'key_unreadable', 'no_address', 'session_open', 'limit', 'reauth_failed', 'reauth_expired', 'reauth_locked', 'reauth_waiting', 'reauth_no_method', 'reauth_unavailable',
     'rate_limited', 'not_manual', 'auth_failed', 'password_auth_off', 'host_key_unpinned', 'host_key_mismatch', 'host_key_rejected', 'unreachable',
     'timeout', 'write_failed', 'key_test_failed', 'network', 'passkey_cancelled', 'passkey_unsupported'];
   const USAGE_TONE = { confirmed: 'green', waiting: 'amber', old: 'amber', offline: 'grey', manual: 'blue', update: 'grey', line_present: 'red',
@@ -102,6 +103,7 @@
   function confirmMethod(m) {
     if (m && m.passkey) return 'passkey';
     if (m && m.totp) return 'totp';
+    if (m && m.none) return 'none';
     return 'password';
   }
 

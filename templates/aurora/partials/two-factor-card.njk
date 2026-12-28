@@ -51,9 +51,8 @@
   </div>
 
   <div class="pf-expand" id="tf-form-regenerate" hidden>
-    <label class="tf-hint" for="tf-regen-password">{{ t('two_fa.regenerate_hint') }}</label>
+    <div class="tf-hint">{{ t('two_fa.regenerate_hint') }}</div>
     <div class="pf-inline">
-      <input type="password" class="form-input pf-input" id="tf-regen-password" autocomplete="current-password" placeholder="{{ t('two_fa.password_label') }}">
       <button type="button" class="btn btn-primary pf-btn" id="tf-btn-regenerate-confirm">{{ t('two_fa.regenerate') }}</button>
       <button type="button" class="btn btn-ghost pf-btn" data-tf-cancel="tf-form-regenerate">{{ t('two_fa.cancel') }}</button>
     </div>
@@ -62,7 +61,7 @@
     <div class="tf-hint" id="tf-disable-hint">{{ t('two_fa.disable_hint') }}</div>
     <div class="pf-inline">
       <input type="password" class="form-input pf-input" id="tf-disable-password" autocomplete="current-password" placeholder="{{ t('two_fa.password_label') }}" aria-label="{{ t('two_fa.password_label') }}" aria-describedby="tf-disable-hint">
-      <input type="text" class="form-input pf-input tf-code-input" id="tf-disable-code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]*" maxlength="6" placeholder="123456" aria-label="{{ t('two_fa.code_label') }}" aria-describedby="tf-disable-hint">
+      <input type="text" class="form-input pf-input tf-code-input" id="tf-disable-code" autocomplete="one-time-code" maxlength="16" placeholder="123456" aria-label="{{ t('two_fa.code_label') }}" aria-describedby="tf-disable-hint">
       <button type="button" class="btn btn-danger pf-btn" id="tf-btn-disable-confirm">{{ t('two_fa.disable') }}</button>
       <button type="button" class="btn btn-ghost pf-btn" data-tf-cancel="tf-form-disable">{{ t('two_fa.cancel') }}</button>
     </div>

@@ -312,6 +312,35 @@ describe('the terminal of the core: re-authentication before every session', () 
     assert.deepEqual(sessions.list({ id: 'gatecontrol-remote' }, {}), []);
   });
 
+  it('a factor set up a moment ago opens no terminal: the password is asked until it counts', async () => {
+    const OTPAuth = require('otpauth');
+    const adminId = db.prepare("SELECT id FROM users WHERE username = 'admin'").get().id;
+    try {
+      // the open session alone cannot set up a factor any more …
+      assert.equal((await api('post', '/profile/2fa/setup').send({}).expect(403)).body.code, 'REAUTH_REQUIRED');
+      assert.equal((await api('post', '/profile/passkeys/register/options').send({}).expect(403)).body.code, 'REAUTH_REQUIRED');
+      // … and one that is there does not count yet
+      const secret = (await api('post', '/profile/2fa/setup').send({ password: PASSWORD }).expect(200)).body.data.secret;
+      const code = () => { db.prepare('DELETE FROM admin_totp_used').run(); return new OTPAuth.TOTP({ secret: OTPAuth.Secret.fromBase32(secret) }).generate(); };
+      await api('post', '/profile/2fa/confirm').send({ code: code() }).expect(200);
+      const m = (await api('post', `/gateways/${gw.peer.id}/ssh/reauth`).send({}).expect(200)).body.methods;
+      assert.deepEqual([m.passkey, m.totp, m.password], [false, false, true]);
+      assert.ok(Date.parse(m.waiting) > Date.now());
+      const no = await api('post', `/gateways/${gw.peer.id}/ssh/session`).send({ code: code() });
+      assert.deepEqual([no.status, no.body.code], [403, 'reauth_failed']);
+      const ok = await openSession(gw.peer.id);
+      assert.equal(ok.status, 200, JSON.stringify(ok.body));
+      sessions.endCore(OWNER, 'test');
+      db.prepare("UPDATE users SET totp_confirmed_at = datetime('now', '-25 hours') WHERE id = ?").run(adminId);
+      const later = await openSession(gw.peer.id, { code: code() });
+      assert.equal(later.status, 200, JSON.stringify(later.body));
+      sessions.endCore(OWNER, 'test');
+    } finally {
+      require('../src/services/adminTwoFactor').disable(adminId);
+      access._resetForTest();
+    }
+  });
+
   it('with 2FA the code is asked — the password no longer counts', async () => {
     const tfa = require('../src/services/adminTwoFactor');
     const OTPAuth = require('otpauth');

@@ -9,6 +9,7 @@ const { validateSplitTunnelPreset } = require('../../utils/validate');
 const { withPeers } = require('../../services/tokenPeers');
 const avatars = require('../../services/avatars');
 const { avatarWriteLimiter } = require('../../middleware/rateLimit');
+const { confirmIdentity } = require('../../middleware/confirmIdentity');
 const { avatarUpload, handlers: avatarHandlers } = require('./avatarApi');
 
 const router = Router();
@@ -74,6 +75,12 @@ function policyMessage(req, policy) {
   }).join(' · ');
 }
 
+/** A password the policy refuses: said before the person confirms (a confirmation is for one request). */
+function weakPassword(req, res, password) {
+  const policy = typeof password === 'string' && password ? users.passwordPolicyErrors(password) : [];
+  return policy.length > 0 && sendKnownError(req, res, { code: 'PASSWORD_POLICY', policy });
+}
+
 /** Map a service error to a response. Returns true when handled. */
 function sendKnownError(req, res, err) {
   if (err.message === 'User not found' || err.code === 'NOT_FOUND') {
@@ -108,7 +115,9 @@ function sendKnownError(req, res, err) {
 }
 
 /**
- * Middleware: Block token auth and require admin role
+ * Middleware: Block token auth and require admin role. What changes how an account signs in (new administrator,
+ * role, password, invitation, e-mail address, reset of 2FA / passkeys) also needs a fresh confirmation of the
+ * administrator (middleware/confirmIdentity.js).
  */
 router.use(requireAdminSession);
 
@@ -176,6 +185,12 @@ router.post('/', async (req, res) => {
     const { username, displayName, role, password, email, mustChangePassword } = req.body || {};
     if (typeof username === 'string' && username.trim().length > 100) {
       return res.status(400).json({ ok: false, error: req.t('error.users.username_too_long') });
+    }
+    // a new administrator comes with a password: not without a fresh confirmation
+    if (role === 'admin' || role === undefined) {
+      if (!password) return res.status(400).json({ ok: false, error: req.t('error.users.password_required') });
+      if (weakPassword(req, res, password)) return undefined;
+      if (!(await confirmIdentity(req, res))) return undefined;
     }
     let user;
     if (role === 'user') {
@@ -269,6 +284,9 @@ router.patch('/:id', async (req, res) => {
       return res.status(400).json({ ok: false, error: req.t('error.users.self_role') });
     }
     const before = users.getById(id);
+    const newEmail = body.email === undefined ? undefined : (body.email === null ? '' : String(body.email).trim());
+    if (before && ((body.role !== undefined && body.role !== before.role) || (newEmail !== undefined && newEmail !== (before.email || '')))
+      && !(await confirmIdentity(req, res))) return undefined;
     const user = await users.update(id, body, { actorId: req.session.userId, ip: req.ip });
     // plugins fetch the name again (hook profileChanged, docs/feature-user-profile.md)
     if (before && user && before.display_name !== user.display_name) require('../../services/profile').emitChanged(id, ['displayName']);
@@ -302,6 +320,8 @@ router.post('/:id/role', async (req, res) => {
     const { role, password, mustChangePassword } = req.body || {};
     const before = users.getById(id);
     if (!before) return res.status(404).json({ ok: false, error: req.t('error.users.not_found') });
+    if (role === 'admin' && before.role !== 'admin' && !password) return sendKnownError(req, res, { code: 'PASSWORD_REQUIRED' });
+    if (weakPassword(req, res, password) || !(await confirmIdentity(req, res))) return undefined;
     const user = await users.changeRole(id, role, { password, mustChangePassword: !!mustChangePassword, actorId: req.session.userId, ip: req.ip });
     if (before.role !== user.role) revokeSessions(req, id, 'role changed');
     res.json({ ok: true, user });
@@ -328,6 +348,7 @@ router.post('/:id/password', async (req, res) => {
     if (typeof password !== 'string' || !password) {
       return res.status(400).json({ ok: false, error: req.t('error.users.password_required') });
     }
+    if (weakPassword(req, res, password) || !(await confirmIdentity(req, res))) return undefined;
     const user = await users.setPassword(id, password, { mustChangePassword: !!mustChangePassword, actorId: req.session.userId, ip: req.ip });
     const signedOut = revokeSessions(req, id, 'password reset by admin');
     res.json({ ok: true, user, signed_out: signedOut });
@@ -431,7 +452,7 @@ router.delete('/:id/sessions', (req, res) => {
  * DELETE /api/v1/users/:id/passkeys/:pid — remove another user's passkey
  * (own passkeys: /profile, with re-authentication)
  */
-router.delete('/:id/passkeys/:pid', (req, res) => {
+router.delete('/:id/passkeys/:pid', async (req, res) => {
   const id = parseId(req);
   if (!id || !users.getById(id)) return res.status(404).json({ ok: false, error: req.t('error.users.not_found') });
   if (id === req.session.userId) {
@@ -440,6 +461,7 @@ router.delete('/:id/passkeys/:pid', (req, res) => {
   const pid = Number.parseInt(req.params.pid, 10);
   const passkeys = require('../../services/adminPasskeys');
   try {
+    if (passkeys.list(id).some((p) => p.id === pid) && !(await confirmIdentity(req, res))) return undefined;
     passkeys.remove(id, pid, req.ip);
     res.json({ ok: true, passkeys: passkeys.list(id) });
   } catch (err) {
@@ -460,6 +482,8 @@ router.post('/:id/invite', async (req, res) => {
     const id = parseId(req);
     const user = id && users.getById(id);
     if (!user) return res.status(404).json({ ok: false, error: req.t('error.users.not_found') });
+    // the link sets a password for this account
+    if (!(await confirmIdentity(req, res))) return undefined;
     const invites = require('../../services/userInvites');
     const { token, expiresAt } = invites.create(id, { actorId: req.session.userId, ip: req.ip });
     const config = require('../../../config/default');
@@ -750,7 +774,7 @@ router.put('/:id/toggle', (req, res) => {
  * DELETE /api/v1/users/:id/2fa — Reset another user's two-factor login
  * (so nobody locks themselves out). Own account: use the profile "disable".
  */
-router.delete('/:id/2fa', (req, res) => {
+router.delete('/:id/2fa', async (req, res) => {
   try {
     const id = parseId(req);
     if (id === req.session.userId) {
@@ -760,6 +784,7 @@ router.delete('/:id/2fa', (req, res) => {
     if (!user) {
       return res.status(404).json({ ok: false, error: req.t('error.users.not_found') });
     }
+    if (!(await confirmIdentity(req, res))) return undefined;
     require('../../services/adminTwoFactor').resetByAdmin(id, req.session.userId, req.ip);
     res.json({ ok: true, user: users.getById(id) });
   } catch (err) {

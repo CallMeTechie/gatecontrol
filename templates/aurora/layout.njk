@@ -153,6 +153,9 @@
         'peers.gateway_env_download', 'peers.owner.bulk_done', 'peers.owner.none', 'profile.pw_all_required',
         'profile.pw_change_failed', 'profile.pw_changed', 'profile.pw_mismatch', 'profile.pw_too_short',
         'profile.save_failed', 'profile.saved', 'profile.session_since', 'profile.check_2fa_codes',
+        'confirm.title', 'confirm.text', 'confirm.password', 'confirm.code', 'confirm.passkey', 'confirm.ok',
+        'confirm.use_password', 'confirm.use_code', 'confirm.use_passkey', 'confirm.waiting', 'confirm.passkey_cancelled',
+        'confirm.err.failed', 'confirm.err.signin',
         'profile.check_2fa_on', 'passkey.status_count', 'passkey.status_none', 'two_fa.status_on', 'two_fa.status_off',
         'settings.autosave.clear_secret_confirm', 'settings.backup_failed',
         'settings.portal.switch_title', 'settings.restore_confirm',
@@ -670,6 +673,7 @@
 </script>
 <script src="/js/session-guard.js?v={{ appVersion }}"></script>
 <script src="/js/gc-dialog.js?v={{ appVersion }}"></script>
+<script src="/js/account-confirm.js?v={{ appVersion }}"></script>
 <script src="/js/app.js?v={{ appVersion }}"></script>
 <script src="/js/command-palette.js?v={{ appVersion }}"></script>
 {% if user and user.role == 'admin' %}<script src="/js/events.js?v={{ appVersion }}"></script>{% endif %}

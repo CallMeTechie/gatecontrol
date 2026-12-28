@@ -62,6 +62,19 @@ const passkeyManageLimiter = rateLimit({
   },
 });
 
+// „Bist du es?“ before a change of the sign-in (POST /api/v1/profile/confirm/*), per person: anti-noise only, five wrong
+// confirmations lock on their own (services/reauth.js). Two requests per confirmation.
+const confirmLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 120,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => `confirm:${(req.session && req.session.userId) || ipKeyGenerator(req.ip)}`,
+  handler: (req, res) => {
+    res.status(429).json({ ok: false, error: req.t('error.rate_limit.login') });
+  },
+});
+
 // „Fernwartung per SSH“ (routes/api/gatewaySsh.js): confirmation, session, the manual way — per person; the
 // confirmation itself also locks after 5 failures (services/gatewaySsh/access.js)
 const gatewaySshLimiter = rateLimit({
@@ -518,7 +531,7 @@ const sessionLocalsLimiter = rateLimit({
   },
 });
 
-module.exports = { sessionLocalsLimiter, pluginApiLimiter, pluginPageLimiter, pluginCatalogLimiter, pluginCatalogRefreshLimiter, loginLimiter, twoFactorSetupLimiter, passkeyLoginLimiter, passkeyManageLimiter, gatewaySshLimiter, apiLimiter, routeAuthLoginLimiter, routeAuthCodeLimiter, uploadLimiter, hostnameReportLimiter, gatewayApiLimiter, gatewayCacheLimiter, gatewayBulkLimiter, gatewayBudget, gatewayAuthLimiter, gatewayPairLimiter, clientEnrollLimiter, shareRedeemLimiter,
+module.exports = { sessionLocalsLimiter, pluginApiLimiter, pluginPageLimiter, pluginCatalogLimiter, pluginCatalogRefreshLimiter, loginLimiter, twoFactorSetupLimiter, passkeyLoginLimiter, passkeyManageLimiter, confirmLimiter, gatewaySshLimiter, apiLimiter, routeAuthLoginLimiter, routeAuthCodeLimiter, uploadLimiter, hostnameReportLimiter, gatewayApiLimiter, gatewayCacheLimiter, gatewayBulkLimiter, gatewayBudget, gatewayAuthLimiter, gatewayPairLimiter, clientEnrollLimiter, shareRedeemLimiter,
   eventStreamLimiter, portalApiLimiter, portalPageLimiter, portalPinLimiter, portalLinkLimiter, portalPinSetLimiter, homeNetworkLimiter, serviceOpenLimiter, routeAppRedeemLimiter,
   pushStreamLimiter, pushTestLimiter, notifySendLimiter, integrationAuthLimiter, integrationLimiter };
 

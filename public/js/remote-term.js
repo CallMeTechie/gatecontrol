@@ -200,6 +200,11 @@
         method = j.methods && j.methods.passkey ? 'passkey' : (j.methods && j.methods.totp ? 'totp' : 'password');
         opts = j.passkeyOptions || null;
         how.textContent = '';
+        // a factor set up less than a day ago does not count yet; an account without any way to confirm stops here
+        var hint = j.methods && j.methods.waiting
+          ? T('confirm_waiting').replace('{{time}}', new Date(j.methods.waiting).toLocaleString(document.documentElement.lang || undefined, { dateStyle: 'short', timeStyle: 'short' }))
+          : (method === 'password' ? T('confirm_password_hint') : '');
+        if (j.methods && j.methods.none) { showErr('reauth_no_method'); return; }
         var p = document.createElement('p');
         p.className = 'rdp-em-text';
         p.textContent = T('confirm_' + method);
@@ -214,7 +219,7 @@
           else { input.type = 'password'; input.autocomplete = 'current-password'; input.maxLength = 256; }
           input.addEventListener('keydown', function (ev) { if (ev.key === 'Enter') { ev.preventDefault(); go(); } });
           how.appendChild(input);
-          if (method === 'password') { var h = document.createElement('p'); h.className = 'rterm-confirm-hint'; h.textContent = T('confirm_password_hint'); how.appendChild(h); }
+          if (hint) { var h = document.createElement('p'); h.className = 'rterm-confirm-hint'; h.textContent = hint; how.appendChild(h); }
           input.focus();
         } else ok.focus();
         ok.disabled = false;

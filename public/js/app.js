@@ -62,6 +62,19 @@ async function apiError(res) {
   return new Error(`API error: ${res.status}`);
 }
 
+// A change of the sign-in (2FA, passkeys, passwords of others …) needs a fresh confirmation: the server says
+// REAUTH_REQUIRED, account-confirm.js asks, the same request goes out once more with the token.
+async function fetchConfirmed(url, init) {
+  const res = await fetch(url, init);
+  if (res.status !== 403 || !window.GCConfirm) return res;
+  let body = null;
+  try { body = await res.clone().json(); } catch { return res; }
+  if (!body || body.code !== 'REAUTH_REQUIRED') return res;
+  const token = await window.GCConfirm.ask();
+  if (!token) return res;
+  return fetch(url, { ...init, headers: { ...init.headers, 'X-CSRF-Token': window.GC.csrfToken, 'X-GC-Confirm': token } });
+}
+
 window.api = {
   async get(url) {
     url = apiUrl(url);
@@ -74,7 +87,7 @@ window.api = {
 
   async post(url, data) {
     url = apiUrl(url);
-    const res = await fetch(url, {
+    const res = await fetchConfirmed(url, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -99,7 +112,7 @@ window.api = {
 
   async put(url, data) {
     url = apiUrl(url);
-    const res = await fetch(url, {
+    const res = await fetchConfirmed(url, {
       method: 'PUT',
       headers: {
         'Content-Type': 'application/json',
@@ -123,7 +136,7 @@ window.api = {
 
   async patch(url, data) {
     url = apiUrl(url);
-    const res = await fetch(url, {
+    const res = await fetchConfirmed(url, {
       method: 'PATCH',
       headers: {
         'Content-Type': 'application/json',
@@ -147,7 +160,7 @@ window.api = {
 
   async del(url) {
     url = apiUrl(url);
-    const res = await fetch(url, {
+    const res = await fetchConfirmed(url, {
       method: 'DELETE',
       headers: {
         'Accept': 'application/json',

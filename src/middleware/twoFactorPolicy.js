@@ -14,7 +14,7 @@ const { getDb } = require('../db/connection');
 const SETUP_REDIRECT = '/profile?setup2fa=1';
 
 const ALLOWED_PAGE = /^\/(profile|logout)\/?$/;
-const ALLOWED_API = /^\/api\/v1\/(profile\/(2fa|passkeys)(\/|$)|settings\/(profile|language|password)\/?$|ping\/?$|events\/?$)/;
+const ALLOWED_API = /^\/api\/v1\/(profile\/(2fa|passkeys|confirm)(\/|$)|settings\/(profile|language|password)\/?$|ping\/?$|events\/?$)/;
 
 function isRequired() {
   return settings.get('security.require_2fa', 'false') === 'true';

@@ -485,7 +485,7 @@ describe('portal PIN management', () => {
 
   it('the invitation can set the PIN (optional step)', async () => {
     const id = await makeUser('pin-invitee', { displayName: 'Ivo Invite' });
-    const inv = await agent.post(`/api/v1/users/${id}/invite`).set('X-CSRF-Token', csrf).send({}).expect(201);
+    const inv = await agent.post(`/api/v1/users/${id}/invite`).set('X-CSRF-Token', csrf).send({ confirm: { password: 'TestPass123!' } }).expect(201);
     const path = inv.body.link.replace(/^https?:\/\/[^/]+/, '');
     const a = supertest.agent(app);
     const page = await a.get(path).expect(200);

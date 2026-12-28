@@ -199,6 +199,7 @@ async function finishRegistration(userId, { response, expectedChallenge, name, i
   activity.log('passkey_added', `Passkey "${finalName}" added for user "${user.username}"`, {
     source: 'admin', ipAddress: ip, severity: 'info', details: { userId, passkeyId: Number(id) },
   });
+  require('./loginFactors').tellPerson(userId, 'passkey_added');
   logger.info({ userId, passkeyId: Number(id) }, 'Passkey added');
   return publicRow(getDb().prepare('SELECT * FROM admin_passkeys WHERE id = ?').get(id));
 }
@@ -218,6 +219,7 @@ function remove(userId, passkeyId, ip) {
   activity.log('passkey_removed', `Passkey "${row.name}" removed for user "${user ? user.username : userId}"`, {
     source: 'admin', ipAddress: ip, severity: 'warning', details: { userId, passkeyId: row.id },
   });
+  require('./loginFactors').tellPerson(userId, 'passkey_removed');
   logger.info({ userId, passkeyId: row.id }, 'Passkey removed');
 }
 

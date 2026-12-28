@@ -42,7 +42,8 @@ leaves the safe**:
 5. **Administrators only, with a confirmation.** Before **every** session you
    confirm once more: with your **passkey**, otherwise with the code of your
    **2FA app**. (Without a passkey and without 2FA you confirm with your
-   password – better set up one of the two.)
+   password – better set up one of the two.) A new passkey or new 2FA counts
+   here only **24 hours** after it was set up; until then you confirm as before.
 6. **Everything is logged.** Every session is in the activity log (“SSH session
    on gateway … started/ended”), every administrator gets a notification. With
    a recordings drive set up, the session is recorded (screen output only, no
@@ -206,7 +207,7 @@ example in your password manager).
 | Error “openssh-server is missing” | Proxmox LXC: `apt-get install openssh-server`. |
 | Terminal: “host key does not match” | Was the Pi reinstalled? Then it reports its new host key itself in its next heartbeat and it works again. Otherwise: do not connect – this can be an attack. |
 | Terminal: “sign-in refused” | Check the status on the gateway page (did the key arrive?). Docker/Synology: is the line in the right account? |
-| “The confirmation did not work” | Passkey or 2FA code once more; after five failed attempts wait ten minutes. |
+| “The confirmation did not work” | Passkey or 2FA code once more; after five failed attempts wait ten minutes. A passkey counts only 24 hours after it was set up. |
 | “Without recording” | No recordings drive is set up. The session runs anyway and is logged. |
 
 On the Pi you can look:

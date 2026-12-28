@@ -226,6 +226,10 @@
     const start = () => U.api('POST', url(g.peer_id, '/reauth'), {}).then((j) => {
       method = K.confirmMethod(j.methods);
       opts = j.passkeyOptions || null;
+      // a factor set up less than a day ago does not count yet (services/reauth.js)
+      const waiting = j.methods && j.methods.waiting
+        ? h('p', { class: 'gwe-d gwe-muted', text: t('gwp.ssh.dlg_waiting', { time: new Date(j.methods.waiting).toLocaleString(document.documentElement.lang || undefined, { dateStyle: 'short', timeStyle: 'short' }) }) }) : null;
+      if (method === 'none') { how.replaceChildren(...[waiting].filter(Boolean)); U.showErr(err, t(K.errorKey('reauth_no_method'))); return; }
       if (method === 'passkey') {
         how.replaceChildren(h('p', { class: 'gwe-d', text: t('gwp.ssh.dlg_passkey') }));
         input = null;
@@ -234,8 +238,8 @@
         input = h('input', method === 'totp'
           ? { type: 'text', id, class: 'form-input gwssh-code', inputmode: 'numeric', autocomplete: 'one-time-code', maxLength: 6, placeholder: '123456' }
           : { type: 'password', id, class: 'form-input', autocomplete: 'current-password', maxLength: 256 });
-        how.replaceChildren(h('label', { class: 'form-label', for: id, text: t(method === 'totp' ? 'gwp.ssh.dlg_totp' : 'gwp.ssh.dlg_password') }), input,
-          method === 'password' ? h('p', { class: 'gwe-d gwe-muted', text: t('gwp.ssh.dlg_password_hint') }) : null);
+        how.replaceChildren(...[h('label', { class: 'form-label', for: id, text: t(method === 'totp' ? 'gwp.ssh.dlg_totp' : 'gwp.ssh.dlg_password') }), input,
+          waiting || (method === 'password' ? h('p', { class: 'gwe-d gwe-muted', text: t('gwp.ssh.dlg_password_hint') }) : null)].filter(Boolean));
         input.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); go(); } });
         input.focus();
       }

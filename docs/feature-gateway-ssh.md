@@ -104,7 +104,8 @@ jede Verbindung des Terminals durch den Tunnel. Teil des Config-Hash (`features`
    Herausforderung liegt in der Browser-Sitzung (einmalig, 2 Minuten, an Gateway und Person gebunden).
 2. `POST /api/v1/gateways/:id/ssh/session` mit `passkey` (WebAuthn-Antwort, `userVerification: required`, muss zum
    angemeldeten Konto gehören) **oder** `code` (TOTP, Wiederholschutz) **oder** – nur ohne Passkey und ohne 2FA –
-   `password`. Fehlversuche: `gateway_ssh_denied`, nach 5 in 10 Minuten gesperrt.
+   `password`. Ein Faktor zählt erst 24 Stunden nach dem Einrichten (`services/reauth.js`,
+   `methods.waiting`). Fehlversuche: `gateway_ssh_denied`, nach 5 in 10 Minuten gesperrt.
 3. Kern-Ticket (`sessions.createCore`): Ziel VPN-Adresse:22, Benutzer `gcadmin` (bzw. das hinterlegte Konto auf
    Docker/Synology), Aufzeichnung an, wenn das Laufwerk da ist (abwählbar). Nur Browser (`claimApp` lehnt ab).
 4. Die vorhandene Terminal-Seite `/remote/session/<ref>` (xterm.js, `gc-term.v1`) mit Kopfzeile

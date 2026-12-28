@@ -12,6 +12,8 @@ const settings = require('../../../services/settings');
 const activity = require('../../../services/activity');
 const config = require('../../../../config/default');
 const logger = require('../../../utils/logger');
+const reauth = require('../../../services/reauth');
+const { confirmIdentity, refuse } = require('../../../middleware/confirmIdentity');
 
 const router = Router();
 
@@ -30,7 +32,8 @@ router.get('/profile', (req, res) => {
 });
 
 /**
- * PUT /api/settings/profile — Update current user profile
+ * PUT /api/settings/profile — Update current user profile. Another e-mail address needs a fresh confirmation
+ * (middleware/confirmIdentity.js).
  */
 router.put('/profile', async (req, res) => {
   try {
@@ -40,6 +43,9 @@ router.put('/profile', async (req, res) => {
     if (language && !config.i18n.availableLanguages.includes(language)) {
       return res.status(400).json({ ok: false, error: req.t('error.settings.language_unsupported') });
     }
+
+    const mine = settings.getUserProfile(req.session.userId);
+    if (mine && email != null && String(email).trim() !== (mine.email || '') && !(await confirmIdentity(req, res))) return undefined;
 
     const profile = settings.updateUserProfile(req.session.userId, {
       display_name, email, language,
@@ -86,8 +92,12 @@ router.put('/password', async (req, res) => {
     const user = db.prepare('SELECT * FROM users WHERE id = ?').get(req.session.userId);
     if (!user) return res.status(404).json({ ok: false, error: req.t('error.settings.user_not_found') });
 
-    const valid = await argon2.verify(user.password_hash, current_password);
+    // wrong passwords count with every other confirmation (services/reauth.js)
+    if (!reauth.mayTry(user.id)) return refuse(req, res, { code: 'locked', why: 'too many failed confirmations' });
+    let valid = false;
+    try { valid = await argon2.verify(user.password_hash, current_password); } catch { valid = false; }
     if (!valid) {
+      reauth.failed(user.id);
       return res.status(400).json({ ok: false, error: req.t('error.settings.password_incorrect') });
     }
 

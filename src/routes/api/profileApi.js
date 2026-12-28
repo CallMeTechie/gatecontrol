@@ -12,6 +12,8 @@
  *   GET    …/profile                       { ok, user, palette, profile }   (user/palette: picture and colour as before)
  *   PATCH  …/profile                       { displayName?, firstName?, lastName?, about?, birthday?, email?, language?,
  *                                            timezone?, visibility?, recognition? } → { ok, profile }
+ *                                          web session: another email needs `confirm: { password | code }`, else
+ *                                          403 REAUTH_REQUIRED { methods } (middleware/confirmIdentity.js)
  *   POST   …/profile/phones                { kind, number, visibility?, useForRecognition? } → { ok, phone, profile }
  *   PATCH  …/profile/phones/:id            { kind?, number?, visibility?, useForRecognition? } → { ok, phone, profile }
  *   DELETE …/profile/phones/:id            → { ok, profile }
@@ -95,9 +97,10 @@ async function refreshOwn(userId) {
 
 /**
  * Handlers for one way of naming the person: `userIdOf(req)` (the caller's guard made sure there is one), `opts(req)`
- * the { ip, source, actorId } of the activity log.
+ * the { ip, source, actorId } of the activity log. `confirmEmail(req, res)` → Promise<boolean>: asked before the main
+ * e-mail address changes (web session: middleware/confirmIdentity.js); without it nothing is asked (the apps).
  */
-function handlers(userIdOf, opts) {
+function handlers(userIdOf, opts, { confirmEmail } = {}) {
   const ctx = (req) => ({ ...opts(req), lang: req.language === 'en' ? 'en' : 'de' });
   const view = (req) => profile.ownView(userIdOf(req));
   return {
@@ -111,8 +114,13 @@ function handlers(userIdOf, opts) {
         return res.json({ ok: true, ...look, profile: profile.ownView(uid) });
       } catch (err) { return sendError(req, res, err, 'read'); }
     },
-    patch(req, res) {
-      try { return res.json({ ok: true, profile: profile.update(userIdOf(req), body(req), ctx(req)) }); } catch (err) { return sendError(req, res, err, 'update'); }
+    async patch(req, res) {
+      try {
+        const { confirm: _confirm, ...patch } = body(req);
+        if (confirmEmail && patch.email !== undefined && String(patch.email || '').trim() !== (profile.ownView(userIdOf(req)).email || '')
+          && !(await confirmEmail(req, res))) return undefined;
+        return res.json({ ok: true, profile: profile.update(userIdOf(req), patch, ctx(req)) });
+      } catch (err) { return sendError(req, res, err, 'update'); }
     },
     addPhone(req, res) {
       try {
