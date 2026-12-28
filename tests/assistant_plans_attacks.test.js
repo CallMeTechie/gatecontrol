@@ -254,6 +254,25 @@ describe('„Ein Plan wartet“', () => {
     const { safePlanLink } = require('../src/middleware/auth');
     assert.equal(safePlanLink(`/approvals?plan=${id}`), `/approvals?plan=${id}`);
     for (const bad of [`/approvals?plan=${id}&x=1`, `//boese.example/approvals?plan=${id}`, [`/approvals?plan=${id}`], '/approvals']) assert.equal(safePlanLink(bad), null);
+    const low = `/approvals?plan=plan_${'0'.repeat(23)}7`;
+    assert.equal(safePlanLink(low), low, 'leading zeros stay');
+    // nothing of a request chooses the way: other hosts in every spelling, line breaks, lists, other pages
+    const evil = ['//boese.example', '/\\boese.example', '\\\\boese.example', '/%2Fboese.example', '/%5Cboese.example', '%2F%2Fboese.example', 'https://boese.example', 'https:boese.example', 'HTTPS://boese.example/portal', 'javascript:alert(1)',
+      '/\t/boese.example', '/\n/boese.example', `/approvals?plan=${id}\r\nLocation: https://boese.example`, `/approvals?plan=${id}\n`, ` /approvals?plan=${id}`, `/approvals?plan=${id}%0d%0a`, `/approvals/?plan=${id}`, `/approvals?plan=${id}#//boese.example`, `/approvals?plan=${id}&next=//boese.example`,
+      `/approvals//boese.example?plan=${id}`, '/approvals', '/settings', '/portal//boese.example/../..', '/portalboese'];
+    for (const e of evil) {
+      assert.equal(safePlanLink(e), null, JSON.stringify(e));
+      const to = (await w.me.get(`/login?returnTo=${encodeURIComponent(e)}`).expect(302)).headers.location;
+      assert.ok(to === '/' || /^\/portal(?:[/?#]|$)/.test(to), `${JSON.stringify(e)} → ${to}`);
+      assert.equal(new URL(to, 'http://localhost:3000').origin, 'http://localhost:3000');
+      // and through the form of the login
+      const a = supertest.agent(w.app);
+      const page = await a.get(`/login?returnTo=${encodeURIComponent(e)}`).expect(200);
+      assert.ok(!/name="returnTo"[^>]*value="[^"]*boese/.test(page.text) || e.startsWith('/portal//'), JSON.stringify(e));
+      const after = (await a.post('/login').type('form').send({ username: 'admin', password: 'TestPass123!', returnTo: e, _csrf: page.text.match(/name="_csrf"\s+value="([^"]+)"/)[1] }).expect(302)).headers.location;
+      assert.ok(after === '/dashboard' || /^\/portal(?:[/?#]|$)/.test(after), `${JSON.stringify(e)} → ${after}`);
+    }
+    for (const twice of ['returnTo[]=//boese.example', `returnTo=/portal&returnTo=//boese.example`]) assert.equal((await w.me.get(`/login?${twice}`).expect(302)).headers.location, '/');
     // signed in already: straight there
     assert.equal((await w.me.get(`/login?returnTo=${encodeURIComponent(`/approvals?plan=${id}`)}`).expect(302)).headers.location, `/approvals?plan=${id}`);
   });

@@ -160,11 +160,13 @@ function safeGatewayLink(v) {
 }
 
 // „Ansehen“ on a plan of the assistant that waits (docs/feature-ki-assistent-plaene.md): the page „Freigaben“ with
-// that plan. Rebuilt from the id; anything else → null.
-const PLAN_LINK_RE = /^\/approvals\?plan=plan_([0-9a-f]{24})$/;
+// that plan. Exactly this one path and an id of the right form; the target is put together anew from fixed parts and
+// the id read as two numbers, so no character of the request gets into it. Anything else → null.
+const PLAN_LINK_RE = /^\/approvals\?plan=plan_([0-9a-f]{12})([0-9a-f]{12})$/;
+const hex12 = (s) => Number.parseInt(s, 16).toString(16).padStart(12, '0');
 function safePlanLink(v) {
   const m = typeof v === 'string' ? PLAN_LINK_RE.exec(v) : null;
-  return m ? `/approvals?plan=plan_${m[1]}` : null;
+  return m ? `/approvals?plan=plan_${hex12(m[1])}${hex12(m[2])}` : null;
 }
 
 // Paths below /api/v1 that a session WITHOUT the admin role may still use:
@@ -229,7 +231,11 @@ function requireAdminSession(req, res, next) {
 function guestOnly(req, res, next) {
   if (req.session && req.session.userId) {
     const returnTo = req.query && req.query.returnTo;
-    return res.redirect(safeReturnTo(returnTo) || safePlanLink(returnTo) || '/');
+    const plan = safePlanLink(returnTo);
+    if (plan) return res.redirect(plan);
+    // the portal: the fixed prefix and what follows it in the checked path
+    const portal = safeReturnTo(returnTo);
+    return res.redirect(portal ? '/portal' + portal.slice('/portal'.length) : '/');
   }
   return next();
 }

@@ -456,7 +456,7 @@ describe('what if', () => {
     setRoute(1);
     const r = await w.me.post(`${w.P}/${p.id}/undo`, { digest: p.digest }).expect(409);
     assert.deepEqual([r.body.code, r.body.n], ['undo_changed', 2]);
-    assert.ok(w.kid().deny.includes('video.example.com'), 'nothing was taken back');
+    assert.deepEqual(w.kid().deny, ['alt.example.net', 'neu.example.org', 'video.example.com'], 'nothing was taken back');
     setRoute(0);
     await w.me.post(`${w.P}/${p.id}/undo`, { digest: p.digest }).expect(202);
     await w.rest(p.id);
