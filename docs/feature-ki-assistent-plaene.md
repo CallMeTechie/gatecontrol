@@ -72,10 +72,10 @@ Alle Administratoren sehen dieselben Pläne. `conversationId` steht nur für die
 | `POST /:id/reject` | ablehnen, nur aus `open` |
 | `POST /:id/stop` | „Nach diesem Schritt anhalten“, nur aus `running` |
 | `POST /:id/undo` `{ digest, confirmation? }` | alle erledigten Schritte mit Rücknahme zurücknehmen, der letzte zuerst. **202** |
-| `POST /:id/renew` | „Als neuen Plan vorlegen“ / „Neuen Plan machen“: dieselben noch nicht erledigten Schritte mit frisch gelesenen Werten, ohne KI. **201** `{ plan }` |
+| `POST /:id/renew` `{ replace? }` | „Als neuen Plan vorlegen“ / „Neuen Plan machen“: dieselben noch nicht erledigten Schritte mit frisch gelesenen Werten, ohne KI. **201** `{ plan }`. Ist im selben Gespräch ein anderer Plan offen: 409 `would_replace`, erst mit `replace: true` tritt der neue an seine Stelle |
 | `GET /:id/events?after=N` | Fortschritt (Server-Sent Events) |
 | `GET /settings`, `PUT /settings` | siehe Einstellungen |
-| `POST /stop-all` | Not-Aus, ohne Bestätigung |
+| `POST /stop-all` | Not-Aus, ohne Bestätigung. Antwort wie `GET /settings`, dazu `calledOff` (Zahl abgesagter Kanalwechsel). Ist `planned` darin nicht leer, ließ sich etwas **nicht** absagen: deutlich zeigen |
 | `POST /resume/confirm`, `POST /resume` `{ confirmation }` | Änderungen wieder erlauben, **immer** mit Bestätigung. Antwort beider wie `GET /settings` bzw. `{ methods, passkeyOptions? }` |
 
 | HTTP | `code` | Bedeutung |
@@ -85,6 +85,7 @@ Alle Administratoren sehen dieselben Pläne. `conversationId` steht nur für die
 | 403 | `confirm_failed` | Passkey, Code oder Passwort falsch. Neu beginnen |
 | 409 | `confirm_expired` | Bestätigung abgelaufen, schon benutzt oder für etwas anderes. Neu beginnen |
 | 429 | `confirm_locked` | zu viele Fehlversuche (5 in 10 Minuten) |
+| 409 | `confirm_unavailable` | das Konto hat weder Passkey noch 2FA noch ein Passwort (etwa nur Firmenanmeldung): erst einen Passkey einrichten |
 | 404 | `not_found` | Plan gibt es nicht |
 | 409 | `closed` | schon entschieden, `state`, `by` und `at` sagen, von wem und wann |
 | 409 | `expired` | abgelaufen |
@@ -96,6 +97,7 @@ Alle Administratoren sehen dieselben Pläne. `conversationId` steht nur für die
 | 409 | `undo_changed` | jemand hat die Stelle seitdem geändert (`n`); es wurde nichts zurückgenommen |
 | 409 | `undo_none` | nichts (mehr) zurückzunehmen |
 | 409 | `not_renewable` | der Plan ist noch offen, läuft, ist vollständig erledigt oder wurde schon neu vorgelegt (`renewedAs`) |
+| 409 | `would_replace` | im selben Gespräch ist ein anderer Plan offen (`planId`) |
 | 409 | `not_possible` | ein Schritt lässt sich jetzt nicht vorlegen: `n`, `reason` (Code eines Schritts), `error` sagt es im Satz |
 
 ### Erneute Bestätigung
@@ -134,7 +136,7 @@ zählen gemeinsam mit denen der SSH-Fernwartung. Zur Sitzung der Bitte speichert
     "title": { "text": "Im DNS-Profil „Kinder“ eine Seite sperren: video.example.com", "spans": [ { "text": "Im DNS-Profil „" }, { "text": "Kinder", "value": true }, { "text": "…" } ] },
     "before": { "…": "wie title" }, "after": { "…": "…" }, "note": { "…": "…" },
     "warnings": [ { "code": "assistant_value", "text": "…", "spans": [] } ],
-    "state": "waiting", "result": null, "approvedBy": null, "startedAt": null, "endedAt": null
+    "state": "waiting", "result": null, "confirmed": null, "approvedBy": null, "startedAt": null, "endedAt": null
   } ]
 }
 ```
@@ -148,18 +150,20 @@ zählen gemeinsam mit denen der SSH-Fernwartung. Zur Sitzung der Bitte speichert
 - `replacedBy`: der Plan, der diesen offenen Plan im Gespräch ersetzt hat. `renewedAs`: der Plan, der aus diesem über `renew` entstand; dessen `renewedFrom` zeigt zurück.
 - `steps[].result`: was nach dem Schritt gilt oder warum er nicht ging, `null` solange er nicht lief.
 - `decision`: `{ kind: "approved" | "rejected", by: "Kim Muster", at, via: "portal" | "notification" }`.
-- `tainted: true`: Der Assistent hatte im Gespräch Text gelesen, den andere geschrieben haben (etwa Gerätenamen). Text:
-  `assistant.plan.tainted`. In Stufe 2 ein Hinweis, in Stufe 4 eine Sperre.
-- `warnings[].code`: `assistant_value` (diesen Wert hat der Assistent vorgeschlagen, er stammt weder vom Menschen noch aus GateControl),
-  `public` (Route ist aus dem Internet erreichbar), `tcp`, `page_all`, `home_too`, `vpn_too`, `offline`, `repair` (Zigbee), `backup_drop`, `backup_drops`. Unbekannte Codes einfach mit ihrem Text zeigen.
-- `result` (nach dem Ende, sonst `null`): `{ code, title, text, help }`. `title` ist immer da; `text` ist der Satz des Schritts, an dem es hing, `help` sagt, was hilft, beide können `null` sein. `code` ist `done`, `partly`, `undone`, `failed`, `changed`, `attention`, `interrupted`
+- `tainted: true`: den großen Hinweis zeigen (`assistant.plan.tainted`). Der Assistent hatte im Gespräch Text gelesen, den andere geschrieben haben, **und** ein
+  Schritt trägt `target_not_named` oder `assistant_value`. Intern speichert der Server strenger, ob überhaupt fremder Text gelesen wurde (Teil der Prüfsumme, Sperre für Stufe 4).
+- `steps[].confirmed`: `true` = nachgeprüft, `false` = ausgeführt, die Bestätigung steht noch aus (Zertifikat noch nicht ausgestellt, Gateway oder Webserver ließ sich nicht fragen, nach einem
+  Neustart nur nachgesehen), `null` = nicht (erfolgreich) gelaufen. `result.unconfirmed` zählt diese Schritte auf, zum Beispiel `[2]`; dann heißt der Titel „Erledigt, eine Bestätigung steht noch aus“ statt „geprüft“.
+- `warnings[].code`: `target_not_named` (dieses Ziel hat der Assistent ausgesucht, der Mensch hat es nicht genannt), `assistant_value` (diesen Wert hat der Assistent vorgeschlagen, er stammt weder vom Menschen noch aus GateControl),
+  `public_guarded`, `public_open` (Route ist aus dem Internet erreichbar, mit oder ohne Zugriffsschutz davor), `readable_name` (lesbare Form einer `xn--`-Domain), `allow_wins` (geht vor jede Sperrliste), `tcp`, `page_all`, `home_too`, `vpn_too`, `offline`, `repair` (Zigbee), `backup_drop`, `backup_drops`. Unbekannte Codes einfach mit ihrem Text zeigen.
+- `result` (nach dem Ende, sonst `null`): `{ code, title, text, help, unconfirmed }`. `title` ist immer da; `text` ist der Satz des Schritts, an dem es hing, `help` sagt, was hilft, beide können `null` sein. `code` ist `done`, `partly`, `undone`, `failed`, `changed`, `attention`, `interrupted`
   oder der Grund eines Abbruchs (`stopped`, `disabled`, `area_off`, `approver`, `restored`) oder das Tageslimit (`daily_limit`); bei `rejected`, `replaced` und `expired` der Zustand selbst. Der Bericht kostet nichts, ihn schreibt der Server.
 
 ### Ereignisse
 
 Jedes Ereignis eines Plans hat eine laufende Nummer, gespeichert in `assistant_plan_events`, und übersteht einen Neustart.
 SSE: `id: <seq>`, `event: <type>`, `data: { seq, at, type, n?, plan }`, `plan` ist immer der **jetzige** Plan. Zuerst kommt alles
-nach `after` (oder `Last-Event-ID`), dann live. Nach dem Ende (weder `open` noch `running`) schließt der Server.
+nach `after` (oder `Last-Event-ID`), dann live. Nach dem Ende (weder `open` noch `running`) schließt der Server. Vor jedem Ereignis prüft er, ob die Sitzung noch einem Administrator gehört, sonst schließt er ohne es zu senden.
 
 | `type` | wann |
 |---|---|
@@ -175,16 +179,19 @@ Für die Liste gibt es im allgemeinen Strom `/api/v1/events` das Ereignis `assis
 ## Vorschlag der KI: `propose_plan`
 
 Angeboten nur, wenn ein Bereich auf „Fragen“ steht und der Not-Aus aus ist. Eingabe: `{ steps: [ { action, … } ] }`, 1 bis 5
-Schritte, `action` aus der festen Liste der eingeschalteten Bereiche. Höchstens ein Plan je Frage und 5 offene Pläne insgesamt.
+Schritte, `action` aus der festen Liste der eingeschalteten Bereiche. Höchstens ein Plan je Frage, 5 offene Pläne je Person und 20 insgesamt.
 Ein neuer Plan im selben Gespräch ersetzt den offenen davor („Anders, bitte …“ ist einfach die nächste Frage).
 
 - **Ziele kommen nur aus GateControl.** Gateways über die Nummer, alles andere über genau das Wort, das die KI sieht (Platzhalter,
   Gerätename, Titel eines Fehlers). Verglichen wird im ersetzten Text. Passt nichts oder mehreres, wird abgelehnt.
 - Ist der **Lesebereich** aus, zu dem ein Ziel gehört, geht nur ein Ziel, das der Mensch in diesem Gespräch selbst genannt hat.
+- Hat der Mensch das Ziel in diesem Gespräch **nicht genannt** (ganzes Wort, wie es heißt), trägt der Schritt `target_not_named`. Ausnahmen: das einzige Gateway oder Profil und das Gateway der offenen Seite. Heißen zwei Objekte nach dem
+  Entfernen unsichtbarer Zeichen gleich, wird abgelehnt.
 - **Neue Werte** (Name, Seite, Kanal): Der Server sucht den Wert in den Fragen des Menschen und nimmt dessen Schreibweise. So wird aus
   „Laptop [Person-1]“ wieder „Laptop Lena“, wie getippt, nicht der volle Kontoname. Steht er dort nicht als ganzes Wort (und ist er
   nicht die Empfehlung von GateControl), wird er mit `assistant_value` gekennzeichnet. Unbekannte Platzhalter werden abgelehnt.
 - Steuer-, Richtungs- und unsichtbare Zeichen verschwinden aus allen Werten im Plan, Zeilenumbrüche werden Leerzeichen, lange Werte gekürzt.
+- **Bekannte Grenze:** „Genannt“ heißt erwähnt, nicht gewollt. Auf „Ist a.example sicher? Sperr nur b.example“ bleibt ein Plan für `a.example` ohne Kennzeichnung. Der Plan zeigt die Seite aber richtig an, darum muss er gelesen werden.
 - Die KI erfährt nur: vorgelegt, mit den Kennungen der Schritte, oder warum nicht (fester Satz `assistant.plan.err.<code>`, ohne Werte).
   Im Verlauf steht hinter ihrer Antwort `[Plan vorgelegt: … – Zustand]`, mit ihren eigenen Angaben.
 
@@ -196,10 +203,11 @@ Ein neuer Plan im selben Gespräch ersetzt den offenen davor („Anders, bitte �
 |---|---|
 | `resolve(args, ctx)` | Angaben der KI → feste Parameter mit Nummern. Nur beim Vorschlag |
 | `prepare(params, env)` | darf es jetzt sein? Vorprüfungen, Sperren, Lizenz → Texte Vorher, Nachher, Hinweise. Beim Vorlegen **und** direkt vor dem Schritt |
-| `read(params)` | der jetzige Stand der Stelle, synchron; davon die Prüfsumme |
+| `read(params)` | der jetzige Stand der Stelle, synchron: alles, was der Plantext behauptet. Verglichen vor dem Schritt |
+| `mark(params)` | nur das, was der Schritt ändert (ohne Namen drumherum). Verglichen vor der Rücknahme; fehlt sie, gilt `read` |
 | `apply(params, env)` | ausführen über den Dienst des Portals |
-| `reached(params, state, applied)` | gilt das gewünschte Ergebnis? (nach dem Schritt, nach einem Neustart) |
-| `verify(params, applied, env)` | hat es wirklich gewirkt? → Satz für den Bericht oder Fehler |
+| `reached(params, state, { applied, since, was })` | gilt das gewünschte Ergebnis? (nach dem Schritt, nach einem Neustart); `was` ist der Stand davor |
+| `verify(params, applied, env)` | hat es wirklich gewirkt? → Satz für den Bericht (auf Wunsch „noch nicht bestätigt“) oder Fehler |
 | `undo(params, before, applied, env)` | nur diese Änderung zurück. Pflicht, außer bei `not_needed` und `no` |
 
 Ein Eintrag mit `risk: "high"` oder ohne die Pflichtfunktionen lässt den Server nicht starten: Entfernende Aktionen brauchen erst den
@@ -209,11 +217,11 @@ Weg „Name eintippen und neu anmelden“.
 |---|---|---|---|---|---|---|
 | `selftest_run` | `checks` | niedrig | nicht nötig | Gateway | `gatewayFeatures.set` | Gateway erreichbar; wartet bis 90 s auf das neue Ergebnis |
 | `zigbee_check` | `checks` | niedrig | nicht nötig | Gateway | `zigbeeDiag.diagnosis` | |
-| `backup_create` | `backups` | niedrig | nicht nötig | welche Sicherungen wegfallen | `autobackup.runBackup` | höchstens eine am Tag; nennt die Sicherung, die wegfällt |
-| `problem_mute` | `problems` | mittel | ja | Zustand der Meldung | `logProblems.setState` | feste Liste stummschaltbarer Fehler; nie, wenn Sicherheit oder Alarm dahintersteckt |
+| `backup_create` | `backups` | niedrig | nicht nötig | welche Sicherungen wegfallen | `autobackup.runBackup` | höchstens eine geschriebene Datei am Tag, auch wenn sie unvollständig war; nennt die Sicherung, die wegfällt |
+| `problem_mute` | `problems` | mittel | ja | Zustand der Meldung | `logProblems.setState` | kurze feste Liste (langsamer Speicher, blockierter Server); nie, wenn in 7 Tagen ein Plugin, Sicherheit oder Alarm dahintersteckt. Gilt nur für Einträge ohne Plugin: Meldet später ein Plugin denselben Fehler, ist er wieder offen |
 | `device_rename`, `gateway_rename` | `names` | niedrig | ja | Name | `peers.update` | Namensregeln des Portals, Name noch frei |
-| `dns_block`, `dns_allow` | `dns` | niedrig | ja, nur dieser Eintrag | dieser Eintrag im Profil (die Texte nennen die Seite, nicht die Zahl der Einträge: verglichen wird genau, was dasteht) | `homeDns.updateProfile` | ändert die **jetzige** Liste um genau einen Eintrag; nie ganze Endungen (`*.de`), nie GateControl selbst |
-| `route_on`, `route_off` | `routes` | mittel | ja | Domain, an/aus, Ziel, aus dem Internet erreichbar | `routes.setEnabled` | eindeutig ein oder aus; Lizenzgrenze; nie Portal, GateControl oder die benutzte Adresse; nie Routen von CON10ER |
+| `dns_block`, `dns_allow` | `dns` | niedrig, erlauben mittel | ja, nur dieser Eintrag | dieser Eintrag im Profil (die Texte nennen die Seite, nicht die Zahl der Einträge: verglichen wird genau, was dasteht) | `homeDns.updateProfile` | ändert die **jetzige** Liste um genau einen Eintrag; nie ganze Endungen (`*.de`), nie GateControl selbst |
+| `route_on`, `route_off` | `routes` | mittel | ja | Domain, an/aus, Ziel mit Gerät und Port, aus dem Internet erreichbar, Zugriffsschutz (gilt auch vor der Rücknahme, denn die schaltet wieder ein) | `routes.setEnabled` | eindeutig ein oder aus; Lizenzgrenze; nie Portal, GateControl oder die benutzte Adresse; nie Routen von CON10ER |
 | `cert_retry` | `routes` | niedrig | nein | Zustand und Ablauf | `tlsGuard.retryHost` | nur nach bestandener Vorprüfung, je Domain einmal am Tag, nie ein gesundes Zertifikat |
 | `zigbee_channel` | `zigbee` | mittel | bis 03:00 | Kanal, geplanter Wechsel | `zigbeeDiag.channelChangeLogged` | nur nachts um 03:00; wird erst nach 03:00 freigegeben, gilt der Plan als überholt (`changed`), denn er nennt den Zeitpunkt; Sperren (Hausalarm, Firmware) wie im Portal |
 
@@ -225,18 +233,19 @@ einspielen, die eigenen Einstellungen (`locked` in den Einstellungen).
 1. `approve` prüft, falls nötig, zuerst die Bestätigung und dann in einem Zug: Zustand, Ablauf, Prüfsumme (die mitgeschickte **und** die neu berechnete), Not-Aus, Bereiche, Tageslimit,
    kein anderer Plan läuft. Wer zuerst kommt, gewinnt; die zweite Person bekommt `closed` mit Name und Uhrzeit.
 2. Vor **jedem** Schritt: Not-Aus, Schalter, Tageslimit, „Anhalten“; ist die freigebende Person noch ein aktiver Administrator?
-   Dann `prepare` und direkt vor `apply` der Vergleich des Stands. Weicht er ab: Plan `failed`, Code `changed`, nichts wird überschrieben.
+   Dann `prepare` und direkt vor `apply` der Vergleich des Stands. Weicht er ab, auch weil jemand das Ziel schon selbst hergestellt hat: Plan `failed`, Code `changed`, nichts wird überschrieben.
 3. `apply`, dann `verify`. Wirkt der Schritt nicht, sieht der Server nach: Stand wie vorher → `failed`; Ziel erreicht → `undo` → `rolled_back`;
    etwas anderes → `attention`. Der Rest läuft nicht.
 4. Browser schließen oder abmelden ändert nach der Freigabe nichts.
-5. **Rücknahme** nur, wenn alle betroffenen Stellen noch so sind, wie der Plan sie hinterlassen hat. Sonst `undo_changed`, ohne Änderung. Sie zählt
+5. **Rücknahme** nur, wenn alle betroffenen Stellen noch so sind, wie der Plan sie hinterlassen hat (`mark`: ein neuer Gateway-Name stört nicht). Sonst `undo_changed`, ohne Änderung. Sie zählt
    nicht zum Tageslimit und geht auch bei Not-Aus und ausgeschaltetem Bereich, denn sie stellt nur her, was vorher galt.
 6. **Neustart:** Der laufende Schritt wird mit `read` und `reached` nachgeprüft, der Plan steht auf `interrupted` (oder `needs_attention`). Der Rest braucht eine
    neue Freigabe.
 7. **Verfall** nach der eingestellten Zeit (Vorgabe 24 Stunden), gemessen ab dem Vorlegen. Das gilt auch für den Rest eines angefangenen Plans.
 8. **Not-Aus:** offene Pläne werden abgebrochen, ein laufender Schritt wird fertig, dann ist Schluss. Ein für 03:00 geplanter Kanalwechsel
-   des Assistenten wird abgesagt. Aufheben kann ihn nur ein Mensch über `resume` mit Bestätigung, auch das Einspielen einer Sicherung hebt ihn nicht auf.
-9. **Sicherung eingespielt:** alle offenen Pläne `canceled` (`restored`), Rücknahme alter Pläne nicht mehr möglich, weil Nummern jetzt anderes bedeuten können.
+   des Assistenten wird abgesagt, auch wenn das Gateway inzwischen anders heißt, nichts meldet oder der Server dazwischen neu gestartet ist. Solange der Not-Aus an ist, führt
+   der Server um 03:00 keinen Wechsel des Assistenten aus. Was sich nicht absagen ließ, steht in `planned`. Aufheben kann ihn nur ein Mensch über `resume` mit Bestätigung, auch das Einspielen einer Sicherung hebt ihn nicht auf.
+9. **Sicherung eingespielt:** alle offenen Pläne `canceled` (`restored`), Rücknahme alter Pläne nicht mehr möglich, weil Nummern jetzt anderes bedeuten können. Alle Bereiche stehen danach auf „Aus“.
 
 `policy.decide({ action, trigger, tainted, actor })` ist die eine Stelle, die „Aus“ (`off`) oder „Fragen“ (`ask`) antwortet.
 
@@ -253,12 +262,13 @@ einspielen, die eigenen Einstellungen (`locked` in den Einstellungen).
   "limits": { "perDay": { "min": 1, "max": 50 }, "validHours": [1, 12, 24] },
   "today": { "used": 2, "limit": 10 },
   "stopped": null,
-  "stats": [ { "action": "dns_block", "approved": 3, "rejected": 1, "done": 3, "failed": 0, "undone": 1 } ]
+  "planned": [ { "planId": "plan_…", "gateway": "Zuhause", "to": 25, "at": "…" } ],
+  "stats": [ { "action": "dns_block", "approved": 3, "rejected": 1, "done": 2, "unconfirmed": 1, "failed": 0, "undone": 1 } ]
 }
 ```
 
 `stopped`: `null` oder `{ by, at }`. Ausschalten eines Bereichs bricht offene Pläne damit ab, Ausschalten des Assistenten alle. Tageslimit: Jeder ausgeführte Schritt
-zählt (auch wenn er nicht wirkte), nicht aber einer, der schon an der Prüfung davor scheiterte; der Tag beginnt um Mitternacht in der Zeitzone des Servers. `stats` zählt die Erfahrung je Aktion (Grundlage für Stufe 4).
+zählt (auch wenn er nicht wirkte), nicht aber einer, der schon an der Prüfung davor scheiterte; der Tag beginnt um Mitternacht in der Zeitzone des Servers. `planned`: Kanalwechsel des Assistenten, die für die Nacht vorgemerkt sind. `stats` zählt die Erfahrung je Aktion (Grundlage für Stufe 4); nicht Bestätigtes zählt getrennt, nicht als Erfolg.
 
 ## Mitteilungen
 
@@ -293,7 +303,7 @@ gleich. Mitteilungen und Webhooks bekommen die Meldung ohne diesen Zusatz.
 ## Datenmodell (Migration 178)
 
 `assistant_plans` (Auslöser, angefragt von, freigegeben von, Weg, Prüfsumme, Zustand, Ablauf), `assistant_plan_steps` (Aktion, Parameter, Stand vorher und nachher, Texte als
-Schlüssel mit Werten, Zustand, Ergebnis), `assistant_plan_events`, `assistant_action_stats`. Getrennt vom Gespräch: Dessen Löschen lässt den Nachweis stehen. Personen stehen
+Schlüssel mit Werten, Zustand, Ergebnis), dazu die Spalte `scope` an `log_problems` (Geltung einer Stummschaltung), `assistant_plan_events`, `assistant_action_stats`. Getrennt vom Gespräch: Dessen Löschen lässt den Nachweis stehen. Personen stehen
 mit Nummer und Name, damit der Nachweis auch ein gelöschtes Konto übersteht. Beendete Pläne bleiben 90 Tage. In keiner Sicherung und nicht in der Kopie vor Migrationen.
 
 ## Texte vom Server (i18n)
