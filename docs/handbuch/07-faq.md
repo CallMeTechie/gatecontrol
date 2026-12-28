@@ -430,6 +430,10 @@ einmal kopiert. Gib in der Adresse einen eigenen Unterordner an
 (z. B. `…/GateControl/Backups/`), damit die Backups nicht zwischen den Dateien
 von Drive liegen. SMB, SFTP und S3 haben dieselbe Wahl „Verbindung“.
 
+Änderst du später Adresse, Verbindung oder Benutzer, gib das Passwort neu ein:
+GateControl schickt ein gespeichertes Passwort nur dorthin, wofür du es
+eingegeben hast. Ein neues Zertifikat oder ein anderer Ordner ändert daran nichts.
+
 ### Der Lizenzserver ist nicht erreichbar – was passiert?
 
 GateControl prüft die Lizenz täglich. Jedes Lizenz-Token gilt 7 Tage; ist der

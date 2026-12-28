@@ -3,6 +3,7 @@
 const nodemailer = require('nodemailer');
 const { getDb } = require('../db/connection');
 const { encrypt, decrypt } = require('../utils/crypto');
+const { samePlace } = require('./storedSecret');
 const logger = require('../utils/logger');
 const { withRetry } = require('../utils/taskRetry');
 
@@ -238,9 +239,24 @@ async function sendTestEmail(to) {
 
 /**
  * Upsert SMTP settings into the settings table. Encrypts password if provided.
+ * The stored password belongs to host, port, encryption and user (storedSecret.js): another one of them without a new
+ * password → SECRET_AGAIN, nothing saved. Without a user nobody signs in: the stored password goes.
  */
 function saveSmtpSettings({ host, port, user, password, from, secure, clear_password }) {
   const db = getDb();
+  const was = getSmtpSettings();
+  const typed = password !== undefined && password !== null && password !== '';
+  const next = {
+    host: host === undefined || host === null ? was.host : host, port: port === undefined || port === null ? was.port : port,
+    secure: secure === undefined ? was.secure : !!secure, user: user === undefined || user === null ? was.user : user,
+  };
+  const place = (s) => [String(s.host || '').trim().toLowerCase(), Number(s.port) || 0, !!s.secure, s.user];
+  if (was.passwordEncrypted && !typed && clear_password !== true && !samePlace(place(was), place(next))) {
+    if (String(next.user || '').trim()) {
+      throw Object.assign(new Error('the address or the account changed: enter the password again'), { code: 'SECRET_AGAIN' });
+    }
+    clear_password = true;
+  }
 
   function upsert(key, value) {
     if (value === undefined || value === null) return;
@@ -259,7 +275,7 @@ function saveSmtpSettings({ host, port, user, password, from, secure, clear_pass
 
   if (clear_password === true) {
     upsert('smtp_password_encrypted', '');
-  } else if (password !== undefined && password !== null && password !== '') {
+  } else if (typed) {
     const encrypted = encrypt(String(password));
     upsert('smtp_password_encrypted', encrypted);
   }

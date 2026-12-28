@@ -416,6 +416,10 @@ Give the URL its own sub-folder (e.g. `…/GateControl/Backups/`), so the
 backups do not end up between Drive's files. SMB, SFTP and S3 have the same
 “Connection” choice.
 
+If you change the address, the connection or the user later, enter the password
+again: GateControl only sends a stored password to the place you entered it for.
+A new certificate or another folder does not change that.
+
 ### Where has the page “Internal DNS” gone?
 
 The page no longer exists. The name of a device now stands with the device

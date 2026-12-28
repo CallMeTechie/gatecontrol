@@ -166,6 +166,9 @@ describe('CRUD, test, groups, sync, runs, conflicts', () => {
       assert.deepEqual(store.load(id).config, cfg);
       // the same address (also as the form sends it, in full), another base DN: the stored one
       await probe({ ...cfg, port: '', userBaseDn: 'OU=Neu,' + cfg.baseDn }).expect(200);
+      // a renewed CA certificate of the same server
+      await probe({ caCert: require('./helpers/secopt_ca').CA_PEM }).expect(200);
+      assert.deepEqual(sent.pop(), [cfg.host, 'Svc!Secret99']);
       await probe({ host: 'other.example.com' }, { secret: 'typed' }).expect(200);
       assert.deepEqual(sent, [[cfg.host, 'Svc!Secret99'], ['other.example.com', 'typed']]);
     } finally { adapters.adapterForDraft = draft; }

@@ -362,7 +362,7 @@ describe('SMB: "Verbindung verschlüsseln (SMB3)"', () => {
     await req('post', `${API}/targets/${t.id}/run`, {});
     assert.equal((await req('get', `${API}/targets`)).body.targets.find((x) => x.id === t.id).last_error_hint, 'smb_no_encryption');
     // switched off: it connects without
-    await req('put', `${API}/targets/${t.id}`, { config: { encrypt: false } }).expect(200);
+    await req('put', `${API}/targets/${t.id}`, { config: { encrypt: false, password: 'p' } }).expect(200);
     assert.equal((await req('post', `${API}/targets/${t.id}/test`, {})).status, 200);
     reset(false);
     await req('put', `${API}/targets/${t.id}`, { enabled: false }).expect(200);

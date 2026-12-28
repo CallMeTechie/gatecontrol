@@ -12,7 +12,7 @@ const logger = require('../../../utils/logger');
 const router = Router();
 
 const ERROR_CODES = new Set([
-  'provider_unknown', 'field_required', 'field_invalid', 'delegate_required', 'delegate_invalid',
+  'provider_unknown', 'secret_again', 'field_required', 'field_invalid', 'delegate_required', 'delegate_invalid',
   'delay_invalid', 'no_zone', 'not_configured', 'renew_not_needed', 'preflight_failed', 'test_running',
   'peers_invalid', 'risk_not_accepted', 'device_label_invalid', 'device_label_reserved', 'device_label_taken', 'links_invalid', 'share_on', 'rotate_not_needed',
 ]);

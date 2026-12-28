@@ -24,6 +24,7 @@ const { StorageError } = require('./errors');
 const net = require('./net');
 const viaMod = require('./via');
 const trustMod = require('./trust');
+const storedSecret = require('../storedSecret');
 
 const KINDS = ['local', 'smb', 'webdav', 's3', 'gdrive', 'onedrive'];
 const SECRET_FIELDS = { local: [], smb: ['password'], webdav: ['password'], s3: ['secretAccessKey'], gdrive: [], onedrive: [] };
@@ -114,7 +115,7 @@ const { webdavViaOf, viaLabel, routeOf } = viaMod;
  * Admin input → { label, config, secret } (secret: only the fields given;
  * an empty or missing secret field keeps the stored one — `prev`).
  * `before`: the stored config of the target being changed (null for a new
- * one) — SMB's `encrypt` left out keeps its value (new targets: on), and
+ * one) — while the destination stays, the stored secret does (destinationOf); SMB's `encrypt` left out keeps its value (new targets: on), and
  * `tlsSeen` (trust.js) stays while the server is the same.
  */
 function normalise(kind, input, prev = null, before = null) {
@@ -156,6 +157,14 @@ function normalise(kind, input, prev = null, before = null) {
     if (v == null || v === '') continue;
     if (typeof v !== 'string' || v.length > 512 || /[\n\r\u0000]/.test(v)) throw invalid(f);
     secret[f] = v;
+  }
+  // the stored secret never goes to another address or account: entered again (without an account it is of no use)
+  if (before && (storedSecret.unprotected(before, config) || !storedSecret.samePlace(destinationOf(kind, before), destinationOf(kind, config)))) {
+    for (const f of SECRET_FIELDS[kind]) {
+      if (!secret[f] || (i[f] != null && i[f] !== '')) continue;
+      if (kind !== 's3' && !config.username) delete secret[f];
+      else throw new StorageError('secret_again', 'the address or the account changed: enter the password again', { field: f });
+    }
   }
   for (const f of SECRET_FIELDS[kind]) {
     if (f === 'password' && kind !== 's3') continue; // an SMB / WebDAV account may have no password
@@ -303,7 +312,7 @@ function create(kind, input) {
 
 /**
  * Change a target. The kind stays; a secret field left empty keeps the
- * stored one. Changing where it points (path, host, share, URL, bucket …)
+ * stored one (secret_again when it would go to another address or account). Changing where it points (path, host, share, URL, bucket …)
  * is refused while an area uses it — files would be lost from view.
  */
 function update(id, input) {
@@ -320,6 +329,18 @@ function update(id, input) {
     checked_at = CASE WHEN ? THEN NULL ELSE checked_at END WHERE id = ?`)
     .run(label, JSON.stringify(config), Object.keys(secret).length ? encrypt(JSON.stringify(secret)) : null, moved ? 1 : 0, row.id);
   return get(row.id);
+}
+
+/**
+ * Where a stored secret goes: server, way there, account — not the folder on it, and not the own
+ * certificate (`tlsCa`): trusting the NAS's new one keeps the address and its password.
+ */
+function destinationOf(kind, cfg) {
+  const { viaOf, originOf } = storedSecret;
+  if (kind === 'smb') return [...viaOf(cfg.via), cfg.username, cfg.domain];
+  if (kind === 'webdav') return [originOf(cfg.url), ...viaOf(webdavViaOf(cfg)), cfg.username];
+  if (kind === 's3') return [originOf(cfg.endpoint), cfg.pathStyle === false ? cfg.bucket : null, cfg.accessKeyId];
+  return [];
 }
 
 /** The settings that say WHERE the files are (not how to sign in). */

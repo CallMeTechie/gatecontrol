@@ -55,6 +55,7 @@
 const net = require('node:net');
 const crypto = require('node:crypto');
 const { getDb } = require('../../db/connection');
+const { same } = require('../storedSecret');
 const logger = require('../../utils/logger');
 const { isPrivateIpv4 } = require('../../utils/validate');
 const http = require('./providers/http');
@@ -76,7 +77,7 @@ const PRIVATE_PLUGINS = Object.freeze(['gatecontrol-drive', 'gatecontrol-mail'])
 const MODEL_RE = /^[a-z0-9][a-z0-9._-]{0,63}(\/[a-z0-9][a-z0-9._-]{0,63})?(:[A-Za-z0-9._-]{1,64})?$/;
 // an OpenAI-compatible server names its models freely (LM Studio: "qwen2.5-7b-instruct", "lmstudio-community/…")
 const LAN_MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$/;
-const K = Object.freeze({ peer: 'ai.local_peer', use: 'ai.local_use', keyRev: 'ai.local_key_rev' });
+const K = Object.freeze({ peer: 'ai.local_peer', use: 'ai.local_use', keyRev: 'ai.local_key_rev', keyUrl: 'ai.local_key_url' });
 // an API key goes as "Authorization: Bearer …": printable, no spaces
 const KEY_RE = /^[\x21-\x7e]{1,512}$/;
 const LABEL_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
@@ -276,17 +277,34 @@ function storedKey() {
   try { const k = require('../../utils/crypto').decrypt(r.key_encrypted); return validKey(k) ? k : null; } catch { return null; }
 }
 
-/** The revision of the key for this gateway: only the chosen one with the LAN server gets one. */
+/**
+ * The address the stored key was entered for (services/storedSecret.js) — it goes nowhere else. A key from before this
+ * was kept: the address in the settings, until bindKey() notes it.
+ */
+function keyUrl() {
+  const u = settings().get(K.keyUrl, null);
+  if (u) return String(u);
+  const id = peerId();
+  return id ? settingsOf(id).lanUrl || null : null;
+}
+
+/** Before the settings of gateway `id` change (gatewayFeatures.set): note where a key without a note belongs. */
+function bindKey(id, before) {
+  if (!settings().get(K.keyUrl, null) && storedKey() && peerId() === id && before && before.lanUrl) settings().set(K.keyUrl, before.lanUrl);
+}
+
+/** The revision of the key for this gateway: only the chosen one with the LAN server the key was entered for gets one. */
 function keyRevFor(id) {
-  if (peerId() !== id) return null;
+  if (peerId() !== id || !same(keyUrl(), settingsOf(id).lanUrl)) return null;
   const r = keyRow();
   if (!r || !r.key_encrypted) return null;
   const rev = settings().get(K.keyRev, null);
   return typeof rev === 'string' && /^[0-9a-f]{16}$/.test(rev) ? rev : null;
 }
 
-/** Store, replace (string) or remove (null / '') the key. */
-function setKey(key) {
+/** Store, replace (string) or remove (null / '') the key; `url`: the server it is for. */
+function setKey(key, url) {
+  settings().set(K.keyUrl, key && url ? url : '');
   db().prepare('INSERT OR IGNORE INTO ai_providers (id, enabled) VALUES (?, 0)').run(ID);
   if (key) {
     db().prepare('UPDATE ai_providers SET key_encrypted = ?, key_hint = ? WHERE id = ?').run(require('../../utils/crypto').encrypt(key), key.slice(-4), ID);
@@ -744,7 +762,7 @@ async function probe(b) {
   const cur = peerId() ? gatewayOf(peerId()) : null;
   const saved = cur ? settingsOf(cur.id) : null;
   const savedUrl = saved ? saved.lanUrl : null;
-  const key = b.lanKey ? b.lanKey : (savedUrl && savedUrl === u ? storedKey() : null);
+  const key = b.lanKey ? b.lanKey : (same(keyUrl(), u) ? storedKey() : null);
   // the pin: the one confirmed on the page, else the stored one of the saved server; only with https
   let pin = null;
   if (b.lanPin !== undefined && b.lanPin !== null && b.lanPin !== '') {
@@ -775,7 +793,8 @@ async function probe(b) {
 
 /**
  * Save the setup: { source, peerId, model, lanUrl?, lanApi?, lanKey?, lanPin?, gpu? }.
- * lanKey: a string replaces the key, null or '' removes it, missing keeps it.
+ * lanKey: a string replaces the key, null or '' removes it, missing keeps it — only for the same server, else
+ * secret_again.
  * lanPin (https): the fingerprint of the certificate the admin confirmed — a string pins it,
  * null or '' removes the pin, missing keeps it (a new address forgets it).
  * gpu: off | nvidia | amd | intel ("Grafikkarte nutzen", source service).
@@ -822,8 +841,13 @@ function setup(b, { ip, user } = {}) {
   const prev = providerRow();
   const hadKey = !!(prev && prev.key_encrypted);
   const pinBefore = settingsOf(g.id).lanPin;
+  if (source === 'lan' && keyChange === undefined && hadKey && keyUrl()) {
+    // a pin or https for the same server keeps the key; another host or port does not
+    if (!same(keyUrl(), patch.lanUrl)) throw new LocalError('secret_again', 'the address changed: enter the API key again or remove it');
+    settings().set(K.keyUrl, patch.lanUrl);
+  }
   // the key first: the config pull the feature change pushes carries its new revision
-  if (keyChange !== undefined && (keyChange || hadKey)) setKey(keyChange);
+  if (keyChange !== undefined && (keyChange || hadKey)) setKey(keyChange, patch.lanUrl);
   if (before !== g.id && keyChange === undefined && hadKey) settings().set(K.keyRev, crypto.randomBytes(8).toString('hex'));
   const pinAfter = features().set(g.id, { ai: patch }, { ip, user }).ai.lanPin;
   if (before && before !== g.id && gatewayOf(before) && settingsOf(before).enabled) {
@@ -1076,7 +1100,7 @@ function isPrivate(pluginId) { return PRIVATE_PLUGINS.includes(pluginId); }
 
 module.exports = {
   ID, NAME, MIN_GATEWAY, MIN_GATEWAY_EXT, USES, SOURCES, APIS, GPUS, PRIVATE_PLUGINS, CATALOGUE, LIMITS, K, LocalError,
-  lanUrl, pinOf, validModel, validLanModel, validKey, isUla, isHostname, normalizeSettings, patchField, afterPatch, configPayload, telemetryAi, supported, supportsOf, factsOf,
+  lanUrl, pinOf, validModel, validLanModel, validKey, isUla, isHostname, normalizeSettings, patchField, afterPatch, bindKey, configPayload, telemetryAi, supported, supportsOf, factsOf,
   fitList, catalogueFor, gpuView, suggestedGpu, gatewayHint, catalogueEntry,
   providerRow, peerId, use, ready, providerView, gateways, liveStatus, pull, cancelPull, removeModel, probe, setup, setEnabled, setUse, view,
   storedKey, credentialsFor, composeWantsAi, composeGpu, composeHint, memoryPart, overview, complete, errorKind, isPrivate, fitText,

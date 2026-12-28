@@ -150,6 +150,7 @@ GateControl ist eine selbstgehostete, containerisierte Verwaltungsplattform, die
 - Integrierte SMTP-Einstellungen für den Versand von E-Mail-Verifizierungscodes
 - Konfigurierbar über die Weboberfläche (Host, Port, Benutzer, Passwort, Absender, TLS)
 - Test-E-Mail-Funktion zur Überprüfung der SMTP-Konfiguration
+- Nach einer Änderung an Host, Port, TLS oder Benutzer ist das Passwort neu einzugeben
 
 ---
 

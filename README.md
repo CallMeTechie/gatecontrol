@@ -150,6 +150,7 @@ GateControl is a self-hosted, containerized management platform that combines Wi
 - Built-in SMTP settings for sending email verification codes
 - Configurable via web UI (host, port, user, password, sender, TLS)
 - Test email functionality to verify SMTP configuration
+- After changing host, port, TLS or user the password has to be entered again
 
 ---
 

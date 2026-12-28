@@ -344,6 +344,10 @@ A view: `{ id, kind, label, config, secretSet: { <field>: boolean }, needsSecret
 display, tlsCaInfo, encrypted, ranges, check: { at, ok, error, free, total } | null, usedBy:
 [{ kind, plugin, area, label }], retired, failing, removing: { at, total, kept, lost, error } | null,
 createdAt, updatedAt }` — never a secret.
+A secret left empty keeps the stored one, for `PATCH` and for `check` with `id` — but only for the server,
+connection (`via`), account and scheme (http → https on the same host and port is fine) it was entered for: otherwise `400 { code: 'secret_again', field }`
+(`services/storedSecret.js`). SMB's `encrypt` switched off counts as another destination, switched on it does
+not; folder, share, label and `tlsCa` never do. Without an account (SMB, WebDAV) the stored password is dropped.
 `check`: `{ ok, error, message, free, total, steps: [{ step, ok }] }`, after a `tls`,
 `tls_changed`, `not_tls` or `tls_handshake` failure also `tls` (see "Certificates") and, for the
 latter two, `sys` (e.g. `ERR_SSL_WRONG_VERSION_NUMBER`); `trusted: { auto, cert }`

@@ -323,6 +323,8 @@ function set(peerId, patch, { ip, user } = {}) {
   const g = needGateway(peerId);
   const before = get(g.id);
   const caps = telemetryOf(g).capabilities;
+  // Lokale KI: the stored API key belongs to the address it was entered for
+  if (patch && patch.ai && patch.ai.lanUrl !== undefined) require('./ai/local').bindKey(g.id, before.ai);
   const after = applyPatch(before, patch, { ipv6: Array.isArray(caps) && caps.includes('ipv6-lan') });
   // „Notleitung“: capability, router before switching on, the own address (automatic or checked), "Jetzt testen"
   if (patch && patch.uplink) {

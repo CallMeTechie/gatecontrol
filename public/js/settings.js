@@ -2051,7 +2051,7 @@
     },
     groups: [{
       fields: ['smtp-host', 'smtp-port', 'smtp-tls', 'smtp-user', 'smtp-password', 'smtp-from'],
-      map: { host: 'smtp-host', port: 'smtp-port', from: 'smtp-from' }, errorField: 'smtp-host',
+      map: { host: 'smtp-host', port: 'smtp-port', from: 'smtp-from', password: 'smtp-password' }, errorField: 'smtp-host',
       save(v) {
         const body = { host: v['smtp-host'].trim(), port: v['smtp-port'], user: v['smtp-user'].trim(), from: v['smtp-from'].trim(), secure: v['smtp-tls'] === 'tls' };
         if (v['smtp-password']) body.password = v['smtp-password'];
@@ -2806,7 +2806,7 @@
       return;
     }
     const code = O.errorCode(r);
-    const field = code === 'INVALID_CONFIG' ? O.configField(r) : null;
+    const field = code === 'INVALID_CONFIG' || code === 'SECRET_AGAIN' ? O.configField(r) : null;
     const fieldInput = field === 'port' && otType === 'webdav' ? 'st-ot-via-port' : field ? OT_INPUTS[field] : null;
     otError(O.errorText(r), fieldInput || (code === 'INVALID_NAME' ? 'st-ot-name' : code === 'INVALID_KEEP' ? 'st-ot-keep' : null));
     if (wasNew && r.feature) otError(t('st.err.license'));

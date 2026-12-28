@@ -24,7 +24,8 @@ router.get('/settings', (req, res) => {
   })().catch((err) => { logger.error({ err: err.message }, 'smtp handler failed'); res.status(500).json({ ok: false, error: req.t('common.error') }); });
 });
 
-// PUT /api/smtp/settings — save SMTP settings
+// PUT /api/smtp/settings — save SMTP settings; another host, port, encryption or user needs the password again
+// (400 SECRET_AGAIN), with an API token as well
 router.put('/settings', (req, res) => {
   (async () => {
     const { host, port, user, password, from, secure, clear_password } = req.body;
@@ -44,8 +45,14 @@ router.put('/settings', (req, res) => {
       return res.status(400).json({ ok: false, error: req.t('smtp.error.port_invalid'), fields: { port: req.t('smtp.error.port_invalid') } });
     }
 
-    saveSmtpSettings({ host, port: portNum, user, password, from, secure, clear_password });
-    res.json({ ok: true });
+    try {
+      saveSmtpSettings({ host, port: portNum, user, password, from, secure, clear_password });
+    } catch (err) {
+      if (err.code !== 'SECRET_AGAIN') throw err;
+      const error = req.t('smtp.error.secret_again');
+      return res.status(400).json({ ok: false, code: err.code, error, fields: { password: error } });
+    }
+    return res.json({ ok: true });
   })().catch((err) => { logger.error({ err: err.message }, 'smtp handler failed'); res.status(500).json({ ok: false, error: req.t('common.error') }); });
 });
 
