@@ -8,7 +8,7 @@ Der Assistent legt einen **Plan** vor. Ein Administrator gibt ihn mit einem Knop
 jeden Schritt und nimmt ihn zurück, wenn er nicht wirkt. Die KI ist an Freigabe und Ausführung nicht beteiligt.
 
 Code: `src/services/assistant/plans/` (Vorschlag, Speicherung, Freigabe, Ablauf, Einstellungen), `…/plans/actions/` (Aktionen),
-`src/routes/api/assistantPlans.js`, `src/utils/actor.js` (Akteur im Protokoll), Migration 178. Tests: `tests/assistant_plans_*.test.js`.
+`src/routes/api/assistantPlans.js`, `src/services/reauth.js` (erneute Bestätigung, gemeinsam mit der SSH-Fernwartung), `src/utils/actor.js` (Akteur im Protokoll), Migration 178. Tests: `tests/assistant_plans_*.test.js`.
 
 ## Grundsätze
 
@@ -67,18 +67,24 @@ Alle Administratoren sehen dieselben Pläne. `conversationId` steht nur für die
 |---|---|
 | `GET /?state=open\|done\|expired&limit=50` | `{ plans: [Plan], counts: { open, done, expired } }`, neueste zuerst. `open` = `open` und `running`, `expired` = `expired`, `done` = alles andere |
 | `GET /:id` | `{ plan }` |
-| `POST /:id/approve` `{ digest, upTo }` | Freigabe der Schritte bis `upTo`. **202** `{ plan }`, der Plan läuft im Server |
+| `POST /:id/confirm` `{ digest, for: "approve" \| "undo" }` | erneute Bestätigung beginnen (siehe unten): `{ methods, passkeyOptions? }` |
+| `POST /:id/approve` `{ digest, upTo, confirmation? }` | Freigabe der Schritte bis `upTo`. **202** `{ plan }`, der Plan läuft im Server |
 | `POST /:id/reject` | ablehnen, nur aus `open` |
 | `POST /:id/stop` | „Nach diesem Schritt anhalten“, nur aus `running` |
-| `POST /:id/undo` `{ digest }` | alle erledigten Schritte mit Rücknahme zurücknehmen, der letzte zuerst. **202** |
+| `POST /:id/undo` `{ digest, confirmation? }` | alle erledigten Schritte mit Rücknahme zurücknehmen, der letzte zuerst. **202** |
 | `POST /:id/renew` | „Als neuen Plan vorlegen“ / „Neuen Plan machen“: dieselben noch nicht erledigten Schritte mit frisch gelesenen Werten, ohne KI. **201** `{ plan }` |
 | `GET /:id/events?after=N` | Fortschritt (Server-Sent Events) |
 | `GET /settings`, `PUT /settings` | siehe Einstellungen |
-| `POST /stop-all`, `POST /resume` | Not-Aus und Änderungen wieder erlauben |
+| `POST /stop-all` | Not-Aus, ohne Bestätigung |
+| `POST /resume/confirm`, `POST /resume` `{ confirmation }` | Änderungen wieder erlauben, **immer** mit Bestätigung. Antwort beider wie `GET /settings` bzw. `{ methods, passkeyOptions? }` |
 
 | HTTP | `code` | Bedeutung |
 |---|---|---|
 | 400 | `invalid` | Eingabe falsch (`field`) |
+| 403 | `confirm_required` | diese Sitzung muss sich erst bestätigen: Dialog zeigen, mit `POST …/confirm` beginnen |
+| 403 | `confirm_failed` | Passkey, Code oder Passwort falsch. Neu beginnen |
+| 409 | `confirm_expired` | Bestätigung abgelaufen, schon benutzt oder für etwas anderes. Neu beginnen |
+| 429 | `confirm_locked` | zu viele Fehlversuche (5 in 10 Minuten) |
 | 404 | `not_found` | Plan gibt es nicht |
 | 409 | `closed` | schon entschieden, `state`, `by` und `at` sagen, von wem und wann |
 | 409 | `expired` | abgelaufen |
@@ -89,8 +95,25 @@ Alle Administratoren sehen dieselben Pläne. `conversationId` steht nur für die
 | 429 | `daily_limit` | mehr Schritte, als heute noch erlaubt sind (`left`) |
 | 409 | `undo_changed` | jemand hat die Stelle seitdem geändert (`n`); es wurde nichts zurückgenommen |
 | 409 | `undo_none` | nichts (mehr) zurückzunehmen |
-| 409 | `not_renewable` | der Plan ist noch offen, läuft oder ist vollständig erledigt |
+| 409 | `not_renewable` | der Plan ist noch offen, läuft, ist vollständig erledigt oder wurde schon neu vorgelegt (`renewedAs`) |
 | 409 | `not_possible` | ein Schritt lässt sich jetzt nicht vorlegen: `n`, `reason` (Code eines Schritts), `error` sagt es im Satz |
+
+### Erneute Bestätigung
+
+Der Server entscheidet je Anmeldesitzung und sagt es im Plan (`needsConfirm`):
+
+- **Dieselbe Sitzung**, in der der Plan angefragt wurde (Seitenleiste): Der Klick reicht.
+- **Jede andere Sitzung** (Handy, zweiter Administrator, neue Anmeldung) und jede unbekannte: erst bestätigen. Das gilt für `approve`,
+  auch für weitere Schritte, und für `undo`. Ein neu vorgelegter Plan (`renew`) behält die Sitzung der ursprünglichen Bitte, sonst ließe sich die Bestätigung damit umgehen.
+- `resume` braucht sie immer. `reject`, `stop` und `stop-all` brauchen sie nie.
+
+Ablauf:
+
+1. `POST /:id/confirm` → `{ methods: { passkey, totp, password }, passkeyOptions? }`. Genau eines ist `true`: Passkey, sonst Code der 2FA-App, sonst Passwort (wie bei „Fernwartung per SSH“).
+2. Dieselbe Anfrage wie sonst, mit `confirmation: { passkey }` (Antwort des Browsers auf `passkeyOptions`), `{ code }` oder `{ password }`.
+
+Eine Bestätigung gilt 2 Minuten, einmal, nur in dieser Sitzung, für diese Person, diesen Zweck, diesen Plan und diese Prüfsumme. Auch ein Fehlversuch verbraucht sie. Die Fehlversuche
+zählen gemeinsam mit denen der SSH-Fernwartung. Zur Sitzung der Bitte speichert der Server nur einen Hashwert und gibt ihn nie aus.
 
 ### Plan
 
@@ -103,8 +126,9 @@ Alle Administratoren sehen dieselben Pläne. `conversationId` steht nur für die
   "decision": null,
   "approvedUpTo": 0, "stopRequested": false,
   "can": { "approve": [1, 2], "reject": true, "stop": false, "undo": false, "renew": false },
+  "needsConfirm": false,
   "result": null,
-  "replacedBy": null, "renewedFrom": null, "conversationId": "conv_…", "lastSeq": 1,
+  "replacedBy": null, "renewedFrom": null, "renewedAs": null, "conversationId": "conv_…", "lastSeq": 1,
   "steps": [ {
     "n": 1, "action": "dns_block", "area": "dns", "risk": "low", "reversible": "yes",
     "title": { "text": "Im DNS-Profil „Kinder“ eine Seite sperren: video.example.com", "spans": [ { "text": "Im DNS-Profil „" }, { "text": "Kinder", "value": true }, { "text": "…" } ] },
@@ -115,16 +139,20 @@ Alle Administratoren sehen dieselben Pläne. `conversationId` steht nur für die
 }
 ```
 
-- **Texte** sind `{ text, spans }`. `spans[].value: true` ist ein echter Wert (Name, Domain): Die Oberfläche hebt ihn ab, damit ein
+- **Jeder Text des Plans hat dieselbe Form** `{ text, spans }` oder ist `null`: `steps[].title`, `before`, `after`, `note`, `warnings[]` (mit `code` dazu), `steps[].result` und
+  `result.title`, `result.text`, `result.help`. Nie eine bloße Zeichenkette. `spans[].value: true` ist ein echter Wert (Name, Domain): Die Oberfläche hebt ihn ab, damit ein
   Gerätename nie wie Plantext aussieht. Alles als Textknoten einsetzen. Die Sprache ist die der lesenden Person.
 - `can.approve`: erlaubte Werte für `upTo`, leer = keine Freigabe möglich. Bei `done` und `interrupted` mit wartenden Schritten sind es
   die Schritte danach („Schritt 2 auch ausführen“); auch das ist eine eigene Freigabe mit allen Prüfungen.
+- `needsConfirm`: Diese Sitzung muss `approve` und `undo` bestätigen.
+- `replacedBy`: der Plan, der diesen offenen Plan im Gespräch ersetzt hat. `renewedAs`: der Plan, der aus diesem über `renew` entstand; dessen `renewedFrom` zeigt zurück.
+- `steps[].result`: was nach dem Schritt gilt oder warum er nicht ging, `null` solange er nicht lief.
 - `decision`: `{ kind: "approved" | "rejected", by: "Kim Muster", at, via: "portal" | "notification" }`.
 - `tainted: true`: Der Assistent hatte im Gespräch Text gelesen, den andere geschrieben haben (etwa Gerätenamen). Text:
   `assistant.plan.tainted`. In Stufe 2 ein Hinweis, in Stufe 4 eine Sperre.
 - `warnings[].code`: `assistant_value` (diesen Wert hat der Assistent vorgeschlagen, er stammt weder vom Menschen noch aus GateControl),
   `public` (Route ist aus dem Internet erreichbar), `vpn_too`, `home_too`, `repair` (Zigbee), `offline` und weitere mit eigenem Text.
-- `result` (nach dem Ende): `{ code, title, text, help }`. `code` ist `done`, `partly`, `undone`, `failed`, `changed`, `attention`, `interrupted`
+- `result` (nach dem Ende, sonst `null`): `{ code, title, text, help }`. `title` ist immer da; `text` ist der Satz des Schritts, an dem es hing, `help` sagt, was hilft, beide können `null` sein. `code` ist `done`, `partly`, `undone`, `failed`, `changed`, `attention`, `interrupted`
   oder der Grund eines Abbruchs (`stopped`, `disabled`, `area_off`, `approver`, `restored`). Der Bericht kostet nichts, ihn schreibt der Server.
 
 ### Ereignisse
@@ -194,7 +222,7 @@ einspielen, die eigenen Einstellungen (`locked` in den Einstellungen).
 
 ## Freigabe und Ablauf
 
-1. `approve` prüft in einem Zug: Zustand, Ablauf, Prüfsumme (die mitgeschickte **und** die neu berechnete), Not-Aus, Bereiche, Tageslimit,
+1. `approve` prüft, falls nötig, zuerst die Bestätigung und dann in einem Zug: Zustand, Ablauf, Prüfsumme (die mitgeschickte **und** die neu berechnete), Not-Aus, Bereiche, Tageslimit,
    kein anderer Plan läuft. Wer zuerst kommt, gewinnt; die zweite Person bekommt `closed` mit Name und Uhrzeit.
 2. Vor **jedem** Schritt: Not-Aus, Schalter, Tageslimit, „Anhalten“; ist die freigebende Person noch ein aktiver Administrator?
    Dann `prepare` und direkt vor `apply` der Vergleich des Stands. Weicht er ab: Plan `failed`, Code `changed`, nichts wird überschrieben.
@@ -207,7 +235,7 @@ einspielen, die eigenen Einstellungen (`locked` in den Einstellungen).
    neue Freigabe.
 7. **Verfall** nach der eingestellten Zeit (Vorgabe 24 Stunden), gemessen ab dem Vorlegen. Das gilt auch für den Rest eines angefangenen Plans.
 8. **Not-Aus:** offene Pläne werden abgebrochen, ein laufender Schritt wird fertig, dann ist Schluss. Ein für 03:00 geplanter Kanalwechsel
-   des Assistenten wird abgesagt. Aufheben kann ihn nur ein Mensch über `resume`, auch das Einspielen einer Sicherung hebt ihn nicht auf.
+   des Assistenten wird abgesagt. Aufheben kann ihn nur ein Mensch über `resume` mit Bestätigung, auch das Einspielen einer Sicherung hebt ihn nicht auf.
 9. **Sicherung eingespielt:** alle offenen Pläne `canceled` (`restored`), Rücknahme alter Pläne nicht mehr möglich, weil Nummern jetzt anderes bedeuten können.
 
 `policy.decide({ action, trigger, tainted, actor })` ist die eine Stelle, die „Aus“ (`off`) oder „Fragen“ (`ask`) antwortet.
@@ -229,8 +257,8 @@ einspielen, die eigenen Einstellungen (`locked` in den Einstellungen).
 }
 ```
 
-`stopped`: `null` oder `{ by, at }`. Ausschalten eines Bereichs bricht offene Pläne damit ab, Ausschalten des Assistenten alle. Tageslimit: Jeder begonnene Schritt
-zählt, der Tag beginnt um Mitternacht in der Zeitzone des Servers. `stats` zählt die Erfahrung je Aktion (Grundlage für Stufe 4).
+`stopped`: `null` oder `{ by, at }`. Ausschalten eines Bereichs bricht offene Pläne damit ab, Ausschalten des Assistenten alle. Tageslimit: Jeder ausgeführte Schritt
+zählt (auch wenn er nicht wirkte), nicht aber einer, der schon an der Prüfung davor scheiterte; der Tag beginnt um Mitternacht in der Zeitzone des Servers. `stats` zählt die Erfahrung je Aktion (Grundlage für Stufe 4).
 
 ## Mitteilungen
 
@@ -246,7 +274,7 @@ Empfänger: Administratoren (Thema „System“). **Der Text nennt nie Namen ode
 „Freigeben“ schickt der Server nie an Apps, und es gibt keinen Empfänger dafür. Nach der Entscheidung wird die Mitteilung zurückgezogen.
 
 - **Ansehen:** `/portal/plan/<id>` leitet auf die Verwaltungsadresse zur Anmeldung weiter und danach auf `/approvals?plan=<id>` (Seite der Oberfläche).
-  Die Portal-Anmeldung zählt dabei nicht: Freigeben kann nur eine Administrator-Sitzung, angemeldet mit Passkey, Code oder Passwort wie sonst auch.
+  Die Portal-Anmeldung zählt dabei nicht: Freigeben kann nur eine Administrator-Sitzung, und weil es eine andere Sitzung ist als die der Bitte, mit erneuter Bestätigung (Fingerabdruck über den Passkey, sonst Code oder Passwort).
 - **Ablehnen:** kommt über die Empfangsbestätigung der App (`push/ack`) an. Der Server prüft: Mitteilung stammt vom Kern, wurde diesem Gerät zugestellt, die Person ist
   jetzt ein aktiver Administrator, der Plan ist noch `open`. Bei jedem anderen Zustand passiert nichts.
 - **Gesperrtes Handy:** Android führt solche Knöpfe ohne Entsperren aus (`authRequired = false`), wer das Handy in der Hand hat, kann also ablehnen. Schlimmste Folge: Der
