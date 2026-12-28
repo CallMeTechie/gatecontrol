@@ -163,29 +163,44 @@ async function readIncomplete(file) {
   let fh;
   try {
     fh = await fs.promises.open(file, 'r');
-    const buf = Buffer.alloc(64 * 1024);
+    const buf = Buffer.alloc(HEAD_BYTES);
     const { bytesRead } = await fh.read(buf, 0, buf.length, 0);
-    const head = buf.toString('utf8', 0, bytesRead);
-    const key = head.indexOf('"plugins_incomplete"');
-    const dataAt = head.indexOf('"data"');
-    if (key === -1 || (dataAt !== -1 && dataAt < key)) return null;
-    const start = head.indexOf('[', key);
-    if (start === -1) return null;
-    // the end of the array: brackets outside strings
-    let depth = 0;
-    let inStr = false;
-    for (let i = start; i < head.length; i++) {
-      const c = head[i];
-      if (inStr) { if (c === '\\') i++; else if (c === '"') inStr = false; continue; }
-      if (c === '"') inStr = true;
-      else if (c === '[' || c === '{') depth++;
-      else if ((c === ']' || c === '}') && --depth === 0) {
-        const list = JSON.parse(head.slice(start, i + 1));
-        return Array.isArray(list) ? list : null;
-      }
-    }
-    return null;
+    return incompleteOf(buf.toString('utf8', 0, bytesRead));
   } catch { return null; } finally { if (fh) await fh.close().catch(() => {}); }
+}
+
+/** readIncomplete() at once, for a comparison that must not wait. */
+function readIncompleteSync(file) {
+  let fd;
+  try {
+    fd = fs.openSync(file, 'r');
+    const buf = Buffer.alloc(HEAD_BYTES);
+    return incompleteOf(buf.toString('utf8', 0, fs.readSync(fd, buf, 0, buf.length, 0)));
+  } catch { return null; } finally { if (fd !== undefined) try { fs.closeSync(fd); } catch { /* gone */ } }
+}
+
+const HEAD_BYTES = 64 * 1024;
+/** `plugins_incomplete` in the first part of a backup file, null without. Throws on damaged JSON. */
+function incompleteOf(head) {
+  const key = head.indexOf('"plugins_incomplete"');
+  const dataAt = head.indexOf('"data"');
+  if (key === -1 || (dataAt !== -1 && dataAt < key)) return null;
+  const start = head.indexOf('[', key);
+  if (start === -1) return null;
+  // the end of the array: brackets outside strings
+  let depth = 0;
+  let inStr = false;
+  for (let i = start; i < head.length; i++) {
+    const c = head[i];
+    if (inStr) { if (c === '\\') i++; else if (c === '"') inStr = false; continue; }
+    if (c === '"') inStr = true;
+    else if (c === '[' || c === '{') depth++;
+    else if ((c === ']' || c === '}') && --depth === 0) {
+      const list = JSON.parse(head.slice(start, i + 1));
+      return Array.isArray(list) ? list : null;
+    }
+  }
+  return null;
 }
 
 /**
@@ -1540,6 +1555,7 @@ module.exports = {
   collectBackup,
   readBackupFile,
   readIncomplete,
+  readIncompleteSync,
   checkFreeSpace,
   estimateSize,
   writeBackup,

@@ -51,8 +51,9 @@ function resultView(p, steps, lang) {
   if (p.state === 'open' || p.state === 'running') return null;
   const code = p.result_code || p.state;
   const stuck = [...steps].reverse().find((s) => ['failed', 'rolled_back', 'attention'].includes(s.state));
+  const unconfirmed = steps.filter((s) => s.state === 'ok' && s.result && s.result.open).map((s) => s.n);
   const at = (key) => (i18n.has(lang, key) ? text.render({ k: key }, lang) : null);
-  return { code, title: at(`assistant.plan.result.${code}`) || text.render({ k: 'assistant.plan.result.failed' }, lang), text: stuck ? text.render(stuck.result, lang) : null, help: stuck ? at(`assistant.plan.help.${stuck.code}`) : at(`assistant.plan.help.result_${code}`) };
+  return { code, unconfirmed, title: (unconfirmed.length && at(`assistant.plan.result.${code}_open`)) || at(`assistant.plan.result.${code}`) || text.render({ k: 'assistant.plan.result.failed' }, lang), text: stuck ? text.render(stuck.result, lang) : null, help: stuck ? at(`assistant.plan.help.${stuck.code}`) : at(`assistant.plan.help.result_${code}`) };
 }
 
 /** who: { userId, sid } — the person who reads. */
@@ -63,7 +64,9 @@ function view(p, who, lang) {
   const approve = settings.stopped() ? [] : approvable(p, steps);
   return {
     id: p.id, state: p.state, phase: p.phase, trigger: p.trigger, requestedBy: { name: text.clean(p.requested_name), self: p.requested_by != null && p.requested_by === who.userId },
-    risk: notices.highest(steps), digest: p.digest, tainted: !!p.tainted, createdAt: iso(p.created_at), expiresAt: iso(p.expires_at), startedAt: iso(p.started_at), endedAt: iso(p.ended_at),
+    risk: notices.highest(steps), digest: p.digest,
+    // the row keeps whether text of others was read at all; the big hint is for a plan in which the model chose something
+    tainted: !!p.tainted && steps.some((s) => s.texts.warnings.some((x) => x.code === 'target_not_named' || x.code === 'assistant_value')), createdAt: iso(p.created_at), expiresAt: iso(p.expires_at), startedAt: iso(p.started_at), endedAt: iso(p.ended_at),
     decision: p.decision ? { kind: p.decision, by: text.clean(p.decided_name), at: iso(p.decided_at), via: p.decided_via } : null,
     approvedUpTo: p.approved_upto, stopRequested: !!p.stop_requested, needsConfirm: !sameLogin(p, who),
     can: { approve, reject: open, stop: p.state === 'running' && p.phase === 'apply' && !p.stop_requested, undo: !open && p.state !== 'running' && steps.some(runner.canUndo),
@@ -71,7 +74,7 @@ function view(p, who, lang) {
     result: resultView(p, steps, lang), replacedBy: p.replaced_by || null, renewedFrom: p.renewed_from || null, renewedAs: p.renewed_as || null, conversationId: conversation ? p.conversation_id : null, lastSeq: store.lastSeq(p.id),
     steps: steps.map((s) => ({
       n: s.n, action: s.action, area: s.area, risk: s.risk, reversible: s.reversible, title: text.render(s.texts.title, lang), before: text.render(s.texts.before, lang), after: text.render(s.texts.after, lang), note: text.render(s.texts.note, lang),
-      warnings: s.texts.warnings.map((w) => ({ code: w.code, ...text.render(w, lang) })), state: s.state, result: text.render(s.result, lang), approvedBy: s.approved_name ? text.clean(s.approved_name) : null, startedAt: iso(s.started_at), endedAt: iso(s.ended_at),
+      warnings: s.texts.warnings.map((w) => ({ code: w.code, ...text.render(w, lang) })), state: s.state, result: text.render(s.result, lang), confirmed: s.state === 'ok' ? !(s.result && s.result.open) : null, approvedBy: s.approved_name ? text.clean(s.approved_name) : null, startedAt: iso(s.started_at), endedAt: iso(s.ended_at),
     })),
   };
 }
@@ -132,10 +135,16 @@ async function beginConfirm(id, { digest, for: what }, who) {
   const p = need(id);
   if (what !== 'approve' && what !== 'undo') throw new PlanApiError('invalid', { field: 'for' });
   if (digest !== p.digest) throw new PlanApiError('digest');
-  return reauth.begin(who.userId, purposeOf(what, id, p.digest));
+  return begin(who, purposeOf(what, id, p.digest));
+}
+async function begin(who, purpose) {
+  const r = await reauth.begin(who.userId, purpose);
+  // only a company sign-in: no passkey, no code, no password — nothing they could type would ever fit
+  if (!r) throw new PlanApiError('confirm_unavailable');
+  return r;
 }
 const RESUME = 'assistant-plans:resume';
-const beginResume = (who) => reauth.begin(who.userId, RESUME);
+const beginResume = (who) => begin(who, RESUME);
 
 function person(who) { const a = policy.admin(who.userId); if (!a) throw new PlanApiError('not_found'); return a; }
 
@@ -208,17 +217,20 @@ async function undo(id, body, who) {
 }
 
 /** „Als neuen Plan vorlegen“: the steps that are not done, with values read now. Without the model. → the new plan's id */
-async function renew(id, who) {
+async function renew(id, who, { replace = false } = {}) {
   tidy();
   const old = need(id);
+  const actor = person(who);
+  const conversation = old.requested_by === actor.id ? old.conversation_id : null;
   const check = () => {
     const p = need(id);
     if (p.state === 'open' || p.state === 'running' || p.renewed_as != null || approvable(p, store.steps(id)).length || !store.steps(id).some(renewable)) throw new PlanApiError('not_renewable');
     if (settings.stopped()) throw new PlanApiError('stopped');
-    if (store.inState('open').length >= propose.MAX_OPEN) throw new PlanApiError('not_possible', { n: null, reason: 'too_many' });
+    const beside = conversation ? store.inState('open').filter((x) => x.conversation_id === conversation) : [];
+    if (beside.length && !replace) throw new PlanApiError('would_replace', { planId: beside[0].id });
+    try { propose.checkRoom(actor.id, (x) => !beside.some((y) => y.id === x.id)); } catch (e) { throw new PlanApiError('not_possible', { n: null, reason: e.code, message: { k: `assistant.plan.err.${e.code}`, p: {} } }); }
   };
   check();
-  const actor = person(who);
   const steps = [];
   for (const s of store.steps(id).filter(renewable)) {
     const action = ACTIONS.get(s.action);
@@ -229,7 +241,7 @@ async function renew(id, who) {
     }
   }
   check();
-  const plan = propose.save({ actor, trigger: old.trigger, tainted: !!old.tainted, host: old.request_host || who.host, conversationId: old.requested_by === actor.id ? old.conversation_id : null, runId: null, renewedFrom: id,
+  const plan = propose.save({ actor, trigger: old.trigger, tainted: !!old.tainted, host: old.request_host || who.host, conversationId: conversation, runId: null, renewedFrom: id,
     // the login of the first question stays the one that need not confirm: else this would be a way around it
     session: old.request_session }, steps);
   store.set(id, { renewed_as: plan.id });
@@ -263,16 +275,19 @@ function settingsView(lang) {
     settings: s, areas: settings.AREAS.map((a) => ({ id: a, label: i18n.t(lang, `assistant.plan.area.${a}`), hint: i18n.t(lang, `assistant.plan.area.${a}_hint`), mode: s.areas[a], modes: [...settings.MODES], actions: [...ACTIONS.values()].filter((x) => x.area === a).map((x) => x.id) })),
     locked: settings.LOCKED.map((id) => ({ id, label: i18n.t(lang, `assistant.plan.locked.${id}`) })), limits: { perDay: { min: settings.PER_DAY.min, max: settings.PER_DAY.max }, validHours: [...settings.VALID_HOURS] },
     today: { used: runner.usedToday(), limit: s.perDay }, stopped: (() => { const x = settings.stopped(); return x && { by: x.by, at: iso(x.at) }; })(), stats: store.stats(),
+    planned: require('../../zigbeeDiag').assistantPlanned().map((x) => ({ planId: x.plan, gateway: text.clean(x.name || `#${x.gateway}`), to: x.to, at: iso(x.at) })),
   };
 }
 
-/** The emergency stop: open plans end, a running step ends, what is planned for the night is called off. */
+/** The emergency stop: open plans end, a running step ends, what is planned for the night is called off. → { calledOff } */
 async function stopAll(who) {
   const actor = person(who);
   if (!settings.stopped()) settings.setStopped({ by: actor.name, at: Date.now() });
   const canceled = cancelOpen('stopped');
-  const calledOff = await runner.callOff(actor.name);
-  notices.log('assistant_plans_stopped', `AI assistant: all changes stopped by ${actor.username}`, { userId: actor.id, user: actor.username, canceled, calledOff }, { source: 'admin', ip: who.ip, severity: 'warning' });
+  const calledOff = runner.callOff(actor.name);
+  const still = require('../../zigbeeDiag').assistantPlanned().length;
+  notices.log('assistant_plans_stopped', `AI assistant: all changes stopped by ${actor.username}`, { userId: actor.id, user: actor.username, canceled, calledOff, ...(still ? { notCalledOff: still } : {}) }, { source: 'admin', ip: who.ip, severity: 'warning' });
+  return { calledOff };
 }
 
 async function resume(body, who) {
@@ -288,11 +303,12 @@ async function resume(body, who) {
 const ended = (p) => p.state !== 'open' && p.state !== 'running';
 
 /** Events after number `after`, the missed ones at once. send(type, { seq, at, type, n?, plan }); done() once the plan rests. → unsubscribe */
-function subscribe(id, { after = 0, who, lang, send, done }) {
+function subscribe(id, { after = 0, who, lang, send, done, allowed = () => true }) {
   need(id);
   const out = (e) => {
     const p = store.plan(id);
-    if (!p) return done();
+    // asked before every event: the login may have ended, the person may be no administrator any more
+    if (!p || !allowed()) return done();
     send(e.type, { seq: e.seq, at: iso(e.at), type: e.type, ...(e.n != null ? { n: e.n } : {}), plan: view(p, who, lang) });
     return ended(p) && e.type === 'ended' ? done() : undefined;
   };
@@ -337,6 +353,9 @@ let pruned = 0;
 /** Server start: a plan that ran when the server ended is looked at, never continued. */
 function start() {
   for (const p of store.inState('running')) { try { runner.settleInterrupted(p); } catch (e) { logger.error({ err: e.message, planId: p.id }, 'assistant plan: not settled after the restart'); } }
+  // stopped while a step ran and the server ended before it: what the step set for the night goes now
+  const stop = settings.stopped();
+  if (stop) { try { runner.callOff(stop.by || '–'); } catch (e) { logger.error({ err: e.message }, 'assistant plan: nothing called off'); } }
   if (timer) return;
   timer = setInterval(require('../../../utils/loopStall').task('assistant.plans', () => {
     try { tick(); if (Date.now() - pruned > 3600000) { pruned = Date.now(); store.prune(); } } catch (e) { logger.warn({ err: e.message }, 'assistant plans: tick failed'); }
@@ -353,6 +372,10 @@ function beforeRestore() {
   const was = settings.stopped();
   return () => {
     if (was && !settings.stopped()) settings.setStopped(was);
+    // an older backup must not switch anything on again that a person had switched off
+    settings.allOff();
+    // the numbers of the gateways are others now
+    for (const x of require('../../zigbeeDiag').assistantPlanned()) require('../../zigbeeDiag').callOffAssistant(x.gateway, x.plan);
     for (const p of [...store.inState('open'), ...store.inState('running')]) {
       if (!store.move(p.id, p.state, 'canceled', { phase: null, back_to: null, result_code: 'restored', ended_at: Date.now() })) continue;
       store.setSteps(p.id, 'waiting', 'skipped');

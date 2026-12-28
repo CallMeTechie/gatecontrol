@@ -775,7 +775,7 @@ async function channelChangeLogged(peerId, body, who = {}) {
   const g = gatewayOf(peerId);
   const to = Number(body && body.channel);
   let r;
-  try { r = await channelChange(g.id, body, { user: who.user || null }); } catch (e) {
+  try { r = await channelChange(g.id, body, { user: who.user || null, plan: who.plan || null }); } catch (e) {
     if (e && (e.code === 'alarm_armed' || e.code === 'firmware_update' || e.code === 'not_running')) {
       auditChange('gateway_zigbee_channel_locked', g, `Change of the Zigbee channel refused on gateway "${g.name}" (${e.code})`, { to: Number.isInteger(to) ? to : null, reason: e.code }, who);
     }
@@ -786,6 +786,31 @@ async function channelChangeLogged(peerId, body, who = {}) {
     ? `Change of the Zigbee channel to ${to} planned for ${r.job.at} on gateway "${g.name}"`
     : `Change of the Zigbee channel to ${to} started on gateway "${g.name}"`, { to, from: r.job ? r.job.from : null, planned: night, ...(night ? { at: r.job.at } : {}) }, who);
   return r;
+}
+
+/** The change set for the night as it is stored → { to, at, plan } (plan: the plan of the assistant that made it) or null. Needs no word of the gateway. */
+function plannedChange(peerId) {
+  const p = readJson(planKey(Number(peerId)));
+  return p && Number.isFinite(p.at) ? { to: p.to, at: p.at, plan: typeof p.plan === 'string' ? p.plan : null } : null;
+}
+
+/** Changes plans of the assistant have set for the night: [{ gateway, name, to, at, plan }]. */
+function assistantPlanned() {
+  const name = db().prepare('SELECT name FROM peers WHERE id = ?');
+  return db().prepare("SELECT key FROM settings WHERE key LIKE 'zigbee\\_channel\\_plan\\_%' ESCAPE '\\' AND value != 'null'").all()
+    .map((k) => Number(k.key.slice('zigbee_channel_plan_'.length))).map((id) => ({ gateway: id, p: plannedChange(id) })).filter((x) => x.p && x.p.plan)
+    .map(({ gateway, p }) => ({ gateway, name: (name.get(gateway) || {}).name || null, ...p }));
+}
+
+/** Drop the change this plan has set, whatever the gateway is called, reports or can do now. → was there one? */
+function callOffAssistant(peerId, plan, who = {}) {
+  const p = plannedChange(peerId);
+  if (!p || !plan || p.plan !== plan) return false;
+  writeJson(planKey(Number(peerId)), null);
+  let g = null;
+  try { g = gatewayOf(peerId); } catch { g = null; }
+  if (g) auditChange('gateway_zigbee_channel_cancel', g, `Planned change of the Zigbee channel to ${p.to} cancelled on gateway "${g.name}"`, { to: p.to }, who);
+  return true;
 }
 
 /** channelCancel() with its entry in the activity log. */
@@ -800,7 +825,7 @@ function channelCancelLogged(peerId, who = {}) {
  * „Wechsel planen“: { channel, at: 'now' | 'night', confirm: true } — now to the gateway, night here until 03:00.
  * Locked while the home alarm is armed, the firmware is updated or deCONZ is not running.
  */
-async function channelChange(peerId, body, { user = null } = {}) {
+async function channelChange(peerId, body, { user = null, plan = null } = {}) {
   const b = body && typeof body === 'object' ? body : {};
   const g = gatewayOf(peerId);
   needCap(g, 'radio-channel');
@@ -811,7 +836,7 @@ async function channelChange(peerId, body, { user = null } = {}) {
   const { cur } = checkChange(g.id, ch);
   if (at === 'night') {
     const when = nextNight();
-    writeJson(planKey(g.id), { to: ch, from: cur || null, at: when, by: typeof user === 'string' ? user.slice(0, 64) : null, createdAt: Date.now() });
+    writeJson(planKey(g.id), { to: ch, from: cur || null, at: when, by: typeof user === 'string' ? user.slice(0, 64) : null, createdAt: Date.now(), ...(plan ? { plan } : {}) });
     return { accepted: true, job: planned(g.id) };
   }
   writeJson(planKey(g.id), null);
@@ -1002,6 +1027,11 @@ async function runPlanned(g, now) {
   const p = readJson(planKey(g.id));
   if (!p || !Number.isFinite(p.at) || p.at > now) return null;
   writeJson(planKey(g.id), null);
+  // the emergency stop of the assistant holds for what one of its plans has set
+  if (p.plan && require('./assistant/plans/settings').stopped()) {
+    notice('zigbee_channel_skipped', `Planned change of the Zigbee channel to ${p.to} on gateway "${g.name}" not run (assistant_stopped) — plan it again`, g, { channel: p.to, reason: 'assistant_stopped' });
+    return 'skipped';
+  }
   const tel = gf().telemetryOf(g);
   let lock = channelSupported(tel) ? lockOf(g, tel) : { code: 'gateway_unsupported' };
   const alive = db().prepare('SELECT alive FROM gateway_meta WHERE peer_id = ?').get(g.id);
@@ -1077,7 +1107,7 @@ module.exports = {
   cleanDiag, cleanFinding, cleanDevice, cleanWifi, cleanPlan, cleanJob, cleanNetmap, cleanEvent, cleanSummary, macOf, grade,
   diagSupported, channelSupported, netmapSupported, viewPart, serverFindings, pluginInfo, roomCheck, upWhileDown,
   diagnosis, lastDiagnosis, wifi, events, netmapStart, netmapResult,
-  channelPlan, channelChange, channelCancel, channelStatus, checkChange, channelChangeLogged, channelCancelLogged, planned, nextNight, lockOf,
+  channelPlan, channelChange, channelCancel, channelStatus, checkChange, channelChangeLogged, channelCancelLogged, plannedChange, assistantPlanned, callOffAssistant, planned, nextNight, lockOf,
   noticeFromDiag, noticeFromJob, runPlanned, pollOne, tick,
   _lastPoll: lastPoll, _hookMs: null,
 };

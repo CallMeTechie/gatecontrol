@@ -37,7 +37,7 @@ describe('around propose_plan', () => {
     assert.ok(Object.isFrozen(ACTIONS.get('route_off')));
     const problems = require('../src/services/logProblems');
     const was = problems.listProblems;
-    problems.listProblems = async () => { await w.areas({ problems: 'off' }); return { problems: [{ key: 'c:slow_disk', code: 'slow_disk', count: 1 }] }; };
+    problems.listProblems = async () => { await w.areas({ problems: 'off' }); return { problems: [{ key: 'c:slow_disk', code: 'slow_disk', count: 1, plugins: {} }] }; };
     try { assert.match(await w.refused('Stumm.', [{ action: 'problem_mute', problem: 'slow_disk' }]), /ausgeschaltet/); } finally { problems.listProblems = was; await w.areas({ problems: 'ask' }); }
   });
 
@@ -47,13 +47,16 @@ describe('around propose_plan', () => {
     let go; let release;
     const reached = new Promise((r) => { go = r; });
     const held = new Promise((r) => { release = r; });
-    problems.listProblems = async () => { go(); await held; return { problems: [{ key: 'c:slow_disk', code: 'slow_disk', count: 1 }] }; };
+    problems.listProblems = async () => { go(); await held; return { problems: [{ key: 'c:slow_disk', code: 'slow_disk', count: 1, plugins: {} }] }; };
     try {
       w.stub.script('anthropic', { calls: [{ name: 'propose_plan', args: { steps: [{ action: 'problem_mute', problem: 'slow_disk' }] } }] });
       const r = (await w.me.post(`${w.A}/runs`, { question: 'Stumm.' }).expect(202)).body.run;
       await reached;
-      const c = w.me.post(`${w.A}/runs/${r.id}/cancel`).expect(200);
-      setTimeout(release, 20);
+      // the request is under way and the run knows it before the preparing goes on — not after some time that may be too short
+      const c = w.me.post(`${w.A}/runs/${r.id}/cancel`).expect(200).then((x) => x);
+      const live = w.assistant._active.get(r.id);
+      while (live.stop !== 'canceled') await w.sleep(2);
+      release();
       await c;
       await w.settled(r.id);
       await w.sleep(30);
@@ -126,9 +129,12 @@ describe('targets and values', () => {
 
   it('text of others earlier in the conversation still marks the plan', async () => {
     const run = await w.ask('Welche Geräte gibt es?', [{ name: 'vpn_devices' }]);
+    const strict = (p) => w.store.plan(p.id).tainted;
     const p = await w.propose('Schalte fotos.example.com aus.', off, { extra: { conversationId: run.conversationId } });
-    assert.equal(p.tainted, true);
-    assert.equal((await w.propose('Schalte fotos.example.com aus.', off)).tainted, false);
+    assert.deepEqual([strict(p), p.tainted], [1, false], 'kept strictly, but no hint: the person named the route');
+    const q = await w.propose('Nimm die alte Seite vom Netz.', off, { extra: { conversationId: (await w.ask('Hallo?', [{ name: 'routes_and_certificates' }])).conversationId } });
+    assert.deepEqual([strict(q), q.tainted, q.steps[0].warnings.map((x) => x.code)], [1, true, ['target_not_named']]);
+    assert.equal(strict(await w.propose('Schalte fotos.example.com aus.', off)), 0);
   });
 });
 

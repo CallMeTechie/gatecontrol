@@ -28,6 +28,8 @@ const MAX_PROBLEMS = 500;
 const CORRELATION_MS = 2000;
 const SPARK_BUCKETS = 14;
 const CHECK_MS = 5 * 60e3;
+// entries of the activity log that are about security or the alarm: the assistant never mutes a problem that holds one
+const GUARDED = /^(?:wlan_|alarm|malware_|ip_block|vpn_|waf_|tls_|security_|login|app_signin|passkey|account_|password|user_|token_|machine_binding|gateway_ssh|lock_|remote_)/;
 
 function normalise(msg) {
   return String(msg || '').toLowerCase()
@@ -86,7 +88,7 @@ async function collect({ from, to, allowed }) {
       p = {
         key, code: key.startsWith('c:') ? key.slice(2) : (key.startsWith('h:') ? `http_${key.split(':')[1]}` : null),
         title: e.msg, level: e.level, count: 0, first: e.ts, last: e.ts,
-        sources: {}, plugins: {}, kinds: new Set(), samples: [], times: [],
+        sources: {}, plugins: {}, guarded: false, kinds: new Set(), samples: [], times: [],
       };
       map.set(key, p);
     }
@@ -97,6 +99,7 @@ async function collect({ from, to, allowed }) {
     const src = e.source === 'plugins' && e.pluginName ? e.pluginName : e.source;
     p.sources[src] = (p.sources[src] || 0) + 1;
     if (e.plugin) p.plugins[e.plugin] = (p.plugins[e.plugin] || 0) + 1;
+    if (e.source === 'activity' && GUARDED.test((e.fields && e.fields.event) || '')) p.guarded = true;
     if (p.kinds.size < 50) p.kinds.add(normalise(e.msg));
     if (p.samples.length < 5) p.samples.push(logEvents.view(e));
     if (p.times.length < MAX_TIMES) p.times.push(e.ts);
@@ -108,6 +111,8 @@ async function collect({ from, to, allowed }) {
     const s = st.get(p.key) || null;
     let status = s ? s.status : 'open';
     if (status === 'muted' && !(s.muted_until > now)) status = 'open';
+    // muted by a plan of the assistant: only for entries without a plugin, never for security and alarm
+    if (status === 'muted' && s.scope === 'core' && (p.guarded || Object.keys(p.plugins).length)) status = 'open';
     const returned = !!(s && s.status === 'resolved' && s.resolved_at && p.last > s.resolved_at);
     if (returned) status = 'open';
     const spark = new Array(SPARK_BUCKETS).fill(0);
@@ -128,11 +133,12 @@ async function collect({ from, to, allowed }) {
       lastTs: p.last,
       sources: p.sources,
       plugins: p.plugins,
+      guarded: p.guarded,
       kinds: p.kinds.size,
       samples: p.samples,
       spark,
       status,
-      mutedUntil: s && s.status === 'muted' && s.muted_until > now ? new Date(s.muted_until).toISOString() : null,
+      mutedUntil: s && status === 'muted' ? new Date(s.muted_until).toISOString() : null,
       notifyOnReturn: !!(s && s.notify_on_return),
       flags: {
         new: !s && now - p.first < NEW_MS,
@@ -199,9 +205,10 @@ async function getProblem(key, { from, to, allowed }) {
 
 /**
  * Change the state: status open|watch|resolved|muted (muted: 7 days),
- * notifyOnReturn. → the stored row.
+ * notifyOnReturn. scope 'core': a mute that holds for entries without a plugin
+ * only (a plan of the assistant). → the stored row.
  */
-function setState(key, { status, notifyOnReturn, title }, userId) {
+function setState(key, { status, notifyOnReturn, title, scope }, userId) {
   const db = getDb();
   const now = Date.now();
   const cur = db.prepare('SELECT * FROM log_problems WHERE key = ?').get(key);
@@ -212,18 +219,20 @@ function setState(key, { status, notifyOnReturn, title }, userId) {
     notify_on_return: cur ? cur.notify_on_return : 0,
     notified_at: cur ? cur.notified_at : null,
     title: title ? String(title).slice(0, 300) : (cur ? cur.title : null),
+    scope: cur ? cur.scope : null,
   };
   if (status !== undefined) {
     next.status = status;
+    next.scope = status === 'muted' && scope === 'core' ? 'core' : null;
     next.muted_until = status === 'muted' ? now + MUTE_MS : null;
     next.resolved_at = status === 'resolved' ? now : null;
     if (status === 'resolved') next.notified_at = null;
   }
   if (notifyOnReturn !== undefined) next.notify_on_return = notifyOnReturn ? 1 : 0;
-  db.prepare(`INSERT INTO log_problems (key, status, muted_until, resolved_at, notify_on_return, notified_at, title, updated_at, updated_by)
-    VALUES (@key, @status, @muted_until, @resolved_at, @notify_on_return, @notified_at, @title, @now, @user)
+  db.prepare(`INSERT INTO log_problems (key, status, muted_until, resolved_at, notify_on_return, notified_at, title, scope, updated_at, updated_by)
+    VALUES (@key, @status, @muted_until, @resolved_at, @notify_on_return, @notified_at, @title, @scope, @now, @user)
     ON CONFLICT(key) DO UPDATE SET status = @status, muted_until = @muted_until, resolved_at = @resolved_at,
-      notify_on_return = @notify_on_return, notified_at = @notified_at, title = @title, updated_at = @now, updated_by = @user`)
+      notify_on_return = @notify_on_return, notified_at = @notified_at, title = @title, scope = @scope, updated_at = @now, updated_by = @user`)
     .run({ key, ...next, now, user: userId || null });
   return db.prepare('SELECT * FROM log_problems WHERE key = ?').get(key);
 }

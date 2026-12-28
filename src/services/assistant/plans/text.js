@@ -12,9 +12,9 @@ const i18n = require('../../notify/text');
 
 const VALUE_MAX = 120;
 
-/** One value: no controls, no invisible or direction characters, no piles of accents, one line, cut. */
+/** One value: no controls, no invisible, blank-looking or direction characters, no piles of accents, one line, cut. */
 function clean(v, max = VALUE_MAX) {
-  const s = String(v == null ? '' : v).replace(/[\p{Cf}\p{Co}\p{Cs}\p{Cn}]/gu, '').replace(/[\p{Cc}\p{Z}\s]+/gu, ' ').replace(/(\p{M}{2})\p{M}+/gu, '$1').trim();
+  const s = String(v == null ? '' : v).replace(/[\p{Cf}\p{Co}\p{Cs}\p{Cn}\p{Default_Ignorable_Code_Point}\u2800]/gu, '').replace(/[\p{Cc}\p{Z}\s]+/gu, ' ').replace(/(\p{M}{2})\p{M}+/gu, '$1').trim();
   const c = [...s];
   return c.length > max ? `${c.slice(0, max - 1).join('')}…` : s;
 }

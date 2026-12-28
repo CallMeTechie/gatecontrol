@@ -1,5 +1,6 @@
 'use strict';
 
+const { domainToUnicode } = require('node:url');
 const { getDb } = require('../../../../db/connection');
 const { PlanError } = require('../errors');
 const { make } = require('../text');
@@ -50,12 +51,20 @@ function texts(id, params, { before = params, after = params, note = params, war
     warnings: warnings.filter(Boolean).map((w) => { const [code, p] = Array.isArray(w) ? w : [w, {}]; return { code, ...make(`assistant.plan.warn.${code}`, p) }; }) };
 }
 const ok = (code, params) => make(`assistant.plan.ok.${code}`, params);
+/** Done, but nobody could say yet that it works: never shown as checked. */
+const open = (code, params) => ({ ...ok(code, params), open: true });
+/** A domain in letters of another script stands there as xn--…: say how it reads. */
+const readable = (domain) => { const u = /(?:^|\.)xn--/.test(domain || '') ? domainToUnicode(domain.replace(/^\*\./, '')) : ''; return u && u !== domain ? ['readable_name', { name: u }] : null; };
 
 /** The start of today in the server's time zone (ms). */
 function midnight(now = Date.now()) {
   const router = require('../../../notify/router');
+  const tz = router.serverTz();
   const d = new Date(now);
-  return now - router.localMinutes(now, router.serverTz()) * 60000 - d.getUTCSeconds() * 1000 - d.getUTCMilliseconds();
+  const at = now - router.localMinutes(now, tz) * 60000 - d.getUTCSeconds() * 1000 - d.getUTCMilliseconds();
+  // on the day the clock changes that lands an hour beside it
+  const m = router.localMinutes(at, tz);
+  return m > 720 ? at + (1440 - m) * 60000 : at - m * 60000;
 }
 
-module.exports = { TIMES, gatewayRow, onlineGateway, planError, poll, texts, ok, midnight };
+module.exports = { TIMES, gatewayRow, onlineGateway, planError, poll, texts, ok, open, readable, midnight };

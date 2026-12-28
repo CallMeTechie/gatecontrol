@@ -73,6 +73,9 @@ async function world() {
   await w.me.put('/api/v1/ai/providers/anthropic', { key: 'sk-ant-test-1111-SECRET' }).expect(200);
   await w.me.put(`${A}/settings`, { enabled: true, provider: 'anthropic', model: 'model-b', areas: { people: true } }).expect(200);
 
+  // the web server serves exactly the routes that are on; a test may swap this
+  require('../../src/services/caddyConfig').caddyApi = async () => ({ apps: { http: { servers: { srv0: { routes: w.db.prepare("SELECT id FROM routes WHERE enabled = 1 AND route_type = 'http'").all().map((r) => ({ '@id': `gc_route_${r.id}` })) } } } } });
+
   w.areas = (areas) => w.me.put(`${P}/settings`, { areas }).expect(200);
   w.settled = async (id, who = w.me) => {
     for (let i = 0; i < 600; i++) { const r = (await who.get(`${A}/runs/${id}`).expect(200)).body.run; if (r.state !== 'running') return r; await sleep(5); }

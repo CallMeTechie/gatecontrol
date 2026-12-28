@@ -1,6 +1,6 @@
 'use strict';
 
-const { TIMES, gatewayRow, poll, texts, ok } = require('./common');
+const { TIMES, gatewayRow, poll, texts, ok, open, readable } = require('./common');
 const { PlanError } = require('../errors');
 const hosts = require('./hosts');
 
@@ -59,7 +59,7 @@ async function ask(params) {
 }
 
 const action = (id, block, hint) => ({
-  id, area: 'dns', risk: 'low', reversible: 'yes', readArea: 'homenet', hint,
+  id, area: 'dns', risk: block ? 'low' : 'medium', reversible: 'yes', readArea: 'homenet', hint,
   input: { gateway: { type: 'integer', minimum: 1 }, profile: { type: 'string', maxLength: 100 }, page: { type: 'string', maxLength: 260 } },
   resolve(a, t) {
     t.area('homenet');
@@ -71,6 +71,7 @@ const action = (id, block, hint) => ({
     return { gateway: g.id, profile: p.id, page: pageOf(v.value), ...(v.by ? { by: v.by } : {}) };
   },
   read,
+  mark(params) { const { gateway, profile, page, denied, allowed } = read(params); return { gateway, profile, page, denied, allowed }; },
   prepare(params, env) {
     const { g, s, p } = profileOf(params);
     if (!s.enabled) throw new PlanError('dns_off');
@@ -89,7 +90,7 @@ const action = (id, block, hint) => ({
     try { vpn = require('../../../vpnDns').get().profiles.some((x) => x.home && x.home.profile === p.id && [g.id, ...home.map((h) => h.id)].includes(x.home.gateway)); } catch { vpn = false; }
     return { key: `dns:${g.id}:${p.id}:${params.page}`, texts: texts(id, { profile: p.name, page: params.page, gateway: g.name }, {
       ...(!block && !now.denied ? { before: { page: params.page } } : {}),
-      warnings: [params.by && ['assistant_value', { value: params.page }], params.page.startsWith('*.') && ['page_all', { page: base(params.page) }], home.length > 0 && 'home_too', vpn && 'vpn_too', g.alive !== 1 && 'offline'],
+      warnings: [params.by && ['assistant_value', { value: params.page }], readable(params.page), !block && !now.denied && 'allow_wins', params.page.startsWith('*.') && ['page_all', { page: base(params.page) }], home.length > 0 && 'home_too', vpn && 'vpn_too', g.alive !== 1 && 'offline'],
     }) };
   },
   apply(params, env) {
@@ -99,14 +100,15 @@ const action = (id, block, hint) => ({
     change(p, list, list === 'allow');
     return { list };
   },
-  reached: (_p, s) => (block ? s.denied : !s.denied),
+  // "not blocked" alone may have been so before: then it takes the exception
+  reached: (_p, s, { was }) => (block ? s.denied : !s.denied && (s.allowed || !!(was && was.denied))),
   async verify(params) {
     const want = block ? 'block' : 'allow';
     let last = null;
     const hit = await poll(async () => { last = await ask(params); return last === want || last === null ? { last } : null; }, TIMES.dnsMs);
-    if (hit) return ok(hit.last === null ? 'dns_stored' : (block ? 'dns_blocked' : 'dns_allowed'), { page: params.page });
+    if (hit) return hit.last === null ? open('dns_stored') : ok(block ? 'dns_blocked' : 'dns_allowed', { page: params.page });
     // allowed here, but a list of the filter still blocks it: the entry did what was approved
-    if (!block) return ok('dns_other_list', { page: params.page });
+    if (!block) return open('dns_other_list', { page: params.page });
     throw new PlanError('dns_no_effect');
   },
   undo(params, before, _applied, env) {

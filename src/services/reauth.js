@@ -7,7 +7,7 @@
 // both count together: 5 in 10 minutes.
 //
 //   check(u, challenge, body)         the confirmation itself → { method } | { code, why }
-//   begin(user, purpose)              a ticket for one purpose: { id, methods, passkeyOptions? }
+//   begin(user, purpose)              a ticket for one purpose: { id, methods, passkeyOptions? }, null without any way
 //   finish(id, user, purpose, body)   → { method } | { code: 'expired' | 'failed' | 'locked', why }
 //
 // A ticket lives in this process, not in the session: taking it out of the map is
@@ -67,10 +67,11 @@ function account(userId) {
   return require('../db/connection').getDb().prepare('SELECT id, password_hash FROM users WHERE id = ? AND enabled = 1').get(userId) || null;
 }
 
-/** purpose: any string; finish() takes exactly the same one. */
+/** purpose: any string; finish() takes exactly the same one. null: this account has nothing to confirm with. */
 async function begin(userId, purpose) {
   const m = methodsFor(userId);
   const methods = { ...m, totp: m.totp && !m.passkey }; // the one that is asked for
+  if (methods.password) { const u = account(userId); if (!u || !u.password_hash || u.password_hash === '!') return null; }
   const c = methods.passkey ? await require('./adminPasskeys').beginAuthentication() : null;
   const now = Date.now();
   for (const [id, t] of tickets) if (now - t.at > TTL_MS || (t.userId === userId && t.purpose === purpose)) tickets.delete(id);

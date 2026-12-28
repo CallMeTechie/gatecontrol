@@ -92,7 +92,8 @@ describe('a plan', () => {
     w.answers['/api/dns/test'] = null;
     const done = await w.go(p);
     assert.deepEqual([done.state, done.result.code, done.steps.map((s) => s.state)], ['done', 'done', ['ok', 'ok']]);
-    assert.equal(done.result.title.text, 'Alles erledigt und geprüft.');
+    // the gateway could not be asked about the first step: that is said, not hidden behind "checked"
+    assert.deepEqual([done.result.title.text, done.result.unconfirmed, done.steps.map((x) => x.confirmed)], ['Erledigt, eine Bestätigung steht noch aus.', [1], [false, true]]);
     assert.ok(done.steps.every((s) => s.result.text && Array.isArray(s.result.spans) && s.approvedBy === 'Kim Muster'));
     assert.equal(enabled(), 0);
     assert.deepEqual(w.kid().deny, ['alt.example.net', 'video.example.com']);
@@ -109,7 +110,7 @@ describe('a plan', () => {
     assert.equal(enabled(), 1);
     assert.deepEqual(w.kid().deny, ['alt.example.net']);
     assert.equal((await w.me.get(`${w.P}/settings`)).body.today.used, 2, 'taking back does not count');
-    assert.deepEqual((await w.me.get(`${w.P}/settings`)).body.stats.find((s) => s.action === 'route_off'), { action: 'route_off', approved: 1, rejected: 0, done: 1, failed: 0, undone: 1 });
+    assert.deepEqual((await w.me.get(`${w.P}/settings`)).body.stats.find((s) => s.action === 'route_off'), { action: 'route_off', approved: 1, rejected: 0, done: 1, unconfirmed: 0, failed: 0, undone: 1 });
   });
 
   it('an entry of an ordinary click stays letter for letter the same', async () => {
@@ -357,7 +358,7 @@ describe('what if', () => {
     const p = await w.propose('Schalte fotos.example.com aus.', off);
     setRoute(0);
     const r = await w.go(p);
-    assert.equal(r.state, 'failed');
+    assert.deepEqual([r.state, r.result.code, r.steps[0].state], ['failed', 'changed', 'failed']);
     assert.equal(enabled(), 0);
     setRoute(1);
   });

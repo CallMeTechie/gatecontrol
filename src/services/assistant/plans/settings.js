@@ -39,6 +39,9 @@ function stopped() {
 }
 function setStopped(v) { settings.set(K.stopped, v ? JSON.stringify(v) : ''); }
 
+/** After a restored backup. */
+function allOff() { settings.set(K.areas, '{}'); }
+
 /** PUT: only the given fields. → { before, after } */
 function save(b, { ip } = {}) {
   const bad = (field) => new PlanApiError('invalid', { field });
@@ -74,4 +77,4 @@ function save(b, { ip } = {}) {
   return { before, after };
 }
 
-module.exports = { AREAS, MODES, LOCKED, PER_DAY, VALID_HOURS, K, get, save, stopped, setStopped };
+module.exports = { AREAS, MODES, LOCKED, PER_DAY, VALID_HOURS, K, get, save, allOff, stopped, setStopped };

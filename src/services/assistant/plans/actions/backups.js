@@ -6,10 +6,10 @@ const { PlanError } = require('../errors');
 
 const service = () => require('../../../autobackup');
 
-/** What a new backup pushes out: the oldest ones beyond the number that is kept. */
+/** What a new backup pushes out (autobackup.surplus). */
 function drops() {
   const keep = service().getSettings().retention;
-  return { keep, drops: service().listBackupFiles().slice(Math.max(0, keep - 1)).map((f) => f.filename) };
+  return { keep, drops: service().surplus([{ filename: null, incomplete: [] }, ...service().filesWithInfo()], keep).map((f) => f.filename) };
 }
 
 module.exports = [{
@@ -18,8 +18,9 @@ module.exports = [{
   resolve: () => ({}),
   read: drops,
   prepare(_params, env) {
-    // every new backup pushes an old one out: repeated plans must not replace the good ones
-    if (require('../store').ran('backup_create', midnight(env.now), env).some((s) => s.state === 'ok' || s.state === 'running')) throw new PlanError('backup_today');
+    // every new backup pushes an old one out: repeated plans must not replace the good ones. A file that was written counts,
+    // whether it turned out complete or not
+    if (require('../store').ran('backup_create', midnight(env.now), env).some((s) => (s.applied && s.applied.file) || s.state === 'ok' || s.state === 'running')) throw new PlanError('backup_today');
     const files = service().listBackupFiles();
     const d = drops();
     const gone = files.filter((f) => d.drops.includes(f.filename));

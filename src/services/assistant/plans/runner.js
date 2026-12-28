@@ -41,6 +41,9 @@ const errText = (e) => text.make(`assistant.plan.err.${e.code}`, e.params);
 
 function read(action, params) { try { return JSON.parse(JSON.stringify(action.read(params))); } catch (e) { if (!(e instanceof PlanError)) logger.warn({ err: e.message, action: action.id }, 'assistant plan: place not read'); return null; } }
 
+/** What the step changes, without the names around it: the measure for taking back. */
+const markOf = (action, params) => (action.mark ? read({ id: action.id, read: action.mark }, params) : read(action, params));
+
 /** Why the next step must not begin, null when it may. */
 function gate(plan, step) {
   if (settings.stopped()) return 'stopped';
@@ -55,10 +58,10 @@ function gate(plan, step) {
 function settle(plan, step, state, { result = null, code = null } = {}) {
   store.setStep(plan.id, step.n, { state, code, result, endedAt: Date.now() });
   live.emit(plan.id, 'step', step.n);
-  if (state === 'ok') store.count(step.action, 'done');
+  if (state === 'ok') store.count(step.action, result && result.open ? 'unconfirmed' : 'done');
   else if (['failed', 'rolled_back', 'attention'].includes(state)) store.count(step.action, 'failed');
   if (['ok', 'failed', 'rolled_back', 'attention'].includes(state)) {
-    notices.log('assistant_plan_step', `AI assistant, approved by ${plan.decided_name}: step ${step.n} (${step.action}) ${state === 'ok' ? 'done and checked' : state.replace('_', ' ')}${code ? ` (${code})` : ''}`,
+    notices.log('assistant_plan_step', `AI assistant, approved by ${plan.decided_name}: step ${step.n} (${step.action}) ${state === 'ok' ? (result && result.open ? 'done, not confirmed yet' : 'done and checked') : state.replace('_', ' ')}${code ? ` (${code})` : ''}`,
       { planId: plan.id, planStep: step.n, action: step.action, target: step.params, outcome: state, code, approvedBy: plan.decided_name }, { severity: state === 'ok' ? 'info' : 'warning' });
   }
 }
@@ -84,6 +87,9 @@ async function runStep(plan, step) {
   live.emit(plan.id, 'step', step.n);
   const fail = (e) => { settle(plan, step, 'failed', { result: errText(e), code: e.code }); return e.code === 'changed' ? 'changed' : 'failed'; };
 
+  // somebody was there before, also when they did just what the plan wanted; a place that is gone says so in prepare()
+  const place = read(action, step.params);
+  if (place && !store.same(place, step.stand)) return fail(new PlanError('changed'));
   try { await action.prepare(step.params, env); } catch (e) { return alive(plan.id, 'apply') ? fail(noted(e, step)) : 'gone'; }
   const now = alive(plan.id, 'apply');
   if (!now) return 'gone';
@@ -94,32 +100,35 @@ async function runStep(plan, step) {
 
   let applied = null;
   let error = null;
-  store.setStep(plan.id, step.n, { countedAt: Date.now() });
+  const was = markOf(action, step.params);
+  store.setStep(plan.id, step.n, { countedAt: Date.now(), was });
   try { applied = (await as(() => action.apply(step.params, env))) || {}; } catch (e) { error = noted(e, step); }
   if (!alive(plan.id, 'apply')) return 'gone';
-  const left = read(action, step.params);
+  const left = markOf(action, step.params);
   if (!error) {
     store.setStep(plan.id, step.n, { applied, left: action.undo ? left : null });
-    if (!left || !action.reached(step.params, left, { applied, since: 0 })) error = new PlanError('no_effect');
+    const now2 = read(action, step.params);
+    if (!now2 || !action.reached(step.params, now2, { applied, since: 0, was: step.stand })) error = new PlanError('no_effect');
   }
   let result = null;
   if (!error) { try { result = await action.verify(step.params, applied, env); } catch (e) { error = noted(e, step); } }
   if (!alive(plan.id, 'apply')) return 'gone';
   if (!error) { settle(plan, step, 'ok', { result }); return 'ok'; }
-  return takeBack(plan, step, action, error, as, env, applied, left);
+  return takeBack(plan, step, { action, error, as, env, applied, was, left });
 }
 
 /** A step did not work: what holds now, and back to what held before. */
-async function takeBack(plan, step, action, error, as, env, applied, left) {
-  const now = read(action, step.params);
+async function takeBack(plan, step, { action, error, as, env, applied, was, left }) {
+  const now = markOf(action, step.params);
+  const place = read(action, step.params);
   const since = store.steps(plan.id).find((s) => s.n === step.n).counted_at;
   store.setStep(plan.id, step.n, { left: null });
-  if (!action.undo || store.same(now, step.stand)) { settle(plan, step, 'failed', { result: errText(error), code: error.code }); return 'failed'; }
+  if (!action.undo || (now && store.same(now, was))) { settle(plan, step, 'failed', { result: errText(error), code: error.code }); return 'failed'; }
   // still what this step made of it? Somebody else's change is never undone
-  if (now && store.same(now, left) && action.reached(step.params, now, { applied, since })) {
+  if (now && place && store.same(now, left) && action.reached(step.params, place, { applied, since, was: step.stand })) {
     try { await as(() => action.undo(step.params, step.stand, applied || {}, env)); } catch (e) { noted(e, step); }
     if (!alive(plan.id, 'apply')) return 'gone';
-    if (store.same(read(action, step.params), step.stand)) { settle(plan, step, 'rolled_back', { result: errText(error), code: error.code }); return 'failed'; }
+    if (store.same(markOf(action, step.params), was)) { settle(plan, step, 'rolled_back', { result: errText(error), code: error.code }); return 'failed'; }
   }
   settle(plan, step, 'attention', { result: errText(error), code: error.code });
   return 'attention';
@@ -131,14 +140,21 @@ function noted(e, step) {
   return p;
 }
 
-/** After the emergency stop: what a plan has set for the night is called off, if it still is the plan's. → how many */
-async function callOff(name) {
+/**
+ * After the emergency stop: what plans have set for the night is called off. It asks only whether the change still is
+ * the one of a plan, not what the gateway is called or reports. → how many; what stays is in zigbeeDiag.assistantPlanned()
+ */
+function callOff(name) {
+  const zigbee = require('../../zigbeeDiag');
   let n = 0;
-  for (const s of store.doneSteps('zigbee_channel')) {
-    const p = store.plan(s.plan_id);
-    if (!p || p.state === 'running' || changedSince([s])) continue;
-    if (await undoStep(p, s, name, () => true) === 'undone') { n += 1; continue; }
-    if (store.move(p.id, p.state, 'needs_attention', { result_code: 'attention' })) { live.emit(p.id, 'ended'); notices.notice('assistant_plan_attention', store.plan(p.id)); }
+  for (const x of zigbee.assistantPlanned()) {
+    try { if (!zigbee.callOffAssistant(x.gateway, x.plan, { user: name })) continue; } catch (e) { logger.error({ err: e.message, planId: x.plan }, 'assistant plan: a change for the night was not called off'); continue; }
+    n += 1;
+    const step = store.doneSteps('zigbee_channel').find((s) => s.plan_id === x.plan && s.params.gateway === x.gateway);
+    if (!step) continue;
+    store.setStep(x.plan, step.n, { left: null });
+    store.count(step.action, 'undone');
+    settle(store.plan(x.plan), step, 'undone', { result: text.make('assistant.plan.ok.undone') });
   }
   return n;
 }
@@ -146,7 +162,7 @@ async function callOff(name) {
 async function run(id) {
   await runApproved(id);
   const stop = settings.stopped();
-  if (stop) await callOff(stop.by || '–').catch((e) => logger.error({ err: e.message }, 'assistant plan: nothing called off'));
+  if (stop) callOff(stop.by || '–');
 }
 
 /** Everything approved, in order. Never rejects. */
@@ -179,7 +195,7 @@ const canUndo = (s) => s.state === 'ok' && s.left != null && !!(actions.get(s.ac
 
 /** The first step whose place somebody changed since, null when all are as the plan left them. */
 function changedSince(steps) {
-  for (const s of steps.filter(canUndo).reverse()) if (!store.same(read(actions.get(s.action), s.params), s.left)) return s;
+  for (const s of steps.filter(canUndo).reverse()) if (!store.same(markOf(actions.get(s.action), s.params), s.left)) return s;
   return null;
 }
 
@@ -188,12 +204,12 @@ async function undoStep(plan, step, who, phaseAlive) {
   const action = actions.get(step.action);
   const env = envOf(plan, step, who);
   let error = null;
-  if (!store.same(read(action, step.params), step.left)) error = new PlanError('changed');
+  if (!store.same(markOf(action, step.params), step.left)) error = new PlanError('changed');
   else {
     try { await actor.run({ approvedBy: who, planId: plan.id, planStep: step.n }, () => action.undo(step.params, step.stand, step.applied || {}, env)); } catch (e) { error = noted(e, step); }
     if (!phaseAlive()) return 'gone';
     // only what holds counts, whatever the service said
-    if (store.same(read(action, step.params), step.stand)) error = null; else error = error || new PlanError('no_effect');
+    if (store.same(markOf(action, step.params), step.was)) error = null; else error = error || new PlanError('no_effect');
   }
   if (error) { settle(plan, step, 'attention', { result: errText(error), code: error.code }); return 'attention'; }
   store.setStep(plan.id, step.n, { left: null });
@@ -231,16 +247,24 @@ function settleInterrupted(plan) {
   for (const step of store.steps(plan.id).filter((s) => s.state === 'running')) {
     const action = actions.get(step.action);
     const now = action ? read(action, step.params) : null;
+    const mark = action && now ? markOf(action, step.params) : null;
     const back = () => store.setStep(plan.id, step.n, { state: 'waiting', startedAt: null });
+    const unclear = () => { unsure = true; settle(plan, step, 'attention', { result: errText(new PlanError('interrupted')), code: 'interrupted' }); };
     if (plan.phase === 'undo') {
-      if (now && store.same(now, step.stand)) { store.setStep(plan.id, step.n, { left: null }); settle(plan, step, 'undone', { result: text.make('assistant.plan.ok.undone') }); } else if (now && store.same(now, step.left)) store.setStep(plan.id, step.n, { state: 'ok' });
-      else { unsure = true; settle(plan, step, 'attention', { result: errText(new PlanError('interrupted')), code: 'interrupted' }); }
-    } else if (!step.counted_at) back(); // it had not begun
-    else if (now && action.reached(step.params, now, { applied: step.applied, since: step.counted_at })) {
-      store.setStep(plan.id, step.n, { left: action.undo ? now : null });
-      settle(plan, step, 'ok', { result: text.make('assistant.plan.ok.after_restart') });
-    } else if (now && store.same(now, step.stand)) back();
-    else { unsure = true; settle(plan, step, 'attention', { result: errText(new PlanError('interrupted')), code: 'interrupted' }); }
+      if (mark && store.same(mark, step.was)) { store.setStep(plan.id, step.n, { left: null }); settle(plan, step, 'undone', { result: text.make('assistant.plan.ok.undone') }); } else if (mark && store.same(mark, step.left)) store.setStep(plan.id, step.n, { state: 'ok' });
+      else unclear();
+      continue;
+    }
+    if (!step.counted_at) { back(); continue; } // it had not begun
+    const before = !!now && (step.was ? store.same(mark, step.was) : store.same(now, step.stand));
+    // a step that changes a place and finds it as before has done nothing, whatever reached() makes of it; the others
+    // (a test, a backup, a certificate) leave their place as it is and only reached() knows
+    if (action && action.undo && before) back();
+    else if (now && action.reached(step.params, now, { applied: step.applied, since: step.counted_at, was: step.stand })) {
+      store.setStep(plan.id, step.n, { left: action.undo ? mark : null });
+      settle(plan, step, 'ok', { result: { ...text.make('assistant.plan.ok.after_restart'), open: true } });
+    } else if (before) back();
+    else unclear();
   }
   end(plan.id, unsure ? 'needs_attention' : 'interrupted', unsure ? 'attention' : 'interrupted', { keepRest: !unsure });
 }

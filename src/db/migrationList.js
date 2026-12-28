@@ -4834,8 +4834,9 @@ const migrations = [
     //   assistant_plans.request_session   hash of the login it was asked for in: another one confirms again
     //   assistant_plans.phase / back_to   a running plan applies or takes back; the state it returns to afterwards
     //   assistant_plan_steps.stand        what the place looked like when the plan was made, compared before the step
-    //   assistant_plan_steps.left_state   how the step left it: taking back only while it still looks like that
+    //   assistant_plan_steps.was_mark / left_state   what the step changes, before and after it: taken back only while it is as left
     //   assistant_plan_steps.counted_at   the service was called (daily limit)
+    //   log_problems.scope                'core': the mute holds for entries without a plugin only (logProblems.js)
     sql: `
       CREATE TABLE IF NOT EXISTS assistant_plans (
         id TEXT PRIMARY KEY,
@@ -4887,6 +4888,7 @@ const migrations = [
         code TEXT,
         result TEXT,
         applied TEXT,
+        was_mark TEXT,
         left_state TEXT,
         approved_name TEXT,
         started_at INTEGER,
@@ -4908,10 +4910,12 @@ const migrations = [
         approved INTEGER NOT NULL DEFAULT 0,
         rejected INTEGER NOT NULL DEFAULT 0,
         done INTEGER NOT NULL DEFAULT 0,
+        unconfirmed INTEGER NOT NULL DEFAULT 0,
         failed INTEGER NOT NULL DEFAULT 0,
         undone INTEGER NOT NULL DEFAULT 0
-      );`,
-    detect: (db) => tableExists(db, 'assistant_plans') && tableExists(db, 'assistant_plan_steps') && tableExists(db, 'assistant_plan_events') && tableExists(db, 'assistant_action_stats'),
+      );
+      ALTER TABLE log_problems ADD COLUMN scope TEXT;`,
+    detect: (db) => tableExists(db, 'assistant_plans') && tableExists(db, 'assistant_plan_steps') && tableExists(db, 'assistant_plan_events') && tableExists(db, 'assistant_action_stats') && hasColumn(db, 'log_problems', 'scope'),
   },
 ];
 

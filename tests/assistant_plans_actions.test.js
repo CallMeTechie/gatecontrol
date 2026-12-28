@@ -118,8 +118,9 @@ describe('problem_mute', () => {
   const problems = () => require('../src/services/logProblems');
   const mute = (problem) => [{ action: 'problem_mute', problem }];
   const row = (code) => w.db.prepare('SELECT * FROM log_problems WHERE key = ?').get(`c:${code}`);
-  const list = (code, extra = {}) => ({ counts: {}, problems: [{ key: `c:${code}`, code, count: 7, ...extra }] });
+  const list = (code, extra = {}) => ({ counts: {}, problems: [{ key: `c:${code}`, code, count: 7, plugins: {}, guarded: false, ...extra }] });
   beforeEach(() => { w.db.prepare('DELETE FROM log_problems').run(); w.db.prepare("DELETE FROM activity_log WHERE event_type = 'wlan_outage'").run(); });
+  const logged = (plugin) => w.db.prepare("INSERT INTO plugin_logs (plugin_id, level, message, created_at) VALUES (?, 'error', 'Sirene: storage timed out', ?)").run(plugin, Date.now());
   const withProblem = (code, run) => swap(problems(), 'listProblems', async () => list(code), run);
   const named = (code) => require('../src/i18n/de.json')[`lg.code.${code}.title`] || code;
 
@@ -144,12 +145,34 @@ describe('problem_mute', () => {
     });
   });
   it('never what is about security or the alarm, by its code or by what is behind it', async () => {
-    for (const code of ['login_failed', 'no_right', 'lock_unreachable', 'malformed_body', 'EACCES', 'CERT_HAS_EXPIRED', 'SQLITE_CORRUPT']) {
+    for (const code of ['login_failed', 'no_right', 'lock_unreachable', 'malformed_body', 'EACCES', 'CERT_HAS_EXPIRED', 'SQLITE_CORRUPT', 'plugin_start_timeout', 'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'ENOTFOUND', 'EHOSTUNREACH', 'EPIPE']) {
       await withProblem(code, async () => { assert.match(await w.refused('Schalte die Meldung stumm.', mute(named(code))), /nicht stummschalten/, code); });
     }
-    w.db.prepare("INSERT INTO activity_log (event_type, message, source, severity) VALUES ('wlan_outage', 'sensor ECONNREFUSED', 'gateway', 'warning')").run();
-    await withProblem('ECONNREFUSED', async () => { assert.match(await w.refused('Schalte die Meldung stumm.', mute('ECONNREFUSED')), /nicht stummschalten/); });
+    // the real log: a plugin that may be the alarm, an entry about the alarm itself
+    const bad = () => w.refused('Schalte die Meldung stumm.', mute('storage_timeout'));
+    logged('hausalarm');
+    assert.match(await bad(), /nicht stummschalten/);
+    w.db.prepare('DELETE FROM plugin_logs').run();
+    w.db.prepare("INSERT INTO activity_log (event_type, message, source, severity) VALUES ('wlan_outage', 'sensor: storage timed out', 'gateway', 'warning')").run();
+    assert.match(await bad(), /nicht stummschalten/);
+    w.db.prepare("DELETE FROM activity_log WHERE event_type = 'wlan_outage'").run();
     assert.equal(w.db.prepare('SELECT COUNT(*) AS n FROM log_problems').get().n, 0);
+  });
+  it('holds for entries without a plugin: when one reports the same later, the problem is open again', async () => {
+    const list7 = async () => (await problems().listProblems({ allowed: ['server', 'plugins', 'activity'] })).problems.filter((p) => p.key === 'c:storage_timeout').length;
+    w.db.prepare("INSERT INTO activity_log (event_type, message, source, severity) VALUES ('x_storage', 'storage timed out', 'system', 'warning')").run();
+    assert.equal(await list7(), 1);
+    const p = await w.propose('Schalte storage_timeout stumm.', mute('storage_timeout'));
+    assert.deepEqual(p.steps[0].warnings, []);
+    assert.equal((await w.go(p)).steps[0].state, 'ok');
+    assert.deepEqual([row('storage_timeout').scope, await list7()], ['core', 0]);
+    logged('hausalarm');
+    assert.equal(await list7(), 1, 'shown again');
+    // a person mutes all of it, as before
+    problems().setState('c:storage_timeout', { status: 'muted' }, w.adminId);
+    assert.deepEqual([row('storage_timeout').scope, await list7()], [null, 0]);
+    w.db.prepare('DELETE FROM plugin_logs').run();
+    w.db.prepare("DELETE FROM activity_log WHERE event_type = 'x_storage'").run();
   });
   it('a problem that is not there', async () => {
     await swap(problems(), 'listProblems', async () => ({ problems: [] }), async () => { assert.match(await w.refused('Stumm.', mute('slow_disk')), /gibt es gerade nicht/); });
@@ -275,7 +298,7 @@ describe('route_on, route_off', () => {
   it('says when the route is reachable from the internet; stops when that changed', async () => {
     const id = w.route('laden.example.com', { enabled: 0, external: 1 });
     const p = await w.propose('Schalte laden.example.com ein.', sw('route_on'));
-    assert.deepEqual(p.steps[0].warnings.map((x) => x.code), ['public']);
+    assert.deepEqual(p.steps[0].warnings.map((x) => x.code), ['public_open']);
     w.db.prepare('UPDATE routes SET external_enabled = 0 WHERE id = ?').run(id);
     assert.equal((await w.go(p)).result.code, 'changed');
     assert.equal(on(id), 0);

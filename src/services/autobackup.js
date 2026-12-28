@@ -117,8 +117,10 @@ async function runBackupNow({ offsite = true } = {}) {
   // Update last run time
   settings.set('autobackup_last_run', new Date().toISOString());
 
-  // Enforce retention
-  enforceRetention();
+  // Look at the file first, clean up afterwards: old ones only make room for one that can be read again
+  const written = filesWithInfo().find((f) => f.filename === filename);
+  if (written && written.size > 0 && written.incomplete !== null) enforceRetention();
+  else logger.warn({ filename }, 'New backup could not be read back — old backups are kept');
 
   logger.info({ filename }, 'Automatic backup created');
   activity.log('autobackup_created', `Automatic backup created: ${filename}`, {
@@ -163,15 +165,25 @@ function noteIncomplete(filename, list) {
 }
 
 /**
- * Enforce retention limit — delete oldest files exceeding the limit
+ * Which files go when `keep` are to stay (newest first, with `incomplete`): the
+ * oldest incomplete ones, then the oldest. Never the newest file and never the
+ * last complete one — then one more than `keep` stays.
+ */
+function surplus(files, keep) {
+  const bad = (f) => Array.isArray(f.incomplete) && f.incomplete.length > 0;
+  const oldest = files.slice(1).reverse();
+  const out = [...oldest.filter(bad), ...oldest.filter((f) => !bad(f))].slice(0, Math.max(0, files.length - keep));
+  if (out.length && !bad(out[out.length - 1]) && files.every((f) => bad(f) || out.includes(f))) out.pop();
+  return out;
+}
+
+/**
+ * Enforce retention limit — delete what surplus() names
  */
 function enforceRetention() {
   const cfg = getSettings();
-  const files = listBackupFiles();
-
-  if (files.length > cfg.retention) {
-    // files are sorted newest first, so remove from the end
-    const toDelete = files.slice(cfg.retention);
+  const toDelete = surplus(filesWithInfo(), cfg.retention);
+  if (toDelete.length) {
     for (const f of toDelete) {
       try {
         fs.unlinkSync(path.join(BACKUP_DIR, f.filename));
@@ -229,6 +241,15 @@ async function listBackupFilesWithInfo() {
   }
   for (const k of incompleteCache.keys()) if (!seen.has(k)) incompleteCache.delete(k);
   return files;
+}
+
+/** The same at once (only the start of each file is read, and each file once). */
+function filesWithInfo() {
+  return listBackupFiles().map((f) => {
+    const key = `${f.filename}|${f.created}|${f.size}`;
+    if (!incompleteCache.has(key)) incompleteCache.set(key, backup.readIncompleteSync(path.join(BACKUP_DIR, f.filename)));
+    return { ...f, incomplete: incompleteCache.get(key) };
+  });
 }
 
 /** The newest local backup with its `incomplete` (listBackupFilesWithInfo), or null. */
@@ -356,6 +377,8 @@ module.exports = {
   runBackup,
   listBackupFiles,
   listBackupFilesWithInfo,
+  filesWithInfo,
+  surplus,
   latestBackupInfo,
   incompleteLine,
   deleteBackupFile,

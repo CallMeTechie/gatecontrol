@@ -1,6 +1,6 @@
 'use strict';
 
-const { TIMES, poll, texts, ok } = require('./common');
+const { TIMES, poll, texts, ok, open, readable } = require('./common');
 const { PlanError } = require('../errors');
 
 const service = () => require('../../../tlsGuard');
@@ -28,16 +28,19 @@ module.exports = [{
     const pre = await service().preflight(host);
     if (!pre.ok) throw new PlanError('cert_preflight', { why: { t: `assistant.plan.preflight.${['a_mismatch', 'aaaa_mismatch', 'aaaa_without_ipv6', 'no_records', 'caa_blocks'].includes(pre.code) ? pre.code : 'other'}` } });
     const before = s.last_error_code ? { why: reason(s.last_error_code), until: s.not_after ? { at: Date.parse(s.not_after) } : { t: 'assistant.plan.none' } } : { why: { t: `assistant.plan.cert.${s.state === 'issued' ? 'expiring' : 'pending'}` }, until: s.not_after ? { at: Date.parse(s.not_after) } : { t: 'assistant.plan.none' } };
-    return { key: `cert:${host}`, texts: texts('cert_retry', { domain: host }, { before }) };
+    return { key: `cert:${host}`, texts: texts('cert_retry', { domain: host }, { before, warnings: [readable(host)] }) };
   },
   async apply({ host }) {
+    // the date of the certificate there is now: only a later one is the new one
+    const old = status(host).not_after || null;
     try { await service().retryHost(host); } catch (e) { if (e && e.code === 'PREFLIGHT_FAILED') throw new PlanError('cert_preflight', { why: { t: 'assistant.plan.preflight.other' } }); throw e; }
-    return {};
+    return { old };
   },
   reached: (_p, s) => s.state === 'issued' || s.state === 'pending',
-  async verify({ host }) {
-    const s = await poll(() => { const x = status(host); return ['issued', 'failed', 'paused'].includes(x.state) ? x : null; }, TIMES.certMs);
-    if (!s) return ok('cert_pending', { domain: host });
+  async verify({ host }, { old }) {
+    const fresh = (x) => x.state === 'issued' && (!old || (!!x.not_after && Date.parse(x.not_after) > Date.parse(old)));
+    const s = await poll(() => { const x = status(host); return fresh(x) || ['failed', 'paused'].includes(x.state) ? x : null; }, TIMES.certMs);
+    if (!s) return open('cert_pending', { domain: host });
     if (s.state === 'issued') return ok('cert', { domain: host, until: s.not_after ? { at: Date.parse(s.not_after) } : { t: 'assistant.plan.none' } });
     throw new PlanError('cert_failed', { why: reason(s.last_error_code) });
   },

@@ -9,7 +9,7 @@
  *   GET  /?state=open|done|expired&limit=      GET /:id
  *   POST /:id/confirm { digest, for }          begin a fresh confirmation (another login than the one that asked)
  *   POST /:id/approve { digest, upTo, confirmation? } → 202     POST /:id/undo { digest, confirmation? } → 202
- *   POST /:id/reject   POST /:id/stop   POST /:id/renew → 201
+ *   POST /:id/reject   POST /:id/stop   POST /:id/renew { replace? } → 201
  *   GET  /:id/events?after=N                   live progress (server-sent events)
  *   GET|PUT /settings   POST /stop-all   POST /resume/confirm   POST /resume { confirmation }
  */
@@ -25,7 +25,7 @@ router.use(requireAdminSession);
 router.use((req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
 
 const STATUS = { invalid: 400, confirm_required: 403, confirm_failed: 403, not_found: 404, closed: 409, expired: 409, digest: 409, other_running: 409, stopped: 409, area_off: 409, undo_changed: 409, undo_none: 409,
-  not_renewable: 409, not_possible: 409, confirm_expired: 409, daily_limit: 429, confirm_locked: 429 };
+  not_renewable: 409, not_possible: 409, would_replace: 409, confirm_expired: 409, confirm_unavailable: 409, daily_limit: 429, confirm_locked: 429 };
 const KEEPALIVE_MS = 25000;
 
 const lang = (req) => (req.language === 'en' ? 'en' : 'de');
@@ -64,7 +64,7 @@ router.get('/', answer((req) => {
 
 router.get('/settings', answer((req) => plans.settingsView(lang(req))));
 router.put('/settings', answer((req) => { plans.saveSettings(body(req), { ip: req.ip }); return plans.settingsView(lang(req)); }));
-router.post('/stop-all', answer(async (req) => { await plans.stopAll(who(req)); return plans.settingsView(lang(req)); }));
+router.post('/stop-all', answer(async (req) => { const r = await plans.stopAll(who(req)); return { ...plans.settingsView(lang(req)), ...r }; }));
 router.post('/resume/confirm', answer(async (req) => begun(req, await plans.beginResume(who(req)))));
 router.post('/resume', answer(async (req) => { await plans.resume(body(req), takeConfirm(req)); return plans.settingsView(lang(req)); }));
 
@@ -74,7 +74,7 @@ router.post('/:id/approve', answer(async (req) => { await plans.approve(String(r
 router.post('/:id/undo', answer(async (req) => { await plans.undo(String(req.params.id), body(req), takeConfirm(req)); return planOf(req); }, 202));
 router.post('/:id/reject', answer((req) => { plans.reject(String(req.params.id), who(req)); return planOf(req); }));
 router.post('/:id/stop', answer((req) => { plans.stop(String(req.params.id)); return planOf(req); }));
-router.post('/:id/renew', answer(async (req) => planOf(req, await plans.renew(String(req.params.id), who(req))), 201));
+router.post('/:id/renew', answer(async (req) => planOf(req, await plans.renew(String(req.params.id), who(req), { replace: body(req).replace === true })), 201));
 
 router.get('/:id/events', (req, res) => {
   const seen = req.get('last-event-id') || req.query.after;
@@ -86,16 +86,16 @@ router.get('/:id/events', (req, res) => {
   let keepalive = null;
   const close = () => { over = true; off(); clearInterval(keepalive); if (open) res.end(); };
   const write = (type, data) => res.write(`id: ${data.seq}\nevent: ${type}\ndata: ${JSON.stringify(data)}\n\n`);
+  const { sessionAlive } = require('../../services/assistant');
   const send = (type, data) => (open ? write(type, data) : queue.push([type, data]));
   try {
     // collected first: an unknown plan is a plain 404, not an empty stream
-    off = plans.subscribe(String(req.params.id), { after, who: who(req), lang: lang(req), send, done: () => { if (open) close(); else over = true; } });
+    off = plans.subscribe(String(req.params.id), { after, who: who(req), lang: lang(req), send, allowed: () => sessionAlive(req.sessionID, req.session.userId), done: () => { if (open) close(); else over = true; } });
   } catch (e) { return fail(req, res, e); }
   res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
   open = true;
   for (const [type, data] of queue) write(type, data);
   if (over) return res.end();
-  const { sessionAlive } = require('../../services/assistant');
   keepalive = setInterval(() => { if (!sessionAlive(req.sessionID, req.session.userId)) return close(); res.write(': ping\n\n'); }, KEEPALIVE_MS);
   keepalive.unref();
   // the page went away: the plan goes on

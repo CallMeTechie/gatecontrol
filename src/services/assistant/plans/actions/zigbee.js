@@ -23,6 +23,8 @@ module.exports = [{
     return { gateway: g.id, channel: a.channel, ...(best === a.channel || t.typedNumber(a.channel) ? {} : { by: 'assistant' }) };
   },
   read({ gateway }) { const s = now(gateway); return { gateway: s.g.id, name: s.g.name, channel: s.channel, planned: s.plan ? { to: s.plan.to, at: s.plan.at } : null, night: service().nextNight() }; },
+  // the one thing the step makes: which change is set for the night, and by which plan
+  mark: ({ gateway }) => ({ planned: service().plannedChange(gateway) }),
   prepare({ gateway, channel, by }) {
     onlineGateway(gateway);
     const s = now(gateway);
@@ -31,11 +33,11 @@ module.exports = [{
     return { key: `channel:${gateway}`, texts: texts('zigbee_channel', { gateway: s.g.name, from: s.channel || '?', to: channel, at: { at: service().nextNight() } }, { warnings: ['repair', by && ['assistant_value', { value: String(channel) }]] }) };
   },
   async apply({ gateway, channel }, env) {
-    const r = await service().channelChangeLogged(gateway, { channel, at: 'night', confirm: true }, { user: env.label });
+    const r = await service().channelChangeLogged(gateway, { channel, at: 'night', confirm: true }, { user: env.label, plan: env.planId });
     return { at: r.job.at };
   },
   reached: ({ channel }, s) => !!s.planned && s.planned.to === channel,
   async verify(_p, applied) { return ok('channel_planned', { at: { at: Date.parse(applied.at) } }); },
   // from 03:00 on nothing is planned any more: then only a new change helps
-  undo({ gateway }, _before, _applied, env) { service().channelCancelLogged(gateway, { user: env.label }); },
+  undo({ gateway }, _before, _applied, env) { if (!service().callOffAssistant(gateway, env.planId, { user: env.label })) throw new PlanError('changed'); },
 }];

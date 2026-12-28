@@ -20,10 +20,12 @@ const live = require('./live');
 const policy = require('./policy');
 const settings = require('./settings');
 const store = require('./store');
+const text = require('./text');
 
 const NAME = 'propose_plan';
 const MAX_STEPS = 5;
-const MAX_OPEN = 5;
+const MAX_OPEN = 5;      // of one person
+const MAX_OPEN_ALL = 20;
 
 /** The actions a plan may hold right now; empty while the emergency stop is on or everything is off. */
 function actionsOn(actor, trigger = 'chat') {
@@ -58,7 +60,16 @@ async function build(action, params, env) {
   let p;
   try { p = await action.prepare(params, env); } catch (e) { throw planError(e); }
   const stand = JSON.parse(JSON.stringify(action.read(params)));
+  // stays with the step when the plan is made anew
+  if (params.picked) p.texts.warnings.unshift({ code: 'target_not_named', ...text.make('assistant.plan.warn.target_not_named') });
   return { key: p.key, action: action.id, area: action.area, risk: action.risk, reversible: action.reversible, params, stand, texts: p.texts };
+}
+
+/** No flood: the plans of one person never keep the others from theirs. counts: which open plans stay beside the new one */
+function checkRoom(userId, counts = () => true) {
+  const open = store.inState('open').filter(counts);
+  if (open.filter((p) => p.requested_by === userId).length >= MAX_OPEN) throw new PlanError('too_many');
+  if (open.length >= MAX_OPEN_ALL) throw new PlanError('too_many_all');
 }
 
 /** Two steps for one place, or something after its new name, would find another state than the plan shows. */
@@ -87,16 +98,19 @@ async function propose(o) {
   const v = schemaLib.validate(offer.input, o.args && typeof o.args === 'object' && !Array.isArray(o.args) ? o.args : {});
   if (!v.ok || !v.value.steps.length) throw new PlanError('bad_input');
   // the open one of this conversation makes room
-  const room = () => { if (store.inState('open').filter((p) => p.conversation_id !== o.conversationId).length >= MAX_OPEN) throw new PlanError('too_many'); };
+  const room = () => checkRoom(o.actor.id, (p) => p.conversation_id !== o.conversationId);
   room();
-  const t = targets({ redactor: o.redactor, areas: o.readAreas, originals: o.originals.map(plainForm), page: o.page, lang: o.lang });
+  const originals = o.originals.map(plainForm);
+  const find = () => targets({ redactor: o.redactor, areas: o.readAreas, originals, page: o.page, lang: o.lang });
   const env = { hosts: [o.host].filter(Boolean), now: Date.now(), planId: null, n: 0, label: '' };
   const steps = [];
   for (const [i, args] of v.value.steps.entries()) {
     const action = ACTIONS.get(args.action);
     try {
       const own = Object.fromEntries(Object.keys(action.input).filter((k) => args[k] !== undefined).map((k) => [k, args[k]]));
-      steps.push(await build(action, action.resolve(own, t), env));
+      const t = find();
+      const params = action.resolve(own, t);
+      steps.push(await build(action, t.picked() ? { ...params, picked: true } : params, env));
     } catch (e) {
       const p = planError(e);
       if (p.code === 'service') logger.warn({ action: action.id, err: e && e.message }, 'assistant plan: step not prepared');
@@ -142,4 +156,4 @@ const said = (args) => args.steps.map((s) => Object.entries(s).filter(([, x]) =>
 const accepted = (plan) => `Vorgelegt: ein Plan mit ${store.steps(plan.id).length} Schritt(en). Noch ist nichts geändert, und ob es dazu kommt, entscheidet der Administrator mit den Knöpfen am Plan. Der Server zeigt ihm den Plan mit allen Werten. Schreibe nur ein oder zwei Sätze dazu.`;
 const refused = (e) => `Nicht vorgelegt${e.n ? `, Schritt ${e.n}` : ''}: ${i18n.t('de', `assistant.plan.err.${e.code}`).replace(/\{\{[a-zA-Z]+\}\}/g, '…')}`;
 
-module.exports = { NAME, MAX_STEPS, MAX_OPEN, tool, propose, build, checkOrder, save, forHistory, said, accepted, refused, actionsOn };
+module.exports = { NAME, MAX_STEPS, checkRoom, tool, propose, build, checkOrder, save, forHistory, said, accepted, refused, actionsOn };

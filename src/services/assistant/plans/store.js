@@ -35,7 +35,7 @@ const sessionHash = (sid) => (typeof sid === 'string' && sid ? crypto.createHash
 
 const parse = (v) => { try { return v == null ? null : JSON.parse(v); } catch { return null; } };
 function stepOf(r) {
-  return r && { ...r, params: parse(r.params), stand: parse(r.stand), texts: parse(r.texts), result: parse(r.result), applied: parse(r.applied), left: parse(r.left_state) };
+  return r && { ...r, params: parse(r.params), stand: parse(r.stand), texts: parse(r.texts), result: parse(r.result), applied: parse(r.applied), was: parse(r.was_mark), left: parse(r.left_state) };
 }
 
 /** steps: [{ action, area, risk, reversible, params, stand, texts }] → the plan's row. */
@@ -73,8 +73,8 @@ function set(id, fields) {
   db().prepare(`UPDATE assistant_plans SET id = id${s.sql} WHERE id = ?`).run(...s.args, id);
 }
 
-const STEP_COLUMNS = { state: 'state', code: 'code', result: 'result', applied: 'applied', left: 'left_state', approvedBy: 'approved_name', startedAt: 'started_at', countedAt: 'counted_at', endedAt: 'ended_at' };
-const JSON_COLUMNS = new Set(['result', 'applied', 'left']);
+const STEP_COLUMNS = { state: 'state', code: 'code', result: 'result', applied: 'applied', was: 'was_mark', left: 'left_state', approvedBy: 'approved_name', startedAt: 'started_at', countedAt: 'counted_at', endedAt: 'ended_at' };
+const JSON_COLUMNS = new Set(['result', 'applied', 'was', 'left']);
 function setStep(id, n, fields) {
   const keys = Object.keys(fields);
   db().prepare(`UPDATE assistant_plan_steps SET ${keys.map((k) => `${STEP_COLUMNS[k]} = ?`).join(', ')} WHERE plan_id = ? AND n = ?`)
@@ -113,12 +113,12 @@ function addEvent(id, type, n, now = Date.now()) {
 const events = (id, after = 0) => db().prepare('SELECT seq, type, n, at FROM assistant_plan_events WHERE plan_id = ? AND seq > ? ORDER BY seq').all(id, after);
 function lastSeq(id) { return db().prepare('SELECT COALESCE(MAX(seq), 0) AS s FROM assistant_plan_events WHERE plan_id = ?').get(id).s; }
 
-const STATS = new Set(['approved', 'rejected', 'done', 'failed', 'undone']);
+const STATS = new Set(['approved', 'rejected', 'done', 'unconfirmed', 'failed', 'undone']);
 function count(action, what) {
   if (!STATS.has(what)) throw new Error(`stat ${what}`);
   db().prepare(`INSERT INTO assistant_action_stats (action, ${what}) VALUES (?, 1) ON CONFLICT(action) DO UPDATE SET ${what} = ${what} + 1`).run(action);
 }
-const stats = () => db().prepare('SELECT action, approved, rejected, done, failed, undone FROM assistant_action_stats ORDER BY action').all();
+const stats = () => db().prepare('SELECT action, approved, rejected, done, unconfirmed, failed, undone FROM assistant_action_stats ORDER BY action').all();
 
 function prune(now = Date.now()) {
   return db().prepare("DELETE FROM assistant_plans WHERE state NOT IN ('open', 'running') AND created_at < ?").run(now - KEEP_MS).changes;
