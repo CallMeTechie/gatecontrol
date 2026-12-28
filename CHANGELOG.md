@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.361.4] — 2026-12-28
+
+### Fixes
+- Bestätigung vor Änderungen an 2FA, Passkeys und Konten (#673)
+
+---
+
 ## [1.361.3] — 2026-12-28
 
 ### Fixes
