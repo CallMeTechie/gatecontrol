@@ -33,6 +33,7 @@ const prompt = require('./prompt');
 const answer = require('./answer');
 const { Redactor, cut, withoutSecrets } = require('./redact');
 const plans = require('./plans');
+const watching = require('./watch');
 
 const MAX_STEPS = 8;
 const QUESTION_MAX = 4000;
@@ -105,7 +106,7 @@ function runningOf(userId) {
 
 /**
  * Ask a question.
- * @param {{ trigger?: 'chat', userId, sid, lang, question, conversationId?, context?, retryOf?, host? }} o  host: the address the person uses GateControl under
+ * @param {{ trigger?: 'chat', userId, sid, lang, question, conversationId?, observationId?, context?, retryOf?, observed?, host? }} o  observed: the text of an observation as an earlier try sent it; host: the address the person uses GateControl under
  * → { conversationId, runId }; the run goes on by itself.
  */
 async function ask(o) {
@@ -115,6 +116,10 @@ async function ask(o) {
   if (!question || question.length > QUESTION_MAX) throw new AssistantError('invalid', { field: 'question' });
   let page;
   try { page = targets.context(o.context); } catch { throw new AssistantError('invalid', { field: 'context' }); }
+  // an observation belongs to the first question of a conversation; later ones carry it with the history
+  if (o.observationId != null && o.conversationId != null) throw new AssistantError('invalid', { field: 'observationId' });
+  let about = null;
+  if (o.observationId != null) { try { about = watching.forQuestion(o.observationId); } catch (e) { if (e instanceof watching.WatchError) throw new AssistantError('not_found'); throw e; } }
   if (o.conversationId != null && !store.conversation(o.userId, o.conversationId)) throw new AssistantError('not_found');
   const s = settings.get();
   const why = settings.reason(s, { limit: false });
@@ -131,12 +136,13 @@ async function ask(o) {
     const conversationId = o.conversationId || store.createConversation(o.userId);
     const conv = store.conversation(o.userId, conversationId);
     if (!conv) throw new AssistantError('not_found');
-    const redactor = new Redactor(store.open(conv.map_encrypted), { replaceDeviceNames: s.replaceDeviceNames });
+    const redactor = new Redactor(store.open(conv.map_encrypted), { replaceDeviceNames: s.replaceDeviceNames, cover: !!about });
     const example = targets.isExample(question);
     const data = {
       // question: the wording that goes out; original: what the person wrote (without passwords), for their own eyes only
       v: 1, lang: o.lang, original: withoutSecrets(question), example, question: example ? question : redactor.text(question), names: redactor.knownNames(),
       context: page ? { page: page.page, id: page.id, name: page.name ? redactor.show(redactor.name(page.name)) : null, shown: page.name || null } : null,
+      ...(o.observed || (about && about.area && s.areas[about.area] === true) ? { observation: o.observed || about.text(redactor, o.lang) } : {}),
       steps: [], refs: [], events: [], sent: { parts: [], requests: [] }, answer: null, truncated: false, retryOf: o.retryOf || null, retriedBy: null,
     };
     const id = store.createRun({ conversationId, userId: o.userId, trigger, provider: choice.provider, model: choice.model, effort: choice.effort }, data);
@@ -166,7 +172,7 @@ async function retry(userId, id, { sid, lang, host }) {
   if (!data) throw new AssistantError('not_retryable');
   let context = data.context ? { page: data.context.page, ...(data.context.id != null ? { id: data.context.id } : {}) } : null;
   try { targets.context(context); } catch { context = null; } // the gateway is gone meanwhile
-  const r = await ask({ userId, sid, lang, host, question: data.original.slice(0, QUESTION_MAX), conversationId: row.conversation_id, context, retryOf: id });
+  const r = await ask({ userId, sid, lang, host, question: data.original.slice(0, QUESTION_MAX), conversationId: row.conversation_id, context, retryOf: id, observed: data.observation });
   data.retriedBy = r.runId;
   store.saveRun(id, fieldsOf(row), data);
   return r;
@@ -198,10 +204,13 @@ function history(run) {
     const a = answer.forHistory(d.answer);
     chars += d.question.length + a.length;
     if (chars > HISTORY_CHARS || !a) break;
-    out.unshift(['history_question', { role: 'user', text: d.example ? d.question : run.redactor.partAgain(d.question), fixed: d.example }], ['history_answer', { role: 'assistant', text: run.redactor.answerAgain(a + plans.forHistory(d.proposed), d.names) }]);
+    out.unshift(['history_question', { role: 'user', text: aboutText(run, d) + (d.example ? d.question : run.redactor.partAgain(d.question, { typed: true })), fixed: d.example && !d.observation }], ['history_answer', { role: 'assistant', text: run.redactor.answerAgain(a + plans.forHistory(d.proposed) + (d.ordered ? '\n[Entwurf eines Auftrags vorgelegt]' : ''), d.names) }]);
   }
   return out;
 }
+
+/** The observation a question is about, marked as text of others. */
+const aboutText = (run, d) => (d.observation ? prompt.observation(run.redactor.replaced(d.observation)) : '');
 
 function part(run, role, body) {
   run.data.sent.parts.push({ n: run.data.sent.parts.length + 1, role, ...body });
@@ -215,8 +224,9 @@ async function work(run) {
     emit(run, 'started');
     const s = settings.get();
     run.planTool = plans.tool(plans.admin(run.userId), run.trigger);
-    const offered = tools.offered(s.areas).concat(run.planTool || []);
-    const system = redactor.system(prompt.system({ lang: run.lang, maxSteps: MAX_STEPS, plans: !!run.planTool }));
+    run.orderTool = watching.orders.tool();
+    const offered = tools.offered(s.areas).concat(run.planTool || [], run.orderTool || []);
+    const system = redactor.system(prompt.system({ lang: run.lang, maxSteps: MAX_STEPS, plans: !!run.planTool, orders: !!run.orderTool }));
     part(run, 'instructions', { text: system.text });
     part(run, 'tools', { text: toolsText(offered) });
     const messages = [];
@@ -228,7 +238,8 @@ async function work(run) {
     };
     for (const [role, m] of history(run)) add(role, m);
     const c = data.context;
-    add('question', { role: 'user', text: prompt.question({ now: when(Date.now()), page: targets.label(c, run.lang, c && c.name && redactor.partAgain(c.name)), gateway: c && c.id, text: data.example ? data.question : redactor.partAgain(data.question) }) });
+    if (data.observation) run.tainted = true;
+    add('question', { role: 'user', text: aboutText(run, data) + prompt.question({ now: when(Date.now()), page: targets.label(c, run.lang, c && c.name && redactor.partAgain(c.name)), gateway: c && c.id, text: data.example ? data.question : redactor.partAgain(data.question, { typed: true }) }) });
 
     let calls = 0;
     for (let n = 1; n <= MAX_STEPS + 2; n++) {
@@ -268,7 +279,7 @@ async function work(run) {
   } finally { finish(run); }
 }
 
-const known = (name) => (tools.TOOLS.has(name) || name === plans.NAME ? name : 'unknown');
+const known = (name) => (tools.TOOLS.has(name) || name === plans.NAME || name === watching.orders.NAME ? name : 'unknown');
 
 /** One request at the provider, noted with who got what up to where. */
 async function round(run, o) {
@@ -336,9 +347,37 @@ async function propose(run, call) {
   return { id: call.id, name: call.name, error, text: answer };
 }
 
+/** propose_order: a draft for the person to confirm. At most one per question; nothing is looked at yet. */
+function proposeOrder(run, call) {
+  const step = { n: run.data.steps.length + 1, tool: watching.orders.NAME, label: { key: 'assistant.tool.propose_order' }, state: 'running', foreignText: false, at: new Date().toISOString(), durationMs: 0 };
+  run.data.steps.push(step);
+  let answer;
+  try {
+    if (run.data.ordered) throw new watching.orders.OrderError('one_per_question');
+    const runs = store.runsOf(run.conversationId);
+    const tainted = run.tainted || runs.some((r) => r.tainted === 1);
+    const { order } = watching.orders.propose({ args: call.args, redactor: run.redactor, lang: run.lang, readAreas: settings.get().areas, originals: wordsOf(run), page: run.data.context ? run.data.context.id : null, actor: plans.admin(run.userId), conversationId: run.conversationId, tainted, refused: runs.some((r) => (store.open(r.data_encrypted) || {}).orderRefused === true), over: () => !!stopReason(run) });
+    run.data.ordered = order.id;
+    step.state = 'ok';
+    step.orderId = order.id;
+    step.label = { key: 'assistant.step.propose_order' };
+    answer = watching.orders.accepted();
+  } catch (e) {
+    const mine = e instanceof watching.orders.OrderError;
+    if (!mine) logger.warn({ err: e && e.message }, 'assistant: order not drafted');
+    // a wish nobody may order: the conversation keeps that, however the next sentence is put
+    if (mine && e.code.startsWith('topic_')) run.data.orderRefused = true;
+    step.state = 'refused';
+    answer = mine ? watching.orders.refused(e) : prompt.REFUSED.failed;
+  }
+  emit(run, 'step', { step: { ...step } });
+  return { id: call.id, name: call.name, error: step.state !== 'ok', text: answer };
+}
+
 /** One tool call of the model → its result message. The server decides, the call only asks. */
 async function lookup(run, call) {
   if (call.name === plans.NAME && run.planTool) return propose(run, call);
+  if (call.name === watching.orders.NAME && run.orderTool) return proposeOrder(run, call);
   const started = Date.now();
   const tool = tools.TOOLS.get(call.name);
   // until the result is there: the plain name of the tool (assistant.step.* needs its values, the gateway or the section)
@@ -482,7 +521,7 @@ function readerOf(conversationId, userId) {
 const labelText = (label, lang) => text.t(lang, label.key, label.params);
 
 function stepView(s, lang) {
-  return { n: s.n, tool: s.tool, label: labelText(s.label, lang), state: s.state, foreignText: !!s.foreignText, at: s.at, durationMs: s.durationMs, ...(s.planId ? { planId: s.planId } : {}) };
+  return { n: s.n, tool: s.tool, label: labelText(s.label, lang), state: s.state, foreignText: !!s.foreignText, at: s.at, durationMs: s.durationMs, ...(s.planId ? { planId: s.planId } : {}), ...(s.orderId ? { orderId: s.orderId } : {}) };
 }
 
 const RETRY = new Set(['canceled', 'session_ended', 'disabled', 'server_restarted', 'timeout', 'provider_unavailable', 'provider_rejected', 'refused', 'answer_empty', 'answer_cut', 'internal', 'no_private_route', 'model_gone', 'provider_auth', 'budget']);
@@ -511,7 +550,7 @@ function settleInterrupted(row) {
   for (const r of data.sent.requests) if (r.outcome === 'open') r.outcome = 'failed';
   const now = Date.now();
   data.events.push({ seq: data.events.length + 1, type: 'end', at: new Date(now).toISOString() });
-  const f = { ...fieldsOf(row), state: 'failed', errorCode: 'server_restarted', endedAt: now, lookups: data.steps.filter((s) => s.state === 'ok' && s.tool !== plans.NAME).length };
+  const f = { ...fieldsOf(row), state: 'failed', errorCode: 'server_restarted', endedAt: now, lookups: data.steps.filter((s) => s.state === 'ok' && s.tool !== plans.NAME && s.tool !== watching.orders.NAME).length };
   store.saveRun(row.id, f, data);
   logRun({ ...f, id: row.id, userId: row.user_id, trigger: row.trigger, provider: row.provider, model: row.model, effort: row.effort, tools: data.steps.filter((s) => s.state === 'ok').map((s) => s.tool) });
   return store.run(row.user_id, row.id);
@@ -531,7 +570,7 @@ function runView(row0, back, lang) {
     provider: row.provider, providerName: settings.NAMES[row.provider] || row.provider, model: row.model, effort: row.effort || null,
     lookups: f.lookups, changes: 0, maxSteps: MAX_STEPS, costCents: ai.chat.centsOf(f.micro), estimated: !!f.estimated,
     createdAt: new Date(row.created_at).toISOString(), endedAt: f.endedAt ? new Date(f.endedAt).toISOString() : null, error: errorView(f.errorCode, lang),
-    planId: data && data.proposed ? data.proposed.id : null,
+    planId: data && data.proposed ? data.proposed.id : null, orderId: (data && data.ordered) || null,
   };
   // another server key: the entry stays in the list, its text cannot be read
   if (!data) return { ...base, question: '', context: null, steps: [], answer: null, lastSeq: 0, retryOf: null, retriedBy: null, unreadable: true };
@@ -610,12 +649,13 @@ function status(userId) {
   return {
     feature: { version: 1, stage: 1, maxSteps: MAX_STEPS, questionMaxChars: QUESTION_MAX },
     enabled: s.enabled && ai.enabled(), ready: !why, reason: why, provider: s.provider, providerName: s.provider ? settings.NAMES[s.provider] : null,
-    model: s.model, modelName: info ? info.name : s.model, effort: s.effort || (info ? info.effortDefault : null), budget: settings.budget(s), activeRunId: running ? running.id : null, plans: plans.summary(),
+    model: s.model, modelName: info ? info.name : s.model, effort: s.effort || (info ? info.effortDefault : null), budget: settings.budget(s), activeRunId: running ? running.id : null, plans: plans.summary(), watch: watching.summary(),
   };
 }
 
 /**
  * For every admin page (middleware/locals.js): is the button shown, does a run go on? One settings row and the live runs, nothing is decrypted.
+ * openObservations and hasWatchData: the same for what the server noticed by itself, for orders and weekly reports.
  * hasPlans, for administrators only and also while the assistant is off: „Freigaben“ stays reachable, a plan can still be taken back.
  */
 function pageState(userId) {
@@ -626,11 +666,18 @@ function pageState(userId) {
   if (enabled) { try { const p = plans.summary(); open = p.enabled || p.open ? p.open : null; } catch { open = null; } }
   let has = null;
   try { has = plans.admin(userId) ? plans.any() : null; } catch { has = null; }
-  return { enabled, activeRunId: run ? run.id : null, ...(open !== null ? { openPlans: open } : {}), ...(has !== null ? { hasPlans: has } : {}) };
+  // the watching (docs/feature-ki-assistent-beobachten.md): what is open while it is on; anything to read, for administrators also while it is off
+  let seen = null;
+  let data = null;
+  try { seen = watching.pageState(); data = has !== null ? watching.any() : null; } catch { data = null; }
+  return { enabled, activeRunId: run ? run.id : null, ...(open !== null ? { openPlans: open } : {}), ...(has !== null ? { hasPlans: has } : {}), ...(seen !== null ? { openObservations: seen } : {}), ...(data !== null ? { hasWatchData: data } : {}) };
 }
 
 async function saveSettings(b, opts) {
+  const was = settings.get().enabled;
   const after = await settings.save(b, opts);
+  // switched off or on again: the watching begins anew
+  if (was !== after.enabled) watching.halt();
   if (!after.enabled) { haltAll('disabled'); plans.cancelOpen('disabled'); }
   prune();
   return after;
@@ -649,6 +696,7 @@ function start() {
   try { ai.chat.settleOpen(); } catch (e) { logger.warn({ err: e.message }, 'assistant: open requests not settled'); }
   for (const row of store.interrupted([...active.keys()])) settleInterrupted(row);
   plans.start();
+  watching.start();
   prune();
   if (timer) return;
   timer = setInterval(require('../../utils/loopStall').task('assistant.prune', () => prune()), PRUNE_MS);
@@ -658,6 +706,7 @@ function start() {
 function stop() {
   haltAll('server_restarted');
   plans.halt();
+  watching.stop();
   if (timer) clearInterval(timer);
   if (watcher) clearInterval(watcher);
   timer = null;

@@ -202,10 +202,11 @@ function usedUp(s = get()) {
   // only OpenRouter's list says what a model costs, or that it is free
   if (!info && s.provider === 'openrouter') return false;
   const effort = info ? (info.efforts.includes(s.effort) ? s.effort : info.effortDefault) : s.effort;
-  // with the plans switched on every question carries propose_plan as well
+  // with the plans switched on every question carries propose_plan as well, with the orders propose_order
   let plan = null;
-  try { const p = require('./plans'); plan = p.tool(p.anyAdmin(), 'chat'); } catch { plan = null; }
-  const least = ai.chat.priceOfRound({ provider: s.provider, model: s.model, info, effort, system: { text: prompt.system({ lang: 'de', maxSteps: 8, plans: !!plan }) }, messages: [], tools: offered(s.areas).concat(plan || []) });
+  let order = null;
+  try { const p = require('./plans'); plan = p.tool(p.anyAdmin(), 'chat'); order = require('./watch').orders.tool(); } catch { plan = null; }
+  const least = ai.chat.priceOfRound({ provider: s.provider, model: s.model, info, effort, system: { text: prompt.system({ lang: 'de', maxSteps: 8, plans: !!plan, orders: !!order }) }, messages: [], tools: offered(s.areas).concat(plan || [], order || []) });
   return least > 0 && ai.chat.usedMicro().micro + least > s.limitCents * 1e6;
 }
 

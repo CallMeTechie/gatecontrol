@@ -317,6 +317,11 @@ mit Nummer und Name, damit der Nachweis auch ein gelöschtes Konto übersteht. B
 `push.body.assistant_plan_*`, `push.action.plan_view`, `push.action.plan_reject`, `st.event.assistant_plan*`. Texte der Oberfläche legt die Oberfläche unter `assistant.ui.*` an
 (Risiko, Zustände, Knöpfe).
 
+## Seit Stufe 3
+
+Pläne kann auch der Server selbst vorlegen (`trigger: "watch"`, Feld `origin`), mit eigenen Grenzen und immer mit erneuter Bestätigung: `docs/feature-ki-assistent-beobachten.md`.
+`today.used` und `stats` zählen weiter nur die Pläne aus Gesprächen. Der Not-Aus stoppt zusätzlich Überwachung und Aufträge.
+
 ## Vorbereitet für Stufe 3 und 4
 
 Gespeicherter Auslöser, getrennt „angefragt von“ und „freigegeben von“, eine Entscheidungsstelle, Pflicht zu Prüfen und Zurücknehmen, Pläne in der Datenbank,

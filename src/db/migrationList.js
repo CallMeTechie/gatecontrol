@@ -4934,6 +4934,149 @@ const migrations = [
     sql: 'ALTER TABLE users ADD COLUMN factor_removed_at TEXT;',
     detect: (db) => hasColumn(db, 'users', 'factor_removed_at'),
   },
+  {
+    version: 182,
+    name: 'assistant_watch',
+    // KI-Assistent, step 3 (docs/feature-ki-assistent-beobachten.md, services/assistant/watch/): what GateControl
+    // notices by itself, the orders of the administrators, the weekly report. Left out of every backup.
+    //   assistant_observations.key         the place, e.g. cert:<host>, gateway:<id>
+    //   assistant_observations.wait_since  the condition holds since then and is not ripe yet (also on a closed row: it came back)
+    //   assistant_observations.action      the one plan the rule knows for it: { id, params } or { note }
+    //   assistant_observations.present     the condition holds (as far as known); absent_since: not seen any more since
+    //   assistant_observations.held_level  closed by a person or a plan while it still held: only a higher level opens it again
+    //   assistant_observations.check_at    after a finished plan: when to look whether it helped
+    //   assistant_watch_events             counted events of the activity log and measurements, 35 days
+    //   assistant_watch_memory             rejected suggestions per action and place
+    //   assistant_orders.picked            what of a draft the model chose, the person did not say it; tainted: it had read text of others
+    //   assistant_experience               per action and trigger, the ground for a later step
+    //   assistant_plans.origin             why the server proposed it (text, JSON)
+    //   ai_requests.origin                 NULL: the conversation; 'watch' | 'report': the pot of the watching
+    sql: `
+      CREATE TABLE IF NOT EXISTS assistant_observations (
+        id TEXT PRIMARY KEY,
+        rule TEXT NOT NULL,
+        area TEXT NOT NULL,
+        key TEXT NOT NULL,
+        state TEXT NOT NULL,
+        level INTEGER NOT NULL DEFAULT 1,
+        variant TEXT NOT NULL,
+        gateway INTEGER,
+        params TEXT NOT NULL DEFAULT '{}',
+        evidence TEXT NOT NULL DEFAULT '[]',
+        facts TEXT,
+        names TEXT,
+        count INTEGER NOT NULL DEFAULT 1,
+        episodes TEXT NOT NULL DEFAULT '[]',
+        attached INTEGER NOT NULL DEFAULT 0,
+        action TEXT,
+        present INTEGER NOT NULL DEFAULT 1,
+        first_at INTEGER NOT NULL,
+        last_at INTEGER NOT NULL,
+        wait_since INTEGER,
+        absent_since INTEGER,
+        opened_at INTEGER,
+        ended_at INTEGER,
+        end_code TEXT,
+        end_by TEXT,
+        held_level INTEGER,
+        plan_id TEXT,
+        plan_seen TEXT,
+        plan_note TEXT,
+        plan_tried_at INTEGER,
+        check_at INTEGER,
+        check_action TEXT,
+        check_trigger TEXT,
+        ai_state TEXT NOT NULL DEFAULT 'none',
+        ai_reason TEXT,
+        ai_tries INTEGER NOT NULL DEFAULT 0,
+        ai_next_at INTEGER,
+        ai_at INTEGER,
+        ai_text TEXT,
+        ai_sent TEXT,
+        notice TEXT,
+        notified_at INTEGER
+      );
+      CREATE INDEX IF NOT EXISTS idx_assistant_observations_key ON assistant_observations(rule, key, first_at);
+      CREATE INDEX IF NOT EXISTS idx_assistant_observations_state ON assistant_observations(state, last_at);
+      CREATE TABLE IF NOT EXISTS assistant_watch_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        type TEXT NOT NULL,
+        key TEXT NOT NULL,
+        at INTEGER NOT NULL,
+        value REAL
+      );
+      CREATE INDEX IF NOT EXISTS idx_assistant_watch_events ON assistant_watch_events(type, key, at);
+      CREATE TABLE IF NOT EXISTS assistant_watch_mutes (
+        rule TEXT NOT NULL,
+        key TEXT NOT NULL,
+        level INTEGER NOT NULL,
+        until INTEGER,
+        by_name TEXT,
+        at INTEGER NOT NULL,
+        PRIMARY KEY (rule, key)
+      );
+      CREATE TABLE IF NOT EXISTS assistant_watch_memory (
+        action TEXT NOT NULL,
+        key TEXT NOT NULL,
+        rejected INTEGER NOT NULL DEFAULT 0,
+        stamp TEXT,
+        until INTEGER,
+        PRIMARY KEY (action, key)
+      );
+      CREATE TABLE IF NOT EXISTS assistant_orders (
+        id TEXT PRIMARY KEY,
+        state TEXT NOT NULL,
+        pause TEXT,
+        template TEXT NOT NULL,
+        params TEXT NOT NULL,
+        place TEXT NOT NULL,
+        created_by INTEGER,
+        created_name TEXT,
+        conversation_id TEXT,
+        created_at INTEGER NOT NULL,
+        checked_at INTEGER,
+        next_at INTEGER,
+        fired_at INTEGER,
+        fired_day TEXT,
+        fired_today INTEGER NOT NULL DEFAULT 0,
+        count INTEGER NOT NULL DEFAULT 0,
+        memory TEXT,
+        problem TEXT,
+        tainted INTEGER NOT NULL DEFAULT 0,
+        picked TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_assistant_orders_state ON assistant_orders(state, created_at);
+      CREATE TABLE IF NOT EXISTS assistant_reports (
+        id TEXT PRIMARY KEY,
+        created_at INTEGER NOT NULL,
+        quiet INTEGER NOT NULL DEFAULT 0,
+        data TEXT NOT NULL,
+        ai_text TEXT
+      );
+      CREATE TABLE IF NOT EXISTS assistant_experience (
+        action TEXT NOT NULL,
+        "trigger" TEXT NOT NULL,
+        proposed INTEGER NOT NULL DEFAULT 0,
+        approved INTEGER NOT NULL DEFAULT 0,
+        rejected INTEGER NOT NULL DEFAULT 0,
+        expired INTEGER NOT NULL DEFAULT 0,
+        withdrawn INTEGER NOT NULL DEFAULT 0,
+        done INTEGER NOT NULL DEFAULT 0,
+        unconfirmed INTEGER NOT NULL DEFAULT 0,
+        failed INTEGER NOT NULL DEFAULT 0,
+        undone INTEGER NOT NULL DEFAULT 0,
+        helped INTEGER NOT NULL DEFAULT 0,
+        not_helped INTEGER NOT NULL DEFAULT 0,
+        recent TEXT NOT NULL DEFAULT '',
+        PRIMARY KEY (action, "trigger")
+      );
+      ALTER TABLE assistant_plans ADD COLUMN observation_id TEXT;
+      ALTER TABLE assistant_plans ADD COLUMN origin TEXT;
+      CREATE INDEX IF NOT EXISTS idx_assistant_plans_observation ON assistant_plans(observation_id);
+      ALTER TABLE ai_requests ADD COLUMN origin TEXT;`,
+    detect: (db) => ['assistant_observations', 'assistant_watch_events', 'assistant_watch_mutes', 'assistant_watch_memory', 'assistant_orders', 'assistant_reports', 'assistant_experience'].every((t) => tableExists(db, t))
+      && hasColumn(db, 'assistant_plans', 'origin') && hasColumn(db, 'ai_requests', 'origin'),
+  },
 ];
 
 module.exports = { migrations };

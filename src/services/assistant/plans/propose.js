@@ -67,7 +67,8 @@ async function build(action, params, env) {
 
 /** No flood: the plans of one person never keep the others from theirs. counts: which open plans stay beside the new one */
 function checkRoom(userId, counts = () => true) {
-  const open = store.inState('open').filter(counts);
+  // what the server proposed by itself has its own room (suggest.js)
+  const open = store.inState('open').filter((p) => p.requested_by != null).filter(counts);
   if (open.filter((p) => p.requested_by === userId).length >= MAX_OPEN) throw new PlanError('too_many');
   if (open.length >= MAX_OPEN_ALL) throw new PlanError('too_many_all');
 }
@@ -132,12 +133,13 @@ function save(o, steps) {
   const old = o.conversationId ? store.inState('open').filter((p) => p.conversation_id === o.conversationId) : [];
   const plan = store.create({
     trigger: o.trigger, requestedBy: o.actor.id, requestedName: o.actor.name, session: o.session, conversationId: o.conversationId, runId: o.runId, host: o.host,
-    tainted: o.tainted, renewedFrom: o.renewedFrom, expiresAt: now + settings.get().validHours * 3600000,
+    tainted: o.tainted, renewedFrom: o.renewedFrom, observationId: o.observationId, origin: o.origin, expiresAt: now + settings.get().validHours * 3600000,
   }, steps, now);
+  for (const s of steps) store.experienced(s.action, 'proposed', o.trigger);
   live.emit(plan.id, 'created');
   for (const p of old) if (store.move(p.id, 'open', 'replaced', { replaced_by: plan.id, ended_at: now })) { live.emit(p.id, 'ended'); notices.withdraw(p.id); }
   notices.log('assistant_plan_created', `AI assistant: plan with ${steps.length} step${steps.length === 1 ? '' : 's'} proposed on behalf of ${o.actor.username}`,
-    { planId: plan.id, onBehalfOf: o.actor.username, userId: o.actor.id, trigger: o.trigger, tainted: !!o.tainted, actions: steps.map((s) => s.action), ...(o.renewedFrom ? { renewedFrom: o.renewedFrom } : {}) });
+    { planId: plan.id, ...(o.observationId ? { observationId: o.observationId } : {}), onBehalfOf: o.actor.username, userId: o.actor.id, trigger: o.trigger, tainted: !!o.tainted, actions: steps.map((s) => s.action), ...(o.renewedFrom ? { renewedFrom: o.renewedFrom } : {}) });
   return plan;
 }
 

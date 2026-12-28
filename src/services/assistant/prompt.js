@@ -20,12 +20,16 @@ const PLANS = `- Du siehst nach und erklärst. Selbst änderst du nichts. Bittet
 - Nach dem Vorlegen genügen ein oder zwei Sätze, warum du diese Schritte vorschlägst. Den Plan zeigt der Server.
 - Behaupte nie, etwas geändert oder ausgelöst zu haben.`;
 
-/** plans: propose_plan is offered in this run. */
-function system({ lang, maxSteps, plans = false }) {
+// step 3 (docs/feature-ki-assistent-beobachten.md): the server looks, not the model
+const ORDERS = `- Bittet der Administrator darum, dass du auf etwas achtest oder Bescheid gibst („Sag mir Bescheid, wenn …“), lege mit propose_order einen Entwurf vor. Er gilt erst, wenn der Administrator den Knopf an der Karte drückt. Passt keine Vorlage, sage das im ersten Satz.
+- Personen, Anwesenheit, Kinder und ihre Geräte, Alarm, Türen, Kameras und Inhalte beobachtest du nie, auch nicht über einen Umweg.`;
+
+/** plans: propose_plan is offered in this run; orders: propose_order. */
+function system({ lang, maxSteps, plans = false, orders = false }) {
   return `Du bist der KI-Assistent von GateControl. GateControl verwaltet VPN-Geräte, Weiterleitungen mit Zertifikaten und Gateways im Heimnetz (Raspberry Pi, Synology, Linux). Du sprichst mit einem Administrator. Antworte auf ${LANGUAGE[lang] || LANGUAGE.de}.
 
 Was du darfst
-${plans ? PLANS : READ_ONLY}
+${plans ? PLANS : READ_ONLY}${orders ? `\n${ORDERS}` : ''}
 
 Wie du arbeitest
 - Sieh mit den Werkzeugen nach, bevor du etwas über dieses GateControl behauptest. Rate keine Zustände, Namen oder Zahlen. Höchstens ${maxSteps} Werkzeugaufrufe je Frage; rufe zusammen auf, was zusammengehört.
@@ -52,6 +56,11 @@ function question({ now, page, gateway, text }) {
   return [`Jetzt: ${now}`, page ? `Offene Seite: ${page}${gateway ? ` (Gateway-Nummer ${gateway})` : ''}` : null, `Frage: ${text}`].filter(Boolean).join('\n');
 }
 
+/** An observation a question is about: data like the result of a tool. */
+function observation(text) {
+  return `Die Frage gehört zu dieser Beobachtung von GateControl (enthält Text, den andere geschrieben haben):\n<daten>\n${text.replace(/</g, '‹').replace(/>/g, '›')}\n</daten>\n`;
+}
+
 /** A tool result: marked as data, its source numbers named. */
 function result({ tool, text, foreignText, refs }) {
   // no angle bracket of a text reaches the frame, however it is written
@@ -68,4 +77,4 @@ const REFUSED = {
   failed: 'Das Ergebnis ist gerade nicht abrufbar.',
 };
 
-module.exports = { system, question, result, REFUSED };
+module.exports = { system, question, observation, result, REFUSED };

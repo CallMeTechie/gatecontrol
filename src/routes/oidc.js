@@ -38,8 +38,8 @@
  */
 
 const { setFlash } = require('../middleware/locals');
-const { safeReturnTo: portalReturnTo, safePlanLink } = require('../middleware/auth');
-const safeReturnTo = (v) => portalReturnTo(v) || safePlanLink(v);
+const { safeReturnTo: portalReturnTo, safeApprovalsLink } = require('../middleware/auth');
+const safeReturnTo = (v) => portalReturnTo(v) || safeApprovalsLink(v);
 const config = require('../../config/default');
 const logger = require('../utils/logger');
 const activity = require('../services/activity');

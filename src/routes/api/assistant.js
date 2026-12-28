@@ -12,7 +12,7 @@
  *   GET    /budget                   both limits of the month
  *   GET    /settings, PUT /settings
  *   GET    /providers/:id/models     models with tools, their depths and prices
- *   POST   /runs                     { question, conversationId?, context? } → 202
+ *   POST   /runs                     { question, conversationId? | observationId?, context? } → 202
  *   GET    /runs/:id                 POST /runs/:id/cancel   POST /runs/:id/retry   GET /runs/:id/sent
  *   GET    /runs/:id/events?after=N  live progress (server-sent events)
  *   GET    /conversations, GET|DELETE /conversations/:id, DELETE /conversations
@@ -31,6 +31,8 @@ const router = Router();
 router.use(requireAdminSession);
 // plans with approval: docs/feature-ki-assistent-plaene.md
 router.use('/plans', require('./assistantPlans'));
+// what the server notices by itself, orders, weekly reports: docs/feature-ki-assistent-beobachten.md
+router.use('/watch', require('./assistantWatch'));
 router.use((req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
 
 const STATUS = { invalid: 400, not_found: 404, disabled: 409, ai_off: 409, no_provider: 409, no_model: 409, model_gone: 409, effort_invalid: 409, busy: 409, not_retryable: 409, rate_limit: 429, budget: 402, provider_error: 502 };
@@ -75,8 +77,8 @@ const started = (req, r) => ({ conversationId: r.conversationId, run: assistant.
 
 router.post('/runs', answer(async (req) => {
   const b = body(req);
-  if (Object.keys(b).some((k) => !['question', 'conversationId', 'context', '_csrf'].includes(k))) throw new assistant.AssistantError('invalid', { field: 'body' });
-  return started(req, await assistant.ask({ ...who(req), question: b.question, conversationId: b.conversationId, context: b.context }));
+  if (Object.keys(b).some((k) => !['question', 'conversationId', 'observationId', 'context', '_csrf'].includes(k))) throw new assistant.AssistantError('invalid', { field: 'body' });
+  return started(req, await assistant.ask({ ...who(req), question: b.question, conversationId: b.conversationId, observationId: b.observationId, context: b.context }));
 }, 202));
 router.get('/runs/:id', answer((req) => ({ run: assistant.view(uid(req), String(req.params.id), lang(req)) })));
 router.get('/runs/:id/sent', answer((req) => assistant.sent(uid(req), String(req.params.id))));
