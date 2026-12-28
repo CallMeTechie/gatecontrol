@@ -6119,6 +6119,7 @@
   "assistant.ui.watch.mute_this": "Only this, 30 days",
   "assistant.ui.watch.mute_rule": "Never such observations",
   "assistant.ui.watch.mute_hint": "This only applies to the assistant. The dashboard and GateControl's own notifications stay. If it gets worse, it tells you again.",
+  "assistant.ui.watch.mute_zigbee": "“Only this” applies to all Zigbee devices of this gateway here.",
   "assistant.ui.watch.muted_until": "muted until {{when}}",
   "assistant.ui.watch.muted_ever": "muted until you change it",
   "assistant.ui.watch.muted_where": "You still find it under “Approvals”, tab “Observations”, “Muted”.",

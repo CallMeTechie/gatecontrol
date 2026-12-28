@@ -216,7 +216,8 @@ ist etwas aufgefallen“**. Klicke auf einen Eintrag. Du siehst die Erklärung, 
 - **Ist erledigt:** Du hast es selbst behoben.
 - **Nicht mehr melden …:** entweder nur diese Sache für 30 Tage oder solche
   Beobachtungen nie. Wird es schlimmer, meldet er sich trotzdem. Die Mitteilungen
-  von GateControl selbst bleiben.
+  von GateControl selbst bleiben. Beim Zigbee-Funk gilt „Nur diese Sache“ für
+  alle Geräte dieses Gateways.
 - **Dazu nachfragen …:** beginnt ein Gespräch über diese Beobachtung.
 
 Löst sich etwas von selbst, steht es nur im Verlauf. Ein offener Plan dazu wird
@@ -229,7 +230,8 @@ dich warten.
 
 ### Einen Auftrag erteilen
 
-Schalte zuerst in den Einstellungen **„Aufträge“** ein. Schreib dann in die
+Aufträge haben einen eigenen Schalter: Schalte in den Einstellungen unter
+**„Aufträge und Wochenbericht“** zuerst **„Aufträge“** ein. Schreib dann in die
 Seitenleiste, was er im Blick behalten soll. Zum Beispiel: „Sag mir Bescheid,
 wenn die Werkstatt länger als eine Stunde weg ist.“
 
@@ -239,6 +241,9 @@ wenn die Werkstatt länger als eine Stunde weg ist.“
    Gespräch reicht nicht.
 3. Stimmt etwas nicht, klicke auf **„Ändern …“** und schreib, was anders sein
    soll.
+
+Personen beobachtet er auch im Auftrag nicht. Lehnt er so einen Wunsch ab, nimmt
+er in diesem Gespräch keinen Auftrag mehr an. Beginne dafür ein neues Gespräch.
 
 Danach prüft GateControl selbst. Das kostet nichts. Unter **„Freigaben“**, Reiter
 **„Aufträge“** kannst du Aufträge pausieren, fortsetzen und löschen. Alle
@@ -389,8 +394,9 @@ erhöhe es in den Einstellungen oder warte bis morgen.
 
 Sieh unter **Einstellungen → KI-Assistent** nach, ob der Bereich unter „Was darf
 er von selbst tun?“ an ist und ob der Not-Aus aus ist. In der Ruhezeit sammelt er
-nur. Schickt GateControl zu derselben Sache schon eine Mitteilung, kommt vom
-Assistenten keine zweite.
+nur. Hat GateControl zu derselben Sache schon eine Mitteilung geschickt, kommt vom
+Assistenten keine zweite, auch nicht mit Plan. Den Plan findest du dann an der
+Zahl im Menü und unter **„Freigaben“**.
 
 #### „Sehr viele Meldungen auf einmal“
 

@@ -223,7 +223,7 @@
     if (!o.end || !some(o.end.text)) return null; // the text says who, the line at the top when
     return el('p', { class: 'apl-note', 'data-end': o.end.code || '', 'data-tone': o.end.code === 'plan' || o.end.code === 'solved' || o.end.code === 'person' ? 'good' : '' }, rich(o.end.text));
   }
-  function muteMenu(u, rev) {
+  function muteMenu(u, rev, rule) {
     const mute = (scope) => () => OBS.send(u, 'mute', 'POST', '/mute', { rev, scope });
     return el('div', { class: 'awo-menu', role: 'group', 'aria-label': t('assistant.ui.watch.mute_title') }, [
       el('b', { text: t('assistant.ui.watch.mute_title') }),
@@ -232,6 +232,7 @@
         OBS.decide(u, 'mute-rule', t('assistant.ui.watch.mute_rule'), 'as-btn', mute('rule')),
         OBS.button(u, 'mute-back', t('assistant.ui.cancel'), 'asp-link', () => { u.ui = {}; OBS.redraw(); }),
       ]),
+      rule === 'zigbee' ? sm(t('assistant.ui.watch.mute_zigbee')) : null, // one observation per gateway
       sm(t('assistant.ui.watch.mute_hint')),
     ]);
   }
@@ -283,7 +284,7 @@
     if (can.done) acts.push(OBS.decide(u, 'done', t('assistant.ui.watch.done'), 'as-btn', () => OBS.send(u, 'done', 'POST', '/done', { rev })));
     if (can.unmute) acts.push(OBS.decide(u, 'unmute', t('assistant.ui.watch.unmute'), 'as-btn', () => OBS.send(u, 'unmute', 'POST', '/unmute', {})));
     if (acts.length) out.push(el('div', { class: 'as-acts' }, acts));
-    if (can.mute) out.push(u.ui.menu ? muteMenu(u, rev) : el('p', {}, [OBS.button(u, 'mute', t('assistant.ui.watch.mute'), 'asp-link', () => { u.ui = { menu: true }; OBS.redraw(); })]));
+    if (can.mute) out.push(u.ui.menu ? muteMenu(u, rev, o.rule) : el('p', {}, [OBS.button(u, 'mute', t('assistant.ui.watch.mute'), 'asp-link', () => { u.ui = { menu: true }; OBS.redraw(); })]));
     if (o.state === 'mute' && !m.opts.brief) out.push(sm(t('assistant.ui.watch.muted_where')));
     return out;
   }

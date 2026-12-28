@@ -244,6 +244,8 @@ module.exports = (ctx) => {
         await shot(page, 'watch-1280-approvals-muted', false);
         await press('#apv-olist', 'unmute');
         step('watch: „Wieder melden“', await until(() => document.querySelector('#apv-olist .awo').dataset.state === 'open'));
+        await press('#apv-olist', 'mute');
+        step('watch: muting Zigbee says that it holds for the whole gateway', /alle Zigbee-Geräte dieses Gateways/.test(await text('#apv-olist .awo-menu')));
 
         // the addresses of the notifications
         await go('/approvals?observation=' + (await watch()).obs.slice(-1)[0].id);

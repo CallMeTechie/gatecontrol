@@ -6119,6 +6119,7 @@
   "assistant.ui.watch.mute_this": "Nur diese Sache, 30 Tage",
   "assistant.ui.watch.mute_rule": "Solche Beobachtungen nie",
   "assistant.ui.watch.mute_hint": "Das gilt nur für den Assistenten. Dashboard und Mitteilungen von GateControl bleiben. Wird es schlimmer, meldet er sich wieder.",
+  "assistant.ui.watch.mute_zigbee": "„Nur diese Sache“ gilt hier für alle Zigbee-Geräte dieses Gateways.",
   "assistant.ui.watch.muted_until": "stumm bis {{when}}",
   "assistant.ui.watch.muted_ever": "stumm, bis du es änderst",
   "assistant.ui.watch.muted_where": "Du findest es weiter unter „Freigaben“, Reiter „Beobachtungen“, „Stumm“.",

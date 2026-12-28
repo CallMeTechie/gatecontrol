@@ -205,6 +205,7 @@ there is one, the plan.
 - **It is done:** you fixed it yourself.
 - **Stop telling me …:** either only this for 30 days or never such observations.
   If it gets worse, it tells you anyway. GateControl's own notifications stay.
+  With Zigbee radio, “Only this” applies to all devices of that gateway.
 - **Ask about this …:** starts a conversation about this observation.
 
 If something solves itself, it is only in the history. An open plan for it is
@@ -216,7 +217,8 @@ you.
 
 ### Giving an order
 
-First switch on **“Orders”** in the settings. Then write into the sidebar what it
+Orders have a switch of their own: in the settings, first switch on **“Orders”**
+under **“Orders and weekly report”**. Then write into the sidebar what it
 should keep an eye on. For example: “Let me know when the workshop is away for
 more than an hour.”
 
@@ -225,6 +227,9 @@ more than an hour.”
 2. If that is right, click **“Create order”**. Only then is it valid. “Yes” in the
    conversation is not enough.
 3. If something is wrong, click **“Change …”** and write what should be different.
+
+It does not watch people on order either. If it refuses such a wish, it takes no
+more orders in this conversation. Start a new conversation for that.
 
 After that GateControl checks by itself. That costs nothing. Under **“Approvals”**,
 tab **“Orders”**, you can pause, resume and delete orders. All administrators see
@@ -375,8 +380,9 @@ reached, raise it in the settings or wait until tomorrow.
 
 Check under **Settings → AI assistant** whether the area is on under “What may it
 do by itself?” and whether the emergency stop is off. During the quiet hours it
-only collects. If GateControl already sends a notification about the same thing,
-the assistant sends no second one.
+only collects. If GateControl has already sent a notification about the same
+thing, the assistant sends no second one, not even with a plan. You then find the
+plan by the number in the menu and under **“Approvals”**.
 
 #### “Very many alerts at once”
 
