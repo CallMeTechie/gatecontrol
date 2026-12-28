@@ -586,7 +586,9 @@ describe('gateway-edge: texts and errors', () => {
     // the copy recreates the edge container after a good update (and pins it back on a rollback)
     const sh = require('../src/services/gatewaySetup').readUpdateSh();
     assert.match(sh, /dc up -d --no-deps "\$EDGE"/);
-    assert.match(sh, /grep -qx "\$\{GC_GW_EDGE_SERVICE:-edge\}"/);
+    assert.match(sh, /has_service "\$\{GC_GW_EDGE_SERVICE:-edge\}" dc/);
+    // and it says why an update failed (chapter 6.1 of the handbook promises it from this release on)
+    assert.match(sh, /^write_report\(\) \{/m);
     for (const L of [de, en]) {
       assert.ok(L['gwp.menu.update_sh']);
       assert.match(L['gwp.menu.update_sh_hint'], /chmod \+x update\.sh/);
