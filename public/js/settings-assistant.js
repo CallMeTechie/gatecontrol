@@ -40,6 +40,120 @@
     if (id && $(id)) $(id).focus({ preventScroll: true });
   }
 
+  // ── Plans (docs/feature-ki-assistent-plaene.md): what he may propose, limits, emergency stop ──
+  let plans = null; // GET /plans/settings, null on a server without plans
+  let calledOff = 0; // by the emergency stop pressed here
+  const MODES = ['off', 'ask']; // a further mode of the server is not offered here
+  /** PUT of the changed fields; also after a failure the page shows what holds. */
+  async function savePlans(patch) {
+    const r = await call('PUT', '/plans/settings', patch);
+    if (r.ok) { plans = r; tell({ k: 'cfg' }); } else toast(r.error, 'error');
+    renderPlans();
+    return r;
+  }
+  function modeRow(a) {
+    const seg = el('div', { class: 'st-seg as-s-seg', role: 'group', 'aria-label': a.label }, MODES.map((m) => el('button', {
+      type: 'button', class: 'st-seg-btn', id: 'as-plan-' + a.id + '-' + m, 'data-mode': m, 'aria-pressed': a.mode === m ? 'true' : 'false', disabled: !(a.modes || []).includes(m),
+      text: t('assistant.ui.set.mode_' + m), on: { click: () => { if (a.mode !== m) savePlans({ areas: { [a.id]: m } }); } },
+    })));
+    return el('li', { class: 'stx-row' }, [el('span', { class: 'stx-nm' }, [el('b', { text: a.label }), a.hint ? el('small', { text: a.hint }) : null]), seg]);
+  }
+  const allTo = (mode) => savePlans({ areas: Object.fromEntries(plans.areas.map((a) => [a.id, mode])) });
+  async function stopAll() {
+    const r = await call('POST', '/plans/stop-all', {});
+    calledOff = r.ok ? Number(r.calledOff) || 0 : 0;
+    await afterStop(r);
+  }
+  /** Allowing changes again always asks who it is. */
+  async function resume() {
+    const r = await window.GCAssistantPlans.identify({
+      text: t('assistant.ui.set.resume_text'), ok: t('assistant.ui.set.resume'),
+      begin: () => call('POST', '/plans/resume/confirm', {}), run: (confirmation) => call('POST', '/plans/resume', { confirmation }),
+    });
+    if (r) await afterStop(r);
+  }
+  async function afterStop(r) {
+    if (!r.ok) toast(r.error, 'error');
+    const s = await call('GET', '/plans/settings');
+    if (s.ok) plans = s;
+    renderPlans();
+    tell({ k: 'cfg' });
+    const b = $('as-s-stop').querySelector('button');
+    if (b) b.focus({ preventScroll: true });
+  }
+  function onceButton(cls, id, text, run) {
+    const b = el('button', { type: 'button', class: 'pgx-btn' + cls, id, text });
+    b.addEventListener('click', async () => { if (b.disabled) return; b.disabled = true; await run(); b.disabled = false; });
+    return b;
+  }
+  /** The emergency stop is on and a channel change still stands for the night: it could not be called off. */
+  function leftNode(list) {
+    return el('div', { class: 'apl-note', 'data-tone': 'crit', role: 'alert', id: 'as-s-planned' }, [
+      el('b', { text: t('assistant.ui.set.not_called_off') }),
+      el('ul', { class: 'as-s-left' }, list.map((p) => el('li', {}, [
+        el('bdi', { class: 'apl-v', text: String(p.gateway || '') }), ' ' + t('assistant.ui.set.left_channel', { to: p.to, when: window.GCAssistantPlans.when(p.at) }) + ' ',
+        p.planId ? el('a', { class: 'asp-link', href: '/approvals?plan=' + encodeURIComponent(p.planId), text: t('assistant.ui.set.left_plan') }) : null,
+      ]))),
+      el('p', { text: t('assistant.ui.set.left_help') }),
+    ]);
+  }
+  /** … and one is on its way to the gateway this very moment: nobody can hold it any more. */
+  function sendingNode(list) {
+    return el('div', { class: 'apl-note', 'data-tone': 'crit', role: 'alert', id: 'as-s-sending' }, [
+      el('b', { text: t('assistant.ui.set.sending') }),
+      el('ul', { class: 'as-s-left' }, list.map((p) => el('li', {}, [
+        el('bdi', { class: 'apl-v', text: String(p.gateway || '') }), ' ' + t('assistant.ui.set.sending_channel', { to: p.to }) + ' ',
+        p.planId ? el('a', { class: 'asp-link', href: '/approvals?plan=' + encodeURIComponent(p.planId), text: t('assistant.ui.set.left_plan') }) : null,
+      ]))),
+    ]);
+  }
+  let sendTimer = null; // the note goes once the change is through
+  async function refreshPlans() { const r = await call('GET', '/plans/settings'); if (r.ok) { plans = r; renderPlans(); } }
+  function renderPlans() {
+    document.querySelectorAll('[data-as-plans]').forEach((n) => { n.hidden = !plans; });
+    if (!plans) return;
+    $('st-status-ki-assistent').textContent = t('assistant.ui.set.desc_plans');
+    fillRows($('as-s-plans'), (plans.areas || []).map(modeRow));
+    fillRows($('as-s-plan-notify'), [notifyRow()]);
+    const locked = $('as-s-locked');
+    clear(locked);
+    (plans.locked || []).forEach((l) => locked.appendChild(el('li', { class: 'pgx-pill', text: l.label })));
+    const day = plans.today || {};
+    $('as-plan-day-hint').textContent = t('assistant.ui.set.per_day_hint', { used: day.used || 0, limit: day.limit || 0 });
+    const box = $('as-s-stop');
+    clear(box);
+    clearTimeout(sendTimer);
+    if (plans.stopped) {
+      const now = Array.isArray(plans.sending) ? plans.sending : [];
+      if (now.length) { box.append(sendingNode(now)); sendTimer = setTimeout(refreshPlans, 5000); }
+      const left = Array.isArray(plans.planned) ? plans.planned : [];
+      if (left.length) box.append(leftNode(left));
+      box.append(el('div', { class: 'apl-note', 'data-tone': 'crit' }, [el('b', { text: t('assistant.ui.set.stopped') }), el('p', { text: t('assistant.ui.set.stopped_text') }),
+        calledOff ? el('p', { text: tn('assistant.ui.set.called_off', calledOff) }) : null,
+        plans.stopped.by ? el('p', { class: 'apl-sm', text: t('assistant.ui.set.stopped_by', { name: plans.stopped.by, when: window.GCAssistantPlans.when(plans.stopped.at) }) }) : null]),
+      onceButton('', 'as-s-resume', t('assistant.ui.set.resume'), resume));
+    } else box.append(el('p', { class: 'pgx-hint', text: t('assistant.ui.set.stop_text') }), onceButton(' pgx-btn-crit', 'as-s-stop-all', t('assistant.ui.set.stop_all'), stopAll));
+  }
+  function notifyRow() {
+    const on = !!plans.settings.notify;
+    const sw = el('button', { type: 'button', class: 'pgx-sw', role: 'switch', id: 'as-s-plan-push', 'aria-checked': on ? 'true' : 'false', 'aria-label': t('assistant.ui.set.notify') }, el('span', { 'aria-hidden': 'true' }));
+    sw.addEventListener('click', () => { sw.setAttribute('aria-checked', on ? 'false' : 'true'); savePlans({ notify: !on }); });
+    return el('li', { class: 'stx-row' }, [el('span', { class: 'stx-nm' }, [el('b', { text: t('assistant.ui.set.notify') }), el('small', { text: t('assistant.ui.set.notify_hint') })]), sw]);
+  }
+  /** Reads them; only a server that says it knows plans is asked. */
+  async function loadPlans() {
+    const st = await call('GET', '');
+    const r = st.ok && st.plans ? await call('GET', '/plans/settings') : null;
+    plans = r && r.ok ? r : null;
+    if (r && !r.ok) toast(r.error, 'error');
+    if (!plans) return;
+    const l = plans.limits || {};
+    if (l.perDay) { $('as-plan-day').min = String(l.perDay.min); $('as-plan-day').max = String(l.perDay.max); }
+    const sel = $('as-plan-hours');
+    clear(sel);
+    (l.validHours || [plans.settings.validHours]).forEach((h) => sel.appendChild(el('option', { value: String(h), text: tn('assistant.ui.set.hours', h) })));
+  }
+
   function limitTyped() { const f = $('as-limit'); const c = f ? K.centsOf(f.value) : null; return c === null ? store.data.settings.limitCents : c; }
   function kv(label, value, strong) { return el('div', { class: 'pgx-kv' }, [el('span', { text: label }), el(strong ? 'b' : 'span', { class: 'pgx-mono', text: value })]); }
   /** The month: what the assistant used, both pots and their sum — with the limit as it is typed right now. */
@@ -88,6 +202,9 @@
     wired = true;
     UI.mount($('as-s-pick'));
     store.on(render);
+    $('as-s-plans-ask').addEventListener('click', () => allTo('ask'));
+    $('as-s-plans-off').addEventListener('click', () => allTo('off'));
+    UI.onTell((m) => { if (m.k === 'cfg' && plans) refreshPlans(); });
     $('as-s-list').addEventListener('click', () => document.dispatchEvent(new CustomEvent('gc:assistant', { detail: { history: true } })));
     $('as-s-clear').addEventListener('click', async () => {
       const ok = await window.GCDialog.confirm({ title: t('assistant.ui.set.clear'), message: t('assistant.ui.set.clear_confirm'), okLabel: t('assistant.ui.set.clear'), danger: true });
@@ -102,8 +219,12 @@
   function values() {
     const s = store.data.settings;
     const n = s.limitCents / 100;
-    return { 'as-limit': Number.isInteger(n) ? String(n) : n.toFixed(2).replace('.', lang === 'en' ? '.' : ','), 'as-days': String(s.historyDays), 'as-perhour': String(s.perHour) };
+    return { 'as-limit': Number.isInteger(n) ? String(n) : n.toFixed(2).replace('.', lang === 'en' ? '.' : ','), 'as-days': String(s.historyDays), 'as-perhour': String(s.perHour),
+      'as-plan-day': plans ? String(plans.settings.perDay) : '', 'as-plan-hours': plans ? String(plans.settings.validHours) : '' };
   }
+
+  /** A refusal that names a field stands at that field. */
+  const byField = (r) => (!r.ok && r.field ? Object.assign({}, r, { fields: { [r.field]: r.error } }) : r);
 
   window.GCSettingsExt = window.GCSettingsExt || {};
   window.GCSettingsExt['ki-assistent'] = {
@@ -118,12 +239,13 @@
       }
       $('as-s').hidden = false;
       wire();
+      await loadPlans();
       const l = r.limits || {};
       [['as-limit', l.limitCents, 100], ['as-days', l.historyDays, 1], ['as-perhour', l.perHour, 1]].forEach(([id, x, by]) => {
         if (x) { $(id).setAttribute('min', String(x.min / by)); $(id).setAttribute('max', String(x.max / by)); }
       });
       // the fields are filled after this returns; the sum follows them
-      setTimeout(render, 0);
+      setTimeout(() => { render(); renderPlans(); }, 0);
       return values();
     },
     onChange(e) { if (e.target && e.target.id === 'as-limit') renderBudget(); },
@@ -134,7 +256,15 @@
       map: { limitCents: 'as-limit', historyDays: 'as-days', perHour: 'as-perhour' },
       async save(v) {
         const r = await store.save({ limitCents: K.centsOf(v['as-limit']), historyDays: Number(v['as-days']), perHour: Number(v['as-perhour']) });
-        return !r.ok && r.field ? Object.assign({}, r, { fields: { [r.field]: r.error } }) : r;
+        return byField(r);
+      },
+    }, {
+      fields: ['as-plan-day', 'as-plan-hours'],
+      map: { perDay: 'as-plan-day', validHours: 'as-plan-hours' },
+      async save(v) {
+        const r = await call('PUT', '/plans/settings', { perDay: Number(v['as-plan-day']), validHours: Number(v['as-plan-hours']) });
+        if (r.ok) { plans = r; renderPlans(); tell({ k: 'cfg' }); }
+        return byField(r);
       },
     }],
   };

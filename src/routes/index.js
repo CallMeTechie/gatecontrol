@@ -368,6 +368,9 @@ const pages = [
   // Notification centre (docs/feature-notification-center.md, "Portal und
   // Admin-Oberfläche"): five tabs, all data from /api/v1/notify/* at runtime.
   { path: '/notifications', template: 'notifications', titleKey: 'nav.notifications' },
+  // Plans of the AI assistant that wait for a decision (docs/feature-ki-assistent-plaene.md);
+  // ?plan=<id> only shows one, the data come from /api/v1/assistant/plans.
+  { path: '/approvals', template: 'approvals', titleKey: 'nav.approvals' },
   { path: '/profile', template: 'profile', titleKey: 'profile.title', member: true },
   // Settings: the start page /settings and one address per section
   // (/settings/<section>, settingsTarget below); the plugin area

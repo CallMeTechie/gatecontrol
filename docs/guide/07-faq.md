@@ -50,6 +50,32 @@ tokens and keys in logs before you share them. If something got out anyway:
 change the admin password and create a new set-up file for the gateway (the old
 one is then no longer valid).
 
+### Removed the last passkey or 2FA: why do I have to wait?
+
+If you remove your last passkey or your 2FA yourself, your password is enough for
+sensitive things only after **24 hours**. This way nobody at your open browser can
+first switch off the protection and then change everything.
+
+Locked until then:
+
+- remote maintenance over SSH,
+- user management: new administrators, roles, passwords of others, resetting 2FA
+  and passkeys,
+- restoring backups,
+- setting up or changing the company sign-in (directory),
+- API keys with full access,
+- in the AI assistant: approving plans you did not ask for in the same login, and
+  lifting the emergency stop.
+
+You can still sign in and change your own account.
+
+**Tip:** new phone? First add a **second passkey** and wait 24 hours, because a new
+one counts here only after that. Then remove the old one.
+
+**In a hurry?** **Another administrator** can do these things for you. If they reset
+your 2FA or passkeys instead of you removing them yourself, your password counts at
+once.
+
 ### How do I update a gateway?
 
 Click “Update to …” on the gateway's card in GateControl. This needs auto-update

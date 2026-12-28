@@ -12,7 +12,10 @@
 process.env.NODE_ENV = 'test';
 const http = require('node:http');
 const Module = require('node:module');
-const mock = require('./assistant-mock').create();
+const mock = require('./assistant-mock').create((payload) => {
+  // as the server says it to every open page (/api/v1/events)
+  try { require('../../src/services/eventBus').publish('assistant_plan', payload); } catch { /* not up yet */ }
+});
 
 const load = Module._load;
 Module._load = function (request, ...rest) {

@@ -50,6 +50,32 @@ Schwärze in Protokollen Passwörter, Tokens und Schlüssel, bevor du sie teilst
 Ist doch etwas nach außen gelangt: Admin-Passwort ändern und für das Gateway
 eine neue Einrichtungsdatei erzeugen (die alte gilt dann nicht mehr).
 
+### Letzten Passkey oder 2FA entfernt: Warum muss ich warten?
+
+Entfernst du selbst deinen letzten Passkey bzw. deine 2FA, reicht dein Passwort
+für heikle Dinge erst nach **24 Stunden** wieder. So kann niemand an deinem
+offenen Browser erst den Schutz abschalten und dann alles ändern.
+
+Bis dahin gesperrt sind:
+
+- Fernwartung per SSH,
+- Benutzerverwaltung: neue Administratoren, Rollen, Passwörter anderer,
+  Zurücksetzen von 2FA und Passkeys,
+- Einspielen von Sicherungen,
+- Firmenanmeldung (Verzeichnis) einrichten oder ändern,
+- API-Schlüssel mit Vollzugriff,
+- beim KI-Assistenten: Pläne freigeben, die du nicht in derselben Anmeldung
+  angefragt hast, und den Not-Aus aufheben.
+
+Anmelden kannst du dich weiter, und dein eigenes Konto kannst du ändern.
+
+**Tipp:** Neues Handy? Lege zuerst einen **zweiten Passkey** an und warte 24
+Stunden, denn auch ein neuer zählt hier erst danach. Entferne dann den alten.
+
+**Es eilt?** Ein **anderer Administrator** kann diese Dinge für dich tun. Setzt er
+deine 2FA oder Passkeys zurück, statt dass du sie selbst entfernst, zählt dein
+Passwort sofort.
+
 ### Wie aktualisiere ich ein Gateway?
 
 In GateControl auf der Karte des Gateways „Update auf …“ klicken. Das braucht

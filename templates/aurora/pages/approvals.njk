@@ -1,0 +1,28 @@
+{% extends theme + "/layout.njk" %}
+
+{#- Freigaben (docs/feature-ki-assistent-plaene.md): the plans the AI assistant
+    laid out — open, done, expired; ?plan=<id> shows one of them first. Static
+    shell only: every value comes from /api/v1/assistant/plans at runtime
+    (public/js/assistant-approvals.js with the cards of assistant-plan.js,
+    el()/textContent only). Strings: the #as-i18n island of the assistant,
+    which the layout renders on this page even while the assistant is off. -#}
+
+{% block content %}
+<div class="apv" id="apv">
+  <div class="page-header">
+    <p class="page-meta">{{ t('assistant.ui.approvals_desc') }}</p>
+  </div>
+  <div class="apv-hint" id="apv-hint" role="status" hidden></div>
+  <div class="st-seg apv-tabs" id="apv-tabs" role="group" aria-label="{{ t('assistant.ui.approvals_filter') }}">
+    <button type="button" class="st-seg-btn" id="apv-t-open" aria-pressed="true">{{ t('assistant.ui.approvals_tab.open') }}</button>
+    <button type="button" class="st-seg-btn" id="apv-t-done" aria-pressed="false">{{ t('assistant.ui.approvals_tab.done') }}</button>
+    <button type="button" class="st-seg-btn" id="apv-t-expired" aria-pressed="false">{{ t('assistant.ui.approvals_tab.expired') }}</button>
+  </div>
+  <ul class="apv-list" id="apv-list" aria-label="{{ t('nav.approvals') }}"><li class="apv-empty">{{ t('assistant.ui.loading') }}</li></ul>
+  <p class="st-sr" id="apv-live" aria-live="polite"></p>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="/js/assistant-approvals.js?v={{ appVersion }}"></script>
+{% endblock %}

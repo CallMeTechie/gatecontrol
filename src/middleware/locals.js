@@ -9,16 +9,19 @@ const THEME = 'aurora';
 
 /**
  * AI assistant: `assistant` ({ enabled, activeRunId }) while it is switched on,
- * else null; its strings also on the settings page, where it is switched on.
+ * else null; its strings also on the settings page, where it is switched on, and
+ * on „Freigaben“, whose plans can be read while it is off.
  */
-const ASSISTANT_I18N_PREFIXES = ['assistant.ui.', 'assistant.effort.', 'assistant.tool.', 'assistant.sent.'];
+const ASSISTANT_I18N_PREFIXES = ['assistant.ui.', 'assistant.effort.', 'assistant.tool.', 'assistant.sent.', 'assistant.plan.tainted'];
 function assistantLocals(userId, lang, path) {
   let state = null;
   try { state = require('../services/assistant').pageState(userId); } catch { state = null; }
   const assistant = state && state.enabled ? state : null;
-  if (!assistant && !path.startsWith('/settings')) return { assistant };
+  // the menu entry „Freigaben“: while plans can be made — and as long as there are any, also with the assistant off (undoing goes on)
+  const approvals = state && (state.openPlans !== undefined || state.hasPlans === true) ? { open: state.openPlans || 0 } : null;
+  if (!assistant && !path.startsWith('/settings') && path !== '/approvals') return { assistant, approvals };
   const strings = require('./i18n').stringsWithPrefix(lang === 'en' ? 'en' : 'de', ASSISTANT_I18N_PREFIXES);
-  return { assistant, assistantI18n: JSON.stringify(strings).replace(/</g, '\\u003c') };
+  return { assistant, approvals, assistantI18n: JSON.stringify(strings).replace(/</g, '\\u003c') };
 }
 
 function injectLocals(req, res, next) {

@@ -107,6 +107,84 @@ describe('a run and its live events', () => {
   });
 });
 
+describe('plans', () => {
+  const step = (n, state) => ({ n, state });
+  it('what can be approved: everything, the first steps, the rest', () => {
+    const p = { state: 'open', can: { approve: [2, 1, 3] }, steps: [step(1, 'waiting'), step(2, 'waiting'), step(3, 'waiting')] };
+    assert.deepEqual(K.approvals(p), { from: 1, all: 3, parts: [1, 2] });
+    assert.deepEqual(K.approvals({ state: 'done', can: { approve: [2] }, steps: [step(1, 'ok'), step(2, 'waiting')] }), { from: 2, all: 2, parts: [] });
+    for (const x of [null, {}, { can: {} }, { can: { approve: [] } }, { can: { approve: ['1', 0, null] } }]) assert.equal(K.approvals(x), null);
+  });
+  it('the state that knows more counts, as much → the one read later', () => {
+    const a = { id: 'x', lastSeq: 4 };
+    const b = { id: 'x', lastSeq: 3 };
+    assert.equal(K.newerPlan(a, b), a);
+    assert.equal(K.newerPlan(b, a), a);
+    const c = { id: 'x', lastSeq: 4 };
+    assert.equal(K.newerPlan(a, c), c);
+    assert.equal(K.newerPlan(null, a), a);
+  });
+  it('every state of the contract has a word in both languages, an unknown one keeps its own', () => {
+    const doc = ['open', 'running', 'done', 'failed', 'needs_attention', 'interrupted', 'canceled', 'rejected', 'replaced', 'expired'];
+    const steps = ['waiting', 'running', 'ok', 'failed', 'rolled_back', 'attention', 'skipped', 'undone'];
+    for (const lang of ['de', 'en']) {
+      const texts = JSON.parse(read('src', 'i18n', `${lang}.json`));
+      for (const s of doc) assert.ok(texts[`assistant.ui.plan.state.${K.planMark({ state: s }).key}`], `${lang} ${s}`);
+      for (const s of steps) assert.ok(texts[`assistant.ui.plan.step.${K.stepMark({ state: s }).key}`], `${lang} ${s}`);
+      for (const r of ['low', 'medium', 'high']) assert.ok(texts[`assistant.ui.plan.risk.${K.riskMark(r).key}`]);
+      for (const k of ['undoing', 'undone', 'partly']) assert.ok(texts[`assistant.ui.plan.state.${k}`]);
+    }
+    assert.equal(K.planMark({ state: 'running', phase: 'undo' }).key, 'undoing');
+    assert.equal(K.planMark({ state: 'done', result: { code: 'undone' } }).key, 'undone');
+    assert.equal(K.planMark({ state: 'waiting_human' }).key, null);
+    assert.equal(K.planMark({ state: 'constructor' }).key, null);
+    assert.equal(K.riskMark('constructor'), null);
+  });
+  it('a step that waited in a plan that is over was not carried out', () => {
+    const mark = (plan, can) => K.stepMark({ n: 2, state: 'waiting' }, { ...plan, can: { approve: can || [] }, steps: [step(1, 'ok'), step(2, 'waiting')] }).key;
+    for (const state of ['rejected', 'expired', 'canceled', 'replaced', 'done']) assert.equal(mark({ state }), 'skipped', state);
+    for (const state of ['open', 'running']) assert.equal(mark({ state }), 'waiting', state);
+    assert.equal(mark({ state: 'done' }, [2]), 'waiting');
+  });
+  it('a step without its proof is neutral, the plan too', () => {
+    assert.deepEqual(K.stepMark({ state: 'ok', confirmed: false }), { key: 'unconfirmed', tone: '' });
+    for (const confirmed of [true, null, undefined]) assert.equal(K.stepMark({ state: 'ok', confirmed }).tone, 'good');
+    assert.equal(K.planMark({ state: 'done', result: { code: 'done', unconfirmed: [2] } }).tone, '');
+    assert.equal(K.planMark({ state: 'done', result: { code: 'done', unconfirmed: [] } }).tone, 'good');
+    assert.equal(K.planMark({ state: 'failed', result: { code: 'failed', unconfirmed: [1] } }).tone, 'crit');
+  });
+  it('texts: pieces with the real values marked, never a bare string', () => {
+    assert.deepEqual(K.pieces({ text: 'Route x aus', spans: [{ text: 'Route ' }, { text: 'x', value: true }, { text: '' }, null, { text: 3 }] }), [{ text: 'Route ', value: false }, { text: 'x', value: true }]);
+    assert.deepEqual(K.pieces({ text: 'nur Text', spans: [] }), [{ text: 'nur Text', value: false }]);
+    for (const x of [null, undefined, '', 'lose Zeichenkette', {}, { spans: 'x' }]) assert.deepEqual(K.pieces(x), []);
+  });
+  it('plans laid out again follow each other, a circle ends', () => {
+    const plans = { a: { renewedAs: 'b' }, b: { renewedAs: 'c' }, c: { renewedAs: null }, x: { renewedAs: 'y' }, y: { renewedAs: 'x' } };
+    const get = (id) => plans[id] || null;
+    assert.deepEqual(K.chainOf('a', get), ['a', 'b', 'c']);
+    assert.deepEqual(K.chainOf('x', get), ['x', 'y']);
+    assert.deepEqual(K.chainOf('gone', get), ['gone']);
+  });
+  it('what a person confirms with', () => {
+    assert.deepEqual([{ passkey: true }, { totp: true }, { password: true }, undefined].map(K.confirmMethod), ['passkey', 'totp', 'password', 'password']);
+  });
+  it('?plan= is an id or nothing', () => {
+    assert.equal(K.planParam('?plan=plan_0a1b'), 'plan_0a1b');
+    for (const s of ['', '?plan=', '?plan=../x', '?plan=%3Cimg%3E', '?x=1', `?plan=${'a'.repeat(99)}`]) assert.equal(K.planParam(s), null, s);
+  });
+  it('laying out a plan is no looking', () => {
+    assert.equal(K.lookupsOf({ state: 'running', steps: [{ tool: 'route_list', state: 'ok' }, { tool: 'propose_plan', state: 'ok' }] }), 1);
+  });
+  it('a decision is a real click and sends the checksum of the plan on show', () => {
+    const src = read('public', 'js', 'assistant-plan.js');
+    assert.match(src, /if \(e\.isTrusted && !u\.busy && !b\.disabled\) onClick\(e\)/);
+    assert.match(src, /const digest = p\.digest;/);
+    // nothing but the buttons of the card approves
+    assert.equal((src.match(/'approve', \{/g) || []).length, 1);
+    for (const f of ['assistant.js', 'assistant-approvals.js']) assert.doesNotMatch(read('public', 'js', f), /'approve'|\/approve/, f);
+  });
+});
+
 describe('models, effort, money', () => {
   const m = (id, name, maker) => ({ id, name, maker });
   const list = [m('b/2', 'Modell 10', 'Bär'), m('a/1', 'Eins', 'Alpha'), m('b/1', 'Modell 2', 'Bär'), m('x', 'Ohne', null)];
@@ -171,7 +249,7 @@ describe('beside the page', () => {
 });
 
 describe('the scripts', () => {
-  const files = ['assistant.js', 'assistant-pick.js', 'assistant-kit.js', 'assistant-boot.js', 'settings-assistant.js'];
+  const files = ['assistant.js', 'assistant-pick.js', 'assistant-kit.js', 'assistant-boot.js', 'assistant-plan.js', 'assistant-approvals.js', 'settings-assistant.js'];
   it('build no HTML: text nodes and fixed elements only', () => {
     for (const f of files) assert.doesNotMatch(read('public', 'js', f).replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\//g, ''), /innerHTML|outerHTML|insertAdjacentHTML|document\.write|createContextualFragment/, f);
   });
@@ -185,11 +263,12 @@ describe('the scripts', () => {
     const en = JSON.parse(read('src', 'i18n', 'en.json'));
     const mine = (l) => Object.keys(l).filter((k) => k.startsWith('assistant.ui.')).sort();
     assert.deepEqual(mine(de), mine(en));
-    const src = files.map((f) => read('public', 'js', f)).join('\n') + read('templates', 'aurora', 'partials', 'assistant.njk') + read('templates', 'aurora', 'partials', 'settings-assistant.njk');
+    const src = files.map((f) => read('public', 'js', f)).join('\n') + read('templates', 'aurora', 'partials', 'assistant.njk') + read('templates', 'aurora', 'partials', 'settings-assistant.njk')
+      + read('templates', 'aurora', 'partials', 'sidebar.njk') + read('templates', 'aurora', 'pages', 'approvals.njk');
     const used = new Set([...src.matchAll(/'(assistant\.ui\.[a-z0-9_.]+)'/g)].map((x) => x[1]).filter((k) => !/[._]$/.test(k)));
     for (const k of used) assert.ok(de[k] || (de[k + '_one'] && de[k + '_other']), k);
     // and no text that nothing asks for
-    const dynamic = /^assistant\.ui\.role\.|^assistant\.ui\.pick\.state_/;
+    const dynamic = /^assistant\.ui\.role\.|^assistant\.ui\.pick\.state_|^assistant\.ui\.plan\.(?:state|step|risk)\.|^assistant\.ui\.approvals_(?:tab|empty)\.|^assistant\.ui\.set\.mode_/;
     for (const k of mine(de)) assert.ok(used.has(k) || used.has(k.replace(/_(one|other)$/, '')) || dynamic.test(k), `unused: ${k}`);
   });
 });
@@ -221,6 +300,25 @@ describe('what a page carries', () => {
     assert.match(html, /id="as-open"[^>]* hidden>/);
     assert.match(html, /id="as-panel"[^>]* hidden>/);
     assert.match(html, /assistant-boot\.js[^>]*data-on="0"/);
+  });
+  it('„Freigaben“: in the menu only while the server knows plans, the number hidden at 0; the page also while the assistant is off', async () => {
+    state = { enabled: true, activeRunId: null };
+    assert.doesNotMatch((await agent.get('/dashboard').expect(200)).text, /href="\/approvals"/);
+    state = { enabled: true, activeRunId: null, openPlans: 0 };
+    assert.match((await agent.get('/dashboard').expect(200)).text, /id="nav-approvals-badge"[^>]* hidden>0</);
+    state = { enabled: true, activeRunId: null, openPlans: 2 };
+    assert.match((await agent.get('/dashboard').expect(200)).text, /id="nav-approvals-badge" title="[^"]+">2</);
+    state = { enabled: false, activeRunId: null, hasPlans: true };
+    assert.match((await agent.get('/dashboard').expect(200)).text, /href="\/approvals"/, 'undoing goes on');
+    state = { enabled: false, activeRunId: null, hasPlans: false };
+    assert.doesNotMatch((await agent.get('/dashboard').expect(200)).text, /href="\/approvals"/);
+    state = { enabled: false, activeRunId: null };
+    const html = (await agent.get('/approvals?plan=plan_%22%3E%3Cimg%20src%3Dx%3E').expect(200)).text;
+    assert.match(html, /id="apv-list"/);
+    assert.match(html, /assistant-approvals\.js/);
+    assert.match(html, /id="as-panel"[^>]* hidden>/);
+    assert.ok(JSON.parse(/id="as-i18n"[^>]*>([^<]*)</.exec(html)[1])['assistant.ui.plan.go']);
+    assert.doesNotMatch(html, /<img src=x/, 'nothing of the address stands in the page');
   });
   it('on: button, panel, the running run, the boot script before the body; strings as an island', async () => {
     state = { enabled: true, activeRunId: 'run_abc' };
