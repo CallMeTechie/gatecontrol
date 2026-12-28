@@ -46,7 +46,7 @@ function stripSensitive(row) {
   // 2FA secret and recovery-code hashes never leave the service; the
   // totp_enabled flag stays (users list badge / policy checks). Instead of
   // the hash only the fact that a real password exists is exposed.
-  const { password_hash, totp_secret_enc, recovery_codes, webauthn_user_id, portal_pin_hash, ...rest } = row;
+  const { password_hash, totp_secret_enc, recovery_codes, webauthn_user_id, portal_pin_hash, factor_removed_at, ...rest } = row;
   if (password_hash !== undefined) rest.has_password = !!password_hash && password_hash !== NO_PASSWORD_SENTINEL;
   // Portal PIN (shared devices): only whether one is set.
   if (portal_pin_hash !== undefined) rest.has_portal_pin = !!portal_pin_hash;
@@ -153,7 +153,7 @@ function countEnabledAdmins(db) {
  */
 function clearWebLogin(db, id) {
   db.prepare(`UPDATE users SET password_hash = ?, must_change_password = 0, totp_enabled = 0,
-      totp_secret_enc = NULL, totp_confirmed_at = NULL, recovery_codes = NULL, updated_at = datetime('now')
+      totp_secret_enc = NULL, totp_confirmed_at = NULL, recovery_codes = NULL, factor_removed_at = NULL, updated_at = datetime('now')
     WHERE id = ?`).run(NO_PASSWORD_SENTINEL, id);
   db.prepare('DELETE FROM admin_passkeys WHERE user_id = ?').run(id);
   db.prepare('DELETE FROM user_invites WHERE user_id = ?').run(id);

@@ -2,7 +2,8 @@
 
 // Profile page, "Two-factor login" block (docs/feature-admin-2fa.md).
 // Talks to /api/v1/profile/2fa/*; the QR code is drawn client-side with
-// /js/vendor/qrcode.min.js (same helper route-auth uses).
+// /js/vendor/qrcode.min.js (same helper route-auth uses). Setup and new recovery codes ask „Bist du es?“ first
+// (account-confirm.js, through window.api).
 (function () {
   var card = document.getElementById('tf-card');
   if (!card) return;
@@ -151,13 +152,11 @@
   // ─── regenerate / disable ──────────────────────────────────────────
   async function regenerate() {
     var btn = byId('tf-btn-regenerate-confirm');
-    var password = byId('tf-regen-password').value;
     clearMsg();
     window.btnLoading(btn);
     try {
-      var data = await window.api.post('/api/v1/profile/2fa/recovery-codes', { password: password });
+      var data = await window.api.post('/api/v1/profile/2fa/recovery-codes', {});
       if (!data.ok) { msg(data.error || t('error')); return; }
-      byId('tf-regen-password').value = '';
       show('tf-form-regenerate', false);
       showCodes(data.data.recovery_codes || []);
     } catch (err) { msg(err.message); } finally { window.btnReset(btn); }
@@ -191,12 +190,11 @@
   byId('tf-btn-copy-codes').addEventListener('click', function () { copyText(lastCodes.join('\n'), this); });
   byId('tf-btn-download-codes').addEventListener('click', downloadCodes);
   byId('tf-btn-codes-done').addEventListener('click', codesDone);
-  byId('tf-btn-regenerate').addEventListener('click', function () { clearMsg(); show('tf-form-disable', false); show('tf-form-regenerate', true); byId('tf-regen-password').focus(); });
+  byId('tf-btn-regenerate').addEventListener('click', function () { clearMsg(); show('tf-form-disable', false); show('tf-form-regenerate', true); byId('tf-btn-regenerate-confirm').focus(); });
   byId('tf-btn-disable').addEventListener('click', function () { clearMsg(); show('tf-form-regenerate', false); show('tf-form-disable', true); byId('tf-disable-password').focus(); });
   byId('tf-btn-regenerate-confirm').addEventListener('click', regenerate);
   byId('tf-btn-disable-confirm').addEventListener('click', disable);
   byId('tf-disable-code').addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); disable(); } });
-  byId('tf-regen-password').addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); regenerate(); } });
   card.querySelectorAll('[data-tf-cancel]').forEach(function (b) {
     b.addEventListener('click', function () { show(b.getAttribute('data-tf-cancel'), false); });
   });

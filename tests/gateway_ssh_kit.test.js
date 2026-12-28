@@ -53,6 +53,7 @@ describe('gateway-ssh-kit: what the card says', () => {
   it('confirmation: passkey before 2FA before password; error keys; account names', () => {
     assert.equal(K.confirmMethod({ passkey: true, totp: true }), 'passkey');
     assert.equal(K.confirmMethod({ passkey: false, totp: true }), 'totp');
+    assert.equal(K.confirmMethod({ passkey: false, totp: false, password: true, none: true }), 'none');
     assert.equal(K.confirmMethod({}), 'password');
     assert.equal(K.errorKey('reauth_failed'), 'gwp.ssh.err.reauth_failed');
     assert.equal(K.errorKey('<x>'), 'gwp.ssh.err.generic');

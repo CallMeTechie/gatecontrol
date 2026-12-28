@@ -96,14 +96,14 @@ describe('CRUD, test, groups, sync, runs, conflicts', () => {
   });
 
   it('creates a directory; the secret is never returned', async () => {
-    const r = await api('post', '/api/v1/directories').send(AD).expect(201);
+    const r = await api('post', '/api/v1/directories').send({ ...AD, confirm: { password: 'TestPass123!' } }).expect(201);
     id = r.body.directory.id;
     assert.equal(r.body.directory.hasSecret, true);
     assert.equal(JSON.stringify(r.body).includes('Svc!Secret99'), false);
     const list = await api('get', '/api/v1/directories').expect(200);
     assert.equal(JSON.stringify(list.body).includes('Svc!Secret99'), false);
     assert.equal(list.body.directories.find((d) => d.id === id).config.port, 636);
-    const bad = await api('post', '/api/v1/directories').send({ ...AD, config: { ...AD.config, security: 'none' } });
+    const bad = await api('post', '/api/v1/directories').send({ ...AD, confirm: { password: 'TestPass123!' }, config: { ...AD.config, security: 'none' } });
     assert.equal(bad.status, 400);
     assert.equal(bad.body.code, 'INVALID_SECURITY');
     const noCsrf = await agent.post('/api/v1/directories').send(AD);
@@ -149,15 +149,15 @@ describe('CRUD, test, groups, sync, runs, conflicts', () => {
     const s = await api('get', `/api/v1/directories/${id}/groups?q=buch`).expect(200);
     assert.deepEqual(s.body.groups.map((g) => g.name), ['Buchhaltung']);
     assert.equal(s.body.groups[0].selected, false);
-    const p = await api('patch', `/api/v1/directories/${id}`).send({ selectedGroups: [{ externalId: 'g1', name: 'Buchhaltung' }], intervalMin: 30, secret: '' }).expect(200);
+    const p = await api('patch', `/api/v1/directories/${id}`).send({ confirm: { password: 'TestPass123!' }, selectedGroups: [{ externalId: 'g1', name: 'Buchhaltung' }], intervalMin: 30, secret: '' }).expect(200);
     assert.equal(p.body.directory.intervalMin, 30);
     assert.equal(p.body.directory.selectedGroups.length, 1);
     assert.equal(require('../src/services/directory/store').secretOf(require('../src/services/directory/store').load(id)), 'Svc!Secret99', 'empty secret keeps it');
-    const bad = await api('patch', `/api/v1/directories/${id}`).send({ intervalMin: 3 });
+    const bad = await api('patch', `/api/v1/directories/${id}`).send({ confirm: { password: 'TestPass123!' }, intervalMin: 3 });
     assert.equal(bad.body.code, 'INVALID_INTERVAL');
-    const full = await api('patch', `/api/v1/directories/${id}`).send({ fullSyncHours: 12 }).expect(200);
+    const full = await api('patch', `/api/v1/directories/${id}`).send({ confirm: { password: 'TestPass123!' }, fullSyncHours: 12 }).expect(200);
     assert.equal(full.body.directory.fullSyncHours, 12);
-    const badFull = await api('patch', `/api/v1/directories/${id}`).send({ fullSyncHours: 0 });
+    const badFull = await api('patch', `/api/v1/directories/${id}`).send({ confirm: { password: 'TestPass123!' }, fullSyncHours: 0 });
     assert.equal(badFull.status, 400);
     assert.equal(badFull.body.code, 'INVALID_FULL_INTERVAL');
   });
@@ -175,7 +175,7 @@ describe('CRUD, test, groups, sync, runs, conflicts', () => {
     const conflicts = await api('get', `/api/v1/directories/${id}/conflicts`).expect(200);
     assert.equal(conflicts.body.conflicts.length, 1);
     const cid = conflicts.body.conflicts[0].id;
-    const merged = await api('post', `/api/v1/directories/${id}/conflicts/${cid}/merge`).expect(200);
+    const merged = await api('post', `/api/v1/directories/${id}/conflicts/${cid}/merge`).send({ confirm: { password: 'TestPass123!' } }).expect(200);
     assert.equal(merged.body.conflict.status, 'merged');
     const again = await api('post', `/api/v1/directories/${id}/conflicts/${cid}/separate`);
     assert.equal(again.status, 409);

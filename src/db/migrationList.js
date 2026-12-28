@@ -4824,6 +4824,23 @@ const migrations = [
       ALTER TABLE plugin_media_changes ADD COLUMN lost INTEGER NOT NULL DEFAULT 0;`,
     detect: (db) => hasColumn(db, 'storage_targets', 'retired_at') && hasColumn(db, 'plugin_media_changes', 'lost'),
   },
+  {
+    version: 178,
+    name: 'gateway_update_failure',
+    // Why the last self-update of a gateway failed, with its log (services/gatewayUpdateReport.js), JSON
+    sql: `
+      ALTER TABLE gateway_meta ADD COLUMN update_failure TEXT;
+    `,
+    detect: (db) => hasColumn(db, 'gateway_meta', 'update_failure'),
+  },
+  {
+    version: 180,
+    name: 'user_factor_removed',
+    // When a person removed the own last factor that counted (2FA, passkey): the password alone does for strong actions
+    // only a waiting time later (services/reauth.js). NULL: never, or reset by another administrator.
+    sql: 'ALTER TABLE users ADD COLUMN factor_removed_at TEXT;',
+    detect: (db) => hasColumn(db, 'users', 'factor_removed_at'),
+  },
 ];
 
 module.exports = { migrations };

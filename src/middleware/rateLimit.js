@@ -20,15 +20,18 @@ const loginLimiter = rateLimit({
   },
 });
 
+// One browser session of a person: another one (also one in wrong hands) does not use up the budget.
+const ownSession = (req) => (req.session && req.session.userId ? `${req.session.userId}:${req.sessionID}` : ipKeyGenerator(req.ip));
+
 // Profile 2FA setup/confirm: a wrong confirmation code is a guess against
 // the pending secret, so budget it like the login form (2x the login cap,
-// per session user — the caller already holds a full session).
+// per browser session — the caller already holds a full session).
 const twoFactorSetupLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: () => Math.max(1, config.auth.rateLimitLogin) * 2,
   standardHeaders: true,
   legacyHeaders: false,
-  keyGenerator: (req) => `2fa:${(req.session && req.session.userId) || ipKeyGenerator(req.ip)}`,
+  keyGenerator: (req) => `2fa:${ownSession(req)}`,
   handler: (req, res) => {
     res.status(429).json({ ok: false, error: req.t('error.rate_limit.login') });
   },
@@ -56,7 +59,20 @@ const passkeyManageLimiter = rateLimit({
   max: () => Math.max(1, config.auth.rateLimitLogin) * 4,
   standardHeaders: true,
   legacyHeaders: false,
-  keyGenerator: (req) => `passkey-manage:${(req.session && req.session.userId) || ipKeyGenerator(req.ip)}`,
+  keyGenerator: (req) => `passkey-manage:${ownSession(req)}`,
+  handler: (req, res) => {
+    res.status(429).json({ ok: false, error: req.t('error.rate_limit.login') });
+  },
+});
+
+// „Bist du es?“ before a change of the sign-in (POST /api/v1/profile/confirm/*), per person: anti-noise only, five wrong
+// confirmations lock on their own (services/reauth.js). Two requests per confirmation.
+const confirmLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 120,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => `confirm:${ownSession(req)}`,
   handler: (req, res) => {
     res.status(429).json({ ok: false, error: req.t('error.rate_limit.login') });
   },
@@ -518,7 +534,7 @@ const sessionLocalsLimiter = rateLimit({
   },
 });
 
-module.exports = { sessionLocalsLimiter, pluginApiLimiter, pluginPageLimiter, pluginCatalogLimiter, pluginCatalogRefreshLimiter, loginLimiter, twoFactorSetupLimiter, passkeyLoginLimiter, passkeyManageLimiter, gatewaySshLimiter, apiLimiter, routeAuthLoginLimiter, routeAuthCodeLimiter, uploadLimiter, hostnameReportLimiter, gatewayApiLimiter, gatewayCacheLimiter, gatewayBulkLimiter, gatewayBudget, gatewayAuthLimiter, gatewayPairLimiter, clientEnrollLimiter, shareRedeemLimiter,
+module.exports = { sessionLocalsLimiter, pluginApiLimiter, pluginPageLimiter, pluginCatalogLimiter, pluginCatalogRefreshLimiter, loginLimiter, twoFactorSetupLimiter, passkeyLoginLimiter, passkeyManageLimiter, confirmLimiter, gatewaySshLimiter, apiLimiter, routeAuthLoginLimiter, routeAuthCodeLimiter, uploadLimiter, hostnameReportLimiter, gatewayApiLimiter, gatewayCacheLimiter, gatewayBulkLimiter, gatewayBudget, gatewayAuthLimiter, gatewayPairLimiter, clientEnrollLimiter, shareRedeemLimiter,
   eventStreamLimiter, portalApiLimiter, portalPageLimiter, portalPinLimiter, portalLinkLimiter, portalPinSetLimiter, homeNetworkLimiter, serviceOpenLimiter, routeAppRedeemLimiter,
   pushStreamLimiter, pushTestLimiter, notifySendLimiter, integrationAuthLimiter, integrationLimiter };
 

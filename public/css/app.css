@@ -2781,6 +2781,9 @@ body.rdp-session-body {
 .zn-dialog-detail { margin-top: 8px; font-size: 12.5px; line-height: 1.5; color: var(--text-2); }
 .zn-dialog-body > .zn-dialog-detail:first-child { margin: 0 0 12px; }
 .zn-dialog-body > .form-hint { margin: -8px 0 12px; }
+.gcc-how { margin-top: 14px; }
+.gcc-how > .form-hint { display: block; margin-top: 8px; }
+.gcc-more { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .zn-radios { display: flex; gap: 16px; flex-wrap: wrap; }
 .zn-radio { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer; }
 .zn-domain-status { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; }
@@ -10422,6 +10425,7 @@ a.lg-ev-msg:hover{color:var(--teal)}
 .gwo-banner svg{color:var(--green); flex:none}
 .gwo-banner-warn{background:var(--amber-bg)} .gwo-banner-warn svg{color:var(--amber)}
 .gwo-banner-bad{background:var(--red-bg)} .gwo-banner-bad svg{color:var(--red)}
+.gwo-upf{margin-bottom:16px} #gw-upf-copy{align-self:flex-start} .gwo-upf-log pre{max-height:320px; overflow:auto; margin:8px 0 0; padding:10px 12px; font-size:12px; white-space:pre-wrap; overflow-wrap:anywhere; background:var(--surface-2,var(--bg)); border-radius:var(--r-sm)}
 .gwo-checks{list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:8px; font-size:13.5px}
 .gwo-checks li{display:flex; align-items:center; flex-wrap:wrap; gap:4px 10px}
 .gwo-mark{min-width:26px; justify-content:center; padding:1px 7px}

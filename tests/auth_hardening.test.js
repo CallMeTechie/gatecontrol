@@ -169,7 +169,7 @@ describe('disabled users and session revocation', () => {
     const id = await createLoginUser('demote-me', 'admin');
     const s = await loginAs('demote-me');
     await s.a.get('/api/v1/peers').expect(200);
-    await agent.patch(`/api/v1/users/${id}`).set('X-CSRF-Token', csrf).send({ role: 'user' }).expect(200);
+    await agent.patch(`/api/v1/users/${id}`).set('X-CSRF-Token', csrf).send({ role: 'user', confirm: { password: 'TestPass123!' } }).expect(200);
     assert.equal(sessionsOf(id), 0);
     await s.a.get('/api/v1/peers').expect(401);
   });

@@ -39,6 +39,9 @@ const CATALOGUE = [
     { id: 'login_failed', types: ['login_failed', 'login_2fa_failed', 'passkey_login_failed', 'app_signin_failed'] },
     { id: 'account_locked', types: ['account_locked'] },
     { id: 'password_changed', types: ['password_changed'] },
+    // The sign-in of an account changed (services/loginFactors.js): 2FA on / off / reset, passkey added / removed, new
+    // recovery codes. The person concerned also gets an own message.
+    { id: 'login_factor', types: ['user_2fa_enabled', 'passkey_added', 'user_2fa_recovery_regenerated', 'user_2fa_disabled', 'passkey_removed', 'user_2fa_reset'] },
     { id: 'waf_ip_banned', types: ['waf_ip_banned'] },
     // IP block over every entry point (services/ipBlock.js): a ban of one
     // day (third ban in a row) and many bans at once.
@@ -67,6 +70,8 @@ const CATALOGUE = [
     // autobackup_incomplete: a backup in which a plugin part is missing (services/autobackup.js)
     { id: 'backup_problem', types: ['backup_reminder', 'autobackup_failed', 'autobackup_incomplete'] },
     { id: 'update', types: ['update_installed', 'update_rolled_back', 'update_failed'], free: true },
+    // The self-update of a gateway failed (services/gatewayUpdateReport.js): once per update
+    { id: 'gateway_update', types: ['gateway_update_failed'] },
     { id: 'resources', types: ['resource_alert', 'resource_recovered'] },
     // A storage target (docs/storage-targets.md) has failed for 15 minutes —
     // plugin media wait on this server — and works again.

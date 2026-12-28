@@ -209,7 +209,7 @@ describe('POST /api/v1/client/signin/password', () => {
     assert.equal((await signin({ username: 'mara', password: 'nope' })).body.error, 'invalid_credentials');
 
     // admin turns on "Geräte selbst einrichten erlauben" on the directory page
-    const p = await agent.patch(`/api/v1/directories/${dir.id}`).set('X-CSRF-Token', csrf).send({ selfEnroll: true }).expect(200);
+    const p = await agent.patch(`/api/v1/directories/${dir.id}`).set('X-CSRF-Token', csrf).send({ selfEnroll: true, confirm: { password: 'TestPass123!' } }).expect(200);
     assert.equal(p.body.directory.selfEnroll, true);
     const ok = await signin({ username: 'mara@corp.local', password: 'Winter2026!' });
     assert.equal(ok.status, 200, JSON.stringify(ok.body));
