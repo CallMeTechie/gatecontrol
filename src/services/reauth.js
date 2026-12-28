@@ -16,6 +16,7 @@
 //   begin(user, purpose, { any })           a ticket for one purpose: { id, methods, passkeyOptions? }
 //   finish(id, user, purpose, body)         → { method } | { code: 'expired' | 'failed' | 'locked', why, reason? }
 //   verifyDirect(user, body)                password or code without a ticket (2) → the same answer
+//   verifyLocalPassword(user, password)      the stored password, before it is replaced
 //   grant(user, sid) / takeGrant(...)       a single-use proof of a confirmation for one request of that session
 //
 // Failures count together: 5 in 10 minutes. Tickets and grants live in this process, not in the session: taking one
@@ -173,7 +174,8 @@ async function counted(userId, fn) {
   if (!u) return no('no such account');
   failed(userId);
   const r = await fn(u);
-  if (r.method) fails.set(userId, (fails.get(userId) || []).slice(0, -1));
+  // nothing typed is no try
+  if (r.method || r.reason === 'empty') fails.set(userId, (fails.get(userId) || []).slice(0, -1));
   else logger.warn({ userId, why: r.why }, 'confirmation failed');
   return r;
 }
@@ -207,6 +209,17 @@ function verifyDirect(userId, body) {
   return counted(userId, (u) => checkAny(u, null, { password: b.password, code: b.code }));
 }
 
+/** The password stored on this server only (before it is replaced); an empty input fails, but does not count. */
+function verifyLocalPassword(userId, password) {
+  const pw = typeof password === 'string' ? password : '';
+  return counted(userId, async (u) => {
+    let ok = false;
+    try { ok = await argon2.verify(u.password_hash, pw); } catch { ok = false; }
+    if (ok) return { method: 'password' };
+    return pw ? no('password wrong') : no('password missing', 'empty');
+  });
+}
+
 // ─── Grants ───
 
 /** After a confirmation: the proof for the one request it was given for, only in the same browser session. */
@@ -227,7 +240,7 @@ function takeGrant(token, userId, sid) {
 }
 
 module.exports = {
-  methodsFor, accountMethods, mayTry, failed, check, begin, finish, verifyDirect, grant, takeGrant,
+  methodsFor, accountMethods, mayTry, failed, check, begin, finish, verifyDirect, verifyLocalPassword, grant, takeGrant,
   TTL_MS, FAIL_MAX, FACTOR_WAIT_MS,
   _resetForTest: () => { if (process.env.NODE_ENV === 'test') { fails.clear(); tickets.clear(); grants.clear(); } },
 };

@@ -71,34 +71,31 @@ router.put('/profile', async (req, res) => {
  */
 router.put('/password', async (req, res) => {
   try {
-    const { current_password, new_password } = req.body;
+    const db = getDb();
+    const user = db.prepare('SELECT id FROM users WHERE id = ?').get(req.session.userId);
+    if (!user) return res.status(404).json({ ok: false, error: req.t('error.settings.user_not_found') });
+    const { current_password, new_password } = req.body || {};
 
-    if (!current_password || !new_password) {
-      return res.status(400).json({ ok: false, error: req.t('error.settings.password_required') });
+    // First the lock and the stored password, whatever else was sent; wrong passwords count with every other
+    // confirmation (services/reauth.js), an empty field or a right password with a weak new one does not.
+    const checked = await reauth.verifyLocalPassword(user.id, current_password);
+    if (!checked.method) {
+      if (checked.code === 'locked') return refuse(req, res, checked);
+      return res.status(400).json({ ok: false, error: req.t(checked.reason === 'empty' ? 'error.settings.password_required' : 'error.settings.password_incorrect') });
     }
 
+    // Then the new one.
+    if (typeof new_password !== 'string' || !new_password) {
+      return res.status(400).json({ ok: false, error: req.t('error.settings.password_required') });
+    }
     if (new_password.length < 8) {
       return res.status(400).json({ ok: false, error: req.t('error.settings.password_min_length') });
     }
-
     const { validatePasswordComplexity } = require('../../../utils/validate');
     const complexityErrors = validatePasswordComplexity(new_password);
     if (complexityErrors) {
       const msg = complexityErrors.map(e => req.t(e.key).replace('{{min}}', e.params?.min || '')).join(', ');
       return res.status(400).json({ ok: false, error: msg });
-    }
-
-    const db = getDb();
-    const user = db.prepare('SELECT * FROM users WHERE id = ?').get(req.session.userId);
-    if (!user) return res.status(404).json({ ok: false, error: req.t('error.settings.user_not_found') });
-
-    // wrong passwords count with every other confirmation (services/reauth.js)
-    if (!reauth.mayTry(user.id)) return refuse(req, res, { code: 'locked', why: 'too many failed confirmations' });
-    let valid = false;
-    try { valid = await argon2.verify(user.password_hash, current_password); } catch { valid = false; }
-    if (!valid) {
-      reauth.failed(user.id);
-      return res.status(400).json({ ok: false, error: req.t('error.settings.password_incorrect') });
     }
 
     const hash = await argon2.hash(new_password, argon2Options);

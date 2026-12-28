@@ -172,6 +172,20 @@ test('five wrong confirmations lock, over all ways together', async () => {
   assert.ok(!JSON.stringify(events('security_confirm_failed')).includes(PW));
 });
 
+test('password change: the current one is checked first; a weak new one or an empty field is no failed try', async () => {
+  const w = me();
+  const change = (current_password, new_password) => w.put('/settings/password', { current_password, new_password });
+  for (let i = 0; i < 6; i++) { await change(PW, 'x').expect(400); await change('', 'Other!Pass123').expect(400); await change(PW).expect(400); }
+  assert.equal(reauth.mayTry(adminId()), true);
+  // with a weak new one a wrong password counts all the same, also several at once
+  const r = await Promise.all(Array.from({ length: 7 }, () => change('wrong', 'x')));
+  assert.deepEqual(r.map((x) => x.status).sort(), [400, 400, 400, 400, 400, 429, 429]);
+  await change(PW, 'Other!Pass123').expect(429);
+  reauth._resetForTest();
+  await change(PW, 'Other!Pass123').expect(200);
+  await signIn('admin', 'Other!Pass123');
+});
+
 test('2FA: only the session that began (and confirmed) the setup finishes it', async () => {
   const w = me();
   const other = await signIn('admin', PW);
