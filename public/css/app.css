@@ -11313,6 +11313,18 @@ html.as-sizing iframe{pointer-events:none}
 .awr-bar i{display:block; height:100%; background:var(--as-ac)}
 .awr-list{margin:0; padding-left:18px; display:grid; gap:6px}
 
+/* settings: the side cards. Beside the main column one below the other; where that does not fit (460 + 24 + 300 px,
+   .stx-cols) they go below it over the whole width, there in two columns as long as these keep 280 px */
+#as-s{container:as-set / inline-size}
+.as-s-group{display:contents}
+@container as-set (max-width:783.98px){
+  #as-s > .pgx-aside{flex-basis:100%; max-width:none}
+}
+@container as-set (min-width:576px) and (max-width:783.98px){
+  #as-s > .pgx-aside{flex-direction:row; align-items:flex-start}
+  .as-s-group{flex:1 1 0; min-width:0; display:flex; flex-direction:column; gap:16px}
+}
+
 /* settings: what he may do by himself */
 .as-w-hint{flex:1 1 100%; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 12px; padding:10px 12px; border-radius:10px; background:var(--amber-bg); font-size:13.5px; line-height:1.45}
 .as-w-hint > span{flex:1 1 220px; min-width:0}

@@ -329,6 +329,17 @@ module.exports = (ctx) => {
         const s1 = await page.evaluate(() => ({ off: [...document.querySelectorAll('#as-w-areas [data-mode="off"]')].every((b) => b.getAttribute('aria-pressed') === 'true'), sw: [...document.querySelectorAll('#as-w-ai [role=switch], #as-w-extra [role=switch]')].every((b) => b.getAttribute('aria-checked') === 'false'), modes: [...document.querySelectorAll('#as-w-areas li:first-child button')].map((b) => b.textContent).join(), inet: document.querySelectorAll('#as-w-areas li:nth-child(5) button').length, auto: /selbstständig/i.test(document.getElementById('as-s').textContent), stop: document.getElementById('as-s-stop-all').textContent, names: /Namen gehen hier nie hinaus/.test(document.getElementById('as-s').textContent), bar: document.getElementById('st-savebar').hidden, hints: document.querySelectorAll('.as-w-hint').length }));
         step('watch: settings: all off at first, three modes, internet without proposing, no „selbstständig“, „Alles stoppen“', s1.off && s1.sw && s1.modes === 'Aus,Beobachten,Auch vorschlagen' && s1.inet === 2 && !s1.auto && s1.stop === 'Alles stoppen' && s1.names && s1.bar && !s1.hints, JSON.stringify(s1));
         await both('watch-1280-settings-new', true);
+        const lay = [];
+        for (const w of [390, 1000, 1280, 1600]) {
+          await page.setViewportSize({ width: w, height: 900 }); // eslint-disable-line no-await-in-loop
+          await page.waitForTimeout(150); // eslint-disable-line no-await-in-loop
+          lay.push(await page.evaluate(() => { const box = (n) => n.getBoundingClientRect(); const c = (id) => box(document.getElementById(id).closest('section')); const s = box(document.getElementById('as-s')); const m = box(document.querySelector('#as-s > .pgx-colm')); const a = c('as-c-stop'); const b = c('as-c-plim'); // eslint-disable-line no-await-in-loop
+            if (a.left >= m.right) return b.left === a.left && b.top > a.bottom ? 'beside' : 'beside?';
+            if (b.top === a.top && b.left > a.right && Math.abs(b.right - s.right) < 2) return 'two';
+            return Math.abs(a.right - s.right) < 2 && b.top > a.bottom ? 'one' : 'half'; }));
+        }
+        await desk();
+        step('watch: settings: the side cards: phone one below the other, below the main column two side by side, wide beside it', lay[0] === 'one' && lay[2] === 'two' && lay[3] === 'beside' && !/half|\?/.test(lay.join()), lay.join());
         await page.click('#as-s-plans-off');
         await page.click('#as-w-certs-suggest');
         const miss = await visible(page, '#as-w-ask-certs-routes');

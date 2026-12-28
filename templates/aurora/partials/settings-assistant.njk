@@ -64,6 +64,8 @@
   </div>
 
   <aside class="pgx-aside stx-aside" aria-label="{{ t('assistant.ui.set.aside') }}">
+    {# two groups: one below the other beside the main column, next to each other below it (app.css) #}
+    <div class="as-s-group">
     <section class="pgx-card stx-card" data-as-plans hidden aria-labelledby="as-c-stop">
       <div class="stx-ch"><h3 class="stx-ct stx-ct-sm" id="as-c-stop">{{ t('assistant.ui.set.stop') }}</h3></div>
       <div class="as-s-pad as-s-stop" id="as-s-stop" aria-live="polite"></div>
@@ -117,6 +119,8 @@
       <ul class="stx-rows" id="as-w-muted" aria-labelledby="as-c-wmuted"></ul>
     </section>
 
+    </div>
+    <div class="as-s-group">
     <section class="pgx-card stx-card" data-as-plans hidden aria-labelledby="as-c-plim">
       <div class="stx-ch"><h3 class="stx-ct stx-ct-sm" id="as-c-plim">{{ t('assistant.ui.set.plan_limits') }}</h3></div>
       <div class="st-row" data-st-row="as-plan-day">
@@ -173,5 +177,6 @@
       <div class="stx-ch"><div class="stx-cht"><h3 class="stx-ct stx-ct-sm" id="as-c-never">{{ t('assistant.ui.set.never') }}</h3><p class="stx-cd">{{ t('assistant.ui.set.never_desc') }}</p></div></div>
       <ul class="as-s-pad as-s-never" id="as-s-never" aria-labelledby="as-c-never"></ul>
     </section>
+    </div>
   </aside>
 </div>
