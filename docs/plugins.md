@@ -4235,7 +4235,8 @@ check → cost booked, log row.
   fallback provider (set up, able, not the plugin's fixed one). 400/401/403
   never fall back — that is a problem of the content or the key.
 * **Budget**: the estimate (characters ÷ 4 + ~1600 tokens per picture as
-  input, plus `maxOutputTokens`, at the dearer of the two providers) is
+  input, plus `maxOutputTokens` — and 4000 tokens for a structured answer of a
+  Claude model that cannot answer without thinking —, at the dearer of the two providers) is
   reserved against what is left of the server's monthly budget; not enough is
   `ERR_AI_BUDGET`. After the answer the real cost is booked. At 80 % and at
   100 % the administrators get `ai_budget_warning` / `ai_budget_reached`
@@ -4302,7 +4303,7 @@ plugin network permission):
 | Provider | Host | Structured answer | Pictures |
 |---|---|---|---|
 | OpenAI | api.openai.com | JSON schema response format (strict) | yes |
-| Anthropic | api.anthropic.com | a forced tool whose input schema is the schema | yes |
+| Anthropic | api.anthropic.com | structured outputs (`output_config.format`) for models whose entry in the model list names them, otherwise a forced tool whose input schema is the schema; a form the model refuses (400) is replaced by the other one, once | yes |
 | Google Gemini | generativelanguage.googleapis.com | response schema with JSON output | yes |
 | OpenRouter | openrouter.ai | OpenAI-compatible strict JSON schema for models that support it, otherwise the schema in the instructions | per model (from its model list) |
 

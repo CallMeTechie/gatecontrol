@@ -150,6 +150,35 @@ function strict(s) {
   return out;
 }
 
+const LIMIT_TEXT = Object.freeze({ minimum: 'at least', maximum: 'at most', maxLength: 'characters at most:', maxItems: 'entries at most:' });
+
+/**
+ * The schema for Anthropic's structured outputs (output_config.format): closed
+ * objects, every property required — an optional one may be null (validate()
+ * drops it). Limits are refused there: they go into the description, validate()
+ * holds them. An enum that may be null is a branch of its own.
+ */
+function closed(s, optional = false) {
+  const limits = Object.keys(LIMIT_TEXT).filter((k) => s[k] != null).map((k) => `${LIMIT_TEXT[k]} ${s[k]}`).join(', ');
+  const description = [s.description, limits && `(${limits})`].filter(Boolean).join(' ');
+  const note = description ? { description } : {};
+  const orNull = s.nullable === true || optional;
+  if (s.enum) {
+    const list = { type: s.type, enum: s.enum.slice() };
+    return orNull ? { ...note, anyOf: [list, { type: 'null' }] } : { ...list, ...note };
+  }
+  const out = { type: orNull ? [s.type, 'null'] : s.type, ...note };
+  if (s.type === 'array') out.items = closed(s.items);
+  if (s.type === 'object') {
+    const req = new Set(s.required || []);
+    out.properties = {};
+    for (const [n, sub] of Object.entries(s.properties)) out.properties[n] = closed(sub, !req.has(n));
+    out.required = Object.keys(s.properties);
+    out.additionalProperties = false;
+  }
+  return out;
+}
+
 /** The schema for Anthropic's tool input_schema: plain JSON Schema (nullable → type with null). */
 function plain(s) {
   const out = { type: s.nullable ? [s.type, 'null'] : s.type };
@@ -182,4 +211,4 @@ function gemini(s) {
   return out;
 }
 
-module.exports = { check, validate, strict, plain, gemini, SchemaError, KEYWORDS, MAX_SCHEMA_BYTES };
+module.exports = { check, validate, strict, closed, plain, gemini, SchemaError, KEYWORDS, MAX_SCHEMA_BYTES };

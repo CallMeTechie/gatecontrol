@@ -285,11 +285,11 @@ function modelCaps(id, model) {
   return m ? m.capabilities.slice() : null;
 }
 
-/** What the model list said of a model, kept with the provider: { structured?, price? } (null when not listed). */
+/** What the model list said of a model, kept with the provider: { structured?, answer?, price? } (null when not listed). */
 function modelInfo(id, model) {
   const m = (cachedModels(id) || []).find((x) => x.id === model);
   if (!m) return null;
-  return { ...(m.structured === false ? { structured: false } : {}), ...(m.price ? { price: m.price } : {}) };
+  return { ...(m.structured === false ? { structured: false } : {}), ...(m.answer ? { answer: m.answer } : {}), ...(m.price ? { price: m.price } : {}) };
 }
 
 function storedInfo(row) {
@@ -367,7 +367,7 @@ async function testProvider(id, { key: unsavedKey } = {}) {
     return { ok: false, code, message };
   }
   const list = models.map((m) => ({ id: m.id, name: m.name, capabilities: m.capabilities || providers.CAPABILITIES[id].slice(),
-    ...(m.structured === false ? { structured: false } : {}), ...(m.price ? { price: m.price } : {}) }));
+    ...(m.structured === false ? { structured: false } : {}), ...(m.answer ? { answer: m.answer } : {}), ...(m.price ? { price: m.price } : {}) }));
   modelCache.set(id, { at: Date.now(), models: list });
   chatCache.set(id, { at: Date.now(), models: models.map((m) => ({ id: m.id, name: m.name, price: m.price || null, ...(m.chat || {}) })).filter((m) => m.tools) });
   if (row && !unsavedKey) {
@@ -787,14 +787,15 @@ async function attempt(prov, req, parts, deadline, cfg, { reserveMs = 0 } = {}) 
   const key = isLocal ? null : keyOf(prov.row);
   const model = prov.row.model_text;
   const price = priceOf(prov.id, prov.row, cfg);
-  const structured = isLocal || storedInfo(prov.row).structured !== false;
+  const info = isLocal ? {} : storedInfo(prov.row);
+  const structured = info.structured !== false;
   const acc = { inputTokens: 0, outputTokens: 0, micro: 0, estimated: false };
   const once = async (extraParts) => {
     const left = deadline - Date.now() - reserveMs;
     if (left <= 0) throw new http.ProviderError('timeout', 'no time left');
     // the local AI on a CPU: the whole time that is left (minus the time kept for a cloud fallback)
     const r = await ad.complete({ key, model, instructions: req.instructions || 'Follow the input.', parts: extraParts ? parts.concat(extraParts) : parts,
-      schema: req.schema, maxOutputTokens: req.maxOutputTokens, timeoutMs: isLocal ? left : Math.min(req.timeoutMs, left), structured,
+      schema: req.schema, maxOutputTokens: req.maxOutputTokens, timeoutMs: isLocal ? left : Math.min(req.timeoutMs, left), structured, answer: info.answer || null,
       ...(isLocal ? { peerId: prov.peerId } : {}) });
     acc.inputTokens += r.usage.inputTokens;
     acc.outputTokens += r.usage.outputTokens;
@@ -803,6 +804,7 @@ async function attempt(prov, req, parts, deadline, cfg, { reserveMs = 0 } = {}) 
       acc.micro += microOf(r.usage.inputTokens, r.usage.outputTokens, price, cfg.eurPerUsd);
       if (price.estimated) acc.estimated = true;
     }
+    if (r.finish === 'refused') throw new http.ProviderError('client', 'the model refused the request');
     return r;
   };
   try {
@@ -854,8 +856,12 @@ async function request(plugin, kind, args) {
   // reserve: input ≈ characters ÷ 4 (+ pictures) plus maxOutputTokens, at the dearer of the cloud providers
   // (the local AI costs nothing)
   const tokensIn = Math.ceil(req.chars / 4) + req.images * IMAGE_TOKENS_ESTIMATE;
+  const outputOf = (p) => {
+    const ad = providers.adapter(p.id);
+    return ad.outputLimit ? ad.outputLimit({ model: p.row.model_text, schema: req.schema, maxOutputTokens: req.maxOutputTokens, answer: storedInfo(p.row).answer || null }) : req.maxOutputTokens;
+  };
   const estimateOf = (list) => Math.max(0, ...list.filter((p) => p && p.id !== local.ID)
-    .map((p) => microOf(tokensIn, req.maxOutputTokens, priceOf(p.id, p.row, cfg), cfg.eurPerUsd)));
+    .map((p) => microOf(tokensIn, outputOf(p), priceOf(p.id, p.row, cfg), cfg.eurPerUsd)));
   let estimate = estimateOf([r.primary, r.fallback]);
   if (estimate > 0 && usedMicro() + reservedMicro() + estimate > cfg.budgetCents * 1e6) {
     budgetNotice(cfg, true);
@@ -1049,6 +1055,7 @@ function _resetForTest() {
   if (process.env.NODE_ENV !== 'test') return;
   windows.clear();
   reservations.clear();
+  providers.adapter('anthropic')._forget();
 }
 
 module.exports = {

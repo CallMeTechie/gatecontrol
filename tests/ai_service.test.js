@@ -508,6 +508,59 @@ describe('gc.ai: providers, routing and fallback', () => {
     assert.equal(call.body.system, 'Read the document.');
   });
 
+  it('Anthropic: the model list decides the form; refused forms and refusals are booked once', async () => {
+    const db = require('../src/db/connection').getDb();
+    const last = () => db.prepare('SELECT outcome, input_tokens AS i, output_tokens AS o, cost_microcents AS c FROM ai_requests ORDER BY id DESC LIMIT 1').get();
+    const rows = () => db.prepare('SELECT COUNT(*) AS n FROM ai_requests').get().n;
+    const usage = { input_tokens: 120, output_tokens: 30 };
+    const say = (text, stop_reason) => ({ status: 200, body: { content: [{ type: 'thinking', thinking: '', signature: 's' }, ...(text ? [{ type: 'text', text }] : [])], stop_reason, usage } });
+    const noForce = { status: 400, body: { error: { type: 'invalid_request_error', message: 'tool_choice: type "tool" and "any" are not supported for this model.' } } };
+    const good = JSON.stringify(GOOD);
+    await extract(PID);
+    const once = last();
+    assert.deepEqual([once.outcome, once.i, once.o], ['ok', 120, 30]);
+    // nothing known of the model: the forced tool is refused, the format answers — one row, one price
+    let before = rows();
+    stub.queue.anthropic.push(noForce, say(good, 'end_turn'));
+    let r = await extract(PID);
+    assert.deepEqual(r.result.data, GOOD, JSON.stringify(r));
+    assert.deepEqual([last(), rows()], [once, before + 1]);
+    ai._resetForTest();
+    // "Testen" stores what the model list says of the chosen model
+    const yes = { supported: true };
+    const listed = { status: 200, body: { data: [{ id: 'model-b', display_name: 'Model B', capabilities: { structured_outputs: yes, effort: { supported: true, low: yes, high: yes }, thinking: { types: { adaptive: yes, disabled: { supported: false } } } } }] } };
+    stub.queue.anthropic.push(listed);
+    await post(`${AI}/providers/anthropic/test`).expect(200);
+    stub.calls.length = 0;
+    stub.queue.anthropic.push(say(good, 'end_turn'));
+    assert.deepEqual((await extract(PID)).result.data, GOOD);
+    assert.deepEqual([chatCalls().length, chatCalls()[0].body.output_config.format.type, chatCalls()[0].body.output_config.effort, chatCalls()[0].body.max_tokens], [1, 'json_schema', 'low', 4500]);
+    // cut off, then the correction round: both are paid
+    stub.calls.length = 0;
+    stub.queue.anthropic.push(say('{"kind":"invoice","ti', 'max_tokens'), say(good, 'end_turn'));
+    assert.deepEqual((await extract(PID)).result.data, GOOD);
+    assert.match(chatCalls()[1].body.messages[0].content.at(-1).text, /cut off/);
+    assert.deepEqual([last().outcome, last().o], ['ok', 60]);
+    // a refusal: no correction round, paid, an error for the plugin
+    stub.calls.length = 0;
+    before = rows();
+    stub.queue.anthropic.push(say('', 'refusal'));
+    r = await extract(PID);
+    assert.equal(r.code, 'ERR_AI_PROVIDER');
+    assert.match(r.error, /refused/);
+    assert.equal(chatCalls().length, 1);
+    assert.deepEqual([last(), rows()], [{ ...once, outcome: 'ERR_AI_PROVIDER' }, before + 1]);
+    // the budget reserves the room for thinking as well: 500 tokens would fit, 4500 do not
+    const old = ai.config().budgetCents;
+    const used = db.prepare("SELECT COALESCE(SUM(cost_microcents), 0) AS s FROM ai_requests WHERE kind <> 'chat'").get().s / 1e6;
+    await put(`${AI}/settings`, { budgetCents: Math.ceil(used) + 8 }).expect(200);
+    stub.calls.length = 0;
+    assert.equal((await extract(PID)).code, 'ERR_AI_BUDGET');
+    assert.equal(chatCalls().length, 0);
+    await put(`${AI}/settings`, { budgetCents: old }).expect(200);
+    db.prepare("UPDATE ai_providers SET model_info = NULL WHERE id = 'anthropic'").run();
+  });
+
   it('Gemini: response schema, key in a header (never in the address)', async () => {
     await put(`${AI}/settings`, { defaultProvider: 'gemini' }).expect(200);
     const r = await extract(PID);

@@ -50,6 +50,23 @@ function anthropic(m) {
   });
 }
 
+/**
+ * How a model gives a structured answer without a conversation (gc.ai.extract),
+ * from its entry in the model list: { format, quiet }, null without capabilities.
+ *   format  it knows structured outputs
+ *   quiet   how thinking stays out of a short answer: the type that switches it
+ *           off ('disabled' | 'between_tools'), 'low' (effort, where it cannot be
+ *           switched off), 'always' (no way), null (it does not think)
+ */
+function anthropicAnswer(m) {
+  const caps = m.capabilities && typeof m.capabilities === 'object' ? m.capabilities : null;
+  if (!caps) return null;
+  const types = (caps.thinking && caps.thinking.types) || {};
+  const off = ['disabled', 'between_tools'].find((t) => ok(types[t])) || null;
+  const still = ok(types.adaptive) ? (ok(caps.effort) && ok(caps.effort.low) ? 'low' : 'always') : null;
+  return { format: ok(caps.structured_outputs), quiet: off || still };
+}
+
 const OPENAI_NO_TOOLS = /(instruct|deep-research|preview|chatgpt|^gpt-3|^gpt-4(?:-|$)|^o1-mini|oss|cyber|rosalind|daybreak)/;
 
 function openaiEfforts(id) {
@@ -129,4 +146,4 @@ function openrouter(m) {
   });
 }
 
-module.exports = { LEVELS, defaultOf, anthropic, openai, gemini, openrouter };
+module.exports = { LEVELS, defaultOf, anthropic, anthropicAnswer, openai, gemini, openrouter };
