@@ -7,8 +7,9 @@ nach und sieht nach, was auf deinem Server und deinen Gateways los ist. Zum
 Beispiel: „Laufen Zertifikate bald ab?“ oder „Warum meldet er den Router
 täglich weg?“
 
-> **Stand dieser Version:** Er kann **nur nachsehen und erklären**, nichts
-> ändern. Nach der Installation ist er **aus**. Nur Administratoren sehen ihn.
+> **Gut zu wissen:** Von selbst ändert er **nichts**. Du kannst ihm erlauben,
+> Änderungen vorzuschlagen. Ausgeführt wird erst, wenn du einen Plan freigibst.
+> Nach der Installation ist beides **aus**. Nur Administratoren sehen ihn.
 
 ## Was du brauchst
 
@@ -79,6 +80,86 @@ Modells oder ein Rechenzentrum weiter. Voreingestellt nimmt GateControl nur
 Firmen, die nichts speichern („Nur Anbieter ohne Datenspeicherung“). Bei manchen
 Modellen findet sich dann niemand, und du bekommst eine Fehlermeldung.
 
+## Änderungen mit Freigabe
+
+Auf Wunsch legt der Assistent einen **Plan** vor, zum Beispiel für „Sperr diese
+Seite für die Kinder“. Den Plan schreibt GateControl mit den echten Werten. Du
+gibst ihn frei, dann führt ihn dein **Server** aus. Die KI ist dabei nicht
+beteiligt.
+
+### Einschalten
+
+1. Öffne **Einstellungen → Erweiterungen → KI-Assistent**.
+2. Stelle unter **„Was darf er vorschlagen?“** die gewünschten Bereiche auf
+   **„Fragen“**.
+
+| Bereich | Was er vorschlagen kann |
+|---|---|
+| Prüfen | Selbsttest und Zigbee-Diagnose neu starten |
+| Sicherungen | Eine Sicherung anlegen, höchstens eine am Tag |
+| Meldungen | Eine Fehlermeldung 7 Tage stummschalten, nie Sicherheit und Alarm |
+| Namen | Geräte und Gateways umbenennen |
+| DNS-Filter | Eine Seite sperren oder erlauben |
+| Routen und Zertifikate | Eine Route ein- oder ausschalten, ein Zertifikat neu anfordern |
+| Zigbee-Funk | Den Kanal wechseln, nachts um 03:00 |
+
+**Prüfen:** Der Assistent begrüßt dich mit „Was soll ich tun?“, und im Menü
+steht **„Freigaben“**.
+
+### Einen Plan lesen und freigeben
+
+Jeder Schritt zeigt **Vorher**, **Nachher** und das Risiko. Namen und Adressen
+sind umrandet, damit ein Gerätename nie wie ein Satz des Plans aussieht. Steht
+**„Vorschlag der KI“** dabei, stammt dieser Wert von ihr und nicht von dir.
+
+Die Knöpfe stehen unter dem letzten Schritt:
+
+- **Ausführen:** alle Schritte.
+- **Nur Schritt 1** oder **Nur die ersten Schritte …:** Der Rest wartet. Du
+  kannst ihn danach mit einem eigenen Klick ausführen.
+- **Ablehnen:** Es passiert nichts.
+- **Anders, bitte …:** Schreib dazu, was anders sein soll. Der neue Plan ersetzt
+  den alten.
+
+Nur der Knopf zählt. „Ja, mach“ im Gespräch gibt nichts frei.
+
+Hast du den Plan selbst in dieser Anmeldung angefragt, reicht der Klick. Am
+Handy, nach einer neuen Anmeldung oder bei Plänen anderer Administratoren
+bestätigst du zusätzlich mit Passkey, sonst mit dem Code deiner 2FA-App, sonst
+mit dem Passwort.
+
+### Während und nach der Ausführung
+
+- Der Plan läuft auf dem Server weiter, auch wenn du den Browser schließt.
+- **Nach diesem Schritt anhalten** lässt den laufenden Schritt zu Ende gehen.
+- Nach jedem Schritt prüft der Server, ob er gewirkt hat. Klappt einer nicht,
+  läuft der Rest nicht. Du siehst den Grund und was hilft.
+- **Rückgängig machen** geht, solange niemand diese Stellen seitdem geändert hat.
+  Manche Schritte lassen sich nicht zurücknehmen, das steht vorher dabei.
+
+### Die Seite „Freigaben“
+
+Dort stehen alle Pläne: **Offen**, **Erledigt** und **Abgelaufen**. Alle
+Administratoren sehen sie, aber nicht das Gespräch dahinter. Wer zuerst
+entscheidet, gilt. Aus einem abgelaufenen Plan machst du mit **„Als neuen Plan
+vorlegen“** einen neuen, mit frisch gelesenen Werten.
+
+Wartet ein Plan länger als 2 Minuten, bekommst du eine Mitteilung. Das schaltest
+du in den Einstellungen ab.
+
+### Grenzen und Not-Aus
+
+In den Einstellungen legst du fest, wie viele Schritte am Tag höchstens laufen
+(voreingestellt 10) und wie lange ein offener Plan gilt (voreingestellt 24
+Stunden).
+
+**„Alle Änderungen stoppen“** bricht offene Pläne sofort ab. Ein laufender
+Schritt wird noch fertig. Um Änderungen wieder zu erlauben, bestätigst du, dass
+du es bist.
+
+**Immer gesperrt** sind Benutzer und Rechte, Schlüssel und Tresor, VPN und
+Firewall, DHCP und Notleitung, Alarm und Türen und seine eigenen Einstellungen.
+
 ## Datenschutz
 
 **Bevor etwas hinausgeht, ersetzt GateControl:**
@@ -142,7 +223,9 @@ Gespräch.
 ## Grenzen
 
 - **Er kann sich irren.** Prüfe Wichtiges über die Quellen.
-- **Er ändert nichts.** Bittest du ihn darum, sagt er dir, wo du es selbst tust.
+- **Er ändert nichts ohne deine Freigabe.** Ist ein Bereich aus oder gesperrt,
+  sagt er dir, wo du es selbst tust.
+- Ein Plan hat höchstens 5 Schritte, und es läuft immer nur einer.
 - Je Frage sieht er höchstens 8-mal nach.
 - Er kennt nur, was GateControl weiß, und das Handbuch. Im Internet sucht er
   nicht.
@@ -175,3 +258,19 @@ Minuten auf **„Noch einmal versuchen“**.
 
 Erhöhe das Monatslimit in den Einstellungen oder warte bis zum 1. Das Handbuch
 kannst du im Assistenten weiter selbst durchsuchen.
+
+#### Er schlägt keinen Plan vor
+
+Der Bereich steht auf „Aus“, oder der Not-Aus ist an. Beides steht unter
+**Einstellungen → KI-Assistent**.
+
+#### Ein Plan lässt sich nicht ausführen
+
+Unter dem Plan steht der Grund. Läuft schon ein anderer Plan, warte, bis er
+fertig ist. Du findest ihn unter **„Freigaben“**. Ist das Tageslimit erreicht,
+erhöhe es in den Einstellungen oder warte bis morgen.
+
+#### „Der Plan hat sich geändert“
+
+Lies ihn noch einmal, bevor du entscheidest. Freigegeben wird immer nur das, was
+du gerade siehst.

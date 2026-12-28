@@ -16,11 +16,14 @@
 // portal pages (GCAssistantKit.targetHref).
 //
 // A run is drawn from its state and its steps, both looked up in tables — a
-// later kind of trigger, step or state adds a row there.
+// later kind of trigger, step or state adds a row there. A plan the run laid out
+// (`planId`) stands below its answer: assistant-plan.js draws it and keeps it up
+// to date; approving it is a click on its button, never a text typed here.
 (function () {
   const UI = window.GCAssistantUI;
   const K = window.GCAssistantKit;
   const B = window.GCAssistantBoot;
+  const P = window.GCAssistantPlans;
   const panel = document.getElementById('as-panel');
   if (!UI || !B || !panel) return;
   const { t, tn, el, clear, call, tell, onTell, store, lang } = UI;
@@ -207,6 +210,7 @@
     $('as-cost').textContent = cost;
     $('as-cost').dataset.level = a.level || 'ok';
     tab.set(mine('pill'), JSON.stringify([text, cost, a.level || 'ok']));
+    if (state.plans && P) P.badge(state.plans.open);
     controls();
   }
   (function () { // the last text at once, the current one a moment later: no jump of the line on every page
@@ -363,8 +367,30 @@
       stepsNode(run, last),
       run.answer ? el('div', { class: 'as-a' }, answerNodes(run)) : null,
       ended && !run.answer ? errorNode(run) : null,
+      planHost(run),
       foot,
     ]);
+  }
+
+  // ── The plan of a run ──
+  /** Draws in the log with the place kept: at the end stays at the end, a plan that waits begins at its question. */
+  function around(draw) {
+    const near = log.scrollHeight - log.scrollTop - log.clientHeight < 90;
+    draw();
+    if (near) toLast();
+  }
+  /** „Anders, bitte …“ is simply the next question of this conversation. */
+  function other(p, go) {
+    if (!go) return !!conv && !!conv.id && !!state && state.ready;
+    input.focus({ preventScroll: true });
+    return true;
+  }
+  function planHost(run) {
+    if (!P || !run.planId || K.isRunning(run)) return null;
+    const host = el('div', { class: 'as-plans' });
+    P.mount(host, run.planId, { chain: true, around, other });
+    P.need(run.planId);
+    return host;
   }
 
   // cards for "cannot answer right now" (GET /assistant `reason`)
@@ -404,11 +430,14 @@
 
   function startNode() {
     const qs = (suggested && suggested.questions) || [];
+    const plans = P && state && state.plans;
+    const change = !!plans && plans.enabled && !plans.stopped; // may he propose anything?
     return el('div', { class: 'as-start', id: 'as-start' }, [
-      el('h3', { class: 'as-hello', text: t('assistant.ui.start_title') }),
-      el('p', { class: 'as-mu', text: t('assistant.ui.start_text') }),
+      el('h3', { class: 'as-hello', text: t(change ? 'assistant.ui.start_title_plans' : 'assistant.ui.start_title') }),
+      el('p', { class: 'as-mu', text: t(change ? 'assistant.ui.start_text_plans' : 'assistant.ui.start_text') }),
       state && state.ready ? el('div', { class: 'as-sug' }, qs.map((q) => btn(q.text, () => ask(q.text), 'as-sugb'))) : null,
-      el('div', { class: 'as-links' }, [btn(t('assistant.ui.history'), historyDialog, 'asp-link'), btn(t('assistant.ui.open_handbook'), () => handbookDialog({}), 'asp-link')]),
+      el('div', { class: 'as-links' }, [plans ? el('a', { class: 'asp-link', href: '/approvals', text: plans.open ? t('assistant.ui.approvals_n', { n: plans.open }) : t('assistant.ui.approvals') }) : null,
+        btn(t('assistant.ui.history'), historyDialog, 'asp-link'), btn(t('assistant.ui.open_handbook'), () => handbookDialog({}), 'asp-link')]),
     ]);
   }
   /** The start screen follows the state (example questions only when it can answer) and the page. */
@@ -423,6 +452,7 @@
     }
     renderCards();
     controls();
+    if (P) P.settle();
   }
   /** Draws one run again in its place; keeps the focus and, near the end, the end in view. */
   function renderRun(run) {
@@ -437,10 +467,16 @@
     if (hadFocus) { const s = node.querySelector('summary') || log; s.focus({ preventScroll: true }); }
     renderCards();
     controls();
-    if (!near) return;
-    // a long answer starts at its question, not at its end
-    if (!K.isRunning(run) && node.offsetHeight > log.clientHeight - 24) log.scrollTop = node.offsetTop - log.offsetTop - 12;
-    else toEnd();
+    if (P) P.settle();
+    if (near) toLast();
+  }
+  /** To the end of the last run; a long answer or a plan to be read starts at its question. */
+  function toLast() {
+    const runs = conv ? conv.runs : [];
+    const run = runs[runs.length - 1];
+    const node = Array.from(log.querySelectorAll('.as-run')).pop();
+    const read = run && node && !K.isRunning(run) && node.offsetHeight > log.clientHeight - 24 && !node.querySelector('.apl:not([data-state="open"])');
+    if (read) log.scrollTop = node.offsetTop - log.offsetTop - 12; else toEnd();
   }
   function toEnd() { log.scrollTop = log.scrollHeight; }
   function rememberScroll() { tab.set('scroll', conv && log.scrollHeight - log.scrollTop - log.clientHeight > 40 ? conv.id + ' ' + Math.round(log.scrollTop) : null); }
@@ -977,6 +1013,12 @@
   document.addEventListener('gc:assistant', (e) => { // the settings page
     const d = e.detail || {};
     if (d.off) hideAll(); else if (d.gone !== undefined) forget(d.gone); else if (d.history) historyDialog();
+    else if (d.conv) { // „Anders, bitte …“ on the page „Freigaben“
+      loaded = true;
+      setOpen(true);
+      get('').then(applyState);
+      showConversation(d.conv).then(() => input.focus({ preventScroll: true }));
+    }
   });
 
   input.value = tab.get(mine('draft')) || '';

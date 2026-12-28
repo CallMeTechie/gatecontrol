@@ -14,7 +14,7 @@
 (function(){try{var s=localStorage.getItem('gc-theme-mode');var t=s||(window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');document.documentElement.setAttribute('data-theme',t);}catch(e){document.documentElement.setAttribute('data-theme','dark');}})();
 </script>
   <link rel="stylesheet" href="/css/app.css?v={{ appVersion }}">
-  {% set asOn = user and user.role == 'admin' and (assistant or activeNav == 'settings') %}
+  {% set asOn = user and user.role == 'admin' and (assistant or activeNav in ['settings', 'approvals']) %}
   {% if asOn %}
   {# KI-Assistent: open or closed and the width before the first paint (not deferred on purpose) #}
   <script src="/js/assistant-boot.js?v={{ appVersion }}" data-user="{{ user.id }}" data-on="{{ '1' if assistant else '0' }}"></script>
@@ -675,9 +675,11 @@
 {% if user and user.role == 'admin' %}<script src="/js/events.js?v={{ appVersion }}"></script>{% endif %}
 <script src="/js/license-hint.js?v={{ appVersion }}"></script>
 {% if asOn %}
-{# before the page scripts: the settings page uses the first two as well #}
+{# before the page scripts: the settings and the page „Freigaben“ use them as well #}
+<script src="/js/webauthn.js?v={{ appVersion }}"></script>
 <script src="/js/assistant-kit.js?v={{ appVersion }}"></script>
 <script src="/js/assistant-pick.js?v={{ appVersion }}"></script>
+<script src="/js/assistant-plan.js?v={{ appVersion }}"></script>
 <script src="/js/assistant.js?v={{ appVersion }}"></script>
 {% endif %}
 {% block scripts %}{% endblock %}

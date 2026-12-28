@@ -28,9 +28,43 @@
       <div class="stx-ch"><div class="stx-cht"><h3 class="stx-ct" id="as-c-areas">{{ t('assistant.ui.set.areas') }}</h3><p class="stx-cd">{{ t('assistant.ui.set.areas_desc') }}</p></div></div>
       <ul class="stx-rows" id="as-s-areas" aria-labelledby="as-c-areas"></ul>
     </section>
+
+    {# Plans (docs/feature-ki-assistent-plaene.md): shown only when the server knows them #}
+    <section class="pgx-card stx-card" data-as-plans hidden aria-labelledby="as-c-plans">
+      <div class="stx-ch"><div class="stx-cht"><h3 class="stx-ct" id="as-c-plans">{{ t('assistant.ui.set.plans') }}</h3><p class="stx-cd">{{ t('assistant.ui.set.plans_desc') }}</p></div></div>
+      <ul class="stx-rows" id="as-s-plans" aria-labelledby="as-c-plans"></ul>
+      <div class="as-s-pad as-s-acts">
+        <button type="button" class="pgx-btn" id="as-s-plans-ask">{{ t('assistant.ui.set.plans_all_ask') }}</button>
+        <button type="button" class="pgx-btn" id="as-s-plans-off">{{ t('assistant.ui.set.plans_all_off') }}</button>
+        <a class="pgx-btn" href="/approvals">{{ t('assistant.ui.set.plans_open') }}</a>
+      </div>
+    </section>
+
+    <section class="pgx-card stx-card" data-as-plans hidden aria-labelledby="as-c-locked">
+      <div class="stx-ch"><div class="stx-cht"><h3 class="stx-ct stx-ct-sm" id="as-c-locked">{{ t('assistant.ui.set.locked') }}</h3><p class="stx-cd">{{ t('assistant.ui.set.locked_desc') }}</p></div></div>
+      <ul class="as-s-pad as-s-never" id="as-s-locked" aria-labelledby="as-c-locked"></ul>
+    </section>
   </div>
 
   <aside class="pgx-aside stx-aside" aria-label="{{ t('assistant.ui.set.aside') }}">
+    <section class="pgx-card stx-card" data-as-plans hidden aria-labelledby="as-c-stop">
+      <div class="stx-ch"><h3 class="stx-ct stx-ct-sm" id="as-c-stop">{{ t('assistant.ui.set.stop') }}</h3></div>
+      <div class="as-s-pad as-s-stop" id="as-s-stop" aria-live="polite"></div>
+    </section>
+
+    <section class="pgx-card stx-card" data-as-plans hidden aria-labelledby="as-c-plim">
+      <div class="stx-ch"><h3 class="stx-ct stx-ct-sm" id="as-c-plim">{{ t('assistant.ui.set.plan_limits') }}</h3></div>
+      <div class="st-row" data-st-row="as-plan-day">
+        <div class="st-row-text"><label class="st-label" for="as-plan-day">{{ t('assistant.ui.set.per_day') }}</label><span class="st-hint" id="as-plan-day-hint"></span><span class="st-err" id="as-plan-day-err" role="alert" hidden></span></div>
+        <div class="st-row-ctl"><input type="number" class="st-input st-input-num" id="as-plan-day" data-st-field="as-plan-day" min="1" max="50" step="1" inputmode="numeric" aria-describedby="as-plan-day-hint as-plan-day-err"></div>
+      </div>
+      <div class="st-row" data-st-row="as-plan-hours">
+        <div class="st-row-text"><label class="st-label" for="as-plan-hours">{{ t('assistant.ui.set.valid') }}</label><span class="st-err" id="as-plan-hours-err" role="alert" hidden></span></div>
+        <div class="st-row-ctl"><select class="st-select" id="as-plan-hours" data-st-field="as-plan-hours" aria-describedby="as-plan-hours-err"></select></div>
+      </div>
+      <ul class="stx-rows" id="as-s-plan-notify"></ul>
+    </section>
+
     <section class="pgx-card stx-card" aria-labelledby="as-c-limit">
       <div class="stx-ch"><h3 class="stx-ct stx-ct-sm" id="as-c-limit">{{ t('assistant.ui.set.limit_title') }}</h3></div>
       <div class="st-row" data-st-row="as-limit">

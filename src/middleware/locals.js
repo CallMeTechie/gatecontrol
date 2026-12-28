@@ -9,14 +9,15 @@ const THEME = 'aurora';
 
 /**
  * AI assistant: `assistant` ({ enabled, activeRunId }) while it is switched on,
- * else null; its strings also on the settings page, where it is switched on.
+ * else null; its strings also on the settings page, where it is switched on, and
+ * on „Freigaben“, whose plans can be read while it is off.
  */
 const ASSISTANT_I18N_PREFIXES = ['assistant.ui.', 'assistant.effort.', 'assistant.tool.', 'assistant.sent.'];
 function assistantLocals(userId, lang, path) {
   let state = null;
   try { state = require('../services/assistant').pageState(userId); } catch { state = null; }
   const assistant = state && state.enabled ? state : null;
-  if (!assistant && !path.startsWith('/settings')) return { assistant };
+  if (!assistant && !path.startsWith('/settings') && path !== '/approvals') return { assistant };
   const strings = require('./i18n').stringsWithPrefix(lang === 'en' ? 'en' : 'de', ASSISTANT_I18N_PREFIXES);
   return { assistant, assistantI18n: JSON.stringify(strings).replace(/</g, '\\u003c') };
 }

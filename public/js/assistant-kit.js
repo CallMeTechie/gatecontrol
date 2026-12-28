@@ -1,8 +1,8 @@
 'use strict';
 
 // Pure rules of the AI assistant's interface (no DOM) — used by assistant.js
-// (sidebar), assistant-pick.js (provider / model / effort) and
-// settings-assistant.js in the browser, by tests/assistant_ui_kit.test.js in
+// (sidebar), assistant-plan.js (plans), assistant-pick.js (provider / model /
+// effort) and settings-assistant.js in the browser, by tests/assistant_ui_kit.test.js in
 // node. Contract: docs/feature-ki-assistent.md.
 (function (root, factory) {
   const api = factory();
@@ -86,7 +86,7 @@
   }
   function lookupsOf(run) {
     if (run && !isRunning(run) && Number.isInteger(run.lookups)) return run.lookups;
-    return ((run && run.steps) || []).filter((s) => s.state === 'ok').length;
+    return ((run && run.steps) || []).filter((s) => s.state === 'ok' && s.tool !== 'propose_plan').length; // laying out a plan is no looking
   }
 
   /**
@@ -103,6 +103,66 @@
     let at = 0;
     return parts.every((p) => { const i = all.indexOf(p, at); at = i + p.length; return i >= 0; });
   }
+
+  // ── Plans (docs/feature-ki-assistent-plaene.md) ──
+  /** Still going on: waits for a decision or is being carried out. */
+  function isPlanLive(p) { return !!p && (p.state === 'open' || p.state === 'running'); }
+  /** Which of two states of the same plan counts: the one that knows more; as much → the one read later. */
+  function newerPlan(a, b) {
+    if (!a) return b;
+    if (!b) return a;
+    return (Number(b.lastSeq) || 0) >= (Number(a.lastSeq) || 0) ? b : a;
+  }
+  /**
+   * What can be approved now: { from, all, parts }. `from` is the first step that would run, `all` the
+   * last one allowed, `parts` the earlier places to stop at. null = nothing can be approved.
+   */
+  function approvals(p) {
+    const list = ((p && p.can && p.can.approve) || []).filter((n) => Number.isInteger(n) && n > 0).sort((a, b) => a - b);
+    if (!list.length) return null;
+    const next = (p.steps || []).find((s) => s.state === 'waiting');
+    return { from: next ? next.n : list[0], all: list[list.length - 1], parts: list.slice(0, -1) };
+  }
+  // state of a plan → tone of its chip; the word is assistant.ui.plan.state.<key>
+  const PLAN_TONE = { open: 'warn', running: 'info', undoing: 'info', done: 'good', undone: '', partly: 'good', failed: 'crit', needs_attention: 'crit', interrupted: 'warn', canceled: '', rejected: '', replaced: '', expired: '' };
+  function planMark(p) {
+    let key = p.state;
+    const code = p.result && p.result.code;
+    if (key === 'running' && p.phase === 'undo') key = 'undoing';
+    if (key === 'done' && (code === 'undone' || code === 'partly')) key = code;
+    return has(PLAN_TONE, key) ? { key, tone: PLAN_TONE[key] } : { key: null, tone: '' };
+  }
+  const STEP_TONE = { waiting: '', running: 'info', ok: 'good', failed: 'crit', rolled_back: 'warn', attention: 'crit', skipped: '', undone: '' };
+  /** A step still waiting in a plan that can no longer go on was not carried out. */
+  function stepMark(s, p) {
+    const key = s.state === 'waiting' && p && p.state !== 'running' && !stepOpen(p, s) ? 'skipped' : s.state;
+    return has(STEP_TONE, key) ? { key, tone: STEP_TONE[key] } : { key: null, tone: '' };
+  }
+  const RISK_TONE = { low: 'good', medium: 'warn', high: 'crit' };
+  function riskMark(r) { return has(RISK_TONE, r) ? { key: r, tone: RISK_TONE[r] } : null; }
+  /** Before and after stand open at every step that can still be approved, folded away at the others. */
+  function stepOpen(p, s) { return p.state === 'open' || (s.state === 'waiting' && !!approvals(p)); }
+  /** A text of a plan ({ text, spans } or null) as pieces: [{ text, value }] — `value` is a real name or address, never a sentence of the plan. */
+  function pieces(x) {
+    if (!x) return [];
+    const list = (Array.isArray(x.spans) ? x.spans : []).filter((s) => s && typeof s.text === 'string' && s.text).map((s) => ({ text: s.text, value: s.value === true }));
+    if (list.length) return list;
+    return typeof x.text === 'string' && x.text ? [{ text: x.text, value: false }] : [];
+  }
+  /** A plan and those laid out again from it, in order; `get(id)` gives a known plan or null. */
+  function chainOf(id, get) {
+    const out = [id];
+    for (;;) {
+      const p = get(out[out.length - 1]);
+      if (!p || !p.renewedAs || out.includes(p.renewedAs)) return out;
+      out.push(p.renewedAs);
+    }
+  }
+  const PLAN_ID = /^[A-Za-z0-9_-]{1,80}$/;
+  /** '?plan=plan_x' → 'plan_x'; anything that is no id → null. */
+  function planParam(search) { const v = new URLSearchParams(String(search || '')).get('plan'); return v && PLAN_ID.test(v) ? v : null; }
+  /** What a person confirms with (exactly one is true): 'passkey' | 'totp' | 'password'. */
+  function confirmMethod(m) { return m && m.passkey ? 'passkey' : (m && m.totp ? 'totp' : 'password'); }
 
   // ── Models ──
   function norm(s) {
@@ -155,5 +215,6 @@
   function percent(used, limit) { return limit > 0 ? Math.min(100, Math.max(0, (used / limit) * 100)) : (used > 0 ? 100 : 0); }
 
   return { BASE, PROVIDERS, TARGETS, PAGES, GATEWAY_TABS, providerName, contextOf, sameContext, targetHref, isRunning, applyEvent, mergeStep, newerRun, lookupsOf, sameQuestion,
+    isPlanLive, newerPlan, approvals, planMark, stepMark, riskMark, stepOpen, pieces, chainOf, planParam, confirmMethod,
     groupModels, countMatches, effortIndex, euro, centsOf, percent };
 });

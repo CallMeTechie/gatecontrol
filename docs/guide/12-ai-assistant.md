@@ -7,8 +7,9 @@ and looks up what is going on on your server and your gateways. For example: “
 any certificates expire soon?” or “Why does it report the router as gone every
 day?”
 
-> **In this version:** it can **only look things up and explain**, it changes
-> nothing. After the installation it is **off**. Only administrators see it.
+> **Good to know:** it changes **nothing** on its own. You can allow it to
+> propose changes. They are carried out only once you approve a plan. After the
+> installation both are **off**. Only administrators see it.
 
 ## What you need
 
@@ -76,6 +77,81 @@ model or a data centre. By default GateControl only accepts companies that store
 nothing (“Only providers that store nothing”). For some models nobody is left
 then, and you get an error message.
 
+## Changes with your approval
+
+If you ask for it, the assistant proposes a **plan**, for example for “Block this
+site for the children”. GateControl writes the plan with the real values. You
+approve it, then your **server** carries it out. The AI takes no part in that.
+
+### Switching it on
+
+1. Open **Settings → Extensions → AI assistant**.
+2. Under **“What may it propose?”**, set the areas you want to **“Ask”**.
+
+| Area | What it can propose |
+|---|---|
+| Checks | Restart the self-test and the Zigbee diagnosis |
+| Backups | Create a backup, at most one a day |
+| Alerts | Mute an error message for 7 days, never security or alarm |
+| Names | Rename devices and gateways |
+| DNS filter | Block or allow a site |
+| Routes and certificates | Switch a route on or off, request a certificate again |
+| Zigbee radio | Change the channel, at 03:00 at night |
+
+**Check:** the assistant greets you with “What should I do?”, and the menu shows
+**“Approvals”**.
+
+### Reading and approving a plan
+
+Every step shows **Before**, **After** and the risk. Names and addresses have a
+border, so that a device name never looks like a sentence of the plan. Where it
+says **“Suggested by the AI”**, the value comes from the AI and not from you.
+
+The buttons are below the last step:
+
+- **Run:** all steps.
+- **Only step 1** or **Only the first steps …:** the rest waits. You can run it
+  afterwards with a click of its own.
+- **Reject:** nothing happens.
+- **Do it differently …:** write what should be different. The new plan replaces
+  the old one.
+
+Only the button counts. “Yes, do it” in the conversation approves nothing.
+
+If you asked for the plan yourself in this login, the click is enough. On your
+phone, after signing in again or for plans of other administrators, you also
+confirm with a passkey, otherwise with the code of your 2FA app, otherwise with
+your password.
+
+### While it runs and afterwards
+
+- The plan goes on on the server, even if you close the browser.
+- **Stop after this step** lets the running step finish.
+- After every step the server checks whether it worked. If one fails, the rest
+  does not run. You see the reason and what helps.
+- **Undo** works as long as nobody has changed these places since. Some steps
+  cannot be undone, the plan says so beforehand.
+
+### The page “Approvals”
+
+It shows all plans: **Open**, **Done** and **Expired**. All administrators see
+them, but not the conversation behind them. The first decision counts. **“Propose
+as a new plan”** turns an expired plan into a new one with freshly read values.
+
+If a plan waits for more than 2 minutes, you get a notification. You can switch
+that off in the settings.
+
+### Limits and emergency stop
+
+In the settings you choose how many steps may run per day at most (10 by default)
+and how long an open plan is valid (24 hours by default).
+
+**“Stop all changes”** cancels open plans at once. A running step still finishes.
+To allow changes again, you confirm that it is you.
+
+**Always locked** are users and permissions, keys and vault, VPN and firewall,
+DHCP and backup line, alarm and doors, and its own settings.
+
 ## Privacy
 
 **Before anything goes out, GateControl replaces:**
@@ -139,7 +215,9 @@ topic.
 ## Limits
 
 - **It can be wrong.** Check important things with the sources.
-- **It changes nothing.** If you ask it to, it tells you where to do it yourself.
+- **It changes nothing without your approval.** If an area is off or locked, it
+  tells you where to do it yourself.
+- A plan has at most 5 steps, and only one runs at a time.
 - It looks things up at most 8 times per question.
 - It knows only what GateControl knows, and the handbook. It does not search the
   internet.
@@ -173,3 +251,18 @@ few minutes.
 
 Raise the monthly limit in the settings or wait until the 1st. You can still
 search the handbook yourself in the assistant.
+
+#### It does not propose a plan
+
+The area is set to “Off”, or the emergency stop is on. You find both under
+**Settings → AI assistant**.
+
+#### A plan cannot be run
+
+The reason is shown below the plan. If another plan is already running, wait
+until it is done. You find it under **“Approvals”**. If the daily limit is
+reached, raise it in the settings or wait until tomorrow.
+
+#### “The plan has changed”
+
+Read it again before you decide. Only what you see right now is ever approved.

@@ -272,6 +272,14 @@ scenarios/44-assistant.js KI-Assistent: eigene App (app-assistant.js) mit Attrap
                         Sitzung abgelaufen, 404, feindliche Antwort nur als Text, „Das wurde
                         gesendet“, Anbieter/Modell/Effort, Einstellungen, zwölf Seiten neben
                         der Leiste bei 1440, 1280 und 1024 px, Mitglied, hell/dunkel, 390 px
+scenarios/45-assistant-plans.js KI-Assistent, Stufe 2: Pläne gegen dieselbe Attrappe
+                        (assistant-plans-mock.js): ohne Pläne alles wie Stufe 1; Plan in der
+                        Leiste, ganz / nur die ersten Schritte / Rest, anhalten, rückgängig,
+                        Fehlschlag, neu vorlegen, „Anders, bitte …“; nur der Klick gibt frei
+                        (Chattext, Enter, Link, Skript nicht), Doppelklick einmal, geänderter
+                        Plan, verlorene Antwort, feindliche Namen; /approvals mit „Bist du es?“
+                        (Passwort, Code, Passkey), Reiter, Ablauf; Bereiche, Grenzen, Not-Aus;
+                        Englisch, hell/dunkel, 1280 und 390 px
 scenarios/43-gateway-radio-diag.js „Zigbee-Diagnose“ im Reiter „Funk“: älteres Gateway
                         („braucht Gateway 1.67.0“), dann 1.67.0 mit radio-diag/radio-channel,
                         Antworten der Server-API per page.route: Note mit Kennzahlen,

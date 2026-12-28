@@ -11172,6 +11172,78 @@ html.as-sizing iframe{pointer-events:none}
 .stx-card .as-s-pad .st-bar-fill{display:block; height:8px; border-radius:99px; background:var(--pg-acc)}
 .stx-card .as-s-pad .st-bar-warn{background:var(--pg-warn)}
 
+/* plans (assistant-plan.js): the card in the sidebar and on the page „Freigaben“ */
+.as-plans{display:grid; grid-template-columns:minmax(0,1fr); gap:12px}
+.apl{--apl-info:var(--as-ac); min-width:0; border:1px solid var(--line-2); border-radius:14px; background:var(--surface); color:var(--text); font-size:14px; line-height:1.5; overflow:clip; overflow-wrap:anywhere}
+.apl p,.apl dl,.apl dd,.apl-confirm p{margin:0}
+.apl:focus{outline:0} .apl:focus-visible{outline:2px solid var(--as-ac); outline-offset:2px}
+.apl-head{display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:4px 10px; padding:11px 13px; background:var(--surface-2)}
+.apl-head > b{font:700 15px/1.3 var(--font-display)}
+.apl-meta{padding:0 13px 10px; background:var(--surface-2); color:var(--muted); font-size:13px}
+.apl-steps,.apl-warns{list-style:none; margin:0; padding:0}
+.apl-step{display:grid; grid-template-columns:26px minmax(0,1fr); gap:4px 10px; padding:12px 13px; border-top:1px solid var(--line)}
+.apl-step[data-quiet] .apl-t,.apl-step[data-quiet] .apl-no{color:var(--muted)}
+.apl-no{width:26px; height:26px; display:grid; place-items:center; border-radius:50%; background:var(--surface-3); color:var(--text); font-weight:700; font-size:13px}
+.apl-body{display:grid; grid-template-columns:minmax(0,1fr); gap:7px; min-width:0}
+.apl-t{font-weight:600; line-height:1.4}
+.apl-chips{display:flex; flex-wrap:wrap; gap:6px}
+.apl-chip{display:inline-block; padding:2px 9px; border-radius:99px; background:var(--surface-3); color:var(--text); font:600 12.5px/1.5 var(--font-body); white-space:nowrap}
+.apl-chip[data-tone="good"],.apl-no[data-tone="good"]{background:var(--green-bg); color:var(--apl-good)}
+.apl-chip[data-tone="warn"],.apl-no[data-tone="warn"]{background:var(--amber-bg); color:var(--as-warn)}
+.apl-chip[data-tone="crit"],.apl-no[data-tone="crit"]{background:var(--red-bg); color:var(--apl-crit)}
+.apl-chip[data-tone="info"],.apl-no[data-tone="info"]{background:var(--teal-soft); color:var(--as-ac)}
+/* a real name or address: set apart, so that it never reads like a sentence of the plan */
+.apl-v{padding:0 4px; border-radius:5px; background:var(--surface-3); box-shadow:inset 0 0 0 1px var(--line-2); font-weight:600; -webkit-box-decoration-break:clone; box-decoration-break:clone}
+.apl-vn{border:1px solid var(--line); border-radius:10px; overflow:hidden}
+.apl-vn > div{display:grid; grid-template-columns:78px minmax(0,1fr)}
+.apl-vn > div + div{border-top:1px solid var(--line)}
+.apl-vn dt{padding:6px 9px; background:var(--surface-2); color:var(--muted); font-weight:400; font-size:13px}
+.apl-vn dd{padding:6px 9px}
+.apl-after dd{background:var(--teal-soft); font-weight:600}
+.apl-sm{color:var(--muted); font-size:13px}
+.apl-warns{display:grid; gap:6px}
+.apl-warn{padding:8px 10px; border-radius:10px; background:var(--amber-bg); font-size:13.5px}
+.apl-warn > b{color:var(--as-warn)}
+.apl-more > summary{width:max-content; max-width:100%; color:var(--as-ac); font-weight:600; font-size:13px; cursor:pointer}
+.apl-more[open] > summary{margin-bottom:7px}
+.apl-more > summary:focus-visible,.apl button:focus-visible,.apl a:focus-visible,.apv button:focus-visible,.apv a:focus-visible,.apv summary:focus-visible{outline:2px solid var(--as-ac); outline-offset:2px}
+.apl-foot{display:grid; grid-template-columns:minmax(0,1fr); gap:9px; padding:12px 13px; border-top:1px solid var(--line)}
+.apl > .apl-foot:first-child{border-top:0}
+.apl-note{display:grid; gap:5px; padding:10px 12px; border-radius:10px; background:var(--surface-2); box-shadow:inset 0 0 0 1px var(--line)}
+.apl-note p{margin:0}
+.apl-note[data-tone="good"]{background:var(--green-bg); box-shadow:none}
+.apl-note[data-tone="warn"]{background:var(--amber-bg); box-shadow:none}
+.apl-note[data-tone="crit"]{background:var(--red-bg); box-shadow:none}
+.apl .as-btn:disabled{opacity:.5; cursor:default; filter:none}
+.apl-confirm .apl-how{display:grid; gap:6px}
+:root{--apl-good:var(--green); --apl-crit:var(--red)}
+[data-theme="light"]{--apl-good:#0f7a40; --apl-crit:#b32f2f}
+
+/* the page „Freigaben“ */
+.apv{max-width:860px}
+.apv [hidden]{display:none !important}
+.apv-hint{display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; margin-bottom:16px; padding:11px 14px; border:1px solid var(--amber-bd); border-radius:12px; background:var(--amber-bg)}
+.apv-tabs{margin-bottom:16px}
+.apv-list{list-style:none; display:grid; grid-template-columns:minmax(0,1fr); gap:14px; margin:0; padding:0}
+.apv-empty{display:grid; justify-items:start; gap:10px; padding:22px 18px; border:1px dashed var(--line-2); border-radius:14px; color:var(--muted)}
+.apv-empty p{margin:0}
+.apv-end{color:var(--muted); font-size:13px}
+.apv-more{border:1px solid var(--line-2); border-radius:14px; background:var(--surface)}
+.apv-more > summary{display:flex; align-items:center; justify-content:space-between; gap:12px; padding:12px 15px; border-radius:14px; cursor:pointer; list-style:none; overflow-wrap:anywhere}
+.apv-more > summary::-webkit-details-marker{display:none}
+.apv-more > summary:hover .apv-t b{color:var(--as-ac)}
+.apv-t{display:grid; gap:2px; min-width:0}
+.apv-t b{font-weight:600; line-height:1.4}
+.apv-t small{color:var(--muted); font-size:13px}
+.apv-more > .apv-card{padding:0 12px 12px}
+.apv .as-btn{min-height:42px}
+
+/* settings: what he may propose */
+.as-s-seg{flex:none; flex-wrap:nowrap}
+.as-s-stop{display:grid; justify-items:start; gap:12px}
+.as-s-stop p{margin:0}
+.as-s-acts > a.pgx-btn{text-decoration:none}
+
 /* dialogs: what was sent, history, handbook */
 .as-dlg .gcd-body{display:grid; grid-template-columns:minmax(0,1fr); gap:12px; font-size:14px; line-height:1.55; overflow-wrap:anywhere}
 .as-dlg .as-reqs,.as-hist{list-style:none; margin:0; padding:0; display:grid; gap:6px}
@@ -11209,9 +11281,15 @@ html.as-sizing iframe{pointer-events:none}
   .as-send{width:42px; height:42px}
   .as-inp textarea,.as-inp textarea:focus{font-size:16px; padding:9px 0}
   .as-pill{min-height:38px}
+  .as-panel .apl .as-btn{min-height:44px}
   .as-panel .asp-sel,.as-panel .asp-search{height:46px; font-size:16px}
   .as-scrim{display:block; position:absolute; inset:0; z-index:2; background:var(--bg-overlay)}
   .as-pop{left:0; right:0; bottom:0; max-height:86dvh; padding:20px 16px calc(24px + env(safe-area-inset-bottom)); border-width:1px 0 0; border-radius:22px 22px 0 0; animation:as-sheet .22s ease}
+}
+@media (max-width:480px){
+  .apl .as-acts > .as-pri{flex:1 1 100%}
+  .apv-tabs{display:flex} .apv-tabs .st-seg-btn{flex:1 1 auto; padding:0 8px; min-height:44px}
+  .apv .as-btn{min-height:44px}
 }
 @keyframes as-sheet{from{transform:translateY(24px); opacity:0} to{transform:none; opacity:1}}
 @media (prefers-reduced-motion:reduce){
