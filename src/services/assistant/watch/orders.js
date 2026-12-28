@@ -23,6 +23,7 @@ const notices = require('./notices');
 const settings = require('./settings');
 const sources = require('./sources');
 const store = require('./store');
+const { Pace } = require('./pace');
 const time = require('./time');
 const topics = require('./topics');
 const wording = require('./wording');
@@ -36,7 +37,7 @@ const LATE_MS = 12 * 3600000;
 const MIN = 60000;
 const ID_RE = /^order_[0-9a-f]{24}$/;
 
-const db = () => getDb();
+const db = () => ({ prepare: store.sql, transaction: (fn) => getDb().transaction(fn) });
 const int = (minimum, maximum) => ({ type: 'integer', minimum, maximum });
 const zero = (v, now) => (v == null ? now : v);
 
@@ -417,7 +418,9 @@ async function one(o, now, { alive, quiet }) {
 const still = (o) => { const r = row(o.id); return !!r && r.state === 'active'; };
 
 async function check(now, o) {
+  const pace = new Pace();
   for (const x of inState('active')) {
+    if (await pace.breathe() && !o.alive()) return;
     try { await one(x, now, o); } catch (e) { logger.warn({ err: e.message, template: x.template }, 'assistant order: not looked at'); }
     if (!o.alive()) return;
   }

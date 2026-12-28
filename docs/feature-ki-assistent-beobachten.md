@@ -48,7 +48,7 @@ Im allgemeinen Strom `/api/v1/events` gibt es `assistant_observation` mit `{ id,
 | Einschalten | Der Lesezeiger steht am Ende des Protokolls. Vergangenes löst nichts aus, ein jetzt noch bestehendes Problem schon |
 | Neustart | Lesezeiger, Wartezeiten und Zähler sind gespeichert. In den ersten 15 Minuten kein Urteil. Ausfälle von Gateways, die in den 15 Minuten nach einem Start gemeldet werden, zählen nicht |
 | Eigene Einträge | Alles mit `source: "assistant"` oder `details.actor: "assistant"` löst nie etwas aus |
-| Großer Rückstand | Scheiben von höchstens etwa 10 ms Arbeit mit Pause dazwischen, der Zeiger wird je Scheibe zusammen mit dem Ergebnis gespeichert |
+| Großer Rückstand | Scheiben von wenigen Millisekunden Arbeit mit Pause dazwischen (`pace.js`, begrenzt nach Zeit, nicht nach Zahl; gilt auch für Regeln, Speichern, Vorschläge und Listen), der Zeiger wird je Scheibe zusammen mit dem Ergebnis gespeichert |
 | Uhrsprung über 5 Minuten | wie ein Neustart: 15 Minuten kein Urteil, Wartezeiten beginnen neu, Zeiten in der Zukunft gelten als jetzt |
 | Quelle nicht lesbar | gilt als „unbekannt“, nie als „gelöst“ |
 | Dieselbe Sache kommt wieder | innerhalb von 7 Tagen zur alten Beobachtung (`episodes`). Ab dem dritten Mal `again: true`, dann ohne Abwarten |
@@ -71,7 +71,7 @@ Im allgemeinen Strom `/api/v1/events` gibt es `assistant_observation` mit `{ id,
 | `internet` | `internet` | mindestens 3 Ausfälle in 24 Stunden, oder an 4 von 7 Tagen zur selben Zeit | – | 24 Stunden ohne Auslöser | – | ja (`gateways`) |
 | `device` | `devices` | „Neues Gerät im Netz“: nur Zahl, Zeit und Gateway | 10 Min. | zugeordnet oder nach 7 Tagen | – | nie |
 
-Ein einzelner kurzer Internetausfall steht gleich unter „von selbst gelöst“. Jede Regel hat eine Stufe `level` 1 bis 3; daran misst sich „wird es schlimmer“.
+Ein einzelner kurzer Internetausfall steht gleich unter „von selbst gelöst“, außer er ist schon über 7 Tage her. Jede Regel hat eine Stufe `level` 1 bis 3; daran misst sich „wird es schlimmer“.
 Fehlt eine Quelle oder kommt ein Ereignis nie vor, bleibt die Regel still.
 
 Gelesene Ereignisse: `system_start`, `gateway_down`, `gateway_offline`, `gateway_alive`, `gateway_recovered`, `gateway_flap_warning`, `autobackup_failed`, `inet_outage`,
