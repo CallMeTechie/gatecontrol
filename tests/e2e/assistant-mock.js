@@ -271,7 +271,7 @@ function create(emit = () => {}) {
     });
     return true;
   }
-  return { handle, pageState: () => ({ enabled: S.settings.enabled && S.aiEnabled, activeRunId: running() ? running().view.id : null, ...(S.plansOn && S.settings.enabled ? { openPlans: plans.state().open } : {}) }) };
+  return { handle, pageState: () => ({ enabled: S.settings.enabled && S.aiEnabled, activeRunId: running() ? running().view.id : null, ...(S.plansOn ? { hasPlans: plans.any(), ...(S.settings.enabled ? { openPlans: plans.state().open } : {}) } : {}) }) };
 }
 
 module.exports = { create, PLACES };

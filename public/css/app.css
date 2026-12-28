@@ -11217,7 +11217,7 @@ html.as-sizing iframe{pointer-events:none}
 .apl-sm{color:var(--muted); font-size:13px}
 .apl-warns{display:grid; gap:6px}
 .apl-warn{padding:8px 10px; border-radius:10px; background:var(--amber-bg); font-size:13.5px}
-.apl-warn[data-code="assistant_value"]{box-shadow:inset 3px 0 0 var(--as-warn); padding-left:13px; font-weight:600}
+.apl-warn[data-code="assistant_value"],.apl-warn[data-code="target_not_named"]{box-shadow:inset 3px 0 0 var(--as-warn); padding-left:13px; font-weight:600}
 .apl-more > summary{width:max-content; max-width:100%; color:var(--as-ac); font-weight:600; font-size:13px; cursor:pointer}
 .apl-more[open] > summary{margin-bottom:7px}
 .apl-more > summary:focus-visible,.apl button:focus-visible,.apl a:focus-visible,.apv button:focus-visible,.apv a:focus-visible,.apv summary:focus-visible{outline:2px solid var(--as-ac); outline-offset:2px}
@@ -11256,6 +11256,7 @@ html.as-sizing iframe{pointer-events:none}
 .as-s-seg{flex:none; flex-wrap:nowrap}
 .as-s-stop{display:grid; justify-items:start; gap:12px}
 .as-s-stop p{margin:0}
+.as-s-left{margin:0; padding-left:18px; display:grid; gap:4px}
 .as-s-acts > a.pgx-btn{text-decoration:none}
 
 /* dialogs: what was sent, history, handbook */

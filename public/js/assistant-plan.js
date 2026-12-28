@@ -178,7 +178,7 @@
       ok.disabled = true;
       const r = await o.begin();
       if (!d.overlay.isConnected) return;
-      if (!r.ok) { if (r.code === 'confirm_locked' || r.status === 0) { clear(how); fail(r.error); } else d.close(r); return; }
+      if (!r.ok) { if (r.code === 'confirm_locked' || r.code === 'confirm_unavailable' || r.status === 0) { clear(how); fail(r.error); } else d.close(r); return; }
       method = K.confirmMethod(r.methods);
       options = r.passkeyOptions || null;
       clear(how);
@@ -254,7 +254,11 @@
     u.note = null;
     redraw();
     const before = u.plan;
-    const r = await request(u, what, body);
+    let r = await request(u, what, body);
+    if (what === 'renew' && r && r.code === 'would_replace') { // another plan of the same conversation is waiting
+      const ok = await D.confirm({ title: t('assistant.ui.plan.replace_title'), message: t('assistant.ui.plan.replace_text'), okLabel: t('assistant.ui.plan.replace_ok') });
+      r = ok ? await request(u, what, { replace: true }) : null;
+    }
     u.busy = null;
     if (!r) { redraw(); return; }
     if (r.ok) {
@@ -302,7 +306,7 @@
   }
 
   function warnNode(w) {
-    // a value of the assistant (`assistant_value`) says so in its own words and gets a stripe (app.css)
+    // a value or a target the assistant picked (`assistant_value`, `target_not_named`) says so in its own words and gets a stripe (app.css)
     return el('li', { class: 'apl-warn', 'data-code': String(w.code || '') }, rich(w));
   }
   function detailNodes(s) {
@@ -357,7 +361,7 @@
     const text = some(r.text) ? r.text : (!some(r.title) && ENDED_TEXT[p.state] ? own(ENDED_TEXT[p.state]) : null);
     const next = p.replacedBy || (opts.chain ? null : p.renewedAs);
     return [
-      el('div', { class: 'apl-note', 'data-tone': NOTE_TONE[r.code] || '', 'data-end': r.code || p.state }, [
+      el('div', { class: 'apl-note', 'data-tone': K.unconfirmed(p) && NOTE_TONE[r.code] === 'good' ? '' : (NOTE_TONE[r.code] || ''), 'data-end': r.code || p.state }, [
         some(r.title) ? el('b', {}, rich(r.title)) : null,
         text ? el('p', {}, rich(text)) : null,
         by ? el('p', { class: 'apl-sm', text: by }) : null,

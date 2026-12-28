@@ -146,6 +146,13 @@ describe('plans', () => {
     for (const state of ['open', 'running']) assert.equal(mark({ state }), 'waiting', state);
     assert.equal(mark({ state: 'done' }, [2]), 'waiting');
   });
+  it('a step without its proof is neutral, the plan too', () => {
+    assert.deepEqual(K.stepMark({ state: 'ok', confirmed: false }), { key: 'unconfirmed', tone: '' });
+    for (const confirmed of [true, null, undefined]) assert.equal(K.stepMark({ state: 'ok', confirmed }).tone, 'good');
+    assert.equal(K.planMark({ state: 'done', result: { code: 'done', unconfirmed: [2] } }).tone, '');
+    assert.equal(K.planMark({ state: 'done', result: { code: 'done', unconfirmed: [] } }).tone, 'good');
+    assert.equal(K.planMark({ state: 'failed', result: { code: 'failed', unconfirmed: [1] } }).tone, 'crit');
+  });
   it('texts: pieces with the real values marked, never a bare string', () => {
     assert.deepEqual(K.pieces({ text: 'Route x aus', spans: [{ text: 'Route ' }, { text: 'x', value: true }, { text: '' }, null, { text: 3 }] }), [{ text: 'Route ', value: false }, { text: 'x', value: true }]);
     assert.deepEqual(K.pieces({ text: 'nur Text', spans: [] }), [{ text: 'nur Text', value: false }]);
@@ -298,6 +305,10 @@ describe('what a page carries', () => {
     assert.match((await agent.get('/dashboard').expect(200)).text, /id="nav-approvals-badge"[^>]* hidden>0</);
     state = { enabled: true, activeRunId: null, openPlans: 2 };
     assert.match((await agent.get('/dashboard').expect(200)).text, /id="nav-approvals-badge" title="[^"]+">2</);
+    state = { enabled: false, activeRunId: null, hasPlans: true };
+    assert.match((await agent.get('/dashboard').expect(200)).text, /href="\/approvals"/, 'undoing goes on');
+    state = { enabled: false, activeRunId: null, hasPlans: false };
+    assert.doesNotMatch((await agent.get('/dashboard').expect(200)).text, /href="\/approvals"/);
     state = { enabled: false, activeRunId: null };
     const html = (await agent.get('/approvals?plan=plan_%22%3E%3Cimg%20src%3Dx%3E').expect(200)).text;
     assert.match(html, /id="apv-list"/);

@@ -42,6 +42,7 @@
 
   // ── Plans (docs/feature-ki-assistent-plaene.md): what he may propose, limits, emergency stop ──
   let plans = null; // GET /plans/settings, null on a server without plans
+  let calledOff = 0; // by the emergency stop pressed here
   const MODES = ['off', 'ask']; // a further mode of the server is not offered here
   /** PUT of the changed fields; also after a failure the page shows what holds. */
   async function savePlans(patch) {
@@ -60,6 +61,7 @@
   const allTo = (mode) => savePlans({ areas: Object.fromEntries(plans.areas.map((a) => [a.id, mode])) });
   async function stopAll() {
     const r = await call('POST', '/plans/stop-all', {});
+    calledOff = r.ok ? Number(r.calledOff) || 0 : 0;
     await afterStop(r);
   }
   /** Allowing changes again always asks who it is. */
@@ -84,6 +86,17 @@
     b.addEventListener('click', async () => { if (b.disabled) return; b.disabled = true; await run(); b.disabled = false; });
     return b;
   }
+  /** The emergency stop is on and a channel change still stands for the night: it could not be called off. */
+  function leftNode(list) {
+    return el('div', { class: 'apl-note', 'data-tone': 'crit', role: 'alert', id: 'as-s-planned' }, [
+      el('b', { text: t('assistant.ui.set.not_called_off') }),
+      el('ul', { class: 'as-s-left' }, list.map((p) => el('li', {}, [
+        el('bdi', { class: 'apl-v', text: String(p.gateway || '') }), ' ' + t('assistant.ui.set.left_channel', { to: p.to, when: window.GCAssistantPlans.when(p.at) }) + ' ',
+        p.planId ? el('a', { class: 'asp-link', href: '/approvals?plan=' + encodeURIComponent(p.planId), text: t('assistant.ui.set.left_plan') }) : null,
+      ]))),
+      el('p', { text: t('assistant.ui.set.left_help') }),
+    ]);
+  }
   function renderPlans() {
     document.querySelectorAll('[data-as-plans]').forEach((n) => { n.hidden = !plans; });
     if (!plans) return;
@@ -98,7 +111,10 @@
     const box = $('as-s-stop');
     clear(box);
     if (plans.stopped) {
+      const left = Array.isArray(plans.planned) ? plans.planned : [];
+      if (left.length) box.append(leftNode(left));
       box.append(el('div', { class: 'apl-note', 'data-tone': 'crit' }, [el('b', { text: t('assistant.ui.set.stopped') }), el('p', { text: t('assistant.ui.set.stopped_text') }),
+        calledOff ? el('p', { text: tn('assistant.ui.set.called_off', calledOff) }) : null,
         plans.stopped.by ? el('p', { class: 'apl-sm', text: t('assistant.ui.set.stopped_by', { name: plans.stopped.by, when: window.GCAssistantPlans.when(plans.stopped.at) }) }) : null]),
       onceButton('', 'as-s-resume', t('assistant.ui.set.resume'), resume));
     } else box.append(el('p', { class: 'pgx-hint', text: t('assistant.ui.set.stop_text') }), onceButton(' pgx-btn-crit', 'as-s-stop-all', t('assistant.ui.set.stop_all'), stopAll));

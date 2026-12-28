@@ -37,6 +37,8 @@ const PLANS = {
   five: () => [SELFTEST(), BLOCK(), ROUTE(), RENAME('Laptop alt', 'Laptop Büro'), CERT()],
   fails: () => [SELFTEST(), CERT(), BLOCK()],
   rename: () => [RENAME('Laptop alt', 'Laptop Büro')],
+  picked: () => [{ ...ROUTE(), warnings: [{ code: 'target_not_named', ...X`Dieses Ziel hat der Assistent ausgesucht, du hast es nicht genannt.` }] }],
+  pending: () => [BLOCK(), { ...CERT(), fail: null, open: true, ok: X`Angefordert. Die Ausstellung für ${'cloud.example.com'} dauert noch.` }],
   hostile: () => [RENAME(EVIL, 'x'.repeat(200))],
 };
 const AREAS = [['checks', 'Prüfen', 'Selbsttest und Diagnose neu starten'], ['backups', 'Sicherungen', 'Anlegen, nie löschen oder einspielen'], ['problems', 'Meldungen', '7 Tage stumm, nie Sicherheit und Alarm'], ['names', 'Namen', 'Geräte und Gateways umbenennen'],
@@ -44,6 +46,7 @@ const AREAS = [['checks', 'Prüfen', 'Selbsttest und Diagnose neu starten'], ['b
 const LOCKED = [['users', 'Benutzer und Rechte'], ['keys', 'Schlüssel und Tresor'], ['vpn_firewall', 'VPN und Firewall'], ['dhcp_line', 'DHCP und Notleitung'], ['alarm_doors', 'Alarm und Türen'], ['own_settings', 'Seine eigenen Einstellungen']];
 const ERRORS = { invalid: 'Die Eingabe stimmt nicht.', not_found: 'Diesen Plan gibt es nicht.', closed: 'Über diesen Plan wurde schon entschieden.', expired: 'Der Plan ist abgelaufen.', digest: 'Der Plan hat sich geändert.', other_running: 'Ein anderer Plan läuft gerade.',
   stopped: 'Der Not-Aus ist an.', area_off: 'Der Bereich ist ausgeschaltet.', daily_limit: 'So viele Schritte sind heute nicht mehr erlaubt.', undo_changed: 'Jemand hat Schritt 1 seitdem geändert. Es wurde nichts zurückgenommen.', undo_none: 'Es gibt nichts zurückzunehmen.', not_renewable: 'Dieser Plan lässt sich nicht neu vorlegen.',
+  would_replace: 'In diesem Gespräch ist schon ein anderer Plan offen. Er würde dadurch ersetzt.', confirm_unavailable: 'Für dein Konto gibt es nichts, womit du dich hier bestätigen kannst. Richte zuerst im Profil einen Passkey ein.',
   confirm_required: 'Bitte bestätige zuerst, dass du es bist.', confirm_failed: 'Die Bestätigung hat nicht geklappt. Bitte noch einmal.', confirm_expired: 'Die Bestätigung ist abgelaufen. Bitte noch einmal.', confirm_locked: 'Zu viele Fehlversuche. Warte zehn Minuten.' };
 const STATUS = { invalid: 400, not_found: 404, daily_limit: 429, confirm_locked: 429, confirm_required: 403, confirm_failed: 403 };
 
@@ -51,7 +54,7 @@ function create({ emit, json, now }) {
   let S;
   function reset() {
     if (S) S.all.forEach((p) => clearTimeout(p.timer));
-    S = { all: [], ms: 150, used: 2, method: 'password', credential: null, tries: 0, pending: null, stopped: null, approvals: [], confirmed: [],
+    S = { all: [], ms: 150, used: 2, method: 'password', credential: null, tries: 0, pending: null, planned: [], calledOff: 0, unavailable: false, stopped: null, approvals: [], confirmed: [],
       settings: { areas: Object.fromEntries(AREAS.map(([id]) => [id, 'ask'])), perDay: 10, validHours: 24, notify: true } };
   }
   reset();
@@ -79,11 +82,11 @@ function create({ emit, json, now }) {
   function make(of, { by, session, conversationId, mins, renewedFrom, steps } = {}) {
     const list = steps || PLANS[of]();
     const id = `plan_${crypto.randomBytes(12).toString('hex')}`;
-    const p = { by: by || 'Alex Muster', session, timer: null, events: [], listeners: new Set(), hidden: list.map((s) => ({ ok: s.ok, fail: s.fail, why: s.why, help: s.help })),
-      v: { id, state: 'open', phase: null, trigger: 'chat', risk: list.some((s) => s.risk === 'medium') ? 'medium' : 'low', digest: digest(), tainted: true, createdAt: now(), expiresAt: new Date(Date.now() + (mins || S.settings.validHours * 60) * 60000).toISOString(), startedAt: null, endedAt: null,
+    const p = { by: by || 'Alex Muster', session, timer: null, events: [], listeners: new Set(), hidden: list.map((s) => ({ ok: s.ok, open: s.open, fail: s.fail, why: s.why, help: s.help })),
+      v: { id, state: 'open', phase: null, trigger: 'chat', risk: list.some((s) => s.risk === 'medium') ? 'medium' : 'low', digest: digest(), tainted: list.some((s) => s.warnings.some((x) => ['assistant_value', 'target_not_named'].includes(x.code))), createdAt: now(), expiresAt: new Date(Date.now() + (mins || S.settings.validHours * 60) * 60000).toISOString(), startedAt: null, endedAt: null,
         decision: null, approvedUpTo: 0, stopRequested: false, result: null, replacedBy: null, renewedFrom: renewedFrom || null, renewedAs: null, conversationId: conversationId || null, lastSeq: 0,
-        steps: list.map(({ ok: _o, fail: _f, why: _w, help: _h, ...s }, i) => ({ n: i + 1, ...s, state: 'waiting', result: null, approvedBy: null, startedAt: null, endedAt: null })) } };
-    if (conversationId && !renewedFrom) S.all.filter((x) => x.v.conversationId === conversationId && x.v.state === 'open').forEach((x) => { x.v.replacedBy = id; end(x, 'replaced', null); });
+        steps: list.map(({ ok: _o, fail: _f, why: _w, help: _h, open: _p, ...s }, i) => ({ n: i + 1, ...s, state: 'waiting', result: null, confirmed: null, approvedBy: null, startedAt: null, endedAt: null })) } };
+    if (conversationId) S.all.filter((x) => x.v.conversationId === conversationId && x.v.state === 'open').forEach((x) => { x.v.replacedBy = id; end(x, 'replaced', null); });
     S.all.unshift(p);
     push(p, 'created');
     return p;
@@ -95,12 +98,12 @@ function create({ emit, json, now }) {
     [...p.listeners].forEach((w) => w(e));
     if (type !== 'step') emit({ id: p.v.id, state: p.v.state });
   }
-  const RESULT = { done: X`Alles erledigt und geprüft.`, partly: X`Der freigegebene Teil ist erledigt und geprüft.`, undone: X`Rückgängig gemacht und geprüft.`, failed: X`Ein Schritt hat nicht geklappt.`, stopped: X`Abgebrochen durch den Not-Aus.`, rejected: X`Abgelehnt. Es wurde nichts geändert.`, replaced: X`Ein neuer Plan hat diesen ersetzt. Es wurde nichts geändert.`, expired: X`Abgelaufen. Niemand hat entschieden, es wurde nichts geändert.` };
+  const RESULT = { done_open: X`Erledigt, eine Bestätigung steht noch aus.`, done: X`Alles erledigt und geprüft.`, partly: X`Der freigegebene Teil ist erledigt und geprüft.`, undone: X`Rückgängig gemacht und geprüft.`, failed: X`Ein Schritt hat nicht geklappt.`, stopped: X`Abgebrochen durch den Not-Aus.`, rejected: X`Abgelehnt. Es wurde nichts geändert.`, replaced: X`Ein neuer Plan hat diesen ersetzt. Es wurde nichts geändert.`, expired: X`Abgelaufen. Niemand hat entschieden, es wurde nichts geändert.` };
   function end(p, state, code, text, help) {
     clearTimeout(p.timer);
     code = code || state; // as the server: the state itself
     if (state !== 'done') p.v.steps.filter((x) => x.state === 'waiting').forEach((x) => { x.state = 'skipped'; });
-    Object.assign(p.v, { state, phase: null, endedAt: now(), stopRequested: false, result: { code, title: RESULT[code], text: text || null, help: help || null } });
+    Object.assign(p.v, { state, phase: null, endedAt: now(), stopRequested: false, result: { code, unconfirmed: p.v.steps.filter((x) => x.state === 'ok' && x.confirmed === false).map((x) => x.n), title: (p.v.steps.some((x) => x.confirmed === false) && RESULT[`${code}_open`]) || RESULT[code], text: text || null, help: help || null } });
     push(p, 'ended');
     p.listeners.clear();
   }
@@ -119,7 +122,7 @@ function create({ emit, json, now }) {
         end(p, 'failed', 'failed', h.why, h.help);
         return;
       }
-      Object.assign(s, { state: 'ok', result: h.ok, approvedBy: p.v.decision.by });
+      Object.assign(s, { state: 'ok', confirmed: !h.open, result: h.ok, approvedBy: p.v.decision.by });
       push(p, 'step', s.n);
       if (S.stopped) { end(p, 'canceled', 'stopped'); return; }
       p.timer = setTimeout(() => run(p), S.ms / 3);
@@ -130,6 +133,7 @@ function create({ emit, json, now }) {
   const no = (res, code, extra) => json(res, STATUS[code] || 409, { ok: false, code, error: ERRORS[code] || code, ...extra });
   function begin(req, res, purpose) {
     if (S.tries >= 5) return no(res, 'confirm_locked');
+    if (S.unavailable) return no(res, 'confirm_unavailable');
     S.pending = { purpose, sid: sid(req) };
     const methods = { passkey: S.method === 'passkey', totp: S.method === 'totp', password: S.method === 'password' };
     return json(res, 200, { ok: true, methods, ...(methods.passkey ? { passkeyOptions: { challenge: 'AAAAAAAAAAAAAAAAAAAAAA', timeout: 60000, rpId: 'localhost', userVerification: 'required', allowCredentials: S.credential ? [{ id: S.credential, type: 'public-key' }] : [] } } : {}) });
@@ -148,7 +152,7 @@ function create({ emit, json, now }) {
     return null;
   }
   const settingsView = () => ({ ok: true, settings: S.settings, areas: AREAS.map(([id, label, hint]) => ({ id, label, hint, mode: S.settings.areas[id], modes: ['off', 'ask'], actions: [] })), locked: LOCKED.map(([id, label]) => ({ id, label })),
-    limits: { perDay: { min: 1, max: 50 }, validHours: [1, 12, 24] }, today: { used: S.used, limit: S.settings.perDay }, stopped: S.stopped, stats: [] });
+    limits: { perDay: { min: 1, max: 50 }, validHours: [1, 12, 24] }, today: { used: S.used, limit: S.settings.perDay }, stopped: S.stopped, planned: S.planned, stats: [] });
   function events(req, res, p, after) {
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no' });
     const write = (e) => res.write(`id: ${e.seq}\nevent: ${e.type}\ndata: ${JSON.stringify({ ...e, plan: view(p, req) })}\n\n`);
@@ -176,7 +180,7 @@ function create({ emit, json, now }) {
       }
       return json(res, 200, settingsView());
     }
-    if (path === '/stop-all') { S.stopped = { by: 'Alex Muster', at: now() }; S.all.filter((p) => p.v.state === 'open').forEach((p) => end(p, 'canceled', 'stopped')); return json(res, 200, settingsView()); }
+    if (path === '/stop-all') { S.stopped = { by: 'Alex Muster', at: now() }; S.all.filter((p) => p.v.state === 'open').forEach((p) => end(p, 'canceled', 'stopped')); return json(res, 200, { ...settingsView(), calledOff: S.calledOff }); }
     if (path === '/resume/confirm') return begin(req, res, 'resume');
     if (path === '/resume') { const bad = check(req, body, 'resume'); if (bad) return no(res, bad); S.stopped = null; return json(res, 200, settingsView()); }
     const x = /^\/(plan_\w+)(?:\/(\w+))?$/.exec(path);
@@ -221,6 +225,8 @@ function create({ emit, json, now }) {
     if (what === 'stop') { p.v.stopRequested = true; push(p, 'stop'); return json(res, 200, { ok: true, plan: view(p, req) }); }
     if (what === 'renew') {
       if (!v.can.renew) return no(res, 'not_renewable');
+      const rival = S.all.find((y) => y.v.state === 'open' && y.v.conversationId && y.v.conversationId === p.v.conversationId);
+      if (rival && body.replace !== true) return no(res, 'would_replace', { planId: rival.v.id });
       const left = p.v.steps.map((s, i) => ({ s, h: p.hidden[i] })).filter(({ s }) => !['ok', 'undone'].includes(s.state));
       const n = make(null, { by: p.by, session: p.session, conversationId: p.v.conversationId, renewedFrom: p.v.id, steps: left.map(({ s, h }) => ({ action: s.action, area: s.area, risk: s.risk, reversible: s.reversible, title: s.title, before: s.before, after: s.after, note: s.note, warnings: s.warnings, ...h })) });
       p.v.renewedAs = n.v.id;
@@ -235,7 +241,7 @@ function create({ emit, json, now }) {
     if (body.change) { const { id: which, ...rest } = body.change; const p = find(which); Object.assign(p.v, rest); push(p, 'step'); }
     return { id, approvals: S.approvals, confirmed: S.confirmed, list: S.all.map((p) => ({ id: p.v.id, state: p.v.state, listeners: p.listeners.size })) };
   }
-  return { reset, api, control, propose: (of, o) => make(of, o), session: sid, state: () => ({ version: 1, maxSteps: 5, enabled: Object.values(S.settings.areas).includes('ask'), stopped: !!S.stopped, open: S.all.filter(live).length, runningId: runs() ? runs().v.id : null }) };
+  return { reset, api, control, any: () => S.all.length > 0, propose: (of, o) => make(of, o), session: sid, state: () => ({ version: 1, maxSteps: 5, enabled: Object.values(S.settings.areas).includes('ask'), stopped: !!S.stopped, open: S.all.filter(live).length, runningId: runs() ? runs().v.id : null }) };
 }
 
 module.exports = { create };

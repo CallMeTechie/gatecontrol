@@ -110,8 +110,8 @@ steht **„Freigaben“**.
 
 Jeder Schritt zeigt **Vorher**, **Nachher** und das Risiko. Namen und Adressen
 sind umrandet, damit ein Gerätename nie wie ein Satz des Plans aussieht. Hat der
-Assistent einen Wert selbst vorgeschlagen, zum Beispiel einen Namen, steht das
-beim Schritt.
+Assistent einen Wert selbst vorgeschlagen oder ein Ziel ausgesucht, das du nicht
+genannt hast, steht das beim Schritt.
 
 Die Knöpfe stehen unter dem letzten Schritt:
 
@@ -135,6 +135,9 @@ mit dem Passwort.
 - **Nach diesem Schritt anhalten** lässt den laufenden Schritt zu Ende gehen.
 - Nach jedem Schritt prüft der Server, ob er gewirkt hat. Klappt einer nicht,
   läuft der Rest nicht. Du siehst den Grund und was hilft.
+- Steht **„Bestätigung steht noch aus“** dabei, ist der Schritt ausgeführt, aber
+  noch nicht nachgewiesen. Bei Zertifikaten dauert das manchmal. Sieh später auf
+  der passenden Seite nach.
 - **Rückgängig machen** geht, solange niemand diese Stellen seitdem geändert hat.
   Manche Schritte lassen sich nicht zurücknehmen, das steht vorher dabei.
 
@@ -155,8 +158,13 @@ In den Einstellungen legst du fest, wie viele Schritte am Tag höchstens laufen
 Stunden).
 
 **„Alle Änderungen stoppen“** bricht offene Pläne sofort ab. Ein laufender
-Schritt wird noch fertig. Um Änderungen wieder zu erlauben, bestätigst du, dass
-du es bist.
+Schritt wird noch fertig, ein für die Nacht vorgemerkter Kanalwechsel wird
+abgesagt. Ließ sich etwas nicht absagen, steht es rot darüber. Um Änderungen
+wieder zu erlauben, bestätigst du, dass du es bist.
+
+Spielst du eine Sicherung ein, stehen danach alle Bereiche auf „Aus“. Schaltest du
+den Assistenten ganz aus, bleibt „Freigaben“ im Menü, solange es Pläne gibt. So
+kannst du sie weiter rückgängig machen.
 
 **Immer gesperrt** sind Benutzer und Rechte, Schlüssel und Tresor, VPN und
 Firewall, DHCP und Notleitung, Alarm und Türen und seine eigenen Einstellungen.

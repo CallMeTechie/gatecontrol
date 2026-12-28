@@ -78,7 +78,7 @@ module.exports = (ctx) => {
           return { steps: c.querySelectorAll('.apl-step').length, vn: c.querySelectorAll('.apl-vn dd').length, values: [...c.querySelectorAll('.apl-v')].map((v) => v.tagName + v.textContent).join(), public: !!c.querySelector('[data-code="public"]'), tainted: !!c.querySelector('[data-code="tainted"]'),
             below: [...c.querySelectorAll('button')].every((b) => b.getBoundingClientRect().top >= last.bottom), keys: [...c.querySelectorAll('button')].map((b) => b.dataset.k).join(), looked: document.querySelector('.as-steps summary').textContent, valid: /Gültig bis morgen/.test(c.textContent), risk: [...c.querySelectorAll('.apl-chips')].map((x) => x.textContent).join() };
         });
-        step('plans: the plan: before/after, risk, values set apart, warnings, buttons only below the last step', got && card.steps === 2 && card.vn === 4 && /BDIKinder/.test(card.values) && card.public && card.tainted && card.below && card.keys === 'go,part,reject,other' && /2-mal nachgesehen, nichts geändert/.test(card.looked) && card.valid && card.risk === 'Risiko niedrig,Risiko mittel', JSON.stringify(card));
+        step('plans: the plan: before/after, risk, values set apart, warnings, buttons only below the last step', got && card.steps === 2 && card.vn === 4 && /BDIKinder/.test(card.values) && card.public && !card.tainted && card.below && card.keys === 'go,part,reject,other' && /2-mal nachgesehen, nichts geändert/.test(card.looked) && card.valid && card.risk === 'Risiko niedrig,Risiko mittel', JSON.stringify(card));
         step('plans: the number in the menu follows', await until(page, () => document.getElementById('nav-approvals-badge').textContent === '1' && !document.getElementById('nav-approvals-badge').hidden));
         await page.waitForTimeout(700);
         await both(page, 'plans-1280-plan');
@@ -188,6 +188,31 @@ module.exports = (ctx) => {
         await press(page, 'go');
         step('plans: the answer got lost → what holds is on show, no error, approved once', await planState(page, 'running') && (await count(page, LAST + '[data-note]')) === 0 && await planState(page, 'done') && (await plans()).approvals.length === 6);
 
+        // ── A target the AI picked, a step without its proof, a plan that would replace another one ──
+        await page.click('#as-new');
+        await propose('picked', 'Räum bitte mal auf.');
+        step('plans: a target the person did not name says so, with the large note', await page.evaluate(() => !!document.querySelector('#as-log .apl [data-code="target_not_named"]') && !!document.querySelector('#as-log .apl [data-code="tainted"]')));
+        await press(page, 'reject');
+        await planState(page, 'rejected');
+        await propose('pending', 'Dann das Zertifikat.');
+        await page.click('#as-log .as-run:first-of-type [data-k="renew"]');
+        await page.click('.gcd-dialog .gcd-cancel');
+        const asked = await planState(page, 'open') && (await count(page, '#as-log .apl')) === 2;
+        await press(page, 'go');
+        await planState(page, 'done');
+        const pend = await page.evaluate(() => { const c = [...document.querySelectorAll('#as-log .apl')].pop(); return { note: c.querySelector('[data-end]').dataset.tone, head: c.querySelector('.apl-head .apl-chip').dataset.tone, step: c.querySelector('[data-n="2"] .apl-chips').textContent, first: c.querySelector('[data-n="1"] .apl-no').dataset.tone, title: c.querySelector('[data-end] b').textContent }; });
+        step('plans: a step whose proof is still to come is neutral, never a full success', pend.note === '' && pend.head === '' && /Bestätigung steht noch aus/.test(pend.step) && pend.first === 'good' && /steht noch aus/.test(pend.title), JSON.stringify(pend));
+        await page.click('#as-new');
+        await propose('one', 'Erst dies.');
+        await press(page, 'reject');
+        await planState(page, 'rejected');
+        await propose('two', 'Und dann das.');
+        await page.click('#as-log .as-run:first-of-type [data-k="renew"]');
+        await page.click('.gcd-dialog .gcd-ok');
+        step('plans: laying one out again while another waits asks first; "no" changes nothing, "replace" replaces', asked && await until(page, () => [...document.querySelectorAll('#as-log .apl')].map((c) => c.dataset.state).join() === 'rejected,open,replaced'));
+        await page.click('#as-log .as-run:first-of-type [data-k="reject"]');
+        await until(page, () => !document.querySelector('#as-log .apl[data-state="open"]'));
+
         // ── A hostile plan stays text ──
         await page.click('#as-new');
         await propose('hostile');
@@ -263,7 +288,11 @@ module.exports = (ctx) => {
         await press(page, 'go', '#apv-list li:nth-child(4) .apl ');
         step('plans: too many tries → says so, no field', await until(page, () => { const e = document.querySelector('.apl-confirm [role=alert]'); return !!e && /zehn Minuten/.test(e.textContent) && !document.querySelector('.apl-confirm input') && document.querySelector('.apl-confirm .gcd-ok').disabled; }));
         await page.keyboard.press('Escape');
-        await plans({ set: { tries: 0 } });
+        await plans({ set: { tries: 0, unavailable: true } });
+        await press(page, 'go', '#apv-list li:nth-child(4) .apl ');
+        step('plans: an account with nothing to confirm with is told what to do', await until(page, () => { const e = document.querySelector('.apl-confirm [role=alert]'); return !!e && /Passkey/.test(e.textContent) && document.querySelector('.apl-confirm .gcd-ok').disabled; }));
+        await page.keyboard.press('Escape');
+        await plans({ set: { unavailable: false } });
 
         // somebody else was faster
         await plans({ change: { id: lock, state: 'rejected', lastSeq: 40, decision: { kind: 'rejected', by: 'Robin Beispiel', at: new Date().toISOString(), via: 'notification' } } });
@@ -336,11 +365,15 @@ module.exports = (ctx) => {
         await page.click('#as-s-plan-push');
         const push = await until(page, () => document.getElementById('as-s-plan-push').getAttribute('aria-checked') === 'false');
         const waiting = (await plans({ make: { of: 'one' } })).id;
+        await plans({ set: { calledOff: 1, planned: [{ planId: waiting, gateway: 'Zuhause', to: 25, at: new Date(Date.now() + 3600000).toISOString() }] } });
         await page.click('#as-s-stop-all');
+        const left = await until(page, () => /nicht absagen.*Zuhause.*Zigbee-Kanal 25/.test((document.getElementById('as-s-planned') || {}).textContent || '') && /1 vorgemerkter Kanalwechsel/.test(document.getElementById('as-s-stop').textContent));
+        step('plans: the emergency stop says loudly what it could not call off', left);
         const stopped = await until(page, () => /sind gestoppt/.test(document.getElementById('as-s-stop').textContent) && /Gestoppt von Alex Muster/.test(document.getElementById('as-s-stop').textContent) && document.activeElement.id === 'as-s-resume');
         await page.waitForTimeout(300);
         await shot(page, 'plans-1280-settings-stopped-light', false);
         step('plans: emergency stop at once, without a question: open plans are cancelled', push && stopped && (await plans()).list.find((p) => p.id === waiting).state === 'canceled');
+        await plans({ set: { planned: [], calledOff: 0 } });
         await go(page, '/approvals');
         step('plans: … the page „Freigaben“ says so', await until(page, () => /Not-Aus ist an/.test(document.getElementById('apv-hint').textContent)));
         await go(page, '/settings/ki-assistent');
@@ -353,6 +386,16 @@ module.exports = (ctx) => {
         await visible(page, '#as-s-plans li:nth-child(7)');
         await both(page, 'plans-390-settings', true);
         step('plans: settings on the phone without sideways scroll', (await overflow(page)) <= 0);
+
+        // ── The assistant is off: undoing goes on, so the way there stays ──
+        await page.setViewportSize({ width: 1280, height: 900 });
+        await mock({ set: { settings: { enabled: false } } });
+        await go(page, '/dashboard');
+        const offNav = await visible(page, '.sidebar a[href="/approvals"]') && (await count(page, '#as-panel')) === 0;
+        await page.click('.sidebar a[href="/approvals"]');
+        await page.click('#apv-t-done');
+        step('plans: the assistant is off → „Freigaben“ stays in the menu and works', offNav && await visible(page, '.apv-more') && !(await page.isVisible('#as-open')));
+        await mock({ set: { settings: { enabled: true } } });
 
         // ── English, session ended ──
         await page.setViewportSize({ width: 1280, height: 900 });

@@ -130,12 +130,16 @@
     const code = p.result && p.result.code;
     if (key === 'running' && p.phase === 'undo') key = 'undoing';
     if (key === 'done' && (code === 'undone' || code === 'partly')) key = code;
+    if (unconfirmed(p) && (key === 'done' || key === 'partly')) return { key, tone: '' };
     return has(PLAN_TONE, key) ? { key, tone: PLAN_TONE[key] } : { key: null, tone: '' };
   }
+  /** Done, but for one step the proof is still to come (a certificate that is being issued): never shown as a full success. */
+  function unconfirmed(p) { const l = p && p.result && p.result.unconfirmed; return Array.isArray(l) && l.length > 0; }
   const STEP_TONE = { waiting: '', running: 'info', ok: 'good', failed: 'crit', rolled_back: 'warn', attention: 'crit', skipped: '', undone: '' };
   /** A step still waiting in a plan that can no longer go on was not carried out. */
   function stepMark(s, p) {
     const key = s.state === 'waiting' && p && p.state !== 'running' && !stepOpen(p, s) ? 'skipped' : s.state;
+    if (key === 'ok' && s.confirmed === false) return { key: 'unconfirmed', tone: '' };
     return has(STEP_TONE, key) ? { key, tone: STEP_TONE[key] } : { key: null, tone: '' };
   }
   const RISK_TONE = { low: 'good', medium: 'warn', high: 'crit' };
@@ -215,6 +219,6 @@
   function percent(used, limit) { return limit > 0 ? Math.min(100, Math.max(0, (used / limit) * 100)) : (used > 0 ? 100 : 0); }
 
   return { BASE, PROVIDERS, TARGETS, PAGES, GATEWAY_TABS, providerName, contextOf, sameContext, targetHref, isRunning, applyEvent, mergeStep, newerRun, lookupsOf, sameQuestion,
-    isPlanLive, newerPlan, approvals, planMark, stepMark, riskMark, stepOpen, pieces, chainOf, planParam, confirmMethod,
+    isPlanLive, newerPlan, approvals, planMark, stepMark, riskMark, unconfirmed, stepOpen, pieces, chainOf, planParam, confirmMethod,
     groupModels, countMatches, effortIndex, euro, centsOf, percent };
 });

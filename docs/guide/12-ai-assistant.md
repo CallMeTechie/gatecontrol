@@ -105,7 +105,8 @@ approve it, then your **server** carries it out. The AI takes no part in that.
 
 Every step shows **Before**, **After** and the risk. Names and addresses have a
 border, so that a device name never looks like a sentence of the plan. If the
-assistant suggested a value itself, for example a name, the step says so.
+assistant suggested a value itself or picked a target you did not name, the step
+says so.
 
 The buttons are below the last step:
 
@@ -129,6 +130,8 @@ your password.
 - **Stop after this step** lets the running step finish.
 - After every step the server checks whether it worked. If one fails, the rest
   does not run. You see the reason and what helps.
+- **“Confirmation still pending”** means the step was carried out but is not
+  proven yet. Certificates sometimes take a while. Check the matching page later.
 - **Undo** works as long as nobody has changed these places since. Some steps
   cannot be undone, the plan says so beforehand.
 
@@ -146,8 +149,14 @@ that off in the settings.
 In the settings you choose how many steps may run per day at most (10 by default)
 and how long an open plan is valid (24 hours by default).
 
-**“Stop all changes”** cancels open plans at once. A running step still finishes.
-To allow changes again, you confirm that it is you.
+**“Stop all changes”** cancels open plans at once. A running step still finishes,
+and a channel change scheduled for the night is called off. If something could not
+be called off, it is shown in red. To allow changes again, you confirm that it is
+you.
+
+After you restore a backup, all areas are set to “Off”. If you switch the
+assistant off, “Approvals” stays in the menu as long as there are plans, so you
+can still undo them.
 
 **Always locked** are users and permissions, keys and vault, VPN and firewall,
 DHCP and backup line, alarm and doors, and its own settings.
