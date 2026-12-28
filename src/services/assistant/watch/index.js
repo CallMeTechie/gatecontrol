@@ -39,6 +39,7 @@ const report = require('./report');
 const settings = require('./settings');
 const sources = require('./sources');
 const store = require('./store');
+const { Pace } = require('./pace');
 const wording = require('./wording');
 
 const VERSION = 1;
@@ -56,7 +57,7 @@ let epoch = 0;
 let armedAt = Date.now(); // the time to warm up counts from here
 let lookedAt = 0;
 let findings = new Map(); // rule|key → finding of the last look
-let news = [];            // the different bad news of the last minutes
+let news = new Map();     // the different bad news of the last minutes: what → when
 let flood = null;         // { since, count, quietSince }
 let busy = false;
 
@@ -70,7 +71,7 @@ function halt(now = Date.now()) {
   armedAt = now;
   lookedAt = 0;
   findings = new Map();
-  news = [];
+  news = new Map();
   flood = null;
   explain.abort();
   settings.clearState();
@@ -86,7 +87,7 @@ const hooks = {
   /** What was proposed for it is not needed any more. */
   withdraw(row) {
     notices.withdraw(row);
-    plans.cancelOpen('resolved', (p) => p.observation_id === row.id);
+    if (row.plan_id) plans.cancelOpen('resolved', (p) => p.observation_id === row.id);
   },
   helped(row, yes) { if (row.check_action) planStore.experienced(row.check_action, yes ? 'helped' : 'not_helped', row.check_trigger || 'watch'); },
 };
@@ -124,31 +125,43 @@ async function propose(row, { now, alive, actor = null }) {
   return plan;
 }
 
+/** The switches and limits all rows share, read once for a slice: anew after every pause, somebody may have changed them. */
+function rules(now) {
+  const s = settings.get();
+  const barriers = new Map();
+  return { areas: s.areas, used: runner.usedToday('watch', now) >= planSettings.get().perDay, barrier: (action) => { if (!barriers.has(action)) barriers.set(action, suggestion.barrier(action, s.maxOpen)); return barriers.get(action); } };
+}
+
 /** Why the rule's action is not proposed by itself for this row, null: try it. Nothing is asked for here. */
-function hindrance(row, now) {
+function hindrance(row, now, shared) {
   const a = row.action;
-  if (settings.get().areas[row.area] !== 'suggest') return { code: 'watch_only' };
+  if (shared.areas[row.area] !== 'suggest') return { code: 'watch_only' };
   if (a.note) return { code: a.note };
   const m = store.memory(a.id, row.key);
   if (m && m.until && m.until > now) return { code: 'paused', until: m.until };
   if (m && m.rejected && m.stamp === stampOf(row)) return { code: 'rejected' };
   if (row.plan_seen === 'expired' || row.plan_seen === 'failed' || row.plan_seen === 'needs_attention' || row.plan_seen === 'interrupted') return row.plan_note || { code: 'expired' };
   if (flood) return { code: 'flood' };
-  if (runner.usedToday('watch', now) >= planSettings.get().perDay) return { code: 'daily_limit' };
-  const why = suggestion.barrier(a.id, settings.get().maxOpen);
+  if (shared.used) return { code: 'daily_limit' };
+  const why = shared.barrier(a.id);
   return why ? { code: why } : null;
 }
 
 async function suggestAll(now, alive) {
-  for (const { id } of store.where("state = 'open' AND action IS NOT NULL ORDER BY level DESC, opened_at")) {
+  const pace = new Pace();
+  let shared = null;
+  for (const id of store.ids("state = 'open' AND action IS NOT NULL ORDER BY level DESC, opened_at")) {
+    if (await pace.breathe()) { if (!alive()) return; shared = null; }
     const row = store.get(id);
     if (!row || row.state !== 'open' || !row.action) continue;
     const p = row.plan_id && ['open', 'running'].includes(row.plan_seen);
     if (p) continue;
-    const why = hindrance(row, now);
+    shared = shared || rules(now);
+    const why = hindrance(row, now, shared);
     if (why) { note(row, why.code, why.until ? { until: why.until } : undefined); continue; }
     // the preliminary check asks others (DNS): not with every look, unless the reason of then is gone
     if (row.plan_tried_at && now - row.plan_tried_at < TIMES.tryMs && (!row.plan_note || row.plan_note.tried)) continue;
+    shared = null;
     try { await propose(row, { now, alive }); } catch (e) {
       if (!alive()) return;
       const r = store.get(id);
@@ -181,7 +194,9 @@ async function explainOne(row, now, alive) {
 }
 
 async function explainAll(now, alive) {
-  for (const { id } of store.where("state = 'open' AND facts IS NOT NULL AND ai_state IN ('none', 'waiting', 'blocked', 'retry') ORDER BY level DESC, opened_at")) {
+  const pace = new Pace();
+  for (const id of store.ids("state = 'open' AND facts IS NOT NULL AND ai_state IN ('none', 'waiting', 'blocked', 'retry') ORDER BY level DESC, opened_at")) {
+    if (await pace.breathe() && !alive()) return;
     const row = store.get(id);
     if (!row || row.state !== 'open' || !row.facts) continue;
     if (row.ai_state === 'retry' && now < row.ai_next_at) continue;
@@ -196,8 +211,8 @@ async function explainAll(now, alive) {
 
 /** Many different troubles within minutes: one notice for all of them, no plans, no requests. */
 function countFlood(now) {
-  news = news.filter((x) => now - x.at < TIMES.floodMs);
-  const n = new Set(news.map((x) => x.what)).size;
+  for (const [what, at] of news) if (now - at >= TIMES.floodMs) news.delete(what);
+  const n = news.size;
   if (n >= FLOOD) flood = { since: flood ? flood.since : now, count: Math.max(n, flood ? flood.count : 0), last: now, told: !!flood && flood.told };
   else if (flood && now - flood.last >= TIMES.floodMs) flood = null;
 }
@@ -221,7 +236,8 @@ async function tick(now = Date.now(), { look = false } = {}) {
   try {
     const s = settings.get();
     const names = new Map(sources.gateways().map((g) => [g.id, g.name]));
-    news.push(...await journal.read({ now, on: s.areas, alive, outage: (o) => engine.passed({ ...o, name: names.get(o.gateway) || names.get(o.reported) || '–' }, now) }));
+    const more = await journal.read({ now, on: s.areas, alive, outage: (o) => engine.passed({ ...o, name: names.get(o.gateway) || names.get(o.reported) || '–' }, now) });
+    for (const [what, at] of more) news.set(what, at);
     if (!alive()) return;
     countFlood(now);
     syncPlans(now);
@@ -229,12 +245,14 @@ async function tick(now = Date.now(), { look = false } = {}) {
     if (looks) {
       const seen = await sources.collect({ now, areas: s.areas, present: (rule, key) => { const r = store.latest(rule, key); return !!r && r.present === 1; } });
       if (!alive()) return;
-      getDb().transaction(() => engine.judge(seen, { now, hooks }))();
+      await engine.judge(seen, { now, hooks, alive });
+      if (!alive()) return;
       findings = new Map(seen.findings.map((f) => [`${f.rule}|${f.key}`, f]));
       lookedAt = now;
       await suggestAll(now, alive);
       if (!alive()) return;
-      notices.tell({ now, findings, flood });
+      await notices.tell({ now, findings, flood, alive });
+      if (!alive()) return;
     }
     if (s.orders) { await orders.check(now, { alive, quiet: s.quiet }); if (!alive()) return; }
     // last, what may wait minutes for a provider
@@ -266,7 +284,14 @@ function noteView(n, lang) {
 const explainable = (row) => row.state === 'open' && !!row.facts && ['retry', 'failed'].includes(row.ai_state);
 const planOpen = (row) => ['open', 'running'].includes((planOf(row) || {}).state);
 
-function view(row, lang) {
+/** What the views of one answer share: is it on, which action may be proposed. */
+function common() {
+  const on = active();
+  const may = new Map();
+  return { on, may: (id) => { if (!may.has(id)) may.set(id, !policy.suggest(planActions.get(id))); return may.get(id); } };
+}
+
+function view(row, lang, shared = common()) {
   const base = `assistant.watch.${row.rule}.${row.variant}`;
   const p = planOf(row);
   const done = row.ai_state === 'done' && !!row.ai_text;
@@ -279,10 +304,10 @@ function view(row, lang) {
     end: row.state !== 'open' && END.includes(row.end_code) ? { code: row.end_code, text: render(`assistant.watch.end.${row.end_code}`, { name: row.end_by || '–' }, lang), by: row.end_by ? text.clean(row.end_by) : null, at: iso(row.ended_at) } : null,
     mutedUntil: row.state === 'mute' ? iso((store.muteOf(row.rule, row.key, Date.now()) || {}).until) : null, plan: p ? { id: p.id, state: p.state } : null, planNote: row.state === 'open' && row.action && !planOpen(row) ? noteView(row.plan_note, lang) : null,
     go: targets.resolve(go, object, lang),
-    can: { done: row.state === 'open', mute: row.state === 'open', unmute: row.state === 'mute', plan: requestable(row), explain: explainable(row) && active() },
+    can: { done: row.state === 'open', mute: row.state === 'open', unmute: row.state === 'mute', plan: requestable(row, shared), explain: explainable(row) && shared.on },
   };
 }
-function requestable(row) { return row.state === 'open' && !!(row.action && row.action.id) && !planOpen(row) && active() && !policy.suggest(planActions.get(row.action.id)); }
+function requestable(row, shared) { return shared.on && row.state === 'open' && !!(row.action && row.action.id) && !planOpen(row) && shared.may(row.action.id); }
 
 function need(id) { const o = store.get(id); if (!o || o.state === 'pending') throw new WatchError('not_found'); return o; }
 /** The observation a person looks at, as long as it is what they saw. */
@@ -293,10 +318,14 @@ function shownTo(id, rev, lang) {
   return row;
 }
 const get = (id, lang) => { syncPlans(); return view(need(id), lang); };
-function list({ state = 'open', limit = 50 }, lang) {
+async function list({ state = 'open', limit = 50 }, lang) {
   if (!store.STATES.includes(state)) throw new WatchError('invalid', { field: 'state' });
   syncPlans();
-  return { observations: store.list(state, limit).map((o) => view(o, lang)), counts: store.counts() };
+  const shared = common();
+  const pace = new Pace();
+  const observations = [];
+  for (const o of store.list(state, limit)) { await pace.breathe(); observations.push(view(o, lang, shared)); }
+  return { observations, counts: store.counts() };
 }
 /** „Was wurde gesendet?“ */
 function sent(id) {
@@ -517,5 +546,5 @@ function afterRestore(now = Date.now()) {
 
 module.exports = {
   WatchError, tick, start, stop, halt, afterRestore, syncPlans, summary, pageState, any: store.any, get, list, sent, done, mute, unmute, unmuteRule, requestPlan, explainAgain, saveSettings, settingsView, forQuestion, orders, report,
-  TIMES, FLOOD, _setForTest: (o) => { if (o.armedAt !== undefined) armedAt = o.armedAt; if (o.news) news = o.news; if (o.lookedAt !== undefined) lookedAt = o.lookedAt; }, _clockSet: clockSet, _flood: () => flood,
+  TIMES, FLOOD, _setForTest: (o) => { if (o.armedAt !== undefined) armedAt = o.armedAt; if (o.lookedAt !== undefined) lookedAt = o.lookedAt; }, _clockSet: clockSet, _flood: () => flood,
 };

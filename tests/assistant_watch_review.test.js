@@ -216,6 +216,72 @@ describe('a long backlog', () => {
       if (type === 'inet_outage') assert.equal((await w.obs('self'))[0].count, 10000, 'each one counted, once');
     });
   }
+  it('hundreds of findings at once: opened, proposed and closed in slices as well', async (t) => {
+    await w.all();
+    await w.set({ areas: { certs: 'suggest' } });
+    for (let k = 0; k < 300; k++) w.cert(`d${k}.example.com`, 'paused', 9);
+    assertLoopFree(await maxLag(() => w.look()), 'found', 100, t);
+    assertLoopFree(await maxLag(() => w.pass(12)), 'opened', 100, t);
+    assert.equal(w.wstore.countOpen(), 300);
+    assert.equal(w.db.prepare("SELECT COUNT(*) AS n FROM assistant_plans WHERE state = 'open'").get().n, 3);
+    const r = await maxLag(() => w.me.get(`${w.W}/observations?limit=200`).expect(200));
+    assertLoopFree(r, 'listed', 100, t);
+    w.certs.length = 0;
+    assertLoopFree(await maxLag(() => w.pass(8)), 'closed', 100, t);
+    assert.deepEqual(await w.counts(), { open: 0, done: 0, self: 300, mute: 0 });
+  });
+
+  // the way there must not matter: in one go, stopped after every slice, broken in the middle of one, on a clock that lets no
+  // slice do more than one entry
+  it('nothing twice and nothing lost, however often it is interrupted', async () => {
+    const journal = require('../src/services/assistant/watch/journal');
+    const engine = require('../src/services/assistant/watch/engine');
+    const { performance } = require('node:perf_hooks');
+    const TYPES = ['netwatch_new_device', 'gateway_offline', 'gateway_recovered', 'inet_outage', 'gateway_flap_warning', 'something_else', 'autobackup_failed', 'system_start'];
+    const start = Date.now();
+    const read = (alive, broken = 0) => { let n = 0; return journal.read({ now: w.t, on: w.wset.get().areas, alive, outage: (o) => { n += 1; if (n === broken) throw new Error('broken'); engine.passed({ ...o, name: 'Zuhause' }, w.t); } }); };
+    const results = {};
+    for (const mode of ['smooth', 'stopped', 'broken', 'slow']) {
+      await w.fresh();
+      w.t = start;
+      await w.set({ areas: { gateways: 'watch', devices: 'watch', internet: 'watch', backups: 'watch' } });
+      await w.look();
+      w.db.transaction(() => {
+        for (let i = 0; i < 3000; i++) {
+          const id = w.entry(TYPES[(i * 7 + (i >> 3)) % (i % 50 ? 7 : 8)], { peer_id: w.gateway, count: 1 + (i % 3), minutes: 1 + (i % 9), flap_count: 5 }, { ago: (3000 - i) * 180000 });
+          if (i % 11 === 0) w.db.prepare('DELETE FROM activity_log WHERE id = ?').run(id); // holes in the numbers
+        }
+      })();
+      const real = performance.now;
+      let clock = 0;
+      if (mode !== 'smooth') performance.now = () => (clock += mode === 'slow' ? 1000 : 1);
+      try {
+        if (mode === 'stopped') for (let i = 0; i < 5000 && w.wset.state().cursor < journal.end(); i++) await read(() => false);
+        if (mode === 'broken') for (const n of [1, 3, 2, 7, 1]) { const at = w.wset.state().cursor; await assert.rejects(read(() => true, n), /broken/); assert.ok(w.wset.state().cursor >= at); }
+        await read(() => true);
+      } finally { performance.now = real; }
+      assert.equal(w.wset.state().cursor, journal.end(), mode);
+      results[mode] = { events: w.db.prepare("SELECT type, key, at, value FROM assistant_watch_events WHERE type <> 'disk' ORDER BY type, at, value").all(), rows: w.db.prepare("SELECT key, variant, state, count, params, last_at, ended_at FROM assistant_observations WHERE rule = 'internet'").all() };
+    }
+    assert.ok(results.smooth.events.length > 500 && results.smooth.rows.length === 1 && results.smooth.rows[0].count > 100);
+    for (const mode of ['stopped', 'broken', 'slow']) assert.deepEqual(results[mode], results.smooth, mode);
+  });
+  it('a look that is stopped halfway goes on with the next one', async () => {
+    const engine = require('../src/services/assistant/watch/engine');
+    await w.set({ areas: { certs: 'watch' } });
+    for (let k = 0; k < 40; k++) w.cert(`d${k}.example.com`, 'paused', 9);
+    const seen = await w.sources.collect({ now: w.t, areas: w.wset.get().areas, present: () => false });
+    const { performance } = require('node:perf_hooks');
+    const real = performance.now;
+    let clock = 0;
+    let n = 0;
+    performance.now = () => (clock += 1000);
+    try { await engine.judge(seen, { now: w.t, hooks: { withdraw() {}, helped() {} }, alive: () => { n += 1; return n <= 7; } }); } finally { performance.now = real; }
+    assert.equal(w.db.prepare('SELECT COUNT(*) AS n FROM assistant_observations').get().n, 7);
+    await w.pass(14);
+    assert.equal(w.wstore.countOpen(), 40);
+    assert.equal(w.db.prepare('SELECT COUNT(*) AS n FROM assistant_observations').get().n, 40);
+  });
 });
 
 describe('notices', () => {

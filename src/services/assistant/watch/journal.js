@@ -5,18 +5,17 @@
 // queue is needed. Only events of GateControl itself count; what the assistant
 // did or set off is skipped, or it would wake itself.
 //
-// Read in slices of ids with a pause in between: a long backlog never holds the
-// server. The place and what a slice brought are stored in one transaction.
+// Read in slices of a few milliseconds with a pause in between (pace.js): a long
+// backlog never holds the server. The place and what a slice brought are stored in one transaction.
 
-const { performance } = require('node:perf_hooks');
 const { getDb } = require('../../../db/connection');
 const settings = require('./settings');
 const store = require('./store');
+const { Pace, turn } = require('./pace');
 const { homeOf } = require('./sources');
 
 const SLICE = 2000;  // ids asked for at once …
-const ROWS = 500;  // … the entries of them taken out at once …
-const SLICE_MS = 10;  // … and how long they are worked on without a pause
+const ROWS = 200;  // … the entries of them taken out at once …
 const MIN = 60000;
 const START_MS = 15 * MIN; // right after a start every gateway looks gone
 const RECENT_MS = 10 * MIN; // older ones say nothing about a flood now
@@ -32,81 +31,108 @@ const MARKS = Object.keys(TYPES).map(() => '?').join(', ');
 const QUIET = new Set(['system_start', 'gateway_alive', 'gateway_recovered']); // good news is no flood
 
 const num = (v) => { const n = Number(v); return Number.isSafeInteger(n) && n > 0 ? n : null; };
-const yieldLoop = () => new Promise((resolve) => { setImmediate(resolve); });
 const end = () => getDb().prepare('SELECT COALESCE(MAX(id), 0) AS n FROM activity_log').get().n;
 const timeOf = (v, now) => { const t = Date.parse(`${String(v).replace(' ', 'T')}Z`); return Number.isFinite(t) ? Math.min(t, now) : now; };
 
 function own(row, d) { return row.source === 'assistant' || d.actor === 'assistant'; }
 
-/** One entry → what the rules count. on: areas that are watched; s: { lastStart } of the reading, changed here. → an outage of the internet to note, or null */
-function take(row, d, { on, s, now, home }) {
+/**
+ * What one reading remembers of the places it met, so that an entry costs no question to the database. It lives as long as
+ * the reading: an error or a stop drops it, and the next one asks the database, which has whole slices only.
+ */
+class Memory {
+  constructor() { this.last = new Map(); this.homes = new Map(); this.outages = new Map(); }
+
+  /** The newest event of a group of types at a place. */
+  lastOf(group, types, id) {
+    const k = `${group}:${id}`;
+    if (!this.last.has(k)) this.last.set(k, store.lastEvent(types, id));
+    return this.last.get(k);
+  }
+
+  add(group, type, id, at, value) {
+    store.addEvent(type, id, at, value);
+    const was = this.last.get(`${group}:${id}`);
+    if (!was || at >= was.at) this.last.set(`${group}:${id}`, { type, at, value });
+  }
+
+  /** The home networks are the same for the whole reading. */
+  home(id) { if (!this.homes.has(id)) this.homes.set(id, Math.min(...homeOf(id))); return this.homes.get(id); }
+
+  /** Short outages of the internet: counted here, written once for a slice. */
+  outage(o) { const x = this.outages.get(o.gateway); this.outages.set(o.gateway, x ? { ...o, at: Math.max(x.at, o.at), minutes: o.at >= x.at ? o.minutes : x.minutes, count: x.count + 1 } : { ...o, count: 1 }); }
+}
+
+/** One entry → what the rules count. on: areas that are watched; s: { lastStart } of the reading, changed here. */
+function take(row, d, { on, s, now, memory }) {
   const at = timeOf(row.created_at, now);
   const type = row.event_type;
-  if (type === 'system_start') { s.lastStart = Math.max(s.lastStart || 0, at); return null; }
+  if (type === 'system_start') { s.lastStart = Math.max(s.lastStart || 0, at); return; }
   const area = TYPES[type];
-  if (!area || on[area] === 'off') return null;
-  if (type === 'autobackup_failed') { store.addEvent('backup_failed', 'local', at); return null; }
+  if (!area || on[area] === 'off') return;
+  if (type === 'autobackup_failed') { store.addEvent('backup_failed', 'local', at); return; }
   const id = num(d.peer_id != null ? d.peer_id : d.peerId);
-  if (!id) return null;
+  if (!id) return;
   if (type === 'gateway_down' || type === 'gateway_offline') {
     // told right after a start, or a second time
-    if (s.lastStart && at - s.lastStart < START_MS && at >= s.lastStart) return null;
-    const last = store.lastEvent(['gw_down', 'gw_up'], id);
-    if (last && last.type === 'gw_down' && at - last.at < 7 * 86400000) return null;
-    if (last && at - last.at < SAME_MS && last.type === 'gw_up') return null;
-    store.addEvent('gw_down', id, at);
+    if (s.lastStart && at - s.lastStart < START_MS && at >= s.lastStart) return;
+    const last = memory.lastOf('gw', ['gw_down', 'gw_up'], id);
+    if (last && last.type === 'gw_down' && at - last.at < 7 * 86400000) return;
+    if (last && at - last.at < SAME_MS && last.type === 'gw_up') return;
+    memory.add('gw', 'gw_down', id, at);
   } else if (type === 'gateway_alive' || type === 'gateway_recovered') {
-    const last = store.lastEvent(['gw_down', 'gw_up'], id);
-    if (last && last.type === 'gw_down') store.addEvent('gw_up', id, at);
+    const last = memory.lastOf('gw', ['gw_down', 'gw_up'], id);
+    if (last && last.type === 'gw_down') memory.add('gw', 'gw_up', id, at);
   } else if (type === 'gateway_flap_warning') {
     // once per episode; an episode that begins anew within the hour is the same one
-    const last = store.lastEvent(['gw_flap'], id);
-    if (!last || at - last.at >= 3600000) store.addEvent('gw_flap', id, at, num(d.flap_count) || 0);
+    const last = memory.lastOf('flap', ['gw_flap'], id);
+    if (!last || at - last.at >= 3600000) memory.add('flap', 'gw_flap', id, at, num(d.flap_count) || 0);
   } else if (type === 'netwatch_new_device') store.addEvent('new_device', id, at, num(d.count) || 1);
-  else if (type === 'inet_outage') return { gateway: home(id), reported: id, minutes: num(d.minutes) || 1, at };
-  return null;
+  else if (type === 'inet_outage') memory.outage({ gateway: memory.home(id), reported: id, minutes: num(d.minutes) || 1, at });
 }
 
 /**
  * Everything since the remembered place.
- * @param {{ now, on: object (areas), alive: () => boolean, outage: (o) => void }} o
- * → [{ at, what }] the different bad news, for telling a flood
+ * @param {{ now, on: object (areas), alive: () => boolean, outage: (o) => void }} o  outage: several of one home at once, with their count
+ * → Map(what → when) the different bad news of the last minutes, for telling a flood
  */
 async function read({ now, on, alive, outage }) {
-  const news = [];
+  const news = new Map();
   const db = getDb();
   let { cursor } = settings.state();
   const last = end();
   // nothing remembered yet, or the log was replaced: from here on
   if (!Number.isSafeInteger(cursor) || cursor > last) { const s = settings.state(); settings.setState({ cursor: last, since: s.since || now }); return news; }
-  // the home networks are the same for the whole reading: working them out costs more than an entry
-  const homes = new Map();
-  const home = (id) => { if (!homes.has(id)) homes.set(id, Math.min(...homeOf(id))); return homes.get(id); };
-  const next = db.prepare(`SELECT MIN(id) AS n FROM activity_log WHERE id > ?`);
+  const memory = new Memory();
+  const pace = new Pace();
+  const next = db.prepare('SELECT MIN(id) AS n FROM activity_log WHERE id > ?');
   const slice = db.prepare(`SELECT id, event_type, details, source, created_at FROM activity_log WHERE id > ? AND id <= ? AND event_type IN (${MARKS}) ORDER BY id LIMIT ${ROWS}`);
+  const types = Object.keys(TYPES);
+  // the place and what came before it belong together: whole or not at all
+  const go = db.transaction((first) => {
+    let to = Math.min(last, first - 1 + SLICE);
+    const s = { lastStart: settings.state().lastStart };
+    const rows = slice.all(first - 1, to, ...types);
+    if (rows.length === ROWS) to = rows[ROWS - 1].id;
+    for (const row of rows) {
+      // enough for one go: this one is the first of the next
+      if (row.id > first && pace.over) { to = row.id - 1; break; }
+      const d = store.parse(row.details) || {};
+      if (own(row, d)) continue;
+      take(row, d, { on, s, now, memory });
+      const at = timeOf(row.created_at, now);
+      if (!QUIET.has(row.event_type) && now - at < RECENT_MS) news.set(`${row.event_type}:${num(d.peer_id ?? d.peerId ?? d.routeId ?? d.targetId ?? d.target_id) || row.event_type}`, at);
+    }
+    for (const o of memory.outages.values()) outage(o);
+    memory.outages.clear();
+    settings.setState({ cursor: to, lastStart: s.lastStart });
+    return to;
+  });
   while (cursor < last) {
     const first = next.get(cursor).n;
     if (first == null) break;
-    let to = Math.min(last, first - 1 + SLICE);
-    const s = { lastStart: settings.state().lastStart };
-    db.transaction(() => {
-      const until = performance.now() + SLICE_MS;
-      const rows = slice.all(first - 1, to, ...Object.keys(TYPES));
-      if (rows.length === ROWS) to = rows[ROWS - 1].id;
-      for (const row of rows) {
-        // enough for one go: this one is the first of the next
-        if (performance.now() > until && row.id > first) { to = row.id - 1; break; }
-        const d = store.parse(row.details) || {};
-        if (own(row, d)) continue;
-        const o = take(row, d, { on, s, now, home });
-        if (o) outage(o);
-        const at = timeOf(row.created_at, now);
-        if (!QUIET.has(row.event_type) && now - at < RECENT_MS) news.push({ at, what: `${row.event_type}:${num(d.peer_id ?? d.peerId ?? d.routeId ?? d.targetId ?? d.target_id) || row.event_type}` });
-      }
-      settings.setState({ cursor: to, lastStart: s.lastStart });
-    })();
-    cursor = to;
-    if (cursor < last) { await yieldLoop(); if (!alive()) return []; }
+    cursor = go(first);
+    if (cursor < last) { await turn(); if (!alive()) return new Map(); pace.begin(); }
   }
   return news;
 }

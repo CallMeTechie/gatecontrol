@@ -6,7 +6,19 @@
 const crypto = require('node:crypto');
 const { getDb } = require('../../../db/connection');
 
-const db = () => getDb();
+// Statements are kept per open database: one for every entry of a long backlog would cost more than the entry, and
+// clearing them away again holds the thread at a time nobody chooses.
+const kept = new WeakMap();
+const KEPT_MAX = 300;
+function sql(text) {
+  const d = getDb();
+  if (!kept.has(d)) kept.set(d, new Map());
+  const all = kept.get(d);
+  let s = all.get(text);
+  if (!s) { if (all.size >= KEPT_MAX) all.clear(); s = d.prepare(text); all.set(text, s); }
+  return s;
+}
+const db = () => ({ prepare: sql });
 const DAY = 86400000;
 const ID_RE = /^obs_[0-9a-f]{24}$/;
 const isId = (v) => typeof v === 'string' && ID_RE.test(v);
@@ -47,8 +59,10 @@ function get(id) { return isId(id) ? rowOf(db().prepare('SELECT * FROM assistant
 /** The newest observation of a place. */
 const latest = (rule, key) => rowOf(db().prepare('SELECT * FROM assistant_observations WHERE rule = ? AND key = ? ORDER BY first_at DESC, rowid DESC LIMIT 1').get(rule, key));
 const where = (sql, ...args) => db().prepare(`SELECT * FROM assistant_observations WHERE ${sql}`).all(...args).map(rowOf);
-/** Rows whose condition held at the last look, and the muted ones. */
-const held = () => where("present = 1 OR state = 'mute'");
+/** The ids of the rows whose condition held at the last look, and of the muted ones. */
+const heldIds = () => db().prepare("SELECT id FROM assistant_observations WHERE present = 1 OR state = 'mute'").all().map((r) => r.id);
+
+const ids = (sql0, ...args) => db().prepare(`SELECT id FROM assistant_observations WHERE ${sql0}`).all(...args).map((r) => r.id);
 
 const STATES = Object.freeze(['open', 'done', 'self', 'mute']);
 const list = (state, limit) => where('state = ? ORDER BY COALESCE(ended_at, last_at) DESC, rowid DESC LIMIT ?', state, limit);
@@ -67,6 +81,8 @@ const any = () => db().prepare(`SELECT EXISTS (SELECT 1 FROM assistant_observati
 function addEvent(type, key, at, v = null) { db().prepare('INSERT INTO assistant_watch_events (type, key, at, value) VALUES (?, ?, ?, ?)').run(type, String(key), at, v); }
 const events = (type, key, since) => db().prepare('SELECT at, value FROM assistant_watch_events WHERE type = ? AND key = ? AND at >= ? ORDER BY at, id').all(type, String(key), since);
 const lastEvent = (types, key) => db().prepare(`SELECT type, at, value FROM assistant_watch_events WHERE key = ? AND type IN (${types.map(() => '?').join(', ')}) ORDER BY at DESC, id DESC LIMIT 1`).get(String(key), ...types) || null;
+/** All events of a kind at one place in one row: { first, last, sum }. */
+const eventSum = (type, key, since) => db().prepare('SELECT MIN(at) AS first, MAX(at) AS last, SUM(COALESCE(value, 1)) AS sum FROM assistant_watch_events WHERE type = ? AND key = ? AND at >= ?').get(type, String(key), since);
 const eventKeys = (type, since) => db().prepare('SELECT DISTINCT key FROM assistant_watch_events WHERE type = ? AND at >= ?').all(type, since).map((r) => r.key);
 
 // ─── Mutes and rejected suggestions ─────────────
@@ -95,12 +111,14 @@ const forget = (action, key) => db().prepare('DELETE FROM assistant_watch_memory
 
 // ─── Housekeeping ───────────────────────────────
 
+const PRUNE = 2000; // rows of a table at once; the rest an hour later
 function prune(now = Date.now()) {
-  db().prepare("DELETE FROM assistant_observations WHERE state IN ('done', 'self') AND present = 0 AND COALESCE(ended_at, last_at) < ?").run(now - KEEP.closed);
-  db().prepare('DELETE FROM assistant_watch_events WHERE at < ?').run(now - KEEP.events);
-  db().prepare('DELETE FROM assistant_watch_mutes WHERE until IS NOT NULL AND until <= ?').run(now);
-  db().prepare('DELETE FROM assistant_watch_memory WHERE until IS NOT NULL AND until <= ?').run(now);
-  db().prepare('DELETE FROM assistant_reports WHERE created_at < ?').run(now - KEEP.reports);
+  const drop = (table, where, ...a) => db().prepare(`DELETE FROM ${table} WHERE rowid IN (SELECT rowid FROM ${table} WHERE ${where} LIMIT ${PRUNE})`).run(...a);
+  drop('assistant_observations', "state IN ('done', 'self') AND present = 0 AND COALESCE(ended_at, last_at) < ?", now - KEEP.closed);
+  drop('assistant_watch_events', 'at < ?', now - KEEP.events);
+  drop('assistant_watch_mutes', 'until IS NOT NULL AND until <= ?', now);
+  drop('assistant_watch_memory', 'until IS NOT NULL AND until <= ?', now);
+  drop('assistant_reports', 'created_at < ?', now - KEEP.reports);
 }
 
-module.exports = { isId, newId, parse, insert, set, get, latest, where, held, STATES, list, counts, countOpen, any, addEvent, events, lastEvent, eventKeys, ALL, mute, unmute, muteOf, mutedRules, memory, reject, forget, prune, KEEP };
+module.exports = { sql, isId, newId, parse, insert, set, get, latest, where, ids, heldIds, STATES, list, counts, countOpen, any, addEvent, events, lastEvent, eventSum, eventKeys, ALL, mute, unmute, muteOf, mutedRules, memory, reject, forget, prune, KEEP };
