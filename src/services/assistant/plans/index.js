@@ -1,0 +1,370 @@
+'use strict';
+
+// Plans of the KI-Assistent, step 2 (docs/feature-ki-assistent-plaene.md — the
+// contract with the page). This file is the way of the people: read, approve,
+// reject, stop, take back, propose again, the emergency stop. The model has none
+// of it (propose.js), the running itself is in runner.js.
+//
+// Who approves in another login than the one the plan was asked for in confirms
+// again (services/reauth.js); an unknown login counts as another one.
+
+const logger = require('../../../utils/logger');
+const reauth = require('../../reauth');
+const i18n = require('../../notify/text');
+const { getDb } = require('../../../db/connection');
+const { ACTIONS } = require('./actions');
+const { planError } = require('./actions/common');
+const { PlanError, PlanApiError } = require('./errors');
+const live = require('./live');
+const notices = require('./notices');
+const policy = require('./policy');
+const propose = require('./propose');
+const runner = require('./runner');
+const settings = require('./settings');
+const store = require('./store');
+const text = require('./text');
+
+const VERSION = 1;
+const WAIT_MS = 2 * 60000; // „Ein Plan wartet“ after that
+const TICK_MS = 15000;
+const CONTINUES = new Set(['done', 'interrupted']);
+
+const iso = (ms) => (ms ? new Date(ms).toISOString() : null);
+
+// ─── Views ──────────────────────────────────────
+
+/** Is this login the one the plan was asked for in? */
+const sameLogin = (p, who) => { const h = store.sessionHash(who && who.sid); return !!h && !!p.request_session && h === p.request_session; };
+
+const over = (p, now = Date.now()) => now >= p.expires_at;
+
+/** The numbers upTo may have; empty when nothing can be approved. */
+function approvable(p, steps, now = Date.now()) {
+  if (over(p, now) || (p.state !== 'open' && !CONTINUES.has(p.state))) return [];
+  const next = steps.find((s) => s.state === 'waiting');
+  if (!next || steps.some((s) => s.n < next.n && s.state !== 'ok')) return [];
+  return steps.filter((s) => s.n >= next.n).map((s) => s.n);
+}
+const renewable = (s) => ['waiting', 'skipped', 'failed', 'rolled_back', 'attention'].includes(s.state);
+
+function resultView(p, steps, lang) {
+  if (p.state === 'open' || p.state === 'running') return null;
+  const code = p.result_code || p.state;
+  const stuck = [...steps].reverse().find((s) => ['failed', 'rolled_back', 'attention'].includes(s.state));
+  const at = (key) => (i18n.has(lang, key) ? text.render({ k: key }, lang) : null);
+  return { code, title: at(`assistant.plan.result.${code}`) || text.render({ k: 'assistant.plan.result.failed' }, lang), text: stuck ? text.render(stuck.result, lang) : null, help: stuck ? at(`assistant.plan.help.${stuck.code}`) : at(`assistant.plan.help.result_${code}`) };
+}
+
+/** who: { userId, sid } — the person who reads. */
+function view(p, who, lang) {
+  const steps = store.steps(p.id);
+  const open = p.state === 'open';
+  const conversation = p.conversation_id && p.requested_by === who.userId && getDb().prepare('SELECT 1 FROM assistant_conversations WHERE id = ? AND user_id = ?').get(p.conversation_id, who.userId);
+  const approve = settings.stopped() ? [] : approvable(p, steps);
+  return {
+    id: p.id, state: p.state, phase: p.phase, trigger: p.trigger, requestedBy: { name: text.clean(p.requested_name), self: p.requested_by != null && p.requested_by === who.userId },
+    risk: notices.highest(steps), digest: p.digest, tainted: !!p.tainted, createdAt: iso(p.created_at), expiresAt: iso(p.expires_at), startedAt: iso(p.started_at), endedAt: iso(p.ended_at),
+    decision: p.decision ? { kind: p.decision, by: text.clean(p.decided_name), at: iso(p.decided_at), via: p.decided_via } : null,
+    approvedUpTo: p.approved_upto, stopRequested: !!p.stop_requested, needsConfirm: !sameLogin(p, who),
+    can: { approve, reject: open, stop: p.state === 'running' && p.phase === 'apply' && !p.stop_requested, undo: !open && p.state !== 'running' && steps.some(runner.canUndo),
+      renew: !open && p.state !== 'running' && p.renewed_as == null && !approvable(p, steps).length && steps.some(renewable) },
+    result: resultView(p, steps, lang), replacedBy: p.replaced_by || null, renewedFrom: p.renewed_from || null, renewedAs: p.renewed_as || null, conversationId: conversation ? p.conversation_id : null, lastSeq: store.lastSeq(p.id),
+    steps: steps.map((s) => ({
+      n: s.n, action: s.action, area: s.area, risk: s.risk, reversible: s.reversible, title: text.render(s.texts.title, lang), before: text.render(s.texts.before, lang), after: text.render(s.texts.after, lang), note: text.render(s.texts.note, lang),
+      warnings: s.texts.warnings.map((w) => ({ code: w.code, ...text.render(w, lang) })), state: s.state, result: text.render(s.result, lang), approvedBy: s.approved_name ? text.clean(s.approved_name) : null, startedAt: iso(s.started_at), endedAt: iso(s.ended_at),
+    })),
+  };
+}
+
+function need(id) { const p = store.plan(id); if (!p) throw new PlanApiError('not_found'); return p; }
+function get(id, who, lang) { tidy(); return view(need(id), who, lang); }
+function list({ state = 'open', limit = 50 }, who, lang) {
+  tidy();
+  if (!Object.hasOwn(store.GROUP, state)) throw new PlanApiError('invalid', { field: 'state' });
+  return { plans: store.list(state, limit).map((p) => view(p, who, lang)), counts: store.counts() };
+}
+
+/** For GET /api/v1/assistant and every page. */
+function summary() {
+  const on = policy.assistantOn() && Object.values(settings.get().areas).includes('ask');
+  const run = store.running();
+  return { version: VERSION, maxSteps: propose.MAX_STEPS, enabled: on, stopped: !!settings.stopped(), open: store.inState('open').filter((p) => !over(p)).length, runningId: run ? run.id : null };
+}
+
+// ─── Deciding ───────────────────────────────────
+
+function closed(p) { return new PlanApiError('closed', { state: p.state, by: p.decided_name || null, at: iso(p.decided_at || p.ended_at) }); }
+
+/** Everything an approval needs but the confirmation; throws PlanApiError. Synchronous. */
+function checkApprove(id, { digest, upTo }, actor) {
+  tidy();
+  const p = need(id);
+  if (p.state === 'expired') throw new PlanApiError('expired');
+  if (p.state !== 'open' && !CONTINUES.has(p.state)) throw closed(p);
+  const steps = store.steps(id);
+  if (typeof digest !== 'string' || digest !== p.digest || store.digestOf(p, steps) !== p.digest) throw new PlanApiError('digest');
+  if (over(p)) throw new PlanApiError('expired');
+  const may = approvable(p, steps);
+  if (!may.length) throw closed(p);
+  if (!Number.isSafeInteger(upTo) || !may.includes(upTo)) throw new PlanApiError('invalid', { field: 'upTo' });
+  if (settings.stopped()) throw new PlanApiError('stopped');
+  const todo = steps.filter((s) => s.state === 'waiting' && s.n <= upTo);
+  if (todo.some((s) => policy.decide({ action: ACTIONS.get(s.action), trigger: p.trigger, tainted: !!p.tainted, actor }) !== 'ask')) throw new PlanApiError('area_off');
+  const left = Math.max(0, settings.get().perDay - runner.usedToday());
+  if (todo.length > left) throw new PlanApiError('daily_limit', { left });
+  const other = store.running();
+  if (other) throw new PlanApiError('other_running', { planId: other.id });
+  return { p, todo };
+}
+
+const CONFIRM = { failed: 'confirm_failed', expired: 'confirm_expired', locked: 'confirm_locked' };
+/** begun: the id of a confirmation this login began; body: what the person confirmed with. */
+async function confirmed(who, purpose, body, needed) {
+  if (!needed) return;
+  if (!body || typeof body !== 'object') throw new PlanApiError('confirm_required');
+  const r = await reauth.finish(who.confirmId, who.userId, purpose, body);
+  if (!r.method) throw new PlanApiError(CONFIRM[r.code]);
+}
+const purposeOf = (what, id, digest) => `assistant-plan:${what}:${id}:${digest}`;
+
+/** Begin a confirmation → { id (for the session only), methods, passkeyOptions? } */
+async function beginConfirm(id, { digest, for: what }, who) {
+  const p = need(id);
+  if (what !== 'approve' && what !== 'undo') throw new PlanApiError('invalid', { field: 'for' });
+  if (digest !== p.digest) throw new PlanApiError('digest');
+  return reauth.begin(who.userId, purposeOf(what, id, p.digest));
+}
+const RESUME = 'assistant-plans:resume';
+const beginResume = (who) => reauth.begin(who.userId, RESUME);
+
+function person(who) { const a = policy.admin(who.userId); if (!a) throw new PlanApiError('not_found'); return a; }
+
+/**
+ * „Ausführen“. who: { userId, sid, confirmId, ip, host }
+ * The checks come twice: before the confirmation, so that it is not used up for nothing, and after it in one go with the change.
+ */
+async function approve(id, body, who) {
+  checkApprove(id, body, person(who));
+  await confirmed(who, purposeOf('approve', id, body.digest), body.confirmation, !sameLogin(need(id), who));
+  const actor = person(who);
+  const { p, todo } = checkApprove(id, body, actor);
+  const now = Date.now();
+  let won = false;
+  try {
+    won = store.move(id, p.state, 'running', { phase: 'apply', back_to: null, decision: 'approved', decided_by: actor.id, decided_name: actor.name, decided_at: now, decided_via: 'portal', approved_upto: body.upTo, approve_host: who.host || null, stop_requested: 0, result_code: null, started_at: now, ended_at: null });
+  } catch (e) { if (!/UNIQUE/.test(e.message)) throw e; throw new PlanApiError('other_running', { planId: (store.running() || {}).id || null }); }
+  if (!won) throw closed(need(id));
+  for (const s of todo) store.count(s.action, 'approved');
+  notices.withdraw(id);
+  notices.log('assistant_plan_approved', `Plan of the AI assistant approved by ${actor.username}: steps ${todo.map((s) => s.n).join(', ')}`,
+    { planId: id, userId: actor.id, user: actor.username, steps: todo.map((s) => ({ n: s.n, action: s.action, target: s.params })), digest: p.digest }, { source: 'admin', ip: who.ip });
+  live.emit(id, 'approved', body.upTo);
+  // the page has its answer (202) before the first step
+  setImmediate(() => { runner.run(id); });
+}
+
+/** via: 'portal' | 'notification'. Only an open plan: a running one is stopped, not rejected. */
+function reject(id, who, via = 'portal') {
+  tidy();
+  const p = need(id);
+  const actor = person(who);
+  if (!store.move(id, 'open', 'rejected', { decision: 'rejected', decided_by: actor.id, decided_name: actor.name, decided_at: Date.now(), decided_via: via, ended_at: Date.now() })) throw p.state === 'expired' ? new PlanApiError('expired') : closed(p);
+  store.setSteps(id, 'waiting', 'skipped');
+  for (const s of store.steps(id)) store.count(s.action, 'rejected');
+  notices.withdraw(id);
+  notices.log('assistant_plan_rejected', `Plan of the AI assistant rejected by ${actor.username}${via === 'notification' ? ' (notification)' : ''}`, { planId: id, userId: actor.id, user: actor.username, via }, { source: 'admin', ip: who.ip });
+  live.emit(id, 'ended');
+}
+
+function stop(id) {
+  const p = need(id);
+  if (p.state !== 'running' || p.phase !== 'apply') throw closed(p);
+  if (!p.stop_requested) { store.set(id, { stop_requested: 1 }); live.emit(id, 'stop'); }
+}
+
+function checkUndo(id, digest) {
+  const p = need(id);
+  if (p.state === 'running') throw new PlanApiError('other_running', { planId: id });
+  if (digest !== p.digest) throw new PlanApiError('digest');
+  const steps = store.steps(id);
+  if (p.state === 'open' || !steps.some(runner.canUndo)) throw new PlanApiError('undo_none');
+  const other = runner.changedSince(steps);
+  if (other) throw new PlanApiError('undo_changed', { n: other.n });
+  const run = store.running();
+  if (run) throw new PlanApiError('other_running', { planId: run.id });
+  return p;
+}
+
+/** „Rückgängig machen“: also while everything is stopped or switched off — it only brings back what held before. */
+async function undo(id, body, who) {
+  person(who);
+  checkUndo(id, body.digest);
+  await confirmed(who, purposeOf('undo', id, body.digest), body.confirmation, !sameLogin(need(id), who));
+  const actor = person(who);
+  const p = checkUndo(id, body.digest);
+  if (!store.move(id, p.state, 'running', { phase: 'undo', back_to: p.state, undo_by: actor.id, undo_name: actor.name, approve_host: who.host || null, started_at: Date.now(), ended_at: null })) throw closed(need(id));
+  live.emit(id, 'undo');
+  setImmediate(() => { runner.undo(id); });
+}
+
+/** „Als neuen Plan vorlegen“: the steps that are not done, with values read now. Without the model. → the new plan's id */
+async function renew(id, who) {
+  tidy();
+  const old = need(id);
+  const check = () => {
+    const p = need(id);
+    if (p.state === 'open' || p.state === 'running' || p.renewed_as != null || approvable(p, store.steps(id)).length || !store.steps(id).some(renewable)) throw new PlanApiError('not_renewable');
+    if (settings.stopped()) throw new PlanApiError('stopped');
+    if (store.inState('open').length >= propose.MAX_OPEN) throw new PlanApiError('not_possible', { n: null, reason: 'too_many' });
+  };
+  check();
+  const actor = person(who);
+  const steps = [];
+  for (const s of store.steps(id).filter(renewable)) {
+    const action = ACTIONS.get(s.action);
+    if (policy.decide({ action, trigger: old.trigger, tainted: !!old.tainted, actor }) !== 'ask') throw new PlanApiError('area_off');
+    try { steps.push(await propose.build(action, s.params, { hosts: [old.request_host, who.host].filter(Boolean), now: Date.now(), planId: null, n: 0, label: '' })); } catch (e) {
+      const err = planError(e);
+      throw new PlanApiError('not_possible', { n: s.n, reason: err.code, message: { k: `assistant.plan.err.${err.code}`, p: text.make('', err.params).p } });
+    }
+  }
+  check();
+  const plan = propose.save({ actor, trigger: old.trigger, tainted: !!old.tainted, host: old.request_host || who.host, conversationId: old.requested_by === actor.id ? old.conversation_id : null, runId: null, renewedFrom: id,
+    // the login of the first question stays the one that need not confirm: else this would be a way around it
+    session: old.request_session }, steps);
+  store.set(id, { renewed_as: plan.id });
+  return plan.id;
+}
+
+// ─── Switches ───────────────────────────────────
+
+/** Open plans end: test(plan, steps) says which. */
+function cancelOpen(code, test = () => true) {
+  let n = 0;
+  for (const p of store.inState('open')) {
+    if (!test(p, store.steps(p.id)) || !store.move(p.id, 'open', 'canceled', { result_code: code, ended_at: Date.now() })) continue;
+    store.setSteps(p.id, 'waiting', 'skipped');
+    notices.withdraw(p.id);
+    live.emit(p.id, 'ended');
+    n += 1;
+  }
+  return n;
+}
+
+function saveSettings(body, { ip } = {}) {
+  const { before, after } = settings.save(body, { ip });
+  const off = settings.AREAS.filter((a) => before.areas[a] !== 'off' && after.areas[a] === 'off');
+  if (off.length) cancelOpen('area_off', (_p, steps) => steps.some((s) => off.includes(s.area)));
+}
+
+function settingsView(lang) {
+  const s = settings.get();
+  return {
+    settings: s, areas: settings.AREAS.map((a) => ({ id: a, label: i18n.t(lang, `assistant.plan.area.${a}`), hint: i18n.t(lang, `assistant.plan.area.${a}_hint`), mode: s.areas[a], modes: [...settings.MODES], actions: [...ACTIONS.values()].filter((x) => x.area === a).map((x) => x.id) })),
+    locked: settings.LOCKED.map((id) => ({ id, label: i18n.t(lang, `assistant.plan.locked.${id}`) })), limits: { perDay: { min: settings.PER_DAY.min, max: settings.PER_DAY.max }, validHours: [...settings.VALID_HOURS] },
+    today: { used: runner.usedToday(), limit: s.perDay }, stopped: (() => { const x = settings.stopped(); return x && { by: x.by, at: iso(x.at) }; })(), stats: store.stats(),
+  };
+}
+
+/** The emergency stop: open plans end, a running step ends, what is planned for the night is called off. */
+async function stopAll(who) {
+  const actor = person(who);
+  if (!settings.stopped()) settings.setStopped({ by: actor.name, at: Date.now() });
+  const canceled = cancelOpen('stopped');
+  const calledOff = await runner.callOff(actor.name);
+  notices.log('assistant_plans_stopped', `AI assistant: all changes stopped by ${actor.username}`, { userId: actor.id, user: actor.username, canceled, calledOff }, { source: 'admin', ip: who.ip, severity: 'warning' });
+}
+
+async function resume(body, who) {
+  await confirmed(who, RESUME, body && body.confirmation, true);
+  const actor = person(who);
+  if (!settings.stopped()) return;
+  settings.setStopped(null);
+  notices.log('assistant_plans_resumed', `AI assistant: changes allowed again by ${actor.username}`, { userId: actor.id, user: actor.username }, { source: 'admin', ip: who.ip, severity: 'warning' });
+}
+
+// ─── Live ───────────────────────────────────────
+
+const ended = (p) => p.state !== 'open' && p.state !== 'running';
+
+/** Events after number `after`, the missed ones at once. send(type, { seq, at, type, n?, plan }); done() once the plan rests. → unsubscribe */
+function subscribe(id, { after = 0, who, lang, send, done }) {
+  need(id);
+  const out = (e) => {
+    const p = store.plan(id);
+    if (!p) return done();
+    send(e.type, { seq: e.seq, at: iso(e.at), type: e.type, ...(e.n != null ? { n: e.n } : {}), plan: view(p, who, lang) });
+    return ended(p) && e.type === 'ended' ? done() : undefined;
+  };
+  for (const e of store.events(id, after)) { const p = store.plan(id); send(e.type, { seq: e.seq, at: iso(e.at), type: e.type, ...(e.n != null ? { n: e.n } : {}), plan: view(p, who, lang) }); }
+  if (ended(store.plan(id))) { done(); return () => {}; }
+  return live.listen(id, out);
+}
+
+/** „Ablehnen“ on a notification (routes/api/client/push.js): changed = the deliveries of the device that answered. Nothing but rejecting. */
+function onAck(changed, action, userId) {
+  if (action !== notices.REJECT || !Number.isSafeInteger(userId)) return 0;
+  let n = 0;
+  for (const c of changed) {
+    if (c.user_id !== userId) continue;
+    const id = notices.planOfNotice(c.notification_id);
+    if (!id || !policy.admin(userId)) continue;
+    try { reject(id, { userId }, 'notification'); n += 1; } catch (e) { if (!(e instanceof PlanApiError)) logger.warn({ err: e.message }, 'assistant plan: not rejected'); }
+  }
+  return n;
+}
+
+// ─── Lifecycle ──────────────────────────────────
+
+/** What nobody decided in time is over. */
+function tidy(now = Date.now()) {
+  for (const p of store.inState('open')) {
+    if (!over(p, now) || !store.move(p.id, 'open', 'expired', { ended_at: now })) continue;
+    store.setSteps(p.id, 'waiting', 'skipped');
+    notices.withdraw(p.id);
+    live.emit(p.id, 'ended');
+  }
+}
+
+function tick(now = Date.now()) {
+  tidy(now);
+  if (!settings.get().notify) return;
+  for (const p of store.inState('open')) if (p.notified_at == null && now - p.created_at >= WAIT_MS) { store.set(p.id, { notified_at: now }); notices.notice('assistant_plan_waiting', p); }
+}
+
+let timer = null;
+let pruned = 0;
+/** Server start: a plan that ran when the server ended is looked at, never continued. */
+function start() {
+  for (const p of store.inState('running')) { try { runner.settleInterrupted(p); } catch (e) { logger.error({ err: e.message, planId: p.id }, 'assistant plan: not settled after the restart'); } }
+  if (timer) return;
+  timer = setInterval(require('../../../utils/loopStall').task('assistant.plans', () => {
+    try { tick(); if (Date.now() - pruned > 3600000) { pruned = Date.now(); store.prune(); } } catch (e) { logger.warn({ err: e.message }, 'assistant plans: tick failed'); }
+  }), TICK_MS);
+  timer.unref();
+}
+function halt() { if (timer) clearInterval(timer); timer = null; }
+
+/**
+ * Restoring a backup (services/backup.js), inside its transaction. The emergency stop survives: only a person lifts it.
+ * const after = beforeRestore(); … ; after();
+ */
+function beforeRestore() {
+  const was = settings.stopped();
+  return () => {
+    if (was && !settings.stopped()) settings.setStopped(was);
+    for (const p of [...store.inState('open'), ...store.inState('running')]) {
+      if (!store.move(p.id, p.state, 'canceled', { phase: null, back_to: null, result_code: 'restored', ended_at: Date.now() })) continue;
+      store.setSteps(p.id, 'waiting', 'skipped');
+      // what a running step has done by now is not known any more
+      store.setSteps(p.id, 'running', 'attention');
+      live.emit(p.id, 'ended');
+    }
+    store.forgetNumbers();
+  };
+}
+
+module.exports = {
+  PlanError, PlanApiError, NAME: propose.NAME, tool: propose.tool, propose: propose.propose, forHistory: propose.forHistory, said: propose.said, accepted: propose.accepted, refused: propose.refused, sessionHash: store.sessionHash, admin: policy.admin, anyAdmin: () => ({ id: 0 }),
+  get, list, summary, approve, reject, stop, undo, renew, beginConfirm, beginResume, saveSettings, settingsView, stopAll, resume, cancelOpen, subscribe, onAck, start, halt, tick, beforeRestore, WAIT_MS,
+};

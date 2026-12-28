@@ -1048,6 +1048,8 @@ async function restoreBackup(backup) {
   let offsiteVia = [];
   try { offsiteVia = require('./offsite').viaSnapshot(db); } catch (err) { logger.warn({ err: err.message }, 'backup restore: off-site connections not noted'); }
   const restore = db.transaction(() => {
+    // Plans of the assistant: no open one survives, the emergency stop does (docs/feature-ki-assistent-plaene.md)
+    const settlePlans = require('./assistant/plans').beforeRestore();
     // Clear existing data in dependency order
     db.prepare('DELETE FROM route_peer_acl').run();
     db.prepare('DELETE FROM route_auth_otp').run();
@@ -1414,6 +1416,7 @@ async function restoreBackup(backup) {
     // Tables of the former built-in integrations (kept until imported into
     // their plugins): replaced only when the backup carries them.
     builtinRows = require('./builtinBackup').restoreAll(db, builtinIntegrations, { userIdByName });
+    settlePlans();
   });
 
   restore();

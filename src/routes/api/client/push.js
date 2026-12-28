@@ -246,6 +246,8 @@ router.post('/push/ack', (req, res) => {
     // a callback button of a plugin push: the plugin's hook, in the background
     // (once per push and button; its outcome never reaches the app)
     if (action && b.state === 'read' && changed.length) require('../../../services/plugins/notifyActions').onAck(changed, action);
+    // „Ablehnen“ on a waiting plan of the assistant (docs/feature-ki-assistent-plaene.md): rejecting is all it can do
+    if (action && b.state === 'read' && changed.length) require('../../../services/assistant/plans').onAck(changed, action, req.tokenUserId);
     // "Gesehen" on a Hausalarm push (docs/feature-wlan-guard.md): the alarm counts as seen in the portal
     if (action === 'ack' && b.state === 'read' && changed.length) require('../../../services/wlanGuard').onAck(changed, req.tokenUserId);
     res.json({ ok: true });

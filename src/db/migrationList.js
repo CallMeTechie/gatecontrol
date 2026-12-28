@@ -4802,6 +4802,95 @@ const migrations = [
       CREATE INDEX IF NOT EXISTS idx_assistant_runs_state ON assistant_runs(state);`,
     detect: (db) => tableExists(db, 'assistant_conversations') && tableExists(db, 'assistant_runs'),
   },
+  {
+    version: 178,
+    name: 'assistant_plans',
+    // KI-Assistent, step 2 (docs/feature-ki-assistent-plaene.md, services/assistant/plans/): plans that wait for a
+    // person. Apart from the conversation and without a link to the accounts: the proof outlives both. Left out of
+    // every backup. One plan runs at a time (the partial unique index).
+    //   assistant_plans.digest            what an approval is for (store.js digestOf)
+    //   assistant_plans.request_session   hash of the login it was asked for in: another one confirms again
+    //   assistant_plans.phase / back_to   a running plan applies or takes back; the state it returns to afterwards
+    //   assistant_plan_steps.stand        what the place looked like when the plan was made, compared before the step
+    //   assistant_plan_steps.left_state   how the step left it: taking back only while it still looks like that
+    //   assistant_plan_steps.counted_at   the service was called (daily limit)
+    sql: `
+      CREATE TABLE IF NOT EXISTS assistant_plans (
+        id TEXT PRIMARY KEY,
+        "trigger" TEXT NOT NULL DEFAULT 'chat',
+        state TEXT NOT NULL DEFAULT 'open',
+        phase TEXT,
+        back_to TEXT,
+        digest TEXT NOT NULL,
+        tainted INTEGER NOT NULL DEFAULT 0,
+        requested_by INTEGER,
+        requested_name TEXT,
+        request_session TEXT,
+        conversation_id TEXT,
+        run_id TEXT,
+        request_host TEXT,
+        approve_host TEXT,
+        decision TEXT,
+        decided_by INTEGER,
+        decided_name TEXT,
+        decided_at INTEGER,
+        decided_via TEXT,
+        approved_upto INTEGER NOT NULL DEFAULT 0,
+        stop_requested INTEGER NOT NULL DEFAULT 0,
+        undo_by INTEGER,
+        undo_name TEXT,
+        result_code TEXT,
+        replaced_by TEXT,
+        renewed_from TEXT,
+        renewed_as TEXT,
+        notified_at INTEGER,
+        created_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL,
+        started_at INTEGER,
+        ended_at INTEGER
+      );
+      CREATE INDEX IF NOT EXISTS idx_assistant_plans_state ON assistant_plans(state, created_at);
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_assistant_plans_one_running ON assistant_plans(state) WHERE state = 'running';
+      CREATE TABLE IF NOT EXISTS assistant_plan_steps (
+        plan_id TEXT NOT NULL REFERENCES assistant_plans(id) ON DELETE CASCADE,
+        n INTEGER NOT NULL,
+        action TEXT NOT NULL,
+        area TEXT NOT NULL,
+        risk TEXT NOT NULL,
+        reversible TEXT NOT NULL,
+        params TEXT NOT NULL,
+        stand TEXT NOT NULL,
+        texts TEXT NOT NULL,
+        state TEXT NOT NULL DEFAULT 'waiting',
+        code TEXT,
+        result TEXT,
+        applied TEXT,
+        left_state TEXT,
+        approved_name TEXT,
+        started_at INTEGER,
+        counted_at INTEGER,
+        ended_at INTEGER,
+        PRIMARY KEY (plan_id, n)
+      );
+      CREATE INDEX IF NOT EXISTS idx_assistant_plan_steps_counted ON assistant_plan_steps(counted_at);
+      CREATE TABLE IF NOT EXISTS assistant_plan_events (
+        plan_id TEXT NOT NULL REFERENCES assistant_plans(id) ON DELETE CASCADE,
+        seq INTEGER NOT NULL,
+        type TEXT NOT NULL,
+        n INTEGER,
+        at INTEGER NOT NULL,
+        PRIMARY KEY (plan_id, seq)
+      );
+      CREATE TABLE IF NOT EXISTS assistant_action_stats (
+        action TEXT PRIMARY KEY,
+        approved INTEGER NOT NULL DEFAULT 0,
+        rejected INTEGER NOT NULL DEFAULT 0,
+        done INTEGER NOT NULL DEFAULT 0,
+        failed INTEGER NOT NULL DEFAULT 0,
+        undone INTEGER NOT NULL DEFAULT 0
+      );`,
+    detect: (db) => tableExists(db, 'assistant_plans') && tableExists(db, 'assistant_plan_steps') && tableExists(db, 'assistant_plan_events') && tableExists(db, 'assistant_action_stats'),
+  },
 ];
 
 module.exports = { migrations };

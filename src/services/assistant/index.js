@@ -4,7 +4,8 @@
 // and looks up what is going on — it changes nothing. This file is the run:
 //
 //   trigger ('chat') → checks (switch, provider, limit, one run per person, questions per hour)
-//   → rounds: ask the provider, run the tools it wants (level 'read' only, at most MAX_STEPS)
+//   → rounds: ask the provider, run the tools it wants (level 'read' only, at most MAX_STEPS);
+//     propose_plan makes a plan for a person to approve and changes nothing (plans/, step 2)
 //   → the answer, checked (answer.js) → history (store.js), activity log, limit notice
 //
 // The run lives in the server: a closed connection or another page does not end
@@ -14,7 +15,7 @@
 // read failed / server_restarted.
 //
 // Prepared for later steps, not built here: other triggers, tools of other
-// levels with their own gate, plans and approvals. `trigger`, `tainted` (the run
+// levels with their own gate. `trigger`, `tainted` (the run
 // read text of others) and "on behalf of" in the activity log are kept already.
 
 const { getDb } = require('../../db/connection');
@@ -31,6 +32,7 @@ const targets = require('./targets');
 const prompt = require('./prompt');
 const answer = require('./answer');
 const { Redactor, cut, withoutSecrets } = require('./redact');
+const plans = require('./plans');
 
 const MAX_STEPS = 8;
 const QUESTION_MAX = 4000;
@@ -103,7 +105,7 @@ function runningOf(userId) {
 
 /**
  * Ask a question.
- * @param {{ trigger?: 'chat', userId, sid, lang, question, conversationId?, context?, retryOf? }} o
+ * @param {{ trigger?: 'chat', userId, sid, lang, question, conversationId?, context?, retryOf?, host? }} o  host: the address the person uses GateControl under
  * → { conversationId, runId }; the run goes on by itself.
  */
 async function ask(o) {
@@ -141,7 +143,7 @@ async function ask(o) {
     store.saveConversation(conversationId, { title: cut(data.original, 120), map: redactor.toJSON() });
     const run = {
       id, conversationId, userId: o.userId, sid: o.sid, trigger, lang: o.lang, ...choice, data, redactor, abort: new AbortController(), stop: null, listeners: new Set(),
-      startedAt: Date.now(), deadline: Date.now() + TIMES.runMs, lookups: 0, tainted: false, micro: 0, estimated: false, errorCode: null, state: 'running',
+      host: o.host || null, startedAt: Date.now(), deadline: Date.now() + TIMES.runMs, lookups: 0, tainted: false, micro: 0, estimated: false, errorCode: null, state: 'running',
     };
     run.ended = new Promise((resolve) => { run.resolve = resolve; });
     active.set(id, run);
@@ -156,7 +158,7 @@ async function ask(o) {
 }
 
 /** „Noch einmal versuchen“: the same question and page with the settings of now. */
-async function retry(userId, id, { sid, lang }) {
+async function retry(userId, id, { sid, lang, host }) {
   const row = store.run(userId, id);
   if (!row) throw new AssistantError('not_found');
   if (active.has(id) || !['failed', 'canceled'].includes(row.state)) throw new AssistantError('not_retryable');
@@ -164,7 +166,7 @@ async function retry(userId, id, { sid, lang }) {
   if (!data) throw new AssistantError('not_retryable');
   let context = data.context ? { page: data.context.page, ...(data.context.id != null ? { id: data.context.id } : {}) } : null;
   try { targets.context(context); } catch { context = null; } // the gateway is gone meanwhile
-  const r = await ask({ userId, sid, lang, question: data.original.slice(0, QUESTION_MAX), conversationId: row.conversation_id, context, retryOf: id });
+  const r = await ask({ userId, sid, lang, host, question: data.original.slice(0, QUESTION_MAX), conversationId: row.conversation_id, context, retryOf: id });
   data.retriedBy = r.runId;
   store.saveRun(id, fieldsOf(row), data);
   return r;
@@ -196,7 +198,7 @@ function history(run) {
     const a = answer.forHistory(d.answer);
     chars += d.question.length + a.length;
     if (chars > HISTORY_CHARS || !a) break;
-    out.unshift(['history_question', { role: 'user', text: d.example ? d.question : run.redactor.partAgain(d.question), fixed: d.example }], ['history_answer', { role: 'assistant', text: run.redactor.answerAgain(a, d.names) }]);
+    out.unshift(['history_question', { role: 'user', text: d.example ? d.question : run.redactor.partAgain(d.question), fixed: d.example }], ['history_answer', { role: 'assistant', text: run.redactor.answerAgain(a + plans.forHistory(d.proposed), d.names) }]);
   }
   return out;
 }
@@ -212,8 +214,9 @@ async function work(run) {
   try {
     emit(run, 'started');
     const s = settings.get();
-    const offered = tools.offered(s.areas);
-    const system = redactor.system(prompt.system({ lang: run.lang, maxSteps: MAX_STEPS }));
+    run.planTool = plans.tool(plans.admin(run.userId), run.trigger);
+    const offered = tools.offered(s.areas).concat(run.planTool || []);
+    const system = redactor.system(prompt.system({ lang: run.lang, maxSteps: MAX_STEPS, plans: !!run.planTool }));
     part(run, 'instructions', { text: system.text });
     part(run, 'tools', { text: toolsText(offered) });
     const messages = [];
@@ -265,7 +268,7 @@ async function work(run) {
   } finally { finish(run); }
 }
 
-const known = (name) => (tools.TOOLS.has(name) ? name : 'unknown');
+const known = (name) => (tools.TOOLS.has(name) || name === plans.NAME ? name : 'unknown');
 
 /** One request at the provider, noted with who got what up to where. */
 async function round(run, o) {
@@ -290,8 +293,52 @@ async function round(run, o) {
   }
 }
 
+/** What the person wrote in this conversation, this question first: where a new value in a plan comes from. */
+function wordsOf(run) {
+  const before = store.runsOf(run.conversationId).filter((r) => r.id !== run.id).reverse().map((r) => store.open(r.data_encrypted)).filter(Boolean);
+  return [run.data, ...before].map((d) => d.original || '');
+}
+
+/** propose_plan: a plan for a person to decide on. At most one per question; nothing is changed here. */
+async function propose(run, call) {
+  const started = Date.now();
+  const step = { n: run.data.steps.length + 1, tool: plans.NAME, label: { key: 'assistant.tool.propose_plan' }, state: 'running', foreignText: false, at: new Date().toISOString(), durationMs: null };
+  run.data.steps.push(step);
+  emit(run, 'step', { step: { ...step } });
+  let answer;
+  let error = false;
+  let late = false;
+  try {
+    if (run.data.proposed) throw new plans.PlanError('one_per_question');
+    const args = call.args;
+    const { plan } = await within(plans.propose({
+      args, redactor: run.redactor, lang: run.lang, readAreas: settings.get().areas, originals: wordsOf(run), page: run.data.context ? run.data.context.id : null, actor: plans.admin(run.userId), trigger: run.trigger,
+      // what an earlier question of the conversation read still speaks through its answer
+      tainted: run.tainted || store.runsOf(run.conversationId).some((r) => r.tainted === 1), conversationId: run.conversationId, runId: run.id, session: plans.sessionHash(run.sid), host: run.host,
+      // canceled or out of time meanwhile: then no plan turns up afterwards
+      over: () => late || !!stopReason(run),
+    }), TIMES.toolMs);
+    run.data.proposed = { id: plan.id, said: plans.said(args) };
+    step.state = 'ok';
+    step.planId = plan.id;
+    step.label = { key: 'assistant.step.propose_plan' };
+    answer = plans.accepted(plan);
+  } catch (e) {
+    late = true;
+    const mine = e instanceof plans.PlanError;
+    if (!mine) logger.warn({ err: e && e.message }, 'assistant: plan not made');
+    step.state = 'refused';
+    error = true;
+    answer = mine ? plans.refused(e) : prompt.REFUSED.failed;
+  }
+  step.durationMs = Date.now() - started;
+  emit(run, 'step', { step: { ...step } });
+  return { id: call.id, name: call.name, error, text: answer };
+}
+
 /** One tool call of the model → its result message. The server decides, the call only asks. */
 async function lookup(run, call) {
+  if (call.name === plans.NAME && run.planTool) return propose(run, call);
   const started = Date.now();
   const tool = tools.TOOLS.get(call.name);
   // until the result is there: the plain name of the tool (assistant.step.* needs its values, the gateway or the section)
@@ -435,7 +482,7 @@ function readerOf(conversationId, userId) {
 const labelText = (label, lang) => text.t(lang, label.key, label.params);
 
 function stepView(s, lang) {
-  return { n: s.n, tool: s.tool, label: labelText(s.label, lang), state: s.state, foreignText: !!s.foreignText, at: s.at, durationMs: s.durationMs };
+  return { n: s.n, tool: s.tool, label: labelText(s.label, lang), state: s.state, foreignText: !!s.foreignText, at: s.at, durationMs: s.durationMs, ...(s.planId ? { planId: s.planId } : {}) };
 }
 
 const RETRY = new Set(['canceled', 'session_ended', 'disabled', 'server_restarted', 'timeout', 'provider_unavailable', 'provider_rejected', 'refused', 'answer_empty', 'answer_cut', 'internal', 'no_private_route', 'model_gone', 'provider_auth', 'budget']);
@@ -464,7 +511,7 @@ function settleInterrupted(row) {
   for (const r of data.sent.requests) if (r.outcome === 'open') r.outcome = 'failed';
   const now = Date.now();
   data.events.push({ seq: data.events.length + 1, type: 'end', at: new Date(now).toISOString() });
-  const f = { ...fieldsOf(row), state: 'failed', errorCode: 'server_restarted', endedAt: now, lookups: data.steps.filter((s) => s.state === 'ok').length };
+  const f = { ...fieldsOf(row), state: 'failed', errorCode: 'server_restarted', endedAt: now, lookups: data.steps.filter((s) => s.state === 'ok' && s.tool !== plans.NAME).length };
   store.saveRun(row.id, f, data);
   logRun({ ...f, id: row.id, userId: row.user_id, trigger: row.trigger, provider: row.provider, model: row.model, effort: row.effort, tools: data.steps.filter((s) => s.state === 'ok').map((s) => s.tool) });
   return store.run(row.user_id, row.id);
@@ -484,6 +531,7 @@ function runView(row0, back, lang) {
     provider: row.provider, providerName: settings.NAMES[row.provider] || row.provider, model: row.model, effort: row.effort || null,
     lookups: f.lookups, changes: 0, maxSteps: MAX_STEPS, costCents: ai.chat.centsOf(f.micro), estimated: !!f.estimated,
     createdAt: new Date(row.created_at).toISOString(), endedAt: f.endedAt ? new Date(f.endedAt).toISOString() : null, error: errorView(f.errorCode, lang),
+    planId: data && data.proposed ? data.proposed.id : null,
   };
   // another server key: the entry stays in the list, its text cannot be read
   if (!data) return { ...base, question: '', context: null, steps: [], answer: null, lastSeq: 0, retryOf: null, retriedBy: null, unreadable: true };
@@ -562,7 +610,7 @@ function status(userId) {
   return {
     feature: { version: 1, stage: 1, maxSteps: MAX_STEPS, questionMaxChars: QUESTION_MAX },
     enabled: s.enabled && ai.enabled(), ready: !why, reason: why, provider: s.provider, providerName: s.provider ? settings.NAMES[s.provider] : null,
-    model: s.model, modelName: info ? info.name : s.model, effort: s.effort || (info ? info.effortDefault : null), budget: settings.budget(s), activeRunId: running ? running.id : null,
+    model: s.model, modelName: info ? info.name : s.model, effort: s.effort || (info ? info.effortDefault : null), budget: settings.budget(s), activeRunId: running ? running.id : null, plans: plans.summary(),
   };
 }
 
@@ -571,12 +619,14 @@ function pageState(userId) {
   let enabled = false;
   try { enabled = ai.enabled() && require('../settings').get(settings.K.enabled, '0') === '1'; } catch { enabled = false; }
   const run = enabled ? runningOf(userId) : null;
-  return { enabled, activeRunId: run ? run.id : null };
+  let open = null;
+  if (enabled) { try { const p = plans.summary(); open = p.enabled || p.open ? p.open : null; } catch { open = null; } }
+  return { enabled, activeRunId: run ? run.id : null, ...(open !== null ? { openPlans: open } : {}) };
 }
 
 async function saveSettings(b, opts) {
   const after = await settings.save(b, opts);
-  if (!after.enabled) haltAll('disabled');
+  if (!after.enabled) { haltAll('disabled'); plans.cancelOpen('disabled'); }
   prune();
   return after;
 }
@@ -593,6 +643,7 @@ function prune() {
 function start() {
   try { ai.chat.settleOpen(); } catch (e) { logger.warn({ err: e.message }, 'assistant: open requests not settled'); }
   for (const row of store.interrupted([...active.keys()])) settleInterrupted(row);
+  plans.start();
   prune();
   if (timer) return;
   timer = setInterval(require('../../utils/loopStall').task('assistant.prune', () => prune()), PRUNE_MS);
@@ -601,6 +652,7 @@ function start() {
 
 function stop() {
   haltAll('server_restarted');
+  plans.halt();
   if (timer) clearInterval(timer);
   if (watcher) clearInterval(watcher);
   timer = null;

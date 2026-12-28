@@ -9,6 +9,7 @@
  *   GET  /portal                 the portal (redesign "variant A": tabs)
  *   GET  /auto?t=<ticket>[&next=<tab>]  one-time login link of the apps
  *                                (next: portalTickets.portalNext, else /portal)
+ *   GET  /portal/plan/<id>       „Ansehen“ on a plan of the assistant: to the sign-in of the administration
  *   GET  /portal/who             "Wer bist du?" on a shared device
  *   POST /portal/who             pick a person + portal PIN
  *   POST /portal/switch          "Person wechseln" (shared device)
@@ -282,6 +283,15 @@ router.get('/auto', portalPageLimiter, enabled, portalIdentity, (req, res, next)
     logger.info({ userId: ticket.userId, peerId: ticket.peerId }, 'portal: signed in with the login link of the app');
     return toTarget();
   });
+});
+
+// „Ansehen“ on „Ein Plan wartet“ (docs/feature-ki-assistent-plaene.md): on to the sign-in of the administration, at its own
+// address (passkeys belong to it). A portal session counts for nothing there and nothing about the plan is said here.
+router.get('/portal/plan/:id', portalPageLimiter, (req, res) => {
+  noStore(res);
+  const m = /^plan_([0-9a-f]{24})$/.exec(String(req.params.id));
+  if (!m) return res.redirect('/portal');
+  return res.redirect(`${String(config.app.baseUrl).replace(/\/+$/, '')}/login?returnTo=${encodeURIComponent(`/approvals?plan=plan_${m[1]}`)}`);
 });
 
 // ─── "Wer bist du?" ────────────────────────────────────────────────────────

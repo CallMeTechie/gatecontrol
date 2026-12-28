@@ -750,6 +750,52 @@ async function sendChange(g, ch) {
   throw answerError(r);
 }
 
+/** May the channel be changed to this one now? Throws what channelChange() throws; changes nothing. → { ch, cur } */
+function checkChange(peerId, channel) {
+  const g = gatewayOf(peerId);
+  const tel = needCap(g, 'radio-channel');
+  const ch = checkChannel(channel, stackOf(g.id));
+  const lock = lockOf(g, tel);
+  if (lock) throw lockError(lock);
+  const t = hr().telemetryRadio(tel);
+  const cur = t && t.zigbee.channel;
+  if (cur === ch) throw RadioError('same', 'the network runs on this channel already');
+  return { ch, cur };
+}
+
+/** Audit entries of a change somebody asked for (the tab, a plan of the assistant): { user, ip }. */
+function auditChange(event, g, text, details, { user = null, ip = null } = {}) {
+  try {
+    require('./activity').log(event, text, { source: 'admin', ipAddress: ip, severity: 'info', details: { peer_id: g.id, ...(user ? { user } : {}), ...details } });
+  } catch { /* best-effort */ }
+}
+
+/** channelChange() with its entry in the activity log, a refused one included. */
+async function channelChangeLogged(peerId, body, who = {}) {
+  const g = gatewayOf(peerId);
+  const to = Number(body && body.channel);
+  let r;
+  try { r = await channelChange(g.id, body, { user: who.user || null }); } catch (e) {
+    if (e && (e.code === 'alarm_armed' || e.code === 'firmware_update' || e.code === 'not_running')) {
+      auditChange('gateway_zigbee_channel_locked', g, `Change of the Zigbee channel refused on gateway "${g.name}" (${e.code})`, { to: Number.isInteger(to) ? to : null, reason: e.code }, who);
+    }
+    throw e;
+  }
+  const night = r.job && r.job.state === 'scheduled';
+  auditChange('gateway_zigbee_channel_change', g, night
+    ? `Change of the Zigbee channel to ${to} planned for ${r.job.at} on gateway "${g.name}"`
+    : `Change of the Zigbee channel to ${to} started on gateway "${g.name}"`, { to, from: r.job ? r.job.from : null, planned: night, ...(night ? { at: r.job.at } : {}) }, who);
+  return r;
+}
+
+/** channelCancel() with its entry in the activity log. */
+function channelCancelLogged(peerId, who = {}) {
+  const g = gatewayOf(peerId);
+  const r = channelCancel(g.id);
+  auditChange('gateway_zigbee_channel_cancel', g, `Planned change of the Zigbee channel to ${r.job.to} cancelled on gateway "${g.name}"`, { to: r.job.to }, who);
+  return r;
+}
+
 /**
  * „Wechsel planen“: { channel, at: 'now' | 'night', confirm: true } — now to the gateway, night here until 03:00.
  * Locked while the home alarm is armed, the firmware is updated or deCONZ is not running.
@@ -757,17 +803,12 @@ async function sendChange(g, ch) {
 async function channelChange(peerId, body, { user = null } = {}) {
   const b = body && typeof body === 'object' ? body : {};
   const g = gatewayOf(peerId);
-  const tel = needCap(g, 'radio-channel');
-  const stack = stackOf(g.id);
-  const ch = checkChannel(b.channel, stack);
+  needCap(g, 'radio-channel');
+  const ch = checkChannel(b.channel, stackOf(g.id));
   const at = b.at === 'night' ? 'night' : (b.at == null || b.at === 'now' ? 'now' : null);
   if (!at) throw RadioError('invalid', "at: 'now' or 'night'");
   if (b.confirm !== true) throw RadioError('invalid', 'confirm: true (some devices may need to be paired again)');
-  const lock = lockOf(g, tel);
-  if (lock) throw lockError(lock);
-  const t = hr().telemetryRadio(tel);
-  const cur = t && t.zigbee.channel;
-  if (cur === ch) throw RadioError('same', 'the network runs on this channel already');
+  const { cur } = checkChange(g.id, ch);
   if (at === 'night') {
     const when = nextNight();
     writeJson(planKey(g.id), { to: ch, from: cur || null, at: when, by: typeof user === 'string' ? user.slice(0, 64) : null, createdAt: Date.now() });
@@ -1036,7 +1077,7 @@ module.exports = {
   cleanDiag, cleanFinding, cleanDevice, cleanWifi, cleanPlan, cleanJob, cleanNetmap, cleanEvent, cleanSummary, macOf, grade,
   diagSupported, channelSupported, netmapSupported, viewPart, serverFindings, pluginInfo, roomCheck, upWhileDown,
   diagnosis, lastDiagnosis, wifi, events, netmapStart, netmapResult,
-  channelPlan, channelChange, channelCancel, channelStatus, planned, nextNight, lockOf,
+  channelPlan, channelChange, channelCancel, channelStatus, checkChange, channelChangeLogged, channelCancelLogged, planned, nextNight, lockOf,
   noticeFromDiag, noticeFromJob, runPlanned, pollOne, tick,
   _lastPoll: lastPoll, _hookMs: null,
 };

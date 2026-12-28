@@ -89,6 +89,8 @@ const ROUTE_FOR_EVENT = {
 };
 const ALARM_EVENTS = new Set(['gateway_state', 'route_state', 'resources', 'ups_state', 'dns_filter']);
 
+const PLAN_ID_RE = /^plan_[0-9a-f]{24}$/;
+
 function num(v) {
   const n = Number(v);
   return Number.isSafeInteger(n) && n > 0 ? n : null;
@@ -142,6 +144,8 @@ function coreContext(type, details) {
   else if (type === 'zigbee_router_flaky' && peerId) collapseKey = `zigbee-flaky:${peerId}`;
   else if ((type === 'zigbee_deconz_restarted' || type === 'zigbee_undervoltage') && peerId) collapseKey = `zigbee-${type === 'zigbee_undervoltage' ? 'power' : 'deconz'}:${peerId}`;
   else if (type.startsWith('zigbee_channel_') && peerId) collapseKey = `zigbee-channel:${peerId}`;
+  // plans of the assistant: one notice per plan, taken back when somebody decided
+  else if (type.startsWith('assistant_plan_') && PLAN_ID_RE.test(String(d.planId || ''))) collapseKey = `assistant-plan:${d.planId}`;
   else if (type.startsWith('dhcp_') && peerId) collapseKey = `dhcp-${/^[a-z]{1,10}$/.test(String(d.dhcpKey || '')) ? d.dhcpKey : 'state'}:${peerId}`;
   return { peerId, name: name ? sanitize.line(name, 80) : null, collapseKey };
 }
@@ -295,6 +299,11 @@ function zigbeeValues(d) {
 function coreBody(lang, type, details, ctx) {
   const d = details && typeof details === 'object' ? details : {};
   const base = `push.body.${type}`;
+  if (type.startsWith('assistant_plan_')) {
+    // numbers only: a locked phone shows this text
+    const one = num(d.steps) === 1 && text.has(lang, `${base}_one`) ? '_one' : '';
+    return text.has(lang, base) ? text.t(lang, base + one, { count: String(num(d.steps) || 0), risk: text.t(lang, `push.plan.risk_${d.risk === 'medium' ? 'medium' : 'low'}`) }) : null;
+  }
   if (!type.startsWith('zigbee_')) return text.has(lang, base) ? text.t(lang, base) : null;
   const z = zigbeeValues(d);
   const dash = '–';
@@ -332,6 +341,14 @@ function coreData(lang, eventId, alarm, facts = null) {
   return sanitize.data(data).data;
 }
 
+/** „Ein Plan wartet“: look at it in the browser or reject it. Approving is never a button (docs/feature-ki-assistent-plaene.md). */
+function planData(lang, planId) {
+  return sanitize.data({ route: 'inbox', actions: [
+    { id: 'plan_view', label: text.t(lang, 'push.action.plan_view'), type: 'open_portal', target: `/portal/plan/${planId}` },
+    { id: 'assistant_plan_reject', label: text.t(lang, 'push.action.plan_reject'), type: 'callback' },
+  ] }, { core: true }).data;
+}
+
 /**
  * Hook of activity.log(): a catalogue event becomes a notification when its
  * rule is enabled with the app channel. Returns { id, devices, held } or null.
@@ -357,7 +374,8 @@ function emitActivity(type, message, opts = {}) {
   if (rules.RECOVERY_TYPES.has(type)) return recover({ type, ev, rule, ctx, lang, title, body });
   return publish({
     eventId: ev.eventId, eventType: type, topic: ev.topic, source: 'system', priority: rule.priority,
-    title, body, data: coreData(lang, ev.eventId, ALARM_EVENTS.has(ev.eventId), coreFacts(lang, type, opts.details, ctx)), collapseKey: ctx.collapseKey,
+    title, body, collapseKey: ctx.collapseKey,
+    data: type === 'assistant_plan_waiting' && ctx.collapseKey ? planData(lang, opts.details.planId) : coreData(lang, ev.eventId, ALARM_EVENTS.has(ev.eventId), coreFacts(lang, type, opts.details, ctx)),
     target: { recipients: rule.recipients },
   }, { rule, route: { recipients: rule.recipients, peerId: ctx.peerId }, emitKey: type });
 }

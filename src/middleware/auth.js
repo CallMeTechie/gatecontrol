@@ -159,6 +159,14 @@ function safeGatewayLink(v) {
   return m ? `/gateways#gw/${Number(m[1])}/radio/smarthome` : null;
 }
 
+// „Ansehen“ on a plan of the assistant that waits (docs/feature-ki-assistent-plaene.md): the page „Freigaben“ with
+// that plan. Rebuilt from the id; anything else → null.
+const PLAN_LINK_RE = /^\/approvals\?plan=plan_([0-9a-f]{24})$/;
+function safePlanLink(v) {
+  const m = typeof v === 'string' ? PLAN_LINK_RE.exec(v) : null;
+  return m ? `/approvals?plan=plan_${m[1]}` : null;
+}
+
 // Paths below /api/v1 that a session WITHOUT the admin role may still use:
 // its own profile, password, language, 2FA and portal PIN, the session probe
 // and the own devices (/api/v1/me/*, always scoped to the session's own
@@ -220,7 +228,8 @@ function requireAdminSession(req, res, next) {
 
 function guestOnly(req, res, next) {
   if (req.session && req.session.userId) {
-    return res.redirect(safeReturnTo(req.query && req.query.returnTo) || '/');
+    const returnTo = req.query && req.query.returnTo;
+    return res.redirect(safeReturnTo(returnTo) || safePlanLink(returnTo) || '/');
   }
   return next();
 }
@@ -233,4 +242,4 @@ function homeFor(user) {
   return user && user.role === 'admin' ? '/dashboard' : '/profile';
 }
 
-module.exports = { requireAuth, requireAdmin, requireAdminSession, guestOnly, safeReturnTo, safeGatewayLink, SELF_SERVICE_PATHS, extractToken, isAdminSession, sessionAllowed, homeFor };
+module.exports = { requireAuth, requireAdmin, requireAdminSession, guestOnly, safeReturnTo, safeGatewayLink, safePlanLink, SELF_SERVICE_PATHS, extractToken, isAdminSession, sessionAllowed, homeFor };

@@ -39,15 +39,18 @@ function log(eventType, message, options = {}) {
     severity: 'info',
     ...options,
   };
+  // a step of an approved plan (docs/feature-ki-assistent-plaene.md "Protokoll"): the assistant acts, not the
+  // person — only in the log; notifications, webhooks and mails get the message as it is
+  const actor = require('../utils/actor').current();
 
   const info = db.prepare(`
     INSERT INTO activity_log (event_type, message, details, source, ip_address, severity)
     VALUES (?, ?, ?, ?, ?, ?)
   `).run(
     eventType,
-    message,
-    details ? JSON.stringify(details) : null,
-    source,
+    actor ? `${message} (AI assistant, approved by ${actor.approvedBy})` : message,
+    actor ? JSON.stringify({ ...details, actor: 'assistant', approvedBy: actor.approvedBy, planId: actor.planId, planStep: actor.planStep }) : (details ? JSON.stringify(details) : null),
+    actor ? 'assistant' : source,
     sanitizeIp(ipAddress),
     severity
   );
