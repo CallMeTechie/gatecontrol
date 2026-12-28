@@ -95,10 +95,12 @@ function create({ emit, json, now }) {
     [...p.listeners].forEach((w) => w(e));
     if (type !== 'step') emit({ id: p.v.id, state: p.v.state });
   }
-  const RESULT = { done: X`Alles erledigt und geprüft.`, partly: X`Der freigegebene Teil ist erledigt und geprüft.`, undone: X`Rückgängig gemacht und geprüft.`, failed: X`Ein Schritt hat nicht geklappt.`, stopped: X`Abgebrochen durch den Not-Aus.` };
+  const RESULT = { done: X`Alles erledigt und geprüft.`, partly: X`Der freigegebene Teil ist erledigt und geprüft.`, undone: X`Rückgängig gemacht und geprüft.`, failed: X`Ein Schritt hat nicht geklappt.`, stopped: X`Abgebrochen durch den Not-Aus.`, rejected: X`Abgelehnt. Es wurde nichts geändert.`, replaced: X`Ein neuer Plan hat diesen ersetzt. Es wurde nichts geändert.`, expired: X`Abgelaufen. Niemand hat entschieden, es wurde nichts geändert.` };
   function end(p, state, code, text, help) {
     clearTimeout(p.timer);
-    Object.assign(p.v, { state, phase: null, endedAt: now(), stopRequested: false, result: code ? { code, title: RESULT[code], text: text || null, help: help || null } : null });
+    code = code || state; // as the server: the state itself
+    if (state !== 'done') p.v.steps.filter((x) => x.state === 'waiting').forEach((x) => { x.state = 'skipped'; });
+    Object.assign(p.v, { state, phase: null, endedAt: now(), stopRequested: false, result: { code, title: RESULT[code], text: text || null, help: help || null } });
     push(p, 'ended');
     p.listeners.clear();
   }

@@ -302,10 +302,8 @@
   }
 
   function warnNode(w) {
-    return el('li', { class: 'apl-warn', 'data-code': String(w.code || '') }, [
-      w.code === 'assistant_value' ? el('b', { text: t('assistant.ui.plan.from_ai') + ' ' }) : null,
-      el('span', {}, rich(w)),
-    ]);
+    // a value of the assistant (`assistant_value`) says so in its own words and gets a stripe (app.css)
+    return el('li', { class: 'apl-warn', 'data-code': String(w.code || '') }, rich(w));
   }
   function detailNodes(s) {
     const vn = [['before', s.before, t('assistant.ui.plan.before')], ['after', s.after, t('assistant.ui.plan.after')]].filter((x) => some(x[1]))
@@ -356,7 +354,7 @@
   function endNodes(p, opts) {
     const r = p.result || {};
     const by = decided(p);
-    const text = some(r.text) ? r.text : (ENDED_TEXT[p.state] ? own(ENDED_TEXT[p.state]) : null);
+    const text = some(r.text) ? r.text : (!some(r.title) && ENDED_TEXT[p.state] ? own(ENDED_TEXT[p.state]) : null);
     const next = p.replacedBy || (opts.chain ? null : p.renewedAs);
     return [
       el('div', { class: 'apl-note', 'data-tone': NOTE_TONE[r.code] || '', 'data-end': r.code || p.state }, [

@@ -104,8 +104,8 @@ approve it, then your **server** carries it out. The AI takes no part in that.
 ### Reading and approving a plan
 
 Every step shows **Before**, **After** and the risk. Names and addresses have a
-border, so that a device name never looks like a sentence of the plan. Where it
-says **“Suggested by the AI”**, the value comes from the AI and not from you.
+border, so that a device name never looks like a sentence of the plan. If the
+assistant suggested a value itself, for example a name, the step says so.
 
 The buttons are below the last step:
 

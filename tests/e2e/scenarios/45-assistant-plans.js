@@ -191,7 +191,7 @@ module.exports = (ctx) => {
         // ── A hostile plan stays text ──
         await page.click('#as-new');
         await propose('hostile');
-        const evil = await page.evaluate(() => { const c = document.querySelector('#as-log .apl'); const v = c.querySelector('.apl-t .apl-v'); const l = document.getElementById('as-log'); return { hacked: !!window.__hacked, el: c.querySelectorAll('img, script, iframe').length, text: v.childNodes.length === 1 && v.firstChild.nodeType === 3 && v.textContent.includes('<script>'), ai: /Vorschlag der KI/.test(c.textContent), wide: l.scrollWidth - l.clientWidth }; });
+        const evil = await page.evaluate(() => { const c = document.querySelector('#as-log .apl'); const v = c.querySelector('.apl-t .apl-v'); const l = document.getElementById('as-log'); return { hacked: !!window.__hacked, el: c.querySelectorAll('img, script, iframe').length, text: v.childNodes.length === 1 && v.firstChild.nodeType === 3 && v.textContent.includes('<script>'), ai: /hat der Assistent vorgeschlagen/.test(c.querySelector('[data-code="assistant_value"]').textContent), wide: l.scrollWidth - l.clientWidth }; });
         step('plans: a device name with HTML is one text node, set apart; values of the AI are marked; long words wrap', !evil.hacked && evil.el === 0 && evil.text && evil.ai && evil.wide <= 0, JSON.stringify(evil));
         await press(page, 'reject');
         await planState(page, 'rejected');

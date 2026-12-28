@@ -109,8 +109,9 @@ steht **„Freigaben“**.
 ### Einen Plan lesen und freigeben
 
 Jeder Schritt zeigt **Vorher**, **Nachher** und das Risiko. Namen und Adressen
-sind umrandet, damit ein Gerätename nie wie ein Satz des Plans aussieht. Steht
-**„Vorschlag der KI“** dabei, stammt dieser Wert von ihr und nicht von dir.
+sind umrandet, damit ein Gerätename nie wie ein Satz des Plans aussieht. Hat der
+Assistent einen Wert selbst vorgeschlagen, zum Beispiel einen Namen, steht das
+beim Schritt.
 
 Die Knöpfe stehen unter dem letzten Schritt:
 
