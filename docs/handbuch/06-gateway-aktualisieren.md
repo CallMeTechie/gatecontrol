@@ -45,6 +45,39 @@ veraltet“, siehe [Kapitel 4](04-edge-und-smart-home.md#edge-container-veraltet
 Die aktuelle gibt es unter „Mehr“ → „update.sh herunterladen“; sie ersetzt die
 alte im Ordner der `docker-compose.yml` (danach `chmod +x update.sh`).
 
+### Wenn ein Update scheitert
+
+Dann läuft das Gateway mit der vorigen Version weiter. In seiner Ansicht steht
+oben „Update auf … gescheitert“ mit dem Grund, dem Protokoll zum Ansehen und
+Kopieren und „Erneut versuchen“. Schlüssel und Kennwörter sind im Protokoll
+geschwärzt.
+
+Das ausführliche Protokoll der neuen Version schreibt die `update.sh` ab
+Gateway 1.67.6. Auf dem Gerät kommt sie so an:
+
+- **Raspberry-Pi-Image:** von selbst mit dem nächsten gelungenen Update, bei
+  Images vor 1.64.0 erst nach dem einmaligen Nachrüsten aus 6.5.
+- **Synology und Linux:** **einmal von Hand.** Das Auto-Update tauscht nur das
+  Image aus, nie die `update.sh`. Ohne diesen Schritt gehen Updates weiter wie
+  bisher, der Grund ist dann aber oft nur ungefähr bekannt.
+
+So tauschst du sie aus, während gerade kein Update läuft:
+
+1. In der Ansicht des Gateways „Mehr“ → „update.sh herunterladen“.
+2. Die Datei in den Ordner der `docker-compose.yml` legen und die alte
+   ersetzen. Synology: in der File Station, meist `docker/gatecontrol-gateway`.
+3. Linux: `chmod +x update.sh` in diesem Ordner ausführen. Synology: nicht
+   nötig, wenn im Befehl der Aufgabe `bash` vor dem Pfad steht (so wie in
+   [Kapitel 3.2](03-gateway-einrichten.md#32-synology-nas)); sonst dort ergänzen.
+
+Sonst bleibt alles, wie es ist, auch die Cron-Zeile und die
+`docker-compose.yml`. Das Gateway startet dabei nicht neu.
+
+Voraussetzung ist wie bisher, dass das Gerät `docker compose` kennt (mit
+Leerzeichen; auf der Synology bringt es der Container Manager mit). Prüfen:
+`sudo docker compose version`. Kennt es nur das ältere `docker-compose`, kann
+die `update.sh` nichts aktualisieren.
+
 **Prüfen:** Nach einigen Minuten zeigt die Karte die neue Version.
 
 ## 6.2 Warum die Compose-Datei extra dran ist
