@@ -4824,6 +4824,15 @@ const migrations = [
       ALTER TABLE plugin_media_changes ADD COLUMN lost INTEGER NOT NULL DEFAULT 0;`,
     detect: (db) => hasColumn(db, 'storage_targets', 'retired_at') && hasColumn(db, 'plugin_media_changes', 'lost'),
   },
+  {
+    version: 178,
+    name: 'gateway_update_failure',
+    // Why the last self-update of a gateway failed, with its log (services/gatewayUpdateReport.js), JSON
+    sql: `
+      ALTER TABLE gateway_meta ADD COLUMN update_failure TEXT;
+    `,
+    detect: (db) => hasColumn(db, 'gateway_meta', 'update_failure'),
+  },
 ];
 
 module.exports = { migrations };

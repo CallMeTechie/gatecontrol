@@ -308,6 +308,27 @@ router.post('/going-down', express.json({ limit: '1kb' }), (req, res) => {
   res.status(200).json({ ok: true, reason: r.reason });
 });
 
+/**
+ * POST /api/v1/gateway/update-report — why a self-update failed, with a redacted log
+ * (services/gatewayUpdateReport.js). Gateways before it simply never call it.
+ */
+router.post('/update-report', express.json({ limit: '64kb' }), (req, res) => {
+  const peerId = req.gateway.peer_id;
+  try {
+    const r = require('../../services/gatewayUpdateReport').ingest(peerId, req.body);
+    if (r.accepted) {
+      try { require('../../services/gatewayLiveState').publishChanges([peerId]); } catch (err) {
+        logger.debug({ err: err.message, peerId }, 'gateway live state publish failed');
+      }
+    }
+    return res.status(200).json({ ok: true, accepted: r.accepted });
+  } catch (err) {
+    if (err && err.code === 'invalid') return res.status(400).json({ ok: false, error: err.message });
+    logger.error({ err: err.message, peerId }, 'gateway update report failed');
+    return res.status(500).json({ ok: false, error: 'internal' });
+  }
+});
+
 /** POST /api/v1/gateway/discovery — LAN-scan results stream from the gateway. */
 router.post('/discovery', express.json({ limit: '512kb' }), (req, res) => {
   const peerId = req.gateway.peer_id;

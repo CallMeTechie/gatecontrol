@@ -63,7 +63,7 @@ router.get('/', (req, res) => {
              (p.preshared_key_encrypted IS NOT NULL AND p.preshared_key_encrypted != '') AS has_psk,
              COALESCE(p.keys_rotated_at, p.created_at) AS keys_created_at, p.keys_rotated_at,
              gm.api_port, gm.last_seen_at, gm.last_health,
-             gm.update_request_id, gm.update_requested_at, gm.update_target_version,
+             gm.update_request_id, gm.update_requested_at, gm.update_target_version, gm.update_failure,
              gm.platform, gm.created_at, gm.first_seen_at,
              gm.kind, gm.managed_by, gm.external_ref, gm.transport, gm.endpoint_host, gm.endpoint_port, gm.local_address
       FROM peers p
@@ -154,6 +154,8 @@ router.get('/', (req, res) => {
         update_state: _ust.state,
         update_target_version: row.update_target_version || null,
         update_requested_at: row.update_requested_at || null,
+        // why the last update failed (reason, versions; the log on its own) — until it is retried or dismissed
+        update_failure: require('../../services/gatewayUpdateReport').summary(row.update_failure, _ust.state),
         // Gateway assistant: platform + "wartet auf ersten Start" until the
         // first heartbeat / WireGuard handshake.
         platform: row.platform || null,
@@ -359,6 +361,19 @@ router.post('/:id/update', async (req, res) => {
     `Gateway ${id} update requested (target ${target || 'latest'})`,
     { source: 'admin', severity: 'info', details: { peer_id: id, target, request_id: requestId } });
   res.json({ ok: true, queued: true });
+});
+
+// The log of a failed update, and "Verwerfen" (services/gatewayUpdateReport.js). The log is redacted.
+router.get('/:id/update-failure', (req, res) => {
+  const log = require('../../services/gatewayUpdateReport').logOf(Number(req.params.id));
+  if (log === null) return res.status(404).json({ ok: false, error: 'not_found' });
+  res.json({ ok: true, log });
+});
+router.delete('/:id/update-failure', (req, res) => {
+  const id = Number(req.params.id);
+  require('../../services/gatewayUpdateReport').clear(id);
+  require('../../services/gateways')._clearUpdateTracking(id);
+  res.json({ ok: true });
 });
 
 // Read a gateway's reported LAN subnets + capability flag from last_health.

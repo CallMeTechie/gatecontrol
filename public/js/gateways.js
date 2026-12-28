@@ -496,13 +496,14 @@
     D.prompt({ title: label, value: line, maxLength: 4000, trim: false, okLabel: 'OK' });
   }
   // "Befehl kopieren": the clipboard, else a hidden textarea, else a dialog with the text (copy by hand)
-  function copyCommandBtn(text, id) {
-    var b = el('button', 'btn btn-ghost btn-sm', T('gwp.copy_cmd', 'Befehl kopieren'));
+  function copyCommandBtn(text, id, label) {
+    label = label || T('gwp.copy_cmd', 'Befehl kopieren');
+    var b = el('button', 'btn btn-ghost btn-sm', label);
     b.type = 'button'; if (id) b.id = id; b.disabled = !text;
     b.addEventListener('click', function () {
       function done() {
         b.textContent = T('gwp.copied', 'Kopiert');
-        setTimeout(function () { b.textContent = T('gwp.copy_cmd', 'Befehl kopieren'); }, 1600);
+        setTimeout(function () { b.textContent = label; }, 1600);
       }
       function fallback() {
         var ta = document.createElement('textarea');
@@ -518,8 +519,73 @@
     });
     return b;
   }
+  // "Update auf X gescheitert, zurück auf Y": reason, log, "Erneut versuchen" (services/gatewayUpdateReport.js).
+  // The log is loaded when it is opened; open state and text survive the redraw of every poll.
+  var upfLogs = {};
+  function updateFailureCard(g) {
+    var f = g.update_failure;
+    if (!f || g.update_state === 'updating') return null;
+    var key = g.peer_id + ':' + (f.at || 0);
+    var st = upfLogs[key] || (upfLogs[key] = { open: false, text: null, error: false });
+    var title = f.target && f.running ? TT(f.rolled_back === false || f.reason === 'not_changed' ? 'gwp.upf.title_stay' : 'gwp.upf.title_back', { target: f.target, running: f.running }) : T('gwp.upf.title');
+    var c = cardFrame(title, null, 'update-failure', 'gwo-upf');
+    var ban = el('div', 'gwo-banner gwo-banner-bad');
+    var U = UI(); if (U) ban.appendChild(U.icon('warn', 20));
+    ban.appendChild(el('strong', null, T('gwp.upf.reason.' + f.reason, T('gwp.upf.reason.unknown'))));
+    c.body.appendChild(ban);
+    var facts = [];
+    if (f.at) facts.push(agoT(f.at));
+    if (f.exit_code) facts.push(TT('gwp.upf.exit', { code: f.exit_code }));
+    if (facts.length) c.body.appendChild(el('p', 'gwe-d', facts.join(' · ')));
+    var acts = el('div', 'gwe-actions');
+    if (g.update_available) {
+      var again = el('button', 'btn btn-primary btn-sm', T('gwp.upf.retry')); again.type = 'button';
+      again.dataset.act = 'update'; again.dataset.id = g.peer_id; again.dataset.fk = 'gw-upf-retry';
+      acts.appendChild(again);
+    }
+    if (f.has_log) {
+      var d = el('details', 'gwo-tech gwo-upf-log'); d.open = st.open;
+      var sum = el('summary', null, T('gwp.upf.log')); sum.dataset.fk = 'gw-upf-log'; d.appendChild(sum);
+      var box = el('div', 'gwo-tech-b'); d.appendChild(box);
+      var draw = function () {
+        box.replaceChildren();
+        if (st.text === null) { box.appendChild(el('p', 'gwe-d', T(st.error ? 'gwp.upf.log_error' : 'gwp.upf.log_loading'))); return; }
+        var pre = el('pre', null, st.text); pre.tabIndex = 0; pre.dataset.fk = 'gw-upf-pre';
+        box.appendChild(copyCommandBtn(st.text, 'gw-upf-copy', T('gwp.upf.copy')));
+        box.appendChild(pre);
+      };
+      d.addEventListener('toggle', function () {
+        st.open = d.open;
+        if (!d.open || st.text !== null || st.loading) return;
+        st.loading = true; st.error = false; draw();
+        fetch('/api/v1/gateways/' + encodeURIComponent(g.peer_id) + '/update-failure', { credentials: 'same-origin' })
+          .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+          .then(function (j) { st.text = String(j.log || ''); }, function () { st.error = true; })
+          .then(function () {
+            st.loading = false; draw();
+            // a poll may have redrawn the card meanwhile: show the text there too
+            if (!st.error && !box.isConnected && openId === String(g.peer_id)) load();
+          });
+      });
+      draw();
+      c.body.appendChild(d);
+    } else {
+      c.body.appendChild(el('p', 'gwe-d', T('gwp.upf.no_log')));
+    }
+    var x = el('button', 'btn btn-ghost btn-sm', T('gwp.upf.dismiss')); x.type = 'button'; x.dataset.fk = 'gw-upf-dismiss';
+    x.addEventListener('click', function () {
+      x.disabled = true;
+      fetch('/api/v1/gateways/' + encodeURIComponent(g.peer_id) + '/update-failure', { method: 'DELETE', credentials: 'same-origin', headers: { 'X-CSRF-Token': csrf } })
+        .then(function () { load(); }, function () { x.disabled = false; });
+    });
+    acts.appendChild(x);
+    c.body.appendChild(acts);
+    return c.card;
+  }
   // The tab "Übersicht": Zustand · Pool · Funktionen, then Gerät & Software · Auslastung, then the routes.
   function overview(panel, g) {
+    var failed = updateFailureCard(g);
+    if (failed) panel.appendChild(failed);
     var top = el('div', 'gwo-top');
     top.appendChild(stateCard(g));
     if (P) top.appendChild(P.poolCard(g));
