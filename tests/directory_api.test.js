@@ -145,6 +145,32 @@ describe('CRUD, test, groups, sync, runs, conflicts', () => {
     } finally { fake.failWith = null; }
   });
 
+  it('the stored password never goes to another address: test and change ask for it again', async () => {
+    const adapters = require('../src/services/directory/adapters');
+    const store = require('../src/services/directory/store');
+    const sent = [];
+    const draft = adapters.adapterForDraft;
+    adapters.adapterForDraft = (row, secret) => { sent.push([row.config.host, secret]); return draft(row, secret); };
+    try {
+      const cfg = store.load(id).config;
+      const probe = (config, more = {}) => api('post', '/api/v1/directories/test').send({ id, config, ...more });
+      for (const c of [{ host: 'other.example.com' }, { port: 1636 }, { security: 'starttls' }, { tlsServerName: 'other.example.com' }, { bindDn: 'CN=other,DC=corp,DC=local' }]) {
+        const r = await probe(c);
+        assert.deepEqual([r.status, r.body.code, r.body.field], [400, 'SECRET_AGAIN', 'secret'], JSON.stringify(c));
+        const p = await api('patch', `/api/v1/directories/${id}`).send({ config: c, secret: '', confirm: { password: 'TestPass123!' } });
+        assert.deepEqual([p.status, p.body.code], [400, 'SECRET_AGAIN'], JSON.stringify(c));
+      }
+      // the mask of the form is no password either
+      assert.equal((await probe({ host: 'other.example.com' }, { secret: '••••••••' })).body.code, 'SECRET_AGAIN');
+      assert.deepEqual(sent, []);
+      assert.deepEqual(store.load(id).config, cfg);
+      // the same address (also as the form sends it, in full), another base DN: the stored one
+      await probe({ ...cfg, port: '', userBaseDn: 'OU=Neu,' + cfg.baseDn }).expect(200);
+      await probe({ host: 'other.example.com' }, { secret: 'typed' }).expect(200);
+      assert.deepEqual(sent, [[cfg.host, 'Svc!Secret99'], ['other.example.com', 'typed']]);
+    } finally { adapters.adapterForDraft = draft; }
+  });
+
   it('searches directory groups and saves the selection', async () => {
     const s = await api('get', `/api/v1/directories/${id}/groups?q=buch`).expect(200);
     assert.deepEqual(s.body.groups.map((g) => g.name), ['Buchhaltung']);

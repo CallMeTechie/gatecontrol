@@ -432,7 +432,7 @@ Das Archiv ist self-contained und kann die komplette Installation wiederherstell
 
 ### In-UI-Backup
 
-Einstellungen → Backups → **Konfiguration herunterladen**. Liefert eine portable JSON-Datei mit Peers, Routen, Route-Auth-Configs, ACL-Regeln, Settings, Webhooks und verschlüsselten Keys. Wiederherstellen unter Einstellungen → **Gefahrenzone** — funktioniert über Instanzen hinweg, solange der Encryption-Key identisch ist (oder dieselbe Instanz ist).
+Einstellungen → Backups → **Konfiguration herunterladen**. Liefert eine portable JSON-Datei mit Peers, Routen, Route-Auth-Configs, ACL-Regeln, Settings, Webhooks und verschlüsselten Keys. Die Sicherung enthält alle Konten, darum fragt GateControl vor jedem Herunterladen „Bist du es?“ (Passkey bzw. 2FA-Code, ohne beides das Passwort). Wiederherstellen unter Einstellungen → **Gefahrenzone** — funktioniert über Instanzen hinweg, solange der Encryption-Key identisch ist (oder dieselbe Instanz ist).
 
 Das In-UI-Backup enthält **keine** Caddy-Zertifikate — die werden nach Restore automatisch neu ausgestellt.
 

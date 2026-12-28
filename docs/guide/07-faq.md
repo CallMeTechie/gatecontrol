@@ -381,7 +381,8 @@ GateControl has three kinds of backup. You find them all under “Settings” �
   Then the list says “⚠ Not complete: …” with the plugin's name, and the
   dashboard shows an entry under “Problems”. Delete what you no longer need
   in the plugin and make the backup again. Until then, download the last
-  complete backup (without ⚠) and keep it.
+  complete backup (without ⚠) and keep it. Before the download you confirm with
+  your passkey or 2FA code, without either with your password.
 
 **Check:** under “Local backup files” the newest backup has no ⚠; for the
 off-site target “Test restore” reports no warning.

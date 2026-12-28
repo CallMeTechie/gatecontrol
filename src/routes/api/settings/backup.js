@@ -63,14 +63,19 @@ function responseSink(res) {
   };
 }
 
+// A backup carries every account with its password hash: administrator session and a fresh confirmation for every way
+// to take one out of the server (header X-GC-Confirm, never in the address). Level 'strong', not 'admin': right after
+// the own last factor was removed the password still does — nobody may be left without a backup of the server.
+const confirmDownload = [requireAdminSession, requireConfirmation({ level: 'strong' })];
+
 /**
- * GET /api/settings/backup — Download backup as JSON
+ * GET /api/settings/backup — Download backup as JSON (confirmed)
  *
  * Collected asynchronously and streamed (compact JSON, as res.json sent it):
  * with plugin data a backup has up to a few hundred MB — building and
  * stringifying it in one go blocked the event loop for many seconds.
  */
-router.get('/backup', async (req, res) => {
+router.get('/backup', confirmDownload, async (req, res) => {
   let data;
   try {
     data = await withTask('backup.download', () => backup.collectBackup());
@@ -88,6 +93,7 @@ router.get('/backup', async (req, res) => {
 
   res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-store');
   // plugins of which a part is missing (the page says so after the download)
   const incomplete = data.plugins_incomplete || [];
   res.setHeader('X-GC-Backup-Incomplete', String(incomplete.length));
@@ -296,17 +302,21 @@ router.get('/autobackup/list', async (req, res) => {
 });
 
 /**
- * GET /api/settings/autobackup/download/:filename — Download a backup file
+ * GET /api/settings/autobackup/download/:filename — Download a backup file (confirmed)
  */
-router.get('/autobackup/download/:filename', (req, res) => {
+router.get('/autobackup/download/:filename', confirmDownload, (req, res) => {
   try {
     const autobackup = require('../../../services/autobackup');
     const filepath = autobackup.getBackupFilePath(req.params.filename);
     if (!filepath) {
       return res.status(404).json({ ok: false, error: req.t('error.autobackup.not_found') });
     }
+    activity.log('backup_downloaded', `Backup file downloaded: ${req.params.filename}`, {
+      source: 'admin', ipAddress: req.ip, severity: 'warning',
+    });
     res.setHeader('Content-Disposition', `attachment; filename="${req.params.filename}"`);
     res.setHeader('Content-Type', 'application/json');
+    res.setHeader('Cache-Control', 'no-store');
     res.sendFile(filepath);
   } catch (err) {
     logger.error({ error: err.message }, 'Failed to download backup file');
@@ -392,9 +402,9 @@ router.get('/backup/pre-migration', requireAdminSession, (req, res) => {
 });
 
 /**
- * GET /api/settings/backup/pre-migration/:name — download one snapshot
+ * GET /api/settings/backup/pre-migration/:name — download one snapshot (confirmed)
  */
-router.get('/backup/pre-migration/:name', requireAdminSession, (req, res) => {
+router.get('/backup/pre-migration/:name', confirmDownload, (req, res) => {
   try {
     const { snapshotPath, parseName } = require('../../../db/preMigrationBackup');
     const name = req.params.name;
@@ -414,14 +424,15 @@ router.get('/backup/pre-migration/:name', requireAdminSession, (req, res) => {
 });
 
 /**
- * GET/PUT /api/settings/backup/offsite — { passphrase?, include_key } → { passphrase_set, include_key }
+ * GET/PUT /api/settings/backup/offsite — { passphrase?, include_key } → { passphrase_set, include_key }. The change is
+ * confirmed: whoever knows the passphrase reads the archives (.gcbk) of every external target.
  */
 router.get('/backup/offsite', requireAdminSession, (req, res) => {
   try { res.json({ ok: true, ...offsite().getOffsiteSettings() }); }
   catch (err) { sendOffsiteError(res, err, 'could not read off-site settings'); }
 });
 
-router.put('/backup/offsite', requireAdminSession, licensed, (req, res) => {
+router.put('/backup/offsite', requireAdminSession, licensed, requireConfirmation({ level: 'strong' }), (req, res) => {
   try {
     const r = offsite().updateOffsiteSettings(req.body || {});
     activity.log('offsite_settings_updated', 'Off-site backup settings updated', { source: 'admin', ipAddress: req.ip, severity: 'info' });

@@ -122,7 +122,7 @@ Einstellungen `GET/PUT /api/v1/settings/waf`:
 - Überall dort, wo Migrationen zuerst laufen (auch entrypoint → export-caddy-config).
 - `GET /api/v1/settings/backup/pre-migration` → `{ ok, files:[{name, size, created_at,
   from_version, to_version}] }`; Download `GET …/pre-migration/:name` (Admin, Name
-  streng validiert).
+  streng validiert, mit Bestätigung – `docs/feature-admin-2fa.md`).
 
 ## 6. Wartungsfenster, „Was ist neu“, Benachrichtigung (B1; UI B5)
 

@@ -2866,6 +2866,34 @@
       el('div', { class: 'st-li-sub st-warn-text st-incomplete-line', text: O.incompleteLine(list) }),
     ].concat(O.incompleteHelp(list).map((x) => el('p', { class: 'st-hint st-incomplete-help', text: x }))));
   }
+  // A backup carries every password hash: „Bist du es?“ first, then the file with the token in a header (never in the address).
+  async function takeBackup(url, fallbackName) {
+    const token = await window.GCConfirm.ask({ method: 'GET', path: url, level: 'strong', text: t('st.bk.confirm_text') });
+    if (!token) return null;
+    const resp = await fetch(url, { credentials: 'same-origin', headers: { 'X-GC-Confirm': token } });
+    if (!resp.ok) {
+      const j = await resp.json().catch(() => null);
+      throw new Error((j && j.error) || t('st.bk.download_failed'));
+    }
+    const blob = await resp.blob();
+    const m = (resp.headers.get('Content-Disposition') || '').match(/filename="([^"]+)"/);
+    const href = URL.createObjectURL(blob);
+    const a = el('a', { href, download: m ? m[1] : fallbackName });
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(href), 10000);
+    return resp;
+  }
+  function downloadButton(url, name) {
+    const b = el('button', { type: 'button', class: 'st-btn st-btn-sm', 'data-bk-download': name, text: t('st.download') });
+    b.addEventListener('click', async () => {
+      busy(b, true);
+      try { await takeBackup(url, name); } catch (err) { toast(t('settings.backup_failed', { error: err.message }), 'error'); }
+      busy(b, false);
+    });
+    return b;
+  }
   async function loadFiles() {
     const box = $('st-bk-files');
     const r = await get('/api/v1/settings/autobackup/list');
@@ -2873,7 +2901,7 @@
     clear(box);
     if (!bk.files.length) { box.appendChild(empty(t('autobackup.no_files'))); return; }
     bk.files.forEach((f) => {
-      const dl = el('a', { class: 'st-btn st-btn-sm', href: '/api/v1/settings/autobackup/download/' + encodeURIComponent(f.filename), download: f.filename, text: t('st.download') });
+      const dl = downloadButton('/api/v1/settings/autobackup/download/' + encodeURIComponent(f.filename), f.filename);
       const rm = el('button', { type: 'button', class: 'st-icon-btn', 'aria-label': t('st.bk.delete_label', { name: f.filename }), title: t('st.bk.delete_label', { name: f.filename }) }, [icon(ICON_TRASH)]);
       rm.addEventListener('click', async () => {
         if (!(await D.confirm({ title: t('st.bk.delete_title'), message: t('autobackup.confirm_delete'), okLabel: t('common.delete'), danger: true }))) return;
@@ -2898,7 +2926,7 @@
     files.forEach((f) => box.appendChild(el('li', { class: 'st-li', 'data-name': f.name }, [
       el('div', { class: 'st-li-main' }, [el('div', { class: 'st-li-title', text: t('premig.versions', { from: f.from_version || '?', to: f.to_version || '?' }) }), el('div', { class: 'st-li-sub st-mono', text: f.name })]),
       el('span', { class: 'st-li-sub', text: O.fmtBytes(f.size) + ' · ' + O.fmtDateTime(f.created_at, lang) }),
-      el('a', { class: 'st-btn st-btn-sm', href: BK + '/pre-migration/' + encodeURIComponent(f.name), download: f.name, text: t('st.download') }),
+      downloadButton(BK + '/pre-migration/' + encodeURIComponent(f.name), f.name),
     ])));
   }
   SECTIONS.backup = {
@@ -2948,18 +2976,8 @@
     const b = e.currentTarget;
     busy(b, true);
     try {
-      const resp = await fetch('/api/v1/settings/backup', { credentials: 'same-origin' });
-      if (!resp.ok) throw new Error(t('st.bk.download_failed'));
-      const incomplete = Number(resp.headers.get('X-GC-Backup-Incomplete')) > 0;
-      const blob = await resp.blob();
-      if (incomplete) toast(t('st.bk.download_incomplete'), 'warning');
-      const url = URL.createObjectURL(blob);
-      const m = (resp.headers.get('Content-Disposition') || '').match(/filename="([^"]+)"/);
-      const a = el('a', { href: url, download: m ? m[1] : 'gatecontrol-backup.json' });
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
+      const resp = await takeBackup('/api/v1/settings/backup', 'gatecontrol-backup.json');
+      if (resp && Number(resp.headers.get('X-GC-Backup-Incomplete')) > 0) toast(t('st.bk.download_incomplete'), 'warning');
     } catch (err) { toast(t('settings.backup_failed', { error: err.message }), 'error'); }
     busy(b, false);
   });

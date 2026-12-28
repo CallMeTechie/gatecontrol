@@ -393,7 +393,9 @@ GateControl kennt drei Sicherungen. Du findest alle unter „Einstellungen“ �
   ließen. Dann steht in der Liste „⚠ Nicht vollständig: …“ mit dem Namen des
   Plugins, und im Dashboard erscheint ein Eintrag unter „Probleme“. Lösche im
   Plugin, was du nicht mehr brauchst, und erstelle das Backup neu. Bis dahin
-  das letzte vollständige Backup (ohne ⚠) herunterladen und aufheben.
+  das letzte vollständige Backup (ohne ⚠) herunterladen und aufheben. Vor dem
+  Herunterladen bestätigst du mit Passkey oder 2FA-Code, ohne beides mit dem
+  Passwort.
 
 **Prüfen:** Unter „Lokale Backup-Dateien“ steht beim neuesten Backup kein ⚠;
 beim Ziel außer Haus meldet „Wiederherstellung testen“ keine Warnung.

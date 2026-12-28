@@ -196,7 +196,8 @@ describe('settings/security — security, lockout, machine-binding', () => {
 // ─── Backup Cluster ─────────────────────────────────────────
 describe('settings/backup — backup, restore, autobackup, clear-logs', () => {
   it('GET /backup downloads JSON backup', async () => {
-    const res = await agent.get('/api/v1/settings/backup').expect(200);
+    const res = await agent.get('/api/v1/settings/backup')
+      .set('X-GC-Confirm', await require('./helpers/confirm').confirmToken(agent, csrf, 'GET', '/api/v1/settings/backup')).expect(200);
     assert.match(res.headers['content-disposition'] || '', /^attachment/);
     assert.match(res.headers['content-type'] || '', /application\/json/);
   });
@@ -265,6 +266,7 @@ describe('settings/backup — backup, restore, autobackup, clear-logs', () => {
   it('GET /autobackup/download/:filename returns 404 for unknown file', async () => {
     await agent
       .get('/api/v1/settings/autobackup/download/does-not-exist.json')
+      .set('X-GC-Confirm', await require('./helpers/confirm').confirmToken(agent, csrf, 'GET', '/api/v1/settings/autobackup/download/does-not-exist.json'))
       .expect(404);
   });
 

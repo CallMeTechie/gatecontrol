@@ -2,7 +2,7 @@
 
 // A change of the sign-in needs a fresh confirmation, not just an open session (services/reauth.js): 2FA, passkeys,
 // recovery codes, the e-mail address, and the accounts of others (new administrator, role, password, invitation,
-// reset of 2FA / passkeys), restoring a backup, the directory connection, full-access tokens. How the request brings it:
+// reset of 2FA / passkeys), restoring or downloading a backup (it carries every password hash), the directory connection, full-access tokens. How the request brings it:
 //
 //   header X-GC-Confirm: <token>     from POST /api/v1/profile/confirm/finish — password, passkey or 2FA code; for one
 //                                    request (method + path, `for` of confirm/begin), 2 minutes, only in the same
@@ -12,7 +12,7 @@
 //                                    account that always took it)
 //
 // Levels (services/reauth.js accountMethods): none given — any of them (own account, so a lost factor locks nobody out);
-// 'strong' — with a factor that counts only that (new recovery codes); 'admin' — whatever can hand out an administrator:
+// 'strong' — with a factor that counts only that (new recovery codes, download of a backup); 'admin' — whatever can hand out an administrator:
 // as 'strong', and not with the password alone right after the own last factor was removed (403 FACTOR_REMOVED).
 //
 // Nothing of that → 403 REAUTH_REQUIRED { methods, level }. An account that has nothing to confirm with (company sign-in
@@ -32,7 +32,7 @@ function targetOf(method, path) {
 }
 /** `for` of confirm/begin ({ method, path }) → the target, or null when it is no such request. */
 function targetFrom(f) {
-  if (!f || typeof f !== 'object' || !/^(POST|PUT|PATCH|DELETE)$/.test(f.method) || typeof f.path !== 'string'
+  if (!f || typeof f !== 'object' || !/^(GET|POST|PUT|PATCH|DELETE)$/.test(f.method) || typeof f.path !== 'string'
     || f.path.length > 300 || !/^\/api\/v1\/[\w./~%-]+(\?.*)?$/.test(f.path)) return null;
   return targetOf(f.method, f.path);
 }

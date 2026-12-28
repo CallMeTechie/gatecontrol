@@ -432,7 +432,7 @@ The resulting archive is self-contained and can restore the entire installation.
 
 ### In-UI backup
 
-Settings → Backups → **Download configuration**. This produces a portable JSON file with peers, routes, route auth configs, ACL rules, settings, webhooks, and encrypted keys. Restore under Settings → **Danger zone** — works across GateControl instances as long as the encryption key is the same (or you are restoring onto the same instance).
+Settings → Backups → **Download configuration**. This produces a portable JSON file with peers, routes, route auth configs, ACL rules, settings, webhooks, and encrypted keys. The backup contains all accounts, so GateControl asks “Is it you?” before every download (passkey or 2FA code, the password without either). Restore under Settings → **Danger zone** — works across GateControl instances as long as the encryption key is the same (or you are restoring onto the same instance).
 
 The in-UI backup does **not** include Caddy certificates — those are re-issued automatically after restore.
 
