@@ -41,7 +41,7 @@ describe('what goes out', () => {
     // every line is a label and a value of facts.js
     const lines = body.messages[0].content[0].text.split('\n');
     const labels = Object.values(facts.LABELS);
-    const word = Object.values(facts.WORDS).map((x) => x.replace(/[()]/g, '\\$&')).join('|');
+    const word = Object.values(facts.WORDS).map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
     for (const l of lines) { const [k, ...v] = l.split(': '); assert.ok(labels.includes(k), l); assert.match(v.join(': '), new RegExp(`^(?:(?:\\d{1,6}|(?:Mo|Di|Mi|Do|Fr|Sa|So) \\d\\d:\\d\\d|\\d\\d:\\d\\d|${word}|(?:Gateway|Gerät|Raum)-\\d{1,2})(?:, |$))+$`), l); }
     assert.match(user, /Gerät: Gerät-1/);
     const [o] = await w.obs();

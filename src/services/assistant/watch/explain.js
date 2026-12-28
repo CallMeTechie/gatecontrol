@@ -85,9 +85,9 @@ function view(stored, names) {
   return { text: spans.map((x) => x.text).join(''), spans };
 }
 
-let current = null; // the request under way
+const current = new Set(); // the requests under way
 /** Give up what is under way: the answer is thrown away, what it cost counts. */
-function abort() { if (current) current.abort(); }
+function abort() { for (const c of current) c.abort(); }
 
 /**
  * One request. → { text, sent: { at, provider, model, instructions, text, micro, estimated } }; throws { code: 'budget' | 'not_ready' | 'provider' | 'empty' | 'aborted', sent? }
@@ -105,7 +105,7 @@ async function ask(origin, list, { alive }) {
   const message = redactor.message({ role: 'user', text: body, fixed: true });
   const sent = { at: Date.now(), provider: choice.provider, model: choice.model, instructions: system.text, text: message.text, micro: 0, estimated: false };
   const mine = new AbortController();
-  current = mine;
+  current.add(mine);
   try {
     const r = await ai.chat.round({ userId: null, provider: choice.provider, model: choice.model, info: choice.info, effort: choice.info.efforts[0] || null, system, messages: [message], tools: [], toolChoice: 'none',
       limitCents: s.limitCents, pot: { origin, limitCents: settings.get().budgetCents }, maxOutput: MAX_OUTPUT, timeoutMs: TIMES.callMs, signal: mine.signal, strictRouting: s.openrouterStrict });
@@ -124,7 +124,7 @@ async function ask(origin, list, { alive }) {
     sent.estimated = !!e.estimated;
     logger.warn({ err: e.message }, 'assistant watch: no explanation');
     throw fail('provider', sent);
-  } finally { if (current === mine) current = null; try { assistant.budgetNotice(); } catch { /* told with the next question */ } }
+  } finally { current.delete(mine); try { assistant.budgetNotice(); } catch { /* told with the next question */ } }
 }
 
 module.exports = { PER_DAY, MAX_OUTPUT, TEXT_MAX, TIMES, usedToday, budget, blocked, plain, view, ask, abort, INSTRUCTIONS };

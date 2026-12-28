@@ -115,7 +115,7 @@ async function backup(ctx) {
   for (const t of db().prepare('SELECT id, name, last_run_at, last_status FROM backup_targets WHERE enabled = 1 ORDER BY id').all()) {
     if (!t.last_status || BACKUP_OK.includes(String(t.last_status).toLowerCase())) continue;
     const at = isoMs(t.last_run_at);
-    out.push({ rule: 'backup', key: `backup:target:${t.id}`, level: at && ctx.now - at > LIMITS.weekMs ? 2 : 1, variant: 'target', params: { target: t.name }, evidence: at ? [ev('bk_tried', { at: { at } })] : [], since: at, lastAt: ctx.now, wait: HOUR, told: [['offsite_backup_failed']] });
+    out.push({ rule: 'backup', key: `backup:target:${t.id}`, level: at && ctx.now - at > LIMITS.weekMs ? 2 : 1, variant: 'target', params: { target: t.name }, evidence: at ? [ev('bk_tried', { at: { at } })] : [], since: at, lastAt: ctx.now, wait: HOUR, told: [['offsite_backup_failed', `offsite:${t.id}`]] });
   }
   return out;
 }
@@ -169,7 +169,7 @@ async function disk(ctx) {
     out.push({
       rule: 'disk', key, gateway: d.gateway || null, level: d.percent >= 95 ? 3 : (over ? 2 : 1), variant: `${soon ? 'soon' : 'full'}${d.gateway ? '_gateway' : ''}`, params: { percent: d.percent, ...(d.gateway ? { gateway: d.name } : {}), ...(soon ? { days } : {}) },
       evidence: [ev('dk_used', { percent: d.percent }), days != null ? ev('dk_trend', { days }) : null].filter(Boolean), lastAt: ctx.now, wait: HOUR,
-      told: d.gateway ? [['gateway_disk_alert', `gateway-disk:${d.gateway}`], ['gateway_disk_alert', `gateway:${d.gateway}`]] : [['resource_alert', 'resource:disk']],
+      told: d.gateway ? [['gateway_disk_alert', `gateway-disk:${d.gateway}`]] : [['resource_alert', 'resource:disk']],
     });
   }
   ctx.known('disk', new Set(list.map((d) => `disk:${d.gateway || 'server'}`)));
@@ -202,7 +202,7 @@ function gateway(ctx) {
     const flaps = store.events('gw_flap', g.id, ctx.now - LIMITS.weekMs);
     const often = list.length >= LIMITS.drops || flaps.length > 0;
     if (!away && !often) continue;
-    const told = [['gateway_offline', `gateway:${g.id}`], ['gateway_down', `gateway:${g.id}`], ['gateway_flap_warning', `gateway:${g.id}`], ['gateway_flap_warning', `gateway-flap:${g.id}`]];
+    const told = [['gateway_offline', `gateway:${g.id}`], ['gateway_down', `gateway:${g.id}`], ['gateway_flap_warning', `gateway-flap:${g.id}`]];
     if (!often) {
       out.push({ rule: 'gateway', key: `gateway:${g.id}`, gateway: g.id, level: ctx.now - since > DAY ? 3 : 2, variant: 'away', params: { gateway: g.name }, evidence: [ev('gw_away', { at: { at: since } })], since, lastAt: ctx.now, wait: LIMITS.awayMs, action: { note: 'gateway_offline' }, told });
       continue;
@@ -324,7 +324,7 @@ function outagesOf(ids, since) {
 }
 /** Outages at the same time of day: { days, clock } of the biggest group (± 30 minutes). */
 function sameTime(list) {
-  const pts = list.map((o) => time.local(o.start_at));
+  const pts = list.slice(-200).map((o) => time.local(o.start_at));
   let best = { days: 0, clock: null };
   for (const p of pts) {
     const near = pts.filter((q) => { const d = Math.abs(q.minutes - p.minutes); return Math.min(d, 1440 - d) <= 30; });

@@ -7,10 +7,20 @@ const router = require('../../notify/router');
 const DAY = 86400000;
 const HHMM_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
 
+// one formatter for a zone: making one costs more than using it a thousand times
+let formatter = null;
+function format(ms) {
+  const zone = router.serverTz();
+  if (!formatter || formatter.zone !== zone) {
+    formatter = { zone, f: new Intl.DateTimeFormat('en-GB', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }) };
+  }
+  return formatter.f.formatToParts(new Date(ms));
+}
+
 /** A time as the clock on the wall shows it: { y, m, d, minutes, weekday (0 = Sunday), date: 'YYYY-MM-DD' } */
 function local(ms) {
   const p = {};
-  for (const x of new Intl.DateTimeFormat('en-GB', { timeZone: router.serverTz(), year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(ms))) p[x.type] = Number(x.value);
+  for (const x of format(ms)) p[x.type] = Number(x.value);
   const two = (n) => String(n).padStart(2, '0');
   return { y: p.year, m: p.month, d: p.day, minutes: p.hour * 60 + p.minute, seconds: p.second, weekday: new Date(Date.UTC(p.year, p.month - 1, p.day)).getUTCDay(), date: `${p.year}-${two(p.month)}-${two(p.day)}` };
 }
