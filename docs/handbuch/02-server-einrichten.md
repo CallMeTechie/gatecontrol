@@ -296,6 +296,39 @@ nur für Fachleute mit eigener CA.
 
 Weiter mit [Kapitel 3: Gateway einrichten](03-gateway-einrichten.md).
 
+### Wovor GateControl dich warnt
+
+Mitteilungen gehen an die Administratoren. Wer sie bekommt und ob per App, E-Mail
+oder Webhook, stellst du unter Benachrichtigungen › Regeln ein. Auf dem
+Sperrbildschirm stehen bei diesen Meldungen keine Namen und keine Domains, die
+Einzelheiten siehst du nach dem Öffnen.
+
+- **Zertifikate:** wenn ein Zertifikat nicht ausgestellt oder erneuert werden konnte,
+  und wenn eines in weniger als 14 Tagen abläuft, obwohl es sich selbst erneuern sollte.
+  Mehrere auf einmal kommen als eine Mitteilung. Entwarnung gibt es, wenn alle
+  gemeldeten wieder in Ordnung sind. Bei einem neuen Eintrag, dessen DNS noch nicht
+  passt, wartet die Mitteilung eine Stunde.
+- **Sicherung auf ein externes Ziel:** einmal, wenn sie scheitert, und einmal, wenn sie
+  wieder klappt. Weitere Fehlversuche stehen nur im Protokoll.
+- **Gateway ist immer wieder kurz weg:** einmal, wenn ein Gateway innerhalb einer Stunde
+  mindestens dreimal weg war. Solange das so geht, kommt nicht für jeden Ausfall
+  „Gateway offline“. Bleibt es weg, kommt „Gateway offline“ etwa 5 Minuten nach dem
+  letzten Lebenszeichen. Nach einer Stunde ohne Ausfall folgt die Entwarnung.
+  Umschalten auf ein anderes Gateway und Webhooks warten nicht.
+- **Speicherplatz:** der Datenträger des Servers und die der Gateways, mit derselben
+  Schwelle. Ein volles Gateway steht auch im Dashboard unter „Probleme“. Ältere Gateways,
+  die ihren Speicherplatz nicht melden, werden übergangen.
+- **Kein Backup seit … Tagen.**
+
+Was beim Update schon gestört war, wird nicht nachträglich gemeldet. Nur ein voller
+Datenträger eines Gateways meldet sich nach einem Tag, wenn er dann noch voll ist.
+
+Die Schwellen für Speicherplatz und fehlendes Backup stehen unter Einstellungen ›
+Benachrichtigungen › „Regelmäßige Prüfungen“ (Lizenz „E-Mail-Benachrichtigungen“). Neue
+Installationen beginnen mit 85 % und 14 Tagen. Bei bestehenden ändert sich nichts von
+selbst: Hast du die Prüfungen nie eingestellt, bietet dir die Seite diese Werte an. Eine
+gespeicherte 0 heißt „aus“ und bleibt es.
+
 ## 2.11 Namen im VPN
 
 Jedes VPN-Gerät kann einen Namen bekommen. Dann erreichst du zum Beispiel

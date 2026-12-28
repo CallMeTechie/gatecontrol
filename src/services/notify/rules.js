@@ -33,11 +33,13 @@ const CORE_DEFAULTS = {
   peer_lifecycle: { priority: 'info' },
   peer_expired: { priority: 'normal' },
   gateway_state: { priority: 'critical' },
+  gateway_flap: { priority: 'high' },
   route_state: { priority: 'high' },
   route_lifecycle: { priority: 'info' },
   system_restart: { priority: 'info' },
   backup_restored: { priority: 'normal' },
   backup_problem: { priority: 'high' },
+  certificates: { priority: 'high' },
   update: { priority: 'info' },
   resources: { priority: 'high' },
   support_bundle: { priority: 'normal' },
@@ -82,7 +84,8 @@ const CORE_DEFAULTS = {
 };
 
 // Event types that end an alarm of their row (same collapse key).
-const RECOVERY_TYPES = new Set(['gateway_alive', 'gateway_recovered', 'route_up', 'resource_recovered', 'ups_on_line', 'dns_filter_up', 'wlan_clear', 'wlan_sensor_up', 'uplink_restored', 'uplink_backup_up', 'dhcp_ok', 'dhcp_ha_back', 'dhcp_ha_ok', 'house_normal']);
+const RECOVERY_TYPES = new Set(['gateway_alive', 'gateway_recovered', 'route_up', 'resource_recovered', 'ups_on_line', 'dns_filter_up', 'wlan_clear', 'wlan_sensor_up', 'uplink_restored', 'uplink_backup_up', 'dhcp_ok', 'dhcp_ha_back', 'dhcp_ha_ok', 'house_normal',
+  'gateway_flap_ended', 'offsite_backup_recovered', 'tls_recovered', 'gateway_disk_recovered']);
 
 const BY_TYPE = new Map();
 for (const ev of notifications.EVENTS) for (const t of ev.types) BY_TYPE.set(t, ev);

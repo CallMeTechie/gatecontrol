@@ -91,7 +91,7 @@ function backupInfo(licensed, now) {
   const enabled = targets.filter((t) => t.enabled);
   const failing = enabled.filter((t) => String(t.last_status || '').toLowerCase() === 'failed');
   const lastAt = isoOf(auto.lastRun) || (newest ? newest.created : null);
-  const reminderDays = parseInt(settings.get('alerts.backup_reminder_days', '0'), 10) || 0;
+  const reminderDays = require('./alertChecks').value('alerts.backup_reminder_days');
   const ageDays = lastAt ? (now - Date.parse(lastAt)) / 86400000 : null;
   // An automatic backup that missed two runs in a row counts as stale too.
   const overdue = auto.enabled && lastAt && (now - Date.parse(lastAt)) > 2 * (SCHEDULE_HOURS[auto.schedule] || 24) * 3600000;

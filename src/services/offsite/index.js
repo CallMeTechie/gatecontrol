@@ -536,6 +536,7 @@ async function updateTarget(id, body = {}) {
   else if (!readConfig(row)) throw new OffsiteError('INVALID_CONFIG', 'stored config is unreadable — send the full config');
   getDb().prepare('UPDATE backup_targets SET name = ?, config_enc = ?, enabled = ?, keep = ? WHERE id = ?')
     .run(name, encrypt(JSON.stringify(cfg)), body.enabled === undefined ? row.enabled : (body.enabled ? 1 : 0), keep, row.id);
+  if (row.enabled && body.enabled === false) revokeNotice(row.id);
   if (row.type === 'sftp' && (prev.host !== cfg.host || Number(prev.port) !== Number(cfg.port) || JSON.stringify(prev.via || null) !== JSON.stringify(cfg.via || null))) {
     await require('./sftp').forgetHost(prev);
   }
@@ -546,6 +547,7 @@ async function deleteTarget(id) {
   const row = getRow(id);
   if (!row) throw new OffsiteError('NOT_FOUND', 'target not found', 404);
   getDb().prepare('DELETE FROM backup_targets WHERE id = ?').run(row.id);
+  revokeNotice(row.id);
   if (row.type === 'sftp') {
     const cfg = readConfig(row);
     if (cfg) await require('./sftp').forgetHost(cfg);
@@ -572,6 +574,35 @@ function shortError(err) {
 function recordResult(id, status, error) {
   getDb().prepare('UPDATE backup_targets SET last_run_at = ?, last_status = ?, last_error = ? WHERE id = ?')
     .run(new Date().toISOString(), status, error || null, id);
+}
+
+/**
+ * Store the result of an upload and tell people — once per disturbance: the
+ * status the target had before says whether this failure is a new one. A
+ * repeated failure is only logged (quiet), so is one that was there before an
+ * update; it survives a restart (backup_targets.last_status). `row`: as read
+ * before the upload.
+ */
+function finishUpload(row, status, error) {
+  const failedBefore = String(row.last_status || '').toLowerCase() === 'failed';
+  recordResult(row.id, status, error);
+  if (status === 'ok' && !failedBefore) return;
+  const details = { target_id: row.id, target_name: row.name, target_type: row.type };
+  try {
+    const activity = require('../activity');
+    if (status === 'ok') {
+      activity.log('offsite_backup_recovered', `Off-site backup to "${row.name}" works again`, { source: 'system', severity: 'success', details });
+    } else {
+      activity.log('offsite_backup_failed', `Off-site backup to "${row.name}" failed: ${error}`, {
+        source: 'system', severity: 'error', quiet: failedBefore, details: { ...details, repeat: failedBefore },
+      });
+    }
+  } catch (err) { logger.debug({ err: err.message }, 'Off-site: activity not logged'); }
+}
+
+/** A target that is gone or switched off: its open notice goes too. */
+function revokeNotice(id) {
+  try { require('../notify/hub').revokeOpen('backup_problem', `offsite:${id}`); } catch (err) { logger.debug({ err: err.message }, 'Off-site: notice not withdrawn'); }
 }
 
 function publish(targetId, status, extra = {}) {
@@ -920,18 +951,15 @@ async function uploadTo(id, name, archive) {
       let deleted = 0;
       try { deleted = await applyRetention(row, cfg, t, ctx); }
       catch (err) { logger.warn({ target: row.id, err: shortError(err) }, 'Off-site retention failed (upload itself succeeded)'); }
-      recordResult(row.id, 'ok', null);
+      finishUpload(row, 'ok', null);
       publish(row.id, 'ok', { file: name });
       logger.info({ target: row.id, type: row.type, file: name, size: archive.size, deleted }, 'Off-site backup uploaded');
       return { status: 'ok', file: name, deleted, ...(up.trusted ? { trusted: up.trusted } : {}) };
     } catch (err) {
       const msg = shortError(err);
-      recordResult(row.id, 'failed', msg);
+      finishUpload(row, 'failed', msg);
       publish(row.id, 'failed', { file: name, error: msg });
       logger.warn({ target: row.id, type: row.type, err: msg }, 'Off-site backup upload failed');
-      try {
-        require('../activity').log('offsite_backup_failed', `Off-site backup to "${row.name}" failed: ${msg}`, { source: 'system', severity: 'error' });
-      } catch { /* activity log unavailable */ }
       const e = err instanceof OffsiteError ? err : new OffsiteError('UPLOAD_FAILED', msg, 502);
       if (err && err.hint) e.hint = err.hint;
       if (err && err.tls) e.tls = err.tls;
@@ -1000,7 +1028,7 @@ async function uploadAfterBackup(localFile) {
     archive = await buildArchive(localFile, { s3: targets.some((t) => t.type === 's3') });
   } catch (err) {
     const msg = shortError(err);
-    for (const t of targets) { recordResult(t.id, 'failed', msg); publish(t.id, 'failed', { error: msg, ...(err.hint ? { hint: err.hint } : {}) }); }
+    for (const t of targets) { const row = getRow(t.id); if (row) finishUpload(row, 'failed', msg); publish(t.id, 'failed', { error: msg, ...(err.hint ? { hint: err.hint } : {}) }); }
     logger.warn({ err: msg }, 'Off-site backup skipped');
     return { uploaded: 0, failed: targets.length, skipped: null };
   }

@@ -130,10 +130,8 @@ function storage(ctx) {
 
 /** The threshold a person set for disks, else the one of the rule. */
 function diskThreshold() {
-  const checks = require('../../alertChecks');
-  const key = 'alerts.resource_disk_threshold';
-  const n = Number(typeof checks.value === 'function' ? checks.value(key) : require('../../settings').get(key, '0'));
-  return Number.isSafeInteger(n) && n > 0 && n <= 100 ? n : LIMITS.disk;
+  const n = require('../../alertChecks').value('alerts.resource_disk_threshold');
+  return n > 0 && n <= 100 ? n : LIMITS.disk;
 }
 /** How full the disks are: [{ gateway: 0 (the server) | id, name, percent }]. A gateway counts only with a word of the last hour. */
 async function disks(now) {

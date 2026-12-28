@@ -425,8 +425,6 @@ function settingsView(lang) {
   const read = assistant.get().areas;
   const stop = planSettings.stopped();
   const max = settings.limitCents();
-  let offers = [];
-  try { offers = require('../../license').hasFeature('email_alerts') ? offersOf(require('../../alertChecks')) : []; } catch { offers = []; }
   return {
     settings: s,
     areas: settings.AREAS.map((a) => ({ ...areaView(a, lang), hint: i18n.t(lang, `assistant.watch.area.${a}_hint`), mode: s.areas[a], modes: settings.modesOf(a),
@@ -436,17 +434,12 @@ function settingsView(lang) {
     budget: explain.budget(s), today: { explained: explain.usedToday(), explainMax: explain.PER_DAY, notices: notices.sentToday(Date.now()), steps: runner.usedToday('watch'), stepsMax: plan.perDay },
     mutedRules: store.mutedRules().filter((r) => Object.hasOwn(sources.RULES, r)).map((rule) => ({ rule, label: i18n.t(lang, `assistant.watch.rule.${rule}`) })), stopped: stop && { by: stop.by, at: iso(stop.at) },
     experience: planStore.experience().map((x) => ({ action: x.action, trigger: x.trigger, proposed: x.proposed, approved: x.approved, rejected: x.rejected, expired: x.expired, withdrawn: x.withdrawn, done: x.done, unconfirmed: x.unconfirmed, failed: x.failed, undone: x.undone, helped: x.helped, notHelped: x.not_helped })),
-    offers,
+    // the checks are a licensed feature: without it nobody could take the offer
+    offers: require('../../license').hasFeature('email_alerts') ? offers() : [],
   };
 }
-/** Checks of GateControl nobody has ever set (alertChecks.suggestions()): [{ field, suggested }] */
-function offersOf(checks) {
-  if (typeof checks.suggestions !== 'function') return [];
-  const s = checks.suggestions() || {};
-  const all = Array.isArray(s) ? s.map((x) => [x.key, x.value ?? x.suggested]) : Object.entries(s);
-  const FIELDS = { 'alerts.resource_disk_threshold': 'resource_disk_threshold', 'alerts.backup_reminder_days': 'backup_reminder_days' };
-  return all.filter(([k, v]) => Object.hasOwn(FIELDS, k) && Number.isFinite(Number(v))).map(([k, v]) => ({ field: FIELDS[k], suggested: Number(v) }));
-}
+/** Checks of GateControl nobody has ever set, as PUT /api/v1/settings/alerts takes them: [{ field, suggested }] */
+const offers = () => Object.entries(require('../../alertChecks').suggestions()).map(([key, suggested]) => ({ field: key.replace(/^alerts\./, ''), suggested }));
 
 /** For a question about an observation (services/assistant/index.js): its text and the read area it needs. */
 function forQuestion(id, lang) {
@@ -501,5 +494,5 @@ function afterRestore(now = Date.now()) {
 
 module.exports = {
   WatchError, tick, start, stop, halt, afterRestore, syncPlans, summary, pageState, any: store.any, get, list, sent, done, mute, unmute, unmuteRule, requestPlan, explainAgain, saveSettings, settingsView, forQuestion, orders, report,
-  TIMES, FLOOD, _setForTest: (o) => { if (o.armedAt !== undefined) armedAt = o.armedAt; if (o.news) news = o.news; if (o.lookedAt !== undefined) lookedAt = o.lookedAt; }, _clockSet: clockSet, _flood: () => flood, _offersOf: offersOf,
+  TIMES, FLOOD, _setForTest: (o) => { if (o.armedAt !== undefined) armedAt = o.armedAt; if (o.news) news = o.news; if (o.lookedAt !== undefined) lookedAt = o.lookedAt; }, _clockSet: clockSet, _flood: () => flood,
 };

@@ -262,10 +262,23 @@ describe('who may', () => {
     assert.deepEqual([s.settings.budgetCents, s.budget.restCents, s.limits.budgetCents.max], [300, 0, 300]);
     await w.me.put(`${w.A}/settings`, { limitCents: 2000 }).expect(200);
   });
-  it('offers what alertChecks suggests, and nothing on a server without it', () => {
-    const { _offersOf } = require('../src/services/assistant/watch');
-    assert.deepEqual(_offersOf({}), []);
-    assert.deepEqual(_offersOf({ suggestions: () => ({ 'alerts.resource_disk_threshold': 85, 'alerts.backup_reminder_days': 14, 'x.y': 1 }) }), [{ field: 'resource_disk_threshold', suggested: 85 }, { field: 'backup_reminder_days', suggested: 14 }]);
+  it('offers the checks nobody ever set; a saved 0 is a choice', async () => {
+    const offers = async () => (await w.me.get(`${w.W}/settings`).expect(200)).body.offers;
+    const lic = require('../src/services/license');
+    const was = lic.hasFeature;
+    lic.hasFeature = () => true;
+    try {
+      for (const k of ['alerts.resource_disk_threshold', 'alerts.backup_reminder_days', 'alerts.defaults_at']) w.db.prepare('DELETE FROM settings WHERE key = ?').run(k);
+      const all = await offers();
+      assert.deepEqual(all.map((o) => o.field).sort(), ['backup_reminder_days', 'resource_disk_threshold']);
+      await w.me.put('/api/v1/settings/alerts', { resource_disk_threshold: 0 }).expect(200);
+      assert.deepEqual((await offers()).map((o) => o.field), ['backup_reminder_days']);
+      await w.me.put('/api/v1/settings/alerts', { backup_reminder_days: all.find((o) => o.field === 'backup_reminder_days').suggested }).expect(200);
+      assert.deepEqual(await offers(), []);
+      lic.hasFeature = () => false;
+      w.db.prepare("DELETE FROM settings WHERE key LIKE 'alerts.%'").run();
+      assert.deepEqual(await offers(), []);
+    } finally { lic.hasFeature = was; }
   });
 });
 

@@ -20,12 +20,12 @@ const SAME_MS = 5 * MIN;   // two ways of the server tell the same outage
 
 // event → the area it belongs to, null: only counted for a flood
 const TYPES = Object.freeze({
-  system_start: 'always', gateway_down: 'gateways', gateway_offline: 'gateways', gateway_alive: 'gateways', gateway_recovered: 'gateways', gateway_flap_warning: 'gateways', gateway_flap_ended: 'gateways',
+  system_start: 'always', gateway_down: 'gateways', gateway_offline: 'gateways', gateway_alive: 'gateways', gateway_recovered: 'gateways', gateway_flap_warning: 'gateways',
   autobackup_failed: 'backups', inet_outage: 'internet', netwatch_new_device: 'devices',
-  route_down: null, dns_filter_down: null, zigbee_device_gone: null, storage_target_unreachable: null, uplink_failover: null, dhcp_down: null, offsite_backup_failed: null,
+  route_down: null, dns_filter_down: null, zigbee_device_gone: null, storage_target_unreachable: null, uplink_failover: null, dhcp_down: null, offsite_backup_failed: null, gateway_disk_alert: null, tls_renewal_failed: null,
 });
 const MARKS = Object.keys(TYPES).map(() => '?').join(', ');
-const QUIET = new Set(['system_start', 'gateway_alive', 'gateway_recovered', 'gateway_flap_ended']); // good news is no flood
+const QUIET = new Set(['system_start', 'gateway_alive', 'gateway_recovered']); // good news is no flood
 
 const num = (v) => { const n = Number(v); return Number.isSafeInteger(n) && n > 0 ? n : null; };
 const yieldLoop = () => new Promise((resolve) => { setImmediate(resolve); });
@@ -55,7 +55,7 @@ function take(row, d, { on, s, now }) {
     const last = store.lastEvent(['gw_down', 'gw_up'], id);
     if (last && last.type === 'gw_down') store.addEvent('gw_up', id, at);
   } else if (type === 'gateway_flap_warning') {
-    // some versions repeat it with every heartbeat
+    // once per episode; an episode that begins anew within the hour is the same one
     const last = store.lastEvent(['gw_flap'], id);
     if (!last || at - last.at >= 3600000) store.addEvent('gw_flap', id, at, num(d.flap_count) || 0);
   } else if (type === 'netwatch_new_device') store.addEvent('new_device', id, at, num(d.count) || 1);

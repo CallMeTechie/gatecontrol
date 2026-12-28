@@ -79,7 +79,7 @@ const NAMED_TYPES = new Set([
   'gateway_update_failed',
 ]);
 const ROUTE_FOR_EVENT = {
-  gateway_update: 'gateways',
+  gateway_update: 'gateways', gateway_flap: 'gateways',
   gateway_state: 'gateways', peer_connection: 'vpn', peer_lifecycle: 'vpn', peer_expired: 'vpn',
   route_state: 'services', route_lifecycle: 'services',
   netwatch_new_device: 'gateways', inet_outage: 'gateways', ups_state: 'gateways', dns_filter: 'gateways',
@@ -89,7 +89,10 @@ const ROUTE_FOR_EVENT = {
   house_state: 'gateways', house_router: 'gateways', house_volume: 'gateways',
   zigbee_device: 'gateways', zigbee_weak: 'gateways', zigbee_service: 'gateways', zigbee_channel: 'gateways',
 };
-const ALARM_EVENTS = new Set(['gateway_state', 'route_state', 'resources', 'ups_state', 'dns_filter']);
+const ALARM_EVENTS = new Set(['gateway_state', 'gateway_flap', 'route_state', 'resources', 'ups_state', 'dns_filter']);
+
+// all-clears whose title names nothing: the opened notice says what it is about
+const NEUTRAL_RECOVERY = new Set(['gateway_flap_ended', 'gateway_disk_recovered', 'offsite_backup_recovered', 'tls_recovered']);
 
 const PLAN_ID_RE = /^plan_[0-9a-f]{24}$/;
 const OBS_ID_RE = /^obs_[0-9a-f]{24}$/;
@@ -119,6 +122,9 @@ function coreContext(type, details) {
   if (type.startsWith('gateway_ssh_') && peerId) collapseKey = `gateway-ssh:${peerId}`;
   // its own key: the gateway being back (gateway_alive) does not settle the failed update
   else if (type === 'gateway_update_failed' && peerId) collapseKey = `gateway-update:${peerId}`;
+  // keeps going away / its disk: neither is settled by the gateway being back
+  else if (type.startsWith('gateway_flap_') && peerId) collapseKey = `gateway-flap:${peerId}`;
+  else if (type.startsWith('gateway_disk_') && peerId) collapseKey = `gateway-disk:${peerId}`;
   else if (type.startsWith('gateway_') && peerId) collapseKey = `gateway:${peerId}`;
   else if ((type === 'route_down' || type === 'route_up') && num(d.routeId)) collapseKey = `route:${num(d.routeId)}`;
   else if (type.startsWith('resource_') && d.resource) collapseKey = `resource:${sanitize.line(d.resource, 20)}`;
@@ -128,6 +134,8 @@ function coreContext(type, details) {
   else if ((type === 'vpn_key_shared' || type === 'vpn_new_country') && peerId) collapseKey = `vpn_misuse:${peerId}`;
   else if ((type === 'peer_connected' || type === 'peer_disconnected') && peerId) collapseKey = `peer:${peerId}`;
   else if (type === 'backup_reminder' || type === 'autobackup_failed' || type === 'autobackup_incomplete') collapseKey = 'backup';
+  else if (type.startsWith('offsite_backup_') && num(d.target_id)) collapseKey = `offsite:${num(d.target_id)}`;
+  else if (['tls_renewal_failed', 'tls_expiring', 'tls_recovered'].includes(type)) collapseKey = 'tls';
   else if (type.startsWith('storage_target_') && num(d.targetId)) collapseKey = `storage:${num(d.targetId)}`;
   else if (type === 'netwatch_new_device' && peerId) collapseKey = `netwatch:${peerId}`;
   else if ((type === 'ups_on_battery' || type === 'ups_on_line') && peerId) collapseKey = `ups:${peerId}`;
@@ -281,10 +289,20 @@ function coreFacts(lang, type, details, ctx) {
       return [f(z.count === 1 ? 'zigbee_device' : 'zigbee_devices', z.names || null), f('zigbee_gateway', ctx.name), f('zigbee_channel', num(d.channel)),
         f('zigbee_from', daily ? z.from : null), f('zigbee_to', daily ? z.to : null)].filter(Boolean);
     }
-    if (type === 'cert_expiring' || type === 'tls_expiring') {
+    // certificates: the names only here (the opened notice), never in the title or text of a locked phone
+    if (type === 'tls_renewal_failed' || type === 'tls_expiring' || type === 'tls_recovered') {
+      const items = (Array.isArray(d.items) ? d.items : []).filter((i) => i && typeof i.host === 'string');
+      const left = Math.min(...items.map((i) => (Number.isFinite(i.days_left) ? i.days_left : Infinity)));
+      return [f('domain', items.length ? sanitize.line(items.slice(0, 3).map((i) => i.host).join(', ') + (items.length > 3 ? ', …' : ''), 120) : null),
+        f('days_left', type !== 'tls_recovered' && Number.isFinite(left) ? String(Math.max(0, left)) : null)].filter(Boolean);
+    }
+    if (type === 'cert_expiring') {
       const days = Number(d.days_left != null ? d.days_left : d.days);
       return [f('domain', d.domain || d.host), f('days_left', Number.isFinite(days) ? String(Math.max(0, Math.floor(days))) : null)].filter(Boolean);
     }
+    if (type === 'gateway_flap_warning' || type === 'gateway_flap_ended') return [f('zigbee_gateway', ctx.name)].filter(Boolean);
+    if (type.startsWith('gateway_disk_')) return [f('zigbee_gateway', ctx.name), f('disk_used', num(d.percent) ? `${num(d.percent)} %` : null)].filter(Boolean);
+    if (type.startsWith('offsite_backup_')) return [f('backup_target', d.target_name ? sanitize.line(d.target_name, 80) : null)].filter(Boolean);
   } catch (err) {
     logger.debug({ err: err.message, type }, 'notify: facts unavailable');
   }
@@ -330,6 +348,11 @@ function coreBody(lang, type, details, ctx) {
     const why = `push.gateway_update.reason.${/^[a-z_]{1,20}$/.test(String(d.reason || '')) ? d.reason : 'unknown'}`;
     return text.t(lang, base, { target: ver(d.target), running: ver(d.running), reason: text.t(lang, text.has(lang, why) ? why : 'push.gateway_update.reason.unknown') });
   }
+  if (type === 'tls_renewal_failed' || type === 'tls_expiring' || type === 'tls_recovered') {
+    const n = num(d.count) || 1;
+    return text.t(lang, n === 1 ? `${base}_one` : base, { count: String(n) });
+  }
+  if (type.startsWith('gateway_disk_')) return text.t(lang, base, { percent: String(num(d.percent) || 0), threshold: String(num(d.threshold) || 0) });
   if (!type.startsWith('zigbee_')) return text.has(lang, base) ? text.t(lang, base) : null;
   const z = zigbeeValues(d);
   const dash = '–';
@@ -407,7 +430,18 @@ function emitActivity(type, message, opts = {}) {
   if (UPLINK_EVENTS.has(ev.eventId)) return uplinkNotice({ type, ev, rule, ctx, lang, title, body, details: opts.details });
   // an order is the business of the person who gave it
   const only = type === 'assistant_order_fired' ? [num(opts.details && opts.details.userId)].filter(Boolean) : null;
-  if (rules.RECOVERY_TYPES.has(type)) return recover({ type, ev, rule, ctx, lang, title, body });
+  // one certificate is fine, others are not yet: the notice stays, no all-clear
+  if (type === 'tls_recovered' && num(opts.details && opts.details.open)) { remember(type, { id: null, dropMail: true }); return null; }
+  // the gateway did not come to rest, it is gone: the notice goes, the offline alarm follows
+  if (type === 'gateway_flap_ended' && opts.details && opts.details.outcome === 'offline') {
+    remember(type, { id: null, dropMail: true });
+    revokeOpen(ev.eventId, ctx.collapseKey);
+    return null;
+  }
+  if (rules.RECOVERY_TYPES.has(type)) {
+    const facts = NEUTRAL_RECOVERY.has(type) ? coreFacts(lang, type, opts.details, ctx) : null;
+    return recover({ type, ev, rule, ctx, lang, title, body, data: facts && facts.length ? coreData(lang, ev.eventId, false, facts) : null });
+  }
   return publish({
     eventId: ev.eventId, eventType: type, topic: ev.topic, source: 'system', priority: rule.priority,
     title, body, collapseKey: ctx.collapseKey,
@@ -566,6 +600,16 @@ function openAlarms(eventId, collapseKey) {
   const db = require('../../db/connection').getDb();
   return db.prepare(`SELECT * FROM notifications WHERE event_id = ? AND collapse_key = ? AND revoked_at IS NULL ORDER BY id`)
     .all(eventId, collapseKey).filter((r) => !rules.RECOVERY_TYPES.has(r.event_type));
+}
+
+/** Withdraw the open notices of a key without an all-clear (what they were about is gone). → count */
+function revokeOpen(eventId, collapseKey) {
+  if (!collapseKey) return 0;
+  const alarms = openAlarms(eventId, collapseKey);
+  for (const a of alarms) {
+    if (a.release_at) { store.deleteNotification(a.id); publishBus(a.id); } else revoke(a.id);
+  }
+  return alarms.length;
 }
 
 function recover({ type, ev, rule, ctx, title, body, data = null }) {
@@ -1052,5 +1096,5 @@ function _resetForTest() { lastEmit.clear(); }
 module.exports = {
   emitActivity, webhookAllowed, publish, claimMail, sweepEmail, releaseHeld, tick, revoke, emitPlugin,
   sendManual, sendTest, resend, onAck, markRead, syncRead, topicsForUser, writeDelivery, pushRows, licensed,
-  coreContext, coreTitle, coreFacts, coreBody, sendMailNow, deliverLate, wlanUpdate, updateOpen, _resetForTest,
+  coreContext, coreTitle, coreFacts, coreBody, sendMailNow, deliverLate, wlanUpdate, updateOpen, revokeOpen, _resetForTest,
 };

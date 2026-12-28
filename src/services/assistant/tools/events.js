@@ -21,7 +21,7 @@ const P = Object.freeze({ area: 'people', object: 'peer' });
 const S = Object.freeze({ area: null, object: null });
 
 const EVENTS = Object.freeze({
-  gateway_down: G, gateway_offline: G, gateway_alive: G, gateway_recovered: G, gateway_recovery_interrupted: G, gateway_update_restart: G, gateway_update_back: G, gateway_update_failed: G, gateway_flap_warning: G,
+  gateway_down: G, gateway_offline: G, gateway_alive: G, gateway_recovered: G, gateway_recovery_interrupted: G, gateway_update_restart: G, gateway_update_back: G, gateway_update_failed: G, gateway_flap_warning: G, gateway_flap_ended: G, gateway_disk_alert: G, gateway_disk_recovered: G,
   zigbee_device_gone: G, zigbee_router_nightly: G, zigbee_router_flaky: G, zigbee_deconz_restarted: G, zigbee_undervoltage: G, zigbee_channel_missing: G, zigbee_channel_skipped: G,
   wlan_attack: G, wlan_outage: G, wlan_deauth: G, wlan_sensor_down: G, wlan_clear: G, wlan_sensor_up: G, ups_on_battery: G, ups_on_line: G,
   inet_outage: N, netwatch_new_device: N, dns_filter_down: N, dns_filter_up: N, uplink_failover: N, uplink_restored: N, uplink_backup_down: N, uplink_backup_up: N, uplink_unstable: N, uplink_volume: N,
@@ -29,7 +29,7 @@ const EVENTS = Object.freeze({
   house_lte: N, house_normal: N, house_router: N, house_volume: N,
   route_down: D, route_up: D, route_created: D, route_deleted: D, circuit_breaker_open: D, circuit_breaker_closed: D,
   peer_connected: P, peer_disconnected: P, peer_created: P, peer_deleted: P, peer_expired: P,
-  system_start: S, wg_restart: S, backup_restored: S, backup_reminder: S, autobackup_failed: S, autobackup_incomplete: S, update_installed: S, update_rolled_back: S, update_failed: S,
+  system_start: S, wg_restart: S, backup_restored: S, backup_reminder: S, autobackup_failed: S, autobackup_incomplete: S, offsite_backup_failed: S, offsite_backup_recovered: S, tls_renewal_failed: S, tls_expiring: S, tls_recovered: S, update_installed: S, update_rolled_back: S, update_failed: S,
   resource_alert: S, resource_recovered: S, storage_target_unreachable: S, storage_target_recovered: S, plugin_update_available: S, plugin_auto_updated: S, plugin_update_needs_approval: S,
   ai_budget_warning: S, ai_budget_reached: S, assistant_budget_warning: S, assistant_budget_reached: S, ai_local_unreachable: S,
 });

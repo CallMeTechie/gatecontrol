@@ -74,7 +74,7 @@ Im allgemeinen Strom `/api/v1/events` gibt es `assistant_observation` mit `{ id,
 Ein einzelner kurzer Internetausfall steht gleich unter „von selbst gelöst“. Jede Regel hat eine Stufe `level` 1 bis 3; daran misst sich „wird es schlimmer“.
 Fehlt eine Quelle oder kommt ein Ereignis nie vor, bleibt die Regel still.
 
-Gelesene Ereignisse: `system_start`, `gateway_down`, `gateway_offline`, `gateway_alive`, `gateway_recovered`, `gateway_flap_warning`, `gateway_flap_ended`, `autobackup_failed`, `inet_outage`,
+Gelesene Ereignisse: `system_start`, `gateway_down`, `gateway_offline`, `gateway_alive`, `gateway_recovered`, `gateway_flap_warning`, `autobackup_failed`, `inet_outage`,
 `netwatch_new_device`. `gateway_flap_warning` zählt je Gateway höchstens einmal in der Stunde. Alles andere kommt aus dem jetzigen Stand, nicht aus dem Protokoll.
 Meldungen von außen (Anmeldungen, WAF, Sperren) sind keine Quelle.
 

@@ -27,6 +27,8 @@
 //               sign of life.
 //   unknown     never heard of.
 //
+// A gateway that keeps going away and coming back holds them too, for a few
+// minutes per drop-out (gatewayFlap.js).
 // Alarms: an expected restart (restartExpected — an update GateControl asked
 // for) holds the down alarms back (gatewayHealth / gateways legacy path) and
 // releaseHeldAlarms() sends them late when the gateway does not come back in
@@ -288,7 +290,7 @@ function takeHeldAlarm(peerId, path) {
 
 /**
  * Held alarms of gateways whose expected restart is over without them coming
- * back: hand them to `send(peerId, path, heldAt)` (gatewayHealth sends its
+ * back: hand them to `send(peerId, path, heldAt, why)` (why: 'update' | 'flap') (gatewayHealth sends its
  * gateway_down, gateways its legacy offline alarm) and clear them.
  */
 function releaseHeldAlarms(send, opts) {
@@ -299,13 +301,27 @@ function releaseHeldAlarms(send, opts) {
   const released = [];
   for (const row of rows) {
     const seen = num(row.last_seen_at);
-    if (seen != null && now - seen <= thr && !noticeOf(row, now)) continue; // back: its recovery clears the hold
+    if (seen != null && now - seen <= thr && !noticeOf(row, now)) {
+      // back: its recovery clears the hold — unless it answers only to report
+      // that it does not work (listener_failed): that counts as away as well
+      if (row.offline_alarm_held_at == null || now - row.offline_alarm_held_at < require('./gatewayFlap').HOLD_MS) continue;
+      if (require('./gateways').getHealthStatus(row.peer_id) !== 'offline' || !require('./gatewayFlap').endOffline(row.peer_id, now)) continue;
+      const at = takeHeldAlarm(row.peer_id, 'legacy');
+      released.push({ peerId: row.peer_id, path: 'legacy' });
+      try { send(row.peer_id, 'legacy', at, 'flap'); } catch (err) { logger.warn({ err: err.message, peerId: row.peer_id }, 'releasing a held gateway alarm failed'); }
+      continue;
+    }
     if (restartExpected(row, { now, updateState: updateStateOf(row) })) continue; // still expected
+    // several drop-outs in a row (gatewayFlap.js): a short one more is no alarm of its own
+    const flap = require('./gatewayFlap');
+    if (flap.holds(row.peer_id, seen, now)) continue;
+    // it stays away: the offline alarm takes the place of the notice about the drop-outs
+    const why = flap.endOffline(row.peer_id, now) ? 'flap' : 'update';
     for (const path of ['health', 'legacy']) {
       const heldAt = takeHeldAlarm(row.peer_id, path);
       if (heldAt == null) continue;
       released.push({ peerId: row.peer_id, path });
-      try { send(row.peer_id, path, heldAt); } catch (err) { logger.warn({ err: err.message, peerId: row.peer_id, path }, 'releasing a held gateway alarm failed'); }
+      try { send(row.peer_id, path, heldAt, why); } catch (err) { logger.warn({ err: err.message, peerId: row.peer_id, path }, 'releasing a held gateway alarm failed'); }
     }
   }
   return released;

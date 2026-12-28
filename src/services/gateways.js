@@ -597,14 +597,8 @@ function handleHeartbeat(peerId, health) {
     }
   } catch (err) { logger.debug({ err: err.message, peerId }, 'gateway co-location check failed'); }
 
-  // Flap-Metric
-  if (sm.flapCountLastHour() > 4) {
-    activity.log('gateway_flap_warning', `Gateway peer ${peerId} flapping`, {
-      source: 'system',
-      severity: 'warning',
-      details: { peer_id: peerId, flap_count: sm.flapCountLastHour() },
-    });
-  }
+  // it keeps going away and coming back: one notice per episode (gatewayFlap.js)
+  require('./gatewayFlap').onHeartbeat(peerId, Date.now(), sm.status !== 'offline');
 }
 
 // ─── Offline page of a gateway in no pool ─────────────────────────────
@@ -657,6 +651,9 @@ function offlinePagePeerIds() {
 }
 
 function _onStatusTransition(peerId, from, to, health) {
+  // counted for every gateway, in a pool or not ('unknown' = the server just started)
+  if (from !== 'unknown') require('./gatewayFlap').noteChange(peerId, to === 'offline' ? 'down' : 'up');
+
   // Pool-member peers are managed by the new gatewayHealth.evaluatePeer
   // system (threshold-based, with pool-specific cooldown). Skip the
   // legacy sliding-window transition path entirely for them — otherwise
@@ -676,10 +673,30 @@ function _onStatusTransition(peerId, from, to, health) {
       liveState.holdAlarm(peerId, 'legacy');
       return;
     }
+    // It keeps going away and coming back: people know (gatewayFlap.js). The
+    // log and the webhooks get it; releaseHeldAlarms sends the alarm when the
+    // gateway stays away.
+    if (require('./gatewayFlap').isActive(peerId)) {
+      liveState.holdAlarm(peerId, 'legacy');
+      activity.log('gateway_offline', `Gateway ${peerName} went offline`, {
+        source: 'system', severity: 'warning', quiet: true,
+        details: { peer_id: peerId, peer_name: peerName, last_health: health, flapping: true },
+      });
+      _offlineWebhook(peerId, peerName, health);
+      return;
+    }
     _sendLegacyOfflineAlarm(peerId, peerName, health, false);
   } else if (to === 'online') {
     // back from an expected restart whose alarm was held: no "back online" alarm
-    if (liveState.takeHeldAlarm(peerId, 'legacy') != null) return;
+    if (liveState.takeHeldAlarm(peerId, 'legacy') != null) {
+      if (require('./gatewayFlap').isActive(peerId)) {
+        activity.log('gateway_recovered', `Gateway ${peerName} is back online`, {
+          source: 'system', severity: 'info', quiet: true, details: { peer_id: peerId, peer_name: peerName, flapping: true },
+        });
+        _recoveredWebhook(peerId, peerName);
+      }
+      return;
+    }
     activity.log('gateway_recovered', `Gateway ${peerName} is back online`, {
       source: 'system',
       severity: 'info',
@@ -690,30 +707,40 @@ function _onStatusTransition(peerId, from, to, health) {
         email.sendMonitoringAlert({ subject: `Gateway ${peerName} wieder online`, body: '' }).catch((err) => { logger.debug({ err: err.message, peerId }, 'gateway recovered alert email failed'); });
       }
     } catch (err) { logger.warn({ err: err.message, peerId }, 'gateway recovered alert email failed'); }
-    try {
-      if (typeof webhook.notify === 'function') {
-        webhook.notify('gateway.recovered', { peer_id: peerId, peer_name: peerName }).catch((err) => { logger.debug({ err: err.message, peerId }, 'gateway recovered webhook failed'); });
-      }
-    } catch (err) { logger.warn({ err: err.message, peerId }, 'gateway recovered webhook failed'); }
+    _recoveredWebhook(peerId, peerName);
   }
 }
 
+function _recoveredWebhook(peerId, peerName) {
+  try {
+    if (typeof webhook.notify === 'function') {
+      webhook.notify('gateway.recovered', { peer_id: peerId, peer_name: peerName }).catch((err) => { logger.debug({ err: err.message, peerId }, 'gateway recovered webhook failed'); });
+    }
+  } catch (err) { logger.warn({ err: err.message, peerId }, 'gateway recovered webhook failed'); }
+}
+
+function _offlineWebhook(peerId, peerName, health) {
+  try {
+    if (typeof webhook.notify === 'function') {
+      webhook.notify('gateway.offline', { peer_id: peerId, peer_name: peerName, health }).catch((err) => { logger.debug({ err: err.message, peerId }, 'gateway offline webhook failed'); });
+    }
+  } catch (err) { logger.warn({ err: err.message, peerId }, 'gateway offline webhook failed'); }
+}
+
+/** late: false | 'update' | 'flap' — why the alarm waited */
 function _sendLegacyOfflineAlarm(peerId, peerName, health, late) {
-  activity.log('gateway_offline', late ? `Gateway ${peerName} went offline (did not come back after its update)` : `Gateway ${peerName} went offline`, {
+  const why = late === 'flap' ? ' and stays away' : late ? ' (did not come back after its update)' : '';
+  activity.log('gateway_offline', `Gateway ${peerName} went offline${why}`, {
     source: 'system',
     severity: 'warning',
-    details: { peer_id: peerId, peer_name: peerName, last_health: health, ...(late ? { after_update: true } : {}) },
+    details: { peer_id: peerId, peer_name: peerName, last_health: health, ...(late === 'flap' ? { after_flapping: true } : late ? { after_update: true } : {}) },
   });
   try {
     if (typeof email.sendMonitoringAlert === 'function') {
       email.sendMonitoringAlert({ subject: `Gateway ${peerName} offline`, body: JSON.stringify(health || {}, null, 2) }).catch((err) => { logger.debug({ err: err.message, peerId }, 'gateway offline alert email failed'); });
     }
   } catch (err) { logger.warn({ err: err.message, peerId }, 'gateway offline alert email failed'); }
-  try {
-    if (typeof webhook.notify === 'function') {
-      webhook.notify('gateway.offline', { peer_id: peerId, peer_name: peerName, health }).catch((err) => { logger.debug({ err: err.message, peerId }, 'gateway offline webhook failed'); });
-    }
-  } catch (err) { logger.warn({ err: err.message, peerId }, 'gateway offline webhook failed'); }
+  _offlineWebhook(peerId, peerName, health);
 }
 
 /**
@@ -722,12 +749,12 @@ function _sendLegacyOfflineAlarm(peerId, peerName, health, late) {
  * sliding window still says offline — after a server restart it starts from
  * 'unknown' and raises its own alarm when it gets there.
  */
-function _releaseLegacyOfflineAlarm(peerId) {
+function _releaseLegacyOfflineAlarm(peerId, why = 'update') {
   if (_getSm(peerId).status !== 'offline') return false;
   const peer = getDb().prepare('SELECT name FROM peers WHERE id=?').get(peerId);
   const row = getDb().prepare('SELECT last_health FROM gateway_meta WHERE peer_id=?').get(peerId);
   let health = null; try { health = row && row.last_health ? JSON.parse(row.last_health) : null; } catch { health = null; }
-  _sendLegacyOfflineAlarm(peerId, peer ? peer.name : `peer-${peerId}`, health, true);
+  _sendLegacyOfflineAlarm(peerId, peer ? peer.name : `peer-${peerId}`, health, why);
   return true;
 }
 
