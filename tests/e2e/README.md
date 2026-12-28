@@ -272,6 +272,11 @@ scenarios/44-assistant.js KI-Assistent: eigene App (app-assistant.js) mit Attrap
                         Sitzung abgelaufen, 404, feindliche Antwort nur als Text, „Das wurde
                         gesendet“, Anbieter/Modell/Effort, Einstellungen, zwölf Seiten neben
                         der Leiste bei 1440, 1280 und 1024 px, Mitglied, hell/dunkel, 390 px
+scenarios/46-assistant-watch.js KI-Assistent, Stufe 3: Beobachtungen, Aufträge, Wochenbericht gegen
+                        dieselbe Attrappe (assistant-watch-mock.js): ohne Stufe 3 oder mit allem auf „Aus“ wie
+                        Stufe 2; Zahl am Knopf, Leiste öffnet sich nie von selbst; Beobachtung mit Belegen,
+                        Plan und „Bist du es?“, „Was wurde gesendet?“, Stummschalten mit Stand (`rev`);
+                        Auftrag nur per Knopf; Adressen aus Mitteilungen; Störungen; Einstellungen, 390 px
 scenarios/45-assistant-plans.js KI-Assistent, Stufe 2: Pläne gegen dieselbe Attrappe
                         (assistant-plans-mock.js): ohne Pläne alles wie Stufe 1; Plan in der
                         Leiste, ganz / nur die ersten Schritte / Rest, anhalten, rückgängig,

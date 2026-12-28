@@ -212,7 +212,7 @@ Dazu bei jeder Vorlage `night: true\|false` (auch in der Ruhezeit melden, Vorgab
 ```
 
 `target`: das Ziel, `null` bei `backup_check`. `values[].field`: `minutes`, `count`, `percent`, `days`, `below`, `day`, `time`, `night`; `by`: `person` oder `assistant`. `warnings[].code`: `target_not_named` oder `assistant_value`, `field` nennt das Ziel (`target`) oder den Wert.
-`warnings`, `tainted` und `taintedText` gibt es nur am Entwurf, danach sind sie `[]`, `false`, `null`. `state`: `draft`, `active`, `paused`. `pause`: `person`, `creator`, `restored`. `problem`: `null` oder `{ code: "target_gone", text }`.
+`can.confirm`, `can.resume` und `can.take` sind `false`, solange der Not-Aus an ist oder die Aufträge aus sind. `warnings`, `tainted` und `taintedText` gibt es nur am Entwurf, danach sind sie `[]`, `false`, `null`. `state`: `draft`, `active`, `paused`. `pause`: `person`, `creator`, `restored`. `problem`: `null` oder `{ code: "target_gone", text }`.
 
 ## Wochenbericht
 

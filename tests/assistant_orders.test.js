@@ -211,8 +211,16 @@ describe('what an order does', () => {
     assert.equal((await list()).length, 1);
     await w.me.post(`${w.W}/orders/${o.id}/pause`).expect(200);
     assert.equal((await w.me.post(`${w.W}/orders/${o.id}/resume`).expect(409)).body.code, 'stopped');
+    const can = async (who = w.me) => (await list(who))[0].can;
+    assert.deepEqual(await can(), { confirm: false, pause: false, resume: false, take: false, delete: true }, 'no button that would be refused');
+    assert.equal((await can(other)).take, false);
     w.settings.set('assistant.plans_stopped', '');
+    assert.equal((await can()).resume, true);
+    assert.equal((await can(other)).take, true);
+    const d = await draft(away({ minutes: 120 }), 'Sag mir Bescheid, wenn das Gateway länger als 2 Stunden weg ist.');
+    if (d) assert.equal(d.can.confirm, true);
     await w.set({ orders: false });
+    assert.equal((await can()).resume, false);
     assert.equal((await w.me.post(`${w.W}/orders/${o.id}/resume`).expect(409)).body.code, 'disabled');
     await w.me.put(`${w.A}/settings`, { enabled: false }).expect(200);
     const s = require('../src/services/assistant').pageState(w.adminId);

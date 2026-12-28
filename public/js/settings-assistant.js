@@ -6,10 +6,12 @@
 // shown; the limit, the days and the questions per hour are fields of the save
 // bar, everything else acts at once. The choice of provider, model and effort
 // is the sidebar's component (assistant-pick.js) — same data, same look.
+// The cards of the observations are settings-assistant-watch.js.
 // DOM is built with GCDialog.el / textContent only — never innerHTML.
 (function () {
   const UI = window.GCAssistantUI;
   const K = window.GCAssistantKit;
+  const W = window.GCAssistantWatchSettings;
   if (!UI || !document.getElementById('as-s')) return;
   const { t, tn, el, clear, call, tell, store, lang } = UI;
   const $ = (id) => document.getElementById(id);
@@ -49,6 +51,7 @@
     const r = await call('PUT', '/plans/settings', patch);
     if (r.ok) { plans = r; tell({ k: 'cfg' }); } else toast(r.error, 'error');
     renderPlans();
+    if (r.ok && W) W.reload(); // whether a suggestion can become a plan depends on it
     return r;
   }
   function modeRow(a) {
@@ -59,6 +62,7 @@
     return el('li', { class: 'stx-row' }, [el('span', { class: 'stx-nm' }, [el('b', { text: a.label }), a.hint ? el('small', { text: a.hint }) : null]), seg]);
   }
   const allTo = (mode) => savePlans({ areas: Object.fromEntries(plans.areas.map((a) => [a.id, mode])) });
+  const watched = () => !!W && W.on(); // then the emergency stop holds for everything
   async function stopAll() {
     const r = await call('POST', '/plans/stop-all', {});
     calledOff = r.ok ? Number(r.calledOff) || 0 : 0;
@@ -67,7 +71,7 @@
   /** Allowing changes again always asks who it is. */
   async function resume() {
     const r = await window.GCAssistantPlans.identify({
-      text: t('assistant.ui.set.resume_text'), ok: t('assistant.ui.set.resume'),
+      text: t(watched() ? 'assistant.ui.set.resume_text_all' : 'assistant.ui.set.resume_text'), ok: t(watched() ? 'assistant.ui.set.resume_all' : 'assistant.ui.set.resume'),
       begin: () => call('POST', '/plans/resume/confirm', {}), run: (confirmation) => call('POST', '/plans/resume', { confirmation }),
     });
     if (r) await afterStop(r);
@@ -77,6 +81,7 @@
     const s = await call('GET', '/plans/settings');
     if (s.ok) plans = s;
     renderPlans();
+    if (W) await W.reload();
     tell({ k: 'cfg' });
     const b = $('as-s-stop').querySelector('button');
     if (b) b.focus({ preventScroll: true });
@@ -108,11 +113,11 @@
     ]);
   }
   let sendTimer = null; // the note goes once the change is through
-  async function refreshPlans() { const r = await call('GET', '/plans/settings'); if (r.ok) { plans = r; renderPlans(); } }
+  async function refreshPlans() { const r = await call('GET', '/plans/settings'); if (r.ok) { plans = r; renderPlans(); if (W) W.reload(); } }
   function renderPlans() {
     document.querySelectorAll('[data-as-plans]').forEach((n) => { n.hidden = !plans; });
     if (!plans) return;
-    $('st-status-ki-assistent').textContent = t('assistant.ui.set.desc_plans');
+    $('st-status-ki-assistent').textContent = t(watched() ? 'assistant.ui.set.desc_watch' : 'assistant.ui.set.desc_plans');
     fillRows($('as-s-plans'), (plans.areas || []).map(modeRow));
     fillRows($('as-s-plan-notify'), [notifyRow()]);
     const locked = $('as-s-locked');
@@ -128,11 +133,11 @@
       if (now.length) { box.append(sendingNode(now)); sendTimer = setTimeout(refreshPlans, 5000); }
       const left = Array.isArray(plans.planned) ? plans.planned : [];
       if (left.length) box.append(leftNode(left));
-      box.append(el('div', { class: 'apl-note', 'data-tone': 'crit' }, [el('b', { text: t('assistant.ui.set.stopped') }), el('p', { text: t('assistant.ui.set.stopped_text') }),
+      box.append(el('div', { class: 'apl-note', 'data-tone': 'crit' }, [el('b', { text: t(watched() ? 'assistant.ui.set.stopped_all' : 'assistant.ui.set.stopped') }), el('p', { text: t(watched() ? 'assistant.ui.set.stopped_all_text' : 'assistant.ui.set.stopped_text') }),
         calledOff ? el('p', { text: tn('assistant.ui.set.called_off', calledOff) }) : null,
         plans.stopped.by ? el('p', { class: 'apl-sm', text: t('assistant.ui.set.stopped_by', { name: plans.stopped.by, when: window.GCAssistantPlans.when(plans.stopped.at) }) }) : null]),
-      onceButton('', 'as-s-resume', t('assistant.ui.set.resume'), resume));
-    } else box.append(el('p', { class: 'pgx-hint', text: t('assistant.ui.set.stop_text') }), onceButton(' pgx-btn-crit', 'as-s-stop-all', t('assistant.ui.set.stop_all'), stopAll));
+      onceButton('', 'as-s-resume', t(watched() ? 'assistant.ui.set.resume_all' : 'assistant.ui.set.resume'), resume));
+    } else box.append(el('p', { class: 'pgx-hint', text: t(watched() ? 'assistant.ui.set.stop_text_all' : 'assistant.ui.set.stop_text') }), onceButton(' pgx-btn-crit', 'as-s-stop-all', t(watched() ? 'assistant.ui.set.stop_everything' : 'assistant.ui.set.stop_all'), stopAll));
   }
   function notifyRow() {
     const on = !!plans.settings.notify;
@@ -145,6 +150,7 @@
     const st = await call('GET', '');
     const r = st.ok && st.plans ? await call('GET', '/plans/settings') : null;
     plans = r && r.ok ? r : null;
+    if (W) await W.load(st, { fillRows, savePlans });
     if (r && !r.ok) toast(r.error, 'error');
     if (!plans) return;
     const l = plans.limits || {};
@@ -194,6 +200,7 @@
     clear(never);
     (d.never || []).forEach((n) => never.appendChild(el('li', { class: 'pgx-pill', text: n.label })));
     renderBudget();
+    if (W) W.render();
   }
 
   let wired = false;
@@ -219,8 +226,8 @@
   function values() {
     const s = store.data.settings;
     const n = s.limitCents / 100;
-    return { 'as-limit': Number.isInteger(n) ? String(n) : n.toFixed(2).replace('.', lang === 'en' ? '.' : ','), 'as-days': String(s.historyDays), 'as-perhour': String(s.perHour),
-      'as-plan-day': plans ? String(plans.settings.perDay) : '', 'as-plan-hours': plans ? String(plans.settings.validHours) : '' };
+    return Object.assign({ 'as-limit': Number.isInteger(n) ? String(n) : n.toFixed(2).replace('.', lang === 'en' ? '.' : ','), 'as-days': String(s.historyDays), 'as-perhour': String(s.perHour),
+      'as-plan-day': plans ? String(plans.settings.perDay) : '', 'as-plan-hours': plans ? String(plans.settings.validHours) : '' }, W ? W.values() : {});
   }
 
   /** A refusal that names a field stands at that field. */
@@ -248,9 +255,9 @@
       setTimeout(() => { render(); renderPlans(); }, 0);
       return values();
     },
-    onChange(e) { if (e.target && e.target.id === 'as-limit') renderBudget(); },
-    onDiscard() { renderBudget(); },
-    validate(v, dirty) { return dirty.includes('as-limit') && K.centsOf(v['as-limit']) === null ? { 'as-limit': t('assistant.ui.set.limit_invalid') } : {}; },
+    onChange(e) { if (e.target && e.target.id === 'as-limit') renderBudget(); if (W && e.target && e.target.id === 'as-w-budget') W.renderBudget(); },
+    onDiscard() { renderBudget(); if (W) W.renderBudget(); },
+    validate(v, dirty) { return Object.assign(dirty.includes('as-limit') && K.centsOf(v['as-limit']) === null ? { 'as-limit': t('assistant.ui.set.limit_invalid') } : {}, W ? W.validate(v, dirty) : {}); },
     groups: [{
       fields: ['as-limit', 'as-days', 'as-perhour'],
       map: { limitCents: 'as-limit', historyDays: 'as-days', perHour: 'as-perhour' },
@@ -266,6 +273,6 @@
         if (r.ok) { plans = r; renderPlans(); tell({ k: 'cfg' }); }
         return byField(r);
       },
-    }],
+    }].concat(W ? [W.group] : []),
   };
 }());

@@ -5,12 +5,30 @@
 
 const { world } = require('./plans');
 
+/**
+ * The clock of the whole process set forward to the next noon in Berlin (TZ of these tests): whatever the hour they run at, none begins
+ * in the quiet hours, shortly before midnight (a new day counts anew) or before a fixed time like Monday 07:40. It goes on at its own pace.
+ */
+function fromNoon() {
+  const Real = Date;
+  const now = Real.now();
+  const noon = new Real(now);
+  noon.setHours(12, 0, 0, 0);
+  if (noon.getTime() < now) noon.setDate(noon.getDate() + 1);
+  const ahead = noon.getTime() - now;
+  global.Date = class extends Real {
+    constructor(...a) { if (a.length) super(...a); else super(Real.now() + ahead); }
+    static now() { return Real.now() + ahead; }
+  };
+}
+
 const MIN = 60000;
 const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
 const OFF = { areas: { certs: 'off', backups: 'off', gateways: 'off', zigbee: 'off', internet: 'off', devices: 'off' }, ai: { gateways: false, zigbee: false, report: false }, orders: false, report: false, quiet: { from: '00:00', to: '00:00' }, budgetCents: 500, maxOpen: 3, maxNotices: 3 };
 
 module.exports = async function watchWorld() {
+  fromNoon();
   const w = await world();
   w.W = `${w.A}/watch`;
   Object.assign(w, { MIN, HOUR, DAY });

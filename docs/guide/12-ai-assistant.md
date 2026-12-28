@@ -151,7 +151,7 @@ that off in the settings.
 In the settings you choose how many steps may run per day at most (10 by default)
 and how long an open plan is valid (24 hours by default).
 
-**“Stop all changes”** cancels open plans at once. A running step still finishes,
+**“Stop everything”** also halts watching and orders and cancels open plans at once. A running step still finishes,
 and a channel change scheduled for the night is called off. If something could not
 be called off or is running right now, it is shown in red. To allow changes again, you confirm that it is
 you.
@@ -162,6 +162,108 @@ can still undo them.
 
 **Always locked** are users and permissions, keys and vault, VPN and firewall,
 DHCP and backup line, alarm and doors, and its own settings.
+
+## Watching by itself
+
+The assistant can check by itself whether something is wrong and tell you what is
+going on. If you want, it lays out a plan for it right away. Here too, only what
+you approve is changed. After the installation and after an update this is
+**off**.
+
+### Switching watching on
+
+1. Open **Settings → Extensions → AI assistant**.
+2. Under **“What may it do by itself?”**, set the areas you want:
+   - **Watch:** it tells you what is going on.
+   - **Also propose:** it lays out a plan for it.
+3. If the note “No plan will come yet” appears, click **Set to “Ask”**. It may
+   only propose what is also allowed under “What may it propose?”.
+
+| Area | What it notices | What it can propose |
+|---|---|---|
+| Certificates | Expires soon, renewal failed | Request again |
+| Backups and storage | Missing, incomplete, storage target away, disk full | Create a backup |
+| Gateways | Away again and again, update failed | Start the self-test |
+| Zigbee radio | Devices drop out again and again | Measure again, change the channel at night |
+| Internet | Several outages | – |
+| New devices in the network | Only number and time | – |
+
+**Check:** when it notices something, the button **“AI assistant”** shows a
+number. For the first 15 minutes after a start it does not judge yet.
+
+It never watches people: no presence, no children's devices, no visited sites.
+
+### Reading an observation
+
+The sidebar never opens by itself. When you open it, **“I noticed something”** is
+at the top. Click an entry. You see the explanation, the **evidence** and, if
+there is one, the plan.
+
+- **Fixed rule, no AI** or **Explained with AI** tells you who wrote it. With the
+  AI, **“What was sent?”** shows the exact wording.
+- **Run** always asks whether it is you for such plans.
+- **It is done:** you fixed it yourself.
+- **Stop telling me …:** either only this for 30 days or never such observations.
+  If it gets worse, it tells you anyway. GateControl's own notifications stay.
+  With Zigbee radio, “Only this” applies to all devices of that gateway.
+- **Ask about this …:** starts a conversation about this observation.
+
+If something solves itself, it is only in the history. An open plan for it is
+withdrawn. If you reject the same proposal twice, it pauses there for 30 days.
+
+Everything so far is under **“Approvals”**, tab **“Observations”**: Open, Done,
+Solved by itself and Muted. The number in the menu only counts plans that wait for
+you.
+
+### Giving an order
+
+Orders have a switch of their own: in the settings, first switch on **“Orders”**
+under **“Orders and weekly report”**. Then write into the sidebar what it
+should keep an eye on. For example: “Let me know when the workshop is away for
+more than an hour.”
+
+1. It shows you on a card how it understood you. If it picked a target or a value
+   itself, the card clearly says so.
+2. If that is right, click **“Create order”**. Only then is it valid. “Yes” in the
+   conversation is not enough.
+3. If something is wrong, click **“Change …”** and write what should be different.
+
+It does not watch people on order either. If it refuses such a wish, it takes no
+more orders in this conversation. Start a new conversation for that.
+
+After that GateControl checks by itself. That costs nothing. Under **“Approvals”**,
+tab **“Orders”**, you can pause, resume and delete orders. All administrators see
+them, only the person who gave the order gets the notification.
+
+### The weekly report
+
+If you switch on **“Weekly report”**, it arrives on Mondays at 07:40. It compares
+the week with the one before and says what needs doing. If nothing happened, there
+is no notification. You find all reports under **“Approvals”**, tab
+**“Observations”**, at the very bottom.
+
+### What the AI helps with
+
+Fixed rules do almost everything without AI. It only helps with the guess at the
+cause and with the text of the weekly report. Data goes out for that **without
+anyone asking**. So you switch it on one by one under **“What may the AI help
+with?”**. What is sent is written there.
+
+Names never go out. Times do, and with Zigbee radio they reveal habits, such as
+when you sleep. If you do not want that, leave it off there.
+
+### Quiet hours, budget, limits
+
+- **Quiet hours** (22:00 to 07:00 by default): it collects and then tells you
+  once. Alarm and other notifications arrive as before.
+- **Its own budget** (€5 by default): a part of your monthly limit. When it is
+  used up, it keeps watching without AI.
+- **Limits:** at most 3 open proposals and 3 notifications a day, both can be
+  changed.
+
+The emergency stop is now called **“Stop everything”** and also stops watching and
+orders. After you restore a backup, everything is set to “Off” and orders are
+paused.
 
 ## Privacy
 
@@ -273,6 +375,19 @@ The area is set to “Off”, or the emergency stop is on. You find both under
 The reason is shown below the plan. If another plan is already running, wait
 until it is done. You find it under **“Approvals”**. If the daily limit is
 reached, raise it in the settings or wait until tomorrow.
+
+#### It reports nothing by itself
+
+Check under **Settings → AI assistant** whether the area is on under “What may it
+do by itself?” and whether the emergency stop is off. During the quiet hours it
+only collects. If GateControl has already sent a notification about the same
+thing, the assistant sends no second one, not even with a plan. You then find the
+plan by the number in the menu and under **“Approvals”**.
+
+#### “Very many alerts at once”
+
+Usually a gateway or the internet is away, and much depends on it. It bundles the
+alerts. Proposals and AI pause until it calms down.
 
 #### “The plan has changed”
 

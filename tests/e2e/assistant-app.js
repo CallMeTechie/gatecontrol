@@ -2,7 +2,7 @@
 
 // Starts app-assistant.js (the app with the stand-in for the server side of the
 // AI assistant) as a process of its own: own port, own empty database. Used by
-// the scenarios 44-assistant.js and 45-assistant-plans.js.
+// the scenarios 44-assistant.js, 45-assistant-plans.js and 46-assistant-watch.js.
 
 const fs = require('node:fs');
 const os = require('node:os');

@@ -6,8 +6,8 @@
    closed and the width come from the script in the layout's head, before the
    first paint. Built by public/js/assistant.js; every text of an answer is a
    text node. #}
-<button type="button" class="as-grip" id="as-grip" aria-controls="as-panel" aria-expanded="false"{% if not assistant %} hidden{% endif %}><span>{{ t('assistant.ui.title') }}</span></button>
-<aside class="as-panel" id="as-panel" aria-labelledby="as-title" data-user="{{ user.id }}" data-run="{{ (assistant.activeRunId if assistant) or '' }}"{% if not assistant %} hidden{% endif %}>
+<button type="button" class="as-grip" id="as-grip" aria-controls="as-panel" aria-expanded="false"{% if not assistant %} hidden{% endif %}><span>{{ t('assistant.ui.title') }}</span><b class="as-n" id="as-grip-n"{% if not (assistant and assistant.openObservations) %} hidden{% endif %}>{{ (assistant.openObservations if assistant) or '' }}</b></button>
+<aside class="as-panel" id="as-panel" aria-labelledby="as-title" data-user="{{ user.id }}" data-run="{{ (assistant.activeRunId if assistant) or '' }}"{% if assistant and assistant.openObservations is defined %} data-obs="{{ assistant.openObservations }}"{% endif %}{% if not assistant %} hidden{% endif %}>
   <div class="as-size" id="as-size" role="separator" tabindex="0" aria-orientation="vertical" aria-label="{{ t('assistant.ui.resize') }}" aria-controls="as-panel" aria-valuemin="320" aria-valuemax="640" aria-valuenow="400"></div>
   <div class="as-head">
     <h2 class="as-title" id="as-title">{{ t('assistant.ui.title') }}</h2>

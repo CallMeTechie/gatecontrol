@@ -11,8 +11,9 @@
 //     looks like a sentence of the plan and cannot turn the text around.
 //   - A decision is a real click on its button (event.isTrusted) and sends the
 //     checksum of exactly the plan the card shows. Buttons of a plan that has
-//     just appeared or changed wait a moment (ARM_MS): the second click of a
-//     double click never lands on them.
+//     just appeared or changed wait a moment (ARM_MS), counted for the card on
+//     show, not for the plan: a known plan opened again waits as well. So the
+//     second click of a double click never lands on them.
 //   - One request per plan at a time.
 (function () {
   const UI = window.GCAssistantUI;
@@ -24,9 +25,9 @@
 
   // id → { id, plan, missing, busy, note, parts, other, unfolded, armed }
   const known = new Map();
-  const mounts = new Set(); // { host, id, opts, ids, sig, seen }
+  const mounts = new Set(); // { host, id, opts, ids, sig, seen, armed }
   function entry(id) {
-    if (!known.has(id)) known.set(id, { id, plan: null, missing: false, busy: null, note: null, parts: false, other: false, unfolded: new Set(), armed: { digest: null, at: 0 } });
+    if (!known.has(id)) known.set(id, { id, plan: null, missing: false, busy: null, note: null, parts: false, other: false, unfolded: new Set(), armed: 0 });
     return known.get(id);
   }
   const get = (id) => (known.has(id) ? known.get(id).plan : null);
@@ -46,7 +47,8 @@
     } catch (_) { return ''; }
   }
   const some = (x) => K.pieces(x).length > 0;
-  function rich(x) { return K.pieces(x).map((p) => (p.value ? el('bdi', { class: 'apl-v', text: p.text }) : document.createTextNode(p.text))); }
+  /** `calm`: a bare count („3-mal“) is no name and stands in the sentence as it is. */
+  function rich(x, calm) { return K.pieces(x).map((p) => (p.value && !(calm && /^\d{1,6}$/.test(p.text)) ? el('bdi', { class: 'apl-v', text: p.text }) : document.createTextNode(p.text))); }
   const plain = (x) => K.pieces(x).map((p) => p.text).join('');
   const own = (key, params) => ({ text: t(key, params) }); // a sentence of the page in the form of the plan's texts
   function say(text) { const n = document.getElementById('apv-live') || document.getElementById('as-live'); if (n && text) n.textContent = text; }
@@ -302,10 +304,10 @@
     if (u.busy) b.disabled = true;
     return b;
   }
-  /** A button that decides: not before the plan has been on show for a moment. */
+  /** A button that decides: not before this card has shown it for a moment (`armed` is set for the card being drawn). */
   function decide(u, key, text, cls, onClick) {
     const b = button(u, key, text, cls, onClick);
-    const left = u.armed.at + ARM_MS - Date.now();
+    const left = u.armed + ARM_MS - Date.now();
     if (left > 0 && !u.busy) { b.disabled = true; setTimeout(() => { b.disabled = false; }, left); } // busy later → drawn anew
     return b;
   }
@@ -423,25 +425,40 @@
     }
     if (acts.length) out.push(el('div', { class: 'as-acts' }, acts));
     if (u.parts && go && go.parts.length > 1) out.push(el('div', { class: 'as-acts apl-parts', role: 'group', 'aria-label': t('assistant.ui.plan.parts') }, go.parts.map((n) => approve('part' + n, n, ''))));
-    if (p.needsConfirm && (go || can.undo)) out.push(sm(t('assistant.ui.plan.confirm_hint')));
+    if (p.needsConfirm && (go || can.undo)) out.push(sm(t('assistant.ui.plan.confirm_hint') + (p.trigger === 'watch' ? ' ' + t('assistant.ui.watch.confirm_hint') : '')));
+    if (p.trigger === 'watch' && p.state === 'rejected' && byAssistant(p)) out.push(sm(t('assistant.ui.watch.reject_hint')));
     if (p.state === 'open') out.push(sm((go ? '' : t('assistant.ui.plan.not_now') + ' ') + t('assistant.ui.plan.valid', { when: when(p.expiresAt) })));
     else if (go) out.push(sm(t('assistant.ui.plan.rest_valid', { when: when(p.expiresAt) })));
     if (can.undo) out.push(sm(t('assistant.ui.plan.undo_hint')));
     return out;
   }
 
+  // laid out by the assistant itself (docs/feature-ki-assistent-beobachten.md): nobody asked for it
+  const byAssistant = (p) => !!(p.requestedBy && p.requestedBy.assistant);
+  /** Why it was laid out, and the way to its observation (which may be gone by now) — not inside that observation. */
+  function originNode(p, opts) {
+    if (!p.origin || opts.inside) return null;
+    return el('div', { class: 'apl-origin' }, [some(p.origin.text) ? el('p', {}, rich(p.origin.text)) : null,
+      p.origin.observationId ? el('p', {}, [el('a', { class: 'asp-link', href: '/approvals?observation=' + encodeURIComponent(p.origin.observationId), text: t('assistant.ui.watch.to_observation') })]) : null]);
+  }
+  function askedBy(p) { return byAssistant(p) ? t('assistant.ui.watch.proposed_by', { when: when(p.createdAt) }) : t('assistant.ui.plan.asked_by', { name: (p.requestedBy && p.requestedBy.name) || '–', when: when(p.createdAt) }); }
   function metaText(p) {
     const r = K.riskMark(p.risk);
-    return [r ? t('assistant.ui.plan.risk.' + r.key) : '', t('assistant.ui.plan.asked_by', { name: (p.requestedBy && p.requestedBy.name) || '–', when: when(p.createdAt) })].filter(Boolean).join(' · ');
+    return [r ? t('assistant.ui.plan.risk.' + r.key) : '', askedBy(p)].filter(Boolean).join(' · ');
   }
-  function card(id, opts) {
+  function card(m, id) {
+    const opts = m.opts;
     const u = entry(id);
     const p = u.plan;
     if (!p) return el('section', { class: 'apl', 'data-plan': id, tabindex: '-1' }, [el('p', { class: 'apl-foot apl-sm', text: t(u.missing ? 'assistant.ui.plan.missing' : 'assistant.ui.loading') })]);
-    if (u.armed.digest !== p.digest) u.armed = { digest: p.digest, at: Date.now() };
+    const shows = JSON.stringify([p.digest, p.state, p.can, u.other]);
+    const was = m.armed.get(id);
+    if (!was || was.shows !== shows) m.armed.set(id, { shows, at: Date.now() });
+    u.armed = m.armed.get(id).at;
     return el('section', { class: 'apl', 'data-plan': id, 'data-state': String(p.state), 'aria-busy': u.busy ? 'true' : null, 'aria-label': headline(p) + ', ' + stateWord(p), tabindex: '-1' }, [
       el('div', { class: 'apl-head' }, [el('b', { text: headline(p) }), chip(stateWord(p), K.planMark(p).tone)]),
       opts.meta ? el('p', { class: 'apl-meta', text: metaText(p) }) : null,
+      originNode(p, opts),
       el('ol', { class: 'apl-steps' }, (p.steps || []).map((s) => stepNode(u, s))),
       el('div', { class: 'apl-foot' }, foot(u, opts)),
     ]);
@@ -460,7 +477,7 @@
     if (from && a.dataset.k) m.focus = a.dataset.k;
     const draw = () => {
       clear(m.host);
-      m.ids.forEach((id) => m.host.appendChild(card(id, m.opts)));
+      m.ids.forEach((id) => m.host.appendChild(card(m, id)));
       if (!from) return;
       const c = Array.from(m.host.querySelectorAll('[data-plan]')).find((n) => n.dataset.plan === from.dataset.plan);
       if (!c) return;
@@ -476,15 +493,16 @@
   /**
    * Shows a plan in `host` and keeps it up to date. opts: chain (also the plans laid out again from it),
    * meta (who asked, when), other(plan, go) („Anders, bitte …“: is it possible? / do it), stay (false: the
-   * question is asked in the sidebar, the card stays as it is), onNew(plan), around(draw).
+   * question is asked in the sidebar, the card stays as it is), onNew(plan), around(draw), inside (it stands in its
+   * observation: that is not named again).
    */
   function mount(host, id, opts) {
-    const m = { host, id, opts: opts || {}, ids: [id], sig: null, seen: false, focus: null };
+    const m = { host, id, opts: opts || {}, ids: [id], sig: null, seen: false, focus: null, armed: new Map() };
     mounts.add(m);
     fill(m);
   }
   /** After the hosts have come into the page. */
   function settle() { mounts.forEach((m) => { if (m.host.isConnected) m.seen = true; }); follow(); }
 
-  window.GCAssistantPlans = { mount, settle, need, put, refresh, get, badge, when, rich, stateWord, chip, identify };
+  window.GCAssistantPlans = { mount, settle, need, put, refresh, get, badge, when, askedBy, rich, stateWord, chip, identify };
 }());

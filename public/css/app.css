@@ -11039,7 +11039,7 @@ a.gwp-mrow-n{color:var(--teal)}
 .as-log:focus-visible{outline-offset:-3px}
 
 /* narrow enough for the free margin of the page: it never covers a control */
-.as-grip{position:fixed; right:0; top:50%; transform:translateY(-50%); z-index:70; writing-mode:vertical-rl; width:28px; padding:14px 0; display:grid; place-items:center; border:0; border-radius:11px 0 0 11px;
+.as-grip{position:fixed; right:0; top:50%; transform:translateY(-50%); z-index:70; writing-mode:vertical-rl; width:28px; padding:14px 0; display:flex; align-items:center; justify-content:center; border:0; border-radius:11px 0 0 11px;
   background:var(--as-ac); color:var(--as-on); font:700 13px/1 var(--font-body); letter-spacing:.01em; cursor:pointer}
 html.as-open .as-grip{display:none}
 @media (max-width:980px){.as-grip{display:none}}
@@ -11222,9 +11222,10 @@ html.as-sizing iframe{pointer-events:none}
 .apl-warns{display:grid; gap:6px}
 .apl-warn{padding:8px 10px; border-radius:10px; background:var(--amber-bg); font-size:13.5px}
 .apl-warn[data-code="assistant_value"],.apl-warn[data-code="target_not_named"]{box-shadow:inset 3px 0 0 var(--as-warn); padding-left:13px; font-weight:600}
+.apl-foot > .apl-warn[data-code="tainted"]{box-shadow:inset 3px 0 0 var(--as-warn); padding:11px 12px 11px 15px; font-weight:600; font-size:14.5px}
 .apl-more > summary{width:max-content; max-width:100%; color:var(--as-ac); font-weight:600; font-size:13px; cursor:pointer}
 .apl-more[open] > summary{margin-bottom:7px}
-.apl-more > summary:focus-visible,.apl button:focus-visible,.apl a:focus-visible,.apv button:focus-visible,.apv a:focus-visible,.apv summary:focus-visible{outline:2px solid var(--as-ac); outline-offset:2px}
+.awo button:focus-visible,.awo a:focus-visible,.awo summary:focus-visible,.awr button:focus-visible,.awr a:focus-visible,.as-hist button:focus-visible,.apl-more > summary:focus-visible,.apl button:focus-visible,.apl a:focus-visible,.apv button:focus-visible,.apv a:focus-visible,.apv summary:focus-visible{outline:2px solid var(--as-ac); outline-offset:2px}
 .apl-foot{display:grid; grid-template-columns:minmax(0,1fr); gap:9px; padding:12px 13px; border-top:1px solid var(--line)}
 .apl > .apl-foot:first-child{border-top:0}
 .apl-note{display:grid; gap:5px; padding:10px 12px; border-radius:10px; background:var(--surface-2); box-shadow:inset 0 0 0 1px var(--line)}
@@ -11255,6 +11256,82 @@ html.as-sizing iframe{pointer-events:none}
 .apv-t small{color:var(--muted); font-size:13px}
 .apv-more > .apv-card{padding:0 12px 12px}
 .apv .as-btn{min-height:42px}
+
+/* observations and orders (assistant-watch.js), in the sidebar and on the page „Freigaben“ */
+.as-n{display:inline-block; min-width:21px; padding:1px 6px; border-radius:99px; background:var(--as-ac); color:var(--as-on); font:700 12.5px/1.5 var(--font-body); text-align:center}
+.as-n[hidden]{display:none}
+.as-grip .as-n{writing-mode:horizontal-tb; margin-top:8px; min-width:20px; padding:1px 4px; background:var(--as-on); color:var(--as-ac)}
+.as-about{display:grid; grid-template-columns:minmax(0,1fr); justify-items:stretch; gap:12px}
+.as-about > .asp-link{justify-self:start; min-height:28px}
+.awo{display:grid; grid-template-columns:minmax(0,1fr); gap:12px; min-width:0; font-size:14px; line-height:1.5; overflow-wrap:anywhere}
+.awo:focus{outline:0} .awo:focus-visible,.awd:focus-visible{outline:2px solid var(--as-ac); outline-offset:2px}
+.awo p,.awo-menu p{margin:0}
+.awo [hidden]{display:none !important}
+.awo-in{display:grid; grid-template-columns:minmax(0,1fr); gap:9px}
+.awo-t{margin:0; font:700 16px/1.35 var(--font-display); color:var(--text)}
+.awo-say{line-height:1.55}
+.awo-ev{border:1px solid var(--line); border-radius:11px; overflow:hidden}
+.awo-ev > summary{padding:9px 12px; background:var(--surface-2); font-weight:600; font-size:13.5px; cursor:pointer}
+.awo-ev > summary:focus-visible{outline-offset:-2px}
+.awo-ev ul{list-style:none; margin:0; padding:0}
+.awo-ev li{position:relative; padding:8px 12px 8px 31px; border-top:1px solid var(--line)}
+.awo-ev li::before{content:""; position:absolute; left:14px; top:12px; width:5px; height:10px; border:solid var(--as-ac); border-width:0 2px 2px 0; transform:rotate(45deg)}
+.awo-menu{display:grid; gap:9px; padding:11px 12px; border:1px solid var(--line-2); border-radius:12px; background:var(--surface-2)}
+.awo-go{display:grid; justify-items:start; gap:6px; padding:11px 13px; border:1px solid var(--line-2); border-left:4px solid var(--as-warn); border-radius:12px; background:var(--surface); color:var(--text); font:400 14px/1.4 var(--font-body); text-align:left; cursor:pointer; overflow-wrap:anywhere}
+.awo-go:hover{border-color:var(--as-ac)}
+.awo-go b{font-weight:600}
+.awo-go small{color:var(--muted); font-size:13px}
+.awo .as-btn:disabled,.awd .as-btn:disabled,.awr .as-btn:disabled{opacity:.5; cursor:default; filter:none}
+.awd-del{border-color:transparent; background:var(--apl-crit); color:var(--surface); font-weight:700}
+.awd-kv{margin:0; border-top:1px solid var(--line)}
+.awd-kv > div{display:grid; grid-template-columns:104px minmax(0,1fr)}
+.awd-kv > div + div{border-top:1px solid var(--line)}
+.awd-kv dt{padding:9px 12px; background:var(--surface-2); color:var(--muted); font-weight:400; font-size:13.5px}
+.awd-kv dd{margin:0; padding:9px 12px}
+.awd-vals{border-top:1px solid var(--line)}
+.awd-vals > b{display:block; padding:10px 12px; font:700 14px/1.3 var(--font-display)}
+.awd-kv > div[data-by="assistant"]{box-shadow:inset 3px 0 0 var(--as-warn)}
+.awd-line{display:flex; align-items:flex-start; justify-content:space-between; gap:6px 12px}
+.awd-line .awo-t{min-width:0} .awd-line .apl-chip{flex:none}
+.apl-origin{display:grid; gap:4px; padding:10px 13px; border-top:1px solid var(--line)}
+.apv-areas{margin-bottom:16px; flex-wrap:wrap}
+.apv .awo,.awr-card{padding:14px 16px; border:1px solid var(--line-2); border-radius:14px; background:var(--surface)}
+.apv .awo[data-state="open"]{border-left:4px solid var(--as-warn)}
+#apv-flood:not(:empty){margin-bottom:16px}
+.apv-h{margin:26px 0 10px; font:700 16px/1.3 var(--font-display); color:var(--text)}
+.apv-dfoot{display:grid; justify-items:start; gap:10px; margin-top:16px} .apv-dfoot p{margin:0}
+.awr{display:grid; grid-template-columns:minmax(0,1fr); gap:14px; font-size:14px; line-height:1.5; overflow-wrap:anywhere}
+.awr p{margin:0}
+.awr-card{display:grid; grid-template-columns:minmax(0,1fr); gap:10px}
+.awr-card:focus{outline:0}
+.awr-card h3{margin:0; font:700 15px/1.3 var(--font-display); color:var(--text)}
+.awr-tiles{display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px}
+.awr-tile{display:grid; gap:2px; padding:11px 13px; border:1px solid var(--line-2); border-radius:12px; background:var(--surface)}
+.awr-tile b{font:700 22px/1.25 var(--font-display)} .awr-tile span{color:var(--muted); font-size:13px}
+.awr-g{display:grid; gap:5px}
+.awr-row{display:flex; flex-wrap:wrap; justify-content:space-between; gap:2px 12px} .awr-row bdi{font-weight:600}
+.awr-bar{display:block; height:7px; border-radius:99px; background:var(--surface-3); overflow:hidden}
+.awr-bar i{display:block; height:100%; background:var(--as-ac)}
+.awr-list{margin:0; padding-left:18px; display:grid; gap:6px}
+
+/* settings: the side cards. Beside the main column one below the other; where that does not fit (460 + 24 + 300 px,
+   .stx-cols) they go below it over the whole width, there in two columns as long as these keep 280 px */
+#as-s{container:as-set / inline-size}
+.as-s-group{display:contents}
+@container as-set (max-width:783.98px){
+  #as-s > .pgx-aside{flex-basis:100%; max-width:none}
+}
+@container as-set (min-width:576px) and (max-width:783.98px){
+  #as-s > .pgx-aside{flex-direction:row; align-items:flex-start}
+  .as-s-group{flex:1 1 0; min-width:0; display:flex; flex-direction:column; gap:16px}
+}
+
+/* settings: what he may do by himself */
+.as-w-hint{flex:1 1 100%; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 12px; padding:10px 12px; border-radius:10px; background:var(--amber-bg); font-size:13.5px; line-height:1.45}
+.as-w-hint > span{flex:1 1 220px; min-width:0}
+.as-w-foot{padding-top:12px; border-top:1px solid var(--pg-line)}
+.as-w-full{margin:12px 0 0}
+.stx .as-w-time{width:112px}
 
 /* settings: what he may propose */
 .as-s-seg{flex:none; flex-wrap:nowrap}
@@ -11287,7 +11364,7 @@ html.as-sizing iframe{pointer-events:none}
 .as-hbdoc img{display:none}
 .as-hbdoc table{display:block; overflow-x:auto}
 
-@media (max-width:1100px){.as-open-btn{width:38px; padding:0; justify-content:center} .as-open-btn span{display:none}}
+@media (max-width:1100px){.as-open-btn{width:38px; padding:0; justify-content:center} .as-open-btn span{display:none} .as-open-btn .as-n{position:absolute; top:-7px; right:-7px; min-width:19px; padding:0 4px; border:2px solid var(--surface); font-size:11.5px} .as-open-btn[data-mark]::after{right:auto; left:-3px}}
 @media (max-width:760px){
   /* the whole screen: above the topbar and the bottom navigation (outside .app) */
   html.as-open,html.as-open body{overflow:hidden}
@@ -11300,14 +11377,19 @@ html.as-sizing iframe{pointer-events:none}
   .as-send{width:42px; height:42px}
   .as-inp textarea,.as-inp textarea:focus{font-size:16px; padding:9px 0}
   .as-pill{min-height:38px}
-  .as-panel .apl .as-btn{min-height:44px}
+  .as-panel .apl .as-btn,.as-panel .awo .as-btn{min-height:44px}
   .as-panel .asp-sel,.as-panel .asp-search{height:46px; font-size:16px}
   .as-scrim{display:block; position:absolute; inset:0; z-index:2; background:var(--bg-overlay)}
   .as-pop{left:0; right:0; bottom:0; max-height:86dvh; padding:20px 16px calc(24px + env(safe-area-inset-bottom)); border-width:1px 0 0; border-radius:22px 22px 0 0; animation:as-sheet .22s ease}
 }
 @media (max-width:480px){
   .apl .as-acts > .as-pri{flex:1 1 100%}
-  .apv-tabs{display:flex} .apv-tabs .st-seg-btn{flex:1 1 auto; padding:0 8px; min-height:44px}
+  .apv-tabs,.apv-areas{display:flex} .apv-tabs .st-seg-btn,.apv-areas .st-seg-btn{flex:1 1 auto; padding:0 8px; min-height:44px}
+  #apv-otabs{flex-wrap:wrap} #apv-otabs .st-seg-btn{flex:1 1 40%}
+  .awo .as-acts > .as-pri{flex:1 1 100%}
+  .awr-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .awd-kv > div{grid-template-columns:88px minmax(0,1fr)}
+  #as-w-areas .as-s-seg{flex:1 1 100%; display:flex} #as-w-areas .st-seg-btn{flex:1 1 auto; min-height:40px; padding:0 8px}
   .apv .as-btn{min-height:44px}
 }
 @keyframes as-sheet{from{transform:translateY(24px); opacity:0} to{transform:none; opacity:1}}
