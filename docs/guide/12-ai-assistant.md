@@ -220,7 +220,8 @@ First switch on **“Orders”** in the settings. Then write into the sidebar wh
 should keep an eye on. For example: “Let me know when the workshop is away for
 more than an hour.”
 
-1. It shows you on a card how it understood you.
+1. It shows you on a card how it understood you. If it picked a target or a value
+   itself, the card clearly says so.
 2. If that is right, click **“Create order”**. Only then is it valid. “Yes” in the
    conversation is not enough.
 3. If something is wrong, click **“Change …”** and write what should be different.

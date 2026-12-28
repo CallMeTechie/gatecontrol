@@ -43,8 +43,11 @@ const OBS = {
 const row = (label, x) => ({ label, ...x });
 const DRAFTS = {
   away: () => ({ template: 'gateway_away', title: X`Bescheid, wenn „${'Werkstatt'}“ länger als 1 Stunde weg ist`, often: X`Einmal je Ausfall, höchstens 3-mal am Tag`,
-    card: [row('Wann?', X`Gateway „${'Werkstatt'}“ ist länger als 1 Stunde offline`), row('Wie oft?', X`Einmal je Ausfall, höchstens 3-mal am Tag`), row('Was dann?', X`Mitteilung an dich, auch in der Ruhezeit`), row('Kosten', X`Keine. GateControl prüft das selbst.`), row('Endet', X`Nie, bis du ihn löschst`)] }),
-  inet: () => ({ template: 'internet_count', title: X`Bescheid, wenn das Internet bei „${'Zuhause'}“ mehr als 3-mal am Tag ausfällt`, often: X`Wird bei jedem Ausfall geprüft, höchstens 1 Mitteilung am Tag`, card: [row('Wann?', X`Mehr als 3 Ausfälle seit Mitternacht`)] }),
+    card: [row('Wann?', X`Gateway „${'Werkstatt'}“ ist länger als 1 Stunde offline`), row('Wie oft?', X`Einmal je Ausfall, höchstens 3-mal am Tag`), row('Was dann?', X`Mitteilung an dich, auch in der Ruhezeit`), row('Kosten', X`Keine. GateControl prüft das selbst.`), row('Endet', X`Nie, bis du ihn löschst`)], target: X`Gateway „${'Werkstatt'}“`,
+    values: [{ field: 'minutes', label: 'Dauer', ...X`1 Stunde`, by: 'person' }] }),
+  inet: () => ({ template: 'internet_count', title: X`Bescheid, wenn das Internet bei „${'Zuhause'}“ mehr als 3-mal am Tag ausfällt`, often: X`Wird bei jedem Ausfall geprüft, höchstens 1 Mitteilung am Tag`, card: [row('Wann?', X`Mehr als 3 Ausfälle seit Mitternacht`)], target: X`Internet bei „${EVIL}“`, values: [{ field: 'count', label: 'Anzahl', ...X`mehr als 3-mal am Tag`, by: 'assistant' }, { field: 'night', label: 'Ruhezeit', ...X`auch in der Ruhezeit`, by: 'person' }],
+    warnings: [{ code: 'target_not_named', field: 'target', ...X`Dieses Ziel hat der Assistent ausgesucht, du hast es nicht genannt.` }, { code: 'assistant_value', field: 'count', ...X`Das hat der Assistent vorgeschlagen, du hast es nicht so gesagt: mehr als ${3}-mal am Tag` }],
+    tainted: true, taintedText: X`Der Assistent hat vorher auch Text gelesen, den andere geschrieben haben, zum Beispiel Gerätenamen. Prüfe, ob der Auftrag zu deiner Bitte passt.` }),
 };
 const REPORT = { id: '2026-W52', from: '2026-12-21T00:00:00.000Z', to: '2026-12-27T23:59:59.999Z', partial: false, quiet: false, by: 'ai', title: X`Eine ruhige Woche, zwei Dinge bleiben offen`, say: X`Ein Gateway fiel öfter aus als in der Woche davor. Um das Zertifikat solltest du dich zuerst kümmern.`,
   numbers: { open: 3, opened: 4, self: 2, done: 1, plansProposed: 2, plansApproved: 1, costCents: 14 }, gateways: [{ name: 'Zuhause', percent: 99.9, minutes: 9, minutesBefore: null }, { name: 'Werkstatt', percent: 99.7, minutes: 29, minutesBefore: 6 }],
@@ -89,7 +92,7 @@ function create({ emit, json, now, plans }) {
   }
   const oview = (o) => ({ ...o, can: { confirm: o.state === 'draft', pause: o.state === 'active', resume: o.state === 'paused' && o.pause !== 'creator', take: o.pause === 'creator', delete: true } });
   function order(of, more) {
-    const o = { ...DRAFTS[of](), id: id('order'), digest: crypto.randomBytes(32).toString('hex'), state: 'draft', pause: null, params: {}, cost: 'none', createdBy: { name: 'Alex Muster', self: true }, createdAt: now(), expiresAt: new Date(Date.now() + 86400000).toISOString(), lastCheckedAt: null, lastFiredAt: null, nextAt: null, count: 0, problem: null, ...more };
+    const o = { id: id('order'), digest: crypto.randomBytes(32).toString('hex'), state: 'draft', pause: null, params: {}, cost: 'none', createdBy: { name: 'Alex Muster', self: true }, createdAt: now(), expiresAt: new Date(Date.now() + 86400000).toISOString(), lastCheckedAt: null, lastFiredAt: null, nextAt: null, count: 0, problem: null, target: null, values: [], warnings: [], tainted: false, taintedText: null, ...DRAFTS[of](), ...more };
     S.orders.push(o);
     return o;
   }
@@ -143,7 +146,7 @@ function create({ emit, json, now, plans }) {
       const o = S.orders.find((y) => y.id === x[1]);
       if (!o) return no(res, 'not_found');
       if (m === 'DELETE') { S.orders = S.orders.filter((y) => y !== o); emit({ id: o.id, state: 'gone' }, 'assistant_order'); return reply(200, { ok: true }); }
-      if (x[2] === 'confirm') { if (o.state !== 'draft') return no(res, 'closed'); if (body.digest !== o.digest) return no(res, 'digest'); Object.assign(o, { state: 'active', expiresAt: null }); }
+      if (x[2] === 'confirm') { if (o.state !== 'draft') return no(res, 'closed'); if (body.digest !== o.digest) return no(res, 'digest'); Object.assign(o, { state: 'active', expiresAt: null, warnings: [], tainted: false, taintedText: null }); }
       if (x[2] === 'pause') Object.assign(o, { state: 'paused', pause: 'person' });
       if (x[2] === 'resume') Object.assign(o, { state: 'active', pause: null });
       if (x[2] === 'take') Object.assign(o, { state: 'active', pause: null, createdBy: { name: 'Alex Muster', self: true } });

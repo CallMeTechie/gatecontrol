@@ -233,7 +233,8 @@ Schalte zuerst in den Einstellungen **„Aufträge“** ein. Schreib dann in die
 Seitenleiste, was er im Blick behalten soll. Zum Beispiel: „Sag mir Bescheid,
 wenn die Werkstatt länger als eine Stunde weg ist.“
 
-1. Er zeigt dir auf einer Karte, wie er dich verstanden hat.
+1. Er zeigt dir auf einer Karte, wie er dich verstanden hat. Hat er ein Ziel oder
+   einen Wert selbst ausgesucht, steht das deutlich dabei.
 2. Stimmt es, klicke auf **„Auftrag anlegen“**. Erst dann gilt er. „Ja“ im
    Gespräch reicht nicht.
 3. Stimmt etwas nicht, klicke auf **„Ändern …“** und schreib, was anders sein

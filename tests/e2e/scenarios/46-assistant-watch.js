@@ -199,7 +199,7 @@ module.exports = (ctx) => {
         await page.fill('#as-q', 'Ja, leg an!');
         await page.press('#as-q', 'Enter');
         await until(() => document.querySelectorAll('.as-run[data-state="done"]').length === 2);
-        step('watch: an order: the sentence begun, the card „so verstanden“; „ja“ and a script make nothing', began && kv.n === 5 && /Bisher ist nichts angelegt/.test(kv.text) && /Nichts nachgesehen|^$/.test(kv.looked.replace(/Auftrag.*/, '')) && (await watch()).orders.every((o) => o.state === 'draft'), JSON.stringify({ began, kv }));
+        step('watch: an order: the sentence begun, the card „so verstanden“; „ja“ and a script make nothing', began && kv.n === 7 && /Bisher ist nichts angelegt/.test(kv.text) && /Nichts nachgesehen|^$/.test(kv.looked.replace(/Auftrag.*/, '')) && (await watch()).orders.every((o) => o.state === 'draft'), JSON.stringify({ began, kv }));
         await page.evaluate((s) => document.querySelector(s).scrollIntoView(), card);
         await both('watch-1280-order');
         await page.dblclick(card + ' [data-k="confirm"]');
@@ -210,6 +210,11 @@ module.exports = (ctx) => {
         await page.fill('#as-q', 'Und beim Internet auch.');
         await page.press('#as-q', 'Enter');
         await until(() => document.querySelectorAll('#as-log .awd').length === 2);
+        const picked = await page.evaluate(() => { const c = [...document.querySelectorAll('#as-log .awd')]; const go = c[1].querySelector('[data-k="confirm"]').getBoundingClientRect().top; const marks = [...c[1].querySelectorAll('.apl-warn, .awd-vals')];
+          return { first: c[0].querySelectorAll('.apl-warn, [data-by="assistant"]').length, codes: [...c[1].querySelectorAll('.apl-warn')].map((x) => x.dataset.code).join(), by: [...c[1].querySelectorAll('.awd-vals [data-by]')].map((x) => x.dataset.by).join(), above: marks.every((x) => x.getBoundingClientRect().bottom <= go), html: c[1].querySelectorAll('img, script').length, hacked: !!window.__hacked }; });
+        step('watch: target and values with who picked them, the warnings, all above the button and all text', picked.first === 0 && picked.codes === 'target_not_named,assistant_value,tainted' && picked.by === 'assistant,assistant,person' && picked.above && !picked.html && !picked.hacked, JSON.stringify(picked));
+        await page.evaluate(() => [...document.querySelectorAll('#as-log .awd')].pop().scrollIntoView());
+        await both('watch-1280-order-warnings');
         await page.click('#as-log .as-run:last-of-type [data-k="drop"]:not(:disabled)');
         step('watch: discarded: nothing is made', await until(() => /Verworfen/.test([...document.querySelectorAll('#as-log .awd')].pop().textContent)) && (await watch()).orders.length === 1);
         await page.click('#as-close');

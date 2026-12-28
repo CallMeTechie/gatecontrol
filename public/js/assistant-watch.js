@@ -348,6 +348,16 @@
     if (o.state === 'active') return P.chip(t('assistant.ui.order.active'), 'good');
     return P.chip(o.state === 'paused' ? t('assistant.ui.order.paused') : String(o.state || ''), '');
   }
+  const kv = (rows) => el('dl', { class: 'awd-kv' }, rows.map(([label, nodes, by]) => el('div', { 'data-by': by || null }, [el('dt', { text: String(label || '') }), el('dd', {}, nodes)])));
+  /** Target and values one by one: what the person said, and what the assistant picked. */
+  function valuesNode(o) {
+    const picked = () => [document.createTextNode(' '), P.chip(t('assistant.ui.order.picked'), 'warn')];
+    const by = (own) => (own ? 'assistant' : 'person');
+    const target = (o.warnings || []).some((x) => x.code === 'target_not_named');
+    const rows = (some(o.target) ? [[t('assistant.ui.order.target'), rich(o.target).concat(target ? picked() : []), by(target)]] : [])
+      .concat((o.values || []).map((v) => [v.label, rich(v).concat(v.by === 'assistant' ? picked() : []), by(v.by === 'assistant')]));
+    return rows.length ? el('div', { class: 'awd-vals' }, [el('b', { text: t('assistant.ui.order.values') }), kv(rows)]) : null;
+  }
   /** The card in the conversation: how the sentence was understood. Nothing exists until its button is pressed. */
   function draftCard(m, u) {
     const o = u.x;
@@ -357,6 +367,9 @@
     if (u.ui.gone) foot.push(el('p', { class: 'apl-note', text: t('assistant.ui.order.dropped') }));
     else if (o.state !== 'draft') foot.push(el('div', { class: 'apl-note', 'data-tone': 'good' }, [el('b', { text: t('assistant.ui.order.created') }), el('p', { text: t('assistant.ui.order.where') }), el('div', { class: 'as-acts' }, [toOrders()])]));
     else {
+      // what the assistant picked itself, in the server's words; louder when it had read texts of others before
+      if ((o.warnings || []).length) foot.push(el('ul', { class: 'apl-warns' }, o.warnings.map((x) => el('li', { class: 'apl-warn', 'data-code': String(x.code || ''), 'data-field': String(x.field || '') }, rich(x)))));
+      if (o.tainted && some(o.taintedText)) foot.push(el('p', { class: 'apl-warn', 'data-code': 'tainted' }, rich(o.taintedText)));
       foot.push(el('div', { class: 'as-acts' }, [
         can.confirm ? ORD.decide(u, 'confirm', t('assistant.ui.order.create'), 'as-btn as-pri', () => ORD.send(u, 'confirm', 'POST', '/confirm', { digest })) : null,
         ORD.button(u, 'change', t('assistant.ui.order.change'), 'as-btn', () => { u.ui = { change: true }; ORD.redraw(); if (m.opts.change) m.opts.change(); }),
@@ -367,7 +380,8 @@
     }
     return el('section', { class: 'apl awd', 'data-card': '', 'data-order': u.id, 'data-state': u.ui.gone ? 'gone' : String(o.state), tabindex: '-1', 'aria-label': t('assistant.ui.order.new'), 'aria-busy': u.busy ? 'true' : null }, [
       el('div', { class: 'apl-head' }, [el('b', { text: t('assistant.ui.order.new') }), u.ui.gone ? null : orderChip(o)]),
-      el('dl', { class: 'awd-kv' }, (o.card || []).map((r) => el('div', {}, [el('dt', { text: String(r.label || '') }), el('dd', {}, rich(r))]))),
+      kv((o.card || []).map((r) => [r.label, rich(r)])),
+      o.state === 'draft' && !u.ui.gone ? valuesNode(o) : null,
       el('div', { class: 'apl-foot' }, foot),
     ]);
   }
