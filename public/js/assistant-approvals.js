@@ -8,10 +8,14 @@
 //
 // Nothing moves under a finger: a plan decided here stays where it is until the
 // view is changed, a new one is added at the end.
+//
+// Beside the plans the page shows observations and orders where the server knows
+// them (assistant-watch-page.js); without them it is exactly this.
 (function () {
   const UI = window.GCAssistantUI;
   const K = window.GCAssistantKit;
   const P = window.GCAssistantPlans;
+  const WP = window.GCAssistantWatchPage;
   const box = document.getElementById('apv');
   if (!UI || !P || !box) return;
   const { t, el, clear, call } = UI;
@@ -34,6 +38,7 @@
       b.textContent = t('assistant.ui.approvals_tab.' + g) + (Number.isInteger(counts[g]) ? ' (' + counts[g] + ')' : '');
     });
     P.badge(counts.open);
+    if (WP && Number.isInteger(counts.open)) WP.plansOpen(counts.open);
   }
   function hint(text, href, label) {
     const n = $('apv-hint');
@@ -70,7 +75,7 @@
       return el('li', { 'data-item': p.id }, [host]);
     }
     const by = p.decision ? t(p.decision.kind === 'rejected' ? 'assistant.ui.plan.rejected_by' : 'assistant.ui.plan.approved_by', { name: p.decision.by || '–', when: P.when(p.decision.at) })
-      : t('assistant.ui.plan.asked_by', { name: (p.requestedBy && p.requestedBy.name) || '–', when: P.when(p.createdAt) });
+      : P.askedBy(p);
     const d = el('details', { class: 'apv-more' }, [
       el('summary', {}, [el('span', { class: 'apv-t' }, [el('b', {}, title(p)), el('small', { text: by })]), P.chip(P.stateWord(p), K.planMark(p).tone)]),
       host,
@@ -150,6 +155,10 @@
     }
     plans = st.plans;
     general();
+    let opened = false;
+    const first = () => { if (!opened) { opened = true; show(group); } };
+    if (WP && await WP.start(st, first)) return; // the address leads to the observations or orders: the plans when they are opened
+    opened = true;
     const want = K.planParam(location.search);
     if (!want) { show('open'); return; }
     const r = await P.refresh(want);

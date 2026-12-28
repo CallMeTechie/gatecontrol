@@ -20,7 +20,7 @@
   <div class="nav-section-label">{{ t('nav.overview') }}</div>
   <a href="/dashboard" class="nav-item {{ 'active' if activeNav == 'dashboard' }}"><svg viewBox="0 0 24 24" fill="none"><rect x="3" y="3" width="7" height="9" rx="1.5" stroke="currentColor" stroke-width="2"/><rect x="14" y="3" width="7" height="5" rx="1.5" stroke="currentColor" stroke-width="2"/><rect x="14" y="12" width="7" height="9" rx="1.5" stroke="currentColor" stroke-width="2"/><rect x="3" y="16" width="7" height="5" rx="1.5" stroke="currentColor" stroke-width="2"/></svg>{{ t('nav.dashboard') }}</a>
   {#- Plans of the AI assistant that wait for a decision (docs/feature-ki-assistent-plaene.md): only while
-      plans can be made or there are any (middleware/locals.js `approvals`); assistant-plan.js keeps the number live. -#}
+      plans can be made, something is watched, or there is anything to look at (middleware/locals.js `approvals`); assistant-plan.js keeps the number live. -#}
   {%- if approvals %}
   <a href="/approvals" class="nav-item {{ 'active' if activeNav == 'approvals' }}"><svg viewBox="0 0 24 24" fill="none"><rect x="5" y="4" width="14" height="17" rx="2" stroke="currentColor" stroke-width="2"/><path d="M9 3h6v3H9zM9 13.5l2.2 2.2L15.5 11" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>{{ t('nav.approvals') }}<span class="nav-badge amber" id="nav-approvals-badge" title="{{ t('assistant.ui.approvals_badge') }}"{% if not approvals.open %} hidden{% endif %}>{{ approvals.open }}</span></a>
   {%- endif %}

@@ -17,8 +17,9 @@ function assistantLocals(userId, lang, path) {
   let state = null;
   try { state = require('../services/assistant').pageState(userId); } catch { state = null; }
   const assistant = state && state.enabled ? state : null;
-  // the menu entry „Freigaben“: while plans can be made — and as long as there are any, also with the assistant off (undoing goes on)
-  const approvals = state && (state.openPlans !== undefined || state.hasPlans === true) ? { open: state.openPlans || 0 } : null;
+  // the menu entry „Freigaben“: while plans can be made or something is watched — and as long as there are plans, observations, orders
+  // or weekly reports, also with the assistant off (undoing, reading and deleting go on). Its number counts plans only.
+  const approvals = state && (state.openPlans !== undefined || state.hasPlans === true || state.openObservations !== undefined || state.hasWatchData === true) ? { open: state.openPlans || 0 } : null;
   if (!assistant && !path.startsWith('/settings') && path !== '/approvals') return { assistant, approvals };
   const strings = require('./i18n').stringsWithPrefix(lang === 'en' ? 'en' : 'de', ASSISTANT_I18N_PREFIXES);
   return { assistant, approvals, assistantI18n: JSON.stringify(strings).replace(/</g, '\\u003c') };

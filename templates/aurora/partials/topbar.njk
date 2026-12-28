@@ -17,6 +17,7 @@
   <button type="button" class="as-open-btn" id="as-open" aria-controls="as-panel" aria-expanded="false" title="{{ t('assistant.ui.title') }}" aria-label="{{ t('assistant.ui.title') }}"{% if not assistant %} hidden{% endif %}>
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.8 4.7 4.7 1.8-4.7 1.8L12 16l-1.8-4.7-4.7-1.8 4.7-1.8z"/><path d="M18.5 14.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/></svg>
     <span>{{ t('assistant.ui.title') }}</span>
+    <b class="as-n" id="as-open-n"{% if not (assistant and assistant.openObservations) %} hidden{% endif %}>{{ (assistant.openObservations if assistant) or '' }}</b>
   </button>
   {% endif %}
   {# WireGuard state (app.js GC.setWgState): text and colour always change together.

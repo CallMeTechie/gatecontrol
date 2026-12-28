@@ -185,6 +185,63 @@ describe('plans', () => {
   });
 });
 
+describe('observations and orders', () => {
+  const X = (text) => ({ text, spans: [] });
+  it('a server of step 2, or one with everything off, watches nothing', () => {
+    for (const st of [null, {}, { watch: null }, { watch: { enabled: false, hasData: true } }]) assert.equal(K.watching(st), false);
+    assert.equal(K.watching({ watch: { enabled: true } }), true);
+  });
+  it('the explanation of the AI takes the place of the rule\'s text only when there is one', () => {
+    const o = { say: X('Regel'), by: 'ai', explanation: { state: 'done', text: X('KI') } };
+    assert.deepEqual(K.obsSay(o), { ai: true, text: X('KI') });
+    for (const y of [{ by: 'rule' }, { explanation: null }, { explanation: { state: 'waiting', text: null } }, { explanation: { state: 'done', text: null } }]) assert.deepEqual(K.obsSay({ ...o, ...y }), { ai: false, text: X('Regel') });
+  });
+  it('every state, view and refusal has a word in both languages, an unknown state keeps its own', () => {
+    for (const lang of ['de', 'en']) {
+      const texts = JSON.parse(read('src', 'i18n', `${lang}.json`));
+      for (const s of ['open', 'done', 'self', 'mute']) for (const g of ['tab', 'empty', 'state']) assert.ok(texts[`assistant.ui.watch.${g}.${K.obsMark({ state: s }).key}`], `${lang} ${g} ${s}`);
+      for (const a of ['plans', 'observations', 'orders']) assert.ok(texts[`assistant.ui.watch.area.${a}`]);
+      for (const b of ['read_area_off', 'day_limit', 'not_ready', 'flood']) assert.ok(texts[`assistant.ui.watch.blocked.${b}`]);
+      for (const m of K.WATCH_MODES) assert.ok(texts[`assistant.ui.set.mode_${m}`]);
+    }
+    assert.equal(K.obsMark({ state: 'constructor' }).key, null);
+    assert.deepEqual(K.WATCH_MODES, ['off', 'watch', 'suggest'], 'nothing that acts on its own');
+  });
+  it('„auch vorschlagen“ names the areas of the plans that are still off', () => {
+    const act = (area, mode) => ({ id: 'x', area, areaLabel: area.toUpperCase(), mode });
+    assert.deepEqual(K.missingAsk({ mode: 'suggest', actions: [act('checks', 'off'), act('checks', 'off'), act('zigbee', 'ask')] }), { areas: [{ id: 'checks', label: 'CHECKS' }], all: false });
+    assert.equal(K.missingAsk({ mode: 'suggest', actions: [act('routes', 'off')] }).all, true);
+    for (const a of [{ mode: 'watch', actions: [act('routes', 'off')] }, { mode: 'suggest' }, { mode: 'suggest', actions: [act('routes', 'ask')] }]) assert.deepEqual(K.missingAsk(a), { areas: [], all: false });
+  });
+  it('the addresses of the notifications; whatever is no id leads nowhere', () => {
+    assert.deepEqual(K.watchParams('?observation=obs_1a'), { tab: 'observations', observation: 'obs_1a', report: null });
+    assert.deepEqual(K.watchParams('?report=2026-W52'), { tab: 'observations', observation: null, report: '2026-W52' });
+    assert.equal(K.watchParams('?tab=orders').tab, 'orders');
+    for (const s of ['', '?tab=x', '?tab=constructor', '?observation=../x', '?observation=%3Cimg%3E', '?report=2026-52', '?report=2026-W52/../x']) assert.deepEqual(K.watchParams(s), { tab: null, observation: null, report: null }, s);
+  });
+  it('a button of an observation stays in this portal', () => {
+    assert.equal(K.portalHref('/gateways#gw/3'), '/gateways#gw/3');
+    for (const h of ['https://example.com/', '//example.com', 'javascript:alert(1)', '/a?x=1', null, 3]) assert.equal(K.portalHref(h), null, String(h));
+  });
+  it('preparing an order is no looking', () => {
+    assert.equal(K.lookupsOf({ state: 'running', steps: [{ tool: 'propose_order', state: 'ok' }, { tool: 'route_list', state: 'ok' }] }), 1);
+  });
+  it('a decision is a real click and sends the state on show', () => {
+    const src = read('public', 'js', 'assistant-watch.js');
+    assert.match(src, /if \(e\.isTrusted && !u\.busy && !b\.disabled\) onClick\(e\)/);
+    assert.match(src, /const rev = o\.rev;/);
+    assert.match(src, /const digest = o\.digest;/);
+    for (const x of ["'/plan', { rev }", "'/done', { rev }", "'/mute', { rev, scope }", "'/confirm', { digest }"]) assert.equal(src.split(x).length, 2, x);
+    // an order is only made here, by the button of its card
+    for (const f of ['assistant.js', 'assistant-watch-page.js', 'assistant-approvals.js']) assert.doesNotMatch(read('public', 'js', f), /\/confirm/, f);
+  });
+  it('the sidebar only counts what comes in, it never opens for it', () => {
+    const src = read('public', 'js', 'assistant.js');
+    const body = /addEventListener\('gc:assistant_observation', \(\) => \{([\s\S]*?)\n  \}\);/.exec(src)[1];
+    assert.doesNotMatch(body, /setOpen|showObs/);
+  });
+});
+
 describe('models, effort, money', () => {
   const m = (id, name, maker) => ({ id, name, maker });
   const list = [m('b/2', 'Modell 10', 'Bär'), m('a/1', 'Eins', 'Alpha'), m('b/1', 'Modell 2', 'Bär'), m('x', 'Ohne', null)];
@@ -249,14 +306,14 @@ describe('beside the page', () => {
 });
 
 describe('the scripts', () => {
-  const files = ['assistant.js', 'assistant-pick.js', 'assistant-kit.js', 'assistant-boot.js', 'assistant-plan.js', 'assistant-approvals.js', 'settings-assistant.js'];
+  const files = ['assistant.js', 'assistant-pick.js', 'assistant-kit.js', 'assistant-boot.js', 'assistant-plan.js', 'assistant-approvals.js', 'settings-assistant.js', 'assistant-watch.js', 'assistant-watch-page.js', 'settings-assistant-watch.js'];
   it('build no HTML: text nodes and fixed elements only', () => {
     for (const f of files) assert.doesNotMatch(read('public', 'js', f).replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\//g, ''), /innerHTML|outerHTML|insertAdjacentHTML|document\.write|createContextualFragment/, f);
   });
   it('keep no text of a conversation in the browser: only state, ids, the own draft', () => {
     const src = read('public', 'js', 'assistant.js');
     const keys = [...src.matchAll(/tab\.set\((?:mine\()?'([a-z]+)'/g)].map((x) => x[1]);
-    assert.deepEqual([...new Set(keys)].sort(), ['asking', 'conv', 'draft', 'open', 'pill', 'scroll', 'waiting']);
+    assert.deepEqual([...new Set(keys)].sort(), ['about', 'asking', 'conv', 'draft', 'open', 'pill', 'scroll', 'waiting']);
   });
   it('every assistant.ui text exists in both languages and every key in use is there', () => {
     const de = JSON.parse(read('src', 'i18n', 'de.json'));
@@ -268,7 +325,7 @@ describe('the scripts', () => {
     const used = new Set([...src.matchAll(/'(assistant\.ui\.[a-z0-9_.]+)'/g)].map((x) => x[1]).filter((k) => !/[._]$/.test(k)));
     for (const k of used) assert.ok(de[k] || (de[k + '_one'] && de[k + '_other']), k);
     // and no text that nothing asks for
-    const dynamic = /^assistant\.ui\.role\.|^assistant\.ui\.pick\.state_|^assistant\.ui\.plan\.(?:state|step|risk)\.|^assistant\.ui\.approvals_(?:tab|empty)\.|^assistant\.ui\.set\.mode_/;
+    const dynamic = /^assistant\.ui\.role\.|^assistant\.ui\.pick\.state_|^assistant\.ui\.plan\.(?:state|step|risk)\.|^assistant\.ui\.approvals_(?:tab|empty)\.|^assistant\.ui\.set\.mode_|^assistant\.ui\.watch\.(?:state|tab|area|empty|blocked)\./;
     for (const k of mine(de)) assert.ok(used.has(k) || used.has(k.replace(/_(one|other)$/, '')) || dynamic.test(k), `unused: ${k}`);
   });
 });
@@ -312,6 +369,10 @@ describe('what a page carries', () => {
     assert.match((await agent.get('/dashboard').expect(200)).text, /href="\/approvals"/, 'undoing goes on');
     state = { enabled: false, activeRunId: null, hasPlans: false };
     assert.doesNotMatch((await agent.get('/dashboard').expect(200)).text, /href="\/approvals"/);
+    state = { enabled: false, activeRunId: null, hasPlans: false, hasWatchData: true };
+    assert.match((await agent.get('/dashboard').expect(200)).text, /href="\/approvals"/, 'observations and orders can still be read and deleted');
+    state = { enabled: true, activeRunId: null, openObservations: 0, hasWatchData: false };
+    assert.match((await agent.get('/dashboard').expect(200)).text, /id="nav-approvals-badge"[^>]* hidden>0</, 'the number counts plans only');
     state = { enabled: false, activeRunId: null };
     const html = (await agent.get('/approvals?plan=plan_%22%3E%3Cimg%20src%3Dx%3E').expect(200)).text;
     assert.match(html, /id="apv-list"/);
@@ -319,6 +380,19 @@ describe('what a page carries', () => {
     assert.match(html, /id="as-panel"[^>]* hidden>/);
     assert.ok(JSON.parse(/id="as-i18n"[^>]*>([^<]*)</.exec(html)[1])['assistant.ui.plan.go']);
     assert.doesNotMatch(html, /<img src=x/, 'nothing of the address stands in the page');
+  });
+  it('the number at the button: open observations; nothing of it on a server that does not know them', async () => {
+    state = { enabled: true, activeRunId: null, openObservations: 3 };
+    const html = (await agent.get('/dashboard').expect(200)).text;
+    assert.match(html, /id="as-open-n">3</);
+    assert.match(html, /id="as-panel"[^>]*data-obs="3"/);
+    state = { enabled: true, activeRunId: null, openObservations: 0 };
+    assert.match((await agent.get('/dashboard').expect(200)).text, /id="as-open-n" hidden></);
+    state = { enabled: true, activeRunId: null };
+    const old = (await agent.get('/dashboard').expect(200)).text;
+    assert.match(old, /id="as-open-n" hidden></);
+    assert.doesNotMatch(old, /data-obs=/);
+    assert.match((await agent.get('/approvals').expect(200)).text, /id="apv-areas"[^>]* hidden>/);
   });
   it('on: button, panel, the running run, the boot script before the body; strings as an island', async () => {
     state = { enabled: true, activeRunId: 'run_abc' };

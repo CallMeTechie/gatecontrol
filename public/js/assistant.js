@@ -19,11 +19,18 @@
 // later kind of trigger, step or state adds a row there. A plan the run laid out
 // (`planId`) stands below its answer: assistant-plan.js draws it and keeps it up
 // to date; approving it is a click on its button, never a text typed here.
+//
+// What the assistant noticed by itself (docs/feature-ki-assistent-beobachten.md,
+// assistant-watch.js) stands on the start view; one of them opened (`about`)
+// takes the place of the conversation, and a question asked there begins a new
+// one about it. The sidebar never opens by itself: only the number at the
+// button changes. An order of a run (`orderId`) stands below its answer.
 (function () {
   const UI = window.GCAssistantUI;
   const K = window.GCAssistantKit;
   const B = window.GCAssistantBoot;
   const P = window.GCAssistantPlans;
+  const W = window.GCAssistantWatch;
   const panel = document.getElementById('as-panel');
   if (!UI || !B || !panel) return;
   const { t, tn, el, clear, call, tell, onTell, store, lang } = UI;
@@ -66,6 +73,9 @@
   let loaded = false;
   let picker = null;
   let notice = null;     // { text, action } above the question field
+  let noticed = null;    // open observations of the start view: { list, all }
+  let about = null;      // id of the observation on show instead of a conversation
+  let openObs = /^\d+$/.test(panel.dataset.obs || '') ? Number(panel.dataset.obs) : null; // null: nothing is watched
 
   function icon(d) {
     const svg = document.createElementNS(NS, 'svg');
@@ -139,8 +149,14 @@
   function mark(what) {
     [opener, grip].forEach((b) => { if (b) { if (what) b.setAttribute('data-mark', what); else b.removeAttribute('data-mark'); } });
     tab.set('waiting', what === 'done' ? '1' : null);
-    const label = t('assistant.ui.title') + (what ? ', ' + t(what === 'run' ? 'assistant.ui.mark_run' : 'assistant.ui.mark_done') : '');
-    if (opener) opener.setAttribute('aria-label', label);
+    count();
+  }
+  /** The number at the button: open observations. The button says it, and what the mark means. */
+  function count(n) {
+    if (n !== undefined) openObs = n;
+    [$('as-open-n'), $('as-grip-n')].forEach((b) => { if (b) { b.textContent = openObs ? String(openObs) : ''; b.hidden = !openObs; } });
+    const what = opener && opener.getAttribute('data-mark');
+    if (opener) opener.setAttribute('aria-label', [t('assistant.ui.title'), openObs ? tn('assistant.ui.watch.count', openObs) : '', what ? t(what === 'run' ? 'assistant.ui.mark_run' : 'assistant.ui.mark_done') : ''].filter(Boolean).join(', '));
   }
   function hideAll() {
     gone = true;
@@ -211,6 +227,7 @@
     $('as-cost').dataset.level = a.level || 'ok';
     tab.set(mine('pill'), JSON.stringify([text, cost, a.level || 'ok']));
     if (state.plans && P) P.badge(state.plans.open);
+    count(K.watching(state) ? state.watch.open || 0 : null);
     controls();
   }
   (function () { // the last text at once, the current one a moment later: no jump of the line on every page
@@ -227,7 +244,7 @@
     $('as-send').disabled = !can || !input.value.trim();
     $('as-new').disabled = busy;
     input.disabled = !!state && !can && !busy;
-    input.placeholder = t(conv && conv.runs.length ? 'assistant.ui.ask_more' : 'assistant.ui.ask');
+    input.placeholder = t(about ? 'assistant.ui.watch.ask' : (conv && conv.runs.length ? 'assistant.ui.ask_more' : 'assistant.ui.ask'));
   }
   function applyState(r) {
     if (r.status === 404 || (r.ok && r.enabled === false)) { hideAll(); return false; }
@@ -236,7 +253,7 @@
     renderState();
     return true;
   }
-  async function refreshState() { applyState(await call('GET', '')); renderStart(); renderCards(); }
+  async function refreshState() { applyState(await call('GET', '')); await loadNoticed(); renderStart(); renderCards(); }
 
   // ══ Drawing ═══════════════════════════════════════════════════════════
   function spans(list, run) {
@@ -368,6 +385,7 @@
       run.answer ? el('div', { class: 'as-a' }, answerNodes(run)) : null,
       ended && !run.answer ? errorNode(run) : null,
       planHost(run),
+      orderHost(run),
       foot,
     ]);
   }
@@ -392,6 +410,73 @@
     P.need(run.planId);
     return host;
   }
+
+  // ── What he noticed by himself, orders ──
+  const SHOW_NOTICED = 5;
+  const watched = () => !!W && K.watching(state);
+  /** The open observations for the start view; none are asked for while nothing is watched. */
+  async function loadNoticed() {
+    if (!watched() || !state.watch.open) { noticed = watched() ? { list: [], all: 0 } : null; return; }
+    const r = await get('/watch/observations?state=open&limit=' + SHOW_NOTICED);
+    if (r.ok) noticed = { list: r.observations || [], all: (r.counts && r.counts.open) || 0 };
+  }
+  function noticedNodes() {
+    if (!watched() || !noticed) return [];
+    const w = state.watch;
+    const verlauf = el('a', { class: 'asp-link', href: '/approvals?tab=observations', text: noticed.all > noticed.list.length ? tn('assistant.ui.watch.all', noticed.all) : t('assistant.ui.watch.history') });
+    return [w.stopped ? el('p', { class: 'as-card', 'data-tone': 'warn', text: t('assistant.ui.watch.stopped') }) : (w.flood ? W.floodNode(w.flood) : null),
+      el('h3', { class: 'as-hello', text: t(noticed.list.length ? 'assistant.ui.watch.title' : 'assistant.ui.watch.none') }),
+      noticed.list.length ? el('div', { class: 'as-sug', id: 'as-noticed' }, noticed.list.map((o) => W.obsButton(o, () => { W.observations.put(o); showObs(o.id); }))) : null,
+      el('p', { class: 'as-mu' }, [verlauf])];
+  }
+  /** One observation in the place of the conversation; null: back to the start view. */
+  function showObs(id) {
+    if (asking || runningRun()) return;
+    about = id;
+    notice = null;
+    tab.set(mine('about'), id);
+    tab.set(mine('conv'), 'new');
+    tab.set('scroll', null);
+    setConv(null);
+    render();
+    log.scrollTop = 0;
+    const to = id ? log.querySelector('[data-card]') : log.querySelector('[data-go-obs], a, button');
+    if (to) to.focus({ preventScroll: true });
+    if (!id) refreshState();
+  }
+  function aboutNode() {
+    const host = el('div', {});
+    W.observations.mount(host, about, {});
+    W.observations.need(about);
+    return el('div', { class: 'as-about', id: 'as-about' }, [btn('‹ ' + t('assistant.ui.watch.back'), () => showObs(null), 'asp-link'), host]);
+  }
+  /** „Sag mir Bescheid, wenn …“: the beginning of the sentence, the rest is typed. */
+  function beginOrder() {
+    if (about) showObs(null);
+    input.value = t('assistant.ui.order.begin') + ' ';
+    keepDraft();
+    grow();
+    controls();
+    input.focus({ preventScroll: true });
+    input.setSelectionRange(input.value.length, input.value.length);
+  }
+  function orderHost(run) {
+    if (!W || !run.orderId || K.isRunning(run)) return null;
+    const host = el('div', { class: 'as-plans' });
+    W.orders.mount(host, run.orderId, { draft: true, around, change: () => input.focus({ preventScroll: true }) });
+    W.orders.need(run.orderId);
+    return host;
+  }
+  let obsTimer = null;
+  document.addEventListener('gc:assistant_observation', () => {
+    if (gone || openObs === null) return;
+    clearTimeout(obsTimer);
+    obsTimer = setTimeout(async () => {
+      if (isOpen()) { refreshState(); return; }
+      const r = await get('/watch/observations?state=open&limit=1');
+      if (r.ok && r.counts) count(r.counts.open);
+    }, 400);
+  });
 
   // cards for "cannot answer right now" (GET /assistant `reason`)
   const REASON = {
@@ -432,28 +517,40 @@
     const qs = (suggested && suggested.questions) || [];
     const plans = P && state && state.plans;
     const change = !!plans && plans.enabled && !plans.stopped; // may he propose anything?
-    return el('div', { class: 'as-start', id: 'as-start' }, [
+    const order = watched() && !!state.watch.orders && state.watch.orders.enabled && !state.watch.stopped;
+    return el('div', { class: 'as-start', id: 'as-start' }, noticedNodes().concat([
       el('h3', { class: 'as-hello', text: t(change ? 'assistant.ui.start_title_plans' : 'assistant.ui.start_title') }),
       el('p', { class: 'as-mu', text: t(change ? 'assistant.ui.start_text_plans' : 'assistant.ui.start_text') }),
-      state && state.ready ? el('div', { class: 'as-sug' }, qs.map((q) => btn(q.text, () => ask(q.text), 'as-sugb'))) : null,
+      state && state.ready ? el('div', { class: 'as-sug' }, qs.map((q) => btn(q.text, () => ask(q.text), 'as-sugb')).concat(order ? [btn(t('assistant.ui.order.begin') + ' …', beginOrder, 'as-sugb')] : [])) : null,
       el('div', { class: 'as-links' }, [plans ? el('a', { class: 'asp-link', href: '/approvals', text: plans.open ? t('assistant.ui.approvals_n', { n: plans.open }) : t('assistant.ui.approvals') }) : null,
         btn(t('assistant.ui.history'), historyDialog, 'asp-link'), btn(t('assistant.ui.open_handbook'), () => handbookDialog({}), 'asp-link')]),
-    ]);
+    ]));
   }
   /** The start screen follows the state (example questions only when it can answer) and the page. */
-  function renderStart() { const s = $('as-start'); if (s) s.replaceWith(startNode()); }
+  function renderStart() {
+    const s = $('as-start');
+    if (!s) return;
+    const a = document.activeElement;
+    const key = s.contains(a) ? a.dataset.goObs || a.textContent : null; // what had the focus keeps it
+    const next = startNode();
+    s.replaceWith(next);
+    const same = key && Array.from(next.querySelectorAll('button, a')).find((n) => (n.dataset.goObs || n.textContent) === key);
+    if (same) same.focus({ preventScroll: true });
+  }
   function render() {
     clear(log);
     const runs = conv ? conv.runs : [];
-    if (!runs.length) { log.appendChild(startNode()); } else {
+    if (about && W) log.appendChild(aboutNode());
+    else if (!runs.length) { log.appendChild(startNode()); } else {
       const from = showAll ? 0 : Math.max(0, runs.length - SHOW_LAST);
       if (from) log.appendChild(btn(tn('assistant.ui.earlier', from), () => { const h = log.scrollHeight; showAll = true; render(); log.scrollTop = log.scrollHeight - h; }, 'as-btn as-earlier'));
       runs.slice(from).forEach((r, i, a) => log.appendChild(runNode(r, i === a.length - 1)));
     }
     renderCards();
     controls();
-    if (P) P.settle();
+    settle();
   }
+  function settle() { if (P) P.settle(); if (W) { W.observations.settle(); W.orders.settle(); } }
   /** Draws one run again in its place; keeps the focus and, near the end, the end in view. */
   function renderRun(run) {
     const list = conv.runs;
@@ -467,7 +564,7 @@
     if (hadFocus) { const s = node.querySelector('summary') || log; s.focus({ preventScroll: true }); }
     renderCards();
     controls();
-    if (P) P.settle();
+    settle();
     if (near) toLast();
   }
   /** To the end of the last run; a long answer or a plan to be read starts at its question. */
@@ -481,6 +578,7 @@
   function toEnd() { log.scrollTop = log.scrollHeight; }
   function rememberScroll() { tab.set('scroll', conv && log.scrollHeight - log.scrollTop - log.clientHeight > 40 ? conv.id + ' ' + Math.round(log.scrollTop) : null); }
   function restoreScroll() {
+    if (!conv || !conv.runs.length) { log.scrollTop = 0; return; } // the start view begins at its top
     const m = /^(\S+) (\d+)$/.exec(tab.get('scroll') || '');
     if (m && conv && m[1] === conv.id) log.scrollTop = Number(m[2]); else toEnd();
   }
@@ -512,13 +610,14 @@
     if (!applyState(st)) { if (!gone) sessionEnded(); return; }
     let r = c;
     if (r && !r.ok && r.status === 404 && kept && kept !== 'new') { tab.set(mine('conv'), null); r = await get('/current'); }
-    if (r && r.ok) setConv(r.conversation);
+    about = W && state && state.watch ? tab.get(mine('about')) : null; // an observation was on show on the page before
+    if (r && r.ok && !about) setConv(r.conversation);
     await takeUpQuestion();
-    if (conv === null) await sug; // no empty start screen that fills up a moment later
+    if (conv === null) await Promise.all([sug, loadNoticed()]); // no empty start screen that fills up a moment later
     log.removeAttribute('aria-busy');
     if (st.status === 0 || (r && r.status === 0)) notice = { code: 'network', text: t('assistant.ui.err_network'), actions: [btn(t('assistant.ui.retry'), () => { notice = null; load(); })] };
     render();
-    restoreScroll();
+    if (about) log.scrollTop = 0; else restoreScroll();
     follow();
   }
   function loadConv(kept) {
@@ -537,7 +636,7 @@
       const r = await get('/current'); // eslint-disable-line no-await-in-loop
       const runs = r.ok && r.conversation ? r.conversation.runs || [] : [];
       const last = runs[runs.length - 1];
-      if (last && K.sameQuestion(q, last.question) && Date.now() - Date.parse(last.createdAt) < 120000) { setConv(r.conversation); tab.set(mine('asking'), null); return; }
+      if (last && K.sameQuestion(q, last.question) && Date.now() - Date.parse(last.createdAt) < 120000) { leaveObs(); setConv(r.conversation); tab.set(mine('asking'), null); return; }
       await new Promise((ok) => { setTimeout(ok, 400); }); // eslint-disable-line no-await-in-loop
     }
     tab.set(mine('asking'), null);
@@ -551,6 +650,9 @@
     const [st, c] = await Promise.all([get(''), id ? get('/conversations/' + encodeURIComponent(id)) : (kept === 'new' ? null : get('/current'))]);
     if (asking) return;
     if (!applyState(st)) { if (!gone) sessionEnded(); return; }
+    if (!id) await loadNoticed();
+    if (asking) return;
+    if (about) { controls(); return; } // the observation keeps itself up to date
     if (c && c.ok && c.conversation) {
       const before = conv;
       const same = before && before.id === c.conversation.id;
@@ -657,6 +759,7 @@
 
   // ══ Asking ════════════════════════════════════════════════════════════
   function keepDraft() { tab.set(mine('draft'), input.value); }
+  function leaveObs() { about = null; tab.set(mine('about'), null); }
   async function ask(text) {
     const question = String(text || '').trim();
     if (!question || asking || runningRun() || !state || !state.ready) return;
@@ -664,6 +767,8 @@
     notice = null;
     closePick();
     const from = conv;
+    const obs = about;
+    about = null;
     tab.set(mine('asking'), question);
     // the question stands there at once; the server's run takes its place
     conv = { id: from ? from.id : null, title: from ? from.title : null, runs: (from ? from.runs : []).concat([{ id: '', question, state: 'running', steps: [], lastSeq: 0 }]) };
@@ -672,7 +777,7 @@
     toEnd();
     say(t('assistant.ui.looking'));
     const body = { question, context: ctx };
-    if (from && from.id) body.conversationId = from.id;
+    if (from && from.id) body.conversationId = from.id; else if (obs) body.observationId = obs; // only the first question of a new conversation
     let r = await call('POST', '/runs', body);
     if (r.status === 0) { // the answer got lost, not necessarily the question
       const st = await get('');
@@ -681,7 +786,8 @@
     asking = false;
     tab.set(mine('asking'), null);
     conv = from;
-    if (r.ok && r.run) { begun(r.run); return; }
+    if (r.ok && r.run) { leaveObs(); begun(r.run); return; }
+    about = obs;
     if (!input.value) { input.value = question; keepDraft(); grow(); }
     await refused(r);
   }
@@ -728,6 +834,7 @@
   async function showConversation(id) {
     const r = await get('/conversations/' + encodeURIComponent(id));
     notice = null;
+    leaveObs();
     if (r.ok) { setConv(r.conversation); tab.set('scroll', null); } else notice = { text: r.error };
     render();
     toEnd();
@@ -755,9 +862,11 @@
   function startNew() {
     if (asking || runningRun()) return;
     notice = null;
+    leaveObs();
     tab.set(mine('conv'), 'new');
     tab.set('scroll', null);
     setConv(null);
+    if (!noticed) loadNoticed().then(renderStart);
     render();
     log.scrollTop = 0;
     input.focus({ preventScroll: true });
@@ -1002,7 +1111,7 @@
     if (m.k === 'cfg' && isOpen()) refreshState();
     else if (m.k === 'off') hideAll();
     else if (m.k === 'gone') forget(m.conv);
-    else if (m.k === 'run' && loaded && (conv ? conv.id === m.conv : tab.get(mine('conv')) !== 'new')) resync();
+    else if (m.k === 'run' && loaded && !about && (conv ? conv.id === m.conv : tab.get(mine('conv')) !== 'new')) resync();
   });
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) { if (es) stopLive(); } else if (isOpen()) resync(); else follow();
@@ -1012,8 +1121,13 @@
 
   document.addEventListener('gc:assistant', (e) => { // the settings page
     const d = e.detail || {};
-    if (d.off) hideAll(); else if (d.gone !== undefined) forget(d.gone); else if (d.history) historyDialog();
-    else if (d.conv) { // „Anders, bitte …“ on the page „Freigaben“
+    if (d.off) hideAll(); else if (d.watch) { if (isOpen()) refreshState(); else get('').then(applyState); } else if (d.gone !== undefined) forget(d.gone); else if (d.history) historyDialog();
+    else if (d.order) { // „Auftrag erteilen“ on the page „Freigaben“
+      loaded = true;
+      startNew();
+      setOpen(true);
+      setTimeout(beginOrder, 60); // not before the sidebar is there: a hidden field takes no focus
+    } else if (d.conv) { // „Anders, bitte …“ on the page „Freigaben“
       loaded = true;
       setOpen(true);
       get('').then(applyState);

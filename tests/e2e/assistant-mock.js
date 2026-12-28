@@ -13,6 +13,7 @@
 //   next.refuse   { status, code, … } answers POST /runs itself
 //   next.drop     POST /runs begins the run but the answer gets lost
 //   set.fail      { '<path prefix>': status } answers with that error
+//   set.watchOn, next.order, watch   the observations of stage 3, see assistant-watch-mock.js
 //   set.plansOn, next.plan, plans   the plans of stage 2, see assistant-plans-mock.js
 
 const BASE = '/api/v1/assistant';
@@ -62,6 +63,7 @@ const STEPS = ['Zigbee-Diagnose von „Zuhause“', 'Mitteilungen der letzten 14
 
 function create(emit = () => {}) {
   const plans = require('./assistant-plans-mock').create({ emit, json: (...a) => json(...a), now: () => new Date().toISOString() });
+  const watch = require('./assistant-watch-mock').create({ emit, json: (...a) => json(...a), now: () => new Date().toISOString(), plans });
   let S;
   let seq = 0;
   const now = () => new Date().toISOString();
@@ -69,7 +71,8 @@ function create(emit = () => {}) {
   function reset() {
     if (S) for (const r of S.runs.values()) clearTimeout(r.timer);
     plans.reset();
-    S = { plansOn: false, enabled: true, aiEnabled: true, used: 340, estimated: true, reason: null, ms: 120, next: null, fail: {}, convs: new Map(), runs: new Map(), calls: [],
+    watch.reset();
+    S = { plansOn: false, watchOn: false, enabled: true, aiEnabled: true, used: 340, estimated: true, reason: null, ms: 120, next: null, fail: {}, convs: new Map(), runs: new Map(), calls: [],
       states: { anthropic: 'ok', openai: 'ok', gemini: 'no_key', openrouter: 'ok' }, choice: { anthropic: { model: 'beispiel-mittel', effort: 'medium' } },
       settings: { enabled: true, provider: 'anthropic', limitCents: 2000, replaceDeviceNames: false, areas: { gateways: true, homenet: true, domains: true, messages: true, people: false }, historyDays: 30, perHour: 30, openrouterStrict: true } };
   }
@@ -90,7 +93,7 @@ function create(emit = () => {}) {
     return S.used >= S.settings.limitCents ? 'budget' : null;
   }
   const stateView = () => { const m = info(); const r = reason(); return { ok: true, feature: { version: 1, stage: 1, maxSteps: 8, questionMaxChars: 4000 }, enabled: S.settings.enabled, ready: !r, reason: r, provider: S.settings.provider,
-    providerName: NAMES[S.settings.provider] || null, model: chosen().model, modelName: m ? m.name : null, effort: m && m.efforts.length ? chosen().effort || m.effortDefault : null, budget: budget(), activeRunId: running() ? running().view.id : null, ...(S.plansOn ? { plans: plans.state() } : {}) }; };
+    providerName: NAMES[S.settings.provider] || null, model: chosen().model, modelName: m ? m.name : null, effort: m && m.efforts.length ? chosen().effort || m.effortDefault : null, budget: budget(), activeRunId: running() ? running().view.id : null, ...(S.plansOn ? { plans: plans.state() } : {}), ...(S.watchOn ? { watch: watch.state(S.settings.enabled) } : {}) }; };
   const settingsView = () => ({ ok: true, settings: { ...S.settings, ...chosen() }, providers: Object.keys(NAMES).map((id) => ({ id, name: NAMES[id], state: S.states[id], ...(S.choice[id] || { model: null, effort: null }) })),
     areas: [['handbook', 'Handbuch', 'Alle Kapitel, auch von Plugins'], ['gateways', 'Gateways und Funk', 'Zustand, Selbsttest, Zigbee-Diagnose'], ['homenet', 'Heimnetz', 'DHCP, Notleitung, DNS-Filter'],
       ['domains', 'Domains und Zertifikate', 'Routen, Ablaufdatum, Fehler'], ['messages', 'Meldungen und Protokoll', 'Mitteilungen, Aktivitäten, Probleme'], ['people', 'Personen und ihre Geräte', 'Wer wann im VPN war']]
@@ -108,7 +111,7 @@ function create(emit = () => {}) {
   }
   function finish(r, patch) {
     clearTimeout(r.timer);
-    Object.assign(r.view, patch, { endedAt: now(), costCents: 4.2, estimated: S.estimated, lookups: r.view.steps.filter((s) => s.state === 'ok' && s.tool !== 'propose_plan').length });
+    Object.assign(r.view, patch, { endedAt: now(), costCents: 4.2, estimated: S.estimated, lookups: r.view.steps.filter((s) => s.state === 'ok' && !/^propose_/.test(s.tool)).length });
     r.view.lastSeq += 1;
     const e = { event: 'end', data: { seq: r.view.lastSeq, at: now(), run: JSON.parse(JSON.stringify(r.view)) } };
     r.events.push(e);
@@ -126,7 +129,7 @@ function create(emit = () => {}) {
     const m = info() || {};
     const ctx = b.context || { page: 'other' };
     const view = { id: nid('run'), conversationId: c.id, trigger: 'chat', state: 'running', question: b.question, context: { ...ctx, label: PLACES[ctx.page] || ctx.page }, provider: S.settings.provider, providerName: NAMES[S.settings.provider],
-      model: chosen().model, effort: m.efforts && m.efforts.length ? chosen().effort || 'medium' : null, steps: [], lookups: 0, changes: 0, maxSteps: 8, answer: null, error: null, costCents: 0, estimated: false, createdAt: now(), endedAt: null, lastSeq: 0, retryOf: retryOf || null, retriedBy: null, ...(S.plansOn ? { planId: null } : {}) };
+      model: chosen().model, effort: m.efforts && m.efforts.length ? chosen().effort || 'medium' : null, steps: [], lookups: 0, changes: 0, maxSteps: 8, answer: null, error: null, costCents: 0, estimated: false, createdAt: now(), endedAt: null, lastSeq: 0, retryOf: retryOf || null, retriedBy: null, ...(S.plansOn ? { planId: null } : {}), ...(S.watchOn ? { orderId: null } : {}) };
     const r = { view, events: [], listeners: new Set(), timer: null };
     S.runs.set(view.id, r);
     c.runs.push(view.id);
@@ -148,6 +151,12 @@ function create(emit = () => {}) {
         r.view.steps.push(step);
         push(r, 'step', { step: { ...step } });
         r.timer = setTimeout(tick, ms / 2);
+      } else if (plan.order && !view.orderId) {
+        view.orderId = watch.draft(plan.order, c.id);
+        const step = { n: i + 1, tool: 'propose_order', label: 'Auftrag vorbereiten', state: 'ok', foreignText: false, at: now(), durationMs: 1, orderId: view.orderId };
+        r.view.steps.push(step);
+        push(r, 'step', { step: { ...step } });
+        r.timer = setTimeout(tick, ms / 2);
       } else if (plan.error) finish(r, { state: 'failed', error: failure(plan.error) });
       else finish(r, { state: 'done', answer: JSON.parse(JSON.stringify(plan.answer || ANSWER).replace(/@now/g, now())) });
     };
@@ -164,7 +173,7 @@ function create(emit = () => {}) {
     if (body.set) Object.entries(body.set).forEach(([k, v]) => { S[k] = v && typeof v === 'object' && !Array.isArray(v) && S[k] && !['fail'].includes(k) ? { ...S[k], ...v } : v; });
     if ('next' in body) S.next = body.next;
     if (body.unreadable) unreadable([...S.runs.values()].pop());
-    json(res, 200, { plans: plans.control(body.plans || {}), calls: S.calls, runs: [...S.runs.values()].map((r) => ({ id: r.view.id, state: r.view.state, listeners: r.listeners.size })) });
+    json(res, 200, { plans: plans.control(body.plans || {}), watch: watch.control(body.watch || {}), asked: S.asked || null, calls: S.calls, runs: [...S.runs.values()].map((r) => ({ id: r.view.id, state: r.view.state, listeners: r.listeners.size })) });
   }
   function json(res, status, data) { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(data)); }
   const no = (res, status, code, extra) => json(res, status, { ok: false, code, error: ERRORS[code] || code, ...extra });
@@ -190,6 +199,7 @@ function create(emit = () => {}) {
     if (m !== 'GET' && !req.headers['x-csrf-token']) return json(res, 403, { ok: false, error: 'CSRF' });
     let x;
     if (S.plansOn && (p === '/plans' || p.startsWith('/plans/'))) return plans.api(req, res, p.slice(6) || '/', url, body);
+    if (S.watchOn && p.startsWith('/watch/')) return watch.api(req, res, p.slice(6), url, body);
     if (m === 'GET' && p === '/') return json(res, 200, stateView());
     if (m === 'GET' && p === '/current') { const c = [...S.convs.values()].sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1))[0]; return json(res, 200, { ok: true, conversation: c ? convView(c) : null }); }
     if (m === 'GET' && p === '/budget') return json(res, 200, { ok: true, ...budget() });
@@ -228,6 +238,8 @@ function create(emit = () => {}) {
       if (running()) return no(res, 409, 'busy', { runId: running().view.id });
       if (reason()) return no(res, reason() === 'budget' ? 402 : 409, reason());
       if (!body.question) return no(res, 400, 'invalid', { field: 'question' });
+      if (body.observationId && body.conversationId) return no(res, 400, 'invalid', { field: 'observationId' });
+      S.asked = body;
       const c = body.conversationId ? S.convs.get(body.conversationId) : null;
       if (body.conversationId && !c) return no(res, 404, 'not_found');
       const { r, drop } = begin(body, c, null, plans.session(req));
@@ -271,7 +283,7 @@ function create(emit = () => {}) {
     });
     return true;
   }
-  return { handle, pageState: () => ({ enabled: S.settings.enabled && S.aiEnabled, activeRunId: running() ? running().view.id : null, ...(S.plansOn ? { hasPlans: plans.any(), ...(S.settings.enabled ? { openPlans: plans.state().open } : {}) } : {}) }) };
+  return { handle, pageState: () => ({ enabled: S.settings.enabled && S.aiEnabled, activeRunId: running() ? running().view.id : null, ...(S.plansOn ? { hasPlans: plans.any(), ...(S.settings.enabled ? { openPlans: plans.state().open } : {}) } : {}), ...(S.watchOn ? watch.page(S.settings.enabled) : {}) }) };
 }
 
 module.exports = { create, PLACES };

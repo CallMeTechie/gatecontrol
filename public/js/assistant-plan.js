@@ -423,16 +423,26 @@
     }
     if (acts.length) out.push(el('div', { class: 'as-acts' }, acts));
     if (u.parts && go && go.parts.length > 1) out.push(el('div', { class: 'as-acts apl-parts', role: 'group', 'aria-label': t('assistant.ui.plan.parts') }, go.parts.map((n) => approve('part' + n, n, ''))));
-    if (p.needsConfirm && (go || can.undo)) out.push(sm(t('assistant.ui.plan.confirm_hint')));
+    if (p.needsConfirm && (go || can.undo)) out.push(sm(t('assistant.ui.plan.confirm_hint') + (p.trigger === 'watch' ? ' ' + t('assistant.ui.watch.confirm_hint') : '')));
+    if (p.trigger === 'watch' && p.state === 'rejected' && byAssistant(p)) out.push(sm(t('assistant.ui.watch.reject_hint')));
     if (p.state === 'open') out.push(sm((go ? '' : t('assistant.ui.plan.not_now') + ' ') + t('assistant.ui.plan.valid', { when: when(p.expiresAt) })));
     else if (go) out.push(sm(t('assistant.ui.plan.rest_valid', { when: when(p.expiresAt) })));
     if (can.undo) out.push(sm(t('assistant.ui.plan.undo_hint')));
     return out;
   }
 
+  // laid out by the assistant itself (docs/feature-ki-assistent-beobachten.md): nobody asked for it
+  const byAssistant = (p) => !!(p.requestedBy && p.requestedBy.assistant);
+  /** Why it was laid out, and the way to its observation (which may be gone by now) — not inside that observation. */
+  function originNode(p, opts) {
+    if (!p.origin || opts.inside) return null;
+    return el('div', { class: 'apl-origin' }, [some(p.origin.text) ? el('p', {}, rich(p.origin.text)) : null,
+      p.origin.observationId ? el('p', {}, [el('a', { class: 'asp-link', href: '/approvals?observation=' + encodeURIComponent(p.origin.observationId), text: t('assistant.ui.watch.to_observation') })]) : null]);
+  }
+  function askedBy(p) { return byAssistant(p) ? t('assistant.ui.watch.proposed_by', { when: when(p.createdAt) }) : t('assistant.ui.plan.asked_by', { name: (p.requestedBy && p.requestedBy.name) || '–', when: when(p.createdAt) }); }
   function metaText(p) {
     const r = K.riskMark(p.risk);
-    return [r ? t('assistant.ui.plan.risk.' + r.key) : '', t('assistant.ui.plan.asked_by', { name: (p.requestedBy && p.requestedBy.name) || '–', when: when(p.createdAt) })].filter(Boolean).join(' · ');
+    return [r ? t('assistant.ui.plan.risk.' + r.key) : '', askedBy(p)].filter(Boolean).join(' · ');
   }
   function card(id, opts) {
     const u = entry(id);
@@ -442,6 +452,7 @@
     return el('section', { class: 'apl', 'data-plan': id, 'data-state': String(p.state), 'aria-busy': u.busy ? 'true' : null, 'aria-label': headline(p) + ', ' + stateWord(p), tabindex: '-1' }, [
       el('div', { class: 'apl-head' }, [el('b', { text: headline(p) }), chip(stateWord(p), K.planMark(p).tone)]),
       opts.meta ? el('p', { class: 'apl-meta', text: metaText(p) }) : null,
+      originNode(p, opts),
       el('ol', { class: 'apl-steps' }, (p.steps || []).map((s) => stepNode(u, s))),
       el('div', { class: 'apl-foot' }, foot(u, opts)),
     ]);
@@ -476,7 +487,8 @@
   /**
    * Shows a plan in `host` and keeps it up to date. opts: chain (also the plans laid out again from it),
    * meta (who asked, when), other(plan, go) („Anders, bitte …“: is it possible? / do it), stay (false: the
-   * question is asked in the sidebar, the card stays as it is), onNew(plan), around(draw).
+   * question is asked in the sidebar, the card stays as it is), onNew(plan), around(draw), inside (it stands in its
+   * observation: that is not named again).
    */
   function mount(host, id, opts) {
     const m = { host, id, opts: opts || {}, ids: [id], sig: null, seen: false, focus: null };
@@ -486,5 +498,5 @@
   /** After the hosts have come into the page. */
   function settle() { mounts.forEach((m) => { if (m.host.isConnected) m.seen = true; }); follow(); }
 
-  window.GCAssistantPlans = { mount, settle, need, put, refresh, get, badge, when, rich, stateWord, chip, identify };
+  window.GCAssistantPlans = { mount, settle, need, put, refresh, get, badge, when, askedBy, rich, stateWord, chip, identify };
 }());

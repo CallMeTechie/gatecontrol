@@ -151,7 +151,7 @@ const assistantKeys = new Set();
 // the islands of every page that loads it; a script on two pages must work on
 // both, so the intersection of the pages' island sets is what it may rely on).
 function deliveredTo(file) {
-  if (/^assistant(-[a-z]+)?\.js$/.test(file)) return new Set([...whitelist, ...assistantKeys]);
+  if (/^assistant(-[a-z]+)*\.js$/.test(file)) return new Set([...whitelist, ...assistantKeys]);
   if (globalScripts.has(file)) return whitelist;
   const loading = pages.filter((p) => p.scripts.has(file));
   if (!loading.length) return null; // not loaded by an Aurora page (portal, route-auth …)

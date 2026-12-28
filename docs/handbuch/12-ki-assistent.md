@@ -159,7 +159,7 @@ In den Einstellungen legst du fest, wie viele Schritte am Tag höchstens laufen
 (voreingestellt 10) und wie lange ein offener Plan gilt (voreingestellt 24
 Stunden).
 
-**„Alle Änderungen stoppen“** bricht offene Pläne sofort ab. Ein laufender
+**„Alles stoppen“** hält auch Überwachung und Aufträge an und bricht offene Pläne sofort ab. Ein laufender
 Schritt wird noch fertig, ein für die Nacht vorgemerkter Kanalwechsel wird
 abgesagt. Ließ sich etwas nicht absagen oder läuft es gerade, steht es rot
 darüber. Um Änderungen
@@ -171,6 +171,108 @@ kannst du sie weiter rückgängig machen.
 
 **Immer gesperrt** sind Benutzer und Rechte, Schlüssel und Tresor, VPN und
 Firewall, DHCP und Notleitung, Alarm und Türen und seine eigenen Einstellungen.
+
+## Er passt von selbst auf
+
+Der Assistent kann von selbst nachsehen, ob etwas nicht stimmt, und dir sagen,
+was los ist. Auf Wunsch legt er gleich einen Plan dazu vor. Geändert wird auch
+hier nur, was du freigibst. Nach der Installation und nach einem Update ist das
+**aus**.
+
+### Einschalten
+
+1. Öffne **Einstellungen → Erweiterungen → KI-Assistent**.
+2. Stelle unter **„Was darf er von selbst tun?“** die gewünschten Bereiche um:
+   - **Beobachten:** Er sagt dir, was los ist.
+   - **Auch vorschlagen:** Er legt dazu einen Plan vor.
+3. Erscheint der Hinweis „Es kommt noch kein Plan“, klicke auf **Auf „Fragen“
+   stellen**. Vorschlagen darf er nur, was auch unter „Was darf er vorschlagen?“
+   erlaubt ist.
+
+| Bereich | Was ihm auffällt | Was er vorschlagen kann |
+|---|---|---|
+| Zertifikate | Läuft bald ab, Erneuerung gescheitert | Neu anfordern |
+| Sicherungen und Speicher | Fehlt, unvollständig, Speicherziel weg, Platte voll | Sicherung anlegen |
+| Gateways | Immer wieder weg, Update gescheitert | Selbsttest starten |
+| Zigbee-Funk | Geräte fallen immer wieder aus | Neu messen, Kanal nachts wechseln |
+| Internet | Mehrere Ausfälle | – |
+| Neue Geräte im Netz | Nur Zahl und Zeit | – |
+
+**Prüfen:** Fällt ihm etwas auf, steht am Knopf **„KI-Assistent“** eine Zahl. In
+den ersten 15 Minuten nach einem Start urteilt er noch nicht.
+
+Personen beobachtet er nie: keine Anwesenheit, keine Kindergeräte, keine
+aufgerufenen Seiten.
+
+### Eine Beobachtung lesen
+
+Die Seitenleiste öffnet sich nie von selbst. Öffnest du sie, steht oben **„Mir
+ist etwas aufgefallen“**. Klicke auf einen Eintrag. Du siehst die Erklärung, die
+**Belege** und, wenn es einen gibt, den Plan.
+
+- **Feste Regel, ohne KI** oder **Mit KI erklärt** sagt dir, wer das geschrieben
+  hat. Bei der KI zeigt **„Was wurde gesendet?“** den genauen Wortlaut.
+- **Ausführen** fragt bei solchen Plänen immer, ob du es bist.
+- **Ist erledigt:** Du hast es selbst behoben.
+- **Nicht mehr melden …:** entweder nur diese Sache für 30 Tage oder solche
+  Beobachtungen nie. Wird es schlimmer, meldet er sich trotzdem. Die Mitteilungen
+  von GateControl selbst bleiben.
+- **Dazu nachfragen …:** beginnt ein Gespräch über diese Beobachtung.
+
+Löst sich etwas von selbst, steht es nur im Verlauf. Ein offener Plan dazu wird
+zurückgezogen. Lehnst du denselben Vorschlag zweimal ab, macht er dort 30 Tage
+Pause.
+
+Alles Bisherige steht unter **„Freigaben“**, Reiter **„Beobachtungen“**: Offen,
+Erledigt, Von selbst gelöst und Stumm. Die Zahl im Menü zählt nur Pläne, die auf
+dich warten.
+
+### Einen Auftrag erteilen
+
+Schalte zuerst in den Einstellungen **„Aufträge“** ein. Schreib dann in die
+Seitenleiste, was er im Blick behalten soll. Zum Beispiel: „Sag mir Bescheid,
+wenn die Werkstatt länger als eine Stunde weg ist.“
+
+1. Er zeigt dir auf einer Karte, wie er dich verstanden hat.
+2. Stimmt es, klicke auf **„Auftrag anlegen“**. Erst dann gilt er. „Ja“ im
+   Gespräch reicht nicht.
+3. Stimmt etwas nicht, klicke auf **„Ändern …“** und schreib, was anders sein
+   soll.
+
+Danach prüft GateControl selbst. Das kostet nichts. Unter **„Freigaben“**, Reiter
+**„Aufträge“** kannst du Aufträge pausieren, fortsetzen und löschen. Alle
+Administratoren sehen sie, die Mitteilung bekommt nur, wer den Auftrag erteilt
+hat.
+
+### Der Wochenbericht
+
+Schaltest du **„Wochenbericht“** ein, kommt er montags um 07:40. Er vergleicht
+die Woche mit der davor und sagt, was ansteht. War nichts los, kommt keine
+Mitteilung. Du findest alle Berichte unter **„Freigaben“**, Reiter
+**„Beobachtungen“**, ganz unten.
+
+### Wobei die KI hilft
+
+Fast alles erledigen feste Regeln ohne KI. Sie hilft nur bei der Vermutung, woran
+es liegt, und beim Text des Wochenberichts. Dabei gehen Daten hinaus, **ohne dass
+jemand fragt**. Darum schaltest du das unter **„Wobei darf die KI helfen?“**
+einzeln ein. Was gesendet wird, steht dort dabei.
+
+Namen gehen dabei nie hinaus. Uhrzeiten schon, und beim Zigbee-Funk verraten sie
+Gewohnheiten, etwa wann ihr schlaft. Wer das nicht möchte, lässt es dort aus.
+
+### Ruhezeit, Budget, Grenzen
+
+- **Ruhezeit** (voreingestellt 22 bis 7 Uhr): Er sammelt und meldet sich danach
+  einmal. Alarm und andere Mitteilungen kommen wie bisher.
+- **Eigenes Budget** (voreingestellt 5 €): ein Teil deines Monatslimits. Ist es
+  leer, beobachtet er ohne KI weiter.
+- **Grenzen:** höchstens 3 offene Vorschläge und 3 Mitteilungen am Tag, beides
+  änderbar.
+
+Der Not-Aus heißt jetzt **„Alles stoppen“** und stoppt auch Überwachung und
+Aufträge. Nach dem Einspielen einer Sicherung steht alles auf „Aus“, und Aufträge
+pausieren.
 
 ## Datenschutz
 
@@ -281,6 +383,18 @@ Der Bereich steht auf „Aus“, oder der Not-Aus ist an. Beides steht unter
 Unter dem Plan steht der Grund. Läuft schon ein anderer Plan, warte, bis er
 fertig ist. Du findest ihn unter **„Freigaben“**. Ist das Tageslimit erreicht,
 erhöhe es in den Einstellungen oder warte bis morgen.
+
+#### Er meldet nichts von selbst
+
+Sieh unter **Einstellungen → KI-Assistent** nach, ob der Bereich unter „Was darf
+er von selbst tun?“ an ist und ob der Not-Aus aus ist. In der Ruhezeit sammelt er
+nur. Schickt GateControl zu derselben Sache schon eine Mitteilung, kommt vom
+Assistenten keine zweite.
+
+#### „Sehr viele Meldungen auf einmal“
+
+Meist ist ein Gateway oder das Internet weg, und vieles hängt daran. Er bündelt
+die Meldungen. Vorschläge und KI pausieren, bis es ruhiger ist.
 
 #### „Der Plan hat sich geändert“
 

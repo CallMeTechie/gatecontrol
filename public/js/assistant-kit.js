@@ -1,7 +1,7 @@
 'use strict';
 
 // Pure rules of the AI assistant's interface (no DOM) — used by assistant.js
-// (sidebar), assistant-plan.js (plans), assistant-pick.js (provider / model /
+// (sidebar), assistant-plan.js (plans), assistant-watch.js (observations, orders), assistant-pick.js (provider / model /
 // effort) and settings-assistant.js in the browser, by tests/assistant_ui_kit.test.js in
 // node. Contract: docs/feature-ki-assistent.md.
 (function (root, factory) {
@@ -54,8 +54,10 @@
   /** The address of a target button, null when it is not on the list or leads anywhere else. */
   function targetHref(t) {
     if (!t || !TARGETS.includes(t.id) || typeof t.href !== 'string') return null;
-    return HREF_RE.test(t.href) && !t.href.includes('//') ? t.href : null;
+    return portalHref(t.href);
   }
+  /** An address of this portal's own pages, else null. */
+  function portalHref(href) { return typeof href === 'string' && HREF_RE.test(href) && !href.includes('//') ? href : null; }
 
   // ── Runs ──
   const ENDED = ['done', 'failed', 'canceled'];
@@ -84,9 +86,10 @@
     if (isRunning(a) !== isRunning(b)) return isRunning(a) ? b : a;
     return (Number(b.lastSeq) || 0) >= (Number(a.lastSeq) || 0) ? b : a;
   }
+  const LAYS_OUT = ['propose_plan', 'propose_order'];
   function lookupsOf(run) {
     if (run && !isRunning(run) && Number.isInteger(run.lookups)) return run.lookups;
-    return ((run && run.steps) || []).filter((s) => s.state === 'ok' && s.tool !== 'propose_plan').length; // laying out a plan is no looking
+    return ((run && run.steps) || []).filter((s) => s.state === 'ok' && !LAYS_OUT.includes(s.tool)).length; // laying out a plan or an order is no looking
   }
 
   /**
@@ -170,6 +173,33 @@
     return m && m.passkey ? 'passkey' : (m && m.totp ? 'totp' : 'password');
   }
 
+  // ── Observations, orders, weekly reports (docs/feature-ki-assistent-beobachten.md) ──
+  /** Does this server watch by itself? A server of stage 2 has no `watch`; switched off entirely it counts as one. */
+  function watching(st) { return !!(st && st.watch && st.watch.enabled); }
+  const OBS_TONE = { open: 'warn', done: 'good', self: 'good', mute: '' };
+  function obsMark(o) { return has(OBS_TONE, o.state) ? { key: o.state, tone: OBS_TONE[o.state] } : { key: null, tone: '' }; }
+  /** What stands there as the explanation: the AI's when there is one, else the fixed rule's. */
+  function obsSay(o) { const x = o.explanation; const ai = o.by === 'ai' && !!x && x.state === 'done' && pieces(x.text).length > 0; return { ai, text: ai ? x.text : o.say }; }
+  // modes of an area that this page offers; a further mode of the server is not shown
+  const WATCH_MODES = ['off', 'watch', 'suggest'];
+  /** Suggesting needs the areas of the plans on „ask“: those still off, each once; `all`: nothing can come at all. */
+  function missingAsk(area) {
+    const acts = area.mode === 'suggest' ? area.actions || [] : [];
+    const off = acts.filter((a) => a.mode === 'off');
+    const areas = [];
+    off.forEach((a) => { if (!areas.some((x) => x.id === a.area)) areas.push({ id: a.area, label: a.areaLabel }); });
+    return { areas, all: off.length > 0 && off.length === acts.length };
+  }
+  /** Where /approvals leads: { tab, observation, report }; whatever is no id or no tab is dropped. */
+  function watchParams(search) {
+    const q = new URLSearchParams(String(search || ''));
+    const id = q.get('observation');
+    const week = q.get('report');
+    const out = { tab: null, observation: id && PLAN_ID.test(id) ? id : null, report: week && /^\d{4}-W\d{2}$/.test(week) ? week : null };
+    out.tab = out.observation || out.report ? 'observations' : (['plans', 'observations', 'orders'].includes(q.get('tab')) ? q.get('tab') : null);
+    return out;
+  }
+
   // ── Models ──
   function norm(s) {
     let v = String(s == null ? '' : s).toLowerCase();
@@ -220,7 +250,8 @@
   }
   function percent(used, limit) { return limit > 0 ? Math.min(100, Math.max(0, (used / limit) * 100)) : (used > 0 ? 100 : 0); }
 
-  return { BASE, PROVIDERS, TARGETS, PAGES, GATEWAY_TABS, providerName, contextOf, sameContext, targetHref, isRunning, applyEvent, mergeStep, newerRun, lookupsOf, sameQuestion,
+  return { BASE, PROVIDERS, TARGETS, PAGES, GATEWAY_TABS, providerName, contextOf, sameContext, targetHref, portalHref, isRunning, applyEvent, mergeStep, newerRun, lookupsOf, sameQuestion,
     isPlanLive, newerPlan, approvals, planMark, stepMark, riskMark, unconfirmed, stepOpen, pieces, chainOf, planParam, confirmMethod,
+    watching, obsMark, obsSay, WATCH_MODES, missingAsk, watchParams,
     groupModels, countMatches, effortIndex, euro, centsOf, percent };
 });

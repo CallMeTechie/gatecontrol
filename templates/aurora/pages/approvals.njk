@@ -5,13 +5,21 @@
     shell only: every value comes from /api/v1/assistant/plans at runtime
     (public/js/assistant-approvals.js with the cards of assistant-plan.js,
     el()/textContent only). Strings: the #as-i18n island of the assistant,
-    which the layout renders on this page even while the assistant is off. -#}
+    which the layout renders on this page even while the assistant is off.
+    Observations, weekly reports and orders (docs/feature-ki-assistent-beobachten.md,
+    public/js/assistant-watch-page.js) stay hidden until the server says that it knows them. -#}
 
 {% block content %}
 <div class="apv" id="apv">
   <div class="page-header">
-    <p class="page-meta">{{ t('assistant.ui.approvals_desc') }}</p>
+    <p class="page-meta" id="apv-desc">{{ t('assistant.ui.approvals_desc') }}</p>
   </div>
+  <div class="st-seg apv-areas" id="apv-areas" role="group" aria-label="{{ t('assistant.ui.watch.areas') }}" hidden>
+    <button type="button" class="st-seg-btn" id="apv-a-plans" aria-pressed="true">{{ t('assistant.ui.watch.area.plans') }}</button>
+    <button type="button" class="st-seg-btn" id="apv-a-observations" aria-pressed="false">{{ t('assistant.ui.watch.area.observations') }}</button>
+    <button type="button" class="st-seg-btn" id="apv-a-orders" aria-pressed="false">{{ t('assistant.ui.watch.area.orders') }}</button>
+  </div>
+  <div id="apv-plans">
   <div class="apv-hint" id="apv-hint" role="status" hidden></div>
   <div class="st-seg apv-tabs" id="apv-tabs" role="group" aria-label="{{ t('assistant.ui.approvals_filter') }}">
     <button type="button" class="st-seg-btn" id="apv-t-open" aria-pressed="true">{{ t('assistant.ui.approvals_tab.open') }}</button>
@@ -19,10 +27,29 @@
     <button type="button" class="st-seg-btn" id="apv-t-expired" aria-pressed="false">{{ t('assistant.ui.approvals_tab.expired') }}</button>
   </div>
   <ul class="apv-list" id="apv-list" aria-label="{{ t('nav.approvals') }}"><li class="apv-empty">{{ t('assistant.ui.loading') }}</li></ul>
+  </div>
+  <div class="apv-hint" id="apv-whint" role="status" hidden></div>
+  <div id="apv-flood" role="status"></div>
+  <div id="apv-obs" hidden>
+    <div class="st-seg apv-tabs" id="apv-otabs" role="group" aria-label="{{ t('assistant.ui.watch.filter') }}">
+      <button type="button" class="st-seg-btn" id="apv-o-open" aria-pressed="true">{{ t('assistant.ui.watch.tab.open') }}</button>
+      <button type="button" class="st-seg-btn" id="apv-o-done" aria-pressed="false">{{ t('assistant.ui.watch.tab.done') }}</button>
+      <button type="button" class="st-seg-btn" id="apv-o-self" aria-pressed="false">{{ t('assistant.ui.watch.tab.self') }}</button>
+      <button type="button" class="st-seg-btn" id="apv-o-mute" aria-pressed="false">{{ t('assistant.ui.watch.tab.mute') }}</button>
+    </div>
+    <ul class="apv-list" id="apv-olist" aria-label="{{ t('assistant.ui.watch.area.observations') }}"><li class="apv-empty">{{ t('assistant.ui.loading') }}</li></ul>
+    <section id="apv-reports" hidden></section>
+  </div>
+  <div class="awr" id="apv-report" hidden></div>
+  <div id="apv-orders" hidden>
+    <ul class="apv-list" id="apv-dlist" aria-label="{{ t('assistant.ui.watch.area.orders') }}"><li class="apv-empty">{{ t('assistant.ui.loading') }}</li></ul>
+    <div class="apv-dfoot"><button type="button" class="as-btn" id="apv-dnew" hidden>{{ t('assistant.ui.order.give') }}</button><p class="apl-sm" id="apv-dmax"></p></div>
+  </div>
   <p class="st-sr" id="apv-live" aria-live="polite"></p>
 </div>
 {% endblock %}
 
 {% block scripts %}
+<script src="/js/assistant-watch-page.js?v={{ appVersion }}"></script>
 <script src="/js/assistant-approvals.js?v={{ appVersion }}"></script>
 {% endblock %}

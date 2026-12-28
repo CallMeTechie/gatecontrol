@@ -29,6 +29,23 @@
       <ul class="stx-rows" id="as-s-areas" aria-labelledby="as-c-areas"></ul>
     </section>
 
+    {# Observations (docs/feature-ki-assistent-beobachten.md, public/js/settings-assistant-watch.js): shown only when the server knows them #}
+    <section class="pgx-card stx-card" data-as-watch hidden aria-labelledby="as-c-watch">
+      <div class="stx-ch"><div class="stx-cht"><h3 class="stx-ct" id="as-c-watch">{{ t('assistant.ui.set.watch') }}</h3><p class="stx-cd">{{ t('assistant.ui.set.watch_desc') }}</p></div></div>
+      <div class="as-s-pad" id="as-w-stopped" hidden><p class="apl-note" data-tone="crit">{{ t('assistant.ui.set.watch_stopped') }}</p></div>
+      <ul class="stx-rows" id="as-w-areas" aria-labelledby="as-c-watch"></ul>
+      <p class="pgx-hint as-s-pad as-w-foot">{{ t('assistant.ui.set.watch_only') }}</p>
+    </section>
+
+    <section class="pgx-card stx-card" data-as-watch hidden aria-labelledby="as-c-wai">
+      <div class="stx-ch"><div class="stx-cht"><h3 class="stx-ct" id="as-c-wai">{{ t('assistant.ui.set.wai') }}</h3><p class="stx-cd">{{ t('assistant.ui.set.wai_desc') }}</p></div></div>
+      <ul class="stx-rows" id="as-w-ai" aria-labelledby="as-c-wai"></ul>
+      <div class="as-s-pad as-s-priv">
+        <p class="asp-note"><b>{{ t('assistant.ui.set.wai_names') }}</b> {{ t('assistant.ui.set.wai_names_text') }}</p>
+        <p class="pgx-hint" id="as-w-explained"></p>
+      </div>
+    </section>
+
     {# Plans (docs/feature-ki-assistent-plaene.md): shown only when the server knows them #}
     <section class="pgx-card stx-card" data-as-plans hidden aria-labelledby="as-c-plans">
       <div class="stx-ch"><div class="stx-cht"><h3 class="stx-ct" id="as-c-plans">{{ t('assistant.ui.set.plans') }}</h3><p class="stx-cd">{{ t('assistant.ui.set.plans_desc') }}</p></div></div>
@@ -50,6 +67,54 @@
     <section class="pgx-card stx-card" data-as-plans hidden aria-labelledby="as-c-stop">
       <div class="stx-ch"><h3 class="stx-ct stx-ct-sm" id="as-c-stop">{{ t('assistant.ui.set.stop') }}</h3></div>
       <div class="as-s-pad as-s-stop" id="as-s-stop" aria-live="polite"></div>
+    </section>
+
+    <section class="pgx-card stx-card" data-as-watch hidden aria-labelledby="as-c-wextra">
+      <div class="stx-ch"><h3 class="stx-ct stx-ct-sm" id="as-c-wextra">{{ t('assistant.ui.set.w_extra') }}</h3></div>
+      <ul class="stx-rows" id="as-w-extra" aria-labelledby="as-c-wextra"></ul>
+    </section>
+
+    <section class="pgx-card stx-card" data-as-watch hidden aria-labelledby="as-c-wquiet">
+      <div class="stx-ch"><h3 class="stx-ct stx-ct-sm" id="as-c-wquiet">{{ t('assistant.ui.set.quiet') }}</h3></div>
+      <div class="st-row" data-st-row="as-w-from">
+        <div class="st-row-text"><label class="st-label" for="as-w-from">{{ t('assistant.ui.set.quiet_from') }}</label><span class="st-err" id="as-w-from-err" role="alert" hidden></span></div>
+        <div class="st-row-ctl"><input type="time" class="st-input as-w-time" id="as-w-from" data-st-field="as-w-from" aria-describedby="as-w-quiet-hint as-w-from-err"></div>
+      </div>
+      <div class="st-row" data-st-row="as-w-to">
+        <div class="st-row-text"><label class="st-label" for="as-w-to">{{ t('assistant.ui.set.quiet_to') }}</label><span class="st-err" id="as-w-to-err" role="alert" hidden></span></div>
+        <div class="st-row-ctl"><input type="time" class="st-input as-w-time" id="as-w-to" data-st-field="as-w-to" aria-describedby="as-w-quiet-hint as-w-to-err"></div>
+      </div>
+      <p class="pgx-hint as-s-pad as-w-foot" id="as-w-quiet-hint">{{ t('assistant.ui.set.quiet_hint') }}</p>
+    </section>
+
+    <section class="pgx-card stx-card" data-as-watch hidden aria-labelledby="as-c-wbudget">
+      <div class="stx-ch"><h3 class="stx-ct stx-ct-sm" id="as-c-wbudget">{{ t('assistant.ui.set.wbudget') }}</h3></div>
+      <div class="st-row" data-st-row="as-w-budget">
+        <div class="st-row-text"><label class="st-label" for="as-w-budget">{{ t('assistant.ui.set.wbudget_label') }}</label><span class="st-hint" id="as-w-budget-hint"></span><span class="st-err" id="as-w-budget-err" role="alert" hidden></span></div>
+        <div class="st-row-ctl"><input type="text" class="st-input st-input-num" id="as-w-budget" data-st-field="as-w-budget" data-st-decimal="1" min="0" max="20" inputmode="decimal" autocomplete="off" aria-describedby="as-w-budget-hint as-w-budget-err"><span class="st-unit" aria-hidden="true">€</span></div>
+      </div>
+      <div class="as-s-pad">
+        <div class="ai-usage-sum"><span class="ai-usage-amount" id="as-w-used">–</span><span class="pgx-muted" id="as-w-of"></span></div>
+        <span class="st-bar-track" aria-hidden="true"><span class="st-bar-fill" id="as-w-bar" style="width:0%"></span></span>
+        <p class="apl-note as-w-full" data-tone="warn" id="as-w-full" hidden></p>
+      </div>
+    </section>
+
+    <section class="pgx-card stx-card" data-as-watch hidden aria-labelledby="as-c-wlim">
+      <div class="stx-ch"><h3 class="stx-ct stx-ct-sm" id="as-c-wlim">{{ t('assistant.ui.set.wlimits') }}</h3></div>
+      <div class="st-row" data-st-row="as-w-open">
+        <div class="st-row-text"><label class="st-label" for="as-w-open">{{ t('assistant.ui.set.w_open') }}</label><span class="st-hint" id="as-w-open-hint">{{ t('assistant.ui.set.w_open_hint') }}</span><span class="st-err" id="as-w-open-err" role="alert" hidden></span></div>
+        <div class="st-row-ctl"><input type="number" class="st-input st-input-num" id="as-w-open" data-st-field="as-w-open" min="1" max="10" step="1" inputmode="numeric" aria-describedby="as-w-open-hint as-w-open-err"></div>
+      </div>
+      <div class="st-row" data-st-row="as-w-notices">
+        <div class="st-row-text"><label class="st-label" for="as-w-notices">{{ t('assistant.ui.set.w_notices') }}</label><span class="st-hint" id="as-w-notices-hint"></span><span class="st-err" id="as-w-notices-err" role="alert" hidden></span></div>
+        <div class="st-row-ctl"><input type="number" class="st-input st-input-num" id="as-w-notices" data-st-field="as-w-notices" min="1" max="10" step="1" inputmode="numeric" aria-describedby="as-w-notices-hint as-w-notices-err"></div>
+      </div>
+    </section>
+
+    <section class="pgx-card stx-card" data-as-watch hidden aria-labelledby="as-c-wmuted" id="as-w-mutedbox">
+      <div class="stx-ch"><div class="stx-cht"><h3 class="stx-ct stx-ct-sm" id="as-c-wmuted">{{ t('assistant.ui.set.w_muted') }}</h3><p class="stx-cd">{{ t('assistant.ui.set.w_muted_desc') }}</p></div></div>
+      <ul class="stx-rows" id="as-w-muted" aria-labelledby="as-c-wmuted"></ul>
     </section>
 
     <section class="pgx-card stx-card" data-as-plans hidden aria-labelledby="as-c-plim">
