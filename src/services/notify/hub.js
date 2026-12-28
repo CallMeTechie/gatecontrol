@@ -76,8 +76,10 @@ const NAMED_TYPES = new Set([
   'support_bundle_uploaded', 'storage_target_unreachable', 'storage_target_recovered',
   'netwatch_new_device', 'inet_outage', 'ups_on_battery', 'ups_on_line', 'dns_filter_down', 'dns_filter_up',
   'gateway_ssh_started', 'gateway_ssh_denied', 'gateway_ssh_host_key_changed',
+  'gateway_update_failed',
 ]);
 const ROUTE_FOR_EVENT = {
+  gateway_update: 'gateways',
   gateway_state: 'gateways', peer_connection: 'vpn', peer_lifecycle: 'vpn', peer_expired: 'vpn',
   route_state: 'services', route_lifecycle: 'services',
   netwatch_new_device: 'gateways', inet_outage: 'gateways', ups_state: 'gateways', dns_filter: 'gateways',
@@ -111,6 +113,8 @@ function coreContext(type, details) {
   let collapseKey = null;
   // „Fernwartung per SSH“: its own key — a gateway coming back must not revoke the notice of a session
   if (type.startsWith('gateway_ssh_') && peerId) collapseKey = `gateway-ssh:${peerId}`;
+  // its own key: the gateway being back (gateway_alive) does not settle the failed update
+  else if (type === 'gateway_update_failed' && peerId) collapseKey = `gateway-update:${peerId}`;
   else if (type.startsWith('gateway_') && peerId) collapseKey = `gateway:${peerId}`;
   else if ((type === 'route_down' || type === 'route_up') && num(d.routeId)) collapseKey = `route:${num(d.routeId)}`;
   else if (type.startsWith('resource_') && d.resource) collapseKey = `resource:${sanitize.line(d.resource, 20)}`;
@@ -303,6 +307,11 @@ function coreBody(lang, type, details, ctx) {
     // numbers only: a locked phone shows this text
     const one = num(d.steps) === 1 && text.has(lang, `${base}_one`) ? '_one' : '';
     return text.has(lang, base) ? text.t(lang, base + one, { count: String(num(d.steps) || 0), risk: text.t(lang, `push.plan.risk_${d.risk === 'medium' ? 'medium' : 'low'}`) }) : null;
+  }
+  if (type === 'gateway_update_failed') {
+    const ver = (v) => (typeof v === 'string' && /^[0-9A-Za-z.-]{1,40}$/.test(v) ? v : '–');
+    const why = `push.gateway_update.reason.${/^[a-z_]{1,20}$/.test(String(d.reason || '')) ? d.reason : 'unknown'}`;
+    return text.t(lang, base, { target: ver(d.target), running: ver(d.running), reason: text.t(lang, text.has(lang, why) ? why : 'push.gateway_update.reason.unknown') });
   }
   if (!type.startsWith('zigbee_')) return text.has(lang, base) ? text.t(lang, base) : null;
   const z = zigbeeValues(d);

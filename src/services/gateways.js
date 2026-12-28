@@ -573,6 +573,7 @@ function handleHeartbeat(peerId, health) {
     SET last_seen_at = ?, last_health = ?, first_seen_at = COALESCE(first_seen_at, ?)
     WHERE peer_id = ?
   `).run(now, JSON.stringify(health || {}), now, peerId);
+  require('./gatewayUpdateReport').onHeartbeat(peerId, health && health.telemetry);
 
   const sm = _getSm(peerId);
   const prevStatus = sm.status;
@@ -1840,7 +1841,7 @@ function _deriveUpdateState(row, telemetry) {
 }
 
 function markUpdateRequested(peerId, requestId, targetVersion) {
-  getDb().prepare(`UPDATE gateway_meta SET update_request_id=?, update_requested_at=?, update_target_version=? WHERE peer_id=?`)
+  getDb().prepare(`UPDATE gateway_meta SET update_request_id=?, update_requested_at=?, update_target_version=?, update_failure=NULL WHERE peer_id=?`)
     .run(requestId, Date.now(), _normalizeTargetVersion(targetVersion), peerId);
 }
 
