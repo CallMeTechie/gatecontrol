@@ -23,10 +23,10 @@
     "express-session": "^1.18.1",
     "guacamole-lite": "1.2.0",
     "helmet": "^8.3.0",
-    "imapflow": "2.15.0",
+    "imapflow": "2.15.2",
     "ipaddr.js": "2.5.0",
     "jsonwebtoken": "^9.0.3",
-    "ldapts": "^9.3.6",
+    "ldapts": "^9.3.11",
     "mailparser": "3.15.12",
     "multer": "^2.3.0",
     "nodemailer": "^10.6.7",
@@ -41,7 +41,7 @@
     "saxes": "6.0.0",
     "sharp": "^0.35.6",
     "ssh2": "^1.17.0",
-    "ws": "^8.23.3"
+    "ws": "^8.23.4"
   },
   "engines": {
     "node": ">=22.9"
@@ -58,7 +58,7 @@
   },
   "private": true,
   "devDependencies": {
-    "@stryker-mutator/core": "^10.1.1",
+    "@stryker-mutator/core": "^10.2.0",
     "supertest": "^7.3.2"
   }
 }
