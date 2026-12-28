@@ -52,7 +52,21 @@
 //   * A target that fails is retried with a growing pause (30 s … 15 min);
 //     after 15 minutes the administrators get storage_target_unreachable
 //     (activity log → notification settings), once, and
-//     storage_target_recovered when it works again.
+//     storage_target_recovered when it works again. Since when it fails is
+//     kept on its row (storage_targets.failing_since), so a restart neither
+//     repeats the message nor forgets the outage.
+//   * What is here may be the last copy. evict() drops a local copy only
+//     after the target has just confirmed its own, and nothing of a target
+//     that fails or is retired. A scan never takes files missing after an
+//     outage, or all files of an area at once, for deleted: it stops
+//     (mass_missing) and asks (doScan).
+//   * A target that is gone for good can be retired (retire(), docs/
+//     storage-targets.md "Retired targets"): no access, no scans, no
+//     deletions, no messages; its files stay as they are — same media ids, no
+//     journal entry, so no client takes anything for deleted. reactivate()
+//     only when the files are really there. removeForGood() gets rid of it:
+//     what is here stays, the entries of what is not go. restore() puts the bytes of a
+//     file back from an upload with the same SHA-256.
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -88,6 +102,13 @@ const SCAN_SETTLE_MS = 60 * 1000;
 // more files gone at once than this needs the administrator's yes (confirmRemovals)
 const MASS_MIN = 50;
 const MASS_SHARE = 0.2;
+// after an outage already so many missing files wait for the administrator (or all of an area, at any time)
+const OUTAGE_MIN = 5;
+const OUTAGE_SHARE = 0.1;
+// files of an area looked for on a target before it is retired / used again
+const SAMPLE_FILES = 5;
+// a copy the target did not confirm (evict) is asked for again after this time
+const UNCONFIRMED_MS = 3600 * 1000;
 const CHANGES_KEEP_MS = 30 * 24 * 3600 * 1000;
 const CHANGES_PAGE_MAX = 1000;
 const MTIME_SLACK_MS = 2000;
@@ -111,6 +132,9 @@ function nowIso() { return new Date().toISOString(); }
 const WANT_SQL = '(CASE WHEN a.moving = 1 THEN a.moving_to ELSE a.target_id END)';
 const IN_PLACE_SQL = `((${WANT_SQL} IS NULL AND pm.target_id IS NULL)
   OR (${WANT_SQL} IS NOT NULL AND pm.target_id IS ${WANT_SQL} AND pm.remote_key IS pm.want_key AND pm.stored_form IS a.form))`;
+// targets whose files may exist nowhere else any more: retired or failing
+const AT_RISK_SQL = '(SELECT id FROM storage_targets WHERE retired_at IS NOT NULL OR failing_since IS NOT NULL)';
+const RETIRED_SQL = '(SELECT id FROM storage_targets WHERE retired_at IS NOT NULL)';
 const JOIN_SQL = 'plugin_media pm JOIN plugin_media_areas a ON a.plugin = pm.plugin AND a.area = pm.area';
 
 // ─── Areas ──────────────────────────────────────
@@ -163,7 +187,7 @@ function ensure(plugin, area, opts = {}) {
     if (o.sealed !== undefined && (existing.sealed ? 1 : 0) !== (o.sealed ? 1 : 0)) {
       db().prepare("UPDATE plugin_media_areas SET sealed = ?, updated_at = datetime('now') WHERE plugin = ? AND area = ?").run(o.sealed ? 1 : 0, plugin.id, area);
       // readable files on a folder or a NAS become sealed ones (the worker moves them like any change of the form)
-      if (o.sealed && existing.form === 'files' && effectiveTarget(existing) != null) setTarget(plugin.id, area, effectiveTarget(existing), { form: 'blocks' });
+      if (o.sealed && existing.form === 'files' && effectiveTarget(existing) != null) setTarget(plugin.id, area, effectiveTarget(existing), { form: 'blocks', internal: true });
     }
   }
   return info(plugin.id, area);
@@ -217,13 +241,22 @@ function freeOf(targetId) {
   return t && t.check && t.check.free != null ? t.check.free : null;
 }
 
+/** Files of an area that have no copy here and whose target is retired. */
+function onlyThereOf(pluginId, area) {
+  const r = db().prepare(`SELECT COALESCE(SUM(bytes), 0) AS bytes, COUNT(*) AS count FROM plugin_media
+    WHERE plugin = ? AND area = ? AND local = 0 AND target_id IN ${RETIRED_SQL}`).get(pluginId, area);
+  return { bytes: r.bytes, count: r.count };
+}
+
 function parseStats(v) { try { return v ? JSON.parse(v) : null; } catch { return null; } }
 
 /**
  * gc.media.areas.info(area) / the admin page: { area, label, target, form,
  * moving, bytes, count, quota, pending: { count, bytes }, state, error,
  * encrypted, free, scan }. state: 'ok' | 'pending' (files still being
- * copied) | 'moving' | 'unreachable'. scan (form 'files'): { at, error,
+ * copied) | 'moving' | 'unreachable'. retired: null, or for a target the
+ * administrator retired { at, only: { count, bytes } } — the files only that
+ * target had (state 'unreachable' then, error 'retired'). scan (form 'files'): { at, error,
  * stats } of the last look for changes made on the target.
  */
 function info(pluginId, area, { admin = false, pre = null } = {}) {
@@ -232,7 +265,8 @@ function info(pluginId, area, { admin = false, pre = null } = {}) {
   const u = pre ? pre.usage : usageOf(pluginId, area);
   const p = pre ? pre.pending : pendingOf(pluginId, area);
   const eff = effectiveTarget(a);
-  const failing = [a.target_id, a.moving_to].filter((t) => t != null).map((t) => health.get(t)).find((h) => h && h.failingSince);
+  const failing = [a.target_id, a.moving_to].filter((t) => t != null).map((t) => healthMap().get(t)).find((h) => h && h.failingSince);
+  const retired = [a.target_id, a.moving_to].filter((t) => t != null).map(retiredAt).find(Boolean) || null;
   const lastErr = p.count ? db().prepare(`SELECT push_error FROM plugin_media WHERE plugin = ? AND area = ? AND push_error IS NOT NULL
     ORDER BY created_at DESC LIMIT 1`).get(pluginId, area) : null;
   const form = eff == null ? 'blocks' : a.form;
@@ -240,8 +274,9 @@ function info(pluginId, area, { admin = false, pre = null } = {}) {
     area: a.area, label: a.label, target: targetView(a.target_id, admin), form,
     moving: a.moving ? { to: targetView(a.moving_to, admin), done: u.count - p.count, total: u.count } : null,
     bytes: u.bytes, count: u.count, quota: effectiveQuota(a), quotaDefault: a.quota_bytes == null ? null : a.quota_bytes,
-    pending: p, state: failing ? 'unreachable' : (a.moving ? 'moving' : (p.count ? 'pending' : 'ok')),
-    error: failing ? failing.lastError : (lastErr ? lastErr.push_error : null),
+    pending: p, state: failing || retired ? 'unreachable' : (a.moving ? 'moving' : (p.count ? 'pending' : 'ok')),
+    retired: retired ? { at: retired, only: onlyThereOf(pluginId, area) } : null,
+    error: retired ? 'retired' : failing ? failing.lastError : (lastErr ? lastErr.push_error : null),
     // on this server and in blocks every file is sealed; readable files are plain on the target
     encrypted: form === 'blocks', free: freeOf(eff), sealed: !!a.sealed,
     scan: form === 'files' ? { at: a.scanned_at || null, error: a.scan_error || null, stats: parseStats(a.scan_stats) } : null,
@@ -277,7 +312,7 @@ async function list(pluginId, opts = {}) {
  * 'blocks'; unset: the area's form when it already is on a folder / NAS,
  * else 'files'). Files move in the background; an empty area changes at once.
  */
-function setTarget(pluginId, area, targetId, { form } = {}) {
+function setTarget(pluginId, area, targetId, { form, internal = false } = {}) {
   const a = rowOf(pluginId, area);
   if (!a) throw new AreaError('not_found', 'no such area', 404);
   const tid = targetId == null ? null : Number(targetId);
@@ -295,6 +330,8 @@ function setTarget(pluginId, area, targetId, { form } = {}) {
     f = form || (filesCapable(effectiveTarget(a)) ? a.form : 'files');
   }
   if (effectiveTarget(a) === tid && a.form === f) return info(pluginId, area, { admin: true });
+  // nothing new goes to a retired target (calling off a move away from it is fine)
+  if (!internal && tid != null && retiredAt(tid) && (tid !== a.target_id || effectiveTarget(a) === tid)) throw new AreaError('retired', 'the storage target is retired', 409);
   const empty = !db().prepare('SELECT 1 FROM plugin_media WHERE plugin = ? AND area = ? LIMIT 1').get(pluginId, area);
   if (empty) {
     db().prepare("UPDATE plugin_media_areas SET target_id = ?, form = ?, moving = 0, moving_to = NULL, updated_at = datetime('now') WHERE plugin = ? AND area = ?")
@@ -321,6 +358,7 @@ function setAdminQuota(pluginId, area, bytes) {
 function confirmRemovals(pluginId, area) {
   const a = rowOf(pluginId, area);
   if (!a) throw new AreaError('not_found', 'no such area', 404);
+  if (a.target_id != null && retiredAt(a.target_id)) throw new AreaError('retired', 'the storage target is retired', 409);
   db().prepare("UPDATE plugin_media_areas SET confirm_removals = 1, updated_at = datetime('now') WHERE plugin = ? AND area = ?").run(pluginId, area);
   return info(pluginId, area, { admin: true });
 }
@@ -559,6 +597,7 @@ const drivers = new Map(); // target id → { stamp, driver }
 let driverOverride = null;
 
 async function driverFor(targetId) {
+  if (retiredAt(targetId)) throw storageError('retired', 'the storage target is retired');
   if (driverOverride) return driverOverride(targetId);
   const row = targets().rowOf(targetId);
   if (!row) throw new (targets().StorageError)('not_found', 'the storage target was deleted');
@@ -571,10 +610,50 @@ async function driverFor(targetId) {
 }
 
 const health = new Map(); // target id → { failingSince, lastError, nextTry, backoff, alerted }
+let healthLoaded = false;
 
+/** The targets that fail now — after a start those that failed when the server stopped (tried again at once). */
+function healthMap() {
+  if (!healthLoaded) {
+    healthLoaded = true;
+    try {
+      for (const t of db().prepare('SELECT id, failing_since, failing_alerted, failing_error FROM storage_targets WHERE failing_since IS NOT NULL AND retired_at IS NULL').all()) {
+        if (!health.has(t.id)) health.set(t.id, { failingSince: t.failing_since, backoff: 0, nextTry: 0, alerted: t.failing_alerted === 1, lastError: t.failing_error || 'failed' });
+      }
+    } catch (e) { logger.warn({ err: e.message }, 'plugin media areas: state of the storage targets not read'); }
+  }
+  return health;
+}
+
+/** Since when target `id` is retired, else null. */
+function retiredAt(id) {
+  if (id == null) return null;
+  const t = db().prepare('SELECT retired_at FROM storage_targets WHERE id = ?').get(id);
+  return (t && t.retired_at) || null;
+}
+
+/** Retired or failing: what is kept here of target `id` may be the last copy. */
+function atRisk(id) {
+  const h = healthMap().get(id);
+  return !!(h && h.failingSince) || !!retiredAt(id);
+}
+
+/** May target `id` be used now (not in a pause after a failure, not retired)? */
 function healthy(targetId, now = Date.now()) {
-  const h = health.get(targetId);
-  return !h || now >= h.nextTry;
+  const h = healthMap().get(targetId);
+  return (!h || now >= h.nextTry) && !retiredAt(targetId);
+}
+
+/** The readable areas of a target that failed: files missing afterwards are not taken for deleted at once (doScan). */
+function markOutage(targetId) {
+  const upd = db().prepare('UPDATE plugin_media_areas SET scan_stats = ? WHERE plugin = ? AND area = ?');
+  for (const a of db().prepare("SELECT plugin, area, scan_stats FROM plugin_media_areas WHERE target_id = ? AND form = 'files'").all(targetId)) {
+    upd.run(outageStats(a.scan_stats), a.plugin, a.area);
+  }
+}
+
+function outageStats(v) {
+  return JSON.stringify({ files: 0, added: 0, changed: 0, removed: 0, missing: 0, ...(parseStats(v) || {}), outage: true });
 }
 
 function targetLabel(targetId) {
@@ -584,13 +663,18 @@ function targetLabel(targetId) {
 
 function noteFailure(targetId, err, now = Date.now()) {
   const code = (err && err.code) || 'failed';
-  const h = health.get(targetId) || { failingSince: now, backoff: 0, alerted: false };
+  if (retiredAt(targetId)) return; // retired while a call was still running
+  const known = healthMap().get(targetId);
+  const h = known || { failingSince: now, backoff: 0, alerted: false };
   h.backoff = Math.min(BACKOFF_MAX_MS, h.backoff ? h.backoff * 2 : BACKOFF_MIN_MS);
   h.nextTry = now + h.backoff;
-  h.lastError = code;
   health.set(targetId, h);
+  if (!known) markOutage(targetId);
+  if (!known || h.lastError !== code) db().prepare('UPDATE storage_targets SET failing_since = ?, failing_error = ? WHERE id = ?').run(h.failingSince, code, targetId);
+  h.lastError = code;
   if (!h.alerted && now - h.failingSince >= ALERT_AFTER_MS) {
     h.alerted = true;
+    db().prepare('UPDATE storage_targets SET failing_alerted = 1 WHERE id = ?').run(targetId);
     try {
       require('../activity').log('storage_target_unreachable', `Storage target "${targetLabel(targetId)}" has not been reachable for 15 minutes (${code}) — files wait on this server`, {
         source: 'system', severity: 'warning', details: { targetId, target_label: targetLabel(targetId), code },
@@ -600,9 +684,10 @@ function noteFailure(targetId, err, now = Date.now()) {
 }
 
 function noteSuccess(targetId) {
-  const h = health.get(targetId);
+  const h = healthMap().get(targetId);
   if (!h) return;
   health.delete(targetId);
+  db().prepare('UPDATE storage_targets SET failing_since = NULL, failing_error = NULL, failing_alerted = 0 WHERE id = ?').run(targetId);
   if (h.alerted) {
     try {
       require('../activity').log('storage_target_recovered', `Storage target "${targetLabel(targetId)}" works again`, {
@@ -612,7 +697,7 @@ function noteSuccess(targetId) {
   }
 }
 
-function anyFailing() { for (const h of health.values()) if (h.failingSince) return true; return false; }
+function anyFailing() { for (const h of healthMap().values()) if (h.failingSince) return true; return false; }
 
 // errors of the target itself (count against its health) vs. of one file
 function isTargetError(e) { return e && ['unreachable', 'auth', 'denied', 'tls', 'full', 'blocked_address'].includes(e.code); }
@@ -762,7 +847,7 @@ function kick() {
 }
 
 async function processGone(deadline) {
-  const due = db().prepare('SELECT * FROM plugin_media_gone WHERE next_at <= ? ORDER BY id LIMIT 50').all(nowIso());
+  const due = db().prepare(`SELECT * FROM plugin_media_gone WHERE next_at <= ? AND target_id NOT IN ${RETIRED_SQL} ORDER BY id LIMIT 50`).all(nowIso());
   for (const g of due) {
     if (Date.now() > deadline) return;
     if (!targets().rowOf(g.target_id)) { db().prepare('DELETE FROM plugin_media_gone WHERE id = ?').run(g.id); continue; }
@@ -811,6 +896,11 @@ async function transfer(r, want, form) {
   const fromKey = r.remote_key;
   const wantKey = r.want_key;
   if (want == null) {
+    // the copy here becomes the only one: it must really be there, whole
+    if (r.local !== 0 && from != null && !(await wholeHere(r))) {
+      db().prepare('UPDATE plugin_media SET local = 0 WHERE id = ? AND target_id IS ?').run(r.id, from);
+      r = { ...r, local: 0 };
+    }
     if (r.local === 0) { try { await ensureLocal(r); } catch (e) { if (e && typeof e === 'object') e.side = 'source'; throw e; } }
     const ok = db().prepare(`UPDATE plugin_media SET target_id = NULL, remote_key = NULL, stored_form = NULL, nonce_prefix = NULL, remote_size = NULL,
       remote_mtime = NULL, missing_since = NULL, local = 1, push_error = NULL WHERE id = ? AND target_id IS ? AND remote_key IS ?`).run(r.id, from, fromKey);
@@ -856,6 +946,12 @@ async function transfer(r, want, form) {
   noteSuccess(want);
 }
 
+/** Is the sealed file of `r` here in its full size? */
+async function wholeHere(r) {
+  const M = media();
+  try { return (await fs.promises.stat(M.fileOf(r.plugin, r.id))).size === M.sealedSize(r.bytes); } catch { return false; }
+}
+
 // rows of plugin_media looked at per slice (rowid range) by the worker's scans
 const ROWS_STEP = 1000;
 const TRANSFERS_MAX = 200;
@@ -867,7 +963,9 @@ function maxRowid() { return db().prepare('SELECT COALESCE(MAX(rowid), 0) AS m F
  * the table is walked in rowid ranges with the event loop running in
  * between — never one statement over all files (a Drive has tens of
  * thousands, all in place nearly always). Not while another file still sits
- * under the wanted key, or its deletion is pending there.
+ * under the wanted key, or its deletion is pending there. Files that cannot
+ * move now (their place fails or is retired, or the only copy lies there) are
+ * left out: they would fill the list and hold up the ones that can.
  */
 async function pendingTransfers(max = TRANSFERS_MAX) {
   const q = db().prepare(`SELECT pm.*, ${WANT_SQL} AS want, a.form AS want_form FROM ${JOIN_SQL}
@@ -876,8 +974,12 @@ async function pendingTransfers(max = TRANSFERS_MAX) {
   const taken = db().prepare('SELECT 1 FROM plugin_media WHERE target_id IS ? AND remote_key = ? AND id <> ? LIMIT 1');
   const dying = db().prepare('SELECT 1 FROM plugin_media_gone WHERE target_id IS ? AND remote_key = ? LIMIT 1');
   const out = [];
+  const usable = new Map();
+  const ok = (t) => { if (!usable.has(t)) usable.set(t, healthy(t)); return usable.get(t); };
   await walkRowids(maxRowid(), ROWS_STEP, (lo, hi) => q.all(lo, hi), (list) => {
     for (const r of list) {
+      if (r.want != null && !ok(r.want)) continue;
+      if (r.local === 0 && r.target_id != null && !ok(r.target_id)) continue;
       if (r.want_key != null && (taken.get(r.want, r.want_key, r.id) || dying.get(r.want, r.want_key))) continue;
       out.push(r);
       if (out.length >= max) return true;
@@ -941,39 +1043,54 @@ function setCacheLimit(bytes) {
   return cacheLimit();
 }
 
+/** Bytes of the local copies of remote files: { cached, kept } — `kept` those of a target at risk (never dropped, they do not count). */
 function cachedBytes() {
-  // idx_plugin_media_cached (local, target_id, bytes): the sum without touching the rows
-  return db().prepare('SELECT COALESCE(SUM(bytes), 0) AS b FROM plugin_media WHERE local = 1 AND target_id IS NOT NULL').get().b;
+  // idx_plugin_media_cached (local, target_id, bytes): the sums without touching the rows
+  const out = { cached: 0, kept: 0 };
+  for (const r of db().prepare('SELECT target_id, SUM(bytes) AS b FROM plugin_media WHERE local = 1 AND target_id IS NOT NULL GROUP BY target_id').all()) {
+    out[atRisk(r.target_id) ? 'kept' : 'cached'] += r.b;
+  }
+  return out;
 }
 
 const PENDING_SQL = `SELECT COALESCE(SUM(pm.bytes), 0) AS b FROM ${JOIN_SQL} WHERE pm.local = 1 AND NOT ${IN_PLACE_SQL}`;
+// without the files waiting for a retired target: they wait for the administrator, not for the network
+const PENDING_LIVE_SQL = `${PENDING_SQL} AND (${WANT_SQL} IS NULL OR ${WANT_SQL} NOT IN ${RETIRED_SQL})`;
 
 /**
- * { cached (local copies of remote files), pending (local files still to be
- * copied), limit } in bytes. For the admin pages and an upload while a
+ * { cached (local copies of remote files), kept (those of a target that fails
+ * or is retired — never dropped, not part of `cached`), pending (local files
+ * still to be copied), limit } in bytes. For the admin pages and an upload while a
  * target is down — the worker itself never sums the pending files.
  */
 function cacheStats() {
-  return { cached: cachedBytes(), pending: db().prepare(PENDING_SQL).get().b, limit: cacheLimit(), default: CACHE_DEFAULT };
+  return { ...cachedBytes(), pending: db().prepare(PENDING_SQL).get().b, limit: cacheLimit(), default: CACHE_DEFAULT };
 }
 
 /**
  * Drop the least recently used local copies of remote files until the cache
- * fits (asynchronous deletes, the event loop runs between the files). → files dropped.
+ * fits (asynchronous deletes, the event loop runs between the files). Never
+ * one of a target that fails or is retired, and each only after the target has
+ * just confirmed its own copy: the one here may be the last. → files dropped.
  */
 async function evict() {
   const limit = cacheLimit();
-  let used = cachedBytes();
+  let used = cachedBytes().cached;
   if (used <= limit) return 0;
-  const cands = db().prepare(`SELECT pm.id, pm.plugin, pm.bytes FROM ${JOIN_SQL}
-    WHERE pm.local = 1 AND pm.target_id IS NOT NULL AND ${IN_PLACE_SQL}
+  const cands = db().prepare(`SELECT pm.id, pm.plugin, pm.area, pm.bytes, pm.target_id, pm.remote_key, pm.stored_form, pm.remote_size FROM ${JOIN_SQL}
+    WHERE pm.local = 1 AND pm.target_id IS NOT NULL AND pm.missing_since IS NULL AND pm.target_id NOT IN ${AT_RISK_SQL} AND ${IN_PLACE_SQL}
     ORDER BY COALESCE(pm.accessed_at, pm.created_at) ASC LIMIT 1000`).all();
   const drop = db().prepare('UPDATE plugin_media SET local = 0 WHERE id = ?');
   const s = slicer();
+  const deadline = Date.now() + TICK_BUDGET_MS;
+  const scan = new Set(); // "plugin/area" where a readable file is not on the target: looked at once
   let n = 0;
   for (const c of cands) {
-    if (used <= limit) break;
-    if (fetching.has(c.id)) continue;
+    if (used <= limit || Date.now() > deadline) break;
+    if (fetching.has(c.id) || atRisk(c.target_id)) continue;
+    await s.pause();
+    if (!(await confirmed(c, scan))) continue;
+    if (fetching.has(c.id) || atRisk(c.target_id)) continue;
     try { await fs.promises.rm(media().fileOf(c.plugin, c.id), { force: true }); } catch { continue; }
     // read meanwhile (ensureLocal of a request): the copy is back, keep it
     if (fetching.has(c.id)) continue;
@@ -982,7 +1099,27 @@ async function evict() {
     n++;
     await s.pause();
   }
+  for (const k of scan) requestScan(k.slice(0, k.indexOf('/')), k.slice(k.indexOf('/') + 1));
   return n;
+}
+
+const unconfirmed = new Map(); // media id → when its target did not have the file (evict)
+
+/** Does the target have the copy of `c` right now, in its full size? (`scan`: areas to look at when not) */
+async function confirmed(c, scan, now = Date.now()) {
+  if (now - (unconfirmed.get(c.id) || 0) < UNCONFIRMED_MS) return false;
+  let h;
+  try { h = await (await driverFor(c.target_id)).head(c.remote_key); } catch (e) {
+    if (isTargetError(e)) { noteFailure(c.target_id, e); return false; }
+    h = null;
+  }
+  const size = c.remote_size != null ? c.remote_size : (c.stored_form === 'files' ? c.bytes : media().sealedSize(c.bytes));
+  if (h && h.size === size) { unconfirmed.delete(c.id); return true; }
+  if (unconfirmed.size > 10000) unconfirmed.clear();
+  unconfirmed.set(c.id, now);
+  logger.warn({ plugin: c.plugin, media: c.id }, 'plugin media areas: the storage target does not have this file — its copy here stays');
+  if (c.stored_form === 'files') scan.add(`${c.plugin}/${c.area}`);
+  return false;
 }
 
 /**
@@ -996,7 +1133,7 @@ function capacityCheck(plugin, length) {
     const s = fs.statfsSync(media().mediaRoot().replace(/\/plugin-media$/, '') || '/');
     if (s.bavail * s.bsize < length + FREE_MARGIN) throw new AreaError('server_full', 'not enough free space on this server', 507);
   } catch (e) { if (e instanceof AreaError) throw e; }
-  if (anyFailing() && cacheStats().pending + length > cacheLimit()) {
+  if (anyFailing() && db().prepare(PENDING_LIVE_SQL).get().b + length > cacheLimit()) {
     throw new AreaError('storage_unavailable', 'a storage target is not reachable and the files waiting for it fill the cache', 503);
   }
 }
@@ -1059,9 +1196,9 @@ async function importRemote(a, d, entry, p, like) {
   return freshRow(id);
 }
 
-function journal(a, type, mediaId, previousId, p) {
-  return db().prepare('INSERT INTO plugin_media_changes (plugin, area, type, media_id, previous_id, path, at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-    .run(a.plugin, a.area, type, mediaId, previousId, p, nowIso()).lastInsertRowid;
+function journal(a, type, mediaId, previousId, p, lost = false) {
+  return db().prepare('INSERT INTO plugin_media_changes (plugin, area, type, media_id, previous_id, path, at, lost) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(a.plugin, a.area, type, mediaId, previousId, p, nowIso(), lost ? 1 : 0).lastInsertRowid;
 }
 
 /**
@@ -1118,8 +1255,10 @@ function requestScan(pluginId, area) {
  *     area still wants to put there → the new one becomes a conflict copy);
  *   * a missing file → marked, and removed when it is still missing at the
  *     next scan — unless more than MASS_MIN and MASS_SHARE of the area's
- *     files go at once (scan error mass_missing until the administrator
- *     confirms).
+ *     files go at once, all of its files do, or, after the target failed,
+ *     more than a few (OUTAGE_MIN, OUTAGE_SHARE): an empty or another disk is
+ *     no deletion (scan error mass_missing until the administrator confirms).
+ *     Nothing of a retired target is scanned.
  * Files changed in the last minute wait for the next scan. Every change goes
  * into the journal (gc.media.areas.changes) and the plugin's hook
  * mediaChanged({ area, seq }) is called. → { files, added, changed, removed,
@@ -1135,7 +1274,7 @@ function scanArea(pluginId, area) {
 
 async function doScan(pluginId, area) {
   const a = rowOf(pluginId, area);
-  if (!a || a.form !== 'files' || a.target_id == null || a.moving) return null;
+  if (!a || a.form !== 'files' || a.target_id == null || a.moving || retiredAt(a.target_id)) return null;
   const setScan = (error, stats) => db().prepare(`UPDATE plugin_media_areas SET scanned_at = ?, scan_error = ?, scan_stats = ?
     WHERE plugin = ? AND area = ?`).run(nowIso(), error, stats ? JSON.stringify(stats) : a.scan_stats, pluginId, area);
   let d;
@@ -1146,9 +1285,13 @@ async function doScan(pluginId, area) {
     entries = await d.list(rootOf(pluginId, area));
   } catch (e) {
     if (isTargetError(e)) noteFailure(a.target_id, e);
-    setScan(String((e && e.code) || 'failed'), null);
+    if (retiredAt(a.target_id)) return null; // retired meanwhile
+    // a "yes" to removals was for what was missing then, not for what an outage leaves
+    db().prepare('UPDATE plugin_media_areas SET scanned_at = ?, scan_error = ?, scan_stats = ?, confirm_removals = 0 WHERE plugin = ? AND area = ?')
+      .run(nowIso(), String((e && e.code) || 'failed'), outageStats(a.scan_stats), pluginId, area);
     return null;
   }
+  if (retiredAt(a.target_id)) return null;
   noteSuccess(a.target_id);
   const started = Date.now();
   const root = rootOf(pluginId, area) + '/';
@@ -1200,11 +1343,22 @@ async function doScan(pluginId, area) {
   const out = [];
   let error = null;
   const massLimit = Math.max(MASS_MIN, Math.floor(mine.length * MASS_SHARE));
-  if (toRemove.length > massLimit && !a.confirm_removals) {
+  const outage = !!(parseStats(a.scan_stats) || {}).outage;
+  const suspicious = toRemove.length > massLimit || (mine.length > 1 && missing.length === mine.length)
+    || (outage && (missing.length > OUTAGE_MIN || missing.length >= mine.length * OUTAGE_SHARE));
+  if (toRemove.length && suspicious && !a.confirm_removals) {
     error = 'mass_missing';
+    if (a.scan_error !== 'mass_missing') {
+      try {
+        require('../activity').log('plugin_media_area_missing', `Plugin "${pluginId}": ${missing.length} files of area "${a.label}" are missing on storage target "${targetLabel(a.target_id)}" — nothing was removed; confirm it or bring them back`, {
+          source: 'system', severity: 'warning', details: { plugin: pluginId, area, targetId: a.target_id, count: missing.length },
+        });
+      } catch { /* best-effort */ }
+    }
   } else {
     for (const r of toRemove) {
       await sl.pause();
+      if (retiredAt(a.target_id)) return null;
       media().forget(pluginId, r.id);
       const pth = r.path != null ? r.path : r.version_of;
       out.push({ type: 'removed', mediaId: r.id, path: pth, version: r.version_of != null, seq: journal(a, 'removed', r.id, null, pth) });
@@ -1242,6 +1396,8 @@ async function doScan(pluginId, area) {
   }
   const stats = { files: entries.length, added: out.filter((c) => c.type === 'added').length, changed: out.filter((c) => c.type === 'changed').length,
     removed: out.filter((c) => c.type === 'removed').length, missing: missing.length - toRemove.length + (error ? toRemove.length : 0) };
+  // files are still missing since the target failed: the next scan asks as well
+  if (outage && stats.missing) stats.outage = true;
   setScan(error, stats);
   db().prepare('DELETE FROM plugin_media_changes WHERE at < ?').run(new Date(Date.now() - CHANGES_KEEP_MS).toISOString());
   if (out.length) {
@@ -1252,14 +1408,22 @@ async function doScan(pluginId, area) {
   return stats;
 }
 
-/** gc.media.areas.changes(area, { since, limit }) → { changes: [{ seq, type, mediaId, previous, path, at }], next, more }. */
-function changes(pluginId, area, { since = 0, limit = 500 } = {}) {
+// plugins that ask with `lost: true`: they keep an older version of a file whose newest bytes are lost (removeForGood)
+const knowsLost = new Set();
+
+/**
+ * gc.media.areas.changes(area, { since, limit, lost }) → { changes: [{ seq, type, mediaId, previous, path, at, lost? }], next, more }.
+ * `lost` of a removed file: its bytes went with a storage target, nobody deleted it — versions of it may still be here.
+ */
+function changes(pluginId, area, { since = 0, limit = 500, lost = false } = {}) {
   if (!rowOf(pluginId, area)) throw new AreaError('invalid', 'unknown area');
+  if (lost === true) knowsLost.add(pluginId);
   const s = Number.isSafeInteger(since) && since >= 0 ? since : 0;
   const n = Number.isSafeInteger(limit) && limit > 0 ? Math.min(limit, CHANGES_PAGE_MAX) : 500;
   const list = db().prepare('SELECT * FROM plugin_media_changes WHERE plugin = ? AND area = ? AND seq > ? ORDER BY seq LIMIT ?').all(pluginId, area, s, n + 1);
   const more = list.length > n;
-  const page = list.slice(0, n).map((c) => ({ seq: c.seq, type: c.type, mediaId: c.media_id, previous: c.previous_id, path: c.path, at: c.at }));
+  const page = list.slice(0, n).map((c) => ({ seq: c.seq, type: c.type, mediaId: c.media_id, previous: c.previous_id, path: c.path, at: c.at,
+    ...(c.lost ? { lost: true } : {}) }));
   return { changes: page, next: page.length ? page[page.length - 1].seq : s, more };
 }
 
@@ -1293,6 +1457,7 @@ async function tick() {
       try { await processTransfers(deadline); } catch (e) { logger.warn({ err: e.message }, 'plugin media areas: copies failed'); }
       try { finishMoves(); } catch (e) { logger.warn({ err: e.message }, 'plugin media areas: finishing moves failed'); }
       try { await evict(); } catch (e) { logger.warn({ err: e.message }, 'plugin media areas: cache clean-up failed'); }
+      if (timer) runRemovals().catch((e) => logger.warn({ err: e.message }, 'storage target removal failed'));
       if (timer) { try { startScans(); } catch (e) { logger.warn({ err: e.message }, 'plugin media areas: scans failed'); } }
     } while (again && timer);
   })();
@@ -1333,6 +1498,305 @@ function usageProvider(targetId) {
   for (const a of areas) out.push({ kind: 'area', plugin: a.plugin, pluginName: pluginName(a.plugin), area: a.area, label: a.label });
   const files = db().prepare('SELECT plugin, COUNT(*) AS n FROM plugin_media WHERE target_id = ? GROUP BY plugin').all(targetId);
   for (const f of files) if (!out.some((o) => o.plugin === f.plugin)) out.push({ kind: 'files', plugin: f.plugin, pluginName: pluginName(f.plugin), count: f.n });
+  return out;
+}
+
+// ─── Retired targets (docs/storage-targets.md "Retired targets") ──
+
+/** The driver of a target, also of a retired one (the checks below only). */
+async function probeDriver(id) { return driverOverride ? driverOverride(id) : targets().driverOf(targets().rowOf(id)); }
+
+/**
+ * Look for a few files of every area stored on target `id`
+ * → [{ plugin, area, label, checked, found }]. Throws when it does not answer.
+ */
+async function sampleFiles(id) {
+  const d = await probeDriver(id);
+  const groups = db().prepare('SELECT plugin, area FROM plugin_media WHERE target_id = ? GROUP BY plugin, area').all(id);
+  const pick = db().prepare('SELECT remote_key FROM plugin_media WHERE target_id = ? AND plugin = ? AND area IS ? ORDER BY RANDOM() LIMIT ?');
+  const out = [];
+  for (const g of groups) {
+    const a = g.area == null ? null : rowOf(g.plugin, g.area);
+    const o = { plugin: g.plugin, area: g.area, label: a ? a.label : g.area, checked: 0, found: 0 };
+    for (const f of pick.all(id, g.plugin, g.area, SAMPLE_FILES)) {
+      o.checked++;
+      if (await d.head(f.remote_key)) o.found++;
+    }
+    out.push(o);
+  }
+  return out;
+}
+
+/** Check target `id` → { check, answers } (answers: connected and its folder is there). */
+async function probe(id) {
+  const check = await targets().check(id);
+  return { check, answers: check.ok || check.steps.some((s) => s.step === 'folder' && s.ok) };
+}
+
+/**
+ * The administrator retires target `id`: nothing goes there or is read or
+ * deleted there any more, no scans, no messages. Only for a target that does
+ * not answer, or answers without the files (another or an empty disk). No
+ * file, media id or journal entry changes. → the target's view
+ * @throws {StorageError} not_found, reachable
+ */
+async function retire(id) {
+  const row = targets().rowOf(id);
+  if (!row) throw storageError('not_found', 'no such storage target');
+  if (row.retired_at) return targets().get(row.id);
+  if ((await probe(row.id)).answers) {
+    let s = null;
+    try { s = await sampleFiles(row.id); } catch { s = null; }
+    if (s && (!s.length || s.some((x) => x.found))) throw storageError('reachable', 'the storage target answers');
+  }
+  db().prepare('UPDATE storage_targets SET retired_at = ?, failing_since = NULL, failing_error = NULL, failing_alerted = 0 WHERE id = ?').run(nowIso(), row.id);
+  db().prepare('UPDATE plugin_media_areas SET confirm_removals = 0 WHERE target_id = ?').run(row.id);
+  healthMap().delete(row.id);
+  drivers.delete(row.id);
+  return targets().get(row.id);
+}
+
+/**
+ * Use a retired target again: it must answer and still hold files of every
+ * area stored there — else an empty disk would count as "everything deleted".
+ * Files missing all the same wait for the administrator (outage, doScan).
+ * @throws {StorageError} not_found, unreachable (`check`), files_missing (`areas`: labels)
+ */
+async function reactivate(id) {
+  const row = targets().rowOf(id);
+  if (!row) throw storageError('not_found', 'no such storage target');
+  if (!row.retired_at) return targets().get(row.id);
+  const p = await probe(row.id);
+  if (row.removing_at) throw storageError('in_use', 'the storage target is being removed');
+  if (!p.answers) throw Object.assign(storageError('unreachable', 'the storage target does not answer'), { check: p.check });
+  let s;
+  try { s = await sampleFiles(row.id); } catch (e) { throw Object.assign(storageError('unreachable', e.message), { check: p.check }); }
+  const without = s.filter((x) => x.checked && !x.found);
+  if (without.length) throw Object.assign(storageError('files_missing', 'the files stored there are not there'), { areas: without.map((x) => x.label) });
+  db().transaction(() => {
+    db().prepare('UPDATE storage_targets SET retired_at = NULL WHERE id = ?').run(row.id);
+    db().prepare('UPDATE plugin_media SET missing_since = NULL WHERE target_id = ? AND missing_since IS NOT NULL').run(row.id);
+    db().prepare('UPDATE plugin_media_areas SET confirm_removals = 0 WHERE target_id = ?').run(row.id);
+    markOutage(row.id);
+  })();
+  kick();
+  return targets().get(row.id);
+}
+
+/**
+ * What keeps target `id` in use, counted: per area { plugin, pluginName, area,
+ * label, count, bytes, here, waiting, only } — `here`: a copy lies on this
+ * server too; `waiting`: only on this server, not copied yet; `only`: on the
+ * target alone (each { count, bytes }). For the page's "Warum?".
+ */
+async function targetUsage(id) {
+  const tid = Number(id);
+  const q = db().prepare(`SELECT pm.plugin, pm.area, a.label,
+      CASE WHEN pm.target_id IS NULL THEN 'waiting' WHEN pm.local = 1 THEN 'here' ELSE 'only' END AS k, COUNT(*) AS n, SUM(pm.bytes) AS b
+    FROM plugin_media pm LEFT JOIN plugin_media_areas a ON a.plugin = pm.plugin AND a.area = pm.area
+    WHERE pm.rowid > ? AND pm.rowid <= ? AND (pm.target_id = ? OR (pm.target_id IS NULL AND ${WANT_SQL} = ?)) GROUP BY pm.plugin, pm.area, k`);
+  const out = new Map();
+  const entry = (plugin, area, label) => {
+    const k = `${plugin}/${area}`;
+    if (!out.has(k)) {
+      const zero = () => ({ count: 0, bytes: 0 });
+      out.set(k, { plugin, pluginName: pluginName(plugin), area, label: label || area, count: 0, bytes: 0, here: zero(), waiting: zero(), only: zero() });
+    }
+    return out.get(k);
+  };
+  for (const a of db().prepare('SELECT plugin, area, label FROM plugin_media_areas WHERE target_id = ? OR (moving = 1 AND moving_to = ?)').all(tid, tid)) entry(a.plugin, a.area, a.label);
+  await walkRowids(maxRowid(), ROWS_STEP, (lo, hi) => q.all(lo, hi, tid, tid), (list) => {
+    for (const r of list) {
+      const e = entry(r.plugin, r.area, r.label);
+      e.count += r.n; e.bytes += r.b;
+      e[r.k].count += r.n; e[r.k].bytes += r.b;
+    }
+  });
+  return [...out.values()];
+}
+
+// ─── Removing a target for good ─────────────────
+
+const REMOVE_BATCH = 100;
+
+/** A plain folder for "where the areas go on": this server (null) or another target that works. */
+function newPlace(id, to) {
+  if (to == null) return null;
+  const n = Number(to);
+  const t = targets().rowOf(n);
+  if (!t || n === id || t.retired_at || t.check_ok === 0 || atRisk(n)) throw storageError('bad_place', 'the other storage target does not work');
+  return n;
+}
+
+/**
+ * The administrator removes target `id` although areas use it and it is gone:
+ * the areas go on at `to` (null = this server), every file with a copy here
+ * stays (same media id), the entries of the files that were only there go
+ * (journal `removed` with `lost`, so the plugin removes its own). `name`: the
+ * target's label, typed. Runs in the background (runRemovals), also after a
+ * restart. No way back. → the target's view (`removing`)
+ * @throws {StorageError} not_found, name, reachable, bad_place, no_space, plugin_old (`plugins`)
+ */
+async function removeForGood(id, { name, to = null } = {}) {
+  const row = targets().rowOf(id);
+  if (!row) throw storageError('not_found', 'no such storage target');
+  if (row.removing_at) return targets().get(row.id);
+  if (typeof name !== 'string' || name.trim() !== row.label) throw storageError('name', 'the name does not match');
+  const place = newPlace(row.id, to);
+  // a retired one may be back with its files: then nothing is lost, the areas can move
+  if (row.retired_at && (await answersWithFiles(row.id))) throw storageError('reachable', 'the storage target answers');
+  const usage = await targetUsage(row.id);
+  const here = usage.reduce((n, a) => n + a.here.bytes + a.waiting.bytes, 0);
+  if (place != null) {
+    // on this server the copies stay where they are; another place needs room for them
+    const free = freeOf(place);
+    if (free != null && free < here) throw storageError('no_space', 'not enough room on the other storage target');
+  }
+  await needVersionsKept(row.id, usage);
+  if (!row.retired_at) await retire(row.id);
+  const total = usage.reduce((n, a) => n + a.here.count + a.only.count, 0);
+  db().transaction(() => {
+    for (const a of db().prepare('SELECT * FROM plugin_media_areas WHERE target_id = ? OR (moving = 1 AND moving_to = ?)').all(row.id, row.id)) {
+      // on the way from the old target to another one: it goes on there; on the way to it: back to where the files are
+      const next = a.target_id !== row.id ? a.target_id : (a.moving && a.moving_to !== row.id && a.moving_to != null && !retiredAt(a.moving_to) ? a.moving_to : place);
+      const form = a.sealed || !filesCapable(next) ? 'blocks' : a.form;
+      db().prepare(`UPDATE plugin_media_areas SET target_id = ?, form = ?, moving = 0, moving_to = NULL, scan_error = NULL, scan_stats = NULL, scanned_at = NULL,
+        confirm_removals = 0, updated_at = datetime('now') WHERE plugin = ? AND area = ?`).run(next, form, a.plugin, a.area);
+      syncWantKeys(a.plugin, a.area);
+    }
+    db().prepare('DELETE FROM plugin_media_gone WHERE target_id = ?').run(row.id);
+    db().prepare('UPDATE storage_targets SET removing_at = ?, removing_total = ?, removing_kept = 0, removing_lost = 0 WHERE id = ?').run(nowIso(), total, row.id);
+  })();
+  const view = targets().get(row.id);
+  if (timer) setImmediate(() => { runRemovals().catch((e) => logger.warn({ err: e.message }, 'storage target removal failed')); });
+  return view;
+}
+
+async function answersWithFiles(id) {
+  if (!(await probe(id)).answers) return false;
+  try { const s = await sampleFiles(id); return !s.length || s.some((x) => x.found); } catch { return false; }
+}
+
+/**
+ * Areas that lose files but still have older versions here: their plugin must
+ * know `lost` (changes()), else it would delete those versions with the file.
+ */
+async function needVersionsKept(id, usage) {
+  const has = db().prepare('SELECT 1 FROM plugin_media WHERE plugin = ? AND area = ? AND version_of IS NOT NULL AND local = 1 LIMIT 1');
+  const old = new Set();
+  for (const a of usage) {
+    if (!a.only.count || a.area == null || knowsLost.has(a.plugin) || !has.get(a.plugin, a.area)) continue;
+    // it says so when it reads its journal: ask it to now (after a start it has not yet)
+    try { await require('./runtime').call(a.plugin, 'mediaChanged', { area: a.area, seq: 0, count: 0 }, 10000); } catch { /* not running */ }
+    if (!knowsLost.has(a.plugin)) old.add(a.pluginName);
+  }
+  if (old.size) throw Object.assign(storageError('plugin_old', 'a plugin has to be updated first'), { plugins: [...old] });
+}
+
+let removals = null;
+/** Work off the targets being removed (in batches, the event loop running in between); also started by tick() after a restart. */
+function runRemovals() {
+  if (removals) return removals;
+  const due = db().prepare('SELECT id FROM storage_targets WHERE removing_at IS NOT NULL ORDER BY removing_at').all();
+  if (!due.length) return Promise.resolve();
+  removals = (async () => { for (const t of due) await removeStep(t.id); })().finally(() => { removals = null; });
+  return removals;
+}
+
+async function removeStep(id) {
+  const keep = db().prepare(`UPDATE plugin_media SET target_id = NULL, remote_key = NULL, stored_form = NULL, nonce_prefix = NULL, remote_size = NULL,
+    remote_mtime = NULL, missing_since = NULL, push_error = NULL, local = 1 WHERE id = ? AND target_id = ?`);
+  const next = db().prepare('SELECT * FROM plugin_media WHERE target_id = ? AND rowid > ? ORDER BY rowid LIMIT ?');
+  const count = db().prepare('UPDATE storage_targets SET removing_kept = removing_kept + ?, removing_lost = removing_lost + ? WHERE id = ?');
+  const touched = new Map(); // "plugin/area" → { plugin, area, seq, count }
+  let after = 0;
+  for (;;) {
+    const batch = next.all(id, after, REMOVE_BATCH);
+    if (!batch.length) break;
+    after = db().prepare('SELECT rowid AS r FROM plugin_media WHERE id = ?').get(batch[batch.length - 1].id).r;
+    const here = new Set();
+    for (const r of batch) if (await wholeHere(r)) here.add(r.id);
+    db().transaction(() => {
+      let kept = 0;
+      let lost = 0;
+      for (const r of batch) {
+        if (here.has(r.id)) { kept += keep.run(r.id, id).changes; continue; }
+        const now = freshRow(r.id);
+        if (!now || now.target_id !== id) continue; // deleted meanwhile
+        media().forget(r.plugin, r.id);
+        lost++;
+        if (r.area == null || r.ref_count < 1) continue;
+        const seq = journal(r, 'removed', r.id, null, r.path != null ? r.path : r.version_of, true);
+        const k = `${r.plugin}/${r.area}`;
+        const t = touched.get(k) || { plugin: r.plugin, area: r.area, count: 0 };
+        t.seq = seq; t.count++;
+        touched.set(k, t);
+      }
+      count.run(kept, lost, id);
+    })();
+    await new Promise((r) => setImmediate(r));
+  }
+  const row = targets().rowOf(id);
+  if (!row) return;
+  db().transaction(() => {
+    db().prepare('DELETE FROM plugin_media_gone WHERE target_id = ?').run(id);
+    if (!usageProvider(id).length) db().prepare('DELETE FROM storage_targets WHERE id = ?').run(id);
+  })();
+  healthMap().delete(id);
+  drivers.delete(id);
+  for (const t of touched.values()) {
+    require('./runtime').call(t.plugin, 'mediaChanged', { area: t.area, seq: t.seq, count: t.count }, 10000).catch(() => { /* not running: the journal waits */ });
+  }
+  if (targets().rowOf(id)) return; // a file came back to it meanwhile (a copy just being made): the next run
+  try {
+    require('../activity').log('storage_target_removed', `Storage target "${row.label}" removed for good: ${row.removing_kept} files kept on this server, ${row.removing_lost} lost files removed`, {
+      source: 'system', severity: 'warning', details: { id, kept: row.removing_kept, lost: row.removing_lost },
+    });
+  } catch { /* best-effort */ }
+  kick();
+}
+
+/** The files that are only on target `id`, in rowid pages: onRows([{ plugin, area, label, path, version, bytes, created_at, sha256 }]). */
+async function lostFiles(id, onRows) {
+  const q = db().prepare(`SELECT pm.plugin, a.label, pm.area, COALESCE(pm.path, pm.version_of, pm.name) AS path, pm.version_at AS version, pm.bytes, pm.created_at, pm.sha256
+    FROM plugin_media pm LEFT JOIN plugin_media_areas a ON a.plugin = pm.plugin AND a.area = pm.area
+    WHERE pm.rowid > ? AND pm.rowid <= ? AND pm.target_id = ? AND pm.local = 0 ORDER BY pm.rowid`);
+  await walkRowids(maxRowid(), ROWS_STEP, (lo, hi) => q.all(lo, hi, Number(id)), async (list) => { if (list.length) await onRows(list); });
+}
+
+/** The bytes of `r` cannot be read: no copy here, and its target is retired. */
+function unavailable(r) { return !!r && r.local === 0 && r.target_id != null && !!retiredAt(r.target_id); }
+
+/**
+ * gc.media.restore(id, from): the bytes of file `id` — unavailable() — back
+ * from the plugin's file `from` with the same size and SHA-256. The file keeps
+ * its media id, area, path and versions; its copy here is never dropped while
+ * the target is retired. `from` stays as it is. → the fresh row
+ */
+async function restore(plugin, id, fromId) {
+  const M = media();
+  const r = M.row(plugin.id, id);
+  const src = M.row(plugin.id, fromId);
+  if (!r || !src || r.id === src.id) throw new AreaError('invalid', 'unknown media id');
+  if (r.sha256 !== src.sha256 || r.bytes !== src.bytes) throw new AreaError('exists', 'the files differ', 409);
+  if (!unavailable(r)) throw new AreaError('exists', 'the file is there', 409);
+  if (src.scan_blocked) throw new AreaError('invalid', 'the file is blocked by the virus scan');
+  const final = M.fileOf(r.plugin, r.id);
+  await fs.promises.mkdir(path.dirname(final), { recursive: true, mode: 0o700 });
+  const tmp = path.join(M.pluginDir(r.plugin), `.tmp-${r.id}-${crypto.randomBytes(4).toString('hex')}`);
+  try {
+    const { sha } = await M._sealInto(tmp, M._unwrapKey(r.key_enc, r.id), M.readRangeRaw(src, 0, src.bytes - 1), r.bytes);
+    if (sha !== r.sha256) throw new AreaError('exists', 'the files differ', 409);
+    if (!M.row(plugin.id, r.id)) throw new AreaError('invalid', 'unknown media id'); // deleted meanwhile
+    fs.renameSync(tmp, final);
+    db().prepare('UPDATE plugin_media SET local = 1, accessed_at = ?, push_error = NULL WHERE id = ?').run(nowIso(), r.id);
+  } catch (e) {
+    await fs.promises.rm(tmp, { force: true });
+    throw e;
+  }
+  const out = freshRow(r.id);
+  require('./mediaPreviews').warm(plugin, out);
+  kick();
   return out;
 }
 
@@ -1432,6 +1896,13 @@ module.exports = {
   scanArea, changes, requestScan, scansDue,
   removeAllOf, usageProvider, exportAreas, importAreas, healthy, noteFailure, noteSuccess,
   _setDriverForTest: (fn) => { driverOverride = fn; drivers.clear(); },
-  _resetHealthForTest: () => { health.clear(); },
+  retire, reactivate, removeForGood, runRemovals, lostFiles, retiredAt, atRisk, targetUsage, unavailable, restore,
+  _resetHealthForTest: () => {
+    health.clear();
+    healthLoaded = true;
+    db().prepare('UPDATE storage_targets SET failing_since = NULL, failing_error = NULL, failing_alerted = 0').run();
+  },
+  /** As after a restart: the state of the targets comes from the database. */
+  _forgetHealthForTest: () => { health.clear(); unconfirmed.clear(); healthLoaded = false; },
   _health: health,
 };

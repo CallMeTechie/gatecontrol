@@ -1761,6 +1761,7 @@
   // ── Speicherorte (plugin.json media.areas): where each area of the plugin keeps its files ──
   const GB = 1024 * 1024 * 1024;
   function areaState(a) {
+    if (a.retired) return pill(t('plugins.areas.st_retired'), 'warn', true);
     if (a.state === 'unreachable') return pill(t('plugins.areas.st_unreachable'), 'crit', true);
     if (a.state === 'moving') return pill(t('plugins.areas.st_moving', { done: a.moving.done, total: a.moving.total }), 'blue', true);
     if (a.state === 'pending') return pill(t('plugins.areas.st_pending', { count: a.pending.count }), 'warn', true);
@@ -1820,7 +1821,7 @@
     for (const a of r.areas) {
       const cur = a.moving ? a.moving.to.id : a.target.id;
       const sel = el('select', { class: 'st-select', 'aria-label': t('plugins.areas.where_l', { name: a.label }), 'data-area': a.area },
-        [el('option', { value: '', text: t('plugins.areas.server') })].concat(r.targets.map((tg) => el('option', { value: String(tg.id), text: tg.label + ' · ' + t('plugins.stg.kind_' + tg.kind) }))));
+        [el('option', { value: '', text: t('plugins.areas.server') })].concat(r.targets.map((tg) => el('option', { value: String(tg.id), text: tg.label + ' · ' + t('plugins.stg.kind_' + tg.kind) + (tg.retired ? ' · ' + t('plugins.stg.retired') : ''), disabled: !!tg.retired && tg.id !== a.target.id }))));
       sel.value = cur == null ? '' : String(cur);
       sel.addEventListener('change', async () => {
         const targetId = sel.value === '' ? null : Number(sel.value);
@@ -1840,6 +1841,7 @@
       const form = el('select', { class: 'st-select', 'aria-label': t('plugins.areas.form_l', { name: a.label }), 'data-form': a.area, hidden: !!a.sealed || !(curTarget && curTarget.files) },
         ['files', 'blocks'].map((f) => el('option', { value: f, text: t('plugins.areas.form_' + f) })));
       form.value = a.form;
+      form.disabled = !!(curTarget && curTarget.retired);
       form.addEventListener('change', async () => {
         if (a.count && !(await D.confirm({ title: t('plugins.areas.form_title', { name: a.label }), message: t('plugins.areas.form_text_' + form.value, { count: a.count }), okLabel: t('plugins.areas.move_ok') }))) {
           form.value = a.form;
@@ -1847,13 +1849,15 @@
         }
         await put(a.area, { form: form.value }, t(a.count ? 'plugins.areas.moving_started' : 'plugins.areas.saved'));
       });
-      const scanBox = a.scan ? scanLine(p, a, rerender) : null;
+      const scanBox = a.scan && !a.retired ? scanLine(p, a, rerender) : null;
       list.appendChild(el('div', { class: 'pgx-area', 'data-area': a.area, 'data-state': a.state }, [
         el('div', { class: 'pgx-area-head' }, [
           el('span', { class: 'pgx-t pgx-grow' }, [el('b', { text: a.label }), el('small', { class: 'pgx-muted', text: used })]),
           el('span', { class: 'pgx-stg-state' }, [areaState(a), a.encrypted ? pill(t('plugins.stg.encrypted'), 'blue') : pill(t('plugins.areas.readable'), 'mute')]),
         ]),
-        a.state === 'unreachable' && a.error ? el('p', { class: 'pgx-stg-err', text: stgErrorText(a.error) }) : null,
+        a.retired ? el('p', { class: 'pgx-hint', 'data-retired': a.area, text: t('plugins.areas.retired_hint', { at: fmtDateTime(a.retired.at) })
+          + (a.retired.only.count ? ' ' + t('plugins.areas.retired_only', { count: a.retired.only.count, size: P.fmtBytes(a.retired.only.bytes) }) : '') }) : null,
+        a.state === 'unreachable' && a.error && !a.retired ? el('p', { class: 'pgx-stg-err', text: stgErrorText(a.error) }) : null,
         a.sealed ? el('p', { class: 'pgx-hint', 'data-sealed': a.area, text: t('plugins.areas.sealed_hint') }) : null,
         scanBox,
         el('div', { class: 'pgx-inline pgx-area-ctl' }, [
@@ -2534,6 +2538,8 @@
 
   function checkPill(tg) {
     const c = tg.check;
+    if (tg.removing) return pill(t('plugins.stg.rm_running', { done: tg.removing.kept + tg.removing.lost, total: tg.removing.total }), 'blue', true);
+    if (tg.retired) return pill(t('plugins.stg.retired_since', { at: fmtDateTime(tg.retired) }), 'warn', true);
     if (tg.needsSecret) return pill(t(ST_CLOUD[tg.kind] ? 'plugins.stg.needs_reconnect' : 'plugins.stg.needs_secret'), 'warn', true);
     if (!c) return pill(t('plugins.stg.unchecked'), 'mute', true);
     return c.ok ? pill(t('plugins.stg.ok_at', { at: fmtDateTime(c.at) }), 'good', true) : pill(t('plugins.stg.failed_at', { at: fmtDateTime(c.at) }), 'crit', true);
@@ -2549,8 +2555,12 @@
     main.appendChild(pageHead(t('plugins.stg.title'), t('plugins.stg.sub'),
       [btn(t('plugins.stg.add'), { primary: true, icon: I.plus, id: 'pgx-stg-add', onClick: () => targetDialog(null) })]));
     const rows = stg.targets.map((tg) => {
-      const err = tg.check && !tg.check.ok && tg.check.error ? el('p', { class: 'pgx-stg-err', text: stgErrorText(tg.check.error) }) : null;
-      const changed = !!(tg.check && !tg.check.ok && /^tls_changed\b/.test(String(tg.check.error || '')));
+      const inUse = !!(tg.usedBy && tg.usedBy.length);
+      // gone or in trouble: it can be retired (docs/storage-targets.md "Retired targets")
+      const down = !tg.retired && (tg.failing || !!(tg.check && !tg.check.ok));
+      const err = tg.retired ? el('p', { class: 'pgx-hint', 'data-hint': 'retired', text: t('plugins.stg.retired_text') })
+        : tg.check && !tg.check.ok && tg.check.error ? el('p', { class: 'pgx-stg-err', text: stgErrorText(tg.check.error) }) : null;
+      const changed = !tg.retired && !!(tg.check && !tg.check.ok && /^tls_changed\b/.test(String(tg.check.error || '')));
       // SMB from before the switch: still unencrypted until it is edited
       const encTip = tg.kind === 'smb' && tg.config && tg.config.encrypt !== true ? el('small', { class: 'pgx-hint', 'data-hint': 'smb_encrypt', text: t('plugins.stg.smb_encrypt_tip') }) : null;
       return el('div', { class: 'pgx-row pgx-stg-row', 'data-target': String(tg.id), 'data-kind': tg.kind }, [
@@ -2563,8 +2573,9 @@
           encTip,
         ]),
         el('span', { class: 'pgx-stg-state' }, [checkPill(tg), tg.encrypted ? pill(t('plugins.stg.encrypted'), 'blue') : null]),
-        el('span', { class: 'pgx-acts' }, [
-          btn(t('plugins.stg.check'), { small: true, icon: I.refresh, action: 'check', onClick: async (e) => {
+        el('span', { class: 'pgx-acts' }, tg.removing ? [] : [
+          tg.retired ? btn(t('plugins.stg.reactivate'), { small: true, icon: I.refresh, action: 'reactivate', onClick: (e) => reactivateTarget(tg, e.currentTarget) }) : null,
+          tg.retired ? null : btn(t('plugins.stg.check'), { small: true, icon: I.refresh, action: 'check', onClick: async (e) => {
             const b = e.currentTarget;
             b.disabled = true;
             const r = await req('POST', ST_API + '/' + tg.id + '/check', {});
@@ -2576,7 +2587,10 @@
           } }),
           changed ? btn(t('plugins.stg.trust_new_btn'), { small: true, primary: true, icon: I.shieldOk, action: 'trust', onClick: (e) => trustChanged(tg, e.currentTarget) }) : null,
           btn(t('plugins.stg.edit'), { small: true, action: 'edit', onClick: () => targetDialog(tg) }),
-          btn(t('plugins.stg.delete'), { small: true, ghost: true, action: 'delete', disabled: !!(tg.usedBy && tg.usedBy.length), label: t('plugins.stg.delete_l', { name: tg.label }), onClick: async () => {
+          down && inUse ? btn(t('plugins.stg.retire'), { small: true, action: 'retire', label: t('plugins.stg.retire_l', { name: tg.label }), onClick: (e) => retireTarget(tg, e.currentTarget) }) : null,
+          // in use: the button explains instead of being dead
+          btn(t('plugins.stg.delete'), { small: true, ghost: true, action: 'delete', label: t('plugins.stg.delete_l', { name: tg.label }), onClick: async () => {
+            if (inUse) { await usageDialog(tg, down || !!tg.retired); return; }
             if (!(await D.confirm({ title: t('plugins.stg.delete_title', { name: tg.label }), message: t('plugins.stg.delete_text'), okLabel: t('plugins.stg.delete'), danger: true }))) return;
             const r = await req('DELETE', ST_API + '/' + tg.id);
             if (!r.ok) { toast(r.error, 'error'); return; }
@@ -2587,6 +2601,7 @@
         ]),
       ]);
     });
+    watchRemovals();
     main.appendChild(card([el('div', { class: 'pgx-card-h' }, [h2(t('plugins.stg.list'), 'pgx-stg-h')]),
       rows.length ? el('div', { class: 'pgx-stg-list', id: 'pgx-stg-list' }, rows) : el('p', { class: 'pgx-muted pgx-in-pad', id: 'pgx-stg-empty', text: t('plugins.stg.empty') })],
     { 'aria-labelledby': 'pgx-stg-h' }, 'pgx-flush pgx-list'));
@@ -2595,6 +2610,98 @@
       el('ul', { class: 'pgx-stg-about' }, ['server', 'local', 'smb', 'webdav', 's3', 'cloud'].map((k) => el('li', null, [el('b', { text: t('plugins.stg.about_' + k + '_t') }), ' ', t('plugins.stg.about_' + k)]))),
       el('p', { class: 'pgx-hint', text: t('plugins.stg.about_backup') }),
     ], { 'aria-labelledby': 'pgx-stg-about-h' }, 'pgx-pad pgx-stack-card'));
+  }
+
+  /** "Stilllegen": nothing goes to a target that is gone any more, nothing kept here of it is dropped. */
+  async function retireTarget(tg, b) {
+    if (!(await D.confirm({ title: t('plugins.stg.retire_title', { name: tg.label }), message: t('plugins.stg.retire_msg'), detail: t('plugins.stg.retire_detail'), okLabel: t('plugins.stg.retire') }))) return;
+    if (b) b.disabled = true;
+    const r = await req('POST', ST_API + '/' + tg.id + '/retire', {});
+    if (b) b.disabled = false;
+    toast(r.ok ? t('plugins.stg.retire_done') : r.error, r.ok ? 'success' : 'error');
+    await loadTargets();
+    renderStorage();
+  }
+
+  async function reactivateTarget(tg, b) {
+    b.disabled = true;
+    const r = await req('POST', ST_API + '/' + tg.id + '/reactivate', {});
+    b.disabled = false;
+    if (r.ok) toast(t('plugins.stg.reactivate_done'), 'success');
+    else await D.alert({ title: t('plugins.stg.reactivate_failed'), message: r.error, detail: t('plugins.stg.reactivate_kept') });
+    await loadTargets();
+    renderStorage();
+  }
+
+  /**
+   * "Löschen" of a target in use: which areas keep it, how many files, and
+   * which exist nowhere else. For one that is gone (`gone`: fails or retired)
+   * also the way out: remove it for good — the areas go on elsewhere, what is
+   * on this server stays, the entries of the lost files go (POST …/remove-for-good).
+   */
+  async function usageDialog(tg, gone) {
+    const d = dlg(t(gone ? 'plugins.stg.rm_title' : 'plugins.stg.usage_title', { name: tg.label }));
+    d.body.appendChild(el('div', { class: 'pgx-in-head' }, [
+      el('span', { class: 'pgx-ic', 'data-size': 'md', 'data-cat': 'system', 'aria-hidden': 'true' }, [icon(gone ? I.trash : ST_ICON[tg.kind], 22)]),
+      el('div', { class: 'pgx-in-title' }, [el('h3', { class: 'pgx-dh', text: t(gone ? 'plugins.stg.rm_title' : 'plugins.stg.usage_title', { name: tg.label }) })])]));
+    d.body.appendChild(el('p', { class: 'pgx-stg-rm-p', text: t(gone ? 'plugins.stg.rm_text' : 'plugins.stg.usage_text') }));
+    const list = el('div', { class: 'pgx-stg-usage', id: 'pgx-stg-usage', 'aria-busy': 'true' }, [el('p', { class: 'pgx-muted', text: t('plugins.area.loading') })]);
+    d.body.appendChild(list);
+    const cancel = btn(t(gone ? 'common.cancel' : 'common.close'), { small: true, primary: !gone, onClick: () => d.close() });
+    if (!gone) d.foot.appendChild(cancel);
+    const r = await req('GET', ST_API + '/' + tg.id + '/usage');
+    clear(list);
+    list.setAttribute('aria-busy', 'false');
+    if (!r.ok) { list.appendChild(el('p', { class: 'pgx-stg-err', text: r.error })); if (gone) d.foot.appendChild(cancel); return; }
+    const stay = (a) => ({ count: a.waiting.count + a.here.count, bytes: a.waiting.bytes + a.here.bytes });
+    const num = (key, x, tone) => el('span', { class: 'pgx-stg-n', 'data-part': key, 'data-tone': x.count ? tone : null }, [
+      el('small', { text: t('plugins.stg.usage_' + key) }), el('b', { text: t('plugins.areas.usage', { size: P.fmtBytes(x.bytes), count: x.count }) })]);
+    r.areas.forEach((a) => list.appendChild(el('div', { class: 'pgx-stg-use', 'data-area': a.area }, [
+      el('span', { class: 'pgx-t' }, [el('b', { text: a.label || t('plugins.stg.usage_no_area') }), el('small', { class: 'pgx-muted', text: a.pluginName })]),
+      num('here', stay(a), 'good'), num('only', a.only, gone ? 'crit' : null),
+    ])));
+    if (!gone) return;
+    const lost = r.areas.reduce((n, a) => n + a.only.count, 0);
+    if (lost) {
+      d.body.appendChild(el('p', { class: 'pgx-stg-rm-csv' }, [link(t('plugins.stg.rm_csv', { count: lost }), ST_API + '/' + tg.id + '/lost.csv', { id: 'pgx-stg-csv', download: '' })]));
+      d.body.appendChild(el('p', { class: 'pgx-note pgx-note-warn', role: 'note' }, [icon(I.alert, 18), el('span', { text: t('plugins.stg.rm_clients') })]));
+    }
+    const others = stg.targets.filter((x) => x.id !== tg.id && !x.retired && !x.failing && !x.removing && !(x.check && !x.check.ok));
+    const place = el('select', { class: 'st-select', id: 'pgx-stg-rm-to' }, [el('option', { value: '', text: t('plugins.areas.server') })]
+      .concat(others.map((x) => el('option', { value: String(x.id), text: x.label + ' · ' + t('plugins.stg.kind_' + x.kind) }))));
+    const name = el('input', { type: 'text', class: 'pgx-fld-in', id: 'pgx-stg-rm-name', autocomplete: 'off', spellcheck: 'false', maxLength: 60 });
+    const err = el('p', { class: 'pgx-stg-err', id: 'pgx-stg-rm-err', role: 'alert', hidden: true });
+    d.body.appendChild(el('div', { class: 'pgx-stg-form pgx-stg-rm' }, [
+      el('div', { class: 'pgx-stg-f' }, [el('label', { class: 'st-label', for: 'pgx-stg-rm-to', text: t('plugins.stg.rm_to') }), place, el('small', { class: 'pgx-hint', text: t('plugins.stg.rm_room') })]),
+      el('div', { class: 'pgx-stg-f' }, [el('label', { class: 'st-label', for: 'pgx-stg-rm-name', text: t('plugins.stg.rm_name', { name: tg.label }) }), name]),
+      err,
+    ]));
+    const go = btn(t('plugins.stg.rm_ok'), { small: true, danger: true, action: 'remove-for-good', disabled: true, onClick: async () => {
+      go.disabled = true;
+      err.hidden = true;
+      const res = await req('POST', ST_API + '/' + tg.id + '/remove-for-good', { name: name.value.trim(), to: place.value === '' ? null : Number(place.value) });
+      if (!res.ok) { err.textContent = res.error; err.hidden = false; go.disabled = false; return; }
+      d.close();
+      await loadTargets();
+      renderStorage();
+    } });
+    name.addEventListener('input', () => { go.disabled = name.value.trim() !== tg.label; });
+    if (!tg.retired) d.foot.appendChild(btn(t('plugins.stg.retire'), { small: true, ghost: true, action: 'retire', onClick: async () => { d.close(); await retireTarget(tg, null); } }));
+    d.foot.appendChild(cancel);
+    d.foot.appendChild(go);
+  }
+
+  /** While a target is being removed: its progress, until it is gone from the list. */
+  let removalTimer = null;
+  function watchRemovals() {
+    clearTimeout(removalTimer);
+    const names = stg.targets.filter((x) => x.removing).map((x) => x.label);
+    if (!names.length) return;
+    removalTimer = setTimeout(async () => {
+      if (!(await loadTargets())) return;
+      names.filter((n) => !stg.targets.some((x) => x.label === n)).forEach((n) => toast(t('plugins.stg.rm_done', { name: n }), 'success'));
+      renderStorage();
+    }, 2000);
   }
 
   /**
@@ -2639,6 +2746,7 @@
     };
     return card([h2(t('plugins.stg.cache'), 'pgx-stg-cache-h'),
       el('p', { class: 'pgx-muted', id: 'pgx-stg-cache-use', text: t('plugins.stg.cache_use', { cached: P.fmtBytes(c.cached), limit: P.fmtBytes(c.limit), pending: P.fmtBytes(c.pending) }) }),
+      c.kept ? el('p', { class: 'pgx-note', id: 'pgx-stg-cache-kept', text: t('plugins.stg.cache_kept', { kept: P.fmtBytes(c.kept) }) }) : null,
       el('p', { class: 'pgx-hint', text: t('plugins.stg.cache_hint') }),
       el('div', { class: 'pgx-inline' }, [
         el('label', { class: 'st-label', for: 'pgx-stg-cache', text: t('plugins.stg.cache_size') }), gb,

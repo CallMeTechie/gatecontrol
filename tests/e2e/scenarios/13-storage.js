@@ -165,5 +165,53 @@ module.exports = (ctx) => {
       step('cloud accounts: nobody connected yet', await visible(page, '#pgx-cl-empty'));
       await shot(page, 'cloud-accounts');
     },
+
+    // Ein Speicherziel, das weg ist (docs/storage-targets.md "Targets that are gone"): „Löschen“ erklärt,
+    // was es festhält, und entfernt es nach Eintippen des Namens endgültig. Die Antworten sind hier
+    // Fixtures — das Entfernen selbst prüft tests/storage_target_retired.test.js
+    async storagegone(page) {
+      await page.context().clearCookies();
+      await ctx.login(page);
+      const n = (count, bytes) => ({ count, bytes });
+      const target = { id: 7, kind: 'webdav', label: 'Alte NAS', config: {}, secretSet: {}, needsSecret: false, display: 'http://192.0.2.20:5005/drive', encrypted: false, ranges: true,
+        check: { at: '2026-01-02T03:04:05Z', ok: false, error: 'unreachable: x', free: null, total: null }, usedBy: [{ kind: 'area', plugin: 'demo', pluginName: 'Demo', area: 'fam', label: 'Familie' }],
+        retired: null, failing: true, removing: null };
+      let state = 'down';
+      const posts = [];
+      await page.route('**/api/v1/storage-targets**', async (r) => {
+        const url = new URL(r.request().url());
+        const json = (body) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, ...body }) });
+        if (url.pathname.endsWith('/7/usage')) return json({ areas: [{ plugin: 'demo', pluginName: 'Demo', area: 'fam', label: 'Familie', count: 100, bytes: 1e9, here: n(8, 5e7), waiting: n(2, 1e7), only: n(90, 9.4e8) }] });
+        if (url.pathname.endsWith('/7/remove-for-good')) {
+          posts.push(JSON.parse(r.request().postData()));
+          state = 'removing';
+          return json({ target });
+        }
+        if (url.pathname !== '/api/v1/storage-targets') return r.continue();
+        const list = state === 'gone' ? [] : [state === 'removing' ? { ...target, retired: '2026-01-02T03:04:05Z', removing: { at: 'x', total: 98, kept: 8, lost: 30 } } : target];
+        if (state === 'removing') state = 'gone';
+        return json({ targets: list, cache: { cached: 0, kept: 5e7, pending: 1e7, limit: 5e9, default: 5e9 } });
+      });
+      await page.goto(BASE + '/settings/plugins/storage');
+      await page.waitForSelector('.pgx-stg-row');
+      step('storage: copies of a failing target are named as kept', await visible(page, '#pgx-stg-cache-kept'));
+      await page.click('.pgx-stg-row [data-action="delete"]');
+      step('storage: "Löschen" of a used target says which areas keep it', await visible(page, '.pgx-stg-use[data-area="fam"]'));
+      const parts = await page.$$eval('.pgx-stg-n b', (l) => l.map((b) => b.textContent));
+      step('storage: files here (waiting and copies) and files only there are counted', /\b10\b/.test(parts[0]) && /\b90\b/.test(parts[1]), parts.join(' | '));
+      step('storage: the list of the lost files can be downloaded', (await page.getAttribute('#pgx-stg-csv', 'href')) === '/api/v1/storage-targets/7/lost.csv');
+      const ok = '.modal-foot [data-action="remove-for-good"]';
+      const before = await page.isDisabled(ok);
+      await page.fill('#pgx-stg-rm-name', 'alte nas');
+      const wrong = await page.isDisabled(ok);
+      await page.fill('#pgx-stg-rm-name', 'Alte NAS');
+      step('storage: only the typed name unlocks the removal', before && wrong && !(await page.isDisabled(ok)));
+      await shot(page, 'storage-remove-for-good', false);
+      await page.click(ok);
+      step('storage: the removal shows its progress', await visible(page, '.pgx-stg-row .pgx-pill[data-tone="blue"]'));
+      step('storage: name and place were sent', JSON.stringify(posts) === JSON.stringify([{ name: 'Alte NAS', to: null }]), JSON.stringify(posts));
+      step('storage: afterwards the target is gone from the list', await visible(page, '#pgx-stg-empty', 8000));
+      await page.unroute('**/api/v1/storage-targets**');
+    },
   };
 };

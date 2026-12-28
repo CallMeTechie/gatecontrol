@@ -23,6 +23,11 @@
 //   length_mismatch   fewer / more bytes than announced
 //   exists            the destination of a move / a readable file is taken already
 //   changed           the object on the target is not what was stored (changed there)
+//   retired           the administrator retired the target (plugins/mediaAreas.js retire): no access
+//   reachable         retire: the target answers and holds its files
+//   files_missing     reactivate: the target answers, but not with the files stored there (`areas`)
+//   name, bad_place, no_space, plugin_old   removeForGood: the typed name, the other place,
+//                     its room, a plugin too old to keep versions (`plugins`)
 //   protocol          an answer the driver does not understand
 //   failed            anything else
 

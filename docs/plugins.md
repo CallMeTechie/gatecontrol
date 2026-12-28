@@ -1989,6 +1989,9 @@ WebDAV, an S3 bucket). Code: `src/services/plugins/mediaAreas.js`.
   `target.kind` is `server` for this server. `state`: `ok`, `pending` (files
   still being copied), `moving`, `unreachable` (the target fails; `error` the
   storage error code). `free`: free bytes where new files go, when known.
+  `retired`: null, or `{ at, only: { count, bytes } }` when the administrator
+  retired the target (docs/storage-targets.md "Targets that are gone"): `state`
+  is `unreachable`, `error` `retired`, `only` the files without a copy here.
 * `gc.media.areas.list()` → the infos; `gc.media.areas.remove(area)` → true
   (false when unknown); only an empty area (else `ERR_INVALID`).
 * `gc.media.claim(id, { area, path })` puts a file into an area (the area
@@ -2023,6 +2026,12 @@ move of the area. API:
   the area, `ERR_CONFLICT` when taken) and/or another area of the plugin (its
   quota). On the target the worker renames the readable file (no bytes
   travel) or copies it to the other area's place.
+* `gc.media.restore(id, from)` → the file's info: the bytes of a file whose
+  storage target the administrator retired (`gc.media.info` says `unavailable:
+  true`) back from the plugin's file `from` with the same size and SHA-256. The
+  file keeps its id, area, path and versions; `from` stays (delete it).
+  `ERR_CONFLICT`: other content, or the file's bytes are there. Feature check:
+  `typeof gc.media.restore === 'function'`.
 * `gc.media.version(id)` → the file's info: keeps the file as a version of its
   path (`versionOf`, `versionAt` in `gc.media.info`; `path` becomes null, the
   media id stays) — the path is free for the next file. Typical for an
@@ -2050,16 +2059,20 @@ folder:
   still wants to put one of its files at that path, the NAS file becomes a
   conflict copy `Name (Konflikt <time>).ext` (renamed on the NAS too);
 * a **missing file** is marked and removed at the next scan when it is still
-  missing. More than 50 files and 20 % of the area at once are not removed:
+  missing. More than 50 files and 20 % of the area at once, all files of the
+  area, or, after the target failed, more than 5 files or 10 % are not removed:
   the area shows `scan.error` `mass_missing` until the administrator presses
   "Löschungen übernehmen";
 * files changed in the last minute (still being written) wait for the next
   scan; `.gcdrive` is the server's own.
 
 Every change goes into a journal the plugin reads:
-`gc.media.areas.changes(area, { since, limit })` → `{ changes: [{ seq, type:
-'added'|'changed'|'removed', mediaId, previous, path, at }], next, more }`
-(≤ 1000 per page, kept 30 days). After a scan with changes the server calls the
+`gc.media.areas.changes(area, { since, limit, lost })` → `{ changes: [{ seq, type:
+'added'|'changed'|'removed', mediaId, previous, path, at, lost? }], next, more }`
+(≤ 1000 per page, kept 30 days). `lost: true` on a `removed` entry: nobody
+deleted the file, its bytes went with a storage target the administrator removed
+for good (docs/storage-targets.md); versions of it may still be here. A plugin
+that handles this passes `lost: true` with every call. After a scan with changes the server calls the
 optional hook `mediaChanged({ area, seq, count })`; a plugin that was not
 running catches up from its last `seq`.
 

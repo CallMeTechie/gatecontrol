@@ -638,6 +638,8 @@ function info(r) {
     out.area = r.area;
     out.path = r.path == null ? null : r.path;
     out.stored = require('./mediaAreas').stateOf(r);
+    // its storage target is retired and no copy is here: the bytes cannot be read (gc.media.restore)
+    if (require('./mediaAreas').unavailable(r)) out.unavailable = true;
     // since 1.204.1: a version kept with gc.media.version (path then null)
     if (r.version_of != null) { out.versionOf = r.version_of; out.versionAt = r.version_at; }
   }
@@ -773,7 +775,8 @@ async function send(req, res, r, cache, opts = {}) {
   if (req.method !== 'HEAD' && r.local === 0 && r.target_id != null) {
     parts = readRange(r, start, end);
     try { first = await parts.next(); } catch (e) {
-      logger.warn({ plugin: r.plugin, media: r.id, err: e.message }, 'plugin media: storage target not readable');
+      if (e && e.code === 'retired') logger.debug({ plugin: r.plugin, media: r.id }, 'plugin media: storage target retired');
+      else logger.warn({ plugin: r.plugin, media: r.id, err: e.message }, 'plugin media: storage target not readable');
       res.setHeader('Cache-Control', 'no-store');
       return res.status(503).json({ ok: false, code: 'storage_unavailable' });
     }

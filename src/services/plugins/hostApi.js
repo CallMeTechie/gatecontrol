@@ -1092,7 +1092,7 @@ async function mediaFetch(plugin, args) {
 
 // errors of media areas (mediaAreas.js AreaError codes) → host API codes
 const AREA_ERRORS = { invalid: 'ERR_INVALID', not_found: 'ERR_INVALID', not_empty: 'ERR_INVALID', limit: 'ERR_RATE_LIMIT', quota: 'ERR_MEDIA_QUOTA',
-  no_areas: 'ERR_MEDIA_DENIED', exists: 'ERR_CONFLICT' };
+  no_areas: 'ERR_MEDIA_DENIED', exists: 'ERR_CONFLICT', retired: 'ERR_CONFLICT' };
 
 function areaCall(fn) {
   try { return fn(); } catch (e) {
@@ -1125,7 +1125,7 @@ async function mediaAreasCall(plugin, op, args) {
       }
       case 'changes': {
         const o = a.opts && typeof a.opts === 'object' ? a.opts : {};
-        return areas.changes(plugin.id, String(a.area || ''), { since: o.since, limit: o.limit });
+        return areas.changes(plugin.id, String(a.area || ''), { since: o.since, limit: o.limit, lost: o.lost === true });
       }
       default: throw new HostApiError('ERR_UNKNOWN_API', 'unknown host API');
     }
@@ -1159,6 +1159,8 @@ function mediaCall(plugin, op, args) {
       areaCall(() => require('./mediaAreas').version(plugin, r));
       return media.info(media.row(plugin.id, r.id));
     }
+    // the bytes of a file whose storage target is retired, back from an upload of the same content (mediaAreas.restore)
+    case 'restore': return mediaRestore(plugin, media, args);
     case 'usage': {
       const decl = media.declOf(plugin);
       return { ...media.usage(plugin.id), quota: media.quotaOf(plugin), maxBytes: decl.maxBytes, types: decl.types, uploads: decl.uploads !== false,
@@ -1175,6 +1177,16 @@ function mediaCall(plugin, op, args) {
     }
     case 'previews': return mediaPreviews(plugin, media, args);
     default: throw new HostApiError('ERR_UNKNOWN_API', 'unknown host API');
+  }
+}
+
+/** gc.media.restore(id, from) → the file's info; ERR_CONFLICT: other content, or the file's bytes are there. */
+async function mediaRestore(plugin, media, args) {
+  const areas = require('./mediaAreas');
+  need(args && typeof args.from === 'string', 'ERR_INVALID', 'from: a media id');
+  try { return media.info(await areas.restore(plugin, mediaId(args), args.from)); } catch (e) {
+    if (e instanceof areas.AreaError) throw new HostApiError(AREA_ERRORS[e.code] || 'ERR_INVALID', e.message);
+    throw e;
   }
 }
 
@@ -2884,6 +2896,7 @@ async function handle(plugin, api, args, ctx) {
     case 'media.areas.changes': return mediaAreasCall(plugin, 'changes', args);
     case 'media.move': return mediaCall(plugin, 'move', args);
     case 'media.version': return mediaCall(plugin, 'version', args);
+    case 'media.restore': return mediaCall(plugin, 'restore', args);
     case 'media.delete': return mediaCall(plugin, 'delete', args);
     case 'media.usage': return mediaCall(plugin, 'usage', args);
     case 'media.url': return mediaCall(plugin, 'url', args);

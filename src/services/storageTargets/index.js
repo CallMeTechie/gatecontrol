@@ -262,6 +262,10 @@ function view(row) {
     ranges: row.kind !== 'smb',
     check: row.checked_at ? { at: row.checked_at, ok: row.check_ok === 1, error: row.check_error || null,
       free: row.free_bytes == null ? null : row.free_bytes, total: row.total_bytes == null ? null : row.total_bytes } : null,
+    // retired by the administrator (plugins/mediaAreas.js retire): since when, null = in use as always
+    retired: row.retired_at || null,
+    failing: row.failing_since != null,
+    removing: row.removing_at ? { at: row.removing_at, total: row.removing_total, kept: row.removing_kept, lost: row.removing_lost } : null,
     usedBy: usedBy(row.id),
     createdAt: row.created_at, updatedAt: row.updated_at,
   };
