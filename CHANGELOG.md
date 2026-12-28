@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.363.3] — 2026-12-28
+
+### Fixes
+- fehlende Mitteilungen zu Zertifikaten, externer Sicherung und Gateways (#679)
+
+---
+
 ## [1.363.2] — 2026-12-28
 
 ### Fixes
