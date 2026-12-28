@@ -1296,6 +1296,9 @@ function scanArea(pluginId, area) {
   return p;
 }
 
+// what a scan needs of a file (takeChanged and importRemote read the same row)
+const SCAN_COLS = 'id, plugin, area, path, version_of, name, mime, owner_user_id, local, remote_key, remote_size, remote_mtime, missing_since';
+
 async function doScan(pluginId, area) {
   const a = rowOf(pluginId, area);
   if (!a || a.form !== 'files' || a.target_id == null || a.moving || retiredAt(a.target_id)) return null;
@@ -1319,20 +1322,37 @@ async function doScan(pluginId, area) {
   noteSuccess(a.target_id);
   const started = Date.now();
   const root = rootOf(pluginId, area) + '/';
-  const tomb = new Set(db().prepare('SELECT remote_key FROM plugin_media_gone WHERE target_id = ?').all(a.target_id).map((g) => g.remote_key));
-  // the area's files in rowid ranges (a Drive area holds tens of thousands), the event loop running in between
+  // one slicer for the whole scan: what each step below reads counts together, and a step never starts in the
+  // slice of the listing, of the step before or of the last area's scan
+  const sl = slicer();
+  await sl.yieldNow();
+  // the area's files in rowid ranges (a Drive area holds tens of thousands), only what is needed of them
   const mine = [];
-  const mineQ = db().prepare(`SELECT * FROM plugin_media WHERE rowid > ? AND rowid <= ? AND plugin = ? AND area = ? AND target_id = ?
+  const byKey = new Map();
+  const mineQ = db().prepare(`SELECT ${SCAN_COLS} FROM plugin_media WHERE rowid > ? AND rowid <= ? AND plugin = ? AND area = ? AND target_id = ?
     AND stored_form = 'files' AND remote_key IS NOT NULL`);
-  await walkRowids(maxRowid(), ROWS_STEP, (lo, hi) => mineQ.all(lo, hi, pluginId, area, a.target_id), (list) => { for (const r of list) mine.push(r); });
-  const byKey = new Map(mine.map((r) => [r.remote_key, r]));
-  const wanted = new Set(db().prepare('SELECT want_key FROM plugin_media WHERE plugin = ? AND area = ? AND want_key IS NOT NULL AND NOT (target_id IS ? AND remote_key IS want_key)')
-    .all(pluginId, area, a.target_id).map((r) => r.want_key));
+  await walkRowids(maxRowid(), ROWS_STEP, (lo, hi) => mineQ.all(lo, hi, pluginId, area, a.target_id), (list) => { for (const r of list) { mine.push(r); byKey.set(r.remote_key, r); } });
+  await sl.yieldNow();
+  const wanted = new Set();
+  const wantQ = db().prepare(`SELECT want_key FROM plugin_media WHERE rowid > ? AND rowid <= ? AND plugin = ? AND area = ? AND want_key IS NOT NULL
+    AND NOT (target_id IS ? AND remote_key IS want_key)`).pluck();
+  await walkRowids(maxRowid(), ROWS_STEP, (lo, hi) => wantQ.all(lo, hi, pluginId, area, a.target_id), (list) => { for (const k of list) wanted.add(k); });
+  await sl.yieldNow();
+  // deletions still due below the area's folder, in pages of the index (after the files: one deleted meanwhile is in either)
+  const tomb = new Set();
+  const tombQ = db().prepare('SELECT remote_key FROM plugin_media_gone WHERE target_id = ? AND remote_key > ? AND remote_key < ? ORDER BY remote_key LIMIT ?').pluck();
+  const rootEnd = root.slice(0, -1) + '0'; // '0' follows '/'
+  for (let from = root; ;) {
+    const page = tombQ.all(a.target_id, from, rootEnd, ROWS_STEP);
+    for (const k of page) tomb.add(k);
+    if (page.length < ROWS_STEP) break;
+    from = page[page.length - 1];
+    await sl.pause();
+  }
   const seen = new Set();
   const changed = [];
   const added = [];
   const adopt = []; // [mtime, id]: first look after our own upload
-  const sl = slicer();
   for (const e of entries) {
     await sl.pause();
     if (!e.key.startsWith(root)) continue;
@@ -1355,15 +1375,19 @@ async function doScan(pluginId, area) {
   }
   // one transaction per slice instead of a commit per file
   const setMtime = db().prepare('UPDATE plugin_media SET remote_mtime = ? WHERE id = ?');
+  await sl.yieldNow();
   await inBatches(adopt, (batch) => { for (const [m, id] of batch) setMtime.run(m, id); });
+  await sl.yieldNow();
   // missing: marked now, removed when still missing at the next scan
   const missing = mine.filter((r) => !seen.has(r.remote_key));
   const toRemove = missing.filter((r) => r.missing_since != null);
   const mark = db().prepare('UPDATE plugin_media SET missing_since = ? WHERE id = ?');
   const clear = db().prepare('UPDATE plugin_media SET missing_since = NULL WHERE id = ?');
   const at = nowIso();
+  await sl.pause();
   await inBatches(missing.filter((r) => r.missing_since == null), (batch) => { for (const r of batch) mark.run(at, r.id); });
   await inBatches(mine.filter((r) => r.missing_since != null && seen.has(r.remote_key)), (batch) => { for (const r of batch) clear.run(r.id); });
+  await sl.yieldNow();
   const out = [];
   let error = null;
   const massLimit = Math.max(MASS_MIN, Math.floor(mine.length * MASS_SHARE));
@@ -1396,7 +1420,12 @@ async function doScan(pluginId, area) {
       logger.warn({ plugin: pluginId, area, key: e.key, err: err.message }, 'plugin media areas: taking a changed file failed');
     }
   }
+  // gone or taken since the files were read: neither a new file nor in anybody's way
+  const goneNow = db().prepare('SELECT 1 FROM plugin_media_gone WHERE target_id = ? AND remote_key = ? LIMIT 1');
+  const hereNow = db().prepare('SELECT 1 FROM plugin_media WHERE target_id = ? AND remote_key = ? LIMIT 1');
   for (const [e, rel] of added) {
+    await sl.pause();
+    if (goneNow.get(a.target_id, e.key) || hereNow.get(a.target_id, e.key)) continue;
     if (Date.now() - started > SCAN_BUDGET_MS || imports >= SCAN_MAX_IMPORTS) break;
     let pth;
     try { pth = cleanPath(rel); } catch { continue; }
