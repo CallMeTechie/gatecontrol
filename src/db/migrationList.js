@@ -4825,7 +4825,7 @@ const migrations = [
     detect: (db) => hasColumn(db, 'storage_targets', 'retired_at') && hasColumn(db, 'plugin_media_changes', 'lost'),
   },
   {
-    version: 178,
+    version: 179,
     name: 'assistant_plans',
     // KI-Assistent, step 2 (docs/feature-ki-assistent-plaene.md, services/assistant/plans/): plans that wait for a
     // person. Apart from the conversation and without a link to the accounts: the proof outlives both. Left out of

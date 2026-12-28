@@ -8,7 +8,7 @@ Der Assistent legt einen **Plan** vor. Ein Administrator gibt ihn mit einem Knop
 jeden Schritt und nimmt ihn zurück, wenn er nicht wirkt. Die KI ist an Freigabe und Ausführung nicht beteiligt.
 
 Code: `src/services/assistant/plans/` (Vorschlag, Speicherung, Freigabe, Ablauf, Einstellungen), `…/plans/actions/` (Aktionen),
-`src/routes/api/assistantPlans.js`, `src/services/reauth.js` (erneute Bestätigung, gemeinsam mit der SSH-Fernwartung), `src/utils/actor.js` (Akteur im Protokoll), Migration 178. Tests: `tests/assistant_plans_*.test.js`.
+`src/routes/api/assistantPlans.js`, `src/services/reauth.js` (erneute Bestätigung, gemeinsam mit der SSH-Fernwartung), `src/utils/actor.js` (Akteur im Protokoll), Migration 179. Tests: `tests/assistant_plans_*.test.js`.
 
 ## Grundsätze
 
@@ -302,7 +302,7 @@ Einträge der **Dienste**, die während eines Schritts entstehen, bekommen dense
 der Meldung „(AI assistant, approved by …)“. Das macht `utils/actor.js` (AsyncLocalStorage) nur innerhalb des Schritts; Einträge gewöhnlicher Aktionen bleiben Zeichen für Zeichen
 gleich. Mitteilungen und Webhooks bekommen die Meldung ohne diesen Zusatz.
 
-## Datenmodell (Migration 178)
+## Datenmodell (Migration 179)
 
 `assistant_plans` (Auslöser, angefragt von, freigegeben von, Weg, Prüfsumme, Zustand, Ablauf), `assistant_plan_steps` (Aktion, Parameter, Stand vorher und nachher, Texte als
 Schlüssel mit Werten, Zustand, Ergebnis), dazu die Spalte `scope` an `log_problems` (Geltung einer Stummschaltung), `assistant_plan_events`, `assistant_action_stats`. Getrennt vom Gespräch: Dessen Löschen lässt den Nachweis stehen. Personen stehen

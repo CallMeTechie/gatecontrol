@@ -1,6 +1,6 @@
 'use strict';
 
-// The plans (migration 178). Apart from the conversation: the proof of what was
+// The plans (migration 179). Apart from the conversation: the proof of what was
 // proposed, approved and done outlives it, and the names in it outlive the
 // account. Every change of a state compares the old one in the same statement
 // (move()); a unique index allows one running plan. Never part of a backup.
