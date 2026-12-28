@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.363.2] — 2026-12-28
+
+### Fixes
+- gespeicherte Kennwörter nur an die Adresse senden, für die sie eingegeben wurden (#677)
+
+---
+
 ## [1.363.1] — 2026-12-28
 
 ### Fixes
