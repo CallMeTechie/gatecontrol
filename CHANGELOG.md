@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.366.0] — 2026-12-29
+
+### Features
+- Kopieren und Einfügen im SSH-Terminal, auch wenn das Programm die Maus auswertet (#687)
+
+---
+
 ## [1.365.0] — 2026-12-29
 
 ### Features

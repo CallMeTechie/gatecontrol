@@ -28,8 +28,10 @@ stays_off() { # <what>
   in_box test ! -e /etc/ssh/sshd_config.d/01-gatecontrol.conf || fail "$1: the settings file stayed"
   ! password_works || fail "$1: a sign-in with a password works"
 }
-# (reset-failed: systemd counts the many starts of this test, on Fedora five in ten seconds are too many)
-switch_off() { sh_box 'for u in ssh.socket ssh.service sshd.socket sshd.service; do systemctl disable --now $u; systemctl reset-failed $u; done; rm -f /etc/ssh/sshd_config.d/01-gatecontrol.conf' >/dev/null 2>&1 || true; }
+# systemd lets a service start five times in ten seconds. This test pastes the line far more often than a person does (every
+# wrong code is a start and a stop), so it sets the count back before each time that starts SSH.
+fresh_count() { sh_box 'for u in ssh.socket ssh.service sshd.socket sshd.service; do systemctl reset-failed $u; done' >/dev/null 2>&1 || true; }
+switch_off() { sh_box 'for u in ssh.socket ssh.service sshd.socket sshd.service; do systemctl disable --now $u; done; rm -f /etc/ssh/sshd_config.d/01-gatecontrol.conf' >/dev/null 2>&1 || true; fresh_count; }
 
 sh_box 'echo kim:beispiel | chpasswd; useradd --create-home gast; ssh-keygen -A' >/dev/null
 switch_off
@@ -53,26 +55,36 @@ unsafe() { # <what> <commands that change /etc/ssh> [<what the script says>]
 }
 unsafe 'sshd_config without Include' 'sed -i "/^Include/d" /etc/ssh/sshd_config; printf "PasswordAuthentication yes\nPermitRootLogin yes\n" >>/etc/ssh/sshd_config'
 unsafe 'a file that comes before ours' 'printf "PasswordAuthentication yes\n" >/etc/ssh/sshd_config.d/00-a.conf'
-unsafe 'Match User' 'printf "Match User kim\n  PasswordAuthentication yes\n" >>/etc/ssh/sshd_config'
-unsafe 'Match Address' 'printf "Match Address 127.0.0.0/8\n  PasswordAuthentication yes\n" >>/etc/ssh/sshd_config'
-unsafe 'Match Group in a file of its own' 'printf "Match Group kim\n\tPasswordAuthentication=yes\n" >/etc/ssh/sshd_config.d/90-b.conf'
+unclear='ließ sich nicht prüfen'
+unsafe 'Match User' 'printf "Match User kim\n  PasswordAuthentication yes\n" >>/etc/ssh/sshd_config' "$unclear. Grund: Match"
+unsafe 'a file name with a space' 'printf "Match Address 127.0.0.1\n  PasswordAuthentication yes\n" >"/etc/ssh/sshd_config.d/90 lokal.conf"' "$unclear"
+unsafe 'the old name SkeyAuthentication' 'printf "UsePAM yes\nMatch User kim\n  SkeyAuthentication yes\n" >>/etc/ssh/sshd_config' "$unclear"
+unsafe 'words in quotes' 'printf "\"Match\" User kim\n  \"PasswordAuthentication\" yes\n" >>/etc/ssh/sshd_config' "$unclear"
+unsafe 'words in single quotes' "printf \"'Match' User kim\\n  PasswordAuthentication yes\\n\" >>/etc/ssh/sshd_config" "$unclear"
+unit=$(sh_box 'systemctl cat ssh.service >/dev/null 2>&1 && echo ssh || echo sshd')
+unsafe 'a unit of its own' "sed 's/^ExecStart=.*/ExecStart=\/usr\/sbin\/sshd -D -o PasswordAuthentication=yes/' /usr/lib/systemd/system/$unit.service >/etc/systemd/system/$unit.service; systemctl daemon-reload" "$unclear. Grund: .*ExecStart"
+sh_box "rm -f /etc/systemd/system/$unit.service; systemctl daemon-reload"
+unsafe 'options in a variable of the unit' "mkdir -p /etc/systemd/system/$unit.service.d; printf '[Service]\nEnvironment=\"SSHD_OPTS=-o PasswordAuthentication=yes\" \"OPTIONS=-o PasswordAuthentication=yes\"\nExecStart=\nExecStart=/usr/sbin/sshd -D \$SSHD_OPTS\n' >/etc/systemd/system/$unit.service.d/x.conf; systemctl daemon-reload" "$unclear"
+sh_box "rm -rf /etc/systemd/system/$unit.service.d; systemctl daemon-reload"
+unsafe 'Match Address' 'printf "Match Address 127.0.0.0/8\n  PasswordAuthentication yes\n" >>/etc/ssh/sshd_config' "$unclear"
+unsafe 'Match Group in a file of its own' 'printf "Match Group kim\n\tPasswordAuthentication=yes\n" >/etc/ssh/sshd_config.d/90-b.conf' "$unclear"
 unsafe 'keyboard-interactive' 'printf "KbdInteractiveAuthentication yes\nUsePAM yes\n" >/etc/ssh/sshd_config.d/00-a.conf'
-unsafe 'Include from elsewhere' 'printf "Match Address 127.0.0.1\n  PasswordAuthentication yes\n" >/etc/fremd.conf; printf "Include /etc/fremd.conf\n" >>/etc/ssh/sshd_config'
+unsafe 'Include from elsewhere' 'printf "Match Address 127.0.0.1\n  PasswordAuthentication yes\n" >/etc/fremd.conf; printf "Include /etc/fremd.conf\n" >>/etc/ssh/sshd_config' "$unclear"
 
-unsafe 'an Include in an Include' 'mkdir -p /etc/fremd; printf "Match Address 127.0.0.1\n  PasswordAuthentication yes\n" >/etc/fremd/b.conf; printf "include=\"/etc/fremd/b.conf\"\n" >/etc/fremd/a.conf; printf "Include harmlos.conf /etc/fremd/a*.conf\n" >>/etc/ssh/sshd_config'
+unsafe 'an Include in an Include' 'mkdir -p /etc/fremd; printf "Match Address 127.0.0.1\n  PasswordAuthentication yes\n" >/etc/fremd/b.conf; printf "include=\"/etc/fremd/b.conf\"\n" >/etc/fremd/a.conf; printf "Include harmlos.conf /etc/fremd/a*.conf\n" >>/etc/ssh/sshd_config' "$unclear"
 unsafe 'settings sshd does not understand' 'echo "Unsinn yes" >>/etc/ssh/sshd_config' 'ließ sich nicht prüfen. Grund: .*Unsinn'
-unsafe 'options on the command line' 'mkdir -p /etc/default /etc/systemd/system/ssh.service.d; echo "SSHD_OPTS=\"-o PasswordAuthentication=yes\"" >/etc/default/ssh' 'ließ sich nicht prüfen'
-sh_box 'rm -f /etc/default/ssh'
+unsafe 'options on the command line' 'mkdir -p /etc/default; echo "SSHD_OPTS=\"-o PasswordAuthentication=yes\"" >/etc/default/ssh; mkdir -p /etc/sysconfig; echo "OPTIONS=-oPasswordAuthentication=yes" >/etc/sysconfig/sshd' "$unclear"
+sh_box 'rm -f /etc/default/ssh /etc/sysconfig/sshd'
 if sh_box 'command -v apt-get' >/dev/null; then
   # the package starts the service by itself: it must not get to that before the check
-  unsafe 'left over from a removed package' 'printf "Match User kim\n  PasswordAuthentication yes\n" >>/etc/ssh/sshd_config; apt-get remove -y -qq openssh-server >/dev/null 2>&1; journalctl --rotate -q; journalctl --vacuum-time=1s -q 2>/dev/null; sleep 2'
+  unsafe 'left over from a removed package' 'printf "Match User kim\n  PasswordAuthentication yes\n" >>/etc/ssh/sshd_config; apt-get remove -y -qq openssh-server >/dev/null 2>&1; journalctl --rotate -q; journalctl --vacuum-time=1s -q 2>/dev/null; sleep 2' "$unclear"
   in_box test -x /usr/sbin/sshd || fail 'the package was not installed again: this proves nothing'
   ! sh_box 'journalctl --no-pager -u ssh.service -u ssh.socket --since=-90s' | grep -E 'Server listening|Listening on' >/dev/null || fail 'SSH was on for a moment'
 fi
 
-say 'settings for another person that allow no password do no harm; a wrong code switches SSH off again'
+say 'an Include that allows no password does no harm; a wrong code switches SSH off again'
 restore
-sh_box 'printf "Match User kim\n  X11Forwarding no\n" >/etc/fremd/ok.conf; printf "Include /etc/fremd/ok.conf\n" >>/etc/ssh/sshd_config'
+sh_box 'printf "X11Forwarding no\n" >/etc/fremd/ok.conf; printf "Include /etc/fremd/ok.conf\n" >>/etc/ssh/sshd_config'
 ! paste root "$script" 9999-9999-9999-9999 || fail 'a wrong code succeeded'
 expect 'neuen Code'
 stays_off 'after a wrong code'
@@ -80,14 +92,17 @@ stays_off 'after a wrong code'
 say 'accounts with administrator rights by another way'
 for g in lxd disk docker; do
   sh_box "getent group $g >/dev/null || groupadd $g; id a$g >/dev/null 2>&1 || useradd --create-home --groups $g a$g"
+  fresh_count
   paste root "$script" 9999-9999-9999-9999 --user "a$g" || true
   expect 'hat Administratorrechte'
 done
 if sh_box 'command -v sudo' >/dev/null; then
   sh_box 'useradd --create-home regel; echo "regel ALL=(ALL:ALL) NOPASSWD: ALL" >/etc/sudoers.d/regel; chmod 440 /etc/sudoers.d/regel'
+  fresh_count
   paste root "$script" 9999-9999-9999-9999 --user regel || true
   expect 'hat Administratorrechte'
 fi
+fresh_count
 paste root "$script" 9999-9999-9999-9999 --user gast || true
 ! grep -q 'hat Administratorrechte' "$work/out" || fail 'a hint without a reason'
 
@@ -102,6 +117,7 @@ while [ ! -e /tmp/stop ]; do
   done
 done
 X'
+fresh_count
 docker exec -d -u gast "$box" sh -c 'sh /spy.sh >/tmp/seen-gast 2>/dev/null'
 docker exec -d "$box" sh -c 'sh /spy.sh >/tmp/seen-root 2>/dev/null'
 paste root "$script" 1111-1111-1111-1111 || { cat "$work/out"; fail 'the set-up failed'; }
