@@ -33,6 +33,8 @@ router.use(requireAdminSession);
 router.use('/plans', require('./assistantPlans'));
 // what the server notices by itself, orders, weekly reports: docs/feature-ki-assistent-beobachten.md
 router.use('/watch', require('./assistantWatch'));
+// the card for a new server: docs/feature-ki-assistent-einrichten.md
+router.use('/runs/:id/setup', require('./assistantSetup'));
 router.use((req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
 
 const STATUS = { invalid: 400, not_found: 404, disabled: 409, ai_off: 409, no_provider: 409, no_model: 409, model_gone: 409, effort_invalid: 409, busy: 409, not_retryable: 409, rate_limit: 429, budget: 402, provider_error: 502 };

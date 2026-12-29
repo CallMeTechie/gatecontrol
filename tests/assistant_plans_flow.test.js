@@ -65,7 +65,7 @@ describe('a plan', () => {
     assert.deepEqual(p.steps[1].title.spans, [{ text: 'Route ' }, { text: 'fotos.example.com', value: true }, { text: ' ausschalten' }]);
     assert.equal(p.steps[1].before.text, 'An, Ziel: Zuhause');
     assert.deepEqual(p.steps.map((s) => s.warnings), [[], []], 'the person wrote both');
-    assert.deepEqual([p.risk, p.needsConfirm, p.can, p.requestedBy, p.decision, p.result], ['medium', false, { approve: [1, 2], reject: true, stop: false, undo: false, renew: false }, { name: 'Kim Muster', self: true }, null, null]);
+    assert.deepEqual([p.risk, p.needsConfirm, p.can, p.requestedBy, p.decision, p.result], ['medium', false, { approve: [1, 2], reject: true, stop: false, undo: false, renew: false, recheck: false }, { name: 'Kim Muster', self: true }, null, null]);
     assert.match(p.digest, /^[0-9a-f]{64}$/);
     assert.ok(p.conversationId);
     const wire = w.stub.wire();
@@ -391,7 +391,7 @@ describe('what if', () => {
     const r = await w.approve(p).expect(409);
     assert.equal(r.body.code, 'expired');
     const e = await w.plan(p.id);
-    assert.deepEqual([e.state, e.steps[0].state, e.can], ['expired', 'skipped', { approve: [], reject: false, stop: false, undo: false, renew: true }]);
+    assert.deepEqual([e.state, e.steps[0].state, e.can], ['expired', 'skipped', { approve: [], reject: false, stop: false, undo: false, renew: true, recheck: false }]);
     assert.equal((await w.me.post(`${w.P}/${p.id}/renew`).expect(201)).body.plan.state, 'open');
   });
 

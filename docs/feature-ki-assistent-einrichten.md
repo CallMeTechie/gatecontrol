@@ -15,6 +15,7 @@ Code: `src/services/assistant/setup/` (Karte), `src/services/assistant/plans/act
   nur, wenn der Mensch ihn in **diesem Gespräch selbst getippt** hat (`redactor.written(…).typed`). Alles andere bleibt ein leeres Feld.
 - **Karteninhalt geht nie an die KI**, auch nicht in Folgefragen: nicht im Verlauf, nicht in Werkzeugergebnissen, nicht in „Das wurde gesendet“. Sie erfährt nur
   den Stand: „wartet auf Angaben“, „Angaben vollständig, Plan mit n Schritten vorgelegt“ oder „abgebrochen“.
+  Was danach in GateControl **besteht**, sieht sie wie alles andere: Die angelegte Webadresse steht als Platzhalter in den Weiterleitungen, Ziel und Port stehen dort nicht.
 - **Den Plan baut der Server** aus dem, was in der Karte steht. Kein Wort darin kommt von der KI.
 - **Nur im VPN.** `external_enabled` ist immer ausdrücklich `false`, auch wenn die Domain eine andere Vorgabe hat. Offen ohne Anmeldung gibt es nicht.
 - **Nie allein, nie von selbst vorgeschlagen:** Einrichten steht in `policy.NEVER_ALONE` und nie in `policy.SUGGESTED`.
@@ -90,7 +91,7 @@ Basis `/api/v1/assistant/runs/:id/setup`. **Nur angemeldete Administrator-Sitzun
 |---|---|---|
 | 400 | `invalid` | Anfrage falsch gebaut |
 | 422 | `field` | Angabe fehlt oder stimmt nicht: `field`, `reason` |
-| 422 | `not_ready` | die Angaben sind lesbar, aber so geht es nicht: `field`, `reason`, dazu `holds` („Was gilt“) und `helps` („Das hilft“) |
+| 422 | `not_ready` | die Angaben sind lesbar, aber so geht es nicht: `field`, `reason`, dazu `message` (`{ text, spans }`, Werte abgehoben wie im Plan), `holds` („Was gilt“) und `helps` („Das hilft“) |
 | 404 | `not_found` | keine Karte, oder nicht deine |
 | 409 | `busy` | die Frage läuft noch, oder die Karte wird gerade schon bearbeitet |
 | 409 | `closed` | abgebrochen, oder aus dem Plan gilt oder läuft schon etwas |
@@ -99,7 +100,7 @@ Basis `/api/v1/assistant/runs/:id/setup`. **Nur angemeldete Administrator-Sitzun
 | 429 | `rate_limit` | zu oft nachgesehen (6-mal je Minute und Person, immer nur eine Prüfung zugleich) |
 
 `reason` bei `not_ready`: `host_domain_missing` (Domain fehlt in GateControl), `host_zone_no_gateway`, `host_zone_peer` (Domain zeigt auf ein VPN-Gerät statt auf ein Gateway), `host_net` (Adresse nicht im Heimnetz des Gateways),
-`host_own` (Adresse gehört GateControl oder einem Gateway), `host_name_own` (Name gehört GateControl selbst), `host_exists`, `host_unverified`, `host_limit` (Lizenz), `service`.
+`host_own` (Adresse gehört GateControl oder einem Gateway), `host_name_own` (Name gehört GateControl selbst), `host_exists`, `host_unverified`, `host_refused`, `host_limit` (Lizenz), `service`.
 
 ## Aktion `host_create`
 
@@ -108,7 +109,7 @@ Basis `/api/v1/assistant/runs/:id/setup`. **Nur angemeldete Administrator-Sitzun
 | Bereich | `hosts`, „Webadressen anlegen“, Vorgabe **aus**. Einspielen einer Sicherung stellt ihn wie alle auf „Aus“ |
 | Risiko, Zurück | niedrig, ja |
 | Bestätigung | `confirm: "always"` |
-| Parameter | `{ zone, sub, lan, port, name? }`. `zone` ist die Nummer der Domain |
+| Parameter | `{ zone, sub, lan, port }`. `zone` ist die Nummer der Domain. Der Name für den Fernzugriff bleibt in der Karte |
 | Weg im Code | `hosts.create(zone, { subdomain, lan_host, entries, external_enabled: false })` |
 | Verglichen vor dem Schritt | Domain, ihr Gateway, und dass es die Webadresse noch nicht gibt |
 | Verglichen vor der Rücknahme | der ganze Host mit seinen Einträgen, Anmeldung, Zugriffslisten und Zugriffszeiten, als Prüfsumme; laufende Messwerte zählen nicht |
@@ -119,6 +120,7 @@ Basis `/api/v1/assistant/runs/:id/setup`. **Nur angemeldete Administrator-Sitzun
 - Lizenz: `http_routes`, `gateway_http_targets`, bei einem Verbund `gateway_pool_failover` (`routeLicense.mayCreateHost`). `hosts.create` prüft keine.
 - Ziel ist eine IPv4-Adresse **im Heimnetz des Gateways dieser Domain** (`telemetry.lan_subnets`; bei einem Verbund in dem jedes Gateways, das eines meldet). Meldet keines ein Netz, geht nur eine private Adresse, und der Plan sagt, dass das Netz nicht geprüft werden konnte.
 - Nie GateControl selbst (eigene Schnittstellen, eigene Namen aufgelöst, öffentliche Adresse), nie ein Gateway oder eine seiner Zusatzadressen, nie das VPN-Netz, Loopback, Link-Local, Multicast, Netz- oder Rundrufadresse.
+- Grenze: Kennt GateControl seine eigene Adresse im Heimnetz nicht (Container mit eigenem Netz, kein Name führt dorthin oder die Namensauflösung antwortet nicht in 3 Sekunden), kann es sie auch nicht ablehnen.
 - Direkt vor dem Schreiben, ohne Warten dazwischen, noch einmal: Name frei, Gateway der Domain gleich, Lizenz (`beforeWrite`).
 
 **Hinweise im Plan** (halten nichts auf): `host_port_silent` (auf dem Port antwortet nichts), `host_port_unknown` (Gateway ließ sich nicht fragen), `host_dns` (DNS-Eintrag zeigt nicht hierher; dann wird kein Zertifikat angefordert),
@@ -147,13 +149,14 @@ Gelten für jeden Plan, alte Oberflächen kommen damit zurecht:
 `POST /assistant/plans/:id/recheck` („Erneut prüfen“): wiederholt nur die Nachprüfung der offenen Schritte und schreibt das Ergebnis an den Schritt. Ist eine Ausstellung wegen des DNS-Eintrags angehalten und stimmt er jetzt, wird das Zertifikat angefordert. 200 `{ plan }`.
 409 `closed`, wenn nichts offen ist oder die Stelle inzwischen geändert wurde, 409 `stopped` beim Not-Aus, 429 `too_soon` öfter als alle 10 Sekunden. Der Zustand des Plans ändert sich nicht.
 
-Mit Name und Domain umgehen Mitteilungen wie bisher: nie im Text. Im Protokoll stehen die Schritte wie bei jeder Aktion; die KI bekommt Einträge des Assistenten nicht zu lesen.
+Mitteilungen nennen wie bisher weder Namen noch Domain. Im Protokoll stehen die Schritte wie bei jeder Aktion; die KI bekommt Einträge des Assistenten nicht zu lesen.
 
 ## Was in Paket 1 anders ist als im Entwurf
 
 - Das Konto für den Fernzugriff fragt die Karte noch nicht: Es hätte hier keine Wirkung. Das Feld kommt mit Paket 2, Vorgabe eigenes Konto ohne Administratorrechte.
 - „Aus dem Internet, mit Anmeldung“ steht als „kommt später“ da, ohne Knopf (Paket 4).
-- Die Plugin-Seite kann noch keinen Namen übernehmen. Die Karte zeigt ihn zum Kopieren.
+- Die Plugin-Seite kann noch keinen Namen übernehmen. Die Karte zeigt ihn danach zum Kopieren; das Feld ist freiwillig.
+- „Port ändern“ an einer schon angelegten Webadresse führt auf „Domains / Routen“, „Eintrag zeigen“ auf „Zertifikate“.
 
 ## Schnittstelle für Paket 2 (Skizze, nicht gebaut)
 

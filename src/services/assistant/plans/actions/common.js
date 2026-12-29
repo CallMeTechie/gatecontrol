@@ -24,6 +24,7 @@ function onlineGateway(id) {
 const CODES = Object.freeze({
   too_soon: 'too_soon', not_capable: 'unsupported', gateway_unsupported: 'unsupported', not_deconz: 'unsupported', gateway_unreachable: 'gateway_offline', gateway_error: 'gateway_error', deconz_failed: 'gateway_error',
   alarm_armed: 'alarm_armed', firmware_update: 'firmware_update', not_running: 'zigbee_off', same: 'already', NO_SPACE: 'no_space', ENOSPC: 'no_space', not_found: 'gone',
+  HOST_EXISTS: 'host_exists', DOMAIN_CONFLICT: 'host_exists', ZONE_NO_GATEWAY: 'host_zone_no_gateway', DOMAIN_UNVERIFIED: 'host_unverified', DOMAIN_COLLISION: 'host_name_own', DEVICE_ZONE: 'host_name_own', DEVICE_ZONE_LEVEL: 'host_name_own', DEVICE_NAME: 'host_name_own',
 });
 function planError(e) {
   if (e instanceof PlanError) return e;
@@ -52,7 +53,7 @@ function texts(id, params, { before = params, after = params, note = params, war
 }
 const ok = (code, params) => make(`assistant.plan.ok.${code}`, params);
 /** Done, but nobody could say yet that it works: never shown as checked. */
-const open = (code, params) => ({ ...ok(code, params), open: true });
+const open = (code, params) => ({ ...ok(code, params), open: true, code });
 /** A domain in letters of another script stands there as xn--…: say how it reads. */
 const readable = (domain) => { const u = /(?:^|\.)xn--/.test(domain || '') ? domainToUnicode(domain.replace(/^\*\./, '')) : ''; return u && u !== domain ? ['readable_name', { name: u }] : null; };
 

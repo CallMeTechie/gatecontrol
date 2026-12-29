@@ -102,7 +102,9 @@ async function runStep(plan, step) {
   let error = null;
   const was = markOf(action, step.params);
   store.setStep(plan.id, step.n, { countedAt: Date.now(), was });
-  try { applied = (await as(() => action.apply(step.params, env))) || {}; } catch (e) { error = noted(e, step); applied = (e && e.planApplied) || null; if (applied) store.setStep(plan.id, step.n, { applied }); }
+  let made = null;
+  env.note = (x) => { made = x; store.setStep(plan.id, step.n, { applied: x }); };
+  try { applied = (await as(() => action.apply(step.params, env))) || {}; } catch (e) { error = noted(e, step); applied = (e && e.planApplied) || made; if (applied) store.setStep(plan.id, step.n, { applied }); }
   if (!alive(plan.id, 'apply')) return 'gone';
   const left = markOf(action, step.params);
   if (!error) {
@@ -123,6 +125,8 @@ async function takeBack(plan, step, { action, error, as, env, applied, was, left
   const place = read(action, step.params);
   const since = store.steps(plan.id).find((s) => s.n === step.n).counted_at;
   store.setStep(plan.id, step.n, { left: null });
+  // it notes what it makes: without a note this step has made nothing, whatever is there now
+  if (action.notes && !applied) { settle(plan, step, 'failed', { result: errText(error), code: error.code }); return 'failed'; }
   if (!action.undo || (now && store.same(now, was))) { settle(plan, step, 'failed', { result: errText(error), code: error.code }); return 'failed'; }
   // still what this step made of it? Somebody else's change is never undone
   if (now && place && store.same(now, left) && action.reached(step.params, place, { applied, since, was: step.stand })) {

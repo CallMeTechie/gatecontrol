@@ -59,6 +59,11 @@
   /** An address of this portal's own pages, else null. */
   function portalHref(href) { return typeof href === 'string' && HREF_RE.test(href) && !href.includes('//') ? href : null; }
 
+  /** A page of a plugin the server names (its own page, or the plugins of the settings), else null. */
+  function pluginHref(href) { return typeof href === 'string' && /^\/(?:settings\/plugins\/(?:catalog|manage)|plugins)\/[a-z][a-z0-9-]{1,63}$/.test(href) ? href : null; }
+  /** The address of something a plan has made: https, a host name, nothing else in it. */
+  function madeHref(href) { return typeof href === 'string' && href.length < 300 && /^https:\/\/(?:[a-z0-9-]{1,63}\.)+[a-z0-9-]{2,63}\/$/.test(href) ? href : null; }
+
   // ── Runs ──
   const ENDED = ['done', 'failed', 'canceled'];
   function isRunning(run) { return !!run && !ENDED.includes(run.state); }
@@ -86,10 +91,10 @@
     if (isRunning(a) !== isRunning(b)) return isRunning(a) ? b : a;
     return (Number(b.lastSeq) || 0) >= (Number(a.lastSeq) || 0) ? b : a;
   }
-  const LAYS_OUT = ['propose_plan', 'propose_order'];
+  const LAYS_OUT = ['propose_plan', 'propose_order', 'ask_setup'];
   function lookupsOf(run) {
     if (run && !isRunning(run) && Number.isInteger(run.lookups)) return run.lookups;
-    return ((run && run.steps) || []).filter((s) => s.state === 'ok' && !LAYS_OUT.includes(s.tool)).length; // laying out a plan or an order is no looking
+    return ((run && run.steps) || []).filter((s) => s.state === 'ok' && !LAYS_OUT.includes(s.tool)).length; // laying out a plan, an order or a card is no looking
   }
 
   /**
@@ -250,7 +255,7 @@
   }
   function percent(used, limit) { return limit > 0 ? Math.min(100, Math.max(0, (used / limit) * 100)) : (used > 0 ? 100 : 0); }
 
-  return { BASE, PROVIDERS, TARGETS, PAGES, GATEWAY_TABS, providerName, contextOf, sameContext, targetHref, portalHref, isRunning, applyEvent, mergeStep, newerRun, lookupsOf, sameQuestion,
+  return { BASE, PROVIDERS, TARGETS, PAGES, GATEWAY_TABS, providerName, contextOf, sameContext, targetHref, portalHref, pluginHref, madeHref, isRunning, applyEvent, mergeStep, newerRun, lookupsOf, sameQuestion,
     isPlanLive, newerPlan, approvals, planMark, stepMark, riskMark, unconfirmed, stepOpen, pieces, chainOf, planParam, confirmMethod,
     watching, obsMark, obsSay, WATCH_MODES, missingAsk, watchParams,
     groupModels, countMatches, effortIndex, euro, centsOf, percent };

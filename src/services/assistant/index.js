@@ -34,6 +34,7 @@ const answer = require('./answer');
 const { Redactor, cut, withoutSecrets } = require('./redact');
 const plans = require('./plans');
 const watching = require('./watch');
+const setup = require('./setup');
 
 const MAX_STEPS = 8;
 const QUESTION_MAX = 4000;
@@ -204,7 +205,7 @@ function history(run) {
     const a = answer.forHistory(d.answer);
     chars += d.question.length + a.length;
     if (chars > HISTORY_CHARS || !a) break;
-    out.unshift(['history_question', { role: 'user', text: aboutText(run, d) + (d.example ? d.question : run.redactor.partAgain(d.question, { typed: true })), fixed: d.example && !d.observation }], ['history_answer', { role: 'assistant', text: run.redactor.answerAgain(a + plans.forHistory(d.proposed) + (d.ordered ? '\n[Entwurf eines Auftrags vorgelegt]' : ''), d.names) }]);
+    out.unshift(['history_question', { role: 'user', text: aboutText(run, d) + (d.example ? d.question : run.redactor.partAgain(d.question, { typed: true })), fixed: d.example && !d.observation }], ['history_answer', { role: 'assistant', text: run.redactor.answerAgain(a + plans.forHistory(d.proposed) + (d.ordered ? '\n[Entwurf eines Auftrags vorgelegt]' : '') + setup.forHistory(d.setup), d.names) }]);
   }
   return out;
 }
@@ -225,8 +226,9 @@ async function work(run) {
     const s = settings.get();
     run.planTool = plans.tool(plans.admin(run.userId), run.trigger);
     run.orderTool = watching.orders.tool();
-    const offered = tools.offered(s.areas).concat(run.planTool || [], run.orderTool || []);
-    const system = redactor.system(prompt.system({ lang: run.lang, maxSteps: MAX_STEPS, plans: !!run.planTool, orders: !!run.orderTool }));
+    run.setupTool = setup.tool(plans.admin(run.userId));
+    const offered = tools.offered(s.areas).concat(run.planTool || [], run.orderTool || [], run.setupTool || []);
+    const system = redactor.system(prompt.system({ lang: run.lang, maxSteps: MAX_STEPS, plans: !!run.planTool, orders: !!run.orderTool, setup: !!run.setupTool }));
     part(run, 'instructions', { text: system.text });
     part(run, 'tools', { text: toolsText(offered) });
     const messages = [];
@@ -279,7 +281,7 @@ async function work(run) {
   } finally { finish(run); }
 }
 
-const known = (name) => (tools.TOOLS.has(name) || name === plans.NAME || name === watching.orders.NAME ? name : 'unknown');
+const known = (name) => (tools.TOOLS.has(name) || [plans.NAME, watching.orders.NAME, setup.NAME].includes(name) ? name : 'unknown');
 
 /** One request at the provider, noted with who got what up to where. */
 async function round(run, o) {
@@ -320,7 +322,7 @@ async function propose(run, call) {
   let error = false;
   let late = false;
   try {
-    if (run.data.proposed) throw new plans.PlanError('one_per_question');
+    if (run.data.proposed || run.data.setup) throw new plans.PlanError('one_per_question');
     const args = call.args;
     const { plan } = await within(plans.propose({
       args, redactor: run.redactor, lang: run.lang, readAreas: settings.get().areas, originals: wordsOf(run), page: run.data.context ? run.data.context.id : null, actor: plans.admin(run.userId), trigger: run.trigger,
@@ -374,10 +376,33 @@ function proposeOrder(run, call) {
   return { id: call.id, name: call.name, error: step.state !== 'ok', text: answer };
 }
 
+/** ask_setup: a card for the person to fill in. At most one per question and none beside a plan; the model never hears what is in it. */
+function openSetup(run, call) {
+  const step = { n: run.data.steps.length + 1, tool: setup.NAME, label: { key: 'assistant.tool.ask_setup' }, state: 'running', foreignText: false, at: new Date().toISOString(), durationMs: 0 };
+  run.data.steps.push(step);
+  let answer;
+  try {
+    if (run.data.proposed || run.data.setup) throw new plans.PlanError('one_per_question');
+    if (stopReason(run)) throw new plans.PlanError('off');
+    run.data.setup = setup.open({ args: call.args, redactor: run.redactor, originals: wordsOf(run), actor: plans.admin(run.userId) });
+    step.state = 'ok';
+    step.label = { key: 'assistant.step.ask_setup' };
+    answer = setup.ACCEPTED;
+  } catch (e) {
+    const mine = e instanceof plans.PlanError;
+    if (!mine) logger.warn({ err: e && e.message }, 'assistant: setup card not opened');
+    step.state = 'refused';
+    answer = mine ? plans.refused(e) : prompt.REFUSED.failed;
+  }
+  emit(run, 'step', { step: { ...step } });
+  return { id: call.id, name: call.name, error: step.state !== 'ok', text: answer };
+}
+
 /** One tool call of the model → its result message. The server decides, the call only asks. */
 async function lookup(run, call) {
   if (call.name === plans.NAME && run.planTool) return propose(run, call);
   if (call.name === watching.orders.NAME && run.orderTool) return proposeOrder(run, call);
+  if (call.name === setup.NAME && run.setupTool) return openSetup(run, call);
   const started = Date.now();
   const tool = tools.TOOLS.get(call.name);
   // until the result is there: the plain name of the tool (assistant.step.* needs its values, the gateway or the section)
@@ -550,7 +575,7 @@ function settleInterrupted(row) {
   for (const r of data.sent.requests) if (r.outcome === 'open') r.outcome = 'failed';
   const now = Date.now();
   data.events.push({ seq: data.events.length + 1, type: 'end', at: new Date(now).toISOString() });
-  const f = { ...fieldsOf(row), state: 'failed', errorCode: 'server_restarted', endedAt: now, lookups: data.steps.filter((s) => s.state === 'ok' && s.tool !== plans.NAME && s.tool !== watching.orders.NAME).length };
+  const f = { ...fieldsOf(row), state: 'failed', errorCode: 'server_restarted', endedAt: now, lookups: data.steps.filter((s) => s.state === 'ok' && ![plans.NAME, watching.orders.NAME, setup.NAME].includes(s.tool)).length };
   store.saveRun(row.id, f, data);
   logRun({ ...f, id: row.id, userId: row.user_id, trigger: row.trigger, provider: row.provider, model: row.model, effort: row.effort, tools: data.steps.filter((s) => s.state === 'ok').map((s) => s.tool) });
   return store.run(row.user_id, row.id);
@@ -558,6 +583,14 @@ function settleInterrupted(row) {
 
 function fieldsOf(row) {
   return { state: row.state, errorCode: row.error_code, lookups: row.lookups, tainted: !!row.tainted, micro: row.cost_microcents, estimated: !!row.estimated, endedAt: row.ended_at };
+}
+
+/** The plan of a run: the model's proposal, or what came of its card. */
+function planOf(data) {
+  if (data.proposed) return data.proposed.id;
+  if (!data.setup || !data.setup.planId) return null;
+  const p = setup.latest(data.setup.planId);
+  return p ? p.id : data.setup.planId;
 }
 
 function runView(row0, back, lang) {
@@ -570,7 +603,7 @@ function runView(row0, back, lang) {
     provider: row.provider, providerName: settings.NAMES[row.provider] || row.provider, model: row.model, effort: row.effort || null,
     lookups: f.lookups, changes: 0, maxSteps: MAX_STEPS, costCents: ai.chat.centsOf(f.micro), estimated: !!f.estimated,
     createdAt: new Date(row.created_at).toISOString(), endedAt: f.endedAt ? new Date(f.endedAt).toISOString() : null, error: errorView(f.errorCode, lang),
-    planId: data && data.proposed ? data.proposed.id : null, orderId: (data && data.ordered) || null,
+    planId: data ? planOf(data) : null, setup: data && data.setup ? { state: data.setup.state } : null, orderId: (data && data.ordered) || null,
   };
   // another server key: the entry stays in the list, its text cannot be read
   if (!data) return { ...base, question: '', context: null, steps: [], answer: null, lastSeq: 0, retryOf: null, retriedBy: null, unreadable: true };

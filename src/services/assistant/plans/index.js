@@ -6,7 +6,8 @@
 // of it (propose.js), the running itself is in runner.js.
 //
 // Who approves in another login than the one the plan was asked for in confirms
-// again (services/reauth.js); an unknown login counts as another one.
+// again (services/reauth.js); an unknown login counts as another one. An action
+// with confirm: 'always' (something new is set up) asks in every login.
 
 const logger = require('../../../utils/logger');
 const reauth = require('../../reauth');
@@ -27,6 +28,7 @@ const text = require('./text');
 const VERSION = 1;
 const WAIT_MS = 2 * 60000; // „Ein Plan wartet“ after that
 const TICK_MS = 15000;
+const RECHECK_MS = 10000;
 const CONTINUES = new Set(['done', 'interrupted']);
 
 const watch = () => require('../watch');
@@ -36,6 +38,17 @@ const iso = (ms) => (ms ? new Date(ms).toISOString() : null);
 
 /** Is this login the one the plan was asked for in? */
 const sameLogin = (p, who) => { const h = store.sessionHash(who && who.sid); return !!h && !!p.request_session && h === p.request_session; };
+
+/** Does approving need „Bist du es?“ in this login? Also for the rest of a plan. */
+const asks = (p, steps, who) => !sameLogin(p, who) || steps.some((s) => (ACTIONS.get(s.action) || {}).confirm === 'always');
+/** Done, not confirmed yet, and there is a way to look once more. */
+const rechecks = (s) => s.state === 'ok' && s.left != null && !!s.result && !!s.result.open && !!(ACTIONS.get(s.action) || {}).recheck;
+/** The address a confirmed step made, null without one. */
+function linkOf(s) {
+  const a = ACTIONS.get(s.action);
+  if (!a || !a.link || s.state !== 'ok' || s.left == null || !s.result || s.result.open) return null;
+  try { return a.link(s.params); } catch { return null; }
+}
 
 const over = (p, now = Date.now()) => now >= p.expires_at;
 
@@ -52,9 +65,10 @@ function resultView(p, steps, lang) {
   if (p.state === 'open' || p.state === 'running') return null;
   const code = p.result_code || p.state;
   const stuck = [...steps].reverse().find((s) => ['failed', 'rolled_back', 'attention'].includes(s.state));
-  const unconfirmed = steps.filter((s) => s.state === 'ok' && s.result && s.result.open).map((s) => s.n);
+  const opens = steps.filter((s) => s.state === 'ok' && s.result && s.result.open);
+  const unconfirmed = opens.map((s) => s.n);
   const at = (key) => (i18n.has(lang, key) ? text.render({ k: key }, lang) : null);
-  return { code, unconfirmed, title: (unconfirmed.length && at(`assistant.plan.result.${code}_open`)) || at(`assistant.plan.result.${code}`) || text.render({ k: 'assistant.plan.result.failed' }, lang), text: stuck ? text.render(stuck.result, lang) : null, help: stuck ? at(`assistant.plan.help.${stuck.code}`) : at(`assistant.plan.help.result_${code}`) };
+  return { code, unconfirmed, title: (unconfirmed.length && at(`assistant.plan.result.${code}_open`)) || at(`assistant.plan.result.${code}`) || text.render({ k: 'assistant.plan.result.failed' }, lang), text: stuck ? text.render(stuck.result, lang) : null, help: stuck ? at(`assistant.plan.help.${stuck.code}`) : at(`assistant.plan.help.result_${code}`) || opens.map((s) => s.result.code && at(`assistant.plan.help.open_${s.result.code}`)).find(Boolean) || null };
 }
 
 /** Laid out by the server itself: no account asked for it. */
@@ -80,13 +94,14 @@ function view(p, who, lang) {
     // the row keeps whether text of others was read at all; the big hint is for a plan in which the model chose something
     tainted: !!p.tainted && steps.some((s) => s.texts.warnings.some((x) => x.code === 'target_not_named' || x.code === 'assistant_value')), createdAt: iso(p.created_at), expiresAt: iso(p.expires_at), startedAt: iso(p.started_at), endedAt: iso(p.ended_at),
     decision: p.decision ? { kind: p.decision, by: text.clean(p.decided_name), at: iso(p.decided_at), via: p.decided_via } : null,
-    approvedUpTo: p.approved_upto, stopRequested: !!p.stop_requested, needsConfirm: !sameLogin(p, who),
+    approvedUpTo: p.approved_upto, stopRequested: !!p.stop_requested, needsConfirm: asks(p, steps, who), confirm: { approve: asks(p, steps, who), undo: !sameLogin(p, who) },
     can: { approve, reject: open, stop: p.state === 'running' && p.phase === 'apply' && !p.stop_requested, undo: !open && p.state !== 'running' && steps.some(runner.canUndo),
-      renew: !open && p.state !== 'running' && p.renewed_as == null && !approvable(p, steps).length && steps.some(renewable) },
+      renew: !open && p.state !== 'running' && p.renewed_as == null && !approvable(p, steps).length && steps.some(renewable),
+      recheck: p.state !== 'running' && !settings.stopped() && steps.some(rechecks) },
     result: resultView(p, steps, lang), replacedBy: p.replaced_by || null, renewedFrom: p.renewed_from || null, renewedAs: p.renewed_as || null, conversationId: conversation ? p.conversation_id : null, lastSeq: store.lastSeq(p.id),
     steps: steps.map((s) => ({
       n: s.n, action: s.action, area: s.area, risk: s.risk, reversible: s.reversible, title: text.render(s.texts.title, lang), before: text.render(s.texts.before, lang), after: text.render(s.texts.after, lang), note: text.render(s.texts.note, lang),
-      warnings: s.texts.warnings.map((w) => ({ code: w.code, ...text.render(w, lang) })), state: s.state, result: text.render(s.result, lang), confirmed: s.state === 'ok' ? !(s.result && s.result.open) : null, approvedBy: s.approved_name ? text.clean(s.approved_name) : null, startedAt: iso(s.started_at), endedAt: iso(s.ended_at),
+      warnings: s.texts.warnings.map((w) => ({ code: w.code, ...text.render(w, lang) })), state: s.state, result: text.render(s.result, lang), confirmed: s.state === 'ok' ? !(s.result && s.result.open) : null, open: s.state === 'ok' && s.result && s.result.open ? s.result.code || null : null, link: linkOf(s), approvedBy: s.approved_name ? text.clean(s.approved_name) : null, startedAt: iso(s.started_at), endedAt: iso(s.ended_at),
     })),
   };
 }
@@ -175,7 +190,7 @@ function person(who) { const a = policy.admin(who.userId); if (!a) throw new Pla
  */
 async function approve(id, body, who) {
   checkApprove(id, body, person(who));
-  await confirmed(who, purposeOf('approve', id, body.digest), body.confirmation, !sameLogin(need(id), who));
+  await confirmed(who, purposeOf('approve', id, body.digest), body.confirmation, asks(need(id), store.steps(id), who));
   const actor = person(who);
   const { p, todo } = checkApprove(id, body, actor);
   const now = Date.now();
@@ -235,6 +250,33 @@ async function undo(id, body, who) {
   if (!store.move(id, p.state, 'running', { phase: 'undo', back_to: p.state, undo_by: actor.id, undo_name: actor.name, approve_host: who.host || null, started_at: Date.now(), ended_at: null })) throw closed(need(id));
   live.emit(id, 'undo');
   setImmediate(() => { runner.undo(id); });
+}
+
+const checked = new Map(); // plan id → when it was looked at last
+/** „Erneut prüfen“: only the check of what is done but not confirmed, asked for by a person. The plan's state stays. */
+async function recheck(id, who) {
+  person(who);
+  const may = () => {
+    const p = need(id);
+    if (settings.stopped()) throw new PlanApiError('stopped');
+    const list = store.steps(id).filter(rechecks);
+    if (p.state === 'running' || !list.length || runner.changedSince(list)) throw closed(p);
+    return list;
+  };
+  const list = may();
+  const now = Date.now();
+  if (now - (checked.get(id) || 0) < RECHECK_MS) throw new PlanApiError('too_soon');
+  for (const [k, at] of checked) if (now - at > RECHECK_MS) checked.delete(k);
+  checked.set(id, now);
+  for (const s of list) {
+    const action = ACTIONS.get(s.action);
+    let result;
+    try { result = await action.recheck(s.params, s.applied || {}, { hosts: [who.host].filter(Boolean), now: Date.now(), planId: id, n: s.n, label: '' }); } catch (e) { result = { ...runner.errText(planError(e)), open: true, code: planError(e).code }; }
+    // taken back, changed or stopped while it looked: then this says nothing any more
+    if (!may().some((x) => x.n === s.n)) throw closed(need(id));
+    store.setStep(id, s.n, { result });
+    live.emit(id, 'step', s.n);
+  }
 }
 
 /** „Als neuen Plan vorlegen“: the steps that are not done, with values read now. Without the model. → the new plan's id */
@@ -419,5 +461,5 @@ function beforeRestore() {
 
 module.exports = {
   PlanError, PlanApiError, NAME: propose.NAME, tool: propose.tool, propose: propose.propose, forHistory: propose.forHistory, said: propose.said, accepted: propose.accepted, refused: propose.refused, sessionHash: store.sessionHash, admin: policy.admin, anyAdmin: () => ({ id: 0 }), any: store.any,
-  get, list, summary, approve, reject, stop, undo, renew, beginConfirm, beginResume, saveSettings, settingsView, stopAll, resume, cancelOpen, own, subscribe, onAck, start, halt, tick, tidy, beforeRestore, WAIT_MS,
+  get, list, summary, approve, reject, stop, undo, recheck, renew, beginConfirm, beginResume, saveSettings, settingsView, stopAll, resume, cancelOpen, own, subscribe, onAck, start, halt, tick, tidy, beforeRestore, WAIT_MS,
 };

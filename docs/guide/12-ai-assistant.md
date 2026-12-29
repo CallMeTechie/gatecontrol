@@ -96,6 +96,7 @@ approve it, then your **server** carries it out. The AI takes no part in that.
 | Names | Rename devices and gateways |
 | DNS filter | Block or allow a site |
 | Routes and certificates | Switch a route on or off, request a certificate again |
+| Create web addresses | A new web address in the VPN, see [Setting up a new server](#setting-up-a-new-server) |
 | Zigbee radio | Change the channel, at 03:00 at night |
 
 **Check:** the assistant greets you with “What should I do?”, and the menu shows
@@ -162,6 +163,52 @@ can still undo them.
 
 **Always locked** are users and permissions, keys and vault, VPN and firewall,
 DHCP and backup line, alarm and doors, and its own settings.
+
+## Setting up a new server
+
+You have a new server in your home network and want to reach it by a name? The
+assistant prepares that with you. The web address can only be reached **in the
+VPN** at first, even if your domain has another default.
+
+### What you need
+
+- Under **Settings → Extensions → AI assistant**, **“Create web addresses”** is set
+  to **“Ask”**. After the installation it is off.
+- Your domain is already under **“Domains / Routes”** and has a gateway.
+- The address of the server in the home network and the number (the port) your
+  program runs under there.
+
+### How it works
+
+1. Write in the sidebar what you want. For example: “My new server is at
+   192.0.2.40. It should be reachable at app.example.com.”
+2. The card **“Set up a new server”** appears. Enter the port. If you do not know
+   it, click **“See what answers”**. Your gateway then tries eight common ports.
+3. Click **“Make the plan”**. Nothing has changed yet.
+4. Read the plan and click **“Run”**. GateControl **always** asks here whether it
+   is you, even if you have only just signed in.
+
+**Check:** below the plan it says “Everything done and checked”, with a button that
+opens the address. Switch the VPN on for that, at home as well.
+
+> **Good to know:** what you enter in the card does not go to the AI. But anybody
+> can find the name of the web address in public certificate lists, also later on.
+> That is true for every web address with a certificate.
+
+### Remote access as well
+
+GateControl cannot get onto the server itself. If you wanted the remote access too,
+a button leads to its page afterwards. Click **“Add device”** and **“Linux device
+with agent”** there, and paste the command on the server. If the plugin “Remote
+access” is missing, the card says so.
+
+### Taking it back
+
+**“Undo”** removes only what this plan created, and only as long as nobody has
+changed it. After that you delete the web address by hand under “Domains / Routes”.
+
+The assistant never puts anything on the internet without a login. Only you can do
+that yourself.
 
 ## Watching by itself
 
@@ -375,6 +422,24 @@ The area is set to “Off”, or the emergency stop is on. You find both under
 The reason is shown below the plan. If another plan is already running, wait
 until it is done. You find it under **“Approvals”**. If the daily limit is
 reached, raise it in the settings or wait until tomorrow.
+
+#### “… is not in the network of …”
+
+A new web address may only lead to a device in the home network of the gateway the
+domain belongs to. Check the address. If the server is somewhere else, use a domain
+that belongs to the gateway there.
+
+#### “The server does not answer on port … yet”
+
+The web address is created and protected. Start the program on the server. If it
+only runs for the server itself, set it to answer in the home network as well. Then
+click **“Check again”**.
+
+#### “… does not point at GateControl yet”
+
+At your domain provider, enter for this web address the address GateControl shows
+you under **“SSL / Certificates”**. This can take up to a day. Until then the browser
+warns. Then click **“Check again”**.
 
 #### It reports nothing by itself
 
