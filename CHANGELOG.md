@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.368.1] — 2026-12-29
+
+### Fixes
+- Rückfrage des Webservers ohne passenden Eintrag nicht mehr durchlassen (#689)
+
+---
+
 ## [1.368.0] — 2026-12-29
 
 ### Features
