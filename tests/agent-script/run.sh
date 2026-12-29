@@ -104,8 +104,7 @@ for v in bad-sums.sh bad-package.sh; do
 done
 
 say 'systems it does not support: nothing is changed, the code stays good'
-sh_box 'cp --remove-destination "$(readlink -f /etc/os-release)" /etc/os-release'
-sh_box 'cp /etc/os-release /os-release.real'
+sh_box 'cp "$(readlink -f /etc/os-release)" /os-release.real; rm /etc/os-release'
 for os in 'debian 11 zu.alt' 'ubuntu 20.04 zu.alt' 'alpine 3.21 nicht.unterstützt'; do
   set -- $os
   sh_box "printf 'ID=$1\nVERSION_ID=\"$2\"\n' >/etc/os-release"
