@@ -101,6 +101,7 @@ beteiligt.
 | Namen | Geräte und Gateways umbenennen |
 | DNS-Filter | Eine Seite sperren oder erlauben |
 | Routen und Zertifikate | Eine Route ein- oder ausschalten, ein Zertifikat neu anfordern |
+| Webadressen anlegen | Eine neue Webadresse im VPN, siehe [Einen neuen Server einrichten](#einen-neuen-server-einrichten) |
 | Zigbee-Funk | Den Kanal wechseln, nachts um 03:00 |
 
 **Prüfen:** Der Assistent begrüßt dich mit „Was soll ich tun?“, und im Menü
@@ -171,6 +172,53 @@ kannst du sie weiter rückgängig machen.
 
 **Immer gesperrt** sind Benutzer und Rechte, Schlüssel und Tresor, VPN und
 Firewall, DHCP und Notleitung, Alarm und Türen und seine eigenen Einstellungen.
+
+## Einen neuen Server einrichten
+
+Du hast einen neuen Server im Heimnetz und möchtest ihn unter einem Namen
+erreichen? Der Assistent bereitet das mit dir vor. Die Webadresse ist zuerst
+**nur im VPN** erreichbar, auch wenn deine Domain eine andere Vorgabe hat.
+
+### Was du brauchst
+
+- Unter **Einstellungen → Erweiterungen → KI-Assistent** steht **„Webadressen
+  anlegen“** auf **„Fragen“**. Nach der Installation ist es aus.
+- Deine Domain steht schon unter **„Domains / Routen“** und hat ein Gateway.
+- Die Adresse des Servers im Heimnetz und die Nummer (den Port), unter der dein
+  Programm dort läuft.
+
+### So geht es
+
+1. Schreib in die Seitenleiste, was du möchtest. Zum Beispiel: „Mein neuer Server
+   steht unter 192.0.2.40. Er soll unter app.example.com erreichbar sein.“
+2. Es erscheint die Karte **„Neuen Server einrichten“**. Trage den Port ein. Weißt
+   du ihn nicht, klicke auf **„Nachsehen, was antwortet“**. Dein Gateway probiert
+   dann acht häufige Ports.
+3. Klicke auf **„Plan erstellen“**. Geändert ist noch nichts.
+4. Lies den Plan und klicke auf **„Ausführen“**. GateControl fragt hier **immer**,
+   ob du es bist, auch wenn du dich gerade erst angemeldet hast.
+
+**Prüfen:** Unter dem Plan steht „Alles erledigt und geprüft“ und ein Knopf, der
+die Adresse öffnet. Schalte dafür das VPN ein, auch zu Hause.
+
+> **Gut zu wissen:** Was du in die Karte einträgst, geht nicht an die KI. Den Namen
+> der Webadresse kann aber jeder in öffentlichen Zertifikatslisten finden, auch
+> später noch. Das gilt für jede Webadresse mit Zertifikat.
+
+### Wie es danach weitergeht
+
+GateControl hat auf dem neuen Rechner keinen Zugang. Brauchst du dort auch ein
+Terminal, führt ein Knopf unter dem Plan auf die passende Seite, und die Karte
+nennt dir die nächsten Klicks. Fehlt das Plugin dafür, sagt sie das.
+
+### Rückgängig machen
+
+**„Rückgängig machen“** entfernt nur, was dieser Plan angelegt hat, und nur,
+solange es niemand verändert hat. Danach löschst du die Webadresse von Hand unter
+„Domains / Routen“.
+
+Ohne Anmeldung ins Internet stellt der Assistent nie etwas. Das kannst du nur
+selbst tun.
 
 ## Er passt von selbst auf
 
@@ -399,6 +447,24 @@ Der Bereich steht auf „Aus“, oder der Not-Aus ist an. Beides steht unter
 Unter dem Plan steht der Grund. Läuft schon ein anderer Plan, warte, bis er
 fertig ist. Du findest ihn unter **„Freigaben“**. Ist das Tageslimit erreicht,
 erhöhe es in den Einstellungen oder warte bis morgen.
+
+#### „… liegt nicht im Netz von …“
+
+Eine neue Webadresse darf nur zu einem Gerät im Heimnetz des Gateways führen, zu
+dem die Domain gehört. Prüfe die Adresse. Steht der Server an einem anderen Ort,
+nimm eine Domain, die zum dortigen Gateway gehört.
+
+#### „Auf Port … antwortet der Server noch nicht“
+
+Die Webadresse ist angelegt und geschützt. Starte das Programm auf dem Server.
+Läuft es nur für den Server selbst, stelle in seinen Einstellungen ein, dass es
+auch im Heimnetz antwortet. Klicke dann auf **„Erneut prüfen“**.
+
+#### „… zeigt noch nicht auf GateControl“
+
+Trage bei deinem Domain-Anbieter für diese Webadresse die Adresse ein, die dir
+GateControl unter **„SSL / Zertifikate“** zeigt. Das kann bis zu einem Tag dauern.
+Bis dahin warnt der Browser. Klicke danach auf **„Erneut prüfen“**.
 
 #### Er meldet nichts von selbst
 

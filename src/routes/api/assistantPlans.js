@@ -9,6 +9,7 @@
  *   GET  /?state=open|done|expired&limit=      GET /:id
  *   POST /:id/confirm { digest, for }          begin a fresh confirmation (another login than the one that asked)
  *   POST /:id/approve { digest, upTo, confirmation? } → 202     POST /:id/undo { digest, confirmation? } → 202
+ *   POST /:id/recheck                          look once more at what is done but not confirmed
  *   POST /:id/reject   POST /:id/stop   POST /:id/renew { replace? } → 201
  *   GET  /:id/events?after=N                   live progress (server-sent events)
  *   GET|PUT /settings   POST /stop-all   POST /resume/confirm   POST /resume { confirmation }
@@ -25,7 +26,7 @@ router.use(requireAdminSession);
 router.use((req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
 
 const STATUS = { invalid: 400, confirm_required: 403, confirm_failed: 403, not_found: 404, closed: 409, expired: 409, digest: 409, other_running: 409, stopped: 409, area_off: 409, undo_changed: 409, undo_none: 409,
-  not_renewable: 409, not_possible: 409, would_replace: 409, confirm_expired: 409, confirm_unavailable: 409, daily_limit: 429, confirm_locked: 429 };
+  not_renewable: 409, not_possible: 409, would_replace: 409, confirm_expired: 409, confirm_unavailable: 409, daily_limit: 429, too_soon: 429, confirm_locked: 429 };
 const KEEPALIVE_MS = 25000;
 
 const lang = (req) => (req.language === 'en' ? 'en' : 'de');
@@ -74,6 +75,7 @@ router.post('/:id/approve', answer(async (req) => { await plans.approve(String(r
 router.post('/:id/undo', answer(async (req) => { await plans.undo(String(req.params.id), body(req), takeConfirm(req)); return planOf(req); }, 202));
 router.post('/:id/reject', answer((req) => { plans.reject(String(req.params.id), who(req)); return planOf(req); }));
 router.post('/:id/stop', answer((req) => { plans.stop(String(req.params.id)); return planOf(req); }));
+router.post('/:id/recheck', answer(async (req) => { await plans.recheck(String(req.params.id), who(req)); return planOf(req); }));
 router.post('/:id/renew', answer(async (req) => planOf(req, await plans.renew(String(req.params.id), who(req), { replace: body(req).replace === true })), 201));
 
 router.get('/:id/events', (req, res) => {

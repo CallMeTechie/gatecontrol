@@ -31,6 +31,7 @@
   const B = window.GCAssistantBoot;
   const P = window.GCAssistantPlans;
   const W = window.GCAssistantWatch;
+  const S = window.GCAssistantSetup;
   const panel = document.getElementById('as-panel');
   if (!UI || !B || !panel) return;
   const { t, tn, el, clear, call, tell, onTell, store, lang } = UI;
@@ -390,7 +391,9 @@
       run.answer ? el('div', { class: 'as-a' }, answerNodes(run)) : null,
       ended && !run.answer ? errorNode(run) : null,
       ended && !run.answer ? findingsNode(run) : null,
+      setupHost(run),
       planHost(run),
+      setupRest(run),
       orderHost(run),
       foot,
     ]);
@@ -412,8 +415,31 @@
   function planHost(run) {
     if (!P || !run.planId || K.isRunning(run)) return null;
     const host = el('div', { class: 'as-plans' });
-    P.mount(host, run.planId, { chain: true, around, other });
+    P.mount(host, run.planId, run.setup && S ? { chain: true, around, edit: (p, go) => (go ? S.change(run.id) : S.editable(run.id)) } : { chain: true, around, other });
     P.need(run.planId);
+    return host;
+  }
+
+  /** The card of a run for a new server; its plan stands below it as every other. */
+  function setupHost(run) {
+    if (!S || !run.setup || K.isRunning(run)) return null;
+    const host = el('div', { class: 'as-plans' });
+    S.mount(host, run.id, { around, onPlan: (s, planId) => {
+      const r = conv && conv.runs.find((x) => x.id === run.id);
+      if (!r) return;
+      Object.assign(r, { planId, setup: { state: s.state } });
+      renderRun(r);
+      const c = log.querySelector('[data-plan="' + CSS.escape(planId) + '"]');
+      if (c) { c.focus({ preventScroll: true }); c.scrollIntoView({ block: 'nearest' }); }
+    } });
+    S.need(run.id);
+    return host;
+  }
+  /** What is left to do once its plan is done. */
+  function setupRest(run) {
+    if (!S || !run.setup || K.isRunning(run)) return null;
+    const host = el('div', { class: 'as-plans' });
+    S.mount(host, run.id, { around, rest: true });
     return host;
   }
 
@@ -556,7 +582,7 @@
     controls();
     settle();
   }
-  function settle() { if (P) P.settle(); if (W) { W.observations.settle(); W.orders.settle(); } }
+  function settle() { if (P) P.settle(); if (S) S.settle(); if (W) { W.observations.settle(); W.orders.settle(); } }
   /** Draws one run again in its place; keeps the focus and, near the end, the end in view. */
   function renderRun(run) {
     const list = conv.runs;
@@ -917,6 +943,7 @@
     d.foot.appendChild(el('button', { type: 'button', class: 'btn btn-ghost gcd-ok', text: t('assistant.ui.done'), on: { click: () => d.close(null) } }));
     return d;
   }
+  UI.copy = copy;
   function copy(text, b) {
     const done = () => { const was = b.textContent; b.textContent = t('assistant.ui.copied'); say(t('assistant.ui.copied')); setTimeout(() => { b.textContent = was; }, 1600); };
     const plain = () => {

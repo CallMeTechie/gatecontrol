@@ -2,7 +2,8 @@
 
 // Starts app-assistant.js (the app with the stand-in for the server side of the
 // AI assistant) as a process of its own: own port, own empty database. Used by
-// the scenarios 44-assistant.js, 45-assistant-plans.js and 46-assistant-watch.js.
+// the scenarios 44-assistant.js, 45-assistant-plans.js, 46-assistant-watch.js and, with the real
+// server side (app-setup.js), 47-assistant-setup.js.
 
 const fs = require('node:fs');
 const os = require('node:os');
@@ -20,7 +21,8 @@ function freePort() {
   });
 }
 
-async function startApp(host = '127.0.0.1') {
+/** script: the app to start, beside this file. */
+async function startApp(host = '127.0.0.1', script = 'app-assistant.js') {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gc-e2e-assistant-'));
   const port = await freePort();
   const base = `http://${host}:${port}`;
@@ -30,7 +32,7 @@ async function startApp(host = '127.0.0.1') {
   fs.mkdirSync(at('dns'), { recursive: true });
   const logFile = at('app.log');
   const out = fs.openSync(logFile, 'a');
-  const child = spawn(process.execPath, [path.join(ROOT, 'tests', 'e2e', 'app-assistant.js')], { cwd: ROOT, env, stdio: ['ignore', out, out] });
+  const child = spawn(process.execPath, [path.join(ROOT, 'tests', 'e2e', script)], { cwd: ROOT, env, stdio: ['ignore', out, out] });
   let up = false;
   for (let i = 0; i < 160 && !up && child.exitCode === null; i += 1) {
     up = await fetch(base + '/login').then((r) => r.status === 200, () => false);

@@ -28,7 +28,8 @@ describe('the directory', () => {
     assert.equal(define([ok]).size, 1);
     for (const bad of [{ risk: 'high' }, { area: 'vpn' }, { reversible: 'maybe' }, { verify: undefined }, { undo: undefined }, { reversible: 'no' }]) assert.throws(() => define([{ ...ok, ...bad }]), /action x/);
     assert.throws(() => define([ok, ok]), /twice/);
-    assert.equal(ACTIONS.size, 12);
+    assert.equal(ACTIONS.size, 13);
+    assert.throws(() => define([{ ...ok, confirm: 'sometimes' }]), /action x/);
   });
   it('the tools of the model still only read', () => {
     const tools = require('../src/services/assistant/tools');

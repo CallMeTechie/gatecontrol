@@ -34,6 +34,7 @@ const answer = require('./answer');
 const { Redactor, cut, withoutSecrets } = require('./redact');
 const plans = require('./plans');
 const watching = require('./watch');
+const setup = require('./setup');
 
 // looks per question. A question with several parts (a new server, its domain, its agent) takes eight to twelve; what bounds
 // the price is the monthly limit, asked before every round. Plans and orders do not use up looks: they have a number of their own
@@ -210,8 +211,10 @@ async function retry(userId, id, { sid, lang, host }) {
   let context = data.context ? { page: data.context.page, ...(data.context.id != null ? { id: data.context.id } : {}) } : null;
   try { targets.context(context); } catch { context = null; } // the gateway is gone meanwhile
   const r = await ask({ userId, sid, lang, host, question: data.original.slice(0, QUESTION_MAX), conversationId: row.conversation_id, context, retryOf: id, observed: data.observation, earlier: earlierOf(data, row.provider) });
-  data.retriedBy = r.runId;
-  store.saveRun(id, fieldsOf(row), data);
+  // read again: starting took a while, and its card may have been used or canceled meanwhile
+  const now = store.run(userId, id);
+  const kept = now && store.open(now.data_encrypted);
+  if (kept) { kept.retriedBy = r.runId; store.saveRun(id, fieldsOf(now), kept); }
   return r;
 }
 
@@ -241,7 +244,7 @@ function history(run) {
     const a = answer.forHistory(d.answer);
     chars += d.question.length + a.length;
     if (chars > HISTORY_CHARS || !a) break;
-    out.unshift(['history_question', { role: 'user', text: aboutText(run, d) + (d.example ? d.question : run.redactor.partAgain(d.question, { typed: true })), fixed: d.example && !d.observation }], ['history_answer', { role: 'assistant', text: run.redactor.answerAgain(a + plans.forHistory(d.proposed) + (d.ordered ? '\n[Entwurf eines Auftrags vorgelegt]' : ''), d.names) }]);
+    out.unshift(['history_question', { role: 'user', text: aboutText(run, d) + (d.example ? d.question : run.redactor.partAgain(d.question, { typed: true })), fixed: d.example && !d.observation }], ['history_answer', { role: 'assistant', text: run.redactor.answerAgain(a + plans.forHistory(d.proposed) + (d.ordered ? '\n[Entwurf eines Auftrags vorgelegt]' : '') + setup.forHistory(d.setup), d.names) }]);
   }
   return out;
 }
@@ -262,8 +265,9 @@ async function work(run) {
     const s = settings.get();
     run.planTool = plans.tool(plans.admin(run.userId), run.trigger);
     run.orderTool = watching.orders.tool();
-    const offered = tools.offered(s.areas).concat(run.planTool || [], run.orderTool || []);
-    const system = redactor.system(prompt.system({ lang: run.lang, maxSteps: MAX_STEPS, plans: !!run.planTool, orders: !!run.orderTool }));
+    run.setupTool = setup.tool(plans.admin(run.userId));
+    const offered = tools.offered(s.areas).concat(run.planTool || [], run.orderTool || [], run.setupTool || []);
+    const system = redactor.system(prompt.system({ lang: run.lang, maxSteps: MAX_STEPS, plans: !!run.planTool, orders: !!run.orderTool, setup: !!run.setupTool }));
     part(run, 'instructions', { text: system.text });
     part(run, 'tools', { text: toolsText(offered) });
     const messages = [];
@@ -315,7 +319,7 @@ async function work(run) {
           add('reminder', { role: 'user', text: prompt.REMINDER[reminded], fixed: true });
           continue;
         }
-        const text = whole || offeredWith || (data.proposed || data.ordered ? labelText({ key: 'assistant.answer_offered' }, run.lang) : null);
+        const text = whole || offeredWith || (data.proposed || data.ordered || data.setup ? labelText({ key: 'assistant.answer_offered' }, run.lang) : null);
         if (!text) throw new AssistantError(r.finish === 'length' ? 'answer_cut' : 'answer_empty');
         data.answer = text;
         data.truncated = !!whole && r.finish === 'length';
@@ -340,7 +344,7 @@ async function work(run) {
       // it was told and still only wanted more, or the time runs out
       closing = !ran || run.deadline - Date.now() < TIMES.answerMs;
       // inside the last result: a text of its own behind results teaches a model to end its turn there
-      const hint = prompt.left({ left: MAX_STEPS - looks, few: FEW_LEFT, closing, offers: offers < MAX_OFFERS ? [run.planTool, run.orderTool].filter(Boolean).map((t) => t.name) : [] });
+      const hint = prompt.left({ left: MAX_STEPS - looks, few: FEW_LEFT, closing, offers: offers < MAX_OFFERS ? [run.planTool, run.orderTool, run.setupTool].filter(Boolean).map((t) => t.name) : [] });
       results[results.length - 1].text += hint;
       add(null, { role: 'tool', results });
       messages[messages.length - 1].results.forEach((x, i) => part(run, 'tool_result', { tool: known(x.name), text: x.text, ...(results[i].step ? { step: results[i].step } : {}), ...(hint && i === results.length - 1 ? { hint: hint.length } : {}) }));
@@ -356,9 +360,9 @@ async function work(run) {
 // a step that is no tool: what was taken over from the try before
 const EARLIER = 'earlier';
 /** The steps that looked something up. */
-const looked = (steps) => steps.filter((s) => s.state === 'ok' && ![plans.NAME, watching.orders.NAME, EARLIER].includes(s.tool));
+const looked = (steps) => steps.filter((s) => s.state === 'ok' && ![plans.NAME, watching.orders.NAME, setup.NAME, EARLIER].includes(s.tool));
 
-const isOffer = (run, call) => (call.name === plans.NAME && !!run.planTool) || (call.name === watching.orders.NAME && !!run.orderTool);
+const isOffer = (run, call) => (call.name === plans.NAME && !!run.planTool) || (call.name === watching.orders.NAME && !!run.orderTool) || (call.name === setup.NAME && !!run.setupTool);
 
 /** The depth for a second try after the thinking used up the room; the same one when the model has no lower. */
 function lessEffort(run) {
@@ -366,7 +370,7 @@ function lessEffort(run) {
   return list.includes('low') && list.indexOf('low') < list.indexOf(run.effort) ? 'low' : run.effort;
 }
 
-const known = (name) => (tools.TOOLS.has(name) || name === plans.NAME || name === watching.orders.NAME ? name : 'unknown');
+const known = (name) => (tools.TOOLS.has(name) || [plans.NAME, watching.orders.NAME, setup.NAME].includes(name) ? name : 'unknown');
 
 /** One request at the provider, noted with who got what up to where. */
 async function round(run, o) {
@@ -408,7 +412,7 @@ async function propose(run, call) {
   let error = false;
   let late = false;
   try {
-    if (run.data.proposed) throw new plans.PlanError('one_per_question');
+    if (run.data.proposed || run.data.setup) throw new plans.PlanError('one_per_question');
     const args = call.args;
     const { plan } = await within(plans.propose({
       args, redactor: run.redactor, lang: run.lang, readAreas: settings.get().areas, originals: wordsOf(run), page: run.data.context ? run.data.context.id : null, actor: plans.admin(run.userId), trigger: run.trigger,
@@ -462,10 +466,33 @@ function proposeOrder(run, call) {
   return { id: call.id, name: call.name, error: step.state !== 'ok', text: answer };
 }
 
+/** ask_setup: a card for the person to fill in. At most one per question and none beside a plan; the model never hears what is in it. */
+function openSetup(run, call) {
+  const step = { n: run.data.steps.length + 1, tool: setup.NAME, label: { key: 'assistant.tool.ask_setup' }, state: 'running', foreignText: false, at: new Date().toISOString(), durationMs: 0 };
+  run.data.steps.push(step);
+  let answer;
+  try {
+    if (run.data.proposed || run.data.setup) throw new plans.PlanError('one_per_question');
+    if (stopReason(run)) throw new plans.PlanError('off');
+    run.data.setup = setup.open({ args: call.args, redactor: run.redactor, originals: wordsOf(run), actor: plans.admin(run.userId) });
+    step.state = 'ok';
+    step.label = { key: 'assistant.step.ask_setup' };
+    answer = setup.ACCEPTED;
+  } catch (e) {
+    const mine = e instanceof plans.PlanError;
+    if (!mine) logger.warn({ err: e && e.message }, 'assistant: setup card not opened');
+    step.state = 'refused';
+    answer = mine ? plans.refused(e) : prompt.REFUSED.failed;
+  }
+  emit(run, 'step', { step: { ...step } });
+  return { id: call.id, name: call.name, error: step.state !== 'ok', text: answer };
+}
+
 /** One tool call of the model → its result message. The server decides, the call only asks. */
 async function lookup(run, call) {
   if (call.name === plans.NAME && run.planTool) return propose(run, call);
   if (call.name === watching.orders.NAME && run.orderTool) return proposeOrder(run, call);
+  if (call.name === setup.NAME && run.setupTool) return openSetup(run, call);
   const started = Date.now();
   const tool = tools.TOOLS.get(call.name);
   // until the result is there: the plain name of the tool (assistant.step.* needs its values, the gateway or the section)
@@ -667,6 +694,14 @@ function fieldsOf(row) {
   return { state: row.state, errorCode: row.error_code, lookups: row.lookups, tainted: !!row.tainted, micro: row.cost_microcents, estimated: !!row.estimated, endedAt: row.ended_at };
 }
 
+/** The plan of a run: the model's proposal, or what came of its card. */
+function planOf(data) {
+  if (data.proposed) return data.proposed.id;
+  if (!data.setup || !data.setup.planId) return null;
+  const p = setup.latest(data.setup.planId);
+  return p ? p.id : data.setup.planId;
+}
+
 function runView(row0, back, lang) {
   const live = active.get(row0.id);
   const row = live ? row0 : settleInterrupted(row0);
@@ -677,7 +712,7 @@ function runView(row0, back, lang) {
     provider: row.provider, providerName: settings.NAMES[row.provider] || row.provider, model: row.model, effort: row.effort || null,
     lookups: f.lookups, changes: 0, maxSteps: MAX_STEPS, costCents: ai.chat.centsOf(f.micro), estimated: !!f.estimated,
     createdAt: new Date(row.created_at).toISOString(), endedAt: f.endedAt ? new Date(f.endedAt).toISOString() : null, error: errorView(f.errorCode, lang),
-    planId: data && data.proposed ? data.proposed.id : null, orderId: (data && data.ordered) || null,
+    planId: data ? planOf(data) : null, setup: data && data.setup ? { state: data.setup.state } : null, orderId: (data && data.ordered) || null,
   };
   // another server key: the entry stays in the list, its text cannot be read
   if (!data) return { ...base, question: '', context: null, steps: [], answer: null, findings: null, lastSeq: 0, retryOf: null, retriedBy: null, unreadable: true };

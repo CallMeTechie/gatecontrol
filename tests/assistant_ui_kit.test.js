@@ -310,7 +310,7 @@ describe('beside the page', () => {
 });
 
 describe('the scripts', () => {
-  const files = ['assistant.js', 'assistant-pick.js', 'assistant-kit.js', 'assistant-boot.js', 'assistant-plan.js', 'assistant-approvals.js', 'settings-assistant.js', 'assistant-watch.js', 'assistant-watch-page.js', 'settings-assistant-watch.js'];
+  const files = ['assistant.js', 'assistant-pick.js', 'assistant-kit.js', 'assistant-boot.js', 'assistant-plan.js', 'assistant-approvals.js', 'settings-assistant.js', 'assistant-watch.js', 'assistant-watch-page.js', 'settings-assistant-watch.js', 'assistant-setup.js'];
   it('build no HTML: text nodes and fixed elements only', () => {
     for (const f of files) assert.doesNotMatch(read('public', 'js', f).replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\//g, ''), /innerHTML|outerHTML|insertAdjacentHTML|document\.write|createContextualFragment/, f);
   });

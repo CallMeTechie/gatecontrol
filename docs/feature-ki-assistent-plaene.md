@@ -106,7 +106,7 @@ Alle Administratoren sehen dieselben Pläne. `conversationId` steht nur für die
 
 Der Server entscheidet je Anmeldesitzung und sagt es im Plan (`needsConfirm`):
 
-- **Dieselbe Sitzung**, in der der Plan angefragt wurde (Seitenleiste): Der Klick reicht.
+- **Dieselbe Sitzung**, in der der Plan angefragt wurde (Seitenleiste): Der Klick reicht. Ausnahme: Aktionen mit `confirm: "always"` (etwas Neues einrichten) brauchen die Bestätigung in jeder Sitzung; `confirm.approve` im Plan sagt es.
 - **Jede andere Sitzung** (Handy, zweiter Administrator, neue Anmeldung) und jede unbekannte: erst bestätigen. Das gilt für `approve`,
   auch für weitere Schritte, und für `undo`. Ein neu vorgelegter Plan (`renew`) behält die Sitzung der ursprünglichen Bitte, sonst ließe sich die Bestätigung damit umgehen.
 - `resume` braucht sie immer. `reject`, `stop` und `stop-all` brauchen sie nie.
@@ -226,6 +226,7 @@ Weg „Name eintippen und neu anmelden“.
 | `device_rename`, `gateway_rename` | `names` | niedrig | ja | Name | `peers.update` | Namensregeln des Portals, Name noch frei |
 | `dns_block`, `dns_allow` | `dns` | niedrig, erlauben mittel | ja, nur dieser Eintrag | dieser Eintrag im Profil (die Texte nennen die Seite, nicht die Zahl der Einträge: verglichen wird genau, was dasteht) | `homeDns.updateProfile` | ändert die **jetzige** Liste um genau einen Eintrag; nie ganze Endungen (`*.de`), nie GateControl selbst |
 | `route_on`, `route_off` | `routes` | mittel | ja | Domain, an/aus, Ziel mit Gerät und Port, aus dem Internet erreichbar, Zugriffsschutz (gilt auch vor der Rücknahme, denn die schaltet wieder ein) | `routes.setEnabled` | eindeutig ein oder aus; Lizenzgrenze; nie Portal, GateControl oder die benutzte Adresse; nie Routen von CON10ER |
+| `host_create` | `hosts` | niedrig | ja, nur was er selbst angelegt hat | Domain, Gateway, noch nicht vorhanden | `hosts.create` | nur aus einer Karte, nie über `propose_plan`; immer mit Bestätigung: `docs/feature-ki-assistent-einrichten.md` |
 | `cert_retry` | `routes` | niedrig | nein | Zustand und Ablauf | `tlsGuard.retryHost` | nur nach bestandener Vorprüfung, je Domain einmal am Tag, nie ein gesundes Zertifikat |
 | `zigbee_channel` | `zigbee` | mittel | bis 03:00 | Kanal, geplanter Wechsel | `zigbeeDiag.channelChangeLogged` | nur nachts um 03:00; wird erst nach 03:00 freigegeben, gilt der Plan als überholt (`changed`), denn er nennt den Zeitpunkt; Sperren (Hausalarm, Firmware) wie im Portal |
 
@@ -321,6 +322,11 @@ mit Nummer und Name, damit der Nachweis auch ein gelöschtes Konto übersteht. B
 
 Pläne kann auch der Server selbst vorlegen (`trigger: "watch"`, Feld `origin`), mit eigenen Grenzen und immer mit erneuter Bestätigung: `docs/feature-ki-assistent-beobachten.md`.
 `today.used` und `stats` zählen weiter nur die Pläne aus Gesprächen. Der Not-Aus stoppt zusätzlich Überwachung und Aufträge.
+
+## Seit „Neue Server einrichten“
+
+Aktion `host_create`, `confirm: { approve, undo }`, `can.recheck`, `steps[].open`, `steps[].link` und `POST /:id/recheck`: `docs/feature-ki-assistent-einrichten.md`. Eine Aktion mit `notes: true` schreibt über `env.note` sofort auf,
+was sie angelegt hat; ohne diese Notiz hat sie nichts angelegt, und es wird nichts zurückgenommen.
 
 ## Vorbereitet für Stufe 3 und 4
 

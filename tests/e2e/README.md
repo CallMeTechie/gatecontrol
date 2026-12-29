@@ -353,6 +353,11 @@ Neuladen die Adresse ohne Hash behalten (`tests/e2e_scenarios_navigation.test.js
 sie seitdem geändert hat (Hash-Wechsel, `pushState`/`replaceState` mit der
 aufrufenden Skriptzeile) — für die Info eines fehlgeschlagenen Schritts.
 
+`47-assistant-setup.js` (`assistantsetup`) läuft gegen den **echten** Serverteil des
+KI-Assistenten: `app-setup.js` startet die App mit einem erfundenen Anbieter, einem
+Gateway, das auf Wunsch Ports beantwortet, und einem Webserver, der jede
+Konfiguration annimmt.
+
 ## Was hier absichtlich nicht geprüft wird
 
 * **Beschriftungen.** Texte ändern sich (Strang W1 der Welle 2 arbeitet
