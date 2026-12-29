@@ -277,7 +277,8 @@ package `gatecontrol-agent`), redeems the code and shares SSH for one account. E
 * **Not root:** with `sudo` it loads itself again and continues there; without, it says so („su -“).
 * **Again and again:** a used or wrong code on a computer that is signed in ends with an error, the sign-in and the shares
   stay as they are. A new code signs it in anew (a new device; the old entry stays until somebody deletes it) and starts with
-  „Nur mit Code“ unless the line says `--open`. A computer of another GateControl is refused until `gatecontrol-agent unenroll`.
+  „Nur mit Code“ unless the line says `--open`. `--open` is repeated for about 15 seconds; if
+  GateControl does not confirm it the script says so and names the command (`share open` is never made up for later). A computer of another GateControl is refused until `gatecontrol-agent unenroll`.
 * **SSH:** a running SSH service is left as it is. Where none was running, it goes on only when nobody can sign in with a
   password: the script writes `/etc/ssh/sshd_config.d/01-gatecontrol.conf`, keeps the units masked (`--runtime`) while the
   package is installed, and then judges plain settings only: `sshd -T` must say no to passwords, no file sshd reads
