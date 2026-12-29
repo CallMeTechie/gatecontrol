@@ -260,7 +260,11 @@ function checkUndo(id, digest) {
   const steps = store.steps(id);
   if (p.state === 'open' || !steps.some(runner.canUndo)) throw new PlanApiError('undo_none');
   const other = runner.changedSince(steps);
-  if (other) throw new PlanApiError('undo_changed', { n: other.n });
+  if (other) {
+    const a = actions.get(other.action);
+    const domain = a && a.exposed ? a.exposed(other.params, other.applied) : null;
+    throw new PlanApiError('undo_changed', { n: other.n, ...(domain ? { message: text.make('assistant.plan.api.undo_open', { domain }) } : {}) });
+  }
   const run = store.running();
   if (run) throw new PlanApiError('other_running', { planId: run.id });
   return p;

@@ -11,12 +11,14 @@
 
 const { TIMES, poll, texts, ok, open, readable } = require('./common');
 const { PlanError } = require('../errors');
+const { make } = require('../text');
 const { getDb } = require('../../../../db/connection');
 const { validateEmail } = require('../../../../utils/validate');
 const webhosts = require('./webhosts');
 const routes = require('./routes');
 const place = require('./place');
 const login = require('./loginGate');
+const { hold } = require('../../../routeHold');
 
 const DNS_MS = 8000;
 const SESSION_MS = 86400000;
@@ -47,21 +49,33 @@ async function reachable(domain) {
 }
 
 async function setExternal(routeId, on) { await service().routes.bulkUpdate({ ids: [routeId], set: { external_enabled: on } }); }
-/** Closed, and seen to be: every way to it asks for an address of the VPN. */
-async function shut(routeId) {
-  if ((getDb().prepare('SELECT external_enabled AS e FROM routes WHERE id = ?').get(routeId) || {}).e) await setExternal(routeId, false);
+const notClosed = () => Object.assign(new PlanError('publish_not_closed'), { unsure: true });
+/**
+ * Closed, and seen to be: every way to it asks for an address of the VPN. opened: this step tried to open it — then only what
+ * the web server says it runs counts. It may have loaded although GateControl heard nothing, and a reload may not have
+ * happened at all without an error (syncToCaddy: false). Else publish_not_closed, and the login stays in front.
+ */
+async function shut(routeId, { opened = true } = {}) {
+  const stored = (getDb().prepare('SELECT external_enabled AS e FROM routes WHERE id = ?').get(routeId) || {}).e;
+  try {
+    if (stored) await setExternal(routeId, false);
+    // the stored state may say closed already while the web server runs the open one
+    if (opened && (await sync()) === false) throw notClosed();
+  } catch { throw notClosed(); }
   let live = null;
   try { live = await require('../../../caddyConfig').caddyApi('/config/'); } catch { live = null; }
-  if (live && live.apps && webhosts.gateOf(live, routeId) === 'open') throw new PlanError('publish_not_closed');
+  const read = !!(live && live.apps);
+  if (read ? webhosts.gateOf(live, routeId) === 'open' : opened) throw notClosed();
 }
 
 /**
  * The login, the look, and open. note(x): what was made, at once. mine(): is everything as this step left it? Asked in one
  * go with the write that opens.
  */
-async function guard(routeId, { email, env, note, mine }) {
+const guard = (routeId, x) => hold(routeId, (key) => guarded(routeId, { ...x, key }));
+async function guarded(routeId, { email, env, note, mine, key }) {
   if (email !== null) {
-    await service().auth.createOrUpdateAuth(routeId, { auth_type: 'email_code', two_factor_enabled: false, two_factor_method: null, email, session_max_age: SESSION_MS, app_login: false });
+    await service().auth.createOrUpdateAuth(routeId, { auth_type: 'email_code', two_factor_enabled: false, two_factor_method: null, email, session_max_age: SESSION_MS, app_login: false }, undefined, { hold: key });
     note({ login: true });
     await sync();
   }
@@ -73,12 +87,12 @@ async function guard(routeId, { email, env, note, mine }) {
   // from here to the write nothing waits
   env.may();
   if (JSON.stringify(mine()) !== JSON.stringify(before) || !login.stored(login.row(routeId), email)) throw new PlanError('changed');
-  await setExternal(routeId, true);
   note({ opened: true });
+  try { await setExternal(routeId, true); } catch (e) { await shut(routeId); throw e; }
   await stillHeld(routeId, email);
 }
 
-/** Open now: does the login hold? If not, it is closed again before anything else happens. */
+/** Open now: does the login hold? If not, it is closed again before anything else happens. Whoever calls holds the route. */
 async function stillHeld(routeId, email) {
   try { await login.check(routeId, { open: true, email }); } catch (e) { await shut(routeId); throw e; }
 }
@@ -91,8 +105,13 @@ async function verify(routeId, { target, lan, port }) {
 }
 /** „Erneut prüfen“ never opens anything; an address whose login does not hold any more is closed. */
 async function again(routeId, x) {
-  await stillHeld(routeId, x.email);
+  await hold(routeId, () => stillHeld(routeId, x.email));
   return verify(routeId, x);
+}
+/** Open right now with nothing in front? Then a refusal to take it back says so. → its name | null */
+function exposed(routeId) {
+  const x = routeId ? login.row(routeId) : null;
+  return x && x.r.enabled === 1 && x.r.external_enabled === 1 && !routes.read({ route: routeId }).guarded ? x.r.domain : null;
 }
 
 // ─── A new one ──────────────────────────────────
@@ -136,14 +155,22 @@ const create = {
     const h = webhosts.hostRow(p);
     if (!h || !applied || applied.host !== h.id) throw new PlanError('changed');
     const r = routeOfHost(h);
-    if (r) await shut(r.id);
-    await require('../../../hosts').remove(h.id);
+    const remove = () => require('../../../hosts').remove(h.id);
+    if (!r) return remove();
+    return hold(r.id, async () => { await shut(r.id, { opened: !!applied.opened }); await remove(); });
   },
+  exposed: (_p, applied) => exposed(applied && applied.route),
+  undone: () => make('assistant.plan.ok.publish_undone'),
 };
 
 // ─── One that is there ──────────────────────────
 
 const links = (id) => getDb().prepare("SELECT COUNT(*) AS n FROM route_auth_share_links WHERE route_id = ? AND revoked_at IS NULL AND datetime(expires_at) > datetime('now')").get(id).n;
+/** Sessions of the login that are valid now → { n, days: how long the longest still is } */
+function sessions(id) {
+  const r = getDb().prepare("SELECT COUNT(*) AS n, MAX(julianday(expires_at) - julianday('now')) AS d FROM route_auth_sessions WHERE route_id = ? AND two_factor_pending = 0 AND datetime(expires_at) > datetime('now')").get(id);
+  return { sessions: r.n, days: Math.max(1, Math.ceil(r.d || 0)) };
+}
 const others = (r) => (r.bundle_id ? getDb().prepare('SELECT COUNT(*) AS n FROM routes WHERE bundle_id = ? AND id <> ? AND enabled = 1').get(r.bundle_id, r.id).n : 0);
 
 /** The web address of this name as a person would mean it → route id; throws. */
@@ -185,12 +212,12 @@ const publish = {
     const x = may(p, env);
     await reachable(x.r.domain);
     const l = login.loginOf(x);
-    const v = { domain: x.r.domain, email: p.email || '', login: l ? { t: `assistant.plan.login.${l.auth_type}` } : '', n: links(p.route) };
-    const t = texts('host_publish', v, { warnings: [['publish', v], readable(x.r.domain), !l && 'publish_vpn_too', !l && 'publish_apps', v.n > 0 && ['publish_links', v], others(x.r) > 0 && 'publish_other'] });
-    if (l) { t.before = require('../text').make('assistant.plan.act.host_publish.before_kept', v); t.after = require('../text').make('assistant.plan.act.host_publish.after_kept', v); }
+    const v = { domain: x.r.domain, email: p.email || '', login: l ? { t: `assistant.plan.login.${l.auth_type}` } : '', n: links(p.route), ...sessions(p.route) };
+    const t = texts('host_publish', v, { warnings: [['publish', v], readable(x.r.domain), !l && 'publish_vpn_too', !l && 'publish_apps', v.n > 0 && ['publish_links', v], l && v.sessions > 0 && ['publish_sessions', v], others(x.r) > 0 && 'publish_other'] });
+    if (l) { t.before = make('assistant.plan.act.host_publish.before_kept', v); t.after = make('assistant.plan.act.host_publish.after_kept', v); }
     return { key: `route:${p.route}`, texts: t };
   },
-  read: ({ route }) => { const s = routes.read({ route }); return { ...s, login: keeps(route), names: login.row(route).names }; },
+  read: ({ route }) => { const s = routes.read({ route }); const x = login.row(route); return { ...s, login: keeps(route), names: x.names, session: x.login ? [x.login.app_login, x.login.session_max_age] : null }; },
   async apply(p, env) {
     const made = {};
     const note = (x) => env.note({ ...Object.assign(made, x) });
@@ -206,10 +233,14 @@ const publish = {
   link: (p) => { const x = login.row(p.route); return x ? `https://${x.r.domain}/` : null; },
   async undo(p, _before, applied) {
     if (!applied || applied.route !== p.route) throw new PlanError('changed');
-    await shut(p.route);
-    // only the one this step set, and only now that nobody from outside gets there
-    if (applied.login) { service().auth.deleteAuth(p.route); await sync(); }
+    await hold(p.route, async (key) => {
+      await shut(p.route, { opened: !!applied.opened });
+      // only the one this step set, and only now that nobody from outside gets there
+      if (applied.login) { service().auth.deleteAuth(p.route, undefined, { hold: key }); await sync(); }
+    });
   },
+  exposed: (p) => exposed(p.route),
+  undone: () => make('assistant.plan.ok.publish_undone'),
 };
 
 module.exports = [create, publish];

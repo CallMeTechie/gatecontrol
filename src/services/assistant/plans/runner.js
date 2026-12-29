@@ -142,6 +142,8 @@ async function runStep(plan, step) {
 
 /** A step did not work: what holds now, and back to what held before. */
 async function takeBack(plan, step, { action, error, as, env, applied, was, left }) {
+  // the action itself cannot say what holds: a person has to look, nothing more is touched
+  if (error.unsure) { store.setStep(plan.id, step.n, { left: null }); settle(plan, step, 'attention', { result: errText(error), code: error.code }); return 'attention'; }
   const now = markOf(action, step.params);
   const place = read(action, step.params);
   const since = store.steps(plan.id).find((s) => s.n === step.n).counted_at;

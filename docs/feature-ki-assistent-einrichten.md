@@ -326,10 +326,19 @@ Ablauf, jeder Punkt erst nach dem vorigen:
 3. Zertifikat abwarten (höchstens 2 Minuten). Ohne Zertifikat lässt sich der nächste Punkt nicht prüfen.
 4. **Prüfen, dass die Anmeldung greift** (siehe unten), solange die Adresse noch zu ist.
 5. Direkt vor dem Öffnen, ohne Warten dazwischen, noch einmal: Not-Aus, beide Bereiche, Assistent, Rolle, „Anhalten“, Eintrag und Anmeldung genau wie von diesem Schritt gesetzt.
-6. Öffnen (`routes.bulkUpdate`, `external_enabled: true`).
+6. Öffnen (`routes.bulkUpdate`, `external_enabled: true`). Kommt darauf ein Fehler, kann der Webserver trotzdem geladen haben: Dann wird sofort geschlossen (siehe „Geschlossen heißt gesehen“).
 7. Noch einmal prüfen, jetzt offen. Das gehört noch zum Schritt selbst. Greift die Anmeldung nicht: sofort schließen, Schritt gescheitert (`publish_open`).
 
 Scheitert etwas, wird alles zurückgenommen. Nach einem Absturz an irgendeiner Stelle ist die Adresse entweder noch zu oder hat ihre geprüfte Anmeldung; der Plan steht dann wie bisher auf „unterbrochen“ und lässt sich zurücknehmen.
+
+### Geschlossen heißt gesehen
+
+Hat ein Schritt zu öffnen versucht, gilt die Adresse erst dann als geschlossen, wenn der Webserver neu geladen hat **und** seine geladene Konfiguration gelesen wurde und auf jedem Weg eine Absenderadresse aus dem VPN verlangt. Ein Abgleich, der ohne Fehler nichts getan hat (`syncToCaddy` → `false`), zählt nicht.
+Sonst: `publish_not_closed`, der Schritt steht auf `attention`, der Plan auf `needs_attention`, und **die Anmeldung bleibt**. Entfernt werden Anmeldung oder Eintrag nur nach einem gesehenen Schließen.
+
+### Niemand sonst zur selben Zeit
+
+Solange ein Schritt an einer Route arbeitet (Anmeldung setzen bis zur zweiten Prüfung, Schließen, „Erneut prüfen“), lehnt GateControl Änderungen von Hand an dieser Route, ihrer Anmeldung und ihren Gastlinks ab: 409 `route_busy` (`services/routeHold.js`). Lesen geht weiter. Nur im Speicher; nach einem Neustart arbeitet kein Schritt mehr.
 
 ### Aktion `host_publish`
 
@@ -350,9 +359,10 @@ Geht nur, wenn (sonst `reason`):
 | öffentlicher Name, DNS, Mailversand, Lizenz | wie oben |
 
 - **Hat sie schon eine Anmeldung** (Code per E-Mail, E-Mail mit Passwort, Authenticator), bleibt genau diese. Das Feld E-Mail entfällt, der Plan nennt die Art. Geändert wird dann nur `external_enabled`.
-- **Hinweise im Plan:** Die Anmeldung gilt danach auch im VPN (`publish_vpn_too`), Apps ohne Browser kommen nicht mehr hinein (`publish_apps`), noch gültige Gastlinks gelten dann auch von außen (`publish_links`, mit Anzahl), weitere Einträge derselben Adresse bleiben, wie sie sind (`publish_other`).
+- **Hinweise im Plan:** Die Anmeldung gilt danach auch im VPN (`publish_vpn_too`), Apps ohne Browser kommen nicht mehr hinein (`publish_apps`), noch gültige Gastlinks gelten dann auch von außen (`publish_links`, mit Anzahl), ebenso schon bestehende Anmeldungen, wenn die Anmeldung bleibt (`publish_sessions`, mit Anzahl und längster Dauer), weitere Einträge derselben Adresse bleiben, wie sie sind (`publish_other`).
 - Ablauf: Punkte 2 bis 7 von oben. Verglichen vor dem Schritt und vor der Rücknahme: die ganze Route mit Anmeldung, Listen und Filtern als Prüfsumme (`guards()` aus `actions/routes.js`).
-- **Rücknahme:** schließen, prüfen, dass jeder Weg wieder eine Absenderadresse aus dem VPN verlangt, dann die Anmeldung entfernen, falls dieser Schritt sie gesetzt hat. Sitzungen und Codes der Anmeldung verfallen dabei.
+- **Rücknahme:** schließen, prüfen, dass jeder Weg wieder eine Absenderadresse aus dem VPN verlangt, dann die Anmeldung entfernen, falls dieser Schritt sie gesetzt hat. Sitzungen und Codes der Anmeldung verfallen dabei. Schon offene Verbindungen (WebSocket) laufen weiter, bis der Webserver sie beendet (`GC_CADDY_STREAM_CLOSE_DELAY`, Vorgabe 1 Stunde); Plan und Bericht sagen das.
+- **Seitdem geändert:** 409 `undo_changed` wie bei jedem Plan, auch bei geändertem `app_login` oder geänderter Sitzungsdauer. Steht die Adresse dabei gerade ohne Anmeldung offen, sagt die Meldung genau das und nennt den Weg zum Schließen.
 
 ### Wann die Anmeldung „greift“
 
@@ -369,7 +379,7 @@ Beides muss stimmen, beim ersten Mal vor dem Öffnen und noch einmal danach:
 
 „Zur Anmeldung geschickt“ ist genau 302 nach `/route-auth/login?route=<Name>`. Geprüft wird je Name (Hauptname, mitbediente Aliasnamen) die Startseite, ein tiefer Pfad und eine andere Methode (`POST`). Jede andere Antwort, auch keine, ist ein Nein. Vom Inhalt der Antwort wird nichts gespeichert.
 
-**Zusätzlich** steht in der Datenbank genau die Anmeldung, die der Plan nennt, und die Route ist die einzige eingeschaltete mit diesem Namen: `/route-auth/verify` sucht sie über den Namen und lässt ohne Fund durch.
+**Zusätzlich** steht in der Datenbank genau die Anmeldung, die der Plan nennt, und die Route ist die einzige eingeschaltete mit diesem Namen: `/route-auth/verify` sucht sie über den Namen.
 
 Einen Aufruf wirklich von außen kann der Server nicht machen; das sagt der Bericht. „Bestätigt“ heißt: Zertifikat gültig, Port antwortet, ohne Anmeldung kommt niemand hinein. Ob der Code im Postfach ankommt, prüft er nicht und rät zu einem Versuch.
 

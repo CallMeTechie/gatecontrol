@@ -68,6 +68,7 @@ router.use('/gateway-ssh', require('./gatewaySsh').keyRouter);
 router.use('/edge', require('./edge'));
 router.use('/egress-routes', require('./egressRoutes'));
 router.use('/tags', require('./tags'));
+router.use('/routes/:id', require('../../services/routeHold').guard);
 router.use('/routes/:id/auth', require('./routeAuth'));
 router.use('/routes/:id/share-links', require('./shareLinks'));
 router.use('/routes/:id/access-rules', require('./accessRules')('route'));
