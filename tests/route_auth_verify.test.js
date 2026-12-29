@@ -36,7 +36,11 @@ const route = (domain, x = {}) => {
 const FILTER = { ip_filter_enabled: 1, ip_filter_mode: 'whitelist', ip_filter_rules: ONLY };
 const login = (id, x = {}) => auth.createOrUpdateAuth(id, { auth_type: 'email_code', email: 'kim@example.com', ...x });
 /** The names the web server asks about after a reload now. */
-const asked = () => { const out = new Set(); JSON.stringify(caddy.buildCaddyConfig(), (k, v) => { if (v && v['X-Route-Domain']) out.add(v['X-Route-Domain'][0]); return v; }); return [...out]; };
+const collect = (key) => { const out = new Set(); JSON.stringify(caddy.buildCaddyConfig(), (k, v) => { if (k === key) [].concat(v).forEach((x) => out.add(x)); return v; }); return [...out].sort(); };
+const asked = () => collect('X-Route-Domain');
+/** Every name and every target the web server serves then. */
+const names = () => collect('host');
+const targets = () => collect('dial');
 const verify = async (name, { ip = INSIDE, sid } = {}) => { const q = supertest(app).get('/route-auth/verify').set('X-Route-Domain', name).set('X-Forwarded-For', ip); if (sid) q.set('Cookie', `gc.route.sid=${sid}`); return (await q).status; };
 const session = (id, who = 'kim@example.com') => auth.createSession(id, who, INSIDE, 3600000, false).id;
 const api = (method, url, body) => agent[method](url).set('X-CSRF-Token', getCsrf()).send(body);
@@ -70,7 +74,7 @@ describe('every kind of route that asks: whom it lets in stays the same', () => 
     for (const [d, x] of [['a.example.com', {}], ['b.example.com', FILTER]]) {
       const id = route(d, x);
       await login(id);
-      assert.ok(asked().includes(d));
+      assert.deepEqual(asked().filter((x) => x === d), [d]);
       assert.deepEqual([await verify(d), await verify(d, { sid: session(id) })], [401, 200], d);
       assert.equal(await verify(d, { sid: 'x'.repeat(64) }), 401);
     }
@@ -91,19 +95,19 @@ describe('every kind of route that asks: whom it lets in stays the same', () => 
     await login(id, { app_login: true });
     assert.equal(await verify('a.example.com', { sid: session(id, `app:user:${uid}`) }), 200);
     route('b.example.com', { acl_enabled: 1, user_ids: JSON.stringify([uid]) });
-    assert.ok(!asked().includes('b.example.com'));
+    assert.deepEqual(asked(), ['a.example.com']);
   });
   it('further names of a host: the question always names the first one', async () => {
     const hid = Number(db.prepare("INSERT INTO service_bundles (name, domain, aliases, alias_mode) VALUES ('x', 'a.example.com', '[\"zwei\"]', 'serve')").run().lastInsertRowid);
     route('a.example.com', { ...FILTER, bundle_id: hid });
-    assert.ok(JSON.stringify(caddy.buildCaddyConfig()).includes('zwei.a.example.com'));
+    assert.deepEqual(names().filter((x) => x === 'zwei.a.example.com'), ['zwei.a.example.com']);
     assert.deepEqual(asked(), ['a.example.com']);
     assert.equal(await verify('a.example.com'), 200);
   });
   it('a wildcard and capital letters: the question carries the name as it is stored', async () => {
     for (const d of ['*.example.com', 'Gross.Example.com']) {
       const id = route(d, FILTER);
-      assert.ok(asked().includes(d), d);
+      assert.deepEqual(asked().filter((x) => x === d), [d]);
       assert.equal(await verify(d), 200, d);
       await login(id);
       assert.deepEqual([await verify(d), await verify(d, { sid: session(id) })], [401, 200], d);
@@ -155,7 +159,7 @@ describe('the web server still asks, the database has moved on: nobody gets in',
     await api('delete', `/api/v1/routes/${id}/auth`).expect(200);
     assert.equal(await verify('a.example.com'), 401);
     assert.deepEqual(asked(), [], 'after the reload nobody is asked any more');
-    assert.ok(JSON.stringify(caddy.buildCaddyConfig()).includes('10.8.0.9:80'), 'and the address is served');
+    assert.deepEqual([names().filter((x) => x === 'a.example.com'), targets().filter((x) => x === '10.8.0.9:80')], [['a.example.com'], ['10.8.0.9:80']], 'and the address is served');
   });
   it('the login taken away, the IP filter stays', async () => {
     const id = await known(FILTER);
