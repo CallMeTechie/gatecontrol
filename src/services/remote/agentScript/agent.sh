@@ -108,6 +108,8 @@ through_sudo() {
   have sudo || die 'Dafür braucht es root. Melde dich mit „su -“ als root an und füge die Zeile noch einmal ein.' \
     'This needs root. Become root with "su -" and paste the line again.'
   step 'Weiter mit sudo (es fragt vielleicht nach deinem Passwort)' 'Continuing with sudo (it may ask for your password)'
+  sudo true || die 'Dein Konto darf hier kein sudo. Melde dich mit „su -“ als root an und füge die Zeile noch einmal ein.' \
+    'Your account may not use sudo here. Become root with "su -" and paste the line again.'
   fetch "$server/agent.sh" "$tmp/agent.sh" || die "GateControl ist nicht erreichbar: $server" "GateControl cannot be reached: $server"
   set -- --code-stdin
   [ -z "$user" ] || set -- "$@" --user "$user"

@@ -162,6 +162,11 @@ expect 'ist schon angemeldet'; expect 'Fertig'
 [ "$(keys_of gcwartung | grep -c gatecontrol-agent)" = 1 ] || fail 'the key line is there twice'
 
 if sh_box 'command -v sudo' >/dev/null; then
+  say 'not root, sudo is there but not allowed'
+  sh_box 'id gast >/dev/null 2>&1 || useradd --create-home gast'
+  ! paste gast "$script" 2222-2222-2222-2222 --user kim || fail 'without the right to sudo succeeded'
+  expect 'darf hier kein sudo'
+  code_left 2222-2222-2222-2222 || fail 'the code was used'
   say 'a new code, an existing account, without being root (sudo)'
   paste kim "$script" 2222-2222-2222-2222 --user kim || fail 'the run through sudo failed'
   expect 'hat Administratorrechte'
