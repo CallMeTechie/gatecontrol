@@ -730,7 +730,7 @@ describe('enrollment: device codes of the Linux agent, followed by a ticket', ()
       const r = await rcall('enrollment.installer', { code, account: 'kim', name: 'nas keller', open: true });
       assert.equal(r.ok, true, JSON.stringify(r));
       assert.equal(r.result.url, 'https://gate.example.test/agent.sh');
-      assert.equal(r.result.wget, `wget -qO- https://gate.example.test/agent.sh | sh -s -- ${code} --user kim --name 'nas keller' --open`);
+      assert.equal(r.result.wget, `wget -qO- https://gate.example.test/agent.sh | GC_CODE=${code} sh -s -- --user kim --name 'nas keller' --open`);
       assert.equal((await rcall('enrollment.installer', { code, account: 'root' })).code, 'ERR_INVALID');
       assert.equal((await rcall('enrollment.installer', { code: 'x' })).code, 'ERR_INVALID');
     } finally { config.app.baseUrl = was; }
