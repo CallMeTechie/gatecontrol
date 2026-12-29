@@ -28,7 +28,8 @@ stays_off() { # <what>
   in_box test ! -e /etc/ssh/sshd_config.d/01-gatecontrol.conf || fail "$1: the settings file stayed"
   ! password_works || fail "$1: a sign-in with a password works"
 }
-switch_off() { sh_box 'for u in ssh.socket ssh.service sshd.socket sshd.service; do systemctl disable --now $u; done; rm -f /etc/ssh/sshd_config.d/01-gatecontrol.conf' >/dev/null 2>&1 || true; }
+# (reset-failed: systemd counts the many starts of this test, on Fedora five in ten seconds are too many)
+switch_off() { sh_box 'for u in ssh.socket ssh.service sshd.socket sshd.service; do systemctl disable --now $u; systemctl reset-failed $u; done; rm -f /etc/ssh/sshd_config.d/01-gatecontrol.conf' >/dev/null 2>&1 || true; }
 
 sh_box 'echo kim:beispiel | chpasswd; useradd --create-home gast; ssh-keygen -A' >/dev/null
 switch_off
