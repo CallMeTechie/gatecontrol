@@ -2,7 +2,7 @@
 
 // The set-up script of the Linux agent and the one line that runs it:
 //
-//   wget -qO- https://<GC_BASE_URL>/agent.sh | sh -s -- <code> [options]
+//   wget -qO- https://<GC_BASE_URL>/agent.sh | GC_CODE=<code> sh -s -- [options]
 //
 //   script()                                                        → { body, etag } | null
 //   installer({ code, account?, name?, ssh?, tmux?, desktop?, open? }) → { url, wget, curl } | null
@@ -15,7 +15,8 @@
 // does not install. The pin is raised with scripts/bump-linux-agent.js after a release of the agent.
 //
 // installer() is the one place that builds the line: gc.remote.enrollment.installer (plugin „Fernzugriff“) and the
-// core itself. The code is only ever an argument of the line, never part of the address (access logs).
+// core itself. The code stands in front of `sh` as a variable of its environment: not part of the address (access logs) and
+// not an argument (every account of the computer can read those of all programs, /proc/<pid>/cmdline).
 
 const crypto = require('node:crypto');
 const fs = require('node:fs');
@@ -66,7 +67,7 @@ function installer(a) {
   const o = origin();
   if (!o) return null;
   if (typeof x.code !== 'string' || !CODE_RE.test(x.code)) throw new InstallerError('code: XXXX-XXXX-XXXX-XXXX');
-  const args = [x.code];
+  const args = [];
   const ssh = x.ssh !== false;
   if (!ssh && x.desktop !== true) throw new InstallerError('ssh or desktop');
   if (ssh && x.account != null && x.account !== DEFAULT_ACCOUNT) {
@@ -83,7 +84,7 @@ function installer(a) {
   if (x.desktop === true) args.push('--desktop');
   if (x.open === true) args.push('--open');
   const url = o + '/agent.sh';
-  const run = ' | sh -s -- ' + args.join(' ');
+  const run = [' | GC_CODE=' + x.code + ' sh -s --', ...args].join(' ');
   return { url, wget: 'wget -qO- ' + url + run, curl: 'curl -fsSL ' + url + run };
 }
 

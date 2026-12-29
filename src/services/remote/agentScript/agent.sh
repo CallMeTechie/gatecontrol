@@ -1,14 +1,15 @@
 #!/bin/sh
 # GateControl: connects this Linux computer to remote access ("Fernzugriff") with one line:
 #
-#   wget -qO- https://<your GateControl>/agent.sh | sh -s -- <code>
+#   wget -qO- https://<your GateControl>/agent.sh | GC_CODE=<code> sh -s --
 #
 # What it does, in this order:
 #   1. checks the system (nothing is changed until all checks passed)
 #   2. downloads the package gatecontrol-agent and verifies it: "sums" below is the SHA-256 of the
 #      release's SHA256SUMS, SHA256SUMS names the package. Both values are part of GateControl, so
 #      a package exchanged at the download place is refused.
-#   3. installs what is missing: nftables, openssh-server, tmux, gatecontrol-agent
+#   3. installs what is missing: nftables, openssh-server, tmux, gatecontrol-agent. Where SSH was off it goes on only when
+#      nobody can sign in with a password, and off again when signing in at GateControl does not work
 #   4. redeems the code and shares SSH for one account (default: gcwartung, no password, no sudo)
 # It never shares root, never changes the default route or DNS, and stops at the first error.
 #
@@ -16,12 +17,17 @@
 #          --name NAME      name of the device (default: the host name)
 #          --no-tmux  --no-ssh  --desktop  --open (permitted people connect without a code)
 #          --code-stdin     read the code from standard input
-# Without a code it asks for one. Run it again at any time, with the same or a new code.
+# The code is no argument, because every account of a computer can read the arguments of all programs. Without a code it
+# asks for one. Run it again at any time with a new code.
 #
 # The braces make the shell read the whole file before it runs anything: a download that breaks
 # off is a syntax error, never half a set-up.
 {
 set -eu
+# the code first, and out of the environment before any other program starts
+unset code
+code=${GC_CODE:-}
+unset GC_CODE
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
 
@@ -40,8 +46,8 @@ t() { if [ "$lang" = de ]; then printf '%s\n' "$1"; else printf '%s\n' "$2"; fi;
 step() { printf '==> '; t "$@"; }
 warn() { t "Hinweis: $1" "Note: $2" >&2; }
 die() { t "Abgebrochen: $1" "Stopped: $2" >&2; exit 1; }
-usage() { die 'Aufruf: sh -s -- <code> [--user KONTO] [--name NAME] [--no-tmux] [--no-ssh] [--desktop] [--open]' \
-  'Usage: sh -s -- <code> [--user ACCOUNT] [--name NAME] [--no-tmux] [--no-ssh] [--desktop] [--open]'; }
+usage() { die 'Aufruf: GC_CODE=<code> sh -s -- [--user KONTO] [--name NAME] [--no-tmux] [--no-ssh] [--desktop] [--open]' \
+  'Usage: GC_CODE=<code> sh -s -- [--user ACCOUNT] [--name NAME] [--no-tmux] [--no-ssh] [--desktop] [--open]'; }
 have() { command -v "$1" >/dev/null 2>&1; }
 
 # fetch <https url> <file>
@@ -62,7 +68,7 @@ quiet() {
 at_least() { [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -n 1)" = "$2" ]; }
 
 read_arguments() {
-  code='' user='' name='' ssh=yes tmux=yes desktop='' open='' code_stdin=''
+  user='' name='' ssh=yes tmux=yes desktop='' open='' code_stdin=''
   while [ $# -gt 0 ]; do
     case $1 in
       --user) [ $# -gt 1 ] || usage; user=$2; [ -n "$user" ] || usage; shift ;;
@@ -72,8 +78,7 @@ read_arguments() {
       --desktop) desktop=yes ;;
       --open) open=yes ;;
       --code-stdin) code_stdin=yes ;;
-      -*) usage ;;
-      *) [ -z "$code" ] || usage; code=$1 ;;
+      *) usage ;;
     esac
     shift
   done
@@ -97,7 +102,8 @@ read_arguments() {
       die 'Ungültiger Kontoname (klein, a–z, 0–9, _ und -).' 'Invalid account name (lower case, a–z, 0–9, _ and -).' ;;
   esac
   [ "${#user}" -le 32 ] || die 'Der Kontoname ist zu lang.' 'The account name is too long.'
-  if [ "${#name}" -gt 200 ] || [ "$(printf '%s' "$name" | tr -d '[:cntrl:]')" != "$name" ]; then
+  # (100 characters; dash counts bytes, up to four each)
+  if [ "${#name}" -gt 400 ] || [ "$(printf '%s' "$name" | tr -d '[:cntrl:]')" != "$name" ]; then
     die 'Ungültiger Gerätename.' 'Invalid device name.'
   fi
 }
@@ -170,13 +176,16 @@ check_system() {
     fi
     if id -u "${user:-gcwartung}" >/dev/null 2>&1; then
       [ "$(id -u "${user:-gcwartung}")" -ne 0 ] || die 'Dieses Konto ist root und kann nicht freigegeben werden.' 'This account is root and cannot be shared.'
-      case " $(id -nG "${user:-gcwartung}") " in
-        *' sudo '* | *' wheel '* | *' docker '*) warn "Das Konto ${user:-gcwartung} hat Administratorrechte. Sie gelten auch im Fernzugriff." \
+      case " $(id -nG "${user:-gcwartung}") $(sudo_rights "${user:-gcwartung}") " in
+        *' sudo '* | *' wheel '* | *' admin '* | *' docker '* | *' lxd '* | *' incus'* | *' libvirt '* | *' disk '* | *' shadow '* | *' root '*) warn "Das Konto ${user:-gcwartung} hat Administratorrechte. Sie gelten auch im Fernzugriff." \
           "The account ${user:-gcwartung} has administrator rights. They apply in remote access too." ;;
       esac
     fi
   fi
 }
+
+# "sudo" when a rule of sudoers gives the account anything
+sudo_rights() { ! have sudo || ! LC_ALL=C sudo -n -l -U "$1" 2>/dev/null </dev/null | grep -q ' may run ' || echo sudo; }
 
 wireguard_works() {
   if have ip; then
@@ -213,20 +222,85 @@ install_packages() { # <package …>
 
 ssh_runs() { systemctl is-active --quiet ssh.service ssh.socket sshd.service sshd.socket; }
 
-# (Ubuntu starts sshd on the first connection: its run directory may not exist yet. OpenSSH 10 writes "Port 22".)
-sshd_settings() { [ -d /run/sshd ] || mkdir -m 755 /run/sshd; sshd -T 2>/dev/null | tr '[:upper:]' '[:lower:]'; }
+ssh_units='ssh.socket ssh.service sshd.socket sshd.service'
+
+sshd_settings() { # [-C <connection>]
+  # (Ubuntu starts sshd on the first connection: its run directory may not exist yet. OpenSSH 10 writes "Port 22".)
+  [ -d /run/sshd ] || mkdir -m 755 /run/sshd
+  settings=$(sshd -T "$@" 2>/dev/null) && printf '%s\n' "$settings" | tr '[:upper:]' '[:lower:]'
+}
+
+# ssh_files_with <pattern>: the settings of sshd with this pattern, everywhere below /etc/ssh but those of the client
+ssh_files_with() { grep -RliE --exclude=ssh_config --exclude-dir=ssh_config.d "$1" /etc/ssh; }
+
+# Does sshd refuse passwords for everybody? Asked for every account of this computer; rules for a certain address or group
+# cannot be asked for all, so together with any "yes" for passwords they count as a no. In doubt: no.
+ssh_keys_only() {
+  yes='^[[:space:]]*(password|kbdinteractive|challengeresponse|keyboardinteractive)authentication[[:space:]=]+"?yes'
+  for who in $(getent passwd | cut -d: -f1 | head -n 300) "${user:-gcwartung}"; do
+    got=$(sshd_settings -C "user=$who,host=example.test,addr=203.0.113.7,laddr=203.0.113.1,lport=22") || return 1
+    ! printf '%s\n' "$got" | grep -qE "$yes" || return 1
+  done
+  [ -z "$(ssh_files_with '^[[:space:]]*match[[:space:]]')" ] || [ -z "$(ssh_files_with "$yes")" ] || return 1
+  # settings from elsewhere: other files, the command line of the service
+  for word in $(grep -RhiE --exclude=ssh_config --exclude-dir=ssh_config.d '^[[:space:]]*include[[:space:]=]' /etc/ssh | tr '="*\t' ' -- '); do
+    case $word in *..*) return 1 ;; /etc/ssh/*) ;; /*) return 1 ;; esac
+  done
+  ! grep -qsE '^[[:space:]]*(SSHD_OPTS|OPTIONS)=.*-' /etc/default/ssh /etc/sysconfig/sshd || return 1
+  ! grep -qs '^[[:space:]]*ExecStart' /etc/systemd/system/ssh.service.d/* /etc/systemd/system/sshd.service.d/*
+}
+
+# Nobody could sign in over SSH so far. Until it was checked the service must not start either (the package starts it),
+# and until the computer is signed in everything is taken back at the end (cleanup).
+hold_ssh() {
+  undo_ssh=yes made_dropin='' ssh_before=''
+  for unit in $ssh_units; do
+    if systemctl is-enabled --quiet "$unit" 2>/dev/null; then ssh_before="$ssh_before $unit"; fi
+  done
+  # shellcheck disable=SC2086 # a list
+  systemctl mask --runtime $ssh_units >/dev/null 2>&1 || true
+  if [ ! -e "$sshd_dropin" ]; then
+    [ -d "${sshd_dropin%/*}" ] || (umask 022 && mkdir -p "${sshd_dropin%/*}")
+    printf '%s\n' '# GateControl (agent.sh): SSH was not running before. Keys only, no passwords.' \
+      'PasswordAuthentication no' 'KbdInteractiveAuthentication no' >"$sshd_dropin"
+    chmod 644 "$sshd_dropin" # whatever the umask of this shell is
+    made_dropin=yes
+  fi
+}
+
+release_ssh() {
+  # shellcheck disable=SC2086 # a list
+  systemctl unmask --runtime $ssh_units >/dev/null 2>&1 || true
+}
+
+start_ssh() {
+  quiet ssh-keygen -A || true
+  if ! ssh_keys_only; then
+    die 'SSH ist auf diesem Rechner aus und bleibt aus. Seine Einstellungen könnten Anmeldungen mit Passwort erlauben. Sieh unter /etc/ssh nach „PasswordAuthentication yes“, „KbdInteractiveAuthentication yes“ und „Match“ und ob „Include /etc/ssh/sshd_config.d/*.conf“ am Anfang von sshd_config steht. Oder schalte SSH bewusst selbst ein. Danach die Zeile noch einmal einfügen, der Code gilt noch.' \
+      'SSH is off on this computer and stays off. Its settings might allow signing in with a password. Look below /etc/ssh for "PasswordAuthentication yes", "KbdInteractiveAuthentication yes" and "Match", and whether "Include /etc/ssh/sshd_config.d/*.conf" is at the top of sshd_config. Or switch SSH on yourself on purpose. Then paste the line again, the code is still good.'
+  fi
+  release_ssh
+  if systemctl is-enabled --quiet ssh.socket 2>/dev/null; then unit=ssh.socket; elif [ "$family" = deb ]; then unit=ssh.service; else unit=sshd.service; fi
+  quiet systemctl enable --now "$unit" || die 'Der SSH-Dienst startet nicht (systemctl status ssh).' 'The SSH service does not start (systemctl status sshd).'
+  warn "SSH lief bisher nicht und ist jetzt an, nur mit Schlüssel. Passwörter bleiben aus ($sshd_dropin)." \
+    "SSH was not running and is on now, with keys only. Passwords stay off ($sshd_dropin)."
+}
+
+# shellcheck disable=SC2317 # called by the trap
+cleanup() {
+  if [ -n "$undo_ssh" ]; then
+    release_ssh
+    for unit in $ssh_units; do
+      case " $ssh_before " in *" $unit "*) systemctl stop "$unit" ;; *) systemctl disable --now "$unit" ;; esac >/dev/null 2>&1 || true
+    done
+    [ -z "$made_dropin" ] || rm -f "$sshd_dropin"
+  fi
+  rm -rf "$tmp"
+}
 
 install_missing() {
   fresh_ssh=''
-  if [ -n "$ssh" ] && ! ssh_runs; then
-    # nobody could sign in over SSH so far: open it for keys only, never for passwords
-    fresh_ssh=yes
-    if [ ! -e "$sshd_dropin" ]; then
-      mkdir -p "${sshd_dropin%/*}"
-      printf '%s\n' '# GateControl (agent.sh): SSH was not running before. Keys only, no passwords.' \
-        'PasswordAuthentication no' 'KbdInteractiveAuthentication no' >"$sshd_dropin"
-    fi
-  fi
+  if [ -n "$ssh" ] && ! ssh_runs; then fresh_ssh=yes; hold_ssh; fi
   set --
   have nft || set -- "$@" nftables
   if [ -n "$ssh" ]; then
@@ -243,14 +317,7 @@ install_missing() {
     install_packages "$package"
   fi
   if [ -n "$fresh_ssh" ]; then
-    if [ "$family" = deb ]; then unit=ssh; else unit=sshd; fi
-    ssh_runs || quiet systemctl enable --now "$unit" || die 'Der SSH-Dienst startet nicht (systemctl status ssh).' 'The SSH service does not start (systemctl status sshd).'
-    if sshd_settings | grep -qx 'passwordauthentication no'; then
-      warn "SSH lief bisher nicht und ist jetzt an, nur mit Schlüssel. Passwörter bleiben aus ($sshd_dropin)." \
-        "SSH was not running and is on now, with keys only. Passwords stay off ($sshd_dropin)."
-    else
-      warn 'SSH lief bisher nicht und ist jetzt an, auch mit Passwort.' 'SSH was not running and is on now, also with passwords.'
-    fi
+    start_ssh
   elif [ -n "$ssh" ] && sshd_settings | grep -q '^port ' && ! sshd_settings | grep -qx 'port 22'; then
     warn 'SSH lauscht hier nicht auf Port 22. GateControl verbindet sich aber mit Port 22.' 'SSH does not listen on port 22 here, but GateControl connects to port 22.'
   fi
@@ -269,11 +336,12 @@ enroll() {
   if [ "$rc" -eq 0 ]; then
     renewed=$known
     [ -z "$known" ] || warn 'Der Rechner war schon angemeldet. Den alten Eintrag kannst du in GateControl löschen.' 'The computer was signed in before. You can delete the old entry in GateControl.'
-  elif [ "$rc" -eq 2 ] && [ -n "$known" ]; then
-    warn 'Der Rechner ist schon angemeldet und bleibt es. Ich mache mit der Freigabe weiter.' 'The computer is signed in already and stays so. Continuing with the share.'
+  elif [ -n "$known" ]; then
+    die 'Der neue Code wurde nicht angenommen. Der Rechner bleibt angemeldet wie bisher, Anmeldung und Freigaben sind unverändert.' 'The new code was not accepted. The computer stays signed in as before, the sign-in and the shares are unchanged.'
   else
     die 'Die Anmeldung hat nicht geklappt. Erzeuge in GateControl einen neuen Code und füge die neue Zeile ein.' 'Signing in did not work. Create a new code in GateControl and paste the new line.'
   fi
+  undo_ssh='' code=''
 }
 
 # share <arguments of gatecontrol-agent share>: the service needs a moment after its start
@@ -297,7 +365,7 @@ share_all() {
     fi
     step "Gebe SSH für $user frei" "Sharing SSH for $user"
     if [ -n "$tmux" ]; then share ssh --as "$user"; else share ssh --as "$user" --tmux=false; fi ||
-      die 'Der Rechner ist angemeldet, aber SSH ist noch nicht freigegeben. Füge die Zeile später noch einmal ein.' 'The computer is signed in, but SSH is not shared yet. Paste the line again later.'
+      die "Der Rechner ist angemeldet, aber SSH ist noch nicht freigegeben. Versuche es später als root mit: gatecontrol-agent share ssh --as $user" "The computer is signed in, but SSH is not shared yet. Try again later as root with: gatecontrol-agent share ssh --as $user"
   fi
   if [ -n "$desktop" ]; then
     step 'Gebe den Desktop frei' 'Sharing the desktop'
@@ -307,7 +375,7 @@ share_all() {
     share open || warn 'Verbindungen brauchen vorerst einen Code von diesem Rechner.' 'Connections need a code from this computer for now.'
   elif [ -n "$renewed" ]; then
     # signed in anew without --open: an older "without a code" does not live on
-    share code || die 'Der Rechner ist angemeldet, verlangt aber vielleicht keinen Code. Füge die Zeile noch einmal ein.' 'The computer is signed in, but may not ask for a code. Paste the line again.'
+    share code || die 'Der Rechner ist angemeldet, verlangt aber vielleicht keinen Code. Rufe als root auf: gatecontrol-agent share code' 'The computer is signed in, but may not ask for a code. Run as root: gatecontrol-agent share code'
   fi
   if [ -r /etc/ufw/ufw.conf ] && grep -q '^ENABLED=yes' /etc/ufw/ufw.conf; then
     warn 'Die Firewall ufw ist an. Falls keine Verbindung zustande kommt: ufw allow in on wg-gc' 'The firewall ufw is on. If no connection comes about: ufw allow in on wg-gc'
@@ -315,8 +383,9 @@ share_all() {
 }
 
 main() {
+  undo_ssh=''
   tmp=$(mktemp -d)
-  trap 'rm -rf "$tmp"' EXIT
+  trap cleanup EXIT
   trap 'exit 130' HUP INT TERM
   read_arguments "$@"
   if [ "$(id -u)" -ne 0 ]; then through_sudo; return; fi

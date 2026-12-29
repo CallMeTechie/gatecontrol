@@ -10,89 +10,14 @@
 #   GC_TEST_MIRROR=1   fetch the release from the stand-in in the good cases too (no GitHub inside the container)
 #   GC_TEST_NO_WG=1    a kernel without WireGuard: `ip link add type wireguard` is faked, the interface not checked
 # shellcheck disable=SC2016,SC2086  # texts for the shell in the container; lists of arguments
-set -euo pipefail # after a pipe: grep >/dev/null, never grep -q (it closes the pipe early, a failure for pipefail)
-base=$1; shift
-packages="$*"
-here=$(cd "$(dirname "$0")" && pwd)
-root=$(cd "$here/../.." && pwd)
-work=$(mktemp -d)
-box="gc-agent-script-$$"
-mock=''
-script=agent.sh; [ -z "${GC_TEST_MIRROR:-}" ] || script=mirror.sh
-
-finish() {
-  rc=$?
-  if [ "$rc" -ne 0 ]; then
-    echo "--- FAILED ($base, $packages) ---"
-    tail -n 40 "$work/out" 2>/dev/null || true
-    docker exec "$box" journalctl --no-pager -n 40 -u gatecontrol-agent -u gatecontrol-agent-ssh -u ssh -u sshd 2>/dev/null || true
-    tail -n 20 "$work/mock.log" 2>/dev/null || true
-  fi
-  docker rm -f "$box" >/dev/null 2>&1 || true
-  [ -z "$mock" ] || kill "$mock" 2>/dev/null || true
-  rm -rf "$work"
-  exit "$rc"
-}
-trap finish EXIT
-
-say() { printf '\n### %s\n' "$*"; }
-fail() { echo "FAIL: $*" >&2; exit 1; }
-in_box() { docker exec "$box" "$@"; }
-sh_box() { docker exec "$box" sh -c "$1"; }
-
-# ── the certificate, the release, the stand-in ──
-openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj '/CN=gate.example.test' -addext 'subjectAltName=DNS:gate.example.test' \
-  -keyout "$work/key.pem" -out "$work/cert.pem" 2>/dev/null
-version=$(sed -n "s/^version='\(.*\)'$/\1/p" "$root/src/services/remote/agentScript/agent.sh")
-mkdir "$work/release" "$work/build"
-for f in SHA256SUMS gatecontrol-agent_amd64.deb gatecontrol-agent_x86_64.rpm gatecontrol-agent_x86_64.pkg.tar.zst; do
-  curl -fsSL --retry 3 -o "$work/release/$f" "https://github.com/CallMeTechie/gatecontrol-linux-agent/releases/download/v$version/$f"
-done
-port=$((20000 + RANDOM % 20000))
-export NODE_ENV=test GC_BASE_URL="https://gate.example.test:$port"
-node "$here/mock.js" "$work/key.pem" "$work/cert.pem" "$work/release" >"$work/mock.log" 2>&1 &
-mock=$!
-for _ in $(seq 50); do grep -q 'mock ready' "$work/mock.log" && break; sleep 0.2; done
-grep -q 'mock ready' "$work/mock.log" || fail 'the stand-in does not start'
-# what the stand-in knows so far → $work/facts
-asked() { curl -fsS --noproxy '*' --cacert "$work/cert.pem" --resolve "gate.example.test:$port:127.0.0.1" -o "$work/facts" "$GC_BASE_URL/facts"; }
-
-# ── the computer ──
-say "$base with: $packages"
-cp "$here/Dockerfile" "$here/prepare.sh" "$work/build/"
-cat ${GC_TEST_EXTRA_CA:+"$GC_TEST_EXTRA_CA"} >"$work/build/extra-ca.crt" </dev/null
-[ -s "$work/build/extra-ca.crt" ] || cp "$work/cert.pem" "$work/build/extra-ca.crt"
-docker build -q ${GC_TEST_DOCKER_BUILD:-} --build-arg "BASE=$base" --build-arg "PACKAGES=$packages" -t "$box" "$work/build" >/dev/null
-
-docker run -d --name "$box" --hostname appserver --privileged --cgroupns=private --tmpfs /run --tmpfs /run/lock --tmpfs /tmp \
-  --add-host gate.example.test:host-gateway ${GC_TEST_DOCKER_RUN:-} "$box" >/dev/null
-for _ in $(seq 60); do s=$(in_box systemctl is-system-running 2>/dev/null || true); case $s in running | degraded) break ;; esac; sleep 1; done
-case $s in running | degraded) ;; *) fail "systemd is $s" ;; esac
-docker cp -q "$work/cert.pem" "$box:/gate.crt"
-sh_box 'if [ -d /usr/local/share/ca-certificates ]; then cp /gate.crt /usr/local/share/ca-certificates/gate.crt; update-ca-certificates;
-  elif [ -d /etc/pki/ca-trust/source/anchors ]; then cp /gate.crt /etc/pki/ca-trust/source/anchors/; update-ca-trust;
-  else cp /gate.crt /etc/ca-certificates/trust-source/anchors/; update-ca-trust; fi' >/dev/null 2>&1
-if [ -n "${GC_TEST_NO_WG:-}" ]; then
-  sh_box 'ip=$(readlink -f "$(command -v ip)"); mv "$ip" /ip.real; printf "%s\n" "#!/bin/sh" "case \"\$*\" in *\"type wireguard\"*) exit 0 ;; esac" "exec /ip.real \"\$@\"" >"$ip"; chmod 755 "$ip"'
-fi
-# (Arch brings nft with its base)
-for p in sshd tmux gatecontrol-agent; do ! sh_box "PATH=/usr/sbin:/usr/bin command -v $p" >/dev/null || fail "$p is there already"; done
-if sh_box 'command -v wget' >/dev/null; then load='wget -qO-'; else load='curl -fsSL'; fi
-
-# paste <user> <script> <arguments>: what a person does. The output goes to $work/out, the status is the result.
-paste() {
-  local who=$1 file=$2; shift 2
-  docker exec -u "$who" -e LANG=de_DE.UTF-8 "$box" sh -c "$load $GC_BASE_URL/$file | sh -s -- $*" >"$work/out" 2>&1
-}
-expect() { grep -q -- "$1" "$work/out" || { cat "$work/out"; fail "missing: $1"; }; }
-absent() { in_box test ! -e /usr/bin/gatecontrol-agent || fail 'the agent was installed'; in_box test ! -e /etc/ssh/sshd_config.d/01-gatecontrol.conf || fail 'something was changed'; }
-keys_of() { sh_box "cat ~$1/.ssh/authorized_keys 2>/dev/null || true"; }
-code_left() { asked; ! grep -qx "used $1" "$work/facts"; }
+set -euo pipefail
+# shellcheck source=lib.sh source-path=SCRIPTDIR
+. "$(dirname "$0")/lib.sh"
 route=$(in_box ip route show default)
 
 say 'a download that breaks off'
 for n in 3000 9000 15000; do
-  ! sh_box "$load $GC_BASE_URL/$script | head -c $n | sh -s -- 1111-1111-1111-1111" >"$work/out" 2>&1 || fail "cut at $n succeeded"
+  ! sh_box "$load $GC_BASE_URL/$script | head -c $n | GC_CODE=1111-1111-1111-1111 sh -s --" >"$work/out" 2>&1 || fail "cut at $n succeeded"
   absent
 done
 
@@ -120,8 +45,8 @@ sh_box 'ip=$(readlink -f "$(command -v ip)"); cp "$ip" /ip.saved; mv "$ip" "$ip.
 ! paste root "$script" 1111-1111-1111-1111 || fail 'without WireGuard succeeded'
 expect 'kein WireGuard'; absent
 sh_box 'ip=$(readlink -f "$(command -v ip)"); mv "$ip.gc" "$ip"'
-! docker run --rm -e LANG=de_DE.UTF-8 --add-host gate.example.test:host-gateway -v "$work/cert.pem:/gate.crt:ro" -v "$root/src/services/remote/agentScript/agent.sh:/agent.sh:ro" "$box" \
-  sh /agent.sh 1111-1111-1111-1111 >"$work/out" 2>&1 || fail 'without systemd succeeded'
+! docker run --rm -e LANG=de_DE.UTF-8 --add-host gate.example.test:host-gateway -v "$work/cert.pem:/gate.crt:ro" -v "$root/src/services/remote/agentScript/agent.sh:/agent.sh:ro" -e GC_CODE=1111-1111-1111-1111 "$box" \
+  sh /agent.sh >"$work/out" 2>&1 || fail 'without systemd succeeded'
 expect 'kein systemd'
 ! paste root "$script" 1111-1111-1111-1111 --user niemand2 || fail 'an unknown account succeeded'
 expect 'gibt es hier nicht'; absent
@@ -132,13 +57,15 @@ say 'a wrong or expired code'
 cat "$work/out"
 expect 'invalid_or_expired'; expect 'neuen Code'; expect 'jetzt an, nur mit Schlüssel'
 in_box test ! -e /var/lib/gatecontrol-agent/token || fail 'enrolled with a wrong code'
+! in_box systemctl is-active --quiet ssh.service ssh.socket sshd.service || fail 'SSH stayed on after a wrong code'
 ! sh_box 'id gcwartung' >/dev/null 2>&1 || fail 'an account without a sign-in'
 
 say 'the good case'
-paste root "$script" "1111-1111-1111-1111 --name 'Kims Büro' --open" || fail 'the set-up failed'
+paste root "$script" 1111-1111-1111-1111 "--name 'Kims Büro' --open" || fail 'the set-up failed'
 cat "$work/out"
 expect 'Fertig'
 in_box systemctl is-active --quiet gatecontrol-agent.service || fail 'the service does not run'
+for u in ssh.service ssh.socket sshd.service; do [ "$(in_box systemctl is-enabled $u 2>/dev/null || true)" != masked-runtime ] || fail "$u is still masked"; done
 for p in sshd nft tmux; do sh_box "PATH=/usr/sbin:/usr/bin command -v $p" >/dev/null || fail "$p is missing"; done
 in_box id gcwartung >/dev/null || fail 'no account'
 ! sh_box 'id -nG gcwartung' | grep -wE 'sudo|wheel|root' >/dev/null || fail 'the account has administrator rights'
@@ -155,9 +82,11 @@ grep -qx 'name arrived' "$work/facts" || fail 'the name got lost'
 in_box gatecontrol-agent status | grep 'gcwartung' >/dev/null || fail 'status without SSH'
 [ -z "$(sh_box 'ls -d /tmp/tmp.* 2>/dev/null || true')" ] || fail 'temporary files are left'
 
-say 'the same line once more'
-paste root "$script" 1111-1111-1111-1111 || fail 'the second run failed'
-expect 'ist schon angemeldet'; expect 'Fertig'
+say 'the same line once more: the code is used, nothing changes'
+! paste root "$script" 1111-1111-1111-1111 --user kim || fail 'a used code ended well'
+expect 'unverändert'
+in_box systemctl is-active --quiet gatecontrol-agent.service || fail 'the service stopped'
+[ -z "$(keys_of kim)" ] || fail 'a used code shared another account'
 [ "$(keys_of gcwartung | grep -c gatecontrol-agent)" = 1 ] || fail 'the key line is there twice'
 
 if sh_box 'command -v sudo' >/dev/null; then

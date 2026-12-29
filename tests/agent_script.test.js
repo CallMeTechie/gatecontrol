@@ -75,20 +75,20 @@ describe('GET /agent.sh', () => {
 });
 
 describe('installer: the one line', () => {
-  it('the plain line is the approved one; the code is only an argument', () => {
+  it('the code is a variable in front of sh: in no address and no argument', () => {
     assert.deepEqual(agentScript.installer({ code: CODE }), {
       url: `https://${HOST}/agent.sh`,
-      wget: `wget -qO- https://${HOST}/agent.sh | sh -s -- ${CODE}`,
-      curl: `curl -fsSL https://${HOST}/agent.sh | sh -s -- ${CODE}`,
+      wget: `wget -qO- https://${HOST}/agent.sh | GC_CODE=${CODE} sh -s --`,
+      curl: `curl -fsSL https://${HOST}/agent.sh | GC_CODE=${CODE} sh -s --`,
     });
   });
 
   it('options', () => {
-    const args = (x) => agentScript.installer({ code: CODE, ...x }).wget.split(' | sh -s -- ')[1];
-    assert.equal(args({ account: 'gcwartung', name: 'appserver', open: true }), `${CODE} --name appserver --open`);
-    assert.equal(args({ account: 'kim', tmux: false, desktop: true }), `${CODE} --user kim --no-tmux --desktop`);
-    assert.equal(args({ ssh: false, desktop: true, account: 'kim' }), `${CODE} --no-ssh --desktop`);
-    assert.equal(args({ name: "Kim's Büro; $(id)" }), `${CODE} --name 'Kim'\\''s Büro; $(id)'`);
+    const args = (x) => agentScript.installer({ code: CODE, ...x }).wget.split(` | GC_CODE=${CODE} sh -s -- `)[1];
+    assert.equal(args({ account: 'gcwartung', name: 'appserver', open: true }), '--name appserver --open');
+    assert.equal(args({ account: 'kim', tmux: false, desktop: true }), '--user kim --no-tmux --desktop');
+    assert.equal(args({ ssh: false, desktop: true, account: 'kim' }), '--no-ssh --desktop');
+    assert.equal(args({ name: "Kim's Büro; $(id)" }), "--name 'Kim'\\''s Büro; $(id)'");
   });
 
   it('refuses what does not belong into a command line', () => {
@@ -101,9 +101,9 @@ describe('installer: the one line', () => {
 
 describe('the script', () => {
   // a computer whose tools all fail loudly: nothing may be called before the arguments are fine
-  const run = (args, { text, env = {}, shell = 'sh' } = {}) => {
+  const run = (args, { text, env = {}, shell = 'sh', code = CODE } = {}) => {
     const s = text === undefined ? agentScript.script().body : text;
-    return spawnSync(shell, ['-s', '--', ...args], { input: s, encoding: 'utf8', env: { PATH: process.env.PATH, ...env }, detached: true });
+    return spawnSync(shell, ['-s', '--', ...args], { input: s, encoding: 'utf8', env: { PATH: process.env.PATH, ...(code == null ? {} : { GC_CODE: code }), ...env }, detached: true });
   };
 
   it('one place is filled in, and the pin is a release', () => {
@@ -123,7 +123,7 @@ describe('the script', () => {
     const cuts = [start + 1, start + 40, traced.indexOf('main() {') + 30, traced.lastIndexOf('main "$@"'), traced.lastIndexOf('main "$@"') + 4, traced.lastIndexOf('main "$@"') + 9, traced.length - 3];
     for (let i = 1; i < 12; i++) cuts.push(start + Math.floor((traced.length - start - 3) * i / 12));
     for (const n of cuts) {
-      const r = run([CODE], { text: traced.slice(0, n) });
+      const r = run([], { text: traced.slice(0, n) });
       assert.notEqual(r.status, 0, `cut at ${n}`);
       assert.equal(fs.existsSync(`${dir}/ran`), false, `cut at ${n}`);
     }
@@ -133,21 +133,40 @@ describe('the script', () => {
   });
 
   it('wrong arguments stop it with a sentence, in German or English', () => {
-    const cases = [[[], /Der Code fehlt/], [['7F3A-91C2'], /unvollständig/], [['7F3A-91C2-0B5D-E44G'], /falsche Zeichen/], [[CODE, CODE], /Aufruf/], [[CODE, '--bogus'], /Aufruf/],
-      [[CODE, '--user'], /Aufruf/], [[CODE, '--user', 'root'], /root kann nicht/], [[CODE, '--user', 'Kim X'], /Ungültiger Kontoname/], [[CODE, '--user', '-rf'], /Ungültiger Kontoname/],
-      [[CODE, '--user', 'a'.repeat(33)], /zu lang/], [[CODE, '--name', 'a\nb'], /Ungültiger Gerätename/], [[CODE, '--no-ssh'], /Aufruf/], [[`${CODE.slice(0, 18)}\n`], /falsche Zeichen/]];
-    for (const [args, re] of cases) {
-      const r = run(args, { env: { LANG: 'de_DE.UTF-8' } });
-      assert.equal(r.status, 1, JSON.stringify(args));
-      assert.match(r.stderr, re, JSON.stringify(args));
+    const cases = [[[], /Der Code fehlt/, null], [[], /unvollständig/, '7F3A-91C2'], [[], /falsche Zeichen/, '7F3A-91C2-0B5D-E44G'], [[], /falsche Zeichen/, `${CODE.slice(0, 18)}\n`],
+      // the code as an argument would be in the process list
+      [[CODE], /Aufruf: GC_CODE=/], [['--bogus'], /Aufruf/], [['--user'], /Aufruf/], [['--user', 'root'], /root kann nicht/], [['--user', 'Kim X'], /Ungültiger Kontoname/],
+      [['--user', '-rf'], /Ungültiger Kontoname/], [['--user', 'a'.repeat(33)], /zu lang/], [['--name', 'a\nb'], /Ungültiger Gerätename/], [['--name', 'x'.repeat(401)], /Ungültiger Gerätename/], [['--no-ssh'], /Aufruf/]];
+    for (const [args, re, code] of cases) {
+      const r = run(args, { env: { LANG: 'de_DE.UTF-8' }, code });
+      assert.equal(r.status, 1, JSON.stringify([args, code]));
+      assert.match(r.stderr, re, JSON.stringify([args, code]));
     }
-    assert.match(run([], { env: { LANG: 'C.UTF-8' } }).stderr, /The code is missing/);
-    assert.match(run([], { env: { LC_ALL: 'en_GB.UTF-8', LANG: 'de_DE.UTF-8' } }).stderr, /The code is missing/);
+    assert.match(run([], { env: { LANG: 'C.UTF-8' }, code: null }).stderr, /The code is missing/);
+    assert.match(run([], { env: { LC_ALL: 'en_GB.UTF-8', LANG: 'de_DE.UTF-8' }, code: null }).stderr, /The code is missing/);
+  });
+
+  // stops the script right after its arguments and shows what a program it starts would see
+  const afterArguments = (cmd) => agentScript.script().body.replace('  if [ "$(id -u)" -ne 0 ]; then through_sudo; return; fi\n', `  ${cmd}\n  exit 0\n`);
+
+  it('no program the script starts finds the code in its environment, not even through a variable of the person', () => {
+    const r = run([], { text: afterArguments('env'), env: { code: 'exported', GC_CODE: CODE } });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /^PATH=/m);
+    assert.doesNotMatch(r.stdout, /7F3A/);
+  });
+
+  it('every name the line may carry arrives, also long ones of other scripts', () => {
+    for (const name of ['漢'.repeat(100), '😀'.repeat(50), "Kim's Büro; $(id)", ' x ']) {
+      const line = agentScript.installer({ code: CODE, name }).wget.split(' | ')[1];
+      const r = spawnSync('sh', ['-c', line], { input: afterArguments('printf %s "$name"'), encoding: 'utf8', env: { PATH: process.env.PATH }, detached: true });
+      assert.deepEqual([r.status, r.stdout], [0, name], r.stderr);
+    }
   });
 
   it('bash (sh of Fedora and Arch) reads it too', (t) => {
     if (spawnSync('bash', ['--version']).status !== 0) return t.skip('no bash');
-    assert.match(run(['x'], { shell: 'bash' }).stderr, /missing or incomplete/);
+    assert.match(run([], { shell: 'bash', code: 'x' }).stderr, /missing or incomplete/);
   });
 });
 

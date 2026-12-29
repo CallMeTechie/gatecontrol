@@ -241,7 +241,7 @@ gateways with their networks and the routes. Nothing new on the gateway and in t
 ## One line for a Linux computer (`GET /agent.sh`, gc.remote version 12)
 
 ```
-wget -qO- https://<GC_BASE_URL>/agent.sh | sh -s -- 7F3A-91C2-0B5D-E448
+wget -qO- https://<GC_BASE_URL>/agent.sh | GC_CODE=7F3A-91C2-0B5D-E448 sh -s --
 ```
 
 `services/remote/agentScript/agent.sh` checks the system, installs what is missing (nftables, openssh-server, tmux, the
@@ -261,24 +261,29 @@ package `gatecontrol-agent`), redeems the code and shares SSH for one account. E
   `Cache-Control: public, max-age=300` with an `ETag`. The only thing filled in is the origin of `GC_BASE_URL` — nothing
   of the request — and it is served only under exactly that host name (else 404), so it names no address the caller does
   not know. What it does tell: that this is GateControl, and the pinned release of the agent.
-* **The code** is an argument, never part of an address, so it is in no access log. While the script runs it is in the
-  process list of that computer (`sh -s -- <code>`) and afterwards in the history of its shell; it works once and for 10
-  minutes. The script itself passes it on through standard input — to `sudo` (which logs arguments) and to agents that
-  know `--code-stdin`. Without an argument (`… | sh`) it asks for the code: then it is in neither.
+* **The code** stands in front of `sh` as a variable of its environment. It is never part of an address (access logs) and
+  not an argument: those are readable for every account of the computer (`/proc/<pid>/cmdline`), the environment only for the
+  same account and root. The script takes it over and unsets it before it starts any other program. It passes the code on
+  through standard input — to `sudo` (which logs arguments) and to agents that know `--code-stdin` (1.2.0 or later; 1.1.x get
+  it as an argument for the moment of signing in). A code given as an argument is refused. In the history of the shell it
+  stays; it works once and for 10 minutes. Without `GC_CODE` the script asks for it.
 * **Complete or not at all:** the file is one `{ … }` block, a download that breaks off is a syntax error.
 * **Not root:** with `sudo` it loads itself again and continues there; without, it says so („su -“).
-* **Again and again:** the same line on a computer that is signed in keeps the sign-in and repairs the rest. A new code
-  signs it in anew (a new device; the old entry stays until somebody deletes it). A computer of another GateControl is
-  refused until `gatecontrol-agent unenroll`.
-* **SSH:** where no SSH service was running it is switched on for keys only
-  (`/etc/ssh/sshd_config.d/01-gatecontrol.conf`), so a fresh computer does not start taking passwords. A running SSH
-  service is left as it is. It comes before the sign-in, because the first report has to carry the host key
-  („Mit Agent verbinden“ compares it).
+* **Again and again:** a used or wrong code on a computer that is signed in ends with an error, the sign-in and the shares
+  stay as they are. A new code signs it in anew (a new device; the old entry stays until somebody deletes it) and starts with
+  „Nur mit Code“ unless the line says `--open`. A computer of another GateControl is refused until `gatecontrol-agent unenroll`.
+* **SSH:** a running SSH service is left as it is. Where none was running, it goes on only when nobody can sign in with a
+  password: the script writes `/etc/ssh/sshd_config.d/01-gatecontrol.conf`, keeps the units masked (`--runtime`) while the
+  package is installed, asks `sshd -T -C` for every account and refuses rules it cannot ask for (`Match` together with any
+  „yes“ for passwords, `Include` from elsewhere, options on the service's command line). In doubt SSH stays off, the code
+  unused, and the script says what to change. When signing in at GateControl fails afterwards, everything about SSH is taken
+  back. SSH comes before the sign-in, because the first report has to carry the host key („Mit Agent verbinden“ compares it).
+* **Administrator rights** of the chosen account (sudo rules, groups such as docker, lxd, disk) are named, not refused.
 * **Systems:** Debian ≥ 12, Ubuntu ≥ 22.04, Raspberry Pi OS ≥ 12 (not ARMv6), Arch and CachyOS, Fedora (no promise). It
   needs systemd and WireGuard in the kernel and says so before it changes anything or uses the code.
 * **Tests:** `tests/agent_script.test.js` (what is served, the line, broken-off downloads, arguments) and
-  `tests/agent-script/run.sh` — new systems in containers with systemd against a stand-in for GateControl, workflow
-  „Agent script“.
+  `tests/agent-script/run.sh` — new systems in containers with systemd against a stand-in for GateControl — and
+  `tests/agent-script/ssh.sh` (SSH was off, foreign settings, who can read the code), workflow „Agent script“.
 
 ## Licence
 
