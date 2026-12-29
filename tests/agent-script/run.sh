@@ -114,6 +114,19 @@ keys_of kim | grep 'gatecontrol-agent:100002$' >/dev/null || fail 'no key line f
 asked
 grep -qx 'device 100002 code' "$work/facts" || fail 'open after a sign-in without --open'
 
+say '--open is not confirmed at first: it is said again'
+paste root "$script" 4444-4444-4444-4444 '--user kim --open' || fail 'the run failed'
+! grep -q 'gatecontrol-agent share open' "$work/out" || fail 'a hint although it got through'
+asked
+grep -qx 'device 100003 open' "$work/facts" || fail 'not said again'
+
+say '--open is never confirmed: the line says so, nothing makes up for it later'
+paste root "$script" 5555-5555-5555-5555 '--user kim --open' || fail 'the run failed'
+expect 'gatecontrol-agent share open'
+expect 'Fertig'
+asked
+grep -qx 'device 100004 code' "$work/facts" || fail 'open without a confirmation'
+
 say 'connected to another GateControl'
 sh_box "sed -i 's#\"server\": .*#\"server\": \"https://other.example.test\",#' /etc/gatecontrol-agent/agent.json"
 ! paste root "$script" 3333-3333-3333-3333 || fail 'took over from another server'

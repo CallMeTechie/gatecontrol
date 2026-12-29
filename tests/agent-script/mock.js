@@ -5,7 +5,7 @@
 //
 //   GC_BASE_URL=https://gate.example.test:8443 node mock.js <key.pem> <cert.pem> <release dir>
 //
-// Codes: 1111-… 2222-… 3333-… work once each, everything else is refused like an expired one.
+// Codes: 1111-… 2222-… 3333-… 4444-… 5555-… work once each (for the last two „share open“ fails twice / always), everything else is refused like an expired one.
 // Variants of the script for the failures: /bad-sums.sh (SHA256SUMS exchanged), /bad-package.sh (package exchanged),
 // /mirror.sh (the release from this server instead of GitHub). GET /facts: one line per fact run.sh checks
 // („used <code>“, „code in an address“, „name arrived“, „device <id> <share mode>“) — never something of a request.
@@ -28,7 +28,9 @@ const SSH_KEY = (() => {
   const s = (b) => Buffer.concat([Buffer.from([0, 0, 0, b.length]), b]);
   return 'ssh-ed25519 ' + Buffer.concat([s(Buffer.from('ssh-ed25519')), s(crypto.randomBytes(32))]).toString('base64');
 })();
-const codes = new Set(['1111-1111-1111-1111', '2222-2222-2222-2222', '3333-3333-3333-3333']);
+const codes = new Set(['1111-1111-1111-1111', '2222-2222-2222-2222', '3333-3333-3333-3333', '4444-4444-4444-4444', '5555-5555-5555-5555']);
+// how often „share open“ is not answered for the device of a code: the plugin is just starting, or it stays away
+const SHARE_FAILS = new Map([['4444-4444-4444-4444', 2], ['5555-5555-5555-5555', Infinity]]);
 let peers = 0;
 const tokens = new Map(); // token → { id, ip, ssh }
 
@@ -68,7 +70,7 @@ app.post('/api/v1/client/enroll', (req, res) => {
   const n = ++peers;
   const token = 'gc_' + crypto.randomBytes(48).toString('hex');
   const ip = `10.8.0.${40 + n}`;
-  tokens.set(token, { id: 100000 + n, ip, ssh: null, shareMode: 'code' });
+  tokens.set(token, { id: 100000 + n, ip, ssh: null, shareMode: 'code', shareFails: SHARE_FAILS.get(code) || 0 });
   const wg = `[Interface]\nPrivateKey = ${crypto.randomBytes(32).toString('base64')}\nAddress = ${ip}/32\nDNS = 10.8.0.1\n\n[Peer]\nPublicKey = ${HUB_KEY}\n`
     + 'Endpoint = 192.0.2.1:51820\nAllowedIPs = 0.0.0.0/0\nPersistentKeepalive = 25\n';
   return res.json({ ok: true, kind: 'device', token, peerId: n, peerName: 'appserver', config: wg, hash: crypto.createHash('sha256').update(wg).digest('hex'),
@@ -80,12 +82,16 @@ const dev = (req, res, next) => { req.dev = tokens.get(req.headers['x-api-token'
 const sshOf = (d) => ({ offered: !!d.ssh, user: d.ssh, publicKey: SSH_KEY, from: '10.8.0.1', keys: [SSH_KEY], keyMode: 'core', wanted: null });
 app.post(P + '/register', dev, (req, res) => {
   const b = req.body;
-  if (b.shareMode) req.dev.shareMode = b.shareMode === 'open' ? 'open' : 'code';
+  if (b.shareMode && !req.dev.shareFails) req.dev.shareMode = b.shareMode === 'open' ? 'open' : 'code';
   req.dev.ssh = ['gcwartung', 'kim'].find((u) => b.ssh && b.ssh.offered && b.ssh.user === u) || null;
   res.json({ ok: true, host: { deviceId: req.dev.id, platform: 'linux', shareMode: req.dev.shareMode, allowOpen: true, state: 'ready', ssh: sshOf(req.dev) }, codeRequired: req.dev.shareMode !== 'open' });
 });
 app.post(P + '/state', dev, (req, res) => res.json({ ok: true, shareMode: req.dev.shareMode, allowOpen: true, pending: [], ssh: sshOf(req.dev) }));
-app.put(P + '/share', dev, (req, res) => { req.dev.shareMode = req.body.shareMode === 'open' ? 'open' : 'code'; res.json({ ok: true }); });
+app.put(P + '/share', dev, (req, res) => {
+  if (req.dev.shareFails > 0) { req.dev.shareFails--; return res.status(503).json({ ok: false, error: 'not_running' }); }
+  req.dev.shareMode = req.body.shareMode === 'open' ? 'open' : 'code';
+  return res.json({ ok: true, shareMode: req.dev.shareMode });
+});
 app.post(P + '/code', dev, (req, res) => res.json({ ok: true, code: '123456789', expiresAt: new Date(Date.now() + 600000).toISOString() }));
 app.get('/api/v1/client/config/check', dev, (req, res) => res.json({ ok: true, updated: false }));
 app.use((req, res) => res.status(404).json({ ok: false, error: 'not_found' }));

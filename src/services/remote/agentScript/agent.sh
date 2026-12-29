@@ -417,7 +417,7 @@ share_all() {
     share desktop || warn 'Der Desktop ist nicht freigegeben. Alles andere ist eingerichtet.' 'The desktop is not shared. Everything else is set up.'
   fi
   if [ -n "$open" ]; then
-    share open || warn 'Verbindungen brauchen vorerst einen Code von diesem Rechner.' 'Connections need a code from this computer for now.'
+    share open || warn '„Ohne Code“ hat GateControl nicht bestätigt, Verbindungen brauchen einen Code von diesem Rechner. Das wird nicht nachgeholt. Versuche es später als root mit: gatecontrol-agent share open' '"Without a code" was not confirmed by GateControl, connections need a code from this computer. This is not made up for. Try again later as root with: gatecontrol-agent share open'
   elif [ -n "$renewed" ]; then
     # signed in anew without --open: an older "without a code" does not live on
     share code || die 'Der Rechner ist angemeldet, verlangt aber vielleicht keinen Code. Rufe als root auf: gatecontrol-agent share code' 'The computer is signed in, but may not ask for a code. Run as root: gatecontrol-agent share code'
