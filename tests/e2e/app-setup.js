@@ -16,6 +16,7 @@
 //   stopped    the emergency stop, set or lifted
 //   remote     the plugin „Fernzugriff“ is there, but offers no action
 //   plugin     a real plugin is installed that offers one (fixtures/plugins/remote-demo), and GateControl has an https address
+//   approver   true: another administrator approved the plan that waits, false: this one again
 //   answer     how the plugin answers (its /assistant)    redeem   a computer uses this code and comes into the VPN
 
 process.env.NODE_ENV = 'test';
@@ -60,6 +61,11 @@ async function control(b) {
   if (b.redeem) {
     await require('../../src/services/clientEnrollment').redeemCode(b.redeem, { hostname: 'webserver', platform: 'linux', clientVersion: '1.1.1' }, '192.0.2.40');
     db().prepare("UPDATE peers SET latest_handshake = ? WHERE peer_type <> 'gateway'").run(Math.floor(Date.now() / 1000) + 1);
+  }
+  if (b.approver !== undefined) {
+    db().prepare("INSERT OR IGNORE INTO users (username, display_name, password_hash, role, enabled) VALUES ('alex', 'Alex Muster', 'x', 'admin', 1)").run();
+    const u = db().prepare(`SELECT id, display_name AS name FROM users WHERE username ${b.approver ? '=' : '<>'} 'alex' AND role = 'admin' ORDER BY id LIMIT 1`).get();
+    db().prepare("UPDATE assistant_plans SET decided_by = ?, decided_name = ? WHERE state = 'waiting_human'").run(u.id, u.name || 'Administrator');
   }
   if (b.expire) db().prepare('UPDATE client_enrollment_codes SET expires_at = ? WHERE consumed_at IS NULL').run(Date.now() - 1);
   if (b.minute) require('../../src/services/assistant/setup')._resetForTest();

@@ -106,15 +106,14 @@ module.exports = {
     if (a.call === 'prepare') return set.prepare || { ok: true };
     if (a.call === 'begin') {
       if (set.begin === 'nothing') return {};
-      const c = await gc.remote.enrollment.create({ actorId: a.user.id, userId: set.begin === 'other' ? set.userId : a.user.ownerId, name: a.params.name });
-      if (set.begin === 'lost') return { ticket: 'ce_' + '0'.repeat(32), code: c.code };
-      if (set.begin === 'swapped') return { ticket: c.ticket, code: '0000-0000-0000-0000' };
-      return { ticket: c.ticket, code: c.code };
+      // a code of its own: it acts for nobody here, so the core says no
+      if (set.begin === 'create') { try { await gc.remote.enrollment.create({ actorId: a.user.id, userId: a.user.id, name: a.params.name }); } catch { /* forbidden */ } }
+      return { ok: true };
     }
     if (a.call === 'state') {
       if (set.state !== 'registered') return { state: set.state || 'waiting' };
       const st = await gc.remote.enrollment.status(a.ticket);
-      return { state: 'registered', device: { name: a.params.name, account: a.params.account, os: 'debian', tokenDeviceId: st.tokenDeviceId, ...(set.device || {}) } };
+      return { state: 'registered', device: { name: a.params.name, account: a.params.account, os: 'debian', tokenDeviceId: st.tokenDeviceId, open: a.params.open === true, ...(set.device || {}) } };
     }
     return {};
   },

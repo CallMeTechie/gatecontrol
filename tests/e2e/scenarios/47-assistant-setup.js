@@ -274,6 +274,16 @@ module.exports = (ctx) => {
         const there = await visible(second, '.apv .apl[data-state="waiting_human"] .apl-human');
         step('human: the page „Freigaben“ counts it as open and does not show the command', there && !/agent\.sh/.test(await second.textContent('.apv')) && /nicht hier/.test(await second.textContent('.apv')) && (await second.textContent('#nav-approvals-badge')) !== '0');
         await shot(second, 'human-1280-approvals', false);
+        // another administrator approved it: here is no way to the command
+        await world({ approver: true });
+        await second.reload();
+        const theirs = await visible(second, '.apv [data-other]');
+        step('human: approved by another one: says with whom it goes on, no button for the command, ending stays', theirs && /Alex Muster/.test(await second.textContent('.apv [data-other]')) && (await second.locator('.apv [data-k="human"]').count()) === 0 && await second.isVisible('.apv [data-k="finish"]'));
+        await second.waitForTimeout(400);
+        await shot(second, 'human-1280-other', false);
+        await world({ approver: false });
+        await second.reload();
+        await visible(second, '.apv .apl-human');
         // it runs out; a new one
         await world({ expire: true });
         const gone2 = await visible(page, PLAN + '.apl-human[data-phase="expired"]');

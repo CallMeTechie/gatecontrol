@@ -7,7 +7,9 @@
 //
 //   params   { name, account, open }  open: administrators connect without confirming at the computer, a choice of the card
 //   stand   { plugin, version, able }
-//   applied  { ticket, expiresAt, at, redeemedAt?, vpnAt?, hint?, device? } — never the code
+//   applied  { ticket, expiresAt, at, redeemedAt?, token?, peer?, vpnAt?, modeAt?, hint?, device? } — never the code
+//
+// The core makes the code itself. The plugin gets the ticket, never the code, and names none.
 
 const net = require('node:net');
 const { ok, open } = require('./common');
@@ -17,7 +19,7 @@ const { getDb } = require('../../../../db/connection');
 
 const HOOK_MS = 10000;
 const NO_HANDSHAKE_MS = 120000;
-const NO_SHARE_MS = 60000;
+const NO_SHARE_MS = 60000; // also: how long the computer may let in without agreement before that counts (the last command still runs)
 const SSH_MS = 6000;
 const REMOTE_VERSION = 12;
 const ID_RE = /^([a-z][a-z0-9-]{1,63})\.([a-z][a-z0-9_]{1,31})$/;
@@ -51,12 +53,11 @@ function offered() {
 
 const ownerName = (id) => { const u = getDb().prepare('SELECT display_name, username FROM users WHERE id = ?').get(id); return u ? u.display_name || u.username : null; };
 
-/** One call of the hook. person: { id, ownerId } — only then the plugin acts for somebody, and only during this call. */
-async function hook(pluginId, action, call, params, { person = null, ticket = null, reason = null, lang = 'de' } = {}) {
-  const payload = { action, call, params: { ...params }, lang, user: person ? { id: person.id, ownerId: person.ownerId, name: ownerName(person.id), role: 'admin' } : null, ...(ticket ? { ticket } : {}), ...(reason ? { reason } : {}) };
-  const go = () => svc.call(pluginId, payload);
+/** One call of the hook. person: who asked, for the plugin's own log; it gets no rights of theirs. */
+async function hook(pluginId, action, call, params, { person = null, ticket = null, reason = null, token = null, lang = 'de' } = {}) {
+  const payload = { action, call, params: { ...params }, lang, user: person ? { id: person.id, ownerId: person.id, name: ownerName(person.id), role: 'admin' } : null, ...(ticket ? { ticket } : {}), ...(token ? { device: { tokenDeviceId: String(token) } } : {}), ...(reason ? { reason } : {}) };
   let r;
-  try { r = await (person ? require('../../../plugins/personContext').run(pluginId, person.id, true, go) : go()); } catch { throw new PlanError('remote_unavailable'); }
+  try { r = await svc.call(pluginId, payload); } catch { throw new PlanError('remote_unavailable'); }
   return r && typeof r === 'object' && !Array.isArray(r) ? r : {};
 }
 
@@ -81,7 +82,7 @@ function entry(pluginId, actionId) {
   const now = () => { const p = pluginOf(pluginId); return { plugin: pluginId, version: p ? p.version : null, able: able(p, actionId) }; };
   const need = () => { const s = spec(); if (!now().able || !s) throw new PlanError('remote_unavailable'); return s; };
   const enrollment = () => svc.enrollment();
-  const status = (applied) => { if (!applied || !applied.ticket) return null; try { return enrollment().status({ id: pluginId }, applied.ticket); } catch { return null; } };
+  const status = (applied) => { if (!applied || !applied.ticket) return null; try { return enrollment().look(pluginId, applied); } catch { return null; } };
 
   const action = {
     id, plugin: pluginId, area: 'remote', risk: 'medium', reversible: 'yes', readArea: 'people', hint: '', input: {},
@@ -115,23 +116,19 @@ function entry(pluginId, actionId) {
     /** „Befehl anzeigen“ → { applied, command }: a new code, checked to be the one of this step, never stored. */
     async human(params, { person, lang, still }) {
       need();
-      const since = Date.now();
-      const undoNew = (ticket) => { try { if (ticket) enrollment().close(pluginId, ticket); } catch { /* nothing to close */ } };
-      let r = {};
+      let made;
+      try { made = enrollment().issue(pluginId, { userId: person.id, name: params.name }); } catch { throw new PlanError('remote_unavailable'); }
       try {
-        r = await hook(pluginId, actionId, 'begin', params, { person, lang });
-        const fresh = enrollment().owns(pluginId, r.ticket, r.code, { userId: person.ownerId, since });
-        if (!fresh) throw new PlanError('remote_unavailable');
+        const r = await hook(pluginId, actionId, 'begin', params, { person, lang, ticket: made.ticket });
+        if (r.ok !== true) throw new PlanError('remote_unavailable');
         still();
-        // the line is GateControl's own and goes on as it is. Without confirming only for the owner's own choice: who approved
-        // the plan has read it there; another administrator who asks for the command cannot make it for them
-        const line = svc.installer().installer({ code: r.code, name: params.name, account: params.account, open: params.open === true && person.id === person.ownerId });
+        // the line is GateControl's own and goes on as it is
+        const line = svc.installer().installer({ code: made.code, name: params.name, account: params.account, open: params.open === true });
         if (!line) throw new PlanError('remote_https');
-        return { applied: { ticket: r.ticket, expiresAt: fresh.expiresAt, at: Date.now() }, command: { wget: line.wget, curl: line.curl, expiresAt: fresh.expiresAt } };
+        return { applied: { ticket: made.ticket, expiresAt: made.expiresAt, at: Date.now() }, command: { wget: line.wget, curl: line.curl, expiresAt: made.expiresAt } };
       } catch (e) {
-        // whatever was made on the way must not stay usable
-        undoNew(typeof r.ticket === 'string' ? r.ticket : null);
-        enrollment().closeSince(pluginId, person.ownerId, since);
+        // nobody has seen it, and nobody will
+        this.shut(params, { ticket: made.ticket }, 'canceled');
         throw e;
       }
     },
@@ -141,13 +138,20 @@ function entry(pluginId, actionId) {
       const st = status(applied);
       const t = Date.now();
       if (!st || st.state === 'expired' || st.state === 'revoked') return { applied: { ...a, over: true }, registered: false };
+      delete a.over;
       if (st.state !== 'redeemed') return { applied: a, registered: false };
       a.redeemedAt = a.redeemedAt || t;
+      a.token = a.token || st.tokenDeviceId;
+      a.peer = a.peer || st.peerId;
       if (!st.handshakeAt) return { applied: { ...a, hint: t - a.redeemedAt > NO_HANDSHAKE_MS ? 'no_handshake' : null }, registered: false };
       a.vpnAt = a.vpnAt || t;
       const r = await hook(pluginId, actionId, 'state', params, { ticket: a.ticket }).catch(() => ({}));
       const d = r.device && typeof r.device === 'object' ? r.device : {};
-      if (r.state === 'registered' && String(d.tokenDeviceId) === String(st.tokenDeviceId)) return { applied: { ...a, hint: null, device: { name: String(d.name || '').slice(0, 100), account: String(d.account || '').slice(0, 32), os: String(d.os || '').slice(0, 40) } }, registered: true };
+      const there = r.state === 'registered' && String(d.tokenDeviceId) === String(st.tokenDeviceId) && typeof d.open === 'boolean';
+      // lets in without agreement although the plan says otherwise: a moment for the last command, then verify() says no
+      if (there && d.open && params.open !== true) a.modeAt = a.modeAt || t; else delete a.modeAt;
+      if (there && a.modeAt && t - a.modeAt <= NO_SHARE_MS) return { applied: { ...a, hint: null }, registered: false };
+      if (there) return { applied: { ...a, hint: null, device: { name: String(d.name || '').slice(0, 100), account: String(d.account || '').slice(0, 32), os: String(d.os || '').slice(0, 40), open: d.open } }, registered: true };
       return { applied: { ...a, hint: r.state === 'conflict' ? 'conflict' : (t - a.vpnAt > NO_SHARE_MS ? 'no_share' : null) }, registered: false };
     },
     live(params, applied) {
@@ -158,12 +162,13 @@ function entry(pluginId, actionId) {
         steps: LIVE.map((key, i) => ({ key, state: i < at ? 'done' : (i === at && at > 0 ? 'run' : 'open'), text: key === 'registered' && s ? template(s.texts.registered, params) : make(`assistant.plan.live.${key}${i === at && at > 0 ? '_run' : ''}`) })) };
     },
     /** Used already: another code would let a second device in. */
-    used: (applied) => { const st = status(applied); return !!st && st.state === 'redeemed'; },
+    used: (applied) => { const st = status(applied); return !!st && (st.state === 'redeemed' || enrollment().busy(pluginId, applied.ticket)); },
     /** The access closes, whatever it is by now. Its effect is there at once; the promise is for the VPN interface. → { made, closed } */
     shut(params, applied, reason) {
       if (!applied || !applied.ticket) return { made: false, closed: Promise.resolve() };
-      const r = enrollment().close(pluginId, applied.ticket);
-      hook(pluginId, actionId, 'end', params, { ticket: applied.ticket, reason }).catch(() => {});
+      const st = status(applied);
+      const r = enrollment().close(pluginId, applied);
+      hook(pluginId, actionId, 'end', params, { ticket: applied.ticket, reason, token: applied.token || (st && st.tokenDeviceId) }).catch(() => {});
       return r;
     },
 
@@ -172,8 +177,9 @@ function entry(pluginId, actionId) {
       if (!st || st.state !== 'redeemed' || !st.tokenDeviceId || !st.vpnIp) throw new PlanError('remote_gone');
       const d = applied.device || {};
       if (d.account !== params.account) throw new PlanError('remote_account', { account: params.account, other: d.account || '–' });
+      if (params.open !== true && d.open !== false) throw new PlanError('remote_mode');
       const p = { name: d.name || params.name, os: d.os || '–', account: params.account };
-      return (await svc.ssh(st.vpnIp)) ? ok('remote', p) : open('remote_ssh', p);
+      return (await svc.ssh(st.vpnIp)) ? ok(params.open === true && d.open === false ? 'remote_asks' : 'remote', p) : open('remote_ssh', p);
     },
     async recheck(params, applied) { return this.verify(params, applied); },
     async undo(params, _before, applied) {

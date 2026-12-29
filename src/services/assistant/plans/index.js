@@ -114,13 +114,13 @@ function view(p, who, lang) {
     tainted: !!p.tainted && steps.some((s) => s.texts.warnings.some((x) => x.code === 'target_not_named' || x.code === 'assistant_value')), createdAt: iso(p.created_at), expiresAt: iso(p.expires_at), startedAt: iso(p.started_at), endedAt: iso(p.ended_at),
     decision: p.decision ? { kind: p.decision, by: text.clean(p.decided_name), at: iso(p.decided_at), via: p.decided_via } : null,
     approvedUpTo: p.approved_upto, stopRequested: !!p.stop_requested, needsConfirm: asks(p, steps, who), confirm: { approve: asks(p, steps, who), undo: !sameLogin(p, who), human: !approvedHere(p, who) }, waitUntil: iso(p.wait_until),
-    can: { approve, reject: open, stop: p.state === 'running' && p.phase === 'apply' && !p.stop_requested, undo: !open && !going(p) && steps.some(runner.canUndo), human: !!waits && !used && !settings.stopped(), finish: !!waits,
+    can: { approve, reject: open, stop: p.state === 'running' && p.phase === 'apply' && !p.stop_requested, undo: !open && !going(p) && steps.some(runner.canUndo), human: !!waits && !used && !settings.stopped() && p.decided_by === who.userId, finish: !!waits,
       renew: !open && !going(p) && p.renewed_as == null && !approvable(p, steps).length && steps.some(renewable),
       recheck: !going(p) && !settings.stopped() && steps.some((s) => rechecks(s) && areaOn(s)) },
     result: resultView(p, steps, lang), replacedBy: p.replaced_by || null, renewedFrom: p.renewed_from || null, renewedAs: p.renewed_as || null, conversationId: conversation ? p.conversation_id : null, lastSeq: store.lastSeq(p.id),
     steps: steps.map((s) => ({
       n: s.n, action: s.action, area: s.area, risk: s.risk, reversible: s.reversible, title: text.render(s.texts.title, lang), before: text.render(s.texts.before, lang), after: text.render(s.texts.after, lang), note: text.render(s.texts.note, lang),
-      warnings: s.texts.warnings.map((w) => ({ code: w.code, ...text.render(w, lang) })), state: s.state, result: text.render(s.result, lang), confirmed: s.state === 'ok' ? !(s.result && s.result.open) : null, open: s.state === 'ok' && s.result && s.result.open ? s.result.code || null : null, link: linkOf(s), du: !!(actions.get(s.action) || {}).waits, page: s.state === 'ok' && (actions.get(s.action) || {}).plugin ? `/plugins/${actions.get(s.action).plugin}` : null, human: humanView(s, lang), approvedBy: s.approved_name ? text.clean(s.approved_name) : null, startedAt: iso(s.started_at), endedAt: iso(s.ended_at),
+      warnings: s.texts.warnings.map((w) => ({ code: w.code, ...text.render(w, lang) })), state: s.state, result: text.render(s.result, lang), confirmed: s.state === 'ok' ? !(s.result && s.result.open) : null, open: s.state === 'ok' && s.result && s.result.open ? s.result.code || null : null, link: linkOf(s), du: !!(actions.get(s.action) || {}).waits, page: s.state === 'ok' && (actions.get(s.action) || {}).plugin ? `/plugins/${actions.get(s.action).plugin}` : null, human: s.state === 'human' ? { ...humanView(s, lang), yours: p.decided_by === who.userId } : null, approvedBy: s.approved_name ? text.clean(s.approved_name) : null, startedAt: iso(s.started_at), endedAt: iso(s.ended_at),
     })),
   };
 }
@@ -272,7 +272,7 @@ async function undo(id, body, who) {
 }
 
 const HUMAN_MS = 5000;
-const asking = new Map(); // plan id → when a command was asked for last
+const asking = new Map(); // plan id → { at, busy }: when a command was asked for last, and whether that one is still being made
 /**
  * „Befehl anzeigen“, „Neuen Code erzeugen“: a new code for the step that waits. The command is only the answer to this
  * one request: it stands in no plan, no event, no entry and no notice. → { command: { wget, curl, expiresAt } }
@@ -288,31 +288,42 @@ async function human(id, body, who) {
     const action = step && actions.get(step.action);
     if (!action || !areaOn(step)) throw new PlanApiError('area_off');
     if (action.used(step.applied)) throw new PlanApiError('redeemed');
-    const owner = policy.admin(p.decided_by);
-    if (!owner) throw closed(p);
+    if (!policy.admin(p.decided_by)) throw closed(p);
+    // the computer will belong to who approved the plan, and so does the code
+    if (p.decided_by !== who.userId) throw new PlanApiError('not_yours');
     // the plugin is another one since the approval: only as long as nothing has begun
     if (!(step.applied && step.applied.ticket) && !store.same(action.read(step.params), step.stand)) throw new PlanApiError('not_possible', { n: step.n, reason: 'changed', message: text.make('assistant.plan.err.changed') });
-    return { p, step, action, owner };
+    return { p, step, action };
   };
   may();
   await confirmed(who, purposeOf('human', id, body.digest), body.confirmation, !approvedHere(need(id), who));
   const actor = person(who);
   const now = Date.now();
-  if (now - (asking.get(id) || 0) < HUMAN_MS) throw new PlanApiError('too_soon');
-  for (const [k, at] of asking) if (now - at > HUMAN_MS) asking.delete(k);
-  asking.set(id, now);
-  const { step, action, owner } = may();
+  const { step, action } = may();
+  const last = asking.get(id);
+  if (last && (last.busy || now - last.at < HUMAN_MS)) throw new PlanApiError('too_soon');
+  for (const [k, x] of asking) if (!x.busy && now - x.at > HUMAN_MS) asking.delete(k);
+  // one at a time, however long the plugin takes
+  const mine = { at: now, busy: true };
+  asking.set(id, mine);
+  try { return await newCode(id, { step, action, actor, may, who }); } finally { mine.busy = false; }
+}
+
+async function newCode(id, { step, action, actor, may, who }) {
   // the code before dies first: there is never more than one for a step
   if (step.applied && step.applied.ticket) {
     action.shut(step.params, step.applied, 'canceled');
     store.setStep(id, step.n, { applied: { ...step.applied, over: true } });
   }
   let r;
-  try { r = await action.human(step.params, { person: { id: actor.id, ownerId: owner.id }, lang: who.lang, still: () => { const x = may(); if (x.owner.id !== owner.id) throw closed(x.p); } }); } catch (e) {
+  try { r = await action.human(step.params, { person: { id: actor.id }, lang: who.lang, still: may }); } catch (e) {
     if (e instanceof PlanApiError) throw e;
     const err = planError(e);
     throw new PlanApiError('not_possible', { n: step.n, reason: err.code, message: runner.errText(err) });
   }
+  // the code belongs to the step or to nobody
+  const s = waitsFor(store.steps(id));
+  if (need(id).state !== 'waiting_human' || !s || s.n !== step.n || (s.applied && s.applied.ticket && !s.applied.over)) { action.shut(step.params, r.applied, 'canceled'); throw closed(need(id)); }
   store.setStep(id, step.n, { applied: r.applied });
   live.emit(id, 'step', step.n);
   notices.log('assistant_plan_code', `AI assistant: code for step ${step.n} made by ${actor.username}`, { planId: id, planStep: step.n, action: step.action, userId: actor.id, user: actor.username }, { source: 'admin', ip: who.ip });

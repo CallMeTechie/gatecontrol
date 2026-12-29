@@ -217,6 +217,7 @@ The plan waits for 24 hours. You can close the page and go on later under
 what is done stays, a code becomes invalid.
 
 > **Know before:** the computer then belongs to the person who approved the plan.
+> Only that person gets the command.
 > Whether administrators may connect without agreement at the device is your choice
 > in the card. The plan says it once more.
 

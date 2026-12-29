@@ -279,35 +279,44 @@ describe('from the click to the terminal', () => {
 });
 
 describe('who gets the command', () => {
-  it('another login confirms first, a person who is no administrator gets nothing', async () => {
+  it('the one who approved: here at once, in another login after „Bist du es?“', async () => {
     const { plan: p } = await waiting();
-    const other = await w.makeLogin('zweite');
-    assert.equal((await w.plan(p.id, other)).confirm.human, true);
-    assert.equal((await human(p, {}, other).expect(403)).body.code, 'confirm_required');
+    const again = await w.login('admin', PASSWORD);
+    assert.deepEqual([(await w.plan(p.id, again)).confirm.human, (await w.plan(p.id, again)).can.human], [true, true]);
+    assert.equal((await human(p, {}, again).expect(403)).body.code, 'confirm_required');
     // a confirmation for something else does not count
-    await other.post(`${w.P}/${p.id}/confirm`, { digest: p.digest, for: 'undo' }).expect(200);
-    await human(p, { confirmation: { password: 'OtherPass123!' } }, other).expect(409);
-    await other.post(`${w.P}/${p.id}/confirm`, { digest: p.digest, for: 'human' }).expect(200);
-    const r = await human(p, { confirmation: { password: 'OtherPass123!' } }, other).expect(200);
+    await again.post(`${w.P}/${p.id}/confirm`, { digest: p.digest, for: 'undo' }).expect(200);
+    await human(p, { confirmation: { password: PASSWORD } }, again).expect(409);
+    await again.post(`${w.P}/${p.id}/confirm`, { digest: p.digest, for: 'human' }).expect(200);
+    const r = await human(p, { confirmation: { password: PASSWORD } }, again).expect(200);
     const begin = (await calls()).find((x) => x.call === 'begin');
-    assert.deepEqual([begin.user.id, begin.user.ownerId], [other.id, w.adminId], 'made by the one who asks, for the one who approved');
+    assert.deepEqual([begin.user.id, begin.user.ownerId], [w.adminId, w.adminId]);
     await redeem(codeOf(r.body.command)).expect(200);
     assert.equal(count(`peers WHERE user_id = ${w.adminId} AND id <> ${w.device}`), 1);
+  });
+
+  it('nobody else, administrator or not; ending the plan is open to every administrator', async () => {
+    const { plan: p } = await waiting();
+    const other = await w.makeLogin('zweite');
+    const v = await w.plan(p.id, other);
+    assert.deepEqual([v.can.human, v.can.finish, v.steps[1].human.yours, (await w.plan(p.id)).steps[1].human.yours], [false, true, false, true]);
+    assert.equal((await human(p, {}, other).expect(403)).body.code, 'not_yours');
+    await other.post(`${w.P}/${p.id}/confirm`, { digest: p.digest, for: 'human' }).expect(200);
+    assert.equal((await human(p, { confirmation: { password: 'OtherPass123!' } }, other).expect(403)).body.code, 'not_yours');
+    assert.equal(count('client_enrollment_codes'), 0);
     const plain = await w.makeLogin('nurperson', 'user');
     assert.ok([403, 404].includes((await human(p, {}, plain)).status));
+    await other.post(`${w.P}/${p.id}/finish`).expect(200);
+    await rest(p.id);
     w.db.prepare('DELETE FROM users WHERE id IN (?, ?)').run(other.id, plain.id);
   });
 
-  it('without agreement at the computer: the visible choice of the one who approved, and only when they fetch the command themselves', async () => {
-    const other = await w.makeLogin('vierte');
+  it('without agreement at the computer: the visible choice in the plan, else never', async () => {
     const { plan: p } = await waiting({ open: 'yes' });
     assert.equal((await lines(() => command(p)))[0].open, true);
-    await later(async () => {
-      await other.post(`${w.P}/${p.id}/confirm`, { digest: p.digest, for: 'human' }).expect(200);
-      const [asked] = await lines(() => human(p, { confirmation: { password: 'OtherPass123!' } }, other).expect(200));
-      assert.equal(asked.open, false);
-    });
-    w.db.prepare('DELETE FROM users WHERE id = ?').run(other.id);
+    clear();
+    const { plan: q } = await waiting();
+    assert.equal((await lines(() => command(q)))[0].open, false);
   });
 
   it('a wrong checksum, a plan that does not wait, an unknown one', async () => {
@@ -319,8 +328,7 @@ describe('who gets the command', () => {
   });
 
   it('a plugin that answers something else gets no code out: nothing it made stays usable', async () => {
-    const other = await w.makeLogin('dritte');
-    for (const set of [{ begin: 'nothing' }, { begin: 'lost' }, { begin: 'swapped' }, { begin: 'other', userId: other.id }]) {
+    for (const set of [{ begin: 'nothing' }]) {
       await bend(set);
       const { plan: p } = await waiting();
       const e = (await human(p).expect(409)).body;
@@ -330,7 +338,6 @@ describe('who gets the command', () => {
       await rest(p.id);
       clear();
     }
-    w.db.prepare('DELETE FROM users WHERE id = ?').run(other.id);
   });
 
   it('stopped while the code is being made: it dies at once', async () => {
@@ -533,6 +540,179 @@ describe('restarts, updates, backups', () => {
     await w.me.post(`${w.P}/${q.id}/finish`).expect(200);
     const f = await rest(q.id);
     assert.deepEqual([f.state, f.result.code, f.result.title.text], ['canceled', 'halted', 'Angehalten, es wurde nichts geändert.']);
+  });
+});
+
+describe('what the security review found', () => {
+  /** Through to the end: signed in, checked. */
+  const through = async (x) => {
+    const { plan: p } = await waiting(x);
+    await redeem(codeOf((await command(p)).command)).expect(200);
+    handshake();
+    await bend({ state: 'registered' });
+    return rest(p.id);
+  };
+  /** The plugin takes its time with one call: → { reached(), go() } while fn runs. */
+  const slow = async (call, fn) => {
+    const was = pa.svc.call;
+    const gates = [];
+    pa.svc.call = async (id, x) => { const r = await was(id, x); if (x.call === call) await new Promise((g) => { gates.push(g); }); return r; };
+    try { return await fn({ reached: async () => { for (let i = 0; i < 800 && !gates.length; i++) await w.sleep(5); assert.ok(gates.length); }, go: () => gates.splice(0).forEach((g) => g()) }); } finally { gates.splice(0).forEach((g) => g()); pa.svc.call = was; }
+  };
+
+  it('P1: more than a day later, the row of the code is gone: checked again and taken back all the same', async () => {
+    ssh.answers = false;
+    const p = await through();
+    assert.equal(p.steps[1].open, 'remote_ssh');
+    w.db.prepare('UPDATE client_enrollment_codes SET created_at = created_at - 90000000, expires_at = expires_at - 90000000').run();
+    require('../src/services/clientEnrollment').createCode({ userId: w.adminId }); // clears old rows away
+    assert.equal(count('client_enrollment_codes WHERE ticket IS NOT NULL'), 0);
+    ssh.answers = true;
+    assert.equal((await w.me.post(`${w.P}/${p.id}/recheck`).expect(200)).body.plan.steps[1].confirmed, true);
+    assert.equal((await w.plan(p.id)).can.undo, true);
+    await w.me.post(`${w.P}/${p.id}/undo`, { digest: p.digest }).expect(202);
+    assert.equal((await rest(p.id)).result.code, 'undone');
+    assert.deepEqual(access(), { tokens: 0, on: 0, off: 1 });
+    assert.equal(count('service_bundles'), 0);
+  });
+
+  it('P1: what somebody made of the device since is not touched', async () => {
+    const p = await through();
+    w.db.prepare('DELETE FROM client_enrollment_codes').run();
+    w.db.prepare("UPDATE peers SET name = 'anders' WHERE peer_type = 'regular' AND id <> ?").run(w.device);
+    assert.equal((await w.me.post(`${w.P}/${p.id}/undo`, { digest: p.digest }).expect(409)).body.code, 'undo_changed');
+    assert.deepEqual(access(), { tokens: 1, on: 1, off: 0 });
+  });
+
+  it('P2: two windows, a slow plugin: one code, and none after „Hier beenden“', async () => {
+    const { plan: p } = await waiting();
+    const [ra, rb] = await slow('begin', async (g) => {
+      const a = human(p).then((r) => r);
+      await g.reached();
+      const b = later(() => human(p).then((r) => r));
+      await Promise.race([b, w.sleep(400)]);
+      g.go();
+      const first = await a;
+      await w.sleep(100);
+      g.go();
+      return [first, await b];
+    });
+    assert.deepEqual([ra.status, rb.status, rb.body.code], [200, 429, 'too_soon']);
+    assert.equal(usable(), 1);
+    await w.me.post(`${w.P}/${p.id}/finish`).expect(200);
+    await rest(p.id);
+    assert.equal(usable(), 0);
+    assert.ok((await redeem(codeOf(ra.body.command))).status >= 400);
+    assert.deepEqual(access(), { tokens: 0, on: 0, off: 0 });
+  });
+
+  it('P2: ended while the plugin still thinks: its late answer opens nothing', async () => {
+    const { plan: p } = await waiting();
+    const r = await slow('begin', async (g) => {
+      const a = human(p).then((x) => x);
+      await g.reached();
+      await w.me.post(`${w.P}/${p.id}/finish`).expect(200);
+      await rest(p.id);
+      g.go();
+      return a;
+    });
+    assert.deepEqual([r.status, r.body.command, usable()], [409, undefined, 0]);
+    assert.equal((await w.plan(p.id)).state, 'done');
+  });
+
+  it('P2: a plugin that never answers in time, and makes a code of its own later: none of it is one of the plan', async () => {
+    const { plan: p } = await waiting();
+    const was = pa.svc.call;
+    pa.svc.call = async (id, x) => { if (x.call !== 'begin') return was(id, x); throw new Error('timeout'); };
+    try { assert.equal((await human(p).expect(409)).body.reason, 'remote_unavailable'); } finally { pa.svc.call = was; }
+    assert.equal(usable(), 0);
+    await bend({ begin: 'create' }); // it tries inside the call: it acts for nobody there
+    const c = await later(() => command(p));
+    assert.equal(usable(), 1);
+    await redeem(codeOf(c.command)).expect(200);
+  });
+
+  it('P3: the plugin never sees the code', async () => {
+    const { plan: p } = await waiting();
+    const seen = [];
+    const was = pa.svc.call;
+    pa.svc.call = async (id, x) => { const r = await was(id, x); seen.push(x, r); return r; };
+    let c;
+    try { c = codeOf((await command(p)).command); } finally { pa.svc.call = was; }
+    const text = JSON.stringify([seen, await calls()]);
+    assert.ok(seen.length && /ce_[0-9a-f]{32}/.test(text) && !text.includes(c) && !text.includes(c.replace(/-/g, '')));
+  });
+
+  it('P4: a plugin that names the ticket of another device: that one keeps its access', async () => {
+    await through();
+    const old = w.db.prepare('SELECT ticket FROM client_enrollment_codes WHERE token_id IS NOT NULL').get().ticket;
+    w.db.prepare("INSERT INTO tls_status (host, state) VALUES ('b.example.com', 'issued')").run();
+    const { plan: p } = await waiting({ name: 'zwei', domain: 'b.example.com' });
+    const was = pa.svc.call;
+    pa.svc.call = async (id, x) => (x.call === 'begin' ? { ok: true, ticket: old, code: '0000-0000-0000-0000' } : was(id, x));
+    try { await human(p); } finally { pa.svc.call = was; }
+    await w.me.post(`${w.P}/${p.id}/finish`).expect(200);
+    await rest(p.id);
+    assert.deepEqual(access(), { tokens: 1, on: 1, off: 0 });
+    assert.equal(usable(), 0);
+  });
+
+  it('P5: used in the moment it runs out: followed on, no second code', async () => {
+    await bend({ state: 'registered' });
+    const { plan: p } = await waiting();
+    const code = codeOf((await command(p)).command);
+    const peers = require('../src/services/peers');
+    const was = peers.create;
+    let there;
+    const reached = new Promise((r) => { there = r; });
+    let go = null;
+    peers.create = async (...a) => { there(); await new Promise((r) => { go = r; }); return was(...a); };
+    const r = redeem(code).then((x) => x);
+    try {
+      await reached;
+      w.db.prepare('UPDATE client_enrollment_codes SET expires_at = ? WHERE ticket IS NOT NULL').run(Date.now() - 1);
+      await w.sleep(100);
+      assert.equal((await w.plan(p.id)).steps[1].human.phase, 'code');
+      assert.equal((await later(() => human(p).expect(409))).body.code, 'redeemed');
+      go();
+      assert.equal((await r).status, 200);
+    } finally { peers.create = was; }
+    handshake();
+    assert.equal((await rest(p.id)).state, 'done');
+    assert.deepEqual(access(), { tokens: 1, on: 1, off: 0 });
+  });
+
+  it('P7: the plan says „mit Zustimmung“, the computer lets in without: a moment to settle, then locked', async () => {
+    const { plan: p } = await waiting();
+    await redeem(codeOf((await command(p)).command)).expect(200);
+    handshake();
+    await bend({ state: 'registered', device: { open: true } });
+    await w.sleep(200);
+    assert.equal((await w.plan(p.id)).state, 'waiting_human', 'the last command on the computer may still be running');
+    w.store.setStep(p.id, 2, { applied: { ...w.runner.humanStep(p.id).applied, modeAt: Date.now() - 2 * 60000 } });
+    const q = await rest(p.id);
+    assert.deepEqual([q.state, q.steps.map((s) => s.state)], ['failed', ['ok', 'rolled_back']]);
+    assert.match(q.steps[1].result.text, /ohne Zustimmung/);
+    assert.deepEqual(access(), { tokens: 0, on: 0, off: 1 });
+  });
+
+  it('P7: settled in time it goes on; a plugin that does not say it does not get the plan on; asked for „ohne“ and it still asks: said', async () => {
+    const { plan: p } = await waiting();
+    await redeem(codeOf((await command(p)).command)).expect(200);
+    handshake();
+    await bend({ state: 'registered', device: { open: null } });
+    await w.sleep(200);
+    assert.equal((await w.plan(p.id)).state, 'waiting_human');
+    await bend({ state: 'registered', device: { open: true } });
+    await w.sleep(60);
+    await bend({ state: 'registered', device: { open: false } });
+    assert.equal((await rest(p.id)).state, 'done');
+    clear();
+    const { plan: b } = await waiting({ open: 'yes' });
+    await redeem(codeOf((await command(b)).command)).expect(200);
+    handshake();
+    await bend({ state: 'registered', device: { open: false } });
+    assert.match((await rest(b.id)).steps[1].result.text, /weiter am Server bestätigt/);
   });
 });
 

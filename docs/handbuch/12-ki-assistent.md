@@ -227,7 +227,7 @@ Der Plan wartet 24 Stunden. Du kannst die Seite schließen und später unter
 beenden“** hörst du auf: Was fertig ist, bleibt, ein Code wird ungültig.
 
 > **Vorher wissen:** Der Rechner gehört danach der Person, die den Plan freigegeben
-> hat. Ob Administratoren ohne Zustimmung am Gerät verbinden dürfen, wählst du in
+> hat. Nur sie bekommt den Befehl. Ob Administratoren ohne Zustimmung am Gerät verbinden dürfen, wählst du in
 > der Karte. Im Plan steht es noch einmal.
 
 ### Rückgängig machen

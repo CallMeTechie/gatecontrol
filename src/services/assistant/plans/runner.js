@@ -279,7 +279,7 @@ async function lookAt(plan) {
   if (!step) { leave(plan.id, 'needs_attention', 'attention'); return; }
   const why = overdue(plan, step);
   if (why) { leave(plan.id, 'canceled', why); return; }
-  if (!step.applied || !step.applied.ticket || step.applied.over) return;
+  if (!step.applied || !step.applied.ticket) return;
   const action = actions.get(step.action);
   const r = await action.look(step.params, step.applied);
   // another code was asked for, or the plan ended meanwhile

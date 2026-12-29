@@ -165,7 +165,7 @@ Der Plan bekommt einen zweiten Schritt „In den Fernzugriff aufnehmen“. Den f
 ### Grundsätze
 
 - **Der Code entsteht erst auf „Befehl anzeigen“**, gilt 10 Minuten, einmal, für diesen Schritt. Befehl und Code stehen nur in der Antwort auf diese eine Anfrage: nie in Plan, Ereignis, Protokoll, Mitteilung, Verlauf oder bei der KI. Gespeichert wird nur die Kennung (`ce_…`), mit der sich nichts anmelden lässt.
-- **Der Kern hält den Code in der Hand, nicht das Plugin.** Die Zeile kommt unverändert aus `gc.remote.enrollment.installer` (im Kern `agentScript.installer`). Sie wird nur durchgereicht, weder zerlegt noch ausgewertet; ihre Form darf sich ändern. Der Kern prüft, dass Code und Kennung zusammengehören und frisch sind, sieht selbst nach, ob der Code eingelöst ist, und macht ihn ungültig, auch wenn das Plugin nicht läuft.
+- **Der Kern hält den Code in der Hand, nicht das Plugin.** Die Zeile kommt unverändert aus `gc.remote.enrollment.installer` (im Kern `agentScript.installer`). Sie wird nur durchgereicht, weder zerlegt noch ausgewertet; ihre Form darf sich ändern. Den Code erzeugt der Kern selbst und gibt dem Plugin nur die Kennung. Je Plan entsteht nur ein Code zur selben Zeit: Solange das Plugin antwortet, bekommt jede weitere Anfrage 429 `too_soon`. Wartet der Plan nicht mehr, wenn die Antwort kommt, wird der Code ungültig, ohne dass ihn jemand gesehen hat.
 - **Weiter geht es nur, wenn der Server es selbst sieht.** Kein Knopf „Erledigt“. Vor dem Weitermachen gelten wieder alle Prüfungen eines Schritts.
 - **Warten hält niemanden auf.** Es läuft weiter höchstens ein Plan, Warten zählt nicht als Laufen.
 
@@ -228,7 +228,7 @@ Im Plan:
 
 `open: "yes" | ""` ist die Wahl „Ohne Zustimmung am Server verbinden“, Vorgabe **nein**. Sie steht immer sichtbar im Plan, so oder so (Hinweis `remote_open` oder `remote_confirm`), steckt in der Prüfsumme und gilt damit als Wahl der Person, die freigibt.
 
-**Besitzer** des Geräts ist die freigebende Person. „Ohne Zustimmung“ gibt der Kern nur weiter, wenn sie sich den Befehl auch selbst anzeigen lässt. Zeigt ihn sich ein anderer Administrator an, entsteht das Gerät für die freigebende Person, aber mit Bestätigung am Server.
+**Besitzer** des Geräts ist die freigebende Person, und **nur sie** bekommt den Befehl (sonst 403 `not_yours`, `can.human: false`, `steps[].human.yours: false`). Jeder andere Administrator sieht den Stand und kann den Plan beenden.
 
 `remote.state` hat zwei Werte mehr: `step` (der Fernzugriff ist Teil des Plans) und `area_off` (Bereich „Fernzugriff einrichten“ ist aus). Bei allem außer `step` entsteht nur die Webadresse, und die Karte sagt warum; `ready` heißt weiterhin: auf der Seite des Plugins von Hand.
 
@@ -259,9 +259,13 @@ Hook `assistantAction({ action, call, params, user, lang, ticket? }, gc)`, 10 Se
 | `call` | Antwort |
 |---|---|
 | `prepare` | `{ ok: true }` oder `{ ok: false, code }` (aus `errors`) |
-| `begin` | erzeugt den Code mit `gc.remote.enrollment.create({ actorId: user.id, userId: user.ownerId, name })` → `{ ticket, code }`. Läuft im Namen der Person, die „Befehl anzeigen“ gedrückt hat, nur für diesen Aufruf |
-| `state` | `{ state: "waiting" \| "registered" \| "conflict", device?: { name, account, os, tokenDeviceId } }` |
-| `end` | der Zugang ist zu (`reason: "canceled" \| "undone"`). Nur zur Kenntnis; der Kern hat ihn schon geschlossen |
+| `begin` | bekommt `ticket`, die Kennung des Codes. Den **Code erzeugt der Kern**, das Plugin sieht ihn nie und handelt hier für niemanden. Es legt nur seinen Platzhalter an → `{ ok: true }`. Alles andere, auch keine Antwort in 10 s: der Code wird ungültig, `not_possible`/`remote_unavailable`. Eine Kennung in der Antwort zählt nicht |
+| `state` | `{ state: "waiting" \| "registered" \| "conflict", device?: { name, account, os, tokenDeviceId, open } }` |
+| `end` | der Zugang ist zu (`reason: "canceled" \| "undone"`, dazu `device: { tokenDeviceId }`, wenn ein Gerät entstanden ist). Nur zur Kenntnis; der Kern hat ihn schon geschlossen und wartet nicht auf die Antwort |
+
+`open` in `state` sagt, ob das Gerät ohne Zustimmung verbinden lässt. Sagt der Plan „mit Zustimmung“ und das Gerät nach einer Minute noch etwas anderes, endet der Schritt mit `remote_mode`, und der Zugang wird gesperrt. Im umgekehrten Fall wird der Schritt fertig, und das Ergebnis nennt den Unterschied (`remote_asks`). Fehlt `open`, geht der Plan nicht weiter.
+
+**Zurücknehmen und „Erneut prüfen“** hängen nicht an der Zeile des Codes, die nach einem Tag gelöscht wird: Token und VPN-Gerät stehen am Schritt, sobald der Code eingelöst ist.
 
 ### Mitteilungen
 

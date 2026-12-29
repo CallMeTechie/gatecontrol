@@ -402,7 +402,8 @@
     const can = !!(p.can && p.can.human);
     const ask = (key, text, cls) => decide(u, key, text, cls, () => send(u, 'human', { digest: p.digest }));
     const out = [];
-    if (h.phase === 'idle') out.push(el('p', { text: t('assistant.ui.human.turn') }), can ? el('div', { class: 'as-acts' }, [ask('human', t('assistant.ui.human.show'), 'as-pri')]) : null, el('p', { class: 'apl-sm', text: t('assistant.ui.human.then') }));
+    if (h.yours === false && !['redeemed', 'vpn'].includes(h.phase)) out.push(el('p', { 'data-other': '1', text: t('assistant.ui.human.other', { name: (p.decision && p.decision.by) || '–' }) }));
+    else if (h.phase === 'idle') out.push(el('p', { text: t('assistant.ui.human.turn') }), can ? el('div', { class: 'as-acts' }, [ask('human', t('assistant.ui.human.show'), 'as-pri')]) : null, el('p', { class: 'apl-sm', text: t('assistant.ui.human.then') }));
     else if (h.phase === 'expired') out.push(el('div', { class: 'apl-note', 'data-tone': 'warn' }, [el('b', { text: t('assistant.ui.human.expired') }), el('p', { text: t('assistant.ui.human.expired_text') })]), can ? el('div', { class: 'as-acts' }, [ask('human', t('assistant.ui.human.again'), 'as-pri')]) : null);
     else if (h.phase === 'code') {
       if (u.command) out.push(commandNode(u), whatNode(u));

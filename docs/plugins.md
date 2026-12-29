@@ -761,17 +761,18 @@ risk and texts; GateControl keeps the rules (approval by an administrator,
   `permissions.remote`) with exactly the fields `name` and `account`.
 * `texts` (`title`, `before`, `after`, `note`, `undone`, `registered`) and
   `errors.<code>`: `{ de, en }`, plain text, `{{field}}` only for the fields.
-* Hook `assistantAction({ action, call, params, user, lang, ticket?, reason? }, gc)`:
+* Hook `assistantAction({ action, call, params, user, lang, ticket?, device?, reason? }, gc)`.
+  GateControl makes the code itself; the plugin gets its `ticket`, never the code:
 
 | `call` | Answer |
 |---|---|
 | `prepare` | `{ ok: true }` or `{ ok: false, code }` (a code of `errors`) |
-| `begin` | `{ ticket, code }`, made with `gc.remote.enrollment.create` for `user.ownerId` |
-| `state` | `{ state, device?: { name, account, os, tokenDeviceId } }`; `state` is `waiting`, `registered` or `conflict` |
-| `end` | nothing; GateControl has closed the access already, `reason` is `undone` or `canceled` |
+| `begin` (`ticket`) | `{ ok: true }` within 10 seconds, anything else and the code dies |
+| `state` | `{ state, device?: { name, account, os, tokenDeviceId, open } }`; `open`: lets in without agreement at the device; `state` is `waiting`, `registered` or `conflict` |
+| `end` (`ticket`, `device?: { tokenDeviceId }`) | nothing; GateControl has closed the access already, `reason` is `undone` or `canceled` |
 
   `params.open` is the person's choice to connect without agreement at the
-  device. It counts only while `user.id === user.ownerId`.
+  device. A plan without it ends when the device says `open: true`.
 
 ## Network
 
