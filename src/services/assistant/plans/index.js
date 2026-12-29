@@ -221,7 +221,7 @@ async function approve(id, body, who) {
   for (const s of todo) store.count(s.action, 'approved', p.trigger);
   notices.withdraw(id);
   notices.log('assistant_plan_approved', `Plan of the AI assistant approved by ${actor.username}: steps ${todo.map((s) => s.n).join(', ')}`,
-    { planId: id, userId: actor.id, user: actor.username, steps: todo.map((s) => ({ n: s.n, action: s.action, target: s.params })), digest: p.digest }, { source: 'admin', ip: who.ip });
+    { planId: id, userId: actor.id, user: actor.username, steps: todo.map((s) => ({ n: s.n, action: s.action, target: notices.target(s.params) })), digest: p.digest }, { source: 'admin', ip: who.ip });
   live.emit(id, 'approved', body.upTo);
   // the page has its answer (202) before the first step
   setImmediate(() => { runner.run(id); });
@@ -357,7 +357,12 @@ async function recheck(id, who) {
   for (const s of list) {
     const action = actions.get(s.action);
     let result;
-    try { result = await action.recheck(s.params, s.applied || {}, { hosts: [who.host].filter(Boolean), now: Date.now(), planId: id, n: s.n, label: '' }); } catch (e) { result = { ...runner.errText(planError(e)), open: true, code: planError(e).code }; }
+    try { result = await action.recheck(s.params, s.applied || {}, { hosts: [who.host].filter(Boolean), now: Date.now(), planId: id, n: s.n, label: '' }); } catch (e) {
+      const err = planError(e);
+      // the login in front of it did not hold any more: the action has closed the address, a person has to look
+      if (err.code === 'publish_open') { runner.broken(id, s, err); return; }
+      result = { ...runner.errText(err), open: true, code: err.code };
+    }
     // taken back, changed or stopped while it looked: then this says nothing any more
     if (!may().some((x) => x.n === s.n)) throw closed(need(id));
     store.setStep(id, s.n, { result });

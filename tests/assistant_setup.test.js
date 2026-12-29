@@ -86,8 +86,8 @@ describe('the tool of the model', () => {
     const run = await open();
     assert.deepEqual([run.setup, run.planId, run.lookups, run.steps[0].label], [{ state: 'open' }, null, 0, 'Karte „Neuen Server einrichten“ geöffnet']);
     const c = await card(run);
-    assert.deepEqual(c.values, { domain: 'app.example.com', address: '192.0.2.40', port: '', access: 'vpn', name: '', account: 'new', user: '', open: '' });
-    assert.deepEqual([c.state, c.place, c.can, c.access, c.later, c.blocked], ['open', { zone: 'example.com', gateway: 'Zuhause' }, { submit: true, cancel: true }, [{ id: 'vpn' }], ['login'], null]);
+    assert.deepEqual(c.values, { domain: 'app.example.com', address: '192.0.2.40', port: '', access: 'vpn', name: '', account: 'new', user: '', open: '', email: '' });
+    assert.deepEqual([c.state, c.place, c.can, c.access, c.later, c.loginOff.code, c.blocked], ['open', { zone: 'example.com', gateway: 'Zuhause' }, { submit: true, cancel: true }, [{ id: 'vpn' }], [], 'area_off', null]);
     assert.equal(c.remote.state, 'missing');
     assert.equal(w.lastResult(), setups.ACCEPTED);
     assert.ok(!/example|192\.0/.test(w.stub.wire()));
@@ -95,7 +95,7 @@ describe('the tool of the model', () => {
 
   it('takes nothing the person did not type', async () => {
     const run = await open('Richte meinen neuen Server ein.', { template: 'server_web', domain: 'boese.example.com', address: '203.0.113.9' });
-    assert.deepEqual((await card(run)).values, { domain: '', address: '', port: '', access: 'vpn', name: '', account: 'new', user: '', open: '' });
+    assert.deepEqual((await card(run)).values, { domain: '', address: '', port: '', access: 'vpn', name: '', account: 'new', user: '', open: '', email: '' });
     assert.equal(w.lastResult(), setups.ACCEPTED, 'and does not say so');
     const swapped = await open(ASK, { template: 'server_web', domain: '[Adresse-intern-1]', address: '[Domain-1]' });
     assert.deepEqual([(await card(swapped)).values.domain, (await card(swapped)).values.address, (await card(swapped)).remote], ['', '', null]);

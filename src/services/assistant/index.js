@@ -476,8 +476,8 @@ function openSetup(run, call) {
     if (stopReason(run)) throw new plans.PlanError('off');
     run.data.setup = setup.open({ args: call.args, redactor: run.redactor, originals: wordsOf(run), actor: plans.admin(run.userId) });
     step.state = 'ok';
-    step.label = { key: 'assistant.step.ask_setup' };
-    answer = setup.ACCEPTED;
+    step.label = { key: run.data.setup.template === 'web_publish' ? 'assistant.step.ask_setup_publish' : 'assistant.step.ask_setup' };
+    answer = setup.accepted(run.data.setup);
   } catch (e) {
     const mine = e instanceof plans.PlanError;
     if (!mine) logger.warn({ err: e && e.message }, 'assistant: setup card not opened');

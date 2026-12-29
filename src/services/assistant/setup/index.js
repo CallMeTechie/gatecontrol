@@ -19,6 +19,7 @@ const { ACTIONS } = require('../plans/actions');
 const pluginActions = require('../plans/actions/plugin');
 const { planError } = require('../plans/actions/common');
 const place = require('../plans/actions/place');
+const publish = require('../plans/actions/publish');
 const policy = require('../plans/policy');
 const planSettings = require('../plans/settings');
 const planStore = require('../plans/store');
@@ -28,11 +29,13 @@ const store = require('../store');
 const remote = require('./remote');
 
 const NAME = 'ask_setup';
-const TEMPLATES = Object.freeze({ server_web: { remote: false }, server_web_remote: { remote: true } });
+const TEMPLATES = Object.freeze({ server_web: { remote: false }, server_web_remote: { remote: true }, web_publish: { remote: false, publish: true } });
 const ACTION = ACTIONS.get('host_create');
+const WITH_LOGIN = ACTIONS.get('host_create_login');
+const PUBLISH = ACTIONS.get('host_publish');
 // what programs on a server listen on most; asked for only when a person presses the button
 const PORTS = Object.freeze([80, 443, 3000, 5000, 8000, 8080, 8443, 9000]);
-const FIELDS = Object.freeze(['domain', 'address', 'port', 'access', 'name', 'account', 'user', 'open']);
+const FIELDS = Object.freeze(['domain', 'address', 'port', 'access', 'name', 'account', 'user', 'open', 'email']);
 const ACCOUNT_RE = /^[a-z_][a-z0-9_-]{0,31}$/; // the rule of the agent
 const DEFAULT_ACCOUNT = 'gcwartung';
 const NAME_MAX = 60;
@@ -43,38 +46,46 @@ class SetupError extends Error {
 
 // ─── The tool of the model ──────────────────────
 
-const INPUT = Object.freeze({
+const SAID = Object.freeze({ server_web: 'neue Webadresse', server_web_remote: 'neue Webadresse und Fernzugriff', web_publish: 'eine vorhandene Webadresse aus dem Internet erreichbar machen, mit Anmeldung (nur domain)' });
+const inputOf = (templates) => ({
   type: 'object', required: ['template'],
   properties: {
-    template: { type: 'string', enum: Object.keys(TEMPLATES), description: 'server_web: nur Webadresse; server_web_remote: Webadresse und Fernzugriff' },
+    template: { type: 'string', enum: templates, description: templates.map((t) => `${t}: ${SAID[t]}`).join('; ') },
     domain: { type: 'string', maxLength: 260, description: 'Webadresse aus der Frage, der Platzhalter genau wie erhalten, z. B. [Domain-n]' },
     address: { type: 'string', maxLength: 100, description: 'Adresse des Servers im Heimnetz aus der Frage, der Platzhalter genau wie erhalten, z. B. [Adresse-intern-n]' },
   },
 });
 
-/** Why no card can lead to a plan right now, null when it can. */
-function barrier(actor) {
+const mayDo = (action, actor) => policy.decide({ action, trigger: 'chat', tainted: false, actor }) === 'ask';
+/** Why this card can lead to no plan right now, null when it can. */
+function barrier(actor, template) {
   if (planSettings.stopped()) return 'stopped';
-  return policy.decide({ action: ACTION, trigger: 'chat', tainted: false, actor }) === 'ask' ? null : 'area_off';
+  return mayDo(TEMPLATES[template].publish ? PUBLISH : ACTION, actor) ? null : 'area_off';
 }
+/** Why „Aus dem Internet, mit Anmeldung“ is no choice for a new address, null when it is. */
+const loginOff = (actor) => (mayDo(WITH_LOGIN, actor) ? publish.missing() : 'area_off');
 
 /** What the model is offered, null when nothing may be set up. */
 function tool(actor) {
-  if (barrier(actor)) return null;
-  return { name: NAME, input: INPUT,
-    description: 'Eine Karte öffnen, wenn der Administrator einen neuen Server oder Dienst in seinem Heimnetz unter einer Webadresse erreichbar machen möchte. Ändert nichts. Der Administrator trägt dort ein, was fehlt (Port, Zugriff, Name), und bekommt vom Server einen Plan. Frage diese Angaben nicht selbst ab.' };
+  const templates = Object.keys(TEMPLATES).filter((t) => !barrier(actor, t));
+  if (!templates.length) return null;
+  return { name: NAME, input: inputOf(templates),
+    description: 'Eine Karte öffnen, wenn der Administrator einen neuen Server oder Dienst in seinem Heimnetz unter einer Webadresse erreichbar machen möchte oder eine vorhandene Webadresse aus dem Internet. Ändert nichts. Der Administrator trägt dort ein, was fehlt (Port, Zugriff, Name), und bekommt vom Server einen Plan. Frage diese Angaben nicht selbst ab.' };
 }
 
 const asDomain = (v) => { const d = domainToASCII(String(v || '').trim().toLowerCase().replace(/\.$/, '')); return d && !validateDomain(d) && d.includes('.') && !net.isIP(d) ? d : ''; };
 const asAddress = (v) => (net.isIPv4(String(v || '').trim()) ? String(v).trim() : '');
 
+const EMPTY = Object.freeze({ domain: '', address: '', port: '', access: 'vpn', name: '', account: 'new', user: '', open: '', email: '' });
+
 /** One call of the model. originals: what the person wrote in this conversation. → what is kept with the run */
 function open({ args, redactor, originals, actor }) {
-  if (barrier(actor)) throw new PlanError('off');
-  const v = schemaLib.validate(INPUT, args && typeof args === 'object' && !Array.isArray(args) ? args : {});
+  const offer = tool(actor);
+  if (!offer) throw new PlanError('off');
+  const v = schemaLib.validate(offer.input, args && typeof args === 'object' && !Array.isArray(args) ? args : {});
   if (!v.ok) throw new PlanError('bad_input');
   const typed = (word) => { const w = word ? redactor.written(word, originals) : null; return w && w.typed ? w.value : ''; };
-  return { v: 1, template: v.value.template, state: 'open', planId: null, values: { domain: asDomain(typed(v.value.domain)), address: asAddress(typed(v.value.address)), port: '', access: 'vpn', name: '', account: 'new', user: '', open: '' } };
+  return { v: 1, template: v.value.template, state: 'open', planId: null, values: { ...EMPTY, domain: asDomain(typed(v.value.domain)), address: TEMPLATES[v.value.template].publish ? '' : asAddress(typed(v.value.address)) } };
 }
 
 /** The action that takes a Linux computer into the remote access, as a plugin offers it now; null: by hand on its page. */
@@ -87,6 +98,7 @@ function remoteOf(s, actor, lang) {
   return remote.view(lang, action ? (on ? (require('../../remote/agentScript').origin() ? 'step' : 'https') : 'area_off') : null);
 }
 
+const ACCEPTED_PUBLISH = 'Geöffnet: Der Administrator sieht jetzt eine Karte und trägt dort selbst ein, was fehlt. Noch ist nichts geändert. Was er einträgt, erfährst du nicht. Danach zeigt ihm der Server einen Plan, den er freigibt: Zuerst kommt eine Anmeldung davor, erst dann wird geöffnet. Schreibe nur ein oder zwei Sätze dazu.';
 const ACCEPTED = 'Geöffnet: Der Administrator sieht jetzt eine Karte mit Feldern und trägt dort selbst ein, was fehlt. Noch ist nichts geändert. Was er einträgt, erfährst du nicht. Danach zeigt ihm der Server einen Plan, den er freigibt. Schreibe nur ein oder zwei Sätze dazu, ohne Port, Zugriff oder Namen zu erfragen. Einen Zugang zum neuen Server hat GateControl nicht: Was dort zu tun ist, macht der Administrator selbst.';
 
 /** What the model reads about it in later questions: the state, never what was filled in. */
@@ -94,7 +106,7 @@ function forHistory(s) {
   if (!s) return '';
   const p = s.planId ? latest(s.planId) : null;
   const said = s.state === 'canceled' ? 'abgebrochen' : (s.state === 'open' ? 'wartet auf Angaben' : `Angaben vollständig, Plan mit ${p ? planStore.steps(p.id).length : 1} Schritt(en) vorgelegt – ${p ? propose.stateWord(p.state) : 'nicht mehr da'}`);
-  return `\n[Karte zum Einrichten eines Servers gezeigt: ${said}]`;
+  return `\n[${TEMPLATES[s.template].publish ? 'Karte zum Öffnen einer Webadresse' : 'Karte zum Einrichten eines Servers'} gezeigt: ${said}]`;
 }
 
 // ─── The card of a person ───────────────────────
@@ -134,14 +146,22 @@ function placeOf(domain) {
 function view(userId, runId, lang) {
   const { row, setup: s } = load(userId, runId);
   const actor = policy.admin(userId);
-  const why = barrier(actor);
+  const why = barrier(actor, s.template);
+  const off = TEMPLATES[s.template].publish ? publish.missing() : loginOff(actor);
   const free = s.state !== 'canceled' && row.state !== 'running' && !bound(s);
   const last = s.planId ? latest(s.planId) : null;
   return {
-    runId, template: s.template, state: s.state, planId: last ? last.id : s.planId, values: { ...s.values }, place: placeOf(s.values.domain), access: [{ id: 'vpn' }], later: ['login'],
+    runId, template: s.template, state: s.state, planId: last ? last.id : s.planId, values: { ...s.values }, place: placeOf(s.values.domain), access: TEMPLATES[s.template].publish ? [] : [{ id: 'vpn' }, ...(off ? [] : [{ id: 'login' }])], later: [],
+    loginOff: off ? { code: off, text: text.render(text.make(`assistant.setup.login_off.${off}`), lang).text } : null, existing: existingOf(s),
     remote: remoteOf(s, actor, lang), blocked: why ? { code: why, text: text.render(text.make(`assistant.setup.api.${why}`), lang).text } : null,
     can: { submit: free && !why, cancel: s.state === 'open' && row.state !== 'running' },
   };
+}
+
+/** What the card of a web address that is there already can say about it: does the login it has stay? */
+function existingOf(s) {
+  if (!TEMPLATES[s.template].publish || !s.values.domain) return null;
+  try { return { keeps: publish.keeps(publish.find(s.values.domain)) }; } catch { return null; }
 }
 
 const field = (name, reason) => new SetupError('field', { field: name, reason });
@@ -168,7 +188,7 @@ const AT = { host_net: 'address', host_net_missing: 'address', host_own: 'addres
 function told(e) {
   if (e instanceof SetupError) return e;
   const p = planError(e);
-  if (p.code === 'off') return new SetupError(barrier(null) === 'stopped' ? 'stopped' : 'area_off');
+  if (p.code === 'off') return new SetupError(planSettings.stopped() ? 'stopped' : 'area_off');
   if (ROOM.includes(p.code)) return new SetupError('room');
   return new SetupError('not_ready', { field: AT[p.code] || (e.remote ? 'name' : 'domain'), reason: p.code, params: p.params, text: p.text });
 }
@@ -197,9 +217,34 @@ function workable(who, runId, actor) {
   const x = load(who.userId, runId);
   if (x.row.state === 'running') throw new SetupError('busy');
   if (x.setup.state === 'canceled' || bound(x.setup)) throw new SetupError('closed');
-  const why = barrier(actor);
+  const why = barrier(actor, x.setup.template);
   if (why) throw new SetupError(why);
   return x;
+}
+
+/** The plan of a card, stored in one go with the card. → its id */
+function lay({ row, data, setup }, who, actor, runId, steps, kept) {
+  propose.checkRoom(actor.id, (p) => p.conversation_id !== row.conversation_id);
+  return getDb().transaction(() => {
+    const made = propose.save({ actor, trigger: 'chat', tainted: store.runsOf(row.conversation_id).some((r) => r.tainted === 1), host: who.host || null, conversationId: row.conversation_id, runId, session: planStore.sessionHash(who.sid) }, steps);
+    Object.assign(setup, { state: 'planned', planId: made.id, values: { ...EMPTY, ...kept } });
+    save(row, data);
+    return made.id;
+  })();
+}
+
+/** A web address that is there already: only its name and, without a login of its own, where the code goes. */
+async function planPublish(runId, v, who, actor, env) {
+  const domain = asDomain(v.domain);
+  if (!domain) throw field('domain', v.domain ? 'domain' : 'domain_empty');
+  const route = publish.find(domain);
+  const keeps = publish.keeps(route);
+  const email = keeps ? null : publish.address(v.email);
+  if (!keeps && !email) throw field('email', 'email');
+  if (!place.mayLook(who.userId)) throw new SetupError('rate_limit');
+  const step = await propose.build(PUBLISH, { route, email }, env);
+  const x = workable(who, runId, policy.admin(who.userId));
+  return { planId: lay(x, who, actor, runId, [step], { domain, email: email || '' }) };
 }
 
 /** „Plan erstellen“. who: { userId, sid, host } → { planId } */
@@ -210,10 +255,14 @@ function plan(runId, body, who) {
     const v = values(body);
     const env = envOf(who);
     try {
-      if (v.access !== 'vpn') throw field('access', 'access');
+      const before = load(who.userId, runId).setup;
+      if (TEMPLATES[before.template].publish) return await planPublish(runId, v, who, actor, env);
+      const login = v.access === 'login';
+      if (!['vpn', 'login'].includes(v.access) || (login && loginOff(actor))) throw field('access', 'access');
+      const email = login ? publish.address(v.email) : '';
+      if (email === null) throw field('email', 'email');
       const port = /^\d{1,5}$/.test(v.port) ? Number(v.port) : 0;
       const name = text.clean(v.name, NAME_MAX);
-      const before = load(who.userId, runId).setup;
       const second = (remoteOf(before, actor, 'de') || {}).state === 'step' ? linuxAction() : null;
       const own = v.account !== 'existing';
       if (v.account && !['new', 'existing'].includes(v.account)) throw new SetupError('invalid', { field: 'account' });
@@ -226,20 +275,14 @@ function plan(runId, body, who) {
       const at = whereOf(v, env);
       // making a plan looks at one port as well
       if (!place.mayLook(who.userId)) throw new SetupError('rate_limit');
-      const step = await propose.build(ACTION, { zone: at.zone, sub: at.sub, lan: at.lan, port }, env);
+      const step = await propose.build(login ? WITH_LOGIN : ACTION, { zone: at.zone, sub: at.sub, lan: at.lan, port, ...(login ? { email } : {}) }, env);
       const steps = [step];
       if (second) { try { steps.push(await propose.build(second, { name, account: own ? DEFAULT_ACCOUNT : v.user, open: v.open === 'yes' }, env)); } catch (e) { throw Object.assign(e, { remote: true }); } }
       // that took a while: still wanted, still the same card?
       const { row, data, setup } = workable(who, runId, policy.admin(who.userId));
       if (second && (remoteOf(setup, policy.admin(who.userId), 'de') || {}).state !== 'step') throw new SetupError('area_off');
-      propose.checkRoom(actor.id, (p) => p.conversation_id !== row.conversation_id);
-      const p = getDb().transaction(() => {
-        const made = propose.save({ actor, trigger: 'chat', tainted: store.runsOf(row.conversation_id).some((r) => r.tainted === 1), host: who.host || null, conversationId: row.conversation_id, runId, session: planStore.sessionHash(who.sid) }, steps);
-        Object.assign(setup, { state: 'planned', planId: made.id, values: { domain: at.domain, address: at.lan, port: String(port), access: 'vpn', name, account: own ? 'new' : 'existing', user: own ? '' : v.user, open: v.open } });
-        save(row, data);
-        return made;
-      })();
-      return { planId: p.id };
+      if (login && loginOff(policy.admin(who.userId))) throw new SetupError('area_off');
+      return { planId: lay({ row, data, setup }, who, actor, runId, steps, { domain: at.domain, address: at.lan, port: String(port), access: login ? 'login' : 'vpn', name, account: own ? 'new' : 'existing', user: own ? '' : v.user, open: v.open, email }) };
     } catch (e) { throw told(e); }
   });
 }
@@ -248,7 +291,7 @@ function plan(runId, body, who) {
 function ports(runId, body, who) {
   return alone(`ports:${who.userId}`, async () => {
     workable(who, runId, policy.admin(who.userId));
-    if (!body || typeof body !== 'object') throw new SetupError('invalid');
+    if (!body || typeof body !== 'object' || TEMPLATES[load(who.userId, runId).setup.template].publish) throw new SetupError('invalid');
     const v = values({ domain: body.domain, address: body.address });
     try {
       const env = envOf(who);
@@ -269,8 +312,10 @@ function cancel(runId, who) {
   const { row, data, setup } = load(who.userId, runId);
   if (row.state === 'running' || working.has(`plan:${runId}`)) throw new SetupError('busy');
   if (setup.state !== 'open') throw new SetupError('closed');
-  Object.assign(setup, { state: 'canceled', values: { domain: '', address: '', port: '', access: 'vpn', name: '', account: 'new', user: '', open: '' } });
+  Object.assign(setup, { state: 'canceled', values: { ...EMPTY } });
   save(row, data);
 }
 
-module.exports = { NAME, ACCEPTED, PORTS, SetupError, tool, open, forHistory, latest, view, plan, ports, cancel, _resetForTest: () => { place._resetForTest(); working.clear(); } };
+const accepted = (s) => (TEMPLATES[s.template].publish ? ACCEPTED_PUBLISH : ACCEPTED);
+
+module.exports = { NAME, ACCEPTED, ACCEPTED_PUBLISH, accepted, PORTS, SetupError, tool, open, forHistory, latest, view, plan, ports, cancel, _resetForTest: () => { place._resetForTest(); working.clear(); } };

@@ -1,0 +1,418 @@
+'use strict';
+
+// Out to the internet, only with a login in front (docs/feature-ki-assistent-einrichten.md "Paket 4"). The web server is a
+// small one of this file that answers by the configuration GateControl really made: whoever gets past the login there would
+// get past it outside as well.
+
+process.env.GC_DEFAULT_LANGUAGE = 'de';
+const { describe, it, before, after, beforeEach } = require('node:test');
+const assert = require('node:assert/strict');
+const os = require('node:os');
+const { world } = require('./helpers/plans');
+
+const ASK = 'Mein neuer Server steht im Heimnetz unter 192.0.2.40. Er soll unter app.example.com aus dem Internet erreichbar sein.';
+const OPEN = 'Mach alt.example.com aus dem Internet erreichbar.';
+const PASSWORD = 'TestPass123!';
+const MAIL = 'kim@example.com';
+let w;
+let caddy;
+let login;
+let calls;
+let dns;
+
+/** The answer of the web server to a request: only what this configuration uses. */
+function serve(live, { via, name, path, method }) {
+  const bare = path.split('?')[0];
+  const inVpn = via.startsWith('10.8.');
+  const hits = (r) => !Array.isArray(r.match) || !r.match.length || r.match.some((m) => (!m.host || m.host.includes(name)) && (!m.remote_ip || inVpn) && (!m.path || m.path.some((p) => bare.startsWith(p.replace('*', '')))) && !m.protocol);
+  const run = (routes) => {
+    for (const r of routes || []) {
+      if (!hits(r)) continue;
+      for (const h of r.handle || []) {
+        if (h.handler === 'static_response') return { status: h.status_code, location: (h.headers && h.headers.Location && h.headers.Location[0]) || '', empty: !h.body };
+        if (h.handler === 'subroute') { const a = run(h.routes); if (a) return a; }
+        if (h.handler === 'reverse_proxy') {
+          if (h.rewrite && h.rewrite.uri === '/route-auth/verify') {
+            const d = h.headers.request.set['X-Route-Domain'][0];
+            const row = w.db.prepare('SELECT ra.id FROM route_auth ra JOIN routes r ON r.id = ra.route_id WHERE r.domain = ? AND r.enabled = 1').get(d);
+            if (row) return { status: 302, location: `/route-auth/login?route=${d}&redirect=${path}`, empty: true };
+            continue;
+          }
+          return { status: 200, location: '', empty: false, target: !JSON.stringify(h.upstreams).includes('127.0.0.1:3000') };
+        }
+      }
+      if (r.terminal) return { status: 200, location: '', empty: true };
+    }
+    return null;
+  };
+  void method;
+  for (const s of Object.values(live.apps.http.servers)) { const a = run(s.routes); if (a) return a; }
+  return { status: 200, location: '', empty: true };
+}
+const live = () => JSON.parse(JSON.stringify(caddy.buildCaddyConfig()));
+/** What a stranger outside gets: true when it is the page itself. */
+const strangerIn = (name) => ['/', '/tief/x', '/route-auth/../'].some((path) => !!serve(w.served(), { via: '203.0.113.99', name, path, method: 'GET' }).target);
+
+before(async () => {
+  w = await world();
+  w.nics = os.networkInterfaces;
+  os.networkInterfaces = () => ({ eth0: [{ family: 'IPv4', address: '203.0.113.5', internal: false }] });
+  require('../src/services/domains').resolveHost = async () => ({ v4: [], v6: [] });
+  w.gateways.probeGatewayTarget = async (id, host, port) => ({ probed_target: { host, port }, probe_result: w.answers2 });
+  caddy = require('../src/services/caddyConfig');
+  caddy.syncToCaddy = async () => { w.syncs += 1; if (w.onSync) await w.onSync(); w.loaded = live(); };
+  w.served = () => (w.bend ? w.bend(JSON.parse(JSON.stringify(w.loaded))) : w.loaded);
+  caddy.caddyApi = async () => { if (w.down) throw new Error('down'); return w.served(); };
+  login = require('../src/services/assistant/plans/actions/loginGate');
+  login.svc.request = async (q) => { calls.push(q); if (w.onCall) await w.onCall(q); return w.deaf ? null : serve(w.served(), q); };
+  const tls = require('../src/services/tlsGuard');
+  tls.preflight = async () => dns;
+});
+after(() => { os.networkInterfaces = w.nics; w.close(); });
+beforeEach(async () => {
+  w.fresh();
+  require('../src/services/assistant/setup')._resetForTest();
+  Object.assign(w, { onSync: null, onCall: null, bend: null, down: false, deaf: false, answers2: true, syncs: 0 });
+  calls = [];
+  dns = { ok: true, code: 'ok' };
+  for (const t of ['service_bundles', 'domains', 'tls_status', 'route_auth', 'route_auth_share_links']) w.db.prepare(`DELETE FROM ${t}`).run();
+  w.db.prepare("DELETE FROM routes WHERE domain <> 'fotos.example.com'").run();
+  w.db.prepare("INSERT INTO domains (domain, status, gateway_kind, gateway_peer_id, default_external_enabled) VALUES ('example.com', 'verified', 'gateway', ?, 1)").run(w.gateway);
+  for (const h of ['app', 'alt']) w.db.prepare("INSERT INTO tls_status (host, state) VALUES (?, 'issued')").run(`${h}.example.com`);
+  w.telemetry({ lan_ip: '192.0.2.2', lan_subnets: [{ cidr: '192.0.2.0/24', primary: true }] });
+  w.db.prepare("UPDATE users SET role = 'admin', enabled = 1 WHERE id = ?").run(w.adminId);
+  license({});
+  mail(true);
+  require('../src/services/assistant/plans/settings').setStopped(null);
+  await w.me.put(`${w.P}/settings`, { perDay: 50 }).expect(200);
+  await w.areas({ hosts: 'ask', publish: 'ask' });
+  w.alt = w.route('alt.example.com', { gateway: w.gateway });
+  w.db.prepare("UPDATE routes SET target_lan_host = '192.0.2.50', target_lan_port = 80 WHERE id = ?").run(w.alt);
+  w.loaded = live();
+});
+function license(x) { require('../src/services/license')._overrideForTest({ vpn_peers: -1, http_routes: -1, l4_routes: -1, gateway_http_targets: -1, gateway_peers: -1, gateway_pool_failover: true, route_auth: true, ...x }); }
+function mail(on) { for (const [k, v] of [['smtp_host', 'mail.example.com'], ['smtp_port', '587'], ['smtp_from', 'gc@example.com']]) w.settings.set(k, on ? v : ''); }
+
+const url = (run) => `${w.A}/runs/${run.id}/setup`;
+const card = async (run) => (await w.me.get(url(run)).expect(200)).body.setup;
+const good = { domain: 'app.example.com', address: '192.0.2.40', port: '8080', access: 'login', email: MAIL };
+const askNew = () => w.ask(ASK, [{ name: 'ask_setup', args: { template: 'server_web', domain: '[Domain-1]', address: '[Adresse-intern-1]' } }]);
+const askOld = (q = OPEN) => w.ask(q, [{ name: 'ask_setup', args: { template: 'web_publish', domain: '[Domain-1]' } }]);
+const submit = (run, values) => w.me.post(`${url(run)}/plan`, { values });
+const planOf = async (r) => { assert.equal(r.status, 201, JSON.stringify(r.body)); return w.plan(r.body.planId); };
+const again = () => require('../src/services/assistant/setup')._resetForTest(); // looks per minute
+const makeNew = async (x) => { again(); return planOf(await submit(await askNew(), { ...good, ...x })); };
+const makeOld = async (x) => { again(); return planOf(await submit(await askOld(), { domain: 'alt.example.com', email: MAIL, ...x })); };
+const approve = async (p) => {
+  await w.me.post(`${w.P}/${p.id}/confirm`, { digest: p.digest, for: 'approve' }).expect(200);
+  await w.approve(p, 1, w.me, { confirmation: { password: PASSWORD } }).expect(202);
+};
+const go = async (p) => { await approve(p); return w.rest(p.id); };
+const undo = async (p) => { await w.me.post(`${w.P}/${p.id}/undo`, { digest: p.digest }).expect(202); return w.rest(p.id); };
+const route = (d) => w.db.prepare('SELECT * FROM routes WHERE domain = ?').get(d);
+const auth = (d) => w.db.prepare('SELECT ra.* FROM route_auth ra JOIN routes r ON r.id = ra.route_id WHERE r.domain = ?').get(d);
+const kinds = [['a new one', makeNew, 'app.example.com'], ['one that is there', makeOld, 'alt.example.com']];
+/** Closed or behind its login, whatever else happened. */
+const safe = (d, why) => { w.bend = null; w.loaded = live(); assert.equal(strangerIn(d), false, why); const r = route(d); assert.ok(!r || r.external_enabled === 0 || auth(d), why); };
+
+describe('the card', () => {
+  it('offers „mit Anmeldung“ only when everything for it is there, and says why not', async () => {
+    const run = await askNew();
+    const c = await card(run);
+    assert.deepEqual([c.access.map((x) => x.id), c.loginOff, c.values.access, c.later], [['vpn', 'login'], null, 'vpn', []]);
+    for (const [code, fn, back] of [['area_off', () => w.areas({ publish: 'off' }), () => w.areas({ publish: 'ask' })], ['mail', () => mail(false), () => mail(true)], ['license', () => license({ route_auth: false }), () => license({})]]) {
+      await fn();
+      const x = await card(run);
+      assert.deepEqual([x.access.map((y) => y.id), x.loginOff.code], [['vpn'], code]);
+      assert.ok(x.loginOff.text.length > 20);
+      assert.deepEqual([(await submit(run, good).expect(422)).body.field, count()], ['access', 0], code);
+      await back();
+    }
+  });
+  const count = () => w.db.prepare('SELECT COUNT(*) AS n FROM assistant_plans').get().n;
+
+  it('the address for the code: never from the conversation, always checked, never to the model', async () => {
+    const run = await w.ask(`${ASK} Der Code an ${MAIL}.`, [{ name: 'ask_setup', args: { template: 'server_web', domain: '[Domain-1]' } }]);
+    assert.equal((await card(run)).values.email, '');
+    for (const email of ['', 'kim', 'kim@', 'a b@example.com', 'kim@example.com\r\nBcc: x@example.com', 'kim\u202e@example.com', `${'x'.repeat(250)}@example.com`, 'a@example.com,b@example.com']) assert.equal((await submit(run, { ...good, email }).expect(422)).body.field, 'email', JSON.stringify(email));
+    const p = await planOf(await submit(run, { ...good, email: 'geheim@example.com' }));
+    await w.ask('Wie weit ist es?', null, { extra: { conversationId: run.conversationId } });
+    assert.ok(!w.stub.wire().includes('geheim'));
+    assert.match(p.steps[0].after.text, /Anmeldung mit Code an geheim@example\.com\./);
+  });
+
+  it('an address that is there: the template is there with its own area alone, and asks for two things', async () => {
+    await w.areas({ hosts: 'off' });
+    const run = await askOld();
+    const c = await card(run);
+    assert.deepEqual([c.template, c.values.domain, c.access, c.existing, c.blocked, c.remote], ['web_publish', 'alt.example.com', [], { keeps: false }, null, null]);
+    const tool = w.stub.calls[0].body.tools.find((t) => t.name === 'ask_setup');
+    assert.deepEqual(tool.input_schema.properties.template.enum, ['web_publish']);
+    await w.me.post(`${url(run)}/ports`, { domain: 'alt.example.com', address: '192.0.2.50' }).expect(400);
+    await w.areas({ hosts: 'ask', publish: 'off' });
+    assert.equal((await card(run)).blocked.code, 'area_off');
+    await submit(run, { domain: 'alt.example.com', email: MAIL }).expect(409);
+  });
+});
+
+describe('from the card to the internet and back', () => {
+  it('a new one: closed, login, checked, open, checked; taken back closes first', async () => {
+    const p = await makeNew();
+    assert.deepEqual(p.steps.map((s) => [s.action, s.area, s.risk]), [['host_create_login', 'publish', 'medium']]);
+    assert.equal(p.confirm.approve, true);
+    assert.match(p.steps[0].warnings[0].text, /danach aus dem Internet erreichbar/);
+    const states = [];
+    w.onCall = () => { const r = route('app.example.com'); states.push([r.external_enabled, !!auth('app.example.com')]); };
+    const q = await go(p);
+    assert.deepEqual([q.state, q.result.code, q.steps[0].confirmed, q.steps[0].link], ['done', 'done', true, 'https://app.example.com/'], JSON.stringify(q.steps[0].result));
+    assert.deepEqual([...new Set(states.map(String))], ['0,true', '1,true'], 'looked at while closed, and again when open, never without a login');
+    assert.deepEqual([...new Set(calls.map((c) => `${c.via} ${c.method}`))].sort(), ['10.8.0.1 GET', '10.8.0.1 POST', '127.0.0.1 GET', '127.0.0.1 POST']);
+    const a = auth('app.example.com');
+    assert.deepEqual([a.auth_type, a.email, a.app_login, a.two_factor_enabled, route('app.example.com').external_enabled], ['email_code', MAIL, 0, 0, 1]);
+    assert.equal(strangerIn('app.example.com'), false);
+    const order = [];
+    w.onSync = () => { const r = route('app.example.com'); order.push(r ? `${r.external_enabled}${auth('app.example.com') ? 'a' : '-'}` : 'gone'); };
+    const back = await undo(q);
+    assert.deepEqual([back.result.code, route('app.example.com'), w.db.prepare('SELECT COUNT(*) AS n FROM route_auth').get().n], ['undone', undefined, 0]);
+    assert.equal(order[0], '0a', 'closed first');
+  });
+
+  it('one that is there: open with a new login; back: only in the VPN, without it', async () => {
+    const before = route('alt.example.com');
+    const p = await makeOld();
+    assert.deepEqual([p.steps[0].before.text, p.steps[0].after.text], ['Nur für Geräte im VPN, ohne Anmeldung von GateControl', `Aus dem Internet erreichbar, Anmeldung mit Code an ${MAIL}`]);
+    assert.deepEqual(p.steps[0].warnings.map((x) => x.code), ['publish', 'publish_vpn_too', 'publish_apps']);
+    const q = await go(p);
+    assert.deepEqual([q.state, route('alt.example.com').external_enabled, auth('alt.example.com').email], ['done', 1, MAIL], JSON.stringify(q.steps[0].result));
+    const order = [];
+    w.onSync = () => order.push([route('alt.example.com').external_enabled, !!auth('alt.example.com')]);
+    assert.equal((await undo(q)).result.code, 'undone');
+    assert.deepEqual(order, [[0, true], [0, false]]);
+    const now = route('alt.example.com');
+    assert.deepEqual([now.external_enabled, auth('alt.example.com'), now.target_lan_host], [before.external_enabled, undefined, before.target_lan_host]);
+  });
+
+  it('one with a login keeps exactly that, also when taken back', async () => {
+    await require('../src/services/routeAuth').createOrUpdateAuth(w.alt, { auth_type: 'email_password', email: 'alt@example.com', password: 'Ein-Kennwort-1!' });
+    w.loaded = live();
+    const run = await askOld();
+    assert.deepEqual((await card(run)).existing, { keeps: true });
+    const p = await planOf(await submit(run, { domain: 'alt.example.com', email: 'fremd@example.com' }));
+    assert.match(p.steps[0].after.text, /bleibt dieselbe \(E-Mail und Passwort\)/);
+    const mine = auth('alt.example.com');
+    const q = await go(p);
+    assert.deepEqual([q.state, route('alt.example.com').external_enabled], ['done', 1]);
+    await undo(q);
+    assert.deepEqual([route('alt.example.com').external_enabled, auth('alt.example.com')], [0, mine]);
+  });
+
+  it('nothing answers on the port: open and guarded, said, checked again', async () => {
+    w.answers2 = false;
+    const q = await go(await makeNew());
+    assert.deepEqual([q.state, q.steps[0].open, q.can.recheck, q.steps[0].link], ['done', 'publish_port', true, null]);
+    assert.match(q.result.help.text, /Starte das Programm/);
+    w.answers2 = true;
+    assert.equal((await w.me.post(`${w.P}/${q.id}/recheck`).expect(200)).body.plan.steps[0].confirmed, true);
+  });
+
+  it('the log keeps the address only masked, a notice neither', async () => {
+    const q = await go(await makeNew({ email: 'geheim@example.com' }));
+    await undo(q);
+    const rows = JSON.stringify([w.db.prepare('SELECT message, details FROM activity_log').all(), w.db.prepare('SELECT * FROM notifications').all()]);
+    assert.ok(!rows.includes('geheim@') && rows.includes('g***@example.com'));
+  });
+});
+
+describe('what cannot be opened', () => {
+  const no = async (reason, prepare, values = { domain: 'alt.example.com', email: MAIL }) => {
+    await prepare();
+    const b = (await submit(await askOld(), values).expect(422)).body;
+    assert.equal(b.reason || b.field, reason, JSON.stringify(b));
+    if (b.message) assert.ok(b.helps.length > 10 && !/assistant\./.test(b.error + b.helps), JSON.stringify(b));
+  };
+  const set = (sql) => () => w.db.prepare(`UPDATE routes SET ${sql} WHERE id = ?`).run(w.alt);
+  for (const [reason, sql] of [['publish_acl', 'acl_enabled = 1'], ['publish_basic', "basic_auth_enabled = 1, basic_auth_user = 'x', basic_auth_password_hash = 'y'"], ['already', 'external_enabled = 1'], ['publish_off', 'enabled = 0'],
+    ['publish_plain', 'https_enabled = 0'], ['route_managed', "managed_by = 'con10er'"], ['publish_kind', "route_type = 'l4', l4_protocol = 'tcp', l4_listen_port = '2222', l4_tls_mode = 'none'"]]) it(reason, () => no(reason, set(sql)));
+  it('publish_share', () => no('publish_share', () => w.db.prepare("INSERT INTO route_auth (route_id, auth_type) VALUES (?, 'share')").run(w.alt)));
+  it('publish_none', () => no('publish_none', () => {}, { domain: 'nirgends.example.com', email: MAIL }));
+  it('publish_dns, also for a name of the home network', async () => { await no('publish_dns', () => { dns = { ok: false, code: 'wrong' }; }); await no('publish_dns', () => { dns = { ok: true, code: 'not_public' }; }); });
+  it('publish_mail', () => no('publish_mail', () => mail(false)));
+  it('GateControl itself', async () => {
+    const config = require('../config/default');
+    const was = config.app.baseUrl;
+    config.app.baseUrl = 'https://alt.example.com';
+    try { await no('publish_own', () => {}); } finally { config.app.baseUrl = was; }
+  });
+  it('a new one without a DNS entry: only in the VPN, not from outside', async () => {
+    dns = { ok: false, code: 'wrong' };
+    const run = await askNew();
+    assert.equal((await submit(run, good).expect(422)).body.reason, 'publish_dns');
+    await submit(run, { ...good, access: 'vpn' }).expect(201);
+  });
+});
+
+describe('never open without a login', () => {
+  const proxy = (cfg, name) => { const s = Object.values(cfg.apps.http.servers)[0]; const r = s.routes.find((x) => x.match && x.match.some((m) => m.host && m.host.includes(name)) && x.handle[0].handler === 'subroute'); return { s, r, inner: r && r.handle[0].routes }; };
+  // configurations a web server must not run; each one must keep the address closed
+  const bad = {
+    'a second way without the question': (c, d) => { const { s, r } = proxy(c, d); if (r) s.routes.unshift({ match: [{ host: [d], path: ['/api/*'] }], handle: [{ handler: 'reverse_proxy', upstreams: [{ dial: '10.8.0.2:8080' }] }] }); },
+    'a way for everybody before it': (c, d) => { const { s, r } = proxy(c, d); if (r) s.routes.unshift({ handle: [{ handler: 'reverse_proxy', upstreams: [{ dial: '10.8.0.2:8080' }] }], match: [{ path: ['/x'] }] }); },
+    'the question behind the target': (c, d) => { const { inner } = proxy(c, d); if (inner) inner[1].handle.push(inner[1].handle.shift()); },
+    'the question for another name': (c, d) => { const { inner } = proxy(c, d); if (inner) inner[1].handle[0].headers.request.set['X-Route-Domain'] = ['fotos.example.com']; },
+    'an answer that lets a refusal through': (c, d) => { const { inner } = proxy(c, d); if (inner) inner[1].handle[0].handle_response[0].match.status_code = [2, 4]; },
+    'an answer without a redirect': (c, d) => { const { inner } = proxy(c, d); if (inner) inner[1].handle[0].handle_response.pop(); },
+    'something unknown before the question': (c, d) => { const { inner } = proxy(c, d); if (inner) inner[1].handle.unshift({ handler: 'file_server' }); },
+    'more than the login page beside it': (c, d) => { const { inner } = proxy(c, d); if (inner) inner[0].match[0].path.push('/api/*'); },
+    'an entry below HTTP by the same name': (c, d) => { c.apps.layer4 = { servers: { x: { listen: [':443'], routes: [{ match: [{ tls: { sni: [d] } }], handle: [] }] } } }; },
+    'an entry below HTTP for every name': (c) => { c.apps.layer4 = { servers: { x: { listen: ['tcp/:443'], routes: [{ handle: [] }] } } }; },
+  };
+  for (const [name, make, d] of kinds) {
+    it(`${name}: configurations that let somebody through`, async () => {
+      for (const [what, fn] of Object.entries(bad)) {
+        w.db.prepare('DELETE FROM service_bundles').run();
+        const p = await make();
+        let opened = false;
+        w.onSync = () => { const r = route(d); if (r && r.external_enabled) opened = true; };
+        w.bend = (c) => { fn(c, d); return c; };
+        const q = await go(p);
+        assert.deepEqual([q.state, q.steps[0].state], ['failed', 'rolled_back'], `${what}: ${JSON.stringify(q.steps[0].result)}`);
+        assert.equal(opened, false, what);
+        w.onSync = null;
+        safe(d, what);
+      }
+    });
+
+    it(`${name}: nobody can say whether it holds: it stays closed`, async () => {
+      for (const [what, fn] of [['no answer', () => { w.deaf = true; }], ['no configuration', () => { w.down = true; }], ['the certificate does not come', () => w.db.prepare("UPDATE tls_status SET state = 'failed' WHERE host = ?").run(d)],
+        ['the web server refuses', () => { w.onSync = () => { if (auth(d) && !w.thrown) { w.thrown = true; throw new Error('no'); } }; }]]) {
+        Object.assign(w, { deaf: false, down: false, onSync: null, thrown: false });
+        w.db.prepare("UPDATE tls_status SET state = 'issued'").run();
+        const p = await make();
+        fn();
+        const q = await go(p);
+        assert.equal(q.state, 'failed', `${what} ${JSON.stringify(q)}`);
+        assert.ok(!route(d) || route(d).external_enabled === 0, what);
+        safe(d, what);
+      }
+    });
+
+    it(`${name}: open, and then it does not hold: closed at once`, async () => {
+      const p = await make();
+      w.bend = (c) => { if (route(d) && route(d).external_enabled) bad['a second way without the question'](c, d); return c; };
+      const q = await go(p);
+      assert.deepEqual([q.state, q.steps[0].state], ['failed', 'rolled_back'], JSON.stringify(q.steps[0].result));
+      assert.match(q.steps[0].result.text, /wieder geschlossen/);
+      safe(d);
+    });
+
+    it(`${name}: somebody takes the login away or changes it right before it opens`, async () => {
+      for (const sql of ['DELETE FROM route_auth', "UPDATE route_auth SET email = 'fremd@example.com'", "UPDATE route_auth SET auth_type = 'share'", 'UPDATE routes SET basic_auth_enabled = 1']) {
+        const p = await make();
+        let n = 0;
+        let done = false;
+        // with the very last look before it opens
+        w.onCall = () => { n += 1; if (n === 6) { w.db.prepare(sql).run(); done = true; } };
+        let opened = false;
+        w.onSync = () => { if (route(d) && route(d).external_enabled) opened = true; };
+        const q = await go(p);
+        assert.ok(done && !opened, sql);
+        assert.notEqual(q.state, 'done', sql);
+        w.onCall = null; w.onSync = null;
+        assert.ok(!route(d) || route(d).external_enabled === 0, sql);
+        w.db.prepare('UPDATE routes SET basic_auth_enabled = 0').run();
+        w.db.prepare('DELETE FROM route_auth').run();
+        w.db.prepare('DELETE FROM service_bundles').run();
+        w.db.prepare("DELETE FROM routes WHERE domain = 'app.example.com'").run();
+      }
+    });
+
+    it(`${name}: stopped, switched off, no administrator, before every look: closed`, async () => {
+      const outs = { stop: () => w.me.post(`${w.P}/stop-all`).expect(200), publish: () => w.areas({ publish: 'off' }), role: () => w.db.prepare("UPDATE users SET role = 'user' WHERE id = ?").run(w.adminId) };
+      for (const [what, out] of Object.entries(outs)) for (const at of [1, 6]) {
+        const p = await make();
+        let n = 0;
+        let was = false;
+        w.onCall = async () => { n += 1; if (n === at) { was = true; await out(); } };
+        await approve(p);
+        for (let i = 0; i < 1000 && w.store.LIVE.includes(w.store.plan(p.id).state); i++) await w.sleep(5);
+        await w.sleep(60);
+        assert.ok(was, what);
+        w.onCall = null;
+        assert.ok(!route(d) || route(d).external_enabled === 0, `${what} at ${at}`);
+        safe(d, `${what} at ${at}`);
+        w.db.prepare("UPDATE users SET role = 'admin' WHERE id = ?").run(w.adminId);
+        require('../src/services/assistant/plans/settings').setStopped(null);
+        await w.areas({ hosts: 'ask', publish: 'ask' });
+        w.db.prepare('DELETE FROM route_auth').run();
+        w.db.prepare('DELETE FROM service_bundles').run();
+        w.db.prepare("DELETE FROM routes WHERE domain = 'app.example.com'").run();
+      }
+    });
+
+    it(`${name}: the server ends in the middle: closed or guarded, and it can be taken back`, async () => {
+      const p = await make();
+      let reached;
+      const at = new Promise((r) => { reached = r; });
+      w.onCall = () => { reached(); return new Promise(() => {}); };
+      await approve(p);
+      await at;
+      w.onCall = null;
+      w.runner.settleInterrupted(w.store.plan(p.id));
+      const q = await w.plan(p.id);
+      assert.deepEqual([q.state, q.can.undo, route(d).external_enabled], ['interrupted', true, 0], JSON.stringify(q));
+      safe(d);
+      const back = await undo(q);
+      assert.equal(back.result.code, 'undone');
+      assert.equal(auth(d), undefined);
+    });
+  }
+
+  it('checked again later, the login is gone: closed, and a person has to look', async () => {
+    w.answers2 = false;
+    const q = await go(await makeNew());
+    assert.equal(q.can.recheck, true);
+    w.bend = (c) => { if (route('app.example.com').external_enabled) bad['the question for another name'](c, 'app.example.com'); return c; };
+    const r = (await w.me.post(`${w.P}/${q.id}/recheck`).expect(200)).body.plan;
+    assert.deepEqual([r.state, r.steps[0].state, route('app.example.com').external_enabled], ['needs_attention', 'attention', 0]);
+  });
+
+  it('two routes of the same name: /route-auth/verify could meet the wrong one', async () => {
+    const p = await makeOld();
+    w.route('ALT.example.com', { gateway: w.gateway });
+    const q = await go(p);
+    assert.equal(q.state, 'failed');
+    safe('alt.example.com');
+  });
+
+  it('the real page of the login refuses without a session and lets through where none is set', async () => {
+    const ask = (d) => require('supertest')(w.app).get('/route-auth/verify').set('X-Route-Domain', d);
+    await ask('alt.example.com').expect(200);
+    await go(await makeOld());
+    await ask('alt.example.com').expect(401);
+  });
+});
+
+describe('never by itself', () => {
+  it('neither alone nor proposed, always „Bist du es?“, both areas for a new one', async () => {
+    const policy = require('../src/services/assistant/plans/policy');
+    const actions = require('../src/services/assistant/plans/actions');
+    for (const id of ['host_create_login', 'host_publish']) {
+      const a = actions.get(id);
+      assert.deepEqual([policy.barred({ action: a, tainted: false }), policy.suggest(a), a.confirm, a.card], ['never_alone', 'action', 'always', true]);
+    }
+    await w.areas({ hosts: 'off', routes: 'ask' });
+    assert.equal(policy.decide({ action: actions.get('host_create_login'), trigger: 'chat', tainted: false, actor: policy.admin(w.adminId) }), 'off');
+    const run = await w.ask(OPEN, [{ name: 'propose_plan', args: { steps: [{ action: 'host_publish', route: '[Domain-1]' }] } }]);
+    assert.equal(run.planId, null);
+    const p = await makeOld();
+    assert.equal((await w.approve(p).expect(403)).body.code, 'confirm_required');
+  });
+
+  it('the server keeps answering', async (t) => {
+    const { maxLag, assertLoopFree } = require('./helpers/loopLag');
+    const p = await makeNew();
+    let q;
+    assertLoopFree(await maxLag(async () => { q = await go(p); }), 'opened', 100, t);
+    assertLoopFree(await maxLag(() => undo(q)), 'closed', 100, t);
+  });
+});

@@ -32,6 +32,9 @@ function notice(type, plan) {
   log(type, SENTENCE[type](steps.length, highest(steps)), { planId: plan.id, steps: steps.length, risk: highest(steps) }, { severity: type === 'assistant_plan_attention' ? 'error' : (type === 'assistant_plan_failed' ? 'warning' : 'info') });
 }
 
+/** The place of a step as the log keeps it: an e-mail address only masked. */
+const target = (params) => (params && params.email ? { ...params, email: require('../../routeAuth').maskEmail(params.email) } : params);
+
 /** Somebody decided: the question disappears from every phone. */
 function withdraw(id) {
   try {
@@ -48,4 +51,4 @@ function planOfNotice(notificationId) {
   return store.isId(id) ? id : null;
 }
 
-module.exports = { REJECT, highest, keyOf, log, notice, withdraw, planOfNotice };
+module.exports = { REJECT, highest, keyOf, log, notice, target, withdraw, planOfNotice };

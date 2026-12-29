@@ -172,4 +172,4 @@ module.exports = [{
   },
 }];
 
-Object.assign(module.exports, { check, gateOf, TLS_PORTS });
+Object.assign(module.exports, { check, gateOf, TLS_PORTS, input, zoneOf, targetOf, fqdnOf, hostRow, mark, read });
