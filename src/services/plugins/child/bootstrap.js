@@ -804,7 +804,7 @@ function makeRemote() {
   /** listener.remove(key) → { removed } — a shared route (of an old RDP route) stays */
   listener.remove = (key) => hostCall('remote.listener.remove', { key }, 60000);
   return Object.freeze({
-    version: 11, // 11: the GateControl SSH key (gc:server, coreKey.*), gatewaySsh.*, no-user-rc (src/services/remote/index.js)
+    version: 12, // 12: enrollment.installer; 11: the GateControl SSH key (gc:server, coreKey.*), gatewaySsh.*, no-user-rc (src/services/remote/index.js)
     /** session({ user, target, protocol: rdp|vnc|ssh|telnet, engine?: guac|term, mode?: view|control, record?, credential?, options?: { …, tmux? }, ttlS? }) → { ref, url, expiresAt, mode, protocol, engine, record, from } */
     session: (opts) => hostCall('remote.session', o(opts), 30000),
     /** screen({ viewer, sender: { user, device }, target: { id, name? }, mode?: 'view'|'control' (control: version 5), ttlS? }) → { ref, url, expiresAt, senderRef, senderExpiresAt, mode, protocol: 'screen', engine: 'screen', record } (version 4) */
@@ -881,6 +881,8 @@ function makeRemote() {
       status: (ticket) => hostCall('remote.enrollment.status', { ticket }),
       /** revoke(ticket) → { revoked, state } */
       revoke: (ticket) => hostCall('remote.enrollment.revoke', { ticket }),
+      /** installer({ code, account?, name?, ssh?, tmux?, desktop?, open? }) → { url, wget, curl } | null — the one line that sets a Linux computer up (version 12) */
+      installer: (opts) => hostCall('remote.enrollment.installer', o(opts)),
     }),
     /** probe(target) → { online, responseTime, via: direct|gateway } */
     probe: (target) => hostCall('remote.probe', { target: o(target) }, 30000),

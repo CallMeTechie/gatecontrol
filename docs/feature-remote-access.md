@@ -244,6 +244,55 @@ gateways with their networks and the routes. Nothing new on the gateway and in t
   migration 157): `status` tells waiting / redeemed (peer, VPN address, handshake, token device, platform) / expired /
   revoked, `revoke` kills a waiting code („Neuer Code“).
 
+## One line for a Linux computer (`GET /agent.sh`, gc.remote version 12)
+
+```
+wget -qO- https://<GC_BASE_URL>/agent.sh | GC_CODE=7F3A-91C2-0B5D-E448 sh -s --
+```
+
+`services/remote/agentScript/agent.sh` checks the system, installs what is missing (nftables, openssh-server, tmux, the
+package `gatecontrol-agent`), redeems the code and shares SSH for one account. Everything it does is in that one file;
+`services/remote/agentScript/index.js` serves it and builds the line (`installer()`, the only place that does).
+
+* **Where it lives.** In this repository, not in `gatecontrol-linux-agent`: the computer already trusts its GateControl
+  (TLS, it joins this server's VPN), and only from here the script can vouch for the package independently of the place
+  the package comes from.
+* **Trust.** TLS to GateControl → the script → `version` and `sums` in it (the SHA-256 of that release's `SHA256SUMS`)
+  → `SHA256SUMS` → the package. A package or a `SHA256SUMS` exchanged at GitHub does not install. A signature with a key
+  kept at GitHub would add nothing to that; the apt archive of the agent stays the way for a signature later.
+* **A new release of the agent** reaches the script with `node scripts/bump-linux-agent.js X.Y.Z` (a `fix:` pull
+  request, the workflow „Agent script“ runs with it). Until then new computers get the pinned release; an installed
+  newer one is never replaced by an older one.
+* **Public** (`routes/agentScript.js`): no login, no session, no database, 30 requests per minute and address,
+  `Cache-Control: public, max-age=300` with an `ETag`. The only thing filled in is the origin of `GC_BASE_URL` — nothing
+  of the request — and it is served only under exactly that host name (else 404), so it names no address the caller does
+  not know. What it does tell: that this is GateControl, and the pinned release of the agent.
+* **The code** stands in front of `sh` as a variable of its environment. It is never part of an address (access logs) and
+  not an argument: those are readable for every account of the computer (`/proc/<pid>/cmdline`), the environment only for the
+  same account and root. The script takes it over and unsets it before it starts any other program. It passes the code on
+  through standard input — to `sudo` (which logs arguments) and to agents that know `--code-stdin` (1.2.0 or later; 1.1.x get
+  it as an argument for the moment of signing in). A code given as an argument is refused. In the history of the shell it
+  stays; it works once and for 10 minutes. Without `GC_CODE` the script asks for it.
+* **Complete or not at all:** the file is one `{ … }` block, a download that breaks off is a syntax error.
+* **Not root:** with `sudo` it loads itself again and continues there; without, it says so („su -“).
+* **Again and again:** a used or wrong code on a computer that is signed in ends with an error, the sign-in and the shares
+  stay as they are. A new code signs it in anew (a new device; the old entry stays until somebody deletes it) and starts with
+  „Nur mit Code“ unless the line says `--open`. `--open` is repeated for about 15 seconds; if
+  GateControl does not confirm it the script says so and names the command (`share open` is never made up for later). A computer of another GateControl is refused until `gatecontrol-agent unenroll`.
+* **SSH:** a running SSH service is left as it is. Where none was running, it goes on only when nobody can sign in with a
+  password: the script writes `/etc/ssh/sshd_config.d/01-gatecontrol.conf`, keeps the units masked (`--runtime`) while the
+  package is installed, and then judges plain settings only: `sshd -T` must say no to passwords, no file sshd reads
+  (`Include` is followed wherever it points) may hold a `Match`, quotes or a name with spaces, and systemd must start `sshd`
+  the way the packages do, without options. It says which setting it found or what it could not judge. In
+  both cases SSH stays off and the code unused. When signing in at GateControl fails afterwards, everything about SSH is taken
+  back. SSH comes before the sign-in, because the first report has to carry the host key („Mit Agent verbinden“ compares it).
+* **Administrator rights** of the chosen account (sudo rules, groups such as docker, lxd, disk) are named, not refused.
+* **Systems:** Debian ≥ 12, Ubuntu ≥ 22.04, Raspberry Pi OS ≥ 12 (not ARMv6), Arch and CachyOS, Fedora (no promise). It
+  needs systemd and WireGuard in the kernel and says so before it changes anything or uses the code.
+* **Tests:** `tests/agent_script.test.js` (what is served, the line, broken-off downloads, arguments) and
+  `tests/agent-script/run.sh` — new systems in containers with systemd against a stand-in for GateControl — and
+  `tests/agent-script/ssh.sh` (SSH was off, foreign settings, who can read the code), workflow „Agent script“.
+
 ## Licence
 
 „Fernzugriff“ needs a licence of its own — monthly, yearly or a lifetime

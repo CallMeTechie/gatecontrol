@@ -252,8 +252,8 @@ after(async () => {
 beforeEach(() => keySetup._resetForTest());
 
 describe('version 9', () => {
-  it('gc.remote.version is 11', async () => {
-    assert.equal((await pget('/has')).version, 11);
+  it('gc.remote.version is 12', async () => {
+    assert.equal((await pget('/has')).version, 12);
   });
 });
 
@@ -719,6 +719,22 @@ describe('tmux: windows and kill', () => {
 
 describe('enrollment: device codes of the Linux agent, followed by a ticket', () => {
   let ticket, code;
+
+  it('version 12: the one line for the computer, checked by the core; none without an https address', async () => {
+    const config = require('../config/default');
+    const was = config.app.baseUrl;
+    const code = '7F3A-91C2-0B5D-E448';
+    try {
+      assert.equal((await rcall('enrollment.installer', { code })).result, null, 'http://localhost');
+      config.app.baseUrl = 'https://gate.example.test';
+      const r = await rcall('enrollment.installer', { code, account: 'kim', name: 'nas keller', open: true });
+      assert.equal(r.ok, true, JSON.stringify(r));
+      assert.equal(r.result.url, 'https://gate.example.test/agent.sh');
+      assert.equal(r.result.wget, `wget -qO- https://gate.example.test/agent.sh | GC_CODE=${code} sh -s -- --user kim --name 'nas keller' --open`);
+      assert.equal((await rcall('enrollment.installer', { code, account: 'root' })).code, 'ERR_INVALID');
+      assert.equal((await rcall('enrollment.installer', { code: 'x' })).code, 'ERR_INVALID');
+    } finally { config.app.baseUrl = was; }
+  });
 
   it('create: only for an administrator in a request — for himself by default', async () => {
     const r = await rcall('enrollment.create', { actorId: adminId, name: 'appserver' });

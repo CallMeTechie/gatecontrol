@@ -316,6 +316,21 @@ const clientEnrollLimiter = rateLimit({
   },
 });
 
+// GET /agent.sh — the set-up script of the Linux agent (routes/agentScript.js):
+// public, a fixed text from memory. Per address; many computers behind one NAT
+// are set up in a row, each fetches it once or twice.
+const agentScriptLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => `agent-script:${ipKeyGenerator(req.ip)}`,
+  handler: (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.status(429).type('text/plain').send('rate_limited\n');
+  },
+});
+
 // Guest share-link redeem. Generous (the 256-bit token defeats brute force;
 // this is anti-noise/anti-DoS) and SEPARATE from the 5/15-min login limiter so
 // legitimate guests behind one NAT don't 429 each other. req.ip is the real
@@ -534,7 +549,7 @@ const sessionLocalsLimiter = rateLimit({
   },
 });
 
-module.exports = { sessionLocalsLimiter, pluginApiLimiter, pluginPageLimiter, pluginCatalogLimiter, pluginCatalogRefreshLimiter, loginLimiter, twoFactorSetupLimiter, passkeyLoginLimiter, passkeyManageLimiter, confirmLimiter, gatewaySshLimiter, apiLimiter, routeAuthLoginLimiter, routeAuthCodeLimiter, uploadLimiter, hostnameReportLimiter, gatewayApiLimiter, gatewayCacheLimiter, gatewayBulkLimiter, gatewayBudget, gatewayAuthLimiter, gatewayPairLimiter, clientEnrollLimiter, shareRedeemLimiter,
+module.exports = { agentScriptLimiter, sessionLocalsLimiter, pluginApiLimiter, pluginPageLimiter, pluginCatalogLimiter, pluginCatalogRefreshLimiter, loginLimiter, twoFactorSetupLimiter, passkeyLoginLimiter, passkeyManageLimiter, confirmLimiter, gatewaySshLimiter, apiLimiter, routeAuthLoginLimiter, routeAuthCodeLimiter, uploadLimiter, hostnameReportLimiter, gatewayApiLimiter, gatewayCacheLimiter, gatewayBulkLimiter, gatewayBudget, gatewayAuthLimiter, gatewayPairLimiter, clientEnrollLimiter, shareRedeemLimiter,
   eventStreamLimiter, portalApiLimiter, portalPageLimiter, portalPinLimiter, portalLinkLimiter, portalPinSetLimiter, homeNetworkLimiter, serviceOpenLimiter, routeAppRedeemLimiter,
   pushStreamLimiter, pushTestLimiter, notifySendLimiter, integrationAuthLimiter, integrationLimiter };
 
