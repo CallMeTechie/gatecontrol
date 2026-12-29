@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.368.0] — 2026-12-29
+
+### Features
+- KI-Assistent nimmt den neuen Server im selben Plan in den Fernzugriff auf (Paket 2) (#686)
+
+---
+
 ## [1.367.0] — 2026-12-29
 
 ### Features
