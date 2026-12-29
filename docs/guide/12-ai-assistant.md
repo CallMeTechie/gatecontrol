@@ -97,6 +97,7 @@ approve it, then your **server** carries it out. The AI takes no part in that.
 | DNS filter | Block or allow a site |
 | Routes and certificates | Switch a route on or off, request a certificate again |
 | Create web addresses | A new web address in the VPN, see [Setting up a new server](#setting-up-a-new-server) |
+| Open web addresses to the internet | With a login in front, see [From the internet, with a login](#from-the-internet-with-a-login) |
 | Set up remote access | Add a new server there, with your step at the device |
 | Zigbee radio | Change the channel, at 03:00 at night |
 
@@ -220,6 +221,30 @@ what is done stays, a code becomes invalid.
 > Only that person gets the command.
 > Whether administrators may connect without agreement at the device is your choice
 > in the card. The plan says it once more.
+
+### From the internet, with a login
+
+A web address can be reached without the VPN as well. The assistant always puts a
+login in front first then: whoever opens the page gets a code to **one** e-mail
+address that you choose.
+
+**Check before:** GateControl can send e-mails, and the DNS entry of the web address
+leads to your server. In the settings of the assistant, set **“Open web addresses to
+the internet”** to “Ask”.
+
+- **New web address:** choose **“From the internet, with a login”** in the card and
+  enter the e-mail address.
+- **Existing web address:** ask for it, for example “Make haus.example.com reachable
+  from the internet”. If there is a login in front already, it stays.
+
+GateControl switches the login on, checks it and only then opens. If that cannot be
+checked for sure, the address stays closed.
+
+> **Know before:** the login is for devices in the VPN as well after that. Apps that
+> cannot show a login page do not get in any more.
+
+With **“Undo”** the address is only reachable in the VPN again. A newly created one is
+removed after that.
 
 ### Taking it back
 

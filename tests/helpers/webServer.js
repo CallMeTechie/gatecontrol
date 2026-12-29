@@ -12,7 +12,7 @@
 function serve(live, { via, name, path }, asks) {
   const bare = path.split('?')[0];
   const inVpn = via.startsWith('10.8.');
-  const hits = (r) => !Array.isArray(r.match) || !r.match.length || r.match.some((m) => (!m.host || m.host.includes(name)) && (!m.remote_ip || inVpn) && (!m.path || m.path.some((p) => bare.startsWith(p.replace('*', '')))) && !m.protocol);
+  const hits = (r) => !Array.isArray(r.match) || !r.match.length || r.match.some((m) => (!m.host || m.host.includes(name)) && (!m.remote_ip || inVpn) && (!m.path || m.path.some((p) => (p.endsWith('*') ? bare.startsWith(p.slice(0, -1)) : bare === p))) && !m.protocol);
   const run = (routes) => {
     for (const r of routes || []) {
       if (!hits(r)) continue;
