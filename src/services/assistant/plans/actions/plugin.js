@@ -5,7 +5,8 @@
 // rest stays here: who may, when, the confirmation, the code, the command, the look whether it was used, closing the
 // access again. That also works while the plugin does not run or is gone.
 //
-//   params   { name, account }        stand   { plugin, version, able }
+//   params   { name, account, open }  open: administrators connect without confirming at the computer, a choice of the card
+//   stand   { plugin, version, able }
 //   applied  { ticket, expiresAt, at, redeemedAt?, vpnAt?, hint?, device? } — never the code
 
 const net = require('node:net');
@@ -96,7 +97,7 @@ function entry(pluginId, actionId) {
       }
       const at = (k) => template(s.texts[k], params);
       const own = params.account === svc.installer().DEFAULT_ACCOUNT;
-      return { key: id + ':' + params.name.toLowerCase(), texts: { title: at('title'), before: at('before'), after: at('after'), note: at('note'), warnings: own ? [] : [{ code: 'remote_account', ...make('assistant.plan.warn.remote_account', { account: params.account }) }] } };
+      return { key: id + ':' + params.name.toLowerCase(), texts: { title: at('title'), before: at('before'), after: at('after'), note: at('note'), warnings: [own ? null : ['remote_account', { account: params.account }], [params.open ? 'remote_open' : 'remote_confirm', {}]].filter(Boolean).map(([code, x]) => ({ code, ...make(`assistant.plan.warn.${code}`, x) })) } };
     },
     read: now,
     /** The access the step made, as the core sees it: a token and a VPN device that is on. */
@@ -122,7 +123,9 @@ function entry(pluginId, actionId) {
         const fresh = enrollment().owns(pluginId, r.ticket, r.code, { userId: person.ownerId, since });
         if (!fresh) throw new PlanError('remote_unavailable');
         still();
-        const line = svc.installer().installer({ code: r.code, name: params.name, account: params.account, open: true });
+        // the line is GateControl's own and goes on as it is. Without confirming only for the owner's own choice: who approved
+        // the plan has read it there; another administrator who asks for the command cannot make it for them
+        const line = svc.installer().installer({ code: r.code, name: params.name, account: params.account, open: params.open === true && person.id === person.ownerId });
         if (!line) throw new PlanError('remote_https');
         return { applied: { ticket: r.ticket, expiresAt: fresh.expiresAt, at: Date.now() }, command: { wget: line.wget, curl: line.curl, expiresAt: fresh.expiresAt } };
       } catch (e) {

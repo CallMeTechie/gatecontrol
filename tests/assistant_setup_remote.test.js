@@ -95,7 +95,10 @@ const rest = async (id) => { for (let i = 0; i < 1000; i++) { const p = w.store.
 const waiting = async (x) => { const { run, plan } = await make(x); await approve(plan); return { run, plan: await until(plan.id, (p) => p.state === 'waiting_human') }; };
 const human = (p, extra = {}, who = w.me) => who.post(`${w.P}/${p.id}/human`, { digest: p.digest, ...extra });
 const command = async (p) => { const r = await human(p); assert.equal(r.status, 200, JSON.stringify(r.body)); return r.body; };
-const codeOf = (c) => /-- ([0-9A-F]{4}(?:-[0-9A-F]{4}){3})/.exec(c.wget)[1];
+// the form of the line is the matter of agentScript.installer(): here only the code in it, as a computer would send it
+const codeOf = (c) => /[0-9A-F]{4}(?:-[0-9A-F]{4}){3}/.exec(c.wget)[0];
+/** What the installer is asked for, and that its answer goes on untouched. */
+const lines = async (fn) => { const agent = require('../src/services/remote/agentScript'); const was = agent.installer; const asked = []; agent.installer = (a) => { const r = was(a); asked.push({ ...a, line: r }); return r; }; try { await fn(); } finally { agent.installer = was; } return asked; };
 const redeem = (code) => supertest(w.app).post('/api/v1/client/enroll').send({ code, hostname: 'webserver', platform: 'linux', clientVersion: '1.1.1' });
 const handshake = () => w.db.prepare("UPDATE peers SET latest_handshake = ? WHERE peer_type = 'regular' AND id <> ?").run(Math.floor(Date.now() / 1000) + 1, w.device);
 const count = (sql) => w.db.prepare(`SELECT COUNT(*) AS n FROM ${sql}`).get().n;
@@ -118,8 +121,9 @@ describe('the card', () => {
     const { plan: p } = await make({ account: 'existing', user: 'alex' });
     assert.deepEqual(p.steps.map((s) => [s.action, s.area, s.risk, s.du]), [['host_create', 'hosts', 'low', false], [ACTION, 'remote', 'medium', true]]);
     assert.deepEqual(p.steps[1].after.spans.filter((s) => s.value).map((s) => s.text), ['webserver', 'alex']);
-    assert.deepEqual(p.steps[1].warnings.map((x) => x.code), ['remote_account']);
-    assert.deepEqual((await make()).plan.steps[1].warnings, []);
+    assert.deepEqual(p.steps[1].warnings.map((x) => x.code), ['remote_account', 'remote_confirm']);
+    assert.deepEqual((await make({ open: 'yes' })).plan.steps[1].warnings.map((x) => x.code), ['remote_open']);
+    await submit(run, { open: 'maybe' }).expect(400);
   });
 
   it('without it only the web address, and the card says why', async () => {
@@ -149,7 +153,7 @@ describe('the card', () => {
     await make();
     const c = (await calls()).filter((x) => x.call === 'prepare');
     assert.deepEqual(Object.keys(c[0]).sort(), ['action', 'at', 'call', 'lang', 'params', 'user']);
-    assert.deepEqual([c[0].params, c[0].user], [{ name: 'webserver', account: 'gcwartung' }, null]);
+    assert.deepEqual([c[0].params, c[0].user], [{ name: 'webserver', account: 'gcwartung', open: false }, null]);
   });
 
   it('the area is shown only while a plugin offers something', async () => {
@@ -172,9 +176,12 @@ describe('from the click to the terminal', () => {
     assert.equal(count('client_enrollment_codes'), 0, 'no code before somebody asks');
     assert.equal((await w.me.get(w.A).expect(200)).body.plans.runningId, null, 'waiting is no running');
 
-    const { command: c, plan: q } = await command(p);
+    let answer;
+    const [asked] = await lines(async () => { answer = await command(p); });
+    const { command: c, plan: q } = answer;
+    assert.deepEqual([c.wget, c.curl], [asked.line.wget, asked.line.curl], 'as the installer made it');
+    assert.deepEqual([asked.name, asked.account, asked.open], ['webserver', 'gcwartung', false]);
     const code = codeOf(c);
-    assert.equal(c.wget, `wget -qO- https://gate.example.com/agent.sh | sh -s -- ${code} --name webserver --open`);
     assert.deepEqual([q.steps[1].human.phase, q.steps[1].human.live.map((x) => x.state), q.steps[1].human.expiresAt], ['code', ['done', 'run', 'open', 'open'], c.expiresAt]);
     const all = JSON.stringify(['assistant_plans', 'assistant_plan_steps', 'assistant_plan_events', 'activity_log', 'notifications', 'assistant_runs'].map((t) => w.db.prepare(`SELECT * FROM ${t}`).all())) + JSON.stringify(await w.plan(p.id));
     assert.ok(!all.includes(code) && !all.includes('agent.sh'), 'the code stands nowhere');
@@ -273,6 +280,18 @@ describe('who gets the command', () => {
     const plain = await w.makeLogin('nurperson', 'user');
     assert.ok([403, 404].includes((await human(p, {}, plain)).status));
     w.db.prepare('DELETE FROM users WHERE id IN (?, ?)').run(other.id, plain.id);
+  });
+
+  it('without agreement at the computer: the visible choice of the one who approved, and only when they fetch the command themselves', async () => {
+    const other = await w.makeLogin('vierte');
+    const { plan: p } = await waiting({ open: 'yes' });
+    assert.equal((await lines(() => command(p)))[0].open, true);
+    await later(async () => {
+      await other.post(`${w.P}/${p.id}/confirm`, { digest: p.digest, for: 'human' }).expect(200);
+      const [asked] = await lines(() => human(p, { confirmation: { password: 'OtherPass123!' } }, other).expect(200));
+      assert.equal(asked.open, false);
+    });
+    w.db.prepare('DELETE FROM users WHERE id = ?').run(other.id);
   });
 
   it('a wrong checksum, a plan that does not wait, an unknown one', async () => {
@@ -380,8 +399,9 @@ describe('every way out closes the access', () => {
 
   it('the wrong account signs in: failed and locked', async () => {
     const { plan: p } = await waiting({ account: 'existing', user: 'alex' });
-    const c = (await command(p)).command;
-    assert.match(c.wget, / --user alex --name webserver --open$/);
+    let c;
+    const [asked] = await lines(async () => { c = (await command(p)).command; });
+    assert.equal(asked.account, 'alex');
     await redeem(codeOf(c)).expect(200);
     handshake();
     await bend({ state: 'registered', device: { account: 'admin' } });

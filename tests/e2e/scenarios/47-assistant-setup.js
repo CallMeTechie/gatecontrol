@@ -237,7 +237,7 @@ module.exports = (ctx) => {
         await page.click('#as-new');
         await ask(page, ASK.replace('app.', 'neu.'));
         const full = await page.evaluate((f) => { const c = document.querySelector(f.trim()); return { keys: [...c.querySelectorAll('[data-k]')].map((b) => b.dataset.k).join(), on: (c.querySelector('input[type=radio]:checked') || {}).value, remote: c.querySelector('[data-remote]').dataset.remote }; }, F);
-        step('human: the card asks for name and account; an account of its own is the default', full.keys === 'place,port,look,name,account-new,account-existing,submit,cancel' && full.on === 'new' && full.remote === 'step', JSON.stringify(full));
+        step('human: the card asks for name and account; an account of its own is the default', full.keys === 'place,port,look,name,account-new,account-existing,open,submit,cancel' && full.on === 'new' && full.remote === 'step', JSON.stringify(full));
         await page.fill(F + '[data-k="port"]', '8080');
         await page.fill(F + '[data-k="name"]', 'webserver');
         await page.check(F + '[data-k="account-existing"]');
@@ -249,7 +249,7 @@ module.exports = (ctx) => {
         await press(page, F + '[data-k="submit"]');
         await planState(page, 'open');
         const two = await text(page, PLAN);
-        step('human: one plan with two steps, the second is mine', /Plan mit 2 Schritten/.test(two) && /DU/.test(two) && /webserver in den Fernzugriff aufnehmen/.test(two) && /Konto gcwartung/.test(two), two);
+        step('human: one plan with two steps, the second is mine', /Plan mit 2 Schritten/.test(two) && /DU/.test(two) && /webserver in den Fernzugriff aufnehmen/.test(two) && /Konto gcwartung/.test(two) && /wird am Server bestätigt/.test(two), two);
         await page.waitForTimeout(700);
         await both(page, 'human-1280-plan');
         await press(page, PLAN + '[data-k="go"]');
@@ -261,7 +261,7 @@ module.exports = (ctx) => {
         await press(page, PLAN + '[data-k="human"]');
         const shown1 = await visible(page, PLAN + '.apl-cmd code');
         const line = shown1 ? await page.textContent(PLAN + '.apl-cmd code') : '';
-        step('human: the command, one line with a code, and what it does', /^wget -qO- https:\/\/gate\.example\.com\/agent\.sh \| sh -s -- [0-9A-F-]{19} --name webserver --open$/.test(line) && await visible(page, PLAN + '[data-k="what"]') && /Wartet auf den Server/.test(await text(page, PLAN)), line);
+        step('human: the command, one line with a code, and what it does', /^wget .*\/agent\.sh /.test(line) && !/\n/.test(line) && /[0-9A-F]{4}(-[0-9A-F]{4}){3}/.test(line) && await visible(page, PLAN + '[data-k="what"]') && /Wartet auf den Server/.test(await text(page, PLAN)), line);
         await page.click(PLAN + '[data-k="what"]');
         await page.locator(PLAN + '.apl-human').scrollIntoViewIfNeeded();
         await both(page, 'human-1280-command');
@@ -281,7 +281,7 @@ module.exports = (ctx) => {
         await page.waitForTimeout(5200);
         await press(page, PLAN + '[data-k="human"]');
         await visible(page, PLAN + '.apl-cmd code');
-        const code2 = /-- ([0-9A-F-]{19})/.exec(await page.textContent(PLAN + '.apl-cmd code'))[1];
+        const code2 = /[0-9A-F]{4}(?:-[0-9A-F]{4}){3}/.exec(await page.textContent(PLAN + '.apl-cmd code'))[0];
         step('human: expired is said, a new code is one click', gone2 && !line.includes(code2));
         // the computer signs in
         await world({ redeem: code2 });

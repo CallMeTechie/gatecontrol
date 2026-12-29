@@ -54,7 +54,7 @@
     redraw(u.id);
     say(t('assistant.ui.setup.working'));
     const f = u.form;
-    const r = await call('POST', path(u.id) + '/plan', { values: { domain: f.domain, address: f.address, port: f.port, access: 'vpn', name: f.name || '', account: f.account || 'new', user: f.account === 'existing' ? f.user || '' : '' } });
+    const r = await call('POST', path(u.id) + '/plan', { values: { domain: f.domain, address: f.address, port: f.port, access: 'vpn', name: f.name || '', account: f.account || 'new', user: f.account === 'existing' ? f.user || '' : '', open: f.open === 'yes' ? 'yes' : '' } });
     u.busy = null;
     if (r.ok && r.setup) {
       u.edit = false;
@@ -158,8 +158,13 @@
       input.addEventListener('change', () => { f.account = id; if (u.wrong && u.wrong.field === 'user') u.wrong = null; redraw(u.id, id === 'existing' ? 'user' : 'account-new'); });
       return el('label', { class: 'asu-opt', for: name + id }, [input, el('span', {}, [el('b', { text: title }), el('span', { class: 'apl-sm', text: hint })])]);
     };
+    const open = el('input', { type: 'checkbox', id: name + 'open', 'data-k': 'open' });
+    open.checked = f.open === 'yes';
+    if (u.busy) open.disabled = true;
+    open.addEventListener('change', () => { f.open = open.checked ? 'yes' : ''; });
     return [el('fieldset', { class: 'asu-f asu-set' }, [el('legend', { text: t('assistant.ui.setup.account') }), choice('new', t('assistant.ui.setup.account_new'), t('assistant.ui.setup.account_new_hint')), choice('existing', t('assistant.ui.setup.account_old'), t('assistant.ui.setup.account_old_hint'))]),
-      f.account === 'existing' ? field(u, m, 'user', t('assistant.ui.setup.user'), null, { maxLength: 32 }) : null];
+      f.account === 'existing' ? field(u, m, 'user', t('assistant.ui.setup.user'), null, { maxLength: 32 }) : null,
+      el('label', { class: 'asu-opt', for: name + 'open' }, [open, el('span', {}, [el('b', { text: t('assistant.ui.setup.open') }), el('span', { class: 'apl-sm', text: t('assistant.ui.setup.open_hint') })])])];
   }
   const link = (key, href) => el('a', { class: 'as-btn', href, text: t(key) });
   const edit = (u, key, name) => button(u, 'fix', t(key), '', () => { u.place = true; redraw(u.id, name); });

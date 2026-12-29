@@ -32,7 +32,7 @@ const TEMPLATES = Object.freeze({ server_web: { remote: false }, server_web_remo
 const ACTION = ACTIONS.get('host_create');
 // what programs on a server listen on most; asked for only when a person presses the button
 const PORTS = Object.freeze([80, 443, 3000, 5000, 8000, 8080, 8443, 9000]);
-const FIELDS = Object.freeze(['domain', 'address', 'port', 'access', 'name', 'account', 'user']);
+const FIELDS = Object.freeze(['domain', 'address', 'port', 'access', 'name', 'account', 'user', 'open']);
 const ACCOUNT_RE = /^[a-z_][a-z0-9_-]{0,31}$/; // the rule of the agent
 const DEFAULT_ACCOUNT = 'gcwartung';
 const NAME_MAX = 60;
@@ -74,7 +74,7 @@ function open({ args, redactor, originals, actor }) {
   const v = schemaLib.validate(INPUT, args && typeof args === 'object' && !Array.isArray(args) ? args : {});
   if (!v.ok) throw new PlanError('bad_input');
   const typed = (word) => { const w = word ? redactor.written(word, originals) : null; return w && w.typed ? w.value : ''; };
-  return { v: 1, template: v.value.template, state: 'open', planId: null, values: { domain: asDomain(typed(v.value.domain)), address: asAddress(typed(v.value.address)), port: '', access: 'vpn', name: '', account: 'new', user: '' } };
+  return { v: 1, template: v.value.template, state: 'open', planId: null, values: { domain: asDomain(typed(v.value.domain)), address: asAddress(typed(v.value.address)), port: '', access: 'vpn', name: '', account: 'new', user: '', open: '' } };
 }
 
 /** The action that takes a Linux computer into the remote access, as a plugin offers it now; null: by hand on its page. */
@@ -217,6 +217,7 @@ function plan(runId, body, who) {
       const second = (remoteOf(before, actor, 'de') || {}).state === 'step' ? linuxAction() : null;
       const own = v.account !== 'existing';
       if (v.account && !['new', 'existing'].includes(v.account)) throw new SetupError('invalid', { field: 'account' });
+      if (!['', 'yes'].includes(v.open)) throw new SetupError('invalid', { field: 'open' });
       if (port < 1 || port > 65535) throw field('port', 'port');
       if (second && !name) throw field('name', 'name');
       if (second && !own && !v.user) throw field('user', 'user_empty');
@@ -227,14 +228,14 @@ function plan(runId, body, who) {
       if (!place.mayLook(who.userId)) throw new SetupError('rate_limit');
       const step = await propose.build(ACTION, { zone: at.zone, sub: at.sub, lan: at.lan, port }, env);
       const steps = [step];
-      if (second) { try { steps.push(await propose.build(second, { name, account: own ? DEFAULT_ACCOUNT : v.user }, env)); } catch (e) { throw Object.assign(e, { remote: true }); } }
+      if (second) { try { steps.push(await propose.build(second, { name, account: own ? DEFAULT_ACCOUNT : v.user, open: v.open === 'yes' }, env)); } catch (e) { throw Object.assign(e, { remote: true }); } }
       // that took a while: still wanted, still the same card?
       const { row, data, setup } = workable(who, runId, policy.admin(who.userId));
       if (second && (remoteOf(setup, policy.admin(who.userId), 'de') || {}).state !== 'step') throw new SetupError('area_off');
       propose.checkRoom(actor.id, (p) => p.conversation_id !== row.conversation_id);
       const p = getDb().transaction(() => {
         const made = propose.save({ actor, trigger: 'chat', tainted: store.runsOf(row.conversation_id).some((r) => r.tainted === 1), host: who.host || null, conversationId: row.conversation_id, runId, session: planStore.sessionHash(who.sid) }, steps);
-        Object.assign(setup, { state: 'planned', planId: made.id, values: { domain: at.domain, address: at.lan, port: String(port), access: 'vpn', name, account: own ? 'new' : 'existing', user: own ? '' : v.user } });
+        Object.assign(setup, { state: 'planned', planId: made.id, values: { domain: at.domain, address: at.lan, port: String(port), access: 'vpn', name, account: own ? 'new' : 'existing', user: own ? '' : v.user, open: v.open } });
         save(row, data);
         return made;
       })();
@@ -268,7 +269,7 @@ function cancel(runId, who) {
   const { row, data, setup } = load(who.userId, runId);
   if (row.state === 'running' || working.has(`plan:${runId}`)) throw new SetupError('busy');
   if (setup.state !== 'open') throw new SetupError('closed');
-  Object.assign(setup, { state: 'canceled', values: { domain: '', address: '', port: '', access: 'vpn', name: '', account: 'new', user: '' } });
+  Object.assign(setup, { state: 'canceled', values: { domain: '', address: '', port: '', access: 'vpn', name: '', account: 'new', user: '', open: '' } });
   save(row, data);
 }
 

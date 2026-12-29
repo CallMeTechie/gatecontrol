@@ -165,7 +165,7 @@ Der Plan bekommt einen zweiten Schritt „In den Fernzugriff aufnehmen“. Den f
 ### Grundsätze
 
 - **Der Code entsteht erst auf „Befehl anzeigen“**, gilt 10 Minuten, einmal, für diesen Schritt. Befehl und Code stehen nur in der Antwort auf diese eine Anfrage: nie in Plan, Ereignis, Protokoll, Mitteilung, Verlauf oder bei der KI. Gespeichert wird nur die Kennung (`ce_…`), mit der sich nichts anmelden lässt.
-- **Der Kern hält den Code in der Hand, nicht das Plugin.** Er baut die Zeile selbst (`agentScript.installer`), prüft, dass Code und Kennung zusammengehören und frisch sind, sieht selbst nach, ob der Code eingelöst ist, und macht ihn ungültig, auch wenn das Plugin nicht läuft.
+- **Der Kern hält den Code in der Hand, nicht das Plugin.** Die Zeile kommt unverändert aus `gc.remote.enrollment.installer` (im Kern `agentScript.installer`). Sie wird nur durchgereicht, weder zerlegt noch ausgewertet; ihre Form darf sich ändern. Der Kern prüft, dass Code und Kennung zusammengehören und frisch sind, sieht selbst nach, ob der Code eingelöst ist, und macht ihn ungültig, auch wenn das Plugin nicht läuft.
 - **Weiter geht es nur, wenn der Server es selbst sieht.** Kein Knopf „Erledigt“. Vor dem Weitermachen gelten wieder alle Prüfungen eines Schritts.
 - **Warten hält niemanden auf.** Es läuft weiter höchstens ein Plan, Warten zählt nicht als Laufen.
 
@@ -221,6 +221,10 @@ Im Plan:
 ### Karte
 
 `server_web_remote` hat zusätzlich `account: "new" | "existing"` und `user`. `name` ist dann Pflicht. Vorgabe ist `new`: eigenes Konto `gcwartung` ohne Passwort und ohne Administratorrechte. `root` wird abgelehnt.
+
+`open: "yes" | ""` ist die Wahl „Ohne Zustimmung am Server verbinden“, Vorgabe **nein**. Sie steht immer sichtbar im Plan, so oder so (Hinweis `remote_open` oder `remote_confirm`), steckt in der Prüfsumme und gilt damit als Wahl der Person, die freigibt.
+
+**Besitzer** des Geräts ist die freigebende Person. „Ohne Zustimmung“ gibt der Kern nur weiter, wenn sie sich den Befehl auch selbst anzeigen lässt. Zeigt ihn sich ein anderer Administrator an, entsteht das Gerät für die freigebende Person, aber mit Bestätigung am Server.
 
 `remote.state` hat zwei Werte mehr: `step` (der Fernzugriff ist Teil des Plans) und `area_off` (Bereich „Fernzugriff einrichten“ ist aus). Bei allem außer `step` entsteht nur die Webadresse, und die Karte sagt warum; `ready` heißt weiterhin: auf der Seite des Plugins von Hand.
 

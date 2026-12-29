@@ -11221,6 +11221,7 @@ html.as-sizing iframe{pointer-events:none}
 .apl-sm{color:var(--muted); font-size:13px}
 .apl-warns{display:grid; gap:6px}
 .apl-warn{padding:8px 10px; border-radius:10px; background:var(--amber-bg); font-size:13.5px}
+.apl-warn[data-code="remote_confirm"]{background:var(--surface-2)}
 .apl-warn[data-code="assistant_value"],.apl-warn[data-code="target_not_named"]{box-shadow:inset 3px 0 0 var(--as-warn); padding-left:13px; font-weight:600}
 .apl-foot > .apl-warn[data-code="tainted"]{box-shadow:inset 3px 0 0 var(--as-warn); padding:11px 12px 11px 15px; font-weight:600; font-size:14.5px}
 .apl-more > summary{width:max-content; max-width:100%; color:var(--as-ac); font-weight:600; font-size:13px; cursor:pointer}
