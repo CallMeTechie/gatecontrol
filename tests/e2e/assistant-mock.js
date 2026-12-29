@@ -45,7 +45,7 @@ const ERRORS = {
 const RUN_ERRORS = {
   timeout: ['Der Anbieter hat nicht rechtzeitig geantwortet.', true, 'retry'], provider_auth: ['Der Anbieter hat den Schlüssel abgelehnt.', true, 'provider'], provider_unavailable: ['Der Anbieter ist gerade nicht erreichbar.', true, 'retry'],
   budget: ['Das Limit wurde während der Antwort erreicht.', false, 'limit'], model_gone: ['Das Modell gibt es nicht mehr.', false, 'model'], refused: ['Das Modell hat die Antwort verweigert.', true, 'retry'],
-  no_private_route: ['OpenRouter hat für dieses Modell keinen Anbieter ohne Datenspeicherung.', false, 'model'], canceled: ['Du hast abgebrochen.', true, 'retry'], server_restarted: ['Der Server ist neu gestartet.', true, 'retry'], answer_cut: ['Die Antwort war zu lang. Wähle eine kleinere Stufe.', true, 'model'],
+  no_private_route: ['OpenRouter hat für dieses Modell keinen Anbieter ohne Datenspeicherung.', false, 'model'], canceled: ['Du hast abgebrochen.', true, 'retry'], server_restarted: ['Der Server ist neu gestartet.', true, 'retry'], answer_empty: ['Das Modell hat keine Antwort geschrieben, auch nicht auf Nachfrage.', true, 'retry'], answer_cut: ['Die Antwort war zu lang. Wähle eine kleinere Stufe.', true, 'model'],
 };
 const ANSWER = {
   blocks: [
@@ -92,7 +92,7 @@ function create(emit = () => {}) {
     if (!info()) return 'model_gone';
     return S.used >= S.settings.limitCents ? 'budget' : null;
   }
-  const stateView = () => { const m = info(); const r = reason(); return { ok: true, feature: { version: 1, stage: 1, maxSteps: 8, questionMaxChars: 4000 }, enabled: S.settings.enabled, ready: !r, reason: r, provider: S.settings.provider,
+  const stateView = () => { const m = info(); const r = reason(); return { ok: true, feature: { version: 1, stage: 1, maxSteps: 16, questionMaxChars: 4000 }, enabled: S.settings.enabled, ready: !r, reason: r, provider: S.settings.provider,
     providerName: NAMES[S.settings.provider] || null, model: chosen().model, modelName: m ? m.name : null, effort: m && m.efforts.length ? chosen().effort || m.effortDefault : null, budget: budget(), activeRunId: running() ? running().view.id : null, ...(S.plansOn ? { plans: plans.state() } : {}), ...(S.watchOn ? { watch: watch.state(S.settings.enabled) } : {}) }; };
   const settingsView = () => ({ ok: true, settings: { ...S.settings, ...chosen() }, providers: Object.keys(NAMES).map((id) => ({ id, name: NAMES[id], state: S.states[id], ...(S.choice[id] || { model: null, effort: null }) })),
     areas: [['handbook', 'Handbuch', 'Alle Kapitel, auch von Plugins'], ['gateways', 'Gateways und Funk', 'Zustand, Selbsttest, Zigbee-Diagnose'], ['homenet', 'Heimnetz', 'DHCP, Notleitung, DNS-Filter'],
@@ -129,7 +129,7 @@ function create(emit = () => {}) {
     const m = info() || {};
     const ctx = b.context || { page: 'other' };
     const view = { id: nid('run'), conversationId: c.id, trigger: 'chat', state: 'running', question: b.question, context: { ...ctx, label: PLACES[ctx.page] || ctx.page }, provider: S.settings.provider, providerName: NAMES[S.settings.provider],
-      model: chosen().model, effort: m.efforts && m.efforts.length ? chosen().effort || 'medium' : null, steps: [], lookups: 0, changes: 0, maxSteps: 8, answer: null, error: null, costCents: 0, estimated: false, createdAt: now(), endedAt: null, lastSeq: 0, retryOf: retryOf || null, retriedBy: null, ...(S.plansOn ? { planId: null } : {}), ...(S.watchOn ? { orderId: null } : {}) };
+      model: chosen().model, effort: m.efforts && m.efforts.length ? chosen().effort || 'medium' : null, steps: [], lookups: 0, changes: 0, maxSteps: 16, answer: null, error: null, costCents: 0, estimated: false, createdAt: now(), endedAt: null, lastSeq: 0, retryOf: retryOf || null, retriedBy: null, ...(S.plansOn ? { planId: null } : {}), ...(S.watchOn ? { orderId: null } : {}) };
     const r = { view, events: [], listeners: new Set(), timer: null };
     S.runs.set(view.id, r);
     c.runs.push(view.id);
@@ -157,7 +157,7 @@ function create(emit = () => {}) {
         r.view.steps.push(step);
         push(r, 'step', { step: { ...step } });
         r.timer = setTimeout(tick, ms / 2);
-      } else if (plan.error) finish(r, { state: 'failed', error: failure(plan.error) });
+      } else if (plan.error) finish(r, { state: 'failed', error: failure(plan.error), findings: plan.findings || null });
       else finish(r, { state: 'done', answer: JSON.parse(JSON.stringify(plan.answer || ANSWER).replace(/@now/g, now())) });
     };
     r.timer = setTimeout(tick, ms);
@@ -266,7 +266,7 @@ function create(emit = () => {}) {
     const SEC = [['zigbee-diagnose', 'Zigbee-Diagnose'], ['dns-filter', 'DNS-Filter']];
     if (p === '/handbook') return json(res, 200, { ok: true, lang: 'de', books: [{ id: 'guide', title: 'Handbuch', version: null, chapters: [{ id: 'k5', title: '5. Funktionen der Heim-Gateways', sections: SEC.map(([id, title]) => ({ id, title, level: 2 })) }] }] });
     if (p === '/handbook/search') { const q = (url.searchParams.get('q') || '').toLowerCase(); return json(res, 200, { ok: true, q, results: SEC.filter((s) => s[1].toLowerCase().includes(q)).map(([section, title]) => ({ book: 'guide', section, title, chapter: 'Kapitel 5', excerpt: 'Zeigt, wie gut das Funknetz ist …' })) }); }
-    if (p === '/handbook/section') { const s = SEC.find((y) => y[0] === url.searchParams.get('section')); return s ? json(res, 200, { ok: true, section: { book: 'guide', id: s[0], title: s[1], chapter: 'Kapitel 5', html: `<h2 id="x" onclick="1">${s[1]}</h2><p>Die Diagnose zeigt <strong>Note</strong> und <a href="https://example.com/x">Befunde</a>.</p><img src="/nope.png"><ul><li>Kanal prüfen</li></ul>`, prev: null, next: 'dns-filter' } }) : no(res, 404, 'not_found'); }
+    if (p === '/handbook/section') { const s = SEC.find((y) => y[0] === url.searchParams.get('section')); return s ? json(res, 200, { ok: true, section: { book: 'guide', id: s[0], title: s[1], chapter: 'Kapitel 5', html: `<h2 id="x" onclick="1">${s[1]}</h2><p>Die Diagnose zeigt <strong>Note</strong> und <a href="https://example.com/x">Befunde</a>.</p><img src="/nope.png"><ul><li>Kanal prüfen, <code>an</code> oder <code>sudo beispiel install ./paket.deb</code></li></ul><pre><code>sudo beispiel start --name test\n</code></pre>`, prev: null, next: 'dns-filter' } }) : no(res, 404, 'not_found'); }
     return no(res, 404, 'not_found');
   }
 

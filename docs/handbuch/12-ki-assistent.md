@@ -346,7 +346,10 @@ Gespräch.
 - **Er ändert nichts ohne deine Freigabe.** Ist ein Bereich aus oder gesperrt,
   sagt er dir, wo du es selbst tust.
 - Ein Plan hat höchstens 5 Schritte, und es läuft immer nur einer.
-- Je Frage sieht er höchstens 8-mal nach.
+- Je Frage sieht er höchstens 16-mal nach. Einen Plan oder Auftrag kann er danach
+  noch vorlegen. Was eine Frage kosten darf, begrenzt dein Monatslimit.
+- Befehle schreibt er nicht selbst auf, damit nichts Falsches in dein Terminal
+  kommt. Er verweist auf die Quelle. Öffne sie, dort kannst du den Befehl kopieren.
 - Er kennt nur, was GateControl weiß, und das Handbuch. Im Internet sucht er
   nicht.
 - Es läuft immer nur eine Frage je Person. In der Stunde sind höchstens 30
@@ -372,7 +375,14 @@ Der Anbieter hat das Modell eingestellt. Wähle unten in der Leiste ein anderes.
 #### Der Anbieter antwortet nicht
 
 Meist ist er überlastet. Deine Frage ist gespeichert. Klicke nach ein paar
-Minuten auf **„Noch einmal versuchen“**.
+Minuten auf **„Noch einmal versuchen“**. Was er eben nachgesehen hat, benutzt er
+dabei weiter, bis zu 15 Minuten lang. Danach sieht er neu nach.
+
+#### „Das Modell hat keine Antwort geschrieben“
+
+Der Server hat schon einmal nachgefragt. Unter „Bis hierher gefunden“ stehen die
+Quellen, die er gelesen hat. Klicke auf **„Noch einmal versuchen“** oder stelle
+die Teile deiner Frage einzeln.
 
 #### „Limit erreicht“
 

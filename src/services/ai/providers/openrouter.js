@@ -71,7 +71,9 @@ async function complete(o) {
 function chatMessages(o) {
   const out = [{ role: 'system', content: o.system }];
   for (const m of o.messages) {
-    if (m.role === 'user') out.push({ role: 'user', content: m.text });
+    // some of the models behind it want user and assistant to take turns
+    if (m.role === 'user' && out[out.length - 1].role === 'user') out[out.length - 1].content += `\n\n${m.text}`;
+    else if (m.role === 'user') out.push({ role: 'user', content: m.text });
     else if (m.role === 'tool') for (const r of m.results) out.push({ role: 'tool', tool_call_id: r.id, content: r.text });
     else if (m.raw && m.raw.provider === 'openrouter' && m.raw.model === o.model) out.push(m.raw.content);
     else {

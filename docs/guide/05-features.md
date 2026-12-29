@@ -46,6 +46,31 @@ their listen ports. If that fails (for instance because the port is already
 taken on its device), it shows “degraded” and names route, port and reason in
 “Status” – see the [FAQ](07-faq.md#gateway-degraded).
 
+### Create a host: make a device at home reachable under a domain
+
+For a server, a NAS or another device in the home network to be reachable under
+a name like `nas.example.com`, you create a host with at least one forwarding
+(route). The home network needs a gateway for that.
+
+1. “Services” → “Domains / Routes”. If the domain is still missing: “Add
+   domain”. Its DNS (A record) must point to the GateControl server.
+2. “New host” → “Address”: enter the name (subdomain) and choose the domain. The
+   target, that is the gateway, comes from the domain.
+3. “Device in the LAN”: enter the LAN address of the device or “Search the LAN”.
+   The router should always give the device the same address.
+4. “Forwardings”: choose the type and the “Target port”. For a web interface that
+   is HTTPS with the port it uses in the home network. “Backend HTTPS” only if
+   the device itself speaks HTTPS there.
+5. “Access”: reachable from the internet or only in the VPN. On the right you see
+   beforehand whether DNS, gateway and certificate fit.
+6. “Create host”. The server fetches the certificate by itself.
+
+WAF, login and more are set afterwards per forwarding under “Options”.
+
+If you also want to operate the device (SSH, desktop), that is a step of its own
+in the plugin “Remote access”: it needs no forwarding. For a Linux computer it
+goes through “Add device” › “Linux device with agent” there.
+
 ### Routes through a gateway or a pool
 
 Under “Domains / Routes”, “Options” on an entry opens the editor. When the
