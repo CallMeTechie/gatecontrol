@@ -78,6 +78,25 @@
     return isFinite(n) && Math.floor(n) === n ? Math.max(lo, Math.min(hi, n)) : d;
   }
 
+  /**
+   * The marked text of xterm.js for the clipboard: without the spaces programs fill their lines with
+   * and without empty lines at the end.
+   * (Lines the terminal itself wrapped are one line already.) Only spaces → ''.
+   */
+  function cleanSelection(text) {
+    var lines = String(text || '').split('\n');
+    var used = 0;
+    for (var i = 0; i < lines.length; i++) {
+      var l = lines[i];
+      var cr = l.charAt(l.length - 1) === '\r'; // xterm.js joins with \r\n on Windows
+      var end = cr ? l.length - 1 : l.length;
+      while (end > 0 && (l[end - 1] === ' ' || l[end - 1] === '\t')) end--;
+      if (end) used = i + 1;
+      lines[i] = l.slice(0, end) + (cr ? '\r' : '');
+    }
+    return lines.slice(0, used).join('\n').replace(/\r$/, '');
+  }
+
   /** "120x40" of a resize event → { cols, rows } | null */
   function parseSize(s) {
     var m = /^(\d{1,3})x(\d{1,3})$/.exec(String(s));
@@ -105,5 +124,5 @@
     return h ? h + ':' + two(m) + ':' + two(r) : m + ':' + two(r);
   }
 
-  return { PROTOCOL: PROTOCOL, errorKey: errorKey, isFinal: isFinal, parseFrame: parseFrame, fingerprintText: fingerprintText, backoff: backoff, parseCast: parseCast, parseSize: parseSize, indexAt: indexAt, clock: clock };
+  return { PROTOCOL: PROTOCOL, errorKey: errorKey, isFinal: isFinal, parseFrame: parseFrame, fingerprintText: fingerprintText, backoff: backoff, parseCast: parseCast, parseSize: parseSize, indexAt: indexAt, clock: clock, cleanSelection: cleanSelection };
 }));

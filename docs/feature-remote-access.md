@@ -109,6 +109,12 @@ The core adds:
 * **SSH terminal in the core** — `engine: 'term'`: ssh2 on the server, xterm.js on the session page (vendored,
   no CDN), the protocol `gc-term.v1` on `/api/v1/remote/ssh-tunnel` (docs/plugins.md "The SSH terminal").
   guacd stays for RDP, VNC, Telnet and the SSH targets that were not switched over (`engine: 'guac'`).
+* **Marking and copying** — `public/js/remote-term-copy.js`. xterm.js clears its selection with every mouse report it
+  sends (`onUserInput`), so in mouse mode 1003 a text marked with Shift was gone as soon as the mouse moved. The page
+  therefore takes the text when the button is released and keeps it until it is copied or dropped. In a mouse mode a
+  drag marks (the press is held back; without a move the program gets press and release on release), the wheel and
+  clicks go to the program; the switch „Markieren“ (localStorage `gc-term-mouse`) gives the drag back to the program.
+  OSC 52 (a program writes the clipboard) stays off.
 * **tmux** — `options.tmux { attach | create }` runs `tmux new -A -s '<name>'` on the device (the name is checked
   strictly: letters, digits, `_`, `-`); `gc.remote.tmux.list` reads the sessions for "Fortsetzen".
 * **Host keys** — pinned per target: the first connection asks the person to confirm the fingerprint, a

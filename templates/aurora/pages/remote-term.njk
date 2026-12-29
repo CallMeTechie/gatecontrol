@@ -22,6 +22,14 @@
   <div id="rterm-display" class="rdp-session-display">
     <div id="rterm-host" class="rterm-host" aria-label="{{ t('remote.term.title') }}"></div>
 
+    {# Copy and paste at the marked text and on a right click (remote-term-copy.js); a phone: long press #}
+    <div id="rterm-menu" class="rterm-menu" role="menu" aria-label="{{ t('remote.term.menu') }}" hidden>
+      <button type="button" role="menuitem" tabindex="-1" id="rterm-menu-copy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg><span>{{ t('remote.term.copy') }}</span><span class="rterm-menu-key" id="rterm-menu-copy-key"></span></button>
+      {% if term.mode != 'view' %}<button type="button" role="menuitem" tabindex="-1" id="rterm-menu-paste"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/></svg><span>{{ t('rdp.session.paste') }}</span><span class="rterm-menu-key" id="rterm-menu-paste-key"></span></button>{% endif %}
+      <button type="button" role="menuitem" tabindex="-1" id="rterm-menu-all" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" stroke-dasharray="4 3"/><path d="M8 9h8M8 12h8M8 15h5"/></svg><span>{{ t('remote.term.select_all') }}</span></button>
+    </div>
+    <div id="rterm-hint" class="rterm-hint" role="status" hidden></div>
+
     {# Reconnecting overlay #}
     <div id="rterm-reconnect" class="rdp-reconnect-veil" style="display:none">
       <div class="rdp-reconnect-card">
@@ -115,8 +123,9 @@
     <span class="rterm-note" id="rterm-note"></span>
     <span class="rdp-spacer"></span>
     <button class="rdp-tbtn" type="button" id="rterm-btn-fullscreen" title="{{ t('rdp.session.fullscreen') }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"/></svg><span class="rdp-tbtn-label">{{ t('rdp.session.fullscreen') }}</span></button>
+    {% if term.mode != 'view' %}<button class="rdp-tbtn rterm-btn-mark" type="button" id="rterm-btn-mark" aria-pressed="true" title="{{ t('remote.term.mark_title') }}" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4h1a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H9M15 4h-1a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h1"/></svg><span class="rdp-tbtn-label">{{ t('remote.term.mark') }}</span></button>{% endif %}
+    <button class="rdp-tbtn" type="button" id="rterm-btn-copy" title="{{ t('remote.term.copy') }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg><span class="rdp-tbtn-label">{{ t('remote.term.copy') }}</span></button>
     {% if term.mode != 'view' %}<button class="rdp-tbtn" type="button" id="rterm-btn-paste" title="{{ t('rdp.session.paste') }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/></svg><span class="rdp-tbtn-label">{{ t('rdp.session.paste') }}</span></button>{% endif %}
-    <span id="rterm-clip-warn" class="rdp-clip-warn" style="display:none"></span>
     <button class="rdp-tbtn rdp-tbtn--danger" type="button" id="rterm-btn-disconnect" title="{{ t('rdp.session.disconnect') }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18.36 6.64a9 9 0 1 1-12.73 0M12 2v10"/></svg><span class="rdp-tbtn-label">{{ t('rdp.session.disconnect') }}</span></button>
   </div>
 </div>
@@ -133,7 +142,20 @@
   connecting: t('rdp.session.status.connecting'), connected: t('rdp.session.status.connected'), reconnecting: t('rdp.session.status.reconnecting'),
   disconnected: t('rdp.session.status.disconnected'), error: t('rdp.session.status.error'), exited: t('remote.term.exited'),
   tmux_on: t('remote.term.tmux_on'), no_tmux: t('remote.term.no_tmux'), view_only: t('remote.term.view_only'),
-  clipboard_unavailable: t('rdp.session.clipboard_unavailable'),
+  copied: t('remote.term.copied'),
+  copy_failed: t('remote.term.copy_failed'),
+  nothing_marked: t('remote.term.nothing_marked'),
+  mark_drag: t('remote.term.mark_drag'),
+  mark_shift: t('remote.term.mark_shift'),
+  mark_option: t('remote.term.mark_option'),
+  mark_touch: t('remote.term.mark_touch'),
+  mouse_marks: t('remote.term.mouse_marks'),
+  paste_failed: t('remote.term.paste_failed'),
+  paste_failed_mac: t('remote.term.paste_failed_mac'),
+  key_copy: t('remote.term.key_copy'),
+  key_copy_mac: t('remote.term.key_copy_mac'),
+  key_paste: t('remote.term.key_paste'),
+  key_paste_mac: t('remote.term.key_paste_mac'),
   'remote.term.err.host_key_mismatch': t('remote.term.err.host_key_mismatch'), 'remote.term.err.host_key_rejected': t('remote.term.err.host_key_rejected'),
   'remote.term.err.host_key_unpinned': t('remote.term.err.host_key_unpinned'), 'remote.term.err.auth_failed': t('remote.term.err.auth_failed'),
   'remote.term.err.key_unreadable': t('remote.term.err.key_unreadable'), 'remote.term.err.unreachable': t('remote.term.err.unreachable'),
@@ -166,6 +188,7 @@
   confirm_generic: t('remote.term.gw_confirm_err.generic'), 'remote.term.err.reauth_required': t('remote.term.gw_confirm_err.reauth_expired'),
   'remote.term.err.forbidden': t('remote.term.gw_confirm_err.forbidden')
 } | dump | safe }}</script>{% endif %}
+<script src="/js/remote-term-copy.js?v={{ appVersion }}"></script>
 <script src="/js/remote-term.js?v={{ appVersion }}"></script>
 </body>
 </html>
