@@ -309,7 +309,7 @@ async function redeemCode(rawCode, { hostname, platform, clientVersion, fingerpr
   // Atomic mark-consumed: two devices racing on one code cannot both win.
   const update = db.prepare(`
     UPDATE client_enrollment_codes SET consumed_at = ?, consumed_from_ip = ?
-    WHERE code_hash = ? AND consumed_at IS NULL AND expires_at > ?
+    WHERE code_hash = ? AND consumed_at IS NULL AND revoked_at IS NULL AND expires_at > ?
   `).run(now, sourceIp, codeHash, now);
   if (update.changes === 0) throw _error('invalid_or_expired');
 

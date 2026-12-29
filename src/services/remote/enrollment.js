@@ -127,4 +127,45 @@ function revoke(plugin, ticket) {
   return { revoked: true, state: 'revoked' };
 }
 
-module.exports = { create, status, revoke, EnrollmentError, TICKET_RE };
+// ─── For the core itself (services/assistant/plans/actions/plugin.js), not part of gc.remote ───
+
+/** Is this the ticket of this code, made just now by this plugin for this person, not used yet? → { expiresAt } | null */
+function owns(pluginId, ticket, code, { userId, since }) {
+  if (typeof ticket !== 'string' || !TICKET_RE.test(ticket) || typeof code !== 'string') return null;
+  const r = db().prepare('SELECT * FROM client_enrollment_codes WHERE ticket = ? AND ticket_plugin = ?').get(ticket, pluginId);
+  if (!r || stateOf(r) !== 'waiting' || r.user_id !== userId || Number(r.expires_at) < since) return null;
+  if (r.code_hash !== crypto.createHash('sha256').update(code).digest('hex')) return null;
+  const made = require('../clientEnrollment').CODE_TTL_MS;
+  return Number(r.expires_at) - made >= since - 1000 ? { expiresAt: new Date(Number(r.expires_at)).toISOString() } : null;
+}
+
+/**
+ * The access of a ticket closes: a waiting code dies; what a used one made is locked, not deleted — its token goes, its
+ * VPN device is switched off. In the database at once; `closed` is for the running VPN interface. → { made, closed }
+ */
+function close(pluginId, ticket, tries = 0) {
+  const plugin = { id: pluginId };
+  let st;
+  try { st = status(plugin, ticket); } catch { return { made: false, closed: Promise.resolve() }; }
+  if (st.state === 'waiting') revoke(plugin, ticket);
+  // being redeemed this very moment: wait for how it ends, then close what came of it
+  const row = db().prepare('SELECT consumed_at, token_id FROM client_enrollment_codes WHERE ticket = ?').get(ticket);
+  if (row && row.consumed_at != null && row.token_id == null && tries < 40) {
+    return { made: true, closed: new Promise((r) => { setTimeout(r, 250); }).then(() => close(pluginId, ticket, tries + 1).closed) };
+  }
+  try { st = status(plugin, ticket); } catch { return { made: false, closed: Promise.resolve() }; }
+  if (st.state !== 'redeemed') return { made: false, closed: Promise.resolve() };
+  if (st.tokenDeviceId) require('../tokens').revoke(st.tokenDeviceId, null, { source: 'assistant' });
+  const p = st.peerId ? db().prepare('SELECT enabled FROM peers WHERE id = ?').get(st.peerId) : null;
+  return { made: true, closed: p && p.enabled === 1 ? Promise.resolve(require('../peers').toggle(st.peerId)) : Promise.resolve() };
+}
+
+/** A plugin that did not answer in time may have made a code all the same: those of this person since then die. */
+function closeSince(pluginId, userId, since) {
+  const ttl = require('../clientEnrollment').CODE_TTL_MS;
+  for (const r of db().prepare('SELECT ticket FROM client_enrollment_codes WHERE ticket_plugin = ? AND user_id = ? AND consumed_at IS NULL AND revoked_at IS NULL AND expires_at >= ?').all(pluginId, userId, since + ttl)) {
+    try { revoke({ id: pluginId }, r.ticket); } catch { /* gone */ }
+  }
+}
+
+module.exports = { create, status, revoke, owns, close, closeSince, EnrollmentError, TICKET_RE };

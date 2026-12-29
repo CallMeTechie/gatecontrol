@@ -10,6 +10,8 @@ const { getDb } = require('../../../db/connection');
 
 const db = () => getDb();
 const ID_RE = /^plan_[0-9a-f]{24}$/;
+// still going on: undecided, being carried out, waiting for the person's step
+const LIVE = Object.freeze(['open', 'running', 'waiting_human']);
 const isId = (v) => typeof v === 'string' && ID_RE.test(v);
 const KEEP_MS = 90 * 86400000;
 
@@ -56,7 +58,7 @@ function create(p, steps, now = Date.now()) {
 function plan(id) { return isId(id) ? db().prepare('SELECT * FROM assistant_plans WHERE id = ?').get(id) || null : null; }
 function steps(id) { return db().prepare('SELECT * FROM assistant_plan_steps WHERE plan_id = ? ORDER BY n').all(id).map(stepOf); }
 
-const COLUMNS = new Set(['phase', 'back_to', 'decision', 'decided_by', 'decided_name', 'decided_at', 'decided_via', 'approved_upto', 'approve_host', 'stop_requested', 'result_code', 'replaced_by', 'renewed_as', 'notified_at', 'started_at', 'ended_at', 'undo_by', 'undo_name']);
+const COLUMNS = new Set(['phase', 'back_to', 'decision', 'decided_by', 'decided_name', 'decided_at', 'decided_via', 'approved_upto', 'approve_host', 'stop_requested', 'result_code', 'replaced_by', 'renewed_as', 'notified_at', 'started_at', 'ended_at', 'undo_by', 'undo_name', 'wait_until', 'wait_since', 'wait_told', 'approve_session']);
 function sets(fields) {
   const keys = Object.keys(fields);
   for (const k of keys) if (!COLUMNS.has(k)) throw new Error(`plan column ${k}`);
@@ -84,7 +86,7 @@ function setSteps(id, from, to) { db().prepare('UPDATE assistant_plan_steps SET 
 
 // ─── Lists ──────────────────────────────────────
 
-const GROUP = Object.freeze({ open: "state IN ('open', 'running')", done: "state NOT IN ('open', 'running', 'expired')", expired: "state = 'expired'" });
+const GROUP = Object.freeze({ open: "state IN ('open', 'running', 'waiting_human')", done: "state NOT IN ('open', 'running', 'waiting_human', 'expired')", expired: "state = 'expired'" });
 function list(group, limit) { return db().prepare(`SELECT * FROM assistant_plans WHERE ${GROUP[group]} ORDER BY created_at DESC, rowid DESC LIMIT ?`).all(limit); }
 function counts() {
   const out = {};
@@ -93,6 +95,8 @@ function counts() {
 }
 const any = () => db().prepare('SELECT EXISTS (SELECT 1 FROM assistant_plans) AS n').get().n === 1;
 const inState = (state) => db().prepare('SELECT * FROM assistant_plans WHERE state = ? ORDER BY created_at, rowid').all(state);
+/** Ended while a step still says it waits for the person: closing its access was interrupted. */
+const leftHuman = () => db().prepare("SELECT * FROM assistant_plans p WHERE state <> 'waiting_human' AND state <> 'running' AND EXISTS (SELECT 1 FROM assistant_plan_steps s WHERE s.plan_id = p.id AND s.state = 'human')").all();
 const running = () => inState('running')[0] || null;
 
 /** Steps whose service was called since `since`, of the plans of one trigger: what the server proposed takes nothing from the people. */
@@ -134,13 +138,13 @@ function count(action, what, trigger = 'chat') {
 const stats = () => db().prepare('SELECT action, approved, rejected, done, unconfirmed, failed, undone FROM assistant_action_stats ORDER BY action').all();
 
 function prune(now = Date.now()) {
-  return db().prepare("DELETE FROM assistant_plans WHERE state NOT IN ('open', 'running') AND created_at < ?").run(now - KEEP_MS).changes;
+  return db().prepare("DELETE FROM assistant_plans WHERE state NOT IN ('open', 'running', 'waiting_human') AND created_at < ?").run(now - KEEP_MS).changes;
 }
 
 /** After a restored backup the numbers in old plans may mean something else: nothing can be taken back or proposed again, no account is meant. */
 function forgetNumbers() {
   db().prepare('UPDATE assistant_plan_steps SET left_state = NULL').run();
-  db().prepare("UPDATE assistant_plans SET requested_by = NULL, decided_by = NULL, undo_by = NULL, request_session = NULL, conversation_id = NULL, run_id = NULL, renewed_as = COALESCE(renewed_as, '')").run();
+  db().prepare("UPDATE assistant_plans SET requested_by = NULL, decided_by = NULL, undo_by = NULL, request_session = NULL, approve_session = NULL, conversation_id = NULL, run_id = NULL, renewed_as = COALESCE(renewed_as, '')").run();
 }
 
-module.exports = { isId, same, digestOf, sessionHash, create, plan, steps, move, set, setStep, setSteps, GROUP, list, counts, any, inState, running, usedSince, ran, doneSteps, addEvent, events, lastSeq, count, stats, experienced, experience, prune, forgetNumbers };
+module.exports = { LIVE, isId, same, digestOf, sessionHash, create, plan, steps, move, set, setStep, setSteps, GROUP, list, counts, any, inState, leftHuman, running, usedSince, ran, doneSteps, addEvent, events, lastSeq, count, stats, experienced, experience, prune, forgetNumbers };

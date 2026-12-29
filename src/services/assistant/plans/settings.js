@@ -8,7 +8,7 @@ const settings = require('../../settings');
 const activity = require('../../activity');
 const { PlanApiError } = require('./errors');
 
-const AREAS = Object.freeze(['checks', 'backups', 'problems', 'names', 'dns', 'routes', 'hosts', 'zigbee']);
+const AREAS = Object.freeze(['checks', 'backups', 'problems', 'names', 'dns', 'routes', 'hosts', 'remote', 'zigbee']);
 // 'auto' comes with step 4
 const MODES = Object.freeze(['off', 'ask']);
 const LOCKED = Object.freeze(['users', 'keys', 'vpn_firewall', 'dhcp_line', 'alarm_doors', 'own_settings']);

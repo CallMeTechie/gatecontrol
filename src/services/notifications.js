@@ -96,7 +96,7 @@ const CATALOGUE = [
     { id: 'assistant_budget', types: ['assistant_budget_warning', 'assistant_budget_reached'] },
     // Plans of the assistant (docs/feature-ki-assistent-plaene.md): one waits for a decision, one is through or
     // was not finished, one needs a look (a step whose state is not certain). The texts name nobody and nothing.
-    { id: 'assistant_plan', types: ['assistant_plan_waiting'] },
+    { id: 'assistant_plan', types: ['assistant_plan_waiting', 'assistant_plan_human'] },
     { id: 'assistant_plan_result', types: ['assistant_plan_done', 'assistant_plan_failed'] },
     { id: 'assistant_plan_attention', types: ['assistant_plan_attention'] },
     // What the assistant noticed by itself (docs/feature-ki-assistent-beobachten.md): a suggestion, an observation, several

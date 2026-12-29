@@ -830,6 +830,9 @@ function validate(raw, opts = {}) {
   m.setupNotices = raw.setupNotices == null ? [] : validateSetupNotices(raw.setupNotices, err);
   if (m.handbook === null) for (const n of m.setupNotices) n.handbook = null; // nothing to open
 
+  // assistantActions (docs/feature-ki-assistent-einrichten.md): what the KI-Assistent may lay out for this plugin; older hosts ignore the key
+  if (raw.assistantActions != null) m.assistantActions = require('./assistantActions').validate(raw.assistantActions, m.permissions || {}, err);
+
   return errors.length ? { ok: false, errors } : { ok: true, manifest: m, errors: [] };
 }
 

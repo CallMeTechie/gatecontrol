@@ -16,6 +16,8 @@
 //   notes: apply() notes what it makes at once (env.note) — without a note it has made nothing. An action that waits before it writes calls
 //   env.still() right before: may it still, is the place as in the plan? It throws, nothing is written then
 //
+//   waits: the step needs the person at another computer (actions/plugin.js: human, look, live, used, shut)
+//
 //   env: { hosts, now, planId, n, label } — label: "KI-Assistent, freigegeben von …" for the entries of the services
 
 const { AREAS } = require('../settings');
@@ -39,6 +41,9 @@ function define(list) {
 
 const ACTIONS = define([...require('./checks'), ...require('./backups'), ...require('./problems'), ...require('./names'), ...require('./dns'), ...require('./routes'), ...require('./certificates'), ...require('./zigbee'), ...require('./webhosts')]);
 
-const get = (id) => (typeof id === 'string' ? ACTIONS.get(id) || null : null);
+const plugin = require('./plugin');
+const get = (id) => (typeof id === 'string' ? ACTIONS.get(id) || plugin.get(id) : null);
+/** The built-in ones and what plugins offer right now. */
+const all = () => [...ACTIONS.values(), ...plugin.offered()];
 
-module.exports = { ACTIONS, define, get };
+module.exports = { ACTIONS, define, get, all };

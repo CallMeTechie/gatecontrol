@@ -8,7 +8,7 @@ const i18n = require('../../notify/text');
 const PLUGIN = 'gatecontrol-remote';
 const SINCE = '1.8.0'; // „Linux-Gerät mit Agent“
 
-/** 'ready' | 'missing' | 'disabled' | 'old' | 'license' | 'unavailable' */
+/** Its page: 'ready' | 'missing' | 'disabled' | 'old' | 'license' | 'unavailable' */
 function state() {
   const plugins = require('../../plugins');
   let p = null;
@@ -19,10 +19,11 @@ function state() {
   return require('../../plugins/semver').compare(p.version, SINCE) < 0 ? 'old' : 'ready';
 }
 
-const HREF = { ready: `/plugins/${PLUGIN}`, missing: `/settings/plugins/catalog/${PLUGIN}` };
+const HREF = { step: `/plugins/${PLUGIN}`, https: `/plugins/${PLUGIN}`, area_off: '/settings/ki-assistent', ready: `/plugins/${PLUGIN}`, missing: `/settings/plugins/catalog/${PLUGIN}` };
 
-function view(lang) {
-  const s = state();
+/** as: what the plan can do with it ('step', 'area_off', 'https'), null: what holds for its page. */
+function view(lang, as = null) {
+  const s = as || state();
   return { state: s, text: i18n.t(lang, `assistant.setup.remote.${s}`), href: HREF[s] || `/settings/plugins/manage/${PLUGIN}` };
 }
 

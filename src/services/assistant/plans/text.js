@@ -34,23 +34,26 @@ function when(ms, lang) {
   return new Intl.DateTimeFormat(lang === 'en' ? 'en-GB' : 'de-DE', { dateStyle: 'short', timeStyle: 'short', timeZone: tz }).format(new Date(ms));
 }
 
+/** The same with a text of a signed package ({ de, en }) in the place of the key: it is kept with the plan, word for word. */
+const template = (tpl, p = {}) => ({ tpl: { de: tpl.de, en: tpl.en }, p: make('', p).p });
+
 /** → { text, spans } in the language of the reader, null without a text. */
 function render(t, lang) {
-  if (!t || !t.k) return null;
+  if (!t || (!t.k && !t.tpl)) return null;
   const spans = [];
   const add = (text, value) => { if (text !== '') spans.push(value ? { text, value: true } : { text }); };
   let last = 0;
-  const template = i18n.t(lang, t.k);
-  for (const m of template.matchAll(/\{\{([a-zA-Z]+)\}\}/g)) {
-    add(template.slice(last, m.index), false);
+  const source = t.tpl ? t.tpl[lang === 'en' ? 'en' : 'de'] : i18n.t(lang, t.k);
+  for (const m of source.matchAll(/\{\{([a-zA-Z]+)\}\}/g)) {
+    add(source.slice(last, m.index), false);
     last = m.index + m[0].length;
     const v = t.p ? t.p[m[1]] : undefined;
     if (v == null) add('–', false);
     else if (typeof v === 'object') add(v.t ? i18n.t(lang, v.t) : when(v.at, lang), false);
     else add(String(v), true);
   }
-  add(template.slice(last), false);
+  add(source.slice(last), false);
   return { text: spans.map((s) => s.text).join(''), spans };
 }
 
-module.exports = { clean, make, render };
+module.exports = { clean, make, template, render };

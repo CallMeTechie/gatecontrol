@@ -32,7 +32,8 @@ function assistantOn() {
 /** 'tainted' (text of others was read on the way) | 'never_alone' | null */
 function barred({ action, tainted }) {
   if (tainted !== false) return 'tainted';
-  if (!action || NEVER_ALONE.includes(action.id)) return 'never_alone';
+  // whatever a plugin offers sets up an access
+  if (!action || action.plugin || NEVER_ALONE.includes(action.id)) return 'never_alone';
   return null;
 }
 
