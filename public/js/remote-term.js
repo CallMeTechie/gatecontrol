@@ -16,7 +16,7 @@
   var T = function (k) { return i18n[k] != null ? String(i18n[k]) : k; };
 
   var term = new window.Terminal({
-    cursorBlink: !view, disableStdin: view, scrollback: 5000, convertEol: false, allowProposedApi: false,
+    cursorBlink: !view, disableStdin: view, scrollback: 5000, convertEol: false, allowProposedApi: false, macOptionClickForcesSelection: true,
     fontFamily: '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace', fontSize: 14,
     theme: { background: '#0d1117', foreground: '#d7dde4', cursor: '#6ee7b7' },
   });
@@ -151,16 +151,8 @@
     var el = document.documentElement;
     if (document.fullscreenElement) document.exitFullscreen(); else if (el.requestFullscreen) el.requestFullscreen();
   });
-  var paste = $('rterm-btn-paste');
-  if (paste) {
-    paste.addEventListener('click', function () {
-      if (!navigator.clipboard || !navigator.clipboard.readText) { $('rterm-clip-warn').textContent = T('clipboard_unavailable'); $('rterm-clip-warn').style.display = ''; return; }
-      navigator.clipboard.readText().then(function (txt) { if (txt) term.paste(txt); term.focus(); }).catch(function () {
-        $('rterm-clip-warn').textContent = T('clipboard_unavailable');
-        $('rterm-clip-warn').style.display = '';
-      });
-    });
-  }
+  // marking, copy and paste: remote-term-copy.js
+  window.GCTermCopy.attach({ term: term, host: $('rterm-host'), view: view, T: T });
   $('rterm-btn-disconnect').addEventListener('click', function () {
     stopped = true;
     clearTimeout(retryTimer);

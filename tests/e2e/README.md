@@ -358,6 +358,11 @@ KI-Assistenten: `app-setup.js` startet die App mit einem erfundenen Anbieter, ei
 Gateway, das auf Wunsch Ports beantwortet, und einem Webserver, der jede
 Konfiguration annimmt.
 
+`48-terminal-copy.js` (`terminalcopy`) braucht keine App: `term-app.js` liefert die echte
+Terminal-Seite mit ihrer CSP und spricht `gc-term.v1`; `term-fullscreen.js` ist ein
+Vollbildprogramm, das die Maus auswertet und ständig neu zeichnet – in einem Pseudoterminal
+(`script`) und, wo tmux installiert ist, auch darin.
+
 ## Was hier absichtlich nicht geprüft wird
 
 * **Beschriftungen.** Texte ändern sich (Strang W1 der Welle 2 arbeitet

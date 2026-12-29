@@ -128,6 +128,36 @@ SNMP).
 **Prüfen:** Das Terminal zeigt oben „SSH · <Gateway> · gcadmin“ und eine
 Eingabeaufforderung wie `gcadmin@gw-keller:~$`.
 
+### Kopieren und Einfügen im Terminal
+
+Das gilt für jedes SSH-Terminal von GateControl, auch im Plugin „Fernzugriff“.
+
+- **Markieren und kopieren:** Halte die linke Maustaste gedrückt und ziehe über
+  den Text. Beim Loslassen erscheint direkt daneben ein kleines Menü mit
+  **„Kopieren“** und **„Einfügen“**. Esc oder ein Klick daneben schließt es, du
+  kannst auch einfach weitertippen.
+- **Rechtsklick** öffnet dasselbe Menü, dazu **„Alles markieren“**. Mit
+  Umschalttaste + Rechtsklick kommt das Menü des Browsers.
+- **Programme mit eigener Maus** (Claude Code, vim, tmux mit Maus): Ziehen
+  markiert auch dort, Klicks und Scrollen gehen an das Programm. Braucht ein
+  Programm das Ziehen selbst (zum Beispiel, um tmux-Bereiche zu verschieben),
+  schalte unten **„Markieren“** aus – der Browser merkt sich das. Dann markierst
+  du mit gehaltener Umschalttaste (Mac: Wahltaste ⌥), und unser Menü kommt mit
+  Umschalttaste + Rechtsklick. Der Knopf ist nur zu sehen, solange ein Programm
+  die Maus benutzt.
+- **Tasten:** Kopieren mit `Strg+Umschalt+C` oder `Strg+Einfg` (Mac `⌘C`),
+  einfügen mit `Strg+Umschalt+V` (Mac `⌘V`). `Strg+C` kopiert, wenn sichtbar
+  Text markiert ist; beim nächsten Druck bricht es wie gewohnt das Programm ab.
+  `Strg+V` geht weiter an das Programm.
+- **Handy:** Halte den Finger lange auf ein Wort und ziehe weiter, um mehr zu
+  markieren. Nach dem Loslassen kommt dasselbe Menü.
+- **Umbrüche:** Zeilen, die das Terminal umbricht, werden als eine Zeile kopiert,
+  Leerzeichen am Ende fallen weg. Bricht ein Programm selbst um (auch tmux),
+  bleiben dessen Umbrüche stehen.
+- **„Nur ansehen“** kann kopieren, aber nicht einfügen.
+- Programme auf dem Gerät können deine Zwischenablage weder lesen noch
+  beschreiben.
+
 ## Den Schlüssel auch im Fernzugriff verwenden
 
 Derselbe Schlüssel ist im Plugin **„Fernzugriff“** die Anmeldeart
@@ -220,6 +250,7 @@ auf (zum Beispiel im Passwort-Manager).
 | Terminal: „Host-Schlüssel stimmt nicht“ | Wurde der Pi neu installiert? Dann meldet er seinen neuen Host-Key im nächsten Heartbeat selbst, danach geht es wieder. Sonst: nicht verbinden – das kann ein Angriff sein. |
 | Terminal: „Anmeldung abgelehnt“ | Status auf der Gateway-Seite prüfen (Schlüssel angekommen?). Docker/Synology: Zeile im richtigen Konto? |
 | „Die Bestätigung hat nicht geklappt“ | Passkey bzw. 2FA-Code noch einmal; nach fünf Fehlversuchen zehn Minuten warten. Ein Passkey zählt erst 24 Stunden nach dem Einrichten. |
+| Terminal: „Der Browser gibt die Zwischenablage nicht frei“ | Mit `Strg+Umschalt+V` (Mac `⌘V`) einfügen oder dem Browser den Zugriff auf die Zwischenablage für diese Seite erlauben. |
 | „Ohne Aufzeichnung“ | Es ist kein Aufzeichnungs-Laufwerk eingerichtet. Die Sitzung läuft trotzdem und steht im Protokoll. |
 
 Auf dem Pi kannst du nachsehen:
