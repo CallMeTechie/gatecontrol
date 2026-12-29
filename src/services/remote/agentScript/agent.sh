@@ -260,13 +260,14 @@ enroll() {
   step 'Melde den Rechner bei GateControl an' 'Signing the computer in at GateControl'
   set -- enroll "$server"
   [ -z "$name" ] || set -- "$@" --name "$name"
-  rc=0
+  rc=0 renewed=''
   # newer agents read the code from standard input, so it is not in the process list
   case $(gatecontrol-agent help) in
     *--code-stdin*) printf '%s\n' "$code" | gatecontrol-agent "$@" --code-stdin >"$tmp/out" || rc=$? ;;
     *) gatecontrol-agent "$@" "$code" >"$tmp/out" || rc=$? ;;
   esac
   if [ "$rc" -eq 0 ]; then
+    renewed=$known
     [ -z "$known" ] || warn 'Der Rechner war schon angemeldet. Den alten Eintrag kannst du in GateControl löschen.' 'The computer was signed in before. You can delete the old entry in GateControl.'
   elif [ "$rc" -eq 2 ] && [ -n "$known" ]; then
     warn 'Der Rechner ist schon angemeldet und bleibt es. Ich mache mit der Freigabe weiter.' 'The computer is signed in already and stays so. Continuing with the share.'
@@ -304,6 +305,9 @@ share_all() {
   fi
   if [ -n "$open" ]; then
     share open || warn 'Verbindungen brauchen vorerst einen Code von diesem Rechner.' 'Connections need a code from this computer for now.'
+  elif [ -n "$renewed" ]; then
+    # signed in anew without --open: an older "without a code" does not live on
+    share code || die 'Der Rechner ist angemeldet, verlangt aber vielleicht keinen Code. Füge die Zeile noch einmal ein.' 'The computer is signed in, but may not ask for a code. Paste the line again.'
   fi
   if [ -r /etc/ufw/ufw.conf ] && grep -q '^ENABLED=yes' /etc/ufw/ufw.conf; then
     warn 'Die Firewall ufw ist an. Falls keine Verbindung zustande kommt: ufw allow in on wg-gc' 'The firewall ufw is on. If no connection comes about: ufw allow in on wg-gc'

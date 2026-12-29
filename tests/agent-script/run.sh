@@ -150,7 +150,7 @@ sh_box 'mkdir -p /run/sshd; PATH=/usr/sbin:/usr/bin sshd -T' | grep -x 'password
 [ "$(in_box ip route show default)" = "$route" ] || fail 'the default route changed'
 [ -n "${GC_TEST_NO_WG:-}" ] || in_box ip -4 addr show wg-gc | grep '10.8.0.41' >/dev/null || fail 'no tunnel interface'
 asked
-grep -q '"shareMode":"open"' "$work/requests" || fail 'not open for permitted people'
+grep -qx 'device 100001 open' "$work/requests" || fail 'not open for permitted people'
 grep -q 'Kims Büro' "$work/requests" || fail 'the name got lost'
 ! grep '"url":"[^"]*1111' "$work/requests" || fail 'the code is in an address'
 in_box gatecontrol-agent status | grep 'gcwartung' >/dev/null || fail 'status without SSH'
@@ -182,6 +182,9 @@ expect 'Fertig'
 keys_of kim | grep 'gatecontrol-agent:100002$' >/dev/null || fail 'no key line for kim'
 ! keys_of gcwartung | grep gatecontrol-agent >/dev/null || fail 'the key stayed at gcwartung'
 ! sh_box 'journalctl --no-pager 2>/dev/null; cat /var/log/auth.log 2>/dev/null' | grep '2222-2222' >/dev/null || fail 'the code is in a log of the computer'
+
+asked
+grep -qx 'device 100002 code' "$work/requests" || fail 'open after a sign-in without --open'
 
 say 'connected to another GateControl'
 sh_box "sed -i 's#\"server\": .*#\"server\": \"https://other.example.test\",#' /etc/gatecontrol-agent/agent.json"

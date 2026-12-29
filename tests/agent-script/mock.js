@@ -7,7 +7,8 @@
 //
 // Codes: 1111-… 2222-… 3333-… work once each, everything else is refused like an expired one.
 // Variants of the script for the failures: /bad-sums.sh (SHA256SUMS exchanged), /bad-package.sh (package exchanged),
-// /mirror.sh (the release from this server instead of GitHub). GET /requests: what was asked so far, one JSON per line.
+// /mirror.sh (the release from this server instead of GitHub). GET /requests: what was asked so far, one JSON per line,
+// then „device <id> <share mode>“ for every device.
 
 const crypto = require('node:crypto');
 const fs = require('node:fs');
@@ -36,7 +37,7 @@ app.use((req, res, next) => {
   if (req.path !== '/requests') requests.push(JSON.stringify({ method: req.method, url: req.originalUrl, body: req.path.startsWith('/api/') ? req.body : undefined }));
   next();
 });
-app.get('/requests', (req, res) => res.type('text/plain').send(requests.join('\n') + '\n'));
+app.get('/requests', (req, res) => res.type('text/plain').send([...requests, ...[...tokens.values()].map((d) => `device ${d.id} ${d.shareMode}`)].join('\n') + '\n'));
 app.use(require('../../src/routes/agentScript'));
 
 const variant = (from, to) => (req, res) => {
