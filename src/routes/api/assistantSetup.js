@@ -31,12 +31,13 @@ function fail(req, res, e) {
     logger.error({ err: e && e.message, stack: e && e.stack }, 'assistant setup API failed');
     return res.status(500).json({ ok: false, code: 'internal', error: req.t('common.error') });
   }
-  const { params, ...extra } = e.extra;
+  const { params, text: own, ...extra } = e.extra;
   const l = lang(req);
   const say = (key, p) => text.render(text.make(key, p), l);
   if (e.code === 'not_ready') {
-    const message = say(`assistant.plan.err.${extra.reason}`, params);
-    return res.status(422).json({ ok: false, code: e.code, ...extra, error: message.text, message, holds: say('assistant.setup.holds').text, helps: say(`assistant.setup.help.${extra.reason.startsWith('host_') ? extra.reason : 'service'}`, params).text });
+    // a sentence of the plugin's package, else GateControl's own
+    const message = own ? text.render(own, l) : say(`assistant.plan.err.${extra.reason}`, params);
+    return res.status(422).json({ ok: false, code: e.code, ...extra, error: message.text, message, holds: say('assistant.setup.holds').text, helps: say(`assistant.setup.help.${extra.reason.startsWith('host_') ? extra.reason : (/^remote_|^plugin$/.test(extra.reason) ? 'remote' : 'service')}`, params).text });
   }
   return res.status(STATUS[e.code]).json({ ok: false, code: e.code, ...extra, error: req.t(e.code === 'field' ? `assistant.setup.field.${extra.reason}` : `assistant.setup.api.${e.code}`) });
 }

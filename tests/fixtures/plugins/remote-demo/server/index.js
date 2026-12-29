@@ -84,6 +84,8 @@ module.exports = {
     if (req.path === '/keyEvents') return { json: { ok: true, result: (await gc.storage.get('keyEvents')) || [] } };
     if (req.path === '/snapshot') return { json: { ok: true, result: (await gc.storage.get('snapshot')) || null } };
     if (req.path === '/facade') { await gc.storage.set('facade', b.answer === undefined ? null : b.answer); return { json: { ok: true } }; }
+    if (req.path === '/assistant') { await gc.storage.set('assistant', b.set || {}); await gc.storage.set('assistantCalls', []); return { json: { ok: true } }; }
+    if (req.path === '/assistantCalls') return { json: { ok: true, result: (await gc.storage.get('assistantCalls')) || [] } };
     if (req.path === '/facadeCalls') return { json: { ok: true, result: (await gc.storage.get('facadeCalls')) || [] } };
     if (req.path === '/call') {
       const fn = CALLS[b.api];
@@ -95,6 +97,25 @@ module.exports = {
   async legacyImport(snapshot, gc) {
     await gc.storage.set('snapshot', snapshot);
     return { ok: true };
+  },
+  // the action linux_device of the KI-Assistent; POST /assistant { set: { prepare?, begin?, state?, hold? } } bends the answers (hold: „end“ hangs until it is taken away)
+  async assistantAction(a, gc) {
+    const set = (await gc.storage.get('assistant')) || {};
+    while (a.call === 'end' && ((await gc.storage.get('assistant')) || {}).hold) await new Promise((r) => { setTimeout(r, 20); });
+    await keep(gc, 'assistantCalls', { ...a, at: Date.now() });
+    if (a.call === 'prepare') return set.prepare || { ok: true };
+    if (a.call === 'begin') {
+      if (set.begin === 'nothing') return {};
+      // a code of its own: it acts for nobody here, so the core says no
+      if (set.begin === 'create') { try { await gc.remote.enrollment.create({ actorId: a.user.id, userId: a.user.id, name: a.params.name }); } catch { /* forbidden */ } }
+      return { ok: true };
+    }
+    if (a.call === 'state') {
+      if (set.state !== 'registered') return { state: set.state || 'waiting' };
+      const st = await gc.remote.enrollment.status(a.ticket);
+      return { state: 'registered', device: { name: a.params.name, account: a.params.account, os: 'debian', tokenDeviceId: st.tokenDeviceId, open: a.params.open === true, ...(set.device || {}) } };
+    }
+    return {};
   },
   async clientFacade(payload, gc) {
     await keep(gc, 'facadeCalls', { op: payload.op, id: payload.id, query: payload.query, user: payload.user, server: payload.server || null });

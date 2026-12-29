@@ -15,6 +15,8 @@
 //     show, not for the plan: a known plan opened again waits as well. So the
 //     second click of a double click never lands on them.
 //   - One request per plan at a time.
+//   - The command for the step at the computer comes in one answer and stays in the memory of this page: it is in
+//     no plan and no storage, and gone once it is used, over or the page is left.
 (function () {
   const UI = window.GCAssistantUI;
   const K = window.GCAssistantKit;
@@ -27,7 +29,7 @@
   const known = new Map();
   const mounts = new Set(); // { host, id, opts, ids, sig, seen, armed }
   function entry(id) {
-    if (!known.has(id)) known.set(id, { id, plan: null, missing: false, busy: null, note: null, parts: false, other: false, unfolded: new Set(), armed: 0 });
+    if (!known.has(id)) known.set(id, { id, plan: null, missing: false, busy: null, note: null, parts: false, other: false, unfolded: new Set(), armed: 0, command: null, curl: false });
     return known.get(id);
   }
   const get = (id) => (known.has(id) ? known.get(id).plan : null);
@@ -63,6 +65,7 @@
     u.missing = false;
     if (next !== old) {
       u.plan = next;
+      if (u.command && (next.state !== 'waiting_human' || !(next.steps || []).some((s) => s.human && s.human.phase === 'code'))) u.command = null;
       if (old && old.digest !== next.digest) { u.parts = false; u.note = { tone: 'warn', code: 'digest', text: t('assistant.ui.plan.changed') }; }
       if (old && old.state !== next.state) { u.parts = false; u.other = false; }
       if (old && shown(plan.id)) announce(old, next);
@@ -76,6 +79,7 @@
   /** fn(plan, before) after a plan on this page has another state. */
   const onChange = (fn) => { changed.push(fn); };
   function announce(a, b) {
+    if (a.state !== b.state && b.state === 'waiting_human') { say(t('assistant.ui.plan.say_human')); return; }
     if (a.state !== b.state && b.state !== 'running') {
       const r = b.result || {};
       say([plain(r.title) || stateWord(b), plain(r.text)].filter(Boolean).join(' '));
@@ -114,14 +118,16 @@
   function stop() { if (es) es.close(); es = null; esId = null; clearTimeout(poll); poll = null; }
   /** Listens to the plan that is being carried out, as long as it is on show. */
   function follow() {
-    const p = plansOf().find((x) => x.state === 'running' && shown(x.id));
+    // one that runs first, else one that waits for the person's step
+    const mine = plansOf().filter((x) => shown(x.id));
+    const p = mine.find((x) => x.state === 'running') || mine.find((x) => x.state === 'waiting_human');
     if (!p || document.hidden) { stop(); return; }
     if (esId === p.id) return;
     stop();
     esId = p.id;
     const src = new EventSource(K.BASE + '/plans/' + encodeURIComponent(p.id) + '/events?after=' + (Number(p.lastSeq) || 0));
     es = src;
-    ['created', 'approved', 'step', 'stop', 'undo', 'ended'].forEach((type) => src.addEventListener(type, (e) => {
+    ['created', 'approved', 'step', 'human', 'resume', 'stop', 'undo', 'ended'].forEach((type) => src.addEventListener(type, (e) => {
       if (es !== src) return;
       let d = null;
       try { d = JSON.parse(e.data); } catch (_) { return; }
@@ -250,15 +256,15 @@
   /** The request itself; approving and undoing from another login only after „Bist du es?“. null = cancelled there. */
   async function request(u, what, body) {
     const post = (path, b) => call('POST', '/plans/' + encodeURIComponent(u.id) + '/' + path, b);
-    const asks = what === 'approve' || what === 'undo';
+    const asks = what === 'approve' || what === 'undo' || what === 'human';
     if (!asks || !mustConfirm(u.plan, what)) {
       const r = await post(what, body);
       if (!asks || r.code !== 'confirm_required') return r;
     }
     const n = u.plan.steps.length;
     return identify({
-      text: what === 'undo' ? t('assistant.ui.confirm.undo') : (body.upTo < n ? t('assistant.ui.confirm.part', { n: body.upTo, all: n }) : tn('assistant.ui.confirm.plan', n)) + (what === 'approve' && always(u.plan) ? ' ' + t('assistant.ui.plan.confirm_always') : ''),
-      ok: t(what === 'undo' ? 'assistant.ui.confirm.ok_undo' : 'assistant.ui.confirm.ok_plan'),
+      text: what === 'human' ? t('assistant.ui.confirm.human') : what === 'undo' ? t('assistant.ui.confirm.undo') : (body.upTo < n ? t('assistant.ui.confirm.part', { n: body.upTo, all: n }) : tn('assistant.ui.confirm.plan', n)) + (what === 'approve' && always(u.plan) ? ' ' + t('assistant.ui.plan.confirm_always') : ''),
+      ok: t(what === 'human' ? 'assistant.ui.confirm.ok_human' : what === 'undo' ? 'assistant.ui.confirm.ok_undo' : 'assistant.ui.confirm.ok_plan'),
       begin: () => post('confirm', { digest: body.digest, for: what }),
       run: (confirmation) => post(what, Object.assign({}, body, { confirmation })),
     });
@@ -278,6 +284,7 @@
     if (!r) { redraw(); return; }
     if (r.ok) {
       u.parts = false;
+      if (r.command) u.command = r.command;
       if (r.plan) put(r.plan);
       redraw();
       if (what === 'renew' && r.plan) {
@@ -304,7 +311,7 @@
   function stepWord(s, p) { const m = K.stepMark(s, p); return m.key ? t('assistant.ui.plan.step.' + m.key) : String(s.state || ''); }
   const chip = (text, tone) => el('span', { class: 'apl-chip', 'data-tone': tone || '', text });
   const headline = (p) => tn('assistant.ui.plan.title', (p.steps || []).length);
-  const MARK = { ok: '✓', failed: '✕', attention: '!', rolled_back: '↺', undone: '↺', running: '…' };
+  const MARK = { human: '!', ok: '✓', failed: '✕', attention: '!', rolled_back: '↺', undone: '↺', running: '…' };
 
   function button(u, key, text, cls, onClick) {
     const b = el('button', { type: 'button', class: 'as-btn' + (cls ? ' ' + cls : ''), 'data-k': key, text });
@@ -351,14 +358,63 @@
       el('span', { class: 'apl-no', 'data-tone': m.tone, 'aria-hidden': 'true', text: MARK[s.state] || String(s.n) }),
       el('div', { class: 'apl-body' }, [
         el('b', { class: 'apl-t' }, [el('span', { class: 'st-sr', text: t('assistant.ui.plan.step_n', { n: s.n }) + ' ' })].concat(rich(s.title))),
-        el('div', { class: 'apl-chips' }, [risk ? chip(t('assistant.ui.plan.risk.' + risk.key), risk.tone) : null, open ? null : chip(stepWord(s, p), m.tone)]),
+        el('div', { class: 'apl-chips' }, [s.du && ['waiting', 'human'].includes(s.state) ? chip(t('assistant.ui.human.you'), 'warn') : null, risk ? chip(t('assistant.ui.plan.risk.' + risk.key), risk.tone) : null, open ? null : chip(stepWord(s, p), m.tone)]),
       ].concat(open ? detailNodes(s) : [
+        ...(s.human ? humanNodes(u, s) : []),
         s.state === 'ok' && some(s.after) ? el('p', { class: 'apl-sm' }, rich(s.after)) : null,
         some(s.result) ? el('p', { class: 'apl-sm', 'data-result': '' }, rich(s.result)) : null,
         more,
       ])),
     ]);
   }
+
+  // ── The person's step at the computer ──
+  const LIVE_MARK = { done: '✓', run: '…' };
+  /** What the command does, in plain words: known before anybody pastes it. */
+  function whatNode(u) {
+    const d = el('details', { class: 'apl-more' }, [el('summary', { 'data-k': 'what', text: t('assistant.ui.human.what') }), el('ul', { class: 'apl-what' }, ['load', 'enroll', 'account', 'install', 'net'].map((k) => el('li', { text: t('assistant.ui.human.what_' + k) })))]);
+    d.open = u.unfolded.has('what');
+    d.addEventListener('toggle', () => { if (d.open) u.unfolded.add('what'); else u.unfolded.delete('what'); });
+    return d;
+  }
+  let clock = null;
+  /** The minutes left tick on without drawing the card again. */
+  function tick() {
+    const list = Array.from(document.querySelectorAll('[data-until]'));
+    if (!list.length) { clearInterval(clock); clock = null; return; }
+    list.forEach((n) => { const left = K.countdown(n.dataset.until); n.textContent = left ? t('assistant.ui.human.left', { left }) : t('assistant.ui.human.over'); });
+  }
+  function commandNode(u) {
+    const c = u.command;
+    const line = u.curl ? c.curl : c.wget;
+    const left = el('span', { class: 'apl-sm', 'data-until': c.expiresAt, text: t('assistant.ui.human.left', { left: K.countdown(c.expiresAt) || '0:00' }) });
+    if (!clock) clock = setInterval(tick, 1000);
+    return el('div', { class: 'apl-cmd' }, [
+      el('b', { text: t('assistant.ui.human.paste') }),
+      el('code', { tabindex: '0', 'data-k': 'command', text: line }),
+      el('div', { class: 'as-acts' }, [button(u, 'copy', t('assistant.ui.copy'), 'as-pri', (e) => UI.copy(line, e.currentTarget)), left]),
+      button(u, 'tool', t(u.curl ? 'assistant.ui.human.with_wget' : 'assistant.ui.human.with_curl'), 'asp-link', () => { u.curl = !u.curl; redraw(); }),
+    ]);
+  }
+  function humanNodes(u, s) {
+    const p = u.plan;
+    const h = s.human;
+    const can = !!(p.can && p.can.human);
+    const ask = (key, text, cls) => decide(u, key, text, cls, () => send(u, 'human', { digest: p.digest }));
+    const out = [];
+    if (h.yours === false && !['redeemed', 'vpn'].includes(h.phase)) out.push(el('p', { 'data-other': '1', text: t('assistant.ui.human.other', { name: (p.decision && p.decision.by) || '–' }) }));
+    else if (h.phase === 'idle') out.push(el('p', { text: t('assistant.ui.human.turn') }), can ? el('div', { class: 'as-acts' }, [ask('human', t('assistant.ui.human.show'), 'as-pri')]) : null, el('p', { class: 'apl-sm', text: t('assistant.ui.human.then') }));
+    else if (h.phase === 'expired') out.push(el('div', { class: 'apl-note', 'data-tone': 'warn' }, [el('b', { text: t('assistant.ui.human.expired') }), el('p', { text: t('assistant.ui.human.expired_text') })]), can ? el('div', { class: 'as-acts' }, [ask('human', t('assistant.ui.human.again'), 'as-pri')]) : null);
+    else if (h.phase === 'code') {
+      if (u.command) out.push(commandNode(u), whatNode(u));
+      else out.push(el('p', { text: t('assistant.ui.human.elsewhere') }), can ? el('div', { class: 'as-acts' }, [ask('human', t('assistant.ui.human.again'), '')]) : null);
+    }
+    if (h.phase !== 'idle') out.push(el('ol', { class: 'apl-live' }, (h.live || []).map((x) => el('li', { 'data-state': String(x.state) }, [el('i', { 'aria-hidden': 'true', text: LIVE_MARK[x.state] || '·' }), el('span', { text: String(x.text || '') })]))));
+    if (h.hint) out.push(el('div', { class: 'apl-note', 'data-tone': 'warn', 'data-hint': h.hint.code }, [el('b', { text: h.hint.title || '' }), h.hint.text ? el('p', { text: h.hint.text }) : null, h.hint.code === 'conflict' && pageOf(s) ? el('div', { class: 'as-acts' }, [link(t('assistant.ui.plan.to_remote'), pageOf(s))]) : null]));
+    return [el('div', { class: 'apl-human', 'data-phase': String(h.phase) }, out)];
+  }
+  /** The page of the plugin a step belongs to, by the name of its action. */
+  const pageOf = (s) => K.pluginHref(s.page || '/plugins/' + String(s.action || '').split('.')[0]);
 
   const NOTE_TONE = { done: 'good', partly: 'good', undone: 'good', failed: 'crit', changed: 'crit', attention: 'crit', interrupted: 'warn' };
   const ENDED_TEXT = { rejected: 'assistant.ui.plan.nothing', expired: 'assistant.ui.plan.expired_text', replaced: 'assistant.ui.plan.replaced_text' };
@@ -391,6 +447,7 @@
   function openWays(u, p) {
     const steps = p.steps || [];
     const nodes = steps.map((s) => K.madeHref(s.link)).filter(Boolean).map((href) => el('a', { class: 'as-btn as-pri', href, target: '_blank', rel: 'noopener noreferrer', 'data-k': 'link', text: t('assistant.ui.plan.open_link', { host: new URL(href).hostname }) }));
+    steps.forEach((s) => { const page = s.page && K.pluginHref(s.page); if (page) nodes.push(el('a', { class: 'as-btn', href: page, 'data-k': 'page', text: t('assistant.ui.plan.to_remote') })); });
     if (p.can && p.can.recheck) nodes.push(button(u, 'recheck', t('assistant.ui.plan.recheck'), 'as-pri', () => send(u, 'recheck', {})));
     steps.forEach((s) => { const w = s.open && Object.prototype.hasOwnProperty.call(OPEN_AT, s.open) ? OPEN_AT[s.open] : null; if (w) nodes.push(link(t(w[0]), w[1])); });
     return nodes.length ? [el('div', { class: 'as-acts' }, nodes)] : [];
@@ -411,6 +468,13 @@
       }
       if (p.phase !== 'undo' && p.decision) out.push(sm(t('assistant.ui.plan.running_by', { name: p.decision.by || '–', when: when(p.decision.at) })));
       out.push(sm(t('assistant.ui.plan.runs_on')));
+      return out;
+    }
+    if (p.state === 'waiting_human') {
+      if (p.decision) out.push(sm(decided(p)));
+      if (can.finish) out.push(el('div', { class: 'as-acts' }, [decide(u, 'finish', t('assistant.ui.human.finish'), '', () => send(u, 'finish', {}))]));
+      out.push(sm(t('assistant.ui.human.until', { when: when(p.waitUntil) })));
+      if (p.confirm && p.confirm.human && can.human) out.push(sm(t('assistant.ui.human.confirm_hint')));
       return out;
     }
     if (p.state !== 'open') out.push(...endNodes(p, opts));

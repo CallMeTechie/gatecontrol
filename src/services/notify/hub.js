@@ -391,10 +391,11 @@ function coreData(lang, eventId, alarm, facts = null) {
 }
 
 /** „Ein Plan wartet“: look at it in the browser or reject it. Approving is never a button (docs/feature-ki-assistent-plaene.md). */
-function planData(lang, planId) {
+function planData(lang, planId, decide = true) {
   return sanitize.data({ route: 'inbox', actions: [
     { id: 'plan_view', label: text.t(lang, 'push.action.plan_view'), type: 'open_portal', target: `/portal/plan/${planId}` },
-    { id: 'assistant_plan_reject', label: text.t(lang, 'push.action.plan_reject'), type: 'callback' },
+    // a plan that waits for the step at the computer is approved already: only the way to it
+    ...(decide ? [{ id: 'assistant_plan_reject', label: text.t(lang, 'push.action.plan_reject'), type: 'callback' }] : []),
   ] }, { core: true }).data;
 }
 
@@ -445,7 +446,7 @@ function emitActivity(type, message, opts = {}) {
   return publish({
     eventId: ev.eventId, eventType: type, topic: ev.topic, source: 'system', priority: rule.priority,
     title, body, collapseKey: ctx.collapseKey,
-    data: (type === 'assistant_plan_waiting' || type === 'assistant_watch_plan') && ctx.collapseKey ? planData(lang, opts.details.planId) : WATCH_NOTES.has(type) ? watchData(lang, type, opts.details || {}) : coreData(lang, ev.eventId, ALARM_EVENTS.has(ev.eventId), coreFacts(lang, type, opts.details, ctx)),
+    data: ['assistant_plan_waiting', 'assistant_plan_human', 'assistant_watch_plan'].includes(type) && ctx.collapseKey ? planData(lang, opts.details.planId, type !== 'assistant_plan_human') : WATCH_NOTES.has(type) ? watchData(lang, type, opts.details || {}) : coreData(lang, ev.eventId, ALARM_EVENTS.has(ev.eventId), coreFacts(lang, type, opts.details, ctx)),
     target: only ? { users: only } : { recipients: rule.recipients },
   }, { rule, route: only ? { users: only } : { recipients: rule.recipients, peerId: ctx.peerId }, emitKey: type });
 }

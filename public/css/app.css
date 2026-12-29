@@ -11233,6 +11233,7 @@ html.as-sizing iframe{pointer-events:none}
 .apl-sm{color:var(--muted); font-size:13px}
 .apl-warns{display:grid; gap:6px}
 .apl-warn{padding:8px 10px; border-radius:10px; background:var(--amber-bg); font-size:13.5px}
+.apl-warn[data-code="remote_confirm"]{background:var(--surface-2)}
 .apl-warn[data-code="assistant_value"],.apl-warn[data-code="target_not_named"]{box-shadow:inset 3px 0 0 var(--as-warn); padding-left:13px; font-weight:600}
 .apl-foot > .apl-warn[data-code="tainted"]{box-shadow:inset 3px 0 0 var(--as-warn); padding:11px 12px 11px 15px; font-weight:600; font-size:14.5px}
 .apl-more > summary{width:max-content; max-width:100%; color:var(--as-ac); font-weight:600; font-size:13px; cursor:pointer}
@@ -11250,6 +11251,19 @@ html.as-sizing iframe{pointer-events:none}
 .asu .apl-vn > div{grid-template-columns:102px minmax(0,1fr)}
 .asu-f{display:grid; grid-template-columns:minmax(0,1fr); gap:5px} .asu-f > label,.asu-f > b{font-weight:600}
 .asu-one{display:grid; gap:2px; padding:10px 12px; border:1px solid var(--as-ac); border-radius:11px; background:var(--teal-soft)}
+.asu-set{margin:0; padding:0; border:0; min-width:0} .asu-set > legend{padding:0; margin-bottom:5px; font-weight:600}
+.asu-opt{display:grid; grid-template-columns:20px minmax(0,1fr); gap:9px; padding:10px 12px; border:1px solid var(--line-2); border-radius:11px; cursor:pointer}
+.asu-opt:has(input:checked){border-color:var(--as-ac); background:var(--teal-soft)} .asu-opt > input{width:18px; height:18px; margin:2px 0 0; accent-color:var(--as-ac)}
+.asu-opt > span{display:grid; gap:2px} .asu-set > .asu-opt + .asu-opt{margin-top:5px}
+.apl-human{display:grid; grid-template-columns:minmax(0,1fr); gap:9px}
+.apl-cmd{display:grid; grid-template-columns:minmax(0,1fr); gap:8px; padding:10px 11px; border:1px solid var(--line-2); border-radius:11px; background:var(--surface-2)}
+.apl-cmd > code{padding:0; background:none; font:500 12.5px/1.55 var(--font-mono); color:var(--text); white-space:pre-wrap; overflow-wrap:anywhere; user-select:all}
+.apl-cmd > .asp-link{justify-self:start; font-size:13px}
+.apl-live{list-style:none; margin:0; padding:0; display:grid; gap:7px} .apl-live li{display:grid; grid-template-columns:22px minmax(0,1fr); gap:8px; align-items:start; color:var(--muted)}
+.apl-live i{display:grid; place-items:center; width:22px; height:22px; border-radius:50%; background:var(--surface-3); font:700 12px/1 var(--font-body)}
+.apl-live li[data-state="done"]{color:var(--text)} .apl-live li[data-state="done"] i{background:var(--green-bg); color:var(--apl-good)}
+.apl-live li[data-state="run"]{color:var(--text)} .apl-live li[data-state="run"] i{background:var(--teal-soft); color:var(--as-ac)}
+.apl-what{margin:0; padding-left:18px; display:grid; gap:4px; color:var(--muted); font-size:13px}
 .asu-l{justify-self:start; min-height:28px} .asu-l:disabled{opacity:.5; cursor:default}
 .apl .as-btn:disabled{opacity:.5; cursor:default; filter:none}
 .apl-confirm .apl-how{display:grid; gap:6px}
@@ -11399,7 +11413,7 @@ html.as-sizing iframe{pointer-events:none}
   .as-panel .apl .as-btn,.as-panel .awo .as-btn{min-height:44px}
   .as-panel .asp-sel,.as-panel .asp-search{height:46px; font-size:16px}
   .asu .zn-input{min-height:44px; font-size:16px}
-  .asu-l{min-height:44px}
+  .asu-l,.apl-cmd > .asp-link{min-height:44px} .asu-opt{min-height:44px}
   .as-scrim{display:block; position:absolute; inset:0; z-index:2; background:var(--bg-overlay)}
   .as-pop{left:0; right:0; bottom:0; max-height:86dvh; padding:20px 16px calc(24px + env(safe-area-inset-bottom)); border-width:1px 0 0; border-radius:22px 22px 0 0; animation:as-sheet .22s ease}
 }

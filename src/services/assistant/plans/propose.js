@@ -143,7 +143,7 @@ function save(o, steps) {
   return plan;
 }
 
-const STATE = { open: 'wartet auf Entscheidung', running: 'läuft', done: 'ausgeführt', failed: 'fehlgeschlagen', needs_attention: 'muss angesehen werden', interrupted: 'unterbrochen', canceled: 'abgebrochen', rejected: 'abgelehnt', replaced: 'ersetzt', expired: 'abgelaufen' };
+const STATE = { open: 'wartet auf Entscheidung', running: 'läuft', done: 'ausgeführt', failed: 'fehlgeschlagen', needs_attention: 'muss angesehen werden', interrupted: 'unterbrochen', canceled: 'abgebrochen', rejected: 'abgelehnt', replaced: 'ersetzt', expired: 'abgelaufen', waiting_human: 'wartet auf den Schritt am Server' };
 
 const stateWord = (state) => STATE[state] || state;
 

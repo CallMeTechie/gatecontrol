@@ -309,7 +309,7 @@ async function redeemCode(rawCode, { hostname, platform, clientVersion, fingerpr
   // Atomic mark-consumed: two devices racing on one code cannot both win.
   const update = db.prepare(`
     UPDATE client_enrollment_codes SET consumed_at = ?, consumed_from_ip = ?
-    WHERE code_hash = ? AND consumed_at IS NULL AND expires_at > ?
+    WHERE code_hash = ? AND consumed_at IS NULL AND revoked_at IS NULL AND expires_at > ?
   `).run(now, sourceIp, codeHash, now);
   if (update.changes === 0) throw _error('invalid_or_expired');
 
@@ -408,8 +408,10 @@ async function redeemCode(rawCode, { hostname, platform, clientVersion, fingerpr
     }, sourceIp);
     createdTokenId = created.token.id;
     db.prepare('UPDATE api_tokens SET enrolled = 1 WHERE id = ?').run(created.token.id);
-    db.prepare('UPDATE client_enrollment_codes SET token_id = ?, redeemed_peer_id = ?, redeemed_platform = ? WHERE code_hash = ?')
+    // withdrawn while the peer was being made (remote/enrollment.js revoke): everything goes back, nobody gets in
+    const kept = db.prepare('UPDATE client_enrollment_codes SET token_id = ?, redeemed_peer_id = ?, redeemed_platform = ? WHERE code_hash = ? AND revoked_at IS NULL')
       .run(created.token.id, peer.id, _platformOf(platform), codeHash);
+    if (!kept.changes) throw _error('invalid_or_expired');
 
     if (bindingWanted) tokens.bindMachineFingerprint(created.token.id, fp);
 

@@ -22,6 +22,7 @@ function log(type, message, details, { source = 'assistant', severity = 'info', 
 
 const SENTENCE = {
   assistant_plan_waiting: (n, r) => `AI assistant: a plan with ${n} step${n === 1 ? '' : 's'} (risk ${r}) waits for approval`,
+  assistant_plan_human: () => 'AI assistant: a plan still waits for the step at the computer',
   assistant_plan_done: (n) => `AI assistant: a plan with ${n} step${n === 1 ? '' : 's'} is finished`,
   assistant_plan_failed: () => 'AI assistant: a plan was not finished',
   assistant_plan_attention: () => 'AI assistant: a plan needs a look, the state of a step is not certain',
@@ -34,7 +35,7 @@ function notice(type, plan) {
 /** Somebody decided: the question disappears from every phone. */
 function withdraw(id) {
   try {
-    const rows = getDb().prepare("SELECT id FROM notifications WHERE collapse_key = ? AND event_type IN ('assistant_plan_waiting', 'assistant_watch_plan') AND revoked_at IS NULL").all(keyOf(id));
+    const rows = getDb().prepare("SELECT id FROM notifications WHERE collapse_key = ? AND event_type IN ('assistant_plan_waiting', 'assistant_plan_human', 'assistant_watch_plan') AND revoked_at IS NULL").all(keyOf(id));
     for (const r of rows) require('../../notify/hub').revoke(r.id);
   } catch (e) { logger.warn({ err: e.message }, 'assistant plan: notice not withdrawn'); }
 }

@@ -1,7 +1,7 @@
 # KI-Assistent: neue Server einrichten – Vertrag
 
 Status: **Paket 1** (Karte und Aktion „Webadresse anlegen, nur im VPN“), nach dem Update aus. Baut auf `docs/feature-ki-assistent.md` (Gespräch)
-und `docs/feature-ki-assistent-plaene.md` (Pläne) auf; alles dort gilt weiter. Abschnitt „Schnittstelle für Paket 2“ ist nur eine Skizze.
+und `docs/feature-ki-assistent-plaene.md` (Pläne) auf; alles dort gilt weiter. **Paket 2** (Plan, der wartet, und Fernzugriff im selben Plan) steht im letzten Teil.
 
 Ein Mensch bittet im Gespräch, einen neuen Server erreichbar zu machen. Die KI öffnet dafür **eine Karte**. Der Mensch füllt sie aus. Der
 **Server** macht daraus ohne KI einen Plan, ein Mensch gibt ihn frei und bestätigt dabei **immer**, dass er es ist.
@@ -151,34 +151,122 @@ Gelten für jeden Plan, alte Oberflächen kommen damit zurecht:
 
 Mitteilungen nennen wie bisher weder Namen noch Domain. Im Protokoll stehen die Schritte wie bei jeder Aktion; die KI bekommt Einträge des Assistenten nicht zu lesen.
 
-## Was in Paket 1 anders ist als im Entwurf
+## Was in Paket 1 allein anders ist als im Entwurf
 
 - Das Konto für den Fernzugriff fragt die Karte noch nicht: Es hätte hier keine Wirkung. Das Feld kommt mit Paket 2, Vorgabe eigenes Konto ohne Administratorrechte.
 - „Aus dem Internet, mit Anmeldung“ steht als „kommt später“ da, ohne Knopf (Paket 4).
 - Die Plugin-Seite kann noch keinen Namen übernehmen. Die Karte zeigt ihn danach zum Kopieren; das Feld ist freiwillig.
 - „Port ändern“ an einer schon angelegten Webadresse führt auf „Domains / Routen“, „Eintrag zeigen“ auf „Zertifikate“.
 
-## Schnittstelle für Paket 2 (Skizze, nicht gebaut)
+## Paket 2: Fernzugriff im selben Plan
 
-Paket 2 ergänzt; nichts oben ändert seine Bedeutung.
+Der Plan bekommt einen zweiten Schritt „In den Fernzugriff aufnehmen“. Den führt der Mensch am Server mit **einer Zeile** aus, der Plan **wartet** so lange. Nichts oben ändert seine Bedeutung.
 
-**Karte.** `server_web_remote` bekommt die Felder `account: "new" | "existing"` und `user`, der Plan daraus den zweiten Schritt `remote.linux_device`. `values` und `setup.values` dürfen weitere Schlüssel haben. Der Name aus `values.name` wird dessen Parameter.
+### Grundsätze
 
-**Zustand `waiting_human`.** Eigener Zustand eines Plans neben `running`; der eindeutige Index gilt nur für `running`, Warten hält also niemanden auf.
+- **Der Code entsteht erst auf „Befehl anzeigen“**, gilt 10 Minuten, einmal, für diesen Schritt. Befehl und Code stehen nur in der Antwort auf diese eine Anfrage: nie in Plan, Ereignis, Protokoll, Mitteilung, Verlauf oder bei der KI. Gespeichert wird nur die Kennung (`ce_…`), mit der sich nichts anmelden lässt.
+- **Der Kern hält den Code in der Hand, nicht das Plugin.** Die Zeile kommt unverändert aus `gc.remote.enrollment.installer` (im Kern `agentScript.installer`). Sie wird nur durchgereicht, weder zerlegt noch ausgewertet; ihre Form darf sich ändern. Den Code erzeugt der Kern selbst und gibt dem Plugin nur die Kennung. Je Plan entsteht nur ein Code zur selben Zeit: Solange das Plugin antwortet, bekommt jede weitere Anfrage 429 `too_soon`. Wartet der Plan nicht mehr, wenn die Antwort kommt, wird der Code ungültig, ohne dass ihn jemand gesehen hat.
+- **Weiter geht es nur, wenn der Server es selbst sieht.** Kein Knopf „Erledigt“. Vor dem Weitermachen gelten wieder alle Prüfungen eines Schritts.
+- **Warten hält niemanden auf.** Es läuft weiter höchstens ein Plan, Warten zählt nicht als Laufen.
 
-| | |
+### Zustand `waiting_human`
+
+| Von | Nach | Wann |
+|---|---|---|
+| `running` | `waiting_human` | der Schritt braucht den Menschen. `waitUntil` = jetzt + 24 Stunden |
+| `waiting_human` | `running` | der Server hat gesehen, dass sich das Gerät angemeldet hat. Läuft gerade ein anderer Plan, versucht er es weiter |
+| | `done`, Code `partly` | „Hier beenden“ (`POST /:id/finish`), wenn davor schon ein Schritt erledigt ist |
+| | `canceled`, Code `halted` | „Hier beenden“, wenn noch nichts erledigt ist |
+| | `canceled` | Frist um (`wait_over`), Not-Aus (`stopped`), Bereich oder Assistent aus, freigebende Person kein Administrator mehr (`approver`), Sicherung eingespielt (`restored`) |
+
+- `waitUntil` ist eine eigene Spalte. `expiresAt` steckt in der Prüfsumme und bleibt, wie es ist; für einen freigegebenen Schritt zählt es nicht mehr.
+- **Jedes Ende ohne Erfolg schließt den Zugang:** Ein nicht eingelöster Code wird ungültig (Schritt `skipped`). Ist er schon eingelöst, aber das Gerät noch nicht fertig angemeldet, wird der entstandene Zugang gesperrt (Schritt `rolled_back`). Ließ sich das nicht tun, steht der Plan auf `needs_attention`.
+- **Neustart:** Der Plan wartet weiter, der Server sieht wieder nach.
+- Fertige Schritte bleiben und lassen sich zurücknehmen. „Als neuen Plan vorlegen“ holt den Rest nach.
+- „Freigaben“ zählt `open`, `running` und `waiting_human` als offen.
+
+Schritt: neuer Zustand `human` („wartet auf dich“).
+
+**`halted`** gilt für jeden Plan: Wird er angehalten, bevor ein Schritt erledigt ist, steht er auf `canceled` mit „Angehalten, es wurde nichts geändert.“, nicht auf `done`. Er lässt sich neu vorlegen.
+
+### API
+
+| Weg | Wirkung |
 |---|---|
-| Aktion | zusätzliche Funktion `waits(params, applied, env)` → `null` (weiter) oder `{ code, until, live: [{ key, state }] }`. Fehlt sie, wartet die Aktion nie |
-| Übergänge | `running` → `waiting_human` → `running`; daraus auch `done` („Hier beenden“), `failed` (Frist um), `canceled` (Not-Aus) |
-| Frist | eigene Spalte `wait_until`, 24 Stunden ab dem Warten. `expires_at` bleibt unberührt, es steckt in der Prüfsumme |
-| Weiter | nur wenn der Server selbst sieht, dass es so weit ist; davor alle Prüfungen eines Schritts. Kein Knopf „Erledigt“ |
-| Neustart | der Plan wartet weiter, `settleInterrupted` fasst ihn nicht an |
-| Not-Aus, Bereich aus | Abbruch mit `cancelWait(params, applied, env)`: der Code wird ungültig |
-| API | `POST /plans/:id/human` `{ digest, confirmation? }` → der Befehl, nur als Antwort auf diese Anfrage, nie in Ereignis, Protokoll oder Mitteilung. Eine andere Anmeldung bestätigt sich zuerst. `POST /plans/:id/finish` beendet das Warten |
-| Zähler | „Freigaben“ zählt `open` und `waiting_human` |
+| `POST /plans/:id/human` `{ digest, confirmation? }` | „Befehl anzeigen“ und „Neuen Code erzeugen“. 200 `{ plan, command: { wget, curl, expiresAt } }`. Ein früherer Code dieses Schritts wird dabei ungültig. In einer anderen Anmeldung als der, die den Plan **freigegeben** hat, erst nach „Bist du es?“ (`POST /:id/confirm` mit `for: "human"`) |
+| `POST /plans/:id/finish` | „Hier beenden“, ohne Bestätigung |
 
-**Aktionen eines Plugins.** Abschnitt `assistantActions` im `plugin.json`: feste Kennung, Felder, Risiko, Texte in beiden Sprachen. Nur bei `signature: "trusted"`. Der Kern bildet daraus einen Eintrag wie in `plans/actions/` mit der Kennung `<plugin>.<id>`,
-setzt selbst Höchstrisiko `medium`, `confirm: "always"` und „nie allein“ und ruft den Hook `assistantAction({ action, call: "prepare" | "read" | "apply" | "verify" | "waits" | "undo", params, user })` mit Zeitgrenze auf, Antworten bereinigt. Weil `read` im Ablauf synchron ist, liest der Kern den Stand vorher und reicht den zuletzt
-gelesenen weiter. Kennung und Version des Plugins gehören zu `params` und damit in die Prüfsumme: Eine neue Version macht einen alten Plan ungültig. Bereich dafür: `remote`, „Fernzugriff einrichten“. Er erscheint erst mit Paket 2, damit kein Schalter ohne Wirkung dasteht.
+Fehler zusätzlich: 409 `redeemed` (der Code ist schon benutzt, ein neuer würde ein zweites Gerät anmelden), 409 `not_possible` mit `reason`, 429 `too_soon` (ein neuer Code höchstens alle 5 Sekunden). `finish` geht immer, solange der Plan wartet.
 
-**Seite des Plugins.** `/plugins/gatecontrol-remote?focus=enroll:<name>` ist der vorgesehene Weg, den Namen vorauszufüllen (`focus` reicht der Kern schon an die Seite weiter, das Plugin wertet diese Art noch nicht aus).
+Im Plan:
+
+```json
+{ "state": "waiting_human", "waitUntil": "…", "confirm": { "approve": true, "undo": false, "human": false }, "can": { "human": true, "finish": true },
+  "steps": [ { "state": "human", "du": true, "human": { "phase": "code", "expiresAt": "…", "hint": null,
+    "live": [ { "key": "code", "state": "done", "text": "Code erzeugt" }, { "key": "redeemed", "state": "run", "text": "Wartet auf den Server …" }, { "key": "vpn", "state": "open", "text": "…" }, { "key": "registered", "state": "open", "text": "…" } ] } } ] }
+```
+
+- `steps[].page`: Seite des Plugins (`/plugins/<id>`), sobald der Schritt erledigt ist, sonst `null`.
+- `du: true`: Bei diesem Schritt ist der Mensch gefragt, auch schon im offenen Plan.
+- `human` nur im Zustand `human`. `phase`: `idle` (noch kein Code), `code` (Code wartet), `expired`, `redeemed` (benutzt), `vpn` (verbunden).
+- `hint`: `null` oder `{ code, title, text }`. `no_handshake`: eingelöst, aber nach 2 Minuten kein VPN. `no_share`: verbunden, aber nach einer Minute keine Anmeldung. `conflict`: das Plugin braucht eine Entscheidung auf seiner Seite.
+- Jede Änderung ist ein Ereignis `step`. Neu im Strom: `human` (wartet) und `resume` (geht weiter).
+
+### Was der Server prüft
+
+**Beim Anzeigen:** Not-Aus, Bereich, Assistent, die freigebende **und** die fragende Person sind Administratoren, Plugin und Version wie im Plan. Das Gerät gehört der freigebenden Person.
+
+**Beim Nachsehen** (alle 3 Sekunden, nur solange ein Code unterwegs ist): eingelöst (genau dieser Code), erster Handshake danach, dann fragt er das Plugin, ob sich das Gerät mit genau diesem Zugangstoken angemeldet hat.
+
+**Zum Schluss:** Das Gerät ist im VPN, das Konto ist das aus dem Plan, SSH antwortet an der VPN-Adresse. Der Bericht nennt Name und System des Geräts. Ein anderes Konto: Schritt gescheitert, Zugang gesperrt. SSH antwortet nicht: erledigt, nicht bestätigt (`remote_ssh`).
+
+**Rücknahme:** Zugangstoken widerrufen, VPN-Gerät ausschalten, nichts löschen. Nur, solange beides noch so ist wie nach dem Schritt. Das Programm bleibt auf dem Server; der Bericht nennt den Befehl zum Entfernen.
+
+### Karte
+
+`server_web_remote` hat zusätzlich `account: "new" | "existing"` und `user`. `name` ist dann Pflicht. Vorgabe ist `new`: eigenes Konto `gcwartung` ohne Passwort und ohne Administratorrechte. `root` wird abgelehnt.
+
+`open: "yes" | ""` ist die Wahl „Ohne Zustimmung am Server verbinden“, Vorgabe **nein**. Sie steht immer sichtbar im Plan, so oder so (Hinweis `remote_open` oder `remote_confirm`), steckt in der Prüfsumme und gilt damit als Wahl der Person, die freigibt.
+
+**Besitzer** des Geräts ist die freigebende Person, und **nur sie** bekommt den Befehl (sonst 403 `not_yours`, `can.human: false`, `steps[].human.yours: false`). Jeder andere Administrator sieht den Stand und kann den Plan beenden.
+
+`remote.state` hat zwei Werte mehr: `step` (der Fernzugriff ist Teil des Plans) und `area_off` (Bereich „Fernzugriff einrichten“ ist aus). Bei allem außer `step` entsteht nur die Webadresse, und die Karte sagt warum; `ready` heißt weiterhin: auf der Seite des Plugins von Hand.
+
+Neuer Bereich `remote`, „Fernzugriff einrichten“, Vorgabe aus. Er erscheint in den Einstellungen nur, wenn ein Plugin die Aktion anbietet.
+
+### Aktionen eines Plugins
+
+Abschnitt im `plugin.json`, ältere Server übergehen ihn:
+
+```json
+"assistantActions": [ {
+  "id": "linux_device", "mechanism": "enrollment", "risk": "medium",
+  "params": { "name": { "maxLength": 60 }, "account": { "maxLength": 32 } },
+  "texts": { "title": { "de": "{{name}} in den Fernzugriff aufnehmen", "en": "…" }, "before": {}, "after": {}, "note": {}, "undone": {}, "registered": {} },
+  "errors": { "name_taken": { "de": "…", "en": "…" } }
+} ]
+```
+
+- `params`: bei `enrollment` genau `name` und `account`. Dazu bekommt der Hook `open` (`true`/`false`).
+- Höchstens 4 je Plugin. Texte sind Vorlagen aus dem Paket, `{{…}}` nur für Felder aus `params`; ihre Werte stehen im Plan abgehoben wie alle anderen. Sie werden beim Installieren geprüft und stecken im Plan und damit in der Prüfsumme.
+- `mechanism` ist der Teil, den der Kern ausführt. Es gibt nur `enrollment`, und nur mit `permissions.remote`. Ein unbekannter Wert lehnt das Paket ab.
+- Angeboten nur bei `signature: "trusted"`, wenn das Plugin läuft, lizenziert ist und `gc.remote` mindestens Version 12 hat.
+- Der Kern bildet daraus einen Eintrag mit der Kennung `<plugin>.<id>`, `card: true`, `confirm: "always"`, „nie allein“ und „nie vorgeschlagen“ (`policy.barred` gilt für jede Aktion eines Plugins, ohne Liste). `risk: "high"` wird abgelehnt.
+- Kennung und **Version** des Plugins stehen im verglichenen Stand: Nach einem Update vor der Freigabe oder vor dem ersten Code gilt der alte Plan nicht mehr (`changed`).
+
+Hook `assistantAction({ action, call, params, user, lang, ticket? }, gc)`, 10 Sekunden, Antworten geprüft und gekürzt. Vom Gespräch erfährt das Plugin nichts.
+
+| `call` | Antwort |
+|---|---|
+| `prepare` | `{ ok: true }` oder `{ ok: false, code }` (aus `errors`) |
+| `begin` | bekommt `ticket`, die Kennung des Codes. Den **Code erzeugt der Kern**, das Plugin sieht ihn nie und handelt hier für niemanden. Es legt nur seinen Platzhalter an → `{ ok: true }`. Alles andere, auch keine Antwort in 10 s: der Code wird ungültig, `not_possible`/`remote_unavailable`. Eine Kennung in der Antwort zählt nicht |
+| `state` | `{ state: "waiting" \| "registered" \| "conflict", device?: { name, account, os, tokenDeviceId, open } }` |
+| `end` | der Zugang ist zu (`reason: "canceled" \| "undone"`, dazu `device: { tokenDeviceId }`, wenn ein Gerät entstanden ist). Nur zur Kenntnis; der Kern hat ihn schon geschlossen und wartet nicht auf die Antwort |
+
+`open` in `state` sagt, ob das Gerät ohne Zustimmung verbinden lässt. Sagt der Plan „mit Zustimmung“ und das Gerät nach einer Minute noch etwas anderes, endet der Schritt mit `remote_mode`, und der Zugang wird gesperrt. Im umgekehrten Fall wird der Schritt fertig, und das Ergebnis nennt den Unterschied (`remote_asks`). Fehlt `open`, geht der Plan nicht weiter.
+
+**Zurücknehmen und „Erneut prüfen“** hängen nicht an der Zeile des Codes, die nach einem Tag gelöscht wird: Token und VPN-Gerät stehen am Schritt, sobald der Code eingelöst ist.
+
+### Mitteilungen
+
+`assistant_plan_human` (normal, Thema „System“): einmal, wenn der Plan nach 4 Stunden noch auf den Schritt am Server wartet. Fertig meldet `assistant_plan_done` wie bisher. Kein Name, keine Domain, kein Befehl.

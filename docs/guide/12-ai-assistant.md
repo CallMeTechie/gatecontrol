@@ -97,6 +97,7 @@ approve it, then your **server** carries it out. The AI takes no part in that.
 | DNS filter | Block or allow a site |
 | Routes and certificates | Switch a route on or off, request a certificate again |
 | Create web addresses | A new web address in the VPN, see [Setting up a new server](#setting-up-a-new-server) |
+| Set up remote access | Add a new server there, with your step at the device |
 | Zigbee radio | Change the channel, at 03:00 at night |
 
 **Check:** the assistant greets you with “What should I do?”, and the menu shows
@@ -195,16 +196,36 @@ opens the address. Switch the VPN on for that, at home as well.
 > can find the name of the web address in public certificate lists, also later on.
 > That is true for every web address with a certificate.
 
-### What comes next
+### The step at the server
 
-GateControl has no access to the new computer itself. If you need a terminal there
-as well, a button below the plan leads to the right page, and the card names the
-next clicks. If the plugin for it is missing, the card says so.
+GateControl has no access to the new computer itself. If you asked for a terminal
+as well, the plan therefore has a second step for **you**. For this, set **“Set up
+remote access”** to “Ask” in the settings of the assistant. The area appears as soon
+as the plugin for it is installed.
+
+1. In the card you give a name and choose the account. The default is an account of
+   its own (`gcwartung`) without administrator rights.
+2. After “Run”, GateControl does the first step and then waits for you. Sign in at
+   the new computer and click **“Show the command”**.
+3. Copy the line and paste it there. The code in it works for 10 minutes and only
+   once. If it has expired, click **“Make a new code”**.
+4. You see the computer report. After that GateControl checks everything and
+   finishes the plan by itself.
+
+The plan waits for 24 hours. You can close the page and go on later under
+**“Approvals”**. Other plans run as usual meanwhile. With **“End here”** you stop:
+what is done stays, a code becomes invalid.
+
+> **Know before:** the computer then belongs to the person who approved the plan.
+> Only that person gets the command.
+> Whether administrators may connect without agreement at the device is your choice
+> in the card. The plan says it once more.
 
 ### Taking it back
 
 **“Undo”** removes only what this plan created, and only as long as nobody has
 changed it. After that you delete the web address by hand under “Domains / Routes”.
+A computer that was added is locked, not deleted.
 
 The assistant never puts anything on the internet without a login. Only you can do
 that yourself.

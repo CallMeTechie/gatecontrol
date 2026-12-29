@@ -125,8 +125,8 @@ describe('plans', () => {
     assert.equal(K.newerPlan(null, a), a);
   });
   it('every state of the contract has a word in both languages, an unknown one keeps its own', () => {
-    const doc = ['open', 'running', 'done', 'failed', 'needs_attention', 'interrupted', 'canceled', 'rejected', 'replaced', 'expired'];
-    const steps = ['waiting', 'running', 'ok', 'failed', 'rolled_back', 'attention', 'skipped', 'undone'];
+    const doc = ['open', 'running', 'waiting_human', 'done', 'failed', 'needs_attention', 'interrupted', 'canceled', 'rejected', 'replaced', 'expired'];
+    const steps = ['waiting', 'running', 'human', 'ok', 'failed', 'rolled_back', 'attention', 'skipped', 'undone'];
     for (const lang of ['de', 'en']) {
       const texts = JSON.parse(read('src', 'i18n', `${lang}.json`));
       for (const s of doc) assert.ok(texts[`assistant.ui.plan.state.${K.planMark({ state: s }).key}`], `${lang} ${s}`);
@@ -136,7 +136,10 @@ describe('plans', () => {
     }
     assert.equal(K.planMark({ state: 'running', phase: 'undo' }).key, 'undoing');
     assert.equal(K.planMark({ state: 'done', result: { code: 'undone' } }).key, 'undone');
-    assert.equal(K.planMark({ state: 'waiting_human' }).key, null);
+    assert.equal(K.planMark({ state: 'something_new' }).key, null);
+    assert.ok(K.isPlanLive({ state: 'waiting_human' }));
+    const at = Date.parse('2026-01-01T00:10:00Z');
+    assert.deepEqual([K.countdown('2026-01-01T00:10:00Z', at - 581000), K.countdown('2026-01-01T00:10:00Z', at - 400), K.countdown('2026-01-01T00:10:00Z', at)], ['9:41', '0:01', null]);
     assert.equal(K.planMark({ state: 'constructor' }).key, null);
     assert.equal(K.riskMark('constructor'), null);
   });
@@ -329,7 +332,7 @@ describe('the scripts', () => {
     const used = new Set([...src.matchAll(/'(assistant\.ui\.[a-z0-9_.]+)'/g)].map((x) => x[1]).filter((k) => !/[._]$/.test(k)));
     for (const k of used) assert.ok(de[k] || (de[k + '_one'] && de[k + '_other']), k);
     // and no text that nothing asks for
-    const dynamic = /^assistant\.ui\.role\.|^assistant\.ui\.pick\.state_|^assistant\.ui\.plan\.(?:state|step|risk)\.|^assistant\.ui\.approvals_(?:tab|empty)\.|^assistant\.ui\.set\.mode_|^assistant\.ui\.watch\.(?:state|tab|area|empty|blocked)\./;
+    const dynamic = /^assistant\.ui\.role\.|^assistant\.ui\.pick\.state_|^assistant\.ui\.plan\.(?:state|step|risk)\.|^assistant\.ui\.approvals_(?:tab|empty)\.|^assistant\.ui\.set\.mode_|^assistant\.ui\.human\.what_|^assistant\.ui\.watch\.(?:state|tab|area|empty|blocked)\./;
     for (const k of mine(de)) assert.ok(used.has(k) || used.has(k.replace(/_(one|other)$/, '')) || dynamic.test(k), `unused: ${k}`);
   });
 });

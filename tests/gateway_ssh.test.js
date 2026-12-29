@@ -387,7 +387,7 @@ describe('the terminal of the core: re-authentication before every session', () 
   it('30 minutes idle (shortened here): the session ends by itself', async () => {
     const adminId = db.prepare("SELECT id FROM users WHERE username = 'admin'").get().id;
     const t = sessions.createCore({ owner: OWNER, user: adminId, target: { id: 'gw-' + gw.peer.id, name: 'gw-keller' }, record: false,
-      core: { host: '127.0.0.1', port: device.port, username: 'gcadmin', peerId: gw.peer.id, idleMs: 300 } });
+      core: { host: '127.0.0.1', port: device.port, username: 'gcadmin', peerId: gw.peer.id, idleMs: 2500 } }); // idle counts from the opened socket on: longer than SSH needs to connect (0.2 to 1 s), else it ends before „ready“
     const { token } = await browserToken(t.url);
     const c = termClient(token.token);
     await c.open();

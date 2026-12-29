@@ -9,5 +9,20 @@
   "permissions": { "remote": true, "storage": true, "app": true, "devices": true, "notify": true },
   "notifyTopics": [
     { "id": "remote_signal", "label": { "de": "Fernzugriff-Signale", "en": "Remote access signals" }, "signal": true }
+  ],
+  "assistantActions": [
+    {
+      "id": "linux_device", "mechanism": "enrollment", "risk": "medium",
+      "params": { "name": { "maxLength": 60 }, "account": { "maxLength": 32 } },
+      "texts": {
+        "title": { "de": "{{name}} in den Fernzugriff aufnehmen", "en": "Take {{name}} into the remote access" },
+        "before": { "de": "Nicht im Fernzugriff", "en": "Not in the remote access" },
+        "after": { "de": "Gerät {{name}}, Konto {{account}}, nur für Administratoren", "en": "Device {{name}}, account {{account}}, only for administrators" },
+        "note": { "de": "Dafür fügst du am Server einen Befehl ein.", "en": "For it you paste a command on the server." },
+        "undone": { "de": "Der Zugang ist gesperrt. Das Programm liegt noch auf dem Server.", "en": "The access is locked. The program is still on the server." },
+        "registered": { "de": "Im Fernzugriff angemeldet", "en": "Signed in to the remote access" }
+      },
+      "errors": { "name_taken": { "de": "{{name}} gibt es im Fernzugriff schon.", "en": "{{name}} exists in the remote access already." } }
+    }
   ]
 }

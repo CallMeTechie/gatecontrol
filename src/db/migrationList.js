@@ -5077,6 +5077,18 @@ const migrations = [
     detect: (db) => ['assistant_observations', 'assistant_watch_events', 'assistant_watch_mutes', 'assistant_watch_memory', 'assistant_orders', 'assistant_reports', 'assistant_experience'].every((t) => tableExists(db, t))
       && hasColumn(db, 'assistant_plans', 'origin') && hasColumn(db, 'ai_requests', 'origin'),
   },
+  {
+    version: 183,
+    name: 'assistant_plans_wait',
+    // A plan that waits for the person's step at the computer (docs/feature-ki-assistent-einrichten.md, state waiting_human):
+    // until when, whether it was told, and the login it was approved in (only its hash, as request_session).
+    sql: `
+      ALTER TABLE assistant_plans ADD COLUMN wait_until INTEGER;
+      ALTER TABLE assistant_plans ADD COLUMN wait_since INTEGER;
+      ALTER TABLE assistant_plans ADD COLUMN wait_told INTEGER;
+      ALTER TABLE assistant_plans ADD COLUMN approve_session TEXT;`,
+    detect: (db) => ['wait_until', 'wait_since', 'wait_told', 'approve_session'].every((c) => hasColumn(db, 'assistant_plans', c)),
+  },
 ];
 
 module.exports = { migrations };

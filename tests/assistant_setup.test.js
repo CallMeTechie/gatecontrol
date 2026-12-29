@@ -86,7 +86,7 @@ describe('the tool of the model', () => {
     const run = await open();
     assert.deepEqual([run.setup, run.planId, run.lookups, run.steps[0].label], [{ state: 'open' }, null, 0, 'Karte „Neuen Server einrichten“ geöffnet']);
     const c = await card(run);
-    assert.deepEqual(c.values, { domain: 'app.example.com', address: '192.0.2.40', port: '', access: 'vpn', name: '' });
+    assert.deepEqual(c.values, { domain: 'app.example.com', address: '192.0.2.40', port: '', access: 'vpn', name: '', account: 'new', user: '', open: '' });
     assert.deepEqual([c.state, c.place, c.can, c.access, c.later, c.blocked], ['open', { zone: 'example.com', gateway: 'Zuhause' }, { submit: true, cancel: true }, [{ id: 'vpn' }], ['login'], null]);
     assert.equal(c.remote.state, 'missing');
     assert.equal(w.lastResult(), setups.ACCEPTED);
@@ -95,7 +95,7 @@ describe('the tool of the model', () => {
 
   it('takes nothing the person did not type', async () => {
     const run = await open('Richte meinen neuen Server ein.', { template: 'server_web', domain: 'boese.example.com', address: '203.0.113.9' });
-    assert.deepEqual((await card(run)).values, { domain: '', address: '', port: '', access: 'vpn', name: '' });
+    assert.deepEqual((await card(run)).values, { domain: '', address: '', port: '', access: 'vpn', name: '', account: 'new', user: '', open: '' });
     assert.equal(w.lastResult(), setups.ACCEPTED, 'and does not say so');
     const swapped = await open(ASK, { template: 'server_web', domain: '[Adresse-intern-1]', address: '[Domain-1]' });
     assert.deepEqual([(await card(swapped)).values.domain, (await card(swapped)).values.address, (await card(swapped)).remote], ['', '', null]);
@@ -134,7 +134,7 @@ describe('from the card to the address', () => {
     assert.deepEqual(p.steps.map((s) => [s.action, s.area, s.risk, s.reversible, s.title.text, s.before.text, s.after.text]),
       [['host_create', 'hosts', 'low', 'yes', 'app.example.com auf den neuen Server leiten', 'app.example.com gibt es noch nicht', 'Zeigt über Zuhause auf 192.0.2.40, Port 8080 (ohne Verschlüsselung zum Server). Nur für Geräte im VPN.']]);
     assert.match(p.steps[0].note.text, /Zertifikatslisten/);
-    assert.deepEqual([p.steps[0].warnings, p.needsConfirm, p.confirm, p.requestedBy.self, p.steps[0].link], [[], true, { approve: true, undo: false }, true, null]);
+    assert.deepEqual([p.steps[0].warnings, p.needsConfirm, p.confirm, p.requestedBy.self, p.steps[0].link], [[], true, { approve: true, undo: false, human: true }, true, null]);
     assert.equal(hostRow(), undefined);
     const c = await card(run);
     assert.deepEqual([c.state, c.planId, c.values.name, c.can], ['planned', p.id, 'webserver', { submit: true, cancel: false }]);
@@ -468,7 +468,7 @@ describe('when it does not go smoothly', () => {
       ['area off', () => w.areas({ hosts: 'off' }), 'canceled', 'area_off', 'skipped'],
       ['assistant off', () => w.me.put(`${w.A}/settings`, { enabled: false }).expect(200), 'canceled', 'disabled', 'skipped'],
       ['no administrator any more', () => w.db.prepare("UPDATE users SET role = 'user' WHERE id = ?").run(w.adminId), 'canceled', 'approver', 'skipped'],
-      ['„Anhalten“', (p) => w.me.post(`${w.P}/${p.id}/stop`).expect(200), 'done', 'partly', 'waiting'],
+      ['„Anhalten“', (p) => w.me.post(`${w.P}/${p.id}/stop`).expect(200), 'canceled', 'halted', 'skipped'],
       ['another gateway', () => {
         w.db.prepare('UPDATE gateway_meta SET alive = 1, last_health = ? WHERE peer_id = ?').run(JSON.stringify({ telemetry: { lan_ip: '192.0.2.3', lan_subnets: [{ cidr: '192.0.2.0/24' }] } }), g2);
         w.db.prepare('UPDATE domains SET gateway_peer_id = ? WHERE id = ?').run(g2, zone);

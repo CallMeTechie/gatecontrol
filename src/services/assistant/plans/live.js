@@ -7,7 +7,7 @@ const eventBus = require('../../eventBus');
 
 const listeners = new Map(); // plan id → Set(fn)
 
-/** type: created | approved | step | stop | undo | ended */
+/** type: created | approved | step | human | resume | stop | undo | ended */
 function emit(id, type, n) {
   const e = store.addEvent(id, type, n);
   for (const fn of [...(listeners.get(id) || [])]) fn(e);

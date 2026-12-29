@@ -12,10 +12,15 @@
 //   turns      what the model says next (see aiChatStub.js)
 //   ports      the ports that answer        gatewayName    another name for the gateway
 //   issued     the certificate of this name is there
+//   minute     a minute went by for the limit of looking at ports
 //   stopped    the emergency stop, set or lifted
-//   remote     the plugin „Fernzugriff“ is there
+//   remote     the plugin „Fernzugriff“ is there, but offers no action
+//   plugin     a real plugin is installed that offers one (fixtures/plugins/remote-demo), and GateControl has an https address
+//   approver   true: another administrator approved the plan that waits, false: this one again
+//   answer     how the plugin answers (its /assistant)    redeem   a computer uses this code and comes into the VPN
 
 process.env.NODE_ENV = 'test';
+const { remotePackage } = require('../helpers/plugins'); // signs with a key this process trusts
 const http = require('node:http');
 const caddy = require('../../src/services/caddyConfig');
 caddy.syncToCaddy = async () => {};
@@ -25,6 +30,8 @@ gateways.notifyConfigChanged = async () => {};
 let ports = [];
 gateways.probeGatewayTarget = async (_id, host, port) => { await new Promise((r) => { setTimeout(r, 60); }); return { probed_target: { host, port }, probe_result: ports.includes(port) }; };
 Object.assign(require('../../src/services/assistant/plans/actions/common').TIMES, { certMs: 100, pollMs: 20 });
+require('../../src/services/assistant/plans/actions/plugin').svc.ssh = async () => true;
+require('../../src/services/assistant/plans/runner').times.lookMs = 100;
 const stub = require('../helpers/aiChatStub').start().then((s) => { require('../../src/services/ai')._testBase.anthropic = `${s.base}/anthropic`; return s; });
 
 const plugins = require('../../src/services/plugins');
@@ -44,11 +51,29 @@ async function control(b) {
   }
   if (b.turns) s.script('anthropic', ...b.turns);
   if (b.remote !== undefined) remote = b.remote;
+  if (b.plugin) {
+    require('../../config/default').app.baseUrl = 'https://gate.example.com';
+    const staged = plugins.inspect(remotePackage(), 'de');
+    await plugins.install(staged.token, { accept: true });
+    for (let i = 0; i < 300 && require('../../src/services/plugins/runtime').info('gatecontrol-remote').state !== 'running'; i++) await new Promise((r) => { setTimeout(r, 20); });
+  }
+  if (b.answer) await plugins.request('gatecontrol-remote', { method: 'POST', path: '/assistant', body: { set: b.answer } });
+  if (b.redeem) {
+    await require('../../src/services/clientEnrollment').redeemCode(b.redeem, { hostname: 'webserver', platform: 'linux', clientVersion: '1.1.1' }, '192.0.2.40');
+    db().prepare("UPDATE peers SET latest_handshake = ? WHERE peer_type <> 'gateway'").run(Math.floor(Date.now() / 1000) + 1);
+  }
+  if (b.approver !== undefined) {
+    db().prepare("INSERT OR IGNORE INTO users (username, display_name, password_hash, role, enabled) VALUES ('alex', 'Alex Muster', 'x', 'admin', 1)").run();
+    const u = db().prepare(`SELECT id, display_name AS name FROM users WHERE username ${b.approver ? '=' : '<>'} 'alex' AND role = 'admin' ORDER BY id LIMIT 1`).get();
+    db().prepare("UPDATE assistant_plans SET decided_by = ?, decided_name = ? WHERE state = 'waiting_human'").run(u.id, u.name || 'Administrator');
+  }
+  if (b.expire) db().prepare('UPDATE client_enrollment_codes SET expires_at = ? WHERE consumed_at IS NULL').run(Date.now() - 1);
+  if (b.minute) require('../../src/services/assistant/setup')._resetForTest();
   if (b.ports) ports = b.ports;
   if (b.gatewayName) db().prepare("UPDATE peers SET name = ? WHERE peer_type = 'gateway'").run(b.gatewayName);
   if (b.issued) db().prepare("INSERT INTO tls_status (host, state) VALUES (?, 'issued') ON CONFLICT(host) DO UPDATE SET state = 'issued', last_error_code = NULL").run(b.issued);
   if (b.stopped !== undefined) require('../../src/services/assistant/plans/settings').setStopped(b.stopped ? { by: 'Alex Muster', at: Date.now() } : null);
-  return { wire: s.wire(), calls: s.calls.length, routes: db().prepare('SELECT domain, external_enabled, target_lan_host, target_lan_port FROM routes ORDER BY id').all(), plans: db().prepare('SELECT id, state FROM assistant_plans ORDER BY created_at, rowid').all() };
+  return { access: db().prepare("SELECT COUNT(*) AS n FROM peers WHERE peer_type <> 'gateway' AND enabled = 1").get().n, wire: s.wire(), calls: s.calls.length, routes: db().prepare('SELECT domain, external_enabled, target_lan_host, target_lan_port FROM routes ORDER BY id').all(), plans: db().prepare('SELECT id, state FROM assistant_plans ORDER BY created_at, rowid').all() };
 }
 
 const emit = http.Server.prototype.emit;

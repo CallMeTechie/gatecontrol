@@ -1532,6 +1532,11 @@ async function handleCall(method, payload) {
       const out = await plugin.connectFromGateway(payload, gc);
       return Object.assign({}, out && typeof out === 'object' ? out : { ok: false }, { supported: true });
     }
+    case 'assistantAction':
+      // optional (assistantActions in plugin.json, docs/feature-ki-assistent-einrichten.md): the plugin's part of an action an
+      // administrator approved — { action, call: prepare|begin|state|end, params, user, lang, ticket?, reason? }
+      if (typeof plugin.assistantAction !== 'function') throw new Error('this plugin offers no action');
+      return plugin.assistantAction(payload, gc);
     case 'legacyImport':
       // built-in data handed over once by the host (first-party plugins only, src/services/plugins/legacy.js)
       if (typeof plugin.legacyImport !== 'function') throw new Error('this plugin cannot import built-in data');
