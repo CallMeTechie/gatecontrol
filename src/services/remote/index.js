@@ -19,6 +19,7 @@
 //   candidates.js  gc.remote.candidates / scan — what „Gerät hinzufügen“ offers (version 7)
 //   keySetup.js    gc.remote.hostKeys.scan / installKey / testKey / removeKey — GateControl's key onto a device (version 9)
 //   enrollment.js  gc.remote.enrollment.* — device codes of the Linux agent, followed by a ticket (version 9)
+//   agentScript/   the set-up script GET /agent.sh and the one line that runs it: gc.remote.enrollment.installer (version 12)
 
 // 2: hubAddress, peerAddress, `from` in the answer of session (stage 2: the Windows switch)
 // 3: engine term (SSH terminal of the core), tmux.list, hostKeys.*, vault.generate, recordings for real (stage 3)
@@ -36,7 +37,8 @@
 //     adopt / update / agentKeys / report / forget; gateways with „Fernwartung per SSH“: gatewaySsh.list / open (a ticket
 //     of the core with its confirmation on the session page); hooks gatewaySshChanged and coreKeyChanged; key lines
 //     with no-user-rc (services/gatewaySsh, docs/feature-gateway-ssh.md)
-const VERSION = 11;
+// 12: enrollment.installer — the one line that sets a Linux computer up (agentScript, GET /agent.sh)
+const VERSION = 12;
 
 const sessions = require('./sessions');
 const vault = require('./vault');
@@ -48,6 +50,7 @@ const screen = require('./screen');
 const candidates = require('./candidates');
 const keySetup = require('./keySetup');
 const enrollment = require('./enrollment');
+const agentScript = require('./agentScript');
 
 // error code of a service → host API code (plain codes stay generic)
 const GENERIC = { invalid: 'ERR_INVALID', not_found: 'ERR_NOT_FOUND' };
@@ -55,7 +58,7 @@ function hostCode(code) {
   return GENERIC[code] || ('ERR_REMOTE_' + String(code || 'failed').toUpperCase());
 }
 
-const KNOWN = [sessions.SessionError, vault.VaultError, targets.TargetError, recordings.RecordingError, term.TermError, hostKeys.HostKeyError, screen.ScreenError, enrollment.EnrollmentError,
+const KNOWN = [sessions.SessionError, vault.VaultError, targets.TargetError, recordings.RecordingError, term.TermError, hostKeys.HostKeyError, screen.ScreenError, enrollment.EnrollmentError, agentScript.InstallerError,
   require('../gatewaySsh/access').AccessError];
 
 /**
@@ -101,6 +104,8 @@ async function call(plugin, op, args) {
     case 'enrollment.create': return enrollment.create(plugin, a);
     case 'enrollment.status': return enrollment.status(plugin, a.ticket);
     case 'enrollment.revoke': return enrollment.revoke(plugin, a.ticket);
+    // version 12
+    case 'enrollment.installer': return agentScript.installer(a);
     // version 11: the GateControl SSH key of the core and the gateways with „Fernwartung per SSH“
     case 'coreKey.info': return coreKey().info(plugin);
     case 'coreKey.lineFor': return keySetup.lineFor(plugin, a.target, a);

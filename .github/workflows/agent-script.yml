@@ -1,0 +1,79 @@
+name: Agent script
+
+# GET /agent.sh — the one line that connects a Linux computer to remote access (src/services/remote/agentScript) — runs
+# as root on computers of other people. Here it runs in freshly installed systems (containers with systemd as PID 1)
+# against a stand-in for GateControl, with the published packages of the agent from GitHub (tests/agent-script/run.sh).
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'src/services/remote/agentScript/**'
+      - 'src/routes/agentScript.js'
+      - 'tests/agent-script/**'
+      - 'tests/agent_script.test.js'
+      - '.github/workflows/agent-script.yml'
+  pull_request:
+    branches: [master]
+    paths:
+      - 'src/services/remote/agentScript/**'
+      - 'src/routes/agentScript.js'
+      - 'tests/agent-script/**'
+      - 'tests/agent_script.test.js'
+      - '.github/workflows/agent-script.yml'
+  schedule:
+    - cron: '41 4 * * 3' # the distributions move on without us
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  shellcheck:
+    name: shellcheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: shellcheck src/services/remote/agentScript/agent.sh tests/agent-script/*.sh
+
+  run:
+    name: ${{ matrix.base }} (${{ matrix.packages }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { base: 'debian:12', packages: 'wget' }
+          - { base: 'debian:12', packages: 'curl sudo' }
+          - { base: 'debian:13', packages: 'wget' }
+          - { base: 'debian:13', packages: 'curl sudo' }
+          - { base: 'ubuntu:24.04', packages: 'wget' }
+          - { base: 'ubuntu:24.04', packages: 'curl sudo' }
+          - { base: 'ubuntu:22.04', packages: 'wget sudo' }
+          - { base: 'fedora:43', packages: 'curl sudo' }
+          - { base: 'archlinux:latest', packages: 'curl sudo' }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          registry-url: https://npm.pkg.github.com/
+          scope: '@callmetechie'
+
+      - run: npm ci --ignore-scripts
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GH_PACKAGES_TOKEN }}
+
+      - name: WireGuard in the kernel
+        run: sudo modprobe wireguard
+
+      - name: Set a new computer up
+        env:
+          BASE: ${{ matrix.base }}
+          PACKAGES: ${{ matrix.packages }}
+        run: tests/agent-script/run.sh "$BASE" $PACKAGES

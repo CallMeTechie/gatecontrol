@@ -1,0 +1,166 @@
+'use strict';
+
+// GET /agent.sh and the one line that runs it (services/remote/agentScript, routes/agentScript.js), the pin of the
+// agent's release (scripts/bump-linux-agent.js). The script itself runs in tests/agent-script/ (containers with
+// systemd, .github/workflows/agent-script.yml); here: what is served, to whom, and what the shell makes of its arguments.
+
+const { describe, it, before, after, beforeEach } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+const supertest = require('supertest');
+const { setup, teardown } = require('./helpers/setup');
+
+const config = require('../config/default');
+const agentScript = require('../src/services/remote/agentScript');
+
+const CODE = '7F3A-91C2-0B5D-E448';
+const HOST = 'gate.example.test';
+let app;
+const before0 = config.app.baseUrl;
+
+before(async () => { ({ app } = await setup()); });
+beforeEach(() => { config.app.baseUrl = `https://${HOST}`; });
+after(() => { config.app.baseUrl = before0; teardown(); });
+
+const get = (p, host = HOST) => supertest(app).get(p).set('Host', host);
+
+describe('GET /agent.sh', () => {
+  it('is the file with the address of the settings, without a session, briefly cached', async () => {
+    const r = await get('/agent.sh').expect(200);
+    assert.match(r.headers['content-type'], /^text\/plain; charset=utf-8/);
+    assert.equal(r.headers['x-content-type-options'], 'nosniff');
+    assert.equal(r.headers['cache-control'], 'public, max-age=300');
+    assert.equal(r.headers['set-cookie'], undefined);
+    assert.equal(r.text, fs.readFileSync(agentScript.FILE, 'utf8').replace('@@SERVER@@', `https://${HOST}`));
+    assert.match(r.text, /^server='https:\/\/gate\.example\.test'$/m);
+    await get('/agent.sh').set('If-None-Match', r.headers.etag).expect(304);
+  });
+
+  it('nothing of the request is in the answer', async () => {
+    const plain = (await get('/agent.sh')).text;
+    const r = await get(`/agent.sh?server=https://evil.example.test&x='$(id)'`)
+      .set('X-Forwarded-Host', 'evil.example.test').set('X-Forwarded-Proto', 'http').set('User-Agent', "';id;'").set('Accept-Language', 'de').expect(200);
+    assert.equal(r.text, plain);
+  });
+
+  it('under another name it does not exist and names no address', async () => {
+    for (const h of ['app.example.test', '192.0.2.10', `${HOST}:8443`, 'evil.example.test']) {
+      const r = await get('/agent.sh', h).expect(404);
+      assert.equal(r.text, 'not found\n');
+      assert.equal(r.headers['cache-control'], 'no-store');
+    }
+  });
+
+  it('without a plain https address there is no script', async () => {
+    for (const u of ['http://gate.example.test', 'not a url', '', "https://gate.example.test'x"]) {
+      config.app.baseUrl = u;
+      assert.equal(agentScript.script(), null, u);
+      assert.equal(agentScript.installer({ code: CODE }), null, u);
+      await get('/agent.sh').expect(404);
+    }
+    config.app.baseUrl = 'https://gate.example.test:8443/';
+    assert.match((await get('/agent.sh', `${HOST}:8443`).expect(200)).text, /^server='https:\/\/gate\.example\.test:8443'$/m);
+  });
+
+  it('is limited per address', async () => {
+    let last;
+    for (let i = 0; i < 31; i++) last = await get('/agent.sh').set('X-Forwarded-For', '198.51.100.7');
+    assert.equal(last.status, 429);
+    assert.equal(last.headers['cache-control'], 'no-store');
+    assert.equal((await get('/agent.sh').set('X-Forwarded-For', '198.51.100.8')).status, 200);
+  });
+});
+
+describe('installer: the one line', () => {
+  it('the plain line is the approved one; the code is only an argument', () => {
+    assert.deepEqual(agentScript.installer({ code: CODE }), {
+      url: `https://${HOST}/agent.sh`,
+      wget: `wget -qO- https://${HOST}/agent.sh | sh -s -- ${CODE}`,
+      curl: `curl -fsSL https://${HOST}/agent.sh | sh -s -- ${CODE}`,
+    });
+  });
+
+  it('options', () => {
+    const args = (x) => agentScript.installer({ code: CODE, ...x }).wget.split(' | sh -s -- ')[1];
+    assert.equal(args({ account: 'gcwartung', name: 'appserver', open: true }), `${CODE} --name appserver --open`);
+    assert.equal(args({ account: 'kim', tmux: false, desktop: true }), `${CODE} --user kim --no-tmux --desktop`);
+    assert.equal(args({ ssh: false, desktop: true, account: 'kim' }), `${CODE} --no-ssh --desktop`);
+    assert.equal(args({ name: "Kim's Büro; $(id)" }), `${CODE} --name 'Kim'\\''s Büro; $(id)'`);
+  });
+
+  it('refuses what does not belong into a command line', () => {
+    for (const x of [{ code: '7f3a' }, { code: `${CODE};id` }, { code: `${CODE}\nid` }, {}, { code: CODE, account: 'root' }, { code: CODE, account: 'gatecontrol' },
+      { code: CODE, account: 'a b' }, { code: CODE, account: '-x' }, { code: CODE, name: 'a\nb' }, { code: CODE, name: 'x'.repeat(101) }, { code: CODE, name: 5 }, { code: CODE, ssh: false }]) {
+      assert.throws(() => agentScript.installer(x), { code: 'invalid' }, JSON.stringify(x));
+    }
+  });
+});
+
+describe('the script', () => {
+  // a computer whose tools all fail loudly: nothing may be called before the arguments are fine
+  const run = (args, { text, env = {}, shell = 'sh' } = {}) => {
+    const s = text === undefined ? agentScript.script().body : text;
+    return spawnSync(shell, ['-s', '--', ...args], { input: s, encoding: 'utf8', env: { PATH: process.env.PATH, ...env }, detached: true });
+  };
+
+  it('one place is filled in, and the pin is a release', () => {
+    const raw = fs.readFileSync(agentScript.FILE, 'utf8');
+    assert.equal(raw.split('@@SERVER@@').length, 2);
+    assert.match(raw, /^version='\d+\.\d+\.\d+'$/m);
+    assert.match(raw, /^sums='[0-9a-f]{64}'$/m);
+    assert.ok(raw.endsWith('\nmain "$@"\nexit\n}\n'));
+  });
+
+  it('a download that breaks off anywhere runs nothing', () => {
+    const s = agentScript.script().body;
+    const start = s.indexOf('\n{\n') + 3;
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gc-agentsh-'));
+    // the first command and every tool leave a trace
+    const traced = s.replace('\nset -eu\n', `\n: > ${dir}/ran\nset -eu\n`);
+    const cuts = [start + 1, start + 40, traced.indexOf('main() {') + 30, traced.lastIndexOf('main "$@"'), traced.lastIndexOf('main "$@"') + 4, traced.lastIndexOf('main "$@"') + 9, traced.length - 3];
+    for (let i = 1; i < 12; i++) cuts.push(start + Math.floor((traced.length - start - 3) * i / 12));
+    for (const n of cuts) {
+      const r = run([CODE], { text: traced.slice(0, n) });
+      assert.notEqual(r.status, 0, `cut at ${n}`);
+      assert.equal(fs.existsSync(`${dir}/ran`), false, `cut at ${n}`);
+    }
+    // the whole file does run (counter check): it stops at the wrong argument
+    run(['x'], { text: traced });
+    assert.equal(fs.existsSync(`${dir}/ran`), true);
+  });
+
+  it('wrong arguments stop it with a sentence, in German or English', () => {
+    const cases = [[[], /Der Code fehlt/], [['7F3A-91C2'], /unvollständig/], [['7F3A-91C2-0B5D-E44G'], /falsche Zeichen/], [[CODE, CODE], /Aufruf/], [[CODE, '--bogus'], /Aufruf/],
+      [[CODE, '--user'], /Aufruf/], [[CODE, '--user', 'root'], /root kann nicht/], [[CODE, '--user', 'Kim X'], /Ungültiger Kontoname/], [[CODE, '--user', '-rf'], /Ungültiger Kontoname/],
+      [[CODE, '--user', 'a'.repeat(33)], /zu lang/], [[CODE, '--name', 'a\nb'], /Ungültiger Gerätename/], [[CODE, '--no-ssh'], /Aufruf/], [[`${CODE.slice(0, 18)}\n`], /falsche Zeichen/]];
+    for (const [args, re] of cases) {
+      const r = run(args, { env: { LANG: 'de_DE.UTF-8' } });
+      assert.equal(r.status, 1, JSON.stringify(args));
+      assert.match(r.stderr, re, JSON.stringify(args));
+    }
+    assert.match(run([], { env: { LANG: 'C.UTF-8' } }).stderr, /The code is missing/);
+    assert.match(run([], { env: { LC_ALL: 'en_GB.UTF-8', LANG: 'de_DE.UTF-8' } }).stderr, /The code is missing/);
+  });
+
+  it('bash (sh of Fedora and Arch) reads it too', (t) => {
+    if (spawnSync('bash', ['--version']).status !== 0) return t.skip('no bash');
+    assert.match(run(['x'], { shell: 'bash' }).stderr, /missing or incomplete/);
+  });
+});
+
+describe('scripts/bump-linux-agent.js', () => {
+  const { pinned, NEEDED } = require('../scripts/bump-linux-agent');
+  const sums = NEEDED.map((n) => `${'a'.repeat(64)}  ${n}\n`).join('');
+  it('writes the version and the SHA-256 of SHA256SUMS', () => {
+    const out = pinned(fs.readFileSync(agentScript.FILE, 'utf8'), '9.8.7', sums);
+    assert.match(out, /^version='9\.8\.7'$/m);
+    assert.match(out, new RegExp(`^sums='${require('node:crypto').createHash('sha256').update(sums).digest('hex')}'$`, 'm'));
+  });
+  it('refuses a release without one of the packages', () => {
+    assert.throws(() => pinned(fs.readFileSync(agentScript.FILE, 'utf8'), '9.8.7', sums.replace(/.*armhf.*\n/, '')), /armhf/);
+    assert.throws(() => pinned('', '9.8', sums), /X\.Y\.Z/);
+  });
+});

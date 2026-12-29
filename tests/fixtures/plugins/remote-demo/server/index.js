@@ -46,6 +46,7 @@ const CALLS = {
   'enrollment.create': (gc, a) => gc.remote.enrollment.create(a),
   'enrollment.status': (gc, a) => gc.remote.enrollment.status(a.ticket),
   'enrollment.revoke': (gc, a) => gc.remote.enrollment.revoke(a.ticket),
+  'enrollment.installer': (gc, a) => gc.remote.enrollment.installer(a),
   // version 11 (the GateControl SSH key of the core, gateways with „Fernwartung per SSH“)
   'coreKey.info': (gc) => gc.remote.coreKey.info(),
   'coreKey.lineFor': (gc, a) => gc.remote.coreKey.lineFor(a.target, a.opts),

@@ -2982,6 +2982,8 @@ async function handle(plugin, api, args, ctx) {
     // version 9 (GateControl's key onto a device, tmux windows and kill, device codes of the Linux agent)
     case 'remote.hostKeys.scan': case 'remote.installKey': case 'remote.testKey': case 'remote.removeKey': case 'remote.tmux.kill':
     case 'remote.enrollment.create': case 'remote.enrollment.status': case 'remote.enrollment.revoke':
+    // version 12 (the one line for a Linux computer)
+    case 'remote.enrollment.installer':
     // version 11 (the GateControl SSH key of the core, gateways with „Fernwartung per SSH“)
     case 'remote.coreKey.info': case 'remote.coreKey.lineFor': case 'remote.coreKey.adopt': case 'remote.coreKey.update':
     case 'remote.coreKey.agentKeys': case 'remote.coreKey.report': case 'remote.coreKey.forget':
