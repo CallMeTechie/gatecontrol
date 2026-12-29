@@ -54,7 +54,7 @@
     redraw(u.id);
     say(t('assistant.ui.setup.working'));
     const f = u.form;
-    const r = await call('POST', path(u.id) + '/plan', { values: { domain: f.domain, address: f.address, port: f.port, access: 'vpn', name: f.name || '' } });
+    const r = await call('POST', path(u.id) + '/plan', { values: { domain: f.domain, address: f.address, port: f.port, access: 'vpn', name: f.name || '', account: f.account || 'new', user: f.account === 'existing' ? f.user || '' : '' } });
     u.busy = null;
     if (r.ok && r.setup) {
       u.edit = false;
@@ -147,6 +147,20 @@
     out.append(button(u, 'look', t('assistant.ui.setup.look'), 'asp-link asu-l', () => look(u)));
     return out;
   }
+  /** The account the remote access uses at the computer: only when it is a step of the plan. */
+  function accountNodes(u, m) {
+    const f = u.form;
+    const name = 'asu-acc-' + m.n;
+    const choice = (id, title, hint) => {
+      const input = el('input', { type: 'radio', name, id: name + id, value: id, 'data-k': 'account-' + id });
+      input.checked = (f.account || 'new') === id;
+      if (u.busy) input.disabled = true;
+      input.addEventListener('change', () => { f.account = id; if (u.wrong && u.wrong.field === 'user') u.wrong = null; redraw(u.id, id === 'existing' ? 'user' : 'account-new'); });
+      return el('label', { class: 'asu-opt', for: name + id }, [input, el('span', {}, [el('b', { text: title }), el('span', { class: 'apl-sm', text: hint })])]);
+    };
+    return [el('fieldset', { class: 'asu-f asu-set' }, [el('legend', { text: t('assistant.ui.setup.account') }), choice('new', t('assistant.ui.setup.account_new'), t('assistant.ui.setup.account_new_hint')), choice('existing', t('assistant.ui.setup.account_old'), t('assistant.ui.setup.account_old_hint'))]),
+      f.account === 'existing' ? field(u, m, 'user', t('assistant.ui.setup.user'), null, { maxLength: 32 }) : null];
+  }
   const link = (key, href) => el('a', { class: 'as-btn', href, text: t(key) });
   const edit = (u, key, name) => button(u, 'fix', t(key), '', () => { u.place = true; redraw(u.id, name); });
   // what helps against a refusal: the way out next to the sentence
@@ -190,7 +204,8 @@
         el('div', { class: 'asu-f' }, [el('b', { text: t('assistant.ui.setup.access') }), el('p', { class: 'asu-one' }, [el('b', { text: t('assistant.ui.setup.access_vpn') }), el('span', { class: 'apl-sm', text: t('assistant.ui.setup.access_vpn_hint') })]),
           (s.later || []).includes('login') ? sm(t('assistant.ui.setup.access_later')) : null]),
         s.remote && s.remote.state === 'ready' ? field(u, m, 'name', t('assistant.ui.setup.name'), t('assistant.ui.setup.name_hint'), { maxLength: 60 }) : null,
-        s.remote ? el('p', { class: s.remote.state === 'ready' ? 'apl-sm' : 'apl-note', 'data-remote': s.remote.state, text: s.remote.text + (s.remote.state === 'ready' ? '' : ' ' + t('assistant.ui.setup.remote_anyway')) }) : null,
+        ...(s.remote && s.remote.state === 'step' ? [field(u, m, 'name', t('assistant.ui.setup.name_step'), null, { maxLength: 60 })].concat(accountNodes(u, m)) : []),
+        s.remote ? el('p', { class: ['ready', 'step'].includes(s.remote.state) ? 'apl-sm' : 'apl-note', 'data-remote': s.remote.state, text: s.remote.text + (['ready', 'step'].includes(s.remote.state) ? '' : ' ' + t('assistant.ui.setup.remote_anyway')) }) : null,
         wrongNode(u),
         el('div', { class: 'as-acts' }, [submitButton(u, m), button(u, 'cancel', t('common.cancel'), '', () => cancel(u))]),
         sm(t('assistant.ui.setup.foot')),
@@ -201,9 +216,10 @@
   function remoteNode(u) {
     const s = u.setup;
     const p = s.planId && P.get(s.planId);
-    if (!s.remote || !p || p.state === 'running' || !(p.steps || []).some((x) => x.action === 'host_create' && x.state === 'ok')) return null;
+    // it was a step of this plan, or could be one of the next
+    if (!s.remote || s.remote.state === 'step' || !p || (p.steps || []).some((x) => x.du) || p.state === 'running' || !(p.steps || []).some((x) => x.action === 'host_create' && x.state === 'ok')) return null;
     const ready = s.remote.state === 'ready';
-    const href = K.pluginHref(s.remote.href);
+    const href = K.pluginHref(s.remote.href) || (s.remote.state === 'area_off' ? '/settings/ki-assistent' : null);
     const name = s.values.name;
     const copy = name ? button(u, 'copy', t('assistant.ui.copy'), '', (e) => UI.copy(name, e.currentTarget)) : null;
     return el('section', { class: 'apl asu', 'data-remote': s.remote.state, 'aria-label': t('assistant.ui.setup.remote_title') }, [
@@ -211,7 +227,7 @@
       el('div', { class: 'apl-foot' }, [
         el('p', { text: ready ? t('assistant.ui.setup.remote_how') : s.remote.text }),
         ready && name ? el('div', { class: 'as-acts' }, [el('span', {}, [t('assistant.ui.setup.remote_name') + ' ', value(name)]), copy]) : null,
-        href ? el('div', { class: 'as-acts' }, [el('a', { class: 'as-btn' + (ready ? ' as-pri' : ''), href, 'data-k': 'remote', text: t(ready ? 'assistant.ui.setup.remote_go' : 'assistant.ui.setup.remote_fix') })]) : null,
+        href ? el('div', { class: 'as-acts' }, [el('a', { class: 'as-btn' + (ready ? ' as-pri' : ''), href, 'data-k': 'remote', text: t(ready ? 'assistant.ui.setup.remote_go' : (s.remote.state === 'area_off' ? 'assistant.ui.plan.open_settings' : 'assistant.ui.setup.remote_fix')) })]) : null,
       ]),
     ]);
   }

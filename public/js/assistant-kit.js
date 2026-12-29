@@ -113,8 +113,8 @@
   }
 
   // ── Plans (docs/feature-ki-assistent-plaene.md) ──
-  /** Still going on: waits for a decision or is being carried out. */
-  function isPlanLive(p) { return !!p && (p.state === 'open' || p.state === 'running'); }
+  /** Still going on: waits for a decision or for the person's step, or is being carried out. */
+  function isPlanLive(p) { return !!p && ['open', 'running', 'waiting_human'].includes(p.state); }
   /** Which of two states of the same plan counts: the one that knows more; as much → the one read later. */
   function newerPlan(a, b) {
     if (!a) return b;
@@ -132,7 +132,7 @@
     return { from: next ? next.n : list[0], all: list[list.length - 1], parts: list.slice(0, -1) };
   }
   // state of a plan → tone of its chip; the word is assistant.ui.plan.state.<key>
-  const PLAN_TONE = { open: 'warn', running: 'info', undoing: 'info', done: 'good', undone: '', partly: 'good', failed: 'crit', needs_attention: 'crit', interrupted: 'warn', canceled: '', rejected: '', replaced: '', expired: '' };
+  const PLAN_TONE = { open: 'warn', running: 'info', waiting_human: 'warn', undoing: 'info', done: 'good', undone: '', partly: 'good', failed: 'crit', needs_attention: 'crit', interrupted: 'warn', canceled: '', rejected: '', replaced: '', expired: '' };
   function planMark(p) {
     let key = p.state;
     const code = p.result && p.result.code;
@@ -143,12 +143,17 @@
   }
   /** Done, but for one step the proof is still to come (a certificate that is being issued): never shown as a full success. */
   function unconfirmed(p) { const l = p && p.result && p.result.unconfirmed; return Array.isArray(l) && l.length > 0; }
-  const STEP_TONE = { waiting: '', running: 'info', ok: 'good', failed: 'crit', rolled_back: 'warn', attention: 'crit', skipped: '', undone: '' };
+  const STEP_TONE = { waiting: '', running: 'info', human: 'warn', ok: 'good', failed: 'crit', rolled_back: 'warn', attention: 'crit', skipped: '', undone: '' };
   /** A step still waiting in a plan that can no longer go on was not carried out. */
   function stepMark(s, p) {
-    const key = s.state === 'waiting' && p && p.state !== 'running' && !stepOpen(p, s) ? 'skipped' : s.state;
+    const key = s.state === 'waiting' && p && !['running', 'waiting_human'].includes(p.state) && !stepOpen(p, s) ? 'skipped' : s.state;
     if (key === 'ok' && s.confirmed === false) return { key: 'unconfirmed', tone: '' };
     return has(STEP_TONE, key) ? { key, tone: STEP_TONE[key] } : { key: null, tone: '' };
+  }
+  /** Time left as m:ss, null when it is over. */
+  function countdown(iso, now) {
+    const s = Math.ceil((Date.parse(iso) - (now === undefined ? Date.now() : now)) / 1000);
+    return s > 0 ? Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0') : null;
   }
   const RISK_TONE = { low: 'good', medium: 'warn', high: 'crit' };
   function riskMark(r) { return has(RISK_TONE, r) ? { key: r, tone: RISK_TONE[r] } : null; }
@@ -256,7 +261,7 @@
   function percent(used, limit) { return limit > 0 ? Math.min(100, Math.max(0, (used / limit) * 100)) : (used > 0 ? 100 : 0); }
 
   return { BASE, PROVIDERS, TARGETS, PAGES, GATEWAY_TABS, providerName, contextOf, sameContext, targetHref, portalHref, pluginHref, madeHref, isRunning, applyEvent, mergeStep, newerRun, lookupsOf, sameQuestion,
-    isPlanLive, newerPlan, approvals, planMark, stepMark, riskMark, unconfirmed, stepOpen, pieces, chainOf, planParam, confirmMethod,
+    isPlanLive, newerPlan, approvals, planMark, stepMark, riskMark, unconfirmed, stepOpen, countdown, pieces, chainOf, planParam, confirmMethod,
     watching, obsMark, obsSay, WATCH_MODES, missingAsk, watchParams,
     groupModels, countMatches, effortIndex, euro, centsOf, percent };
 });
