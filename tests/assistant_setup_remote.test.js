@@ -106,8 +106,10 @@ const handshake = () => w.db.prepare("UPDATE peers SET latest_handshake = ? WHER
 const count = (sql) => w.db.prepare(`SELECT COUNT(*) AS n FROM ${sql}`).get().n;
 const access = () => ({ tokens: count('api_tokens'), on: count(`peers WHERE peer_type = 'regular' AND enabled = 1 AND id <> ${w.device}`), off: count(`peers WHERE peer_type = 'regular' AND enabled = 0 AND id <> ${w.device}`) });
 const usable = () => count('client_enrollment_codes WHERE revoked_at IS NULL AND consumed_at IS NULL');
+/** The same some time later. Never by writing into the step: a look under way would write its own over it. */
+const ahead = async (ms, fn) => { const real = Date.now; Date.now = () => real() + ms; try { return await fn(); } finally { Date.now = real; } };
 /** Another code is possible only 5 seconds later. */
-const later = async (fn) => { const real = Date.now; Date.now = () => real() + 6000; try { return await fn(); } finally { Date.now = real; } };
+const later = (fn) => ahead(6000, fn);
 
 describe('the card', () => {
   it('takes the remote access into the plan when the plugin offers it; asks for name and account', async () => {
@@ -268,8 +270,7 @@ describe('from the click to the terminal', () => {
     const { plan: p } = await waiting();
     await redeem(codeOf((await command(p)).command)).expect(200);
     await until(p.id, (x) => x.steps[1].human.phase === 'redeemed');
-    w.store.setStep(p.id, 2, { applied: { ...w.runner.humanStep(p.id).applied, redeemedAt: Date.now() - 3 * 60000 } });
-    const q = await until(p.id, (x) => x.steps[1].human.hint);
+    const q = await ahead(3 * 60000, () => until(p.id, (x) => x.steps[1].human.hint));
     assert.equal(q.steps[1].human.hint.code, 'no_handshake');
     assert.match(q.steps[1].human.hint.text, /gatecontrol-agent status/);
     handshake();
@@ -689,8 +690,7 @@ describe('what the security review found', () => {
     await bend({ state: 'registered', device: { open: true } });
     await w.sleep(200);
     assert.equal((await w.plan(p.id)).state, 'waiting_human', 'the last command on the computer may still be running');
-    w.store.setStep(p.id, 2, { applied: { ...w.runner.humanStep(p.id).applied, modeAt: Date.now() - 2 * 60000 } });
-    const q = await rest(p.id);
+    const q = await ahead(2 * 60000, () => rest(p.id));
     assert.deepEqual([q.state, q.steps.map((s) => s.state)], ['failed', ['ok', 'rolled_back']]);
     assert.match(q.steps[1].result.text, /ohne Zustimmung/);
     assert.deepEqual(access(), { tokens: 0, on: 0, off: 1 });
