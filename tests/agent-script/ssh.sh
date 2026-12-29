@@ -40,12 +40,13 @@ sh_box 'printf "PasswordAuthentication yes\n" >/etc/ssh/sshd_config.d/00-a.conf;
 password_works || { echo 'this test proves nothing: no sign-in with a password'; exit 1; }
 restore
 
-unsafe() { # <what> <commands that change /etc/ssh>
+unsafe() { # <what> <commands that change /etc/ssh> [<what the script says>]
   say "passwords allowed: $1"
   restore
   sh_box "$2"
   ! paste root "$script" 1111-1111-1111-1111 || fail "$1: the set-up went through"
   expect 'bleibt aus'
+  expect "${3:-lassen Anmeldungen mit Passwort zu}"
   stays_off "$1"
   code_left 1111-1111-1111-1111 || fail "$1: the code was used"
 }
@@ -57,6 +58,10 @@ unsafe 'Match Group in a file of its own' 'printf "Match Group kim\n\tPasswordAu
 unsafe 'keyboard-interactive' 'printf "KbdInteractiveAuthentication yes\nUsePAM yes\n" >/etc/ssh/sshd_config.d/00-a.conf'
 unsafe 'Include from elsewhere' 'printf "Match Address 127.0.0.1\n  PasswordAuthentication yes\n" >/etc/fremd.conf; printf "Include /etc/fremd.conf\n" >>/etc/ssh/sshd_config'
 
+unsafe 'an Include in an Include' 'mkdir -p /etc/fremd; printf "Match Address 127.0.0.1\n  PasswordAuthentication yes\n" >/etc/fremd/b.conf; printf "include=\"/etc/fremd/b.conf\"\n" >/etc/fremd/a.conf; printf "Include harmlos.conf /etc/fremd/a*.conf\n" >>/etc/ssh/sshd_config'
+unsafe 'settings sshd does not understand' 'echo "Unsinn yes" >>/etc/ssh/sshd_config' 'ließ sich nicht prüfen. Grund: .*Unsinn'
+unsafe 'options on the command line' 'mkdir -p /etc/default /etc/systemd/system/ssh.service.d; echo "SSHD_OPTS=\"-o PasswordAuthentication=yes\"" >/etc/default/ssh' 'ließ sich nicht prüfen'
+sh_box 'rm -f /etc/default/ssh'
 if sh_box 'command -v apt-get' >/dev/null; then
   # the package starts the service by itself: it must not get to that before the check
   unsafe 'left over from a removed package' 'printf "Match User kim\n  PasswordAuthentication yes\n" >>/etc/ssh/sshd_config; apt-get remove -y -qq openssh-server >/dev/null 2>&1; journalctl --rotate -q; journalctl --vacuum-time=1s -q 2>/dev/null; sleep 2'
@@ -66,7 +71,7 @@ fi
 
 say 'settings for another person that allow no password do no harm; a wrong code switches SSH off again'
 restore
-sh_box 'printf "Match User kim\n  X11Forwarding no\n" >>/etc/ssh/sshd_config'
+sh_box 'printf "Match User kim\n  X11Forwarding no\n" >/etc/fremd/ok.conf; printf "Include /etc/fremd/ok.conf\n" >>/etc/ssh/sshd_config'
 ! paste root "$script" 9999-9999-9999-9999 || fail 'a wrong code succeeded'
 expect 'neuen Code'
 stays_off 'after a wrong code'

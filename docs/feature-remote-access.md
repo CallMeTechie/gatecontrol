@@ -274,9 +274,10 @@ package `gatecontrol-agent`), redeems the code and shares SSH for one account. E
   „Nur mit Code“ unless the line says `--open`. A computer of another GateControl is refused until `gatecontrol-agent unenroll`.
 * **SSH:** a running SSH service is left as it is. Where none was running, it goes on only when nobody can sign in with a
   password: the script writes `/etc/ssh/sshd_config.d/01-gatecontrol.conf`, keeps the units masked (`--runtime`) while the
-  package is installed, asks `sshd -T -C` for every account and refuses rules it cannot ask for (`Match` together with any
-  „yes“ for passwords, `Include` from elsewhere, options on the service's command line). In doubt SSH stays off, the code
-  unused, and the script says what to change. When signing in at GateControl fails afterwards, everything about SSH is taken
+  package is installed, asks `sshd -T -C` for every account and refuses rules it cannot ask for: `Match` together with any
+  „yes“ for passwords in any file sshd reads (`Include` is followed wherever it points). It says which setting it found, or — apart
+  from that — why the check itself failed (settings sshd does not understand, options on the service's command line). In
+  both cases SSH stays off and the code unused. When signing in at GateControl fails afterwards, everything about SSH is taken
   back. SSH comes before the sign-in, because the first report has to carry the host key („Mit Agent verbinden“ compares it).
 * **Administrator rights** of the chosen account (sudo rules, groups such as docker, lxd, disk) are named, not refused.
 * **Systems:** Debian ≥ 12, Ubuntu ≥ 22.04, Raspberry Pi OS ≥ 12 (not ARMv6), Arch and CachyOS, Fedora (no promise). It

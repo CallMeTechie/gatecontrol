@@ -89,6 +89,8 @@ jobs:
           - { base: 'debian:12', packages: 'wget sudo openssh-server' }
           - { base: 'debian:13', packages: 'curl openssh-server' }
           - { base: 'ubuntu:24.04', packages: 'wget sudo openssh-server' }
+          - { base: 'ubuntu:22.04', packages: 'curl openssh-server' }
+          - { base: 'fedora:43', packages: 'curl sudo openssh-server openssh-clients' }
           - { base: 'archlinux:latest', packages: 'curl sudo openssh' }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

@@ -227,27 +227,53 @@ ssh_units='ssh.socket ssh.service sshd.socket sshd.service'
 sshd_settings() { # [-C <connection>]
   # (Ubuntu starts sshd on the first connection: its run directory may not exist yet. OpenSSH 10 writes "Port 22".)
   [ -d /run/sshd ] || mkdir -m 755 /run/sshd
-  settings=$(sshd -T "$@" 2>/dev/null) && printf '%s\n' "$settings" | tr '[:upper:]' '[:lower:]'
+  settings=$(sshd -T "$@" 2>"$tmp/sshd") && printf '%s\n' "$settings" | tr '[:upper:]' '[:lower:]'
 }
 
-# ssh_files_with <pattern>: the settings of sshd with this pattern, everywhere below /etc/ssh but those of the client
-ssh_files_with() { grep -RliE --exclude=ssh_config --exclude-dir=ssh_config.d "$1" /etc/ssh; }
+# All files sshd reads → $files. Include is followed wherever it points (Fedora: /etc/crypto-policies).
+sshd_files() {
+  files='' count=0
+  set -- /etc/ssh/sshd_config
+  while [ $# -gt 0 ]; do
+    file=$1; shift
+    case "$files " in *" $file "*) continue ;; esac
+    [ -f "$file" ] || continue # a pattern that matches nothing
+    files="$files $file" count=$((count + 1))
+    [ "$count" -le 200 ] || return 1
+    include=$(sed -n 's/^[[:space:]]*[Ii][Nn][Cc][Ll][Uu][Dd][Ee][[:space:]=]\{1,\}//p' "$file") || return 1
+    case $include in *\"*[[:space:]]*\"* | *\\*) return 1 ;; esac # names with spaces: not followed here
+    set -f
+    for word in $(printf '%s' "$include" | tr -d '"'); do
+      case $word in /*) ;; *) word=/etc/ssh/$word ;; esac
+      set +f
+      # shellcheck disable=SC2086 # a pattern
+      set -- "$@" $word
+      set -f
+    done
+    set +f
+  done
+}
 
-# Does sshd refuse passwords for everybody? Asked for every account of this computer; rules for a certain address or group
-# cannot be asked for all, so together with any "yes" for passwords they count as a no. In doubt: no.
+# Does sshd refuse passwords for everybody? 0: yes. 1: no. 2: cannot be said. $why names the reason. Asked for every account
+# of this computer; rules for a certain address or group cannot be asked for all, so together with any "yes" for passwords
+# they count as a no.
 ssh_keys_only() {
   yes='^[[:space:]]*(password|kbdinteractive|challengeresponse|keyboardinteractive)authentication[[:space:]=]+"?yes'
+  why='SSHD_OPTS / OPTIONS / ExecStart'
+  ! grep -qsE '^[[:space:]]*(SSHD_OPTS|OPTIONS)=.*-' /etc/default/ssh /etc/sysconfig/sshd || return 2
+  ! grep -qs '^[[:space:]]*ExecStart' /etc/systemd/system/ssh.service.d/* /etc/systemd/system/sshd.service.d/* || return 2
+  why='Include'
+  sshd_files || return 2
   for who in $(getent passwd | cut -d: -f1 | head -n 300) "${user:-gcwartung}"; do
-    got=$(sshd_settings -C "user=$who,host=example.test,addr=203.0.113.7,laddr=203.0.113.1,lport=22") || return 1
-    ! printf '%s\n' "$got" | grep -qE "$yes" || return 1
+    got=$(sshd_settings -C "user=$who,host=example.test,addr=203.0.113.7,laddr=203.0.113.1,lport=22") || { why=$(head -n 1 "$tmp/sshd"); return 2; }
+    why=$(printf '%s\n' "$got" | grep -E "$yes" | head -n 1) || true
+    [ -z "$why" ] || { why="$why ($who)"; return 1; }
   done
-  [ -z "$(ssh_files_with '^[[:space:]]*match[[:space:]]')" ] || [ -z "$(ssh_files_with "$yes")" ] || return 1
-  # settings from elsewhere: other files, the command line of the service
-  for word in $(grep -RhiE --exclude=ssh_config --exclude-dir=ssh_config.d '^[[:space:]]*include[[:space:]=]' /etc/ssh | tr '="*\t' ' -- '); do
-    case $word in *..*) return 1 ;; /etc/ssh/*) ;; /*) return 1 ;; esac
-  done
-  ! grep -qsE '^[[:space:]]*(SSHD_OPTS|OPTIONS)=.*-' /etc/default/ssh /etc/sysconfig/sshd || return 1
-  ! grep -qs '^[[:space:]]*ExecStart' /etc/systemd/system/ssh.service.d/* /etc/systemd/system/sshd.service.d/*
+  # shellcheck disable=SC2086 # a list
+  if grep -qiE '^[[:space:]]*match[[:space:]=]' $files; then
+    why=$(grep -liE "$yes" $files | tr '\n' ' ') || true
+    [ -z "$why" ] || { why="Match, ${why% }"; return 1; }
+  fi
 }
 
 # Nobody could sign in over SSH so far. Until it was checked the service must not start either (the package starts it),
@@ -275,10 +301,15 @@ release_ssh() {
 
 start_ssh() {
   quiet ssh-keygen -A || true
-  if ! ssh_keys_only; then
-    die 'SSH ist auf diesem Rechner aus und bleibt aus. Seine Einstellungen könnten Anmeldungen mit Passwort erlauben. Sieh unter /etc/ssh nach „PasswordAuthentication yes“, „KbdInteractiveAuthentication yes“ und „Match“ und ob „Include /etc/ssh/sshd_config.d/*.conf“ am Anfang von sshd_config steht. Oder schalte SSH bewusst selbst ein. Danach die Zeile noch einmal einfügen, der Code gilt noch.' \
-      'SSH is off on this computer and stays off. Its settings might allow signing in with a password. Look below /etc/ssh for "PasswordAuthentication yes", "KbdInteractiveAuthentication yes" and "Match", and whether "Include /etc/ssh/sshd_config.d/*.conf" is at the top of sshd_config. Or switch SSH on yourself on purpose. Then paste the line again, the code is still good.'
-  fi
+  checked=0
+  ssh_keys_only || checked=$?
+  case $checked in
+    0) ;;
+    1) die "SSH ist auf diesem Rechner aus und bleibt aus: Seine Einstellungen unter /etc/ssh lassen Anmeldungen mit Passwort zu. Gefunden: $why. Ändere das (PasswordAuthentication no) oder schalte SSH bewusst selbst ein. Danach die Zeile noch einmal einfügen, der Code gilt noch." \
+      "SSH is off on this computer and stays off: its settings below /etc/ssh allow signing in with a password. Found: $why. Change that (PasswordAuthentication no) or switch SSH on yourself on purpose. Then paste the line again, the code is still good." ;;
+    *) die "SSH ist auf diesem Rechner aus und bleibt aus: Ob seine Einstellungen Passwörter zulassen, ließ sich nicht prüfen. Grund: $why. Prüfe sie als root (Befehl: sshd -t) oder schalte SSH bewusst selbst ein. Danach die Zeile noch einmal einfügen, der Code gilt noch." \
+      "SSH is off on this computer and stays off: whether its settings allow passwords could not be checked. Reason: $why. Check them as root with \"sshd -t\" or switch SSH on yourself on purpose. Then paste the line again, the code is still good." ;;
+  esac
   release_ssh
   if systemctl is-enabled --quiet ssh.socket 2>/dev/null; then unit=ssh.socket; elif [ "$family" = deb ]; then unit=ssh.service; else unit=sshd.service; fi
   quiet systemctl enable --now "$unit" || die 'Der SSH-Dienst startet nicht (systemctl status ssh).' 'The SSH service does not start (systemctl status sshd).'
@@ -286,7 +317,7 @@ start_ssh() {
     "SSH was not running and is on now, with keys only. Passwords stay off ($sshd_dropin)."
 }
 
-# shellcheck disable=SC2317 # called by the trap
+# shellcheck disable=SC2317,SC2329 # called by the trap
 cleanup() {
   if [ -n "$undo_ssh" ]; then
     release_ssh
