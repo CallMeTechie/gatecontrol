@@ -2665,6 +2665,18 @@ body.rdp-session-body {
 }
 .rterm-rec .rdp-dot { background: var(--red); animation: rdp-pulse 1.4s ease-in-out infinite; }
 .rterm-note { font-family: var(--font-mono); font-size: 11px; color: #9aa6b2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+/* touch: xterm.js scrolls by script, a long press marks (remote-term-copy.js) — the browser only zooms */
+.rterm-host { touch-action: pinch-zoom; -webkit-touch-callout: none; }
+.rterm-menu { position: absolute; z-index: 4; min-width: 190px; max-width: calc(100% - 8px); padding: 4px; border-radius: var(--radius-sm); border: 1px solid #2a3340; background: #161d27; box-shadow: 0 10px 30px rgba(0, 0, 0, .5); }
+.rterm-menu[hidden], .rterm-menu [hidden], .rterm-hint[hidden], .rterm-btn-mark[hidden] { display: none; }
+.rterm-menu button { display: flex; align-items: center; gap: 9px; width: 100%; padding: 8px 10px; border: 0; border-radius: var(--radius-xs); background: transparent; color: #d7dde4; font-family: var(--font-ui); font-size: 13px; font-weight: 600; text-align: left; white-space: nowrap; cursor: pointer; }
+.rterm-menu button:hover, .rterm-menu button:focus-visible { background: #243040; color: #fff; outline: none; }
+.rterm-menu button[aria-disabled="true"] { color: #77838f; cursor: default; background: transparent; }
+.rterm-menu button[aria-disabled="true"]:focus-visible { background: #1d2632; }
+.rterm-menu svg { width: 14px; height: 14px; flex: 0 0 auto; }
+.rterm-menu-key { margin-left: auto; padding-left: 18px; font-size: 11px; font-weight: 500; color: #8995a1; }
+.rterm-hint { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); width: max-content; max-width: min(560px, calc(100% - 32px)); padding: 8px 14px; border-radius: 10px; border: 1px solid #2a3340; background: rgba(22, 29, 39, .96); color: #d7dde4; font-size: 13px; text-align: center; pointer-events: none; z-index: 3; }
+@media (pointer: coarse) { .rterm-menu button { min-height: 44px; } .rterm-menu-key { display: none; } .rterm-menu [aria-disabled="true"] .rterm-menu-key { display: inline; } }
 .rterm-guac { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
 .rterm-seek { flex: 1 1 auto; min-width: 80px; accent-color: var(--accent); }
 .rterm-time { font-family: var(--font-mono); font-size: 11px; color: #c2ccd6; white-space: nowrap; }
@@ -2685,7 +2697,7 @@ body.rdp-session-body {
 .rscreen-canvas--desktop { cursor: default; }
 @media (max-width: 640px) {
   .rdp-session-toolbar .rdp-tbtn-label { display: none; }
-  .rterm-note { display: none; }
+  .rterm-note, .rterm-btn-mark { display: none; }
 }
 
 /* ─── Domain zones (zn-) ─── */
