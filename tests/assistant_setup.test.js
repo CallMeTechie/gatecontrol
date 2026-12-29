@@ -102,6 +102,14 @@ describe('the tool of the model', () => {
     assert.ok(!w.stub.calls.at(-1).body.tools.some((t) => t.name === 'propose_plan'));
   });
 
+  it('is no looking: still possible when no look is left, and a card without a word gets a sentence of the server', async () => {
+    const looks = Array.from({ length: 16 }, () => ({ name: 'gateways_list' }));
+    w.stub.script('anthropic', { calls: looks }, { calls: [{ name: 'ask_setup', args: both }] }, { text: '' }, { text: '' });
+    const run = await w.settled((await w.me.post(`${w.A}/runs`, { question: ASK }).expect(202)).body.run.id);
+    assert.deepEqual([run.state, run.lookups, run.setup, run.answer.text], ['done', 16, { state: 'open' }, 'Der Vorschlag ist fertig. Prüfe ihn und entscheide mit den Knöpfen darunter.']);
+    assert.match(w.stub.wire(), /kannst du vorher noch ask_setup aufrufen/);
+  });
+
   it('one card per question, and no plan beside it', async () => {
     await w.areas({ routes: 'ask' });
     const run = await w.ask(ASK, [{ name: 'ask_setup', args: both }, { name: 'ask_setup', args: both }, { name: 'propose_plan', args: { steps: [{ action: 'route_off', route: '[Domain-1]' }] } }]);

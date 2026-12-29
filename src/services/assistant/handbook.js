@@ -41,11 +41,22 @@ function readFile(abs) {
   } catch { return null; } finally { fs.closeSync(fd); }
 }
 
+const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,99}$/;
+
+/** "Kameras {#kameras}" → { text: "Kameras", own: "kameras" }: the anchor a heading names itself (plugins/markdown.js) is no text. own: '' when it is none. */
+function headingOf(source) {
+  const at = source.endsWith('}') ? source.lastIndexOf('{#') : -1;
+  if (at < 0) return { text: source, own: null };
+  const own = source.slice(at + 2, -1);
+  return { text: source.slice(0, at).trimEnd() || source, own: SLUG_RE.test(own) ? own : '' };
+}
+
 const FENCE_RE = /^\s{0,3}(`{3,}|~{3,})/;
 
-/** Markdown → sections: [{ id, title, level, lines }] (level 1–3; deeper headings stay in the text). */
+/** Markdown → sections: [{ id, old, title, level, lines }] (level 1–3; deeper headings stay in the text). old: the id before anchors counted. */
 function cut(text, slugger) {
   const out = [];
+  const ids = new Set();
   let cur = null;
   let fence = null;
   for (const line of text.split('\n')) {
@@ -56,11 +67,15 @@ function cut(text, slugger) {
     if (h) {
       const source = h[2].replace(/[ \t]+#+[ \t]*$/, '').trim();
       const anchor = slugger(source);
+      const { text: title, own } = headingOf(source);
+      const bare = own === null ? line : `${h[1]} ${title}`;
       if (h[1].length <= 3) {
-        cur = { id: anchor, title: plain(source), level: h[1].length, lines: [line] };
+        const id = own && !ids.has(own) ? own : anchor;
+        ids.add(id);
+        cur = { id, old: anchor, title: plain(title), level: h[1].length, lines: [bare] };
         out.push(cur);
-        continue;
-      }
+      } else if (cur) cur.lines.push(bare);
+      continue;
     }
     if (cur) cur.lines.push(line);
   }
@@ -96,6 +111,7 @@ function plain(md) {
 function makeBook(id, title, version, files) {
   const chapters = [];
   const sections = [];
+  const old = []; // [the id before headings named their own, section]
   for (const f of files) {
     const cutSections = cut(gatewayHandbook._dropNav(f.text), gatewayHandbook._githubSlugger());
     if (!cutSections.length) continue;
@@ -103,6 +119,7 @@ function makeBook(id, title, version, files) {
     for (const s of cutSections) {
       const text = plain(s.lines.slice(1).join('\n')).replace(/\n{3,}/g, '\n\n').trim();
       const entry = { book: id, id: `${f.id}.${s.id}`.slice(0, 200), title: s.title, level: s.level, chapter: chapter.title, md: s.lines.join('\n'), text, file: f.file };
+      if (s.old !== s.id) old.push([`${f.id}.${s.old}`.slice(0, 200), entry]);
       chapter.sections.push(entry);
       sections.push(entry);
     }
@@ -110,6 +127,8 @@ function makeBook(id, title, version, files) {
   }
   const byId = new Map();
   sections.forEach((s, i) => { s.at = i; if (!byId.has(s.id)) byId.set(s.id, s); });
+  // sources of answers from before still open
+  for (const [id, s] of old) if (!byId.has(id)) byId.set(id, s);
   const book = { id, title, version, chapters, sections, byId };
   index(book);
   return book;
@@ -196,6 +215,8 @@ function words(s) {
   return (fold(s).match(/[a-z0-9]{2,40}/g) || []).filter((w) => !STOP.has(w)).map(stem);
 }
 
+const NEWS_RE = /^(?:Neu in|New in|What’s new in) \d/;
+
 function index(book) {
   const df = new Map();
   let total = 0;
@@ -206,6 +227,7 @@ function index(book) {
     s.tf = tf;
     s.titleWords = new Set(words(s.title));
     s.chapterWords = new Set(words(s.chapter));
+    s.news = NEWS_RE.test(s.title);
     s.len = body.length;
     total += body.length;
     for (const w of new Set([...tf.keys(), ...s.titleWords])) df.set(w, (df.get(w) || 0) + 1);
@@ -217,27 +239,37 @@ function index(book) {
 const K1 = 1.4;
 const B = 0.6;
 
-function scoreSection(book, s, terms) {
+/**
+ * How rare a word is: { size, df(word) }. The public books count together, else a word is common in the one small book that is
+ * about it and rare in the guide, which names it once. A private book counts for itself: its words change nothing for the others.
+ */
+function rarity(list) {
+  return { size: list.reduce((n, b) => n + b.sections.length, 0), df: (w) => list.reduce((n, b) => n + (b.df.get(w) || 0), 0) };
+}
+
+function scoreSection(book, s, terms, rare) {
   let score = 0;
   let hits = 0;
   for (const t of terms) {
     let f = s.tf.get(t) || 0;
     let title = s.titleWords.has(t) ? 1 : 0;
     let weight = 1;
-    let df = book.df.get(t) || 0;
+    let df = rare.df(t);
     // a compound: "zigbeekanal" finds "kanal", "backup" finds "backupziel"
     if (!f && !title && t.length >= 5) {
-      for (const [w, n] of s.tf) if (w.length >= 5 && (w.includes(t) || t.includes(w))) { f += n; df = Math.max(df, book.df.get(w) || 1); }
+      for (const [w, n] of s.tf) if (w.length >= 5 && (w.includes(t) || t.includes(w))) { f += n; df = Math.max(df, rare.df(w) || 1); }
       for (const w of s.titleWords) if (w.length >= 5 && (w.includes(t) || t.includes(w))) title = 1;
       weight = 0.5;
     }
-    if (!f && !title) continue;
+    // the name of the book or chapter answers a word too: „Fernzugriff“ means the handbook of that plugin
+    const chapter = s.chapterWords.has(t);
+    if (!f && !title && !chapter) continue;
     hits += 1;
-    const idf = Math.log(1 + (book.sections.length - Math.min(df, book.sections.length) + 0.5) / (Math.min(df, book.sections.length) + 0.5));
-    score += weight * idf * ((f * (K1 + 1)) / (f + K1 * (1 - B + (B * s.len) / book.avg)) + (title ? 2.5 : 0) + (s.chapterWords.has(t) ? 0.5 : 0));
+    const idf = Math.log(1 + (rare.size - Math.min(df, rare.size) + 0.5) / (Math.min(df, rare.size) + 0.5));
+    score += weight * idf * ((f * (K1 + 1)) / (f + K1 * (1 - B + (B * s.len) / book.avg)) + (title ? 2.5 : 0) + (chapter ? 0.5 : 0));
   }
-  // a section that answers more of the question goes first
-  return hits ? score * (hits / terms.length) : 0;
+  // a section that answers more of the question goes first, and what a version brought after what is there today
+  return hits ? score * (hits / terms.length) * (s.news ? 0.5 : 1) : 0;
 }
 
 function excerptOf(s, terms, whole) {
@@ -276,8 +308,11 @@ function search(query, lang, { limit = 6, whole = false, mask = null } = {}) {
   const terms = [...new Set(words(String(query || '').slice(0, MAX_QUERY)))];
   if (!terms.length) return [];
   const all = [];
-  for (const b of books(lang)) for (const s of b.sections) {
-    const score = scoreSection(b, s, terms);
+  const shelf = books(lang);
+  const shared = rarity(shelf.filter((b) => b.public));
+  const rareIn = (b) => (b.public ? shared : rarity([b]));
+  for (const b of shelf) for (const s of b.sections) {
+    const score = scoreSection(b, s, terms, rareIn(b));
     if (score > 0 && s.text.length > 20) all.push({ s, b, score });
   }
   const order = (x, y) => y.score - x.score || x.s.at - y.s.at;
@@ -289,7 +324,7 @@ function search(query, lang, { limit = 6, whole = false, mask = null } = {}) {
       if (n >= MASKED_MAX) return [];
       n += 1;
       const s = masked(x.s, mask);
-      const score = scoreSection(x.b, s, terms);
+      const score = scoreSection(x.b, s, terms, rareIn(x.b));
       return score > 0 ? [{ s, b: { ...x.b, title: mask(x.b.title) }, score }] : [];
     }).sort(order);
   }

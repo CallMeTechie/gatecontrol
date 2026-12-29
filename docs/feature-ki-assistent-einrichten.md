@@ -23,7 +23,7 @@ Code: `src/services/assistant/setup/` (Karte), `src/services/assistant/plans/act
 
 ## Werkzeug der KI: `ask_setup`
 
-Angeboten nur, wenn der Bereich `hosts` („Webadressen anlegen“) auf „Fragen“ steht, der Not-Aus aus ist und die Person Administrator ist. Es ändert nichts und zählt nicht als Nachsehen.
+Angeboten nur, wenn der Bereich `hosts` („Webadressen anlegen“) auf „Fragen“ steht, der Not-Aus aus ist und die Person Administrator ist. Es ändert nichts und zählt nicht als Nachsehen, sondern wie `propose_plan` und `propose_order` als Vorlegen (höchstens 3 je Frage, auch noch wenn Nachsehen nicht mehr geht).
 
 ```json
 { "template": "server_web_remote", "domain": "[Domain-1]", "address": "[Adresse-intern-1]" }

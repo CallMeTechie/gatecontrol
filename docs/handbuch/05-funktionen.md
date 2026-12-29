@@ -47,6 +47,32 @@ deren Listen-Ports. Gelingt das nicht (etwa weil der Port auf ihrem Gerät
 schon belegt ist), zeigt sie „degradiert“ und nennt im „Zustand“ Route, Port
 und Grund – siehe [FAQ](07-faq.md#gateway-degradiert).
 
+### Host anlegen: ein Gerät im Heimnetz unter einer Domain erreichbar machen
+
+Damit ein Server, ein NAS oder ein anderes Gerät im Heimnetz unter einem Namen
+wie `nas.example.com` erreichbar ist, legst du einen Host mit mindestens einer
+Weiterleitung (Route) an. Das Heimnetz braucht dafür ein Gateway.
+
+1. „Dienste“ → „Domains / Routen“. Fehlt die Domain noch: „Domain hinzufügen“.
+   Ihr DNS (A-Record) muss auf den GateControl-Server zeigen.
+2. „Neuer Host“ → „Adresse“: Name (Subdomain) eintragen und Domain wählen. Das
+   Ziel, also das Gateway, kommt von der Domain.
+3. „Gerät im LAN“: die LAN-Adresse des Geräts eintragen oder „Im LAN suchen“.
+   Das Gerät sollte im Router immer dieselbe Adresse bekommen.
+4. „Weiterleitungen“: Typ und „Port am Ziel“ wählen. Für eine Weboberfläche ist
+   das HTTPS mit dem Port, auf dem sie im Heimnetz läuft. „Backend HTTPS“ nur,
+   wenn das Gerät dort selbst HTTPS spricht.
+5. „Zugriff“: aus dem Internet erreichbar oder nur im VPN. Rechts siehst du
+   vorher, ob DNS, Gateway und Zertifikat passen.
+6. „Host anlegen“. Das Zertifikat holt der Server von selbst.
+
+WAF, Anmeldung und mehr stellst du danach je Weiterleitung unter „Optionen“ ein.
+
+Willst du das Gerät außerdem bedienen (SSH, Desktop), ist das ein eigener
+Schritt im Plugin „Fernzugriff“: Eine Weiterleitung ist dafür nicht nötig. Bei
+einem Linux-Rechner geht es dort über „Gerät hinzufügen“ › „Linux-Gerät mit
+Agent“.
+
 ### Routen über ein Gateway oder einen Pool
 
 Unter „Domains / Routen“ öffnet „Optionen“ an einem Eintrag den Editor. Hat

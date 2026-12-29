@@ -173,7 +173,8 @@ Für die Weboberfläche ist HTTPS jetzt fertig. Für jede weitere Domain, die du
 als Route einrichtest (z. B. `nas.example.com`), gilt dasselbe:
 
 1. Beim Domain-Anbieter einen A-Record auf die IP des Servers anlegen.
-2. In GateControl die Route anlegen („Dienste“ → „Domains / Routen“).
+2. In GateControl den Host mit seiner Route anlegen („Dienste“ → „Domains / Routen“),
+   Schritt für Schritt in [Kapitel 5](05-funktionen.md#host-anlegen-ein-gerät-im-heimnetz-unter-einer-domain-erreichbar-machen).
 
 Das Zertifikat holt der Server von selbst.
 

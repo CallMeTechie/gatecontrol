@@ -169,7 +169,7 @@ module.exports = (ctx) => {
 
         // ── Every way a run can fail ──
         await fresh(page);
-        const actions = { timeout: 'button', provider_auth: 'a[href="/settings/ki"]', provider_unavailable: 'button', refused: 'button', budget: 'a[href="/settings/ki-assistent"]', model_gone: 'button', no_private_route: 'button', server_restarted: 'button', answer_cut: 'button' };
+        const actions = { timeout: 'button', provider_auth: 'a[href="/settings/ki"]', provider_unavailable: 'button', refused: 'button', answer_empty: 'button', budget: 'a[href="/settings/ki-assistent"]', model_gone: 'button', no_private_route: 'button', server_restarted: 'button', answer_cut: 'button' };
         const failed = [];
         for (const [code, sel] of Object.entries(actions)) {
           await mock({ next: { steps: ['Nachsehen'], ms: 40, error: code } });
@@ -179,6 +179,19 @@ module.exports = (ctx) => {
         }
         step('assistant: every failed run says why and offers the button that helps', !failed.length, failed.join());
         await shot(page, 'assistant-errors', false);
+        // ── No answer, but something was found ──
+        await mock({ next: { steps: ['Nachsehen'], ms: 40, error: 'answer_empty', findings: { blocks: [{ type: 'p', spans: [{ text: 'Zwischenstand' }, { source: 1 }] }], targets: [], sources: [{ n: 1, kind: 'handbook', title: 'Handbuch, Kapitel 5: Zigbee-Diagnose', handbook: { book: 'guide', section: 'zigbee-diagnose' } }], text: 'Zwischenstand', truncated: false } } });
+        await ask(page, 'Nur gefunden');
+        const kept = await until(page, () => { const n = document.querySelector('.as-run:last-of-type [data-findings]'); return !!n && !n.open && n.querySelectorAll('[data-source]').length === 1 && !!document.querySelector('.as-run:last-of-type [data-error="answer_empty"]'); });
+        if (kept) await page.click('.as-run:last-of-type [data-findings] > summary');
+        await shot(page, 'assistant-findings', false);
+        if (kept) await page.click('.as-run:last-of-type [data-findings] .as-src button');
+        step('assistant: a question without an answer shows what was found; a command of the handbook can be copied, a single word cannot', kept && await until(page, () => { const a = document.querySelector('.as-hbdoc'); return !!a && a.querySelectorAll('button').length === 2; }));
+        await shot(page, 'assistant-handbook-command', false);
+        await page.keyboard.press('Escape');
+        await mock({ next: { steps: ['Nachsehen'], ms: 40, error: 'provider_unavailable' } });
+        await ask(page, 'Noch ein Fehler');
+        await lastState(page, 'failed');
         const n0 = await count(page, '.as-run');
         await page.click('.as-run:last-of-type .as-card button:has-text("Noch einmal")');
         step('assistant: "try again" asks again', await until(page, (n) => document.querySelectorAll('.as-run').length === n, n0 + 1) && await lastState(page, 'done'));

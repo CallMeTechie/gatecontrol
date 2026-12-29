@@ -11362,6 +11362,7 @@ html.as-sizing iframe{pointer-events:none}
 .as-part > summary:focus-visible{outline-offset:-2px}
 .as-part > pre{margin:0; padding:10px 12px; max-height:340px; overflow:auto; border-top:1px solid var(--line); background:none; font:500 12.5px/1.55 var(--font-mono); color:var(--text); white-space:pre-wrap; overflow-wrap:anywhere}
 .as-part > .as-hist{padding:6px}
+.as-part > .as-a{padding:10px 12px}
 .as-hist li{display:flex; align-items:center; gap:8px}
 .as-histb{flex:1; min-width:0; padding:9px 12px; border:1px solid var(--line); border-radius:11px; background:var(--surface-2); color:var(--text); font:400 14px/1.4 var(--font-body); text-align:left; cursor:pointer; overflow-wrap:anywhere}
 .as-histb:hover{border-color:var(--as-ac)}

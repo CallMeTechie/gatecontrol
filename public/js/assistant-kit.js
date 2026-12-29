@@ -91,7 +91,7 @@
     if (isRunning(a) !== isRunning(b)) return isRunning(a) ? b : a;
     return (Number(b.lastSeq) || 0) >= (Number(a.lastSeq) || 0) ? b : a;
   }
-  const LAYS_OUT = ['propose_plan', 'propose_order', 'ask_setup'];
+  const LAYS_OUT = ['propose_plan', 'propose_order', 'ask_setup', 'earlier'];
   function lookupsOf(run) {
     if (run && !isRunning(run) && Number.isInteger(run.lookups)) return run.lookups;
     return ((run && run.steps) || []).filter((s) => s.state === 'ok' && !LAYS_OUT.includes(s.tool)).length; // laying out a plan, an order or a card is no looking

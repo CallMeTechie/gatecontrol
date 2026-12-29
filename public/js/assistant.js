@@ -271,7 +271,7 @@
     ol: (b, run) => el('ol', {}, (b.items || []).map((i) => el('li', {}, spans(i, run)))),
     note: (b, run) => el('div', { class: 'as-note' }, [b.title ? el('b', { text: String(b.title) + ' ' }) : null].concat(spans(b.spans, run))),
   };
-  function sourceOf(n, run) { return ((run.answer && run.answer.sources) || []).find((s) => s.n === n) || null; }
+  function sourceOf(n, run) { return (((run.answer || run.findings) && (run.answer || run.findings).sources) || []).find((s) => s.n === n) || null; }
   function sourceRef(n, run) {
     const s = sourceOf(n, run);
     if (!s) return document.createTextNode('');
@@ -333,8 +333,7 @@
     const name = state && state.provider === run.provider && state.model === run.model && state.modelName ? state.modelName : run.model;
     return whoText(run.provider, name, run.effort);
   }
-  function answerNodes(run) {
-    const a = run.answer || {};
+  function answerNodes(run, a = run.answer || {}) {
     const out = (a.blocks || []).map((b) => (b && BLOCKS[b.type] ? BLOCKS[b.type](b, run) : null)).filter(Boolean);
     if (a.truncated) out.push(el('p', { class: 'as-mu', text: t('assistant.ui.truncated') }));
     const targets = (a.targets || []).slice(0, 3).map((x, i) => targetLink(x, i ? 'as-btn' : 'as-btn as-pri')).filter(Boolean);
@@ -371,6 +370,12 @@
       acts.length ? el('div', { class: 'as-acts' }, acts) : null,
     ]);
   }
+  /** What a question without an answer found all the same: text in between and the sources, folded away below the message. */
+  function findingsNode(run) {
+    const f = run.findings;
+    if (!f || !((f.blocks || []).length || (f.sources || []).length)) return null;
+    return el('details', { class: 'as-part', 'data-findings': '' }, [el('summary', { text: t('assistant.ui.found') }), el('div', { class: 'as-a' }, answerNodes(run, f))]);
+  }
   function runNode(run, last) {
     if (run.unreadable) return el('article', { class: 'as-run', 'data-run': run.id || '', 'data-state': run.state }, [el('p', { class: 'as-card', 'data-tone': 'info', text: t('assistant.ui.unreadable') })]);
     const live = K.isRunning(run);
@@ -385,6 +390,7 @@
       stepsNode(run, last),
       run.answer ? el('div', { class: 'as-a' }, answerNodes(run)) : null,
       ended && !run.answer ? errorNode(run) : null,
+      ended && !run.answer ? findingsNode(run) : null,
       setupHost(run),
       planHost(run),
       setupRest(run),
@@ -960,7 +966,7 @@
       el('p', { class: 'as-mu', text: t('assistant.ui.what.end') })].forEach((n) => d.body.appendChild(n));
   }
 
-  const ROLE = { instructions: 1, tools: 1, history_question: 1, history_answer: 1, question: 1, tool_call: 1, assistant: 1, tool_result: 1 };
+  const ROLE = { instructions: 1, tools: 1, history_question: 1, history_answer: 1, question: 1, tool_call: 1, assistant: 1, tool_result: 1, earlier: 1, reminder: 1 };
   function toolName(id) { const k = 'assistant.tool.' + id; const s = t(k); return s === k ? String(id || '') : s; }
   function partTitle(p) {
     const s = ROLE[p.role] ? t('assistant.ui.role.' + p.role) : String(p.role || '');
@@ -1071,6 +1077,11 @@
       const s = r.section;
       const art = el('article', { class: 'pgx-hb-doc as-hbdoc', tabindex: '-1' });
       hbInto(new DOMParser().parseFromString(String(s.html || ''), 'text/html').body, art);
+      // a command as the handbook has it, to copy: the model never writes one
+      art.querySelectorAll('pre, :not(pre) > code').forEach((c) => {
+        const cmd = c.textContent.replace(/\n+$/, '');
+        if (c.tagName === 'PRE' ? cmd : /\S\s+\S/.test(cmd) && cmd.length > 20) c.after(' ', btn(t('assistant.ui.copy'), (e) => copy(cmd, e.currentTarget), 'asp-link'));
+      });
       const step = (x, key) => (x ? btn(t(key), () => read(book, typeof x === 'object' ? x.id : x)) : null);
       clear(view);
       view.append(btn('‹ ' + t('assistant.ui.handbook_all'), () => { q.value = ''; books(); }, 'asp-link'), el('p', { class: 'as-mu', text: s.chapter || '' }), art,
