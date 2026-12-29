@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.365.0] — 2026-12-29
+
+### Features
+- KI-Assistent richtet mit dir eine Webadresse für einen neuen Server ein (Paket 1) (#682)
+
+---
+
 ## [1.364.2] — 2026-12-29
 
 ### Fixes
