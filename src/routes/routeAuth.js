@@ -174,18 +174,21 @@ router.get('/verify', (req, res) => {
     const domain = req.headers['x-route-domain'];
     if (!domain) return res.sendStatus(401);
 
-    // IP filter check (works for all routes with ip_filter_enabled, even without route auth)
+    // IP filter check (works for all routes with ip_filter_enabled, even without route auth).
+    // The web address itself: a port of the same name (l4) has its own filter and never asks here.
     const { getDb } = require('../db/connection');
     const db = getDb();
-    const route = db.prepare('SELECT id, ip_filter_enabled FROM routes WHERE domain = ? AND enabled = 1').get(domain);
-    if (route && route.ip_filter_enabled) {
-      const clientIp = req.ip;
-      const access = await ipFilter.checkAccess(route.id, clientIp);
+    const filtered = db.prepare("SELECT id FROM routes WHERE domain = ? AND enabled = 1 AND route_type IS NOT 'l4' AND ip_filter_enabled = 1").all(domain);
+    for (const route of filtered) {
+      const access = await ipFilter.checkAccess(route.id, req.ip);
       if (!access.allowed) return res.sendStatus(403);
     }
 
+    // Caddy asks for a login or for an IP filter (caddyConfig.js needsForwardAuth). Without either it still runs the
+    // configuration of before: the route was switched off, deleted or renamed, or its login was taken away. Whom that
+    // concerns is decided by the next reload, not by letting everybody in until then.
     const authConfig = getAuthByDomain(domain);
-    if (!authConfig) return res.sendStatus(200);
+    if (!authConfig) return res.sendStatus(filtered.length ? 200 : 401);
 
     const sessionId = req.cookies && req.cookies[COOKIE_SID];
     if (!sessionId) return res.sendStatus(401);
