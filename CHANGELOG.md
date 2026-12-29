@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.367.0] — 2026-12-29
+
+### Features
+- ein einziger Befehl für einen neuen Linux-Rechner (GET /agent.sh) (#683)
+
+---
+
 ## [1.366.0] — 2026-12-29
 
 ### Features
