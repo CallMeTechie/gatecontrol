@@ -154,7 +154,7 @@ describe('from the card to the address', () => {
     assert.ok(!JSON.stringify(w.db.prepare('SELECT * FROM activity_log').all()).includes('Tresorraum'));
     w.plans.tick(Date.now() + 3 * 60000);
     assert.ok(!JSON.stringify(w.db.prepare('SELECT * FROM notifications').all()).includes('geheim'));
-    assert.ok((await w.plan(r.body.planId)).steps[0].title.text.includes('geheim.example.com'));
+    assert.equal((await w.plan(r.body.planId)).steps[0].title.text, 'geheim.example.com auf den neuen Server leiten');
   });
 
   it('changing the details replaces the open plan; the numbers of HTTPS ports speak HTTPS', async () => {
