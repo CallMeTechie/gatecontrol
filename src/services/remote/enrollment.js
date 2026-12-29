@@ -125,13 +125,16 @@ function deviceOf(out, tokenId, peerId, since) {
   return out;
 }
 
-/** gc.remote.enrollment.revoke(ticket) → { revoked, state } — a waiting code dies; a redeemed one stays as it is. */
+/**
+ * gc.remote.enrollment.revoke(ticket) → { revoked, state } — a waiting code dies; a redeemed one stays as it is. One that is
+ * being redeemed this very moment dies as well: redeemCode() looks once more before it hands anything out.
+ */
 function revoke(plugin, ticket) {
   const r = rowOf(plugin.id, ticket);
   const state = stateOf(r);
-  if (state !== 'waiting') return { revoked: false, state };
+  if (state !== 'waiting' && !(state === 'expired' && r.consumed_at != null)) return { revoked: false, state };
   const now = Date.now();
-  const u = db().prepare('UPDATE client_enrollment_codes SET revoked_at = ?, expires_at = ? WHERE code_hash = ? AND consumed_at IS NULL AND revoked_at IS NULL')
+  const u = db().prepare('UPDATE client_enrollment_codes SET revoked_at = ?, expires_at = ? WHERE code_hash = ? AND token_id IS NULL AND revoked_at IS NULL')
     .run(now, now, r.code_hash);
   if (!u.changes) return { revoked: false, state: stateOf(db().prepare('SELECT * FROM client_enrollment_codes WHERE code_hash = ?').get(r.code_hash)) };
   try {
@@ -154,6 +157,12 @@ function look(pluginId, known) {
   return out;
 }
 
+/** Has somebody begun to redeem it, and it is not through? */
+function busyRow(pluginId, ticket) {
+  const r = db().prepare('SELECT consumed_at, token_id FROM client_enrollment_codes WHERE ticket = ? AND ticket_plugin = ?').get(String(ticket), pluginId);
+  return !!r && r.consumed_at != null && r.token_id == null;
+}
+
 /** Is the code being redeemed this very moment? */
 function busy(pluginId, ticket) {
   const r = db().prepare('SELECT consumed_at, token_id, revoked_at FROM client_enrollment_codes WHERE ticket = ? AND ticket_plugin = ?').get(String(ticket), pluginId);
@@ -164,18 +173,16 @@ function busy(pluginId, ticket) {
  * The access of a ticket closes: a waiting code dies; what a used one made is locked, not deleted — its token goes, its
  * VPN device is switched off. In the database at once; `closed` is for the running VPN interface. → { made, closed }
  */
-function close(pluginId, known, tries = 0) {
+function close(pluginId, known) {
   const nothing = { made: false, closed: Promise.resolve() };
   let st;
   try { st = look(pluginId, known); } catch { return nothing; }
-  if (st.state === 'waiting') revoke({ id: pluginId }, known.ticket);
-  // being redeemed this very moment: wait for how it ends, then close what came of it
-  const row = db().prepare('SELECT consumed_at, token_id FROM client_enrollment_codes WHERE ticket = ?').get(known.ticket);
-  if (row && row.consumed_at != null && row.token_id == null && tries < 40) {
-    return { made: true, closed: new Promise((r) => { setTimeout(r, 250); }).then(() => close(pluginId, known, tries + 1).closed) };
+  if (st.state !== 'redeemed') {
+    // also in the middle of being redeemed, however long that takes: nothing comes of it any more
+    const under = busyRow(pluginId, known.ticket);
+    revoke({ id: pluginId }, known.ticket);
+    return { made: under, closed: Promise.resolve() };
   }
-  try { st = look(pluginId, known); } catch { return nothing; }
-  if (st.state !== 'redeemed') return nothing;
   if (st.tokenDeviceId) require('../tokens').revoke(st.tokenDeviceId, null, { source: 'assistant' });
   const p = st.peerId ? db().prepare('SELECT enabled FROM peers WHERE id = ?').get(st.peerId) : null;
   return { made: true, closed: p && p.enabled === 1 ? Promise.resolve(require('../peers').toggle(st.peerId)) : Promise.resolve() };

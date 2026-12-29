@@ -412,6 +412,28 @@ describe('every way out closes the access', () => {
     assert.deepEqual([a.tokens, a.on, w.store.steps(p.id)[1].state], [0, 0, 'rolled_back']);
   });
 
+  it('Q1: the sign-in takes longer than anybody waits: what comes out of it after the end is no access', async () => {
+    const { plan: p } = await waiting();
+    const code = codeOf((await command(p)).command);
+    const peers = require('../src/services/peers');
+    const was = peers.create;
+    let there;
+    const reached = new Promise((r) => { there = r; });
+    let go = null;
+    peers.create = async (...a) => { there(); await new Promise((r) => { go = r; }); return was(...a); };
+    const r = redeem(code).then((x) => x);
+    try {
+      await reached;
+      await w.me.post(`${w.P}/${p.id}/finish`).expect(200);
+      for (let i = 0; i < 1500 && w.store.steps(p.id)[1].state === 'human'; i++) await w.sleep(10);
+      assert.equal(w.store.steps(p.id)[1].state, 'rolled_back');
+      go();
+      assert.equal((await r).body.token, undefined);
+    } finally { peers.create = was; if (go) go(); await r; }
+    assert.deepEqual([access().tokens, access().on, usable()], [0, 0, 0]);
+    assert.ok((await redeem(code)).status >= 400, 'nor a second try');
+  });
+
   it('it works without the plugin', async () => {
     const { plan: p } = await waiting();
     const c = codeOf((await command(p)).command);
