@@ -1,0 +1,329 @@
+#!/bin/sh
+# GateControl: connects this Linux computer to remote access ("Fernzugriff") with one line:
+#
+#   wget -qO- https://<your GateControl>/agent.sh | sh -s -- <code>
+#
+# What it does, in this order:
+#   1. checks the system (nothing is changed until all checks passed)
+#   2. downloads the package gatecontrol-agent and verifies it: "sums" below is the SHA-256 of the
+#      release's SHA256SUMS, SHA256SUMS names the package. Both values are part of GateControl, so
+#      a package exchanged at the download place is refused.
+#   3. installs what is missing: nftables, openssh-server, tmux, gatecontrol-agent
+#   4. redeems the code and shares SSH for one account (default: gcwartung, no password, no sudo)
+# It never shares root, never changes the default route or DNS, and stops at the first error.
+#
+# Options: --user ACCOUNT   an existing account instead of gcwartung
+#          --name NAME      name of the device (default: the host name)
+#          --no-tmux  --no-ssh  --desktop  --open (permitted people connect without a code)
+#          --code-stdin     read the code from standard input
+# Without a code it asks for one. Run it again at any time, with the same or a new code.
+#
+# The braces make the shell read the whole file before it runs anything: a download that breaks
+# off is a syntax error, never half a set-up.
+{
+set -eu
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+
+server='@@SERVER@@'
+version='1.1.0'
+sums='388241ca1c972ed0dcac1e825de19ff2f98c85fd44e840ae1b54fd2f099d4963'
+release="https://github.com/CallMeTechie/gatecontrol-linux-agent/releases/download/v$version"
+agent_json=/etc/gatecontrol-agent/agent.json
+sshd_dropin=/etc/ssh/sshd_config.d/01-gatecontrol.conf
+
+lang=en
+case ${LC_ALL:-${LC_MESSAGES:-${LANG:-}}} in de* | DE*) lang=de ;; esac
+
+# t <German> <English>
+t() { if [ "$lang" = de ]; then printf '%s\n' "$1"; else printf '%s\n' "$2"; fi; }
+step() { printf '==> '; t "$@"; }
+warn() { t "Hinweis: $1" "Note: $2" >&2; }
+die() { t "Abgebrochen: $1" "Stopped: $2" >&2; exit 1; }
+usage() { die 'Aufruf: sh -s -- <code> [--user KONTO] [--name NAME] [--no-tmux] [--no-ssh] [--desktop] [--open]' \
+  'Usage: sh -s -- <code> [--user ACCOUNT] [--name NAME] [--no-tmux] [--no-ssh] [--desktop] [--open]'; }
+have() { command -v "$1" >/dev/null 2>&1; }
+
+# fetch <https url> <file>
+fetch() {
+  if have curl; then curl -fsSL --proto '=https' --connect-timeout 20 --retry 2 -o "$2" "$1"
+  elif have wget; then wget -q --tries=3 --timeout=20 -O "$2" "$1"
+  else die 'Weder wget noch curl ist installiert (Debian: apt-get install wget).' 'Neither wget nor curl is installed (Debian: apt-get install wget).'; fi
+}
+
+# quiet <command …>: the output only when it fails
+quiet() {
+  "$@" >"$tmp/log" 2>&1 </dev/null && return 0
+  tail -n 25 "$tmp/log" >&2
+  return 1
+}
+
+# at_least <version> <minimum>
+at_least() { [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -n 1)" = "$2" ]; }
+
+read_arguments() {
+  code='' user='' name='' ssh=yes tmux=yes desktop='' open='' code_stdin=''
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --user) [ $# -gt 1 ] || usage; user=$2; [ -n "$user" ] || usage; shift ;;
+      --name) [ $# -gt 1 ] || usage; name=$2; [ -n "$name" ] || usage; shift ;;
+      --no-ssh) ssh='' ;;
+      --no-tmux) tmux='' ;;
+      --desktop) desktop=yes ;;
+      --open) open=yes ;;
+      --code-stdin) code_stdin=yes ;;
+      -*) usage ;;
+      *) [ -z "$code" ] || usage; code=$1 ;;
+    esac
+    shift
+  done
+  [ -n "$ssh$desktop" ] || usage
+  if [ -n "$code_stdin" ]; then
+    IFS= read -r code || true
+  elif [ -z "$code" ] && (: </dev/tty) 2>/dev/null; then
+    t 'Code aus GateControl:' 'Code from GateControl:' >/dev/tty
+    IFS= read -r code </dev/tty || true
+  fi
+  case $code in
+    ????-????-????-????) ;;
+    *) die 'Der Code fehlt oder ist unvollständig. Er sieht so aus: 7F3A-91C2-0B5D-E448' 'The code is missing or incomplete. It looks like this: 7F3A-91C2-0B5D-E448' ;;
+  esac
+  case $code in
+    *[!0123456789ABCDEFabcdef-]*) die 'Der Code enthält falsche Zeichen (nur 0–9 und A–F).' 'The code has wrong characters (only 0–9 and A–F).' ;;
+  esac
+  case $user in
+    root | gatecontrol) die "Das Konto $user kann nicht freigegeben werden." "The account $user cannot be shared." ;;
+    [!abcdefghijklmnopqrstuvwxyz_]* | *[!abcdefghijklmnopqrstuvwxyz0123456789_-]*)
+      die 'Ungültiger Kontoname (klein, a–z, 0–9, _ und -).' 'Invalid account name (lower case, a–z, 0–9, _ and -).' ;;
+  esac
+  [ "${#user}" -le 32 ] || die 'Der Kontoname ist zu lang.' 'The account name is too long.'
+  if [ "${#name}" -gt 200 ] || [ "$(printf '%s' "$name" | tr -d '[:cntrl:]')" != "$name" ]; then
+    die 'Ungültiger Gerätename.' 'Invalid device name.'
+  fi
+}
+
+# Not root: the same script once more through sudo. The code goes through standard input, because
+# sudo writes the arguments into the system log.
+through_sudo() {
+  have sudo || die 'Dafür braucht es root. Melde dich mit „su -“ als root an und füge die Zeile noch einmal ein.' \
+    'This needs root. Become root with "su -" and paste the line again.'
+  step 'Weiter mit sudo (es fragt vielleicht nach deinem Passwort)' 'Continuing with sudo (it may ask for your password)'
+  fetch "$server/agent.sh" "$tmp/agent.sh" || die "GateControl ist nicht erreichbar: $server" "GateControl cannot be reached: $server"
+  set -- --code-stdin
+  [ -z "$user" ] || set -- "$@" --user "$user"
+  [ -z "$name" ] || set -- "$@" --name "$name"
+  [ -n "$ssh" ] || set -- "$@" --no-ssh
+  [ -n "$tmux" ] || set -- "$@" --no-tmux
+  [ -z "$desktop" ] || set -- "$@" --desktop
+  [ -z "$open" ] || set -- "$@" --open
+  printf '%s\n' "$code" | sudo sh "$tmp/agent.sh" "$@"
+}
+
+# → family (deb | arch | rpm) and file (the package of this system)
+check_system() {
+  id='' ver=''
+  if [ -r /etc/os-release ]; then
+    # shellcheck source=/dev/null
+    id=$(. /etc/os-release && printf '%s' "${ID:-}")
+    # shellcheck source=/dev/null
+    ver=$(. /etc/os-release && printf '%s' "${VERSION_ID:-}")
+  fi
+  min=0
+  case $id in
+    debian | raspbian) family=deb min=12 ;;
+    ubuntu) family=deb min=22.04 ;;
+    arch | archarm | cachyos | endeavouros | manjaro) family=arch ;;
+    fedora) family=rpm min=41 ;;
+    *) die "Dieses System wird nicht unterstützt (${id:-unbekannt}). Es geht mit Debian ab 12, Ubuntu ab 22.04, Raspberry Pi OS ab 12, Arch und Fedora." \
+      "This system is not supported (${id:-unknown}). Supported: Debian 12, Ubuntu 22.04, Raspberry Pi OS 12 or later, Arch and Fedora." ;;
+  esac
+  # Debian testing and Arch have no version number
+  [ -z "$ver" ] || at_least "$ver" "$min" || die "$id $ver ist zu alt. Nötig ist mindestens $min." "$id $ver is too old. At least $min is needed."
+
+  machine=$(uname -m)
+  if [ "$family" = deb ]; then arch=$(dpkg --print-architecture); else arch=$machine; fi
+  case $family-$arch-$machine in
+    deb-armhf-armv6*) arch='' ;; # Raspberry Pi 1 and Zero
+    deb-amd64-* | deb-arm64-* | deb-armhf-*) file="gatecontrol-agent_$arch.deb" ;;
+    arch-x86_64-* | arch-aarch64-*) file="gatecontrol-agent_$arch.pkg.tar.zst" ;;
+    rpm-x86_64-* | rpm-aarch64-*) file="gatecontrol-agent_$arch.rpm" ;;
+    *) arch='' ;;
+  esac
+  [ -n "$arch" ] || die "Für diesen Prozessor gibt es kein Paket ($machine)." "There is no package for this processor ($machine)."
+
+  [ -d /run/systemd/system ] || die 'Hier läuft kein systemd. Der Agent braucht es (Container und WSL ohne systemd gehen nicht).' \
+    'systemd is not running here. The agent needs it (containers and WSL without systemd do not work).'
+  wireguard_works || die 'Der Kernel kann hier kein WireGuard. Nach einem Kernel-Update hilft oft ein Neustart. In einem Container (LXC, OpenVZ) muss es der Hauptrechner bereitstellen.' \
+    'The kernel has no WireGuard here. After a kernel update a restart often helps. In a container (LXC, OpenVZ) the host has to provide it.'
+
+  known=''
+  if [ -s /var/lib/gatecontrol-agent/token ] && [ -r "$agent_json" ]; then
+    known=$(sed -n 's/^ *"server": *"\([^"]*\)".*/\1/p' "$agent_json" | head -n 1)
+    [ "$known" = "$server" ] || die "Dieser Rechner ist schon mit einem anderen GateControl verbunden ($known). Erst abmelden: gatecontrol-agent unenroll" \
+      "This computer is already connected to another GateControl ($known). Sign it off first: gatecontrol-agent unenroll"
+  fi
+  if [ -n "$ssh" ]; then
+    if [ -n "$user" ]; then
+      id -u "$user" >/dev/null 2>&1 || die "Das Konto $user gibt es hier nicht." "The account $user does not exist here."
+    fi
+    if id -u "${user:-gcwartung}" >/dev/null 2>&1; then
+      [ "$(id -u "${user:-gcwartung}")" -ne 0 ] || die 'Dieses Konto ist root und kann nicht freigegeben werden.' 'This account is root and cannot be shared.'
+      case " $(id -nG "${user:-gcwartung}") " in
+        *' sudo '* | *' wheel '* | *' docker '*) warn "Das Konto ${user:-gcwartung} hat Administratorrechte. Sie gelten auch im Fernzugriff." \
+          "The account ${user:-gcwartung} has administrator rights. They apply in remote access too." ;;
+      esac
+    fi
+  fi
+}
+
+wireguard_works() {
+  if have ip; then
+    ip link delete gc-wgtest >/dev/null 2>&1 || true
+    ip link add gc-wgtest type wireguard >/dev/null 2>&1 || return 1
+    ip link delete gc-wgtest >/dev/null 2>&1 || true
+  else
+    [ -d /sys/module/wireguard ] || modprobe -q wireguard 2>/dev/null
+  fi
+}
+
+# The package, verified, in $tmp — or nothing when this version (or a newer one) is installed.
+download_agent() {
+  package=''
+  if have gatecontrol-agent && at_least "$(gatecontrol-agent version | sed 's/.* //')" "$version"; then return 0; fi
+  step "Lade gatecontrol-agent $version" "Downloading gatecontrol-agent $version"
+  for f in SHA256SUMS "$file"; do
+    fetch "$release/$f" "$tmp/$f" ||
+      die 'Der Download von github.com ist fehlgeschlagen. Hat der Rechner Internet?' 'The download from github.com failed. Is the computer online?'
+  done
+  (cd "$tmp" && printf '%s  SHA256SUMS\n' "$sums" | sha256sum -c --status - && grep "  $file\$" SHA256SUMS | sha256sum -c --status -) ||
+    die 'Die Prüfsumme stimmt nicht. Das Paket wurde NICHT installiert.' 'The checksum does not match. The package was NOT installed.'
+  package=$tmp/$file
+}
+
+install_packages() { # <package …>
+  case $family in
+    deb) quiet env DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 \
+      apt-get install -y --no-install-recommends -o DPkg::Lock::Timeout=300 -o Dpkg::Options::=--force-confold "$@" ;;
+    arch) case $1 in /*) quiet pacman -U --noconfirm "$@" ;; *) quiet pacman -S --needed --noconfirm "$@" ;; esac ;;
+    rpm) quiet dnf install -y "$@" ;;
+  esac || die 'Die Installation ist fehlgeschlagen, siehe oben. Danach die Zeile noch einmal einfügen.' 'The installation failed, see above. Then paste the line again.'
+}
+
+ssh_runs() { systemctl is-active --quiet ssh.service ssh.socket sshd.service sshd.socket; }
+
+# (Ubuntu starts sshd on the first connection: its run directory may not exist yet)
+sshd_settings() { [ -d /run/sshd ] || mkdir -m 755 /run/sshd; sshd -T 2>/dev/null || true; }
+
+install_missing() {
+  fresh_ssh=''
+  if [ -n "$ssh" ] && ! ssh_runs; then
+    # nobody could sign in over SSH so far: open it for keys only, never for passwords
+    fresh_ssh=yes
+    if [ ! -e "$sshd_dropin" ]; then
+      mkdir -p "${sshd_dropin%/*}"
+      printf '%s\n' '# GateControl (agent.sh): SSH was not running before. Keys only, no passwords.' \
+        'PasswordAuthentication no' 'KbdInteractiveAuthentication no' >"$sshd_dropin"
+    fi
+  fi
+  set --
+  have nft || set -- "$@" nftables
+  if [ -n "$ssh" ]; then
+    if ! have sshd; then if [ "$family" = arch ]; then set -- "$@" openssh; else set -- "$@" openssh-server; fi; fi
+    [ -z "$tmux" ] || have tmux || set -- "$@" tmux
+  fi
+  if [ $# -gt 0 ]; then
+    step "Installiere, was fehlt: $*" "Installing what is missing: $*"
+    [ "$family" != deb ] || quiet apt-get update || warn 'Die Paketlisten sind nicht ganz aktuell, es geht trotzdem weiter.' 'The package lists are not fully up to date, continuing anyway.'
+    install_packages "$@"
+  fi
+  if [ -n "$package" ]; then
+    step "Installiere gatecontrol-agent $version" "Installing gatecontrol-agent $version"
+    install_packages "$package"
+  fi
+  if [ -n "$fresh_ssh" ]; then
+    if [ "$family" = deb ]; then unit=ssh; else unit=sshd; fi
+    ssh_runs || quiet systemctl enable --now "$unit" || die 'Der SSH-Dienst startet nicht (systemctl status ssh).' 'The SSH service does not start (systemctl status sshd).'
+    if sshd_settings | grep -qx 'passwordauthentication no'; then
+      warn "SSH lief bisher nicht und ist jetzt an, nur mit Schlüssel. Passwörter bleiben aus ($sshd_dropin)." \
+        "SSH was not running and is on now, with keys only. Passwords stay off ($sshd_dropin)."
+    else
+      warn 'SSH lief bisher nicht und ist jetzt an, auch mit Passwort.' 'SSH was not running and is on now, also with passwords.'
+    fi
+  elif [ -n "$ssh" ] && sshd_settings | grep -q '^port ' && ! sshd_settings | grep -qx 'port 22'; then
+    warn 'SSH lauscht hier nicht auf Port 22. GateControl verbindet sich aber mit Port 22.' 'SSH does not listen on port 22 here, but GateControl connects to port 22.'
+  fi
+}
+
+enroll() {
+  step 'Melde den Rechner bei GateControl an' 'Signing the computer in at GateControl'
+  set -- enroll "$server"
+  [ -z "$name" ] || set -- "$@" --name "$name"
+  rc=0
+  # newer agents read the code from standard input, so it is not in the process list
+  case $(gatecontrol-agent help) in
+    *--code-stdin*) printf '%s\n' "$code" | gatecontrol-agent "$@" --code-stdin >"$tmp/out" || rc=$? ;;
+    *) gatecontrol-agent "$@" "$code" >"$tmp/out" || rc=$? ;;
+  esac
+  if [ "$rc" -eq 0 ]; then
+    [ -z "$known" ] || warn 'Der Rechner war schon angemeldet. Den alten Eintrag kannst du in GateControl löschen.' 'The computer was signed in before. You can delete the old entry in GateControl.'
+  elif [ "$rc" -eq 2 ] && [ -n "$known" ]; then
+    warn 'Der Rechner ist schon angemeldet und bleibt es. Ich mache mit der Freigabe weiter.' 'The computer is signed in already and stays so. Continuing with the share.'
+  else
+    die 'Die Anmeldung hat nicht geklappt. Erzeuge in GateControl einen neuen Code und füge die neue Zeile ein.' 'Signing in did not work. Create a new code in GateControl and paste the new line.'
+  fi
+}
+
+# share <arguments of gatecontrol-agent share>: the service needs a moment after its start
+share() {
+  tries=0
+  until gatecontrol-agent share "$@" >"$tmp/out" 2>&1; do
+    tries=$((tries + 1))
+    if [ "$tries" -ge 8 ]; then cat "$tmp/out" >&2; return 1; fi
+    sleep 2
+  done
+}
+
+share_all() {
+  if [ -n "$ssh" ]; then
+    if [ -z "$user" ]; then
+      user=gcwartung
+      if ! id -u "$user" >/dev/null 2>&1; then
+        step "Lege das Konto $user an (ohne Passwort, ohne Administratorrechte)" "Creating the account $user (no password, no administrator rights)"
+        gatecontrol-agent ssh account create "$user" >/dev/null || die "Das Konto $user ließ sich nicht anlegen." "The account $user could not be created."
+      fi
+    fi
+    step "Gebe SSH für $user frei" "Sharing SSH for $user"
+    if [ -n "$tmux" ]; then share ssh --as "$user"; else share ssh --as "$user" --tmux=false; fi ||
+      die 'Der Rechner ist angemeldet, aber SSH ist noch nicht freigegeben. Füge die Zeile später noch einmal ein.' 'The computer is signed in, but SSH is not shared yet. Paste the line again later.'
+  fi
+  if [ -n "$desktop" ]; then
+    step 'Gebe den Desktop frei' 'Sharing the desktop'
+    share desktop || warn 'Der Desktop ist nicht freigegeben. Alles andere ist eingerichtet.' 'The desktop is not shared. Everything else is set up.'
+  fi
+  if [ -n "$open" ]; then
+    share open || warn 'Verbindungen brauchen vorerst einen Code von diesem Rechner.' 'Connections need a code from this computer for now.'
+  fi
+  if [ -r /etc/ufw/ufw.conf ] && grep -q '^ENABLED=yes' /etc/ufw/ufw.conf; then
+    warn 'Die Firewall ufw ist an. Falls keine Verbindung zustande kommt: ufw allow in on wg-gc' 'The firewall ufw is on. If no connection comes about: ufw allow in on wg-gc'
+  fi
+}
+
+main() {
+  tmp=$(mktemp -d)
+  trap 'rm -rf "$tmp"' EXIT
+  trap 'exit 130' HUP INT TERM
+  read_arguments "$@"
+  if [ "$(id -u)" -ne 0 ]; then through_sudo; return; fi
+  step 'Prüfe das System' 'Checking the system'
+  check_system
+  download_agent
+  # SSH before signing in: the first report to GateControl has to carry the host key
+  install_missing
+  enroll
+  share_all
+  step 'Fertig. Der Rechner steht jetzt in GateControl unter „Fernzugriff“.' 'Done. The computer is now in GateControl under "Remote access".'
+}
+
+main "$@"
+exit
+}

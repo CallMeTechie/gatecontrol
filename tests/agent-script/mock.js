@@ -1,0 +1,83 @@
+'use strict';
+
+// A stand-in for GateControl with the plugin „Fernzugriff“ for tests/agent-script/run.sh: the real GET /agent.sh
+// (routes/agentScript.js), the enrollment and the app API of the plugin as the agent uses them. Example data only.
+//
+//   GC_BASE_URL=https://gate.example.test:8443 node mock.js <key.pem> <cert.pem> <release dir> <log file>
+//
+// Codes: 1111-… 2222-… 3333-… work once each, everything else is refused like an expired one.
+// Variants of the script for the failures: /bad-sums.sh (SHA256SUMS exchanged), /bad-package.sh (package exchanged),
+// /mirror.sh (the release from this server instead of GitHub).
+
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const https = require('node:https');
+const path = require('node:path');
+const express = require('express');
+const agentScript = require('../../src/services/remote/agentScript');
+
+const [key, cert, releaseDir, logFile] = process.argv.slice(2);
+const ORIGIN = agentScript.origin();
+const HUB_KEY = crypto.randomBytes(32).toString('base64');
+const SSH_KEY = (() => {
+  const s = (b) => Buffer.concat([Buffer.from([0, 0, 0, b.length]), b]);
+  return 'ssh-ed25519 ' + Buffer.concat([s(Buffer.from('ssh-ed25519')), s(crypto.randomBytes(32))]).toString('base64');
+})();
+const codes = new Set(['1111-1111-1111-1111', '2222-2222-2222-2222', '3333-3333-3333-3333']);
+let peers = 0;
+const tokens = new Map(); // token → { id, ip, ssh }
+
+const app = express();
+app.use(express.json());
+app.use((req, res, next) => {
+  fs.appendFileSync(logFile, JSON.stringify({ method: req.method, url: req.originalUrl, body: req.path.startsWith('/api/') ? req.body : undefined }) + '\n');
+  next();
+});
+app.use(require('../../src/routes/agentScript'));
+
+const variant = (from, to) => (req, res) => {
+  const s = agentScript.script().body;
+  const out = s.replace(from, to);
+  if (out === s) return res.status(500).end();
+  return res.type('text/plain').send(out);
+};
+const releaseAt = (dir) => variant(/^release=.*$/m, `release='${ORIGIN}/${dir}'`);
+app.get('/mirror.sh', releaseAt('release'));
+app.get('/bad-sums.sh', releaseAt('release-sums'));
+app.get('/bad-package.sh', releaseAt('release-package'));
+app.get('/release{-:broken}/:file', (req, res) => {
+  const f = path.basename(req.params.file);
+  let b;
+  try { b = fs.readFileSync(path.join(releaseDir, f)); } catch { return res.status(404).end(); }
+  const spoil = req.params.broken === 'sums' ? f === 'SHA256SUMS' : req.params.broken === 'package' && f !== 'SHA256SUMS';
+  return res.type('application/octet-stream').send(spoil ? Buffer.concat([b, Buffer.from('\n')]) : b);
+});
+
+app.post('/api/v1/client/enroll', (req, res) => {
+  if (!codes.delete(req.body.code)) return res.status(400).json({ ok: false, error: 'invalid_or_expired' });
+  const n = ++peers;
+  const token = 'gc_' + crypto.randomBytes(48).toString('hex');
+  const ip = `10.8.0.${40 + n}`;
+  tokens.set(token, { id: 100000 + n, ip, ssh: null, shareMode: 'code' });
+  const wg = `[Interface]\nPrivateKey = ${crypto.randomBytes(32).toString('base64')}\nAddress = ${ip}/32\nDNS = 10.8.0.1\n\n[Peer]\nPublicKey = ${HUB_KEY}\n`
+    + 'Endpoint = 192.0.2.1:51820\nAllowedIPs = 0.0.0.0/0\nPersistentKeepalive = 25\n';
+  return res.json({ ok: true, kind: 'device', token, peerId: n, peerName: req.body.hostname, config: wg, hash: crypto.createHash('sha256').update(wg).digest('hex'),
+    scopes: ['client'], vpn: { subnet: '10.8.0.0/24', gateway: '10.8.0.1' } });
+});
+
+const P = '/api/v1/client/plugins/gatecontrol-remote/api/host';
+const dev = (req, res, next) => { req.dev = tokens.get(req.headers['x-api-token']); return req.dev ? next() : res.status(401).json({ ok: false, error: 'invalid_token' }); };
+const sshOf = (d) => ({ offered: !!d.ssh, user: d.ssh, publicKey: SSH_KEY, from: '10.8.0.1', keys: [SSH_KEY], keyMode: 'core', wanted: null });
+app.post(P + '/register', dev, (req, res) => {
+  const b = req.body;
+  if (b.shareMode) req.dev.shareMode = b.shareMode;
+  req.dev.ssh = b.ssh && b.ssh.offered ? b.ssh.user : null;
+  res.json({ ok: true, host: { deviceId: req.dev.id, platform: 'linux', shareMode: req.dev.shareMode, allowOpen: true, state: 'ready', ssh: sshOf(req.dev) }, codeRequired: req.dev.shareMode !== 'open' });
+});
+app.post(P + '/state', dev, (req, res) => res.json({ ok: true, shareMode: req.dev.shareMode, allowOpen: true, pending: [], ssh: sshOf(req.dev) }));
+app.put(P + '/share', dev, (req, res) => { req.dev.shareMode = req.body.shareMode; res.json({ ok: true }); });
+app.post(P + '/code', dev, (req, res) => res.json({ ok: true, code: '123456789', expiresAt: new Date(Date.now() + 600000).toISOString() }));
+app.get('/api/v1/client/config/check', dev, (req, res) => res.json({ ok: true, updated: false }));
+app.use((req, res) => res.status(404).json({ ok: false, error: 'not_found' }));
+
+https.createServer({ key: fs.readFileSync(key), cert: fs.readFileSync(cert) }, app).listen(Number(new URL(ORIGIN).port), '0.0.0.0', () => console.log('mock ready'));

@@ -124,6 +124,8 @@ function createApp() {
   // X-Gc-Tls-Group header Caddy sets — after the static files, so a page load
   // counts once and not once per asset ──
   app.use(require('./services/tlsGroups').middleware);
+  // ─── Set-up script of the Linux agent (public, no session) ──
+  app.use(require('./routes/agentScript'));
   // Same files under /route-auth/static/* so the route-auth login page
   // can load its CSS/JS assets via a unique prefix that Caddy can
   // safely intercept on proxied domains (speedport.foo etc.) without

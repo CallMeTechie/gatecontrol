@@ -238,6 +238,48 @@ gateways with their networks and the routes. Nothing new on the gateway and in t
   migration 157): `status` tells waiting / redeemed (peer, VPN address, handshake, token device, platform) / expired /
   revoked, `revoke` kills a waiting code („Neuer Code“).
 
+## One line for a Linux computer (`GET /agent.sh`, gc.remote version 12)
+
+```
+wget -qO- https://<GC_BASE_URL>/agent.sh | sh -s -- 7F3A-91C2-0B5D-E448
+```
+
+`services/remote/agentScript/agent.sh` checks the system, installs what is missing (nftables, openssh-server, tmux, the
+package `gatecontrol-agent`), redeems the code and shares SSH for one account. Everything it does is in that one file;
+`services/remote/agentScript/index.js` serves it and builds the line (`installer()`, the only place that does).
+
+* **Where it lives.** In this repository, not in `gatecontrol-linux-agent`: the computer already trusts its GateControl
+  (TLS, it joins this server's VPN), and only from here the script can vouch for the package independently of the place
+  the package comes from.
+* **Trust.** TLS to GateControl → the script → `version` and `sums` in it (the SHA-256 of that release's `SHA256SUMS`)
+  → `SHA256SUMS` → the package. A package or a `SHA256SUMS` exchanged at GitHub does not install. A signature with a key
+  kept at GitHub would add nothing to that; the apt archive of the agent stays the way for a signature later.
+* **A new release of the agent** reaches the script with `node scripts/bump-linux-agent.js X.Y.Z` (a `fix:` pull
+  request, the workflow „Agent script“ runs with it). Until then new computers get the pinned release; an installed
+  newer one is never replaced by an older one.
+* **Public** (`routes/agentScript.js`): no login, no session, no database, 30 requests per minute and address,
+  `Cache-Control: public, max-age=300` with an `ETag`. The only thing filled in is the origin of `GC_BASE_URL` — nothing
+  of the request — and it is served only under exactly that host name (else 404), so it names no address the caller does
+  not know. What it does tell: that this is GateControl, and the pinned release of the agent.
+* **The code** is an argument, never part of an address, so it is in no access log. While the script runs it is in the
+  process list of that computer (`sh -s -- <code>`) and afterwards in the history of its shell; it works once and for 10
+  minutes. The script itself passes it on through standard input — to `sudo` (which logs arguments) and to agents that
+  know `--code-stdin`. Without an argument (`… | sh`) it asks for the code: then it is in neither.
+* **Complete or not at all:** the file is one `{ … }` block, a download that breaks off is a syntax error.
+* **Not root:** with `sudo` it loads itself again and continues there; without, it says so („su -“).
+* **Again and again:** the same line on a computer that is signed in keeps the sign-in and repairs the rest. A new code
+  signs it in anew (a new device; the old entry stays until somebody deletes it). A computer of another GateControl is
+  refused until `gatecontrol-agent unenroll`.
+* **SSH:** where no SSH service was running it is switched on for keys only
+  (`/etc/ssh/sshd_config.d/01-gatecontrol.conf`), so a fresh computer does not start taking passwords. A running SSH
+  service is left as it is. It comes before the sign-in, because the first report has to carry the host key
+  („Mit Agent verbinden“ compares it).
+* **Systems:** Debian ≥ 12, Ubuntu ≥ 22.04, Raspberry Pi OS ≥ 12 (not ARMv6), Arch and CachyOS, Fedora (no promise). It
+  needs systemd and WireGuard in the kernel and says so before it changes anything or uses the code.
+* **Tests:** `tests/agent_script.test.js` (what is served, the line, broken-off downloads, arguments) and
+  `tests/agent-script/run.sh` — new systems in containers with systemd against a stand-in for GateControl, workflow
+  „Agent script“.
+
 ## Licence
 
 „Fernzugriff“ needs a licence of its own — monthly, yearly or a lifetime
