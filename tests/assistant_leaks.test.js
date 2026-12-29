@@ -161,7 +161,7 @@ describe('6 — the limit counts what may have been spent', () => {
   });
 
   it('a failure after the work: what the provider says it cost', async () => {
-    stub.script('anthropic', { raw: { content: [], stop_reason: 'end_turn', usage: { input_tokens: 900000, output_tokens: 12000 } } });
+    stub.script('anthropic', { raw: { usage: { input_tokens: 900000, output_tokens: 12000 } } });
     await ask('Leer?');
     assert.equal(booked().o, 12000);
     assert.ok(booked().c > 1e8);
@@ -229,7 +229,7 @@ describe('N1, N3 — accounts called like everyday words', () => {
       stub.script('anthropic', { calls: [{ name: 'handbook_read', args: { book: 'guide', section: '05.zigbee-diagnose' } }] }, { text: 'Es ist kurz an.' });
       const run = await ask('Bitte zwei Farben anzeigen, Ben fragt', { context: { page: 'plugins' } });
       const first = stub.calls[0].body;
-      assert.equal(first.system[0].text, prompt.system({ lang: 'de', maxSteps: 8 }));
+      assert.equal(first.system[0].text, prompt.system({ lang: 'de', maxSteps: assistant.MAX_STEPS }));
       assert.match(first.messages[0].content[0].text, /^Jetzt: [\d: -]+\nOffene Seite: Plugins\nFrage: Bitte zwei Far\[Person-\d+\] anzeigen, \[Person-\d+\] fragt$/);
       const book = require('../src/services/assistant/handbook').read('guide', '05.zigbee-diagnose', 'de', { maxChars: 40000 });
       const got = stub.calls[1].body.messages.at(-1).content[0].content;

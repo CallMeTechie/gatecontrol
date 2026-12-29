@@ -331,7 +331,10 @@ topic.
 - **It changes nothing without your approval.** If an area is off or locked, it
   tells you where to do it yourself.
 - A plan has at most 5 steps, and only one runs at a time.
-- It looks things up at most 8 times per question.
+- It looks things up at most 16 times per question. It can still lay out a plan or
+  an order after that. Your monthly limit bounds what a question may cost.
+- It does not write out commands itself, so nothing wrong gets into your terminal.
+  It points to the source. Open it, you can copy the command there.
 - It knows only what GateControl knows, and the handbook. It does not search the
   internet.
 - Only one question per person runs at a time. At most 30 questions per hour are
@@ -358,7 +361,13 @@ sidebar.
 #### The provider does not answer
 
 Usually it is overloaded. Your question is saved. Click **“Try again”** after a
-few minutes.
+few minutes. It goes on with what it has just looked up, for up to 15 minutes.
+After that it looks again.
+
+#### “The model wrote no answer”
+
+The server has already asked once more. “Found so far” holds the sources it has
+read. Click **“Try again”** or ask the parts of your question one by one.
 
 #### “Limit reached”
 

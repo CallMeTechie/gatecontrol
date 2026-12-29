@@ -607,6 +607,16 @@ class Redactor {
     try { return fn(); } finally { this.dry = was; }
   }
 
+  /**
+   * What decides which values are replaced, as one string: the names, domains and (when they go) devices known now, the
+   * switches, the version of the rules. A text replaced under the same basis would come out the same today.
+   */
+  basis() {
+    const devices = this.deviceNames || this.cover ? this.knownDevices : [];
+    const list = [[...new Set(this.names.map((x) => x.n))], this.domainRe ? this.domainRe.source.split('|') : [], devices].map((l) => [...l].sort());
+    return crypto.createHash('sha256').update(JSON.stringify([require('../../../package.json').version, this.deviceNames, this.cover, list])).digest('hex');
+  }
+
   // ─── Sealed for the AI service ────────────────
 
   /** The instruction: fixed text of GateControl (prompt.js), as it is. */
