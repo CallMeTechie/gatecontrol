@@ -72,7 +72,7 @@ function read(p) {
   return { domain: services().zones.fqdnOf(p.sub, zone.domain), target, gateway: place.nameOf(target), host };
 }
 
-/** Everything that needs no waiting: name, target, licence. → { zone, target, fqdn, known } */
+/** Everything that needs no waiting: name, target, licence. → { zone, target, fqdn } */
 function check(p, env) {
   const zone = zoneOf(p.zone);
   const target = targetOf(zone);
@@ -81,9 +81,9 @@ function check(p, env) {
     const known = planError(e);
     throw known.code === 'service' && e.statusCode === 400 ? new PlanError('host_refused') : known;
   }
-  const { known } = place.check(target, p.lan, env);
+  place.check(target, p.lan, env);
   if (!require('../../../routeLicense').mayCreateHost(target)) throw new PlanError('host_limit');
-  return { zone, target, fqdn: c.fqdn, known };
+  return { zone, target, fqdn: c.fqdn };
 }
 
 /** Which way the web server lets anybody in: 'missing' | 'open' | 'closed' (only from the VPN, on every way to the route). */
@@ -135,10 +135,10 @@ module.exports = [{
   hint: '', input: {},
   resolve() { throw new PlanError('bad_input'); },
   async prepare(p, env) {
-    const { target, fqdn, known } = check(p, env);
-    const [, port, dns] = await Promise.all([place.checkNames(p.lan, env), place.probe(target, p.lan, p.port), place.within(services().tls.preflight(fqdn).catch(() => null), DNS_MS, null)]);
+    const { target, fqdn } = check(p, env);
+    const [own, port, dns] = await Promise.all([place.checkNames(p.lan, env), place.probe(target, p.lan, p.port), place.within(services().tls.preflight(fqdn).catch(() => null), DNS_MS, null)]);
     const v = { domain: fqdn, gateway: place.nameOf(target), lan: p.lan, port: p.port, how: { t: `assistant.plan.host.${TLS_PORTS.includes(p.port) ? 'https' : 'http'}` } };
-    const t = texts('host_create', v, { warnings: [readable(fqdn), !known && ['host_net_unknown', v], port === false && ['host_port_silent', v], port === null && ['host_port_unknown', v], dns && !dns.ok && ['host_dns', v]] });
+    const t = texts('host_create', v, { warnings: [readable(fqdn), !own.known && ['host_own_unknown', v], port === false && ['host_port_silent', v], port === null && ['host_port_unknown', v], dns && !dns.ok && ['host_dns', v]] });
     if (dns && dns.code === 'not_public') t.note = make('assistant.plan.act.host_create.note_local');
     return { key: `host:${fqdn}`, texts: t };
   },
@@ -147,8 +147,8 @@ module.exports = [{
   async apply(p, env) {
     let host = null;
     await services().hosts.create(p.zone, input(p), {
-      // the DNS check of create() took a while
-      beforeWrite: () => { check(p, env); },
+      // the DNS check of create() took a while: the plan, the switches, the person, the domain, its gateway, the name, the licence
+      beforeWrite: () => { env.still(); check(p, env); },
       onCreated: (id) => { host = id; env.note({ host: id }); },
       plain: true,
     });

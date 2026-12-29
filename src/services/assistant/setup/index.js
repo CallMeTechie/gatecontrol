@@ -31,7 +31,6 @@ const TEMPLATES = Object.freeze({ server_web: { remote: false }, server_web_remo
 const ACTION = ACTIONS.get('host_create');
 // what programs on a server listen on most; asked for only when a person presses the button
 const PORTS = Object.freeze([80, 443, 3000, 5000, 8000, 8080, 8443, 9000]);
-const LOOKS_PER_MINUTE = 6;
 const FIELDS = Object.freeze(['domain', 'address', 'port', 'access', 'name']);
 const NAME_MAX = 60;
 
@@ -150,7 +149,7 @@ function whereOf(values, env) {
 }
 
 const ROOM = ['too_many', 'too_many_all'];
-const AT = { host_net: 'address', host_own: 'address' };
+const AT = { host_net: 'address', host_net_missing: 'address', host_own: 'address' };
 /** An error of the plan as the card says it: what is wrong, what holds, what helps. */
 function told(e) {
   if (e instanceof SetupError) return e;
@@ -202,6 +201,8 @@ function plan(runId, body, who) {
       const name = text.clean(v.name, NAME_MAX);
       if (port < 1 || port > 65535) throw field('port', 'port');
       const at = whereOf(v, env);
+      // making a plan looks at one port as well
+      if (!place.mayLook(who.userId)) throw new SetupError('rate_limit');
       const step = await propose.build(ACTION, { zone: at.zone, sub: at.sub, lan: at.lan, port }, env);
       // that took a while: still wanted, still the same card?
       const { row, data, setup } = workable(who, runId, policy.admin(who.userId));
@@ -217,20 +218,16 @@ function plan(runId, body, who) {
   });
 }
 
-const looks = new Map(); // user id → times of the last minute
 /** „Nachsehen, was antwortet“: the common ports of one address, through the gateway of its domain. */
 function ports(runId, body, who) {
   return alone(`ports:${who.userId}`, async () => {
     workable(who, runId, policy.admin(who.userId));
     if (!body || typeof body !== 'object') throw new SetupError('invalid');
     const v = values({ domain: body.domain, address: body.address });
-    const now = Date.now();
-    const recent = (looks.get(who.userId) || []).filter((t) => now - t < 60000);
-    if (recent.length >= LOOKS_PER_MINUTE) throw new SetupError('rate_limit');
     try {
       const env = envOf(who);
       const at = whereOf(v, env);
-      looks.set(who.userId, [...recent, now]);
+      if (!place.mayLook(who.userId)) throw new SetupError('rate_limit');
       await place.checkNames(at.lan, env);
       const list = [...PORTS];
       const open = [];
@@ -250,4 +247,4 @@ function cancel(runId, who) {
   save(row, data);
 }
 
-module.exports = { NAME, ACCEPTED, PORTS, SetupError, tool, open, forHistory, latest, view, plan, ports, cancel, _resetForTest: () => { looks.clear(); working.clear(); } };
+module.exports = { NAME, ACCEPTED, PORTS, SetupError, tool, open, forHistory, latest, view, plan, ports, cancel, _resetForTest: () => { place._resetForTest(); working.clear(); } };

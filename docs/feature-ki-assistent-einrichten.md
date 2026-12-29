@@ -97,9 +97,9 @@ Basis `/api/v1/assistant/runs/:id/setup`. **Nur angemeldete Administrator-Sitzun
 | 409 | `closed` | abgebrochen, oder aus dem Plan gilt oder läuft schon etwas |
 | 409 | `stopped`, `area_off` | Not-Aus, Bereich oder Assistent aus |
 | 409 | `room` | zu viele offene Pläne |
-| 429 | `rate_limit` | zu oft nachgesehen (6-mal je Minute und Person, immer nur eine Prüfung zugleich) |
+| 429 | `rate_limit` | zu oft nachgesehen: 6-mal je Minute und Person, `POST /ports` und `POST /plan` zusammen, auch „Als neuen Plan vorlegen“ (dort `too_soon`). Danach wird kein Port mehr gefragt, und die Antwort ist immer dieselbe |
 
-`reason` bei `not_ready`: `host_domain_missing` (Domain fehlt in GateControl), `host_zone_no_gateway`, `host_zone_peer` (Domain zeigt auf ein VPN-Gerät statt auf ein Gateway), `host_net` (Adresse nicht im Heimnetz des Gateways),
+`reason` bei `not_ready`: `host_domain_missing` (Domain fehlt in GateControl), `host_zone_no_gateway`, `host_zone_peer` (Domain zeigt auf ein VPN-Gerät statt auf ein Gateway), `host_net` (Adresse nicht im Heimnetz des Gateways), `host_net_missing` (Gateway hat sein Netz noch nicht gemeldet),
 `host_own` (Adresse gehört GateControl oder einem Gateway), `host_name_own` (Name gehört GateControl selbst), `host_exists`, `host_unverified`, `host_refused`, `host_limit` (Lizenz), `service`.
 
 ## Aktion `host_create`
@@ -118,13 +118,13 @@ Basis `/api/v1/assistant/runs/:id/setup`. **Nur angemeldete Administrator-Sitzun
 
 - Domain in GateControl eingetragen, mit einem Gateway oder Gateway-Verbund; der Name frei und erlaubt. Dieselbe Prüfung wie beim Klick im Portal (`hosts.checkCreate`).
 - Lizenz: `http_routes`, `gateway_http_targets`, bei einem Verbund `gateway_pool_failover` (`routeLicense.mayCreateHost`). `hosts.create` prüft keine.
-- Ziel ist eine IPv4-Adresse **im Heimnetz des Gateways dieser Domain** (`telemetry.lan_subnets`; bei einem Verbund in dem jedes Gateways, das eines meldet). Meldet keines ein Netz, geht nur eine private Adresse, und der Plan sagt, dass das Netz nicht geprüft werden konnte.
+- Ziel ist eine IPv4-Adresse **im Heimnetz des Gateways dieser Domain** (`telemetry.lan_subnets`; bei einem Verbund in dem jedes Gateways, das eines meldet). Meldet keines ein Netz, wird nichts vorgelegt und nichts geprüft (`host_net_missing`). Das innere Docker-Netz `172.17.0.0/16` zählt nur, wenn das Gateway es als sein Hauptnetz meldet.
 - Nie GateControl selbst (eigene Schnittstellen, eigene Namen aufgelöst, öffentliche Adresse), nie ein Gateway oder eine seiner Zusatzadressen, nie das VPN-Netz, Loopback, Link-Local, Multicast, Netz- oder Rundrufadresse.
-- Grenze: Kennt GateControl seine eigene Adresse im Heimnetz nicht (Container mit eigenem Netz, kein Name führt dorthin oder die Namensauflösung antwortet nicht in 3 Sekunden), kann es sie auch nicht ablehnen.
-- Direkt vor dem Schreiben, ohne Warten dazwischen, noch einmal: Name frei, Gateway der Domain gleich, Lizenz (`beforeWrite`).
+- Kann GateControl seine eigene Adresse im Heimnetz nicht feststellen (eigenes Container-Netz, oder die Namensauflösung antwortet nicht in 3 Sekunden), steht das als Hinweis `host_own_unknown` im Plan.
+- Direkt vor dem Schreiben, ohne Warten dazwischen, noch einmal alles (`beforeWrite`, `env.still()`): Plan läuft noch, Not-Aus, Bereich, Assistent, Rolle, „Anhalten“, Domain und ihr Gateway wie im Plan, Name frei, Lizenz. Bei einer Abweichung wird nichts geschrieben.
 
 **Hinweise im Plan** (halten nichts auf): `host_port_silent` (auf dem Port antwortet nichts), `host_port_unknown` (Gateway ließ sich nicht fragen), `host_dns` (DNS-Eintrag zeigt nicht hierher; dann wird kein Zertifikat angefordert),
-`host_net_unknown`, `readable_name`. Öffentliche Namen stehen danach dauerhaft in Zertifikatslisten; das sagt der Hinweistext.
+`host_own_unknown`, `readable_name`. Öffentliche Namen stehen danach dauerhaft in Zertifikatslisten; das sagt der Hinweistext.
 
 **Ports mit Verschlüsselung:** Zu 443, 8443, 8006, 9443 und 5001 spricht GateControl HTTPS, sonst HTTP. Der Plan nennt es.
 
@@ -147,7 +147,7 @@ Gelten für jeden Plan, alte Oberflächen kommen damit zurecht:
 | `steps[].link` | `https://…` der angelegten Webadresse, sobald der Schritt bestätigt ist, sonst `null` |
 
 `POST /assistant/plans/:id/recheck` („Erneut prüfen“): wiederholt nur die Nachprüfung der offenen Schritte und schreibt das Ergebnis an den Schritt. Ist eine Ausstellung wegen des DNS-Eintrags angehalten und stimmt er jetzt, wird das Zertifikat angefordert. 200 `{ plan }`.
-409 `closed`, wenn nichts offen ist oder die Stelle inzwischen geändert wurde, 409 `stopped` beim Not-Aus, 429 `too_soon` öfter als alle 10 Sekunden. Der Zustand des Plans ändert sich nicht.
+409 `closed`, wenn nichts offen ist oder die Stelle inzwischen geändert wurde, 409 `stopped` beim Not-Aus, 409 `area_off`, wenn der Bereich oder der Assistent aus ist, 429 `too_soon` öfter als alle 10 Sekunden. Der Zustand des Plans ändert sich nicht.
 
 Mitteilungen nennen wie bisher weder Namen noch Domain. Im Protokoll stehen die Schritte wie bei jeder Aktion; die KI bekommt Einträge des Assistenten nicht zu lesen.
 

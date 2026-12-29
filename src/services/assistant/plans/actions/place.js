@@ -10,11 +10,13 @@ const net = require('node:net');
 const ipaddr = require('ipaddr.js');
 const config = require('../../../../../config/default');
 const { getDb } = require('../../../../db/connection');
-const { isPrivateIpv4 } = require('../../../../utils/validate');
 const { PlanError } = require('../errors');
 const hosts = require('./hosts');
 
 const LOOK_MS = 3000; // for the addresses behind GateControl's own names
+const LOOKS_PER_MINUTE = 6;
+// what Docker calls its inner network everywhere: there the gateway meets itself, not the home
+const DOCKER = Object.freeze({ bridge: ipaddr.IPv4.parseCIDR('172.17.0.0/16'), all: ipaddr.IPv4.parseCIDR('172.16.0.0/12') });
 
 const json = (s) => { try { return JSON.parse(s || '{}') || {}; } catch { return {}; } };
 const plain = (v) => (typeof v === 'string' && net.isIPv4(v.trim()) ? v.trim() : null);
@@ -37,7 +39,7 @@ function netsOf(tel) {
   const out = [];
   for (const x of (Array.isArray(tel.lan_subnets) ? tel.lan_subnets : []).slice(0, 16)) {
     const c = x && typeof x === 'object' ? x.cidr : x;
-    try { const [a, bits] = ipaddr.IPv4.parseCIDR(String(c).trim()); if (bits >= 8) out.push([a, bits]); } catch { /* no IPv4 network */ }
+    try { const [a, bits] = ipaddr.IPv4.parseCIDR(String(c).trim()); if (bits >= 8 && (!(a.match(DOCKER.bridge) && bits >= 16) || (x && x.primary === true))) out.push([a, bits]); } catch { /* no IPv4 network */ }
   }
   return out;
 }
@@ -70,15 +72,15 @@ function ownAddresses(env) {
   return out;
 }
 
-/** Synchronous part. target: the zone's; ip: a checked IPv4 address. → { known }: did a gateway report its network? Throws PlanError. */
+/** Synchronous part. target: the zone's; ip: a checked IPv4 address. Throws PlanError: a gateway that has not reported its network leads nowhere yet. */
 function check(target, ip, env) {
   if (ipaddr.IPv4.parse(ip).match(ipaddr.IPv4.parseCIDR(config.wireguard.subnet)) || ownAddresses(env).has(ip) || gatewayAddresses().has(ip)) throw new PlanError('host_own', { lan: ip });
   const wrong = () => new PlanError('host_net', { lan: ip, gateway: nameOf(target) });
   const range = ipaddr.IPv4.parse(ip).range();
   if (['unspecified', 'broadcast', 'multicast', 'linkLocal', 'loopback'].includes(range)) throw wrong();
   const reported = gatewaysOf(target).map((g) => netsOf(g.tel)).filter((l) => l.length);
-  if (reported.length ? !reported.every((l) => l.some((n) => inside(ip, n))) : !isPrivateIpv4(ip)) throw wrong();
-  return { known: reported.length > 0 };
+  if (!reported.length) throw new PlanError('host_net_missing', { gateway: nameOf(target) });
+  if (!reported.every((l) => l.some((n) => inside(ip, n)))) throw wrong();
 }
 
 function within(promise, ms, late) {
@@ -86,13 +88,33 @@ function within(promise, ms, late) {
   return Promise.race([promise, new Promise((r) => { timer = setTimeout(() => r(late), ms); })]).finally(() => clearTimeout(timer));
 }
 
-/** The names GateControl is reached under may lead to an address in the same home network. */
+/** In a container with a network of its own GateControl sees only addresses of Docker, never the one it has at home. */
+function boxed() {
+  const vpn = ipaddr.IPv4.parseCIDR(config.wireguard.subnet);
+  const mine = Object.values(os.networkInterfaces()).flat().filter((i) => i && !i.internal && net.isIPv4(i.address)).map((i) => ipaddr.IPv4.parse(i.address)).filter((a) => !a.match(vpn));
+  return mine.every((a) => a.match(DOCKER.all));
+}
+
+/** The names GateControl is reached under may lead to an address in the same home network. → { known }: could it tell its own address there? */
 async function checkNames(ip, env) {
   const domains = require('../../../domains');
-  const look = async (name) => { try { return (await domains.resolveHost(name)).v4.includes(ip); } catch { return false; } };
+  // null: nobody could say
+  const look = async (name) => { try { return (await domains.resolveHost(name)).v4.includes(ip); } catch { return null; } };
   const names = hosts.own(env).filter((h) => !net.isIP(h) && h.includes('.'));
-  const all = Promise.all([...names.map(look), domains.getServerPublicIps().then((r) => r.v4 === ip, () => false)]);
-  if ((await within(all, LOOK_MS, [])).some(Boolean)) throw new PlanError('host_own', { lan: ip });
+  const all = Promise.all([...names.map(look), domains.getServerPublicIps().then((r) => r.v4 === ip, () => null)]);
+  const said = await within(all, LOOK_MS, [null]);
+  if (said.includes(true)) throw new PlanError('host_own', { lan: ip });
+  return { known: !said.includes(null) && !boxed() };
+}
+
+const looks = new Map(); // user id → times of the last minute
+/** Ports are only looked at so often for one person, whatever the way: the button, a new plan, the same one again. → may it? */
+function mayLook(userId, now = Date.now()) {
+  for (const [id, l] of looks) if (l.every((t) => now - t >= 60000)) looks.delete(id);
+  const recent = (looks.get(userId) || []).filter((t) => now - t < 60000);
+  if (recent.length >= LOOKS_PER_MINUTE) return false;
+  looks.set(userId, [...recent, now]);
+  return true;
 }
 
 /** Does something answer there, asked through the gateway? true | false | null (nobody could say) */
@@ -104,4 +126,4 @@ async function probe(target, ip, port) {
   return r && r.probed_target ? !!r.probe_result : null;
 }
 
-module.exports = { gatewaysOf, nameOf, check, checkNames, probe, within };
+module.exports = { gatewaysOf, nameOf, check, checkNames, probe, within, mayLook, _resetForTest: () => looks.clear() };

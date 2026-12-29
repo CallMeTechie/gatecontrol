@@ -5,6 +5,7 @@
 process.env.GC_DEFAULT_LANGUAGE = 'de';
 const { describe, it, before, after, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
+const os = require('node:os');
 const { world } = require('./helpers/plans');
 
 const ASK = 'Mein neuer Debian-Server steht im Heimnetz unter 192.0.2.40. Er soll unter app.example.com erreichbar sein und über den Fernzugriff.';
@@ -15,17 +16,24 @@ let caddy;
 let answering; // ports that answer
 let probes;
 let setups;
+let g2;
 
 before(async () => {
   w = await world();
   setups = require('../src/services/assistant/setup');
   w.gateways.probeGatewayTarget = async (id, host, port) => { probes.push([id, host, port]); return { probed_target: { host, port }, probe_result: answering.includes(port) }; };
+  // the machine of the tests is none of GateControl's: its own addresses are made up as well
+  w.nics = os.networkInterfaces;
+  w.domains = require('../src/services/domains');
+  w.resolve = w.domains.resolveHost;
+  license({});
+  g2 = (await w.gateways.createGateway({ name: 'Zweites' })).peer.id;
   caddy = require('../src/services/caddyConfig');
   w.syncs = 0;
   caddy.syncToCaddy = async () => { w.syncs += 1; if (w.hold) await w.hold(); if (w.syncFails) throw new Error('Caddy said no'); };
   caddy.caddyApi = async () => (w.live === undefined ? JSON.parse(JSON.stringify(caddy.buildCaddyConfig())) : w.live);
 });
-after(() => w.close());
+after(() => { os.networkInterfaces = w.nics; w.close(); });
 beforeEach(async () => {
   w.fresh();
   setups._resetForTest();
@@ -33,6 +41,8 @@ beforeEach(async () => {
   answering = [8080];
   w.syncFails = false;
   w.live = undefined;
+  os.networkInterfaces = () => ({ eth0: [{ family: 'IPv4', address: '203.0.113.5', internal: false }] });
+  w.domains.resolveHost = async () => ({ v4: [], v6: [] });
   w.db.prepare("DELETE FROM routes WHERE domain <> 'fotos.example.com'").run();
   w.db.prepare('DELETE FROM service_bundles').run();
   w.db.prepare('DELETE FROM domains').run();
@@ -184,6 +194,43 @@ describe('from the card to the address', () => {
     assert.equal(w.store.inState('open').length, 1);
   });
 
+  it('„Noch einmal versuchen“ at the same moment takes nothing back from the card', async () => {
+    const failed = async () => {
+      const run = await open();
+      w.db.prepare("UPDATE assistant_runs SET state = 'failed', error_code = 'timeout' WHERE id = ?").run(run.id);
+      return run;
+    };
+    const settings = require('../src/services/assistant/settings');
+    const was = settings.choice;
+    const during = async (run, fn) => {
+      let go;
+      let there;
+      const waits = new Promise((r) => { there = r; });
+      settings.choice = async (...a) => { settings.choice = was; there(); await new Promise((r) => { go = r; }); return was(...a); };
+      w.stub.script('anthropic', { text: 'Fertig.' });
+      const again = w.me.post(`${w.A}/runs/${run.id}/retry`).then((r) => r);
+      await waits;
+      await fn();
+      go();
+      const r = await again;
+      assert.equal(r.status, 202);
+      await w.settled(r.body.run.id);
+      return r.body.run.id;
+    };
+    try {
+      const run = await failed();
+      let planId;
+      const next = await during(run, async () => { planId = (await submit(run).expect(201)).body.planId; });
+      const c = await card(run);
+      assert.deepEqual([c.state, c.planId, c.values.port], ['planned', planId, '8080']);
+      assert.equal((await w.me.get(`${w.A}/runs/${run.id}`)).body.run.retriedBy, next);
+      const gone = await failed();
+      await during(gone, () => w.me.post(`${url(gone)}/cancel`).expect(200));
+      const d = await card(gone);
+      assert.deepEqual([d.state, d.values.domain, d.values.address], ['canceled', '', '']);
+    } finally { settings.choice = was; }
+  });
+
   it('canceling forgets what was typed', async () => {
     const run = await open();
     const c = (await w.me.post(`${url(run)}/cancel`).expect(200)).body.setup;
@@ -226,8 +273,6 @@ describe('what is refused before anything is made', () => {
   });
 
   it('places it must not lead to', async () => {
-    const own = require('node:os').networkInterfaces();
-    require('../src/services/egressRoutes');
     const list = [['198.51.100.7', 'host_net'], ['192.0.2.0', 'host_net'], ['192.0.2.255', 'host_net'], ['127.0.0.1', null], ['169.254.1.1', 'host_net'], ['224.0.0.1', 'host_net'], ['10.8.0.5', 'host_own'], ['192.0.2.2', 'host_own']];
     for (const [address, reason] of list) {
       const e = await refusedWith({ address });
@@ -236,8 +281,8 @@ describe('what is refused before anything is made', () => {
       assert.equal(e.field, 'address');
       assert.ok(e.holds === 'Es wurde nichts angelegt.' && e.helps && !e.helps.startsWith('assistant.'));
     }
-    const mine = Object.values(own).flat().find((i) => i.family === 'IPv4' && !i.internal);
-    if (mine) assert.equal((await refusedWith({ address: mine.address })).reason, 'host_own');
+    os.networkInterfaces = () => ({ eth0: [{ family: 'IPv4', address: '192.0.2.44', internal: false }] });
+    assert.equal((await refusedWith({ address: '192.0.2.44' })).reason, 'host_own');
     // a name of GateControl leads into the same home network
     const domains = require('../src/services/domains');
     const was = domains.resolveHost;
@@ -279,11 +324,33 @@ describe('what is refused before anything is made', () => {
     w.db.prepare('DELETE FROM gateway_pools').run();
   });
 
-  it('a gateway that has not reported its network: private addresses only, and the plan says so', async () => {
+  it('a gateway that has not reported its network: nothing is laid out or looked at until it has', async () => {
     w.telemetry();
-    assert.equal((await refusedWith({ address: '203.0.113.9' })).reason, 'host_net');
-    const { plan: p } = await make({ address: '192.168.77.40' });
-    assert.deepEqual(p.steps[0].warnings.map((x) => x.code), ['host_net_unknown']);
+    for (const address of ['203.0.113.9', '192.168.77.40', '172.17.0.1']) {
+      const e = await refusedWith({ address });
+      assert.deepEqual([e.reason, e.field], ['host_net_missing', 'address'], address);
+      assert.match(e.error, /^Zuhause hat sein Heimnetz noch nicht gemeldet\.$/);
+      assert.ok(e.helps && !e.helps.startsWith('assistant.'));
+    }
+    assert.equal(probes.length, 0);
+  });
+
+  it('the inner network of Docker on the gateway is no home network, unless it is the only one there', async () => {
+    const nets = (primary) => w.telemetry({ lan_ip: '192.0.2.2', lan_subnets: [{ cidr: '192.0.2.0/24', primary: !primary }, { cidr: '172.17.0.0/16', primary }] });
+    nets(false);
+    assert.equal((await refusedWith({ address: '172.17.0.1' })).reason, 'host_net');
+    nets(true);
+    await make({ address: '172.17.0.9' });
+  });
+
+  it('GateControl does not know its own address: the plan says so', async () => {
+    const codes = async () => { const { plan: p } = await make(); return p.steps[0].warnings.map((x) => x.code); };
+    assert.deepEqual(await codes(), []);
+    w.domains.resolveHost = async () => { throw new Error('resolver_unreachable'); };
+    assert.deepEqual(await codes(), ['host_own_unknown']);
+    w.domains.resolveHost = async () => ({ v4: [], v6: [] });
+    os.networkInterfaces = () => ({ lo: [{ family: 'IPv4', address: '127.0.0.1', internal: true }], eth0: [{ family: 'IPv4', address: '172.18.0.4', internal: false }], wg0: [{ family: 'IPv4', address: '10.8.0.1', internal: false }] });
+    assert.deepEqual(await codes(), ['host_own_unknown'], 'in a container with a network of its own');
   });
 
   it('switched off or stopped: the card says why, open plans end', async () => {
@@ -301,6 +368,25 @@ describe('what is refused before anything is made', () => {
 });
 
 describe('looking at the common ports', () => {
+  it('making plans is no way around the limit: counted together, the same answer whatever is open', async () => {
+    const run = await open();
+    answering = [22];
+    const got = [];
+    for (let i = 0; i < 12; i++) { const r = await submit(run, { port: String(i % 2 ? 22 : 23) }); got.push(r.status); if (r.status === 429) got.push(JSON.stringify(r.body)); }
+    assert.deepEqual(got.filter((x) => x === 201).length, 6);
+    assert.equal(new Set(got.filter((x) => typeof x === 'string')).size, 1);
+    assert.equal(probes.length, 6, 'nothing is asked beyond it');
+    assert.equal((await w.me.post(`${url(run)}/ports`, { domain: good.domain, address: good.address }).expect(429)).body.code, 'rate_limit');
+    const p = await w.plan((await card(run)).planId);
+    await w.me.post(`${w.P}/${p.id}/reject`).expect(200);
+    assert.equal((await w.me.post(`${w.P}/${p.id}/renew`).expect(429)).body.code, 'too_soon', 'nor is laying it out again');
+    assert.equal(probes.length, 6);
+    // what is wrong before anything is asked costs nothing
+    setups._resetForTest();
+    for (let i = 0; i < 9; i++) await submit(run, { address: '198.51.100.1' }).expect(422);
+    await submit(run).expect(201);
+  });
+
   it('only when asked, through the gateway of the domain, eight ports, six times a minute', async () => {
     const run = await open();
     assert.equal(probes.length, 0);
@@ -347,6 +433,80 @@ describe('when it does not go smoothly', () => {
       const again = (await w.me.post(`${w.P}/${p.id}/recheck`).expect(200)).body.plan;
       assert.deepEqual([retried, again.steps[0].confirmed], [1, true]);
     } finally { Object.assign(tls, was); }
+  });
+
+  it('checked again only while the area and the assistant are on: no certificate is asked for otherwise', async () => {
+    const tls = require('../src/services/tlsGuard');
+    const was = { preflight: tls.preflight, retryHost: tls.retryHost, guardHost: tls.guardHost };
+    const paused = "INSERT INTO tls_status (host, state, last_error_code) VALUES ('app.example.com', 'paused', 'preflight:a_mismatch') ON CONFLICT(host) DO UPDATE SET state = 'paused'";
+    tls.preflight = async () => ({ ok: false, code: 'a_mismatch' });
+    tls.guardHost = async () => { w.db.prepare(paused).run(); return { state: 'paused' }; };
+    let retried = 0;
+    tls.retryHost = async () => { retried += 1; };
+    try {
+      const { plan: p } = await make();
+      assert.equal((await approve(p)).can.recheck, true);
+      await w.areas({ hosts: 'off' });
+      assert.equal((await w.plan(p.id)).can.recheck, false);
+      assert.equal((await w.me.post(`${w.P}/${p.id}/recheck`).expect(409)).body.code, 'area_off');
+      await w.areas({ hosts: 'ask' });
+      await w.me.put(`${w.A}/settings`, { enabled: false }).expect(200);
+      assert.equal((await w.me.post(`${w.P}/${p.id}/recheck`).expect(409)).body.code, 'area_off');
+      await w.me.put(`${w.A}/settings`, { enabled: true }).expect(200);
+      assert.equal(retried, 0);
+      await w.me.post(`${w.P}/${p.id}/recheck`).expect(200);
+      assert.equal(retried, 1);
+    } finally { Object.assign(tls, was); await w.me.put(`${w.A}/settings`, { enabled: true }); }
+  });
+
+  it('what changes while the DNS entry is looked up counts: nothing is written any more', async () => {
+    const tls = require('../src/services/tlsGuard');
+    const was = tls.guardHost;
+    const S = require('../src/services/assistant/plans/settings');
+    const cases = [
+      ['emergency stop', () => w.me.post(`${w.P}/stop-all`).expect(200), 'canceled', 'stopped', 'skipped'],
+      ['area off', () => w.areas({ hosts: 'off' }), 'canceled', 'area_off', 'skipped'],
+      ['assistant off', () => w.me.put(`${w.A}/settings`, { enabled: false }).expect(200), 'canceled', 'disabled', 'skipped'],
+      ['no administrator any more', () => w.db.prepare("UPDATE users SET role = 'user' WHERE id = ?").run(w.adminId), 'canceled', 'approver', 'skipped'],
+      ['„Anhalten“', (p) => w.me.post(`${w.P}/${p.id}/stop`).expect(200), 'done', 'partly', 'waiting'],
+      ['another gateway', () => {
+        w.db.prepare('UPDATE gateway_meta SET alive = 1, last_health = ? WHERE peer_id = ?').run(JSON.stringify({ telemetry: { lan_ip: '192.0.2.3', lan_subnets: [{ cidr: '192.0.2.0/24' }] } }), g2);
+        w.db.prepare('UPDATE domains SET gateway_peer_id = ? WHERE id = ?').run(g2, zone);
+      }, 'failed', 'changed', 'failed'],
+      ['a restored backup, the number is another domain now', () => { const done = w.plans.beforeRestore(); w.db.prepare("UPDATE domains SET domain = 'andere.example.net' WHERE id = ?").run(zone); done(); }, 'canceled', 'restored', 'attention'],
+    ];
+    try {
+      for (const [name, change, state, code, step] of cases) {
+        w.assistant._resetForTest();
+        setups._resetForTest();
+        S.setStopped(null);
+        w.db.prepare("UPDATE users SET role = 'admin' WHERE id = ?").run(w.adminId);
+        w.db.prepare("UPDATE domains SET domain = 'example.com', gateway_peer_id = ? WHERE id = ?").run(w.gateway, zone);
+        await w.me.put(`${w.A}/settings`, { enabled: true, provider: 'anthropic', model: 'model-b' }).expect(200);
+        await w.areas({ hosts: 'ask' });
+        const { plan: p } = await make();
+        let looked;
+        const over = new Promise((r) => { looked = r; });
+        tls.guardHost = async () => { tls.guardHost = was; await change(p); setTimeout(looked, 60); return { state: 'pending' }; };
+        await w.me.post(`${w.P}/${p.id}/confirm`, { digest: p.digest, for: 'approve' }).expect(200);
+        await w.approve(p, 1, w.me, { confirmation: { password: PASSWORD } }).expect(202);
+        await over;
+        const q = w.store.plan(p.id);
+        assert.deepEqual([w.db.prepare('SELECT COUNT(*) AS n FROM service_bundles').get().n, q.state, q.result_code, w.store.steps(p.id)[0].state], [0, state, code, step], name);
+      }
+    } finally {
+      tls.guardHost = was;
+      w.db.prepare("UPDATE users SET role = 'admin' WHERE id = ?").run(w.adminId);
+      await w.me.put(`${w.A}/settings`, { enabled: true }).expect(200);
+    }
+  });
+
+  it('the last step of the day is no reason to stop itself', async () => {
+    await w.me.put(`${w.P}/settings`, { perDay: 1 }).expect(200);
+    try {
+      const { plan: p } = await make();
+      assert.equal((await approve(p)).steps[0].state, 'ok');
+    } finally { await w.me.put(`${w.P}/settings`, { perDay: 10 }).expect(200); }
   });
 
   it('checked too often, or while everything is stopped', async () => {

@@ -176,6 +176,18 @@ module.exports = (ctx) => {
         step('setup: a hostile name of a gateway stays a value', await page.evaluate(() => !window.__hacked && !document.querySelector('#as-log img') && [...document.querySelectorAll('#as-log .apl .apl-v')].some((v) => /onerror/.test(v.textContent))));
         await world({ gatewayName: 'Zuhause' });
 
+        // ── A slow server: the button waits from the moment the card can be seen ──
+        const slow = async (r) => { await new Promise((q) => { setTimeout(q, 1200); }); await r.continue(); };
+        await page.route('**/setup', slow);
+        await page.reload();
+        await page.click('#as-new').catch(() => {});
+        await world({ turns: [{ calls: [CARD] }, { text: 'Bitte ansehen.' }] });
+        await page.fill('#as-q', ASK);
+        await page.press('#as-q', 'Enter');
+        const locked = await page.waitForFunction((f) => { const b = document.querySelector(f + '[data-k="submit"]'); return b && { off: b.disabled }; }, F, { timeout: 15000 }).then((h) => h.jsonValue());
+        await page.unroute('**/setup', slow);
+        step('setup: a card that comes late waits as well', locked.off === true && await ready(page, F + '[data-k="submit"]'));
+
         // ── The emergency stop ──
         await page.click('#as-new');
         await ask(page);

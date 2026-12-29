@@ -43,6 +43,8 @@ const sameLogin = (p, who) => { const h = store.sessionHash(who && who.sid); ret
 const asks = (p, steps, who) => !sameLogin(p, who) || steps.some((s) => (ACTIONS.get(s.action) || {}).confirm === 'always');
 /** Done, not confirmed yet, and there is a way to look once more. */
 const rechecks = (s) => s.state === 'ok' && s.left != null && !!s.result && !!s.result.open && !!(ACTIONS.get(s.action) || {}).recheck;
+/** Is what a step belongs to still switched on? Checking again may ask for a certificate. */
+const areaOn = (s) => policy.assistantOn() && settings.get().areas[s.area] === 'ask';
 /** The address a confirmed step made, null without one. */
 function linkOf(s) {
   const a = ACTIONS.get(s.action);
@@ -97,7 +99,7 @@ function view(p, who, lang) {
     approvedUpTo: p.approved_upto, stopRequested: !!p.stop_requested, needsConfirm: asks(p, steps, who), confirm: { approve: asks(p, steps, who), undo: !sameLogin(p, who) },
     can: { approve, reject: open, stop: p.state === 'running' && p.phase === 'apply' && !p.stop_requested, undo: !open && p.state !== 'running' && steps.some(runner.canUndo),
       renew: !open && p.state !== 'running' && p.renewed_as == null && !approvable(p, steps).length && steps.some(renewable),
-      recheck: p.state !== 'running' && !settings.stopped() && steps.some(rechecks) },
+      recheck: p.state !== 'running' && !settings.stopped() && steps.some((s) => rechecks(s) && areaOn(s)) },
     result: resultView(p, steps, lang), replacedBy: p.replaced_by || null, renewedFrom: p.renewed_from || null, renewedAs: p.renewed_as || null, conversationId: conversation ? p.conversation_id : null, lastSeq: store.lastSeq(p.id),
     steps: steps.map((s) => ({
       n: s.n, action: s.action, area: s.area, risk: s.risk, reversible: s.reversible, title: text.render(s.texts.title, lang), before: text.render(s.texts.before, lang), after: text.render(s.texts.after, lang), note: text.render(s.texts.note, lang),
@@ -261,6 +263,7 @@ async function recheck(id, who) {
     if (settings.stopped()) throw new PlanApiError('stopped');
     const list = store.steps(id).filter(rechecks);
     if (p.state === 'running' || !list.length || runner.changedSince(list)) throw closed(p);
+    if (!list.every(areaOn)) throw new PlanApiError('area_off');
     return list;
   };
   const list = may();
@@ -294,6 +297,8 @@ async function renew(id, who, { replace = false } = {}) {
     try { propose.checkRoom(actor.id, (x) => !beside.some((y) => y.id === x.id)); } catch (e) { throw new PlanApiError('not_possible', { n: null, reason: e.code, message: { k: `assistant.plan.err.${e.code}`, p: {} } }); }
   };
   check();
+  // its preliminary check looks at a port in the home network
+  if (store.steps(id).filter(renewable).some((s) => (ACTIONS.get(s.action) || {}).card) && !require('./actions/place').mayLook(actor.id)) throw new PlanApiError('too_soon');
   const steps = [];
   for (const s of store.steps(id).filter(renewable)) {
     const action = ACTIONS.get(s.action);

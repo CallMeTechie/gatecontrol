@@ -181,6 +181,7 @@
   }
   function formNode(u, m) {
     const s = u.setup;
+    if (!m.armed) m.armed = Date.now(); // from the moment it can be seen, however long the server took
     return el('section', { class: 'apl asu', 'data-setup': u.id, 'data-state': u.edit ? 'edit' : 'open', 'aria-busy': u.busy ? 'true' : null, 'aria-label': t('assistant.ui.setup.title'), tabindex: '-1' }, [
       el('div', { class: 'apl-head' }, [el('b', { text: t('assistant.ui.setup.title') }), P.chip(t(u.edit ? 'assistant.ui.setup.state_edit' : 'assistant.ui.setup.state_open'), 'warn')]),
       el('div', { class: 'apl-foot asu-b' }, [
@@ -247,7 +248,7 @@
 
   /** Shows the card of a run in `host`. opts: around(draw), onPlan(setup, planId) once it led to a plan, rest: what is left to do after the plan, for below it. */
   function mount(host, id, opts) {
-    const m = { host, id, opts: opts || {}, n: ++count, armed: Date.now(), seen: false, focus: null };
+    const m = { host, id, opts: opts || {}, n: ++count, armed: 0, seen: false, focus: null };
     mounts.add(m);
     fill(m);
   }

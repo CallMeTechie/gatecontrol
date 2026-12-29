@@ -211,8 +211,10 @@ async function retry(userId, id, { sid, lang, host }) {
   let context = data.context ? { page: data.context.page, ...(data.context.id != null ? { id: data.context.id } : {}) } : null;
   try { targets.context(context); } catch { context = null; } // the gateway is gone meanwhile
   const r = await ask({ userId, sid, lang, host, question: data.original.slice(0, QUESTION_MAX), conversationId: row.conversation_id, context, retryOf: id, observed: data.observation, earlier: earlierOf(data, row.provider) });
-  data.retriedBy = r.runId;
-  store.saveRun(id, fieldsOf(row), data);
+  // read again: starting took a while, and its card may have been used or canceled meanwhile
+  const now = store.run(userId, id);
+  const kept = now && store.open(now.data_encrypted);
+  if (kept) { kept.retriedBy = r.runId; store.saveRun(id, fieldsOf(now), kept); }
   return r;
 }
 

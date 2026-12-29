@@ -13,7 +13,8 @@
 //
 //   Optional: mark(params) what the step changes, for taking back; recheck(params, applied, env) the check once more; link(params)
 //   card: only from a card a person filled in (assistant/setup/), never from the model; confirm: 'always' „Bist du es?“ in every login;
-//   notes: apply() notes what it makes at once (env.note) — without a note it has made nothing
+//   notes: apply() notes what it makes at once (env.note) — without a note it has made nothing. An action that waits before it writes calls
+//   env.still() right before: may it still, is the place as in the plan? It throws, nothing is written then
 //
 //   env: { hosts, now, planId, n, label } — label: "KI-Assistent, freigegeben von …" for the entries of the services
 

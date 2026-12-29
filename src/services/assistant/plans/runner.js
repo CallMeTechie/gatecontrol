@@ -45,13 +45,14 @@ function read(action, params) { try { return JSON.parse(JSON.stringify(action.re
 const markOf = (action, params) => (action.mark ? read({ id: action.id, read: action.mark }, params) : read(action, params));
 
 /** Why the next step must not begin, null when it may. */
-function gate(plan, step) {
+function gate(plan, step, { counted = false } = {}) {
   if (settings.stopped()) return 'stopped';
   if (!policy.assistantOn()) return 'disabled';
   const who = policy.admin(plan.decided_by);
   if (!who) return 'approver';
   if (policy.decide({ action: actions.get(step.action), trigger: plan.trigger, tainted: !!plan.tainted, actor: who }) !== 'ask') return 'area_off';
-  if (usedToday(plan.trigger) >= settings.get().perDay) return 'daily_limit';
+  // a step that has begun is in today's number itself
+  if (!counted && usedToday(plan.trigger) >= settings.get().perDay) return 'daily_limit';
   return null;
 }
 
@@ -78,7 +79,7 @@ function end(id, state, code, { keepRest = false } = {}) {
   else if (state === 'done') { if (code !== 'undone' && Date.now() - plan.started_at > QUIET_MS) notices.notice('assistant_plan_done', plan); } else if (code !== 'undone') notices.notice('assistant_plan_failed', plan);
 }
 
-/** One step. → 'ok' | 'failed' | 'attention' | 'changed' | 'gone' (the plan is not ours any more) */
+/** One step. → 'ok' | 'failed' | 'attention' | 'changed' | 'gone' (the plan is not ours any more) | 'stop' („Anhalten“ before it wrote) | why it must not go on */
 async function runStep(plan, step) {
   const action = actions.get(step.action);
   const env = envOf(plan, step, plan.decided_name);
@@ -103,9 +104,17 @@ async function runStep(plan, step) {
   const was = markOf(action, step.params);
   store.setStep(plan.id, step.n, { countedAt: Date.now(), was });
   let made = null;
+  // for an action that waits before it writes: everything once more, in one go with the write. Halted: nothing was written
+  env.still = () => {
+    const p = alive(plan.id, 'apply');
+    const stopped = !p ? 'gone' : (p.stop_requested ? 'stop' : gate(p, step, { counted: true }));
+    if (stopped) throw Object.assign(new PlanError('interrupted'), { halted: stopped });
+    if (!store.same(read(action, step.params), step.stand)) throw new PlanError('changed');
+  };
   env.note = (x) => { made = x; store.setStep(plan.id, step.n, { applied: x }); };
   try { applied = (await as(() => action.apply(step.params, env))) || {}; } catch (e) { error = noted(e, step); applied = (e && e.planApplied) || made; if (applied) store.setStep(plan.id, step.n, { applied }); }
   if (!alive(plan.id, 'apply')) return 'gone';
+  if (error && error.halted && !applied) { store.setStep(plan.id, step.n, { state: 'waiting', startedAt: null, countedAt: null, was: null }); return error.halted; }
   const left = markOf(action, step.params);
   if (!error) {
     store.setStep(plan.id, step.n, { applied, left: action.undo ? left : null });
@@ -126,7 +135,7 @@ async function takeBack(plan, step, { action, error, as, env, applied, was, left
   const since = store.steps(plan.id).find((s) => s.n === step.n).counted_at;
   store.setStep(plan.id, step.n, { left: null });
   // it notes what it makes: without a note this step has made nothing, whatever is there now
-  if (action.notes && !applied) { settle(plan, step, 'failed', { result: errText(error), code: error.code }); return 'failed'; }
+  if (action.notes && !applied) { settle(plan, step, 'failed', { result: errText(error), code: error.code }); return error.code === 'changed' ? 'changed' : 'failed'; }
   if (!action.undo || (now && store.same(now, was))) { settle(plan, step, 'failed', { result: errText(error), code: error.code }); return 'failed'; }
   // still what this step made of it? Somebody else's change is never undone
   if (now && place && store.same(now, left) && action.reached(step.params, place, { applied, since, was: step.stand })) {
@@ -182,6 +191,7 @@ async function runApproved(id) {
       if (why) return end(id, 'canceled', why);
       const r = await runStep(plan, step);
       if (r === 'gone') return;
+      if (r === 'stop') return end(id, 'done', 'partly', { keepRest: true });
       if (r === 'attention') return end(id, 'needs_attention', 'attention');
       if (r === 'failed' || r === 'changed') return end(id, 'failed', r);
       if (r !== 'ok') return end(id, 'canceled', r);
