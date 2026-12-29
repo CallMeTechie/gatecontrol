@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.364.2] — 2026-12-29
+
+### Fixes
+- Agent auf dem Weg zum neuen Schlüssel wartet, statt „fehlt“ zu melden (#685)
+
+---
+
 ## [1.364.1] — 2026-12-29
 
 ### Fixes
