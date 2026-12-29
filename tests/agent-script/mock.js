@@ -7,8 +7,8 @@
 //
 // Codes: 1111-… 2222-… 3333-… work once each, everything else is refused like an expired one.
 // Variants of the script for the failures: /bad-sums.sh (SHA256SUMS exchanged), /bad-package.sh (package exchanged),
-// /mirror.sh (the release from this server instead of GitHub). GET /requests: what was asked so far, one JSON per line,
-// then „device <id> <share mode>“ for every device.
+// /mirror.sh (the release from this server instead of GitHub). GET /facts: one line per fact run.sh checks
+// („used <code>“, „code in an address“, „name arrived“, „device <id> <share mode>“) — never something of a request.
 
 const crypto = require('node:crypto');
 const fs = require('node:fs');
@@ -20,7 +20,8 @@ const agentScript = require('../../src/services/remote/agentScript');
 const [key, cert, releaseDir] = process.argv.slice(2);
 // everything is read once at the start and kept in memory
 const release = new Map(fs.readdirSync(releaseDir).map((f) => [f, fs.readFileSync(path.join(releaseDir, f))]));
-const requests = [];
+const NAME = 'Kims Büro';
+const facts = new Set();
 const ORIGIN = agentScript.origin();
 const HUB_KEY = crypto.randomBytes(32).toString('base64');
 const SSH_KEY = (() => {
@@ -34,10 +35,11 @@ const tokens = new Map(); // token → { id, ip, ssh }
 const app = express();
 app.use(express.json());
 app.use((req, res, next) => {
-  if (req.path !== '/requests') requests.push(JSON.stringify({ method: req.method, url: req.originalUrl, body: req.path.startsWith('/api/') ? req.body : undefined }));
+  if (/(?:[0-9A-Fa-f]{4}-){3}/.test(decodeURIComponent(req.originalUrl))) facts.add('code in an address');
+  if (req.path.endsWith('/host/register') && req.body.name === NAME) facts.add('name arrived');
   next();
 });
-app.get('/requests', (req, res) => res.type('text/plain').send([...requests, ...[...tokens.values()].map((d) => `device ${d.id} ${d.shareMode}`)].join('\n') + '\n'));
+app.get('/facts', (req, res) => res.type('text/plain').send([...facts, ...[...tokens.values()].map((d) => `device ${d.id} ${d.shareMode === 'open' ? 'open' : 'code'}`)].join('\n') + '\n'));
 app.use(require('../../src/routes/agentScript'));
 
 const variant = (from, to) => (req, res) => {
@@ -59,14 +61,17 @@ app.get('/release{-:broken}/:file', (req, res) => {
 });
 
 app.post('/api/v1/client/enroll', (req, res) => {
-  if (!codes.delete(req.body.code)) return res.status(400).json({ ok: false, error: 'invalid_or_expired' });
+  const code = [...codes].find((c) => c === req.body.code);
+  if (!code) return res.status(400).json({ ok: false, error: 'invalid_or_expired' });
+  codes.delete(code);
+  facts.add(`used ${code}`);
   const n = ++peers;
   const token = 'gc_' + crypto.randomBytes(48).toString('hex');
   const ip = `10.8.0.${40 + n}`;
   tokens.set(token, { id: 100000 + n, ip, ssh: null, shareMode: 'code' });
   const wg = `[Interface]\nPrivateKey = ${crypto.randomBytes(32).toString('base64')}\nAddress = ${ip}/32\nDNS = 10.8.0.1\n\n[Peer]\nPublicKey = ${HUB_KEY}\n`
     + 'Endpoint = 192.0.2.1:51820\nAllowedIPs = 0.0.0.0/0\nPersistentKeepalive = 25\n';
-  return res.json({ ok: true, kind: 'device', token, peerId: n, peerName: req.body.hostname, config: wg, hash: crypto.createHash('sha256').update(wg).digest('hex'),
+  return res.json({ ok: true, kind: 'device', token, peerId: n, peerName: 'appserver', config: wg, hash: crypto.createHash('sha256').update(wg).digest('hex'),
     scopes: ['client'], vpn: { subnet: '10.8.0.0/24', gateway: '10.8.0.1' } });
 });
 
@@ -75,12 +80,12 @@ const dev = (req, res, next) => { req.dev = tokens.get(req.headers['x-api-token'
 const sshOf = (d) => ({ offered: !!d.ssh, user: d.ssh, publicKey: SSH_KEY, from: '10.8.0.1', keys: [SSH_KEY], keyMode: 'core', wanted: null });
 app.post(P + '/register', dev, (req, res) => {
   const b = req.body;
-  if (b.shareMode) req.dev.shareMode = b.shareMode;
-  req.dev.ssh = b.ssh && b.ssh.offered ? b.ssh.user : null;
+  if (b.shareMode) req.dev.shareMode = b.shareMode === 'open' ? 'open' : 'code';
+  req.dev.ssh = ['gcwartung', 'kim'].find((u) => b.ssh && b.ssh.offered && b.ssh.user === u) || null;
   res.json({ ok: true, host: { deviceId: req.dev.id, platform: 'linux', shareMode: req.dev.shareMode, allowOpen: true, state: 'ready', ssh: sshOf(req.dev) }, codeRequired: req.dev.shareMode !== 'open' });
 });
 app.post(P + '/state', dev, (req, res) => res.json({ ok: true, shareMode: req.dev.shareMode, allowOpen: true, pending: [], ssh: sshOf(req.dev) }));
-app.put(P + '/share', dev, (req, res) => { req.dev.shareMode = req.body.shareMode; res.json({ ok: true }); });
+app.put(P + '/share', dev, (req, res) => { req.dev.shareMode = req.body.shareMode === 'open' ? 'open' : 'code'; res.json({ ok: true }); });
 app.post(P + '/code', dev, (req, res) => res.json({ ok: true, code: '123456789', expiresAt: new Date(Date.now() + 600000).toISOString() }));
 app.get('/api/v1/client/config/check', dev, (req, res) => res.json({ ok: true, updated: false }));
 app.use((req, res) => res.status(404).json({ ok: false, error: 'not_found' }));

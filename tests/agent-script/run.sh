@@ -54,8 +54,8 @@ node "$here/mock.js" "$work/key.pem" "$work/cert.pem" "$work/release" >"$work/mo
 mock=$!
 for _ in $(seq 50); do grep -q 'mock ready' "$work/mock.log" && break; sleep 0.2; done
 grep -q 'mock ready' "$work/mock.log" || fail 'the stand-in does not start'
-# what the stand-in was asked so far → $work/requests
-asked() { curl -fsS --noproxy '*' --cacert "$work/cert.pem" --resolve "gate.example.test:$port:127.0.0.1" -o "$work/requests" "$GC_BASE_URL/requests"; }
+# what the stand-in knows so far → $work/facts
+asked() { curl -fsS --noproxy '*' --cacert "$work/cert.pem" --resolve "gate.example.test:$port:127.0.0.1" -o "$work/facts" "$GC_BASE_URL/facts"; }
 
 # ── the computer ──
 say "$base with: $packages"
@@ -87,7 +87,7 @@ paste() {
 expect() { grep -q -- "$1" "$work/out" || { cat "$work/out"; fail "missing: $1"; }; }
 absent() { in_box test ! -e /usr/bin/gatecontrol-agent || fail 'the agent was installed'; in_box test ! -e /etc/ssh/sshd_config.d/01-gatecontrol.conf || fail 'something was changed'; }
 keys_of() { sh_box "cat ~$1/.ssh/authorized_keys 2>/dev/null || true"; }
-code_left() { asked; ! grep -q "\"code\":\"$1\"" "$work/requests"; }
+code_left() { asked; ! grep -qx "used $1" "$work/facts"; }
 route=$(in_box ip route show default)
 
 say 'a download that breaks off'
@@ -150,9 +150,9 @@ sh_box 'mkdir -p /run/sshd; PATH=/usr/sbin:/usr/bin sshd -T' | grep -x 'password
 [ "$(in_box ip route show default)" = "$route" ] || fail 'the default route changed'
 [ -n "${GC_TEST_NO_WG:-}" ] || in_box ip -4 addr show wg-gc | grep '10.8.0.41' >/dev/null || fail 'no tunnel interface'
 asked
-grep -qx 'device 100001 open' "$work/requests" || fail 'not open for permitted people'
-grep -q 'Kims Büro' "$work/requests" || fail 'the name got lost'
-! grep '"url":"[^"]*1111' "$work/requests" || fail 'the code is in an address'
+grep -qx 'device 100001 open' "$work/facts" || fail 'not open for permitted people'
+grep -qx 'name arrived' "$work/facts" || fail 'the name got lost'
+! grep -qx 'code in an address' "$work/facts" || fail 'the code is in an address'
 in_box gatecontrol-agent status | grep 'gcwartung' >/dev/null || fail 'status without SSH'
 [ -z "$(sh_box 'ls -d /tmp/tmp.* 2>/dev/null || true')" ] || fail 'temporary files are left'
 
@@ -184,7 +184,7 @@ keys_of kim | grep 'gatecontrol-agent:100002$' >/dev/null || fail 'no key line f
 ! sh_box 'journalctl --no-pager 2>/dev/null; cat /var/log/auth.log 2>/dev/null' | grep '2222-2222' >/dev/null || fail 'the code is in a log of the computer'
 
 asked
-grep -qx 'device 100002 code' "$work/requests" || fail 'open after a sign-in without --open'
+grep -qx 'device 100002 code' "$work/facts" || fail 'open after a sign-in without --open'
 
 say 'connected to another GateControl'
 sh_box "sed -i 's#\"server\": .*#\"server\": \"https://other.example.test\",#' /etc/gatecontrol-agent/agent.json"
