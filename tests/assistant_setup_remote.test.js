@@ -500,6 +500,8 @@ describe('restarts, updates, backups', () => {
     await w.sleep(50);
     assert.equal(n().length, 1);
     assert.ok(!/webserver|example/.test(JSON.stringify(n())));
+    const actions = JSON.parse(n()[0].data).actions;
+    assert.deepEqual(actions.map((a) => [a.id, a.target]), [['plan_view', `/portal/plan/${p.id}`]], 'the way to the plan, nothing to decide');
     assert.equal(p.state, 'waiting_human');
   });
 

@@ -749,6 +749,30 @@ X.Y.Z“ (from the CHANGELOG of the current version).
   /api/v1/plugins/:id/notices/:notice/ack`; the plugin views of
   `GET /api/v1/plugins` carry `handbook` (true/false) and `notices` (the open ones).
 
+## Actions for the KI-Assistent (`assistantActions`)
+
+An action the assistant may put into a plan. The package fixes name, fields,
+risk and texts; GateControl keeps the rules (approval by an administrator,
+„Bist du es?“, emergency stop, closing). Full contract:
+`docs/feature-ki-assistent-einrichten.md`, „Paket 2“. Older hosts ignore the key.
+
+* At most 4 entries `{ id, mechanism, risk, params, texts, errors }`. The only
+  `mechanism` is `enrollment` (a device code of `gc.remote.enrollment`, needs
+  `permissions.remote`) with exactly the fields `name` and `account`.
+* `texts` (`title`, `before`, `after`, `note`, `undone`, `registered`) and
+  `errors.<code>`: `{ de, en }`, plain text, `{{field}}` only for the fields.
+* Hook `assistantAction({ action, call, params, user, lang, ticket?, reason? }, gc)`:
+
+| `call` | Answer |
+|---|---|
+| `prepare` | `{ ok: true }` or `{ ok: false, code }` (a code of `errors`) |
+| `begin` | `{ ticket, code }`, made with `gc.remote.enrollment.create` for `user.ownerId` |
+| `state` | `{ state, device?: { name, account, os, tokenDeviceId } }`; `state` is `waiting`, `registered` or `conflict` |
+| `end` | nothing; GateControl has closed the access already, `reason` is `undone` or `canceled` |
+
+  `params.open` is the person's choice to connect without agreement at the
+  device. It counts only while `user.id === user.ownerId`.
+
 ## Network
 
 A plugin process has no network of its own; every connection is made by the
