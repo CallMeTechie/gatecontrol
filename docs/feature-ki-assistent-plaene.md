@@ -51,7 +51,7 @@ Werkzeugaufruf und trägt bei Erfolg ebenfalls `planId`; er zählt nicht in `loo
 | `canceled` | abgebrochen: Not-Aus, Bereich oder Assistent ausgeschaltet, Person darf nicht mehr, Sicherung eingespielt | `running` (Rücknahme) |
 | `rejected` / `replaced` / `expired` | abgelehnt / durch einen neuen Plan ersetzt / niemand hat entschieden | – |
 
-`waiting_human` („DU“-Schritt) ist für später reserviert; keine der Aktionen 1 bis 8 braucht ihn.
+Dazu `waiting_human`: Der Plan wartet auf den Schritt des Menschen am Server (`docs/feature-ki-assistent-einrichten.md`, „Paket 2“). Angehalten, bevor etwas erledigt ist: `canceled` mit Code `halted`.
 
 Zustand eines Schritts: `waiting`, `running`, `ok`, `failed` (es gilt der Stand von vorher), `rolled_back` (zurückgenommen),
 `attention` (unklar), `skipped` (nicht ausgeführt), `undone` (rückgängig gemacht).

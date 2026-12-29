@@ -175,7 +175,8 @@ Der Plan bekommt einen zweiten Schritt „In den Fernzugriff aufnehmen“. Den f
 |---|---|---|
 | `running` | `waiting_human` | der Schritt braucht den Menschen. `waitUntil` = jetzt + 24 Stunden |
 | `waiting_human` | `running` | der Server hat gesehen, dass sich das Gerät angemeldet hat. Läuft gerade ein anderer Plan, versucht er es weiter |
-| | `done`, Code `partly` | „Hier beenden“ (`POST /:id/finish`) |
+| | `done`, Code `partly` | „Hier beenden“ (`POST /:id/finish`), wenn davor schon ein Schritt erledigt ist |
+| | `canceled`, Code `halted` | „Hier beenden“, wenn noch nichts erledigt ist |
 | | `canceled` | Frist um (`wait_over`), Not-Aus (`stopped`), Bereich oder Assistent aus, freigebende Person kein Administrator mehr (`approver`), Sicherung eingespielt (`restored`) |
 
 - `waitUntil` ist eine eigene Spalte. `expiresAt` steckt in der Prüfsumme und bleibt, wie es ist; für einen freigegebenen Schritt zählt es nicht mehr.
@@ -185,6 +186,8 @@ Der Plan bekommt einen zweiten Schritt „In den Fernzugriff aufnehmen“. Den f
 - „Freigaben“ zählt `open`, `running` und `waiting_human` als offen.
 
 Schritt: neuer Zustand `human` („wartet auf dich“).
+
+**`halted`** gilt für jeden Plan: Wird er angehalten, bevor ein Schritt erledigt ist, steht er auf `canceled` mit „Angehalten, es wurde nichts geändert.“, nicht auf `done`. Er lässt sich neu vorlegen.
 
 ### API
 
@@ -203,6 +206,7 @@ Im Plan:
     "live": [ { "key": "code", "state": "done", "text": "Code erzeugt" }, { "key": "redeemed", "state": "run", "text": "Wartet auf den Server …" }, { "key": "vpn", "state": "open", "text": "…" }, { "key": "registered", "state": "open", "text": "…" } ] } } ] }
 ```
 
+- `steps[].page`: Seite des Plugins (`/plugins/<id>`), sobald der Schritt erledigt ist, sonst `null`.
 - `du: true`: Bei diesem Schritt ist der Mensch gefragt, auch schon im offenen Plan.
 - `human` nur im Zustand `human`. `phase`: `idle` (noch kein Code), `code` (Code wartet), `expired`, `redeemed` (benutzt), `vpn` (verbunden).
 - `hint`: `null` oder `{ code, title, text }`. `no_handshake`: eingelöst, aber nach 2 Minuten kein VPN. `no_share`: verbunden, aber nach einer Minute keine Anmeldung. `conflict`: das Plugin braucht eine Entscheidung auf seiner Seite.
@@ -243,6 +247,7 @@ Abschnitt im `plugin.json`, ältere Server übergehen ihn:
 } ]
 ```
 
+- `params`: bei `enrollment` genau `name` und `account`. Dazu bekommt der Hook `open` (`true`/`false`).
 - Höchstens 4 je Plugin. Texte sind Vorlagen aus dem Paket, `{{…}}` nur für Felder aus `params`; ihre Werte stehen im Plan abgehoben wie alle anderen. Sie werden beim Installieren geprüft und stecken im Plan und damit in der Prüfsumme.
 - `mechanism` ist der Teil, den der Kern ausführt. Es gibt nur `enrollment`, und nur mit `permissions.remote`. Ein unbekannter Wert lehnt das Paket ab.
 - Angeboten nur bei `signature: "trusted"`, wenn das Plugin läuft, lizenziert ist und `gc.remote` mindestens Version 12 hat.
@@ -255,7 +260,7 @@ Hook `assistantAction({ action, call, params, user, lang, ticket? }, gc)`, 10 Se
 |---|---|
 | `prepare` | `{ ok: true }` oder `{ ok: false, code }` (aus `errors`) |
 | `begin` | erzeugt den Code mit `gc.remote.enrollment.create({ actorId: user.id, userId: user.ownerId, name })` → `{ ticket, code }`. Läuft im Namen der Person, die „Befehl anzeigen“ gedrückt hat, nur für diesen Aufruf |
-| `state` | `{ state: "waiting" \| "registered" \| "conflict", device?: { name, account, os } }` |
+| `state` | `{ state: "waiting" \| "registered" \| "conflict", device?: { name, account, os, tokenDeviceId } }` |
 | `end` | der Zugang ist zu (`reason: "canceled" \| "undone"`). Nur zur Kenntnis; der Kern hat ihn schon geschlossen |
 
 ### Mitteilungen

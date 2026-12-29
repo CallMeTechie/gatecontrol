@@ -102,6 +102,7 @@ beteiligt.
 | DNS-Filter | Eine Seite sperren oder erlauben |
 | Routen und Zertifikate | Eine Route ein- oder ausschalten, ein Zertifikat neu anfordern |
 | Webadressen anlegen | Eine neue Webadresse im VPN, siehe [Einen neuen Server einrichten](#einen-neuen-server-einrichten) |
+| Fernzugriff einrichten | Einen neuen Server dort aufnehmen, mit deinem Schritt am Gerät |
 | Zigbee-Funk | Den Kanal wechseln, nachts um 03:00 |
 
 **Prüfen:** Der Assistent begrüßt dich mit „Was soll ich tun?“, und im Menü
@@ -205,17 +206,35 @@ die Adresse öffnet. Schalte dafür das VPN ein, auch zu Hause.
 > der Webadresse kann aber jeder in öffentlichen Zertifikatslisten finden, auch
 > später noch. Das gilt für jede Webadresse mit Zertifikat.
 
-### Wie es danach weitergeht
+### Der Schritt am Server
 
-GateControl hat auf dem neuen Rechner keinen Zugang. Brauchst du dort auch ein
-Terminal, führt ein Knopf unter dem Plan auf die passende Seite, und die Karte
-nennt dir die nächsten Klicks. Fehlt das Plugin dafür, sagt sie das.
+GateControl hat auf dem neuen Rechner keinen Zugang. Hast du auch um ein Terminal
+gebeten, hat der Plan darum einen zweiten Schritt für **dich**. Dafür stellst du
+in den Einstellungen des Assistenten **„Fernzugriff einrichten“** auf „Fragen“. Der
+Bereich erscheint, sobald das Plugin dafür installiert ist.
+
+1. In der Karte vergibst du einen Namen und wählst das Konto. Voreingestellt ist
+   ein eigenes Konto (`gcwartung`) ohne Administratorrechte.
+2. Nach „Ausführen“ erledigt GateControl den ersten Schritt und wartet dann auf
+   dich. Melde dich am neuen Rechner an und klicke auf **„Befehl anzeigen“**.
+3. Kopiere die Zeile und füge sie dort ein. Der Code darin gilt 10 Minuten und nur
+   einmal. Ist er abgelaufen, klicke auf **„Neuen Code erzeugen“**.
+4. Du siehst, wie sich der Rechner meldet. Danach prüft GateControl alles und
+   schließt den Plan von selbst ab.
+
+Der Plan wartet 24 Stunden. Du kannst die Seite schließen und später unter
+**„Freigaben“** weitermachen. Andere Pläne laufen inzwischen normal. Mit **„Hier
+beenden“** hörst du auf: Was fertig ist, bleibt, ein Code wird ungültig.
+
+> **Vorher wissen:** Der Rechner gehört danach der Person, die den Plan freigegeben
+> hat. Ob Administratoren ohne Zustimmung am Gerät verbinden dürfen, wählst du in
+> der Karte. Im Plan steht es noch einmal.
 
 ### Rückgängig machen
 
 **„Rückgängig machen“** entfernt nur, was dieser Plan angelegt hat, und nur,
 solange es niemand verändert hat. Danach löschst du die Webadresse von Hand unter
-„Domains / Routen“.
+„Domains / Routen“. Ein aufgenommener Rechner wird gesperrt, nicht gelöscht.
 
 Ohne Anmeldung ins Internet stellt der Assistent nie etwas. Das kannst du nur
 selbst tun.

@@ -541,6 +541,20 @@ describe('never by itself', () => {
   });
 });
 
+describe('the server keeps answering', () => {
+  it('command, following and closing never hold it for 100 ms', async (t) => {
+    const { maxLag, assertLoopFree } = require('./helpers/loopLag');
+    const { plan: p } = await waiting();
+    let c;
+    assertLoopFree(await maxLag(async () => { c = (await command(p)).command; }), 'command', 100, t);
+    await redeem(codeOf(c)).expect(200);
+    handshake();
+    await bend({ state: 'registered' });
+    assertLoopFree(await maxLag(() => rest(p.id)), 'followed and checked', 100, t);
+    assertLoopFree(await maxLag(async () => { await w.me.post(`${w.P}/${p.id}/undo`, { digest: p.digest }).expect(202); await rest(p.id); }), 'closed', 100, t);
+  });
+});
+
 describe('what a package may say', () => {
   const { validate } = require('../src/services/plugins/assistantActions');
   const entry = require('./fixtures/plugins/remote-demo/plugin.json').assistantActions[0];
