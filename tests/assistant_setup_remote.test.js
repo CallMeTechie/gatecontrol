@@ -33,6 +33,8 @@ const install = async () => {
 };
 const bend = (set) => w.me.post(`/api/v1/plugins/${PLUGIN}/api/assistant`, { set }).expect(200);
 const calls = async () => (await w.me.get(`/api/v1/plugins/${PLUGIN}/api/assistantCalls`).expect(200)).body.result;
+/** The call `end` tells the plugin afterwards, nobody waits for its answer: here until it has noted it. */
+const ended = async (reason) => { for (let i = 0; i < 400; i++) { const c = (await calls()).filter((x) => x.call === 'end' && x.reason === reason); if (c.length) return c; await w.sleep(10); } throw new Error(`the plugin never heard of the end (${reason})`); };
 
 before(async () => {
   w = await world();
@@ -205,7 +207,21 @@ describe('from the click to the terminal', () => {
     assert.deepEqual([back.result.code, back.steps.map((s) => s.state), back.steps[1].result.text], ['undone', ['undone', 'undone'], 'Der Zugang ist gesperrt. Das Programm liegt noch auf dem Server.']);
     assert.deepEqual(access(), { tokens: 0, on: 0, off: 1 }, 'locked, not deleted');
     assert.equal(count('service_bundles'), 0);
-    assert.ok((await calls()).some((x) => x.call === 'end' && x.reason === 'undone'));
+    assert.equal((await ended('undone')).length, 1);
+  });
+
+  it('closing does not wait for the plugin: locked first, the plugin hears of it when it gets to it', async () => {
+    const { plan: p } = await waiting();
+    await redeem(codeOf((await command(p)).command)).expect(200);
+    handshake();
+    await bend({ state: 'registered', hold: true });
+    assert.equal((await rest(p.id)).state, 'done');
+    await w.me.post(`${w.P}/${p.id}/undo`, { digest: p.digest }).expect(202);
+    assert.equal((await rest(p.id)).result.code, 'undone');
+    assert.deepEqual(access(), { tokens: 0, on: 0, off: 1 });
+    assert.ok(!(await calls()).some((x) => x.call === 'end'), 'the plugin is not that far yet');
+    await bend({});
+    assert.equal((await ended('undone')).length, 1);
   });
 
   it('the terminal does not answer: done, not confirmed, checked again', async () => {

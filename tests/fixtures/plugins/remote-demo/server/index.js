@@ -98,9 +98,10 @@ module.exports = {
     await gc.storage.set('snapshot', snapshot);
     return { ok: true };
   },
-  // the action linux_device of the KI-Assistent; POST /assistant { set: { prepare?, begin?, state? } } bends the answers
+  // the action linux_device of the KI-Assistent; POST /assistant { set: { prepare?, begin?, state?, hold? } } bends the answers (hold: „end“ hangs until it is taken away)
   async assistantAction(a, gc) {
     const set = (await gc.storage.get('assistant')) || {};
+    while (a.call === 'end' && ((await gc.storage.get('assistant')) || {}).hold) await new Promise((r) => { setTimeout(r, 20); });
     await keep(gc, 'assistantCalls', { ...a, at: Date.now() });
     if (a.call === 'prepare') return set.prepare || { ok: true };
     if (a.call === 'begin') {
