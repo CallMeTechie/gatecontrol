@@ -360,11 +360,13 @@ describe('never open without a login', () => {
     safe('alt.example.com');
   });
 
-  it('the real page of the login refuses without a session and lets through where none is set', async () => {
-    const ask = (d) => require('supertest')(w.app).get('/route-auth/verify').set('X-Route-Domain', d);
-    await ask('alt.example.com').expect(200);
-    await go(await makeOld());
-    await ask('alt.example.com').expect(401);
+  it('the real question of the web server: refused without a session, also for a name that has no login at all', async () => {
+    const ask = async (d) => (await require('supertest')(w.app).get('/route-auth/verify').set('X-Route-Domain', d)).status;
+    assert.equal(await ask('alt.example.com'), 401);
+    const q = await go(await makeOld());
+    assert.equal(await ask('alt.example.com'), 401);
+    await undo(q);
+    assert.equal(await ask('alt.example.com'), 401);
   });
 });
 
