@@ -50,7 +50,7 @@ function ceiling(mode, step) {
 function decide({ action, trigger, tainted, actor, mode }) {
   if (!action || !TRIGGERS.includes(trigger) || !actor || !assistantOn()) return 'off';
   if (trigger === 'watch' && !SUGGESTED.includes(action.id)) return 'off';
-  if ((action.needs || []).some((a) => settings.get().areas[a] !== 'ask')) return 'off';
+  if ((action.needs || []).some((a) => ceiling(mode || settings.get().areas[a], { action, tainted }) === 'off')) return 'off';
   return ceiling(mode || settings.get().areas[action.area], { action, tainted: tainted === undefined ? true : !!tainted });
 }
 

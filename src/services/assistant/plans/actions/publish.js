@@ -102,7 +102,7 @@ const holds = (r, email) => r.external_enabled === 0 || login.stored(login.row(r
 
 const create = {
   id: 'host_create_login', area: 'publish', needs: ['hosts'], risk: 'medium', reversible: 'yes', readArea: 'domains',
-  card: true, confirm: 'always', notes: true, publishes: true, hint: '', input: {},
+  card: true, confirm: 'always', notes: true, publishes: (p) => webhosts.fqdnOf(p), hint: '', input: {},
   resolve() { throw new PlanError('bad_input'); },
   async prepare(p, env) {
     need(p.email);
@@ -179,7 +179,7 @@ function may(p, env) {
 
 const publish = {
   id: 'host_publish', area: 'publish', risk: 'medium', reversible: 'yes', readArea: 'domains',
-  card: true, confirm: 'always', notes: true, publishes: true, hint: '', input: {},
+  card: true, confirm: 'always', notes: true, publishes: (p) => { const x = login.row(p.route); return x ? x.r.domain : null; }, hint: '', input: {},
   resolve() { throw new PlanError('bad_input'); },
   async prepare(p, env) {
     const x = may(p, env);

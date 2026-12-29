@@ -16,6 +16,7 @@
 //   notes: apply() notes what it makes at once (env.note) — without a note it has made nothing. An action that waits before it writes calls
 //   env.still() right before: may it still, is the place as in the plan? It throws, nothing is written then
 //
+//   publishes(params): the address it opens to the internet, named by the confirmation
 //   needs: further areas that must be on as well
 //
 //   waits: the step needs the person at another computer (actions/plugin.js: human, look, live, used, shut)

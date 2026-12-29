@@ -12,6 +12,7 @@
 //   turns      what the model says next (see aiChatStub.js)
 //   ports      the ports that answer        gatewayName    another name for the gateway
 //   issued     the certificate of this name is there
+//   mail       GateControl can send e-mails        bent   the web server lets everybody in beside the login
 //   minute     a minute went by for the limit of looking at ports
 //   stopped    the emergency stop, set or lifted
 //   remote     the plugin „Fernzugriff“ is there, but offers no action
@@ -41,10 +42,17 @@ plugins.get = (id) => (remote && id === 'gatecontrol-remote' ? { id, version: '1
 plugins.evaluate = (p) => (remote && p.id === 'gatecontrol-remote' ? { run: true, reason: null } : real.evaluate(p));
 
 const db = () => require('../../src/db/connection').getDb();
+const web = require('../helpers/webServer');
+let bent = false; // the web server lets everybody through beside the login
+require('../../src/services/assistant/plans/actions/loginGate').svc.request = async (q) => {
+  const live = await caddy.caddyApi();
+  if (bent) for (const s of Object.values(live.apps.http.servers)) s.routes.unshift({ match: [{ host: [q.name] }], handle: [{ handler: 'reverse_proxy', upstreams: [{ dial: '10.8.0.2:8080' }] }] });
+  return web.serve(live, q, web.fromDb(db()));
+};
 async function control(b) {
   const s = await stub;
   if (b.init) {
-    require('../../src/services/license')._overrideForTest({ vpn_peers: -1, http_routes: -1, l4_routes: -1, gateway_http_targets: -1, gateway_peers: -1 });
+    require('../../src/services/license')._overrideForTest({ vpn_peers: -1, http_routes: -1, l4_routes: -1, gateway_http_targets: -1, gateway_peers: -1, route_auth: true });
     const id = (await gateways.createGateway({ name: 'Zuhause' })).peer.id;
     db().prepare('UPDATE gateway_meta SET alive = 1, last_seen_at = ?, last_health = ? WHERE peer_id = ?').run(Date.now(), JSON.stringify({ telemetry: { lan_ip: '192.0.2.2', lan_subnets: [{ cidr: '192.0.2.0/24', primary: true }] } }), id);
     db().prepare("INSERT INTO domains (domain, status, gateway_kind, gateway_peer_id, default_external_enabled) VALUES ('example.com', 'verified', 'gateway', ?, 1)").run(id);
@@ -68,6 +76,8 @@ async function control(b) {
     db().prepare("UPDATE assistant_plans SET decided_by = ?, decided_name = ? WHERE state = 'waiting_human'").run(u.id, u.name || 'Administrator');
   }
   if (b.expire) db().prepare('UPDATE client_enrollment_codes SET expires_at = ? WHERE consumed_at IS NULL').run(Date.now() - 1);
+  if (b.mail !== undefined) for (const [k, v] of [['smtp_host', 'mail.example.com'], ['smtp_port', '587'], ['smtp_from', 'gc@example.com']]) require('../../src/services/settings').set(k, b.mail ? v : '');
+  if (b.bent !== undefined) bent = b.bent;
   if (b.minute) require('../../src/services/assistant/setup')._resetForTest();
   if (b.ports) ports = b.ports;
   if (b.gatewayName) db().prepare("UPDATE peers SET name = ? WHERE peer_type = 'gateway'").run(b.gatewayName);

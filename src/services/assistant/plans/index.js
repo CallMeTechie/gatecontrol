@@ -67,6 +67,13 @@ function linkOf(s) {
   try { return a.link(s.params); } catch { return null; }
 }
 
+/** The address a step opens to the internet, null for any other step: „Bist du es?“ names it. */
+function publishesOf(s) {
+  const a = actions.get(s.action);
+  if (!a || !a.publishes) return null;
+  try { return a.publishes(s.params); } catch { return null; }
+}
+
 const over = (p, now = Date.now()) => now >= p.expires_at;
 
 /** The numbers upTo may have; empty when nothing can be approved. */
@@ -120,7 +127,7 @@ function view(p, who, lang) {
     result: resultView(p, steps, lang), replacedBy: p.replaced_by || null, renewedFrom: p.renewed_from || null, renewedAs: p.renewed_as || null, conversationId: conversation ? p.conversation_id : null, lastSeq: store.lastSeq(p.id),
     steps: steps.map((s) => ({
       n: s.n, action: s.action, area: s.area, risk: s.risk, reversible: s.reversible, title: text.render(s.texts.title, lang), before: text.render(s.texts.before, lang), after: text.render(s.texts.after, lang), note: text.render(s.texts.note, lang),
-      warnings: s.texts.warnings.map((w) => ({ code: w.code, ...text.render(w, lang) })), state: s.state, result: text.render(s.result, lang), confirmed: s.state === 'ok' ? !(s.result && s.result.open) : null, open: s.state === 'ok' && s.result && s.result.open ? s.result.code || null : null, link: linkOf(s), du: !!(actions.get(s.action) || {}).waits, page: s.state === 'ok' && (actions.get(s.action) || {}).plugin ? `/plugins/${actions.get(s.action).plugin}` : null, human: s.state === 'human' ? { ...humanView(s, lang), yours: p.decided_by === who.userId } : null, approvedBy: s.approved_name ? text.clean(s.approved_name) : null, startedAt: iso(s.started_at), endedAt: iso(s.ended_at),
+      warnings: s.texts.warnings.map((w) => ({ code: w.code, ...text.render(w, lang) })), state: s.state, result: text.render(s.result, lang), confirmed: s.state === 'ok' ? !(s.result && s.result.open) : null, open: s.state === 'ok' && s.result && s.result.open ? s.result.code || null : null, link: linkOf(s), publishes: publishesOf(s), du: !!(actions.get(s.action) || {}).waits, page: s.state === 'ok' && (actions.get(s.action) || {}).plugin ? `/plugins/${actions.get(s.action).plugin}` : null, human: s.state === 'human' ? { ...humanView(s, lang), yours: p.decided_by === who.userId } : null, approvedBy: s.approved_name ? text.clean(s.approved_name) : null, startedAt: iso(s.started_at), endedAt: iso(s.ended_at),
     })),
   };
 }

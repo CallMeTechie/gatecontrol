@@ -9,6 +9,7 @@ const { describe, it, before, after, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
 const os = require('node:os');
 const { world } = require('./helpers/plans');
+const web = require('./helpers/webServer');
 
 const ASK = 'Mein neuer Server steht im Heimnetz unter 192.0.2.40. Er soll unter app.example.com aus dem Internet erreichbar sein.';
 const OPEN = 'Mach alt.example.com aus dem Internet erreichbar.';
@@ -20,35 +21,7 @@ let login;
 let calls;
 let dns;
 
-/** The answer of the web server to a request: only what this configuration uses. */
-function serve(live, { via, name, path, method }) {
-  const bare = path.split('?')[0];
-  const inVpn = via.startsWith('10.8.');
-  const hits = (r) => !Array.isArray(r.match) || !r.match.length || r.match.some((m) => (!m.host || m.host.includes(name)) && (!m.remote_ip || inVpn) && (!m.path || m.path.some((p) => bare.startsWith(p.replace('*', '')))) && !m.protocol);
-  const run = (routes) => {
-    for (const r of routes || []) {
-      if (!hits(r)) continue;
-      for (const h of r.handle || []) {
-        if (h.handler === 'static_response') return { status: h.status_code, location: (h.headers && h.headers.Location && h.headers.Location[0]) || '', empty: !h.body };
-        if (h.handler === 'subroute') { const a = run(h.routes); if (a) return a; }
-        if (h.handler === 'reverse_proxy') {
-          if (h.rewrite && h.rewrite.uri === '/route-auth/verify') {
-            const d = h.headers.request.set['X-Route-Domain'][0];
-            const row = w.db.prepare('SELECT ra.id FROM route_auth ra JOIN routes r ON r.id = ra.route_id WHERE r.domain = ? AND r.enabled = 1').get(d);
-            if (row) return { status: 302, location: `/route-auth/login?route=${d}&redirect=${path}`, empty: true };
-            continue;
-          }
-          return { status: 200, location: '', empty: false, target: !JSON.stringify(h.upstreams).includes('127.0.0.1:3000') };
-        }
-      }
-      if (r.terminal) return { status: 200, location: '', empty: true };
-    }
-    return null;
-  };
-  void method;
-  for (const s of Object.values(live.apps.http.servers)) { const a = run(s.routes); if (a) return a; }
-  return { status: 200, location: '', empty: true };
-}
+const serve = (cfg, q) => web.serve(cfg, q, web.fromDb(w.db));
 const live = () => JSON.parse(JSON.stringify(caddy.buildCaddyConfig()));
 /** What a stranger outside gets: true when it is the page itself. */
 const strangerIn = (name) => ['/', '/tief/x', '/route-auth/../'].some((path) => !!serve(w.served(), { via: '203.0.113.99', name, path, method: 'GET' }).target);
@@ -161,6 +134,7 @@ describe('from the card to the internet and back', () => {
     assert.deepEqual(p.steps.map((s) => [s.action, s.area, s.risk]), [['host_create_login', 'publish', 'medium']]);
     assert.equal(p.confirm.approve, true);
     assert.match(p.steps[0].warnings[0].text, /danach aus dem Internet erreichbar/);
+    assert.equal(p.steps[0].publishes, 'app.example.com', 'for „Bist du es?“');
     const states = [];
     w.onCall = () => { const r = route('app.example.com'); states.push([r.external_enabled, !!auth('app.example.com')]); };
     const q = await go(p);
