@@ -49,12 +49,13 @@ for f in SHA256SUMS gatecontrol-agent_amd64.deb gatecontrol-agent_x86_64.rpm gat
   curl -fsSL --retry 3 -o "$work/release/$f" "https://github.com/CallMeTechie/gatecontrol-linux-agent/releases/download/v$version/$f"
 done
 port=$((20000 + RANDOM % 20000))
-: >"$work/requests"
 export NODE_ENV=test GC_BASE_URL="https://gate.example.test:$port"
-node "$here/mock.js" "$work/key.pem" "$work/cert.pem" "$work/release" "$work/requests" >"$work/mock.log" 2>&1 &
+node "$here/mock.js" "$work/key.pem" "$work/cert.pem" "$work/release" >"$work/mock.log" 2>&1 &
 mock=$!
 for _ in $(seq 50); do grep -q 'mock ready' "$work/mock.log" && break; sleep 0.2; done
 grep -q 'mock ready' "$work/mock.log" || fail 'the stand-in does not start'
+# what the stand-in was asked so far → $work/requests
+asked() { curl -fsS --noproxy '*' --cacert "$work/cert.pem" --resolve "gate.example.test:$port:127.0.0.1" -o "$work/requests" "$GC_BASE_URL/requests"; }
 
 # ── the computer ──
 say "$base with: $packages"
@@ -74,7 +75,8 @@ sh_box 'if [ -d /usr/local/share/ca-certificates ]; then cp /gate.crt /usr/local
 if [ -n "${GC_TEST_NO_WG:-}" ]; then
   sh_box 'ip=$(readlink -f "$(command -v ip)"); mv "$ip" /ip.real; printf "%s\n" "#!/bin/sh" "case \"\$*\" in *\"type wireguard\"*) exit 0 ;; esac" "exec /ip.real \"\$@\"" >"$ip"; chmod 755 "$ip"'
 fi
-for p in sshd nft tmux gatecontrol-agent; do ! sh_box "PATH=/usr/sbin:/usr/bin command -v $p" >/dev/null || fail "$p is there already"; done
+# (Arch brings nft with its base)
+for p in sshd tmux gatecontrol-agent; do ! sh_box "PATH=/usr/sbin:/usr/bin command -v $p" >/dev/null || fail "$p is there already"; done
 if sh_box 'command -v wget' >/dev/null; then load='wget -qO-'; else load='curl -fsSL'; fi
 
 # paste <user> <script> <arguments>: what a person does. The output goes to $work/out, the status is the result.
@@ -85,7 +87,7 @@ paste() {
 expect() { grep -q -- "$1" "$work/out" || { cat "$work/out"; fail "missing: $1"; }; }
 absent() { in_box test ! -e /usr/bin/gatecontrol-agent || fail 'the agent was installed'; in_box test ! -e /etc/ssh/sshd_config.d/01-gatecontrol.conf || fail 'something was changed'; }
 keys_of() { sh_box "cat ~$1/.ssh/authorized_keys 2>/dev/null || true"; }
-code_left() { ! grep -q "\"code\":\"$1\"" "$work/requests"; }
+code_left() { asked; ! grep -q "\"code\":\"$1\"" "$work/requests"; }
 route=$(in_box ip route show default)
 
 say 'a download that breaks off'
@@ -147,6 +149,7 @@ keys_of gcwartung | grep '^from="10.8.0.1".* ssh-ed25519 .*gatecontrol-agent:100
 sh_box 'mkdir -p /run/sshd; PATH=/usr/sbin:/usr/bin sshd -T' | grep -x 'passwordauthentication no' >/dev/null || fail 'SSH takes passwords'
 [ "$(in_box ip route show default)" = "$route" ] || fail 'the default route changed'
 [ -n "${GC_TEST_NO_WG:-}" ] || in_box ip -4 addr show wg-gc | grep '10.8.0.41' >/dev/null || fail 'no tunnel interface'
+asked
 grep -q '"shareMode":"open"' "$work/requests" || fail 'not open for permitted people'
 grep -q 'Kims Büro' "$work/requests" || fail 'the name got lost'
 ! grep '"url":"[^"]*1111' "$work/requests" || fail 'the code is in an address'

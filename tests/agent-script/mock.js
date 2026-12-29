@@ -3,11 +3,11 @@
 // A stand-in for GateControl with the plugin „Fernzugriff“ for tests/agent-script/run.sh: the real GET /agent.sh
 // (routes/agentScript.js), the enrollment and the app API of the plugin as the agent uses them. Example data only.
 //
-//   GC_BASE_URL=https://gate.example.test:8443 node mock.js <key.pem> <cert.pem> <release dir> <log file>
+//   GC_BASE_URL=https://gate.example.test:8443 node mock.js <key.pem> <cert.pem> <release dir>
 //
 // Codes: 1111-… 2222-… 3333-… work once each, everything else is refused like an expired one.
 // Variants of the script for the failures: /bad-sums.sh (SHA256SUMS exchanged), /bad-package.sh (package exchanged),
-// /mirror.sh (the release from this server instead of GitHub).
+// /mirror.sh (the release from this server instead of GitHub). GET /requests: what was asked so far, one JSON per line.
 
 const crypto = require('node:crypto');
 const fs = require('node:fs');
@@ -16,7 +16,10 @@ const path = require('node:path');
 const express = require('express');
 const agentScript = require('../../src/services/remote/agentScript');
 
-const [key, cert, releaseDir, logFile] = process.argv.slice(2);
+const [key, cert, releaseDir] = process.argv.slice(2);
+// everything is read once at the start and kept in memory
+const release = new Map(fs.readdirSync(releaseDir).map((f) => [f, fs.readFileSync(path.join(releaseDir, f))]));
+const requests = [];
 const ORIGIN = agentScript.origin();
 const HUB_KEY = crypto.randomBytes(32).toString('base64');
 const SSH_KEY = (() => {
@@ -30,9 +33,10 @@ const tokens = new Map(); // token → { id, ip, ssh }
 const app = express();
 app.use(express.json());
 app.use((req, res, next) => {
-  fs.appendFileSync(logFile, JSON.stringify({ method: req.method, url: req.originalUrl, body: req.path.startsWith('/api/') ? req.body : undefined }) + '\n');
+  if (req.path !== '/requests') requests.push(JSON.stringify({ method: req.method, url: req.originalUrl, body: req.path.startsWith('/api/') ? req.body : undefined }));
   next();
 });
+app.get('/requests', (req, res) => res.type('text/plain').send(requests.join('\n') + '\n'));
 app.use(require('../../src/routes/agentScript'));
 
 const variant = (from, to) => (req, res) => {
@@ -46,9 +50,9 @@ app.get('/mirror.sh', releaseAt('release'));
 app.get('/bad-sums.sh', releaseAt('release-sums'));
 app.get('/bad-package.sh', releaseAt('release-package'));
 app.get('/release{-:broken}/:file', (req, res) => {
-  const f = path.basename(req.params.file);
-  let b;
-  try { b = fs.readFileSync(path.join(releaseDir, f)); } catch { return res.status(404).end(); }
+  const f = req.params.file;
+  const b = release.get(f);
+  if (!b) return res.status(404).end();
   const spoil = req.params.broken === 'sums' ? f === 'SHA256SUMS' : req.params.broken === 'package' && f !== 'SHA256SUMS';
   return res.type('application/octet-stream').send(spoil ? Buffer.concat([b, Buffer.from('\n')]) : b);
 });
