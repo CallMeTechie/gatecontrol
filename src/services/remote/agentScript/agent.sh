@@ -213,8 +213,8 @@ install_packages() { # <package …>
 
 ssh_runs() { systemctl is-active --quiet ssh.service ssh.socket sshd.service sshd.socket; }
 
-# (Ubuntu starts sshd on the first connection: its run directory may not exist yet)
-sshd_settings() { [ -d /run/sshd ] || mkdir -m 755 /run/sshd; sshd -T 2>/dev/null || true; }
+# (Ubuntu starts sshd on the first connection: its run directory may not exist yet. OpenSSH 10 writes "Port 22".)
+sshd_settings() { [ -d /run/sshd ] || mkdir -m 755 /run/sshd; sshd -T 2>/dev/null | tr '[:upper:]' '[:lower:]'; }
 
 install_missing() {
   fresh_ssh=''

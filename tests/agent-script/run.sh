@@ -145,7 +145,7 @@ in_box id gcwartung >/dev/null || fail 'no account'
 [ "$(sh_box 'getent shadow gcwartung' | cut -d: -f2)" = '*' ] || fail 'the account has a password'
 keys_of gcwartung | grep '^from="10.8.0.1".* ssh-ed25519 .*gatecontrol-agent:100001$' >/dev/null || fail 'no key line'
 [ -z "$(keys_of root)" ] || fail 'a key for root'
-sh_box 'mkdir -p /run/sshd; PATH=/usr/sbin:/usr/bin sshd -T' | grep -x 'passwordauthentication no' >/dev/null || fail 'SSH takes passwords'
+sh_box 'mkdir -p /run/sshd; PATH=/usr/sbin:/usr/bin sshd -T' | grep -ix 'passwordauthentication no' >/dev/null || fail 'SSH takes passwords'
 [ "$(in_box ip route show default)" = "$route" ] || fail 'the default route changed'
 [ -n "${GC_TEST_NO_WG:-}" ] || in_box ip -4 addr show wg-gc | grep '10.8.0.41' >/dev/null || fail 'no tunnel interface'
 asked
