@@ -36,4 +36,19 @@ function mayEnable(route) {
   return isWithinLimit(feature, current) ? { ok: true } : { ok: false, feature, current, limit: getFeatureLimit(feature) };
 }
 
-module.exports = { evaluateRouteLicense, mayEnable };
+/** gateway_http_targets: may `adding` more web entries point at this gateway? */
+function mayTargetGateway(peerId, adding = 1) {
+  if (!peerId || adding <= 0) return true;
+  const limit = getFeatureLimit('gateway_http_targets');
+  if (limit === -1) return true;
+  return getDb().prepare("SELECT COUNT(*) AS n FROM routes WHERE target_peer_id = ? AND target_kind = 'gateway' AND route_type = 'http'").get(Number(peerId)).n + adding <= limit;
+}
+
+/** One new web host in a zone, all limits together. target: { kind, peer_id } (domainZones.zoneTarget). services/hosts.js checks none. */
+function mayCreateHost(target) {
+  if (target.kind === 'pool' && !hasFeature('gateway_pool_failover')) return false;
+  if (!evaluateRouteLicense({ httpCount: 1, targetKind: target.kind === 'peer' ? 'peer' : 'gateway' }).ok) return false;
+  return target.kind !== 'gateway' || mayTargetGateway(target.peer_id, 1);
+}
+
+module.exports = { mayTargetGateway, mayCreateHost, evaluateRouteLicense, mayEnable };

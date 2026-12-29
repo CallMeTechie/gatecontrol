@@ -70,7 +70,11 @@
     }
     redraw();
     follow();
+    if (next !== old) changed.forEach((fn) => fn(next, old));
   }
+  const changed = [];
+  /** fn(plan, before) after a plan on this page has another state. */
+  const onChange = (fn) => { changed.push(fn); };
   function announce(a, b) {
     if (a.state !== b.state && b.state !== 'running') {
       const r = b.result || {};
@@ -239,17 +243,21 @@
     other_running: (r) => (r.planId ? link(t('assistant.ui.plan.show_running'), planHref(r.planId)) : null),
     stopped: toSettings, area_off: toSettings, daily_limit: toSettings,
   };
+  /** Does this decision need „Bist du es?“ in this login? */
+  const mustConfirm = (p, what) => (p.confirm ? !!p.confirm[what] : !!p.needsConfirm);
+  /** … although the plan was asked for in this very login: something new is set up. */
+  const always = (p) => !!p.confirm && p.confirm.approve && !p.confirm.undo;
   /** The request itself; approving and undoing from another login only after „Bist du es?“. null = cancelled there. */
   async function request(u, what, body) {
     const post = (path, b) => call('POST', '/plans/' + encodeURIComponent(u.id) + '/' + path, b);
     const asks = what === 'approve' || what === 'undo';
-    if (!asks || !u.plan.needsConfirm) {
+    if (!asks || !mustConfirm(u.plan, what)) {
       const r = await post(what, body);
       if (!asks || r.code !== 'confirm_required') return r;
     }
     const n = u.plan.steps.length;
     return identify({
-      text: what === 'undo' ? t('assistant.ui.confirm.undo') : (body.upTo < n ? t('assistant.ui.confirm.part', { n: body.upTo, all: n }) : tn('assistant.ui.confirm.plan', n)),
+      text: what === 'undo' ? t('assistant.ui.confirm.undo') : (body.upTo < n ? t('assistant.ui.confirm.part', { n: body.upTo, all: n }) : tn('assistant.ui.confirm.plan', n)) + (what === 'approve' && always(u.plan) ? ' ' + t('assistant.ui.plan.confirm_always') : ''),
       ok: t(what === 'undo' ? 'assistant.ui.confirm.ok_undo' : 'assistant.ui.confirm.ok_plan'),
       begin: () => post('confirm', { digest: body.digest, for: what }),
       run: (confirmation) => post(what, Object.assign({}, body, { confirmation })),
@@ -377,6 +385,16 @@
       next ? el('div', { class: 'as-acts' }, [link(t('assistant.ui.plan.show_new'), planHref(next))]) : null,
     ];
   }
+  // a step that is done but not confirmed (`open`) → the page that helps
+  const OPEN_AT = { host_port: ['assistant.ui.plan.port_change', '/routes'], host_dns: ['assistant.ui.plan.dns_entry', '/certificates'], host_dns_port: ['assistant.ui.plan.dns_entry', '/certificates'] };
+  /** The address a step made, and what helps while something is not confirmed. */
+  function openWays(u, p) {
+    const steps = p.steps || [];
+    const nodes = steps.map((s) => K.madeHref(s.link)).filter(Boolean).map((href) => el('a', { class: 'as-btn as-pri', href, target: '_blank', rel: 'noopener noreferrer', 'data-k': 'link', text: t('assistant.ui.plan.open_link', { host: new URL(href).hostname }) }));
+    if (p.can && p.can.recheck) nodes.push(button(u, 'recheck', t('assistant.ui.plan.recheck'), 'as-pri', () => send(u, 'recheck', {})));
+    steps.forEach((s) => { const w = s.open && Object.prototype.hasOwnProperty.call(OPEN_AT, s.open) ? OPEN_AT[s.open] : null; if (w) nodes.push(link(t(w[0]), w[1])); });
+    return nodes.length ? [el('div', { class: 'as-acts' }, nodes)] : [];
+  }
   /** Below the last step: what holds now and what can be done. */
   function foot(u, opts) {
     const p = u.plan;
@@ -417,7 +435,9 @@
         acts.push(b);
       }
     }
+    if (opts.edit && opts.edit(p)) acts.push(button(u, 'edit', t('assistant.ui.plan.edit'), '', () => opts.edit(p, true)));
     if (can.reject) acts.push(decide(u, 'reject', t('assistant.ui.plan.reject'), '', () => send(u, 'reject', {})));
+    out.push(...openWays(u, p));
     if (can.undo) acts.push(decide(u, 'undo', t('assistant.ui.plan.undo'), '', () => send(u, 'undo', { digest })));
     if (can.renew) acts.push(decide(u, 'renew', t(p.state === 'failed' ? 'assistant.ui.plan.renew_failed' : 'assistant.ui.plan.renew'), '', () => send(u, 'renew', {}, opts)));
     if (opts.other && opts.other(p) && (p.state === 'open' || (p.state === 'rejected' && !p.renewedAs))) {
@@ -425,7 +445,8 @@
     }
     if (acts.length) out.push(el('div', { class: 'as-acts' }, acts));
     if (u.parts && go && go.parts.length > 1) out.push(el('div', { class: 'as-acts apl-parts', role: 'group', 'aria-label': t('assistant.ui.plan.parts') }, go.parts.map((n) => approve('part' + n, n, ''))));
-    if (p.needsConfirm && (go || can.undo)) out.push(sm(t('assistant.ui.plan.confirm_hint') + (p.trigger === 'watch' ? ' ' + t('assistant.ui.watch.confirm_hint') : '')));
+    if (go && always(p)) out.push(sm(t('assistant.ui.plan.confirm_always')));
+    else if ((go && mustConfirm(p, 'approve')) || (can.undo && mustConfirm(p, 'undo'))) out.push(sm(t('assistant.ui.plan.confirm_hint') + (p.trigger === 'watch' ? ' ' + t('assistant.ui.watch.confirm_hint') : '')));
     if (p.trigger === 'watch' && p.state === 'rejected' && byAssistant(p)) out.push(sm(t('assistant.ui.watch.reject_hint')));
     if (p.state === 'open') out.push(sm((go ? '' : t('assistant.ui.plan.not_now') + ' ') + t('assistant.ui.plan.valid', { when: when(p.expiresAt) })));
     else if (go) out.push(sm(t('assistant.ui.plan.rest_valid', { when: when(p.expiresAt) })));
@@ -468,7 +489,7 @@
   function fill(m) {
     m.ids = m.opts.chain ? K.chainOf(m.id, get) : [m.id];
     // the same picture stays as it is: a click that has begun is not lost, a selected text stays selected
-    const sig = JSON.stringify(m.ids.map((id) => { const u = entry(id); return [id, u.plan, u.missing, u.busy, u.note && u.note.text, u.parts, u.other]; }));
+    const sig = JSON.stringify(m.ids.map((id) => { const u = entry(id); return [id, u.plan, u.missing, u.busy, u.note && u.note.text, u.parts, u.other, !!(m.opts.edit && u.plan && m.opts.edit(u.plan))]; }));
     if (sig === m.sig) return;
     m.sig = sig;
     const a = document.activeElement;
@@ -494,7 +515,7 @@
    * Shows a plan in `host` and keeps it up to date. opts: chain (also the plans laid out again from it),
    * meta (who asked, when), other(plan, go) („Anders, bitte …“: is it possible? / do it), stay (false: the
    * question is asked in the sidebar, the card stays as it is), onNew(plan), around(draw), inside (it stands in its
-   * observation: that is not named again).
+   * observation: that is not named again), edit(plan, go) („Angaben ändern“ of a card: is it possible? / do it).
    */
   function mount(host, id, opts) {
     const m = { host, id, opts: opts || {}, ids: [id], sig: null, seen: false, focus: null, armed: new Map() };
@@ -504,5 +525,5 @@
   /** After the hosts have come into the page. */
   function settle() { mounts.forEach((m) => { if (m.host.isConnected) m.seen = true; }); follow(); }
 
-  window.GCAssistantPlans = { mount, settle, need, put, refresh, get, badge, when, askedBy, rich, stateWord, chip, identify };
+  window.GCAssistantPlans = { mount, settle, need, put, refresh, get, badge, when, askedBy, rich, stateWord, chip, identify, onChange, redraw };
 }());

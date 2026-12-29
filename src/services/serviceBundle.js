@@ -236,6 +236,7 @@ async function createBundle(input, opts = {}) {
     'INSERT INTO service_bundles (name, domain, description, domain_id, subdomain, template) VALUES (?, ?, ?, ?, ?, ?)'
   ).run(name, domain, description, zone ? zone.domain_id : null, zone ? zone.subdomain : null, template);
   const bundleId = bundleResult.lastInsertRowid;
+  if (opts.onCreated) opts.onCreated(Number(bundleId));
   // Only passed through when the caller decided it (hosts.js: zone default);
   // legacy callers keep today's routes.create default (internal-only).
   const externalField = external_enabled === undefined ? {} : { external_enabled: external_enabled ? 1 : 0 };

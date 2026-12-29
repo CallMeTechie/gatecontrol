@@ -455,8 +455,12 @@ function withTls(view, tls) {
 
 // ─── Public API ─────────────────────────────────────────
 
-/** POST /domains/:id/hosts — host with its entries (or from a template). */
-async function create(domainId, input = {}) {
+/**
+ * Everything create() asks before it touches anything: the zone and its target, the name, the LAN address, the
+ * entries, the aliases. Synchronous; throws like create(). Also the check before a plan of the KI-Assistent
+ * (assistant/plans/actions/webhosts.js).
+ */
+function checkCreate(domainId, input = {}) {
   const db = getDb();
   const id = parseInt(domainId, 10);
   const zone = Number.isInteger(id) ? db.prepare('SELECT * FROM domains WHERE id = ?').get(id) : null;
@@ -510,10 +514,23 @@ async function create(domainId, input = {}) {
     if (!http) throw httpError(400, 'Aliases need a host with an HTTP entry', 'ALIAS_REQUIRES_HTTP');
     assertAliasesFree(db, zone, { id: -1 }, fqdn, aliasPatch.aliases);
   }
+  return { zone, target, subdomain, fqdn, description, externalEnabled, lanHost, http, l4, aliasPatch };
+}
+
+/**
+ * POST /domains/:id/hosts — host with its entries (or from a template).
+ * beforeWrite(): after the DNS check and in one go with the write (nothing waits in between); throws to stop it.
+ * onCreated(hostId): the row of the host was just made.
+ * plain: only { id } comes back — the view is made from the list of all zones, which takes its time.
+ */
+async function create(domainId, input = {}, { beforeWrite, onCreated, plain = false } = {}) {
+  const db = getDb();
+  const { zone, target, subdomain, fqdn, description, externalEnabled, lanHost, http, l4, aliasPatch } = checkCreate(domainId, input);
 
   const tls = (http || l4.some((e) => e.l4_tls_mode !== 'none')) ? await guardTls(fqdn) : null;
 
   const serviceBundle = require('./serviceBundle');
+  if (beforeWrite) beforeWrite();
   const bundle = await serviceBundle.createBundle({
     name: description || fqdn,
     domain: fqdn,
@@ -525,6 +542,7 @@ async function create(domainId, input = {}) {
     zone: { domain_id: zone.id, subdomain },
     template: input.template || null,
     external_enabled: externalEnabled,
+    onCreated,
   });
   if (target.kind === 'pool') {
     domainZones.notifyGateways(domainZones.peersForTargets(db, [target]));
@@ -537,6 +555,7 @@ async function create(domainId, input = {}) {
     return withTls(view, tls);
   }
   publish(zone.id, bundle.id);
+  if (plain) return { id: bundle.id };
   return withTls(domainZones.getHost(bundle.id), tls);
 }
 
@@ -888,6 +907,7 @@ module.exports = {
   resolveEntries,
   effectiveTarget,
   membersOf: (hostId) => membersOf(getDb(), hostId),
+  checkCreate,
   // mutations
   create,
   update,

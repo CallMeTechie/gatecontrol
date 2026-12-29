@@ -254,16 +254,17 @@ describe('a question with lookups', () => {
     for (const k of Object.values(KEYS)) assert.ok(!all.includes(k));
   });
 
-  it('asks at most eight times, then answers without tools', async () => {
+  it('looks at most MAX_STEPS times, then answers without tools', async () => {
     await use('anthropic', 'model-b', 'medium');
     const greedy = (body) => (body.tool_choice.type === 'none' ? { text: 'Das habe ich.' } : { calls: [{ name: 'gateways_list' }, { name: 'gateways_list' }, { name: 'gateways_list' }] });
     stub.script('anthropic', ...Array(12).fill(greedy));
     const run = await ask('Alles?');
     assert.equal(run.state, 'done');
-    assert.equal(run.steps.length, 8);
-    assert.equal(run.lookups, 8);
-    assert.equal(stub.calls.length, 4);
-    assert.equal(stub.calls[3].body.messages.at(-1).content.at(-1).is_error, true, 'the ninth call was not run');
+    assert.equal(assistant.MAX_STEPS, 16);
+    assert.equal(run.steps.length, 16);
+    assert.equal(run.lookups, 16);
+    assert.equal(stub.calls.length, 8, 'six rounds of three, one that is refused, the answer');
+    assert.equal(stub.calls[6].body.messages.at(-1).content.at(-1).is_error, true, 'the seventeenth call was not run');
   });
 });
 
@@ -511,9 +512,9 @@ describe('a run goes on by itself', () => {
   it('failures of the provider: one provider only, a clear code, the question stays', async () => {
     await put('/api/v1/ai/settings', { defaultProvider: 'openai', fallbackProvider: 'gemini' }).expect(200);
     for (const [turn, code, action] of [[{ status: 503 }, 'provider_unavailable', 'retry'], [{ status: 429 }, 'provider_unavailable', 'retry'], [{ status: 401 }, 'provider_auth', 'provider'], [{ status: 404 }, 'model_gone', 'model'], [{ status: 400 }, 'provider_rejected', 'retry'],
-      [{ raw: { content: [], stop_reason: 'refusal', usage: {} } }, 'refused', 'retry'], [{ stop: 'max_tokens' }, 'provider_unavailable', 'retry'], [{ text: ' ' }, 'answer_empty', 'retry']]) {
+      [{ raw: { content: [], stop_reason: 'refusal', usage: {} } }, 'refused', 'retry'], [{ raw: { usage: {} } }, 'provider_unavailable', 'retry'], [{ stop: 'max_tokens' }, 'answer_cut', 'model'], [{ text: ' ' }, 'answer_empty', 'retry']]) {
       stub.reset();
-      stub.script('anthropic', turn);
+      stub.script('anthropic', turn, turn);
       const run = await ask('Geht das?');
       assert.deepEqual([run.state, run.error.code, run.error.action, run.question], ['failed', code, action, 'Geht das?'], JSON.stringify(turn));
       assert.ok(!run.error.message.startsWith('assistant.'));

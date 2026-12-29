@@ -126,6 +126,9 @@ function displayState(row, want) {
   if (!want.length || row.state === 'line_present') return 'line_present';
   if (row.state === 'pending') return 'pending';
   if (want.every((f) => row.applied.includes(f))) return 'confirmed';
+  // an agent with the root helper that still reports another key (its own one, the old one) without an error of its own: the
+  // new line is on its way with the next heartbeats, nothing was refused
+  if (row.kind === 'agent' && row.helper && row.state === 'missing' && row.error === 'old_key') return 'waiting';
   if (['offline', 'missing', 'error'].includes(row.state)) return row.state;
   if (row.kind === 'agent' && row.helper) return 'waiting';
   if (row.applied.some((f) => want.includes(f))) return 'old';

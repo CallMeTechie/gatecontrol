@@ -57,7 +57,7 @@ async function complete(o) {
 
 /** The neutral message list (services/ai/chat.js) → contents of generateContent. */
 function chatContents(o) {
-  return o.messages.map((m) => {
+  return joined(o.messages.map((m) => {
     if (m.role === 'user') return { role: 'user', parts: [{ text: m.text }] };
     if (m.role === 'tool') {
       return { role: 'user', parts: m.results.map((r) => ({ functionResponse: { ...(String(r.id).startsWith(OWN_ID) ? {} : { id: r.id }), name: r.name, response: r.error ? { error: r.text } : { result: r.text } } })) };
@@ -67,7 +67,18 @@ function chatContents(o) {
     if (m.text) parts.push({ text: m.text });
     for (const c of m.calls || []) parts.push({ functionCall: { name: c.name, args: c.args || {} } });
     return { role: 'model', parts };
-  });
+  }));
+}
+
+/** Two texts of the user in a row are one turn. Results of functions stay a turn of their own, straight after the calls. */
+function joined(list) {
+  const words = (c) => c.role === 'user' && c.parts.every((p) => typeof p.text === 'string');
+  return list.reduce((out, c) => {
+    const last = out[out.length - 1];
+    if (last && words(last) && words(c)) out[out.length - 1] = { role: 'user', parts: [...last.parts, ...c.parts] };
+    else out.push(c);
+    return out;
+  }, []);
 }
 
 // ids this side gave to calls of models that send none: never sent to the provider

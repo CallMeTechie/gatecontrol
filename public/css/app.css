@@ -11233,6 +11233,12 @@ html.as-sizing iframe{pointer-events:none}
 .apl-note[data-tone="good"]{background:var(--green-bg); box-shadow:none}
 .apl-note[data-tone="warn"]{background:var(--amber-bg); box-shadow:none}
 .apl-note[data-tone="crit"]{background:var(--red-bg); box-shadow:none}
+.as-plans[hidden]{display:none}
+.asu-b{gap:16px}
+.asu .apl-vn > div{grid-template-columns:102px minmax(0,1fr)}
+.asu-f{display:grid; grid-template-columns:minmax(0,1fr); gap:5px} .asu-f > label,.asu-f > b{font-weight:600}
+.asu-one{display:grid; gap:2px; padding:10px 12px; border:1px solid var(--as-ac); border-radius:11px; background:var(--teal-soft)}
+.asu-l{justify-self:start; min-height:28px} .asu-l:disabled{opacity:.5; cursor:default}
 .apl .as-btn:disabled{opacity:.5; cursor:default; filter:none}
 .apl-confirm .apl-how{display:grid; gap:6px}
 :root{--apl-good:var(--green); --apl-crit:var(--red)}
@@ -11356,6 +11362,7 @@ html.as-sizing iframe{pointer-events:none}
 .as-part > summary:focus-visible{outline-offset:-2px}
 .as-part > pre{margin:0; padding:10px 12px; max-height:340px; overflow:auto; border-top:1px solid var(--line); background:none; font:500 12.5px/1.55 var(--font-mono); color:var(--text); white-space:pre-wrap; overflow-wrap:anywhere}
 .as-part > .as-hist{padding:6px}
+.as-part > .as-a{padding:10px 12px}
 .as-hist li{display:flex; align-items:center; gap:8px}
 .as-histb{flex:1; min-width:0; padding:9px 12px; border:1px solid var(--line); border-radius:11px; background:var(--surface-2); color:var(--text); font:400 14px/1.4 var(--font-body); text-align:left; cursor:pointer; overflow-wrap:anywhere}
 .as-histb:hover{border-color:var(--as-ac)}
@@ -11379,6 +11386,8 @@ html.as-sizing iframe{pointer-events:none}
   .as-pill{min-height:38px}
   .as-panel .apl .as-btn,.as-panel .awo .as-btn{min-height:44px}
   .as-panel .asp-sel,.as-panel .asp-search{height:46px; font-size:16px}
+  .asu .zn-input{min-height:44px; font-size:16px}
+  .asu-l{min-height:44px}
   .as-scrim{display:block; position:absolute; inset:0; z-index:2; background:var(--bg-overlay)}
   .as-pop{left:0; right:0; bottom:0; max-height:86dvh; padding:20px 16px calc(24px + env(safe-area-inset-bottom)); border-width:1px 0 0; border-radius:22px 22px 0 0; animation:as-sheet .22s ease}
 }

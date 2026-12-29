@@ -71,7 +71,7 @@ Fehlerantwort: `{ ok: false, code, error, field? }`. `error` ist übersetzt (`as
 ```json
 {
   "ok": true,
-  "feature": { "version": 1, "stage": 1, "maxSteps": 8, "questionMaxChars": 4000 },
+  "feature": { "version": 1, "stage": 1, "maxSteps": 16, "questionMaxChars": 4000 },
   "enabled": true,
   "ready": true,
   "reason": null,
@@ -142,8 +142,9 @@ neues Gespräch. Höchstens ein laufender Lauf je Person.
   "steps": [
     { "n": 1, "tool": "zigbee_diagnosis", "label": "Zigbee-Diagnose von „Zuhause“", "state": "ok", "foreignText": true, "at": "…", "durationMs": 412 }
   ],
-  "lookups": 3, "changes": 0, "maxSteps": 8,
+  "lookups": 3, "changes": 0, "maxSteps": 16,
   "answer": null,
+  "findings": null,
   "error": null,
   "costCents": 4.2, "estimated": false,
   "createdAt": "…", "endedAt": null, "lastSeq": 5,
@@ -154,6 +155,10 @@ neues Gespräch. Höchstens ein laufender Lauf je Person.
 - `state`: `running` \| `done` \| `failed` \| `canceled`.
 - `steps[].state`: `running` \| `ok` \| `failed` \| `refused` (vom Server abgelehnt). `lookups` zählt `ok`
   („3-mal nachgesehen, nichts geändert“), `changes` ist in Stufe 1 immer 0.
+- `maxSteps`: so oft darf er je Frage nachsehen. `propose_plan` und `propose_order` zählen nicht dazu (eigene Grenze: 3 Versuche).
+- `findings` (nur bei `failed`, `canceled`, sonst `null`): was ohne Antwort trotzdem gefunden wurde, in der Form von `answer`
+  (Zwischentext der KI und alle gelesenen Quellen). Nie als Antwort anzeigen.
+- Der Schritt `earlier` heißt „Vom vorigen Versuch übernommen“ (siehe `retry`). Er zählt nicht als Nachsehen.
 - `error` (bei `failed`, `canceled`): `{ code, message, retryable, action }`, `message` ist übersetzt, `action` ist
   `retry` \| `limit` \| `provider` \| `model` \| `null` (welcher Knopf hilft).
 
@@ -171,7 +176,7 @@ neues Gespräch. Höchstens ein laufender Lauf je Person.
 | `model_gone` | das Modell gibt es nicht mehr |
 | `no_private_route` | OpenRouter hat keinen Anbieter ohne Datenspeicherung für dieses Modell |
 | `answer_cut` | die Antwort passte nicht in das Ausgabelimit (kleinere Denkstufe wählen) |
-| `answer_empty` | der Anbieter hat keinen Text geliefert |
+| `answer_empty` | das Modell hat keinen Text geschrieben, auch nicht auf Nachfrage |
 | `budget` | das Limit wurde während des Laufs erreicht |
 | `internal` | unerwarteter Fehler |
 
@@ -180,7 +185,11 @@ neues Gespräch. Höchstens ein laufender Lauf je Person.
 
 Weitere Wege: `GET /runs/:id` → `{ ok, run }`. `POST /runs/:id/cancel` → `{ ok, run }` (bei beendeten Läufen
 unverändert). `POST /runs/:id/retry` → 202 wie `POST /runs`: gleiche Frage und gleicher Seitenkontext mit den
-**jetzigen** Einstellungen; der alte Lauf bekommt `retriedBy`.
+**jetzigen** Einstellungen; der alte Lauf bekommt `retriedBy`. Was der alte Lauf (und der, den er selbst fortsetzte)
+nachgesehen hat, geht im genauen Wortlaut von damals mit (Teil `earlier`), statt neu bezahlt zu werden, mit Quellen und
+Zeitpunkt. Bedingungen, sonst wird neu nachgesehen: höchstens 15 Minuten alt, **derselbe Anbieter**, der Bereich ist noch
+eingeschaltet, und es würde heute genauso ersetzt (gleiche Konten, Domains, Schalter und Gerätenamen, soweit sie ersetzt
+werden; `Redactor.basis()`). `tainted` wird übernommen.
 
 ### Live-Fortschritt: `GET /api/v1/assistant/runs/:id/events?after=N`
 
@@ -253,7 +262,7 @@ Beschriftung: `assistant.target.<id>`.
 `question` ist hier wie überall die Frage, wie die Person sie geschrieben hat (Passwörter und Schlüssel als „[entfernt]“).
 `parts` ist der tatsächliche Wortlaut in der Reihenfolge des Sendens, `requests[].upTo` sagt, bis zu welchem Teil die
 jeweilige Anfrage reichte. `role`: `instructions`, `tools`, `history_question`, `history_answer`, `question` (mit dem
-Seitenkontext), `tool_call` (was die KI verlangt hat; `tool` ist hier und in `steps` `"unknown"`, wenn es das Werkzeug nicht gibt), `assistant` (Zwischentext der KI), `tool_result`. `via` nennt bei
+Seitenkontext), `tool_call` (was die KI verlangt hat; `tool` ist hier und in `steps` `"unknown"`, wenn es das Werkzeug nicht gibt), `assistant` (Zwischentext der KI), `tool_result`, `earlier` (Ergebnisse des vorigen Versuchs), `reminder` (Nachfrage des Servers nach einer Runde ohne Text). `via` nennt bei
 OpenRouter die Firma, die die Anfrage bearbeitet hat (soweit OpenRouter sie nennt), `forwarding` ist dann `"openrouter"`
 für den Hinweis `assistant.sent.openrouter`. Verschlüsselte Denkblöcke des Anbieters gehen unverändert an ihn zurück; sie
 stehen nicht in der Liste, weil sie nur von ihm lesbar sind (`requests[].opaque: true`).
@@ -389,7 +398,8 @@ Funktioniert auch bei ausgeschaltetem Assistenten und ohne Anbieter („Das Hand
 
 `book`: `guide` (alle Dateien `NN-*.md` aus `docs/handbuch` bzw. `docs/guide`, neue Kapitel kommen von selbst dazu) oder `plugin:<id>` (Handbuch eines installierten
 Plugins). `html` kommt aus dem sicheren Renderer der Handbücher und darf als HTML eingesetzt werden. Die Dateien liegen im
-Image (`.dockerignore` nimmt sie ausdrücklich auf), es wird nichts aus dem Internet geladen.
+Image (`.dockerignore` nimmt sie ausdrücklich auf), es wird nichts aus dem Internet geladen. Nennt eine Überschrift ihren Anker
+selbst (`### Kameras {#kameras}`), ist er die Kennung des Abschnitts und nie Teil des Textes. Kennungen von früher öffnen weiter.
 
 ## Werkzeugverzeichnis
 
@@ -513,10 +523,29 @@ des Anbieters unverändert zurück.
 
 ## Ablauf eines Laufs
 
-Auslöser (`trigger`, in Stufe 1 nur `chat`) → Prüfungen → bis zu 8 Schritte (jeder Werkzeugaufruf zählt) → danach eine letzte
-Anfrage ohne Werkzeuge → Antwort prüfen → speichern. Zeitlimit 10 Minuten je Lauf, 280 Sekunden je Anfrage. Sitzung und
+Auslöser (`trigger`, in Stufe 1 nur `chat`) → Prüfungen → Nachsehen, bis zu 16-mal (jeder Werkzeugaufruf zählt, Vorlegen nicht) →
+Antwort prüfen → speichern. Zeitlimit 10 Minuten je Lauf, 280 Sekunden je Anfrage. Sitzung und
 Schalter werden vor jeder Anfrage und laufend geprüft. Nach einem Neustart stehen offene Läufe auf `failed` /
 `server_restarted`.
+
+**Eine Frage, die Geld gekostet hat, endet mit einer Antwort**, solange Zeit und Limit reichen:
+
+- Ab 4 übrigen Aufrufen steht im letzten Ergebnis, wie viele es noch sind, bei 0, dass jetzt die Antwort kommen muss. Der Hinweis
+  steht **im** Ergebnis (nach `</daten>`), nie als eigener Text dahinter: Danach beenden Modelle ihre Runde gern ohne Antwort.
+- Werkzeuge bleiben dabei angeboten (`tool_choice: auto`), damit `propose_plan` und `propose_order` noch gehen und der
+  Zwischenspeicher des Anbieters gilt. Erst wenn eine Runde nur noch Abgelehntes verlangt oder weniger als 150 Sekunden bleiben,
+  geht die nächste ohne Werkzeuge hinaus (`none`).
+- Kommt eine Runde ohne Text (leer oder nur Denkschritte), fragt der Server **genau einmal** nach: neue Nachricht am Ende, ohne
+  Werkzeuge. Die stumme Runde bleibt aus dem Verlauf, sonst ändert sich daran nichts. War das Ausgabelimit mit Denken verbraucht,
+  geht die Nachfrage mit Stufe `low` hinaus.
+- Schrieb die KI zu einem vorgelegten Plan oder Auftrag schon einen Text, ist er die Antwort. Schrieb sie gar nichts, sagt der
+  Server, dass der Vorschlag da ist (`assistant.answer_offered`).
+- Bleibt es still: `answer_empty` bzw. `answer_cut`, dazu `findings`.
+
+Jede dieser Anfragen reserviert und zählt gegen das Limit wie jede andere.
+
+**Befehle** schreibt die KI nicht ab. Sie verweist auf die Quelle, und das Handbuch in der Seitenleiste zeigt den Abschnitt vom Server
+mit einem Knopf „Kopieren“ je Befehl. Damit stammt kein kopierter Befehl aus Modelltext, und Webadressen bleiben dort gesperrt.
 
 Aktivitätsprotokoll: `assistant_run` mit Quelle `assistant` und den Angaben `actor: "assistant"`, `onBehalfOf`, `trigger`, `outcome`,
 `lookups`, `changes: 0`, `tools`, `provider`, `model`, `effort`, `costCents`. Nie Frage oder Antwort. `assistant_settings_changed` bei

@@ -450,6 +450,13 @@ describe('the Linux agent', () => {
     const v = (await api('get', '/gateway-ssh').expect(200)).body.ssh;
     assert.ok(v.usage.agents.some((a) => a.name === 'Werkstatt' && a.state === 'confirmed'));
     assert.ok(!JSON.stringify(v.usage).includes('127.0.0.1'), 'no address in the list');
+    // on its way to this key: the agent still reports the one it had — it waits, nothing was refused; its own error is one
+    const other = 'SHA256:' + 'D'.repeat(43);
+    const rep = async (x) => (await rcall('coreKey.report', { target: t, opts: { deviceId: 'a1', account: 'wartung', applied: [other], helper: true, ...x } })).result;
+    assert.deepEqual(await rep({}), { state: 'waiting', credential: null });
+    assert.equal((await rep({ error: 'authorized_keys_failed' })).state, 'error');
+    assert.equal((await rep({ helper: false })).state, 'missing', 'an older agent does not take it by itself');
+    assert.equal((await rep({ applied: ak.fingerprints })).state, 'confirmed');
     const gone = (await rcall('coreKey.report', { target: t, opts: { deviceId: 'a1', account: 'wartung', applied: [] } })).result;
     assert.equal(gone.state, 'removed');
     assert.equal(lines.get(ID, 'agent-1'), null);

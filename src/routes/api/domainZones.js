@@ -20,7 +20,7 @@ const domainZones = require('../../services/domainZones');
 const hosts = require('../../services/hosts');
 const hostTemplates = require('../../services/hostTemplates');
 const license = require('../../services/license');
-const { evaluateRouteLicense } = require('../../services/routeLicense');
+const { evaluateRouteLicense, mayTargetGateway } = require('../../services/routeLicense');
 const { requireLimit } = require('../../middleware/license');
 
 const router = Router();
@@ -108,13 +108,7 @@ const notFound = (res, what) => res.status(404).json({ ok: false, error: `${what
 // gateway_http_targets: same limit routes.js applies to HTTP routes pinned
 // to a gateway peer. `adding` = HTTP routes this request moves onto it.
 function gatewayHttpTargetsOk(req, res, peerId, adding) {
-  if (!peerId || adding <= 0) return true;
-  const limit = license.getFeatureLimit('gateway_http_targets');
-  if (limit === -1) return true;
-  const count = getDb().prepare(
-    "SELECT COUNT(*) AS n FROM routes WHERE target_peer_id = ? AND target_kind = 'gateway' AND route_type = 'http'"
-  ).get(Number(peerId)).n;
-  if (count + adding > limit) {
+  if (!mayTargetGateway(peerId, adding)) {
     res.status(403).json({ ok: false, error: 'gateway_http_targets limit reached' });
     return false;
   }

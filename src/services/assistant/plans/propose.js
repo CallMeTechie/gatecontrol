@@ -40,7 +40,7 @@ const FIELD = {
 
 /** What the model is offered, null when nothing may be proposed: { name, description, input }. */
 function tool(actor, trigger) {
-  const on = actionsOn(actor, trigger);
+  const on = actionsOn(actor, trigger).filter((a) => !a.card);
   if (!on.length) return null;
   const fields = {};
   for (const a of on) for (const [k, v] of Object.entries(a.input)) fields[k] = { ...v, description: FIELD[k] };
@@ -121,7 +121,7 @@ async function propose(o) {
   }
   checkOrder(steps);
   // preparing took a while: still wanted, still allowed?
-  const on = actionsOn(o.actor, o.trigger).map((a) => a.id);
+  const on = actionsOn(o.actor, o.trigger).filter((a) => !a.card).map((a) => a.id);
   if ((o.over && o.over()) || steps.some((s) => !on.includes(s.action))) throw new PlanError('off');
   room();
   return { plan: save(o, steps) };
@@ -145,11 +145,13 @@ function save(o, steps) {
 
 const STATE = { open: 'wartet auf Entscheidung', running: 'läuft', done: 'ausgeführt', failed: 'fehlgeschlagen', needs_attention: 'muss angesehen werden', interrupted: 'unterbrochen', canceled: 'abgebrochen', rejected: 'abgelehnt', replaced: 'ersetzt', expired: 'abgelaufen' };
 
+const stateWord = (state) => STATE[state] || state;
+
 /** The plan as the model reads about it again: its own words of then (data.proposed) and how it went. */
 function forHistory(proposed) {
   if (!proposed) return '';
   const p = store.plan(proposed.id);
-  return `\n[Plan vorgelegt: ${proposed.said} – ${p ? STATE[p.state] || p.state : 'nicht mehr da'}]`;
+  return `\n[Plan vorgelegt: ${proposed.said} – ${p ? stateWord(p.state) : 'nicht mehr da'}]`;
 }
 
 const said = (args) => args.steps.map((s) => Object.entries(s).filter(([, x]) => x != null).map(([k, x]) => (k === 'action' ? x : `${k}=${x}`)).join(' ')).join('; ').slice(0, 1200);
@@ -158,4 +160,4 @@ const said = (args) => args.steps.map((s) => Object.entries(s).filter(([, x]) =>
 const accepted = (plan) => `Vorgelegt: ein Plan mit ${store.steps(plan.id).length} Schritt(en). Noch ist nichts geändert, und ob es dazu kommt, entscheidet der Administrator mit den Knöpfen am Plan. Der Server zeigt ihm den Plan mit allen Werten. Schreibe nur ein oder zwei Sätze dazu.`;
 const refused = (e) => `Nicht vorgelegt${e.n ? `, Schritt ${e.n}` : ''}: ${i18n.t('de', `assistant.plan.err.${e.code}`).replace(/\{\{[a-zA-Z]+\}\}/g, '…')}`;
 
-module.exports = { NAME, MAX_STEPS, checkRoom, tool, propose, build, checkOrder, save, forHistory, said, accepted, refused, actionsOn };
+module.exports = { NAME, MAX_STEPS, checkRoom, tool, propose, build, checkOrder, save, stateWord, forHistory, said, accepted, refused, actionsOn };

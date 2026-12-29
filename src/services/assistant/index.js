@@ -34,10 +34,20 @@ const answer = require('./answer');
 const { Redactor, cut, withoutSecrets } = require('./redact');
 const plans = require('./plans');
 const watching = require('./watch');
+const setup = require('./setup');
 
-const MAX_STEPS = 8;
+// looks per question. A question with several parts (a new server, its domain, its agent) takes eight to twelve; what bounds
+// the price is the monthly limit, asked before every round. Plans and orders do not use up looks: they have a number of their own
+const MAX_STEPS = 16;
+const MAX_OFFERS = 3;
+// from here on the results say how many looks are left
+const FEW_LEFT = 4;
 const QUESTION_MAX = 4000;
-const TIMES = { runMs: 10 * 60000, callMs: 280000, toolMs: 30000, watchMs: 2000 };
+const TIMES = { runMs: 10 * 60000, callMs: 280000, toolMs: 30000, watchMs: 2000,
+  // less than that left: no more tools, the rest of the time is for the answer
+  answerMs: 150000,
+  // so long a retry goes on with what the try before found
+  freshMs: 15 * 60000 };
 const HISTORY_RUNS = 8;
 const HISTORY_CHARS = 24000;
 const TRIGGERS = Object.freeze(['chat']);
@@ -106,7 +116,7 @@ function runningOf(userId) {
 
 /**
  * Ask a question.
- * @param {{ trigger?: 'chat', userId, sid, lang, question, conversationId?, observationId?, context?, retryOf?, observed?, host? }} o  observed: the text of an observation as an earlier try sent it; host: the address the person uses GateControl under
+ * @param {{ trigger?: 'chat', userId, sid, lang, question, conversationId?, observationId?, context?, retryOf?, observed?, earlier?, host? }} o  earlier: what the try before found (earlierOf); observed: the text of an observation as an earlier try sent it; host: the address the person uses GateControl under
  * → { conversationId, runId }; the run goes on by itself.
  */
 async function ask(o) {
@@ -143,8 +153,10 @@ async function ask(o) {
       v: 1, lang: o.lang, original: withoutSecrets(question), example, question: example ? question : redactor.text(question), names: redactor.knownNames(),
       context: page ? { page: page.page, id: page.id, name: page.name ? redactor.show(redactor.name(page.name)) : null, shown: page.name || null } : null,
       ...(o.observed || (about && about.area && s.areas[about.area] === true) ? { observation: o.observed || about.text(redactor, o.lang) } : {}),
-      steps: [], refs: [], events: [], sent: { parts: [], requests: [] }, answer: null, truncated: false, retryOf: o.retryOf || null, retriedBy: null,
+      basis: redactor.basis(), steps: [], refs: [], events: [], sent: { parts: [], requests: [] }, answer: null, truncated: false, retryOf: o.retryOf || null, retriedBy: null,
     };
+    const earlier = o.earlier ? stillGood(o.earlier, { basis: data.basis, provider: choice.provider, areas: s.areas }) : null;
+    if (earlier) { data.earlier = earlier.found; data.refs = earlier.refs; }
     const id = store.createRun({ conversationId, userId: o.userId, trigger, provider: choice.provider, model: choice.model, effort: choice.effort }, data);
     store.saveConversation(conversationId, { title: cut(data.original, 120), map: redactor.toJSON() });
     const run = {
@@ -163,7 +175,33 @@ async function ask(o) {
   } finally { starting.delete(o.userId); }
 }
 
-/** „Noch einmal versuchen“: the same question and page with the settings of now. */
+/**
+ * What a run looked up, as it left: { provider, basis, found: [{ tool, at, refs, foreignText, text }], refs }. Its own results and those it took over.
+ * The text is the sealed one, without the hint of the server behind it.
+ */
+function earlierOf(data, provider) {
+  const own = data.sent.parts.filter((p) => p.role === 'tool_result' && p.step).map((p) => {
+    const s = data.steps[p.step - 1];
+    return s && s.state === 'ok' && tools.TOOLS.has(s.tool) ? { tool: s.tool, at: s.at, refs: s.refs || [], foreignText: !!s.foreignText, text: p.hint ? p.text.slice(0, -p.hint) : p.text } : null;
+  }).filter(Boolean);
+  return { provider, basis: data.basis || null, found: [...(data.earlier || []), ...own], refs: data.refs };
+}
+
+/**
+ * The part of it a new try may use: fresh, its area still on, and replaced by the same rules — with another account, domain
+ * or device name or another switch since then (redact.js basis()) nothing is taken over and it is looked up anew. Another provider
+ * never gets results that were made for the one before.
+ */
+function stillGood(e, { basis, provider, areas }) {
+  if (!e.basis || e.basis !== basis || e.provider !== provider) return null;
+  const may = new Set(tools.offered(areas).map((t) => t.name));
+  const found = e.found.filter((f) => may.has(f.tool) && Date.now() - Date.parse(f.at) <= TIMES.freshMs);
+  if (!found.length) return null;
+  const used = new Set(found.flatMap((f) => f.refs));
+  return { found, refs: e.refs.filter((x) => used.has(x.q)) };
+}
+
+/** „Noch einmal versuchen“: the same question and page with the settings of now; what was just looked up is not paid for twice. */
 async function retry(userId, id, { sid, lang, host }) {
   const row = store.run(userId, id);
   if (!row) throw new AssistantError('not_found');
@@ -172,9 +210,11 @@ async function retry(userId, id, { sid, lang, host }) {
   if (!data) throw new AssistantError('not_retryable');
   let context = data.context ? { page: data.context.page, ...(data.context.id != null ? { id: data.context.id } : {}) } : null;
   try { targets.context(context); } catch { context = null; } // the gateway is gone meanwhile
-  const r = await ask({ userId, sid, lang, host, question: data.original.slice(0, QUESTION_MAX), conversationId: row.conversation_id, context, retryOf: id, observed: data.observation });
-  data.retriedBy = r.runId;
-  store.saveRun(id, fieldsOf(row), data);
+  const r = await ask({ userId, sid, lang, host, question: data.original.slice(0, QUESTION_MAX), conversationId: row.conversation_id, context, retryOf: id, observed: data.observation, earlier: earlierOf(data, row.provider) });
+  // read again: starting took a while, and its card may have been used or canceled meanwhile
+  const now = store.run(userId, id);
+  const kept = now && store.open(now.data_encrypted);
+  if (kept) { kept.retriedBy = r.runId; store.saveRun(id, fieldsOf(now), kept); }
   return r;
 }
 
@@ -204,7 +244,7 @@ function history(run) {
     const a = answer.forHistory(d.answer);
     chars += d.question.length + a.length;
     if (chars > HISTORY_CHARS || !a) break;
-    out.unshift(['history_question', { role: 'user', text: aboutText(run, d) + (d.example ? d.question : run.redactor.partAgain(d.question, { typed: true })), fixed: d.example && !d.observation }], ['history_answer', { role: 'assistant', text: run.redactor.answerAgain(a + plans.forHistory(d.proposed) + (d.ordered ? '\n[Entwurf eines Auftrags vorgelegt]' : ''), d.names) }]);
+    out.unshift(['history_question', { role: 'user', text: aboutText(run, d) + (d.example ? d.question : run.redactor.partAgain(d.question, { typed: true })), fixed: d.example && !d.observation }], ['history_answer', { role: 'assistant', text: run.redactor.answerAgain(a + plans.forHistory(d.proposed) + (d.ordered ? '\n[Entwurf eines Auftrags vorgelegt]' : '') + setup.forHistory(d.setup), d.names) }]);
   }
   return out;
 }
@@ -225,8 +265,9 @@ async function work(run) {
     const s = settings.get();
     run.planTool = plans.tool(plans.admin(run.userId), run.trigger);
     run.orderTool = watching.orders.tool();
-    const offered = tools.offered(s.areas).concat(run.planTool || [], run.orderTool || []);
-    const system = redactor.system(prompt.system({ lang: run.lang, maxSteps: MAX_STEPS, plans: !!run.planTool, orders: !!run.orderTool }));
+    run.setupTool = setup.tool(plans.admin(run.userId));
+    const offered = tools.offered(s.areas).concat(run.planTool || [], run.orderTool || [], run.setupTool || []);
+    const system = redactor.system(prompt.system({ lang: run.lang, maxSteps: MAX_STEPS, plans: !!run.planTool, orders: !!run.orderTool, setup: !!run.setupTool }));
     part(run, 'instructions', { text: system.text });
     part(run, 'tools', { text: toolsText(offered) });
     const messages = [];
@@ -239,21 +280,49 @@ async function work(run) {
     for (const [role, m] of history(run)) add(role, m);
     const c = data.context;
     if (data.observation) run.tainted = true;
+    if (data.earlier) {
+      if (data.earlier.some((f) => f.foreignText)) run.tainted = true;
+      const step = { n: data.steps.length + 1, tool: EARLIER, label: { key: 'assistant.step.earlier', params: { n: data.earlier.length } }, state: 'ok', foreignText: run.tainted, at: new Date().toISOString(), durationMs: 0 };
+      data.steps.push(step);
+      emit(run, 'step', { step: { ...step } });
+      // sealed before with the same rules: it goes out as it did, replacing it again would find gaps in fixed text
+      add('earlier', { role: 'user', text: prompt.earlier(data.earlier.map((f) => ({ at: when(f.at), text: f.text }))), fixed: true });
+    }
     add('question', { role: 'user', text: aboutText(run, data) + prompt.question({ now: when(Date.now()), page: targets.label(c, run.lang, c && c.name && redactor.partAgain(c.name)), gateway: c && c.id, text: data.example ? data.question : redactor.partAgain(data.question, { typed: true }) }) });
 
-    let calls = 0;
-    for (let n = 1; n <= MAX_STEPS + 2; n++) {
+    // a round may end without a word (after a tool result that is not rare), and with it all that was looked up would be lost
+    let offeredWith = null; // what the model wrote along with a plan or an order it laid out
+    let looks = 0;
+    let offers = 0;
+    let closing = false;  // no more tools
+    let reminded = null;  // why the model was asked once more: 'empty' | 'length'
+    for (let n = 1; ; n++) {
       const why = stopReason(run);
       if (why) throw new AssistantError(why);
       emit(run, 'thinking', { round: n });
-      const last = calls >= MAX_STEPS || n > MAX_STEPS;
-      const r = await round(run, { system, messages, tools: offered, toolChoice: last ? 'none' : 'auto' });
+      let r;
+      try {
+        r = await round(run, { system, messages, tools: offered, toolChoice: closing ? 'none' : 'auto', ...(reminded === 'length' ? { effort: lessEffort(run) } : {}) });
+      } catch (e) {
+        // the reminder itself was not taken: that is still "no answer"
+        if (!reminded || e.kind !== 'client') throw e;
+        r = { text: '', calls: [], finish: 'stop' };
+      }
       if (r.finish === 'refused') throw new AssistantError('refused');
-      const wanted = last || r.finish !== 'tools' ? [] : r.calls;
+      const wanted = closing || r.finish !== 'tools' ? [] : r.calls;
       if (!wanted.length) {
-        if (!r.text.trim()) throw new AssistantError(r.finish === 'length' ? 'answer_cut' : 'answer_empty');
-        data.answer = r.text;
-        data.truncated = r.finish === 'length';
+        const whole = r.text.trim() && r.finish !== 'tools' ? r.text : null; // with a call: "I will look …", no answer
+        if (!whole && !offeredWith && !reminded) {
+          // the silent turn is left out: the history is only added to, and nothing hangs on its blocks
+          reminded = r.finish === 'length' ? 'length' : 'empty';
+          closing = true;
+          add('reminder', { role: 'user', text: prompt.REMINDER[reminded], fixed: true });
+          continue;
+        }
+        const text = whole || offeredWith || (data.proposed || data.ordered || data.setup ? labelText({ key: 'assistant.answer_offered' }, run.lang) : null);
+        if (!text) throw new AssistantError(r.finish === 'length' ? 'answer_cut' : 'answer_empty');
+        data.answer = text;
+        data.truncated = !!whole && r.finish === 'length';
         run.state = 'done';
         return;
       }
@@ -261,16 +330,25 @@ async function work(run) {
       if (r.text.trim()) part(run, 'assistant', { text: r.text });
       for (const call of wanted) part(run, 'tool_call', { tool: known(call.name), text: JSON.stringify(call.args || {}) });
       const results = [];
+      let ran = false;
       for (const call of wanted) {
         const why2 = stopReason(run);
         if (why2) throw new AssistantError(why2);
-        results.push(calls < MAX_STEPS ? await lookup(run, call) : { id: call.id, name: call.name, error: true, text: prompt.REFUSED.limit });
-        calls += 1;
+        const offer = isOffer(run, call);
+        const may = offer ? offers < MAX_OFFERS : looks < MAX_STEPS;
+        results.push(may ? await lookup(run, call) : { id: call.id, name: call.name, error: true, text: prompt.REFUSED.limit });
+        if (may) ran = true;
+        if (may && offer) offers += 1; else if (may) looks += 1;
+        if (offer && may && !results.at(-1).error && r.text.trim()) offeredWith = r.text;
       }
+      // it was told and still only wanted more, or the time runs out
+      closing = !ran || run.deadline - Date.now() < TIMES.answerMs;
+      // inside the last result: a text of its own behind results teaches a model to end its turn there
+      const hint = prompt.left({ left: MAX_STEPS - looks, few: FEW_LEFT, closing, offers: offers < MAX_OFFERS ? [run.planTool, run.orderTool, run.setupTool].filter(Boolean).map((t) => t.name) : [] });
+      results[results.length - 1].text += hint;
       add(null, { role: 'tool', results });
-      for (const x of messages[messages.length - 1].results) part(run, 'tool_result', { tool: known(x.name), text: x.text });
+      messages[messages.length - 1].results.forEach((x, i) => part(run, 'tool_result', { tool: known(x.name), text: x.text, ...(results[i].step ? { step: results[i].step } : {}), ...(hint && i === results.length - 1 ? { hint: hint.length } : {}) }));
     }
-    throw new AssistantError('answer_empty');
   } catch (e) {
     const code = codeOf(run, e);
     run.state = code === 'canceled' ? 'canceled' : 'failed';
@@ -279,16 +357,30 @@ async function work(run) {
   } finally { finish(run); }
 }
 
-const known = (name) => (tools.TOOLS.has(name) || name === plans.NAME || name === watching.orders.NAME ? name : 'unknown');
+// a step that is no tool: what was taken over from the try before
+const EARLIER = 'earlier';
+/** The steps that looked something up. */
+const looked = (steps) => steps.filter((s) => s.state === 'ok' && ![plans.NAME, watching.orders.NAME, setup.NAME, EARLIER].includes(s.tool));
+
+const isOffer = (run, call) => (call.name === plans.NAME && !!run.planTool) || (call.name === watching.orders.NAME && !!run.orderTool) || (call.name === setup.NAME && !!run.setupTool);
+
+/** The depth for a second try after the thinking used up the room; the same one when the model has no lower. */
+function lessEffort(run) {
+  const list = (run.info && run.info.efforts) || [];
+  return list.includes('low') && list.indexOf('low') < list.indexOf(run.effort) ? 'low' : run.effort;
+}
+
+const known = (name) => (tools.TOOLS.has(name) || [plans.NAME, watching.orders.NAME, setup.NAME].includes(name) ? name : 'unknown');
 
 /** One request at the provider, noted with who got what up to where. */
 async function round(run, o) {
   const s = settings.get();
-  const entry = { n: run.data.sent.requests.length + 1, at: new Date().toISOString(), provider: run.provider, model: run.model, effort: run.effort, via: null, outcome: 'open', upTo: run.data.sent.parts.length };
+  const effort = o.effort === undefined ? run.effort : o.effort;
+  const entry = { n: run.data.sent.requests.length + 1, at: new Date().toISOString(), provider: run.provider, model: run.model, effort, via: null, outcome: 'open', upTo: run.data.sent.parts.length };
   run.data.sent.requests.push(entry);
   const left = run.deadline - Date.now();
   try {
-    const r = await ai.chat.round({ userId: run.userId, provider: run.provider, model: run.model, info: run.info, effort: run.effort, ...o, limitCents: s.limitCents,
+    const r = await ai.chat.round({ userId: run.userId, provider: run.provider, model: run.model, info: run.info, ...o, effort, limitCents: s.limitCents,
       timeoutMs: Math.max(1000, Math.min(TIMES.callMs, left)), signal: run.abort.signal, strictRouting: s.openrouterStrict });
     entry.outcome = 'ok';
     entry.via = r.via;
@@ -320,7 +412,7 @@ async function propose(run, call) {
   let error = false;
   let late = false;
   try {
-    if (run.data.proposed) throw new plans.PlanError('one_per_question');
+    if (run.data.proposed || run.data.setup) throw new plans.PlanError('one_per_question');
     const args = call.args;
     const { plan } = await within(plans.propose({
       args, redactor: run.redactor, lang: run.lang, readAreas: settings.get().areas, originals: wordsOf(run), page: run.data.context ? run.data.context.id : null, actor: plans.admin(run.userId), trigger: run.trigger,
@@ -374,10 +466,33 @@ function proposeOrder(run, call) {
   return { id: call.id, name: call.name, error: step.state !== 'ok', text: answer };
 }
 
+/** ask_setup: a card for the person to fill in. At most one per question and none beside a plan; the model never hears what is in it. */
+function openSetup(run, call) {
+  const step = { n: run.data.steps.length + 1, tool: setup.NAME, label: { key: 'assistant.tool.ask_setup' }, state: 'running', foreignText: false, at: new Date().toISOString(), durationMs: 0 };
+  run.data.steps.push(step);
+  let answer;
+  try {
+    if (run.data.proposed || run.data.setup) throw new plans.PlanError('one_per_question');
+    if (stopReason(run)) throw new plans.PlanError('off');
+    run.data.setup = setup.open({ args: call.args, redactor: run.redactor, originals: wordsOf(run), actor: plans.admin(run.userId) });
+    step.state = 'ok';
+    step.label = { key: 'assistant.step.ask_setup' };
+    answer = setup.ACCEPTED;
+  } catch (e) {
+    const mine = e instanceof plans.PlanError;
+    if (!mine) logger.warn({ err: e && e.message }, 'assistant: setup card not opened');
+    step.state = 'refused';
+    answer = mine ? plans.refused(e) : prompt.REFUSED.failed;
+  }
+  emit(run, 'step', { step: { ...step } });
+  return { id: call.id, name: call.name, error: step.state !== 'ok', text: answer };
+}
+
 /** One tool call of the model → its result message. The server decides, the call only asks. */
 async function lookup(run, call) {
   if (call.name === plans.NAME && run.planTool) return propose(run, call);
   if (call.name === watching.orders.NAME && run.orderTool) return proposeOrder(run, call);
+  if (call.name === setup.NAME && run.setupTool) return openSetup(run, call);
   const started = Date.now();
   const tool = tools.TOOLS.get(call.name);
   // until the result is there: the plain name of the tool (assistant.step.* needs its values, the gateway or the section)
@@ -397,8 +512,9 @@ async function lookup(run, call) {
     if (r.foreignText) run.tainted = true;
     step.foreignText = r.foreignText;
     const refs = (r.sources || []).map((src) => addRef(run, src, r.label));
+    step.refs = refs;
     settle('ok', r.label);
-    return { id: call.id, name: call.name, error: false, own: r.own, text: prompt.result({ tool: step.tool, text: r.text, foreignText: r.foreignText, refs }) };
+    return { step: step.n, id: call.id, name: call.name, error: false, own: r.own, text: prompt.result({ tool: step.tool, text: r.text, foreignText: r.foreignText, refs }) };
   } catch (e) {
     const mine = e instanceof tools.ToolError;
     const refused = mine && ['unknown_tool', 'not_allowed', 'area_off', 'bad_input'].includes(e.code);
@@ -413,12 +529,13 @@ async function lookup(run, call) {
 function addRef(run, src, label) {
   const key = src.kind === 'handbook' ? `h:${src.handbook.book}:${src.handbook.section}` : `t:${label.key}:${JSON.stringify(label.params || {})}`;
   const at = src.at ? new Date(src.at).toISOString() : new Date().toISOString();
+  const q = run.data.refs.reduce((n, x) => Math.max(n, x.q), 0) + 1; // those taken over keep their numbers
   run.data.refs.push({
-    q: run.data.refs.length + 1, key, kind: src.kind,
+    q, key, kind: src.kind,
     ...(src.kind === 'handbook' ? { title: src.title, chapter: src.chapter, handbook: src.handbook }
       : { label, at, target: src.target || null }),
   });
-  return run.data.refs.length;
+  return q;
 }
 
 function within(promise, ms) {
@@ -448,7 +565,7 @@ function codeOf(run, e) {
 function finish(run) {
   run.endedAt = Date.now();
   try { emit(run, 'end'); } finally { active.delete(run.id); run.listeners.clear(); run.resolve(); }
-  logRun({ ...run, tools: run.data.steps.filter((s) => s.state === 'ok').map((s) => s.tool) });
+  logRun({ ...run, tools: run.data.steps.filter((s) => s.state === 'ok' && s.tool !== EARLIER).map((s) => s.tool) });
   try { settings.budgetNotice(run.errorCode === 'budget'); } catch (e) { logger.warn({ err: e.message }, 'assistant: limit notice failed'); }
 }
 
@@ -532,14 +649,31 @@ function errorView(code, lang) {
   return { code, message: text.t(lang, `assistant.run_err.${code}`), retryable: RETRY.has(code), action: Object.prototype.hasOwnProperty.call(ACTION, code) ? ACTION[code] : 'retry' };
 }
 
+function parsed(data, back, lang, raw) {
+  return answer.parse(raw, { refs: new Map(data.refs.map((r) => [r.q, r])), restore: (s) => back.restore(s), lang, linkRemoved: text.t(lang, 'assistant.link_removed'), truncated: data.truncated });
+}
+
+const sourceViews = (list, lang) => list.map((r) => (r.kind === 'handbook'
+  ? { n: r.n, kind: 'handbook', title: text.t(lang, 'assistant.source_handbook', { chapter: r.chapter, title: r.title }), handbook: r.handbook }
+  : { n: r.n, kind: 'tool', title: labelText(r.label, lang), at: r.at, target: r.target ? targets.resolve(r.target.id, r.target.objectId, lang) : null }));
+
 function answerView(data, back, lang) {
   if (!data.answer) return null;
-  const refs = new Map(data.refs.map((r) => [r.q, r]));
-  const a = answer.parse(data.answer, { refs, restore: (s) => back.restore(s), lang, linkRemoved: text.t(lang, 'assistant.link_removed'), truncated: data.truncated });
-  a.sources = a.sources.map((r) => (r.kind === 'handbook'
-    ? { n: r.n, kind: 'handbook', title: text.t(lang, 'assistant.source_handbook', { chapter: r.chapter, title: r.title }), handbook: r.handbook }
-    : { n: r.n, kind: 'tool', title: labelText(r.label, lang), at: r.at, target: r.target ? targets.resolve(r.target.id, r.target.objectId, lang) : null }));
-  return a;
+  const a = parsed(data, back, lang, data.answer);
+  return { ...a, sources: sourceViews(a.sources, lang) };
+}
+
+/**
+ * A question that ended without an answer may still have found something: what the model said in between and every source
+ * it got. The shape of an answer, never called one; null when there is nothing.
+ */
+function findingsView(data, back, lang) {
+  const said = data.sent.parts.filter((p) => p.role === 'assistant').map((p) => p.text).join('\n\n');
+  if (!said && !data.refs.length) return null;
+  const a = parsed(data, back, lang, said);
+  const all = new Map([...a.sources, ...data.refs].reverse().map((r) => [r.key, r])); // the first of a key stays
+  const rest = [...all.values()].reverse().filter((r) => !a.sources.some((x) => x.key === r.key)).map((r, i) => ({ ...r, n: a.sources.length + i + 1 }));
+  return { ...a, sources: sourceViews([...a.sources, ...rest], lang) };
 }
 
 /** A row that says "running" without a live run: the server was restarted in between. */
@@ -550,14 +684,22 @@ function settleInterrupted(row) {
   for (const r of data.sent.requests) if (r.outcome === 'open') r.outcome = 'failed';
   const now = Date.now();
   data.events.push({ seq: data.events.length + 1, type: 'end', at: new Date(now).toISOString() });
-  const f = { ...fieldsOf(row), state: 'failed', errorCode: 'server_restarted', endedAt: now, lookups: data.steps.filter((s) => s.state === 'ok' && s.tool !== plans.NAME && s.tool !== watching.orders.NAME).length };
+  const f = { ...fieldsOf(row), state: 'failed', errorCode: 'server_restarted', endedAt: now, lookups: looked(data.steps).length };
   store.saveRun(row.id, f, data);
-  logRun({ ...f, id: row.id, userId: row.user_id, trigger: row.trigger, provider: row.provider, model: row.model, effort: row.effort, tools: data.steps.filter((s) => s.state === 'ok').map((s) => s.tool) });
+  logRun({ ...f, id: row.id, userId: row.user_id, trigger: row.trigger, provider: row.provider, model: row.model, effort: row.effort, tools: data.steps.filter((s) => s.state === 'ok' && s.tool !== EARLIER).map((s) => s.tool) });
   return store.run(row.user_id, row.id);
 }
 
 function fieldsOf(row) {
   return { state: row.state, errorCode: row.error_code, lookups: row.lookups, tainted: !!row.tainted, micro: row.cost_microcents, estimated: !!row.estimated, endedAt: row.ended_at };
+}
+
+/** The plan of a run: the model's proposal, or what came of its card. */
+function planOf(data) {
+  if (data.proposed) return data.proposed.id;
+  if (!data.setup || !data.setup.planId) return null;
+  const p = setup.latest(data.setup.planId);
+  return p ? p.id : data.setup.planId;
 }
 
 function runView(row0, back, lang) {
@@ -570,14 +712,15 @@ function runView(row0, back, lang) {
     provider: row.provider, providerName: settings.NAMES[row.provider] || row.provider, model: row.model, effort: row.effort || null,
     lookups: f.lookups, changes: 0, maxSteps: MAX_STEPS, costCents: ai.chat.centsOf(f.micro), estimated: !!f.estimated,
     createdAt: new Date(row.created_at).toISOString(), endedAt: f.endedAt ? new Date(f.endedAt).toISOString() : null, error: errorView(f.errorCode, lang),
-    planId: data && data.proposed ? data.proposed.id : null, orderId: (data && data.ordered) || null,
+    planId: data ? planOf(data) : null, setup: data && data.setup ? { state: data.setup.state } : null, orderId: (data && data.ordered) || null,
   };
   // another server key: the entry stays in the list, its text cannot be read
-  if (!data) return { ...base, question: '', context: null, steps: [], answer: null, lastSeq: 0, retryOf: null, retriedBy: null, unreadable: true };
+  if (!data) return { ...base, question: '', context: null, steps: [], answer: null, findings: null, lastSeq: 0, retryOf: null, retriedBy: null, unreadable: true };
   const c = data.context;
   return {
     ...base, question: data.original, context: c ? { page: c.page, id: c.id, label: targets.label(c, lang, c.shown) } : null,
-    steps: data.steps.map((s) => stepView(s, lang)), answer: f.state === 'done' ? answerView(data, back, lang) : null, lastSeq: data.events.length, retryOf: data.retryOf, retriedBy: data.retriedBy,
+    steps: data.steps.map((s) => stepView(s, lang)), answer: f.state === 'done' ? answerView(data, back, lang) : null,
+    findings: f.state === 'failed' || f.state === 'canceled' ? findingsView(data, back, lang) : null, lastSeq: data.events.length, retryOf: data.retryOf, retriedBy: data.retriedBy,
   };
 }
 
@@ -598,7 +741,7 @@ function sent(userId, id) {
   return {
     question: data.original,
     requests: data.sent.requests.map((r) => ({ ...r, providerName: settings.NAMES[r.provider] || r.provider, opaque: !!r.opaque })),
-    parts: data.sent.parts, mapping: back.mapping(data.sent.parts.map((p) => p.text)), forwarding: row.provider === 'openrouter' ? 'openrouter' : null,
+    parts: data.sent.parts.map(({ step, hint, ...p }) => p), mapping: back.mapping(data.sent.parts.map((p) => p.text)), forwarding: row.provider === 'openrouter' ? 'openrouter' : null,
   };
 }
 

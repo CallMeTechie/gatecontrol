@@ -186,7 +186,9 @@ function chatUsage(j) {
 function readRound(j, o) {
   const blocks = Array.isArray(j.content) ? j.content : [];
   const refused = j.stop_reason === 'refusal';
-  if (!blocks.length && !refused) throw new ProviderError('invalid', 'the provider sent no answer');
+  // no blocks and a stop reason: the model ended its turn without a word, which happens after tool results. That is a round
+  // without text (the caller asks once more), not a broken answer. pause_turn only comes with tools the provider runs: none here
+  if (!blocks.length && typeof j.stop_reason !== 'string') throw new ProviderError('invalid', 'the provider sent no answer');
   return {
     text: blocks.filter((b) => b && b.type === 'text').map((b) => b.text).join(''),
     // tool inputs are only complete when the model stopped for them
