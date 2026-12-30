@@ -273,7 +273,6 @@ describe('the app', () => {
     for (const platform of ['windows', 'linux', 'android-tv', '']) {
       const p = await waiting();
       await redeem(await code(p), { platform }).expect(200);
-      handshake();
       const q = await rest(p.id);
       assert.deepEqual([q.state, q.steps[0].state, tokens().length, devices().filter((x) => x.enabled).length], ['failed', 'rolled_back', 0, 0], platform);
       assert.match(q.steps[0].result.text, /kein Android-Handy/);
@@ -358,6 +357,15 @@ describe('an iPhone', () => {
     assert.equal(devices().length, 0);
   });
 
+  it('the last place of the licence is enough', async () => {
+    const n = w.db.prepare('SELECT COUNT(*) AS n FROM peers').get().n;
+    require('../src/services/license')._overrideForTest({ vpn_peers: n + 1 });
+    const p = await waiting({ kind: 'iphone' });
+    await code(p);
+    await ahead(6000, () => code(p));
+    assert.equal(devices().length, 1);
+  });
+
   it('a device with the same number after a restored backup is somebody else’s: left alone', async () => {
     const p = await waiting({ kind: 'iphone' });
     await code(p);
@@ -418,6 +426,18 @@ describe('a child', () => {
       s.homeInternet = false;
       assert.equal((await submit(await open())).body.reason, 'phone_child_rules');
     });
+  });
+
+  it('set after the code was shown: the phone does not stay', async () => {
+    child(mia);
+    const p = await waiting();
+    const c = await code(p);
+    w.dns.updateProfile(w.gateway, w.kids, { users: [mia] });
+    await redeem(c).expect(200);
+    handshake();
+    const q = await rest(p.id);
+    assert.deepEqual([q.steps[0].state, tokens().length], ['rolled_back', 0]);
+    assert.match(q.steps[0].result.text, /Zu Hause gelten/);
   });
 
   it('set between the approval and the code: no code', async () => {

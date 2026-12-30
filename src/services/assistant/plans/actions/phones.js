@@ -68,17 +68,22 @@ function protection(userId) {
   return { rules, holds, profile: on && (own || mine.schedules.length) ? mine.name : null };
 }
 
-/** Everything that needs no waiting → { person, guard }; throws. */
-function check(p) {
+/** May a device be for this person now? → { person, guard }; throws. */
+function allowed(p) {
   const person = personOf(p.user);
   if (!person) throw new PlanError('phone_person');
-  if (!Object.hasOwn(KINDS, p.kind) || !Object.hasOwn(RIGHTS, p.rights) || !p.name || p.name.length > NAME_MAX) throw new PlanError('bad_input');
-  if (!require('../../../license').isWithinLimit('vpn_peers', getDb().prepare('SELECT COUNT(*) AS n FROM peers').get().n)) throw new PlanError('phone_limit');
-  if (KINDS[p.kind].way === 'code' && !agent().origin()) throw new PlanError('phone_https');
   const guard = person.child ? protection(person.id) : null;
   // going around what holds at home is nothing the assistant prepares
   if (guard && !guard.holds) throw new PlanError('phone_child_rules', { person: person.name });
   return { person, guard };
+}
+/** Everything that needs no waiting, before something is made → { person, guard }; throws. */
+function check(p) {
+  const known = allowed(p);
+  if (!Object.hasOwn(KINDS, p.kind) || !Object.hasOwn(RIGHTS, p.rights) || !p.name || p.name.length > NAME_MAX) throw new PlanError('bad_input');
+  if (!require('../../../license').isWithinLimit('vpn_peers', getDb().prepare('SELECT COUNT(*) AS n FROM peers').get().n)) throw new PlanError('phone_limit');
+  if (KINDS[p.kind].way === 'code' && !agent().origin()) throw new PlanError('phone_https');
+  return known;
 }
 
 // ─── The two ways ───────────────────────────────
@@ -188,7 +193,7 @@ const action = {
     let made;
     try { made = await wayOf(p).begin(p, { person }); } catch (e) { logger.warn({ err: e && e.message }, 'assistant plan: no code for a phone'); throw e instanceof PlanError ? e : planError(e); }
     // that took a moment. Nobody has seen it, and nobody will
-    try { still(); check({ ...p }); } catch (e) { this.shut(p, made.applied); throw e; }
+    try { still(); allowed(p); } catch (e) { this.shut(p, made.applied); throw e; }
     return made;
   },
   async look(p, applied) {
@@ -199,6 +204,9 @@ const action = {
     delete a.over;
     if (!r.used) return { applied: a, registered: false };
     Object.assign(a, { redeemedAt: a.redeemedAt || t, token: a.token || r.token, peer: a.peer || r.peer, platform: a.platform || r.platform });
+    // the wrong kind of device is not waited for: verify() says no and it closes
+    const { platforms } = KINDS[p.kind];
+    if (platforms && !platforms.includes(a.platform)) return { applied: { ...a, hint: null }, registered: true };
     if (!r.handshake) return { applied: { ...a, hint: t - a.redeemedAt > NO_HANDSHAKE_MS ? 'phone_quiet' : null }, registered: false };
     return { applied: { ...a, vpnAt: a.vpnAt || t, hint: null }, registered: true };
   },
@@ -221,8 +229,7 @@ const action = {
   async verify(p, applied) {
     const a = wayOf(p).access(applied);
     if (!a || !a.peer || a.peer.enabled !== 1) throw new PlanError('phone_gone');
-    const person = personOf(p.user);
-    if (!person) throw new PlanError('phone_person');
+    const { person } = allowed(p);
     const token = a.token ? getDb().prepare('SELECT user_id, peer_id FROM api_tokens WHERE id = ?').get(a.token) : null;
     const { platforms, way } = KINDS[p.kind];
     if (platforms && !platforms.includes(applied.platform)) throw new PlanError('phone_kind');
