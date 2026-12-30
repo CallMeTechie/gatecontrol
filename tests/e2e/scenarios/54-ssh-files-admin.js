@@ -185,7 +185,7 @@ module.exports = (ctx) => {
             const answer = await q.fetch();
             h.reached();
             await h.held;
-            await q.fulfill({ response: answer });
+            await q.fulfill(h.json ? { response: answer, json: h.json } : { response: answer });
           });
           const elsewhere = () => r.evaluate(async (base) => { const { csrf } = JSON.parse(document.getElementById('rf-cfg').textContent); await fetch(base, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf }, body: JSON.stringify({ op: 'root_off' }) }); }, new URL('/x/files/do', app.url()).href);
           const rise = async () => { await r.getByRole('button', { name: 'Als Administrator öffnen' }).click(); await type(r, PW); await strip(r).waitFor(); await r.locator('.rf-row:not(.is-head)').first().waitFor(); };
@@ -247,21 +247,38 @@ module.exports = (ctx) => {
           // the folder: the question comes late, the person is somewhere else by then
           await r.getByRole('button', { name: 'Zurück zu demo' }).click();
           await row(r, 'html').waitFor();
+          // the home belongs to the account that really writes here: only then its bin is its own
+          fs.chownSync(app.home, process.getuid(), process.getgid());
+          app.renew();
+          await r.reload();
+          await row(r, 'html').waitFor();
           fs.mkdirSync(at('oben'));
-          for (const d of ['.', 'oben']) fs.writeFileSync(at(d, 'gleich.txt'), 'x');
-          await r.locator('.rf-head').getByRole('button', { name: 'Neu laden' }).click();
-          sent.length = 0;
-          h = wait('has_bin');
-          await row(r, 'gleich.txt').getByRole('button', { name: /Mehr/ }).click();
-          await r.getByRole('menuitem', { name: 'Löschen' }).click();
-          await h.at;
-          await row(r, 'oben').locator('.rf-open').click();
-          await r.locator('.rf-crumbs b', { hasText: 'oben' }).waitFor();
-          h.go();
-          await dlg(r).getByRole('button', { name: 'Löschen' }).click();
-          await dlg(r).waitFor({ state: 'detached' });
-          await r.waitForTimeout(400);
-          step('files as administrator: a deletion belongs to the folder it was asked in', alike('remove,konto,' + path.basename(app.home)) && !fs.existsSync(at('gleich.txt')) && fs.existsSync(at('oben', 'gleich.txt')), JSON.stringify(sent));
+          // once with a bin; once without one, where the page asks the other question, for good
+          for (const bin of [true, false]) {
+            for (const d of ['.', 'oben']) fs.writeFileSync(at(d, 'gleich.txt'), 'x');
+            await r.locator('.rf-head').getByRole('button', { name: 'Neu laden' }).click();
+            await row(r, 'gleich.txt').waitFor();
+            sent.length = 0;
+            h = wait('has_bin');
+            if (!bin) h.json = { ok: true, bin: false }; // else the server says
+            await row(r, 'gleich.txt').getByRole('button', { name: /Mehr/ }).click();
+            await r.getByRole('menuitem', { name: 'Löschen' }).click();
+            await h.at;
+            await row(r, 'oben').locator('.rf-open').click();
+            await r.locator('.rf-crumbs b', { hasText: 'oben' }).waitFor();
+            h.go();
+            // the server's answer says when it is done, not a time
+            const deleted = r.waitForResponse((x) => x.url().endsWith('/do') && x.request().postDataJSON().op === 'remove');
+            await dlg(r).getByRole('button', { name: bin ? 'Löschen' : 'Endgültig löschen', exact: true }).click();
+            const said = await (await deleted).json();
+            const now = { sent, forever: (await deleted).request().postDataJSON().forever, done: (said.done || []).length, asked: fs.existsSync(at('gleich.txt')), other: fs.existsSync(at('oben', 'gleich.txt')) };
+            step(`files as administrator: a deletion belongs to the folder it was asked in (${bin ? 'bin' : 'for good'})`,
+              alike('remove,konto,' + path.basename(app.home)) && now.forever === !bin && now.done === 1 && !now.asked && now.other, JSON.stringify({ expected: path.basename(app.home), ...now }));
+            await dlg(r).waitFor({ state: 'detached' });
+            await r.locator('.rf-crumbs button', { hasText: path.basename(app.home) }).click();
+            await row(r, 'oben').waitFor();
+          }
+          if (process.getuid() === 0) fs.chownSync(app.home, 33, 33); // somebody who needs sudo again
           await r.context().close();
         }
 
