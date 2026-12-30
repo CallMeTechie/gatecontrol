@@ -323,7 +323,7 @@ Ablauf, jeder Punkt erst nach dem vorigen:
 
 1. `hosts.create(…, external_enabled: false)`, notiert wie in Paket 1.
 2. Anmeldung setzen: `email_code` an genau diese Adresse, Sitzung 24 Stunden, `app_login` aus, keine Gastlinks. Abgleich mit dem Webserver; anders als im Portal ist ein gescheiterter Abgleich hier ein Fehler.
-3. Zertifikat abwarten (höchstens 2 Minuten). Ohne Zertifikat lässt sich der nächste Punkt nicht prüfen.
+3. Zertifikat abwarten (höchstens 2 Minuten; Not-Aus und „Anhalten“ beenden das Warten). Ohne Zertifikat lässt sich der nächste Punkt nicht prüfen.
 4. **Prüfen, dass die Anmeldung greift** (siehe unten), solange die Adresse noch zu ist.
 5. Direkt vor dem Öffnen, ohne Warten dazwischen, noch einmal: Not-Aus, beide Bereiche, Assistent, Rolle, „Anhalten“, Eintrag und Anmeldung genau wie von diesem Schritt gesetzt.
 6. Öffnen (`routes.bulkUpdate`, `external_enabled: true`). Kommt darauf ein Fehler, kann der Webserver trotzdem geladen haben: Dann wird sofort geschlossen (siehe „Geschlossen heißt gesehen“).
@@ -334,11 +334,18 @@ Scheitert etwas, wird alles zurückgenommen. Nach einem Absturz an irgendeiner S
 ### Geschlossen heißt gesehen
 
 Hat ein Schritt zu öffnen versucht, gilt die Adresse erst dann als geschlossen, wenn der Webserver neu geladen hat **und** seine geladene Konfiguration gelesen wurde und auf jedem Weg eine Absenderadresse aus dem VPN verlangt. Ein Abgleich, der ohne Fehler nichts getan hat (`syncToCaddy` → `false`), zählt nicht.
-Sonst: `publish_not_closed`, der Schritt steht auf `attention`, der Plan auf `needs_attention`, und **die Anmeldung bleibt**. Entfernt werden Anmeldung oder Eintrag nur nach einem gesehenen Schließen.
+Sonst: `publish_not_closed`, der Schritt steht auf `attention`, der Plan auf `needs_attention`, und **die Anmeldung bleibt**. Entfernt werden Anmeldung oder Eintrag nur nach einem gesehenen Schließen. Gespeichert wird in jedem Fall `external_enabled = 0`, damit kein späteres Neuladen wieder öffnet.
+
+**Es wird nachgeholt** (`plans/closing.js`): GateControl gleicht nach 3 Sekunden erneut ab und sieht nach, danach in wachsenden Abständen bis 60 Sekunden, bis der Webserver es bestätigt. Das geht nach einem Neustart weiter und auch bei Not-Aus oder ausgeschaltetem Bereich; Schließen braucht keine Erlaubnis.
+
+- Bis dahin steht am Eintrag unter „Domains / Routen“ „Noch nicht sicher geschlossen“ (`entries[].closing`), und für diese Adresse gibt es keinen neuen Plan.
+- Danach wird der Rest zurückgenommen, wie es der Schritt vorhatte. Der Schritt steht auf `undone` bzw. `rolled_back`, der Plan auf `done`/`undone` bzw. `failed`, und eine Mitteilung sagt es (`assistant_plan_closed`, ohne Namen).
+- Hat inzwischen jemand etwas anderes an der Adresse geändert, wird nur geschlossen, der Rest bleibt stehen. Hat jemand sie von Hand wieder geöffnet, hört GateControl auf.
+- Nach dem Einspielen einer Sicherung nicht mehr: Die Nummern meinen andere Routen.
 
 ### Niemand sonst zur selben Zeit
 
-Solange ein Schritt an einer Route arbeitet (Anmeldung setzen bis zur zweiten Prüfung, Schließen, „Erneut prüfen“), lehnt GateControl Änderungen von Hand an dieser Route, ihrer Anmeldung und ihren Gastlinks ab: 409 `route_busy` (`services/routeHold.js`). Lesen geht weiter. Nur im Speicher; nach einem Neustart arbeitet kein Schritt mehr.
+Solange ein Schritt an einer Route arbeitet (Anmeldung setzen bis zur zweiten Prüfung, Schließen, „Erneut prüfen“), lehnt GateControl Änderungen von Hand an dieser Route, ihrem Host, ihrer Domain, ihrer Anmeldung und ihren Gastlinks ab: 409 `route_busy` (`services/routeHold.js`). Die Sperre sitzt in den Diensten, gilt also auf jedem Weg dorthin. Zurücknehmen und „Erneut prüfen“ antworten in dieser Zeit ebenso, bevor sich am Plan etwas ändert. Eine Nummer in `/routes/:id` besteht nur aus Ziffern, alles andere, das eine Zahl wäre (`7.0`, `0x7`), ist 400. Lesen geht weiter. Nur im Speicher; nach einem Neustart arbeitet kein Schritt mehr.
 
 ### Aktion `host_publish`
 

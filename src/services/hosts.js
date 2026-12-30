@@ -563,6 +563,7 @@ async function create(domainId, input = {}, { beforeWrite, onCreated, plain = fa
 async function update(hostId, patch = {}) {
   const db = getDb();
   const host = bundleOr404(db, hostId);
+  require('./routeHold').assertHostFree(host.id);
   const zone = zoneRowOf(db, host);
   const members = membersOf(db, host.id);
   const oldFqdn = hostFqdn(host, zone);

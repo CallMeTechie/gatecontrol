@@ -61,7 +61,7 @@ function denyFeature(req, res, feature) {
 const VALIDATION_RE = /is reserved|invalid|must be|required|tls |tls$|port range|conflicting_target|target_pool|not found|disabled|too long/i;
 
 // Coded errors with a translated text (de/en) instead of the service message.
-const TRANSLATED_CODES = { UDP_VIA_GATEWAY: 'error.routes.udp_via_gateway' };
+const TRANSLATED_CODES = { UDP_VIA_GATEWAY: 'error.routes.udp_via_gateway', route_busy: 'error.route_busy' };
 
 function handleError(req, res, err) {
   if (err.statusCode === 409 && err.conflict) {

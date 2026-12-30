@@ -95,6 +95,13 @@ test('nothing to change → changed 0 and no sync', async () => {
   assert.equal(syncCount, before);
 });
 
+test('nothing to change about who may reach it → the web server gets the stored state all the same', async () => {
+  const on = !!row(rHttps).external_enabled;
+  const before = syncCount;
+  const r = await POST('/routes/bulk', { ids: [rHttps], set: { external_enabled: on } });
+  assert.deepEqual([r.status, r.body.changed, syncCount], [200, 0, before + 1]);
+});
+
 test('WAF on an L4 route → WAF_REQUIRES_HTTP; HSTS on HTTPS routes works', async () => {
   let r = await POST('/routes/bulk', { ids: [rL4], set: { waf_enabled: true } });
   assert.equal(r.status, 400);

@@ -182,6 +182,7 @@ function validateTarget(input, db = getDb()) {
  * see the previous target_kind. Caller owns transaction + sync.
  */
 function rewriteTargets(db, routeIds, target) {
+  require('./routeHold').assertFree(routeIds);
   if (!routeIds.length) return;
   const ph = routeIds.map(() => '?').join(',');
   if (target.kind === 'peer') {
@@ -480,6 +481,8 @@ function listZones() {
     }
     // HSTS (docs/feature-hsts.md): HTTP entries only.
     if (e.route_type !== 'l4') e.hsts = hstsOfRoute(e);
+    // „nur im VPN“ here, but the web server has not been seen to run it (services/routeHold.js)
+    e.closing = require('./routeHold').isClosing(row.id);
     return e;
   });
 
@@ -700,6 +703,7 @@ async function updateDefaults(domainId, {
   const nextTlsMin = tls_min_version !== undefined ? validateTlsMinVersion(tls_min_version) : prevTlsMin;
   const tlsChanged = nextTlsMin !== prevTlsMin;
 
+  require('./routeHold').assertDomainFree(zone.id);
   const setZone = db.prepare('UPDATE domains SET default_external_enabled = ?, hsts_default = ?, tls_min_version = ?, waf_default = ? WHERE id = ?');
   const hstsRows = applyHsts ? db.prepare(`
     SELECT r.* FROM routes r JOIN service_bundles sb ON sb.id = r.bundle_id

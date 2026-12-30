@@ -18,7 +18,7 @@ const webhosts = require('./webhosts');
 const routes = require('./routes');
 const place = require('./place');
 const login = require('./loginGate');
-const { hold } = require('../../../routeHold');
+const { hold, isHeld, isClosing } = require('../../../routeHold');
 
 const DNS_MS = 8000;
 const SESSION_MS = 86400000;
@@ -56,31 +56,39 @@ const notClosed = () => Object.assign(new PlanError('publish_not_closed'), { uns
  * happened at all without an error (syncToCaddy: false). Else publish_not_closed, and the login stays in front.
  */
 async function shut(routeId, { opened = true } = {}) {
-  const stored = (getDb().prepare('SELECT external_enabled AS e FROM routes WHERE id = ?').get(routeId) || {}).e;
+  const stored = !!(getDb().prepare('SELECT external_enabled AS e FROM routes WHERE id = ?').get(routeId) || {}).e;
+  // written as open already, even when nobody got to note it
+  const strict = opened || stored;
+  const fail = () => {
+    // whatever became of the reload: what is stored from now on is „nur im VPN“, so that no later one opens it again
+    getDb().prepare('UPDATE routes SET external_enabled = 0 WHERE id = ?').run(routeId);
+    return notClosed();
+  };
   try {
     if (stored) await setExternal(routeId, false);
     // the stored state may say closed already while the web server runs the open one
-    if (opened && (await sync()) === false) throw notClosed();
-  } catch { throw notClosed(); }
+    if (strict && (await sync()) === false) throw notClosed();
+  } catch { throw fail(); }
   let live = null;
   try { live = await require('../../../caddyConfig').caddyApi('/config/'); } catch { live = null; }
   const read = !!(live && live.apps);
-  if (read ? webhosts.gateOf(live, routeId) === 'open' : opened) throw notClosed();
+  if (read ? webhosts.gateOf(live, routeId) === 'open' : strict) throw fail();
 }
 
 /**
  * The login, the look, and open. note(x): what was made, at once. mine(): is everything as this step left it? Asked in one
  * go with the write that opens.
  */
-const guard = (routeId, x) => hold(routeId, (key) => guarded(routeId, { ...x, key }));
-async function guarded(routeId, { email, env, note, mine, key }) {
+const guard = (routeId, x) => hold(routeId, () => guarded(routeId, x));
+async function guarded(routeId, { email, env, note, mine }) {
   if (email !== null) {
-    await service().auth.createOrUpdateAuth(routeId, { auth_type: 'email_code', two_factor_enabled: false, two_factor_method: null, email, session_max_age: SESSION_MS, app_login: false }, undefined, { hold: key });
+    await service().auth.createOrUpdateAuth(routeId, { auth_type: 'email_code', two_factor_enabled: false, two_factor_method: null, email, session_max_age: SESSION_MS, app_login: false });
     note({ login: true });
     await sync();
   }
   const x = login.row(routeId);
-  const issued = await poll(() => { const l = service().tls.statusFor(x.names); return l.every((s) => s && s.state === 'issued') ? 'yes' : (l.some((s) => s && ['failed', 'paused'].includes(s.state)) ? 'no' : null); }, TIMES.certMs);
+  // the emergency stop ends this wait as well
+  const issued = await poll(() => { env.may(); const l = service().tls.statusFor(x.names); return l.every((s) => s && s.state === 'issued') ? 'yes' : (l.some((s) => s && ['failed', 'paused'].includes(s.state)) ? 'no' : null); }, TIMES.certMs);
   if (issued !== 'yes') throw new PlanError('publish_cert', { domain: x.r.domain });
   const before = mine();
   await login.check(routeId, { open: false, email });
@@ -112,6 +120,21 @@ async function again(routeId, x) {
 function exposed(routeId) {
   const x = routeId ? login.row(routeId) : null;
   return x && x.r.enabled === 1 && x.r.external_enabled === 1 && !routes.read({ route: routeId }).guarded ? x.r.domain : null;
+}
+
+/**
+ * The step could not see it closed: once more (plans/closing.js). → 'back' closed and the rest taken back | 'closed' closed, but
+ * somebody changed something since, the rest stays | 'changed' a person opened it again; throws while it is not seen
+ */
+async function closeAgain(action, p, applied, stand) {
+  const x = login.row(applied.route);
+  if (x && x.r.external_enabled === 1) return 'changed';
+  if (!x || (applied.closing && JSON.stringify(action.print(p)) !== JSON.stringify(applied.closing.print))) {
+    await hold(applied.route, () => shut(applied.route)); // deleted by hand: the web server still has to hear of it
+    return 'closed';
+  }
+  await action.undo(p, stand, { ...applied, opened: true });
+  return 'back';
 }
 
 // ─── A new one ──────────────────────────────────
@@ -160,6 +183,9 @@ const create = {
     return hold(r.id, async () => { await shut(r.id, { opened: !!applied.opened }); await remove(); });
   },
   exposed: (_p, applied) => exposed(applied && applied.route),
+  held: (_p, applied) => !!applied && isHeld(applied.route),
+  print: webhosts.mark,
+  closeAgain(p, applied, stand) { return closeAgain(this, p, applied, stand); },
   undone: () => make('assistant.plan.ok.publish_undone'),
 };
 
@@ -193,6 +219,7 @@ function may(p, env) {
   if (require('../../../routeOwnership').isManaged(r)) throw new PlanError('route_managed');
   if (routes.carriesUs(routes.row(p.route), env)) throw new PlanError('publish_own');
   if (r.enabled !== 1) throw new PlanError('publish_off', v);
+  if (isClosing(r.id)) throw new PlanError('publish_not_closed');
   if (r.external_enabled !== 0) throw new PlanError('already');
   if (r.acl_enabled) throw new PlanError('publish_acl', v);
   if (r.basic_auth_enabled) throw new PlanError('publish_basic', v);
@@ -233,13 +260,16 @@ const publish = {
   link: (p) => { const x = login.row(p.route); return x ? `https://${x.r.domain}/` : null; },
   async undo(p, _before, applied) {
     if (!applied || applied.route !== p.route) throw new PlanError('changed');
-    await hold(p.route, async (key) => {
+    await hold(p.route, async () => {
       await shut(p.route, { opened: !!applied.opened });
       // only the one this step set, and only now that nobody from outside gets there
-      if (applied.login) { service().auth.deleteAuth(p.route, undefined, { hold: key }); await sync(); }
+      if (applied.login) { service().auth.deleteAuth(p.route); await sync(); }
     });
   },
   exposed: (p) => exposed(p.route),
+  held: (p) => isHeld(p.route),
+  print(p) { return this.read(p); },
+  closeAgain(p, applied, stand) { return closeAgain(this, p, applied, stand); },
   undone: () => make('assistant.plan.ok.publish_undone'),
 };
 

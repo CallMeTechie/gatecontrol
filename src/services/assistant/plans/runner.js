@@ -85,6 +85,8 @@ function told(id, state, code, { asked = false } = {}) {
   else if (state === 'done') { if (code !== 'undone' && Date.now() - plan.started_at > QUIET_MS) notices.notice('assistant_plan_done', plan); } else if (code !== 'undone') notices.notice('assistant_plan_failed', plan);
 }
 
+const closing = () => require('./closing');
+
 /** One step. → 'ok' | 'failed' | 'attention' | 'changed' | 'gone' (the plan is not ours any more) | 'stop' („Anhalten“ before it wrote) | 'parked' (waits for the person) | why it must not go on */
 async function runStep(plan, step) {
   const action = actions.get(step.action);
@@ -143,7 +145,7 @@ async function runStep(plan, step) {
 /** A step did not work: what holds now, and back to what held before. */
 async function takeBack(plan, step, { action, error, as, env, applied, was, left }) {
   // the action itself cannot say what holds: a person has to look, nothing more is touched
-  if (error.unsure) { store.setStep(plan.id, step.n, { left: null }); settle(plan, step, 'attention', { result: errText(error), code: error.code }); return 'attention'; }
+  if (error.unsure) { store.setStep(plan.id, step.n, { left: null }); settle(plan, step, 'attention', { result: errText(error), code: error.code }); closing().watch(plan.id, step.n, { undo: false }); return 'attention'; }
   const now = markOf(action, step.params);
   const place = read(action, step.params);
   const since = store.steps(plan.id).find((s) => s.n === step.n).counted_at;
@@ -372,9 +374,9 @@ async function undoStep(plan, step, who, phaseAlive) {
     try { await actor.run({ approvedBy: who, planId: plan.id, planStep: step.n }, () => action.undo(step.params, step.stand, step.applied || {}, env)); } catch (e) { error = noted(e, step); }
     if (!phaseAlive()) return 'gone';
     // only what holds counts, whatever the service said
-    if (store.same(markOf(action, step.params, step.applied), step.was)) error = null; else error = error || new PlanError('no_effect');
+    if (!(error && error.unsure) && store.same(markOf(action, step.params, step.applied), step.was)) error = null; else error = error || new PlanError('no_effect');
   }
-  if (error) { settle(plan, step, 'attention', { result: errText(error), code: error.code }); return 'attention'; }
+  if (error) { settle(plan, step, 'attention', { result: errText(error), code: error.code }); if (error.unsure) closing().watch(plan.id, step.n, { undo: true }); return 'attention'; }
   store.setStep(plan.id, step.n, { left: null });
   store.count(step.action, 'undone', plan.trigger);
   settle(plan, step, 'undone', { result: action.undone ? action.undone(step.params) : text.make('assistant.plan.ok.undone') });
@@ -446,6 +448,7 @@ function broken(id, step, err) {
   store.setStep(id, step.n, { left: null });
   settle(plan, step, 'attention', { result: errText(err), code: err.code });
   told(id, 'needs_attention', 'attention');
+  if (err.unsure) closing().watch(id, step.n, { undo: false });
 }
 
 /** „Hier beenden“. → false when the plan does not wait any more */

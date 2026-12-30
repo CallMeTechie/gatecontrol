@@ -98,7 +98,7 @@ const CATALOGUE = [
     // was not finished, one needs a look (a step whose state is not certain). The texts name nobody and nothing.
     { id: 'assistant_plan', types: ['assistant_plan_waiting', 'assistant_plan_human'] },
     { id: 'assistant_plan_result', types: ['assistant_plan_done', 'assistant_plan_failed'] },
-    { id: 'assistant_plan_attention', types: ['assistant_plan_attention'] },
+    { id: 'assistant_plan_attention', types: ['assistant_plan_attention', 'assistant_plan_closed'] },
     // What the assistant noticed by itself (docs/feature-ki-assistent-beobachten.md): a suggestion, an observation, several
     // at once; an order of an administrator (only that person gets it); the weekly report. The texts name nobody and nothing.
     { id: 'assistant_watch', types: ['assistant_watch_plan', 'assistant_watch_note', 'assistant_watch_digest'] },

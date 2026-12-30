@@ -132,8 +132,8 @@ function toFlag(v) {
  * Disables basic_auth on the route (mutual exclusivity).
  * Hashes password with argon2, encrypts TOTP secret.
  */
-async function createOrUpdateAuth(routeId, data, ipAddress, { hold } = {}) {
-  require('./routeHold').assertFree(routeId, hold);
+async function createOrUpdateAuth(routeId, data, ipAddress) {
+  require('./routeHold').assertFree(routeId);
   const db = getDb();
 
   const {
@@ -215,8 +215,8 @@ async function createOrUpdateAuth(routeId, data, ipAddress, { hold } = {}) {
 /**
  * Delete auth config for a route (also removes sessions and OTPs)
  */
-function deleteAuth(routeId, ipAddress, { hold } = {}) {
-  require('./routeHold').assertFree(routeId, hold);
+function deleteAuth(routeId, ipAddress) {
+  require('./routeHold').assertFree(routeId);
   const db = getDb();
 
   db.prepare('DELETE FROM route_auth_otp WHERE route_id = ?').run(routeId);

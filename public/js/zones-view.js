@@ -762,6 +762,8 @@
     if (e.rdp_owned) out.push({ id: 'rdp' });
     // a route CON10ER owns (routes.managed_by): domain, target, ports and on/off are locked here
     if (e.managed_by) out.push({ id: 'con10er' });
+    // stored as „nur im VPN“, but nobody has seen the web server run it yet
+    if (e.closing) out.push({ id: 'closing' });
     if (V.isOnDemand(e)) out.push({ id: 'on_demand' });
     if (V.isL4(e)) {
       const pl = V.entryPortLabel(e);

@@ -8,6 +8,7 @@ process.env.GC_DEFAULT_LANGUAGE = 'de';
 const { describe, it, before, after, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
 const os = require('node:os');
+const { AsyncResource } = require('node:async_hooks');
 const { world } = require('./helpers/plans');
 const web = require('./helpers/webServer');
 
@@ -46,7 +47,8 @@ after(() => { os.networkInterfaces = w.nics; w.close(); });
 beforeEach(async () => {
   w.fresh();
   require('../src/services/assistant/setup')._resetForTest();
-  Object.assign(w, { deafSync: false, lost: null, onSync: null, onCall: null, bend: null, down: false, deaf: false, answers2: true, syncs: 0 });
+  require('../src/services/assistant/plans/closing')._resetForTest({ firstMs: 20, maxMs: 40 });
+  Object.assign(w, { deafSync: false, lost: null, thrown: false, onSync: null, onCall: null, bend: null, down: false, deaf: false, answers2: true, syncs: 0 });
   calls = [];
   dns = { ok: true, code: 'ok' };
   for (const t of ['service_bundles', 'domains', 'tls_status', 'route_auth', 'route_auth_share_links']) w.db.prepare(`DELETE FROM ${t}`).run();
@@ -371,6 +373,9 @@ describe('never open without a login', () => {
 });
 
 describe('what the security review found', () => {
+  // a person comes from outside, not from inside the running step (supertest would start its server in there)
+  const outside = new AsyncResource('person');
+  const person = (fn) => outside.runInAsyncScope(() => Promise.resolve(fn()).then((x) => x));
   const byHand = (method, path, body) => w.me.agent[method](`/api/v1/routes/${path}`).set('X-CSRF-Token', w.me.csrf).send(body);
   const gone = () => { w.deafSync = true; w.down = true; };
   const back = () => { w.deafSync = false; w.down = false; };
@@ -383,7 +388,7 @@ describe('what the security review found', () => {
         fn();
         const r = await undo(q);
         assert.equal(r.state, 'needs_attention', `${what}: ${JSON.stringify(r.result)}`);
-        assert.match(r.steps[0].result.text, /nicht sicher schließen/, what);
+        assert.match(r.steps[0].result.text, /Noch nicht sicher geschlossen/, what);
         assert.ok(auth(d), `${what}: the login is still there`);
         assert.equal(strangerIn(d), false, what);
         back();
@@ -400,7 +405,7 @@ describe('what the security review found', () => {
       w.bend = (c) => { if (route(d) && route(d).external_enabled) { gone(); w.bend = null; bad2(c, d); } return c; };
       const q = await go(p);
       assert.equal(q.state, 'needs_attention', JSON.stringify(q.steps[0].result));
-      assert.match(q.steps[0].result.text, /nicht sicher schließen/);
+      assert.match(q.steps[0].result.text, /Noch nicht sicher geschlossen/);
       assert.ok(auth(d));
     });
 
@@ -423,7 +428,188 @@ describe('what the security review found', () => {
     w.lost = () => { if (route('alt.example.com').external_enabled) { gone(); return true; } return false; };
     const q = await go(p);
     assert.deepEqual([q.state, q.steps[0].state], ['needs_attention', 'attention'], JSON.stringify(q.steps[0].result));
-    assert.match(q.steps[0].result.text, /nicht sicher schließen/);
+    assert.match(q.steps[0].result.text, /Noch nicht sicher geschlossen/);
+  });
+
+  const later = async (fn, what) => { for (let i = 0; i < 600; i++) { if (await fn()) return; await w.sleep(10); } throw new Error(`never: ${what}`); };
+  const noticed = () => w.db.prepare("SELECT COUNT(*) AS n FROM notifications WHERE event_type = 'assistant_plan_closed'").get().n;
+  const entry = async (d) => { const z = (await w.me.get('/api/v1/zones').expect(200)).body; let hit = null; JSON.stringify(z, (k, v) => { if (v && v.domain === d && v.external_enabled !== undefined && v.route_type) hit = v; return v; }); return hit; };
+  for (const [name, make, d] of kinds) {
+    it(`S1: ${name}: not seen to be closed: tried on until it is, then taken back to the end, and told`, async () => {
+      const q = await go(await make());
+      gone();
+      const a = await undo(q);
+      assert.deepEqual([a.state, route(d).external_enabled, !!auth(d)], ['needs_attention', 0, true]);
+      assert.equal(!!(await entry(d)).closing, true, 'the list does not just say „nur im VPN“');
+      await w.sleep(150);
+      assert.equal(serve(w.loaded, { via: '203.0.113.99', name: d, path: '/' }).status, 302, 'what runs still is open, with its login');
+      assert.equal(noticed(), 0);
+      back();
+      await later(async () => (await w.plan(q.id)).state !== 'needs_attention', 'closed');
+      const p = await w.plan(q.id);
+      assert.deepEqual([p.state, p.result.code, p.steps[0].state, auth(d)], ['done', 'undone', 'undone', undefined], JSON.stringify(p.steps[0]));
+      assert.match(p.steps[0].result.text, /Inzwischen sicher geschlossen/);
+      assert.equal(serve(w.loaded, { via: '203.0.113.99', name: d, path: '/' }).location, '');
+      const e = await entry(d);
+      assert.ok(d === 'app.example.com' ? !e : e && !e.closing);
+      assert.equal(noticed(), 1);
+      assert.ok(!/example/.test(JSON.stringify(w.db.prepare("SELECT title, body FROM notifications WHERE event_type = 'assistant_plan_closed'").all())));
+    });
+  }
+
+  it('S1: opening failed and could not be undone: tried on as well, the plan ends as failed', async () => {
+    const p = await makeOld();
+    let once = true;
+    w.lost = () => { if (once && route('alt.example.com').external_enabled) { once = false; gone(); return true; } return false; };
+    const q = await go(p);
+    assert.deepEqual([q.state, route('alt.example.com').external_enabled], ['needs_attention', 0], 'the next reload of anybody closes, it does not open again');
+    back();
+    await later(async () => (await w.plan(q.id)).state === 'failed', 'closed');
+    assert.deepEqual([(await w.plan(q.id)).steps[0].state, auth('alt.example.com')], ['rolled_back', undefined]);
+  });
+
+  it('S1: a login that stays, taken back while nobody can look: not „zurückgenommen“', async () => {
+    await require('../src/services/routeAuth').createOrUpdateAuth(w.alt, { auth_type: 'email_code', email: 'alt@example.com' });
+    w.loaded = live();
+    const q = await go(await makeOld());
+    gone();
+    assert.equal((await undo(q)).state, 'needs_attention');
+    back();
+    await later(async () => (await w.plan(q.id)).state === 'done', 'closed');
+    assert.equal(auth('alt.example.com').email, 'alt@example.com');
+  });
+
+  it('S1: a person has opened it again: left alone; changed something else: closed, and the rest stays', async () => {
+    const q = await go(await makeOld());
+    gone();
+    await undo(q);
+    w.db.prepare('UPDATE routes SET external_enabled = 1 WHERE id = ?').run(w.alt);
+    back();
+    await later(async () => !/Noch nicht sicher/.test((await w.plan(q.id)).steps[0].result.text), 'given up');
+    assert.deepEqual([route('alt.example.com').external_enabled, !!auth('alt.example.com')], [1, true]);
+    w.db.prepare('UPDATE routes SET external_enabled = 0 WHERE id = ?').run(w.alt);
+    w.db.prepare('DELETE FROM route_auth').run();
+    w.loaded = live();
+    const r = await go(await makeOld());
+    gone();
+    await undo(r);
+    w.db.prepare("UPDATE route_auth SET email = 'neu@example.com'").run();
+    back();
+    await later(async () => /Inzwischen sicher geschlossen/.test((await w.plan(r.id)).steps[0].result.text), 'closed');
+    assert.equal(auth('alt.example.com').email, 'neu@example.com', 'what somebody set since is not deleted');
+    assert.equal(serve(w.loaded, { via: '203.0.113.99', name: 'alt.example.com', path: '/' }).status, 404);
+  });
+
+  it('S1: a restart goes on with it; a restored backup does not', async () => {
+    const closing = require('../src/services/assistant/plans/closing');
+    const q = await go(await makeOld());
+    gone();
+    await undo(q);
+    closing.halt();
+    back();
+    await w.sleep(120);
+    assert.equal((await w.plan(q.id)).state, 'needs_attention');
+    closing.start();
+    await later(async () => (await w.plan(q.id)).state === 'done', 'closed');
+    const r = await go(await makeOld());
+    gone();
+    await undo(r);
+    closing.halt();
+    w.store.forgetNumbers();
+    back();
+    closing.start();
+    await w.sleep(120);
+    assert.equal((await w.plan(r.id)).state, 'needs_attention', 'its number means another route now');
+  });
+
+  it('S1: while it is not closed for sure there is no new plan for it', async () => {
+    const q = await go(await makeOld());
+    gone();
+    await undo(q);
+    again();
+    assert.equal((await submit(await askOld(), { domain: 'alt.example.com', email: MAIL })).status, 422);
+  });
+
+  it('S1: the advice „nur im VPN“ by hand reaches the web server also when nothing is to change', async () => {
+    const n = w.syncs;
+    await byHand('post', 'bulk', { ids: [w.alt], set: { external_enabled: false } }).expect(200);
+    assert.ok(w.syncs > n);
+    gone();
+    await byHand('post', 'bulk', { ids: [w.alt], set: { external_enabled: false } }).expect(502);
+    back();
+  });
+
+  it('S2: taking back while it is being checked: refused before anything moves, and possible after', async () => {
+    w.answers2 = false;
+    const q = await go(await makeNew());
+    let hold;
+    const at = new Promise((r2) => { hold = r2; });
+    const free = [];
+    w.onCall = () => { hold(); return new Promise((r2) => { free.push(r2); }); };
+    const checking = w.me.post(`${w.P}/${q.id}/recheck`).then((x) => x);
+    await at;
+    const r = await w.me.post(`${w.P}/${q.id}/undo`, { digest: q.digest });
+    assert.deepEqual([r.status, r.body.code], [409, 'route_busy']);
+    const p = await w.plan(q.id);
+    assert.deepEqual([p.state, p.can.undo], ['done', true]);
+    w.onCall = null;
+    free.forEach((f) => f());
+    await checking;
+    assert.equal((await undo(q)).result.code, 'undone');
+  });
+
+  it('S3: hosts and domains are held as well, and a number is a number', async () => {
+    const p = await makeNew();
+    const said = [];
+    const hosts = (m, path, b) => w.me.agent[m](`/api/v1/${path}`).set('X-CSRF-Token', w.me.csrf).send(b);
+    let done = false;
+    w.onSync = async () => {
+      const r = route('app.example.com');
+      if (!r || !r.external_enabled || done) return;
+      done = true;
+      for (const [m, path, b] of [['put', `hosts/${r.bundle_id}`, { aliases: ['zwei'], alias_mode: 'serve' }], ['put', `hosts/${r.bundle_id}`, { subdomain: 'neu' }], ['delete', `hosts/${r.bundle_id}`], ['put', `hosts/${r.bundle_id}/toggle`, { enabled: false }],
+        ['put', `domains/${w.db.prepare("SELECT id FROM domains WHERE domain = 'example.com'").get().id}/defaults`, { hsts_default: { enabled: true, max_age: 31536000 }, apply_hsts_to_existing: true }], ['post', 'routes/batch', { action: 'disable', ids: [r.id] }], ['post', 'routes/bulk', { ids: [r.id], set: { enabled: false } }]]) {
+        const x = await person(() => hosts(m, path, b));
+        said.push([m, path.replace(/\d+/g, 'N'), x.status, x.body.code]);
+      }
+      for (const id of [`${r.id}.0`, `${r.id}e0`, `0x${r.id.toString(16)}`, `%20${r.id}`, `+${r.id}`]) for (const [m, tail] of [['put', ''], ['put', '/toggle'], ['delete', ''], ['delete', '/auth']]) said.push([m, `${id}${tail}`, (await person(() => hosts(m, `routes/${id}${tail}`, {}))).status, 'route_busy']);
+    };
+    const q = await go(p);
+    assert.equal(q.state, 'done', JSON.stringify([q.steps[0].result, said]));
+    assert.deepEqual(said.slice(0, 7).filter((x) => x[2] !== 409 || x[3] !== 'route_busy'), []);
+    assert.deepEqual(said.slice(7).filter((x) => x[2] !== 400), []);
+    w.onSync = null;
+    await undo(q);
+  });
+
+  it('S4: the emergency stop ends the wait for the certificate', async () => {
+    for (const [, make, d] of kinds) {
+      const p = await make();
+      w.db.prepare("UPDATE tls_status SET state = 'pending'").run();
+      w.times.certMs = 60000;
+      try {
+        await approve(p);
+        await later(() => auth(d), 'login set');
+        const t0 = Date.now();
+        await w.me.post(`${w.P}/stop-all`).expect(200);
+        await later(async () => (await w.plan(p.id)).state !== 'running', 'ended');
+        assert.ok(Date.now() - t0 < 5000);
+        await later(() => { try { require('../src/services/routeHold').assertFree(route(d) ? route(d).id : 0); return true; } catch { return false; } }, 'free');
+      } finally { w.times.certMs = 60; w.db.prepare("UPDATE tls_status SET state = 'issued'").run(); require('../src/services/assistant/plans/settings').setStopped(null); await w.areas({ hosts: 'ask', publish: 'ask' }); }
+      assert.ok(!route(d) || route(d).external_enabled === 0);
+    }
+  });
+
+  it('S4: written, but not noted before the server ended: it counts as opened', async () => {
+    const q = await go(await makeOld());
+    const s0 = w.store.steps(q.id)[0];
+    const { opened, ...rest } = s0.applied;
+    assert.equal(opened, true);
+    w.store.setStep(q.id, 1, { applied: rest });
+    gone();
+    const r = await undo(q);
+    assert.equal(r.state, 'needs_attention');
+    assert.ok(auth('alt.example.com'));
   });
 
   it('R2: nobody changes the route or its login by hand while the step is at it', async () => {
@@ -434,11 +620,11 @@ describe('what the security review found', () => {
       if (!route('alt.example.com').external_enabled || open) return;
       open = true;
       for (const [m, path, b] of [['delete', '/auth'], ['post', '/auth', { auth_type: 'totp' }], ['post', '/share-links/disable'], ['put', '', { basic_auth_enabled: true, basic_auth_user: 'x', basic_auth_password: 'Ein-Kennwort-1!' }], ['delete', ''], ['put', '/toggle']]) {
-        const r = await byHand(m, `${w.alt}${path}`, b);
+        const r = await person(() => byHand(m, `${w.alt}${path}`, b));
         said.push([m, path, r.status, r.body.code]);
       }
-      assert.throws(() => require('../src/services/routeAuth').deleteAuth(w.alt), (e) => e.code === 'route_busy');
-      await byHand('get', `${w.alt}/auth`).expect(200);
+      outside.runInAsyncScope(() => assert.throws(() => require('../src/services/routeAuth').deleteAuth(w.alt), (e) => e.code === 'route_busy'));
+      assert.equal((await person(() => byHand('get', `${w.alt}/auth`))).status, 200);
     };
     const q = await go(p);
     assert.equal(q.state, 'done', JSON.stringify(q.steps[0].result));

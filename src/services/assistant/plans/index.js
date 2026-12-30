@@ -74,6 +74,8 @@ function publishesOf(s) {
   try { return a.publishes(s.params); } catch { return null; }
 }
 
+const heldNow = (s) => { const a = actions.get(s.action); return !!(a && a.held && a.held(s.params, s.applied)); };
+
 const over = (p, now = Date.now()) => now >= p.expires_at;
 
 /** The numbers upTo may have; empty when nothing can be approved. */
@@ -259,6 +261,8 @@ function checkUndo(id, digest) {
   if (digest !== p.digest) throw new PlanApiError('digest');
   const steps = store.steps(id);
   if (p.state === 'open' || !steps.some(runner.canUndo)) throw new PlanApiError('undo_none');
+  // „Erneut prüfen“ is at it: refused before anything moves
+  if (steps.filter(runner.canUndo).some(heldNow)) throw new PlanApiError('route_busy');
   const other = runner.changedSince(steps);
   if (other) {
     const a = actions.get(other.action);
@@ -364,6 +368,7 @@ async function recheck(id, who) {
   const now = Date.now();
   if (now - (checked.get(id) || 0) < RECHECK_MS) throw new PlanApiError('too_soon');
   for (const [k, at] of checked) if (now - at > RECHECK_MS) checked.delete(k);
+  if (list.some(heldNow)) throw new PlanApiError('route_busy');
   checked.set(id, now);
   for (const s of list) {
     const action = actions.get(s.action);
@@ -371,7 +376,7 @@ async function recheck(id, who) {
     try { result = await action.recheck(s.params, s.applied || {}, { hosts: [who.host].filter(Boolean), now: Date.now(), planId: id, n: s.n, label: '' }); } catch (e) {
       const err = planError(e);
       // the login in front of it did not hold any more: the action has closed the address, a person has to look
-      if (err.code === 'publish_open') { runner.broken(id, s, err); return; }
+      if (err.code === 'publish_open' || err.unsure) { runner.broken(id, s, err); return; }
       result = { ...runner.errText(err), open: true, code: err.code };
     }
     // taken back, changed or stopped while it looked: then this says nothing any more
@@ -536,6 +541,7 @@ function start() {
   // stopped while a step ran and the server ended before it: what the step set for the night goes now
   const stop = settings.stopped();
   if (stop) { try { runner.callOff(stop.by || '–'); } catch (e) { logger.error({ err: e.message }, 'assistant plan: nothing called off'); } }
+  try { require('./closing').start(); } catch (e) { logger.error({ err: e.message }, 'assistant plans: closing web addresses not taken up'); }
   try { runner.startWaiting(); } catch (e) { logger.error({ err: e.message }, 'assistant plans: waiting plans not taken up'); }
   if (timer) return;
   timer = setInterval(require('../../../utils/loopStall').task('assistant.plans', () => {
@@ -543,7 +549,7 @@ function start() {
   }), TICK_MS);
   timer.unref();
 }
-function halt() { if (timer) clearInterval(timer); timer = null; runner.haltWaiting(); }
+function halt() { if (timer) clearInterval(timer); timer = null; runner.haltWaiting(); require('./closing').halt(); }
 
 /**
  * Restoring a backup (services/backup.js), inside its transaction. The emergency stop survives: only a person lifts it.

@@ -97,6 +97,8 @@ const any = () => db().prepare('SELECT EXISTS (SELECT 1 FROM assistant_plans) AS
 const inState = (state) => db().prepare('SELECT * FROM assistant_plans WHERE state = ? ORDER BY created_at, rowid').all(state);
 /** Ended while a step still says it waits for the person: closing its access was interrupted. */
 const leftHuman = () => db().prepare("SELECT * FROM assistant_plans p WHERE state <> 'waiting_human' AND state <> 'running' AND EXISTS (SELECT 1 FROM assistant_plan_steps s WHERE s.plan_id = p.id AND s.state = 'human')").all();
+/** Steps that could not see their web address closed. */
+const unclosed = (code) => db().prepare("SELECT * FROM assistant_plan_steps WHERE state = 'attention' AND code = ?").all(code).map(stepOf);
 const running = () => inState('running')[0] || null;
 
 /** Steps whose service was called since `since`, of the plans of one trigger: what the server proposed takes nothing from the people. */
@@ -144,7 +146,9 @@ function prune(now = Date.now()) {
 /** After a restored backup the numbers in old plans may mean something else: nothing can be taken back or proposed again, no account is meant. */
 function forgetNumbers() {
   db().prepare('UPDATE assistant_plan_steps SET left_state = NULL').run();
+  // a web address still to be closed: its number means another one now, and what is served comes from the backup
+  db().prepare("UPDATE assistant_plan_steps SET code = 'interrupted' WHERE state = 'attention' AND code = 'publish_not_closed'").run();
   db().prepare("UPDATE assistant_plans SET requested_by = NULL, decided_by = NULL, undo_by = NULL, request_session = NULL, approve_session = NULL, conversation_id = NULL, run_id = NULL, renewed_as = COALESCE(renewed_as, '')").run();
 }
 
-module.exports = { LIVE, isId, same, digestOf, sessionHash, create, plan, steps, move, set, setStep, setSteps, GROUP, list, counts, any, inState, leftHuman, running, usedSince, ran, doneSteps, addEvent, events, lastSeq, count, stats, experienced, experience, prune, forgetNumbers };
+module.exports = { LIVE, isId, same, digestOf, sessionHash, create, plan, steps, move, set, setStep, setSteps, GROUP, list, counts, any, inState, leftHuman, unclosed, running, usedSince, ran, doneSteps, addEvent, events, lastSeq, count, stats, experienced, experience, prune, forgetNumbers };

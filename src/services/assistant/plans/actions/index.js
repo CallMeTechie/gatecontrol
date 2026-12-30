@@ -16,6 +16,7 @@
 //   notes: apply() notes what it makes at once (env.note) — without a note it has made nothing. An action that waits before it writes calls
 //   env.still() right before: may it still, is the place as in the plan? It throws, nothing is written then
 //
+//   held(params, applied): is its place being worked on right now? closeAgain, print: see closing.js
 //   exposed(params, applied): the address that stands open right now without anything in front, null when none
 //   publishes(params): the address it opens to the internet, named by the confirmation
 //   needs: further areas that must be on as well

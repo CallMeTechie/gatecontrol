@@ -198,7 +198,7 @@ function resolveError(req, err, fallbackKey) {
     return { status: err.statusCode, error: Object.values(fields)[0], code: err.code, fields };
   }
   // Coded service errors (HSTS_* from routesValidation): status + code pass through.
-  if (err.statusCode && err.code) return { status: err.statusCode, error: msg, code: err.code };
+  if (err.statusCode && err.code) return { status: err.statusCode, error: err.code === 'route_busy' ? req.t('error.route_busy') : msg, code: err.code };
   for (const [pattern, key] of Object.entries(VALIDATION_ERROR_MAP)) {
     if (msg.toLowerCase().includes(pattern.toLowerCase())) {
       const status = pattern === 'not found' ? 404 : 400;
@@ -330,6 +330,7 @@ router.post('/batch', async (req, res) => {
     const affected = await job;
     res.json({ ok: true, affected });
   } catch (err) {
+    if (err.code === 'route_busy') return res.status(409).json({ ok: false, code: err.code, error: req.t('error.route_busy') });
     logger.error({ error: err.message }, 'Failed to batch operate on routes');
     if (err.message.includes('not found')) {
       return res.status(404).json({ ok: false, error: req.t('error.batch.not_found') });
@@ -386,7 +387,7 @@ router.post('/bulk', async (req, res) => {
     res.json({ ok: true, ...out });
   } catch (err) {
     if (err.statusCode && err.code) {
-      return res.status(err.statusCode).json({ ok: false, error: err.message, code: err.code, ...(err.failed ? { failed: err.failed } : {}) });
+      return res.status(err.statusCode).json({ ok: false, error: err.code === 'route_busy' ? req.t('error.route_busy') : err.message, code: err.code, ...(err.failed ? { failed: err.failed } : {}) });
     }
     logger.error({ error: err.message }, 'Routes bulk update failed');
     if (/caddy/i.test(err.message || '')) {

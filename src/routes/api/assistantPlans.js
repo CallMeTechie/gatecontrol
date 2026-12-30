@@ -28,7 +28,7 @@ router.use(requireAdminSession);
 router.use((req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
 
 const STATUS = { invalid: 400, confirm_required: 403, confirm_failed: 403, not_found: 404, closed: 409, expired: 409, digest: 409, other_running: 409, stopped: 409, area_off: 409, undo_changed: 409, undo_none: 409,
-  not_renewable: 409, not_possible: 409, would_replace: 409, confirm_expired: 409, confirm_unavailable: 409, daily_limit: 429, too_soon: 429, redeemed: 409, not_yours: 403, confirm_locked: 429 };
+  not_renewable: 409, not_possible: 409, would_replace: 409, confirm_expired: 409, confirm_unavailable: 409, daily_limit: 429, too_soon: 429, redeemed: 409, route_busy: 409, not_yours: 403, confirm_locked: 429 };
 const KEEPALIVE_MS = 25000;
 
 const lang = (req) => (req.language === 'en' ? 'en' : 'de');
