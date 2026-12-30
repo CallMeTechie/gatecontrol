@@ -452,7 +452,7 @@ function emitActivity(type, message, opts = {}) {
   }, { rule, route: only ? { users: only } : { recipients: rule.recipients, peerId: ctx.peerId }, emitKey: type });
 }
 
-const MCP_NOTES = Object.freeze({ mcp_request_waiting: 'high', mcp_request_failed: 'normal', mcp_request_attention: 'high', mcp_access_on: 'high', mcp_access_off: 'high', mcp_factor_new_passkey: 'high', mcp_factor_new_totp: 'high' });
+const MCP_NOTES = Object.freeze({ mcp_request_waiting: 'high', mcp_request_failed: 'normal', mcp_request_attention: 'high', mcp_access_on: 'high', mcp_access_off: 'high', mcp_factor_new_passkey: 'high', mcp_factor_new_totp: 'high', mcp_factor_stays: 'high' });
 /**
  * A notice of the access for Claude Code (services/mcp/notices.js, docs/feature-mcp.md), to one person. It is in no
  * catalogue and has no rule: whoever could switch it off would let Claude work unseen. So it also passes by a
@@ -468,8 +468,8 @@ function emitMcp(type, { userId, requestId, accessId, factor, when, ttlS = null 
   const lang = text.userLang(num(userId));
   const actions = type === 'mcp_request_waiting' ? [{ id: 'mcp_request_reject', label: text.t(lang, 'push.action.plan_reject'), type: 'callback' }] : [];
   if (type.startsWith('mcp_factor_')) {
-    actions.push({ id: 'mcp_factor_not_me', label: text.t(lang, 'push.action.not_me'), type: 'callback' },
-      { id: 'mcp_factor_look', label: text.t(lang, 'push.action.sign_in_settings'), type: 'open_portal', target: '/portal/sign-in-settings' });
+    if (type !== 'mcp_factor_stays') actions.push({ id: 'mcp_factor_not_me', label: text.t(lang, 'push.action.not_me'), type: 'callback' });
+    actions.push({ id: 'mcp_factor_look', label: text.t(lang, 'push.action.sign_in_settings'), type: 'open_portal', target: '/portal/sign-in-settings' });
   }
   return publish({
     eventId: 'mcp_request', eventType: type, topic: 'admin_notice', source: 'system', priority: MCP_NOTES[type],
@@ -513,7 +513,8 @@ function publish(n, o = {}) {
   const held = delayS > 0 && !!n.collapseKey;
   const id = store.createNotification({
     ...n,
-    expiresAt: expiresIso(n.ttlS),
+    // what a person must get (route.unmutable) does not end sooner because somebody shortened how long messages are kept
+    expiresAt: route.unmutable && n.ttlS ? store.iso(t0 + n.ttlS * 1000) : expiresIso(n.ttlS),
     releaseAt: held ? store.iso(t0 + delayS * 1000) : null,
     meta: { base_title: n.title, route, ttl_s: n.ttlS || null, ...(n.card ? { card: n.card } : {}) },
   });

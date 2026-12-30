@@ -113,9 +113,11 @@ Entschieden wird **je Faktor** (`reauth.begin`, Option `factor` als Funktion): Z
 - Wer den Faktor untergeschoben hat, sitzt an einer offenen Sitzung. Deshalb gelten alle Mitteilungen `mcp_*` **nur auf dem Gerät als gelesen, das sie selbst bestätigt**, nie durch das Portal oder ein anderes Gerät. Im Portal bleiben sie so lange ungelesen.
 - Erinnerung nach 24 Stunden und am Tag, bevor der Faktor zählt (bei kürzerer Frist zur Hälfte), außerdem sofort, wenn ein Gerät der Person in dieser Zeit verschwindet (`factors.watch`, alle 30 Sekunden). Ein Faktor, von dem noch niemand
   erfahren hat, wird dabei nachgeholt.
-- Die E-Mail geht an die heutige Adresse, an die beim Einrichten und an die davor, wenn sie in den 7 Tagen davor geändert wurde. Die alte Adresse wird nach 14 Tagen gelöscht.
-- **„Das war ich nicht“** geht ohne Anmeldung, auch vom Sperrbildschirm, weil es nur wegnimmt: Es stoppt Claude überall, beendet alle Browser-Sitzungen der Person und entfernt genau diesen Faktor (`services/mcp/factors.js`). Es wirkt **einmal** und nur,
-  solange der Faktor nicht zählt. Ist er der einzige der Person, bleibt er, damit nicht das Passwort allein genügt und niemand ausgesperrt wird; für Claude ist er dann auf Dauer gesperrt (Code `factor_blocked`), auch nach dem Einspielen einer Sicherung.
+- Die E-Mail geht an die heutige Adresse, an die beim Einrichten und an die davor, wenn sie in den 7 Tagen davor geändert wurde. Die alte Adresse wird nach 14 Tagen gelöscht. Die erste Meldung zu einem Faktor geht
+  immer hinaus; danach höchstens 6 E-Mails je Person und Tag und je Faktor höchstens dreimal „Gerät verschwunden“.
+- **„Das war ich nicht“** geht ohne Anmeldung, auch vom Sperrbildschirm, weil es nur wegnimmt: Es stoppt Claude überall, beendet alle Browser-Sitzungen der Person und entfernt genau diesen Faktor (`services/mcp/factors.js`). Es wirkt **einmal** je
+  Faktor, bis 30 Tage nachdem er zählt. Zählt er beim Drücken schon, wird er nicht mehr entfernt, alles andere geschieht trotzdem, und eine zweite Mitteilung (`mcp_factor_stays`) sagt, was noch zu tun ist. Ist er der einzige der Person, bleibt er, damit nicht das Passwort allein genügt und niemand ausgesperrt wird; für Claude ist er dann auf Dauer gesperrt (Code `factor_blocked`), auch nach dem Einspielen einer Sicherung (erkannt an der Kennung des Passkeys oder am
+  Zeitpunkt, nicht am Namen der Person).
 - „Anmeldung ansehen“ führt nach der Anmeldung zum eigenen Konto. Danach das Passwort ändern.
 
 **Mitteilung an alle Geräte der Person**, wenn ein Zugang eingeschaltet oder gelockert wird und wenn er von selbst ausgeht.

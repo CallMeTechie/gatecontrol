@@ -97,6 +97,8 @@ describe('the word about a new factor', () => {
     assert.deepEqual(await at(6 * DAY + HOUR), [3, 1]);
     assert.deepEqual(await at(6 * DAY + 5 * HOUR), [3, 0]);
     assert.deepEqual(await at(8 * DAY), [3, 0]);
+    assert.equal(w.db.prepare('SELECT COUNT(*) AS n FROM mcp_factors WHERE user_id = ?').get(p.id).n, 1, 'a late press still finds it');
+    factors.watch(t0 + 38 * DAY);
     assert.equal(w.db.prepare('SELECT COUNT(*) AS n FROM mcp_factors WHERE user_id = ?').get(p.id).n, 0, 'over');
   });
 
@@ -136,6 +138,30 @@ describe('the word about a new factor', () => {
     assert.deepEqual([p.notes().length, (await sent('fina')).length], [1, 1]);
     factors.watch();
     assert.equal(p.notes().length, 1);
+  });
+
+  it('has a limit, but never for the first word', async () => {
+    const p = await someone('pia');
+    await p.add();
+    assert.equal((await sent('pia')).length, 1);
+    let phone = p.phone;
+    let n = 0;
+    for (let i = 0; i < 8; i++) {
+      tokens.revoke(phone, null);
+      phone = tokens.create({ name: `phone ${i}`, scopes: ['client'], userId: p.id }).token.id;
+      w.db.prepare("INSERT INTO notify_device_prefs (token_id, enabled, topics) VALUES (?, 1, '[]')").run(phone);
+      factors.watch();
+      n += (await sent('pia')).length;
+    }
+    assert.equal(n, 3, 'three times for a device that is gone');
+    for (let i = 0; i < 4; i++) { await p.add(); assert.equal((await sent('pia')).length, 1, 'the first word'); }
+    // the reminders of all of them on one day
+    factors.watch(Date.now() + 25 * HOUR);
+    assert.equal((await sent('pia')).length, 5);
+    factors._mailsForTest(p.id, 6);
+    factors.watch(Date.now() + 6 * DAY + HOUR);
+    assert.equal((await sent('pia')).length, 0);
+    assert.ok(p.notes().length > 10, 'the devices hear of it all the same');
   });
 
   it('a mail server that does not answer changes nothing', async (t) => {
@@ -183,13 +209,30 @@ describe('„Das war ich nicht“', () => {
     assert.equal(w.mcp.overview(p.id).stopped, null);
     factors.watch(Date.now() + 25 * HOUR);
     assert.equal(p.notes().length, 1, 'no reminder after it');
+  });
+
+  it('too late to take the factor away it still stops and signs out, once, and says what is left to do', async () => {
     const q = await someone('jana');
     await q.add();
     const [late] = q.notes();
-    w.db.prepare('UPDATE mcp_factors SET counts_at = ? WHERE user_id = ?').run(Date.now() - 1, q.id);
+    assert.ok(Date.parse(late.expires_at) > Date.now() + 30 * DAY, 'somebody away for a week still gets it');
+    w.db.prepare("UPDATE admin_passkeys SET created_at = datetime('now', '-8 days') WHERE id = ?").run(q.neu.id);
+    w.db.prepare('UPDATE mcp_factors SET counts_at = ?, since = ? WHERE user_id = ?').run(Date.now() - DAY, factors.list(q.id).find((f) => f.ref === q.neu.id).since, q.id);
+    factors.watch();
+    assert.equal(q.press(late), 1);
+    assert.equal(w.db.prepare('SELECT COUNT(*) AS n FROM admin_passkeys WHERE user_id = ?').get(q.id).n, 2, 'it stays');
+    assert.ok(w.mcp.overview(q.id).stopped);
+    assert.equal((await q.get(B)).status, 401);
+    const n = q.notes().pop();
+    assert.deepEqual([n.event_type, JSON.parse(n.data).actions.map((a) => a.id)], ['mcp_factor_stays', ['mcp_factor_look']]);
+    require('../src/services/settings').set('mcp.stopped', '');
     assert.equal(q.press(late), 0);
-    assert.equal(w.db.prepare('SELECT COUNT(*) AS n FROM admin_passkeys WHERE user_id = ?').get(q.id).n, 2);
-    assert.equal(w.mcp.overview(q.id).stopped, null);
+    assert.equal(q.press(n), 0);
+    // a month later there is nothing left to press
+    const r = await someone('ruth');
+    await r.add();
+    w.db.prepare('UPDATE mcp_factors SET counts_at = ? WHERE user_id = ?').run(Date.now() - 31 * DAY, r.id);
+    assert.equal(r.press(r.notes()[0]), 0);
   });
 
   it('never takes the only factor: it stays for signing in and never counts for Claude', async () => {
@@ -233,6 +276,13 @@ describe('„Das war ich nicht“', () => {
     w.db.prepare('DELETE FROM mcp_factors').run();
     done();
     assert.equal(factors.list(p.id).find((f) => f.ref === p.neu.id).blocked, true);
+    // … also when the person has another name in it, and the passkey another number and another day
+    const again = w.mcp.beforeRestore();
+    w.db.prepare('DELETE FROM mcp_factors').run();
+    w.db.prepare("UPDATE users SET username = 'lena2' WHERE id = ?").run(p.id);
+    w.db.prepare("UPDATE admin_passkeys SET id = 9000, created_at = datetime('now', '-20 days') WHERE id = ?").run(p.neu.id);
+    again();
+    assert.equal(factors.list(p.id).find((f) => f.ref === 9000).blocked, true);
   });
 });
 
@@ -291,9 +341,23 @@ describe('it runs as it was shown', () => {
     } finally { w.functions._setForTest(all); }
   });
 
+  it('what cannot be compared is refused when it is proposed, not after somebody confirmed it', async () => {
+    const p = await someone('petra');
+    const fn = w.functions.get('set');
+    const all = ['set', 'vpn', 'open', 'people', 'mail', 'own_limits', 'secret', 'fixed'].map((id) => w.functions.get(id));
+    try {
+      for (const over of [{ texts: { title: new Date() } }, { params: { at: new Map() } }, { before: [undefined] }]) {
+        w.functions._setForTest([{ ...fn, prepare: async (...a) => ({ ...(await fn.prepare(...a)), ...over }) }]);
+        await assert.rejects(w.propose(p.access, [['set', 'a', 2]]), { name: 'McpError', code: 'failed' });
+      }
+      assert.equal(w.db.prepare('SELECT COUNT(*) AS n FROM mcp_requests WHERE access_id = ?').get(p.access.id).n, 0);
+    } finally { w.functions._setForTest(all); }
+  });
+
   it('the sum takes only what it can tell apart', () => {
     const { canonical } = w.store;
     assert.equal(canonical({ b: [1, 'x', null, true], a: undefined, c: Object.assign(Object.create(null), { d: -0.5 }) }), '{"b":[1,"x",null,true],"c":{"d":-0.5}}');
+    assert.throws(() => canonical({ a: [undefined] }), TypeError);
     for (const v of [new Date(), new Map(), new Set(), NaN, Infinity, 1n, () => 1, Symbol('x'), Buffer.from('x'), /x/, new (class A {})()]) {
       assert.throws(() => canonical(v), TypeError);
       assert.throws(() => canonical({ a: [v] }), TypeError);
