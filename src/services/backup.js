@@ -1496,11 +1496,8 @@ async function restoreBackup(backup) {
     logger.warn({ error: err.message }, 'Could not rewrite the files of the wildcard certificate after restore');
   }
 
-  try {
-    await routesService.syncToCaddy();
-  } catch (err) {
-    logger.warn({ error: err.message }, 'Could not sync routes to Caddy after restore (will retry on next change)');
-  }
+  // The web server may be silent right now: then it is tried on until it has the restored routes.
+  await require('./caddySync').syncUntilDone('restore');
 
   // Plugins (backup v5): after peers/routes so access targets re-map to the
   // restored ids. A v5 backup is the complete plugin state (plugins not in it

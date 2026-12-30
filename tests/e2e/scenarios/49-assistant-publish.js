@@ -157,6 +157,43 @@ module.exports = (ctx) => {
         await press(small, PLAN + '[data-k="undo"]');
         const back = await until(small, () => /Rückgängig gemacht/.test([...document.querySelectorAll('#as-log .apl[data-plan]')].pop().textContent));
         step('publish: opened, and back to „nur im VPN“, still there', open2 && back && (await route('haus.example.com')).external_enabled === 0);
+
+        // ── Taken back while the web server is silent ──
+        const NOTE = '.rt-note-amber';
+        const noted = (p) => until(p, (s) => [...document.querySelectorAll(s)].some((n) => n.textContent === 'Noch nicht sicher geschlossen'), NOTE);
+        const fits = (p) => p.evaluate((s) => { const n = [...document.querySelectorAll(s)].find((x) => /Noch nicht/.test(x.textContent)); const r = n.getBoundingClientRect(); return r.left >= 0 && r.right <= window.innerWidth && document.documentElement.scrollWidth <= window.innerWidth && !!n.title; }, NOTE);
+        await small.click('#as-new');
+        await ask(small, OPEN, OPEN_CARD);
+        await small.fill(F + '[data-k="email"]', 'kim@example.com');
+        await press(small, F + '[data-k="submit"]');
+        await planState(small, 'open');
+        await press(small, PLAN + '[data-k="go"]');
+        await visible(small, '#apl-ci');
+        await small.fill('#apl-ci', PASSWORD());
+        await small.click('.apl-confirm .gcd-ok');
+        await planState(small, 'done');
+        await world({ silent: true });
+        await press(small, PLAN + '[data-k="undo"]');
+        const unsure = await planState(small, 'needs_attention') && /Noch nicht sicher geschlossen/.test(await text(small, PLAN));
+        await small.waitForTimeout(700);
+        await both(small, 'publish-390-closing-plan');
+        await page.goto(B + '/routes');
+        const onList = await noted(page) && await fits(page);
+        await page.locator(NOTE).first().scrollIntoViewIfNeeded();
+        await both(page, 'publish-1280-closing');
+        await small.goto(B + '/routes');
+        await small.click('#as-close');
+        await until(small, () => !document.querySelector('#as-close') || document.querySelector('#as-close').getClientRects().length === 0);
+        const onPhone = await noted(small) && await fits(small);
+        await small.locator(NOTE).first().scrollIntoViewIfNeeded();
+        await both(small, 'publish-390-closing');
+        step('publish: the web server is silent: the plan and the list say „noch nicht sicher geschlossen“', unsure && onList && onPhone, JSON.stringify([unsure, onList, onPhone]));
+        await world({ silent: false });
+        const later = async () => { for (let i = 0; i < 80; i++) { if ((await world()).plans.pop().state === 'done') return true; await page.waitForTimeout(500); } return false; };
+        const closed = await later();
+        await page.reload();
+        await visible(page, '.rt-host');
+        step('publish: it answers again: closed by itself, and the note is gone', closed && !(await page.locator(NOTE, { hasText: 'Noch nicht' }).count()) && (await route('haus.example.com')).external_enabled === 0);
         await small.context().close();
         step('publish: no errors in the pages', errors.length === 0, errors.join(' | '));
       } catch (e) {

@@ -341,7 +341,14 @@ Sonst: `publish_not_closed`, der Schritt steht auf `attention`, der Plan auf `ne
 - Bis dahin steht am Eintrag unter „Domains / Routen“ „Noch nicht sicher geschlossen“ (`entries[].closing`), und für diese Adresse gibt es keinen neuen Plan.
 - Danach wird der Rest zurückgenommen, wie es der Schritt vorhatte. Der Schritt steht auf `undone` bzw. `rolled_back`, der Plan auf `done`/`undone` bzw. `failed`, und eine Mitteilung sagt es (`assistant_plan_closed`, ohne Namen).
 - Hat inzwischen jemand etwas anderes an der Adresse geändert, wird nur geschlossen, der Rest bleibt stehen. Hat jemand sie von Hand wieder geöffnet, hört GateControl auf.
-- Nach dem Einspielen einer Sicherung nicht mehr: Die Nummern meinen andere Routen.
+- Nach dem Einspielen einer Sicherung nicht mehr: Die Nummern meinen andere Routen. Den Abgleich mit der eingespielten Sicherung holt GateControl allgemein nach, wenn der Webserver gerade stumm ist (`caddySync.syncUntilDone`, auch nach einem Neustart). Gehört der Webserver einer anderen Instanz, wird nicht nachgeholt.
+- Gesperrt ist die Route dabei erst, wenn der Webserver geantwortet hat und der Rest zurückgenommen wird, nicht bei jedem Versuch.
+
+**Einträge von Hand bleiben.** Eine Rücknahme löscht einen Host nur, wenn darin nichts als der Eintrag dieses Schritts steht. Sonst wird die Adresse geschlossen, Host und Anmeldung bleiben, und der Schritt steht auf `attention` mit `publish_others`.
+
+**Angehalten beim Warten** (Not-Aus, „Anhalten“, Bereich aus): Der Schritt steht auf `rolled_back` mit Code `halted` („Angehalten … und zurückgenommen“), der Plan auf `canceled` mit dem Grund (`stopped`, `area_off`, …), bei „Anhalten“ mit `halted_back`.
+
+**Keine Antwort ist kein Nein.** Ein Neuladen des Webservers kappt laufende Verbindungen, egal wer es ausgelöst hat. Bleibt ein Aufruf der Prüfung ohne Antwort, wird er bis zu 3 Sekunden lang wiederholt, danach zählt er als nicht bestanden. Jede andere Antwort zählt sofort.
 
 ### Niemand sonst zur selben Zeit
 

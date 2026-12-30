@@ -739,6 +739,8 @@ function effectiveTarget(hostId) {
 async function addEntry(hostId, input) {
   const db = getDb();
   const host = bundleOr404(db, hostId);
+  const { assertHostFree } = require('./routeHold');
+  assertHostFree(host.id);
   const zone = zoneRowOf(db, host);
   const members = membersOf(db, host.id).filter((r) => !isRdpOwned(db, r));
   const entry = normalizeEntry(input);
@@ -799,6 +801,7 @@ async function addEntry(hostId, input) {
       l4_tls_mode: l4[0].l4_tls_mode,
     };
 
+  assertHostFree(host.id); // the certificate check took a while
   const route = await routes.create(data, { skipSync: true });
   db.prepare('UPDATE routes SET bundle_id = ? WHERE id = ?').run(host.id, route.id);
   await withCaddySync(syncToCaddy, () => {
@@ -819,6 +822,7 @@ async function addEntry(hostId, input) {
 async function clearOverride(hostId) {
   const db = getDb();
   const host = bundleOr404(db, hostId);
+  require('./routeHold').assertHostFree(host.id);
   if (!host.gateway_override) return domainZones.getHost(host.id);
   const zone = zoneRowOf(db, host);
   if (!zone) throw httpError(400, 'Host has no domain zone');

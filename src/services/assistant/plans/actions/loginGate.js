@@ -16,6 +16,9 @@ const { getDb } = require('../../../../db/connection');
 const { PlanError } = require('../errors');
 
 const CALL_MS = 8000;
+// a reload of the web server, whoever asked for it, cuts the connections it has: no answer says nothing yet
+const AGAIN_MS = 300;
+const AGAIN_FOR_MS = 3000;
 const LOOPBACK = '127.0.0.1'; // no address of the VPN: the web server takes it as one from outside
 const LOGINS = Object.freeze(['email_code', 'email_password', 'totp']);
 // these stand in front of the question and answer nobody with the page
@@ -37,7 +40,7 @@ function request({ via, name, path, method }) {
     rq.end();
   });
 }
-const svc = { request };
+const svc = { request, againMs: AGAIN_MS, againForMs: AGAIN_FOR_MS };
 
 /** The route with its login and the names it is served under, as stored. */
 function row(id) {
@@ -107,13 +110,23 @@ function served(live, x, name) {
   return open ? 'open' : (found ? 'held' : 'missing');
 }
 
+/** One request; without an answer it is asked again for a moment. */
+async function answered(q) {
+  const until = Date.now() + svc.againForMs;
+  for (;;) {
+    const a = await svc.request(q);
+    if (a || Date.now() >= until) return a;
+    await new Promise((r) => { setTimeout(r, svc.againMs); });
+  }
+}
+
 /** → do real requests without a session end at the login (from outside: at the closed door as long as it is closed)? */
 async function called(x, isOpen) {
   const at = (a) => !!a && a.status === 302 && a.location.startsWith(`/route-auth/login?route=${x.r.domain}&redirect=`);
   const shut = (a) => !!a && !at(a) && (a.status >= 300 || a.empty);
   for (const name of x.names) {
     for (const [method, path] of [['GET', '/'], ['GET', '/gc-login-check/a.js?x=1'], ['POST', '/']]) {
-      const [inside, outside] = await Promise.all([config.wireguard.gatewayIp, LOOPBACK].map((via) => svc.request({ via, name, path, method })));
+      const [inside, outside] = await Promise.all([config.wireguard.gatewayIp, LOOPBACK].map((via) => answered({ via, name, path, method })));
       if (!at(inside) || !(isOpen ? at(outside) : shut(outside))) return false;
     }
   }

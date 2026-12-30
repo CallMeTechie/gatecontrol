@@ -24,8 +24,9 @@ process.env.NODE_ENV = 'test';
 const { remotePackage } = require('../helpers/plugins'); // signs with a key this process trusts
 const http = require('node:http');
 const caddy = require('../../src/services/caddyConfig');
-caddy.syncToCaddy = async () => {};
-caddy.caddyApi = async () => JSON.parse(JSON.stringify(caddy.buildCaddyConfig()));
+let silent = false; // the web server neither loads nor answers
+caddy.syncToCaddy = async () => (silent ? false : undefined);
+caddy.caddyApi = async () => { if (silent) throw new Error('silent'); return JSON.parse(JSON.stringify(caddy.buildCaddyConfig())); };
 const gateways = require('../../src/services/gateways');
 gateways.notifyConfigChanged = async () => {};
 let ports = [];
@@ -78,6 +79,7 @@ async function control(b) {
   if (b.expire) db().prepare('UPDATE client_enrollment_codes SET expires_at = ? WHERE consumed_at IS NULL').run(Date.now() - 1);
   if (b.mail !== undefined) for (const [k, v] of [['smtp_host', 'mail.example.com'], ['smtp_port', '587'], ['smtp_from', 'gc@example.com']]) require('../../src/services/settings').set(k, b.mail ? v : '');
   if (b.bent !== undefined) bent = b.bent;
+  if (b.silent !== undefined) silent = b.silent;
   if (b.minute) require('../../src/services/assistant/setup')._resetForTest();
   if (b.ports) ports = b.ports;
   if (b.gatewayName) db().prepare("UPDATE peers SET name = ? WHERE peer_type = 'gateway'").run(b.gatewayName);

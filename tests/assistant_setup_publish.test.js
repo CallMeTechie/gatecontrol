@@ -39,6 +39,7 @@ before(async () => {
   w.served = () => (w.bend ? w.bend(JSON.parse(JSON.stringify(w.loaded))) : w.loaded);
   caddy.caddyApi = async () => { if (w.down) throw new Error('down'); return w.served(); };
   login = require('../src/services/assistant/plans/actions/loginGate');
+  Object.assign(login.svc, { againMs: 10, againForMs: 60 });
   login.svc.request = async (q) => { calls.push(q); if (w.onCall) await w.onCall(q); return w.deaf ? null : serve(w.served(), q); };
   const tls = require('../src/services/tlsGuard');
   tls.preflight = async () => dns;
@@ -52,7 +53,7 @@ beforeEach(async () => {
   calls = [];
   dns = { ok: true, code: 'ok' };
   for (const t of ['service_bundles', 'domains', 'tls_status', 'route_auth', 'route_auth_share_links']) w.db.prepare(`DELETE FROM ${t}`).run();
-  w.db.prepare("DELETE FROM routes WHERE domain <> 'fotos.example.com'").run();
+  w.db.prepare("DELETE FROM routes WHERE domain <> 'fotos.example.com' OR domain IS NULL").run();
   w.db.prepare("INSERT INTO domains (domain, status, gateway_kind, gateway_peer_id, default_external_enabled) VALUES ('example.com', 'verified', 'gateway', ?, 1)").run(w.gateway);
   for (const h of ['app', 'alt']) w.db.prepare("INSERT INTO tls_status (host, state) VALUES (?, 'issued')").run(`${h}.example.com`);
   w.telemetry({ lan_ip: '192.0.2.2', lan_subnets: [{ cidr: '192.0.2.0/24', primary: true }] });
@@ -598,6 +599,100 @@ describe('what the security review found', () => {
       } finally { w.times.certMs = 60; w.db.prepare("UPDATE tls_status SET state = 'issued'").run(); require('../src/services/assistant/plans/settings').setStopped(null); await w.areas({ hosts: 'ask', publish: 'ask' }); }
       assert.ok(!route(d) || route(d).external_enabled === 0);
     }
+  });
+
+  it('T2: stopped in the wait: „angehalten, zurückgenommen“, not „neu gestartet“ and not failed', async () => {
+    const areas = () => w.areas({ hosts: 'ask', publish: 'ask' });
+    for (const [, make, d] of kinds) {
+      for (const [how, press, state, code] of [['the emergency stop', () => w.me.post(`${w.P}/stop-all`).expect(200), 'canceled', 'stopped'], ['the area is off', () => w.areas({ publish: 'off' }), 'canceled', 'area_off'], ['„Anhalten“', (p) => w.me.post(`${w.P}/${p.id}/stop`), 'canceled', 'halted_back']]) {
+        const p = await make();
+        w.db.prepare("UPDATE tls_status SET state = 'pending'").run();
+        w.times.certMs = 60000;
+        try {
+          await approve(p);
+          await later(() => auth(d), 'login set');
+          await press(p);
+          await later(async () => (await w.plan(p.id)).state !== 'running', 'ended');
+        } finally { w.times.certMs = 60; w.db.prepare("UPDATE tls_status SET state = 'issued'").run(); require('../src/services/assistant/plans/settings').setStopped(null); await areas(); }
+        const q = await w.plan(p.id);
+        assert.deepEqual([q.state, q.result.code, q.steps[0].state], [state, code, 'rolled_back'], `${d} ${how}`);
+        assert.match(q.steps[0].result.text, /Angehalten.*zurückgenommen/);
+        assert.doesNotMatch(JSON.stringify(q.result), /neu gestartet|nicht geklappt|nichts geändert/);
+        assert.equal(auth(d), undefined);
+      }
+    }
+  });
+
+  it('T1: another entry for the host, or its way back to the gateway of the domain, waits while it is opened', async () => {
+    license({ gateway_tcp_routing: true });
+    const p = await makeNew();
+    const said = [];
+    let done = false;
+    w.onSync = async () => {
+      const r = route('app.example.com');
+      if (!r || !r.external_enabled || done) return;
+      done = true;
+      w.db.prepare('UPDATE service_bundles SET gateway_override = 1 WHERE id = ?').run(r.bundle_id);
+      const send = (m, path, b) => person(() => w.me.agent[m](`/api/v1/hosts/${r.bundle_id}/${path}`).set('X-CSRF-Token', w.me.csrf).send(b));
+      for (const x of [await send('post', 'entries', { type: 'tcp', target_port: 22, listen_port: '2222' }), await send('put', 'gateway-override', { override: false })]) said.push([x.status, x.body.code]);
+      w.db.prepare('UPDATE service_bundles SET gateway_override = 0 WHERE id = ?').run(r.bundle_id);
+    };
+    const q = await go(p);
+    assert.deepEqual(said, [[409, 'route_busy'], [409, 'route_busy']]);
+    assert.equal(q.state, 'done');
+  });
+
+  // the entry of a person, past every lock: what is in the database counts
+  const byPerson = () => { const r = route('app.example.com'); w.db.prepare("INSERT INTO routes (domain, target_ip, target_port, description, route_type, l4_protocol, l4_listen_port, bundle_id, enabled, external_enabled) VALUES (NULL, '192.0.2.40', 22, 'von Hand', 'l4', 'tcp', '2222', ?, 1, 0)").run(r.bundle_id); };
+  const kept = () => w.db.prepare("SELECT COUNT(*) AS n FROM routes WHERE description = 'von Hand'").get().n;
+  it('T1: an entry a person made meanwhile is never deleted: the address is closed, the host stays', async () => {
+    let done = false;
+    w.onSync = () => { const r = route('app.example.com'); if (r && r.external_enabled && !done) { done = true; byPerson(); w.bend = letIn; } };
+    const letIn = (cfg) => { for (const s of Object.values(cfg.apps.http.servers)) s.routes.unshift({ match: [{ host: ['app.example.com'] }], handle: [{ handler: 'reverse_proxy', upstreams: [{ dial: '10.8.0.2:8080' }] }] }); return cfg; };
+    const q = await go(await makeNew());
+    w.bend = null;
+    assert.deepEqual([q.state, q.steps[0].state, kept()], ['needs_attention', 'attention', 1]);
+    assert.match(q.steps[0].result.text, /von Hand.*blieb/);
+    assert.deepEqual([route('app.example.com').external_enabled, !!auth('app.example.com')], [0, true]);
+  });
+  it('T1: nor when it is closed later on', async () => {
+    const q = await go(await makeNew());
+    gone();
+    await undo(q);
+    // it was there already when the step took its picture
+    byPerson();
+    const s0 = w.store.steps(q.id)[0];
+    w.store.setStep(q.id, 1, { applied: { ...s0.applied, closing: { ...s0.applied.closing, print: require('../src/services/assistant/plans/actions/webhosts').mark(s0.params) } } });
+    back();
+    await later(async () => !/Noch nicht sicher/.test((await w.plan(q.id)).steps[0].result.text), 'closed');
+    assert.match((await w.plan(q.id)).steps[0].result.text, /Inzwischen sicher geschlossen/);
+    assert.deepEqual([kept(), route('app.example.com').external_enabled], [1, 0]);
+  });
+
+  it('T1: a request without an answer, as while the web server reloads, is asked again', async () => {
+    let n = 0;
+    const request = login.svc.request;
+    login.svc.request = async (q) => { const r = route('app.example.com'); if (r && r.external_enabled && n < 2) { n += 1; return null; } return request(q); };
+    try {
+      const q = await go(await makeNew());
+      assert.deepEqual([q.state, n], ['done', 2], JSON.stringify(q.steps[0].result));
+    } finally { login.svc.request = request; }
+  });
+
+  it('T4: trying on holds the route only for the change itself, not while the web server is asked', async () => {
+    const hold = require('../src/services/routeHold');
+    const outsideHeld = () => outside.runInAsyncScope(() => hold.isHeld(w.alt));
+    const q = await go(await makeOld());
+    gone();
+    await undo(q);
+    const seen = [];
+    w.onSync = () => { seen.push(outsideHeld()); };
+    await later(() => seen.length >= 3, 'tried');
+    assert.deepEqual([...new Set(seen)], [false]);
+    w.onSync = null;
+    back();
+    await later(async () => (await w.plan(q.id)).state === 'done', 'closed');
+    assert.equal(auth('alt.example.com'), undefined);
   });
 
   it('S4: written, but not noted before the server ended: it counts as opened', async () => {
