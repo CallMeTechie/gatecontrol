@@ -186,6 +186,18 @@ describe('guessing and flooding', () => {
   });
 });
 
+describe('answers of a failed step', () => {
+  it('only words of the list and whole numbers, nothing of the error', () => {
+    const { failed } = require('../src/routes/api/client/linuxPair');
+    const ask = (err) => { const o = { head: {} }; const res = { status(n) { o.status = n; return this; }, set(k, v) { o.head[k] = v; return this; }, json(b) { o.body = b; return o; } }; return failed(res, err); };
+    assert.deepEqual(ask({ code: 'locked', retryAfter: 61, stack: 'x', field: 'name' }), { head: { 'Retry-After': '61' }, status: 429, body: { ok: false, error: 'locked', retryAfter: 61 } });
+    assert.deepEqual(ask({ code: 'invalid', field: 'account' }).body, { ok: false, error: 'invalid', field: 'account' });
+    assert.deepEqual(ask({ code: 'invalid', field: '/etc/passwd' }).body, { ok: false, error: 'invalid' });
+    assert.deepEqual(ask({ code: 'slow_down', interval: 'at x.js:1' }).body, { ok: false, error: 'slow_down' });
+    for (const e of [new Error('secret'), { code: 'SQLITE_ERROR', message: 'secret' }, { code: '__proto__' }, null]) assert.deepEqual(ask(e), { head: {}, status: 500, body: { ok: false, error: 'failed' } });
+  });
+});
+
 describe('what the computer says', () => {
   it('is checked: no root, no odd accounts, no text that pretends', async () => {
     for (const b of [{ account: 'root' }, { account: 'gatecontrol' }, { account: 'a b' }, { account: '../x' }, { account: null }, { name: '' }, { name: 'x'.repeat(61) }, { name: { a: 1 } }, { tmux: 'yes' }, { desktop: undefined }]) {

@@ -23,18 +23,30 @@ const { linuxPairStartLimiter, linuxPairPollLimiter } = require('../../../middle
 
 const router = Router();
 const PAGE = '/rechner-verbinden';
-const STATUS = { invalid: 400, invalid_or_expired: 400, invalid_code: 400, slow_down: 429, locked: 429, forbidden: 403, limit_reached: 403, busy: 503 };
+// every answer of a failed step: words of this list, nothing of the error itself
+const ANSWERS = Object.freeze([
+  ['invalid', 400], ['invalid_or_expired', 400], ['invalid_code', 400], ['forbidden', 403], ['limit_reached', 403],
+  ['slow_down', 429], ['locked', 429], ['busy', 503],
+]);
+const FIELDS = Object.freeze(['name', 'account', 'tmux', 'desktop']);
+const seconds = (v) => { const n = Number.parseInt(v, 10); return Number.isSafeInteger(n) && n > 0 && n <= 86400 ? n : null; };
 
 /** The answer of a failed step (also of routes/api/linuxPairing.js). */
 function failed(res, err) {
-  const status = STATUS[err && err.code];
-  if (!status) {
-    logger.error({ err: err && err.message }, 'Linux pairing failed');
+  const e = err || {};
+  const known = ANSWERS.find(([code]) => code === e.code);
+  if (!known) {
+    logger.error({ err: e.message }, 'Linux pairing failed');
     return res.status(500).json({ ok: false, error: 'failed' });
   }
-  const body = { ok: false, error: err.code };
-  for (const k of ['field', 'interval', 'retryAfter']) if (err[k] !== undefined) body[k] = err[k];
-  if (err.retryAfter) res.set('Retry-After', String(err.retryAfter));
+  const [error, status] = known;
+  const body = { ok: false, error };
+  const field = error === 'invalid' ? FIELDS.find((f) => f === e.field) : null;
+  const interval = error === 'slow_down' ? seconds(e.interval) : null;
+  const retryAfter = error === 'locked' ? seconds(e.retryAfter) : null;
+  if (field) body.field = field;
+  if (interval) body.interval = interval;
+  if (retryAfter) { body.retryAfter = retryAfter; res.set('Retry-After', String(retryAfter)); }
   return res.status(status).json(body);
 }
 
