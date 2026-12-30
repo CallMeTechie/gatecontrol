@@ -183,6 +183,7 @@ module.exports = (ctx) => {
         let reply = {};
         await p.route('**/do', async (r) => {
           const b = r.request().postDataJSON();
+          if (b.op === 'has_bin') { await r.fulfill({ json: { ok: true, bin: reply.bin !== false } }); return; }
           if (b.op !== 'remove' && !(b.op === 'list' && reply.list)) { await r.continue(); return; }
           asked.push(b);
           const code = b.op === 'list' ? null : reply.code(b);
@@ -208,13 +209,19 @@ module.exports = (ctx) => {
         await dlg(p).waitFor({ state: 'detached' });
         step('files: a drive in the folder: it says so and deletes nothing', asked.length === 1);
         asked.length = 0;
-        reply = { code: (b) => (b.forever ? null : 'no_trash') };
-        await menu(p, 'css', 'Löschen');
-        await dlg(p).getByRole('button', { name: 'Löschen' }).click();
-        await dlg(p).getByText('Papierkorb geht hier nicht').waitFor();
-        await dlg(p).getByRole('button', { name: 'Abbrechen' }).click();
-        await dlg(p).waitFor({ state: 'detached' });
-        step('files: no bin: it asks, „Abbrechen“ deletes nothing', asked.length === 1 && asked[0].forever === false);
+        // known before (has_bin) or only from the answer: it says that it is for good
+        for (const known of [true, false]) {
+          asked.length = 0;
+          reply = { bin: !known, code: (b) => (b.forever ? null : 'no_trash') };
+          await menu(p, 'css', 'Löschen');
+          if (!known) await dlg(p).getByRole('button', { name: 'Löschen' }).click();
+          await dlg(p).getByText('ist endgültig weg').waitFor();
+          const boxes = await dlg(p).locator('input').count();
+          if (known) await ctx.shot(p, '49-files-no-bin', false);
+          await dlg(p).getByRole('button', { name: 'Abbrechen' }).click();
+          await dlg(p).waitFor({ state: 'detached' });
+          step(`files: no bin (${known ? 'known before' : 'from the answer'}): it says for good, „Abbrechen“ deletes nothing`, boxes === 0 && asked.length === (known ? 0 : 1) && asked.every((b) => b.forever === false), JSON.stringify(asked));
+        }
         reply = { list: 'denied' };
         await row(p, 'bilder').locator('.rf-open').click();
         await p.getByText('Keine Rechte für diesen Ordner').waitFor();

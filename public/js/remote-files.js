@@ -235,6 +235,13 @@
       return box;
     }
     function remove(list) {
+      // when it cannot say: the answer to the deletion does
+      act('has_bin', { dir: S.dir }).catch(function () { return { bin: true }; }).then(function (r) { if (r.bin) removeAsk(list); else noBinAsk(list, null); });
+    }
+    function noBinAsk(list, confirm) {
+      return sure(list.length === 1 ? T('del_forever_one', { name: list[0].name }) : N('del_title', list.length), [names(list), el('p', { class: 'rf-err', text: T('no_bin_text') })], T('delete_forever')).then(function (y) { return y ? removeNow(list, true, confirm) : null; });
+    }
+    function removeAsk(list) {
       var box = el('input', { type: 'checkbox' });
       ask(list.length === 1 ? T('del_title_one', { name: list[0].name }) : N('del_title', list.length),
         [names(list), el('p', { text: T('del_text') }), el('label', { class: 'rf-check' }, [box, T('del_forever')])],
@@ -252,7 +259,7 @@
           if (r.done.length) live.textContent = N(forever ? 'deleted' : 'put_away', r.done.length);
           return rest.length ? tell(T('del_failed'), rest.slice(0, 5).map(function (f) { return say(f.code, of(f).name); }).join('\n')) : null;
         }).then(function () {
-          return noBin.length ? sure(T('no_bin_title'), [names(noBin), el('p', { text: T('no_bin_text') })], T('delete_forever')).then(function (y) { return y ? removeNow(noBin, true, confirm) : null; }) : null;
+          return noBin.length ? noBinAsk(noBin, confirm) : null;
         }).then(function () { return system.length ? typeName(system[0], T('system_title', { name: system[0].name }), T('delete')).then(function (v) { return v ? removeNow([system[0]], forever, v) : null; }) : null; });
       }).catch(function (e) { return tell(T('del_failed'), say(e.code)); }).then(function () { host.removeAttribute('aria-busy'); });
     }

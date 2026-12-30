@@ -30,6 +30,7 @@ const OPS = new Map(Object.entries({
   folders: (w, b) => w.folders(b.dir, b.names),
   rename: (w, b) => w.rename(b.dir, b.id, b.name, typeof b.confirm === 'string' ? b.confirm : null),
   remove: (w, b) => w.remove(b.dir, b.ids, { forever: b.forever === true, confirm: typeof b.confirm === 'string' ? b.confirm : null }),
+  has_bin: (w, b) => w.hasBin(b.dir),
   bin: (w, b) => w.bin(b.dir),
   bin_do: (w, b) => w.binDo(b.dir, b.what, b.ids),
   upload: (w, b) => w.uploadStart(b.dir, b.name, b.size, ['both', 'replace'].includes(b.taken) ? b.taken : 'ask'),

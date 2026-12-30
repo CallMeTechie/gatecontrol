@@ -203,6 +203,13 @@ class Workspace {
 
   async _bin(s, dir) { return this.trash.binOf((await s.realpath(pathOfId(dir))).raw); }
 
+  /** Does what is deleted here go into a bin? The page says it before. */
+  async hasBin(dir) {
+    this._writing();
+    const s = await this._sftp();
+    return { bin: !!(await this.trash.workplace((await s.realpath(pathOfId(dir))).raw)) };
+  }
+
   async bin(dir) {
     const s = await this._sftp();
     const { items, more } = await this.trash.list(await this._bin(s, dir));

@@ -40,8 +40,8 @@ describe('paths', () => {
   it('knows what must not be deleted by a click', () => {
     assert.equal(paths.danger('/'), 'root');
     assert.equal(paths.danger('/etc'), 'system');
-    for (const p of ['/etc/hosts', '/home/demo', '/var/lib/docker', '/usr/lib/systemd', '/lib/modules', '/boot/config.txt']) assert.equal(paths.danger(p), 'system', p);
-    for (const p of ['/etc/nginx/nginx.conf', '/home/demo/x', '/var/lib/docker/x', '/srv/x', '/etcx']) assert.equal(paths.danger(p), null, p);
+    for (const p of ['/etc/hosts', '/home/demo', '/var/lib/docker', '/usr/lib/systemd', '/lib/modules', '/boot/config.txt', '/boot/firmware/config.txt', '/boot/efi/EFI', '/usr/lib/x86_64-linux-gnu/libc.so.6', '/lib/aarch64-linux-gnu', '/lib/arm-linux-gnueabihf/libc.so.6', '/root/.ssh', '/home/demo/.ssh']) assert.equal(paths.danger(p), 'system', p);
+    for (const p of ['/etc/nginx/nginx.conf', '/home/demo/x', '/var/lib/docker/x', '/srv/x', '/etcx', '/root/.ssh/authorized_keys', '/home/demo/.ssh/config', '/usr/lib/python3/x', '/home/demo/x.ssh']) assert.equal(paths.danger(p), null, p);
     const also = ['/srv/gate/way'];
     for (const [p, r] of [['/srv/gate', 'system'], ['/srv/gate/way', 'system'], ['/srv/gate/way/data', 'system'], ['/srv/gate/way/data/x', null], ['/srv/gate/other', null]]) assert.equal(paths.danger(p, also), r, p);
     assert.equal(paths.isInside('/ab', '/a'), false);
@@ -337,6 +337,15 @@ describe('the file area', { skip: real.skip }, () => {
       assert.equal(fs.statSync(p('x')).mode & 0o7777, 0o750, 'without setuid and setgid');
       const bin = p('.local/share/Trash/files');
       assert.equal(fs.readFileSync(path.join(bin, fs.readdirSync(bin)[0]), 'utf8'), 'alt');
+    });
+    it('what can not be replaced is refused before the first byte', async () => {
+      fs.writeFileSync(p('x'), 'alt');
+      const start = () => Upload.start(s, { dir: home, name: 'x', size: 3, replace: true, trash });
+      await saying([['/', '/'], ['/', p('x')]], () => assert.rejects(start(), code('mounted')));
+      fs.writeFileSync(p('.local'), 'a file in the way');
+      await assert.rejects(start(), code('no_trash'));
+      assert.deepEqual(only(), []);
+      assert.equal(fs.readFileSync(p('x'), 'utf8'), 'alt');
     });
     it('broken off while replacing: the mode of the old file is not forgotten', async () => {
       fs.writeFileSync(p('x'), 'alt', { mode: 0o600 });
