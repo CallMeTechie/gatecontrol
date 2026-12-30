@@ -682,6 +682,12 @@ function forwardPath(raw) {
   return p;
 }
 
+/** The app token or the browser login behind a request (personContext.origins). */
+function originOf(req) {
+  if (req.tokenAuth === true) return req.tokenId == null ? null : 'app:' + req.tokenId;
+  return req.sessionID ? require('../../services/userSessions').originOf(req.sessionID) : null;
+}
+
 /**
  * Express handler factory: forward to a plugin's own API. `userOf(req)`
  * returns the acting user ({ id, name, role, portal }) or null (→ 403).
@@ -716,7 +722,7 @@ function forwarder(userOf, idOf = (req) => req.params.id, opts = {}) {
       const call = () => (homeCache
         ? requestRefs.run(p.id, { ip: req.ip, peerId: req.tokenPeerId == null ? null : req.tokenPeerId, local: require('../../services/homeCache').localOf(req), userId: Number.isSafeInteger(user.id) ? user.id : null }, send)
         : send(null));
-      const out = person ? await personContext.run(p.id, user.id, req.method !== 'GET' && req.method !== 'HEAD', call) : await call();
+      const out = person ? await personContext.run(p.id, user.id, req.method !== 'GET' && req.method !== 'HEAD', call, originOf(req)) : await call();
       res.set('Cache-Control', 'no-store');
       if (unavailable && out.json && typeof out.json === 'object' && !Array.isArray(out.json) && out.json.reason === 'plugin_unavailable') {
         const { reason: _reserved, ...rest } = out.json; // reserved for the core's own 404

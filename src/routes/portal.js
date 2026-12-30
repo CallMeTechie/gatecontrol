@@ -65,14 +65,21 @@ function noStore(res) {
   res.set('Referrer-Policy', 'no-referrer');
 }
 
-/** Regenerate the session (fixation) and fill it; `done(err)` afterwards. */
-function freshSession(req, fill, done) {
-  req.session.regenerate((err) => {
+/**
+ * Regenerate the session (fixation) and fill it; `done(err)` afterwards. `userId`: who is signed in from now on
+ * (false: nobody, null: not known yet) — the
+ * remote sessions of the login before end when it was somebody else's (services/remote/revoke.js).
+ */
+function freshSession(req, fill, done, userId = null) {
+  require('../services/remote/revoke').regenerate(req, userId, (err) => {
     if (err) return done(err);
     fill(req.session);
     req.session.save(done);
   });
 }
+
+/** Signed out on purpose: the remote sessions this login opened end with it. */
+function leave(req) { require('../services/remote/revoke').signOut(req); }
 
 function startPortalSession(req, { userId, peerId, via, remember }, done) {
   const user = users.getById(userId);
@@ -85,7 +92,7 @@ function startPortalSession(req, { userId, peerId, via, remember }, done) {
     if (user && user.language) s.language = user.language;
     if (remember === false) s.cookie.expires = false; // browser-session cookie
     else s.cookie.maxAge = PORTAL_SESSION_MS;
-  }, done);
+  }, done, userId);
 }
 
 /** Web origin of the admin UI for "Konto & Sicherheit" (server config, never request data). */
@@ -267,7 +274,7 @@ router.get('/auto', portalPageLimiter, enabled, portalIdentity, (req, res, next)
   const fail = (err) => (err ? next(err) : res.redirect('/portal'));
   if (!valid || !info) {
     if (ticket) logger.warn({ ticketPeer: ticket.peerId, requestPeer: req.portalPeerId }, 'portal login link used from another device');
-    return freshSession(req, (s) => { s.portalAnonymous = true; s.portalNote = 'link_invalid'; }, fail);
+    return freshSession(req, (s) => { s.portalAnonymous = true; s.portalNote = 'link_invalid'; }, fail, false);
   }
   const toTarget = (err) => (err ? next(err) : res.redirect(target));
   if (info.mode === 'multi') {
@@ -277,7 +284,7 @@ router.get('/auto', portalPageLimiter, enabled, portalIdentity, (req, res, next)
   if (!portalOwner.trustEnabled() || ticket.userId == null || !portalDevices.userMayUseDevice(ticket.userId, ticket.peerId)) {
     // Automatic recognition switched off (or nobody to sign in): the portal
     // as it is without the link.
-    return freshSession(req, () => {}, toTarget);
+    return freshSession(req, () => {}, toTarget, false);
   }
   return startPortalSession(req, { userId: ticket.userId, peerId: ticket.peerId, via: 'link' }, (err) => {
     if (err) return next(err);
@@ -370,16 +377,19 @@ router.post('/portal/who', portalPinLimiter, enabled, csrfProtection, portalIden
 // "Person wechseln": end the portal session on a shared device.
 router.post('/portal/switch', portalPageLimiter, enabled, csrfProtection, portalIdentity, portalOwner, (req, res, next) => {
   const target = req.portalSharedDevice ? '/portal/who' : '/portal';
+  leave(req);
   freshSession(req, () => {}, (err) => (err ? next(err) : res.redirect(target)));
 });
 
 // "nur die Dienste für alle anzeigen" — nobody is shown, nothing personal.
 router.post('/portal/anonymous', portalPageLimiter, enabled, csrfProtection, (req, res, next) => {
+  leave(req);
   freshSession(req, (s) => { s.portalAnonymous = true; }, (err) => (err ? next(err) : res.redirect('/portal')));
 });
 
 // Leave the anonymous mode (back to automatic recognition / the picker).
 router.post('/portal/identify', portalPageLimiter, enabled, csrfProtection, (req, res, next) => {
+  leave(req);
   freshSession(req, () => {}, (err) => (err ? next(err) : res.redirect('/portal')));
 });
 

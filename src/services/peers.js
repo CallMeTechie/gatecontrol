@@ -162,6 +162,9 @@ function gatewaySshPeerChanged(before, after) {
   try { if (before && before.peer_type === 'gateway') require('./gatewaySsh/gateway').peerChanged(before, after); } catch (err) { logger.debug({ err: err.message }, 'gateway ssh peer change not handled'); }
 }
 
+/** Before peers are disabled or deleted → end(cause): their open remote sessions (services/remote/revoke.js). */
+function remoteSessionsOf(ids) { return require('./remote/revoke').peers(ids); }
+
 /** Fields of a peer row that end up in its client config (getClientConfig). */
 const CONFIG_FIELDS = ['private_key_encrypted', 'preshared_key_encrypted', 'allowed_ips', 'dns', 'persistent_keepalive'];
 
@@ -266,6 +269,7 @@ async function update(id, data) {
   const updated = db.prepare('SELECT * FROM peers WHERE id = ?').get(id);
   announcePeerChange(peer, updated);
   gatewaySshPeerChanged(peer, updated);
+  if (peer.enabled && !updated.enabled) remoteSessionsOf([id])();
 
   await rewriteWgConfig();
 
@@ -308,12 +312,14 @@ async function remove(id) {
   }
 
   const publicKey = peer.public_key;
+  const endRemote = remoteSessionsOf([id]);
   // Delete the peer row and its access rules atomically.
   db.transaction(() => {
     db.prepare('DELETE FROM peers WHERE id = ?').run(id);
     require('./accessRules').deleteForTarget('peer', id);
   })();
   gatewaySshPeerChanged(peer, null);
+  endRemote('device_deleted');
 
   // Unlink routes pointing to this peer
   db.prepare('UPDATE routes SET peer_id = NULL WHERE peer_id = ?').run(id);
@@ -379,6 +385,7 @@ async function toggle(id) {
   const newState = peer.enabled ? 0 : 1;
   db.prepare('UPDATE peers SET enabled = ?, updated_at = datetime(\'now\') WHERE id = ?').run(newState, id);
   gatewaySshPeerChanged(peer, { ...peer, enabled: newState });
+  if (!newState) remoteSessionsOf([id])();
 
   // Before the WireGuard rewrite / removePeer: the device still hears it through the tunnel.
   pushControl((control) => control.peerState([peer.id], !!newState));
@@ -701,6 +708,7 @@ async function checkExpiredPeers() {
 
   if (needSync) {
     pushControl((control) => control.peerState(expired.map((p) => p.id), false));
+    remoteSessionsOf(expired.map((p) => p.id))('device_expired');
     await rewriteWgConfig();
     // Remove expired peers from running interface
     for (const peer of expired) {
@@ -741,6 +749,7 @@ async function batch(action, ids) {
     ? db.prepare(`SELECT public_key FROM peers WHERE id IN (${placeholders})`).all(...ids).map(p => p.public_key).filter(Boolean)
     : [];
 
+  const endRemote = action === 'enable' ? null : remoteSessionsOf(ids);
   if (action === 'enable') {
     db.prepare(`UPDATE peers SET enabled = 1, updated_at = datetime('now') WHERE id IN (${placeholders})`).run(...ids);
   } else if (action === 'disable') {
@@ -767,6 +776,7 @@ async function batch(action, ids) {
     pushControl((control) => control.peerState(existing.map((p) => p.id), action === 'enable'));
   }
   for (const g of gatewaysBefore) gatewaySshPeerChanged(g, action === 'delete' ? null : { ...g, enabled: action === 'enable' ? 1 : 0 });
+  if (endRemote) endRemote(action === 'delete' ? 'device_deleted' : 'device_disabled');
 
   await rewriteWgConfig();
 

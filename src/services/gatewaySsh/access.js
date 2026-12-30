@@ -132,6 +132,7 @@ function activeOf(peerId, userId) {
  */
 async function open(session, peerId, body, { ip = null } = {}) {
   const row = precheck(peerId);
+  const since = require('../remote/accessMarks').now();
   const method = await confirm(session, peerId, body, { ip });
   const u = userRow(session.userId);
   if (activeOf(row.id, u.id) > 0) throw new AccessError('session_open', 'you already have a session on this gateway');
@@ -142,7 +143,7 @@ async function open(session, peerId, body, { ip = null } = {}) {
   let t;
   try {
     t = require('../remote/sessions').createCore({
-      owner: OWNER, user: u.id, target: { id: gw.targetId(row.id), name: row.name }, record: recordOk && wantRecord,
+      owner: OWNER, user: u.id, target: { id: gw.targetId(row.id), name: row.name }, record: recordOk && wantRecord, sid: session.id, since,
       core: { host: gw.vpnIp(row), port: sshPort(), username: gw.usernameOf(row.id, row, tel), peerId: row.id, idleMs: IDLE_MS },
     });
   } catch (e) {
@@ -196,14 +197,14 @@ async function beginTicket(t) {
  * Step 2 on the page: the confirmation → { ok, record } — the ticket may mint tokens now. One session per gateway and
  * person (counted over the gateway page and the plugin), `record: false` only when the person switched it off.
  */
-async function confirmTicket(t, body, { ip = null } = {}) {
+async function confirmTicket(t, body, { ip = null, sid = null } = {}) {
   if (!t || !t.core || t.core.reauth !== 'page') throw new AccessError('not_found', 'no such ticket');
   const pending = t.core.pending;
   t.core.pending = null; // single use, also on failure
   const u = userRow(t.userId);
   if (!mayOpen(u, t.core.via)) throw new AccessError('forbidden', 'not allowed');
   const row = precheck(t.core.peerId);
-  const method = await verifyConfirmation(u, row.id, pending, body, { ip, via: t.core.via, sid: t.claimedBy || null });
+  const method = await verifyConfirmation(u, row.id, pending, body, { ip, via: t.core.via, sid: sid || t.claimedBy || null });
   if (activeOf(row.id, u.id) > 0) throw new AccessError('session_open', 'you already have a session on this gateway');
   const wantRecord = !(body && body.record === false);
   t.record = !!(t.core.recordAvailable && wantRecord);

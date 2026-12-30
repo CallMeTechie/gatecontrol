@@ -397,7 +397,7 @@ class PluginProcess {
         this.pending.delete(id);
         reject(Object.assign(new Error('plugin did not answer in time'), { code: 'ERR_TIMEOUT' }, this.stopping ? { stopped: true } : {}));
       }, timeoutMs);
-      this.pending.set(id, { resolve, reject, timer });
+      this.pending.set(id, { resolve, reject, timer, marks: require('../remote/accessMarks').now() });
       try { loopStall().measure(() => `plugin ${this.id} call ${String(method)}`, () => this.child.send({ t: 'call', id, method, payload })); } catch (e) { clearTimeout(timer); this.pending.delete(id); reject(e); }
     });
   }
@@ -454,9 +454,17 @@ function call(id, method, payload, timeoutMs) {
   return p.call(method, payload, timeoutMs);
 }
 
+/** Where the access marks (remote/accessMarks.js) stood when the oldest call the plugin still works on began; now without one. */
+function oldestCall(id) {
+  const p = procs.get(id);
+  let then = require('../remote/accessMarks').now();
+  if (p) for (const c of p.pending.values()) then = Math.min(then, c.marks);
+  return then;
+}
+
 function _setBackoffForTest(list) {
   if (process.env.NODE_ENV === 'test') backoff = Array.isArray(list) && list.length ? list : RESTART_BACKOFF_MS;
 }
 
-module.exports = { ensureRunning, ensureStopped, stopAll, get, info, call, waitRunning, execArgvFor, startTimeout, events, BOOTSTRAP, _setBackoffForTest,
+module.exports = { ensureRunning, ensureStopped, stopAll, get, info, call, oldestCall, waitRunning, execArgvFor, startTimeout, events, BOOTSTRAP, _setBackoffForTest,
   PING_EVERY_MS, PING_DEAD_MS, _PluginProcess: PluginProcess, _callLabel: callLabel };

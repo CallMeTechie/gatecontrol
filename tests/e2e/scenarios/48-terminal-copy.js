@@ -324,6 +324,11 @@ module.exports = (ctx) => {
           const core = await ended({ code: null, reason: 'ended_by_plugin' });
           step(`terminal end (${name}): signed out is told apart from ended by GateControl, which offers no way back`, /abgemeldet/.test(out.text) && out.again && /GateControl hat die Sitzung beendet/.test(core.text) && !core.again, JSON.stringify([out, core]));
           await t.c.close();
+          t = await open({ touch, size });
+          const gone = await ended({ code: null, reason: 'access_revoked' });
+          await ctx.shot(t.p, '48-terminal-access-' + name, false);
+          step(`terminal end (${name}): a withdrawn access is named, no way back`, /Dein Zugang wurde geändert/.test(gone.text) && !gone.again, JSON.stringify(gone));
+          await t.c.close();
         }
         step('terminal copy: no script or CSP error', errors.length === 0, errors.slice(0, 3).join(' | '));
       } finally {
