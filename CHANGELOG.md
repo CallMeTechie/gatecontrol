@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.372.2] — 2026-12-30
+
+### Fixes
+- Ende-Ereignis nennt das Ticket, Plugin beendet eigene Gateway-Terminals (#703)
+
+---
+
+## [1.372.1] — 2026-12-30
+
+### Fixes
+- offene Fernzugriff-Sitzungen enden, wenn der Zugang entzogen wird (#701)
+
+---
+
 ## [1.372.0] — 2026-12-30
 
 ### Features

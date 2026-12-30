@@ -4,6 +4,7 @@
 //
 //   openPlain(client)              the subsystem "sftp", with the rights of the account
 //   openRoot(client, { password }) sftp-server through sudo — „Als Administrator“
+//   checkRoot(client, { password }) may this account run commands as root, with this password? (keySetup.js)
 //
 // The command of openRoot is fixed text plus a random mark, nothing of a person or a device is in it. sudo asks with
 // that mark as its prompt, and only then the password is written — to the channel, never to a command line. The mark
@@ -75,7 +76,18 @@ async function openPlain(client, { timeoutMs = START_MS } = {}) {
  *   no_sftp           no sftp-server on the device       sudo_failed | timeout | closed | exec_refused
  * err.sent: true — the password was written before it failed. Then the device may have counted a wrong login.
  */
-async function openRoot(client, { password = null, timeoutMs = START_MS, quietMs = QUIET_MS } = {}) {
+async function openRoot(client, o) {
+  const r = await throughSudo(client, o, serverScript, (ch, timeoutMs, head) => Sftp.open(ch, { timeoutMs, head }));
+  return { sftp: r.result, asked: r.asked };
+}
+
+/** The same start of sudo, the same errors, and then nothing → { asked } */
+async function checkRoot(client, o) {
+  const { asked } = await throughSudo(client, o, (start) => `echo ${start}`, (ch) => { ch.on('error', () => {}); ch.close(); });
+  return { asked };
+}
+
+async function throughSudo(client, { password = null, timeoutMs = START_MS, quietMs = QUIET_MS } = {}, script, use) {
   let secret = null;
   if (password != null) {
     // one line: a line break would answer a second question as well
@@ -88,10 +100,10 @@ async function openRoot(client, { password = null, timeoutMs = START_MS, quietMs
   // env: works in csh as well. -k: no remembered sudo login is used or left behind. LC_ALL=C: messages in English.
   // SUDO_PROMPT, not -p: with -p the classic sudo puts the prompt in the place of every question, also the one for a code.
   // Without a password -n: sudo says so without asking. A question broken off counts as a failed login on the device
-  const command = `env LC_ALL=C ${given ? `SUDO_PROMPT=GC-PASS-%%${id}: sudo -k -S` : 'sudo -k -n'} -- /bin/sh -c '${serverScript(`GC-START-${id}`, `GC-NONE-${id}`)}'`;
+  const command = `env LC_ALL=C ${given ? `SUDO_PROMPT=GC-PASS-%%${id}: sudo -k -S` : 'sudo -k -n'} -- /bin/sh -c '${script(`GC-START-${id}`, `GC-NONE-${id}`)}'`;
   try {
-    const sftp = await channel(client, 'exec', command, timeoutMs, (ch) => begin(ch, {
-      id, timeoutMs, quietMs,
+    const result = await channel(client, 'exec', command, timeoutMs, (ch) => begin(ch, {
+      id, timeoutMs, quietMs, use,
       classify: (text, code) => sudoError(text, code, given, asked),
       unexpected: (ownWay) => new SftpError(ownWay && !asked ? 'sudo_failed' : 'second_factor'),
       onQuestion(isPassword) {
@@ -102,7 +114,7 @@ async function openRoot(client, { password = null, timeoutMs = START_MS, quietMs
         secret = null;
       },
     }));
-    return { sftp, asked };
+    return { result, asked };
   } catch (e) {
     if (asked) e.sent = true;
     throw e;
@@ -124,6 +136,9 @@ function sudoError(text, code, given, sent) {
   if (!/incorrect|try again|PAM error: (permission denied|authentication)|authentication fail/i.test(text)) return 'sudo_failed';
   return sent ? 'password_wrong' : 'account_locked'; // refused as wrong though nothing was typed: a lock before the question
 }
+
+/** Is this question for the password of the account — not for a one-time one, nor for a new one? */
+function asksPassword(q) { return /password/i.test(q) && !/new|current|retype|one.?time|\botp\b/i.test(q); }
 
 /**
  * Looks for the question of sudo in what arrives on stderr, piece by piece → 'none' | 'password' | 'other'. Printed by
@@ -151,16 +166,16 @@ function questions(id) {
       // not whole yet; should it stay so, waiting() is true. One that goes on and on is none of a password
       if (!m) return behind.length > 400 ? 'other' : 'none';
       line = '';
-      return /password/i.test(m[1]) && !/new|current|retype|one.?time/i.test(m[1]) ? 'password' : 'other';
+      return asksPassword(m[1]) ? 'password' : 'other';
     },
     waiting: () => /[^\s][ \t]*$/.test(line) && (line.includes(mark) || /[:?>\]][ \t]*$/.test(line)),
     // sudo asks for the password, but not with our mark (sudo-rs before 0.2.8): nothing to answer
-    ownWay: () => /password[^\n]*$/i.test(line),
+    ownWay: () => asksPassword(line.slice(line.lastIndexOf('\n') + 1)),
   };
 }
 
-/** Wait for the mark of serverScript on a new channel, then speak SFTP → Sftp. */
-function begin(ch, { id, timeoutMs, quietMs = 0, onQuestion = null, unexpected = () => new SftpError('second_factor'), classify = () => 'no_sftp' }) {
+/** Wait for the start mark on a new channel, then `use` it: speak SFTP → Sftp. */
+function begin(ch, { id, timeoutMs, use = (c, ms, head) => Sftp.open(c, { timeoutMs: ms, head }), quietMs = 0, onQuestion = null, unexpected = () => new SftpError('second_factor'), classify = () => 'no_sftp' }) {
   return new Promise((resolve, reject) => {
     const start = Buffer.from(`GC-START-${id}\n`);
     const none = Buffer.from(`GC-NONE-${id}\n`);
@@ -178,7 +193,7 @@ function begin(ch, { id, timeoutMs, quietMs = 0, onQuestion = null, unexpected =
       ch.stderr.removeListener('data', onErr);
       ch.removeListener('exit', onExit);
       ch.removeListener('close', onClose);
-      if (!e) { resolve(Sftp.open(ch, { timeoutMs, head })); ch.removeListener('error', onError); return; }
+      if (!e) { resolve(use(ch, timeoutMs, head)); ch.removeListener('error', onError); return; }
       try { ch.close(); } catch { /* closed */ }
       reject(e); // the listener for errors stays: the channel is still closing
     }
@@ -213,4 +228,4 @@ function begin(ch, { id, timeoutMs, quietMs = 0, onQuestion = null, unexpected =
   });
 }
 
-module.exports = { openPlain, openRoot, SERVER_PATHS, _paths: null, _questions: questions };
+module.exports = { openPlain, openRoot, checkRoot, SERVER_PATHS, _paths: null, _questions: questions };

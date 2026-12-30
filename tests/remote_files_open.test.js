@@ -38,6 +38,7 @@ case $MODE in rs*)
   case $MODE in
     rsold) P=$RAW;;
     rsoldcode) say '[sudo: %s] Verification code: ' "$RAW"; get; exit 1;;
+    rsotp) say '[sudo: %s] OTP Password: ' "$P"; get; exit 1;;
     rscode) say '[sudo: %s] Verification code: ' "$P"; get; exit 1;;
     rsnew) say '[sudo: %s] Password: ' "$P"; get; say '\\n[sudo: %s] New password: ' "$P"; get; exit 1;;
     rsslow) say '[sudo: %s' "$P"; sleep 0.2; say '] Verification code: '; get; exit 1;;
@@ -49,6 +50,8 @@ case $MODE in rs*)
 esac
 [ -n "$N" ] && { say 'sudo: a password is required\\n'; exit 1; }
 [ "$MODE" = other ] && { code; get; exit 1; }
+[ "$MODE" = otp ] && { say 'One-time password (OATH) for x: '; get; exit 1; }
+[ "$MODE" = otp2 ] && { say 'OTP Password: '; get; exit 1; }
 [ "$MODE" = own ] && { say '[sudo: authenticate] Password: '; get; exit 1; }
 [ "$MODE" = slow ] && { say '%s' "$(printf '%s' "$P" | cut -c1-20)"; sleep 0.2; say '%s' "$(printf '%s' "$P" | cut -c21-)"; } || say '%s' "$P"
 get
@@ -144,7 +147,7 @@ describe('the file channel', { skip: real.skip }, () => {
   // mode, code, was the password sent
   for (const [mode, want, sent] of [['none', 'no_sudo', true], ['limited', 'sudo_limited', true], ['tty', 'sudo_tty', false], ['odd', 'sudo_failed', false], ['other', 'second_factor', false], ['code', 'second_factor', true],
     ['insult', 'password_wrong', true], ['locked', 'account_locked', false], ['lockedtext', 'account_locked', false], ['rsnone', 'no_sudo', false], ['rscode', 'second_factor', false], ['rsslow', 'second_factor', false],
-    ['rsnew', 'second_factor', true], ['rsoldcode', 'second_factor', false], ['own', 'sudo_failed', false], ['rsonce', 'password_wrong', true]]) {
+    ['rsnew', 'second_factor', true], ['rsoldcode', 'second_factor', false], ['own', 'sudo_failed', false], ['otp', 'second_factor', false], ['otp2', 'second_factor', false], ['rsotp', 'second_factor', false], ['rsonce', 'password_wrong', true]]) {
     it(`${mode} → ${want}, ${sent ? 'sent' : 'never sent'}`, async () => {
       const d = await sudo(mode);
       const pw = mode === 'insult' ? 'falsch' : PW;

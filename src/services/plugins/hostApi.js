@@ -2240,7 +2240,7 @@ async function transcodeCall(plugin, op, args) {
 // screen() (version 4; mode control version 5; a PC as sender version 6) /
 // candidates() / scan(), listener listenPort 'auto', wake by target.watch (version 7) /
 // hostKeys.scan() / installKey() / testKey() / removeKey() / tmux.list windows / tmux.kill() / enrollment.* (version 9) /
-// coreKey.* / gatewaySsh.list|open, credential 'gc:server', installKey coreKey (version 11)
+// coreKey.* / gatewaySsh.list|open|end, credential 'gc:server', installKey coreKey (version 11)
 // — docs/plugins.md "Remote access".
 // The plugin names person and target; the core owns guacd, the session page,
 // the tunnel and the secrets (a plugin only ever holds vault handles). Who may
@@ -2987,7 +2987,7 @@ async function handle(plugin, api, args, ctx) {
     // version 11 (the GateControl SSH key of the core, gateways with „Fernwartung per SSH“)
     case 'remote.coreKey.info': case 'remote.coreKey.lineFor': case 'remote.coreKey.adopt': case 'remote.coreKey.update':
     case 'remote.coreKey.agentKeys': case 'remote.coreKey.report': case 'remote.coreKey.forget':
-    case 'remote.gatewaySsh.list': case 'remote.gatewaySsh.open':
+    case 'remote.gatewaySsh.list': case 'remote.gatewaySsh.open': case 'remote.gatewaySsh.end':
       return remoteCall(plugin, api.slice('remote.'.length), args);
     // person groups (permissions.groups, groups.js): read; ensure / remove need "manage"
     case 'groups.list': return require('./groups').call(plugin, 'list', args);
