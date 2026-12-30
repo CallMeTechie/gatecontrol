@@ -83,8 +83,8 @@ describe('file area: page', () => {
     for (const m of js.matchAll(/\bN\('(\w+)'/g)) { used.add(m[1] + '_one'); used.add(m[1] + '_other'); }
     for (const k of ['deleted', 'put_away']) { used.add(k + '_one'); used.add(k + '_other'); }
     for (const k of K.KNOWN) used.add('err_' + k);
-    for (const k of ['err_other', 'name_slash', 'name_dots', 'name_long', 'name_empty', 'up_wait', 'up_done', 'up_stopped', 'hidden_show', 'hidden_hide', 'only_hidden', 'empty', 'sort_up', 'sort_down', 'denied_title', 'fault_title', 'link_gone', 'cancel', 'close',
-      ...['name', 'mtime', 'size'].flatMap((c) => ['col_' + c, 'sort_' + c])]) used.add(k);
+    for (const k of ['err_other', 'name_slash', 'name_dots', 'name_long', 'name_empty', 'up_wait', 'up_done', 'up_stopped', 'hidden_show', 'hidden_hide', 'only_hidden', 'empty', 'sort_up', 'sort_down', 'denied_title', 'fault_title', 'root_over_title', 'signed_in', 'signed_root', 'err_denied_root', 'err_no_trash_root', 'link_gone', 'cancel', 'close',
+      ...['name', 'mtime', 'size', 'owner'].flatMap((c) => ['col_' + c, 'sort_' + c])]) used.add(k);
     used.delete('name_'); used.delete('sort_'); used.delete('col_'); used.delete('up_');
     assert.deepEqual([...used].filter((k) => !partial.includes(k)), [], 'missing in the partial');
     assert.deepEqual(partial.filter((k) => !used.has(k)), [], 'left over');
@@ -95,7 +95,7 @@ describe('file area: page', () => {
     assert.equal(K.errorKey('constructor'), 'err_other');
   });
   it('asks only for what the server knows; names are never markup', () => {
-    for (const m of js.matchAll(/\bact\('(\w+)'/g)) assert.ok(OPS.has(m[1]), m[1]);
+    for (const m of js.matchAll(/\bact(?:Of)?\([^,()]+(?:\(\))?, '(\w+)'/g)) assert.ok(OPS.has(m[1]), m[1]);
     assert.doesNotMatch(js, /innerHTML|insertAdjacentHTML|outerHTML|document\.write/);
   });
   it('the terminal page shows nothing of it as long as nobody hands it an area', () => {

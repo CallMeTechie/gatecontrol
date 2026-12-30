@@ -130,14 +130,35 @@ module.exports = (ctx) => {
         await row(p, 'zweimal').waitFor();
         step('files: a lost connection to the device comes back by itself', !(await p.isVisible('.rf-empty')));
 
-        // cancel
-        await p.route('**/upload/*', async (r) => { await new Promise((x) => { setTimeout(x, 1500); }); await r.continue().catch(() => {}); });
-        await input.setInputFiles([{ name: 'abbruch', mimeType: 'text/plain', buffer: Buffer.from('x') }]);
-        await p.getByRole('button', { name: 'abbruch abbrechen' }).click();
-        await p.getByText('abgebrochen').waitFor();
-        await p.waitForTimeout(300);
-        await p.unroute('**/upload/*');
-        step('files: a cancelled upload leaves nothing behind', !fs.existsSync(at('abbruch')) && !fs.readdirSync(app.home).some((f) => f.endsWith('.part')), fs.readdirSync(app.home).join(' '));
+        // cancel, once before the server has said that the upload began, once while its first part is on its way: the
+        // page tidies up when it knows of the part, so the test waits for that answer and not for a time
+        const partsLeft = () => fs.readdirSync(app.home).filter((f) => f.endsWith('.part'));
+        const cancelled = () => p.waitForResponse((r) => r.url().endsWith('/do') && r.request().postDataJSON().op === 'upload_cancel');
+        for (const when of ['begin', 'part']) {
+          let on;
+          let release;
+          const there = new Promise((r) => { on = r; });
+          const held = new Promise((r) => { release = r; });
+          await p.route('**/do', async (r) => {
+            if (when !== 'begin' || r.request().postDataJSON().op !== 'upload') { await r.fallback(); return; }
+            const x = await r.fetch();
+            on();
+            await held;
+            await r.fulfill({ response: x });
+          });
+          await p.route('**/upload/*', async (r) => { on(); await held; await r.continue().catch(() => {}); });
+          await input.setInputFiles([{ name: 'abbruch', mimeType: 'text/plain', buffer: Buffer.from('x') }]);
+          await there;
+          const began = partsLeft().length;
+          const said = cancelled();
+          await p.getByRole('button', { name: 'abbruch abbrechen' }).click();
+          await p.getByText('abgebrochen').first().waitFor();
+          release();
+          const r = await said;
+          step(`files: cancelled (${when}): the part is gone when the server says so`, began === 1 && r.status() === 200 && !partsLeft().length && !fs.existsSync(at('abbruch')), JSON.stringify([began, r.status(), partsLeft()]));
+          await p.unroute('**/upload/*');
+          await p.unroute('**/do');
+        }
 
         // the bin
         await row(p, 'logo.png').locator('input').check();
@@ -194,10 +215,52 @@ module.exports = (ctx) => {
         await p.waitForFunction((n) => document.querySelectorAll('.rf-row:not(.is-head)').length > n, first);
         const later = await rowsNow();
         await p.locator('.is-head input').click();
+        // 5000 at once go in pieces; the second one does not get through: what the first did is said and shown
+        await p.route('**/do', async (r) => {
+          const b = r.request().postDataJSON();
+          if (b.op !== 'remove') { await r.continue(); return; }
+          p.pieces = (p.pieces || 0) + 1;
+          if (p.pieces === 1) { const a = await r.fetch(); p.first = (await a.json()).done.length; await r.fulfill({ response: a }); return; }
+          await r.fulfill({ status: 502, json: { ok: false, error: 'closed' } });
+        });
+        await p.locator('.rf-sel').getByRole('button', { name: 'Löschen' }).click();
+        await dlg(p).getByRole('button', { name: 'Löschen' }).click();
+        await dlg(p).getByText(/^\d+ von 5\.000 erledigt, dann ging/).waitFor({ timeout: 30000 });
+        const reason = await dlg(p).locator('p').innerText();
+        const wentAway = 5000 - fs.readdirSync(at('riesig')).length;
+        const shows = await p.locator('.rf-foot').innerText();
+        await ctx.shot(p, '49-files-partly', false);
+        await dlg(p).getByRole('button', { name: 'Schließen' }).click();
+        await p.unroute('**/do');
+        step('files: a piece that does not get through: how many went, why, and the list as it is', p.pieces === 2 && wentAway === p.first && p.first > 0 && new RegExp(`^${p.first} von 5`).test(reason) && /abgerissen/.test(reason), JSON.stringify([p.pieces, p.first, wentAway, reason, shows]));
+        for (let i = 0; i < 5000; i++) fs.writeFileSync(at('riesig', `datei-${i}.txt`), '');
+        const again = p.waitForResponse((r) => r.url().endsWith('/do') && r.request().postDataJSON().op === 'list');
+        await p.getByRole('button', { name: 'Neu laden' }).click();
+        await again;
+        await p.waitForTimeout(500);
+        await p.locator('.is-head input').click();
         const allPicked = await p.locator('.rf-sel b').textContent();
         await p.getByRole('button', { name: 'Auswahl aufheben' }).click();
         const left = await p.locator('.rf-row.is-on').count();
         step('files: 5000 entries: in parts, a tick redraws nothing else, „alle“ means all', first === 300 && later > first && later < 2000 && same && on === 1 && head && /5\.000/.test(allPicked) && left === 0, JSON.stringify([first, later, same, on, head, allPicked, left]));
+        // the long list is gone when the bin is shown: scrolling there builds none of its rows (they would not be seen,
+        // but take seconds), so nothing may be made at all
+        await p.locator('.rf-head').getByRole('button', { name: 'Mehr' }).click();
+        await p.getByRole('menuitem', { name: 'Papierkorb' }).click();
+        await p.getByText('30 Tage').waitFor({ timeout: 30000 });
+        const made = await p.evaluate(() => {
+          const make = document.createElement;
+          let n = 0;
+          document.createElement = function (...a) { n++; return make.apply(document, a); };
+          const m = document.querySelector('.rf-main');
+          m.scrollTop = m.scrollHeight;
+          m.dispatchEvent(new Event('scroll'));
+          document.createElement = make;
+          return n;
+        });
+        step('files: the bin after a long list: scrolling builds nothing of that list', made === 0, String(made));
+        await p.locator('.rf-crumbs button').first().click();
+        await p.locator('.rf-row:not(.is-bin)').first().waitFor();
         await p.locator('.rf-crumbs button').last().click();
         await row(p, 'css').waitFor();
         fs.rmSync(at('riesig'), { recursive: true });
@@ -253,7 +316,7 @@ module.exports = (ctx) => {
         await p.getByText('Keine Rechte für diesen Ordner').waitFor();
         await ctx.shot(p, '49-files-denied', false);
         await p.unroute('**/do');
-        await p.getByRole('button', { name: 'Zum eigenen Ordner' }).click();
+        await p.getByRole('button', { name: 'Zurück zu demo' }).click();
         await row(p, 'bilder').waitFor();
         step('files: no rights: a sentence and the way back', true);
 

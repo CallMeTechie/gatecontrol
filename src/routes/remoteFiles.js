@@ -5,6 +5,7 @@
  * yet: the ticket kind „files“ brings workspaceOf(req) and the limits of routes/index.js.
  *
  *   POST  <base>/do                 { op, … } → the operations below, JSON in and out
+ *                                   as: 'root' → „Als Administrator“; the same as ?as=root below
  *   PUT   <base>/upload/:id?at=     one part of an upload, the raw bytes (≤ 8 MiB)
  *   GET   <base>/download?dir=&id=  one file, always as a download
  *
@@ -23,21 +24,30 @@ const { show } = require('../services/remote/files/workspace');
 const STATUS = new Map(Object.entries({
   invalid: 400, source: 400, too_large: 413, offset: 409, exists: 409, is_folder: 409, busy: 429, not_found: 404, not_file: 409, denied: 403, read_only: 403, system: 409,
   in_trash: 409, mounted: 409, moved: 409, no_trash: 409, no_space: 507, size: 409, unsupported: 409, failure: 409, no_sftp: 409, exec_refused: 409, ended: 410, timeout: 504, closed: 502, protocol: 502, short: 502,
+  // „Als Administrator“ (open.js, tries.js)
+  sudo_off: 403, password_needed: 409, password_wrong: 403, account_locked: 403, sudo_wait: 429, second_factor: 409, no_sudo: 403, sudo_limited: 403, sudo_tty: 409, sudo_missing: 409, sudo_failed: 502, root_over: 409,
   // connectSsh (term.js)
   auth_failed: 502, unreachable: 502, host_key_mismatch: 409, host_key_unpinned: 409, key_unreadable: 409,
 }));
 
+// these are asked of the area itself, never „as root“
+const PLAIN = new Set(['start', 'root_on', 'root_off']);
 const OPS = new Map(Object.entries({
   start: (w) => w.start(),
+  root_on: (w, b, password) => {
+    if (password != null && typeof password !== 'string') throw new SftpError('invalid');
+    return w.rootOn(password == null ? null : password);
+  },
+  root_off: (w) => w.rootOff(),
   list: async (w, b) => { const r = await w.list(b.dir); w.sweep(b.dir); return r; },
   mkdir: (w, b) => w.mkdir(b.dir, b.name),
-  folders: (w, b) => w.folders(b.dir, b.names),
+  folders: (w, b) => w.folders(b.dir, b.names, b.owner),
   rename: (w, b) => w.rename(b.dir, b.id, b.name, typeof b.confirm === 'string' ? b.confirm : null),
   remove: (w, b) => w.remove(b.dir, b.ids, { forever: b.forever === true, confirm: typeof b.confirm === 'string' ? b.confirm : null }),
   has_bin: (w, b) => w.hasBin(b.dir),
   bin: (w, b) => w.bin(b.dir),
   bin_do: (w, b) => w.binDo(b.dir, b.what, b.ids),
-  upload: (w, b) => w.uploadStart(b.dir, b.name, b.size, ['both', 'replace'].includes(b.taken) ? b.taken : 'ask'),
+  upload: (w, b) => w.uploadStart(b.dir, b.name, b.size, ['both', 'replace'].includes(b.taken) ? b.taken : 'ask', b.owner),
   upload_finish: (w, b) => w.uploadFinish(b.upload),
   upload_cancel: (w, b) => w.uploadCancel(b.upload),
 }));
@@ -46,7 +56,7 @@ function refuse(res, e) {
   if (res.headersSent) { res.destroy(); return; }
   const code = e && STATUS.has(e.code) ? e.code : 'failed';
   if (code === 'failed') logger.warn({ err: e && e.message }, 'file area: request failed');
-  res.status(STATUS.get(code) || 500).json({ ok: false, error: code, ...(e && Number.isSafeInteger(e.at) ? { at: e.at } : {}) });
+  res.status(STATUS.get(code) || 500).json({ ok: false, error: code, ...Object.fromEntries(['at', 'left', 'wait'].filter((k) => e && Number.isSafeInteger(e[k])).map((k) => [k, e[k]])) });
 }
 
 function disposition(raw) {
@@ -62,6 +72,13 @@ function within(signal, p) {
   let off;
   const end = new Promise((resolve, reject) => { off = () => reject(signal.reason); signal.addEventListener('abort', off); });
   return Promise.race([p, end]).finally(() => signal.removeEventListener('abort', off));
+}
+
+// The sudo password leaves the body before anything else looks at the request, whatever becomes of it.
+const secrets = new WeakMap(); // request → password
+function secret(req, res, next) {
+  if (req.body && typeof req.body === 'object' && 'password' in req.body) { secrets.set(req, req.body.password); delete req.body.password; }
+  next();
 }
 
 /**
@@ -84,18 +101,24 @@ function handlers({ workspaceOf, personOf, csrf } = {}) {
     } catch (e) { refuse(res, e); }
   };
   return {
-    act: [csrf, wrap(async (w, req, res) => {
+    act: [secret, csrf, wrap(async (w, req, res) => {
       const b = req.body && typeof req.body === 'object' ? req.body : {};
+      const password = secrets.get(req);
+      secrets.delete(req);
       const op = typeof b.op === 'string' && OPS.has(b.op) ? OPS.get(b.op) : null;
       if (typeof op !== 'function') throw new SftpError('invalid');
-      res.json({ ok: true, ...await w.turn(() => op(w, b)) });
+      const run = () => op(PLAIN.has(b.op) ? w : w.as(b.as), b, password);
+      // „Beenden“ does not stand in line: what is in front may be what hangs
+      res.json({ ok: true, ...await (b.op === 'root_off' ? run() : w.turn(run)) });
     })],
     part: [csrf, wrap(async (w, req, res) => {
       const at = /^\d{1,16}$/.test(String(req.query.at)) ? Number(req.query.at) : -1;
-      res.json({ ok: true, ...await within(w.signal, w.uploadPart(String(req.params.id), at, req)) });
+      const area = w.as(req.query.as);
+      res.json({ ok: true, ...await within(area.signal, area.uploadPart(String(req.params.id), at, req)) });
     })],
     download: wrap(async (w, req, res) => {
-      const d = await w.download(String(req.query.dir || ''), String(req.query.id || ''));
+      const area = w.as(req.query.as);
+      const d = await area.download(String(req.query.dir || ''), String(req.query.id || ''));
       res.set('Content-Type', 'application/octet-stream');
       res.set('Content-Security-Policy', "sandbox; default-src 'none'");
       res.set('Content-Disposition', disposition(d.name));
@@ -105,7 +128,7 @@ function handlers({ workspaceOf, personOf, csrf } = {}) {
         let left = d.size || Infinity;
         for await (const x of d.body) { if (left > 0) yield x.length > left ? x.subarray(0, left) : x; left -= x.length; }
       })();
-      try { await pipeline(body, res, { signal: w.signal }); } catch (e) {
+      try { await pipeline(body, res, { signal: area.signal }); } catch (e) {
         res.destroy(); // the browser must see that something is missing
         logger.debug({ code: e && e.code }, 'file area: download broke off');
       } finally { await d.close().catch(() => {}); }
