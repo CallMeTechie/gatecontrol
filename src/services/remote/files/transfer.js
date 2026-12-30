@@ -34,7 +34,7 @@ class Upload {
     const folder = (await sftp.realpath(paths.absolute(dir))).raw;
     const u = new Upload();
     u.target = paths.join(folder, name);
-    Object.assign(u, { sftp, trash, replace, size, owner, was: null, at: 0, busy: false, done: false, cancelled: false, stop: null, writing: null, finishing: null, old: null, used: Date.now() });
+    Object.assign(u, { sftp, trash, replace, size, owner, was: null, at: 0, busy: false, done: false, cancelled: false, stop: null, writing: null, finishing: null, old: null, placed: false, used: Date.now() });
     const old = await sftp.lstat(u.target).catch(orNull);
     if (old && old.type === 'dir') throw new SftpError('is_folder');
     if (old && (!replace || old.type !== 'file')) throw new SftpError('exists');
@@ -135,7 +135,7 @@ class Upload {
       still();
       if (old) {
         // where it will lie is known before it goes: a break can come at any moment
-        try { await this.trash.put(this.target, { system: true, onPlace: (place) => { this.old = place; } }); } catch (e) { if (!s.closed) this.old = null; throw e; }
+        try { await this.trash.put(this.target, { system: true, onPlace: (place) => { this.old = place; } }); this.old = { ...this.old, sure: true }; } catch (e) { if (!s.closed) this.old = null; throw e; }
       }
       try { await move(s, this.part, this.target); } catch (e) {
         if (s.closed) throw e;
@@ -161,22 +161,29 @@ class Upload {
     if (this.stop) this.stop();
     await this.writing;
     await this._shut();
-    try { await sftp.unlink(this.part); } catch (e) { if (e.code !== 'not_found') throw e; }
+    try { await sftp.unlink(this.part); } catch (e) { if (e.code !== 'not_found') throw e; this.placed = !!this.old; }
     this.done = true;
     parts.done(this);
   }
 
   /**
-   * The file that was to be replaced lies in the bin and nothing took its place: back with it → its path | null (there is
-   * nothing to do). It fails: the error, `old` still says where it lies.
+   * The file that was to be replaced lies in the bin and nothing took its place: back with it → { back: its path }.
+   * Something else has its name now: { kept: true }, it stays in the bin and `old` says where. Otherwise there is nothing
+   * to do or to say: null (the new file did get its name, or the old one is not in the bin any more). It fails: the
+   * error, `old` still says where it lies.
    */
   async giveBack(sftp, trash) {
     if (!this.old) return null;
     const { bin, id } = this.old;
-    const there = await sftp.lstat(this.target).then(() => true, (e) => { if (e.code === 'not_found') return false; throw e; });
-    const p = there ? null : await trash.restore(bin, id);
+    const is = (p) => sftp.lstat(p).then(() => true, (e) => { if (e.code === 'not_found') return false; throw e; });
+    const there = await is(this.target);
+    // its part is gone although nobody removed it: it has the name, only the answer was lost
+    const mine = there && (this.placed || (!this.done && !(await is(this.part))));
+    if (mine || !(await trash.has(bin, id))) { this.old = null; return null; }
+    if (there) return { kept: true };
+    const back = await trash.restore(bin, id);
     this.old = null;
-    return p;
+    return { back };
   }
 }
 

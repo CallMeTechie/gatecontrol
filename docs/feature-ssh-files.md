@@ -213,12 +213,14 @@ endgültig gelöscht werden soll.
   Antwort es. Ein Upload, der gerade fertiggestellt wird, lässt sich nicht mehr abbrechen (`busy`).
 - **Ersetzen bleibt ganz oder gar nicht.** Zwischen „alte Datei in den Papierkorb“ und „neue bekommt ihren Namen“ gibt es die Datei kurz
   nicht. Endet der Bereich oder root genau dann („Beenden“, Neuladen, Entzug, Abmeldung, Leerlauf), beginnt nichts Neues mehr, dieser
-  Schritt läuft aber noch höchstens 3 Sekunden (`limits.grace`) zu Ende. Danach schließt die Verbindung in jedem Fall. Was in dieser
-  Zeit schon lief (etwa ein Löschen), läuft ebenso lange weiter.
+  Schritt läuft aber noch höchstens 3 Sekunden (`limits.grace`) zu Ende. Danach schließt die Verbindung in jedem Fall. Schleifen
+  (Papierkorb leeren, Ordner endgültig löschen, Ordner anlegen) prüfen vor jedem Eintrag, ob der Zugang noch gilt, und nutzen diese Zeit nicht.
 - Reißt die Verbindung in dieser Lücke ab und wird der Upload nicht fortgesetzt (abgebrochen, 30 Minuten liegen geblieben, Bereich
   beendet), kommt die alte Datei aus dem Papierkorb zurück, sobald es wieder eine Verbindung gibt (Protokoll `restore`). Bei root beim
   nächsten „Als Administrator öffnen“ desselben Bereichs. Geht das nicht, steht `replace_broken` im Protokoll, mit `path` und `in_bin`
-  (wo die alte Datei liegt). Hat inzwischen jemand eine neue Datei angelegt, bleibt diese.
+  (wo die alte Datei liegt). Hat inzwischen jemand anderes eine neue Datei angelegt, bleibt diese, und
+  die Zeile nennt ebenfalls den Ort. Wer hier selbst eine neue Datei an diese Stelle bringt, sie löscht oder umbenennt, bekommt die alte
+  nicht mehr zurückgelegt. Jede Zeile kommt einmal, und nur wenn die alte Datei wirklich im Papierkorb liegt.
 - Als root liegt die Teil-Datei im geschlossenen Papierkorb. Neben dem Ziel könnte jemand beim Neuverbinden einen Link an ihre
   Stelle setzen, und root schriebe in eine fremde Datei. Gibt es dort keinen Papierkorb, liegt sie neben dem Ziel und der Upload
   beginnt nach einem Abbruch von vorn.

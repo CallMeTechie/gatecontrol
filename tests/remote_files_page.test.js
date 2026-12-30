@@ -344,13 +344,88 @@ describe('the file area behind the page', { skip: real.skip }, () => {
       assert.ok(await soon(() => fs.existsSync(p('z.conf'))));
       assert.equal(fs.readFileSync(p('z.conf'), 'utf8'), 'alt');
     });
-    it('… somebody made a new one meanwhile: it stays, and so does the old one in the bin', async () => {
+    it('… somebody else made a new one meanwhile: it stays, the log says where the old one lies', async () => {
       const b = await broken();
       fs.writeFileSync(p('z.conf'), 'anders');
       await act({ op: 'upload_cancel', upload: b.u.upload });
       assert.equal(fs.readFileSync(p('z.conf'), 'utf8'), 'anders');
-      assert.equal(lines('restore').length + lines('replace_broken').length, 0);
+      assert.equal(lines('restore').length, 0);
+      const [d, ...more] = lines('replace_broken');
+      assert.equal(fs.readFileSync(d.in_bin, 'utf8'), 'alt');
+      assert.equal(more.length, 0);
     });
+    it('… given up three times at once: back once, said once', async () => {
+      const b = await broken();
+      await Promise.all([1, 2, 3].map(() => supertest(app).post('/x/do').send({ op: 'upload_cancel', upload: b.u.upload })));
+      assert.equal(fs.readFileSync(p('z.conf'), 'utf8'), 'alt');
+      assert.deepEqual([lines('restore').length, lines('replace_broken').length], [1, 0]);
+    });
+    it('… the old one is not in the bin any more: nothing is claimed', async () => {
+      const b = await broken();
+      await act({ op: 'bin_do', dir: id(home), what: 'empty' });
+      await act({ op: 'upload_cancel', upload: b.u.upload });
+      assert.deepEqual([lines('restore').length, lines('replace_broken').length], [0, 0]);
+    });
+    it('… only the answer to the last step was lost: the new one is there, nothing is claimed', async () => {
+      fs.writeFileSync(p('z.conf'), 'alt');
+      const u = await act({ op: 'upload', dir: id(home), name: 'z.conf', size: 3, taken: 'replace' });
+      await put(u, 0, Buffer.from('neu')).expect(200);
+      const s = w.sftp;
+      const { rename } = s;
+      s.rename = async (from, to) => { await rename.call(s, from, to); if (String(from).endsWith('.part')) s.close('closed'); };
+      assert.equal((await supertest(app).post('/x/do').send({ op: 'upload_finish', upload: u.upload })).body.ok, false);
+      await act({ op: 'upload_cancel', upload: u.upload });
+      assert.equal(fs.readFileSync(p('z.conf'), 'utf8'), 'neu');
+      assert.deepEqual([lines('restore').length, lines('replace_broken').length], [0, 0]);
+    });
+    for (const [what, then] of [
+      ['deleted', () => act({ op: 'remove', dir: id(home), ids: [id('z.conf')] })],
+      ['deleted for good', () => act({ op: 'remove', dir: id(home), ids: [id('z.conf')], forever: true })],
+      ['renamed', () => act({ op: 'rename', dir: id(home), id: id('z.conf'), name: 'y.conf' })],
+    ]) {
+      it(`… the person made it anew and ${what} it: what was deleted on purpose does not come back`, async () => {
+        const b = await broken();
+        const v = await act({ op: 'upload', dir: id(home), name: 'z.conf', size: 2 });
+        if (what !== 'deleted for good') fs.writeFileSync(p('z.conf'), 'v2'); // not by an upload: that alone is enough as well
+        else { await put(v, 0, Buffer.from('v2')).expect(200); await act({ op: 'upload_finish', upload: v.upload }); }
+        await then();
+        await act({ op: 'upload_cancel', upload: b.u.upload });
+        assert.ok(!fs.existsSync(p('z.conf')));
+        assert.deepEqual([lines('restore').length, lines('replace_broken').length], [0, 0]);
+      });
+    }
+    for (const [what, begin, left] of [
+      ['emptying the bin', () => act({ op: 'bin_do', dir: id(home), what: 'empty' }, 410), () => fs.readdirSync(p('.local/share/Trash/files')).filter((f) => f.startsWith('f')).length],
+      ['deleting a folder for good', () => supertest(app).post('/x/do').send({ op: 'remove', dir: id(home), ids: [id('viele')], forever: true }).then((r) => r.status), () => { const t = p('.local/share/Trash/files'); const d = fs.readdirSync(t).find((f) => f.startsWith('viele')); return fs.readdirSync(d ? path.join(t, d) : p('viele')).length; }],
+      ['making folders', () => act({ op: 'folders', dir: id(home), names: Array.from({ length: 20 }, () => 'n') }, 410), null],
+    ]) {
+      it(`the time for the file is not used by others: ${what} stops at once`, async () => {
+        fs.mkdirSync(p('viele'));
+        for (let i = 0; i < 200; i++) { fs.writeFileSync(p(`f${i}`), ''); fs.writeFileSync(p('viele', `g${i}`), ''); }
+        if (what === 'emptying the bin') await act({ op: 'remove', dir: id(home), ids: Array.from({ length: 200 }, (_, i) => id(`f${i}`)) });
+        const b = await between();
+        const s = b.s;
+        let changes = 0;
+        let ended = false;
+        let first;
+        const started = new Promise((r) => { first = r; });
+        for (const k of ['unlink', 'mkdir', 'rmdir']) { const f = s[k]; s[k] = async (...a) => { if (ended) changes++; else if (k !== 'mkdir' || String(a[0]).endsWith('/n')) first(); await new Promise((r) => { setTimeout(r, 5); }); return f.apply(s, a); }; }
+        const other = begin();
+        await started;
+        ended = true;
+        w.close('user_disabled');
+        const now = changes;
+        await new Promise((r) => { setTimeout(r, 150); });
+        assert.equal(s.closed, null, 'the file still has its time');
+        const after = changes - now;
+        b.go();
+        await b.done;
+        await other;
+        assert.equal(fs.readFileSync(p('z.conf'), 'utf8'), 'neu');
+        assert.ok(after <= 1, `${after} changes after the end`);
+        if (left) assert.ok(left() > 100, 'most of it is still there');
+      });
+    }
     it('… and the access ends without a connection: the log says where it lies', async () => {
       await broken();
       w.close('logout');
