@@ -5127,8 +5127,6 @@
   "st.event.assistant_watch": "KI-Assistent: Beobachtung oder Vorschlag",
   "st.event.assistant_order": "KI-Assistent: Auftrag hat angeschlagen (nur an die Person des Auftrags)",
   "st.event.assistant_report": "KI-Assistent: Wochenbericht",
-  "st.event.mcp_request": "Claude Code: Anfrage wartet auf Bestätigung (nur an die Person des Zugangs)",
-  "st.event.mcp_request_result": "Claude Code: Anfrage nicht fertig geworden / muss angesehen werden",
   "st.event.ai_local": "Lokale KI antwortet nicht",
   "st.event.log_problem": "Log-Problem wieder aufgetreten",
   "st.event.gateway_update": "Gateway-Update gescheitert",

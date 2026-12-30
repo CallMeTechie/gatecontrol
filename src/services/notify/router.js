@@ -173,6 +173,7 @@ function quietOf(userId) {
  *   input.topic, input.priority
  *   input.licensed    users/groups recipients need the email_alerts licence
  *   input.bypass      test messages: no filters at all
+ *   input.unmutable   what a person must get (the access for Claude Code): no switch keeps it away, quiet hours make it silent
  *   input.now         ms
  */
 function resolve(input) {
@@ -228,13 +229,13 @@ function resolve(input) {
     seenTokens.add(d.token_id);
     if (!userEnabled(d.user_id)) continue;
     if (input.bypass) { out.push({ tokenId: d.token_id, userId: d.user_id, silent: false }); continue; }
-    if (d.enabled === 0) continue;
+    if (d.enabled === 0 && !input.unmutable) continue;
     let muted = [];
     try { muted = JSON.parse(d.topics || '[]') || []; } catch { muted = []; }
-    if (!critical && Array.isArray(muted) && muted.includes(topic)) continue;
+    if (!critical && !input.unmutable && Array.isArray(muted) && muted.includes(topic)) continue;
     // a household device: no person's topic switches, quiet hours or admin topics (it has no person)
     if (hhTokens.has(d.token_id)) { out.push({ tokenId: d.token_id, userId: d.user_id, silent: false }); continue; }
-    if (d.user_id != null && !critical && !topicOn(d.user_id, topic)) continue;
+    if (d.user_id != null && !critical && !input.unmutable && !topicOn(d.user_id, topic)) continue;
     // admin-only topics never reach a member's device through a group
     if (ADMIN_ONLY_TOPICS.has(topic) && d.user_id != null && !people.has(d.user_id) && !isAdmin(d.user_id)) continue;
     let silent = false;

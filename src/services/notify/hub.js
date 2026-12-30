@@ -169,8 +169,6 @@ function coreContext(type, details) {
   else if (type === 'assistant_watch_digest') collapseKey = 'assistant-watch:digest';
   else if (type === 'assistant_order_fired' && ORDER_ID_RE.test(String(d.orderId || ''))) collapseKey = `assistant-order:${d.orderId}`;
   else if (type === 'assistant_week_report') collapseKey = 'assistant-report';
-  // Claude Code: one notice per request, taken back when somebody decided
-  else if (type.startsWith('mcp_request_') && MCP_REQUEST_RE.test(String(d.requestId || ''))) collapseKey = `mcp-request:${d.requestId}`;
   else if (type.startsWith('dhcp_') && peerId) collapseKey = `dhcp-${/^[a-z]{1,10}$/.test(String(d.dhcpKey || '')) ? d.dhcpKey : 'state'}:${peerId}`;
   return { peerId, name: name ? sanitize.line(name, 80) : null, collapseKey };
 }
@@ -402,11 +400,6 @@ function planData(lang, planId, decide = true) {
   ] }, { core: true }).data;
 }
 
-/** „Claude Code bittet um Erlaubnis“: reject it. Confirming is never a button (docs/feature-mcp.md). */
-function mcpData(lang) {
-  return sanitize.data({ route: 'inbox', actions: [{ id: 'mcp_request_reject', label: text.t(lang, 'push.action.plan_reject'), type: 'callback' }] }, { core: true }).data;
-}
-
 /** „Ansehen“ on what the assistant noticed: a page of the portal that leads on to the administration. */
 function watchData(lang, type, d) {
   const target = { assistant_watch_note: OBS_ID_RE.test(String(d.observationId || '')) ? `/portal/observation/${d.observationId}` : null, assistant_watch_digest: '/portal/observations', assistant_order_fired: '/portal/orders',
@@ -438,8 +431,7 @@ function emitActivity(type, message, opts = {}) {
   if (WLAN_EVENTS.has(ev.eventId)) return wlanAlarm({ type, ev, rule, ctx, lang, title, body, details: opts.details });
   if (UPLINK_EVENTS.has(ev.eventId)) return uplinkNotice({ type, ev, rule, ctx, lang, title, body, details: opts.details });
   // an order is the business of the person who gave it
-  // … and a request of Claude Code that of the person the access belongs to
-  const only = type === 'assistant_order_fired' || type.startsWith('mcp_request_') ? [num(opts.details && opts.details.userId)].filter(Boolean) : null;
+  const only = type === 'assistant_order_fired' ? [num(opts.details && opts.details.userId)].filter(Boolean) : null;
   // one certificate is fine, others are not yet: the notice stays, no all-clear
   if (type === 'tls_recovered' && num(opts.details && opts.details.open)) { remember(type, { id: null, dropMail: true }); return null; }
   // the gateway did not come to rest, it is gone: the notice goes, the offline alarm follows
@@ -455,9 +447,28 @@ function emitActivity(type, message, opts = {}) {
   return publish({
     eventId: ev.eventId, eventType: type, topic: ev.topic, source: 'system', priority: rule.priority,
     title, body, collapseKey: ctx.collapseKey,
-    data: type === 'mcp_request_waiting' && ctx.collapseKey ? mcpData(lang) : ['assistant_plan_waiting', 'assistant_plan_human', 'assistant_watch_plan'].includes(type) && ctx.collapseKey ? planData(lang, opts.details.planId, type !== 'assistant_plan_human') : WATCH_NOTES.has(type) ? watchData(lang, type, opts.details || {}) : coreData(lang, ev.eventId, ALARM_EVENTS.has(ev.eventId), coreFacts(lang, type, opts.details, ctx)),
+    data: ['assistant_plan_waiting', 'assistant_plan_human', 'assistant_watch_plan'].includes(type) && ctx.collapseKey ? planData(lang, opts.details.planId, type !== 'assistant_plan_human') : WATCH_NOTES.has(type) ? watchData(lang, type, opts.details || {}) : coreData(lang, ev.eventId, ALARM_EVENTS.has(ev.eventId), coreFacts(lang, type, opts.details, ctx)),
     target: only ? { users: only } : { recipients: rule.recipients },
   }, { rule, route: only ? { users: only } : { recipients: rule.recipients, peerId: ctx.peerId }, emitKey: type });
+}
+
+const MCP_NOTES = Object.freeze({ mcp_request_waiting: 'high', mcp_request_failed: 'normal', mcp_request_attention: 'high' });
+/**
+ * A notice of the access for Claude Code (services/mcp/notices.js, docs/feature-mcp.md), to one person. It is in no
+ * catalogue and has no rule: whoever could switch it off would let Claude work unseen. So it also passes by a
+ * switched-off centre, the topics a person or a device turned off and the ways into chats. Only quiet hours count: it
+ * arrives, but without a sound. „Ablehnen“ is its one button, confirming is never one. The text names nothing.
+ * → { id, devices } or null for an unknown type
+ */
+function emitMcp(type, { userId, requestId, ttlS = null }) {
+  if (!Object.hasOwn(MCP_NOTES, type) || !num(userId) || !MCP_REQUEST_RE.test(String(requestId || ''))) return null;
+  const lang = text.serverLang();
+  const actions = type === 'mcp_request_waiting' ? [{ id: 'mcp_request_reject', label: text.t(lang, 'push.action.plan_reject'), type: 'callback' }] : [];
+  return publish({
+    eventId: 'mcp_request', eventType: type, topic: 'admin_notice', source: 'system', priority: MCP_NOTES[type],
+    title: sanitize.title(text.t(lang, `push.type.${type}`)), body: sanitize.body(text.t(lang, `push.body.${type}`)), collapseKey: `mcp-request:${requestId}`, ttlS,
+    data: sanitize.data({ route: 'inbox', ...(actions.length ? { actions } : {}) }, { core: true }).data, target: { users: [num(userId)] },
+  }, { route: { users: [num(userId)], unmutable: true } });
 }
 
 /** Should the generic webhook go out for this activity type (rule ch_webhook)? */
@@ -1103,7 +1114,7 @@ function topicsForUser(userId, lang) {
 
 function _resetForTest() { lastEmit.clear(); }
 
-module.exports = {
+module.exports = { emitMcp,
   emitActivity, webhookAllowed, publish, claimMail, sweepEmail, releaseHeld, tick, revoke, emitPlugin,
   sendManual, sendTest, resend, onAck, markRead, syncRead, topicsForUser, writeDelivery, pushRows, licensed,
   coreContext, coreTitle, coreFacts, coreBody, sendMailNow, deliverLate, fmtWhen, wlanUpdate, updateOpen, revokeOpen, _resetForTest,

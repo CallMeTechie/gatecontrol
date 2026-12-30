@@ -81,9 +81,6 @@ const CORE_DEFAULTS = {
   assistant_watch: { priority: 'normal' },
   assistant_order: { priority: 'normal' },
   assistant_report: { priority: 'info' },
-  // Claude Code waits for the person: it is at work right now
-  mcp_request: { priority: 'high' },
-  mcp_request_result: { priority: 'normal' },
 };
 
 // Event types that end an alarm of their row (same collapse key).

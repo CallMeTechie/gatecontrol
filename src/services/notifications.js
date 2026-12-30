@@ -104,10 +104,6 @@ const CATALOGUE = [
     { id: 'assistant_watch', types: ['assistant_watch_plan', 'assistant_watch_note', 'assistant_watch_digest'] },
     { id: 'assistant_order', types: ['assistant_order_fired'] },
     { id: 'assistant_report', types: ['assistant_week_report'] },
-    // Access for Claude Code (docs/feature-mcp.md): a request waits for a confirmation, was not finished, needs a look.
-    // Only the person the access belongs to gets it. The texts name nobody and nothing.
-    { id: 'mcp_request', types: ['mcp_request_waiting'] },
-    { id: 'mcp_request_result', types: ['mcp_request_failed', 'mcp_request_attention'] },
     // The local AI (phase 3c, step 3 — services/ai/local.js) did not answer
     // (gateway offline, service ki down, too slow) — at most once an hour.
     { id: 'ai_local', types: ['ai_local_unreachable'] },

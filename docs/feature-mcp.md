@@ -218,7 +218,8 @@ Zustand eines Schritts: `waiting`, `running`, `done`, `failed`, `attention`, `sk
 - Die Seite lässt sich nicht einbetten (`frame-ancestors 'none'`).
 - „Lieber mit Anmeldung davor“ erzeugt eine **neue** Anfrage mit eigener Prüfsumme.
 - Die Begründung des Modells: höchstens 200 Zeichen, ohne Steuer- und Richtungszeichen, als Textknoten. Geheime Eingaben erscheinen als „neuer Wert, verborgen“, Domains mit Umlauten zusätzlich als Punycode.
-- Mitteilung aufs Handy nur an die Person des Zugangs, ohne Namen und Domains (Sperrbildschirm). Ablehnen geht dort direkt, bestätigen nur auf der Seite. Der Knopf „Ansehen“ kommt mit der Seite (D).
+- Mitteilung aufs Handy nur an die Person des Zugangs, ohne Namen und Domains (Sperrbildschirm). Sie steht in keiner Regel der Mitteilungszentrale und kommt auch an,
+  wenn dort, am Gerät oder für ein Thema etwas ausgeschaltet ist (`hub.emitMcp`). In Ruhezeiten kommt sie ohne Ton. Ablehnen geht dort direkt, bestätigen nur auf der Seite. Der Knopf „Ansehen“ kommt mit der Seite (D).
 
 Die Seite „Freigaben“ des Assistenten bekommt dafür einen Reiter. Getrennt bleiben Richtlinie, Zähler und Protokollzeile: Der Zugang braucht den eingebauten Assistenten und dessen Anbieter nicht.
 

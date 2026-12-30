@@ -417,6 +417,29 @@ describe('emergency stop, restart, backup', () => {
 });
 
 describe('the notice', () => {
+  it('arrives whatever is switched off; in quiet hours without a sound', async () => {
+    const phone = require('../src/services/tokens').create({ name: 'Handy', scopes: ['client'], userId: kim.id }).token.id;
+    const theirs = require('../src/services/tokens').create({ name: 'Handy 2', scopes: ['client'], userId: alex.id }).token.id;
+    for (const id of [phone, theirs]) w.db.prepare("INSERT INTO notify_device_prefs (token_id, enabled, topics) VALUES (?, 1, '[]')").run(id);
+    const to = async () => {
+      w.db.prepare('DELETE FROM notifications').run(); w.db.prepare('DELETE FROM mcp_requests').run();
+      await w.propose(access, [['set', 'a', 2]]);
+      return w.db.prepare('SELECT token_id, silent FROM notification_deliveries').all().map((d) => [d.token_id, d.silent]);
+    };
+    assert.deepEqual(await to(), [[phone, 0]]);
+    w.db.prepare("UPDATE notify_device_prefs SET enabled = 0, topics = ? WHERE token_id = ?").run(JSON.stringify(['admin_notice', 'system', 'security']), phone);
+    for (const topic of ['admin_notice', 'system']) w.db.prepare('INSERT INTO notify_subscriptions (user_id, topic, enabled) VALUES (?, ?, 0)').run(kim.id, topic);
+    require('../src/services/notify/rules').list();
+    w.db.prepare('UPDATE notify_rules SET enabled = 0, ch_app = 0').run();
+    const set = (v) => require('../src/services/notify/config').set({ enabled: v });
+    set(false);
+    try { assert.deepEqual(await to(), [[phone, 0]]); } finally { set(true); }
+    w.db.prepare("INSERT INTO notify_user_prefs (user_id, quiet_from, quiet_to, tz) VALUES (?, ?, ?, 'UTC')").run(kim.id, ...[-1, 1].map((h) => new Date(Date.now() + h * 3600000).toISOString().slice(11, 16)));
+    assert.deepEqual(await to(), [[phone, 1]]);
+    // nobody can set a rule for it, because there is none
+    assert.ok(!require('../src/services/notify/rules').list().some((r) => /mcp/.test(r.event_id)));
+  });
+
   it('goes only to the person, names nothing, has one button and that one rejects', async () => {
     const r = await w.propose(access, [['set', 'a', 2]], { reason: 'werkstatt.example.com' });
     const n = w.db.prepare("SELECT * FROM notifications WHERE event_type = 'mcp_request_waiting' ORDER BY id DESC LIMIT 1").get();

@@ -10,6 +10,11 @@ const logger = require('../../utils/logger');
 const REJECT = 'mcp_request_reject';
 const keyOf = (id) => `mcp-request:${id}`;
 
+/** To the person, past every rule of the notification centre (hub.emitMcp). */
+function tell(type, r, ttlS = null) {
+  try { return require('../notify/hub').emitMcp(type, { userId: r.owner_user_id, requestId: r.id, ttlS }); } catch (e) { logger.warn({ err: e.message, type }, 'mcp: person not told'); return null; }
+}
+
 /** Whatever goes wrong here never touches the request. */
 function log(type, message, details, { source = 'admin', severity = 'info', ip = null } = {}) {
   try { activity.log(type, message, { source, severity, ipAddress: ip, details }); } catch (e) { logger.warn({ err: e.message, type }, 'mcp: activity not logged'); }
@@ -17,6 +22,7 @@ function log(type, message, details, { source = 'admin', severity = 'info', ip =
 
 function waiting(r, steps) {
   log('mcp_request_waiting', `Claude Code: a request with ${steps} step${steps === 1 ? '' : 's'} waits for a confirmation`, { requestId: r.id, accessId: r.access_id, userId: r.owner_user_id, steps }, { source: 'claude' });
+  tell('mcp_request_waiting', r, Math.max(1, Math.round((r.expires_at - Date.now()) / 1000)));
 }
 
 const ENDED = {
@@ -28,7 +34,9 @@ const ENDED = {
 };
 function ended(r) {
   const [type, text, severity] = ENDED[r.state] || [];
-  if (type) log(type, text, { requestId: r.id, accessId: r.access_id, userId: r.owner_user_id, state: r.state, code: r.code }, { source: 'claude', severity });
+  if (!type) return;
+  log(type, text, { requestId: r.id, accessId: r.access_id, userId: r.owner_user_id, state: r.state, code: r.code }, { source: 'claude', severity });
+  if (r.state !== 'done') tell(type, r);
 }
 
 /** Is there a notice on the phones about an open request of this access? */

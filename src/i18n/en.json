@@ -5127,8 +5127,6 @@
   "st.event.assistant_watch": "AI assistant: observation or suggestion",
   "st.event.assistant_order": "AI assistant: an order found something (only to the person of the order)",
   "st.event.assistant_report": "AI assistant: weekly report",
-  "st.event.mcp_request": "Claude Code: a request waits for confirmation (only to the person of the access)",
-  "st.event.mcp_request_result": "Claude Code: a request was not finished / needs a look",
   "st.event.ai_local": "Local AI does not answer",
   "st.event.log_problem": "Log problem returned",
   "st.event.gateway_update": "Gateway update failed",
