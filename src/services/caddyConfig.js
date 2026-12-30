@@ -1124,6 +1124,12 @@ function buildCaddyConfig(injectedRoutes, options = {}) {
   // GateControl management UI route
   try {
     if (gcHost && !caddyRoutes[gcHost]) {
+      // the way in for Claude Code exists only in the VPN (routes/mcp.js checks it again)
+      serverRoutes_pending.push({
+        match: [{ host: [gcHost], path: ['/mcp', '/mcp/*'], not: [{ remote_ip: { ranges: INTERNAL_ONLY_RANGES } }] }],
+        handle: [{ handler: 'static_response', status_code: 404 }],
+        terminal: true,
+      });
       caddyRoutes[gcHost] = {
         listen: [':443', ':80'],
         routes: [{

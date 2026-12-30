@@ -1064,3 +1064,30 @@ const mcpDecisionLimiter = rateLimit({
   },
 });
 module.exports.mcpDecisionLimiter = mcpDecisionLimiter;
+
+// POST /mcp (routes/mcp.js): per computer in the VPN, before the key is looked at. What an access may look up has its own
+// brake per hour (services/mcp/reads.js).
+const mcpLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 300,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => `mcp:${ipKeyGenerator(req.ip)}`,
+  handler: (req, res) => {
+    res.status(429).json({ jsonrpc: '2.0', error: { code: -32600, message: 'Too many requests' } });
+  },
+});
+module.exports.mcpLimiter = mcpLimiter;
+
+// POST /api/v1/client/mcp/token: one key lasts 15 minutes, an agent asks when it needs one. Per device token.
+const mcpTokenLimiter = rateLimit({
+  windowMs: 5 * 60 * 1000,
+  max: 60,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => (req.tokenId ? `mcp-token:${req.tokenId}` : `mcp-token:${ipKeyGenerator(req.ip)}`),
+  handler: (req, res) => {
+    res.status(429).json({ ok: false, code: 'rate_limited' });
+  },
+});
+module.exports.mcpTokenLimiter = mcpTokenLimiter;

@@ -478,6 +478,7 @@
   "POST /client/household/signin/poll": "gabc+ccccccc+cccccce",
   "POST /client/household/signin/start": "gabc+ccccccc+cccccce",
   "POST /client/location": "gabc+ccccccc+cccccce",
+  "POST /client/mcp/token": "gabc+ccccccc+cccccce",
   "POST /client/me/profile/emails": "gabc+ccccccc+cccccce",
   "POST /client/me/profile/emails/:id/confirm": "gabc+ccccccc+cccccce",
   "POST /client/me/profile/emails/:id/resend": "gabc+ccccccc+cccccce",

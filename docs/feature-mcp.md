@@ -8,7 +8,7 @@ Umkehrbare erst nach Bestätigung am Handy, auf Wunsch zeitlich begrenzt ohne R�
 | A | dieser Vertrag, `src/utils/principal.js` | **vorhanden** |
 | B | Zugänge, Anfragen, Bestätigung, Not-Aus (`src/services/mcp/`, `src/routes/api/mcp.js`, Migration 185), noch ohne Eingang und ohne Funktionen | **vorhanden** |
 | C | Verzeichnis (`services/mcp/catalog/`), 191 lesende Funktionen, Verteiler (`dispatch.js`), Formfilter (`shape.js`) | **vorhanden**, noch ohne Eingang |
-| D | Eingang `/mcp`, Lesen, Oberfläche „Claude Code“ | geplant |
+| D | Eingang `/mcp` (`src/routes/mcp.js`, `services/mcp/{keys,protocol,tools,reads}.js`, Migration 186), Lesen; Oberfläche „Claude Code“ | Eingang **vorhanden**, Oberfläche geplant |
 | E, F | Ändern mit Bestätigung und Rückgängig, dann die übrigen Funktionen | geplant |
 | G | Vollzugriff auf Zeit | geplant |
 | H | Funktionen der Plugins | geplant |
