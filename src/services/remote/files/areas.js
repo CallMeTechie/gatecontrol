@@ -73,7 +73,7 @@ async function connect(t, a) {
         const r = require('../hostKeys').check(t.pluginId, t.target.id, fp, { userId: t.userId, targetName: t.target.name });
         if (r !== 'ok') throw new SftpError(r === 'mismatch' ? 'host_key_mismatch' : 'host_key_unpinned');
         // whoever comes by whatever entry: the same account on the same device (tries.js)
-        a.w.login = `${fp.sha256}\n${secret.username}`;
+        a.login = `${fp.sha256}\n${secret.username}`;
         a.w.account = String(secret.username);
         return true;
       },
@@ -95,9 +95,9 @@ function of(t) {
   if (have) { have.bye = false; return have.w; }
   if (!admit({ userId: t.userId, pluginId: t.pluginId, targetId: t.target.id }).ok) throw new SftpError('areas');
   const { Workspace } = require('./workspace');
-  const a = { ticket: t, sid: null, started: false, w: null };
+  const a = { ticket: t, sid: null, login: null, started: false, w: null };
   a.w = new Workspace({
-    person: t.userId, target: `${t.pluginId}\n${t.target.id}`, write: t.files.mode === 'control', sudo: t.files.sudo === true,
+    person: t.userId, target: `${t.pluginId}\n${t.target.id}`, login: () => a.login, write: t.files.mode === 'control', sudo: t.files.sudo === true,
     connect: () => connect(t, a),
     startIn: t.tmux ? (c) => require('./cwd').tmuxCwd(c, t.tmux.attach || t.tmux.create) : null,
     audit: (action, d) => record(t, action, d),
