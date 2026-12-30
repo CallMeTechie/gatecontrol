@@ -196,7 +196,7 @@ module.exports = (ctx) => {
           await h.at;
           await strip(r).getByRole('button', { name: 'Administrator beenden' }).click();
           const told = await dlg(r).locator('p').innerText();
-          await dlg(r).getByRole('button', { name: 'Schließen' }).click();
+          await dlg(r).getByRole('button', { name: 'Abbrechen' }).click();
           await elsewhere(); // another window ends it all the same
           const before = fs.readdirSync(at('html')).length;
           await r.locator('.rf-head').getByRole('button', { name: 'Neu laden' }).click(); // the page hears of it: it shows the account now
@@ -234,6 +234,48 @@ module.exports = (ctx) => {
           await r.getByText('Nicht mehr Administrator').waitFor();
           step('files as administrator: the end closes the questions that are open', await dlg(r).count() === 0 && sent.length === 0, JSON.stringify(sent));
           delete hold.has_bin;
+
+          // a request that hangs keeps nobody administrator; what is left of it does not go on under the next root
+          for (let i = 0; i < 700; i++) fs.writeFileSync(at('html', `y${i}`), 'x');
+          await rise();
+          sent.length = 0;
+          h = wait('remove');
+          await r.locator('.is-head input').click();
+          await r.locator('.rf-sel').getByRole('button', { name: 'Löschen' }).click();
+          await dlg(r).getByRole('button', { name: 'Löschen' }).click();
+          await h.at;
+          const pieces = sent.length;
+          await strip(r).getByRole('button', { name: 'Administrator beenden' }).click();
+          await dlg(r).getByRole('button', { name: 'Trotzdem beenden' }).click();
+          await strip(r).waitFor({ state: 'hidden' });
+          await rise();
+          h.go();
+          await dlg(r).getByText('dann ging es nicht weiter').waitFor();
+          await dlg(r).getByRole('button', { name: 'Schließen' }).click();
+          step('files as administrator: „Trotzdem beenden“ while something hangs, nothing of it goes on under the next root', pieces === 1 && sent.length === 1 && await strip(r).isVisible(), JSON.stringify(sent));
+          await strip(r).getByRole('button', { name: 'Administrator beenden' }).click();
+          await strip(r).waitFor({ state: 'hidden' });
+
+          // something begun while the password was asked for: not administrator before it is through
+          await r.getByRole('button', { name: 'Zurück zu demo' }).click();
+          await row(r, 'html').waitFor();
+          h = wait('root_on');
+          await r.locator('.rf-head').getByRole('button', { name: 'Mehr' }).click();
+          await r.getByRole('menuitem', { name: 'Als Administrator öffnen' }).click();
+          await h.at;
+          const made = wait('mkdir');
+          await r.getByRole('button', { name: 'Neuer Ordner' }).click();
+          await dlg(r).locator('input').fill('inzwischen');
+          await r.keyboard.press('Enter');
+          await made.at;
+          h.go();
+          await type(r, PW);
+          const no = await dlg(r).getByText('Es läuft noch ein Vorgang').waitFor().then(() => true, () => false);
+          await dlg(r).getByRole('button', { name: 'Schließen' }).click();
+          made.go();
+          await row(r, 'inzwischen').waitFor();
+          step('files as administrator: what was begun while the password was typed is waited for', no && !(await strip(r).isVisible()));
+          await toDenied(r);
 
           // the folder: the question comes late, the person is somewhere else by then
           await r.getByRole('button', { name: 'Zurück zu demo' }).click();

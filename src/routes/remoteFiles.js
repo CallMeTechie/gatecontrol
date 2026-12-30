@@ -107,7 +107,9 @@ function handlers({ workspaceOf, personOf, csrf } = {}) {
       secrets.delete(req);
       const op = typeof b.op === 'string' && OPS.has(b.op) ? OPS.get(b.op) : null;
       if (typeof op !== 'function') throw new SftpError('invalid');
-      res.json({ ok: true, ...await w.turn(() => op(PLAIN.has(b.op) ? w : w.as(b.as), b, password)) });
+      const run = () => op(PLAIN.has(b.op) ? w : w.as(b.as), b, password);
+      // „Beenden“ does not stand in line: what is in front may be what hangs
+      res.json({ ok: true, ...await (b.op === 'root_off' ? run() : w.turn(run)) });
     })],
     part: [csrf, wrap(async (w, req, res) => {
       const at = /^\d{1,16}$/.test(String(req.query.at)) ? Number(req.query.at) : -1;

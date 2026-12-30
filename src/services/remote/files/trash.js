@@ -127,9 +127,10 @@ class Trash {
 
   /**
    * Move an entry (a link: the link itself) into the bin → { bin, id }. "system": the person has to agree first
-   * (`system: true`, paths.danger); "mounted": a drive is mounted there or below.
+   * (`system: true`, paths.danger); "mounted": a drive is mounted there or below. onPlace: told where it will lie,
+   * just before it moves.
    */
-  async put(path, { now = new Date(), system = false } = {}) {
+  async put(path, { now = new Date(), system = false, onPlace = () => {} } = {}) {
     const p = await this._may(path, system);
     const { dir, name } = paths.split(p);
     const bin = await this.binOf(dir, { make: true });
@@ -139,12 +140,15 @@ class Trash {
     // with ".trashinfo" within the 255 bytes of a name
     const nm = Buffer.concat([name.subarray(0, 220), Buffer.from(`.${Date.now().toString(36)}${crypto.randomBytes(4).toString('hex')}`)]);
     const info = this._infoPath(bin, nm);
+    const place = { bin, id: `${paths.idOf(nm)}.${stampOf(text)}` };
     let h;
     try { h = await this.sftp.openFile(info, 'create', 0o600); } catch (e) { if (this.sftp.closed) throw e; throw new SftpError('no_trash'); }
     try {
       await this.sftp.write(h, 0, text);
-      await this.sftp.closeHandle(h);
-      h = null;
+      const written = h;
+      h = null; // closed once, also when that goes wrong: the device gives the number to the next file
+      await this.sftp.closeHandle(written);
+      onPlace(place);
       await move(this.sftp, p, paths.join(paths.join(bin, 'files'), nm));
     } catch (e) {
       if (this.sftp.closed) throw e;
@@ -153,7 +157,7 @@ class Trash {
       // not allowed is not "no bin": deleting for good would be refused as well
       throw e.code === 'denied' || e.code === 'not_found' ? e : new SftpError('no_trash');
     }
-    return { bin, id: `${paths.idOf(nm)}.${stampOf(text)}` };
+    return place;
   }
 
   /** May `path` go at all? → its real path */
