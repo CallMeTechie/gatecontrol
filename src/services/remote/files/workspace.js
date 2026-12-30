@@ -50,6 +50,7 @@ class Workspace {
     this.rising = false;
     this.transfers = 0; // under way, those of root included
     this.aborter = new AbortController();
+    this.asksSudo = false; // sudo said it wants a password: not tried without one again (some count that as a wrong login)
     this.client = null;
     this.sftp = null;
     this.trash = null;
@@ -158,7 +159,10 @@ class Workspace {
           throw e;
         }
         tries.right(this.person, this.target, this.login);
-      } else this.root = await this._rise(null);
+      } else {
+        if (this.asksSudo) throw new SftpError('password_needed');
+        try { this.root = await this._rise(null); } catch (e) { if (e.code === 'password_needed') this.asksSudo = true; throw e; }
+      }
       if (this.ended) { this.root.close('ended'); throw new SftpError('ended'); }
       this.audit('sudo_on', { account: this.account });
       return {};

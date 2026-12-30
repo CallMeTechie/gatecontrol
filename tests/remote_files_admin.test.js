@@ -105,6 +105,9 @@ describe('as administrator behind the page', { skip: real.skip }, () => {
     assert.equal((await act({ op: 'start' })).sudo, false);
     w = area();
     assert.equal((await act({ op: 'root_on' }, 409)).error, 'password_needed');
+    const asked = device.log.execs.length;
+    assert.equal((await act({ op: 'root_on' }, 409)).error, 'password_needed');
+    assert.equal(device.log.execs.length, asked, 'not tried without a password again: the device may count it');
     assert.equal(fs.readFileSync(seen, 'utf8'), '');
     assert.deepEqual(await act({ op: 'root_on', password: 'falsch' }, 403), { ok: false, error: 'password_wrong', left: 1 });
     assert.deepEqual(await act({ op: 'root_on', password: 'falsch' }, 403), { ok: false, error: 'password_wrong', left: 0 });
