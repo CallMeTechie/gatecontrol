@@ -138,7 +138,8 @@ Befehl mit Marke wiederholt. Ist SFTP am Gerät abgeschaltet (`no_sftp`), bleibt
 | `-n` | keine Anmeldung | bis 0.2.8 zählt sie als Fehlversuch |
 | `requiretty`, `insults` | ja | unbekannt |
 
-sudo-rs 0.2.2 fragt mit eigenem Text und endet als `sudo_failed`, ohne dass etwas gesendet wird. **Grenze:** Steht in den sudoers
+sudo-rs 0.2.2 fragt mit eigenem Text und endet als `sudo_failed`, ohne dass etwas gesendet wird. Die abgebrochene Frage zählt
+dort trotzdem als Fehlversuch, `tries.js` sieht das nicht. **Grenze:** Steht in den sudoers
 `passprompt_override`, setzt auch das klassische sudo die Marke vor jede Frage. Das ist nicht zu unterscheiden, das Passwort
 geht dann auch auf eine Code-Frage hinaus.
 

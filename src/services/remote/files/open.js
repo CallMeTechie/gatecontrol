@@ -137,6 +137,9 @@ function sudoError(text, code, given, sent) {
   return sent ? 'password_wrong' : 'account_locked'; // refused as wrong though nothing was typed: a lock before the question
 }
 
+/** Is this question for the password of the account — not for a one-time one, nor for a new one? */
+function asksPassword(q) { return /password/i.test(q) && !/new|current|retype|one.?time|\botp\b/i.test(q); }
+
 /**
  * Looks for the question of sudo in what arrives on stderr, piece by piece → 'none' | 'password' | 'other'. Printed by
  *   sudo      GC-PASS-%<id>:                      instead of "Password:", and nothing behind it; another question comes as it
@@ -163,11 +166,11 @@ function questions(id) {
       // not whole yet; should it stay so, waiting() is true. One that goes on and on is none of a password
       if (!m) return behind.length > 400 ? 'other' : 'none';
       line = '';
-      return /password/i.test(m[1]) && !/new|current|retype|one.?time/i.test(m[1]) ? 'password' : 'other';
+      return asksPassword(m[1]) ? 'password' : 'other';
     },
     waiting: () => /[^\s][ \t]*$/.test(line) && (line.includes(mark) || /[:?>\]][ \t]*$/.test(line)),
     // sudo asks for the password, but not with our mark (sudo-rs before 0.2.8): nothing to answer
-    ownWay: () => /password[^\n]*$/i.test(line),
+    ownWay: () => asksPassword(line.slice(line.lastIndexOf('\n') + 1)),
   };
 }
 
