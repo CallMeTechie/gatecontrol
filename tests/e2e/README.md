@@ -369,6 +369,8 @@ einfacher Aufruf (`phone`, `connected` in `app-setup.js`), eine echte App läuft
 
 `52-new-device.js` (`newdevice`) gegen dieselbe App: Mitteilungen im Portal, wenn ein Gerät auf den Namen einer Person dazukommt.
 
+`53-cursor.js` (`cursor`): der Zeiger springt in Dialogen nicht aus dem Feld, in dem schon jemand tippt, auch nicht auf einem langsamen Rechner.
+
 `48-terminal-copy.js` (`terminalcopy`) braucht keine App: `term-app.js` liefert die echte
 Terminal-Seite mit ihrer CSP und spricht `gc-term.v1`; `term-fullscreen.js` ist ein
 Vollbildprogramm, das die Maus auswertet und ständig neu zeichnet – in einem Pseudoterminal

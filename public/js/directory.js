@@ -78,7 +78,7 @@
   function openDlg(id) {
     window.openModal(id);
     const first = $(id) && $(id).querySelector('[data-autofocus]');
-    if (first) setTimeout(() => { try { first.focus(); } catch (_) { /* gone */ } }, 30);
+    if (first) window.GCFocus.later(first, { within: $(id), ms: 30 });
   }
 
   // ── State ──────────────────────────────────────────────────────────
