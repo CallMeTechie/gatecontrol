@@ -252,6 +252,7 @@ function exportTables(db) {
       : null;
     delete entry.id;
     delete entry.group_id;
+    delete entry.announce_by;
     return entry;
   });
 
@@ -1112,6 +1113,7 @@ async function restoreBackup(backup) {
       if (!row.preshared_key_encrypted && p.preshared_key) row.preshared_key_encrypted = encrypt(p.preshared_key);
       row.group_id = p.group_name ? (groupIdMap.get(p.group_name) || null) : null;
       if (row.enabled === undefined) row.enabled = 1;
+      row.announce_by = null; // a restored device is no new one (newDeviceNotice.js)
       const result = dynamicInsert(db, 'peers', ['group_name', 'private_key', 'preshared_key'], row);
       peerIdMap.set(p.name, result.lastInsertRowid);
     }

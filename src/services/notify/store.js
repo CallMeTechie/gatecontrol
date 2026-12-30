@@ -72,6 +72,17 @@ function addDeliveries(notificationId, targets) {
 }
 
 /**
+ * The notice stands in the person's inbox in the portal, whether or not they have a device: a row without one
+ * (token 0), delivered right away — the portal reads it from here.
+ */
+function addPortal(notificationId, userId) {
+  const t = iso();
+  getDb().prepare(`INSERT OR IGNORE INTO notification_deliveries
+    (notification_id, token_id, user_id, state, via, silent, queued_at, sent_at, delivered_at) VALUES (?, 0, ?, 'delivered', 'portal', 0, ?, ?, ?)`)
+    .run(notificationId, userId, t, t, t);
+}
+
+/**
  * Re-queue a notification under new seqs (bundling, resend): the given
  * targets replace the rows of the same devices (a new seq makes the device
  * replace the shown notification — same id and collapse key).
@@ -287,7 +298,7 @@ module.exports = {
   NOT_CHAT_SQL,
   now, iso, wire, parseJson,
   createNotification, getNotification, updateNotification, deleteNotification, latestByCollapse,
-  addDeliveries, requeue, deliveriesOf, markSent, pendingForToken, deliveryRow, payload, imageUrlOf, ack, markReadForUser, readElsewhere,
+  addDeliveries, addPortal, requeue, deliveriesOf, markSent, pendingForToken, deliveryRow, payload, imageUrlOf, ack, markReadForUser, readElsewhere,
   inbox, unreadCount, queuedCount, revokedForToken,
   devicePrefs, touchDevice, seen, setDevicePrefs,
   _setClock,

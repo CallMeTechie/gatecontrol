@@ -1097,5 +1097,5 @@ function _resetForTest() { lastEmit.clear(); }
 module.exports = {
   emitActivity, webhookAllowed, publish, claimMail, sweepEmail, releaseHeld, tick, revoke, emitPlugin,
   sendManual, sendTest, resend, onAck, markRead, syncRead, topicsForUser, writeDelivery, pushRows, licensed,
-  coreContext, coreTitle, coreFacts, coreBody, sendMailNow, deliverLate, wlanUpdate, updateOpen, revokeOpen, _resetForTest,
+  coreContext, coreTitle, coreFacts, coreBody, sendMailNow, deliverLate, fmtWhen, wlanUpdate, updateOpen, revokeOpen, _resetForTest,
 };

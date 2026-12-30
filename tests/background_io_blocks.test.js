@@ -310,4 +310,25 @@ describe('plugin catalogue: where a request hangs, the last good catalogue, one 
     assert.ok(await catalog.get({ refresh: true }));
     assert.equal(catalog.stale(), null);
   });
+
+  it('what was there before is not charged: its rubbish is collected first, not in the middle of the measurement', async () => {
+    let old = new WeakRef({ big: new Array(1000).fill(0) });
+    await sleep(1); // a WeakRef holds its object until the end of the job that made it
+    const r = await maxLag(() => old.deref());
+    assert.equal(r.result, undefined, 'a full garbage collection ran right before');
+    old = null;
+  });
+
+  it('a block of our own is found as before: computed, and by collecting the rubbish we make', async () => {
+    const compute = await maxLag(async () => { await sleep(20); const end = threadCpuMs() + 130; while (threadCpuMs() < end); await sleep(20); });
+    assert.throws(() => assertLoopFree(compute, 'computed', 100), /of CPU without a break/);
+    const rubbish = await maxLag(async () => {
+      await sleep(20);
+      const end = threadCpuMs() + 130;
+      let keep = [];
+      while (threadCpuMs() < end) { keep.push({ a: new Array(50).fill(1) }); if (keep.length > 50000) keep = []; }
+      await sleep(20);
+    });
+    assert.throws(() => assertLoopFree(rubbish, 'rubbish', 100), /of CPU without a break/);
+  });
 });

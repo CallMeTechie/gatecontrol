@@ -19,13 +19,14 @@ async function pollPeerStatus() {
 
     const db = getDb();
     const byKey = new Map();
-    const find = db.prepare('SELECT id, name, public_key, transfer_rx, transfer_tx, latest_handshake FROM peers WHERE public_key = ?');
+    const find = db.prepare('SELECT id, name, public_key, transfer_rx, transfer_tx, latest_handshake, announce_by FROM peers WHERE public_key = ?');
     const update = db.prepare(`
       UPDATE peers
       SET transfer_rx = ?, transfer_tx = ?, latest_handshake = ?, updated_at = datetime('now')
       WHERE id = ?
     `);
     const changes = [];
+    const fresh = []; // devices with their first handshake whose person was not told yet
     // the counters of every peer in one transaction (one commit, not one per peer), only what changed
     db.transaction(() => {
       for (const wgPeer of status.peers) {
@@ -35,11 +36,14 @@ async function pollPeerStatus() {
         if (peer.transfer_rx !== wgPeer.transferRx || peer.transfer_tx !== wgPeer.transferTx || peer.latest_handshake !== wgPeer.latestHandshake) {
           update.run(wgPeer.transferRx, wgPeer.transferTx, wgPeer.latestHandshake, peer.id);
         }
+        if (peer.announce_by != null && wgPeer.latestHandshake > 0) fresh.push(peer.id);
         const wasOnline = previousState.get(wgPeer.publicKey);
         if (wasOnline !== undefined && wasOnline !== wgPeer.isOnline) changes.push({ peer, wgPeer });
         previousState.set(wgPeer.publicKey, wgPeer.isOnline);
       }
     })();
+
+    for (const id of fresh) require('./newDeviceNotice').arrived(id);
 
     // Detect state changes (activity log, notifications, live events) — after the commit
     for (const { peer, wgPeer } of changes) {

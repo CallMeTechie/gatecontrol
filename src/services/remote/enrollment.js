@@ -72,7 +72,7 @@ function create(plugin, a) {
   if (!actor || actor.enabled !== 1 || actor.role !== 'admin' || !require('../plugins/personContext').has(plugin.id, actorId)) {
     throw new EnrollmentError('forbidden', 'only an administrator, in a request of his to this plugin');
   }
-  const r = issue(plugin.id, { userId, name: o.name });
+  const r = issue(plugin.id, { userId, name: o.name, actorId });
   return { ticket: r.ticket, code: r.code, expiresAt: r.expiresAt, url: serverUrl() };
 }
 

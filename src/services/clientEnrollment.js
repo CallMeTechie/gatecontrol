@@ -121,6 +121,7 @@ function _bindingActive(tokenRow) {
  *                   (effective when machine binding is licensed + enabled)
  *   ticket   internal (gc.remote.enrollment): { id, pluginId } — the plugin follows the code by it;
  *            logSource then names the plugin in the activity log
+ *   actorId  who issues it; the owner themselves: an own device (services/newDeviceNotice.js)
  *   deviceRole  'household' (the TV pairing): the redeem mints a household device (services/household.js)
  * Returns { code, expiresAt, scopes, peerId, userId } — cleartext code once.
  */
@@ -164,11 +165,11 @@ function createCode({ peerId = null, userId, scopes, machineBinding = false,
   const codeExpiresAt = Date.now() + CODE_TTL_MS;
   db.prepare(`
     INSERT INTO client_enrollment_codes (code_hash, peer_id, user_id, scopes, machine_binding, expires_at,
-      token_name, token_expires_at, split_tunnel_override)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      token_name, token_expires_at, split_tunnel_override, issued_by)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(_hashCode(code), peer ? peer.id : null, ownerId, JSON.stringify(resolvedScopes),
     machineBinding ? 1 : 0, codeExpiresAt, tokenName, expiresAt || null,
-    splitTunnelOverride ? JSON.stringify(splitTunnelOverride) : null);
+    splitTunnelOverride ? JSON.stringify(splitTunnelOverride) : null, actorId || null);
   if (ticket) {
     db.prepare('UPDATE client_enrollment_codes SET ticket = ?, ticket_plugin = ? WHERE code_hash = ?').run(ticket.id, ticket.pluginId, _hashCode(code));
   }
@@ -194,7 +195,7 @@ function createCode({ peerId = null, userId, scopes, machineBinding = false,
  * Returns { code, expiresAt, scopes } — cleartext code once.
  */
 function createTokenCode({ name, scopes, userId = null, peerId = null, expiresAt = null,
-  machineBinding = false, splitTunnelOverride = null } = {}) {
+  machineBinding = false, splitTunnelOverride = null, actorId = null } = {}) {
   const db = getDb();
   if (!name || typeof name !== 'string' || !name.trim()) throw _error('name_required');
   if (name.trim().length > 100) throw _error('name_too_long');
@@ -217,12 +218,12 @@ function createTokenCode({ name, scopes, userId = null, peerId = null, expiresAt
   db.prepare(`
     INSERT INTO client_enrollment_codes
       (code_hash, kind, peer_id, user_id, scopes, machine_binding, expires_at,
-       token_name, token_expires_at, split_tunnel_override)
-    VALUES (?, 'token', ?, ?, ?, ?, ?, ?, ?, ?)
+       token_name, token_expires_at, split_tunnel_override, issued_by)
+    VALUES (?, 'token', ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(_hashCode(code), peerId != null ? Number(peerId) : null, ownerId,
     JSON.stringify(resolvedScopes), machineBinding ? 1 : 0, codeExpiresAt,
     name.trim(), expiresAt || null,
-    splitTunnelOverride ? JSON.stringify(splitTunnelOverride) : null);
+    splitTunnelOverride ? JSON.stringify(splitTunnelOverride) : null, actorId || null);
 
   try {
     activity.log('client_enrollment_created', `Setup code created for token "${name.trim()}"`,
@@ -354,6 +355,7 @@ async function redeemCode(rawCode, { hostname, platform, clientVersion, fingerpr
         userId: row.user_id,
         peerId: row.peer_id,
         splitTunnelOverride: row.split_tunnel_override || null,
+        issuedBy: row.issued_by,
       }, sourceIp);
       createdTokenId = created.token.id;
       db.prepare('UPDATE client_enrollment_codes SET token_id = ?, redeemed_peer_id = ?, redeemed_platform = ? WHERE code_hash = ?')
@@ -367,6 +369,7 @@ async function redeemCode(rawCode, { hostname, platform, clientVersion, fingerpr
           { source: 'api', severity: 'info', details: { tokenId: created.token.id, peerId: row.peer_id, platform, clientVersion } });
       } catch (err) { logger.warn({ err: err.message }, 'activity log write failed (client_enrollment_redeemed)'); }
       logger.info({ tokenId: created.token.id }, 'Token setup code redeemed');
+      if (boundPeer) require('./newDeviceNotice').arrived(boundPeer.id, { tokenId: created.token.id });
 
       return {
         kind: 'token',
@@ -391,6 +394,7 @@ async function redeemCode(rawCode, { hostname, platform, clientVersion, fingerpr
         description: _clientLabel(platform, clientVersion),
         tags: _isTv(platform) ? 'tv-client' : _isAndroid(platform) ? 'mobile-client' : 'desktop-client',
         userId: row.user_id,
+        actorId: row.issued_by,
       });
       createdPeerId = peer.id;
     }
@@ -405,6 +409,7 @@ async function redeemCode(rawCode, { hostname, platform, clientVersion, fingerpr
       userId: row.user_id,
       peerId: peer.id,
       splitTunnelOverride: row.split_tunnel_override || null,
+      issuedBy: row.issued_by,
     }, sourceIp);
     createdTokenId = created.token.id;
     db.prepare('UPDATE api_tokens SET enrolled = 1 WHERE id = ?').run(created.token.id);
@@ -447,6 +452,8 @@ async function redeemCode(rawCode, { hostname, platform, clientVersion, fingerpr
         { source: 'api', severity: 'info', details: { peerId: peer.id, tokenId: created.token.id, platform, clientVersion, newPeer: createdPeerId != null } });
     } catch (err) { logger.warn({ err: err.message }, 'activity log write failed (client_enrollment_redeemed)'); }
     logger.info({ peerId: peer.id, tokenId: created.token.id }, 'Client enrollment redeemed');
+    // the person hears that there is a device in their name now — not for one set up again
+    require('./newDeviceNotice').arrived(peer.id, { tokenId: created.token.id });
 
     return {
       kind: 'device',
@@ -491,6 +498,7 @@ module.exports = {
   defaultScopesFor,
   ENROLLABLE_SCOPES,
   DEFAULT_SCOPES,
+  TOKEN_NAME_PREFIX,
   CODE_TTL_MS,
   TICKET_KEEP_MS,
 };

@@ -233,7 +233,7 @@ function issueCode(user, { ip = null, method = 'password', directoryId = null, p
   const enrollment = require('./clientEnrollment');
   let result;
   try {
-    result = enrollment.createCode({ userId: fresh.id, scopes: [...enrollment.DEFAULT_SCOPES] });
+    result = enrollment.createCode({ userId: fresh.id, scopes: [...enrollment.DEFAULT_SCOPES], actorId: fresh.id });
   } catch (err) {
     if (err.code === 'user_disabled') throw coded('user_disabled');
     if (err.code === 'limit_reached') throw coded('limit_reached');

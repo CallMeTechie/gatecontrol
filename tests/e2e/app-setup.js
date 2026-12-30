@@ -21,6 +21,7 @@
 //   people     Mia (an adult) and Ben (a child of a family group), and GateControl has an https address
 //   rules      the home has times for everybody, or none any more
 //   childDevice  Ben has a VPN device
+//   device     { name, own } Mia gets a device: her own, or one an administrator set up → its token and address
 //   phone      an Android phone uses this code    connected   every device shook hands just now
 //   answer     how the plugin answers (its /assistant)    redeem   a computer uses this code and comes into the VPN
 
@@ -101,6 +102,15 @@ async function control(b) {
     dns.updateProfile(g, 'default', { schedules: b.rules ? [{ days: [1, 2, 3, 4, 5, 6, 7], from: '20:00', to: '07:00', block: 'all' }] : [] });
   }
   if (b.childDevice) db().prepare("INSERT INTO peers (name, public_key, allowed_ips, dns, enabled, peer_type, user_id) SELECT 'Bens-Tablet', 'k-ben', '10.8.0.77/32', '10.8.0.1', 1, 'regular', id FROM users WHERE username = 'ben'").run();
+  let device;
+  if (b.device) {
+    const ce = require('../../src/services/clientEnrollment');
+    const id = (u) => db().prepare(`SELECT id FROM users WHERE ${u ? 'username = ?' : "role = 'admin' AND ? IS NULL"} ORDER BY id LIMIT 1`).get(u).id;
+    db().prepare("UPDATE users SET language = 'de' WHERE username = 'mia'").run();
+    const { code } = ce.createCode({ userId: id('mia'), name: b.device.name, actorId: id(b.device.own ? 'mia' : null) });
+    const r = await ce.redeemCode(code, { hostname: b.device.name.replace(/\W+/g, '-'), platform: 'android', clientVersion: '3.0.0' }, '192.0.2.77');
+    device = { token: r.token, ip: db().prepare('SELECT allowed_ips FROM peers WHERE id = ?').get(r.peerId).allowed_ips.split('/')[0] };
+  }
   if (b.phone) await require('../../src/services/clientEnrollment').redeemCode(b.phone, { hostname: 'Pixel 9', platform: 'android', clientVersion: '3.0.0' }, '192.0.2.77');
   if (b.connected) db().prepare("UPDATE peers SET latest_handshake = ? WHERE peer_type <> 'gateway'").run(Math.floor(Date.now() / 1000) + 1);
   if (b.expire) db().prepare('UPDATE client_enrollment_codes SET expires_at = ? WHERE consumed_at IS NULL').run(Date.now() - 1);
@@ -112,7 +122,7 @@ async function control(b) {
   if (b.gatewayName) db().prepare("UPDATE peers SET name = ? WHERE peer_type = 'gateway'").run(b.gatewayName);
   if (b.issued) db().prepare("INSERT INTO tls_status (host, state) VALUES (?, 'issued') ON CONFLICT(host) DO UPDATE SET state = 'issued', last_error_code = NULL").run(b.issued);
   if (b.stopped !== undefined) require('../../src/services/assistant/plans/settings').setStopped(b.stopped ? { by: 'Alex Muster', at: Date.now() } : null);
-  return { access: db().prepare("SELECT COUNT(*) AS n FROM peers WHERE peer_type <> 'gateway' AND enabled = 1").get().n, wire: s.wire(), calls: s.calls.length, routes: db().prepare('SELECT domain, external_enabled, target_lan_host, target_lan_port FROM routes ORDER BY id').all(), plans: db().prepare('SELECT id, state FROM assistant_plans ORDER BY created_at, rowid').all() };
+  return { device, access: db().prepare("SELECT COUNT(*) AS n FROM peers WHERE peer_type <> 'gateway' AND enabled = 1").get().n, wire: s.wire(), calls: s.calls.length, routes: db().prepare('SELECT domain, external_enabled, target_lan_host, target_lan_port FROM routes ORDER BY id').all(), plans: db().prepare('SELECT id, state FROM assistant_plans ORDER BY created_at, rowid').all() };
 }
 
 const emit = http.Server.prototype.emit;

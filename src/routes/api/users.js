@@ -876,6 +876,7 @@ router.post('/:id/tokens', async (req, res) => {
       userId: id,
       peerId: peer_id || null,
       splitTunnelOverride: split_tunnel_override ? JSON.stringify(split_tunnel_override) : null,
+      issuedBy: req.session ? req.session.userId : null,
     }, req.ip);
 
     res.status(201).json({

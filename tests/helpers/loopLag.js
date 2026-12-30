@@ -23,6 +23,8 @@ const fs = require('node:fs');
 const assert = require('node:assert/strict');
 const { performance } = require('node:perf_hooks');
 const { Worker } = require('node:worker_threads');
+const v8 = require('node:v8');
+const vm = require('node:vm');
 
 const USER_HZ = 100; // the unit of utime/stime in /proc (USER_HZ, 100 on Linux)
 let procStat = process.platform === 'linux';
@@ -116,6 +118,22 @@ function runQueueWaitMs() {
   return null;
 }
 
+let gc;
+/**
+ * One full garbage collection now. V8 does one when the process has made enough rubbish since the last, whoever made it:
+ * after a hundred tests in the same file one costs 50 to 130 ms of CPU, with what it cleans up afterwards, and may fall into
+ * the measurement by chance (CI, 30. 12., Node 24 with coverage: 107 and 130 ms where it is 20 to 40 otherwise). After this
+ * one the count starts again, so one inside the measurement is due to what is measured, and counts.
+ */
+async function collect() {
+  if (gc === undefined) {
+    try { v8.setFlagsFromString('--expose-gc'); gc = vm.runInNewContext('gc'); } catch { gc = null; }
+  }
+  if (!gc) return;
+  gc();
+  await new Promise((resolve) => { setTimeout(resolve, 10); }); // its finalizers run in a task of their own
+}
+
 /**
  * While `fn` runs, a timer every `everyMs` looks at the gap since its last run:
  * → { worst: longest pause (wall clock, ms), own: longest pause less what the
@@ -125,6 +143,7 @@ function runQueueWaitMs() {
  */
 async function maxLag(fn, { everyMs = 5 } = {}) {
   const ref = await startReference();
+  await collect();
   let worst = 0;
   let own = 0;
   let cpu = 0;

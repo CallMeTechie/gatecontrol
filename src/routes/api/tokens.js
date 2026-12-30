@@ -70,6 +70,7 @@ router.post('/', requireFeature('api_tokens'), async (req, res) => {
       expiresAt: expires_at || null,
       machineBindingEnabled: machine_binding_enabled || false,
       splitTunnelOverride: split_tunnel_override ? JSON.stringify(split_tunnel_override) : null,
+      issuedBy: req.session ? req.session.userId : null,
     }, req.ip);
 
     res.status(201).json({
