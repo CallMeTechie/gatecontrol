@@ -52,7 +52,7 @@ const ERROR_STATUS = {
  * kind 'token' — the token wizard. Same fields as POST /users/:id/tokens,
  * but the token is minted on redeem instead of being shown here.
  */
-function createTokenCodeFromBody(body) {
+function createTokenCodeFromBody(body, actorId) {
   return enrollment.createTokenCode({
     name: body.name,
     scopes: body.scopes,
@@ -61,6 +61,7 @@ function createTokenCodeFromBody(body) {
     expiresAt: body.expires_at || null,
     machineBinding: !!body.machine_binding_enabled,
     splitTunnelOverride: body.split_tunnel_override || null,
+    actorId,
   });
 }
 
@@ -85,7 +86,7 @@ router.post('/', async (req, res) => {
       }
       // a code for a token with full access (routes/api/tokens.js)
       if (tokens.isFullAccess(body.scopes) && !(await confirmIdentity(req, res, { level: 'admin' }))) return undefined;
-      result = createTokenCodeFromBody(body);
+      result = createTokenCodeFromBody(body, req.session.userId);
     } else {
       const { peerId, userId, scopes, machineBinding } = body;
       if (body.split_tunnel_override) {
@@ -100,6 +101,7 @@ router.post('/', async (req, res) => {
         name: typeof body.name === 'string' ? body.name : null,
         expiresAt: body.expires_at || null,
         splitTunnelOverride: body.split_tunnel_override || null,
+        actorId: req.session.userId,
       });
     }
     const url = publicServerUrl(req);

@@ -2,7 +2,7 @@
 
 Dateibereich zu den SSH-Geräten von „Fernzugriff“ und zu den Gateways mit Fernwartung: ansehen, hoch- und
 herunterladen, neuer Ordner, umbenennen, Papierkorb. Dieses Dokument hält fest, was gelten muss, und wächst mit den
-Teilen. **Stand: SFTP-Client und Öffnen des Kanals, noch ohne Aufrufer.** Für niemanden sichtbar oder erreichbar.
+Teilen. **Stand: SFTP-Client, Öffnen des Kanals und Dateivorgänge, noch ohne Aufrufer.** Für niemanden sichtbar oder erreichbar.
 
 ## Bausteine
 
@@ -11,7 +11,9 @@ Teilen. **Stand: SFTP-Client und Öffnen des Kanals, noch ohne Aufrufer.** Für 
 | `src/services/remote/files/sftp.js` | SFTP Version 3 auf einem beliebigen Kanal | da |
 | `src/services/remote/files/open.js` | Öffnen des Kanals: Subsystem `sftp`, als Administrator über `sudo` | da |
 | `src/services/remote/files/tries.js` | Versuche mit dem sudo-Passwort begrenzen | da |
-| Dateivorgänge, Papierkorb, Übertragung in Stücken | | folgt |
+| `src/services/remote/files/paths.js`, `folder.js` | Pfade und Namen prüfen, Ordner lesen, anlegen, umbenennen | da |
+| `src/services/remote/files/trash.js` | Papierkorb, endgültig löschen | da |
+| `src/services/remote/files/transfer.js` | Hochladen in Stücken, Herunterladen | da |
 | Ticketart `files`, Webseite, Protokoll | nach dem Umbau von `sessions.js` („Zugang entzogen beendet Sitzungen“) | folgt |
 | Recht, Hauptschalter, Knöpfe | Plugin „Fernzugriff“ | folgt |
 | Gateways | Kern-Weg `gatewaySsh/access.js` | folgt |
@@ -105,22 +107,87 @@ Leitung schützt SSH.
 `openPlain(client)` nimmt das Subsystem. Stört eine Begrüßung in einer Startdatei des Kontos, wird es einmal über einen
 Befehl mit Marke wiederholt. Ist SFTP am Gerät abgeschaltet (`no_sftp`), bleibt es dabei: kein anderer Weg hinein.
 
-`openRoot(client, { password })` startet `sudo -k -S -p <Marke> -- /bin/sh -c '…'`:
+`openRoot(client, { password })` startet `env LC_ALL=C SUDO_PROMPT=<Marke> sudo -k -S -- /bin/sh -c '…'`, ohne Passwort
+`sudo -k -n -- …`:
 
 - Der Befehl ist fester Text plus eine Zufallsmarke. Nichts von einer Person oder einem Gerät steht darin.
-- Das Passwort geht erst über den Kanal, wenn sudo mit genau dieser Marke fragt. Fragt sudo nicht, wird es nie gesendet
-  und kann nicht im SFTP-Strom landen.
-- Eine zweite Frage beendet den Versuch. Mit „try again“ davor war das Passwort falsch, sonst will sudo etwas Weiteres
-  (zusätzlicher Code, nicht unterstützt).
+- **Die Marke steht im Befehl nie so, wie sudo sie ausgibt** (`%%` statt `%`). Zeigt ein Gerät den Befehl auf der
+  Fehlerausgabe (`set -x`, ein protokollierender `ForceCommand`), ist das keine Frage. Die Schreibweise des Befehls gilt nur in
+  der Form `[sudo: <Marke>] …Password:`, so fragt sudo-rs bis 0.2.8.
+- **`SUDO_PROMPT`, nicht `-p`:** Mit `-p` setzt das klassische sudo die Marke an die Stelle **jeder** Frage, auch der nach einem
+  Code. Das Passwort ginge dann auf eine Code-Frage hinaus.
+- Das Passwort geht erst über den Kanal, wenn sudo mit genau dieser Marke fragt und dahinter nichts mehr kommt, bei
+  sudo-rs nur `] …Password:`. Fragt sudo nicht, wird es nie gesendet und kann nicht im SFTP-Strom landen.
+- Eine zweite Frage beendet den Versuch: nach einem Passwort heißt „falsch“, nach etwas anderem `second_factor`. Auch
+  eine Frage ohne unsere Marke (eine Zeile ohne Ende, dann 4 Sekunden Ruhe) ist `second_factor`.
+- Ohne Passwort fragt sudo gar nicht erst (`-n`). Eine Frage, die abgebrochen wird, startet auf dem Gerät eine Anmeldung und
+  kann dort als Fehlversuch zählen.
 - `-k`: Es wird keine gemerkte sudo-Anmeldung benutzt oder hinterlassen.
 - Den Pfad des `sftp-server` sucht das Skript in einer festen Liste (`SERVER_PATHS`).
-- Der Text von sudo verlässt die Funktion nicht, nach außen geht nur ein Code (Liste im Kopf von `openRoot`).
+- Der Text von sudo verlässt die Funktion nicht, nach außen geht nur ein Code (Liste im Kopf von `openRoot`). Was nicht
+  verstanden wird, endet als `sudo_failed`.
+- **`err.sent`**: Das Passwort war schon geschrieben, als es scheiterte. Dann kann das Gerät gezählt haben.
 
-`tries.js`: zwei falsche Passwörter je Person und Gerät, dann 15 Minuten Pause. Viele Systeme sperren nach dreien das ganze
-Konto. Der Aufrufer nimmt mit `take()` einen Versuch, meldet `right()` oder gibt ihn mit `giveBack()` zurück.
+**Zwei sudo, gemessen** (1.9.15; sudo-rs 0.2.2, 0.2.8, 0.2.13, 0.2.16; Ubuntu nimmt seit 25.10 sudo-rs):
+
+| | sudo | sudo-rs |
+|---|---|---|
+| Frage mit `SUDO_PROMPT` | nur die Marke, nur anstelle von „Password:“ | `[sudo: Marke] Password: `, vor jeder verdeckten Frage, auch vor der nach einem Code |
+| Frage mit `-p` | nur die Marke, anstelle **jeder** Frage | wie oben |
+| `%%` | `%` | `%`, mit `SUDO_PROMPT` erst nach 0.2.8 |
+| Konto darf nicht, oder nur einzelne Befehle | fragt erst, dann zwei verschiedene Sätze | fragt nicht, ein Satz für beides (→ `no_sudo`) |
+| falsches Passwort | fragt noch einmal | fragt noch einmal, oder endet mit „PAM error“ |
+| `-n` | keine Anmeldung | bis 0.2.8 zählt sie als Fehlversuch |
+| `requiretty`, `insults` | ja | unbekannt |
+
+sudo-rs 0.2.2 fragt mit eigenem Text und endet als `sudo_failed`, ohne dass etwas gesendet wird. **Grenze:** Steht in den sudoers
+`passprompt_override`, setzt auch das klassische sudo die Marke vor jede Frage. Das ist nicht zu unterscheiden, das Passwort
+geht dann auch auf eine Code-Frage hinaus.
+
+**Ein falsches Passwort zählt am Gerät doppelt.** sudo fragt danach noch einmal, und auch die abgebrochene zweite Frage ist
+für `pam_faillock` ein Fehlversuch (gemessen, mit offener wie mit geschlossener Eingabe). Das lässt sich ohne Rechte auf dem
+Gerät nicht verhindern. Bei einer Sperre nach dreien sperrt also der zweite falsche Versuch das Konto. Deshalb muss die Seite
+nach dem ersten davor warnen. Ein gesperrtes Konto meldet sich meist nicht als solches, sondern wie ein falsches Passwort.
+Erkennbar ist es nur, wenn das Gerät es schreibt oder ablehnt, ohne zu fragen (`account_locked`).
+
+`tries.js`: zwei falsche Passwörter, dann 15 Minuten Pause, je Person und Gerät und zusätzlich je Konto auf dem Gerät, egal wer es
+versucht (`account`: Host-Schlüssel und Benutzername). Der Aufrufer nimmt mit `take()` einen Versuch und meldet `right()`.
+**`giveBack()` nur, wenn `err.sent` fehlt.** Ist die Liste voll, wird abgelehnt, nie jemand vergessen.
+
+**Pflichten des Aufrufers:**
+
+1. Nach `password_needed` die Person fragen und nicht noch einmal ohne Passwort versuchen: sudo-rs bis 0.2.8 zählt schon das
+   als Fehlversuch.
+2. **Vor** `take()` prüfen, dass es das Ziel gibt und die Person es darf. Sonst füllt jemand die Liste mit erfundenen Zielen.
+3. Nach dem ersten falschen Passwort davor warnen, dass das Gerät das Konto beim nächsten sperren kann.
 
 **Grenze:** Wer das Konto auf dem Gerät schon beherrscht, kann dort ein falsches `sudo` unterschieben und das Passwort
 mitlesen. Das gilt im Terminal genauso.
+
+## Papierkorb (`trash.js`)
+
+Auf dem Gerät, in der Form von freedesktop.org: `~/.local/share/Trash`, auf anderen Dateisystemen `.Trash-<uid>` an
+deren Wurzel. Löschen ist ein Umbenennen, Besitzer und Rechte bleiben. Geht das nicht (`no_trash`), fragt die Seite, ob
+endgültig gelöscht werden soll.
+
+- Ein Papierkorb wird nur benutzt, wenn er wirklich dem Konto gehört und für alle anderen geschlossen ist. Sonst könnte
+  jemand `/tmp/.Trash-0` vorbereiten und root eine Datei an einen Ort seiner Wahl „zurückholen“ lassen.
+- Als root wird endgültig nur über den Papierkorb gelöscht. Jeder Ordner darin wird erst übernommen (root, 0700), dann
+  betreten. Ein neuer Ordner für jemand anderen entsteht im Papierkorb und wird fertig an seinen Platz geschoben.
+- Nach 30 Tagen verschwinden nur Einträge, die GateControl selbst hineingelegt hat, und nur beim Öffnen von „Dateien“.
+- `/` geht nie. Systemordner (`paths.js SYSTEM`) nur einzeln und mit eingetipptem Namen.
+
+## Übertragung (`transfer.js`)
+
+- Hochladen in Stücken, der Reihe nach, in eine eigene Datei `.gc-<id>.part` (0600) neben dem Ziel. Erst wenn
+  jedes Byte da ist, bekommt sie Rechte und Namen. Ein abgerissenes Stück wird ganz wiederholt, auch auf einer neuen
+  Verbindung. Reste verschwinden nach einem Tag, wenn der Ordner geöffnet wird.
+- Ein vorhandener Name wird nie still überschrieben: fragen, „Name (2)“ oder ersetzen (die alte Datei in den Papierkorb).
+- Höchstens 10 GiB je Datei, und auf dem Gerät bleiben 16 MiB frei.
+
+**Grenze:** SFTP kennt nur Pfade. Wem ein Ordner gehört, der kann ihn zwischen zwei Anfragen gegen einen Link tauschen. Eine Datei,
+die root dort hochlädt, kann dann mit ihrem Inhalt und Besitzer an anderer Stelle landen. Beim endgültigen Löschen und beim
+Weitergeben neuer Ordner verhindert das der geschlossene Papierkorb.
 
 ## Tests
 
@@ -129,4 +196,8 @@ ssh2-Verbindung, dazu mit einem Gegenüber, das lügt, und mit zufällig beschä
 lokal wird ohne ihn übersprungen; `GC_TEST_SFTP_SERVER` nennt einen anderen Pfad.
 
 `tests/remote_files_open.test.js` prüft das Öffnen mit einem Skript, das sudo spielt. `tests/remote_files_sudo_live.test.js`
-nimmt das echte sudo mit eigenen Testkonten (`GC_TEST_SUDO=required`, nur als root, eigener CI-Schritt).
+nimmt beide echten sudo mit eigenen Testkonten (`GC_TEST_SUDO=classic,rs`, nur als root, eigener CI-Schritt; fehlt eines von beiden, ist er rot).
+
+`tests/remote_files_ops.test.js` arbeitet in einem Temp-Ordner. **Kein Test schickt eine Lösch- oder Umbenenn-Anfrage für einen
+echten Systemordner:** Der `sftp-server` läuft mit den Rechten dessen, der die Tests startet. Dafür gibt es ein Gerät, das nur im
+Speicher existiert (`tests/helpers/fakeDevice.js`).

@@ -151,6 +151,10 @@ CREATE TABLE IF NOT EXISTS notify_device_prefs (   -- vom Gerät gemeldet
 * System-Themen: `security`, `devices`, `services`, `system`, `admin_notice`.
   `security` und `system` (Neustart, Backups, Updates, Ressourcen) sind nur für
   Admins; `admin_notice` (manuelle Nachrichten, Tests) ist immer an.
+  `admin_notice` trägt auch die Mitteilung an eine Person über ein neues Gerät auf
+  ihren Namen (`device_new_owner`, `services/newDeviceNotice.js`): genau einmal je
+  Gerät (`peers.announce_by`), nie an das neue Gerät selbst. Im Portal steht sie
+  auch ohne ein Gerät: eine Zustellung mit `token_id` 0 und `via` `portal`.
   Zuordnung der `CATALOGUE`-Gruppen: security → `security`, peers → `devices`,
   routes → `services`, system → `system`.
   Später dazugekommen: `network` (Heimnetz, nur Admins), `alarm` (Hausalarm) und

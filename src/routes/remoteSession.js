@@ -118,6 +118,7 @@ async function recording(req, res) {
   if (c.size) res.set('Content-Length', String(c.size));
   try {
     for await (const chunk of c.chunks()) {
+      if (t.ended) return res.destroy(); // the access was withdrawn while it plays
       if (!res.write(chunk)) await new Promise((r) => res.once('drain', r));
       if (res.destroyed) return undefined;
     }
@@ -157,7 +158,7 @@ async function confirm(req, res) {
   if (!t) return res.status(404).json({ ok: false, error: 'not_found' });
   const b = req.body && typeof req.body === 'object' ? req.body : {};
   try {
-    const r = await require('../services/gatewaySsh/access').confirmTicket(t, { passkey: b.passkey, code: b.code, password: b.password, record: b.record }, { ip: req.ip });
+    const r = await require('../services/gatewaySsh/access').confirmTicket(t, { passkey: b.passkey, code: b.code, password: b.password, record: b.record }, { ip: req.ip, sid: req.sessionID });
     return res.json({ ok: true, record: r.record });
   } catch (err) {
     const code = (err && err.code) || 'failed';

@@ -804,7 +804,7 @@ function makeRemote() {
   /** listener.remove(key) → { removed } — a shared route (of an old RDP route) stays */
   listener.remove = (key) => hostCall('remote.listener.remove', { key }, 60000);
   return Object.freeze({
-    version: 12, // 12: enrollment.installer; 11: the GateControl SSH key (gc:server, coreKey.*), gatewaySsh.*, no-user-rc (src/services/remote/index.js)
+    version: 14, // 14: gatewaySsh.end; 13: end({ user, target, reason }); 12: enrollment.installer; 11: the GateControl SSH key (gc:server, coreKey.*), gatewaySsh.*, no-user-rc (src/services/remote/index.js)
     /** session({ user, target, protocol: rdp|vnc|ssh|telnet, engine?: guac|term, mode?: view|control, record?, credential?, options?: { …, tmux? }, ttlS? }) → { ref, url, expiresAt, mode, protocol, engine, record, from } */
     session: (opts) => hostCall('remote.session', o(opts), 30000),
     /** screen({ viewer, sender: { user, device }, target: { id, name? }, mode?: 'view'|'control' (control: version 5), ttlS? }) → { ref, url, expiresAt, senderRef, senderExpiresAt, mode, protocol: 'screen', engine: 'screen', record } (version 4) */
@@ -873,6 +873,8 @@ function makeRemote() {
       list: () => hostCall('remote.gatewaySsh.list', {}),
       /** open({ peerId, user, record? }) → { ref, url, expiresAt, record, recordAvailable, confirm: 'page' } — a ticket of the core: GC.openSession(ref) asks for the confirmation */
       open: (opts) => hostCall('remote.gatewaySsh.open', o(opts), 30000),
+      /** end({ ref, reason? }) → { ended, tickets } — a terminal opened with open() of this plugin; reason ended_by_plugin | access_revoked | device_blocked (version 14) */
+      end: (opts) => hostCall('remote.gatewaySsh.end', o(opts)),
     }),
     enrollment: Object.freeze({
       /** create({ actorId, userId?, name? }) → { ticket, code, expiresAt, url } — a device code for the Linux agent, only for an administrator in a request (version 9) */

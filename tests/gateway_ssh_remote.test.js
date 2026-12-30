@@ -196,8 +196,8 @@ after(async () => {
 beforeEach(() => keySetup._resetForTest());
 
 describe('version 11 and the switches', () => {
-  it('gc.remote.version is 12; „Auch im Fernzugriff verwenden“ on by default, sharing off', async () => {
-    assert.equal((await pget('/has')).version, 12);
+  it('gc.remote.version is 14; „Auch im Fernzugriff verwenden“ on by default, sharing off', async () => {
+    assert.equal((await pget('/has')).version, 14);
     const v = (await api('get', '/gateway-ssh').expect(200)).body.ssh;
     assert.deepEqual([v.enabled, v.remote, v.share], [true, true, false]);
     assert.ok(v.usage && Array.isArray(v.usage.devices));

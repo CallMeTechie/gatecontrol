@@ -36,7 +36,8 @@ class Upload {
     if (old && (!replace || old.type !== 'file')) throw new SftpError('exists');
     const v = await sftp.space(folder);
     if (v && v.free - RESERVE < size) throw new SftpError('no_space');
-    u.part = paths.join(folder, `.gc-${crypto.randomBytes(12).toString('hex')}.part`);
+    u.id = crypto.randomBytes(12).toString('hex');
+    u.part = paths.join(folder, `.gc-${u.id}.part`);
     u.handle = await sftp.openFile(u.part, 'create', 0o600);
     return u;
   }

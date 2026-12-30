@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.372.1] — 2026-12-30
+
+### Fixes
+- offene Fernzugriff-Sitzungen enden, wenn der Zugang entzogen wird (#701)
+
+---
+
+## [1.372.0] — 2026-12-30
+
+### Features
+- Mitteilung an die Person, wenn ein Gerät auf ihren Namen dazukommt (#699)
+
+---
+
 ## [1.371.0] — 2026-12-30
 
 ### Features

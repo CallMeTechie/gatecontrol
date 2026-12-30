@@ -100,8 +100,13 @@ jobs:
 
       # „Als Administrator“ of the file area against the real sudo: the test makes
       # its own accounts and removes them. In `npm test` above it is skipped.
+      # Both kinds must be there: the one of sudo.ws and sudo-rs (usual since
+      # Ubuntu 25.10, where the other one is called sudo.ws).
       - name: File area through the real sudo
-        run: sudo env "PATH=$PATH" GC_TEST_SUDO=required GC_TEST_SFTP=required node --test --test-force-exit tests/remote_files_sudo_live.test.js
+        run: |
+          dpkg-query -W sudo sudo-rs || sudo apt-get install -y -q --no-install-recommends sudo sudo-rs
+          ls -l /usr/bin/sudo* /usr/sbin/visudo* /usr/lib/cargo/bin/ || true
+          sudo env "PATH=$PATH" GC_TEST_SUDO=classic,rs GC_TEST_SFTP=required node --test --test-force-exit tests/remote_files_sudo_live.test.js
 
       # Only lcov.info of one Node version: the whole coverage/ folder holds
       # c8's raw V8 data (~100 MB per run) and filled the Actions storage.
@@ -339,7 +344,7 @@ jobs:
       - name: Browser scenarios
         env:
           NODE_PATH: /tmp/pw/node_modules
-        run: node tests/e2e/run.js ${{ github.event_name == 'workflow_dispatch' && inputs.browser_scenarios || 'login zones security passkey dashboard settings users portal portalplaces portalstart pluginviewport plugindialog notifications support storage storagegone logs securitysettings virenscan gatewaywizard gatewayedge gatewaynet gatewayhome gatewaypools gatewayprint gatewayradio gatewayradiodiag gatewayai gatewaycameras gatewaylocations gatewaydhcp gatewaydhcpha gatewayhouse gatewayhouselb gatewayssh terminalcopy gatewaydocs pluginhandbook pluginupdates peers vpnnames vpncert routetargets plugintargets assistant assistantplans assistantwatch assistantsetup assistantpublish assistantphone childnotice' }}
+        run: node tests/e2e/run.js ${{ github.event_name == 'workflow_dispatch' && inputs.browser_scenarios || 'login zones security passkey dashboard settings users portal portalplaces portalstart pluginviewport plugindialog notifications support storage storagegone logs securitysettings virenscan gatewaywizard gatewayedge gatewaynet gatewayhome gatewaypools gatewayprint gatewayradio gatewayradiodiag gatewayai gatewaycameras gatewaylocations gatewaydhcp gatewaydhcpha gatewayhouse gatewayhouselb gatewayssh terminalcopy gatewaydocs pluginhandbook pluginupdates peers vpnnames vpncert routetargets plugintargets assistant assistantplans assistantwatch assistantsetup assistantpublish assistantphone childnotice newdevice' }}
 
       - name: App log
         if: failure()

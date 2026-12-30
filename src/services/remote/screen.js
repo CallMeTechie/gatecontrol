@@ -683,10 +683,19 @@ function run(ws, ticket, entry, { clientIp = null } = {}) {
   });
 }
 
-/** gc.remote.end / the plugin stopped: the relay of a ticket ends now. */
+/** gc.remote.end / the plugin stopped / access withdrawn: the relay of a ticket ends now → was there one? */
 function endRef(ref, reason = 'ended_by_plugin') {
   const r = relays.get(ref);
-  if (r) endRelay(r, reason);
+  if (!r || r.ended) return false;
+  endRelay(r, reason);
+  return true;
+}
+
+/** Relays whose ticket is gone (known(ref) is false) end → how many. */
+function endOrphans(known, reason) {
+  let n = 0;
+  for (const ref of [...relays.keys()]) if (!known(ref) && endRef(ref, reason)) n++;
+  return n;
 }
 
 /** Running relays (diagnostics, tests). */
@@ -700,7 +709,7 @@ function _resetForTest() {
 }
 
 module.exports = {
-  PROTOCOL, WS_PATH, HEADER, MAX_FRAME, LIMITS, ScreenError, mintToken, takeToken, tokenOfProtocols, parseHeader, header, admit, run, endRef, count, cleanInput,
+  PROTOCOL, WS_PATH, HEADER, MAX_FRAME, LIMITS, ScreenError, mintToken, takeToken, tokenOfProtocols, parseHeader, header, admit, run, endRef, endOrphans, count, cleanInput,
   cleanDisplays,
   _resetForTest,
 };
