@@ -85,7 +85,8 @@ und nur mit einem Faktor, der schon zählt.
 | `personal` | Persönliche Inhalte: E-Mails, Chats, Tresor, Standorte, Kamerabilder | fragen, aus | **aus** |
 
 „Allein“ bei `devices`, `home` und `plugins` gilt **nur** für Funktionen, die das Verzeichnis ausdrücklich gelockert hat (siehe „Stufe einer Funktion“). Einschalten braucht eine Bestätigung und zeigt vorher, was das heißt.
-Die Bremse zählt auch hier (siehe „Bremse“). Für `outward` gibt es kein „allein“: Öffentliches wird am Handy bestätigt, ohne Rückfrage geht es nur im Vollzugriff auf Zeit.
+Die Bremse zählt auch hier (siehe „Bremse“). **Entschieden vom Nutzer:** Für `outward` gibt es kein „allein“, die Oberfläche bietet dort nur „Fragen“ und „Aus“ an (anders als im Entwurf). Öffentliches wird immer am Handy bestätigt,
+ohne Rückfrage geht es nur im Vollzugriff auf Zeit.
 
 Ein Zugang ist **unwirksam**, sobald eines davon nicht stimmt: eingeschaltet, kein Not-Aus, Person aktiv und Administrator, Rechner und sein Gerätetoken vorhanden, Lizenzmerkmal da.
 Geprüft wird je Aufruf und vor jedem Schritt. Nach dem Einspielen einer Sicherung sind alle Zugänge aus, offene Anfragen verworfen und jeder Vollzugriff beendet.
