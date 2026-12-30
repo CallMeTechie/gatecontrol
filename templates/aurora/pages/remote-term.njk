@@ -144,7 +144,7 @@
 {% if term.gateway and term.gateway.confirm %}<script src="/js/webauthn.js?v={{ appVersion }}"></script>{% endif %}
 
 {# JSON island 1: the ticket (only its exact shape is used), CSRF, mode, recording, tmux name — no secret #}
-<script type="application/json" id="rterm-cfg" nonce="{{ cspNonce }}">{{ { ref: remoteRef, csrf: csrfToken, mode: term.mode, record: term.record, tmux: term.tmux, back: 'gateways' if (term.gateway and not term.gateway.via) else 'portal', confirm: (true if (term.gateway and term.gateway.confirm) else false) } | dump | safe }}</script>
+<script type="application/json" id="rterm-cfg" nonce="{{ cspNonce }}">{{ { ref: remoteRef, csrf: csrfToken, mode: term.mode, record: term.record, tmux: term.tmux, back: 'gateways' if (term.gateway and not term.gateway.via) else 'portal', confirm: (true if (term.gateway and term.gateway.confirm) else false) } | json }}</script>
 {# JSON island 2: texts #}
 <script type="application/json" id="rterm-i18n" nonce="{{ cspNonce }}">{{ {
   connecting: t('rdp.session.status.connecting'), connected: t('rdp.session.status.connected'), reconnecting: t('rdp.session.status.reconnecting'),
@@ -175,7 +175,7 @@
   'remote.term.err.failed': t('remote.term.err.failed'),
   'remote.term.err.core_key_off': t('remote.term.err.core_key_off'), 'remote.term.err.core_key_not_installed': t('remote.term.err.core_key_not_installed'),
   'remote.term.err.core_key_host_unpinned': t('remote.term.err.core_key_host_unpinned'), 'remote.term.err.core_key_gateway': t('remote.term.err.core_key_gateway')
-} | dump | safe }}</script>
+} | json }}</script>
 {# Fernwartung per SSH of a gateway: the texts of the core (no plugin to point at) replace those of the plugin #}
 {% if term.gateway %}<script type="application/json" id="rterm-i18n-gw" nonce="{{ cspNonce }}">{{ {
   'remote.term.err.host_key_mismatch': t('remote.term.gw_err.host_key_mismatch'), 'remote.term.err.host_key_unpinned': t('remote.term.gw_err.host_key_unpinned'),
@@ -197,12 +197,12 @@
   'confirm_err.passkey_unsupported': t('remote.term.gw_confirm_err.passkey_unsupported'), 'confirm_err.rate_limited': t('remote.term.gw_confirm_err.reauth_locked'),
   confirm_generic: t('remote.term.gw_confirm_err.generic'), 'remote.term.err.reauth_required': t('remote.term.gw_confirm_err.reauth_expired'),
   'remote.term.err.forbidden': t('remote.term.gw_confirm_err.forbidden')
-} | dump | safe }}</script>{% endif %}
+} | json }}</script>{% endif %}
 <script src="/js/remote-term-copy.js?v={{ appVersion }}"></script>
 <script src="/js/remote-term.js?v={{ appVersion }}"></script>
 {% if term.files %}{# The file area beside the terminal: { base } of routes/remoteFiles.js #}
 {% include "aurora/partials/remote-files-texts.njk" %}
-<script type="application/json" id="rf-cfg" nonce="{{ cspNonce }}">{{ { base: term.files.base, csrf: csrfToken, lang: language, title: term.target } | dump | safe }}</script>
+<script type="application/json" id="rf-cfg" nonce="{{ cspNonce }}">{{ { base: term.files.base, csrf: csrfToken, lang: language, title: term.target } | json }}</script>
 <script src="/js/remote-files-kit.js?v={{ appVersion }}"></script>
 <script src="/js/remote-files.js?v={{ appVersion }}"></script>
 <script src="/js/remote-files-page.js?v={{ appVersion }}"></script>{% endif %}
