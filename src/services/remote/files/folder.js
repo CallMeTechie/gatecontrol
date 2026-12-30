@@ -3,7 +3,9 @@
 // Folders of the file area (docs/feature-ssh-files.md): the list a person sees, new folder, rename.
 
 const paths = require('./paths');
-const { PART_RE, PART_AGE_MS } = require('./transfer');
+const parts = require('./parts');
+const mounts = require('./mounts');
+const { move, free } = require('./move');
 const { SftpError } = require('./sftp');
 
 const LINKS_MAX = 500; // links whose target is looked at
@@ -19,8 +21,8 @@ async function read(sftp, dir, { now = Date.now() } = {}) {
   const out = [];
   const links = [];
   for (const e of entries) {
-    if (e.utf8 && PART_RE.test(e.name)) {
-      if (e.attrs.type === 'file' && e.attrs.mtime != null && now - e.attrs.mtime * 1000 > PART_AGE_MS) sftp.unlink(paths.join(path, e.raw)).catch(() => {});
+    if (parts.isPart(e)) {
+      if (parts.stale(e, now)) sftp.unlink(paths.join(path, e.raw)).catch(() => {});
       continue;
     }
     const a = e.attrs;
@@ -46,21 +48,16 @@ async function create(sftp, dir, name, { owner = null, trash = null } = {}) {
   return p;
 }
 
-/** Another name in the same folder → the new path. */
-async function rename(sftp, path, name) {
+/** Another name in the same folder → the new path. `system`, `also`: as in trash.js. */
+async function rename(sftp, path, name, { system = false, also = [] } = {}) {
   const from = await paths.real(sftp, path);
-  if (paths.danger(from)) throw new SftpError('system');
+  const danger = mounts.danger(await mounts.read(sftp), from, also);
+  if (danger === 'root' || (danger && !system)) throw new SftpError('system');
   await sftp.lstat(from);
   const to = paths.join(paths.split(from).dir, name);
   if (to.equals(from)) return from;
-  await free(sftp, to);
-  await sftp.rename(from, to);
+  await move(sftp, from, to);
   return to;
-}
-
-async function free(sftp, p) {
-  try { await sftp.lstat(p); } catch (e) { if (e.code === 'not_found') return; throw e; }
-  throw new SftpError('exists');
 }
 
 module.exports = { read, create, rename };

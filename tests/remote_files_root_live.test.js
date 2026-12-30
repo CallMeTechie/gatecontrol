@@ -1,0 +1,165 @@
+'use strict';
+
+// The file area as root (docs/feature-ssh-files.md) with real drives, bind mounts and folders of other accounts: only as
+// root, in a step of its own in the CI (GC_TEST_FILES_ROOT=required). The sftp-server gets a mount namespace of its own;
+// everything lies in one temporary folder, nothing here names a folder of the system.
+
+const { describe, it, before, beforeEach, afterEach } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawn } = require('node:child_process');
+const { Duplex } = require('node:stream');
+const real = require('./helpers/sftpServer');
+const { Sftp } = require('../src/services/remote/files/sftp');
+const paths = require('../src/services/remote/files/paths');
+const folder = require('../src/services/remote/files/folder');
+const { Trash } = require('../src/services/remote/files/trash');
+const { Upload } = require('../src/services/remote/files/transfer');
+
+const required = process.env.GC_TEST_FILES_ROOT === 'required';
+const code = (c) => (e) => e.code === c;
+const SOMEBODY = 1000;
+
+describe('the file area as root', { skip: required ? false : 'GC_TEST_FILES_ROOT=required, as root' }, () => {
+  let dir;
+  let s;
+  let child;
+  let trash;
+  const p = (...a) => path.join(dir, ...a);
+  const write = async (file, text = 'x') => { const h = await s.openFile(file, 'create', 0o644); await s.write(h, 0, Buffer.from(text)); await s.closeHandle(h); };
+  const names = async (d) => (await s.list(d)).entries.map((e) => e.name).sort();
+
+  // the mounts exist for the sftp-server only and are gone with it
+  async function open(mount = '') {
+    child = spawn('unshare', ['-m', '--propagation', 'private', 'sh', '-ec', `cd "$1"; ${mount}\nexec "$2"`, 'sh', dir, real.bin], { stdio: ['pipe', 'pipe', 'inherit'] });
+    child.stdin.on('error', () => {});
+    const stream = Duplex.from({ writable: child.stdin, readable: child.stdout });
+    stream.on('error', () => {});
+    s = await Sftp.open(stream);
+    trash = new Trash(s, { home: p('root'), root: true });
+  }
+
+  before(() => { assert.equal(process.getuid(), 0, 'as root'); assert.ok(real.bin, 'sftp-server'); });
+  beforeEach(() => {
+    dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gc-files-root-')));
+    fs.chmodSync(dir, 0o755);
+    for (const d of ['root', 'demo', 'drive', 'source', 'system']) fs.mkdirSync(p(d));
+    fs.chmodSync(p('root'), 0o700);
+    fs.chownSync(p('demo'), SOMEBODY, SOMEBODY);
+  });
+  afterEach(async () => {
+    s.close();
+    if (child.exitCode === null && child.signalCode === null) { child.kill(); await new Promise((r) => { child.once('exit', r); }); }
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  for (const list of [true, false]) {
+    it(`a drive and a bind mount in a folder stay${list ? '' : ', also when the device does not list its mounts'}`, async () => {
+      for (const d of ['a/in/drive', 'b/in/view']) fs.mkdirSync(p('demo', d), { recursive: true });
+      fs.writeFileSync(p('source', 'keep'), 'x');
+      await open('mount -t tmpfs tmpfs demo/a/in/drive; mount --bind source demo/b/in/view');
+      await write(p('demo/a/in/drive/keep'));
+      if (!list) { const { openFile } = s; s.openFile = (f, ...a) => (String(f).startsWith('/proc/') ? openFile.call(s, p('gone'), 'read') : openFile.call(s, f, ...a)); }
+      for (const [n, at] of [['a', 'in/drive'], ['b', 'in/view']]) {
+        await assert.rejects(trash.deleteForever(p('demo', n)), code('mounted'));
+        if (list) { assert.deepEqual(await names(p('demo', n, at)), ['keep']); continue; }
+        // found only on the way: it is in the bin by then, the drive untouched
+        const [i] = (await trash.list(trash.homeBin)).items.filter((x) => x.name.toString() === n);
+        const [f] = (await names(p('root/.local/share/Trash/files'))).filter((x) => x.startsWith(n + '.'));
+        assert.deepEqual(await names(p('root/.local/share/Trash/files', f, at)), ['keep']);
+        await assert.rejects(trash.remove(trash.homeBin, i.id), code('mounted'));
+      }
+      assert.ok(fs.existsSync(p('source', 'keep')));
+    });
+  }
+
+  it('no bin on a drive whose top folder belongs to somebody else; one on a drive of root', async () => {
+    fs.mkdirSync(p('drive2'));
+    await open(`mount -t tmpfs -o mode=755,uid=${SOMEBODY} tmpfs drive; mount -t tmpfs -o mode=755 tmpfs drive2`);
+    for (const d of ['drive', 'drive2']) await write(p(d, 'f'));
+    await assert.rejects(trash.put(p('drive/f')), code('no_trash'));
+    await assert.rejects(trash.deleteForever(p('drive/f')), code('no_trash'));
+    assert.ok((await names(p('drive'))).includes('f'));
+    const r = await trash.put(p('drive2/f'));
+    assert.equal(r.bin.toString(), p('drive2/.Trash-0'));
+    await trash.remove(r.bin, r.id);
+  });
+
+  it('restore as root does not land behind a link of somebody else', async () => {
+    fs.mkdirSync(p('demo/d'));
+    fs.writeFileSync(p('demo/d/x'), 'x');
+    await open();
+    const r = await trash.put(p('demo/d/x'));
+    fs.rmdirSync(p('demo/d'));
+    fs.symlinkSync(p('system'), p('demo/d'));
+    await assert.rejects(trash.restore(r.bin, r.id), code('moved'));
+    assert.deepEqual(fs.readdirSync(p('system')), []);
+  });
+
+  it('an upload lies in the closed bin until it is whole; going on never writes through a link', async () => {
+    fs.writeFileSync(p('system/secret'), 'secret', { mode: 0o600 });
+    await open();
+    const u = await Upload.start(s, { dir: p('demo'), name: 'new', size: 4, trash, owner: { uid: SOMEBODY, gid: SOMEBODY } });
+    assert.deepEqual(fs.readdirSync(p('demo')), [], 'nothing somebody else could exchange');
+    await u.append(0, [Buffer.from('ab')]);
+    const part = u.part.toString();
+    s.close();
+    await open();
+    await u.attach(s, trash);
+    // left behind for a day — but under way
+    fs.utimesSync(part, 1, 1);
+    await trash.sweep(trash.homeBin);
+    await u.append(2, [Buffer.from('cd')]);
+    await u.finish();
+    assert.equal(fs.readFileSync(p('demo/new'), 'utf8'), 'abcd');
+    assert.equal(fs.statSync(p('demo/new')).uid, SOMEBODY);
+    const left = p('root/.local/share/Trash', `.gc-${'a'.repeat(24)}.part`);
+    fs.writeFileSync(left, '');
+    fs.utimesSync(left, 1, 1);
+    await trash.sweep(trash.homeBin);
+    assert.ok(!fs.existsSync(left), 'one nobody goes on with is removed');
+  });
+
+  it('without a bin, or with one behind another mount, an upload works but begins again after a break', async () => {
+    fs.mkdirSync(p('view'));
+    await open(`mount -t tmpfs -o mode=755,uid=${SOMEBODY} tmpfs drive; mount --bind source view`);
+    for (const d of ['drive', 'view']) {
+      const u = await Upload.start(s, { dir: p(d), name: 'new', size: 1, trash });
+      assert.equal(paths.split(u.part).dir.toString(), p(d));
+      await assert.rejects(u.attach(s, trash), code('not_found'));
+      await u.append(0, [Buffer.from('x')]);
+      await u.finish();
+      assert.deepEqual((await folder.read(s, p(d))).entries.map((e) => e.name), ['new']);
+    }
+  });
+
+  it('replacing keeps owner and mode, also after a break between the bin and the name; never setuid', async () => {
+    fs.writeFileSync(p('system/x'), 'old');
+    fs.chownSync(p('system/x'), SOMEBODY, SOMEBODY);
+    fs.chmodSync(p('system/x'), 0o6640);
+    await open();
+    const u = await Upload.start(s, { dir: p('system'), name: 'x', size: 3, replace: true, trash });
+    await u.append(0, [Buffer.from('new')]);
+    const { rename } = s;
+    s.rename = (a, b) => { if (String(b) === p('system/x')) s.close(); return rename.call(s, a, b); };
+    await assert.rejects(u.finish());
+    assert.ok(!fs.existsSync(p('system/x')));
+    await open();
+    await u.attach(s, trash);
+    await u.finish();
+    const a = fs.statSync(p('system/x'));
+    assert.deepEqual([a.uid, a.gid, a.mode & 0o7777], [SOMEBODY, SOMEBODY, 0o640]);
+  });
+
+  it('a new folder for somebody else, and deleting what is theirs', async () => {
+    await open();
+    await folder.create(s, p('demo'), 'd', { owner: { uid: SOMEBODY, gid: SOMEBODY }, trash });
+    assert.equal(fs.statSync(p('demo/d')).uid, SOMEBODY);
+    fs.writeFileSync(p('demo/d/x'), 'x');
+    await trash.deleteForever(p('demo/d'));
+    assert.ok(!fs.existsSync(p('demo/d')));
+    assert.deepEqual((await trash.list(trash.homeBin)).items, []);
+  });
+});
