@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.369.0] — 2026-12-30
+
+### Features
+- KI-Assistent stellt eine Webadresse mit Anmeldung ins Internet (Paket 4) (#688)
+
+---
+
 ## [1.368.2] — 2026-12-30
 
 ### Fixes
