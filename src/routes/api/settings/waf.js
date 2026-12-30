@@ -12,6 +12,7 @@ const { Router } = require('express');
 const wafBans = require('../../../services/wafBans');
 const { requireFeature } = require('../../../middleware/license');
 const logger = require('../../../utils/logger');
+const { isToken } = require('../../../utils/principal');
 
 const router = Router();
 
@@ -35,7 +36,7 @@ router.get('/waf', requireFeature('waf'), (req, res) => {
 });
 
 router.put('/waf', requireFeature('waf'), async (req, res) => {
-  if (req.tokenAuth) return res.status(403).json({ ok: false, error: 'Forbidden for token auth', code: 'TOKEN_FORBIDDEN' });
+  if (isToken(req)) return res.status(403).json({ ok: false, error: 'Forbidden for token auth', code: 'TOKEN_FORBIDDEN' });
   try {
     const { settings, synced } = await wafBans.updateSettings(req.body || {});
     res.json({ ok: true, ...settings, synced });

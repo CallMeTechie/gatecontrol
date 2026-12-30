@@ -21,12 +21,13 @@ const { ID_RE } = require('../../services/plugins/constants');
 const { pluginApiLimiter, pluginCatalogLimiter, pluginCatalogRefreshLimiter } = require('../../middleware/rateLimit');
 const logger = require('../../utils/logger');
 const warnOnce = require('../../utils/warnOnce');
+const { personId } = require('../../utils/principal');
 
 const router = Router();
 
 router.use(pluginApiLimiter);
 router.use((req, res, next) => {
-  if (req.tokenAuth || !req.session || !req.session.userId) return res.status(403).json({ ok: false, error: 'session_required' });
+  if (personId(req) === null) return res.status(403).json({ ok: false, error: 'session_required' });
   next();
 });
 

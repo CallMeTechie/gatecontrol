@@ -12,6 +12,7 @@ const { getDb } = require('../../db/connection');
 const clientUpdates = require('../../services/clientUpdates');
 const clientPolicy = require('../../services/clientPolicy');
 const activity = require('../../services/activity');
+const { isToken } = require('../../utils/principal');
 
 const router = Router();
 
@@ -85,7 +86,7 @@ router.post('/batch', async (req, res) => {
     // rotate-keys: new keys for the peers with an app; the others are skipped
     // (peers without an app one by one, gateways on the Gateways page). Browser session only.
     if (action === 'rotate-keys') {
-      if (req.tokenAuth) return res.status(403).json({ ok: false, error: 'session_required' });
+      if (isToken(req)) return res.status(403).json({ ok: false, error: 'session_required' });
       const r = await peers.batchRotateKeys(ids);
       return res.json({ ok: true, affected: r.rotated.length, rotated: r.rotated, skipped: r.skipped, failed: r.failed });
     }
@@ -160,7 +161,7 @@ router.get('/', async (req, res) => {
     const enriched = list.map(p => clientPolicy.decoratePeer(clientUpdates.decoratePeer({ ...p, owner_name: p.user_id != null ? (uMap.get(p.user_id) || null) : null, key_kind: kinds.get(p.id) || null }, policy)));
     // Support bundles per device (admin session only — API tokens never see
     // anything about them): count and not yet opened ones for the list badge.
-    if (!req.tokenAuth) {
+    if (!isToken(req)) {
       const sb = require('../../services/supportBundles').countsByPeer();
       for (const p of enriched) {
         const c = sb.get(p.id);
@@ -334,7 +335,7 @@ router.put('/:id', async (req, res) => {
     // Client policy override: admin session only, like the update channel.
     let policyResult = null;
     if (client_policy !== undefined) {
-      if (req.tokenAuth) {
+      if (isToken(req)) {
         return res.status(403).json({ ok: false, error: req.t('error.client_policy.session_required') });
       }
       const existing = peers.getById(req.params.id);
@@ -348,7 +349,7 @@ router.put('/:id', async (req, res) => {
     // Update channel: admin session only (an API token — even one with the
     // peers scope — must not move a client to beta builds).
     if (update_channel !== undefined) {
-      if (req.tokenAuth) {
+      if (isToken(req)) {
         return res.status(403).json({ ok: false, error: req.t('error.client_updates.session_required') });
       }
       if (update_channel !== null && update_channel !== '' && !clientUpdates.isValidChannel(update_channel)) {
@@ -713,7 +714,7 @@ router.get('/:id/keys', async (req, res) => {
  * Gateways: POST /api/v1/gateways/:id/rotate-keys.
  */
 router.post('/:id/rotate-keys', async (req, res) => {
-  if (req.tokenAuth) return res.status(403).json({ ok: false, error: 'session_required' });
+  if (isToken(req)) return res.status(403).json({ ok: false, error: 'session_required' });
   const id = Number(req.params.id);
   if (!Number.isInteger(id) || id <= 0) return res.status(404).json({ ok: false, error: req.t('error.peers.not_found') });
   try {

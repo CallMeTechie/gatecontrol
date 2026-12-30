@@ -3,6 +3,7 @@
 const { Router } = require('express');
 const { csrfProtection } = require('../../middleware/csrf');
 const { requireAdmin } = require('../../middleware/auth');
+const { isToken } = require('../../utils/principal');
 
 const router = Router();
 
@@ -10,7 +11,7 @@ const router = Router();
 // Skip CSRF for token-authenticated requests (stateless, no session)
 router.use((req, res, next) => {
   if (['POST', 'PUT', 'DELETE', 'PATCH'].includes(req.method)) {
-    if (req.tokenAuth) {
+    if (isToken(req)) {
       return next(); // Token auth bypasses CSRF
     }
     return csrfProtection(req, res, next);

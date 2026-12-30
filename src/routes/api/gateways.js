@@ -6,6 +6,7 @@ const { getDb } = require('../../db/connection');
 const logger = require('../../utils/logger');
 const gatewaySetup = require('../../services/gatewaySetup');
 const liveState = require('../../services/gatewayLiveState');
+const { isToken } = require('../../utils/principal');
 
 const router = Router();
 
@@ -564,7 +565,7 @@ router.put('/:id/setup-extras', (req, res) => {
  * gateway has ever connected). Session only: a script has no use for it.
  */
 router.post('/:id/setup-bundle', (req, res) => {
-  if (req.tokenAuth) return res.status(403).json({ ok: false, error: 'session_required' });
+  if (isToken(req)) return res.status(403).json({ ok: false, error: 'session_required' });
   const row = _gatewayIdOr404(req, res);
   if (!row) return;
   const gatewaySvc = require('../../services/gateways');
@@ -583,7 +584,7 @@ router.post('/:id/setup-bundle', (req, res) => {
  * its gateway.env itself through its setup page. No token rotation, nothing of the gateway in it.
  */
 router.post('/:id/setup-package', (req, res) => {
-  if (req.tokenAuth) return res.status(403).json({ ok: false, error: 'session_required' });
+  if (isToken(req)) return res.status(403).json({ ok: false, error: 'session_required' });
   const row = _gatewayIdOr404(req, res);
   if (!row) return;
   res.set('Content-Type', 'application/zip');
@@ -598,7 +599,7 @@ router.post('/:id/setup-package', (req, res) => {
  * (http://<address>:8642, state "Zugang ungültig"). The client asks first; session only.
  */
 router.post('/:id/renew-access', (req, res) => {
-  if (req.tokenAuth) return res.status(403).json({ ok: false, error: 'session_required' });
+  if (isToken(req)) return res.status(403).json({ ok: false, error: 'session_required' });
   const row = _gatewayIdOr404(req, res);
   if (!row) return;
   try {
@@ -629,7 +630,7 @@ router.get('/:id/rekey', (req, res) => {
 });
 
 router.post('/:id/rotate-keys', async (req, res) => {
-  if (req.tokenAuth) return res.status(403).json({ ok: false, error: 'session_required' });
+  if (isToken(req)) return res.status(403).json({ ok: false, error: 'session_required' });
   const row = _gatewayIdOr404(req, res);
   if (!row) return;
   const mode = req.body && req.body.mode === 'pairing' ? 'pairing' : 'auto';
@@ -657,7 +658,7 @@ router.post('/:id/rotate-keys', async (req, res) => {
  * Admin (router), POST + CSRF and session only like the NAS package.
  */
 router.post('/:id/compose', (req, res) => {
-  if (req.tokenAuth) return res.status(403).json({ ok: false, error: 'session_required' });
+  if (isToken(req)) return res.status(403).json({ ok: false, error: 'session_required' });
   const row = _gatewayIdOr404(req, res);
   if (!row) return;
   const b = req.body || {};
@@ -703,7 +704,7 @@ router.post('/:id/compose', (req, res) => {
  * counts } | { state: 'manual' } }. Errors carry `code` (gwiz.err.<code>) and the translated `error`.
  */
 router.post('/:id/smarthome', async (req, res) => {
-  if (req.tokenAuth) return res.status(403).json({ ok: false, error: 'session_required' });
+  if (isToken(req)) return res.status(403).json({ ok: false, error: 'session_required' });
   const row = _gatewayIdOr404(req, res);
   if (!row) return;
   const wizard = require('../../services/gatewayWizard');
