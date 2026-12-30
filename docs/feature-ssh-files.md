@@ -56,23 +56,47 @@ ssh2 ist trotzdem **genau festgelegt** (`1.17.0`), weil Anmeldung und Kanäle da
 
 ## Der Client (`sftp.js`)
 
-`Sftp.open(stream, { timeoutMs, head })` → Client. `head`: Bytes, die schon gelesen wurden. Alle Fehler sind `SftpError`
-mit `code`: `eof`, `not_found`, `denied`, `failure`, `unsupported`, `closed`, `timeout`, `protocol`, `invalid` oder der
+`Sftp.open(stream, { timeoutMs, head })` → Client. `head`: Bytes, die schon gelesen wurden. Gesprochen wird genau
+Version 3; antwortet ein Server mit einer anderen, endet der Client. Alle Fehler sind `SftpError` mit `code`: `eof`,
+`not_found`, `denied`, `failure`, `unsupported`, `closed`, `timeout`, `protocol`, `invalid`, `short`, `source` oder der
 Grund aus `close(grund)`.
 
-- Pfade als Text oder `Buffer`, höchstens 4096 Bytes, ohne NUL.
-- `openFile(pfad, 'create', modus)` legt nur neu an und folgt keinem Link. `rename` ersetzt nie, `replace` tut es.
+- Pfade als Text oder `Buffer`, höchstens 4096 Bytes, ohne NUL. Inhalte als `Buffer` oder `Uint8Array`, sonst `invalid`.
+- `openFile(pfad, 'create', modus)` legt nur neu an und folgt keinem Link.
 - Besitzer und Rechte einer offenen Datei über `fsetstat(handle)`, nicht über den Pfad.
-- `list` folgt keinem Link und meldet mit `more`, wenn es mehr als 20.000 Einträge gibt.
-- `contents` liest bis zum wirklichen Ende (`/proc` meldet Größe 0). `writeAll` ist erst fertig, wenn das Gerät jeden
-  Block bestätigt hat.
+- `list` folgt keinem Link. `more` heißt: mehr als 20.000 Einträge oder 16 MiB Namen.
+- Eine Größe ab 2^53 ist `null` (unbekannt). Nur diese Datei ist betroffen, nicht ihr Ordner.
 
-**Die Gegenseite gilt als nicht vertrauenswürdig.** Paket höchstens 256 KiB + 1 KiB, jedes Feld nur innerhalb seines
-Pakets, Anzahlen gegen die vorhandenen Bytes geprüft, Antworten nur auf offene Anfragen, höchstens 64 Anfragen zugleich,
-jede mit Zeitgrenze. Ein Eintrag mit `/` im Namen wird abgewiesen. Jeder Verstoß beendet den Client mit `protocol`.
+**Was der Aufrufer beachten muss**
+
+1. **Weiterladen nach einem Fehler:** `writeAll` nennt in `err.confirmed` das Ende des lückenlos bestätigten Teils. Nur
+   dort (oder davor) darf es weitergehen. Die Größe der Datei auf dem Gerät taugt dafür nicht: Spätere Blöcke können
+   schon geschrieben sein, während davor einer fehlt.
+2. **Ganze Dateien mit `whole(handle)` lesen**, nicht mit `contents`. `whole` vergleicht mit der Größe aus `fstat` und
+   endet mit `short`, wenn weniger ankam. Bei Größe 0 (`/proc`) oder unbekannter Größe gibt es nichts zu vergleichen.
+3. **Schreiben kürzt nie.** Wird eine Datei an Ort und Stelle durch kürzeren Inhalt ersetzt, bleibt ihr altes Ende
+   stehen. Deshalb immer eine neue Datei schreiben und tauschen.
+4. **`rename` „ersetzt nie“ ist eine Zusage des Servers, nicht des Clients.** OpenSSH hält sie, andere vielleicht nicht.
+   Vorher mit `lstat` nachsehen und das Ergebnis prüfen, wo es darauf ankommt. `replace` ersetzt ausdrücklich.
+5. **Namen sind fremder Text.** Zeilenumbrüche, Steuerzeichen und Zeichen, die die Schreibrichtung drehen, sind erlaubt.
+   Oberfläche und Protokoll zeigen sie ersetzt oder maskiert, nie roh, und nie als HTML. Geöffnet wird über `raw`.
+6. Ein Fehler der Quelle oder von `onProgress` kommt als `source`, der ursprüngliche in `err.cause`.
+
+**Die Gegenseite gilt als nicht vertrauenswürdig.** Paket höchstens 256 KiB + 1 KiB. Jedes Feld nur innerhalb seines
+Pakets, hinter dem letzten darf nichts stehen (Ausnahme: Antworten auf Erweiterungen, daraus wird nichts behalten).
+Anzahlen werden gegen die vorhandenen Bytes geprüft. Eine Anfrage gilt erst als beantwortet, wenn die Antwort ganz
+gelesen ist. Namen in Ordnern höchstens 1024 Bytes und ohne `/`. Kleine Stücke werden kopiert, damit sie keine großen
+Puffer festhalten. Jeder Verstoß beendet den Client mit `protocol` und lehnt alle offenen Anfragen ab.
+
+**Zeitgrenzen:** Solange Anfragen offen sind, muss alle 60 Sekunden eine beantwortet werden. Eine langsame, aber stetige
+Leitung läuft also nicht ab. Eine einzelne Anfrage darf höchstens zehnmal so lange dauern, ein Ordner höchstens zwei
+Minuten. Höchstens 64 Anfragen sind zugleich offen.
+
+**Nicht zu erkennen:** Ändert ein lügendes Gerät den Inhalt einer Datei, sieht SFTP das nicht. Gegen Fehler auf der
+Leitung schützt SSH.
 
 ## Tests
 
 `tests/remote_files_sftp.test.js` spricht mit dem echten `sftp-server` von OpenSSH, einmal direkt und einmal durch eine
-ssh2-Verbindung, dazu mit einem Gegenüber, das lügt. In der CI ist der echte Server Pflicht (`GC_TEST_SFTP=required`),
+ssh2-Verbindung, dazu mit einem Gegenüber, das lügt, und mit zufällig beschädigten Antworten (fester Startwert). In der CI ist der echte Server Pflicht (`GC_TEST_SFTP=required`),
 lokal wird ohne ihn übersprungen; `GC_TEST_SFTP_SERVER` nennt einen anderen Pfad.

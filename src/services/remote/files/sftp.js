@@ -8,8 +8,12 @@
 // streams: a full disk reported as success, new files writable for everyone (0666), an upload that never notices the
 // end of the connection, names that are not UTF-8 and cannot be opened.
 //
-// The other side is not trusted: a packet has a maximum length, every field is read within its packet, a count is
-// checked against the bytes that are there. Anything else ends the client (code "protocol").
+// The other side is not trusted: a packet has a maximum length, every field is read within its packet, nothing may
+// stand behind the last one, a count is checked against the bytes that are there. An answer is read completely before
+// its request counts as answered. Anything else ends the client (code "protocol"), and with it every request.
+//
+// Time: something has to be answered every `timeoutMs` while requests are open — a slow line that moves is no
+// timeout. One request alone may take TOTAL times as long, a whole folder `totalMs`.
 //
 // Paths are strings (UTF-8) or Buffers (names that are not UTF-8). Nothing here logs; a message of the server is kept
 // in err.detail (≤ 200 characters) and never goes to a log or a person as it is.
@@ -31,11 +35,15 @@ const CHUNK = 32 * 1024; // every server takes this much in one request
 const CHUNK_MAX = 128 * 1024; // with limits@openssh.com
 const WINDOW = 16;
 const TIMEOUT_MS = 60000;
+const TOTAL = 10;
+const LIST_MS = 120000;
+const LIST_NAME_BYTES = 1024; // of one entry; file systems end at 255
+const LIST_BYTES = 16 * 1024 * 1024; // of all names of a folder
 const UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 class SftpError extends Error {
-  constructor(code, detail) {
-    super(code);
+  constructor(code, detail, cause) {
+    super(code, cause ? { cause } : undefined);
     this.code = code;
     if (detail) this.detail = String(detail).slice(0, 200);
   }
@@ -49,6 +57,12 @@ function u64(n) {
   const b = Buffer.allocUnsafe(8); b.writeBigUInt64BE(BigInt(n)); return b;
 }
 function str(v) { const b = Buffer.isBuffer(v) ? v : Buffer.from(String(v), 'utf8'); return Buffer.concat([u32(b.length), b]); }
+/** Contents: a Buffer or the bytes of a Uint8Array; text or anything else is a mistake of the caller. */
+function dataBytes(v) {
+  if (Buffer.isBuffer(v)) return v;
+  if (v instanceof Uint8Array) return Buffer.from(v.buffer, v.byteOffset, v.byteLength);
+  throw new SftpError('invalid');
+}
 function pathBytes(p) {
   if (!Buffer.isBuffer(p) && typeof p !== 'string') throw new SftpError('invalid');
   const b = Buffer.isBuffer(p) ? p : Buffer.from(p, 'utf8');
@@ -68,7 +82,8 @@ class Reader {
 
   big() { this.need(8); const v = this.b.readBigUInt64BE(this.o); this.o += 8; return v; }
 
-  u64() { const v = this.big(); if (v > BigInt(Number.MAX_SAFE_INTEGER)) throw new SftpError('protocol'); return Number(v); }
+  /** A size beyond 2^53: null, "unknown" — one odd file must not close its folder. */
+  size() { const v = this.big(); return v > BigInt(Number.MAX_SAFE_INTEGER) ? null : Number(v); }
 
   bytes() { const n = this.u32(); this.need(n); const v = this.b.subarray(this.o, this.o + n); this.o += n; return v; }
 
@@ -77,7 +92,7 @@ class Reader {
   attrs() {
     const flags = this.u32();
     const a = {};
-    if (flags & ATTR.SIZE) a.size = this.u64();
+    if (flags & ATTR.SIZE) a.size = this.size();
     if (flags & ATTR.UIDGID) { a.uid = this.u32(); a.gid = this.u32(); }
     if (flags & ATTR.MODE) a.mode = this.u32();
     if (flags & ATTR.TIMES) { a.atime = this.u32(); a.mtime = this.u32(); }
@@ -141,10 +156,7 @@ class Sftp {
       try { await ready; } finally { clearTimeout(timer); }
       if (c.extensions.has('limits@openssh.com')) {
         // read and write at most this much at a time (a server without it: 32 KiB)
-        const r = await c._extended('limits@openssh.com', []);
-        r.big();
-        c.readSize = chunkOf(r.big());
-        c.writeSize = chunkOf(r.big());
+        [, c.readSize, c.writeSize] = await c._extended('limits@openssh.com', [], (r) => [r.big(), chunkOf(r.big()), chunkOf(r.big())]);
       }
       return c;
     } catch (e) {
@@ -162,7 +174,8 @@ class Sftp {
     this.closed = null; // SftpError once it is over
     this._version = null;
     this._id = 0;
-    this._pending = new Map(); // id → { resolve, reject, timer }
+    this._pending = new Map(); // id → the request of _ask, with its timer
+    this._idle = null; // runs while requests are open, starts again with every answer
     this._queue = [];
     this._chunks = [];
     this._have = 0;
@@ -191,6 +204,7 @@ class Sftp {
     const v = this._version;
     this._version = null;
     if (v) v.reject(err);
+    clearTimeout(this._idle);
     for (const p of this._pending.values()) { clearTimeout(p.timer); p.reject(err); }
     this._pending.clear();
     for (const q of this._queue.splice(0)) q.reject(err);
@@ -237,7 +251,7 @@ class Sftp {
   _packet(r) {
     const type = r.u8();
     if (this._version) {
-      if (type !== T.VERSION || r.u32() < 3) throw new SftpError('protocol');
+      if (type !== T.VERSION || r.u32() !== 3) throw new SftpError('protocol');
       while (r.left()) { const k = r.bytes().toString('latin1'); this.extensions.set(k, r.bytes().toString('latin1')); }
       const v = this._version;
       this._version = null;
@@ -247,16 +261,26 @@ class Sftp {
     const id = r.u32();
     const p = this._pending.get(id);
     if (!p) throw new SftpError('protocol'); // an answer nobody asked for
-    this._pending.delete(id);
-    clearTimeout(p.timer);
-    this._next();
+    // Everything that can fail comes first: what throws here ends the client while the request is still in _pending,
+    // so that it is rejected with the others.
+    let value;
+    let refused = null;
     if (type === T.STATUS) {
       const n = r.u32();
-      if (n === 0) p.resolve({ type, r });
-      else p.reject(new SftpError(STATUS[n] || 'failure', r.left() ? r.bytes().toString('utf8') : ''));
-      return;
+      const text = r.left() ? r.bytes().toString('utf8') : '';
+      if (r.left()) r.bytes(); // its language
+      if (n) refused = new SftpError(STATUS[n] || 'failure', text);
+      else if (p.want !== T.STATUS) throw new SftpError('protocol');
+    } else {
+      if (type !== p.want) throw new SftpError('protocol');
+      value = p.parse(r);
     }
-    p.resolve({ type, r });
+    if (r.left()) throw new SftpError('protocol');
+    this._pending.delete(id);
+    clearTimeout(p.timer);
+    if (this._pending.size) this._idle.refresh(); else { clearTimeout(this._idle); this._idle = null; }
+    this._next();
+    if (refused) p.reject(refused); else p.resolve(value);
   }
 
   _next() {
@@ -267,30 +291,27 @@ class Sftp {
     do { this._id = (this._id + 1) >>> 0; } while (this._pending.has(this._id));
     const id = this._id;
     // no answer in time: the connection is as good as gone (nothing else says which request hangs)
-    const timer = setTimeout(() => this._fail(new SftpError('timeout')), q.timeoutMs);
-    this._pending.set(id, { resolve: q.resolve, reject: q.reject, timer });
+    const over = () => this._fail(new SftpError('timeout'));
+    if (!this._idle) this._idle = setTimeout(over, this.timeoutMs);
+    this._pending.set(id, { ...q, timer: setTimeout(over, this.timeoutMs * TOTAL) });
     this._send(Buffer.concat([Buffer.from([q.type]), u32(id), ...q.parts]));
   }
 
-  /** One request → Reader of an answer of type `want` (STATUS: success only). */
-  async _ask(type, parts, want, timeoutMs = this.timeoutMs) {
-    if (this.closed) throw this.closed;
-    const a = await new Promise((resolve, reject) => {
-      this._queue.push({ type, parts, resolve, reject, timeoutMs });
+  /** One request → what `parse` reads from its answer of type `want` (STATUS: nothing, success only). */
+  _ask(type, parts, want, parse = null) {
+    if (this.closed) return Promise.reject(this.closed);
+    return new Promise((resolve, reject) => {
+      this._queue.push({ type, parts, want, parse, resolve, reject });
       this._next();
     });
-    if (a.type !== want) { const e = new SftpError('protocol'); this._fail(e); throw e; }
-    return a.r;
   }
 
-  /** Read the fields of an answer; malformed: the client ends. */
-  _read(r, fn) {
-    try { return fn(r); } catch (e) { const x = e instanceof SftpError ? e : new SftpError('protocol'); this._fail(x); throw x; }
+  _extended(name, parts, parse) {
+    // a later OpenSSH may append fields: the rest is skipped, nothing of it is kept
+    return this._ask(T.EXTENDED, [str(name), ...parts], T.EXTENDED_REPLY, (r) => { const v = parse(r); r.o = r.b.length; return v; });
   }
 
-  _extended(name, parts, timeoutMs) { return this._ask(T.EXTENDED, [str(name), ...parts], T.EXTENDED_REPLY, timeoutMs); }
-
-  _extendedStatus(name, parts, timeoutMs) { return this._ask(T.EXTENDED, [str(name), ...parts], T.STATUS, timeoutMs); }
+  _extendedStatus(name, parts) { return this._ask(T.EXTENDED, [str(name), ...parts], T.STATUS); }
 
   has(ext) { return this.extensions.has(ext); }
 
@@ -304,37 +325,30 @@ class Sftp {
     else if (how === 'create') flags = FLAGS.write | FLAGS.create | FLAGS.exclusive;
     else throw new SftpError('invalid');
     if (how === 'create' && mode == null) throw new SftpError('invalid');
-    const r = await this._ask(T.OPEN, [pathBytes(path), u32(flags), attrBytes(how === 'create' ? { mode } : {})], T.HANDLE);
-    return this._handle(r);
-  }
-
-  _handle(r) {
-    return this._read(r, () => {
-      const h = Buffer.from(r.bytes());
-      if (!h.length || h.length > MAX_HANDLE) throw new SftpError('protocol');
-      return h;
-    });
+    return this._ask(T.OPEN, [pathBytes(path), u32(flags), attrBytes(how === 'create' ? { mode } : {})], T.HANDLE, handleOf);
   }
 
   async closeHandle(h) { await this._ask(T.CLOSE, [str(h)], T.STATUS); }
 
   /** ≤ `length` bytes from `offset`; null at the end of the file. */
   async read(h, offset, length) {
-    let r;
-    try { r = await this._ask(T.READ, [str(h), u64(offset), u32(length)], T.DATA); } catch (e) {
+    try {
+      return await this._ask(T.READ, [str(h), u64(offset), u32(length)], T.DATA, (r) => {
+        const d = r.bytes();
+        if (!d.length || d.length > length) throw new SftpError('protocol');
+        // a small piece must not hold the large one it arrived in
+        return d.length * 2 < d.buffer.byteLength ? Buffer.from(d) : d;
+      });
+    } catch (e) {
       if (e.code === 'eof') return null;
       throw e;
     }
-    return this._read(r, () => {
-      const d = r.bytes();
-      if (!d.length || d.length > length) throw new SftpError('protocol');
-      return d;
-    });
   }
 
-  async write(h, offset, data) { await this._ask(T.WRITE, [str(h), u64(offset), str(data)], T.STATUS); }
+  /** Bytes (Buffer or Uint8Array) at `offset`; the file is never cut: what lay behind them stays. */
+  async write(h, offset, data) { await this._ask(T.WRITE, [str(h), u64(offset), str(dataBytes(data))], T.STATUS); }
 
-  async _attrs(type, arg) { const r = await this._ask(type, [arg], T.ATTRS); return this._read(r, () => r.attrs()); }
+  async _attrs(type, arg) { return this._ask(type, [arg], T.ATTRS, (r) => r.attrs()); }
 
   /** Of the entry itself (a link is not followed). */
   lstat(path) { return this._attrs(T.LSTAT, pathBytes(path)); }
@@ -357,7 +371,10 @@ class Sftp {
 
   async unlink(path) { await this._ask(T.REMOVE, [pathBytes(path)], T.STATUS); }
 
-  /** Never replaces: a name that is taken is refused by the server (code "failure"). */
+  /**
+   * OpenSSH refuses a name that is taken (code "failure"). The protocol asks for it, not every server does it: the
+   * caller looks at the target first and, where it matters, at the result.
+   */
   async rename(from, to) { await this._ask(T.RENAME, [pathBytes(from), pathBytes(to)], T.STATUS); }
 
   /** Replaces the target in one step (posix-rename@openssh.com; without it: "unsupported"). */
@@ -367,37 +384,58 @@ class Sftp {
   }
 
   async _one(type, path) {
-    const r = await this._ask(type, [pathBytes(path)], T.NAME);
-    return this._read(r, () => { if (r.u32() !== 1) throw new SftpError('protocol'); return nameOf(r.bytes()); });
+    return this._ask(type, [pathBytes(path)], T.NAME, (r) => {
+      if (r.u32() !== 1) throw new SftpError('protocol');
+      const raw = r.bytes();
+      if (!raw.length || raw.length > MAX_PATH_BYTES || raw.includes(0)) throw new SftpError('protocol');
+      const v = nameOf(raw);
+      r.bytes();
+      r.attrs();
+      return v;
+    });
   }
 
   realpath(path) { return this._one(T.REALPATH, path); }
 
   readlink(path) { return this._one(T.READLINK, path); }
 
-  /** The entries of a folder → { entries: [{ name, raw, utf8, attrs }], more } — `more`: there are more than `max`. */
-  async list(path, { max = 20000 } = {}) {
-    const h = this._handle(await this._ask(T.OPENDIR, [pathBytes(path)], T.HANDLE));
+  /**
+   * The entries of a folder → { entries: [{ name, raw, utf8, attrs }], more } — `more`: there is more than `max`
+   * entries or 16 MiB of names. Everything the server delivers counts, so that a folder of "." ends as well.
+   */
+  async list(path, { max = 20000, totalMs = LIST_MS } = {}) {
+    const until = Date.now() + totalMs;
+    const h = await this._ask(T.OPENDIR, [pathBytes(path)], T.HANDLE, handleOf);
     const entries = [];
+    let seen = 0;
+    let bytes = 0;
     let more = false;
+    const page = (r) => {
+      const n = r.u32();
+      if (!n || n > r.left() / 12) throw new SftpError('protocol');
+      const out = [];
+      for (let i = 0; i < n; i++) {
+        const raw = r.bytes();
+        // a name is one path component; anything else is not from an honest server
+        if (!raw.length || raw.length > LIST_NAME_BYTES || raw.includes(0x2f) || raw.includes(0)) throw new SftpError('protocol');
+        const nm = nameOf(raw);
+        r.bytes(); // the line of ls -l: not used
+        out.push({ ...nm, attrs: r.attrs() });
+      }
+      return out;
+    };
     try {
       while (!more) {
-        let r;
-        try { r = await this._ask(T.READDIR, [str(h)], T.NAME); } catch (e) { if (e.code === 'eof') break; throw e; }
-        this._read(r, () => {
-          const n = r.u32();
-          if (!n || n > r.left() / 12) throw new SftpError('protocol');
-          for (let i = 0; i < n; i++) {
-            const nm = nameOf(r.bytes());
-            r.bytes(); // the line of ls -l: not used
-            const attrs = r.attrs();
-            if (nm.raw.equals(DOT) || nm.raw.equals(DOTDOT)) continue;
-            // a name is one path component; anything else is not from an honest server
-            if (!nm.raw.length || nm.raw.includes(0x2f) || nm.raw.includes(0)) throw new SftpError('protocol');
-            if (entries.length >= max) { more = true; break; }
-            entries.push({ ...nm, attrs });
-          }
-        });
+        if (Date.now() > until) throw new SftpError('timeout');
+        let part;
+        try { part = await this._ask(T.READDIR, [str(h)], T.NAME, page); } catch (e) { if (e.code === 'eof') break; throw e; }
+        for (const e of part) {
+          seen++;
+          bytes += e.raw.length;
+          const dots = e.raw.equals(DOT) || e.raw.equals(DOTDOT);
+          if (seen > max + 2 || bytes > LIST_BYTES || (!dots && entries.length >= max)) { more = true; break; }
+          if (!dots) entries.push(e);
+        }
       }
     } finally { await this.closeHandle(h).catch(() => {}); }
     return { entries, more };
@@ -406,8 +444,7 @@ class Sftp {
   /** Space of the file system of `path` → { free, total, readOnly, id } | null (the server cannot say). `id` tells file systems apart. */
   async space(path) {
     if (!this.has('statvfs@openssh.com')) return null;
-    const r = await this._extended('statvfs@openssh.com', [pathBytes(path)]);
-    return this._read(r, () => {
+    return this._extended('statvfs@openssh.com', [pathBytes(path)], (r) => {
       r.big();
       const [size, blocks, , avail, , , , id, flag] = Array.from({ length: 9 }, () => r.big());
       return { free: Number(avail * size), total: Number(blocks * size), readOnly: (flag & 1n) === 1n, id: id.toString() };
@@ -442,56 +479,91 @@ class Sftp {
 
   /** `length` bytes at `offset`; a short answer is asked for again until the block is full or the file ends. */
   async _block(h, offset, length) {
-    const parts = [];
-    let n = 0;
+    const first = await this.read(h, offset, length);
+    if (!first) return { data: Buffer.alloc(0), end: true };
+    if (first.length === length) return { data: first, end: false };
+    // into one block: however small the pieces, they cost no more than what was asked for
+    const block = Buffer.allocUnsafeSlow(length);
+    let n = first.copy(block);
     while (n < length) {
       const d = await this.read(h, offset + n, length - n);
-      if (!d) return { data: parts.length === 1 ? parts[0] : Buffer.concat(parts), end: true };
-      parts.push(d);
-      n += d.length;
+      if (!d) return { data: block.subarray(0, n), end: true };
+      n += d.copy(block, n);
     }
-    return { data: parts.length === 1 ? parts[0] : Buffer.concat(parts), end: false };
+    return { data: block, end: false };
   }
 
   /**
-   * Write everything of `source` (iterable or async iterable of Buffers) from `offset` → the offset behind the last byte. Resolves
-   * only when the server confirmed every block; the first refusal (disk full) rejects after the others have settled.
+   * The whole of an open file, like contents(). It ends before the size the device named: "short" — a file cut off on
+   * the way would else look complete. Size 0 (/proc) or unknown: nothing to compare.
+   */
+  async* whole(h, opts = {}) {
+    const { size } = await this.fstat(h);
+    let n = 0;
+    for await (const d of this.contents(h, { ...opts, offset: 0 })) { n += d.length; yield d; }
+    if (size && n < size) throw new SftpError('short');
+  }
+
+  /**
+   * Write everything of `source` (iterable or async iterable of Buffers or Uint8Arrays) from `offset` → the offset
+   * behind the last byte. Resolves only when the server confirmed every block; the first refusal (disk full) rejects
+   * after the others have settled.
+   *
+   * err.confirmed: up to here every block was confirmed without a gap. Blocks behind it may be on the device as well,
+   * so its size says nothing: going on is right only at `confirmed` (or before). An error of the source or of
+   * onProgress: code "source", the error itself in err.cause.
    */
   async writeAll(h, source, { offset = 0, window = WINDOW, onProgress = null } = {}) {
     const running = new Set();
+    const blocks = []; // in order, until confirmed without a gap: { end, ok }
     let at = offset;
+    let confirmed = offset;
     let stop;
     // the source may stand still (a phone without reception): a refusal or the end of the connection must not wait for it
     const stopped = new Promise((_, reject) => { stop = reject; });
     stopped.catch(() => {});
     const off = this.onClosed(stop);
     const put = (data) => {
-      const start = at;
-      at += data.length;
-      const p = this.write(h, start, data).then(() => { if (onProgress) onProgress(data.length); }, stop).finally(() => running.delete(p));
+      const block = { end: at + data.length, ok: false };
+      blocks.push(block);
+      const p = this.write(h, at, data).then(() => {
+        block.ok = true;
+        while (blocks.length && blocks[0].ok) confirmed = blocks.shift().end;
+        if (onProgress) onProgress(data.length);
+      }).catch(stop).finally(() => running.delete(p));
+      at = block.end;
       running.add(p);
     };
-    const it = (source[Symbol.asyncIterator] || source[Symbol.iterator]).call(source);
+    let it = null;
     try {
+      it = (source[Symbol.asyncIterator] || source[Symbol.iterator]).call(source);
       for (;;) {
         const { done, value } = await Promise.race([it.next(), stopped]);
         if (done) break;
-        for (let i = 0; i < value.length; i += this.writeSize) {
+        const data = dataBytes(value);
+        for (let i = 0; i < data.length; i += this.writeSize) {
           if (running.size >= window) await Promise.race([stopped, ...running]);
-          put(value.subarray(i, i + this.writeSize));
+          put(data.subarray(i, i + this.writeSize));
         }
       }
       // a refusal of the last blocks counts too: `stopped` rejects before Promise.all resolves
       await Promise.race([stopped, Promise.all(running)]);
       return at;
     } catch (e) {
-      try { Promise.resolve(it.return && it.return()).catch(() => {}); } catch { /* the source's own */ }
-      throw e;
-    } finally {
-      off();
+      try { Promise.resolve(it && it.return && it.return()).catch(() => {}); } catch { /* the source's own */ }
       await Promise.all(running);
-    }
+      // an error of its own: the one of the client belongs to every request at once
+      const x = e instanceof SftpError ? new SftpError(e.code, e.detail) : new SftpError('source', null, e);
+      x.confirmed = confirmed;
+      throw x;
+    } finally { off(); }
   }
+}
+
+function handleOf(r) {
+  const h = Buffer.from(r.bytes());
+  if (!h.length || h.length > MAX_HANDLE) throw new SftpError('protocol');
+  return h;
 }
 
 const DOT = Buffer.from('.');
