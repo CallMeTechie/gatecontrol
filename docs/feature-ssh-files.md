@@ -222,6 +222,8 @@ endgültig gelöscht werden soll.
 - **Entzug:** `close()` zerstört auch die Antwort an den Browser und gibt den Platz sofort frei, ob der Browser weiterliest oder nicht.
   Was schon in den Puffern des Netzes liegt, kommt noch an.
 - Grenzen: 10 GiB je Datei, 16 MiB bleiben auf dem Gerät frei, 2 Übertragungen zugleich je Person, 50 begonnene Uploads (nach 30 Minuten ohne Fortgang machen sie Platz), 4 Anfragen zugleich je Bereich (20 weitere warten), 1000 Einträge je Anfrage.
+- Viele Einträge auf einmal: 16 zugleich, nach 10 Sekunden nimmt eine Anfrage keine neuen mehr an und gibt den Rest zurück (`rest`). Die Seite
+  schickt ihn weiter und zeigt den Fortschritt. Reißt es ab, sagt die Antwort, was bis dahin geschehen ist (`error`).
 - Namen zeigt `show()`, auch als Name beim Speichern: Unsichtbares und Zeichen, die die Schreibrichtung drehen, werden zu „�“. Nur was ein
   Emoji zusammenhält, bleibt. Die Seite setzt Namen nur als Text. Geöffnet wird über die rohen Bytes (base64url).
 - Werte in einem `<script>`-Block einer Vorlage gehen immer durch den Filter `json` (`src/utils/scriptJson.js`).
