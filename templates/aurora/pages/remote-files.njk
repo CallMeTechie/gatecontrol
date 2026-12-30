@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="{{ language }}" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#0a0e14">
+  {# No-FOUC theme-mode pre-paint (matches aurora/layout.njk; nonce for CSP) #}
+  <script nonce="{{ cspNonce }}">(function(){try{var s=localStorage.getItem('gc-theme-mode');var t=s||(window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');document.documentElement.setAttribute('data-theme',t);}catch(e){document.documentElement.setAttribute('data-theme','dark');}})();</script>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="icon" type="image/x-icon" href="/favicon.ico">
+  <title>{{ t('remote.files.title') }} — {{ appName }}</title>
+  <link rel="stylesheet" href="/css/app.css?v={{ appVersion }}">
+</head>
+{# The files of an SSH device without its terminal (docs/feature-ssh-files.md); files: { base, target } #}
+<body class="rf-page">
+<main id="rf-main" aria-label="{{ t('remote.files.title') }}"></main>
+{% include "aurora/partials/remote-files-texts.njk" %}
+<script type="application/json" id="rf-cfg" nonce="{{ cspNonce }}">{{ { base: files.base, csrf: csrfToken, lang: language, title: files.target } | dump | safe }}</script>
+<script src="/js/remote-files-kit.js?v={{ appVersion }}"></script>
+<script src="/js/remote-files.js?v={{ appVersion }}"></script>
+<script src="/js/remote-files-page.js?v={{ appVersion }}"></script>
+</body>
+</html>

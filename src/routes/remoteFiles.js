@@ -93,4 +93,4 @@ function handlers(workspaceOf) {
   };
 }
 
-module.exports = { handlers };
+module.exports = { handlers, OPS, STATUS };
