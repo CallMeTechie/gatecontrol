@@ -90,7 +90,8 @@ describe('utils/jsonStream', () => {
   });
 
   it('a large base64 value is written in pieces with the event loop running', async () => {
-    const v = { blob: new Base64Value(crypto.randomBytes(24 * 1024 * 1024)) };
+    // large enough that a fast computer needs several ticks for it (24 MB took 11 to 17 ms)
+    const v = { blob: new Base64Value(crypto.randomBytes(96 * 1024 * 1024)) };
     let chunks = 0;
     const { ticks, maxGap } = await whileTicking(() => writeJson(() => { chunks++; }, v));
     assert.ok(chunks > 50, `chunks: ${chunks}`);
