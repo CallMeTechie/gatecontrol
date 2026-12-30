@@ -23,10 +23,15 @@ function count(accessId, id, now = Date.now()) {
   if (n === 0) getDb().prepare('DELETE FROM mcp_reads WHERE hour < ?').run(hour - KEEP);
 }
 
-/** For the log: per hour, newest first. → [{ hour, reads, functions }] */
-function list(accessId, limit = 48) {
-  return getDb().prepare('SELECT hour, SUM(n) AS reads, COUNT(*) AS functions FROM mcp_reads WHERE access_id = ? GROUP BY hour ORDER BY hour DESC LIMIT ?').all(accessId, limit)
-    .map((r) => ({ at: new Date(r.hour * HOUR).toISOString(), reads: r.reads, functions: r.functions }));
+/** For the log: per hour, newest first. → [{ at, functions: [{ id, n }] }] */
+function list(accessId, hours = 100) {
+  const out = new Map();
+  for (const r of getDb().prepare(`SELECT hour, function, n FROM mcp_reads WHERE access_id = ? AND hour IN (SELECT DISTINCT hour FROM mcp_reads WHERE access_id = ? ORDER BY hour DESC LIMIT ?)
+    ORDER BY hour DESC, n DESC, function`).all(accessId, accessId, hours)) {
+    if (!out.has(r.hour)) out.set(r.hour, { at: new Date(r.hour * HOUR).toISOString(), functions: [] });
+    out.get(r.hour).functions.push({ id: r.function, n: r.n });
+  }
+  return [...out.values()];
 }
 
 module.exports = { count, list, PER_HOUR };

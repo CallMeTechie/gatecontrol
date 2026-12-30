@@ -63,6 +63,9 @@ function tooNew(userId, since, now = Date.now()) {
   return first === since && !(lost && now - lost < FACTOR_AGE_MS) ? null : from;
 }
 
+/** Linux computers whose agent has a token of its own and spoke to this server. */
+const computers = () => getDb().prepare("SELECT id, name FROM peers WHERE client_platform = 'linux' AND enabled = 1 AND COALESCE(peer_type, 'client') <> 'gateway' ORDER BY name COLLATE NOCASE, id").all().filter((p) => hasDevice(p.id));
+
 /** Why a computer cannot be managed by this person, null when it can. */
 function peerProblem(p, ownerId) {
   if (!p || p.enabled !== 1) return 'computer';
@@ -140,4 +143,4 @@ function view(a, userId) {
   };
 }
 
-module.exports = { stopped, setStopped, licensed, admin, peer, problemOf, tooNew, areasOf, sameComputer, plan, purposeOf, save, view };
+module.exports = { stopped, setStopped, licensed, admin, peer, computers, problemOf, tooNew, areasOf, sameComputer, plan, purposeOf, save, view };

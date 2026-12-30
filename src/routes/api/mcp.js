@@ -7,6 +7,7 @@
  *   GET  /                                       licence, emergency stop, areas, accesses
  *   POST /accesses/confirm      POST /accesses { peerId, account, areas?, confirmation }
  *   POST /accesses/:id/confirm  PUT /accesses/:id { enabled?, areas?, confirmation? }   DELETE /accesses/:id
+ *   GET  /computers                              Linux computers with the agent      GET /computers/:id      GET /accesses/:id/log   what it looked up, what changed
  *   GET  /requests?access=&state=open|closed&limit=      GET /requests/:id
  *   POST /requests/:id/confirm { digest }   POST /requests/:id/approve { digest, confirmation } → 202   POST /requests/:id/reject
  *   POST /stop      POST /resume/confirm      POST /resume { confirmation }
@@ -54,11 +55,14 @@ const answer = (fn, status = 200) => async (req, res) => {
 const requestOf = (req) => ({ request: mcp.get(String(req.params.id), who(req)) });
 
 router.get('/', answer((req) => mcp.overview(personId(req))));
+router.get('/computers', answer(() => ({ computers: mcp.computers() })));
+router.get('/computers/:id', answer(async (req) => ({ computer: await mcp.computer(idOf(req)) })));
 
 router.post('/accesses/confirm', mcpDecisionLimiter, answer(async (req) => begun(req, await mcp.beginAccess(null, body(req), who(req)))));
 router.post('/accesses', mcpDecisionLimiter, answer(async (req) => ({ access: await mcp.saveAccess(null, body(req), taken(req)) }), 201));
 router.post('/accesses/:id/confirm', mcpDecisionLimiter, answer(async (req) => begun(req, await mcp.beginAccess(idOf(req), body(req), who(req)))));
 router.put('/accesses/:id', mcpDecisionLimiter, answer(async (req) => ({ access: await mcp.saveAccess(idOf(req), body(req), taken(req)) })));
+router.get('/accesses/:id/log', answer((req) => ({ entries: mcp.log(idOf(req), req.language) })));
 router.delete('/accesses/:id', answer((req) => { mcp.removeAccess(idOf(req), who(req)); return {}; }));
 
 router.get('/requests', answer((req) => {
