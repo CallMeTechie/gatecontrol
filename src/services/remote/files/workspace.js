@@ -51,8 +51,10 @@ const IN_EMOJI = /[\p{Extended_Pictographic}\p{Emoji_Modifier}\u20e3\ufe0f]$/u;
  */
 function show(raw) {
   return raw.toString('utf8').replace(UNSEEN, (c, at, s) => {
-    if (c === '\u200d' && IN_EMOJI.test(s.slice(Math.max(0, at - 2), at))) return c;
-    if (c === '\ufe0f' && /[\p{Emoji}]$/u.test(s.slice(Math.max(0, at - 2), at))) return c;
+    const before = s.slice(Math.max(0, at - 2), at);
+    if (c === '\u200d' && IN_EMOJI.test(before) && /^\p{Extended_Pictographic}/u.test(s.slice(at + 1, at + 3))) return c;
+    // a digit only as a key: 1️⃣
+    if (c === '\ufe0f' && (/\p{Extended_Pictographic}$/u.test(before) || (/[0-9#*]$/.test(before) && s[at + 1] === '\u20e3'))) return c;
     return '\ufffd';
   });
 }
@@ -113,19 +115,20 @@ class Workspace {
   }
 
   /**
-   * A change and its line in the log. `fn(d)` may add to the details while it goes on (count). It fails: the line says
+   * A change and its line in the log. `fn(d)` may add to the details while it goes on (count; moved: it lies in the bin). It fails: the line says
    * so with `code` — unless nothing was changed yet —, and `unclear` when the connection or the access ended meanwhile.
    */
   async _change(s, action, details, fn) {
     const d = { ...details };
     try {
       const r = await fn(d);
+      delete d.moved;
       this.audit(action, d);
       return r;
     } catch (e) {
       const code = (e && e.code) || 'failed';
       const unclear = !!(s.closed || this.ended || code === 'closed' || code === 'ended' || code === 'timeout');
-      if (unclear || d.count || !NOTHING_DONE.has(code)) this.audit(action, { ...d, code, ...(unclear ? { unclear: true } : {}) });
+      if (unclear || d.count || d.moved || !NOTHING_DONE.has(code)) this.audit(action, { ...d, code, ...(unclear ? { unclear: true } : {}) });
       throw e;
     }
   }
@@ -363,7 +366,7 @@ class Workspace {
       const a = await s.lstat(p);
       const what = { path: show(p), ...(a.type === 'file' ? { size: a.size } : { type: a.type }) };
       if (!forever) { await this._change(s, 'trash', what, () => this.trash.put(p, { system })); return; }
-      await this._change(s, 'delete', what, (d) => this.trash.deleteForever(p, { system, onGone: () => { d.count = (d.count || 0) + 1; } }));
+      await this._change(s, 'delete', what, (d) => this.trash.deleteForever(p, { system, onMoved: () => { d.moved = true; }, onGone: () => { d.count = (d.count || 0) + 1; } }));
     }, { together: TOGETHER });
   }
 

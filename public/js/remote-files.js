@@ -409,6 +409,7 @@
     // ─── drawing ───
     function draw() {
       var top = main.scrollTop;
+      main.onscroll = null; // of the list before: it would go on drawing into what comes now
       [crumbs, tools, main, foot].forEach(clear);
       if (S.fault) { drawFault(); return; }
       if (S.bin) { drawBin(); return; }

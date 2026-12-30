@@ -340,13 +340,14 @@ class Trash {
    * Delete for good: through the bin when there is one, else in place. In place is refused as root ("no_trash"): in a
    * folder others may change, only the closed bin makes it safe.
    */
-  async deleteForever(path, { system = false, onGone } = {}) {
+  async deleteForever(path, { system = false, onGone, onMoved = () => {} } = {}) {
     let put;
     try { put = await this.put(path, { system }); } catch (e) {
       if (e.code !== 'no_trash' || this.root) throw e;
       await this._destroyAll(await this._may(path, system), onGone);
       return;
     }
+    onMoved(); // whatever comes now, it is not where it was
     await this.remove(put.bin, put.id, onGone);
   }
 
