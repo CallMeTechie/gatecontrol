@@ -184,11 +184,11 @@ async function byPasskey(u, challenge, b) {
   let res;
   try { res = await require('./adminPasskeys').finishAuthentication({ response: b.passkey, expectedChallenge: challenge }); } catch { return no('passkey not verified'); }
   if (!res || !res.user || res.user.id !== u.id) return no('passkey of another account');
-  return counts(res.passkey.created_at) ? { method: 'passkey' } : no('passkey set up too recently', 'waiting');
+  return counts(res.passkey.created_at) ? { method: 'passkey', factorSince: sqlMs(res.passkey.created_at) } : no('passkey set up too recently', 'waiting');
 }
 function byCode(u, b) {
   if (!require('./adminTwoFactor').verifyCode(u.id, typeof b.code === 'string' ? b.code : '')) return no('2FA code wrong');
-  return { method: 'totp' };
+  return { method: 'totp', factorSince: sqlMs(factorsOf(u.id).totp) };
 }
 async function byPassword(u, b) {
   const r = await checkPassword(u, b.password);
@@ -301,8 +301,14 @@ function takeGrant(token, userId, sid, target) {
   return g.userId === userId && !!sid && g.sid === sid && !!target && g.target === target && Date.now() - g.at <= TTL_MS ? g.method : null;
 }
 
+/** When the factors of a person that count were set up (ms), the oldest first. */
+function factorTimes(userId) {
+  const f = factorsOf(userId);
+  return [...f.passkeys, ...(f.totp !== null ? [f.totp] : [])].filter(counts).map(sqlMs).sort((a, b) => a - b);
+}
+
 module.exports = {
-  methodsFor, accountMethods, hasFactor, noteRemoval, clearRemoval, mayTry, failed, check, begin, finish, verifyDirect, verifyLocalPassword, grant, takeGrant,
+  factorTimes, methodsFor, accountMethods, hasFactor, noteRemoval, clearRemoval, mayTry, failed, check, begin, finish, verifyDirect, verifyLocalPassword, grant, takeGrant,
   TTL_MS, FAIL_MAX, FAIL_MAX_ACCOUNT, FACTOR_WAIT_MS,
   _resetForTest: () => { if (process.env.NODE_ENV === 'test') { fails.clear(); tickets.clear(); grants.clear(); } },
 };

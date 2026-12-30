@@ -27,10 +27,17 @@ describe('stage of a function', () => {
     }
   });
 
-  it('a change cannot be filed under looking or under „only in the VPN“', () => {
-    for (const area of ['read', 'vpn_own']) for (const effect of ['change', 'hard']) assert.equal(s.stageOf({ effect, area }, all('alone'), true), 'ask');
-    assert.equal(s.stageOf({ effect: 'outward', area: 'read' }, { ...all('alone'), outward: 'ask' }), 'ask');
+  it('„alone“ of an area is about its own effect only', () => {
+    // a web address that leads somewhere else: the function is the same, the effect is not
+    assert.equal(s.stageOf({ effect: 'change', area: 'vpn_own', always: false }, all('alone')), 'ask');
+    assert.equal(s.stageOf({ effect: 'change', area: 'vpn_own', always: false }, all('alone'), true), 'alone');
+    assert.equal(s.stageOf({ effect: 'change', area: 'vpn_own', always: false }, all('off')), 'refuse');
+    for (const effect of ['change', 'hard']) assert.equal(s.stageOf({ effect, area: 'read', always: false }, all('alone'), true), 'ask', 'no change is filed under looking');
+    assert.equal(s.stageOf({ effect: 'outward', area: 'read', always: false }, { ...all('alone'), outward: 'ask' }), 'ask');
     assert.equal(s.stageOf({ effect: 'personal', area: 'read' }, { ...all('alone'), personal: 'off' }), 'refuse');
+    for (const effect of s.EFFECTS) for (const area of Object.keys(s.AREAS)) {
+      if (s.stageOf({ effect, area, always: false }, all('alone')) === 'alone') assert.ok(effect === 'read' || effect === 'vpn_own' || (effect === 'change' && ['devices', 'home', 'plugins'].includes(area)), `${effect} ${area}`);
+    }
   });
 
   it('off and locked beat everything, also full access', () => {

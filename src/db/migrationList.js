@@ -5105,6 +5105,8 @@ const migrations = [
     name: 'mcp_access',
     // Access for Claude Code (docs/feature-mcp.md „Tabellen“, services/mcp/): accesses, requests, their steps. An access
     // outlives its computer and its person only as a line of the log (both SET NULL: it does nothing then).
+    // mcp_marks: counts, by triggers and only upwards, how often the sign-in of a person or the place and keys of a
+    // computer changed — whoever wrote it, and also when it was put back. factor_lost_at: a passkey or 2FA went.
     sql: `
       CREATE TABLE IF NOT EXISTS mcp_accesses (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -5158,8 +5160,37 @@ const migrations = [
         code TEXT,
         result TEXT,
         PRIMARY KEY (request_id, n)
-      );`,
-    detect: (db) => ['mcp_accesses', 'mcp_requests', 'mcp_request_steps'].every((t) => tableExists(db, t)),
+      );
+      CREATE TABLE IF NOT EXISTS mcp_marks (
+        kind TEXT NOT NULL,
+        ref INTEGER NOT NULL,
+        rev INTEGER NOT NULL DEFAULT 0,
+        factor_lost_at INTEGER,
+        PRIMARY KEY (kind, ref)
+      );
+      CREATE TRIGGER IF NOT EXISTS mcp_mark_user AFTER UPDATE OF role, email, password_hash, enabled, totp_enabled, totp_confirmed_at, totp_secret_enc ON users
+        WHEN OLD.role IS NOT NEW.role OR OLD.email IS NOT NEW.email OR OLD.password_hash IS NOT NEW.password_hash OR OLD.enabled IS NOT NEW.enabled OR OLD.totp_enabled IS NOT NEW.totp_enabled OR OLD.totp_confirmed_at IS NOT NEW.totp_confirmed_at OR OLD.totp_secret_enc IS NOT NEW.totp_secret_enc
+        BEGIN INSERT INTO mcp_marks (kind, ref, rev, factor_lost_at) VALUES ('user', NEW.id, 1, CASE WHEN OLD.totp_enabled = 1 AND (NEW.totp_enabled <> 1 OR OLD.totp_confirmed_at IS NOT NEW.totp_confirmed_at) THEN CAST(strftime('%s','now') AS INTEGER) * 1000 END) ON CONFLICT(kind, ref) DO UPDATE SET rev = rev + 1, factor_lost_at = COALESCE(excluded.factor_lost_at, factor_lost_at); END;
+      CREATE TRIGGER IF NOT EXISTS mcp_mark_passkey_new AFTER INSERT ON admin_passkeys
+        BEGIN INSERT INTO mcp_marks (kind, ref, rev, factor_lost_at) VALUES ('user', NEW.user_id, 1, NULL) ON CONFLICT(kind, ref) DO UPDATE SET rev = rev + 1, factor_lost_at = COALESCE(excluded.factor_lost_at, factor_lost_at); END;
+      CREATE TRIGGER IF NOT EXISTS mcp_mark_passkey_gone AFTER DELETE ON admin_passkeys
+        BEGIN INSERT INTO mcp_marks (kind, ref, rev, factor_lost_at) VALUES ('user', OLD.user_id, 1, CAST(strftime('%s','now') AS INTEGER) * 1000) ON CONFLICT(kind, ref) DO UPDATE SET rev = rev + 1, factor_lost_at = COALESCE(excluded.factor_lost_at, factor_lost_at); END;
+      CREATE TRIGGER IF NOT EXISTS mcp_mark_peer AFTER UPDATE OF allowed_ips, user_id, public_key ON peers
+        WHEN OLD.allowed_ips IS NOT NEW.allowed_ips OR OLD.user_id IS NOT NEW.user_id OR OLD.public_key IS NOT NEW.public_key
+        BEGIN INSERT INTO mcp_marks (kind, ref, rev, factor_lost_at) VALUES ('peer', NEW.id, 1, NULL) ON CONFLICT(kind, ref) DO UPDATE SET rev = rev + 1, factor_lost_at = COALESCE(excluded.factor_lost_at, factor_lost_at); END;
+      CREATE TRIGGER IF NOT EXISTS mcp_mark_token_new AFTER INSERT ON api_tokens
+        WHEN NEW.peer_id IS NOT NULL
+        BEGIN INSERT INTO mcp_marks (kind, ref, rev, factor_lost_at) VALUES ('peer', NEW.peer_id, 1, NULL) ON CONFLICT(kind, ref) DO UPDATE SET rev = rev + 1, factor_lost_at = COALESCE(excluded.factor_lost_at, factor_lost_at); END;
+      CREATE TRIGGER IF NOT EXISTS mcp_mark_token_gone AFTER DELETE ON api_tokens
+        WHEN OLD.peer_id IS NOT NULL
+        BEGIN INSERT INTO mcp_marks (kind, ref, rev, factor_lost_at) VALUES ('peer', OLD.peer_id, 1, NULL) ON CONFLICT(kind, ref) DO UPDATE SET rev = rev + 1, factor_lost_at = COALESCE(excluded.factor_lost_at, factor_lost_at); END;
+      CREATE TRIGGER IF NOT EXISTS mcp_mark_token_from AFTER UPDATE OF peer_id, user_id, token_hash, device_role ON api_tokens
+        WHEN OLD.peer_id IS NOT NULL AND (OLD.peer_id IS NOT NEW.peer_id OR OLD.user_id IS NOT NEW.user_id OR OLD.token_hash IS NOT NEW.token_hash OR OLD.device_role IS NOT NEW.device_role)
+        BEGIN INSERT INTO mcp_marks (kind, ref, rev, factor_lost_at) VALUES ('peer', OLD.peer_id, 1, NULL) ON CONFLICT(kind, ref) DO UPDATE SET rev = rev + 1, factor_lost_at = COALESCE(excluded.factor_lost_at, factor_lost_at); END;
+      CREATE TRIGGER IF NOT EXISTS mcp_mark_token_to AFTER UPDATE OF peer_id ON api_tokens
+        WHEN NEW.peer_id IS NOT NULL AND OLD.peer_id IS NOT NEW.peer_id
+        BEGIN INSERT INTO mcp_marks (kind, ref, rev, factor_lost_at) VALUES ('peer', NEW.peer_id, 1, NULL) ON CONFLICT(kind, ref) DO UPDATE SET rev = rev + 1, factor_lost_at = COALESCE(excluded.factor_lost_at, factor_lost_at); END;`,
+    detect: (db) => ['mcp_accesses', 'mcp_requests', 'mcp_request_steps', 'mcp_marks'].every((t) => tableExists(db, t)),
   },
 ];
 

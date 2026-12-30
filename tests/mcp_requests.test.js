@@ -86,24 +86,28 @@ describe('an access', () => {
   });
 
   it('does nothing once anything it stands on is gone', async () => {
-    const set = (sql, ...a) => w.db.prepare(sql).run(...a);
-    const problem = () => w.mcp.overview(kim.id).accesses.find((a) => a.id === access.id).problem;
-    assert.equal(problem(), null);
+    const nina = await w.person('nina');
+    const box = w.peer('truhe', '10.8.0.47');
+    const set = (sql) => w.db.prepare(sql).run();
     for (const [off, on, why] of [
-      ["UPDATE users SET enabled = 0 WHERE username = 'kim'", "UPDATE users SET enabled = 1 WHERE username = 'kim'", 'owner'],
-      ["UPDATE users SET role = 'user' WHERE username = 'kim'", "UPDATE users SET role = 'admin' WHERE username = 'kim'", 'owner'],
-      [`UPDATE peers SET enabled = 0 WHERE id = ${pc}`, `UPDATE peers SET enabled = 1 WHERE id = ${pc}`, 'computer'],
-      [`UPDATE peers SET user_id = ${alex.id} WHERE id = ${pc}`, `UPDATE peers SET user_id = NULL WHERE id = ${pc}`, 'computer'],
-      [`UPDATE api_tokens SET device_role = 'household' WHERE peer_id = ${pc}`, `UPDATE api_tokens SET device_role = 'personal' WHERE peer_id = ${pc}`, 'computer'],
+      ["UPDATE users SET enabled = 0 WHERE username = 'nina'", "UPDATE users SET enabled = 1 WHERE username = 'nina'", 'owner'],
+      ["UPDATE users SET role = 'user' WHERE username = 'nina'", "UPDATE users SET role = 'admin' WHERE username = 'nina'", 'owner'],
+      [`UPDATE peers SET enabled = 0 WHERE id = ${box}`, `UPDATE peers SET enabled = 1 WHERE id = ${box}`, 'computer'],
+      [`UPDATE peers SET user_id = ${alex.id} WHERE id = ${box}`, `UPDATE peers SET user_id = NULL WHERE id = ${box}`, 'computer'],
+      [`UPDATE api_tokens SET device_role = 'household' WHERE peer_id = ${box}`, `UPDATE api_tokens SET device_role = 'personal' WHERE peer_id = ${box}`, 'computer'],
     ]) {
+      const a = await w.access(nina, box, 'nina');
+      const problem = () => w.mcp.overview(nina.id).accesses.find((x) => x.id === a.id).problem;
+      assert.equal(problem(), null, off);
       set(off);
       assert.equal(problem(), why, off);
-      await assert.rejects(w.propose(access, [['set', 'a', 2]]), { code: 'no_access' });
+      await assert.rejects(w.propose(a, [['set', 'a', 2]]), { code: 'no_access' });
       set(on);
+      w.mcp.removeAccess(a.id, { userId: alex.id });
     }
     const license = require('../src/services/license');
     license._overrideForTest({ api_tokens: false });
-    assert.equal(problem(), 'license');
+    assert.equal(w.mcp.overview(kim.id).accesses.find((x) => x.id === access.id).problem, 'license');
     license._overrideForTest({ api_tokens: true });
   });
 
@@ -128,6 +132,10 @@ describe('an access', () => {
       ['a passkey less', () => getDb().prepare("DELETE FROM admin_passkeys WHERE credential_id = 'neu'").run()],
       ['2FA', () => getDb().prepare("UPDATE users SET totp_enabled = 1, totp_confirmed_at = datetime('now') WHERE id = ?").run(lena.id)],
       ['address in the VPN', () => getDb().prepare("UPDATE peers SET allowed_ips = '10.8.0.45/32' WHERE id = ?").run(box)],
+      ['key of the computer', () => getDb().prepare("UPDATE peers SET public_key = 'pk-anders' WHERE id = ?").run(box)],
+      ['another device token', () => require('../src/services/tokens').create({ name: 'neu angemeldet', scopes: ['client'], peerId: box })],
+      ['e-mail address, and back again', () => { for (const m of ['weg@example.com', 'neu@example.com']) getDb().prepare('UPDATE users SET email = ? WHERE id = ?').run(m, lena.id); }],
+      ['role, and back again', () => { for (const m of ['user', 'admin']) getDb().prepare('UPDATE users SET role = ? WHERE id = ?').run(m, lena.id); }],
       ['owner of the computer', () => getDb().prepare('UPDATE peers SET user_id = ? WHERE id = ?').run(lena.id, box)],
     ]) {
       const r = await w.propose(mine, [['set', 'a', 2]]);
@@ -201,6 +209,37 @@ describe('a request', () => {
       const n = await reauth.begin(kim.id, 'x', { factor: true });
       assert.deepEqual([n.methods.none, n.methods.password], [true, false]);
     } finally { w.db.prepare('UPDATE admin_passkeys SET created_at = ? WHERE id = ?').run(was.created_at, was.id); }
+  });
+
+  it('a factor somebody slipped in decides nothing for a week, also when the old one is gone', async () => {
+    const accesses = require('../src/services/mcp/accesses');
+    const { SoftAuthenticator } = require('./helpers/softWebauthn');
+    const DAY = 86400000;
+    const olga = await w.person('olga');
+    const body = { peerId: w.peer('laube', '10.8.0.48'), account: 'olga' };
+    // password and open session: another passkey, and two days of patience
+    const thief = new SoftAuthenticator();
+    const o = (await olga.post('/api/v1/profile/passkeys/register/options', { confirm: { password: PASSWORD } }).expect(200)).body.data;
+    await olga.post('/api/v1/profile/passkeys/register', { name: 'Neu', response: thief.create(o).response }).expect(200);
+    const age = (d) => w.db.prepare("UPDATE admin_passkeys SET created_at = datetime('now', ?) WHERE user_id = ? AND name = 'Neu'").run(`-${d} days`, olga.id);
+    const tryIt = async (key) => {
+      const c = (await olga.post(`${B}/accesses/confirm`, body).expect(200)).body;
+      return olga.post(`${B}/accesses`, { ...body, confirmation: { passkey: key.get(c.passkeyOptions) } });
+    };
+    age(2);
+    const r = await tryIt(thief);
+    assert.deepEqual(code(r), [403, 'factor_new']);
+    assert.ok(Date.parse(r.body.from) > Date.now() + 4 * DAY);
+    // removing the old one does not help either
+    const old = w.db.prepare("SELECT id FROM admin_passkeys WHERE user_id = ? AND name = 'Handy'").get(olga.id).id;
+    await olga.post(`/api/v1/profile/passkeys/${old}/delete`, { confirm: { password: PASSWORD } }).expect(200);
+    assert.deepEqual(code(await olga.post(`${B}/accesses/confirm`, body)), [403, 'factor_new']);
+    age(8);
+    assert.equal((await tryIt(thief)).status, 201);
+    // a person who has just begun: the first factor does after its 24 hours
+    const neu = await w.person('neuling');
+    w.db.prepare("UPDATE admin_passkeys SET created_at = datetime('now', '-2 days') WHERE user_id = ?").run(neu.id);
+    assert.equal(accesses.tooNew(neu.id, require('../src/services/reauth').factorTimes(neu.id)[0]), null);
   });
 
   it('two at once: one wins, it runs once', async () => {
@@ -417,6 +456,9 @@ describe('emergency stop, restart, backup', () => {
 });
 
 describe('the notice', () => {
+  // the backup above changed what the access stands on
+  before(async () => { w.mcp.removeAccess(access.id, { userId: alex.id }); access = await w.access(kim, pc); });
+
   it('arrives whatever is switched off; in quiet hours without a sound', async () => {
     const phone = require('../src/services/tokens').create({ name: 'Handy', scopes: ['client'], userId: kim.id }).token.id;
     const theirs = require('../src/services/tokens').create({ name: 'Handy 2', scopes: ['client'], userId: alex.id }).token.id;
@@ -438,6 +480,18 @@ describe('the notice', () => {
     assert.deepEqual(await to(), [[phone, 1]]);
     // nobody can set a rule for it, because there is none
     assert.ok(!require('../src/services/notify/rules').list().some((r) => /mcp/.test(r.event_id)));
+  });
+
+  it('tells the person when an access is switched on or goes off by itself, beside an open request', async () => {
+    const seen = () => w.db.prepare("SELECT event_type, target FROM notifications WHERE event_type LIKE 'mcp_%' ORDER BY id").all().map((n) => [n.event_type, JSON.parse(n.target).users[0]]);
+    const ida = await w.person('ida');
+    const box = w.peer('regal', '10.8.0.49');
+    w.db.prepare('DELETE FROM notifications').run();
+    const a = await w.access(ida, box, 'ida');
+    await w.propose(a, [['set', 'a', 2]]);
+    w.db.prepare("UPDATE peers SET allowed_ips = '10.8.0.59/32' WHERE id = ?").run(box);
+    w.requests.tidy();
+    assert.deepEqual(seen(), [['mcp_access_on', ida.id], ['mcp_request_waiting', ida.id], ['mcp_access_off', ida.id]]);
   });
 
   it('goes only to the person, names nothing, has one button and that one rejects', async () => {

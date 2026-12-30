@@ -76,6 +76,8 @@ async function saveAccess(id, body, who) {
   if (!plan.enabled) requests.cancel('off', saved);
   notices.log(id === null ? 'mcp_access_created' : 'mcp_access_changed', `Access for Claude Code ${id === null ? 'created' : 'changed'}`,
     { accessId: saved, peerId: plan.peerId, account: plan.account, enabled: plan.enabled, areas: plan.areas, userId: who.userId, method }, { ip: who.ip, severity: plan.asks ? 'warning' : 'info' });
+  // switched on, new or looser: the person hears of it on every device, whoever sat there
+  if (plan.asks) notices.access(store.access(saved), true);
   return accesses.view(store.access(saved), who.userId);
 }
 function removeAccess(id, who) {
@@ -145,6 +147,8 @@ function beforeRestore() {
     if (was && !accesses.stopped()) accesses.setStopped(was);
     for (const a of all) store.setAccess(a.id, { enabled: false, areas: accesses.areasOf(a) });
     requests.dropAll('restored');
+    // the accounts may be others now: no factor of the last week decides
+    require('../../db/connection').getDb().prepare("INSERT INTO mcp_marks (kind, ref, rev, factor_lost_at) SELECT 'user', id, 1, ? FROM users WHERE true ON CONFLICT(kind, ref) DO UPDATE SET rev = rev + 1, factor_lost_at = excluded.factor_lost_at").run(Date.now());
   };
 }
 

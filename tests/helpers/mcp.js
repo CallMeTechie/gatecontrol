@@ -41,7 +41,7 @@ async function world() {
       const o = (await who.post('/api/v1/profile/passkeys/register/options', { confirm: { password: PASSWORD } }).expect(200)).body.data;
       const { response } = who.key.create(o);
       await who.post('/api/v1/profile/passkeys/register', { name: 'Handy', response, confirm: { password: PASSWORD } }).expect(200);
-      db.prepare("UPDATE admin_passkeys SET created_at = datetime('now', '-2 days') WHERE user_id = ?").run(id);
+      db.prepare("UPDATE admin_passkeys SET created_at = datetime('now', '-8 days') WHERE user_id = ?").run(id);
     }
     /** begin + do: the request `method path` with a passkey for what `confirmPath` began with the same body */
     who.confirmed = async (method, path, confirmPath, body, from) => {

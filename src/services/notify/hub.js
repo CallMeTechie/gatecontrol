@@ -452,7 +452,7 @@ function emitActivity(type, message, opts = {}) {
   }, { rule, route: only ? { users: only } : { recipients: rule.recipients, peerId: ctx.peerId }, emitKey: type });
 }
 
-const MCP_NOTES = Object.freeze({ mcp_request_waiting: 'high', mcp_request_failed: 'normal', mcp_request_attention: 'high' });
+const MCP_NOTES = Object.freeze({ mcp_request_waiting: 'high', mcp_request_failed: 'normal', mcp_request_attention: 'high', mcp_access_on: 'high', mcp_access_off: 'high' });
 /**
  * A notice of the access for Claude Code (services/mcp/notices.js, docs/feature-mcp.md), to one person. It is in no
  * catalogue and has no rule: whoever could switch it off would let Claude work unseen. So it also passes by a
@@ -460,13 +460,14 @@ const MCP_NOTES = Object.freeze({ mcp_request_waiting: 'high', mcp_request_faile
  * arrives, but without a sound. „Ablehnen“ is its one button, confirming is never one. The text names nothing.
  * → { id, devices } or null for an unknown type
  */
-function emitMcp(type, { userId, requestId, ttlS = null }) {
-  if (!Object.hasOwn(MCP_NOTES, type) || !num(userId) || !MCP_REQUEST_RE.test(String(requestId || ''))) return null;
+function emitMcp(type, { userId, requestId, accessId, ttlS = null }) {
+  const about = type.startsWith('mcp_access_') ? num(accessId) && `mcp-access:${accessId}` : MCP_REQUEST_RE.test(String(requestId || '')) && `mcp-request:${requestId}`;
+  if (!Object.hasOwn(MCP_NOTES, type) || !num(userId) || !about) return null;
   const lang = text.serverLang();
   const actions = type === 'mcp_request_waiting' ? [{ id: 'mcp_request_reject', label: text.t(lang, 'push.action.plan_reject'), type: 'callback' }] : [];
   return publish({
     eventId: 'mcp_request', eventType: type, topic: 'admin_notice', source: 'system', priority: MCP_NOTES[type],
-    title: sanitize.title(text.t(lang, `push.type.${type}`)), body: sanitize.body(text.t(lang, `push.body.${type}`)), collapseKey: `mcp-request:${requestId}`, ttlS,
+    title: sanitize.title(text.t(lang, `push.type.${type}`)), body: sanitize.body(text.t(lang, `push.body.${type}`)), collapseKey: about, ttlS,
     data: sanitize.data({ route: 'inbox', ...(actions.length ? { actions } : {}) }, { core: true }).data, target: { users: [num(userId)] },
   }, { route: { users: [num(userId)], unmutable: true } });
 }
