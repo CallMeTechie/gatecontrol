@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.369.1] — 2026-12-30
+
+### Fixes
+- Reste aus der Prüfung von Paket 4 (#692)
+
+---
+
 ## [1.369.0] — 2026-12-30
 
 ### Features
