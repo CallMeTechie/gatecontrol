@@ -20,6 +20,7 @@
 //   approver   true: another administrator approved the plan that waits, false: this one again
 //   people     Mia (an adult) and Ben (a child of a family group), and GateControl has an https address
 //   rules      the home has times for everybody, or none any more
+//   childDevice  Ben has a VPN device
 //   phone      an Android phone uses this code    connected   every device shook hands just now
 //   answer     how the plugin answers (its /assistant)    redeem   a computer uses this code and comes into the VPN
 
@@ -99,6 +100,7 @@ async function control(b) {
     dns.setGeneral(g, { enabled: true });
     dns.updateProfile(g, 'default', { schedules: b.rules ? [{ days: [1, 2, 3, 4, 5, 6, 7], from: '20:00', to: '07:00', block: 'all' }] : [] });
   }
+  if (b.childDevice) db().prepare("INSERT INTO peers (name, public_key, allowed_ips, dns, enabled, peer_type, user_id) SELECT 'Bens-Tablet', 'k-ben', '10.8.0.77/32', '10.8.0.1', 1, 'regular', id FROM users WHERE username = 'ben'").run();
   if (b.phone) await require('../../src/services/clientEnrollment').redeemCode(b.phone, { hostname: 'Pixel 9', platform: 'android', clientVersion: '3.0.0' }, '192.0.2.77');
   if (b.connected) db().prepare("UPDATE peers SET latest_handshake = ? WHERE peer_type <> 'gateway'").run(Math.floor(Date.now() / 1000) + 1);
   if (b.expire) db().prepare('UPDATE client_enrollment_codes SET expires_at = ? WHERE consumed_at IS NULL').run(Date.now() - 1);

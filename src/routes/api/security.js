@@ -9,13 +9,14 @@
 const { Router } = require('express');
 const securityCheck = require('../../services/securityCheck');
 const logger = require('../../utils/logger');
+const { isAdminSession } = require('../../middleware/auth');
 
 const router = Router();
 
 router.get('/check', async (req, res) => {
   try {
     const userId = req.session && req.session.userId != null ? req.session.userId : null;
-    res.json({ ok: true, ...(await securityCheck.runCheck({ userId })) });
+    res.json({ ok: true, ...(await securityCheck.runCheck({ userId, people: !req.tokenAuth && isAdminSession(req) })) });
   } catch (err) {
     logger.warn({ err: err.message }, 'GET /security/check failed');
     res.status(500).json({ ok: false, error: 'security check failed' });

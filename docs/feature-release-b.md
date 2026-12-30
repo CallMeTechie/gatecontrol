@@ -52,6 +52,7 @@ Checks (id, Bedingung für `fail`, Schwere, Fix):
   älter als 48 h (warning; link `/settings#backup`; `na` ohne Lizenz `scheduled_backups`).
 - `tls_min` – Zonen mit TLS-Mindestversion 1.2 (info, kein Fehler).
 - `auto_update` – Modus manuell oder Status `rolled_back`/`failed` (info/warning).
+- `child_vpn` (warning) – VPN-Geräte von Kindern, auf denen die Regeln von zu Hause nicht gelten (`services/childProtection.js`, dieselbe Prüfung wie im KI-Assistenten). `items[].why`: `off`, `device`, `paused`, `rules`. Nur in der Anmeldung eines Administrators; ein API-Token bekommt `na`. Dieselben Hinweise als Zeile `child_vpn` in `GET /dashboard/problems`, dort mit „Ausblenden“ (`POST /system/notices/child-vpn/dismiss { id, sig }`; 409, wenn sich die Lage geändert hat).
 „Öffentlich“ = `enabled=1 AND external_enabled=1`.
 
 `GET /api/v1/security/exposure` →

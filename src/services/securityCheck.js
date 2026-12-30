@@ -330,8 +330,18 @@ function checkAutoUpdate() {
   return check('auto_update', 'info', 'pass', [], null, { mode: st.mode, last_action: st.last_action || null });
 }
 
+/** VPN devices of children on which the rules of the home do not hold (childProtection.js). people: may names be in the answer? */
+function checkChildVpn(people) {
+  if (!people) return check('child_vpn', 'warning', 'na');
+  const child = require('./childProtection');
+  let list;
+  try { if (!child.anyChild()) return check('child_vpn', 'warning', 'na'); list = child.notices(); } catch (err) { logger.warn({ err: err.message }, 'security check: child protection'); return check('child_vpn', 'warning', 'na'); }
+  if (!list.length) return check('child_vpn', 'warning', 'pass');
+  return check('child_vpn', 'warning', 'fail', list.map((n) => ({ ...item('user', n.userId, `${n.name}: ${n.devices.join(', ')}`), why: n.why })), { type: 'link', href: child.href() });
+}
+
 /** GET /security/check payload. */
-async function runCheck({ userId, budgetMs = CAA_BUDGET_MS } = {}) {
+async function runCheck({ userId, budgetMs = CAA_BUDGET_MS, people = false } = {}) {
   const db = getDb();
   const routes = loadRoutes(db);
   const admins = adminsOf(db);
@@ -350,6 +360,7 @@ async function runCheck({ userId, budgetMs = CAA_BUDGET_MS } = {}) {
     checkBackupOffsite(db),
     checkTlsMin(zones),
     checkAutoUpdate(),
+    checkChildVpn(people),
   ];
   const summary = { pass: 0, fail: 0, info: 0 };
   for (const c of checks) {

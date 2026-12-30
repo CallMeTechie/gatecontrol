@@ -165,6 +165,8 @@
           <label class="us-field"><span class="us-label">{{ t('us.wz.name') }}</span><input type="text" class="form-input" id="us-wz-name" maxlength="100"><span class="us-hint" id="us-wz-name-hint"></span></label>
           <label class="us-field"><span class="us-label">{{ t('us.wz.owner') }}</span><select class="form-input" id="us-wz-owner"></select><span class="us-hint">{{ t('us.wz.owner_hint') }}</span></label>
         </div>
+        {#- a child of a family group: do the rules of its home hold in the VPN? (services/childProtection.js) -#}
+        <div class="us-warnbox" id="us-wz-child" role="status" hidden></div>
       </div>
       <div class="us-wz-page" data-page="2" hidden>
         <div class="us-label">{{ t('us.wz.rights_q') }}</div>

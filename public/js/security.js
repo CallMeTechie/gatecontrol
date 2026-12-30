@@ -16,14 +16,15 @@
 
   // ─── Pure helpers ──────────────────────────────────────────────────────
   const SEVERITIES = ['critical', 'warning', 'info'];
-  const CHECK_IDS = ['admin_2fa', 'require_2fa', 'hsts', 'caa', 'waf_coverage', 'waf_ready', 'public_unprotected', 'backup_offsite', 'tls_min', 'auto_update'];
+  const CHECK_IDS = ['admin_2fa', 'require_2fa', 'hsts', 'caa', 'waf_coverage', 'waf_ready', 'public_unprotected', 'backup_offsite', 'tls_min', 'auto_update', 'child_vpn'];
   // Checks that report 'na' without a licence feature → licence hint.
   const CHECK_FEATURE = { waf_coverage: 'waf', waf_ready: 'waf', backup_offsite: 'scheduled_backups' };
   const STATUS_ORDER = { fail: 0, na: 1, pass: 2 };
   const PILL_CLASS = { pass: 'tag-green', critical: 'tag-red', warning: 'tag-amber', info: 'tag-blue', na: 'tag-grey' };
   const FIX_METHODS = ['POST', 'PUT', 'PATCH', 'DELETE'];
   // Checks with their own fix label (security.fix.<id>) / confirmation text (security.confirm.<id>).
-  const FIX_LABELS = ['admin_2fa', 'require_2fa', 'hsts', 'caa', 'waf_coverage', 'waf_ready', 'backup_offsite', 'auto_update'];
+  const FIX_LABELS = ['admin_2fa', 'require_2fa', 'hsts', 'caa', 'waf_coverage', 'waf_ready', 'backup_offsite', 'auto_update', 'child_vpn'];
+  const CHILD_WHY = { off: 'security.check.child_vpn.why_off', device: 'security.check.child_vpn.why_device', paused: 'security.check.child_vpn.why_paused', rules: 'security.check.child_vpn.why_rules' };
   const CONFIRM_IDS = ['require_2fa', 'hsts', 'waf_coverage'];
   const ITEMS_SHOWN = 8;
   const PROTECTIONS = ['auth', 'mtls', 'ip_filter', 'waf', 'hsts', 'rate_limit', 'tls_min'];
@@ -512,7 +513,7 @@
     const all = state.expanded.has(id);
     const shown = all ? items : items.slice(0, ITEMS_SHOWN);
     const chips = shown.map((it) => {
-      const label = str(it.label) || (str(it.kind) + ' ' + str(it.id));
+      const label = (str(it.label) || (str(it.kind) + ' ' + str(it.id))) + (CHILD_WHY[it.why] ? ' – ' + t(CHILD_WHY[it.why]) : '');
       const href = itemHref(it, state.zones);
       return href
         ? el('a', { class: 'sc-item', href, title: t('security.item_open'), dataset: { kind: str(it.kind) } }, [el('span', { class: 'sc-item-label', text: label })])
