@@ -302,7 +302,7 @@
       if (editing === 'new') { const f = formFor(null); focusForm = f; nodes.push(f.node); }
       listBox.replaceChildren(...nodes);
       newBtn.disabled = editing !== null;
-      if (focusForm) setTimeout(() => focusForm.focus(), 0);
+      if (focusForm) window.GCFocus.later(focusForm, { within: listBox });
     }
     if (locs === null) load().then(draw); else draw();
     if (!focusForm) newBtn.focus();

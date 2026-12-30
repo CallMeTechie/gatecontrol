@@ -355,7 +355,7 @@ jobs:
       - name: Browser scenarios
         env:
           NODE_PATH: /tmp/pw/node_modules
-        run: node tests/e2e/run.js ${{ github.event_name == 'workflow_dispatch' && inputs.browser_scenarios || 'login zones security passkey dashboard settings users portal portalplaces portalstart pluginviewport plugindialog notifications support storage storagegone logs securitysettings virenscan gatewaywizard gatewayedge gatewaynet gatewayhome gatewaypools gatewayprint gatewayradio gatewayradiodiag gatewayai gatewaycameras gatewaylocations gatewaydhcp gatewaydhcpha gatewayhouse gatewayhouselb gatewayssh terminalcopy sshfiles gatewaydocs pluginhandbook pluginupdates peers vpnnames vpncert routetargets plugintargets assistant assistantplans assistantwatch assistantsetup assistantpublish assistantphone childnotice newdevice' }}
+        run: node tests/e2e/run.js ${{ github.event_name == 'workflow_dispatch' && inputs.browser_scenarios || 'login zones security passkey dashboard settings users portal portalplaces portalstart pluginviewport plugindialog notifications support storage storagegone logs securitysettings virenscan gatewaywizard gatewayedge gatewaynet gatewayhome gatewaypools gatewayprint gatewayradio gatewayradiodiag gatewayai gatewaycameras gatewaylocations gatewaydhcp gatewaydhcpha gatewayhouse gatewayhouselb gatewayssh terminalcopy sshfiles gatewaydocs pluginhandbook pluginupdates peers vpnnames vpncert routetargets plugintargets assistant assistantplans assistantwatch assistantsetup assistantpublish assistantphone childnotice newdevice cursor' }}
 
       - name: App log
         if: failure()
