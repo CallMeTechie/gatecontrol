@@ -258,6 +258,7 @@ describe('the frame client: GC.scanQr', () => {
     const ctx = { window: win, document: { documentElement: { lang: 'de', offsetHeight: 1, setAttribute() {} }, body: null },
       setTimeout: (fn) => { timers.push(fn); return timers.length; }, clearTimeout() {}, Object, Error, Promise, Math, Number, String };
     vm.runInNewContext(doc.slice(start, doc.indexOf('</script>', start)), ctx);
+    onMessage({ source: parent, data: { type: 'gc-theme', theme: 'dark' } }); // the page listens (plugin-bridge.js greets every frame)
     return { GC: win.GC, posted, deliver: (data) => onMessage({ source: parent, data }), fire: () => timers.splice(0).forEach((f) => f()) };
   }
 

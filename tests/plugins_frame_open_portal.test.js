@@ -24,6 +24,7 @@ describe('GC.openPortal in the frame', () => {
     const ctx = { window: win, document: { documentElement: { lang: 'de', offsetHeight: 1, setAttribute() {} }, body: null },
       setTimeout: () => 1, clearTimeout() {}, Object, Error, Promise, Math, Number, String, Blob };
     vm.runInNewContext(doc.slice(start, doc.indexOf('</script>', start)), ctx);
+    onMessage({ source: parent, data: { type: 'gc-theme', theme: 'dark' } }); // the page listens (plugin-bridge.js greets every frame)
     const p = win.GC.openPortal({ plugin: 'gatecontrol-mail', query: { open: 'message/42' } });
     const m = posted.find((x) => x.type === 'gc-open-portal');
     assert.deepEqual(plain(m), { type: 'gc-open-portal', id: m.id, plugin: 'gatecontrol-mail', query: { open: 'message/42' } });

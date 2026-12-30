@@ -97,6 +97,7 @@ const NEUTRAL_RECOVERY = new Set(['gateway_flap_ended', 'gateway_disk_recovered'
 const PLAN_ID_RE = /^plan_[0-9a-f]{24}$/;
 const OBS_ID_RE = /^obs_[0-9a-f]{24}$/;
 const ORDER_ID_RE = /^order_[0-9a-f]{24}$/;
+const MCP_REQUEST_RE = /^req_[0-9a-f]{24}$/;
 const WEEK_RE = /^\d{4}-W\d{2}$/;
 const WATCH_AREAS = new Set(['certs', 'backups', 'gateways', 'zigbee', 'internet', 'devices']);
 
@@ -449,6 +450,32 @@ function emitActivity(type, message, opts = {}) {
     data: ['assistant_plan_waiting', 'assistant_plan_human', 'assistant_watch_plan'].includes(type) && ctx.collapseKey ? planData(lang, opts.details.planId, type !== 'assistant_plan_human') : WATCH_NOTES.has(type) ? watchData(lang, type, opts.details || {}) : coreData(lang, ev.eventId, ALARM_EVENTS.has(ev.eventId), coreFacts(lang, type, opts.details, ctx)),
     target: only ? { users: only } : { recipients: rule.recipients },
   }, { rule, route: only ? { users: only } : { recipients: rule.recipients, peerId: ctx.peerId }, emitKey: type });
+}
+
+const MCP_NOTES = Object.freeze({ mcp_request_waiting: 'high', mcp_request_failed: 'normal', mcp_request_attention: 'high', mcp_access_on: 'high', mcp_access_off: 'high', mcp_factor_new_passkey: 'high', mcp_factor_new_totp: 'high' });
+/**
+ * A notice of the access for Claude Code (services/mcp/notices.js, docs/feature-mcp.md), to one person. It is in no
+ * catalogue and has no rule: whoever could switch it off would let Claude work unseen. So it also passes by a
+ * switched-off centre, the topics a person or a device turned off and the ways into chats. Only quiet hours count: it
+ * arrives, but without a sound. Its buttons only take away
+ * (reject, „that was not me“), confirming is never one. The text names nothing.
+ * → { id, devices } or null for an unknown type
+ */
+function emitMcp(type, { userId, requestId, accessId, factor, when, ttlS = null }) {
+  const about = type.startsWith('mcp_factor_') ? /^(?:passkey|totp):\d{1,14}$/.test(String(factor || '')) && `mcp-factor:${factor}` : type.startsWith('mcp_access_') ? num(accessId) && `mcp-access:${accessId}` : MCP_REQUEST_RE.test(String(requestId || '')) && `mcp-request:${requestId}`;
+  if (!Object.hasOwn(MCP_NOTES, type) || !num(userId) || !about) return null;
+  // it goes to one person: in their language
+  const lang = text.userLang(num(userId));
+  const actions = type === 'mcp_request_waiting' ? [{ id: 'mcp_request_reject', label: text.t(lang, 'push.action.plan_reject'), type: 'callback' }] : [];
+  if (type.startsWith('mcp_factor_')) {
+    actions.push({ id: 'mcp_factor_not_me', label: text.t(lang, 'push.action.not_me'), type: 'callback' },
+      { id: 'mcp_factor_look', label: text.t(lang, 'push.action.sign_in_settings'), type: 'open_portal', target: '/portal/sign-in-settings' });
+  }
+  return publish({
+    eventId: 'mcp_request', eventType: type, topic: 'admin_notice', source: 'system', priority: MCP_NOTES[type],
+    title: sanitize.title(text.t(lang, `push.type.${type}`)), body: sanitize.body(text.t(lang, `push.body.${type}`, when ? { when: when(lang) } : undefined)), collapseKey: about, ttlS,
+    data: sanitize.data({ route: 'inbox', ...(actions.length ? { actions } : {}) }, { core: true }).data, target: { users: [num(userId)] },
+  }, { route: { users: [num(userId)], unmutable: true } });
 }
 
 /** Should the generic webhook go out for this activity type (rule ch_webhook)? */
@@ -1062,8 +1089,9 @@ function syncRead(userId, ids, exceptToken = null) {
  */
 function onAck(tokenId, userId, changed, state) {
   if (state !== 'read') return;
-  const ids = [...new Set(changed.map((c) => c.notification_id))];
-  if (!ids.length || userId == null) return;
+  if (userId == null) return;
+  const ids = store.readTogether([...new Set(changed.map((c) => c.notification_id))]);
+  if (!ids.length) return;
   store.markReadForUser(userId, ids, { exceptToken: tokenId, via: 'device' });
   syncRead(userId, ids, tokenId);
 }
@@ -1094,7 +1122,7 @@ function topicsForUser(userId, lang) {
 
 function _resetForTest() { lastEmit.clear(); }
 
-module.exports = {
+module.exports = { emitMcp,
   emitActivity, webhookAllowed, publish, claimMail, sweepEmail, releaseHeld, tick, revoke, emitPlugin,
   sendManual, sendTest, resend, onAck, markRead, syncRead, topicsForUser, writeDelivery, pushRows, licensed,
   coreContext, coreTitle, coreFacts, coreBody, sendMailNow, deliverLate, fmtWhen, wlanUpdate, updateOpen, revokeOpen, _resetForTest,

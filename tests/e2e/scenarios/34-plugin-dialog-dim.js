@@ -198,6 +198,33 @@ module.exports = (ctx) => {
         } finally {
           await page.unroute('**/js/plugin-bridge.js*', late);
         }
+        // what the frame asks while nobody listens yet (the script held back until it has asked) is answered, and
+        // asked once. The demo has no such address: its refusal is an answer
+        let release;
+        const asked = new Promise((r) => { release = r; });
+        const hold = async (route) => { await asked; await route.continue().catch(() => {}); };
+        const EARLY = /\/plugins\/dialog-demo\/api\/early$/;
+        let calls = 0;
+        const count = (r) => { if (EARLY.test(r.url())) calls++; };
+        await page.route('**/js/plugin-bridge.js*', hold);
+        page.on('request', count);
+        try {
+          await page.goto(BASE + '/plugins/' + ID, { waitUntil: 'commit' });
+          const root = page.frameLocator('#pg-frame').locator('html');
+          await page.frameLocator('#pg-frame').locator('#title').waitFor();
+          await root.evaluate((h) => { window.GC.get('early').then(() => { h.dataset.early = 'answered'; }, (e) => { h.dataset.early = e.status ? 'answered' : 'lost'; }); });
+          const before = await page.evaluate(() => !window.GCPluginBridge);
+          release();
+          const answer = await page.frameLocator('#pg-frame').locator('html[data-early]').getAttribute('data-early', { timeout: 5000 }).catch(() => 'nothing came');
+          step('plugindialog: a question asked before plugin-bridge.js ran is answered, and asked once', before && answer === 'answered' && calls === 1, JSON.stringify({ before, answer, calls }));
+          await page.waitForTimeout(100); // the browser reports the refusal a moment later
+          ctx.allow((p) => (p.kind === 'http' && EARLY.test(p.url)) || (p.kind === 'console' && EARLY.test(p.at || '')));
+        } finally {
+          release();
+          page.off('request', count);
+          await page.unroute('**/js/plugin-bridge.js*', hold);
+          await page.waitForLoadState('load').catch(() => {});
+        }
       } finally {
         await page.setViewportSize({ width: 1440, height: 900 });
         await theme(page, 'dark');

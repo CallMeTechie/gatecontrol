@@ -1,0 +1,79 @@
+'use strict';
+
+/**
+ * API for people around the access for Claude Code (docs/feature-mcp.md „Endpunkte für Menschen“), /api/v1/mcp.
+ * Administrator SESSION only: neither an API token nor the access itself ever gets here. CSRF comes from the /api/v1 router.
+ *
+ *   GET  /                                       licence, emergency stop, areas, accesses
+ *   POST /accesses/confirm      POST /accesses { peerId, account, areas?, confirmation }
+ *   POST /accesses/:id/confirm  PUT /accesses/:id { enabled?, areas?, confirmation? }   DELETE /accesses/:id
+ *   GET  /requests?access=&state=open|closed&limit=      GET /requests/:id
+ *   POST /requests/:id/confirm { digest }   POST /requests/:id/approve { digest, confirmation } → 202   POST /requests/:id/reject
+ *   POST /stop      POST /resume/confirm      POST /resume { confirmation }
+ */
+
+const { Router } = require('express');
+const { requireAdminSession } = require('../../middleware/auth');
+const { mcpDecisionLimiter } = require('../../middleware/rateLimit');
+const { personId } = require('../../utils/principal');
+const mcp = require('../../services/mcp');
+const logger = require('../../utils/logger');
+
+const router = Router();
+router.use(requireAdminSession);
+router.use((req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
+
+const STATUS = { invalid: 400, confirm_required: 403, confirm_failed: 403, confirm_locked: 429, not_yours: 403, same_computer: 403, factor_new: 403, factor_blocked: 403, license: 403, not_found: 404 }; // everything else 409
+const body = (req) => (req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {});
+const who = (req) => ({ userId: personId(req), sid: req.sessionID, ip: req.ip });
+const idOf = (req) => (/^\d{1,12}$/.test(String(req.params.id)) ? Number(req.params.id) : -1);
+
+function begun(req, r) {
+  req.session.mcpConfirm = r.id;
+  return { methods: r.methods, ...(r.passkeyOptions ? { passkeyOptions: r.passkeyOptions } : {}) };
+}
+/** The confirmation this login began: taken out, it counts once. */
+function taken(req) {
+  const confirmId = req.session.mcpConfirm;
+  delete req.session.mcpConfirm;
+  return { ...who(req), confirmId };
+}
+
+/** A factor that is too young: from when on it counts, and what does until then. */
+function textOf(req, e) {
+  if (e.code !== 'factor_new') return req.t(`mcp.err.${e.code}`);
+  return req.t(e.extra.older ? 'mcp.err.factor_new_older' : 'mcp.err.factor_new', { when: require('../../services/mcp/factors').when(Date.parse(e.extra.from), req.language) });
+}
+const answer = (fn, status = 200) => async (req, res) => {
+  try { res.status(status).json({ ok: true, ...(await fn(req)) }); } catch (e) {
+    if (e instanceof mcp.McpError) return res.status(STATUS[e.code] || 409).json({ ok: false, code: e.code, error: textOf(req, e), ...e.extra });
+    logger.error({ err: e && e.message, stack: e && e.stack }, 'mcp API failed');
+    return res.status(500).json({ ok: false, code: 'internal', error: req.t('common.error') });
+  }
+};
+const requestOf = (req) => ({ request: mcp.get(String(req.params.id), who(req)) });
+
+router.get('/', answer((req) => mcp.overview(personId(req))));
+
+router.post('/accesses/confirm', mcpDecisionLimiter, answer(async (req) => begun(req, await mcp.beginAccess(null, body(req), who(req)))));
+router.post('/accesses', mcpDecisionLimiter, answer(async (req) => ({ access: await mcp.saveAccess(null, body(req), taken(req)) }), 201));
+router.post('/accesses/:id/confirm', mcpDecisionLimiter, answer(async (req) => begun(req, await mcp.beginAccess(idOf(req), body(req), who(req)))));
+router.put('/accesses/:id', mcpDecisionLimiter, answer(async (req) => ({ access: await mcp.saveAccess(idOf(req), body(req), taken(req)) })));
+router.delete('/accesses/:id', answer((req) => { mcp.removeAccess(idOf(req), who(req)); return {}; }));
+
+router.get('/requests', answer((req) => {
+  const n = Number(req.query.limit);
+  const access = /^\d{1,12}$/.test(String(req.query.access || '')) ? Number(req.query.access) : null;
+  const open = req.query.state === 'open' ? true : (req.query.state === 'closed' ? false : null);
+  return { requests: mcp.list({ access, open, limit: Number.isSafeInteger(n) && n >= 1 && n <= 200 ? n : 50 }, who(req)) };
+}));
+router.get('/requests/:id', answer(requestOf));
+router.post('/requests/:id/confirm', mcpDecisionLimiter, answer(async (req) => begun(req, await mcp.beginApprove(String(req.params.id), body(req), who(req)))));
+router.post('/requests/:id/approve', mcpDecisionLimiter, answer(async (req) => { await mcp.approve(String(req.params.id), body(req), taken(req)); return requestOf(req); }, 202));
+router.post('/requests/:id/reject', answer((req) => { mcp.reject(String(req.params.id), who(req)); return requestOf(req); }));
+
+router.post('/stop', answer((req) => { mcp.stopAll(who(req)); return mcp.overview(personId(req)); }));
+router.post('/resume/confirm', mcpDecisionLimiter, answer(async (req) => begun(req, await mcp.beginResume(who(req)))));
+router.post('/resume', mcpDecisionLimiter, answer(async (req) => { await mcp.resume(body(req), taken(req)); return mcp.overview(personId(req)); }));
+
+module.exports = router;
