@@ -248,6 +248,8 @@ router.post('/push/ack', (req, res) => {
     if (action && b.state === 'read' && changed.length) require('../../../services/plugins/notifyActions').onAck(changed, action);
     // „Ablehnen“ on a waiting plan of the assistant (docs/feature-ki-assistent-plaene.md): rejecting is all it can do
     if (action && b.state === 'read' && changed.length) require('../../../services/assistant/plans').onAck(changed, action, req.tokenUserId);
+    // „Ablehnen“ on a waiting request of Claude Code (docs/feature-mcp.md): the same, never a confirmation
+    if (action && b.state === 'read' && changed.length) require('../../../services/mcp').onAck(changed, action, req.tokenUserId);
     // "Gesehen" on a Hausalarm push (docs/feature-wlan-guard.md): the alarm counts as seen in the portal
     if (action === 'ack' && b.state === 'read' && changed.length) require('../../../services/wlanGuard').onAck(changed, req.tokenUserId);
     res.json({ ok: true });

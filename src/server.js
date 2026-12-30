@@ -257,6 +257,9 @@ async function start() {
     // KI-Assistent (docs/feature-ki-assistent.md): close runs of the server before, history retention. Best-effort.
     try { require('./services/assistant').start(); }
     catch (err) { logger.warn({ err: err.message }, 'assistant not started'); }
+    // Access for Claude Code (docs/feature-mcp.md): look at what was running when the server went down. Best-effort.
+    try { require('./services/mcp').start(); }
+    catch (err) { logger.warn({ err: err.message }, 'mcp not started'); }
 
     // DNS protection of the VPN devices (services/vpnDns.js): claims the DNS
     // chain again when it was on. Does nothing without a plugin that holds
@@ -502,6 +505,7 @@ const shutdown = createShutdownHandler({
     () => require('./utils/loopStall').stop(),
     () => require('./services/logProblems').stop(),
     () => require('./services/assistant').stop(),
+    () => require('./services/mcp').halt(),
     () => { require('./services/diskHealth').stop().catch(() => {}); },
     () => stopLicenseRefresh(),
     () => require('./services/gatewaySsh/rotation').stop(),

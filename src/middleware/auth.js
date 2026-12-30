@@ -180,8 +180,8 @@ function safeWatchLink(v) {
   if (m[3]) return `/approvals?report=${Number(m[3])}-W${String(Number(m[4])).padStart(2, '0')}`;
   return m[5] === 'orders' ? '/approvals?tab=orders' : '/approvals?tab=observations';
 }
-/** Any page „Freigaben“ of the assistant a login may return to. */
-const safeApprovalsLink = (v) => safePlanLink(v) || safeWatchLink(v);
+/** Any page „Freigaben“ of the assistant a login may return to, and the own account („Das war ich nicht“, services/mcp/factors.js). */
+const safeApprovalsLink = (v) => safePlanLink(v) || safeWatchLink(v) || (v === '/profile' ? '/profile' : null);
 
 // Paths below /api/v1 that a session WITHOUT the admin role may still use:
 // its own profile, password, language, 2FA and portal PIN, the session probe
