@@ -7,6 +7,11 @@ const { spawn } = require('node:child_process');
 const { Client, Server, utils } = require('ssh2');
 const real = require('./sftpServer');
 
+/** About 1 of 200 keys ssh2 1.17.0 makes it cannot read itself ("Malformed OpenSSH private key"): take the next one. */
+function hostKey() {
+  for (;;) { const k = utils.generateKeyPairSync('ed25519').private; if (!(utils.parseKey(k) instanceof Error)) return k; }
+}
+
 /** opts.wrap(cmd) → [file, args] | default /bin/sh -c; opts.env; opts.subsystem: true | false | (channel) => void */
 async function start({ wrap = (cmd) => ['/bin/sh', ['-c', cmd]], env = process.env, cwd = '/', subsystem = true } = {}) {
   const log = { execs: [], children: new Set() };
@@ -21,7 +26,7 @@ async function start({ wrap = (cmd) => ['/bin/sh', ['-c', cmd]], env = process.e
     ch.on('close', () => { c.stdin.end(); c.kill(); });
     c.on('close', (code) => { log.children.delete(c); try { ch.exit(code == null ? 1 : code); ch.end(); } catch { /* closed */ } });
   };
-  const srv = new Server({ hostKeys: [utils.generateKeyPairSync('ed25519').private] }, (c) => {
+  const srv = new Server({ hostKeys: [hostKey()] }, (c) => {
     c.on('error', () => {});
     c.on('authentication', (x) => x.accept());
     c.on('session', (ok) => {
@@ -47,4 +52,4 @@ async function start({ wrap = (cmd) => ['/bin/sh', ['-c', cmd]], env = process.e
   };
 }
 
-module.exports = { start };
+module.exports = { start, hostKey };
