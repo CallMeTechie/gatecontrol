@@ -39,9 +39,12 @@
       ...row(T('lp.f.terminal'), T(r.newAccount ? 'lp.account.new' : r.admin ? 'lp.account.admin' : 'lp.account.plain', { name: r.account })),
       ...row(T('lp.f.desktop'), T(r.desktop ? 'lp.desktop.on' : 'lp.desktop.off')),
     );
-    $('lp-ours').replaceChildren(...row(T('lp.f.network'), T(`lp.network.${r.network}`)), ...row(T('lp.f.owner'), T('lp.owner')));
-    $('lp-foreign').hidden = r.network !== 'other';
-    $('lp-foreign').textContent = r.network === 'other' ? T('lp.foreign') : '';
+    const min = Math.floor((Date.now() - r.startedAt) / 60000);
+    $('lp-ours').replaceChildren(...row(T('lp.f.network'), T(`lp.network.${r.network}`)), ...(r.address ? row(T('lp.f.address'), r.address) : []),
+      ...row(T('lp.f.started'), min < 1 ? T('lp.started.now') : min === 1 ? T('lp.started.one') : T('lp.started.min', { n: min })), ...row(T('lp.f.owner'), T('lp.owner')));
+    $('lp-foreign').hidden = r.network === 'same';
+    $('lp-foreign').classList.toggle('is-unknown', r.network === 'unknown');
+    $('lp-foreign').textContent = r.network === 'other' ? T('lp.foreign') : r.network === 'unknown' ? T('lp.unknown') : '';
     $('lp-open').checked = r.canOpen;
     $('lp-open').disabled = !r.canOpen;
     openWords();
@@ -77,7 +80,7 @@
     const buttons = [$('lp-yes'), $('lp-no')];
     err('lp-err2');
     buttons.forEach((b) => { b.disabled = true; });
-    const r = await post(what, { id: request.id, code, ...body });
+    const r = await post(`${encodeURIComponent(request.id)}/${what}`, { code, ...body });
     buttons.forEach((b) => { b.disabled = false; });
     if (r && r.ok) return r;
     if (r && r.code === 'REAUTH_REQUIRED') return null; // „Bist du es?“ was closed: nothing happened

@@ -11576,6 +11576,7 @@ html.as-sizing iframe{pointer-events:none}
 .lp-warn{display:flex; gap:11px; background:var(--amber-bg); border:1px solid var(--amber-bd)}
 .lp-warn svg{flex:none; width:19px; height:19px; margin-top:1px; color:var(--amber)}
 .lp-foreign{background:var(--red-bg); border:2px solid var(--red); font-weight:700}
+.lp-foreign.is-unknown{background:var(--amber-bg); border:2px solid var(--amber)}
 .lp-foreign[hidden]{display:none}
 .lp-err{color:var(--red); font-size:14px; font-weight:600}
 .lp-wide{width:100%; justify-content:center; min-height:46px}

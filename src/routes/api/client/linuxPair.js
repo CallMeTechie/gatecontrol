@@ -5,7 +5,7 @@
  * requireAuth like the redeem of a setup code: the computer has nothing yet. JSON only, no session, no cookie. The side of the
  * administrator is routes/api/linuxPairing.js.
  *
- *   POST /api/v1/client/linux-pair/start { name, account, tmux, desktop, system?, newAccount?, admin?, hostKey? }
+ *   POST /api/v1/client/linux-pair/start { name, account, tmux, desktop, system?, newAccount?, admin? }
  *        → 201 { ok, pairingId, pollSecret, code, expiresAt, interval, link }   link: the page to type the code in; nothing of
  *          the request is in it
  *        400 invalid (+ field) · 503 busy · 429 rate_limited

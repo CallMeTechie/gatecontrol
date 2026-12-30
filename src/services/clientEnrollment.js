@@ -59,6 +59,7 @@ function defaultScopesFor() {
   return DEFAULT_SCOPES;
 }
 const TOKEN_NAME_PREFIX = 'App: ';
+const REMOTE_PLUGIN = 'gatecontrol-remote';
 
 function _generateCode() {
   const hex = crypto.randomBytes(8).toString('hex').toUpperCase();
@@ -390,7 +391,9 @@ async function redeemCode(rawCode, { hostname, platform, clientVersion, fingerpr
       const count = db.prepare('SELECT COUNT(*) AS c FROM peers').get().c;
       if (!license.isWithinLimit('vpn_peers', count)) throw _error('limit_reached');
       peer = await peers.create({
-        name: _uniquePeerName(hostname),
+        // „Fernzugriff“ and „Rechner verbinden“ (services/linuxPairing.js): the name chosen or confirmed in GateControl counts, not
+        // what the computer says when it redeems the code
+        name: _uniquePeerName(row.ticket_plugin === REMOTE_PLUGIN && row.token_name ? row.token_name : hostname),
         description: _clientLabel(platform, clientVersion),
         tags: _isTv(platform) ? 'tv-client' : _isAndroid(platform) ? 'mobile-client' : 'desktop-client',
         userId: row.user_id,

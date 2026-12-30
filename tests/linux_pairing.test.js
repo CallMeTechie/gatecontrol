@@ -31,7 +31,8 @@ beforeEach(() => {
 const ORDER = { name: 'debian-werkstatt', account: 'demo', tmux: true, desktop: false, system: 'Debian 13', admin: true, newAccount: false };
 const start = (b = {}) => supertest(app).post('/api/v1/client/linux-pair/start').send({ ...ORDER, ...b });
 const poll = async (s) => { const r = P._requests.get(s.pairingId); if (r) r.lastPollAt = 0; return supertest(app).post('/api/v1/client/linux-pair/poll').send({ pairingId: s.pairingId, pollSecret: s.pollSecret }); };
-const admin = (what, b, a = agent, t = csrf) => a.post(`/api/v1/linux-pairing/${what}`).set('X-CSRF-Token', t).send(b);
+const at = (what, id) => (what === 'look' ? '/api/v1/linux-pairing/look' : `/api/v1/linux-pairing/${id}/${what}`);
+const admin = (what, { id, ...b }, a = agent, t = csrf) => a.post(at(what, id)).set('X-CSRF-Token', t).send(b);
 const yes = (id, code, more = {}) => admin('approve', { id, code, confirm: { password: PASSWORD }, ...more });
 const events = (type) => db().prepare('SELECT message, details FROM activity_log WHERE event_type = ? ORDER BY id').all(type);
 
@@ -106,11 +107,11 @@ describe('who may', () => {
     const s = (await start()).body;
     for (const what of ['look', 'approve', 'decline']) {
       const b = { id: s.pairingId, code: s.code };
-      assert.ok([401, 403].includes((await supertest(app).post(`/api/v1/linux-pairing/${what}`).send(b)).status), what);
-      assert.equal((await agent.post(`/api/v1/linux-pairing/${what}`).send(b)).status, 403, `${what} without CSRF`);
+      assert.ok([401, 403].includes((await supertest(app).post(at(what, s.pairingId)).send(b)).status), what);
+      assert.equal((await agent.post(at(what, s.pairingId)).send(b)).status, 403, `${what} without CSRF`);
       for (const scopes of [['full-access'], ['client']]) {
         const t = require('../src/services/tokens').create({ name: `t${what}${scopes[0]}`, scopes, userId: 1 }, '127.0.0.1').rawToken;
-        assert.equal((await supertest(app).post(`/api/v1/linux-pairing/${what}`).set('Authorization', `Bearer ${t}`).send(b)).status, 403, `${what} ${scopes}`);
+        assert.equal((await supertest(app).post(at(what, s.pairingId)).set('Authorization', `Bearer ${t}`).send(b)).status, 403, `${what} ${scopes}`);
       }
     }
     const id = Number(db().prepare("INSERT INTO users (username, password_hash, role, enabled) VALUES ('kim', '!', 'user', 1)").run().lastInsertRowid);
@@ -153,6 +154,53 @@ describe('the licence', () => {
   });
 });
 
+describe('the confirmation', () => {
+  it('counts for the computer that was asked about and for no other', async () => {
+    const a = (await start()).body;
+    const b = (await start({ name: 'fremd' })).body;
+    const post = (path, body) => agent.post(path).set('X-CSRF-Token', csrf).send(body);
+    const r = await post(at('approve', a.pairingId), { code: a.code }).expect(403);
+    assert.match(r.body.text, /debian-werkstatt/, 'the dialog names the computer');
+    const proof = async (id) => {
+      const t = await post('/api/v1/profile/confirm/begin', { for: { method: 'POST', path: at('approve', id) }, level: 'strong' }).expect(200);
+      const f = await post('/api/v1/profile/confirm/finish', { id: t.body.data.id, password: PASSWORD }).expect(200);
+      return f.body.data.token;
+    };
+    const token = await proof(a.pairingId);
+    const other = await agent.post(at('approve', b.pairingId)).set('X-CSRF-Token', csrf).set('X-GC-Confirm', token).send({ code: b.code });
+    assert.equal(other.status, 403);
+    assert.equal((await poll(b)).body.status, 'pending');
+    await agent.post(at('approve', a.pairingId)).set('X-CSRF-Token', csrf).set('X-GC-Confirm', await proof(a.pairingId)).send({ code: a.code }).expect(200);
+    assert.equal((await poll(a)).body.status, 'approved');
+  });
+
+  it('approved in the last second: there is still time to fetch it; the licence full in between: it can ask again', async () => {
+    const now = Date.now();
+    const s = P.start(ORDER, '198.51.100.7', now);
+    const late = now + P.TTL_MS - 500;
+    P.approve(1, { id: s.pairingId, code: s.code }, '198.51.100.7', late);
+    const license = require('../src/services/license');
+    const was = license.isWithinLimit;
+    license.isWithinLimit = () => false;
+    try { await assert.rejects(P.poll(s, null, late + 60000), { code: 'limit_reached' }); } finally { license.isWithinLimit = was; }
+    assert.equal((await P.poll(s, null, late + 120000)).status, 'approved');
+    await assert.rejects(P.poll(s, null, late + 180000), { code: 'invalid_or_expired' });
+    const t = P.start(ORDER, '198.51.100.7', now);
+    P.approve(1, { id: t.pairingId, code: t.code }, '198.51.100.7', late);
+    await assert.rejects(P.poll(t, null, late + P.APPROVED_MS + 1), { code: 'invalid_or_expired' });
+  });
+
+  it('the code is bound to a computer and carries the name that was confirmed', async () => {
+    const s = (await start({ name: 'Büro 1' })).body;
+    await yes(s.pairingId, s.code).expect(200);
+    const r = (await poll(s)).body;
+    const row = db().prepare('SELECT machine_binding, token_name FROM client_enrollment_codes ORDER BY rowid DESC LIMIT 1').get();
+    assert.deepEqual([row.machine_binding, row.token_name], [1, 'Büro 1']);
+    const e = await require('../src/services/clientEnrollment').redeemCode(r.code, { hostname: 'anders', platform: 'linux', clientVersion: '1.3.0', fingerprint: 'a'.repeat(64) });
+    assert.equal(e.peerName, 'B_ro_1');
+  });
+});
+
 describe('guessing and flooding', () => {
   it('five wrong codes end a request, ten lock the account; expired ones never come back', () => {
     const s = P.start(ORDER, '192.0.2.1');
@@ -175,6 +223,21 @@ describe('guessing and flooding', () => {
     await P.poll(s);
     await assert.rejects(P.poll(s), { code: 'slow_down' });
     await assert.rejects(P.poll({ ...s, pollSecret: 'A'.repeat(43) }), { code: 'invalid_or_expired' });
+  });
+
+  it('IPv6 counts by connection, and a full table locks nobody out', () => {
+    for (let i = 0; i < P.PER_ADDRESS; i++) P.start(ORDER, `2001:db8:1:1::${i + 1}`);
+    assert.throws(() => P.start(ORDER, '2001:db8:1:1:ffff::1'), { code: 'busy' }, 'the same /64');
+    for (let i = P.PER_ADDRESS; i < P.PER_SITE; i++) P.start(ORDER, `2001:db8:1:${i + 100}::1`);
+    assert.throws(() => P.start(ORDER, '2001:db8:1:9999::1'), { code: 'busy' }, 'the same /48');
+    P._resetForTest();
+    const mine = P.start(ORDER, '198.51.100.7');
+    const ok = P.start(ORDER, '198.51.100.8');
+    P.approve(1, { id: ok.pairingId, code: ok.code });
+    for (let i = 0; P._requests.size < P.MAX_PENDING; i++) for (let k = 0; k < P.PER_ADDRESS && P._requests.size < P.MAX_PENDING; k++) P.start(ORDER, `203.0.${113 + (i >> 8)}.${i & 255}`);
+    const late = P.start(ORDER, '198.51.100.9');
+    assert.equal(P._requests.size, P.MAX_PENDING);
+    for (const s of [mine, ok, late]) assert.ok(P._requests.has(s.pairingId), 'theirs went, not these');
   });
 
   it('two at the same time: one code', async () => {
@@ -205,23 +268,27 @@ describe('what the computer says', () => {
       assert.equal(r.status, 400, JSON.stringify(b));
       assert.equal(r.body.error, 'invalid');
     }
-    const s = (await start({ name: 'a\u202Eb\nc\u200B  d', system: '<b>x</b>\u0007' })).body;
-    const seen = (await admin('look', { code: s.code })).body.request;
-    assert.equal(seen.name, 'ab c d'.replace(' ', '') === seen.name ? seen.name : seen.name.replace(/[\u202E\u200B\n]/g, ''));
-    assert.ok(!/[\p{C}]/u.test(seen.name + seen.system));
+    for (const name of ['a\u202Eb', 'a\nb', 'a\u200Bb', '\u3164', 'x\u3164', '\u2800', '"" declined the Linux computer "x', '<b>x</b>', '...', 'e\u0301\u0301\u0301\u0301', '\u0301x', 'x\u{E0041}']) {
+      const r = await start({ name });
+      assert.deepEqual([r.status, r.body.field], [400, 'name'], JSON.stringify(name));
+    }
+    for (const name of ['Büro & Werkstatt (2)', 'Kim’s PC', 'pi-garten.local', 'Сервер 1', '倉庫']) assert.equal((await start({ name })).status, 201, name);
+    P._resetForTest();
+    const s = (await start({ system: '<b>x</b>\u0007' })).body;
+    assert.equal((await admin('look', { code: s.code })).body.request.system, null, 'what does not fit is left out');
   });
 
-  it('the network: same, another, not known through the VPN', () => {
+  it('the network: only two public addresses say something', () => {
     const n = P.network;
-    assert.equal(n('198.51.100.7', '198.51.100.7'), 'same');
-    assert.equal(n('::ffff:198.51.100.7', '198.51.100.7'), 'same');
-    assert.equal(n('198.51.100.7', '203.0.113.9'), 'other');
-    assert.equal(n('2001:db8:1:2:aaaa::1', '2001:db8:1:2:bbbb::9'), 'same');
-    assert.equal(n('2001:db8:1:2::1', '2001:db8:1:3::1'), 'other');
-    assert.equal(n('2001:db8::1', '2001:db8:0:0:1::2'), 'same');
-    assert.equal(n('198.51.100.7', '2001:db8::1'), 'unknown');
-    assert.equal(n('198.51.100.7', '10.8.0.5'), 'unknown');
-    assert.equal(n(null, '198.51.100.7'), 'unknown');
+    for (const [a, b, want] of [
+      ['198.51.100.7', '198.51.100.7', 'same'], ['::ffff:198.51.100.7', '198.51.100.7', 'same'], ['198.51.100.7', '203.0.113.9', 'other'],
+      ['2001:db8:1:2:aaaa::1', '2001:db8:1:2:bbbb::9', 'same'], ['2001:db8:1:2::1', '2001:db8:1:3::1', 'other'], ['2001:db8::1', '2001:db8:0:0:1::2', 'same'],
+      // everybody through one proxy, the same home network, the server itself, a provider's shared range, one side private
+      ['10.0.0.2', '10.0.0.2', 'unknown'], ['127.0.0.1', '127.0.0.1', 'unknown'], ['::1', '::1', 'unknown'], ['192.168.1.5', '192.168.1.6', 'unknown'], ['172.20.0.1', '172.20.0.1', 'unknown'],
+      ['100.64.3.4', '100.64.3.4', 'unknown'], ['169.254.1.1', '169.254.1.1', 'unknown'], ['fe80::1%eth0', 'fe80::1', 'unknown'], ['fd00:1::1', 'fd00:1::1', 'unknown'],
+      ['198.51.100.7', '192.168.1.6', 'unknown'], ['::ffff:10.0.0.2', '198.51.100.7', 'unknown'],
+      ['198.51.100.7', '2001:db8::1', 'unknown'], ['198.51.100.7', '10.8.0.5', 'unknown'], [null, '198.51.100.7', 'unknown'], ['x', 'x', 'unknown'],
+    ]) assert.equal(n(a, b), want, `${a} ${b}`);
   });
 });
 
@@ -240,7 +307,7 @@ describe('the page', () => {
     assert.ok(!/innerHTML|insertAdjacentHTML|outerHTML/.test(js));
     const de = require('../src/i18n/de.json'); const en = require('../src/i18n/en.json');
     const used = [...js.matchAll(/'(lp\.[\w.]+)'/g)].map((m) => m[1]).concat([...read('templates/aurora/pages/linux-pair.njk').matchAll(/t\('(lp\.[\w.]+)'\)/g)].map((m) => m[1]),
-      ['same', 'other', 'unknown'].map((x) => `lp.network.${x}`), ['yes', 'no'].flatMap((x) => [`lp.end.${x}.title`, `lp.end.${x}.text`]), ['invalid_code', 'rate_limited', 'limit_reached'].map((x) => `lp.err.${x}`));
+      ['same', 'other', 'unknown'].map((x) => `lp.network.${x}`), ['now', 'one', 'min'].map((x) => `lp.started.${x}`), 'lp.unknown', 'lp.confirm', ['yes', 'no'].flatMap((x) => [`lp.end.${x}.title`, `lp.end.${x}.text`]), ['invalid_code', 'rate_limited', 'limit_reached'].map((x) => `lp.err.${x}`));
     for (const k of used) assert.ok(de[k] && en[k], k);
   });
 });

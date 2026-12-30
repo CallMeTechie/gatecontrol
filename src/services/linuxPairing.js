@@ -13,8 +13,8 @@
  *   4. poll (the computer, poll secret): once approved, exactly once an ordinary setup code for this administrator and with it
  *      what was approved. The agent does that and nothing else.
  *
- * What an attacker could do: start one and talk somebody into the code. So the page shows whether the computer asks from the
- * same network, and the code is always typed, never in a link.
+ * What an attacker could do: start one and talk somebody into the code. So the page shows where the computer reports from and since
+ * when, warns unless it is the same internet connection, and the code is always typed, never in a link.
  */
 
 const crypto = require('node:crypto');
@@ -27,8 +27,10 @@ const logger = require('../utils/logger');
 const TTL_MS = 10 * 60 * 1000;
 const POLL_INTERVAL_S = 3;
 const POLL_MIN_MS = 1500;
-const MAX_PENDING = 500;
-const PER_ADDRESS = 10; // open at the same time
+const APPROVED_MS = 5 * 60 * 1000; // at least so long the computer can fetch what was approved
+const MAX_PENDING = 2000;
+const PER_ADDRESS = 10; // open at the same time, IPv6: per /64
+const PER_SITE = 30; // IPv6: per /48
 const MAX_ATTEMPTS = 5;
 const USER_FAIL_LIMIT = 10;
 const USER_FAIL_WINDOW_MS = 15 * 60 * 1000;
@@ -74,11 +76,16 @@ function purge(now) {
   }
 }
 
-/** Printable, one line, no invisible or direction characters (a name must not look like another text of the page), or null. */
+// letters, digits and the few signs names have: nothing invisible, nothing that looks empty, no quotes (the lines of the log), no
+// pile of accents
+const TEXT_RE = /^[\p{L}\p{M}\p{N} ._\-()+&#@/:,’']+$/u;
+/** One line of such text, or null. */
 function cleanText(raw, max) {
   if (typeof raw !== 'string' || raw.length > max * 4) return null;
-  const s = raw.replace(/[\p{C}\p{Zl}\p{Zp}]/gu, '').replace(/\s+/g, ' ').trim();
-  return s && [...s].length <= max ? s : null;
+  const s = raw.normalize('NFC').replace(/ +/g, ' ').trim();
+  if (!s || [...s].length > max || !TEXT_RE.test(s)) return null;
+  if (/\p{Default_Ignorable_Code_Point}|\p{M}{3}|^\p{M}/u.test(s) || !/[\p{L}\p{N}]/u.test(s)) return null;
+  return s;
 }
 
 /** What the computer says, checked → { order, claims }; throws invalid */
@@ -91,16 +98,50 @@ function readOrder(b) {
     order: Object.freeze({ name, account: b.account, tmux: b.tmux, desktop: b.desktop }),
     claims: Object.freeze({
       system: cleanText(b.system, 60), newAccount: b.newAccount === true, admin: b.admin === true,
-      hostKey: typeof b.hostKey === 'string' && /^[A-Za-z0-9+/]{43}$/.test(b.hostKey) ? b.hostKey : null,
     }),
   };
+}
+
+const plain = (ip) => String(ip || '').replace(/^::ffff:(?=\d+\.)/i, '');
+
+/** The first `n` groups of an IPv6 address. */
+function prefix(ip, n) {
+  const [head, tail = ''] = ip.toLowerCase().split('%')[0].split('::');
+  const h = head ? head.split(':') : [];
+  const t = tail ? tail.split(':') : [];
+  return [...h, ...Array(Math.max(0, 8 - h.length - t.length)).fill('0'), ...t].slice(0, n).map((x) => Number.parseInt(x, 16) || 0).join(':');
+}
+
+/** Who asks, for counting: an IPv4 address, or the /64 and the /48 of an IPv6 address (one connection has a whole /64). */
+function sender(ip) {
+  const a = plain(ip);
+  if (net.isIPv6(a)) return { near: `6:${prefix(a, 4)}`, site: `6:${prefix(a, 3)}` };
+  return { near: a, site: a };
+}
+
+/** Room for one more. When everything is full, the oldest open one of whoever has the most goes: nobody can lock the others out. */
+function makeRoom(from) {
+  const all = [...requests.entries()];
+  if (all.filter(([, r]) => r.from.near === from.near).length >= PER_ADDRESS || all.filter(([, r]) => r.from.site === from.site).length >= PER_SITE) throw coded('busy');
+  if (all.length < MAX_PENDING) return;
+  const count = new Map();
+  for (const [, r] of all) count.set(r.from.site, (count.get(r.from.site) || 0) + 1);
+  let out = null;
+  for (const [id, r] of all) {
+    if (r.status === 'approved') continue;
+    const n = count.get(r.from.site);
+    if (!out || n > out.n || (n === out.n && r.createdAt < out.at)) out = { id, n, at: r.createdAt };
+  }
+  if (!out) throw coded('busy');
+  requests.delete(out.id);
 }
 
 /** The computer starts one (public) → { pairingId, pollSecret, code, expiresAt, interval }; throws invalid | busy */
 function start(body, ip = null, now = Date.now()) {
   purge(now);
   const { order, claims } = readOrder(body && typeof body === 'object' ? body : {});
-  if (requests.size >= MAX_PENDING || [...requests.values()].filter((r) => r.ip === ip).length >= PER_ADDRESS) throw coded('busy');
+  const from = sender(ip);
+  makeRoom(from);
   const taken = new Set([...requests.values()].map((r) => r.codeHash));
   let code = null;
   for (let i = 0; i < 10 && !code; i++) {
@@ -112,7 +153,7 @@ function start(body, ip = null, now = Date.now()) {
   const id = crypto.randomBytes(16).toString('base64url');
   const secret = crypto.randomBytes(32).toString('base64url');
   requests.set(id, {
-    secretHash: sha(secret), codeHash: sha(code), order, claims, ip, createdAt: now, expiresAt: now + TTL_MS,
+    secretHash: sha(secret), codeHash: sha(code), order, claims, ip, from, createdAt: now, expiresAt: now + TTL_MS,
     attempts: 0, status: 'pending', userId: null, open: false, lastPollAt: 0,
   });
   logger.info({ ip }, 'Linux pairing started'); // anyone may: the activity log gets the decision
@@ -167,8 +208,6 @@ function find(user, { code, id = null }, ip, now) {
   return found;
 }
 
-const plain = (ip) => String(ip || '').replace(/^::ffff:(?=\d+\.)/i, '');
-
 function inVpn(ip) {
   try {
     const [base, bits] = String(require('../../config/default').wireguard.subnet).split('/');
@@ -178,20 +217,22 @@ function inVpn(ip) {
   } catch { return false; }
 }
 
-const net64 = (ip) => {
-  const [head, tail = ''] = ip.toLowerCase().split('%')[0].split('::');
-  const h = head ? head.split(':') : [];
-  const t = tail ? tail.split(':') : [];
-  return [...h, ...Array(Math.max(0, 8 - h.length - t.length)).fill('0'), ...t].slice(0, 4).map((x) => Number.parseInt(x, 16) || 0).join(':');
-};
+// addresses that say nothing about where somebody is: private, loopback, link-local, shared by a provider, not in use
+const LOCAL = new net.BlockList();
+for (const [a, bits] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.168.0.0', 16], ['224.0.0.0', 3]]) LOCAL.addSubnet(a, bits, 'ipv4');
+for (const [a, bits] of [['::', 127], ['fc00::', 7], ['fe80::', 10], ['ff00::', 8]]) LOCAL.addSubnet(a, bits, 'ipv6');
+const isLocal = (ip) => LOCAL.check(ip.split('%')[0], net.isIPv6(ip) ? 'ipv6' : 'ipv4');
 
-/** Do the computer and the person come from the same network? 'same' | 'other' | 'unknown' (the person comes through the VPN) */
+/**
+ * Do the computer and the person come from the same internet connection? 'same' | 'other' | 'unknown'. Only two public addresses
+ * say it. Unknown is common: the person comes through the VPN, or everybody through one proxy or over the home network.
+ */
 function network(theirs, mine) {
   const a = plain(theirs);
   const b = plain(mine);
-  if (!net.isIP(a) || !net.isIP(b) || inVpn(b)) return 'unknown';
+  if (!net.isIP(a) || !net.isIP(b) || inVpn(b) || isLocal(a) || isLocal(b)) return 'unknown';
   if (net.isIP(a) !== net.isIP(b)) return 'unknown'; // one came over IPv4, the other over IPv6
-  return (net.isIPv4(a) ? a === b : net64(a) === net64(b)) ? 'same' : 'other';
+  return (net.isIPv4(a) ? a === b : prefix(a, 4) === prefix(b, 4)) ? 'same' : 'other';
 }
 
 /** Can the plugin note „without a code for permitted people“? (docs/feature-linux-pairing.md) */
@@ -199,13 +240,13 @@ function remoteReady() {
   try { return svc.offered().some((a) => a.id === `${PLUGIN}.linux_device`); } catch { return false; }
 }
 
-/** → { id, name, account, tmux, desktop, system, newAccount, admin, network, startedAt, expiresAt, canOpen } */
+/** → { id, name, account, tmux, desktop, system, newAccount, admin, network, address, startedAt, expiresAt, canOpen } */
 function look(userId, { code }, ip = null, now = Date.now()) {
   const user = adminOf(userId);
   const [id, r] = find(user, { code }, ip, now);
   return {
     id, ...r.order, system: r.claims.system, newAccount: r.claims.newAccount, admin: r.claims.admin,
-    network: network(r.ip, ip), startedAt: r.createdAt, expiresAt: r.expiresAt, canOpen: remoteReady(),
+    network: network(r.ip, ip), address: plain(r.ip) || null, startedAt: r.createdAt, expiresAt: r.expiresAt, canOpen: remoteReady(),
   };
 }
 
@@ -214,10 +255,11 @@ function room() {
   if (!require('./license').isWithinLimit('vpn_peers', count)) throw coded('limit_reached');
 }
 
-/** Is there still something to confirm, and place for it? Before the person is asked who they are. throws like approve, limit_reached */
+/** Is there still something to confirm, and place for it? Before the person is asked who they are. → the name; throws like approve, limit_reached */
 function check(userId, { id, code }, ip = null, now = Date.now()) {
-  find(adminOf(userId), { id: id ?? '', code }, ip, now);
+  const [, r] = find(adminOf(userId), { id: id ?? '', code }, ip, now);
   room();
+  return r.order.name;
 }
 
 function approve(userId, { id, code, open = false }, ip = null, now = Date.now()) {
@@ -226,6 +268,7 @@ function approve(userId, { id, code, open = false }, ip = null, now = Date.now()
   r.status = 'approved';
   r.userId = user.id;
   r.open = open === true && remoteReady();
+  r.expiresAt = Math.max(r.expiresAt, now + APPROVED_MS); // the page says that it goes on: it does
   failures.delete(user.id);
   log('linux_pair_approved', `User "${user.username}" approved the Linux computer "${r.order.name}"`, {
     ip, details: { userId: user.id, account: r.order.account, desktop: r.order.desktop, open: r.open, startIp: r.ip, network: network(r.ip, ip), pairing: key.slice(0, 6) },
@@ -273,18 +316,19 @@ async function poll({ pairingId, pollSecret } = {}, ip = null, now = Date.now())
   r.lastPollAt = now;
   if (r.status === 'pending') return { status: 'pending', interval: POLL_INTERVAL_S, expiresAt: r.expiresAt };
 
-  requests.delete(pairingId); // whatever comes now comes once
-  if (r.status === 'declined') return { status: 'declined' };
-  const user = adminOf(r.userId); // still an administrator?
-  room();
+  if (r.status === 'declined') { requests.delete(pairingId); return { status: 'declined' }; }
+  let user;
+  try { user = adminOf(r.userId); } catch (err) { requests.delete(pairingId); throw err; } // none any more: over
+  room(); // full in the meantime: said, and the computer can ask again as long as the approval counts
   let made;
   try {
-    made = svc.enrollment().issue(PLUGIN, { userId: user.id, name: r.order.name, actorId: user.id });
+    made = svc.enrollment().issue(PLUGIN, { userId: user.id, name: r.order.name, actorId: user.id, machineBinding: true });
   } catch (err) {
     if (err.code === 'user_disabled' || err.code === 'no_client_access') throw coded('forbidden');
     if (err.code === 'limit') throw coded('busy');
     throw err;
   }
+  requests.delete(pairingId); // (nothing waits between the code and this: it is handed out once)
   const open = await note(made.ticket, user, r);
   log('linux_pair_completed', `Linux computer "${r.order.name}" of user "${user.username}" got its setup code`, {
     ip, details: { userId: user.id, account: r.order.account, desktop: r.order.desktop, open },
@@ -296,5 +340,5 @@ function _resetForTest() { requests.clear(); failures.clear(); }
 
 module.exports = {
   start, look, check, approve, decline, poll, network, cleanText,
-  TTL_MS, POLL_MIN_MS, MAX_ATTEMPTS, USER_FAIL_LIMIT, PER_ADDRESS, svc, _resetForTest, _requests: requests,
+  TTL_MS, APPROVED_MS, POLL_MIN_MS, MAX_ATTEMPTS, USER_FAIL_LIMIT, PER_ADDRESS, PER_SITE, MAX_PENDING, svc, _resetForTest, _requests: requests,
 };

@@ -27,7 +27,7 @@ module.exports = (ctx) => {
           const context = await browser.newContext({ ...o, colorScheme, locale: 'de-DE' });
           await context.addInitScript((m) => { try { localStorage.setItem('gc-theme-mode', m); } catch { /* ignore */ } }, colorScheme);
           const page = await context.newPage();
-          const s = await start(tag === 'handy-light' ? { name: '<img src=x onerror=alert(1)> Büro' } : {});
+          const s = await start(tag === 'handy-light' ? { name: 'Büro & Werkstatt (2)' } : {});
           // the QR code on a phone nobody is signed in on: login, and from there to the page
           await page.goto(s.link.replace(/^https?:\/\/[^/]+/, BASE));
           await page.fill('input[name="username"]', ADMIN.username);
@@ -45,7 +45,8 @@ module.exports = (ctx) => {
           await page.click('#lp-next');
           await visible(page, '#lp-show');
           const list = await page.textContent('#lp-list');
-          step(`linux pair ${tag}: what the computer says, as text`, /demo/.test(list) && /Debian 13/.test(list) && !(await page.$('#lp-list img')), list);
+          step(`linux pair ${tag}: what the computer says, as text`, /demo/.test(list) && /Debian 13/.test(list), list);
+          step(`linux pair ${tag}: it cannot be told where the computer is: a note in yellow, its address, since when`, await visible(page, '#lp-foreign.is-unknown') && /127\.0\.0\.1/.test(await page.textContent('#lp-ours')) && /gerade eben|vor \d+ Minute/.test(await page.textContent('#lp-ours')));
           step(`linux pair ${tag}: nothing is wider than the window`, await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
           await shot(page, `linux-pair-2-${tag}`, true);
           if (colorScheme === 'light') {
