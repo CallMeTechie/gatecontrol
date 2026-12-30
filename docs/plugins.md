@@ -5246,7 +5246,9 @@ process — TCP sockets, WebSockets and, since 1.216.0, IMAP sessions
   plugin's API through the parent page (`window.GC.call()` inside the frame →
   `postMessage` → `public/js/plugin-bridge.js`, which only accepts messages of
   that frame and only calls that plugin's API base with the user's session and
-  CSRF token). Chosen over a declarative JSON UI because it is general enough
+  CSRF token). The frame can be faster than that script: until the page has
+  sent its first message, everything the frame asks is kept and then sent
+  once, in order. Chosen over a declarative JSON UI because it is general enough
   for the existing Smart Home / Klimaanlage / Fahrzeuge pages.
   `window.GC.navigate(pageId)` opens another of the plugin's pages and (since
   1.185.0) `window.GC.openSettings()` its settings tab (Einstellungen ›
