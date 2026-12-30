@@ -12,8 +12,8 @@ Teilen. **Stand: Server und Seite fertig. Erreichbar erst, wenn das Plugin „Fe
 | `src/services/remote/files/open.js` | Öffnen des Kanals: Subsystem `sftp`, als Administrator über `sudo` | da |
 | `src/services/remote/files/tries.js` | Versuche mit dem sudo-Passwort begrenzen | da |
 | `src/services/remote/files/paths.js`, `folder.js` | Pfade und Namen prüfen, Ordner lesen, anlegen, umbenennen | da |
-| `src/services/remote/files/trash.js` | Papierkorb, endgültig löschen | da |
-| `src/services/remote/files/transfer.js` | Hochladen in Stücken, Herunterladen | da |
+| `src/services/remote/files/trash.js`, `mounts.js` | Papierkorb, endgültig löschen, Schutz für Eingehängtes | da |
+| `src/services/remote/files/transfer.js`, `parts.js`, `move.js` | Hochladen in Stücken, Herunterladen, Umbenennen ohne Überschreiben | da |
 | `src/services/remote/files/cwd.js` | Ordner, in dem die Person gerade arbeitet (tmux) | da |
 | `src/services/remote/files/workspace.js` | ein offener Dateibereich: Verbindung, Vorgänge, Protokoll, `close(grund)` | da |
 | `src/routes/remoteFiles.js` | Anfragen der Seite, unter `/remote/session/<ref>/files/` | da |
@@ -179,27 +179,50 @@ deren Wurzel. Löschen ist ein Umbenennen, Besitzer und Rechte bleiben. Geht das
 endgültig gelöscht werden soll.
 
 - Ein Papierkorb wird nur benutzt, wenn er wirklich dem Konto gehört und für alle anderen geschlossen ist. Sonst könnte
-  jemand `/tmp/.Trash-0` vorbereiten und root eine Datei an einen Ort seiner Wahl „zurückholen“ lassen.
+  jemand `/tmp/.Trash-0` vorbereiten und root eine Datei an einen Ort seiner Wahl „zurückholen“ lassen. Auch jeder Ordner
+  darüber muss root oder dem Konto gehören und darf für andere nicht beschreibbar sein (außer mit Sticky-Bit wie `/tmp`), sonst
+  könnte jemand den Papierkorb austauschen. Gehört ein Laufwerk einem normalen Konto, hat root dort also keinen Papierkorb
+  und kann dort nichts löschen; das Konto selbst kann es.
+- **Eingehängtes bleibt** (`mounts.js`): Vor dem Verschieben und noch einmal vor dem Löschen wird `/proc/self/mountinfo` gelesen.
+  Ist am Pfad oder darunter ein Laufwerk oder eine zweite Sicht (bind mount) eingehängt, kommt `mounted`. Nennt das Gerät seine
+  Einhängepunkte nicht, wird jeder Ordner vor dem Betreten einmal hin und zurück umbenannt; an einem Einhängepunkt scheitert
+  das. Dann merkt man es erst unterwegs, das Laufwerk bleibt aber heil.
+- **Namen im Papierkorb werden nie wieder benutzt** (Zeit und Zufall). Die Kennung eines Eintrags enthält dazu einen Fingerabdruck
+  seiner Info-Datei, der direkt vor dem Löschen und Zurückholen erneut geprüft wird. Eine alte Liste löscht nichts Neues.
+- Zurückgeholt wird nur in den echten Ordner von damals. Ist er heute ein Link, kommt `moved`.
 - Als root wird endgültig nur über den Papierkorb gelöscht. Jeder Ordner darin wird erst übernommen (root, 0700), dann
   betreten. Ein neuer Ordner für jemand anderen entsteht im Papierkorb und wird fertig an seinen Platz geschoben.
-- Nach 30 Tagen verschwinden nur Einträge, die GateControl selbst hineingelegt hat, und nur beim Öffnen von „Dateien“.
-- `/` geht nie. Systemordner (`paths.js SYSTEM`) nur einzeln und mit eingetipptem Namen.
+- Nach 30 Tagen verschwinden nur Einträge, die GateControl selbst hineingelegt hat, und nur beim Öffnen von „Dateien“. Die Zeit in
+  der Info-Datei **und** deren Änderungszeit auf dem Gerät müssen älter sein. Gehen die Uhren von Gerät und GateControl mehr
+  als eine Stunde auseinander, verschwindet nichts. Ein Eintrag, der sich nicht löschen lässt, hält die anderen nicht auf.
+- `/` geht nie. Systemordner (`paths.js`, dazu alles direkt in `/etc`, `/usr`, `/lib*`, `/boot`, `/var/lib`, `/home`) melden `system`,
+  bis der Aufrufer es mit `system: true` erlaubt: nur einzeln und mit eingetipptem Namen. Das gilt auch über Links und über eine
+  zweite Sicht auf dasselbe Dateisystem. Auf dem Gateway kommen dessen eigene Ordner dazu (`new Trash(…, { system: [...] })`).
 
 ## Übertragung (`transfer.js`, `workspace.js`)
 
 - Hochladen in Stücken von 8 MiB, der Reihe nach, in eine eigene Datei `.gc-<id>.part` (0600) neben dem Ziel. Erst wenn
   jedes Byte da ist, bekommt sie Rechte und Namen. Ein abgerissenes Stück wird ganz wiederholt, auch auf einer neuen
   Verbindung. Reste verschwinden nach einem Tag, wenn der Ordner geöffnet wird.
+  Ein laufender Upload gilt nie als Rest, auch wenn die Uhr des Geräts falsch geht.
+- Als root liegt die Teil-Datei im geschlossenen Papierkorb. Neben dem Ziel könnte jemand beim Neuverbinden einen Link an ihre
+  Stelle setzen, und root schriebe in eine fremde Datei. Gibt es dort keinen Papierkorb, liegt sie neben dem Ziel und der Upload
+  beginnt nach einem Abbruch von vorn.
 - Ein vorhandener Name wird nie still überschrieben: fragen, „Name (2)“ oder ersetzen (die alte Datei in den Papierkorb).
+- Beim Ersetzen bleiben Besitzer und Rechte, auch nach einem Abbruch mittendrin. setuid und setgid fallen immer weg. **ACLs
+  gehen verloren**, und ein zweiter Name derselben Datei (Hardlink) zeigt weiter den alten Inhalt: SFTP kennt beides nicht.
+- Vor jedem Umbenennen wird nachgesehen, ob der Name frei ist, danach, ob es geklappt hat (`move.js`). Auf FAT und exFAT könnte
+  Umbenennen sonst überschreiben. Ein kleiner Zeitraum dazwischen bleibt dort.
 - Herunterladen immer als Anhang unbekannten Typs in einer Sandbox, nie als Seite. Endet die Datei zu früh, wird die
   Verbindung zerstört, damit der Browser sie nicht für vollständig hält.
-- Grenzen: 10 GiB je Datei, 2 Übertragungen zugleich je Person, 50 begonnene Uploads, 1000 Einträge je Anfrage.
+- Grenzen: 10 GiB je Datei, 16 MiB bleiben auf dem Gerät frei, 2 Übertragungen zugleich je Person, 50 begonnene Uploads, 1000 Einträge je Anfrage.
 - Namen zeigt `show()`: Steuerzeichen und Zeichen, die die Schreibrichtung drehen, werden zu „�“. Die Seite setzt Namen
   nur als Text. Geöffnet wird über die rohen Bytes (base64url).
 
-**Grenze:** SFTP kennt nur Pfade. Wem ein Ordner gehört, der kann ihn zwischen zwei Anfragen gegen einen Link tauschen. Eine Datei,
-die root dort hochlädt, kann dann mit ihrem Inhalt und Besitzer an anderer Stelle landen. Beim endgültigen Löschen und beim
-Weitergeben neuer Ordner verhindert das der geschlossene Papierkorb.
+**Grenze:** SFTP kennt nur Pfade. Wem ein Ordner gehört, der kann ihn zwischen zwei Anfragen gegen einen Link tauschen. Was root
+genau dann dort ablegt, zurückholt oder löscht, kann an anderer Stelle landen oder von dort kommen. Beim Leeren des Papierkorbs, beim
+Weitergeben neuer Ordner und beim Schreiben verhindert das der geschlossene Papierkorb. Beim Herunterladen gilt dasselbe zwischen
+dem Nachsehen und dem Öffnen: Es kann eine andere Datei kommen, oder bei einer Pipe hängt die Verbindung bis zur Zeitgrenze.
 
 ## Ticket (`areas.js`, gc.remote Version 15)
 
@@ -257,3 +280,5 @@ Ticket, Entzug, Grenzen und Protokoll mit der ganzen App. Dass Dateien wirklich 
 `tests/e2e/scenarios/49-ssh-files.js` bedient die Seite im Browser. **Kein Test schickt eine Lösch- oder
 Umbenenn-Anfrage für einen echten Systemordner:** Der `sftp-server` läuft mit den Rechten dessen, der die Tests startet.
 Dafür gibt es ein Gerät, das nur im Speicher existiert (`tests/helpers/fakeDevice.js`).
+`tests/remote_files_root_live.test.js` läuft als root im eigenen CI-Schritt, mit echten
+Laufwerken und bind mounts in einem Temp-Ordner und einem eigenen Mount-Namensraum.

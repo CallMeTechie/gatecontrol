@@ -15,6 +15,7 @@ const express = require('express');
 const supertest = require('supertest');
 const real = require('./helpers/sftpServer');
 const bridge = require('./helpers/sshBridge');
+const { Trash } = require('../src/services/remote/files/trash');
 const { fakeDevice } = require('./helpers/fakeDevice');
 const { Workspace, show, numbered, PART_BYTES, _running } = require('../src/services/remote/files/workspace');
 const { tmuxCwd } = require('../src/services/remote/files/cwd');
@@ -37,17 +38,17 @@ describe('names to show', () => {
 describe('system folders (on a device that is not real)', () => {
   it('go only alone and with their name typed', async () => {
     const w = new Workspace({ person: 1, write: true, connect: async () => { throw new Error('no connection'); } });
-    const put = [];
     w.sftp = fakeDevice();
-    w.trash = { put: async (p) => { put.push(String(p)); }, deleteForever: async (p) => { put.push(String(p)); } };
+    w.trash = new Trash(w.sftp, { home: '/root', root: true });
     const failed = async (ids, o) => (await w.remove(id('/'), ids.map(id), o)).failed.map((f) => f.code);
     assert.deepEqual(await failed(['etc']), ['system']);
     assert.deepEqual(await failed(['etc'], { confirm: 'ETC', forever: true }), ['system']);
     assert.deepEqual(await failed(['etc', 'usr'], { confirm: 'etc' }), ['system', 'system']);
-    assert.deepEqual(put, []);
-    assert.deepEqual(await failed(['etc'], { confirm: 'etc' }), []);
-    assert.deepEqual(put, ['/etc']);
+    for (const c of [undefined, 'ETC']) await assert.rejects(w.rename(id('/'), id('etc'), 'x', c), (e) => e.code === 'system');
     assert.deepEqual(w.sftp.changes, []);
+    // agreed to: it goes on, as far as a device goes on which every place is taken
+    assert.deepEqual(await failed(['etc'], { confirm: 'etc' }), ['no_trash']);
+    await assert.rejects(w.rename(id('/'), id('etc'), 'x', 'etc'), (e) => e.code === 'exists');
   });
 });
 

@@ -126,6 +126,34 @@ module.exports = (ctx) => {
           const y = await strip(m).boundingBox();
           const b = await strip(m).getByRole('button').boundingBox();
           step(`files as administrator on a phone (${theme}): strip in one line, button large enough, nothing sideways`, y.height < 64 && b.height >= 44 && await wide(m) <= 0 && /^Als Administrator \(root\)$/.test(await strip(m).locator('.rf-slim').innerText()), JSON.stringify([y, b]));
+          // what the device would say to a system folder and without a bin: answered here
+          const asked = [];
+          let say = (b) => (b.confirm ? null : 'system');
+          await m.route('**/do', async (r) => {
+            const b = r.request().postDataJSON();
+            if (b.op !== 'remove') { await r.continue(); return; }
+            asked.push(b);
+            const code = say(b);
+            await r.fulfill({ json: { ok: true, done: code ? [] : b.ids, failed: code ? b.ids.map((id) => ({ id, code })) : [] } });
+          });
+          const del = async () => {
+            await row(m, 'kontakt.html').getByRole('button', { name: /Mehr/ }).click();
+            await m.getByRole('menuitem', { name: 'Löschen' }).click();
+            await dlg(m).getByRole('button', { name: 'Löschen' }).click();
+          };
+          await del();
+          await dlg(m).getByText('wirklich löschen?').waitFor();
+          await dlg(m).locator('input').fill('kontakt.html');
+          await dlg(m).getByRole('button', { name: 'Löschen' }).click();
+          await dlg(m).waitFor({ state: 'detached' });
+          step(`files as administrator (${theme}): something of the system goes into the bin, not for good`, asked.length === 2 && asked.every((b) => b.forever === false) && asked[1].confirm === 'kontakt.html', JSON.stringify(asked));
+          asked.length = 0;
+          say = () => 'no_trash';
+          await del();
+          await dlg(m).getByText('gehört einem normalen Konto').waitFor();
+          await ctx.shot(m, '53-admin-phone-no-bin-' + theme, false);
+          await dlg(m).getByRole('button', { name: 'Schließen' }).click();
+          step(`files as administrator (${theme}): without a bin it says why and does not offer to delete for good`, asked.length === 1);
           await m.context().close();
         }
 

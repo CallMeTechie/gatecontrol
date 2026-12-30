@@ -6,15 +6,19 @@
 // An upload arrives in parts, in order, each at the offset the one before reached. It is written to a file of its own
 // next to the target (.gc-<id>.part, 0600) and gets its name only when every byte is there. A part that broke off is
 // sent again from its start; after a new connection attach() goes on where the last whole part ended.
+//
+// As root the part lies in the closed bin: next to the target, somebody else could put a link in its place while the
+// connection is new, and root would write into the file it points to. Is there no bin, it lies next to the target, is
+// only written through the handle it was made with, and can not go on after a break.
 
 const crypto = require('node:crypto');
 const paths = require('./paths');
+const parts = require('./parts');
+const { move } = require('./move');
 const { SftpError } = require('./sftp');
 
 const SIZE_MAX = 10 * 1024 * 1024 * 1024;
 const RESERVE = 16 * 1024 * 1024; // stays free on the device
-const PART_RE = /^\.gc-[0-9a-f]{24}\.part$/;
-const PART_AGE_MS = 24 * 60 * 60 * 1000;
 
 const offsetError = (at) => Object.assign(new SftpError('offset'), { at });
 const orNull = (e) => { if (e.code === 'not_found') return null; throw e; };
@@ -30,21 +34,25 @@ class Upload {
     const folder = (await sftp.realpath(paths.absolute(dir))).raw;
     const u = new Upload();
     u.target = paths.join(folder, name);
-    Object.assign(u, { sftp, trash, replace, size, owner, at: 0, busy: false, done: false });
+    Object.assign(u, { sftp, trash, replace, size, owner, was: null, at: 0, busy: false, done: false, used: Date.now() });
     const old = await sftp.lstat(u.target).catch(orNull);
     if (old && old.type === 'dir') throw new SftpError('is_folder');
     if (old && (!replace || old.type !== 'file')) throw new SftpError('exists');
     const v = await sftp.space(folder);
     if (v && v.free - RESERVE < size) throw new SftpError('no_space');
     u.id = crypto.randomBytes(12).toString('hex');
-    u.part = paths.join(folder, `.gc-${u.id}.part`);
+    const closed = trash && trash.root ? await trash.workplace(folder) : null;
+    u.stuck = !!(trash && trash.root && !closed);
+    u.part = paths.join(closed || folder, `.gc-${u.id}.part`);
     u.handle = await sftp.openFile(u.part, 'create', 0o600);
+    parts.add(u);
     return u;
   }
 
-  /** Go on with a new connection. */
+  /** Go on with a new connection. "not_found": it has to begin again. */
   async attach(sftp, trash = null) {
     if (this.busy || this.done) throw new SftpError('busy');
+    if (this.stuck) throw new SftpError('not_found');
     if ((await sftp.lstat(this.part)).type !== 'file') throw new SftpError('not_found');
     const h = await sftp.openFile(this.part, 'write');
     if ((await sftp.fstat(h)).size < this.at) { await sftp.closeHandle(h); throw new SftpError('not_found'); }
@@ -66,7 +74,7 @@ class Upload {
         throw e.cause instanceof SftpError ? e.cause : e;
       }
       return this.at;
-    } finally { this.busy = false; }
+    } finally { this.busy = false; this.used = Date.now(); }
   }
 
   /** Every byte is there: owner and mode, then the name → the path. The name was taken meanwhile: "exists". */
@@ -79,18 +87,21 @@ class Upload {
       if ((await s.fstat(this.handle)).size !== this.size) throw new SftpError('size'); // what the device really has
       const old = await s.lstat(this.target).catch(orNull);
       if (old && (!this.replace || old.type !== 'file')) throw new SftpError('exists');
-      // the owner first: changing it takes setuid away. An account that may not give files away keeps them its own
-      const owner = old ? { uid: old.uid, gid: old.gid } : this.owner;
-      let given = false;
-      if (owner) given = await s.fsetstat(this.handle, owner).then(() => true, (e) => { if (s.closed || this.owner) throw e; return false; });
-      await s.fsetstat(this.handle, { mode: old ? old.mode & (given ? 0o7777 : 0o777) : 0o644 });
-      const put = old ? await this.trash.put(this.target) : null;
-      try { await s.rename(this.part, this.target); } catch (e) {
+      // remembered: after a break the old one may be in the bin already
+      if (old) this.was = { uid: old.uid, gid: old.gid, mode: old.mode & 0o777 }; // setuid and setgid are not for a new content
+      const owner = this.was ? { uid: this.was.uid, gid: this.was.gid } : this.owner;
+      // the owner first. An account that may not give files away keeps them its own
+      if (owner) await s.fsetstat(this.handle, owner).catch((e) => { if (s.closed || this.owner) throw e; });
+      await s.fsetstat(this.handle, { mode: this.was ? this.was.mode : 0o644 });
+      // the person agreed to replace this file, wherever it lies
+      const put = old ? await this.trash.put(this.target, { system: true }) : null;
+      try { await move(s, this.part, this.target); } catch (e) {
         if (s.closed) throw e;
         if (put) await this.trash.restore(put.bin, put.id).catch(() => {});
         throw new SftpError(await s.lstat(this.target).then(() => true, () => false) ? 'exists' : e.code);
       }
       this.done = true;
+      parts.done(this);
       await s.closeHandle(this.handle).catch(() => {});
       return this.target;
     } finally { this.busy = false; }
@@ -100,6 +111,7 @@ class Upload {
   async cancel() {
     if (this.done) return;
     this.done = true;
+    parts.done(this);
     await this.sftp.closeHandle(this.handle).catch(() => {});
     await this.sftp.unlink(this.part).catch(() => {});
   }
@@ -122,4 +134,4 @@ async function download(sftp, path) {
   } catch (e) { await shut(); throw e; }
 }
 
-module.exports = { Upload, download, SIZE_MAX, PART_RE, PART_AGE_MS };
+module.exports = { Upload, download, SIZE_MAX };
