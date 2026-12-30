@@ -318,7 +318,8 @@ whose ticket is gone. A ticket is not made when the access changed after the req
 nothing that is open. A ticket knows its login as a digest, never by the session id. Reasons: `access_revoked`,
 `device_blocked`, `signed_out`; the page says so and offers no reconnect. The
 programs in tmux keep running on the device. One entry `remote_access_ended` in the activity log besides the
-`remote_session_ended` of each session. Rights, shares and groups are the plugin's: it calls `gc.remote.end`.
+`remote_session_ended` of each session. Rights, shares and groups are the plugin's: it calls `gc.remote.end`, for a gateway terminal it opened
+`gc.remote.gatewaySsh.end` (version 14).
 
 **8 hours** are how long a ticket can connect again. They do not end an open session (only the terminal of a gateway:
 „höchstens 8 Stunden“, [feature-gateway-ssh.md](feature-gateway-ssh.md)).

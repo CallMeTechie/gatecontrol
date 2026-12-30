@@ -57,6 +57,7 @@ const CALLS = {
   'coreKey.forget': (gc, a) => gc.remote.coreKey.forget(a.targetId),
   'gatewaySsh.list': (gc) => gc.remote.gatewaySsh.list(),
   'gatewaySsh.open': (gc, a) => gc.remote.gatewaySsh.open(a),
+  'gatewaySsh.end': (gc, a) => gc.remote.gatewaySsh.end(a),
 };
 
 let chain = Promise.resolve();
