@@ -19,7 +19,11 @@ const code = (c) => (e) => e.code === c;
 // What the two sudo print was measured (docs/feature-ssh-files.md). $MODE: which one, and what happens. Every line that
 // is read goes to $SEEN; `drop` keeps the question open.
 const SUDO = `#!/bin/sh
-while [ "$1" != "--" ]; do [ "$1" = "-p" ] && { P=$(printf '%s' "$2" | sed 's/%%/%/g'); shift; }; [ "$1" = "-n" ] && N=1; shift; done; shift
+RAW=$SUDO_PROMPT
+while [ "$1" != "--" ]; do [ "$1" = "-p" ] && { RAW=$2; EVERY=1; shift; }; [ "$1" = "-n" ] && N=1; shift; done; shift
+P=$(printf '%s' "$RAW" | sed 's/%%/%/g')
+# a question that is not "Password:": the classic sudo puts the prompt of -p in its place, never the one of SUDO_PROMPT
+code() { [ -n "$EVERY" ] && say '%s' "$P" || say 'Verification code: '; }
 get() { IFS= read -r x || exit 1; printf '%s\\n' "$x" >> "$SEEN"; }
 say() { printf "$@" >&2; }
 [ "$MODE" = free ] && exec "$@"
@@ -32,6 +36,8 @@ say() { printf "$@" >&2; }
 case $MODE in rs*)
   [ -n "$N" ] && { say 'sudo: interactive authentication is required\\n'; exit 1; }
   case $MODE in
+    rsold) P=$RAW;;
+    rsoldcode) say '[sudo: %s] Verification code: ' "$RAW"; get; exit 1;;
     rscode) say '[sudo: %s] Verification code: ' "$P"; get; exit 1;;
     rsnew) say '[sudo: %s] Password: ' "$P"; get; say '\\n[sudo: %s] New password: ' "$P"; get; exit 1;;
     rsslow) say '[sudo: %s' "$P"; sleep 0.2; say '] Verification code: '; get; exit 1;;
@@ -42,14 +48,15 @@ case $MODE in rs*)
   say '\\nsudo: Authentication failed, try again.\\n[sudo: %s] Password: ' "$P"; get; exit 1;;
 esac
 [ -n "$N" ] && { say 'sudo: a password is required\\n'; exit 1; }
-[ "$MODE" = other ] && { say 'Verification code: '; get; exit 1; }
+[ "$MODE" = other ] && { code; get; exit 1; }
+[ "$MODE" = own ] && { say '[sudo: authenticate] Password: '; get; exit 1; }
 [ "$MODE" = slow ] && { say '%s' "$(printf '%s' "$P" | cut -c1-20)"; sleep 0.2; say '%s' "$(printf '%s' "$P" | cut -c21-)"; } || say '%s' "$P"
 get
 case $MODE in
   drop) exec sleep 30;;
   none) say 'x is not in the sudoers file.\\n'; exit 1;;
   limited) say "Sorry, user x is not allowed to execute '/bin/sh' as root on y.\\n"; exit 1;;
-  code) say '\\nVerification code: '; get; exit 1;;
+  code) say '\\n'; code; get; exit 1;;
   insult) say 'Das war wohl nichts.\\n%s' "$P"; get; exit 1;;
 esac
 [ "$x" = "$RIGHT" ] && exec "$@"
@@ -137,7 +144,7 @@ describe('the file channel', { skip: real.skip }, () => {
   // mode, code, was the password sent
   for (const [mode, want, sent] of [['none', 'no_sudo', true], ['limited', 'sudo_limited', true], ['tty', 'sudo_tty', false], ['odd', 'sudo_failed', false], ['other', 'second_factor', false], ['code', 'second_factor', true],
     ['insult', 'password_wrong', true], ['locked', 'account_locked', false], ['lockedtext', 'account_locked', false], ['rsnone', 'no_sudo', false], ['rscode', 'second_factor', false], ['rsslow', 'second_factor', false],
-    ['rsnew', 'second_factor', true], ['rsonce', 'password_wrong', true]]) {
+    ['rsnew', 'second_factor', true], ['rsoldcode', 'second_factor', false], ['own', 'sudo_failed', false], ['rsonce', 'password_wrong', true]]) {
     it(`${mode} → ${want}, ${sent ? 'sent' : 'never sent'}`, async () => {
       const d = await sudo(mode);
       const pw = mode === 'insult' ? 'falsch' : PW;
@@ -146,7 +153,7 @@ describe('the file channel', { skip: real.skip }, () => {
     });
   }
 
-  for (const mode of ['slow', 'rs']) {
+  for (const mode of ['slow', 'rs', 'rsold']) {
     it(`${mode}: the question in pieces, as sudo-rs asks it`, async () => {
       const d = await sudo(mode);
       const r = await open.openRoot(await d.connect(), { password: PW, quietMs: 1000 });
@@ -162,6 +169,7 @@ describe('the file channel', { skip: real.skip }, () => {
     ['set -x, before a slow sudo that asks nothing', (cmd) => ['/bin/sh', ['-c', 'sudo() { sleep 0.2; command sudo "$@"; }; set -x; eval "$1"', 'x', cmd]]],
     ['prints the command, then runs it', (cmd) => ['/bin/sh', ['-c', 'printf "%s\\n" "$1" >&2; sleep 0.2; eval "$1"', 'x', cmd]]],
     ['only prints the command (ForceCommand)', (cmd) => ['/bin/sh', ['-c', 'printf "%s" "$1" >&2; exec timeout 1 cat > "$SEEN"', 'x', cmd]]],
+    ['shows it like a question of the old sudo-rs', (cmd) => ['/bin/sh', ['-c', 'printf "[sudo: %s" "$1" >&2; exec timeout 1 cat > "$SEEN"', 'x', cmd]]],
     ['prints it with every %% as %', (cmd) => ['/bin/sh', ['-c', 'printf "%s" "$1" | sed "s/%%/%/g" >&2; exec timeout 1 cat > "$SEEN"', 'x', cmd]]],
   ]) {
     it(`a device that shows the command: ${name} — that is no question`, async () => {
@@ -182,6 +190,15 @@ describe('the file channel', { skip: real.skip }, () => {
     while (!fs.readFileSync(seen, 'utf8')) await new Promise((r) => { setTimeout(r, 10); });
     c.end();
     await gone;
+  });
+
+  it('a line without an end is given up, not collected', () => {
+    for (const start of ['[sudo: GC-PASS-%ab:', '[sudo: GC-PASS-%ab:] ']) {
+      const q = open._questions('ab');
+      assert.equal(q.next(start), 'none');
+      assert.equal(q.next('x'.repeat(100)), 'none');
+      assert.equal(q.next('x'.repeat(32000)), 'other');
+    }
   });
 
   it('no answer after the password: "timeout", and it counts as sent', async () => {
