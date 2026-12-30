@@ -102,6 +102,7 @@ beteiligt.
 | DNS-Filter | Eine Seite sperren oder erlauben |
 | Routen und Zertifikate | Eine Route ein- oder ausschalten, ein Zertifikat neu anfordern |
 | Webadressen anlegen | Eine neue Webadresse im VPN, siehe [Einen neuen Server einrichten](#einen-neuen-server-einrichten) |
+| Webadressen ins Internet öffnen | Mit Anmeldung davor, siehe [Aus dem Internet, mit Anmeldung](#aus-dem-internet-mit-anmeldung) |
 | Fernzugriff einrichten | Einen neuen Server dort aufnehmen, mit deinem Schritt am Gerät |
 | Zigbee-Funk | Den Kanal wechseln, nachts um 03:00 |
 
@@ -229,6 +230,30 @@ beenden“** hörst du auf: Was fertig ist, bleibt, ein Code wird ungültig.
 > **Vorher wissen:** Der Rechner gehört danach der Person, die den Plan freigegeben
 > hat. Nur sie bekommt den Befehl. Ob Administratoren ohne Zustimmung am Gerät verbinden dürfen, wählst du in
 > der Karte. Im Plan steht es noch einmal.
+
+### Aus dem Internet, mit Anmeldung
+
+Eine Webadresse kann auch ohne VPN erreichbar sein. Der Assistent stellt dann
+immer zuerst eine Anmeldung davor: Wer die Seite aufruft, bekommt einen Code an
+**eine** E-Mail-Adresse, die du festlegst.
+
+**Vorher prüfen:** GateControl kann E-Mails verschicken, und der DNS-Eintrag der
+Webadresse zeigt auf deinen Server. Stelle in den Einstellungen des Assistenten
+**„Webadressen ins Internet öffnen“** auf „Fragen“.
+
+- **Neue Webadresse:** Wähle in der Karte **„Aus dem Internet, mit Anmeldung“** und
+  trage die E-Mail-Adresse ein.
+- **Vorhandene Webadresse:** Bitte darum, zum Beispiel „Mach haus.example.com aus
+  dem Internet erreichbar“. Steht schon eine Anmeldung davor, bleibt sie.
+
+GateControl schaltet die Anmeldung ein, prüft sie und öffnet erst danach. Lässt
+sich das nicht sicher prüfen, bleibt die Adresse zu.
+
+> **Vorher wissen:** Die Anmeldung gilt danach auch im VPN. Apps, die keine
+> Anmeldeseite zeigen können, kommen dann nicht mehr hinein.
+
+Mit **„Rückgängig machen“** ist die Adresse wieder nur im VPN erreichbar. Eine neu
+angelegte wird danach entfernt.
 
 ### Rückgängig machen
 

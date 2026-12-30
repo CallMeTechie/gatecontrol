@@ -67,6 +67,15 @@ function linkOf(s) {
   try { return a.link(s.params); } catch { return null; }
 }
 
+/** The address a step opens to the internet, null for any other step: „Bist du es?“ names it. */
+function publishesOf(s) {
+  const a = actions.get(s.action);
+  if (!a || !a.publishes) return null;
+  try { return a.publishes(s.params); } catch { return null; }
+}
+
+const heldNow = (s) => { const a = actions.get(s.action); return !!(a && a.held && a.held(s.params, s.applied)); };
+
 const over = (p, now = Date.now()) => now >= p.expires_at;
 
 /** The numbers upTo may have; empty when nothing can be approved. */
@@ -120,7 +129,7 @@ function view(p, who, lang) {
     result: resultView(p, steps, lang), replacedBy: p.replaced_by || null, renewedFrom: p.renewed_from || null, renewedAs: p.renewed_as || null, conversationId: conversation ? p.conversation_id : null, lastSeq: store.lastSeq(p.id),
     steps: steps.map((s) => ({
       n: s.n, action: s.action, area: s.area, risk: s.risk, reversible: s.reversible, title: text.render(s.texts.title, lang), before: text.render(s.texts.before, lang), after: text.render(s.texts.after, lang), note: text.render(s.texts.note, lang),
-      warnings: s.texts.warnings.map((w) => ({ code: w.code, ...text.render(w, lang) })), state: s.state, result: text.render(s.result, lang), confirmed: s.state === 'ok' ? !(s.result && s.result.open) : null, open: s.state === 'ok' && s.result && s.result.open ? s.result.code || null : null, link: linkOf(s), du: !!(actions.get(s.action) || {}).waits, page: s.state === 'ok' && (actions.get(s.action) || {}).plugin ? `/plugins/${actions.get(s.action).plugin}` : null, human: s.state === 'human' ? { ...humanView(s, lang), yours: p.decided_by === who.userId } : null, approvedBy: s.approved_name ? text.clean(s.approved_name) : null, startedAt: iso(s.started_at), endedAt: iso(s.ended_at),
+      warnings: s.texts.warnings.map((w) => ({ code: w.code, ...text.render(w, lang) })), state: s.state, result: text.render(s.result, lang), confirmed: s.state === 'ok' ? !(s.result && s.result.open) : null, open: s.state === 'ok' && s.result && s.result.open ? s.result.code || null : null, link: linkOf(s), publishes: publishesOf(s), du: !!(actions.get(s.action) || {}).waits, page: s.state === 'ok' && (actions.get(s.action) || {}).plugin ? `/plugins/${actions.get(s.action).plugin}` : null, human: s.state === 'human' ? { ...humanView(s, lang), yours: p.decided_by === who.userId } : null, approvedBy: s.approved_name ? text.clean(s.approved_name) : null, startedAt: iso(s.started_at), endedAt: iso(s.ended_at),
     })),
   };
 }
@@ -221,7 +230,7 @@ async function approve(id, body, who) {
   for (const s of todo) store.count(s.action, 'approved', p.trigger);
   notices.withdraw(id);
   notices.log('assistant_plan_approved', `Plan of the AI assistant approved by ${actor.username}: steps ${todo.map((s) => s.n).join(', ')}`,
-    { planId: id, userId: actor.id, user: actor.username, steps: todo.map((s) => ({ n: s.n, action: s.action, target: s.params })), digest: p.digest }, { source: 'admin', ip: who.ip });
+    { planId: id, userId: actor.id, user: actor.username, steps: todo.map((s) => ({ n: s.n, action: s.action, target: notices.target(s.params) })), digest: p.digest }, { source: 'admin', ip: who.ip });
   live.emit(id, 'approved', body.upTo);
   // the page has its answer (202) before the first step
   setImmediate(() => { runner.run(id); });
@@ -252,8 +261,14 @@ function checkUndo(id, digest) {
   if (digest !== p.digest) throw new PlanApiError('digest');
   const steps = store.steps(id);
   if (p.state === 'open' || !steps.some(runner.canUndo)) throw new PlanApiError('undo_none');
+  // „Erneut prüfen“ is at it: refused before anything moves
+  if (steps.filter(runner.canUndo).some(heldNow)) throw new PlanApiError('route_busy');
   const other = runner.changedSince(steps);
-  if (other) throw new PlanApiError('undo_changed', { n: other.n });
+  if (other) {
+    const a = actions.get(other.action);
+    const domain = a && a.exposed ? a.exposed(other.params, other.applied) : null;
+    throw new PlanApiError('undo_changed', { n: other.n, ...(domain ? { message: text.make('assistant.plan.api.undo_open', { domain }) } : {}) });
+  }
   const run = store.running();
   if (run) throw new PlanApiError('other_running', { planId: run.id });
   return p;
@@ -353,11 +368,17 @@ async function recheck(id, who) {
   const now = Date.now();
   if (now - (checked.get(id) || 0) < RECHECK_MS) throw new PlanApiError('too_soon');
   for (const [k, at] of checked) if (now - at > RECHECK_MS) checked.delete(k);
+  if (list.some(heldNow)) throw new PlanApiError('route_busy');
   checked.set(id, now);
   for (const s of list) {
     const action = actions.get(s.action);
     let result;
-    try { result = await action.recheck(s.params, s.applied || {}, { hosts: [who.host].filter(Boolean), now: Date.now(), planId: id, n: s.n, label: '' }); } catch (e) { result = { ...runner.errText(planError(e)), open: true, code: planError(e).code }; }
+    try { result = await action.recheck(s.params, s.applied || {}, { hosts: [who.host].filter(Boolean), now: Date.now(), planId: id, n: s.n, label: '' }); } catch (e) {
+      const err = planError(e);
+      // the login in front of it did not hold any more: the action has closed the address, a person has to look
+      if (err.code === 'publish_open' || err.unsure) { runner.broken(id, s, err); return; }
+      result = { ...runner.errText(err), open: true, code: err.code };
+    }
     // taken back, changed or stopped while it looked: then this says nothing any more
     if (!may().some((x) => x.n === s.n)) throw closed(need(id));
     store.setStep(id, s.n, { result });
@@ -520,6 +541,7 @@ function start() {
   // stopped while a step ran and the server ended before it: what the step set for the night goes now
   const stop = settings.stopped();
   if (stop) { try { runner.callOff(stop.by || '–'); } catch (e) { logger.error({ err: e.message }, 'assistant plan: nothing called off'); } }
+  try { require('./closing').start(); } catch (e) { logger.error({ err: e.message }, 'assistant plans: closing web addresses not taken up'); }
   try { runner.startWaiting(); } catch (e) { logger.error({ err: e.message }, 'assistant plans: waiting plans not taken up'); }
   if (timer) return;
   timer = setInterval(require('../../../utils/loopStall').task('assistant.plans', () => {
@@ -527,7 +549,7 @@ function start() {
   }), TICK_MS);
   timer.unref();
 }
-function halt() { if (timer) clearInterval(timer); timer = null; runner.haltWaiting(); }
+function halt() { if (timer) clearInterval(timer); timer = null; runner.haltWaiting(); require('./closing').halt(); }
 
 /**
  * Restoring a backup (services/backup.js), inside its transaction. The emergency stop survives: only a person lifts it.

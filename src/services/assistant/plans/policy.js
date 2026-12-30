@@ -16,7 +16,7 @@ const TRIGGERS = Object.freeze(['chat', 'watch']);
 // the only actions the server proposes by itself, always with the target of its rule
 const SUGGESTED = Object.freeze(['selftest_run', 'zigbee_check', 'backup_create', 'cert_retry', 'zigbee_channel']);
 // never without a person, however often it went well: routes, certificates, muting, allowing a page, the Zigbee channel, setting up something new
-const NEVER_ALONE = Object.freeze(['route_on', 'route_off', 'cert_retry', 'problem_mute', 'dns_allow', 'zigbee_channel', 'host_create']);
+const NEVER_ALONE = Object.freeze(['route_on', 'route_off', 'cert_retry', 'problem_mute', 'dns_allow', 'zigbee_channel', 'host_create', 'host_create_login', 'host_publish']);
 
 /** The account as it is now, null unless it is an active administrator. */
 function admin(userId) {
@@ -50,6 +50,7 @@ function ceiling(mode, step) {
 function decide({ action, trigger, tainted, actor, mode }) {
   if (!action || !TRIGGERS.includes(trigger) || !actor || !assistantOn()) return 'off';
   if (trigger === 'watch' && !SUGGESTED.includes(action.id)) return 'off';
+  if ((action.needs || []).some((a) => ceiling(mode || settings.get().areas[a], { action, tainted }) === 'off')) return 'off';
   return ceiling(mode || settings.get().areas[action.area], { action, tainted: tainted === undefined ? true : !!tainted });
 }
 

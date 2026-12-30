@@ -24,7 +24,7 @@ function onlineGateway(id) {
 const CODES = Object.freeze({
   too_soon: 'too_soon', not_capable: 'unsupported', gateway_unsupported: 'unsupported', not_deconz: 'unsupported', gateway_unreachable: 'gateway_offline', gateway_error: 'gateway_error', deconz_failed: 'gateway_error',
   alarm_armed: 'alarm_armed', firmware_update: 'firmware_update', not_running: 'zigbee_off', same: 'already', NO_SPACE: 'no_space', ENOSPC: 'no_space', not_found: 'gone',
-  HOST_EXISTS: 'host_exists', DOMAIN_CONFLICT: 'host_exists', ZONE_NO_GATEWAY: 'host_zone_no_gateway', DOMAIN_UNVERIFIED: 'host_unverified', DOMAIN_COLLISION: 'host_name_own', DEVICE_ZONE: 'host_name_own', DEVICE_ZONE_LEVEL: 'host_name_own', DEVICE_NAME: 'host_name_own',
+  route_busy: 'route_busy', HOST_EXISTS: 'host_exists', DOMAIN_CONFLICT: 'host_exists', ZONE_NO_GATEWAY: 'host_zone_no_gateway', DOMAIN_UNVERIFIED: 'host_unverified', DOMAIN_COLLISION: 'host_name_own', DEVICE_ZONE: 'host_name_own', DEVICE_ZONE_LEVEL: 'host_name_own', DEVICE_NAME: 'host_name_own',
 });
 function planError(e) {
   if (e instanceof PlanError) return e;

@@ -72,7 +72,7 @@ module.exports = (ctx) => {
         await visible(page, '#as-q');
         const got = await ask(page);
         const card = await page.evaluate((f) => { const c = document.querySelector(f.trim()); return { values: [...c.querySelectorAll('.apl-v')].map((v) => v.tagName + v.textContent).join(), text: c.textContent, keys: [...c.querySelectorAll('[data-k]')].map((b) => b.dataset.k).join(), port: c.querySelector('[data-k="port"]').value }; }, F);
-        step('setup: the card shows what was typed and asks for the rest', got && card.values === 'BDIapp.example.com,BDI192.0.2.40,BDIZuhause,BDIexample.com' && card.port === '' && /Nur Geräte in deinem VPN/.test(card.text) && /kommt später/.test(card.text) && /geht nicht an die KI/.test(card.text) && card.keys === 'place,port,look,submit,cancel', JSON.stringify(card));
+        step('setup: the card shows what was typed and asks for the rest', got && card.values === 'BDIapp.example.com,BDI192.0.2.40,BDIZuhause,BDIexample.com' && card.port === '' && /Nur Geräte in deinem VPN/.test(card.text) && /ist in den Einstellungen des Assistenten ausgeschaltet/.test(card.text) && /geht nicht an die KI/.test(card.text) && card.keys === 'place,port,look,submit,cancel', JSON.stringify(card));
         step('setup: without the plugin the card says so and goes on', /fehlt das Plugin/.test(card.text));
         await both(page, 'setup-1280-card');
 

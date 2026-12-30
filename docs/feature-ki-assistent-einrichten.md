@@ -1,7 +1,7 @@
 # KI-Assistent: neue Server einrichten – Vertrag
 
 Status: **Paket 1** (Karte und Aktion „Webadresse anlegen, nur im VPN“), nach dem Update aus. Baut auf `docs/feature-ki-assistent.md` (Gespräch)
-und `docs/feature-ki-assistent-plaene.md` (Pläne) auf; alles dort gilt weiter. **Paket 2** (Plan, der wartet, und Fernzugriff im selben Plan) steht im letzten Teil.
+und `docs/feature-ki-assistent-plaene.md` (Pläne) auf; alles dort gilt weiter. **Paket 2** (Plan, der wartet, und Fernzugriff im selben Plan) und **Paket 4** (aus dem Internet, mit Anmeldung) stehen in eigenen Teilen am Ende.
 
 Ein Mensch bittet im Gespräch, einen neuen Server erreichbar zu machen. Die KI öffnet dafür **eine Karte**. Der Mensch füllt sie aus. Der
 **Server** macht daraus ohne KI einen Plan, ein Mensch gibt ihn frei und bestätigt dabei **immer**, dass er es ist.
@@ -71,7 +71,7 @@ Basis `/api/v1/assistant/runs/:id/setup`. **Nur angemeldete Administrator-Sitzun
   "runId": "run_…", "template": "server_web_remote", "state": "open", "planId": null,
   "values": { "domain": "app.example.com", "address": "192.0.2.40", "port": "", "access": "vpn", "name": "" },
   "place": { "zone": "example.com", "gateway": "Zuhause" },
-  "access": [ { "id": "vpn" } ], "later": ["login"],
+  "access": [ { "id": "vpn" } ], "later": [], "loginOff": { "code": "area_off", "text": "…" }, "existing": null,
   "remote": { "state": "ready", "text": "…", "href": "/plugins/gatecontrol-remote" },
   "blocked": null,
   "can": { "submit": true, "cancel": true }
@@ -79,7 +79,7 @@ Basis `/api/v1/assistant/runs/:id/setup`. **Nur angemeldete Administrator-Sitzun
 ```
 
 - `place`: Domain und Gateway, zu denen die eingetragene Webadresse gehört; `null`, solange das nicht feststeht. Nur Anzeige: Das Gateway gehört zur Domain.
-- `access` nennt, was jetzt wählbar ist, `later`, was angekündigt ist (kein Knopf). Mit Paket 4 rückt `login` nach `access`.
+- `access` nennt, was jetzt wählbar ist, `loginOff`, warum `login` fehlt (Paket 4). `later` ist leer.
 - `remote`: `null` bei `server_web`. `state`: `ready`, `missing` (Plugin fehlt), `disabled`, `old` (Plugin zu alt), `license`, `unavailable`. `href` führt auf die Seite, die weiterhilft. Alles andere als `ready` hält die Webadresse nicht auf.
 - `blocked`: `null` oder `{ code, text }`, wenn gerade gar nichts vorgelegt werden kann (`stopped`, `area_off`).
 
@@ -154,7 +154,6 @@ Mitteilungen nennen wie bisher weder Namen noch Domain. Im Protokoll stehen die 
 ## Was in Paket 1 allein anders ist als im Entwurf
 
 - Das Konto für den Fernzugriff fragt die Karte noch nicht: Es hätte hier keine Wirkung. Das Feld kommt mit Paket 2, Vorgabe eigenes Konto ohne Administratorrechte.
-- „Aus dem Internet, mit Anmeldung“ steht als „kommt später“ da, ohne Knopf (Paket 4).
 - Die Plugin-Seite kann noch keinen Namen übernehmen. Die Karte zeigt ihn danach zum Kopieren; das Feld ist freiwillig.
 - „Port ändern“ an einer schon angelegten Webadresse führt auf „Domains / Routen“, „Eintrag zeigen“ auf „Zertifikate“.
 
@@ -270,3 +269,140 @@ Hook `assistantAction({ action, call, params, user, lang, ticket? }, gc)`, 10 Se
 ### Mitteilungen
 
 `assistant_plan_human` (normal, Thema „System“): einmal, wenn der Plan nach 4 Stunden noch auf den Schritt am Server wartet. Fertig meldet `assistant_plan_done` wie bisher. Kein Name, keine Domain, kein Befehl.
+
+## Paket 4: aus dem Internet, mit Anmeldung
+
+Code: `plans/actions/publish.js` (Ablauf), `plans/actions/loginGate.js` (greift die Anmeldung?). Tests: `tests/assistant_setup_publish.test.js`, Browser `tests/e2e/scenarios/49-assistant-publish.js`. Zwei Aktionen: eine neue Webadresse gleich mit Anmeldung ins Internet stellen (zweite Auswahl der Karte) und
+eine vorhandene, die nur im VPN erreichbar ist, mit Anmeldung öffnen. Alles aus Paket 1 und 2 gilt weiter.
+
+### Feste Regeln
+
+- **Nie offen ohne Anmeldung.** Keine Aktion, kein Feld und kein Fehlerweg führt dorthin. Offen heißt hier: `external_enabled = 1`.
+- **Erst zu, dann Anmeldung, dann prüfen, dann auf.** Geöffnet wird ganz zum Schluss, und nur, wenn die Anmeldung beim Aufruf nachweislich greift. Lässt sich das nicht prüfen, bleibt die Adresse zu, und der Schritt ist gescheitert.
+- **Eigene Freigabe, immer mit „Bist du es?“** (`confirm: "always"`). Der Dialog nennt die Adresse und sagt, dass sie danach aus dem Internet erreichbar ist.
+- **Zurück heißt zuerst zu.** Beim Zurücknehmen und bei jedem Fehler wird als Erstes wieder auf „nur im VPN“ gestellt, erst danach die Anmeldung oder der Eintrag entfernt.
+- **Nie allein, nie von selbst vorgeschlagen, nie über `propose_plan`** (`card: true`, `policy.NEVER_ALONE`). Die KI öffnet nur die Karte.
+- Risiko **mittel**.
+
+### Bereich
+
+Eigener Bereich `publish`, „Webadressen ins Internet öffnen“, Vorgabe **aus**. Wer „Webadressen anlegen“ eingeschaltet hat, hat „zuerst nur im VPN“ zugestimmt; ein Update darf das nicht erweitern.
+`host_create_login` braucht **beide** Bereiche (`hosts` und `publish`), `host_publish` nur `publish`. Ausschalten hält einen laufenden Schritt vor dem Öffnen auf.
+
+### Karte
+
+`access` nennt `login`, wenn alles dafür da ist. Sonst steht der Grund in `loginOff: { code, text }`, ohne Auswahl:
+
+| `code` | Bedeutung |
+|---|---|
+| `area_off` | Bereich `publish` ist aus |
+| `mail` | es ist kein Mailversand eingerichtet (`isSmtpConfigured`) |
+| `license` | Anmeldung vor Webadressen (`route_auth`) ist nicht lizenziert |
+
+`later` entfällt (leer).
+
+Neue Felder in `values`: `access: "vpn" | "login"`, `email` (Pflicht bei `login`, eine Adresse). Vorgabe bleibt immer `vpn`, auch wenn die Bitte „aus dem Internet“ sagt; dann weist die Karte auf die zweite Auswahl hin.
+Die E-Mail-Adresse wird **nicht** aus dem Gespräch übernommen und nie an die KI gegeben. Leer lassen und selbst eintragen.
+
+Neue Vorlage `web_publish` für `ask_setup`: „eine vorhandene Webadresse aus dem Internet erreichbar machen“, nur Feld `domain`. Die Karte hat dann nur Webadresse und E-Mail.
+`POST /ports` gibt es dort nicht. Angeboten wird die Vorlage nur, wenn `publish` auf „Fragen“ steht, die beiden anderen nur mit `hosts`.
+
+### Aktion `host_create_login`
+
+Ein einziger Schritt, denn `propose` prüft jeden Schritt schon beim Vorlegen, und einen für eine noch nicht vorhandene Adresse gibt es nicht. Parameter `{ zone, sub, lan, port, email }`.
+
+Vorprüfung wie `host_create`, dazu:
+
+| Prüfung | sonst |
+|---|---|
+| Mailversand, Lizenz `route_auth` | `publish_mail`, `license` |
+| öffentlicher Name, DNS-Eintrag zeigt hierher | `publish_dns` (nicht nur ein Hinweis wie bei „nur im VPN“: ohne ihn gibt es kein Zertifikat und von außen keinen Weg) |
+| E-Mail-Adresse gültig, höchstens 254 Zeichen, ohne Steuer- und Richtungszeichen | `field` |
+
+Ablauf, jeder Punkt erst nach dem vorigen:
+
+1. `hosts.create(…, external_enabled: false)`, notiert wie in Paket 1.
+2. Anmeldung setzen: `email_code` an genau diese Adresse, Sitzung 24 Stunden, `app_login` aus, keine Gastlinks. Abgleich mit dem Webserver; anders als im Portal ist ein gescheiterter Abgleich hier ein Fehler.
+3. Zertifikat abwarten (höchstens 2 Minuten; Not-Aus und „Anhalten“ beenden das Warten). Ohne Zertifikat lässt sich der nächste Punkt nicht prüfen.
+4. **Prüfen, dass die Anmeldung greift** (siehe unten), solange die Adresse noch zu ist.
+5. Direkt vor dem Öffnen, ohne Warten dazwischen, noch einmal: Not-Aus, beide Bereiche, Assistent, Rolle, „Anhalten“, Eintrag und Anmeldung genau wie von diesem Schritt gesetzt.
+6. Öffnen (`routes.bulkUpdate`, `external_enabled: true`). Kommt darauf ein Fehler, kann der Webserver trotzdem geladen haben: Dann wird sofort geschlossen (siehe „Geschlossen heißt gesehen“).
+7. Noch einmal prüfen, jetzt offen. Das gehört noch zum Schritt selbst. Greift die Anmeldung nicht: sofort schließen, Schritt gescheitert (`publish_open`).
+
+Scheitert etwas, wird alles zurückgenommen. Nach einem Absturz an irgendeiner Stelle ist die Adresse entweder noch zu oder hat ihre geprüfte Anmeldung; der Plan steht dann wie bisher auf „unterbrochen“ und lässt sich zurücknehmen.
+
+### Geschlossen heißt gesehen
+
+Hat ein Schritt zu öffnen versucht, gilt die Adresse erst dann als geschlossen, wenn der Webserver neu geladen hat **und** seine geladene Konfiguration gelesen wurde und auf jedem Weg eine Absenderadresse aus dem VPN verlangt. Ein Abgleich, der ohne Fehler nichts getan hat (`syncToCaddy` → `false`), zählt nicht.
+Sonst: `publish_not_closed`, der Schritt steht auf `attention`, der Plan auf `needs_attention`, und **die Anmeldung bleibt**. Entfernt werden Anmeldung oder Eintrag nur nach einem gesehenen Schließen. Gespeichert wird in jedem Fall `external_enabled = 0`, damit kein späteres Neuladen wieder öffnet.
+
+**Es wird nachgeholt** (`plans/closing.js`): GateControl gleicht nach 3 Sekunden erneut ab und sieht nach, danach in wachsenden Abständen bis 60 Sekunden, bis der Webserver es bestätigt. Das geht nach einem Neustart weiter und auch bei Not-Aus oder ausgeschaltetem Bereich; Schließen braucht keine Erlaubnis.
+
+- Bis dahin steht am Eintrag unter „Domains / Routen“ „Noch nicht sicher geschlossen“ (`entries[].closing`), und für diese Adresse gibt es keinen neuen Plan.
+- Danach wird der Rest zurückgenommen, wie es der Schritt vorhatte. Der Schritt steht auf `undone` bzw. `rolled_back`, der Plan auf `done`/`undone` bzw. `failed`, und eine Mitteilung sagt es (`assistant_plan_closed`, ohne Namen).
+- Hat inzwischen jemand etwas anderes an der Adresse geändert, wird nur geschlossen, der Rest bleibt stehen. Hat jemand sie von Hand wieder geöffnet, hört GateControl auf.
+- Nach dem Einspielen einer Sicherung nicht mehr: Die Nummern meinen andere Routen.
+
+### Niemand sonst zur selben Zeit
+
+Solange ein Schritt an einer Route arbeitet (Anmeldung setzen bis zur zweiten Prüfung, Schließen, „Erneut prüfen“), lehnt GateControl Änderungen von Hand an dieser Route, ihrem Host, ihrer Domain, ihrer Anmeldung und ihren Gastlinks ab: 409 `route_busy` (`services/routeHold.js`). Die Sperre sitzt in den Diensten, gilt also auf jedem Weg dorthin. Zurücknehmen und „Erneut prüfen“ antworten in dieser Zeit ebenso, bevor sich am Plan etwas ändert. Eine Nummer in `/routes/:id` besteht nur aus Ziffern, alles andere, das eine Zahl wäre (`7.0`, `0x7`), ist 400. Lesen geht weiter. Nur im Speicher; nach einem Neustart arbeitet kein Schritt mehr.
+
+### Aktion `host_publish`
+
+Eine vorhandene Webadresse öffnen. Parameter `{ route, email }`. Vorher und Nachher nennen bisherigen und neuen Zugriff.
+
+Geht nur, wenn (sonst `reason`):
+
+| Bedingung | `reason` |
+|---|---|
+| eine Webadresse, kein Port-Eintrag (`route_type` nicht `l4`); L4 kennt keine Anmeldung | `publish_kind` |
+| eingeschaltet und noch nur im VPN | `already`, `publish_off` |
+| nicht GateControl selbst, sein Portal oder die Adresse, über die gerade gearbeitet wird, und nicht von CON10ER verwaltet | `publish_own`, `route_managed` |
+| keine Personen- oder Geräteliste (`acl_enabled`): Sie ließe von außen ohnehin niemanden durch | `publish_acl` |
+| keine eigene Passwortabfrage (Basic Auth): Die Anmeldung von GateControl wirkt daneben nicht | `publish_basic` |
+| keine Anmeldung nur über Gastlinks (`share`) | `publish_share` |
+| verschlüsselt (HTTPS an) | `publish_plain` |
+| genau eine Webadresse dieses Namens | `route_two`, `publish_none` |
+| öffentlicher Name, DNS, Mailversand, Lizenz | wie oben |
+
+- **Hat sie schon eine Anmeldung** (Code per E-Mail, E-Mail mit Passwort, Authenticator), bleibt genau diese. Das Feld E-Mail entfällt, der Plan nennt die Art. Geändert wird dann nur `external_enabled`.
+- **Hinweise im Plan:** Die Anmeldung gilt danach auch im VPN (`publish_vpn_too`), Apps ohne Browser kommen nicht mehr hinein (`publish_apps`), noch gültige Gastlinks gelten dann auch von außen (`publish_links`, mit Anzahl), ebenso schon bestehende Anmeldungen, wenn die Anmeldung bleibt (`publish_sessions`, mit Anzahl und längster Dauer), weitere Einträge derselben Adresse bleiben, wie sie sind (`publish_other`).
+- Ablauf: Punkte 2 bis 7 von oben. Verglichen vor dem Schritt und vor der Rücknahme: die ganze Route mit Anmeldung, Listen und Filtern als Prüfsumme (`guards()` aus `actions/routes.js`).
+- **Rücknahme:** schließen, prüfen, dass jeder Weg wieder eine Absenderadresse aus dem VPN verlangt, dann die Anmeldung entfernen, falls dieser Schritt sie gesetzt hat. Sitzungen und Codes der Anmeldung verfallen dabei. Schon offene Verbindungen (WebSocket) laufen weiter, bis der Webserver sie beendet (`GC_CADDY_STREAM_CLOSE_DELAY`, Vorgabe 1 Stunde); Plan und Bericht sagen das.
+- **Seitdem geändert:** 409 `undo_changed` wie bei jedem Plan, auch bei geändertem `app_login` oder geänderter Sitzungsdauer. Steht die Adresse dabei gerade ohne Anmeldung offen, sagt die Meldung genau das und nennt den Weg zum Schließen.
+
+### Wann die Anmeldung „greift“
+
+Beides muss stimmen, beim ersten Mal vor dem Öffnen und noch einmal danach:
+
+**1. In der geladenen Konfiguration, auf jedem Weg zur Route** (`caddyApi('/config/')`). Zur Adresse und zu jedem ihrer Aliasnamen werden alle Einträge aller Server gesucht. Auf jedem Weg, der beim Ziel ankommt, steht **vor** dem Ziel die Rückfrage an `/route-auth/verify` mit genau diesem Namen, und ihre Antwort lässt nur bei 2xx weiter. Ohne Anmeldung erreichbar ist einzig `/route-auth/*`, und das führt nur zu GateControl. Unbekannte Bausteine vor der Rückfrage zählen als „greift nicht“; erlaubt sind nur Protokoll und Bot-Schutz. Bei Aliasnamen, die nur weiterleiten, genügt die Weiterleitung auf den Hauptnamen.
+
+**2. Durch einen echten Aufruf.** GateControl ruft die Adresse auf dem eigenen Webserver auf, ohne Sitzung, mit richtigem Namen und geprüftem Zertifikat, und folgt keiner Weiterleitung:
+
+| Aufruf über | solange zu | wenn offen |
+|---|---|---|
+| die eigene VPN-Adresse (zählt als „im VPN“) | zur Anmeldung geschickt | zur Anmeldung geschickt |
+| `127.0.0.1` (zählt wie „von außen“) | abgewiesen | zur Anmeldung geschickt |
+
+„Zur Anmeldung geschickt“ ist genau 302 nach `/route-auth/login?route=<Name>`. Geprüft wird je Name (Hauptname, mitbediente Aliasnamen) die Startseite, ein tiefer Pfad und eine andere Methode (`POST`). Jede andere Antwort, auch keine, ist ein Nein. Vom Inhalt der Antwort wird nichts gespeichert.
+
+**Zusätzlich** steht in der Datenbank genau die Anmeldung, die der Plan nennt, und die Route ist die einzige eingeschaltete mit diesem Namen: `/route-auth/verify` sucht sie über den Namen.
+
+Einen Aufruf wirklich von außen kann der Server nicht machen; das sagt der Bericht. „Bestätigt“ heißt: Zertifikat gültig, Port antwortet, ohne Anmeldung kommt niemand hinein. Ob der Code im Postfach ankommt, prüft er nicht und rät zu einem Versuch.
+
+### Was wo steht
+
+- Die E-Mail-Adresse steht im Plan (jeder Administrator sieht ihn) und in der Anmeldung selbst. Im Protokoll steht sie gekürzt wie bei `maskEmail`, in Mitteilungen und bei der KI gar nicht.
+- `steps[].link` wie bisher nach der Bestätigung. `steps[].publishes`: die Adresse, die der Schritt öffnet, sonst `null`; „Bist du es?“ nennt sie.
+- `existing` der Karte: `null` oder `{ keeps }`, ob die schon vorhandene Anmeldung bleibt. Bei einem falschen Zugriff steht `access`, bei der E-Mail-Adresse `email` als `field`.
+- „Erneut prüfen“ öffnet nie etwas. Es wiederholt nur die Prüfung einer offenen Adresse; greift die Anmeldung dabei nicht mehr, wird geschlossen und der Plan steht auf `needs_attention`.
+- „Als neuen Plan vorlegen“ prüft alles neu.
+
+### Tests, die es geben muss
+
+1. Beide Aktionen von der Karte bis zur Rücknahme.
+2. Zu jedem Punkt des Ablaufs: Fehler, Not-Aus, Bereich aus und Absturz genau dort. Danach ist `external_enabled = 0` oder die Anmeldung greift.
+3. Erfundene Webserver-Konfigurationen, die nicht durchgehen dürfen: zweiter Weg ohne Rückfrage, Rückfrage hinter dem Ziel, anderer Name in der Rückfrage, Aliasname ohne sie, Antwort ohne Umleitung, L4-Eintrag auf demselben Namen, eine zweite Route mit demselben Namen.
+4. Jemand entfernt oder ändert die Anmeldung zwischen Prüfung und Öffnen.
+5. Untergeschobene Werte: E-Mail und Domain von der KI statt vom Menschen, Zeilenumbrüche in der Adresse, `login` in der Karte bei ausgeschaltetem Bereich.
+6. Der Server antwortet weiter (keine Pause über 100 ms).

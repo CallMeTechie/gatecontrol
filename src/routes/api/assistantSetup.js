@@ -37,7 +37,7 @@ function fail(req, res, e) {
   if (e.code === 'not_ready') {
     // a sentence of the plugin's package, else GateControl's own
     const message = own ? text.render(own, l) : say(`assistant.plan.err.${extra.reason}`, params);
-    return res.status(422).json({ ok: false, code: e.code, ...extra, error: message.text, message, holds: say('assistant.setup.holds').text, helps: say(`assistant.setup.help.${extra.reason.startsWith('host_') ? extra.reason : (/^remote_|^plugin$/.test(extra.reason) ? 'remote' : 'service')}`, params).text });
+    return res.status(422).json({ ok: false, code: e.code, ...extra, error: message.text, message, holds: say('assistant.setup.holds').text, helps: say(`assistant.setup.help.${extra.reason.startsWith('host_') || ['publish_dns', 'publish_mail', 'publish_none'].includes(extra.reason) ? extra.reason : /^publish_|^route_|^already$/.test(extra.reason) ? 'publish_hand' : (/^remote_|^plugin$/.test(extra.reason) ? 'remote' : 'service')}`, params).text });
   }
   return res.status(STATUS[e.code]).json({ ok: false, code: e.code, ...extra, error: req.t(e.code === 'field' ? `assistant.setup.field.${extra.reason}` : `assistant.setup.api.${e.code}`) });
 }

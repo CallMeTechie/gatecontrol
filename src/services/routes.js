@@ -8,6 +8,7 @@ const { syncToCaddy, buildCaddyConfig, caddyApi, getAclPeers, setAclPeers } = re
 const { restoreRouteRow, reinsertRouteRow } = require('./routesRollback');
 const { validateIfProvided, validateBrandingFields, validateBotBlockerConfig, resolveHstsFields, hasHstsInput, hstsDefaultToFields, parseHstsDefault, resolveSecurityFields, resolveWafFields, hasWafInput, wafModeChanged, parseWafDefault, wafDefaultToFields, resolveBackendFingerprint, normalizeLabel, onDemandFlag, validateIpFilter, validateL4ConnRate, validateCustomHeaders } = require('./routesValidation');
 const { withCaddySync } = require('./routesSync');
+const routeHold = require('./routeHold');
 const activity = require('./activity');
 const logger = require('../utils/logger');
 const dns = require('./dns');
@@ -724,6 +725,7 @@ async function update(id, data, opts = {}) {
   const db = getDb();
   const route = db.prepare('SELECT * FROM routes WHERE id = ?').get(id);
   if (!route) throw new Error('Route not found');
+  routeHold.assertFree(route.id);
 
   const clear = new Set(Array.isArray(opts.clear) ? opts.clear : []);
   for (const f of clear) {
@@ -1292,6 +1294,7 @@ async function remove(id) {
   const db = getDb();
   const route = db.prepare('SELECT * FROM routes WHERE id = ?').get(id);
   if (!route) throw new Error('Route not found');
+  routeHold.assertFree(route.id);
 
   // Snapshot the access rules before deleting so a sync-failure rollback can
   // restore them. Without this, a rolled-back delete brings the route row back
@@ -1370,6 +1373,7 @@ async function setEnabled(id, on) {
   const route = db.prepare('SELECT * FROM routes WHERE id = ?').get(id);
   if (!route) throw new Error('Route not found');
 
+  routeHold.assertFree(route.id);
   const newState = on ? 1 : 0;
   if ((route.enabled ? 1 : 0) === newState) return getById(id);
   db.prepare("UPDATE routes SET enabled = ?, updated_at = datetime('now') WHERE id = ?").run(newState, id);
@@ -1428,6 +1432,7 @@ async function batch(action, ids) {
     throw new Error(`Routes not found: ${missing.join(', ')}`);
   }
 
+  routeHold.assertFree(existing.map((r) => r.id));
   const domains = existing.map(r => r.domain);
   // Full-row snapshots so we can restore every column (not just enabled)
   // if syncToCaddy throws. A partial rollback would leave security flags
@@ -1628,8 +1633,16 @@ function planBulkUpdate(input) {
 async function bulkUpdate(input) {
   const { ids, set, plans } = planBulkUpdate(input);
   const db = getDb();
+  routeHold.assertFree(plans.map((p) => p.row.id));
   const todo = plans.filter((p) => p.changed);
-  if (todo.length === 0) return { updated: ids, changed: 0 };
+  if (todo.length === 0) {
+    // Who may reach a route: stored like that already, but the web server may run something else (a reload that did not
+    // happen). Asked for by hand it has to get there, or be said.
+    if ((set.external_enabled !== undefined || set.enabled !== undefined) && (await require('./caddyConfig').syncToCaddy()) === false) {
+      throw new Error('Caddy did not take the configuration');
+    }
+    return { updated: ids, changed: 0 };
+  }
 
   const setSql = BULK_COLUMNS.map((c) => `${c} = ?`).join(', ');
   const stmt = db.prepare(`UPDATE routes SET ${setSql}, updated_at = datetime('now') WHERE id = ?`);

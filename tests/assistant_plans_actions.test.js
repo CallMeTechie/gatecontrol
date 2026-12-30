@@ -26,9 +26,9 @@ describe('the directory', () => {
     const f = () => {};
     const ok = { id: 'x', area: 'dns', risk: 'low', reversible: 'yes', resolve: f, prepare: f, read: f, apply: f, reached: f, verify: f, undo: f };
     assert.equal(define([ok]).size, 1);
-    for (const bad of [{ risk: 'high' }, { area: 'vpn' }, { reversible: 'maybe' }, { verify: undefined }, { undo: undefined }, { reversible: 'no' }]) assert.throws(() => define([{ ...ok, ...bad }]), /action x/);
+    for (const bad of [{ risk: 'high' }, { area: 'vpn' }, { reversible: 'maybe' }, { verify: undefined }, { undo: undefined }, { reversible: 'no' }, { needs: ['vpn'] }]) assert.throws(() => define([{ ...ok, ...bad }]), /action x/);
     assert.throws(() => define([ok, ok]), /twice/);
-    assert.equal(ACTIONS.size, 13);
+    assert.equal(ACTIONS.size, 15);
     assert.throws(() => define([{ ...ok, confirm: 'sometimes' }]), /action x/);
   });
   it('the tools of the model still only read', () => {

@@ -375,7 +375,7 @@
       el('span', { class: 'rt-arrow', 'aria-hidden': 'true' }, [icon('arrow', 14)]),
       el('span', { class: 'rt-to', text: line.to }),
       name ? el('span', { class: 'rt-line-name od-name', text: name.value }) : null,
-      notes.map((n) => el('span', { class: 'rt-note' + (n.id === 'rdp' ? ' rt-note-purple' : n.id === 'udp_gateway' ? ' rt-note-amber' : n.id === 'con10er' ? ' rt-note-teal rt-note-con10er' : ''), text: noteText(n), title: n.id === 'udp_gateway' ? t('zones.note_udp_gateway_hint') : n.id === 'con10er' ? t('zones.note_con10er_hint') : null })),
+      notes.map((n) => el('span', { class: 'rt-note' + (n.id === 'rdp' ? ' rt-note-purple' : n.id === 'udp_gateway' || n.id === 'closing' ? ' rt-note-amber' : n.id === 'con10er' ? ' rt-note-teal rt-note-con10er' : ''), text: noteText(n), title: n.id === 'closing' ? t('zones.note_closing_hint') : n.id === 'udp_gateway' ? t('zones.note_udp_gateway_hint') : n.id === 'con10er' ? t('zones.note_con10er_hint') : null })),
       e.enabled ? null : el('span', { class: 'rt-note rt-note-off', text: t('zones.note_off') }),
       // Body limit / mTLS tags (secopt-ui.js) and the certificate problem tag
       // (tls-ui.js, opens the certificate detail).

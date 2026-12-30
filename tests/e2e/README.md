@@ -358,6 +358,9 @@ KI-Assistenten: `app-setup.js` startet die App mit einem erfundenen Anbieter, ei
 Gateway, das auf Wunsch Ports beantwortet, und einem Webserver, der jede
 Konfiguration annimmt.
 
+`49-assistant-publish.js` (`assistantpublish`) ebenso: eine Webadresse mit Anmeldung ins Internet. Der Webserver darin
+(`tests/helpers/webServer.js`) antwortet nach der Konfiguration, die GateControl wirklich erzeugt.
+
 `48-terminal-copy.js` (`terminalcopy`) braucht keine App: `term-app.js` liefert die echte
 Terminal-Seite mit ihrer CSP und spricht `gc-term.v1`; `term-fullscreen.js` ist ein
 Vollbildprogramm, das die Maus auswertet und ständig neu zeichnet – in einem Pseudoterminal

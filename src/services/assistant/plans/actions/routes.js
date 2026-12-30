@@ -103,3 +103,4 @@ module.exports = [
   action('route_on', true, 'Route (Weiterleitung) einschalten. route: Domain, kind: web oder tcp, nur wenn es zu einer Domain beides gibt'),
   action('route_off', false, 'Route ausschalten. route, kind wie bei route_on'),
 ];
+Object.assign(module.exports, { read, row, carriesUs });

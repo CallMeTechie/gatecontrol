@@ -22,6 +22,7 @@ function log(type, message, details, { source = 'assistant', severity = 'info', 
 
 const SENTENCE = {
   assistant_plan_waiting: (n, r) => `AI assistant: a plan with ${n} step${n === 1 ? '' : 's'} (risk ${r}) waits for approval`,
+  assistant_plan_closed: () => 'AI assistant: a web address that was still open is closed for sure now',
   assistant_plan_human: () => 'AI assistant: a plan still waits for the step at the computer',
   assistant_plan_done: (n) => `AI assistant: a plan with ${n} step${n === 1 ? '' : 's'} is finished`,
   assistant_plan_failed: () => 'AI assistant: a plan was not finished',
@@ -31,6 +32,9 @@ function notice(type, plan) {
   const steps = store.steps(plan.id);
   log(type, SENTENCE[type](steps.length, highest(steps)), { planId: plan.id, steps: steps.length, risk: highest(steps) }, { severity: type === 'assistant_plan_attention' ? 'error' : (type === 'assistant_plan_failed' ? 'warning' : 'info') });
 }
+
+/** The place of a step as the log keeps it: an e-mail address only masked. */
+const target = (params) => (params && params.email ? { ...params, email: require('../../routeAuth').maskEmail(params.email) } : params);
 
 /** Somebody decided: the question disappears from every phone. */
 function withdraw(id) {
@@ -48,4 +52,4 @@ function planOfNotice(notificationId) {
   return store.isId(id) ? id : null;
 }
 
-module.exports = { REJECT, highest, keyOf, log, notice, withdraw, planOfNotice };
+module.exports = { REJECT, highest, keyOf, log, notice, target, withdraw, planOfNotice };

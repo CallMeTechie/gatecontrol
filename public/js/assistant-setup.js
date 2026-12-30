@@ -31,10 +31,13 @@
   const value = (text) => el('bdi', { class: 'apl-v', text: String(text || '') });
   const sm = (text) => el('p', { class: 'apl-sm', text });
 
+  /** The card for a web address that is there already: its name and where the code goes, nothing else. */
+  const opening = (u) => u.setup.template === 'web_publish';
+
   function take(u, setup) {
     u.setup = setup;
     if (!u.form || !u.edit) u.form = Object.assign({}, setup.values);
-    if (!setup.values.domain || !setup.values.address) u.place = true; // nothing known to show: fields at once
+    if (!setup.values.domain || (!opening(u) && !setup.values.address)) u.place = true; // nothing known to show: fields at once
   }
   async function need(id) {
     const u = entry(id);
@@ -54,7 +57,7 @@
     redraw(u.id);
     say(t('assistant.ui.setup.working'));
     const f = u.form;
-    const r = await call('POST', path(u.id) + '/plan', { values: { domain: f.domain, address: f.address, port: f.port, access: 'vpn', name: f.name || '', account: f.account || 'new', user: f.account === 'existing' ? f.user || '' : '', open: f.open === 'yes' ? 'yes' : '' } });
+    const r = await call('POST', path(u.id) + '/plan', { values: { domain: f.domain, address: f.address, port: f.port, access: f.access || 'vpn', email: opening(u) || f.access === 'login' ? f.email || '' : '', name: f.name || '', account: f.account || 'new', user: f.account === 'existing' ? f.user || '' : '', open: f.open === 'yes' ? 'yes' : '' } });
     u.busy = null;
     if (r.ok && r.setup) {
       u.edit = false;
@@ -130,12 +133,12 @@
     const s = u.setup;
     if (u.place) {
       return [field(u, m, 'domain', t('assistant.ui.setup.domain'), null, { inputmode: 'url', maxLength: 253, placeholder: 'app.example.com' }),
-        field(u, m, 'address', t('assistant.ui.setup.address_label'), null, { inputmode: 'decimal', maxLength: 15 })];
+        opening(u) ? null : field(u, m, 'address', t('assistant.ui.setup.address_label'), null, { inputmode: 'decimal', maxLength: 15 })];
     }
     const row = (key, nodes) => el('div', {}, [el('dt', { text: t(key) }), el('dd', {}, nodes)]);
-    return [el('dl', { class: 'apl-vn' }, [row('assistant.ui.setup.domain', [value(u.form.domain)]), row('assistant.ui.setup.address', [value(u.form.address)]),
+    return [el('dl', { class: 'apl-vn' }, [row('assistant.ui.setup.domain', [value(u.form.domain)]), opening(u) ? null : row('assistant.ui.setup.address', [value(u.form.address)]),
       s.place ? row('assistant.ui.setup.gateway', [value(s.place.gateway), ' ' + t('assistant.ui.setup.belongs') + ' ', value(s.place.zone)]) : null]),
-    button(u, 'place', t('assistant.ui.setup.change'), 'asp-link asu-l', () => { u.place = true; redraw(u.id, 'domain'); })];
+    button(u, 'place', t(opening(u) ? 'assistant.ui.setup.edit_domain' : 'assistant.ui.setup.change'), 'asp-link asu-l', () => { u.place = true; redraw(u.id, 'domain'); })];
   }
   function portNodes(u, m) {
     const out = field(u, m, 'port', t('assistant.ui.setup.port'), t('assistant.ui.setup.port_hint'), { inputmode: 'numeric', maxLength: 5 });
@@ -147,22 +150,41 @@
     out.append(button(u, 'look', t('assistant.ui.setup.look'), 'asp-link asu-l', () => look(u)));
     return out;
   }
+  /** One of a few, each with what it means. then: what gets the focus after the choice. */
+  function choices(u, m, name, legend, list, now, then) {
+    const group = 'asu-' + name + '-' + m.n;
+    return el('fieldset', { class: 'asu-f asu-set' }, [el('legend', { text: legend })].concat(list.map(([id, title, hint]) => {
+      const input = el('input', { type: 'radio', name: group, id: group + id, value: id, 'data-k': name + '-' + id });
+      input.checked = now === id;
+      if (u.busy) input.disabled = true;
+      input.addEventListener('change', () => then(id));
+      return el('label', { class: 'asu-opt', for: group + id }, [input, el('span', {}, [el('b', { text: title }), el('span', { class: 'apl-sm', text: hint })])]);
+    })));
+  }
+  const mailNode = (u, m) => field(u, m, 'email', t('assistant.ui.setup.email'), t('assistant.ui.setup.email_hint'), { type: 'email', inputmode: 'email', maxLength: 254 });
+  /** Who may open it: from the internet only when a login can stand in front, else why not. */
+  function accessNodes(u, m) {
+    const s = u.setup;
+    const f = u.form;
+    const can = (s.access || []).some((x) => x.id === 'login');
+    if (!can) f.access = 'vpn';
+    const vpn = ['vpn', t('assistant.ui.setup.access_vpn'), t('assistant.ui.setup.access_vpn_hint')];
+    if (!can) return [el('div', { class: 'asu-f' }, [el('b', { text: t('assistant.ui.setup.access') }), el('p', { class: 'asu-one' }, [el('b', { text: vpn[1] }), el('span', { class: 'apl-sm', text: vpn[2] })]), s.loginOff ? el('p', { class: 'apl-sm', 'data-login-off': s.loginOff.code, text: s.loginOff.text }) : null])];
+    return [choices(u, m, 'access', t('assistant.ui.setup.access'), [vpn, ['login', t('assistant.ui.setup.access_login'), t('assistant.ui.setup.access_login_hint')]], f.access || 'vpn', (id) => {
+      f.access = id;
+      if (u.wrong && ['email', 'access'].includes(u.wrong.field)) u.wrong = null;
+      redraw(u.id, id === 'login' ? 'email' : 'access-vpn');
+    }), f.access === 'login' ? mailNode(u, m) : null];
+  }
   /** The account the remote access uses at the computer: only when it is a step of the plan. */
   function accountNodes(u, m) {
     const f = u.form;
     const name = 'asu-acc-' + m.n;
-    const choice = (id, title, hint) => {
-      const input = el('input', { type: 'radio', name, id: name + id, value: id, 'data-k': 'account-' + id });
-      input.checked = (f.account || 'new') === id;
-      if (u.busy) input.disabled = true;
-      input.addEventListener('change', () => { f.account = id; if (u.wrong && u.wrong.field === 'user') u.wrong = null; redraw(u.id, id === 'existing' ? 'user' : 'account-new'); });
-      return el('label', { class: 'asu-opt', for: name + id }, [input, el('span', {}, [el('b', { text: title }), el('span', { class: 'apl-sm', text: hint })])]);
-    };
     const open = el('input', { type: 'checkbox', id: name + 'open', 'data-k': 'open' });
     open.checked = f.open === 'yes';
     if (u.busy) open.disabled = true;
     open.addEventListener('change', () => { f.open = open.checked ? 'yes' : ''; });
-    return [el('fieldset', { class: 'asu-f asu-set' }, [el('legend', { text: t('assistant.ui.setup.account') }), choice('new', t('assistant.ui.setup.account_new'), t('assistant.ui.setup.account_new_hint')), choice('existing', t('assistant.ui.setup.account_old'), t('assistant.ui.setup.account_old_hint'))]),
+    return [choices(u, m, 'account', t('assistant.ui.setup.account'), [['new', t('assistant.ui.setup.account_new'), t('assistant.ui.setup.account_new_hint')], ['existing', t('assistant.ui.setup.account_old'), t('assistant.ui.setup.account_old_hint')]], f.account || 'new', (id) => { f.account = id; if (u.wrong && u.wrong.field === 'user') u.wrong = null; redraw(u.id, id === 'existing' ? 'user' : 'account-new'); }),
       f.account === 'existing' ? field(u, m, 'user', t('assistant.ui.setup.user'), null, { maxLength: 32 }) : null,
       el('label', { class: 'asu-opt', for: name + 'open' }, [open, el('span', {}, [el('b', { text: t('assistant.ui.setup.open') }), el('span', { class: 'apl-sm', text: t('assistant.ui.setup.open_hint') })])])];
   }
@@ -179,6 +201,8 @@
     host_zone_peer: () => [link('assistant.ui.setup.to_domains', '/routes')],
     host_unverified: () => [link('assistant.ui.setup.to_domains', '/routes')],
     host_limit: () => [link('assistant.ui.setup.to_domains', '/routes')],
+    publish_none: (u) => [edit(u, 'assistant.ui.setup.edit_domain', 'domain'), link('assistant.ui.setup.to_domains', '/routes')],
+    ...Object.fromEntries(['publish_dns', 'publish_acl', 'publish_basic', 'publish_share', 'publish_kind', 'publish_off', 'publish_plain', 'route_two', 'already'].map((k) => [k, () => [link('assistant.ui.setup.to_domains', '/routes')]])),
   };
   function wrongNode(u) {
     const w = u.wrong;
@@ -200,14 +224,16 @@
   }
   function formNode(u, m) {
     const s = u.setup;
+    const f = u.form;
+    const title = t(opening(u) ? 'assistant.ui.setup.title_publish' : 'assistant.ui.setup.title');
     if (!m.armed) m.armed = Date.now(); // from the moment it can be seen, however long the server took
-    return el('section', { class: 'apl asu', 'data-setup': u.id, 'data-state': u.edit ? 'edit' : 'open', 'aria-busy': u.busy ? 'true' : null, 'aria-label': t('assistant.ui.setup.title'), tabindex: '-1' }, [
-      el('div', { class: 'apl-head' }, [el('b', { text: t('assistant.ui.setup.title') }), P.chip(t(u.edit ? 'assistant.ui.setup.state_edit' : 'assistant.ui.setup.state_open'), 'warn')]),
+    return el('section', { class: 'apl asu', 'data-setup': u.id, 'data-state': u.edit ? 'edit' : 'open', 'aria-busy': u.busy ? 'true' : null, 'aria-label': title, tabindex: '-1' }, [
+      el('div', { class: 'apl-head' }, [el('b', { text: title }), P.chip(t(u.edit ? 'assistant.ui.setup.state_edit' : 'assistant.ui.setup.state_open'), 'warn')]),
       el('div', { class: 'apl-foot asu-b' }, [
         s.blocked ? el('p', { class: 'apl-warn', 'data-code': s.blocked.code, text: s.blocked.text }) : null,
-        ...placeNodes(u, m), portNodes(u, m),
-        el('div', { class: 'asu-f' }, [el('b', { text: t('assistant.ui.setup.access') }), el('p', { class: 'asu-one' }, [el('b', { text: t('assistant.ui.setup.access_vpn') }), el('span', { class: 'apl-sm', text: t('assistant.ui.setup.access_vpn_hint') })]),
-          (s.later || []).includes('login') ? sm(t('assistant.ui.setup.access_later')) : null]),
+        ...placeNodes(u, m),
+        ...(opening(u) ? [s.existing && s.existing.keeps && f.domain === s.values.domain ? el('p', { class: 'apl-sm', 'data-keeps': '1', text: t('assistant.ui.setup.keeps') }) : mailNode(u, m), s.loginOff ? el('p', { class: 'apl-note', 'data-login-off': s.loginOff.code, text: s.loginOff.text }) : null]
+          : [portNodes(u, m), ...accessNodes(u, m)]),
         s.remote && s.remote.state === 'ready' ? field(u, m, 'name', t('assistant.ui.setup.name'), t('assistant.ui.setup.name_hint'), { maxLength: 60 }) : null,
         ...(s.remote && s.remote.state === 'step' ? [field(u, m, 'name', t('assistant.ui.setup.name_step'), null, { maxLength: 60 })].concat(accountNodes(u, m)) : []),
         s.remote ? el('p', { class: ['ready', 'step'].includes(s.remote.state) ? 'apl-sm' : 'apl-note', 'data-remote': s.remote.state, text: s.remote.text + (['ready', 'step'].includes(s.remote.state) ? '' : ' ' + t('assistant.ui.setup.remote_anyway')) }) : null,
@@ -222,7 +248,7 @@
     const s = u.setup;
     const p = s.planId && P.get(s.planId);
     // it was a step of this plan, or could be one of the next
-    if (!s.remote || s.remote.state === 'step' || !p || (p.steps || []).some((x) => x.du) || p.state === 'running' || !(p.steps || []).some((x) => x.action === 'host_create' && x.state === 'ok')) return null;
+    if (!s.remote || s.remote.state === 'step' || !p || (p.steps || []).some((x) => x.du) || p.state === 'running' || !(p.steps || []).some((x) => ['host_create', 'host_create_login'].includes(x.action) && x.state === 'ok')) return null;
     const ready = s.remote.state === 'ready';
     const href = K.pluginHref(s.remote.href) || (s.remote.state === 'area_off' ? '/settings/ki-assistent' : null);
     const name = s.values.name;

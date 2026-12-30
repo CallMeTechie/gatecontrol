@@ -263,12 +263,14 @@
     }
     const n = u.plan.steps.length;
     return identify({
-      text: what === 'human' ? t('assistant.ui.confirm.human') : what === 'undo' ? t('assistant.ui.confirm.undo') : (body.upTo < n ? t('assistant.ui.confirm.part', { n: body.upTo, all: n }) : tn('assistant.ui.confirm.plan', n)) + (what === 'approve' && always(u.plan) ? ' ' + t('assistant.ui.plan.confirm_always') : ''),
+      text: what === 'human' ? t('assistant.ui.confirm.human') : what === 'undo' ? t('assistant.ui.confirm.undo') : (body.upTo < n ? t('assistant.ui.confirm.part', { n: body.upTo, all: n }) : tn('assistant.ui.confirm.plan', n)) + (what === 'approve' ? opens(u.plan, body.upTo) || (always(u.plan) ? ' ' + t('assistant.ui.plan.confirm_always') : '') : ''),
       ok: t(what === 'human' ? 'assistant.ui.confirm.ok_human' : what === 'undo' ? 'assistant.ui.confirm.ok_undo' : 'assistant.ui.confirm.ok_plan'),
       begin: () => post('confirm', { digest: body.digest, for: what }),
       run: (confirmation) => post(what, Object.assign({}, body, { confirmation })),
     });
   }
+  /** Which addresses can be reached from the internet after this approval. */
+  const opens = (p, upTo) => (p.steps || []).filter((s) => s.publishes && s.n <= upTo && s.state === 'waiting').map((s) => ' ' + t('assistant.ui.confirm.publish', { domain: s.publishes })).join('');
   async function send(u, what, body, opts) {
     if (u.busy) return;
     u.busy = what;

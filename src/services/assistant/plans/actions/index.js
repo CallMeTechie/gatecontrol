@@ -16,6 +16,11 @@
 //   notes: apply() notes what it makes at once (env.note) — without a note it has made nothing. An action that waits before it writes calls
 //   env.still() right before: may it still, is the place as in the plan? It throws, nothing is written then
 //
+//   held(params, applied): is its place being worked on right now? closeAgain, print: see closing.js
+//   exposed(params, applied): the address that stands open right now without anything in front, null when none
+//   publishes(params): the address it opens to the internet, named by the confirmation
+//   needs: further areas that must be on as well
+//
 //   waits: the step needs the person at another computer (actions/plugin.js: human, look, live, used, shut)
 //
 //   env: { hosts, now, planId, n, label } — label: "KI-Assistent, freigegeben von …" for the entries of the services
@@ -32,6 +37,7 @@ function define(list) {
     if (!AREAS.includes(a.area) || !['low', 'medium'].includes(a.risk) || !REVERSIBLE.includes(a.reversible)) throw new Error(`action ${a.id}: incomplete entry`);
     for (const f of FUNCTIONS) if (typeof a[f] !== 'function') throw new Error(`action ${a.id}: ${f} is missing`);
     if ((a.reversible === 'yes' || a.reversible === 'until') !== (typeof a.undo === 'function')) throw new Error(`action ${a.id}: undo`);
+    if (a.needs !== undefined && !(Array.isArray(a.needs) && a.needs.every((x) => AREAS.includes(x)))) throw new Error(`action ${a.id}: needs`);
     if (a.confirm !== undefined && a.confirm !== 'always') throw new Error(`action ${a.id}: confirm`);
     if (map.has(a.id)) throw new Error(`action ${a.id}: twice`);
     map.set(a.id, Object.freeze(a));
@@ -39,7 +45,7 @@ function define(list) {
   return map;
 }
 
-const ACTIONS = define([...require('./checks'), ...require('./backups'), ...require('./problems'), ...require('./names'), ...require('./dns'), ...require('./routes'), ...require('./certificates'), ...require('./zigbee'), ...require('./webhosts')]);
+const ACTIONS = define([...require('./checks'), ...require('./backups'), ...require('./problems'), ...require('./names'), ...require('./dns'), ...require('./routes'), ...require('./certificates'), ...require('./zigbee'), ...require('./webhosts'), ...require('./publish')]);
 
 const plugin = require('./plugin');
 const get = (id) => (typeof id === 'string' ? ACTIONS.get(id) || plugin.get(id) : null);

@@ -64,7 +64,7 @@ function settle(plan, step, state, { result = null, code = null } = {}) {
   else if (['failed', 'rolled_back', 'attention'].includes(state)) store.count(step.action, 'failed', plan.trigger);
   if (['ok', 'failed', 'rolled_back', 'attention'].includes(state)) {
     notices.log('assistant_plan_step', `AI assistant, approved by ${plan.decided_name}: step ${step.n} (${step.action}) ${state === 'ok' ? (result && result.open ? 'done, not confirmed yet' : 'done and checked') : state.replace('_', ' ')}${code ? ` (${code})` : ''}`,
-      { planId: plan.id, planStep: step.n, action: step.action, target: step.params, outcome: state, code, approvedBy: plan.decided_name }, { severity: state === 'ok' ? 'info' : 'warning' });
+      { planId: plan.id, planStep: step.n, action: step.action, target: notices.target(step.params), outcome: state, code, approvedBy: plan.decided_name }, { severity: state === 'ok' ? 'info' : 'warning' });
   }
 }
 
@@ -84,6 +84,8 @@ function told(id, state, code, { asked = false } = {}) {
   if (state === 'needs_attention') notices.notice('assistant_plan_attention', plan);
   else if (state === 'done') { if (code !== 'undone' && Date.now() - plan.started_at > QUIET_MS) notices.notice('assistant_plan_done', plan); } else if (code !== 'undone') notices.notice('assistant_plan_failed', plan);
 }
+
+const closing = () => require('./closing');
 
 /** One step. → 'ok' | 'failed' | 'attention' | 'changed' | 'gone' (the plan is not ours any more) | 'stop' („Anhalten“ before it wrote) | 'parked' (waits for the person) | why it must not go on */
 async function runStep(plan, step) {
@@ -113,10 +115,14 @@ async function runStep(plan, step) {
   if (action.waits) { park(plan, step); return 'parked'; }
   let made = null;
   // for an action that waits before it writes: everything once more, in one go with the write. Halted: nothing was written
-  env.still = () => {
+  // may(): only whether it still may, for one that has written already and goes on
+  env.may = () => {
     const p = alive(plan.id, 'apply');
     const stopped = !p ? 'gone' : (p.stop_requested ? 'stop' : gate(p, step, { counted: true }));
     if (stopped) throw Object.assign(new PlanError('interrupted'), { halted: stopped });
+  };
+  env.still = () => {
+    env.may();
     if (!store.same(read(action, step.params), step.stand)) throw new PlanError('changed');
   };
   env.note = (x) => { made = x; store.setStep(plan.id, step.n, { applied: x }); };
@@ -138,6 +144,8 @@ async function runStep(plan, step) {
 
 /** A step did not work: what holds now, and back to what held before. */
 async function takeBack(plan, step, { action, error, as, env, applied, was, left }) {
+  // the action itself cannot say what holds: a person has to look, nothing more is touched
+  if (error.unsure) { store.setStep(plan.id, step.n, { left: null }); settle(plan, step, 'attention', { result: errText(error), code: error.code }); closing().watch(plan.id, step.n, { undo: false }); return 'attention'; }
   const now = markOf(action, step.params);
   const place = read(action, step.params);
   const since = store.steps(plan.id).find((s) => s.n === step.n).counted_at;
@@ -366,13 +374,13 @@ async function undoStep(plan, step, who, phaseAlive) {
     try { await actor.run({ approvedBy: who, planId: plan.id, planStep: step.n }, () => action.undo(step.params, step.stand, step.applied || {}, env)); } catch (e) { error = noted(e, step); }
     if (!phaseAlive()) return 'gone';
     // only what holds counts, whatever the service said
-    if (store.same(markOf(action, step.params, step.applied), step.was)) error = null; else error = error || new PlanError('no_effect');
+    if (!(error && error.unsure) && store.same(markOf(action, step.params, step.applied), step.was)) error = null; else error = error || new PlanError('no_effect');
   }
-  if (error) { settle(plan, step, 'attention', { result: errText(error), code: error.code }); return 'attention'; }
+  if (error) { settle(plan, step, 'attention', { result: errText(error), code: error.code }); if (error.unsure) closing().watch(plan.id, step.n, { undo: true }); return 'attention'; }
   store.setStep(plan.id, step.n, { left: null });
   store.count(step.action, 'undone', plan.trigger);
   settle(plan, step, 'undone', { result: action.undone ? action.undone(step.params) : text.make('assistant.plan.ok.undone') });
-  notices.log('assistant_plan_undone', `AI assistant, asked for by ${who}: step ${step.n} (${step.action}) taken back`, { planId: plan.id, planStep: step.n, action: step.action, target: step.params, approvedBy: who });
+  notices.log('assistant_plan_undone', `AI assistant, asked for by ${who}: step ${step.n} (${step.action}) taken back`, { planId: plan.id, planStep: step.n, action: step.action, target: notices.target(step.params), approvedBy: who });
   return 'undone';
 }
 
@@ -433,7 +441,17 @@ function settleInterrupted(plan) {
   end(plan.id, unsure ? 'needs_attention' : 'interrupted', unsure ? 'attention' : 'interrupted', { keepRest: !unsure });
 }
 
+/** A finished step turned out not to hold and was closed by its action: it is a person's now. */
+function broken(id, step, err) {
+  const plan = store.plan(id);
+  store.move(id, plan.state, 'needs_attention', { result_code: 'attention' });
+  store.setStep(id, step.n, { left: null });
+  settle(plan, step, 'attention', { result: errText(err), code: err.code });
+  told(id, 'needs_attention', 'attention');
+  if (err.unsure) closing().watch(id, step.n, { undo: false });
+}
+
 /** „Hier beenden“. → false when the plan does not wait any more */
 const finish = (id) => (someDone(id) ? leave(id, 'done', 'partly') : leave(id, 'canceled', 'halted'));
 
-module.exports = { finish, WAIT_MS, times, humanStep, leave, lookAt, startWaiting, haltWaiting, run, undo, callOff, canUndo, changedSince, settleInterrupted, settle, usedToday, envOf, errText, QUIET_MS };
+module.exports = { finish, broken, WAIT_MS, times, humanStep, leave, lookAt, startWaiting, haltWaiting, run, undo, callOff, canUndo, changedSince, settleInterrupted, settle, usedToday, envOf, errText, QUIET_MS };
