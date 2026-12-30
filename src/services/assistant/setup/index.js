@@ -200,7 +200,7 @@ function whereOf(values, env) {
 }
 
 const ROOM = ['too_many', 'too_many_all'];
-const AT = { ...Object.fromEntries(['phone_person', 'phone_limit', 'phone_https', 'phone_child_rules'].map((k) => [k, 'person'])), host_net: 'address', host_net_missing: 'address', host_own: 'address' };
+const AT = { ...Object.fromEntries(['phone_person', 'phone_limit', 'phone_https', 'phone_child_rules', 'phone_child_off', 'phone_child_paused'].map((k) => [k, 'person'])), host_net: 'address', host_net_missing: 'address', host_own: 'address' };
 /** An error of the plan as the card says it: what is wrong, what holds, what helps. */
 function told(e) {
   if (e instanceof SetupError) return e;

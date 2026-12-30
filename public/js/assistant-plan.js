@@ -401,7 +401,7 @@
   /** Opens the app on this device. The code of somebody else would replace what is set up here: asked before, never by a mere tap. */
   async function openHere(c) {
     if (!c.owner.self && !(await D.confirm({ title: t('assistant.ui.human.phone_here_title'), message: t('assistant.ui.human.phone_here_text', { name: c.owner.name }), okLabel: t('assistant.ui.human.phone_here_ok'), danger: true }))) return;
-    follow({ href: c.link });
+    clickLink({ href: c.link });
   }
   /**
    * The code of a phone. The own one: on a phone the way without scanning comes first. Somebody else's: to scan, then to send;
@@ -434,7 +434,7 @@
     return el('div', { class: 'apl-cmd', 'data-code': c.kind, 'data-self': self ? '1' : '0' }, nodes);
   }
   /** Follows a link that stands nowhere in the page. */
-  function follow(attrs) {
+  function clickLink(attrs) {
     const a = el('a', attrs);
     document.body.appendChild(a);
     a.click();
@@ -443,7 +443,7 @@
   /** A file out of the memory of this page: it is stored nowhere on the server. */
   function save(file) {
     const url = URL.createObjectURL(new Blob([file.text], { type: 'application/octet-stream' }));
-    follow({ href: url, download: file.name });
+    clickLink({ href: url, download: file.name });
     setTimeout(() => URL.revokeObjectURL(url), 10000);
   }
   function humanNodes(u, s) {

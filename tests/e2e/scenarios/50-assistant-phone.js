@@ -27,6 +27,8 @@ module.exports = (ctx) => {
         return p;
       };
       const page = watch(await context.newPage());
+      let streams = [];
+      page.on('request', (r) => { if (/\/plans\/[^/]+\/events/.test(r.url())) streams.push(r.url()); });
       const world = async (b) => { const r = await (await fetch(B + '/__setup', { method: 'POST', body: JSON.stringify(b || {}) })).json(); if (r.error) throw new Error(r.error); return r; };
       const until = (p, fn, arg, ms = 9000) => p.waitForFunction(fn, arg, { timeout: ms }).then(() => true).catch(() => false);
       const theme = (p, m) => p.evaluate((x) => { localStorage.setItem('gc-theme-mode', x); document.documentElement.setAttribute('data-theme', x); }, m).then(() => p.waitForTimeout(400));
@@ -73,6 +75,14 @@ module.exports = (ctx) => {
         const c = await page.evaluate((f) => { const s = document.querySelector(f + '[data-k="person"]'); return { who: s.selectedOptions[0].textContent, all: [...s.options].map((o) => o.textContent), rights: document.querySelector(f + '[name^="asu-rights"]:checked').value, keys: [...document.querySelectorAll(f + '[data-k]')].map((b) => b.dataset.k).join() }; }, F);
         step('phone: the card knows the person from the question and offers only people who are there', c.who === 'Mia Muster' && c.all.includes('Ben Beispiel (Kind)') && c.rights === 'app' && !/port|place/.test(c.keys), JSON.stringify(c));
         await page.selectOption(F + '[data-k="person"]', { label: 'Ben Beispiel (Kind)' });
+        // times at home that the VPN does not hold
+        await world({ rules: true });
+        await press(page, F + '[data-k="submit"]');
+        const why = await until(page, () => /käme an ihnen vorbei/.test((document.querySelector('[data-wrong="phone_child_off"]') || {}).textContent || ''));
+        step('phone: a child with times at home that do not hold in the VPN: no plan, and what helps', why && /Schalte den DNS-Schutz/.test(await text(page, '[data-wrong]')));
+        await page.locator('[data-wrong]').scrollIntoViewIfNeeded();
+        await both(page, 'phone-1280-child-refused');
+        await world({ rules: false, minute: true });
         const kid = await page.locator(F + '[data-k="rights-vpn"]').isChecked();
         await both(page, 'phone-1280-card-child');
         await press(page, F + '[data-k="submit"]');
@@ -105,9 +115,13 @@ module.exports = (ctx) => {
         step('phone: the phone of somebody else: the code to scan first, then the link to send, the code to type', /^[0-9A-F]{4}(-[0-9A-F]{4}){3}$/.test(code) && order);
         await page.locator(PLAN + '.apl-cmd').scrollIntoViewIfNeeded();
         await both(page, 'phone-1280-code');
+        streams = [];
         await page.reload();
         await planState(page, 'waiting_human');
         step('phone: after loading the page again the code is gone', !(await page.locator('.apl-qr').count()) && !(await page.content()).includes(code) && /schon angezeigt worden/.test(await text(page, PLAN)));
+        // live: without it the page would only see the next state at its next question
+        const live = streams.length > 0;
+        step('phone: the page follows the plan live', live);
         await world({ phone: code });
         const used = await until(page, (q) => /Handy hat den Code benutzt/.test([...document.querySelectorAll(q)].pop().textContent), PLAN.trim());
         await both(page, 'phone-1280-redeemed');
@@ -190,7 +204,7 @@ module.exports = (ctx) => {
         await visible(small, PLAN + '.apl-qr');
         const [file] = await Promise.all([small.waitForEvent('download'), press(small, PLAN + '[data-k="file"]')]);
         const conf = require('node:fs').readFileSync(await file.path(), 'utf8');
-        step('phone: an iPhone: the file for WireGuard, only the VPN', noRights && await inOrder(small, ['.apl-qr', '[data-k="file"]']) && /nur einen weiteren Tunnel/.test(await text(small, PLAN + '.apl-cmd')) && /\.conf$/.test(file.suggestedFilename()) && /^\[Interface\]\nPrivateKey = /.test(conf) && await fits(small));
+        step('phone: an iPhone: the file for WireGuard, only the VPN', noRights && await inOrder(small, ['.apl-qr', '[data-k="file"]']) && /nur einen weiteren Tunnel.*Lösche die Datei danach/.test(await text(small, PLAN + '.apl-cmd')) && /\.conf$/.test(file.suggestedFilename()) && /^\[Interface\]\nPrivateKey = /.test(conf) && await fits(small));
         await small.locator(PLAN + '.apl-cmd').evaluate((n) => n.scrollIntoView({ block: 'start' }));
         await both(small, 'phone-390-iphone');
         await small.context().close();

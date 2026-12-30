@@ -296,9 +296,11 @@ verbunden ist.
 > Der QR-Code für ein iPhone bleibt danach brauchbar, bis du das Gerät sperrst.
 
 **Kinder:** Ist die Person in einer Familiengruppe als Kind eingetragen, sagt der Plan
-das und was im VPN gilt. Hat das Kind zu Hause eigene Zeiten oder Sperren, die im VPN
-nicht gelten würden, legt der Assistent keinen Plan vor. Gib ihm dann zuerst im
-DNS-Schutz für VPN-Geräte dasselbe Profil.
+das und was im VPN gilt. Hat das Kind zu Hause Zeiten oder Sperren, die im VPN nicht
+genauso gelten, legt der Assistent keinen Plan vor. Verbinde dann zuerst im DNS-Schutz
+für VPN-Geräte das Profil des Kindes mit seinem Profil zu Hause.
+
+Unterwegs gelten die Regeln nur, solange das VPN eingeschaltet ist.
 
 **„Rückgängig machen“** sperrt nur dieses eine Handy.
 

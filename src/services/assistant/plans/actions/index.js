@@ -17,6 +17,7 @@
 //   env.still() right before: may it still, is the place as in the plan? It throws, nothing is written then
 //
 //   held(params, applied): is its place being worked on right now? closeAgain, print: see closing.js
+//   byHand(params, applied): why it cannot be taken back any more, and how a person does it
 //   exposed(params, applied): the address that stands open right now without anything in front, null when none
 //   publishes(params): the address it opens to the internet, named by the confirmation
 //   needs: further areas that must be on as well

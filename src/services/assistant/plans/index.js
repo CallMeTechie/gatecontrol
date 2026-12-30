@@ -268,7 +268,8 @@ function checkUndo(id, digest) {
   if (other) {
     const a = actions.get(other.action);
     const domain = a && a.exposed ? a.exposed(other.params, other.applied) : null;
-    throw new PlanApiError('undo_changed', { n: other.n, ...(domain ? { message: text.make('assistant.plan.api.undo_open', { domain }) } : {}) });
+    const message = domain ? text.make('assistant.plan.api.undo_open', { domain }) : (a && a.byHand ? a.byHand(other.params, other.applied) : null);
+    throw new PlanApiError('undo_changed', { n: other.n, ...(message ? { message } : {}) });
   }
   const run = store.running();
   if (run) throw new PlanApiError('other_running', { planId: run.id });
@@ -325,10 +326,13 @@ async function human(id, body, who) {
   try { return await newCode(id, { step, action, actor, may, who }); } finally { mine.busy = false; }
 }
 
+/** Closed at once in the database; taking it out of the running VPN may fail, the action has logged it then. */
+function close(action, step, applied) { const r = action.shut(step.params, applied, 'canceled'); if (r && r.closed) r.closed.catch(() => {}); }
+
 async function newCode(id, { step, action, actor, may, who }) {
   // the code before dies first: there is never more than one for a step
   if (step.applied && step.applied.ticket) {
-    action.shut(step.params, step.applied, 'canceled');
+    close(action, step, step.applied);
     store.setStep(id, step.n, { applied: { ...step.applied, over: true } });
   }
   let r;
@@ -339,7 +343,7 @@ async function newCode(id, { step, action, actor, may, who }) {
   }
   // the code belongs to the step or to nobody
   const s = waitsFor(store.steps(id));
-  if (need(id).state !== 'waiting_human' || !s || s.n !== step.n || (s.applied && s.applied.ticket && !s.applied.over)) { action.shut(step.params, r.applied, 'canceled'); throw closed(need(id)); }
+  if (need(id).state !== 'waiting_human' || !s || s.n !== step.n || (s.applied && s.applied.ticket && !s.applied.over)) { close(action, step, r.applied); throw closed(need(id)); }
   store.setStep(id, step.n, { applied: r.applied });
   live.emit(id, 'step', step.n);
   notices.log('assistant_plan_code', `AI assistant: code for step ${step.n} made by ${actor.username}`, { planId: id, planStep: step.n, action: step.action, userId: actor.id, user: actor.username }, { source: 'admin', ip: who.ip });

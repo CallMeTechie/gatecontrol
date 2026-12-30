@@ -37,10 +37,11 @@ beforeEach(async () => {
   config.app.baseUrl = 'https://gate.example.com';
   w.runner.haltWaiting();
   w.fresh();
-  for (const t of ['client_enrollment_codes', 'api_tokens', 'home_internet', 'vpn_dns']) w.db.prepare(`DELETE FROM ${t}`).run();
+  for (const t of ['client_enrollment_codes', 'api_tokens', 'home_internet', 'vpn_dns', 'vpn_dns_pauses']) w.db.prepare(`DELETE FROM ${t}`).run();
   w.db.prepare("DELETE FROM peers WHERE peer_type <> 'gateway' AND id <> ?").run(w.device);
   w.db.prepare("DELETE FROM groups WHERE kind = 'family'").run();
-  w.dns.updateProfile(w.gateway, w.kids, { users: [] });
+  w.dns.updateProfile(w.gateway, w.kids, { users: [], schedules: [], lists: [], safeSearch: false, allow: [], deny: ['alt.example.net'] });
+  w.dns.updateProfile(w.gateway, 'default', { schedules: [], safeSearch: false, deny: [], allow: [] });
   w.db.prepare('UPDATE users SET enabled = 1').run();
   w.db.prepare("UPDATE users SET role = 'admin' WHERE id = ?").run(w.adminId);
   require('../src/services/assistant/setup')._resetForTest();
@@ -318,6 +319,21 @@ describe('the app', () => {
     assert.equal(w.db.prepare('SELECT enabled FROM users WHERE id = ?').get(mia).enabled, 1);
   });
 
+  it('H2: renamed since, it can be taken back all the same; with another owner not, and then it says how by hand', async () => {
+    for (const kind of ['android', 'iphone']) {
+      const q = await done({ kind });
+      w.db.prepare(`UPDATE peers SET name = 'Umbenannt', allowed_ips = '10.8.0.222/32' WHERE ${own} ?`).run(w.device);
+      const b = await undo(q);
+      assert.deepEqual([b.steps[0].state, tokens().length, devices().map((x) => x.enabled)], ['undone', 0, [0]], kind);
+      w.db.prepare(`DELETE FROM peers WHERE ${own} ?`).run(w.device);
+    }
+    const q = await done();
+    w.db.prepare(`UPDATE peers SET name = 'Anders', user_id = ${ben} WHERE ${own} ?`).run(w.device);
+    const r = await w.me.post(`${w.P}/${q.id}/undo`, { digest: q.digest });
+    assert.deepEqual([r.status, r.body.code, tokens().length], [409, 'undo_changed', 1]);
+    assert.match(r.body.error, /Peers \/ Clients.*Anders/);
+  });
+
   it('no plugin can read or end the code', async () => {
     const p = await waiting();
     await code(p);
@@ -373,6 +389,37 @@ describe('an iPhone', () => {
     assert.equal(devices().length, 1);
   });
 
+  it('H3: until the first handshake it runs out by itself, also from a backup or after a crash', async () => {
+    const p = await waiting({ kind: 'iphone' });
+    await code(p);
+    const at = Date.parse(devices()[0].expires_at) - Date.now();
+    assert.ok(at > 9 * 60000 && at <= 10 * 60000, String(at));
+    w.runner.haltWaiting();
+    w.db.prepare(`UPDATE peers SET expires_at = ? WHERE ${own} ?`).run(new Date(Date.now() - 1000).toISOString(), w.device);
+    await require('../src/services/peers').checkExpiredPeers();
+    assert.equal(devices()[0].enabled, 0);
+    await w.me.post(`${w.P}/${p.id}/finish`).expect(200);
+    await rest(p.id);
+    assert.equal(devices().length, 0);
+    await done({ kind: 'iphone' });
+    assert.deepEqual([devices()[0].expires_at, devices()[0].enabled], [null, 1], 'in use it stays');
+  });
+
+  it('H4: the old device cannot be removed: no unhandled error, and it runs out', async () => {
+    const peers = require('../src/services/peers');
+    const was = peers.remove;
+    const loose = [];
+    const note = (e) => loose.push(e);
+    process.on('unhandledRejection', note);
+    const p = await waiting({ kind: 'iphone' });
+    await code(p);
+    peers.remove = async () => { throw new Error('no'); };
+    try { await ahead(6000, () => code(p)); await w.sleep(30); } finally { peers.remove = was; process.off('unhandledRejection', note); }
+    assert.equal(loose.length, 0);
+    assert.ok(devices().every((x) => x.expires_at));
+    assert.equal(devices().filter((x) => x.enabled).length, 1, 'only the new one');
+  });
+
   it('a device with the same number after a restored backup is somebody else’s: left alone', async () => {
     const p = await waiting({ kind: 'iphone' });
     await code(p);
@@ -385,16 +432,25 @@ describe('an iPhone', () => {
 });
 
 describe('a child', () => {
-  const vpnOn = async (fn) => {
-    const vpn = require('../src/services/vpnDns');
-    const was = [vpn.available, vpn.get, config.dns.enabled];
-    vpn.available = () => true;
+  const vpn = () => require('../src/services/vpnDns');
+  /** The DNS protection of the VPN runs, with one profile for Mia: x changes it. fn(set): set(x) changes it again. */
+  const vpnOn = async (x, fn) => {
+    const v = vpn();
+    const was = [v.available, v.status, config.dns.enabled];
+    v.available = () => true;
+    v.status = () => ({ state: 'filtering' });
     config.dns.enabled = true;
-    const s = { ...vpn.get(), enabled: true, homeInternet: true };
-    s.profiles = [s.profiles[0], { ...s.profiles[0], id: 'kinder', name: 'Kinder unterwegs', users: [mia] }];
-    vpn.get = () => s;
-    try { return await fn(s); } finally { [vpn.available, vpn.get, config.dns.enabled] = was; }
+    const set = ({ profile = {}, ...all } = {}) => {
+      const s = v.normalize({ enabled: true, ...all, profiles: [{ id: 'default' }, { id: 'kinder', name: 'Kinder unterwegs', users: [mia], deny: ['alt.example.net'], ...profile }] });
+      w.db.prepare('DELETE FROM vpn_dns').run();
+      v.save ? v.save(s) : w.db.prepare('INSERT INTO vpn_dns (id, settings, updated_at) VALUES (1, ?, ?)').run(JSON.stringify(s), Date.now());
+    };
+    set(x);
+    try { return await fn(set); } finally { [v.available, v.status, config.dns.enabled] = was; }
   };
+  const NIGHT = { days: [1, 2, 3, 4, 5, 6, 7], from: '20:00', to: '07:00', block: 'all', categories: [], allowAlways: [] };
+  const atHome = (x) => w.dns.updateProfile(w.gateway, w.kids, { users: [mia], ...x });
+  const tries = async () => { const r = await submit(await open()); return r.status === 201 ? 'plan' : r.body.reason; };
 
   it('the plan says so and what holds; „Nur VPN“ is the choice before', async () => {
     child(mia);
@@ -406,32 +462,115 @@ describe('a child', () => {
     assert.match((await make({ rights: 'app' })).steps[0].after.text, /Remote Desktop/);
   });
 
-  it('rules at home that would not hold in the VPN: no plan', async () => {
+  it('rules at home that do not hold in the VPN: no plan, why, and what to do', async () => {
     child(mia);
-    w.dns.updateProfile(w.gateway, w.kids, { users: [mia] });
+    atHome({});
     const run = await open();
     const e = (await submit(run).expect(422)).body;
-    assert.deepEqual([e.reason, e.field], ['phone_child_rules', 'person']);
+    assert.deepEqual([e.reason, e.field], ['phone_child_off', 'person']);
     assert.match(e.helps, /DNS-Schutz/);
     assert.equal((await submit(run, { kind: 'iphone' })).status, 422);
     await submit(run, { person: String(ben) }).expect(201);
-    await vpnOn(async (s) => {
-      const p = await make();
-      assert.deepEqual(p.steps[0].warnings.map((x) => x.code), ['phone_child', 'phone_child_dns', 'phone_hand']);
-      assert.match(p.steps[0].warnings[1].text, /Kinder unterwegs/);
-      s.profiles[1].users = [];
-      assert.equal((await submit(await open())).status, 422, 'the default profile does not hold it');
+  });
+
+  it('H1: a profile of the VPN counts only when it holds everything the one at home does', async () => {
+    child(mia);
+    atHome({ schedules: [NIGHT], safeSearch: true, lists: ['adult'], allow: ['schule.example.org'] });
+    const full = { schedules: [NIGHT], safeSearch: true, lists: ['ads', 'adult'], allow: ['schule.example.org'] };
+    await vpnOn({ profile: full }, async (set) => {
+      assert.equal(await tries(), 'plan');
+      for (const [why, x, all] of [
+        ['empty', { schedules: [], safeSearch: false, lists: [], allow: [], deny: [] }], ['no times', { schedules: [] }], ['no safe search', { safeSearch: false }], ['a list less', { lists: ['ads'] }], ['a page less', { deny: [] }],
+        ['begins later', { schedules: [{ ...NIGHT, from: '21:00' }] }], ['ends earlier', { schedules: [{ ...NIGHT, to: '06:00' }] }], ['a day less', { schedules: [{ ...NIGHT, days: [1, 2, 3, 4, 5, 6] }] }],
+        ['only some pages', { schedules: [{ ...NIGHT, block: 'categories', categories: ['games'] }] }], ['an exception in the time', { schedules: [{ ...NIGHT, allowAlways: ['video.example.net'] }] }],
+        ['an exception more', { allow: ['schule.example.org', 'video.example.net'] }], ['an exception for everybody', {}, { allow: ['video.example.net'] }], ['somebody else\'s', { users: [ben] }],
+      ]) {
+        set({ profile: { ...full, ...x }, ...all });
+        assert.equal(await tries(), 'phone_child_rules', why);
+      }
+      set({ profile: { ...full, schedules: [{ ...NIGHT, from: '19:00', to: '08:00' }], deny: ['alt.example.net', 'neu.example.net'] } });
+      assert.equal(await tries(), 'plan', 'more is fine');
+    });
+  });
+
+  it('H1: linked with this very home it holds; linked with another one of the same name it does not', async () => {
+    child(mia);
+    atHome({ schedules: [NIGHT] });
+    const other = (await w.gateways.createGateway({ name: 'Ferienhaus' })).peer.id;
+    try {
+      w.dns.setGeneral(other, { enabled: true });
+      // the settings of the first house, taken over once: the same number, but without the times
+      w.db.prepare('UPDATE gateway_dns SET settings = (SELECT settings FROM gateway_dns WHERE peer_id = ?) WHERE peer_id = ?').run(w.gateway, other);
+      const there = w.kids;
+      w.dns.updateProfile(other, there, { users: [], schedules: [] });
+      await vpnOn({ profile: { home: { gateway: w.gateway, profile: w.kids } } }, async (set) => {
+        assert.equal(await tries(), 'plan');
+        w.dns.updateProfile(other, there, { users: [mia] });
+        set({ profile: { home: { gateway: other, profile: there } } });
+        assert.equal(await tries(), 'phone_child_rules');
+      });
+    } finally { w.db.prepare('DELETE FROM peers WHERE id = ?').run(other); }
+  });
+
+  it('H1: interrupted, switched off, not running, or never asked by the phone: it does not hold', async () => {
+    child(mia);
+    atHome({ schedules: [NIGHT] });
+    await vpnOn({ profile: { schedules: [NIGHT] } }, async (set) => {
+      const pause = (scope, id, until) => { w.db.prepare('DELETE FROM vpn_dns_pauses').run(); if (scope) w.db.prepare('INSERT INTO vpn_dns_pauses (scope, target_id, until_at, automated, created_at) VALUES (?, ?, ?, 0, ?)').run(scope, id, until, Date.now()); };
+      for (const [scope, id, until, want] of [['all', 0, null, 'phone_child_paused'], ['all', 0, Date.now() + 600000, 'phone_child_paused'], ['user', mia, null, 'phone_child_paused'], ['user', ben, null, 'plan'], ['all', 0, Date.now() - 1000, 'plan']]) {
+        pause(scope, id, until);
+        assert.equal(await tries(), want, `${scope} ${id} ${until}`);
+      }
+      pause();
+      vpn().status = () => ({ state: 'fallback' });
+      assert.equal(await tries(), 'phone_child_off');
+      vpn().status = () => ({ state: 'filtering' });
+      const dns = config.wireguard.dns;
+      config.wireguard.dns = ['1.1.1.1'];
+      try { assert.equal(await tries(), 'phone_child_off'); } finally { config.wireguard.dns = dns; }
+      set({ enabled: false });
+      assert.equal(await tries(), 'phone_child_off');
+    });
+  });
+
+  it('H1: rules that reach the child by a device or by the profile for everybody count as well', async () => {
+    child(mia);
+    w.dns.updateProfile(w.gateway, 'default', { schedules: [NIGHT] });
+    assert.equal(await tries(), 'phone_child_off');
+    w.dns.updateProfile(w.gateway, 'default', { schedules: [] });
+    assert.equal(await tries(), 'plan');
+    const id = Number(w.db.prepare("INSERT INTO netwatch_devices (peer_id, mac, name, owner_user_id, first_seen, last_seen, created_at, updated_at) VALUES (?, '02:00:00:00:00:01', 'Tablet', ?, 1, 1, 1, 1)").run(w.gateway, mia).lastInsertRowid);
+    try {
+      w.dns.updateProfile(w.gateway, w.kids, { devices: [id], schedules: [NIGHT] });
+      assert.equal(await tries(), 'phone_child_off');
+    } finally { w.dns.updateProfile(w.gateway, w.kids, { devices: [] }); w.db.prepare('DELETE FROM netwatch_devices WHERE id = ?').run(id); }
+  });
+
+  it('H1: the plan promises only what holds, and that it needs the VPN', async () => {
+    child(mia);
+    const said = async () => (await make()).steps[0].warnings.map((x) => [x.code, x.text]);
+    assert.deepEqual((await said()).map((x) => x[0]), ['phone_child', 'phone_child_free', 'phone_hand']);
+    atHome({ schedules: [NIGHT] });
+    await vpnOn({ profile: { schedules: [NIGHT] } }, async (set) => {
+      const l = await said();
+      assert.deepEqual(l.map((x) => x[0]), ['phone_child', 'phone_child_dns', 'phone_child_foreign', 'phone_hand']);
+      assert.match(l[1][1], /Kinder unterwegs.*nur, solange das VPN eingeschaltet ist/);
+      set({ profile: { schedules: [NIGHT] }, blockForeignDns: true });
+      assert.deepEqual((await said()).map((x) => x[0]), ['phone_child', 'phone_child_dns', 'phone_hand']);
+      atHome({ users: [], schedules: [] });
+      set({ profile: { schedules: [], deny: [] } });
+      assert.deepEqual((await said()).map((x) => x[0]), ['phone_child', 'phone_child_free', 'phone_hand'], 'an empty profile is nothing');
     });
   });
 
   it('a pause of the internet counts as well', async () => {
     child(mia);
     w.db.prepare("INSERT INTO home_internet (user_id, kind, until_at, created_at) VALUES (?, 'pause', ?, ?)").run(mia, Date.now() + 3600000, Date.now());
-    assert.equal((await submit(await open())).body.reason, 'phone_child_rules');
-    await vpnOn(async (s) => {
-      await make();
-      s.homeInternet = false;
-      assert.equal((await submit(await open())).body.reason, 'phone_child_rules');
+    assert.equal(await tries(), 'phone_child_off');
+    await vpnOn({}, async (set) => {
+      assert.equal(await tries(), 'plan');
+      set({ homeInternet: false });
+      assert.equal(await tries(), 'phone_child_rules');
     });
   });
 
@@ -458,7 +597,7 @@ describe('a child', () => {
     const c = await code(p);
     w.dns.updateProfile(w.gateway, w.kids, { users: [mia] });
     const r2 = await ahead(6000, () => human(p));
-    assert.deepEqual([r2.status, r2.body.reason, usable()], [409, 'phone_child_rules', 0]);
+    assert.deepEqual([r2.status, r2.body.reason, usable()], [409, 'phone_child_off', 0]);
     await redeem(c).expect(400);
   });
 });

@@ -19,6 +19,7 @@
 //   plugin     a real plugin is installed that offers one (fixtures/plugins/remote-demo), and GateControl has an https address
 //   approver   true: another administrator approved the plan that waits, false: this one again
 //   people     Mia (an adult) and Ben (a child of a family group), and GateControl has an https address
+//   rules      the home has times for everybody, or none any more
 //   phone      an Android phone uses this code    connected   every device shook hands just now
 //   answer     how the plugin answers (its /assistant)    redeem   a computer uses this code and comes into the VPN
 
@@ -91,6 +92,12 @@ async function control(b) {
     const conf = require('../../config/default').wireguard.configPath;
     require('node:fs').mkdirSync(require('node:path').dirname(conf), { recursive: true });
     require('node:fs').writeFileSync(conf, `[Interface]\nPrivateKey = ${privateKey}\n`);
+  }
+  if (b.rules !== undefined) {
+    const dns = require('../../src/services/homeDns');
+    const g = db().prepare("SELECT id FROM peers WHERE peer_type = 'gateway'").get().id;
+    dns.setGeneral(g, { enabled: true });
+    dns.updateProfile(g, 'default', { schedules: b.rules ? [{ days: [1, 2, 3, 4, 5, 6, 7], from: '20:00', to: '07:00', block: 'all' }] : [] });
   }
   if (b.phone) await require('../../src/services/clientEnrollment').redeemCode(b.phone, { hostname: 'Pixel 9', platform: 'android', clientVersion: '3.0.0' }, '192.0.2.77');
   if (b.connected) db().prepare("UPDATE peers SET latest_handshake = ? WHERE peer_type <> 'gateway'").run(Math.floor(Date.now() / 1000) + 1);

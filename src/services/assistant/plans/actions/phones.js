@@ -44,38 +44,69 @@ function personOf(id) {
   return u && u.enabled === 1 && !u.system_account ? { id: u.id, name: u.name, role: u.role, child: require('../../../householdSignin').isChild(u.id) } : null;
 }
 
-/**
- * The times and blocks of a child at home, and whether they hold in the VPN: there the home's DNS filter is not asked.
- * → { rules: is something set at home?, holds, profile: its name in the VPN | null }
- */
-function protection(userId) {
+const within = (few, many) => few.every((x) => many.includes(x));
+const minuteOf = (hhmm) => { const [h, m] = hhmm.split(':').map(Number); return h * 60 + m; };
+/** A time as minutes from the start of its day; over midnight it goes beyond 1440. */
+function spanOf(x) { const from = minuteOf(x.from); const to = minuteOf(x.to); return { from, to: to > from ? to : to + 1440 }; }
+/** Does the time v of the VPN block everything h does at home? */
+function timeHolds(h, v) {
+  const a = spanOf(h);
+  const b = spanOf(v);
+  return within(h.days, v.days) && b.from <= a.from && b.to >= a.to && (v.block === 'all' || (h.block === 'categories' && within(h.categories, v.categories))) && within(v.allowAlways, h.allowAlways);
+}
+/** Does the profile of the VPN hold everything one at home does, without an exception more? What cannot be told is a no. */
+function holdsAll(h, home, v, vpn) {
+  return within(h.lists, v.lists) && (!h.safeSearch || v.safeSearch) && within(h.deny, [...v.deny, ...vpn.deny]) && within([...v.allow, ...vpn.allow], [...h.allow, ...home.allowAll]) && h.schedules.every((x) => v.schedules.some((y) => timeHolds(x, y)));
+}
+const DEFAULT_LISTS = () => require('../../../homeDnsCatalog').LISTS.filter((l) => l.defaultOn).map((l) => l.id);
+/** Does it restrict anything beyond the advertising and malware lists everybody has? */
+const restricts = (p) => p.schedules.length > 0 || p.safeSearch || p.deny.length > 0 || p.lists.some((l) => !DEFAULT_LISTS().includes(l));
+
+/** The profiles that hold for a person at a home: the one that names them (else the one for all), and those of their devices. */
+function profilesAt(gateway, h, userId) {
   const home = require('../../../homeDns');
+  const ids = new Set([home.profileOfUser(gateway, userId).id]);
+  const homes = require('../../../homeNetwork').homeOf(gateway);
+  const devs = getDb().prepare(`SELECT id, peer_id, mac, owner_user_id FROM netwatch_devices WHERE peer_id IN (${homes.map(() => '?').join(',')}) ORDER BY id`).all(...homes);
+  const map = home.assignment(gateway, h, devs);
+  for (const d of devs) if (d.owner_user_id === userId && map.has(d.mac)) ids.add(map.get(d.mac));
+  return h.profiles.filter((p) => ids.has(p.id));
+}
+
+/**
+ * The times and blocks of a child at home, and whether they hold in the VPN: there the DNS filter of the home is not asked.
+ * Content counts, not the name: a profile linked with the home's carries the same, any other has to hold at least as much.
+ * → { why: null (it holds) | 'off' | 'paused' | 'rules', profile: what holds in the VPN | null, foreign: may another DNS be used? }
+ * live: false leaves out whether the filter answers this very moment (a short outage is no change of a rule)
+ */
+function protection(userId, { live = true } = {}) {
   const vpn = require('../../../vpnDns');
+  const cfg = require('../../../../../config/default');
   const s = vpn.get();
-  const on = vpn.available() && s.enabled && require('../../../../../config/default').dns.enabled;
+  const dns = cfg.wireguard.dns || [];
+  // the filter runs, and the phone asks this server and nobody else
+  const on = vpn.available() && s.enabled && cfg.dns.enabled && dns.length > 0 && dns.every((x) => x === cfg.wireguard.gatewayIp) && (!live || vpn.status().state === 'filtering');
+  const paused = vpn.pauses().some((x) => x.scope === 'all' || (x.scope === 'user' && x.id === userId));
   const mine = s.profiles.find((p) => p.id === vpn.profileOfUser(userId, s).profileId) || s.profiles[0];
-  const own = mine.id !== s.profiles[0].id;
   let rules = false;
   let holds = true;
   for (const g of getDb().prepare("SELECT id FROM peers WHERE peer_type = 'gateway' AND enabled = 1 ORDER BY id").all()) {
-    const h = home.get(g.id);
+    const h = require('../../../homeDns').get(g.id);
     if (!h.enabled) continue;
-    const p = home.profileOfUser(g.id, userId);
-    if (p.id === h.profiles[0].id && !p.schedules.length) continue;
-    rules = true;
-    if (!on || !(own || (mine.home && mine.home.profile === p.id))) holds = false;
+    for (const p of profilesAt(g.id, h, userId).filter(restricts)) { rules = true; if (!holdsAll(p, h, mine, s)) holds = false; }
   }
-  if (require('../../../homeInternet').current(userId).pause) { rules = true; if (!on || !s.homeInternet) holds = false; }
-  return { rules, holds, profile: on && (own || mine.schedules.length) ? mine.name : null };
+  if (require('../../../homeInternet').current(userId).pause) { rules = true; if (!s.homeInternet) holds = false; }
+  const why = !rules ? null : (!on ? 'off' : (paused ? 'paused' : (holds ? null : 'rules')));
+  return { why, profile: on && !paused && restricts(mine) ? mine.name : null, foreign: !s.blockForeignDns };
 }
 
 /** May a device be for this person now? → { person, guard }; throws. */
-function allowed(p) {
+function allowed(p, live = true) {
   const person = personOf(p.user);
   if (!person) throw new PlanError('phone_person');
-  const guard = person.child ? protection(person.id) : null;
+  const guard = person.child ? protection(person.id, { live }) : null;
   // going around what holds at home is nothing the assistant prepares
-  if (guard && !guard.holds) throw new PlanError('phone_child_rules', { person: person.name });
+  if (guard && guard.why) throw new PlanError(`phone_child_${guard.why}`, { person: person.name });
   return { person, guard };
 }
 /** Everything that needs no waiting, before something is made → { person, guard }; throws. */
@@ -89,7 +120,7 @@ function check(p) {
 
 // ─── The two ways ───────────────────────────────
 
-const deviceRow = (id) => (id ? getDb().prepare('SELECT id, name, user_id, allowed_ips, enabled, public_key, latest_handshake FROM peers WHERE id = ?').get(id) : null) || null;
+const deviceRow = (id) => (id ? getDb().prepare('SELECT id, name, user_id, enabled, public_key, latest_handshake FROM peers WHERE id = ?').get(id) : null) || null;
 const keyOf = (row) => crypto.createHash('sha256').update(String(row.public_key)).digest('hex').slice(0, 32);
 const quiet = (promise) => Promise.resolve(promise).catch((e) => { logger.error({ err: e && e.message }, 'assistant plan: a device not taken out of the VPN interface'); throw e; });
 
@@ -123,13 +154,14 @@ function vpnName(name) {
 
 /**
  * The app WireGuard: the QR code is the configuration with its key. It cannot expire by itself, so the device behind it goes
- * when it was not used in time, and with every new code.
+ * when it was not used in time, and with every new code. Until the first handshake it has an end of its own (peers.expires_at):
+ * that holds without this plan as well, for a device out of a backup or one the server made right before it crashed.
  */
 const byConfig = {
   async begin(p) {
     const at = Date.now();
     const expiresAt = new Date(at + CODE_MS).toISOString();
-    const made = await peers().create({ name: vpnName(p.name), description: 'iPhone (WireGuard)', tags: 'mobile-client', userId: p.user });
+    const made = await peers().create({ name: vpnName(p.name), description: 'iPhone (WireGuard)', tags: 'mobile-client', userId: p.user, expiresAt });
     const row = deviceRow(made.id);
     const applied = { ticket: `wg_${crypto.randomBytes(8).toString('hex')}`, expiresAt, at, peer: row.id, key: keyOf(row) };
     try {
@@ -147,6 +179,7 @@ const byConfig = {
     if (!r || r.enabled !== 1) return { over: true };
     const up = this.seen(r, a);
     if (!up && Date.now() >= Date.parse(a.expiresAt)) { this.shut(a).closed.catch(() => {}); return { over: true }; }
+    if (up) getDb().prepare('UPDATE peers SET expires_at = NULL WHERE id = ? AND expires_at = ?').run(r.id, a.expiresAt); // in use: it stays
     return { over: false, used: up, token: null, peer: r.id, platform: null, handshake: up };
   },
   access(a) { const r = this.row(a); return this.seen(r, a) || (r && a.vpnAt) ? { token: null, peer: r } : null; },
@@ -154,7 +187,11 @@ const byConfig = {
     const r = this.row(a);
     if (!r) return { made: false, closed: Promise.resolve() };
     // never used: nobody misses it. Used: locked, not deleted
-    if (!this.seen(r, a) && !a.vpnAt) return { made: false, closed: quiet(peers().remove(r.id)) };
+    if (!this.seen(r, a) && !a.vpnAt) {
+      // off first: should removing it fail, the old code does not come back to life
+      getDb().prepare('UPDATE peers SET enabled = 0 WHERE id = ?').run(r.id);
+      return { made: false, closed: quiet(peers().remove(r.id)) };
+    }
     return { made: true, closed: r.enabled === 1 ? quiet(peers().toggle(r.id)) : Promise.resolve() };
   },
 };
@@ -174,16 +211,16 @@ const action = {
     const n = getDb().prepare("SELECT COUNT(*) AS n FROM peers WHERE user_id = ? AND peer_type = 'regular'").get(p.user).n;
     const v = { person: person.name, name: p.name, n, kind: { t: `assistant.plan.phone.kind_${p.kind}` }, may: { t: `assistant.plan.phone.may_${p.kind === 'iphone' ? 'wireguard' : p.rights}` } };
     return { key: `phone:${p.user}:${p.name.toLowerCase()}`, texts: texts('phone_add', v, { warnings: [
-      person.child && ['phone_child', v], person.child && (guard.profile ? ['phone_child_dns', { profile: guard.profile }] : ['phone_child_free', v]),
+      person.child && ['phone_child', v], person.child && (guard.profile ? ['phone_child_dns', { profile: guard.profile }] : ['phone_child_free', v]), person.child && guard.profile && guard.foreign && 'phone_child_foreign',
       ['phone_hand', v], p.kind === 'iphone' && 'phone_key'] }) };
   },
-  read(p) { const person = personOf(p.user); return { person, guard: person && person.child ? protection(person.id) : null, ready: KINDS[p.kind].way !== 'code' || !!agent().origin() }; },
+  read(p) { const person = personOf(p.user); return { person, guard: person && person.child ? protection(person.id, { live: false }) : null, ready: KINDS[p.kind].way !== 'code' || !!agent().origin() }; },
   /** The access the step made: the token and the VPN device that is on. */
   mark(p, applied) {
     const a = applied && applied.ticket ? wayOf(p).access(applied) : null;
     if (!a || !a.peer || a.peer.enabled !== 1) return { access: null };
-    const { id, name, user_id: owner, allowed_ips: ips } = a.peer;
-    return { access: { token: a.token, peer: { id, name, owner, ips } } };
+    // numbers, key and owner: a new name or address does not make it another phone
+    return { access: { token: a.token, peer: { id: a.peer.id, owner: a.peer.user_id, key: keyOf(a.peer) } } };
   },
   reached: () => false,
   async apply() { return {}; },
@@ -195,7 +232,7 @@ const action = {
     try { made = await wayOf(p).begin(p, { person }); } catch (e) { logger.warn({ err: e && e.message }, 'assistant plan: no code for a phone'); throw e instanceof PlanError ? e : planError(e); }
     // that took a moment. Nobody has seen it, and nobody will
     let owner;
-    try { still(); owner = allowed(p).person; } catch (e) { this.shut(p, made.applied); throw e; }
+    try { still(); owner = allowed(p).person; } catch (e) { this.shut(p, made.applied).closed.catch(() => {}); throw e; }
     // whose phone it is: opened on the own one, the code of somebody else would replace what is set up there
     return { ...made, command: { ...made.command, owner: { self: owner.id === person.id, name: text.clean(owner.name) } } };
   },
@@ -232,7 +269,7 @@ const action = {
   async verify(p, applied) {
     const a = wayOf(p).access(applied);
     if (!a || !a.peer || a.peer.enabled !== 1) throw new PlanError('phone_gone');
-    const { person } = allowed(p);
+    const { person } = allowed(p, false);
     const token = a.token ? getDb().prepare('SELECT user_id, peer_id FROM api_tokens WHERE id = ?').get(a.token) : null;
     const { platforms, way } = KINDS[p.kind];
     if (platforms && !platforms.includes(applied.platform)) throw new PlanError('phone_kind');
@@ -242,6 +279,8 @@ const action = {
   async recheck(p, applied) { return this.verify(p, applied); },
   async undo(p, _before, applied) { await this.shut(p, applied).closed; },
   undone: () => make('assistant.plan.ok.phone_undone'),
+  /** It cannot be taken back any more: how to lock it by hand. */
+  byHand(p, applied) { const a = applied && applied.ticket ? wayOf(p).access(applied) : null; return make('assistant.plan.api.undo_phone', { device: a && a.peer ? a.peer.name : p.name }); },
 };
 
 module.exports = [action];

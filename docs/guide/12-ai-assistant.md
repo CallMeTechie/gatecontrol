@@ -285,9 +285,11 @@ VPN.
 > minutes. The QR code for an iPhone stays usable afterwards until you lock the device.
 
 **Children:** if the person is a child in a family group, the plan says so and what
-holds in the VPN. If the child has times or blocks of their own at home that would not
-hold in the VPN, the assistant makes no plan. First give them the same profile in the
-DNS protection for VPN devices.
+holds in the VPN. If the child has times or blocks at home that do not hold in the VPN
+in the same way, the assistant makes no plan. First link the child's profile in the DNS
+protection for VPN devices with their profile at home.
+
+On the way the rules hold only while the VPN is switched on.
 
 **“Undo”** locks this one phone only.
 
