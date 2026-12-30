@@ -98,6 +98,7 @@ describe('the file area behind the page', { skip: real.skip }, () => {
 
   it('into the bin, back, and for good', async () => {
     for (const n of ['a', 'b']) fs.writeFileSync(p(n), n);
+    assert.equal((await act({ op: 'has_bin', dir: id(home) })).bin, true);
     const r = await act({ op: 'remove', dir: id(home), ids: [id('a'), id('b'), id('weg')] });
     assert.deepEqual(r.done, [id('a'), id('b')]);
     assert.deepEqual(r.failed, [{ id: id('weg'), code: 'not_found' }]);

@@ -281,11 +281,22 @@ class Trash {
     }
   }
 
-  /** As root: the closed folder an upload to `dir` is written in | null: none, it can not go on after a break. */
+  /** Can a file be put away before it is replaced (Upload)? Else "mounted" or "no_trash", before anything is sent. */
+  async ready(path) {
+    const p = await this._may(path, true);
+    if (!(await this.workplace(paths.split(p).dir))) throw new SftpError('no_trash');
+  }
+
+  /** The bin for `dir` when entries can be moved into it, made when there is none. As root: the closed folder an upload to `dir` is written in | null: none, it can not go on after a break. */
   async workplace(dir) {
     let bin;
     try { bin = await this.binOf(dir, { make: true }); } catch (e) { if (e.code !== 'no_trash') throw e; return null; }
     return mounts.same(await mounts.read(this.sftp), bin, dir) === false ? null : bin;
+  }
+
+  /** `probe`: nobody knows what is mounted; a file something is mounted on can not be removed. */
+  async _unlink(p, probe) {
+    try { await this.sftp.unlink(p); } catch (e) { throw probe && !this.sftp.closed && e.code === 'failure' ? new SftpError('mounted') : e; }
   }
 
   async _destroyAll(path, onGone) {
@@ -308,7 +319,7 @@ class Trash {
    */
   async _destroy(path, onGone = () => {}, probe = true) {
     const a = await this.sftp.lstat(path);
-    if (a.type !== 'dir') { await this.sftp.unlink(path); onGone(); return; }
+    if (a.type !== 'dir') { await this._unlink(path, probe); onGone(); return; }
     if (probe) await this._probe(path);
     if (this.root) {
       await this.sftp.setstat(path, { uid: 0, gid: 0 });
@@ -317,7 +328,7 @@ class Trash {
     for (;;) {
       const { entries, more } = await this.sftp.list(path);
       const isDir = (e) => e.attrs.type === 'dir' || e.attrs.type === null;
-      await each(entries.filter((e) => !isDir(e)), PARALLEL, async (e) => { await this.sftp.unlink(paths.join(path, e.raw)); onGone(); });
+      await each(entries.filter((e) => !isDir(e)), PARALLEL, async (e) => { await this._unlink(paths.join(path, e.raw), probe); onGone(); });
       for (const d of entries.filter(isDir)) await this._destroy(paths.join(path, d.raw), onGone, probe);
       if (!more) break;
     }

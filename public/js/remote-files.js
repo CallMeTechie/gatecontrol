@@ -73,7 +73,8 @@
       return fetch(o.base + '/do', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': o.csrf }, body: JSON.stringify(Object.assign({ op: op, as: S.root ? 'root' : undefined }, a)) })
         .then(answer, function () { throw fault('offline'); });
     }
-    function say(code, name) { return (name ? '„' + name + '“: ' : '') + T(S.root && code === 'denied' ? 'err_denied_root' : S.root && code === 'no_trash' ? 'err_no_trash_root' : K.errorKey(code)); }
+    function why(code, root) { return T(root && code === 'denied' ? 'err_denied_root' : root && code === 'no_trash' ? 'err_no_trash_root' : K.errorKey(code)); }
+    function say(code, name) { return (name ? '„' + name + '“: ' : '') + why(code, S.root); }
 
     // ─── frame ───
     var live = el('div', { class: 'rf-sr', role: 'status', 'aria-live': 'polite' });
@@ -297,6 +298,17 @@
       return box;
     }
     function remove(list) {
+      // when it cannot say: the answer to the deletion does
+      act('has_bin', { dir: S.dir }).catch(function () { return { bin: true }; }).then(function (r) {
+        if (r.bin) removeAsk(list);
+        else if (S.root) tell(T('no_bin_root'), say('no_trash'));
+        else noBinAsk(list, null);
+      });
+    }
+    function noBinAsk(list, confirm) {
+      return sure(list.length === 1 ? T('del_forever_one', { name: list[0].name }) : N('del_title', list.length), [names(list), el('p', { class: 'rf-err', text: T('no_bin_text') })], T('delete_forever')).then(function (y) { return y ? removeNow(list, true, confirm) : null; });
+    }
+    function removeAsk(list) {
       var box = el('input', { type: 'checkbox' });
       ask(list.length === 1 ? T('del_title_one', { name: list[0].name }) : N('del_title', list.length),
         [names(list), el('p', { text: T('del_text') }), el('label', { class: 'rf-check' }, [box, T('del_forever')])],
@@ -316,7 +328,7 @@
           if (r.done.length) live.textContent = N(forever ? 'deleted' : 'put_away', r.done.length);
           return rest.length ? tell(T('del_failed'), rest.slice(0, 5).map(function (f) { return say(f.code, of(f).name); }).join('\n')) : null;
         }).then(function () {
-          return noBin.length ? sure(T('no_bin_title'), [names(noBin), el('p', { text: T('no_bin_text') })], T('delete_forever')).then(function (y) { return y ? removeNow(noBin, true, confirm) : null; }) : null;
+          return noBin.length ? noBinAsk(noBin, confirm) : null;
         }).then(function () { return system.length ? typeName(system[0], T('system_title', { name: system[0].name }), T('delete')).then(function (v) { return v ? removeNow([system[0]], forever, v) : null; }) : null; });
       }).catch(function (e) { return tell(T('del_failed'), say(e.code)); }).then(function () { host.removeAttribute('aria-busy'); });
     }
@@ -597,7 +609,7 @@
     function stop(j) { if (!active(j)) return; j.state = 'stopped'; if (j.xhr) j.xhr.abort(); }
     function stateOf(j) {
       if (j.state === 'run') return j.note || (j.size ? Math.min(99, Math.floor(100 * j.sent / j.size)) + ' %' : '…');
-      if (j.state === 'failed') return T(K.errorKey(j.why));
+      if (j.state === 'failed') return why(j.why, j.root);
       return T('up_' + j.state);
     }
     function paint(j) {

@@ -75,12 +75,25 @@ describe('the file area as root', { skip: required ? false : 'GC_TEST_FILES_ROOT
     });
   }
 
+  it('a single file with something mounted on it says so, without the list of mounts as well', async () => {
+    fs.writeFileSync(p('source', 'keep'), 'x');
+    for (const f of ['own', 'demo/in']) { fs.mkdirSync(path.dirname(p(f)), { recursive: true }); fs.writeFileSync(p(f), ''); }
+    await open('mount --bind source/keep own; mount --bind source/keep demo/in');
+    const { openFile } = s;
+    s.openFile = (f, ...a) => (String(f).startsWith('/proc/') ? openFile.call(s, p('gone'), 'read') : openFile.call(s, f, ...a));
+    const plain = new Trash(s, { home: p('root') });
+    plain.binOf = async () => { throw Object.assign(new Error('no_trash'), { code: 'no_trash' }); };
+    for (const f of ['own', 'demo/in', 'demo']) await assert.rejects(plain.deleteForever(p(f)), code('mounted'), f);
+    assert.equal(fs.readFileSync(p('source', 'keep'), 'utf8'), 'x');
+  });
+
   it('no bin on a drive whose top folder belongs to somebody else; one on a drive of root', async () => {
     fs.mkdirSync(p('drive2'));
     await open(`mount -t tmpfs -o mode=755,uid=${SOMEBODY} tmpfs drive; mount -t tmpfs -o mode=755 tmpfs drive2`);
     for (const d of ['drive', 'drive2']) await write(p(d, 'f'));
     await assert.rejects(trash.put(p('drive/f')), code('no_trash'));
     await assert.rejects(trash.deleteForever(p('drive/f')), code('no_trash'));
+    await assert.rejects(Upload.start(s, { dir: p('drive'), name: 'f', size: 1, replace: true, trash }), code('no_trash'));
     assert.ok((await names(p('drive'))).includes('f'));
     const r = await trash.put(p('drive2/f'));
     assert.equal(r.bin.toString(), p('drive2/.Trash-0'));
