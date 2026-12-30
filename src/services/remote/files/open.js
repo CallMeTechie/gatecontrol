@@ -24,6 +24,7 @@ const SERVER_PATHS = ['/usr/lib/openssh/sftp-server', '/usr/lib/ssh/sftp-server'
 const START_MS = 20000;
 const QUIET_MS = 4000; // a question nobody expected: a line without an end, and nothing after it
 const HEAD_MAX = 64 * 1024; // of what comes before the mark
+const ERR_MAX = 256 * 1024; // the same on stderr, where a device may be talkative
 const PASSWORD_MAX = 512;
 
 /** The command that ends in sftp-server; `start` is printed first (or `none` when there is no sftp-server). */
@@ -97,12 +98,14 @@ async function throughSudo(client, { password = null, timeoutMs = START_MS, quie
   let asked = false;
   const id = crypto.randomBytes(12).toString('hex');
   // env: works in csh as well. -k: no remembered sudo login is used or left behind. LC_ALL=C: messages in English.
+  // SUDO_PROMPT, not -p: with -p the classic sudo puts the prompt in the place of every question, also the one for a code.
   // Without a password -n: sudo says so without asking. A question broken off counts as a failed login on the device
-  const command = `env LC_ALL=C sudo -k ${given ? `-S -p GC-PASS-%%${id}:` : '-n'} -- /bin/sh -c '${script(`GC-START-${id}`, `GC-NONE-${id}`)}'`;
+  const command = `env LC_ALL=C ${given ? `SUDO_PROMPT=GC-PASS-%%${id}: sudo -k -S` : 'sudo -k -n'} -- /bin/sh -c '${script(`GC-START-${id}`, `GC-NONE-${id}`)}'`;
   try {
     const result = await channel(client, 'exec', command, timeoutMs, (ch) => begin(ch, {
       id, timeoutMs, quietMs, use,
       classify: (text, code) => sudoError(text, code, given, asked),
+      unexpected: (ownWay) => new SftpError(ownWay && !asked ? 'sudo_failed' : 'second_factor'),
       onQuestion(isPassword) {
         if (!isPassword) throw new SftpError('second_factor');
         if (asked) throw new SftpError('password_wrong');
@@ -136,15 +139,19 @@ function sudoError(text, code, given, sent) {
 
 /**
  * Looks for the question of sudo in what arrives on stderr, piece by piece → 'none' | 'password' | 'other'. Printed by
- *   sudo      GC-PASS-%<id>:                      only instead of "Password:", and nothing behind it
- *   sudo-rs   [sudo: GC-PASS-%<id>:] Password:    before every hidden question, also one for a code
+ *   sudo      GC-PASS-%<id>:                      instead of "Password:", and nothing behind it; another question comes as it
+ *                                                 is (unless the sudoers say passprompt_override: then it looks the same)
+ *   sudo-rs   [sudo: GC-PASS-%<id>:] Password:    before every hidden question, also one for a code; up to 0.2.8 with %%.
+ *                                                 That is how the command spells it, so only in this frame it is a question
  */
 function questions(id) {
   const mark = `GC-PASS-%${id}:`;
+  const old = `[sudo: GC-PASS-%%${id}:]`;
   let line = ''; // the last line so far, behind the last question
   return {
     next(piece) {
       line += piece;
+      if (line.includes(old)) line = line.replace(old, `[sudo: ${mark}]`);
       const at = line.indexOf(mark);
       if (at < 0) { line = line.slice(line.lastIndexOf('\n') + 1).slice(-4096); return 'none'; }
       const behind = line.slice(at + mark.length);
@@ -153,22 +160,26 @@ function questions(id) {
         return behind.trim() ? this.next(behind) : 'password'; // with something behind it: shown, not asked
       }
       const m = /^\] ([^\n]{0,300}):\s*$/.exec(behind);
-      if (!m) return 'none'; // not whole yet; should it stay so, waiting() is true
+      // not whole yet; should it stay so, waiting() is true. One that goes on and on is none of a password
+      if (!m) return behind.length > 400 ? 'other' : 'none';
       line = '';
       return /password/i.test(m[1]) && !/new|current|retype|one.?time/i.test(m[1]) ? 'password' : 'other';
     },
     waiting: () => /[^\s][ \t]*$/.test(line) && (line.includes(mark) || /[:?>\]][ \t]*$/.test(line)),
+    // sudo asks for the password, but not with our mark (sudo-rs before 0.2.8): nothing to answer
+    ownWay: () => /password[^\n]*$/i.test(line),
   };
 }
 
 /** Wait for the start mark on a new channel, then `use` it: speak SFTP → Sftp. */
-function begin(ch, { id, timeoutMs, use = (c, ms, head) => Sftp.open(c, { timeoutMs: ms, head }), quietMs = 0, onQuestion = null, classify = () => 'no_sftp' }) {
+function begin(ch, { id, timeoutMs, use = (c, ms, head) => Sftp.open(c, { timeoutMs: ms, head }), quietMs = 0, onQuestion = null, unexpected = () => new SftpError('second_factor'), classify = () => 'no_sftp' }) {
   return new Promise((resolve, reject) => {
     const start = Buffer.from(`GC-START-${id}\n`);
     const none = Buffer.from(`GC-NONE-${id}\n`);
     const ask = questions(id);
     let out = Buffer.alloc(0);
     let text = '';
+    let said = 0;
     let exit = null;
     let quiet = null;
     const timer = setTimeout(() => end(new SftpError('timeout')), timeoutMs);
@@ -191,13 +202,15 @@ function begin(ch, { id, timeoutMs, use = (c, ms, head) => Sftp.open(c, { timeou
       if (out.length > HEAD_MAX) end(new SftpError('protocol'));
     }
     function onErr(d) {
+      said += d.length;
+      if (said > ERR_MAX) { end(new SftpError('protocol')); return; }
       const piece = d.toString('latin1');
       text = (text + piece).slice(-8192);
       if (!onQuestion) return;
       clearTimeout(quiet);
       const q = ask.next(piece);
       if (q !== 'none') { try { onQuestion(q === 'password'); } catch (e) { end(e); } return; }
-      if (ask.waiting()) quiet = setTimeout(() => end(new SftpError('second_factor')), quietMs);
+      if (ask.waiting()) quiet = setTimeout(() => end(unexpected(ask.ownWay())), quietMs);
     }
     function onExit(code) { exit = code; }
     // no exit code: not sudo ended, the connection did

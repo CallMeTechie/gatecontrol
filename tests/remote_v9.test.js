@@ -48,7 +48,7 @@ async function install(buf) {
 
 // both sudo as measured (docs/feature-ssh-files.md): the prompt of -p with %% as %, a second question after a wrong password
 const FAKE_SUDO = `#!/bin/sh
-N=0; HH=0; P=
+N=0; HH=0; P=$(printf '%s' "$SUDO_PROMPT" | sed 's/%%/%/g')
 while [ $# -gt 0 ]; do
   case "$1" in
     -n) N=1 ;;
