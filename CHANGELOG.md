@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.372.1] — 2026-12-30
+
+### Fixes
+- offene Fernzugriff-Sitzungen enden, wenn der Zugang entzogen wird (#701)
+
+---
+
 ## [1.372.0] — 2026-12-30
 
 ### Features
