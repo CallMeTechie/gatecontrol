@@ -231,7 +231,9 @@ module.exports = (ctx) => {
           const make = document.createElement;
           let n = 0;
           document.createElement = function (...a) { n++; return make.apply(document, a); };
-          document.querySelector('.rf-main').dispatchEvent(new Event('scroll'));
+          const m = document.querySelector('.rf-main');
+          m.scrollTop = m.scrollHeight;
+          m.dispatchEvent(new Event('scroll'));
           document.createElement = make;
           return n;
         });
