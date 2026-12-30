@@ -18,7 +18,8 @@
 // gateway_ssh.keys (JSON { current, next, rotatedAt } with handle, fingerprint, publicKey, createdAt, createdBy),
 // gateway_ssh.remote („Auch im Fernzugriff verwenden“, default on — only in force while gateway_ssh.enabled) and
 // gateway_ssh.share („Gateways im Fernzugriff freigeben“: non-administrators may open a gateway through the plugin,
-// default off).
+// default off) and gateway_ssh.files („Dateien auf Gateways erlauben“: the file area beside the terminal of a gateway and
+// by itself, docs/feature-ssh-files.md; default off, for administrators too).
 //
 // The key in the plugin „Fernzugriff“ (gc.remote version 11, coreKey.js): the plugin only ever holds the reserved
 // reference `gc:server`; the terminal of the core puts the private key in when it connects, and only for a target the
@@ -35,6 +36,7 @@ const K_ENABLED = 'gateway_ssh.enabled';
 const K_KEYS = 'gateway_ssh.keys';
 const K_REMOTE = 'gateway_ssh.remote';
 const K_SHARE = 'gateway_ssh.share';
+const K_FILES = 'gateway_ssh.files';
 // a renewal that runs longer than this gets a note on the card (most targets have the new key after minutes)
 const ROTATION_NOTE_DAYS = 14;
 const REMIND_DAYS = 365;
@@ -58,6 +60,21 @@ function remoteAllowed() { return enabled() && remoteSetting() && !!state().curr
 
 /** „Gateways im Fernzugriff freigeben“ (default off): non-administrators may open a gateway through the plugin. */
 function shareAllowed() { return settings.get(K_SHARE, 'false') === 'true'; }
+
+/** „Dateien auf Gateways erlauben“ (default off). */
+function filesAllowed() { return settings.get(K_FILES, 'false') === 'true'; }
+
+function setFiles(on, { user = null, ip = null } = {}) {
+  if (typeof on !== 'boolean') throw new GatewaySshError('invalid', 'files: true or false');
+  const was = filesAllowed();
+  settings.set(K_FILES, on ? 'true' : 'false');
+  if (was !== on) {
+    activity(on ? 'gateway_ssh_files_allowed' : 'gateway_ssh_files_disallowed', on ? 'Files on gateways allowed' : 'Files on gateways switched off', { user }, { ip, severity: on ? 'warning' : 'info' });
+    // transfers under way end now, a terminal stays
+    if (!on) { try { require('./access').endFiles('not_allowed'); } catch (e) { logger.warn({ err: e.message }, 'file areas of gateways not ended'); } }
+  }
+  return on;
+}
 
 function hooks() { return require('./hooks'); }
 
@@ -277,7 +294,7 @@ function view() {
   const nextView = entryView(s.next);
   if (nextView) nextView.note = nextView.ageDays !== null && nextView.ageDays >= ROTATION_NOTE_DAYS;
   return {
-    enabled: enabled(), remote: remoteSetting(), share: shareAllowed(), key: entryView(s.current), next: nextView, rotatedAt: s.rotatedAt,
+    enabled: enabled(), remote: remoteSetting(), share: shareAllowed(), files: filesAllowed(), key: entryView(s.current), next: nextView, rotatedAt: s.rotatedAt,
     remindDays: REMIND_DAYS, rotationNoteDays: ROTATION_NOTE_DAYS,
   };
 }
@@ -292,6 +309,6 @@ function notifyAll() {
 }
 
 module.exports = {
-  OWNER, COMMENT, GatewaySshError, enabled, setEnabled, remoteSetting, remoteAllowed, setRemote, shareAllowed, setShare, state, generate, rotate, finishRotation, revoke,
+  OWNER, COMMENT, GatewaySshError, enabled, setEnabled, remoteSetting, remoteAllowed, setRemote, shareAllowed, setShare, filesAllowed, setFiles, state, generate, rotate, finishRotation, revoke,
   publicLines, fingerprints, privateKeyFor, privateKeyStrict, privateKeyOf, view, readable, REMIND_DAYS, ROTATION_NOTE_DAYS,
 };

@@ -60,10 +60,11 @@ function pathOfId(id) {
 }
 
 class Workspace {
-  constructor({ person, connect, target = '', login = null, account = null, startIn = null, write = false, sudo = false, rootHome = '/root', system = [], audit }) {
+  constructor({ person, connect, target = '', login = null, account = null, startIn = null, write = false, sudo = false, rootHome = '/root', system = [], gateway = false, replaced = null, audit }) {
     // forgotten, nobody would notice: whose it is, and that what happens is written down
     if (person == null || typeof audit !== 'function' || typeof connect !== 'function') throw new TypeError('Workspace: person, connect and audit are needed');
-    Object.assign(this, { person, connect, target, login, account, startIn, write, sudo, rootHome, system, audit }); // system: paths.danger
+    Object.assign(this, { person, connect, target, login, account, startIn, write, sudo, rootHome, system, gateway, replaced, audit });
+    // system: paths.danger; gateway: the page says so; replaced(path): the next update writes this file anew
     this.aborter = new AbortController();
     this.atOnce = 0;
     this.waiting = [];
@@ -188,7 +189,7 @@ class Workspace {
         if (p && (await s.stat(paths.absolute(p))).type === 'dir') dir = paths.absolute(p);
       } catch { if (s.closed) throw s.closed; /* the home then */ }
     }
-    return { dir: paths.idOf(dir), home: paths.idOf(this.home), write: this.write, account: this.account,
+    return { dir: paths.idOf(dir), home: paths.idOf(this.home), write: this.write, account: this.account, ...(this.gateway ? { gateway: true, updates: !!this.replaced } : {}),
       sudo: this.sudo && (await s.stat(this.home)).uid !== 0 }; // who is root already needs no sudo
   }
 
@@ -269,6 +270,7 @@ class Workspace {
       free: r.space ? r.space.free : null, total: r.space ? r.space.total : null, readOnly: !!(r.space && r.space.readOnly),
       entries: r.entries.map((e) => ({
         id: e.id, name: show(Buffer.from(e.id, 'base64url')), type: e.type, size: e.size == null ? null : e.size, mtime: e.mtime == null ? null : e.mtime, hidden: e.name.startsWith('.'), ...this._ownerOf(e),
+        ...(this.replaced && this.replaced(paths.join(r.path, Buffer.from(e.id, 'base64url')).toString('utf8')) ? { replaced: true } : {}),
         ...(e.link ? { link: { target: e.link.target == null ? null : show(Buffer.from(e.link.target)), type: e.link.type } } : {}),
       })),
     };
@@ -523,7 +525,7 @@ class Workspace {
  */
 class RootArea extends Workspace {
   constructor(area, sftp, own, names) {
-    super({ person: area.person, connect: async () => { throw new SftpError('root_over'); }, account: area.account, write: area.write, system: area.system, audit: (a, d) => area.audit(a, { ...d, as: 'root' }) });
+    super({ person: area.person, connect: async () => { throw new SftpError('root_over'); }, account: area.account, write: area.write, system: area.system, replaced: area.replaced, audit: (a, d) => area.audit(a, { ...d, as: 'root' }) });
     Object.assign(this, { area, sftp, own, names, home: paths.absolute(area.rootHome) });
     this.trash = new Trash(sftp, { home: this.home, root: true, system: this.system });
   }

@@ -20,7 +20,7 @@ Teilen. **Stand: Server und Seite fertig. Erreichbar erst, wenn das Plugin „Fe
 | `public/js/remote-files*.js`, `remote-files.njk`, `partials/remote-files-texts.njk` | die Seite, allein und neben dem Terminal | da |
 | `src/services/remote/files/areas.js`, `sessions.js` | Dateibereich hinter einem Ticket, Grenzen, Protokoll | da |
 | Recht, Hauptschalter, Knöpfe | Plugin „Fernzugriff“ | folgt |
-| Gateways | Kern-Weg `gatewaySsh/access.js` | folgt |
+| `src/services/gatewaySsh/access.js`, `hostFiles.js` | Dateien auf Gateways | da |
 
 ## Regeln
 
@@ -269,6 +269,24 @@ dazu hat (`sudo`), sieht den Knopf. Ist das Konto schon root, gibt es ihn nicht.
   behält Besitzer und Rechte.
 - Namen der Besitzer kommen aus `/etc/passwd` des Geräts und dienen nur der Anzeige.
 - Protokoll: `sudo_on`, `sudo_off`, `sudo_refused`, und `as: root` an jeder Aktion.
+
+## Gateways (`gatewaySsh/access.js`, `hostFiles.js`)
+
+Nur der Weg des Kerns, nie ein Ticket des Plugins. Es gelten dieselben Regeln wie für das Terminal zum Gateway:
+
+- **Aus, bis ein Administrator es erlaubt:** „Dateien auf Gateways erlauben“ (`gateway_ssh.files`). Ausschalten beendet die Dateien
+  sofort, ein Terminal daneben bleibt.
+- **Bestätigung** wie beim Terminal: neben dem Terminal gilt dessen Bestätigung, allein geöffnet ist eine eigene nötig.
+- **Wer:** nur Administratoren. Über „Fernzugriff“ sagt das Plugin zusätzlich, was die Person darf (`gatewaySsh.open({ files })`).
+- **Ende** mit allem, was das Terminal beendet, und nach 30 Minuten ohne Benutzung. Danach öffnet die Person den Bereich selbst wieder,
+  von allein geschieht es nicht. Spätestens nach 8 Stunden ist Schluss.
+- **Zählt nicht** zu „eine Sitzung je Gateway und Person“. Ein Ticket nur für Dateien wird nie ein Terminal.
+- **Host-Schlüssel:** nur der gemeldete. Ein noch nicht bestätigter lässt sich hier nicht bestätigen.
+- **Meldung** an die Administratoren wie beim Terminal; neben einem Terminal nur im Protokoll, dafür kam sie schon.
+- Nur im Browser, nicht in den Apps.
+- Die Seite zeigt den Hinweis „Das ist dein Gateway …“. Dateien, die der Host-Updater des Pi ersetzt, sind markiert. Die Liste steht in
+  `hostFiles.js` und muss zu `ALLOWED` in `gatecontrol-host-update` (Gateway-Repo) passen. Die Ordner von GateControl und `.ssh` fragen
+  beim Löschen und Umbenennen nach dem Namen.
 
 ## Protokoll (`workspace.js _change`)
 

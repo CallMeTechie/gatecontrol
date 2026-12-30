@@ -22,6 +22,12 @@
 // over both pages), the pinned host key, the recording, the log (with the plugin as the way in). A person who is no
 // administrator only while „Gateways im Fernzugriff freigeben“ is on (the plugin checked its own rights before).
 
+//
+// Files (docs/feature-ssh-files.md), only while „Dateien auf Gateways erlauben“ is on: beside the terminal with the same
+// ticket and confirmation, or by themselves with a confirmation of their own. They are no terminal session: the limit of
+// one per gateway and person does not count them. Whoever has the terminal here has everything on the gateway already, so
+// an administrator gets the files with „Als Administrator“; for a ticket of the plugin the plugin says what (forPlugin.js).
+
 const keys = require('./keys');
 const gw = require('./gateway');
 const reauth = require('../reauth');
@@ -121,7 +127,7 @@ function precheck(peerId) {
 
 function activeOf(peerId, userId) {
   try {
-    return db().prepare("SELECT COUNT(*) AS c FROM remote_sessions WHERE plugin_id = ? AND target_id = ? AND user_id = ? AND status = 'active'")
+    return db().prepare("SELECT COUNT(*) AS c FROM remote_sessions WHERE plugin_id = ? AND target_id = ? AND user_id = ? AND engine != 'files' AND status = 'active'")
       .get(OWNER, gw.targetId(peerId), userId).c;
   } catch { return 0; }
 }
@@ -129,13 +135,16 @@ function activeOf(peerId, userId) {
 /**
  * „Bestätigen und öffnen“: the confirmation, then a ticket of the core → { url, record }. `record`: false only
  * when the person switched it off; without the drive there is no recording (the page says so).
+ * `body.files`: the files without a terminal.
  */
 async function open(session, peerId, body, { ip = null } = {}) {
   const row = precheck(peerId);
+  const only = !!(body && body.files === true);
+  if (only && !keys.filesAllowed()) throw new AccessError('not_allowed', 'files on gateways are switched off in the settings');
   const since = require('../remote/accessMarks').now();
   const method = await confirm(session, peerId, body, { ip });
   const u = userRow(session.userId);
-  if (activeOf(row.id, u.id) > 0) throw new AccessError('session_open', 'you already have a session on this gateway');
+  if (!only && activeOf(row.id, u.id) > 0) throw new AccessError('session_open', 'you already have a session on this gateway');
   let recordOk = false;
   try { recordOk = require('../remote/recordings').available().available; } catch { recordOk = false; }
   const wantRecord = !(body && body.record === false);
@@ -143,7 +152,8 @@ async function open(session, peerId, body, { ip = null } = {}) {
   let t;
   try {
     t = require('../remote/sessions').createCore({
-      owner: OWNER, user: u.id, target: { id: gw.targetId(row.id), name: row.name }, record: recordOk && wantRecord, sid: session.id, since,
+      owner: OWNER, user: u.id, target: { id: gw.targetId(row.id), name: row.name }, record: !only && recordOk && wantRecord, sid: session.id, since,
+      engine: only ? 'files' : 'term', files: keys.filesAllowed() ? { mode: 'control', sudo: true } : null,
       core: { host: gw.vpnIp(row), port: sshPort(), username: gw.usernameOf(row.id, row, tel), peerId: row.id, idleMs: IDLE_MS },
     });
   } catch (e) {
@@ -213,6 +223,12 @@ async function confirmTicket(t, body, { ip = null, sid = null } = {}) {
   return { ok: true, record: t.record };
 }
 
+/** May the files of a ticket be used now (sessions.admitFiles)? They were allowed when it was made. */
+function admitFiles(t) { return keys.filesAllowed() && !admitTicket(t); }
+
+/** „Dateien auf Gateways erlauben“ switched off: every file area ends, the terminals stay. */
+function endFiles(reason) { return require('../remote/sessions').endFiles((t) => t.pluginId === OWNER, reason).ended; }
+
 /** „Gateways im Fernzugriff freigeben“ switched off: sessions of people who are no administrators end. */
 function endShared(reason) {
   return require('../remote/sessions').endCore(OWNER, reason, null, (t) => !isAdmin(userRow(t.userId)));
@@ -261,20 +277,22 @@ function peerOfTarget(targetId) {
   return m ? Number(m[1]) : null;
 }
 
-function sessionStarted(row, { hostKey = null, via = null } = {}) {
+/** `beside`: the files of a terminal — the administrators were told about that one already. */
+function sessionStarted(row, { hostKey = null, via = null, beside = false } = {}) {
   const peerId = peerOfTarget(row.target_id);
   const u = userRow(row.user_id);
   const name = row.target_name || `peer-${peerId}`;
+  const files = row.engine === 'files';
   // the way in: the gateway page, or the plugin „Fernzugriff“ (source remote)
-  activity('gateway_ssh_started', `SSH session on gateway "${name}" started by "${u ? u.username : row.user_id}"${row.record === 1 ? ' (recorded)' : ' (not recorded)'}${via ? ` via plugin "${via}"` : ''}`,
-    { peer_id: peerId, peer_name: name, user: u ? u.username : null, userId: row.user_id, sessionId: row.id, record: row.record === 1, hostKey, ...(via ? { via, source: 'remote' } : {}) }, { ip: row.client_ip || null });
+  activity(files && beside ? 'gateway_ssh_files_started' : 'gateway_ssh_started', `${files ? 'Files' : 'SSH session'} on gateway "${name}" started by "${u ? u.username : row.user_id}"${files ? '' : row.record === 1 ? ' (recorded)' : ' (not recorded)'}${via ? ` via plugin "${via}"` : ''}`,
+    { peer_id: peerId, peer_name: name, user: u ? u.username : null, userId: row.user_id, sessionId: row.id, record: row.record === 1, hostKey, ...(files ? { engine: 'files' } : {}), ...(via ? { via, source: 'remote' } : {}) }, { ip: row.client_ip || null });
 }
 
 function sessionEnded(row, { durationSeconds, reason }) {
   const peerId = peerOfTarget(row.target_id);
   const u = userRow(row.user_id);
   const name = row.target_name || `peer-${peerId}`;
-  activity('gateway_ssh_ended', `SSH session on gateway "${name}" ended (${durationSeconds}s, ${reason})`,
+  activity('gateway_ssh_ended', `${row.engine === 'files' ? 'Files' : 'SSH session'} on gateway "${name}" ended (${durationSeconds}s, ${reason})`,
     { peer_id: peerId, peer_name: name, user: u ? u.username : null, userId: row.user_id, sessionId: row.id, durationSeconds, reason }, { source: 'system' });
 }
 
@@ -295,6 +313,6 @@ function playback(session, peerId, recordingId) {
 function _resetForTest() { if (process.env.NODE_ENV === 'test') reauth._resetForTest(); }
 
 module.exports = {
-  _sshPort: null, sshPort, OWNER, IDLE_MS, AccessError, methodsFor, begin, confirm, open, precheck, admitTicket, mayOpen, beginTicket, confirmTicket, endShared,
+  _sshPort: null, sshPort, OWNER, IDLE_MS, AccessError, methodsFor, begin, confirm, open, precheck, admitTicket, admitFiles, endFiles, mayOpen, beginTicket, confirmTicket, endShared,
   activeOf, userRow, isAdmin, connect, sessionStarted, sessionEnded, endAll, endFor, playback, _resetForTest,
 };

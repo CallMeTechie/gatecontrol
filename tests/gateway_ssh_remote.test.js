@@ -414,6 +414,29 @@ describe('gateways for the plugin', () => {
     await api('put', '/gateway-ssh').send({ share: false }).expect(200);
   });
 
+  it('files beside a gateway terminal (version 15): only what the plugin says, only while the core allows them, only after the confirmation', async () => {
+    const open = async (files) => { const r = await rcall('gatewaySsh.open', { peerId: gw.peer.id, user: adminId, ...(files === undefined ? {} : { files }) }); return r.result || r; };
+    const act = async (o, op = 'start') => (await agent.post(o.url + '/files/do').set('X-CSRF-Token', csrf).send({ op })).body.error;
+    assert.equal((await open({ mode: 'alles' })).code, 'ERR_INVALID');
+    assert.equal((await open({ mode: 'control', sudo: true })).files, null, 'the core does not allow them');
+    await api('put', '/gateway-ssh').send({ files: true }).expect(200);
+    try {
+      assert.equal((await open()).files, null, 'the plugin says nothing: none');
+      const o = await open({ mode: 'view' });
+      assert.deepEqual(o.files, { mode: 'view', sudo: false });
+      await agent.get(o.url).expect(200);
+      assert.equal(await act(o), 'ended', 'not confirmed yet');
+      await agent.post(o.url + '/reauth').set('X-CSRF-Token', csrf).send({}).expect(200);
+      await agent.post(o.url + '/confirm').set('X-CSRF-Token', csrf).send({ password: ADMIN_PW, record: false }).expect(200);
+      assert.notEqual(await act(o), 'ended', 'confirmed: it goes on to the gateway');
+      // only the files: the terminal ticket stays
+      assert.equal((await rcall('gatewaySsh.end', { ref: o.ref, files: true })).result.tickets, 1);
+      assert.equal(await act(o), 'ended');
+      assert.equal(sessions.refsWhere((x) => x.ref === o.ref).length, 1);
+      assert.equal((await rcall('gatewaySsh.end', { ref: o.ref })).result.tickets, 1);
+    } finally { await api('put', '/gateway-ssh').send({ files: false }).expect(200); }
+  });
+
   it('list: a gateway that cannot be read fails the whole list, it never just goes missing; a deleted one does', async () => {
     const gateways = require('../src/services/gateways');
     const g2 = await gateways.createGateway({ name: 'gw-unlesbar', platform: 'rpi' });

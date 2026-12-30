@@ -10,6 +10,9 @@
 //
 // Limits of their own, not those of the terminals: areas per person, per device and in all; transfers per person are
 // Workspace's. An area nobody uses for idleMinutes closes (the page opens it again); one with a transfer does not.
+//
+// A gateway (a ticket of the core, services/gatewaySsh/access.js): endpoint, key, pinned host key and who may come from
+// there, the idle time of its terminal — and after it the person opens the files again themselves ("idle").
 
 const config = require('../../../../config/default');
 const logger = require('../../../utils/logger');
@@ -46,31 +49,43 @@ function record(t, action, d) {
     const u = require('../../../db/connection').getDb().prepare('SELECT username FROM users WHERE id = ?').get(t.userId);
     const what = `${ACTIONS[action] || action}${d.path ? ` "${d.path}"` : ''}${d.to ? ` → "${d.to}"` : ''}${d.as === 'root' ? ' as root' : ''}${d.broken ? ' (broken off)' : ''}${d.unclear ? ` (outcome unknown: ${d.code})` : d.code ? ` (failed: ${d.code})` : ''}`;
     require('../../activity').log('remote_file_' + action, `Files on "${t.target.name || t.target.id}": ${u ? u.username : '#' + t.userId} ${what}`, {
-      source: 'plugin', severity: action === 'sudo_refused' ? 'warning' : 'info', ipAddress: t.clientIp || null, logOnly: true,
-      details: { plugin: t.pluginId, userId: t.userId, targetId: t.target.id, targetName: t.target.name || null, action, ...d },
+      source: t.core && !t.core.via ? 'admin' : 'plugin', severity: action === 'sudo_refused' ? 'warning' : 'info', ipAddress: t.clientIp || null, logOnly: true,
+      details: { plugin: t.core ? t.core.via : t.pluginId, ...(t.core ? { peer_id: t.core.peerId } : {}), userId: t.userId, targetId: t.target.id, targetName: t.target.name || null, action, ...d },
     });
   } catch (e) { logger.warn({ err: e.message, action }, 'file area: action not logged'); }
+}
+
+/** Where a gateway is, its key and which host key it must have → like the plugin's way below. */
+function gatewayWay(t) {
+  let g;
+  try { g = require('../../gatewaySsh/access').connect(t); } catch (e) { throw new SftpError(e && e.code === 'credential_unreadable' ? 'key_unreadable' : 'unreachable'); }
+  return { host: g.host, port: g.port, secret: g.secret, algorithms: g.algorithms, check: g.check };
+}
+
+async function pluginWay(t, plugin) {
+  let ep;
+  try { ep = await require('../targets').endpoint(plugin, t.target); } catch { ep = null; }
+  if (!ep || !ep.host) throw new SftpError('unreachable');
+  if (!t.target.listener) t.endpointHost = ep.host; // the VPN device behind a name (sessions.linksOf)
+  return { host: ep.host, port: ep.port, secret: require('../term').secretOf(t.pluginId, t.credential, t.target),
+    check: (fp) => require('../hostKeys').check(t.pluginId, t.target.id, fp, { userId: t.userId, targetName: t.target.name }) };
 }
 
 /** The connection of an area: the ticket still good, the host key pinned, the secret from the vault only now. */
 async function connect(t, a) {
   const plugin = sessions().admitFiles(t);
   if (!plugin) throw new SftpError('ended');
-  const { connectSsh, secretOf } = require('../term');
-  let ep;
-  try { ep = await require('../targets').endpoint(plugin, t.target); } catch { ep = null; }
-  if (!ep || !ep.host) throw new SftpError('unreachable');
-  if (!t.target.listener) t.endpointHost = ep.host; // the VPN device behind a name (sessions.linksOf)
-  const secret = secretOf(t.pluginId, t.credential, t.target);
+  const { connectSsh } = require('../term');
+  const { host, port, secret, algorithms, check: pinned } = t.core ? gatewayWay(t) : await pluginWay(t, plugin);
   let client = null;
   const stop = () => { try { if (client) client.end(); } catch { /* closed */ } };
   a.w.signal.addEventListener('abort', stop);
   try {
     if (a.w.ended) throw new SftpError('ended');
     const c = await connectSsh({
-      host: ep.host, port: ep.port, secret, onClient: (x) => { client = x; },
+      host, port, secret, algorithms, onClient: (x) => { client = x; },
       verify: (fp) => {
-        const r = require('../hostKeys').check(t.pluginId, t.target.id, fp, { userId: t.userId, targetName: t.target.name });
+        const r = pinned(fp);
         if (r !== 'ok') throw new SftpError(r === 'mismatch' ? 'host_key_mismatch' : 'host_key_unpinned');
         // whoever comes by whatever entry: the same account on the same device (tries.js)
         a.w.login = `${fp.sha256}\n${secret.username}`;
@@ -88,9 +103,18 @@ async function connect(t, a) {
   } finally { a.w.signal.removeEventListener('abort', stop); }
 }
 
-/** The area of a claimed ticket, made when there is none → Workspace. Throws SftpError ended | busy | unavailable. */
-function of(t) {
+const idleOf = (t) => (t.core && t.core.idleMs) || config.remoteFiles.idleMinutes * 60000;
+const idle = (a, now) => !a.w.transfers && now - a.w.lastActive >= idleOf(a.ticket);
+
+/**
+ * The area of a claimed ticket, made when there is none → Workspace. `begin`: the person opens it („start“). Throws
+ * SftpError ended | areas | idle.
+ */
+function of(t, begin = false, now = Date.now()) {
   if (!t || !t.files || !sessions().admitFiles(t)) throw new SftpError('ended');
+  if (t.core && areas.has(t.ref) && idle(areas.get(t.ref), now)) leave(t.ref, 'idle');
+  if (t.idled && !begin) throw new SftpError('idle');
+  t.idled = false;
   const have = areas.get(t.ref);
   if (have) { have.bye = false; return have.w; }
   if (!admit({ userId: t.userId, pluginId: t.pluginId, targetId: t.target.id }).ok) throw new SftpError('areas');
@@ -99,6 +123,7 @@ function of(t) {
   a.w = new Workspace({
     person: t.userId, target: `${t.pluginId}\n${t.target.id}`, write: t.files.mode === 'control', sudo: t.files.sudo === true,
     connect: () => connect(t, a),
+    ...(t.core ? { gateway: true, ...require('../../gatewaySsh/hostFiles').of(t.core.peerId, t.core.username) } : {}),
     startIn: t.tmux ? (c) => require('./cwd').tmuxCwd(c, t.tmux.attach || t.tmux.create) : null,
     audit: (action, d) => record(t, action, d),
   });
@@ -127,13 +152,15 @@ function leave(ref, reason = 'normal') {
   const a = areas.get(ref);
   if (!a) return;
   shut(a, reason);
+  if (reason === 'idle') a.ticket.idled = true;
   if (a.sid) { try { sessions().end(a.sid, reason); } catch (e) { logger.warn({ err: e.message }, 'file area: end not recorded'); } }
 }
 
 function check(now = Date.now()) {
   for (const [ref, a] of [...areas]) {
     if (now >= a.ticket.expiresAt) leave(ref, 'time_limit');
-    else if (!a.w.transfers && (a.bye || now - a.w.lastActive >= config.remoteFiles.idleMinutes * 60000)) leave(ref);
+    else if (a.bye && !a.w.transfers) leave(ref);
+    else if (idle(a, now)) leave(ref, a.ticket.core ? 'idle' : 'normal');
     else if (a.sid) sessions().heartbeat(a.sid);
   }
 }
