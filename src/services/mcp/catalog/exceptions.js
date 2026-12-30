@@ -31,8 +31,8 @@ const OTHER = Object.freeze({
   handbook: ['GET /gateways/handbook', 'GET /plugins/:id/handbook'],
   // the API of the plugins behind one endpoint (part H)
   plugin: ['ALL /plugins/:id/api/{*rest}'],
-  // nothing to manage: a sign of life
-  none: ['GET /ping'],
+  // nothing to manage: a sign of life, the old API of the apps
+  none: ['GET /ping', 'GET /rdp/status', 'GET /rdp/:id/status', 'GET /rdp/:id/wol/status', 'POST /rdp/:id/wol'],
 });
 
 const reasons = new Map(Object.entries(OTHER).flatMap(([why, list]) => list.map((e) => [e, why])));

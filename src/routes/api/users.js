@@ -141,7 +141,7 @@ router.put('/settings/profile', (req, res) => {
 router.get('/:id/profile', (req, res) => {
   const id = parseId(req);
   if (!id) return res.status(404).json({ ok: false, error: req.t('error.users.not_found') });
-  try { return res.json({ ok: true, profile: profileSvc.adminView(id, req.session.userId) }); } catch (err) { return profileError(req, res, err); }
+  try { return res.json({ ok: true, profile: profileSvc.adminView(id, actorId(req)) }); } catch (err) { return profileError(req, res, err); }
 });
 router.post('/:id/profile/phones/:pid/confirm', (req, res) => {
   const id = parseId(req);

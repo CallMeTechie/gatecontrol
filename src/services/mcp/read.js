@@ -36,7 +36,8 @@ async function run(e, params, who) {
     logger.warn({ function: e.id, status: r.status, code: r.body && r.body.code }, 'mcp: function not answered');
     throw new McpError(r.status === 400 ? 'params' : 'failed', { function: e.id, status: r.status, ...(typeof (r.body && r.body.code) === 'string' && /^[A-Za-z_]{1,60}$/.test(r.body.code) ? { reason: r.body.code } : {}) });
   }
-  const { ok, ...rest } = r.body;
+  const rest = Array.isArray(r.body) ? r.body : { ...r.body };
+  delete rest.ok;
   const { value, hidden } = shape(rest, e.out);
   return { function: e.id, result: value, hidden: [...new Set([...hidden])].sort() };
 }

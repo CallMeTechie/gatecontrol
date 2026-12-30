@@ -7,7 +7,7 @@ Umkehrbare erst nach Bestätigung am Handy, auf Wunsch zeitlich begrenzt ohne R�
 |---|---|---|
 | A | dieser Vertrag, `src/utils/principal.js` | **vorhanden** |
 | B | Zugänge, Anfragen, Bestätigung, Not-Aus (`src/services/mcp/`, `src/routes/api/mcp.js`, Migration 185), noch ohne Eingang und ohne Funktionen | **vorhanden** |
-| C | Verzeichnis der Funktionen mit Wirkung, zuerst alles Lesende | geplant |
+| C | Verzeichnis (`services/mcp/catalog/`), 191 lesende Funktionen, Verteiler (`dispatch.js`), Formfilter (`shape.js`) | **vorhanden**, noch ohne Eingang |
 | D | Eingang `/mcp`, Lesen, Oberfläche „Claude Code“ | geplant |
 | E, F | Ändern mit Bestätigung und Rückgängig, dann die übrigen Funktionen | geplant |
 | G | Vollzugriff auf Zeit | geplant |
@@ -49,12 +49,14 @@ Unterschiede im Inhalt einer Antwort, bis auf die Fälle in `tests/api_person_fi
 
 Gemessen damit (alle Lizenzmerkmale an): 661 Verwaltungs-Endpunkte in 42 Bereichen, 246 davon GET; 473 lassen nur eine Browser-Sitzung zu (162 GET), 188 auch einen Schlüssel mit `full-access`.
 
-### Was Claude später ist (Teil D und E)
+### Was Claude ist (Teil C)
 
 Ein vierter Wert `claude` mit `accessId`, `userId` und `requestId`. Setzen kann ihn nur der interne Verteiler, über eine `WeakMap` je Anfrage im selben Modul, nicht über ein Feld an `req`.
 Die Folgen sind absichtlich ungleich:
 
-- `personId(req)` ist für Claude `null`. Jeder Wächter „nur Browser-Sitzung“ lehnt also ab, bis er es ausdrücklich anders weiß. Vergisst man einen, ist zu wenig möglich, nie zu viel.
+- `personId(req)` ist für Claude `null`. Was nur ein Mensch darf, fragt danach (`requirePerson`) und lehnt ab. `actorId(req)` nennt die Person, in deren Namen gehandelt wird, und gilt für beide.
+- `requireAdminSession` lässt Claude mit den Rechten der Person durch, damit nicht jeder der 473 Endpunkte einzeln geöffnet werden muss. Ob die Funktion erlaubt ist, hat davor die Stufe entschieden. Was gesperrt ist, hat zusätzlich `requirePerson`;
+  `tests/mcp_dispatch.test.js` ruft jeden gesperrten Endpunkt am Verzeichnis vorbei auf und verlangt eine Ablehnung.
 - `isToken(req)` ist für Claude `false`. Der CSRF-Schutz greift also, und wo nur Schlüssel ausgeschlossen sind, käme Claude durch. Deshalb darf **nur** der Verteiler einen Handler so aufrufen,
   und nur für eine Funktion aus dem Verzeichnis, deren Stufe gerade geprüft ist.
 

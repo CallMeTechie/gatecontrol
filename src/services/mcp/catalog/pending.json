@@ -198,7 +198,6 @@
  "POST /plugins/install",
  "POST /plugins/license-key",
  "PUT /plugins/policy",
- "POST /rdp/:id/wol",
  "POST /routes",
  "DELETE /routes/:id",
  "PUT /routes/:id",

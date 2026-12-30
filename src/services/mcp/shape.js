@@ -9,6 +9,8 @@
 //   spec   1               a plain value: number, true/false, text (cleaned and shortened)
 //          'url'           an address without its query and without a user name in it
 //          'log'           a requested path of an access log: no query, long random parts shortened
+//          'line'          free text of a log: the addresses in it like 'log'
+//          'origin'        only the server of an address: its path is a password (webhooks)
 //          [spec]          a list
 //          { field: spec } exactly these fields
 //          { '*': spec }   a map whose keys are data (numbers, names)
@@ -41,7 +43,10 @@ const url = (s) => text(String(s).split(/[?#]/)[0]);
 /** A part of a path that nobody types: long, with digits and letters mixed. */
 const RANDOM = /^(?=[^/]*\d)(?=[^/]*[A-Za-z])[^/]{20,}$/;
 const log = (s) => url(s).split('/').map((p) => (RANDOM.test(p) ? `${p.slice(0, 4)}…` : p)).join('/');
-const PLAIN = { 1: text, url, log };
+/** Free text: everything from „?“ to the next space, and random parts between slashes. */
+const line = (s) => text(String(s).replace(/(\/[^\s?"'<>]*)\?[^\s"'<>]*/g, '$1').replace(/(?<=\/)[^\s/"'<>]{20,}/g, (p) => (RANDOM.test(p) ? `${p.slice(0, 4)}…` : p)));
+const origin = (s) => { try { const u = new URL(String(s)); return `${u.protocol}//${u.host}/…`; } catch { return '[hidden]'; } };
+const PLAIN = { 1: text, url, log, line, origin };
 
 const isMap = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const NAME_RE = /^[A-Za-z_][A-Za-z0-9_.-]{0,60}$/;
@@ -50,7 +55,7 @@ function shape(value, spec) {
   const hidden = new Set();
   const skip = (path) => { if (hidden.size < HIDDEN_MAX) hidden.add(path || '.'); return undefined; };
   (function known(s) { // a mistake in the catalogue is an error, never an open door
-    if (s === 1 || s === 'url' || s === 'log') return;
+    if (s === 1 || (typeof s === 'string' && s !== '1' && Object.hasOwn(PLAIN, s))) return;
     if (Array.isArray(s) && s.length === 1) return void known(s[0]);
     if (!isMap(s)) throw new Error('mcp: unknown shape');
     for (const v of Object.values(s)) known(v);
@@ -87,4 +92,4 @@ function shape(value, spec) {
   return { value: out === undefined ? null : out, hidden: [...hidden].sort() };
 }
 
-module.exports = { shape, text, url, log };
+module.exports = { shape, text, url, log, line, origin };

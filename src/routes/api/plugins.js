@@ -85,7 +85,7 @@ function pluginParam(req, res) {
 }
 
 function currentUser(req) {
-  const u = require('../../services/users').getById(req.session.userId);
+  const u = require('../../services/users').getById(actorId(req));
   return u ? { id: u.id, name: u.display_name || u.username, role: u.role } : null;
 }
 
