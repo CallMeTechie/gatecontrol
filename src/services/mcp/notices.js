@@ -19,6 +19,10 @@ function tell(type, r, ttlS = null) {
 function factor(userId, f) {
   try { return require('../notify/hub').emitMcp(`mcp_factor_new_${f.kind}`, { userId, factor: f.ref, when: f.when, ttlS: f.ttlS }); } catch (e) { logger.warn({ err: e.message }, 'mcp: person not told'); return null; }
 }
+/** It counted already when the person said that it is not theirs: what is left to do. */
+function factorStays(userId, ref) {
+  try { return require('../notify/hub').emitMcp('mcp_factor_stays', { userId, factor: ref, ttlS: 30 * 86400 }); } catch (e) { logger.warn({ err: e.message }, 'mcp: person not told'); return null; }
+}
 /** The key a notice about a factor is about, null for anything else. */
 function factorOfNotice(notificationId) {
   const n = getDb().prepare('SELECT source, event_type, collapse_key FROM notifications WHERE id = ?').get(notificationId);
@@ -76,4 +80,4 @@ function requestOfNotice(notificationId) {
   return require('./store').isRequestId(id) ? id : null;
 }
 
-module.exports = { REJECT, keyOf, log, access, factor, factorOfNotice, waiting, ended, withdraw, isWaiting, requestOfNotice };
+module.exports = { REJECT, keyOf, log, access, factor, factorStays, factorOfNotice, waiting, ended, withdraw, isWaiting, requestOfNotice };
