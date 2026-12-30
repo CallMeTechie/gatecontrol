@@ -159,7 +159,7 @@ router.post('/enrollment', selfServiceLimiter, async (req, res) => {
   try {
     const enrollment = require('../../services/clientEnrollment');
     const scopes = [...enrollment.DEFAULT_SCOPES];
-    const result = enrollment.createCode({ userId: user.id, scopes });
+    const result = enrollment.createCode({ userId: user.id, scopes, actorId: user.id });
     const base = require('../../utils/appBaseUrl').appBaseUrl(req);
     const link = `gatecontrol://enroll?url=${encodeURIComponent(base)}&code=${result.code}`;
     activity.log('self_enrollment_created', `User "${user.username}" created a setup code for an own device`, {

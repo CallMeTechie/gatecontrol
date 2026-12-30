@@ -6535,6 +6535,8 @@ a.sc-item:hover { border-color: var(--teal); color: var(--teal); }
 .us-error{padding:10px 12px; border-radius:10px; background:var(--red-bg); border:1px solid var(--red-bd); color:var(--red); font-size:13px}
 .us-error[hidden]{display:none}
 .us-warnbox{padding:10px 12px; border-radius:11px; background:var(--amber-bg); border:1px solid var(--amber-bd); font-size:13px}
+.us-warnbox a{display:inline-block; margin-top:8px; color:var(--teal); font-weight:700; text-decoration:underline; text-underline-offset:2px}
+[data-theme="light"] .us-warnbox a{color:var(--teal-dim)}
 
 /* dialogs */
 .us-dlg .modal{max-height:calc(100vh - 64px); display:flex; flex-direction:column}

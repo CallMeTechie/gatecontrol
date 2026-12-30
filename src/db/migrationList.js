@@ -5089,6 +5089,17 @@ const migrations = [
       ALTER TABLE assistant_plans ADD COLUMN approve_session TEXT;`,
     detect: (db) => ['wait_until', 'wait_since', 'wait_told', 'approve_session'].every((c) => hasColumn(db, 'assistant_plans', c)),
   },
+  {
+    version: 184,
+    name: 'new_device_notice',
+    // The notice to a person that a device was set up in their name (services/newDeviceNotice.js): still open for this
+    // peer and who set it up (null: nothing to say), and who issued the code or the access it is set up with.
+    sql: `
+      ALTER TABLE peers ADD COLUMN announce_by INTEGER;
+      ALTER TABLE client_enrollment_codes ADD COLUMN issued_by INTEGER;
+      ALTER TABLE api_tokens ADD COLUMN issued_by INTEGER;`,
+    detect: (db) => hasColumn(db, 'peers', 'announce_by') && hasColumn(db, 'client_enrollment_codes', 'issued_by') && hasColumn(db, 'api_tokens', 'issued_by'),
+  },
 ];
 
 module.exports = { migrations };

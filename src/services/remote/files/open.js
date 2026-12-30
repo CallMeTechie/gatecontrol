@@ -65,14 +65,14 @@ async function openRoot(client, { password = null, timeoutMs = START_MS } = {}) 
   }
   let asked = false;
   const { stream, head } = await marked(client, (start, none, prompt) =>
-    // -k: no remembered sudo login is used or left behind; LC_ALL=C: the messages below in English
-    `LC_ALL=C sudo -k -S -p ${prompt} -- /bin/sh -c '${serverScript(start, none)}'`, {
+    // -k: no remembered sudo login is used or left behind; LC_ALL=C: the messages below in English.
+    // Without a password -n: sudo says so without asking. A question broken off counts as a failed login on the device
+    `LC_ALL=C sudo -k ${secret == null ? '-n' : `-S -p ${prompt}`} -- /bin/sh -c '${serverScript(start, none)}'`, {
     timeoutMs,
-    classify: sudoError,
+    classify: (err, code) => sudoError(err, code, asked),
     onPrompt(ch, n, err) {
       if (n > 1) throw new SftpError(/try again/i.test(err) ? 'password_wrong' : 'second_factor');
       asked = true;
-      if (secret == null) throw new SftpError('password_needed');
       ch.write(secret + '\n');
       secret = null;
     },
@@ -81,11 +81,12 @@ async function openRoot(client, { password = null, timeoutMs = START_MS } = {}) 
 }
 
 /** What sudo said when it ended without starting anything (its text goes no further than this function). */
-function sudoError(err, code) {
+function sudoError(err, code, asked) {
   if (/must have a tty/i.test(err)) return 'sudo_tty';
   if (/not in the sudoers|not allowed to run sudo|may not run sudo/i.test(err)) return 'no_sudo';
   if (/not allowed to execute/i.test(err)) return 'sudo_limited';
   if (code === 127) return 'sudo_missing';
+  if (!asked && /a password is required/i.test(err)) return 'password_needed';
   if (/incorrect password|try again/i.test(err)) return 'password_wrong';
   return 'sudo_failed';
 }
