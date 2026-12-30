@@ -136,23 +136,29 @@ function notices(now = Date.now()) {
   return out;
 }
 
-function dismissed() { try { const v = JSON.parse(settings.get(DISMISSED_KEY, '{}') || '{}'); return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; } catch { return {}; } }
+/** What is hidden, as a list [{ id, sig }]; anything else in the setting counts as nothing. */
+function dismissed() {
+  let v = null;
+  try { v = JSON.parse(settings.get(DISMISSED_KEY, '[]') || '[]'); } catch { v = null; }
+  return Array.isArray(v) ? v.filter((x) => x && typeof x.id === 'string' && typeof x.sig === 'string').map((x) => ({ id: x.id, sig: x.sig })) : [];
+}
+const isHidden = (list, n) => list.some((x) => x.id === n.id && x.sig === n.sig);
 /** What is over or says something else now is hidden no longer. */
 function forget(list) {
   const was = dismissed();
-  const keep = Object.fromEntries(Object.entries(was).filter(([id, sig]) => list.some((n) => n.id === id && n.sig === sig)));
-  if (Object.keys(keep).length !== Object.keys(was).length) settings.set(DISMISSED_KEY, JSON.stringify(keep));
+  const keep = was.filter((x) => isHidden(list, x));
+  if (keep.length !== was.length) settings.set(DISMISSED_KEY, JSON.stringify(keep));
 }
 /** An administrator hides one notice of the dashboard, for everybody, as it is now. → false when it says something else meanwhile */
 function dismiss(id, sig, { ip = null, userId = null } = {}) {
   const n = notices().find((x) => x.id === id && x.sig === sig);
   if (!n) return false;
-  settings.set(DISMISSED_KEY, JSON.stringify({ ...dismissed(), [id]: sig }));
+  settings.set(DISMISSED_KEY, JSON.stringify([...dismissed().filter((x) => x.id !== n.id), { id: n.id, sig: n.sig }]));
   require('./activity').log('child_protection_dismissed', `Notice hidden: rules at home do not hold on VPN devices of "${n.name}"`, { source: 'admin', ipAddress: ip, severity: 'info', details: { userId: n.userId, reason: n.why, actorId: userId } });
   return true;
 }
 /** For the dashboard: without what was hidden. */
-function open(now) { const list = notices(now); const hidden = dismissed(); return list.filter((n) => hidden[n.id] !== n.sig); }
+function open(now) { const list = notices(now); const hidden = dismissed(); return list.filter((n) => !isHidden(hidden, n)); }
 
 /** Where it is put right: the plugin that runs the DNS protection, else its entry in the catalogue. */
 function href() {

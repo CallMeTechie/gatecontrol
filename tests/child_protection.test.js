@@ -155,6 +155,25 @@ describe('where it shows', () => {
     assert.equal((await rows()).length, 1);
   });
 
+  it('only a notice that exists is kept, as a list; what is broken in there hides nothing', async () => {
+    const settings = require('../src/services/settings');
+    const url = '/api/v1/system/notices/child-vpn/dismiss';
+    const [p] = await rows();
+    for (const id of ['__proto__', 'constructor', 'toString']) {
+      await post(url, { id, sig: p.child.sig }).expect(409);
+      await agent.post(url).set('X-CSRF-Token', getCsrf()).set('Content-Type', 'application/json').send(`{"id":"${id}","sig":"${p.child.sig}","__proto__":{"x":1}}`).expect(409);
+    }
+    assert.equal(settings.get(child.DISMISSED_KEY, null), null, 'nothing stored');
+    for (const v of ['{', 'null', '5', '{"__proto__":"x"}', '[null,1,"a",{},{"id":1,"sig":2},{"id":"__proto__","sig":"x"}]']) {
+      settings.set(child.DISMISSED_KEY, v);
+      assert.equal((await rows()).length, 1, v);
+    }
+    await post(url, { id: p.child.key, sig: p.child.sig }).expect(200);
+    await post(url, { id: p.child.key, sig: p.child.sig }).expect(200);
+    assert.deepEqual(JSON.parse(settings.get(child.DISMISSED_KEY)), [{ id: p.child.key, sig: p.child.sig }]);
+    assert.deepEqual(await rows(), []);
+  });
+
   it('„Sicherheit“: the check with person, devices and reason; right, and without children', async () => {
     const c = await check();
     assert.deepEqual([c.severity, c.status, c.items.map((i) => [i.kind, i.id, i.label, i.why])], ['warning', 'fail', [['user', mia, 'Mia Muster: Tablet', 'off']]]);
