@@ -76,7 +76,7 @@ function profilesAt(gateway, h, userId) {
 /**
  * The times and blocks of a child at home, and whether they hold in the VPN: there the DNS filter of the home is not asked.
  * Content counts, not the name: a profile linked with the home's carries the same, any other has to hold at least as much.
- * → { why: null (it holds) | 'off' | 'paused' | 'rules', profile: what holds in the VPN | null, foreign: may another DNS be used? }
+ * → { why: null (it holds) | 'off' | 'paused' | 'rules', home: the profile at home that does not hold, null: a pause of the internet, profile: what holds in the VPN | null, foreign: may another DNS be used? }
  * live: false leaves out whether the filter answers this very moment (a short outage is no change of a rule)
  */
 function protection(userId, { live = true } = {}) {
@@ -90,14 +90,20 @@ function protection(userId, { live = true } = {}) {
   const mine = s.profiles.find((p) => p.id === vpn.profileOfUser(userId, s).profileId) || s.profiles[0];
   let rules = false;
   let holds = true;
+  let home = null; // the first that does not hold, else the first one
   for (const g of getDb().prepare("SELECT id FROM peers WHERE peer_type = 'gateway' AND enabled = 1 ORDER BY id").all()) {
     const h = require('../../../homeDns').get(g.id);
     if (!h.enabled) continue;
-    for (const p of profilesAt(g.id, h, userId).filter(restricts)) { rules = true; if (!holdsAll(p, h, mine, s)) holds = false; }
+    for (const p of profilesAt(g.id, h, userId).filter(restricts)) {
+      const held = holdsAll(p, h, mine, s);
+      if (!rules || (holds && !held)) home = p.name;
+      rules = true;
+      if (!held) holds = false;
+    }
   }
   if (require('../../../homeInternet').current(userId).pause) { rules = true; if (!s.homeInternet) holds = false; }
   const why = !rules ? null : (!on ? 'off' : (paused ? 'paused' : (holds ? null : 'rules')));
-  return { why, profile: on && !paused && restricts(mine) ? mine.name : null, foreign: !s.blockForeignDns };
+  return { why, home, profile: on && !paused && restricts(mine) ? mine.name : null, foreign: !s.blockForeignDns };
 }
 
 /** May a device be for this person now? → { person, guard }; throws. */
@@ -106,7 +112,7 @@ function allowed(p, live = true) {
   if (!person) throw new PlanError('phone_person');
   const guard = person.child ? protection(person.id, { live }) : null;
   // going around what holds at home is nothing the assistant prepares
-  if (guard && guard.why) throw new PlanError(`phone_child_${guard.why}`, { person: person.name });
+  if (guard && guard.why) throw new PlanError(`phone_child_${guard.why}`, { person: person.name, what: { t: `assistant.plan.phone.${guard.home ? 'home_profile' : 'home_pause'}` }, from: guard.home || '' });
   return { person, guard };
 }
 /** Everything that needs no waiting, before something is made → { person, guard }; throws. */
@@ -173,7 +179,8 @@ const byConfig = {
   /** Only the very device of this step: after a restored backup its number may be another one's. */
   row(a) { const r = deviceRow(a.peer); return r && keyOf(r) === a.key ? r : null; },
   seen: (r, a) => !!r && Number(r.latest_handshake) * 1000 >= a.at - 5000,
-  used(a) { return this.seen(this.row(a), a); },
+  /** Switched off it lets nobody in, whatever it did before: a new code is possible then. */
+  used(a) { const r = this.row(a); return this.seen(r, a) && r.enabled === 1; },
   look(a) {
     const r = this.row(a);
     if (!r || r.enabled !== 1) return { over: true };
@@ -186,8 +193,8 @@ const byConfig = {
   shut(a) {
     const r = this.row(a);
     if (!r) return { made: false, closed: Promise.resolve() };
-    // never used: nobody misses it. Used: locked, not deleted
-    if (!this.seen(r, a) && !a.vpnAt) {
+    // never used, or ran out before the plan had seen it: nobody misses it. Used: locked, not deleted
+    if (!a.vpnAt && (r.enabled !== 1 || !this.seen(r, a))) {
       // off first: should removing it fail, the old code does not come back to life
       getDb().prepare('UPDATE peers SET enabled = 0 WHERE id = ?').run(r.id);
       return { made: false, closed: quiet(peers().remove(r.id)) };
@@ -214,11 +221,11 @@ const action = {
       person.child && ['phone_child', v], person.child && (guard.profile ? ['phone_child_dns', { profile: guard.profile }] : ['phone_child_free', v]), person.child && guard.profile && guard.foreign && 'phone_child_foreign',
       ['phone_hand', v], p.kind === 'iphone' && 'phone_key'] }) };
   },
-  read(p) { const person = personOf(p.user); return { person, guard: person && person.child ? protection(person.id, { live: false }) : null, ready: KINDS[p.kind].way !== 'code' || !!agent().origin() }; },
-  /** The access the step made: the token and the VPN device that is on. */
+  read(p) { const person = personOf(p.user); return { person, guard: person && person.child ? { ...protection(person.id, { live: false }), home: undefined } : null, ready: KINDS[p.kind].way !== 'code' || !!agent().origin() }; },
+  /** The access the step made: the token of the app (it counts although the VPN device is off already), else the VPN device that is on. */
   mark(p, applied) {
     const a = applied && applied.ticket ? wayOf(p).access(applied) : null;
-    if (!a || !a.peer || a.peer.enabled !== 1) return { access: null };
+    if (!a || !a.peer || (a.peer.enabled !== 1 && !a.token)) return { access: null };
     // numbers, key and owner: a new name or address does not make it another phone
     return { access: { token: a.token, peer: { id: a.peer.id, owner: a.peer.user_id, key: keyOf(a.peer) } } };
   },
@@ -280,7 +287,12 @@ const action = {
   async undo(p, _before, applied) { await this.shut(p, applied).closed; },
   undone: () => make('assistant.plan.ok.phone_undone'),
   /** It cannot be taken back any more: how to lock it by hand. */
-  byHand(p, applied) { const a = applied && applied.ticket ? wayOf(p).access(applied) : null; return make('assistant.plan.api.undo_phone', { device: a && a.peer ? a.peer.name : p.name }); },
+  byHand(p, applied) {
+    const a = applied && applied.ticket ? wayOf(p).access(applied) : null;
+    const v = { name: p.name, device: a && a.peer ? a.peer.name : p.name };
+    if (a && a.token) return make('assistant.plan.api.undo_phone_app', v);
+    return make(a && a.peer && a.peer.enabled !== 1 ? 'assistant.plan.api.undo_phone_off' : 'assistant.plan.api.undo_phone', v);
+  },
 };
 
 module.exports = [action];

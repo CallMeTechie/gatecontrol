@@ -332,6 +332,22 @@ describe('the app', () => {
     const r = await w.me.post(`${w.P}/${q.id}/undo`, { digest: q.digest });
     assert.deepEqual([r.status, r.body.code, tokens().length], [409, 'undo_changed', 1]);
     assert.match(r.body.error, /Peers \/ Clients.*Anders/);
+    assert.match(r.body.error, /„Benutzer“.*Mias Handy/, 'the access of the app is another thing than the VPN device');
+  });
+
+  it('K3: the VPN device is off by hand already: taking back still ends the access of the app', async () => {
+    const q = await done();
+    await require('../src/services/peers').toggle(devices()[0].id);
+    assert.deepEqual([tokens().length, devices()[0].enabled], [1, 0]);
+    const b = await undo(q);
+    assert.deepEqual([b.steps[0].state, tokens().length, devices()[0].enabled], ['undone', 0, 0]);
+    w.db.prepare(`DELETE FROM peers WHERE ${own} ?`).run(w.device);
+    const i = await done({ kind: 'iphone' });
+    await require('../src/services/peers').toggle(devices()[0].id);
+    const r = await w.me.post(`${w.P}/${i.id}/undo`, { digest: i.digest });
+    assert.equal(r.status, 409);
+    assert.match(r.body.error, /schon ausgeschaltet/);
+    assert.doesNotMatch(r.body.error, /Besitzer/);
   });
 
   it('no plugin can read or end the code', async () => {
@@ -405,6 +421,18 @@ describe('an iPhone', () => {
     assert.deepEqual([devices()[0].expires_at, devices()[0].enabled], [null, 1], 'in use it stays');
   });
 
+  it('K2: a handshake in the last seconds, switched off before the plan looked: a new code works, nothing is left over', async () => {
+    const p = await waiting({ kind: 'iphone' });
+    await code(p);
+    w.runner.haltWaiting();
+    await w.sleep(40);
+    handshake();
+    w.db.prepare(`UPDATE peers SET enabled = 0 WHERE ${own} ?`).run(w.device); // the check of every minute
+    const c = await ahead(6000, () => human(p));
+    assert.equal(c.status, 200, JSON.stringify(c.body));
+    assert.deepEqual(devices().map((x) => x.enabled), [1], 'the old one is gone');
+  });
+
   it('H4: the old device cannot be removed: no unhandled error, and it runs out', async () => {
     const peers = require('../src/services/peers');
     const was = peers.remove;
@@ -468,7 +496,8 @@ describe('a child', () => {
     const run = await open();
     const e = (await submit(run).expect(422)).body;
     assert.deepEqual([e.reason, e.field], ['phone_child_off', 'person']);
-    assert.match(e.helps, /DNS-Schutz/);
+    assert.match(e.error, /DNS-Profil Kinder/, 'which rules at home');
+    assert.match(e.helps, /DNS-Schutz.*[Vv]erbinde.*Profil/);
     assert.equal((await submit(run, { kind: 'iphone' })).status, 422);
     await submit(run, { person: String(ben) }).expect(201);
   });
@@ -487,6 +516,8 @@ describe('a child', () => {
       ]) {
         set({ profile: { ...full, ...x }, ...all });
         assert.equal(await tries(), 'phone_child_rules', why);
+        const e = (await submit(await open())).body;
+        assert.ok(/DNS-Profil Kinder/.test(e.error) && /^Verbinde .*Profil zu Hause/.test(e.helps), e.error);
       }
       set({ profile: { ...full, schedules: [{ ...NIGHT, from: '19:00', to: '08:00' }], deny: ['alt.example.net', 'neu.example.net'] } });
       assert.equal(await tries(), 'plan', 'more is fine');
@@ -566,6 +597,7 @@ describe('a child', () => {
   it('a pause of the internet counts as well', async () => {
     child(mia);
     w.db.prepare("INSERT INTO home_internet (user_id, kind, until_at, created_at) VALUES (?, 'pause', ?, ?)").run(mia, Date.now() + 3600000, Date.now());
+    assert.match((await submit(await open())).body.error, /„Internet pausieren“/);
     assert.equal(await tries(), 'phone_child_off');
     await vpnOn({}, async (set) => {
       assert.equal(await tries(), 'plan');

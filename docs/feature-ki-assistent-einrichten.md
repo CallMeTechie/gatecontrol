@@ -436,7 +436,7 @@ Ein Administrator bittet im Gespräch, das Handy einer Person einzurichten. Kart
 - **Der Plan sagt**, für wen das Handy ist, wie es heißt, welche Art es ist, was es danach darf und wie viele Geräte die Person schon hat.
 - **Höchstens ein gültiger Code je Plan**, nach dem Ende keiner. Ein neuer Code macht den alten ungültig.
 - **Vorher geprüft** (beim Vorlegen, vor dem Schritt, vor jedem Code und noch einmal, bevor er herausgeht): Person, Lizenz `vpn_peers`, https-Adresse für die App, Kinderschutz. Beim Einlösen prüft `clientEnrollment` Person und Lizenz wieder.
-- **Rückgängig sperrt nur dieses Handy:** Zugangstoken widerrufen, VPN-Gerät ausschalten. Nichts wird gelöscht, andere Geräte der Person bleiben. Verglichen werden nur Nummer, Schlüssel und Besitzer des VPN-Geräts und sein Token; ein neuer Name oder eine neue Adresse hindert nicht. Lehnt Rückgängig doch ab, nennt die Meldung den Weg von Hand (`byHand`).
+- **Rückgängig sperrt nur dieses Handy:** Zugangstoken widerrufen, VPN-Gerät ausschalten. Nichts wird gelöscht, andere Geräte der Person bleiben. Verglichen werden nur Nummer, Schlüssel und Besitzer des VPN-Geräts und sein Token; ein neuer Name oder eine neue Adresse hindert nicht. Ist das VPN-Gerät schon von Hand aus, wird bei Android trotzdem der Zugang der App widerrufen. Lehnt Rückgängig doch ab, nennt die Meldung den Weg von Hand (`byHand`), bei der App beide Stellen: „Benutzer“ und „Peers / Clients“.
 
 ### Das Handy gehört oft einer anderen Person
 
@@ -465,7 +465,7 @@ Die Datei für WireGuard ersetzt nichts, sie legt einen weiteren Tunnel an. Sie 
 
 Die Konfiguration für WireGuard läuft nicht von selbst ab und lässt sich mehrfach einlesen. Deshalb:
 
-- Das VPN-Gerät entsteht erst mit „Code anzeigen“. Meldet es sich nicht in 10 Minuten, oder kommt ein neuer Code oder das Ende des Plans, wird es **entfernt**, und der QR-Code ist wertlos. Dazu trägt es bis zum ersten Handshake eine eigene Ablaufzeit (`peers.expires_at`). Sie gilt auch ohne den Plan: nach einem Absturz direkt beim Anlegen oder wenn das unbenutzte Gerät aus einer Sicherung zurückkommt (spätestens eine Minute danach ausgeschaltet).
+- Das VPN-Gerät entsteht erst mit „Code anzeigen“. Meldet es sich nicht in 10 Minuten, oder kommt ein neuer Code oder das Ende des Plans, wird es **entfernt**, und der QR-Code ist wertlos. Dazu trägt es bis zum ersten Handshake eine eigene Ablaufzeit (`peers.expires_at`). Sie gilt auch ohne den Plan: nach einem Absturz direkt beim Anlegen oder wenn das unbenutzte Gerät aus einer Sicherung zurückkommt (spätestens eine Minute danach ausgeschaltet). Meldet es sich in den letzten Sekunden und ist schon aus, bevor der Plan es sieht, zählt der Code als abgelaufen: Ein neuer geht, das alte Gerät wird entfernt.
 - Nach dem ersten Handshake bleibt der QR-Code so lange brauchbar, wie das Gerät eingeschaltet ist. Das steht im Plan (`phone_key`).
 - Der private Schlüssel liegt wie bei jedem VPN-Gerät verschlüsselt in `peers`, nicht am Plan. Am Schritt steht nur die Prüfsumme des öffentlichen, damit nach einer eingespielten Sicherung nie ein fremdes Gerät mit derselben Nummer getroffen wird.
 - Rechte: immer nur das VPN.
@@ -474,7 +474,7 @@ Die Konfiguration für WireGuard läuft nicht von selbst ab und lässt sich mehr
 
 Kind ist, wer in einer nicht archivierten Familiengruppe die Rolle `child` hat (`householdSignin.isChild`).
 
-- **Umgehen geht nicht.** Im VPN fragt ein Handy nicht den DNS-Filter zu Hause. Gelten dort für das Kind Zeiten oder Sperren oder gerade „Internet pausiert“, muss der DNS-Schutz im VPN **alles davon ebenfalls einhalten**. Sonst wird kein Plan vorgelegt und kein Code erzeugt, mit Grund und nächstem Schritt:
+- **Umgehen geht nicht.** Im VPN fragt ein Handy nicht den DNS-Filter zu Hause. Gelten dort für das Kind Zeiten oder Sperren oder gerade „Internet pausiert“, muss der DNS-Schutz im VPN **alles davon ebenfalls einhalten**. Sonst wird kein Plan vorgelegt und kein Code erzeugt. Die Meldung nennt das Profil zu Hause, das nicht gilt, den Grund und den nächsten Schritt:
 
   | Grund | Wann |
   |---|---|
