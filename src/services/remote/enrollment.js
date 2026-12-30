@@ -76,8 +76,11 @@ function create(plugin, a) {
   return { ticket: r.ticket, code: r.code, expiresAt: r.expiresAt, url: serverUrl() };
 }
 
+/** Who stands in the log: a plugin, or the core itself (an issuer no plugin can be called: „#assistant“). */
+const sourceOf = (id) => (id.startsWith('#') ? id.slice(1) : 'plugin:' + id);
+
 /** The code itself, whoever may ask for it was checked before → { ticket, code, expiresAt } */
-function issue(pluginId, { userId, name = null }) {
+function issue(pluginId, { userId, name = null, scopes = undefined, machineBinding = false, actorId = null }) {
   const ce = require('../clientEnrollment');
   ce.purgeExpired(db());
   const open = db().prepare('SELECT COUNT(*) AS c FROM client_enrollment_codes WHERE ticket_plugin = ? AND consumed_at IS NULL AND revoked_at IS NULL AND expires_at > ?')
@@ -86,7 +89,7 @@ function issue(pluginId, { userId, name = null }) {
   const ticket = 'ce_' + crypto.randomBytes(16).toString('hex');
   let r;
   try {
-    r = ce.createCode({ userId, name: name && name.trim() ? name.trim() : null, ticket: { id: ticket, pluginId }, logSource: 'plugin:' + pluginId });
+    r = ce.createCode({ userId, name: name && name.trim() ? name.trim() : null, scopes, machineBinding, ticket: { id: ticket, pluginId }, logSource: sourceOf(pluginId), actorId });
   } catch (e) {
     const code = e && CODE_ERRORS[e.code];
     if (code) throw new EnrollmentError(code, e.code);
@@ -138,8 +141,8 @@ function revoke(plugin, ticket) {
     .run(now, now, r.code_hash);
   if (!u.changes) return { revoked: false, state: stateOf(db().prepare('SELECT * FROM client_enrollment_codes WHERE code_hash = ?').get(r.code_hash)) };
   try {
-    require('../activity').log('client_enrollment_revoked', `Setup code withdrawn by plugin "${plugin.id}"`, {
-      source: 'plugin:' + plugin.id, severity: 'info', details: { plugin: plugin.id, userId: r.user_id },
+    require('../activity').log('client_enrollment_revoked', plugin.id.startsWith('#') ? 'Setup code withdrawn' : `Setup code withdrawn by plugin "${plugin.id}"`, {
+      source: sourceOf(plugin.id), severity: 'info', details: { plugin: plugin.id, userId: r.user_id },
     });
   } catch { /* best-effort */ }
   return { revoked: true, state: 'revoked' };

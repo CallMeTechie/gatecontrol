@@ -416,3 +416,93 @@ Einen Aufruf wirklich von außen kann der Server nicht machen; das sagt der Beri
 4. Jemand entfernt oder ändert die Anmeldung zwischen Prüfung und Öffnen.
 5. Untergeschobene Werte: E-Mail und Domain von der KI statt vom Menschen, Zeilenumbrüche in der Adresse, `login` in der Karte bei ausgeschaltetem Bereich.
 6. Der Server antwortet weiter (keine Pause über 100 ms).
+
+## Paket 6a: Handy für eine vorhandene Person
+
+Code: `plans/actions/phones.js` (Aktion), dieselbe Karte (`setup/index.js`, Vorlage `phone`). Tests: `tests/assistant_setup_phone.test.js`, Browser `tests/e2e/scenarios/50-assistant-phone.js`.
+
+Ein Administrator bittet im Gespräch, das Handy einer Person einzurichten. Karte, Plan, „Bist du es?“, Code, Warten und Prüfen laufen wie in Paket 2. Nur Handys: Ein PC bekäme eine eigene Zeile in `KINDS` und einen **eigenen Bereich**, damit ein Update die Zustimmung zu „Handys“ nicht erweitert.
+
+### Was es schon gab und benutzt wird
+
+| Baustein | Verwendung |
+|---|---|
+| „Benutzer › Gerät hinzufügen“, `clientEnrollment.createCode` | derselbe Code: 10 Minuten, einmal, Rechte der App, an das einlösende Handy gebunden, wenn die Gerätebindung an ist |
+| `remote/enrollment.js` (Paket 2) | Kennung, Stand, Schließen. Aussteller ist `#assistant`; so kann kein Plugin heißen, also liest keines diese Kennungen |
+| Android-App | versteht `gatecontrol://enroll?…` als QR-Code **und** als angetippten Link, dazu das Eintippen des Codes. Sie fragt vor dem Einrichten nach |
+| Peers: QR-Code und Datei der WireGuard-Konfiguration | für iPhones. Eine App von GateControl gibt es dort nicht |
+
+### Feste Regeln
+
+- **Nur vorhandene, eingeschaltete Personen.** Der Haushalts-Zugang zählt nicht. Kein Weg legt jemanden an oder ändert Konto, Rolle, Gruppen, Freigaben oder Profile.
+- **Eigener Bereich** `phones`, „Handys einrichten“, Vorgabe **aus**. Immer „Bist du es?“ (`confirm: "always"`), nie allein (`policy.NEVER_ALONE`), nie von selbst vorgeschlagen, nie über `propose_plan` (`card: true`). Risiko mittel.
+- **Der Plan sagt**, für wen das Handy ist, wie es heißt, welche Art es ist, was es danach darf und wie viele Geräte die Person schon hat.
+- **Höchstens ein gültiger Code je Plan**, nach dem Ende keiner. Ein neuer Code macht den alten ungültig.
+- **Vorher geprüft** (beim Vorlegen, vor dem Schritt, vor jedem Code und noch einmal, bevor er herausgeht): Person, Lizenz `vpn_peers`, https-Adresse für die App, Kinderschutz. Beim Einlösen prüft `clientEnrollment` Person und Lizenz wieder.
+- **Rückgängig sperrt nur dieses Handy:** Zugangstoken widerrufen, VPN-Gerät ausschalten. Nichts wird gelöscht, andere Geräte der Person bleiben. Verglichen werden nur Nummer, Schlüssel und Besitzer des VPN-Geräts und sein Token; ein neuer Name oder eine neue Adresse hindert nicht. Lehnt Rückgängig doch ab, nennt die Meldung den Weg von Hand (`byHand`).
+
+### Das Handy gehört oft einer anderen Person
+
+| Frage | Regel |
+|---|---|
+| **Wer sieht den Code?** | Nur die Person, die den Plan **freigegeben** hat, in der einen Antwort auf „Code anzeigen“. Andere Administratoren sehen nur den Stand (403 `not_yours`), die Person selbst sieht im Portal nichts davon. In einer anderen Anmeldung kommt davor wieder „Bist du es?“ |
+| **Wie kommt er zur Person?** | Am sichersten liegt ihr Handy daneben und scannt. Sonst „Link kopieren“ und direkt an sie schicken, nie in eine Gruppe. Das sagen Plan (`phone_hand`), „Bist du es?“ und die Anzeige des Codes |
+| **Und wenn ihn jemand anderes benutzt?** | Der Zugang gehört dann trotzdem der gewählten Person, mit deren Rechten, nie mehr. Es kann nur **ein** Gerät hinein. Der Bericht nennt den Namen, unter dem es im VPN steht, und rät zum Rückgängigmachen, wenn man es nicht kennt. Mehr kann GateControl nicht wissen: Wer das Handy in der Hand hält, sieht es nicht |
+| **Wem gehört das Gerät?** | Der gewählten Person (`peers.user_id`, `api_tokens.user_id`), nie der freigebenden |
+| **Wer steht im Protokoll?** | Als handelnd die freigebende Person (`assistant_plan_approved`, `assistant_plan_code`, `assistant_plan_step`; am Code `issuedBy`), als Besitzer die gewählte (`userId`). Weder Code noch Link, Schlüssel oder QR-Code |
+
+### Welcher Weg steht zuerst?
+
+Ist die App schon eingerichtet, **ersetzt** der geöffnete Link nach einer Nachfrage der App die vorhandene Einrichtung. Wer GateControl am eigenen Handy verwaltet, dürfte den Code einer anderen Person also nie nebenbei öffnen. `command.owner: { self, name }` sagt, ob das Handy der Person gehört, die den Code gerade sieht.
+
+| | Eigenes Handy (`self`) | Handy einer anderen Person |
+|---|---|---|
+| Zuerst | mit Touchscreen „Auf diesem Handy öffnen“, sonst der QR-Code | immer der QR-Code, das andere Handy scannt ihn |
+| Danach | „Link kopieren“, Code zum Eintippen, QR-Code | „Link kopieren“ zum Schicken, Code zum Eintippen |
+| Android: „Auf diesem Handy öffnen“ | mit dem Hinweis, dass es eine vorhandene Einrichtung ersetzt | ganz unten, unauffällig. Erst eine Rückfrage: „Dieses Handy gehört danach zu …. Ist es schon mit GateControl eingerichtet, wird das ersetzt.“ Der Link steht nicht in der Seite |
+| iPhone: „Datei für WireGuard laden“ | wie „Öffnen“, mit Hinweis | ganz unten, nur für das iPhone der Person |
+
+Die Datei für WireGuard ersetzt nichts, sie legt einen weiteren Tunnel an. Sie entsteht im Browser aus derselben Antwort, der Server legt keine ab. Auf dem Gerät bleibt sie liegen; die Anzeige sagt, dass man sie danach löscht.
+
+### iPhone: der QR-Code ist der Schlüssel
+
+Die Konfiguration für WireGuard läuft nicht von selbst ab und lässt sich mehrfach einlesen. Deshalb:
+
+- Das VPN-Gerät entsteht erst mit „Code anzeigen“. Meldet es sich nicht in 10 Minuten, oder kommt ein neuer Code oder das Ende des Plans, wird es **entfernt**, und der QR-Code ist wertlos. Dazu trägt es bis zum ersten Handshake eine eigene Ablaufzeit (`peers.expires_at`). Sie gilt auch ohne den Plan: nach einem Absturz direkt beim Anlegen oder wenn das unbenutzte Gerät aus einer Sicherung zurückkommt (spätestens eine Minute danach ausgeschaltet).
+- Nach dem ersten Handshake bleibt der QR-Code so lange brauchbar, wie das Gerät eingeschaltet ist. Das steht im Plan (`phone_key`).
+- Der private Schlüssel liegt wie bei jedem VPN-Gerät verschlüsselt in `peers`, nicht am Plan. Am Schritt steht nur die Prüfsumme des öffentlichen, damit nach einer eingespielten Sicherung nie ein fremdes Gerät mit derselben Nummer getroffen wird.
+- Rechte: immer nur das VPN.
+
+### Kinder
+
+Kind ist, wer in einer nicht archivierten Familiengruppe die Rolle `child` hat (`householdSignin.isChild`).
+
+- **Umgehen geht nicht.** Im VPN fragt ein Handy nicht den DNS-Filter zu Hause. Gelten dort für das Kind Zeiten oder Sperren oder gerade „Internet pausiert“, muss der DNS-Schutz im VPN **alles davon ebenfalls einhalten**. Sonst wird kein Plan vorgelegt und kein Code erzeugt, mit Grund und nächstem Schritt:
+
+  | Grund | Wann |
+  |---|---|
+  | `phone_child_off` | DNS-Schutz im VPN aus oder gerade ausgefallen, oder die VPN-Geräte fragen (auch) einen anderen DNS-Server (`GC_WG_DNS`) |
+  | `phone_child_paused` | DNS-Schutz unterbrochen, für alle oder für diese Person, egal wie lange |
+  | `phone_child_rules` | das Profil im VPN hält nicht alles ein, oder „Internet pausieren“ gilt im VPN nicht |
+
+- **Verglichen wird der Inhalt, nicht der Name:** alle Listen, sichere Suche, gesperrte Seiten, jede Zeit (Tage, Anfang, Ende, was gesperrt ist) und **keine Ausnahme mehr**, auch keine, die im VPN für alle gilt. Ein Profil, das mit genau diesem Zuhause verbunden ist, trägt denselben Inhalt; eines, das mit einem anderen Zuhause verbunden ist, zählt mit dessen Inhalt. Jede Zeit muss in **einer** Zeit des VPN-Profils ganz enthalten sein. Was sich nicht sicher sagen lässt, zählt als Nein.
+- **Was zu Hause zählt:** das Profil, das die Person nennt, sonst das für alle; dazu die Profile ihrer eigenen Geräte. An jedem Gateway mit DNS-Filter. Werbung und Schadseiten allein (Vorgabe für alle) sind keine Regel für ein Kind.
+- **Der Plan verspricht nur, was gilt:** `phone_child_dns` nennt das Profil und sagt, dass es nur bei eingeschaltetem VPN gilt. `phone_child_foreign` kommt dazu, solange „Fremden DNS und DoT sperren“ aus ist. `phone_child_free`: Für die Person ist nichts eingestellt.
+- Geprüft wird beim Vorlegen, vor jedem Code, bevor er herausgeht, und beim Abschluss. Ein kurzer Ausfall des Filters sperrt beim Abschluss nicht, eine geänderte Regel oder eine Unterbrechung schon.
+- **Danach nicht mehr:** Regeln, die erst nach dem Einrichten gesetzt werden, prüft hier niemand, ebenso wenig wie bei „Gerät hinzufügen“.
+- Der Assistent ändert keine Profile.
+- Vorauswahl der Rechte ist „Nur VPN“. „Alles für die App“ bleibt wählbar, wie in „Gerät hinzufügen“, und steht dann im Plan.
+- Wofür ein Kind oder seine Eltern extra zustimmen (Standort, Anmeldung am Fernseher), bleibt, wie es ist.
+- Ob die freigebende Person Mutter oder Vater ist, prüft GateControl nicht: Jeder Administrator kann das wie bisher.
+
+### Werkzeug und Karte
+
+`ask_setup` hat die Vorlage `phone` und dafür das Feld `person` (Platzhalter `[Person-n]`). Übernommen wird es nur, wenn der Mensch den Namen in diesem Gespräch getippt hat und genau ein passendes Konto dahintersteht. Die Liste der Personen, der Name des Handys und alles andere auf der Karte gehen nie an die KI.
+
+`values`: `{ person, name?, kind: "android" | "iphone", rights?: "app" | "vpn" }`. Die Karte bekommt dazu `people: [{ id, name, child }]`, bei anderen Vorlagen `null`. Ohne Namen heißt es „Handy von …“. `reason` bei `not_ready`: `phone_person`, `phone_limit`, `phone_https`, `phone_child_off`, `phone_child_paused`, `phone_child_rules`.
+
+### Aktion `phone_add`
+
+`POST /plans/:id/human` antwortet mit `command: { kind: "app", code, link, qr, expiresAt, owner }` oder `{ kind: "wireguard", qr, file: { name, text }, expiresAt, owner }`. `steps[].human.ask` sagt, worum es geht: `server` (Paket 2), `android` oder `iphone`. `live`: `code`, `redeemed` (nur Android), `vpn`. `hint`: `phone_quiet`, wenn der Code nach 2 Minuten benutzt, aber kein VPN da ist.
+
+**Fertig ist es**, wenn der Server selbst sieht: genau dieser Code ist benutzt, das Gerät und sein Token gehören der gewählten Person, es nennt sich `android`, und es gab danach einen Handshake. Hat ein anderes Gerät den Code benutzt (`phone_kind`) oder gehört es jemand anderem (`phone_owner`), wird der Zugang sofort gesperrt, ein falsches Gerät schon vor dem Handshake. Ebenso, wenn die Person inzwischen ausgeschaltet ist oder der Kinderschutz im VPN nicht mehr gilt. Die Art des Geräts meldet die App selbst.

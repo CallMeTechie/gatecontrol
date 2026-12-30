@@ -125,7 +125,7 @@ function _bindingActive(tokenRow) {
  * Returns { code, expiresAt, scopes, peerId, userId } — cleartext code once.
  */
 function createCode({ peerId = null, userId, scopes, machineBinding = false,
-  name = null, expiresAt = null, splitTunnelOverride = null, ticket = null, logSource = 'admin', deviceRole = null } = {}) {
+  name = null, expiresAt = null, splitTunnelOverride = null, ticket = null, logSource = 'admin', deviceRole = null, actorId = null } = {}) {
   const db = getDb();
   let peer = null;
   if (peerId != null) {
@@ -180,7 +180,7 @@ function createCode({ peerId = null, userId, scopes, machineBinding = false,
   try {
     activity.log('client_enrollment_created',
       peer ? `App setup code created for peer "${peer.name}"` : 'App setup code created for a new device',
-      { source: logSource, severity: 'info', details: { peerId: peer ? peer.id : null, userId: ownerId, scopes: resolvedScopes, expiresAt: codeExpiresAt, ...(ticket ? { plugin: ticket.pluginId } : {}) } });
+      { source: logSource, severity: 'info', details: { peerId: peer ? peer.id : null, userId: ownerId, scopes: resolvedScopes, expiresAt: codeExpiresAt, ...(ticket ? { plugin: ticket.pluginId } : {}), ...(actorId ? { issuedBy: actorId } : {}) } });
   } catch (err) { logger.warn({ err: err.message }, 'activity log write failed (client_enrollment_created)'); }
 
   return { code, expiresAt: codeExpiresAt, scopes: resolvedScopes, peerId: peer ? peer.id : null, userId: ownerId };

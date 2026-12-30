@@ -17,11 +17,12 @@
 //   env.still() right before: may it still, is the place as in the plan? It throws, nothing is written then
 //
 //   held(params, applied): is its place being worked on right now? closeAgain, print: see closing.js
+//   byHand(params, applied): why it cannot be taken back any more, and how a person does it
 //   exposed(params, applied): the address that stands open right now without anything in front, null when none
 //   publishes(params): the address it opens to the internet, named by the confirmation
 //   needs: further areas that must be on as well
 //
-//   waits: the step needs the person at another computer (actions/plugin.js: human, look, live, used, shut)
+//   waits: the step needs the person at another computer (actions/plugin.js, actions/phones.js: human, look, live, used, shut)
 //
 //   env: { hosts, now, planId, n, label } — label: "KI-Assistent, freigegeben von …" for the entries of the services
 
@@ -45,7 +46,7 @@ function define(list) {
   return map;
 }
 
-const ACTIONS = define([...require('./checks'), ...require('./backups'), ...require('./problems'), ...require('./names'), ...require('./dns'), ...require('./routes'), ...require('./certificates'), ...require('./zigbee'), ...require('./webhosts'), ...require('./publish')]);
+const ACTIONS = define([...require('./checks'), ...require('./backups'), ...require('./problems'), ...require('./names'), ...require('./dns'), ...require('./routes'), ...require('./certificates'), ...require('./zigbee'), ...require('./webhosts'), ...require('./publish'), ...require('./phones')]);
 
 const plugin = require('./plugin');
 const get = (id) => (typeof id === 'string' ? ACTIONS.get(id) || plugin.get(id) : null);

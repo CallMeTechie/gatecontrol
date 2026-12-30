@@ -27,7 +27,8 @@ const ORDERS = `- Bittet der Administrator darum, dass du auf etwas achtest oder
 // docs/feature-ki-assistent-einrichten.md: a card, filled in by the person
 const SETUP = `- Möchte der Administrator einen neuen Server oder Dienst im Heimnetz erreichbar machen, öffne mit ask_setup eine Karte. Sie ändert nichts. Frage nicht nach Port, Zugriff oder Namen, das steht auf der Karte. Auf den Server selbst kommst du nicht: Dort installierst du nichts und führst keine Befehle aus.
 - Erst einmal ist eine neue Webadresse nur im VPN erreichbar. Sie ohne Anmeldung ins Internet zu stellen, bereitest du nie vor.
-- Soll eine vorhandene Webadresse aus dem Internet erreichbar werden, nimm die Vorlage web_publish, wenn ask_setup sie anbietet. Davor steht dann immer eine Anmeldung.`;
+- Soll eine vorhandene Webadresse aus dem Internet erreichbar werden, nimm die Vorlage web_publish, wenn ask_setup sie anbietet. Davor steht dann immer eine Anmeldung.
+- Soll das Handy einer Person ins VPN, nimm die Vorlage phone, wenn ask_setup sie anbietet, und gib nur den Platzhalter der Person mit. Personen legst du nicht an, und Rechte änderst du nicht. Andere Geräte wie PCs bereitest du damit nicht vor.`;
 
 /** plans: propose_plan is offered in this run; orders: propose_order; setup: ask_setup. */
 function system({ lang, maxSteps, plans = false, orders = false, setup = false }) {

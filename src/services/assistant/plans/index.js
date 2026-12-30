@@ -53,7 +53,8 @@ function humanView(s, lang) {
   if (s.state !== 'human' || !a || !a.live) return null;
   const v = a.live(s.params, s.applied);
   const at = (key) => (i18n.has(lang, key) ? i18n.t(lang, key) : null);
-  return { phase: v.phase, expiresAt: v.expiresAt, live: v.steps.map((x) => ({ key: x.key, state: x.state, text: text.render(x.text, lang).text })),
+  // ask: what the person is asked to do: 'server' (paste a command) | the kind of phone
+  return { ask: v.ask || 'server', phase: v.phase, expiresAt: v.expiresAt, live: v.steps.map((x) => ({ key: x.key, state: x.state, text: text.render(x.text, lang).text })),
     hint: v.hint ? { code: v.hint, title: at(`assistant.plan.hint.${v.hint}`), text: at(`assistant.plan.hint.${v.hint}_help`) } : null };
 }
 /** Done, not confirmed yet, and there is a way to look once more. */
@@ -269,7 +270,8 @@ function checkUndo(id, digest) {
   if (other) {
     const a = actions.get(other.action);
     const domain = a && a.exposed ? a.exposed(other.params, other.applied) : null;
-    throw new PlanApiError('undo_changed', { n: other.n, ...(domain ? { message: text.make('assistant.plan.api.undo_open', { domain }) } : {}) });
+    const message = domain ? text.make('assistant.plan.api.undo_open', { domain }) : (a && a.byHand ? a.byHand(other.params, other.applied) : null);
+    throw new PlanApiError('undo_changed', { n: other.n, ...(message ? { message } : {}) });
   }
   const run = store.running();
   if (run) throw new PlanApiError('other_running', { planId: run.id });
@@ -292,7 +294,7 @@ const HUMAN_MS = 5000;
 const asking = new Map(); // plan id → { at, busy }: when a command was asked for last, and whether that one is still being made
 /**
  * „Befehl anzeigen“, „Neuen Code erzeugen“: a new code for the step that waits. The command is only the answer to this
- * one request: it stands in no plan, no event, no entry and no notice. → { command: { wget, curl, expiresAt } }
+ * one request: it stands in no plan, no event, no entry and no notice. → { command: { wget, curl, expiresAt } }, for a phone { kind, qr, … }
  */
 async function human(id, body, who) {
   person(who);
@@ -326,10 +328,13 @@ async function human(id, body, who) {
   try { return await newCode(id, { step, action, actor, may, who }); } finally { mine.busy = false; }
 }
 
+/** Closed at once in the database; taking it out of the running VPN may fail, the action has logged it then. */
+function close(action, step, applied) { const r = action.shut(step.params, applied, 'canceled'); if (r && r.closed) r.closed.catch(() => {}); }
+
 async function newCode(id, { step, action, actor, may, who }) {
   // the code before dies first: there is never more than one for a step
   if (step.applied && step.applied.ticket) {
-    action.shut(step.params, step.applied, 'canceled');
+    close(action, step, step.applied);
     store.setStep(id, step.n, { applied: { ...step.applied, over: true } });
   }
   let r;
@@ -340,7 +345,7 @@ async function newCode(id, { step, action, actor, may, who }) {
   }
   // the code belongs to the step or to nobody
   const s = waitsFor(store.steps(id));
-  if (need(id).state !== 'waiting_human' || !s || s.n !== step.n || (s.applied && s.applied.ticket && !s.applied.over)) { action.shut(step.params, r.applied, 'canceled'); throw closed(need(id)); }
+  if (need(id).state !== 'waiting_human' || !s || s.n !== step.n || (s.applied && s.applied.ticket && !s.applied.over)) { close(action, step, r.applied); throw closed(need(id)); }
   store.setStep(id, step.n, { applied: r.applied });
   live.emit(id, 'step', step.n);
   notices.log('assistant_plan_code', `AI assistant: code for step ${step.n} made by ${actor.username}`, { planId: id, planStep: step.n, action: step.action, userId: actor.id, user: actor.username }, { source: 'admin', ip: who.ip });
