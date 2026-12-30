@@ -23,7 +23,7 @@ const router = Router();
 router.use(requireAdminSession, requirePerson); // never the access for Claude Code (docs/feature-mcp.md „Gesperrt“)
 router.use((req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
 
-const STATUS = { invalid: 400, confirm_required: 403, confirm_failed: 403, confirm_locked: 429, not_yours: 403, same_computer: 403, factor_new: 403, license: 403, not_found: 404 }; // everything else 409
+const STATUS = { invalid: 400, confirm_required: 403, confirm_failed: 403, confirm_locked: 429, not_yours: 403, same_computer: 403, factor_new: 403, factor_blocked: 403, license: 403, not_found: 404 }; // everything else 409
 const body = (req) => (req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {});
 const who = (req) => ({ userId: personId(req), sid: req.sessionID, ip: req.ip });
 const idOf = (req) => (/^\d{1,12}$/.test(String(req.params.id)) ? Number(req.params.id) : -1);

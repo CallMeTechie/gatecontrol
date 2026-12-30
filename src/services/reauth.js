@@ -15,9 +15,10 @@
 //   check(u, challenge, body)               → { method } | { code: 'failed', why, reason? } for (1)
 //   begin(user, purpose, { any })           a ticket for one purpose: { id, methods, passkeyOptions? }
 //   finish(id, user, purpose, body)         → { method } | { code: 'expired' | 'failed' | 'locked', why, reason? }
-//   begin(user, purpose, { factor: true })  as (1), but never the password: the access for Claude Code (services/mcp),
-//                                         where a password alone must not decide. Without a factor that counts:
-//                                         methods.none
+//   begin(user, purpose, { factor })        as (1), but never the password: the access for Claude Code (services/mcp),
+//                                         where a password alone must not decide. true, or (kind, since) => boolean: a
+//                                         factor that does not count there is passed over for one that does.
+//                                         Without any: methods.none
 //   verifyDirect(user, body)                password or code without a ticket (2) → the same answer
 //   verifyLocalPassword(user, password)      the stored password, before it is replaced
 //   grant(user, sid, target, method) / takeGrant(...)       a single-use proof of a confirmation for one request of that session
@@ -150,6 +151,15 @@ function methodsFor(userId) {
   return out;
 }
 
+/** (1) without the password, asked factor by factor. ok: true, or (kind, since) => boolean on top of the waiting time. */
+function factorMethods(userId, ok) {
+  const f = factorsOf(userId);
+  const does = (kind, since) => counts(since) && (ok === true || ok(kind, sqlMs(since)));
+  const passkey = f.passkeys.some((s) => does('passkey', s));
+  const totp = !passkey && f.totp !== null && does('totp', f.totp);
+  return { ...methodsFor(userId), passkey, totp, password: false, none: !passkey && !totp };
+}
+
 /**
  * (2) Everything this person can confirm a change of the sign-in with. strong: with a factor that counts, only that.
  * admin: the same, and the password alone not right after the own last factor was removed (`held`).
@@ -197,9 +207,8 @@ async function byPassword(u, b) {
 }
 
 /** (1) The confirmation of person `u` ({ id }); body: { passkey } | { code } | { password }. */
-async function check(u, challenge, body) {
+async function check(u, challenge, body, m = methodsFor(u.id)) {
   const b = body && typeof body === 'object' ? body : {};
-  const m = methodsFor(u.id);
   if (m.passkey) return byPasskey(u, challenge, b);
   if (m.totp) return byCode(u, b);
   if (m.held) return no('last factor removed too recently', 'held');
@@ -239,8 +248,7 @@ async function counted(userId, sid, fn) {
  * target: what a grant of it is for (handed back by finish).
  */
 async function begin(userId, purpose, { any = false, strong = false, admin = false, factor = false, target = null } = {}) {
-  let m = any ? accountMethods(userId, { strong, admin }) : methodsFor(userId);
-  if (factor && !m.passkey && !m.totp) m = { ...m, password: false, none: true };
+  const m = factor ? factorMethods(userId, factor) : (any ? accountMethods(userId, { strong, admin }) : methodsFor(userId));
   const methods = any ? m : { ...m, totp: m.totp && !m.passkey }; // (1): the one that is asked for
   const c = methods.passkey ? await require('./adminPasskeys').beginAuthentication() : null;
   const now = Date.now();
@@ -258,7 +266,10 @@ async function finish(id, userId, purpose, body, { sid = null } = {}) {
   if (!t || t.userId !== userId || t.purpose !== purpose || Date.now() - t.at > TTL_MS) return { code: 'expired', why: 'no confirmation begun for this' };
   const r = await counted(userId, sid, (u) => {
     // asked again: the factor may be gone since begin(), and check() would take the password then
-    if (t.factor && !hasFactor(u.id)) return no('no factor that counts', 'no_method');
+    if (t.factor) {
+      const m = factorMethods(u.id, t.factor);
+      return m.none ? no('no factor that counts', 'no_method') : check(u, t.challenge, body, m);
+    }
     return t.any ? checkAny(u, t.challenge, body, t) : check(u, t.challenge, body);
   });
   return r.method && t.target ? { ...r, target: t.target } : r;

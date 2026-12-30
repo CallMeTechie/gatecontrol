@@ -215,7 +215,20 @@ function ack(tokenId, seqs, state, action) {
  * 'portal'; stored as read_via, the admin sees "Anderswo gelesen".
  * delivered_at stays as it is: the device did not get anything new.
  */
+/**
+ * What a person must not miss (the access for Claude Code, hub.emitMcp): read on a device only when that device says so.
+ * Otherwise whoever sits at an open session clicks away the word about a passkey of their own before it arrives.
+ */
+const OWN_READ_SQL = "(source = 'system' AND event_type LIKE 'mcp\\_%' ESCAPE '\\')";
+/** Of these notifications the ones another device or the portal may mark as read. */
+function readTogether(ids) {
+  if (!ids.length) return [];
+  const own = new Set(getDb().prepare(`SELECT id FROM notifications WHERE id IN (${ids.map(() => '?').join(',')}) AND ${OWN_READ_SQL}`).all(...ids).map((r) => r.id));
+  return ids.filter((id) => !own.has(id));
+}
+
 function markReadForUser(userId, notificationIds, { exceptToken = null, via = 'device' } = {}) {
+  notificationIds = readTogether(notificationIds);
   if (!notificationIds.length) return [];
   const db = getDb();
   const t = iso();
@@ -298,7 +311,7 @@ module.exports = {
   NOT_CHAT_SQL,
   now, iso, wire, parseJson,
   createNotification, getNotification, updateNotification, deleteNotification, latestByCollapse,
-  addDeliveries, addPortal, requeue, deliveriesOf, markSent, pendingForToken, deliveryRow, payload, imageUrlOf, ack, markReadForUser, readElsewhere,
+  addDeliveries, addPortal, requeue, deliveriesOf, markSent, pendingForToken, deliveryRow, payload, imageUrlOf, ack, markReadForUser, readTogether, readElsewhere,
   inbox, unreadCount, queuedCount, revokedForToken,
   devicePrefs, touchDevice, seen, setDevicePrefs,
   _setClock,
