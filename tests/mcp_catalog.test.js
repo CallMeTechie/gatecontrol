@@ -7,7 +7,8 @@ const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { endpointsOf } = require('./helpers/routerMounts'); // before the routers
 const { world } = require('./helpers/mcp');
-const { helloPackage } = require('./helpers/plugins');
+const { helloPackage, edgePackage } = require('./helpers/plugins');
+const hello = require('./fixtures/plugins/hello/plugin.json');
 
 const { exceptionOf, OTHER } = require('../src/services/mcp/catalog/exceptions');
 const pending = require('../src/services/mcp/catalog/pending.json');
@@ -79,12 +80,12 @@ async function fill(who) {
       if (/peer_id$/.test(c.name)) v[c.name] = gateway;
       else if (/user_id$|^created_by$/.test(c.name)) v[c.name] = who.id;
       else if (c.name === 'route_id' && routeId) v[c.name] = routeId;
-      else if (c.notnull && c.dflt_value === null) v[c.name] = /INT|REAL/i.test(c.type) ? 1 : 'x';
+      else if ((c.notnull || c.pk) && c.dflt_value === null) v[c.name] = /INT|REAL/i.test(c.type) ? 1 : (/_at$/.test(c.name) ? '2026-01-01 10:00:00' : 'x');
     }
     for (const k of Object.keys(v)) if (!cols(t).some((c) => c.name === k)) delete v[k];
     try { return run(`INSERT INTO ${t} (${Object.keys(v).join(', ')}) VALUES (${Object.keys(v).map(() => '?').join(', ')})`, ...Object.values(v)); } catch { return null; }
   };
-  row('gateway_meta', { peer_id: gateway, api_port: 9876, last_seen_at: Date.now(), last_health: JSON.stringify({ hostname: 'nas', api_token: 'KOEDER-health', telemetry: { gateway_version: '1.2.3', password: 'KOEDER-telemetry' } }) });
+  row('gateway_meta', { peer_id: gateway, update_failure: JSON.stringify({ target: '1.2.4', running: '1.2.3', log: 'docker login -p x --password=KOEDER-update https://kim:KOEDER-registry@registry.example.com' }), api_port: 9876, last_seen_at: Date.now(), last_health: JSON.stringify({ hostname: 'nas', api_token: 'KOEDER-health', telemetry: { gateway_version: '1.2.3', password: 'KOEDER-telemetry' } }) });
   row('gateway_locations', { name: 'Haus', created_at: 1, updated_at: 1 });
   row('gateway_pools', { name: 'Verbund', mode: 'failover' });
   row('peer_groups', { name: 'Familie' });
@@ -100,6 +101,7 @@ async function fill(who) {
   row('groups', { name: 'Eltern', kind: 'family' });
   row('api_tokens', { name: 'Skript', scopes: '["full-access"]', user_id: who.id });
   row('plugin_logs', { plugin_id: 'gatecontrol-x', level: 'warn', message: 'GET https://a.example.com/x?token=KOEDER-log password=KOEDER-log2', created_at: Date.now() });
+  row('plugin_logs', { plugin_id: 'gatecontrol-x', level: 'error', message: 'storage timed out', created_at: Date.now() });
   row('login_attempts', { identifier: 'kim', type: 'user' });
   const activity = require('../src/services/activity');
   activity.log('login_failed', 'GET https://a.example.com/reset?code=KOEDER-activity token=KOEDER-activity2', { details: { password: 'KOEDER-details' }, severity: 'warning' });
@@ -125,9 +127,6 @@ async function fill(who) {
   return { gateway, route, planted: n };
 }
 
-const UNMEASURED = ['backups.target_files', 'directories.groups', 'edge.plugin', 'gateways.update_failure', 'groups.get', 'groups.invites', 'home.touchlink', 'home.zigbee_map',
-  'logs.entry', 'logs.error', 'plugins.catalog_entry', 'plugins.page_targets', 'plugins.public_links', 'plugins.storage', 'plugins.storage_areas'];
-
 /** The whole database, as far as looking must not change it. */
 function picture() {
   const out = {};
@@ -142,8 +141,13 @@ describe('looking something up', () => {
     const kim = await w.person('kim');
     // a real plugin with a secret in its settings
     const P = '/api/v1/plugins';
-    const pack = (await kim.raw(`${P}/inspect`, helloPackage()).expect(200)).body;
-    await kim.post(`${P}/install`, { token: pack.token, accept: true }).expect(200);
+    const install = async (buf) => {
+      const pack = (await kim.raw(`${P}/inspect`, buf).expect(200)).body;
+      assert.equal(pack.canInstall, true, JSON.stringify(pack.checks));
+      await kim.post(`${P}/install`, { token: pack.token, accept: true }).expect(200);
+    };
+    await install(helloPackage({ overrides: { permissions: { ...hello.permissions, app: true, publicLinks: true, network: { ...hello.permissions.network, assignTargets: true } }, media: { maxBytes: 1e8, types: ['*/*'], quotaDefault: '1GB', areas: true } } }));
+    await install(edgePackage());
     const plugin = require('../src/services/plugins').get('hello');
     await require('../src/services/plugins/pluginSettings').saveSecret(plugin, 'token', 'KOEDER-plugin');
     const { gateway, route, planted } = await fill(kim);
@@ -151,15 +155,27 @@ describe('looking something up', () => {
     const who = { accessId: 1, userId: kim.id };
     const own = { 'GET /gateways/:id': gateway, 'GET /edge/gateways/:id': gateway, 'GET /routes/:id': route, 'GET /users/:id': kim.id };
     const idFor = (r) => (Object.entries(own).find(([p]) => r.startsWith(p)) || [null, 1])[1];
+    // what lies outside: the answers of a gateway, a directory, a backup target and the catalogue, with baits of their own
+    const RUN = 'https://a.example.com/x?token=KOEDER-out password=KOEDER-out2';
+    const mock = (m, name, value) => t.mock.method(require(`../src/services/${m}`), name, async () => value);
+    mock('zigbeeDiag', 'netmapResult', { netmap: { state: 'done', at: 1, nodes: [{ ieee: '0x1', name: 'Lampe', kind: 'router', network_key: 'KOEDER-zigbee' }], links: [], error: RUN, network_key: 'KOEDER-zigbee' } });
+    mock('homeRadio', 'touchlinkResult', { touchlink: { state: 'done', scannedAt: 1, results: [{ ieee: '0x1', name: 'Lampe', install_code: 'KOEDER-touchlink' }], error: RUN } });
+    mock('offsite', 'listRemoteFiles', [{ name: 'gatecontrol.gcbk', size: 1, modified: 'x', url: 'KOEDER-file' }]);
+    t.mock.method(require('../src/services/directory/adapters'), 'adapterFor', () => ({ searchGroups: async () => [{ externalId: '1', name: 'Technik', dn: 'x', secret: 'KOEDER-directory' }] }));
+    t.mock.method(require('../src/services/plugins/catalog'), 'enabled', () => true);
+    mock('plugins/catalog', 'get', { plugins: new Map() });
+    t.mock.method(require('../src/services/plugins/catalog'), 'detail', () => ({ id: 'hello', name: 'Hallo', latest: { version: '1.0.0', notes: RUN, downloadUrl: 'KOEDER-download' }, versions: [], keywords: [] }));
+    const first = async (id, list, field) => ((await read.run(catalog.get(id), {}, who)).result[list][0] || {})[field];
+    const query = { 'logs.entry': { id: await first('logs.all', 'entries', 'id') }, 'logs.error': { key: (await read.run(catalog.get('logs.errors'), {}, who)).result.problems.map((p) => p.key).find((k) => !k.includes('[hidden]')) } };
     // the first answers seed defaults (rules, own settings): asked twice, the second time nothing may move
     const answered = [];
     const refused = {};
     const seen = [];
     const leaks = [];
     const ask = async (e, raw) => {
-      const params = Object.fromEntries(e.path.map((p, i) => [p, /plugins\/:/.test(e.route) ? 'hello' : (i ? 1 : idFor(e.route))]));
-      if (raw) seen.push([e.id, JSON.stringify((await dispatch.call(e.route, { params }, who)).body || null)]);
-      try { const r = await read.run(e, params, who); return JSON.stringify(r); } catch (err) { refused[e.id] = `${err.code} ${JSON.stringify(err.extra || {})}`; assert.ok(err.code, `${e.id}: ${err.stack}`); return `${err.message} ${JSON.stringify(err.extra)}`; }
+      const params = Object.fromEntries(e.path.map((p, i) => [p, /edge\/plugins/.test(e.route) ? 'edge-demo' : (/plugins\/:|plugin-catalog\/:/.test(e.route) ? 'hello' : (i ? 1 : idFor(e.route)))]));
+      if (raw) seen.push([e.id, JSON.stringify((await dispatch.call(e.route, { params, query: query[e.id] }, who)).body || null)]);
+      try { const r = await read.run(e, { ...params, ...query[e.id] }, who); return JSON.stringify(r); } catch (err) { refused[e.id] = `${err.code} ${JSON.stringify(err.extra || {})}`; assert.ok(err.code, `${e.id}: ${err.stack}`); return `${err.message} ${JSON.stringify(err.extra)}`; }
     };
     for (const e of catalog.all().values()) await ask(e);
     const before = picture();
@@ -176,8 +192,8 @@ describe('looking something up', () => {
     t.diagnostic(`${answered.length} of ${catalog.all().size} answered; ${seen.filter(([, s]) => s.includes('KOEDER')).length} endpoints had a bait in the answer`);
     // the test has teeth: the endpoints themselves did carry baits
     assert.ok(seen.filter(([, s]) => s.includes('KOEDER')).length >= 3);
-    // these did not answer here (nothing there to answer with): a new one that does not is looked at by hand
-    assert.deepEqual(Object.keys(refused).sort(), UNMEASURED, JSON.stringify(refused));
+    // a new entry that does not answer here needs something to answer with, else it was never measured
+    assert.deepEqual(refused, {});
   });
 
   it('no field is named like a secret but those that only say whether there is one', () => {
