@@ -242,7 +242,7 @@ class Trash {
   }
 
   /** Remove everything (`due`: only what it says yes to) → { removed, failed: [{ id, code }] }. One that stays does not stop the others. */
-  async empty(bin, { due = () => true, onGone } = {}) {
+  async empty(bin, { due = () => true, onGone, onEntry = () => {} } = {}) {
     const failed = new Map();
     let removed = 0;
     for (;;) {
@@ -250,7 +250,7 @@ class Trash {
       const before = removed;
       for (const i of items) {
         if (failed.has(i.id) || !due(i)) continue;
-        try { await this.remove(bin, i.id, onGone); removed++; } catch (e) {
+        try { await this.remove(bin, i.id, onGone); removed++; onEntry(); } catch (e) {
           if (this.sftp.closed || !(e instanceof SftpError)) throw e;
           if (e.code !== 'not_found') failed.set(i.id, e.code); // not_found: somebody else was faster
         }
@@ -263,12 +263,12 @@ class Trash {
    * What GateControl put there more than 30 days ago → how many. Both clocks have to say so: the time in the info file
    * (GateControl's) and that of the file (the device's). Do the clocks differ now, nothing goes.
    */
-  async sweep(bin, now = Date.now()) {
+  async sweep(bin, { now = Date.now(), onEntry } = {}) {
     try { await this._ours(bin); } catch (e) { if (e.code === 'not_found') return 0; throw e; }
     if (Math.abs(await this._clock(bin) - now) > CLOCK_MS) return 0;
     const before = now - DAYS * 86400000;
     await sweepParts(this.sftp, bin, now);
-    return (await this.empty(bin, { due: (i) => i.own && i.at != null && i.at < before && i.mtime != null && i.mtime < before })).removed;
+    return (await this.empty(bin, { onEntry, due: (i) => i.own && i.at != null && i.at < before && i.mtime != null && i.mtime < before })).removed;
   }
 
   /** What time the device has: that of a file made now. NaN: it does not say. */

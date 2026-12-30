@@ -178,6 +178,32 @@ module.exports = (ctx) => {
         await p.keyboard.press('Escape');
         step('files: hidden files, sort by size, menu by right click with arrows and Escape', hid.includes('.profile') && big === 'logo.png' && second === 'Umbenennen' && !(await p.isVisible('.rf-menu')), JSON.stringify([hid, big, second]));
 
+        // a large folder: drawn in parts, a tick touches its row only
+        fs.mkdirSync(at('riesig'));
+        for (let i = 0; i < 5000; i++) fs.writeFileSync(at('riesig', `datei-${i}.txt`), '');
+        await p.getByRole('button', { name: 'Neu laden' }).click();
+        await row(p, 'riesig').locator('.rf-open').click();
+        await p.getByText('datei-4999.txt', { exact: true }).waitFor();
+        const rowsNow = () => p.locator('.rf-row:not(.is-head)').count();
+        const first = await rowsNow();
+        await p.evaluate(() => { document.querySelectorAll('.rf-row').forEach((r) => { r.old = true; }); });
+        await p.locator('.rf-row:not(.is-head) input').nth(3).click();
+        const same = await p.evaluate(() => [...document.querySelectorAll('.rf-row')].every((r) => r.old));
+        const [on, head] = await p.evaluate(() => [document.querySelectorAll('.rf-row.is-on').length, document.querySelector('.is-head input').indeterminate]);
+        await p.locator('.rf-main').evaluate((m) => { m.scrollTop = m.scrollHeight; });
+        await p.waitForFunction((n) => document.querySelectorAll('.rf-row:not(.is-head)').length > n, first);
+        const later = await rowsNow();
+        await p.locator('.is-head input').click();
+        const allPicked = await p.locator('.rf-sel b').textContent();
+        await p.getByRole('button', { name: 'Auswahl aufheben' }).click();
+        const left = await p.locator('.rf-row.is-on').count();
+        step('files: 5000 entries: in parts, a tick redraws nothing else, „alle“ means all', first === 300 && later > first && later < 2000 && same && on === 1 && head && /5\.000/.test(allPicked) && left === 0, JSON.stringify([first, later, same, on, head, allPicked, left]));
+        await p.locator('.rf-crumbs button').last().click();
+        await row(p, 'css').waitFor();
+        fs.rmSync(at('riesig'), { recursive: true });
+        await p.getByRole('button', { name: 'Neu laden' }).click();
+        await row(p, 'riesig').waitFor({ state: 'detached' });
+
         // what the device would say to a system folder, without a bin, without rights: answered here
         const asked = [];
         let reply = {};
@@ -249,6 +275,32 @@ module.exports = (ctx) => {
         // beside the terminal, light and dark, and on a phone
         fill();
         app.renew();
+        {
+          // the font arrives after the terminal was measured with another one: it measures again by itself
+          let let_go;
+          const held = new Promise((r) => { let_go = r; });
+          const c = await browser.newContext({ viewport: { width: 1280, height: 760 } });
+          await c.route('**/jetbrains-mono*', async (r) => { await held; await r.continue(); });
+          // wider than whatever this computer has instead of it
+          await c.route('**/css/app.css*', async (r) => { const a = await r.fetch(); await r.fulfill({ response: a, body: (await a.text()).replaceAll("font-family: 'JetBrains Mono';", "font-family: 'JetBrains Mono'; size-adjust: 130%;") }); });
+          const t = await c.newPage();
+          await t.goto(app.url('term'), { waitUntil: 'commit' }); // the font belongs to "load"
+          await t.waitForSelector('#rterm-pill.rdp-pill--connected');
+          const other = app.sizes.at(-1);
+          let_go();
+          await t.waitForFunction(() => document.fonts.check('14px "JetBrains Mono"'));
+          await t.waitForTimeout(400);
+          const [own, cell] = [app.sizes.at(-1), await t.evaluate(() => { const r = document.querySelector('.xterm-screen'); return r.getBoundingClientRect().width; })];
+          // what a terminal measures that has the font from the beginning
+          await t.evaluate(() => window.dispatchEvent(new Event('resize')));
+          await t.waitForTimeout(200);
+          await t.setViewportSize({ width: 1279, height: 760 });
+          await t.waitForTimeout(200);
+          await t.setViewportSize({ width: 1280, height: 760 });
+          await t.waitForTimeout(200);
+          step('terminal: a font that arrives late does not leave it with the wrong number of columns', other !== own && app.sizes.at(-1) === own, JSON.stringify([other, own, app.sizes.at(-1), cell]));
+          await c.close();
+        }
         for (const theme of ['light', 'dark']) {
           const t = await open({ page: 'term', theme, size: { width: 1280, height: 760 } });
           await t.waitForSelector('#rterm-pill.rdp-pill--connected');

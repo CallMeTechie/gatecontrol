@@ -62,8 +62,42 @@
     return new TextEncoder().encode(v).length > 255 ? 'long' : null;
   }
 
+  /**
+   * The address of a file to download → a path of this site, or null. base: that of the area ("/remote/session/…/files"),
+   * query: ids of the server (base64url). Nothing else gets into it.
+   */
+  var ID = /^[A-Za-z0-9_-]{1,8192}$/;
+  function downloadUrl(base, query) {
+    if (typeof base !== 'string' || !/^\/[A-Za-z0-9_-]+(\/[A-Za-z0-9_-]+)*$/.test(base)) return null;
+    var keys = Object.keys(query);
+    if (!keys.every(function (k) { return ID.test(k) && typeof query[k] === 'string' && ID.test(query[k]); })) return null;
+    return '/' + base.slice(1).split('/').map(encodeURIComponent).join('/') + '/download?' + keys.map(function (k) { return k + '=' + encodeURIComponent(query[k]); }).join('&');
+  }
+
+  /** Ids in pieces one request can carry: the server takes 1000 entries, a proxy maybe no more than 100 KB. */
+  function pieces(ids) {
+    var out = [[]];
+    var long = 0;
+    ids.forEach(function (id) {
+      if (out[out.length - 1].length && (out[out.length - 1].length >= 500 || long + id.length > 60000)) { out.push([]); long = 0; }
+      out[out.length - 1].push(id);
+      long += id.length + 3;
+    });
+    return out;
+  }
+
+  /**
+   * How much the next part of an upload holds (bytes). It begins small and grows while a part takes less than 5 s; one
+   * that took more than 20 s or broke off (ms: Infinity) halves it: on a slow line no proxy gives up in the middle.
+   */
+  function nextPart(last, ms, max) {
+    if (last == null) return Math.min(max, 1024 * 1024);
+    if (ms < 5000) return Math.min(max, last * 2);
+    return ms > 20000 ? Math.max(Math.min(max, 128 * 1024), Math.floor(last / 2)) : last;
+  }
+
   // the codes the page has a sentence for (texts err_<code>)
-  var KNOWN = ['exists', 'too_large', 'not_found', 'not_file', 'denied', 'read_only', 'system', 'in_trash', 'mounted', 'moved', 'no_trash', 'no_space', 'busy', 'no_sftp', 'ended', 'timeout', 'closed', 'auth_failed', 'unreachable',
+  var KNOWN = ['exists', 'too_large', 'payload_too_large', 'not_found', 'not_file', 'denied', 'read_only', 'system', 'in_trash', 'mounted', 'moved', 'no_trash', 'no_space', 'busy', 'no_sftp', 'ended', 'timeout', 'closed', 'auth_failed', 'unreachable',
     'host_key_mismatch', 'host_key_unpinned', 'invalid', 'offline'];
   var SAME = { protocol: 'closed', short: 'closed', key_unreadable: 'auth_failed', is_folder: 'exists' };
   function errorKey(code) {
@@ -109,5 +143,5 @@
     return inTurn(entries, function (e) { return walk(e, []); }).then(function () { return out; });
   }
 
-  return { size: size, when: when, sort: sort, kind: kind, isFolder: isFolder, isFile: isFile, nameFault: nameFault, errorKey: errorKey, again: again, backoff: backoff, fromInput: fromInput, fromDrop: fromDrop, KNOWN: KNOWN };
+  return { size: size, when: when, sort: sort, kind: kind, isFolder: isFolder, isFile: isFile, nameFault: nameFault, errorKey: errorKey, again: again, backoff: backoff, fromInput: fromInput, fromDrop: fromDrop, downloadUrl: downloadUrl, pieces: pieces, nextPart: nextPart, KNOWN: KNOWN };
 }));

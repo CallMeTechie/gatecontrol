@@ -240,8 +240,8 @@ describe('the file area', { skip: real.skip }, () => {
       fs.writeFileSync(p('.local/share/Trash/files/fremd'), '');
       fs.writeFileSync(p('.local/share/Trash/info/fremd.trashinfo'), '[Trash Info]\nPath=/x\nDeletionDate=2001-01-01T00:00:00\n');
       fs.writeFileSync(p('.local/share/Trash/files/ohne'), '');
-      for (const off of [-2 * 3600000, 365 * day]) assert.equal(await trash.sweep(bin, now + off), 0, 'the clocks differ');
-      assert.equal(await trash.sweep(bin, now), 1);
+      for (const off of [-2 * 3600000, 365 * day]) assert.equal(await trash.sweep(bin, { now: now + off }), 0, 'the clocks differ');
+      assert.equal(await trash.sweep(bin, { now }), 1);
       assert.deepEqual(inBin(home), ['fremd', 'geraet', 'neu', 'ohne', 'uhr']);
       assert.deepEqual(await trash.empty(bin), { removed: 5, failed: [] });
       assert.deepEqual(fs.readdirSync(bin.toString()).sort(), ['files', 'info']);
@@ -252,7 +252,7 @@ describe('the file area', { skip: real.skip }, () => {
       const bin = await trash.binOf(home);
       const { rmdir } = s;
       s.rmdir = (f) => (path.basename(String(f)).startsWith('b.') ? Promise.reject(new SftpError('failure')) : rmdir.call(s, f));
-      try { assert.equal(await trash.sweep(bin, now), 2); } finally { s.rmdir = rmdir; }
+      try { assert.equal(await trash.sweep(bin, { now }), 2); } finally { s.rmdir = rmdir; }
       assert.deepEqual(inBin(home), ['b']);
     });
     it('does not use a bin others may enter, or a link in its place', async () => {

@@ -205,7 +205,7 @@ endgültig gelöscht werden soll.
 
 ## Übertragung (`transfer.js`, `workspace.js`)
 
-- Hochladen in Stücken von 8 MiB, der Reihe nach, in eine eigene Datei `.gc-<id>.part` (0600) neben dem Ziel. Erst wenn
+- Hochladen in Stücken von höchstens 8 MiB (die Seite beginnt mit 1 MiB und passt sich der Leitung an), der Reihe nach, in eine eigene Datei `.gc-<id>.part` (0600) neben dem Ziel. Erst wenn
   jedes Byte da ist, bekommt sie Rechte und Namen. Ein abgerissenes Stück wird ganz wiederholt, auch auf einer neuen
   Verbindung. Reste verschwinden nach einem Tag, wenn der Ordner geöffnet wird.
   Ein laufender Upload gilt nie als Rest, auch wenn die Uhr des Geräts falsch geht.
@@ -219,14 +219,34 @@ endgültig gelöscht werden soll.
   Umbenennen sonst überschreiben. Ein kleiner Zeitraum dazwischen bleibt dort.
 - Herunterladen immer als Anhang unbekannten Typs in einer Sandbox, nie als Seite. Endet die Datei zu früh, wird die
   Verbindung zerstört, damit der Browser sie nicht für vollständig hält.
-- Grenzen: 10 GiB je Datei, 16 MiB bleiben auf dem Gerät frei, 2 Übertragungen zugleich je Person, 50 begonnene Uploads, 1000 Einträge je Anfrage.
-- Namen zeigt `show()`: Steuerzeichen und Zeichen, die die Schreibrichtung drehen, werden zu „�“. Die Seite setzt Namen
-  nur als Text. Geöffnet wird über die rohen Bytes (base64url).
+- **Entzug:** `close()` zerstört auch die Antwort an den Browser und gibt den Platz sofort frei, ob der Browser weiterliest oder nicht.
+  Was schon in den Puffern des Netzes liegt, kommt noch an.
+- Grenzen: 10 GiB je Datei, 16 MiB bleiben auf dem Gerät frei, 2 Übertragungen zugleich je Person, 50 begonnene Uploads (nach 30 Minuten ohne Fortgang machen sie Platz), 4 Anfragen zugleich je Bereich (20 weitere warten), 1000 Einträge je Anfrage.
+- Namen zeigt `show()`, auch als Name beim Speichern: Unsichtbares und Zeichen, die die Schreibrichtung drehen, werden zu „�“. Nur was ein
+  Emoji zusammenhält, bleibt. Die Seite setzt Namen nur als Text. Geöffnet wird über die rohen Bytes (base64url).
+- Werte in einem `<script>`-Block einer Vorlage gehen immer durch den Filter `json` (`src/utils/scriptJson.js`).
 
 **Grenze:** SFTP kennt nur Pfade. Wem ein Ordner gehört, der kann ihn zwischen zwei Anfragen gegen einen Link tauschen. Was root
 genau dann dort ablegt, zurückholt oder löscht, kann an anderer Stelle landen oder von dort kommen. Beim Leeren des Papierkorbs, beim
 Weitergeben neuer Ordner und beim Schreiben verhindert das der geschlossene Papierkorb. Beim Herunterladen gilt dasselbe zwischen
 dem Nachsehen und dem Öffnen: Es kann eine andere Datei kommen, oder bei einer Pipe hängt die Verbindung bis zur Zeitgrenze.
+
+## Protokoll (`workspace.js _change`)
+
+Jede Änderung hat eine Zeile: Aktion, Pfad, Größe, nie Inhalte. Geht sie nicht ganz durch, steht `code` dabei und mit `count`, wie viel
+schon geschehen war. Riss die Verbindung oder endete der Zugang mittendrin, weiß niemand, ob das Gerät es noch getan hat: `unclear`.
+Keine Zeile gibt es nur, wenn vor der ersten Änderung abgelehnt wurde (Name vergeben, Systemordner ohne Bestätigung, kein Papierkorb …).
+
+## Pflichten dessen, der die Seite einhängt
+
+1. **Bindung:** `workspaceOf(req)` gibt nur einen Bereich zurück, der zu dieser Person **und** dieser Anmeldung gehört. Zusätzlich
+   vergleicht `handlers()` `personOf(req)` mit `Workspace.person`.
+2. **Herkunft:** Ändernde Anfragen gehen durch die CSRF-Prüfung. Ohne sie startet `handlers()` nicht.
+3. **Recht bei jeder Verbindung:** `connect()` prüft den Zugang vor und nach jedem Verbinden neu, auch nach einem Abriss.
+4. **Ende:** Abmelden, gesperrtes Konto, entzogenes Recht rufen sofort `close(grund)`.
+5. **Begrenzung:** eine Grenze für Anfragen je Adresse (`remoteFilesLimiter`) und eine für offene Bereiche.
+
+`person` und `audit` sind Pflicht, sonst entsteht kein `Workspace`.
 
 ## Tests
 

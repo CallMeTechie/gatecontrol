@@ -2418,6 +2418,7 @@
   "remote.files.retry": "Try again",
   "remote.files.err_exists": "This name already exists here.",
   "remote.files.err_too_large": "The file is larger than 10 GB.",
+  "remote.files.err_payload_too_large": "That was too much at once. Select fewer entries.",
   "remote.files.err_not_found": "This no longer exists.",
   "remote.files.err_not_file": "This is not a regular file.",
   "remote.files.err_denied": "Your account on the device may not do this.",

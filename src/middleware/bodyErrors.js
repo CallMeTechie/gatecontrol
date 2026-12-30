@@ -36,6 +36,8 @@ const KNOWN = {
   'request.size.invalid': { code: 'invalid_body_size', error: 'Request size did not match content length' },
   'parameters.too.many': { code: 'too_many_parameters', error: 'Too many parameters' },
 };
+// the page of the file area (routes/remoteFiles.js) reads JSON and a code, whatever it says it accepts
+const FILES_RE = /^\/remote\/session\/[^/]+\/files\//;
 const FALLBACK = { code: 'bad_request', error: 'Bad request' };
 const MSG = 'malformed request body';
 
@@ -73,6 +75,7 @@ function handle(err, req, res, theme) {
     try { require('../services/ipBlock').noteSuspiciousRequest(req.ip); } catch { /* best-effort */ }
   }
   if (res.headersSent) return true;
+  if (FILES_RE.test(String(req.path || ''))) { res.status(status).json({ ok: false, error: known.code }); return true; }
   const api = String(req.path || '').startsWith('/api/');
   if (!api && theme && req.accepts(['json', 'html']) === 'html') {
     res.status(status).render(`${theme}/pages/error.njk`, { title: 'Error', message: known.error }, (renderErr, html) => {

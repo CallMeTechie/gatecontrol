@@ -33,6 +33,30 @@ describe('file area: kit', () => {
     assert.equal(K.kind({ type: 'file', name: 'x.PNG' }), 'image');
     assert.equal(K.kind({ type: 'link', name: 'x', link: { type: null } }), 'link');
   });
+  it('the address of a download is a path of this site, whatever the values are', () => {
+    assert.equal(K.downloadUrl('/remote/session/Ab_-1/files', { dir: 'L2E', id: 'Yg' }), '/remote/session/Ab_-1/files/download?dir=L2E&id=Yg');
+    for (const base of ['javascript:alert(1)//', '//evil.example/x', '/a//b', '/a/../b', 'https://evil.example/', '/a?b', '/', '', null]) assert.equal(K.downloadUrl(base, { id: 'Yg' }), null, String(base));
+    for (const id of ['', 'a&b=c', '"><b>', '../x', 'a b', null, 5, 'a'.repeat(9000)]) assert.equal(K.downloadUrl('/x', { id }), null, String(id));
+  });
+  it('many ids in pieces a request can carry', () => {
+    assert.deepEqual(K.pieces(['a', 'b']), [['a', 'b']]);
+    const ids = Array.from({ length: 1700 }, (_, i) => 'x'.repeat(300) + i);
+    const all = K.pieces(ids);
+    assert.deepEqual(all.flat(), ids);
+    assert.ok(all.every((x) => x.length <= 500 && JSON.stringify(x).length < 70000));
+    assert.equal(K.pieces(['y'.repeat(100000), 'z']).length, 2);
+  });
+  it('the parts of an upload: small first, larger on a quick line, halved on a slow one', () => {
+    const max = 8 << 20;
+    let n = K.nextPart(null, 0, max);
+    assert.equal(n, 1 << 20);
+    for (let i = 0; i < 5; i++) n = K.nextPart(n, 1000, max);
+    assert.equal(n, max);
+    assert.equal(K.nextPart(n, 10000, max), max);
+    for (let i = 0; i < 9; i++) n = K.nextPart(n, i % 2 ? Infinity : 30000, max);
+    assert.equal(n, 128 * 1024);
+    assert.equal(K.nextPart(null, 0, 1000), 1000);
+  });
   it('gives up after about five minutes', () => {
     let sum = 0;
     let n = 0;

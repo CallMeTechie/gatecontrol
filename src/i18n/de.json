@@ -2418,6 +2418,7 @@
   "remote.files.retry": "Noch einmal versuchen",
   "remote.files.err_exists": "Diesen Namen gibt es hier schon.",
   "remote.files.err_too_large": "Die Datei ist größer als 10 GB.",
+  "remote.files.err_payload_too_large": "Das war zu viel auf einmal. Wähle weniger aus.",
   "remote.files.err_not_found": "Das gibt es nicht mehr.",
   "remote.files.err_not_file": "Das ist keine normale Datei.",
   "remote.files.err_denied": "Dein Konto auf dem Gerät darf das nicht.",
