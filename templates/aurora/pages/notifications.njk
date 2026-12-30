@@ -325,7 +325,7 @@
 </div>
 
 <script type="application/json" id="nc-i18n" data-prefixes="notify. common." nonce="{{ cspNonce }}">{{ notifyI18n | default('{}') | safe }}</script>
-<script type="application/json" id="nc-ctx" nonce="{{ cspNonce }}">{"pro": {{ ('true' if pro else 'false') | safe }}, "lang": {{ language | dump | safe }}, "self": {{ (user.id if user else 0) | dump | safe }}, "free": {{ notifyFree | default('[]') | safe }}}</script>
+<script type="application/json" id="nc-ctx" nonce="{{ cspNonce }}">{"pro": {{ ('true' if pro else 'false') | safe }}, "lang": {{ language | json }}, "self": {{ (user.id if user else 0) | json }}, "free": {{ notifyFree | default('[]') | safe }}}</script>
 {% endblock %}
 
 {% block scripts %}

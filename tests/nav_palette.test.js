@@ -16,6 +16,8 @@ const en = require('../src/i18n/en.json');
 const P = require('../public/js/command-palette.js');
 
 const env = new nunjucks.Environment(new nunjucks.FileSystemLoader(path.join(ROOT, 'templates')), { autoescape: true });
+
+require('../src/utils/scriptJson').addTo(env);
 env.addFilter('bytes', (v) => String(v || 0) + ' B');
 env.addFilter('reltime', () => '—');
 env.addFilter('truncate', (s) => s || '');

@@ -138,6 +138,7 @@ describe('ops UI: templates', () => {
   });
   it('settings.njk and dashboard.njk render (German) with the new hooks', () => {
     const env = new nunjucks.Environment(new nunjucks.FileSystemLoader(path.join(ROOT, 'templates')), { autoescape: true });
+    require('../src/utils/scriptJson').addTo(env);
     env.addFilter('bytes', (v) => String(v || 0) + ' B');
     env.addFilter('reltime', () => '—');
     env.addFilter('truncate', (s, n) => (!s || s.length <= n ? (s || '') : s.substring(0, n) + '...'));
@@ -213,7 +214,7 @@ describe('ops UI: i18n', () => {
     assert.ok(used.size > 40, 'keys collected: ' + used.size);
     for (const k of used) {
       assert.ok(de[k] && en[k], 'i18n ' + k);
-      if (!/^(offsite|premig)\./.test(k) || DASH_WN.includes(k)) assert.ok(LAYOUT.includes("'" + k + "': {{ t('" + k + "') | dump | safe }}"), 'GC.t whitelist ' + k);
+      if (!/^(offsite|premig)\./.test(k) || DASH_WN.includes(k)) assert.ok(LAYOUT.includes("'" + k + "': {{ t('" + k + "') | json }}"), 'GC.t whitelist ' + k);
     }
     const island = /id="st-i18n" data-prefixes="([^"]+)"/.exec(SETTINGS_TPL)[1].split(' ');
     for (const p of ['offsite.', 'premig.', 'autoupdate.', 'updatesh.']) assert.ok(island.includes(p), 'island ' + p);

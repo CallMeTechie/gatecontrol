@@ -9,6 +9,9 @@
  *   PUT   <base>/upload/:id?at=     one part of an upload, the raw bytes (≤ 8 MiB)
  *   GET   <base>/download?dir=&id=  one file, always as a download
  *
+ * What a caller has to do before it is mounted is in the contract („Pflichten“); handlers() refuses to start without
+ * a check of the request (CSRF) and without knowing who asks.
+ *
  * What comes from the device is never shown as a page: a download is an attachment of unknown type in a sandbox.
  * The text of a device's error goes nowhere; a refusal is a code.
  */
@@ -16,6 +19,7 @@
 const { pipeline } = require('node:stream/promises');
 const logger = require('../utils/logger');
 const { SftpError } = require('../services/remote/files/sftp');
+const { show } = require('../services/remote/files/workspace');
 
 const STATUS = new Map(Object.entries({
   invalid: 400, source: 400, too_large: 413, offset: 409, exists: 409, is_folder: 409, busy: 429, not_found: 404, not_file: 409, denied: 403, read_only: 403, system: 409,
@@ -30,9 +34,7 @@ const STATUS = new Map(Object.entries({
 const PLAIN = new Set(['start', 'root_on', 'root_off']);
 const OPS = new Map(Object.entries({
   start: (w) => w.start(),
-  root_on: (w, b) => {
-    const { password } = b;
-    delete b.password; // nobody after this finds it in the request
+  root_on: (w, b, password) => {
     if (password != null && typeof password !== 'string') throw new SftpError('invalid');
     return w.rootOn(password == null ? null : password);
   },
@@ -58,37 +60,57 @@ function refuse(res, e) {
 }
 
 function disposition(raw) {
-  const name = raw.toString('utf8');
-  const enc = encodeURIComponent(name.toWellFormed()).replace(/['()*]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase());
+  const name = show(raw); // as the page shows it: no name that reads differently in the browser's list
+  const enc = encodeURIComponent(name).replace(/['()*]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase());
   // the plain name without anything that could end the header, the real one encoded
   return `attachment; filename="${name.replace(/[^A-Za-z0-9 ._-]/g, '_')}"; filename*=UTF-8''${enc}`;
 }
 
-/** workspaceOf(req) → Workspace | null (no such ticket for this person and login: 404) */
-function handlers(workspaceOf) {
+/** `p`, but not longer than the area: when the access ends the answer does not wait for a slow browser. */
+function within(signal, p) {
+  if (signal.aborted) { p.catch(() => {}); return Promise.reject(signal.reason); }
+  let off;
+  const end = new Promise((resolve, reject) => { off = () => reject(signal.reason); signal.addEventListener('abort', off); });
+  return Promise.race([p, end]).finally(() => signal.removeEventListener('abort', off));
+}
+
+/**
+ * → { act: [middleware …], part: [middleware …], download }
+ * workspaceOf(req) → Workspace | null (no such ticket for this person and login: 404)
+ * personOf(req) → the id of the signed-in person; an area of somebody else is none (404)
+ * csrf             the middleware that checks where a changing request comes from (middleware/csrf.js)
+ */
+function handlers({ workspaceOf, personOf, csrf } = {}) {
+  if (typeof workspaceOf !== 'function' || typeof personOf !== 'function' || typeof csrf !== 'function') throw new TypeError('remote files: workspaceOf, personOf and csrf are needed');
   const wrap = (fn) => async (req, res) => {
     res.set('Cache-Control', 'no-store');
     res.set('X-Content-Type-Options', 'nosniff');
     res.set('Referrer-Policy', 'no-referrer');
     try {
       const w = await workspaceOf(req);
-      if (!w) { res.status(404).json({ ok: false, error: 'not_found' }); return; }
+      const person = personOf(req);
+      if (!w || person == null || w.person !== person) { res.status(404).json({ ok: false, error: 'not_found' }); return; }
       await fn(w, req, res);
     } catch (e) { refuse(res, e); }
   };
   return {
-    act: wrap(async (w, req, res) => {
+    act: [csrf, wrap(async (w, req, res) => {
       const b = req.body && typeof req.body === 'object' ? req.body : {};
-      const op = OPS.get(b.op);
-      if (!op) throw new SftpError('invalid');
-      res.json({ ok: true, ...await op(PLAIN.has(b.op) ? w : w.as(b.as), b) });
-    }),
-    part: wrap(async (w, req, res) => {
+      // taken out at once, whatever becomes of the request: nobody after this finds it there
+      const { password } = b;
+      delete b.password;
+      const op = typeof b.op === 'string' && OPS.has(b.op) ? OPS.get(b.op) : null;
+      if (typeof op !== 'function') throw new SftpError('invalid');
+      res.json({ ok: true, ...await w.turn(() => op(PLAIN.has(b.op) ? w : w.as(b.as), b, password)) });
+    })],
+    part: [csrf, wrap(async (w, req, res) => {
       const at = /^\d{1,16}$/.test(String(req.query.at)) ? Number(req.query.at) : -1;
-      res.json({ ok: true, ...await w.as(req.query.as).uploadPart(String(req.params.id), at, req) });
-    }),
+      const area = w.as(req.query.as);
+      res.json({ ok: true, ...await within(area.signal, area.uploadPart(String(req.params.id), at, req)) });
+    })],
     download: wrap(async (w, req, res) => {
-      const d = await w.as(req.query.as).download(String(req.query.dir || ''), String(req.query.id || ''));
+      const area = w.as(req.query.as);
+      const d = await area.download(String(req.query.dir || ''), String(req.query.id || ''));
       res.set('Content-Type', 'application/octet-stream');
       res.set('Content-Security-Policy', "sandbox; default-src 'none'");
       res.set('Content-Disposition', disposition(d.name));
@@ -98,7 +120,7 @@ function handlers(workspaceOf) {
         let left = d.size || Infinity;
         for await (const x of d.body) { if (left > 0) yield x.length > left ? x.subarray(0, left) : x; left -= x.length; }
       })();
-      try { await pipeline(body, res); } catch (e) {
+      try { await pipeline(body, res, { signal: area.signal }); } catch (e) {
         res.destroy(); // the browser must see that something is missing
         logger.debug({ code: e && e.code }, 'file area: download broke off');
       } finally { await d.close().catch(() => {}); }

@@ -62,8 +62,8 @@
       var el = document.getElementById('tf-remaining');
       if (!el) return;
       var left = parseInt(el.getAttribute('data-seconds'), 10) || 0;
-      var tpl = {{ t('two_fa.time_remaining') | dump | safe }};
-      var expired = {{ t('two_fa.error_expired') | dump | safe }};
+      var tpl = {{ t('two_fa.time_remaining') | json }};
+      var expired = {{ t('two_fa.error_expired') | json }};
       function tick() {
         if (left <= 0) { el.textContent = expired; return; }
         el.textContent = tpl.replace('{' + '{minutes}}', String(Math.max(1, Math.ceil(left / 60))));

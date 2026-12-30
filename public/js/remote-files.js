@@ -51,6 +51,9 @@
     };
     var N = function (k, n) { return T(k + (n === 1 ? '_one' : '_other'), { n: n.toLocaleString(o.lang) }); };
     var S = { dir: null, home: null, write: false, sudo: false, root: false, crumbs: [], entries: [], picked: {}, by: 'name', desc: false, hidden: false, bin: false, items: [], load: 0, over: false, last: null };
+    var STEP = 300; // rows drawn at a time: the next ones when the end comes near
+    var rows = {}; // id → { li, tick } of the rows that are drawn
+    var bar = null; // the tick of the head line
     var jobs = []; // uploads: { name, size, sent, state: wait | run | done | failed | stopped, … }
     var working = false;
     var tidy = null;
@@ -70,7 +73,7 @@
       if (code === 'root_over' && S.root) { setRoot(false); S.bin = false; S.fault = { code: code, dir: S.dir }; draw(); }
     }
     function act(op, a) {
-      return fetch(o.base + '/do', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': o.csrf }, body: JSON.stringify(Object.assign({ op: op, as: S.root ? 'root' : undefined }, a)) })
+      return fetch(o.base + '/do', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-CSRF-Token': o.csrf }, body: JSON.stringify(Object.assign({ op: op, as: S.root ? 'root' : undefined }, a)) })
         .then(answer, function () { throw fault('offline'); });
     }
     function why(code, root) { return T(root && code === 'denied' ? 'err_denied_root' : root && code === 'no_trash' ? 'err_no_trash_root' : K.errorKey(code)); }
@@ -263,7 +266,9 @@
         lost(code);
         tell(T('download_failed'), say(code, e.name));
       };
-      frame.src = o.base + '/download?dir=' + encodeURIComponent(S.dir) + '&id=' + encodeURIComponent(e.id) + (S.root ? '&as=root' : '');
+      var url = K.downloadUrl(o.base, Object.assign({ dir: S.dir, id: e.id }, S.root ? { as: 'root' } : {}));
+      if (!url) { tell(T('download_failed'), say('invalid', e.name)); return; }
+      frame.src = url;
       live.textContent = T('download_started', { name: e.name });
     }
     function newFolder() {
@@ -306,10 +311,19 @@
         [names(list), el('p', { text: T('del_text') }), el('label', { class: 'rf-check' }, [box, T('del_forever')])],
         [{ text: T('delete'), cls: 'is-danger', get: function () { return box.checked ? 'forever' : 'bin'; } }]).then(function (how) { if (how) removeNow(list, how === 'forever', null); });
     }
+    /** A request over many entries, in pieces the server takes → the answers put together. */
+    function inPieces(op, a, ids) {
+      var out = { done: [], failed: [] };
+      return K.pieces(ids).reduce(function (p, some) {
+        return p.then(function () { return act(op, Object.assign({}, a, { ids: some })); }).then(function (r) { out.done = out.done.concat(r.done); out.failed = out.failed.concat(r.failed); });
+      }, Promise.resolve()).then(function () { return out; });
+    }
     function removeNow(list, forever, confirm) {
       host.setAttribute('aria-busy', 'true');
-      var of = function (f) { return list.filter(function (e) { return e.id === f.id; })[0]; };
-      return act('remove', { dir: S.dir, ids: list.map(function (e) { return e.id; }), forever: forever, confirm: confirm }).then(function (r) {
+      var byId = {};
+      list.forEach(function (e) { byId[e.id] = e; });
+      var of = function (f) { return byId[f.id]; };
+      return inPieces('remove', { dir: S.dir, forever: forever, confirm: confirm }, list.map(function (e) { return e.id; })).then(function (r) {
         S.picked = {};
         var system = r.failed.filter(function (f) { return f.code === 'system'; }).map(of);
         // as administrator nothing is deleted without the bin: there is nothing to ask
@@ -335,7 +349,7 @@
 
     // ─── bin ───
     function binDo(what, items) {
-      return act('bin_do', { dir: S.dir, what: what, ids: items ? items.map(function (i) { return i.id; }) : undefined }).then(function (r) {
+      return (items ? inPieces('bin_do', { dir: S.dir, what: what }, items.map(function (i) { return i.id; })) : act('bin_do', { dir: S.dir, what: what })).then(function (r) {
         var f = r.failed || [];
         var of = items || S.items;
         return reload().then(function () {
@@ -377,18 +391,37 @@
         else crumbs.appendChild(el('button', { 'aria-label': i ? null : T('top'), on: { click: function () { open(c.dir); } } }, [i ? el('span', { text: c.name }) : icon('home', 15)]));
       });
       crumbs.scrollLeft = crumbs.scrollWidth;
+      drawTools();
+      var list = shown();
+      drawList(list, top);
+      main.scrollTop = top;
+      if (S.more) foot.appendChild(el('span', { text: T('too_many', { n: S.entries.length.toLocaleString(o.lang) }) }));
+      else foot.appendChild(who() || el('span', { text: N('entries', list.length) }));
+      if (S.free != null) foot.appendChild(el('span', { text: T('free', { size: K.size(S.free, o.lang) }) }));
+    }
+    function drawTools() {
+      clear(tools);
       var p = chosen();
       if (p.length) drawSelection(p);
       else if (S.write) {
         tools.appendChild(el('button', { class: 'rf-btn is-pri', on: { click: function () { pickFiles.click(); } } }, [icon('up', 15), T('upload')]));
         tools.appendChild(el('button', { class: 'rf-btn', on: { click: newFolder } }, [icon('plus', 15), T('new_folder')]));
       } else tools.appendChild(el('span', { class: 'rf-note', text: T('read_only') }));
-      var list = shown();
-      drawList(list);
-      main.scrollTop = top;
-      if (S.more) foot.appendChild(el('span', { text: T('too_many', { n: S.entries.length.toLocaleString(o.lang) }) }));
-      else foot.appendChild(who() || el('span', { text: N('entries', list.length) }));
-      if (S.free != null) foot.appendChild(el('span', { text: T('free', { size: K.size(S.free, o.lang) }) }));
+    }
+    /** Ticks changed: only the rows concerned and the tools, never the whole list. */
+    function picked(list, some) {
+      some.forEach(function (e) {
+        var r = rows[e.id];
+        if (!r) return;
+        r.tick.checked = !!S.picked[e.id];
+        r.li.classList.toggle('is-on', r.tick.checked);
+      });
+      if (bar) {
+        var n = list.filter(function (e) { return S.picked[e.id]; }).length;
+        bar.checked = n === list.length;
+        bar.indeterminate = n > 0 && n < list.length;
+      }
+      drawTools();
     }
     /** „Angemeldet als demo“ / „Konto demo, gerade als root“, the name in bold; null when the account is not known. */
     function who() {
@@ -419,7 +452,7 @@
         one && K.isFile(one) ? b('down', 'download', '', function () { download(one); }) : null,
         one && S.write ? b('edit', 'rename', '', function () { rename(one); }) : null,
         S.write ? b('trash', 'delete', ' is-red', function () { remove(p); }) : null,
-        round('close', T('pick_none'), function () { S.picked = {}; draw(); })]));
+        round('close', T('pick_none'), function () { S.picked = {}; var l = shown(); picked(l, l); })]));
     }
     function menuOf(e) {
       return [
@@ -454,29 +487,43 @@
       var last = S.root ? e.owner || '' : bytes; // the owner takes the place of the size
       var tick = el('input', { type: 'checkbox', checked: !!S.picked[e.id], 'aria-label': T('pick_name', { name: e.name }), on: { click: function (ev) {
         // Shift: everything between the last tick and this one
-        if (ev.shiftKey && S.last != null) list.slice(Math.min(S.last, i), Math.max(S.last, i) + 1).forEach(function (x) { S.picked[x.id] = tick.checked; });
-        S.picked[e.id] = tick.checked;
+        var some = ev.shiftKey && S.last != null ? list.slice(Math.min(S.last, i), Math.max(S.last, i) + 1) : [e];
+        some.forEach(function (x) { S.picked[x.id] = tick.checked; });
         S.last = i;
-        draw();
-        var t = main.querySelectorAll('.rf-row:not(.is-head) input')[i];
-        if (t) t.focus({ preventScroll: true });
+        picked(list, some);
       } } });
-      return el('li', { class: 'rf-row' + (S.picked[e.id] ? ' is-on' : ''), on: { contextmenu: function (ev) { ev.preventDefault(); openMenu({ x: ev.clientX, y: ev.clientY }, menuOf(e)); } } }, [
+      var li = el('li', { class: 'rf-row' + (S.picked[e.id] ? ' is-on' : ''), on: { contextmenu: function (ev) { ev.preventDefault(); openMenu({ x: ev.clientX, y: ev.clientY }, menuOf(e)); } } }, [
         el('label', { class: 'rf-tick' }, [tick]),
         el('button', { class: 'rf-open', title: e.link ? T('link_to', { path: e.link.target || '?' }) : e.name, on: { click: function () { use(e); } } }, [
           el('span', { class: 'rf-ic is-' + k }, [icon(k)]),
           el('span', { class: 'rf-nm' }, [el('b', { text: e.name }), el('small', { class: e.link ? null : 'rf-sub', text: e.link ? '→ ' + (e.link.target || '?') : [last, date].filter(Boolean).join(' · ') })])]),
         el('span', { class: 'rf-c2', text: date }), el('span', { class: 'rf-c3', text: last, title: S.root ? last : null }), more]);
+      rows[e.id] = { li: li, tick: tick };
+      return li;
     }
-    function drawList(list) {
+    function drawList(list, top) {
+      rows = {};
+      bar = null;
       if (!list.length) {
         main.appendChild(el('div', { class: 'rf-empty' }, [icon('folder', 26), el('p', { text: T(S.entries.length ? 'only_hidden' : 'empty') })]));
         return;
       }
       var n = list.filter(function (e) { return S.picked[e.id]; }).length;
-      var all = el('input', { type: 'checkbox', checked: n === list.length, indeterminate: n > 0 && n < list.length, 'aria-label': T('pick_all'), on: { change: function () { var on = all.checked; S.picked = {}; if (on) list.forEach(function (e) { S.picked[e.id] = true; }); draw(); } } });
+      var all = el('input', { type: 'checkbox', checked: n === list.length, indeterminate: n > 0 && n < list.length, 'aria-label': T('pick_all'), on: { change: function () { var on = all.checked; S.picked = {}; if (on) list.forEach(function (e) { S.picked[e.id] = true; }); picked(list, list); } } });
+      bar = all;
       var head = el('li', { class: 'rf-row is-head' }, [el('label', { class: 'rf-tick' }, [all]), sortHead('name', 'rf-c1'), sortHead('mtime', 'rf-c2'), S.root ? sortHead('owner', 'rf-c3') : sortHead('size', 'rf-c3'), el('span')]);
-      main.appendChild(el('ul', { class: 'rf-list' }, [head].concat(list.map(row))));
+      var ul = el('ul', { class: 'rf-list' }, [head]);
+      main.appendChild(ul);
+      var at = 0;
+      function more() {
+        var some = document.createDocumentFragment();
+        for (var end = Math.min(list.length, at + STEP); at < end; at++) some.appendChild(row(list[at], at, list));
+        ul.appendChild(some);
+      }
+      function near() { return at < list.length && main.scrollTop + 2 * main.clientHeight > main.scrollHeight - 200; }
+      // as far as it was drawn before, so that the place stays
+      do more(); while (at < list.length && top && main.scrollHeight < top + main.clientHeight);
+      main.onscroll = at < list.length ? function () { while (near()) more(); if (at >= list.length) main.onscroll = null; } : null;
     }
 
     // ─── uploads ───
@@ -529,7 +576,7 @@
           [{ text: T('taken_skip'), get: pick('skip') }, { text: T('taken_replace'), get: pick('replace') }, { text: T('taken_both'), cls: 'is-pri', get: pick('both') }], null, true).then(function (v) { return v && v !== 'skip' ? begun(j, dir, v) : null; });
       });
     }
-    function sendPart(j, u, at) {
+    function sendPart(j, u, at, part) {
       return new Promise(function (ok, no) {
         var x = new XMLHttpRequest();
         j.xhr = x;
@@ -546,15 +593,18 @@
         };
         x.onerror = function () { no(fault('offline')); };
         x.onabort = function () { no(fault('stopped')); };
-        x.send(j.file.slice(at, Math.min(j.size, at + u.part)));
+        x.send(j.file.slice(at, Math.min(j.size, at + part)));
       });
     }
     function send(j, u) {
       var tries = 0;
+      var part = K.nextPart(null, 0, u.part);
       function next(at) {
         check(j);
         if (at >= j.size) return Promise.resolve();
-        return sendPart(j, u, at).then(function (to) { tries = 0; j.note = ''; return next(to); }, function (e) {
+        var began = Date.now();
+        return sendPart(j, u, at, part).then(function (to) { tries = 0; j.note = ''; part = K.nextPart(part, Date.now() - began, u.part); return next(to); }, function (e) {
+          part = K.nextPart(part, Infinity, u.part);
           // the server knows better where the upload stands (an answer that was lost)
           if (e.code === 'offset' && e.at != null && e.at !== at && e.at <= j.size) return next(e.at);
           var ms = K.again(e.code) ? K.backoff(tries++) : null;

@@ -405,6 +405,17 @@ const portalPageLimiter = rateLimit({
   },
 });
 
+// Files of an SSH device (routes/remoteFiles.js): a folder of small files is three requests each, so this is wide and
+// only stops a flood; how much runs at once is limited elsewhere (services/remote/files).
+const remoteFilesLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 6000,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => `remote-files:${ipKeyGenerator(req.ip)}`,
+  handler: (req, res) => { res.status(429).json({ ok: false, error: 'busy' }); },
+});
+
 // "Wer bist du?" PIN check. The per-person lockout (services/portalPin, 5
 // wrong PINs → 15 min) is the real brute-force guard; this caps the attempts
 // per address across all people of a device.
@@ -572,7 +583,7 @@ const sessionLocalsLimiter = rateLimit({
 });
 
 module.exports = { agentScriptLimiter, sessionLocalsLimiter, pluginApiLimiter, pluginPageLimiter, pluginCatalogLimiter, pluginCatalogRefreshLimiter, loginLimiter, twoFactorSetupLimiter, passkeyLoginLimiter, passkeyManageLimiter, confirmLimiter, gatewaySshLimiter, apiLimiter, assistantLimiter, assistantBrakeLimiter, routeAuthLoginLimiter, routeAuthCodeLimiter, uploadLimiter, hostnameReportLimiter, gatewayApiLimiter, gatewayCacheLimiter, gatewayBulkLimiter, gatewayBudget, gatewayAuthLimiter, gatewayPairLimiter, clientEnrollLimiter, shareRedeemLimiter,
-  eventStreamLimiter, portalApiLimiter, portalPageLimiter, portalPinLimiter, portalLinkLimiter, portalPinSetLimiter, homeNetworkLimiter, serviceOpenLimiter, routeAppRedeemLimiter,
+  eventStreamLimiter, portalApiLimiter, portalPageLimiter, remoteFilesLimiter, portalPinLimiter, portalLinkLimiter, portalPinSetLimiter, homeNetworkLimiter, serviceOpenLimiter, routeAppRedeemLimiter,
   pushStreamLimiter, pushTestLimiter, notifySendLimiter, integrationAuthLimiter, integrationLimiter };
 
 // POST /api/v1/client/actions/:plugin/:id — plugin quick actions of the apps
