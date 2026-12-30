@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.372.2] — 2026-12-30
+
+### Fixes
+- Ende-Ereignis nennt das Ticket, Plugin beendet eigene Gateway-Terminals (#703)
+
+---
+
 ## [1.372.1] — 2026-12-30
 
 ### Fixes

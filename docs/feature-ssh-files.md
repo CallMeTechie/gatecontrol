@@ -140,7 +140,8 @@ Befehl mit Marke wiederholt. Ist SFTP am Gerät abgeschaltet (`no_sftp`), bleibt
 | `-n` | keine Anmeldung | bis 0.2.8 zählt sie als Fehlversuch |
 | `requiretty`, `insults` | ja | unbekannt |
 
-sudo-rs 0.2.2 fragt mit eigenem Text und endet als `sudo_failed`, ohne dass etwas gesendet wird. **Grenze:** Steht in den sudoers
+sudo-rs 0.2.2 fragt mit eigenem Text und endet als `sudo_failed`, ohne dass etwas gesendet wird. Die abgebrochene Frage zählt
+dort trotzdem als Fehlversuch, `tries.js` sieht das nicht. **Grenze:** Steht in den sudoers
 `passprompt_override`, setzt auch das klassische sudo die Marke vor jede Frage. Das ist nicht zu unterscheiden, das Passwort
 geht dann auch auf eine Code-Frage hinaus.
 
@@ -149,6 +150,9 @@ für `pam_faillock` ein Fehlversuch (gemessen, mit offener wie mit geschlossener
 Gerät nicht verhindern. Bei einer Sperre nach dreien sperrt also der zweite falsche Versuch das Konto. Deshalb muss die Seite
 nach dem ersten davor warnen. Ein gesperrtes Konto meldet sich meist nicht als solches, sondern wie ein falsches Passwort.
 Erkennbar ist es nur, wenn das Gerät es schreibt oder ablehnt, ohne zu fragen (`account_locked`).
+
+`checkRoot(client, { password })` startet sudo genauso, danach aber nichts. „Schlüssel einrichten“ (`keySetup.js`) fragt damit, ob das
+Konto darf, und zählt falsche Passwörter in derselben Liste.
 
 `tries.js`: zwei falsche Passwörter, dann 15 Minuten Pause, je Person und Gerät und zusätzlich je Konto auf dem Gerät, egal wer es
 versucht (`account`: Host-Schlüssel und Benutzername). Der Aufrufer nimmt mit `take()` einen Versuch und meldet `right()`.

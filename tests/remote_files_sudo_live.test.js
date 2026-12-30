@@ -84,6 +84,12 @@ else for (const [bin, v] of find()) {
     it('without being asked: reads a file of root', () => as('gcffree', (c) => works(c, false)));
     it('a shell that shows every command (set -x)', () => as('gcfask', (c) => works(c, true), ['/bin/bash', '-xc']));
 
+    it('only asked whether it may (the key set-up)', async () => {
+      await as('gcfask', async (c) => assert.deepEqual(await open.checkRoot(c, { password: PW }), { asked: true }));
+      await as('gcffree', async (c) => assert.deepEqual(await open.checkRoot(c), { asked: false }));
+      await as('gcflimit', (c) => assert.rejects(open.checkRoot(c, { password: PW }), (e) => e.code === (rs ? 'no_sudo' : 'sudo_limited')));
+    });
+
     // user, password, code, was it sent
     for (const [user, password, want, sent] of [
       ['gcfask', 'falsch', 'password_wrong', true], ['gcfask', null, 'password_needed', false],

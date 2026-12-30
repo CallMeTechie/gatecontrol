@@ -3506,8 +3506,11 @@ log, an error, a command line or an answer.
   line: an old one is replaced, other lines stay untouched.
 * **The script** (POSIX `sh`, over **stdin** with `sh -s`, never on the command line): `umask 077`, `~/.ssh` (700) and
   `authorized_keys` (600; symbolic links refused), the old own line out, the new one in, `restorecon` when there is one.
-  `account: 'root'`: `sudo -n true` decides whether sudo needs a password; if so `sudo -S -p '' -v` checks it on its own
-  (`sudo_password`, `sudo_denied`), then `sudo -H -S -p '' sh -c '<reads up to a marker>'` — a password line sudo did
+  `account: 'root'`: sudo is asked on its own first, once and with the password at hand (only sent when it asks), by the same start as „Als
+  Administrator“ of the file area ([feature-ssh-files.md](feature-ssh-files.md)) — both the classic sudo and sudo-rs:
+  `sudo_password` (wrong), `sudo_denied` (`detail`: may not use sudo, other commands only, not installed, terminal only, asks for a code).
+  Two wrong sudo passwords for an account on a device, then `rate_limited` for 15 minutes, counted together with the file
+  area; `attemptsLeft` says it. Then `sudo -H -S -p '' sh -c '<reads up to a marker>'` — a password line sudo did
   not read is dropped, never run. No POSIX shell (Windows OpenSSH): `not_posix`.
 * **Test**: a second login with the key only. Not accepted (another `AuthorizedKeysFile`, `PubkeyAuthentication no`,
   `PermitRootLogin no`, rights): `key_test_failed` — over the same password session the new line goes and the old own
