@@ -2313,6 +2313,7 @@
   "remote.files.cancel": "Cancel",
   "remote.files.name": "Name",
   "remote.files.create": "Create",
+  "remote.files.signed_in": "Signed in as {{account}}",
   "remote.files.connecting": "Connecting …",
   "remote.files.upload": "Upload",
   "remote.files.upload_folder": "Upload folder",

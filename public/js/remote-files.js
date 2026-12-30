@@ -192,7 +192,7 @@
       S.fault = null;
       [tools, main, foot, crumbs].forEach(clear);
       main.appendChild(el('p', { class: 'rf-empty', text: T('connecting') }));
-      return act('start').then(function (r) { S.home = r.home; S.write = r.write; return open(r.dir); }, function (e) { S.fault = { code: e.code, dir: null }; draw(); });
+      return act('start').then(function (r) { S.home = r.home; S.write = r.write; S.account = r.account; return open(r.dir); }, function (e) { S.fault = { code: e.code, dir: null }; draw(); });
     }
 
     function shown() { return K.sort(S.entries.filter(function (e) { return S.hidden || !e.hidden; }), S.by, S.desc, o.lang); }
@@ -310,8 +310,15 @@
       var list = shown();
       drawList(list);
       main.scrollTop = top;
-      foot.appendChild(el('span', { text: S.more ? T('too_many', { n: S.entries.length.toLocaleString(o.lang) }) : N('entries', list.length) }));
+      if (S.more) foot.appendChild(el('span', { text: T('too_many', { n: S.entries.length.toLocaleString(o.lang) }) }));
+      else foot.appendChild(who() || el('span', { text: N('entries', list.length) }));
       if (S.free != null) foot.appendChild(el('span', { text: T('free', { size: K.size(S.free, o.lang) }) }));
+    }
+    /** „Angemeldet als demo“, the name in bold; null when the account is not known. */
+    function who() {
+      if (!S.account) return null;
+      var t = T('signed_in').split('{{account}}');
+      return el('span', null, [t[0], el('b', { text: S.account }), t[1]]);
     }
     function drawFault() {
       var c = S.fault.code;
@@ -521,19 +528,20 @@
     }
 
     // ─── drag and drop ───
-    var depth = 0;
     function holds(e) { return S.write && !S.bin && !S.fault && S.dir && e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types || [], 'Files') >= 0; }
-    host.addEventListener('dragenter', function (e) {
+    // shown while something hangs over the area: every dragover says so again, leaving it (not one of its parts) ends it
+    function over(e) {
       if (!holds(e)) return;
       e.preventDefault();
-      depth++;
+      e.dataTransfer.dropEffect = 'copy';
+      if (!drop.hidden) return;
       drop.hidden = false;
       drop.querySelector('b').textContent = T('drop', { name: S.crumbs[S.crumbs.length - 1].name });
-    });
-    host.addEventListener('dragover', function (e) { if (holds(e)) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; } });
-    host.addEventListener('dragleave', function () { if (depth && !--depth) drop.hidden = true; });
+    }
+    host.addEventListener('dragenter', over);
+    host.addEventListener('dragover', over);
+    host.addEventListener('dragleave', function (e) { if (!host.contains(e.relatedTarget)) drop.hidden = true; });
     host.addEventListener('drop', function (e) {
-      depth = 0;
       drop.hidden = true;
       if (!holds(e)) return;
       e.preventDefault();

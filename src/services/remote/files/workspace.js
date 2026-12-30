@@ -6,6 +6,7 @@
 // It knows nothing of tickets and rights. Whoever makes it (the ticket kind „files“) decides
 //   connect()        → a connected ssh2 client, host key checked (term.js connectSsh)
 //   startIn(client)  → where to begin (cwd.js) or null
+//   account          the name of the account on the device, to show
 //   write            false: „Nur lesen“
 //   audit(action, details)   every action with path and size, never contents
 // and calls close(reason) when the access ends: every transfer ends at once, nothing connects again.
@@ -37,8 +38,8 @@ function pathOfId(id) {
 }
 
 class Workspace {
-  constructor({ person, connect, startIn = null, write = false, audit = () => {} }) {
-    Object.assign(this, { person, connect, startIn, write, audit });
+  constructor({ person, connect, account = null, startIn = null, write = false, audit = () => {} }) {
+    Object.assign(this, { person, connect, account, startIn, write, audit });
     this.client = null;
     this.sftp = null;
     this.trash = null;
@@ -100,7 +101,7 @@ class Workspace {
     };
   }
 
-  /** Where to begin → { dir, home, write } */
+  /** Where to begin → { dir, home, write, account } */
   async start() {
     const s = await this._sftp();
     let dir = this.home;
@@ -110,7 +111,7 @@ class Workspace {
         if (p && (await s.stat(paths.absolute(p))).type === 'dir') dir = paths.absolute(p);
       } catch { if (s.closed) throw s.closed; /* the home then */ }
     }
-    return { dir: paths.idOf(dir), home: paths.idOf(this.home), write: this.write };
+    return { dir: paths.idOf(dir), home: paths.idOf(this.home), write: this.write, account: this.account };
   }
 
   /** A folder → { dir, crumbs, entries, more, free, total, readOnly } */

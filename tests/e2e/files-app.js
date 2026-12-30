@@ -25,7 +25,7 @@ async function start() {
   const device = await bridge.start({ cwd: home });
   const log = [];
   let area = null;
-  const renew = (o = {}) => { if (area) area.close(); area = new Workspace({ person: 1, write: true, connect: () => device.connect(), audit: (a, d) => log.push([a, d]), ...o }); };
+  const renew = (o = {}) => { if (area) area.close(); area = new Workspace({ person: 1, account: 'demo', write: true, connect: () => device.connect(), audit: (a, d) => log.push([a, d]), ...o }); };
   renew();
   const env = new nunjucks.Environment(new nunjucks.FileSystemLoader(path.join(ROOT, 'templates')), { autoescape: true });
   const app = express();

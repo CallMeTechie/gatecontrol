@@ -55,7 +55,7 @@ describe('the file area behind the page', { skip: real.skip }, () => {
   let home, device, w, log, app, conns;
   const p = (...a) => path.join(home, ...a);
   const act = async (body, status = 200) => (await supertest(app).post('/x/do').send(body).expect(status)).body;
-  const area = (o = {}) => new Workspace({ person: 1, write: true, connect: async () => { conns++; return device.connect(); }, audit: (a, d) => log.push([a, d]), ...o });
+  const area = (o = {}) => new Workspace({ person: 1, account: 'demo', write: true, connect: async () => { conns++; return device.connect(); }, audit: (a, d) => log.push([a, d]), ...o });
   const put = (u, at, d) => supertest(app).put(`/x/upload/${u.upload}?at=${at}`).set('Content-Type', 'application/octet-stream').send(d);
   before(async () => {
     home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gc-area-')));
@@ -79,6 +79,7 @@ describe('the file area behind the page', { skip: real.skip }, () => {
   it('start, list, new folder, rename — each in the log', async () => {
     const s = await act({ op: 'start' });
     assert.equal(s.dir, id(home));
+    assert.equal(s.account, 'demo');
     fs.writeFileSync(p('.versteckt'), '');
     fs.writeFileSync(p('zeile\nzwei'), 'abc');
     const { id: neu } = await act({ op: 'mkdir', dir: s.dir, name: 'neu' });

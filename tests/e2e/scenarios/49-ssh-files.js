@@ -49,6 +49,7 @@ module.exports = (ctx) => {
         await row(p, 'index.html').waitFor();
         step('files: folders first, hidden ones not shown, names are text', (await list(p)).join('|') === 'bilder|css|<img src=x onerror=window.boese=1>.txt|index.html|logo.png|notizen.txt' && !(await p.evaluate(() => window.boese)), JSON.stringify(await list(p)));
         await ctx.shot(p, '49-files-list', false);
+        step('files: says which account is signed in', /^Angemeldet als demo/.test(await p.textContent('.rf-foot')), await p.textContent('.rf-foot'));
 
         // download
         const [d] = await Promise.all([p.waitForEvent('download'), row(p, 'index.html').locator('.rf-open').click()]);
@@ -89,6 +90,31 @@ module.exports = (ctx) => {
         await row(p, 'fotos').waitFor();
         fs.rmSync(up, { recursive: true, force: true });
         step('files: a folder keeps its folders', fs.readFileSync(at('fotos', 'tief', 'x'), 'utf8') === 'x');
+
+        // dragged from the desktop: a real drag of the browser (CDP), with a file, a folder and an empty folder in it
+        const src = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'gc-e2e-drag-'));
+        fs.writeFileSync(path.join(src, 'gezogen.txt'), 'gezogen');
+        fs.mkdirSync(path.join(src, 'album', 'leer'), { recursive: true });
+        fs.writeFileSync(path.join(src, 'album', 'bild 1.jpg'), 'b');
+        const cdp = await p.context().newCDPSession(p);
+        const drag = (type) => cdp.send('Input.dispatchDragEvent', { type, x: 500, y: 400, data: { items: [], files: [path.join(src, 'gezogen.txt'), path.join(src, 'album')], dragOperationsMask: 1 } });
+        await drag('dragEnter');
+        await drag('dragOver');
+        await p.waitForSelector('.rf-drop:not([hidden])');
+        const zone = await p.textContent('.rf-drop');
+        await ctx.shot(p, '49-files-drag', false);
+        // CDP's dragCancel sends the page no dragleave, so this one event is made by hand
+        await p.evaluate(() => document.querySelector('.rf-drop').parentNode.dispatchEvent(new DragEvent('dragleave', { bubbles: true })));
+        await p.waitForSelector('.rf-drop', { state: 'hidden' });
+        const none = !names().includes('gezogen');
+        await drag('dragEnter');
+        await drag('dragOver');
+        await drag('drop');
+        await row(p, 'gezogen.txt').waitFor();
+        await row(p, 'album').waitFor();
+        fs.rmSync(src, { recursive: true, force: true });
+        step('files: dragged in: the zone names the folder, leaving does nothing, a folder comes whole, an empty one too',
+          zone.includes(path.basename(app.home)) && none && fs.readFileSync(at('gezogen.txt'), 'utf8') === 'gezogen' && fs.readFileSync(at('album', 'bild 1.jpg'), 'utf8') === 'b' && fs.statSync(at('album', 'leer')).isDirectory() && !(await p.isVisible('.rf-drop')), names());
 
         // the connection to GateControl goes for one part: it is sent again
         let cut = 0;
