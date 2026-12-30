@@ -43,7 +43,7 @@ const { buildCustomHeaderHandlers, applyResponseHeaders } = require('./caddyCust
 const { hstsHeaderValue, hstsOfRoute } = require('./routesValidation');
 const { resolveBackends } = require('./caddyBackends');
 const { buildTlsAutomation } = require('./caddyTlsAutomation');
-const { buildRouteAuthProxy, buildAuthHandlerChain, buildRequestBodyHandler } = require('./caddyAuthSubroute');
+const { buildRouteAuthProxy, buildAuthHandlerChain, buildBasicAuthHandler, buildRequestBodyHandler } = require('./caddyAuthSubroute');
 const { appUpstream } = require('./caddyAppUpstream');
 const { backendCaPath, mtlsCaPath } = require('./caddyPemFiles');
 const { getAclPeers, setAclPeers, aclRanges } = require('./caddyAcl');
@@ -916,22 +916,10 @@ function buildCaddyConfig(injectedRoutes, options = {}) {
       routeConfig.match = [{ remote_ip: { ranges: INTERNAL_ONLY_RANGES } }];
     }
 
-    // Basic auth
-    if (route.basic_auth_enabled && route.basic_auth_user && route.basic_auth_password_hash) {
-      routeConfig.handle.unshift({
-        handler: 'authentication',
-        providers: {
-          http_basic: {
-            accounts: [
-              {
-                username: route.basic_auth_user,
-                password: route.basic_auth_password_hash,
-              },
-            ],
-          },
-        },
-      });
-    }
+    // Basic auth: in front of the plain chain, and behind the question of the
+    // forward-auth chain (an IP filter counts together with the password).
+    const basicAuth = buildBasicAuthHandler(route);
+    if (basicAuth) routeConfig.handle.unshift(basicAuth);
 
     // Route Auth (forward auth)
     const routeAuthConfig = !route.basic_auth_enabled ? getAuthForRoute(route.id) : null;
@@ -939,7 +927,7 @@ function buildCaddyConfig(injectedRoutes, options = {}) {
 
     if (needsForwardAuth) {
       routeConfig.handle = buildAuthHandlerChain({
-        route, reverseProxy, customHeaders, mirrorTargets, wafHandler,
+        route, reverseProxy, customHeaders, mirrorTargets, wafHandler, basicAuth,
       });
       caddyRoutes[route.domain] = {
         listen: route.https_enabled ? [':443'] : [':80'],
