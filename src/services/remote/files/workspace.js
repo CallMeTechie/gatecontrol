@@ -8,7 +8,8 @@
 //   startIn(client)  → where to begin (cwd.js) or null
 //   account          the name of the account on the device, to show
 //   write            false: „Nur lesen“
-//   sudo             true: the person may work „Als Administrator“ here; target: the device, for counting the tries
+//   sudo             true: the person may work „Als Administrator“ here; for counting the tries: target, the device, and
+//   login            the account on it, whoever comes by whatever entry (host key and user name)
 //   audit(action, details)   every action with path and size, never contents
 // and calls close(reason) when the access ends: every transfer ends at once, nothing connects again.
 
@@ -41,8 +42,8 @@ function pathOfId(id) {
 }
 
 class Workspace {
-  constructor({ person, connect, target = '', account = null, startIn = null, write = false, sudo = false, rootHome = '/root', audit = () => {} }) {
-    Object.assign(this, { person, connect, target, account, startIn, write, sudo, rootHome, audit });
+  constructor({ person, connect, target = '', login = null, account = null, startIn = null, write = false, sudo = false, rootHome = '/root', audit = () => {} }) {
+    Object.assign(this, { person, connect, target, login, account, startIn, write, sudo, rootHome, audit });
     this.root = null; // the RootArea, while the person works as administrator
     this.rising = false;
     this.client = null;
@@ -136,15 +137,15 @@ class Workspace {
       await this._sftp();
       await this._rootOff();
       if (password != null) {
-        const t = tries.take(this.person, this.target);
+        const t = tries.take(this.person, this.target, this.login);
         if (!t.ok) throw Object.assign(new SftpError('sudo_wait'), { wait: Math.ceil(t.waitMs / 60000) });
         try { this.root = await this._rise(password); } catch (e) {
-          // only what surely came before the password or after the right one does not count
-          if (['invalid', 'sudo_missing', 'sudo_tty', 'exec_refused', 'no_sudo', 'sudo_limited', 'no_sftp'].includes(e.code)) tries.giveBack(this.person, this.target);
+          // once it was sent, the device may have counted it, whatever came after
+          if (!e.sent) tries.giveBack(this.person, this.target, this.login);
           if (e.code === 'password_wrong') { this.audit('sudo_refused', { account: this.account }); e.left = t.left; }
           throw e;
         }
-        tries.right(this.person, this.target);
+        tries.right(this.person, this.target, this.login);
       } else this.root = await this._rise(null);
       if (this.ended) { this.root.close('ended'); throw new SftpError('ended'); }
       this.audit('sudo_on', { account: this.account });

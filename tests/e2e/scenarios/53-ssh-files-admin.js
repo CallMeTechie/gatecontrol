@@ -62,7 +62,7 @@ module.exports = (ctx) => {
           const field = await dlg(p).getByLabel('sudo-Passwort').getAttribute('type');
           await ctx.shot(p, '53-admin-password-' + theme, false);
           await type(p, 'falsch');
-          await p.getByText('Das Passwort stimmt nicht. Noch 1 Versuch.').waitFor();
+          await p.getByText('Noch 1 Versuch. Ist es wieder falsch, kann der Server dein Konto').waitFor();
           const empty = await dlg(p).getByLabel('sudo-Passwort').inputValue();
           await type(p, PW);
           await strip(p).waitFor();

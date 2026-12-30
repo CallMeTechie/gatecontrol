@@ -125,13 +125,29 @@ describe('as administrator behind the page', { skip: real.skip }, () => {
     assert.ok(fs.readFileSync(seen, 'utf8').split('\n').length - 1 <= 2);
   });
 
-  it('what sudo refuses for another reason costs no try', async () => {
-    fs.writeFileSync(mode, 'none');
-    for (let i = 0; i < 4; i++) assert.equal((await act({ op: 'root_on', password: PW }, 403)).error, 'no_sudo');
+  it('what is refused before the password costs no try, what comes after it does', async () => {
+    for (const [m, code, status] of [['tty', 'sudo_tty', 409], ['rsnone', 'no_sudo', 403], ['locked', 'account_locked', 403]]) {
+      fs.writeFileSync(mode, m);
+      for (let i = 0; i < 3; i++) assert.equal((await act({ op: 'root_on', password: PW }, status)).error, code);
+    }
     fs.writeFileSync(mode, 'code');
     assert.equal((await act({ op: 'root_on', password: PW }, 409)).error, 'second_factor');
+    fs.writeFileSync(mode, 'none');
+    assert.equal((await act({ op: 'root_on', password: PW }, 403)).error, 'no_sudo');
+    assert.equal((await act({ op: 'root_on', password: PW }, 429)).error, 'sudo_wait');
     fs.writeFileSync(mode, 'free');
     assert.deepEqual(await act({ op: 'root_on' }), { ok: true });
+  });
+
+  it('the account on the device has its own limit, whoever tries and by whatever entry', async () => {
+    w = area({ login: 'key demo' });
+    assert.equal((await act({ op: 'root_on', password: 'falsch' }, 403)).left, 1);
+    w = area({ login: 'key demo', person: 2, target: 'g2' });
+    assert.equal((await act({ op: 'root_on', password: 'falsch' }, 403)).left, 0);
+    w = area({ login: 'key demo', person: 3, target: 'g3' });
+    assert.equal((await act({ op: 'root_on', password: PW }, 429)).error, 'sudo_wait');
+    w = area({ login: 'key other', person: 3, target: 'g3' });
+    await rise();
   });
 
   it('a request says as whom: root ends → refused, never done as the account', async () => {
