@@ -186,7 +186,6 @@ class Sftp {
     stream.on('end', () => this._fail(new SftpError('closed')));
     stream.on('close', () => this._fail(new SftpError('closed')));
     if (stream.stderr) { stream.stderr.on('error', () => {}); stream.stderr.resume(); }
-    stream.resume(); // open.js hands it over paused, so that nothing is lost in between
   }
 
   /** End at once: everything under way fails with `code`. */

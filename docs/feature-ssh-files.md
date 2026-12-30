@@ -111,21 +111,46 @@ Leitung schützt SSH.
 `openPlain(client)` nimmt das Subsystem. Stört eine Begrüßung in einer Startdatei des Kontos, wird es einmal über einen
 Befehl mit Marke wiederholt. Ist SFTP am Gerät abgeschaltet (`no_sftp`), bleibt es dabei: kein anderer Weg hinein.
 
-`openRoot(client, { password })` startet `sudo -k -S -p <Marke> -- /bin/sh -c '…'`, ohne Passwort `sudo -k -n -- …`:
+`openRoot(client, { password })` startet `env LC_ALL=C sudo -k -S -p <Marke> -- /bin/sh -c '…'`, ohne Passwort
+`sudo -k -n -- …`:
 
 - Der Befehl ist fester Text plus eine Zufallsmarke. Nichts von einer Person oder einem Gerät steht darin.
-- Das Passwort geht erst über den Kanal, wenn sudo mit genau dieser Marke fragt. Fragt sudo nicht, wird es nie gesendet
-  und kann nicht im SFTP-Strom landen.
-- Eine zweite Frage beendet den Versuch. Mit „try again“ davor war das Passwort falsch, sonst will sudo etwas Weiteres
-  (zusätzlicher Code, nicht unterstützt).
+- **Die Marke steht im Befehl nie so, wie sudo sie ausgibt** (`%%` statt `%`). Zeigt ein Gerät den Befehl auf der
+  Fehlerausgabe (`set -x`, ein protokollierender `ForceCommand`), ist das keine Frage.
+- Das Passwort geht erst über den Kanal, wenn sudo mit genau dieser Marke fragt und dahinter nichts mehr kommt, bei
+  sudo-rs nur `] …Password:`. Fragt sudo nicht, wird es nie gesendet und kann nicht im SFTP-Strom landen.
+- Eine zweite Frage beendet den Versuch: nach einem Passwort heißt „falsch“, nach etwas anderem `second_factor`. Auch
+  eine Frage ohne unsere Marke (eine Zeile ohne Ende, dann 4 Sekunden Ruhe) ist `second_factor`.
 - Ohne Passwort fragt sudo gar nicht erst (`-n`). Eine Frage, die abgebrochen wird, startet auf dem Gerät eine Anmeldung und
   kann dort als Fehlversuch zählen.
 - `-k`: Es wird keine gemerkte sudo-Anmeldung benutzt oder hinterlassen.
 - Den Pfad des `sftp-server` sucht das Skript in einer festen Liste (`SERVER_PATHS`).
-- Der Text von sudo verlässt die Funktion nicht, nach außen geht nur ein Code (Liste im Kopf von `openRoot`).
+- Der Text von sudo verlässt die Funktion nicht, nach außen geht nur ein Code (Liste im Kopf von `openRoot`). Was nicht
+  verstanden wird, endet als `sudo_failed`.
+- **`err.sent`**: Das Passwort war schon geschrieben, als es scheiterte. Dann kann das Gerät gezählt haben.
 
-`tries.js`: zwei falsche Passwörter je Person und Gerät, dann 15 Minuten Pause. Viele Systeme sperren nach dreien das ganze
-Konto. Der Aufrufer nimmt mit `take()` einen Versuch, meldet `right()` oder gibt ihn mit `giveBack()` zurück.
+**Zwei sudo, gemessen** (1.9.15; sudo-rs 0.2.2, 0.2.8, 0.2.13, 0.2.16; Ubuntu nimmt seit 25.10 sudo-rs):
+
+| | sudo | sudo-rs |
+|---|---|---|
+| Frage mit `-p` | nur die Marke, nur anstelle von „Password:“ | `[sudo: Marke] Password: `, vor jeder verdeckten Frage, auch vor der nach einem Code |
+| `%%` in `-p` | `%` | `%` |
+| Konto darf nicht, oder nur einzelne Befehle | fragt erst, dann zwei verschiedene Sätze | fragt nicht, ein Satz für beides (→ `no_sudo`) |
+| falsches Passwort | fragt noch einmal | fragt noch einmal, oder endet mit „PAM error“ |
+| `-n` | keine Anmeldung | bis 0.2.8 zählt sie als Fehlversuch |
+| `requiretty`, `insults` | ja | unbekannt |
+
+sudo-rs vor `-p` (0.2.2) endet als `sudo_failed`, ohne dass etwas gesendet wird.
+
+**Ein falsches Passwort zählt am Gerät doppelt.** sudo fragt danach noch einmal, und auch die abgebrochene zweite Frage ist
+für `pam_faillock` ein Fehlversuch (gemessen, mit offener wie mit geschlossener Eingabe). Das lässt sich ohne Rechte auf dem
+Gerät nicht verhindern. Bei einer Sperre nach dreien sperrt also der zweite falsche Versuch das Konto. Deshalb muss die Seite
+nach dem ersten davor warnen. Ein gesperrtes Konto meldet sich meist nicht als solches, sondern wie ein falsches Passwort.
+Erkennbar ist es nur, wenn das Gerät es schreibt oder ablehnt, ohne zu fragen (`account_locked`).
+
+`tries.js`: zwei falsche Passwörter, dann 15 Minuten Pause, je Person und Gerät und zusätzlich je Konto auf dem Gerät, egal wer es
+versucht (`account`: Host-Schlüssel und Benutzername). Der Aufrufer nimmt mit `take()` einen Versuch und meldet `right()`.
+**`giveBack()` nur, wenn `err.sent` fehlt.** Ist die Liste voll, wird abgelehnt, nie jemand vergessen.
 
 **Grenze:** Wer das Konto auf dem Gerät schon beherrscht, kann dort ein falsches `sudo` unterschieben und das Passwort
 mitlesen. Das gilt im Terminal genauso.
@@ -162,7 +187,7 @@ ssh2-Verbindung, dazu mit einem Gegenüber, das lügt, und mit zufällig beschä
 lokal wird ohne ihn übersprungen; `GC_TEST_SFTP_SERVER` nennt einen anderen Pfad.
 
 `tests/remote_files_open.test.js` prüft das Öffnen mit einem Skript, das sudo spielt. `tests/remote_files_sudo_live.test.js`
-nimmt das echte sudo mit eigenen Testkonten (`GC_TEST_SUDO=required`, nur als root, eigener CI-Schritt).
+nimmt beide echten sudo mit eigenen Testkonten (`GC_TEST_SUDO=classic,rs`, nur als root, eigener CI-Schritt; fehlt eines von beiden, ist er rot).
 
 `tests/remote_files_ops.test.js` und `remote_files_page.test.js` arbeiten in einem Temp-Ordner,
 `tests/e2e/scenarios/49-ssh-files.js` bedient die Seite im Browser. **Kein Test schickt eine Lösch- oder
