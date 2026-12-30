@@ -405,7 +405,7 @@ class Sftp {
    * entries or 16 MiB of names. Everything the server delivers counts, so that a folder of "." ends as well.
    */
   async list(path, { max = 20000, totalMs = LIST_MS } = {}) {
-    const until = Date.now() + totalMs;
+    const until = performance.now() + totalMs; // not the clock of the day: it can jump
     const h = await this._ask(T.OPENDIR, [pathBytes(path)], T.HANDLE, handleOf);
     const entries = [];
     let seen = 0;
@@ -427,7 +427,7 @@ class Sftp {
     };
     try {
       while (!more) {
-        if (Date.now() > until) throw new SftpError('timeout');
+        if (performance.now() > until) throw new SftpError('timeout');
         let part;
         try { part = await this._ask(T.READDIR, [str(h)], T.NAME, page); } catch (e) { if (e.code === 'eof') break; throw e; }
         for (const e of part) {

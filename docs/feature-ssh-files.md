@@ -75,6 +75,8 @@ Grund aus `close(grund)`.
    schon geschrieben sein, während davor einer fehlt.
 2. **Ganze Dateien mit `whole(handle)` lesen**, nicht mit `contents`. `whole` vergleicht mit der Größe aus `fstat` und
    endet mit `short`, wenn weniger ankam. Bei Größe 0 (`/proc`) oder unbekannter Größe gibt es nichts zu vergleichen.
+   `short` kommt erst **nach** den Daten, die schon ausgeliefert sind. Beim Herunterladen muss die Antwort dann
+   abgebrochen werden (Verbindung zerstören). Endet sie normal, hält der Browser die Datei für vollständig.
 3. **Schreiben kürzt nie.** Wird eine Datei an Ort und Stelle durch kürzeren Inhalt ersetzt, bleibt ihr altes Ende
    stehen. Deshalb immer eine neue Datei schreiben und tauschen.
 4. **`rename` „ersetzt nie“ ist eine Zusage des Servers, nicht des Clients.** OpenSSH hält sie, andere vielleicht nicht.
@@ -82,6 +84,8 @@ Grund aus `close(grund)`.
 5. **Namen sind fremder Text.** Zeilenumbrüche, Steuerzeichen und Zeichen, die die Schreibrichtung drehen, sind erlaubt.
    Oberfläche und Protokoll zeigen sie ersetzt oder maskiert, nie roh, und nie als HTML. Geöffnet wird über `raw`.
 6. Ein Fehler der Quelle oder von `onProgress` kommt als `source`, der ursprüngliche in `err.cause`.
+   Ausnahme: Ist die Quelle selbst ein `Sftp` (Kopieren von Gerät zu Gerät), kommt ihr Fehler mit seinem eigenen Code
+   an und sieht aus wie einer des Ziels. Wer so kopiert, muss die Fehler der Quelle vorher selbst kennzeichnen.
 
 **Die Gegenseite gilt als nicht vertrauenswürdig.** Paket höchstens 256 KiB + 1 KiB. Jedes Feld nur innerhalb seines
 Pakets, hinter dem letzten darf nichts stehen (Ausnahme: Antworten auf Erweiterungen, daraus wird nichts behalten).
