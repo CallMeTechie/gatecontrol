@@ -275,7 +275,8 @@ dazu hat (`sudo`), sieht den Knopf. Ist das Konto schon root, gibt es ihn nicht.
 ## Protokoll (`workspace.js _change`)
 
 Jede Änderung hat eine Zeile: Aktion, Pfad, Größe, nie Inhalte. Geht sie nicht ganz durch, steht `code` dabei und mit `count`, wie viel
-schon geschehen war. Riss die Verbindung oder endete der Zugang mittendrin, weiß niemand, ob das Gerät es noch getan hat: `unclear`.
+schon geschehen war. Riss die Verbindung oder endete der Zugang mittendrin, weiß niemand, ob das Gerät es noch getan hat: `unclear`. `moved` heißt: endgültig
+löschen kam nur bis in den Papierkorb.
 Keine Zeile gibt es nur, wenn vor der ersten Änderung abgelehnt wurde (Name vergeben, Systemordner ohne Bestätigung, kein Papierkorb …).
 
 ## Pflichten dessen, der die Seite einhängt
