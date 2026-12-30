@@ -23,7 +23,7 @@ function log(type, message, details, { source = 'assistant', severity = 'info', 
 const SENTENCE = {
   assistant_plan_waiting: (n, r) => `AI assistant: a plan with ${n} step${n === 1 ? '' : 's'} (risk ${r}) waits for approval`,
   assistant_plan_closed: () => 'AI assistant: a web address that was still open is closed for sure now',
-  assistant_plan_human: () => 'AI assistant: a plan still waits for the step at the computer',
+  assistant_plan_human: () => 'AI assistant: a plan still waits for the step of a person',
   assistant_plan_done: (n) => `AI assistant: a plan with ${n} step${n === 1 ? '' : 's'} is finished`,
   assistant_plan_failed: () => 'AI assistant: a plan was not finished',
   assistant_plan_attention: () => 'AI assistant: a plan needs a look, the state of a step is not certain',

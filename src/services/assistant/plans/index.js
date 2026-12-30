@@ -53,7 +53,8 @@ function humanView(s, lang) {
   if (s.state !== 'human' || !a || !a.live) return null;
   const v = a.live(s.params, s.applied);
   const at = (key) => (i18n.has(lang, key) ? i18n.t(lang, key) : null);
-  return { phase: v.phase, expiresAt: v.expiresAt, live: v.steps.map((x) => ({ key: x.key, state: x.state, text: text.render(x.text, lang).text })),
+  // ask: what the person is asked to do: 'server' (paste a command) | the kind of phone
+  return { ask: v.ask || 'server', phase: v.phase, expiresAt: v.expiresAt, live: v.steps.map((x) => ({ key: x.key, state: x.state, text: text.render(x.text, lang).text })),
     hint: v.hint ? { code: v.hint, title: at(`assistant.plan.hint.${v.hint}`), text: at(`assistant.plan.hint.${v.hint}_help`) } : null };
 }
 /** Done, not confirmed yet, and there is a way to look once more. */
@@ -290,7 +291,7 @@ const HUMAN_MS = 5000;
 const asking = new Map(); // plan id → { at, busy }: when a command was asked for last, and whether that one is still being made
 /**
  * „Befehl anzeigen“, „Neuen Code erzeugen“: a new code for the step that waits. The command is only the answer to this
- * one request: it stands in no plan, no event, no entry and no notice. → { command: { wget, curl, expiresAt } }
+ * one request: it stands in no plan, no event, no entry and no notice. → { command: { wget, curl, expiresAt } }, for a phone { kind, qr, … }
  */
 async function human(id, body, who) {
   person(who);
