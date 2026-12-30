@@ -15,15 +15,24 @@
   var $ = function (id) { return document.getElementById(id); };
   var T = function (k) { return i18n[k] != null ? String(i18n[k]) : k; };
 
+  var FONT = '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
   var term = new window.Terminal({
     cursorBlink: !view, disableStdin: view, scrollback: 5000, convertEol: false, allowProposedApi: false, macOptionClickForcesSelection: true,
-    fontFamily: '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace', fontSize: 14,
+    fontFamily: FONT, fontSize: 14,
     theme: { background: '#0d1117', foreground: '#d7dde4', cursor: '#6ee7b7' },
   });
   var fit = new window.FitAddon.FitAddon();
   term.loadAddon(fit);
   term.open($('rterm-host'));
   try { fit.fit(); } catch (e) { /* hidden */ }
+  // The font may arrive after the first measuring: the cells then have the width of another one, and the number of
+  // columns is wrong until the window changes. Another value of the option makes xterm measure again.
+  if (document.fonts && document.fonts.load) {
+    Promise.all(['', 'bold '].map(function (w) { return document.fonts.load(w + '14px "JetBrains Mono"'); })).then(function () {
+      term.options.fontFamily = FONT + ', monospace';
+      try { fit.fit(); } catch (e) { /* hidden */ }
+    }).catch(function () { /* the other font stays, as measured */ });
+  }
 
   var PILL = { connecting: 'rdp-pill--connecting', connected: 'rdp-pill--connected', reconnecting: 'rdp-pill--reconnect', disconnected: 'rdp-pill--disconnect', error: 'rdp-pill--error' };
   function state(s, text) {
