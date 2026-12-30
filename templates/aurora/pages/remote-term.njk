@@ -30,6 +30,12 @@
     </div>
     <div id="rterm-hint" class="rterm-hint" role="status" hidden></div>
 
+    {# The end of a session: why, and in again (the last output above it stays readable) #}
+    <div id="rterm-ended" class="rterm-ended" role="status" style="display:none">
+      <span id="rterm-ended-text"></span>
+      <button class="btn btn-primary" type="button" id="rterm-again">{{ t('remote.term.reconnect') }}</button>
+    </div>
+
     {# Reconnecting overlay #}
     <div id="rterm-reconnect" class="rdp-reconnect-veil" style="display:none">
       <div class="rdp-reconnect-card">
@@ -141,6 +147,7 @@
 <script type="application/json" id="rterm-i18n" nonce="{{ cspNonce }}">{{ {
   connecting: t('rdp.session.status.connecting'), connected: t('rdp.session.status.connected'), reconnecting: t('rdp.session.status.reconnecting'),
   disconnected: t('rdp.session.status.disconnected'), error: t('rdp.session.status.error'), exited: t('remote.term.exited'),
+  ended_program: t('remote.term.ended_program'), ended_device: t('remote.term.ended_device'), ended_core: t('remote.term.ended_core'),
   tmux_on: t('remote.term.tmux_on'), no_tmux: t('remote.term.no_tmux'), view_only: t('remote.term.view_only'),
   copied: t('remote.term.copied'),
   copy_failed: t('remote.term.copy_failed'),

@@ -231,6 +231,10 @@ router.get('/unassigned-tokens', (req, res) => {
   }
 });
 
+function childOf(id) {
+  try { return require('../../services/childProtection').forNewDevice(id); } catch (err) { logger.warn({ err: err.message }, 'users: child protection unavailable'); return null; }
+}
+
 /**
  * GET /api/v1/users/:id — User detail with tokens, passkeys and flags
  */
@@ -264,6 +268,8 @@ router.get('/:id', (req, res) => {
       groups: groupsOf(id),
       // Source of the account (docs/groups.md "Verzeichnis-Abgleich"): null = local.
       directory: directoryOf(id),
+      // a child of a family group: would the rules of its home hold on a new VPN device? null for everybody else
+      child: childOf(id),
     });
   } catch (err) {
     logger.error({ error: err.message }, 'Failed to get user');

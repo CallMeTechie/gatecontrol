@@ -20,6 +20,7 @@
 //   approver   true: another administrator approved the plan that waits, false: this one again
 //   people     Mia (an adult) and Ben (a child of a family group), and GateControl has an https address
 //   rules      the home has times for everybody, or none any more
+//   childDevice  Ben has a VPN device
 //   device     { name, own } Mia gets a device: her own, or one an administrator set up → its token and address
 //   phone      an Android phone uses this code    connected   every device shook hands just now
 //   answer     how the plugin answers (its /assistant)    redeem   a computer uses this code and comes into the VPN
@@ -100,6 +101,7 @@ async function control(b) {
     dns.setGeneral(g, { enabled: true });
     dns.updateProfile(g, 'default', { schedules: b.rules ? [{ days: [1, 2, 3, 4, 5, 6, 7], from: '20:00', to: '07:00', block: 'all' }] : [] });
   }
+  if (b.childDevice) db().prepare("INSERT INTO peers (name, public_key, allowed_ips, dns, enabled, peer_type, user_id) SELECT 'Bens-Tablet', 'k-ben', '10.8.0.77/32', '10.8.0.1', 1, 'regular', id FROM users WHERE username = 'ben'").run();
   let device;
   if (b.device) {
     const ce = require('../../src/services/clientEnrollment');

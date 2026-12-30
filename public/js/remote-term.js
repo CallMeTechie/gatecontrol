@@ -37,6 +37,7 @@
   var attempt = 0;
   var stopped = false;
   var exited = false;
+  var inTmux = false;
   var retryTimer = null;
   var pingTimer = null;
   var enc = new TextEncoder();
@@ -50,6 +51,17 @@
     $('rterm-error-cause').textContent = code || 'failed';
     $('rterm-error-text').textContent = T(K.errorKey(code));
     show('rterm-error', true);
+  }
+
+  /** The session is over: what stands in the terminal stays readable, below it why and the way back in. */
+  function over(m) {
+    var own = i18n['exited_' + m.reason] != null; // a gateway: the core's sentence stands in the pill
+    var e = K.ending(m, inTmux);
+    state('disconnected', own ? T('exited_' + m.reason) : T('exited'));
+    $('rterm-ended-text').textContent = own || !e.why ? '' : T(e.why);
+    $('rterm-again').hidden = !e.again;
+    show('rterm-ended', e.again || (!own && !!e.why));
+    if (e.again) $('rterm-again').focus();
   }
 
   function mint() {
@@ -69,6 +81,7 @@
     stopped = false;
     exited = false;
     show('rterm-error', false);
+    show('rterm-ended', false);
     state(attempt ? 'reconnecting' : 'connecting');
     mint().then(function (tk) {
       if (stopped) return;
@@ -96,6 +109,7 @@
           show('rterm-hostkey', false);
           state('connected');
           var note = [];
+          inTmux = !!(m.tmux && m.tmux.session);
           if (m.tmux && m.tmux.session) note.push(T('tmux_on').split('{{name}}').join(m.tmux.session));
           else if (m.tmux && m.tmux.available === false) note.push(T('no_tmux'));
           if (view) note.push(T('view_only'));
@@ -104,7 +118,7 @@
           if (!view) term.focus();
         } else if (m.t === 'exit') {
           exited = true;
-          state('disconnected', i18n['exited_' + m.reason] != null ? T('exited_' + m.reason) : T('exited'));
+          over(m);
         } else if (m.t === 'error') {
           if (K.isFinal(m.code)) fail(m.code);
           else $('rterm-reconnect-sub').textContent = m.code;
@@ -145,6 +159,7 @@
   $('rterm-trust').addEventListener('click', function () { show('rterm-hostkey', false); sendJson({ t: 'trust' }); });
   $('rterm-distrust').addEventListener('click', function () { show('rterm-hostkey', false); sendJson({ t: 'distrust' }); });
   $('rterm-retry').addEventListener('click', function () { attempt = 0; connect(); });
+  $('rterm-again').addEventListener('click', function () { attempt = 0; connect(); });
   /* fixed addresses only — never one taken from the page */
   $('rterm-back').addEventListener('click', function () { location.href = cfg.back === 'gateways' ? '/gateways' : '/portal'; });
   $('rterm-btn-fullscreen').addEventListener('click', function () {

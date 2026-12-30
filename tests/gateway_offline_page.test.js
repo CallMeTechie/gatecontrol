@@ -181,6 +181,18 @@ describe('offline page of a gateway in no pool', () => {
     assert.equal(syncs.mock.callCount(), n, 'no sync for single probes');
   });
 
+  it('its alarm goes the usual way: no second mail without anybody to send it to', () => {
+    const email = require('../src/services/email');
+    const mails = mock.method(email, 'sendMonitoringAlert', async () => {});
+    const db = getDb();
+    addGateway(db, 5, 'gw-a');
+    try {
+      goAway(5);
+      assert.equal(mails.mock.callCount(), 0);
+      assert.equal(db.prepare("SELECT COUNT(*) AS n FROM activity_log WHERE event_type = 'gateway_offline'").get().n, 1);
+    } finally { mails.mock.restore(); }
+  });
+
   it('a pool member never gets the page: its routes move to a sibling', () => {
     const db = getDb();
     addGateway(db, 5, 'gw-a');

@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.370.3] — 2026-12-30
+
+### Fixes
+- Terminal nennt den Grund beim Ende und verbindet neu, kleine Reste aus dem Probelauf (#697)
+
+---
+
 ## [1.370.2] — 2026-12-30
 
 ### Fixes

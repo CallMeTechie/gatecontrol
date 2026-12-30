@@ -2677,6 +2677,9 @@ body.rdp-session-body {
 .rterm-menu-key { margin-left: auto; padding-left: 18px; font-size: 11px; font-weight: 500; color: #8995a1; }
 .rterm-hint { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); width: max-content; max-width: min(560px, calc(100% - 32px)); padding: 8px 14px; border-radius: 10px; border: 1px solid #2a3340; background: rgba(22, 29, 39, .96); color: #d7dde4; font-size: 13px; text-align: center; pointer-events: none; z-index: 3; }
 @media (pointer: coarse) { .rterm-menu button { min-height: 44px; } .rterm-menu-key { display: none; } .rterm-menu [aria-disabled="true"] .rterm-menu-key { display: inline; } }
+/* the end of a session: at the bottom, over nothing but the last lines */
+.rterm-ended { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 10px 14px; width: max-content; max-width: min(620px, calc(100% - 32px)); padding: 10px 14px; border-radius: 12px; border: 1px solid #2a3340; background: rgba(22, 29, 39, .97); color: #d7dde4; font-size: 13px; line-height: 1.45; z-index: 3; }
+.rterm-ended span:empty, .rterm-ended [hidden] { display: none; }
 .rterm-guac { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
 .rterm-seek { flex: 1 1 auto; min-width: 80px; accent-color: var(--accent); }
 .rterm-time { font-family: var(--font-mono); font-size: 11px; color: #c2ccd6; white-space: nowrap; }

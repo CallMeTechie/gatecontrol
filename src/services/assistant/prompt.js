@@ -60,8 +60,8 @@ Form der Antwort
 }
 
 /** The question as the model gets it: the time, the open page, the words of the person. */
-function question({ now, page, gateway, text }) {
-  return [`Jetzt: ${now}`, page ? `Offene Seite: ${page}${gateway ? ` (Gateway-Nummer ${gateway})` : ''}` : null, `Frage: ${text}`].filter(Boolean).join('\n');
+function question({ now, zone, page, gateway, text }) {
+  return [`Jetzt: ${now}${zone ? ` (Zeitzone ${zone}, auch in allen Werkzeugergebnissen)` : ''}`, page ? `Offene Seite: ${page}${gateway ? ` (Gateway-Nummer ${gateway})` : ''}` : null, `Frage: ${text}`].filter(Boolean).join('\n');
 }
 
 /** An observation a question is about: data like the result of a tool. */

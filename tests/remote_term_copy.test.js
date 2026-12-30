@@ -24,6 +24,17 @@ describe('SSH terminal: copy', () => {
     assert.ok(Date.now() - t0 < 1000);
   });
 
+  it('the end of a session: why, and whether connecting again makes sense', () => {
+    const e = (m, tmux) => { const r = K.ending(m, tmux); return [r.why, r.again]; };
+    assert.deepEqual(e({ reason: 'client', code: null }), [null, true], 'the person ended it');
+    assert.deepEqual(e({ reason: 'closed', code: 0 }, true), ['ended_program', true]);
+    assert.deepEqual(e({ reason: 'closed', code: 130 }), ['ended_program', true], 'a shell ends with the code of its last command');
+    assert.deepEqual(e({ reason: 'closed', code: 1 }, true), ['ended_device', true], 'tmux lost its server');
+    for (const m of [{ reason: 'closed', code: null }, { reason: 'connection_lost', code: null }]) assert.deepEqual(e(m), ['ended_device', true]);
+    for (const reason of ['ended_by_plugin', 'ended_by_core', 'idle', undefined]) assert.deepEqual(e({ reason, code: null }), ['ended_core', false]);
+    for (const lang of ['de', 'en']) for (const k of ['ended_program', 'ended_device', 'ended_core']) assert.ok(JSON.parse(read(`src/i18n/${lang}.json`))['remote.term.' + k], `${lang} ${k}`);
+  });
+
   it('every text the script asks for is on the page and in both languages', () => {
     const js = read('public/js/remote-term-copy.js');
     const page = read('templates/aurora/pages/remote-term.njk');

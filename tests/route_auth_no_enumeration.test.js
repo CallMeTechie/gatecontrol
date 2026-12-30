@@ -93,7 +93,7 @@ test('known and unknown address: same status, same body, same minimum time', asy
   assert.deepEqual(u.body, k.body);
   assert.equal(u.status, k.status);
   assert.equal(k.body.ok, true);
-  assert.match(k.body.message, /we have sent you a code|haben wir Ihnen einen Code geschickt/);
+  assert.match(k.body.message, /we have sent you a code|haben wir dir einen Code geschickt/);
   assert.ok(!JSON.stringify(k.body).includes('***'), 'no masked address in the answer');
   assert.ok(k.ms >= 290 && u.ms >= 290, `both wait the minimum (${k.ms} / ${u.ms} ms)`);
   await flush();

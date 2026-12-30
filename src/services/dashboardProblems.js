@@ -33,6 +33,9 @@
 //                        the grace, revoked / expired) or entries the fallback
 //                        switched off wait to come back
 //   license_upgrade      the licence is for an older main version
+//   child_vpn            a VPN device of a child on which the rules of the home
+//                        do not hold (childProtection.js) — with `people` only
+//                        (an administrator's session): it names a child
 //
 // "Gateway erreichbar, Dienst im LAN antwortet nicht": the reason cannot be
 // read literally — Caddy's access log carries no `error` field, only the
@@ -221,7 +224,7 @@ const SEVERITY_RANK = { error: 0, warning: 1, info: 2 };
 const KIND_RANK = [
   'gateway_offline', 'entry_down', 'tls_failed', 'tls_paused', 'tls_expiring',
   'update_failed', 'update_rolled_back', 'backup_failed', 'backup_incomplete', 'gateway_disk', 'waf_engine_missing',
-  'gateway_vpn_cert_stale', 'license_upgrade', 'license_fallback', 'license_offline',
+  'gateway_vpn_cert_stale', 'license_upgrade', 'license_fallback', 'license_offline', 'child_vpn',
 ];
 
 const LICENSE_OFFLINE_ERROR_DAYS = 3;
@@ -470,10 +473,25 @@ function licenseProblems() {
   return out;
 }
 
+// Rules a child has at home do not hold on one of its VPN devices. Hidden ones stay away (childProtection.dismiss).
+function childProblems(now) {
+  let list;
+  let child;
+  try { child = require('./childProtection'); list = child.open(now); } catch (err) { logger.warn({ err: err.message }, 'problems: child protection unavailable'); return []; }
+  return list.map((n) => ({
+    id: 'child_vpn:' + n.id,
+    kind: 'child_vpn',
+    severity: 'warning',
+    href: n.why === 'device' ? '/peers' : child.href(),
+    since: isoOf(n.since),
+    child: { key: n.id, sig: n.sig, user_id: n.userId, name: n.name, devices: n.devices, why: n.why, home: n.home },
+  }));
+}
+
 /**
  * All current problems. `now` and `access` are injectable for tests.
  */
-async function list({ now = Date.now(), access } = {}) {
+async function list({ now = Date.now(), access, people = false } = {}) {
   const db = getDb();
   const hosts = access !== undefined ? access : await scanAccessLog(now);
   const rdpIds = rdpOwnedIds(db);
@@ -535,7 +553,7 @@ async function list({ now = Date.now(), access } = {}) {
 
   // 3–7. Certificates (broken or expiring), update, off-site backups, WAF module, gateways with an old VPN certificate.
   problems.push(...tlsProblems(), ...updateProblem(), ...backupProblems(db), ...(await backupIncompleteProblem()), ...gatewayDiskProblems(), ...wafEngineProblem(db), ...gatewayVpnCertProblems(now),
-    ...licenseProblems());
+    ...licenseProblems(), ...(people ? childProblems(now) : []));
 
   problems.sort((a, b) => {
     const s = SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity];

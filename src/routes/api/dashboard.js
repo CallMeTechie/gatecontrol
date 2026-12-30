@@ -4,6 +4,7 @@ const { Router } = require('express');
 const wireguard = require('../../services/wireguard');
 const traffic = require('../../services/traffic');
 const logger = require('../../utils/logger');
+const { isAdminSession } = require('../../middleware/auth');
 const { getDb } = require('../../db/connection');
 
 const router = Router();
@@ -96,7 +97,8 @@ router.get('/stats', async (req, res) => {
 router.get('/problems', async (req, res) => {
   try {
     const problems = require('../../services/dashboardProblems');
-    const data = await problems.list();
+    // names of children: for an administrator in the portal, not for an API token
+    const data = await problems.list({ people: !req.tokenAuth && isAdminSession(req) });
     res.json({ ok: true, ...data });
   } catch (err) {
     logger.error({ err: err.message }, 'Failed to assemble dashboard problems');

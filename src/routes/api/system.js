@@ -150,6 +150,20 @@ router.post('/notices/pihole-removed/dismiss', (req, res) => {
   }
 });
 
+// The dashboard notice "Regeln von zu Hause gelten nicht im VPN" (services/childProtection.js): hidden as it is now, for everybody.
+router.post('/notices/child-vpn/dismiss', (req, res) => {
+  const uid = sessionUserId(req);
+  if (!uid) return res.status(403).json({ ok: false, error: 'session required', code: 'SESSION_REQUIRED' });
+  try {
+    const { id, sig } = req.body || {};
+    if (typeof id !== 'string' || typeof sig !== 'string') return res.status(400).json({ ok: false, error: 'id and sig required', code: 'INVALID' });
+    if (!require('../../services/childProtection').dismiss(id, sig, { ip: req.ip, userId: uid })) return res.status(409).json({ ok: false, error: 'notice changed', code: 'NOTICE_CHANGED' });
+    return res.json({ ok: true });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: 'notice not closed', code: 'NOTICE_DISMISS_FAILED' });
+  }
+});
+
 router.post('/whats-new/seen', (req, res) => {
   const uid = sessionUserId(req);
   if (!uid) return res.status(403).json({ ok: false, error: 'session required', code: 'SESSION_REQUIRED' });

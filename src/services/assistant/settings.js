@@ -41,6 +41,19 @@ function choiceOf(id, all = json(K.models)) {
   return { model: typeof c.model === 'string' && MODEL_RE.test(c.model) ? c.model : null, effort: LEVELS.includes(c.effort) ? c.effort : null };
 }
 
+/** What the provider called the chosen model when it was last seen: { name, effort } — the list itself is only in memory, gone after a restart. */
+function seenOf(id, model) {
+  const c = json(K.models)[id];
+  const fits = isObj(c) && !!model && c.model === model;
+  return { name: fits && typeof c.name === 'string' && c.name ? c.name.slice(0, 200) : null, effort: fits && LEVELS.includes(c.depth) ? c.depth : null };
+}
+const seen = (info) => ({ name: info.name, ...(info.effortDefault ? { depth: info.effortDefault } : {}) });
+/** The choices of all providers as they are stored, the one of `id` replaced. */
+function stored(id, choice) {
+  const all = json(K.models);
+  return JSON.stringify(Object.fromEntries(ai.chat.IDS.map((x) => [x, x === id ? choice : { ...(isObj(all[x]) ? all[x] : {}), ...choiceOf(x, all) }])));
+}
+
 function get() {
   const provider = settings.get(K.provider, '');
   const p = ai.chat.IDS.includes(provider) ? provider : null;
@@ -92,6 +105,8 @@ async function choice(s = get()) {
   try { list = (await ai.chat.models(s.provider)).models; } catch (e) { throw modelsFailed(e); }
   const info = list.find((m) => m.id === s.model);
   if (!info) throw new SettingsError('model_gone');
+  // chosen before names were kept, or renamed by the provider
+  if (seenOf(s.provider, s.model).name !== info.name) settings.set(K.models, stored(s.provider, { model: s.model, effort: s.effort, ...seen(info) }));
   // a remembered depth the model does not know (any more): its default, never an invalid request
   const effort = info.efforts.includes(s.effort) ? s.effort : info.effortDefault;
   return { provider: s.provider, model: info.id, info, effort };
@@ -138,8 +153,7 @@ async function save(b, { ip } = {}) {
   if (has('model') || has('effort') || (has('provider') && provider)) {
     if (!provider) throw new SettingsError('invalid', 'provider');
     const picked = await pick(provider, b, has);
-    const stored = json(K.models);
-    if (picked) writes.push([K.models, JSON.stringify(Object.fromEntries(ai.chat.IDS.map((id) => [id, id === provider ? picked : choiceOf(id, stored)])))]);
+    if (picked) writes.push([K.models, stored(provider, picked)]);
   }
   for (const [k, v] of writes) settings.set(k, v);
   const after = get();
@@ -176,7 +190,7 @@ async function pick(id, b, has) {
   let effort = has('effort') ? b.effort : known.effort;
   if (has('effort') && effort !== null && !info.efforts.includes(effort)) throw new SettingsError('effort_invalid', 'effort');
   if (effort !== null && !info.efforts.includes(effort)) effort = null;
-  return { model, effort };
+  return { model, effort, ...seen(info) };
 }
 
 // ─── Limit ──────────────────────────────────────
@@ -258,4 +272,4 @@ function view(lang) {
   };
 }
 
-module.exports = { SettingsError, LIMITS, K, NAMES, get, save, models, choice, suggest, budget, budgetNotice, usedUp, reason, view };
+module.exports = { SettingsError, LIMITS, K, NAMES, seenOf, get, save, models, choice, suggest, budget, budgetNotice, usedUp, reason, view };

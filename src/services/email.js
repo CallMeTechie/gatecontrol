@@ -309,8 +309,8 @@ async function sendMonitoringAlert({ to, domain, status, responseTime, target })
     '— GateControl Monitoring',
   ].join('\n');
 
-  await sendMail({ to, subject, text: body });
-  logger.info({ to, domain, status }, 'Monitoring alert email sent');
+  // sendMail gives up after its retries without throwing (and has logged why): only a mail that left is „sent“
+  if (await sendMail({ to, subject, text: body })) logger.info({ to, domain, status }, 'Monitoring alert email sent');
 }
 
 module.exports = {
