@@ -293,6 +293,22 @@ experts with their own CA.
 
 Continue with [chapter 3: Setting up a gateway](03-gateway-setup.md).
 
+### A new device in a person's name
+
+When a device is added in a person's name, GateControl tells them as soon as the
+device is really there, not at the setup code. The notification names the device, the
+time and what to do if the person does not know it. Who set it up is only given as
+“an administrator”.
+
+- It is in the portal under “Notifications” and goes to the person's other devices with
+  the GateControl app, silently during quiet hours. The new device itself does not get
+  it. There is no e-mail for it.
+- If the person sets up their own device, the notification comes the same way, but without
+  a sound. This shows when somebody signed in in the app with their password.
+- Children get the notification like everybody else.
+- There is no notification for devices of the household account, when the same device is
+  set up again, and after restoring a backup.
+
 ### What GateControl warns you about
 
 The notifications go to the administrators. Who gets them, and whether by app, e-mail

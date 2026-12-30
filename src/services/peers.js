@@ -81,8 +81,8 @@ async function create(data) {
 
     const result = db.prepare(`
       INSERT INTO peers (name, description, public_key, private_key_encrypted, preshared_key_encrypted,
-                         allowed_ips, dns, persistent_keepalive, enabled, tags, expires_at, group_id, peer_type, user_id)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)
+                         allowed_ips, dns, persistent_keepalive, enabled, tags, expires_at, group_id, peer_type, user_id, announce_by)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)
     `).run(
       sanitize(data.name),
       sanitize(data.description) || null,
@@ -96,7 +96,9 @@ async function create(data) {
       data.expiresAt || null,
       data.groupId || null,
       data.peerType || 'regular',
-      data.userId != null ? Number(data.userId) : null
+      data.userId != null ? Number(data.userId) : null,
+      // the person hears of it when the device is there (services/newDeviceNotice.js)
+      (data.peerType || 'regular') === 'regular' ? Number(data.actorId) || 0 : null
     );
 
     return { peerId: result.lastInsertRowid, ip, allowedIps };

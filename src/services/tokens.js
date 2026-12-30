@@ -196,7 +196,7 @@ function checkScope(scopes, path, method) {
  * Create a new API token
  * Returns the raw token (shown once) and the stored record
  */
-function create({ name, scopes, expiresAt, machineBindingEnabled, userId, peerId, splitTunnelOverride }, ipAddress) {
+function create({ name, scopes, expiresAt, machineBindingEnabled, userId, peerId, splitTunnelOverride, issuedBy }, ipAddress) {
   if (!name || typeof name !== 'string' || name.trim().length === 0) {
     throw new Error('Token name is required');
   }
@@ -219,8 +219,8 @@ function create({ name, scopes, expiresAt, machineBindingEnabled, userId, peerId
 
   const db = getDb();
   const result = db.prepare(`
-    INSERT INTO api_tokens (name, token_hash, scopes, expires_at, machine_binding_enabled, user_id, peer_id, split_tunnel_override)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO api_tokens (name, token_hash, scopes, expires_at, machine_binding_enabled, user_id, peer_id, split_tunnel_override, issued_by)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     name.trim(),
     tokenHash,
@@ -229,7 +229,8 @@ function create({ name, scopes, expiresAt, machineBindingEnabled, userId, peerId
     machineBindingEnabled ? 1 : 0,
     userId || null,
     peerId || null,
-    splitTunnelOverride || null
+    splitTunnelOverride || null,
+    issuedBy || null
   );
 
   const token = db.prepare('SELECT * FROM api_tokens WHERE id = ?').get(result.lastInsertRowid);

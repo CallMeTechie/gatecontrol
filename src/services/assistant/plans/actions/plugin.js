@@ -117,7 +117,7 @@ function entry(pluginId, actionId) {
     async human(params, { person, lang, still }) {
       need();
       let made;
-      try { made = enrollment().issue(pluginId, { userId: person.id, name: params.name }); } catch { throw new PlanError('remote_unavailable'); }
+      try { made = enrollment().issue(pluginId, { userId: person.id, name: params.name, actorId: person.id }); } catch { throw new PlanError('remote_unavailable'); }
       try {
         const r = await hook(pluginId, actionId, 'begin', params, { person, lang, ticket: made.ticket });
         if (r.ok !== true) throw new PlanError('remote_unavailable');

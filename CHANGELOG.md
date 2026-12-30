@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.371.0] — 2026-12-30
+
+### Features
+- Hinweis, wenn Regeln für Kinder im VPN nicht gelten (#698)
+
+---
+
 ## [1.370.3] — 2026-12-30
 
 ### Fixes

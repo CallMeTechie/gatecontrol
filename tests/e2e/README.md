@@ -367,6 +367,8 @@ einfacher Aufruf (`phone`, `connected` in `app-setup.js`), eine echte App läuft
 `51-child-notice.js` (`childnotice`) gegen dieselbe App: ein Kind hat zu Hause Zeiten, auf seinem VPN-Gerät gelten sie nicht. Dashboard,
 „Sicherheit“ und „Gerät hinzufügen“.
 
+`52-new-device.js` (`newdevice`) gegen dieselbe App: Mitteilungen im Portal, wenn ein Gerät auf den Namen einer Person dazukommt.
+
 `48-terminal-copy.js` (`terminalcopy`) braucht keine App: `term-app.js` liefert die echte
 Terminal-Seite mit ihrer CSP und spricht `gc-term.v1`; `term-fullscreen.js` ist ein
 Vollbildprogramm, das die Maus auswertet und ständig neu zeichnet – in einem Pseudoterminal
