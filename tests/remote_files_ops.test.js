@@ -10,6 +10,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const real = require('./helpers/sftpServer');
+const { fakeDevice } = require('./helpers/fakeDevice');
 const { Sftp } = require('../src/services/remote/files/sftp');
 const paths = require('../src/services/remote/files/paths');
 const folder = require('../src/services/remote/files/folder');
@@ -39,6 +40,17 @@ describe('paths', () => {
     assert.equal(paths.danger('/etc/hosts'), null);
     assert.equal(paths.isInside('/ab', '/a'), false);
     assert.equal(paths.isInside('/a/b', '/a'), true);
+  });
+});
+
+describe('what takes a device down (on a device that is not real)', () => {
+  it('/ can neither be put away nor deleted, a system folder not renamed', async () => {
+    const d = fakeDevice();
+    const t = new Trash(d, { home: '/root', root: true });
+    await assert.rejects(t.put('/'), code('invalid'));
+    await assert.rejects(t.deleteForever('/'), code('invalid'));
+    for (const f of ['/', '/etc', '/usr/lib']) await assert.rejects(folder.rename(d, f, 'x'), code('system'));
+    assert.deepEqual(d.changes, []);
   });
 });
 
@@ -82,7 +94,6 @@ describe('the file area', { skip: real.skip }, () => {
       await folder.rename(s, p('a'), 'b');
       assert.equal(fs.readFileSync(p('b'), 'utf8'), 'a');
       await assert.rejects(folder.rename(s, p('b'), '../b'), code('invalid'));
-      await assert.rejects(folder.rename(s, '/etc', 'x'), code('system'));
     });
   });
 
@@ -161,8 +172,7 @@ describe('the file area', { skip: real.skip }, () => {
       assert.equal(n, 3);
       assert.ok(!fs.existsSync(p('o')));
     });
-    it('refuses /, the bin itself and what holds it', async () => {
-      await assert.rejects(trash.put('/'), code('invalid'));
+    it('refuses the bin itself and what holds it', async () => {
       fs.writeFileSync(p('a'), '');
       const { bin } = await trash.put(p('a'));
       await assert.rejects(trash.put(bin), code('in_trash'));
