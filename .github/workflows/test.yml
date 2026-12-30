@@ -98,6 +98,11 @@ jobs:
       - name: Firewall rules of the DNS protection against real netfilter
         run: sudo env "PATH=$PATH" GC_TEST_NETFILTER=required node --test --test-force-exit tests/vpn_dns_firewall_live.test.js
 
+      # „Als Administrator“ of the file area against the real sudo: the test makes
+      # its own accounts and removes them. In `npm test` above it is skipped.
+      - name: File area through the real sudo
+        run: sudo env "PATH=$PATH" GC_TEST_SUDO=required GC_TEST_SFTP=required node --test --test-force-exit tests/remote_files_sudo_live.test.js
+
       # Only lcov.info of one Node version: the whole coverage/ folder holds
       # c8's raw V8 data (~100 MB per run) and filled the Actions storage.
       - name: Upload coverage report

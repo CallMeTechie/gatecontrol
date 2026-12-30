@@ -2,14 +2,15 @@
 
 Dateibereich zu den SSH-Geräten von „Fernzugriff“ und zu den Gateways mit Fernwartung: ansehen, hoch- und
 herunterladen, neuer Ordner, umbenennen, Papierkorb. Dieses Dokument hält fest, was gelten muss, und wächst mit den
-Teilen. **Stand: nur der SFTP-Client (`sftp.js`), noch ohne Aufrufer.** Für niemanden sichtbar oder erreichbar.
+Teilen. **Stand: SFTP-Client und Öffnen des Kanals, noch ohne Aufrufer.** Für niemanden sichtbar oder erreichbar.
 
 ## Bausteine
 
 | Datei | Aufgabe | Stand |
 |---|---|---|
 | `src/services/remote/files/sftp.js` | SFTP Version 3 auf einem beliebigen Kanal | da |
-| Öffnen des Kanals | Subsystem `sftp`, als Administrator über `sudo` | folgt |
+| `src/services/remote/files/open.js` | Öffnen des Kanals: Subsystem `sftp`, als Administrator über `sudo` | da |
+| `src/services/remote/files/tries.js` | Versuche mit dem sudo-Passwort begrenzen | da |
 | Dateivorgänge, Papierkorb, Übertragung in Stücken | | folgt |
 | Ticketart `files`, Webseite, Protokoll | nach dem Umbau von `sessions.js` („Zugang entzogen beendet Sitzungen“) | folgt |
 | Recht, Hauptschalter, Knöpfe | Plugin „Fernzugriff“ | folgt |
@@ -95,8 +96,33 @@ Minuten. Höchstens 64 Anfragen sind zugleich offen.
 **Nicht zu erkennen:** Ändert ein lügendes Gerät den Inhalt einer Datei, sieht SFTP das nicht. Gegen Fehler auf der
 Leitung schützt SSH.
 
+## Öffnen (`open.js`)
+
+`openPlain(client)` nimmt das Subsystem. Stört eine Begrüßung in einer Startdatei des Kontos, wird es einmal über einen
+Befehl mit Marke wiederholt. Ist SFTP am Gerät abgeschaltet (`no_sftp`), bleibt es dabei: kein anderer Weg hinein.
+
+`openRoot(client, { password })` startet `sudo -k -S -p <Marke> -- /bin/sh -c '…'`:
+
+- Der Befehl ist fester Text plus eine Zufallsmarke. Nichts von einer Person oder einem Gerät steht darin.
+- Das Passwort geht erst über den Kanal, wenn sudo mit genau dieser Marke fragt. Fragt sudo nicht, wird es nie gesendet
+  und kann nicht im SFTP-Strom landen.
+- Eine zweite Frage beendet den Versuch. Mit „try again“ davor war das Passwort falsch, sonst will sudo etwas Weiteres
+  (zusätzlicher Code, nicht unterstützt).
+- `-k`: Es wird keine gemerkte sudo-Anmeldung benutzt oder hinterlassen.
+- Den Pfad des `sftp-server` sucht das Skript in einer festen Liste (`SERVER_PATHS`).
+- Der Text von sudo verlässt die Funktion nicht, nach außen geht nur ein Code (Liste im Kopf von `openRoot`).
+
+`tries.js`: zwei falsche Passwörter je Person und Gerät, dann 15 Minuten Pause. Viele Systeme sperren nach dreien das ganze
+Konto. Der Aufrufer nimmt mit `take()` einen Versuch, meldet `right()` oder gibt ihn mit `giveBack()` zurück.
+
+**Grenze:** Wer das Konto auf dem Gerät schon beherrscht, kann dort ein falsches `sudo` unterschieben und das Passwort
+mitlesen. Das gilt im Terminal genauso.
+
 ## Tests
 
 `tests/remote_files_sftp.test.js` spricht mit dem echten `sftp-server` von OpenSSH, einmal direkt und einmal durch eine
 ssh2-Verbindung, dazu mit einem Gegenüber, das lügt, und mit zufällig beschädigten Antworten (fester Startwert). In der CI ist der echte Server Pflicht (`GC_TEST_SFTP=required`),
 lokal wird ohne ihn übersprungen; `GC_TEST_SFTP_SERVER` nennt einen anderen Pfad.
+
+`tests/remote_files_open.test.js` prüft das Öffnen mit einem Skript, das sudo spielt. `tests/remote_files_sudo_live.test.js`
+nimmt das echte sudo mit eigenen Testkonten (`GC_TEST_SUDO=required`, nur als root, eigener CI-Schritt).
