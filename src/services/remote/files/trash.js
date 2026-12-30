@@ -9,20 +9,32 @@
 // readable for nobody else. No bin possible: "no_trash", the caller asks whether to delete for good.
 //
 // A bin is used only when it is ours: a real folder, owned by the account, closed to everybody else. Otherwise somebody
-// could prepare one (/tmp/.Trash-0) and have root "restore" a file of theirs to a place of their choice.
+// could prepare one (/tmp/.Trash-0) and have root "restore" a file of theirs to a place of their choice. Nobody else may
+// be able to exchange a folder on the way to it either.
+//
+// An entry has a name in the bin that is never used again (time and random digits). Its id says as well what its info
+// file was: an old list can not remove something newer.
+//
+// What is mounted stays: nothing with a drive in it is put away or removed ("mounted", mounts.js).
 //
 // GateControl marks its own entries (X-GateControl). Only these are removed by themselves after 30 days (sweep), and
 // only while somebody has the files open — nothing runs on the device.
 
 const crypto = require('node:crypto');
 const paths = require('./paths');
+const mounts = require('./mounts');
+const { move } = require('./move');
+const { sweepParts } = require('./parts');
 const { SftpError } = require('./sftp');
 
 const DAYS = 30;
+const CLOCK_MS = 60 * 60 * 1000; // the clocks of device and GateControl may differ by this much, else nothing goes by itself
 const INFO_MAX = 16 * 1024;
 const LIST_MAX = 5000;
 const PARALLEL = 32;
 const SUFFIX = Buffer.from('.trashinfo');
+const NO_INFO = '0';
+const stampOf = (text) => crypto.createHash('sha256').update(text).digest('hex').slice(0, 16);
 
 /** Run fn over the items, `n` at a time; the first error ends it. */
 async function each(items, n, fn) {
@@ -45,8 +57,12 @@ function unescapePath(s) {
 }
 
 class Trash {
-  /** home: the real home of the account the SFTP server runs as (as root: /root); root: „Als Administrator“. */
-  constructor(sftp, { home, root = false }) {
+  /**
+   * home: the real home of the account the SFTP server runs as (as root: /root); root: „Als Administrator“.
+   * system: folders that count as system on this device (paths.danger).
+   */
+  constructor(sftp, { home, root = false, system = [] }) {
+    this.system = system;
     this.sftp = sftp;
     this.home = paths.absolute(home);
     this.root = root;
@@ -59,7 +75,21 @@ class Trash {
     return this.uid;
   }
 
+  /** Nobody but root and the account may exchange a folder on the way to the bin. */
+  async _way(bin) {
+    const me = await this._uid();
+    // in the own home a group may write (umask 002 with a group of one's own is usual); as root nobody may
+    const others = !this.root && bin === this.homeBin ? 0o002 : 0o022;
+    const above = [];
+    for (let at = paths.split(bin); at; at = paths.split(at.dir)) above.push(at.dir);
+    await each(above, PARALLEL, async (p) => {
+      const a = await this.sftp.lstat(p);
+      if (a.type !== 'dir' || (a.uid !== 0 && a.uid !== me) || ((a.mode & others) && !(a.mode & 0o1000))) throw new SftpError('no_trash');
+    });
+  }
+
   async _ours(bin) {
+    await this._way(bin);
     for (const p of [bin, paths.join(bin, 'files'), paths.join(bin, 'info')]) {
       const a = await this.sftp.lstat(p);
       if (a.type !== 'dir' || a.uid !== await this._uid() || (a.mode & 0o077)) throw new SftpError('no_trash');
@@ -85,6 +115,7 @@ class Trash {
     const other = here && there && here.id !== there.id;
     const bin = other ? paths.join(await this._top(paths.absolute(dir), here.id), `.Trash-${await this._uid()}`) : this.homeBin;
     if (!make) return bin;
+    if (other) await this._way(bin); // before anything is made there
     // the usual folders above the bin of the home; how they are is the person's own business
     const above = other ? [] : ['/.local', '/.local/share'].map((p) => Buffer.concat([this.homeBin.subarray(0, this.homeBin.length - '/.local/share/Trash'.length), Buffer.from(p)]));
     for (const p of [...above, bin, paths.join(bin, 'files'), paths.join(bin, 'info')]) {
@@ -94,44 +125,49 @@ class Trash {
     return bin;
   }
 
-  /** Move an entry (a link: the link itself) into the bin → { bin, id }. */
-  async put(path, now = new Date()) {
-    const p = await paths.real(this.sftp, path);
-    if (paths.danger(p) === 'root') throw new SftpError('invalid');
-    await this.sftp.lstat(p); // not_found before anything is made
+  /**
+   * Move an entry (a link: the link itself) into the bin → { bin, id }. "system": the person has to agree first
+   * (`system: true`, paths.danger); "mounted": a drive is mounted there or below.
+   */
+  async put(path, { now = new Date(), system = false } = {}) {
+    const p = await this._may(path, system);
     const { dir, name } = paths.split(p);
     const bin = await this.binOf(dir, { make: true });
     if (paths.isInside(p, bin) || paths.isInside(bin, p)) throw new SftpError('in_trash');
     const iso = now.toISOString();
     const text = Buffer.from(`[Trash Info]\nPath=${escapePath(p)}\nDeletionDate=${iso.slice(0, 19)}\nX-GateControl=${iso}\n`);
-    for (let n = 1; n <= 1000; n++) {
-      // room for ".1000.trashinfo" within the 255 bytes of a name
-      const nm = n === 1 ? name.subarray(0, 235) : Buffer.concat([name.subarray(0, 235), Buffer.from('.' + n)]);
-      const info = this._infoPath(bin, nm);
-      const file = paths.join(paths.join(bin, 'files'), nm);
-      let h;
-      try { h = await this.sftp.openFile(info, 'create', 0o600); } catch (e) {
-        if (this.sftp.closed) throw e;
-        if (await this._exists(info)) continue; // the name is taken
-        throw new SftpError('no_trash');
-      }
-      try {
-        await this.sftp.write(h, 0, text);
-        await this.sftp.closeHandle(h);
-        h = null;
-        // something without an info file may lie there; rename would not replace it either
-        if (await this._exists(file)) { await this.sftp.unlink(info); continue; }
-        await this.sftp.rename(p, file);
-      } catch (e) {
-        if (this.sftp.closed) throw e;
-        if (h) await this.sftp.closeHandle(h).catch(() => {});
-        await this.sftp.unlink(info).catch(() => {});
-        // not allowed is not "no bin": deleting for good would be refused as well
-        throw e.code === 'denied' || e.code === 'not_found' ? e : new SftpError('no_trash');
-      }
-      return { bin, id: paths.idOf(nm) };
+    // with ".trashinfo" within the 255 bytes of a name
+    const nm = Buffer.concat([name.subarray(0, 220), Buffer.from(`.${Date.now().toString(36)}${crypto.randomBytes(4).toString('hex')}`)]);
+    const info = this._infoPath(bin, nm);
+    let h;
+    try { h = await this.sftp.openFile(info, 'create', 0o600); } catch (e) { if (this.sftp.closed) throw e; throw new SftpError('no_trash'); }
+    try {
+      await this.sftp.write(h, 0, text);
+      await this.sftp.closeHandle(h);
+      h = null;
+      await move(this.sftp, p, paths.join(paths.join(bin, 'files'), nm));
+    } catch (e) {
+      if (this.sftp.closed) throw e;
+      if (h) await this.sftp.closeHandle(h).catch(() => {});
+      await this.sftp.unlink(info).catch(() => {});
+      // not allowed is not "no bin": deleting for good would be refused as well
+      throw e.code === 'denied' || e.code === 'not_found' ? e : new SftpError('no_trash');
     }
-    throw new SftpError('no_trash');
+    return { bin, id: `${paths.idOf(nm)}.${stampOf(text)}` };
+  }
+
+  /** May `path` go at all? → its real path */
+  async _may(path, system) {
+    const p = await paths.real(this.sftp, path);
+    const list = await mounts.read(this.sftp);
+    if (paths.danger(p) === 'root') throw new SftpError('invalid');
+    await this.sftp.lstat(p); // not_found before anything is made
+    // before "system": there is nothing to agree to
+    if (list && mounts.below(list, p)) throw new SftpError('mounted');
+    const danger = mounts.danger(list, p, this.system);
+    if (danger === 'root') throw new SftpError('invalid');
+    if (danger && !system) throw new SftpError('system');
+    return p;
   }
 
   _infoPath(bin, nm) { return paths.join(paths.join(bin, 'info'), Buffer.concat([nm, SUFFIX])); }
@@ -140,24 +176,37 @@ class Trash {
     try { await this.sftp.lstat(p); return true; } catch (e) { if (e.code === 'not_found') return false; throw e; }
   }
 
+  /** The name of the entry `id`, when it is still the one that was listed; else "not_found". */
+  async _entry(bin, id) {
+    const [n, stamp, ...more] = String(id).split('.');
+    const nm = paths.nameOfId(n);
+    if (more.length || !/^(0|[0-9a-f]{16})$/.test(stamp || '')) throw new SftpError('invalid');
+    await this._ours(bin);
+    const i = await this._info(bin, nm).catch((e) => { if (e.code === 'not_found') return { stamp: NO_INFO }; throw e; });
+    if (i.stamp !== stamp) throw new SftpError('not_found');
+    return { nm, ...i };
+  }
+
   async _info(bin, nm) {
     const h = await this.sftp.openFile(this._infoPath(bin, nm), 'read');
-    let text;
-    try { text = (await this.sftp.read(h, 0, INFO_MAX) || Buffer.alloc(0)).toString('utf8'); } finally { await this.sftp.closeHandle(h).catch(() => {}); }
+    let raw;
+    let mtime;
+    try { raw = await this.sftp.read(h, 0, INFO_MAX) || Buffer.alloc(0); mtime = (await this.sftp.fstat(h)).mtime; } finally { await this.sftp.closeHandle(h).catch(() => {}); }
+    const text = raw.toString('utf8');
     const get = (k) => { const line = text.split('\n').find((l) => l.startsWith(k + '=')); return line ? line.slice(k.length + 1).trim() : null; };
     const own = get('X-GateControl');
     let path = null;
     try {
-      const raw = unescapePath(get('Path') || '');
+      const from = unescapePath(get('Path') || '');
       // relative in the bin of another file system (other programs write it so)
-      path = raw[0] === 0x2f ? paths.absolute(raw) : paths.absolute(Buffer.concat([paths.split(bin).dir, Buffer.from('/'), raw]));
+      path = from[0] === 0x2f ? paths.absolute(from) : paths.absolute(Buffer.concat([paths.split(bin).dir, Buffer.from('/'), from]));
       if (path.length === 1) path = null;
     } catch { path = null; }
     const at = Date.parse(own || (get('DeletionDate') || '') + 'Z');
-    return { path, own: !!own, at: Number.isNaN(at) ? null : at };
+    return { path, own: !!own, at: Number.isNaN(at) ? null : at, mtime: mtime == null ? null : mtime * 1000, stamp: stampOf(raw) };
   }
 
-  /** What lies in a bin, the newest first → { items: [{ id, path, name, at, own, type, size }], more } */
+  /** What lies in a bin, the newest first → { items: [{ id, path, name, at, mtime, own, type, size }], more } */
   async list(bin) {
     let l;
     try { await this._ours(bin); l = await this.sftp.list(paths.join(bin, 'files'), { max: LIST_MAX }); } catch (e) {
@@ -166,57 +215,101 @@ class Trash {
     }
     const items = [];
     await each(l.entries, PARALLEL, async (f) => {
-      let i = { path: null, own: false, at: null };
+      let i = { path: null, own: false, at: null, mtime: null, stamp: NO_INFO };
       try { i = await this._info(bin, f.raw); } catch (e) { if (this.sftp.closed) throw e; /* without its info file: only to remove */ }
-      items.push({ id: paths.idOf(f.raw), path: i.path, name: i.path ? paths.split(i.path).name : f.raw, at: i.at, own: i.own, type: f.attrs.type, size: f.attrs.size });
+      items.push({ id: `${paths.idOf(f.raw)}.${i.stamp}`, path: i.path, name: i.path ? paths.split(i.path).name : f.raw, at: i.at, mtime: i.mtime, own: i.own, type: f.attrs.type, size: f.attrs.size });
     });
     items.sort((a, b) => (b.at || 0) - (a.at || 0));
     return { items, more: l.more };
   }
 
-  /** Back to where it was → the path. The place is taken: "exists", its folder is gone: "not_found". */
+  /** Back to where it was → the path. The place is taken: "exists", its folder is gone: "not_found", now a link: "moved". */
   async restore(bin, id) {
-    const nm = paths.nameOfId(id);
-    await this._ours(bin);
-    const { path } = await this._info(bin, nm);
+    const { nm, path } = await this._entry(bin, id);
     if (!path) throw new SftpError('invalid');
-    await this.sftp.lstat(paths.split(path).dir);
-    if (await this._exists(path)) throw new SftpError('exists');
-    await this.sftp.rename(paths.join(paths.join(bin, 'files'), nm), path);
+    const { dir } = paths.split(path);
+    if (!(await this.sftp.realpath(dir)).raw.equals(dir)) throw new SftpError('moved');
+    await move(this.sftp, paths.join(paths.join(bin, 'files'), nm), path);
     await this.sftp.unlink(this._infoPath(bin, nm));
     return path;
   }
 
   /** Remove one entry for good. The info file last: broken off, the rest is still in the list. */
   async remove(bin, id, onGone) {
-    const nm = paths.nameOfId(id);
-    await this._ours(bin);
-    await this._destroy(paths.join(paths.join(bin, 'files'), nm), onGone);
+    const { nm } = await this._entry(bin, id);
+    await this._destroyAll(paths.join(paths.join(bin, 'files'), nm), onGone);
     await this.sftp.unlink(this._infoPath(bin, nm)).catch((e) => { if (e.code !== 'not_found') throw e; });
   }
 
-  /** Remove everything (`own`: only GateControl's entries deleted before `before`) → how many. */
-  async empty(bin, { own = false, before = Infinity, onGone } = {}) {
-    let n = 0;
+  /** Remove everything (`due`: only what it says yes to) → { removed, failed: [{ id, code }] }. One that stays does not stop the others. */
+  async empty(bin, { due = () => true, onGone } = {}) {
+    const failed = new Map();
+    let removed = 0;
     for (;;) {
       const { items, more } = await this.list(bin);
-      const due = items.filter((i) => !own || (i.own && i.at != null && i.at < before));
-      for (const i of due) { await this.remove(bin, i.id, onGone); n++; }
-      if (!more || !due.length) return n;
+      const before = removed;
+      for (const i of items) {
+        if (failed.has(i.id) || !due(i)) continue;
+        try { await this.remove(bin, i.id, onGone); removed++; } catch (e) {
+          if (this.sftp.closed || !(e instanceof SftpError)) throw e;
+          if (e.code !== 'not_found') failed.set(i.id, e.code); // not_found: somebody else was faster
+        }
+      }
+      if (!more || removed === before) return { removed, failed: [...failed].map(([id, code]) => ({ id, code })) };
     }
   }
 
-  /** What GateControl put there more than 30 days ago. */
-  sweep(bin, now = Date.now()) { return this.empty(bin, { own: true, before: now - DAYS * 86400000 }); }
+  /**
+   * What GateControl put there more than 30 days ago → how many. Both clocks have to say so: the time in the info file
+   * (GateControl's) and that of the file (the device's). Do the clocks differ now, nothing goes.
+   */
+  async sweep(bin, now = Date.now()) {
+    try { await this._ours(bin); } catch (e) { if (e.code === 'not_found') return 0; throw e; }
+    if (Math.abs(await this._clock(bin) - now) > CLOCK_MS) return 0;
+    const before = now - DAYS * 86400000;
+    await sweepParts(this.sftp, bin, now);
+    return (await this.empty(bin, { due: (i) => i.own && i.at != null && i.at < before && i.mtime != null && i.mtime < before })).removed;
+  }
+
+  /** What time the device has: that of a file made now. NaN: it does not say. */
+  async _clock(bin) {
+    const p = paths.join(bin, `.gc-${crypto.randomBytes(12).toString('hex')}`);
+    const h = await this.sftp.openFile(p, 'create', 0o600);
+    try { return (await this.sftp.fstat(h)).mtime * 1000; } finally {
+      await this.sftp.closeHandle(h).catch(() => {});
+      await this.sftp.unlink(p).catch(() => {});
+    }
+  }
+
+  /** As root: the closed folder an upload to `dir` is written in | null: none, it can not go on after a break. */
+  async workplace(dir) {
+    let bin;
+    try { bin = await this.binOf(dir, { make: true }); } catch (e) { if (e.code !== 'no_trash') throw e; return null; }
+    return mounts.same(await mounts.read(this.sftp), bin, dir) === false ? null : bin;
+  }
+
+  async _destroyAll(path, onGone) {
+    const list = await mounts.read(this.sftp);
+    if (list && mounts.below(list, path)) throw new SftpError('mounted');
+    await this._destroy(path, onGone, !list);
+  }
+
+  /** There and back: a folder something is mounted on can not be renamed. For devices that do not list their mounts. */
+  async _probe(path) {
+    const other = paths.join(paths.split(path).dir, `.gc-${crypto.randomBytes(12).toString('hex')}`);
+    try { await this.sftp.rename(path, other); } catch (e) { throw !this.sftp.closed && e.code === 'failure' ? new SftpError('mounted') : e; }
+    await this.sftp.rename(other, path);
+  }
 
   /**
    * Remove an entry with everything in it. Links are removed, never followed. As root each folder is first taken over
    * (owner root, 0700) before anything in it is looked at: from then on nobody else can swap one of its entries for a
    * link to somewhere else. That holds because the folder above is closed already — the bin, or the one before.
    */
-  async _destroy(path, onGone = () => {}) {
+  async _destroy(path, onGone = () => {}, probe = true) {
     const a = await this.sftp.lstat(path);
     if (a.type !== 'dir') { await this.sftp.unlink(path); onGone(); return; }
+    if (probe) await this._probe(path);
     if (this.root) {
       await this.sftp.setstat(path, { uid: 0, gid: 0 });
       await this.sftp.setstat(path, { mode: 0o700 });
@@ -225,7 +318,7 @@ class Trash {
       const { entries, more } = await this.sftp.list(path);
       const isDir = (e) => e.attrs.type === 'dir' || e.attrs.type === null;
       await each(entries.filter((e) => !isDir(e)), PARALLEL, async (e) => { await this.sftp.unlink(paths.join(path, e.raw)); onGone(); });
-      for (const d of entries.filter(isDir)) await this._destroy(paths.join(path, d.raw), onGone);
+      for (const d of entries.filter(isDir)) await this._destroy(paths.join(path, d.raw), onGone, probe);
       if (!more) break;
     }
     await this.sftp.rmdir(path);
@@ -236,13 +329,11 @@ class Trash {
    * Delete for good: through the bin when there is one, else in place. In place is refused as root ("no_trash"): in a
    * folder others may change, only the closed bin makes it safe.
    */
-  async deleteForever(path, onGone) {
+  async deleteForever(path, { system = false, onGone } = {}) {
     let put;
-    try { put = await this.put(path); } catch (e) {
+    try { put = await this.put(path, { system }); } catch (e) {
       if (e.code !== 'no_trash' || this.root) throw e;
-      const p = await paths.real(this.sftp, path);
-      if (paths.danger(p) === 'root') throw new SftpError('invalid');
-      await this._destroy(p, onGone);
+      await this._destroyAll(await this._may(path, system), onGone);
       return;
     }
     await this.remove(put.bin, put.id, onGone);
@@ -259,7 +350,7 @@ class Trash {
     try {
       await this.sftp.setstat(tmp, owner);
       await this.sftp.setstat(tmp, { mode });
-      await this.sftp.rename(tmp, path);
+      await move(this.sftp, tmp, path);
     } catch (e) { await this.sftp.rmdir(tmp).catch(() => {}); throw e; }
   }
 }

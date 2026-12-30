@@ -7,9 +7,11 @@ const { SftpError, MAX_PATH_BYTES } = require('./sftp');
 
 const NAME_MAX = 255;
 const SLASH = 0x2f;
-// deleting one of these takes the device down: the person has to type the name (the caller asks)
-const SYSTEM = new Set(['/bin', '/boot', '/dev', '/etc', '/home', '/lib', '/lib32', '/lib64', '/media', '/mnt', '/opt', '/proc', '/root', '/run', '/sbin', '/srv', '/sys', '/tmp', '/usr', '/var',
-  '/boot/firmware', '/boot/efi', '/usr/bin', '/usr/lib', '/usr/sbin', '/usr/share', '/usr/local', '/etc/ssh', '/etc/systemd', '/var/lib', '/var/log']);
+// deleting one of these may take the device down: the person has to type the name (the caller asks)
+const SYSTEM = new Set(['/dev', '/media', '/mnt', '/opt', '/proc', '/root', '/run', '/srv', '/sys', '/tmp', '/var', '/boot/firmware', '/boot/efi', '/usr/local', '/var/log']);
+// these, and everything that lies directly in them. /bin, /lib … are links to /usr on most devices
+const SYSTEM_ALL = new Set(['/bin', '/sbin', '/etc', '/usr', '/boot', '/home', '/var/lib', '/etc/ssh', '/etc/systemd',
+  ...['/lib', '/lib32', '/lib64', '/libx32'].flatMap((l) => [l, '/usr' + l])]);
 
 function bytes(v) {
   if (Buffer.isBuffer(v)) return v;
@@ -63,11 +65,17 @@ function isInside(path, folder) {
   return p.equals(f) || f.length === 1 || (p.length > f.length && p.subarray(0, f.length).equals(f) && p[f.length] === SLASH);
 }
 
-/** 'root' ('/': never) | 'system' (type the name) | null — for the real path (real() below). */
-function danger(path) {
+/**
+ * 'root' ('/': never) | 'system' (type the name) | null — for the real path (real() below). `also`: folders that count
+ * as system on this device, with what lies directly in them and every folder above (the gateway: those of GateControl).
+ */
+function danger(path, also = []) {
   const p = absolute(path);
   if (p.length === 1) return 'root';
-  return SYSTEM.has(p.toString('latin1')) ? 'system' : null;
+  const t = p.toString('latin1');
+  const up = t.slice(0, t.lastIndexOf('/')) || '/';
+  if (SYSTEM.has(t) || SYSTEM_ALL.has(t) || SYSTEM_ALL.has(up)) return 'system';
+  return also.some((f) => isInside(f, p) || split(p).dir.equals(absolute(f))) ? 'system' : null;
 }
 
 /** The real path of an entry: links in its folder resolved, the entry itself not (it may be a link). */

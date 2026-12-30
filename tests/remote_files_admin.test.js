@@ -45,7 +45,7 @@ describe('whose something new is (on a device that is not real)', () => {
   });
   it('a new folder for somebody else is made in the closed bin and moved', async () => {
     const [r, s] = area(33);
-    s.lstat = async (p) => { if (String(p) === '/srv/neu') throw Object.assign(new Error(), { code: 'not_found' }); return { type: 'dir', uid: 0, gid: 0, mode: 0o40700 }; };
+    s.lstat = async (p) => { if (String(p) === '/srv/neu' && !s.changes.some(([w]) => w === 'rename')) throw Object.assign(new Error(), { code: 'not_found' }); return { type: 'dir', uid: 0, gid: 0, mode: 0o40700 }; };
     await r.mkdir(id('/srv'), 'neu');
     const last = s.changes.filter(([w]) => w !== 'mkdir');
     assert.deepEqual(last.map(([w]) => w), ['setstat', 'setstat', 'rename']);
@@ -202,8 +202,10 @@ describe('as administrator behind the page', { skip: real.skip }, () => {
     assert.deepEqual(log.at(-1), ['download', { path: p('x.txt'), size: 3, as: 'root' }]);
     assert.equal((await act({ op: 'upload', as: 'root', dir: d, name: 'y', size: 3, owner: 'niemand' }, 400)).error, 'invalid');
     await send('y.txt', 'root');
-    assert.ok(fs.readdirSync(home).some((f) => f.startsWith('.gc-')));
+    const parts = () => [home, path.join(rootHome, '.local/share/Trash')].flatMap((f) => (fs.existsSync(f) ? fs.readdirSync(f) : [])).filter((f) => f.startsWith('.gc-'));
+    assert.equal(parts().length, 1);
     await act({ op: 'root_off' });
+    assert.equal(parts().length, 0);
     assert.deepEqual(fs.readdirSync(home), ['x.txt']);
   });
 
@@ -222,7 +224,7 @@ describe('as administrator behind the page', { skip: real.skip }, () => {
     await act({ op: 'mkdir', as: 'root', dir: d, name: 'neu' });
     assert.deepEqual(of('neu'), [12345, 12346, 0o755]);
     assert.deepEqual((await act({ op: 'remove', as: 'root', dir: d, ids: [id('a')] })).done, [id('a')]);
-    assert.ok(fs.existsSync(path.join(rootHome, '.local/share/Trash/files/a')));
+    assert.match(fs.readdirSync(path.join(rootHome, '.local/share/Trash/files')).join(), /^a\.\w+$/);
     assert.equal(fs.statSync(path.join(rootHome, '.local/share/Trash')).mode & 0o777, 0o700);
     assert.equal((await act({ op: 'bin', dir: d })).items.length, 0);
     assert.deepEqual((await act({ op: 'bin', as: 'root', dir: d })).items.map((i) => i.name), ['a']);
