@@ -17,7 +17,7 @@
   // codes after which a reconnect cannot help — the page shows the error and stops
   var FINAL = ['not_found', 'plugin_unavailable', 'unlicensed', 'role_mismatch', 'codec_unsupported', 'no_webcodecs', 'replaced', 'bad_frame',
     'rate_exceeded', 'ticket_gone'];
-  var ENDS = ['sender', 'viewer', 'ended_by_plugin', 'sender_lost', 'viewer_lost', 'max_duration', 'peer_timeout', 'plugin_stopped'];
+  var ENDS = ['sender', 'viewer', 'ended_by_plugin', 'sender_lost', 'viewer_lost', 'max_duration', 'peer_timeout', 'plugin_stopped', 'access_revoked', 'device_blocked', 'signed_out'];
 
   /** The i18n key of an error code (unknown → remote.screen.err.failed). */
   function errorKey(code) { return 'remote.screen.err.' + (ERRORS.indexOf(code) >= 0 ? code : 'failed'); }

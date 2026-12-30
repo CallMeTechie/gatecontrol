@@ -297,7 +297,7 @@ async function callback(req, res) {
   const returnTo = safeReturnTo(result.returnTo) || '';
   // GateControl's own second factor, when the person switched it on.
   if (user.totp_enabled === 1) {
-    return req.session.regenerate((err) => {
+    return require('../services/remote/revoke').regenerate(req, null, (err) => {
       if (err) return fail('ERROR');
       req.session.pending2fa = { userId: user.id, at: Date.now(), returnTo };
       return bounce(res, '/login/2fa');

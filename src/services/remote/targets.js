@@ -432,7 +432,7 @@ function _setLookupForTest(fn) { if (process.env.NODE_ENV === 'test') lookupFn =
 function _resetForTest() { if (process.env.NODE_ENV === 'test') { wakeLast.clear(); lookupFn = null; } }
 
 module.exports = {
-  TargetError, normalise, endpoint, poolPeer, resolveHost, addressAllowed, listener, removeListener, listeners, removeAllListeners, gateways, probe, wake, hubIp,
+  TargetError, normalise, endpoint, listenerRow, poolPeer, resolveHost, addressAllowed, listener, removeListener, listeners, removeAllListeners, gateways, probe, wake, hubIp,
   tokenAddress, hubAddress, peerAddress, adminInRequest, autoListenPort,
   _setLookupForTest, _resetForTest,
 };

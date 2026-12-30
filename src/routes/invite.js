@@ -71,6 +71,7 @@ async function accept(req, res) {
   }
   // A session of somebody else in this browser must not carry over.
   if (req.session && req.session.userId) {
+    require('../services/remote/revoke').signOut(req);
     return req.session.destroy(() => res.redirect('/login'));
   }
   setFlash(req, 'success', res.locals.t('invite.done'));

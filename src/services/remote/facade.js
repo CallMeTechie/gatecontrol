@@ -173,18 +173,19 @@ function credentialsFor(plugin, cred, ecdhPublicKey) {
   }
 }
 
-async function browserSession(plugin, req, g) {
+/** `since`: where the access marks stood before the plugin was asked (this route is no personContext request). */
+async function browserSession(plugin, req, g, since) {
   const sessions = require('./sessions');
   if (!req.tokenUserId) return { status: 403, body: { ok: false, error: 'not_authorized' } };
   let t;
   try {
-    const r = await sessions.create(plugin, { user: req.tokenUserId, target: g.target, protocol: g.protocol, mode: g.mode, credential: g.credential, options: g.options });
-    t = sessions.claim(r.ref, Number(req.tokenUserId), 'token:' + req.tokenId);
+    const r = await sessions.create(plugin, { user: req.tokenUserId, target: g.target, protocol: g.protocol, mode: g.mode, credential: g.credential, options: g.options }, { since, origin: 'app:' + req.tokenId });
+    t = sessions.claimApp(r.ref, Number(req.tokenUserId), req.tokenId);
   } catch (e) {
     const status = e && e.code === 'limit' ? 429 : (e && e.code === 'unlicensed' ? 403 : 409);
     return { status, body: { ok: false, error: (e && e.code) || 'mint_failed' } };
   }
-  if (!t) return { status: 500, body: { ok: false, error: 'mint_failed' } };
+  if (!t) return { status: 409, body: { ok: false, error: 'not_allowed' } };
   const m = await sessions.mint(t, { clientIp: req.ip, language: require('../guacSettings').requestLanguage(req) });
   if (!m.ok) return { status: m.status, body: { ok: false, error: m.code } };
   return { status: 200, body: { ok: true, token: m.token, wsPath: m.wsPath, ttl: m.ttl } };
@@ -205,6 +206,7 @@ function middleware(op) {
         ? res.status(503).json({ ok: false, error: 'plugin_unavailable' })
         : res.status(403).json({ ok: false, error: 'license_required' });
     }
+    const since = require('./accessMarks').now();
     let answer;
     try {
       answer = await require('../plugins/runtime').call(plugin.id, 'clientFacade', payloadOf(op, req), module.exports._hookMs || HOOK_MS);
@@ -214,7 +216,7 @@ function middleware(op) {
     }
     if (!answer || typeof answer !== 'object' || answer.handled === false) return next();
     if (answer.guac && typeof answer.guac === 'object') {
-      const r = await browserSession(plugin, req, answer.guac);
+      const r = await browserSession(plugin, req, answer.guac, since);
       return res.status(r.status).json(r.body);
     }
     const status = Number.isInteger(answer.status) && answer.status >= 200 && answer.status <= 599 ? answer.status : 200;

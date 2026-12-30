@@ -49,6 +49,9 @@
     if (m.reason === 'client') return { why: null, again: true };
     if (m.reason === 'closed') return { why: typeof m.code === 'number' && (!tmux || m.code === 0) ? 'ended_program' : 'ended_device', again: true };
     if (m.reason === 'connection_lost') return { why: 'ended_device', again: true };
+    if (m.reason === 'access_revoked') return { why: 'ended_access', again: false };
+    if (m.reason === 'signed_out') return { why: 'ended_signout', again: false };
+    if (m.reason === 'device_blocked') return { why: 'ended_blocked', again: false };
     return { why: 'ended_core', again: false };
   }
 

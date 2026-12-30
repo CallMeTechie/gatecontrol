@@ -53,7 +53,10 @@ Server liegt und **den Tresor nie verlässt**:
    wird die Sitzung aufgezeichnet (nur die Bildschirmausgabe, keine
    Tastatureingaben).
 7. **Grenzen.** Eine Sitzung je Gateway und Administrator, Ende nach 30 Minuten
-   ohne Eingabe, spätestens nach 8 Stunden.
+   ohne Eingabe, spätestens nach 8 Stunden. Meldest du dich in GateControl ab,
+   enden auch die Terminals, die du aus dieser Anmeldung geöffnet hast. Was in
+   tmux läuft, läuft auf dem Gateway weiter. Wird dir der Zugang entzogen oder
+   das Gateway gesperrt, endet die Sitzung sofort.
 
 ## Einrichtung
 
