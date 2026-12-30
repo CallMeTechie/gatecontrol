@@ -22,6 +22,8 @@ const REAL = ['services/license.js', 'services/routeHold.js', 'services/househol
 const SYSTEM = new Set(['fs', 'fs/promises', 'child_process', 'net', 'tls', 'dgram', 'dns', 'dns/promises', 'http', 'https', 'worker_threads']);
 const LOADS_AT_START = /[\\/](?:utils[\\/]logger|utils[\\/]serverLogFile|i18n[\\/][^\\/]+|middleware[\\/]i18n)\.js$/;
 
+const MAX_REQUESTS = 200_000; // per minute
+
 const trial = { armed: false, hit: false };
 class Reached extends Error { constructor() { super('reached'); this.name = 'Reached'; } }
 function touch() { trial.hit = true; throw new Reached(); }
@@ -123,8 +125,11 @@ async function open() {
   callers.nobody = {};
 
   const express = require('express');
+  const { rateLimit } = require('express-rate-limit'); // the real one: the membrane replaces it for src/ only
   const { requireAuth } = require('../../src/middleware/auth');
   const app = express();
+  // A whole measurement is some 16,000 requests. If this ever strikes, ask() fails instead of recording it.
+  app.use(rateLimit({ windowMs: 60_000, limit: MAX_REQUESTS, standardHeaders: false, legacyHeaders: false }));
   app.use(express.json());
   app.use((req, res, next) => {
     const who = req.headers['x-probe'];
@@ -164,6 +169,7 @@ function ask(world, endpoint, headers, body = {}) {
       res.on('data', (c) => { text += c; });
       res.on('end', () => {
         trial.armed = false;
+        if (res.statusCode === 429) return reject(new Error(`${endpoint}: rate limited, nothing measured`));
         if (trial.hit) return resolve('in');
         let j = {};
         try { j = JSON.parse(text) || {}; } catch { j = {}; }
