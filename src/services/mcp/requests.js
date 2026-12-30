@@ -131,8 +131,8 @@ async function begin(who, purpose) {
   const r = await reauth.begin(who.userId, purpose, { factor: true });
   if (r.methods.none) throw unavailable(who.userId);
   // no factor would do: said before anybody takes out a key
-  const from = reauth.factorTimes(who.userId).map((t) => accesses.tooNew(who.userId, t));
-  if (from.length && !from.includes(null)) throw new McpError('factor_new', { from: iso(Math.min(...from)) });
+  const all = require('./factors').list(who.userId);
+  if (all.length && all.every((f) => f.from !== null)) throw new McpError('factor_new', { from: iso(Math.min(...all.map((f) => f.from))), older: false });
   return r;
 }
 /** → the method. body: { passkey } | { code } */
@@ -141,7 +141,7 @@ async function confirmed(who, purpose, body) {
   const r = await reauth.finish(who.confirmId, who.userId, purpose, body, { sid: who.sid });
   if (r.method === 'passkey' || r.method === 'totp') {
     const from = accesses.tooNew(who.userId, r.factorSince);
-    if (from !== null) throw new McpError('factor_new', { from: iso(from) });
+    if (from !== null) throw new McpError('factor_new', { from: iso(from), older: require('./factors').list(who.userId).some((f) => f.from === null) });
     return r.method;
   }
   if (r.reason === 'no_method' || r.reason === 'held') throw unavailable(who.userId);

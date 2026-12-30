@@ -230,10 +230,17 @@ describe('a request', () => {
     const r = await tryIt(thief);
     assert.deepEqual(code(r), [403, 'factor_new']);
     assert.ok(Date.parse(r.body.from) > Date.now() + 4 * DAY);
+    const day = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long' }).format(new Date(r.body.from));
+    assert.ok(r.body.older && r.body.error.includes(day) && /older one/.test(r.body.error), r.body.error);
+    const f = (await olga.get(B).expect(200)).body.factor;
+    assert.deepEqual([f.ready, f.none, f.young.map((x) => [x.kind, x.name, x.from])], [true, false, [['passkey', 'Neu', r.body.from]]]);
     // removing the old one does not help either
     const old = w.db.prepare("SELECT id FROM admin_passkeys WHERE user_id = ? AND name = 'Handy'").get(olga.id).id;
     await olga.post(`/api/v1/profile/passkeys/${old}/delete`, { confirm: { password: PASSWORD } }).expect(200);
-    assert.deepEqual(code(await olga.post(`${B}/accesses/confirm`, body)), [403, 'factor_new']);
+    const none = await olga.post(`${B}/accesses/confirm`, body);
+    assert.deepEqual([...code(none), none.body.older], [403, 'factor_new', false]);
+    assert.ok(/nothing can be confirmed/.test(none.body.error), none.body.error);
+    assert.equal((await olga.get(B).expect(200)).body.factor.ready, false);
     age(8);
     assert.equal((await tryIt(thief)).status, 201);
     // a person who has just begun: the first factor does after its 24 hours
@@ -492,6 +499,51 @@ describe('the notice', () => {
     w.db.prepare("UPDATE peers SET allowed_ips = '10.8.0.59/32' WHERE id = ?").run(box);
     w.requests.tidy();
     assert.deepEqual(seen(), [['mcp_access_on', ida.id], ['mcp_request_waiting', ida.id], ['mcp_access_off', ida.id]]);
+  });
+
+  it('a new passkey: says from when on it counts for Claude; „that was not me“ takes it away again', async () => {
+    const { SoftAuthenticator } = require('./helpers/softWebauthn');
+    const add = async (who) => {
+      const o = (await who.post('/api/v1/profile/passkeys/register/options', { confirm: { password: PASSWORD } }).expect(200)).body.data;
+      return (await who.post('/api/v1/profile/passkeys/register', { name: 'Fremd', response: new SoftAuthenticator().create(o).response }).expect(200)).body.data;
+    };
+    const last = (id) => w.db.prepare("SELECT * FROM notifications WHERE event_type LIKE 'mcp_factor_%' AND target LIKE ? ORDER BY id DESC LIMIT 1").get(`%[${id}]%`);
+    const mia = await w.person('mia');
+    await add(mia);
+    assert.equal(last(mia.id), undefined, 'without an access it means nothing for Claude');
+    const vera = await w.person('vera');
+    await w.access(vera, w.peer('truhe2', '10.8.0.51'), 'vera');
+    const key = await add(vera);
+    const n = last(vera.id);
+    assert.equal(n.event_type, 'mcp_factor_new_passkey');
+    const day = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long' }).format(new Date(Date.now() + 7 * 86400000));
+    assert.ok(n.body.includes(day), n.body);
+    for (const word of ['vera', 'Fremd', 'truhe']) assert.ok(!`${n.title} ${n.body}`.includes(word));
+    assert.deepEqual(JSON.parse(n.data).actions.map((a) => [a.id, a.type]), [['mcp_factor_not_me', 'callback'], ['mcp_factor_look', 'open_portal']]);
+    // nobody else, no other button, no other notice
+    assert.equal(w.mcp.onAck([{ user_id: alex.id, notification_id: n.id }], 'mcp_factor_not_me', vera.id), 0);
+    assert.equal(w.mcp.onAck([{ user_id: vera.id, notification_id: n.id }], 'mcp_request_reject', vera.id), 0);
+    const fake = Number(w.db.prepare("INSERT INTO notifications (source, event_id, event_type, collapse_key, title, body, topic, priority, created_at) SELECT 'plugin:x', event_id, event_type, collapse_key, title, body, topic, priority, created_at FROM notifications WHERE id = ?").run(n.id).lastInsertRowid);
+    assert.equal(w.mcp.onAck([{ user_id: vera.id, notification_id: fake }], 'mcp_factor_not_me', vera.id), 0);
+    assert.equal(w.mcp.overview(vera.id).stopped, null);
+    assert.equal(w.mcp.onAck([{ user_id: vera.id, notification_id: n.id }], 'mcp_factor_not_me', vera.id), 1);
+    assert.deepEqual(w.db.prepare('SELECT name FROM admin_passkeys WHERE user_id = ?').all(vera.id).map((p) => p.name), ['Handy'], 'only the new one');
+    assert.ok(w.mcp.overview(vera.id).stopped);
+    assert.equal((await vera.get(B)).status, 401, 'signed out');
+    assert.equal((await kim.get(B)).status, 200, 'only she');
+    assert.ok(key.id);
+  });
+
+  it('… but a press on an old notice does not take away what counts by now', async () => {
+    const factors = require('../src/services/mcp/factors');
+    const ella = await w.person('ella');
+    const id = w.db.prepare('SELECT id FROM admin_passkeys WHERE user_id = ?').get(ella.id).id;
+    assert.equal(factors.notMe(ella.id, `mcp-factor:passkey:${id}`), true);
+    assert.equal(w.db.prepare('SELECT COUNT(*) AS n FROM admin_passkeys WHERE user_id = ?').get(ella.id).n, 1);
+    const kims = w.db.prepare('SELECT id FROM admin_passkeys WHERE user_id = ?').get(kim.id).id;
+    factors.notMe(ella.id, `mcp-factor:passkey:${kims}`);
+    assert.equal(w.db.prepare('SELECT COUNT(*) AS n FROM admin_passkeys WHERE user_id = ?').get(kim.id).n, 1, 'never one of somebody else');
+    for (const bad of [null, '', 'mcp-factor:', 'mcp-factor:passkey:1 OR 1', `x mcp-factor:passkey:${id}`]) assert.equal(factors.notMe(ella.id, bad), false);
   });
 
   it('goes only to the person, names nothing, has one button and that one rejects', async () => {

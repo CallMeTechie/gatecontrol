@@ -15,6 +15,16 @@ function tell(type, r, ttlS = null) {
   try { return require('../notify/hub').emitMcp(type, { userId: r.owner_user_id, requestId: r.id, ttlS }); } catch (e) { logger.warn({ err: e.message, type }, 'mcp: person not told'); return null; }
 }
 
+/** A new passkey or 2FA of a person with an access. f: { ref, kind, when(lang), ttlS } */
+function factor(userId, f) {
+  try { return require('../notify/hub').emitMcp(`mcp_factor_new_${f.kind}`, { userId, factor: f.ref, when: f.when, ttlS: f.ttlS }); } catch (e) { logger.warn({ err: e.message }, 'mcp: person not told'); return null; }
+}
+/** The key a notice about a factor is about, null for anything else. */
+function factorOfNotice(notificationId) {
+  const n = getDb().prepare('SELECT source, event_type, collapse_key FROM notifications WHERE id = ?').get(notificationId);
+  return n && n.source === 'system' && /^mcp_factor_new_/.test(n.event_type) ? n.collapse_key : null;
+}
+
 /** An access was switched on or loosened, or went off by itself. Never waits behind a request. */
 function access(a, on) {
   try { return require('../notify/hub').emitMcp(on ? 'mcp_access_on' : 'mcp_access_off', { userId: a.owner_user_id, accessId: a.id }); } catch (e) { logger.warn({ err: e.message }, 'mcp: person not told'); return null; }
@@ -66,4 +76,4 @@ function requestOfNotice(notificationId) {
   return require('./store').isRequestId(id) ? id : null;
 }
 
-module.exports = { REJECT, keyOf, log, access, waiting, ended, withdraw, isWaiting, requestOfNotice };
+module.exports = { REJECT, keyOf, log, access, factor, factorOfNotice, waiting, ended, withdraw, isWaiting, requestOfNotice };

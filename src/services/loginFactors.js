@@ -10,6 +10,10 @@ const TYPES = new Set(['user_2fa_enabled', 'user_2fa_disabled', 'user_2fa_reset'
 
 function tellPerson(userId, type) {
   if (!TYPES.has(type)) return;
+  // whoever has an access for Claude Code hears what the new factor means there, and can say „that was not me“
+  if (type === 'passkey_added' || type === 'user_2fa_enabled') {
+    try { require('./mcp/factors').added(userId, type === 'passkey_added' ? 'passkey' : 'totp'); } catch (err) { logger.warn({ err: err.message, type }, 'new factor: person not told'); }
+  }
   try {
     const u = require('../db/connection').getDb().prepare('SELECT role, enabled FROM users WHERE id = ?').get(userId);
     if (!u || u.enabled !== 1 || u.role === 'admin') return;

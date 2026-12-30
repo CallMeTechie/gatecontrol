@@ -39,9 +39,14 @@ function taken(req) {
   return { ...who(req), confirmId };
 }
 
+/** A factor that is too young: from when on it counts, and what does until then. */
+function textOf(req, e) {
+  if (e.code !== 'factor_new') return req.t(`mcp.err.${e.code}`);
+  return req.t(e.extra.older ? 'mcp.err.factor_new_older' : 'mcp.err.factor_new', { when: require('../../services/mcp/factors').when(Date.parse(e.extra.from), req.language) });
+}
 const answer = (fn, status = 200) => async (req, res) => {
   try { res.status(status).json({ ok: true, ...(await fn(req)) }); } catch (e) {
-    if (e instanceof mcp.McpError) return res.status(STATUS[e.code] || 409).json({ ok: false, code: e.code, error: req.t(`mcp.err.${e.code}`), ...e.extra });
+    if (e instanceof mcp.McpError) return res.status(STATUS[e.code] || 409).json({ ok: false, code: e.code, error: textOf(req, e), ...e.extra });
     logger.error({ err: e && e.message, stack: e && e.stack }, 'mcp API failed');
     return res.status(500).json({ ok: false, code: 'internal', error: req.t('common.error') });
   }
