@@ -139,13 +139,15 @@ describe('as administrator behind the page', { skip: real.skip }, () => {
     assert.equal((await act({ op: 'mkdir', as: 'root', dir: d, name: 'a' }, 409)).error, 'root_over');
     await rise();
     assert.equal((await act({ op: 'list', as: 'admin', dir: d }, 400)).error, 'invalid');
-    await act({ op: 'mkdir', as: 'root', dir: d, name: 'a' });
+    // (a new folder would be given to somebody else, which takes the real root)
+    const u = await act({ op: 'upload', as: 'root', dir: d, name: 'a', size: 0, owner: 'root' });
+    await act({ op: 'upload_finish', as: 'root', upload: u.upload });
     await act({ op: 'mkdir', dir: d, name: 'b' });
     const l = await act({ op: 'list', as: 'root', dir: d });
     assert.equal(typeof l.owner, 'string');
     assert.ok(l.entries.every((e) => typeof e.owner === 'string'));
     assert.ok(!('owner' in (await act({ op: 'list', dir: d })).entries[0]));
-    assert.deepEqual(log, [['sudo_on', { account: 'demo' }], ['mkdir', { path: p('a'), as: 'root' }], ['mkdir', { path: p('b') }]]);
+    assert.deepEqual(log, [['sudo_on', { account: 'demo' }], ['upload', { path: p('a'), size: 0, as: 'root' }], ['mkdir', { path: p('b') }]]);
 
     await act({ op: 'root_off' });
     assert.equal((await act({ op: 'mkdir', as: 'root', dir: d, name: 'c' }, 409)).error, 'root_over');
