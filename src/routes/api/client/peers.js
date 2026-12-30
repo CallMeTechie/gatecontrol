@@ -124,6 +124,7 @@ router.post('/register', requireLimit('vpn_peers', peerCountFn), async (req, res
         name: uniqueName,
         description: `${clientLabel(platform)} (${platform || 'unknown'}, v${clientVersion || '?'})`,
         tags: platform === 'android-tv' ? 'tv-client' : platform === 'android' ? 'mobile-client' : 'desktop-client',
+        actorId: req.tokenAuth ? (db.prepare('SELECT issued_by FROM api_tokens WHERE id = ?').get(req.tokenId) || {}).issued_by : null,
       });
       isNew = true;
 
@@ -161,6 +162,9 @@ router.post('/register', requireLimit('vpn_peers', peerCountFn), async (req, res
           .run(`${clientLabel(platform)} (${platform || 'unknown'}, v${clientVersion || '?'})`, peer.id);
       } catch (err) { logger.debug({ err: err.message, peerId: peer.id }, 'updating peer description failed'); }
     }
+
+    // a device in the name of the access's owner: the person hears of it once (services/newDeviceNotice.js)
+    if (req.tokenAuth) require('../../../services/newDeviceNotice').arrived(peer.id, { tokenId: req.tokenId });
 
     // Generate client config
     const peerConfig = await peers.getClientConfig(peer.id);

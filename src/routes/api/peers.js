@@ -29,8 +29,8 @@ function validateOwner(req, res, userId) {
 // has_preshared_key: whether a peer row has a WireGuard PresharedKey (services/presharedKeys.js) — the
 // key itself never leaves. Only for rows from the database (the result of create has no such column).
 function stripPeer(p) {
-  if (!p || !Object.prototype.hasOwnProperty.call(p, 'preshared_key_encrypted')) return stripFields(p, ['private_key_encrypted']);
-  return { ...stripFields(p, ['private_key_encrypted', 'preshared_key_encrypted']), has_preshared_key: !!p.preshared_key_encrypted };
+  if (!p || !Object.prototype.hasOwnProperty.call(p, 'preshared_key_encrypted')) return stripFields(p, ['private_key_encrypted', 'announce_by']);
+  return { ...stripFields(p, ['private_key_encrypted', 'preshared_key_encrypted', 'announce_by']), has_preshared_key: !!p.preshared_key_encrypted };
 }
 
 /** All peers by type ({ clients, gateways, total }); disabled ones included, like the licence count. */
@@ -315,7 +315,7 @@ router.post('/', requireLimit('vpn_peers', peerCountFn), async (req, res) => {
     }
 
     if (!validateOwner(req, res, user_id)) return;
-    const peer = await peers.create({ name, description, tags, expiresAt: expires_at || null, groupId: group_id !== undefined ? group_id : null, dns, userId: user_id });
+    const peer = await peers.create({ name, description, tags, expiresAt: expires_at || null, groupId: group_id !== undefined ? group_id : null, dns, userId: user_id, actorId: req.session ? req.session.userId : null });
     res.status(201).json({ ok: true, peer: stripPeer(peer) });
   } catch (err) {
     logger.error({ error: err.message }, 'Failed to create peer');

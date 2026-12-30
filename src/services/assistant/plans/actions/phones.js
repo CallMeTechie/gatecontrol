@@ -164,10 +164,10 @@ function vpnName(name) {
  * that holds without this plan as well, for a device out of a backup or one the server made right before it crashed.
  */
 const byConfig = {
-  async begin(p) {
+  async begin(p, { person }) {
     const at = Date.now();
     const expiresAt = new Date(at + CODE_MS).toISOString();
-    const made = await peers().create({ name: vpnName(p.name), description: 'iPhone (WireGuard)', tags: 'mobile-client', userId: p.user, expiresAt });
+    const made = await peers().create({ name: vpnName(p.name), description: 'iPhone (WireGuard)', tags: 'mobile-client', userId: p.user, expiresAt, actorId: person.id });
     const row = deviceRow(made.id);
     const applied = { ticket: `wg_${crypto.randomBytes(8).toString('hex')}`, expiresAt, at, peer: row.id, key: keyOf(row) };
     try {
