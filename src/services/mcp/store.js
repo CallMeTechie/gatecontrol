@@ -13,10 +13,15 @@ const REQUEST_RE = /^req_[0-9a-f]{24}$/;
 const LIVE = Object.freeze(['open', 'approved', 'running']);
 const KEEP_MS = 90 * 86400000;
 
-/** JSON with sorted keys: the same content is the same text. */
+/**
+ * JSON with sorted keys: the same content is the same text, and different content never is. So only what JSON knows:
+ * two dates or two maps would look alike, and a change between them would go unseen.
+ */
 function canonical(v) {
   if (v === undefined || v === null) return 'null';
-  if (typeof v !== 'object') return JSON.stringify(v);
+  if (typeof v === 'string' || typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v))) return JSON.stringify(v);
+  const proto = typeof v === 'object' ? Object.getPrototypeOf(v) : undefined;
+  if (!Array.isArray(v) && proto !== Object.prototype && proto !== null) throw new TypeError(`cannot be compared: ${typeof v}`);
   if (Array.isArray(v)) return `[${v.map(canonical).join(',')}]`;
   return `{${Object.keys(v).filter((k) => v[k] !== undefined).sort().map((k) => `${JSON.stringify(k)}:${canonical(v[k])}`).join(',')}}`;
 }
@@ -113,6 +118,9 @@ function list({ accessId = null, open = null, limit = 50 } = {}) {
   if (open !== null) where.push(`state ${open ? 'IN' : 'NOT IN'} ('open', 'approved', 'running')`);
   return db().prepare(`SELECT * FROM mcp_requests ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY created_at DESC, rowid DESC LIMIT ?`).all(...args, limit);
 }
-const prune = (now) => db().prepare("DELETE FROM mcp_requests WHERE state NOT IN ('open', 'approved', 'running') AND created_at < ?").run(now - KEEP_MS).changes;
+function prune(now) {
+  db().prepare('UPDATE mcp_marks SET old_email = NULL, email_changed_at = NULL WHERE email_changed_at < ?').run(now - 14 * 86400000);
+  return db().prepare("DELETE FROM mcp_requests WHERE state NOT IN ('open', 'approved', 'running') AND created_at < ?").run(now - KEEP_MS).changes;
+}
 
 module.exports = { LIVE, canonical, same, sha, parse, access, accesses, accessFor, addAccess, setAccess, setBasis, revoke, used, contentOf, addRequest, isRequestId, request, steps, intact, paramsOf, move, moveStep, skipRest, setResult, inState, liveOf, byKey, rejections, rejectedAt, list, prune };

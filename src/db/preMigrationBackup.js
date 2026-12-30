@@ -114,7 +114,7 @@ function prune(dir, keep, logger) {
 // (docs/feature-ki-assistent-plaene.md: an open plan must not come back with an old database).
 // … and what it noticed, its orders and reports (docs/feature-ki-assistent-beobachten.md).
 // … and the accesses for Claude Code with their requests (docs/feature-mcp.md): an old database must not switch one on.
-const LEFT_OUT = ['mcp_tokens', 'mcp_reads', 'mcp_request_steps', 'mcp_requests', 'mcp_accesses', 'mcp_marks', 'assistant_observations', 'assistant_watch_events', 'assistant_watch_mutes', 'assistant_watch_memory', 'assistant_orders', 'assistant_reports', 'assistant_runs', 'assistant_conversations', 'assistant_plan_events', 'assistant_plan_steps', 'assistant_plans'];
+const LEFT_OUT = ['mcp_tokens', 'mcp_reads', 'mcp_request_steps', 'mcp_requests', 'mcp_accesses', 'mcp_marks', 'mcp_factors', 'assistant_observations', 'assistant_watch_events', 'assistant_watch_mutes', 'assistant_watch_memory', 'assistant_orders', 'assistant_reports', 'assistant_runs', 'assistant_conversations', 'assistant_plan_events', 'assistant_plan_steps', 'assistant_plans'];
 
 /** Empty those tables in the copy (only when they hold anything), without a trace left in its free pages. */
 function dropPrivateHistory(db, copyPath) {
