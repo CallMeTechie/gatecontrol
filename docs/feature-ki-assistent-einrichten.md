@@ -448,12 +448,18 @@ Ein Administrator bittet im Gespräch, das Handy einer Person einzurichten. Kart
 | **Wem gehört das Gerät?** | Der gewählten Person (`peers.user_id`, `api_tokens.user_id`), nie der freigebenden |
 | **Wer steht im Protokoll?** | Als handelnd die freigebende Person (`assistant_plan_approved`, `assistant_plan_code`, `assistant_plan_step`; am Code `issuedBy`), als Besitzer die gewählte (`userId`). Weder Code noch Link, Schlüssel oder QR-Code |
 
-### Auf demselben Handy, ohne Scannen
+### Welcher Weg steht zuerst?
 
-Wer GateControl nur am Handy bedient, kann dessen eigenen Bildschirm nicht scannen. Deshalb stehen immer beide Wege da, auf Geräten mit Touchscreen der ohne Scannen zuerst:
+Ist die App schon eingerichtet, **ersetzt** der geöffnete Link nach einer Nachfrage der App die vorhandene Einrichtung. Wer GateControl am eigenen Handy verwaltet, dürfte den Code einer anderen Person also nie nebenbei öffnen. `command.owner: { self, name }` sagt, ob das Handy der Person gehört, die den Code gerade sieht.
 
-- Android: **„Auf diesem Handy öffnen“** öffnet die App mit dem Code, dazu „Link kopieren“ und der Code zum Eintippen.
-- iPhone: **„Datei für WireGuard laden“**, danach mit WireGuard öffnen. Die Datei entsteht im Browser aus derselben Antwort, der Server legt keine ab.
+| | Eigenes Handy (`self`) | Handy einer anderen Person |
+|---|---|---|
+| Zuerst | mit Touchscreen „Auf diesem Handy öffnen“, sonst der QR-Code | immer der QR-Code, das andere Handy scannt ihn |
+| Danach | „Link kopieren“, Code zum Eintippen, QR-Code | „Link kopieren“ zum Schicken, Code zum Eintippen |
+| Android: „Auf diesem Handy öffnen“ | mit dem Hinweis, dass es eine vorhandene Einrichtung ersetzt | ganz unten, unauffällig. Erst eine Rückfrage: „Dieses Handy gehört danach zu …. Ist es schon mit GateControl eingerichtet, wird das ersetzt.“ Der Link steht nicht in der Seite |
+| iPhone: „Datei für WireGuard laden“ | wie „Öffnen“, mit Hinweis | ganz unten, nur für das iPhone der Person |
+
+Die Datei für WireGuard ersetzt nichts, sie legt einen weiteren Tunnel an. Sie entsteht im Browser aus derselben Antwort, der Server legt keine ab.
 
 ### iPhone: der QR-Code ist der Schlüssel
 
@@ -482,6 +488,6 @@ Kind ist, wer in einer nicht archivierten Familiengruppe die Rolle `child` hat (
 
 ### Aktion `phone_add`
 
-`POST /plans/:id/human` antwortet mit `command: { kind: "app", code, link, qr, expiresAt }` oder `{ kind: "wireguard", qr, file: { name, text }, expiresAt }`. `steps[].human.ask` sagt, worum es geht: `server` (Paket 2), `android` oder `iphone`. `live`: `code`, `redeemed` (nur Android), `vpn`. `hint`: `phone_quiet`, wenn der Code nach 2 Minuten benutzt, aber kein VPN da ist.
+`POST /plans/:id/human` antwortet mit `command: { kind: "app", code, link, qr, expiresAt, owner }` oder `{ kind: "wireguard", qr, file: { name, text }, expiresAt, owner }`. `steps[].human.ask` sagt, worum es geht: `server` (Paket 2), `android` oder `iphone`. `live`: `code`, `redeemed` (nur Android), `vpn`. `hint`: `phone_quiet`, wenn der Code nach 2 Minuten benutzt, aber kein VPN da ist.
 
 **Fertig ist es**, wenn der Server selbst sieht: genau dieser Code ist benutzt, das Gerät und sein Token gehören der gewählten Person, es nennt sich `android`, und es gab danach einen Handshake. Hat ein anderes Gerät den Code benutzt (`phone_kind`) oder gehört es jemand anderem (`phone_owner`), wird der Zugang sofort gesperrt, ein falsches Gerät schon vor dem Handshake. Ebenso, wenn die Person inzwischen ausgeschaltet ist oder der Kinderschutz im VPN nicht mehr gilt. Die Art des Geräts meldet die App selbst.

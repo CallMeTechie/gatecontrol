@@ -39,6 +39,11 @@ module.exports = (ctx) => {
       const press = async (p, sel) => { await until(p, (s) => { const b = [...document.querySelectorAll(s)].pop(); return !!b && !b.disabled; }, sel); await p.locator(sel).last().click(); };
       const ask = async (p) => { await world({ minute: true, turns: [{ calls: [CARD] }, { text: 'Ich habe eine Karte dafür geöffnet.' }] }); await p.fill('#as-q', ASK); await p.press('#as-q', 'Enter'); return visible(p, F + '[data-k="submit"]'); };
       const approve = async (p) => { await press(p, PLAN + '[data-k="go"]'); await visible(p, '#apl-ci'); const says = await text(p, '.apl-confirm'); await p.fill('#apl-ci', PASSWORD()); await p.click('.apl-confirm .gcd-ok'); await planState(p, 'waiting_human'); return says; };
+      /** One below the other, in this order. */
+      const inOrder = (p, list) => p.evaluate(([s, l]) => { const n = [...document.querySelectorAll(s + '.apl-cmd')].pop(); const y = l.map((x) => { const e = n.querySelector(x); return e ? e.getBoundingClientRect().top : NaN; }); return y.every((v, i) => !Number.isNaN(v) && (i === 0 || v > y[i - 1])); }, [PLAN, list]);
+      /** Where the page wanted to go: the app itself is not there. */
+      const opened = (p) => p.evaluate(() => window.__opened || []);
+      const catchLinks = (p) => p.evaluate(() => { const known = !!window.__opened; window.__opened = []; if (known) return; document.addEventListener('click', (e) => { const a = e.target.closest && e.target.closest('a[href^="gatecontrol:"]'); if (a) { e.preventDefault(); window.__opened.push(a.getAttribute('href')); } }, true); });
       const fits = (p) => p.evaluate((f) => { const l = document.getElementById('as-log'); return document.documentElement.scrollWidth <= window.innerWidth && l.scrollWidth <= l.clientWidth && [...document.querySelectorAll(f + 'button,' + f + 'a.as-btn')].every((b) => b.getBoundingClientRect().height >= 43.5); }, PLAN);
       try {
         await page.goto(B + '/login');
@@ -96,9 +101,8 @@ module.exports = (ctx) => {
         await press(page, PLAN + '[data-k="human"]');
         await visible(page, PLAN + '.apl-qr');
         const code = (await text(page, PLAN + '[data-k="command"]')).trim();
-        const href = await page.getAttribute(PLAN + '[data-k="open"]', 'href');
-        const order = await page.evaluate((s) => { const n = document.querySelector(s + '.apl-cmd'); return n.querySelector('.apl-qr').getBoundingClientRect().top < n.querySelector('[data-k="open"]').getBoundingClientRect().top; }, PLAN);
-        step('phone: a code to scan, a link for this very phone, the code to type', /^[0-9A-F]{4}(-[0-9A-F]{4}){3}$/.test(code) && href.startsWith('gatecontrol://enroll?') && href.endsWith(code) && order);
+        const order = await inOrder(page, ['.apl-qr', '[data-k="copylink"]', '[data-k="command"]', '[data-k="open"]']);
+        step('phone: the phone of somebody else: the code to scan first, then the link to send, the code to type', /^[0-9A-F]{4}(-[0-9A-F]{4}){3}$/.test(code) && order);
         await page.locator(PLAN + '.apl-cmd').scrollIntoViewIfNeeded();
         await both(page, 'phone-1280-code');
         await page.reload();
@@ -133,10 +137,43 @@ module.exports = (ctx) => {
         await small.waitForTimeout(5100); // one code every five seconds
         await press(small, PLAN + '[data-k="human"]');
         await visible(small, PLAN + '.apl-qr');
-        const before = await small.evaluate((s) => { const n = document.querySelector(s + '.apl-cmd'); return n.querySelector('[data-k="open"]').getBoundingClientRect().top < n.querySelector('.apl-qr').getBoundingClientRect().top; }, PLAN);
-        step('phone: on a phone the way without scanning comes first, everything fits', before && await fits(small));
+        const other = await inOrder(small, ['.apl-qr', '[data-k="copylink"]', '[data-k="open"]']) && !(await small.locator(PLAN + '.apl-cmd a[href^="gatecontrol:"]').count()) && !/as-pri/.test(await small.getAttribute(PLAN + '[data-k="open"]', 'class'));
+        step('phone: the phone of somebody else, read on the own one: nothing opens here by a mere tap', other && await fits(small));
         await small.locator(PLAN + '.apl-cmd').evaluate((n) => n.scrollIntoView({ block: 'start' }));
-        await both(small, 'phone-390-code');
+        await both(small, 'phone-390-other');
+        await catchLinks(small);
+        await small.locator(PLAN + '[data-k="open"]').scrollIntoViewIfNeeded();
+        await press(small, PLAN + '[data-k="open"]');
+        await visible(small, '.gcd-ok');
+        const warned = await small.evaluate(() => document.querySelector('.gcd-ok').closest('[role="dialog"],[role="alertdialog"],dialog,.modal-overlay').textContent);
+        await small.waitForTimeout(400);
+        await both(small, 'phone-390-other-ask');
+        await small.click('.gcd-cancel');
+        const none = (await opened(small)).length === 0;
+        await press(small, PLAN + '[data-k="open"]');
+        await visible(small, '.gcd-ok');
+        await small.click('.gcd-ok');
+        const went = await until(small, () => window.__opened.length === 1);
+        step('phone: it asks and names the person and what is replaced; only then the app is opened', /Dieses Handy gehört danach zu Mia Muster/.test(warned) && /schon mit GateControl eingerichtet, wird das ersetzt/.test(warned) && none && went && (await opened(small))[0].startsWith('gatecontrol://enroll?'), warned);
+        await press(small, PLAN + '[data-k="finish"]');
+        await until(small, (q) => [...document.querySelectorAll(q)].pop().dataset.state !== 'waiting_human', PLAN.trim());
+
+        // ── The own phone ──
+        await small.click('#as-new');
+        await ask(small);
+        await small.selectOption(F + '[data-k="person"]', { label: 'Administrator' });
+        await press(small, F + '[data-k="submit"]');
+        await planState(small, 'open');
+        await approve(small);
+        await small.waitForTimeout(700);
+        await press(small, PLAN + '[data-k="human"]');
+        await visible(small, PLAN + '.apl-qr');
+        const mine = await inOrder(small, ['[data-k="open"]', '[data-k="copylink"]', '.apl-qr']) && /ersetzt das die bisherige Einrichtung/.test(await text(small, PLAN + '.apl-cmd'));
+        await catchLinks(small);
+        await press(small, PLAN + '[data-k="open"]');
+        step('phone: the own phone: opening it here comes first, and says what is replaced', mine && (await opened(small)).length === 1 && await fits(small));
+        await small.locator(PLAN + '.apl-cmd').evaluate((n) => n.scrollIntoView({ block: 'start' }));
+        await both(small, 'phone-390-own');
         await press(small, PLAN + '[data-k="finish"]');
         await until(small, (q) => [...document.querySelectorAll(q)].pop().dataset.state !== 'waiting_human', PLAN.trim());
 
@@ -153,7 +190,7 @@ module.exports = (ctx) => {
         await visible(small, PLAN + '.apl-qr');
         const [file] = await Promise.all([small.waitForEvent('download'), press(small, PLAN + '[data-k="file"]')]);
         const conf = require('node:fs').readFileSync(await file.path(), 'utf8');
-        step('phone: an iPhone: the file for WireGuard, only the VPN', noRights && /\.conf$/.test(file.suggestedFilename()) && /^\[Interface\]\nPrivateKey = /.test(conf) && await fits(small));
+        step('phone: an iPhone: the file for WireGuard, only the VPN', noRights && await inOrder(small, ['.apl-qr', '[data-k="file"]']) && /nur einen weiteren Tunnel/.test(await text(small, PLAN + '.apl-cmd')) && /\.conf$/.test(file.suggestedFilename()) && /^\[Interface\]\nPrivateKey = /.test(conf) && await fits(small));
         await small.locator(PLAN + '.apl-cmd').evaluate((n) => n.scrollIntoView({ block: 'start' }));
         await both(small, 'phone-390-iphone');
         await small.context().close();

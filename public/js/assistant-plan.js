@@ -398,31 +398,52 @@
       button(u, 'tool', t(u.curl ? 'assistant.ui.human.with_wget' : 'assistant.ui.human.with_curl'), 'asp-link', () => { u.curl = !u.curl; redraw(); }),
     ]);
   }
-  /** The code of a phone: to scan, or without scanning when it is the very phone this page is open on. */
+  /** Opens the app on this device. The code of somebody else would replace what is set up here: asked before, never by a mere tap. */
+  async function openHere(c) {
+    if (!c.owner.self && !(await D.confirm({ title: t('assistant.ui.human.phone_here_title'), message: t('assistant.ui.human.phone_here_text', { name: c.owner.name }), okLabel: t('assistant.ui.human.phone_here_ok'), danger: true }))) return;
+    follow({ href: c.link });
+  }
+  /**
+   * The code of a phone. The own one: on a phone the way without scanning comes first. Somebody else's: to scan, then to send;
+   * opening it here stands below, for the case that it is their phone all the same.
+   */
   function phoneNode(u) {
     const c = u.command;
     const app = c.kind === 'app';
+    const self = c.owner.self;
+    const sm = (text) => el('p', { class: 'apl-sm', text });
     const left = el('span', { class: 'apl-sm', 'data-until': c.expiresAt, text: t('assistant.ui.human.left', { left: K.countdown(c.expiresAt) || '0:00' }) });
     if (!clock) clock = setInterval(tick, 1000);
-    // on a phone the way without scanning comes first
     const touch = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+    const first = touch ? 'as-pri' : '';
     const scan = [el('b', { text: t(app ? 'assistant.ui.human.phone_scan' : 'assistant.ui.human.iphone_scan') }), /^data:image\/png;base64,/.test(c.qr) ? el('img', { class: 'apl-qr', src: c.qr, width: '200', height: '200', alt: t('assistant.ui.human.phone_qr') }) : null];
-    const here = [el('p', { text: t('assistant.ui.human.phone_same') })];
-    if (app) {
-      here.push(el('div', { class: 'as-acts' }, [/^gatecontrol:\/\/enroll\?/.test(c.link) ? el('a', { class: 'as-btn' + (touch ? ' as-pri' : ''), href: c.link, 'data-k': 'open', text: t('assistant.ui.human.phone_open') }) : null, button(u, 'copylink', t('assistant.ui.human.phone_link'), '', (e) => UI.copy(c.link, e.currentTarget))]),
-        el('p', { class: 'apl-sm', text: t('assistant.ui.human.phone_code') }), el('code', { tabindex: '0', 'data-k': 'command', text: c.code }), el('div', { class: 'as-acts' }, [button(u, 'copy', t('assistant.ui.copy'), '', (e) => UI.copy(c.code, e.currentTarget))]));
+    const acts = (...nodes) => el('div', { class: 'as-acts' }, nodes);
+    const open = app && /^gatecontrol:\/\/enroll\?/.test(c.link) ? button(u, 'open', t('assistant.ui.human.phone_open'), self ? first : 'asp-link', () => openHere(c)) : null;
+    const copy = app ? button(u, 'copylink', t('assistant.ui.human.phone_link'), self ? '' : first, (e) => UI.copy(c.link, e.currentTarget)) : null;
+    const type = app ? [sm(t('assistant.ui.human.phone_code')), el('code', { tabindex: '0', 'data-k': 'command', text: c.code }), acts(button(u, 'copy', t('assistant.ui.copy'), '', (e) => UI.copy(c.code, e.currentTarget)))] : [];
+    const file = app ? null : button(u, 'file', t('assistant.ui.human.iphone_file'), self ? first : 'asp-link', () => save(c.file));
+    const hand = sm(t('assistant.ui.human.phone_hand'));
+    let nodes;
+    if (self) {
+      const here = [el('p', { text: t('assistant.ui.human.phone_same') }), acts(app ? open : file), sm(t(app ? 'assistant.ui.human.phone_replaces' : 'assistant.ui.human.iphone_adds'))].concat(app ? [acts(copy)] : [], type);
+      nodes = (touch ? here.concat(scan) : scan.concat(here)).concat(left);
     } else {
-      here.push(el('div', { class: 'as-acts' }, [button(u, 'file', t('assistant.ui.human.iphone_file'), touch ? 'as-pri' : '', () => save(c.file))]));
+      nodes = scan.concat(app ? [sm(t('assistant.ui.human.phone_send', { name: c.owner.name })), acts(copy)] : [], type, left, hand,
+        sm(t(app ? 'assistant.ui.human.phone_theirs' : 'assistant.ui.human.iphone_theirs', { name: c.owner.name })), app ? open : file, app ? [] : sm(t('assistant.ui.human.iphone_adds')));
     }
-    return el('div', { class: 'apl-cmd', 'data-code': c.kind }, (touch ? here.concat(scan) : scan.concat(here)).concat(left, el('p', { class: 'apl-sm', text: t('assistant.ui.human.phone_hand') })));
+    return el('div', { class: 'apl-cmd', 'data-code': c.kind, 'data-self': self ? '1' : '0' }, nodes);
+  }
+  /** Follows a link that stands nowhere in the page. */
+  function follow(attrs) {
+    const a = el('a', attrs);
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
   }
   /** A file out of the memory of this page: it is stored nowhere on the server. */
   function save(file) {
     const url = URL.createObjectURL(new Blob([file.text], { type: 'application/octet-stream' }));
-    const a = el('a', { href: url, download: file.name });
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
+    follow({ href: url, download: file.name });
     setTimeout(() => URL.revokeObjectURL(url), 10000);
   }
   function humanNodes(u, s) {

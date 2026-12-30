@@ -14,7 +14,8 @@
 
 const crypto = require('node:crypto');
 const { texts, ok, planError } = require('./common');
-const { make } = require('../text');
+const text = require('../text');
+const { make } = text;
 const { PlanError } = require('../errors');
 const { getDb } = require('../../../../db/connection');
 const logger = require('../../../../utils/logger');
@@ -193,8 +194,10 @@ const action = {
     let made;
     try { made = await wayOf(p).begin(p, { person }); } catch (e) { logger.warn({ err: e && e.message }, 'assistant plan: no code for a phone'); throw e instanceof PlanError ? e : planError(e); }
     // that took a moment. Nobody has seen it, and nobody will
-    try { still(); allowed(p); } catch (e) { this.shut(p, made.applied); throw e; }
-    return made;
+    let owner;
+    try { still(); owner = allowed(p).person; } catch (e) { this.shut(p, made.applied); throw e; }
+    // whose phone it is: opened on the own one, the code of somebody else would replace what is set up there
+    return { ...made, command: { ...made.command, owner: { self: owner.id === person.id, name: text.clean(owner.name) } } };
   },
   async look(p, applied) {
     const a = { ...applied };

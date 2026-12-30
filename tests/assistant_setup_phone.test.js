@@ -185,7 +185,7 @@ describe('the app', () => {
     const p = await waiting();
     assert.deepEqual([p.steps[0].human.ask, p.steps[0].human.phase, usable()], ['android', 'idle', 0]);
     const c = await code(p);
-    assert.deepEqual(Object.keys(c).sort(), ['code', 'expiresAt', 'kind', 'link', 'qr']);
+    assert.deepEqual(Object.keys(c).sort(), ['code', 'expiresAt', 'kind', 'link', 'owner', 'qr']);
     assert.equal(c.link, `gatecontrol://enroll?url=${encodeURIComponent('https://gate.example.com')}&code=${c.code}`);
     assert.match(c.qr, /^data:image\/png;base64,/);
     await redeem(c).expect(200);
@@ -198,6 +198,13 @@ describe('the app', () => {
     assert.deepEqual([t.user_id, t.name, devices()[0].user_id, JSON.parse(t.scopes)], [mia, 'Mias Handy', mia, ['client', 'client:services', 'client:traffic', 'client:dns', 'client:rdp']]);
     assert.deepEqual(w.db.prepare('SELECT * FROM users ORDER BY id').all(), before, 'nothing about any account');
     await redeem(c).expect(400);
+  });
+
+  it('says whether it is the phone of who asks: only then this page may offer to open it here first', async () => {
+    for (const kind of ['android', 'iphone']) {
+      assert.deepEqual((await code(await waiting({ kind }))).owner, { self: false, name: 'Mia Muster' });
+      assert.deepEqual((await code(await waiting({ kind, person: String(w.adminId) }))).owner, { self: true, name: 'Kim Muster' });
+    }
   });
 
   it('only the VPN when that was chosen', async () => {
@@ -327,7 +334,7 @@ describe('an iPhone', () => {
     const p = await waiting({ kind: 'iphone', name: 'Mias größtes iPhone' });
     assert.deepEqual([p.steps[0].human.ask, devices().length], ['iphone', 0]);
     const c = await code(p);
-    assert.deepEqual(Object.keys(c).sort(), ['expiresAt', 'file', 'kind', 'qr']);
+    assert.deepEqual(Object.keys(c).sort(), ['expiresAt', 'file', 'kind', 'owner', 'qr']);
     assert.match(c.file.text, /^\[Interface\]\nPrivateKey = /);
     assert.match(c.file.name, /^[A-Za-z0-9_-]{1,15}\.conf$/);
     const [d] = devices();

@@ -268,12 +268,17 @@ Install the GateControl app on the phone, on an iPhone the WireGuard app.
 2. Check the person in the card and choose Android or iPhone. Click **“Make the plan”**.
 3. Read in the plan what the phone may do afterwards. Click **“Run”** and confirm that
    it is you.
-4. Click **“Show the code”** and scan the QR code with the phone. If it is the very
-   phone you are reading this on, tap **“Open on this phone”**. On an iPhone you
-   download the file for this and open it with WireGuard.
+4. Click **“Show the code”** and scan the QR code with the phone. If it is not next to
+   you, copy the link and send it directly to the person.
+5. If you set up your **own** phone and are reading this on it, tap **“Open on this
+   phone”**. On an iPhone you download the file and open it with WireGuard.
 
 **Check:** the step says that the phone belongs to the person and is connected to the
 VPN.
+
+> **Careful:** do not open the code of another person on your own phone. If the app is set
+> up there already, that is replaced, and the phone belongs to the other person afterwards.
+> GateControl asks before.
 
 > **Good to know first:** whoever uses the code first gets the access. Best keep the
 > phone next to you, or send the link directly to the person only. It is valid for 10
