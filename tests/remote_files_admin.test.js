@@ -4,6 +4,7 @@
 // script plays sudo, so nothing here gets other rights; everything happens in a folder of the test, and the bin „of
 // root“ lies there as well. Whose something new shall be is asked of a device that exists only in memory.
 
+require('./helpers/test-env'); // first: the CI also runs this file as root through sudo, without the preloader
 const { describe, it, before, after, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
