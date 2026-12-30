@@ -111,7 +111,7 @@ async function fill(who) {
   // every column of every row there is now
   let n = 0;
   for (const { name: t } of db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '%_fts%' AND name NOT IN ('sessions', 'settings', 'migration_history', 'schema_version')").all()) {
-    if (/^mcp_|admin_passkeys/.test(t)) continue;
+    if ((t.startsWith('mcp_') || t === 'admin_passkeys')) continue;
     for (const c of cols(t)) {
       if (!SECRET_COLUMN.test(c.name) || NOT_SECRET.test(c.name) || /INT|REAL/i.test(c.type) || c.pk) continue;
       const value = /enc/.test(c.name) ? encrypt(`KOEDER-${t}-${c.name}`) : null;
