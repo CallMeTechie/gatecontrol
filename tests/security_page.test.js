@@ -37,6 +37,8 @@ const LEGACY_RE = /^security\.(title$|lockout\.|password\.|save$|saved$|machine_
 const inBlock = (k) => (k.startsWith('security.') && !LEGACY_RE.test(k)) || k.startsWith('license_hint.');
 
 const env = new nunjucks.Environment(new nunjucks.FileSystemLoader(path.join(ROOT, 'templates')), { autoescape: true });
+
+require('../src/utils/scriptJson').addTo(env);
 env.addFilter('bytes', (v) => String(v || 0) + ' B');
 env.addFilter('reltime', () => '—');
 env.addFilter('truncate', (s, n) => (!s || s.length <= n ? (s || '') : s.substring(0, n) + '...'));

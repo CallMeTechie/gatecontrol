@@ -26,7 +26,8 @@ const id = (s) => Buffer.from(s).toString('base64url');
 describe('names to show', () => {
   it('nothing that breaks a line or turns the writing', () => {
     assert.equal(show(Buffer.from('a\nb\u202egpj.exe\u200b')), 'a\ufffdb\ufffdgpj.exe\ufffd');
-    assert.equal(show(Buffer.from('Müller 😀 <b>')), 'Müller 😀 <b>');
+    for (const s of ['Müller 😀 <b>', 'عربي', '👩‍💻 ❤️ 👨‍👩‍👧 👍🏽', 'a\u00a0b', '日本語']) assert.equal(show(Buffer.from(s)), s);
+    for (const c of ['\u00ad', '\u2060', '\u200c', '\u200d', '\u3164', '\u{e0041}', '\u034f', '\u180e', '\ufff9', '\u061c', '\u2028', '\ufeff', '\ufe0f', '\u0085']) assert.equal(show(Buffer.from(`a${c}b`)), 'a\ufffdb', c.codePointAt(0).toString(16));
   });
   it('a second one beside it', () => {
     assert.equal(numbered('bild.jpg', 2), 'bild (2).jpg');
@@ -37,7 +38,7 @@ describe('names to show', () => {
 
 describe('system folders (on a device that is not real)', () => {
   it('go only alone and with their name typed', async () => {
-    const w = new Workspace({ person: 1, write: true, connect: async () => { throw new Error('no connection'); } });
+    const w = new Workspace({ person: 1, write: true, audit: () => {}, connect: async () => { throw new Error('no connection'); } });
     w.sftp = fakeDevice();
     w.trash = new Trash(w.sftp, { home: '/root', root: true });
     const failed = async (ids, o) => (await w.remove(id('/'), ids.map(id), o)).failed.map((f) => f.code);
@@ -62,7 +63,7 @@ describe('the file area behind the page', { skip: real.skip }, () => {
   before(async () => {
     home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gc-area-')));
     device = await bridge.start({ cwd: home });
-    const h = handlers((req) => (req.headers['x-none'] ? null : w));
+    const h = handlers({ workspaceOf: (req) => (req.headers['x-none'] ? null : w), personOf: (req) => Number(req.headers['x-person'] || 1), csrf: (req, res, next) => { if (req.headers['x-foreign']) res.status(403).json({ ok: false, error: 'csrf' }); else next(); } });
     app = express();
     app.use(express.json());
     app.post('/x/do', h.act);
@@ -78,6 +79,9 @@ describe('the file area behind the page', { skip: real.skip }, () => {
   });
   after(() => { w.close(); device.stop(); fs.rmSync(home, { recursive: true, force: true }); });
 
+  it('only the operations there are', async () => {
+    for (const op of [undefined, null, 5, {}, ['list'], 'constructor', '__proto__', 'get', 'LIST']) assert.equal((await act({ op }, 400)).error, 'invalid', String(op));
+  });
   it('start, list, new folder, rename — each in the log', async () => {
     const s = await act({ op: 'start' });
     assert.equal(s.dir, id(home));
@@ -175,7 +179,7 @@ describe('the file area behind the page', { skip: real.skip }, () => {
     assert.equal(r.headers['content-length'], '18');
     assert.equal(r.headers['x-content-type-options'], 'nosniff');
     assert.match(r.headers['content-security-policy'], /^sandbox/);
-    assert.equal(r.headers['content-disposition'], 'attachment; filename="b__se_.html"; filename*=UTF-8\'\'b%C3%B6%22se%0A.html');
+    assert.equal(r.headers['content-disposition'], 'attachment; filename="b__se_.html"; filename*=UTF-8\'\'b%C3%B6%22se%EF%BF%BD.html');
     for (let i = 0; i < 50 && !log.length; i++) await new Promise((x) => { setTimeout(x, 10); }); // the last byte is out before the file is closed
     assert.deepEqual(log, [['download', { path: show(Buffer.from(p(name))), size: 18 }]]);
     fs.mkdirSync(p('ordner'));
@@ -236,6 +240,173 @@ describe('the file area behind the page', { skip: real.skip }, () => {
     assert.equal(_running.size, 0);
     srv.closeAllConnections();
     srv.close();
+  });
+
+  // every step of a change can be the last one: the log must say what happened up to there
+  describe('a change that does not go through is in the log', () => {
+    const last = () => log.at(-1);
+    const { SftpError } = require('../src/services/remote/files/sftp');
+    const many = async (n) => { for (let i = 0; i < n; i++) fs.writeFileSync(p('e' + i), 'x'); await act({ op: 'remove', dir: id(home), ids: Array.from({ length: n }, (_, i) => id('e' + i)) }); log.length = 0; };
+    it('deleting for good fails after 30 files', async () => {
+      fs.mkdirSync(p('t'));
+      for (let i = 0; i < 50; i++) fs.writeFileSync(p('t', String(i)), 'x');
+      await act({ op: 'has_bin', dir: id(home) });
+      const { unlink } = w.sftp;
+      let k = 0;
+      w.sftp.unlink = (f) => (String(f).includes('/files/') && ++k > 30 ? Promise.reject(new SftpError('denied')) : unlink.call(w.sftp, f));
+      const r = await act({ op: 'remove', dir: id(home), ids: [id('t')], forever: true });
+      assert.equal(r.failed[0].code, 'denied');
+      assert.equal(last()[0], 'delete');
+      assert.deepEqual([last()[1].path, last()[1].code, last()[1].count >= 1, last()[1].unclear], [p('t'), 'denied', true, undefined]);
+    });
+    it('the access ends in the middle', async () => {
+      fs.mkdirSync(p('t'));
+      for (let i = 0; i < 500; i++) fs.writeFileSync(p('t', String(i)), 'x');
+      await act({ op: 'has_bin', dir: id(home) });
+      const { unlink } = w.sftp;
+      let k = 0;
+      w.sftp.unlink = (f) => { if (++k === 100) w.close('access_revoked'); return unlink.call(w.sftp, f); };
+      await act({ op: 'remove', dir: id(home), ids: [id('t')], forever: true }, 410);
+      assert.deepEqual([last()[0], last()[1].path, last()[1].unclear], ['delete', p('t'), true]);
+    });
+    it('emptying breaks off after 3 of 5', async () => {
+      await many(5);
+      const { remove } = w.trash;
+      let k = 0;
+      w.trash.remove = (...a) => { if (++k === 4) w.sftp.close(); return remove.apply(w.trash, a); };
+      await act({ op: 'bin_do', dir: id(home), what: 'empty' }, 502);
+      assert.deepEqual([last()[0], last()[1].count, last()[1].unclear], ['trash_empty', 3, true]);
+    });
+    it('the line breaks right after the rename: nobody knows', async () => {
+      const cases = {
+        trash: () => act({ op: 'remove', dir: id(home), ids: [id('m')] }, 502),
+        rename: () => act({ op: 'rename', dir: id(home), id: id('m'), name: 'n' }, 502),
+      };
+      for (const [action, go] of Object.entries(cases)) {
+        fs.writeFileSync(p('m'), 'x');
+        await act({ op: 'has_bin', dir: id(home) });
+        const { sftp } = w;
+        const { rename } = sftp;
+        sftp.rename = async (a, b) => { await rename.call(sftp, a, b); sftp.close(); };
+        await go();
+        assert.ok(!fs.existsSync(p('m')));
+        assert.deepEqual([last()[0], last()[1].path, last()[1].unclear], [action, p('m'), true]);
+      }
+      const u = await act({ op: 'upload', dir: id(home), name: 'hoch', size: 1 });
+      await put(u, 0, Buffer.from('a')).expect(200);
+      const { sftp } = w;
+      const { rename } = sftp;
+      sftp.rename = async (a, b) => { await rename.call(sftp, a, b); sftp.close(); };
+      await act({ op: 'upload_finish', upload: u.upload }, 502);
+      assert.deepEqual([last()[0], last()[1].path, last()[1].unclear], ['upload', p('hoch'), true]);
+    });
+    it('a question back to the person is no line', async () => {
+      fs.writeFileSync(p('a'), 'x');
+      fs.writeFileSync(p('b'), 'x');
+      await act({ op: 'rename', dir: id(home), id: id('a'), name: 'b' }, 409);
+      await act({ op: 'mkdir', dir: id(home), name: 'b' }, 409);
+      assert.deepEqual(log, []);
+    });
+  });
+
+  it('the access ends: a browser that does not read on gets nothing more, its place is free', async () => {
+    fs.writeFileSync(p('gross'), Buffer.alloc(64 << 20, 1));
+    const srv = http.createServer(app).listen(0, '127.0.0.1');
+    await new Promise((r) => { srv.once('listening', r); });
+    let end = null;
+    let n = 0;
+    let halted = false;
+    const { download: key } = await act({ op: 'download', dir: id(home), id: id('gross') });
+    const res = await new Promise((r) => { http.get({ port: srv.address().port, host: '127.0.0.1', path: `/x/download/${key}` }, r); });
+    assert.equal(res.statusCode, 200);
+    res.on('error', () => { end = 'broken'; });
+    res.on('end', () => { end = end || (res.complete ? 'whole' : 'broken'); });
+    const paused = new Promise((r) => { res.on('data', (d) => { n += d.length; if (n > 100000 && !halted) { halted = true; res.pause(); r(); } }); });
+    await paused;
+    const closed = new Promise((r) => { const t = setInterval(() => srv.getConnections((e, c) => { if (!c) { clearInterval(t); r(); } }), 10); });
+    await new Promise((r) => { setTimeout(r, 500); }); // until every buffer on the way is full and the server waits for the reader
+    w.close('access_revoked');
+    assert.equal(_running.size, 0, 'at once, not when the browser reads on');
+    await closed; // the server hung up although nobody reads
+    res.resume();
+    for (let i = 0; i < 200 && !end; i++) await new Promise((r) => { setTimeout(r, 10); });
+    assert.equal(end, 'broken');
+    assert.ok(n < 32 << 20, 'only what was on its way');
+    assert.equal(log.at(-1)[1].broken, true);
+    srv.close();
+  });
+
+  it('uploads: 300 begun at once do not get past the limit; ones left behind make room', async () => {
+    await act({ op: 'start' });
+    const r = await Promise.allSettled(Array.from({ length: 300 }, (_, i) => w.uploadStart(id(home), 'u' + i, 1)));
+    assert.equal(r.filter((x) => x.status === 'fulfilled').length, 50);
+    assert.equal(fs.readdirSync(home).filter((f) => f.startsWith('.gc-')).length, 50);
+    assert.equal((await act({ op: 'upload', dir: id(home), name: 'z', size: 1 }, 429)).error, 'busy');
+    for (const u of [...w.uploads.values()].slice(0, 10)) u.used -= 31 * 60000;
+    await act({ op: 'upload', dir: id(home), name: 'z', size: 1 });
+    assert.equal(w.uploads.size, 41);
+  });
+
+  it('four requests of an area at a time, more wait, too many are refused; the end lets the waiting go', async () => {
+    let now = 0;
+    let top = 0;
+    const go = [];
+    const slow = () => w.turn(async () => { now++; top = Math.max(top, now); await new Promise((r) => { go.push(r); }); now--; return 'ok'; });
+    const all = Array.from({ length: 30 }, slow);
+    const out = Promise.allSettled(all);
+    for (let i = 0; i < 24; i++) { while (!go.length) await new Promise((r) => { setImmediate(r); }); go.shift()(); }
+    const r = await out;
+    assert.equal(top, 4);
+    assert.equal(r.filter((x) => x.value === 'ok').length, 24);
+    assert.ok(r.filter((x) => x.status === 'rejected').every((x) => x.reason.code === 'busy'));
+    const rest = Promise.allSettled(Array.from({ length: 6 }, slow));
+    w.close();
+    go.forEach((f) => f());
+    assert.equal((await rest).filter((x) => x.status === 'rejected' && x.reason.code === 'ended').length, 2);
+  });
+
+  it('every operation takes its turn', async () => {
+    let n = 0;
+    const { turn } = w;
+    w.turn = (fn) => { n++; return turn.call(w, fn); };
+    await act({ op: 'start' });
+    await act({ op: 'list', dir: id('/gibt/es/nicht') }, 404);
+    assert.equal(n, 2);
+    assert.equal(w.atOnce, 0);
+  });
+
+  it('a channel that does not open leaves no connection behind', async () => {
+    const all = [];
+    const a = area({ connect: async () => { const c = await device.connect(); all.push(new Promise((r) => { c.on('close', r); })); c.subsys = (n, cb) => cb(new Error('no')); c.exec = (x, cb) => cb(new Error('no')); return c; } });
+    for (let i = 0; i < 3; i++) await assert.rejects(a.start());
+    await Promise.all(all);
+    a.close();
+  });
+
+  it('what a caller forgets is noticed: person, log, check of the request, who asks', async () => {
+    const connect = async () => {};
+    for (const o of [{ connect, audit: () => {} }, { connect, person: 1 }, { person: 1, audit: () => {} }]) assert.throws(() => new Workspace(o), TypeError);
+    const all = { workspaceOf: () => w, personOf: () => 1, csrf: (req, res, next) => next() };
+    for (const k of Object.keys(all)) assert.throws(() => handlers({ ...all, [k]: undefined }), TypeError, k);
+    assert.throws(() => handlers(), TypeError);
+    // an area of person 1, asked for by person 2; a request from another site
+    const u = await act({ op: 'upload', dir: id(home), name: 'x', size: 1 });
+    fs.writeFileSync(p('a'), 'geheim');
+    await supertest(app).post('/x/do').set('x-person', '2').send({ op: 'start' }).expect(410);
+    await supertest(app).put(`/x/upload/${u.upload}?at=0`).set('x-person', '2').send(Buffer.from('a')).expect(410);
+    const { download: key } = await act({ op: 'download', dir: id(home), id: id('a') });
+    await supertest(app).get('/x/download/' + key).set('x-person', '2').expect(410);
+    await supertest(app).get('/x/download/' + key).expect(200);
+    await supertest(app).post('/x/do').set('x-foreign', '1').send({ op: 'start' }).expect(403);
+    await supertest(app).put(`/x/upload/${u.upload}?at=0`).set('x-foreign', '1').send(Buffer.from('a')).expect(403);
+  });
+
+  it('a request that is too large is answered with a code', async () => {
+    const small = express();
+    small.use(express.json({ limit: 1000 }));
+    small.use((err, req, res, next) => { if (!require('../src/middleware/bodyErrors').handle(err, req, res, 'aurora')) next(err); }); // as in app.js
+    const r = await supertest(small).post('/remote/session/abc/files/do').set('Accept', 'text/html').send({ x: 'a'.repeat(2000) }).expect(413);
+    assert.deepEqual(r.body, { ok: false, error: 'payload_too_large' });
   });
 
   it('read only: looking and downloading, nothing else', async () => {

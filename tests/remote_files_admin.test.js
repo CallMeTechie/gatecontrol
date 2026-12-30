@@ -28,7 +28,7 @@ const asRoot = process.getuid() === 0;
 describe('whose something new is (on a device that is not real)', () => {
   const area = (uid, names = new Map([[33, 'www-data'], [0, 'root']])) => {
     const s = { ...fakeDevice(), stat: async () => ({ type: 'dir', uid, gid: uid, mode: 0o40755 }) };
-    const w = new Workspace({ person: 1, write: true, sudo: true, connect: null });
+    const w = new Workspace({ person: 1, write: true, sudo: true, connect: async () => {}, audit: () => {} });
     return [new _RootArea(w, s, { uid: 1000, gid: 1001 }, names), s];
   };
   it('the folder says, or the person; only the three answers there are', async () => {
@@ -58,7 +58,7 @@ describe('whose something new is (on a device that is not real)', () => {
     const n = await owners.names(s);
     assert.equal(n.get(0), 'root');
     assert.equal(n.size, 2);
-    const r = new _RootArea(new Workspace({ person: 1 }), fakeDevice(), {}, n);
+    const r = new _RootArea(new Workspace({ person: 1, connect: async () => {}, audit: () => {} }), fakeDevice(), {}, n);
     assert.equal(r._name(7), 'b\ufffdd');
     assert.equal(r._name(99), '99');
     assert.equal((await owners.names({ ...s, openFile: async () => { throw new Error('denied'); } })).size, 0);
@@ -80,7 +80,7 @@ describe('as administrator behind the page', { skip: real.skip }, () => {
     rootHome = path.join(dir, 'root');
     open._paths = [real.bin];
     device = await bridge.start({ cwd: home, env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, SEEN: seen, RIGHT: PW }, wrap: (cmd) => ['/bin/sh', ['-c', `MODE=$(cat ${mode}); export MODE; ${cmd}`]] });
-    const h = handlers(() => w);
+    const h = handlers({ workspaceOf: () => w, personOf: () => w.person, csrf: (req, res, next) => next() });
     app = express();
     app.use(express.json());
     app.use((req, res, next) => { res.on('finish', () => { if (req.body && req.body.op === 'root_on') assert.ok(!('password' in req.body)); }); next(); });
@@ -229,6 +229,19 @@ describe('as administrator behind the page', { skip: real.skip }, () => {
     assert.equal(fs.statSync(path.join(rootHome, '.local/share/Trash')).mode & 0o777, 0o700);
     assert.equal((await act({ op: 'bin', dir: d })).items.length, 0);
     assert.deepEqual((await act({ op: 'bin', as: 'root', dir: d })).items.map((i) => i.name), ['a']);
+  });
+
+  it('root ends in the middle: the line in the log says as root and that nobody knows', async () => {
+    await rise();
+    fs.mkdirSync(p('t'));
+    for (let i = 0; i < 300; i++) fs.writeFileSync(p('t', String(i)), 'x');
+    await act({ op: 'has_bin', as: 'root', dir: id(home) });
+    const { sftp } = w.root;
+    const { unlink } = sftp;
+    let k = 0;
+    sftp.unlink = (f) => { if (++k === 60) w.root.close('root_over'); return unlink.call(sftp, f); };
+    await supertest(app).post('/x/do').send({ op: 'remove', as: 'root', dir: id(home), ids: [id('t')], forever: true });
+    assert.deepEqual([log.at(-1)[0], log.at(-1)[1].as, log.at(-1)[1].unclear], ['delete', 'root', true]);
   });
 
   it('reading only stays reading only; the end of the access ends root as well', async () => {

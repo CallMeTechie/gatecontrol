@@ -114,7 +114,7 @@
     window.openModal(id);
     const ov = $(id);
     const first = ov && ov.querySelector('[data-autofocus]');
-    if (first) setTimeout(() => { try { first.focus(); } catch (_) { /* gone */ } }, 30);
+    if (first) window.GCFocus.later(first, { within: ov, ms: 30 });
   }
   function closeDlg(id) { window.closeModal(id); }
 

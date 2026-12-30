@@ -22,6 +22,8 @@ const read = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
 const stripComments = (src) => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
 
 const env = new nunjucks.Environment(new nunjucks.FileSystemLoader(path.join(ROOT, 'templates')), { autoescape: true });
+
+require('../src/utils/scriptJson').addTo(env);
 env.addFilter('bytes', (v) => String(v || 0) + ' B');
 env.addFilter('reltime', () => '—');
 env.addFilter('truncate', (s, n) => (!s || s.length <= n ? (s || '') : s.substring(0, n) + '...'));

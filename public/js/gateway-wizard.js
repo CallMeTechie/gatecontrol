@@ -952,7 +952,7 @@
     }
     loadLocations();
     go(1);
-    setTimeout(function () { $('gwz-name').focus(); }, 0);
+    window.GCFocus.later(function () { return $('gwz-name'); }, { within: overlay });
   }
 
   function close() {

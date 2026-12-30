@@ -673,7 +673,7 @@ describe('gateways.js: "Neu prüfen" shows its result and the newer version', ()
     const layout = read('templates/aurora/layout.njk');
     for (const k of ['gateways.recheck_ok', 'gateways.recheck_unreachable', 'gateways.recheck_failed']) {
       assert.ok(de[k] && en[k] && de[k] !== en[k], k);
-      assert.ok(layout.includes(`'${k}': {{ t('${k}') | dump | safe }}`), k);
+      assert.ok(layout.includes(`'${k}': {{ t('${k}') | json }}`), k);
     }
   });
 });

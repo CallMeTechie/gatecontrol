@@ -56,18 +56,18 @@ module.exports = (ctx) => {
           await p.waitForSelector('#rterm-pill.rdp-pill--connected');
           await p.click('#rterm-btn-files');
           await toDenied(p);
-          await ctx.shot(p, '53-admin-denied-' + theme, false);
+          await ctx.shot(p, '54-admin-denied-' + theme, false);
           await p.getByRole('button', { name: 'Als Administrator öffnen' }).click();
           await dlg(p).waitFor();
           const field = await dlg(p).getByLabel('sudo-Passwort').getAttribute('type');
-          await ctx.shot(p, '53-admin-password-' + theme, false);
+          await ctx.shot(p, '54-admin-password-' + theme, false);
           await type(p, 'falsch');
           await p.getByText('Noch 1 Versuch. Ist es wieder falsch, kann der Server dein Konto').waitFor();
           const empty = await dlg(p).getByLabel('sudo-Passwort').inputValue();
           await type(p, PW);
           await strip(p).waitFor();
           await row(p, 'kontakt.html').waitFor();
-          await ctx.shot(p, '53-admin-' + theme, false);
+          await ctx.shot(p, '54-admin-' + theme, false);
           const foot = await p.textContent('.rf-foot');
           const head = await p.textContent('.rf-row.is-head');
           step(`files as administrator (${theme}): password hidden, one wrong try said, then the strip, the owners and the account`,
@@ -77,7 +77,7 @@ module.exports = (ctx) => {
           await p.locator('input[type=file]').first().setInputFiles({ name: 'neu.txt', mimeType: 'text/plain', buffer: Buffer.from('neu') });
           await dlg(p).getByText('Wem soll die Datei gehören?').waitFor();
           const picked = await dlg(p).locator('label', { has: p.locator('input:checked') }).textContent();
-          await ctx.shot(p, '53-admin-owner-' + theme, false);
+          await ctx.shot(p, '54-admin-owner-' + theme, false);
           await dlg(p).getByRole('button', { name: 'Hochladen' }).click();
           await row(p, 'neu.txt').waitFor();
           step(`files as administrator (${theme}): an upload asks whose it is, the folder's owner first`,
@@ -119,10 +119,10 @@ module.exports = (ctx) => {
           await m.getByRole('button', { name: 'Als Administrator öffnen' }).click();
           await type(m, 'falsch');
           await m.getByText('Noch 1 Versuch').waitFor();
-          await ctx.shot(m, '53-admin-phone-password-' + theme, false);
+          await ctx.shot(m, '54-admin-phone-password-' + theme, false);
           await type(m, PW);
           await row(m, 'kontakt.html').waitFor();
-          await ctx.shot(m, '53-admin-phone-' + theme, false);
+          await ctx.shot(m, '54-admin-phone-' + theme, false);
           const y = await strip(m).boundingBox();
           const b = await strip(m).getByRole('button').boundingBox();
           step(`files as administrator on a phone (${theme}): strip in one line, button large enough, nothing sideways`, y.height < 64 && b.height >= 44 && await wide(m) <= 0 && /^Als Administrator \(root\)$/.test(await strip(m).locator('.rf-slim').innerText()), JSON.stringify([y, b]));
@@ -152,7 +152,7 @@ module.exports = (ctx) => {
           say = () => 'no_trash';
           await del();
           await dlg(m).getByText('gehört einem normalen Konto').waitFor();
-          await ctx.shot(m, '53-admin-phone-no-bin-' + theme, false);
+          await ctx.shot(m, '54-admin-phone-no-bin-' + theme, false);
           await dlg(m).getByRole('button', { name: 'Schließen' }).click();
           step(`files as administrator (${theme}): without a bin it says why and does not offer to delete for good`, asked.length === 1);
           asked.length = 0;
@@ -181,7 +181,7 @@ module.exports = (ctx) => {
         app.renew({ sudo: false });
         await l.reload();
         await toDenied(l);
-        await ctx.shot(l, '53-admin-not-allowed', false);
+        await ctx.shot(l, '54-admin-not-allowed', false);
         const none = !(await l.getByRole('button', { name: 'Als Administrator öffnen' }).count());
         await l.getByRole('button', { name: 'Zurück zu demo' }).click();
         await row(l, 'html').waitFor();

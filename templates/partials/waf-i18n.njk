@@ -61,4 +61,4 @@
   'waf.err.trusted_invalid', 'waf.err.settings_invalid', 'waf.err.autoban_invalid', 'waf.err.ban_ip_invalid',
   'waf.err.ban_trusted', 'waf.err.ban_duration', 'waf.err.ban_not_found', 'waf.err.token_forbidden'
 ] -%}
-<script type="application/json" id="waf-i18n" nonce="{{ cspNonce }}">{ {% for k in wafI18nKeys %}{{ k | dump | safe }}: {{ t(k) | dump | safe }}{% if not loop.last %}, {% endif %}{% endfor %} }</script>
+<script type="application/json" id="waf-i18n" nonce="{{ cspNonce }}">{ {% for k in wafI18nKeys %}{{ k | json }}: {{ t(k) | json }}{% if not loop.last %}, {% endif %}{% endfor %} }</script>

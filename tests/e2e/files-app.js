@@ -17,6 +17,7 @@ const openers = require('../../src/services/remote/files/open');
 const real = require('../helpers/sftpServer');
 const { Workspace } = require('../../src/services/remote/files/workspace');
 const { handlers } = require('../../src/routes/remoteFiles');
+const { remoteFilesLimiter } = require('../../src/middleware/rateLimit');
 
 const ROOT = path.join(__dirname, '..', '..');
 const CSRF = 'e2e-csrf';
@@ -47,13 +48,13 @@ async function start({ admin = null } = {}) {
   const env = new nunjucks.Environment(new nunjucks.FileSystemLoader(path.join(ROOT, 'templates')), { autoescape: true });
   require('../../src/utils/scriptJson').addTo(env);
   const app = express();
+  app.use(remoteFilesLimiter); // the one of the app
   app.use((req, res, next) => {
     res.set('Content-Security-Policy', `default-src 'self'; style-src-elem 'self' 'nonce-${NONCE}'; style-src-attr 'unsafe-inline'; font-src 'self'; script-src 'self' 'nonce-${NONCE}'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'self'`);
-    if (req.method !== 'GET' && req.path.startsWith('/x/') && req.headers['x-csrf-token'] !== CSRF) { res.status(403).json({ ok: false, error: 'csrf' }); return; }
     next();
   });
   app.use(express.json());
-  const h = handlers(() => area);
+  const h = handlers({ workspaceOf: () => area, personOf: () => 1, csrf: (req, res, next) => { if (req.headers['x-csrf-token'] !== CSRF) res.status(403).json({ ok: false, error: 'csrf' }); else next(); } });
   app.post('/x/files/do', h.act);
   app.put('/x/files/upload/:id', h.part);
   app.get('/x/files/download/:key', h.download);

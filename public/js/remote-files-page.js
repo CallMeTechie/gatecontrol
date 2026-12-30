@@ -5,7 +5,7 @@
   var read = function (id) { return JSON.parse(document.getElementById(id).textContent); };
   var cfg = read('rf-cfg');
   // the address comes from the server; anything but a path of this site is a mistake
-  if (typeof cfg.base !== 'string' || !/^\/[A-Za-z0-9_/-]+$/.test(cfg.base)) return;
+  if (typeof cfg.base !== 'string' || !/^\/(?!\/)[A-Za-z0-9_/-]+$/.test(cfg.base)) return;
   cfg.texts = read('rf-i18n');
   var page = document.getElementById('rf-main');
   if (page) { cfg.page = true; window.GCFiles.mount(page, cfg); return; }

@@ -163,7 +163,7 @@
 </div>
 
 <script type="application/json" id="dir-i18n" data-prefixes="dir. error.directory. common." nonce="{{ cspNonce }}">{{ directoryI18n | default('{}') | safe }}</script>
-<script type="application/json" id="dir-ctx" nonce="{{ cspNonce }}">{"lang": {{ language | dump | safe }}}</script>
+<script type="application/json" id="dir-ctx" nonce="{{ cspNonce }}">{"lang": {{ language | json }}}</script>
 {% endblock %}
 
 {% block scripts %}

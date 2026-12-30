@@ -259,7 +259,7 @@
     ov._dirtyForce = false;
     ov._snap = snapshot(ov);
     const first = ov.querySelector('[data-autofocus]:not([disabled])') || ov.querySelector('.modal input:not([disabled]):not([type=hidden]):not([readonly]), .modal select:not([disabled]), .modal button:not([disabled]):not(.modal-close)');
-    setTimeout(() => { try { (first || ov.querySelector('.modal-close')).focus(); } catch (_) { /* gone */ } }, 30);
+    window.GCFocus.later(first || ov.querySelector('.modal-close'), { within: ov, ms: 30 });
     return ov;
   }
   function closeDlg(id) {

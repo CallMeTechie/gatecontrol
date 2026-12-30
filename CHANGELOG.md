@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.372.5] — 2026-12-30
+
+### Fixes
+- Zeiger springt in Dialogen nicht mehr aus dem Feld, in dem schon jemand tippt (#707)
+
+---
+
 ## [1.372.4] — 2026-12-30
 
 ### Fixes

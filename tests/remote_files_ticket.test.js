@@ -242,6 +242,33 @@ describe('files behind a ticket', { skip: real.skip }, () => {
     });
   }
 
+  it('the duties of a caller, in the whole app: person and login, CSRF, a limit per address', async () => {
+    const [a, b] = [await person('pflicht1'), await person('pflicht2')];
+    fs.writeFileSync(path.join(home, 'pflicht.txt'), 'geheim');
+    const x = await area(a, { mode: 'control' });
+    const y = await area(b, { mode: 'control' }); // b has a token of its own
+    const { download } = await x.act({ op: 'download', dir: id(home), id: id('pflicht.txt') });
+    const { upload } = await x.act({ op: 'upload', dir: id(home), name: 'neu.txt', size: 1 });
+    // somebody else, with a login and a CSRF token of their own; and nobody
+    const send = (web, csrfToken) => [
+      web.post(x.cfg.base + '/do').set('X-CSRF-Token', csrfToken).send({ op: 'list', dir: id(home) }),
+      web.put(`${x.cfg.base}/upload/${upload}?at=0`).set('X-CSRF-Token', csrfToken).set('Content-Type', 'application/octet-stream').send(Buffer.from('b')),
+      web.get(`${x.cfg.base}/download/${download}`),
+    ];
+    for (const r of await Promise.all(send(b.web, y.cfg.csrf))) { assert.equal(r.status, 410); assert.doesNotMatch(r.text, /geheim|pflicht/); }
+    for (const r of await Promise.all(send(supertest.agent(server), y.cfg.csrf))) assert.ok(r.status >= 400, String(r.status));
+    // the person, but from another site
+    for (const r of (await Promise.all(send(a.web, 'falsch'))).slice(0, 2)) assert.equal(r.status, 403);
+    // the person: it works, and every way is limited
+    const ok = await Promise.all([
+      a.web.post(x.cfg.base + '/do').set('X-CSRF-Token', x.cfg.csrf).send({ op: 'list', dir: id(home) }),
+      a.web.put(`${x.cfg.base}/upload/${upload}?at=0`).set('X-CSRF-Token', x.cfg.csrf).set('Content-Type', 'application/octet-stream').send(Buffer.from('a')),
+    ]);
+    for (const r of ok) { assert.equal(r.status, 200, r.text); assert.equal(r.headers['ratelimit-limit'], '6000'); }
+    assert.equal((await a.web.get(`${x.cfg.base}/download/nichts`)).headers['ratelimit-limit'], '6000');
+    fs.unlinkSync(path.join(home, 'pflicht.txt'));
+  });
+
   it('only the files end, a terminal ticket beside them stays', async () => {
     const p = await person('partly');
     const t = (await call('session', { user: p.id, protocol: 'ssh', engine: 'term', files: { mode: 'control' }, target: { id: 'srv', host: '10.8.0.250', port: 22 }, credential: cred })).result;
