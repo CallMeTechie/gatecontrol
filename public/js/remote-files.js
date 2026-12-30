@@ -52,6 +52,7 @@
     var S = { dir: null, home: null, write: false, crumbs: [], entries: [], picked: {}, by: 'name', desc: false, hidden: false, bin: false, items: [], load: 0, over: false, last: null };
     var jobs = []; // uploads: { name, size, sent, state: wait | run | done | failed | stopped, … }
     var working = false;
+    var tidy = null;
     var always = null; // „für alle“ of the conflict dialog, for the uploads that are waiting now
 
     // ─── requests ───
@@ -132,12 +133,12 @@
     }
 
     /** A dialog → Promise of the value of the action (null: cancelled). actions: [{ text, cls, value | get(), ok(), bind(button), enter }] */
-    function ask(title, body, actions, first) {
+    function ask(title, body, actions, first, noCancel) {
       return new Promise(function (done) {
         var d = el('dialog', { class: 'rf-dlg', 'aria-label': title });
         var out = null;
         var go = null;
-        var bar = el('div', { class: 'rf-acts' }, [{ text: T(actions.length ? 'cancel' : 'close'), value: null }].concat(actions).map(function (a) {
+        var bar = el('div', { class: 'rf-acts' }, (noCancel ? [] : [{ text: T(actions.length ? 'cancel' : 'close'), value: null }]).concat(actions).map(function (a) {
           var b = el('button', { class: 'rf-btn' + (a.cls ? ' ' + a.cls : ''), text: a.text, on: { click: function () { if (a.ok && !a.ok()) return; out = a.get ? a.get() : a.value; d.close(); } } });
           if (a.bind) a.bind(b);
           if (a.enter) go = b;
@@ -306,9 +307,10 @@
         tools.appendChild(el('button', { class: 'rf-btn is-pri', on: { click: function () { pickFiles.click(); } } }, [icon('up', 15), T('upload')]));
         tools.appendChild(el('button', { class: 'rf-btn', on: { click: newFolder } }, [icon('plus', 15), T('new_folder')]));
       } else tools.appendChild(el('span', { class: 'rf-note', text: T('read_only') }));
-      drawList(shown());
+      var list = shown();
+      drawList(list);
       main.scrollTop = top;
-      foot.appendChild(el('span', { text: S.more ? T('too_many', { n: S.entries.length.toLocaleString(o.lang) }) : N('entries', S.entries.length) }));
+      foot.appendChild(el('span', { text: S.more ? T('too_many', { n: S.entries.length.toLocaleString(o.lang) }) : N('entries', list.length) }));
       if (S.free != null) foot.appendChild(el('span', { text: T('free', { size: K.size(S.free, o.lang) }) }));
     }
     function drawFault() {
@@ -416,7 +418,7 @@
         var left = jobs.some(function (x) { return x.state === 'wait'; });
         var pick = function (v) { return function () { if (all.checked) always = v; return v; }; };
         return ask(T('taken_title', { name: j.file.name }), [el('p', { text: T('taken_text') }), left ? el('label', { class: 'rf-check' }, [all, T('taken_all')]) : null],
-          [{ text: T('taken_skip'), get: pick('skip') }, { text: T('taken_replace'), get: pick('replace') }, { text: T('taken_both'), cls: 'is-pri', get: pick('both') }]).then(function (v) { return v && v !== 'skip' ? begun(j, dir, v) : null; });
+          [{ text: T('taken_skip'), get: pick('skip') }, { text: T('taken_replace'), get: pick('replace') }, { text: T('taken_both'), cls: 'is-pri', get: pick('both') }], null, true).then(function (v) { return v && v !== 'skip' ? begun(j, dir, v) : null; });
       });
     }
     function sendPart(j, u, at) {
@@ -480,6 +482,9 @@
         var good = jobs.filter(function (x) { return x.state === 'done'; }).length;
         if (jobs.length) live.textContent = N('up_ready', good) + (bad ? ' ' + N('up_bad', bad) : '');
         if (good && !S.bin && !S.over) reload();
+        // all went well: the list of uploads goes by itself
+        clearTimeout(tidy);
+        if (jobs.length && !bad) tidy = setTimeout(function () { if (!busy() && !ups.contains(document.activeElement)) { jobs = []; drawUps(); } }, 8000);
         return;
       }
       working = true;

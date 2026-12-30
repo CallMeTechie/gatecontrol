@@ -2,7 +2,7 @@
 
 Dateibereich zu den SSH-Geräten von „Fernzugriff“ und zu den Gateways mit Fernwartung: ansehen, hoch- und
 herunterladen, neuer Ordner, umbenennen, Papierkorb. Dieses Dokument hält fest, was gelten muss, und wächst mit den
-Teilen. **Stand: SFTP-Client und Öffnen des Kanals, noch ohne Aufrufer.** Für niemanden sichtbar oder erreichbar.
+Teilen. **Stand: alles bis zur Seite, aber noch nicht eingehängt.** Für niemanden sichtbar oder erreichbar.
 
 ## Bausteine
 
@@ -11,8 +11,14 @@ Teilen. **Stand: SFTP-Client und Öffnen des Kanals, noch ohne Aufrufer.** Für 
 | `src/services/remote/files/sftp.js` | SFTP Version 3 auf einem beliebigen Kanal | da |
 | `src/services/remote/files/open.js` | Öffnen des Kanals: Subsystem `sftp`, als Administrator über `sudo` | da |
 | `src/services/remote/files/tries.js` | Versuche mit dem sudo-Passwort begrenzen | da |
-| Dateivorgänge, Papierkorb, Übertragung in Stücken | | folgt |
-| Ticketart `files`, Webseite, Protokoll | nach dem Umbau von `sessions.js` („Zugang entzogen beendet Sitzungen“) | folgt |
+| `src/services/remote/files/paths.js`, `folder.js` | Pfade und Namen prüfen, Ordner lesen, anlegen, umbenennen | da |
+| `src/services/remote/files/trash.js` | Papierkorb, endgültig löschen | da |
+| `src/services/remote/files/transfer.js` | Hochladen in Stücken, Herunterladen | da |
+| `src/services/remote/files/cwd.js` | Ordner, in dem die Person gerade arbeitet (tmux) | da |
+| `src/services/remote/files/workspace.js` | ein offener Dateibereich: Verbindung, Vorgänge, Protokoll, `close(grund)` | da |
+| `src/routes/remoteFiles.js` | Anfragen der Seite, noch ohne Adresse | da |
+| `public/js/remote-files*.js`, `remote-files.njk`, `partials/remote-files-texts.njk` | die Seite, allein und neben dem Terminal | da |
+| Ticketart `files`, Adresse, Protokoll | nach dem Umbau von `sessions.js` („Zugang entzogen beendet Sitzungen“) | folgt |
 | Recht, Hauptschalter, Knöpfe | Plugin „Fernzugriff“ | folgt |
 | Gateways | Kern-Weg `gatewaySsh/access.js` | folgt |
 
@@ -122,6 +128,31 @@ Konto. Der Aufrufer nimmt mit `take()` einen Versuch, meldet `right()` oder gibt
 **Grenze:** Wer das Konto auf dem Gerät schon beherrscht, kann dort ein falsches `sudo` unterschieben und das Passwort
 mitlesen. Das gilt im Terminal genauso.
 
+## Papierkorb (`trash.js`)
+
+Auf dem Gerät, in der Form von freedesktop.org: `~/.local/share/Trash`, auf anderen Dateisystemen `.Trash-<uid>` an
+deren Wurzel. Löschen ist ein Umbenennen, Besitzer und Rechte bleiben. Geht das nicht (`no_trash`), fragt die Seite, ob
+endgültig gelöscht werden soll.
+
+- Ein Papierkorb wird nur benutzt, wenn er wirklich dem Konto gehört und für alle anderen geschlossen ist. Sonst könnte
+  jemand `/tmp/.Trash-0` vorbereiten und root eine Datei an einen Ort seiner Wahl „zurückholen“ lassen.
+- Als root wird endgültig nur über den Papierkorb gelöscht. Jeder Ordner darin wird erst übernommen (root, 0700), dann
+  betreten. Ein neuer Ordner für jemand anderen entsteht im Papierkorb und wird fertig an seinen Platz geschoben.
+- Nach 30 Tagen verschwinden nur Einträge, die GateControl selbst hineingelegt hat, und nur beim Öffnen von „Dateien“.
+- `/` geht nie. Systemordner (`paths.js SYSTEM`) nur einzeln und mit eingetipptem Namen.
+
+## Übertragung (`transfer.js`, `workspace.js`)
+
+- Hochladen in Stücken von 8 MiB, der Reihe nach, in eine eigene Datei `.gc-<id>.part` (0600) neben dem Ziel. Erst wenn
+  jedes Byte da ist, bekommt sie Rechte und Namen. Ein abgerissenes Stück wird ganz wiederholt, auch auf einer neuen
+  Verbindung. Reste verschwinden nach einem Tag, wenn der Ordner geöffnet wird.
+- Ein vorhandener Name wird nie still überschrieben: fragen, „Name (2)“ oder ersetzen (die alte Datei in den Papierkorb).
+- Herunterladen immer als Anhang unbekannten Typs in einer Sandbox, nie als Seite. Endet die Datei zu früh, wird die
+  Verbindung zerstört, damit der Browser sie nicht für vollständig hält.
+- Grenzen: 10 GiB je Datei, 2 Übertragungen zugleich je Person, 50 begonnene Uploads, 1000 Einträge je Anfrage.
+- Namen zeigt `show()`: Steuerzeichen und Zeichen, die die Schreibrichtung drehen, werden zu „�“. Die Seite setzt Namen
+  nur als Text. Geöffnet wird über die rohen Bytes (base64url).
+
 ## Tests
 
 `tests/remote_files_sftp.test.js` spricht mit dem echten `sftp-server` von OpenSSH, einmal direkt und einmal durch eine
@@ -130,3 +161,8 @@ lokal wird ohne ihn übersprungen; `GC_TEST_SFTP_SERVER` nennt einen anderen Pfa
 
 `tests/remote_files_open.test.js` prüft das Öffnen mit einem Skript, das sudo spielt. `tests/remote_files_sudo_live.test.js`
 nimmt das echte sudo mit eigenen Testkonten (`GC_TEST_SUDO=required`, nur als root, eigener CI-Schritt).
+
+`tests/remote_files_ops.test.js` und `remote_files_page.test.js` arbeiten in einem Temp-Ordner,
+`tests/e2e/scenarios/49-ssh-files.js` bedient die Seite im Browser. **Kein Test schickt eine Lösch- oder
+Umbenenn-Anfrage für einen echten Systemordner:** Der `sftp-server` läuft mit den Rechten dessen, der die Tests startet.
+Dafür gibt es ein Gerät, das nur im Speicher existiert (`tests/helpers/fakeDevice.js`).

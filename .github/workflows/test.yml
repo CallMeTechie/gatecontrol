@@ -335,11 +335,22 @@ jobs:
           done
           echo "app did not come up:"; cat /tmp/gc-e2e-app.log; exit 1
 
+      # scenario sshfiles: the real sftp-server of OpenSSH (only the program, no
+      # SSH server is started)
+      - name: sftp-server for the file area
+        run: |
+          for try in 1 2 3; do
+            if apt-get update -q -o APT::Update::Error-Mode=any -o Acquire::Retries=3 \
+              && apt-get install -y -q --no-install-recommends -o Acquire::Retries=3 openssh-sftp-server; then break; fi
+            if [ "$try" = 3 ]; then echo "package mirror not reachable"; exit 1; fi
+            sleep 30
+          done
+
       # Pflichtsatz bei push/PR, bei workflow_dispatch der gewählte Satz.
       - name: Browser scenarios
         env:
           NODE_PATH: /tmp/pw/node_modules
-        run: node tests/e2e/run.js ${{ github.event_name == 'workflow_dispatch' && inputs.browser_scenarios || 'login zones security passkey dashboard settings users portal portalplaces portalstart pluginviewport plugindialog notifications support storage storagegone logs securitysettings virenscan gatewaywizard gatewayedge gatewaynet gatewayhome gatewaypools gatewayprint gatewayradio gatewayradiodiag gatewayai gatewaycameras gatewaylocations gatewaydhcp gatewaydhcpha gatewayhouse gatewayhouselb gatewayssh terminalcopy gatewaydocs pluginhandbook pluginupdates peers vpnnames vpncert routetargets plugintargets assistant assistantplans assistantwatch assistantsetup assistantpublish assistantphone childnotice' }}
+        run: node tests/e2e/run.js ${{ github.event_name == 'workflow_dispatch' && inputs.browser_scenarios || 'login zones security passkey dashboard settings users portal portalplaces portalstart pluginviewport plugindialog notifications support storage storagegone logs securitysettings virenscan gatewaywizard gatewayedge gatewaynet gatewayhome gatewaypools gatewayprint gatewayradio gatewayradiodiag gatewayai gatewaycameras gatewaylocations gatewaydhcp gatewaydhcpha gatewayhouse gatewayhouselb gatewayssh terminalcopy sshfiles gatewaydocs pluginhandbook pluginupdates peers vpnnames vpncert routetargets plugintargets assistant assistantplans assistantwatch assistantsetup assistantpublish assistantphone childnotice' }}
 
       - name: App log
         if: failure()

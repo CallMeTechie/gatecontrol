@@ -372,6 +372,11 @@ Terminal-Seite mit ihrer CSP und spricht `gc-term.v1`; `term-fullscreen.js` ist 
 Vollbildprogramm, das die Maus auswertet und ständig neu zeichnet – in einem Pseudoterminal
 (`script`) und, wo tmux installiert ist, auch darin.
 
+`49-ssh-files.js` (`sshfiles`) braucht ebenfalls keine App: `files-app.js` liefert die echten Seiten (Dateien allein und
+neben dem Terminal) mit den echten Anfragen, einer ssh2-Verbindung und dem `sftp-server` von OpenSSH in einem
+Temp-Ordner. Was ein Systemordner, ein fehlender Papierkorb oder ein gesperrter Ordner antwortet, gibt das Szenario
+selbst (`page.route`): Kein Test schickt eine Löschanfrage für einen echten Systemordner ab.
+
 ## Was hier absichtlich nicht geprüft wird
 
 * **Beschriftungen.** Texte ändern sich (Strang W1 der Welle 2 arbeitet
