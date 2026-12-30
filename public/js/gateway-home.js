@@ -486,7 +486,7 @@
       err,
       h('div', { class: 'gwe-actions' }, [cancel, ok]),
     ]);
-    setTimeout(() => { const f = days.querySelector('input'); if (f) f.focus(); }, 0);
+    window.GCFocus.later(() => days.querySelector('input'), { within: box });
     return box;
   }
 

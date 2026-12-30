@@ -369,6 +369,8 @@ einfacher Aufruf (`phone`, `connected` in `app-setup.js`), eine echte App läuft
 
 `52-new-device.js` (`newdevice`) gegen dieselbe App: Mitteilungen im Portal, wenn ein Gerät auf den Namen einer Person dazukommt.
 
+`53-cursor.js` (`cursor`): der Zeiger springt in Dialogen nicht aus dem Feld, in dem schon jemand tippt, auch nicht auf einem langsamen Rechner.
+
 `48-terminal-copy.js` (`terminalcopy`) braucht keine App: `term-app.js` liefert die echte
 Terminal-Seite mit ihrer CSP und spricht `gc-term.v1`; `term-fullscreen.js` ist ein
 Vollbildprogramm, das die Maus auswertet und ständig neu zeichnet – in einem Pseudoterminal
@@ -378,7 +380,7 @@ Vollbildprogramm, das die Maus auswertet und ständig neu zeichnet – in einem 
 neben dem Terminal) mit den echten Anfragen, einer ssh2-Verbindung und dem `sftp-server` von OpenSSH in einem
 Temp-Ordner. Was ein Systemordner, ein fehlender Papierkorb oder ein gesperrter Ordner antwortet, gibt das Szenario
 selbst (`page.route`): Kein Test schickt eine Löschanfrage für einen echten Systemordner ab.
-`53-ssh-files-admin.js` (`sshfilesadmin`) nimmt dieselbe App mit einem Skript, das sudo spielt. Es gibt keine anderen Rechte.
+`54-ssh-files-admin.js` (`sshfilesadmin`) nimmt dieselbe App mit einem Skript, das sudo spielt. Es gibt keine anderen Rechte.
 
 ## Was hier absichtlich nicht geprüft wird
 

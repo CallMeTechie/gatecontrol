@@ -276,7 +276,7 @@ lokal wird ohne ihn übersprungen; `GC_TEST_SFTP_SERVER` nennt einen anderen Pfa
 `tests/remote_files_open.test.js` prüft das Öffnen mit einem Skript, das sudo spielt. `tests/remote_files_sudo_live.test.js`
 nimmt beide echten sudo mit eigenen Testkonten (`GC_TEST_SUDO=classic,rs`, nur als root, eigener CI-Schritt; fehlt eines von beiden, ist er rot).
 
-`tests/remote_files_admin.test.js` und `tests/e2e/scenarios/53-ssh-files-admin.js` nehmen das gespielte sudo
+`tests/remote_files_admin.test.js` und `tests/e2e/scenarios/54-ssh-files-admin.js` nehmen das gespielte sudo
 (`tests/helpers/fakeSudo.js`). Dass Dateien wirklich den Besitzer wechseln, prüft der CI-Schritt, der als root läuft.
 
 `tests/remote_files_ops.test.js` und `remote_files_page.test.js` arbeiten in einem Temp-Ordner,
