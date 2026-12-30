@@ -48,7 +48,8 @@ noch nicht antreiben.
 - **Öffnen:** mit dem Knopf in der Kopfzeile oder am Griff am rechten Rand. Am
   PC rückt die Seite zur Seite. Ist das Fenster schmaler, klappt das Menü links
   auf seine Symbole zusammen. In kleinen Fenstern liegt der Assistent über der
-  Seite, am Handy füllt er den Bildschirm.
+  Seite, am Handy füllt er den Bildschirm. Dort findest du ihn auch unter
+  **„Mehr“ → „KI-Assistent“**.
 - **Einfahren:** mit dem Pfeil oben rechts. Am linken Rand der Leiste ziehst du
   sie breiter oder schmaler.
 - **Fragen:** Schreib deine Frage und drücke die Eingabetaste. Eine neue Zeile
@@ -543,6 +544,12 @@ nimm eine Domain, die zum dortigen Gateway gehört.
 Die Webadresse ist angelegt und geschützt. Starte das Programm auf dem Server.
 Läuft es nur für den Server selbst, stelle in seinen Einstellungen ein, dass es
 auch im Heimnetz antwortet. Klicke dann auf **„Erneut prüfen“**.
+
+#### „Das Gateway … ist gerade nicht erreichbar“
+
+GateControl konnte deshalb nicht prüfen, ob der Server antwortet. Sieh nach, ob
+das Gateway Strom und Internet hat. Ist es wieder da, klicke auf **„Erneut
+prüfen“**. Rückgängig machen geht auch ohne Gateway.
 
 #### „… zeigt noch nicht auf GateControl“
 

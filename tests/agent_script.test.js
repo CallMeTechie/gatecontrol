@@ -164,6 +164,21 @@ describe('the script', () => {
     }
   });
 
+  it('the access was locked while it ran: it says so and gives no advice that cannot work', () => {
+    const says = (answer) => run([], { text: agentScript.script().body.replace('\nmain "$@"\n', () => `
+tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+printf '%s\\n' '#!/bin/sh' 'echo "${answer}"; exit 1' >"$tmp/gatecontrol-agent"; chmod 755 "$tmp/gatecontrol-agent"; PATH=$tmp:$PATH
+sleep() { :; }
+ssh=yes user=kim tmux='' desktop='' open='' renewed='' lang=de
+share_all
+`) });
+    const locked = says('Unauthorized (401)');
+    assert.equal(locked.status, 1);
+    assert.match(locked.stderr, /Zugang dieses Rechners inzwischen gesperrt/);
+    assert.doesNotMatch(locked.stderr, /später/);
+    assert.match(says('timeout').stderr, /Versuche es später als root mit: gatecontrol-agent share ssh --as kim/);
+  });
+
   it('bash (sh of Fedora and Arch) reads it too', (t) => {
     if (spawnSync('bash', ['--version']).status !== 0) return t.skip('no bash');
     assert.match(run([], { shell: 'bash', code: 'x' }).stderr, /missing or incomplete/);

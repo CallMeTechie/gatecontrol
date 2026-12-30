@@ -47,7 +47,7 @@ const { buildRouteAuthProxy, buildAuthHandlerChain, buildBasicAuthHandler, build
 const { appUpstream } = require('./caddyAppUpstream');
 const { backendCaPath, mtlsCaPath } = require('./caddyPemFiles');
 const { getAclPeers, setAclPeers, aclRanges } = require('./caddyAcl');
-const { renderMaintenancePage } = require('./caddyMaintenance');
+const { renderMaintenancePage, unreachableErrorRoute } = require('./caddyMaintenance');
 const { renderAccessWindowPage } = require('./caddyAccessWindow');
 const { getOwnerId, ownerMarkerRoute, extractOwner, ownershipDecision, MARKER_HOST } = require('./caddyOwner');
 const { buildWafHandler, blockErrorRoutes } = require('./waf');
@@ -481,6 +481,7 @@ function buildCaddyConfig(injectedRoutes, options = {}) {
   const caddyRoutes = {};
   // WAF (docs/feature-waf.md): hosts whose route blocks → srv0 error page.
   const wafBlockHosts = [];
+  const gatewayHosts = []; // of the entries behind a gateway
   let wafInUse = false;
   // Own IPs with trusted_bypass (docs/feature-release-b.md §3): [] when off,
   // so every WAF handler stays byte-identical.
@@ -661,6 +662,7 @@ function buildCaddyConfig(injectedRoutes, options = {}) {
     // cannot spoof them into a gateway regardless of whether this route is
     // gateway-routed itself.
     if (reverseProxy.handler === 'reverse_proxy') {
+      if (route.target_kind === 'gateway' && route.domain) gatewayHosts.push(route.domain, ...aliasFqdnsOf(route));
       reverseProxy.headers = reverseProxy.headers || {};
       reverseProxy.headers.request = reverseProxy.headers.request || {};
       reverseProxy.headers.request.delete = [
@@ -1452,10 +1454,9 @@ function buildCaddyConfig(injectedRoutes, options = {}) {
     // into the unrotated container log. The events already reach waf_events
     // via the minimised audit log, so keep them out of the default log.
     if (wafInUse) caddyConfig.logging.logs.default.exclude.push('http.handlers.waf');
-    const wafErrorRoutes = blockErrorRoutes(wafBlockHosts);
-    if (wafErrorRoutes) {
-      caddyConfig.apps.http.servers.srv0.errors = { routes: wafErrorRoutes };
-    }
+    // … and an address behind a gateway that just fell silent gets a page too, not an empty one: until it is known to be offline Caddy still asks it
+    const errorRoutes = [...(blockErrorRoutes(wafBlockHosts) || []), unreachableErrorRoute(gatewayHosts)].filter(Boolean);
+    if (errorRoutes.length) caddyConfig.apps.http.servers.srv0.errors = { routes: errorRoutes };
     if (vpnSkipCertificates.length > 0) {
       caddyConfig.apps.http.servers.srv0.automatic_https.skip_certificates = vpnSkipCertificates;
     }

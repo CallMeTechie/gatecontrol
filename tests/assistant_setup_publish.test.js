@@ -193,6 +193,33 @@ describe('from the card to the internet and back', () => {
     assert.equal((await w.me.post(`${w.P}/${q.id}/recheck`).expect(200)).body.plan.steps[0].confirmed, true);
   });
 
+  it('the only gateway is offline: said in the plan and at the end, never „alles geprüft“; asked again it is found even before it reported back', async () => {
+    const was = w.gateways.probeGatewayTarget;
+    const net = { lan_ip: '192.0.2.2', lan_subnets: [{ cidr: '192.0.2.0/24', primary: true }] };
+    try {
+      for (const make of [makeOld, makeNew]) {
+        w.telemetry(net, 0);
+        w.gateways.probeGatewayTarget = async () => null;
+        const p = await make();
+        assert.ok(p.steps[0].warnings.some((x) => x.code === 'host_port_unknown'), JSON.stringify(p.steps[0].warnings));
+        const q = await go(p);
+        assert.deepEqual([q.state, q.steps[0].open, q.steps[0].confirmed, q.can.recheck], ['done', 'publish_gateway', false, true]);
+        assert.match(q.steps[0].result.text, /Das Gateway Zuhause ist nicht erreichbar/);
+        assert.doesNotMatch(JSON.stringify(q.result), /Starte das Programm|Alles erledigt und geprüft/);
+        assert.match(q.result.help.text, /ob das Gateway Strom und Internet hat/);
+        w.gateways.probeGatewayTarget = was;
+        assert.equal((await w.me.post(`${w.P}/${q.id}/recheck`).expect(200)).body.plan.steps[0].confirmed, true);
+      }
+    } finally { w.gateways.probeGatewayTarget = was; w.telemetry(net); }
+  });
+
+  it('one that is there and nothing answers behind it: said as well', async () => {
+    w.answers2 = false;
+    const p = await makeOld();
+    assert.ok(p.steps[0].warnings.some((x) => x.code === 'host_port_silent'));
+    assert.equal((await go(p)).steps[0].open, 'publish_port');
+  });
+
   it('the log keeps the address only masked, a notice neither', async () => {
     const q = await go(await makeNew({ email: 'geheim@example.com' }));
     await undo(q);

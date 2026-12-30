@@ -410,7 +410,8 @@ share_all() {
     fi
     step "Gebe SSH für $user frei" "Sharing SSH for $user"
     if [ -n "$tmux" ]; then share ssh --as "$user"; else share ssh --as "$user" --tmux=false; fi ||
-      die "Der Rechner ist angemeldet, aber SSH ist noch nicht freigegeben. Versuche es später als root mit: gatecontrol-agent share ssh --as $user" "The computer is signed in, but SSH is not shared yet. Try again later as root with: gatecontrol-agent share ssh --as $user"
+      { ! grep -q '401' "$tmp/out" || die 'GateControl hat den Zugang dieses Rechners inzwischen gesperrt. Lege ihn dort neu an und füge die neue Zeile ein.' 'GateControl has locked the access of this computer in the meantime. Add it there again and paste the new line.'
+      die "Der Rechner ist angemeldet, aber SSH ist noch nicht freigegeben. Versuche es später als root mit: gatecontrol-agent share ssh --as $user" "The computer is signed in, but SSH is not shared yet. Try again later as root with: gatecontrol-agent share ssh --as $user"; }
   fi
   if [ -n "$desktop" ]; then
     step 'Gebe den Desktop frei' 'Sharing the desktop'

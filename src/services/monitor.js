@@ -329,6 +329,7 @@ module.exports = {
   getSettings,
   checkRoute,
   checkRouteById,
+  checkTcp,
   runChecks,
   startMonitor,
   stopMonitor,

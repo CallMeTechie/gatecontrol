@@ -340,7 +340,7 @@
       const sub = [];
       const c = stats && stats.peers && (stats.peers.clients || stats.peers);
       if (c) sub.push([plural('dashboard.sum_ok_peers', c.online || 0), { n: c.online || 0 }]);
-      if (gws && Array.isArray(gws.gateways) && gws.gateways.length) sub.push(['dashboard.sum_ok_gateways', {}]);
+      if (gws && Array.isArray(gws.gateways) && gws.gateways.length && gws.gateways.every((g) => g.status !== 'offline' && g.state !== 'updating' && g.state !== 'restarting')) sub.push(['dashboard.sum_ok_gateways', {}]);
       if (stats && stats.routes && stats.routes.active > 0) sub.push(['dashboard.sum_ok_routes', {}]);
       return { title: ['dashboard.headline_ok', {}], sub };
     }

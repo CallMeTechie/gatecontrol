@@ -91,8 +91,30 @@ const gatewaySshLimiter = rateLimit({
   },
 });
 
+// The KI-Assistent has budgets of its own: open dashboards of the same address must not take away the way to stop or take
+// back what it does. The brakes (stop everything, stop, end, reject, take back) have one that nothing else uses.
+const ASSISTANT = /^\/api\/v1\/assistant(?:\/|$)/;
+const BRAKE = /^\/api\/v1\/assistant\/plans\/(?:stop-all|[^/]+\/(?:stop|finish|reject|undo|confirm))\/?$/;
+const pathOf = (req) => String(req.originalUrl || '').split('?')[0].toLowerCase();
+const isBrake = (req) => req.method === 'POST' && BRAKE.test(pathOf(req));
+// a signed-in person in the browser; API tokens stay with the general budget
+const ofAssistant = (req) => !req.tokenAuth && !!(req.session && req.session.userId) && ASSISTANT.test(pathOf(req));
+const assistantBudget = (o) => rateLimit({
+  standardHeaders: true,
+  legacyHeaders: false,
+  skipFailedRequests: true,
+  ...o,
+  handler: (req, res) => { res.status(429).json({ ok: false, code: 'rate_limit', error: req.t('error.rate_limit.api') }); },
+});
+const assistantLimiter = assistantBudget({
+  windowMs: 15 * 60 * 1000, max: () => config.auth.rateLimitApi * 10, keyGenerator: (req) => `assistant:${ownSession(req)}`, skip: (req) => !ofAssistant(req) || isBrake(req),
+});
+// against a runaway script only: no person clicks that often
+const assistantBrakeLimiter = assistantBudget({ windowMs: 60 * 1000, max: 240, keyGenerator: (req) => `assistant-brake:${ownSession(req)}`, skip: (req) => !ofAssistant(req) || !isBrake(req) });
+
 const apiLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
+  skip: ofAssistant,
   max: (req) => (req.session && req.session.userId)
     ? config.auth.rateLimitApi * 10
     : config.auth.rateLimitApi,
@@ -549,7 +571,7 @@ const sessionLocalsLimiter = rateLimit({
   },
 });
 
-module.exports = { agentScriptLimiter, sessionLocalsLimiter, pluginApiLimiter, pluginPageLimiter, pluginCatalogLimiter, pluginCatalogRefreshLimiter, loginLimiter, twoFactorSetupLimiter, passkeyLoginLimiter, passkeyManageLimiter, confirmLimiter, gatewaySshLimiter, apiLimiter, routeAuthLoginLimiter, routeAuthCodeLimiter, uploadLimiter, hostnameReportLimiter, gatewayApiLimiter, gatewayCacheLimiter, gatewayBulkLimiter, gatewayBudget, gatewayAuthLimiter, gatewayPairLimiter, clientEnrollLimiter, shareRedeemLimiter,
+module.exports = { agentScriptLimiter, sessionLocalsLimiter, pluginApiLimiter, pluginPageLimiter, pluginCatalogLimiter, pluginCatalogRefreshLimiter, loginLimiter, twoFactorSetupLimiter, passkeyLoginLimiter, passkeyManageLimiter, confirmLimiter, gatewaySshLimiter, apiLimiter, assistantLimiter, assistantBrakeLimiter, routeAuthLoginLimiter, routeAuthCodeLimiter, uploadLimiter, hostnameReportLimiter, gatewayApiLimiter, gatewayCacheLimiter, gatewayBulkLimiter, gatewayBudget, gatewayAuthLimiter, gatewayPairLimiter, clientEnrollLimiter, shareRedeemLimiter,
   eventStreamLimiter, portalApiLimiter, portalPageLimiter, portalPinLimiter, portalLinkLimiter, portalPinSetLimiter, homeNetworkLimiter, serviceOpenLimiter, routeAppRedeemLimiter,
   pushStreamLimiter, pushTestLimiter, notifySendLimiter, integrationAuthLimiter, integrationLimiter };
 

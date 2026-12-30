@@ -353,6 +353,34 @@ describe('what is refused before anything is made', () => {
     assert.deepEqual(await codes(), ['host_own_unknown'], 'in a container with a network of its own');
   });
 
+  it('the name of the portal inside the VPN is in no public DNS: that is no reason to warn', async () => {
+    const asked = [];
+    w.domains.resolveHost = async (h) => { asked.push(h); if (h.startsWith('home.')) throw new Error('resolver_unreachable'); return { v4: [], v6: [] }; };
+    const { plan: p } = await make();
+    assert.deepEqual(p.steps[0].warnings.map((x) => x.code), []);
+    assert.ok(asked.length > 0 && !asked.some((h) => h.startsWith('home.')), asked.join());
+  });
+
+  it('the gateway cannot be asked: its fault, not the one of the server', async () => {
+    const was = w.gateways.probeGatewayTarget;
+    w.gateways.probeGatewayTarget = async () => null;
+    try {
+      const { plan: p } = await make();
+      const q = await approve(p);
+      assert.deepEqual([q.state, q.steps[0].open, q.can.recheck], ['done', 'host_gateway', true]);
+      assert.match(q.steps[0].result.text, /Das Gateway Zuhause ist gerade nicht erreichbar/);
+      assert.doesNotMatch(JSON.stringify(q.result), /Programm/);
+    } finally { w.gateways.probeGatewayTarget = was; }
+  });
+
+  it('more steps than today still allows: said before „Bist du es?“', async () => {
+    const { plan: p } = await make();
+    const runner = require('../src/services/assistant/plans/runner');
+    const real = runner.usedToday;
+    runner.usedToday = () => 1000;
+    try { assert.equal((await w.me.post(`${w.P}/${p.id}/confirm`, { digest: p.digest, for: 'approve', upTo: 1 }).expect(429)).body.code, 'daily_limit'); } finally { runner.usedToday = real; }
+  });
+
   it('switched off or stopped: the card says why, open plans end', async () => {
     const { run, plan: p } = await make();
     await w.me.post(`${w.P}/stop-all`).expect(200);

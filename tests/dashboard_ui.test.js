@@ -190,6 +190,8 @@ describe('health tiles and headline', () => {
     const ok = UI.headline({ problems: [] }, stats, { gateways: [{}] });
     assert.deepEqual(ok.title, ['dashboard.headline_ok', {}]);
     assert.deepEqual(ok.sub.map((s) => s[0]), ['dashboard.sum_ok_peers_other', 'dashboard.sum_ok_gateways', 'dashboard.sum_ok_routes']);
+    // one that restarts is no problem yet, but not online either
+    for (const g of [{ state: 'restarting' }, { state: 'updating' }, { status: 'offline' }]) assert.ok(!UI.headline({ problems: [] }, stats, { gateways: [{}, g] }).sub.some(([k]) => k === 'dashboard.sum_ok_gateways'));
     const bad = UI.headline({ problems: [{ kind: 'gateway_offline' }, { kind: 'entry_down' }, { kind: 'tls_expiring' }, { kind: 'tls_failed' }, { kind: 'tls_paused' }] }, stats, null);
     assert.deepEqual(bad.title, ['dashboard.headline_problems_other', { n: 5 }]);
     assert.deepEqual(bad.sub, [
