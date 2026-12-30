@@ -414,6 +414,25 @@ describe('gateways for the plugin', () => {
     await api('put', '/gateway-ssh').send({ share: false }).expect(200);
   });
 
+  it('list: a gateway that cannot be read fails the whole list, it never just goes missing; a deleted one does', async () => {
+    const gateways = require('../src/services/gateways');
+    const g2 = await gateways.createGateway({ name: 'gw-unlesbar', platform: 'rpi' });
+    await api('put', `/gateways/${g2.peer.id}/ssh`).send({ enabled: true }).expect(200);
+    const names = async () => (await rcall('gatewaySsh.list')).result.gateways.map((g) => g.name).sort();
+    assert.deepEqual(await names(), ['gw-keller', 'gw-unlesbar']);
+    const view = gwSvc.view;
+    const failing = (error) => { gwSvc.view = (id) => { if (id === g2.peer.id) throw error; return view(id); }; };
+    try {
+      failing(new Error('SQLITE_IOERR: disk I/O error'));
+      const r = await rcall('gatewaySsh.list');
+      assert.deepEqual([r.ok, r.code], [false, 'ERR_REMOTE_FAILED'], JSON.stringify(r));
+      failing(Object.assign(new Error('gateway not found'), { code: 'not_found' }));
+      assert.deepEqual(await names(), ['gw-keller'], 'deleted in between');
+    } finally { gwSvc.view = view; }
+    await require('../src/services/peers').remove(g2.peer.id);
+    assert.deepEqual(await names(), ['gw-keller']);
+  });
+
   it('a deleted gateway takes its pinned host key along and the plugin hears it', async () => {
     const gateways = require('../src/services/gateways');
     const g2 = await gateways.createGateway({ name: 'gw-weg', platform: 'rpi' });
