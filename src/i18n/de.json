@@ -2432,6 +2432,8 @@
   "remote.files.root_end_label": "Administrator beenden",
   "remote.files.root_busy": "Es laufen noch Uploads als Administrator. Sie werden abgebrochen.",
   "remote.files.root_running": "Es läuft noch ein Vorgang. Warte, bis er fertig ist.",
+  "remote.files.root_running_end": "Es läuft noch ein Vorgang. Beendest du jetzt, bleibt er vielleicht auf halbem Weg stehen.",
+  "remote.files.root_end_anyway": "Trotzdem beenden",
   "remote.files.root_password": "sudo-Passwort",
   "remote.files.root_ask": "Gib das sudo-Passwort des Kontos {{account}} auf dem Gerät ein.",
   "remote.files.root_kept": "GateControl speichert es nicht. Du bist Administrator, bis du beendest oder „Dateien“ schließt.",

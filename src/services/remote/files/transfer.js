@@ -34,7 +34,7 @@ class Upload {
     const folder = (await sftp.realpath(paths.absolute(dir))).raw;
     const u = new Upload();
     u.target = paths.join(folder, name);
-    Object.assign(u, { sftp, trash, replace, size, owner, was: null, at: 0, busy: false, done: false, cancelled: false, stop: null, writing: null, used: Date.now() });
+    Object.assign(u, { sftp, trash, replace, size, owner, was: null, at: 0, busy: false, done: false, cancelled: false, stop: null, writing: null, finishing: null, old: null, placed: false, used: Date.now() });
     const old = await sftp.lstat(u.target).catch(orNull);
     if (old && old.type === 'dir') throw new SftpError('is_folder');
     if (old && (!replace || old.type !== 'file')) throw new SftpError('exists');
@@ -57,7 +57,7 @@ class Upload {
     if (this.stuck) throw new SftpError('not_found');
     if ((await sftp.lstat(this.part)).type !== 'file') throw new SftpError('not_found');
     const h = await sftp.openFile(this.part, 'write');
-    if ((await sftp.fstat(h)).size < this.at) { await sftp.closeHandle(h); throw new SftpError('not_found'); }
+    try { if ((await sftp.fstat(h)).size < this.at) throw new SftpError('not_found'); } catch (e) { await sftp.closeHandle(h).catch(() => {}); throw e; }
     this.handle = h;
     this.sftp = sftp;
     this.trash = trash;
@@ -96,8 +96,26 @@ class Upload {
     } finally { this.busy = false; this.stop = null; this.used = Date.now(); over(); }
   }
 
-  /** Every byte is there: owner and mode, then the name → the path. The name was taken meanwhile: "exists". */
-  async finish() {
+  /** Closed once: the device gives the same handle to the next file that is opened. */
+  async _shut() {
+    const h = this.handle;
+    this.handle = null;
+    if (h != null) await this.sftp.closeHandle(h).catch(() => {});
+  }
+
+  /**
+   * Every byte is there: owner and mode, then the name → the path. The name was taken meanwhile: "exists".
+   * still(): called before the old file goes into the bin; it throws when nothing may begin any more. From there to the
+   * new name there is no file at all: whoever ends the connection waits for `finishing` first (Workspace.close).
+   */
+  finish(still = () => {}) {
+    const p = this._finish(still);
+    const over = p.then(() => {}, () => {}).then(() => { if (this.finishing === over) this.finishing = null; });
+    this.finishing = over;
+    return p;
+  }
+
+  async _finish(still) {
     if (this.cancelled) throw new SftpError('not_found');
     if (this.busy || this.done) throw new SftpError('busy');
     if (this.at !== this.size) throw offsetError(this.at);
@@ -114,15 +132,20 @@ class Upload {
       if (owner) await s.fsetstat(this.handle, owner).catch((e) => { if (s.closed || this.owner) throw e; });
       await s.fsetstat(this.handle, { mode: this.was ? this.was.mode : 0o644 });
       // the person agreed to replace this file, wherever it lies
-      const put = old ? await this.trash.put(this.target, { system: true }) : null;
+      still();
+      if (old) {
+        // where it will lie is known before it goes: a break can come at any moment
+        try { await this.trash.put(this.target, { system: true, onPlace: (place) => { this.old = place; } }); this.old = { ...this.old, sure: true }; } catch (e) { if (!s.closed) this.old = null; throw e; }
+      }
       try { await move(s, this.part, this.target); } catch (e) {
         if (s.closed) throw e;
-        if (put) await this.trash.restore(put.bin, put.id).catch(() => {});
+        await this.giveBack(s, this.trash).catch(() => {}); // else when the upload is given up
         throw new SftpError(await s.lstat(this.target).then(() => true, () => false) ? 'exists' : e.code);
       }
       this.done = true;
+      this.old = null;
       parts.done(this);
-      await s.closeHandle(this.handle).catch(() => {});
+      await this._shut();
       return this.target;
     } finally { this.busy = false; }
   }
@@ -137,10 +160,30 @@ class Upload {
     this.cancelled = true;
     if (this.stop) this.stop();
     await this.writing;
-    await this.sftp.closeHandle(this.handle).catch(() => {});
-    try { await sftp.unlink(this.part); } catch (e) { if (e.code !== 'not_found') throw e; }
+    await this._shut();
+    try { await sftp.unlink(this.part); } catch (e) { if (e.code !== 'not_found') throw e; this.placed = !!this.old; }
     this.done = true;
     parts.done(this);
+  }
+
+  /**
+   * The file that was to be replaced lies in the bin and nothing took its place: back with it → { back: its path }.
+   * Something else has its name now: { kept: true }, it stays in the bin and `old` says where. Otherwise there is nothing
+   * to do or to say: null (the new file did get its name, or the old one is not in the bin any more). It fails: the
+   * error, `old` still says where it lies.
+   */
+  async giveBack(sftp, trash) {
+    if (!this.old) return null;
+    const { bin, id } = this.old;
+    const is = (p) => sftp.lstat(p).then(() => true, (e) => { if (e.code === 'not_found') return false; throw e; });
+    const there = await is(this.target);
+    // its part is gone although nobody removed it: it has the name, only the answer was lost
+    const mine = there && (this.placed || (!this.done && !(await is(this.part))));
+    if (mine || !(await trash.has(bin, id))) { this.old = null; return null; }
+    if (there) return { kept: true };
+    const back = await trash.restore(bin, id);
+    this.old = null;
+    return { back };
   }
 }
 

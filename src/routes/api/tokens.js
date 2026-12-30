@@ -7,6 +7,7 @@ const { validateSplitTunnelPreset } = require('../../utils/validate');
 const { requireFeature } = require('../../middleware/license');
 const activity = require('../../services/activity');
 const { confirmIdentity } = require('../../middleware/confirmIdentity');
+const { isToken } = require('../../utils/principal');
 
 const router = Router();
 
@@ -16,7 +17,7 @@ const router = Router();
  * principle as POST/DELETE. Only session-auth (admin UI) may list.
  */
 router.get('/', (req, res) => {
-  if (req.tokenAuth) {
+  if (isToken(req)) {
     return res.status(403).json({ ok: false, error: req.t('error.tokens.no_escalation') });
   }
   try {
@@ -34,7 +35,7 @@ router.get('/', (req, res) => {
  */
 router.post('/', requireFeature('api_tokens'), async (req, res) => {
   // Block token-based auth from creating tokens
-  if (req.tokenAuth) {
+  if (isToken(req)) {
     return res.status(403).json({ ok: false, error: req.t('error.tokens.no_escalation') });
   }
 
@@ -91,7 +92,7 @@ router.post('/', requireFeature('api_tokens'), async (req, res) => {
  * PUT /api/v1/tokens/:id/assign — Assign token to a user
  */
 router.put('/:id/assign', (req, res) => {
-  if (req.tokenAuth) {
+  if (isToken(req)) {
     return res.status(403).json({ ok: false, error: req.t('error.tokens.no_escalation') });
   }
   try {
@@ -120,7 +121,7 @@ router.put('/:id/assign', (req, res) => {
  * requested scopes that were dropped (`dropped`).
  */
 router.patch('/:id', async (req, res) => {
-  if (req.tokenAuth) {
+  if (isToken(req)) {
     return res.status(403).json({ ok: false, error: req.t('error.tokens.no_escalation') });
   }
   try {
@@ -202,7 +203,7 @@ router.patch('/:id', async (req, res) => {
  */
 router.delete('/:id', (req, res) => {
   // Block token-based auth from deleting tokens
-  if (req.tokenAuth) {
+  if (isToken(req)) {
     return res.status(403).json({ ok: false, error: req.t('error.tokens.no_escalation') });
   }
 
@@ -227,7 +228,7 @@ router.delete('/:id', (req, res) => {
  * /tokens router is admin-session only (requireAdmin + no token auth).
  */
 router.put('/:id/binding', requireFeature('machine_binding'), (req, res) => {
-  if (req.tokenAuth) {
+  if (isToken(req)) {
     return res.status(403).json({ ok: false, error: req.t('error.tokens.no_escalation') });
   }
 
@@ -275,7 +276,7 @@ router.put('/:id/binding', requireFeature('machine_binding'), (req, res) => {
  * where the token is bound) binds it to the device that sends it.
  */
 router.delete('/:id/binding', requireFeature('machine_binding'), (req, res) => {
-  if (req.tokenAuth) {
+  if (isToken(req)) {
     return res.status(403).json({ ok: false, error: req.t('error.tokens.no_escalation') });
   }
 

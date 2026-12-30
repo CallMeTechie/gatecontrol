@@ -1,6 +1,7 @@
 'use strict';
 
 const { safeLocalPath } = require('../utils/safePath');
+const { personId, isToken } = require('../utils/principal');
 
 // Lazy-loaded to avoid DB connection at import time (breaks tests)
 let tokens;
@@ -214,7 +215,7 @@ function forbidden(req, res, key, fallback) {
  * SELF_SERVICE_PATHS; token requests pass through (scopes decide).
  */
 function requireAdmin(req, res, next) {
-  if (req.tokenAuth) return next();
+  if (isToken(req)) return next();
   if (isAdminSession(req)) return next();
   // Express matches case-insensitively and ignores a trailing slash —
   // normalise the same way before consulting the allow-list.
@@ -228,10 +229,10 @@ function requireAdmin(req, res, next) {
  * API tokens are refused outright, a session needs the admin role.
  */
 function requireAdminSession(req, res, next) {
-  if (req.tokenAuth) {
+  if (isToken(req)) {
     return forbidden(req, res, 'error.users.session_required', 'Session authentication required');
   }
-  if (!req.session || !req.session.userId) {
+  if (personId(req) === null) {
     const msg = typeof req.t === 'function' ? req.t('error.users.unauthorized') : 'Unauthorized';
     return res.status(401).json({ ok: false, error: msg });
   }

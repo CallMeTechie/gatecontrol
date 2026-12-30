@@ -17,7 +17,7 @@ const real = require('./helpers/sftpServer');
 const bridge = require('./helpers/sshBridge');
 const { Trash } = require('../src/services/remote/files/trash');
 const { fakeDevice } = require('./helpers/fakeDevice');
-const { Workspace, show, numbered, PART_BYTES, _running } = require('../src/services/remote/files/workspace');
+const { Workspace, show, numbered, limits, PART_BYTES, _running } = require('../src/services/remote/files/workspace');
 const { tmuxCwd } = require('../src/services/remote/files/cwd');
 const { handlers } = require('../src/routes/remoteFiles');
 
@@ -243,6 +243,243 @@ describe('the file area behind the page', { skip: real.skip }, () => {
       go();
       await done;
       assert.equal(fs.readFileSync(p('x'), 'utf8'), 'a');
+    });
+  });
+
+  describe('a file is being replaced when something ends', () => {
+    const { SftpError } = require('../src/services/remote/files/sftp');
+    const soon = async (f) => { for (let i = 0; i < 300; i++) { if (await f()) return true; await new Promise((r) => { setTimeout(r, 10); }); } return false; };
+    const lines = (a) => log.filter(([x]) => x === a).map(([, d]) => d);
+    /** Upload of „z.conf“ in place of the old one, whole; its finish stands still between „into the bin“ and the new name. */
+    async function between() {
+      fs.writeFileSync(p('z.conf'), 'alt');
+      const u = await act({ op: 'upload', dir: id(home), name: 'z.conf', size: 3, taken: 'replace' });
+      await put(u, 0, Buffer.from('neu')).expect(200);
+      const s = w.sftp;
+      const { rename } = s;
+      let go;
+      let began;
+      const at = new Promise((r) => { began = r; });
+      s.rename = async (from, to) => { if (String(from).endsWith('.part')) { began(); await new Promise((r) => { go = r; }); } return rename.call(s, from, to); };
+      const done = supertest(app).post('/x/do').send({ op: 'upload_finish', upload: u.upload }).then((r) => r.body);
+      await at;
+      assert.ok(!fs.existsSync(p('z.conf')), 'the gap');
+      return { u, done, go: () => go(), s };
+    }
+
+    it('the access ends: the new file still gets its name, nothing else is begun, then the connection goes', async () => {
+      const b = await between();
+      w.close('user_disabled');
+      assert.equal((await act({ op: 'list', dir: id(home) }, 410)).error, 'ended');
+      await new Promise((r) => { setTimeout(r, 50); });
+      assert.equal(b.s.closed, null, 'waited for');
+      b.go();
+      await b.done;
+      assert.equal(fs.readFileSync(p('z.conf'), 'utf8'), 'neu');
+      assert.ok(await soon(() => b.s.closed), 'closed at once afterwards');
+      assert.deepEqual(lines('upload').map((d) => [d.code, d.unclear]), [[undefined, undefined]]);
+    });
+    it('it hangs: closed after the time it has, and the log says where the old one lies', async () => {
+      const before = limits.grace;
+      limits.grace = 200;
+      try {
+        const b = await between();
+        const began = Date.now();
+        w.close('logout');
+        assert.ok(await soon(() => b.s.closed));
+        assert.ok(Date.now() - began >= 190 && Date.now() - began < 1500, String(Date.now() - began));
+        b.go();
+        await b.done;
+        const [d, ...more] = lines('replace_broken');
+        assert.equal(d.path, p('z.conf'));
+        assert.equal(fs.readFileSync(d.in_bin, 'utf8'), 'alt', 'there it is');
+        assert.equal(more.length, 0);
+      } finally { limits.grace = before; }
+    });
+    it('what has not begun to replace does not begin any more', async () => {
+      fs.writeFileSync(p('z.conf'), 'alt');
+      const u = await act({ op: 'upload', dir: id(home), name: 'z.conf', size: 3, taken: 'replace' });
+      await put(u, 0, Buffer.from('neu')).expect(200);
+      const s = w.sftp;
+      const { fsetstat } = s;
+      let go;
+      let began;
+      const at = new Promise((r) => { began = r; });
+      s.fsetstat = async (...a) => { began(); await new Promise((r) => { go = r; }); return fsetstat.apply(s, a); };
+      const done = supertest(app).post('/x/do').send({ op: 'upload_finish', upload: u.upload }).then((r) => r.body);
+      await at;
+      s.fsetstat = fsetstat;
+      w.close('logout');
+      go();
+      assert.equal((await done).error, 'ended');
+      assert.equal(fs.readFileSync(p('z.conf'), 'utf8'), 'alt');
+    });
+    /** The connection breaks in the gap */
+    async function broken() {
+      const b = await between();
+      const gone = new Promise((r) => { w.sftp.onClosed(r); });
+      w.client.end();
+      await gone;
+      b.go();
+      assert.equal((await b.done).ok, false);
+      assert.ok(!fs.existsSync(p('z.conf')));
+      return b;
+    }
+    it('the connection broke in the gap: gone on with, the new one is there', async () => {
+      const b = await broken();
+      await act({ op: 'upload_finish', upload: b.u.upload });
+      assert.equal(fs.readFileSync(p('z.conf'), 'utf8'), 'neu');
+    });
+    it('… given up: the old one comes back over the new connection', async () => {
+      const b = await broken();
+      await act({ op: 'upload_cancel', upload: b.u.upload });
+      assert.equal(fs.readFileSync(p('z.conf'), 'utf8'), 'alt');
+      assert.deepEqual(lines('restore'), [{ path: p('z.conf') }]);
+      assert.ok(!fs.readdirSync(home).some((f) => f.endsWith('.part')));
+    });
+    it('… left for half an hour: the same, when somebody looks into a folder', async () => {
+      const b = await broken();
+      w.uploads.get(b.u.upload).used -= 31 * 60000;
+      await act({ op: 'list', dir: id(home) });
+      assert.ok(await soon(() => fs.existsSync(p('z.conf'))));
+      assert.equal(fs.readFileSync(p('z.conf'), 'utf8'), 'alt');
+    });
+    it('… somebody else made a new one meanwhile: it stays, the log says where the old one lies', async () => {
+      const b = await broken();
+      fs.writeFileSync(p('z.conf'), 'anders');
+      await act({ op: 'upload_cancel', upload: b.u.upload });
+      assert.equal(fs.readFileSync(p('z.conf'), 'utf8'), 'anders');
+      assert.equal(lines('restore').length, 0);
+      const [d, ...more] = lines('replace_broken');
+      assert.equal(fs.readFileSync(d.in_bin, 'utf8'), 'alt');
+      assert.equal(more.length, 0);
+    });
+    it('… given up three times at once: back once, said once', async () => {
+      const b = await broken();
+      await Promise.all([1, 2, 3].map(() => supertest(app).post('/x/do').send({ op: 'upload_cancel', upload: b.u.upload })));
+      assert.equal(fs.readFileSync(p('z.conf'), 'utf8'), 'alt');
+      assert.deepEqual([lines('restore').length, lines('replace_broken').length], [1, 0]);
+    });
+    it('… the old one is not in the bin any more: nothing is claimed', async () => {
+      const b = await broken();
+      await act({ op: 'bin_do', dir: id(home), what: 'empty' });
+      await act({ op: 'upload_cancel', upload: b.u.upload });
+      assert.deepEqual([lines('restore').length, lines('replace_broken').length], [0, 0]);
+    });
+    it('… only the answer to the last step was lost: the new one is there, nothing is claimed', async () => {
+      fs.writeFileSync(p('z.conf'), 'alt');
+      const u = await act({ op: 'upload', dir: id(home), name: 'z.conf', size: 3, taken: 'replace' });
+      await put(u, 0, Buffer.from('neu')).expect(200);
+      const s = w.sftp;
+      const { rename } = s;
+      s.rename = async (from, to) => { await rename.call(s, from, to); if (String(from).endsWith('.part')) s.close('closed'); };
+      assert.equal((await supertest(app).post('/x/do').send({ op: 'upload_finish', upload: u.upload })).body.ok, false);
+      await act({ op: 'upload_cancel', upload: u.upload });
+      assert.equal(fs.readFileSync(p('z.conf'), 'utf8'), 'neu');
+      assert.deepEqual([lines('restore').length, lines('replace_broken').length], [0, 0]);
+    });
+    for (const [what, then] of [
+      ['deleted', () => act({ op: 'remove', dir: id(home), ids: [id('z.conf')] })],
+      ['deleted for good', () => act({ op: 'remove', dir: id(home), ids: [id('z.conf')], forever: true })],
+      ['renamed', () => act({ op: 'rename', dir: id(home), id: id('z.conf'), name: 'y.conf' })],
+    ]) {
+      it(`… the person made it anew and ${what} it: what was deleted on purpose does not come back`, async () => {
+        const b = await broken();
+        const v = await act({ op: 'upload', dir: id(home), name: 'z.conf', size: 2 });
+        if (what !== 'deleted for good') fs.writeFileSync(p('z.conf'), 'v2'); // not by an upload: that alone is enough as well
+        else { await put(v, 0, Buffer.from('v2')).expect(200); await act({ op: 'upload_finish', upload: v.upload }); }
+        await then();
+        await act({ op: 'upload_cancel', upload: b.u.upload });
+        assert.ok(!fs.existsSync(p('z.conf')));
+        assert.deepEqual([lines('restore').length, lines('replace_broken').length], [0, 0]);
+      });
+    }
+    for (const [what, begin, left] of [
+      ['emptying the bin', () => act({ op: 'bin_do', dir: id(home), what: 'empty' }, 410), () => fs.readdirSync(p('.local/share/Trash/files')).filter((f) => f.startsWith('f')).length],
+      ['deleting a folder for good', () => supertest(app).post('/x/do').send({ op: 'remove', dir: id(home), ids: [id('viele')], forever: true }).then((r) => r.status), () => { const t = p('.local/share/Trash/files'); const d = fs.readdirSync(t).find((f) => f.startsWith('viele')); return fs.readdirSync(d ? path.join(t, d) : p('viele')).length; }],
+      ['making folders', () => act({ op: 'folders', dir: id(home), names: Array.from({ length: 20 }, () => 'n') }, 410), null],
+    ]) {
+      it(`the time for the file is not used by others: ${what} stops at once`, async () => {
+        fs.mkdirSync(p('viele'));
+        for (let i = 0; i < 200; i++) { fs.writeFileSync(p(`f${i}`), ''); fs.writeFileSync(p('viele', `g${i}`), ''); }
+        if (what === 'emptying the bin') await act({ op: 'remove', dir: id(home), ids: Array.from({ length: 200 }, (_, i) => id(`f${i}`)) });
+        const b = await between();
+        const s = b.s;
+        let changes = 0;
+        let ended = false;
+        let first;
+        const started = new Promise((r) => { first = r; });
+        for (const k of ['unlink', 'mkdir', 'rmdir']) { const f = s[k]; s[k] = async (...a) => { if (ended) changes++; else if (k !== 'mkdir' || String(a[0]).endsWith('/n')) first(); await new Promise((r) => { setTimeout(r, 5); }); return f.apply(s, a); }; }
+        const other = begin();
+        await started;
+        ended = true;
+        w.close('user_disabled');
+        const now = changes;
+        await new Promise((r) => { setTimeout(r, 150); });
+        assert.equal(s.closed, null, 'the file still has its time');
+        const after = changes - now;
+        b.go();
+        await b.done;
+        await other;
+        assert.equal(fs.readFileSync(p('z.conf'), 'utf8'), 'neu');
+        assert.ok(after <= 1, `${after} changes after the end`);
+        if (left) assert.ok(left() > 100, 'most of it is still there');
+      });
+    }
+    it('… and the access ends without a connection: the log says where it lies', async () => {
+      await broken();
+      w.close('logout');
+      const [d] = lines('replace_broken');
+      assert.equal(fs.readFileSync(d.in_bin, 'utf8'), 'alt');
+    });
+    it('… and the access ends with one: it comes back', async () => {
+      await broken();
+      await act({ op: 'list', dir: id(home) });
+      w.close('logout');
+      assert.ok(await soon(() => fs.existsSync(p('z.conf'))));
+      assert.equal(lines('replace_broken').length, 0);
+    });
+    it('a handle is closed once: tried again, it does not close that of another upload', async () => {
+      const a = await act({ op: 'upload', dir: id(home), name: 'a', size: 6 });
+      const { unlink } = w.sftp;
+      w.sftp.unlink = () => Promise.reject(new SftpError('denied'));
+      await act({ op: 'upload_cancel', upload: a.upload }, 403);
+      w.sftp.unlink = unlink;
+      const b = await act({ op: 'upload', dir: id(home), name: 'b', size: 6 }); // gets the number of a
+      await act({ op: 'upload_cancel', upload: a.upload });
+      const c = await act({ op: 'upload', dir: id(home), name: 'c', size: 6 });
+      await put(b, 0, Buffer.from('bbbbbb')).expect(200);
+      await put(c, 0, Buffer.from('cccccc')).expect(200);
+      for (const u of [b, c]) await act({ op: 'upload_finish', upload: u.upload });
+      assert.deepEqual([fs.readFileSync(p('b'), 'utf8'), fs.readFileSync(p('c'), 'utf8')], ['bbbbbb', 'cccccc']);
+    });
+    it('nor when closing the info file of the bin went wrong', async () => {
+      fs.writeFileSync(p('x'), '');
+      await act({ op: 'list', dir: id(home) });
+      const { write, closeHandle } = w.sftp;
+      let written = null;
+      let closed = 0;
+      w.sftp.write = (h, ...a) => { written = h; return write.call(w.sftp, h, ...a); };
+      w.sftp.closeHandle = async (h) => { await closeHandle.call(w.sftp, h); if (h === written) { closed++; throw new SftpError('failure'); } };
+      assert.equal((await act({ op: 'remove', dir: id(home), ids: [id('x')] })).failed.length, 1);
+      assert.equal(closed, 1);
+      assert.ok(fs.existsSync(p('x')));
+    });
+    it('a part that is too short after a break: its handle is closed, whatever the device says', async () => {
+      const u = await act({ op: 'upload', dir: id(home), name: 'a', size: 6 });
+      await put(u, 0, Buffer.from('abc')).expect(200);
+      const gone = new Promise((r) => { w.sftp.onClosed(r); });
+      w.client.end();
+      await gone;
+      await act({ op: 'list', dir: id(home) });
+      const s = w.sftp;
+      const { fstat, closeHandle } = s;
+      let n = 0;
+      s.fstat = () => Promise.reject(new SftpError('failure'));
+      s.closeHandle = (h) => { n++; return closeHandle.call(s, h); };
+      assert.notEqual((await put(u, 3, Buffer.from('def'))).status, 200);
+      s.fstat = fstat;
+      assert.equal(n, 1);
     });
   });
 

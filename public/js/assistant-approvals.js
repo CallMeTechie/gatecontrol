@@ -167,9 +167,12 @@
     const first = () => { if (!opened) { opened = true; show(group); } };
     if (WP && await WP.start(st, first)) return; // the address leads to the observations or orders: the plans when they are opened
     opened = true;
+    // somebody pressed a view while the page was still loading: that one is there already, or on its way
+    if (turn) return;
     const want = K.planParam(location.search);
     if (!want) { show('open'); return; }
     const r = await P.refresh(want);
+    if (turn) return;
     if (!r.ok) { if (r.status === 404) hint(t('assistant.ui.plan.missing')); show('open'); return; }
     show(groupOf(P.get(want)), want);
   }

@@ -19,7 +19,7 @@ const { fakeDevice } = require('./helpers/fakeDevice');
 const open = require('../src/services/remote/files/open');
 const tries = require('../src/services/remote/files/tries');
 const owners = require('../src/services/remote/files/owners');
-const { Workspace, _RootArea } = require('../src/services/remote/files/workspace');
+const { Workspace, limits, _RootArea } = require('../src/services/remote/files/workspace');
 const { handlers } = require('../src/routes/remoteFiles');
 
 const id = (s) => Buffer.from(s).toString('base64url');
@@ -315,6 +315,79 @@ describe('as administrator behind the page', { skip: real.skip }, () => {
       assert.ok(!log.some(([a]) => a === 'sudo_on'));
       w.close();
     }
+  });
+
+  /** As root a file is replaced; its finish stands still between „into the bin“ and the new name. */
+  async function between() {
+    fs.writeFileSync(p('z.conf'), 'alt');
+    await act({ op: 'start' });
+    await rise();
+    w.root.trash._uid = async () => process.getuid(); // without root the bin „of root“ is ours
+    const u = await act({ op: 'upload', as: 'root', dir: id(home), name: 'z.conf', size: 3, taken: 'replace' });
+    await supertest(app).put(`/x/upload/${u.upload}?at=0&as=root`).set('Content-Type', 'application/octet-stream').send(Buffer.from('neu')).expect(200);
+    const s = w.root.sftp;
+    const { rename } = s;
+    let go;
+    let began;
+    const at = new Promise((r) => { began = r; });
+    s.rename = async (from, to) => { if (String(from).endsWith('.part')) { began(); await new Promise((r) => { go = r; }); } return rename.call(s, from, to); };
+    const done = supertest(app).post('/x/do').send({ op: 'upload_finish', as: 'root', upload: u.upload }).then((r) => r.body);
+    await at;
+    assert.ok(!fs.existsSync(p('z.conf')), 'the gap');
+    return { done, go: () => go(), s };
+  }
+  const pause = (ms) => new Promise((r) => { setTimeout(r, ms); });
+
+  for (const [how, end] of [['„Beenden“', () => act({ op: 'root_off' })], ['the page begins anew', () => act({ op: 'start' })], ['the access ends', async () => w.close('logout')], ['both at once', async () => { act({ op: 'root_off' }).catch(() => {}); await pause(30); w.close('logout'); }]]) {
+    it(`a file is being replaced as root and ${how}: it is brought to its end`, async () => {
+      const b = await between();
+      const ended = end();
+      await pause(80);
+      assert.equal(b.s.closed, null, 'waited for');
+      assert.equal((await supertest(app).post('/x/do').send({ op: 'list', as: 'root', dir: id(home) })).body.ok, false, 'nothing new');
+      b.go();
+      assert.equal((await b.done).ok, true);
+      await ended;
+      for (let i = 0; i < 100 && !b.s.closed; i++) await pause(10);
+      assert.ok(b.s.closed);
+      assert.equal(fs.readFileSync(p('z.conf'), 'utf8'), 'neu');
+      assert.deepEqual(log.filter(([a]) => ['upload', 'sudo_off'].includes(a)).map(([a, d]) => [a, d.as, d.code]), [['upload', 'root', undefined], ['sudo_off', undefined, undefined]], 'the end is the last line');
+    });
+  }
+  it('a request that hangs does not keep anybody administrator, not even when nothing more fits in', async () => {
+    const before = limits.grace;
+    limits.grace = 200;
+    try {
+      await act({ op: 'start' });
+      await rise();
+      const s = w.root.sftp;
+      s.unlink = () => new Promise((_, no) => { s.onClosed(no); });
+      s.realpath = () => new Promise((_, no) => { s.onClosed(no); });
+      const hanging = [];
+      for (let i = 0; i < 4; i++) hanging.push(supertest(app).post('/x/do').send({ op: 'list', as: 'root', dir: id(home) }).then((r) => r.status));
+      await pause(50);
+      const began = Date.now();
+      await act({ op: 'root_off' });
+      assert.ok(Date.now() - began < 1500);
+      assert.ok(s.closed);
+      assert.deepEqual(await Promise.all(hanging), [409, 409, 409, 409]);
+      await act({ op: 'list', dir: id(home) });
+    } finally { limits.grace = before; }
+  });
+  it('root broke off in the gap: the log says where the old one lies, the next root brings it back', async () => {
+    const b = await between();
+    const gone = new Promise((r) => { b.s.onClosed(r); });
+    b.s.close('closed');
+    await gone;
+    b.go();
+    await b.done;
+    await pause(20);
+    const d = log.find(([a]) => a === 'replace_broken')[1];
+    assert.deepEqual([d.as, d.path, fs.readFileSync(d.in_bin, 'utf8')], ['root', p('z.conf'), 'alt']);
+    await rise();
+    if (!asRoot) { w.root.trash._uid = async () => process.getuid(); }
+    for (let i = 0; i < 100 && !fs.existsSync(p('z.conf')); i++) await pause(10);
+    if (asRoot) assert.equal(fs.readFileSync(p('z.conf'), 'utf8'), 'alt');
   });
 
   it('sudo needs somebody the tries are counted for', () => {

@@ -211,6 +211,16 @@ endgültig gelöscht werden soll.
   Ein laufender Upload gilt nie als Rest, auch wenn die Uhr des Geräts falsch geht.
 - Abbrechen beendet das laufende Stück, wartet auf das, was gerade geschrieben wird, und entfernt dann die Teil-Datei. Geht das nicht, sagt die
   Antwort es. Ein Upload, der gerade fertiggestellt wird, lässt sich nicht mehr abbrechen (`busy`).
+- **Ersetzen bleibt ganz oder gar nicht.** Zwischen „alte Datei in den Papierkorb“ und „neue bekommt ihren Namen“ gibt es die Datei kurz
+  nicht. Endet der Bereich oder root genau dann („Beenden“, Neuladen, Entzug, Abmeldung, Leerlauf), beginnt nichts Neues mehr, dieser
+  Schritt läuft aber noch höchstens 3 Sekunden (`limits.grace`) zu Ende. Danach schließt die Verbindung in jedem Fall. Schleifen
+  (Papierkorb leeren, Ordner endgültig löschen, Ordner anlegen) prüfen vor jedem Eintrag, ob der Zugang noch gilt, und nutzen diese Zeit nicht.
+- Reißt die Verbindung in dieser Lücke ab und wird der Upload nicht fortgesetzt (abgebrochen, 30 Minuten liegen geblieben, Bereich
+  beendet), kommt die alte Datei aus dem Papierkorb zurück, sobald es wieder eine Verbindung gibt (Protokoll `restore`). Bei root beim
+  nächsten „Als Administrator öffnen“ desselben Bereichs. Geht das nicht, steht `replace_broken` im Protokoll, mit `path` und `in_bin`
+  (wo die alte Datei liegt). Hat inzwischen jemand anderes eine neue Datei angelegt, bleibt diese, und
+  die Zeile nennt ebenfalls den Ort. Wer hier selbst eine neue Datei an diese Stelle bringt, sie löscht oder umbenennt, bekommt die alte
+  nicht mehr zurückgelegt. Jede Zeile kommt einmal, und nur wenn die alte Datei wirklich im Papierkorb liegt.
 - Als root liegt die Teil-Datei im geschlossenen Papierkorb. Neben dem Ziel könnte jemand beim Neuverbinden einen Link an ihre
   Stelle setzen, und root schriebe in eine fremde Datei. Gibt es dort keinen Papierkorb, liegt sie neben dem Ziel und der Upload
   beginnt nach einem Abbruch von vorn.
@@ -274,7 +284,8 @@ dazu hat (`sudo`), sieht den Knopf. Ist das Konto schon root, gibt es ihn nicht.
 - Namen der Besitzer kommen aus `/etc/passwd` des Geräts und dienen nur der Anzeige.
 - **Die Seite hält Rolle und Ordner am Vorgang fest** (`here()`): vom Klick oder von der Frage bis zum Ende, auch über viele Teilstücke.
   Ohne diese Angabe lässt sich keine Anfrage bauen. Wechselt die Rolle, schließen sich offene Fragen. Während ein Vorgang läuft, wird
-  niemand Administrator und beendet es niemand.
+  niemand Administrator. „Beenden“ fragt dann nach („Trotzdem beenden“), damit ein hängender Vorgang niemanden als Administrator festhält;
+  auf dem Server wartet „Beenden“ nicht in der Schlange. Was von einem beendeten root übrig ist, läuft unter dem nächsten nicht weiter.
 - Beginnt die Seite neu oder kehrt sie zum Konto zurück, während root erst entsteht, wird es verworfen und sein Kanal geschlossen.
 - Neue Unterordner bekommen bei „Besitzer des Ordners“ den Besitzer des Ordners, in dem sie wirklich entstehen.
 - Protokoll: `sudo_on`, `sudo_refused`, genau ein `sudo_off` mit `reason` (`finished`, `page`, `closed` oder der Grund, aus dem der Zugang
