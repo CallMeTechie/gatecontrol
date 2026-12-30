@@ -281,6 +281,43 @@ describe('files behind a ticket', { skip: real.skip }, () => {
     await p.web.post(`/remote/session/${t.ref}/token`).set('X-CSRF-Token', cfg.csrf).expect(200);
   });
 
+  it('access withdrawn while a file is being replaced: the new one is there, then the connection goes; it hangs: the log says where the old one lies', async () => {
+    const { limits: time } = require('../src/services/remote/files/workspace');
+    const before = time.grace;
+    for (const hangs of [false, true]) {
+      const p = await person(hangs ? 'swaphang' : 'swap');
+      const file = path.join(home, 'z.conf');
+      fs.writeFileSync(file, 'alt');
+      const a = await area(p);
+      await a.act({ op: 'start' });
+      const u = await a.act({ op: 'upload', dir: id(home), name: 'z.conf', size: 3, taken: 'replace' });
+      await a.put(u.upload, 0, Buffer.from('neu')).expect(200);
+      const s = areas._areas.get(a.ref).w.sftp;
+      const { rename } = s;
+      let go;
+      let began;
+      const at = new Promise((r) => { began = r; });
+      s.rename = async (from, to) => { if (String(from).endsWith('.part')) { began(); await new Promise((r) => { go = r; }); } return rename.call(s, from, to); };
+      const done = p.web.post(a.cfg.base + '/do').set('X-CSRF-Token', a.cfg.csrf).send({ op: 'upload_finish', upload: u.upload }).then((r) => r.status, () => 0);
+      await at;
+      if (hangs) time.grace = 100;
+      try {
+        await api('put', `/users/${p.id}/toggle`).expect(200);
+        await wait(50);
+        if (!hangs) { assert.equal(s.closed, null); go(); }
+        for (let i = 0; i < 200 && !s.closed; i++) await wait(10);
+        assert.ok(s.closed);
+        if (hangs) go();
+        await done;
+      } finally { time.grace = before; }
+      const lost = logs().filter((r) => r.event_type === 'remote_file_replace_broken');
+      assert.equal(lost.length, hangs ? 1 : 0);
+      if (!hangs) { assert.equal(fs.readFileSync(file, 'utf8'), 'neu'); continue; }
+      assert.equal(lost[0].severity, 'warning');
+      assert.match(lost[0].message, /did not finish replacing ".*z\.conf" — the old file lies in the bin: ".*Trash\/files\/z\.conf\..*"$/);
+      assert.equal(fs.readFileSync(lost[0].details.in_bin, 'utf8'), 'alt');
+    }
+  });
   it('access withdrawn while it connects: no connection stays', async () => {
     const p = await person('meanwhile');
     const a = await area(p);

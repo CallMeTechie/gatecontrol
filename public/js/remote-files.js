@@ -50,7 +50,7 @@
       return s;
     };
     var N = function (k, n) { return T(k + (n === 1 ? '_one' : '_other'), { n: n.toLocaleString(o.lang) }); };
-    var S = { dir: null, home: null, write: false, sudo: false, root: false, turn: 0, running: 0, asked: [], crumbs: [], entries: [], picked: {}, by: 'name', desc: false, hidden: false, bin: false, items: [], load: 0, over: false, last: null };
+    var S = { dir: null, home: null, write: false, sudo: false, root: false, turn: 0, running: 0, era: 0, asked: [], crumbs: [], entries: [], picked: {}, by: 'name', desc: false, hidden: false, bin: false, items: [], load: 0, over: false, last: null };
     var STEP = 300; // rows drawn at a time: the next ones when the end comes near
     var rows = {}; // id → { li, tick } of the rows that are drawn
     var bar = null; // the tick of the head line
@@ -80,6 +80,8 @@
     /** The only way to ask for something. Without `w` there is no request: nothing is done as whoever is shown just now. */
     function act(w, op, a) {
       if (!w || typeof w.root !== 'boolean') throw new TypeError('act: where and as whom?');
+      // of a root that ended: what is left of it does not go on under the next one
+      if (w.root && S.root && w.turn !== S.turn) return Promise.reject(fault('root_over'));
       return fetch(o.base + '/do', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-CSRF-Token': o.csrf }, body: JSON.stringify(Object.assign({ op: op, dir: w.dir }, a, { as: w.root ? 'root' : undefined })) })
         .then(answer, function () { throw fault('offline'); }).catch(function (e) { lost(e.code, w); throw e; });
     }
@@ -88,7 +90,8 @@
     /** Something that changes and takes a while: until it is through, nobody becomes administrator or stops being it. */
     function during(p) {
       S.running++;
-      var end = function () { S.running--; };
+      var era = S.era;
+      var end = function () { if (era === S.era) S.running--; };
       p.then(end, end);
       return p;
     }
@@ -250,6 +253,8 @@
       if (S.running) return tell(T('root_open'), T('root_running'));
       var dir = S.fault && S.fault.dir ? S.fault.dir : S.dir;
       function rise(password) {
+        // the password took a while: something may have begun meanwhile
+        if (S.running) return tell(T('root_open'), T('root_running'));
         host.setAttribute('aria-busy', 'true');
         return act(AREA, 'root_on', { password: password }).then(function () {
           setRoot(true);
@@ -279,11 +284,15 @@
       leaveRoot().then(function () { if (!S.root) o.onClose(); });
     }
     function leaveRoot() {
-      if (S.running) return tell(T('root_end_label'), T('root_running'));
       var mine = jobs.filter(function (j) { return j.root && active(j); });
-      return (mine.length ? sure(T('root_end_label'), [el('p', { text: T('root_busy') })], T('root_end')) : Promise.resolve(true)).then(function (y) {
+      // one that hangs must not keep anybody administrator: it can be ended all the same
+      return (S.running ? sure(T('root_end_label'), [el('p', { text: T('root_running_end') })], T('root_end_anyway'))
+        : mine.length ? sure(T('root_end_label'), [el('p', { text: T('root_busy') })], T('root_end')) : Promise.resolve(true)).then(function (y) {
         if (!y) return null;
+        mine = jobs.filter(function (j) { return j.root && active(j); });
         mine.forEach(stop);
+        S.running = 0;
+        S.era++;
         return act(AREA, 'root_off').then(function () { setRoot(false); return open(S.fault && S.fault.dir ? S.fault.dir : S.dir); }, function (e) { return tell(T('root_end_label'), say(e.code, null, AREA)); });
       });
     }

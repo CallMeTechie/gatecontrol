@@ -34,6 +34,7 @@ const ACTIONS = Object.freeze({
   upload: 'uploaded', download: 'downloaded', mkdir: 'created folder', rename: 'renamed', trash: 'moved to the bin', delete: 'deleted for good',
   restore: 'restored', trash_remove: 'removed from the bin', trash_empty: 'emptied the bin', trash_sweep: 'removed old entries from the bin',
   sudo_on: 'became administrator (root)', sudo_off: 'ended administrator (root)', sudo_refused: 'sudo password refused',
+  replace_broken: 'did not finish replacing',
 });
 
 /**
@@ -44,9 +45,9 @@ const ACTIONS = Object.freeze({
 function record(t, action, d) {
   try {
     const u = require('../../../db/connection').getDb().prepare('SELECT username FROM users WHERE id = ?').get(t.userId);
-    const what = `${ACTIONS[action] || action}${d.path ? ` "${d.path}"` : ''}${d.to ? ` → "${d.to}"` : ''}${d.as === 'root' ? ' as root' : ''}${d.broken ? ' (broken off)' : ''}${d.unclear ? ` (outcome unknown: ${d.code})` : d.code ? ` (failed: ${d.code})` : ''}`;
+    const what = `${ACTIONS[action] || action}${d.path ? ` "${d.path}"` : ''}${d.to ? ` → "${d.to}"` : ''}${d.as === 'root' ? ' as root' : ''}${d.in_bin ? ` — the old file lies in the bin: "${d.in_bin}"` : ''}${d.broken ? ' (broken off)' : ''}${d.unclear ? ` (outcome unknown: ${d.code})` : d.code ? ` (failed: ${d.code})` : ''}`;
     require('../../activity').log('remote_file_' + action, `Files on "${t.target.name || t.target.id}": ${u ? u.username : '#' + t.userId} ${what}`, {
-      source: 'plugin', severity: action === 'sudo_refused' ? 'warning' : 'info', ipAddress: t.clientIp || null, logOnly: true,
+      source: 'plugin', severity: action === 'sudo_refused' || action === 'replace_broken' ? 'warning' : 'info', ipAddress: t.clientIp || null, logOnly: true,
       details: { plugin: t.pluginId, userId: t.userId, targetId: t.target.id, targetName: t.target.name || null, action, ...d },
     });
   } catch (e) { logger.warn({ err: e.message, action }, 'file area: action not logged'); }
