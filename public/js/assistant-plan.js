@@ -271,10 +271,10 @@
   }
   /** Which addresses can be reached from the internet after this approval. */
   const opens = (p, upTo) => (p.steps || []).filter((s) => s.publishes && s.n <= upTo && s.state === 'waiting').map((s) => ' ' + t('assistant.ui.confirm.publish', { domain: s.publishes })).join('');
-  /** The command is what the person came for: in the middle, not above the edge. */
+  /** The command (or the code of a phone) is what the person came for: in the middle, a tall one from its top. */
   function showCommand(id) {
     const c = live().map((m) => m.host.querySelector('[data-plan="' + CSS.escape(id) + '"] .apl-cmd')).find(Boolean);
-    if (c) c.scrollIntoView({ block: 'center' });
+    if (c) c.scrollIntoView({ block: c.offsetHeight > window.innerHeight / 2 ? 'start' : 'center' });
   }
   async function send(u, what, body, opts) {
     if (u.busy) return;
@@ -612,7 +612,7 @@
   function fill(m) {
     m.ids = m.opts.chain ? K.chainOf(m.id, get) : [m.id];
     // the same picture stays as it is: a click that has begun is not lost, a selected text stays selected
-    const sig = JSON.stringify(m.ids.map((id) => { const u = entry(id); return [id, u.plan, u.missing, u.busy, u.note && u.note.text, u.parts, u.other, u.curl, u.command && u.command.wget, !!(m.opts.edit && u.plan && m.opts.edit(u.plan))]; }));
+    const sig = JSON.stringify(m.ids.map((id) => { const u = entry(id); return [id, u.plan, u.missing, u.busy, u.note && u.note.text, u.parts, u.other, u.curl, u.command && u.command.expiresAt, !!(m.opts.edit && u.plan && m.opts.edit(u.plan))]; }));
     if (sig === m.sig) return;
     m.sig = sig;
     const a = document.activeElement;
