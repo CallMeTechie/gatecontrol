@@ -201,6 +201,13 @@ describe('the file channel', { skip: real.skip }, () => {
     }
   });
 
+  it('a device that talks without end is given up', async () => {
+    const d = await sudo('hang', () => ['/bin/sh', ['-c', 'while :; do echo xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx; done >&2']]);
+    const c = await d.connect();
+    await assert.rejects(open.openRoot(c, { password: PW, timeoutMs: 15000 }), code('protocol'));
+    c.end();
+  });
+
   it('no answer after the password: "timeout", and it counts as sent', async () => {
     const d = await sudo('drop');
     await assert.rejects(open.openRoot(await d.connect(), { password: PW, timeoutMs: 400 }), (e) => e.code === 'timeout' && e.sent === true);

@@ -23,6 +23,7 @@ const SERVER_PATHS = ['/usr/lib/openssh/sftp-server', '/usr/lib/ssh/sftp-server'
 const START_MS = 20000;
 const QUIET_MS = 4000; // a question nobody expected: a line without an end, and nothing after it
 const HEAD_MAX = 64 * 1024; // of what comes before the mark
+const ERR_MAX = 256 * 1024; // the same on stderr, where a device may be talkative
 const PASSWORD_MAX = 512;
 
 /** The command that ends in sftp-server; `start` is printed first (or `none` when there is no sftp-server). */
@@ -166,6 +167,7 @@ function begin(ch, { id, timeoutMs, quietMs = 0, onQuestion = null, unexpected =
     const ask = questions(id);
     let out = Buffer.alloc(0);
     let text = '';
+    let said = 0;
     let exit = null;
     let quiet = null;
     const timer = setTimeout(() => end(new SftpError('timeout')), timeoutMs);
@@ -188,6 +190,8 @@ function begin(ch, { id, timeoutMs, quietMs = 0, onQuestion = null, unexpected =
       if (out.length > HEAD_MAX) end(new SftpError('protocol'));
     }
     function onErr(d) {
+      said += d.length;
+      if (said > ERR_MAX) { end(new SftpError('protocol')); return; }
       const piece = d.toString('latin1');
       text = (text + piece).slice(-8192);
       if (!onQuestion) return;
