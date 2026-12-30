@@ -364,6 +364,9 @@ Konfiguration annimmt.
 `50-assistant-phone.js` (`assistantphone`) ebenso: das Handy einer Person, auch auf dem Handy selbst und als iPhone. Das Handy ist ein
 einfacher Aufruf (`phone`, `connected` in `app-setup.js`), eine echte App läuft nicht.
 
+`51-child-notice.js` (`childnotice`) gegen dieselbe App: ein Kind hat zu Hause Zeiten, auf seinem VPN-Gerät gelten sie nicht. Dashboard,
+„Sicherheit“ und „Gerät hinzufügen“.
+
 `48-terminal-copy.js` (`terminalcopy`) braucht keine App: `term-app.js` liefert die echte
 Terminal-Seite mit ihrer CSP und spricht `gc-term.v1`; `term-fullscreen.js` ist ein
 Vollbildprogramm, das die Maus auswertet und ständig neu zeichnet – in einem Pseudoterminal

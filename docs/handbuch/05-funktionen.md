@@ -479,6 +479,21 @@ benutzen. Nicht gefiltert werden:
 - Apps, die in der GateControl-App **vom Tunnel ausgenommen** sind: Ihr
   Datenverkehr geht am VPN vorbei und damit auch am DNS-Schutz.
 
+**Kinder: Gelten die Regeln von zu Hause auch im VPN?** Hat ein Kind (Rolle
+„Kind“ in einer Familiengruppe) zu Hause im DNS-Filter Zeiten oder Sperren,
+gelten sie im VPN nur, wenn der DNS-Schutz sie dort ebenfalls einhält. Fehlt
+etwas, sagt GateControl es Administratoren an drei Stellen:
+
+- **Dashboard**, „Braucht Aufmerksamkeit“: welches Kind, welche Geräte, warum und
+  was hilft. „Ausblenden“ gilt für alle Administratoren, bis sich etwas ändert.
+- **Sicherheits-Check**, „Regeln für Kinder im VPN“.
+- **„Gerät hinzufügen“**, sobald du ein Kind als Besitzer wählst.
+
+Am einfachsten verbindest du im DNS-Schutz das Profil des Kindes mit seinem
+Profil zu Hause. GateControl sperrt und ändert dabei nichts von selbst. Eine
+Unterbrechung meldet es erst nach einer Stunde. Ist das VPN am Gerät aus, gilt
+unterwegs keine Regel, egal was hier eingestellt ist.
+
 **Pi-hole-Anbindung entfernt (Version 1.268.0):** GateControl bindet Pi-hole
 nicht mehr an – die Seite „Pi-hole“, die Pi-hole-Einstellungen, die Rechte
 `pihole` und `pihole:control` für API-Tokens und die Adressen

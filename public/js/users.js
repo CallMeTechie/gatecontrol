@@ -1558,10 +1558,23 @@
     show($('us-wz-classic-wrap'), wz.kind === 'token');
   }
 
+  /** The person is a child: do the times and blocks of its home hold on a new device? Only said, nothing is held up. */
+  function renderChild(c) {
+    const box = clear($('us-wz-child'));
+    box.hidden = !c || wz.kind !== 'device';
+    if (box.hidden) return;
+    const owner = ownerOf(wz.ownerId);
+    box.dataset.why = c.why || '';
+    box.appendChild(el('b', null, T('us.wz.child', { name: owner ? nameOf(owner) : '' })));
+    box.appendChild(document.createTextNode(' ' + (c.why ? T('us.wz.child_gap', { home: c.home || T('us.wz.child_pause') }) : c.profile ? T('us.wz.child_ok', { profile: c.profile }) : T('us.wz.child_free'))));
+    if (c.why && /^\/(?!\/)/.test(c.href || '')) box.appendChild(el('div', null, el('a', { class: 'us-link', href: c.href }, T('us.wz.child_open'))));
+  }
   async function loadOwnerPeers() {
     wz.peers = [];
+    const asked = wz.ownerId;
+    renderChild(null);
     if (wz.ownerId != null) {
-      try { const d = await call('GET', '/api/v1/users/' + wz.ownerId); wz.peers = d.peers || []; if (d.machine_binding) state.mb = d.machine_binding; } catch (_) { wz.peers = []; }
+      try { const d = await call('GET', '/api/v1/users/' + wz.ownerId); if (asked !== wz.ownerId) return; renderChild(d.child); wz.peers = d.peers || []; if (d.machine_binding) state.mb = d.machine_binding; } catch (_) { wz.peers = []; }
     }
     const sel = clear($('us-wz-peer'));
     const owner = ownerOf(wz.ownerId);

@@ -466,6 +466,21 @@ filtered are:
 - Apps that are **excluded from the tunnel** in the GateControl app: their
   traffic goes past the VPN and therefore past the DNS protection.
 
+**Children: do the rules at home hold in the VPN as well?** If a child (role
+“child” in a family group) has times or blocks in the DNS filter at home, they
+hold in the VPN only when the DNS protection holds them there too. If something
+is missing, GateControl tells administrators in three places:
+
+- **Dashboard**, “Needs attention”: which child, which devices, why and what
+  helps. “Hide” is for all administrators, until something changes.
+- **Security check**, “Rules for children in the VPN”.
+- **“Add device”**, as soon as you choose a child as the owner.
+
+The easiest way is to link the child's profile in the DNS protection with their
+profile at home. GateControl locks and changes nothing by itself. A suspension
+is reported only after an hour. While the VPN is off on the device, no rule
+holds on the way, whatever is set here.
+
 **Pi-hole integration removed (version 1.268.0):** GateControl no longer
 connects to Pi-hole – the page “Pi-hole”, the Pi-hole settings, the API token
 scopes `pihole` and `pihole:control` and the addresses `/api/v1/pihole/…` are
