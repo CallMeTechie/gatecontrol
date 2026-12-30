@@ -77,6 +77,7 @@ describe('file area: page', () => {
   it('the terminal page shows nothing of it as long as nobody hands it an area', () => {
     const page = read('templates/aurora/pages/remote-term.njk');
     for (const line of page.split('\n').filter((l) => /rterm-btn-files|rterm-files|remote-files|rf-cfg/.test(l))) assert.ok(/\{% if term\.files %\}|\{% endif %\}|include|rf-cfg|script src/.test(line), line);
-    assert.doesNotMatch(read('src/routes/remoteSession.js'), /files/);
+    // and it hands one over only for a ticket that has files
+    assert.match(read('src/routes/remoteSession.js'), /filesOf = \(t\) => \(t\.files \?/);
   });
 });

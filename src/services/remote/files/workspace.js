@@ -3,16 +3,17 @@
 // One open file area (docs/feature-ssh-files.md): the connection to the device and what a person can do in it, in the
 // words of the page (routes/remoteFiles.js) — paths and names as base64url, results as plain JSON.
 //
-// It knows nothing of tickets and rights. Whoever makes it (the ticket kind „files“) decides
-//   connect()        → a connected ssh2 client, host key checked (term.js connectSsh)
+// It knows nothing of tickets and rights. Whoever makes it (areas.js) decides
+//   connect()        → a connected ssh2 client, host key checked (areas.js)
 //   startIn(client)  → where to begin (cwd.js) or null
 //   account          the name of the account on the device, to show
 //   write            false: „Nur lesen“
 //   sudo             true: the person may work „Als Administrator“ here; for counting the tries: target, the device, and
 //   login            the account on it, whoever comes by whatever entry (host key and user name)
 //   audit(action, details)   every action with path and size, never contents
-// and calls close(reason) when the access ends: every transfer ends at once, nothing connects again.
+// and calls close(reason) when the access ends: every transfer ends at once (`signal`), nothing connects again.
 
+const crypto = require('node:crypto');
 const paths = require('./paths');
 const folder = require('./folder');
 const { openPlain, openRoot } = require('./open');
@@ -26,6 +27,7 @@ const PART_BYTES = 8 * 1024 * 1024;
 const TRANSFERS_MAX = 2; // per person, over all their open file areas
 const UPLOADS_MAX = 50; // begun and not finished
 const ITEMS_MAX = 1000; // in one request
+const DOWNLOAD_MS = 60000;
 const running = new Map(); // person → transfers under way
 
 /**
@@ -46,15 +48,20 @@ class Workspace {
     Object.assign(this, { person, connect, target, login, account, startIn, write, sudo, rootHome, audit });
     this.root = null; // the RootArea, while the person works as administrator
     this.rising = false;
+    this.transfers = 0; // under way, those of root included
+    this.aborter = new AbortController();
     this.client = null;
     this.sftp = null;
     this.trash = null;
     this.home = null;
     this.opening = null;
     this.uploads = new Map(); // id → Upload
+    this.tickets = new Map(); // key of a download → { dir, id, until }
     this.ended = null; // the reason, once the access is over
     this.lastActive = Date.now();
   }
+
+  get signal() { return this.aborter.signal; }
 
   /** The access is over: transfers break off now. */
   close(reason = 'closed') {
@@ -62,6 +69,7 @@ class Workspace {
     this.ended = reason;
     if (this.root) this.root.close('ended');
     if (this.sftp) this.sftp.close('ended');
+    this.aborter.abort(new SftpError('ended'));
     if (this.client) { try { this.client.end(); } catch { /* closed */ } }
     this.uploads.clear();
   }
@@ -99,10 +107,14 @@ class Workspace {
     const n = running.get(this.person) || 0;
     if (n >= TRANSFERS_MAX) throw new SftpError('busy');
     running.set(this.person, n + 1);
+    const top = this.area || this;
+    top.transfers++;
     let on = true;
     return () => {
       if (!on) return;
       on = false;
+      top.transfers--;
+      top.lastActive = Date.now();
       const m = running.get(this.person) - 1;
       if (m > 0) running.set(this.person, m); else running.delete(this.person);
     };
@@ -353,7 +365,7 @@ class Workspace {
       let left = PART_BYTES;
       const limited = (async function* () { for await (const d of source) { left -= d.length; if (left < 0) throw new SftpError('too_large'); yield d; } })();
       return { at: await u.append(at, limited) };
-    } finally { free(); this.lastActive = Date.now(); }
+    } finally { free(); }
   }
 
   async uploadFinish(id) {
@@ -372,6 +384,29 @@ class Workspace {
     return {};
   }
 
+  /**
+   * A download is asked for first → { download: key }, good once and for a minute: the address the browser fetches then
+   * holds no path (addresses end up in logs).
+   */
+  async downloadAsk(dir, id) {
+    pathOfId(dir);
+    paths.nameOfId(id);
+    await this._sftp();
+    const now = Date.now();
+    for (const [k, t] of this.tickets) if (now >= t.until) this.tickets.delete(k);
+    if (this.tickets.size >= 100) throw new SftpError('busy');
+    const key = crypto.randomBytes(12).toString('hex');
+    this.tickets.set(key, { dir, id, until: now + DOWNLOAD_MS });
+    return { download: key };
+  }
+
+  async downloadTake(key) {
+    const t = this.tickets.get(key);
+    this.tickets.delete(key);
+    if (!t || Date.now() >= t.until) throw new SftpError('not_found');
+    return this.download(t.dir, t.id);
+  }
+
   /** → { name, size, body, close } — the end of body (or close) writes the log: whole or broken. */
   async download(dir, id) {
     const name = paths.nameOfId(id);
@@ -385,7 +420,6 @@ class Workspace {
       if (over) return;
       over = true;
       free();
-      this.lastActive = Date.now();
       this.audit('download', { path: show(d.path), size, ...(whole || (d.size && size >= d.size) ? {} : { broken: true }) });
       await d.close();
     };
@@ -411,6 +445,7 @@ class RootArea extends Workspace {
     if (this.ended) return;
     this.ended = reason;
     this.sftp.close(reason);
+    this.aborter.abort(new SftpError(reason));
     this.uploads.clear();
   }
 

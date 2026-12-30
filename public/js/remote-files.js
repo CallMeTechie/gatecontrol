@@ -93,10 +93,10 @@
     moreBtn.setAttribute('aria-haspopup', 'menu');
     clear(host).classList.add('rf');
     [el('header', { class: 'rf-head' }, [
-      o.onClose ? round('back', T('back'), o.onClose, 'rf-back') : null,
+      o.onClose ? round('back', T('back'), close, 'rf-back') : null,
       el('h2', { class: 'rf-title' }, [T('title'), el('span', { text: o.title ? ' · ' + o.title : '' })]),
       round('refresh', T('refresh'), function () { reload(); }), moreBtn,
-      o.onClose && !o.page ? round('close', T('close'), o.onClose, 'rf-x') : null,
+      o.onClose && !o.page ? round('close', T('close'), close, 'rf-x') : null,
     ]), strip, crumbs, tools, main, ups, foot, drop, live, frame, pickFiles, pickFolder].forEach(function (n) { host.appendChild(n); });
 
     function menuOfPage() {
@@ -239,6 +239,11 @@
       }
       return rise(undefined);
     }
+    /** Closing „Dateien“ ends the administrator, as the password window says. */
+    function close() {
+      if (!S.root) { o.onClose(); return; }
+      leaveRoot().then(function () { if (!S.root) o.onClose(); });
+    }
     function leaveRoot() {
       var mine = jobs.filter(function (j) { return j.root && active(j); });
       return (mine.length ? sure(T('root_end_label'), [el('p', { text: T('root_busy') })], T('root_end')) : Promise.resolve(true)).then(function (y) {
@@ -262,8 +267,11 @@
         lost(code);
         tell(T('download_failed'), say(code, e.name));
       };
-      frame.src = o.base + '/download?dir=' + encodeURIComponent(S.dir) + '&id=' + encodeURIComponent(e.id) + (S.root ? '&as=root' : '');
-      live.textContent = T('download_started', { name: e.name });
+      var as = S.root ? '?as=root' : '';
+      act('download', { dir: S.dir, id: e.id }).then(function (r) {
+        frame.src = o.base + '/download/' + encodeURIComponent(r.download) + as;
+        live.textContent = T('download_started', { name: e.name });
+      }, function (x) { tell(T('download_failed'), say(x.code, e.name)); });
     }
     function newFolder() {
       askName(T('new_folder'), '', T('create')).then(function (name) {
@@ -628,6 +636,12 @@
     });
     function busy() { return jobs.some(active); }
     window.addEventListener('beforeunload', function (e) { if (busy()) { e.preventDefault(); e.returnValue = ''; } });
+
+    // the page goes: the connection to the device and the administrator with it, not after half an hour
+    window.addEventListener('pagehide', function (e) {
+      if (e.persisted || S.over) return;
+      fetch(o.base + '/do', { method: 'POST', keepalive: true, credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': o.csrf }, body: '{"op":"bye"}' }).catch(function () { /* gone */ });
+    });
 
     begin();
     return { reload: reload, busy: busy };

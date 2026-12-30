@@ -814,7 +814,7 @@ router.use('/api/v1/portal', portalIdentity, portalApiLimiter, portalOwner, requ
 // Signed-in people only (web or portal session); not behind the portal's
 // "enabled" switch, so the link also works on the web UI host.
 const groupJoin = require('./groupJoin');
-const { portalPageLimiter, gatewaySshLimiter } = require('../middleware/rateLimit');
+const { portalPageLimiter, gatewaySshLimiter, remoteFilesLimiter } = require('../middleware/rateLimit');
 router.get('/portal/groups/join/:token', portalPageLimiter, portalIdentity, portalOwner, groupJoin.page);
 router.post('/portal/groups/join/:token', portalPageLimiter, csrfProtection, portalIdentity, portalOwner, groupJoin.accept);
 
@@ -825,6 +825,10 @@ const remoteSession = require('./remoteSession');
 router.get('/remote/session/:ref', portalPageLimiter, portalIdentity, portalOwner, remoteSession.page);
 router.post('/remote/session/:ref/token', portalPageLimiter, csrfProtection, portalIdentity, portalOwner, remoteSession.token);
 router.get('/remote/session/:ref/recording', portalPageLimiter, portalIdentity, portalOwner, remoteSession.recording);
+// its file area (docs/feature-ssh-files.md)
+router.post('/remote/session/:ref/files/do', remoteFilesLimiter, csrfProtection, portalIdentity, portalOwner, remoteSession.files.act);
+router.put('/remote/session/:ref/files/upload/:id', remoteFilesLimiter, csrfProtection, portalIdentity, portalOwner, remoteSession.files.part);
+router.get('/remote/session/:ref/files/download/:key', remoteFilesLimiter, portalIdentity, portalOwner, remoteSession.files.download);
 // a gateway opened from the plugin „Fernzugriff“: the fresh confirmation on the session page (gc.remote version 11)
 router.post('/remote/session/:ref/reauth', gatewaySshLimiter, csrfProtection, portalIdentity, portalOwner, remoteSession.reauth);
 router.post('/remote/session/:ref/confirm', gatewaySshLimiter, csrfProtection, portalIdentity, portalOwner, remoteSession.confirm);

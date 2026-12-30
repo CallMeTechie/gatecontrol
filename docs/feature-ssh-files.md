@@ -2,7 +2,7 @@
 
 Dateibereich zu den SSH-Geräten von „Fernzugriff“ und zu den Gateways mit Fernwartung: ansehen, hoch- und
 herunterladen, neuer Ordner, umbenennen, Papierkorb. Dieses Dokument hält fest, was gelten muss, und wächst mit den
-Teilen. **Stand: alles bis zur Seite, aber noch nicht eingehängt.** Für niemanden sichtbar oder erreichbar.
+Teilen. **Stand: Server und Seite fertig. Erreichbar erst, wenn das Plugin „Fernzugriff“ ein Ticket mit `files` anfordert.**
 
 ## Bausteine
 
@@ -16,9 +16,9 @@ Teilen. **Stand: alles bis zur Seite, aber noch nicht eingehängt.** Für nieman
 | `src/services/remote/files/transfer.js` | Hochladen in Stücken, Herunterladen | da |
 | `src/services/remote/files/cwd.js` | Ordner, in dem die Person gerade arbeitet (tmux) | da |
 | `src/services/remote/files/workspace.js` | ein offener Dateibereich: Verbindung, Vorgänge, Protokoll, `close(grund)` | da |
-| `src/routes/remoteFiles.js` | Anfragen der Seite, noch ohne Adresse | da |
+| `src/routes/remoteFiles.js` | Anfragen der Seite, unter `/remote/session/<ref>/files/` | da |
 | `public/js/remote-files*.js`, `remote-files.njk`, `partials/remote-files-texts.njk` | die Seite, allein und neben dem Terminal | da |
-| Ticketart `files`, Adresse, Protokoll | nach dem Umbau von `sessions.js` („Zugang entzogen beendet Sitzungen“) | folgt |
+| `src/services/remote/files/areas.js`, `sessions.js` | Dateibereich hinter einem Ticket, Grenzen, Protokoll | da |
 | Recht, Hauptschalter, Knöpfe | Plugin „Fernzugriff“ | folgt |
 | Gateways | Kern-Weg `gatewaySsh/access.js` | folgt |
 
@@ -180,6 +180,26 @@ endgültig gelöscht werden soll.
 - Namen zeigt `show()`: Steuerzeichen und Zeichen, die die Schreibrichtung drehen, werden zu „�“. Die Seite setzt Namen
   nur als Text. Geöffnet wird über die rohen Bytes (base64url).
 
+## Ticket (`areas.js`, gc.remote Version 14)
+
+Das Plugin entscheidet vor jedem Ticket über Hauptschalter und Rechte. Der Kern hält das Ticket daran fest:
+
+- `files: { mode: 'view' | 'control', sudo }` steht im Ticket und lässt sich vom Browser nicht ändern. Allein mit
+  `engine: 'files'` oder neben einem Terminal mit `engine: 'term'`. Ohne `files` gibt es keinen Bereich.
+- Vor **jeder Anfrage** und vor und nach **jeder Verbindung** wird das Ticket neu geprüft (`sessions.admitFiles`: noch da, Person
+  aktiv, Plugin läuft, höchstens 8 Stunden). Sonst kommt `ended`, für Fremde und Unbekanntes genauso.
+- Der Bereich meldet sich mit `sessions.opened({ close })` an. Abmelden, gesperrtes Konto, entzogenes Recht: `close` bricht
+  laufende Übertragungen sofort ab (`Workspace.signal`), auch wenn der Browser langsam ist. `gc.remote.end({ files: true })`
+  beendet nur die Dateien und lässt ein Terminal daneben offen.
+- Der Host-Schlüssel muss schon bestätigt sein, sonst wird kein Passwort gesendet.
+- **Eigene Grenzen** (`GC_REMOTE_FILES_MAX` 50, `_MAX_PER_TARGET` 8, `_MAX_PER_USER` 4): Dateibereiche nehmen keinem Terminal
+  den Platz und umgekehrt. Nach `GC_REMOTE_FILES_IDLE_MIN` (30) Minuten ohne Benutzung schließt der Bereich, mit laufender
+  Übertragung nicht. Die Seite öffnet ihn bei Bedarf neu, „Als Administrator“ ist dann vorbei. Schließt die Seite, endet er gleich.
+- **Protokoll:** je Aktion ein Eintrag `remote_file_<aktion>` mit Person, Gerät, Aktion, Pfad (Steuerzeichen ersetzt), Größe und
+  `as: root`. Nur im Protokoll (`logOnly`): keine Webhooks, Mails oder Mitteilungen. Der KI-Assistent liest diese Einträge nicht, das
+  Plugin auch nicht. Sie werden wie alle Einträge nach der eingestellten Zeit gelöscht.
+- Adressen enthalten keine Pfade. Ein Download bekommt vorher eine Nummer, die einmal und eine Minute gilt.
+
 ## Als Administrator (`workspace.js RootArea`)
 
 Ein zweiter Kanal über `sudo` auf derselben Verbindung, mit eigenem Papierkorb und eigenen Uploads. Nur wer das Recht
@@ -213,7 +233,8 @@ lokal wird ohne ihn übersprungen; `GC_TEST_SFTP_SERVER` nennt einen anderen Pfa
 nimmt beide echten sudo mit eigenen Testkonten (`GC_TEST_SUDO=classic,rs`, nur als root, eigener CI-Schritt; fehlt eines von beiden, ist er rot).
 
 `tests/remote_files_admin.test.js` und `tests/e2e/scenarios/53-ssh-files-admin.js` nehmen das gespielte sudo
-(`tests/helpers/fakeSudo.js`). Dass Dateien wirklich den Besitzer wechseln, prüft der CI-Schritt, der als root läuft.
+(`tests/helpers/fakeSudo.js`). `tests/remote_files_ticket.test.js` prüft
+Ticket, Entzug, Grenzen und Protokoll mit der ganzen App. Dass Dateien wirklich den Besitzer wechseln, prüft der CI-Schritt, der als root läuft.
 
 `tests/remote_files_ops.test.js` und `remote_files_page.test.js` arbeiten in einem Temp-Ordner,
 `tests/e2e/scenarios/49-ssh-files.js` bedient die Seite im Browser. **Kein Test schickt eine Lösch- oder

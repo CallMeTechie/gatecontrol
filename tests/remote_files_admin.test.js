@@ -86,7 +86,7 @@ describe('as administrator behind the page', { skip: real.skip }, () => {
     app.use((req, res, next) => { res.on('finish', () => { if (req.body && req.body.op === 'root_on') assert.ok(!('password' in req.body)); }); next(); });
     app.post('/x/do', h.act);
     app.put('/x/upload/:id', h.part);
-    app.get('/x/download', h.download);
+    app.get('/x/download/:key', h.download);
   });
   beforeEach(() => {
     if (w) w.close();
@@ -171,7 +171,8 @@ describe('as administrator behind the page', { skip: real.skip }, () => {
     w.client.end(); // the connection breaks: the account comes back by itself, root does not
     await new Promise((r) => { setTimeout(r, 50); });
     assert.equal((await act({ op: 'mkdir', as: 'root', dir: d, name: 'c' }, 409)).error, 'root_over');
-    await supertest(app).get(`/x/download?as=root&dir=${d}&id=${id('x')}`).expect(409);
+    await act({ op: 'download', as: 'root', dir: d, id: id('x') }, 409);
+    await supertest(app).get('/x/download/aaaa?as=root').expect(409);
     await supertest(app).put('/x/upload/aaaa?at=0&as=root').send(Buffer.from('x')).expect(409);
     await act({ op: 'list', dir: d });
     await rise();
@@ -193,7 +194,7 @@ describe('as administrator behind the page', { skip: real.skip }, () => {
     await act({ op: 'upload_finish', as: 'root', upload: u.upload });
     assert.equal(fs.readFileSync(p('x.txt'), 'utf8'), 'abc');
     assert.deepEqual(log.at(-1), ['upload', { path: p('x.txt'), size: 3, as: 'root' }]);
-    const r = await supertest(app).get(`/x/download?as=root&dir=${d}&id=${id('x.txt')}`).buffer().parse((q, cb) => { const b = []; q.on('data', (x) => b.push(x)); q.on('end', () => cb(null, Buffer.concat(b))); }).expect(200);
+    const r = await supertest(app).get(`/x/download/${(await act({ op: 'download', as: 'root', dir: d, id: id('x.txt') })).download}?as=root`).buffer().parse((q, cb) => { const b = []; q.on('data', (x) => b.push(x)); q.on('end', () => cb(null, Buffer.concat(b))); }).expect(200);
     assert.equal(String(r.body), 'abc');
     while (log.at(-1)[0] !== 'download') await new Promise((ok) => { setTimeout(ok, 5); }); // written after the answer
     assert.deepEqual(log.at(-1), ['download', { path: p('x.txt'), size: 3, as: 'root' }]);

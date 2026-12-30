@@ -115,7 +115,7 @@ module.exports = [
       const from = Date.now() - days * DAY_MS;
       // the message is only looked through for a cause from the fixed list, never passed on
       const rows = getDb().prepare(`SELECT event_type, severity, message, details, created_at FROM activity_log
-        WHERE created_at >= ? AND severity IN (${levels.map(() => '?').join(',')}) AND event_type NOT LIKE 'assistant%' ORDER BY created_at DESC, id DESC LIMIT 5000`)
+        WHERE created_at >= ? AND severity IN (${levels.map(() => '?').join(',')}) AND event_type NOT LIKE 'assistant%' AND event_type NOT LIKE 'remote_file_%' ORDER BY created_at DESC, id DESC LIMIT 5000`)
         .all(new Date(from).toISOString().slice(0, 19).replace('T', ' '), ...levels);
       const groups = new Map();
       for (const r of rows) {

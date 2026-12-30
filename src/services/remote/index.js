@@ -1,6 +1,6 @@
 'use strict';
 
-// gc.remote, version 13 — the core part of the plugin "Fernzugriff"
+// gc.remote, version 14 — the core part of the plugin "Fernzugriff"
 // (gatecontrol-remote; docs/plugins.md "Remote access"). A plugin process has
 // no network of its own and its frames have connect-src 'none', so the core
 // keeps the transport (guacd, the tunnels, the session page, the key vault,
@@ -13,6 +13,7 @@
 //   targets.js     gc.remote.probe / wake / listener(s) / gateways / hubAddress / peerAddress
 //   recordings.js  gc.remote.recordings.* — asciicast of the terminal, guacd's recordings on the drive (stage 3)
 //   term.js        the SSH terminal of the core (ssh2, gc-term.v1), gc.remote.tmux.list (stage 3)
+//   files/         the file area of an SSH device: SFTP, sudo, bin, transfers; areas.js puts one behind a ticket
 //   hostKeys.js    gc.remote.hostKeys.* — pinned SSH host keys (stage 3)
 //   screen.js      the screen relay gc-screen.v1 of phones and PCs (stage 5, control stage 6, desktop stage 7), tickets by gc.remote.screen
 //   sshkeys.js     ed25519 pairs for gc.remote.vault.generate, fingerprints
@@ -41,7 +42,8 @@
 // 12: enrollment.installer — the one line that sets a Linux computer up (agentScript, GET /agent.sh)
 // 13: end for a person and / or a target, with a reason; end by sessionId takes the ticket too (no reconnect). The core
 //     itself ends the sessions of a person, an app token or a VPN device that lost its access (revoke.js)
-const VERSION = 13;
+// 14: engine files and `files: { mode, sudo? }` beside a terminal, end with files: true (files/areas.js, docs/feature-ssh-files.md)
+const VERSION = 14;
 
 const sessions = require('./sessions');
 const vault = require('./vault');

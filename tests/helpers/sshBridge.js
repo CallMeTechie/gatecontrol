@@ -6,6 +6,7 @@
 const { spawn } = require('node:child_process');
 const { Client, Server, utils } = require('ssh2');
 const real = require('./sftpServer');
+const { fingerprint } = require('../../src/services/remote/sshkeys');
 
 /** About 1 of 200 keys ssh2 1.17.0 makes it cannot read itself ("Malformed OpenSSH private key"): take the next one. */
 function hostKey() {
@@ -26,7 +27,8 @@ async function start({ wrap = (cmd) => ['/bin/sh', ['-c', cmd]], env = process.e
     ch.on('close', () => { c.stdin.end(); c.kill(); });
     c.on('close', (code) => { log.children.delete(c); try { ch.exit(code == null ? 1 : code); ch.end(); } catch { /* closed */ } });
   };
-  const srv = new Server({ hostKeys: [hostKey()] }, (c) => {
+  const key = hostKey();
+  const srv = new Server({ hostKeys: [key] }, (c) => {
     c.on('error', () => {});
     c.on('authentication', (x) => x.accept());
     c.on('session', (ok) => {
@@ -42,6 +44,8 @@ async function start({ wrap = (cmd) => ['/bin/sh', ['-c', cmd]], env = process.e
   const clients = [];
   return {
     log,
+    port: srv.address().port,
+    fingerprint: fingerprint(utils.parseKey(key).getPublicSSH()), // { alg, sha256 }
     async connect() {
       const c = new Client();
       clients.push(c);

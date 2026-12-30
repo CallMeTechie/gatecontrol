@@ -1,0 +1,143 @@
+'use strict';
+
+// The file areas of gc.remote tickets (docs/feature-ssh-files.md): a ticket that carries `files` — engine 'files', or a
+// terminal with files beside it — gets one area, opened by the first request of its page (routes/remoteFiles.js). An
+// area is a session like the others: a row of remote_sessions, registered with sessions.opened({ close }), so whatever
+// ends the ticket (signed out, access withdrawn, the plugin) ends its transfers at once and nothing connects again.
+//
+// Before every request and every connection the ticket is asked again (sessions.admitFiles). What the ticket allows —
+// changing, „Als Administrator“ — is fixed when the plugin makes it; the browser cannot ask for more.
+//
+// Limits of their own, not those of the terminals: areas per person, per device and in all; transfers per person are
+// Workspace's. An area nobody uses for idleMinutes closes (the page opens it again); one with a transfer does not.
+
+const config = require('../../../../config/default');
+const logger = require('../../../utils/logger');
+const { SftpError } = require('./sftp');
+
+const CHECK_MS = 60000;
+const areas = new Map(); // ref → { w, sid, ticket }
+
+function sessions() { return require('../sessions'); }
+
+/** Is there room for one more → { ok } | { ok: false, reason }. The area a ticket has already does not count. */
+function admit({ userId, pluginId, targetId, ref = null }) {
+  const c = config.remoteFiles;
+  const open = [...areas].filter(([r]) => r !== ref).map(([, a]) => a.ticket);
+  if (open.length >= c.max) return { ok: false, reason: 'global_limit' };
+  if (open.filter((t) => t.pluginId === pluginId && t.target.id === targetId).length >= c.maxPerTarget) return { ok: false, reason: 'target_limit' };
+  if (open.filter((t) => t.userId === userId).length >= c.maxPerUser) return { ok: false, reason: 'user_limit' };
+  return { ok: true };
+}
+
+const ACTIONS = Object.freeze({
+  upload: 'uploaded', download: 'downloaded', mkdir: 'created folder', rename: 'renamed', trash: 'moved to the bin', delete: 'deleted for good',
+  restore: 'restored', trash_remove: 'removed from the bin', trash_empty: 'emptied the bin', trash_sweep: 'removed old entries from the bin',
+  sudo_on: 'became administrator (root)', sudo_off: 'ended administrator (root)', sudo_refused: 'sudo password refused',
+});
+
+/**
+ * One entry of the activity log per action: who, on which device, what, the path (control characters shown as „�“),
+ * the size, as root. Only in the log (logOnly): no webhook, mail or notification carries a path, and the assistant does not
+ * read these entries (assistant/tools/messages.js).
+ */
+function record(t, action, d) {
+  try {
+    const u = require('../../../db/connection').getDb().prepare('SELECT username FROM users WHERE id = ?').get(t.userId);
+    const what = `${ACTIONS[action] || action}${d.path ? ` "${d.path}"` : ''}${d.to ? ` → "${d.to}"` : ''}${d.as === 'root' ? ' as root' : ''}${d.broken ? ' (broken off)' : ''}`;
+    require('../../activity').log('remote_file_' + action, `Files on "${t.target.name || t.target.id}": ${u ? u.username : '#' + t.userId} ${what}`, {
+      source: 'plugin', severity: action === 'sudo_refused' ? 'warning' : 'info', ipAddress: t.clientIp || null, logOnly: true,
+      details: { plugin: t.pluginId, userId: t.userId, targetId: t.target.id, targetName: t.target.name || null, action, ...d },
+    });
+  } catch (e) { logger.warn({ err: e.message, action }, 'file area: action not logged'); }
+}
+
+/** The connection of an area: the ticket still good, the host key pinned, the secret from the vault only now. */
+async function connect(t, a) {
+  const plugin = sessions().admitFiles(t);
+  if (!plugin) throw new SftpError('ended');
+  const { connectSsh, secretOf } = require('../term');
+  let ep;
+  try { ep = await require('../targets').endpoint(plugin, t.target); } catch { ep = null; }
+  if (!ep || !ep.host) throw new SftpError('unreachable');
+  if (!t.target.listener) t.endpointHost = ep.host; // the VPN device behind a name (sessions.linksOf)
+  const secret = secretOf(t.pluginId, t.credential, t.target);
+  let client = null;
+  const stop = () => { try { if (client) client.end(); } catch { /* closed */ } };
+  a.w.signal.addEventListener('abort', stop);
+  try {
+    if (a.w.ended) throw new SftpError('ended');
+    const c = await connectSsh({
+      host: ep.host, port: ep.port, secret, onClient: (x) => { client = x; },
+      verify: (fp) => {
+        const r = require('../hostKeys').check(t.pluginId, t.target.id, fp, { userId: t.userId, targetName: t.target.name });
+        if (r !== 'ok') throw new SftpError(r === 'mismatch' ? 'host_key_mismatch' : 'host_key_unpinned');
+        // whoever comes by whatever entry: the same account on the same device (tries.js)
+        a.w.login = `${fp.sha256}\n${secret.username}`;
+        a.w.account = String(secret.username);
+        return true;
+      },
+    });
+    // withdrawn while it connected
+    if (!sessions().admitFiles(t)) { c.end(); throw new SftpError('ended'); }
+    if (!a.started) { a.started = true; sessions().started(a.sid); }
+    return c;
+  } catch (e) {
+    if (a.w.ended) throw new SftpError('ended');
+    throw e;
+  } finally { a.w.signal.removeEventListener('abort', stop); }
+}
+
+/** The area of a claimed ticket, made when there is none → Workspace. Throws SftpError ended | busy | unavailable. */
+function of(t) {
+  if (!t || !t.files || !sessions().admitFiles(t)) throw new SftpError('ended');
+  const have = areas.get(t.ref);
+  if (have) { have.bye = false; return have.w; }
+  if (!admit({ userId: t.userId, pluginId: t.pluginId, targetId: t.target.id }).ok) throw new SftpError('areas');
+  const { Workspace } = require('./workspace');
+  const a = { ticket: t, sid: null, started: false, w: null };
+  a.w = new Workspace({
+    person: t.userId, target: `${t.pluginId}\n${t.target.id}`, write: t.files.mode === 'control', sudo: t.files.sudo === true,
+    connect: () => connect(t, a),
+    startIn: t.tmux ? (c) => require('./cwd').tmuxCwd(c, t.tmux.attach || t.tmux.create) : null,
+    audit: (action, d) => record(t, action, d),
+  });
+  areas.set(t.ref, a);
+  try {
+    a.sid = sessions().opened({ remoteRef: t.ref, remotePlugin: t.pluginId, remoteTarget: t.target.id, remoteUser: t.userId, protocol: 'ssh', remoteMode: t.files.mode },
+      { clientIp: t.clientIp || null, engine: 'files', via: 'browser', close: (reason) => shut(a, reason) });
+  } catch { shut(a, 'ended'); throw new SftpError('ended'); }
+  return a.w;
+}
+
+function shut(a, reason) {
+  if (areas.get(a.ticket.ref) === a) areas.delete(a.ticket.ref);
+  a.w.close(reason || 'ended');
+}
+
+/** The page was closed: at once, or when a download that is still running is through. */
+function bye(ref) {
+  const a = areas.get(ref);
+  if (!a) return;
+  if (a.w.transfers) a.bye = true; else leave(ref);
+}
+
+/** The page closed, or nobody used it: the area goes, the ticket stays. */
+function leave(ref, reason = 'normal') {
+  const a = areas.get(ref);
+  if (!a) return;
+  shut(a, reason);
+  if (a.sid) { try { sessions().end(a.sid, reason); } catch (e) { logger.warn({ err: e.message }, 'file area: end not recorded'); } }
+}
+
+function check(now = Date.now()) {
+  for (const [ref, a] of [...areas]) {
+    if (now >= a.ticket.expiresAt) leave(ref, 'time_limit');
+    else if (!a.w.transfers && (a.bye || now - a.w.lastActive >= config.remoteFiles.idleMinutes * 60000)) leave(ref);
+    else if (a.sid) sessions().heartbeat(a.sid);
+  }
+}
+const timer = setInterval(() => { try { check(); } catch (e) { logger.warn({ err: e.message }, 'file areas not checked'); } }, CHECK_MS);
+if (timer.unref) timer.unref();
+
+module.exports = { of, admit, bye, leave, check, _areas: areas };

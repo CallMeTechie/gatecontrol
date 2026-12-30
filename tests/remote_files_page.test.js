@@ -55,6 +55,7 @@ describe('the file area behind the page', { skip: real.skip }, () => {
   let home, device, w, log, app, conns;
   const p = (...a) => path.join(home, ...a);
   const act = async (body, status = 200) => (await supertest(app).post('/x/do').send(body).expect(status)).body;
+  const file = async (name) => '/x/download/' + (await act({ op: 'download', dir: id(home), id: id(name) })).download;
   const area = (o = {}) => new Workspace({ person: 1, account: 'demo', write: true, connect: async () => { conns++; return device.connect(); }, audit: (a, d) => log.push([a, d]), ...o });
   const put = (u, at, d) => supertest(app).put(`/x/upload/${u.upload}?at=${at}`).set('Content-Type', 'application/octet-stream').send(d);
   before(async () => {
@@ -65,7 +66,7 @@ describe('the file area behind the page', { skip: real.skip }, () => {
     app.use(express.json());
     app.post('/x/do', h.act);
     app.put('/x/upload/:id', h.part);
-    app.get('/x/download', h.download);
+    app.get('/x/download/:key', h.download);
   });
   beforeEach(() => {
     if (w) w.close();
@@ -166,7 +167,7 @@ describe('the file area behind the page', { skip: real.skip }, () => {
     const name = 'bö"se\n.html';
     fs.writeFileSync(p(name), '<script>1</script>');
     const text = (res, cb) => { const b = []; res.on('data', (d) => b.push(d)); res.on('end', () => cb(null, Buffer.concat(b).toString())); };
-    const r = await supertest(app).get('/x/download').query({ dir: id(home), id: id(name) }).buffer(true).parse(text).expect(200);
+    const r = await supertest(app).get(await file(name)).buffer(true).parse(text).expect(200);
     assert.equal(r.body, '<script>1</script>');
     assert.equal(r.headers['content-type'], 'application/octet-stream');
     assert.equal(r.headers['content-length'], '18');
@@ -176,20 +177,20 @@ describe('the file area behind the page', { skip: real.skip }, () => {
     for (let i = 0; i < 50 && !log.length; i++) await new Promise((x) => { setTimeout(x, 10); }); // the last byte is out before the file is closed
     assert.deepEqual(log, [['download', { path: show(Buffer.from(p(name))), size: 18 }]]);
     fs.mkdirSync(p('ordner'));
-    await supertest(app).get('/x/download').query({ dir: id(home), id: id('ordner') }).expect(409);
+    await supertest(app).get(await file('ordner')).expect(409);
   });
 
   it('a file that ends too early breaks the answer off: the browser must not take it for whole', async () => {
     const srv = http.createServer(app).listen(0, '127.0.0.1');
     await new Promise((r) => { srv.once('listening', r); });
-    const get = () => new Promise((resolve) => {
-      http.get({ port: srv.address().port, host: '127.0.0.1', path: `/x/download?dir=${id(home)}&id=${id('a')}` }, (res) => {
+    const get = async () => { const address = await file('a'); return new Promise((resolve) => {
+      http.get({ port: srv.address().port, host: '127.0.0.1', path: address }, (res) => {
         let n = 0;
         res.on('data', (d) => { n += d.length; });
         res.on('error', () => resolve(['broken', n]));
         res.on('end', () => resolve([res.complete ? 'whole' : 'broken', n]));
       }).on('error', () => resolve(['broken', 0])); // torn off before the first byte arrived
-    });
+    }); };
     const { download } = w;
     const { SftpError } = require('../src/services/remote/files/sftp');
     // the size is known (100) or not (0): in both cases the end is no normal one
@@ -215,8 +216,9 @@ describe('the file area behind the page', { skip: real.skip }, () => {
       q.on('error', () => resolve('error'));
       q.write('a'); // and nothing more
     });
+    const address = await file('gross');
     const down = new Promise((resolve) => {
-      http.get({ port, host: '127.0.0.1', path: `/x/download?dir=${id(home)}&id=${id('gross')}` }, (res) => {
+      http.get({ port, host: '127.0.0.1', path: address }, (res) => {
         res.once('data', () => { res.pause(); setTimeout(() => { w.close('access_revoked'); res.resume(); }, 50); });
         res.on('error', () => resolve('broken'));
         res.on('end', () => resolve('whole'));
@@ -240,7 +242,7 @@ describe('the file area behind the page', { skip: real.skip }, () => {
     fs.writeFileSync(p('a'), 'a');
     assert.equal((await act({ op: 'start' })).write, false);
     await act({ op: 'list', dir: id(home) });
-    await supertest(app).get('/x/download').query({ dir: id(home), id: id('a') }).expect(200);
+    await supertest(app).get(await file('a')).expect(200);
     for (const b of [{ op: 'mkdir', name: 'x' }, { op: 'folders', names: ['x'] }, { op: 'rename', id: id('a'), name: 'b' }, { op: 'remove', ids: [id('a')] }, { op: 'bin_do', what: 'empty' }, { op: 'upload', name: 'x', size: 1 }]) {
       assert.equal((await act({ dir: id(home), ...b }, 403)).error, 'read_only', b.op);
     }
@@ -248,7 +250,7 @@ describe('the file area behind the page', { skip: real.skip }, () => {
   });
 
   it('nobody\'s area, unknown and broken requests', async () => {
-    await supertest(app).post('/x/do').set('x-none', '1').send({ op: 'start' }).expect(404);
+    await supertest(app).post('/x/do').set('x-none', '1').send({ op: 'start' }).expect(410);
     for (const b of [{}, { op: 'nix' }, { op: 'constructor' }, { op: 'list' }, { op: 'list', dir: 'relativ' }, { op: 'list', dir: id('/a/../b') }, { op: 'remove', dir: id(home), ids: 'x' }, { op: 'mkdir', dir: id(home), name: { a: 1 } }]) await act(b, 400);
   });
 
@@ -256,10 +258,10 @@ describe('the file area behind the page', { skip: real.skip }, () => {
     fs.writeFileSync(p('a'), 'a');
     const other = area();
     const open = [await w.download(id(home), id('a')), await other.download(id(home), id('a'))];
-    await supertest(app).get('/x/download').query({ dir: id(home), id: id('a') }).expect(429);
+    await supertest(app).get(await file('a')).expect(429);
     for (const d of open) await d.close();
     other.close();
-    await supertest(app).get('/x/download').query({ dir: id(home), id: id('a') }).expect(200);
+    await supertest(app).get(await file('a')).expect(200);
   });
 
   it('begins in the folder of tmux, else at home', async () => {

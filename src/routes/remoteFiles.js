@@ -1,13 +1,13 @@
 'use strict';
 
 /**
- * The file area of an SSH session, behind the page (public/js/remote-files.js, docs/feature-ssh-files.md). Not mounted
- * yet: the ticket kind „files“ brings workspaceOf(req) and the limits of routes/index.js.
+ * The file area of an SSH session, behind the page (public/js/remote-files.js, docs/feature-ssh-files.md), mounted
+ * by routes/remoteSession.js below the address of the ticket.
  *
  *   POST  <base>/do                 { op, … } → the operations below, JSON in and out
  *                                   as: 'root' → „Als Administrator“; the same as ?as=root below
  *   PUT   <base>/upload/:id?at=     one part of an upload, the raw bytes (≤ 8 MiB)
- *   GET   <base>/download?dir=&id=  one file, always as a download
+ *   GET   <base>/download/:key      one file, always as a download; the key from op download, good once
  *
  * What comes from the device is never shown as a page: a download is an attachment of unknown type in a sandbox.
  * The text of a device's error goes nowhere; a refusal is a code.
@@ -22,12 +22,13 @@ const STATUS = new Map(Object.entries({
   in_trash: 409, no_trash: 409, no_space: 507, size: 409, unsupported: 409, failure: 409, no_sftp: 409, exec_refused: 409, ended: 410, timeout: 504, closed: 502, protocol: 502, short: 502,
   // „Als Administrator“ (open.js, tries.js)
   sudo_off: 403, password_needed: 409, password_wrong: 403, account_locked: 403, sudo_wait: 429, second_factor: 409, no_sudo: 403, sudo_limited: 403, sudo_tty: 409, sudo_missing: 409, sudo_failed: 502, root_over: 409,
-  // connectSsh (term.js)
-  auth_failed: 502, unreachable: 502, host_key_mismatch: 409, host_key_unpinned: 409, key_unreadable: 409,
+  areas: 429,
+  // connectSsh, secretOf (term.js)
+  auth_failed: 502, unreachable: 502, host_key_mismatch: 409, host_key_unpinned: 409, key_unreadable: 409, credential_unreadable: 409, credential_not_found: 409, credential_required: 409,
 }));
 
 // these are asked of the area itself, never „as root“
-const PLAIN = new Set(['start', 'root_on', 'root_off']);
+const PLAIN = new Set(['start', 'root_on', 'root_off', 'bye']);
 const OPS = new Map(Object.entries({
   start: (w) => w.start(),
   root_on: (w, b) => {
@@ -37,6 +38,7 @@ const OPS = new Map(Object.entries({
     return w.rootOn(password == null ? null : password);
   },
   root_off: (w) => w.rootOff(),
+  bye: (w) => { if (w.bye) w.bye(); return {}; }, // the page is closed (remoteSession.js)
   list: async (w, b) => { const r = await w.list(b.dir); w.sweep(b.dir); return r; },
   mkdir: (w, b) => w.mkdir(b.dir, b.name),
   folders: (w, b) => w.folders(b.dir, b.names, b.owner),
@@ -44,14 +46,17 @@ const OPS = new Map(Object.entries({
   remove: (w, b) => w.remove(b.dir, b.ids, { forever: b.forever === true, confirm: typeof b.confirm === 'string' ? b.confirm : null }),
   bin: (w, b) => w.bin(b.dir),
   bin_do: (w, b) => w.binDo(b.dir, b.what, b.ids),
+  download: (w, b) => w.downloadAsk(b.dir, b.id),
   upload: (w, b) => w.uploadStart(b.dir, b.name, b.size, ['both', 'replace'].includes(b.taken) ? b.taken : 'ask', b.owner),
   upload_finish: (w, b) => w.uploadFinish(b.upload),
   upload_cancel: (w, b) => w.uploadCancel(b.upload),
 }));
 
-function refuse(res, e) {
+function refuse(req, res, e) {
   if (res.headersSent) { res.destroy(); return; }
   const code = e && STATUS.has(e.code) ? e.code : 'failed';
+  // the rest of a part nobody wants any more: answer, then hang up
+  if (!req.complete) { res.set('Connection', 'close'); res.once('finish', () => req.destroy()); }
   if (code === 'failed') logger.warn({ err: e && e.message }, 'file area: request failed');
   res.status(STATUS.get(code) || 500).json({ ok: false, error: code, ...Object.fromEntries(['at', 'left', 'wait'].filter((k) => e && Number.isSafeInteger(e[k])).map((k) => [k, e[k]])) });
 }
@@ -63,7 +68,15 @@ function disposition(raw) {
   return `attachment; filename="${name.replace(/[^A-Za-z0-9 ._-]/g, '_')}"; filename*=UTF-8''${enc}`;
 }
 
-/** workspaceOf(req) → Workspace | null (no such ticket for this person and login: 404) */
+/** `p`, but not longer than the area: when the access ends the answer does not wait for a slow browser. */
+function within(signal, p) {
+  if (signal.aborted) { p.catch(() => {}); return Promise.reject(signal.reason); }
+  let off;
+  const end = new Promise((resolve, reject) => { off = () => reject(signal.reason); signal.addEventListener('abort', off); });
+  return Promise.race([p, end]).finally(() => signal.removeEventListener('abort', off));
+}
+
+/** workspaceOf(req) → Workspace | null (no such ticket for this person and login, or not any more: "ended") */
 function handlers(workspaceOf) {
   const wrap = (fn) => async (req, res) => {
     res.set('Cache-Control', 'no-store');
@@ -71,9 +84,9 @@ function handlers(workspaceOf) {
     res.set('Referrer-Policy', 'no-referrer');
     try {
       const w = await workspaceOf(req);
-      if (!w) { res.status(404).json({ ok: false, error: 'not_found' }); return; }
+      if (!w) throw new SftpError('ended');
       await fn(w, req, res);
-    } catch (e) { refuse(res, e); }
+    } catch (e) { refuse(req, res, e); }
   };
   return {
     act: wrap(async (w, req, res) => {
@@ -84,10 +97,12 @@ function handlers(workspaceOf) {
     }),
     part: wrap(async (w, req, res) => {
       const at = /^\d{1,16}$/.test(String(req.query.at)) ? Number(req.query.at) : -1;
-      res.json({ ok: true, ...await w.as(req.query.as).uploadPart(String(req.params.id), at, req) });
+      const area = w.as(req.query.as);
+      res.json({ ok: true, ...await within(area.signal, area.uploadPart(String(req.params.id), at, req)) });
     }),
     download: wrap(async (w, req, res) => {
-      const d = await w.as(req.query.as).download(String(req.query.dir || ''), String(req.query.id || ''));
+      const area = w.as(req.query.as);
+      const d = await area.downloadTake(String(req.params.key));
       res.set('Content-Type', 'application/octet-stream');
       res.set('Content-Security-Policy', "sandbox; default-src 'none'");
       res.set('Content-Disposition', disposition(d.name));
@@ -97,7 +112,7 @@ function handlers(workspaceOf) {
         let left = d.size || Infinity;
         for await (const x of d.body) { if (left > 0) yield x.length > left ? x.subarray(0, left) : x; left -= x.length; }
       })();
-      try { await pipeline(body, res); } catch (e) {
+      try { await pipeline(body, res, { signal: area.signal }); } catch (e) {
         res.destroy(); // the browser must see that something is missing
         logger.debug({ code: e && e.code }, 'file area: download broke off');
       } finally { await d.close().catch(() => {}); }
