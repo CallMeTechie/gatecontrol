@@ -194,6 +194,30 @@ module.exports = (ctx) => {
         await p.waitForFunction((n) => document.querySelectorAll('.rf-row:not(.is-head)').length > n, first);
         const later = await rowsNow();
         await p.locator('.is-head input').click();
+        // 5000 at once go in pieces; the second one does not get through: what the first did is said and shown
+        await p.route('**/do', async (r) => {
+          const b = r.request().postDataJSON();
+          if (b.op !== 'remove') { await r.continue(); return; }
+          p.pieces = (p.pieces || 0) + 1;
+          if (p.pieces === 1) { const a = await r.fetch(); p.first = (await a.json()).done.length; await r.fulfill({ response: a }); return; }
+          await r.fulfill({ status: 502, json: { ok: false, error: 'closed' } });
+        });
+        await p.locator('.rf-sel').getByRole('button', { name: 'Löschen' }).click();
+        await dlg(p).getByRole('button', { name: 'Löschen' }).click();
+        await dlg(p).getByText(/^\d+ von 5\.000 erledigt, dann ging/).waitFor({ timeout: 30000 });
+        const reason = await dlg(p).locator('p').innerText();
+        const wentAway = 5000 - fs.readdirSync(at('riesig')).length;
+        const shows = await p.locator('.rf-foot').innerText();
+        await ctx.shot(p, '49-files-partly', false);
+        await dlg(p).getByRole('button', { name: 'Schließen' }).click();
+        await p.unroute('**/do');
+        step('files: a piece that does not get through: how many went, why, and the list as it is', p.pieces === 2 && wentAway === p.first && p.first > 0 && new RegExp(`^${p.first} von 5`).test(reason) && /abgerissen/.test(reason), JSON.stringify([p.pieces, p.first, wentAway, reason, shows]));
+        for (let i = 0; i < 5000; i++) fs.writeFileSync(at('riesig', `datei-${i}.txt`), '');
+        const again = p.waitForResponse((r) => r.url().endsWith('/do') && r.request().postDataJSON().op === 'list');
+        await p.getByRole('button', { name: 'Neu laden' }).click();
+        await again;
+        await p.waitForTimeout(500);
+        await p.locator('.is-head input').click();
         const allPicked = await p.locator('.rf-sel b').textContent();
         await p.getByRole('button', { name: 'Auswahl aufheben' }).click();
         const left = await p.locator('.rf-row.is-on').count();

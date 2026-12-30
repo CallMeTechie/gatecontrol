@@ -2362,6 +2362,8 @@
   "remote.files.del_text": "Das kommt in den Papierkorb auf dem Gerät. Von dort kannst du es 30 Tage lang zurückholen.",
   "remote.files.del_forever": "Sofort endgültig löschen",
   "remote.files.del_failed": "Nicht alles wurde gelöscht",
+  "remote.files.partly": "{{n}} von {{all}} erledigt, dann ging es nicht weiter.",
+  "remote.files.working": "{{n}} von {{all}} erledigt …",
   "remote.files.deleted_one": "{{n}} Eintrag endgültig gelöscht",
   "remote.files.deleted_other": "{{n}} Einträge endgültig gelöscht",
   "remote.files.put_away_one": "{{n}} Eintrag im Papierkorb",

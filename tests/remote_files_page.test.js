@@ -371,6 +371,33 @@ describe('the file area behind the page', { skip: real.skip }, () => {
     assert.equal(w.atOnce, 0);
   });
 
+  it('many entries: sixteen at a time, after ten seconds the rest comes back, a break in the middle loses nothing', async () => {
+    const names = Array.from({ length: 80 }, (_, i) => 'v' + i);
+    names.forEach((n) => fs.writeFileSync(p(n), n));
+    await act({ op: 'has_bin', dir: id(home) });
+    const { put } = w.trash;
+    let now = 0;
+    let top = 0;
+    w.trash.put = async (...a) => { now++; top = Math.max(top, now); try { return await put.apply(w.trash, a); } finally { now--; } };
+    let r = await act({ op: 'remove', dir: id(home), ids: names.slice(0, 40).map(id) });
+    assert.deepEqual([r.done, r.failed, r.rest, top], [names.slice(0, 40).map(id), [], undefined, 16]);
+    // slow: the clock of the request runs out
+    const clock = performance.now;
+    let t = 0;
+    performance.now = () => (t += 1000);
+    try { r = await act({ op: 'remove', dir: id(home), ids: names.slice(40).map(id) }); } finally { performance.now = clock; }
+    assert.ok(r.done.length >= 16 && r.rest.length > 0, JSON.stringify([r.done.length, r.rest]));
+    assert.deepEqual([...r.done, ...r.rest], names.slice(40).map(id));
+    // the line breaks: what was done is said
+    const left = Array.from({ length: 40 }, (_, n) => id('w' + n));
+    left.forEach((x) => fs.writeFileSync(p(Buffer.from(x, 'base64url').toString()), ''));
+    let k = 0;
+    w.trash.put = async (...a) => { if (++k === 30) w.sftp.close(); return put.apply(w.trash, a); };
+    r = (await supertest(app).post('/x/do').send({ op: 'remove', dir: id(home), ids: left })).body;
+    assert.deepEqual([r.ok, r.error], [true, 'closed']);
+    assert.ok(r.done.length > 0 && r.done.length < 40 && r.done.every((x) => !fs.existsSync(p(Buffer.from(x, 'base64url').toString()))));
+  });
+
   it('a channel that does not open leaves no connection behind', async () => {
     const all = [];
     const a = area({ connect: async () => { const c = await device.connect(); all.push(new Promise((r) => { c.on('close', r); })); c.subsys = (n, cb) => cb(new Error('no')); c.exec = (x, cb) => cb(new Error('no')); return c; } });
