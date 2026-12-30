@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.372.7] — 2026-12-30
+
+### Fixes
+- Freigaben springt nicht mehr zurück, wenn man die Ansicht wechselt, während die Seite noch lädt (#711)
+
+---
+
 ## [1.372.6] — 2026-12-30
 
 ### Fixes
