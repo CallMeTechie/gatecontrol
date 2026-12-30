@@ -301,6 +301,15 @@ function takeGrant(token, userId, sid, target) {
   return g.userId === userId && !!sid && g.sid === sid && !!target && g.target === target && Date.now() - g.at <= TTL_MS ? g.method : null;
 }
 
+/** Every factor of a person: [{ kind, ref, name, since }] — ref: the id of the passkey, or when the 2FA was set up (ms). */
+function factorList(userId) {
+  const out = [];
+  try { const pk = require('./adminPasskeys'); if (pk.isAvailable()) for (const p of pk.list(userId)) out.push({ kind: 'passkey', ref: p.id, name: p.name, since: sqlMs(p.created_at) }); } catch { /* none */ }
+  const { totp } = factorsOf(userId);
+  if (totp !== null) out.push({ kind: 'totp', ref: sqlMs(totp), name: null, since: sqlMs(totp) });
+  return out;
+}
+
 /** When the factors of a person that count were set up (ms), the oldest first. */
 function factorTimes(userId) {
   const f = factorsOf(userId);
@@ -308,7 +317,7 @@ function factorTimes(userId) {
 }
 
 module.exports = {
-  factorTimes, methodsFor, accountMethods, hasFactor, noteRemoval, clearRemoval, mayTry, failed, check, begin, finish, verifyDirect, verifyLocalPassword, grant, takeGrant,
+  factorTimes, factorList, methodsFor, accountMethods, hasFactor, noteRemoval, clearRemoval, mayTry, failed, check, begin, finish, verifyDirect, verifyLocalPassword, grant, takeGrant,
   TTL_MS, FAIL_MAX, FAIL_MAX_ACCOUNT, FACTOR_WAIT_MS,
   _resetForTest: () => { if (process.env.NODE_ENV === 'test') { fails.clear(); tickets.clear(); grants.clear(); } },
 };

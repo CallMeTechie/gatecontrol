@@ -9,6 +9,7 @@ const stage = require('./stage');
 const accesses = require('./accesses');
 const requests = require('./requests');
 const notices = require('./notices');
+const factors = require('./factors');
 const { McpError } = require('./errors');
 const logger = require('../../utils/logger');
 
@@ -22,7 +23,7 @@ function overview(userId) {
   requests.tidy();
   const stop = accesses.stopped();
   return {
-    licensed: accesses.licensed(), stopped: stop ? { by: stop.by, at: iso(stop.at) } : null, factor: require('../reauth').hasFactor(userId),
+    licensed: accesses.licensed(), stopped: stop ? { by: stop.by, at: iso(stop.at) } : null, factor: factors.view(userId),
     areas: Object.entries(stage.AREAS).map(([id, [modes, def]]) => ({ id, modes, default: def })),
     accesses: store.accesses().map((a) => accesses.view(a, userId)),
   };
@@ -110,9 +111,11 @@ async function resume(body, who) {
 
 // ─── Lifecycle ───
 
-/** „Ablehnen“ on a waiting notice (routes/api/client/push.js). Only for the person who got it. */
+/** „Ablehnen“ on a waiting notice, „Das war ich nicht“ on one about a new factor (routes/api/client/push.js). Only for the person who got it. */
 function onAck(changed, action, userId) {
-  if (action !== notices.REJECT || !Number.isSafeInteger(userId)) return 0;
+  if (!Number.isSafeInteger(userId)) return 0;
+  if (action === factors.NOT_ME) return changed.filter((c) => c.user_id === userId && factors.notMe(userId, notices.factorOfNotice(c.notification_id))).length;
+  if (action !== notices.REJECT) return 0;
   let n = 0;
   for (const c of changed) {
     const id = c.user_id === userId ? notices.requestOfNotice(c.notification_id) : null;

@@ -105,7 +105,13 @@ Trigger der Datenbank bei jeder Änderung erhöhen und der nie zurückgeht: Auch
 Anfrage bestätigen, Vollzugriff, wieder erlauben) zählt ein Faktor erst, wenn er **7 Tage** alt ist. Jünger genügt nur, wenn er der älteste vorhandene ist und in den letzten 7 Tagen keiner entfernt wurde, also bei jemandem, der gerade erst
 angefangen hat (`accesses.tooNew`, Code `factor_new` mit `from`). Alte Faktoren zu entfernen verkürzt die Frist also nicht.
 
-**Mitteilung an alle Geräte der Person**, wenn ein Zugang eingeschaltet oder gelockert wird und wenn er von selbst ausgeht. Über neue Faktoren meldet GateControl ohnehin sofort (`login_factor`).
+`GET /mcp` nennt unter `factor`: `ready`, `none` und `young` (Art, Name, `from`). Die Oberfläche sagt damit, ab wann ein neuer Faktor hier zählt und dass bis dahin der ältere gilt; der Fehler `factor_new` sagt dasselbe als Satz (`older`).
+
+**Neuer Passkey, neue 2FA-App:** Hat die Person einen Zugang, auch einen ausgeschalteten, nennt ihr eine eigene Mitteilung den Zeitpunkt, ab dem der Faktor auch für Claude zählt. „Das war ich nicht“ geht ohne Anmeldung, auch vom
+Sperrbildschirm, weil es nur wegnimmt: Es entfernt genau diesen Faktor (nur solange er hier noch nicht zählt), beendet alle Browser-Sitzungen der Person und stoppt Claude überall (`services/mcp/factors.js`). „Anmeldung ansehen“ führt nach
+der Anmeldung zum eigenen Konto. Danach das Passwort ändern.
+
+**Mitteilung an alle Geräte der Person**, wenn ein Zugang eingeschaltet oder gelockert wird und wenn er von selbst ausgeht.
 
 ### Tabellen
 
@@ -267,7 +273,7 @@ Basis `/api/v1/mcp`, nur Administrator-Sitzung, CSRF. Fehler wie überall `{ ok:
 
 | Weg | Wirkung |
 |---|---|
-| `GET /` | Lizenz, Not-Aus, `factor` (hat die Person einen Faktor, der zählt?), Bereiche mit Auswahl und Vorgabe, Zugänge mit `problem` |
+| `GET /` | Lizenz, Not-Aus, `factor` (womit die Person bestätigen kann), Bereiche mit Auswahl und Vorgabe, Zugänge mit `problem` |
 | `POST /accesses`, `PUT /accesses/:id`, `DELETE /accesses/:id` | Zugänge. Anlegen, einschalten und jede Lockerung eines Bereichs brauchen eine Bestätigung, Verschärfen und Ausschalten nicht |
 | `GET /requests`, `GET /requests/:id` | Anfragen |
 | `POST /requests/:id/confirm`, `POST /requests/:id/approve` `{ digest, confirmation }` | bestätigen |
