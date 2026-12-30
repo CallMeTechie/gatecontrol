@@ -23,6 +23,7 @@ case $MODE in rs*)
   case $MODE in
     rsold) P=$RAW;;
     rsoldcode) say '[sudo: %s] Verification code: ' "$RAW"; get; exit 1;;
+    rsotp) say '[sudo: %s] OTP Password: ' "$P"; get; exit 1;;
     rscode) say '[sudo: %s] Verification code: ' "$P"; get; exit 1;;
     rsnew) say '[sudo: %s] Password: ' "$P"; get; say '\\n[sudo: %s] New password: ' "$P"; get; exit 1;;
     rsslow) say '[sudo: %s' "$P"; sleep 0.2; say '] Verification code: '; get; exit 1;;
@@ -34,6 +35,8 @@ case $MODE in rs*)
 esac
 [ -n "$N" ] && { say 'sudo: a password is required\\n'; exit 1; }
 [ "$MODE" = other ] && { code; get; exit 1; }
+[ "$MODE" = otp ] && { say 'One-time password (OATH) for x: '; get; exit 1; }
+[ "$MODE" = otp2 ] && { say 'OTP Password: '; get; exit 1; }
 [ "$MODE" = own ] && { say '[sudo: authenticate] Password: '; get; exit 1; }
 [ "$MODE" = slow ] && { say '%s' "$(printf '%s' "$P" | cut -c1-20)"; sleep 0.2; say '%s' "$(printf '%s' "$P" | cut -c21-)"; } || say '%s' "$P"
 get

@@ -42,6 +42,7 @@
 // 12: enrollment.installer — the one line that sets a Linux computer up (agentScript, GET /agent.sh)
 // 13: end for a person and / or a target, with a reason; end by sessionId takes the ticket too (no reconnect). The core
 //     itself ends the sessions of a person, an app token or a VPN device that lost its access (revoke.js)
+// 14: gatewaySsh.end — the plugin ends a gateway terminal it opened; the event of the end of a session names its ticket (ref)
 // 15: engine files and `files: { mode, sudo? }` beside a terminal, end with files: true (files/areas.js, docs/feature-ssh-files.md)
 const VERSION = 15;
 
@@ -122,6 +123,7 @@ async function call(plugin, op, args) {
     case 'coreKey.forget': return coreKey().forget(plugin, a.targetId);
     case 'gatewaySsh.list': return require('../gatewaySsh/forPlugin').list();
     case 'gatewaySsh.open': return require('../gatewaySsh/forPlugin').open(plugin, a);
+    case 'gatewaySsh.end': return sessions.endGatewayFor(plugin, a); // version 14
     default: {
       const e = new Error('unknown host API');
       e.code = 'unknown_api';

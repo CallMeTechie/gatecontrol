@@ -439,6 +439,41 @@ describe('gc.remote.end, version 13', () => {
     assert.deepEqual((await call('end', { user: adminId, target: 'gw-2' })).result, { ended: 0, tickets: 0 });
     assert.ok(sessions._ticketForTest(gw.ref));
   });
+
+  it('gatewaySsh.end, version 14: only the gateway terminals this plugin opened', async () => {
+    const core = (via, target) => {
+      const { ref } = sessions.createCore({ owner: 'core:gateway-ssh', user: adminId, target: { id: target }, core: { host: '10.8.0.2', port: 22, username: 'gc', peerId: 3, via } });
+      const c = { ref, closed: null };
+      sessions.opened({ remoteRef: ref, remotePlugin: 'core:gateway-ssh', remoteTarget: target, remoteUser: adminId, protocol: 'ssh' }, { engine: 'term', close: (why) => { c.closed = why; } });
+      return c;
+    };
+    const [mine, page, foreign] = [core(ID, 'gw-3'), core(undefined, 'gw-4'), core('gatecontrol-other', 'gw-5')];
+    for (const c of [page, foreign]) {
+      assert.deepEqual((await call('gatewaySsh.end', { ref: c.ref, reason: 'access_revoked' })).result, { ended: 0, tickets: 0 });
+      assert.equal(c.closed, null);
+    }
+    const own = await ticket(adminId);
+    assert.deepEqual((await call('gatewaySsh.end', { ref: own })).result, { ended: 0, tickets: 0 }, 'an own ticket goes with gc.remote.end');
+    for (const bad of [{}, { ref: 'x' }, { ref: mine.ref, reason: 'because' }]) assert.equal((await call('gatewaySsh.end', bad)).code, 'ERR_INVALID');
+    assert.deepEqual((await call('gatewaySsh.end', { ref: mine.ref, reason: 'access_revoked' })).result, { ended: 1, tickets: 1 });
+    assert.equal(mine.closed, 'access_revoked');
+    assert.equal(sessions._ticketForTest(mine.ref), null, 'no reconnect');
+  });
+
+  it('the event of an end names the ticket, however the session ended', async () => {
+    const p = await person('events');
+    const events = async (ref) => (await agent.get(`/api/v1/plugins/${ID}/api/events`)).body.result.filter((e) => e.ref === ref).map((e) => e.phase);
+    const until = async (ref, want) => { for (let i = 0; i < 60; i++) { if ((await events(ref)).length >= want.length) break; await wait(25); } assert.deepEqual(await events(ref), want); };
+    const byPlugin = await terminal(p);
+    await call('end', { ref: byPlugin.ref });
+    await until(byPlugin.ref, ['start', 'end']);
+    const bye = await terminal(p);
+    bye.send({ t: 'bye' });
+    await until(bye.ref, ['start', 'end']);
+    const revoked = await terminal(p);
+    await call('end', { ref: revoked.ref, reason: 'access_revoked' });
+    await until(revoked.ref, ['start', 'abort']);
+  });
 });
 
 describe('the old app API (/client/rdp): the ticket belongs to the app token', () => {

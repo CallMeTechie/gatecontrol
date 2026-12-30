@@ -98,7 +98,7 @@ describe('the file channel', { skip: real.skip }, () => {
   // mode, code, was the password sent
   for (const [mode, want, sent] of [['none', 'no_sudo', true], ['limited', 'sudo_limited', true], ['tty', 'sudo_tty', false], ['odd', 'sudo_failed', false], ['other', 'second_factor', false], ['code', 'second_factor', true],
     ['insult', 'password_wrong', true], ['locked', 'account_locked', false], ['lockedtext', 'account_locked', false], ['rsnone', 'no_sudo', false], ['rscode', 'second_factor', false], ['rsslow', 'second_factor', false],
-    ['rsnew', 'second_factor', true], ['rsoldcode', 'second_factor', false], ['own', 'sudo_failed', false], ['rsonce', 'password_wrong', true]]) {
+    ['rsnew', 'second_factor', true], ['rsoldcode', 'second_factor', false], ['own', 'sudo_failed', false], ['otp', 'second_factor', false], ['otp2', 'second_factor', false], ['rsotp', 'second_factor', false], ['rsonce', 'password_wrong', true]]) {
     it(`${mode} → ${want}, ${sent ? 'sent' : 'never sent'}`, async () => {
       const d = await sudo(mode);
       const pw = mode === 'insult' ? 'falsch' : PW;

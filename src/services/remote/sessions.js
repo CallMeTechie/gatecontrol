@@ -847,6 +847,7 @@ const ENGINE_ROWS = ['guac', 'term', 'screen', 'files'];
 
 /** A tunnel closed (or was ended) → the row ends, hook `remoteSession` end | abort. */
 function end(id, reason = 'normal') {
+  const l = live.get(id); // the ticket: only known while it is open (no column of the row)
   live.delete(id);
   const row = db().prepare('SELECT * FROM remote_sessions WHERE id = ?').get(id);
   if (!row || row.status !== 'active') return null;
@@ -863,12 +864,29 @@ function end(id, reason = 'normal') {
       source: 'plugin', severity: 'info', details: { plugin: row.plugin_id, sessionId: id, targetId: row.target_id, userId: row.user_id, durationSeconds: dur, reason },
     });
   } catch { /* best-effort */ }
-  emit(row.plugin_id, eventOf(row, NORMAL_REASONS.has(reason) ? 'end' : 'abort', { reason, durationSeconds: dur, endedAt: new Date().toISOString() }));
+  emit(row.plugin_id, eventOf({ ...row, ref: l ? l.ref : null }, NORMAL_REASONS.has(reason) ? 'end' : 'abort', { reason, durationSeconds: dur, endedAt: new Date().toISOString() }));
   return { id, durationSeconds: dur, reason };
 }
 
 // why a plugin may say it ended a session (version 13): the page and the apps tell the person
 const END_REASONS = new Set(['ended_by_plugin', 'access_revoked', 'device_blocked']);
+function endReason(o) {
+  const reason = o.reason == null ? 'ended_by_plugin' : String(o.reason);
+  if (!END_REASONS.has(reason)) throw new SessionError('invalid', `reason: one of ${[...END_REASONS].join(', ')}`);
+  return reason;
+}
+
+/**
+ * gc.remote.gatewaySsh.end({ ref }, reason?) (version 14) → { ended, tickets } — a gateway terminal this plugin opened
+ * (gatewaySsh.open) whose person it does not allow any more. Only tickets of the core with this plugin as the way in:
+ * never one of the gateway page, never another plugin's.
+ */
+function endGatewayFor(plugin, a) {
+  const o = a && typeof a === 'object' ? a : {};
+  const reason = endReason(o);
+  if (typeof o.ref !== 'string' || !REF_RE.test(o.ref)) throw new SessionError('invalid', 'invalid ref');
+  return endWhere((t) => t.ref === o.ref && isCore(t) && t.core.via === plugin.id, reason);
+}
 
 /**
  * gc.remote.end({ ref } | { sessionId } | { user?, target? }, reason?) → { ended, tickets } — the ticket goes (no
@@ -878,8 +896,7 @@ const END_REASONS = new Set(['ended_by_plugin', 'access_revoked', 'device_blocke
  */
 function endFor(plugin, a) {
   const o = a && typeof a === 'object' ? a : {};
-  const reason = o.reason == null ? 'ended_by_plugin' : String(o.reason);
-  if (!END_REASONS.has(reason)) throw new SessionError('invalid', `reason: one of ${[...END_REASONS].join(', ')}`);
+  const reason = endReason(o);
   if (o.files != null) {
     if (o.files !== true || o.ref != null || o.sessionId != null) throw new SessionError('invalid', 'files: true, with user and / or target');
     return endFiles((t) => t.pluginId === plugin.id && byPerson(o)(t), reason);
@@ -970,6 +987,6 @@ function _resetForTest() {
 function _ticketForTest(ref) { return process.env.NODE_ENV === 'test' ? tickets.get(ref) || null : null; }
 
 module.exports = {
-  SessionError, admit, admitFiles, endFiles, create, createCore, endCore, endCoreKey, endWhere, refsWhere, linksOf, belongsTo, moveOrigin, endOrphans, stillAllowed, CORE_KEY_REF, isCore, CORE_OWNERS, createScreen, claimSender, dropScreenTicket, screenAborted, screenMode, admitScreen, createPlayback, claim, claimApp, playbackOf, mint, admitTunnel, admitTerm, pluginOfTicket, opened, started, heartbeat, end, endFor, endAllFor, list,
+  SessionError, admit, admitFiles, endFiles, create, createCore, endCore, endCoreKey, endWhere, refsWhere, linksOf, belongsTo, moveOrigin, endOrphans, stillAllowed, CORE_KEY_REF, isCore, CORE_OWNERS, createScreen, claimSender, dropScreenTicket, screenAborted, screenMode, admitScreen, createPlayback, claim, claimApp, playbackOf, mint, admitTunnel, admitTerm, pluginOfTicket, opened, started, heartbeat, end, endFor, endGatewayFor, endAllFor, list,
   activeCount, closeLeftovers, PROTOCOLS, MODES, ENGINES, WS_PATH, REF_RE, OPTION_RULES, _resetForTest, _ticketForTest, _hookMs: null,
 };
