@@ -3505,7 +3505,7 @@ log, an error, a command line or an answer.
   line: an old one is replaced, other lines stay untouched.
 * **The script** (POSIX `sh`, over **stdin** with `sh -s`, never on the command line): `umask 077`, `~/.ssh` (700) and
   `authorized_keys` (600; symbolic links refused), the old own line out, the new one in, `restorecon` when there is one.
-  `account: 'root'`: sudo is asked on its own first, without a password and then with it, by the same start as „Als
+  `account: 'root'`: sudo is asked on its own first, once and with the password at hand (only sent when it asks), by the same start as „Als
   Administrator“ of the file area ([feature-ssh-files.md](feature-ssh-files.md)) — both the classic sudo and sudo-rs:
   `sudo_password` (wrong), `sudo_denied` (`detail`: may not use sudo, other commands only, not installed, terminal only, asks for a code).
   Two wrong sudo passwords for an account on a device, then `rate_limited` for 15 minutes, counted together with the file

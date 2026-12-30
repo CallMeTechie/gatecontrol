@@ -542,10 +542,11 @@ describe('installKey: root through sudo', () => {
     assert.deepEqual(d.keys('root'), [ok.line]);
   });
 
-  it('sudo-rs: asks in its own way', async () => {
+  it('sudo-rs: asks in its own way; never tried without the password first (0.2.8 counts that as a wrong one)', async () => {
     const d = await dev('dev-rs', { sudo: 'rs' });
     const r = await asRoot('dev-rs');
     assert.deepEqual(d.keys('root'), [r.line]);
+    assert.deepEqual(d.fake().filter((l) => l.startsWith('sudo n=1')), []);
   });
 
   for (const [mode, detail, sent] of [['denied', /may not use sudo/, 1], ['rsdenied', /may not use sudo/, 0], ['limited', /other commands only/, 1], ['nosudo', /not installed/, 0], ['code', /more than the password/, 1]]) {

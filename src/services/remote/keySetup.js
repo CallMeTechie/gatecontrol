@@ -77,7 +77,7 @@ async function sudoReady(c, { password, who, target, login, timeoutMs }) {
   const { checkRoot } = require('./files/open');
   const tries = require('./files/tries');
   const no = (e) => { const [code, detail] = SUDO_SAYS[e && e.code] || ['write_failed', 'sudo ended without starting anything']; return { ok: false, code, detail }; };
-  try { await checkRoot(c, { timeoutMs }); return { ok: true, asked: false }; } catch (e) { if (!e || e.code !== 'password_needed') return no(e); }
+  // always with the password: a sudo that wants none does not ask (asked: false), and one asked without it may count that as wrong
   const t = tries.take(who, target, login);
   if (!t.ok) return { ok: false, code: 'rate_limited', detail: 'too many wrong sudo passwords for this account', retryAfter: Math.max(1, Math.ceil(t.waitMs / 1000)), left: 0 };
   try {
