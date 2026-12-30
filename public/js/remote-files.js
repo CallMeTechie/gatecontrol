@@ -1,0 +1,545 @@
+/* The file area of an SSH session: beside the terminal (remote-term.njk) and as a page of its own (remote-files.njk).
+   GCFiles.mount(element, { base, csrf, lang, texts, title, page, onClose }) — requests: routes/remoteFiles.js.
+   Names come from the device: they are only ever set as text, never as markup. */
+(function () {
+  'use strict';
+  var K = window.GCFilesKit;
+  var FOLDER = 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z';
+  var ICONS = {
+    folder: FOLDER, plus: FOLDER + 'M12 10v6M9 13h6', file: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6', text: 'M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9zM14 3v6h6M8 13h8M8 17h5',
+    image: 'M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM10 8.5a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0zM21 15l-5-5L5 21', archive: 'M3 3h18v5H3zM5 8v11a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8M10 12h4',
+    link: 'M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1', other: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM8 12h8', up: 'M12 15V3M7 8l5-5 5 5M5 21h14', down: 'M12 3v12M7 10l5 5 5-5M5 21h14',
+    trash: 'M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14', edit: 'M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z', more: 'M12 5h.01M12 12h.01M12 19h.01', close: 'M18 6 6 18M6 6l12 12', back: 'M19 12H5M12 19l-7-7 7-7',
+    home: 'M3 11l9-8 9 8M5 10v10h14V10', refresh: 'M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5', check: 'M20 6 9 17l-5-5', eye: 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12zM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z',
+    lock: 'M6 11h12a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2zM8 11V7a4 4 0 0 1 8 0v4',
+  };
+  var NS = 'http://www.w3.org/2000/svg';
+  function icon(name, px) {
+    var s = document.createElementNS(NS, 'svg');
+    var a = { viewBox: '0 0 24 24', width: px || 16, height: px || 16, fill: 'none', stroke: 'currentColor', 'stroke-width': name === 'more' ? 2.8 : 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' };
+    Object.keys(a).forEach(function (k) { s.setAttribute(k, a[k]); });
+    var p = document.createElementNS(NS, 'path');
+    p.setAttribute('d', ICONS[name] || ICONS.file);
+    s.appendChild(p);
+    return s;
+  }
+  /** el('button', { class, text, on: { click }, … }, [children]) */
+  function el(tag, a, kids) {
+    var n = document.createElement(tag);
+    Object.keys(a || {}).forEach(function (k) {
+      var v = a[k];
+      if (v == null || v === false) return;
+      if (k === 'text') n.textContent = v;
+      else if (k === 'on') Object.keys(v).forEach(function (e) { n.addEventListener(e, v[e]); });
+      else if (['checked', 'disabled', 'hidden', 'indeterminate', 'value'].indexOf(k) >= 0) n[k] = v;
+      else n.setAttribute(k, v === true ? '' : v);
+    });
+    (kids || []).forEach(function (c) { if (c) n.appendChild(typeof c === 'string' ? document.createTextNode(c) : c); });
+    if (tag === 'button') n.type = 'button';
+    return n;
+  }
+  function clear(n) { while (n.firstChild) n.removeChild(n.firstChild); return n; }
+  function fault(code, at) { var e = new Error(code); e.code = code; e.at = at; return e; }
+  function wait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+
+  function mount(host, o) {
+    var T = function (k, v) {
+      var s = o.texts[k] != null ? String(o.texts[k]) : k;
+      Object.keys(v || {}).forEach(function (x) { s = s.split('{{' + x + '}}').join(v[x]); });
+      return s;
+    };
+    var N = function (k, n) { return T(k + (n === 1 ? '_one' : '_other'), { n: n.toLocaleString(o.lang) }); };
+    var S = { dir: null, home: null, write: false, crumbs: [], entries: [], picked: {}, by: 'name', desc: false, hidden: false, bin: false, items: [], load: 0, over: false, last: null };
+    var jobs = []; // uploads: { name, size, sent, state: wait | run | done | failed | stopped, … }
+    var working = false;
+    var always = null; // „für alle“ of the conflict dialog, for the uploads that are waiting now
+
+    // ─── requests ───
+    function answer(r) {
+      return r.json().catch(function () { return {}; }).then(function (b) {
+        if (r.ok && b.ok) return b;
+        if (b.error === 'ended') S.over = true;
+        throw fault(b.error || (r.status === 429 ? 'busy' : 'other'), b.at);
+      });
+    }
+    function act(op, a) {
+      return fetch(o.base + '/do', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': o.csrf }, body: JSON.stringify(Object.assign({ op: op }, a)) })
+        .then(answer, function () { throw fault('offline'); });
+    }
+    function say(code, name) { return (name ? '„' + name + '“: ' : '') + T(K.errorKey(code)); }
+
+    // ─── frame ───
+    var live = el('div', { class: 'rf-sr', role: 'status', 'aria-live': 'polite' });
+    var crumbs = el('nav', { class: 'rf-crumbs', 'aria-label': T('path') });
+    var tools = el('div', { class: 'rf-tools' });
+    var main = el('div', { class: 'rf-main' });
+    var ups = el('section', { class: 'rf-ups', hidden: true, 'aria-label': T('uploads') });
+    var foot = el('div', { class: 'rf-foot' });
+    var drop = el('div', { class: 'rf-drop', hidden: true }, [icon('up', 26), el('b')]);
+    var frame = el('iframe', { class: 'rf-sr', title: T('download'), tabindex: '-1', 'aria-hidden': 'true' });
+    var pickFiles = el('input', { type: 'file', multiple: true, hidden: true, on: { change: function () { add(K.fromInput(pickFiles.files)); pickFiles.value = ''; } } });
+    var pickFolder = el('input', { type: 'file', webkitdirectory: true, multiple: true, hidden: true, on: { change: function () { add(K.fromInput(pickFolder.files)); pickFolder.value = ''; } } });
+    function round(name, label, fn, cls) { return el('button', { class: 'rf-ib' + (cls ? ' ' + cls : ''), 'aria-label': label, title: label, on: { click: fn } }, [icon(name, 17)]); }
+    var moreBtn = round('more', T('more'), function () { openMenu(moreBtn, menuOfPage()); });
+    moreBtn.setAttribute('aria-haspopup', 'menu');
+    clear(host).classList.add('rf');
+    [el('header', { class: 'rf-head' }, [
+      o.onClose ? round('back', T('back'), o.onClose, 'rf-back') : null,
+      el('h2', { class: 'rf-title' }, [T('title'), el('span', { text: o.title ? ' · ' + o.title : '' })]),
+      round('refresh', T('refresh'), function () { reload(); }), moreBtn,
+      o.onClose && !o.page ? round('close', T('close'), o.onClose, 'rf-x') : null,
+    ]), crumbs, tools, main, ups, foot, drop, live, frame, pickFiles, pickFolder].forEach(function (n) { host.appendChild(n); });
+
+    function menuOfPage() {
+      return [
+        S.write && !S.bin && S.dir ? { icon: 'up', text: T('upload_folder'), run: function () { pickFolder.click(); } } : null,
+        S.bin ? null : { icon: 'eye', text: T(S.hidden ? 'hidden_hide' : 'hidden_show'), run: function () { S.hidden = !S.hidden; S.picked = {}; draw(); } },
+        S.bin || !S.dir ? null : { icon: 'trash', text: T('bin'), run: function () { S.bin = true; reload(); } },
+      ].filter(Boolean);
+    }
+
+    /** A menu below `at` (an element or { x, y }); arrows, Escape, focus back. */
+    function openMenu(at, items) {
+      if (!items.length) return;
+      var before = document.activeElement;
+      var box = el('div', { class: 'rf-menu', role: 'menu' });
+      function shut(back) {
+        box.remove();
+        document.removeEventListener('pointerdown', out, true);
+        window.removeEventListener('resize', away);
+        if (back && before && before.focus) before.focus();
+      }
+      function out(e) { if (!box.contains(e.target)) shut(false); }
+      function away() { shut(false); }
+      items.forEach(function (i) {
+        box.appendChild(el('button', { role: 'menuitem', class: i.danger ? 'is-danger' : null, on: { click: function () { shut(true); i.run(); } } }, [icon(i.icon, 16), el('span', { text: i.text })]));
+      });
+      box.addEventListener('keydown', function (e) {
+        var b = Array.prototype.slice.call(box.querySelectorAll('button'));
+        var n = b.indexOf(document.activeElement);
+        if (e.key === 'Escape' || e.key === 'Tab') { e.preventDefault(); e.stopPropagation(); shut(true); }
+        if (e.key === 'ArrowDown') { e.preventDefault(); b[(n + 1) % b.length].focus(); }
+        if (e.key === 'ArrowUp') { e.preventDefault(); b[(n + b.length - 1) % b.length].focus(); }
+      });
+      host.appendChild(box);
+      var h = host.getBoundingClientRect();
+      var r = at.getBoundingClientRect ? at.getBoundingClientRect() : { left: at.x + box.offsetWidth, right: at.x + box.offsetWidth, top: at.y, bottom: at.y };
+      var y = r.bottom + 4 + box.offsetHeight > window.innerHeight ? Math.max(8, r.top - 4 - box.offsetHeight) : r.bottom + 4;
+      box.style.left = Math.max(8, Math.min(r.right - box.offsetWidth - h.left, h.width - box.offsetWidth - 8)) + 'px';
+      box.style.top = y - h.top + 'px';
+      box.querySelector('button').focus();
+      setTimeout(function () { document.addEventListener('pointerdown', out, true); window.addEventListener('resize', away); }, 0);
+    }
+
+    /** A dialog → Promise of the value of the action (null: cancelled). actions: [{ text, cls, value | get(), ok(), bind(button), enter }] */
+    function ask(title, body, actions, first) {
+      return new Promise(function (done) {
+        var d = el('dialog', { class: 'rf-dlg', 'aria-label': title });
+        var out = null;
+        var go = null;
+        var bar = el('div', { class: 'rf-acts' }, [{ text: T(actions.length ? 'cancel' : 'close'), value: null }].concat(actions).map(function (a) {
+          var b = el('button', { class: 'rf-btn' + (a.cls ? ' ' + a.cls : ''), text: a.text, on: { click: function () { if (a.ok && !a.ok()) return; out = a.get ? a.get() : a.value; d.close(); } } });
+          if (a.bind) a.bind(b);
+          if (a.enter) go = b;
+          return b;
+        }));
+        d.appendChild(el('h3', { text: title }));
+        body.forEach(function (n) { if (n) d.appendChild(n); });
+        d.appendChild(bar);
+        d.addEventListener('keydown', function (e) { e.stopPropagation(); if (e.key === 'Enter' && e.target.tagName === 'INPUT' && go && !go.disabled) { e.preventDefault(); go.click(); } });
+        d.addEventListener('close', function () { d.remove(); done(out); });
+        host.appendChild(d);
+        d.showModal();
+        (first || bar.firstChild).focus();
+        if (first && first.select) first.select();
+      });
+    }
+    function tell(title, text) { return ask(title, [el('p', { text: text })], []); }
+    function sure(title, body, label) { return ask(title, body, [{ text: label, cls: 'is-danger', value: true }]); }
+
+    function askName(title, value, label) {
+      var input = el('input', { class: 'rf-in', value: value || '', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', 'aria-label': T('name') });
+      var err = el('p', { class: 'rf-err', role: 'alert' });
+      input.addEventListener('input', function () { var f = K.nameFault(input.value); err.textContent = f && f !== 'empty' ? T('name_' + f) : ''; });
+      return ask(title, [input, err], [{ text: label, cls: 'is-pri', enter: true, get: function () { return input.value; }, ok: function () { var f = K.nameFault(input.value); err.textContent = f ? T('name_' + f) : ''; return !f; } }], input);
+    }
+
+    // ─── folder ───
+    function open(dir) {
+      var n = ++S.load;
+      S.bin = false;
+      host.setAttribute('aria-busy', 'true');
+      return act('list', { dir: dir }).then(function (r) {
+        if (n !== S.load) return;
+        var same = S.dir === r.dir;
+        S.dir = r.dir; S.crumbs = r.crumbs; S.entries = r.entries; S.free = r.free; S.more = r.more; S.fault = null;
+        if (!same) { S.picked = {}; S.last = null; }
+        draw();
+        if (!same) { live.textContent = T('opened', { name: r.crumbs[r.crumbs.length - 1].name }); main.scrollTop = 0; }
+      }).catch(function (e) {
+        if (n !== S.load) return;
+        S.fault = { code: e.code || 'other', dir: dir };
+        draw();
+      }).then(function () { if (n === S.load) host.removeAttribute('aria-busy'); });
+    }
+    function reload() {
+      if (!S.dir) return begin();
+      if (!S.bin) return open(S.dir);
+      return act('bin', { dir: S.dir }).then(function (r) { S.items = r.items; S.fault = null; draw(); }, function (e) { S.fault = { code: e.code, dir: S.dir }; draw(); });
+    }
+    function begin() {
+      S.fault = null;
+      [tools, main, foot, crumbs].forEach(clear);
+      main.appendChild(el('p', { class: 'rf-empty', text: T('connecting') }));
+      return act('start').then(function (r) { S.home = r.home; S.write = r.write; return open(r.dir); }, function (e) { S.fault = { code: e.code, dir: null }; draw(); });
+    }
+
+    function shown() { return K.sort(S.entries.filter(function (e) { return S.hidden || !e.hidden; }), S.by, S.desc, o.lang); }
+    function chosen() { return S.entries.filter(function (e) { return S.picked[e.id]; }); }
+
+    function download(e) {
+      frame.onload = function () {
+        // only a refusal is a page in the frame, a file is not
+        var t = '';
+        try { t = frame.contentDocument.body.textContent; } catch (x) { return; }
+        if (!t) return;
+        var code = 'other';
+        try { code = JSON.parse(t).error; } catch (x) { /* not ours */ }
+        tell(T('download_failed'), say(code, e.name));
+      };
+      frame.src = o.base + '/download?dir=' + encodeURIComponent(S.dir) + '&id=' + encodeURIComponent(e.id);
+      live.textContent = T('download_started', { name: e.name });
+    }
+    function newFolder() {
+      askName(T('new_folder'), '', T('create')).then(function (name) {
+        if (name) act('mkdir', { dir: S.dir, name: name }).then(reload, function (e) { tell(T('new_folder'), say(e.code, name)); });
+      });
+    }
+    function rename(e) {
+      askName(T('rename'), e.name, T('rename')).then(function (name) {
+        if (name && name !== e.name) act('rename', { dir: S.dir, id: e.id, name: name }).then(function () { S.picked = {}; return reload(); }, function (x) { tell(T('rename'), say(x.code, e.name)); });
+      });
+    }
+
+    function names(list) {
+      var box = el('ul', { class: 'rf-names' });
+      list.slice(0, 5).forEach(function (e) { box.appendChild(el('li', null, [icon(K.kind(e)), el('span', { text: e.name }), el('small', { text: e.type === 'file' ? K.size(e.size, o.lang) : '' })])); });
+      if (list.length > 5) box.appendChild(el('li', { text: N('and_more', list.length - 5) }));
+      return box;
+    }
+    function remove(list) {
+      var box = el('input', { type: 'checkbox' });
+      ask(list.length === 1 ? T('del_title_one', { name: list[0].name }) : N('del_title', list.length),
+        [names(list), el('p', { text: T('del_text') }), el('label', { class: 'rf-check' }, [box, T('del_forever')])],
+        [{ text: T('delete'), cls: 'is-danger', get: function () { return box.checked ? 'forever' : 'bin'; } }]).then(function (how) { if (how) removeNow(list, how === 'forever', null); });
+    }
+    function removeNow(list, forever, confirm) {
+      host.setAttribute('aria-busy', 'true');
+      var of = function (f) { return list.filter(function (e) { return e.id === f.id; })[0]; };
+      return act('remove', { dir: S.dir, ids: list.map(function (e) { return e.id; }), forever: forever, confirm: confirm }).then(function (r) {
+        S.picked = {};
+        var system = r.failed.filter(function (f) { return f.code === 'system'; }).map(of);
+        var noBin = forever ? [] : r.failed.filter(function (f) { return f.code === 'no_trash'; }).map(of);
+        var rest = r.failed.filter(function (f) { return f.code !== 'system' && (forever || f.code !== 'no_trash'); });
+        return reload().then(function () {
+          if (r.done.length) live.textContent = N(forever ? 'deleted' : 'put_away', r.done.length);
+          return rest.length ? tell(T('del_failed'), rest.slice(0, 5).map(function (f) { return say(f.code, of(f).name); }).join('\n')) : null;
+        }).then(function () {
+          return noBin.length ? sure(T('no_bin_title'), [names(noBin), el('p', { text: T('no_bin_text') })], T('delete_forever')).then(function (y) { return y ? removeNow(noBin, true, confirm) : null; }) : null;
+        }).then(function () { return system.length ? removeSystem(system[0], forever) : null; });
+      }).catch(function (e) { return tell(T('del_failed'), say(e.code)); }).then(function () { host.removeAttribute('aria-busy'); });
+    }
+    function removeSystem(e, forever) {
+      var input = el('input', { class: 'rf-in', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', 'aria-label': T('system_type') });
+      return ask(T('system_title'), [el('p', { class: 'rf-err', text: T('system_text', { name: e.name }) }), el('p', { text: T('system_type') }), input], [{
+        text: T('delete'), cls: 'is-danger', get: function () { return input.value; },
+        bind: function (b) { b.disabled = true; input.addEventListener('input', function () { b.disabled = input.value !== e.name; }); },
+      }], input).then(function (v) { return v === e.name ? removeNow([e], forever, v) : null; });
+    }
+
+    // ─── bin ───
+    function binDo(what, items) {
+      return act('bin_do', { dir: S.dir, what: what, ids: items ? items.map(function (i) { return i.id; }) : undefined }).then(function (r) {
+        var f = r.failed || [];
+        return reload().then(function () {
+          if (what === 'restore' && r.done.length) live.textContent = N('restored', r.done.length);
+          return f.length ? tell(T('bin'), f.map(function (x) { return say(x.code, (items.filter(function (i) { return i.id === x.id; })[0] || {}).name); }).join('\n')) : null;
+        });
+      }).catch(function (e) { return tell(T('bin'), say(e.code)); });
+    }
+    function binRow(i) {
+      return el('li', { class: 'rf-row is-bin' }, [
+        el('span', { class: 'rf-ic is-' + K.kind(i) }, [icon(K.kind(i))]),
+        el('span', { class: 'rf-nm' }, [el('b', { text: i.name }), el('small', { text: [i.at ? T('bin_at', { when: K.when(i.at / 1000, o.lang) }) : '', i.from ? T('bin_from', { path: i.from }) : ''].filter(Boolean).join(' · ') })]),
+        S.write && i.from ? el('button', { class: 'rf-btn is-sm', 'aria-label': T('restore_name', { name: i.name }), text: T('restore'), on: { click: function () { binDo('restore', [i]); } } }) : null,
+        S.write ? round('trash', T('delete_forever_name', { name: i.name }), function () {
+          sure(T('del_title_one', { name: i.name }), [el('p', { text: T('forever_text') })], T('delete_forever')).then(function (y) { if (y) binDo('remove', [i]); });
+        }) : null]);
+    }
+    function drawBin() {
+      crumbs.appendChild(el('button', { on: { click: function () { open(S.dir); } } }, [icon('back', 15), el('span', { text: T('bin_back') })]));
+      crumbs.appendChild(el('b', { text: T('bin') }));
+      if (S.write && S.items.length) {
+        tools.appendChild(el('button', { class: 'rf-btn', on: { click: function () {
+          sure(T('bin_empty'), [el('p', { text: N('bin_empty_text', S.items.length) })], T('bin_empty')).then(function (y) { if (y) binDo('empty'); });
+        } } }, [icon('trash', 15), T('bin_empty')]));
+      }
+      main.appendChild(S.items.length ? el('ul', { class: 'rf-list' }, S.items.map(binRow)) : el('div', { class: 'rf-empty' }, [icon('trash', 26), el('p', { text: T('bin_none') })]));
+      foot.appendChild(el('span', { text: T('bin_days') }));
+    }
+
+    // ─── drawing ───
+    function draw() {
+      var top = main.scrollTop;
+      [crumbs, tools, main, foot].forEach(clear);
+      if (S.fault) { drawFault(); return; }
+      if (S.bin) { drawBin(); return; }
+      S.crumbs.forEach(function (c, i) {
+        if (i) crumbs.appendChild(el('i', { 'aria-hidden': 'true', text: '›' }));
+        if (i && i === S.crumbs.length - 1) crumbs.appendChild(el('b', { 'aria-current': 'page', text: c.name }));
+        else crumbs.appendChild(el('button', { 'aria-label': i ? null : T('top'), on: { click: function () { open(c.dir); } } }, [i ? el('span', { text: c.name }) : icon('home', 15)]));
+      });
+      crumbs.scrollLeft = crumbs.scrollWidth;
+      var p = chosen();
+      if (p.length) drawSelection(p);
+      else if (S.write) {
+        tools.appendChild(el('button', { class: 'rf-btn is-pri', on: { click: function () { pickFiles.click(); } } }, [icon('up', 15), T('upload')]));
+        tools.appendChild(el('button', { class: 'rf-btn', on: { click: newFolder } }, [icon('plus', 15), T('new_folder')]));
+      } else tools.appendChild(el('span', { class: 'rf-note', text: T('read_only') }));
+      drawList(shown());
+      main.scrollTop = top;
+      foot.appendChild(el('span', { text: S.more ? T('too_many', { n: S.entries.length.toLocaleString(o.lang) }) : N('entries', S.entries.length) }));
+      if (S.free != null) foot.appendChild(el('span', { text: T('free', { size: K.size(S.free, o.lang) }) }));
+    }
+    function drawFault() {
+      var c = S.fault.code;
+      var denied = c === 'denied';
+      main.appendChild(el('div', { class: 'rf-empty is-err', role: 'alert' }, [
+        el('span', { class: 'rf-big' }, [icon(denied ? 'lock' : 'close', 26)]),
+        el('h3', { text: T(denied ? 'denied_title' : 'fault_title') }), el('p', { text: denied ? T('denied_text') : say(c) }),
+        el('div', { class: 'rf-acts' }, [
+          !S.over && S.home && S.fault.dir !== S.home ? el('button', { class: 'rf-btn' + (denied ? ' is-pri' : ''), text: T('to_home'), on: { click: function () { open(S.home); } } }) : null,
+          S.over || denied ? null : el('button', { class: 'rf-btn is-pri', text: T('retry'), on: { click: function () { if (S.fault.dir) open(S.fault.dir); else begin(); } } })])]));
+    }
+    function drawSelection(p) {
+      var bytes = p.reduce(function (n, e) { return n + (e.type === 'file' && e.size ? e.size : 0); }, 0);
+      var one = p.length === 1 ? p[0] : null;
+      var b = function (name, key, cls, fn) { return el('button', { class: 'rf-btn' + cls, 'aria-label': T(key), title: T(key), on: { click: fn } }, [icon(name, 15), el('span', { text: T(key) })]); };
+      tools.appendChild(el('div', { class: 'rf-sel' }, [
+        el('b', { text: N('picked', p.length) }), el('small', { text: bytes ? K.size(bytes, o.lang) : '' }), el('span', { class: 'rf-grow' }),
+        one && K.isFile(one) ? b('down', 'download', '', function () { download(one); }) : null,
+        one && S.write ? b('edit', 'rename', '', function () { rename(one); }) : null,
+        S.write ? b('trash', 'delete', ' is-red', function () { remove(p); }) : null,
+        round('close', T('pick_none'), function () { S.picked = {}; draw(); })]));
+    }
+    function menuOf(e) {
+      return [
+        K.isFolder(e) ? { icon: 'folder', text: T('open'), run: function () { enter(e); } } : null,
+        K.isFile(e) ? { icon: 'down', text: T('download'), run: function () { download(e); } } : null,
+        S.write ? { icon: 'edit', text: T('rename'), run: function () { rename(e); } } : null,
+        S.write ? { icon: 'trash', text: T('delete'), danger: true, run: function () { remove(S.picked[e.id] ? chosen() : [e]); } } : null,
+      ].filter(Boolean);
+    }
+    /** Open the folder of an entry: the path of this folder and its name, as bytes. */
+    function enter(e) {
+      var dec = function (s) { return atob(s.replace(/-/g, '+').replace(/_/g, '/')); };
+      var d = dec(S.dir);
+      open(btoa((d === '/' ? d : d + '/') + dec(e.id)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''));
+    }
+    function use(e) {
+      if (K.isFolder(e)) enter(e);
+      else if (K.isFile(e)) download(e);
+      else tell(e.name, T(e.type === 'link' ? 'link_gone' : 'err_not_file'));
+    }
+    function sortHead(by, cls) {
+      var on = S.by === by;
+      return el('button', { class: cls, 'aria-label': T('sort_' + by) + (on ? ', ' + T(S.desc ? 'sort_down' : 'sort_up') : ''), on: { click: function () { S.desc = on ? !S.desc : false; S.by = by; draw(); } } },
+        [T('col_' + by), on ? el('i', { 'aria-hidden': 'true', text: S.desc ? ' ↓' : ' ↑' }) : null]);
+    }
+    function row(e, i, list) {
+      var k = K.kind(e);
+      var more = round('more', T('more_of', { name: e.name }), function () { openMenu(more, menuOf(e)); });
+      more.setAttribute('aria-haspopup', 'menu');
+      var bytes = e.type === 'file' ? K.size(e.size, o.lang) : '';
+      var date = K.when(e.mtime, o.lang);
+      var tick = el('input', { type: 'checkbox', checked: !!S.picked[e.id], 'aria-label': T('pick_name', { name: e.name }), on: { click: function (ev) {
+        // Shift: everything between the last tick and this one
+        if (ev.shiftKey && S.last != null) list.slice(Math.min(S.last, i), Math.max(S.last, i) + 1).forEach(function (x) { S.picked[x.id] = tick.checked; });
+        S.picked[e.id] = tick.checked;
+        S.last = i;
+        draw();
+        var t = main.querySelectorAll('.rf-row:not(.is-head) input')[i];
+        if (t) t.focus({ preventScroll: true });
+      } } });
+      return el('li', { class: 'rf-row' + (S.picked[e.id] ? ' is-on' : ''), on: { contextmenu: function (ev) { ev.preventDefault(); openMenu({ x: ev.clientX, y: ev.clientY }, menuOf(e)); } } }, [
+        el('label', { class: 'rf-tick' }, [tick]),
+        el('button', { class: 'rf-open', title: e.link ? T('link_to', { path: e.link.target || '?' }) : e.name, on: { click: function () { use(e); } } }, [
+          el('span', { class: 'rf-ic is-' + k }, [icon(k)]),
+          el('span', { class: 'rf-nm' }, [el('b', { text: e.name }), el('small', { class: e.link ? null : 'rf-sub', text: e.link ? '→ ' + (e.link.target || '?') : [bytes, date].filter(Boolean).join(' · ') })])]),
+        el('span', { class: 'rf-c2', text: date }), el('span', { class: 'rf-c3', text: bytes }), more]);
+    }
+    function drawList(list) {
+      if (!list.length) {
+        main.appendChild(el('div', { class: 'rf-empty' }, [icon('folder', 26), el('p', { text: T(S.entries.length ? 'only_hidden' : 'empty') })]));
+        return;
+      }
+      var n = list.filter(function (e) { return S.picked[e.id]; }).length;
+      var all = el('input', { type: 'checkbox', checked: n === list.length, indeterminate: n > 0 && n < list.length, 'aria-label': T('pick_all'), on: { change: function () { var on = all.checked; S.picked = {}; if (on) list.forEach(function (e) { S.picked[e.id] = true; }); draw(); } } });
+      var head = el('li', { class: 'rf-row is-head' }, [el('label', { class: 'rf-tick' }, [all]), sortHead('name', 'rf-c1'), sortHead('mtime', 'rf-c2'), sortHead('size', 'rf-c3'), el('span')]);
+      main.appendChild(el('ul', { class: 'rf-list' }, [head].concat(list.map(row))));
+    }
+
+    // ─── uploads ───
+    function add(list) {
+      if (!list.length || !S.write || S.bin || !S.dir) return;
+      var made = {};
+      list.forEach(function (x) { jobs.push({ file: x.file, name: x.folders.concat(x.file ? x.file.name : []).join('/'), folders: x.folders, dir: S.dir, made: made, size: x.file ? x.file.size : 0, sent: 0, state: 'wait' }); });
+      drawUps();
+      work();
+    }
+    function check(j) { if (j.state === 'stopped') throw fault('stopped'); }
+    function active(j) { return j.state === 'wait' || j.state === 'run'; }
+
+    /** The folder a file goes to: the one that was open, in it the folders of the upload. */
+    function folderOf(j) {
+      if (!j.folders.length) return Promise.resolve(j.dir);
+      var key = '/' + j.folders.join('/');
+      if (!j.made[key]) j.made[key] = act('folders', { dir: j.dir, names: j.folders }).then(function (r) { return r.dir; }, function (e) { delete j.made[key]; throw e; });
+      return j.made[key];
+    }
+    /** → { upload, part } | null (skipped) */
+    function begun(j, dir, taken) {
+      return act('upload', { dir: dir, name: j.file.name, size: j.size, taken: taken }).catch(function (e) {
+        if (e.code !== 'exists' || taken !== 'ask') throw e;
+        if (always) return always === 'skip' ? null : begun(j, dir, always);
+        var all = el('input', { type: 'checkbox' });
+        var left = jobs.some(function (x) { return x.state === 'wait'; });
+        var pick = function (v) { return function () { if (all.checked) always = v; return v; }; };
+        return ask(T('taken_title', { name: j.file.name }), [el('p', { text: T('taken_text') }), left ? el('label', { class: 'rf-check' }, [all, T('taken_all')]) : null],
+          [{ text: T('taken_skip'), get: pick('skip') }, { text: T('taken_replace'), get: pick('replace') }, { text: T('taken_both'), cls: 'is-pri', get: pick('both') }]).then(function (v) { return v && v !== 'skip' ? begun(j, dir, v) : null; });
+      });
+    }
+    function sendPart(j, u, at) {
+      return new Promise(function (ok, no) {
+        var x = new XMLHttpRequest();
+        j.xhr = x;
+        x.open('PUT', o.base + '/upload/' + encodeURIComponent(u.upload) + '?at=' + at);
+        x.setRequestHeader('X-CSRF-Token', o.csrf);
+        x.setRequestHeader('Content-Type', 'application/octet-stream');
+        x.upload.onprogress = function (e) { j.sent = at + e.loaded; paint(j); };
+        x.onload = function () {
+          var b = {};
+          try { b = JSON.parse(x.responseText); } catch (e) { /* a proxy */ }
+          if (x.status === 200 && b.ok) { ok(b.at); return; }
+          if (b.error === 'ended') S.over = true;
+          no(fault(b.error || (x.status === 429 ? 'busy' : x.status >= 500 ? 'offline' : 'other'), b.at));
+        };
+        x.onerror = function () { no(fault('offline')); };
+        x.onabort = function () { no(fault('stopped')); };
+        x.send(j.file.slice(at, Math.min(j.size, at + u.part)));
+      });
+    }
+    function send(j, u) {
+      var tries = 0;
+      function next(at) {
+        check(j);
+        if (at >= j.size) return Promise.resolve();
+        return sendPart(j, u, at).then(function (to) { tries = 0; j.note = ''; return next(to); }, function (e) {
+          // the server knows better where the upload stands (an answer that was lost)
+          if (e.code === 'offset' && e.at != null && e.at !== at && e.at <= j.size) return next(e.at);
+          var ms = K.again(e.code) ? K.backoff(tries++) : null;
+          if (ms == null) throw e;
+          j.note = T('up_again');
+          paint(j);
+          return wait(ms).then(function () { return next(at); });
+        });
+      }
+      return next(0);
+    }
+    function one(j) {
+      j.state = 'run';
+      drawUps();
+      return folderOf(j).then(function (dir) {
+        check(j);
+        if (!j.file) return null; // an empty folder
+        return begun(j, dir, 'ask').then(function (u) {
+          if (!u) { j.state = 'stopped'; return null; }
+          return send(j, u).then(function () { check(j); return act('upload_finish', { upload: u.upload }); }).catch(function (e) {
+            if (!S.over) act('upload_cancel', { upload: u.upload }).catch(function () { /* removed after a day */ });
+            throw e;
+          });
+        });
+      }).then(function () { if (j.state === 'run') { j.state = 'done'; j.sent = j.size; } }, function (e) { if (j.state !== 'stopped') { j.state = 'failed'; j.why = e.code; } });
+    }
+    function work() {
+      if (working) return;
+      var j = jobs.filter(function (x) { return x.state === 'wait'; })[0];
+      if (!j) {
+        always = null;
+        var bad = jobs.filter(function (x) { return x.state === 'failed'; }).length;
+        var good = jobs.filter(function (x) { return x.state === 'done'; }).length;
+        if (jobs.length) live.textContent = N('up_ready', good) + (bad ? ' ' + N('up_bad', bad) : '');
+        if (good && !S.bin && !S.over) reload();
+        return;
+      }
+      working = true;
+      one(j).then(function () { working = false; j.xhr = null; drawUps(); work(); });
+    }
+    function stop(j) { if (!active(j)) return; j.state = 'stopped'; if (j.xhr) j.xhr.abort(); }
+    function stateOf(j) {
+      if (j.state === 'run') return j.note || (j.size ? Math.min(99, Math.floor(100 * j.sent / j.size)) + ' %' : '…');
+      if (j.state === 'failed') return T(K.errorKey(j.why));
+      return T('up_' + j.state);
+    }
+    function paint(j) {
+      if (!j.row) return;
+      j.row.querySelector('i').style.width = (j.state === 'done' ? 100 : j.size ? 100 * j.sent / j.size : 0) + '%';
+      j.row.querySelector('small').textContent = stateOf(j);
+    }
+    function drawUps() {
+      clear(ups).hidden = !jobs.length;
+      if (!jobs.length) return;
+      var left = jobs.filter(active);
+      ups.appendChild(el('div', { class: 'rf-ups-head' }, [el('b', { text: left.length ? N('up_running', left.length) : T('uploads') }),
+        left.length ? el('button', { class: 'rf-link', text: T('up_stop_all'), on: { click: function () { left.forEach(stop); drawUps(); } } }) : round('close', T('close'), function () { jobs = []; drawUps(); })]));
+      // what runs and what went wrong first; of hundreds of finished ones only the number
+      var order = ['run', 'failed', 'wait', 'done', 'stopped'];
+      jobs.forEach(function (j) { j.row = null; });
+      jobs.slice().sort(function (a, b) { return order.indexOf(a.state) - order.indexOf(b.state); }).slice(0, 20).forEach(function (j) {
+        j.row = el('div', { class: 'rf-up is-' + j.state }, [el('div', null, [el('span', { text: j.name }), el('small'),
+          active(j) ? round('close', T('up_stop', { name: j.name }), function () { stop(j); drawUps(); }) : el('span', { class: 'rf-ib' }, [j.state === 'done' ? icon('check', 15) : null])]),
+        el('div', { class: 'rf-bar' }, [el('i')])]);
+        ups.appendChild(j.row);
+        paint(j);
+      });
+      if (jobs.length > 20) ups.appendChild(el('small', { text: N('and_more', jobs.length - 20) }));
+    }
+
+    // ─── drag and drop ───
+    var depth = 0;
+    function holds(e) { return S.write && !S.bin && !S.fault && S.dir && e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types || [], 'Files') >= 0; }
+    host.addEventListener('dragenter', function (e) {
+      if (!holds(e)) return;
+      e.preventDefault();
+      depth++;
+      drop.hidden = false;
+      drop.querySelector('b').textContent = T('drop', { name: S.crumbs[S.crumbs.length - 1].name });
+    });
+    host.addEventListener('dragover', function (e) { if (holds(e)) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; } });
+    host.addEventListener('dragleave', function () { if (depth && !--depth) drop.hidden = true; });
+    host.addEventListener('drop', function (e) {
+      depth = 0;
+      drop.hidden = true;
+      if (!holds(e)) return;
+      e.preventDefault();
+      K.fromDrop(e.dataTransfer).then(add, function () { tell(T('uploads'), T('drop_failed')); });
+    });
+    function busy() { return jobs.some(active); }
+    window.addEventListener('beforeunload', function (e) { if (busy()) { e.preventDefault(); e.returnValue = ''; } });
+
+    begin();
+    return { reload: reload, busy: busy };
+  }
+
+  window.GCFiles = { mount: mount };
+}());
