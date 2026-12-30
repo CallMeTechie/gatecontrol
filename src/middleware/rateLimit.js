@@ -1070,3 +1070,17 @@ const pluginPublicFailLimiter = rateLimit({
 });
 module.exports.pluginPublicLimiter = pluginPublicLimiter;
 module.exports.pluginPublicFailLimiter = pluginPublicFailLimiter;
+
+// Access for Claude Code (routes/api/mcp.js): confirmations and settings, per person. Wrong confirmations lock on their
+// own (services/reauth.js); this only keeps the noise down.
+const mcpDecisionLimiter = rateLimit({
+  windowMs: 10 * 60 * 1000,
+  max: 120,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => `mcp-decision:${ownSession(req)}`,
+  handler: (req, res) => {
+    res.status(429).json({ ok: false, error: req.t('error.rate_limit.api') });
+  },
+});
+module.exports.mcpDecisionLimiter = mcpDecisionLimiter;

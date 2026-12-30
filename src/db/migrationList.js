@@ -5100,6 +5100,118 @@ const migrations = [
       ALTER TABLE api_tokens ADD COLUMN issued_by INTEGER;`,
     detect: (db) => hasColumn(db, 'peers', 'announce_by') && hasColumn(db, 'client_enrollment_codes', 'issued_by') && hasColumn(db, 'api_tokens', 'issued_by'),
   },
+  {
+    version: 185,
+    name: 'mcp_access',
+    // Access for Claude Code (docs/feature-mcp.md „Tabellen“, services/mcp/): accesses, requests, their steps. An access
+    // outlives its computer and its person only as a line of the log (both SET NULL: it does nothing then).
+    // mcp_marks: counts, by triggers and only upwards, how often the sign-in of a person or the place and keys of a
+    // computer changed — whoever wrote it, and also when it was put back. factor_lost_at: a passkey or 2FA went.
+    sql: `
+      CREATE TABLE IF NOT EXISTS mcp_accesses (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        owner_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        peer_id INTEGER REFERENCES peers(id) ON DELETE SET NULL,
+        person_basis TEXT NOT NULL,
+        computer_basis TEXT NOT NULL,
+        account TEXT NOT NULL,
+        enabled INTEGER NOT NULL DEFAULT 0,
+        areas TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        last_used_at INTEGER,
+        revoked_at INTEGER
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_mcp_accesses_place ON mcp_accesses(peer_id, account) WHERE revoked_at IS NULL;
+      CREATE TABLE IF NOT EXISTS mcp_requests (
+        id TEXT PRIMARY KEY,
+        access_id INTEGER NOT NULL REFERENCES mcp_accesses(id) ON DELETE CASCADE,
+        owner_user_id INTEGER,
+        state TEXT NOT NULL,
+        stage TEXT NOT NULL,
+        digest TEXT NOT NULL,
+        content TEXT NOT NULL,
+        catalog_version TEXT NOT NULL,
+        reason TEXT,
+        request_key TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL,
+        decided_at INTEGER,
+        decided_by INTEGER,
+        decided_name TEXT,
+        method TEXT,
+        via TEXT,
+        code TEXT,
+        started_at INTEGER,
+        ended_at INTEGER,
+        UNIQUE (access_id, request_key)
+      );
+      CREATE INDEX IF NOT EXISTS idx_mcp_requests_state ON mcp_requests(state, created_at);
+      CREATE TABLE IF NOT EXISTS mcp_request_steps (
+        request_id TEXT NOT NULL REFERENCES mcp_requests(id) ON DELETE CASCADE,
+        n INTEGER NOT NULL,
+        function TEXT NOT NULL,
+        target TEXT NOT NULL,
+        effect TEXT NOT NULL,
+        params TEXT,
+        secret INTEGER NOT NULL DEFAULT 0,
+        before TEXT NOT NULL,
+        texts TEXT NOT NULL,
+        state TEXT NOT NULL DEFAULT 'waiting',
+        code TEXT,
+        result TEXT,
+        PRIMARY KEY (request_id, n)
+      );
+      CREATE TABLE IF NOT EXISTS mcp_marks (
+        kind TEXT NOT NULL,
+        ref INTEGER NOT NULL,
+        rev INTEGER NOT NULL DEFAULT 0,
+        factor_lost_at INTEGER,
+        old_email TEXT,
+        email_changed_at INTEGER,
+        PRIMARY KEY (kind, ref)
+      );
+      CREATE TABLE IF NOT EXISTS mcp_factors (
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        factor TEXT NOT NULL,
+        since INTEGER NOT NULL,
+        counts_at INTEGER NOT NULL,
+        mail TEXT,
+        devices TEXT NOT NULL DEFAULT '[]',
+        told_at INTEGER NOT NULL,
+        reminded INTEGER NOT NULL DEFAULT 0,
+        pressed_at INTEGER,
+        blocked INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (user_id, factor)
+      );
+      CREATE TRIGGER IF NOT EXISTS mcp_mark_user AFTER UPDATE OF role, email, password_hash, enabled, totp_enabled, totp_confirmed_at, totp_secret_enc ON users
+        WHEN OLD.role IS NOT NEW.role OR OLD.email IS NOT NEW.email OR OLD.password_hash IS NOT NEW.password_hash OR OLD.enabled IS NOT NEW.enabled OR OLD.totp_enabled IS NOT NEW.totp_enabled OR OLD.totp_confirmed_at IS NOT NEW.totp_confirmed_at OR OLD.totp_secret_enc IS NOT NEW.totp_secret_enc
+        BEGIN INSERT INTO mcp_marks (kind, ref, rev, factor_lost_at, old_email, email_changed_at) VALUES ('user', NEW.id, 1, CASE WHEN OLD.totp_enabled = 1 AND (NEW.totp_enabled <> 1 OR OLD.totp_confirmed_at IS NOT NEW.totp_confirmed_at) THEN CAST(strftime('%s','now') AS INTEGER) * 1000 END,
+          CASE WHEN OLD.email IS NOT NEW.email AND OLD.email <> '' THEN OLD.email END, CASE WHEN OLD.email IS NOT NEW.email AND OLD.email <> '' THEN CAST(strftime('%s','now') AS INTEGER) * 1000 END)
+          ON CONFLICT(kind, ref) DO UPDATE SET rev = rev + 1, factor_lost_at = COALESCE(excluded.factor_lost_at, factor_lost_at),
+          old_email = CASE WHEN excluded.old_email IS NULL OR email_changed_at > excluded.email_changed_at - 604800000 THEN old_email ELSE excluded.old_email END,
+          email_changed_at = CASE WHEN excluded.old_email IS NULL OR email_changed_at > excluded.email_changed_at - 604800000 THEN email_changed_at ELSE excluded.email_changed_at END; END;
+      CREATE TRIGGER IF NOT EXISTS mcp_mark_passkey_new AFTER INSERT ON admin_passkeys
+        BEGIN INSERT INTO mcp_marks (kind, ref, rev, factor_lost_at) VALUES ('user', NEW.user_id, 1, NULL) ON CONFLICT(kind, ref) DO UPDATE SET rev = rev + 1, factor_lost_at = COALESCE(excluded.factor_lost_at, factor_lost_at); END;
+      CREATE TRIGGER IF NOT EXISTS mcp_mark_passkey_gone AFTER DELETE ON admin_passkeys
+        BEGIN INSERT INTO mcp_marks (kind, ref, rev, factor_lost_at) VALUES ('user', OLD.user_id, 1, CAST(strftime('%s','now') AS INTEGER) * 1000) ON CONFLICT(kind, ref) DO UPDATE SET rev = rev + 1, factor_lost_at = COALESCE(excluded.factor_lost_at, factor_lost_at); END;
+      CREATE TRIGGER IF NOT EXISTS mcp_mark_peer AFTER UPDATE OF allowed_ips, user_id, public_key ON peers
+        WHEN OLD.allowed_ips IS NOT NEW.allowed_ips OR OLD.user_id IS NOT NEW.user_id OR OLD.public_key IS NOT NEW.public_key
+        BEGIN INSERT INTO mcp_marks (kind, ref, rev, factor_lost_at) VALUES ('peer', NEW.id, 1, NULL) ON CONFLICT(kind, ref) DO UPDATE SET rev = rev + 1, factor_lost_at = COALESCE(excluded.factor_lost_at, factor_lost_at); END;
+      CREATE TRIGGER IF NOT EXISTS mcp_mark_token_new AFTER INSERT ON api_tokens
+        WHEN NEW.peer_id IS NOT NULL
+        BEGIN INSERT INTO mcp_marks (kind, ref, rev, factor_lost_at) VALUES ('peer', NEW.peer_id, 1, NULL) ON CONFLICT(kind, ref) DO UPDATE SET rev = rev + 1, factor_lost_at = COALESCE(excluded.factor_lost_at, factor_lost_at); END;
+      CREATE TRIGGER IF NOT EXISTS mcp_mark_token_gone AFTER DELETE ON api_tokens
+        WHEN OLD.peer_id IS NOT NULL
+        BEGIN INSERT INTO mcp_marks (kind, ref, rev, factor_lost_at) VALUES ('peer', OLD.peer_id, 1, NULL) ON CONFLICT(kind, ref) DO UPDATE SET rev = rev + 1, factor_lost_at = COALESCE(excluded.factor_lost_at, factor_lost_at); END;
+      CREATE TRIGGER IF NOT EXISTS mcp_mark_token_from AFTER UPDATE OF peer_id, user_id, token_hash, device_role, machine_fingerprint, machine_binding_enabled ON api_tokens
+        WHEN OLD.peer_id IS NOT NULL AND (OLD.peer_id IS NOT NEW.peer_id OR OLD.user_id IS NOT NEW.user_id OR OLD.token_hash IS NOT NEW.token_hash OR OLD.device_role IS NOT NEW.device_role
+          OR (OLD.machine_fingerprint IS NOT NULL AND OLD.machine_fingerprint IS NOT NEW.machine_fingerprint) OR (OLD.machine_binding_enabled = 1 AND NEW.machine_binding_enabled IS NOT 1))
+        BEGIN INSERT INTO mcp_marks (kind, ref, rev, factor_lost_at) VALUES ('peer', OLD.peer_id, 1, NULL) ON CONFLICT(kind, ref) DO UPDATE SET rev = rev + 1, factor_lost_at = COALESCE(excluded.factor_lost_at, factor_lost_at); END;
+      CREATE TRIGGER IF NOT EXISTS mcp_mark_token_to AFTER UPDATE OF peer_id ON api_tokens
+        WHEN NEW.peer_id IS NOT NULL AND OLD.peer_id IS NOT NEW.peer_id
+        BEGIN INSERT INTO mcp_marks (kind, ref, rev, factor_lost_at) VALUES ('peer', NEW.peer_id, 1, NULL) ON CONFLICT(kind, ref) DO UPDATE SET rev = rev + 1, factor_lost_at = COALESCE(excluded.factor_lost_at, factor_lost_at); END;`,
+    detect: (db) => ['mcp_accesses', 'mcp_requests', 'mcp_request_steps', 'mcp_marks', 'mcp_factors'].every((t) => tableExists(db, t)),
+  },
 ];
 
 module.exports = { migrations };
