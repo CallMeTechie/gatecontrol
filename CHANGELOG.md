@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.372.6] — 2026-12-30
+
+### Fixes
+- Breite stimmt auch, wenn die Schrift erst später geladen ist (#708)
+
+---
+
 ## [1.372.5] — 2026-12-30
 
 ### Fixes
