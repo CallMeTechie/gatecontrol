@@ -40,7 +40,20 @@ module.exports = (ctx) => {
       await page.click('.pgx-stg-kind[data-kind="onedrive"]');
       step('storage: OneDrive without an OAuth app points to Cloud-Konten', await visible(page, '#pgx-stg-cloud-missing a[href="/settings/plugins/cloud"]'));
       await shot(page, 'storage-dialog-cloud', false);
+      // a busy computer: the timer that puts the cursor into the name comes late, while somebody already types the folder
+      await page.evaluate(() => { const real = window.setTimeout; window.setTimeout = (fn, ms, ...a) => real(fn, ms || 400, ...a); window.gcRealTimeout = real; });
       await page.click('.pgx-stg-kind[data-kind="local"]');
+      await page.focus('#pgx-stg-path');
+      await page.keyboard.type('/mnt/');
+      await page.waitForTimeout(600);
+      await page.keyboard.type('usb');
+      const typed = [await page.inputValue('#pgx-stg-label'), await page.inputValue('#pgx-stg-path')];
+      step('storage: the cursor stays in the field somebody is typing in', typed[0] === '' && typed[1] === '/mnt/usb', JSON.stringify(typed));
+      // nobody in a field yet: the name gets it
+      await page.click('.pgx-stg-kind[data-kind="local"]');
+      await page.waitForTimeout(600);
+      step('storage: choosing a kind puts the cursor into the name', await page.evaluate(() => document.activeElement && document.activeElement.id === 'pgx-stg-label'));
+      await page.evaluate(() => { window.setTimeout = window.gcRealTimeout; delete window.gcRealTimeout; });
       await page.fill('#pgx-stg-label', 'E2E-Platte');
       await page.fill('#pgx-stg-path', dir);
       await page.click('#pgx-stg-check');

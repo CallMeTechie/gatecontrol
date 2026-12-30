@@ -190,13 +190,17 @@ endgültig gelöscht werden soll.
 - **Namen im Papierkorb werden nie wieder benutzt** (Zeit und Zufall). Die Kennung eines Eintrags enthält dazu einen Fingerabdruck
   seiner Info-Datei, der direkt vor dem Löschen und Zurückholen erneut geprüft wird. Eine alte Liste löscht nichts Neues.
 - Zurückgeholt wird nur in den echten Ordner von damals. Ist er heute ein Link, kommt `moved`.
+- Kein Papierkorb möglich, zum Beispiel auf einem gemeinsamen Laufwerk mit Schreibrecht für eine Gruppe: Die Seite sagt vor dem Löschen, dass es
+  endgültig ist (`has_bin`). Ersetzen geht dort nicht und wird vor dem ersten Byte abgelehnt.
 - Als root wird endgültig nur über den Papierkorb gelöscht. Jeder Ordner darin wird erst übernommen (root, 0700), dann
   betreten. Ein neuer Ordner für jemand anderen entsteht im Papierkorb und wird fertig an seinen Platz geschoben.
 - Nach 30 Tagen verschwinden nur Einträge, die GateControl selbst hineingelegt hat, und nur beim Öffnen von „Dateien“. Die Zeit in
   der Info-Datei **und** deren Änderungszeit auf dem Gerät müssen älter sein. Gehen die Uhren von Gerät und GateControl mehr
   als eine Stunde auseinander, verschwindet nichts. Ein Eintrag, der sich nicht löschen lässt, hält die anderen nicht auf.
-- `/` geht nie. Systemordner (`paths.js`, dazu alles direkt in `/etc`, `/usr`, `/lib*`, `/boot`, `/var/lib`, `/home`) melden `system`,
-  bis der Aufrufer es mit `system: true` erlaubt: nur einzeln und mit eingetipptem Namen. Das gilt auch über Links und über eine
+- `/` geht nie. Systemordner (`paths.js`, dazu alles direkt in `/etc`, `/usr`, `/lib*` samt den Ordnern der Architektur, `/boot`, `/boot/firmware`, `/boot/efi`,
+  `/var/lib`, `/home`, und jeder Ordner `.ssh`) melden `system`,
+  bis der Aufrufer es mit `system: true` erlaubt: nur einzeln und mit eingetipptem Namen. Das ist nur eine Rückfrage beim Löschen und
+  Umbenennen, keine Sperre: Ansehen, Ersetzen und der Inhalt von `.ssh` sind frei. Das gilt auch über Links und über eine
   zweite Sicht auf dasselbe Dateisystem. Auf dem Gateway kommen dessen eigene Ordner dazu (`new Trash(…, { system: [...] })`).
 
 ## Übertragung (`transfer.js`, `workspace.js`)

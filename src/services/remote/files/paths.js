@@ -8,10 +8,14 @@ const { SftpError, MAX_PATH_BYTES } = require('./sftp');
 const NAME_MAX = 255;
 const SLASH = 0x2f;
 // deleting one of these may take the device down: the person has to type the name (the caller asks)
-const SYSTEM = new Set(['/dev', '/media', '/mnt', '/opt', '/proc', '/root', '/run', '/srv', '/sys', '/tmp', '/var', '/boot/firmware', '/boot/efi', '/usr/local', '/var/log']);
+const SYSTEM = new Set(['/dev', '/media', '/mnt', '/opt', '/proc', '/root', '/run', '/srv', '/sys', '/tmp', '/var', '/usr/local', '/var/log']);
 // these, and everything that lies directly in them. /bin, /lib … are links to /usr on most devices
-const SYSTEM_ALL = new Set(['/bin', '/sbin', '/etc', '/usr', '/boot', '/home', '/var/lib', '/etc/ssh', '/etc/systemd',
+const SYSTEM_ALL = new Set(['/bin', '/sbin', '/etc', '/usr', '/boot', '/boot/firmware', '/boot/efi', '/home', '/var/lib', '/etc/ssh', '/etc/systemd',
   ...['/lib', '/lib32', '/lib64', '/libx32'].flatMap((l) => [l, '/usr' + l])]);
+
+// the libraries of the architecture on Debian: /usr/lib/x86_64-linux-gnu, …
+const ARCH = /^(?:\/usr)?\/lib\/[a-z0-9_]+-linux-gnu[a-z0-9_]*$/;
+const whole = (t) => SYSTEM_ALL.has(t) || ARCH.test(t);
 
 function bytes(v) {
   if (Buffer.isBuffer(v)) return v;
@@ -74,7 +78,8 @@ function danger(path, also = []) {
   if (p.length === 1) return 'root';
   const t = p.toString('latin1');
   const up = t.slice(0, t.lastIndexOf('/')) || '/';
-  if (SYSTEM.has(t) || SYSTEM_ALL.has(t) || SYSTEM_ALL.has(up)) return 'system';
+  // .ssh: without it nobody gets in with a key any more, GateControl neither. What lies in it is free
+  if (SYSTEM.has(t) || whole(t) || whole(up) || t.endsWith('/.ssh')) return 'system';
   return also.some((f) => isInside(f, p) || split(p).dir.equals(absolute(f))) ? 'system' : null;
 }
 

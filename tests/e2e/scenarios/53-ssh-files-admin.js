@@ -122,6 +122,7 @@ module.exports = (ctx) => {
           let say = (b) => (b.confirm ? null : 'system');
           await m.route('**/do', async (r) => {
             const b = r.request().postDataJSON();
+            if (b.op === 'has_bin' && say.none) { await r.fulfill({ json: { ok: true, bin: false } }); return; }
             if (b.op !== 'remove') { await r.continue(); return; }
             asked.push(b);
             const code = say(b);
@@ -145,6 +146,14 @@ module.exports = (ctx) => {
           await ctx.shot(m, '53-admin-phone-no-bin-' + theme, false);
           await dlg(m).getByRole('button', { name: 'Schließen' }).click();
           step(`files as administrator (${theme}): without a bin it says why and does not offer to delete for good`, asked.length === 1);
+          asked.length = 0;
+          say = Object.assign(() => 'no_trash', { none: true });
+          await row(m, 'kontakt.html').getByRole('button', { name: /Mehr/ }).click();
+          await m.getByRole('menuitem', { name: 'Löschen' }).click();
+          await dlg(m).getByText('Löschen geht hier nicht').waitFor();
+          await dlg(m).getByText('gehört einem normalen Konto').waitFor();
+          await dlg(m).getByRole('button', { name: 'Schließen' }).click();
+          step(`files as administrator (${theme}): known before: it says so instead of asking`, asked.length === 0);
           await m.context().close();
         }
 

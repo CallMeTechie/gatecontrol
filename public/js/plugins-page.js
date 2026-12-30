@@ -3042,7 +3042,15 @@
         form.appendChild(el('p', { class: 'pgx-note', text: t('plugins.stg.s3_note') }));
       }
       const first = form.querySelector('input,select');
-      if (first && !existing) setTimeout(() => { const l = inputs.label; if (l) l.focus(); }, 0);
+      // the name gets the cursor — unless somebody is in a field already: on a busy computer the timer comes late, and what
+      // they type into the folder would go on in the name
+      if (first && !existing) {
+        setTimeout(() => {
+          const l = inputs.label;
+          const at = document.activeElement;
+          if (l && !(at && form.contains(at) && at.matches('input,select,textarea'))) l.focus();
+        }, 0);
+      }
     }
 
     function values() {
