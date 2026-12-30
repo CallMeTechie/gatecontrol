@@ -1624,6 +1624,10 @@ function _logSyncTiming(timing, startedAt) {
   logger[slow ? 'warn' : 'info']({ ms }, slow ? 'Caddy config sync slow' : 'Caddy config synced and verified');
 }
 
+// The last sync was refused because the web server belongs to another instance.
+let foreignOwner = false;
+const isForeign = () => foreignOwner;
+
 async function _syncToCaddyInner(timing = {}) {
   const startedAt = Date.now();
   timing.ms = {};
@@ -1658,6 +1662,7 @@ async function _syncToCaddyInner(timing = {}) {
     logger.error({ err: readError && readError.message }, 'Could not read live Caddy config to verify ownership — skipping sync');
     return false;
   }
+  foreignOwner = decision === 'foreign';
   if (decision === 'foreign') {
     logger.error(
       { liveOwner: extractOwner(previousConfig), myOwner: getOwnerId() },
@@ -1758,6 +1763,7 @@ module.exports = {
   buildCaddyConfig,
   effectiveAcmeEmail,
   syncToCaddy,
+  isForeign,
   getAclPeers,
   setAclPeers,
   _caddyApi,

@@ -61,7 +61,7 @@ function settle(plan, step, state, { result = null, code = null } = {}) {
   store.setStep(plan.id, step.n, { state, code, result, endedAt: Date.now() });
   live.emit(plan.id, 'step', step.n);
   if (state === 'ok') store.count(step.action, result && result.open ? 'unconfirmed' : 'done', plan.trigger);
-  else if (['failed', 'rolled_back', 'attention'].includes(state)) store.count(step.action, 'failed', plan.trigger);
+  else if (['failed', 'rolled_back', 'attention'].includes(state) && code !== 'halted') store.count(step.action, 'failed', plan.trigger);
   if (['ok', 'failed', 'rolled_back', 'attention'].includes(state)) {
     notices.log('assistant_plan_step', `AI assistant, approved by ${plan.decided_name}: step ${step.n} (${step.action}) ${state === 'ok' ? (result && result.open ? 'done, not confirmed yet' : 'done and checked') : state.replace('_', ' ')}${code ? ` (${code})` : ''}`,
       { planId: plan.id, planStep: step.n, action: step.action, target: notices.target(step.params), outcome: state, code, approvedBy: plan.decided_name }, { severity: state === 'ok' ? 'info' : 'warning' });
@@ -80,7 +80,7 @@ function told(id, state, code, { asked = false } = {}) {
   const plan = store.plan(id);
   notices.log('assistant_plan_ended', `AI assistant: plan ended (${state}${code && code !== state ? `, ${code}` : ''})`, { planId: id, outcome: state, code, approvedBy: plan.decided_name });
   // who ended it knows
-  if (code === 'halted' || asked) return;
+  if (code === 'halted' || code === 'halted_back' || asked) return;
   if (state === 'needs_attention') notices.notice('assistant_plan_attention', plan);
   else if (state === 'done') { if (code !== 'undone' && Date.now() - plan.started_at > QUIET_MS) notices.notice('assistant_plan_done', plan); } else if (code !== 'undone') notices.notice('assistant_plan_failed', plan);
 }
@@ -119,7 +119,7 @@ async function runStep(plan, step) {
   env.may = () => {
     const p = alive(plan.id, 'apply');
     const stopped = !p ? 'gone' : (p.stop_requested ? 'stop' : gate(p, step, { counted: true }));
-    if (stopped) throw Object.assign(new PlanError('interrupted'), { halted: stopped });
+    if (stopped) throw Object.assign(new PlanError('halted'), { halted: stopped });
   };
   env.still = () => {
     env.may();
@@ -150,14 +150,20 @@ async function takeBack(plan, step, { action, error, as, env, applied, was, left
   const place = read(action, step.params);
   const since = store.steps(plan.id).find((s) => s.n === step.n).counted_at;
   store.setStep(plan.id, step.n, { left: null });
+  // stopped by a person, not failed: how the plan ends says why
+  const over = error.halted || 'failed';
+  if (error.halted && now && store.same(now, was)) { store.setStep(plan.id, step.n, { state: 'waiting', startedAt: null, countedAt: null, was: null, applied: null }); return over; }
   // it notes what it makes: without a note this step has made nothing, whatever is there now
   if (action.notes && !applied) { settle(plan, step, 'failed', { result: errText(error), code: error.code }); return error.code === 'changed' ? 'changed' : 'failed'; }
   if (!action.undo || (now && store.same(now, was))) { settle(plan, step, 'failed', { result: errText(error), code: error.code }); return 'failed'; }
   // still what this step made of it? Somebody else's change is never undone
   if (now && place && store.same(now, left) && action.reached(step.params, place, { applied, since, was: step.stand })) {
-    try { await as(() => action.undo(step.params, step.stand, applied || {}, env)); } catch (e) { noted(e, step); }
+    let kept = null;
+    try { await as(() => action.undo(step.params, step.stand, applied || {}, env)); } catch (e) { kept = noted(e, step); }
     if (!alive(plan.id, 'apply')) return 'gone';
-    if (store.same(markOf(action, step.params), was)) { settle(plan, step, 'rolled_back', { result: errText(error), code: error.code }); return 'failed'; }
+    if (!(kept && kept.unsure) && store.same(markOf(action, step.params), was)) { settle(plan, step, 'rolled_back', { result: error.halted ? text.make('assistant.plan.ok.halted_back') : errText(error), code: error.code }); return over; }
+    // why it could not be taken back says more than why it was to be
+    if (kept && (kept.unsure || kept.code === 'publish_others')) { settle(plan, step, 'attention', { result: errText(kept), code: kept.code }); if (kept.unsure) closing().watch(plan.id, step.n, { undo: false }); return 'attention'; }
   }
   settle(plan, step, 'attention', { result: errText(error), code: error.code });
   return 'attention';
@@ -189,8 +195,12 @@ function callOff(name) {
 }
 
 /** Stopped by a person between two steps. With nothing done there is nothing „erledigt und geprüft“: the plan is over, it can be laid out again. */
+const tookBack = (id) => store.steps(id).some((s) => s.state === 'rolled_back');
 const someDone = (id) => store.steps(id).some((s) => s.state === 'ok');
-function halted(id) { return someDone(id) ? end(id, 'done', 'partly', { keepRest: true }) : end(id, 'canceled', 'halted'); }
+function halted(id) {
+  if (tookBack(id)) return end(id, 'canceled', 'halted_back');
+  return someDone(id) ? end(id, 'done', 'partly', { keepRest: true }) : end(id, 'canceled', 'halted');
+}
 
 async function run(id) {
   await runApproved(id);

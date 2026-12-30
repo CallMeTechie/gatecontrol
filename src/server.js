@@ -145,6 +145,9 @@ async function start() {
       }
     }), 2000);
 
+    // A sync that did not get through before the server ended (services/caddySync.js)
+    try { require('./services/caddySync').resume(); } catch (err) { logger.warn({ err: err.message }, 'caddy sync: not resumed'); }
+
     // Sync routes to Caddy on startup — but only if entrypoint.sh did
     // NOT already boot Caddy with the pre-generated JSON. When the JSON
     // is pre-loaded, Caddy's running config already equals what
@@ -506,6 +509,7 @@ const shutdown = createShutdownHandler({
     () => require('./services/gatewayLiveState').stopTicker(),
     () => require('./services/gatewayHealth').stopWatchdog(),
     () => require('./services/caddyReconciler').stopReconciler(),
+    () => require('./services/caddySync').stop(),
     () => require('./services/accessReconciler').stop(),
     () => require('./services/groupAccess').stopCaddySync(),
     () => require('./services/tlsGuard').stop(),

@@ -122,18 +122,25 @@ function exposed(routeId) {
   return x && x.r.enabled === 1 && x.r.external_enabled === 1 && !routes.read({ route: routeId }).guarded ? x.r.domain : null;
 }
 
+/** The stored state is „nur im VPN“ already: loaded, and seen to be served like that. The route is not held for it. */
+async function servedClosed(routeId) {
+  if ((await sync()) === false) throw notClosed();
+  const live = await require('../../../caddyConfig').caddyApi('/config/');
+  if (!live || !live.apps || webhosts.gateOf(live, routeId) === 'open') throw notClosed();
+}
 /**
  * The step could not see it closed: once more (plans/closing.js). → 'back' closed and the rest taken back | 'closed' closed, but
- * somebody changed something since, the rest stays | 'changed' a person opened it again; throws while it is not seen
+ * somebody changed something since, the rest stays | 'changed' a person opened it again; throws while it is not seen.
+ * As long as the web server is silent nobody has to wait for this: the route is held only once there is something to take back.
  */
 async function closeAgain(action, p, applied, stand) {
-  const x = login.row(applied.route);
-  if (x && x.r.external_enabled === 1) return 'changed';
-  if (!x || (applied.closing && JSON.stringify(action.print(p)) !== JSON.stringify(applied.closing.print))) {
-    await hold(applied.route, () => shut(applied.route)); // deleted by hand: the web server still has to hear of it
-    return 'closed';
-  }
-  await action.undo(p, stand, { ...applied, opened: true });
+  const reopened = () => { const x = login.row(applied.route); return !!x && x.r.external_enabled === 1; };
+  if (reopened()) return 'changed';
+  await servedClosed(applied.route); // deleted by hand: the web server still has to hear of it
+  // from here to the hold nothing waits
+  if (reopened()) return 'changed';
+  if (!login.row(applied.route) || (applied.closing && JSON.stringify(action.print(p)) !== JSON.stringify(applied.closing.print))) return 'closed';
+  try { await action.undo(p, stand, { ...applied, opened: false }); } catch (e) { if (e.code === 'publish_others') return 'closed'; throw e; }
   return 'back';
 }
 
@@ -177,10 +184,12 @@ const create = {
   async undo(p, _before, applied) {
     const h = webhosts.hostRow(p);
     if (!h || !applied || applied.host !== h.id) throw new PlanError('changed');
-    const r = routeOfHost(h);
-    const remove = () => require('../../../hosts').remove(h.id);
-    if (!r) return remove();
-    return hold(r.id, async () => { await shut(r.id, { opened: !!applied.opened }); await remove(); });
+    const entries = () => getDb().prepare('SELECT id FROM routes WHERE bundle_id = ? ORDER BY id').all(h.id).map((r) => r.id);
+    // the host goes only with the one entry this step made: whatever else is in it, a person put there
+    const remove = (mine) => { if (entries().some((id) => id !== mine)) throw new PlanError('publish_others'); return require('../../../hosts').remove(h.id); };
+    const mine = applied.route || entries()[0];
+    if (!entries().includes(mine)) return remove(null);
+    return hold(mine, async () => { await shut(mine, { opened: !!applied.opened }); await remove(mine); });
   },
   exposed: (_p, applied) => exposed(applied && applied.route),
   held: (_p, applied) => !!applied && isHeld(applied.route),
