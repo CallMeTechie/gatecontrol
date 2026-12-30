@@ -88,6 +88,8 @@ jobs:
           NODE_OPTIONS: --max-old-space-size=4096
           # never skipped here: without dnsmasq or the addresses the test fails
           GC_TEST_DNSMASQ: required
+          # the file area of the SSH sessions against the real sftp-server of OpenSSH (on the runner)
+          GC_TEST_SFTP: required
 
       # "Fremden DNS und DoT sperren" of the DNS protection against the real
       # netfilter: the test builds three network namespaces of its own

@@ -1,0 +1,102 @@
+# Dateien in SSH-Sitzungen (Vertrag)
+
+Dateibereich zu den SSH-Geräten von „Fernzugriff“ und zu den Gateways mit Fernwartung: ansehen, hoch- und
+herunterladen, neuer Ordner, umbenennen, Papierkorb. Dieses Dokument hält fest, was gelten muss, und wächst mit den
+Teilen. **Stand: nur der SFTP-Client (`sftp.js`), noch ohne Aufrufer.** Für niemanden sichtbar oder erreichbar.
+
+## Bausteine
+
+| Datei | Aufgabe | Stand |
+|---|---|---|
+| `src/services/remote/files/sftp.js` | SFTP Version 3 auf einem beliebigen Kanal | da |
+| Öffnen des Kanals | Subsystem `sftp`, als Administrator über `sudo` | folgt |
+| Dateivorgänge, Papierkorb, Übertragung in Stücken | | folgt |
+| Ticketart `files`, Webseite, Protokoll | nach dem Umbau von `sessions.js` („Zugang entzogen beendet Sitzungen“) | folgt |
+| Recht, Hauptschalter, Knöpfe | Plugin „Fernzugriff“ | folgt |
+| Gateways | Kern-Weg `gatewaySsh/access.js` | folgt |
+
+## Regeln
+
+1. **Aus nach dem Update.** Hauptschalter und das Recht „Dateien“ (aus, nur lesen, lesen und ändern) sind getrennt vom
+   Terminal und gelten auch für Administratoren. „Darf sudo in Dateien“ ist ein weiteres eigenes Recht.
+2. **Entzug wirkt sofort.** Schalter aus, Recht weg, Person gesperrt, Gerät aus: `Sftp.close()` bricht jede laufende
+   Übertragung ab. Die Ticketart nutzt dafür denselben Weg wie die übrigen Sitzungen.
+3. **Nichts bleibt auf dem GateControl-Server.** Inhalte werden durchgereicht, nie zwischengespeichert, nie protokolliert.
+4. **Protokoll** mit Person, Gerät, Aktion, Pfad, Größe und „als root“, wenn es so war. Der KI-Assistent bekommt weder
+   Dateien noch diese Einträge.
+5. **Keine gesperrten Orte** (Entscheidung des Nutzers), auch `.ssh` nicht. Keine Bestätigung bei jedem Öffnen. „Vor
+   jeder Sitzung bestätigen“ am Gerät und die Bestätigung der Gateways gelten weiter.
+6. **sudo-Passwort**: nur im Speicher, bis der Kanal steht. Nie gespeichert, protokolliert, in einer Befehlszeile oder
+   Fehlermeldung. Neu für jede Verbindung.
+7. **Papierkorb** 30 Tage. Ersetzen und Löschen gehen über ihn, endgültig nur auf ausdrücklichen Wunsch.
+8. Der Text einer Fehlermeldung des Geräts (`err.detail`) ist fremder Text: nicht ins Log, nicht ungeprüft anzeigen.
+
+## Warum ein eigener SFTP-Client
+
+„Als Administrator“ braucht SFTP auf dem Kanal eines **Befehls** (`sudo … sftp-server`). `client.sftp()` von ssh2 kann nur
+das Subsystem ansprechen. Drei Wege standen zur Wahl:
+
+| Weg | Dafür | Dagegen |
+|---|---|---|
+| Interne Klasse `ssh2/lib/protocol/SFTP.js` mit nachgebautem Protokoll-Objekt | im Versuch gelaufen, wenig Code | nicht zugesagt, kann mit jeder Fassung brechen; bringt die Fallen unten mit |
+| Zweite ssh2-Verbindung im selben Prozess, deren Server auf den Befehlskanal weiterleitet | nur öffentliche Aufrufe | doppelt verschlüsselt, viel Umweg, dieselben Fallen |
+| **Eigener Client** auf öffentlichen Kanälen (`client.subsys`, `client.exec`) | keine internen Teile, ein Weg für Konto und root, Fallen behoben | eigener Protokollcode, den wir pflegen und prüfen müssen |
+
+Gewählt ist der eigene Client. SFTP 3 ist klein und seit Jahren unverändert, und gebraucht wird nur ein Teil davon. Im
+Versuch gefundene Fallen von ssh2, die er vermeidet:
+
+- Volle Platte: Der Schreibstrom endet mit `close` ohne Fehler, die Datei ist abgeschnitten.
+- Neue Dateien ohne Angabe bekommen 0666, sind also für alle schreibbar. Hier ist der Modus Pflicht.
+- Trennen der Verbindung lässt einen Upload hängen, dessen Quelle gerade nichts liefert.
+- Namen, die kein UTF-8 sind, lassen sich nicht öffnen. Hier bleiben die rohen Bytes erhalten (`raw`).
+- Lesen und Schreiben in nur einem Block zur Zeit ist auf langen Leitungen langsam. Hier laufen 16 zugleich.
+
+ssh2 ist trotzdem **genau festgelegt** (`1.17.0`), weil Anmeldung und Kanäle daran hängen. Vor dem Anheben müssen
+`tests/remote_files_sftp.test.js` und die Tests des Terminals grün sein.
+
+## Der Client (`sftp.js`)
+
+`Sftp.open(stream, { timeoutMs, head })` → Client. `head`: Bytes, die schon gelesen wurden. Gesprochen wird genau
+Version 3; antwortet ein Server mit einer anderen, endet der Client. Alle Fehler sind `SftpError` mit `code`: `eof`,
+`not_found`, `denied`, `failure`, `unsupported`, `closed`, `timeout`, `protocol`, `invalid`, `short`, `source` oder der
+Grund aus `close(grund)`.
+
+- Pfade als Text oder `Buffer`, höchstens 4096 Bytes, ohne NUL. Inhalte als `Buffer` oder `Uint8Array`, sonst `invalid`.
+- `openFile(pfad, 'create', modus)` legt nur neu an und folgt keinem Link.
+- Besitzer und Rechte einer offenen Datei über `fsetstat(handle)`, nicht über den Pfad.
+- `list` folgt keinem Link. `more` heißt: mehr als 20.000 Einträge oder 16 MiB Namen.
+- Eine Größe ab 2^53 ist `null` (unbekannt). Nur diese Datei ist betroffen, nicht ihr Ordner.
+
+**Was der Aufrufer beachten muss**
+
+1. **Weiterladen nach einem Fehler:** `writeAll` nennt in `err.confirmed` das Ende des lückenlos bestätigten Teils. Nur
+   dort (oder davor) darf es weitergehen. Die Größe der Datei auf dem Gerät taugt dafür nicht: Spätere Blöcke können
+   schon geschrieben sein, während davor einer fehlt.
+2. **Ganze Dateien mit `whole(handle)` lesen**, nicht mit `contents`. `whole` vergleicht mit der Größe aus `fstat` und
+   endet mit `short`, wenn weniger ankam. Bei Größe 0 (`/proc`) oder unbekannter Größe gibt es nichts zu vergleichen.
+3. **Schreiben kürzt nie.** Wird eine Datei an Ort und Stelle durch kürzeren Inhalt ersetzt, bleibt ihr altes Ende
+   stehen. Deshalb immer eine neue Datei schreiben und tauschen.
+4. **`rename` „ersetzt nie“ ist eine Zusage des Servers, nicht des Clients.** OpenSSH hält sie, andere vielleicht nicht.
+   Vorher mit `lstat` nachsehen und das Ergebnis prüfen, wo es darauf ankommt. `replace` ersetzt ausdrücklich.
+5. **Namen sind fremder Text.** Zeilenumbrüche, Steuerzeichen und Zeichen, die die Schreibrichtung drehen, sind erlaubt.
+   Oberfläche und Protokoll zeigen sie ersetzt oder maskiert, nie roh, und nie als HTML. Geöffnet wird über `raw`.
+6. Ein Fehler der Quelle oder von `onProgress` kommt als `source`, der ursprüngliche in `err.cause`.
+
+**Die Gegenseite gilt als nicht vertrauenswürdig.** Paket höchstens 256 KiB + 1 KiB. Jedes Feld nur innerhalb seines
+Pakets, hinter dem letzten darf nichts stehen (Ausnahme: Antworten auf Erweiterungen, daraus wird nichts behalten).
+Anzahlen werden gegen die vorhandenen Bytes geprüft. Eine Anfrage gilt erst als beantwortet, wenn die Antwort ganz
+gelesen ist. Namen in Ordnern höchstens 1024 Bytes und ohne `/`. Kleine Stücke werden kopiert, damit sie keine großen
+Puffer festhalten. Jeder Verstoß beendet den Client mit `protocol` und lehnt alle offenen Anfragen ab.
+
+**Zeitgrenzen:** Solange Anfragen offen sind, muss alle 60 Sekunden eine beantwortet werden. Eine langsame, aber stetige
+Leitung läuft also nicht ab. Eine einzelne Anfrage darf höchstens zehnmal so lange dauern, ein Ordner höchstens zwei
+Minuten. Höchstens 64 Anfragen sind zugleich offen.
+
+**Nicht zu erkennen:** Ändert ein lügendes Gerät den Inhalt einer Datei, sieht SFTP das nicht. Gegen Fehler auf der
+Leitung schützt SSH.
+
+## Tests
+
+`tests/remote_files_sftp.test.js` spricht mit dem echten `sftp-server` von OpenSSH, einmal direkt und einmal durch eine
+ssh2-Verbindung, dazu mit einem Gegenüber, das lügt, und mit zufällig beschädigten Antworten (fester Startwert). In der CI ist der echte Server Pflicht (`GC_TEST_SFTP=required`),
+lokal wird ohne ihn übersprungen; `GC_TEST_SFTP_SERVER` nennt einen anderen Pfad.
