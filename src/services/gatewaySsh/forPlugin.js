@@ -17,6 +17,7 @@ const keys = require('./keys');
 const gw = require('./gateway');
 const access = require('./access');
 const lines = require('./lines');
+const logger = require('../../utils/logger');
 
 function db() { return require('../../db/connection').getDb(); }
 
@@ -32,6 +33,7 @@ function setupOf(peerId, mode) {
 /**
  * gc.remote.gatewaySsh.list() → { allowed, share, gateways: [{ peerId, name, mode, platform, user, online, setup, canOpen,
  * keyState, lastSession: { startedAt, endedAt, active } | null }] } — empty when the remote maintenance is not allowed.
+ * Complete or an error: every gateway not in it is switched off, disabled or deleted.
  */
 function list() {
   const allowed = keys.enabled() && !!keys.state().current;
@@ -42,7 +44,13 @@ function list() {
   for (const id of ids) {
     if (!gw.settingsOf(id).enabled) continue;
     let v;
-    try { v = gw.view(id); } catch { continue; }
+    // a gateway missing here is gone for the plugin: it drops the device with its shares and ends its terminals. One that
+    // cannot be read right now must not look like that — then the whole list fails, and the plugin changes nothing
+    try { v = gw.view(id); } catch (e) {
+      if (e && e.code === 'not_found') continue;
+      logger.warn({ peerId: id, err: e && e.message }, 'gateway ssh: gateway not readable, no list for the plugin');
+      throw new access.AccessError('failed', 'the gateways cannot be listed right now');
+    }
     const setup = setupOf(id, v.mode);
     const ls = v.lastSession;
     out.gateways.push({
