@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.368.2] — 2026-12-30
+
+### Fixes
+- IP-Filter und Passwort gelten zusammen (#691)
+
+---
+
 ## [1.368.1] — 2026-12-29
 
 ### Fixes
