@@ -25,11 +25,11 @@ const { appUpstream } = require('./caddyAppUpstream');
  *      to the login page (anything else).
  *
  *   3. buildAuthHandlerChain({ route, reverseProxy, customHeaders,
- *      mirrorTargets }) — assembles the full handler array for the
+ *      mirrorTargets, wafHandler, basicAuth }) — assembles the full handler array for the
  *      auth-protected route in the documented order:
  *
  *        bot_blocker (unshift) → trace (unshift) → forward_auth →
- *        custom request headers → rate_limit → mirror → encode →
+ *        basic auth → custom request headers → rate_limit → mirror → encode →
  *        cookie strip → request_body → waf → reverseProxy
  */
 
@@ -86,8 +86,21 @@ function buildRequestBodyHandler(route) {
   return { handler: 'request_body', max_size: Math.floor(mb) * 1048576 };
 }
 
-function buildAuthHandlerChain({ route, reverseProxy, customHeaders, mirrorTargets, wafHandler }) {
+/** The password prompt of the web server for a route, null without one. */
+function buildBasicAuthHandler(route) {
+  if (!route.basic_auth_enabled || !route.basic_auth_user || !route.basic_auth_password_hash) return null;
+  return {
+    handler: 'authentication',
+    providers: { http_basic: { accounts: [{ username: route.basic_auth_user, password: route.basic_auth_password_hash }] } },
+  };
+}
+
+// Whatever the plain chain of caddyConfig.js holds has to be here as well:
+// tests/caddy_route_chain.test.js builds every setting both ways and compares.
+function buildAuthHandlerChain({ route, reverseProxy, customHeaders, mirrorTargets, wafHandler, basicAuth }) {
   const handlers = [buildForwardAuthSubrequest(route.domain)];
+  // The IP filter first, then the password: both have to be passed.
+  if (basicAuth) handlers.push(basicAuth);
 
   if (route.debug_enabled) {
     handlers.unshift({
@@ -140,5 +153,6 @@ module.exports = {
   buildRouteAuthProxy,
   buildForwardAuthSubrequest,
   buildAuthHandlerChain,
+  buildBasicAuthHandler,
   buildRequestBodyHandler,
 };
