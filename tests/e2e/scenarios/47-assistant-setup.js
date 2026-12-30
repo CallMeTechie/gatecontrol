@@ -207,6 +207,8 @@ module.exports = (ctx) => {
         await phone.click('#nav-assistant');
         const opened = await visible(phone, '#as-q') && await until(phone, () => !document.getElementById('sidebar').classList.contains('open') && document.getElementById('as-panel').contains(document.activeElement));
         step('setup: the phone: opening it does not call the keyboard: the field has no focus', (await phone.evaluate(() => window.matchMedia('(pointer: coarse)').matches && document.activeElement.id)) === 'as-close');
+        await phone.waitForTimeout(400);
+        await shot(phone, 'setup-390-open', false);
         const state = await phone.evaluate(() => ({ focus: document.activeElement.id, dot: getComputedStyle(document.querySelector('#wg-status .pulse-dot')).display }));
         step('setup: the phone: „Mehr“ has an entry „KI-Assistent“ that opens it, the menu closes', inMenu && opened, JSON.stringify([inMenu, state]));
         const wideNav = await page.evaluate(() => ({ shown: getComputedStyle(document.getElementById('nav-assistant')).display, width: window.innerWidth }));
