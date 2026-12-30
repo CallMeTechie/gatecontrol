@@ -87,17 +87,19 @@ Die Bremse zählt auch hier (siehe „Bremse“). Für `outward` gibt es kein �
 Ein Zugang ist **unwirksam**, sobald eines davon nicht stimmt: eingeschaltet, kein Not-Aus, Person aktiv und Administrator, Rechner und sein Gerätetoken vorhanden, Lizenzmerkmal da.
 Geprüft wird je Aufruf und vor jedem Schritt. Nach dem Einspielen einer Sicherung sind alle Zugänge aus, offene Anfragen verworfen und jeder Vollzugriff beendet.
 
-**Ein Zugang geht von selbst aus**, und nur die Person schaltet ihn mit einer Bestätigung wieder ein, wenn sich etwas ändert, worauf er beruht:
+**Ein Zugang geht von selbst aus**, wenn sich etwas ändert, worauf er beruht. Nur die Person schaltet ihn mit einer Bestätigung wieder ein:
 
-- die Anmeldung der Person (Passwort, 2FA, Passkeys, E-Mail-Adresse, Rolle), **egal durch wen**. Ausnahme: Sie ändert es selbst in ihrer Browser-Sitzung und hat dabei mit einem Faktor bestätigt, der zählt.
-  Mit dem Passwort allein geht der Zugang aus, denn wer Passwort und Sitzung hat, könnte sonst einen neuen Faktor anlegen und nach 24 Stunden damit bestätigen;
+- die Anmeldung der Person (Passwort, 2FA, Passkeys, E-Mail-Adresse, Rolle), **egal durch wen und auf welchem Weg**, auch durch sie selbst. Wer Passwort und Sitzung hat, könnte sonst einen neuen Faktor anlegen und nach
+  24 Stunden damit bestätigen;
 - VPN-Adresse oder Besitzer des Rechners.
+
+Der Zugang speichert dafür beim Bestätigen einen Prüfwert über genau diese Angaben und vergleicht ihn bei jedem Aufruf und vor jedem Schritt. So hängt der Schutz nicht daran, dass jede Stelle, die eine Anmeldung ändert, daran denkt.
 
 ### Tabellen
 
 | Tabelle | Felder |
 |---|---|
-| `mcp_accesses` | id, owner_user_id, peer_id, vpn_ip, account, enabled, areas (JSON), web_domain, idle_minutes, created_at, last_used_at, revoked_at |
+| `mcp_accesses` | id, owner_user_id, peer_id, person_basis, computer_basis, account, enabled, areas (JSON), web_domain, idle_minutes, created_at, last_used_at, revoked_at |
 | `mcp_tokens` | hash, access_id, peer_ip, expires_at |
 | `mcp_requests` | id, access_id, state, digest, catalog_version, reason, stage, full_id, request_key, created_at, expires_at, decided_at, decided_by, method |
 | `mcp_request_steps` | request_id, n, function, params (Geheimes verschlüsselt, nach der Ausführung gelöscht), before, applied, texts, state, code |
