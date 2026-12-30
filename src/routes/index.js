@@ -3,7 +3,7 @@
 const { Router } = require('express');
 const { requireAuth, requireAdmin, guestOnly } = require('../middleware/auth');
 const { csrfProtection } = require('../middleware/csrf');
-const { loginLimiter, passkeyLoginLimiter, apiLimiter } = require('../middleware/rateLimit');
+const { loginLimiter, passkeyLoginLimiter, apiLimiter, assistantLimiter, assistantBrakeLimiter } = require('../middleware/rateLimit');
 const config = require('../../config/default');
 const { hasFeature } = require('../services/license');
 const { stringsWithPrefix } = require('../middleware/i18n');
@@ -839,6 +839,6 @@ router.use(require('./portal'));
 router.use('/api/v1/integrations/con10er', require('./api/integrationsCon10er'));
 
 // ─── API routes ────────────────────────────────────
-router.use('/api/v1', requireAuth, apiLimiter, require('./api'));
+router.use('/api/v1', requireAuth, apiLimiter, assistantLimiter, assistantBrakeLimiter, require('./api'));
 
 module.exports = router;

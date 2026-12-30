@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="{{ lang or 'de' }}">
+<head>
+  <meta charset="UTF-8">
+  <title>{{ t('service_unreachable_title') }}</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; background: #f8f9fa; color: #212529; margin: 0; padding: 2rem; }
+    .container { max-width: 500px; margin: 10vh auto; text-align: center; }
+    h1 { color: #dc3545; font-size: 1.75rem; }
+    p { line-height: 1.6; color: #6c757d; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>{{ t('service_unreachable_heading') }}</h1>
+    <p>{{ t('service_unreachable_message') }}</p>
+    <p style="margin-top: 1.5rem; font-size: 0.875rem;">{{ t('service_unreachable_hint') }}</p>
+  </div>
+</body>
+</html>

@@ -265,12 +265,17 @@
     return identify({
       text: what === 'human' ? t('assistant.ui.confirm.human') : what === 'undo' ? t('assistant.ui.confirm.undo') : (body.upTo < n ? t('assistant.ui.confirm.part', { n: body.upTo, all: n }) : tn('assistant.ui.confirm.plan', n)) + (what === 'approve' ? opens(u.plan, body.upTo) || (always(u.plan) ? ' ' + t('assistant.ui.plan.confirm_always') : '') : ''),
       ok: t(what === 'human' ? 'assistant.ui.confirm.ok_human' : what === 'undo' ? 'assistant.ui.confirm.ok_undo' : 'assistant.ui.confirm.ok_plan'),
-      begin: () => post('confirm', { digest: body.digest, for: what }),
+      begin: () => post('confirm', { digest: body.digest, for: what, upTo: body.upTo }),
       run: (confirmation) => post(what, Object.assign({}, body, { confirmation })),
     });
   }
   /** Which addresses can be reached from the internet after this approval. */
   const opens = (p, upTo) => (p.steps || []).filter((s) => s.publishes && s.n <= upTo && s.state === 'waiting').map((s) => ' ' + t('assistant.ui.confirm.publish', { domain: s.publishes })).join('');
+  /** The command is what the person came for: in the middle, not above the edge. */
+  function showCommand(id) {
+    const c = live().map((m) => m.host.querySelector('[data-plan="' + CSS.escape(id) + '"] .apl-cmd')).find(Boolean);
+    if (c) c.scrollIntoView({ block: 'center' });
+  }
   async function send(u, what, body, opts) {
     if (u.busy) return;
     u.busy = what;
@@ -288,7 +293,9 @@
       u.parts = false;
       if (r.command) u.command = r.command;
       if (r.plan) put(r.plan);
+      if (what === 'recheck' && r.plan && r.plan.can && r.plan.can.recheck) u.note = { tone: '', code: 'rechecked', text: t('assistant.ui.plan.rechecked', { when: when(new Date().toISOString()) }) };
       redraw();
+      if (r.command) showCommand(u.id);
       if (what === 'renew' && r.plan) {
         say(t('assistant.ui.plan.say_new'));
         await refresh(u.id); // it now names the new one
@@ -555,7 +562,7 @@
   function fill(m) {
     m.ids = m.opts.chain ? K.chainOf(m.id, get) : [m.id];
     // the same picture stays as it is: a click that has begun is not lost, a selected text stays selected
-    const sig = JSON.stringify(m.ids.map((id) => { const u = entry(id); return [id, u.plan, u.missing, u.busy, u.note && u.note.text, u.parts, u.other, !!(m.opts.edit && u.plan && m.opts.edit(u.plan))]; }));
+    const sig = JSON.stringify(m.ids.map((id) => { const u = entry(id); return [id, u.plan, u.missing, u.busy, u.note && u.note.text, u.parts, u.other, u.curl, u.command && u.command.wget, !!(m.opts.edit && u.plan && m.opts.edit(u.plan))]; }));
     if (sig === m.sig) return;
     m.sig = sig;
     const a = document.activeElement;

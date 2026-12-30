@@ -200,8 +200,16 @@ module.exports = (ctx) => {
         // ── The phone ──
         const phone = watch(await (await first.context().browser().newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, colorScheme: 'light', storageState: await context.storageState() })).newPage());
         await phone.goto(B + '/dashboard');
-        await phone.click('#as-open');
-        await visible(phone, '#as-q');
+        await phone.click('#bn-more');
+        const inMenu = await visible(phone, '#sidebar #nav-assistant') && /KI-Assistent/.test(await phone.textContent('#nav-assistant'));
+        await phone.waitForTimeout(400);
+        await both(phone, 'setup-390-menu');
+        await phone.click('#nav-assistant');
+        const opened = await visible(phone, '#as-q') && await until(phone, () => !document.getElementById('sidebar').classList.contains('open') && document.activeElement.id === 'as-q');
+        const state = await phone.evaluate(() => ({ focus: document.activeElement.id, dot: getComputedStyle(document.querySelector('#wg-status .pulse-dot')).display }));
+        step('setup: the phone: „Mehr“ has an entry „KI-Assistent“ that opens it, the menu closes', inMenu && opened, JSON.stringify([inMenu, state]));
+        const wideNav = await page.evaluate(() => ({ shown: getComputedStyle(document.getElementById('nav-assistant')).display, width: window.innerWidth }));
+        step('setup: the phone: the sign for the tunnel is not empty; on a wide window the entry is not there twice', state.dot !== 'none' && wideNav.shown === 'none', JSON.stringify([state, wideNav]));
         await phone.click('#as-new');
         await world({ remote: true });
         await ask(phone);
@@ -225,6 +233,13 @@ module.exports = (ctx) => {
         await phone.waitForTimeout(700);
         await phone.evaluate(() => { const l = document.getElementById('as-log'); l.scrollTop = l.scrollHeight; });
         await both(phone, 'setup-390-done');
+        await phone.route('**/plugins/gatecontrol-remote', (r) => r.fulfill({ contentType: 'text/html', body: '<p>there</p>' }));
+        await phone.locator('#as-log .asu a[data-k="remote"]').last().click();
+        await phone.waitForURL('**/plugins/gatecontrol-remote');
+        await phone.goto(B + '/routes');
+        step('setup: the phone: on the way to another page the assistant closes, nothing covers it', !(await phone.evaluate(() => document.documentElement.classList.contains('as-open'))) && !(await phone.isVisible('#as-q')));
+        await phone.waitForTimeout(400);
+        await shot(phone, 'setup-390-other-page', false);
         await phone.context().close();
 
         // ── Paket 2: the remote access in the same plan, with the step at the server ──
@@ -262,6 +277,10 @@ module.exports = (ctx) => {
         const shown1 = await visible(page, PLAN + '.apl-cmd code');
         const line = shown1 ? await page.textContent(PLAN + '.apl-cmd code') : '';
         step('human: the command, one line with a code, and what it does', /^wget .*\/agent\.sh /.test(line) && !/\n/.test(line) && /[0-9A-F]{4}(-[0-9A-F]{4}){3}/.test(line) && await visible(page, PLAN + '[data-k="what"]') && /Wartet auf den Server/.test(await text(page, PLAN)), line);
+        await page.click(PLAN + '[data-k="tool"]');
+        const curl = await until(page, (s) => /^curl /.test(document.querySelector(s + '.apl-cmd code').textContent), PLAN);
+        await page.click(PLAN + '[data-k="tool"]');
+        step('human: „Mit curl anzeigen“ shows the other line, and back', curl && await until(page, (s) => /^wget /.test(document.querySelector(s + '.apl-cmd code').textContent), PLAN));
         await page.click(PLAN + '[data-k="what"]');
         await page.locator(PLAN + '.apl-human').scrollIntoViewIfNeeded();
         await both(page, 'human-1280-command');
@@ -327,6 +346,10 @@ module.exports = (ctx) => {
         await planState(small2, 'waiting_human');
         await press(small2, PLAN + '[data-k="human"]');
         await visible(small2, PLAN + '.apl-cmd code');
+        await small2.waitForTimeout(400);
+        const seen = await small2.evaluate((s) => { const l = document.getElementById('as-log').getBoundingClientRect(); return ['.apl-cmd code', '.apl-cmd [data-k="copy"]'].every((x) => { const r = document.querySelector(s + x).getBoundingClientRect(); return r.top >= l.top - 1 && r.bottom <= l.bottom + 1; }); }, PLAN);
+        step('human: the phone: the command and „Kopieren“ are in view at once', seen);
+        await both(small2, 'human-390-shown');
         await small2.locator(PLAN + '.apl-live').scrollIntoViewIfNeeded();
         const m2 = await small2.evaluate((f) => ({ over: document.documentElement.scrollWidth - window.innerWidth, log: (() => { const l = document.getElementById('as-log'); return l.scrollWidth - l.clientWidth; })(), low: [...document.querySelectorAll(f + 'button')].filter((b) => b.getBoundingClientRect().height < 43.5).map((b) => b.dataset.k).join() }), PLAN);
         step('human: the phone: nothing sticks out, everything is big enough to touch', m2.over <= 0 && m2.log <= 0 && m2.low === '', JSON.stringify(m2));

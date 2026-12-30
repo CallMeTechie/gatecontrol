@@ -195,10 +195,12 @@ function unavailable(methods) {
 const purposeOf = (what, id, digest) => `assistant-plan:${what}:${id}:${digest}`;
 
 /** Begin a confirmation → { id (for the session only), methods, passkeyOptions? } */
-async function beginConfirm(id, { digest, for: what }, who) {
+async function beginConfirm(id, { digest, for: what, upTo }, who) {
   const p = need(id);
   if (!['approve', 'undo', 'human'].includes(what)) throw new PlanApiError('invalid', { field: 'for' });
   if (digest !== p.digest) throw new PlanApiError('digest');
+  // what would refuse the approval anyway is said before anybody types a password
+  if (what === 'approve' && upTo !== undefined) checkApprove(id, { digest, upTo }, person(who));
   return begin(who, purposeOf(what, id, p.digest));
 }
 async function begin(who, purpose) {
