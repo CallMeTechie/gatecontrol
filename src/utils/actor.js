@@ -13,7 +13,10 @@ const { AsyncLocalStorage } = require('node:async_hooks');
 
 const storage = new AsyncLocalStorage();
 
-/** @param {{ approvedBy: string, planId: string, planStep: number }} actor */
+// The access for Claude Code (docs/feature-mcp.md) acts the same way: { kind: 'claude', accessId, requestId, step,
+// approvedBy } — approvedBy is null for what it may do alone.
+
+/** @param {{ approvedBy: string, planId: string, planStep: number } | { kind: 'claude', accessId: number, requestId: string, step: number, approvedBy: string|null }} actor */
 async function run(actor, fn) {
   const box = { actor: Object.freeze({ ...actor }), on: true };
   try { return await storage.run(box, fn); } finally { box.on = false; }

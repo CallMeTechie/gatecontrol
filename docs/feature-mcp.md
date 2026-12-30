@@ -6,7 +6,7 @@ Umkehrbare erst nach Bestätigung am Handy, auf Wunsch zeitlich begrenzt ohne R�
 | Teil | Inhalt | Stand |
 |---|---|---|
 | A | dieser Vertrag, `src/utils/principal.js` | **vorhanden** |
-| B | Zugänge, Anfragen, Bestätigung, Not-Aus, Protokoll | geplant |
+| B | Zugänge, Anfragen, Bestätigung, Not-Aus (`src/services/mcp/`, `src/routes/api/mcp.js`, Migration 185), noch ohne Eingang und ohne Funktionen | **vorhanden** |
 | C | Verzeichnis der Funktionen mit Wirkung, zuerst alles Lesende | geplant |
 | D | Eingang `/mcp`, Lesen, Oberfläche „Claude Code“ | geplant |
 | E, F | Ändern mit Bestätigung und Rückgängig, dann die übrigen Funktionen | geplant |
@@ -60,6 +60,9 @@ Wächter. Ohne Sitzung brechen sie ab. Sie werden je Bereich umgestellt, wenn se
 
 ## Zugang (Teil B)
 
+Code: `services/mcp/` mit `stage.js` (Stufe, rein), `store.js` (Tabellen), `accesses.js`, `requests.js` (Ablauf), `notices.js`, `functions.js` (Verzeichnis, bis C leer) und `index.js`.
+Tests: `tests/mcp_stage.test.js`, `tests/mcp_requests.test.js`.
+
 Ein Zugang gilt für **eine Person, einen Rechner, ein Konto** auf diesem Rechner. Anlegen kann ihn nur eine Person mit Rolle Administrator für einen Rechner, der ihr gehört oder keinem anderen,
 und nur mit einem Faktor, der schon zählt.
 
@@ -84,12 +87,15 @@ Geprüft wird je Aufruf und vor jedem Schritt. Wird eine Sicherung eingespielt, 
 
 | Tabelle | Felder |
 |---|---|
-| `mcp_accesses` | id, owner_user_id, peer_id, token_id, account, enabled, areas (JSON), idle_minutes, created_at, last_used_at, revoked_at |
-| `mcp_tokens` | hash, access_id, peer_ip, expires_at |
-| `mcp_requests` | id, access_id, state, digest, catalog_version, reason, stage, full_id, request_key, created_at, expires_at, decided_at, decided_by, method |
-| `mcp_request_steps` | request_id, n, function, params (Geheimes verschlüsselt, nach der Ausführung gelöscht), before, applied, texts, state, code |
-| `mcp_full` | id, access_id, by_user, started_at, ends_at, ended_reason, backup_id, counts |
-| `mcp_reads` | access_id, Stunde, function, Anzahl (kein Inhalt) |
+| `mcp_accesses` | id, owner_user_id, peer_id, account, enabled, areas (JSON), created_at, last_used_at, revoked_at |
+| `mcp_requests` | id, access_id, owner_user_id, state, stage, digest, content (Prüfwert „dieselbe Sache“), catalog_version, reason, request_key, created_at, expires_at, decided_at, decided_by, decided_name, method, via, code, started_at, ended_at |
+| `mcp_request_steps` | request_id, n, function, effect, params, secret, before, texts, state, code, result. Geheime Parameter liegen verschlüsselt und werden mit dem Ende der Anfrage gelöscht |
+| `mcp_tokens` (D) | hash, access_id, peer_ip, expires_at |
+| `mcp_reads` (D) | access_id, Stunde, function, Anzahl (kein Inhalt) |
+| `mcp_full` (G) | id, access_id, by_user, started_at, ends_at, ended_reason, backup_id, counts |
+
+Sie stehen in keiner Sicherung und werden aus der Kopie der Datenbank vor einer Migration entfernt. Wird der Rechner oder die Person gelöscht, bleibt die Zeile ohne Bezug und wirkt nicht mehr.
+Das Gerätetoken steht nicht darin: In D zählt, dass das Token des Aufrufs zu genau diesem Rechner gehört.
 
 Freigaben (`publish`) benutzen dieselben Zugänge und Anfragen.
 
@@ -127,18 +133,30 @@ Köder-Geheimnissen auf und sucht sie in der Antwort; Antworten werden Feld für
 
 ## Anfragen und Bestätigung (Teil B)
 
-`open → approved → running → done | failed | needs_attention`, dazu `rejected`, `expired`, `changed`, `canceled`. Jeder Wechsel vergleicht den alten Zustand in der Datenbank.
+| `state` | Bedeutung |
+|---|---|
+| `open` | wartet auf die Person |
+| `approved`, `running` | freigegeben (mit `via: "rule"` ohne Rückfrage), läuft. Anfragen laufen nacheinander |
+| `done` | alle Schritte erledigt |
+| `failed` | ein Schritt ging nicht, an seiner Stelle gilt der Stand von vorher |
+| `needs_attention` | bei einem Schritt ist nicht sicher, was gilt |
+| `changed` | die Stelle ist nicht mehr wie gezeigt, nichts wurde geschrieben |
+| `rejected`, `expired` | abgelehnt, niemand hat entschieden |
+| `canceled` | abgebrochen, `code`: `stopped`, `off`, `identity`, `refused`, `restart`, `restored`, `digest` |
+
+Zustand eines Schritts: `waiting`, `running`, `done`, `failed`, `attention`, `skipped`. Jeder Wechsel vergleicht den alten Zustand in der Datenbank.
 
 - **Prüfsumme** über Zugang, Funktionen und Version des Verzeichnisses, Parameter in fester Form, Zustand vorher und Ablauf. Die Bestätigung gilt genau für sie: `reauth.begin(user, 'mcp:<Anfrage>:<Prüfsumme>')`.
 - **Nur mit Passkey oder Code der 2FA-App**, der schon zählt, für jede Anfrage und für den Vollzugriff. Das Passwort allein genügt hier nie, strenger als bei `reauth.methodsFor`. Wer keinen zweiten
   Faktor hat, kann den Zugang nicht einrichten; die Oberfläche führt zu „Passkey einrichten“.
 - **Nur die Person, der der Zugang gehört**, und nicht von der VPN-Adresse des Rechners, auf dem Claude läuft. Andere Administratoren sehen und stoppen, bestätigen aber nicht.
 - Gültig 15 Minuten. Direkt vor jedem Schritt wird der Zustand mit dem gezeigten verglichen; weicht er ab: `changed`, nichts wird geschrieben.
-- Einmal: `open → approved → running` je Wechsel nur einmal möglich. Startet der Server mitten in einem Schritt neu, sieht er nach, was gilt, und wiederholt nie blind.
+- Einmal: `open → approved → running` je Wechsel nur einmal möglich. Startet der Server mitten in einem Schritt neu, sieht er nach, was gilt, und wiederholt nie. Freigegebenes, das noch nicht begonnen hat, verfällt dann.
+- Die Stufe wird vor jedem Schritt neu bestimmt: Was seit der Freigabe ausgeschaltet wurde, läuft nicht mehr.
 - `request_key` oder gleicher Inhalt liefert die offene Anfrage zurück. Höchstens 5 offene, 20 Mitteilungen je Stunde, nach drei Ablehnungen derselben Sache 1 Stunde Pause.
 - „Lieber mit Anmeldung davor“ erzeugt eine **neue** Anfrage mit eigener Prüfsumme.
 - Die Begründung des Modells: höchstens 200 Zeichen, ohne Steuer- und Richtungszeichen, als Textknoten. Geheime Eingaben erscheinen als „neuer Wert, verborgen“, Domains mit Umlauten zusätzlich als Punycode.
-- Mitteilung aufs Handy ohne Namen und Domains (Sperrbildschirm). Ablehnen geht dort direkt, bestätigen nur auf der Seite.
+- Mitteilung aufs Handy nur an die Person des Zugangs, ohne Namen und Domains (Sperrbildschirm). Ablehnen geht dort direkt, bestätigen nur auf der Seite. Der Knopf „Ansehen“ kommt mit der Seite (D).
 
 Die Seite „Freigaben“ des Assistenten bekommt dafür einen Reiter. Getrennt bleiben Richtlinie, Zähler und Protokollzeile: Der Zugang braucht den eingebauten Assistenten und dessen Anbieter nicht.
 
@@ -159,13 +177,27 @@ Basis `/api/v1/mcp`, nur Administrator-Sitzung, CSRF. Fehler wie überall `{ ok:
 
 | Weg | Wirkung |
 |---|---|
-| `GET /accesses`, `POST /accesses`, `PUT /accesses/:id`, `DELETE /accesses/:id` | Zugänge. Anlegen, einschalten und jede Lockerung eines Bereichs brauchen eine Bestätigung, Verschärfen und Ausschalten nicht |
+| `GET /` | Lizenz, Not-Aus, `factor` (hat die Person einen Faktor, der zählt?), Bereiche mit Auswahl und Vorgabe, Zugänge mit `problem` |
+| `POST /accesses`, `PUT /accesses/:id`, `DELETE /accesses/:id` | Zugänge. Anlegen, einschalten und jede Lockerung eines Bereichs brauchen eine Bestätigung, Verschärfen und Ausschalten nicht |
 | `GET /requests`, `GET /requests/:id` | Anfragen |
 | `POST /requests/:id/confirm`, `POST /requests/:id/approve` `{ digest, confirmation }` | bestätigen |
-| `POST /requests/:id/reject`, `POST /requests/:id/undo` | ablehnen, zurücknehmen |
-| `POST /accesses/:id/full` `{ minutes, confirmation }`, `DELETE /accesses/:id/full` | Vollzugriff ein, aus |
-| `POST /stop`, `DELETE /stop` `{ confirmation }` | „Alles stoppen“, wieder erlauben |
-| `GET /log` | Protokoll |
+| `POST /requests/:id/reject` | ablehnen, jeder Administrator, von überall |
+| `POST /requests/:id/undo` (E) | zurücknehmen |
+| `POST /accesses/confirm`, `POST /accesses/:id/confirm` | Bestätigung beginnen, mit demselben Körper wie danach. Sie gilt nur für genau diese Änderung und den Stand, auf dem sie aufsetzt |
+| `POST /accesses/:id/full` `{ minutes, confirmation }`, `DELETE /accesses/:id/full` (G) | Vollzugriff ein, aus |
+| `POST /stop` | „Alles stoppen“, ohne Bestätigung |
+| `POST /resume/confirm`, `POST /resume` `{ confirmation }` | wieder erlauben, nicht von einem Rechner mit Zugang |
+| `GET /log` (D) | Protokoll |
+
+`GET /requests?access=&state=open|closed&limit=`. Eine Anfrage trägt `can: { approve, reject }` und, wenn sie offen ist und diese Person hier nicht bestätigen kann, `whyNot`: `not_yours` oder `same_computer`.
+
+| HTTP | `code` |
+|---|---|
+| 400 | `invalid` (`field`) |
+| 403 | `confirm_required`, `confirm_failed`, `not_yours`, `same_computer`, `license` |
+| 404 | `not_found` |
+| 409 | `closed` (`state`, `by`, `at`), `expired`, `digest`, `exists`, `stopped`, `not_stopped`, `no_access`, `confirm_expired`, `confirm_unavailable` (`methods`) |
+| 429 | `confirm_locked` |
 
 Das Protokoll liegt in eigenen Tabellen. „Protokolle löschen“ in den Einstellungen leert es nicht.
 

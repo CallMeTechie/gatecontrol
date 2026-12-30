@@ -5100,6 +5100,64 @@ const migrations = [
       ALTER TABLE api_tokens ADD COLUMN issued_by INTEGER;`,
     detect: (db) => hasColumn(db, 'peers', 'announce_by') && hasColumn(db, 'client_enrollment_codes', 'issued_by') && hasColumn(db, 'api_tokens', 'issued_by'),
   },
+  {
+    version: 185,
+    name: 'mcp_access',
+    // Access for Claude Code (docs/feature-mcp.md „Tabellen“, services/mcp/): accesses, requests, their steps. An access
+    // outlives its computer and its person only as a line of the log (both SET NULL: it does nothing then).
+    sql: `
+      CREATE TABLE IF NOT EXISTS mcp_accesses (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        owner_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        peer_id INTEGER REFERENCES peers(id) ON DELETE SET NULL,
+        account TEXT NOT NULL,
+        enabled INTEGER NOT NULL DEFAULT 0,
+        areas TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        last_used_at INTEGER,
+        revoked_at INTEGER
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_mcp_accesses_place ON mcp_accesses(peer_id, account) WHERE revoked_at IS NULL;
+      CREATE TABLE IF NOT EXISTS mcp_requests (
+        id TEXT PRIMARY KEY,
+        access_id INTEGER NOT NULL REFERENCES mcp_accesses(id) ON DELETE CASCADE,
+        owner_user_id INTEGER,
+        state TEXT NOT NULL,
+        stage TEXT NOT NULL,
+        digest TEXT NOT NULL,
+        content TEXT NOT NULL,
+        catalog_version INTEGER NOT NULL,
+        reason TEXT,
+        request_key TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL,
+        decided_at INTEGER,
+        decided_by INTEGER,
+        decided_name TEXT,
+        method TEXT,
+        via TEXT,
+        code TEXT,
+        started_at INTEGER,
+        ended_at INTEGER,
+        UNIQUE (access_id, request_key)
+      );
+      CREATE INDEX IF NOT EXISTS idx_mcp_requests_state ON mcp_requests(state, created_at);
+      CREATE TABLE IF NOT EXISTS mcp_request_steps (
+        request_id TEXT NOT NULL REFERENCES mcp_requests(id) ON DELETE CASCADE,
+        n INTEGER NOT NULL,
+        function TEXT NOT NULL,
+        effect TEXT NOT NULL,
+        params TEXT,
+        secret INTEGER NOT NULL DEFAULT 0,
+        before TEXT NOT NULL,
+        texts TEXT NOT NULL,
+        state TEXT NOT NULL DEFAULT 'waiting',
+        code TEXT,
+        result TEXT,
+        PRIMARY KEY (request_id, n)
+      );`,
+    detect: (db) => ['mcp_accesses', 'mcp_requests', 'mcp_request_steps'].every((t) => tableExists(db, t)),
+  },
 ];
 
 module.exports = { migrations };

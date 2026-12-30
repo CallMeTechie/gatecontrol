@@ -351,6 +351,8 @@ async function update(id, data, opts = {}) {
 
   db.prepare(`UPDATE users SET ${fields.join(', ')} WHERE id = ?`).run(...values);
 
+  if (data.email !== undefined && (user.email || null) !== (values[fields.indexOf('email = ?')] || null)) require('./mcp').identityChanged(id, opts.actorId == null ? null : opts.actorId);
+
   activity.log('user_updated', `User "${user.username}" updated`, {
     source: 'admin',
     ipAddress: opts.ip,
@@ -379,6 +381,7 @@ async function setPassword(id, password, { mustChangePassword = false, actorId =
   const hash = await argon2.hash(password, argon2Options);
   db.prepare(`UPDATE users SET password_hash = ?, must_change_password = ?, password_changed_at = datetime('now'),
       updated_at = datetime('now') WHERE id = ?`).run(hash, mustChangePassword ? 1 : 0, id);
+  require('./mcp').identityChanged(id, actorId);
   activity.log('user_password_reset', `Password for user "${user.username}" set by an administrator`, {
     source, ipAddress: ip, severity: 'warning', details: { userId: id, actorId, mustChange: !!mustChangePassword },
   });
@@ -418,6 +421,7 @@ async function changeRole(id, role, { password, mustChangePassword = false, acto
     })();
   }
 
+  require('./mcp').identityChanged(id, actorId);
   activity.log('user_role_changed', `Role of user "${user.username}" changed to ${role}`, {
     source: 'admin', ipAddress: ip, severity: 'warning', details: { userId: id, actorId, from: user.role, to: role },
   });

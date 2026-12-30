@@ -27,6 +27,17 @@ const SEVERITY_COLORS = {
   error: 'red',
 };
 
+/** Who did it, when it was no person: the assistant with an approved plan, or Claude Code (utils/actor.js). */
+function byActor(a) {
+  if (a.kind !== 'claude') return `AI assistant, approved by ${a.approvedBy}`;
+  return a.approvedBy ? `Claude Code, approved by ${a.approvedBy}` : 'Claude Code';
+}
+function actorDetails(a) {
+  return a.kind === 'claude'
+    ? { actor: 'claude', approvedBy: a.approvedBy, accessId: a.accessId, requestId: a.requestId, requestStep: a.step }
+    : { actor: 'assistant', approvedBy: a.approvedBy, planId: a.planId, planStep: a.planStep };
+}
+
 /**
  * Log an activity event
  */
@@ -51,9 +62,9 @@ function log(eventType, message, options = {}) {
     VALUES (?, ?, ?, ?, ?, ?)
   `).run(
     eventType,
-    actor ? `${message} (AI assistant, approved by ${actor.approvedBy})` : message,
-    actor ? JSON.stringify({ ...details, actor: 'assistant', approvedBy: actor.approvedBy, planId: actor.planId, planStep: actor.planStep }) : (details ? JSON.stringify(details) : null),
-    actor ? 'assistant' : source,
+    actor ? `${message} (${byActor(actor)})` : message,
+    actor ? JSON.stringify({ ...details, ...actorDetails(actor) }) : (details ? JSON.stringify(details) : null),
+    actor ? (actor.kind === 'claude' ? 'claude' : 'assistant') : source,
     sanitizeIp(ipAddress),
     severity
   );

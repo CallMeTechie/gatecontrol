@@ -97,6 +97,7 @@ const NEUTRAL_RECOVERY = new Set(['gateway_flap_ended', 'gateway_disk_recovered'
 const PLAN_ID_RE = /^plan_[0-9a-f]{24}$/;
 const OBS_ID_RE = /^obs_[0-9a-f]{24}$/;
 const ORDER_ID_RE = /^order_[0-9a-f]{24}$/;
+const MCP_REQUEST_RE = /^req_[0-9a-f]{24}$/;
 const WEEK_RE = /^\d{4}-W\d{2}$/;
 const WATCH_AREAS = new Set(['certs', 'backups', 'gateways', 'zigbee', 'internet', 'devices']);
 
@@ -168,6 +169,8 @@ function coreContext(type, details) {
   else if (type === 'assistant_watch_digest') collapseKey = 'assistant-watch:digest';
   else if (type === 'assistant_order_fired' && ORDER_ID_RE.test(String(d.orderId || ''))) collapseKey = `assistant-order:${d.orderId}`;
   else if (type === 'assistant_week_report') collapseKey = 'assistant-report';
+  // Claude Code: one notice per request, taken back when somebody decided
+  else if (type.startsWith('mcp_request_') && MCP_REQUEST_RE.test(String(d.requestId || ''))) collapseKey = `mcp-request:${d.requestId}`;
   else if (type.startsWith('dhcp_') && peerId) collapseKey = `dhcp-${/^[a-z]{1,10}$/.test(String(d.dhcpKey || '')) ? d.dhcpKey : 'state'}:${peerId}`;
   return { peerId, name: name ? sanitize.line(name, 80) : null, collapseKey };
 }
@@ -399,6 +402,11 @@ function planData(lang, planId, decide = true) {
   ] }, { core: true }).data;
 }
 
+/** „Claude Code bittet um Erlaubnis“: reject it. Confirming is never a button (docs/feature-mcp.md). */
+function mcpData(lang) {
+  return sanitize.data({ route: 'inbox', actions: [{ id: 'mcp_request_reject', label: text.t(lang, 'push.action.plan_reject'), type: 'callback' }] }, { core: true }).data;
+}
+
 /** „Ansehen“ on what the assistant noticed: a page of the portal that leads on to the administration. */
 function watchData(lang, type, d) {
   const target = { assistant_watch_note: OBS_ID_RE.test(String(d.observationId || '')) ? `/portal/observation/${d.observationId}` : null, assistant_watch_digest: '/portal/observations', assistant_order_fired: '/portal/orders',
@@ -430,7 +438,8 @@ function emitActivity(type, message, opts = {}) {
   if (WLAN_EVENTS.has(ev.eventId)) return wlanAlarm({ type, ev, rule, ctx, lang, title, body, details: opts.details });
   if (UPLINK_EVENTS.has(ev.eventId)) return uplinkNotice({ type, ev, rule, ctx, lang, title, body, details: opts.details });
   // an order is the business of the person who gave it
-  const only = type === 'assistant_order_fired' ? [num(opts.details && opts.details.userId)].filter(Boolean) : null;
+  // … and a request of Claude Code that of the person the access belongs to
+  const only = type === 'assistant_order_fired' || type.startsWith('mcp_request_') ? [num(opts.details && opts.details.userId)].filter(Boolean) : null;
   // one certificate is fine, others are not yet: the notice stays, no all-clear
   if (type === 'tls_recovered' && num(opts.details && opts.details.open)) { remember(type, { id: null, dropMail: true }); return null; }
   // the gateway did not come to rest, it is gone: the notice goes, the offline alarm follows
@@ -446,7 +455,7 @@ function emitActivity(type, message, opts = {}) {
   return publish({
     eventId: ev.eventId, eventType: type, topic: ev.topic, source: 'system', priority: rule.priority,
     title, body, collapseKey: ctx.collapseKey,
-    data: ['assistant_plan_waiting', 'assistant_plan_human', 'assistant_watch_plan'].includes(type) && ctx.collapseKey ? planData(lang, opts.details.planId, type !== 'assistant_plan_human') : WATCH_NOTES.has(type) ? watchData(lang, type, opts.details || {}) : coreData(lang, ev.eventId, ALARM_EVENTS.has(ev.eventId), coreFacts(lang, type, opts.details, ctx)),
+    data: type === 'mcp_request_waiting' && ctx.collapseKey ? mcpData(lang) : ['assistant_plan_waiting', 'assistant_plan_human', 'assistant_watch_plan'].includes(type) && ctx.collapseKey ? planData(lang, opts.details.planId, type !== 'assistant_plan_human') : WATCH_NOTES.has(type) ? watchData(lang, type, opts.details || {}) : coreData(lang, ev.eventId, ALARM_EVENTS.has(ev.eventId), coreFacts(lang, type, opts.details, ctx)),
     target: only ? { users: only } : { recipients: rule.recipients },
   }, { rule, route: only ? { users: only } : { recipients: rule.recipients, peerId: ctx.peerId }, emitKey: type });
 }

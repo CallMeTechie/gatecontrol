@@ -15,6 +15,9 @@
 //   check(u, challenge, body)               → { method } | { code: 'failed', why, reason? } for (1)
 //   begin(user, purpose, { any })           a ticket for one purpose: { id, methods, passkeyOptions? }
 //   finish(id, user, purpose, body)         → { method } | { code: 'expired' | 'failed' | 'locked', why, reason? }
+//   begin(user, purpose, { factor: true })  as (1), but never the password: the access for Claude Code (services/mcp),
+//                                         where a password alone must not decide. Without a factor that counts:
+//                                         methods.none
 //   verifyDirect(user, body)                password or code without a ticket (2) → the same answer
 //   verifyLocalPassword(user, password)      the stored password, before it is replaced
 //   grant(user, sid, target, method) / takeGrant(...)       a single-use proof of a confirmation for one request of that session
@@ -235,15 +238,16 @@ async function counted(userId, sid, fn) {
  * purpose: any string; finish() takes exactly the same one. any: (2) instead of (1), with its level (strong / admin);
  * target: what a grant of it is for (handed back by finish).
  */
-async function begin(userId, purpose, { any = false, strong = false, admin = false, target = null } = {}) {
-  const m = any ? accountMethods(userId, { strong, admin }) : methodsFor(userId);
+async function begin(userId, purpose, { any = false, strong = false, admin = false, factor = false, target = null } = {}) {
+  let m = any ? accountMethods(userId, { strong, admin }) : methodsFor(userId);
+  if (factor && !m.passkey && !m.totp) m = { ...m, password: false, none: true };
   const methods = any ? m : { ...m, totp: m.totp && !m.passkey }; // (1): the one that is asked for
   const c = methods.passkey ? await require('./adminPasskeys').beginAuthentication() : null;
   const now = Date.now();
   for (const [id, t] of tickets) if (now - t.at > TTL_MS || (t.userId === userId && t.purpose === purpose)) tickets.delete(id);
   while (tickets.size >= MAX_TICKETS) tickets.delete(tickets.keys().next().value);
   const id = crypto.randomBytes(24).toString('hex');
-  tickets.set(id, { userId, purpose, challenge: c ? c.challenge : null, any, strong, admin, target, at: now });
+  tickets.set(id, { userId, purpose, challenge: c ? c.challenge : null, any, strong, admin, factor, target, at: now });
   return { id, methods, ...(c ? { passkeyOptions: c.options } : {}) };
 }
 
@@ -252,7 +256,11 @@ async function finish(id, userId, purpose, body, { sid = null } = {}) {
   tickets.delete(id); // single use, also on failure
   if (!mayTry(userId, sid)) return { code: 'locked', why: 'too many failed confirmations' };
   if (!t || t.userId !== userId || t.purpose !== purpose || Date.now() - t.at > TTL_MS) return { code: 'expired', why: 'no confirmation begun for this' };
-  const r = await counted(userId, sid, (u) => (t.any ? checkAny(u, t.challenge, body, t) : check(u, t.challenge, body)));
+  const r = await counted(userId, sid, (u) => {
+    // asked again: the factor may be gone since begin(), and check() would take the password then
+    if (t.factor && !hasFactor(u.id)) return no('no factor that counts', 'no_method');
+    return t.any ? checkAny(u, t.challenge, body, t) : check(u, t.challenge, body);
+  });
   return r.method && t.target ? { ...r, target: t.target } : r;
 }
 

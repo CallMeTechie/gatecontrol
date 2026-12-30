@@ -1066,6 +1066,8 @@ async function restoreBackup(backup) {
   const restore = db.transaction(() => {
     // Plans of the assistant: no open one survives, the emergency stop does (docs/feature-ki-assistent-plaene.md)
     const settlePlans = require('./assistant/plans').beforeRestore();
+    // Accesses for Claude Code: all off afterwards, nothing undecided survives (docs/feature-mcp.md)
+    const settleMcp = require('./mcp').beforeRestore();
     // Clear existing data in dependency order
     db.prepare('DELETE FROM route_peer_acl').run();
     db.prepare('DELETE FROM route_auth_otp').run();
@@ -1434,6 +1436,7 @@ async function restoreBackup(backup) {
     // their plugins): replaced only when the backup carries them.
     builtinRows = require('./builtinBackup').restoreAll(db, builtinIntegrations, { userIdByName });
     settlePlans();
+    settleMcp();
     // … and nothing the assistant noticed or was told to watch goes on by itself (docs/feature-ki-assistent-beobachten.md)
     require('./assistant/watch').afterRestore();
   });

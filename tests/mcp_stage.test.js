@@ -1,0 +1,93 @@
+'use strict';
+
+// services/mcp/stage.js: the whole table effect × area × full access (docs/feature-mcp.md „Stufe einer Funktion“).
+
+require('./helpers/test-env');
+const { describe, it } = require('node:test');
+const assert = require('node:assert/strict');
+const s = require('../src/services/mcp/stage');
+
+const all = (mode) => Object.fromEntries(Object.entries(s.AREAS).map(([a, [modes]]) => [a, modes.includes(mode) ? mode : 'ask']));
+const RANK = { alone: 0, ask: 1, refuse: 2 };
+
+describe('stage of a function', () => {
+  it('starts as the draft says', () => {
+    const d = s.defaults();
+    assert.equal(s.stageOf({ effect: 'read' }, d), 'alone');
+    assert.equal(s.stageOf({ effect: 'vpn_own' }, d), 'alone');
+    assert.equal(s.stageOf({ effect: 'outward' }, d), 'ask');
+    assert.equal(s.stageOf({ effect: 'change', area: 'devices' }, d), 'ask');
+    assert.equal(s.stageOf({ effect: 'identity' }, d), 'ask');
+    assert.equal(s.stageOf({ effect: 'personal' }, d), 'refuse');
+  });
+
+  it('asks for what nobody has classified, whatever is set', () => {
+    for (const fn of [null, undefined, {}, { effect: 'nonsense', area: 'devices' }, { effect: 'change' }, { effect: 'change', area: 'nonsense' }, { effect: 'hard', area: '__proto__' }]) {
+      for (const full of [false, true]) assert.equal(s.stageOf(fn, all('alone'), full), 'ask', JSON.stringify(fn));
+    }
+  });
+
+  it('a change cannot be filed under looking or under „only in the VPN“', () => {
+    for (const area of ['read', 'vpn_own']) for (const effect of ['change', 'hard']) assert.equal(s.stageOf({ effect, area }, all('alone'), true), 'ask');
+    assert.equal(s.stageOf({ effect: 'outward', area: 'read' }, { ...all('alone'), outward: 'ask' }), 'ask');
+    assert.equal(s.stageOf({ effect: 'personal', area: 'read' }, { ...all('alone'), personal: 'off' }), 'refuse');
+  });
+
+  it('off and locked beat everything, also full access', () => {
+    for (const effect of s.EFFECTS.filter((e) => e !== 'unknown')) {
+      for (const area of Object.keys(s.AREAS).filter((a) => !['read', 'vpn_own'].includes(a))) {
+        for (const full of [false, true]) {
+          assert.equal(s.stageOf({ effect, area }, all('off'), full), 'refuse', `${effect} ${area}`);
+          assert.equal(s.stageOf({ effect, area, locked: true }, all('alone'), full), 'refuse');
+        }
+      }
+    }
+  });
+
+  it('full access lifts the question, but never the fixed exceptions', () => {
+    const d = s.defaults();
+    for (const effect of ['change', 'hard', 'outward']) {
+      assert.equal(s.stageOf({ effect, area: 'devices' }, d, true), 'alone');
+      assert.equal(s.stageOf({ effect, area: 'devices', always: true }, d, true), 'ask');
+    }
+    for (const effect of s.NEVER_ALONE) assert.equal(s.stageOf({ effect, area: 'devices' }, all('ask'), true), 'ask');
+    for (const area of ['maintenance', 'people', 'personal']) assert.equal(s.stageOf({ effect: 'change', area }, all('ask'), true), 'ask');
+  });
+
+  it('every mark on an entry and every stricter setting only makes it stricter', () => {
+    for (const effect of s.EFFECTS) for (const area of Object.keys(s.AREAS)) for (const full of [false, true]) {
+      const base = RANK[s.stageOf({ effect, area }, all('alone'), full)];
+      for (const more of [{ always: true }, { locked: true }]) assert.ok(RANK[s.stageOf({ effect, area, ...more }, all('alone'), full)] >= base);
+      for (const mode of ['ask', 'off']) assert.ok(RANK[s.stageOf({ effect, area }, all(mode), full)] >= base);
+    }
+  });
+
+  it('of several steps the strictest counts', () => {
+    const d = s.defaults();
+    const read = { effect: 'read' };
+    assert.equal(s.stageOfAll([read, read], d), 'alone');
+    assert.equal(s.stageOfAll([read, { effect: 'outward' }], d), 'ask');
+    assert.equal(s.stageOfAll([read, null], d, true), 'ask');
+    assert.equal(s.stageOfAll([{ effect: 'outward' }, { effect: 'personal' }], d, true), 'refuse');
+    assert.equal(s.stageOfAll([], d, true), 'refuse');
+  });
+});
+
+describe('areas of an access', () => {
+  it('takes only what can be chosen', () => {
+    assert.equal(s.mergeAreas(s.defaults(), { home: 'alone' }).home, 'alone');
+    for (const bad of [{ people: 'alone' }, { personal: 'alone' }, { maintenance: 'alone' }, { nope: 'ask' }, { read: 'yes' }, [], null, 'x', JSON.parse('{"__proto__":"alone"}')]) {
+      assert.throws(() => s.mergeAreas(s.defaults(), bad), { code: 'invalid' });
+    }
+  });
+  it('reads a damaged row as off', () => {
+    for (const bad of ['', 'null', '[]', '{', '{"read":"yes","people":"alone"}']) assert.deepEqual([...new Set(Object.values(s.readAreas(bad)))], ['off']);
+    assert.deepEqual(s.readAreas(JSON.stringify(s.defaults())), s.defaults());
+  });
+  it('knows a loosening', () => {
+    const d = s.defaults();
+    assert.equal(s.looser(d, d), false);
+    assert.equal(s.looser(d, { ...d, read: 'off' }), false);
+    assert.equal(s.looser(d, { ...d, read: 'off', home: 'alone' }), true);
+  });
+});
