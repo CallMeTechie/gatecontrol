@@ -10,7 +10,6 @@ const accesses = require('./accesses');
 const requests = require('./requests');
 const notices = require('./notices');
 const { McpError } = require('./errors');
-const actor = require('../../utils/actor');
 const logger = require('../../utils/logger');
 
 const TICK_MS = 30000;
@@ -42,6 +41,8 @@ function view(r, who) {
     can: { approve: r.state === 'open' && own && !same, reject: r.state === 'open' },
     // why there is no button to confirm
     ...(r.state === 'open' && (!own || same) ? { whyNot: own ? 'same_computer' : 'not_yours' } : {}),
+    // `n` is the order it runs in; the page shows the strictest first (`first`)
+    first: store.steps(r.id).slice().sort((a, b) => stage.severity(b.effect) - stage.severity(a.effect) || a.n - b.n).map((s) => s.n),
     steps: store.steps(r.id).map((s) => ({ n: s.n, function: s.function, effect: s.effect, state: s.state, code: s.code, texts: store.parse(s.texts) })),
   };
 }
@@ -81,22 +82,6 @@ function removeAccess(id, who) {
   if (!store.revoke(id, Date.now())) throw new McpError('not_found');
   requests.cancel('off', id);
   notices.log('mcp_access_removed', 'Access for Claude Code removed', { accessId: id, userId: who.userId }, { ip: who.ip });
-}
-
-/**
- * Somebody else changed how this person signs in (password, 2FA, passkeys, role, e-mail address): whoever did it could
- * sign in as them and confirm. Their accesses go off. The same when Claude Code did it itself.
- */
-function identityChanged(userId, actorId) {
-  const a = actor.current();
-  if (actorId === userId && !(a && a.kind === 'claude')) return;
-  try {
-    for (const x of store.accesses().filter((y) => y.owner_user_id === userId && y.enabled === 1)) {
-      store.setAccess(x.id, { enabled: false, areas: accesses.areasOf(x) });
-      requests.cancel('identity', x.id);
-      notices.log('mcp_access_changed', 'Access for Claude Code switched off: somebody else changed the sign-in of its person', { accessId: x.id, userId: actorId, ownerId: userId, enabled: false }, { severity: 'warning' });
-    }
-  } catch (e) { logger.error({ err: e.message, userId }, 'mcp: accesses not switched off'); }
 }
 
 // ─── Emergency stop ───
@@ -163,4 +148,4 @@ function beforeRestore() {
   };
 }
 
-module.exports = { McpError, overview, get, list, beginAccess, saveAccess, removeAccess, identityChanged, stopAll, beginResume, resume, propose: requests.propose, beginApprove: requests.beginApprove, approve: requests.approve, reject: requests.reject, onAck, start, halt, beforeRestore };
+module.exports = { McpError, overview, get, list, beginAccess, saveAccess, removeAccess, stopAll, beginResume, resume, propose: requests.propose, beginApprove: requests.beginApprove, approve: requests.approve, reject: requests.reject, onAck, start, halt, beforeRestore };

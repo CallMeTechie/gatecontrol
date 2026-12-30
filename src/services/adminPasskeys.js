@@ -216,7 +216,7 @@ function remove(userId, passkeyId, ip, { byAdmin = false } = {}) {
   const row = db.prepare('SELECT id, name FROM admin_passkeys WHERE id = ? AND user_id = ?').get(passkeyId, userId);
   if (!row) throw err('NOT_FOUND', 'Passkey not found');
   const drop = () => db.prepare('DELETE FROM admin_passkeys WHERE id = ? AND user_id = ?').run(passkeyId, userId);
-  if (byAdmin) { drop(); require('./reauth').clearRemoval(userId); require('./mcp').identityChanged(userId, null); } else require('./reauth').noteRemoval(userId, drop);
+  if (byAdmin) { drop(); require('./reauth').clearRemoval(userId); } else require('./reauth').noteRemoval(userId, drop);
   const user = db.prepare('SELECT username FROM users WHERE id = ?').get(userId);
   activity.log('passkey_removed', `Passkey "${row.name}" removed for user "${user ? user.username : userId}"`, {
     source: 'admin', ipAddress: ip, severity: 'warning', details: { userId, passkeyId: row.id },

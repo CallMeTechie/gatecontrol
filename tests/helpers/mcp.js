@@ -56,17 +56,17 @@ async function world() {
   const done = [];
   const hooks = {};
   const fn = (id, extra = {}) => ({
-    id, effect: 'change', area: 'devices',
+    id, effect: 'change', area: 'devices', always: false,
     prepare: async (p) => {
       if (hooks.prepare) await hooks.prepare(p);
       if (!p || !Object.hasOwn(place, p.at) || Object.keys(p).some((k) => !['at', 'to'].includes(k))) throw new McpError('params', { field: 'at' });
-      return { params: { at: p.at, to: p.to }, before: { is: place[p.at] }, texts: { title: { key: 'x', params: { at: p.at } }, lines: [], warnings: [] } };
+      return { params: { at: p.at, to: p.to }, target: `place:${p.at}`, before: { is: place[p.at] }, texts: { title: { key: 'x', params: { at: p.at } }, lines: [], warnings: [] } };
     },
     apply: async (p) => { if (hooks.apply) await hooks.apply(p); place[p.at] = p.to; done.push([id, p.at, p.to]); return { ok: 1 }; },
     ...extra,
   });
   functions._setForTest([fn('set'), fn('vpn', { effect: 'vpn_own' }), fn('open', { effect: 'outward' }), fn('people', { effect: 'identity' }), fn('mail', { effect: 'personal' }),
-    fn('own_limits', { locked: true }), fn('secret', { secret: true })]);
+    fn('own_limits', { locked: true }), fn('secret', { secret: true }), fn('fixed', { always: undefined })]);
 
   let keys = 0;
   const w = {

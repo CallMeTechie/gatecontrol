@@ -23,7 +23,7 @@ Was als geplant gekennzeichnet ist, gibt es noch nicht. Der Agent (`gatecontrol-
 2. **Unbekannt heißt fragen**, auch bei GET und auch im Vollzugriff.
 3. **Geheimnisse gehen nie an das Modell.** Es kann sie setzen und erneuern, lesen kann es sie nicht.
 4. **Bestätigt wird genau das, was dasteht**, einmal, und nur wenn sich seitdem nichts geändert hat.
-5. **Höchstens die Rechte der Person**, der der Zugang gehört, bei jedem Schritt neu geprüft.
+5. **Höchstens die Rechte der Person**, der der Zugang gehört, bei jedem Schritt neu geprüft, und nie an ihrer eigenen Anmeldung.
 6. **Der Text in der Bestätigung kommt vom Server.** Worte des Modells stehen getrennt und gekennzeichnet.
 7. Hinweise an den Client (`readOnlyHint`, Rechte-Regeln in Claude Code, Rückfragen im Terminal) sind Bequemlichkeit, nie Schutz.
 
@@ -44,6 +44,9 @@ Der Umbau ändert keine Antwort. `tests/api_access.test.js` ruft jeden Endpunkt 
 vergleicht mit `tests/fixtures/api-access.json`; die Datei entstand mit dem Code **vor** dem Umbau. Kein Handler arbeitet dabei wirklich (`tests/helpers/apiAccess.js`).
 Neue Endpunkte brauchen dort keinen Eintrag, ein **geänderter** Zugang wird rot.
 
+Nicht gemessen: Wächter nach dem ersten Dienstaufruf, was außerhalb des Verwaltungs-Routers hängt (`/api/v1/events`, `/gateway`, `/portal`, CON10ER, Teile von `/client`), Prüfungen in den Plugins und
+Unterschiede im Inhalt einer Antwort, bis auf die Fälle in `tests/api_person_fields.test.js`.
+
 Gemessen damit (alle Lizenzmerkmale an): 661 Verwaltungs-Endpunkte in 42 Bereichen, 246 davon GET; 473 lassen nur eine Browser-Sitzung zu (162 GET), 188 auch einen Schlüssel mit `full-access`.
 
 ### Was Claude später ist (Teil D und E)
@@ -55,7 +58,10 @@ Die Folgen sind absichtlich ungleich:
 - `isToken(req)` ist für Claude `false`. Der CSRF-Schutz greift also, und wo nur Schlüssel ausgeschlossen sind, käme Claude durch. Deshalb darf **nur** der Verteiler einen Handler so aufrufen,
   und nur für eine Funktion aus dem Verzeichnis, deren Stufe gerade geprüft ist.
 
-**Voraussetzung für E:** rund 130 Zeilen in 41 Dateien der Verwaltungs-API und dazu `confirmIdentity`, `gatewaySsh/access` und `twoFactorPolicy` lesen `req.session.userId` als **handelnde** Person, nicht als
+**Pflicht vor E, erstens:** `services/remote/facade.js` (`middleware`), `routes/api/rdp.js` (`appOnly`) und `routes/api/plugins.js` (`originOf`) lesen „kein Schlüssel“ weiter als „Browser“. Ein Anrufer, der
+beides nicht ist, käme dort als Browser vorbei. Heute endet das bei 410 oder ohne Folge; vor E müssen die drei nach `personId` fragen.
+
+**Pflicht vor E, zweitens:** 130 Zeilen in 41 Dateien der Verwaltungs-API und dazu `confirmIdentity`, `gatewaySsh/access` und `twoFactorPolicy` lesen `req.session.userId` als **handelnde** Person, nicht als
 Wächter. Ohne Sitzung brechen sie ab. Sie werden je Bereich umgestellt, wenn seine Funktionen dazukommen (C, E, F). Eine Browser-Sitzung wird nicht nachgeahmt.
 
 ## Zugang (Teil B)
@@ -70,7 +76,7 @@ und nur mit einem Faktor, der schon zählt.
 |---|---|---|---|
 | `read` | Nachsehen: Zustand, Listen, Protokolle | allein, fragen, aus | allein |
 | `vpn_own` | Freigeben und Webadressen, nur im VPN, nur für diesen Rechner | allein, fragen, aus | allein |
-| `outward` | Ins Internet öffnen | allein, fragen, aus | fragen |
+| `outward` | Ins Internet öffnen | fragen, aus | fragen |
 | `devices` | Geräte und Gateways | allein, fragen, aus | fragen |
 | `home` | Heimnetz | allein, fragen, aus | fragen |
 | `plugins` | Plugins und Smarthome | allein, fragen, aus | fragen |
@@ -78,18 +84,28 @@ und nur mit einem Faktor, der schon zählt.
 | `people` | Personen und Anmeldung | fragen, aus | fragen |
 | `personal` | Persönliche Inhalte: E-Mails, Chats, Tresor, Standorte, Kamerabilder | fragen, aus | **aus** |
 
-Ein Zugang ist **unwirksam**, sobald eines davon nicht stimmt: eingeschaltet, kein Not-Aus, Person aktiv und Administrator, Rechner und sein Gerätetoken vorhanden, Lizenzmerkmal da.
-Geprüft wird je Aufruf und vor jedem Schritt. Wird eine Sicherung eingespielt, sind danach alle Zugänge aus, offene Anfragen verworfen und jeder Vollzugriff beendet.
+„Allein“ bei `devices`, `home` und `plugins` gilt **nur** für Funktionen, die das Verzeichnis ausdrücklich gelockert hat (siehe „Stufe einer Funktion“). Einschalten braucht eine Bestätigung und zeigt vorher, was das heißt.
+Die Bremse zählt auch hier (siehe „Bremse“). Für `outward` gibt es kein „allein“: Öffentliches wird am Handy bestätigt, ohne Rückfrage geht es nur im Vollzugriff auf Zeit.
 
-**Ändert eine andere Person die Anmeldung der Person, der der Zugang gehört** (Passwort, 2FA, Passkeys, E-Mail-Adresse), gehen ihre Zugänge aus. Siehe „Umweg über einen neuen Administrator“.
+Ein Zugang ist **unwirksam**, sobald eines davon nicht stimmt: eingeschaltet, kein Not-Aus, Person aktiv und Administrator, Rechner und sein Gerätetoken vorhanden, Lizenzmerkmal da.
+Geprüft wird je Aufruf und vor jedem Schritt. Nach dem Einspielen einer Sicherung sind alle Zugänge aus, offene Anfragen verworfen und jeder Vollzugriff beendet.
+
+**Ein Zugang geht von selbst aus**, wenn sich etwas ändert, worauf er beruht. Nur die Person schaltet ihn mit einer Bestätigung wieder ein:
+
+- die Anmeldung der Person (Passwort, 2FA, Passkeys, E-Mail-Adresse, Rolle), **egal durch wen und auf welchem Weg**, auch durch sie selbst. Wer Passwort und Sitzung hat, könnte sonst einen neuen Faktor anlegen und nach
+  24 Stunden damit bestätigen;
+- VPN-Adresse oder Besitzer des Rechners.
+
+Der Zugang speichert dafür beim Bestätigen einen Prüfwert über genau diese Angaben und vergleicht ihn bei jedem Aufruf und vor jedem Schritt. So hängt der Schutz nicht daran, dass jede Stelle, die eine Anmeldung ändert, daran denkt.
 
 ### Tabellen
 
 | Tabelle | Felder |
 |---|---|
-| `mcp_accesses` | id, owner_user_id, peer_id, account, enabled, areas (JSON), created_at, last_used_at, revoked_at |
+| `mcp_accesses` | id, owner_user_id, peer_id, person_basis, computer_basis, account, enabled, areas (JSON), created_at, last_used_at, revoked_at |
 | `mcp_requests` | id, access_id, owner_user_id, state, stage, digest, content (Prüfwert „dieselbe Sache“), catalog_version, reason, request_key, created_at, expires_at, decided_at, decided_by, decided_name, method, via, code, started_at, ended_at |
-| `mcp_request_steps` | request_id, n, function, effect, params, secret, before, texts, state, code, result. Geheime Parameter liegen verschlüsselt und werden mit dem Ende der Anfrage gelöscht |
+| `mcp_request_steps` | request_id, n, function, target, effect, params, secret, before, texts, state, code, result. Geheime Parameter liegen verschlüsselt und werden mit dem Ende der Anfrage gelöscht |
+| dazu später | `web_domain` (E) und `idle_minutes` (G) am Zugang |
 | `mcp_tokens` (D) | hash, access_id, peer_ip, expires_at |
 | `mcp_reads` (D) | access_id, Stunde, function, Anzahl (kein Inhalt) |
 | `mcp_full` (G) | id, access_id, by_user, started_at, ends_at, ended_reason, backup_id, counts |
@@ -104,32 +120,73 @@ Freigaben (`publish`) benutzen dieselben Zugänge und Anfragen.
 Das Verzeichnis hat je Funktion einen Eintrag:
 
 ```
-{ id, method, route, area, effect, params, secretIn, secretOut, before, undo, always, title, lines }
+{ id, method, route, area, effect, params, secretIn, secretOut, before, undo, always, why, title, lines }
 ```
 
 `effect`: `read`, `vpn_own`, `change`, `outward`, `hard` (schwer umkehrbar), `identity`, `personal`. Das Ergebnis der Prüfung ist `alone`, `ask` oder `refuse`. Jede Regel kann nur strenger machen:
 
 1. Das Modell nennt **Kennung und Parameter**, nie einen Pfad. Der Server baut den Pfad und kodiert jeden Teil.
-2. Gesperrte Funktion (nächster Abschnitt) → `refuse`.
+2. Gesperrte Funktion → `refuse`.
 3. Kein Eintrag → `unknown` → `ask`.
 4. Unbekanntes Feld in den Parametern → Fehler.
 5. Eintrag → feste Wirkung, dann `effectOf(params, before)`: verglichen wird der Zustand vorher und **nachher**, nicht nur das gesendete Feld (eine Route wird öffentlich, das Ziel einer öffentlichen
-   Route ändert sich, die Anmeldung davor fällt weg, eine Zugriffsliste wird leer). Wirft sie einen Fehler → `ask`.
-6. Bereich `aus` → `refuse`, sonst das Strengere aus Bereich und Wirkung.
-7. Mehrere Schritte: die strengste Stufe gilt für alle, `refuse` bei einem heißt `refuse` für alle.
-8. Vollzugriff hebt `ask` auf `alone`, aber nie bei `unknown`, `identity`, `personal` oder `always`.
+   Route ändert sich, die Anmeldung davor fällt weg, eine Zugriffsliste wird leer). In die Rechnung gehören auch Vorgaben der Domain, der Host, weitere Namen und Zugriffslisten. Wirft sie einen Fehler → `ask`.
+6. Bereich `aus` → `refuse`.
+7. **Jede ändernde Funktion ist `always`, bis der Eintrag sie mit `always: false` und einem Satz in `why` lockert.** Der CI-Test verlangt diesen Satz. `always` heißt: `ask`, auch im Vollzugriff.
+   Gelockert werden sollen alltägliche Änderungen an Routen, Geräten und Heimnetz, damit der Vollzugriff dafür taugt.
+8. `unknown`, `identity` und `personal` sind immer `ask` und lassen sich nicht lockern.
+9. Gelockert: `hard` und `outward` → `ask`, sonst das, was der Bereich sagt. Vollzugriff macht aus diesem `ask` ein `alone`.
+10. Mehrere Schritte: Die strengste Stufe gilt für alle, `refuse` bei einem heißt `refuse` für alle.
 
-`vpn_own` heißt: Ziel ist die VPN-Adresse genau dieses Rechners **und** es wird aus dem Internet nicht erreichbar. Jedes andere Ziel ist `change`, alles Öffentliche `outward`.
+### Immer fragen, nie lockern
 
-**`always`, auch im Vollzugriff:** Personen, Rollen, Anmeldung, API-Schlüssel und Gerätecodes; Sicherung einspielen oder herunterladen; Plugins installieren, aktualisieren, unsignierte erlauben;
-Protokolle löschen; Türen, Alarm; VPN, Firewall, Notleitung, Adressvergabe, Update des Servers und alles, wobei der Weg zur Bestätigung selbst abreißen kann.
+- **Personen:** Konten, Rollen, Gruppen, Einladungen, Verzeichnisdienst (`/directories`), API-Schlüssel, Gerätecodes; gleich behandelt: Kopplungscode, Zugangsdaten, Einrichtungspaket und Schlüssel eines Gateways.
+- **Weg nach außen, der bleibt:** Webhooks (zugleich `outward`), Sicherungs- und Speicherziele, Cloud-Konten, Gastlinks.
+- **Mitteilungen und Post:** SMTP und jeder andere Weg, auf dem GateControl Menschen erreicht, `/settings/alerts`, `/notify/send`. Wer den Mailserver stellt, liest die Anmeldecodes der Webadressen.
+- **Sicherungen und Spuren:** einspielen, herunterladen, automatische Sicherung, Aufbewahrungsfristen, Protokolle löschen.
+- **Schutz:** Sicherheitseinstellungen, Kontosperre, Gerätebindung, IP-Sperre samt Ausnahmen, Routenschutz, WAF, Client-Richtlinien.
+- **Namen und Zertifikate des Servers:** DNS, VPN-Namen und ihr Zertifikat, Domains, Server-Adresse, TLS; Gerätenamen und Heimnetz-Einträge, die dem Verwaltungsnamen gleichen.
+- **Plugins:** installieren, aktualisieren, einschalten, Rechte (auch auf Gateways), Ziele, Richtlinie, öffentliche Links, unsignierte erlauben. Dazu die Lizenz.
+- **Fernzugriff verwalten:** Rechner, Rechte und Freigaben für Bildschirm, RDP, SSH, Terminal und Dateien.
+- **Netz und Haus:** VPN, Firewall, Notleitung, Adressvergabe, Update des Servers, Türen, Alarm und alles, wobei der Weg zur Bestätigung selbst abreißen kann.
+- **Der Rechner selbst:** VPN-Adresse und Besitzer eines Geräts.
 
-**Gesperrt, vor jeder Stufe:** alles unter `/api/v1/mcp`; `/profile` und `/settings/password` (die eigene Anmeldung samt `confirm/*`); Freigeben, Ausführen und Einstellen von Plänen und Aufträgen des
-eingebauten Assistenten; Terminalsitzungen und deren Dateien; Regeln der Mitteilungszentrale für die Ereignisse dieses Zugangs. Letzteres, weil Claude sonst die eigenen Meldungen stummschalten könnte.
-Die Sperre steht an zwei Stellen: im Verteiler und in den Handlern selbst (`personId`).
+### Gesperrt
 
-**Vollständigkeit:** Ein Test lädt die Router und wird rot, wenn ein Verwaltungs-Endpunkt weder Eintrag noch begründete Ausnahme hat. Ein zweiter ruft jede lesende Funktion mit gesetzten
-Köder-Geheimnissen auf und sucht sie in der Antwort; Antworten werden Feld für Feld gebaut, nie durchgereicht.
+Vor jeder Stufe `refuse`. Die Sperre steht im Verteiler **und** in den Handlern (`personId`).
+
+- Alles unter `/api/v1/mcp`.
+- **Die Person, der der Zugang gehört**, nach betroffener Person, nicht nach Pfad: ihre Anmeldung (Passwort, 2FA, Passkeys, E-Mail-Adresse, Rolle, ein und aus, Löschen), ihre Sitzungen, ihre Geräte und neue Geräte auf ihren Namen.
+  Das gilt für `/profile`, `/me`, `/settings/profile|password` ebenso wie für `/users/:id/…`, Gerätecodes und Schlüssel mit ihr als Ziel. Trifft eine Funktion mehrere Personen, genügt es, dass sie darunter ist.
+- **Sitzungen auf anderen Rechnern:** Bildschirm, RDP, VNC, Kiosk, Terminal, Dateisitzungen (`services/remote/files`), SSH zu Gateways samt Schlüssel und Einrichten, Aufzeichnungen ansehen. Ebenso jede Funktion eines Plugins, die
+  so etwas öffnet. In so einer Sitzung könnte ein angemeldeter Browser stehen.
+- **Der eingebaute KI-Assistent ganz** (`/assistant`): auch fragen, Karten und Aufträge anlegen. Sonst schriebe Claude Pläne auf eine zweite Freigabeseite.
+- Einstellungen und Regeln der Mitteilungszentrale (`/notify/settings`, `/notify/rules`). Meldungen dieses Zugangs werden außerdem **unabhängig von allen Regeln** zugestellt.
+
+### Nur im VPN, für diesen Rechner (`vpn_own`)
+
+Allein geht das nur, wenn **alles** stimmt, sonst ist es `change` oder `outward`:
+
+- Ziel ist die VPN-Adresse genau dieses Rechners, und es wird aus dem Internet nicht erreichbar.
+- Der Name liegt unter der Domain, die die Person beim Zugang festgelegt hat (`web_domain`, zum Beispiel `*.werkstatt.example.com`). Ohne Festlegung fragt jede Webadresse. Namen, die es gibt oder die GateControl braucht, sind ausgeschlossen.
+- Höchstens 10 Webadressen gleichzeitig und 10 neue am Tag. Für öffentliche Domains stellt der Webserver je Name ein Zertifikat aus, der Name steht danach dauerhaft in öffentlichen Listen. Das sagt GateControl beim Festlegen der
+  Domain; bestätigt wird es dort, nicht je Adresse. Deckt ein Platzhalter-Zertifikat die Domain ab, entfällt es.
+- Nur Felder einer Positivliste: Name, Port, http oder https, Beschreibung, Ende. Nicht: Spiegeln, weitere Ziele oder Pfade, Kopfzeilen, Gastlinks, Gestaltung der Anmeldeseite.
+
+Solche Adressen sind als „von Claude angelegt“ gekennzeichnet. Sie schließen sich, wenn der Rechner entfernt wird oder eine andere VPN-Adresse bekommt.
+
+### Lesen
+
+- Antworten werden Feld für Feld gebaut, nie durchgereicht.
+- Zugriffsprotokolle **ohne Abfrageteil** (alles ab `?`). Was wie ein Einmal-Link aussieht (lange zufällige Teile eines Pfads), wird gekürzt.
+- `personal` statt `read`: DNS-Anfragen je Gerät, Anwesenheit und Standorte, Mitteilungsverlauf, Gespräche mit der KI, Diagnosepakete, Kamerabilder, E-Mails, Chats, Tresor.
+
+### Tests, ohne die nichts dazukommt
+
+- **Vollständig:** Ein Verwaltungs-Endpunkt ohne Eintrag und ohne begründete Ausnahme macht die CI rot, ebenso `always: false` ohne `why`.
+- **Köder:** Jede Funktion, lesend **und ändernd**, läuft gegen gesetzte Köder-Geheimnisse. Gesucht wird in der Antwort, in Fehlertexten und im Protokoll. Antworten, die selbst ein Geheimnis sind (Einladung, Gastlink, Einrichtungspaket,
+  MQTT-Passwort), tragen `secretOut` und liefern dem Modell „verborgen“.
+- **Gesperrt:** jede gesperrte Funktion über Verzeichnis, Plugin-Weg, Mehrfachschritt und normale API.
 
 ## Anfragen und Bestätigung (Teil B)
 
@@ -140,35 +197,45 @@ Köder-Geheimnissen auf und sucht sie in der Antwort; Antworten werden Feld für
 | `done` | alle Schritte erledigt |
 | `failed` | ein Schritt ging nicht, an seiner Stelle gilt der Stand von vorher |
 | `needs_attention` | bei einem Schritt ist nicht sicher, was gilt |
-| `changed` | die Stelle ist nicht mehr wie gezeigt, nichts wurde geschrieben |
+| `changed` | die Stelle ist nicht mehr wie gezeigt oder die Stufe ist strenger geworden (`stricter`): dieser Schritt und alle danach liefen nicht |
 | `rejected`, `expired` | abgelehnt, niemand hat entschieden |
-| `canceled` | abgebrochen, `code`: `stopped`, `off`, `identity`, `refused`, `restart`, `restored`, `digest` |
+| `canceled` | abgebrochen, `code`: `stopped`, `off`, `identity`, `moved`, `owner`, `computer`, `license`, `refused`, `restart`, `updated`, `restored`, `digest` |
 
 Zustand eines Schritts: `waiting`, `running`, `done`, `failed`, `attention`, `skipped`. Jeder Wechsel vergleicht den alten Zustand in der Datenbank.
 
-- **Prüfsumme** über Zugang, Funktionen und Version des Verzeichnisses, Parameter in fester Form, Zustand vorher und Ablauf. Die Bestätigung gilt genau für sie: `reauth.begin(user, 'mcp:<Anfrage>:<Prüfsumme>')`.
-- **Nur mit Passkey oder Code der 2FA-App**, der schon zählt, für jede Anfrage und für den Vollzugriff. Das Passwort allein genügt hier nie, strenger als bei `reauth.methodsFor`. Wer keinen zweiten
-  Faktor hat, kann den Zugang nicht einrichten; die Oberfläche führt zu „Passkey einrichten“.
-- **Nur die Person, der der Zugang gehört**, und nicht von der VPN-Adresse des Rechners, auf dem Claude läuft. Andere Administratoren sehen und stoppen, bestätigen aber nicht.
-- Gültig 15 Minuten. Direkt vor jedem Schritt wird der Zustand mit dem gezeigten verglichen; weicht er ab: `changed`, nichts wird geschrieben.
+- **Prüfsumme** über Zugang, Person, Version des Servers und des Verzeichnisses, Begründung, Ablauf und je Schritt in fester Reihenfolge Funktion, Wirkung, Parameter, Zustand vorher und **alle Anzeigetexte** (Schlüssel und Werte).
+  Den Satz in der Sprache der Person bildet derselbe Serverstand; nach einem Update verfallen offene Anfragen. Die Bestätigung gilt genau für sie: `reauth.begin(user, 'mcp:<Anfrage>:<Prüfsumme>')`.
+- **Hat die Person einen Passkey, der zählt, dann nur dieser.** Ohne Passkey der Code der 2FA-App, mit dem Hinweis, dass ein Passkey besser ist: Ein Code lässt sich auf einer nachgebauten Seite abfangen, ein Passkey ist an den Namen von GateControl
+  gebunden. Das gilt für jede Anfrage und den Vollzugriff. Das Passwort allein genügt nie. Wer keinen zweiten Faktor hat, kann den Zugang nicht einrichten.
+- **Nur die Person, der der Zugang gehört.** Andere Administratoren sehen und stoppen, bestätigen aber nicht. Von der VPN-Adresse des Rechners, auf dem Claude läuft, wird abgelehnt. Das ist nur eine Hilfe gegen Versehen: Derselbe Rechner
+  erreicht GateControl auch am VPN vorbei. **Schutz ist der Faktor.**
+- Gültig 15 Minuten. Direkt vor jedem Schritt wird der Zustand mit dem gezeigten verglichen und die Stufe am **dann** geltenden Zustand neu berechnet. Weicht etwas ab oder wird die Stufe strenger: `changed`, nichts wird geschrieben.
+- Höchstens 10 Schritte je Anfrage. `identity` und `outward` stehen nie mit etwas anderem in einer Anfrage. Die Seite zeigt die strengsten zuerst und nennt die Reihenfolge der Ausführung.
 - Einmal: `open → approved → running` je Wechsel nur einmal möglich. Startet der Server mitten in einem Schritt neu, sieht er nach, was gilt, und wiederholt nie. Freigegebenes, das noch nicht begonnen hat, verfällt dann.
-- Die Stufe wird vor jedem Schritt neu bestimmt: Was seit der Freigabe ausgeschaltet wurde, läuft nicht mehr.
-- `request_key` oder gleicher Inhalt liefert die offene Anfrage zurück. Höchstens 5 offene, 20 Mitteilungen je Stunde, nach drei Ablehnungen derselben Sache 1 Stunde Pause.
+- `request_key` oder gleicher Inhalt liefert die offene Anfrage zurück. Höchstens 5 offene. **Höchstens eine offene Mitteilung** je Zugang: Die nächste kommt, wenn über die erste entschieden ist.
+- Drei Ablehnungen in einer Stunde für dieselbe Funktion am selben Ziel: 1 Stunde Pause dafür, auch bei anderem Inhalt. Fünf Ablehnungen insgesamt: 1 Stunde Pause für alles, was fragt.
+- Die Seite lässt sich nicht einbetten (`frame-ancestors 'none'`).
 - „Lieber mit Anmeldung davor“ erzeugt eine **neue** Anfrage mit eigener Prüfsumme.
 - Die Begründung des Modells: höchstens 200 Zeichen, ohne Steuer- und Richtungszeichen, als Textknoten. Geheime Eingaben erscheinen als „neuer Wert, verborgen“, Domains mit Umlauten zusätzlich als Punycode.
 - Mitteilung aufs Handy nur an die Person des Zugangs, ohne Namen und Domains (Sperrbildschirm). Ablehnen geht dort direkt, bestätigen nur auf der Seite. Der Knopf „Ansehen“ kommt mit der Seite (D).
 
 Die Seite „Freigaben“ des Assistenten bekommt dafür einen Reiter. Getrennt bleiben Richtlinie, Zähler und Protokollzeile: Der Zugang braucht den eingebauten Assistenten und dessen Anbieter nicht.
 
+## Bremse
+
+Sie zählt je **Zugang und Person**, in der Datenbank, für alles ohne Rückfrage: im Vollzugriff und bei „allein“ in `vpn_own`, `devices`, `home` und `plugins`. Neues Einschalten setzt nichts zurück.
+Pause nach 30 Änderungen in 10 Minuten, 100 in 6 Stunden, 200 in 24 Stunden; ins Internet 3 je Stunde, 10 in 24 Stunden; Löschungen 5 je Stunde, 15 in 24 Stunden. Weiter nur mit Bestätigung. In der Pause fragt Claude.
+
 ## Vollzugriff auf Zeit (Teil G)
 
 `minutes` ist genau `15`, `60` (Vorgabe), `480` oder `1440`, alles andere 400. Höchstens 24 Stunden, kein Verlängern: Wer mehr will, schaltet neu ein und bestätigt neu.
 
 - Einschalten mit Passkey oder Code, nicht von der VPN-Adresse des Rechners. Vorher eine Sicherung; scheitert sie, bleibt er aus.
-- `ends_at` steht fest in der Datenbank und wird bei **jedem** Schritt geprüft, auch mitten in einer Anfrage. Ende auch bei Stopp, Neustart, Uhrensprung und wenn der Zugang unwirksam wird.
-- Bremse über die ganze Laufzeit: Pause nach 30 Änderungen in 10 Minuten, 100 in 6 Stunden, 200 insgesamt; ins Internet 3 je Stunde, 10 insgesamt; Löschungen 5 je Stunde, 15 insgesamt. Weiter nur mit Bestätigung.
+- `ends_at` steht fest in der Datenbank und wird bei **jedem** Schritt geprüft, auch mitten in einer Anfrage. Ende auch bei Stopp, Neustart und wenn der Zugang unwirksam wird. Alle Zeiten sind UTC-Millisekunden; zusätzlich misst der Server die
+  Laufzeit mit der Uhr des Prozesses. Es endet, was zuerst kommt, und bei einem Sprung der Systemuhr um mehr als eine Minute.
 - Ab 8 Stunden alle 3 Stunden eine Meldung mit Zahl der Änderungen und „Beenden“, außerdem sofort bei jeder Öffnung ins Internet. Ohne ein Gerät, das Meldungen bekommt, sind 8 und 24 Stunden nicht wählbar.
 - Weitere Sicherung alle 6 Stunden, wenn sich etwas geändert hat, und vor einer Löschung mehrerer Einträge. Die erste bleibt bis 7 Tage nach dem Ende.
+- Am Ende steht, **was bleibt**: öffentliche Adressen, Geräte und alles andere, was weiter wirkt, mit „Rückgängig“ je Eintrag und für alles.
 - Rotes Band auf jeder Seite mit „Sofort beenden“, ohne Bestätigung.
 
 ## Endpunkte für Menschen (Teil B, D, G)
@@ -199,11 +266,16 @@ Basis `/api/v1/mcp`, nur Administrator-Sitzung, CSRF. Fehler wie überall `{ ok:
 | 409 | `closed` (`state`, `by`, `at`), `expired`, `digest`, `exists`, `stopped`, `not_stopped`, `no_access`, `confirm_expired`, `confirm_unavailable` (`methods`) |
 | 429 | `confirm_locked` |
 
+**„Alles stoppen“** übersteht Neustart und das Einspielen einer Sicherung. Ein Schritt, der gerade läuft, wird fertig; die Oberfläche sagt das. Danach beginnt keiner mehr.
+
+**`undo`** kann wieder öffnen, was zu war. Die Stufe wird deshalb am Zustand **nach** der Rücknahme berechnet, wie bei jeder anderen Änderung.
+
 Das Protokoll liegt in eigenen Tabellen. „Protokolle löschen“ in den Einstellungen leert es nicht.
 
 ## Eingang `/mcp` (Teil D)
 
-`POST /mcp` am Verwaltungsnamen, ohne Sitzung. Aus dem Internet 404, geprüft in Caddy **und** in Node; Node verlangt zusätzlich, dass die Quelle die VPN-Adresse des Rechners ist, dem der Zugang gehört.
+`POST /mcp` am Verwaltungsnamen, ohne Sitzung. Aus dem Internet 404, geprüft in Caddy **und** in Node; Node vergleicht außerdem bei **jedem** Aufruf die Quelle mit der jetzigen VPN-Adresse des Geräts, nicht nur mit der
+im Schlüssel gespeicherten. Die Quelle kommt aus Caddy: `trust proxy` muss `loopback` bleiben (`src/app.js`).
 
 - Version `2026-07-28`: `server/discover` ist Pflicht, `_meta` in jeder Anfrage. `MCP-Protocol-Version`, `Mcp-Method` und `Mcp-Name` müssen da sein und zum Körper passen, sonst 400 mit `-32020`;
   fremde Version 400 mit `-32022` und `supported`; unbekannte Methode 404 mit `-32601`.
@@ -272,8 +344,11 @@ Die Befehle für Freigaben (`publish`, `unpublish`, `shares`) und ihre Endpunkte
 | versteckte Anweisung in Webseite, Paket, Gerätename, Protokoll | Stufen, Text der Bestätigung vom Server | im Vollzugriff wirksam bis zur Bremse |
 | Claude liest Netzdaten und schickt sie weg | Schlüssel entfernt, persönliche Inhalte aus | Namen, Adressen und Netzaufbau sind lesbar |
 | **Umweg über einen neuen Schlüssel:** Claude lässt sich einen API-Schlüssel mit `full-access` anlegen und ruft damit die normale API ohne Rückfragen auf (188 Funktionen) | Anlegen immer mit Bestätigung und deutlicher Warnung; der Schlüssel kommt nie ins Modell. `/api/v1/mcp` nimmt keine Schlüssel an | wer das bestätigt, gibt diese Rechte wirklich her |
-| **Umweg über einen neuen Administrator:** Claude legt ein Konto an, meldet sich damit im Browser an, setzt Passkey und Passwort der Person zurück und bestätigt als sie | jeder Schritt braucht eine Bestätigung oder endet: Konto anlegen fragt immer, fremde Änderung an der Anmeldung schaltet die Zugänge aus, ein neuer Faktor zählt erst nach 24 Stunden, Passwort genügt nie | ein bestätigter neuer Administrator hat dessen volle Rechte in der Oberfläche |
-| angemeldeter Browser auf demselben Rechner | Bestätigen von dieser VPN-Adresse gesperrt, Passkey nötig | andere Änderungen in dieser Sitzung gehen am Zugang vorbei. Rat: dort nicht als Administrator anmelden |
+| **Umweg über einen neuen Administrator:** Claude legt ein Konto an, meldet sich damit im Browser an, setzt Passkey und Passwort der Person zurück und bestätigt als sie | jeder Schritt braucht eine Bestätigung oder endet: Konto anlegen fragt immer, jede Änderung an der Anmeldung schaltet die Zugänge aus, ein neuer Faktor zählt erst nach 24 Stunden, Passwort genügt nie | ein bestätigter neuer Administrator hat dessen volle Rechte in der Oberfläche |
+| angemeldeter Browser auf demselben Rechner | Passkey oder Code nötig | andere Änderungen in dieser Sitzung gehen am Zugang vorbei. Rat: dort nicht als Administrator anmelden |
+| „nur im VPN“ reicht nach außen: Der Rechner leitet Anfragen selbst weiter | – | nicht verhinderbar, er ist ein Rechner mit Internet |
+| eine Webadresse von Claude ahmt GateControl oder das Portal nach | feste Domain, Kennzeichnung, Passkeys gelten nur für den echten Namen | Unachtsamkeit bei Codes |
+| Müdigkeit: viele kleine Anfragen | eine Mitteilung zugleich, Pausen, Höchstzahl der Schritte | wer immer „Ja“ drückt, hat keinen Schutz |
 | Zustand ändert sich nach dem Zeigen | Vergleich direkt vor dem Schreiben | Wirkungen außerhalb, etwa DNS |
 | zwei harmlose Schritte ergeben einen gefährlichen | Wirkung am Zustand danach | Verkettung über Bereiche |
 | Programm im selben Konto | Zugang je Konto, Protokoll | nicht unterscheidbar |

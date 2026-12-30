@@ -14,7 +14,7 @@ describe('stage of a function', () => {
   it('starts as the draft says', () => {
     const d = s.defaults();
     assert.equal(s.stageOf({ effect: 'read' }, d), 'alone');
-    assert.equal(s.stageOf({ effect: 'vpn_own' }, d), 'alone');
+    assert.equal(s.stageOf({ effect: 'vpn_own', always: false }, d), 'alone');
     assert.equal(s.stageOf({ effect: 'outward' }, d), 'ask');
     assert.equal(s.stageOf({ effect: 'change', area: 'devices' }, d), 'ask');
     assert.equal(s.stageOf({ effect: 'identity' }, d), 'ask');
@@ -44,21 +44,35 @@ describe('stage of a function', () => {
     }
   });
 
+  it('whatever changes something is asked, also in full access, until its entry says otherwise', () => {
+    for (const effect of ['vpn_own', 'change', 'hard', 'outward']) {
+      for (const always of [undefined, true, null, 0, '']) for (const full of [false, true]) assert.equal(s.stageOf({ effect, area: 'devices', always }, all('alone'), full), 'ask', `${effect} ${always}`);
+    }
+    assert.equal(s.stageOf({ effect: 'read' }, all('alone')), 'alone');
+  });
+
+  it('what everybody can reach is never done alone but in full access', () => {
+    assert.deepEqual(s.AREAS.outward[0], ['ask', 'off']);
+    assert.equal(s.stageOf({ effect: 'outward', always: false }, all('alone')), 'ask');
+    assert.equal(s.stageOf({ effect: 'outward', always: false }, all('alone'), true), 'alone');
+  });
+
   it('full access lifts the question, but never the fixed exceptions', () => {
     const d = s.defaults();
     for (const effect of ['change', 'hard', 'outward']) {
-      assert.equal(s.stageOf({ effect, area: 'devices' }, d, true), 'alone');
+      assert.equal(s.stageOf({ effect, area: 'devices', always: false }, d, true), 'alone');
       assert.equal(s.stageOf({ effect, area: 'devices', always: true }, d, true), 'ask');
     }
-    for (const effect of s.NEVER_ALONE) assert.equal(s.stageOf({ effect, area: 'devices' }, all('ask'), true), 'ask');
-    for (const area of ['maintenance', 'people', 'personal']) assert.equal(s.stageOf({ effect: 'change', area }, all('ask'), true), 'ask');
+    for (const effect of s.NEVER_ALONE) assert.equal(s.stageOf({ effect, area: 'devices', always: false }, all('ask'), true), 'ask');
+    for (const area of ['people', 'personal']) assert.equal(s.stageOf({ effect: 'change', area, always: false }, all('ask'), true), 'ask');
+    assert.equal(s.stageOf({ effect: 'change', area: 'maintenance', always: false }, all('ask')), 'ask');
   });
 
   it('every mark on an entry and every stricter setting only makes it stricter', () => {
     for (const effect of s.EFFECTS) for (const area of Object.keys(s.AREAS)) for (const full of [false, true]) {
-      const base = RANK[s.stageOf({ effect, area }, all('alone'), full)];
-      for (const more of [{ always: true }, { locked: true }]) assert.ok(RANK[s.stageOf({ effect, area, ...more }, all('alone'), full)] >= base);
-      for (const mode of ['ask', 'off']) assert.ok(RANK[s.stageOf({ effect, area }, all(mode), full)] >= base);
+      const base = RANK[s.stageOf({ effect, area, always: false }, all('alone'), full)];
+      for (const more of [{ always: true }, { locked: true }]) assert.ok(RANK[s.stageOf({ effect, area, always: false, ...more }, all('alone'), full)] >= base);
+      for (const mode of ['ask', 'off']) assert.ok(RANK[s.stageOf({ effect, area, always: false }, all(mode), full)] >= base);
     }
   });
 
@@ -76,7 +90,7 @@ describe('stage of a function', () => {
 describe('areas of an access', () => {
   it('takes only what can be chosen', () => {
     assert.equal(s.mergeAreas(s.defaults(), { home: 'alone' }).home, 'alone');
-    for (const bad of [{ people: 'alone' }, { personal: 'alone' }, { maintenance: 'alone' }, { nope: 'ask' }, { read: 'yes' }, [], null, 'x', JSON.parse('{"__proto__":"alone"}')]) {
+    for (const bad of [{ people: 'alone' }, { personal: 'alone' }, { outward: 'alone' }, { maintenance: 'alone' }, { nope: 'ask' }, { read: 'yes' }, [], null, 'x', JSON.parse('{"__proto__":"alone"}')]) {
       assert.throws(() => s.mergeAreas(s.defaults(), bad), { code: 'invalid' });
     }
   });

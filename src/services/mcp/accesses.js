@@ -31,6 +31,17 @@ const peer = (id) => (Number.isSafeInteger(id) ? getDb().prepare('SELECT id, nam
 const addresses = (p) => String((p && p.allowed_ips) || '').split(',').map((a) => a.trim().split('/')[0]).filter(Boolean);
 const hasDevice = (peerId) => !!getDb().prepare("SELECT 1 FROM api_tokens WHERE peer_id = ? AND COALESCE(device_role, 'personal') <> 'household' LIMIT 1").get(peerId);
 
+/**
+ * What an access stands on: how its person signs in, and where its computer is. Kept as a sum when the person
+ * confirms and compared at every call, so no place that changes one of these has to think of the access.
+ */
+function personBasis(userId) {
+  const u = getDb().prepare('SELECT role, email, password_hash, totp_enabled, totp_confirmed_at, totp_secret_enc FROM users WHERE id = ?').get(userId);
+  const keys = getDb().prepare('SELECT id, created_at FROM admin_passkeys WHERE user_id = ? ORDER BY id').all(userId);
+  return u ? store.sha(store.canonical(['person', userId, u, keys])) : '';
+}
+const computerBasis = (p) => (p ? store.sha(store.canonical(['computer', p.id, p.user_id, addresses(p)])) : '');
+
 /** Why a computer cannot be managed by this person, null when it can. */
 function peerProblem(p, ownerId) {
   if (!p || p.enabled !== 1) return 'computer';
@@ -44,7 +55,11 @@ function problemOf(a) {
   if (stopped()) return 'stopped';
   if (!licensed()) return 'license';
   if (!admin(a.owner_user_id)) return 'owner';
-  return peerProblem(peer(a.peer_id), a.owner_user_id);
+  const p = peer(a.peer_id);
+  const why = peerProblem(p, a.owner_user_id);
+  if (why) return why;
+  if (personBasis(a.owner_user_id) !== a.person_basis) return 'identity';
+  return computerBasis(p) === a.computer_basis ? null : 'moved';
 }
 
 /** The areas of an access as they count. */
@@ -86,8 +101,12 @@ function plan(id, body, userId) {
 const purposeOf = (p) => `mcp:access:${store.sha(store.canonical({ id: p.id, peerId: p.peerId, account: p.account, enabled: p.enabled, areas: p.areas, was: p.was }))}`;
 
 function save(p, userId, now = Date.now()) {
-  if (p.id !== null) { if (!store.setAccess(p.id, p)) throw new McpError('not_found'); return p.id; }
-  try { return store.addAccess({ ...p, ownerId: userId }, now); } catch (e) { if (/UNIQUE/.test(e.message)) throw new McpError('exists'); throw e; }
+  if (p.id !== null) {
+    if (!store.setAccess(p.id, p)) throw new McpError('not_found');
+    if (p.asks) store.setBasis(p.id, personBasis(userId), computerBasis(peer(p.peerId)));
+    return p.id;
+  }
+  try { return store.addAccess({ ...p, ownerId: userId, personBasis: personBasis(userId), computerBasis: computerBasis(peer(p.peerId)) }, now); } catch (e) { if (/UNIQUE/.test(e.message)) throw new McpError('exists'); throw e; }
 }
 
 function view(a, userId) {

@@ -12,7 +12,7 @@ const ASK_ONLY = Object.freeze(['ask', 'off']);
 const AREAS = Object.freeze({
   read: [MODES, 'alone'],
   vpn_own: [MODES, 'alone'],
-  outward: [MODES, 'ask'],
+  outward: [ASK_ONLY, 'ask'], // what everybody can reach is confirmed; without a question only in full access
   devices: [MODES, 'ask'],
   home: [MODES, 'ask'],
   plugins: [MODES, 'ask'],
@@ -52,7 +52,8 @@ function readAreas(json) {
 const looser = (before, after) => Object.keys(AREAS).some((a) => RANK[after[a]] < RANK[before[a]]);
 
 /**
- * One call. fn: { effect, area?, always?, locked? } — null for a function nobody has classified.
+ * One call. fn: { effect, area?, always?, locked? } — null for a function nobody has classified. A changing function is
+ * always asked until its entry says `always: false` (and why).
  * areas: of the access. full: full access is on.
  */
 function stageOf(fn, areas, full = false) {
@@ -62,7 +63,8 @@ function stageOf(fn, areas, full = false) {
   const area = AREA_OF[effect] || (fn && Object.hasOwn(AREAS, fn.area) && !['read', 'vpn_own'].includes(fn.area) ? fn.area : null);
   const mode = area ? areas[area] : 'ask';
   if (mode !== 'alone' && mode !== 'ask') return 'refuse';
-  if (NEVER_ALONE.includes(effect) || !area || fn.always || !AREAS[area][0].includes('alone')) return 'ask';
+  if (NEVER_ALONE.includes(effect) || !area || ['people', 'personal'].includes(area)) return 'ask';
+  if (effect === 'read' ? fn.always : fn.always !== false) return 'ask';
   if (full) return 'alone';
   // hard to undo: asked, also in an area that is set to 'alone'
   return mode === 'alone' && effect !== 'hard' ? 'alone' : 'ask';
@@ -75,4 +77,7 @@ function stageOfAll(fns, areas, full = false) {
   return all.includes('ask') ? 'ask' : 'alone';
 }
 
-module.exports = { AREAS, MODES, EFFECTS, NEVER_ALONE, defaults, mergeAreas, readAreas, looser, stageOf, stageOfAll };
+/** How much a step weighs on the page of a confirmation. */
+const severity = (effect) => ['read', 'vpn_own', 'change', 'hard', 'outward', 'personal', 'identity', 'unknown'].indexOf(effect);
+
+module.exports = { severity, AREAS, MODES, EFFECTS, NEVER_ALONE, defaults, mergeAreas, readAreas, looser, stageOf, stageOfAll };

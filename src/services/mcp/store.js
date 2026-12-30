@@ -31,12 +31,14 @@ const accesses = () => db().prepare('SELECT * FROM mcp_accesses WHERE revoked_at
 const accessFor = (peerId, account) => db().prepare('SELECT * FROM mcp_accesses WHERE peer_id = ? AND account = ? AND revoked_at IS NULL').get(peerId, account) || null;
 
 function addAccess(a, now) {
-  return Number(db().prepare('INSERT INTO mcp_accesses (owner_user_id, peer_id, account, enabled, areas, created_at) VALUES (?, ?, ?, 1, ?, ?)')
-    .run(a.ownerId, a.peerId, a.account, JSON.stringify(a.areas), now).lastInsertRowid);
+  return Number(db().prepare('INSERT INTO mcp_accesses (owner_user_id, peer_id, person_basis, computer_basis, account, enabled, areas, created_at) VALUES (?, ?, ?, ?, ?, 1, ?, ?)')
+    .run(a.ownerId, a.peerId, a.personBasis, a.computerBasis, a.account, JSON.stringify(a.areas), now).lastInsertRowid);
 }
 function setAccess(id, { enabled, areas }) {
   return db().prepare('UPDATE mcp_accesses SET enabled = ?, areas = ? WHERE id = ? AND revoked_at IS NULL').run(enabled ? 1 : 0, JSON.stringify(areas), id).changes === 1;
 }
+/** Confirmed anew: what the access stands on from now on. */
+const setBasis = (id, person, computer) => db().prepare('UPDATE mcp_accesses SET person_basis = ?, computer_basis = ? WHERE id = ?').run(person, computer, id);
 const revoke = (id, now) => db().prepare('UPDATE mcp_accesses SET enabled = 0, revoked_at = ? WHERE id = ? AND revoked_at IS NULL').run(now, id).changes === 1;
 
 // ─── Requests ───
@@ -47,7 +49,7 @@ const revoke = (id, now) => db().prepare('UPDATE mcp_accesses SET enabled = 0, r
  */
 function digestOf(r, steps) {
   return sha(canonical({
-    v: 1, id: r.id, access: r.access_id, owner: r.owner_user_id, catalog: r.catalog_version, expires: r.expires_at, reason: r.reason,
+    v: 1, id: r.id, stage: r.stage, access: r.access_id, owner: r.owner_user_id, catalog: r.catalog_version, expires: r.expires_at, reason: r.reason,
     steps: steps.map((s) => ({ n: s.n, function: s.function, effect: s.effect, params: s.params, before: s.before, texts: s.texts })),
   }));
 }
@@ -62,12 +64,12 @@ function addRequest(r, steps, now) {
   const id = `req_${crypto.randomBytes(12).toString('hex')}`;
   const content = contentOf(steps);
   const rows = steps.map((s, i) => { const row = rowOf(s); return { ...row, n: i + 1, params: s.secret ? encrypt(row.params) : row.params, secret: s.secret ? 1 : 0 }; });
-  const head = { id, access_id: r.access.id, owner_user_id: r.access.owner_user_id, catalog_version: r.catalogVersion, expires_at: r.expiresAt, reason: r.reason };
+  const head = { id, access_id: r.access.id, owner_user_id: r.access.owner_user_id, catalog_version: r.catalogVersion, expires_at: r.expiresAt, reason: r.reason, stage: r.stage };
   db().transaction(() => {
     db().prepare(`INSERT INTO mcp_requests (id, access_id, owner_user_id, state, stage, digest, content, catalog_version, reason, request_key, created_at, expires_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, head.access_id, head.owner_user_id, r.state, r.stage, digestOf(head, rows), content, head.catalog_version, head.reason, r.requestKey, now, head.expires_at);
-    const ins = db().prepare('INSERT INTO mcp_request_steps (request_id, n, function, effect, params, secret, before, texts) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
-    for (const s of rows) ins.run(id, s.n, s.function, s.effect, s.params, s.secret, s.before, s.texts);
+    const ins = db().prepare('INSERT INTO mcp_request_steps (request_id, n, function, target, effect, params, secret, before, texts) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
+    for (const s of rows) ins.run(id, s.n, s.function, s.target, s.effect, s.params, s.secret, s.before, s.texts);
   })();
   return request(id);
 }
@@ -97,8 +99,10 @@ const setResult = (id, n, result) => db().prepare('UPDATE mcp_request_steps SET 
 const inState = (...states) => db().prepare(`SELECT * FROM mcp_requests WHERE state IN (${states.map(() => '?').join(', ')}) ORDER BY created_at, rowid`).all(...states);
 const liveOf = (accessId) => inState(...LIVE).filter((r) => r.access_id === accessId);
 const byKey = (accessId, key) => db().prepare('SELECT * FROM mcp_requests WHERE access_id = ? AND request_key = ?').get(accessId, key) || null;
-const rejections = (accessId, content, since) => db().prepare("SELECT COUNT(*) AS n FROM mcp_requests WHERE access_id = ? AND content = ? AND state = 'rejected' AND decided_at >= ?").get(accessId, content, since).n;
-const waitedSince = (accessId, since) => db().prepare("SELECT COUNT(*) AS n FROM mcp_requests WHERE access_id = ? AND stage = 'ask' AND created_at >= ?").get(accessId, since).n;
+/** Said no since `since`: to everything, or to one function at one target, whatever else was different. */
+const rejections = (accessId, since) => db().prepare("SELECT COUNT(*) AS n FROM mcp_requests WHERE access_id = ? AND state = 'rejected' AND decided_at >= ?").get(accessId, since).n;
+const rejectedAt = (accessId, fn, target, since) => db().prepare(`SELECT COUNT(DISTINCT r.id) AS n FROM mcp_requests r JOIN mcp_request_steps s ON s.request_id = r.id
+  WHERE r.access_id = ? AND r.state = 'rejected' AND r.decided_at >= ? AND s.function = ? AND s.target = ?`).get(accessId, since, fn, target).n;
 function list({ accessId = null, open = null, limit = 50 } = {}) {
   const where = [];
   const args = [];
@@ -108,4 +112,4 @@ function list({ accessId = null, open = null, limit = 50 } = {}) {
 }
 const prune = (now) => db().prepare("DELETE FROM mcp_requests WHERE state NOT IN ('open', 'approved', 'running') AND created_at < ?").run(now - KEEP_MS).changes;
 
-module.exports = { LIVE, canonical, same, sha, parse, access, accesses, accessFor, addAccess, setAccess, revoke, contentOf, addRequest, isRequestId, request, steps, intact, paramsOf, move, moveStep, skipRest, setResult, inState, liveOf, byKey, rejections, waitedSince, list, prune };
+module.exports = { LIVE, canonical, same, sha, parse, access, accesses, accessFor, addAccess, setAccess, setBasis, revoke, contentOf, addRequest, isRequestId, request, steps, intact, paramsOf, move, moveStep, skipRest, setResult, inState, liveOf, byKey, rejections, rejectedAt, list, prune };

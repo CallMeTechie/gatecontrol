@@ -8,7 +8,6 @@ const activity = require('../activity');
 const logger = require('../../utils/logger');
 
 const REJECT = 'mcp_request_reject';
-const PER_HOUR = 20;
 const keyOf = (id) => `mcp-request:${id}`;
 
 /** Whatever goes wrong here never touches the request. */
@@ -32,6 +31,13 @@ function ended(r) {
   if (type) log(type, text, { requestId: r.id, accessId: r.access_id, userId: r.owner_user_id, state: r.state, code: r.code }, { source: 'claude', severity });
 }
 
+/** Is there a notice on the phones about an open request of this access? */
+function isWaiting(accessId) {
+  try {
+    return getDb().prepare("SELECT 1 FROM notifications n JOIN mcp_requests r ON n.collapse_key = 'mcp-request:' || r.id WHERE r.access_id = ? AND r.state = 'open' AND n.source = 'system' AND n.event_type = 'mcp_request_waiting' AND n.revoked_at IS NULL LIMIT 1").get(accessId) !== undefined;
+  } catch { return false; }
+}
+
 /** Decided or over: the question disappears from every phone. */
 function withdraw(id) {
   try {
@@ -47,4 +53,4 @@ function requestOfNotice(notificationId) {
   return require('./store').isRequestId(id) ? id : null;
 }
 
-module.exports = { REJECT, PER_HOUR, keyOf, log, waiting, ended, withdraw, requestOfNotice };
+module.exports = { REJECT, keyOf, log, waiting, ended, withdraw, isWaiting, requestOfNotice };

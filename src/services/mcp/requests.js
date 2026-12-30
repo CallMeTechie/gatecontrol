@@ -22,7 +22,10 @@ const logger = require('../../utils/logger');
 const VALID_MS = 15 * 60000;
 const MAX_STEPS = 10;
 const MAX_OPEN = 5;
-const REJECT_MAX = 3;
+const REJECT_SAME = 3; // of one function at one target, in an hour
+const REJECT_ALL = 5;  // of anything
+// never beside something else in one request: they must not hide
+const APART = Object.freeze(['identity', 'outward']);
 const HOUR = 3600000;
 const REASON_MAX = 200;
 const KEY_RE = /^[A-Za-z0-9_-]{8,64}$/;
@@ -44,7 +47,8 @@ async function prepared(access, step, requestId = null) {
   if (!fn) throw new McpError('unknown_function', { function: String(step.function).slice(0, 100) });
   if (fn.locked) throw new McpError('refused', { function: fn.id });
   const r = await fn.prepare(step.params, { access, userId: access.owner_user_id, requestId });
-  return { fn: { ...fn, effect: r.effect || fn.effect }, function: fn.id, effect: r.effect || fn.effect, params: r.params, before: r.before, texts: r.texts, secret: fn.secret === true };
+  if (typeof r.target !== 'string' || !r.target) throw new Error(`function ${fn.id} names no target`);
+  return { fn: { ...fn, effect: r.effect || fn.effect }, function: fn.id, target: r.target, effect: r.effect || fn.effect, params: r.params, before: r.before, texts: r.texts, secret: fn.secret === true };
 }
 
 /** Works the access, and does nothing more urgent forbid it? */
@@ -59,6 +63,7 @@ function need(access) {
  */
 async function propose(accessId, body, now = Date.now()) {
   const b = body && typeof body === 'object' ? body : {};
+  switchOff();
   need(store.access(accessId));
   if (typeof b.request_key !== 'string' || !KEY_RE.test(b.request_key)) throw new McpError('invalid', { field: 'request_key' });
   if (!Array.isArray(b.steps) || !b.steps.length || b.steps.length > MAX_STEPS) throw new McpError('invalid', { field: 'steps' });
@@ -79,15 +84,23 @@ async function propose(accessId, body, now = Date.now()) {
   if (twin) return twin;
   const may = stage.stageOfAll(steps.map((s) => s.fn), accesses.areasOf(access));
   if (may === 'refuse') throw new McpError('refused');
+  if (steps.some((s) => APART.includes(s.effect) && steps.some((x) => x.effect !== s.effect))) throw new McpError('apart');
   if (may === 'ask') {
     if (live.filter((r) => r.state === 'open').length >= MAX_OPEN) throw new McpError('too_many', { max: MAX_OPEN });
-    if (store.rejections(accessId, content, now - HOUR) >= REJECT_MAX) throw new McpError('paused');
+    if (store.rejections(accessId, now - HOUR) >= REJECT_ALL || steps.some((s) => store.rejectedAt(accessId, s.function, s.target, now - HOUR) >= REJECT_SAME)) throw new McpError('paused');
   }
-  const quiet = store.waitedSince(accessId, now - HOUR) >= notices.PER_HOUR;
   const r = store.addRequest({ access, stage: may, state: may === 'alone' ? 'approved' : 'open', reason, requestKey: b.request_key, catalogVersion: functions.VERSION, expiresAt: now + VALID_MS }, steps, now);
-  if (may === 'alone') { store.move(r.id, 'approved', 'approved', { via: 'rule', decided_at: now }); schedule(r.id); } else if (!quiet) notices.waiting(r, steps.length);
+  if (may === 'alone') { store.move(r.id, 'approved', 'approved', { via: 'rule', decided_at: now }); schedule(r.id); } else tell(accessId);
   return store.request(r.id);
 }
+
+/** One notice at a time per access: the next one goes out when the first is decided. */
+function tell(accessId) {
+  if (notices.isWaiting(accessId)) return;
+  const next = store.inState('open').find((r) => r.access_id === accessId);
+  if (next) notices.waiting(next, store.steps(next.id).length);
+}
+function settled(r) { notices.withdraw(r.id); tell(r.access_id); }
 
 // ─── Deciding ───
 
@@ -137,7 +150,7 @@ async function approve(id, body, who) {
   const r = checkApprove(id, body.digest, who);
   const person = accesses.admin(who.userId);
   if (!store.move(id, 'open', 'approved', { decided_at: Date.now(), decided_by: person.id, decided_name: person.name, method, via: 'portal' })) throw closed(row(id));
-  notices.withdraw(id);
+  settled(r);
   notices.log('mcp_request_approved', `Request of Claude Code approved by ${person.username}`, { requestId: id, accessId: r.access_id, userId: person.id, method, digest: r.digest, functions: store.steps(id).map((s) => s.function) }, { ip: who.ip });
   schedule(id);
 }
@@ -151,7 +164,7 @@ function reject(id, who, via = 'portal') {
   const now = Date.now();
   if (!store.move(id, 'open', 'rejected', { decided_at: now, decided_by: person.id, decided_name: person.name, via, ended_at: now })) throw closed(row(id));
   store.skipRest(id);
-  notices.withdraw(id);
+  settled(r);
   notices.log('mcp_request_rejected', `Request of Claude Code rejected by ${person.username}`, { requestId: id, accessId: r.access_id, userId: person.id, via }, { ip: who.ip });
 }
 
@@ -186,7 +199,9 @@ async function run(id) {
     }
     // asked again with the settings of this moment: an area switched off since then counts
     const may = stage.stageOf(now.fn, accesses.areasOf(store.access(r.access_id)));
-    if (accesses.problemOf(store.access(r.access_id)) || may === 'refuse' || (may === 'ask' && r.via !== 'portal')) return end(id, 'canceled', 'refused');
+    if (accesses.problemOf(store.access(r.access_id)) || may === 'refuse') return end(id, 'canceled', 'refused');
+    // stricter than it was let through with: nobody agreed to that
+    if (may === 'ask' && r.stage === 'alone') return end(id, 'changed', 'stricter');
     if (now.effect !== s.effect || store.canonical(now.before) !== s.before || !store.same(now.params, params)) return end(id, 'changed', 'changed');
     if (!store.moveStep(id, s.n, 'waiting', 'running')) return end(id, 'needs_attention', 'state');
     try {
@@ -211,9 +226,21 @@ async function stillBefore(s, access) {
 
 // ─── Time, stop, restart ───
 
+/** An access that lost what it stands on goes off for good, not only until it fits again by chance. */
+function switchOff() {
+  for (const a of store.accesses()) {
+    const why = a.enabled === 1 ? accesses.problemOf(a) : null;
+    if (why !== 'identity' && why !== 'moved') continue;
+    store.setAccess(a.id, { enabled: false, areas: accesses.areasOf(a) });
+    cancel(why, a.id);
+    notices.log('mcp_access_changed', `Access for Claude Code switched off: ${why === 'moved' ? 'its computer has another address or person' : 'the sign-in of its person changed'}`, { accessId: a.id, userId: a.owner_user_id, enabled: false, reason: why }, { source: 'system', severity: 'warning' });
+  }
+}
+
 function tidy(now = Date.now()) {
+  switchOff();
   for (const r of store.inState('open')) {
-    if (over(r, now) && store.move(r.id, 'open', 'expired', { ended_at: now })) { store.skipRest(r.id); notices.withdraw(r.id); }
+    if (over(r, now) && store.move(r.id, 'open', 'expired', { ended_at: now })) { store.skipRest(r.id); settled(r); }
   }
 }
 
@@ -229,6 +256,8 @@ function cancel(code, accessId = null) {
 
 /** After a start of the server: a step that was running is looked at, never run again. Approved, not begun: over. */
 async function settle() {
+  // laid out by another version: its sentences may read differently now
+  for (const r of store.inState('open')) if (r.catalog_version !== functions.VERSION && store.move(r.id, 'open', 'canceled', { code: 'updated', ended_at: Date.now() })) { store.skipRest(r.id); settled(r); }
   for (const r of store.inState('approved')) if (store.move(r.id, 'approved', 'canceled', { code: 'restart', ended_at: Date.now() })) store.skipRest(r.id);
   for (const r of store.inState('running')) {
     const s = store.steps(r.id).find((x) => x.state === 'running');

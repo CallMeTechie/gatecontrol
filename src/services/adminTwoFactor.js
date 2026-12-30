@@ -185,7 +185,6 @@ function resetByAdmin(userId, adminUserId, ip) {
     details: { byUserId: adminUserId },
   });
   if (adminUserId !== userId) require('./reauth').clearRemoval(userId);
-  require('./mcp').identityChanged(userId, adminUserId);
   logger.info({ userId, adminUserId }, 'Admin 2FA reset by administrator');
 }
 

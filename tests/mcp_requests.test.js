@@ -107,27 +107,44 @@ describe('an access', () => {
     license._overrideForTest({ api_tokens: true });
   });
 
-  it('goes off when somebody else changes how its person signs in', async () => {
+  it('goes off for good when the sign-in of its person or the place of its computer changes, whoever did it', async () => {
     const users = require('../src/services/users');
-    const on = () => w.store.access(access.id).enabled === 1;
-    const again = () => w.db.prepare('UPDATE mcp_accesses SET enabled = 1 WHERE id = ?').run(access.id);
-    await users.setPassword(kim.id, 'NewPass1234!x', { actorId: kim.id });
-    assert.ok(on(), 'her own change');
-    await users.setPassword(kim.id, 'NewPass1234!y', { actorId: alex.id });
-    assert.ok(!on(), 'password'); again();
-    await users.update(kim.id, { email: 'neu@example.com' }, { actorId: alex.id });
-    assert.ok(!on(), 'e-mail address'); again();
-    await users.update(kim.id, { email: 'neu@example.com', displayName: 'Kim' }, { actorId: alex.id });
-    assert.ok(on(), 'the same address again');
-    require('../src/services/adminTwoFactor').resetByAdmin(kim.id, alex.id, null);
-    assert.ok(!on(), '2FA'); again();
-    await require('../src/utils/actor').run({ kind: 'claude', accessId: access.id, requestId: 'x', step: 1, approvedBy: 'Kim' }, () => users.setPassword(kim.id, 'NewPass1234!z', { actorId: kim.id }));
-    assert.ok(!on(), 'Claude itself, in her name'); again();
-    const other = await w.person('dritte');
-    const key = w.db.prepare('SELECT id FROM admin_passkeys WHERE user_id = ?').get(other.id).id;
-    const theirs = await w.access(other, w.peer('drei', '10.8.0.43'));
-    require('../src/services/adminPasskeys').remove(other.id, key, null, { byAdmin: true });
-    assert.equal(w.store.access(theirs.id).enabled, 0, 'passkey');
+    const { getDb } = require('../src/db/connection');
+    const lena = await w.person('lena');
+    const box = w.peer('kiste', '10.8.0.44');
+    const mine = await w.access(lena, box, 'lena');
+    const at = `${B}/accesses/${mine.id}`;
+    const state = () => { w.requests.tidy(); return w.store.access(mine.id).enabled; };
+    const again = async () => { assert.equal((await lena.confirmed('put', at, `${at}/confirm`, { enabled: true })).status, 200); assert.equal(state(), 1); };
+    const key = () => getDb().prepare('SELECT MAX(id) AS id FROM admin_passkeys WHERE user_id = ?').get(lena.id).id;
+    assert.equal(state(), 1);
+    await users.update(lena.id, { displayName: 'Lena' }, { actorId: alex.id });
+    assert.equal(state(), 1, 'her name is no sign-in');
+    for (const [what, change] of [
+      ['password by another', () => users.setPassword(lena.id, 'NewPass1234!x', { actorId: alex.id })],
+      ['password by herself', () => users.setPassword(lena.id, 'NewPass1234!y', { actorId: lena.id })],
+      ['e-mail address', () => users.update(lena.id, { email: 'neu@example.com' }, { actorId: lena.id })],
+      ['a new passkey', () => getDb().prepare("INSERT INTO admin_passkeys (user_id, credential_id, public_key, name, created_at) SELECT user_id, 'neu', public_key, 'Neu', datetime('now') FROM admin_passkeys WHERE id = ?").run(key())],
+      ['a passkey less', () => getDb().prepare("DELETE FROM admin_passkeys WHERE credential_id = 'neu'").run()],
+      ['2FA', () => getDb().prepare("UPDATE users SET totp_enabled = 1, totp_confirmed_at = datetime('now') WHERE id = ?").run(lena.id)],
+      ['address in the VPN', () => getDb().prepare("UPDATE peers SET allowed_ips = '10.8.0.45/32' WHERE id = ?").run(box)],
+      ['owner of the computer', () => getDb().prepare('UPDATE peers SET user_id = ? WHERE id = ?').run(lena.id, box)],
+    ]) {
+      const r = await w.propose(mine, [['set', 'a', 2]]);
+      assert.equal(r.state, 'open', what);
+      await change();
+      await assert.rejects(w.propose(mine, [['vpn', 'a', 2]]), { code: 'no_access' }, what);
+      assert.equal(w.store.access(mine.id).enabled, 0, what);
+      assert.equal(w.store.request(r.id).state, 'canceled', what);
+      w.reset();
+      await again();
+    }
+    // back as it was is not on again
+    getDb().prepare("UPDATE peers SET allowed_ips = '10.8.0.46/32' WHERE id = ?").run(box);
+    assert.equal(state(), 0);
+    getDb().prepare("UPDATE peers SET allowed_ips = '10.8.0.45/32' WHERE id = ?").run(box);
+    assert.equal(state(), 0);
+    w.mcp.removeAccess(mine.id, { userId: alex.id });
   });
 });
 
@@ -140,12 +157,12 @@ describe('a request', () => {
   });
 
   it('waits for the person, tells only them, and then runs exactly once', async () => {
-    const r = await w.propose(access, [['open', 'a', 2], ['set', 'b', 3]], { reason: 'Für den\u202e Kunden\n<b>' });
+    const r = await w.propose(access, [['set', 'a', 2], ['fixed', 'b', 3]], { reason: 'Für den\u202e Kunden\n<b>' });
     assert.deepEqual([r.state, r.reason, w.done.length], ['open', 'Für den Kunden <b>', 0]);
     const seen = (await kim.get(`${B}/requests/${r.id}`).expect(200)).body.request;
     assert.deepEqual([seen.can.approve, seen.steps.length], [true, 2]);
     assert.equal((await w.approve(kim, seen)).status, 202);
-    assert.deepEqual([(await w.rest(r.id)).state, w.done], ['done', [['open', 'a', 2], ['set', 'b', 3]]]);
+    assert.deepEqual([(await w.rest(r.id)).state, w.done], ['done', [['set', 'a', 2], ['fixed', 'b', 3]]]);
     assert.deepEqual(code(await kim.post(`${B}/requests/${r.id}/confirm`, { digest: r.digest })), [409, 'closed']);
   });
 
@@ -172,14 +189,18 @@ describe('a request', () => {
   });
 
   it('a factor set up a moment ago does not count, and the password never steps in for one that is gone', async () => {
-    const r = await w.propose(access, [['set', 'a', 2]]);
-    const at = `${B}/requests/${r.id}`;
-    const c = (await kim.post(`${at}/confirm`, { digest: r.digest }).expect(200)).body;
-    w.db.prepare("UPDATE admin_passkeys SET created_at = datetime('now') WHERE user_id = ?").run(kim.id);
+    const reauth = require('../src/services/reauth');
+    const was = w.db.prepare('SELECT id, created_at FROM admin_passkeys WHERE user_id = ?').get(kim.id);
+    const t = await reauth.begin(kim.id, 'x', { factor: true });
+    assert.equal(t.methods.passkey, true);
+    w.db.prepare("UPDATE admin_passkeys SET created_at = datetime('now') WHERE id = ?").run(was.id);
     try {
-      assert.deepEqual(code(await kim.post(`${at}/approve`, { digest: r.digest, confirmation: { password: PASSWORD, passkey: kim.key.get(c.passkeyOptions) } })), [409, 'confirm_unavailable']);
-      assert.deepEqual(code(await kim.post(`${at}/confirm`, { digest: r.digest })), [409, 'confirm_unavailable']);
-    } finally { w.db.prepare("UPDATE admin_passkeys SET created_at = datetime('now', '-2 days') WHERE user_id = ?").run(kim.id); }
+      assert.equal(reauth.methodsFor(kim.id).password, true, 'elsewhere the password would do now');
+      const r = await reauth.finish(t.id, kim.id, 'x', { password: PASSWORD, passkey: kim.key.get(t.passkeyOptions) });
+      assert.deepEqual([r.method, r.reason], [undefined, 'no_method']);
+      const n = await reauth.begin(kim.id, 'x', { factor: true });
+      assert.deepEqual([n.methods.none, n.methods.password], [true, false]);
+    } finally { w.db.prepare('UPDATE admin_passkeys SET created_at = ? WHERE id = ?').run(was.created_at, was.id); }
   });
 
   it('two at once: one wins, it runs once', async () => {
@@ -219,9 +240,31 @@ describe('a request', () => {
   });
 
   it('one question makes the whole request wait', async () => {
-    const r = await w.propose(access, [['vpn', 'a', 2], ['people', 'b', 2]]);
+    const r = await w.propose(access, [['vpn', 'a', 2], ['fixed', 'b', 2]]);
     await w.rest(r.id);
     assert.deepEqual([r.state, w.done.length], ['open', 0]);
+  });
+
+  it('what is about people or everybody never hides beside something else', async () => {
+    for (const id of ['people', 'open']) {
+      await assert.rejects(w.propose(access, [['vpn', 'a', 2], [id, 'b', 2]]), { code: 'apart' });
+      assert.equal((await w.propose(access, [[id, 'a', 2], [id, 'b', 2]])).state, 'open');
+    }
+    const r = await w.propose(access, [['vpn', 'a', 5], ['set', 'b', 5]]);
+    assert.deepEqual(w.mcp.get(r.id, { userId: kim.id }).first, [2, 1]);
+  });
+
+  it('let through alone and stricter since: it does not run', async () => {
+    w.db.prepare("UPDATE mcp_accesses SET areas = json_set(areas, '$.devices', 'alone') WHERE id = ?").run(access.id);
+    let open;
+    const gate = new Promise((ok) => { open = ok; });
+    w.hooks.apply = () => gate;
+    const first = await w.propose(access, [['vpn', 'b', 9]]);
+    const r = await w.propose(access, [['set', 'a', 2]]);
+    assert.equal(r.stage, 'alone');
+    w.db.prepare("UPDATE mcp_accesses SET areas = json_set(areas, '$.devices', 'ask') WHERE id = ?").run(access.id);
+    open();
+    assert.deepEqual([(await w.rest(first.id)).state, (await w.rest(r.id)).state, w.store.request(r.id).code, w.place.a], ['done', 'changed', 'stricter', 1]);
   });
 
   it('an area made stricter after the confirmation still counts', async () => {
@@ -284,7 +327,27 @@ describe('the same again, too much, too late', () => {
     w.reset();
     for (let i = 0; i < 3; i++) await alex.post(`${B}/requests/${(await w.propose(access, [['set', 'a', 2]])).id}/reject`).expect(200);
     await assert.rejects(w.propose(access, [['set', 'a', 2]]), { code: 'paused' });
-    await w.propose(access, [['set', 'a', 3]]);
+    // another content does not help, another target does
+    await assert.rejects(w.propose(access, [['set', 'a', 3]]), { code: 'paused' });
+    for (let i = 0; i < 2; i++) await alex.post(`${B}/requests/${(await w.propose(access, [['set', 'b', 20 + i]])).id}/reject`).expect(200);
+    await assert.rejects(w.propose(access, [['fixed', 'b', 4]]), { code: 'paused' }, 'five in all');
+    await w.propose(access, [['vpn', 'b', 4]]);
+  });
+
+  it('one notice at a time: the next when the first is decided', async () => {
+    const waiting = () => w.db.prepare("SELECT collapse_key FROM notifications WHERE event_type = 'mcp_request_waiting' AND revoked_at IS NULL").all().map((n) => n.collapse_key);
+    w.db.prepare('DELETE FROM notifications').run();
+    const [x, y] = [await w.propose(access, [['set', 'a', 2]]), await w.propose(access, [['set', 'b', 2]])];
+    assert.deepEqual(waiting(), [`mcp-request:${x.id}`]);
+    await alex.post(`${B}/requests/${x.id}/reject`).expect(200);
+    assert.deepEqual(waiting(), [`mcp-request:${y.id}`]);
+  });
+
+  it('is laid out anew after an update of the server', async () => {
+    const r = await w.propose(access, [['set', 'a', 2]]);
+    w.db.prepare("UPDATE mcp_requests SET catalog_version = '0.0.1/0' WHERE id = ?").run(r.id);
+    await w.requests.settle();
+    assert.deepEqual([w.store.request(r.id).state, w.store.request(r.id).code], ['canceled', 'updated']);
   });
 
   it('is over after 15 minutes', async () => {
