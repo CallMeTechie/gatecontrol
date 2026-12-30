@@ -32,6 +32,8 @@ const UPLOADS_MAX = 50; // begun and not finished
 const UPLOAD_IDLE_MS = 30 * 60 * 1000; // begun and left: makes room for others
 const ITEMS_MAX = 1000; // in one request
 const DOWNLOAD_MS = 60000;
+const REQUEST_MS = 10000; // then a request over many entries takes no new one
+const TOGETHER = 16; // entries of such a request at a time: over a slow line each needs many answers
 const AT_ONCE = 4; // requests of one area that run at a time; more wait
 const WAITING_MAX = 20;
 const running = new Map(); // person → transfers under way
@@ -319,17 +321,32 @@ class Workspace {
     return { id: paths.idOf(paths.split(to).name) };
   }
 
-  /** One request over several entries: what goes wrong with one does not stop the others. */
-  async _each(s, ids, fn, read = paths.nameOfId) {
+  /**
+   * One request over several entries: what goes wrong with one does not stop the others → { done, failed, rest?, error? }
+   * rest: not begun, the request has run long enough (a proxy does not wait for ever) — the page sends them again.
+   * error: the connection or the access ended on the way; what was done until then is in the answer.
+   */
+  async _each(s, ids, fn, { read = paths.nameOfId, together = 1 } = {}) {
     if (!Array.isArray(ids) || !ids.length || ids.length > ITEMS_MAX) throw new SftpError('invalid');
-    const out = { done: [], failed: [] };
-    for (const id of ids) {
-      try { await fn(read(id)); out.done.push(id); } catch (e) {
-        if (s.closed || this.ended || !(e instanceof SftpError)) throw e;
-        out.failed.push({ id, code: e.code });
+    const until = performance.now() + REQUEST_MS;
+    const state = new Map(); // id → null (done) | code
+    let i = 0;
+    let over = null;
+    const work = async () => {
+      while (i < ids.length && !over && (i < together || performance.now() < until)) {
+        const id = ids[i++];
+        try { await fn(read(id)); state.set(id, null); } catch (e) {
+          if (s.closed || this.ended || !(e instanceof SftpError)) { over = over || e; return; }
+          state.set(id, e.code);
+        }
       }
-    }
-    return out;
+    };
+    await Promise.all(Array.from({ length: Math.min(together, ids.length) }, work));
+    const known = ids.filter((id) => state.has(id));
+    if (over && !known.length) throw over;
+    const out = { done: known.filter((id) => state.get(id) === null), failed: known.filter((id) => state.get(id) !== null).map((id) => ({ id, code: state.get(id) })) };
+    if (over) return { ...out, error: over instanceof SftpError ? over.code : 'failure' };
+    return i < ids.length ? { ...out, rest: ids.slice(i) } : out;
   }
 
   /**
@@ -347,7 +364,7 @@ class Workspace {
       const what = { path: show(p), ...(a.type === 'file' ? { size: a.size } : { type: a.type }) };
       if (!forever) { await this._change(s, 'trash', what, () => this.trash.put(p, { system })); return; }
       await this._change(s, 'delete', what, (d) => this.trash.deleteForever(p, { system, onGone: () => { d.count = (d.count || 0) + 1; } }));
-    });
+    }, { together: TOGETHER });
   }
 
   // ─── the bin of the file system a folder is on ───
@@ -379,8 +396,8 @@ class Workspace {
         return { count: removed, failed };
       });
     }
-    if (what === 'restore') return this._each(s, ids, (i) => this._change(s, 'restore', { path: this._inBin(bin, i) }, async (d) => { d.path = show(await this.trash.restore(bin, i)); }), String);
-    if (what === 'remove') return this._each(s, ids, (i) => this._change(s, 'trash_remove', { path: this._inBin(bin, i) }, (d) => this.trash.remove(bin, i, () => { d.count = (d.count || 0) + 1; })), String);
+    if (what === 'restore') return this._each(s, ids, (i) => this._change(s, 'restore', { path: this._inBin(bin, i) }, async (d) => { d.path = show(await this.trash.restore(bin, i)); }), { read: String });
+    if (what === 'remove') return this._each(s, ids, (i) => this._change(s, 'trash_remove', { path: this._inBin(bin, i) }, (d) => this.trash.remove(bin, i, () => { d.count = (d.count || 0) + 1; })), { read: String, together: TOGETHER });
     throw new SftpError('invalid');
   }
 

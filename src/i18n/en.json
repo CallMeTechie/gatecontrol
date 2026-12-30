@@ -2366,6 +2366,8 @@
   "remote.files.del_text": "This goes to the bin on the device. You can restore it from there for 30 days.",
   "remote.files.del_forever": "Delete permanently right away",
   "remote.files.del_failed": "Not everything was deleted",
+  "remote.files.partly": "{{n}} of {{all}} done, then it stopped.",
+  "remote.files.working": "{{n}} of {{all}} done …",
   "remote.files.deleted_one": "{{n}} entry deleted permanently",
   "remote.files.deleted_other": "{{n}} entries deleted permanently",
   "remote.files.put_away_one": "{{n}} entry moved to the bin",

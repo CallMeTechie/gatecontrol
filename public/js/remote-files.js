@@ -321,13 +321,27 @@
         [names(list), el('p', { text: T('del_text') }), el('label', { class: 'rf-check' }, [box, T('del_forever')])],
         [{ text: T('delete'), cls: 'is-danger', get: function () { return box.checked ? 'forever' : 'bin'; } }]).then(function (how) { if (how) removeNow(list, how === 'forever', null); });
     }
-    /** A request over many entries, in pieces the server takes → the answers put together. */
+    /**
+     * A request over many entries, in pieces the server takes → the answers put together. A piece that does not go
+     * through ends it: `error` its code, and what the ones before did is not lost.
+     */
     function inPieces(op, a, ids) {
-      var out = { done: [], failed: [] };
-      return K.pieces(ids).reduce(function (p, some) {
-        return p.then(function () { return act(op, Object.assign({}, a, { ids: some })); }).then(function (r) { out.done = out.done.concat(r.done); out.failed = out.failed.concat(r.failed); });
-      }, Promise.resolve()).then(function () { return out; });
+      var out = { done: [], failed: [], all: ids.length, error: null };
+      function next(left) {
+        if (!left.length) return out;
+        if (left.length < out.all) { clear(tools); tools.appendChild(el('span', { class: 'rf-note', role: 'status', text: T('working', { n: (out.all - left.length).toLocaleString(o.lang), all: out.all.toLocaleString(o.lang) }) })); }
+        var some = K.pieces(left)[0];
+        return act(op, Object.assign({}, a, { ids: some })).then(function (r) {
+          out.done = out.done.concat(r.done);
+          out.failed = out.failed.concat(r.failed);
+          if (r.error) { lost(r.error); throw fault(r.error); }
+          // rest: the server did not begin with these any more
+          return next((r.rest || []).concat(left.slice(some.length)));
+        });
+      }
+      return Promise.resolve(ids).then(next).then(function () { return out; }, function (e) { out.error = e.code || 'other'; return out; });
     }
+    function partly(r) { return (r.all > 1 ? T('partly', { n: r.done.length.toLocaleString(o.lang), all: r.all.toLocaleString(o.lang) }) + ' ' : '') + say(r.error); }
     function removeNow(list, forever, confirm) {
       host.setAttribute('aria-busy', 'true');
       var byId = {};
@@ -342,8 +356,10 @@
         var rest = r.failed.filter(function (f) { return f.code !== 'system' && (!asks || f.code !== 'no_trash'); });
         return reload().then(function () {
           if (r.done.length) live.textContent = N(forever ? 'deleted' : 'put_away', r.done.length);
+          if (r.error) return tell(T('del_failed'), partly(r));
           return rest.length ? tell(T('del_failed'), rest.slice(0, 5).map(function (f) { return say(f.code, of(f).name); }).join('\n')) : null;
         }).then(function () {
+          if (r.error) noBin = system = [];
           return noBin.length ? noBinAsk(noBin, confirm) : null;
         }).then(function () { return system.length ? typeName(system[0], T('system_title', { name: system[0].name }), T('delete')).then(function (v) { return v ? removeNow([system[0]], forever, v) : null; }) : null; });
       }).catch(function (e) { return tell(T('del_failed'), say(e.code)); }).then(function () { host.removeAttribute('aria-busy'); });
@@ -364,6 +380,7 @@
         var of = items || S.items;
         return reload().then(function () {
           if (what === 'restore' && r.done.length) live.textContent = N('restored', r.done.length);
+          if (r.error) return tell(T('bin'), partly(r));
           return f.length ? tell(T('bin'), f.slice(0, 5).map(function (x) { return say(x.code, (of.filter(function (i) { return i.id === x.id; })[0] || {}).name); }).join('\n')) : null;
         });
       }).catch(function (e) { return tell(T('bin'), say(e.code)); });
