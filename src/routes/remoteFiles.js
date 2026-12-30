@@ -74,6 +74,13 @@ function within(signal, p) {
   return Promise.race([p, end]).finally(() => signal.removeEventListener('abort', off));
 }
 
+// The sudo password leaves the body before anything else looks at the request, whatever becomes of it.
+const secrets = new WeakMap(); // request → password
+function secret(req, res, next) {
+  if (req.body && typeof req.body === 'object' && 'password' in req.body) { secrets.set(req, req.body.password); delete req.body.password; }
+  next();
+}
+
 /**
  * → { act: [middleware …], part: [middleware …], download }
  * workspaceOf(req) → Workspace | null (no such ticket for this person and login: 404)
@@ -94,11 +101,10 @@ function handlers({ workspaceOf, personOf, csrf } = {}) {
     } catch (e) { refuse(res, e); }
   };
   return {
-    act: [csrf, wrap(async (w, req, res) => {
+    act: [secret, csrf, wrap(async (w, req, res) => {
       const b = req.body && typeof req.body === 'object' ? req.body : {};
-      // taken out at once, whatever becomes of the request: nobody after this finds it there
-      const { password } = b;
-      delete b.password;
+      const password = secrets.get(req);
+      secrets.delete(req);
       const op = typeof b.op === 'string' && OPS.has(b.op) ? OPS.get(b.op) : null;
       if (typeof op !== 'function') throw new SftpError('invalid');
       res.json({ ok: true, ...await w.turn(() => op(PLAIN.has(b.op) ? w : w.as(b.as), b, password)) });

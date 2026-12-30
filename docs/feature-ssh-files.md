@@ -209,6 +209,8 @@ endgültig gelöscht werden soll.
   jedes Byte da ist, bekommt sie Rechte und Namen. Ein abgerissenes Stück wird ganz wiederholt, auch auf einer neuen
   Verbindung. Reste verschwinden nach einem Tag, wenn der Ordner geöffnet wird.
   Ein laufender Upload gilt nie als Rest, auch wenn die Uhr des Geräts falsch geht.
+- Abbrechen beendet das laufende Stück, wartet auf das, was gerade geschrieben wird, und entfernt dann die Teil-Datei. Geht das nicht, sagt die
+  Antwort es. Ein Upload, der gerade fertiggestellt wird, lässt sich nicht mehr abbrechen (`busy`).
 - Als root liegt die Teil-Datei im geschlossenen Papierkorb. Neben dem Ziel könnte jemand beim Neuverbinden einen Link an ihre
   Stelle setzen, und root schriebe in eine fremde Datei. Gibt es dort keinen Papierkorb, liegt sie neben dem Ziel und der Upload
   beginnt nach einem Abbruch von vorn.
@@ -242,7 +244,7 @@ dazu hat (`sudo`), sieht den Knopf. Ist das Konto schon root, gibt es ihn nicht.
   root gemeint war, geschieht still als Konto, und umgekehrt.
 - Er endet mit „Beenden“, mit der Verbindung, mit dem Bereich und wenn die Seite neu geladen wird. Danach ist das Passwort
   neu nötig. Nicht fertige Uploads von root werden beim Beenden entfernt.
-- Das Passwort steht nur im Rumpf von `root_on`, wird dort gelöscht und nirgends behalten. Wer die Route einhängt, darf
+- Das Passwort steht nur im Rumpf von `root_on`, wird vor jeder Prüfung herausgenommen und nirgends behalten. Wer die Route einhängt, darf
   Anfragerümpfe nicht protokollieren.
 - Gezählt wird jeder Versuch, dessen Passwort gesendet wurde (`err.sent`), auch ein Abbruch danach. Nach dem ersten falschen
   warnt die Seite, dass das Gerät das Konto beim nächsten sperren kann.
@@ -250,7 +252,13 @@ dazu hat (`sudo`), sieht den Knopf. Ist das Konto schon root, gibt es ihn nicht.
   Seite (Besitzer des Ordners, root, das Konto). Der Browser schickt nur diese Wahl, nie eine Nummer. Eine ersetzte Datei
   behält Besitzer und Rechte.
 - Namen der Besitzer kommen aus `/etc/passwd` des Geräts und dienen nur der Anzeige.
-- Protokoll: `sudo_on`, `sudo_off`, `sudo_refused`, und `as: root` an jeder Aktion.
+- **Die Seite hält Rolle und Ordner am Vorgang fest** (`here()`): vom Klick oder von der Frage bis zum Ende, auch über viele Teilstücke.
+  Ohne diese Angabe lässt sich keine Anfrage bauen. Wechselt die Rolle, schließen sich offene Fragen. Während ein Vorgang läuft, wird
+  niemand Administrator und beendet es niemand.
+- Beginnt die Seite neu oder kehrt sie zum Konto zurück, während root erst entsteht, wird es verworfen und sein Kanal geschlossen.
+- Neue Unterordner bekommen bei „Besitzer des Ordners“ den Besitzer des Ordners, in dem sie wirklich entstehen.
+- Protokoll: `sudo_on`, `sudo_refused`, genau ein `sudo_off` mit `reason` (`finished`, `page`, `closed` oder der Grund, aus dem der Zugang
+  endete), und `as: root` an jeder Aktion.
 
 ## Protokoll (`workspace.js _change`)
 
@@ -268,7 +276,7 @@ Keine Zeile gibt es nur, wenn vor der ersten Änderung abgelehnt wurde (Name ver
 4. **Ende:** Abmelden, gesperrtes Konto, entzogenes Recht rufen sofort `close(grund)`.
 5. **Begrenzung:** eine Grenze für Anfragen je Adresse (`remoteFilesLimiter`) und eine für offene Bereiche.
 
-`person` und `audit` sind Pflicht, sonst entsteht kein `Workspace`.
+`person` und `audit` sind Pflicht, mit `sudo` auch `target` und `login` (Text oder Funktion), sonst entsteht kein `Workspace`.
 
 ## Tests
 

@@ -157,6 +157,105 @@ module.exports = (ctx) => {
           await m.context().close();
         }
 
+        // what was begun stays with its role and its folder, whatever the page shows by then
+        {
+          fill();
+          tries._reset();
+          app.renew({ sudo: true });
+          for (let i = 0; i < 700; i++) fs.writeFileSync(at('html', `z${i}`), 'x');
+          const r = await open();
+          const sent = []; // every changing request: [op, as, folder]
+          const hold = {}; // op → { reached, go }: its answer waits
+          const wait = (op) => { let go; let reached; hold[op] = { held: new Promise((x) => { go = x; }), at: new Promise((x) => { reached = x; }) }; Object.assign(hold[op], { go, reached }); return hold[op]; };
+          await r.route('**/do', async (q) => {
+            const b = q.request().postDataJSON();
+            if (['remove', 'rename', 'mkdir', 'bin_do'].includes(b.op)) sent.push([b.op, b.as || 'konto', Buffer.from(b.dir, 'base64url').toString().split('/').pop()]);
+            const h = hold[b.op];
+            if (!h) { await q.fallback(); return; }
+            delete hold[b.op];
+            const answer = await q.fetch();
+            h.reached();
+            await h.held;
+            await q.fulfill({ response: answer });
+          });
+          const elsewhere = () => r.evaluate(async (base) => { const { csrf } = JSON.parse(document.getElementById('rf-cfg').textContent); await fetch(base, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf }, body: JSON.stringify({ op: 'root_off' }) }); }, new URL('/x/files/do', app.url()).href);
+          const rise = async () => { await r.getByRole('button', { name: 'Als Administrator öffnen' }).click(); await type(r, PW); await strip(r).waitFor(); await r.locator('.rf-row:not(.is-head)').first().waitFor(); };
+          const alike = (want) => sent.length > 0 && sent.every((x) => x.join() === want);
+          await toDenied(r);
+          await r.getByRole('button', { name: 'Als Administrator öffnen' }).click();
+          const fill2 = await dlg(r).getByLabel('sudo-Passwort').getAttribute('autocomplete');
+          await type(r, PW);
+          await row(r, 'index.html').waitFor();
+          step('files as administrator: the browser is not asked to fill in a stored password', fill2 === 'new-password', fill2);
+
+          // a long deletion as root: „Beenden“ waits, and what is left goes on as root or not at all
+          let h = wait('remove');
+          await r.locator('.is-head input').click();
+          await r.locator('.rf-sel').getByRole('button', { name: 'Löschen' }).click();
+          await dlg(r).getByRole('button', { name: 'Löschen' }).click();
+          await h.at;
+          await strip(r).getByRole('button', { name: 'Administrator beenden' }).click();
+          const told = await dlg(r).locator('p').innerText();
+          await dlg(r).getByRole('button', { name: 'Schließen' }).click();
+          await elsewhere(); // another window ends it all the same
+          const before = fs.readdirSync(at('html')).length;
+          await r.locator('.rf-head').getByRole('button', { name: 'Neu laden' }).click(); // the page hears of it: it shows the account now
+          await r.getByText('Nicht mehr Administrator').waitFor();
+          h.go();
+          await dlg(r).getByText('dann ging es nicht weiter').waitFor();
+          await dlg(r).getByRole('button', { name: 'Schließen' }).click();
+          step('files as administrator: a deletion under way never changes sides', /Es läuft noch ein Vorgang/.test(told) && sent.length > 1 && alike('remove,root,html') && fs.readdirSync(at('html')).length === before, JSON.stringify([told, sent, before]));
+
+          // a question that is open while root ends is answered as root — and refused — or closed
+          await rise();
+          sent.length = 0;
+          fs.writeFileSync(at('html', 'robots.txt'), 'x');
+          await r.locator('.rf-head').getByRole('button', { name: 'Neu laden' }).click();
+          await row(r, 'robots.txt').getByRole('button', { name: /Mehr/ }).click();
+          await r.getByRole('menuitem', { name: 'Löschen' }).click();
+          await dlg(r).getByRole('button', { name: 'Löschen' }).waitFor();
+          await elsewhere();
+          await dlg(r).getByRole('button', { name: 'Löschen' }).click();
+          await r.getByText('Nicht mehr Administrator').waitFor();
+          await dlg(r).getByRole('button', { name: 'Schließen' }).click();
+          step('files as administrator: a question asked as root is never answered as the account', alike('remove,root,html') && fs.existsSync(at('html', 'robots.txt')), JSON.stringify(sent));
+          await rise();
+          sent.length = 0;
+          h = wait('list');
+          await r.locator('.rf-head').getByRole('button', { name: 'Neu laden' }).click();
+          await h.at;
+          await elsewhere();
+          h.go();
+          h = wait('has_bin'); // the page hears of the end while the next question is on its way
+          await row(r, 'robots.txt').getByRole('button', { name: /Mehr/ }).click();
+          await r.getByRole('menuitem', { name: 'Umbenennen' }).click();
+          await dlg(r).locator('input').waitFor();
+          await r.evaluate(() => { document.querySelector('.rf-head [aria-label="Neu laden"]').click(); });
+          await r.getByText('Nicht mehr Administrator').waitFor();
+          step('files as administrator: the end closes the questions that are open', await dlg(r).count() === 0 && sent.length === 0, JSON.stringify(sent));
+          delete hold.has_bin;
+
+          // the folder: the question comes late, the person is somewhere else by then
+          await r.getByRole('button', { name: 'Zurück zu demo' }).click();
+          await row(r, 'html').waitFor();
+          fs.mkdirSync(at('oben'));
+          for (const d of ['.', 'oben']) fs.writeFileSync(at(d, 'gleich.txt'), 'x');
+          await r.locator('.rf-head').getByRole('button', { name: 'Neu laden' }).click();
+          sent.length = 0;
+          h = wait('has_bin');
+          await row(r, 'gleich.txt').getByRole('button', { name: /Mehr/ }).click();
+          await r.getByRole('menuitem', { name: 'Löschen' }).click();
+          await h.at;
+          await row(r, 'oben').locator('.rf-open').click();
+          await r.locator('.rf-crumbs b', { hasText: 'oben' }).waitFor();
+          h.go();
+          await dlg(r).getByRole('button', { name: 'Löschen' }).click();
+          await dlg(r).waitFor({ state: 'detached' });
+          await r.waitForTimeout(400);
+          step('files as administrator: a deletion belongs to the folder it was asked in', alike('remove,konto,' + path.basename(app.home)) && !fs.existsSync(at('gleich.txt')) && fs.existsSync(at('oben', 'gleich.txt')), JSON.stringify(sent));
+          await r.context().close();
+        }
+
         tries._reset();
         app.renew();
         const l = await open();
