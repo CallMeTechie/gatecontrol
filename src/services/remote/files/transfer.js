@@ -38,6 +38,8 @@ class Upload {
     const old = await sftp.lstat(u.target).catch(orNull);
     if (old && old.type === 'dir') throw new SftpError('is_folder');
     if (old && (!replace || old.type !== 'file')) throw new SftpError('exists');
+    // not only when all of it has arrived
+    if (old) await trash.ready(u.target);
     const v = await sftp.space(folder);
     if (v && v.free - RESERVE < size) throw new SftpError('no_space');
     u.id = crypto.randomBytes(12).toString('hex');

@@ -1,0 +1,448 @@
+'use strict';
+
+// The file area behind the page (services/remote/files/workspace.js, routes/remoteFiles.js, docs/feature-ssh-files.md):
+// requests through Express, an ssh2 connection and the real sftp-server, in a folder of the test. What could harm the
+// computer itself is asked of a device that exists only in memory (helpers/fakeDevice.js).
+
+const { describe, it, before, after, beforeEach } = require('node:test');
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const http = require('node:http');
+const os = require('node:os');
+const path = require('node:path');
+const express = require('express');
+const supertest = require('supertest');
+const real = require('./helpers/sftpServer');
+const bridge = require('./helpers/sshBridge');
+const { Trash } = require('../src/services/remote/files/trash');
+const { fakeDevice } = require('./helpers/fakeDevice');
+const { Workspace, show, numbered, PART_BYTES, _running } = require('../src/services/remote/files/workspace');
+const { tmuxCwd } = require('../src/services/remote/files/cwd');
+const { handlers } = require('../src/routes/remoteFiles');
+
+const id = (s) => Buffer.from(s).toString('base64url');
+
+describe('names to show', () => {
+  it('nothing that breaks a line or turns the writing', () => {
+    assert.equal(show(Buffer.from('a\nb\u202egpj.exe\u200b')), 'a\ufffdb\ufffdgpj.exe\ufffd');
+    for (const s of ['Müller 😀 <b>', 'عربي', '👩‍💻 ❤️ 👨‍👩‍👧 👍🏽', 'a\u00a0b', '日本語']) assert.equal(show(Buffer.from(s)), s);
+    for (const c of ['\u00ad', '\u2060', '\u200c', '\u200d', '\u3164', '\u{e0041}', '\u034f', '\u180e', '\ufff9', '\u061c', '\u2028', '\ufeff', '\ufe0f', '\u0085']) assert.equal(show(Buffer.from(`a${c}b`)), 'a\ufffdb', c.codePointAt(0).toString(16));
+  });
+  it('a second one beside it', () => {
+    assert.equal(numbered('bild.jpg', 2), 'bild (2).jpg');
+    assert.equal(numbered('.profile', 3), '.profile (3)');
+    assert.ok(Buffer.byteLength(numbered('ü'.repeat(125) + '.txt', 2)) <= 255);
+  });
+});
+
+describe('system folders (on a device that is not real)', () => {
+  it('go only alone and with their name typed', async () => {
+    const w = new Workspace({ person: 1, write: true, audit: () => {}, connect: async () => { throw new Error('no connection'); } });
+    w.sftp = fakeDevice();
+    w.trash = new Trash(w.sftp, { home: '/root', root: true });
+    const failed = async (ids, o) => (await w.remove(id('/'), ids.map(id), o)).failed.map((f) => f.code);
+    assert.deepEqual(await failed(['etc']), ['system']);
+    assert.deepEqual(await failed(['etc'], { confirm: 'ETC', forever: true }), ['system']);
+    assert.deepEqual(await failed(['etc', 'usr'], { confirm: 'etc' }), ['system', 'system']);
+    for (const c of [undefined, 'ETC']) await assert.rejects(w.rename(id('/'), id('etc'), 'x', c), (e) => e.code === 'system');
+    assert.deepEqual(w.sftp.changes, []);
+    // agreed to: it goes on, as far as a device goes on which every place is taken
+    assert.deepEqual(await failed(['etc'], { confirm: 'etc' }), ['no_trash']);
+    await assert.rejects(w.rename(id('/'), id('etc'), 'x', 'etc'), (e) => e.code === 'exists');
+  });
+});
+
+describe('the file area behind the page', { skip: real.skip }, () => {
+  let home, device, w, log, app, conns;
+  const p = (...a) => path.join(home, ...a);
+  const act = async (body, status = 200) => (await supertest(app).post('/x/do').send(body).expect(status)).body;
+  const area = (o = {}) => new Workspace({ person: 1, account: 'demo', write: true, connect: async () => { conns++; return device.connect(); }, audit: (a, d) => log.push([a, d]), ...o });
+  const put = (u, at, d) => supertest(app).put(`/x/upload/${u.upload}?at=${at}`).set('Content-Type', 'application/octet-stream').send(d);
+  before(async () => {
+    home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gc-area-')));
+    device = await bridge.start({ cwd: home });
+    const h = handlers({ workspaceOf: (req) => (req.headers['x-none'] ? null : w), personOf: (req) => Number(req.headers['x-person'] || 1), csrf: (req, res, next) => { if (req.headers['x-foreign']) res.status(403).json({ ok: false, error: 'csrf' }); else next(); } });
+    app = express();
+    app.use(express.json());
+    app.post('/x/do', h.act);
+    app.put('/x/upload/:id', h.part);
+    app.get('/x/download', h.download);
+  });
+  beforeEach(() => {
+    if (w) w.close();
+    for (const f of fs.readdirSync(home)) fs.rmSync(p(f), { recursive: true, force: true });
+    log = [];
+    conns = 0;
+    w = area();
+  });
+  after(() => { w.close(); device.stop(); fs.rmSync(home, { recursive: true, force: true }); });
+
+  it('only the operations there are', async () => {
+    for (const op of [undefined, null, 5, {}, ['list'], 'constructor', '__proto__', 'get', 'LIST']) assert.equal((await act({ op }, 400)).error, 'invalid', String(op));
+  });
+  it('start, list, new folder, rename — each in the log', async () => {
+    const s = await act({ op: 'start' });
+    assert.equal(s.dir, id(home));
+    assert.equal(s.account, 'demo');
+    fs.writeFileSync(p('.versteckt'), '');
+    fs.writeFileSync(p('zeile\nzwei'), 'abc');
+    const { id: neu } = await act({ op: 'mkdir', dir: s.dir, name: 'neu' });
+    await act({ op: 'mkdir', dir: s.dir, name: 'neu' }, 409);
+    await act({ op: 'rename', dir: s.dir, id: neu, name: 'besser' });
+    const l = await act({ op: 'list', dir: s.dir });
+    assert.deepEqual(l.entries.map((e) => [e.name, e.type, e.hidden]).sort(), [['.versteckt', 'file', true], ['besser', 'dir', false], ['zeile\ufffdzwei', 'file', false]]);
+    assert.equal(l.crumbs[0].name, '/');
+    assert.equal(l.crumbs.at(-1).dir, s.dir);
+    assert.ok(l.free > 0);
+    assert.deepEqual(log, [['mkdir', { path: p('neu') }], ['rename', { path: p('neu'), to: p('besser') }]]);
+    assert.equal(conns, 1);
+  });
+
+  it('into the bin, back, and for good', async () => {
+    for (const n of ['a', 'b']) fs.writeFileSync(p(n), n);
+    assert.equal((await act({ op: 'has_bin', dir: id(home) })).bin, true);
+    const r = await act({ op: 'remove', dir: id(home), ids: [id('a'), id('b'), id('weg')] });
+    assert.deepEqual(r.done, [id('a'), id('b')]);
+    assert.deepEqual(r.failed, [{ id: id('weg'), code: 'not_found' }]);
+    const b = await act({ op: 'bin', dir: id(home) });
+    assert.deepEqual(b.items.map((i) => [i.name, i.from]).sort(), [['a', home], ['b', home]]);
+    await act({ op: 'bin_do', dir: id(home), what: 'restore', ids: [b.items.find((i) => i.name === 'a').id] });
+    assert.equal(fs.readFileSync(p('a'), 'utf8'), 'a');
+    assert.equal((await act({ op: 'bin_do', dir: id(home), what: 'empty' })).count, 1);
+    await act({ op: 'remove', dir: id(home), ids: [id('a')], forever: true });
+    assert.equal((await act({ op: 'bin', dir: id(home) })).items.length, 0);
+    assert.deepEqual(log.map((x) => x[0]), ['trash', 'trash', 'restore', 'trash_empty', 'delete']);
+    assert.deepEqual(log[0][1], { path: p('a'), size: 1 });
+  });
+
+  it('uploads in parts, asks when the name is taken', async () => {
+    const data = crypto.randomBytes(PART_BYTES + 1000);
+    const u = await act({ op: 'upload', dir: id(home), name: 'gross.bin', size: data.length });
+    assert.equal((await put(u, 0, data.subarray(0, u.part)).expect(200)).body.at, u.part);
+    assert.equal((await put(u, 0, data.subarray(0, 10)).expect(409)).body.at, u.part);
+    await act({ op: 'upload_finish', upload: u.upload }, 409);
+    await put(u, u.part, data.subarray(u.part)).expect(200);
+    await act({ op: 'upload_finish', upload: u.upload });
+    assert.ok(fs.readFileSync(p('gross.bin')).equals(data));
+    assert.deepEqual(log, [['upload', { path: p('gross.bin'), size: data.length }]]);
+    assert.equal((await act({ op: 'upload', dir: id(home), name: 'gross.bin', size: 0 }, 409)).error, 'exists');
+    const both = await act({ op: 'upload', dir: id(home), name: 'gross.bin', size: 0, taken: 'both' });
+    assert.equal(both.name, 'gross (2).bin');
+    await act({ op: 'upload_finish', upload: both.upload });
+    const rep = await act({ op: 'upload', dir: id(home), name: 'gross.bin', size: 0, taken: 'replace' });
+    await act({ op: 'upload_finish', upload: rep.upload });
+    assert.equal(fs.statSync(p('gross.bin')).size, 0);
+    assert.equal((await act({ op: 'bin', dir: id(home) })).items.length, 1);
+    const c = await act({ op: 'upload', dir: id(home), name: 'c', size: 5 });
+    await act({ op: 'upload_cancel', upload: c.upload });
+    assert.deepEqual(fs.readdirSync(home).filter((f) => f.startsWith('.gc-')), []);
+    assert.equal(_running.size, 0);
+  });
+
+  it('a part larger than allowed is refused', async () => {
+    const u = await act({ op: 'upload', dir: id(home), name: 'x', size: PART_BYTES * 2 });
+    assert.equal((await put(u, 0, Buffer.alloc(PART_BYTES + 1))).status, 413);
+  });
+
+  it('goes on after the connection was lost', async () => {
+    const u = await act({ op: 'upload', dir: id(home), name: 'x', size: 6 });
+    await put(u, 0, Buffer.from('abc')).expect(200);
+    const gone = new Promise((r) => { w.sftp.onClosed(r); });
+    w.client.end();
+    await gone;
+    await put(u, 3, Buffer.from('def')).expect(200);
+    await act({ op: 'upload_finish', upload: u.upload });
+    assert.equal(fs.readFileSync(p('x'), 'utf8'), 'abcdef');
+    assert.equal(conns, 2);
+  });
+
+  it('the folders of an uploaded folder; a link in the way is not followed', async () => {
+    const r = await act({ op: 'folders', dir: id(home), names: ['a', 'b'] });
+    assert.equal(Buffer.from(r.dir, 'base64url').toString(), p('a', 'b'));
+    await act({ op: 'folders', dir: id(home), names: ['a', 'c'] });
+    fs.symlinkSync('a', p('l'));
+    await act({ op: 'folders', dir: id(home), names: ['l', 'x'] }, 409);
+    await act({ op: 'folders', dir: id(home), names: ['neu', '..'] }, 400);
+    assert.deepEqual(fs.readdirSync(p('a')).sort(), ['b', 'c']);
+    assert.ok(!fs.existsSync(p('neu')));
+  });
+
+  it('a download is a file, never a page', async () => {
+    const name = 'bö"se\n.html';
+    fs.writeFileSync(p(name), '<script>1</script>');
+    const text = (res, cb) => { const b = []; res.on('data', (d) => b.push(d)); res.on('end', () => cb(null, Buffer.concat(b).toString())); };
+    const r = await supertest(app).get('/x/download').query({ dir: id(home), id: id(name) }).buffer(true).parse(text).expect(200);
+    assert.equal(r.body, '<script>1</script>');
+    assert.equal(r.headers['content-type'], 'application/octet-stream');
+    assert.equal(r.headers['content-length'], '18');
+    assert.equal(r.headers['x-content-type-options'], 'nosniff');
+    assert.match(r.headers['content-security-policy'], /^sandbox/);
+    assert.equal(r.headers['content-disposition'], 'attachment; filename="b__se_.html"; filename*=UTF-8\'\'b%C3%B6%22se%EF%BF%BD.html');
+    for (let i = 0; i < 50 && !log.length; i++) await new Promise((x) => { setTimeout(x, 10); }); // the last byte is out before the file is closed
+    assert.deepEqual(log, [['download', { path: show(Buffer.from(p(name))), size: 18 }]]);
+    fs.mkdirSync(p('ordner'));
+    await supertest(app).get('/x/download').query({ dir: id(home), id: id('ordner') }).expect(409);
+  });
+
+  it('a file that ends too early breaks the answer off: the browser must not take it for whole', async () => {
+    const srv = http.createServer(app).listen(0, '127.0.0.1');
+    await new Promise((r) => { srv.once('listening', r); });
+    const get = () => new Promise((resolve) => {
+      http.get({ port: srv.address().port, host: '127.0.0.1', path: `/x/download?dir=${id(home)}&id=${id('a')}` }, (res) => {
+        let n = 0;
+        res.on('data', (d) => { n += d.length; });
+        res.on('error', () => resolve(['broken', n]));
+        res.on('end', () => resolve([res.complete ? 'whole' : 'broken', n]));
+      }).on('error', () => resolve(['broken', 0])); // torn off before the first byte arrived
+    });
+    const { download } = w;
+    const { SftpError } = require('../src/services/remote/files/sftp');
+    // the size is known (100) or not (0): in both cases the end is no normal one
+    for (const size of [100, 0]) {
+      w.download = async () => ({ name: Buffer.from('a'), size, body: (async function* () { yield Buffer.alloc(10); throw new SftpError('short'); })(), close: async () => {} });
+      assert.equal((await get())[0], 'broken', `size ${size}`);
+    }
+    w.download = download;
+    fs.writeFileSync(p('a'), 'abc');
+    assert.deepEqual(await get(), ['whole', 3]);
+    srv.closeAllConnections();
+    srv.close();
+  });
+
+  it('close() ends a download and an upload at once, nothing connects again', async () => {
+    fs.writeFileSync(p('gross'), Buffer.alloc(60e6));
+    const srv = http.createServer(app).listen(0, '127.0.0.1');
+    await new Promise((r) => { srv.once('listening', r); });
+    const { port } = srv.address();
+    const u = await act({ op: 'upload', dir: id(home), name: 'x', size: 1000 });
+    const up = new Promise((resolve) => {
+      const q = http.request({ port, host: '127.0.0.1', method: 'PUT', path: `/x/upload/${u.upload}?at=0`, headers: { 'Content-Length': 1000 } }, (res) => { res.resume(); resolve(res.statusCode); });
+      q.on('error', () => resolve('error'));
+      q.write('a'); // and nothing more
+    });
+    const down = new Promise((resolve) => {
+      http.get({ port, host: '127.0.0.1', path: `/x/download?dir=${id(home)}&id=${id('gross')}` }, (res) => {
+        res.once('data', () => { res.pause(); setTimeout(() => { w.close('access_revoked'); res.resume(); }, 50); });
+        res.on('error', () => resolve('broken'));
+        res.on('end', () => resolve('whole'));
+      });
+    });
+    assert.equal(await down, 'broken');
+    assert.equal(await up, 410);
+    assert.equal((await act({ op: 'list', dir: id(home) }, 410)).error, 'ended');
+    assert.equal(conns, 1);
+    await new Promise((r) => { setTimeout(r, 30); });
+    assert.equal(log.at(-1)[0], 'download');
+    assert.equal(log.at(-1)[1].broken, true);
+    assert.equal(_running.size, 0);
+    srv.closeAllConnections();
+    srv.close();
+  });
+
+  // every step of a change can be the last one: the log must say what happened up to there
+  describe('a change that does not go through is in the log', () => {
+    const last = () => log.at(-1);
+    const { SftpError } = require('../src/services/remote/files/sftp');
+    const many = async (n) => { for (let i = 0; i < n; i++) fs.writeFileSync(p('e' + i), 'x'); await act({ op: 'remove', dir: id(home), ids: Array.from({ length: n }, (_, i) => id('e' + i)) }); log.length = 0; };
+    it('deleting for good fails after 30 files', async () => {
+      fs.mkdirSync(p('t'));
+      for (let i = 0; i < 50; i++) fs.writeFileSync(p('t', String(i)), 'x');
+      await act({ op: 'has_bin', dir: id(home) });
+      const { unlink } = w.sftp;
+      let k = 0;
+      w.sftp.unlink = (f) => (String(f).includes('/files/') && ++k > 30 ? Promise.reject(new SftpError('denied')) : unlink.call(w.sftp, f));
+      const r = await act({ op: 'remove', dir: id(home), ids: [id('t')], forever: true });
+      assert.equal(r.failed[0].code, 'denied');
+      assert.equal(last()[0], 'delete');
+      assert.deepEqual([last()[1].path, last()[1].code, last()[1].count >= 1, last()[1].unclear], [p('t'), 'denied', true, undefined]);
+    });
+    it('the access ends in the middle', async () => {
+      fs.mkdirSync(p('t'));
+      for (let i = 0; i < 500; i++) fs.writeFileSync(p('t', String(i)), 'x');
+      await act({ op: 'has_bin', dir: id(home) });
+      const { unlink } = w.sftp;
+      let k = 0;
+      w.sftp.unlink = (f) => { if (++k === 100) w.close('access_revoked'); return unlink.call(w.sftp, f); };
+      await act({ op: 'remove', dir: id(home), ids: [id('t')], forever: true }, 410);
+      assert.deepEqual([last()[0], last()[1].path, last()[1].unclear], ['delete', p('t'), true]);
+    });
+    it('emptying breaks off after 3 of 5', async () => {
+      await many(5);
+      const { remove } = w.trash;
+      let k = 0;
+      w.trash.remove = (...a) => { if (++k === 4) w.sftp.close(); return remove.apply(w.trash, a); };
+      await act({ op: 'bin_do', dir: id(home), what: 'empty' }, 502);
+      assert.deepEqual([last()[0], last()[1].count, last()[1].unclear], ['trash_empty', 3, true]);
+    });
+    it('the line breaks right after the rename: nobody knows', async () => {
+      const cases = {
+        trash: () => act({ op: 'remove', dir: id(home), ids: [id('m')] }, 502),
+        rename: () => act({ op: 'rename', dir: id(home), id: id('m'), name: 'n' }, 502),
+      };
+      for (const [action, go] of Object.entries(cases)) {
+        fs.writeFileSync(p('m'), 'x');
+        await act({ op: 'has_bin', dir: id(home) });
+        const { sftp } = w;
+        const { rename } = sftp;
+        sftp.rename = async (a, b) => { await rename.call(sftp, a, b); sftp.close(); };
+        await go();
+        assert.ok(!fs.existsSync(p('m')));
+        assert.deepEqual([last()[0], last()[1].path, last()[1].unclear], [action, p('m'), true]);
+      }
+      const u = await act({ op: 'upload', dir: id(home), name: 'hoch', size: 1 });
+      await put(u, 0, Buffer.from('a')).expect(200);
+      const { sftp } = w;
+      const { rename } = sftp;
+      sftp.rename = async (a, b) => { await rename.call(sftp, a, b); sftp.close(); };
+      await act({ op: 'upload_finish', upload: u.upload }, 502);
+      assert.deepEqual([last()[0], last()[1].path, last()[1].unclear], ['upload', p('hoch'), true]);
+    });
+    it('a question back to the person is no line', async () => {
+      fs.writeFileSync(p('a'), 'x');
+      fs.writeFileSync(p('b'), 'x');
+      await act({ op: 'rename', dir: id(home), id: id('a'), name: 'b' }, 409);
+      await act({ op: 'mkdir', dir: id(home), name: 'b' }, 409);
+      assert.deepEqual(log, []);
+    });
+  });
+
+  it('the access ends: a browser that does not read on gets nothing more, its place is free', async () => {
+    fs.writeFileSync(p('gross'), Buffer.alloc(64 << 20, 1));
+    const srv = http.createServer(app).listen(0, '127.0.0.1');
+    await new Promise((r) => { srv.once('listening', r); });
+    let end = null;
+    let n = 0;
+    let halted = false;
+    const res = await new Promise((r) => { http.get({ port: srv.address().port, host: '127.0.0.1', path: `/x/download?dir=${id(home)}&id=${id('gross')}` }, r); });
+    res.on('error', () => { end = 'broken'; });
+    res.on('end', () => { end = end || (res.complete ? 'whole' : 'broken'); });
+    const paused = new Promise((r) => { res.on('data', (d) => { n += d.length; if (n > 100000 && !halted) { halted = true; res.pause(); r(); } }); });
+    await paused;
+    const closed = new Promise((r) => { const t = setInterval(() => srv.getConnections((e, c) => { if (!c) { clearInterval(t); r(); } }), 10); });
+    await new Promise((r) => { setTimeout(r, 500); }); // until every buffer on the way is full and the server waits for the reader
+    w.close('access_revoked');
+    assert.equal(_running.size, 0, 'at once, not when the browser reads on');
+    await closed; // the server hung up although nobody reads
+    res.resume();
+    for (let i = 0; i < 200 && !end; i++) await new Promise((r) => { setTimeout(r, 10); });
+    assert.equal(end, 'broken');
+    assert.ok(n < 32 << 20, 'only what was on its way');
+    assert.equal(log.at(-1)[1].broken, true);
+    srv.close();
+  });
+
+  it('uploads: 300 begun at once do not get past the limit; ones left behind make room', async () => {
+    await act({ op: 'start' });
+    const r = await Promise.allSettled(Array.from({ length: 300 }, (_, i) => w.uploadStart(id(home), 'u' + i, 1)));
+    assert.equal(r.filter((x) => x.status === 'fulfilled').length, 50);
+    assert.equal(fs.readdirSync(home).filter((f) => f.startsWith('.gc-')).length, 50);
+    assert.equal((await act({ op: 'upload', dir: id(home), name: 'z', size: 1 }, 429)).error, 'busy');
+    for (const u of [...w.uploads.values()].slice(0, 10)) u.used -= 31 * 60000;
+    await act({ op: 'upload', dir: id(home), name: 'z', size: 1 });
+    assert.equal(w.uploads.size, 41);
+  });
+
+  it('four requests of an area at a time, more wait, too many are refused; the end lets the waiting go', async () => {
+    let now = 0;
+    let top = 0;
+    const go = [];
+    const slow = () => w.turn(async () => { now++; top = Math.max(top, now); await new Promise((r) => { go.push(r); }); now--; return 'ok'; });
+    const all = Array.from({ length: 30 }, slow);
+    const out = Promise.allSettled(all);
+    for (let i = 0; i < 24; i++) { while (!go.length) await new Promise((r) => { setImmediate(r); }); go.shift()(); }
+    const r = await out;
+    assert.equal(top, 4);
+    assert.equal(r.filter((x) => x.value === 'ok').length, 24);
+    assert.ok(r.filter((x) => x.status === 'rejected').every((x) => x.reason.code === 'busy'));
+    const rest = Promise.allSettled(Array.from({ length: 6 }, slow));
+    w.close();
+    go.forEach((f) => f());
+    assert.equal((await rest).filter((x) => x.status === 'rejected' && x.reason.code === 'ended').length, 2);
+  });
+
+  it('every operation takes its turn', async () => {
+    let n = 0;
+    const { turn } = w;
+    w.turn = (fn) => { n++; return turn.call(w, fn); };
+    await act({ op: 'start' });
+    await act({ op: 'list', dir: id('/gibt/es/nicht') }, 404);
+    assert.equal(n, 2);
+    assert.equal(w.atOnce, 0);
+  });
+
+  it('a channel that does not open leaves no connection behind', async () => {
+    const all = [];
+    const a = area({ connect: async () => { const c = await device.connect(); all.push(new Promise((r) => { c.on('close', r); })); c.subsys = (n, cb) => cb(new Error('no')); c.exec = (x, cb) => cb(new Error('no')); return c; } });
+    for (let i = 0; i < 3; i++) await assert.rejects(a.start());
+    await Promise.all(all);
+    a.close();
+  });
+
+  it('what a caller forgets is noticed: person, log, check of the request, who asks', async () => {
+    const connect = async () => {};
+    for (const o of [{ connect, audit: () => {} }, { connect, person: 1 }, { person: 1, audit: () => {} }]) assert.throws(() => new Workspace(o), TypeError);
+    const all = { workspaceOf: () => w, personOf: () => 1, csrf: (req, res, next) => next() };
+    for (const k of Object.keys(all)) assert.throws(() => handlers({ ...all, [k]: undefined }), TypeError, k);
+    assert.throws(() => handlers(), TypeError);
+    // an area of person 1, asked for by person 2; a request from another site
+    const u = await act({ op: 'upload', dir: id(home), name: 'x', size: 1 });
+    fs.writeFileSync(p('a'), 'geheim');
+    await supertest(app).post('/x/do').set('x-person', '2').send({ op: 'start' }).expect(404);
+    await supertest(app).put(`/x/upload/${u.upload}?at=0`).set('x-person', '2').send(Buffer.from('a')).expect(404);
+    await supertest(app).get('/x/download').query({ dir: id(home), id: id('a') }).set('x-person', '2').expect(404);
+    await supertest(app).post('/x/do').set('x-foreign', '1').send({ op: 'start' }).expect(403);
+    await supertest(app).put(`/x/upload/${u.upload}?at=0`).set('x-foreign', '1').send(Buffer.from('a')).expect(403);
+  });
+
+  it('a request that is too large is answered with a code', async () => {
+    const small = express();
+    small.use(express.json({ limit: 1000 }));
+    small.use((err, req, res, next) => { if (!require('../src/middleware/bodyErrors').handle(err, req, res, 'aurora')) next(err); }); // as in app.js
+    const r = await supertest(small).post('/remote/session/abc/files/do').set('Accept', 'text/html').send({ x: 'a'.repeat(2000) }).expect(413);
+    assert.deepEqual(r.body, { ok: false, error: 'payload_too_large' });
+  });
+
+  it('read only: looking and downloading, nothing else', async () => {
+    w.close();
+    w = area({ write: false });
+    fs.writeFileSync(p('a'), 'a');
+    assert.equal((await act({ op: 'start' })).write, false);
+    await act({ op: 'list', dir: id(home) });
+    await supertest(app).get('/x/download').query({ dir: id(home), id: id('a') }).expect(200);
+    for (const b of [{ op: 'mkdir', name: 'x' }, { op: 'folders', names: ['x'] }, { op: 'rename', id: id('a'), name: 'b' }, { op: 'remove', ids: [id('a')] }, { op: 'bin_do', what: 'empty' }, { op: 'upload', name: 'x', size: 1 }]) {
+      assert.equal((await act({ dir: id(home), ...b }, 403)).error, 'read_only', b.op);
+    }
+    assert.deepEqual(fs.readdirSync(home), ['a']);
+  });
+
+  it('nobody\'s area, unknown and broken requests', async () => {
+    await supertest(app).post('/x/do').set('x-none', '1').send({ op: 'start' }).expect(404);
+    for (const b of [{}, { op: 'nix' }, { op: 'constructor' }, { op: 'list' }, { op: 'list', dir: 'relativ' }, { op: 'list', dir: id('/a/../b') }, { op: 'remove', dir: id(home), ids: 'x' }, { op: 'mkdir', dir: id(home), name: { a: 1 } }]) await act(b, 400);
+  });
+
+  it('two transfers at a time per person', async () => {
+    fs.writeFileSync(p('a'), 'a');
+    const other = area();
+    const open = [await w.download(id(home), id('a')), await other.download(id(home), id('a'))];
+    await supertest(app).get('/x/download').query({ dir: id(home), id: id('a') }).expect(429);
+    for (const d of open) await d.close();
+    other.close();
+    await supertest(app).get('/x/download').query({ dir: id(home), id: id('a') }).expect(200);
+  });
+
+  it('begins in the folder of tmux, else at home', async () => {
+    fs.mkdirSync(p('webseite'));
+    fs.mkdirSync(p('bin'));
+    fs.writeFileSync(p('bin', 'tmux'), `#!/bin/sh\necho Hallo\necho "GC-CWD ${p('webseite')}"\n`, { mode: 0o755 });
+    const d = await bridge.start({ cwd: home, env: { ...process.env, PATH: `${p('bin')}:${process.env.PATH}` } });
+    try {
+      for (const [name, want] of [['work', p('webseite')], ["x'; id", home]]) {
+        const a = area({ connect: () => d.connect(), startIn: (c) => tmuxCwd(c, name) });
+        assert.equal((await a.start()).dir, id(want));
+        a.close();
+      }
+      assert.equal(d.log.execs.length, 1, 'a name that is none never reaches a command');
+    } finally { d.stop(); }
+  });
+});

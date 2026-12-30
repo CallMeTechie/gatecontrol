@@ -242,7 +242,7 @@ class Trash {
   }
 
   /** Remove everything (`due`: only what it says yes to) → { removed, failed: [{ id, code }] }. One that stays does not stop the others. */
-  async empty(bin, { due = () => true, onGone } = {}) {
+  async empty(bin, { due = () => true, onGone, onEntry = () => {} } = {}) {
     const failed = new Map();
     let removed = 0;
     for (;;) {
@@ -250,7 +250,7 @@ class Trash {
       const before = removed;
       for (const i of items) {
         if (failed.has(i.id) || !due(i)) continue;
-        try { await this.remove(bin, i.id, onGone); removed++; } catch (e) {
+        try { await this.remove(bin, i.id, onGone); removed++; onEntry(); } catch (e) {
           if (this.sftp.closed || !(e instanceof SftpError)) throw e;
           if (e.code !== 'not_found') failed.set(i.id, e.code); // not_found: somebody else was faster
         }
@@ -263,12 +263,12 @@ class Trash {
    * What GateControl put there more than 30 days ago → how many. Both clocks have to say so: the time in the info file
    * (GateControl's) and that of the file (the device's). Do the clocks differ now, nothing goes.
    */
-  async sweep(bin, now = Date.now()) {
+  async sweep(bin, { now = Date.now(), onEntry } = {}) {
     try { await this._ours(bin); } catch (e) { if (e.code === 'not_found') return 0; throw e; }
     if (Math.abs(await this._clock(bin) - now) > CLOCK_MS) return 0;
     const before = now - DAYS * 86400000;
     await sweepParts(this.sftp, bin, now);
-    return (await this.empty(bin, { due: (i) => i.own && i.at != null && i.at < before && i.mtime != null && i.mtime < before })).removed;
+    return (await this.empty(bin, { onEntry, due: (i) => i.own && i.at != null && i.at < before && i.mtime != null && i.mtime < before })).removed;
   }
 
   /** What time the device has: that of a file made now. NaN: it does not say. */
@@ -281,11 +281,22 @@ class Trash {
     }
   }
 
-  /** As root: the closed folder an upload to `dir` is written in | null: none, it can not go on after a break. */
+  /** Can a file be put away before it is replaced (Upload)? Else "mounted" or "no_trash", before anything is sent. */
+  async ready(path) {
+    const p = await this._may(path, true);
+    if (!(await this.workplace(paths.split(p).dir))) throw new SftpError('no_trash');
+  }
+
+  /** The bin for `dir` when entries can be moved into it, made when there is none. As root: the closed folder an upload to `dir` is written in | null: none, it can not go on after a break. */
   async workplace(dir) {
     let bin;
     try { bin = await this.binOf(dir, { make: true }); } catch (e) { if (e.code !== 'no_trash') throw e; return null; }
     return mounts.same(await mounts.read(this.sftp), bin, dir) === false ? null : bin;
+  }
+
+  /** `probe`: nobody knows what is mounted; a file something is mounted on can not be removed. */
+  async _unlink(p, probe) {
+    try { await this.sftp.unlink(p); } catch (e) { throw probe && !this.sftp.closed && e.code === 'failure' ? new SftpError('mounted') : e; }
   }
 
   async _destroyAll(path, onGone) {
@@ -308,7 +319,7 @@ class Trash {
    */
   async _destroy(path, onGone = () => {}, probe = true) {
     const a = await this.sftp.lstat(path);
-    if (a.type !== 'dir') { await this.sftp.unlink(path); onGone(); return; }
+    if (a.type !== 'dir') { await this._unlink(path, probe); onGone(); return; }
     if (probe) await this._probe(path);
     if (this.root) {
       await this.sftp.setstat(path, { uid: 0, gid: 0 });
@@ -317,7 +328,7 @@ class Trash {
     for (;;) {
       const { entries, more } = await this.sftp.list(path);
       const isDir = (e) => e.attrs.type === 'dir' || e.attrs.type === null;
-      await each(entries.filter((e) => !isDir(e)), PARALLEL, async (e) => { await this.sftp.unlink(paths.join(path, e.raw)); onGone(); });
+      await each(entries.filter((e) => !isDir(e)), PARALLEL, async (e) => { await this._unlink(paths.join(path, e.raw), probe); onGone(); });
       for (const d of entries.filter(isDir)) await this._destroy(paths.join(path, d.raw), onGone, probe);
       if (!more) break;
     }

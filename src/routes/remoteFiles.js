@@ -1,0 +1,116 @@
+'use strict';
+
+/**
+ * The file area of an SSH session, behind the page (public/js/remote-files.js, docs/feature-ssh-files.md). Not mounted
+ * yet: the ticket kind „files“ brings workspaceOf(req) and the limits of routes/index.js.
+ *
+ *   POST  <base>/do                 { op, … } → the operations below, JSON in and out
+ *   PUT   <base>/upload/:id?at=     one part of an upload, the raw bytes (≤ 8 MiB)
+ *   GET   <base>/download?dir=&id=  one file, always as a download
+ *
+ * What a caller has to do before it is mounted is in the contract („Pflichten“); handlers() refuses to start without
+ * a check of the request (CSRF) and without knowing who asks.
+ *
+ * What comes from the device is never shown as a page: a download is an attachment of unknown type in a sandbox.
+ * The text of a device's error goes nowhere; a refusal is a code.
+ */
+
+const { pipeline } = require('node:stream/promises');
+const logger = require('../utils/logger');
+const { SftpError } = require('../services/remote/files/sftp');
+const { show } = require('../services/remote/files/workspace');
+
+const STATUS = new Map(Object.entries({
+  invalid: 400, source: 400, too_large: 413, offset: 409, exists: 409, is_folder: 409, busy: 429, not_found: 404, not_file: 409, denied: 403, read_only: 403, system: 409,
+  in_trash: 409, mounted: 409, moved: 409, no_trash: 409, no_space: 507, size: 409, unsupported: 409, failure: 409, no_sftp: 409, exec_refused: 409, ended: 410, timeout: 504, closed: 502, protocol: 502, short: 502,
+  // connectSsh (term.js)
+  auth_failed: 502, unreachable: 502, host_key_mismatch: 409, host_key_unpinned: 409, key_unreadable: 409,
+}));
+
+const OPS = new Map(Object.entries({
+  start: (w) => w.start(),
+  list: async (w, b) => { const r = await w.list(b.dir); w.sweep(b.dir); return r; },
+  mkdir: (w, b) => w.mkdir(b.dir, b.name),
+  folders: (w, b) => w.folders(b.dir, b.names),
+  rename: (w, b) => w.rename(b.dir, b.id, b.name, typeof b.confirm === 'string' ? b.confirm : null),
+  remove: (w, b) => w.remove(b.dir, b.ids, { forever: b.forever === true, confirm: typeof b.confirm === 'string' ? b.confirm : null }),
+  has_bin: (w, b) => w.hasBin(b.dir),
+  bin: (w, b) => w.bin(b.dir),
+  bin_do: (w, b) => w.binDo(b.dir, b.what, b.ids),
+  upload: (w, b) => w.uploadStart(b.dir, b.name, b.size, ['both', 'replace'].includes(b.taken) ? b.taken : 'ask'),
+  upload_finish: (w, b) => w.uploadFinish(b.upload),
+  upload_cancel: (w, b) => w.uploadCancel(b.upload),
+}));
+
+function refuse(res, e) {
+  if (res.headersSent) { res.destroy(); return; }
+  const code = e && STATUS.has(e.code) ? e.code : 'failed';
+  if (code === 'failed') logger.warn({ err: e && e.message }, 'file area: request failed');
+  res.status(STATUS.get(code) || 500).json({ ok: false, error: code, ...(e && Number.isSafeInteger(e.at) ? { at: e.at } : {}) });
+}
+
+function disposition(raw) {
+  const name = show(raw); // as the page shows it: no name that reads differently in the browser's list
+  const enc = encodeURIComponent(name).replace(/['()*]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase());
+  // the plain name without anything that could end the header, the real one encoded
+  return `attachment; filename="${name.replace(/[^A-Za-z0-9 ._-]/g, '_')}"; filename*=UTF-8''${enc}`;
+}
+
+/** `p`, but not longer than the area: when the access ends the answer does not wait for a slow browser. */
+function within(signal, p) {
+  if (signal.aborted) { p.catch(() => {}); return Promise.reject(signal.reason); }
+  let off;
+  const end = new Promise((resolve, reject) => { off = () => reject(signal.reason); signal.addEventListener('abort', off); });
+  return Promise.race([p, end]).finally(() => signal.removeEventListener('abort', off));
+}
+
+/**
+ * → { act: [middleware …], part: [middleware …], download }
+ * workspaceOf(req) → Workspace | null (no such ticket for this person and login: 404)
+ * personOf(req) → the id of the signed-in person; an area of somebody else is none (404)
+ * csrf             the middleware that checks where a changing request comes from (middleware/csrf.js)
+ */
+function handlers({ workspaceOf, personOf, csrf } = {}) {
+  if (typeof workspaceOf !== 'function' || typeof personOf !== 'function' || typeof csrf !== 'function') throw new TypeError('remote files: workspaceOf, personOf and csrf are needed');
+  const wrap = (fn) => async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.set('X-Content-Type-Options', 'nosniff');
+    res.set('Referrer-Policy', 'no-referrer');
+    try {
+      const w = await workspaceOf(req);
+      const person = personOf(req);
+      if (!w || person == null || w.person !== person) { res.status(404).json({ ok: false, error: 'not_found' }); return; }
+      await fn(w, req, res);
+    } catch (e) { refuse(res, e); }
+  };
+  return {
+    act: [csrf, wrap(async (w, req, res) => {
+      const b = req.body && typeof req.body === 'object' ? req.body : {};
+      const op = typeof b.op === 'string' && OPS.has(b.op) ? OPS.get(b.op) : null;
+      if (typeof op !== 'function') throw new SftpError('invalid');
+      res.json({ ok: true, ...await w.turn(() => op(w, b)) });
+    })],
+    part: [csrf, wrap(async (w, req, res) => {
+      const at = /^\d{1,16}$/.test(String(req.query.at)) ? Number(req.query.at) : -1;
+      res.json({ ok: true, ...await within(w.signal, w.uploadPart(String(req.params.id), at, req)) });
+    })],
+    download: wrap(async (w, req, res) => {
+      const d = await w.download(String(req.query.dir || ''), String(req.query.id || ''));
+      res.set('Content-Type', 'application/octet-stream');
+      res.set('Content-Security-Policy', "sandbox; default-src 'none'");
+      res.set('Content-Disposition', disposition(d.name));
+      // /proc and the like: no size, no length. A log that grows meanwhile is cut at the size announced
+      if (d.size) res.set('Content-Length', String(d.size));
+      const body = (async function* () {
+        let left = d.size || Infinity;
+        for await (const x of d.body) { if (left > 0) yield x.length > left ? x.subarray(0, left) : x; left -= x.length; }
+      })();
+      try { await pipeline(body, res, { signal: w.signal }); } catch (e) {
+        res.destroy(); // the browser must see that something is missing
+        logger.debug({ code: e && e.code }, 'file area: download broke off');
+      } finally { await d.close().catch(() => {}); }
+    }),
+  };
+}
+
+module.exports = { handlers, OPS, STATUS };

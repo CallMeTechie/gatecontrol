@@ -29,6 +29,7 @@
       <button type="button" role="menuitem" tabindex="-1" id="rterm-menu-all" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" stroke-dasharray="4 3"/><path d="M8 9h8M8 12h8M8 15h5"/></svg><span>{{ t('remote.term.select_all') }}</span></button>
     </div>
     <div id="rterm-hint" class="rterm-hint" role="status" hidden></div>
+    {% if term.files %}<aside id="rterm-files" class="rterm-files" aria-label="{{ t('remote.files.title') }}" hidden></aside>{% endif %}
 
     {# The end of a session: why, and in again (the last output above it stays readable) #}
     <div id="rterm-ended" class="rterm-ended" role="status" style="display:none">
@@ -128,6 +129,7 @@
     {% if term.record %}<span class="rterm-rec" id="rterm-recbadge" title="{{ t('remote.term.rec_title') }}"><span class="rdp-dot"></span>{{ t('remote.term.rec_badge') }}</span>{% endif %}
     <span class="rterm-note" id="rterm-note"></span>
     <span class="rdp-spacer"></span>
+    {% if term.files %}<button class="rdp-tbtn" type="button" id="rterm-btn-files" aria-expanded="false" aria-controls="rterm-files" title="{{ t('remote.files.title') }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span class="rdp-tbtn-label">{{ t('remote.files.title') }}</span></button>{% endif %}
     <button class="rdp-tbtn" type="button" id="rterm-btn-fullscreen" title="{{ t('rdp.session.fullscreen') }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"/></svg><span class="rdp-tbtn-label">{{ t('rdp.session.fullscreen') }}</span></button>
     {% if term.mode != 'view' %}<button class="rdp-tbtn rterm-btn-mark" type="button" id="rterm-btn-mark" aria-pressed="true" title="{{ t('remote.term.mark_title') }}" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4h1a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H9M15 4h-1a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h1"/></svg><span class="rdp-tbtn-label">{{ t('remote.term.mark') }}</span></button>{% endif %}
     <button class="rdp-tbtn" type="button" id="rterm-btn-copy" title="{{ t('remote.term.copy') }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg><span class="rdp-tbtn-label">{{ t('remote.term.copy') }}</span></button>
@@ -142,7 +144,7 @@
 {% if term.gateway and term.gateway.confirm %}<script src="/js/webauthn.js?v={{ appVersion }}"></script>{% endif %}
 
 {# JSON island 1: the ticket (only its exact shape is used), CSRF, mode, recording, tmux name — no secret #}
-<script type="application/json" id="rterm-cfg" nonce="{{ cspNonce }}">{{ { ref: remoteRef, csrf: csrfToken, mode: term.mode, record: term.record, tmux: term.tmux, back: 'gateways' if (term.gateway and not term.gateway.via) else 'portal', confirm: (true if (term.gateway and term.gateway.confirm) else false) } | dump | safe }}</script>
+<script type="application/json" id="rterm-cfg" nonce="{{ cspNonce }}">{{ { ref: remoteRef, csrf: csrfToken, mode: term.mode, record: term.record, tmux: term.tmux, back: 'gateways' if (term.gateway and not term.gateway.via) else 'portal', confirm: (true if (term.gateway and term.gateway.confirm) else false) } | json }}</script>
 {# JSON island 2: texts #}
 <script type="application/json" id="rterm-i18n" nonce="{{ cspNonce }}">{{ {
   connecting: t('rdp.session.status.connecting'), connected: t('rdp.session.status.connected'), reconnecting: t('rdp.session.status.reconnecting'),
@@ -173,7 +175,7 @@
   'remote.term.err.failed': t('remote.term.err.failed'),
   'remote.term.err.core_key_off': t('remote.term.err.core_key_off'), 'remote.term.err.core_key_not_installed': t('remote.term.err.core_key_not_installed'),
   'remote.term.err.core_key_host_unpinned': t('remote.term.err.core_key_host_unpinned'), 'remote.term.err.core_key_gateway': t('remote.term.err.core_key_gateway')
-} | dump | safe }}</script>
+} | json }}</script>
 {# Fernwartung per SSH of a gateway: the texts of the core (no plugin to point at) replace those of the plugin #}
 {% if term.gateway %}<script type="application/json" id="rterm-i18n-gw" nonce="{{ cspNonce }}">{{ {
   'remote.term.err.host_key_mismatch': t('remote.term.gw_err.host_key_mismatch'), 'remote.term.err.host_key_unpinned': t('remote.term.gw_err.host_key_unpinned'),
@@ -195,8 +197,14 @@
   'confirm_err.passkey_unsupported': t('remote.term.gw_confirm_err.passkey_unsupported'), 'confirm_err.rate_limited': t('remote.term.gw_confirm_err.reauth_locked'),
   confirm_generic: t('remote.term.gw_confirm_err.generic'), 'remote.term.err.reauth_required': t('remote.term.gw_confirm_err.reauth_expired'),
   'remote.term.err.forbidden': t('remote.term.gw_confirm_err.forbidden')
-} | dump | safe }}</script>{% endif %}
+} | json }}</script>{% endif %}
 <script src="/js/remote-term-copy.js?v={{ appVersion }}"></script>
 <script src="/js/remote-term.js?v={{ appVersion }}"></script>
+{% if term.files %}{# The file area beside the terminal: { base } of routes/remoteFiles.js #}
+{% include "aurora/partials/remote-files-texts.njk" %}
+<script type="application/json" id="rf-cfg" nonce="{{ cspNonce }}">{{ { base: term.files.base, csrf: csrfToken, lang: language, title: term.target } | json }}</script>
+<script src="/js/remote-files-kit.js?v={{ appVersion }}"></script>
+<script src="/js/remote-files.js?v={{ appVersion }}"></script>
+<script src="/js/remote-files-page.js?v={{ appVersion }}"></script>{% endif %}
 </body>
 </html>

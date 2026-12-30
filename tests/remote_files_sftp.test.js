@@ -165,7 +165,7 @@ describe('SFTP against the sftp-server of OpenSSH', { skip: real.skip }, () => {
 
 describe('SFTP through ssh2, public channels only', { skip: real.skip }, () => {
   it('speaks on the subsystem and on the channel of a command', async () => {
-    const { Client, Server, utils } = require('ssh2');
+    const { Client, Server } = require('ssh2');
     const bridge = (ch) => { const r = real.start({ cwd: os.tmpdir() }); r.stream.pipe(ch); ch.pipe(r.stream); ch.on('close', () => r.child.kill()); };
     const srv = new Server({ hostKeys: [require('./helpers/sshBridge').hostKey()] }, (c) => {
       c.on('error', () => {});

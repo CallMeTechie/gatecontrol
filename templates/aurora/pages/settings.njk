@@ -1316,7 +1316,7 @@ chmod +x update.sh</pre>
     <div class="pgx-card pgx-stat stx-tile stx-tile-text" data-tone="violet"><span class="pgx-lbl">{{ t('st.lic.plan') }}</span><b>{{ planLabel }}</b><span class="pgx-stat-d">{{ license.license_key_masked or t('st.lic.no_key') }}</span></div>
     <div class="pgx-card pgx-stat stx-tile" data-tone="good"><span class="pgx-lbl">{{ t('st.lic.tile_valid') }}</span><b>{{ expDate or '–' }}</b><span class="pgx-stat-d">{{ t('st.lic.updates_until', { date: updDate }) if updDate else t('st.lic.no_expiry') }}</span></div>
     <div class="pgx-card pgx-stat stx-tile" data-tone="blue"><span class="pgx-lbl">{{ t('st.lic.tile_features') }}</span><b>{{ featOn }}<small> / {{ featAll }}</small></b><span class="pgx-stat-d">{{ t('st.lic.tile_features_sub') }}</span></div>
-    <div class="pgx-card pgx-stat stx-tile" data-tone="warn"><span class="pgx-lbl">{{ t('st.lic.tile_activations') }}</span><b>{{ (license.activations + '<small> / ' + license.max_activations + '</small>') | safe if license.activations else '–' }}</b><span class="pgx-stat-d">{{ t('st.lic.tile_activations_sub') }}</span></div>
+    <div class="pgx-card pgx-stat stx-tile" data-tone="warn"><span class="pgx-lbl">{{ t('st.lic.tile_activations') }}</span><b>{% if license.activations %}{{ license.activations }}<small> / {{ license.max_activations }}</small>{% else %}–{% endif %}</b><span class="pgx-stat-d">{{ t('st.lic.tile_activations_sub') }}</span></div>
   </div>
   {%- if license.verification or (license.verification == 'signed_offline' and license.lastCheck and not license.lastCheck.ok) %}
   <div class="stx-box" data-tone="{{ 'warn' if (license.lastCheck and not license.lastCheck.ok) else 'info' }}">

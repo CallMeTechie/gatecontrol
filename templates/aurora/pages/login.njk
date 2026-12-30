@@ -80,10 +80,10 @@
         </button>
         <p class="au-passkey-msg" id="pk-login-msg" role="status" hidden></p>
         <script type="application/json" id="pk-login-i18n">{
-          "failed": {{ t('passkey.error_login_failed') | dump | safe }},
-          "cancelled": {{ t('passkey.login_cancelled') | dump | safe }},
-          "unsupported": {{ t('passkey.error_browser_unsupported') | dump | safe }},
-          "wrong_origin": {{ t('passkey.error_wrong_origin') | dump | safe }}
+          "failed": {{ t('passkey.error_login_failed') | json }},
+          "cancelled": {{ t('passkey.login_cancelled') | json }},
+          "unsupported": {{ t('passkey.error_browser_unsupported') | json }},
+          "wrong_origin": {{ t('passkey.error_wrong_origin') | json }}
         }</script>
       </div>
       {% endif %}

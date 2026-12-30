@@ -40,8 +40,8 @@ describe('paths', () => {
   it('knows what must not be deleted by a click', () => {
     assert.equal(paths.danger('/'), 'root');
     assert.equal(paths.danger('/etc'), 'system');
-    for (const p of ['/etc/hosts', '/home/demo', '/var/lib/docker', '/usr/lib/systemd', '/lib/modules', '/boot/config.txt']) assert.equal(paths.danger(p), 'system', p);
-    for (const p of ['/etc/nginx/nginx.conf', '/home/demo/x', '/var/lib/docker/x', '/srv/x', '/etcx']) assert.equal(paths.danger(p), null, p);
+    for (const p of ['/etc/hosts', '/home/demo', '/var/lib/docker', '/usr/lib/systemd', '/lib/modules', '/boot/config.txt', '/boot/firmware/config.txt', '/boot/efi/EFI', '/usr/lib/x86_64-linux-gnu/libc.so.6', '/lib/aarch64-linux-gnu', '/lib/arm-linux-gnueabihf/libc.so.6', '/root/.ssh', '/home/demo/.ssh']) assert.equal(paths.danger(p), 'system', p);
+    for (const p of ['/etc/nginx/nginx.conf', '/home/demo/x', '/var/lib/docker/x', '/srv/x', '/etcx', '/root/.ssh/authorized_keys', '/home/demo/.ssh/config', '/usr/lib/python3/x', '/home/demo/x.ssh']) assert.equal(paths.danger(p), null, p);
     const also = ['/srv/gate/way'];
     for (const [p, r] of [['/srv/gate', 'system'], ['/srv/gate/way', 'system'], ['/srv/gate/way/data', 'system'], ['/srv/gate/way/data/x', null], ['/srv/gate/other', null]]) assert.equal(paths.danger(p, also), r, p);
     assert.equal(paths.isInside('/ab', '/a'), false);
@@ -240,8 +240,8 @@ describe('the file area', { skip: real.skip }, () => {
       fs.writeFileSync(p('.local/share/Trash/files/fremd'), '');
       fs.writeFileSync(p('.local/share/Trash/info/fremd.trashinfo'), '[Trash Info]\nPath=/x\nDeletionDate=2001-01-01T00:00:00\n');
       fs.writeFileSync(p('.local/share/Trash/files/ohne'), '');
-      for (const off of [-2 * 3600000, 365 * day]) assert.equal(await trash.sweep(bin, now + off), 0, 'the clocks differ');
-      assert.equal(await trash.sweep(bin, now), 1);
+      for (const off of [-2 * 3600000, 365 * day]) assert.equal(await trash.sweep(bin, { now: now + off }), 0, 'the clocks differ');
+      assert.equal(await trash.sweep(bin, { now }), 1);
       assert.deepEqual(inBin(home), ['fremd', 'geraet', 'neu', 'ohne', 'uhr']);
       assert.deepEqual(await trash.empty(bin), { removed: 5, failed: [] });
       assert.deepEqual(fs.readdirSync(bin.toString()).sort(), ['files', 'info']);
@@ -252,7 +252,7 @@ describe('the file area', { skip: real.skip }, () => {
       const bin = await trash.binOf(home);
       const { rmdir } = s;
       s.rmdir = (f) => (path.basename(String(f)).startsWith('b.') ? Promise.reject(new SftpError('failure')) : rmdir.call(s, f));
-      try { assert.equal(await trash.sweep(bin, now), 2); } finally { s.rmdir = rmdir; }
+      try { assert.equal(await trash.sweep(bin, { now }), 2); } finally { s.rmdir = rmdir; }
       assert.deepEqual(inBin(home), ['b']);
     });
     it('does not use a bin others may enter, or a link in its place', async () => {
@@ -337,6 +337,15 @@ describe('the file area', { skip: real.skip }, () => {
       assert.equal(fs.statSync(p('x')).mode & 0o7777, 0o750, 'without setuid and setgid');
       const bin = p('.local/share/Trash/files');
       assert.equal(fs.readFileSync(path.join(bin, fs.readdirSync(bin)[0]), 'utf8'), 'alt');
+    });
+    it('what can not be replaced is refused before the first byte', async () => {
+      fs.writeFileSync(p('x'), 'alt');
+      const start = () => Upload.start(s, { dir: home, name: 'x', size: 3, replace: true, trash });
+      await saying([['/', '/'], ['/', p('x')]], () => assert.rejects(start(), code('mounted')));
+      fs.writeFileSync(p('.local'), 'a file in the way');
+      await assert.rejects(start(), code('no_trash'));
+      assert.deepEqual(only(), []);
+      assert.equal(fs.readFileSync(p('x'), 'utf8'), 'alt');
     });
     it('broken off while replacing: the mode of the old file is not forgotten', async () => {
       fs.writeFileSync(p('x'), 'alt', { mode: 0o600 });

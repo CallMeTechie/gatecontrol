@@ -1,0 +1,106 @@
+'use strict';
+
+// The file area without a browser (public/js/remote-files-kit.js) and what its page needs (texts, templates).
+// Clicking through it: tests/e2e/scenarios/49-ssh-files.js.
+
+const { describe, it } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const K = require('../public/js/remote-files-kit');
+const { OPS, STATUS } = require('../src/routes/remoteFiles');
+
+const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
+
+describe('file area: kit', () => {
+  it('sizes and dates', () => {
+    assert.deepEqual([0, 512, 1536, 88064, 10 * 1024 ** 3].map((n) => K.size(n, 'de')), ['0 B', '512 B', '1,5 KB', '86 KB', '10 GB']);
+    assert.equal(K.size(null, 'de'), '');
+    const now = new Date(2026, 11, 30, 15).getTime();
+    assert.equal(K.when(new Date(2026, 11, 30, 14, 2).getTime() / 1000, 'de', now), '14:02');
+    assert.equal(K.when(new Date(2026, 11, 2).getTime() / 1000, 'de', now), '02.12.');
+    assert.equal(K.when(new Date(2025, 11, 2).getTime() / 1000, 'de', now), '02.12.2025');
+  });
+  it('folders first, numbers as numbers', () => {
+    const e = (name, type, size, link) => ({ name, type, size, link });
+    const l = [e('b10', 'file', 1), e('b9', 'file', 3), e('z', 'dir'), e('l', 'link', 0, { type: 'dir' }), e('A', 'file', 2)];
+    const n = (x) => x.map((y) => y.name).join(' ');
+    assert.equal(n(K.sort(l, 'name', false, 'de')), 'l z A b9 b10');
+    assert.equal(n(K.sort(l, 'size', true, 'de')), 'z l b9 A b10');
+  });
+  it('names', () => {
+    assert.deepEqual(['a', '', ' ', 'a/b', '..', 'ü'.repeat(128)].map(K.nameFault), [null, 'empty', 'empty', 'slash', 'dots', 'long']);
+    assert.equal(K.kind({ type: 'file', name: 'x.PNG' }), 'image');
+    assert.equal(K.kind({ type: 'link', name: 'x', link: { type: null } }), 'link');
+  });
+  it('the address of a download is a path of this site, whatever the values are', () => {
+    assert.equal(K.downloadUrl('/remote/session/Ab_-1/files', { dir: 'L2E', id: 'Yg' }), '/remote/session/Ab_-1/files/download?dir=L2E&id=Yg');
+    for (const base of ['javascript:alert(1)//', '//evil.example/x', '/a//b', '/a/../b', 'https://evil.example/', '/a?b', '/', '', null]) assert.equal(K.downloadUrl(base, { id: 'Yg' }), null, String(base));
+    for (const id of ['', 'a&b=c', '"><b>', '../x', 'a b', null, 5, 'a'.repeat(9000)]) assert.equal(K.downloadUrl('/x', { id }), null, String(id));
+  });
+  it('many ids in pieces a request can carry', () => {
+    assert.deepEqual(K.pieces(['a', 'b']), [['a', 'b']]);
+    const ids = Array.from({ length: 1700 }, (_, i) => 'x'.repeat(300) + i);
+    const all = K.pieces(ids);
+    assert.deepEqual(all.flat(), ids);
+    assert.ok(all.every((x) => x.length <= 500 && JSON.stringify(x).length < 70000));
+    assert.equal(K.pieces(['y'.repeat(100000), 'z']).length, 2);
+  });
+  it('the parts of an upload: small first, larger on a quick line, halved on a slow one', () => {
+    const max = 8 << 20;
+    let n = K.nextPart(null, 0, max);
+    assert.equal(n, 1 << 20);
+    for (let i = 0; i < 5; i++) n = K.nextPart(n, 1000, max);
+    assert.equal(n, max);
+    assert.equal(K.nextPart(n, 10000, max), max);
+    for (let i = 0; i < 9; i++) n = K.nextPart(n, i % 2 ? Infinity : 30000, max);
+    assert.equal(n, 128 * 1024);
+    assert.equal(K.nextPart(null, 0, 1000), 1000);
+  });
+  it('gives up after about five minutes', () => {
+    let sum = 0;
+    let n = 0;
+    for (let ms; (ms = K.backoff(n)) != null; n++) sum += ms;
+    assert.ok(sum > 4 * 60000 && sum < 7 * 60000, String(sum));
+  });
+  it('a dropped folder: every file with its folders, empty ones too, more than one page of a reader', async () => {
+    const file = (name) => ({ isFile: true, name, file: (ok) => ok({ name }) });
+    const dir = (name, list) => ({ isFile: false, name, createReader() { let i = 0; return { readEntries: (ok) => { const p = list.slice(i, i + 100); i += 100; ok(p); } }; } });
+    const item = (e) => ({ kind: 'file', webkitGetAsEntry: () => e });
+    const out = await K.fromDrop({ items: [item(dir('a', [dir('leer', []), dir('b', Array.from({ length: 150 }, (_, i) => file('f' + i)))])), item(file('x'))] });
+    assert.equal(out.length, 152);
+    assert.deepEqual(out[0], { file: null, folders: ['a', 'leer'] });
+    assert.deepEqual(out[1].folders, ['a', 'b']);
+    assert.deepEqual(out.at(-1), { file: { name: 'x' }, folders: [] });
+  });
+});
+
+describe('file area: page', () => {
+  const js = read('public/js/remote-files.js');
+  it('every text is there in both languages, none is left over', () => {
+    const partial = [...read('templates/aurora/partials/remote-files-texts.njk').matchAll(/^ {2}(\w+): t\('remote\.files\.(\w+)'\)/gm)].map((m) => { assert.equal(m[1], m[2]); return m[1]; });
+    const used = new Set([...js.matchAll(/\bT\('(\w+)'/g), ...js.matchAll(/, '([a-z_]+)', '', function|, '([a-z_]+)', ' is-red'/g)].flatMap((m) => m.slice(1).filter(Boolean)));
+    for (const m of js.matchAll(/\bN\('(\w+)'/g)) { used.add(m[1] + '_one'); used.add(m[1] + '_other'); }
+    for (const k of ['deleted', 'put_away']) { used.add(k + '_one'); used.add(k + '_other'); }
+    for (const k of K.KNOWN) used.add('err_' + k);
+    for (const k of ['err_other', 'name_slash', 'name_dots', 'name_long', 'name_empty', 'up_wait', 'up_done', 'up_stopped', 'hidden_show', 'hidden_hide', 'only_hidden', 'empty', 'sort_up', 'sort_down', 'denied_title', 'fault_title', 'link_gone', 'cancel', 'close',
+      ...['name', 'mtime', 'size'].flatMap((c) => ['col_' + c, 'sort_' + c])]) used.add(k);
+    used.delete('name_'); used.delete('sort_'); used.delete('col_'); used.delete('up_');
+    assert.deepEqual([...used].filter((k) => !partial.includes(k)), [], 'missing in the partial');
+    assert.deepEqual(partial.filter((k) => !used.has(k)), [], 'left over');
+    for (const lang of ['de', 'en']) { const t = JSON.parse(read(`src/i18n/${lang}.json`)); for (const k of partial) assert.ok(t['remote.files.' + k], `${lang}: ${k}`); }
+  });
+  it('a refusal of the server has a sentence or the general one', () => {
+    for (const c of STATUS.keys()) assert.match(K.errorKey(c), /^err_/);
+    assert.equal(K.errorKey('constructor'), 'err_other');
+  });
+  it('asks only for what the server knows; names are never markup', () => {
+    for (const m of js.matchAll(/\bact\('(\w+)'/g)) assert.ok(OPS.has(m[1]), m[1]);
+    assert.doesNotMatch(js, /innerHTML|insertAdjacentHTML|outerHTML|document\.write/);
+  });
+  it('the terminal page shows nothing of it as long as nobody hands it an area', () => {
+    const page = read('templates/aurora/pages/remote-term.njk');
+    for (const line of page.split('\n').filter((l) => /rterm-btn-files|rterm-files|remote-files|rf-cfg/.test(l))) assert.ok(/\{% if term\.files %\}|\{% endif %\}|include|rf-cfg|script src/.test(line), line);
+    assert.doesNotMatch(read('src/routes/remoteSession.js'), /files/);
+  });
+});

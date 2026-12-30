@@ -37,6 +37,8 @@ const hasId = (html, id) => html.includes('id="' + id + '"');
 const editorTpl = (theme) => read(`templates/${theme}/partials/modals/route-edit.njk`);
 
 const env = new nunjucks.Environment(new nunjucks.FileSystemLoader(path.join(ROOT, 'templates')), { autoescape: true });
+
+require('../src/utils/scriptJson').addTo(env);
 env.addFilter('bytes', (v) => String(v || 0) + ' B');
 env.addFilter('reltime', () => '—');
 env.addFilter('truncate', (s, n) => (!s || s.length <= n ? (s || '') : s.substring(0, n) + '...'));
