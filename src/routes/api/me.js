@@ -39,6 +39,7 @@ const { avatarWriteLimiter, profileWriteLimiter } = require('../../middleware/ra
 const profileApi = require('./profileApi');
 const { confirmIdentity } = require('../../middleware/confirmIdentity');
 const { avatarUpload, handlers: avatarHandlers } = require('./avatarApi');
+const { isToken } = require('../../utils/principal');
 
 /** The web session's account (the /api/v1/me mount). */
 function webSessionUser(req) {
@@ -64,7 +65,7 @@ const selfServiceLimiter = rateLimit({
 });
 
 router.use((req, res, next) => {
-  if (req.tokenAuth) {
+  if (isToken(req)) {
     return res.status(403).json({ ok: false, error: req.t('error.users.session_required') });
   }
   const uid = userIdOf(req);

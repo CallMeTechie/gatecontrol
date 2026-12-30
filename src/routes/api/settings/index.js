@@ -6,6 +6,7 @@
 // here so it covers every sub-cluster regardless of mounting order.
 
 const { Router } = require('express');
+const { isToken } = require('../../../utils/principal');
 
 const router = Router();
 
@@ -58,7 +59,7 @@ const TOKEN_FORBIDDEN = [
   /^\/vpn-cert(\/|$)/,
 ];
 router.use((req, res, next) => {
-  if (!req.tokenAuth) return next();
+  if (!isToken(req)) return next();
   // Express läuft mit strict:false/caseSensitive:false — `/security/` und
   // `/SECURITY` erreichen dieselbe Route. Vor dem Abgleich normalisieren,
   // sonst umgeht jede Schreibweise die Liste.

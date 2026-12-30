@@ -31,6 +31,7 @@ const logProblems = require('../../services/logProblems');
 const logExport = require('../../services/logExport');
 const logQuery = require('../../utils/logQuery');
 const logger = require('../../utils/logger');
+const { isToken } = require('../../utils/principal');
 
 const router = Router();
 
@@ -39,7 +40,7 @@ const LICENSED_SOURCES = ['activity', 'access'];
 const SCOPES = ['view', 'selection', 'problem', 'window', 'report'];
 
 function admin(req) {
-  return !req.tokenAuth && isAdminSession(req);
+  return !isToken(req) && isAdminSession(req);
 }
 function allowedSources(req) {
   return admin(req) ? logEvents.SOURCES.slice() : TOKEN_SOURCES.slice();

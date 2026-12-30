@@ -5,6 +5,7 @@ const argon2 = require('argon2');
 const { getDb } = require('../../db/connection');
 const wg = require('../../services/wireguard');
 const activity = require('../../services/activity');
+const { isToken } = require('../../utils/principal');
 
 const router = Router();
 
@@ -30,7 +31,7 @@ router.get('/status', async (req, res) => {
 const _wgRestartWindow = new Map();
 router.post('/restart', async (req, res) => {
   try {
-    if (req.tokenAuth) {
+    if (isToken(req)) {
       return res.status(403).json({ ok: false, error: req.t('error.wireguard.restart') });
     }
     const key = `session:${req.session?.userId || req.ip}`;
