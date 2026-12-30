@@ -561,3 +561,21 @@ describe('the notice', () => {
     assert.ok(w.db.prepare('SELECT revoked_at FROM notifications WHERE id = ?').get(n.id).revoked_at);
   });
 });
+
+// the last one: the accounts are others afterwards
+describe('a whole backup put in', () => {
+  it('holds nothing of the access and leaves it off, also when everybody and every computer is back', async () => {
+    const backup = require('../src/services/backup');
+    const nora = await w.person('nora');
+    const box = w.peer('regal2', '10.8.0.52');
+    const a = await w.access(nora, box, 'nora');
+    const r = await w.propose(a, [['set', 'a', 2]]);
+    const file = await backup.createBackup();
+    assert.ok(!/mcp_|"nora","enabled"|req_[0-9a-f]{24}/.test(JSON.stringify(file)));
+    await backup.restoreBackup(file);
+    assert.equal(w.store.access(a.id).enabled, 0);
+    assert.deepEqual([w.store.request(r.id).state, w.store.request(r.id).code], ['canceled', 'restored']);
+    await assert.rejects(w.propose(a, [['vpn', 'a', 2]]), { code: 'no_access' });
+    assert.equal(w.place.a, 1);
+  });
+});
