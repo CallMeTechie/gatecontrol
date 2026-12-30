@@ -1,6 +1,6 @@
 'use strict';
 
-// gc.remote, version 13 — the core part of the plugin "Fernzugriff"
+// gc.remote, version 14 — the core part of the plugin "Fernzugriff"
 // (gatecontrol-remote; docs/plugins.md "Remote access"). A plugin process has
 // no network of its own and its frames have connect-src 'none', so the core
 // keeps the transport (guacd, the tunnels, the session page, the key vault,
@@ -41,7 +41,8 @@
 // 12: enrollment.installer — the one line that sets a Linux computer up (agentScript, GET /agent.sh)
 // 13: end for a person and / or a target, with a reason; end by sessionId takes the ticket too (no reconnect). The core
 //     itself ends the sessions of a person, an app token or a VPN device that lost its access (revoke.js)
-const VERSION = 13;
+// 14: gatewaySsh.end — the plugin ends a gateway terminal it opened; the event of the end of a session names its ticket (ref)
+const VERSION = 14;
 
 const sessions = require('./sessions');
 const vault = require('./vault');
@@ -120,6 +121,7 @@ async function call(plugin, op, args) {
     case 'coreKey.forget': return coreKey().forget(plugin, a.targetId);
     case 'gatewaySsh.list': return require('../gatewaySsh/forPlugin').list();
     case 'gatewaySsh.open': return require('../gatewaySsh/forPlugin').open(plugin, a);
+    case 'gatewaySsh.end': return sessions.endGatewayFor(plugin, a); // version 14
     default: {
       const e = new Error('unknown host API');
       e.code = 'unknown_api';
