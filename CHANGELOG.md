@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.372.3] — 2026-12-30
+
+### Fixes
+- „Schlüssel einrichten“ versteht sudo-rs und zählt falsche sudo-Passwörter (#704)
+
+---
+
 ## [1.372.2] — 2026-12-30
 
 ### Fixes
