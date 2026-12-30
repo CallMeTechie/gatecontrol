@@ -10672,7 +10672,7 @@
   "assistant.plan.phone.may_vpn": "only the VPN, no list of services and no Remote Desktop",
   "assistant.plan.phone.may_wireguard": "only the VPN. The GateControl app does not exist for iPhones",
   "assistant.plan.act.phone_add.title": "Set up {{name}} for {{person}}",
-  "assistant.plan.act.phone_add.before": "{{person}} has {{n}} devices in the VPN so far.",
+  "assistant.plan.act.phone_add.before": "Devices of {{person}} in the VPN so far: {{n}}.",
   "assistant.plan.act.phone_add.after": "{{person}} gets one more device: {{name}}, {{kind}}. It may use: {{may}}.",
   "assistant.plan.act.phone_add.note": "Nothing changes about the account, the rights and the groups of {{person}}. Taking it back locks this phone only.",
   "assistant.plan.warn.phone_child": "{{person}} is registered as a child.",

@@ -18,6 +18,8 @@
 //   remote     the plugin „Fernzugriff“ is there, but offers no action
 //   plugin     a real plugin is installed that offers one (fixtures/plugins/remote-demo), and GateControl has an https address
 //   approver   true: another administrator approved the plan that waits, false: this one again
+//   people     Mia (an adult) and Ben (a child of a family group), and GateControl has an https address
+//   phone      an Android phone uses this code    connected   every device shook hands just now
 //   answer     how the plugin answers (its /assistant)    redeem   a computer uses this code and comes into the VPN
 
 process.env.NODE_ENV = 'test';
@@ -76,6 +78,22 @@ async function control(b) {
     const u = db().prepare(`SELECT id, display_name AS name FROM users WHERE username ${b.approver ? '=' : '<>'} 'alex' AND role = 'admin' ORDER BY id LIMIT 1`).get();
     db().prepare("UPDATE assistant_plans SET decided_by = ?, decided_name = ? WHERE state = 'waiting_human'").run(u.id, u.name || 'Administrator');
   }
+  if (b.people) {
+    require('../../config/default').app.baseUrl = 'https://gate.example.com';
+    const add = db().prepare("INSERT OR IGNORE INTO users (username, display_name, password_hash, role, enabled) VALUES (?, ?, 'x', 'user', 1)");
+    for (const [u, n] of [['mia', 'Mia Muster'], ['ben', 'Ben Beispiel']]) add.run(u, n);
+    const family = db().prepare("INSERT INTO groups (name, kind) VALUES ('Familie Muster', 'family')").run().lastInsertRowid;
+    db().prepare("INSERT INTO group_members (group_id, user_id, role) SELECT ?, id, 'child' FROM users WHERE username = 'ben'").run(family);
+    // there is no `wg` here: the configuration of an iPhone names the key of the server
+    const keys = require('../../src/utils/crypto');
+    const { privateKey, publicKey } = await keys.generateKeyPair();
+    keys.derivePublicKey = async () => publicKey;
+    const conf = require('../../config/default').wireguard.configPath;
+    require('node:fs').mkdirSync(require('node:path').dirname(conf), { recursive: true });
+    require('node:fs').writeFileSync(conf, `[Interface]\nPrivateKey = ${privateKey}\n`);
+  }
+  if (b.phone) await require('../../src/services/clientEnrollment').redeemCode(b.phone, { hostname: 'Pixel 9', platform: 'android', clientVersion: '3.0.0' }, '192.0.2.77');
+  if (b.connected) db().prepare("UPDATE peers SET latest_handshake = ? WHERE peer_type <> 'gateway'").run(Math.floor(Date.now() / 1000) + 1);
   if (b.expire) db().prepare('UPDATE client_enrollment_codes SET expires_at = ? WHERE consumed_at IS NULL').run(Date.now() - 1);
   if (b.mail !== undefined) for (const [k, v] of [['smtp_host', 'mail.example.com'], ['smtp_port', '587'], ['smtp_from', 'gc@example.com']]) require('../../src/services/settings').set(k, b.mail ? v : '');
   if (b.bent !== undefined) bent = b.bent;

@@ -60,7 +60,7 @@ function protection(userId) {
     const h = home.get(g.id);
     if (!h.enabled) continue;
     const p = home.profileOfUser(g.id, userId);
-    if (p === h.profiles[0] && !p.schedules.length) continue;
+    if (p.id === h.profiles[0].id && !p.schedules.length) continue;
     rules = true;
     if (!on || !(own || (mine.home && mine.home.profile === p.id))) holds = false;
   }

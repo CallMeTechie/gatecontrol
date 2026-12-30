@@ -80,7 +80,9 @@ function tool(actor) {
 const asDomain = (v) => { const d = domainToASCII(String(v || '').trim().toLowerCase().replace(/\.$/, '')); return d && !validateDomain(d) && d.includes('.') && !net.isIP(d) ? d : ''; };
 const asAddress = (v) => (net.isIPv4(String(v || '').trim()) ? String(v).trim() : '');
 
-const EMPTY = Object.freeze({ domain: '', address: '', port: '', access: 'vpn', name: '', account: 'new', user: '', open: '', email: '', person: '', kind: 'android', rights: '' });
+const EMPTY = Object.freeze({ domain: '', address: '', port: '', access: 'vpn', name: '', account: 'new', user: '', open: '', email: '' });
+const EMPTY_PHONE = Object.freeze({ person: '', name: '', kind: 'android', rights: '' });
+const emptyOf = (s) => (TEMPLATES[s.template].phone ? EMPTY_PHONE : EMPTY);
 
 /** The account behind the placeholder of a person, as text; '' when it is not exactly one a device can be for. */
 function personIn(redactor, word) {
@@ -96,7 +98,7 @@ function open({ args, redactor, originals, actor }) {
   const v = schemaLib.validate(offer.input, args && typeof args === 'object' && !Array.isArray(args) ? args : {});
   if (!v.ok) throw new PlanError('bad_input');
   const typed = (word) => { const w = word ? redactor.written(word, originals) : null; return w && w.typed ? w.value : ''; };
-  if (TEMPLATES[v.value.template].phone) return { v: 1, template: 'phone', state: 'open', planId: null, values: { ...EMPTY, person: typed(v.value.person) ? personIn(redactor, v.value.person) : '' } };
+  if (TEMPLATES[v.value.template].phone) return { v: 1, template: 'phone', state: 'open', planId: null, values: { ...EMPTY_PHONE, person: typed(v.value.person) ? personIn(redactor, v.value.person) : '' } };
   return { v: 1, template: v.value.template, state: 'open', planId: null, values: { ...EMPTY, domain: asDomain(typed(v.value.domain)), address: TEMPLATES[v.value.template].publish ? '' : asAddress(typed(v.value.address)) } };
 }
 
@@ -242,7 +244,7 @@ function lay({ row, data, setup }, who, actor, runId, steps, kept) {
   propose.checkRoom(actor.id, (p) => p.conversation_id !== row.conversation_id);
   return getDb().transaction(() => {
     const made = propose.save({ actor, trigger: 'chat', tainted: store.runsOf(row.conversation_id).some((r) => r.tainted === 1), host: who.host || null, conversationId: row.conversation_id, runId, session: planStore.sessionHash(who.sid) }, steps);
-    Object.assign(setup, { state: 'planned', planId: made.id, values: { ...EMPTY, ...kept } });
+    Object.assign(setup, { state: 'planned', planId: made.id, values: { ...emptyOf(setup), ...kept } });
     save(row, data);
     return made.id;
   })();
@@ -343,7 +345,7 @@ function cancel(runId, who) {
   const { row, data, setup } = load(who.userId, runId);
   if (row.state === 'running' || working.has(`plan:${runId}`)) throw new SetupError('busy');
   if (setup.state !== 'open') throw new SetupError('closed');
-  Object.assign(setup, { state: 'canceled', values: { ...EMPTY } });
+  Object.assign(setup, { state: 'canceled', values: { ...emptyOf(setup) } });
   save(row, data);
 }
 

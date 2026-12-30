@@ -40,7 +40,7 @@
   function take(u, setup) {
     u.setup = setup;
     if (!u.form || !u.edit) u.form = Object.assign({}, setup.values);
-    if (!setup.values.domain || (!opening(u) && !setup.values.address)) u.place = true; // nothing known to show: fields at once
+    if (!phone(u) && (!setup.values.domain || (!opening(u) && !setup.values.address))) u.place = true; // nothing known to show: fields at once
   }
   async function need(id) {
     const u = entry(id);
@@ -205,7 +205,7 @@
     const rights = f.rights || (childOf(u) ? 'vpn' : 'app');
     return [el('div', { class: 'asu-f' }, [el('label', { for: id, text: t('assistant.ui.setup.person') }), sel, el('span', { class: 'apl-sm', id: id + '-h', text: t('assistant.ui.setup.person_hint') }), wrong ? el('p', { class: 'zn-field-error', id: id + '-e', role: 'alert', text: u.wrong.error }) : null]),
       field(u, m, 'name', t('assistant.ui.setup.phone_name'), t('assistant.ui.setup.phone_name_hint'), { maxLength: 60, autocapitalize: 'sentences' }),
-      choices(u, m, 'kind', t('assistant.ui.setup.kind'), ['android', 'iphone'].map((k) => [k, t('assistant.ui.setup.kind_' + k), t('assistant.ui.setup.kind_' + k + '_hint')]), f.kind || 'android', (k) => { f.kind = k; redraw(u.id, 'kind-' + k); }),
+      choices(u, m, 'kind', t('assistant.ui.setup.kind'), [['android', t('assistant.ui.setup.kind_android'), t('assistant.ui.setup.kind_android_hint')], ['iphone', t('assistant.ui.setup.kind_iphone'), t('assistant.ui.setup.kind_iphone_hint')]], f.kind || 'android', (k) => { f.kind = k; redraw(u.id, 'kind-' + k); }),
       f.kind === 'iphone' ? null : choices(u, m, 'rights', t('assistant.ui.setup.rights'), [['app', t('assistant.ui.setup.rights_app'), t('assistant.ui.setup.rights_app_hint')], ['vpn', t('assistant.ui.setup.rights_vpn'), t('assistant.ui.setup.rights_vpn_hint')]], rights, (k) => { f.rights = k; redraw(u.id, 'rights-' + k); })];
   }
   const link = (key, href) => el('a', { class: 'as-btn', href, text: t(key) });

@@ -263,7 +263,7 @@
     }
     const n = u.plan.steps.length;
     return identify({
-      text: what === 'human' ? t('assistant.ui.confirm.human' + ((u.plan.steps || []).some((s) => s.human && s.human.ask !== 'server') ? '_phone' : '')) : what === 'undo' ? t('assistant.ui.confirm.undo') : (body.upTo < n ? t('assistant.ui.confirm.part', { n: body.upTo, all: n }) : tn('assistant.ui.confirm.plan', n)) + (what === 'approve' ? opens(u.plan, body.upTo) || (always(u.plan) ? ' ' + t('assistant.ui.plan.confirm_always') : '') : ''),
+      text: what === 'human' ? t((u.plan.steps || []).some((s) => s.human && ['android', 'iphone'].includes(s.human.ask)) ? 'assistant.ui.confirm.human_phone' : 'assistant.ui.confirm.human') : what === 'undo' ? t('assistant.ui.confirm.undo') : (body.upTo < n ? t('assistant.ui.confirm.part', { n: body.upTo, all: n }) : tn('assistant.ui.confirm.plan', n)) + (what === 'approve' ? opens(u.plan, body.upTo) || (always(u.plan) ? ' ' + t('assistant.ui.plan.confirm_always') : '') : ''),
       ok: t(what === 'human' ? 'assistant.ui.confirm.ok_human' : what === 'undo' ? 'assistant.ui.confirm.ok_undo' : 'assistant.ui.confirm.ok_plan'),
       begin: () => post('confirm', { digest: body.digest, for: what }),
       run: (confirmation) => post(what, Object.assign({}, body, { confirmation })),
@@ -429,17 +429,16 @@
     const p = u.plan;
     const h = s.human;
     const kind = ['android', 'iphone'].includes(h.ask) ? h.ask : null;
-    const word = (key, args) => t('assistant.ui.human.' + (kind ? 'phone_' : '') + key, args);
     const can = !!(p.can && p.can.human);
     const ask = (key, text, cls) => decide(u, key, text, cls, () => send(u, 'human', { digest: p.digest }));
     const out = [];
-    if (h.yours === false && !['redeemed', 'vpn'].includes(h.phase)) out.push(el('p', { 'data-other': '1', text: word('other', { name: (p.decision && p.decision.by) || '–' }) }));
-    else if (h.phase === 'idle') out.push(el('p', { text: t('assistant.ui.human.' + (kind === 'iphone' ? 'iphone_turn' : kind ? 'phone_turn' : 'turn')) }), can ? el('div', { class: 'as-acts' }, [ask('human', word('show'), 'as-pri')]) : null, el('p', { class: 'apl-sm', text: t('assistant.ui.human.' + (kind === 'iphone' ? 'iphone_then' : 'then')) }));
+    if (h.yours === false && !['redeemed', 'vpn'].includes(h.phase)) out.push(el('p', { 'data-other': '1', text: t(kind ? 'assistant.ui.human.phone_other' : 'assistant.ui.human.other', { name: (p.decision && p.decision.by) || '–' }) }));
+    else if (h.phase === 'idle') out.push(el('p', { text: t(kind === 'iphone' ? 'assistant.ui.human.iphone_turn' : kind ? 'assistant.ui.human.phone_turn' : 'assistant.ui.human.turn') }), can ? el('div', { class: 'as-acts' }, [ask('human', t(kind ? 'assistant.ui.human.phone_show' : 'assistant.ui.human.show'), 'as-pri')]) : null, el('p', { class: 'apl-sm', text: t(kind === 'iphone' ? 'assistant.ui.human.iphone_then' : 'assistant.ui.human.then') }));
     else if (h.phase === 'expired') out.push(el('div', { class: 'apl-note', 'data-tone': 'warn' }, [el('b', { text: t('assistant.ui.human.expired') }), el('p', { text: t('assistant.ui.human.expired_text') })]), can ? el('div', { class: 'as-acts' }, [ask('human', t('assistant.ui.human.again'), 'as-pri')]) : null);
     else if (h.phase === 'code') {
       if (u.command && kind) out.push(phoneNode(u));
       else if (u.command) out.push(commandNode(u), whatNode(u));
-      else out.push(el('p', { text: word('elsewhere') }), can ? el('div', { class: 'as-acts' }, [ask('human', t('assistant.ui.human.again'), '')]) : null);
+      else out.push(el('p', { text: t(kind ? 'assistant.ui.human.phone_elsewhere' : 'assistant.ui.human.elsewhere') }), can ? el('div', { class: 'as-acts' }, [ask('human', t('assistant.ui.human.again'), '')]) : null);
     }
     if (h.phase !== 'idle') out.push(el('ol', { class: 'apl-live' }, (h.live || []).map((x) => el('li', { 'data-state': String(x.state) }, [el('i', { 'aria-hidden': 'true', text: LIVE_MARK[x.state] || '·' }), el('span', { text: String(x.text || '') })]))));
     if (h.hint) out.push(el('div', { class: 'apl-note', 'data-tone': 'warn', 'data-hint': h.hint.code }, [el('b', { text: h.hint.title || '' }), h.hint.text ? el('p', { text: h.hint.text }) : null, h.hint.code === 'conflict' && pageOf(s) ? el('div', { class: 'as-acts' }, [link(t('assistant.ui.plan.to_remote'), pageOf(s))]) : null]));
