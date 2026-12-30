@@ -8,8 +8,9 @@
 // step, so nobody is told twice. Devices from before the update and out of a backup have none (backup.js).
 //
 // The device it is about gets no push: whoever holds it could read the notice away. The person always finds it in the
-// portal, also without another device. Somebody who set up their own device finds it only there. A device of the household
-// belongs to nobody: no notice. Who set it up is not named — the portal does not show people who administers the server.
+// portal, also without another device. An own device is told the same way, without a sound: with a stolen password somebody
+// could set one up by the sign-in in the app. („info“, not `silent`: that one shows nothing on Windows.) A device of the
+// household belongs to nobody: no notice. Who set it up is not named — the portal does not show people who administers the server.
 
 const { getDb } = require('../db/connection');
 const logger = require('../utils/logger');
@@ -56,7 +57,7 @@ function tell(owner, { peer, token, own }) {
   // the name somebody chose, else the device's own
   const chosen = token && !token.name.startsWith(prefix) ? token.name : peer.name;
   const vars = { name: require('./notify/sanitize').line(chosen, NAME_MAX), when: hub.fmtWhen(Date.now(), lang) };
-  const devices = own ? [] : require('./notify/router').devicesOfUsers([owner])
+  const devices = require('./notify/router').devicesOfUsers([owner])
     .filter((d) => d.peer_id !== peer.id && !(token && d.token_id === token.id)).map((d) => d.token_id);
   const body = `${text.t(lang, own ? 'push.new_device.own' : 'push.new_device.by_admin', vars)} ${text.t(lang, own ? 'push.new_device.own_help' : (token ? 'push.new_device.help_portal' : 'push.new_device.help'))}`;
   const r = hub.publish({

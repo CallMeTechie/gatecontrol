@@ -97,6 +97,9 @@ describe('a device an administrator set up', () => {
     assert.equal(notices(anna).length, 1);
     assert.match(notices(anna)[0].body, /^„Annas PC“ .* von einem Administrator/);
     await supertest(app).post('/api/v1/client/register').set('Authorization', `Bearer ${r.body.token}`).send({ hostname: `pc-${n}`, platform: 'windows', clientVersion: '2.0.1' }).expect(200);
+    // an access is for one device: another computer with it gets the same one, no second
+    const other = await supertest(app).post('/api/v1/client/register').set('Authorization', `Bearer ${r.body.token}`).send({ hostname: `other-${n}`, platform: 'windows', clientVersion: '2.0.1' }).expect(200);
+    assert.equal(other.body.peerId, first.body.peerId);
     assert.equal(notices(anna).length, 1);
   });
 
@@ -137,14 +140,17 @@ describe('a device an administrator set up', () => {
 });
 
 describe('an own device', () => {
-  it('an own code or the sign-in in the app: only in the portal, no alarm', async () => {
+  it('an own code or the sign-in in the app: the other devices hear of it without a sound', async () => {
     const { code } = enrollment.createCode({ userId: anna, actorId: anna });
     await redeem(code).expect(200);
     const [x, ...more] = notices(anna);
     assert.equal(more.length, 0);
     assert.equal(x.priority, 'info');
     assert.match(x.body, /^Du hast .* eingerichtet\. Warst du das nicht,/);
-    assert.deepEqual(rowsOf(x.id).map((d) => d.token_id), [0]);
+    // somebody with a stolen password signs in in the app: the person's phone shows it, the new device does not get it.
+    // „info“: the apps show it without sound; `silent` would show nothing at all on Windows
+    assert.deepEqual(rowsOf(x.id).map((d) => d.token_id), [0, phone.tokenId]);
+    assert.equal(x.silent, 0);
   });
 
   it('an administrator for themselves: the same', async () => {
@@ -181,6 +187,13 @@ describe('nothing new', () => {
     const again = enrollment.createCode({ peerId: r.body.peerId, actorId: adminId });
     await redeem(again.code).expect(200);
     assert.equal(notices(anna).length, 1);
+  });
+
+  it('a device from before the update that takes a new code', async () => {
+    const { code } = enrollment.createCode({ peerId: phone.peerId, actorId: adminId });
+    await redeem(code).expect(200);
+    await handshake(phone.peerId);
+    assert.equal(notices(anna).length, 0);
   });
 
   it('a device from before the update', async () => {

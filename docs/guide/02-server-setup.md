@@ -303,7 +303,8 @@ time and what to do if the person does not know it. Who set it up is only given 
 - It is in the portal under “Notifications” and goes to the person's other devices with
   the GateControl app, silently during quiet hours. The new device itself does not get
   it. There is no e-mail for it.
-- If the person sets up their own device, it is only in the portal.
+- If the person sets up their own device, the notification comes the same way, but without
+  a sound. This shows when somebody signed in in the app with their password.
 - Children get the notification like everybody else.
 - There is no notification for devices of the household account, when the same device is
   set up again, and after restoring a backup.

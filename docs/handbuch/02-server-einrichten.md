@@ -307,7 +307,8 @@ eingerichtet hat, steht darin nur als „ein Administrator“.
 - Sie steht im Portal unter „Mitteilungen“ und kommt auf die anderen Geräte der
   Person mit der GateControl-App, in den Ruhezeiten still. Das neue Gerät selbst
   bekommt sie nicht. Eine E-Mail gibt es dafür nicht.
-- Richtet die Person ihr Gerät selbst ein, steht es nur im Portal.
+- Richtet die Person ihr Gerät selbst ein, kommt die Mitteilung genauso, aber ohne Ton.
+  So fällt auf, wenn sich jemand mit ihrem Passwort in der App angemeldet hat.
 - Kinder bekommen die Mitteilung wie alle anderen.
 - Keine Mitteilung gibt es für Geräte des Haushaltskontos, wenn dasselbe Gerät neu
   eingerichtet wird und nach dem Einspielen einer Sicherung.
