@@ -43,6 +43,7 @@
   const pop = $('as-pop');
   const pill = $('as-pill');
   const opener = $('as-open');
+  const entry = $('nav-assistant');
   const grip = $('as-grip');
   const NS = 'http://www.w3.org/2000/svg';
   const SHOW_LAST = 20; // runs drawn at once, earlier ones on demand
@@ -166,7 +167,7 @@
     B.apply();
     panel.hidden = true;
     grip.hidden = true;
-    if (opener) opener.hidden = true;
+    [opener, entry].forEach((b) => { if (b) b.hidden = true; });
     sync();
   }
   function showAgain() {
@@ -174,7 +175,7 @@
     gone = false;
     panel.hidden = false;
     grip.hidden = false;
-    if (opener) opener.hidden = false;
+    [opener, entry].forEach((b) => { if (b) b.hidden = false; });
     sync();
   }
 
@@ -553,6 +554,7 @@
     return el('div', { class: 'as-start', id: 'as-start' }, noticedNodes().concat([
       el('h3', { class: 'as-hello', text: t(change ? 'assistant.ui.start_title_plans' : 'assistant.ui.start_title') }),
       el('p', { class: 'as-mu', text: t(change ? 'assistant.ui.start_text_plans' : 'assistant.ui.start_text') }),
+      plans && plans.stopped && !(watched() && state.watch.stopped) ? el('p', { class: 'as-card', 'data-tone': 'warn', text: t('assistant.ui.watch.stopped') }) : null,
       state && state.ready ? el('div', { class: 'as-sug' }, qs.map((q) => btn(q.text, () => ask(q.text), 'as-sugb')).concat(order ? [btn(t('assistant.ui.order.begin') + ' …', beginOrder, 'as-sugb')] : [])) : null,
       el('div', { class: 'as-links' }, [plans ? el('a', { class: 'asp-link', href: '/approvals', text: plans.open ? t('assistant.ui.approvals_n', { n: plans.open }) : t('assistant.ui.approvals') }) : null,
         btn(t('assistant.ui.history'), historyDialog, 'asp-link'), btn(t('assistant.ui.open_handbook'), () => handbookDialog({}), 'asp-link')]),
@@ -1120,6 +1122,13 @@
   // ══ Wiring ════════════════════════════════════════════════════════════
   function grow() { input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight, 140) + 'px'; }
   if (opener) opener.addEventListener('click', () => setOpen(!isOpen(), { focus: true }));
+  // the entry in the menu of the phone: the menu closes itself (app.js) and takes the focus back first
+  if (entry) entry.addEventListener('click', () => setTimeout(() => setOpen(true, { focus: true }), 0));
+  // on the phone the sidebar covers the page: a way to another page closes it, or nobody would see that page
+  panel.addEventListener('click', (e) => {
+    const a = e.target.closest('a[href]');
+    if (a && mqFull.matches && !e.defaultPrevented && !a.target && !e.ctrlKey && !e.metaKey && !e.shiftKey) setOpen(false);
+  });
   grip.addEventListener('click', () => setOpen(true, { focus: true }));
   $('as-close').addEventListener('click', () => setOpen(false, { focus: true }));
   $('as-new').addEventListener('click', startNew);

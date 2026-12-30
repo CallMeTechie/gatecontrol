@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.370.0] — 2026-12-30
+
+### Features
+- KI-Assistent richtet ein Handy für eine vorhandene Person ein (Paket 6a) (#693)
+
+---
+
 ## [1.369.1] — 2026-12-30
 
 ### Fixes

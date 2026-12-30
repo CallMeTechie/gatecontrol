@@ -46,7 +46,7 @@ yet.
 - **Open:** with the button in the top bar or the handle at the right edge. On a
   PC the page moves aside. In a narrower window the menu on the left folds to its
   icons. In small windows the assistant lies over the page, on a phone it fills
-  the screen.
+  the screen. There you also find it under **“More” → “AI assistant”**.
 - **Collapse:** with the arrow at the top right. Drag the left edge of the
   sidebar to make it wider or narrower.
 - **Ask:** write your question and press Enter. Shift and Enter starts a new
@@ -526,6 +526,12 @@ that belongs to the gateway there.
 The web address is created and protected. Start the program on the server. If it
 only runs for the server itself, set it to answer in the home network as well. Then
 click **“Check again”**.
+
+#### “The gateway … cannot be reached right now”
+
+That is why GateControl could not check whether the server answers. Check that the
+gateway has power and internet. Once it is back, click **“Check again”**. Undoing
+works without the gateway as well.
 
 #### “… does not point at GateControl yet”
 

@@ -120,8 +120,11 @@ Basis `/api/v1/assistant/runs/:id/setup`. **Nur angemeldete Administrator-Sitzun
 - Lizenz: `http_routes`, `gateway_http_targets`, bei einem Verbund `gateway_pool_failover` (`routeLicense.mayCreateHost`). `hosts.create` prüft keine.
 - Ziel ist eine IPv4-Adresse **im Heimnetz des Gateways dieser Domain** (`telemetry.lan_subnets`; bei einem Verbund in dem jedes Gateways, das eines meldet). Meldet keines ein Netz, wird nichts vorgelegt und nichts geprüft (`host_net_missing`). Das innere Docker-Netz `172.17.0.0/16` zählt nur, wenn das Gateway es als sein Hauptnetz meldet.
 - Nie GateControl selbst (eigene Schnittstellen, eigene Namen aufgelöst, öffentliche Adresse), nie ein Gateway oder eine seiner Zusatzadressen, nie das VPN-Netz, Loopback, Link-Local, Multicast, Netz- oder Rundrufadresse.
+- Der Name des Portals im VPN (`home.<interner Name>`) wird dafür nicht gefragt: Öffentliche DNS-Server kennen ihn nie, und er führt zur VPN-Adresse von GateControl.
 - Kann GateControl seine eigene Adresse im Heimnetz nicht feststellen (eigenes Container-Netz, oder die Namensauflösung antwortet nicht in 3 Sekunden), steht das als Hinweis `host_own_unknown` im Plan.
 - Direkt vor dem Schreiben, ohne Warten dazwischen, noch einmal alles (`beforeWrite`, `env.still()`): Plan läuft noch, Not-Aus, Bereich, Assistent, Rolle, „Anhalten“, Domain und ihr Gateway wie im Plan, Name frei, Lizenz. Bei einer Abweichung wird nichts geschrieben.
+
+**Aufrufgrenzen:** `/assistant` hat eigene, je Anmeldung. „Alles stoppen“, Anhalten, „Hier beenden“, Ablehnen und Rückgängig machen haben noch eine eigene (240 je Minute): Offene Dashboards derselben Adresse können sie nicht aufbrauchen.
 
 **Hinweise im Plan** (halten nichts auf): `host_port_silent` (auf dem Port antwortet nichts), `host_port_unknown` (Gateway ließ sich nicht fragen), `host_dns` (DNS-Eintrag zeigt nicht hierher; dann wird kein Zertifikat angefordert),
 `host_own_unknown`, `readable_name`. Öffentliche Namen stehen danach dauerhaft in Zertifikatslisten; das sagt der Hinweistext.
@@ -143,7 +146,7 @@ Gelten für jeden Plan, alte Oberflächen kommen damit zurecht:
 |---|---|
 | `confirm: { approve, undo }` | braucht diese Sitzung eine Bestätigung? `needsConfirm` bleibt und ist gleich `confirm.approve`. Bei `confirm: "always"` ist `approve` immer `true`, auch für den Rest eines Plans. `undo` wie bisher nur in einer anderen Anmeldung |
 | `can.recheck` | es gibt einen erledigten, noch nicht bestätigten Schritt, der sich erneut prüfen lässt |
-| `steps[].open` | Kennung der offenen Bestätigung, sonst `null`: `host_port`, `host_dns`, `host_dns_port`, `host_cert`, `host_stored`. Dazu passend steht in `result.help`, was hilft |
+| `steps[].open` | Kennung der offenen Bestätigung, sonst `null`: `host_port`, `host_gateway` (das Gateway ließ sich nicht fragen, über den Server sagt das nichts), `host_dns`, `host_dns_port`, `host_cert`, `host_stored`; bei Paket 4 `publish_port`, `publish_gateway`. Dazu passend steht in `result.help`, was hilft |
 | `steps[].link` | `https://…` der angelegten Webadresse, sobald der Schritt bestätigt ist, sonst `null` |
 
 `POST /assistant/plans/:id/recheck` („Erneut prüfen“): wiederholt nur die Nachprüfung der offenen Schritte und schreibt das Ergebnis an den Schritt. Ist eine Ausstellung wegen des DNS-Eintrags angehalten und stimmt er jetzt, wird das Zertifikat angefordert. 200 `{ plan }`.

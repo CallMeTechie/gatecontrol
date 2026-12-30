@@ -95,12 +95,18 @@ function boxed() {
   return mine.every((a) => a.match(DOCKER.all));
 }
 
+function innerNames() {
+  try { const p = require('../../../portalConfig').effectivePortalHost(); return p.public ? [] : p.hosts.map(hosts.host); } catch { return []; }
+}
+
 /** The names GateControl is reached under may lead to an address in the same home network. → { known }: could it tell its own address there? */
 async function checkNames(ip, env) {
   const domains = require('../../../domains');
   // null: nobody could say
   const look = async (name) => { try { return (await domains.resolveHost(name)).v4.includes(ip); } catch { return null; } };
-  const names = hosts.own(env).filter((h) => !net.isIP(h) && h.includes('.'));
+  // the portal's name inside the VPN: only GateControl itself knows it, and it leads to its VPN address (never in the home network)
+  const inner = new Set(innerNames());
+  const names = hosts.own(env).filter((h) => !net.isIP(h) && h.includes('.') && !inner.has(h));
   const all = Promise.all([...names.map(look), domains.getServerPublicIps().then((r) => r.v4 === ip, () => null)]);
   const said = await within(all, LOOK_MS, [null]);
   if (said.includes(true)) throw new PlanError('host_own', { lan: ip });
@@ -117,9 +123,10 @@ function mayLook(userId, now = Date.now()) {
   return true;
 }
 
-/** Does something answer there, asked through the gateway? true | false | null (nobody could say) */
-async function probe(target, ip, port) {
-  const g = gatewaysOf(target).find((x) => x.alive);
+/** Does something answer there, asked through the gateway? true | false | null (the gateway could not be asked). again: also ask one that is not known to be back yet. */
+async function probe(target, ip, port, { again = false } = {}) {
+  const list = gatewaysOf(target);
+  const g = list.find((x) => x.alive) || (again && list[0]);
   if (!g) return null;
   let r = null;
   try { r = await require('../../../gateways').probeGatewayTarget(g.id, ip, port); } catch { r = null; }

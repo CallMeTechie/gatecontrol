@@ -105,16 +105,23 @@ async function stillHeld(routeId, email) {
   try { await login.check(routeId, { open: true, email }); } catch (e) { await shut(routeId); throw e; }
 }
 
+/** Where a route leads and whether something answers there: { answers: true | false | null (the gateway could not be asked), port, gateway } */
+async function answers(r, again) {
+  if (r.target_kind !== 'gateway') return { answers: (await require('../../../monitor').checkTcp(r.target_ip, r.target_port)).up, port: r.target_port };
+  const target = r.target_pool_id ? { kind: 'pool', pool_id: r.target_pool_id } : { kind: 'gateway', peer_id: r.target_peer_id };
+  return { answers: await place.probe(target, r.target_lan_host, r.target_lan_port, { again }), port: r.target_lan_port, gateway: place.nameOf(target) };
+}
 /** Open and guarded? What is missing beyond that is said, not hidden. */
-async function verify(routeId, { target, lan, port }) {
-  const domain = login.row(routeId).r.domain;
-  const answers = lan ? await place.probe(target, lan, port) : true;
-  return answers ? ok('publish', { domain }) : open('publish_port', { domain, port });
+async function verify(routeId, again = false) {
+  const { r } = login.row(routeId);
+  const a = await answers(r, again);
+  if (a.answers) return ok('publish', { domain: r.domain });
+  return open(a.answers === null ? 'publish_gateway' : 'publish_port', { domain: r.domain, port: a.port, gateway: a.gateway });
 }
 /** „Erneut prüfen“ never opens anything; an address whose login does not hold any more is closed. */
-async function again(routeId, x) {
-  await hold(routeId, () => stillHeld(routeId, x.email));
-  return verify(routeId, x);
+async function again(routeId, email) {
+  await hold(routeId, () => stillHeld(routeId, email));
+  return verify(routeId, true);
 }
 /** Open right now with nothing in front? Then a refusal to take it back says so. → its name | null */
 function exposed(routeId) {
@@ -178,8 +185,8 @@ const create = {
     const r = routeOfHost(webhosts.hostRow(p));
     return !!r && r.route_type !== 'l4' && r.target_lan_host === p.lan && Number(r.target_lan_port) === p.port && holds(r, p.email);
   },
-  verify: (p, applied) => verify(applied.route, { target: webhosts.targetOf(webhosts.zoneOf(p.zone)), lan: p.lan, port: p.port }),
-  recheck: (p, applied) => again(applied.route, { email: p.email, target: webhosts.targetOf(webhosts.zoneOf(p.zone)), lan: p.lan, port: p.port }),
+  verify: (_p, applied) => verify(applied.route),
+  recheck: (p, applied) => again(applied.route, p.email),
   link: (p) => `https://${webhosts.fqdnOf(p)}/`,
   async undo(p, _before, applied) {
     const h = webhosts.hostRow(p);
@@ -246,10 +253,10 @@ const publish = {
   resolve() { throw new PlanError('bad_input'); },
   async prepare(p, env) {
     const x = may(p, env);
-    await reachable(x.r.domain);
+    const [a] = await Promise.all([answers(x.r), reachable(x.r.domain)]);
     const l = login.loginOf(x);
-    const v = { domain: x.r.domain, email: p.email || '', login: l ? { t: `assistant.plan.login.${l.auth_type}` } : '', n: links(p.route), ...sessions(p.route) };
-    const t = texts('host_publish', v, { warnings: [['publish', v], readable(x.r.domain), !l && 'publish_vpn_too', !l && 'publish_apps', v.n > 0 && ['publish_links', v], l && v.sessions > 0 && ['publish_sessions', v], others(x.r) > 0 && 'publish_other'] });
+    const v = { port: a.port, domain: x.r.domain, email: p.email || '', login: l ? { t: `assistant.plan.login.${l.auth_type}` } : '', n: links(p.route), ...sessions(p.route) };
+    const t = texts('host_publish', v, { warnings: [['publish', v], readable(x.r.domain), !l && 'publish_vpn_too', !l && 'publish_apps', v.n > 0 && ['publish_links', v], l && v.sessions > 0 && ['publish_sessions', v], others(x.r) > 0 && 'publish_other', a.answers === false && ['host_port_silent', v], a.answers === null && ['host_port_unknown', v]] });
     if (l) { t.before = make('assistant.plan.act.host_publish.before_kept', v); t.after = make('assistant.plan.act.host_publish.after_kept', v); }
     return { key: `route:${p.route}`, texts: t };
   },
@@ -264,8 +271,8 @@ const publish = {
     return { ...made };
   },
   reached: (p, s, { applied }) => !!applied && applied.route === p.route && s.on && holds({ id: p.route, external_enabled: s.external ? 1 : 0 }, p.email),
-  verify: (p) => verify(p.route, {}),
-  recheck: (p) => again(p.route, { email: p.email }),
+  verify: (p) => verify(p.route),
+  recheck: (p) => again(p.route, p.email),
   link: (p) => { const x = login.row(p.route); return x ? `https://${x.r.domain}/` : null; },
   async undo(p, _before, applied) {
     if (!applied || applied.route !== p.route) throw new PlanError('changed');

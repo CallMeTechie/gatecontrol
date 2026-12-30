@@ -117,9 +117,11 @@ async function verify(p, _applied, env) {
   const gate = gateOf(live, r.id);
   if (gate !== 'closed') throw new PlanError(gate === 'open' ? 'host_open' : 'route_no_effect');
 
-  const answers = await place.probe(targetOf(zoneOf(p.zone)), p.lan, p.port);
+  const answers = await place.probe(targetOf(zoneOf(p.zone)), p.lan, p.port, { again: !!(env && env.quick) });
   const status = () => tls.statusFor([domain])[0] || null;
   let s = status();
+  // nobody could ask: that says nothing about the server
+  if (answers === null) return open('host_gateway', { domain, port: p.port, gateway: place.nameOf(targetOf(zoneOf(p.zone))) });
   if (byPreflight(s)) return open(answers ? 'host_dns' : 'host_dns_port', { domain, port: p.port });
   if (!answers) return open('host_port', { domain, port: p.port });
   // a name of the home network has a certificate of GateControl itself
