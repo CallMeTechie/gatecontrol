@@ -161,6 +161,17 @@ describe('app.css §2 (Aurora): auth-page section', () => {
     assert.equal((whole.match(/\{/g) || []).length, (whole.match(/\}/g) || []).length, 'braces balanced');
   });
 
+  it('the login in front of a web address speaks one way: „du“, plain words, every heading a whole one', () => {
+    const de = JSON.parse(read('src/i18n/de.json'));
+    const keys = new Set([...(read('templates/aurora/pages/route-auth-login.njk') + read('src/routes/routeAuth.js')).matchAll(/'(route_auth\.[a-z0-9_]+)'/g)].map((m) => m[1]).filter((k) => de[k]));
+    assert.ok(keys.size >= 25, [...keys].join(' '));
+    for (const k of keys) {
+      assert.doesNotMatch(de[k], /\b(Sie|Ihnen|Ihr|Ihre[nrs]?)\b/, `${k}: ${de[k]}`);
+      assert.doesNotMatch(de[k], /erifizier|\bEmail\b/, `${k}: ${de[k]}`);
+    }
+    assert.doesNotMatch(de['route_auth.access_to'], /auf$/);
+  });
+
   it('classes used by the auth templates are styled (au-*) and route-auth-login.js state classes exist', () => {
     const css = APP_CSS();
     const used = new Set();

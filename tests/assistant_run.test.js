@@ -166,6 +166,23 @@ describe('provider, model and depth', () => {
     assert.deepEqual(Object.keys(JSON.parse(stored)), ['anthropic', 'openai', 'gemini', 'openrouter']);
   });
 
+  it('after a restart the model still has its name and its step of depth, also one chosen before names were kept', async () => {
+    const forget = () => require('../src/services/ai')._resetForTest({ models: true });
+    const seen = async () => { const s = (await agent.get(A).expect(200)).body; return [s.model, s.modelName, s.effort]; };
+    await settingsPut({ provider: 'anthropic', model: 'model-b', effort: null });
+    const now = await seen();
+    assert.notEqual(now[1], 'model-b');
+    forget();
+    assert.deepEqual(await seen(), now);
+    require('../src/services/settings').set('assistant.models', JSON.stringify({ anthropic: { model: 'model-b', effort: null } }));
+    forget();
+    assert.equal((await seen())[1], 'model-b', 'nobody knows the name yet');
+    stub.script('anthropic', { text: 'Alles gut.' });
+    await ask('Geht es dir gut?');
+    forget();
+    assert.deepEqual(await seen(), now, 'the next question brought it');
+  });
+
   it('a model that is gone is said, never replaced', async () => {
     await use('openai', 'gpt-9-mini');
     stub.models.openai = { data: [{ id: 'gpt-9' }] };

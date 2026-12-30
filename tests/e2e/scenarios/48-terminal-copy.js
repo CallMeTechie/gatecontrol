@@ -306,6 +306,25 @@ module.exports = (ctx) => {
           step(`terminal copy: phone (${name}): nothing runs over`, !wide);
           await t.c.close();
         }
+        // ─── The end of a session: why, and in again ───
+        for (const [name, size, touch] of [['PC', { width: 1100, height: 700 }, false], ['phone', { width: 390, height: 780 }, true]]) {
+          t = await open({ touch, size });
+          await t.write('\x1b[2J\x1b[Hletzte Ausgabe');
+          const ended = async (o) => { app.frame({ t: 'exit', ...o }); await t.p.waitForSelector('#rterm-pill.rdp-pill--disconnect'); return { text: (await t.p.isVisible('#rterm-ended')) ? (await t.p.textContent('#rterm-ended-text')).trim() : null, again: await t.p.isVisible('#rterm-again') }; };
+          const down = await ended({ code: 1, reason: 'closed' });
+          await ctx.shot(t.p, '48-terminal-ended-' + name, false);
+          const over = await t.p.evaluate(() => { const r = document.getElementById('rterm-ended').getBoundingClientRect(); return r.left < 0 || r.right > window.innerWidth || r.bottom > document.getElementById('rterm-toolbar').getBoundingClientRect().top; });
+          step(`terminal end (${name}): the device went away: it says so and offers to connect again, the output stays`, /abgerissen/.test(down.text) && down.again && !over && /letzte Ausgabe/.test(await t.p.textContent('.xterm-rows')), JSON.stringify([down, over]));
+          await t.p.click('#rterm-again');
+          await t.p.waitForSelector('#rterm-pill.rdp-pill--connected');
+          step(`terminal end (${name}): „Neu verbinden“ connects, the note goes`, !(await t.p.isVisible('#rterm-ended')));
+          const out = await ended({ code: 0, reason: 'closed' });
+          await t.p.click('#rterm-again');
+          await t.p.waitForSelector('#rterm-pill.rdp-pill--connected');
+          const core = await ended({ code: null, reason: 'ended_by_plugin' });
+          step(`terminal end (${name}): signed out is told apart from ended by GateControl, which offers no way back`, /abgemeldet/.test(out.text) && out.again && /GateControl hat die Sitzung beendet/.test(core.text) && !core.again, JSON.stringify([out, core]));
+          await t.c.close();
+        }
         step('terminal copy: no script or CSP error', errors.length === 0, errors.slice(0, 3).join(' | '));
       } finally {
         await browser.close();

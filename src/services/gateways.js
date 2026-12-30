@@ -8,7 +8,6 @@ const { isLoopbackHost } = require('../utils/validate');
 const license = require('./license');
 const peers = require('./peers');
 const activity = require('./activity');
-const email = require('./email');
 const webhook = require('./webhook');
 const { StateMachine } = require('./gatewayHealth');
 const logger = require('../utils/logger');
@@ -483,7 +482,7 @@ function hashOfConfig(cfg) {
 /**
  * Record a heartbeat from a Gateway. Updates last_seen_at and last_health,
  * and feeds the sliding-window health state-machine (Task 15/16).
- * On status transitions fires activity.log + email alerts + webhooks.
+ * On status transitions fires activity.log (its e-mail as chosen in the settings) + webhooks.
  */
 /**
  * Decide whether a heartbeat represents a healthy gateway.
@@ -702,11 +701,6 @@ function _onStatusTransition(peerId, from, to, health) {
       severity: 'info',
       details: { peer_id: peerId, peer_name: peerName },
     });
-    try {
-      if (typeof email.sendMonitoringAlert === 'function') {
-        email.sendMonitoringAlert({ subject: `Gateway ${peerName} wieder online`, body: '' }).catch((err) => { logger.debug({ err: err.message, peerId }, 'gateway recovered alert email failed'); });
-      }
-    } catch (err) { logger.warn({ err: err.message, peerId }, 'gateway recovered alert email failed'); }
     _recoveredWebhook(peerId, peerName);
   }
 }
@@ -735,11 +729,6 @@ function _sendLegacyOfflineAlarm(peerId, peerName, health, late) {
     severity: 'warning',
     details: { peer_id: peerId, peer_name: peerName, last_health: health, ...(late === 'flap' ? { after_flapping: true } : late ? { after_update: true } : {}) },
   });
-  try {
-    if (typeof email.sendMonitoringAlert === 'function') {
-      email.sendMonitoringAlert({ subject: `Gateway ${peerName} offline`, body: JSON.stringify(health || {}, null, 2) }).catch((err) => { logger.debug({ err: err.message, peerId }, 'gateway offline alert email failed'); });
-    }
-  } catch (err) { logger.warn({ err: err.message, peerId }, 'gateway offline alert email failed'); }
   _offlineWebhook(peerId, peerName, health);
 }
 
