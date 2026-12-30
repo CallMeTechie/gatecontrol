@@ -8,15 +8,20 @@
 //   startIn(client)  → where to begin (cwd.js) or null
 //   account          the name of the account on the device, to show
 //   write            false: „Nur lesen“
+//   sudo             true: the person may work „Als Administrator“ here; for counting the tries: target, the device, and
+//   login            the account on it, whoever comes by whatever entry (host key and user name)
 //   person           the id of the person it belongs to (routes/remoteFiles.js lets nobody else in)
 //   audit(action, details)   every action with path and size, never contents; one that failed on the way as well
 //                    (`code`, `count`: how many went), `unclear` when nobody knows how it ended
-// and calls close(reason) when the access ends: every transfer ends at once (`signal`), nothing connects again.
+// and calls close(reason) when the access ends: every transfer ends at once (`signal`), nothing connects again. Only a
+// file that is just being replaced gets its new name first (at most limits.grace).
 // What such a caller has to do is listed in the contract („Pflichten“).
 
 const paths = require('./paths');
 const folder = require('./folder');
-const { openPlain } = require('./open');
+const { openPlain, openRoot } = require('./open');
+const tries = require('./tries');
+const owners = require('./owners');
 const { Trash } = require('./trash');
 const { Upload, download } = require('./transfer');
 const { SftpError } = require('./sftp');
@@ -26,9 +31,13 @@ const TRANSFERS_MAX = 2; // per person, over all their open file areas
 const UPLOADS_MAX = 50; // begun and not finished
 const UPLOAD_IDLE_MS = 30 * 60 * 1000; // begun and left: makes room for others
 const ITEMS_MAX = 1000; // in one request
+const REQUEST_MS = 10000; // then a request over many entries takes no new one
+const TOGETHER = 16; // entries of such a request at a time: over a slow line each needs many answers
 const AT_ONCE = 4; // requests of one area that run at a time; more wait
 const WAITING_MAX = 20;
 const running = new Map(); // person → transfers under way
+// ms: a file that is just being replaced is brought to its end before the connection goes, but not for ever
+const limits = { grace: 3000 };
 
 // refused before anything was changed: no line in the log
 const NOTHING_DONE = new Set(['invalid', 'system', 'exists', 'is_folder', 'no_trash', 'mounted', 'moved', 'in_trash', 'not_found', 'busy', 'offset', 'size', 'no_space', 'unsupported']);
@@ -43,8 +52,10 @@ const IN_EMOJI = /[\p{Extended_Pictographic}\p{Emoji_Modifier}\u20e3\ufe0f]$/u;
  */
 function show(raw) {
   return raw.toString('utf8').replace(UNSEEN, (c, at, s) => {
-    if (c === '\u200d' && IN_EMOJI.test(s.slice(Math.max(0, at - 2), at))) return c;
-    if (c === '\ufe0f' && /[\p{Emoji}]$/u.test(s.slice(Math.max(0, at - 2), at))) return c;
+    const before = s.slice(Math.max(0, at - 2), at);
+    if (c === '\u200d' && IN_EMOJI.test(before) && /^\p{Extended_Pictographic}/u.test(s.slice(at + 1, at + 3))) return c;
+    // a digit only as a key: 1️⃣
+    if (c === '\ufe0f' && (/\p{Extended_Pictographic}$/u.test(before) || (/[0-9#*]$/.test(before) && s[at + 1] === '\u20e3'))) return c;
     return '\ufffd';
   });
 }
@@ -53,15 +64,28 @@ function pathOfId(id) {
   return paths.absolute(Buffer.from(id, 'base64url'));
 }
 
+/** `p`, but at most `ms`; what goes wrong in it does not matter here. */
+function atMost(ms, p) {
+  let timer;
+  const over = new Promise((r) => { timer = setTimeout(r, ms); });
+  return Promise.race([p.catch(() => {}), over]).finally(() => clearTimeout(timer));
+}
+
 class Workspace {
-  constructor({ person, connect, account = null, startIn = null, write = false, system = [], audit }) {
+  constructor({ person, connect, target = '', login = null, account = null, startIn = null, write = false, sudo = false, rootHome = '/root', system = [], audit }) {
     // forgotten, nobody would notice: whose it is, and that what happens is written down
     if (person == null || typeof audit !== 'function' || typeof connect !== 'function') throw new TypeError('Workspace: person, connect and audit are needed');
-    Object.assign(this, { person, connect, account, startIn, write, system, audit }); // system: paths.danger
+    // without them the tries with a sudo password would be counted for nobody
+    if (sudo && (!target || (typeof login !== 'string' && typeof login !== 'function') || !login)) throw new TypeError('Workspace: sudo needs target and login');
+    Object.assign(this, { person, connect, target, login, account, startIn, write, sudo, rootHome, system, audit }); // system: paths.danger
     this.aborter = new AbortController();
     this.atOnce = 0;
     this.waiting = [];
     this.starting = 0; // uploads that are just being begun
+    this.root = null; // the RootArea, while the person works as administrator
+    this.rising = false;
+    this.rise = 0; // counts up when what is becoming root is not wanted any more
+    this.asksSudo = false; // sudo said it wants a password: not tried without one again (some count that as a wrong login)
     this.client = null;
     this.sftp = null;
     this.trash = null;
@@ -69,6 +93,8 @@ class Workspace {
     this.opening = null;
     this.uploads = new Map(); // id → Upload
     this.ended = null; // the reason, once the access is over
+    this.leaving = null; // the end of a root that is still being waited for
+    this.owed = []; // uploads of a root that broke off, whose old file still lies in the bin
     this.lastActive = Date.now();
   }
 
@@ -78,12 +104,56 @@ class Workspace {
   close(reason = 'closed') {
     if (this.ended) return;
     this.ended = reason;
-    if (this.sftp) this.sftp.close('ended');
+    if (this.root) this.root.close('ended', reason);
     this.aborter.abort(new SftpError('ended'));
     for (const go of this.waiting.splice(0)) go();
-    if (this.client) { try { this.client.end(); } catch { /* closed */ } }
-    this.uploads.clear();
+    this._end([this.leaving, this.root && this.root.ending], () => {
+      if (this.sftp) this.sftp.close('ended');
+      if (this.client) { try { this.client.end(); } catch { /* closed */ } }
+    });
   }
+
+  /** What may still begin: nothing once the area ends. */
+  _still() { if (this.ended) throw new SftpError('ended'); }
+
+  /**
+   * shut() closes the connection: at once, or, while a file is being replaced (here or in what `also` waits for) or one
+   * has to come back from the bin, when that is through — at most after limits.grace.
+   */
+  _end(also, shut) {
+    const all = [...this.uploads.values()];
+    this.uploads.clear();
+    const live = this.sftp && !this.sftp.closed;
+    const wait = also.filter(Boolean);
+    if (live) wait.push(...all.filter((u) => u.finishing || u.old).map((u) => this._through(u)));
+    const last = () => { shut(); for (const u of all) this._stillInBin(u); };
+    if (!wait.length) { last(); return; }
+    for (const u of all) if (u.stop) u.stop(); // what is only being sent ends now
+    this.ending = atMost(limits.grace, Promise.all(wait)).then(last);
+  }
+
+  async _through(u) {
+    await u.finishing;
+    await this._giveBack(u, this.sftp);
+  }
+
+  /** The upload will not be finished: the old file back from the bin when nothing took its place. */
+  async _giveBack(u, s) {
+    if (!u.old) return;
+    try {
+      const p = await u.giveBack(s, this.trash);
+      if (p) this.audit('restore', { path: show(p) });
+    } catch (e) { if (s.closed) throw e; this._stillInBin(u, e.code); }
+  }
+
+  _stillInBin(u, code) {
+    if (!u.old) return;
+    this.audit('replace_broken', { path: show(u.target), in_bin: this._inBin(u.old.bin, u.old.id), ...(code ? { code } : {}) });
+    this._owes(u);
+    u.old = null;
+  }
+
+  _owes() {}
 
   /** Run a request; only so many of an area at a time, a few more wait ("busy" when even those are too many). */
   async turn(fn) {
@@ -98,19 +168,20 @@ class Workspace {
   }
 
   /**
-   * A change and its line in the log. `fn(d)` may add to the details while it goes on (count). It fails: the line says
+   * A change and its line in the log. `fn(d)` may add to the details while it goes on (count; moved: it lies in the bin). It fails: the line says
    * so with `code` — unless nothing was changed yet —, and `unclear` when the connection or the access ended meanwhile.
    */
   async _change(s, action, details, fn) {
     const d = { ...details };
     try {
       const r = await fn(d);
+      delete d.moved;
       this.audit(action, d);
       return r;
     } catch (e) {
       const code = (e && e.code) || 'failed';
       const unclear = !!(s.closed || this.ended || code === 'closed' || code === 'ended' || code === 'timeout');
-      if (unclear || d.count || !NOTHING_DONE.has(code)) this.audit(action, { ...d, code, ...(unclear ? { unclear: true } : {}) });
+      if (unclear || d.count || d.moved || !NOTHING_DONE.has(code)) this.audit(action, { ...d, code, ...(unclear ? { unclear: true } : {}) });
       throw e;
     }
   }
@@ -161,8 +232,9 @@ class Workspace {
     };
   }
 
-  /** Where to begin → { dir, home, write, account } */
+  /** Where to begin → { dir, home, write, account, sudo }. A page that begins is never administrator already. */
   async start() {
+    await this.rootOff('page');
     const s = await this._sftp();
     let dir = this.home;
     if (this.startIn) {
@@ -171,12 +243,89 @@ class Workspace {
         if (p && (await s.stat(paths.absolute(p))).type === 'dir') dir = paths.absolute(p);
       } catch { if (s.closed) throw s.closed; /* the home then */ }
     }
-    return { dir: paths.idOf(dir), home: paths.idOf(this.home), write: this.write, account: this.account };
+    return { dir: paths.idOf(dir), home: paths.idOf(this.home), write: this.write, account: this.account,
+      sudo: this.sudo && (await s.stat(this.home)).uid !== 0 }; // who is root already needs no sudo
+  }
+
+  // ─── „Als Administrator“ ───
+
+  /**
+   * A second channel through sudo on the same connection; without a password only when sudo wants none. Errors: those
+   * of openRoot, "password_wrong" with err.left (tries that remain), "sudo_wait" with err.wait (minutes).
+   */
+  async rootOn(password = null) {
+    if (!this.sudo) throw new SftpError('sudo_off');
+    if (this.rising) throw new SftpError('busy');
+    let root = null;
+    this.rising = true;
+    try {
+      await this._sftp();
+      await this._rootOff();
+      const mine = ++this.rise;
+      if (password != null) {
+        const login = typeof this.login === 'function' ? this.login() : this.login;
+        if (!login) throw new SftpError('failure'); // the connection says which account it is
+        const t = tries.take(this.person, this.target, login);
+        if (!t.ok) throw Object.assign(new SftpError('sudo_wait'), { wait: Math.ceil(t.waitMs / 60000) });
+        try { root = await this._rise(password); } catch (e) {
+          // once it was sent, the device may have counted it, whatever came after
+          if (!e.sent) tries.giveBack(this.person, this.target, login);
+          if (e.code === 'password_wrong') { this.audit('sudo_refused', { account: this.account }); e.left = t.left; }
+          throw e;
+        }
+        tries.right(this.person, this.target, login);
+      } else {
+        if (this.asksSudo) throw new SftpError('password_needed');
+        try { root = await this._rise(null); } catch (e) { if (e.code === 'password_needed') this.asksSudo = true; throw e; }
+      }
+      // the page began anew or went back to the account meanwhile: nobody would know of this root
+      if (this.ended || mine !== this.rise) { root.close('root_over'); throw new SftpError(this.ended ? 'ended' : 'root_over'); }
+      this.root = root;
+      root.announce();
+      for (const { target, old } of this.owed.splice(0)) root.bringBack(target, old);
+      return {};
+    } finally { this.rising = false; }
+  }
+
+  async _rise(password) {
+    const { sftp } = await openRoot(this.client, { password });
+    try {
+      const own = await this.sftp.stat(this.home);
+      return new RootArea(this, sftp, { uid: own.uid, gid: own.gid }, await owners.names(sftp));
+    } catch (e) { sftp.close(); throw e; }
+  }
+
+  async _rootOff(why = 'finished') {
+    const r = this.root;
+    this.root = null;
+    if (!r) { await this.leaving; return; }
+    r.closing = true;
+    // one that is being finished comes to its end, the others go; a device that does not answer holds nobody up
+    const leaving = atMost(limits.grace, Promise.all([...r.uploads.values()].map(async (u) => {
+      await u.finishing;
+      await u.cancel();
+      await r._giveBack(u, r.sftp);
+    }).map((p) => p.catch(() => {})))).then(() => { r.close('root_over', why, true); });
+    this.leaving = leaving;
+    try { await leaving; } finally { if (this.leaving === leaving) this.leaving = null; }
+  }
+
+  /** Back to the account: uploads that are not finished go. */
+  async rootOff(why) { this.rise++; await this._rootOff(why); return {}; }
+
+  /** The area a request means. It says so itself: what was meant for root never happens as the account, nor the other way. */
+  as(who) {
+    if (who == null) return this;
+    if (who !== 'root') throw new SftpError('invalid');
+    if (this.ended) throw new SftpError('ended');
+    if (!this.root || this.root.ended || this.root.sftp.closed) throw new SftpError('root_over');
+    return this.root;
   }
 
   /** A folder → { dir, crumbs, entries, more, free, total, readOnly } */
   async list(dir) {
     const s = await this._sftp();
+    this._leftUploads();
     const r = await folder.read(s, pathOfId(dir));
     const crumbs = [];
     for (let at = r.path; at;) {
@@ -185,28 +334,31 @@ class Workspace {
       at = up && up.dir;
     }
     return {
-      dir: paths.idOf(r.path), crumbs, more: r.more,
+      dir: paths.idOf(r.path), crumbs, more: r.more, ...await this._owners(s, r.path),
       free: r.space ? r.space.free : null, total: r.space ? r.space.total : null, readOnly: !!(r.space && r.space.readOnly),
       entries: r.entries.map((e) => ({
-        id: e.id, name: show(Buffer.from(e.id, 'base64url')), type: e.type, size: e.size == null ? null : e.size, mtime: e.mtime == null ? null : e.mtime, hidden: e.name.startsWith('.'),
+        id: e.id, name: show(Buffer.from(e.id, 'base64url')), type: e.type, size: e.size == null ? null : e.size, mtime: e.mtime == null ? null : e.mtime, hidden: e.name.startsWith('.'), ...this._ownerOf(e),
         ...(e.link ? { link: { target: e.link.target == null ? null : show(Buffer.from(e.link.target)), type: e.link.type } } : {}),
       })),
     };
   }
 
+  // only the RootArea has something to say here
+  async _owners() { return {}; }
+  _ownerOf() { return {}; }
+  /** The owner of something new → { uid, gid } | null (whoever makes it) */
+  async _newOwner() { return null; }
+
   async mkdir(dir, name) {
     this._writing();
     const s = await this._sftp();
-    const p = await this._change(s, 'mkdir', { path: show(paths.join(pathOfId(dir), name)) }, async (d) => {
-      const made = await folder.create(s, pathOfId(dir), name);
-      d.path = show(made);
-      return made;
-    });
+    const at = (await s.realpath(pathOfId(dir))).raw;
+    const p = await this._change(s, 'mkdir', { path: show(paths.join(at, name)) }, async () => folder.create(s, at, name, { owner: await this._newOwner(s, at, 'folder'), trash: this.trash }));
     return { id: paths.idOf(paths.split(p).name) };
   }
 
   /** The folders of an uploaded folder, one inside the other; the ones that are there are used → { dir } */
-  async folders(dir, names) {
+  async folders(dir, names, owner) {
     this._writing();
     if (!Array.isArray(names) || !names.length || names.length > 64) throw new SftpError('invalid');
     names.forEach((n) => paths.name(n)); // all of them before the first is made
@@ -217,7 +369,8 @@ class Workspace {
       const a = await s.lstat(p).catch((e) => { if (e.code === 'not_found') return null; throw e; });
       // a link to a folder is not followed: the files would land somewhere else than shown
       if (a && a.type !== 'dir') throw new SftpError('exists');
-      if (!a) await this._change(s, 'mkdir', { path: show(p) }, () => folder.create(s, at, n));
+      // „whose the folder is“: of the one it is made in, which may be somebody else's than the one above
+      if (!a) { const into = at; await this._change(s, 'mkdir', { path: show(p) }, async () => folder.create(s, into, n, { owner: await this._newOwner(s, into, owner), trash: this.trash })); }
       at = p;
     }
     return { dir: paths.idOf(at) };
@@ -233,17 +386,32 @@ class Workspace {
     return { id: paths.idOf(paths.split(to).name) };
   }
 
-  /** One request over several entries: what goes wrong with one does not stop the others. */
-  async _each(s, ids, fn, read = paths.nameOfId) {
+  /**
+   * One request over several entries: what goes wrong with one does not stop the others → { done, failed, rest?, error? }
+   * rest: not begun, the request has run long enough (a proxy does not wait for ever) — the page sends them again.
+   * error: the connection or the access ended on the way; what was done until then is in the answer.
+   */
+  async _each(s, ids, fn, { read = paths.nameOfId, together = 1 } = {}) {
     if (!Array.isArray(ids) || !ids.length || ids.length > ITEMS_MAX) throw new SftpError('invalid');
-    const out = { done: [], failed: [] };
-    for (const id of ids) {
-      try { await fn(read(id)); out.done.push(id); } catch (e) {
-        if (s.closed || this.ended || !(e instanceof SftpError)) throw e;
-        out.failed.push({ id, code: e.code });
+    const until = performance.now() + REQUEST_MS;
+    const state = new Map(); // id → null (done) | code
+    let i = 0;
+    let over = null;
+    const work = async () => {
+      while (i < ids.length && !over && (i < together || performance.now() < until)) {
+        const id = ids[i++];
+        try { this._still(); await fn(read(id)); state.set(id, null); } catch (e) {
+          if (s.closed || this.ended || this.closing || !(e instanceof SftpError)) { over = over || e; return; }
+          state.set(id, e.code);
+        }
       }
-    }
-    return out;
+    };
+    await Promise.all(Array.from({ length: Math.min(together, ids.length) }, work));
+    const known = ids.filter((id) => state.has(id));
+    if (over && !known.length) throw over;
+    const out = { done: known.filter((id) => state.get(id) === null), failed: known.filter((id) => state.get(id) !== null).map((id) => ({ id, code: state.get(id) })) };
+    if (over) return { ...out, error: over instanceof SftpError ? over.code : 'failure' };
+    return i < ids.length ? { ...out, rest: ids.slice(i) } : out;
   }
 
   /**
@@ -260,8 +428,8 @@ class Workspace {
       const a = await s.lstat(p);
       const what = { path: show(p), ...(a.type === 'file' ? { size: a.size } : { type: a.type }) };
       if (!forever) { await this._change(s, 'trash', what, () => this.trash.put(p, { system })); return; }
-      await this._change(s, 'delete', what, (d) => this.trash.deleteForever(p, { system, onGone: () => { d.count = (d.count || 0) + 1; } }));
-    });
+      await this._change(s, 'delete', what, (d) => this.trash.deleteForever(p, { system, onMoved: () => { d.moved = true; }, onGone: () => { d.count = (d.count || 0) + 1; } }));
+    }, { together: TOGETHER });
   }
 
   // ─── the bin of the file system a folder is on ───
@@ -293,8 +461,8 @@ class Workspace {
         return { count: removed, failed };
       });
     }
-    if (what === 'restore') return this._each(s, ids, (i) => this._change(s, 'restore', { path: this._inBin(bin, i) }, async (d) => { d.path = show(await this.trash.restore(bin, i)); }), String);
-    if (what === 'remove') return this._each(s, ids, (i) => this._change(s, 'trash_remove', { path: this._inBin(bin, i) }, (d) => this.trash.remove(bin, i, () => { d.count = (d.count || 0) + 1; })), String);
+    if (what === 'restore') return this._each(s, ids, (i) => this._change(s, 'restore', { path: this._inBin(bin, i) }, async (d) => { d.path = show(await this.trash.restore(bin, i)); }), { read: String });
+    if (what === 'remove') return this._each(s, ids, (i) => this._change(s, 'trash_remove', { path: this._inBin(bin, i) }, (d) => this.trash.remove(bin, i, () => { d.count = (d.count || 0) + 1; })), { read: String, together: TOGETHER });
     throw new SftpError('invalid');
   }
 
@@ -313,27 +481,41 @@ class Workspace {
 
   // ─── transfers ───
 
-  /** taken: 'ask' ("exists") | 'both' („name (2)“) | 'replace' (the old one into the bin) → { upload, part, name } */
-  async uploadStart(dir, name, size, taken = 'ask') {
+  /**
+   * taken: 'ask' ("exists") | 'both' („name (2)“) | 'replace' (the old one into the bin) → { upload, part, name }.
+   * owner, as administrator: 'folder' (whose the folder is) | 'root' | 'account'; one that is replaced keeps its own.
+   */
+  async uploadStart(dir, name, size, taken = 'ask', owner = 'folder') {
     this._writing();
     this._leftUploads();
     // counted before the first wait: a hundred at once do not all see room
     if (this.uploads.size + this.starting >= UPLOADS_MAX) throw new SftpError('busy');
     this.starting++;
-    try { return await this._uploadStart(dir, name, size, taken); } finally { this.starting--; }
+    try { return await this._uploadStart(dir, name, size, taken, owner); } finally { this.starting--; }
   }
 
-  /** Uploads nobody went on with for half an hour go, with their part. */
+  /** Uploads nobody went on with for half an hour go, with their part; a file they were to replace comes back. */
   _leftUploads(now = Date.now()) {
-    for (const [id, u] of this.uploads) if (!u.busy && now - u.used > UPLOAD_IDLE_MS) { this.uploads.delete(id); u.cancel().catch(() => {}); }
+    for (const [id, u] of this.uploads) {
+      if (u.busy || now - u.used <= UPLOAD_IDLE_MS) continue;
+      this.uploads.delete(id);
+      this._giveUp(u).catch(() => { this._stillInBin(u); });
+    }
   }
 
-  async _uploadStart(dir, name, size, taken) {
+  async _giveUp(u) {
+    const s = await this._sftp(); // the connection may be another one than it was begun with
+    await u.cancel(s).catch(() => {}); // its part goes after a day
+    await this._giveBack(u, s);
+  }
+
+  async _uploadStart(dir, name, size, taken, owner) {
     const s = await this._sftp();
-    const d = pathOfId(dir);
+    const d = (await s.realpath(pathOfId(dir))).raw;
+    const own = await this._newOwner(s, d, owner);
     let u = null;
     for (let n = 1; !u; n++) {
-      try { u = await Upload.start(s, { dir: d, name: n === 1 ? name : numbered(name, n), size, replace: taken === 'replace', trash: this.trash }); } catch (e) {
+      try { u = await Upload.start(s, { dir: d, name: n === 1 ? name : numbered(name, n), size, replace: taken === 'replace', owner: own, trash: this.trash }); } catch (e) {
         if (taken !== 'both' || (e.code !== 'exists' && e.code !== 'is_folder') || n >= 99) throw e;
       }
     }
@@ -365,15 +547,18 @@ class Workspace {
   async uploadFinish(id) {
     this._writing();
     const u = await this._upload(id);
-    const p = await this._change(u.sftp, 'upload', { path: show(u.target), size: u.size, ...(u.replace ? { replaced: true } : {}) }, () => u.finish());
+    const p = await this._change(u.sftp, 'upload', { path: show(u.target), size: u.size, ...(u.replace ? { replaced: true } : {}) }, () => u.finish(() => this._still()));
     this.uploads.delete(id);
     return { id: paths.idOf(paths.split(p).name) };
   }
 
   async uploadCancel(id) {
-    const u = await this._upload(id);
+    const s = await this._sftp();
+    const u = typeof id === 'string' ? this.uploads.get(id) : null;
+    if (!u) throw new SftpError('not_found');
+    await u.cancel(s); // the connection may be another one than it was begun with
+    await this._giveBack(u, s);
     this.uploads.delete(id);
-    await u.cancel();
     return {};
   }
 
@@ -407,6 +592,72 @@ class Workspace {
   }
 }
 
+/**
+ * The same area as root, through sudo: its own channel, bin and uploads. It ends with „Beenden“, with the connection
+ * and with the area; then every request for it is "root_over" and the password is asked again.
+ */
+class RootArea extends Workspace {
+  constructor(area, sftp, own, names) {
+    super({ person: area.person, connect: async () => { throw new SftpError('root_over'); }, account: area.account, write: area.write, system: area.system, audit: (a, d) => area.audit(a, { ...d, as: 'root' }) });
+    Object.assign(this, { area, sftp, own, names, home: paths.absolute(area.rootHome) });
+    this.trash = new Trash(sftp, { home: this.home, root: true, system: this.system });
+  }
+
+  /** Said in the log that it began: then its end is said as well, once and with the reason, however it comes. */
+  announce() {
+    this.told = true;
+    this.area.audit('sudo_on', { account: this.account });
+    this.sftp.onClosed(() => this.close('root_over', 'closed'));
+  }
+
+  /**
+   * why: 'finished' („Beenden“) | 'page' (it began anew) | 'closed' (the connection) | why the access ended.
+   * waited: a file that was being replaced had its time already (_rootOff).
+   */
+  close(reason, why = reason, waited = false) {
+    if (this.ended) return;
+    this.ended = reason;
+    this.aborter.abort(new SftpError(reason));
+    if (waited) this.sftp.close(reason);
+    this._end([], () => {
+      this.sftp.close(reason);
+      if (this.told) this.area.audit('sudo_off', { account: this.account, reason: why });
+    });
+  }
+
+  _still() {
+    if (this.area.ended) throw new SftpError('ended');
+    if (this.ended || this.closing || this.sftp.closed) throw new SftpError('root_over');
+  }
+
+  /** What root left in the bin when it broke off: the next root of the same area brings it back. */
+  _owes(u) { if (!this.area.ended) this.area.owed.push({ target: u.target, old: u.old }); }
+  bringBack(target, old) {
+    const u = Object.assign(new Upload(), { target, old });
+    this._giveBack(u, this.sftp).catch(() => { this._stillInBin(u); });
+  }
+
+  async _sftp() {
+    this._still();
+    this.area.lastActive = Date.now();
+    return this.sftp;
+  }
+
+  _name(uid) { return uid == null ? null : show(Buffer.from(this.names.get(uid) || String(uid))); }
+  _ownerOf(e) { return { owner: this._name(e.uid) }; }
+  /** Whose the folder is; `ask`: somebody else's than root's — then the page asks whose an upload shall be */
+  async _owners(s, path) { const a = await s.stat(path); return { owner: this._name(a.uid), ask: a.uid !== 0 }; }
+
+  async _newOwner(s, path, who = 'folder') {
+    if (who === 'root') return null;
+    if (who === 'account') return this.own;
+    if (who !== 'folder') throw new SftpError('invalid');
+    const a = await s.stat(path);
+    if (a.uid == null || a.gid == null) throw new SftpError('unsupported');
+    return a.uid === 0 ? null : { uid: a.uid, gid: a.gid };
+  }
+}
+
 /** „bild.jpg“ → „bild (2).jpg“, „.profile“ → „.profile (2)“, within the 255 bytes of a name */
 function numbered(name, n) {
   const s = String(name);
@@ -418,4 +669,4 @@ function numbered(name, n) {
   return stem.join('') + tail;
 }
 
-module.exports = { Workspace, show, numbered, PART_BYTES, _running: running };
+module.exports = { Workspace, show, numbered, limits, PART_BYTES, _running: running, _RootArea: RootArea };

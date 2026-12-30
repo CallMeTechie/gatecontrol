@@ -270,11 +270,21 @@ table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:8px;bord
 // Runs inside the sandboxed frame. Talks to window.parent only.
 const BRIDGE_CLIENT = `(function(){
   var seq = 0, pending = {}, listeners = [], inboxListeners = [], inboxLast = null, viewport = null;
-  function post(msg){ try { window.parent.postMessage(msg, '*'); } catch (e) { /* no parent */ } }
+  // This script can be faster than the page around the frame: a message sent before plugin-bridge.js listens is lost.
+  // Only gc-hello goes out at once; the rest waits for the first message of the bridge (it answers gc-hello and greets
+  // the frames that were there before it with gc-theme), then it is sent, once and in order.
+  var waiting = [];
+  function send(msg){ try { window.parent.postMessage(msg, '*'); } catch (e) { /* no parent */ } }
+  function post(msg){ if (waiting) waiting.push(msg); else send(msg); }
   window.addEventListener('message', function (e) {
     if (e.source !== window.parent) return;
     var m = e.data;
     if (!m || typeof m !== 'object') return;
+    if (waiting && typeof m.type === 'string' && m.type.indexOf('gc-') === 0) {
+      var early = waiting;
+      waiting = null;
+      for (var w = 0; w < early.length; w++) send(early[w]);
+    }
     if (m.type === 'gc-result' && pending[m.id]) {
       var p = pending[m.id]; delete pending[m.id];
       if (p.timer) clearTimeout(p.timer);
@@ -533,7 +543,7 @@ const BRIDGE_CLIENT = `(function(){
   // a dialog shown or hidden changes no document size: watch the DOM as well
   if (window.MutationObserver) new MutationObserver(size).observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ['hidden', 'class', 'style', 'open'] });
   window.addEventListener('load', size);
-  post({ type: 'gc-hello' });
+  send({ type: 'gc-hello' });
 })();`;
 
 function escAttr(s) {

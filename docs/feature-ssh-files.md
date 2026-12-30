@@ -209,6 +209,16 @@ endgültig gelöscht werden soll.
   jedes Byte da ist, bekommt sie Rechte und Namen. Ein abgerissenes Stück wird ganz wiederholt, auch auf einer neuen
   Verbindung. Reste verschwinden nach einem Tag, wenn der Ordner geöffnet wird.
   Ein laufender Upload gilt nie als Rest, auch wenn die Uhr des Geräts falsch geht.
+- Abbrechen beendet das laufende Stück, wartet auf das, was gerade geschrieben wird, und entfernt dann die Teil-Datei. Geht das nicht, sagt die
+  Antwort es. Ein Upload, der gerade fertiggestellt wird, lässt sich nicht mehr abbrechen (`busy`).
+- **Ersetzen bleibt ganz oder gar nicht.** Zwischen „alte Datei in den Papierkorb“ und „neue bekommt ihren Namen“ gibt es die Datei kurz
+  nicht. Endet der Bereich oder root genau dann („Beenden“, Neuladen, Entzug, Abmeldung, Leerlauf), beginnt nichts Neues mehr, dieser
+  Schritt läuft aber noch höchstens 3 Sekunden (`limits.grace`) zu Ende. Danach schließt die Verbindung in jedem Fall. Was in dieser
+  Zeit schon lief (etwa ein Löschen), läuft ebenso lange weiter.
+- Reißt die Verbindung in dieser Lücke ab und wird der Upload nicht fortgesetzt (abgebrochen, 30 Minuten liegen geblieben, Bereich
+  beendet), kommt die alte Datei aus dem Papierkorb zurück, sobald es wieder eine Verbindung gibt (Protokoll `restore`). Bei root beim
+  nächsten „Als Administrator öffnen“ desselben Bereichs. Geht das nicht, steht `replace_broken` im Protokoll, mit `path` und `in_bin`
+  (wo die alte Datei liegt). Hat inzwischen jemand eine neue Datei angelegt, bleibt diese.
 - Als root liegt die Teil-Datei im geschlossenen Papierkorb. Neben dem Ziel könnte jemand beim Neuverbinden einen Link an ihre
   Stelle setzen, und root schriebe in eine fremde Datei. Gibt es dort keinen Papierkorb, liegt sie neben dem Ziel und der Upload
   beginnt nach einem Abbruch von vorn.
@@ -222,6 +232,8 @@ endgültig gelöscht werden soll.
 - **Entzug:** `close()` zerstört auch die Antwort an den Browser und gibt den Platz sofort frei, ob der Browser weiterliest oder nicht.
   Was schon in den Puffern des Netzes liegt, kommt noch an.
 - Grenzen: 10 GiB je Datei, 16 MiB bleiben auf dem Gerät frei, 2 Übertragungen zugleich je Person, 50 begonnene Uploads (nach 30 Minuten ohne Fortgang machen sie Platz), 4 Anfragen zugleich je Bereich (20 weitere warten), 1000 Einträge je Anfrage.
+- Viele Einträge auf einmal: 16 zugleich, nach 10 Sekunden nimmt eine Anfrage keine neuen mehr an und gibt den Rest zurück (`rest`). Die Seite
+  schickt ihn weiter und zeigt den Fortschritt. Reißt es ab, sagt die Antwort, was bis dahin geschehen ist (`error`).
 - Namen zeigt `show()`, auch als Name beim Speichern: Unsichtbares und Zeichen, die die Schreibrichtung drehen, werden zu „�“. Nur was ein
   Emoji zusammenhält, bleibt. Die Seite setzt Namen nur als Text. Geöffnet wird über die rohen Bytes (base64url).
 - Werte in einem `<script>`-Block einer Vorlage gehen immer durch den Filter `json` (`src/utils/scriptJson.js`).
@@ -231,10 +243,37 @@ genau dann dort ablegt, zurückholt oder löscht, kann an anderer Stelle landen 
 Weitergeben neuer Ordner und beim Schreiben verhindert das der geschlossene Papierkorb. Beim Herunterladen gilt dasselbe zwischen
 dem Nachsehen und dem Öffnen: Es kann eine andere Datei kommen, oder bei einer Pipe hängt die Verbindung bis zur Zeitgrenze.
 
+## Als Administrator (`workspace.js RootArea`)
+
+Ein zweiter Kanal über `sudo` auf derselben Verbindung, mit eigenem Papierkorb und eigenen Uploads. Nur wer das Recht
+dazu hat (`sudo`), sieht den Knopf. Ist das Konto schon root, gibt es ihn nicht.
+
+- **Jede Anfrage sagt selbst, als wer** (`as: 'root'`). Gibt es den Kanal nicht mehr, kommt `root_over`. Nichts, was für
+  root gemeint war, geschieht still als Konto, und umgekehrt.
+- Er endet mit „Beenden“, mit der Verbindung, mit dem Bereich und wenn die Seite neu geladen wird. Danach ist das Passwort
+  neu nötig. Nicht fertige Uploads von root werden beim Beenden entfernt.
+- Das Passwort steht nur im Rumpf von `root_on`, wird vor jeder Prüfung herausgenommen und nirgends behalten. Wer die Route einhängt, darf
+  Anfragerümpfe nicht protokollieren.
+- Gezählt wird jeder Versuch, dessen Passwort gesendet wurde (`err.sent`), auch ein Abbruch danach. Nach dem ersten falschen
+  warnt die Seite, dass das Gerät das Konto beim nächsten sperren kann.
+- **Besitzer:** Neue Ordner bekommen den Besitzer des Ordners, in dem sie liegen. Bei Uploads in fremde Ordner fragt die
+  Seite (Besitzer des Ordners, root, das Konto). Der Browser schickt nur diese Wahl, nie eine Nummer. Eine ersetzte Datei
+  behält Besitzer und Rechte.
+- Namen der Besitzer kommen aus `/etc/passwd` des Geräts und dienen nur der Anzeige.
+- **Die Seite hält Rolle und Ordner am Vorgang fest** (`here()`): vom Klick oder von der Frage bis zum Ende, auch über viele Teilstücke.
+  Ohne diese Angabe lässt sich keine Anfrage bauen. Wechselt die Rolle, schließen sich offene Fragen. Während ein Vorgang läuft, wird
+  niemand Administrator. „Beenden“ fragt dann nach („Trotzdem beenden“), damit ein hängender Vorgang niemanden als Administrator festhält;
+  auf dem Server wartet „Beenden“ nicht in der Schlange. Was von einem beendeten root übrig ist, läuft unter dem nächsten nicht weiter.
+- Beginnt die Seite neu oder kehrt sie zum Konto zurück, während root erst entsteht, wird es verworfen und sein Kanal geschlossen.
+- Neue Unterordner bekommen bei „Besitzer des Ordners“ den Besitzer des Ordners, in dem sie wirklich entstehen.
+- Protokoll: `sudo_on`, `sudo_refused`, genau ein `sudo_off` mit `reason` (`finished`, `page`, `closed` oder der Grund, aus dem der Zugang
+  endete), und `as: root` an jeder Aktion.
+
 ## Protokoll (`workspace.js _change`)
 
 Jede Änderung hat eine Zeile: Aktion, Pfad, Größe, nie Inhalte. Geht sie nicht ganz durch, steht `code` dabei und mit `count`, wie viel
-schon geschehen war. Riss die Verbindung oder endete der Zugang mittendrin, weiß niemand, ob das Gerät es noch getan hat: `unclear`.
+schon geschehen war. Riss die Verbindung oder endete der Zugang mittendrin, weiß niemand, ob das Gerät es noch getan hat: `unclear`. `moved` heißt: endgültig
+löschen kam nur bis in den Papierkorb.
 Keine Zeile gibt es nur, wenn vor der ersten Änderung abgelehnt wurde (Name vergeben, Systemordner ohne Bestätigung, kein Papierkorb …).
 
 ## Pflichten dessen, der die Seite einhängt
@@ -246,7 +285,7 @@ Keine Zeile gibt es nur, wenn vor der ersten Änderung abgelehnt wurde (Name ver
 4. **Ende:** Abmelden, gesperrtes Konto, entzogenes Recht rufen sofort `close(grund)`.
 5. **Begrenzung:** eine Grenze für Anfragen je Adresse (`remoteFilesLimiter`) und eine für offene Bereiche.
 
-`person` und `audit` sind Pflicht, sonst entsteht kein `Workspace`.
+`person` und `audit` sind Pflicht, mit `sudo` auch `target` und `login` (Text oder Funktion), sonst entsteht kein `Workspace`.
 
 ## Tests
 
@@ -256,6 +295,9 @@ lokal wird ohne ihn übersprungen; `GC_TEST_SFTP_SERVER` nennt einen anderen Pfa
 
 `tests/remote_files_open.test.js` prüft das Öffnen mit einem Skript, das sudo spielt. `tests/remote_files_sudo_live.test.js`
 nimmt beide echten sudo mit eigenen Testkonten (`GC_TEST_SUDO=classic,rs`, nur als root, eigener CI-Schritt; fehlt eines von beiden, ist er rot).
+
+`tests/remote_files_admin.test.js` und `tests/e2e/scenarios/54-ssh-files-admin.js` nehmen das gespielte sudo
+(`tests/helpers/fakeSudo.js`). Dass Dateien wirklich den Besitzer wechseln, prüft der CI-Schritt, der als root läuft.
 
 `tests/remote_files_ops.test.js` und `remote_files_page.test.js` arbeiten in einem Temp-Ordner,
 `tests/e2e/scenarios/49-ssh-files.js` bedient die Seite im Browser. **Kein Test schickt eine Lösch- oder

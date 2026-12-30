@@ -23,9 +23,10 @@ function harness({ page, fixed = [] }) {
   const els = fixed.map((f) => ({ ...f }));
   const documentElement = { lang: 'de', get offsetHeight() { return page.h; }, scrollHeight: 5000, setAttribute() {} };
   const body = { querySelectorAll: () => els };
+  let hear;
   const win = {
     parent: { postMessage: (msg) => posted.push(msg) },
-    addEventListener() {},
+    addEventListener(type, fn) { if (type === 'message') hear = fn; },
     getComputedStyle: (el) => ({ position: el.position || 'static', display: el.hidden ? 'none' : 'block', visibility: 'visible' }),
     requestAnimationFrame: (fn) => fn(),
     innerWidth: 800,
@@ -35,6 +36,7 @@ function harness({ page, fixed = [] }) {
   for (const el of els) el.getBoundingClientRect = () => (el.hidden ? { width: 0, height: 0, top: 0 } : { width: el.w || 400, height: el.h || 300, top: el.top || 0 });
   const ctx = { window: win, MutationObserver: win.MutationObserver, document: { documentElement, body }, setTimeout, Object, Error, Promise, Math, Number, String };
   vm.runInNewContext(clientScript(), ctx);
+  hear({ source: win.parent, data: { type: 'gc-viewport' } }); // the page listens (plugin-bridge.js greets every frame)
   const mutate = () => observers.forEach((cb) => cb());
   const heights = () => posted.filter((m) => m.type === 'gc-resize').map((m) => m.height);
   const modals = () => posted.filter((m) => m.type === 'gc-modal').map((m) => m.open);
