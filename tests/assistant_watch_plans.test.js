@@ -37,7 +37,7 @@ describe('policy', () => {
       assert.equal(policy.decide({ action, trigger: 'chat', tainted: true, actor, mode: 'auto' }), 'ask', 'text of others: a person decides');
     }
     const never = [...ACTIONS.values()].filter((a) => policy.barred({ action: a, tainted: false }) === 'never_alone').map((a) => a.id).sort();
-    assert.deepEqual(never, ['cert_retry', 'dns_allow', 'host_create', 'host_create_login', 'host_publish', 'problem_mute', 'route_off', 'route_on', 'zigbee_channel']);
+    assert.deepEqual(never, ['cert_retry', 'dns_allow', 'host_create', 'host_create_login', 'host_publish', 'phone_add', 'problem_mute', 'route_off', 'route_on', 'zigbee_channel']);
     for (const id of never) assert.equal(policy.decide({ action: ACTIONS.get(id), trigger: 'chat', tainted: false, actor, mode: 'auto' }), 'ask');
     assert.deepEqual(require('../src/services/assistant/plans/settings').MODES, ['off', 'ask'], 'there is no such mode to choose');
   });

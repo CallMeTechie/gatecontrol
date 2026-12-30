@@ -104,6 +104,7 @@ beteiligt.
 | Webadressen anlegen | Eine neue Webadresse im VPN, siehe [Einen neuen Server einrichten](#einen-neuen-server-einrichten) |
 | Webadressen ins Internet öffnen | Mit Anmeldung davor, siehe [Aus dem Internet, mit Anmeldung](#aus-dem-internet-mit-anmeldung) |
 | Fernzugriff einrichten | Einen neuen Server dort aufnehmen, mit deinem Schritt am Gerät |
+| Handys einrichten | Das Handy einer vorhandenen Person ins VPN bringen, siehe [Ein Handy einrichten](#ein-handy-einrichten) |
 | Zigbee-Funk | Den Kanal wechseln, nachts um 03:00 |
 
 **Prüfen:** Der Assistent begrüßt dich mit „Was soll ich tun?“, und im Menü
@@ -263,6 +264,45 @@ solange es niemand verändert hat. Danach löschst du die Webadresse von Hand un
 
 Ohne Anmeldung ins Internet stellt der Assistent nie etwas. Das kannst du nur
 selbst tun.
+
+## Ein Handy einrichten
+
+Der Assistent bereitet das Handy einer Person vor, die es unter **„Benutzer“**
+schon gibt. Neue Personen legt er nie an, und ihre Rechte ändert er nicht.
+
+**Vorher:** Stelle in den Einstellungen des Assistenten **„Handys einrichten“** auf
+„Fragen“. Installiere auf dem Handy die App GateControl, auf einem iPhone die App
+WireGuard.
+
+1. Schreib zum Beispiel: „Richte das Handy von Mia ein.“
+2. Prüfe in der Karte die Person und wähle Android oder iPhone. Klicke auf **„Plan
+   erstellen“**.
+3. Lies im Plan, was das Handy danach darf. Klicke auf **„Ausführen“** und bestätige,
+   dass du es bist.
+4. Klicke auf **„Code anzeigen“** und scanne den QR-Code mit dem Handy. Liegt es nicht
+   neben dir, kopiere den Link und schick ihn direkt an die Person.
+5. Richtest du dein **eigenes** Handy ein und liest gerade darauf, tippe auf **„Auf diesem
+   Handy öffnen“**. Auf einem iPhone lädst du die Datei und öffnest sie mit WireGuard.
+
+**Prüfen:** Unter dem Schritt steht, dass das Handy der Person gehört und mit dem VPN
+verbunden ist.
+
+> **Achtung:** Öffne den Code einer anderen Person nicht auf deinem eigenen Handy. Ist die
+> App dort schon eingerichtet, wird das ersetzt, und das Handy gehört danach zur anderen
+> Person. GateControl fragt vorher nach.
+
+> **Vorher wissen:** Wer den Code zuerst benutzt, bekommt den Zugang. Halte das Handy
+> am besten daneben, oder schick den Link nur direkt an die Person. Er gilt 10 Minuten.
+> Der QR-Code für ein iPhone bleibt danach brauchbar, bis du das Gerät sperrst.
+
+**Kinder:** Ist die Person in einer Familiengruppe als Kind eingetragen, sagt der Plan
+das und was im VPN gilt. Hat das Kind zu Hause Zeiten oder Sperren, die im VPN nicht
+genauso gelten, legt der Assistent keinen Plan vor. Verbinde dann zuerst im DNS-Schutz
+für VPN-Geräte das Profil des Kindes mit seinem Profil zu Hause.
+
+Unterwegs gelten die Regeln nur, solange das VPN eingeschaltet ist.
+
+**„Rückgängig machen“** sperrt nur dieses eine Handy.
 
 ## Er passt von selbst auf
 

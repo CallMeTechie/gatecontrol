@@ -476,7 +476,7 @@ function openSetup(run, call) {
     if (stopReason(run)) throw new plans.PlanError('off');
     run.data.setup = setup.open({ args: call.args, redactor: run.redactor, originals: wordsOf(run), actor: plans.admin(run.userId) });
     step.state = 'ok';
-    step.label = { key: run.data.setup.template === 'web_publish' ? 'assistant.step.ask_setup_publish' : 'assistant.step.ask_setup' };
+    step.label = { key: run.data.setup.template === 'phone' ? 'assistant.step.ask_setup_phone' : run.data.setup.template === 'web_publish' ? 'assistant.step.ask_setup_publish' : 'assistant.step.ask_setup' };
     answer = setup.accepted(run.data.setup);
   } catch (e) {
     const mine = e instanceof plans.PlanError;

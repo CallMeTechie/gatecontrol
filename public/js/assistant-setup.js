@@ -34,10 +34,13 @@
   /** The card for a web address that is there already: its name and where the code goes, nothing else. */
   const opening = (u) => u.setup.template === 'web_publish';
 
+  /** The card for the phone of a person: nothing of a web address. */
+  const phone = (u) => u.setup.template === 'phone';
+
   function take(u, setup) {
     u.setup = setup;
     if (!u.form || !u.edit) u.form = Object.assign({}, setup.values);
-    if (!setup.values.domain || (!opening(u) && !setup.values.address)) u.place = true; // nothing known to show: fields at once
+    if (!phone(u) && (!setup.values.domain || (!opening(u) && !setup.values.address))) u.place = true; // nothing known to show: fields at once
   }
   async function need(id) {
     const u = entry(id);
@@ -57,7 +60,7 @@
     redraw(u.id);
     say(t('assistant.ui.setup.working'));
     const f = u.form;
-    const r = await call('POST', path(u.id) + '/plan', { values: { domain: f.domain, address: f.address, port: f.port, access: f.access || 'vpn', email: opening(u) || f.access === 'login' ? f.email || '' : '', name: f.name || '', account: f.account || 'new', user: f.account === 'existing' ? f.user || '' : '', open: f.open === 'yes' ? 'yes' : '' } });
+    const r = await call('POST', path(u.id) + '/plan', { values: phone(u) ? { person: f.person || '', name: f.name || '', kind: f.kind || 'android', rights: f.rights || '' } : { domain: f.domain, address: f.address, port: f.port, access: f.access || 'vpn', email: opening(u) || f.access === 'login' ? f.email || '' : '', name: f.name || '', account: f.account || 'new', user: f.account === 'existing' ? f.user || '' : '', open: f.open === 'yes' ? 'yes' : '' } });
     u.busy = null;
     if (r.ok && r.setup) {
       u.edit = false;
@@ -188,10 +191,29 @@
       f.account === 'existing' ? field(u, m, 'user', t('assistant.ui.setup.user'), null, { maxLength: 32 }) : null,
       el('label', { class: 'asu-opt', for: name + 'open' }, [open, el('span', {}, [el('b', { text: t('assistant.ui.setup.open') }), el('span', { class: 'apl-sm', text: t('assistant.ui.setup.open_hint') })])])];
   }
+  const childOf = (u) => { const p = (u.setup.people || []).find((x) => x.id === u.form.person); return !!p && p.child; };
+  /** Whose phone it is, its name, which one, and what it may: the choices of „Gerät hinzufügen“. */
+  function phoneNodes(u, m) {
+    const f = u.form;
+    const id = 'asu-person-' + m.n;
+    const wrong = u.wrong && u.wrong.field === 'person' && u.wrong.code === 'field';
+    const sel = el('select', { id, class: 'form-select zn-select', 'data-k': 'person', 'aria-invalid': wrong ? 'true' : null, 'aria-describedby': id + '-h' + (wrong ? ' ' + id + '-e' : '') },
+      [el('option', { value: '', text: t('assistant.ui.setup.person_choose') })].concat((u.setup.people || []).map((p) => el('option', { value: p.id, text: p.child ? t('assistant.ui.setup.person_child', { name: p.name }) : p.name }))));
+    sel.value = f.person || '';
+    if (u.busy) sel.disabled = true;
+    sel.addEventListener('change', () => { f.person = sel.value; f.rights = ''; if (u.wrong && u.wrong.field === 'person') u.wrong = null; redraw(u.id, 'person'); });
+    const rights = f.rights || (childOf(u) ? 'vpn' : 'app');
+    return [el('div', { class: 'asu-f' }, [el('label', { for: id, text: t('assistant.ui.setup.person') }), sel, el('span', { class: 'apl-sm', id: id + '-h', text: t('assistant.ui.setup.person_hint') }), wrong ? el('p', { class: 'zn-field-error', id: id + '-e', role: 'alert', text: u.wrong.error }) : null]),
+      field(u, m, 'name', t('assistant.ui.setup.phone_name'), t('assistant.ui.setup.phone_name_hint'), { maxLength: 60, autocapitalize: 'sentences' }),
+      choices(u, m, 'kind', t('assistant.ui.setup.kind'), [['android', t('assistant.ui.setup.kind_android'), t('assistant.ui.setup.kind_android_hint')], ['iphone', t('assistant.ui.setup.kind_iphone'), t('assistant.ui.setup.kind_iphone_hint')]], f.kind || 'android', (k) => { f.kind = k; redraw(u.id, 'kind-' + k); }),
+      f.kind === 'iphone' ? null : choices(u, m, 'rights', t('assistant.ui.setup.rights'), [['app', t('assistant.ui.setup.rights_app'), t('assistant.ui.setup.rights_app_hint')], ['vpn', t('assistant.ui.setup.rights_vpn'), t('assistant.ui.setup.rights_vpn_hint')]], rights, (k) => { f.rights = k; redraw(u.id, 'rights-' + k); })];
+  }
   const link = (key, href) => el('a', { class: 'as-btn', href, text: t(key) });
   const edit = (u, key, name) => button(u, 'fix', t(key), '', () => { u.place = true; redraw(u.id, name); });
   // what helps against a refusal: the way out next to the sentence
   const WAY = {
+    phone_person: () => [link('assistant.ui.setup.to_users', '/users')],
+    phone_limit: () => [link('assistant.ui.setup.to_peers', '/peers')],
     host_domain_missing: () => [link('assistant.ui.setup.add_domain', '/routes')],
     host_net: (u) => [edit(u, 'assistant.ui.setup.edit_address', 'address'), link('assistant.ui.setup.to_domains', '/routes')],
     host_own: (u) => [edit(u, 'assistant.ui.setup.edit_address', 'address')],
@@ -225,14 +247,14 @@
   function formNode(u, m) {
     const s = u.setup;
     const f = u.form;
-    const title = t(opening(u) ? 'assistant.ui.setup.title_publish' : 'assistant.ui.setup.title');
+    const title = t(phone(u) ? 'assistant.ui.setup.title_phone' : opening(u) ? 'assistant.ui.setup.title_publish' : 'assistant.ui.setup.title');
     if (!m.armed) m.armed = Date.now(); // from the moment it can be seen, however long the server took
     return el('section', { class: 'apl asu', 'data-setup': u.id, 'data-state': u.edit ? 'edit' : 'open', 'aria-busy': u.busy ? 'true' : null, 'aria-label': title, tabindex: '-1' }, [
       el('div', { class: 'apl-head' }, [el('b', { text: title }), P.chip(t(u.edit ? 'assistant.ui.setup.state_edit' : 'assistant.ui.setup.state_open'), 'warn')]),
       el('div', { class: 'apl-foot asu-b' }, [
         s.blocked ? el('p', { class: 'apl-warn', 'data-code': s.blocked.code, text: s.blocked.text }) : null,
-        ...placeNodes(u, m),
-        ...(opening(u) ? [s.existing && s.existing.keeps && f.domain === s.values.domain ? el('p', { class: 'apl-sm', 'data-keeps': '1', text: t('assistant.ui.setup.keeps') }) : mailNode(u, m), s.loginOff ? el('p', { class: 'apl-note', 'data-login-off': s.loginOff.code, text: s.loginOff.text }) : null]
+        ...(phone(u) ? phoneNodes(u, m) : placeNodes(u, m)),
+        ...(phone(u) ? [] : opening(u) ? [s.existing && s.existing.keeps && f.domain === s.values.domain ? el('p', { class: 'apl-sm', 'data-keeps': '1', text: t('assistant.ui.setup.keeps') }) : mailNode(u, m), s.loginOff ? el('p', { class: 'apl-note', 'data-login-off': s.loginOff.code, text: s.loginOff.text }) : null]
           : [portNodes(u, m), ...accessNodes(u, m)]),
         s.remote && s.remote.state === 'ready' ? field(u, m, 'name', t('assistant.ui.setup.name'), t('assistant.ui.setup.name_hint'), { maxLength: 60 }) : null,
         ...(s.remote && s.remote.state === 'step' ? [field(u, m, 'name', t('assistant.ui.setup.name_step'), null, { maxLength: 60 })].concat(accountNodes(u, m)) : []),
@@ -307,7 +329,7 @@
     if (!editable(id)) return;
     Object.assign(u, { edit: true, wrong: null, look: null });
     live().forEach((m) => { if (m.id === id) m.armed = Date.now(); });
-    redraw(id, 'port');
+    redraw(id, phone(u) ? 'person' : 'port');
   }
 
   // whether the card can still be changed, and what is left to do, hangs on its plan

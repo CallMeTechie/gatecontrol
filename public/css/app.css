@@ -11258,6 +11258,8 @@ html.as-sizing iframe{pointer-events:none}
 .apl-human{display:grid; grid-template-columns:minmax(0,1fr); gap:9px}
 .apl-cmd{display:grid; grid-template-columns:minmax(0,1fr); gap:8px; padding:10px 11px; border:1px solid var(--line-2); border-radius:11px; background:var(--surface-2)}
 .apl-cmd > code{padding:0; background:none; font:500 12.5px/1.55 var(--font-mono); color:var(--text); white-space:pre-wrap; overflow-wrap:anywhere; user-select:all}
+/* the code of a phone: white around it in the dark theme as well, or no camera reads it */
+.apl-qr{justify-self:center; width:200px; height:200px; padding:6px; border-radius:11px; background:#fff}
 .apl-cmd > .asp-link{justify-self:start; font-size:13px}
 .apl-live{list-style:none; margin:0; padding:0; display:grid; gap:7px} .apl-live li{display:grid; grid-template-columns:22px minmax(0,1fr); gap:8px; align-items:start; color:var(--muted)}
 .apl-live i{display:grid; place-items:center; width:22px; height:22px; border-radius:50%; background:var(--surface-3); font:700 12px/1 var(--font-body)}

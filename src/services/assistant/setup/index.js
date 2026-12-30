@@ -20,22 +20,25 @@ const pluginActions = require('../plans/actions/plugin');
 const { planError } = require('../plans/actions/common');
 const place = require('../plans/actions/place');
 const publish = require('../plans/actions/publish');
+const phones = require('../plans/actions/phones');
 const policy = require('../plans/policy');
 const planSettings = require('../plans/settings');
 const planStore = require('../plans/store');
 const propose = require('../plans/propose');
 const text = require('../plans/text');
+const i18n = require('../../notify/text');
 const store = require('../store');
 const remote = require('./remote');
 
 const NAME = 'ask_setup';
-const TEMPLATES = Object.freeze({ server_web: { remote: false }, server_web_remote: { remote: true }, web_publish: { remote: false, publish: true } });
+const TEMPLATES = Object.freeze({ server_web: { remote: false }, server_web_remote: { remote: true }, web_publish: { remote: false, publish: true }, phone: { remote: false, phone: true } });
 const ACTION = ACTIONS.get('host_create');
 const WITH_LOGIN = ACTIONS.get('host_create_login');
 const PUBLISH = ACTIONS.get('host_publish');
+const PHONE = ACTIONS.get('phone_add');
 // what programs on a server listen on most; asked for only when a person presses the button
 const PORTS = Object.freeze([80, 443, 3000, 5000, 8000, 8080, 8443, 9000]);
-const FIELDS = Object.freeze(['domain', 'address', 'port', 'access', 'name', 'account', 'user', 'open', 'email']);
+const FIELDS = Object.freeze(['domain', 'address', 'port', 'access', 'name', 'account', 'user', 'open', 'email', 'person', 'kind', 'rights']);
 const ACCOUNT_RE = /^[a-z_][a-z0-9_-]{0,31}$/; // the rule of the agent
 const DEFAULT_ACCOUNT = 'gcwartung';
 const NAME_MAX = 60;
@@ -46,10 +49,11 @@ class SetupError extends Error {
 
 // ─── The tool of the model ──────────────────────
 
-const SAID = Object.freeze({ server_web: 'neue Webadresse', server_web_remote: 'neue Webadresse und Fernzugriff', web_publish: 'eine vorhandene Webadresse aus dem Internet erreichbar machen, mit Anmeldung (nur domain)' });
+const SAID = Object.freeze({ server_web: 'neue Webadresse', server_web_remote: 'neue Webadresse und Fernzugriff', web_publish: 'eine vorhandene Webadresse aus dem Internet erreichbar machen, mit Anmeldung (nur domain)', phone: 'das Handy einer Person ins VPN bringen (nur person)' });
 const inputOf = (templates) => ({
   type: 'object', required: ['template'],
   properties: {
+    ...(templates.includes('phone') ? { person: { type: 'string', maxLength: 100, description: 'Wem das Handy gehört, der Platzhalter genau wie erhalten, z. B. [Person-n]' } } : {}),
     template: { type: 'string', enum: templates, description: templates.map((t) => `${t}: ${SAID[t]}`).join('; ') },
     domain: { type: 'string', maxLength: 260, description: 'Webadresse aus der Frage, der Platzhalter genau wie erhalten, z. B. [Domain-n]' },
     address: { type: 'string', maxLength: 100, description: 'Adresse des Servers im Heimnetz aus der Frage, der Platzhalter genau wie erhalten, z. B. [Adresse-intern-n]' },
@@ -60,7 +64,7 @@ const mayDo = (action, actor) => policy.decide({ action, trigger: 'chat', tainte
 /** Why this card can lead to no plan right now, null when it can. */
 function barrier(actor, template) {
   if (planSettings.stopped()) return 'stopped';
-  return mayDo(TEMPLATES[template].publish ? PUBLISH : ACTION, actor) ? null : 'area_off';
+  return mayDo(TEMPLATES[template].phone ? PHONE : (TEMPLATES[template].publish ? PUBLISH : ACTION), actor) ? null : 'area_off';
 }
 /** Why „Aus dem Internet, mit Anmeldung“ is no choice for a new address, null when it is. */
 const loginOff = (actor) => (mayDo(WITH_LOGIN, actor) ? publish.missing() : 'area_off');
@@ -70,13 +74,22 @@ function tool(actor) {
   const templates = Object.keys(TEMPLATES).filter((t) => !barrier(actor, t));
   if (!templates.length) return null;
   return { name: NAME, input: inputOf(templates),
-    description: 'Eine Karte öffnen, wenn der Administrator einen neuen Server oder Dienst in seinem Heimnetz unter einer Webadresse erreichbar machen möchte oder eine vorhandene Webadresse aus dem Internet. Ändert nichts. Der Administrator trägt dort ein, was fehlt (Port, Zugriff, Name), und bekommt vom Server einen Plan. Frage diese Angaben nicht selbst ab.' };
+    description: 'Eine Karte öffnen, wenn der Administrator einen neuen Server oder Dienst in seinem Heimnetz unter einer Webadresse erreichbar machen möchte oder eine vorhandene Webadresse aus dem Internet, oder wenn das Handy einer Person ins VPN soll. Ändert nichts. Der Administrator trägt dort ein, was fehlt (zum Beispiel Port, Zugriff, Name), und bekommt vom Server einen Plan. Frage diese Angaben nicht selbst ab.' };
 }
 
 const asDomain = (v) => { const d = domainToASCII(String(v || '').trim().toLowerCase().replace(/\.$/, '')); return d && !validateDomain(d) && d.includes('.') && !net.isIP(d) ? d : ''; };
 const asAddress = (v) => (net.isIPv4(String(v || '').trim()) ? String(v).trim() : '');
 
 const EMPTY = Object.freeze({ domain: '', address: '', port: '', access: 'vpn', name: '', account: 'new', user: '', open: '', email: '' });
+const EMPTY_PHONE = Object.freeze({ person: '', name: '', kind: 'android', rights: '' });
+const emptyOf = (s) => (TEMPLATES[s.template].phone ? EMPTY_PHONE : EMPTY);
+
+/** The account behind the placeholder of a person, as text; '' when it is not exactly one a device can be for. */
+function personIn(redactor, word) {
+  const e = redactor.byToken.get(String(word).trim());
+  const m = e && /^u(\d+)$/.exec(String(e.key));
+  return m && phones.personOf(Number(m[1])) ? m[1] : '';
+}
 
 /** One call of the model. originals: what the person wrote in this conversation. → what is kept with the run */
 function open({ args, redactor, originals, actor }) {
@@ -85,6 +98,7 @@ function open({ args, redactor, originals, actor }) {
   const v = schemaLib.validate(offer.input, args && typeof args === 'object' && !Array.isArray(args) ? args : {});
   if (!v.ok) throw new PlanError('bad_input');
   const typed = (word) => { const w = word ? redactor.written(word, originals) : null; return w && w.typed ? w.value : ''; };
+  if (TEMPLATES[v.value.template].phone) return { v: 1, template: 'phone', state: 'open', planId: null, values: { ...EMPTY_PHONE, person: typed(v.value.person) ? personIn(redactor, v.value.person) : '' } };
   return { v: 1, template: v.value.template, state: 'open', planId: null, values: { ...EMPTY, domain: asDomain(typed(v.value.domain)), address: TEMPLATES[v.value.template].publish ? '' : asAddress(typed(v.value.address)) } };
 }
 
@@ -99,6 +113,7 @@ function remoteOf(s, actor, lang) {
 }
 
 const ACCEPTED_PUBLISH = 'Geöffnet: Der Administrator sieht jetzt eine Karte und trägt dort selbst ein, was fehlt. Noch ist nichts geändert. Was er einträgt, erfährst du nicht. Danach zeigt ihm der Server einen Plan, den er freigibt: Zuerst kommt eine Anmeldung davor, erst dann wird geöffnet. Schreibe nur ein oder zwei Sätze dazu.';
+const ACCEPTED_PHONE = 'Geöffnet: Der Administrator sieht jetzt eine Karte und wählt dort selbst Person, Namen und Art des Handys. Noch ist nichts geändert. Was er einträgt, erfährst du nicht. Danach zeigt ihm der Server einen Plan, den er freigibt. Den Code zum Einrichten zeigt erst der Plan, nur ihm; du bekommst ihn nie. Schreibe nur ein oder zwei Sätze dazu.';
 const ACCEPTED = 'Geöffnet: Der Administrator sieht jetzt eine Karte mit Feldern und trägt dort selbst ein, was fehlt. Noch ist nichts geändert. Was er einträgt, erfährst du nicht. Danach zeigt ihm der Server einen Plan, den er freigibt. Schreibe nur ein oder zwei Sätze dazu, ohne Port, Zugriff oder Namen zu erfragen. Einen Zugang zum neuen Server hat GateControl nicht: Was dort zu tun ist, macht der Administrator selbst.';
 
 /** What the model reads about it in later questions: the state, never what was filled in. */
@@ -106,7 +121,7 @@ function forHistory(s) {
   if (!s) return '';
   const p = s.planId ? latest(s.planId) : null;
   const said = s.state === 'canceled' ? 'abgebrochen' : (s.state === 'open' ? 'wartet auf Angaben' : `Angaben vollständig, Plan mit ${p ? planStore.steps(p.id).length : 1} Schritt(en) vorgelegt – ${p ? propose.stateWord(p.state) : 'nicht mehr da'}`);
-  return `\n[${TEMPLATES[s.template].publish ? 'Karte zum Öffnen einer Webadresse' : 'Karte zum Einrichten eines Servers'} gezeigt: ${said}]`;
+  return `\n[${TEMPLATES[s.template].phone ? 'Karte zum Einrichten eines Handys' : (TEMPLATES[s.template].publish ? 'Karte zum Öffnen einer Webadresse' : 'Karte zum Einrichten eines Servers')} gezeigt: ${said}]`;
 }
 
 // ─── The card of a person ───────────────────────
@@ -147,12 +162,14 @@ function view(userId, runId, lang) {
   const { row, setup: s } = load(userId, runId);
   const actor = policy.admin(userId);
   const why = barrier(actor, s.template);
-  const off = TEMPLATES[s.template].publish ? publish.missing() : loginOff(actor);
+  const phone = !!TEMPLATES[s.template].phone;
+  const off = phone ? null : (TEMPLATES[s.template].publish ? publish.missing() : loginOff(actor));
   const free = s.state !== 'canceled' && row.state !== 'running' && !bound(s);
   const last = s.planId ? latest(s.planId) : null;
   return {
-    runId, template: s.template, state: s.state, planId: last ? last.id : s.planId, values: { ...s.values }, place: placeOf(s.values.domain), access: TEMPLATES[s.template].publish ? [] : [{ id: 'vpn' }, ...(off ? [] : [{ id: 'login' }])], later: [],
+    runId, template: s.template, state: s.state, planId: last ? last.id : s.planId, values: { ...s.values }, place: placeOf(s.values.domain), access: phone || TEMPLATES[s.template].publish ? [] : [{ id: 'vpn' }, ...(off ? [] : [{ id: 'login' }])], later: [],
     loginOff: off ? { code: off, text: text.render(text.make(`assistant.setup.login_off.${off}`), lang).text } : null, existing: existingOf(s),
+    people: phone ? phones.people().map((u) => ({ id: String(u.id), name: text.clean(u.name), child: u.child })) : null,
     remote: remoteOf(s, actor, lang), blocked: why ? { code: why, text: text.render(text.make(`assistant.setup.api.${why}`), lang).text } : null,
     can: { submit: free && !why, cancel: s.state === 'open' && row.state !== 'running' },
   };
@@ -183,7 +200,7 @@ function whereOf(values, env) {
 }
 
 const ROOM = ['too_many', 'too_many_all'];
-const AT = { host_net: 'address', host_net_missing: 'address', host_own: 'address' };
+const AT = { ...Object.fromEntries(['phone_person', 'phone_limit', 'phone_https', 'phone_child_rules', 'phone_child_off', 'phone_child_paused'].map((k) => [k, 'person'])), host_net: 'address', host_net_missing: 'address', host_own: 'address' };
 /** An error of the plan as the card says it: what is wrong, what holds, what helps. */
 function told(e) {
   if (e instanceof SetupError) return e;
@@ -227,7 +244,7 @@ function lay({ row, data, setup }, who, actor, runId, steps, kept) {
   propose.checkRoom(actor.id, (p) => p.conversation_id !== row.conversation_id);
   return getDb().transaction(() => {
     const made = propose.save({ actor, trigger: 'chat', tainted: store.runsOf(row.conversation_id).some((r) => r.tainted === 1), host: who.host || null, conversationId: row.conversation_id, runId, session: planStore.sessionHash(who.sid) }, steps);
-    Object.assign(setup, { state: 'planned', planId: made.id, values: { ...EMPTY, ...kept } });
+    Object.assign(setup, { state: 'planned', planId: made.id, values: { ...emptyOf(setup), ...kept } });
     save(row, data);
     return made.id;
   })();
@@ -247,6 +264,21 @@ async function planPublish(runId, v, who, actor, env) {
   return { planId: lay(x, who, actor, runId, [step], { domain, email: email || '' }) };
 }
 
+/** The phone of a person: who, its name, which kind, what it may. */
+async function planPhone(runId, v, who, actor, env) {
+  const person = /^\d{1,9}$/.test(v.person) ? phones.personOf(Number(v.person)) : null;
+  if (!person) throw field('person', v.person ? 'person' : 'person_empty');
+  if (!Object.hasOwn(phones.KINDS, v.kind)) throw new SetupError('invalid', { field: 'kind' });
+  if (v.rights && !Object.hasOwn(phones.RIGHTS, v.rights)) throw new SetupError('invalid', { field: 'rights' });
+  // the app WireGuard knows nothing but the VPN
+  const rights = v.kind === 'iphone' ? 'vpn' : v.rights || (person.child ? 'vpn' : 'app');
+  const name = text.clean(v.name, NAME_MAX) || text.clean(i18n.t(who.lang || 'de', 'assistant.plan.phone.name', { person: person.name }), NAME_MAX);
+  if (!place.mayLook(who.userId)) throw new SetupError('rate_limit');
+  const step = await propose.build(PHONE, { user: person.id, name, kind: v.kind, rights }, env);
+  const x = workable(who, runId, policy.admin(who.userId));
+  return { planId: lay(x, who, actor, runId, [step], { person: v.person, name, kind: v.kind, rights: v.kind === 'iphone' ? v.rights : rights }) };
+}
+
 /** „Plan erstellen“. who: { userId, sid, host } → { planId } */
 function plan(runId, body, who) {
   return alone(`plan:${runId}`, async () => {
@@ -256,6 +288,7 @@ function plan(runId, body, who) {
     const env = envOf(who);
     try {
       const before = load(who.userId, runId).setup;
+      if (TEMPLATES[before.template].phone) return await planPhone(runId, v, who, actor, env);
       if (TEMPLATES[before.template].publish) return await planPublish(runId, v, who, actor, env);
       const login = v.access === 'login';
       if (!['vpn', 'login'].includes(v.access) || (login && loginOff(actor))) throw field('access', 'access');
@@ -291,7 +324,7 @@ function plan(runId, body, who) {
 function ports(runId, body, who) {
   return alone(`ports:${who.userId}`, async () => {
     workable(who, runId, policy.admin(who.userId));
-    if (!body || typeof body !== 'object' || TEMPLATES[load(who.userId, runId).setup.template].publish) throw new SetupError('invalid');
+    if (!body || typeof body !== 'object' || ['publish', 'phone'].some((k) => TEMPLATES[load(who.userId, runId).setup.template][k])) throw new SetupError('invalid');
     const v = values({ domain: body.domain, address: body.address });
     try {
       const env = envOf(who);
@@ -312,10 +345,10 @@ function cancel(runId, who) {
   const { row, data, setup } = load(who.userId, runId);
   if (row.state === 'running' || working.has(`plan:${runId}`)) throw new SetupError('busy');
   if (setup.state !== 'open') throw new SetupError('closed');
-  Object.assign(setup, { state: 'canceled', values: { ...EMPTY } });
+  Object.assign(setup, { state: 'canceled', values: { ...emptyOf(setup) } });
   save(row, data);
 }
 
-const accepted = (s) => (TEMPLATES[s.template].publish ? ACCEPTED_PUBLISH : ACCEPTED);
+const accepted = (s) => (TEMPLATES[s.template].phone ? ACCEPTED_PHONE : TEMPLATES[s.template].publish ? ACCEPTED_PUBLISH : ACCEPTED);
 
 module.exports = { NAME, ACCEPTED, ACCEPTED_PUBLISH, accepted, PORTS, SetupError, tool, open, forHistory, latest, view, plan, ports, cancel, _resetForTest: () => { place._resetForTest(); working.clear(); } };
