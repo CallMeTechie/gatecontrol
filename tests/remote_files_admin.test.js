@@ -1,0 +1,220 @@
+'use strict';
+
+// „Als Administrator“ in the file area (services/remote/files/workspace.js RootArea, docs/feature-ssh-files.md). A
+// script plays sudo, so nothing here gets other rights; everything happens in a folder of the test, and the bin „of
+// root“ lies there as well. Whose something new shall be is asked of a device that exists only in memory.
+
+const { describe, it, before, after, beforeEach } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const express = require('express');
+const supertest = require('supertest');
+const real = require('./helpers/sftpServer');
+const bridge = require('./helpers/sshBridge');
+const { SUDO } = require('./helpers/fakeSudo');
+const { fakeDevice } = require('./helpers/fakeDevice');
+const open = require('../src/services/remote/files/open');
+const tries = require('../src/services/remote/files/tries');
+const owners = require('../src/services/remote/files/owners');
+const { Workspace, _RootArea } = require('../src/services/remote/files/workspace');
+const { handlers } = require('../src/routes/remoteFiles');
+
+const id = (s) => Buffer.from(s).toString('base64url');
+const PW = 'Geheim 7ä$(id)';
+const asRoot = process.getuid() === 0;
+
+describe('whose something new is (on a device that is not real)', () => {
+  const area = (uid, names = new Map([[33, 'www-data'], [0, 'root']])) => {
+    const s = { ...fakeDevice(), stat: async () => ({ type: 'dir', uid, gid: uid, mode: 0o40755 }) };
+    const w = new Workspace({ person: 1, write: true, sudo: true, connect: null });
+    return [new _RootArea(w, s, { uid: 1000, gid: 1001 }, names), s];
+  };
+  it('the folder says, or the person; only the three answers there are', async () => {
+    const [r, s] = area(33);
+    assert.deepEqual(await r._newOwner(s, '/srv'), { uid: 33, gid: 33 });
+    assert.equal(await r._newOwner(s, '/srv', 'root'), null);
+    assert.deepEqual(await r._newOwner(s, '/srv', 'account'), { uid: 1000, gid: 1001 });
+    await assert.rejects(r._newOwner(s, '/srv', '0'), (e) => e.code === 'invalid');
+    await assert.rejects(r._newOwner(s, '/srv', { uid: 5 }), (e) => e.code === 'invalid');
+    assert.deepEqual(await r._owners(s, '/srv'), { owner: 'www-data', ask: true });
+    const [q, t] = area(0);
+    assert.equal(await q._newOwner(t, '/srv'), null);
+    assert.deepEqual(await q._owners(t, '/srv'), { owner: 'root', ask: false });
+  });
+  it('a new folder for somebody else is made in the closed bin and moved', async () => {
+    const [r, s] = area(33);
+    s.lstat = async (p) => { if (String(p) === '/srv/neu') throw Object.assign(new Error(), { code: 'not_found' }); return { type: 'dir', uid: 0, gid: 0, mode: 0o40700 }; };
+    await r.mkdir(id('/srv'), 'neu');
+    const last = s.changes.filter(([w]) => w !== 'mkdir');
+    assert.deepEqual(last.map(([w]) => w), ['setstat', 'setstat', 'rename']);
+    assert.match(last[0][1], /^\/root\/\.local\/share\/Trash\/\.gc-/);
+    assert.ok(!s.changes.some(([w, p]) => w === 'mkdir' && p.startsWith('/srv')));
+  });
+  it('names of the device: only plain ones, else the number', async () => {
+    const text = Buffer.from('root:x:0:0::/root:/bin/sh\nb\u202ed:x:7:7::/:\nkaputt\nzwei:x:0:0::/:\nx:x:abc:1::/:\n');
+    const s = { closed: null, openFile: async () => 1, fstat: async () => ({ type: 'file' }), read: async (h, at) => (at ? null : text), closeHandle: async () => {} };
+    const n = await owners.names(s);
+    assert.equal(n.get(0), 'root');
+    assert.equal(n.size, 2);
+    const r = new _RootArea(new Workspace({ person: 1 }), fakeDevice(), {}, n);
+    assert.equal(r._name(7), 'b\ufffdd');
+    assert.equal(r._name(99), '99');
+    assert.equal((await owners.names({ ...s, openFile: async () => { throw new Error('denied'); } })).size, 0);
+  });
+});
+
+describe('as administrator behind the page', { skip: real.skip }, () => {
+  let dir, home, rootHome, seen, device, w, log, app, mode;
+  const p = (...a) => path.join(home, ...a);
+  const act = async (body, status = 200) => (await supertest(app).post('/x/do').send(body).expect(status)).body;
+  const area = (o = {}) => new Workspace({ person: 1, target: 'g1', account: 'demo', write: true, sudo: true, rootHome, connect: () => device.connect(), audit: (a, d) => log.push([a, d]), ...o });
+  const rise = async () => { assert.deepEqual(await act({ op: 'root_on', password: PW }), { ok: true }); };
+  before(async () => {
+    dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gc-admin-')));
+    fs.writeFileSync(path.join(dir, 'sudo'), SUDO, { mode: 0o755 });
+    seen = path.join(dir, 'seen');
+    mode = path.join(dir, 'mode');
+    home = path.join(dir, 'home');
+    rootHome = path.join(dir, 'root');
+    open._paths = [real.bin];
+    device = await bridge.start({ cwd: home, env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, SEEN: seen, RIGHT: PW }, wrap: (cmd) => ['/bin/sh', ['-c', `MODE=$(cat ${mode}); export MODE; ${cmd}`]] });
+    const h = handlers(() => w);
+    app = express();
+    app.use(express.json());
+    app.use((req, res, next) => { res.on('finish', () => { if (req.body && req.body.op === 'root_on') assert.ok(!('password' in req.body)); }); next(); });
+    app.post('/x/do', h.act);
+    app.put('/x/upload/:id', h.part);
+    app.get('/x/download', h.download);
+  });
+  beforeEach(() => {
+    if (w) w.close();
+    for (const d of [home, rootHome]) { fs.rmSync(d, { recursive: true, force: true }); fs.mkdirSync(d); }
+    fs.writeFileSync(mode, 'ask');
+    fs.writeFileSync(seen, '');
+    tries._reset();
+    log = [];
+    w = area();
+  });
+  after(() => { w.close(); open._paths = null; device.stop(); fs.rmSync(dir, { recursive: true, force: true }); });
+
+  it('only who may; a wrong password twice, then a pause; it is never kept nor written down', async () => {
+    w = area({ sudo: false });
+    assert.equal((await act({ op: 'root_on', password: PW }, 403)).error, 'sudo_off');
+    assert.equal((await act({ op: 'start' })).sudo, false);
+    w = area();
+    assert.equal((await act({ op: 'root_on' }, 409)).error, 'password_needed');
+    assert.equal(fs.readFileSync(seen, 'utf8'), '');
+    assert.deepEqual(await act({ op: 'root_on', password: 'falsch' }, 403), { ok: false, error: 'password_wrong', left: 1 });
+    assert.deepEqual(await act({ op: 'root_on', password: 'falsch' }, 403), { ok: false, error: 'password_wrong', left: 0 });
+    const r = await act({ op: 'root_on', password: PW }, 429);
+    assert.equal(r.error, 'sudo_wait');
+    assert.ok(r.wait > 0 && r.wait <= 15);
+    assert.equal(fs.readFileSync(seen, 'utf8'), 'falsch\nfalsch\n', 'the third one never reached the device');
+    assert.deepEqual(log, [['sudo_refused', { account: 'demo' }], ['sudo_refused', { account: 'demo' }]]);
+    w.person = 2;
+    await rise();
+    const text = JSON.stringify([log, device.log.execs]) + require('node:util').inspect(w, { depth: 6 });
+    for (const x of ['falsch', 'Geheim']) assert.ok(!text.includes(x));
+  });
+
+  it('two at once are two tries, not more', async () => {
+    const all = await Promise.all([1, 2, 3, 4].map(() => supertest(app).post('/x/do').send({ op: 'root_on', password: 'falsch' })));
+    assert.ok(all.every((r) => ['password_wrong', 'busy', 'sudo_wait'].includes(r.body.error)));
+    assert.ok(fs.readFileSync(seen, 'utf8').split('\n').length - 1 <= 2);
+  });
+
+  it('what sudo refuses for another reason costs no try', async () => {
+    fs.writeFileSync(mode, 'none');
+    for (let i = 0; i < 4; i++) assert.equal((await act({ op: 'root_on', password: PW }, 403)).error, 'no_sudo');
+    fs.writeFileSync(mode, 'code');
+    assert.equal((await act({ op: 'root_on', password: PW }, 409)).error, 'second_factor');
+    fs.writeFileSync(mode, 'free');
+    assert.deepEqual(await act({ op: 'root_on' }), { ok: true });
+  });
+
+  it('a request says as whom: root ends → refused, never done as the account', async () => {
+    const d = id(home);
+    assert.equal((await act({ op: 'mkdir', as: 'root', dir: d, name: 'a' }, 409)).error, 'root_over');
+    await rise();
+    assert.equal((await act({ op: 'list', as: 'admin', dir: d }, 400)).error, 'invalid');
+    await act({ op: 'mkdir', as: 'root', dir: d, name: 'a' });
+    await act({ op: 'mkdir', dir: d, name: 'b' });
+    const l = await act({ op: 'list', as: 'root', dir: d });
+    assert.equal(typeof l.owner, 'string');
+    assert.ok(l.entries.every((e) => typeof e.owner === 'string'));
+    assert.ok(!('owner' in (await act({ op: 'list', dir: d })).entries[0]));
+    assert.deepEqual(log, [['sudo_on', { account: 'demo' }], ['mkdir', { path: p('a'), as: 'root' }], ['mkdir', { path: p('b') }]]);
+
+    await act({ op: 'root_off' });
+    assert.equal((await act({ op: 'mkdir', as: 'root', dir: d, name: 'c' }, 409)).error, 'root_over');
+    await rise();
+    w.client.end(); // the connection breaks: the account comes back by itself, root does not
+    await new Promise((r) => { setTimeout(r, 50); });
+    assert.equal((await act({ op: 'mkdir', as: 'root', dir: d, name: 'c' }, 409)).error, 'root_over');
+    await supertest(app).get(`/x/download?as=root&dir=${d}&id=${id('x')}`).expect(409);
+    await supertest(app).put('/x/upload/aaaa?at=0&as=root').send(Buffer.from('x')).expect(409);
+    await act({ op: 'list', dir: d });
+    await rise();
+    await act({ op: 'start' }); // the page was loaded again
+    assert.equal((await act({ op: 'list', as: 'root', dir: d }, 409)).error, 'root_over');
+    assert.ok(!fs.existsSync(p('c')));
+  });
+
+  it('uploads and downloads of root are its own; the end takes what is not finished', async () => {
+    const d = id(home);
+    await rise();
+    const send = async (name, owner) => {
+      const u = await act({ op: 'upload', as: 'root', dir: d, name, size: 3, owner });
+      await supertest(app).put(`/x/upload/${u.upload}?at=0&as=root`).set('Content-Type', 'application/octet-stream').send(Buffer.from('abc')).expect(200);
+      return u;
+    };
+    const u = await send('x.txt', 'root');
+    assert.equal((await act({ op: 'upload_finish', upload: u.upload }, 404)).error, 'not_found', 'not one of the account');
+    await act({ op: 'upload_finish', as: 'root', upload: u.upload });
+    assert.equal(fs.readFileSync(p('x.txt'), 'utf8'), 'abc');
+    assert.deepEqual(log.at(-1), ['upload', { path: p('x.txt'), size: 3, as: 'root' }]);
+    const r = await supertest(app).get(`/x/download?as=root&dir=${d}&id=${id('x.txt')}`).buffer().parse((q, cb) => { const b = []; q.on('data', (x) => b.push(x)); q.on('end', () => cb(null, Buffer.concat(b))); }).expect(200);
+    assert.equal(String(r.body), 'abc');
+    while (log.at(-1)[0] !== 'download') await new Promise((ok) => { setTimeout(ok, 5); }); // written after the answer
+    assert.deepEqual(log.at(-1), ['download', { path: p('x.txt'), size: 3, as: 'root' }]);
+    assert.equal((await act({ op: 'upload', as: 'root', dir: d, name: 'y', size: 3, owner: 'niemand' }, 400)).error, 'invalid');
+    await send('y.txt', 'root');
+    assert.ok(fs.readdirSync(home).some((f) => f.startsWith('.gc-')));
+    await act({ op: 'root_off' });
+    assert.deepEqual(fs.readdirSync(home), ['x.txt']);
+  });
+
+  it('really given away, and the bin of root', { skip: asRoot ? false : 'needs root to give files away' }, async () => {
+    fs.chownSync(home, 12345, 12346);
+    const d = id(home);
+    assert.equal((await act({ op: 'start' })).sudo, true);
+    await rise();
+    assert.deepEqual([(await act({ op: 'list', as: 'root', dir: d }))].map((l) => [l.owner, l.ask]), [['12345', true]]);
+    const of = (f) => { const s = fs.statSync(p(f)); return [s.uid, s.gid, s.mode & 0o777]; };
+    for (const [name, owner, want] of [['a', undefined, [12345, 12346, 0o644]], ['b', 'root', [0, 0, 0o644]], ['c', 'account', [12345, 12346, 0o644]]]) {
+      const u = await act({ op: 'upload', as: 'root', dir: d, name, size: 0, owner });
+      await act({ op: 'upload_finish', as: 'root', upload: u.upload });
+      assert.deepEqual(of(name), want, name);
+    }
+    await act({ op: 'mkdir', as: 'root', dir: d, name: 'neu' });
+    assert.deepEqual(of('neu'), [12345, 12346, 0o755]);
+    assert.deepEqual((await act({ op: 'remove', as: 'root', dir: d, ids: [id('a')] })).done, [id('a')]);
+    assert.ok(fs.existsSync(path.join(rootHome, '.local/share/Trash/files/a')));
+    assert.equal(fs.statSync(path.join(rootHome, '.local/share/Trash')).mode & 0o777, 0o700);
+    assert.equal((await act({ op: 'bin', dir: d })).items.length, 0);
+    assert.deepEqual((await act({ op: 'bin', as: 'root', dir: d })).items.map((i) => i.name), ['a']);
+  });
+
+  it('reading only stays reading only; the end of the access ends root as well', async () => {
+    w = area({ write: false });
+    await rise();
+    assert.equal((await act({ op: 'mkdir', as: 'root', dir: id(home), name: 'a' }, 403)).error, 'read_only');
+    const root = w.root;
+    w.close('access_revoked');
+    assert.ok(root.sftp.closed);
+    assert.equal((await act({ op: 'list', as: 'root', dir: id(home) }, 410)).error, 'ended');
+    assert.equal((await act({ op: 'root_on', password: PW }, 410)).error, 'ended');
+  });
+});

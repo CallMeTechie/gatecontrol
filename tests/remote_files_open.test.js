@@ -11,29 +11,12 @@ const path = require('node:path');
 const real = require('./helpers/sftpServer');
 const bridge = require('./helpers/sshBridge');
 const open = require('../src/services/remote/files/open');
+const { SUDO } = require('./helpers/fakeSudo');
 const tries = require('../src/services/remote/files/tries');
 
 const PW = `Ge'heim "7" $(id) ä`;
 const code = (c) => (e) => e.code === c;
 
-// what sudo does: -p <prompt> on stderr, a line from stdin, 'try again' and the prompt once more when wrong
-const SUDO = `#!/bin/sh
-while [ "$1" != "--" ]; do [ "$1" = "-p" ] && { P=$2; shift; }; [ "$1" = "-n" ] && N=1; shift; done; shift
-[ -n "$N" ] && [ "$MODE" != free ] && [ "$MODE" != tty ] && [ "$MODE" != hang ] && { echo "sudo: a password is required" >&2; exit 1; }
-case $MODE in
-  free) exec "$@";;
-  none) printf '%s' "$P" >&2; read -r x; echo "x is not in the sudoers file." >&2; exit 1;;
-  limited) printf '%s' "$P" >&2; read -r x; echo "Sorry, user x is not allowed to execute '/bin/sh' as root on y." >&2; exit 1;;
-  tty) echo "sudo: sorry, you must have a tty to run sudo" >&2; exit 1;;
-  code) printf '%s' "$P" >&2; read -r x; printf '%s' "$P" >&2; read -r x; exit 1;;
-  hang) sleep 30;;
-esac
-printf '%s' "$P" >&2
-IFS= read -r x
-printf '%s\\n' "$x" >> "$SEEN"
-if [ "$x" = "$RIGHT" ]; then exec "$@"; fi
-echo "Sorry, try again." >&2; printf '%s' "$P" >&2; IFS= read -r x; exit 1
-`;
 
 describe('the file channel', { skip: real.skip }, () => {
   let dir, seen;

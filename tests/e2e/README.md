@@ -378,6 +378,7 @@ Vollbildprogramm, das die Maus auswertet und ständig neu zeichnet – in einem 
 neben dem Terminal) mit den echten Anfragen, einer ssh2-Verbindung und dem `sftp-server` von OpenSSH in einem
 Temp-Ordner. Was ein Systemordner, ein fehlender Papierkorb oder ein gesperrter Ordner antwortet, gibt das Szenario
 selbst (`page.route`): Kein Test schickt eine Löschanfrage für einen echten Systemordner ab.
+`53-ssh-files-admin.js` (`sshfilesadmin`) nimmt dieselbe App mit einem Skript, das sudo spielt. Es gibt keine anderen Rechte.
 
 ## Was hier absichtlich nicht geprüft wird
 

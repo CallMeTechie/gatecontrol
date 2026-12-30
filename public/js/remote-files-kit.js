@@ -27,7 +27,7 @@
   function isFolder(e) { return e.type === 'dir' || (e.type === 'link' && !!e.link && e.link.type === 'dir'); }
   function isFile(e) { return e.type === 'file' || (e.type === 'link' && !!e.link && e.link.type === 'file'); }
 
-  /** Folders first; by: name | mtime | size, desc: turned round. Always a new list. */
+  /** Folders first; by: name | mtime | size | owner, desc: turned round. Always a new list. */
   function sort(list, by, desc, lang) {
     var c = new Intl.Collator(lang, { numeric: true, sensitivity: 'base' });
     return list.slice().sort(function (a, b) {
@@ -35,6 +35,7 @@
       if (f) return f;
       var d = 0;
       if (by === 'size') d = (a.size || 0) - (b.size || 0);
+      if (by === 'owner') d = c.compare(a.owner || '', b.owner || '');
       if (by === 'mtime') d = (a.mtime || 0) - (b.mtime || 0);
       if (!d) d = c.compare(a.name, b.name);
       return desc ? -d : d;
@@ -64,7 +65,7 @@
 
   // the codes the page has a sentence for (texts err_<code>)
   var KNOWN = ['exists', 'too_large', 'not_found', 'not_file', 'denied', 'read_only', 'system', 'in_trash', 'no_trash', 'no_space', 'busy', 'no_sftp', 'ended', 'timeout', 'closed', 'auth_failed', 'unreachable',
-    'host_key_mismatch', 'host_key_unpinned', 'invalid', 'offline'];
+    'host_key_mismatch', 'host_key_unpinned', 'invalid', 'offline', 'sudo_off', 'sudo_wait', 'second_factor', 'no_sudo', 'sudo_limited', 'sudo_tty', 'sudo_missing', 'root_over'];
   var SAME = { protocol: 'closed', short: 'closed', key_unreadable: 'auth_failed', is_folder: 'exists' };
   function errorKey(code) {
     var c = Object.prototype.hasOwnProperty.call(SAME, code) ? SAME[code] : code;

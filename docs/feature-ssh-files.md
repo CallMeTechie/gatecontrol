@@ -155,6 +155,28 @@ endgültig gelöscht werden soll.
 - Namen zeigt `show()`: Steuerzeichen und Zeichen, die die Schreibrichtung drehen, werden zu „�“. Die Seite setzt Namen
   nur als Text. Geöffnet wird über die rohen Bytes (base64url).
 
+## Als Administrator (`workspace.js RootArea`)
+
+Ein zweiter Kanal über `sudo` auf derselben Verbindung, mit eigenem Papierkorb und eigenen Uploads. Nur wer das Recht
+dazu hat (`sudo`), sieht den Knopf. Ist das Konto schon root, gibt es ihn nicht.
+
+- **Jede Anfrage sagt selbst, als wer** (`as: 'root'`). Gibt es den Kanal nicht mehr, kommt `root_over`. Nichts, was für
+  root gemeint war, geschieht still als Konto, und umgekehrt.
+- Er endet mit „Beenden“, mit der Verbindung, mit dem Bereich und wenn die Seite neu geladen wird. Danach ist das Passwort
+  neu nötig. Nicht fertige Uploads von root werden beim Beenden entfernt.
+- Das Passwort steht nur im Rumpf von `root_on`, wird dort gelöscht und nirgends behalten. Wer die Route einhängt, darf
+  Anfragerümpfe nicht protokollieren.
+- Gezählt wird jeder Versuch, der am Gerät als falsch gelten kann, auch ein Abbruch mittendrin.
+- **Besitzer:** Neue Ordner bekommen den Besitzer des Ordners, in dem sie liegen. Bei Uploads in fremde Ordner fragt die
+  Seite (Besitzer des Ordners, root, das Konto). Der Browser schickt nur diese Wahl, nie eine Nummer. Eine ersetzte Datei
+  behält Besitzer und Rechte.
+- Namen der Besitzer kommen aus `/etc/passwd` des Geräts und dienen nur der Anzeige.
+- Protokoll: `sudo_on`, `sudo_off`, `sudo_refused`, und `as: root` an jeder Aktion.
+
+**Grenze:** SFTP kennt nur Pfade. Wem ein Ordner gehört, der kann ihn zwischen zwei Anfragen gegen einen Link tauschen.
+Eine Datei, die root dort hochlädt, kann dann mit ihrem Inhalt und Besitzer an anderer Stelle landen. Beim endgültigen
+Löschen und beim Weitergeben neuer Ordner ist das durch den geschlossenen Papierkorb verhindert.
+
 ## Tests
 
 `tests/remote_files_sftp.test.js` spricht mit dem echten `sftp-server` von OpenSSH, einmal direkt und einmal durch eine
@@ -163,6 +185,9 @@ lokal wird ohne ihn übersprungen; `GC_TEST_SFTP_SERVER` nennt einen anderen Pfa
 
 `tests/remote_files_open.test.js` prüft das Öffnen mit einem Skript, das sudo spielt. `tests/remote_files_sudo_live.test.js`
 nimmt das echte sudo mit eigenen Testkonten (`GC_TEST_SUDO=required`, nur als root, eigener CI-Schritt).
+
+`tests/remote_files_admin.test.js` und `tests/e2e/scenarios/53-ssh-files-admin.js` nehmen das gespielte sudo
+(`tests/helpers/fakeSudo.js`). Dass Dateien wirklich den Besitzer wechseln, prüft der CI-Schritt, der als root läuft.
 
 `tests/remote_files_ops.test.js` und `remote_files_page.test.js` arbeiten in einem Temp-Ordner,
 `tests/e2e/scenarios/49-ssh-files.js` bedient die Seite im Browser. **Kein Test schickt eine Lösch- oder

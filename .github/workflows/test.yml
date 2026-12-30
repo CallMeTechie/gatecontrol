@@ -99,9 +99,10 @@ jobs:
         run: sudo env "PATH=$PATH" GC_TEST_NETFILTER=required node --test --test-force-exit tests/vpn_dns_firewall_live.test.js
 
       # „Als Administrator“ of the file area against the real sudo: the test makes
-      # its own accounts and removes them. In `npm test` above it is skipped.
+      # its own accounts and removes them. The second one gives files of its own
+      # folder to somebody else. In `npm test` above that is skipped.
       - name: File area through the real sudo
-        run: sudo env "PATH=$PATH" GC_TEST_SUDO=required GC_TEST_SFTP=required node --test --test-force-exit tests/remote_files_sudo_live.test.js
+        run: sudo env "PATH=$PATH" GC_TEST_SUDO=required GC_TEST_SFTP=required node --test --test-force-exit tests/remote_files_sudo_live.test.js tests/remote_files_admin.test.js
 
       # Only lcov.info of one Node version: the whole coverage/ folder holds
       # c8's raw V8 data (~100 MB per run) and filled the Actions storage.
@@ -350,7 +351,7 @@ jobs:
       - name: Browser scenarios
         env:
           NODE_PATH: /tmp/pw/node_modules
-        run: node tests/e2e/run.js ${{ github.event_name == 'workflow_dispatch' && inputs.browser_scenarios || 'login zones security passkey dashboard settings users portal portalplaces portalstart pluginviewport plugindialog notifications support storage storagegone logs securitysettings virenscan gatewaywizard gatewayedge gatewaynet gatewayhome gatewaypools gatewayprint gatewayradio gatewayradiodiag gatewayai gatewaycameras gatewaylocations gatewaydhcp gatewaydhcpha gatewayhouse gatewayhouselb gatewayssh terminalcopy sshfiles gatewaydocs pluginhandbook pluginupdates peers vpnnames vpncert routetargets plugintargets assistant assistantplans assistantwatch assistantsetup assistantpublish assistantphone childnotice newdevice' }}
+        run: node tests/e2e/run.js ${{ github.event_name == 'workflow_dispatch' && inputs.browser_scenarios || 'login zones security passkey dashboard settings users portal portalplaces portalstart pluginviewport plugindialog notifications support storage storagegone logs securitysettings virenscan gatewaywizard gatewayedge gatewaynet gatewayhome gatewaypools gatewayprint gatewayradio gatewayradiodiag gatewayai gatewaycameras gatewaylocations gatewaydhcp gatewaydhcpha gatewayhouse gatewayhouselb gatewayssh terminalcopy sshfiles sshfilesadmin gatewaydocs pluginhandbook pluginupdates peers vpnnames vpncert routetargets plugintargets assistant assistantplans assistantwatch assistantsetup assistantpublish assistantphone childnotice newdevice' }}
 
       - name: App log
         if: failure()

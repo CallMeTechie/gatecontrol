@@ -211,7 +211,7 @@ module.exports = (ctx) => {
         await p.getByText('Keine Rechte für diesen Ordner').waitFor();
         await ctx.shot(p, '49-files-denied', false);
         await p.unroute('**/do');
-        await p.getByRole('button', { name: 'Zum eigenen Ordner' }).click();
+        await p.getByRole('button', { name: 'Zurück zu demo' }).click();
         await row(p, 'bilder').waitFor();
         step('files: no rights: a sentence and the way back', true);
 

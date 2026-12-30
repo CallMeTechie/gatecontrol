@@ -11,6 +11,7 @@
     link: 'M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1', other: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM8 12h8', up: 'M12 15V3M7 8l5-5 5 5M5 21h14', down: 'M12 3v12M7 10l5 5 5-5M5 21h14',
     trash: 'M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14', edit: 'M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z', more: 'M12 5h.01M12 12h.01M12 19h.01', close: 'M18 6 6 18M6 6l12 12', back: 'M19 12H5M12 19l-7-7 7-7',
     home: 'M3 11l9-8 9 8M5 10v10h14V10', refresh: 'M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5', check: 'M20 6 9 17l-5-5', eye: 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12zM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z',
+    shield: 'M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6zM9 12l2 2 4-4',
     lock: 'M6 11h12a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2zM8 11V7a4 4 0 0 1 8 0v4',
   };
   var NS = 'http://www.w3.org/2000/svg';
@@ -39,7 +40,7 @@
     return n;
   }
   function clear(n) { while (n.firstChild) n.removeChild(n.firstChild); return n; }
-  function fault(code, at) { var e = new Error(code); e.code = code; e.at = at; return e; }
+  function fault(code, more) { return Object.assign(new Error(code), { at: null }, more, { code: code }); }
   function wait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
 
   function mount(host, o) {
@@ -49,7 +50,7 @@
       return s;
     };
     var N = function (k, n) { return T(k + (n === 1 ? '_one' : '_other'), { n: n.toLocaleString(o.lang) }); };
-    var S = { dir: null, home: null, write: false, crumbs: [], entries: [], picked: {}, by: 'name', desc: false, hidden: false, bin: false, items: [], load: 0, over: false, last: null };
+    var S = { dir: null, home: null, write: false, sudo: false, root: false, crumbs: [], entries: [], picked: {}, by: 'name', desc: false, hidden: false, bin: false, items: [], load: 0, over: false, last: null };
     var jobs = []; // uploads: { name, size, sent, state: wait | run | done | failed | stopped, … }
     var working = false;
     var tidy = null;
@@ -59,18 +60,25 @@
     function answer(r) {
       return r.json().catch(function () { return {}; }).then(function (b) {
         if (r.ok && b.ok) return b;
-        if (b.error === 'ended') S.over = true;
-        throw fault(b.error || (r.status === 429 ? 'busy' : 'other'), b.at);
+        lost(b.error);
+        throw fault(b.error || (r.status === 429 ? 'busy' : 'other'), b);
       });
     }
+    /** What a refusal says about the area itself. */
+    function lost(code) {
+      if (code === 'ended') S.over = true;
+      if (code === 'root_over' && S.root) { setRoot(false); S.bin = false; S.fault = { code: code, dir: S.dir }; draw(); }
+    }
     function act(op, a) {
-      return fetch(o.base + '/do', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': o.csrf }, body: JSON.stringify(Object.assign({ op: op }, a)) })
+      return fetch(o.base + '/do', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': o.csrf }, body: JSON.stringify(Object.assign({ op: op, as: S.root ? 'root' : undefined }, a)) })
         .then(answer, function () { throw fault('offline'); });
     }
-    function say(code, name) { return (name ? '„' + name + '“: ' : '') + T(K.errorKey(code)); }
+    function say(code, name) { return (name ? '„' + name + '“: ' : '') + T(S.root && code === 'denied' ? 'err_denied_root' : K.errorKey(code)); }
 
     // ─── frame ───
     var live = el('div', { class: 'rf-sr', role: 'status', 'aria-live': 'polite' });
+    var strip = el('div', { class: 'rf-root', hidden: true }, [icon('shield', 18), el('b', null, [el('span', { class: 'rf-wide', text: T('root_strip') }), el('span', { class: 'rf-slim', text: T('root_strip_short') })]),
+      el('button', { class: 'rf-btn', 'aria-label': T('root_end_label'), text: T('root_end'), on: { click: leaveRoot } })]);
     var crumbs = el('nav', { class: 'rf-crumbs', 'aria-label': T('path') });
     var tools = el('div', { class: 'rf-tools' });
     var main = el('div', { class: 'rf-main' });
@@ -89,12 +97,13 @@
       el('h2', { class: 'rf-title' }, [T('title'), el('span', { text: o.title ? ' · ' + o.title : '' })]),
       round('refresh', T('refresh'), function () { reload(); }), moreBtn,
       o.onClose && !o.page ? round('close', T('close'), o.onClose, 'rf-x') : null,
-    ]), crumbs, tools, main, ups, foot, drop, live, frame, pickFiles, pickFolder].forEach(function (n) { host.appendChild(n); });
+    ]), strip, crumbs, tools, main, ups, foot, drop, live, frame, pickFiles, pickFolder].forEach(function (n) { host.appendChild(n); });
 
     function menuOfPage() {
       return [
         S.write && !S.bin && S.dir ? { icon: 'up', text: T('upload_folder'), run: function () { pickFolder.click(); } } : null,
         S.bin ? null : { icon: 'eye', text: T(S.hidden ? 'hidden_hide' : 'hidden_show'), run: function () { S.hidden = !S.hidden; S.picked = {}; draw(); } },
+        S.sudo && !S.root && S.dir ? { icon: 'shield', text: T('root_open'), run: becomeRoot } : null,
         S.bin || !S.dir ? null : { icon: 'trash', text: T('bin'), run: function () { S.bin = true; reload(); } },
       ].filter(Boolean);
     }
@@ -173,13 +182,14 @@
       return act('list', { dir: dir }).then(function (r) {
         if (n !== S.load) return;
         var same = S.dir === r.dir;
-        S.dir = r.dir; S.crumbs = r.crumbs; S.entries = r.entries; S.free = r.free; S.more = r.more; S.fault = null;
+        S.dir = r.dir; S.crumbs = r.crumbs; S.entries = r.entries; S.free = r.free; S.more = r.more; S.owner = r.owner; S.ask = r.ask; S.fault = null;
         if (!same) { S.picked = {}; S.last = null; }
         draw();
         if (!same) { live.textContent = T('opened', { name: r.crumbs[r.crumbs.length - 1].name }); main.scrollTop = 0; }
       }).catch(function (e) {
         if (n !== S.load) return;
         S.fault = { code: e.code || 'other', dir: dir };
+        S.picked = {};
         draw();
       }).then(function () { if (n === S.load) host.removeAttribute('aria-busy'); });
     }
@@ -192,7 +202,50 @@
       S.fault = null;
       [tools, main, foot, crumbs].forEach(clear);
       main.appendChild(el('p', { class: 'rf-empty', text: T('connecting') }));
-      return act('start').then(function (r) { S.home = r.home; S.write = r.write; S.account = r.account; return open(r.dir); }, function (e) { S.fault = { code: e.code, dir: null }; draw(); });
+      return act('start').then(function (r) { S.home = r.home; S.write = r.write; S.account = r.account; S.sudo = r.sudo; setRoot(false); return open(r.dir); }, function (e) { S.fault = { code: e.code, dir: null }; draw(); });
+    }
+
+    // ─── „Als Administrator“ ───
+    function setRoot(on) {
+      S.root = on;
+      strip.hidden = !on;
+      host.classList.toggle('is-root', on);
+      S.picked = {};
+      if (S.by === (on ? 'size' : 'owner')) S.by = 'name';
+    }
+    function becomeRoot() {
+      var dir = S.fault && S.fault.dir ? S.fault.dir : S.dir;
+      function rise(password) {
+        host.setAttribute('aria-busy', 'true');
+        return act('root_on', { password: password, as: undefined }).then(function () {
+          setRoot(true);
+          live.textContent = T('root_strip');
+          return open(dir);
+        }, function (e) {
+          host.removeAttribute('aria-busy');
+          if (e.code === 'password_needed') return askPassword('');
+          if (e.code === 'password_wrong' && e.left > 0) return askPassword(N('root_wrong', e.left));
+          if (e.code === 'password_wrong') return tell(T('root_open'), T('root_wrong_last'));
+          return tell(T('root_open'), e.code === 'sudo_wait' ? N('root_wait', e.wait || 1) : say(e.code));
+        });
+      }
+      function askPassword(wrong) {
+        var input = el('input', { class: 'rf-in', type: 'password', autocomplete: 'off', 'aria-label': T('root_password') });
+        var t = T('root_ask').split('{{account}}');
+        return ask(T('root_open'), [el('p', null, [t[0], el('b', { text: S.account || '' }), t[1]]), input, el('p', { class: 'rf-err', role: 'alert', text: wrong }), el('p', { text: T('root_kept') })], [{
+          text: T('next'), cls: 'is-pri', enter: true, get: function () { return input.value; },
+          bind: function (b) { b.disabled = true; input.addEventListener('input', function () { b.disabled = !input.value; }); },
+        }], input).then(function (v) { input.value = ''; return v ? rise(v) : null; });
+      }
+      return rise(undefined);
+    }
+    function leaveRoot() {
+      var mine = jobs.filter(function (j) { return j.root && active(j); });
+      return (mine.length ? sure(T('root_end_label'), [el('p', { text: T('root_busy') })], T('root_end')) : Promise.resolve(true)).then(function (y) {
+        if (!y) return null;
+        mine.forEach(stop);
+        return act('root_off', { as: undefined }).then(function () { setRoot(false); return open(S.fault && S.fault.dir ? S.fault.dir : S.dir); }, function (e) { return tell(T('root_end_label'), say(e.code)); });
+      });
     }
 
     function shown() { return K.sort(S.entries.filter(function (e) { return S.hidden || !e.hidden; }), S.by, S.desc, o.lang); }
@@ -206,9 +259,10 @@
         if (!t) return;
         var code = 'other';
         try { code = JSON.parse(t).error; } catch (x) { /* not ours */ }
+        lost(code);
         tell(T('download_failed'), say(code, e.name));
       };
-      frame.src = o.base + '/download?dir=' + encodeURIComponent(S.dir) + '&id=' + encodeURIComponent(e.id);
+      frame.src = o.base + '/download?dir=' + encodeURIComponent(S.dir) + '&id=' + encodeURIComponent(e.id) + (S.root ? '&as=root' : '');
       live.textContent = T('download_started', { name: e.name });
     }
     function newFolder() {
@@ -314,21 +368,25 @@
       else foot.appendChild(who() || el('span', { text: N('entries', list.length) }));
       if (S.free != null) foot.appendChild(el('span', { text: T('free', { size: K.size(S.free, o.lang) }) }));
     }
-    /** „Angemeldet als demo“, the name in bold; null when the account is not known. */
+    /** „Angemeldet als demo“ / „Konto demo, gerade als root“, the name in bold; null when the account is not known. */
     function who() {
       if (!S.account) return null;
-      var t = T('signed_in').split('{{account}}');
-      return el('span', null, [t[0], el('b', { text: S.account }), t[1]]);
+      var t = T(S.root ? 'signed_root' : 'signed_in').split('{{account}}');
+      return el('span', null, [t[0], el('b', { text: S.account }), t[1], S.root ? el('b', { class: 'is-root', text: 'root' }) : null]);
     }
     function drawFault() {
       var c = S.fault.code;
-      var denied = c === 'denied';
+      var over = c === 'root_over';
+      var denied = c === 'denied' || over;
+      var rise = denied && S.sudo && !S.root;
       main.appendChild(el('div', { class: 'rf-empty is-err', role: 'alert' }, [
         el('span', { class: 'rf-big' }, [icon(denied ? 'lock' : 'close', 26)]),
-        el('h3', { text: T(denied ? 'denied_title' : 'fault_title') }), el('p', { text: denied ? T('denied_text') : say(c) }),
+        el('h3', { text: T(over ? 'root_over_title' : denied ? 'denied_title' : 'fault_title') }), el('p', { text: over || !denied || S.root ? say(c) : S.account ? T('denied_as', { account: S.account }) : T('denied_text') }),
         el('div', { class: 'rf-acts' }, [
-          !S.over && S.home && S.fault.dir !== S.home ? el('button', { class: 'rf-btn' + (denied ? ' is-pri' : ''), text: T('to_home'), on: { click: function () { open(S.home); } } }) : null,
+          !S.over && S.home && S.fault.dir !== S.home ? el('button', { class: 'rf-btn' + (denied && !rise ? ' is-pri' : ''), text: S.account && !S.root ? T('to_account', { account: S.account }) : T('to_home'), on: { click: function () { open(S.home); } } }) : null,
+          rise ? el('button', { class: 'rf-btn is-pri', on: { click: becomeRoot } }, [icon('shield', 15), T('root_open')]) : null,
           S.over || denied ? null : el('button', { class: 'rf-btn is-pri', text: T('retry'), on: { click: function () { if (S.fault.dir) open(S.fault.dir); else begin(); } } })])]));
+      if (S.account && !S.over) foot.appendChild(who());
     }
     function drawSelection(p) {
       var bytes = p.reduce(function (n, e) { return n + (e.type === 'file' && e.size ? e.size : 0); }, 0);
@@ -371,6 +429,7 @@
       more.setAttribute('aria-haspopup', 'menu');
       var bytes = e.type === 'file' ? K.size(e.size, o.lang) : '';
       var date = K.when(e.mtime, o.lang);
+      var last = S.root ? e.owner || '' : bytes; // the owner takes the place of the size
       var tick = el('input', { type: 'checkbox', checked: !!S.picked[e.id], 'aria-label': T('pick_name', { name: e.name }), on: { click: function (ev) {
         // Shift: everything between the last tick and this one
         if (ev.shiftKey && S.last != null) list.slice(Math.min(S.last, i), Math.max(S.last, i) + 1).forEach(function (x) { S.picked[x.id] = tick.checked; });
@@ -384,8 +443,8 @@
         el('label', { class: 'rf-tick' }, [tick]),
         el('button', { class: 'rf-open', title: e.link ? T('link_to', { path: e.link.target || '?' }) : e.name, on: { click: function () { use(e); } } }, [
           el('span', { class: 'rf-ic is-' + k }, [icon(k)]),
-          el('span', { class: 'rf-nm' }, [el('b', { text: e.name }), el('small', { class: e.link ? null : 'rf-sub', text: e.link ? '→ ' + (e.link.target || '?') : [bytes, date].filter(Boolean).join(' · ') })])]),
-        el('span', { class: 'rf-c2', text: date }), el('span', { class: 'rf-c3', text: bytes }), more]);
+          el('span', { class: 'rf-nm' }, [el('b', { text: e.name }), el('small', { class: e.link ? null : 'rf-sub', text: e.link ? '→ ' + (e.link.target || '?') : [last, date].filter(Boolean).join(' · ') })])]),
+        el('span', { class: 'rf-c2', text: date }), el('span', { class: 'rf-c3', text: last, title: S.root ? last : null }), more]);
     }
     function drawList(list) {
       if (!list.length) {
@@ -394,31 +453,51 @@
       }
       var n = list.filter(function (e) { return S.picked[e.id]; }).length;
       var all = el('input', { type: 'checkbox', checked: n === list.length, indeterminate: n > 0 && n < list.length, 'aria-label': T('pick_all'), on: { change: function () { var on = all.checked; S.picked = {}; if (on) list.forEach(function (e) { S.picked[e.id] = true; }); draw(); } } });
-      var head = el('li', { class: 'rf-row is-head' }, [el('label', { class: 'rf-tick' }, [all]), sortHead('name', 'rf-c1'), sortHead('mtime', 'rf-c2'), sortHead('size', 'rf-c3'), el('span')]);
+      var head = el('li', { class: 'rf-row is-head' }, [el('label', { class: 'rf-tick' }, [all]), sortHead('name', 'rf-c1'), sortHead('mtime', 'rf-c2'), S.root ? sortHead('owner', 'rf-c3') : sortHead('size', 'rf-c3'), el('span')]);
       main.appendChild(el('ul', { class: 'rf-list' }, [head].concat(list.map(row))));
     }
 
     // ─── uploads ───
     function add(list) {
       if (!list.length || !S.write || S.bin || !S.dir) return;
+      if (!S.root || !S.ask) { put(list, S.root ? 'folder' : undefined); return; }
+      whose(list.length).then(function (w) { if (w) put(list, w); });
+    }
+    /** As administrator into a folder of somebody else → 'folder' | 'root' | 'account' | null */
+    function whose(n) {
+      var name = S.crumbs[S.crumbs.length - 1].name;
+      var pick = 'folder';
+      var t = T('whose_text', { name: name }).split('{{owner}}');
+      var kinds = [['folder', T('whose_folder', { owner: S.owner })], ['root', 'root']].concat(S.account && S.account !== S.owner ? [['account', S.account]] : []);
+      var first = null;
+      var box = el('div', { class: 'rf-radio', role: 'radiogroup', 'aria-label': N('whose', n) }, kinds.map(function (k) {
+        var r = el('input', { type: 'radio', name: 'rf-whose', value: k[0], checked: k[0] === pick, on: { change: function () { pick = k[0]; } } });
+        first = first || r;
+        return el('label', null, [r, el('span', { text: k[1] })]);
+      }));
+      return ask(N('whose', n), [el('p', null, [t[0], el('b', { text: S.owner }), t[1]]), box], [{ text: T('upload'), cls: 'is-pri', enter: true, get: function () { return pick; } }], first);
+    }
+    function put(list, owner) {
       var made = {};
-      list.forEach(function (x) { jobs.push({ file: x.file, name: x.folders.concat(x.file ? x.file.name : []).join('/'), folders: x.folders, dir: S.dir, made: made, size: x.file ? x.file.size : 0, sent: 0, state: 'wait' }); });
+      list.forEach(function (x) { jobs.push({ file: x.file, name: x.folders.concat(x.file ? x.file.name : []).join('/'), folders: x.folders, dir: S.dir, root: S.root, owner: owner, made: made, size: x.file ? x.file.size : 0, sent: 0, state: 'wait' }); });
       drawUps();
       work();
     }
     function check(j) { if (j.state === 'stopped') throw fault('stopped'); }
     function active(j) { return j.state === 'wait' || j.state === 'run'; }
 
+    /** A request of an upload: as whom it began, whatever the page shows meanwhile. */
+    function actOf(j, op, a) { return act(op, Object.assign({ as: j.root ? 'root' : undefined }, a)); }
     /** The folder a file goes to: the one that was open, in it the folders of the upload. */
     function folderOf(j) {
       if (!j.folders.length) return Promise.resolve(j.dir);
       var key = '/' + j.folders.join('/');
-      if (!j.made[key]) j.made[key] = act('folders', { dir: j.dir, names: j.folders }).then(function (r) { return r.dir; }, function (e) { delete j.made[key]; throw e; });
+      if (!j.made[key]) j.made[key] = actOf(j, 'folders', { dir: j.dir, names: j.folders, owner: j.owner }).then(function (r) { return r.dir; }, function (e) { delete j.made[key]; throw e; });
       return j.made[key];
     }
     /** → { upload, part } | null (skipped) */
     function begun(j, dir, taken) {
-      return act('upload', { dir: dir, name: j.file.name, size: j.size, taken: taken }).catch(function (e) {
+      return actOf(j, 'upload', { dir: dir, name: j.file.name, size: j.size, taken: taken, owner: j.owner }).catch(function (e) {
         if (e.code !== 'exists' || taken !== 'ask') throw e;
         if (always) return always === 'skip' ? null : begun(j, dir, always);
         var all = el('input', { type: 'checkbox' });
@@ -432,7 +511,7 @@
       return new Promise(function (ok, no) {
         var x = new XMLHttpRequest();
         j.xhr = x;
-        x.open('PUT', o.base + '/upload/' + encodeURIComponent(u.upload) + '?at=' + at);
+        x.open('PUT', o.base + '/upload/' + encodeURIComponent(u.upload) + '?at=' + at + (j.root ? '&as=root' : ''));
         x.setRequestHeader('X-CSRF-Token', o.csrf);
         x.setRequestHeader('Content-Type', 'application/octet-stream');
         x.upload.onprogress = function (e) { j.sent = at + e.loaded; paint(j); };
@@ -440,8 +519,8 @@
           var b = {};
           try { b = JSON.parse(x.responseText); } catch (e) { /* a proxy */ }
           if (x.status === 200 && b.ok) { ok(b.at); return; }
-          if (b.error === 'ended') S.over = true;
-          no(fault(b.error || (x.status === 429 ? 'busy' : x.status >= 500 ? 'offline' : 'other'), b.at));
+          lost(b.error);
+          no(fault(b.error || (x.status === 429 ? 'busy' : x.status >= 500 ? 'offline' : 'other'), b));
         };
         x.onerror = function () { no(fault('offline')); };
         x.onabort = function () { no(fault('stopped')); };
@@ -473,8 +552,8 @@
         if (!j.file) return null; // an empty folder
         return begun(j, dir, 'ask').then(function (u) {
           if (!u) { j.state = 'stopped'; return null; }
-          return send(j, u).then(function () { check(j); return act('upload_finish', { upload: u.upload }); }).catch(function (e) {
-            if (!S.over) act('upload_cancel', { upload: u.upload }).catch(function () { /* removed after a day */ });
+          return send(j, u).then(function () { check(j); return actOf(j, 'upload_finish', { upload: u.upload }); }).catch(function (e) {
+            if (!S.over) actOf(j, 'upload_cancel', { upload: u.upload }).catch(function () { /* removed after a day */ });
             throw e;
           });
         });

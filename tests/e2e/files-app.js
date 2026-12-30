@@ -12,6 +12,9 @@ const express = require('express');
 const nunjucks = require('nunjucks');
 const { WebSocketServer } = require('ws');
 const bridge = require('../helpers/sshBridge');
+const { SUDO } = require('../helpers/fakeSudo');
+const openers = require('../../src/services/remote/files/open');
+const real = require('../helpers/sftpServer');
 const { Workspace } = require('../../src/services/remote/files/workspace');
 const { handlers } = require('../../src/routes/remoteFiles');
 
@@ -19,13 +22,27 @@ const ROOT = path.join(__dirname, '..', '..');
 const CSRF = 'e2e-csrf';
 const NONCE = 'e2enonce';
 
-/** → { url(page, lang), home, log, drop() (the connection breaks), end(reason), renew(options), close() } */
-async function start() {
-  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gc-e2e-files-')));
-  const device = await bridge.start({ cwd: home });
+/**
+ * admin: { password } → a script plays sudo (it gives no other rights), the bin „of root“ lies in the same temporary
+ * folder.
+ * → { url(page, lang), home, log, drop() (the connection breaks), end(reason), renew(options), close() }
+ */
+async function start({ admin = null } = {}) {
+  const top = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gc-e2e-files-')));
+  const home = admin ? path.join(top, 'demo') : top;
+  const more = { target: top };
+  let deviceEnv = process.env;
+  if (admin) {
+    for (const d of ['demo', 'root', 'bin']) fs.mkdirSync(path.join(top, d));
+    fs.writeFileSync(path.join(top, 'bin', 'sudo'), SUDO, { mode: 0o755 });
+    deviceEnv = { ...process.env, PATH: `${path.join(top, 'bin')}:${process.env.PATH}`, MODE: 'ask', RIGHT: admin.password, SEEN: path.join(top, 'bin', 'seen') };
+    Object.assign(more, { sudo: true, rootHome: path.join(top, 'root') });
+    openers._paths = [real.bin];
+  }
+  const device = await bridge.start({ cwd: home, env: deviceEnv });
   const log = [];
   let area = null;
-  const renew = (o = {}) => { if (area) area.close(); area = new Workspace({ person: 1, account: 'demo', write: true, connect: () => device.connect(), audit: (a, d) => log.push([a, d]), ...o }); };
+  const renew = (o = {}) => { if (area) area.close(); area = new Workspace({ person: 1, account: 'demo', write: true, connect: () => device.connect(), audit: (a, d) => log.push([a, d]), ...more, ...o }); };
   renew();
   const env = new nunjucks.Environment(new nunjucks.FileSystemLoader(path.join(ROOT, 'templates')), { autoescape: true });
   const app = express();
@@ -70,7 +87,8 @@ async function start() {
       server.closeAllConnections();
       await new Promise((r) => { server.close(r); });
       device.stop();
-      fs.rmSync(home, { recursive: true, force: true });
+      openers._paths = null;
+      fs.rmSync(top, { recursive: true, force: true });
     },
   };
 }
