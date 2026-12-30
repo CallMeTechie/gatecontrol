@@ -46,6 +46,8 @@ module.exports = (ctx) => {
       /** Where the page wanted to go: the app itself is not there. */
       const opened = (p) => p.evaluate(() => window.__opened || []);
       const catchLinks = (p) => p.evaluate(() => { const known = !!window.__opened; window.__opened = []; if (known) return; document.addEventListener('click', (e) => { const a = e.target.closest && e.target.closest('a[href^="gatecontrol:"]'); if (a) { e.preventDefault(); window.__opened.push(a.getAttribute('href')); } }, true); });
+      /** Right after „Code anzeigen“, nobody has scrolled: is all of it to be seen, down to the last pixel? */
+      const seen = (p, list) => p.evaluate(([s, l]) => { const box = document.getElementById('as-log').getBoundingClientRect(); const n = [...document.querySelectorAll(s + '.apl-cmd')].pop(); return l.filter((x) => { const r = n.querySelector(x).getBoundingClientRect(); return r.top < box.top - 1 || r.bottom > box.bottom + 1; }); }, [PLAN, list]);
       const fits = (p) => p.evaluate((f) => { const l = document.getElementById('as-log'); return document.documentElement.scrollWidth <= window.innerWidth && l.scrollWidth <= l.clientWidth && [...document.querySelectorAll(f + 'button,' + f + 'a.as-btn')].every((b) => b.getBoundingClientRect().height >= 43.5); }, PLAN);
       try {
         await page.goto(B + '/login');
@@ -110,6 +112,8 @@ module.exports = (ctx) => {
         await both(page, 'phone-1280-waits');
         await press(page, PLAN + '[data-k="human"]');
         await visible(page, PLAN + '.apl-qr');
+        const goneWide = await seen(page, ['b', '.apl-qr', '[data-k="copylink"]']);
+        step('phone: the code is in view at once, nobody has to look for it', goneWide.length === 0, goneWide.join(' | '));
         const code = (await text(page, PLAN + '[data-k="command"]')).trim();
         const order = await inOrder(page, ['.apl-qr', '[data-k="copylink"]', '[data-k="command"]', '[data-k="open"]']);
         step('phone: the phone of somebody else: the code to scan first, then the link to send, the code to type', /^[0-9A-F]{4}(-[0-9A-F]{4}){3}$/.test(code) && order);
@@ -151,6 +155,8 @@ module.exports = (ctx) => {
         await small.waitForTimeout(5100); // one code every five seconds
         await press(small, PLAN + '[data-k="human"]');
         await visible(small, PLAN + '.apl-qr');
+        const goneother = await seen(small, ['b', '.apl-qr', '[data-k="copylink"]']);
+        step('phone: somebody else’s: what is needed first is in view at once', goneother.length === 0, goneother.join(' | '));
         const other = await inOrder(small, ['.apl-qr', '[data-k="copylink"]', '[data-k="open"]']) && !(await small.locator(PLAN + '.apl-cmd a[href^="gatecontrol:"]').count()) && !/as-pri/.test(await small.getAttribute(PLAN + '[data-k="open"]', 'class'));
         step('phone: the phone of somebody else, read on the own one: nothing opens here by a mere tap', other && await fits(small));
         await small.locator(PLAN + '.apl-cmd').evaluate((n) => n.scrollIntoView({ block: 'start' }));
@@ -182,6 +188,8 @@ module.exports = (ctx) => {
         await small.waitForTimeout(700);
         await press(small, PLAN + '[data-k="human"]');
         await visible(small, PLAN + '.apl-qr');
+        const gonemine = await seen(small, ['p', '[data-k="open"]', '[data-k="copylink"]']);
+        step('phone: the own: what is needed first is in view at once', gonemine.length === 0, gonemine.join(' | '));
         const mine = await inOrder(small, ['[data-k="open"]', '[data-k="copylink"]', '.apl-qr']) && /ersetzt das die bisherige Einrichtung/.test(await text(small, PLAN + '.apl-cmd'));
         await catchLinks(small);
         await press(small, PLAN + '[data-k="open"]');
@@ -202,6 +210,8 @@ module.exports = (ctx) => {
         await small.waitForTimeout(700);
         await press(small, PLAN + '[data-k="human"]');
         await visible(small, PLAN + '.apl-qr');
+        const goneIphone = await seen(small, ['b', '.apl-qr']);
+        step('phone: an iPhone: the QR code is in view at once', goneIphone.length === 0, goneIphone.join(' | '));
         const [file] = await Promise.all([small.waitForEvent('download'), press(small, PLAN + '[data-k="file"]')]);
         const conf = require('node:fs').readFileSync(await file.path(), 'utf8');
         step('phone: an iPhone: the file for WireGuard, only the VPN', noRights && await inOrder(small, ['.apl-qr', '[data-k="file"]']) && /nur einen weiteren Tunnel.*Lösche die Datei danach/.test(await text(small, PLAN + '.apl-cmd')) && /\.conf$/.test(file.suggestedFilename()) && /^\[Interface\]\nPrivateKey = /.test(conf) && await fits(small));

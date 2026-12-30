@@ -271,9 +271,10 @@
   }
   /** Which addresses can be reached from the internet after this approval. */
   const opens = (p, upTo) => (p.steps || []).filter((s) => s.publishes && s.n <= upTo && s.state === 'waiting').map((s) => ' ' + t('assistant.ui.confirm.publish', { domain: s.publishes })).join('');
-  /** The command is what the person came for: in the middle, not above the edge. */
+  /** The command is what the person came for: in the middle, not above the edge. The code of a phone is higher than the window: there it is what is needed first. */
   function showCommand(id) {
-    const c = live().map((m) => m.host.querySelector('[data-plan="' + CSS.escape(id) + '"] .apl-cmd')).find(Boolean);
+    const at = '[data-plan="' + CSS.escape(id) + '"] .apl-cmd';
+    const c = live().map((m) => m.host.querySelector(at + ' [data-first]') || m.host.querySelector(at)).find(Boolean);
     if (c) c.scrollIntoView({ block: 'center' });
   }
   async function send(u, what, body, opts) {
@@ -438,6 +439,9 @@
       nodes = scan.concat(app ? [sm(t('assistant.ui.human.phone_send', { name: c.owner.name })), acts(copy)] : [], type, left, hand,
         sm(t(app ? 'assistant.ui.human.phone_theirs' : 'assistant.ui.human.iphone_theirs', { name: c.owner.name })), app ? open : file, app ? [] : sm(t('assistant.ui.human.iphone_adds')));
     }
+    // the QR code, or on the own phone the way without scanning (showCommand)
+    const need = self && touch ? (open || file) : scan[1];
+    if (need) need.dataset.first = '1';
     return el('div', { class: 'apl-cmd', 'data-code': c.kind, 'data-self': self ? '1' : '0' }, nodes);
   }
   /** Follows a link that stands nowhere in the page. */
