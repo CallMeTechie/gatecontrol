@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.370.1] — 2026-12-30
+
+### Fixes
+- Funde aus dem Probelauf „Neue Server einrichten“ (#694)
+
+---
+
 ## [1.370.0] — 2026-12-30
 
 ### Features
