@@ -209,6 +209,7 @@ router.post('/restore', requireAdminSession, uploadLimiter, requireConfirmation(
         ? db.prepare("SELECT id FROM users WHERE username = ? AND enabled = 1 AND role = 'admin'").get(actor.username)
         : null;
       if (same) req.session.userId = same.id;
+      require('../../../services/remote/revoke').everything('backup_restored');
     }
 
     activity.log('backup_restored', `Backup restored: ${result.peers} peers, ${result.routes} routes`, {

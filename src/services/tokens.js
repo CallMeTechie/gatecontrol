@@ -558,6 +558,8 @@ function revoke(id, ipAddress, { source = 'admin' } = {}) {
   db.prepare('DELETE FROM api_tokens WHERE id = ?').run(id);
   // A revoked device loses its push stream at once (notification center).
   require('./notify').onTokenRevoked(id);
+  // ... and its open remote sessions
+  require('./remote/revoke').token(id);
   // ... and the plugins hear of it (devicesChanged: e.g. a media server signs the device out)
   if (gone.length) announceDevices({ removed: gone });
 

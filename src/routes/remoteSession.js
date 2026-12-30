@@ -157,7 +157,7 @@ async function confirm(req, res) {
   if (!t) return res.status(404).json({ ok: false, error: 'not_found' });
   const b = req.body && typeof req.body === 'object' ? req.body : {};
   try {
-    const r = await require('../services/gatewaySsh/access').confirmTicket(t, { passkey: b.passkey, code: b.code, password: b.password, record: b.record }, { ip: req.ip });
+    const r = await require('../services/gatewaySsh/access').confirmTicket(t, { passkey: b.passkey, code: b.code, password: b.password, record: b.record }, { ip: req.ip, sid: req.sessionID });
     return res.json({ ok: true, record: r.record });
   } catch (err) {
     const code = (err && err.code) || 'failed';

@@ -74,6 +74,9 @@ function freshSession(req, fill, done) {
   });
 }
 
+/** Signed out on purpose: the remote sessions this login opened end with it. */
+function leave(req) { require('../services/remote/revoke').signOut(req.sessionID); }
+
 function startPortalSession(req, { userId, peerId, via, remember }, done) {
   const user = users.getById(userId);
   freshSession(req, (s) => {
@@ -370,16 +373,19 @@ router.post('/portal/who', portalPinLimiter, enabled, csrfProtection, portalIden
 // "Person wechseln": end the portal session on a shared device.
 router.post('/portal/switch', portalPageLimiter, enabled, csrfProtection, portalIdentity, portalOwner, (req, res, next) => {
   const target = req.portalSharedDevice ? '/portal/who' : '/portal';
+  leave(req);
   freshSession(req, () => {}, (err) => (err ? next(err) : res.redirect(target)));
 });
 
 // "nur die Dienste für alle anzeigen" — nobody is shown, nothing personal.
 router.post('/portal/anonymous', portalPageLimiter, enabled, csrfProtection, (req, res, next) => {
+  leave(req);
   freshSession(req, (s) => { s.portalAnonymous = true; }, (err) => (err ? next(err) : res.redirect('/portal')));
 });
 
 // Leave the anonymous mode (back to automatic recognition / the picker).
 router.post('/portal/identify', portalPageLimiter, enabled, csrfProtection, (req, res, next) => {
+  leave(req);
   freshSession(req, () => {}, (err) => (err ? next(err) : res.redirect('/portal')));
 });
 

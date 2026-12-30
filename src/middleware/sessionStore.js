@@ -3,6 +3,24 @@
 const session = require('express-session');
 const { getDb } = require('../db/connection');
 
+function deleteByUserId(userId, exceptSid) {
+  try {
+    const db = getDb();
+    if (exceptSid) {
+      return db.prepare(
+        "DELETE FROM sessions WHERE sid != ? AND (json_extract(data, '$.userId') = ? OR json_extract(data, '$.portalUserId') = ?)"
+      ).run(exceptSid, userId, userId).changes;
+    }
+    return db.prepare(
+      "DELETE FROM sessions WHERE json_extract(data, '$.userId') = ? OR json_extract(data, '$.portalUserId') = ?"
+    ).run(userId, userId).changes;
+  } catch (err) {
+    const logger = require('../utils/logger');
+    logger.error({ err: err.message, userId }, 'Failed to destroy sessions by userId');
+    return 0;
+  }
+}
+
 class SQLiteStore extends session.Store {
   constructor() {
     super();
@@ -83,28 +101,20 @@ class SQLiteStore extends session.Store {
   // admin reset of the portal PIN. Web sessions stay.
   destroyPortalSessions(userId) {
     try {
-      return getDb().prepare("DELETE FROM sessions WHERE json_extract(data, '$.portalUserId') = ?").run(userId).changes;
+      const sids = getDb().prepare("DELETE FROM sessions WHERE json_extract(data, '$.portalUserId') = ? RETURNING sid").all(userId).map((r) => r.sid);
+      require('../services/remote/revoke').browsers(sids); // what these logins had open remotely
+      return sids.length;
     } catch {
       return 0;
     }
   }
 
+  // What the removed logins had opened remotely ends too (services/remote/revoke.js); destroy() alone does
+  // not (a login that is renewed or ran out): the sign-out itself does it (routes/auth.js, routes/portal.js).
   destroyByUserId(userId, exceptSid = null) {
-    try {
-      const db = getDb();
-      if (exceptSid) {
-        return db.prepare(
-          "DELETE FROM sessions WHERE sid != ? AND (json_extract(data, '$.userId') = ? OR json_extract(data, '$.portalUserId') = ?)"
-        ).run(exceptSid, userId, userId).changes;
-      }
-      return db.prepare(
-        "DELETE FROM sessions WHERE json_extract(data, '$.userId') = ? OR json_extract(data, '$.portalUserId') = ?"
-      ).run(userId, userId).changes;
-    } catch (err) {
-      const logger = require('../utils/logger');
-      logger.error({ err: err.message, userId }, 'Failed to destroy sessions by userId');
-      return 0;
-    }
+    const removed = deleteByUserId(userId, exceptSid);
+    require('../services/remote/revoke').signedOut(userId, exceptSid);
+    return removed;
   }
 
   touch(sid, sessionData, callback) {

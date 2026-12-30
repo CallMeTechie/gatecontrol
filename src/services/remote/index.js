@@ -1,6 +1,6 @@
 'use strict';
 
-// gc.remote, version 10 — the core part of the plugin "Fernzugriff"
+// gc.remote, version 13 — the core part of the plugin "Fernzugriff"
 // (gatecontrol-remote; docs/plugins.md "Remote access"). A plugin process has
 // no network of its own and its frames have connect-src 'none', so the core
 // keeps the transport (guacd, the tunnels, the session page, the key vault,
@@ -8,6 +8,7 @@
 // and target — the same pattern as gc.print and gc.cameras.
 //
 //   sessions.js    gc.remote.session / end / sessions, the session page, the tunnel lifecycle
+//   revoke.js      access withdrawn (person, login, token, VPN device) → open sessions end
 //   vault.js       gc.remote.vault.* — secrets stay in the core, the plugin holds handles
 //   targets.js     gc.remote.probe / wake / listener(s) / gateways / hubAddress / peerAddress
 //   recordings.js  gc.remote.recordings.* — asciicast of the terminal, guacd's recordings on the drive (stage 3)
@@ -38,7 +39,9 @@
 //     of the core with its confirmation on the session page); hooks gatewaySshChanged and coreKeyChanged; key lines
 //     with no-user-rc (services/gatewaySsh, docs/feature-gateway-ssh.md)
 // 12: enrollment.installer — the one line that sets a Linux computer up (agentScript, GET /agent.sh)
-const VERSION = 12;
+// 13: end for a person and / or a target, with a reason; end by sessionId takes the ticket too (no reconnect). The core
+//     itself ends the sessions of a person, an app token or a VPN device that lost its access (revoke.js)
+const VERSION = 13;
 
 const sessions = require('./sessions');
 const vault = require('./vault');
@@ -51,6 +54,7 @@ const candidates = require('./candidates');
 const keySetup = require('./keySetup');
 const enrollment = require('./enrollment');
 const agentScript = require('./agentScript');
+require('./revoke'); // its check every 30 s
 
 // error code of a service → host API code (plain codes stay generic)
 const GENERIC = { invalid: 'ERR_INVALID', not_found: 'ERR_NOT_FOUND' };

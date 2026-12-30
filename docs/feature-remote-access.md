@@ -293,6 +293,33 @@ package `gatecontrol-agent`), redeems the code and shares SSH for one account. E
   `tests/agent-script/run.sh` — new systems in containers with systemd against a stand-in for GateControl — and
   `tests/agent-script/ssh.sh` (SSH was off, foreign settings, who can read the code), workflow „Agent script“.
 
+## Access withdrawn
+
+Whoever loses the access loses the open sessions with it, at once (`src/services/remote/revoke.js`, closed by
+`sessions.endWhere`): the terminal, the screen relay (both sides), the guacd tunnel, the terminal of a gateway. The
+tickets go as well, also those nobody opened yet, so nothing connects again.
+
+| What happens | What ends |
+|---|---|
+| Person disabled or deleted (also by the company directory), role changed | everything of this person, also the screens they share |
+| „Alle abmelden“, a new password, „Mein Bereich“ switched off | what was opened in a browser; a device that stays signed in keeps its sessions |
+| The person changes the own password | the same, except what the login opened that changes it |
+| One login signed out by an administrator, portal PIN reset | what this login opened |
+| The person signs out in the browser | what exactly this login opened (`signed_out`), also a ticket nobody opened yet; other logins and the apps keep theirs |
+| App / API token revoked | what this app opened or shares |
+| VPN device disabled, deleted or expired | sessions to it, through it (gateway) and those opened on it, as far as known |
+| Backup with accounts restored | everything (the account numbers are new) |
+
+Before every token and every connection, and every 30 s for everything open, the core also asks whether the person is
+active and the app token still there and still the same person's. A login that only ran out ends
+nothing that is open. A ticket knows its login as a digest, never by the session id. Reasons: `access_revoked`,
+`device_blocked`, `signed_out`; the page says so and offers no reconnect. The
+programs in tmux keep running on the device. One entry `remote_access_ended` in the activity log besides the
+`remote_session_ended` of each session. Rights, shares and groups are the plugin's: it calls `gc.remote.end`.
+
+**8 hours** are how long a ticket can connect again. They do not end an open session (only the terminal of a gateway:
+„höchstens 8 Stunden“, [feature-gateway-ssh.md](feature-gateway-ssh.md)).
+
 ## Licence
 
 „Fernzugriff“ needs a licence of its own — monthly, yearly or a lifetime

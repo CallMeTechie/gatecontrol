@@ -683,10 +683,12 @@ function run(ws, ticket, entry, { clientIp = null } = {}) {
   });
 }
 
-/** gc.remote.end / the plugin stopped: the relay of a ticket ends now. */
+/** gc.remote.end / the plugin stopped / access withdrawn: the relay of a ticket ends now → was there one? */
 function endRef(ref, reason = 'ended_by_plugin') {
   const r = relays.get(ref);
-  if (r) endRelay(r, reason);
+  if (!r || r.ended) return false;
+  endRelay(r, reason);
+  return true;
 }
 
 /** Running relays (diagnostics, tests). */

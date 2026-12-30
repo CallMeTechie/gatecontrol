@@ -421,6 +421,7 @@ async function changeRole(id, role, { password, mustChangePassword = false, acto
   activity.log('user_role_changed', `Role of user "${user.username}" changed to ${role}`, {
     source: 'admin', ipAddress: ip, severity: 'warning', details: { userId: id, actorId, from: user.role, to: role },
   });
+  endRemote(id, 'role_changed');
   logger.info({ userId: id, from: user.role, to: role }, 'User role changed');
   return getById(id);
 }
@@ -470,6 +471,9 @@ function announceUserDevices(id, enabled) {
   } catch (err) { logger.debug({ err: err.message }, 'devicesChanged for a toggled user skipped'); }
 }
 
+/** Open remote sessions of a person whose access changed end now (services/remote/revoke.js). */
+function endRemote(id, cause) { require('./remote/revoke').person(id, cause); }
+
 /**
  * Toggle a user's enabled state. Disabling a member also removes the web
  * login of "Mein Bereich" (password, passkeys, invitations): after
@@ -503,6 +507,7 @@ function toggle(id, { actorId = null, ip = null } = {}) {
     logger.warn({ err: err.message }, 'group change events for a toggled user skipped');
   }
   announceUserDevices(id, !!newEnabled);
+  if (!newEnabled) endRemote(id, 'user_disabled');
 
   activity.log('user_toggled', `User "${user.username}" ${newEnabled ? 'enabled' : 'disabled'}`, {
     source: 'admin',
@@ -563,6 +568,7 @@ function setDirectoryEnabled(id, enabled, { directoryId = null, directoryName = 
     logger.warn({ err: err.message }, 'group change events for a directory toggle skipped');
   }
   announceUserDevices(id, !!enabled);
+  if (!enabled) endRemote(id, 'user_disabled');
   const dirText = directoryName ? ` (${directoryName})` : '';
   activity.log('user_toggled', enabled
     ? `User "${user.username}" enabled again by the directory sync${dirText}`
@@ -673,6 +679,7 @@ function remove(id, { actorId = null, ip = null } = {}) {
     stripFromVisibility(db, 'rdp_routes', id);
     db.prepare('DELETE FROM users WHERE id = ?').run(id);
   })();
+  endRemote(id, 'user_deleted');
   if (memberships.length) {
     try { require('./groups').userDeleted(id, memberships); } catch (err) {
       logger.warn({ err: err.message }, 'group change events for a deleted user skipped');

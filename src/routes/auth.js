@@ -539,6 +539,7 @@ const authRoutes = {
       const hash = await argon2.hash(password, argon2Options);
       db.prepare(`UPDATE users SET password_hash = ?, must_change_password = 0, password_changed_at = datetime('now'),
           updated_at = datetime('now') WHERE id = ?`).run(hash, user.id);
+      require('../services/remote/revoke').signedOut(user.id); // sessions of older logins
       activity.log('password_changed', `User ${user.username} set a new password at login`, {
         source: 'user', ipAddress: req.ip, severity: 'info', details: { userId: user.id },
       });
@@ -568,6 +569,7 @@ const authRoutes = {
 
   logout(req, res) {
     const username = res.locals.user ? res.locals.user.username : 'unknown';
+    require('../services/remote/revoke').signOut(req.sessionID); // the remote sessions this login opened
     req.session.destroy((err) => {
       if (err) {
         logger.error({ err }, 'Session destroy error');

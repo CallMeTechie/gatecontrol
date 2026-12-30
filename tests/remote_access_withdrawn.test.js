@@ -1,0 +1,458 @@
+'use strict';
+
+// Access withdrawn → open remote sessions end at once (services/remote/revoke.js, sessions.endWhere): a disabled or
+// deleted person, another role, a login ended by somebody else, a new password, a revoked app token, a blocked VPN
+// device. Real terminals (gc-term.v1 to an ssh2 server) and a real screen relay; guacd and the gateway terminal through
+// their registered close. Every case has a second person whose session must stay open.
+
+const { describe, it, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const http = require('node:http');
+const supertest = require('supertest');
+const argon2 = require('argon2');
+const WebSocket = require('ws');
+const { Server: SshServer } = require('ssh2');
+const { remotePackage } = require('./helpers/plugins');
+const { setup, teardown, getCsrf } = require('./helpers/setup');
+
+const ID = 'gatecontrol-remote';
+const LOGIN = 'Mia!Muster12345';
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+let app, agent, csrf, plugins, db, H, sessions, targets, server, port, ssh, cred, hash, origEndpoint, stays, adminId;
+
+const api = (method, p, body) => agent[method]('/api/v1' + p).set('X-CSRF-Token', csrf).send(body || {});
+const call = async (name, args = {}) => (await api('post', `/plugins/${ID}/api/call`, { api: name, args }).expect(200)).body;
+
+function pageCfg(html, id) {
+  const m = html.match(new RegExp(`id="${id}"[^>]*>([^<]+)<`));
+  return JSON.parse(m[1].replace(/&quot;/g, '"').replace(/&#34;/g, '"').replace(/&amp;/g, '&'));
+}
+
+function socket(path, protocol, token) {
+  const ws = new WebSocket(`ws://127.0.0.1:${port}${path}`, [protocol, 'token.' + token]);
+  const c = { ws, frames: [], out: '', media: 0, closed: false, status: null };
+  ws.on('message', (d, bin) => { if (bin) { c.out += d; c.media++; } else c.frames.push(JSON.parse(String(d))); });
+  ws.on('close', () => { c.closed = true; });
+  ws.on('error', () => { c.closed = true; });
+  ws.on('unexpected-response', (q, r) => { c.status = r.statusCode; c.closed = true; });
+  c.send = (o) => ws.send(JSON.stringify(o));
+  c.until = async (fn, ms = 5000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { const v = fn(); if (v) return v; await wait(15); } throw new Error('timeout ' + JSON.stringify(c.frames)); };
+  c.frame = (t) => c.until(() => c.frames.find((f) => f.t === t));
+  c.opened = () => c.until(() => ws.readyState === 1 || c.closed);
+  return c;
+}
+
+async function person(name, { role = 'user' } = {}) {
+  const id = H.makeUser(name, { role });
+  db.prepare('UPDATE users SET password_hash = ?, self_service_enabled = ? WHERE id = ?').run(hash, role === 'user' ? 1 : 0, id);
+  const username = db.prepare('SELECT username FROM users WHERE id = ?').get(id).username;
+  return { id, username, dev: H.makeDevice(id, { name: name + '-app', platform: 'windows' }) };
+}
+
+async function login(username, password = LOGIN) {
+  const a = supertest.agent(app);
+  const m = (await a.get('/login')).text.match(/name="_csrf"\s+value="([^"]+)"/);
+  await a.post('/login').type('form').send({ username, password, _csrf: m[1] }).expect(302);
+  return a;
+}
+
+const ticket = async (userId, target = { id: 'srv', host: '10.8.0.250', port: 22 }) => {
+  const r = await call('session', { user: userId, protocol: 'ssh', engine: 'term', target, credential: cred });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  return r.result.ref;
+};
+const appToken = (raw, ref, kind = 'term') => supertest(app).post(`/api/v1/client/remote/${kind}-token`).set('X-API-Token', raw).set('X-Client-Platform', 'windows').send({ ref });
+async function webToken(a, ref) {
+  const page = await a.get('/remote/session/' + ref);
+  if (page.status !== 200) return page;
+  return a.post(`/remote/session/${ref}/token`).set('X-CSRF-Token', pageCfg(page.text, 'rterm-cfg').csrf);
+}
+
+/** An open terminal of a person: in the app (default) or in the browser `web`. */
+async function terminal(p, { web = null, target } = {}) {
+  const ref = await ticket(p.id, target);
+  const t = web ? await webToken(web, ref) : await appToken(p.dev.raw, ref);
+  assert.equal(t.status, 200, JSON.stringify(t.body));
+  const c = socket('/api/v1/remote/ssh-tunnel', 'gc-term.v1', t.body.token);
+  await c.opened();
+  c.send({ t: 'hello', cols: 80, rows: 24 });
+  await c.until(() => c.frames.find((f) => f.t === 'ready' || f.t === 'hostkey'));
+  if (!c.frames.some((f) => f.t === 'ready')) c.send({ t: 'trust' });
+  await c.frame('ready');
+  c.ref = ref;
+  c.alive = async () => {
+    if (c.closed) return false;
+    const n = c.out.length;
+    c.ws.send(Buffer.from('id\n'));
+    try { return await c.until(() => c.out.length > n, 1500); } catch { return false; }
+  };
+  c.endsWith = async (reason) => { assert.equal((await c.frame('exit')).reason, reason); await c.until(() => c.closed); assert.equal(sessions._ticketForTest(ref), null, 'no reconnect'); };
+  assert.equal(await c.alive(), true);
+  return c;
+}
+
+async function csrfOf(a, path = '/profile') {
+  const { text } = await a.get(path);
+  return (text.match(/name="csrf-token"\s+content="([^"]+)"/) || text.match(/csrf[^"]*"\s*(?:value|content)="([^"]+)"/i))[1];
+}
+
+const lastLog = () => JSON.parse(db.prepare("SELECT details FROM activity_log WHERE event_type = 'remote_access_ended' ORDER BY id DESC LIMIT 1").get().details);
+
+before(async () => {
+  ({ app, agent } = await setup());
+  csrf = getCsrf();
+  hash = await argon2.hash(LOGIN);
+  plugins = require('../src/services/plugins');
+  db = require('../src/db/connection').getDb();
+  H = require('./helpers/notify');
+  Object.assign(require('../config/default').guac, { maxGlobal: 100, maxPerUser: 100, maxPerRoute: 100 });
+  sessions = require('../src/services/remote/sessions');
+  targets = require('../src/services/remote/targets');
+  adminId = db.prepare("SELECT id FROM users WHERE username = 'admin'").get().id;
+  ssh = new SshServer({ hostKeys: [require('../src/services/remote/sshkeys').generateEd25519('d').privateKey] }, (c) => {
+    c.on('authentication', (x) => (x.method === 'password' ? x.accept() : x.reject(['password'])));
+    c.on('error', () => {});
+    c.on('ready', () => c.on('session', (accept) => {
+      const s = accept();
+      s.on('pty', (ok) => ok && ok());
+      s.on('shell', (ok) => { const ch = ok(); ch.write('$ '); ch.on('data', (d) => ch.write('> ' + d)); });
+    }));
+  });
+  await new Promise((r) => ssh.listen(0, '127.0.0.1', r));
+  origEndpoint = targets.endpoint;
+  targets.endpoint = async () => ({ host: '127.0.0.1', port: ssh.address().port, gatewayPeerId: null, lanHost: null, lanPort: null, listener: null });
+  server = http.createServer(app);
+  require('../src/tunnel/termTunnel').attachTermTunnel(server);
+  require('../src/tunnel/screenTunnel').attachScreenTunnel(server);
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  port = server.address().port;
+  const i = await agent.post('/api/v1/plugins/inspect').set('X-CSRF-Token', csrf).set('Content-Type', 'application/octet-stream').send(remotePackage()).expect(200);
+  await api('post', '/plugins/install', { token: i.body.token, accept: true }).expect(200);
+  for (let n = 0; n < 50; n++) { const r = await agent.get(`/api/v1/plugins/${ID}/api/has`); if (r.status === 200 && r.body.version) break; await wait(100); }
+  cred = (await call('vault.put', { username: 'ops', password: 'x' })).result.handle;
+  stays = await terminal(await person('stays'));
+});
+
+after(async () => {
+  targets.endpoint = origEndpoint;
+  try { require('../src/services/remote/screen')._resetForTest(); } catch { /* not loaded */ }
+  ssh.close();
+  server.close();
+  server.closeAllConnections();
+  await plugins.stop();
+  teardown();
+});
+
+describe('a person loses the access: their open terminals end, others stay', () => {
+  const cases = [
+    ['disabled', (p) => api('put', `/users/${p.id}/toggle`), 'user_disabled'],
+    ['deleted', (p) => api('delete', `/users/${p.id}`), 'user_deleted'],
+  ];
+  for (const [name, act, cause] of cases) {
+    it(`${name}: browser, app and tickets nobody opened yet`, async () => {
+      const p = await person('gone');
+      const web = await terminal(p, { web: await login(p.username) });
+      const inApp = await terminal(p);
+      const unused = await ticket(p.id);
+      assert.equal((await act(p)).status, 200);
+      await web.endsWith('access_revoked');
+      await inApp.endsWith('access_revoked');
+      assert.equal(sessions._ticketForTest(unused), null);
+      assert.deepEqual(lastLog(), { cause, reason: 'access_revoked', sessions: 2, userIds: [p.id], userId: p.id });
+      assert.equal(await stays.alive(), true);
+    });
+  }
+
+  it('another role', async () => {
+    const p = await person('chief', { role: 'admin' });
+    const t = await terminal(p, { web: await login(p.username) });
+    assert.equal((await api('post', `/users/${p.id}/role`, { role: 'user', confirm: { password: 'TestPass123!' } })).status, 200);
+    await t.endsWith('access_revoked');
+    assert.equal(lastLog().cause, 'role_changed');
+    assert.equal(await stays.alive(), true);
+  });
+
+  it('disabled by the company directory', async () => {
+    const p = await person('directory');
+    const t = await terminal(p);
+    assert.equal(require('../src/services/users').setDirectoryEnabled(p.id, false, { directoryName: 'Firma' }), true);
+    await t.endsWith('access_revoked');
+    assert.equal(await stays.alive(), true);
+  });
+});
+
+describe('logins ended by somebody else', () => {
+  it('"Alle abmelden" ends what the browsers opened; the app stays signed in and keeps its terminal', async () => {
+    const p = await person('signout');
+    const web = await terminal(p, { web: await login(p.username) });
+    const inApp = await terminal(p);
+    assert.equal((await api('delete', `/users/${p.id}/sessions`)).body.removed, 1);
+    await web.endsWith('access_revoked');
+    assert.equal(await inApp.alive(), true);
+    assert.equal(await stays.alive(), true);
+  });
+
+  it('one login signed out: only its terminal', async () => {
+    const p = await person('onelogin');
+    const first = await terminal(p, { web: await login(p.username) });
+    const old = (await api('get', `/users/${p.id}/sessions`)).body.sessions[0].ref;
+    const second = await terminal(p, { web: await login(p.username) });
+    await api('delete', `/users/${p.id}/sessions/${old}`).expect(200);
+    await first.endsWith('access_revoked');
+    assert.equal(await second.alive(), true);
+  });
+
+  it('a new password set by an administrator', async () => {
+    const p = await person('reset');
+    const t = await terminal(p, { web: await login(p.username) });
+    assert.equal((await api('post', `/users/${p.id}/password`, { password: 'Neu!Muster12345', confirm: { password: 'TestPass123!' } })).status, 200);
+    await t.endsWith('access_revoked');
+    assert.equal(await stays.alive(), true);
+  });
+
+  it('the own password: the login that changes it keeps its terminal, the others end', async () => {
+    const p = await person('own', { role: 'admin' });
+    const here = await login(p.username);
+    const mine = await terminal(p, { web: here });
+    const other = await terminal(p, { web: await login(p.username) });
+    const token = await csrfOf(here);
+    const r = await here.put('/api/v1/settings/password').set('X-CSRF-Token', token).send({ current_password: LOGIN, new_password: 'Neu!Muster12345' });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    await other.endsWith('access_revoked');
+    assert.equal(await mine.alive(), true);
+  });
+
+  it('signing out ends what this login opened, tickets included; another login and the app keep theirs', async () => {
+    const p = await person('signs-out');
+    const here = await login(p.username);
+    const mine = await terminal(p, { web: here });
+    const there = await terminal(p, { web: await login(p.username) });
+    const inApp = await terminal(p);
+    // a ticket the plugin made in a request of this login, not opened yet — and one of a request of the app
+    const context = require('../src/services/plugins/personContext');
+    const { originOf } = require('../src/services/userSessions');
+    const sid = db.prepare("SELECT sid FROM sessions WHERE json_extract(data, '$.userId') = ? ORDER BY rowid LIMIT 1").get(p.id).sid;
+    const unused = await context.run(ID, p.id, true, () => ticket(p.id), originOf(sid));
+    const ofApp = await context.run(ID, p.id, true, () => ticket(p.id), 'app:' + p.dev.tokenId);
+    assert.equal(JSON.stringify(sessions._ticketForTest(mine.ref)).includes(sid), false, 'never the session id');
+    await here.post('/logout').set('X-CSRF-Token', await csrfOf(here)).expect(302);
+    await mine.endsWith('signed_out');
+    assert.equal(sessions._ticketForTest(unused), null);
+    assert.ok(sessions._ticketForTest(ofApp));
+    assert.equal(await there.alive() && await inApp.alive() && await stays.alive(), true);
+    assert.equal(lastLog().cause, 'own_sign_out');
+  });
+
+  it('leaving the portal is signing out too', async () => {
+    const p = await person('portal');
+    const here = await login(p.username);
+    const mine = await terminal(p, { web: here });
+    await here.post('/portal/switch').set('X-CSRF-Token', await csrfOf(here)).expect(302);
+    await mine.endsWith('signed_out');
+    assert.equal(await stays.alive(), true);
+  });
+
+  it('the plugin routes tell the ticket which login asked', async () => {
+    const context = require('../src/services/plugins/personContext');
+    const { ref } = (await call('session', { user: adminId, protocol: 'ssh', engine: 'term', target: { id: 'srv', host: '10.8.0.250', port: 22 }, credential: cred })).result;
+    const origins = sessions._ticketForTest(ref).origins;
+    assert.equal(origins.length, 1);
+    assert.match(origins[0], /^web:[0-9a-f]{64}$/);
+    assert.deepEqual(context.origins(ID, adminId), [], 'gone with the request');
+  });
+
+  it('a login that ran out ends no open terminal', async () => {
+    const p = await person('logout');
+    const t = await terminal(p, { web: await login(p.username) });
+    db.prepare("DELETE FROM sessions WHERE json_extract(data, '$.userId') = ?").run(p.id); // what running out leaves behind
+    assert.equal(require('../src/services/remote/revoke').check(), 0);
+    assert.equal(await t.alive(), true);
+  });
+});
+
+describe('an app token and a VPN device', () => {
+  it('a revoked token ends what this app opened, not the terminal of the other device', async () => {
+    const p = await person('token');
+    const t = await terminal(p);
+    const other = await terminal({ id: p.id, dev: H.makeDevice(p.id, { name: 'second' }) });
+    await api('delete', `/tokens/${p.dev.tokenId}`).expect(200);
+    await t.endsWith('access_revoked');
+    assert.equal(lastLog().cause, 'token_revoked');
+    assert.equal(await other.alive(), true);
+  });
+
+  for (const [name, act] of [
+    ['disabled', (id) => api('put', `/peers/${id}/toggle`)],
+    ['disabled in its form', (id) => api('put', `/peers/${id}`, { enabled: false })],
+    ['disabled with others', (id) => api('post', '/peers/batch', { action: 'disable', ids: [id] })],
+    ['deleted', (id) => api('delete', `/peers/${id}`)],
+  ]) {
+    it(`the target ${name}: everybody's sessions to it, also tickets nobody opened yet`, async () => {
+      const box = H.makeDevice(null, { name: 'server' });
+      const target = { id: 'box-' + box.peerId, host: box.ip, port: 22 };
+      const p = await person('totarget');
+      const t = await terminal(p, { target });
+      const elsewhere = await terminal(p);
+      const unused = await ticket(p.id, target);
+      const r = await act(box.peerId);
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      await t.endsWith('device_blocked');
+      assert.equal(sessions._ticketForTest(unused), null);
+      assert.equal(await elsewhere.alive(), true);
+    });
+  }
+
+  it('the device a person is connected with', async () => {
+    const p = await person('own-device');
+    const t = await terminal(p);
+    await api('put', `/peers/${p.dev.peerId}/toggle`).expect(200);
+    await t.endsWith('device_blocked');
+    assert.equal(await stays.alive(), true);
+  });
+});
+
+describe('the screen relay: the watching and the sharing side', () => {
+  async function relay() {
+    const owner = await person('shares');
+    const helper = await person('watches');
+    const t = (await call('screen', { viewer: helper.id, sender: { user: owner.id, device: owner.dev.tokenId }, target: { id: 'phone' }, mode: 'control' })).result;
+    const s = socket('/api/v1/remote/screen-relay', 'gc-screen.v1', (await appToken(owner.dev.raw, t.senderRef, 'screen')).body.token);
+    await s.opened();
+    s.send({ t: 'hello', role: 'sender', width: 720, height: 1280, fps: 15, scope: 'display', control: true, app: { platform: 'android', version: '1' } });
+    await s.frame('ready');
+    return { owner, helper, t, s, async watch() {
+      const v = socket('/api/v1/remote/screen-relay', 'gc-screen.v1', (await appToken(helper.dev.raw, t.ref, 'screen')).body.token);
+      await v.opened();
+      v.send({ t: 'hello', role: 'viewer', codecs: ['avc1'] });
+      await v.frame('ready');
+      return v;
+    } };
+  }
+  for (const [name, act, reason] of [
+    ['the watching person disabled', (r) => api('put', `/users/${r.helper.id}/toggle`), 'access_revoked'],
+    ['the sharing person disabled', (r) => api('put', `/users/${r.owner.id}/toggle`), 'access_revoked'],
+    ['the app token of the watching person', (r) => api('delete', `/tokens/${r.helper.dev.tokenId}`), 'access_revoked'],
+    ['the app token of the phone', (r) => api('delete', `/tokens/${r.owner.dev.tokenId}`), 'access_revoked'],
+    ['the VPN device of the phone', (r) => api('put', `/peers/${r.owner.dev.peerId}/toggle`), 'device_blocked'],
+  ]) {
+    it(name, async () => {
+      const r = await relay();
+      const v = await r.watch();
+      const other = await relay();
+      assert.equal((await act(r)).status, 200);
+      for (const side of [r.s, v]) { assert.equal((await side.frame('end')).reason, reason); await side.until(() => side.closed); }
+      assert.equal(sessions._ticketForTest(r.t.ref), null);
+      assert.equal(sessions.claimSender(r.t.senderRef, r.owner.id, r.owner.dev.tokenId), null, 'the phone cannot come back either');
+      assert.equal(other.s.closed, false);
+      other.s.ws.close();
+    });
+  }
+  it('also while only the phone is there', async () => {
+    const r = await relay();
+    await api('put', `/users/${r.helper.id}/toggle`).expect(200);
+    assert.equal((await r.s.frame('end')).reason, 'access_revoked');
+  });
+});
+
+describe('guacd and the terminal of a gateway', () => {
+  it('both close with the person; the guacd token made before opens nothing', async () => {
+    const p = await person('desk', { role: 'admin' });
+    const { ref } = (await call('session', { user: p.id, protocol: 'rdp', target: { id: 'pc', host: '10.8.0.251', port: 3389 } })).result;
+    const web = await login(p.username);
+    const page = await web.get('/remote/session/' + ref).expect(200);
+    const m = await web.post(`/remote/session/${ref}/token`).set('X-CSRF-Token', pageCfg(page.text, 'rdp-session-cfg').csrf).expect(200);
+    const { connection } = require('../src/services/guacToken').verifyAndConsume(m.body.token);
+    assert.equal(sessions.admitTunnel(connection).ok, true);
+    const closed = [];
+    sessions.opened(connection, { close: (why) => closed.push('rdp ' + why) });
+    const gw = sessions.createCore({ owner: 'core:gateway-ssh', user: p.id, target: { id: 'gw-1', name: 'Pi' }, core: { host: '10.8.0.2', port: 22, username: 'gc', peerId: 1 } });
+    sessions.opened({ remoteRef: gw.ref, remotePlugin: 'core:gateway-ssh', remoteTarget: 'gw-1', remoteUser: p.id, protocol: 'ssh' }, { engine: 'term', close: (why) => closed.push('gw ' + why) });
+    await api('put', `/users/${p.id}/toggle`).expect(200);
+    assert.deepEqual(closed.sort(), ['gw access_revoked', 'rdp access_revoked']);
+    assert.deepEqual(sessions.admitTunnel(connection), { ok: false, reason: 'ticket_gone' });
+    assert.throws(() => sessions.opened(connection, {}), /gone/, 'ended between the admission and the start');
+  });
+});
+
+describe('still allowed? — before a token, before a connection, every 30 s', () => {
+  // the rows change behind the services' back: only the checks can see it
+  it('no token and no connection for a person who is disabled or a token that is gone', async () => {
+    const p = await person('late');
+    const ref = await ticket(p.id);
+    const tok = (await appToken(p.dev.raw, ref)).body.token;
+    const t = sessions._ticketForTest(ref);
+    db.prepare('DELETE FROM api_tokens WHERE id = ?').run(p.dev.tokenId);
+    const c = socket('/api/v1/remote/ssh-tunnel', 'gc-term.v1', tok);
+    await c.until(() => c.closed);
+    assert.equal(c.status, 401);
+    assert.equal(sessions._ticketForTest(ref), null);
+    assert.deepEqual(await sessions.mint(t, { via: 'app' }), { ok: false, status: 404, code: 'not_found' });
+  });
+
+  it('the net ends an open terminal whose person or token is gone, or whose app has another owner now', async () => {
+    const { check } = require('../src/services/remote/revoke');
+    const [a, b, c] = [await person('net-a'), await person('net-b'), await person('net-c')];
+    const open = [await terminal(a), await terminal(b), await terminal(c)];
+    assert.equal(check(), 0);
+    db.prepare('UPDATE users SET enabled = 0 WHERE id = ?').run(a.id);
+    db.prepare('DELETE FROM api_tokens WHERE id = ?').run(b.dev.tokenId);
+    db.prepare('UPDATE api_tokens SET user_id = ? WHERE id = ?').run(a.id, c.dev.tokenId);
+    assert.equal(check(), 3);
+    for (const t of open) await t.endsWith('access_revoked');
+    assert.equal(await stays.alive(), true);
+  });
+
+  it('an open terminal outlives the 8 hours of its ticket (only reconnecting stops)', async () => {
+    const p = await person('long');
+    const t = await terminal(p);
+    sessions._ticketForTest(t.ref).expiresAt = Date.now() - 1000;
+    assert.equal(require('../src/services/remote/revoke').check(), 0);
+    assert.equal(await t.alive(), true);
+    assert.equal((await appToken(p.dev.raw, t.ref)).status, 404);
+  });
+});
+
+describe('gc.remote.end, version 13', () => {
+  it('sessionId ends the ticket too; user and target pick what ends; the reason reaches the page', async () => {
+    const p = await person('plugin');
+    const one = await terminal(p, { target: { id: 'one', host: '10.8.0.250', port: 22 } });
+    const sid = (await call('sessions', { active: true, targetId: 'one' })).result[0].id;
+    assert.deepEqual((await call('end', { sessionId: sid })).result, { ended: 1, tickets: 1 });
+    await one.endsWith('ended_by_plugin');
+
+    const q = await person('plugin2');
+    const target = { id: 'two', host: '10.8.0.250', port: 22 };
+    const [mine, elsewhere, foreign] = [await terminal(p, { target }), await terminal(p), await terminal(q, { target })];
+    assert.deepEqual((await call('end', { user: p.id, target: 'two', reason: 'access_revoked' })).result, { ended: 1, tickets: 1 });
+    await mine.endsWith('access_revoked');
+    assert.equal(await elsewhere.alive() && await foreign.alive(), true);
+    assert.deepEqual((await call('end', { target: 'two', reason: 'device_blocked' })).result, { ended: 1, tickets: 1 });
+    await foreign.endsWith('device_blocked');
+    assert.deepEqual((await call('end', { user: p.id })).result, { ended: 1, tickets: 1 });
+    await elsewhere.endsWith('ended_by_plugin');
+    for (const bad of [{}, { user: 'x' }, { user: p.id, reason: 'because' }]) assert.equal((await call('end', bad)).code, 'ERR_INVALID');
+    assert.equal(await stays.alive(), true);
+  });
+
+  it('a plugin cannot end the terminal of a gateway', async () => {
+    const gw = sessions.createCore({ owner: 'core:gateway-ssh', user: adminId, target: { id: 'gw-2', name: 'Pi' }, core: { host: '10.8.0.2', port: 22, username: 'gc', peerId: 2 } });
+    assert.deepEqual((await call('end', { user: adminId, target: 'gw-2' })).result, { ended: 0, tickets: 0 });
+    assert.ok(sessions._ticketForTest(gw.ref));
+  });
+});
+
+describe('the pages say why', () => {
+  it('terminal and screen know both reasons, in German and English', () => {
+    const term = require('../public/js/remote-term-kit.js');
+    const screen = require('../public/js/remote-screen-kit.js');
+    assert.deepEqual(term.ending({ reason: 'access_revoked' }, true), { why: 'ended_access', again: false });
+    assert.deepEqual(term.ending({ reason: 'signed_out' }, true), { why: 'ended_signout', again: false });
+    assert.deepEqual(term.ending({ reason: 'device_blocked' }), { why: 'ended_blocked', again: false });
+    for (const l of ['de', 'en']) {
+      const texts = require(`../src/i18n/${l}.json`);
+      for (const k of ['remote.term.ended_access', 'remote.term.ended_blocked', 'remote.term.ended_signout', screen.endKey('signed_out'), screen.endKey('access_revoked'), screen.endKey('device_blocked')]) {
+        assert.ok(texts[k] && !k.endsWith('.other'), `${l} ${k}`);
+      }
+    }
+  });
+});

@@ -13,34 +13,46 @@
 // Only requests of a signed-in person count: the portal without sign-in
 // (device trust only) and kiosk devices do not (routes decide via `eligible`).
 
-const active = new Map(); // pluginId → Map(userId → { read, write })
+const active = new Map(); // pluginId → Map(userId → { read, write, origins })
 
 function entry(pluginId, userId) {
   let m = active.get(pluginId);
   if (!m) { m = new Map(); active.set(pluginId, m); }
   let e = m.get(userId);
-  if (!e) { e = { read: 0, write: 0 }; m.set(userId, e); }
+  if (!e) { e = { read: 0, write: 0, origins: [] }; m.set(userId, e); }
   return e;
 }
 
-function release(pluginId, userId, kind) {
+function release(pluginId, userId, kind, origin) {
   const m = active.get(pluginId);
   const e = m && m.get(userId);
   if (!e) return;
   e[kind] = Math.max(0, e[kind] - 1);
+  const i = origin ? e.origins.indexOf(origin) : -1;
+  if (i >= 0) e.origins.splice(i, 1);
   if (!e.read && !e.write) m.delete(userId);
   if (!m.size) active.delete(pluginId);
 }
 
 /**
  * Run `fn` while `userId` is the person in a request to `pluginId`.
- * `write`: the request changes something (POST/PUT/PATCH/DELETE).
+ * `write`: the request changes something (POST/PUT/PATCH/DELETE). `origin`: where it comes from — the login
+ * ('web:<digest>', userSessions.originOf) or the app token ('app:<id>'), for origins().
  */
-async function run(pluginId, userId, write, fn) {
+async function run(pluginId, userId, write, fn, origin = null) {
   if (typeof pluginId !== 'string' || !Number.isSafeInteger(userId) || userId <= 0) return fn();
   const kind = write ? 'write' : 'read';
-  entry(pluginId, userId)[kind]++;
-  try { return await fn(); } finally { release(pluginId, userId, kind); }
+  const e = entry(pluginId, userId);
+  e[kind]++;
+  if (origin) e.origins.push(origin);
+  try { return await fn(); } finally { release(pluginId, userId, kind, origin); }
+}
+
+/** Where the requests of `userId` to `pluginId` in flight come from (usually one): the logins and app tokens. */
+function origins(pluginId, userId) {
+  const m = active.get(pluginId);
+  const e = m && m.get(userId);
+  return e ? [...new Set(e.origins)] : [];
 }
 
 /** Is a request of `userId` to `pluginId` in flight (with `write`: a changing one)? */
@@ -71,4 +83,4 @@ function writing(userId) {
 
 function _resetForTest() { active.clear(); }
 
-module.exports = { run, has, writers, writing, _resetForTest };
+module.exports = { run, has, origins, writers, writing, _resetForTest };
