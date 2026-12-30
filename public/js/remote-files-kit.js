@@ -63,7 +63,7 @@
   }
 
   // the codes the page has a sentence for (texts err_<code>)
-  var KNOWN = ['exists', 'too_large', 'not_found', 'not_file', 'denied', 'read_only', 'system', 'in_trash', 'no_trash', 'no_space', 'busy', 'no_sftp', 'ended', 'timeout', 'closed', 'auth_failed', 'unreachable',
+  var KNOWN = ['exists', 'too_large', 'not_found', 'not_file', 'denied', 'read_only', 'system', 'in_trash', 'mounted', 'moved', 'no_trash', 'no_space', 'busy', 'no_sftp', 'ended', 'timeout', 'closed', 'auth_failed', 'unreachable',
     'host_key_mismatch', 'host_key_unpinned', 'invalid', 'offline'];
   var SAME = { protocol: 'closed', short: 'closed', key_unreadable: 'auth_failed', is_folder: 'exists' };
   function errorKey(code) {

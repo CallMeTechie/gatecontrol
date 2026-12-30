@@ -18,7 +18,7 @@ const { SftpError } = require('../services/remote/files/sftp');
 
 const STATUS = new Map(Object.entries({
   invalid: 400, source: 400, too_large: 413, offset: 409, exists: 409, is_folder: 409, busy: 429, not_found: 404, not_file: 409, denied: 403, read_only: 403, system: 409,
-  in_trash: 409, no_trash: 409, no_space: 507, size: 409, unsupported: 409, failure: 409, no_sftp: 409, exec_refused: 409, ended: 410, timeout: 504, closed: 502, protocol: 502, short: 502,
+  in_trash: 409, mounted: 409, moved: 409, no_trash: 409, no_space: 507, size: 409, unsupported: 409, failure: 409, no_sftp: 409, exec_refused: 409, ended: 410, timeout: 504, closed: 502, protocol: 502, short: 502,
   // connectSsh (term.js)
   auth_failed: 502, unreachable: 502, host_key_mismatch: 409, host_key_unpinned: 409, key_unreadable: 409,
 }));
@@ -28,7 +28,7 @@ const OPS = new Map(Object.entries({
   list: async (w, b) => { const r = await w.list(b.dir); w.sweep(b.dir); return r; },
   mkdir: (w, b) => w.mkdir(b.dir, b.name),
   folders: (w, b) => w.folders(b.dir, b.names),
-  rename: (w, b) => w.rename(b.dir, b.id, b.name),
+  rename: (w, b) => w.rename(b.dir, b.id, b.name, typeof b.confirm === 'string' ? b.confirm : null),
   remove: (w, b) => w.remove(b.dir, b.ids, { forever: b.forever === true, confirm: typeof b.confirm === 'string' ? b.confirm : null }),
   bin: (w, b) => w.bin(b.dir),
   bin_do: (w, b) => w.binDo(b.dir, b.what, b.ids),

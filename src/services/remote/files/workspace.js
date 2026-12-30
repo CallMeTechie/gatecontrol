@@ -38,8 +38,8 @@ function pathOfId(id) {
 }
 
 class Workspace {
-  constructor({ person, connect, account = null, startIn = null, write = false, audit = () => {} }) {
-    Object.assign(this, { person, connect, account, startIn, write, audit });
+  constructor({ person, connect, account = null, startIn = null, write = false, system = [], audit = () => {} }) {
+    Object.assign(this, { person, connect, account, startIn, write, system, audit }); // system: paths.danger
     this.client = null;
     this.sftp = null;
     this.trash = null;
@@ -80,7 +80,7 @@ class Workspace {
     const home = (await sftp.realpath('.')).raw;
     if (this.ended) { sftp.close('ended'); throw new SftpError('ended'); }
     this.home = home;
-    this.trash = new Trash(sftp, { home });
+    this.trash = new Trash(sftp, { home, system: this.system });
     this.sftp = sftp;
     return sftp;
   }
@@ -159,21 +159,22 @@ class Workspace {
     return { dir: paths.idOf(at) };
   }
 
-  async rename(dir, id, name) {
+  /** "system": only with its name of now in `confirm` */
+  async rename(dir, id, name, confirm = null) {
     this._writing();
     const s = await this._sftp();
     const from = paths.join(pathOfId(dir), paths.nameOfId(id));
-    const to = await folder.rename(s, from, name);
+    const to = await folder.rename(s, from, name, { system: confirm === paths.nameOfId(id).toString('utf8'), also: this.system });
     this.audit('rename', { path: show(from), to: show(to) });
     return { id: paths.idOf(paths.split(to).name) };
   }
 
   /** One request over several entries: what goes wrong with one does not stop the others. */
-  async _each(s, ids, fn) {
+  async _each(s, ids, fn, read = paths.nameOfId) {
     if (!Array.isArray(ids) || !ids.length || ids.length > ITEMS_MAX) throw new SftpError('invalid');
     const out = { done: [], failed: [] };
     for (const id of ids) {
-      try { await fn(paths.nameOfId(id)); out.done.push(id); } catch (e) {
+      try { await fn(read(id)); out.done.push(id); } catch (e) {
         if (s.closed || this.ended || !(e instanceof SftpError)) throw e;
         out.failed.push({ id, code: e.code });
       }
@@ -191,11 +192,9 @@ class Workspace {
     const at = pathOfId(dir);
     return this._each(s, ids, async (name) => {
       const p = await paths.real(s, paths.join(at, name));
-      const danger = paths.danger(p);
-      if (danger === 'root') throw new SftpError('invalid');
-      if (danger && (ids.length > 1 || confirm !== name.toString('utf8'))) throw new SftpError('system');
+      const system = ids.length === 1 && confirm === name.toString('utf8');
       const a = await s.lstat(p);
-      if (forever) await this.trash.deleteForever(p); else await this.trash.put(p);
+      if (forever) await this.trash.deleteForever(p, { system }); else await this.trash.put(p, { system });
       this.audit(forever ? 'delete' : 'trash', { path: show(p), ...(a.type === 'file' ? { size: a.size } : { type: a.type }) });
     });
   }
@@ -216,12 +215,12 @@ class Workspace {
     const s = await this._sftp();
     const bin = await this._bin(s, dir);
     if (what === 'empty') {
-      const count = await this.trash.empty(bin);
+      const { removed: count, failed } = await this.trash.empty(bin);
       this.audit('trash_empty', { path: show(bin), count });
-      return { count };
+      return { count, failed };
     }
-    if (what === 'restore') return this._each(s, ids, async (n) => { this.audit('restore', { path: show(await this.trash.restore(bin, paths.idOf(n))) }); });
-    if (what === 'remove') return this._each(s, ids, async (n) => { await this.trash.remove(bin, paths.idOf(n)); this.audit('trash_remove', { path: show(paths.join(paths.join(bin, 'files'), n)) }); });
+    if (what === 'restore') return this._each(s, ids, async (i) => { this.audit('restore', { path: show(await this.trash.restore(bin, i)) }); }, String);
+    if (what === 'remove') return this._each(s, ids, async (i) => { await this.trash.remove(bin, i); this.audit('trash_remove', { path: show(paths.join(paths.join(bin, 'files'), paths.nameOfId(i.split('.')[0]))) }); }, String);
     throw new SftpError('invalid');
   }
 

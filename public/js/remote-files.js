@@ -218,7 +218,13 @@
     }
     function rename(e) {
       askName(T('rename'), e.name, T('rename')).then(function (name) {
-        if (name && name !== e.name) act('rename', { dir: S.dir, id: e.id, name: name }).then(function () { S.picked = {}; return reload(); }, function (x) { tell(T('rename'), say(x.code, e.name)); });
+        if (name && name !== e.name) renameNow(e, name, null);
+      });
+    }
+    function renameNow(e, name, confirm) {
+      return act('rename', { dir: S.dir, id: e.id, name: name, confirm: confirm }).then(function () { S.picked = {}; return reload(); }, function (x) {
+        if (x.code !== 'system' || confirm) return tell(T('rename'), say(x.code, e.name));
+        return typeName(e, T('system_rename_title', { name: e.name }), T('rename')).then(function (v) { return v ? renameNow(e, name, v) : null; });
       });
     }
 
@@ -247,24 +253,26 @@
           return rest.length ? tell(T('del_failed'), rest.slice(0, 5).map(function (f) { return say(f.code, of(f).name); }).join('\n')) : null;
         }).then(function () {
           return noBin.length ? sure(T('no_bin_title'), [names(noBin), el('p', { text: T('no_bin_text') })], T('delete_forever')).then(function (y) { return y ? removeNow(noBin, true, confirm) : null; }) : null;
-        }).then(function () { return system.length ? removeSystem(system[0], forever) : null; });
+        }).then(function () { return system.length ? typeName(system[0], T('system_title', { name: system[0].name }), T('delete')).then(function (v) { return v ? removeNow([system[0]], forever, v) : null; }) : null; });
       }).catch(function (e) { return tell(T('del_failed'), say(e.code)); }).then(function () { host.removeAttribute('aria-busy'); });
     }
-    function removeSystem(e, forever) {
+    /** Something of the system: its name has to be typed → the name | null */
+    function typeName(e, title, button) {
       var input = el('input', { class: 'rf-in', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', 'aria-label': T('system_type') });
-      return ask(T('system_title'), [el('p', { class: 'rf-err', text: T('system_text', { name: e.name }) }), el('p', { text: T('system_type') }), input], [{
-        text: T('delete'), cls: 'is-danger', get: function () { return input.value; },
+      return ask(title, [el('p', { class: 'rf-err', text: T('system_text', { name: e.name }) }), el('p', { text: T('system_type') }), input], [{
+        text: button, cls: 'is-danger', get: function () { return input.value; },
         bind: function (b) { b.disabled = true; input.addEventListener('input', function () { b.disabled = input.value !== e.name; }); },
-      }], input).then(function (v) { return v === e.name ? removeNow([e], forever, v) : null; });
+      }], input).then(function (v) { return v === e.name ? v : null; });
     }
 
     // ─── bin ───
     function binDo(what, items) {
       return act('bin_do', { dir: S.dir, what: what, ids: items ? items.map(function (i) { return i.id; }) : undefined }).then(function (r) {
         var f = r.failed || [];
+        var of = items || S.items;
         return reload().then(function () {
           if (what === 'restore' && r.done.length) live.textContent = N('restored', r.done.length);
-          return f.length ? tell(T('bin'), f.map(function (x) { return say(x.code, (items.filter(function (i) { return i.id === x.id; })[0] || {}).name); }).join('\n')) : null;
+          return f.length ? tell(T('bin'), f.slice(0, 5).map(function (x) { return say(x.code, (of.filter(function (i) { return i.id === x.id; })[0] || {}).name); }).join('\n')) : null;
         });
       }).catch(function (e) { return tell(T('bin'), say(e.code)); });
     }
