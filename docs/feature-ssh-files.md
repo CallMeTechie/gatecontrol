@@ -111,12 +111,15 @@ Leitung schützt SSH.
 `openPlain(client)` nimmt das Subsystem. Stört eine Begrüßung in einer Startdatei des Kontos, wird es einmal über einen
 Befehl mit Marke wiederholt. Ist SFTP am Gerät abgeschaltet (`no_sftp`), bleibt es dabei: kein anderer Weg hinein.
 
-`openRoot(client, { password })` startet `env LC_ALL=C sudo -k -S -p <Marke> -- /bin/sh -c '…'`, ohne Passwort
+`openRoot(client, { password })` startet `env LC_ALL=C SUDO_PROMPT=<Marke> sudo -k -S -- /bin/sh -c '…'`, ohne Passwort
 `sudo -k -n -- …`:
 
 - Der Befehl ist fester Text plus eine Zufallsmarke. Nichts von einer Person oder einem Gerät steht darin.
 - **Die Marke steht im Befehl nie so, wie sudo sie ausgibt** (`%%` statt `%`). Zeigt ein Gerät den Befehl auf der
-  Fehlerausgabe (`set -x`, ein protokollierender `ForceCommand`), ist das keine Frage.
+  Fehlerausgabe (`set -x`, ein protokollierender `ForceCommand`), ist das keine Frage. Die Schreibweise des Befehls gilt nur in
+  der Form `[sudo: <Marke>] …Password:`, so fragt sudo-rs bis 0.2.8.
+- **`SUDO_PROMPT`, nicht `-p`:** Mit `-p` setzt das klassische sudo die Marke an die Stelle **jeder** Frage, auch der nach einem
+  Code. Das Passwort ginge dann auf eine Code-Frage hinaus.
 - Das Passwort geht erst über den Kanal, wenn sudo mit genau dieser Marke fragt und dahinter nichts mehr kommt, bei
   sudo-rs nur `] …Password:`. Fragt sudo nicht, wird es nie gesendet und kann nicht im SFTP-Strom landen.
 - Eine zweite Frage beendet den Versuch: nach einem Passwort heißt „falsch“, nach etwas anderem `second_factor`. Auch
@@ -133,14 +136,17 @@ Befehl mit Marke wiederholt. Ist SFTP am Gerät abgeschaltet (`no_sftp`), bleibt
 
 | | sudo | sudo-rs |
 |---|---|---|
-| Frage mit `-p` | nur die Marke, nur anstelle von „Password:“ | `[sudo: Marke] Password: `, vor jeder verdeckten Frage, auch vor der nach einem Code |
-| `%%` in `-p` | `%` | `%` |
+| Frage mit `SUDO_PROMPT` | nur die Marke, nur anstelle von „Password:“ | `[sudo: Marke] Password: `, vor jeder verdeckten Frage, auch vor der nach einem Code |
+| Frage mit `-p` | nur die Marke, anstelle **jeder** Frage | wie oben |
+| `%%` | `%` | `%`, mit `SUDO_PROMPT` erst nach 0.2.8 |
 | Konto darf nicht, oder nur einzelne Befehle | fragt erst, dann zwei verschiedene Sätze | fragt nicht, ein Satz für beides (→ `no_sudo`) |
 | falsches Passwort | fragt noch einmal | fragt noch einmal, oder endet mit „PAM error“ |
 | `-n` | keine Anmeldung | bis 0.2.8 zählt sie als Fehlversuch |
 | `requiretty`, `insults` | ja | unbekannt |
 
-sudo-rs vor `-p` (0.2.2) endet als `sudo_failed`, ohne dass etwas gesendet wird.
+sudo-rs 0.2.2 fragt mit eigenem Text und endet als `sudo_failed`, ohne dass etwas gesendet wird. **Grenze:** Steht in den sudoers
+`passprompt_override`, setzt auch das klassische sudo die Marke vor jede Frage. Das ist nicht zu unterscheiden, das Passwort
+geht dann auch auf eine Code-Frage hinaus.
 
 **Ein falsches Passwort zählt am Gerät doppelt.** sudo fragt danach noch einmal, und auch die abgebrochene zweite Frage ist
 für `pam_faillock` ein Fehlversuch (gemessen, mit offener wie mit geschlossener Eingabe). Das lässt sich ohne Rechte auf dem
@@ -151,6 +157,13 @@ Erkennbar ist es nur, wenn das Gerät es schreibt oder ablehnt, ohne zu fragen (
 `tries.js`: zwei falsche Passwörter, dann 15 Minuten Pause, je Person und Gerät und zusätzlich je Konto auf dem Gerät, egal wer es
 versucht (`account`: Host-Schlüssel und Benutzername). Der Aufrufer nimmt mit `take()` einen Versuch und meldet `right()`.
 **`giveBack()` nur, wenn `err.sent` fehlt.** Ist die Liste voll, wird abgelehnt, nie jemand vergessen.
+
+**Pflichten des Aufrufers:**
+
+1. Nach `password_needed` die Person fragen und nicht noch einmal ohne Passwort versuchen: sudo-rs bis 0.2.8 zählt schon das
+   als Fehlversuch.
+2. **Vor** `take()` prüfen, dass es das Ziel gibt und die Person es darf. Sonst füllt jemand die Liste mit erfundenen Zielen.
+3. Nach dem ersten falschen Passwort davor warnen, dass das Gerät das Konto beim nächsten sperren kann.
 
 **Grenze:** Wer das Konto auf dem Gerät schon beherrscht, kann dort ein falsches `sudo` unterschieben und das Passwort
 mitlesen. Das gilt im Terminal genauso.
