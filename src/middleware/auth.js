@@ -1,7 +1,7 @@
 'use strict';
 
 const { safeLocalPath } = require('../utils/safePath');
-const { personId, isToken } = require('../utils/principal');
+const { personId, actorId, isToken } = require('../utils/principal');
 
 // Lazy-loaded to avoid DB connection at import time (breaks tests)
 let tokens;
@@ -200,7 +200,7 @@ const SELF_SERVICE_PATHS = [
 
 function isAdminSession(req) {
   const u = req.sessionUser
-    || (req.session && req.session.userId ? loadSessionUser(req.session.userId) : null);
+    || (actorId(req) !== null ? loadSessionUser(actorId(req)) : null);
   return !!(u && u.enabled === 1 && u.role === 'admin');
 }
 
@@ -225,14 +225,15 @@ function requireAdmin(req, res, next) {
 }
 
 /**
- * Router guard for session-only admin areas (users, enrollment, integrations):
- * API tokens are refused outright, a session needs the admin role.
+ * Router guard for the admin areas no API token gets into (users, enrollment, integrations): a session, or Claude Code
+ * through the dispatcher of its access (services/mcp/dispatch.js, which asked the stage of the function before) — both
+ * with the admin role. What only a person may do has requirePerson besides.
  */
 function requireAdminSession(req, res, next) {
   if (isToken(req)) {
     return forbidden(req, res, 'error.users.session_required', 'Session authentication required');
   }
-  if (personId(req) === null) {
+  if (actorId(req) === null) {
     const msg = typeof req.t === 'function' ? req.t('error.users.unauthorized') : 'Unauthorized';
     return res.status(401).json({ ok: false, error: msg });
   }
@@ -240,6 +241,12 @@ function requireAdminSession(req, res, next) {
     return forbidden(req, res, 'error.users.admin_required', 'Admin role required');
   }
   return next();
+}
+
+/** After requireAdminSession: only a person in a browser, never the access for Claude Code. */
+function requirePerson(req, res, next) {
+  if (personId(req) !== null) return next();
+  return forbidden(req, res, 'error.users.session_required', 'Session authentication required');
 }
 
 function guestOnly(req, res, next) {
@@ -262,4 +269,4 @@ function homeFor(user) {
   return user && user.role === 'admin' ? '/dashboard' : '/profile';
 }
 
-module.exports = { requireAuth, requireAdmin, requireAdminSession, guestOnly, safeReturnTo, safeGatewayLink, safePlanLink, safeWatchLink, safeApprovalsLink, SELF_SERVICE_PATHS, extractToken, isAdminSession, sessionAllowed, homeFor };
+module.exports = { requireAuth, requireAdmin, requireAdminSession, requirePerson, guestOnly, safeReturnTo, safeGatewayLink, safePlanLink, safeWatchLink, safeApprovalsLink, SELF_SERVICE_PATHS, extractToken, isAdminSession, sessionAllowed, homeFor };

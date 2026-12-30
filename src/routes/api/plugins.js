@@ -48,13 +48,13 @@ const { loc } = require('../../services/plugins/manifest');
 const { ID_RE, LIMITS } = require('../../services/plugins/constants');
 const { pluginApiLimiter, uploadLimiter } = require('../../middleware/rateLimit');
 const logger = require('../../utils/logger');
-const { personId } = require('../../utils/principal');
+const { actorId } = require('../../utils/principal');
 
 const router = Router();
 
 router.use(pluginApiLimiter);
 router.use((req, res, next) => {
-  if (personId(req) === null) return res.status(403).json({ ok: false, error: 'session_required' });
+  if (actorId(req) === null) return res.status(403).json({ ok: false, error: 'session_required' });
   next();
 });
 

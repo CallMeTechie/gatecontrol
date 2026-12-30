@@ -3,7 +3,7 @@
 const { Router } = require('express');
 const { csrfProtection } = require('../../middleware/csrf');
 const { requireAdmin } = require('../../middleware/auth');
-const { isToken } = require('../../utils/principal');
+const { isToken, principal } = require('../../utils/principal');
 
 const router = Router();
 
@@ -14,6 +14,8 @@ router.use((req, res, next) => {
     if (isToken(req)) {
       return next(); // Token auth bypasses CSRF
     }
+    // no browser, no session: nothing a foreign page could send (services/mcp/dispatch.js)
+    if (principal(req).kind === 'claude') return next();
     return csrfProtection(req, res, next);
   }
   next();
