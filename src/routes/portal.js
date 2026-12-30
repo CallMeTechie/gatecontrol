@@ -65,9 +65,12 @@ function noStore(res) {
   res.set('Referrer-Policy', 'no-referrer');
 }
 
-/** Regenerate the session (fixation) and fill it; `done(err)` afterwards. */
-function freshSession(req, fill, done) {
-  req.session.regenerate((err) => {
+/**
+ * Regenerate the session (fixation) and fill it; `done(err)` afterwards. `userId`: who is signed in from now on — the
+ * remote sessions of the login before end when it was somebody else's (services/remote/revoke.js).
+ */
+function freshSession(req, fill, done, userId = null) {
+  require('../services/remote/revoke').regenerate(req, userId, (err) => {
     if (err) return done(err);
     fill(req.session);
     req.session.save(done);
@@ -75,7 +78,7 @@ function freshSession(req, fill, done) {
 }
 
 /** Signed out on purpose: the remote sessions this login opened end with it. */
-function leave(req) { require('../services/remote/revoke').signOut(req.sessionID); }
+function leave(req) { require('../services/remote/revoke').signOut(req); }
 
 function startPortalSession(req, { userId, peerId, via, remember }, done) {
   const user = users.getById(userId);
@@ -88,7 +91,7 @@ function startPortalSession(req, { userId, peerId, via, remember }, done) {
     if (user && user.language) s.language = user.language;
     if (remember === false) s.cookie.expires = false; // browser-session cookie
     else s.cookie.maxAge = PORTAL_SESSION_MS;
-  }, done);
+  }, done, userId);
 }
 
 /** Web origin of the admin UI for "Konto & Sicherheit" (server config, never request data). */

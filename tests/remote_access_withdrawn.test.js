@@ -441,6 +441,147 @@ describe('gc.remote.end, version 13', () => {
   });
 });
 
+describe('the old app API (/client/rdp): the ticket belongs to the app token', () => {
+  async function desktop(p) {
+    await api('post', `/plugins/${ID}/api/facade`, { answer: { guac: { target: { id: 'pc', host: '10.8.0.251', port: 3389 }, protocol: 'rdp' } } }).expect(200);
+    const r = await supertest(app).post('/api/v1/client/rdp/7/browser-session').set('X-API-Token', p.raw).set('X-Client-Platform', 'windows').send({});
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    const { connection } = require('../src/services/guacToken').verifyAndConsume(r.body.token);
+    const c = { closed: null };
+    sessions.opened(connection, { close: (why) => { c.closed = why; } });
+    return c;
+  }
+  it('a revoked token ends it, "Alle abmelden" does not', async () => {
+    const p = await person('oldapp');
+    const dev = H.makeDevice(p.id, { name: 'pc', platform: 'windows', scopes: ['client', 'client:rdp'] });
+    const c = await desktop(dev);
+    await api('delete', `/users/${p.id}/sessions`).expect(200);
+    assert.equal(c.closed, null, 'devices stay signed in');
+    await api('delete', `/tokens/${dev.tokenId}`).expect(200);
+    assert.equal(c.closed, 'access_revoked');
+  });
+});
+
+describe('another person in the same browser', () => {
+  const portal = (a, method, p, ip) => a[method](p).set('Host', `home.${require('../config/default').dns.domain}`).set('X-GC-Portal-Peer-IP', ip);
+  async function shared() {
+    const [anna, tom, owner] = [await person('anna'), await person('tom'), await person('tablet')];
+    for (const p of [anna, tom]) await require('../src/services/portalPin').setPin(p.id, '1234');
+    require('../src/services/portalDevices').setUsage(owner.dev.tokenId, { usage: 'multi', userIds: [anna.id, tom.id] });
+    const a = supertest.agent(app);
+    const ip = owner.dev.ip;
+    const pin = async (p) => {
+      const c = (await portal(a, 'get', '/portal/who', ip)).text.match(/name="_csrf"\s+value="([^"]+)"/)[1];
+      assert.equal((await portal(a, 'post', '/portal/who', ip).type('form').send({ _csrf: c, user: String(p.id), pin: '1234' })).status, 302);
+      return db.prepare("SELECT sid FROM sessions WHERE json_extract(data, '$.portalUserId') = ?").get(p.id).sid;
+    };
+    const terminalOf = async (p, sid) => {
+      const ref = await ticket(p.id);
+      const m = await sessions.mint(sessions.claim(ref, p.id, sid), { clientIp: '192.0.2.7' });
+      const c = socket('/api/v1/remote/ssh-tunnel', 'gc-term.v1', m.token);
+      await c.opened();
+      c.send({ t: 'hello', cols: 80, rows: 24 });
+      await c.frame('ready');
+      return Object.assign(c, { ref });
+    };
+    return { anna, tom, a, ip, pin, terminalOf };
+  }
+  it('the PIN of somebody else ends the sessions of the person before; the same person keeps them', async () => {
+    const s = await shared();
+    const c = await s.terminalOf(s.anna, await s.pin(s.anna));
+    const again = await s.pin(s.anna);
+    assert.equal(c.closed, false, 'only renewed');
+    assert.ok(sessions.claim(c.ref, s.anna.id, again), 'the new login can connect again');
+    await s.pin(s.tom);
+    assert.equal((await c.frame('exit')).reason, 'signed_out');
+    assert.equal(sessions._ticketForTest(c.ref), null);
+  });
+  it('also through the picker behind the link of the app, once somebody else signs in', async () => {
+    const s = await shared();
+    const c = await s.terminalOf(s.anna, await s.pin(s.anna));
+    await portal(s.a, 'get', '/auto?t=unknown', s.ip).expect(302);
+    assert.equal(c.closed, false);
+    await s.pin(s.tom);
+    assert.equal((await c.frame('exit')).reason, 'signed_out');
+  });
+});
+
+describe('when something goes wrong while ending', () => {
+  it('a database that cannot write does not keep a connection open', async () => {
+    const p = await person('diskfull');
+    const open = [await terminal(p), await terminal(p)];
+    db.exec("CREATE TRIGGER full_disk BEFORE UPDATE OF status ON remote_sessions BEGIN SELECT RAISE(FAIL, 'database or disk is full'); END");
+    try { await api('put', `/users/${p.id}/toggle`).expect(200); } finally { db.exec('DROP TRIGGER full_disk'); }
+    for (const t of open) await t.endsWith('access_revoked');
+  });
+  it('the net ends a connection whose ticket is gone', async () => {
+    const p = await person('orphan');
+    const { ref } = (await call('session', { user: p.id, protocol: 'rdp', target: { id: 'pc', host: '10.8.0.251', port: 3389 } })).result;
+    let closed = null;
+    sessions.opened({ remoteRef: ref, remotePlugin: ID, remoteTarget: 'pc', remoteUser: p.id, protocol: 'rdp' }, { close: (why) => { closed = why; } });
+    const t = sessions._ticketForTest(ref);
+    t.engine = 'screen'; // dropScreenTicket only takes the ticket, as after an error in the middle
+    sessions.dropScreenTicket(ref);
+    assert.equal(require('../src/services/remote/revoke').check(), 1);
+    assert.equal(closed, 'access_revoked');
+    assert.equal(await stays.alive(), true);
+  });
+});
+
+describe('withdrawn while the ticket is being made', () => {
+  const users = () => require('../src/services/users');
+  const context = () => require('../src/services/plugins/personContext');
+  const plugin = () => require('../src/services/plugins/registry').get(ID);
+  it('no ticket for a role that changed meanwhile, for a request that began before, on every way', async () => {
+    const p = await person('race', { role: 'admin' });
+    const ask = { user: p.id, protocol: 'ssh', engine: 'term', target: { id: 'srv', host: '10.8.0.250', port: 22 }, credential: cred };
+    const slow = targets.endpoint;
+    let go;
+    targets.endpoint = async () => { await new Promise((r) => { go = r; }); return slow(); };
+    const pending = sessions.create(plugin(), ask).then(() => 'a ticket', (e) => e.code);
+    try {
+      await wait(20);
+      await users().changeRole(p.id, 'user');
+      go();
+      assert.equal(await pending, 'not_allowed');
+    } finally { targets.endpoint = slow; }
+
+    await context().run(ID, p.id, true, async () => {
+      const core = (extra) => sessions.createCore({ owner: 'core:gateway-ssh', user: p.id, target: { id: 'gw-9' }, core: { host: '10.8.0.2', port: 22, username: 'gc', peerId: 9, via: ID }, ...extra });
+      const phone = await person('racephone');
+      const screen = (viewer, sender) => sessions.createScreen(plugin(), { viewer, sender, target: { id: 'ph' } });
+      const before = require('../src/services/remote/accessMarks').now();
+      const share = { user: phone.id, device: phone.dev.tokenId };
+      assert.ok(screen(p.id, share).ref);
+      await users().changeRole(p.id, 'admin', { password: 'Neu!Muster12345' });
+      await assert.rejects(sessions.create(plugin(), ask), { code: 'not_allowed' });
+      assert.throws(() => core(), { code: 'not_allowed' });
+      assert.throws(() => core({ sid: 'x', since: before }), { code: 'not_allowed' });
+      assert.throws(() => screen(p.id, share), { code: 'not_allowed' });
+    });
+    assert.ok((await sessions.create(plugin(), ask)).ref, 'a new request may again');
+  });
+});
+
+describe('the playback of a recording', () => {
+  it('stops being sent when the access is withdrawn', async () => {
+    const p = await person('plays');
+    const web = await login(p.username);
+    const recordings = require('../src/services/remote/recordings');
+    const { ref } = sessions.createPlayback({ id: ID }, { user: p.id, recording: { id: 'rr_' + 'a'.repeat(32), format: 'asciicast', protocol: 'ssh', targetId: 'srv' } });
+    const original = recordings.content;
+    let next;
+    recordings.content = () => ({ type: 'application/x-asciicast', chunks: async function* chunks() { yield 'one'; await new Promise((r) => { next = r; }); yield 'two'; } });
+    try {
+      const got = web.get(`/remote/session/${ref}/recording`).then((r) => r.text, (e) => e.code);
+      for (let i = 0; i < 100 && !next; i++) await wait(10);
+      await api('put', `/users/${p.id}/toggle`).expect(200);
+      next();
+      assert.equal(await got, 'ECONNRESET');
+    } finally { recordings.content = original; }
+  });
+});
+
 describe('the pages say why', () => {
   it('terminal and screen know both reasons, in German and English', () => {
     const term = require('../public/js/remote-term-kit.js');

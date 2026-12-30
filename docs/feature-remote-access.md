@@ -306,12 +306,15 @@ tickets go as well, also those nobody opened yet, so nothing connects again.
 | The person changes the own password | the same, except what the login opened that changes it |
 | One login signed out by an administrator, portal PIN reset | what this login opened |
 | The person signs out in the browser | what exactly this login opened (`signed_out`), also a ticket nobody opened yet; other logins and the apps keep theirs |
+| Somebody else signs in in the same browser (login, portal PIN, link of the app) | what the person before had opened; the same person keeps it, it belongs to the new login then |
 | App / API token revoked | what this app opened or shares |
 | VPN device disabled, deleted or expired | sessions to it, through it (gateway) and those opened on it, as far as known |
 | Backup with accounts restored | everything (the account numbers are new) |
 
 Before every token and every connection, and every 30 s for everything open, the core also asks whether the person is
-active and the app token still there and still the same person's. A login that only ran out ends
+active and the app token still there and still the same person's. The same check closes connections
+whose ticket is gone. A ticket is not made when the access changed after the request for it began
+(`ERR_REMOTE_NOT_ALLOWED`), and a recording that is being played stops. A login that only ran out ends
 nothing that is open. A ticket knows its login as a digest, never by the session id. Reasons: `access_revoked`,
 `device_blocked`, `signed_out`; the page says so and offers no reconnect. The
 programs in tmux keep running on the device. One entry `remote_access_ended` in the activity log besides the

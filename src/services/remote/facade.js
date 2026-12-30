@@ -179,7 +179,7 @@ async function browserSession(plugin, req, g) {
   let t;
   try {
     const r = await sessions.create(plugin, { user: req.tokenUserId, target: g.target, protocol: g.protocol, mode: g.mode, credential: g.credential, options: g.options });
-    t = sessions.claim(r.ref, Number(req.tokenUserId), 'token:' + req.tokenId);
+    t = sessions.claimApp(r.ref, Number(req.tokenUserId), req.tokenId);
   } catch (e) {
     const status = e && e.code === 'limit' ? 429 : (e && e.code === 'unlicensed' ? 403 : 409);
     return { status, body: { ok: false, error: (e && e.code) || 'mint_failed' } };

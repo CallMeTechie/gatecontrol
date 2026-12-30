@@ -118,6 +118,7 @@ async function recording(req, res) {
   if (c.size) res.set('Content-Length', String(c.size));
   try {
     for await (const chunk of c.chunks()) {
+      if (t.ended) return res.destroy(); // the access was withdrawn while it plays
       if (!res.write(chunk)) await new Promise((r) => res.once('drain', r));
       if (res.destroyed) return undefined;
     }

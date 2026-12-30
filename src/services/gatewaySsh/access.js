@@ -132,6 +132,7 @@ function activeOf(peerId, userId) {
  */
 async function open(session, peerId, body, { ip = null } = {}) {
   const row = precheck(peerId);
+  const since = require('../remote/accessMarks').now();
   const method = await confirm(session, peerId, body, { ip });
   const u = userRow(session.userId);
   if (activeOf(row.id, u.id) > 0) throw new AccessError('session_open', 'you already have a session on this gateway');
@@ -142,7 +143,7 @@ async function open(session, peerId, body, { ip = null } = {}) {
   let t;
   try {
     t = require('../remote/sessions').createCore({
-      owner: OWNER, user: u.id, target: { id: gw.targetId(row.id), name: row.name }, record: recordOk && wantRecord, sid: session.id,
+      owner: OWNER, user: u.id, target: { id: gw.targetId(row.id), name: row.name }, record: recordOk && wantRecord, sid: session.id, since,
       core: { host: gw.vpnIp(row), port: sshPort(), username: gw.usernameOf(row.id, row, tel), peerId: row.id, idleMs: IDLE_MS },
     });
   } catch (e) {

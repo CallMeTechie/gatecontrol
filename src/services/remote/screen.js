@@ -691,6 +691,13 @@ function endRef(ref, reason = 'ended_by_plugin') {
   return true;
 }
 
+/** Relays whose ticket is gone (known(ref) is false) end → how many. */
+function endOrphans(known, reason) {
+  let n = 0;
+  for (const ref of [...relays.keys()]) if (!known(ref) && endRef(ref, reason)) n++;
+  return n;
+}
+
 /** Running relays (diagnostics, tests). */
 function count() { return activeRelays().length; }
 
@@ -702,7 +709,7 @@ function _resetForTest() {
 }
 
 module.exports = {
-  PROTOCOL, WS_PATH, HEADER, MAX_FRAME, LIMITS, ScreenError, mintToken, takeToken, tokenOfProtocols, parseHeader, header, admit, run, endRef, count, cleanInput,
+  PROTOCOL, WS_PATH, HEADER, MAX_FRAME, LIMITS, ScreenError, mintToken, takeToken, tokenOfProtocols, parseHeader, header, admit, run, endRef, endOrphans, count, cleanInput,
   cleanDisplays,
   _resetForTest,
 };

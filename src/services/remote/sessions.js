@@ -41,6 +41,7 @@
 const crypto = require('node:crypto');
 const config = require('../../../config/default');
 const logger = require('../../utils/logger');
+const marks = require('./accessMarks');
 const targets = require('./targets');
 const vault = require('./vault');
 
@@ -185,6 +186,7 @@ async function create(plugin, a) {
   const o = a && typeof a === 'object' ? a : {};
   if (!licensed(plugin)) throw new SessionError('unlicensed', 'the plugin has no valid licence — no new sessions');
   const user = userOf(o.user);
+  const asked = askedBy(plugin.id, user.id);
   const protocol = String(o.protocol || '');
   if (!PROTOCOLS.includes(protocol)) throw new SessionError('invalid', `protocol: one of ${PROTOCOLS.join(', ')}`);
   const mode = o.mode == null ? 'control' : String(o.mode);
@@ -223,12 +225,13 @@ async function create(plugin, a) {
   const pre = admit({ pluginId: plugin.id, targetId: target.id, userId: user.id });
   if (!pre.ok) throw new SessionError('limit', pre.reason);
   sweep();
+  stillAsked(asked);
   if (tickets.size >= TICKETS_MAX) throw new SessionError('limit', 'too_many_tickets');
   const ref = crypto.randomBytes(32).toString('base64url');
   const now = Date.now();
   tickets.set(ref, {
     kind: 'session', ref, pluginId: plugin.id, userId: user.id, target, protocol, engine, mode, record, tmux, credential, options,
-    origins: originsOf(plugin.id, user.id),
+    origins: asked.origins,
     createdAt: now, openBy: now + ttlS * 1000, claimedBy: null, claimedAt: null, expiresAt: null, tokens: 0,
   });
   // from (version 2): where guacd's connection comes from — the hub address for a direct target, so a
@@ -241,19 +244,23 @@ async function create(plugin, a) {
 /**
  * CORE ONLY (services/gatewaySsh/access.js, after its own checks) — a terminal ticket of the core: the SSH terminal
  * to `core.host:core.port` as `core.username`, key and host key decided by access.js when the connection is made.
- * { owner, user, target: { id, name }, record, sid?, core: { host, port, username, peerId, idleMs, reauth?: 'page', via? } }
+ * { owner, user, target: { id, name }, record, sid?, since?, core: { host, port, username, peerId, idleMs, reauth?: 'page', via? } }
  * → { ref, url, expiresAt, record }
  * reauth 'page' (version 11, a gateway opened from the plugin „Fernzugriff“): the session page asks for the fresh
  * confirmation before the first token (access.js confirmTicket); `via` names the plugin for the activity log.
  * `sid`: the login that asks (only its digest is kept); with `via` the plugin's request in flight tells it.
+ * `since`: accessMarks.now() when the person began (before the confirmation).
  */
 function createCore(o) {
   const owner = String(o && o.owner);
   if (!CORE_OWNERS.has(owner)) throw new SessionError('invalid', 'not a core owner');
   const user = userOf(o.user);
+  const c0 = o.core && typeof o.core === 'object' ? o.core : {};
+  const asked = askedBy(c0.via, user.id, { sid: o.sid, since: o.since });
+  stillAsked(asked);
   const tid = String(o.target && o.target.id);
   if (!/^[A-Za-z0-9_.:-]{1,64}$/.test(tid)) throw new SessionError('invalid', 'target.id');
-  const c = o.core && typeof o.core === 'object' ? o.core : {};
+  const c = c0;
   if (typeof c.host !== 'string' || !c.host || !Number.isInteger(c.port) || typeof c.username !== 'string' || !c.username) throw new SessionError('invalid', 'core endpoint');
   const pre = admit({ pluginId: owner, targetId: tid, userId: user.id });
   if (!pre.ok) throw new SessionError('limit', pre.reason);
@@ -270,7 +277,7 @@ function createCore(o) {
       reauth: c.reauth === 'page' ? 'page' : null, reauthedAt: null, via: typeof c.via === 'string' ? c.via.slice(0, 64) : null,
       recordAvailable: c.recordAvailable === true,
     },
-    origins: o.sid ? [require('../userSessions').originOf(o.sid)] : originsOf(c.via, user.id),
+    origins: asked.origins,
     createdAt: now, openBy: now + TTL_DEFAULT_S * 1000, claimedBy: null, claimedAt: null, expiresAt: null, tokens: 0,
   });
   return { ref, url: '/remote/session/' + ref, expiresAt: new Date(now + TTL_DEFAULT_S * 1000).toISOString(), record };
@@ -297,25 +304,60 @@ function endCoreKey(reason = 'key_revoked') {
  * screen relay, which also runs while only one side is there. → { tickets, ended } (ended: closed connections)
  */
 function endWhere(filter, reason) {
-  const hits = [...tickets.values()].filter((t) => filter(t));
+  const hits = [...tickets.values()].filter((t) => picks(filter, t));
   let ended = 0;
   // all tickets first: nothing connects again while the others close
   for (const t of hits) {
     tickets.delete(t.ref);
     if (t.senderRef) senderRefs.delete(t.senderRef);
+    t.ended = reason; // a playback that is being sent stops (routes/remoteSession.js)
   }
   for (const t of hits) {
     for (const id of liveOf(t.ref)) { closeLive(id, reason); ended++; }
-    if (t.engine === 'screen' && require('./screen').endRef(t.ref, reason)) ended++;
+    if (t.engine !== 'screen') continue;
+    try { if (require('./screen').endRef(t.ref, reason)) ended++; } catch (e) { logger.warn({ err: e.message }, 'remote screen: relay not ended cleanly'); }
   }
   return { tickets: hits.length, ended };
 }
 
-/** The refs of the tickets `filter(ticket)` picks. */
-function refsWhere(filter) { return [...tickets.values()].filter((t) => filter(t)).map((t) => t.ref); }
+/** One ticket that cannot be looked at (a database error) must not keep the others open. */
+function picks(filter, t) {
+  try { return !!filter(t); } catch (e) { logger.warn({ err: e.message }, 'remote session: a ticket could not be checked'); return false; }
+}
 
-/** Where the person's request that makes a ticket comes from: logins and app tokens (plugins/personContext.js). */
-function originsOf(pluginId, userId) { return pluginId ? require('../plugins/personContext').origins(pluginId, userId) : []; }
+/** Connections whose ticket is gone: nothing else would end them any more → how many were closed. */
+function endOrphans(reason) {
+  let n = 0;
+  for (const [id, l] of [...live]) if (!tickets.has(l.ref)) { closeLive(id, reason); n++; }
+  return n + require('./screen').endOrphans((ref) => tickets.has(ref), reason);
+}
+
+/** The refs of the tickets `filter(ticket)` picks. */
+function refsWhere(filter) { return [...tickets.values()].filter((t) => picks(filter, t)).map((t) => t.ref); }
+
+/**
+ * Who asks for a ticket: the logins and app tokens of the person's requests in flight (plugins/personContext.js; or the
+ * login `sid`), and where the access marks stood when they began.
+ */
+function askedBy(pluginId, userId, { sid = null, since = null } = {}) {
+  const ctx = require('../plugins/personContext');
+  const origins = sid ? [require('../userSessions').originOf(sid)] : (pluginId ? ctx.origins(pluginId, userId) : []);
+  return { userId, origins, since: since !== null ? since : (pluginId ? ctx.startedAt(pluginId, userId) : marks.now()) };
+}
+
+/** No ticket when the access was withdrawn after they asked: what allowed it may be gone (a role, the login). */
+function stillAsked(a) {
+  if (marks.since(a.since, ['user:' + a.userId, ...a.origins])) throw new SessionError('not_allowed', 'the access of this person changed meanwhile — ask again');
+}
+
+/** A login was renewed by the same person: its tickets go with it. */
+function moveOrigin(from, to, userId) {
+  for (const t of tickets.values()) {
+    if (t.userId !== userId) continue;
+    if (t.claimedBy === from) t.claimedBy = to;
+    t.origins = t.origins.map((o) => (o === from ? to : o));
+  }
+}
 
 /** Where a ticket belongs: who opened it, before that where it was asked for ([]: not known). */
 function belongsTo(t) { return t.claimedBy ? [t.claimedBy] : t.origins; }
@@ -379,6 +421,9 @@ function createScreen(plugin, a) {
   const viewer = userOf(o.viewer);
   const s = o.sender && typeof o.sender === 'object' ? o.sender : {};
   const owner = userOf(s.user);
+  const asked = askedBy(plugin.id, viewer.id);
+  stillAsked(asked);
+  stillAsked(askedBy(plugin.id, owner.id));
   const D = require('../plugins/devices');
   const deviceId = D.idOf(s.device);
   if (deviceId === null) throw new SessionError('invalid', 'sender.device: an app device id');
@@ -402,7 +447,7 @@ function createScreen(plugin, a) {
   tickets.set(ref, {
     kind: 'session', ref, senderRef, pluginId: plugin.id, userId: viewer.id, sender: { userId: owner.id, deviceId },
     target: { id: tid, name: tname }, protocol: 'screen', engine: 'screen', mode, record: false, tmux: null, credential: null, options: {},
-    origins: originsOf(plugin.id, viewer.id),
+    origins: asked.origins,
     createdAt: now, openBy: now + ttlS * 1000, claimedBy: null, claimedAt: null, senderClaimedAt: null, expiresAt: now + screenMaxMs(), tokens: 0,
   });
   senderRefs.set(senderRef, ref);
@@ -475,13 +520,15 @@ function screenAborted(t, reason) {
  */
 function createPlayback(plugin, { user, recording }) {
   const u = userOf(user);
+  const asked = askedBy(plugin.id, u.id);
+  stillAsked(asked);
   sweep();
   if (tickets.size >= TICKETS_MAX) throw new SessionError('limit', 'too_many_tickets');
   const ref = crypto.randomBytes(32).toString('base64url');
   const now = Date.now();
   tickets.set(ref, {
     kind: 'play', ref, pluginId: plugin.id, userId: u.id, recording: { id: recording.id, format: recording.format, protocol: recording.protocol, targetId: recording.targetId },
-    origins: originsOf(plugin.id, u.id),
+    origins: asked.origins,
     createdAt: now, openBy: now + PLAY_TTL_S * 1000, claimedBy: null, claimedAt: null, expiresAt: null,
   });
   return { ref, url: '/remote/session/' + ref, expiresAt: new Date(now + PLAY_TTL_S * 1000).toISOString(), format: recording.format };
@@ -818,10 +865,11 @@ function endFor(plugin, a) {
   return r;
 }
 
+/** Close first, write then: an error of the database (a full disk) never leaves a connection open. */
 function closeLive(id, reason) {
   const l = live.get(id);
-  end(id, reason);
-  if (l) { try { l.close(reason); } catch { /* gone */ } }
+  if (l) { try { l.close(reason); } catch (e) { logger.warn({ err: e.message }, 'remote session: not closed cleanly'); } }
+  try { end(id, reason); } catch (e) { logger.warn({ err: e.message, sessionId: id }, 'remote session: end not recorded'); }
 }
 
 /** gc.remote.sessions({ active?, targetId?, limit? }) → [{ id, targetId, targetName, userId, protocol, mode, status, startedAt, endedAt, durationSeconds, endReason }] */
@@ -866,6 +914,6 @@ function _resetForTest() {
 function _ticketForTest(ref) { return process.env.NODE_ENV === 'test' ? tickets.get(ref) || null : null; }
 
 module.exports = {
-  SessionError, create, createCore, endCore, endCoreKey, endWhere, refsWhere, linksOf, belongsTo, stillAllowed, CORE_KEY_REF, isCore, CORE_OWNERS, createScreen, claimSender, dropScreenTicket, screenAborted, screenMode, admitScreen, createPlayback, claim, claimApp, playbackOf, mint, admitTunnel, admitTerm, pluginOfTicket, opened, started, heartbeat, end, endFor, endAllFor, list,
+  SessionError, create, createCore, endCore, endCoreKey, endWhere, refsWhere, linksOf, belongsTo, moveOrigin, endOrphans, stillAllowed, CORE_KEY_REF, isCore, CORE_OWNERS, createScreen, claimSender, dropScreenTicket, screenAborted, screenMode, admitScreen, createPlayback, claim, claimApp, playbackOf, mint, admitTunnel, admitTerm, pluginOfTicket, opened, started, heartbeat, end, endFor, endAllFor, list,
   activeCount, closeLeftovers, PROTOCOLS, MODES, ENGINES, WS_PATH, REF_RE, OPTION_RULES, _resetForTest, _ticketForTest, _hookMs: null,
 };

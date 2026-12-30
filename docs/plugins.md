@@ -3442,7 +3442,8 @@ session never opens the old path and the other way round. Limits (`config.guac`)
 (`GC_GUAC_HEARTBEAT_MS` × `GC_GUAC_HEARTBEAT_MISSES`). A ticket lives until `gc.remote.end`,
 until its plugin is stopped (a crash restart keeps it), until the access behind it is withdrawn
 (the person disabled, deleted or given another role, their logins ended by somebody else, the app token
-revoked, a VPN device in it disabled or deleted — the core ends the session itself, `access_revoked` /
+revoked, a VPN device in it disabled or deleted — the core ends the session itself, and `session` / `screen`
+answer `ERR_REMOTE_NOT_ALLOWED` when that happened while they ran, `access_revoked` /
 `device_blocked`, or `signed_out` when the person signs out in the browser that opened it; [feature-remote-access.md](feature-remote-access.md#access-withdrawn)) or 8 h after it was
 opened (no reconnect after that; an open connection stays); tickets are
 in memory only — a restart ends them (open rows end as `server_restart`). Activity log:
