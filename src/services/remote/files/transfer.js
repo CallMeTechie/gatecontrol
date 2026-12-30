@@ -179,11 +179,19 @@ class Upload {
     const there = await is(this.target);
     // its part is gone although nobody removed it: it has the name, only the answer was lost
     const mine = there && (this.placed || (!this.done && !(await is(this.part))));
-    if (mine || !(await trash.has(bin, id))) { this.old = null; return null; }
+    if (mine) { this.old = null; return null; }
+    if (!(await trash.has(bin, id))) {
+      // it was on its way back when the connection broke, and got there
+      const back = there && this.old.moving ? this.target : null;
+      this.old = null;
+      return back ? { back } : null;
+    }
     if (there) return { kept: true };
-    const back = await trash.restore(bin, id);
-    this.old = null;
-    return { back };
+    try {
+      const back = await trash.restore(bin, id, { onMove: () => { this.old = { ...this.old, moving: true }; } });
+      this.old = null;
+      return { back };
+    } catch (e) { if (!sftp.closed) this.old = { ...this.old, moving: false }; throw e; }
   }
 }
 

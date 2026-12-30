@@ -73,8 +73,8 @@ describe('the file area behind the page', { skip: real.skip }, () => {
     app.put('/x/upload/:id', h.part);
     app.get('/x/download/:key', h.download);
   });
-  beforeEach(() => {
-    if (w) w.close();
+  beforeEach(async () => {
+    if (w) { w.close(); await w.ending; } // what it still says belongs to the test before
     for (const f of fs.readdirSync(home)) fs.rmSync(p(f), { recursive: true, force: true });
     log = [];
     conns = 0;
@@ -220,6 +220,44 @@ describe('the file area behind the page', { skip: real.skip }, () => {
       await act({ op: 'upload_cancel', upload: u.upload });
       assert.deepEqual(left(), []);
     });
+    it('it could not be removed at once: gone when the area ends, not after a day', async () => {
+      const u = await act({ op: 'upload', dir: id(home), name: 'x', size: 6 });
+      const { unlink } = w.sftp;
+      w.sftp.unlink = () => Promise.reject(new SftpError('failure'));
+      await supertest(app).post('/x/do').send({ op: 'upload_cancel', upload: u.upload });
+      assert.equal(left().length, 1);
+      w.sftp.unlink = unlink;
+      w.close('normal');
+      await w.ending;
+      assert.deepEqual(left(), []);
+    });
+    it('the page was closed before the cancelling arrived: nobody goes on with it, its part goes as well', async () => {
+      for (const [reason, stays] of [['normal', 0], ['logout', 1]]) {
+        w = area();
+        const u = await act({ op: 'upload', dir: id(home), name: 'x', size: 6 });
+        await put(u, 0, Buffer.from('abc')).expect(200);
+        const { sftp } = w;
+        w.close(reason);
+        if (stays) assert.ok(sftp.closed, 'withdrawn: at once, the part goes after a day');
+        await w.ending;
+        assert.equal(left().length, stays, reason);
+      }
+    });
+    it('the access ends while it is being removed: it still goes', async () => {
+      const u = await act({ op: 'upload', dir: id(home), name: 'x', size: 6 });
+      const { unlink } = w.sftp;
+      let go;
+      let began;
+      const at = new Promise((r) => { began = r; });
+      w.sftp.unlink = async (...a) => { began(); await new Promise((r) => { go = r; }); return unlink.apply(w.sftp, a); };
+      const done = supertest(app).post('/x/do').send({ op: 'upload_cancel', upload: u.upload }).then((r) => r.status);
+      await at;
+      w.close('logout');
+      go();
+      await done;
+      await w.ending;
+      assert.deepEqual(left(), []);
+    });
     it('that it could not be removed is said', async () => {
       const u = await act({ op: 'upload', dir: id(home), name: 'x', size: 6 });
       const { unlink } = w.sftp;
@@ -344,6 +382,50 @@ describe('the file area behind the page', { skip: real.skip }, () => {
       assert.ok(await soon(() => fs.existsSync(p('z.conf'))));
       assert.equal(fs.readFileSync(p('z.conf'), 'utf8'), 'alt');
     });
+    // the last steps on the way back: the name is looked at, the file moves, it is looked at, its info file goes
+    for (const end of ['the access ends', 'the connection breaks']) {
+      for (const [step, how] of [['free', 'after'], ['rename', 'before'], ['rename', 'after'], ['look', 'after'], ['info', 'before'], ['info', 'after']]) {
+        it(`… it is on its way back and ${end}, ${how} „${step}“: the file is there or in the bin, and the log says nothing false`, async () => {
+          const b = await broken();
+          await act({ op: 'list', dir: id(home) });
+          const area1 = w;
+          const mine = log;
+          const s = w.sftp;
+          let there;
+          const reached = new Promise((r) => { there = r; });
+          const stop = () => { there(); if (end === 'the access ends') area1.close('logout'); else s.close('closed'); };
+          let looked = 0;
+          let moved = false;
+          for (const k of ['lstat', 'rename', 'unlink']) {
+            const f = s[k];
+            s[k] = async (...a) => {
+              const at = String(a[0]);
+              let now = null;
+              if (k === 'lstat' && at === p('z.conf')) { looked++; now = moved ? 'look' : looked === 2 ? 'free' : null; }
+              if (k === 'rename' && at.includes('/Trash/files/')) now = 'rename';
+              if (k === 'unlink' && at.endsWith('.trashinfo')) now = 'info';
+              if (now === step && how === 'before') stop();
+              try { return await f.apply(s, a); } finally { if (now === 'rename') moved = true; if (now === step && how === 'after') stop(); }
+            };
+          }
+          w.uploads.get(b.u.upload).used -= 31 * 60000;
+          w._leftUploads();
+          await reached;
+          if (end === 'the connection breaks') {
+            // the next connection goes on with it, when it is not back yet
+            await act({ op: 'list', dir: id(home) });
+            assert.ok(await soon(() => fs.existsSync(p('z.conf'))));
+            await new Promise((r) => { setTimeout(r, 30); });
+          }
+          w.close('logout');
+          await w.ending;
+          const said = mine.filter(([a]) => a === 'replace_broken').map(([, d]) => d);
+          for (const d of said) assert.ok(d.unclear || fs.existsSync(d.in_bin), JSON.stringify(d));
+          assert.equal(fs.readFileSync(p('z.conf'), 'utf8'), 'alt', 'back in every case');
+          assert.equal(said.length, 0);
+        });
+      }
+    }
     it('… somebody else made a new one meanwhile: it stays, the log says where the old one lies', async () => {
       const b = await broken();
       fs.writeFileSync(p('z.conf'), 'anders');

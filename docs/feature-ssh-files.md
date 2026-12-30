@@ -211,6 +211,8 @@ endgültig gelöscht werden soll.
   Ein laufender Upload gilt nie als Rest, auch wenn die Uhr des Geräts falsch geht.
 - Abbrechen beendet das laufende Stück, wartet auf das, was gerade geschrieben wird, und entfernt dann die Teil-Datei. Geht das nicht, sagt die
   Antwort es. Ein Upload, der gerade fertiggestellt wird, lässt sich nicht mehr abbrechen (`busy`).
+  Kommt die Anfrage nicht an (kein Empfang), schickt die Seite sie einige Minuten lang erneut. Ließ sich die Teil-Datei nicht entfernen oder
+  wurde die Seite geschlossen, räumt der Server sie beim Schließen des Bereichs weg. Nur nach einem Entzug oder Abriss bleibt sie höchstens einen Tag.
 - **Ersetzen bleibt ganz oder gar nicht.** Zwischen „alte Datei in den Papierkorb“ und „neue bekommt ihren Namen“ gibt es die Datei kurz
   nicht. Endet der Bereich oder root genau dann („Beenden“, Neuladen, Entzug, Abmeldung, Leerlauf), beginnt nichts Neues mehr, dieser
   Schritt läuft aber noch höchstens 3 Sekunden (`limits.grace`) zu Ende. Danach schließt die Verbindung in jedem Fall. Schleifen
@@ -221,6 +223,7 @@ endgültig gelöscht werden soll.
   (wo die alte Datei liegt). Hat inzwischen jemand anderes eine neue Datei angelegt, bleibt diese, und
   die Zeile nennt ebenfalls den Ort. Wer hier selbst eine neue Datei an diese Stelle bringt, sie löscht oder umbenennt, bekommt die alte
   nicht mehr zurückgelegt. Jede Zeile kommt einmal, und nur wenn die alte Datei wirklich im Papierkorb liegt.
+  Bricht die Verbindung genau beim Verschieben ab, trägt die Zeile `unclear`. Endet der Bereich beim Zurücklegen, wartet er darauf.
 - Als root liegt die Teil-Datei im geschlossenen Papierkorb. Neben dem Ziel könnte jemand beim Neuverbinden einen Link an ihre
   Stelle setzen, und root schriebe in eine fremde Datei. Gibt es dort keinen Papierkorb, liegt sie neben dem Ziel und der Upload
   beginnt nach einem Abbruch von vorn.

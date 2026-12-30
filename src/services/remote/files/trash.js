@@ -237,14 +237,19 @@ class Trash {
     return { items, more: l.more };
   }
 
-  /** Back to where it was → the path. The place is taken: "exists", its folder is gone: "not_found", now a link: "moved". */
-  async restore(bin, id) {
+  /**
+   * Back to where it was → the path. The place is taken: "exists", its folder is gone: "not_found", now a link: "moved".
+   * onMove: told just before it moves; from then on a break leaves it open where it lies.
+   */
+  async restore(bin, id, { onMove = () => {} } = {}) {
     const { nm, path } = await this._entry(bin, id);
     if (!path) throw new SftpError('invalid');
     const { dir } = paths.split(path);
     if (!(await this.sftp.realpath(dir)).raw.equals(dir)) throw new SftpError('moved');
+    onMove();
     await move(this.sftp, paths.join(paths.join(bin, 'files'), nm), path);
-    await this.sftp.unlink(this._infoPath(bin, nm));
+    // it is back, whatever becomes of its info file (without a file it is in no list)
+    await this.sftp.unlink(this._infoPath(bin, nm)).catch(() => {});
     return path;
   }
 

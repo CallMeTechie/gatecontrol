@@ -45,7 +45,7 @@ const ACTIONS = Object.freeze({
 function record(t, action, d) {
   try {
     const u = require('../../../db/connection').getDb().prepare('SELECT username FROM users WHERE id = ?').get(t.userId);
-    const what = `${ACTIONS[action] || action}${d.path ? ` "${d.path}"` : ''}${d.to ? ` → "${d.to}"` : ''}${d.as === 'root' ? ' as root' : ''}${d.in_bin ? ` — the old file lies in the bin: "${d.in_bin}"` : ''}${d.broken ? ' (broken off)' : ''}${d.unclear ? ` (outcome unknown: ${d.code})` : d.code ? ` (failed: ${d.code})` : ''}`;
+    const what = `${ACTIONS[action] || action}${d.path ? ` "${d.path}"` : ''}${d.to ? ` → "${d.to}"` : ''}${d.as === 'root' ? ' as root' : ''}${d.in_bin ? ` — the old file ${d.unclear ? 'may lie' : 'lies'} in the bin: "${d.in_bin}"` : ''}${d.broken ? ' (broken off)' : ''}${d.unclear ? ` (outcome unknown: ${d.code})` : d.code ? ` (failed: ${d.code})` : ''}`;
     require('../../activity').log('remote_file_' + action, `Files on "${t.target.name || t.target.id}": ${u ? u.username : '#' + t.userId} ${what}`, {
       source: 'plugin', severity: action === 'sudo_refused' || action === 'replace_broken' ? 'warning' : 'info', ipAddress: t.clientIp || null, logOnly: true,
       details: { plugin: t.pluginId, userId: t.userId, targetId: t.target.id, targetName: t.target.name || null, action, ...d },

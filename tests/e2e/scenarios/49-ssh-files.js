@@ -159,6 +159,24 @@ module.exports = (ctx) => {
           await p.unroute('**/upload/*');
           await p.unroute('**/do');
         }
+        {
+          // the request to cancel is lost twice (a phone without reception): it is sent again
+          let lost = 0;
+          let release;
+          const held = new Promise((r) => { release = r; });
+          let on;
+          const there = new Promise((r) => { on = r; });
+          await p.route('**/do', async (r) => { if (r.request().postDataJSON().op === 'upload_cancel' && lost < 2) { lost++; await r.abort('connectionreset'); } else await r.fallback(); });
+          await p.route('**/upload/*', async (r) => { on(); await held; await r.continue().catch(() => {}); });
+          await input.setInputFiles([{ name: 'abbruch', mimeType: 'text/plain', buffer: Buffer.from('x') }]);
+          await there;
+          const said = p.waitForResponse((r) => r.url().endsWith('/do') && r.request().postDataJSON().op === 'upload_cancel', { timeout: 15000 }).then(() => true, () => false);
+          await p.getByRole('button', { name: 'abbruch abbrechen' }).click();
+          release();
+          step('files: cancelled without reception: the part goes as soon as it is back', await said && lost === 2 && !partsLeft().length, JSON.stringify([lost, partsLeft()]));
+          await p.unroute('**/upload/*');
+          await p.unroute('**/do');
+        }
 
         // the bin
         await row(p, 'logo.png').locator('input').check();

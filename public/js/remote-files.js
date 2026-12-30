@@ -690,6 +690,13 @@
       }
       return next(0);
     }
+    /** Its part goes from the device. No reception just now: again, a few minutes long; then the server does it. */
+    function takeAway(j, u, tries) {
+      if (S.over) return;
+      actOf(j, 'upload_cancel', { upload: u.upload }).catch(function (e) {
+        if (K.again(e.code) && tries < 12) wait(K.backoff(tries) || 30000).then(function () { takeAway(j, u, tries + 1); });
+      });
+    }
     function one(j) {
       j.state = 'run';
       drawUps();
@@ -700,7 +707,7 @@
           if (!u) { j.state = 'stopped'; return null; }
           // from here on there is a part on the device: whatever happens now, also „stopped“ meanwhile, it is taken away
           return Promise.resolve().then(function () { return send(j, u); }).then(function () { check(j); return actOf(j, 'upload_finish', { upload: u.upload }); }).catch(function (e) {
-            if (!S.over) actOf(j, 'upload_cancel', { upload: u.upload }).catch(function () { /* removed after a day */ });
+            takeAway(j, u, 0);
             throw e;
           });
         });
