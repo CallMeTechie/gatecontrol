@@ -446,6 +446,22 @@ module.exports = (ctx) => {
         await page.click('.sidebar a[href="/approvals"]');
         await page.click('#apv-t-done');
         step('plans: the assistant is off → „Freigaben“ stays in the menu and works', offNav && await visible(page, '.apv-more') && !(await page.isVisible('#as-open')));
+        // a finger is quicker than the first answer: the view chosen stays, also when the page has loaded
+        let release = () => {};
+        const held = new Promise((ok) => { release = ok; });
+        const state = /\/api\/v1\/assistant(?:\?|$)/;
+        await page.route(state, async (route) => { await held; await route.continue(); });
+        await go(page, '/approvals');
+        await page.click('#apv-t-done');
+        const early = await visible(page, '.apv-more');
+        const loaded = page.waitForResponse((r) => state.test(r.url()));
+        release();
+        await loaded;
+        await page.unroute(state);
+        // long enough for the open view to come and take the place, as it did
+        await page.waitForTimeout(1000);
+        step('plans: a view chosen before the page has loaded stays', early && (await page.getAttribute('#apv-t-done', 'aria-pressed')) === 'true' && (await count(page, '.apv-more')) > 0,
+          JSON.stringify({ early, pressed: await page.evaluate(() => [...document.querySelectorAll('#apv-tabs [aria-pressed="true"]')].map((n) => n.id)) }));
         await mock({ set: { settings: { enabled: true } } });
 
         // ── English, session ended ──
