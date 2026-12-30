@@ -130,13 +130,20 @@ const unavailable = (userId) => { const m = reauth.methodsFor(userId); return ne
 async function begin(who, purpose) {
   const r = await reauth.begin(who.userId, purpose, { factor: true });
   if (r.methods.none) throw unavailable(who.userId);
+  // no factor would do: said before anybody takes out a key
+  const from = reauth.factorTimes(who.userId).map((t) => accesses.tooNew(who.userId, t));
+  if (from.length && !from.includes(null)) throw new McpError('factor_new', { from: iso(Math.min(...from)) });
   return r;
 }
 /** → the method. body: { passkey } | { code } */
 async function confirmed(who, purpose, body) {
   if (!body || typeof body !== 'object') throw new McpError('confirm_required');
   const r = await reauth.finish(who.confirmId, who.userId, purpose, body, { sid: who.sid });
-  if (r.method === 'passkey' || r.method === 'totp') return r.method;
+  if (r.method === 'passkey' || r.method === 'totp') {
+    const from = accesses.tooNew(who.userId, r.factorSince);
+    if (from !== null) throw new McpError('factor_new', { from: iso(from) });
+    return r.method;
+  }
   if (r.reason === 'no_method' || r.reason === 'held') throw unavailable(who.userId);
   throw new McpError(CONFIRM[r.code] || 'confirm_failed', r.reason ? { reason: r.reason } : {});
 }
@@ -234,6 +241,7 @@ function switchOff() {
     store.setAccess(a.id, { enabled: false, areas: accesses.areasOf(a) });
     cancel(why, a.id);
     notices.log('mcp_access_changed', `Access for Claude Code switched off: ${why === 'moved' ? 'its computer has another address or person' : 'the sign-in of its person changed'}`, { accessId: a.id, userId: a.owner_user_id, enabled: false, reason: why }, { source: 'system', severity: 'warning' });
+    notices.access(a, false);
   }
 }
 

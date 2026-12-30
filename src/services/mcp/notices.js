@@ -15,6 +15,11 @@ function tell(type, r, ttlS = null) {
   try { return require('../notify/hub').emitMcp(type, { userId: r.owner_user_id, requestId: r.id, ttlS }); } catch (e) { logger.warn({ err: e.message, type }, 'mcp: person not told'); return null; }
 }
 
+/** An access was switched on or loosened, or went off by itself. Never waits behind a request. */
+function access(a, on) {
+  try { return require('../notify/hub').emitMcp(on ? 'mcp_access_on' : 'mcp_access_off', { userId: a.owner_user_id, accessId: a.id }); } catch (e) { logger.warn({ err: e.message }, 'mcp: person not told'); return null; }
+}
+
 /** Whatever goes wrong here never touches the request. */
 function log(type, message, details, { source = 'admin', severity = 'info', ip = null } = {}) {
   try { activity.log(type, message, { source, severity, ipAddress: ip, details }); } catch (e) { logger.warn({ err: e.message, type }, 'mcp: activity not logged'); }
@@ -61,4 +66,4 @@ function requestOfNotice(notificationId) {
   return require('./store').isRequestId(id) ? id : null;
 }
 
-module.exports = { REJECT, keyOf, log, waiting, ended, withdraw, isWaiting, requestOfNotice };
+module.exports = { REJECT, keyOf, log, access, waiting, ended, withdraw, isWaiting, requestOfNotice };

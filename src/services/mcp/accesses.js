@@ -26,21 +26,42 @@ function admin(userId) {
   const u = getDb().prepare("SELECT id, username, display_name FROM users WHERE id = ? AND enabled = 1 AND role = 'admin'").get(userId);
   return u ? { id: u.id, username: u.username, name: u.display_name || u.username } : null;
 }
-const peer = (id) => (Number.isSafeInteger(id) ? getDb().prepare('SELECT id, name, enabled, user_id, allowed_ips FROM peers WHERE id = ?').get(id) || null : null);
+const peer = (id) => (Number.isSafeInteger(id) ? getDb().prepare('SELECT id, name, enabled, user_id, allowed_ips, public_key FROM peers WHERE id = ?').get(id) || null : null);
 /** The addresses of a computer in the VPN. */
 const addresses = (p) => String((p && p.allowed_ips) || '').split(',').map((a) => a.trim().split('/')[0]).filter(Boolean);
 const hasDevice = (peerId) => !!getDb().prepare("SELECT 1 FROM api_tokens WHERE peer_id = ? AND COALESCE(device_role, 'personal') <> 'household' LIMIT 1").get(peerId);
 
 /**
- * What an access stands on: how its person signs in, and where its computer is. Kept as a sum when the person
+ * What an access stands on: how its person signs in, and which computer it is (address, person, key, device tokens),
+ * with a count of changes that never goes back (mcp_marks, triggers). Kept as a sum when the person
  * confirms and compared at every call, so no place that changes one of these has to think of the access.
  */
+const rev = (kind, ref) => (getDb().prepare('SELECT rev FROM mcp_marks WHERE kind = ? AND ref = ?').get(kind, ref) || { rev: 0 }).rev;
 function personBasis(userId) {
   const u = getDb().prepare('SELECT role, email, password_hash, totp_enabled, totp_confirmed_at, totp_secret_enc FROM users WHERE id = ?').get(userId);
   const keys = getDb().prepare('SELECT id, created_at FROM admin_passkeys WHERE user_id = ? ORDER BY id').all(userId);
-  return u ? store.sha(store.canonical(['person', userId, u, keys])) : '';
+  return u ? store.sha(store.canonical(['person', userId, u, keys, rev('user', userId)])) : '';
 }
-const computerBasis = (p) => (p ? store.sha(store.canonical(['computer', p.id, p.user_id, addresses(p)])) : '');
+function computerBasis(p) {
+  if (!p) return '';
+  const devices = getDb().prepare('SELECT id, user_id, device_role FROM api_tokens WHERE peer_id = ? ORDER BY id').all(p.id);
+  return store.sha(store.canonical(['computer', p.id, p.user_id, addresses(p), p.public_key, devices, rev('peer', p.id)]));
+}
+
+/**
+ * Whoever has the password and an open session can set up a factor of their own and wait until it counts (24 hours,
+ * services/reauth.js). For the access that is not enough: a factor decides here once it is a week old, or when it is the
+ * oldest there is and none went in that week (a person who has just begun). The person hears of a new factor at once
+ * (services/loginFactors.js). → null, or from when on (ms)
+ */
+const FACTOR_AGE_MS = 7 * 86400000;
+function tooNew(userId, since, now = Date.now()) {
+  const from = since + FACTOR_AGE_MS;
+  if (now >= from) return null;
+  const lost = (getDb().prepare("SELECT factor_lost_at FROM mcp_marks WHERE kind = 'user' AND ref = ?").get(userId) || {}).factor_lost_at;
+  const first = require('../reauth').factorTimes(userId)[0];
+  return first === since && !(lost && now - lost < FACTOR_AGE_MS) ? null : from;
+}
 
 /** Why a computer cannot be managed by this person, null when it can. */
 function peerProblem(p, ownerId) {
@@ -119,4 +140,4 @@ function view(a, userId) {
   };
 }
 
-module.exports = { stopped, setStopped, licensed, admin, peer, problemOf, areasOf, sameComputer, plan, purposeOf, save, view };
+module.exports = { stopped, setStopped, licensed, admin, peer, problemOf, tooNew, areasOf, sameComputer, plan, purposeOf, save, view };
