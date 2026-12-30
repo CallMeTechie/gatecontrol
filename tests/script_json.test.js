@@ -35,18 +35,11 @@ describe('values in <script> blocks', () => {
       assert.equal(block(html, 'rf-i18n').title, 'remote.files.title');
     }
   });
-  it('`dump | safe` is only used for texts of GateControl and fixed values', () => {
-    // names a template may dump: keys of the texts, the language (a fixed list), the number and the role of the person
-    const fine = new Set(['k', 'language', 'user', 'user.id', 'user.role', 'profileUserId', 'if', 'else']);
+  it('no template dumps past the filter, and none builds markup in an expression', () => {
     const bad = [];
     for (const f of files) {
       const s = fs.readFileSync(path.join(DIR, f), 'utf8');
-      for (const m of s.matchAll(/\{\{((?:(?!\{\{)[\s\S])*?)\|\s*dump\s*\|\s*safe\s*\}\}/g)) {
-        const rest = m[1].replace(/\bt\((?:'[^']*'|k)\)/g, '').replace(/'[^']*'/g, '').replace(/[\w.]+\s*:/g, '');
-        for (const w of rest.match(/[A-Za-z_][\w.]*/g) || []) if (!fine.has(w)) bad.push(`${f}: ${w}`);
-      }
-      // every dump in a script is one the line above looked at
-      assert.equal((s.match(/\|\s*dump/g) || []).length, (s.match(/\|\s*dump\s*\|\s*safe\s*\}\}/g) || []).length, f);
+      for (const m of s.matchAll(/\|\s*dump\b[^}]*|\{\{[^}]*'[^'}]*<[^'}]*'[^}]*\|\s*safe[^}]*\}\}/g)) bad.push(`${f}: ${m[0].slice(0, 80)}`);
     }
     assert.deepEqual(bad, []);
   });

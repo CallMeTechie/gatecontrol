@@ -41,4 +41,4 @@
   'settings.tls.server_ipv6_hint', 'settings.tls.records_show', 'settings.tls.records_hide',
   'caa.none', 'caa.none_hint', 'caa.allows', 'caa.copy', 'caa.copy_hint', 'caa.copied', 'caa.copy_failed', 'alias.of'
 ] -%}
-<script type="application/json" id="tls-i18n" nonce="{{ cspNonce }}">{ {% for k in tlsI18nKeys %}{{ k | dump | safe }}: {{ t(k) | dump | safe }}{% if not loop.last %}, {% endif %}{% endfor %} }</script>
+<script type="application/json" id="tls-i18n" nonce="{{ cspNonce }}">{ {% for k in tlsI18nKeys %}{{ k | json }}: {{ t(k) | json }}{% if not loop.last %}, {% endif %}{% endfor %} }</script>

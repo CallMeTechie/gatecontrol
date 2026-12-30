@@ -222,7 +222,7 @@
   'route_auth.auth_basic', 'route_auth.auth_none', 'route_auth.auth_route', 'route_auth.method_email_password',
   'users.no_users', 'waf.title', 'common.copy', 'common.error', 'zones.dirty_one', 'zones.discard_msg_one'
 ] -%}
-<script type="application/json" id="zones-i18n" nonce="{{ cspNonce }}">{ {% for k in zonesI18nKeys %}{{ k | dump | safe }}: {{ t(k) | dump | safe }}{% if not loop.last %}, {% endif %}{% endfor %} }</script>
+<script type="application/json" id="zones-i18n" nonce="{{ cspNonce }}">{ {% for k in zonesI18nKeys %}{{ k | json }}: {{ t(k) | json }}{% if not loop.last %}, {% endif %}{% endfor %} }</script>
 {# TLS guard strings (tls-ui.js) #}
 {% include "partials/tls-i18n.njk" %}
 {# "Wer darf zugreifen?" strings (access-picker.js) #}

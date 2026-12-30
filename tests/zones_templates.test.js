@@ -17,6 +17,8 @@ const THEMES = ['aurora']; // Aurora is the only theme (docs/feature-aurora-only
 const PREFIXES = ['zones.', 'host.', 'entry.', 'template.'];
 
 const env = new nunjucks.Environment(new nunjucks.FileSystemLoader(path.join(ROOT, 'templates')), { autoescape: true });
+
+require('../src/utils/scriptJson').addTo(env);
 // Same custom filters as src/app.js registers.
 env.addFilter('bytes', (v) => String(v || 0) + ' B');
 env.addFilter('reltime', () => '—');
