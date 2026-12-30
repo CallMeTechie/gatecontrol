@@ -18,7 +18,8 @@ const code = (c) => (e) => e.code === c;
 
 // what sudo does: -p <prompt> on stderr, a line from stdin, 'try again' and the prompt once more when wrong
 const SUDO = `#!/bin/sh
-while [ "$1" != "--" ]; do [ "$1" = "-p" ] && { P=$2; shift; }; shift; done; shift
+while [ "$1" != "--" ]; do [ "$1" = "-p" ] && { P=$2; shift; }; [ "$1" = "-n" ] && N=1; shift; done; shift
+[ -n "$N" ] && [ "$MODE" != free ] && [ "$MODE" != tty ] && [ "$MODE" != hang ] && { echo "sudo: a password is required" >&2; exit 1; }
 case $MODE in
   free) exec "$@";;
   none) printf '%s' "$P" >&2; read -r x; echo "x is not in the sudoers file." >&2; exit 1;;
@@ -83,6 +84,17 @@ describe('the file channel', { skip: real.skip }, () => {
   it('sudo that asks nothing: the password never enters the stream', async () => {
     const d = await sudo('free');
     const r = await open.openRoot(await d.connect(), { password: PW });
+    assert.equal(r.asked, false);
+    assert.equal((await r.sftp.stat('/')).type, 'dir');
+    r.sftp.close();
+  });
+
+  it('without a password: sudo is not made to ask, that would count as a failed login', async () => {
+    const d = await sudo('ask');
+    await assert.rejects(open.openRoot(await d.connect()), code('password_needed'));
+    assert.match(d.log.execs[0], /^LC_ALL=C sudo -k -n -- /);
+    const f = await sudo('free');
+    const r = await open.openRoot(await f.connect());
     assert.equal(r.asked, false);
     assert.equal((await r.sftp.stat('/')).type, 'dir');
     r.sftp.close();

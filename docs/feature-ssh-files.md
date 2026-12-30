@@ -105,13 +105,15 @@ Leitung schützt SSH.
 `openPlain(client)` nimmt das Subsystem. Stört eine Begrüßung in einer Startdatei des Kontos, wird es einmal über einen
 Befehl mit Marke wiederholt. Ist SFTP am Gerät abgeschaltet (`no_sftp`), bleibt es dabei: kein anderer Weg hinein.
 
-`openRoot(client, { password })` startet `sudo -k -S -p <Marke> -- /bin/sh -c '…'`:
+`openRoot(client, { password })` startet `sudo -k -S -p <Marke> -- /bin/sh -c '…'`, ohne Passwort `sudo -k -n -- …`:
 
 - Der Befehl ist fester Text plus eine Zufallsmarke. Nichts von einer Person oder einem Gerät steht darin.
 - Das Passwort geht erst über den Kanal, wenn sudo mit genau dieser Marke fragt. Fragt sudo nicht, wird es nie gesendet
   und kann nicht im SFTP-Strom landen.
 - Eine zweite Frage beendet den Versuch. Mit „try again“ davor war das Passwort falsch, sonst will sudo etwas Weiteres
   (zusätzlicher Code, nicht unterstützt).
+- Ohne Passwort fragt sudo gar nicht erst (`-n`). Eine Frage, die abgebrochen wird, startet auf dem Gerät eine Anmeldung und
+  kann dort als Fehlversuch zählen.
 - `-k`: Es wird keine gemerkte sudo-Anmeldung benutzt oder hinterlassen.
 - Den Pfad des `sftp-server` sucht das Skript in einer festen Liste (`SERVER_PATHS`).
 - Der Text von sudo verlässt die Funktion nicht, nach außen geht nur ein Code (Liste im Kopf von `openRoot`).
