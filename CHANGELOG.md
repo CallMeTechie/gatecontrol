@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.370.2] — 2026-12-30
+
+### Fixes
+- Handy einrichten: neuer Code nach spätem Kontakt, App-Zugang beim Rückgängigmachen (#695)
+
+---
+
 ## [1.370.1] — 2026-12-30
 
 ### Fixes

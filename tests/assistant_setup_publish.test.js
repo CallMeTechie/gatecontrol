@@ -419,7 +419,10 @@ describe('what the security review found', () => {
         assert.match(r.steps[0].result.text, /Noch nicht sicher geschlossen/, what);
         assert.ok(auth(d), `${what}: the login is still there`);
         assert.equal(strangerIn(d), false, what);
+        // GateControl still catches up on closing it: the next round starts after that, not in the middle
+        const { id } = route(d);
         back();
+        for (let i = 0; i < 1000 && require('../src/services/routeHold').isClosing(id); i++) await w.sleep(5);
         w.db.prepare('DELETE FROM route_auth').run();
         w.db.prepare('DELETE FROM service_bundles').run();
         w.db.prepare("DELETE FROM routes WHERE domain = 'app.example.com'").run();
