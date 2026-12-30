@@ -37,7 +37,7 @@ const iso = (ms) => (ms ? new Date(ms).toISOString() : null);
 function cleanReason(v) {
   if (v === undefined || v === null || v === '') return null;
   if (typeof v !== 'string' || v.length > 4000) throw new McpError('invalid', { field: 'reason' });
-  const text = v.replace(/\s+/g, ' ').replace(HIDDEN_RE, '').trim();
+  const text = v.toWellFormed().replace(/\s+/g, ' ').replace(HIDDEN_RE, '').trim();
   return text ? [...text].slice(0, REASON_MAX).join('') : null;
 }
 
@@ -128,20 +128,23 @@ const CONFIRM = Object.freeze({ failed: 'confirm_failed', expired: 'confirm_expi
 const unavailable = (userId) => { const m = reauth.methodsFor(userId); return new McpError('confirm_unavailable', { methods: { passkey: m.passkey, totp: m.totp, password: false, none: true, ...(m.waiting ? { waiting: m.waiting } : {}) } }); };
 /** Begin „Bist du es?“ for one purpose: passkey or code, never the password. → { id (for the session only), methods, passkeyOptions? } */
 async function begin(who, purpose) {
-  const r = await reauth.begin(who.userId, purpose, { factor: true });
-  if (r.methods.none) throw unavailable(who.userId);
+  const factors = require('./factors');
+  const r = await reauth.begin(who.userId, purpose, { factor: (kind, since) => factors.counts(who.userId, kind, since) });
+  if (!r.methods.none) return r;
   // no factor would do: said before anybody takes out a key
-  const all = require('./factors').list(who.userId);
-  if (all.length && all.every((f) => f.from !== null)) throw new McpError('factor_new', { from: iso(Math.min(...all.map((f) => f.from))), older: false });
-  return r;
+  if (!reauth.hasFactor(who.userId)) throw unavailable(who.userId);
+  const young = factors.list(who.userId).filter((f) => !f.blocked && f.from !== null);
+  throw young.length ? new McpError('factor_new', { from: iso(Math.min(...young.map((f) => f.from))), older: false }) : new McpError('factor_blocked');
 }
 /** → the method. body: { passkey } | { code } */
 async function confirmed(who, purpose, body) {
   if (!body || typeof body !== 'object') throw new McpError('confirm_required');
   const r = await reauth.finish(who.confirmId, who.userId, purpose, body, { sid: who.sid });
   if (r.method === 'passkey' || r.method === 'totp') {
+    const all = require('./factors').list(who.userId);
+    if (all.some((f) => f.blocked && f.kind === r.method && f.since === r.factorSince)) throw new McpError('factor_blocked');
     const from = accesses.tooNew(who.userId, r.factorSince);
-    if (from !== null) throw new McpError('factor_new', { from: iso(from), older: require('./factors').list(who.userId).some((f) => f.from === null) });
+    if (from !== null) throw new McpError('factor_new', { from: iso(from), older: all.some((f) => f.from === null && !f.blocked) });
     return r.method;
   }
   if (r.reason === 'no_method' || r.reason === 'held') throw unavailable(who.userId);
@@ -199,8 +202,13 @@ async function run(id) {
     const why = accesses.problemOf(access);
     if (why) return end(id, 'canceled', why);
     let now;
+    let asShown;
     const params = store.paramsOf(s);
-    try { now = await prepared(access, { function: s.function, params }, id); } catch (e) {
+    try {
+      now = await prepared(access, { function: s.function, params }, id);
+      // everything the person saw or that decides: a function that forgets a name in `before` still shows it in its texts
+      asShown = now.effect === s.effect && now.target === s.target && store.canonical(now.before) === s.before && store.same(now.params, params) && store.same(now.texts, store.parse(s.texts));
+    } catch (e) {
       if (!(e instanceof McpError)) logger.error({ err: e.message, requestId: id }, 'mcp: step not prepared');
       return end(id, 'changed', e instanceof McpError ? e.code : 'internal');
     }
@@ -209,7 +217,7 @@ async function run(id) {
     if (accesses.problemOf(store.access(r.access_id)) || may === 'refuse') return end(id, 'canceled', 'refused');
     // stricter than it was let through with: nobody agreed to that
     if (may === 'ask' && r.stage === 'alone') return end(id, 'changed', 'stricter');
-    if (now.effect !== s.effect || store.canonical(now.before) !== s.before || !store.same(now.params, params)) return end(id, 'changed', 'changed');
+    if (!asShown) return end(id, 'changed', 'changed');
     if (!store.moveStep(id, s.n, 'waiting', 'running')) return end(id, 'needs_attention', 'state');
     try {
       const result = await actor.run({ kind: 'claude', accessId: r.access_id, requestId: id, step: s.n, approvedBy: r.via === 'portal' ? r.decided_name : null },

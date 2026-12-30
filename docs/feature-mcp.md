@@ -94,7 +94,7 @@ Geprüft wird je Aufruf und vor jedem Schritt. Nach dem Einspielen einer Sicheru
 **Ein Zugang geht von selbst aus**, wenn sich etwas ändert, worauf er beruht. Nur die Person schaltet ihn mit einer Bestätigung wieder ein:
 
 - die Anmeldung der Person (Passwort, 2FA, Passkeys, E-Mail-Adresse, Rolle, ein und aus), **egal durch wen und auf welchem Weg**, auch durch sie selbst;
-- der Rechner: VPN-Adresse, Besitzer, WireGuard-Schlüssel oder Gerätetoken. Neue Schlüssel können heißen, dass ein anderer Rechner an derselben Adresse sitzt.
+- der Rechner: VPN-Adresse, Besitzer, WireGuard-Schlüssel, Gerätetoken oder eine aufgehobene oder ersetzte Gerätebindung (eine erste Bindung zählt nicht, sie macht nur strenger). Neue Schlüssel können heißen, dass ein anderer Rechner an derselben Adresse sitzt.
 
 Der Zugang speichert beim Bestätigen einen Prüfwert über diese Angaben und vergleicht ihn bei jedem Aufruf, vor jedem Schritt, vor jeder Bestätigung und vor dem Vollzugriff. Dazu gehört ein Zähler (`mcp_marks`), den
 Trigger der Datenbank bei jeder Änderung erhöhen und der nie zurückgeht: Auch wer etwas ändert und zurückstellt, schaltet den Zugang aus. Keine Stelle, die eine Anmeldung ändert, muss daran denken.
@@ -102,12 +102,19 @@ Trigger der Datenbank bei jeder Änderung erhöhen und der nie zurückgeht: Auch
 **Welcher Faktor zählt.** Wer Passwort und offene Sitzung hat, kann einen eigenen Passkey anlegen; nach 24 Stunden zählt er in den übrigen Bestätigungen. Für alles unter `/api/v1/mcp` (Zugang anlegen, einschalten, lockern,
 Anfrage bestätigen, Vollzugriff, wieder erlauben) zählt ein Faktor erst, wenn er **7 Tage** alt ist. Jünger genügt nur, wenn er der älteste vorhandene ist und in den letzten 7 Tagen keiner entfernt wurde, also bei jemandem, der gerade erst
 angefangen hat (`accesses.tooNew`, Code `factor_new` mit `from`). Alte Faktoren zu entfernen verkürzt die Frist also nicht.
+Entschieden wird **je Faktor** (`reauth.begin`, Option `factor` als Funktion): Zählt hier kein Passkey, wohl aber die 2FA-App, wird nach dem Code gefragt.
 
-`GET /mcp` nennt unter `factor`: `ready`, `none` und `young` (Art, Name, `from`). Die Oberfläche sagt damit, ab wann ein neuer Faktor hier zählt und dass bis dahin der ältere gilt; der Fehler `factor_new` sagt dasselbe als Satz (`older`).
+`GET /mcp` nennt unter `factor`: `ready`, `method` (`passkey`, `totp` oder null; danach wird gefragt), `none`, `young` (Art, Name, `from`) und `blocked` (Art, Name). Die Oberfläche sagt damit, ab wann ein neuer Faktor hier zählt und dass bis dahin der ältere gilt; der Fehler `factor_new` sagt dasselbe als Satz (`older`).
 
-**Neuer Passkey, neue 2FA-App:** Hat die Person einen Zugang, auch einen ausgeschalteten, nennt ihr eine eigene Mitteilung den Zeitpunkt, ab dem der Faktor auch für Claude zählt. „Das war ich nicht“ geht ohne Anmeldung, auch vom
-Sperrbildschirm, weil es nur wegnimmt: Es entfernt genau diesen Faktor (nur solange er hier noch nicht zählt), beendet alle Browser-Sitzungen der Person und stoppt Claude überall (`services/mcp/factors.js`). „Anmeldung ansehen“ führt nach
-der Anmeldung zum eigenen Konto. Danach das Passwort ändern.
+**Neuer Passkey, neue 2FA-App:** Hat die Person einen Zugang, auch einen ausgeschalteten, erfährt sie den Zeitpunkt, ab dem der Faktor auch für Claude zählt, auf allen Geräten und per E-Mail (wenn eingerichtet).
+
+- Wer den Faktor untergeschoben hat, sitzt an einer offenen Sitzung. Deshalb gelten alle Mitteilungen `mcp_*` **nur auf dem Gerät als gelesen, das sie selbst bestätigt**, nie durch das Portal oder ein anderes Gerät. Im Portal bleiben sie so lange ungelesen.
+- Erinnerung nach 24 Stunden und am Tag, bevor der Faktor zählt (bei kürzerer Frist zur Hälfte), außerdem sofort, wenn ein Gerät der Person in dieser Zeit verschwindet (`factors.watch`, alle 30 Sekunden). Ein Faktor, von dem noch niemand
+  erfahren hat, wird dabei nachgeholt.
+- Die E-Mail geht an die heutige Adresse, an die beim Einrichten und an die davor, wenn sie in den 7 Tagen davor geändert wurde. Die alte Adresse wird nach 14 Tagen gelöscht.
+- **„Das war ich nicht“** geht ohne Anmeldung, auch vom Sperrbildschirm, weil es nur wegnimmt: Es stoppt Claude überall, beendet alle Browser-Sitzungen der Person und entfernt genau diesen Faktor (`services/mcp/factors.js`). Es wirkt **einmal** und nur,
+  solange der Faktor nicht zählt. Ist er der einzige der Person, bleibt er, damit nicht das Passwort allein genügt und niemand ausgesperrt wird; für Claude ist er dann auf Dauer gesperrt (Code `factor_blocked`), auch nach dem Einspielen einer Sicherung.
+- „Anmeldung ansehen“ führt nach der Anmeldung zum eigenen Konto. Danach das Passwort ändern.
 
 **Mitteilung an alle Geräte der Person**, wenn ein Zugang eingeschaltet oder gelockert wird und wenn er von selbst ausgeht.
 
@@ -119,7 +126,8 @@ der Anmeldung zum eigenen Konto. Danach das Passwort ändern.
 | `mcp_requests` | id, access_id, owner_user_id, state, stage, digest, content (Prüfwert „dieselbe Sache“), catalog_version, reason, request_key, created_at, expires_at, decided_at, decided_by, decided_name, method, via, code, started_at, ended_at |
 | `mcp_request_steps` | request_id, n, function, target, effect, params, secret, before, texts, state, code, result. Geheime Parameter liegen verschlüsselt und werden mit dem Ende der Anfrage gelöscht |
 | dazu später | `web_domain` (E) und `idle_minutes` (G) am Zugang |
-| `mcp_marks` | kind (`user`, `peer`), ref, rev, factor_lost_at. Nur Trigger schreiben hier |
+| `mcp_marks` | kind (`user`, `peer`), ref, rev, factor_lost_at, old_email, email_changed_at. Trigger schreiben hier. Baut eine spätere Migration `users`, `peers`, `api_tokens` oder `admin_passkeys` neu auf, muss sie die Trigger wieder anlegen (Test) |
+| `mcp_factors` | user_id, factor, since, counts_at, mail, devices, told_at, reminded, pressed_at, blocked |
 | `mcp_tokens` (D) | hash, access_id, peer_ip, expires_at |
 | `mcp_reads` (D) | access_id, Stunde, function, Anzahl (kein Inhalt) |
 | `mcp_full` (G) | id, access_id, by_user, started_at, ends_at, ended_reason, backup_id, counts |

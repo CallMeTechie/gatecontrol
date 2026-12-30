@@ -131,7 +131,7 @@ function start() {
   const settled = requests.settle().catch((e) => logger.error({ err: e.message }, 'mcp: requests not settled after the restart'));
   if (!timer) {
     timer = setInterval(require('../../utils/loopStall').task('mcp.requests', () => {
-      try { requests.tidy(); if (Date.now() - pruned > 3600000) { pruned = Date.now(); store.prune(pruned); } } catch (e) { logger.warn({ err: e.message }, 'mcp: tick failed'); }
+      try { requests.tidy(); factors.watch(); if (Date.now() - pruned > 3600000) { pruned = Date.now(); store.prune(pruned); } } catch (e) { logger.warn({ err: e.message }, 'mcp: tick failed'); }
     }), TICK_MS);
     timer.unref();
   }
@@ -146,10 +146,12 @@ function halt() { if (timer) clearInterval(timer); timer = null; }
 function beforeRestore() {
   const was = accesses.stopped();
   const all = store.accesses();
+  const blocked = factors.blockedBefore();
   return () => {
     if (was && !accesses.stopped()) accesses.setStopped(was);
     for (const a of all) store.setAccess(a.id, { enabled: false, areas: accesses.areasOf(a) });
     requests.dropAll('restored');
+    factors.blockedAfter(blocked);
     // the accounts may be others now: no factor of the last week decides
     require('../../db/connection').getDb().prepare("INSERT INTO mcp_marks (kind, ref, rev, factor_lost_at) SELECT 'user', id, 1, ? FROM users WHERE true ON CONFLICT(kind, ref) DO UPDATE SET rev = rev + 1, factor_lost_at = excluded.factor_lost_at").run(Date.now());
   };

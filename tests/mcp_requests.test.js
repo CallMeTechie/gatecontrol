@@ -534,16 +534,15 @@ describe('the notice', () => {
     assert.ok(key.id);
   });
 
-  it('… but a press on an old notice does not take away what counts by now', async () => {
+  it('… but never what nobody was told about, nor something of another person', async () => {
     const factors = require('../src/services/mcp/factors');
     const ella = await w.person('ella');
-    const id = w.db.prepare('SELECT id FROM admin_passkeys WHERE user_id = ?').get(ella.id).id;
-    assert.equal(factors.notMe(ella.id, `mcp-factor:passkey:${id}`), true);
-    assert.equal(w.db.prepare('SELECT COUNT(*) AS n FROM admin_passkeys WHERE user_id = ?').get(ella.id).n, 1);
+    const count = (id) => w.db.prepare('SELECT COUNT(*) AS n FROM admin_passkeys WHERE user_id = ?').get(id).n;
+    const own = w.db.prepare('SELECT id FROM admin_passkeys WHERE user_id = ?').get(ella.id).id;
     const kims = w.db.prepare('SELECT id FROM admin_passkeys WHERE user_id = ?').get(kim.id).id;
-    factors.notMe(ella.id, `mcp-factor:passkey:${kims}`);
-    assert.equal(w.db.prepare('SELECT COUNT(*) AS n FROM admin_passkeys WHERE user_id = ?').get(kim.id).n, 1, 'never one of somebody else');
-    for (const bad of [null, '', 'mcp-factor:', 'mcp-factor:passkey:1 OR 1', `x mcp-factor:passkey:${id}`]) assert.equal(factors.notMe(ella.id, bad), false);
+    for (const bad of [`mcp-factor:passkey:${own}`, `mcp-factor:passkey:${kims}`, null, '', 'mcp-factor:', 'mcp-factor:passkey:1 OR 1', `x mcp-factor:passkey:${own}`]) assert.equal(factors.notMe(ella.id, bad), false);
+    assert.deepEqual([count(ella.id), count(kim.id)], [1, 1]);
+    assert.equal(w.mcp.overview(ella.id).stopped, null);
   });
 
   it('goes only to the person, names nothing, has one button and that one rejects', async () => {

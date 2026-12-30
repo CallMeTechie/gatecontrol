@@ -1089,8 +1089,9 @@ function syncRead(userId, ids, exceptToken = null) {
  */
 function onAck(tokenId, userId, changed, state) {
   if (state !== 'read') return;
-  const ids = [...new Set(changed.map((c) => c.notification_id))];
-  if (!ids.length || userId == null) return;
+  if (userId == null) return;
+  const ids = store.readTogether([...new Set(changed.map((c) => c.notification_id))]);
+  if (!ids.length) return;
   store.markReadForUser(userId, ids, { exceptToken: tokenId, via: 'device' });
   syncRead(userId, ids, tokenId);
 }
