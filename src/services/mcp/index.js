@@ -83,7 +83,7 @@ function log(id, lang) {
       const looks = ['created', 'changed'].includes(kind) && r.d.areas ? r.d.areas.read : null;
       return { at: r.at, kind, ...(['alone', 'off'].includes(looks) ? { looks } : {}), by: u ? u.display_name || u.username : null };
     });
-  return [...looked, ...own].sort((a, b) => (a.at < b.at ? 1 : -1)).slice(0, 100);
+  return [...looked, ...own].sort((a, b) => (a.at === b.at ? 0 : a.at < b.at ? 1 : -1)).slice(0, 100);
 }
 
 // ─── Accesses ───

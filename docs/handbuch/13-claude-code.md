@@ -1,0 +1,95 @@
+# 13. Claude Code
+
+[← KI-Assistent](12-ki-assistent.md) · [Inhaltsverzeichnis](README.md)
+
+**Claude Code** ist ein KI-Werkzeug, das auf deinem Rechner arbeitet. Du kannst
+ihm erlauben, in GateControl nachzusehen. Dann fragst du es zum Beispiel:
+„Welche Webadressen sind offen?“ oder „Warum ist das Gateway weg?“
+
+> **Gut zu wissen:** Claude Code kann in GateControl **nur nachsehen**. Es
+> ändert nichts, und Schlüssel oder Passwörter sieht es nie. Nach dem Update
+> ist alles **aus**.
+
+## Was du brauchst
+
+- einen Linux-Rechner mit dem Agenten von GateControl, auf dem Claude Code läuft,
+- ein Konto als Administrator,
+- einen **Passkey** oder eine **2FA-App**. Ein Passwort genügt nicht. Dein
+  erster zählt hier nach 24 Stunden, ein weiterer nach 7 Tagen,
+- eine Lizenz, die API-Zugänge enthält.
+
+## Verbinden
+
+1. Klicke im Menü auf **„Claude Code“**. Hast du mehrere Linux-Rechner, wähle
+   den richtigen aus. Du kommst auch über **Peers / Clients** hin: beim Rechner
+   auf „⋯“ und **„Claude Code“**.
+2. Klicke auf **„Claude Code verbinden“**.
+3. Gib das Konto ein, unter dem Claude Code auf dem Rechner läuft. `root` geht nicht.
+4. Bestätige mit deinem Passkey oder dem Code deiner 2FA-App. Das geht nicht
+   auf dem Rechner selbst, denn dort arbeitet Claude. Nimm zum Beispiel dein Handy.
+5. Führe den angezeigten Befehl auf dem Rechner aus, unter genau diesem Konto.
+   Darin steht kein Schlüssel.
+6. Starte Claude Code neu.
+
+**Prüfen:** Auf der Seite steht „Claude ist verbunden“.
+
+## Nachsehen, was es getan hat
+
+**„Protokoll“** zeigt je Stunde, wie oft Claude nachgesehen hat und was genau.
+Was es dabei gesehen hat, wird nicht gespeichert. Dort steht auch, wer den
+Zugang geändert hat.
+
+## Ausschalten und stoppen
+
+- Der Schalter oben schaltet diesen einen Zugang aus. Das wirkt sofort.
+- **„Alles stoppen“** sperrt Claude auf allen Rechnern. Wieder erlauben kannst
+  du es nur mit Passkey oder 2FA-Code.
+
+Von selbst geht ein Zugang aus, wenn sich deine Anmeldung ändert (Passwort,
+E-Mail-Adresse, Passkey, 2FA) oder der Rechner (Adresse, Schlüssel, Besitzer,
+Agent). Du bekommst eine Mitteilung und schaltest ihn danach wieder ein.
+
+## „Neuer Passkey für dein Konto“
+
+Diese Mitteilung bekommst du, wenn für dein Konto ein Passkey oder eine 2FA-App
+dazukommt. Warst du das, musst du nichts tun. Warst du es nicht, drücke auf
+**„Das war ich nicht“**. Das geht ohne Anmeldung. Danach
+
+- ist Claude überall gestoppt,
+- bist du überall abgemeldet,
+- ist das Neue entfernt.
+
+Zwei Ausnahmen gibt es:
+
+- **Es zählt schon.** Dann bleibt es, und eine zweite Mitteilung sagt dir, was
+  zu tun ist: anmelden, entfernen, Passwort ändern.
+- **Es ist das Einzige.** Dann bleibt es ebenfalls, zählt aber nie für Claude.
+  Hat ein Fremder für dich eine 2FA-App eingerichtet und du hattest vorher
+  keine, kommst du mit deinem Passwort allein nicht mehr hinein. Bitte dann
+  einen anderen Administrator, deine 2FA unter **Benutzer** zurückzusetzen, und
+  ändere dein Passwort.
+
+> **Tipp:** Richte zwei Wege ein, zum Beispiel einen Passkey am Handy und eine
+> 2FA-App. Dann verlierst du den Zugang nicht, wenn einer wegfällt.
+
+## Was du wissen solltest
+
+- Claude sieht echte Namen, Adressen und Protokollzeilen aus deinem Netz. Sie
+  gehen an den Anbieter von Claude.
+- Jedes Programm im selben Konto des Rechners kann den Zugang mitbenutzen, und
+  `root` auf diesem Rechner auch.
+- Es geht nur über das VPN. Aus dem Internet ist der Zugang nicht erreichbar.
+- Nach 600 Abfragen in einer Stunde wartet Claude bis zur nächsten vollen Stunde.
+
+## Fehlersuche
+
+#### „Auf diesem Rechner arbeitet Claude“
+
+Du bestätigst von dem Rechner aus, den du verbinden willst. Öffne GateControl
+auf einem anderen Gerät.
+
+#### Es bleibt bei „Wartet auf Claude Code“
+
+- Hast du den Befehl unter dem Konto ausgeführt, das du eingegeben hast?
+- Hast du Claude Code danach neu gestartet?
+- Ist der Rechner in GateControl online, und ist sein Agent aktuell?

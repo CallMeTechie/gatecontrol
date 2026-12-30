@@ -8,7 +8,7 @@ Umkehrbare erst nach Bestätigung am Handy, auf Wunsch zeitlich begrenzt ohne R�
 | A | dieser Vertrag, `src/utils/principal.js` | **vorhanden** |
 | B | Zugänge, Anfragen, Bestätigung, Not-Aus (`src/services/mcp/`, `src/routes/api/mcp.js`, Migration 185), noch ohne Eingang und ohne Funktionen | **vorhanden** |
 | C | Verzeichnis (`services/mcp/catalog/`), 191 lesende Funktionen, Verteiler (`dispatch.js`), Formfilter (`shape.js`) | **vorhanden**, noch ohne Eingang |
-| D | Eingang `/mcp` (`src/routes/mcp.js`, `services/mcp/{keys,protocol,tools,reads}.js`, Migration 186), Lesen; Oberfläche „Claude Code“ | Eingang **vorhanden**, Oberfläche geplant |
+| D | Eingang `/mcp` (`src/routes/mcp.js`, `services/mcp/{keys,protocol,tools,reads}.js`, Migration 186), Lesen; Seite „Claude Code“ je Rechner | **vorhanden** |
 | E, F | Ändern mit Bestätigung und Rückgängig, dann die übrigen Funktionen | geplant |
 | G | Vollzugriff auf Zeit | geplant |
 | H | Funktionen der Plugins | geplant |
@@ -340,6 +340,20 @@ im Schlüssel gespeicherten. Die Quelle kommt aus Caddy: `trust proxy` muss `loo
 - Fehler in Parametern kommen als Ergebnis mit `isError`, damit das Modell sie berichtigen kann.
 - **Nicht** über Rückfragen im Terminal bestätigen: Ein Hook kann sie beantworten.
 - Die Aufgaben-Erweiterung (`io.modelcontextprotocol/tasks`) kann Claude Code ab 2.1.304. Sie kann `gc_wait` später ergänzen, Voraussetzung ist sie nicht.
+
+## Oberfläche
+
+`/peers/<id>/claude` (`claude-code.njk`, `claude-code.js`), eine Seite des Kerns. Hinein geht es über „Claude Code“ im Menü (`/claude-code`; sichtbar mit Lizenz, sobald es einen Linux-Rechner mit Agent gibt; bei genau einem direkt zu dessen Seite)
+und über „⋯“ beim Rechner unter „Peers / Clients“.
+
+- Sie zeigt nur, was sich benutzen lässt: `stage.USABLE`. In D ist das „Nachsehen“ mit „Allein“ und „Aus“. „Fragen“ fehlt, weil es noch keine Rückfrage gibt. **Alles andere speichert sie als „Aus“**, damit mit E nichts zu gelten beginnt, was niemand gesehen hat.
+- Ohne zweiten Faktor führt sie zu dessen Einrichtung (`/profile#passkeys`, `/profile#two-factor`), ein zu junger wird mit Datum genannt.
+- Was eine Bestätigung braucht, sagt der Server (`confirm_required`); die Seite fragt dann mit dem gemeinsamen Dialog (`GCConfirm.run`) und schickt genau dasselbe noch einmal.
+- Niemand kann sie einbetten: `frame-ancestors 'none'` und `X-Frame-Options: DENY`.
+- Das Plugin „Fernzugriff“ verwaltet nichts. Es kann nur dorthin verlinken: `GC.openClaudeCode(peerId)`, aus der Nachricht zählt nur die geprüfte Nummer.
+- Dazu `GET /api/v1/mcp/computers`, `GET /computers/:id` (Name, online, Version des Agenten) und `GET /accesses/:id/log` (je Stunde, was nachgesehen wurde, ohne Inhalt; dazu Änderungen am Zugang und der Not-Aus).
+
+**Geprüft mit dem echten Claude Code** (2.1.358, Version `2026-07-28`, Modell durch einen Platzhalter ersetzt) und mit dem offiziellen SDK 1.32.3 (`2025-11-25`), jeweils direkt gegen `/mcp`, noch ohne den Agenten.
 
 ## Agent und Server
 
