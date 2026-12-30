@@ -197,7 +197,7 @@
     const f = u.form;
     const id = 'asu-person-' + m.n;
     const wrong = u.wrong && u.wrong.field === 'person' && u.wrong.code === 'field';
-    const sel = el('select', { id, class: 'form-input zn-input', 'data-k': 'person', 'aria-invalid': wrong ? 'true' : null, 'aria-describedby': id + '-h' + (wrong ? ' ' + id + '-e' : '') },
+    const sel = el('select', { id, class: 'form-select zn-select', 'data-k': 'person', 'aria-invalid': wrong ? 'true' : null, 'aria-describedby': id + '-h' + (wrong ? ' ' + id + '-e' : '') },
       [el('option', { value: '', text: t('assistant.ui.setup.person_choose') })].concat((u.setup.people || []).map((p) => el('option', { value: p.id, text: p.child ? t('assistant.ui.setup.person_child', { name: p.name }) : p.name }))));
     sel.value = f.person || '';
     if (u.busy) sel.disabled = true;

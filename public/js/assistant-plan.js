@@ -404,16 +404,16 @@
     const app = c.kind === 'app';
     const left = el('span', { class: 'apl-sm', 'data-until': c.expiresAt, text: t('assistant.ui.human.left', { left: K.countdown(c.expiresAt) || '0:00' }) });
     if (!clock) clock = setInterval(tick, 1000);
+    // on a phone the way without scanning comes first
+    const touch = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
     const scan = [el('b', { text: t(app ? 'assistant.ui.human.phone_scan' : 'assistant.ui.human.iphone_scan') }), /^data:image\/png;base64,/.test(c.qr) ? el('img', { class: 'apl-qr', src: c.qr, width: '200', height: '200', alt: t('assistant.ui.human.phone_qr') }) : null];
     const here = [el('p', { text: t('assistant.ui.human.phone_same') })];
     if (app) {
-      here.push(el('div', { class: 'as-acts' }, [/^gatecontrol:\/\/enroll\?/.test(c.link) ? el('a', { class: 'as-btn as-pri', href: c.link, 'data-k': 'open', text: t('assistant.ui.human.phone_open') }) : null, button(u, 'copylink', t('assistant.ui.human.phone_link'), '', (e) => UI.copy(c.link, e.currentTarget))]),
+      here.push(el('div', { class: 'as-acts' }, [/^gatecontrol:\/\/enroll\?/.test(c.link) ? el('a', { class: 'as-btn' + (touch ? ' as-pri' : ''), href: c.link, 'data-k': 'open', text: t('assistant.ui.human.phone_open') }) : null, button(u, 'copylink', t('assistant.ui.human.phone_link'), '', (e) => UI.copy(c.link, e.currentTarget))]),
         el('p', { class: 'apl-sm', text: t('assistant.ui.human.phone_code') }), el('code', { tabindex: '0', 'data-k': 'command', text: c.code }), el('div', { class: 'as-acts' }, [button(u, 'copy', t('assistant.ui.copy'), '', (e) => UI.copy(c.code, e.currentTarget))]));
     } else {
-      here.push(el('div', { class: 'as-acts' }, [button(u, 'file', t('assistant.ui.human.iphone_file'), 'as-pri', () => save(c.file))]));
+      here.push(el('div', { class: 'as-acts' }, [button(u, 'file', t('assistant.ui.human.iphone_file'), touch ? 'as-pri' : '', () => save(c.file))]));
     }
-    // on a phone the way without scanning comes first
-    const touch = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
     return el('div', { class: 'apl-cmd', 'data-code': c.kind }, (touch ? here.concat(scan) : scan.concat(here)).concat(left, el('p', { class: 'apl-sm', text: t('assistant.ui.human.phone_hand') })));
   }
   /** A file out of the memory of this page: it is stored nowhere on the server. */

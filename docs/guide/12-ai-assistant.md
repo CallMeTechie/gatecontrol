@@ -99,6 +99,7 @@ approve it, then your **server** carries it out. The AI takes no part in that.
 | Create web addresses | A new web address in the VPN, see [Setting up a new server](#setting-up-a-new-server) |
 | Open web addresses to the internet | With a login in front, see [From the internet, with a login](#from-the-internet-with-a-login) |
 | Set up remote access | Add a new server there, with your step at the device |
+| Set up phones | Bring the phone of an existing person into the VPN, see [Setting up a phone](#setting-up-a-phone) |
 | Zigbee radio | Change the channel, at 03:00 at night |
 
 **Check:** the assistant greets you with “What should I do?”, and the menu shows
@@ -254,6 +255,36 @@ A computer that was added is locked, not deleted.
 
 The assistant never puts anything on the internet without a login. Only you can do
 that yourself.
+
+## Setting up a phone
+
+The assistant prepares the phone of a person who is already there under
+**“Users”**. It never adds new people and does not change their rights.
+
+**Before:** set **“Set up phones”** to “Ask” in the settings of the assistant.
+Install the GateControl app on the phone, on an iPhone the WireGuard app.
+
+1. Write for example: “Set up Mia's phone.”
+2. Check the person in the card and choose Android or iPhone. Click **“Make the plan”**.
+3. Read in the plan what the phone may do afterwards. Click **“Run”** and confirm that
+   it is you.
+4. Click **“Show the code”** and scan the QR code with the phone. If it is the very
+   phone you are reading this on, tap **“Open on this phone”**. On an iPhone you
+   download the file for this and open it with WireGuard.
+
+**Check:** the step says that the phone belongs to the person and is connected to the
+VPN.
+
+> **Good to know first:** whoever uses the code first gets the access. Best keep the
+> phone next to you, or send the link directly to the person only. It is valid for 10
+> minutes. The QR code for an iPhone stays usable afterwards until you lock the device.
+
+**Children:** if the person is a child in a family group, the plan says so and what
+holds in the VPN. If the child has times or blocks of their own at home that would not
+hold in the VPN, the assistant makes no plan. First give them the same profile in the
+DNS protection for VPN devices.
+
+**“Undo”** locks this one phone only.
 
 ## Watching by itself
 
