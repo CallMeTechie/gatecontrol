@@ -338,12 +338,12 @@ describe('a request', () => {
   it('a secret is stored encrypted, shown nowhere and gone afterwards', async () => {
     const r = await w.propose(access, [['secret', 'a', 'Geheim-4711']]);
     const everything = () => JSON.stringify([w.db.prepare('SELECT * FROM mcp_requests').all(), w.db.prepare('SELECT * FROM mcp_request_steps').all(), w.mcp.get(r.id, { userId: kim.id }), w.db.prepare('SELECT * FROM activity_log').all()]);
-    assert.ok(!everything().includes('4711'));
+    assert.ok(!everything().includes('Geheim'));
     await w.approve(kim, r);
     assert.equal((await w.rest(r.id)).state, 'done');
     assert.equal(w.place.a, 'Geheim-4711');
     assert.equal(w.store.steps(r.id)[0].params, null);
-    assert.ok(!everything().includes('4711'));
+    assert.ok(!everything().includes('Geheim'));
   });
 });
 
