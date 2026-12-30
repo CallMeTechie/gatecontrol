@@ -52,7 +52,7 @@ class SessionError extends Error {
 const PROTOCOLS = Object.freeze(['rdp', 'vnc', 'ssh', 'telnet']);
 const MODES = Object.freeze(['view', 'control']);
 // version 3: guac (guacd, every protocol) | term (the SSH terminal of the core, term.js — ssh only)
-// version 14: files (the file area of an SSH device without a terminal, files/areas.js — ssh only)
+// version 15: files (the file area of an SSH device without a terminal, files/areas.js — ssh only)
 const ENGINES = Object.freeze(['guac', 'term', 'files']);
 const PLAY_TTL_S = 60;
 const PLAY_MAX_MS = 2 * 60 * 60 * 1000;
@@ -180,7 +180,7 @@ function admit({ pluginId, targetId, userId }) {
 // ─── Tickets ─────────────────────────────────────
 
 /**
- * `files` of a ticket (version 14): what the plugin allows this person with the files of the device → { mode, sudo } | null.
+ * `files` of a ticket (version 15): what the plugin allows this person with the files of the device → { mode, sudo } | null.
  * view: look and download only. sudo: „Als Administrator“ may be used (the device still asks for the password).
  */
 function cleanFiles(v, engine) {
@@ -196,7 +196,7 @@ function cleanFiles(v, engine) {
  * gc.remote.session({ user, target, protocol, engine?, mode?, record?, credential?, options?, ttlS? })
  * → { ref, url, expiresAt, mode, protocol, engine, record, from }
  * engine term (ssh only, version 3): the terminal of the core; options.tmux { attach | create: name }.
- * version 14: engine files, or `files: { mode, sudo? }` beside engine term — the file area (files/areas.js).
+ * version 15: engine files, or `files: { mode, sudo? }` beside engine term — the file area (files/areas.js).
  * `ctx` (the core's own callers only, facade.js): { since, origin } of askedBy.
  */
 async function create(plugin, a, ctx = {}) {
@@ -873,7 +873,7 @@ const END_REASONS = new Set(['ended_by_plugin', 'access_revoked', 'device_blocke
 /**
  * gc.remote.end({ ref } | { sessionId } | { user?, target? }, reason?) → { ended, tickets } — the ticket goes (no
  * reconnect) and its open tunnels close now. Since version 13 also with sessionId (its ticket goes too), and for
- * everything of this plugin a person opened and / or to one target (target: the id). Version 14, `files: true`: only the
+ * everything of this plugin a person opened and / or to one target (target: the id). Version 15, `files: true`: only the
  * file areas of what is picked — a terminal stays open and loses its files; without user and target all of the plugin.
  */
 function endFor(plugin, a) {

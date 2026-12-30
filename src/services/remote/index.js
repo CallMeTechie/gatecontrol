@@ -1,6 +1,6 @@
 'use strict';
 
-// gc.remote, version 14 — the core part of the plugin "Fernzugriff"
+// gc.remote, version 15 — the core part of the plugin "Fernzugriff"
 // (gatecontrol-remote; docs/plugins.md "Remote access"). A plugin process has
 // no network of its own and its frames have connect-src 'none', so the core
 // keeps the transport (guacd, the tunnels, the session page, the key vault,
@@ -42,8 +42,8 @@
 // 12: enrollment.installer — the one line that sets a Linux computer up (agentScript, GET /agent.sh)
 // 13: end for a person and / or a target, with a reason; end by sessionId takes the ticket too (no reconnect). The core
 //     itself ends the sessions of a person, an app token or a VPN device that lost its access (revoke.js)
-// 14: engine files and `files: { mode, sudo? }` beside a terminal, end with files: true (files/areas.js, docs/feature-ssh-files.md)
-const VERSION = 14;
+// 15: engine files and `files: { mode, sudo? }` beside a terminal, end with files: true (files/areas.js, docs/feature-ssh-files.md)
+const VERSION = 15;
 
 const sessions = require('./sessions');
 const vault = require('./vault');

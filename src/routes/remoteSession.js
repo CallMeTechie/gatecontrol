@@ -16,7 +16,7 @@
  * POST /remote/session/:ref/token      a fresh single-use token (60 s) for a connect / reconnect — guacamole
  *                                      or gc-term.v1 (engine term) or gc-screen.v1 (engine screen, the viewer).
  * GET  /remote/session/:ref/recording  the decrypted recording of a playback ticket (asciicast or .guac).
- * …    /remote/session/:ref/files/…    the file area of a ticket that has one (routes/remoteFiles.js, version 14)
+ * …    /remote/session/:ref/files/…    the file area of a ticket that has one (routes/remoteFiles.js, version 15)
  * POST /remote/session/:ref/reauth     a gateway opened from the plugin „Fernzugriff“ (version 11): what the fresh
  *                                      confirmation asks for (passkey options, else 2FA code, else password)
  * POST /remote/session/:ref/confirm    { passkey | code | password, record? } — the confirmation; tokens only after it

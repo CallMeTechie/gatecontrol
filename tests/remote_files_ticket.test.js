@@ -1,6 +1,6 @@
 'use strict';
 
-// The file area behind a ticket of gc.remote, version 14 (services/remote/files/areas.js, sessions.js, docs/
+// The file area behind a ticket of gc.remote, version 15 (services/remote/files/areas.js, sessions.js, docs/
 // feature-ssh-files.md): the plugin decides who may do what, the core holds the ticket to it; what ends a ticket ends
 // its transfers at once; limits of its own; every action in the log and nowhere else. The whole app with a real plugin
 // process, an ssh2 server and the real sftp-server in a folder of the test.

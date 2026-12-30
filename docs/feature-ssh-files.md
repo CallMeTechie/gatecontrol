@@ -193,7 +193,7 @@ endgültig gelöscht werden soll.
 - Namen zeigt `show()`: Steuerzeichen und Zeichen, die die Schreibrichtung drehen, werden zu „�“. Die Seite setzt Namen
   nur als Text. Geöffnet wird über die rohen Bytes (base64url).
 
-## Ticket (`areas.js`, gc.remote Version 14)
+## Ticket (`areas.js`, gc.remote Version 15)
 
 Das Plugin entscheidet vor jedem Ticket über Hauptschalter und Rechte. Der Kern hält das Ticket daran fest:
 
