@@ -6,6 +6,7 @@ const { setFlash } = require('../middleware/locals');
 const { ensureCsrfToken } = require('../middleware/csrf');
 const config = require('../../config/default');
 const logger = require('../utils/logger');
+const remoteAccess = require('../services/remote/revoke');
 const lockout = require('../services/lockout');
 const activity = require('../services/activity');
 const { safeReturnTo: portalReturnTo, safeGatewayLink, safeApprovalsLink, homeFor } = require('../middleware/auth');
@@ -83,7 +84,7 @@ function establishSession(req, user, { method, passkeyName } = {}, done) {
   }
 
   const language = user.language || config.i18n.defaultLanguage;
-  req.session.regenerate((err) => {
+  remoteAccess.regenerate(req, user.id, (err) => {
     if (err) {
       logger.error({ err }, 'Session regeneration failed');
       return done(err);
@@ -109,7 +110,7 @@ function establishSession(req, user, { method, passkeyName } = {}, done) {
  */
 function enterPendingPwChange(req, res, pending, done) {
   const csrfToken = req.session.csrfToken;
-  req.session.regenerate((err) => {
+  remoteAccess.regenerate(req, null, (err) => {
     if (err) {
       logger.error({ err }, 'Session regeneration failed (pending password change)');
       return done(err);
@@ -422,7 +423,7 @@ const authRoutes = {
       // the verify call) keep working; it is no authentication secret, and
       // establishSession() regenerates once more on success.
       const csrfToken = req.session.csrfToken;
-      return req.session.regenerate((regenErr) => {
+      return remoteAccess.regenerate(req, null, (regenErr) => {
         if (regenErr) {
           logger.error({ err: regenErr.message }, 'Session regeneration failed (passkey options)');
           return res.status(500).json({ ok: false, error: res.locals.t('auth.error_generic') });
@@ -539,13 +540,14 @@ const authRoutes = {
       const hash = await argon2.hash(password, argon2Options);
       db.prepare(`UPDATE users SET password_hash = ?, must_change_password = 0, password_changed_at = datetime('now'),
           updated_at = datetime('now') WHERE id = ?`).run(hash, user.id);
+      remoteAccess.signedOut(user.id); // sessions of older logins
       activity.log('password_changed', `User ${user.username} set a new password at login`, {
         source: 'user', ipAddress: req.ip, severity: 'info', details: { userId: user.id },
       });
       const returnTo = safeReturnTo(pending.returnTo);
       // Abandon the pre-login session before the account is signed in
       // (establishSession regenerates once more and sets userId).
-      return req.session.regenerate((regenErr) => {
+      return remoteAccess.regenerate(req, null, (regenErr) => {
         if (regenErr) {
           logger.error({ err: regenErr }, 'Session regeneration failed (password change)');
           setFlash(req, 'error', res.locals.t('auth.error_generic'));
@@ -568,6 +570,7 @@ const authRoutes = {
 
   logout(req, res) {
     const username = res.locals.user ? res.locals.user.username : 'unknown';
+    remoteAccess.signOut(req); // the remote sessions this login opened
     req.session.destroy((err) => {
       if (err) {
         logger.error({ err }, 'Session destroy error');

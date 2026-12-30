@@ -131,7 +131,7 @@ describe('gc.remote.screen (version 4): the ticket', () => {
     assert.match(r.result.ref, /^[A-Za-z0-9_-]{43}$/);
     assert.match(r.result.senderRef, /^[A-Za-z0-9_-]{43}$/);
     assert.notEqual(r.result.ref, r.result.senderRef);
-    assert.deepEqual((await call('end', { ref: r.result.senderRef })).result, { ended: 0 }, 'either ref ends it');
+    assert.deepEqual((await call('end', { ref: r.result.senderRef })).result, { ended: 0, tickets: 1 }, 'either ref ends it');
     await tokenPost(phone.raw, { ref: r.result.senderRef }).expect(404);
   });
 });
@@ -278,7 +278,7 @@ describe('the relay: checks, reconnect, gc.remote.end, limits', () => {
 
   it('gc.remote.end with the sender ref ends both sides (ended_by_plugin)', async () => {
     const { r, s, v } = await pair();
-    assert.deepEqual((await call('end', { ref: r.senderRef })).result, { ended: 1 });
+    assert.deepEqual((await call('end', { ref: r.senderRef })).result, { ended: 1, tickets: 1 });
     assert.equal((await v.frame('end')).reason, 'ended_by_plugin');
     assert.equal((await s.frame('end')).reason, 'ended_by_plugin');
   });
