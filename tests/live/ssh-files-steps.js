@@ -41,7 +41,16 @@ async function run(h) {
     fs.writeFileSync('/etc/gc-live.conf', 'geheim', { mode: 0o600 });
 
     // ─── rights: off after the update ───
-    const rights = async () => { await a.goto(BASE + '/plugins/' + ID + '/rights'); const f = a.frameLocator('iframe'); await f.locator('#rm-files-on').waitFor(); return f; };
+    const rights = async () => {
+      const f = a.frameLocator('iframe');
+      for (let n = 1; ; n++) {
+        await a.goto(BASE + '/plugins/' + ID + '/rights');
+        // now and then the frame is faster than the script of the page that answers it (plugin-bridge.js): it stays empty
+        if (await f.locator('#rm-files-on').waitFor({ timeout: 5000 }).then(() => true, () => false)) return f;
+        console.log('note the page of the plugin stayed empty');
+        if (n === 3) throw new Error('the page of the plugin stays empty');
+      }
+    };
     let r = await rights();
     const pick = async (label, value) => { await Promise.all([a.waitForResponse((x) => /rights\/user/.test(x.url()) && x.request().method() === 'PUT'), r.getByLabel(label, { exact: true }).selectOption({ label: value })]); await wait(400); };
     step('files are off after the installation', !(await r.locator('#rm-files-on').isChecked()));
@@ -174,6 +183,81 @@ async function run(h) {
     await wait(500);
     const left = servers();
     step('main switch off: the area ends, no sftp-server is left, the terminal stays', left.length === 0 && await t.locator('#rterm-pill.rdp-pill--connected').count() === 1, left.join(' | '));
+
+    // ─── a gateway: off until allowed, the confirmation of its terminal ───
+    const crypto = require('node:crypto');
+    const token = 'gc_gw_' + crypto.randomBytes(32).toString('hex');
+    const sha = real.replace('SHA256:', '');
+    {
+      const db = new (require(path.join(h.ROOT, 'node_modules/better-sqlite3')))(server.env.GC_DB_PATH);
+      const id = db.prepare("INSERT INTO peers (name, public_key, allowed_ips, enabled, peer_type) VALUES ('Keller', ?, '10.8.0.9/32', 1, 'gateway')").run(crypto.randomBytes(32).toString('base64')).lastInsertRowid;
+      db.prepare("INSERT INTO gateway_meta (peer_id, api_port, api_token_hash, push_token_encrypted, created_at, last_health, alive, platform, last_seen_at) VALUES (?, 9876, ?, 'e', ?, '{}', 1, 'rpi', ?)")
+        .run(id, 'sha256:' + crypto.createHash('sha256').update(token).digest('hex'), Date.now(), Date.now());
+      db.close();
+      server.gw = Number(id);
+    }
+    const beat = async (ssh) => { const x = await a.request.fetch(BASE + '/api/v1/gateway/heartbeat', { method: 'POST', headers: { Authorization: 'Bearer ' + token }, data: { uptime_s: 30, telemetry: { gateway_version: '1.60.0', capabilities: ['ssh-remote'], features: { ssh } } } }); if (!x.ok()) throw new Error('heartbeat ' + x.status()); };
+    await beat({ enabled: false, state: 'off', platform: 'rpi', sshd: 'inactive', listen: 'off', ownKeys: 0, applied: [], hostKey: null, error: null, at: Date.now() });
+    const settings = async () => { await a.goto(BASE + '/settings/fernwartung'); await a.waitForFunction(() => !document.getElementById('gssh-enabled').disabled); await wait(600); };
+    const checked = (q) => a.waitForFunction((x) => document.querySelector(x).getAttribute('aria-checked') === 'true', q);
+    await settings();
+    await a.click('#gssh-enabled'); await checked('#gssh-enabled');
+    await a.click('#gssh-generate');
+    await a.waitForFunction(() => /gatecontrol:server$/.test((document.getElementById('gssh-pubkey') || {}).textContent || ''));
+    // what the gateway does with the key it is sent
+    fs.mkdirSync('/home/gcadmin/.ssh', { mode: 0o700 });
+    const line = (await a.locator('#gssh-pubkey').textContent()).trim();
+    fs.writeFileSync('/home/gcadmin/.ssh/authorized_keys', line + '\n', { mode: 0o600 });
+    h.execFileSync('chown', ['-R', 'gcadmin:gcadmin', '/home/gcadmin/.ssh']);
+    const fp = h.execFileSync('ssh-keygen', ['-lf', '/home/gcadmin/.ssh/authorized_keys'], { encoding: 'utf8' }).split(' ')[1];
+    await api('PUT', `/gateways/${server.gw}/ssh`, { enabled: true });
+    await beat({ enabled: true, state: 'active', platform: 'rpi', sshd: 'active', listen: 'vpn', ownKeys: 0, applied: [fp], hostKey: { alg: 'ssh-ed25519', sha256: sha }, error: null, at: Date.now() });
+    const card = a.locator(`[data-gwssh="${server.gw}"]`);
+    const features = async () => { await a.goto('about:blank'); await a.goto(`${BASE}/gateways#gw/${server.gw}/features`); await card.locator('[data-fk="gwssh-open"]').waitFor(); };
+    await features();
+    step('gateway: allowed is only the terminal, no button „Dateien“', !(await card.locator('[data-fk="gwssh-files"]').count()));
+    const phone = { width: 390, height: 844 };
+    const pc = { width: 1280, height: 860 };
+    await settings();
+    await a.click('#gssh-files'); await checked('#gssh-files');
+    for (const [size, n] of [[pc, 'pc'], [phone, 'handy']]) {
+      await a.setViewportSize(size);
+      await settings();
+      await a.locator('[data-st-row="gssh-files"]').scrollIntoViewIfNeeded();
+      await a.evaluate(() => document.querySelector('[data-st-row="gssh-files"]').scrollIntoView({ block: 'center' }));
+      await wait(300);
+      await shot(a, `05-schalter-gateways-${n}`);
+      await features();
+      await a.evaluate((x) => document.querySelector(x).scrollIntoView({ block: 'center' }), '[data-fk="gwssh-files"]');
+      await wait(300);
+      await shot(a, `06-knopf-dateien-${n}`);
+    }
+    await a.setViewportSize(pc);
+    await features();
+    await card.locator('[data-fk="gwssh-files"]').click();
+    await a.fill('#gwssh-dlg-in', 'falsch');
+    await a.click('[data-fk="gwssh-dlg-ok"]');
+    await a.waitForFunction(() => { const x = document.querySelector('.gwssh-dlg .gwe-err'); return x && !x.hidden && x.textContent.length > 5; });
+    await a.waitForSelector('#gwssh-dlg-in');
+    await a.fill('#gwssh-dlg-in', ADMIN.password);
+    await a.click('[data-fk="gwssh-dlg-ok"]');
+    await a.waitForURL(/\/remote\/session\//);
+    await a.locator('.rf-gate').waitFor();
+    await a.locator('input[type=file]').first().setInputFiles([{ name: 'gateway.txt', mimeType: 'text/plain', buffer: Buffer.from('vom PC') }]);
+    await row(a, 'gateway.txt').waitFor();
+    await shot(a, '07-dateien-auf-dem-gateway');
+    await a.locator('.rf-head').getByRole('button', { name: 'Mehr' }).click();
+    await a.getByRole('menuitem', { name: 'Als Administrator öffnen' }).click();
+    await a.locator('.rf-root').waitFor();
+    step('gateway: after the confirmation the files, upload, administrator without a password (as its sudo allows)', fs.readFileSync('/home/gcadmin/gateway.txt', 'utf8') === 'vom PC' && servers('root').length === 1);
+    const b = await a.context().newPage(); // the settings in a second tab, while the files are open
+    b.setDefaultTimeout(15000);
+    await b.goto(BASE + '/settings/fernwartung');
+    await b.waitForFunction(() => document.getElementById('gssh-files').getAttribute('aria-checked') === 'true');
+    await b.click('#gssh-files');
+    await b.waitForFunction(() => document.getElementById('gssh-files').getAttribute('aria-checked') === 'false');
+    await wait(1500);
+    step('gateway: switched off → over, no sftp-server is left', servers().length === 0, servers().join(' | '));
 
     // ─── the log ───
     const db = new (require(path.join(h.ROOT, 'node_modules/better-sqlite3')))(server.env.GC_DB_PATH, { readonly: true });
