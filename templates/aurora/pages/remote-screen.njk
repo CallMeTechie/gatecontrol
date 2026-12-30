@@ -110,7 +110,7 @@
 
 <script src="/js/remote-screen-kit.js?v={{ appVersion }}"></script>
 {# JSON island 1: the ticket (only its exact shape is used), CSRF, mode — no secret #}
-<script type="application/json" id="rscreen-cfg" nonce="{{ cspNonce }}">{{ { ref: remoteRef, csrf: csrfToken, mode: screen.mode } | dump | safe }}</script>
+<script type="application/json" id="rscreen-cfg" nonce="{{ cspNonce }}">{{ { ref: remoteRef, csrf: csrfToken, mode: screen.mode } | json }}</script>
 {# JSON island 2: texts #}
 <script type="application/json" id="rscreen-i18n" nonce="{{ cspNonce }}">{{ {
   connecting: t('rdp.session.status.connecting'), connected: t('rdp.session.status.connected'), reconnecting: t('rdp.session.status.reconnecting'),
@@ -137,7 +137,7 @@
   'remote.screen.notice.view_only': t('remote.screen.notice.view_only'), 'remote.screen.notice.input_rate': t('remote.screen.notice.input_rate'),
   control_hint: t('remote.screen.control_hint'), control_hint_desktop: t('remote.screen.control_hint_desktop'),
   display_n: t('remote.screen.display_n'), display_primary: t('remote.screen.display_primary'), paused_secure: t('remote.screen.paused_secure')
-} | dump | safe }}</script>
+} | json }}</script>
 <script src="/js/remote-screen.js?v={{ appVersion }}"></script>
 </body>
 </html>

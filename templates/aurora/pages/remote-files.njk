@@ -15,7 +15,7 @@
 <body class="rf-page">
 <main id="rf-main" aria-label="{{ t('remote.files.title') }}"></main>
 {% include "aurora/partials/remote-files-texts.njk" %}
-<script type="application/json" id="rf-cfg" nonce="{{ cspNonce }}">{{ { base: files.base, csrf: csrfToken, lang: language, title: files.target } | dump | safe }}</script>
+<script type="application/json" id="rf-cfg" nonce="{{ cspNonce }}">{{ { base: files.base, csrf: csrfToken, lang: language, title: files.target } | json }}</script>
 <script src="/js/remote-files-kit.js?v={{ appVersion }}"></script>
 <script src="/js/remote-files.js?v={{ appVersion }}"></script>
 <script src="/js/remote-files-page.js?v={{ appVersion }}"></script>

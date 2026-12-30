@@ -18,6 +18,7 @@ const TYPES = { '.js': 'application/javascript', '.css': 'text/css', '.woff2': '
 function render({ mode, lang, nonce, record }) {
   const texts = JSON.parse(fs.readFileSync(path.join(ROOT, 'src', 'i18n', lang + '.json'), 'utf8'));
   const env = new nunjucks.Environment(new nunjucks.FileSystemLoader(path.join(ROOT, 'templates')), { autoescape: true });
+  require('../../src/utils/scriptJson').addTo(env);
   return env.render('aurora/pages/remote-term.njk', {
     t: (k) => (texts[k] != null ? texts[k] : k), language: lang, appName: 'GateControl', appVersion: 'e2e', cspNonce: nonce, csrfToken: 'x',
     remoteRef: 'A'.repeat(43), term: { mode, record: !!record, tmux: 'work', target: 'Server', gateway: null },

@@ -213,6 +213,9 @@ function createApp() {
     return `${Math.floor(diff / 86400)}d`;
   });
 
+  // {{ value | json }}: whatever goes into a <script> block (`dump | safe` only for fixed texts)
+  require('./utils/scriptJson').addTo(nunjucksEnv);
+
   nunjucksEnv.addFilter('truncate', (str, len) => {
     if (!str) return '';
     if (str.length <= len) return str;

@@ -48,8 +48,8 @@
 <script src="/vendor/xterm/addon-fit.js?v={{ appVersion }}"></script>
 {% if recording.format == 'guac' %}<script src="/vendor/guacamole-common-js/guacamole-common.min.js?v={{ appVersion }}"></script>{% endif %}
 <script src="/js/remote-term-kit.js?v={{ appVersion }}"></script>
-<script type="application/json" id="rrec-cfg" nonce="{{ cspNonce }}">{{ { ref: remoteRef, format: recording.format } | dump | safe }}</script>
-<script type="application/json" id="rrec-i18n" nonce="{{ cspNonce }}">{{ { play: t('remote.rec.play'), pause: t('remote.rec.pause'), ready: t('remote.rec.title'), failed: t('remote.rec.failed') } | dump | safe }}</script>
+<script type="application/json" id="rrec-cfg" nonce="{{ cspNonce }}">{{ { ref: remoteRef, format: recording.format } | json }}</script>
+<script type="application/json" id="rrec-i18n" nonce="{{ cspNonce }}">{{ { play: t('remote.rec.play'), pause: t('remote.rec.pause'), ready: t('remote.rec.title'), failed: t('remote.rec.failed') } | json }}</script>
 <script src="/js/remote-player.js?v={{ appVersion }}"></script>
 </body>
 </html>
