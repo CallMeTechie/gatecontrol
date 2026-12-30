@@ -222,6 +222,22 @@ module.exports = (ctx) => {
         await p.getByRole('button', { name: 'Auswahl aufheben' }).click();
         const left = await p.locator('.rf-row.is-on').count();
         step('files: 5000 entries: in parts, a tick redraws nothing else, „alle“ means all', first === 300 && later > first && later < 2000 && same && on === 1 && head && /5\.000/.test(allPicked) && left === 0, JSON.stringify([first, later, same, on, head, allPicked, left]));
+        // the long list is gone when the bin is shown: scrolling there builds none of its rows (they would not be seen,
+        // but take seconds), so nothing may be made at all
+        await p.locator('.rf-head').getByRole('button', { name: 'Mehr' }).click();
+        await p.getByRole('menuitem', { name: 'Papierkorb' }).click();
+        await p.getByText('30 Tage').waitFor({ timeout: 30000 });
+        const made = await p.evaluate(() => {
+          const make = document.createElement;
+          let n = 0;
+          document.createElement = function (...a) { n++; return make.apply(document, a); };
+          document.querySelector('.rf-main').dispatchEvent(new Event('scroll'));
+          document.createElement = make;
+          return n;
+        });
+        step('files: the bin after a long list: scrolling builds nothing of that list', made === 0, String(made));
+        await p.locator('.rf-crumbs button').first().click();
+        await p.locator('.rf-row:not(.is-bin)').first().waitFor();
         await p.locator('.rf-crumbs button').last().click();
         await row(p, 'css').waitFor();
         fs.rmSync(at('riesig'), { recursive: true });

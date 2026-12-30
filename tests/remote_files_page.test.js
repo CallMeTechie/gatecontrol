@@ -26,8 +26,11 @@ const id = (s) => Buffer.from(s).toString('base64url');
 describe('names to show', () => {
   it('nothing that breaks a line or turns the writing', () => {
     assert.equal(show(Buffer.from('a\nb\u202egpj.exe\u200b')), 'a\ufffdb\ufffdgpj.exe\ufffd');
-    for (const s of ['Müller 😀 <b>', 'عربي', '👩‍💻 ❤️ 👨‍👩‍👧 👍🏽', 'a\u00a0b', '日本語']) assert.equal(show(Buffer.from(s)), s);
+    for (const s of ['Müller 😀 <b>', 'عربي', '👩‍💻 ❤️ 👨‍👩‍👧 👍🏽 🏳️‍🌈 1️⃣', 'a\u00a0b', '日本語']) assert.equal(show(Buffer.from(s)), s);
     for (const c of ['\u00ad', '\u2060', '\u200c', '\u200d', '\u3164', '\u{e0041}', '\u034f', '\u180e', '\ufff9', '\u061c', '\u2028', '\ufeff', '\ufe0f', '\u0085']) assert.equal(show(Buffer.from(`a${c}b`)), 'a\ufffdb', c.codePointAt(0).toString(16));
+    // behind an emoji or a digit they are as invisible as elsewhere
+    assert.equal(show(Buffer.from('😀\u200d.txt')), '😀\ufffd.txt');
+    assert.equal(show(Buffer.from('datei1\ufe0f.txt')), 'datei1\ufffd.txt');
   });
   it('a second one beside it', () => {
     assert.equal(numbered('bild.jpg', 2), 'bild (2).jpg');
@@ -297,6 +300,17 @@ describe('the file area behind the page', { skip: real.skip }, () => {
       sftp.rename = async (a, b) => { await rename.call(sftp, a, b); sftp.close(); };
       await act({ op: 'upload_finish', upload: u.upload }, 502);
       assert.deepEqual([last()[0], last()[1].path, last()[1].unclear], ['upload', p('hoch'), true]);
+    });
+    it('deleting for good stops at a drive found only on the way: it lies in the bin by then, the log says so', async () => {
+      fs.mkdirSync(p('t', 'lw'), { recursive: true });
+      await act({ op: 'has_bin', dir: id(home) });
+      const { openFile, rename } = w.sftp;
+      w.sftp.openFile = (f, ...a) => (String(f).startsWith('/proc/') ? Promise.reject(new SftpError('not_found')) : openFile.call(w.sftp, f, ...a));
+      w.sftp.rename = (a, b) => (path.basename(String(a)) === 'lw' ? Promise.reject(new SftpError('failure')) : rename.call(w.sftp, a, b));
+      const r = await act({ op: 'remove', dir: id(home), ids: [id('t')], forever: true });
+      assert.equal(r.failed[0].code, 'mounted');
+      assert.ok(!fs.existsSync(p('t')));
+      assert.deepEqual([last()[0], last()[1].path, last()[1].code, last()[1].moved], ['delete', p('t'), 'mounted', true]);
     });
     it('a question back to the person is no line', async () => {
       fs.writeFileSync(p('a'), 'x');
