@@ -519,6 +519,8 @@ const BRIDGE_CLIENT = `(function(){
     navigate: function (page) { post({ type: 'gc-nav', page: String(page || '') }); },
     // since 1.185.0: the plugin's settings (Einstellungen › Plugins › <plugin> › Einstellungen); admin pages only
     openSettings: function () { post({ type: 'gc-settings' }); },
+    // the page „Rechner verbinden“ of GateControl (permissions.remote, admin pages only): nothing goes along, the code is typed there
+    openLinuxPairing: function () { post({ type: 'gc-linux-pairing' }); },
     upload: upload,
     saveFile: saveFile,
     keys: keys,

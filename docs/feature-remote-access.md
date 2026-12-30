@@ -5,6 +5,8 @@ id `gatecontrol-remote`). This page describes what the core provides for it
 (stage 0). The host API itself — every call, answer and error — is in
 [plugins.md, "Remote access"](plugins.md#remote-access-permissionsremote).
 
+See also [feature-linux-pairing.md](feature-linux-pairing.md) (a computer shows a code).
+
 ## What stays in the core, what moves
 
 | Core (transport, session) | Plugin (data, pages) |

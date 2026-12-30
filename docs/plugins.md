@@ -5251,7 +5251,9 @@ process — TCP sockets, WebSockets and, since 1.216.0, IMAP sessions
   once, in order. Chosen over a declarative JSON UI because it is general enough
   for the existing Smart Home / Klimaanlage / Fahrzeuge pages.
   `window.GC.navigate(pageId)` opens another of the plugin's pages and (since
-  1.185.0) `window.GC.openSettings()` its settings tab (Einstellungen ›
+  1.185.0) `window.GC.openSettings()` its settings tab (with `permissions.remote`
+  also `window.GC.openLinuxPairing()`: GateControl's page „Rechner verbinden“,
+  [feature-linux-pairing.md](feature-linux-pairing.md)) (Einstellungen ›
   Plugins › the plugin › Einstellungen) — both on admin pages only, never
   from the portal. Since 1.324.0 both first close the page's open dialogs and
   the dim of a dialog in the frame (before, the dim stayed over the new tab

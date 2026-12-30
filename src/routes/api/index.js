@@ -104,6 +104,8 @@ router.use('/access', require('./access'));
 // Picker for groups and people of plugin frames (GC.pickPrincipals): admin session only
 router.use('/principals', require('./principals'));
 router.use('/enrollment', require('./enrollment'));
+// A Linux computer shows a code, an administrator confirms it (docs/feature-linux-pairing.md): admin session only
+router.use('/linux-pairing', require('./linuxPairing'));
 router.use('/profile', require('./profile'));
 // "Mein Bereich" (member self-service, session only, own account only)
 router.use('/me', require('./me'));
