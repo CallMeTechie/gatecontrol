@@ -1,0 +1,33 @@
+'use strict';
+
+// Whose files these are, by name („Als Administrator“, docs/feature-ssh-files.md). The names come from /etc/passwd of
+// the device and are only to look at: what is given away goes by number.
+
+const LIMIT = 256 * 1024;
+
+/** → Map uid → name; no such file (or an odd one): empty, then the numbers are shown. */
+async function names(sftp) {
+  const out = new Map();
+  let h;
+  try { h = await sftp.openFile('/etc/passwd', 'read'); } catch (e) { if (sftp.closed) throw e; return out; }
+  let text = '';
+  try {
+    if ((await sftp.fstat(h)).type !== 'file') return out;
+    const parts = [];
+    let at = 0;
+    while (at < LIMIT) {
+      const d = await sftp.read(h, at, 32 * 1024);
+      if (!d || !d.length) break;
+      parts.push(d);
+      at += d.length;
+    }
+    text = Buffer.concat(parts).toString('utf8');
+  } catch (e) { if (sftp.closed) throw e; } finally { await sftp.closeHandle(h).catch(() => {}); }
+  for (const line of text.split('\n')) {
+    const [name, , uid] = line.split(':');
+    if (/^\d{1,10}$/.test(uid || '') && /^[^\s:]{1,64}$/.test(name) && !out.has(Number(uid))) out.set(Number(uid), name);
+  }
+  return out;
+}
+
+module.exports = { names };
