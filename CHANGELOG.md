@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.372.4] — 2026-12-30
+
+### Fixes
+- Gateway-Liste für den Fernzugriff ist vollständig oder schlägt fehl (#705)
+
+---
+
 ## [1.372.3] — 2026-12-30
 
 ### Fixes
