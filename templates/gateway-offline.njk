@@ -2,7 +2,7 @@
 <html lang="{{ lang or 'de' }}">
 <head>
   <meta charset="UTF-8">
-  <title>{{ t('gateway_offline_title') }}</title>
+  <title>{{ t(texts + 'title') }}</title>
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <style>
     body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; background: #f8f9fa; color: #212529; margin: 0; padding: 2rem; }
@@ -15,13 +15,15 @@
 </head>
 <body>
   <div class="container">
-    <h1>{{ t('gateway_offline_heading') }}</h1>
-    <p>{{ t('gateway_offline_message') }}</p>
+    <h1>{{ t(texts + 'heading') }}</h1>
+    <p>{{ t(texts + 'message') }}</p>
+    {%- if gateway_name is defined %}
     <div class="detail">
       <strong>{{ t('gateway_name_label') }}:</strong> <code>{{ gateway_name }}</code><br>
       <strong>{{ t('gateway_last_seen_label') }}:</strong> <code>{{ gateway_last_seen }}</code>
     </div>
-    <p style="margin-top: 1.5rem; font-size: 0.875rem;">{{ t('gateway_offline_hint') }}</p>
+    {%- endif %}
+    <p style="margin-top: 1.5rem; font-size: 0.875rem;">{{ t(texts + 'hint') }}</p>
   </div>
 </body>
 </html>

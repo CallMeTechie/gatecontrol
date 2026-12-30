@@ -8,12 +8,12 @@ const nodePath = require('node:path');
 // config-build time (no request-scoped t() available): it speaks the default
 // language of the instance (GC_DEFAULT_LANGUAGE). Where the locales are not
 // loaded (the boot export) the texts come straight from the file.
-function renderMaintenancePage(ctx) { return render('gateway-offline.njk', ctx); }
+function renderMaintenancePage(ctx) { return render('gateway_offline_', ctx); }
 
 /** An address whose gateway did not answer Caddy, and nobody knows yet that it is offline: instead of an empty page. */
-function renderUnreachablePage() { return render('service-unreachable.njk', {}); }
+function renderUnreachablePage() { return render('service_unreachable_', {}); }
 
-function render(file, ctx) {
+function render(texts, ctx) {
   const tmplDir = nodePath.join(__dirname, '..', '..', 'templates');
   const env = nunjucks.configure(tmplDir, { autoescape: true, noCache: false });
   let lang = 'de';
@@ -24,7 +24,7 @@ function render(file, ctx) {
     t = (key) => { const s = translate(lang, key); return s !== key ? s : (require(`../i18n/${lang === 'en' ? 'en' : 'de'}.json`)[key] || key); };
   } catch { /* identity fallback above */ }
   env.addGlobal('t', t);
-  return env.render(file, { lang, ...ctx });
+  return env.render('gateway-offline.njk', { lang, texts, ...ctx });
 }
 
 /** srv0 `errors` route: 502/504 of these hosts, for a browser only — a program keeps the bare answer. null without hosts. */
