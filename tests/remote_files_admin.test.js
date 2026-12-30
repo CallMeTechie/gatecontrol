@@ -28,7 +28,7 @@ const asRoot = process.getuid() === 0;
 describe('whose something new is (on a device that is not real)', () => {
   const area = (uid, names = new Map([[33, 'www-data'], [0, 'root']])) => {
     const s = { ...fakeDevice(), stat: async () => ({ type: 'dir', uid, gid: uid, mode: 0o40755 }) };
-    const w = new Workspace({ person: 1, write: true, sudo: true, connect: async () => {}, audit: () => {} });
+    const w = new Workspace({ person: 1, write: true, target: 'x', login: 'x', sudo: true, connect: async () => {}, audit: () => {} });
     return [new _RootArea(w, s, { uid: 1000, gid: 1001 }, names), s];
   };
   it('the folder says, or the person; only the three answers there are', async () => {
@@ -52,6 +52,20 @@ describe('whose something new is (on a device that is not real)', () => {
     assert.match(last[0][1], /^\/root\/\.local\/share\/Trash\/\.gc-/);
     assert.ok(!s.changes.some(([w, p]) => w === 'mkdir' && p.startsWith('/srv')));
   });
+  it('the folders of an uploaded folder: „whose the folder is“ means the one each is made in', async () => {
+    const own = { '/srv': 33, '/srv/kim': 1005 };
+    const made = [];
+    const [r, s] = area(33);
+    s.stat = async (p) => ({ type: 'dir', uid: own[p] ?? 33, gid: own[p] ?? 33, mode: 0o40755 });
+    s.lstat = async (p) => { if (['/srv/kim/neu', '/srv/kim/neu/tief'].includes(String(p)) && !made.some((m) => m.path === String(p))) throw Object.assign(new Error(), { code: 'not_found' }); return { type: 'dir', uid: 0, gid: 0, mode: 0o40700 }; };
+    r.trash.folderFor = async (p, owner) => { made.push({ path: String(p), uid: owner.uid }); own[p] = owner.uid; };
+    await r.folders(id('/srv'), ['kim', 'neu', 'tief'], 'folder');
+    assert.deepEqual(made, [{ path: '/srv/kim/neu', uid: 1005 }, { path: '/srv/kim/neu/tief', uid: 1005 }]);
+    made.length = 0;
+    delete own['/srv/kim/neu'];
+    await r.folders(id('/srv'), ['kim', 'neu'], 'account');
+    assert.deepEqual(made, [{ path: '/srv/kim/neu', uid: 1000 }]);
+  });
   it('names of the device: only plain ones, else the number', async () => {
     const text = Buffer.from('root:x:0:0::/root:/bin/sh\nb\u202ed:x:7:7::/:\nkaputt\nzwei:x:0:0::/:\nx:x:abc:1::/:\n');
     const s = { closed: null, openFile: async () => 1, fstat: async () => ({ type: 'file' }), read: async (h, at) => (at ? null : text), closeHandle: async () => {} };
@@ -69,7 +83,7 @@ describe('as administrator behind the page', { skip: real.skip }, () => {
   let dir, home, rootHome, seen, device, w, log, app, mode;
   const p = (...a) => path.join(home, ...a);
   const act = async (body, status = 200) => (await supertest(app).post('/x/do').send(body).expect(status)).body;
-  const area = (o = {}) => new Workspace({ person: 1, target: 'g1', account: 'demo', write: true, sudo: true, rootHome, connect: () => device.connect(), audit: (a, d) => log.push([a, d]), ...o });
+  const area = (o = {}) => new Workspace({ person: 1, target: 'g1', login: 'key demo', account: 'demo', write: true, sudo: true, rootHome, connect: () => device.connect(), audit: (a, d) => log.push([a, d]), ...o });
   const rise = async () => { assert.deepEqual(await act({ op: 'root_on', password: PW }), { ok: true }); };
   before(async () => {
     dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gc-admin-')));
@@ -116,7 +130,7 @@ describe('as administrator behind the page', { skip: real.skip }, () => {
     assert.ok(r.wait > 0 && r.wait <= 15);
     assert.equal(fs.readFileSync(seen, 'utf8'), 'falsch\nfalsch\n', 'the third one never reached the device');
     assert.deepEqual(log, [['sudo_refused', { account: 'demo' }], ['sudo_refused', { account: 'demo' }]]);
-    w.person = 2;
+    Object.assign(w, { person: 2, login: 'key two' });
     await rise();
     const text = JSON.stringify([log, device.log.execs]) + require('node:util').inspect(w, { depth: 6 });
     for (const x of ['falsch', 'Geheim']) assert.ok(!text.includes(x));
@@ -231,17 +245,98 @@ describe('as administrator behind the page', { skip: real.skip }, () => {
     assert.deepEqual((await act({ op: 'bin', as: 'root', dir: d })).items.map((i) => i.name), ['a']);
   });
 
+  const wait = async (fn) => { for (let i = 0; i < 500; i++) { const v = fn(); if (v) return v; await new Promise((r) => { setTimeout(r, 10); }); } throw new Error('did not happen'); };
+
   it('root ends in the middle: the line in the log says as root and that nobody knows', async () => {
     await rise();
+    // without root (as in the CI) „the bin of root“ belongs to who runs the tests: refused before anything began otherwise
+    w.root.trash._uid = async () => process.getuid();
     fs.mkdirSync(p('t'));
     for (let i = 0; i < 300; i++) fs.writeFileSync(p('t', String(i)), 'x');
-    await act({ op: 'has_bin', as: 'root', dir: id(home) });
+    assert.equal((await act({ op: 'has_bin', as: 'root', dir: id(home) })).bin, true);
     const { sftp } = w.root;
-    const { unlink } = sftp;
+    const { unlink, setstat } = sftp;
+    if (!asRoot) sftp.setstat = (f, x) => (x.uid === 0 ? Promise.resolve() : setstat.call(sftp, f, x)); // it takes every folder over first
     let k = 0;
     sftp.unlink = (f) => { if (++k === 60) w.root.close('root_over'); return unlink.call(sftp, f); };
-    await supertest(app).post('/x/do').send({ op: 'remove', as: 'root', dir: id(home), ids: [id('t')], forever: true });
-    assert.deepEqual([log.at(-1)[0], log.at(-1)[1].as, log.at(-1)[1].unclear], ['delete', 'root', true]);
+    const r = await supertest(app).post('/x/do').send({ op: 'remove', as: 'root', dir: id(home), ids: [id('t')], forever: true });
+    assert.ok(k >= 60, `it was on its way: ${JSON.stringify(r.body)}`);
+    const [, d] = log.find(([a]) => a === 'delete');
+    assert.deepEqual([d.as, d.unclear, d.count > 0, d.path], ['root', true, true, p('t')]);
+  });
+
+  it('the end of root is said once, with its reason, however it comes', async () => {
+    const offs = () => log.filter(([a]) => a === 'sudo_off').map(([, d]) => d);
+    const ends = {
+      finished: () => act({ op: 'root_off' }),
+      page: () => act({ op: 'start' }),
+      closed: async () => { const { root } = w; root.sftp.close(); await wait(() => root.ended); },
+      access_revoked: async () => { w.close('access_revoked'); },
+    };
+    for (const [why, end] of Object.entries(ends)) {
+      if (w.ended) w = area();
+      await rise();
+      log.length = 0;
+      await end();
+      assert.deepEqual(offs(), [{ account: 'demo', reason: why }], why);
+      if (!w.ended) await act({ op: 'root_off' });
+      w.close('later');
+      assert.equal(offs().length, 1, `${why}: not twice`);
+    }
+    // the connection to the device breaks
+    w = area();
+    await rise();
+    const { root } = w;
+    log.length = 0;
+    w.client.end();
+    await wait(() => root.ended);
+    assert.deepEqual(offs(), [{ account: 'demo', reason: 'closed' }]);
+  });
+
+  it('the page begins anew, or goes back, while root is being made: nobody is root then, nothing of it is left', async () => {
+    for (const op of ['start', 'root_off']) {
+      w = area();
+      await act({ op: 'start' });
+      const { _rise } = w;
+      let made = null;
+      let go;
+      const held = new Promise((r) => { go = r; });
+      w._rise = async (pw) => { made = await _rise.call(w, pw); await held; return made; };
+      const rising = supertest(app).post('/x/do').send({ op: 'root_on', password: PW }).then((r) => r);
+      await wait(() => made);
+      const running = device.log.children.size;
+      await act({ op });
+      go();
+      assert.deepEqual((await rising).body, { ok: false, error: 'root_over' }, op);
+      assert.equal(w.root, null);
+      await act({ op: 'list', as: 'root', dir: id(home) }, 409);
+      await wait(() => device.log.children.size < running); // the sftp-server of root is gone
+      assert.ok(!log.some(([a]) => a === 'sudo_on'));
+      w.close();
+    }
+  });
+
+  it('sudo needs somebody the tries are counted for', () => {
+    const o = { person: 1, connect: async () => {}, audit: () => {}, sudo: true };
+    for (const more of [{}, { target: 'x' }, { login: 'x' }, { target: '', login: 'x' }, { target: 'x', login: '' }]) assert.throws(() => new Workspace({ ...o, ...more }), TypeError, JSON.stringify(more));
+    assert.ok(new Workspace({ ...o, target: 'x', login: () => null }));
+    assert.ok(new Workspace({ ...o, sudo: false }));
+  });
+
+  it('no try without an account to count it for', async () => {
+    w = area({ login: () => null });
+    await act({ op: 'root_on', password: PW }, 409);
+    assert.equal(fs.readFileSync(seen, 'utf8'), '', 'the password never left');
+  });
+
+  it('the password is out of the request before anything looks at it', async () => {
+    const saw = [];
+    const h = handlers({ workspaceOf: (req) => { saw.push(['whose', { ...req.body }]); return null; }, personOf: () => 1, csrf: (req, res, next) => { saw.push(['csrf', { ...req.body }]); next(); } });
+    const x = express();
+    x.use(express.json());
+    x.post('/do', h.act);
+    await supertest(x).post('/do').send({ op: 'root_on', password: PW }).expect(410);
+    assert.deepEqual(saw, [['csrf', { op: 'root_on' }], ['whose', { op: 'root_on' }]]);
   });
 
   it('reading only stays reading only; the end of the access ends root as well', async () => {

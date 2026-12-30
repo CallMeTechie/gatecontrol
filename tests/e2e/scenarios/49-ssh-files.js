@@ -130,14 +130,35 @@ module.exports = (ctx) => {
         await row(p, 'zweimal').waitFor();
         step('files: a lost connection to the device comes back by itself', !(await p.isVisible('.rf-empty')));
 
-        // cancel
-        await p.route('**/upload/*', async (r) => { await new Promise((x) => { setTimeout(x, 1500); }); await r.continue().catch(() => {}); });
-        await input.setInputFiles([{ name: 'abbruch', mimeType: 'text/plain', buffer: Buffer.from('x') }]);
-        await p.getByRole('button', { name: 'abbruch abbrechen' }).click();
-        await p.getByText('abgebrochen').waitFor();
-        await p.waitForTimeout(300);
-        await p.unroute('**/upload/*');
-        step('files: a cancelled upload leaves nothing behind', !fs.existsSync(at('abbruch')) && !fs.readdirSync(app.home).some((f) => f.endsWith('.part')), fs.readdirSync(app.home).join(' '));
+        // cancel, once before the server has said that the upload began, once while its first part is on its way: the
+        // page tidies up when it knows of the part, so the test waits for that answer and not for a time
+        const partsLeft = () => fs.readdirSync(app.home).filter((f) => f.endsWith('.part'));
+        const cancelled = () => p.waitForResponse((r) => r.url().endsWith('/do') && r.request().postDataJSON().op === 'upload_cancel');
+        for (const when of ['begin', 'part']) {
+          let on;
+          let release;
+          const there = new Promise((r) => { on = r; });
+          const held = new Promise((r) => { release = r; });
+          await p.route('**/do', async (r) => {
+            if (when !== 'begin' || r.request().postDataJSON().op !== 'upload') { await r.fallback(); return; }
+            const x = await r.fetch();
+            on();
+            await held;
+            await r.fulfill({ response: x });
+          });
+          await p.route('**/upload/*', async (r) => { on(); await held; await r.continue().catch(() => {}); });
+          await input.setInputFiles([{ name: 'abbruch', mimeType: 'text/plain', buffer: Buffer.from('x') }]);
+          await there;
+          const began = partsLeft().length;
+          const said = cancelled();
+          await p.getByRole('button', { name: 'abbruch abbrechen' }).click();
+          await p.getByText('abgebrochen').first().waitFor();
+          release();
+          const r = await said;
+          step(`files: cancelled (${when}): the part is gone when the server says so`, began === 1 && r.status() === 200 && !partsLeft().length && !fs.existsSync(at('abbruch')), JSON.stringify([began, r.status(), partsLeft()]));
+          await p.unroute('**/upload/*');
+          await p.unroute('**/do');
+        }
 
         // the bin
         await row(p, 'logo.png').locator('input').check();

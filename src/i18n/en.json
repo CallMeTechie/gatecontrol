@@ -2431,6 +2431,7 @@
   "remote.files.root_end": "End",
   "remote.files.root_end_label": "Stop being administrator",
   "remote.files.root_busy": "Uploads as administrator are still running. They will be cancelled.",
+  "remote.files.root_running": "Something is still running. Wait until it is done.",
   "remote.files.root_password": "sudo password",
   "remote.files.root_ask": "Enter the sudo password of the account {{account}} on the device.",
   "remote.files.root_kept": "GateControl does not store it. You are administrator until you end it or close “Files”.",

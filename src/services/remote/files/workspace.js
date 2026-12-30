@@ -67,6 +67,8 @@ class Workspace {
   constructor({ person, connect, target = '', login = null, account = null, startIn = null, write = false, sudo = false, rootHome = '/root', system = [], gateway = false, replaced = null, audit }) {
     // forgotten, nobody would notice: whose it is, and that what happens is written down
     if (person == null || typeof audit !== 'function' || typeof connect !== 'function') throw new TypeError('Workspace: person, connect and audit are needed');
+    // without them the tries with a sudo password would be counted for nobody
+    if (sudo && (!target || (typeof login !== 'string' && typeof login !== 'function') || !login)) throw new TypeError('Workspace: sudo needs target and login');
     Object.assign(this, { person, connect, target, login, account, startIn, write, sudo, rootHome, system, gateway, replaced, audit });
     // system: paths.danger; gateway: the page says so; replaced(path): the next update writes this file anew
     this.aborter = new AbortController();
@@ -76,6 +78,7 @@ class Workspace {
     this.root = null; // the RootArea, while the person works as administrator
     this.rising = false;
     this.transfers = 0; // under way, those of root included
+    this.rise = 0; // counts up when what is becoming root is not wanted any more
     this.asksSudo = false; // sudo said it wants a password: not tried without one again (some count that as a wrong login)
     this.client = null;
     this.sftp = null;
@@ -94,7 +97,7 @@ class Workspace {
   close(reason = 'closed') {
     if (this.ended) return;
     this.ended = reason;
-    if (this.root) this.root.close('ended');
+    if (this.root) this.root.close('ended', reason);
     if (this.sftp) this.sftp.close('ended');
     this.aborter.abort(new SftpError('ended'));
     for (const go of this.waiting.splice(0)) go();
@@ -185,7 +188,7 @@ class Workspace {
 
   /** Where to begin → { dir, home, write, account, sudo }. A page that begins is never administrator already. */
   async start() {
-    await this.rootOff();
+    await this.rootOff('page');
     const s = await this._sftp();
     let dir = this.home;
     if (this.startIn) {
@@ -207,26 +210,32 @@ class Workspace {
   async rootOn(password = null) {
     if (!this.sudo) throw new SftpError('sudo_off');
     if (this.rising) throw new SftpError('busy');
+    let root = null;
     this.rising = true;
     try {
       await this._sftp();
       await this._rootOff();
+      const mine = ++this.rise;
       if (password != null) {
-        const t = tries.take(this.person, this.target, this.login);
+        const login = typeof this.login === 'function' ? this.login() : this.login;
+        if (!login) throw new SftpError('failure'); // the connection says which account it is
+        const t = tries.take(this.person, this.target, login);
         if (!t.ok) throw Object.assign(new SftpError('sudo_wait'), { wait: Math.ceil(t.waitMs / 60000) });
-        try { this.root = await this._rise(password); } catch (e) {
+        try { root = await this._rise(password); } catch (e) {
           // once it was sent, the device may have counted it, whatever came after
-          if (!e.sent) tries.giveBack(this.person, this.target, this.login);
+          if (!e.sent) tries.giveBack(this.person, this.target, login);
           if (e.code === 'password_wrong') { this.audit('sudo_refused', { account: this.account }); e.left = t.left; }
           throw e;
         }
-        tries.right(this.person, this.target, this.login);
+        tries.right(this.person, this.target, login);
       } else {
         if (this.asksSudo) throw new SftpError('password_needed');
-        try { this.root = await this._rise(null); } catch (e) { if (e.code === 'password_needed') this.asksSudo = true; throw e; }
+        try { root = await this._rise(null); } catch (e) { if (e.code === 'password_needed') this.asksSudo = true; throw e; }
       }
-      if (this.ended) { this.root.close('ended'); throw new SftpError('ended'); }
-      this.audit('sudo_on', { account: this.account });
+      // the page began anew or went back to the account meanwhile: nobody would know of this root
+      if (this.ended || mine !== this.rise) { root.close('root_over'); throw new SftpError(this.ended ? 'ended' : 'root_over'); }
+      this.root = root;
+      root.announce();
       return {};
     } finally { this.rising = false; }
   }
@@ -239,17 +248,16 @@ class Workspace {
     } catch (e) { sftp.close(); throw e; }
   }
 
-  async _rootOff() {
+  async _rootOff(why = 'finished') {
     const r = this.root;
     this.root = null;
     if (!r) return;
     if (!r.sftp.closed) await Promise.all([...r.uploads.values()].map((u) => u.cancel().catch(() => {})));
-    r.close('root_over');
-    this.audit('sudo_off', { account: this.account });
+    r.close('root_over', why);
   }
 
   /** Back to the account: uploads that are not finished go. */
-  async rootOff() { await this._rootOff(); return {}; }
+  async rootOff(why) { this.rise++; await this._rootOff(why); return {}; }
 
   /** The area a request means. It says so itself: what was meant for root never happens as the account, nor the other way. */
   as(who) {
@@ -302,13 +310,13 @@ class Workspace {
     names.forEach((n) => paths.name(n)); // all of them before the first is made
     const s = await this._sftp();
     let at = (await s.realpath(pathOfId(dir))).raw;
-    const own = await this._newOwner(s, at, owner);
     for (const n of names) {
       const p = paths.join(at, n);
       const a = await s.lstat(p).catch((e) => { if (e.code === 'not_found') return null; throw e; });
       // a link to a folder is not followed: the files would land somewhere else than shown
       if (a && a.type !== 'dir') throw new SftpError('exists');
-      if (!a) await this._change(s, 'mkdir', { path: show(p) }, () => folder.create(s, at, n, { owner: own, trash: this.trash }));
+      // „whose the folder is“: of the one it is made in, which may be somebody else's than the one above
+      if (!a) { const into = at; await this._change(s, 'mkdir', { path: show(p) }, async () => folder.create(s, into, n, { owner: await this._newOwner(s, into, owner), trash: this.trash })); }
       at = p;
     }
     return { dir: paths.idOf(at) };
@@ -481,9 +489,11 @@ class Workspace {
   }
 
   async uploadCancel(id) {
-    const u = await this._upload(id);
+    const s = await this._sftp();
+    const u = typeof id === 'string' ? this.uploads.get(id) : null;
+    if (!u) throw new SftpError('not_found');
+    await u.cancel(s); // the connection may be another one than it was begun with
     this.uploads.delete(id);
-    await u.cancel();
     return {};
   }
 
@@ -550,12 +560,21 @@ class RootArea extends Workspace {
     this.trash = new Trash(sftp, { home: this.home, root: true, system: this.system });
   }
 
-  close(reason) {
+  /** Said in the log that it began: then its end is said as well, once and with the reason, however it comes. */
+  announce() {
+    this.told = true;
+    this.area.audit('sudo_on', { account: this.account });
+    this.sftp.onClosed(() => this.close('root_over', 'closed'));
+  }
+
+  /** why: 'finished' („Beenden“) | 'page' (it began anew) | 'closed' (the connection) | why the access ended */
+  close(reason, why = reason) {
     if (this.ended) return;
     this.ended = reason;
     this.sftp.close(reason);
     this.aborter.abort(new SftpError(reason));
     this.uploads.clear();
+    if (this.told) this.area.audit('sudo_off', { account: this.account, reason: why });
   }
 
   async _sftp() {

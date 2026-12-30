@@ -161,6 +161,91 @@ describe('the file area behind the page', { skip: real.skip }, () => {
     assert.equal(conns, 2);
   });
 
+  describe('cancelling an upload', () => {
+    const { SftpError } = require('../src/services/remote/files/sftp');
+    const left = () => fs.readdirSync(home).filter((f) => f.endsWith('.part'));
+    /** A part whose browser stands still in the middle → { status: Promise } */
+    async function standing(u, bytes) {
+      const srv = http.createServer(app).listen(0, '127.0.0.1');
+      await new Promise((r) => { srv.once('listening', r); });
+      const status = new Promise((resolve) => {
+        const q = http.request({ port: srv.address().port, host: '127.0.0.1', method: 'PUT', path: `/x/upload/${u.upload}?at=0`, headers: { 'Content-Length': 1000 } }, (res) => { res.resume(); resolve(res.statusCode); });
+        q.on('error', () => resolve('error'));
+        q.write(bytes);
+      });
+      for (let i = 0; i < 300 && !(w.uploads.get(u.upload).busy && fs.statSync(p(left()[0])).size); i++) await new Promise((r) => { setTimeout(r, 10); });
+      return { status, stop: () => { srv.closeAllConnections(); srv.close(); } };
+    }
+    it('while a part is on its way: it ends, then the file goes, nothing is written any more', async () => {
+      const u = await act({ op: 'upload', dir: id(home), name: 'x', size: 1000 });
+      const part = await standing(u, 'abc');
+      assert.equal(left().length, 1);
+      const seen = [];
+      const { sftp } = w;
+      for (const k of ['write', 'closeHandle', 'unlink']) { const f = sftp[k]; sftp[k] = (...a) => { seen.push(k); return f.apply(sftp, a); }; }
+      await act({ op: 'upload_cancel', upload: u.upload });
+      assert.deepEqual(left(), [], 'gone when the answer comes');
+      assert.equal(await part.status, 404, 'the part ends by itself, without its browser');
+      assert.equal(_running.size, 0);
+      assert.deepEqual(seen, ['closeHandle', 'unlink']);
+      part.stop();
+    });
+    it('a write that is still under way is waited for', async () => {
+      const u = await act({ op: 'upload', dir: id(home), name: 'x', size: 3 });
+      const { sftp } = w;
+      const { write, closeHandle } = sftp;
+      let go;
+      let began;
+      const at = new Promise((r) => { began = r; });
+      const order = [];
+      sftp.write = async (...a) => { began(); await new Promise((r) => { go = r; }); await write.apply(sftp, a); order.push('written'); };
+      sftp.closeHandle = (h) => { order.push('closed'); return closeHandle.call(sftp, h); };
+      const sending = put(u, 0, Buffer.from('abc')).then((r) => r.status);
+      await at;
+      const cancelled = act({ op: 'upload_cancel', upload: u.upload });
+      await new Promise((r) => { setTimeout(r, 50); });
+      go();
+      await cancelled;
+      await sending;
+      assert.deepEqual(order, ['written', 'closed']);
+      assert.deepEqual(left(), []);
+      assert.ok(!fs.existsSync(p('x')));
+    });
+    it('after the connection was lost: removed over the new one', async () => {
+      const u = await act({ op: 'upload', dir: id(home), name: 'x', size: 6 });
+      await put(u, 0, Buffer.from('abc')).expect(200);
+      const gone = new Promise((r) => { w.sftp.onClosed(r); });
+      w.client.end();
+      await gone;
+      await act({ op: 'upload_cancel', upload: u.upload });
+      assert.deepEqual(left(), []);
+    });
+    it('that it could not be removed is said', async () => {
+      const u = await act({ op: 'upload', dir: id(home), name: 'x', size: 6 });
+      const { unlink } = w.sftp;
+      w.sftp.unlink = () => Promise.reject(new SftpError('denied'));
+      assert.equal((await act({ op: 'upload_cancel', upload: u.upload }, 403)).error, 'denied');
+      w.sftp.unlink = unlink;
+      await act({ op: 'upload_cancel', upload: u.upload }); // and it can be tried again
+      assert.deepEqual(left(), []);
+    });
+    it('one that is being finished is finished', async () => {
+      const u = await act({ op: 'upload', dir: id(home), name: 'x', size: 1 });
+      await put(u, 0, Buffer.from('a')).expect(200);
+      const { rename } = w.sftp;
+      let go;
+      let began;
+      const at = new Promise((r) => { began = r; });
+      w.sftp.rename = async (...a) => { began(); await new Promise((r) => { go = r; }); return rename.apply(w.sftp, a); };
+      const done = act({ op: 'upload_finish', upload: u.upload });
+      await at;
+      assert.equal((await act({ op: 'upload_cancel', upload: u.upload }, 429)).error, 'busy');
+      go();
+      await done;
+      assert.equal(fs.readFileSync(p('x'), 'utf8'), 'a');
+    });
+  });
+
   it('the folders of an uploaded folder; a link in the way is not followed', async () => {
     const r = await act({ op: 'folders', dir: id(home), names: ['a', 'b'] });
     assert.equal(Buffer.from(r.dir, 'base64url').toString(), p('a', 'b'));

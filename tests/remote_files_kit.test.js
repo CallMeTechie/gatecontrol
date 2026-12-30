@@ -96,7 +96,7 @@ describe('file area: page', () => {
     assert.equal(K.errorKey('constructor'), 'err_other');
   });
   it('asks only for what the server knows; names are never markup', () => {
-    for (const m of js.matchAll(/\bact\('(\w+)'/g)) assert.ok(OPS.has(m[1]), m[1]);
+    for (const m of js.matchAll(/\bact(?:Of)?\([^,()]+(?:\(\))?, '(\w+)'/g)) assert.ok(OPS.has(m[1]), m[1]);
     assert.doesNotMatch(js, /innerHTML|insertAdjacentHTML|outerHTML|document\.write/);
   });
   it('the terminal page shows nothing of it as long as nobody hands it an area', () => {
