@@ -7,6 +7,7 @@ const dnsChain = require('../../services/dnsChain');
 const autoUpdate = require('../../services/autoUpdate');
 const systemSetup = require('../../services/systemSetup');
 const { requireFeature } = require('../../middleware/license');
+const { personId } = require('../../utils/principal');
 
 const router = Router();
 
@@ -121,14 +122,11 @@ router.post('/auto-update/trigger', (req, res) => {
 // Structured CHANGELOG sections newer than the user's last dismissed version
 // (users.last_seen_version), newest first, ≤ 5. ?all=1 → the latest 5
 // releases regardless (for an explicit "What's new" page). No HTML.
-function sessionUserId(req) {
-  return !req.tokenAuth && req.session && req.session.userId ? req.session.userId : null;
-}
 router.get('/whats-new', (req, res) => {
   try {
     const changelog = require('../../services/changelog');
     const { getDb } = require('../../db/connection');
-    const uid = sessionUserId(req);
+    const uid = personId(req);
     const row = uid ? getDb().prepare('SELECT last_seen_version FROM users WHERE id = ?').get(uid) : null;
     const all = req.query.all === '1' || req.query.all === 'true';
     const r = changelog.whatsNew({ current: pkgVersion(), lastSeen: row ? row.last_seen_version : null, all });
@@ -141,7 +139,7 @@ router.get('/whats-new', (req, res) => {
 // The dashboard notice "Die Pi-hole-Anbindung wurde entfernt"
 // (services/piholeRemoval.js): an administrator closes it, for everybody.
 router.post('/notices/pihole-removed/dismiss', (req, res) => {
-  if (!sessionUserId(req)) return res.status(403).json({ ok: false, error: 'session required', code: 'SESSION_REQUIRED' });
+  if (!personId(req)) return res.status(403).json({ ok: false, error: 'session required', code: 'SESSION_REQUIRED' });
   try {
     require('../../services/piholeRemoval').dismiss();
     res.json({ ok: true });
@@ -152,7 +150,7 @@ router.post('/notices/pihole-removed/dismiss', (req, res) => {
 
 // The dashboard notice "Regeln von zu Hause gelten nicht im VPN" (services/childProtection.js): hidden as it is now, for everybody.
 router.post('/notices/child-vpn/dismiss', (req, res) => {
-  const uid = sessionUserId(req);
+  const uid = personId(req);
   if (!uid) return res.status(403).json({ ok: false, error: 'session required', code: 'SESSION_REQUIRED' });
   try {
     const { id, sig } = req.body || {};
@@ -165,7 +163,7 @@ router.post('/notices/child-vpn/dismiss', (req, res) => {
 });
 
 router.post('/whats-new/seen', (req, res) => {
-  const uid = sessionUserId(req);
+  const uid = personId(req);
   if (!uid) return res.status(403).json({ ok: false, error: 'session required', code: 'SESSION_REQUIRED' });
   const changelog = require('../../services/changelog');
   const current = pkgVersion();

@@ -13,11 +13,12 @@ const { isRequired } = require('../../middleware/twoFactorPolicy');
 const { confirmIdentity, refuse, targetFrom } = require('../../middleware/confirmIdentity');
 const reauth = require('../../services/reauth');
 const logger = require('../../utils/logger');
+const { personId } = require('../../utils/principal');
 
 const router = Router();
 
 router.use((req, res, next) => {
-  if (req.tokenAuth || !req.session || !req.session.userId) {
+  if (personId(req) === null) {
     return res.status(403).json({ ok: false, error: req.t('two_fa.error_session_required') });
   }
   next();

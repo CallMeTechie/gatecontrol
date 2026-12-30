@@ -28,11 +28,12 @@ const { Router } = require('express');
 const edge = require('../../services/edge');
 const { ID_RE } = require('../../services/plugins/constants');
 const logger = require('../../utils/logger');
+const { personId } = require('../../utils/principal');
 
 const router = Router();
 
 router.use((req, res, next) => {
-  if (req.tokenAuth || !req.session || !req.session.userId) return res.status(403).json({ ok: false, error: 'session_required' });
+  if (personId(req) === null) return res.status(403).json({ ok: false, error: 'session_required' });
   next();
 });
 

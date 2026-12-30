@@ -23,6 +23,7 @@ const gcbk = require('../../../services/offsite/gcbk');
 // disk (never into memory) and is read in pieces (backup.readBackupFile).
 const MAX_UPLOAD_BYTES = 1024 * 1024 * 1024;
 const { storage: uploadStorage, readUpload, removeUpload } = require('../../../services/backupUpload');
+const { personId } = require('../../../utils/principal');
 const upload = multer({ storage: uploadStorage(), limits: { fileSize: MAX_UPLOAD_BYTES } });
 
 const router = Router();
@@ -359,7 +360,7 @@ router.delete('/autobackup/:filename', (req, res) => {
 // `scheduled_backups` license feature (like autobackup).
 
 function requireAdminSession(req, res, next) {
-  if (req.tokenAuth || !req.session || !req.session.userId) {
+  if (personId(req) === null) {
     return res.status(403).json({ ok: false, error: 'session required', code: 'SESSION_REQUIRED' });
   }
   const user = require('../../../services/users').getById(req.session.userId);
