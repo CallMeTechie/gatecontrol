@@ -51,7 +51,10 @@ leaves the safe**:
    a recordings drive set up, the session is recorded (screen output only, no
    keystrokes).
 7. **Limits.** One session per gateway and administrator, ends after 30 minutes
-   without input, after 8 hours at the latest.
+   without input, after 8 hours at the latest. Signing out of GateControl also
+   ends the terminals you opened from this sign-in. Whatever runs in tmux keeps
+   running on the gateway. If your access is withdrawn or the gateway is
+   blocked, the session ends at once.
 
 ## Set-up
 
