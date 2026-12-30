@@ -4,6 +4,7 @@
 //
 //   openPlain(client)              the subsystem "sftp", with the rights of the account
 //   openRoot(client, { password }) sftp-server through sudo — „Als Administrator“
+//   checkRoot(client, { password }) may this account run commands as root, with this password? (keySetup.js)
 //
 // The command of openRoot is fixed text plus a random mark, nothing of a person or a device is in it. sudo asks with
 // that mark as its prompt, and only then the password is written — to the channel, never to a command line. The mark
@@ -74,7 +75,18 @@ async function openPlain(client, { timeoutMs = START_MS } = {}) {
  *   no_sftp           no sftp-server on the device       sudo_failed | timeout | closed | exec_refused
  * err.sent: true — the password was written before it failed. Then the device may have counted a wrong login.
  */
-async function openRoot(client, { password = null, timeoutMs = START_MS, quietMs = QUIET_MS } = {}) {
+async function openRoot(client, o) {
+  const r = await throughSudo(client, o, serverScript, (ch, timeoutMs, head) => Sftp.open(ch, { timeoutMs, head }));
+  return { sftp: r.result, asked: r.asked };
+}
+
+/** The same start of sudo, the same errors, and then nothing → { asked } */
+async function checkRoot(client, o) {
+  const { asked } = await throughSudo(client, o, (start) => `echo ${start}`, (ch) => { ch.on('error', () => {}); ch.close(); });
+  return { asked };
+}
+
+async function throughSudo(client, { password = null, timeoutMs = START_MS, quietMs = QUIET_MS } = {}, script, use) {
   let secret = null;
   if (password != null) {
     // one line: a line break would answer a second question as well
@@ -86,10 +98,10 @@ async function openRoot(client, { password = null, timeoutMs = START_MS, quietMs
   const id = crypto.randomBytes(12).toString('hex');
   // env: works in csh as well. -k: no remembered sudo login is used or left behind. LC_ALL=C: messages in English.
   // Without a password -n: sudo says so without asking. A question broken off counts as a failed login on the device
-  const command = `env LC_ALL=C sudo -k ${given ? `-S -p GC-PASS-%%${id}:` : '-n'} -- /bin/sh -c '${serverScript(`GC-START-${id}`, `GC-NONE-${id}`)}'`;
+  const command = `env LC_ALL=C sudo -k ${given ? `-S -p GC-PASS-%%${id}:` : '-n'} -- /bin/sh -c '${script(`GC-START-${id}`, `GC-NONE-${id}`)}'`;
   try {
-    const sftp = await channel(client, 'exec', command, timeoutMs, (ch) => begin(ch, {
-      id, timeoutMs, quietMs,
+    const result = await channel(client, 'exec', command, timeoutMs, (ch) => begin(ch, {
+      id, timeoutMs, quietMs, use,
       classify: (text, code) => sudoError(text, code, given, asked),
       onQuestion(isPassword) {
         if (!isPassword) throw new SftpError('second_factor');
@@ -99,7 +111,7 @@ async function openRoot(client, { password = null, timeoutMs = START_MS, quietMs
         secret = null;
       },
     }));
-    return { sftp, asked };
+    return { result, asked };
   } catch (e) {
     if (asked) e.sent = true;
     throw e;
@@ -149,8 +161,8 @@ function questions(id) {
   };
 }
 
-/** Wait for the mark of serverScript on a new channel, then speak SFTP → Sftp. */
-function begin(ch, { id, timeoutMs, quietMs = 0, onQuestion = null, classify = () => 'no_sftp' }) {
+/** Wait for the start mark on a new channel, then `use` it: speak SFTP → Sftp. */
+function begin(ch, { id, timeoutMs, use = (c, ms, head) => Sftp.open(c, { timeoutMs: ms, head }), quietMs = 0, onQuestion = null, classify = () => 'no_sftp' }) {
   return new Promise((resolve, reject) => {
     const start = Buffer.from(`GC-START-${id}\n`);
     const none = Buffer.from(`GC-NONE-${id}\n`);
@@ -167,7 +179,7 @@ function begin(ch, { id, timeoutMs, quietMs = 0, onQuestion = null, classify = (
       ch.stderr.removeListener('data', onErr);
       ch.removeListener('exit', onExit);
       ch.removeListener('close', onClose);
-      if (!e) { resolve(Sftp.open(ch, { timeoutMs, head })); ch.removeListener('error', onError); return; }
+      if (!e) { resolve(use(ch, timeoutMs, head)); ch.removeListener('error', onError); return; }
       try { ch.close(); } catch { /* closed */ }
       reject(e); // the listener for errors stays: the channel is still closing
     }
@@ -200,4 +212,4 @@ function begin(ch, { id, timeoutMs, quietMs = 0, onQuestion = null, classify = (
   });
 }
 
-module.exports = { openPlain, openRoot, SERVER_PATHS, _paths: null, _questions: questions };
+module.exports = { openPlain, openRoot, checkRoot, SERVER_PATHS, _paths: null, _questions: questions };

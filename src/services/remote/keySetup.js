@@ -50,11 +50,48 @@ const CODES = Object.freeze(['auth_failed', 'password_auth_off', 'unreachable', 
 
 // the POSIX check and the address the device sees GateControl's connection come from — the first word of $SSH_CLIENT
 const PROBE = 'sh -c \'printf "gcposix %s\\n" "${SSH_CLIENT%% *}"\'';
-const SUDO_CHECK = 'env LC_ALL=C sudo -n true';
-const SUDO_VALIDATE = "env LC_ALL=C sudo -S -p '' -v";
-// sudo reads its password from stdin (when it needs one); what follows the marker is the script. A password line that
+// Whether sudo lets the account in is asked first (sudoReady). Then sudo reads its password from stdin (when it needs one); what follows the marker is the script. A password line that
 // sudo did not read (a ticket of the -v before) is read and dropped here — never run by a shell.
 const SUDO_RUN = `env LC_ALL=C sudo -H -S -p '' sh -c 'while IFS= read -r l; do [ "$l" = ${MARKER} ] && exec sh -s; done; exit 90'`;
+
+// why sudo does not let the account in (files/open.js — both sudo, measured) → the code of the answer and what the step says
+const SUDO_SAYS = Object.freeze({
+  password_wrong: ['sudo_password', 'sudo did not take the password'],
+  no_sudo: ['sudo_denied', 'the account may not use sudo'],
+  sudo_limited: ['sudo_denied', 'the account may run other commands only through sudo'],
+  sudo_missing: ['sudo_denied', 'sudo is not installed'],
+  sudo_tty: ['sudo_denied', 'sudo works in a terminal only (requiretty)'],
+  second_factor: ['sudo_denied', 'sudo asks for more than the password (a code)'],
+  account_locked: ['rate_limited', 'the device has locked the account for sudo'],
+  timeout: ['timeout', 'sudo did not answer'],
+  closed: ['unreachable', 'the connection was lost'],
+});
+
+/**
+ * May the account run anything as root, with this password? Asked with a mark of our own as its prompt, so a password is only
+ * sent to a question of sudo. Tries are counted together with „Als Administrator“ of the file area (files/tries.js): a
+ * wrong one counts on the device as well, for the same account.
+ * → { ok: true, asked } | { ok: false, code, detail, retryAfter?, left? }
+ */
+async function sudoReady(c, { password, who, target, login, timeoutMs }) {
+  const { checkRoot } = require('./files/open');
+  const tries = require('./files/tries');
+  const no = (e) => { const [code, detail] = SUDO_SAYS[e && e.code] || ['write_failed', 'sudo ended without starting anything']; return { ok: false, code, detail }; };
+  try { await checkRoot(c, { timeoutMs }); return { ok: true, asked: false }; } catch (e) { if (!e || e.code !== 'password_needed') return no(e); }
+  const t = tries.take(who, target, login);
+  if (!t.ok) return { ok: false, code: 'rate_limited', detail: 'too many wrong sudo passwords for this account', retryAfter: Math.max(1, Math.ceil(t.waitMs / 1000)), left: 0 };
+  try {
+    const { asked } = await checkRoot(c, { password, timeoutMs });
+    tries.right(who, target, login);
+    return { ok: true, asked };
+  } catch (e) {
+    if (!e || !e.sent) tries.giveBack(who, target, login);
+    const r = no(e);
+    if (r.code === 'sudo_password') r.left = t.left;
+    if (r.code === 'rate_limited') Object.assign(r, { left: 0, retryAfter: tries.PAUSE_MS / 1000 });
+    return r;
+  }
+}
 
 function db() { return require('../../db/connection').getDb(); }
 
@@ -484,18 +521,17 @@ async function installKey(plugin, target, args) {
     if (o.restrictFrom && !cleanIp(m[1]) && !res.from.length) return fail({ code: 'write_failed', detail: 'the source address is unknown ($SSH_CLIENT empty)' });
     setLines(res.from);
     if (o.account === 'root') {
-      const chk = await execOnce(c, SUDO_CHECK, { timeoutMs: left(), stderr: true, maxBytes: 1024 });
-      if (chk.code === 127) return fail({ code: 'sudo_denied', detail: 'sudo is not installed' });
-      if (chk.code !== 0) {
-        if (/not in the sudoers|not allowed to|may not run/i.test(chk.err || '')) return fail({ code: 'sudo_denied', detail: chk.err });
-        // a password is needed: check it on its own first, so a wrong one never meets the script
-        const v = await execOnce(c, SUDO_VALIDATE, { timeoutMs: left(), stderr: true, maxBytes: 1024, stdin: sudoPassword + '\n' });
-        if (v.code !== 0) {
-          if (/not in the sudoers|not allowed to|may not run/i.test(v.err || '')) return fail({ code: 'sudo_denied', detail: v.err });
-          return fail({ code: 'sudo_password', detail: 'sudo did not take the password' });
-        }
-        state.sudoNeedsPw = true;
+      // checked on its own first, so a wrong password never meets the script
+      const s = await sudoReady(c, {
+        password: sudoPassword, who: o.actorId == null ? 0 : Number(o.actorId), target: `${plugin.id}\n${t.id}`,
+        login: state.hostKey ? `${state.hostKey.sha256}\n${username}` : null, timeoutMs: left(),
+      });
+      if (!s.ok) {
+        if (s.left != null) res.attemptsLeft = Math.min(res.attemptsLeft, s.left);
+        if (s.retryAfter) res.retryAfter = s.retryAfter;
+        return fail({ code: s.code, detail: s.detail });
       }
+      state.sudoNeedsPw = s.asked;
     }
     const w = await run(keyScript(comment, res.lines), 64 * 1024);
     const ok = w.code === 0 ? parseOk(w.out, comment) : null;

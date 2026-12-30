@@ -142,6 +142,9 @@ Gerät nicht verhindern. Bei einer Sperre nach dreien sperrt also der zweite fal
 nach dem ersten davor warnen. Ein gesperrtes Konto meldet sich meist nicht als solches, sondern wie ein falsches Passwort.
 Erkennbar ist es nur, wenn das Gerät es schreibt oder ablehnt, ohne zu fragen (`account_locked`).
 
+`checkRoot(client, { password })` startet sudo genauso, danach aber nichts. „Schlüssel einrichten“ (`keySetup.js`) fragt damit, ob das
+Konto darf, und zählt falsche Passwörter in derselben Liste.
+
 `tries.js`: zwei falsche Passwörter, dann 15 Minuten Pause, je Person und Gerät und zusätzlich je Konto auf dem Gerät, egal wer es
 versucht (`account`: Host-Schlüssel und Benutzername). Der Aufrufer nimmt mit `take()` einen Versuch und meldet `right()`.
 **`giveBack()` nur, wenn `err.sent` fehlt.** Ist die Liste voll, wird abgelehnt, nie jemand vergessen.
