@@ -46,35 +46,39 @@ async function install(buf) {
 
 // ─── the fake sudo and tmux ───
 
+// both sudo as measured (docs/feature-ssh-files.md): the prompt of -p with %% as %, a second question after a wrong password
 const FAKE_SUDO = `#!/bin/sh
-N=0; V=0; HH=0
+N=0; HH=0; P=$(printf '%s' "$SUDO_PROMPT" | sed 's/%%/%/g')
 while [ $# -gt 0 ]; do
   case "$1" in
     -n) N=1 ;;
-    -v) V=1 ;;
     -H) HH=1 ;;
-    -S) ;;
-    -p) shift ;;
+    -S|-k) ;;
+    -p) P=$(printf '%s' "$2" | sed 's/%%/%/g'); shift ;;
     --) shift; break ;;
     -*) ;;
     *) break ;;
   esac
   shift
 done
-echo "sudo n=$N v=$V H=$HH $1" >> "$FAKE_LOG"
+echo "sudo n=$N H=$HH $1" >> "$FAKE_LOG"
 mode="$FAKE_SUDO_MODE"
 if [ "$mode" = nosudo ]; then echo "sh: 1: sudo: not found" >&2; exit 127; fi
+if [ "$mode" = rsdenied ]; then echo "sudo: I'm sorry kim. I'm afraid I can't do that." >&2; exit 1; fi
 need=1
 [ "$mode" = nopasswd ] && need=0
 if [ $N = 1 ] && [ $need = 1 ]; then echo "sudo: a password is required" >&2; exit 1; fi
-read_pw=$need
-if [ "$mode" = ticket ] && [ $V = 0 ]; then read_pw=0; fi
-if [ $read_pw = 1 ]; then
+if [ "$mode" = ticket ] && [ $HH = 1 ]; then need=0; fi
+if [ $need = 1 ]; then
+  ask() { if [ -z "$P" ]; then :; elif [ "$mode" = rs ]; then printf '[sudo: %s] Password: ' "$P" >&2; else printf '%s' "$P" >&2; fi; }
+  ask
   IFS= read -r pw || pw=
-  if [ "$pw" != "$FAKE_SUDO_PW" ]; then echo "Sorry, try again." >&2; echo "sudo: 1 incorrect password attempt" >&2; exit 1; fi
+  echo "sudo password read" >> "$FAKE_LOG"
+  if [ "$mode" = code ]; then printf 'Verification code: ' >&2; read -r x; exit 1; fi
+  if [ "$pw" != "$FAKE_SUDO_PW" ]; then echo "Sorry, try again." >&2; ask; IFS= read -r pw; exit 1; fi
 fi
-if [ "$mode" = denied ]; then echo "kim is not in the sudoers file.  This incident will be reported." >&2; exit 1; fi
-[ $V = 1 ] && exit 0
+if [ "$mode" = denied ]; then echo "kim is not in the sudoers file." >&2; exit 1; fi
+if [ "$mode" = limited ]; then echo "Sorry, user kim is not allowed to execute '/bin/sh' as root on x." >&2; exit 1; fi
 if [ $HH = 1 ]; then HOME="$FAKE_ROOT_HOME"; export HOME; fi
 exec "$@"
 `;
@@ -525,7 +529,7 @@ describe('installKey: root through sudo', () => {
     assert.deepEqual(d.keys('kim'), []);
     assert.ok(d.log.auth.includes('root:publickey'));
     assert.equal(vault.resolve(ID, r.credential).username, 'root');
-    assert.ok(d.fake().some((l) => l.startsWith('sudo n=0 v=0 H=1 sh')), d.fake().join('\n'));
+    assert.ok(d.fake().some((l) => l.startsWith('sudo n=0 H=1 sh')), d.fake().join('\n'));
   });
 
   it('sudo wants another password: sudo_password, then with sudoPassword', async () => {
@@ -538,13 +542,36 @@ describe('installKey: root through sudo', () => {
     assert.deepEqual(d.keys('root'), [ok.line]);
   });
 
-  it('the account may not use sudo: sudo_denied; no sudo at all too', async () => {
-    await dev('dev-denied', { sudo: 'denied' });
-    assert.deepEqual((await rootTry('dev-denied')).error, { code: 'sudo_denied', step: 'install' });
-    await dev('dev-nosudo', { sudo: 'nosudo' });
-    const r = await rootTry('dev-nosudo');
-    assert.deepEqual(r.error, { code: 'sudo_denied', step: 'install' });
-    assert.equal(r.steps[2].detail, 'sudo is not installed');
+  it('sudo-rs: asks in its own way; never tried without the password first (0.2.8 counts that as a wrong one)', async () => {
+    const d = await dev('dev-rs', { sudo: 'rs' });
+    const r = await asRoot('dev-rs');
+    assert.deepEqual(d.keys('root'), [r.line]);
+    assert.deepEqual(d.fake().filter((l) => l.startsWith('sudo n=1')), []);
+  });
+
+  for (const [mode, detail, sent] of [['denied', /may not use sudo/, 1], ['rsdenied', /may not use sudo/, 0], ['limited', /other commands only/, 1], ['nosudo', /not installed/, 0], ['code', /more than the password/, 1]]) {
+    it(`sudo does not let the account in (${mode}): sudo_denied, not "wrong password"`, async () => {
+      const d = await dev('dev-' + mode, { sudo: mode });
+      const r = await rootTry('dev-' + mode);
+      assert.deepEqual(r.error, { code: 'sudo_denied', step: 'install' });
+      assert.match(r.steps[2].detail, detail);
+      assert.equal(d.fake().filter((l) => l === 'sudo password read').length, sent);
+      assert.deepEqual(d.keys('root'), []);
+    });
+  }
+
+  it('two wrong sudo passwords, then a pause — counted for the account, together with the file area', async () => {
+    const tries = require('../src/services/remote/files/tries');
+    const d = await dev('dev-pause', { sudoPw: ROOT_SUDO_PW });
+    const first = await rootTry('dev-pause');
+    assert.deepEqual([first.error.code, first.attemptsLeft], ['sudo_password', 1]);
+    const { sha256 } = await scanned('dev-pause');
+    assert.deepEqual(tries.take(99, 'the file area', `${sha256}\nkim`), { ok: true, left: 0 });
+    const r = await rootTry('dev-pause', { sudoPassword: ROOT_SUDO_PW });
+    assert.deepEqual([r.error.code, r.attemptsLeft], ['rate_limited', 0]);
+    assert.ok(r.retryAfter > 800 && r.retryAfter <= 900);
+    assert.equal(d.fake().filter((l) => l === 'sudo password read').length, 1, 'the second one never reached sudo');
+    tries._reset();
   });
 
   it('sudo without a password (NOPASSWD): no password line at all', async () => {
