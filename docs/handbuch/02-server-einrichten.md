@@ -297,6 +297,22 @@ nur für Fachleute mit eigener CA.
 
 Weiter mit [Kapitel 3: Gateway einrichten](03-gateway-einrichten.md).
 
+### Neues Gerät auf den Namen einer Person
+
+Kommt ein Gerät auf den Namen einer Person dazu, sagt GateControl es ihr, sobald
+das Gerät wirklich da ist, nicht schon beim Einrichtungscode. Die Mitteilung nennt
+Gerät, Zeit und was zu tun ist, wenn die Person es nicht kennt. Wer es
+eingerichtet hat, steht darin nur als „ein Administrator“.
+
+- Sie steht im Portal unter „Mitteilungen“ und kommt auf die anderen Geräte der
+  Person mit der GateControl-App, in den Ruhezeiten still. Das neue Gerät selbst
+  bekommt sie nicht. Eine E-Mail gibt es dafür nicht.
+- Richtet die Person ihr Gerät selbst ein, kommt die Mitteilung genauso, aber ohne Ton.
+  So fällt auf, wenn sich jemand mit ihrem Passwort in der App angemeldet hat.
+- Kinder bekommen die Mitteilung wie alle anderen.
+- Keine Mitteilung gibt es für Geräte des Haushaltskontos, wenn dasselbe Gerät neu
+  eingerichtet wird und nach dem Einspielen einer Sicherung.
+
 ### Wovor GateControl dich warnt
 
 Mitteilungen gehen an die Administratoren. Wer sie bekommt und ob per App, E-Mail
