@@ -66,7 +66,8 @@ function noStore(res) {
 }
 
 /**
- * Regenerate the session (fixation) and fill it; `done(err)` afterwards. `userId`: who is signed in from now on — the
+ * Regenerate the session (fixation) and fill it; `done(err)` afterwards. `userId`: who is signed in from now on
+ * (false: nobody, null: not known yet) — the
  * remote sessions of the login before end when it was somebody else's (services/remote/revoke.js).
  */
 function freshSession(req, fill, done, userId = null) {
@@ -273,7 +274,7 @@ router.get('/auto', portalPageLimiter, enabled, portalIdentity, (req, res, next)
   const fail = (err) => (err ? next(err) : res.redirect('/portal'));
   if (!valid || !info) {
     if (ticket) logger.warn({ ticketPeer: ticket.peerId, requestPeer: req.portalPeerId }, 'portal login link used from another device');
-    return freshSession(req, (s) => { s.portalAnonymous = true; s.portalNote = 'link_invalid'; }, fail);
+    return freshSession(req, (s) => { s.portalAnonymous = true; s.portalNote = 'link_invalid'; }, fail, false);
   }
   const toTarget = (err) => (err ? next(err) : res.redirect(target));
   if (info.mode === 'multi') {
@@ -283,7 +284,7 @@ router.get('/auto', portalPageLimiter, enabled, portalIdentity, (req, res, next)
   if (!portalOwner.trustEnabled() || ticket.userId == null || !portalDevices.userMayUseDevice(ticket.userId, ticket.peerId)) {
     // Automatic recognition switched off (or nobody to sign in): the portal
     // as it is without the link.
-    return freshSession(req, () => {}, toTarget);
+    return freshSession(req, () => {}, toTarget, false);
   }
   return startPortalSession(req, { userId: ticket.userId, peerId: ticket.peerId, via: 'link' }, (err) => {
     if (err) return next(err);

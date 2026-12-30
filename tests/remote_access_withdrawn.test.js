@@ -462,6 +462,47 @@ describe('the old app API (/client/rdp): the ticket belongs to the app token', (
   });
 });
 
+describe('withdrawn while the plugin answers the old app API', () => {
+  const users = () => require('../src/services/users');
+  for (const [name, act, role] of [
+    ['app token revoked', (p) => api('delete', `/tokens/${p.dev.tokenId}`).expect(200), 'user'],
+    ['role taken', (p) => users().changeRole(p.id, 'user'), 'admin'],
+    ['person disabled', (p) => users().toggle(p.id), 'user'],
+  ]) {
+    it(name, async () => {
+      const p = await person('hook', { role });
+      const dev = H.makeDevice(p.id, { name: 'pc', platform: 'windows', scopes: ['client', 'client:rdp'] });
+      await api('post', `/plugins/${ID}/api/facade`, { answer: { guac: { target: { id: 'pc', host: '10.8.0.251', port: 3389 }, protocol: 'rdp' } } }).expect(200);
+      const runtime = require('../src/services/plugins/runtime');
+      const original = runtime.call;
+      runtime.call = async (id, hook, ...rest) => { const r = await original(id, hook, ...rest); if (hook === 'clientFacade') await act({ id: p.id, dev }); return r; };
+      try {
+        const r = await supertest(app).post('/api/v1/client/rdp/7/browser-session').set('X-API-Token', dev.raw).set('X-Client-Platform', 'windows').send({});
+        assert.equal(r.body.token, undefined, JSON.stringify(r.body));
+        assert.ok(r.status >= 400);
+      } finally { runtime.call = original; }
+      assert.deepEqual(sessions.refsWhere((t) => t.userId === p.id), [], 'no ticket stays');
+    });
+  }
+  it('a ticket whose app token has no known owner is not allowed', async () => {
+    const p = await person('noowner');
+    const ref = await ticket(p.id);
+    db.prepare('DELETE FROM api_tokens WHERE id = ?').run(p.dev.tokenId);
+    assert.equal(sessions.claimApp(ref, p.id, p.dev.tokenId), null);
+    assert.equal(sessions.stillAllowed({ userId: p.id, claimedBy: 'app:' + p.dev.tokenId, claimedOwner: undefined }), false);
+  });
+  it('a call the plugin has not answered yet counts from its beginning, whatever way it was asked', async () => {
+    const runtime = require('../src/services/plugins/runtime');
+    const marks = require('../src/services/remote/accessMarks');
+    const before = marks.now();
+    const open = runtime.call(ID, 'clientFacade', { op: 'list', user: {} }, 5000);
+    marks.mark(['user:0']);
+    assert.equal(runtime.oldestCall(ID), before);
+    await open;
+    assert.equal(runtime.oldestCall(ID), marks.now());
+  });
+});
+
 describe('another person in the same browser', () => {
   const portal = (a, method, p, ip) => a[method](p).set('Host', `home.${require('../config/default').dns.domain}`).set('X-GC-Portal-Peer-IP', ip);
   async function shared() {
@@ -484,7 +525,7 @@ describe('another person in the same browser', () => {
       await c.frame('ready');
       return Object.assign(c, { ref });
     };
-    return { anna, tom, a, ip, pin, terminalOf };
+    return { anna, tom, owner, a, ip, pin, terminalOf };
   }
   it('the PIN of somebody else ends the sessions of the person before; the same person keeps them', async () => {
     const s = await shared();
@@ -499,10 +540,21 @@ describe('another person in the same browser', () => {
   it('also through the picker behind the link of the app, once somebody else signs in', async () => {
     const s = await shared();
     const c = await s.terminalOf(s.anna, await s.pin(s.anna));
-    await portal(s.a, 'get', '/auto?t=unknown', s.ip).expect(302);
-    assert.equal(c.closed, false);
+    const { url } = (await supertest(app).post('/api/v1/client/portal-link').set('Authorization', `Bearer ${s.owner.dev.raw}`).send({}).expect(200)).body;
+    assert.equal((await portal(s.a, 'get', '/auto?t=' + new URL(url).searchParams.get('t'), s.ip).expect(302)).headers.location, '/portal/who');
+    assert.equal(c.closed, false, 'nobody picked yet: it may be the same person');
     await s.pin(s.tom);
     assert.equal((await c.frame('exit')).reason, 'signed_out');
+  });
+});
+
+describe('a link of the app that is not valid', () => {
+  it('leaves nobody signed in, so the sessions end', async () => {
+    const p = await person('badlink');
+    const web = await login(p.username);
+    const c = await terminal(p, { web });
+    await web.get('/auto?t=unknown').expect(302);
+    await c.endsWith('signed_out');
   });
 });
 
@@ -558,6 +610,11 @@ describe('withdrawn while the ticket is being made', () => {
       assert.throws(() => core(), { code: 'not_allowed' });
       assert.throws(() => core({ sid: 'x', since: before }), { code: 'not_allowed' });
       assert.throws(() => screen(p.id, share), { code: 'not_allowed' });
+    });
+    await context().run(ID, p.id, true, async () => {
+      const phone = await person('racephone2');
+      await users().changeRole(phone.id, 'admin', { password: 'Neu!Muster12345' });
+      assert.throws(() => sessions.createScreen(plugin(), { viewer: p.id, sender: { user: phone.id, device: phone.dev.tokenId }, target: { id: 'ph' } }), { code: 'not_allowed' }, 'the sharing person too');
     });
     assert.ok((await sessions.create(plugin(), ask)).ref, 'a new request may again');
   });

@@ -94,7 +94,7 @@ function loginOf(req) {
 
 /**
  * req.session.regenerate for a sign-in. `userId`: who is signed in from here on — the same person keeps the remote
- * sessions of the login before (they belong to the new one now), those of anybody else end. Without `userId` (a step
+ * sessions of the login before (they belong to the new one now), those of anybody else end; false: nobody is. Without `userId` (a step
  * on the way: passkey, second factor, the picker) the new session remembers the login before until somebody is.
  */
 function regenerate(req, userId, done) {
@@ -102,7 +102,7 @@ function regenerate(req, userId, done) {
   req.session.regenerate((err) => {
     if (!err && before) {
       if (userId == null) req.session.remoteFrom = before;
-      else if (before.userId === Number(userId)) sessions().moveOrigin(before.origin, originOf(req.sessionID), before.userId);
+      else if (userId !== false && before.userId === Number(userId)) sessions().moveOrigin(before.origin, originOf(req.sessionID), before.userId);
       else logins([before.origin], 'signed_out', 'person_changed');
     }
     done(err);

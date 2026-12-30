@@ -181,12 +181,13 @@ function admit({ pluginId, targetId, userId }) {
  * gc.remote.session({ user, target, protocol, engine?, mode?, record?, credential?, options?, ttlS? })
  * → { ref, url, expiresAt, mode, protocol, engine, record, from }
  * engine term (ssh only, version 3): the terminal of the core; options.tmux { attach | create: name }.
+ * `ctx` (the core's own callers only, facade.js): { since, origin } of askedBy.
  */
-async function create(plugin, a) {
+async function create(plugin, a, ctx = {}) {
   const o = a && typeof a === 'object' ? a : {};
   if (!licensed(plugin)) throw new SessionError('unlicensed', 'the plugin has no valid licence — no new sessions');
   const user = userOf(o.user);
-  const asked = askedBy(plugin.id, user.id);
+  const asked = askedBy(plugin.id, user.id, ctx);
   const protocol = String(o.protocol || '');
   if (!PROTOCOLS.includes(protocol)) throw new SessionError('invalid', `protocol: one of ${PROTOCOLS.join(', ')}`);
   const mode = o.mode == null ? 'control' : String(o.mode);
@@ -337,12 +338,16 @@ function refsWhere(filter) { return [...tickets.values()].filter((t) => picks(fi
 
 /**
  * Who asks for a ticket: the logins and app tokens of the person's requests in flight (plugins/personContext.js; or the
- * login `sid`), and where the access marks stood when they began.
+ * login `sid`, or `origin`), and where the access marks stood when they began. What the plugin is asked outside of a
+ * person's request (its hooks) counts with the oldest call it has not answered yet.
  */
-function askedBy(pluginId, userId, { sid = null, since = null } = {}) {
+function askedBy(pluginId, userId, { sid = null, origin = null, since = null } = {}) {
   const ctx = require('../plugins/personContext');
-  const origins = sid ? [require('../userSessions').originOf(sid)] : (pluginId ? ctx.origins(pluginId, userId) : []);
-  return { userId, origins, since: since !== null ? since : (pluginId ? ctx.startedAt(pluginId, userId) : marks.now()) };
+  let origins = pluginId ? ctx.origins(pluginId, userId) : [];
+  if (sid) origins = [require('../userSessions').originOf(sid)];
+  else if (origin) origins = [origin];
+  const began = pluginId ? Math.min(ctx.startedAt(pluginId, userId), require('../plugins/runtime').oldestCall(pluginId)) : marks.now();
+  return { userId, origins, since: since === null ? began : Math.min(began, since) };
 }
 
 /** No ticket when the access was withdrawn after they asked: what allowed it may be gone (a role, the login). */
@@ -380,7 +385,7 @@ function stillAllowed(t) {
   if (!enabled(t.userId)) return false;
   if (t.sender && (!enabled(t.sender.userId) || tokenOwner(t.sender.deviceId) !== t.sender.userId)) return false;
   const app = appTokenOf(t);
-  return app === null || tokenOwner(app) === t.claimedOwner;
+  return app === null || (t.claimedOwner != null && tokenOwner(app) === t.claimedOwner);
 }
 
 /** stillAllowed before a token or a connection: a ticket whose access is gone goes too. */
@@ -423,7 +428,7 @@ function createScreen(plugin, a) {
   const owner = userOf(s.user);
   const asked = askedBy(plugin.id, viewer.id);
   stillAsked(asked);
-  stillAsked(askedBy(plugin.id, owner.id));
+  stillAsked(askedBy(plugin.id, owner.id, { since: asked.since }));
   const D = require('../plugins/devices');
   const deviceId = D.idOf(s.device);
   if (deviceId === null) throw new SessionError('invalid', 'sender.device: an app device id');
@@ -569,8 +574,11 @@ function claimApp(ref, userId, tokenId, now = Date.now()) {
   // the core's tickets are for the browser only (gateway remote maintenance: apps come later)
   const known = tickets.get(ref);
   if (known && isCore(known)) return null;
+  // a token revoked while the request runs opens nothing
+  const owner = tokenOwner(tokenId);
+  if (owner == null) return null;
   const t = claimBy(ref, userId, 'app:' + String(tokenId), now);
-  if (t && t.claimedOwner === undefined) t.claimedOwner = tokenOwner(tokenId);
+  if (t && t.claimedOwner === undefined) t.claimedOwner = owner;
   return t && t.kind === 'session' ? t : null;
 }
 
