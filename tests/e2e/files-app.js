@@ -45,6 +45,7 @@ async function start({ admin = null } = {}) {
   const renew = (o = {}) => { if (area) area.close(); area = new Workspace({ person: 1, account: 'demo', write: true, connect: () => device.connect(), audit: (a, d) => log.push([a, d]), ...more, ...o }); };
   renew();
   const env = new nunjucks.Environment(new nunjucks.FileSystemLoader(path.join(ROOT, 'templates')), { autoescape: true });
+  require('../../src/utils/scriptJson').addTo(env);
   const app = express();
   app.use((req, res, next) => {
     res.set('Content-Security-Policy', `default-src 'self'; style-src-elem 'self' 'nonce-${NONCE}'; style-src-attr 'unsafe-inline'; font-src 'self'; script-src 'self' 'nonce-${NONCE}'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'self'`);
