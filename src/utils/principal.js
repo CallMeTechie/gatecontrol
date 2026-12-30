@@ -11,7 +11,8 @@
 //   isToken(req)     „not with an API token“, where a caller without either never gets that far (requireAuth)
 //
 // It only reads what middleware/auth.js (requireAuth) has already checked and decides nothing itself: whether the
-// account is still active, its role and the scopes stay there. A token wins over a session.
+// account is still active, its role and the scopes stay there. requireAuth sets one of the two, never both: with a
+// session it does not look at a token at all. Should both be there anyway, this says token, the one that may less.
 
 const NOBODY = Object.freeze({ kind: 'none' });
 
