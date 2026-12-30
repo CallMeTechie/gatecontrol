@@ -111,9 +111,11 @@
       window.dispatchEvent(new Event('resize')); // charts, maps and plugin frames measure the page again
     }, 320);
   }
+  /** Where the focus goes on opening. With a finger not into the field: that opens the keyboard over half of the screen before anybody has read a word. */
+  function focusIn() { (window.matchMedia('(pointer: coarse)').matches ? $('as-close') : input).focus({ preventScroll: true }); }
   function setOpen(on, o) {
     const opt = o || {};
-    if (gone || on === isOpen()) { if (on && opt.focus) input.focus({ preventScroll: true }); return; }
+    if (gone || on === isOpen()) { if (on && opt.focus) focusIn(); return; }
     animate();
     html.classList.toggle('as-open', on);
     B.apply();
@@ -123,7 +125,7 @@
     if (on) {
       mark(null);
       if (loaded) resync(); else { stopLive(); load(); }
-      if (opt.focus) setTimeout(() => input.focus({ preventScroll: true }), mqFull.matches ? 60 : 30);
+      if (opt.focus) setTimeout(focusIn, mqFull.matches ? 60 : 30);
     } else {
       closePick();
       rememberScroll();

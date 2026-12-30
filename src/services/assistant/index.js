@@ -288,7 +288,7 @@ async function work(run) {
       // sealed before with the same rules: it goes out as it did, replacing it again would find gaps in fixed text
       add('earlier', { role: 'user', text: prompt.earlier(data.earlier.map((f) => ({ at: when(f.at), text: f.text }))), fixed: true });
     }
-    add('question', { role: 'user', text: aboutText(run, data) + prompt.question({ now: when(Date.now()), page: targets.label(c, run.lang, c && c.name && redactor.partAgain(c.name)), gateway: c && c.id, text: data.example ? data.question : redactor.partAgain(data.question, { typed: true }) }) });
+    add('question', { role: 'user', text: aboutText(run, data) + prompt.question({ now: when(Date.now()), zone: require('../notify/router').serverTz(), page: targets.label(c, run.lang, c && c.name && redactor.partAgain(c.name)), gateway: c && c.id, text: data.example ? data.question : redactor.partAgain(data.question, { typed: true }) }) });
 
     // a round may end without a word (after a tool result that is not rare), and with it all that was looked up would be lost
     let offeredWith = null; // what the model wrote along with a plan or an order it laid out
@@ -789,10 +789,11 @@ function status(userId) {
   const why = settings.reason(s);
   const running = runningOf(userId);
   const info = s.provider && s.model ? ai.chat.cachedModel(s.provider, s.model) : null;
+  const seen = info || !s.provider ? null : settings.seenOf(s.provider, s.model);
   return {
     feature: { version: 1, stage: 1, maxSteps: MAX_STEPS, questionMaxChars: QUESTION_MAX },
     enabled: s.enabled && ai.enabled(), ready: !why, reason: why, provider: s.provider, providerName: s.provider ? settings.NAMES[s.provider] : null,
-    model: s.model, modelName: info ? info.name : s.model, effort: s.effort || (info ? info.effortDefault : null), budget: settings.budget(s), activeRunId: running ? running.id : null, plans: plans.summary(), watch: watching.summary(),
+    model: s.model, modelName: info ? info.name : (seen && seen.name) || s.model, effort: s.effort || (info ? info.effortDefault : seen && seen.effort), budget: settings.budget(s), activeRunId: running ? running.id : null, plans: plans.summary(), watch: watching.summary(),
   };
 }
 

@@ -1051,8 +1051,10 @@ function stop() {
   timer = null;
 }
 
-function _resetForTest() {
+/** models: also the lists of models, as after a restart. */
+function _resetForTest({ models = false } = {}) {
   if (process.env.NODE_ENV !== 'test') return;
+  if (models) { modelCache.clear(); chatCache.clear(); }
   windows.clear();
   reservations.clear();
   providers.adapter('anthropic')._forget();

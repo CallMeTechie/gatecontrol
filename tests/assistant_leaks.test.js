@@ -230,7 +230,7 @@ describe('N1, N3 — accounts called like everyday words', () => {
       const run = await ask('Bitte zwei Farben anzeigen, Ben fragt', { context: { page: 'plugins' } });
       const first = stub.calls[0].body;
       assert.equal(first.system[0].text, prompt.system({ lang: 'de', maxSteps: assistant.MAX_STEPS }));
-      assert.match(first.messages[0].content[0].text, /^Jetzt: [\d: -]+\nOffene Seite: Plugins\nFrage: Bitte zwei Far\[Person-\d+\] anzeigen, \[Person-\d+\] fragt$/);
+      assert.match(first.messages[0].content[0].text, /^Jetzt: [\d: -]+ \(Zeitzone [\w/+-]+, auch in allen Werkzeugergebnissen\)\nOffene Seite: Plugins\nFrage: Bitte zwei Far\[Person-\d+\] anzeigen, \[Person-\d+\] fragt$/);
       const book = require('../src/services/assistant/handbook').read('guide', '05.zigbee-diagnose', 'de', { maxChars: 40000 });
       const got = stub.calls[1].body.messages.at(-1).content[0].content;
       assert.ok(got.includes(book.text.slice(0, 1500).replace(/</g, '‹').replace(/>/g, '›')), got.slice(0, 600));

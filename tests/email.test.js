@@ -271,6 +271,18 @@ describe('email: sendMonitoringAlert', () => {
     assert.match(lastSent.text, /RECOVERED/);
   });
 
+  it('a mail that could not be sent is not logged as sent', async () => {
+    email.saveSmtpSettings({ host: 'h.example.com', port: 587, from: 'mon@example.com' });
+    createTransportSpy.mock.restore();
+    createTransportSpy = mock.method(nodemailer, 'createTransport', () => ({ sendMail: async () => { throw new Error('No recipients defined'); } }));
+    email.resetTransporter();
+    const said = [];
+    const log = require('../src/utils/logger');
+    const spy = mock.method(log, 'info', (_o, m) => { said.push(m); });
+    try { await email.sendMonitoringAlert({ to: 'admin@example.com', domain: 'app.example.com', status: 'down', responseTime: 0, target: '10.0.0.1:80' }); } finally { spy.mock.restore(); }
+    assert.ok(!said.includes('Monitoring alert email sent'), said.join());
+  });
+
   it('escapes target field in the alert body — defensive sentinel', async () => {
     email.saveSmtpSettings({ host: 'h.example.com', port: 587, from: 'mon@example.com' });
     await email.sendMonitoringAlert({

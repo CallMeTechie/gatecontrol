@@ -40,6 +40,18 @@
     return (typeof k.alg === 'string' ? k.alg + ' ' : '') + 'SHA256:' + k.sha256;
   }
 
+  /**
+   * An exit frame → { why, again }: the text key of the reason (null: the person ended it, or the page has a text of its
+   * own for it) and whether connecting again makes sense. A program that ended has a code; a device that goes down has none, and
+   * inside tmux (which ends with 0 when its shell does) any other one: its server was taken down.
+   */
+  function ending(m, tmux) {
+    if (m.reason === 'client') return { why: null, again: true };
+    if (m.reason === 'closed') return { why: typeof m.code === 'number' && (!tmux || m.code === 0) ? 'ended_program' : 'ended_device', again: true };
+    if (m.reason === 'connection_lost') return { why: 'ended_device', again: true };
+    return { why: 'ended_core', again: false };
+  }
+
   /** Backoff of the reconnects: 1 s, 2 s, 4 s, 8 s, 15 s; null after the last try. */
   function backoff(attempt) {
     var steps = [1000, 2000, 4000, 8000, 15000];
@@ -124,5 +136,5 @@
     return h ? h + ':' + two(m) + ':' + two(r) : m + ':' + two(r);
   }
 
-  return { PROTOCOL: PROTOCOL, errorKey: errorKey, isFinal: isFinal, parseFrame: parseFrame, fingerprintText: fingerprintText, backoff: backoff, parseCast: parseCast, parseSize: parseSize, indexAt: indexAt, clock: clock, cleanSelection: cleanSelection };
+  return { PROTOCOL: PROTOCOL, errorKey: errorKey, isFinal: isFinal, parseFrame: parseFrame, fingerprintText: fingerprintText, backoff: backoff, ending: ending, parseCast: parseCast, parseSize: parseSize, indexAt: indexAt, clock: clock, cleanSelection: cleanSelection };
 }));

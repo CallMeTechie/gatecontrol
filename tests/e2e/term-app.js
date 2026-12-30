@@ -63,6 +63,7 @@ async function start() {
     // 127.0.0.1 is a secure context (clipboard API), http://term.test in the scenario is not
     url: (mode = 'control', lang = 'de', host = '127.0.0.1') => `http://${host}:${port}/term?mode=${mode}&lang=${lang}`,
     send: (text) => ws && ws.send(Buffer.from(text, 'utf8')),
+    frame: (o) => ws && ws.send(JSON.stringify(o)),
     input: () => input,
     clear: () => { input = ''; },
     size: () => size,
