@@ -2,14 +2,15 @@
 
 Dateibereich zu den SSH-Geräten von „Fernzugriff“ und zu den Gateways mit Fernwartung: ansehen, hoch- und
 herunterladen, neuer Ordner, umbenennen, Papierkorb. Dieses Dokument hält fest, was gelten muss, und wächst mit den
-Teilen. **Stand: nur der SFTP-Client (`sftp.js`), noch ohne Aufrufer.** Für niemanden sichtbar oder erreichbar.
+Teilen. **Stand: SFTP-Client und Öffnen des Kanals, noch ohne Aufrufer.** Für niemanden sichtbar oder erreichbar.
 
 ## Bausteine
 
 | Datei | Aufgabe | Stand |
 |---|---|---|
 | `src/services/remote/files/sftp.js` | SFTP Version 3 auf einem beliebigen Kanal | da |
-| Öffnen des Kanals | Subsystem `sftp`, als Administrator über `sudo` | folgt |
+| `src/services/remote/files/open.js` | Öffnen des Kanals: Subsystem `sftp`, als Administrator über `sudo` | da |
+| `src/services/remote/files/tries.js` | Versuche mit dem sudo-Passwort begrenzen | da |
 | Dateivorgänge, Papierkorb, Übertragung in Stücken | | folgt |
 | Ticketart `files`, Webseite, Protokoll | nach dem Umbau von `sessions.js` („Zugang entzogen beendet Sitzungen“) | folgt |
 | Recht, Hauptschalter, Knöpfe | Plugin „Fernzugriff“ | folgt |
@@ -74,6 +75,8 @@ Grund aus `close(grund)`.
    schon geschrieben sein, während davor einer fehlt.
 2. **Ganze Dateien mit `whole(handle)` lesen**, nicht mit `contents`. `whole` vergleicht mit der Größe aus `fstat` und
    endet mit `short`, wenn weniger ankam. Bei Größe 0 (`/proc`) oder unbekannter Größe gibt es nichts zu vergleichen.
+   `short` kommt erst **nach** den Daten, die schon ausgeliefert sind. Beim Herunterladen muss die Antwort dann
+   abgebrochen werden (Verbindung zerstören). Endet sie normal, hält der Browser die Datei für vollständig.
 3. **Schreiben kürzt nie.** Wird eine Datei an Ort und Stelle durch kürzeren Inhalt ersetzt, bleibt ihr altes Ende
    stehen. Deshalb immer eine neue Datei schreiben und tauschen.
 4. **`rename` „ersetzt nie“ ist eine Zusage des Servers, nicht des Clients.** OpenSSH hält sie, andere vielleicht nicht.
@@ -81,6 +84,8 @@ Grund aus `close(grund)`.
 5. **Namen sind fremder Text.** Zeilenumbrüche, Steuerzeichen und Zeichen, die die Schreibrichtung drehen, sind erlaubt.
    Oberfläche und Protokoll zeigen sie ersetzt oder maskiert, nie roh, und nie als HTML. Geöffnet wird über `raw`.
 6. Ein Fehler der Quelle oder von `onProgress` kommt als `source`, der ursprüngliche in `err.cause`.
+   Ausnahme: Ist die Quelle selbst ein `Sftp` (Kopieren von Gerät zu Gerät), kommt ihr Fehler mit seinem eigenen Code
+   an und sieht aus wie einer des Ziels. Wer so kopiert, muss die Fehler der Quelle vorher selbst kennzeichnen.
 
 **Die Gegenseite gilt als nicht vertrauenswürdig.** Paket höchstens 256 KiB + 1 KiB. Jedes Feld nur innerhalb seines
 Pakets, hinter dem letzten darf nichts stehen (Ausnahme: Antworten auf Erweiterungen, daraus wird nichts behalten).
@@ -95,8 +100,73 @@ Minuten. Höchstens 64 Anfragen sind zugleich offen.
 **Nicht zu erkennen:** Ändert ein lügendes Gerät den Inhalt einer Datei, sieht SFTP das nicht. Gegen Fehler auf der
 Leitung schützt SSH.
 
+## Öffnen (`open.js`)
+
+`openPlain(client)` nimmt das Subsystem. Stört eine Begrüßung in einer Startdatei des Kontos, wird es einmal über einen
+Befehl mit Marke wiederholt. Ist SFTP am Gerät abgeschaltet (`no_sftp`), bleibt es dabei: kein anderer Weg hinein.
+
+`openRoot(client, { password })` startet `env LC_ALL=C SUDO_PROMPT=<Marke> sudo -k -S -- /bin/sh -c '…'`, ohne Passwort
+`sudo -k -n -- …`:
+
+- Der Befehl ist fester Text plus eine Zufallsmarke. Nichts von einer Person oder einem Gerät steht darin.
+- **Die Marke steht im Befehl nie so, wie sudo sie ausgibt** (`%%` statt `%`). Zeigt ein Gerät den Befehl auf der
+  Fehlerausgabe (`set -x`, ein protokollierender `ForceCommand`), ist das keine Frage. Die Schreibweise des Befehls gilt nur in
+  der Form `[sudo: <Marke>] …Password:`, so fragt sudo-rs bis 0.2.8.
+- **`SUDO_PROMPT`, nicht `-p`:** Mit `-p` setzt das klassische sudo die Marke an die Stelle **jeder** Frage, auch der nach einem
+  Code. Das Passwort ginge dann auf eine Code-Frage hinaus.
+- Das Passwort geht erst über den Kanal, wenn sudo mit genau dieser Marke fragt und dahinter nichts mehr kommt, bei
+  sudo-rs nur `] …Password:`. Fragt sudo nicht, wird es nie gesendet und kann nicht im SFTP-Strom landen.
+- Eine zweite Frage beendet den Versuch: nach einem Passwort heißt „falsch“, nach etwas anderem `second_factor`. Auch
+  eine Frage ohne unsere Marke (eine Zeile ohne Ende, dann 4 Sekunden Ruhe) ist `second_factor`.
+- Ohne Passwort fragt sudo gar nicht erst (`-n`). Eine Frage, die abgebrochen wird, startet auf dem Gerät eine Anmeldung und
+  kann dort als Fehlversuch zählen.
+- `-k`: Es wird keine gemerkte sudo-Anmeldung benutzt oder hinterlassen.
+- Den Pfad des `sftp-server` sucht das Skript in einer festen Liste (`SERVER_PATHS`).
+- Der Text von sudo verlässt die Funktion nicht, nach außen geht nur ein Code (Liste im Kopf von `openRoot`). Was nicht
+  verstanden wird, endet als `sudo_failed`.
+- **`err.sent`**: Das Passwort war schon geschrieben, als es scheiterte. Dann kann das Gerät gezählt haben.
+
+**Zwei sudo, gemessen** (1.9.15; sudo-rs 0.2.2, 0.2.8, 0.2.13, 0.2.16; Ubuntu nimmt seit 25.10 sudo-rs):
+
+| | sudo | sudo-rs |
+|---|---|---|
+| Frage mit `SUDO_PROMPT` | nur die Marke, nur anstelle von „Password:“ | `[sudo: Marke] Password: `, vor jeder verdeckten Frage, auch vor der nach einem Code |
+| Frage mit `-p` | nur die Marke, anstelle **jeder** Frage | wie oben |
+| `%%` | `%` | `%`, mit `SUDO_PROMPT` erst nach 0.2.8 |
+| Konto darf nicht, oder nur einzelne Befehle | fragt erst, dann zwei verschiedene Sätze | fragt nicht, ein Satz für beides (→ `no_sudo`) |
+| falsches Passwort | fragt noch einmal | fragt noch einmal, oder endet mit „PAM error“ |
+| `-n` | keine Anmeldung | bis 0.2.8 zählt sie als Fehlversuch |
+| `requiretty`, `insults` | ja | unbekannt |
+
+sudo-rs 0.2.2 fragt mit eigenem Text und endet als `sudo_failed`, ohne dass etwas gesendet wird. **Grenze:** Steht in den sudoers
+`passprompt_override`, setzt auch das klassische sudo die Marke vor jede Frage. Das ist nicht zu unterscheiden, das Passwort
+geht dann auch auf eine Code-Frage hinaus.
+
+**Ein falsches Passwort zählt am Gerät doppelt.** sudo fragt danach noch einmal, und auch die abgebrochene zweite Frage ist
+für `pam_faillock` ein Fehlversuch (gemessen, mit offener wie mit geschlossener Eingabe). Das lässt sich ohne Rechte auf dem
+Gerät nicht verhindern. Bei einer Sperre nach dreien sperrt also der zweite falsche Versuch das Konto. Deshalb muss die Seite
+nach dem ersten davor warnen. Ein gesperrtes Konto meldet sich meist nicht als solches, sondern wie ein falsches Passwort.
+Erkennbar ist es nur, wenn das Gerät es schreibt oder ablehnt, ohne zu fragen (`account_locked`).
+
+`tries.js`: zwei falsche Passwörter, dann 15 Minuten Pause, je Person und Gerät und zusätzlich je Konto auf dem Gerät, egal wer es
+versucht (`account`: Host-Schlüssel und Benutzername). Der Aufrufer nimmt mit `take()` einen Versuch und meldet `right()`.
+**`giveBack()` nur, wenn `err.sent` fehlt.** Ist die Liste voll, wird abgelehnt, nie jemand vergessen.
+
+**Pflichten des Aufrufers:**
+
+1. Nach `password_needed` die Person fragen und nicht noch einmal ohne Passwort versuchen: sudo-rs bis 0.2.8 zählt schon das
+   als Fehlversuch.
+2. **Vor** `take()` prüfen, dass es das Ziel gibt und die Person es darf. Sonst füllt jemand die Liste mit erfundenen Zielen.
+3. Nach dem ersten falschen Passwort davor warnen, dass das Gerät das Konto beim nächsten sperren kann.
+
+**Grenze:** Wer das Konto auf dem Gerät schon beherrscht, kann dort ein falsches `sudo` unterschieben und das Passwort
+mitlesen. Das gilt im Terminal genauso.
+
 ## Tests
 
 `tests/remote_files_sftp.test.js` spricht mit dem echten `sftp-server` von OpenSSH, einmal direkt und einmal durch eine
 ssh2-Verbindung, dazu mit einem Gegenüber, das lügt, und mit zufällig beschädigten Antworten (fester Startwert). In der CI ist der echte Server Pflicht (`GC_TEST_SFTP=required`),
 lokal wird ohne ihn übersprungen; `GC_TEST_SFTP_SERVER` nennt einen anderen Pfad.
+
+`tests/remote_files_open.test.js` prüft das Öffnen mit einem Skript, das sudo spielt. `tests/remote_files_sudo_live.test.js`
+nimmt beide echten sudo mit eigenen Testkonten (`GC_TEST_SUDO=classic,rs`, nur als root, eigener CI-Schritt; fehlt eines von beiden, ist er rot).
