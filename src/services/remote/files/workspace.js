@@ -47,7 +47,7 @@ const limits = { grace: 3000, stall: 5 * 60 * 1000, stallDown: 30 * 60 * 1000 };
 // its parts go as well
 const LEFT = new Set(['normal', 'idle', 'time_limit']);
 // refused before anything was changed: no line in the log
-const NOTHING_DONE = new Set(['invalid', 'system', 'exists', 'is_folder', 'no_trash', 'mounted', 'moved', 'in_trash', 'not_found', 'busy', 'offset', 'size', 'no_space', 'unsupported']);
+const NOTHING_DONE = new Set(['invalid', 'system', 'exists', 'is_folder', 'no_trash', 'mounted', 'moved', 'in_trash', 'not_found', 'busy', 'offset', 'size', 'no_space', 'unsupported', 'no_place']);
 
 // what nobody sees: control characters, breaks, marks of the writing direction, joiners, fillers, tags …
 const UNSEEN = /[\p{Cc}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\ufff9-\ufffb]/gu;
@@ -255,15 +255,19 @@ class Workspace {
     if (typeof client.setNoDelay === 'function') client.setNoDelay(true);
     let sftp;
     let home;
+    let uid;
     try {
       sftp = await openPlain(client);
       home = (await sftp.realpath('.')).raw;
+      uid = await owners.whoami(sftp);
+      if (uid == null) uid = (await sftp.stat(home)).uid;
     } catch (e) { client.end(); throw this.ended ? new SftpError('ended') : e; }
     if (this.ended) { sftp.close('ended'); throw new SftpError('ended'); }
     this.home = home;
     // without the line in it GateControl does not get in any more: what lies in it asks for its name as well
     if (this.gateway) this.system = [...this.given, paths.join(home, '.ssh')];
-    this.trash = new Trash(sftp, { home, system: this.system, still: () => this._still() });
+    // signed in as root: the same care as „Als Administrator“
+    this.trash = new Trash(sftp, { home, uid, root: uid === 0, system: this.system, still: () => this._still() });
     this.sftp = sftp;
     return sftp;
   }
@@ -692,7 +696,7 @@ class RootArea extends Workspace {
   constructor(area, sftp, own, names) {
     super({ person: area.person, connect: async () => { throw new SftpError('root_over'); }, account: area.account, write: area.write, system: area.system, replaced: area.replaced, audit: (a, d) => area.audit(a, { ...d, as: 'root' }) });
     Object.assign(this, { area, sftp, own, names, home: paths.absolute(area.rootHome) });
-    this.trash = new Trash(sftp, { home: this.home, root: true, system: this.system, still: () => this._still() });
+    this.trash = new Trash(sftp, { home: this.home, root: true, uid: 0, system: this.system, still: () => this._still() });
   }
 
   /** Said in the log that it began: then its end is said as well, once and with the reason, however it comes. */
