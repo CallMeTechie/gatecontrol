@@ -13,9 +13,10 @@ Teilen. **Stand: Server und Seite fertig. Erreichbar erst, wenn das Plugin „Fe
 | `src/services/remote/files/staged.js` | Gemeinsamer Kern von Upload und Kopie: vorläufiger Name, dann der richtige in einem Schritt | da |
 | `src/services/remote/files/copy.js` | Kopieren und Verschieben auf dem Gerät | da |
 | `src/services/remote/files/text.js` | Textdateien ganz lesen, Fingerabdruck des Inhalts | da |
-| `src/services/remote/files/tree.js` | Unfertige Kopien von GateControl entfernen | da |
+| `src/services/remote/files/same.js` | Eine Datei öffnen und prüfen, dass sie die am Pfad ist | da |
 | `src/services/remote/files/tries.js` | Versuche mit dem sudo-Passwort begrenzen | da |
 | `src/services/remote/files/paths.js`, `folder.js` | Pfade und Namen prüfen, Ordner lesen, anlegen, umbenennen | da |
+| `src/services/remote/files/tree.js` | Einen Ordner mit Inhalt entfernen, nur im verschlossenen Ordner | da |
 | `src/services/remote/files/trash.js`, `mounts.js` | Papierkorb, endgültig löschen, Schutz für Eingehängtes | da |
 | `src/services/remote/files/transfer.js`, `parts.js`, `move.js` | Hochladen in Stücken, Herunterladen, Umbenennen ohne Überschreiben | da |
 | `src/services/remote/files/cwd.js` | Ordner, in dem die Person gerade arbeitet (tmux) | da |
@@ -209,9 +210,9 @@ endgültig gelöscht werden soll.
 
 ## Übertragung (`transfer.js`, `workspace.js`)
 
-- Hochladen in Stücken von höchstens 8 MiB (die Seite beginnt mit 1 MiB und passt sich der Leitung an), der Reihe nach, in eine eigene Datei `.gc-<id>.part` (0600) neben dem Ziel. Erst wenn
+- Hochladen in Stücken von höchstens 8 MiB (die Seite beginnt mit 1 MiB und passt sich der Leitung an), der Reihe nach, in eine eigene Datei `.gc-<id>.part` (0600). Erst wenn
   jedes Byte da ist, bekommt sie Rechte und Namen. Ein abgerissenes Stück wird ganz wiederholt, auch auf einer neuen
-  Verbindung. Reste verschwinden nach einem Tag, wenn der Ordner geöffnet wird.
+  Verbindung. Reste verschwinden nach einem Tag, wenn jemand mit „Lesen und ändern“ den Ordner oder die Dateien des Geräts öffnet.
   Ein laufender Upload gilt nie als Rest, auch wenn die Uhr des Geräts falsch geht.
 - Abbrechen beendet das laufende Stück, wartet auf das, was gerade geschrieben wird, und entfernt dann die Teil-Datei. Geht das nicht, sagt die
   Antwort es. Ein Upload, der gerade fertiggestellt wird, lässt sich nicht mehr abbrechen (`busy`).
@@ -228,9 +229,9 @@ endgültig gelöscht werden soll.
   die Zeile nennt ebenfalls den Ort. Wer hier selbst eine neue Datei an diese Stelle bringt, sie löscht oder umbenennt, bekommt die alte
   nicht mehr zurückgelegt. Jede Zeile kommt einmal, und nur wenn die alte Datei wirklich im Papierkorb liegt.
   Bricht die Verbindung genau beim Verschieben ab, trägt die Zeile `unclear`. Endet der Bereich beim Zurücklegen, wartet er darauf.
-- Als root liegt die Teil-Datei im geschlossenen Papierkorb. Neben dem Ziel könnte jemand beim Neuverbinden einen Link an ihre
-  Stelle setzen, und root schriebe in eine fremde Datei. Gibt es dort keinen Papierkorb, liegt sie neben dem Ziel und der Upload
-  beginnt nach einem Abbruch von vorn.
+- Die Teil-Datei liegt neben dem Ziel, wenn dort niemand sonst schreiben darf, sonst (und als root immer) im geschlossenen Papierkorb. Neben
+  dem Ziel könnte sonst jemand beim Neuverbinden einen Link an ihre Stelle setzen, und GateControl schriebe in eine andere Datei. Gibt es
+  dort keinen Papierkorb, liegt sie neben dem Ziel, und der Upload beginnt nach einem Abbruch von vorn.
 - Ein vorhandener Name wird nie still überschrieben: fragen, „Name (2)“ oder ersetzen (die alte Datei in den Papierkorb).
 - Beim Ersetzen bleiben Besitzer und Rechte, auch nach einem Abbruch mittendrin. setuid und setgid fallen immer weg. **ACLs
   gehen verloren**, und ein zweiter Name derselben Datei (Hardlink) zeigt weiter den alten Inhalt: SFTP kennt beides nicht.
@@ -302,9 +303,9 @@ dazu hat (`sudo`), sieht den Knopf. Ist das Konto schon root, gibt es ihn nicht.
 
 Auf dem Gerät läuft dafür kein Befehl, ein Name kann also nie als Befehl gelesen werden.
 
-- **Erst fertig, dann sichtbar:** Jeder Eintrag, auch ein ganzer Ordner, entsteht als `.gc-<id>.part` (0700) und bekommt seinen Namen in
-  einem Schritt (`staged.js`, wie beim Upload). Als root liegt er so lange im verschlossenen Papierkorb. Geht etwas schief, bleibt von
-  diesem Eintrag nichts übrig, die anderen laufen weiter.
+- **Erst fertig, dann sichtbar:** Jeder Eintrag, auch ein ganzer Ordner, entsteht als `.gc-<id>.part` (0700) im eigenen, verschlossenen
+  Papierkorb und bekommt seinen Namen in einem Schritt (`staged.js`). Gibt es dort keinen Papierkorb, entsteht er am Ziel, wenn dort niemand
+  sonst schreiben darf, sonst gar nicht (`no_place`). Geht etwas schief, bleibt von diesem Eintrag nichts übrig, die anderen laufen weiter.
 - **Nie überschreiben:** Ist der Name vergeben, fragt die Seite: beide behalten, ersetzen (das Alte kommt in den Papierkorb, auch ein ganzer
   Ordner), überspringen. Neben sich selbst bekommt eine Kopie immer eine Nummer.
 - **Links** werden als Link kopiert, nie verfolgt. Sockets, Pipes und Geräte lassen den Eintrag scheitern (`not_file`).
@@ -316,11 +317,65 @@ Auf dem Gerät läuft dafür kein Befehl, ein Name kann also nie als Befehl gele
 - **Weg der Daten:** `copy-data` von OpenSSH ab 9.0 kopiert auf dem Gerät selbst. Kann es das nicht, liest und schreibt GateControl.
 - **Takt:** Eine Aufgabe (`paste`) arbeitet nur, solange die Seite nachfragt (`paste_go`, je höchstens 1,5 Sekunden). Fragt zwei Minuten niemand,
   endet der Zugang oder root, hört sie auf und räumt weg, was nicht fertig ist. Sie zählt als eine Übertragung der Person.
-- **Grenzen:** 1000 Einträge je Aufgabe, 50.000 Dateien und Ordner je Eintrag, 4 Aufgaben je Bereich, der Platz wird vorher geprüft. Wird eine
+- **Grenzen:** 1000 Einträge je Aufgabe, 50.000 Dateien und Ordner je Eintrag, 4 offene Aufgaben je Bereich, davon 2 zugleich an der Arbeit, der Platz wird vorher geprüft. Wird eine
   Datei beim Kopieren kürzer, gilt das als Fehler (`changed`).
-- **Protokoll:** eine Zeile je Eintrag, `copy` oder `move`, mit `path`, `to`, `size`, `count`, `replaced`, `kept`.
-- `removeTree` entfernt nur Ordner mit dem Namensmuster von GateControl. Als root geschieht das nur im verschlossenen Papierkorb, denn einen
-  Ordner mit so einem Namen kann anderswo auch jemand anderes angelegt haben.
+- **Protokoll:** eine Zeile je Eintrag, `copy` oder `move`, mit `path`, `to`, `size`, `count`, `replaced`, `kept`, `tight`.
+- **Fremde Besitzer:** Gehört ein Eintrag jemand anderem als der Ordner, in dem er liegt, darf nur sein Besitzer die Kopie öffnen (`tight`),
+  die Seite sagt es. Genau so sieht es nämlich aus, wenn jemand einen Link auf einen verschlossenen Ordner untergeschoben hat. Ausgenommen
+  sind Ordner von root, in die sonst niemand schreiben darf (zum Beispiel `/var/www`).
+- **Derselbe Ordner unter anderem Pfad** (bind mount) zählt als derselbe Ordner.
+- Wartet eine Aufgabe auf eine Antwort, gibt sie ihren Platz unter den Übertragungen frei. Zwei arbeiten also zugleich, bis zu vier sind offen.
+- Reißt die Verbindung ab, während etwas ersetzt wird, holt die nächste Verbindung das Alte zurück, bevor jemand den Ordner sieht (siehe unten, „Ersetzen ohne Lücke“).
+  Erst danach räumt sie auf, was unfertig liegt.
+- Hat ein Ordner für seinen Besitzer kein Schreibrecht, bekommt es seine Kopie: Sonst ließe sie sich nicht an ihren Platz schieben.
+- Eine Datei ohne Größenangabe (`/proc`), die nach 16 MB nicht endet, wird nicht kopiert (`not_file`). Eine volle Platte heißt `no_space`.
+
+## Ersetzen ohne Lücke (`staged.js`, `_atOnce`)
+
+Gilt für Hochladen, Speichern, Kopieren und Verschieben, wenn eine Datei eine andere ersetzt.
+
+1. Die alte Datei bekommt im Papierkorb einen zweiten Namen (`hardlink@openssh.com`). Sie bleibt dabei an ihrem Platz.
+2. Dort wird sie geprüft, dann noch einmal, ob am Platz dieselbe liegt.
+3. Ein zweiter solcher Name und `posix-rename@openssh.com` gehen direkt hintereinander hinaus, ohne auf eine Antwort zu warten. So hat auch eine
+   Datei, die in diesem Augenblick den Platz einnimmt, noch einen Namen und kommt in den Papierkorb.
+
+**Feste Regel: Überschreibendes Umbenennen nur in privaten Ordnern** (`trash.isPrivate`). Darf ein anderes Konto den Ordner ändern, könnte es ihn vor
+dem letzten Schritt gegen einen Link tauschen, und ersetzt würde eine gleichnamige Datei an anderer Stelle. Dort gilt immer der Weg über den
+Papierkorb, denn dessen Umbenennen überschreibt nie. Auch neuer Code darf `replace()` (`posix-rename@openssh.com`) nur so benutzen.
+
+In privaten Ordnern gibt es keinen Moment ohne Datei, auch wenn die Verbindung abreißt. Dann entfernt die nächste Verbindung nur den zweiten Namen.
+
+- **Wo das nicht geht** (fremder Ordner, kein OpenSSH, FAT, eine Datei, die Linux uns nicht verlinken lässt), kommt die alte zuerst in den Papierkorb. Reißt es dann ab,
+  verbindet sich GateControl von selbst neu (`_mend`, acht Versuche in etwa vier Minuten) und legt sie zurück. „Als Administrator“ geht das
+  nicht, denn das Passwort ist nicht gespeichert: Dort legt sie der nächste Wechsel zum Administrator zurück. Die
+  Rückfrage vor dem Speichern wichtiger Dateien sagt das (`gap`).
+- **Rest:** Legt root im letzten Umlauf der Leitung eine eigene Datei an den Platz, die unser Konto nicht verlinken darf, wird sie ohne Papierkorb
+  ersetzt. Andere Konten können das nicht, denn in ihren Ordnern gilt der Weg über den Papierkorb.
+
+## Fallen anderer Konten
+
+SFTP kennt nur Pfade. Wer in einem Ordner schreiben darf, kann einen Eintrag zwischen zwei Anfragen gegen einen Link tauschen, und die nächste
+Anfrage landet dort, wohin der Link führt. Das gilt für jeden Teil der Dateien, auch für neue:
+
+1. **Nichts Rekursives außerhalb des eigenen verschlossenen Ordners.** Mit Inhalt entfernt wird nur an einer Stelle (`tree.js`), und nur im
+   Papierkorb oder in einem Ordner, in den niemand sonst schreiben darf. Unterordner anderer Konten werden erst in den verschlossenen Ordner
+   geschoben und dort geleert. Sonst heißt es `no_place`.
+2. **Ansehen verändert nichts.** Beim Auflisten geht höchstens eine einen Tag alte `.gc-….part`-Datei weg, mit einem einzelnen `unlink`, und nur
+   mit „Lesen und ändern“. Ein liegen gebliebener Ordner dieses Namens wird angezeigt, sobald keine
+   laufende Kopie mehr dazugehört, und lässt sich löschen.
+3. **Unfertiges entsteht dort, wo es niemand tauschen kann** (`trash.js`, `place`). Ein Upload liegt neben seinem Ziel nur, wenn dort niemand
+   sonst schreiben darf. Geht beides nicht, wird er nur über seine offene Datei geschrieben und kann nach einem Abriss nicht weitergehen.
+4. **Der echte Pfad wird verglichen,** vor und nach dem Lesen eines Ordners beim Kopieren und vor dem letzten Umbenennen (`changed`, `moved`).
+   Das verkleinert die Lücke, schließt sie aber nicht. Deshalb gibt es zusätzlich die Regel für fremde Besitzer.
+5. **Was offen ist, wird mit dem verglichen, was am Pfad liegt** (`same.js`): echter Pfad, Besitzer, Gruppe, Rechte, Größe und Zeit, beim Kopieren
+   auch mit der gelesenen Liste (`changed`). Eine Datei, die nur wächst, gilt weiter als dieselbe. Das gilt für Kopieren,
+   Herunterladen und Textdateien.
+6. **Überschreibendes Umbenennen nur in privaten Ordnern** (siehe „Ersetzen ohne Lücke“).
+7. **uid 0 ist root,** ob über sudo oder direkt angemeldet. Welches Konto es ist, sagt `/proc/self/status`, nicht der Besitzer des Heimordners.
+   Wer sich direkt als root anmeldet und dort keinen sicheren Papierkorb hat, kann einen Ordner hier deshalb nicht löschen (`no_trash`), so wie
+   „Als Administrator“. Das geht dann nur im Terminal.
+
+Neue Funktionen bekommen dafür Tests in `tests/remote_files_traps*.test.js`, die im schlimmsten Augenblick tauschen.
 
 ## Text bearbeiten (`text.js`)
 
@@ -332,6 +387,14 @@ bedeutet `no_text`, dann bietet die Seite das Herunterladen an.
   einmal, wenn die alte Fassung schon im Papierkorb liegt: Hat in diesem Augenblick jemand geschrieben, kommt sie zurück.
 - **Bei `stale` fragt die Seite:** meine als Kopie speichern, neu laden, trotzdem ersetzen. Ersetzt wird nur die Fassung, die der Person dabei
   gemeldet wurde (`upload_finish` mit `stamp`). Ändert sich die Datei noch einmal, wird wieder gefragt.
+- **Was zählt:** Der Fingerabdruck enthält auch Besitzer, Gruppe und Rechte. Derselbe Text in einer Datei, die jetzt andere lesen dürfen, ist
+  nicht mehr dieselbe Datei. Die Seite sagt das dazu.
+- **Kopie und Neuanlegen:** „Meine als Kopie speichern“ übernimmt die Rechte des Originals, als Administrator auch Besitzer und Gruppe, nie mehr,
+  als beim Öffnen galt. Ist das Original weg, gehört es inzwischen jemand anderem oder lässt sich der Besitzer nicht halten, bekommt die neue
+  Datei `0600` (`tight`), und die Seite sagt es.
+- **Rückfrage bei wichtigen Dateien:** Bei Systemdateien (`danger: 'system'`, `paths.js`) und `authorized_keys` (`'login'`) sagt die Seite
+  einmal je geöffneter Datei vor dem ersten Speichern, was ein Fehler anrichten kann. Getippt werden muss nichts, gesperrt ist nichts.
+- **Unsichtbare Zeichen:** Eine Leiste nennt Anzahl und Zeile, auch bei Zeichen, die die Schreibrichtung ändern. Der Text bleibt, wie er ist.
 - **Die vorige Fassung** liegt nach jedem Speichern im Papierkorb.
 - **Was bleibt:** Rechte, Besitzer und Gruppe. Lassen sich Besitzer oder Gruppe nicht erhalten, wird nicht gespeichert (`keeps_owner`). Die
   Seite bietet eine Kopie an und nennt „Als Administrator“ nur, wer es darf. Zeilenenden bleiben je Zeile, ebenso die Markierung am Dateianfang (BOM). Dateien ohne UTF-8 werden
@@ -347,11 +410,12 @@ bedeutet `no_text`, dann bietet die Seite das Herunterladen an.
 
 ## Bilder ansehen
 
-Die Seite holt das Bild wie einen Download (`download` mit `view`), höchstens 30 MB, und zeigt es als `<img>` aus dem Speicher des Browsers.
+Die Seite holt das Bild wie einen Download (`download` mit `view`), höchstens 30 MB (`too_large`, das prüft auch der Server), und zeigt es als `<img>` aus dem Speicher des Browsers.
 
 - Was es ist, sagen die ersten Bytes, nie der Name: PNG, JPEG, GIF, WebP, AVIF, BMP, ICO. Alles andere wird nicht gezeigt, nur heruntergeladen.
 - **SVG** ist Text. Es kann Skripte enthalten und wird nie als Bild oder Seite geöffnet.
 - Das Protokoll sagt `open` statt `download`. Ein Bild zählt als eine Übertragung der Person und endet mit dem Zugang.
+- Wie jeder Download wird es mit der Datei am Pfad verglichen (`same.js`). Tauscht jemand sie beim Öffnen aus, kommt nichts an (`changed`).
 
 ## Gateways (`gatewaySsh/access.js`, `hostFiles.js`)
 

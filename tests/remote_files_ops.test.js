@@ -106,7 +106,7 @@ describe('the file area', { skip: real.skip }, () => {
       fs.writeFileSync(p(`.gc-${'a'.repeat(24)}.part`), '');
       fs.writeFileSync(p(`.gc-${'b'.repeat(24)}.part`), '');
       fs.utimesSync(p(`.gc-${'b'.repeat(24)}.part`), 1, 1);
-      const r = await folder.read(s, home);
+      const r = await folder.read(s, home, { write: true });
       assert.deepEqual(r.entries.map((e) => e.name).sort(), ['f', 'sub', 'to-gone', 'to-sub']);
       assert.deepEqual(r.entries.find((e) => e.name === 'to-sub').link, { target: 'sub', type: 'dir' });
       assert.deepEqual(r.entries.find((e) => e.name === 'to-gone').link, { target: 'gone', type: null });
@@ -352,6 +352,7 @@ describe('the file area', { skip: real.skip }, () => {
       const u = await Upload.start(s, { dir: home, name: 'x', size: 3, replace: true, trash });
       await u.append(0, [Buffer.from('neu')]);
       const { rename } = s;
+      s.extensions.delete('hardlink@openssh.com'); // a device without it: there is a gap
       s.rename = (a, b) => (String(b) === p('x') ? Promise.reject(new SftpError('failure')) : rename.call(s, a, b)); // neither the new one nor the old one gets there
       try { await assert.rejects(u.finish(), code('failure')); } finally { s.rename = rename; }
       assert.ok(!fs.existsSync(p('x')));

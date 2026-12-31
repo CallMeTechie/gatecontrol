@@ -466,7 +466,9 @@ function emitMcp(type, { userId, requestId, accessId, factor, when, ttlS = null 
   if (!Object.hasOwn(MCP_NOTES, type) || !num(userId) || !about) return null;
   // it goes to one person: in their language
   const lang = text.userLang(num(userId));
-  const actions = type === 'mcp_request_waiting' ? [{ id: 'mcp_request_reject', label: text.t(lang, 'push.action.plan_reject'), type: 'callback' }] : [];
+  // nothing about it is said on the way: the page asks for the sign-in of the administration first
+  const look = type.startsWith('mcp_request_') ? [{ id: 'mcp_request_view', label: text.t(lang, 'push.action.plan_view'), type: 'open_portal', target: `/portal/claude/${requestId}` }] : [];
+  const actions = type === 'mcp_request_waiting' ? [...look, { id: 'mcp_request_reject', label: text.t(lang, 'push.action.plan_reject'), type: 'callback' }] : look;
   if (type.startsWith('mcp_factor_')) {
     if (type !== 'mcp_factor_stays') actions.push({ id: 'mcp_factor_not_me', label: text.t(lang, 'push.action.not_me'), type: 'callback' });
     actions.push({ id: 'mcp_factor_look', label: text.t(lang, 'push.action.sign_in_settings'), type: 'open_portal', target: '/portal/sign-in-settings' });

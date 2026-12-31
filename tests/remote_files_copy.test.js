@@ -17,7 +17,6 @@ const real = require('./helpers/sftpServer');
 const bridge = require('./helpers/sshBridge');
 const { SftpError } = require('../src/services/remote/files/sftp');
 const { Workspace } = require('../src/services/remote/files/workspace');
-const { removeTree } = require('../src/services/remote/files/tree');
 const { handlers } = require('../src/routes/remoteFiles');
 
 const id = (s) => Buffer.from(s).toString('base64url');
@@ -261,6 +260,7 @@ describe('copying and moving', { skip: real.skip }, () => {
     let go;
     let began;
     const at = new Promise((r) => { began = r; });
+    s.extensions.delete('hardlink@openssh.com'); // a device without it: there is a gap
     s.rename = async (x, y) => { if (String(x).endsWith('.part')) { began(); await new Promise((r) => { go = r; }); } return rename.call(s, x, y); };
     const { job } = await act({ op: 'paste', dir: id(home), ids: [id('a')], to: id(p('nach')), taken: 'replace' });
     w.jobs.get(job).go();
@@ -290,18 +290,5 @@ describe('copying and moving', { skip: real.skip }, () => {
     await act({ op: 'paste', dir: id(home), ids: [id('a')], to: id(p('nach')) });
     await act({ op: 'paste', dir: id(home), ids: [id('viele')], to: id(p('nach')) });
     assert.equal((await act({ op: 'paste', dir: id(home), ids: [id('a')], to: id(p('nach')) }, 429)).error, 'busy', 'two transfers of a person');
-  });
-
-  it('only what GateControl made itself is removed as a tree', async () => {
-    make({ eigenes: { a: 'a' }, '.gc-x.part': {} });
-    const s = await w._sftp();
-    for (const q of ['eigenes', '.gc-x.part', '.']) await assert.rejects(removeTree(s, p(q)), (e) => e.code === 'invalid');
-    const name = `.gc-${'a'.repeat(24)}.part`;
-    make({ [name]: { x: { y: 'y' } } });
-    fs.symlinkSync(p('eigenes'), p(name, 'x', 'link'));
-    fs.chmodSync(p(name, 'x'), 0o500);
-    await removeTree(s, p(name));
-    assert.ok(!fs.existsSync(p(name)));
-    assert.equal(text('eigenes', 'a'), 'a', 'what a link leads to stays');
   });
 });

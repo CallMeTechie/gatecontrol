@@ -11,6 +11,7 @@
  *                                (next: portalTickets.portalNext, else /portal)
  *   GET  /portal/observation/<id>, /portal/observations, /portal/orders, /portal/report/<week>   the same for what it noticed
  *   GET  /portal/plan/<id>       „Ansehen“ on a plan of the assistant: to the sign-in of the administration
+ *   GET  /portal/claude/<id>     the same for a request of Claude Code
  *   GET  /portal/who             "Wer bist du?" on a shared device
  *   POST /portal/who             pick a person + portal PIN
  *   POST /portal/switch          "Person wechseln" (shared device)
@@ -300,6 +301,14 @@ router.get('/portal/plan/:id', portalPageLimiter, (req, res) => {
   const m = /^plan_([0-9a-f]{24})$/.exec(String(req.params.id));
   if (!m) return res.redirect('/portal');
   return res.redirect(`${String(config.app.baseUrl).replace(/\/+$/, '')}/login?returnTo=${encodeURIComponent(`/approvals?plan=plan_${m[1]}`)}`);
+});
+
+// „Ansehen“ on a request of Claude Code (docs/feature-mcp.md „Oberfläche“): the same way as a plan
+router.get('/portal/claude/:id', portalPageLimiter, (req, res) => {
+  noStore(res);
+  const m = /^req_([0-9a-f]{24})$/.exec(String(req.params.id));
+  if (!m) return res.redirect('/portal');
+  return res.redirect(`${String(config.app.baseUrl).replace(/\/+$/, '')}/login?returnTo=${encodeURIComponent(`/claude-code/req_${m[1]}`)}`);
 });
 
 // „Anmeldung ansehen“ on the notice about a new passkey or 2FA (services/mcp/factors.js): the own account

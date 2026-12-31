@@ -24,10 +24,13 @@ function overview(userId) {
   const stop = accesses.stopped();
   return {
     licensed: accesses.licensed(), stopped: stop ? { by: stop.by, at: iso(stop.at) } : null, factor: factors.view(userId),
-    areas: Object.entries(stage.AREAS).map(([id, [modes, def]]) => ({ id, modes, default: def })),
+    areas: Object.entries(stage.AREAS).map(([id, [modes, def]]) => ({ id, modes, default: def, usable: stage.USABLE[id] || [] })),
     accesses: store.accesses().map((a) => accesses.view(a, userId)),
   };
 }
+
+/** A request that ended, however: what of it was carried out can be taken back. */
+const ENDED = Object.freeze(['done', 'failed', 'changed', 'needs_attention', 'canceled']);
 
 /** Every administrator sees every request; texts are { key, params }, a secret is not in them. */
 function view(r, who) {
@@ -36,7 +39,7 @@ function view(r, who) {
   const same = !!access && accesses.sameComputer(who.ip, accesses.peer(access.peer_id));
   return {
     id: r.id, state: r.state, code: r.code, digest: r.digest, stage: r.stage, reason: r.reason,
-    access: access ? { id: access.id, account: access.account, computer: (accesses.peer(access.peer_id) || {}).name || null } : null,
+    access: access ? { id: access.id, account: access.account, peerId: access.peer_id, computer: (accesses.peer(access.peer_id) || {}).name || null } : null, byPerson: r.by_person === 1,
     createdAt: iso(r.created_at), expiresAt: iso(r.expires_at), startedAt: iso(r.started_at), endedAt: iso(r.ended_at),
     decision: r.decided_at ? { by: r.decided_name, via: r.via, method: r.method, at: iso(r.decided_at) } : null,
     can: { approve: r.state === 'open' && own && !same, reject: r.state === 'open' },
@@ -44,11 +47,68 @@ function view(r, who) {
     ...(r.state === 'open' && (!own || same) ? { whyNot: own ? 'same_computer' : 'not_yours' } : {}),
     // `n` is the order it runs in; the page shows the strictest first (`first`)
     first: store.steps(r.id).slice().sort((a, b) => stage.severity(b.effect) - stage.severity(a.effect) || a.n - b.n).map((s) => s.n),
+    undoOf: r.undo_of || null, undone: (store.undoOf(r.id) || {}).state === 'done', undo: ENDED.includes(r.state) && own && !same && requests.undoable(r.id).length > 0 && (store.undoOf(r.id) || { state: 'open' }).state === 'open',
     steps: store.steps(r.id).map((s) => ({ n: s.n, function: s.function, effect: s.effect, state: s.state, code: s.code, texts: store.parse(s.texts) })),
   };
 }
 function get(id, who) { requests.tidy(); return view(requests.row(id), who); }
+/** The person takes back what Claude did: a request like any other, theirs to confirm. */
+async function undo(id, who) {
+  const r = requests.row(id);
+  const a = store.access(r.access_id);
+  if (!a || a.owner_user_id !== who.userId || !accesses.admin(who.userId)) throw new McpError('not_yours');
+  if (accesses.sameComputer(who.ip, accesses.peer(a.peer_id))) throw new McpError('same_computer');
+  return get((await requests.undo(r.access_id, id, { byPerson: true })).id, who);
+}
 function list({ access = null, open = null, limit = 50 }, who) { requests.tidy(); return store.list({ accessId: access, open, limit }).map((r) => view(r, who)); }
+
+/** The Linux computers with the agent, for the way to their pages. → [{ id, name, connected }] */
+function computers() {
+  const used = new Set(store.accesses().filter((a) => a.enabled === 1).map((a) => a.peer_id));
+  return accesses.computers().map((p) => ({ id: p.id, name: p.name, connected: used.has(p.id) }));
+}
+
+/** What the head of the page says about one computer. */
+async function computer(id) {
+  const p = accesses.peer(id);
+  if (!p) throw new McpError('not_found');
+  const row = require('../../db/connection').getDb().prepare('SELECT client_platform, client_version FROM peers WHERE id = ?').get(id);
+  let online = false;
+  try { online = (await require('../wireguard').getStatus()).peers.some((x) => x.publicKey === p.public_key && x.isOnline === true); } catch { online = false; }
+  return { id, name: p.name, online, agent: row.client_platform === 'linux' ? row.client_version || null : null, ready: row.client_platform === 'linux' && require('./agents').can(id) };
+}
+
+const LOGGED = ['mcp_access_created', 'mcp_access_changed', 'mcp_access_removed', 'mcp_stopped', 'mcp_resumed', 'mcp_reads_paused'];
+/** What happened with an access: looked up per hour, and what was changed about the access itself. Newest first. */
+function log(id, lang, who) {
+  if (!store.access(id)) throw new McpError('not_found');
+  const db = require('../../db/connection').getDb();
+  const title = (fn) => { const e = require('./catalog').get(fn); return e ? e[lang === 'en' ? 'en' : 'de'] : fn; };
+  const looked = require('./reads').list(id).map((r) => ({ at: r.at, kind: 'read', reads: r.functions.reduce((s, f) => s + f.n, 0), areas: new Set(r.functions.map((f) => f.id.split('.')[0])).size, functions: r.functions.map((f) => ({ title: title(f.id), n: f.n })) }));
+  const name = db.prepare('SELECT username, display_name FROM users WHERE id = ?');
+  const own = db.prepare(`SELECT event_type, details, created_at FROM activity_log WHERE event_type IN (${LOGGED.map(() => '?').join(',')}) ORDER BY id DESC LIMIT 1000`).all(...LOGGED)
+    .map((r) => ({ type: r.event_type, at: `${r.created_at.replace(' ', 'T')}Z`, d: store.parse(r.details) || {} }))
+    .filter((r) => r.d.accessId === id || r.type === 'mcp_stopped' || r.type === 'mcp_resumed')
+    .map((r) => {
+      const u = Number.isSafeInteger(r.d.userId) && !r.d.reason ? name.get(r.d.userId) : null;
+      const kind = r.type === 'mcp_access_changed' ? (r.d.enabled ? 'changed' : (['identity', 'moved'].includes(r.d.reason) ? r.d.reason : 'off')) : r.type.replace(/^mcp_(access_)?/, '');
+      const looks = ['created', 'changed'].includes(kind) && r.d.areas ? r.d.areas.read : null;
+      return { at: r.at, kind, ...(['alone', 'off'].includes(looks) ? { looks } : {}), by: u ? u.display_name || u.username : null };
+    });
+  // what it changed or wanted to; `did` and `sum` are written by GateControl when it is laid out
+  const asked = store.list({ accessId: id, limit: 100 }).filter((r) => r.state !== 'open' || !r.by_person).map((r) => {
+    const back = store.undoOf(r.id);
+    return {
+      at: iso(r.ended_at || r.created_at), kind: 'request', id: r.id, state: r.state, via: r.via, by: r.decided_name, mine: r.decided_by != null && r.decided_by === who.userId, back: !!r.undo_of,
+      did: store.steps(r.id).map((s) => { const t = store.parse(s.texts) || { lines: [] };
+        // „changed“ only when it was; before that what it is about
+        return s.state === 'done' && t.did ? { done: true, did: t.did, sum: t.sum || null } : { done: false, did: t.title, sum: t.lines[0] && t.lines[0].params.value ? { key: 'mcp.ui.plain', params: { value: t.lines[0].params.value } } : null };
+      }),
+      done: store.steps(r.id).filter((s) => s.state === 'done').length, undone: !!back && back.state === 'done', undo: view(r, who).undo, final: r.state === 'done' && !r.undo_of && !requests.undoable(r.id).length,
+    };
+  });
+  return [...looked, ...asked, ...own].sort((a, b) => (a.at === b.at ? 0 : a.at < b.at ? 1 : -1)).slice(0, 100);
+}
 
 // ─── Accesses ───
 
@@ -131,7 +191,7 @@ function start() {
   const settled = requests.settle().catch((e) => logger.error({ err: e.message }, 'mcp: requests not settled after the restart'));
   if (!timer) {
     timer = setInterval(require('../../utils/loopStall').task('mcp.requests', () => {
-      try { requests.tidy(); factors.watch(); if (Date.now() - pruned > 3600000) { pruned = Date.now(); store.prune(pruned); } } catch (e) { logger.warn({ err: e.message }, 'mcp: tick failed'); }
+      try { require('./parts').sweep(); requests.tidy(); factors.watch(); if (Date.now() - pruned > 3600000) { pruned = Date.now(); store.prune(pruned); } } catch (e) { logger.warn({ err: e.message }, 'mcp: tick failed'); }
     }), TICK_MS);
     timer.unref();
   }
@@ -157,4 +217,4 @@ function beforeRestore() {
   };
 }
 
-module.exports = { McpError, overview, get, list, beginAccess, saveAccess, removeAccess, stopAll, beginResume, resume, propose: requests.propose, beginApprove: requests.beginApprove, approve: requests.approve, reject: requests.reject, onAck, start, halt, beforeRestore };
+module.exports = { McpError, overview, computers, computer, log, get, list, undo, beginAccess, saveAccess, removeAccess, stopAll, beginResume, resume, propose: requests.propose, beginApprove: requests.beginApprove, approve: requests.approve, reject: requests.reject, onAck, start, halt, beforeRestore };

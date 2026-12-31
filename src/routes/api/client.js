@@ -39,6 +39,7 @@ router.use((req, res, next) => {
       product: req.headers['x-client-type'],
       platform: req.headers['x-client-platform'],
     });
+    require('../../services/mcp/agents').note(req.tokenPeerId, req.headers['x-client-platform'], req.headers['x-client-features']);
   }
   next();
 });
@@ -85,6 +86,7 @@ router.use(require('./client/supportBundle'));
 router.use(require('./client/portalLink'));
 // certificate and key of the VPN zone's wildcard, for devices the admin allowed it (off by default)
 router.use(require('./client/vpnCert'));
+router.use(require('./client/mcp'));
 // Trusted-network detection of the apps: is the device in the server's LAN?
 router.use(require('./client/homeNetwork'));
 // Notification center: ack, inbox, prefs, test (the stream itself is mounted

@@ -125,6 +125,16 @@ describe('file area: page', () => {
     for (const [raw, l] of [['\ufeffa\r\n', false], ['\u00fc\n', true]]) assert.deepEqual(K.textOf(K.textBack(K.textIn(raw, l), K.textIn(raw, l).text), l), K.textIn(raw, l));
   });
 
+  it('what nobody sees in a text: counted, with its line; not line ends, tabs and emojis', () => {
+    const f = (t, b) => { const r = K.unseen(t, b); return r && [r.count, r.line, r.turns]; };
+    for (const t of ['', 'a\tb\r\nc\n', 'ä 😀 👨\u200d👩\u200d👧 ❤\ufe0f 1\ufe0f\u20e3 \u00a0']) assert.equal(f(t), null, t);
+    assert.deepEqual(f('a\nb\u200b'), [1, 2, false]);
+    assert.deepEqual(f('a\u200b\nb\nc\u202e\u2066'), [3, 3, true]);
+    assert.deepEqual(f('\u001b[31m\u0085'), [2, 1, false]);
+    assert.deepEqual([f('gr\u0085n', true), f('a\u0001', true)], [null, [1, 1, false]]);
+    assert.ok(f('\u200b'.repeat(100000))[0] === 100000);
+  });
+
   it('changed: the lines between what stayed at the start and at the end', () => {
     for (const [a, c, want] of [['a\nb\nc', 'a\nx\nc', [1, 1, 1]], ['a', 'a', [1, 0, 0]], ['a\nb', 'a\nx\ny\nb', [1, 0, 2]], ['a\na\na', 'a\na', [2, 1, 0]], ['', 'a\nb', [0, 1, 2]]]) assert.deepEqual(Object.values(K.changed(a, c)), want, JSON.stringify([a, c]));
   });

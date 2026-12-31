@@ -135,30 +135,34 @@ describe('the file area as root', { skip: required ? false : 'GC_TEST_FILES_ROOT
     assert.ok(!fs.existsSync(left), 'one nobody goes on with is removed');
   });
 
-  it('without a bin, or with one behind another mount, an upload works but begins again after a break', async () => {
-    fs.mkdirSync(p('view'));
-    await open(`mount -t tmpfs -o mode=755,uid=${SOMEBODY} tmpfs drive; mount --bind source view`);
-    for (const d of ['drive', 'view']) {
-      const u = await Upload.start(s, { dir: p(d), name: 'new', size: 1, trash });
+  it('without a bin an upload works; after a break it goes on only where nobody but root may write', async () => {
+    for (const d of ['view', 'open']) fs.mkdirSync(p(d));
+    // drive: of somebody else; view: a folder of root behind another mount; open: the same, and everybody may write
+    await open(`mount -t tmpfs -o mode=755,uid=${SOMEBODY} tmpfs drive; mount --bind source view; mount -t tmpfs -o mode=755 tmpfs open; mkdir open/a; chmod 777 open/a; mount --bind open/a open/a`);
+    for (const [d, goesOn] of [['drive', false], ['view', true], ['open/a', false]]) {
+      const u = await Upload.start(s, { dir: p(d), name: 'new', size: 2, trash });
       assert.equal(paths.split(u.part).dir.toString(), p(d));
-      await assert.rejects(u.attach(s, trash), code('not_found'));
-      await u.append(0, [Buffer.from('x')]);
+      await u.append(0, [Buffer.from('x')]).catch(() => {});
+      if (goesOn) await u.attach(s, trash); else await assert.rejects(u.attach(s, trash), code('not_found'), d);
+      assert.equal(u.at, 1);
+      await u.append(1, [Buffer.from('y')]);
       await u.finish();
-      assert.deepEqual((await folder.read(s, p(d))).entries.map((e) => e.name), ['new']);
+      assert.deepEqual((await folder.read(s, p(d))).entries.map((e) => e.name), ['new'], d);
     }
   });
 
-  it('replacing keeps owner and mode, also after a break between the bin and the name; never setuid', async () => {
+  for (const gap of [true, false]) it(`replacing keeps owner and mode, also after a break between the bin and the name; never setuid (${gap ? 'with' : 'without'} a gap)`, async () => {
     fs.writeFileSync(p('system/x'), 'old');
     fs.chownSync(p('system/x'), SOMEBODY, SOMEBODY);
     fs.chmodSync(p('system/x'), 0o6640);
     await open();
     const u = await Upload.start(s, { dir: p('system'), name: 'x', size: 3, replace: true, trash });
     await u.append(0, [Buffer.from('new')]);
+    if (gap) s.extensions.delete('hardlink@openssh.com'); else s.replace = async () => { s.close(); throw s.closed; };
     const { rename } = s;
     s.rename = (a, b) => { if (String(b) === p('system/x')) s.close(); return rename.call(s, a, b); };
     await assert.rejects(u.finish());
-    assert.ok(!fs.existsSync(p('system/x')));
+    assert.equal(fs.existsSync(p('system/x')), !gap);
     await open();
     await u.attach(s, trash);
     await u.finish();

@@ -23,6 +23,8 @@
 //   childDevice  Ben has a VPN device
 //   device     { name, own } Mia gets a device: her own, or one an administrator set up → its token and address
 //   phone      an Android phone uses this code    connected   every device shook hands just now
+//   claude     { init: a Linux computer with the agent and an administrator with a name → its number, token and address,
+//                agent: its agent knows Claude Code, age: the passkeys are so many days old, reads: Claude Code looked something up yesterday }
 //   answer     how the plugin answers (its /assistant)    redeem   a computer uses this code and comes into the VPN
 
 process.env.NODE_ENV = 'test';
@@ -114,6 +116,38 @@ async function control(b) {
   if (b.phone) await require('../../src/services/clientEnrollment').redeemCode(b.phone, { hostname: 'Pixel 9', platform: 'android', clientVersion: '3.0.0' }, '192.0.2.77');
   if (b.connected) db().prepare("UPDATE peers SET latest_handshake = ? WHERE peer_type <> 'gateway'").run(Math.floor(Date.now() / 1000) + 1);
   if (b.expire) db().prepare('UPDATE client_enrollment_codes SET expires_at = ? WHERE consumed_at IS NULL').run(Date.now() - 1);
+  let claude;
+  if (b.claude && b.claude.init) {
+    require('../../src/services/license')._overrideForTest({ vpn_peers: -1, http_routes: -1, api_tokens: true });
+    db().prepare("UPDATE users SET display_name = 'Kim Beispiel', language = 'de' WHERE role = 'admin'").run();
+    const add = db().prepare("INSERT INTO peers (name, public_key, allowed_ips, dns, enabled, peer_type, client_platform, client_version) VALUES (?, ?, ?, '10.8.0.1', 1, 'regular', ?, ?)");
+    const id = Number(add.run('debian-werkstatt', 'k-werkstatt', '10.8.0.41/32', 'linux', '1.3.0').lastInsertRowid);
+    add.run('telefon', 'k-telefon', '10.8.0.42/32', 'android', '3.0.0');
+    require('../../src/services/wireguard').getStatus = async () => ({ peers: [{ publicKey: 'k-werkstatt', isOnline: true }] });
+    const web = db().prepare('INSERT INTO routes (domain, target_ip, target_port, enabled, external_enabled, route_type, peer_id) VALUES (?, ?, ?, ?, ?, ?, ?)');
+    web.run('vorschau.example.com', '10.8.0.41', 3000, 0, 1, 'http', id);
+    web.run('intern.example.com', '10.8.0.41', 8080, 1, 0, 'http', id);
+    const printer = Number(add.run('drucker-alt', 'k-drucker', '10.8.0.43/32', null, null).lastInsertRowid);
+    db().prepare("INSERT INTO routes (domain, target_ip, target_port, enabled, external_enabled, route_type, peer_id, mirror_enabled, mirror_targets) VALUES ('druck.example.com', '10.8.0.43', 631, 0, 1, 'http', ?, 1, ?)").run(printer, JSON.stringify([{ peer_id: id + 1, port: 9100 }]));
+    claude = { id, ip: '10.8.0.41', token: require('../../src/services/tokens').create({ name: 'agent', scopes: ['client'], peerId: id }).rawToken };
+  }
+  if (b.claude && b.claude.agent) { // updated: the version that can do it
+    const id = db().prepare("SELECT id FROM peers WHERE name = 'debian-werkstatt'").get().id;
+    db().prepare("UPDATE peers SET client_version = '1.4.0' WHERE id = ?").run(id);
+    require('../../src/services/mcp/agents').note(id, 'linux', 'mcp');
+  }
+  if (b.claude && b.claude.moved) db().prepare("UPDATE peers SET description = 'von Kim' WHERE name LIKE 'telefon%'").run();
+  let ids;
+  if (b.claude && b.claude.ids) {
+    const web = (d) => db().prepare('SELECT id, enabled FROM routes WHERE domain = ?').get(d);
+    ids = { open: web('vorschau.example.com').id, on: web('vorschau.example.com').enabled, inner: web('intern.example.com').id, print: web('druck.example.com').id, phone: db().prepare("SELECT id FROM peers WHERE name LIKE 'telefon%'").get().id, printer: db().prepare("SELECT id FROM peers WHERE name LIKE 'drucker%'").get().id };
+  }
+  if (b.claude && b.claude.age) db().prepare("UPDATE admin_passkeys SET created_at = datetime('now', ?)").run(`-${b.claude.age} days`);
+  if (b.claude && b.claude.reads) {
+    const add = db().prepare('INSERT OR REPLACE INTO mcp_reads (access_id, hour, function, n, first_at) SELECT id, ?, ?, ?, ? FROM mcp_accesses ORDER BY id LIMIT 1');
+    const now = Math.floor(Date.now() / 3600000);
+    for (const [ago, fn, n] of [[24, 'status.problems', 2], [24, 'backups.targets', 1], [25, 'peers.list', 4], [25, 'routes.list', 3], [25, 'logs.errors', 1]]) add.run(now - ago, fn, n, (now - ago) * 3600000 + 17 * 60000);
+  }
   if (b.mail !== undefined) for (const [k, v] of [['smtp_host', 'mail.example.com'], ['smtp_port', '587'], ['smtp_from', 'gc@example.com']]) require('../../src/services/settings').set(k, b.mail ? v : '');
   if (b.bent !== undefined) bent = b.bent;
   if (b.silent !== undefined) silent = b.silent;
@@ -122,7 +156,7 @@ async function control(b) {
   if (b.gatewayName) db().prepare("UPDATE peers SET name = ? WHERE peer_type = 'gateway'").run(b.gatewayName);
   if (b.issued) db().prepare("INSERT INTO tls_status (host, state) VALUES (?, 'issued') ON CONFLICT(host) DO UPDATE SET state = 'issued', last_error_code = NULL").run(b.issued);
   if (b.stopped !== undefined) require('../../src/services/assistant/plans/settings').setStopped(b.stopped ? { by: 'Alex Muster', at: Date.now() } : null);
-  return { device, access: db().prepare("SELECT COUNT(*) AS n FROM peers WHERE peer_type <> 'gateway' AND enabled = 1").get().n, wire: s.wire(), calls: s.calls.length, routes: db().prepare('SELECT domain, external_enabled, target_lan_host, target_lan_port FROM routes ORDER BY id').all(), plans: db().prepare('SELECT id, state FROM assistant_plans ORDER BY created_at, rowid').all() };
+  return { device, claude, ids, access: db().prepare("SELECT COUNT(*) AS n FROM peers WHERE peer_type <> 'gateway' AND enabled = 1").get().n, wire: s.wire(), calls: s.calls.length, routes: db().prepare('SELECT domain, external_enabled, target_lan_host, target_lan_port FROM routes ORDER BY id').all(), plans: db().prepare('SELECT id, state FROM assistant_plans ORDER BY created_at, rowid').all() };
 }
 
 const emit = http.Server.prototype.emit;

@@ -15,10 +15,11 @@ require('./helpers/test-env');
 const real = require('./helpers/sftpServer');
 const bridge = require('./helpers/sshBridge');
 const { SftpError } = require('../src/services/remote/files/sftp');
-const { Workspace } = require('../src/services/remote/files/workspace');
+const { Workspace, _RootArea } = require('../src/services/remote/files/workspace');
 const { stampOf, TEXT_MAX } = require('../src/services/remote/files/text');
 const { handlers } = require('../src/routes/remoteFiles');
 
+const stamp = (s, mode) => stampOf(Buffer.from(s), { uid: process.getuid(), gid: process.getgid(), mode });
 const id = (s) => Buffer.from(s).toString('base64url');
 
 describe('text files', { skip: real.skip }, () => {
@@ -62,9 +63,9 @@ describe('text files', { skip: real.skip }, () => {
     fs.writeFileSync(p('a.sh'), 'eins ä\r\nzwei\n');
     fs.chmodSync(p('a.sh'), 0o750);
     const t = await show('a.sh');
-    assert.deepEqual([t.text, t.latin1, t.stamp, t.dir, t.id, t.path], ['eins ä\r\nzwei\n', false, stampOf(Buffer.from('eins ä\r\nzwei\n')), id(home), id('a.sh'), undefined]);
+    assert.deepEqual([t.text, t.latin1, t.stamp, t.dir, t.id, t.path], ['eins ä\r\nzwei\n', false, stamp('eins ä\r\nzwei\n', 0o750), id(home), id('a.sh'), undefined]);
     assert.deepEqual([t.locked, t.mtime], [false, Math.floor(fs.statSync(p('a.sh')).mtimeMs / 1000)]);
-    assert.deepEqual(await save(t, 'geheim-neu\r\n'), { ok: true, id: id('a.sh'), stamp: stampOf(Buffer.from('geheim-neu\r\n')) });
+    assert.deepEqual(await save(t, 'geheim-neu\r\n'), { ok: true, id: id('a.sh'), stamp: stamp('geheim-neu\r\n', 0o750) });
     assert.equal(fs.readFileSync(p('a.sh'), 'utf8'), 'geheim-neu\r\n');
     assert.equal(fs.statSync(p('a.sh')).mode & 0o7777, 0o750);
     assert.equal(inBin().length, 1);
@@ -201,16 +202,205 @@ describe('text files', { skip: real.skip }, () => {
 
   it('a file whose owner cannot be kept is not saved', async () => {
     fs.writeFileSync(p('a'), 'alt');
-    const upload = await begin(await show('a'), 'meins');
     const s = w.sftp;
     const { lstat } = s;
     // as if it belonged to somebody else (an account that is not root cannot give it back)
     s.lstat = async (q) => { const a = await lstat.call(s, q); return String(q) === p('a') ? { ...a, uid: a.uid + 1 } : a; };
-    const { fsetstat } = s;
+    const { fsetstat, fstat, openFile } = s;
+    const of = new Map(); // handle → is it that file?
+    s.openFile = async (q, how, m) => { const h = await openFile.call(s, q, how, m); of.set(String(h), String(q) === p('a')); return h; };
+    s.fstat = async (h) => { const a = await fstat.call(s, h); return of.get(String(h)) ? { ...a, uid: a.uid + 1 } : a; };
     s.fsetstat = async (h, a) => { if (a.uid != null) throw new SftpError('denied'); return fsetstat.call(s, h, a); };
+    const upload = await begin(await show('a'), 'meins');
     assert.equal((await act({ op: 'upload_finish', upload }, 409)).error, 'keeps_owner');
     assert.equal(fs.readFileSync(p('a'), 'utf8'), 'alt');
     assert.deepEqual(inBin(), []);
+  });
+
+  it('a text exchanged for another file while it is opened is not shown; exchanged while it is saved, it is not replaced', async () => {
+    fs.mkdirSync(p('q')); fs.mkdirSync(p('zu'));
+    fs.writeFileSync(p('q/x'), 'harmlos'); fs.writeFileSync(p('zu/x'), 'GEHEIM!');
+    fs.utimesSync(p('zu/x'), 1e9, 1e9);
+    const text = (status) => act({ op: 'text', dir: id(p('q')), id: id('x') }, status);
+    const swap = () => { fs.renameSync(p('q/x'), p('q/weg')); fs.symlinkSync(p('zu/x'), p('q/x')); };
+    const back = () => { fs.rmSync(p('q/x')); fs.renameSync(p('q/weg'), p('q/x')); };
+    const t = await text();
+    const s = w.sftp;
+    const { openFile } = s;
+    const trap = (again) => { s.openFile = async (q, how, m) => { if (String(q) !== p('q/x') || how !== 'read') return openFile.call(s, q, how, m); swap(); const h = await openFile.call(s, q, how, m); if (again) back(); return h; }; };
+    for (const again of [false, true]) {
+      trap(again);
+      const r = await text(409);
+      assert.equal(r.error, 'changed');
+      assert.ok(!JSON.stringify(r).includes('GEHEIM'));
+      if (!again) back();
+    }
+    s.openFile = openFile;
+    const upload = await begin(t, 'neu');
+    trap(true);
+    assert.equal((await act({ op: 'upload_finish', upload }, 409)).error, 'stale');
+    s.openFile = openFile;
+    assert.deepEqual([fs.readFileSync(p('q/x'), 'utf8'), fs.readFileSync(p('zu/x'), 'utf8')], ['harmlos', 'GEHEIM!']);
+    await act({ op: 'upload_finish', upload });
+    assert.equal(fs.readFileSync(p('q/x'), 'utf8'), 'neu');
+    // where others may write, the unfinished text does not lie either
+    fs.chmodSync(p('q'), 0o777);
+    const u = await begin(await text(), 'noch neuer');
+    assert.deepEqual(fs.readdirSync(p('q')).filter((f) => f.startsWith('.gc-')), []);
+    await act({ op: 'upload_finish', upload: u });
+    assert.equal(fs.readFileSync(p('q/x'), 'utf8'), 'noch neuer');
+  });
+
+  const mode = (f) => (fs.statSync(p(f)).mode & 0o7777).toString(8);
+  const soon = async (is) => { for (let i = 0; i < 300 && !is(); i++) await new Promise((r) => { setTimeout(r, 10); }); return is(); };
+
+  it('replaced without a moment in which it is gone, whatever step the connection breaks at; nothing stays in the bin that was not replaced', async () => {
+    fs.writeFileSync(p('a'), 'alt');
+    let ends = 0;
+    for (let k = 1; k < 200; k++) {
+      const upload = await begin(await show('a'), 'neu' + k);
+      const before = inBin().length;
+      const was = fs.readFileSync(p('a'), 'utf8');
+      const s = w.sftp;
+      const { _ask } = s;
+      const { client } = w;
+      let n = 0;
+      s._ask = function (...x) { assert.ok(fs.existsSync(p('a'))); if (++n === k) client.end(); return _ask.apply(s, x); };
+      const r = await supertest(app).post('/x/do').send({ op: 'upload_finish', upload });
+      assert.ok(fs.existsSync(p('a')), `step ${k}`);
+      if (n < k) { assert.ok(r.body.ok); assert.ok(k > 15, `only ${k} steps`); ends = k; break; }
+      const now = fs.readFileSync(p('a'), 'utf8');
+      assert.ok([was, 'neu' + k].includes(now), now);
+      // the next connection takes the second name away again
+      assert.ok(await soon(() => inBin().length === before + (now === was ? 0 : 1)), `step ${k}: ${now} ${inBin().length} ${before}`);
+      if (now !== was) assert.ok(inBin().some((f) => fs.readFileSync(p('.local/share/Trash/files', f), 'utf8') === was));
+      await supertest(app).post('/x/do').send({ op: 'upload_cancel', upload });
+    }
+    assert.ok(ends);
+    assert.deepEqual(lines('replace_broken'), []);
+  });
+
+  it('another file takes the name in the very moment: it lies in the bin; one step earlier: not replaced', async () => {
+    fs.writeFileSync(p('a'), 'alt');
+    for (const [at, saved] of [[2, true], [1, true], [0, false]]) {
+      const upload = await begin(await show('a'), 'meins' + at);
+      const s = w.sftp;
+      const { hardlink, lstat } = s;
+      const swap = () => { fs.writeFileSync(p('neben'), 'fremd' + at); fs.renameSync(p('neben'), p('a')); };
+      let n = 0;
+      s.hardlink = (...x) => { if (++n === at) swap(); return hardlink.apply(s, x); };
+      // the last look before
+      if (!at) s.lstat = (q) => { if (n === 1 && String(q) === p('a')) { n = 9; swap(); } return lstat.call(s, q); };
+      const r = await supertest(app).post('/x/do').send({ op: 'upload_finish', upload });
+      Object.assign(s, { hardlink, lstat });
+      const bin = inBin().map((f) => fs.readFileSync(p('.local/share/Trash/files', f), 'utf8'));
+      if (saved && at === 2) assert.deepEqual([r.body.ok, fs.readFileSync(p('a'), 'utf8'), bin.includes('fremd2')], [true, 'meins2', true]);
+      else assert.deepEqual([r.body.error, fs.readFileSync(p('a'), 'utf8')], ['stale', 'fremd' + at]);
+      await supertest(app).post('/x/do').send({ op: 'upload_cancel', upload });
+      fs.writeFileSync(p('a'), 'alt' + at);
+    }
+    assert.deepEqual(parts(), []);
+  });
+
+  it('the connection ends just when the old one lies in the bin: said as that, whichever way', async () => {
+    for (const gap of [false, true]) {
+      fs.writeFileSync(p('a'), 'alt');
+      const upload = await begin(await show('a'), 'neu');
+      if (gap) w.sftp.extensions.delete('hardlink@openssh.com');
+      const { trash, sftp } = w;
+      const u = w.uploads.get(upload);
+      const { put } = trash;
+      // as the end of root does it (workspace.js _left)
+      trash.put = async (...x) => { const r = await put.apply(trash, x); sftp.close('closed'); u.old = null; return r; };
+      assert.equal((await act({ op: 'upload_finish', upload }, 502)).error, 'closed');
+      assert.equal(u.old, null);
+    }
+  });
+
+  it('a device that cannot do it, and two names of one file: as before', async () => {
+    for (const without of ['hardlink@openssh.com', 'posix-rename@openssh.com', null]) {
+      fs.writeFileSync(p('a'), 'alt');
+      const upload = await begin(await show('a'), 'neu');
+      if (without) w.sftp.extensions.delete(without); else w.sftp.hardlink = async () => { throw new SftpError('failure'); };
+      await act({ op: 'upload_finish', upload });
+      assert.equal(fs.readFileSync(p('a'), 'utf8'), 'neu');
+      w.sftp.close(); await new Promise((r) => { setTimeout(r, 20); });
+    }
+    assert.equal(inBin().length, 3);
+    fs.mkdirSync(p('von')); fs.mkdirSync(p('nach'));
+    fs.writeFileSync(p('von/x'), 'eins'); fs.linkSync(p('von/x'), p('nach/x'));
+    const { job } = await act({ op: 'paste', dir: id(p('von')), ids: [id('x')], to: id(p('nach')), move: true, taken: 'replace' });
+    let r; do { r = await act({ op: 'paste_go', job }); } while (r.state !== 'done');
+    assert.deepEqual([fs.existsSync(p('von/x')), fs.readFileSync(p('nach/x'), 'utf8')], [false, 'eins']);
+  });
+
+  it('as a copy, or saved again when it was deleted: never open to more people than the one it comes from', async () => {
+    const copy = async (t, o) => act({ op: 'upload_finish', upload: await begin(t, 'geheim', { stamp: null, taken: 'both', rights: t.rights, ...o }) });
+    for (const [m, want] of [[0o600, '600'], [0o640, '640'], [0o755, '755'], [0o4755, '755']]) {
+      fs.writeFileSync(p('a'), 'x'); fs.chmodSync(p('a'), m);
+      const r = await copy(await show('a'));
+      const name = Buffer.from(r.id, 'base64url').toString();
+      assert.deepEqual([mode(name), r.tight], [want, undefined]);
+      fs.rmSync(p(name));
+    }
+    // opened with other rights than it has now: what both allow
+    fs.chmodSync(p('a'), 0o600);
+    const t = await show('a');
+    fs.chmodSync(p('a'), 0o666);
+    assert.equal(mode(Buffer.from((await copy(t)).id, 'base64url').toString()), '600');
+    // somebody else's by now, and gone
+    fs.chmodSync(p('a'), 0o644);
+    const t2 = await show('a');
+    const r2 = await copy({ ...t2, rights: t2.rights.replace(/^\d+/, '4711') });
+    assert.deepEqual([mode(Buffer.from(r2.id, 'base64url').toString()), r2.tight], ['600', true]);
+    fs.rmSync(p('a'));
+    const r3 = await copy(t2, { taken: 'ask' });
+    assert.deepEqual([mode('a'), r3.tight, fs.readFileSync(p('a'), 'utf8')], ['600', true, 'geheim']);
+    for (const rights of ['x', '1:2', 5, '1:2:9']) await act({ op: 'upload', dir: t2.dir, id: t2.id, size: 1, taken: 'both', rights }, 400);
+  });
+
+  it('the same text with other rights is not the same file', async () => {
+    fs.writeFileSync(p('a'), 'gleich'); fs.chmodSync(p('a'), 0o600);
+    const t = await show('a');
+    fs.chmodSync(p('a'), 0o666);
+    assert.equal((await save(t, 'passwort', 409)).error, 'stale');
+    assert.equal(fs.readFileSync(p('a'), 'utf8'), 'gleich');
+    const now = await show('a');
+    assert.notEqual(now.rights, t.rights);
+    await save(now, 'passwort');
+  });
+
+  it('a file of somebody else in its place, as root', { skip: process.getuid() !== 0 && 'only as root' }, async () => {
+    fs.writeFileSync(p('a'), 'gleich'); fs.chmodSync(p('a'), 0o640); fs.chownSync(p('a'), 1234, 1235);
+    const t = await show('a');
+    const r = await act({ op: 'upload_finish', upload: await begin(t, 'neu', { stamp: null, taken: 'both', rights: t.rights }) });
+    const st = fs.statSync(p(Buffer.from(r.id, 'base64url').toString()));
+    assert.deepEqual([st.uid, st.gid, st.mode & 0o7777, r.tight], [1234, 1235, 0o640, undefined]);
+    fs.chownSync(p('a'), 4711, 4711);
+    assert.equal((await save(t, 'neu', 409)).error, 'stale');
+    const r2 = await act({ op: 'upload_finish', upload: await begin(t, 'neu', { stamp: null, taken: 'both', rights: t.rights }) });
+    const s2 = fs.statSync(p(Buffer.from(r2.id, 'base64url').toString()));
+    assert.deepEqual([s2.uid, s2.mode & 0o7777, r2.tight], [0, 0o600, true]);
+  });
+
+  it('says of which files the page has to warn once', async () => {
+    fs.mkdirSync(p('.ssh')); fs.mkdirSync(p('amt'));
+    for (const f of ['.ssh/authorized_keys', '.ssh/config', 'amt/x', 'x']) fs.writeFileSync(p(f), 'x');
+    const of = async (f) => (await act({ op: 'text', dir: id(path.dirname(p(f))), id: id(path.basename(f)) })).danger;
+    w.system = [p('amt')];
+    assert.deepEqual([await of('.ssh/authorized_keys'), await of('.ssh/config'), await of('amt/x'), await of('x')], ['login', null, 'system', null]);
+    // as administrator: said where a break would leave it in the bin
+    const gap = async (f) => (await act({ op: 'text', dir: id(path.dirname(p(f))), id: id(path.basename(f)) })).gap;
+    assert.equal(await gap('.ssh/authorized_keys'), undefined);
+    w._gapIn = _RootArea.prototype._gapIn;
+    assert.deepEqual([await gap('.ssh/authorized_keys'), await gap('x')], [undefined, undefined]);
+    fs.chmodSync(p('.ssh'), 0o777);
+    assert.deepEqual([await gap('.ssh/authorized_keys'), await gap('x')], [true, undefined]);
+    fs.chmodSync(p('.ssh'), 0o700);
+    w.sftp.extensions.delete('hardlink@openssh.com');
+    assert.equal(await gap('.ssh/authorized_keys'), true);
+    w.write = false;
+    assert.equal(await of('.ssh/authorized_keys'), null);
   });
 
   it('only looking: shown, not saved; what the page sends is checked', async () => {

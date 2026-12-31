@@ -83,6 +83,7 @@ var DT = function (k, p) { return D.t(k, p); };
     chart: ['M4 19V5M4 19h16M8 15l3-4 3 2 4-6'],
     download: ['M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3'],
     power: ['M18.36 6.64a9 9 0 1 1-12.73 0', 'M12 2v10'],
+    terminal: ['M3 5h18v14H3z', 'm7 9 3 3-3 3M13 15h4'],
     trash: ['M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13'],
     search: ['M11 4a7 7 0 1 1 0 14 7 7 0 0 1 0-14z', 'm20 20-3.5-3.5'],
     plus: ['M12 5v14M5 12h14'],
@@ -820,6 +821,7 @@ var DT = function (k, p) { return D.t(k, p); };
     var m = h('div', { class: 'zn-menu pl-menu', role: 'menu', id: 'pl-menu', 'aria-label': L('pl.act_more', { name: p.name }) }, [
       dl,
       item('chart', L('pl.act_traffic'), function () { showTrafficModal(p.id); }),
+      p.client_platform === 'linux' ? h('a', { class: 'zn-menu-item', role: 'menuitem', id: 'pl-menu-claude', href: '/peers/' + encodeURIComponent(p.id) + '/claude' }, [h('span', { class: 'zn-ic' }, [icon('terminal', 14)]), 'Claude Code']) : null,
       rekeyItem,
       h('div', { class: 'zn-menu-sep', role: 'separator' }),
       item('power', p.enabled ? L('pl.act_disable') : L('pl.act_enable'), function () { togglePeer(p.id); }),

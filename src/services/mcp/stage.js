@@ -20,6 +20,11 @@ const AREAS = Object.freeze({
   people: [ASK_ONLY, 'ask'],
   personal: [ASK_ONLY, 'off'],
 });
+/**
+ * What of it can be used so far: areas with functions (catalog/). A reading function is not asked for yet.
+ * The page shows nothing else and stores the rest as „off“, so that nothing starts to count later that nobody saw.
+ */
+const USABLE = Object.freeze({ read: ['alone', 'off'], outward: ['ask', 'off'], devices: ['alone', 'ask', 'off'] });
 const EFFECTS = Object.freeze(['read', 'vpn_own', 'change', 'outward', 'hard', 'identity', 'personal', 'unknown']);
 // whatever the area says: these need a person, also with full access
 const NEVER_ALONE = Object.freeze(['identity', 'personal', 'unknown']);
@@ -83,4 +88,4 @@ function stageOfAll(fns, areas, full = false) {
 /** How much a step weighs on the page of a confirmation. */
 const severity = (effect) => ['read', 'vpn_own', 'change', 'hard', 'outward', 'personal', 'identity', 'unknown'].indexOf(effect);
 
-module.exports = { severity, AREAS, MODES, EFFECTS, NEVER_ALONE, defaults, mergeAreas, readAreas, looser, stageOf, stageOfAll };
+module.exports = { USABLE, severity, AREAS, MODES, EFFECTS, NEVER_ALONE, defaults, mergeAreas, readAreas, looser, stageOf, stageOfAll };

@@ -178,7 +178,7 @@ describe('files of a gateway', { skip: real.skip }, () => {
   it('what is left of an upload goes when the area is closed for want of use', async () => {
     const a = await area();
     await a.act({ op: 'start' });
-    const parts = () => fs.readdirSync(home).filter((f) => f.endsWith('.part')).length;
+    const parts = () => fs.readdirSync(home, { recursive: true }).map(String).filter((f) => f.endsWith('.part')).length;
     await a.act({ op: 'upload', dir: id(home), name: 'x', size: 5 });
     assert.equal(parts(), 1);
     const [ref] = [...areas._areas.keys()].slice(-1);
