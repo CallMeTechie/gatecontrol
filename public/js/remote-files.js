@@ -11,6 +11,7 @@
     link: 'M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1', other: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM8 12h8', up: 'M12 15V3M7 8l5-5 5 5M5 21h14', down: 'M12 3v12M7 10l5 5 5-5M5 21h14',
     trash: 'M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14', edit: 'M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z', more: 'M12 5h.01M12 12h.01M12 19h.01', close: 'M18 6 6 18M6 6l12 12', back: 'M19 12H5M12 19l-7-7 7-7',
     home: 'M3 11l9-8 9 8M5 10v10h14V10', refresh: 'M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5', check: 'M20 6 9 17l-5-5', eye: 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12zM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z',
+    copy: 'M10 8h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2zM4 16a2 2 0 0 1-1-2V5a2 2 0 0 1 2-2h9a2 2 0 0 1 2 1', move: FOLDER + 'M9 13h6M12.5 10.5 15 13l-2.5 2.5',
     shield: 'M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6zM9 12l2 2 4-4',
     lock: 'M6 11h12a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2zM8 11V7a4 4 0 0 1 8 0v4',
   };
@@ -54,6 +55,7 @@
     var STEP = 300; // rows drawn at a time: the next ones when the end comes near
     var rows = {}; // id → { li, tick } of the rows that are drawn
     var bar = null; // the tick of the head line
+    var pastes = []; // copying and moving: { w, ids, to, move, job, r, row }
     var jobs = []; // uploads: { name, size, sent, state: wait | run | done | failed | stopped, … }
     var working = false;
     var tidy = null;
@@ -418,6 +420,108 @@
       }], input).then(function (v) { return v === e.name ? v : null; });
     }
 
+    // ─── copying and moving ───
+    /** The same person and role in another folder. */
+    function inside(w, dir) { return Object.freeze({ dir: dir, root: w.root, turn: w.turn }); }
+    /** Which folder? → its id | null. It begins in the one that is shown. */
+    function chooseFolder(w, title, label) {
+      var at = null;
+      var path = el('nav', { class: 'rf-crumbs', 'aria-label': T('path') });
+      var list = el('div', { class: 'rf-pick', role: 'group', 'aria-label': T('folders') });
+      var go = null;
+      var n = 0;
+      function show(dir) {
+        var mine = ++n;
+        list.setAttribute('aria-busy', 'true');
+        return act(inside(w, dir), 'list').then(function (r) {
+          if (mine !== n) return;
+          at = r.dir;
+          go.disabled = false;
+          clear(path);
+          crumbsOf(path, r.crumbs, show);
+          clear(list);
+          var all = K.sort(r.entries.filter(function (e) { return K.isFolder(e) && (S.hidden || !e.hidden); }), 'name', false, o.lang);
+          all.slice(0, 1000).forEach(function (e) { list.appendChild(el('button', { on: { click: function () { show(K.within(at, e.id)); } } }, [el('span', { class: 'rf-ic is-folder' }, [icon('folder', 16)]), el('span', { text: e.name })])); });
+          if (!all.length) list.appendChild(el('p', { text: T('no_folders') }));
+          list.scrollTop = 0;
+        }, function (e) {
+          if (mine !== n) return;
+          clear(list).appendChild(el('p', { class: 'rf-err', role: 'alert', text: say(e.code, null, w) }));
+          // where it stood still counts, there is a way back
+          if (at) list.appendChild(el('button', { class: 'rf-btn', text: T('back'), on: { click: function () { show(at); } } })); else go.disabled = true;
+        }).then(function () { if (mine === n) list.removeAttribute('aria-busy'); });
+      }
+      var p = ask(title, [path, list], [{ text: label, cls: 'is-pri', get: function () { return at; }, bind: function (b) { go = b; b.disabled = true; } }]);
+      show(w.dir);
+      return p;
+    }
+    function paste(list, move) {
+      var w = here();
+      chooseFolder(w, list.length === 1 ? T(move ? 'paste_name_move' : 'paste_name_copy', { name: list[0].name }) : N(move ? 'paste_many_move' : 'paste_many_copy', list.length), T(move ? 'paste_here_move' : 'paste_here_copy')).then(function (to) { if (to) pasteNow(w, list, to, move, null); });
+    }
+    /** It goes on only while the page asks: closed, it stands still and what is not finished goes. */
+    function pasteNow(w, list, to, move, confirm) {
+      var of = {};
+      list.forEach(function (e) { of[e.id] = e; });
+      var x = { w: w, move: move, n: list.length, state: 'run', r: null, row: null };
+      var sum = { done: [], failed: [], skipped: [], kept: [], error: null, at: 0 };
+      var always = null;
+      pastes.push(x);
+      drawUps();
+      x.stop = function () { x.state = 'stopped'; if (x.job) act(w, 'paste_stop', { job: x.job }).catch(function () { /* nobody asks any more: it ends by itself */ }); };
+      function ends(r) { ['done', 'failed', 'skipped', 'kept'].forEach(function (f) { sum[f] = sum[f].concat(r[f]); }); sum.at += r.of; if (r.error) throw fault(r.error); }
+      function next(answer, tries) {
+        return act(w, 'paste_go', { job: x.job, answer: answer }).then(function (r) {
+          x.r = r;
+          paintPaste(x, sum);
+          if (r.state === 'done') return ends(r);
+          if (r.state !== 'ask') return next(null, 0);
+          var e = of[r.asks.id];
+          var all = el('input', { type: 'checkbox' });
+          var pick = function (v) { return function () { return { taken: v, all: all.checked }; }; };
+          return ask(T('taken_title', { name: e.name }), [el('p', { text: T('taken_text') }), list.length > 1 ? el('label', { class: 'rf-check' }, [all, T('taken_all')]) : null],
+            [{ text: T('taken_skip'), get: pick('skip') }, { text: T('taken_replace'), get: pick('replace') }, { text: T('taken_both'), cls: 'is-pri', get: pick('both') }], null, true).then(function (v) {
+            if (v.all) always = v.taken;
+            return next(v, 0);
+          });
+        }, function (e) {
+          // no reception: the server waits two minutes for the next question
+          if (e.code !== 'offline' || tries > 5 || x.state === 'stopped') throw e;
+          return wait(K.backoff(tries)).then(function () { return next(answer, tries + 1); });
+        });
+      }
+      function piece(pieces) {
+        if (!pieces.length || x.state === 'stopped') return null;
+        return act(w, 'paste', { ids: pieces[0], to: to, move: move, confirm: confirm, taken: always || 'ask' }).then(function (r) { x.job = r.job; return next(null, 0); }).then(function () { return piece(pieces.slice(1)); });
+      }
+      during(Promise.resolve(K.pieces(list.map(function (e) { return e.id; }))).then(piece)).catch(function (e) { sum.error = e.code || 'other'; }).then(function () {
+        pastes = pastes.filter(function (y) { return y !== x; });
+        drawUps();
+        if (sum.done.length && !S.bin && !S.fault && !S.over && S.root === w.root && (S.dir === w.dir || S.dir === to)) { if (move) unpick(w); return reload(); }
+        return null;
+      }).then(function () {
+        if (sum.done.length) live.textContent = N(move ? 'paste_done_move' : 'paste_done_copy', sum.done.length);
+        var system = sum.failed.filter(function (f) { return f.code === 'system'; }).map(function (f) { return of[f.id]; });
+        var bad = sum.failed.filter(function (f) { return f.code !== 'system'; });
+        var says = bad.slice(0, 5).map(function (f) { return say(f.code, of[f.id].name, w); }).concat(bad.length > 5 ? [N('and_more', bad.length - 5)] : []);
+        if (sum.kept.length) says.push(T('paste_kept', { name: of[sum.kept[0]].name }) + (sum.kept.length > 1 ? ' ' + N('and_more', sum.kept.length - 1) : ''));
+        if (sum.error && sum.error !== 'stopped') says.push((list.length > 1 ? T('partly', { n: sum.done.length.toLocaleString(o.lang), all: list.length.toLocaleString(o.lang) }) + ' ' : '') + say(sum.error, null, w));
+        return (says.length ? tell(T(move ? 'move_to' : 'copy_to').replace(/ ?…$/, ''), says.join('\n')) : Promise.resolve()).then(function () {
+          if (!system.length || w.turn !== S.turn) return null;
+          return typeName(system[0], T('system_move', { name: system[0].name }), T('paste_here_move')).then(function (v) { return v ? pasteNow(w, [system[0]], to, move, v) : null; });
+        });
+      });
+    }
+    function paintPaste(x, sum) {
+      if (!x.row || !x.r) return;
+      var r = x.r;
+      // bytes say more than entries when there are any
+      var part = r.all ? r.bytes / r.all : 0;
+      var all = ((sum.at + Math.min(r.at + (r.at < r.of ? part : 0), r.of)) / x.n);
+      x.row.querySelector('i').style.width = Math.round(100 * Math.min(1, r.of === 1 ? part : all)) + '%';
+      x.row.querySelector('small').textContent = r.all ? K.size(r.bytes, o.lang) + ' / ' + K.size(r.all, o.lang) : r.files ? N('files_n', r.files) : '';
+    }
+
     // ─── bin ───
     function binDo(w, what, items) {
       var all = S.items;
@@ -455,17 +559,21 @@
     }
 
     // ─── drawing ───
+    /** The path as buttons into `nav`; to(dir): one was chosen. */
+    function crumbsOf(nav, list, to) {
+      list.forEach(function (c, i) {
+        if (i) nav.appendChild(el('i', { 'aria-hidden': 'true', text: '›' }));
+        if (i && i === list.length - 1) nav.appendChild(el('b', { 'aria-current': 'page', text: c.name }));
+        else nav.appendChild(el('button', { 'aria-label': i ? null : T('top'), on: { click: function () { to(c.dir); } } }, [i ? el('span', { text: c.name }) : icon('home', 15)]));
+      });
+    }
     function draw() {
       var top = main.scrollTop;
       main.onscroll = null; // of the list before: it would go on drawing into what comes now
       [crumbs, tools, main, foot].forEach(clear);
       if (S.fault) { drawFault(); return; }
       if (S.bin) { drawBin(); return; }
-      S.crumbs.forEach(function (c, i) {
-        if (i) crumbs.appendChild(el('i', { 'aria-hidden': 'true', text: '›' }));
-        if (i && i === S.crumbs.length - 1) crumbs.appendChild(el('b', { 'aria-current': 'page', text: c.name }));
-        else crumbs.appendChild(el('button', { 'aria-label': i ? null : T('top'), on: { click: function () { open(c.dir); } } }, [i ? el('span', { text: c.name }) : icon('home', 15)]));
-      });
+      crumbsOf(crumbs, S.crumbs, open);
       crumbs.scrollLeft = crumbs.scrollWidth;
       drawTools();
       var list = shown();
@@ -523,27 +631,34 @@
       var bytes = p.reduce(function (n, e) { return n + (e.type === 'file' && e.size ? e.size : 0); }, 0);
       var one = p.length === 1 ? p[0] : null;
       var b = function (name, key, cls, fn) { return el('button', { class: 'rf-btn' + cls, 'aria-label': T(key), title: T(key), on: { click: fn } }, [icon(name, 15), el('span', { text: T(key) })]); };
+      var more = b('more', 'more', '', function () { openMenu(more, (one ? menuOf(one) : menuOfMany(p)).filter(function (i) { return !i.danger; })); });
+      more.setAttribute('aria-haspopup', 'menu');
       tools.appendChild(el('div', { class: 'rf-sel' }, [
         el('b', { text: N('picked', p.length) }), el('small', { text: bytes ? K.size(bytes, o.lang) : '' }), el('span', { class: 'rf-grow' }),
         one && K.isFile(one) ? b('down', 'download', '', function () { download(one); }) : null,
-        one && S.write ? b('edit', 'rename', '', function () { rename(one); }) : null,
         S.write ? b('trash', 'delete', ' is-red', function () { remove(p); }) : null,
+        S.write ? more : null,
         round('close', T('pick_none'), function () { S.picked = {}; var l = shown(); picked(l, l); })]));
     }
     function menuOf(e) {
       return [
         K.isFolder(e) ? { icon: 'folder', text: T('open'), run: function () { enter(e); } } : null,
         K.isFile(e) ? { icon: 'down', text: T('download'), run: function () { download(e); } } : null,
+      ].concat(menuOfMany(S.picked[e.id] ? chosen() : [e]), [
         S.write ? { icon: 'edit', text: T('rename'), run: function () { rename(e); } } : null,
         S.write ? { icon: 'trash', text: T('delete'), danger: true, run: function () { remove(S.picked[e.id] ? chosen() : [e]); } } : null,
-      ].filter(Boolean);
+      ]).filter(Boolean);
+    }
+    /** What goes with one entry and with many. */
+    function menuOfMany(list) {
+      if (!S.write) return [];
+      return [
+        { icon: 'copy', text: T('copy_to'), run: function () { paste(list, false); } },
+        { icon: 'move', text: T('move_to'), run: function () { paste(list, true); } },
+      ];
     }
     /** Open the folder of an entry: the path of this folder and its name, as bytes. */
-    function enter(e) {
-      var dec = function (s) { return atob(s.replace(/-/g, '+').replace(/_/g, '/')); };
-      var d = dec(S.dir);
-      open(btoa((d === '/' ? d : d + '/') + dec(e.id)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''));
-    }
+    function enter(e) { open(K.within(S.dir, e.id)); }
     function use(e) {
       if (K.isFolder(e)) enter(e);
       else if (K.isFile(e)) download(e);
@@ -745,7 +860,12 @@
       j.row.querySelector('small').textContent = stateOf(j);
     }
     function drawUps() {
-      clear(ups).hidden = !jobs.length;
+      clear(ups).hidden = !jobs.length && !pastes.length;
+      pastes.forEach(function (x) {
+        var name = N(x.move ? 'pasting_move' : 'pasting_copy', x.n);
+        x.row = el('div', { class: 'rf-up is-run' }, [el('div', null, [el('span', { text: name }), el('small'), round('close', T('up_stop', { name: name }), function () { x.stop(); })]), el('div', { class: 'rf-bar' }, [el('i')])]);
+        ups.appendChild(x.row);
+      });
       if (!jobs.length) return;
       var left = jobs.filter(active);
       ups.appendChild(el('div', { class: 'rf-ups-head' }, [el('b', { text: left.length ? N('up_running', left.length) : T('uploads') }),

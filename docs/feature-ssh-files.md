@@ -10,6 +10,9 @@ Teilen. **Stand: Server und Seite fertig. Erreichbar erst, wenn das Plugin „Fe
 |---|---|---|
 | `src/services/remote/files/sftp.js` | SFTP Version 3 auf einem beliebigen Kanal | da |
 | `src/services/remote/files/open.js` | Öffnen des Kanals: Subsystem `sftp`, als Administrator über `sudo` | da |
+| `src/services/remote/files/staged.js` | Gemeinsamer Kern von Upload und Kopie: vorläufiger Name, dann der richtige in einem Schritt | da |
+| `src/services/remote/files/copy.js` | Kopieren und Verschieben auf dem Gerät | da |
+| `src/services/remote/files/tree.js` | Unfertige Kopien von GateControl entfernen | da |
 | `src/services/remote/files/tries.js` | Versuche mit dem sudo-Passwort begrenzen | da |
 | `src/services/remote/files/paths.js`, `folder.js` | Pfade und Namen prüfen, Ordner lesen, anlegen, umbenennen | da |
 | `src/services/remote/files/trash.js`, `mounts.js` | Papierkorb, endgültig löschen, Schutz für Eingehängtes | da |
@@ -293,6 +296,30 @@ dazu hat (`sudo`), sieht den Knopf. Ist das Konto schon root, gibt es ihn nicht.
 - Neue Unterordner bekommen bei „Besitzer des Ordners“ den Besitzer des Ordners, in dem sie wirklich entstehen.
 - Protokoll: `sudo_on`, `sudo_refused`, genau ein `sudo_off` mit `reason` (`finished`, `page`, `closed` oder der Grund, aus dem der Zugang
   endete), und `as: root` an jeder Aktion.
+
+## Kopieren und Verschieben (`copy.js`)
+
+Auf dem Gerät läuft dafür kein Befehl, ein Name kann also nie als Befehl gelesen werden.
+
+- **Erst fertig, dann sichtbar:** Jeder Eintrag, auch ein ganzer Ordner, entsteht als `.gc-<id>.part` (0700) und bekommt seinen Namen in
+  einem Schritt (`staged.js`, wie beim Upload). Als root liegt er so lange im verschlossenen Papierkorb. Geht etwas schief, bleibt von
+  diesem Eintrag nichts übrig, die anderen laufen weiter.
+- **Nie überschreiben:** Ist der Name vergeben, fragt die Seite: beide behalten, ersetzen (das Alte kommt in den Papierkorb, auch ein ganzer
+  Ordner), überspringen. Neben sich selbst bekommt eine Kopie immer eine Nummer.
+- **Links** werden als Link kopiert, nie verfolgt. Sockets, Pipes und Geräte lassen den Eintrag scheitern (`not_file`).
+- **Rechte** bleiben, ohne setuid und setgid. Als root bleibt auch der Besitzer: Eine Kopie kann niemand lesen, der das Original nicht lesen
+  konnte. Zugriffslisten (ACL) und Zeitstempel werden nicht übernommen.
+- **Verschieben** ist innerhalb eines Dateisystems ein Umbenennen. Auf ein anderes ist es eine Kopie, und das Original kommt danach in den
+  Papierkorb. Gibt es dort keinen, bleibt es liegen, und die Seite sagt es (`kept`). Für Systemordner und Eingehängtes gilt dasselbe wie beim
+  Löschen und Umbenennen.
+- **Weg der Daten:** `copy-data` von OpenSSH ab 9.0 kopiert auf dem Gerät selbst. Kann es das nicht, liest und schreibt GateControl.
+- **Takt:** Eine Aufgabe (`paste`) arbeitet nur, solange die Seite nachfragt (`paste_go`, je höchstens 1,5 Sekunden). Fragt zwei Minuten niemand,
+  endet der Zugang oder root, hört sie auf und räumt weg, was nicht fertig ist. Sie zählt als eine Übertragung der Person.
+- **Grenzen:** 1000 Einträge je Aufgabe, 50.000 Dateien und Ordner je Eintrag, 4 Aufgaben je Bereich, der Platz wird vorher geprüft. Wird eine
+  Datei beim Kopieren kürzer, gilt das als Fehler (`changed`).
+- **Protokoll:** eine Zeile je Eintrag, `copy` oder `move`, mit `path`, `to`, `size`, `count`, `replaced`, `kept`.
+- `removeTree` entfernt nur Ordner mit dem Namensmuster von GateControl. Als root geschieht das nur im verschlossenen Papierkorb, denn einen
+  Ordner mit so einem Namen kann anderswo auch jemand anderes angelegt haben.
 
 ## Gateways (`gatewaySsh/access.js`, `hostFiles.js`)
 
