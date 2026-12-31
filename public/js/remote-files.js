@@ -751,7 +751,8 @@
       function store(text, bytes, a, then) {
         saving = true;
         drawState();
-        return during(put(bytes, a)).then(function (x) { sent(x, bytes); return rightsOf(x); }, function (e) { return refused(e, text, bytes); }).then(function () { saving = false; if (edit === me) drawLines(); if (then) then(); });
+        var got = null;
+        return during(put(bytes, a)).then(function (x) { got = x; sent(x, bytes); }, function (e) { return refused(e, text, bytes); }).then(function () { saving = false; if (edit === me) drawLines(); return got && rightsOf(got); }).then(function () { if (then) then(); });
       }
       function refused(e, text, bytes) {
         if (e.code === 'keeps_owner') {
