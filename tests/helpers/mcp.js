@@ -36,7 +36,7 @@ async function world() {
     await a.post('/login').type('form').send({ username, password: PASSWORD, _csrf: csrf0 }).expect(302);
     const csrf = (await a.get('/profile')).text.match(/csrfToken:\s*'([^']+)'/)[1];
     const send = (method) => (path, body = {}, from = '203.0.113.9') => a[method](path).set('X-CSRF-Token', csrf).set('X-Forwarded-For', from).send(body);
-    const who = { id, username, key: new SoftAuthenticator(), post: send('post'), put: send('put'), del: send('delete'), get: (path, from = '203.0.113.9') => a.get(path).set('X-Forwarded-For', from) };
+    const who = { id, username, key: new SoftAuthenticator(), post: send('post'), raw: (path, buf) => a.post(path).set('X-CSRF-Token', csrf).set('Content-Type', 'application/octet-stream').send(buf), put: send('put'), del: send('delete'), get: (path, from = '203.0.113.9') => a.get(path).set('X-Forwarded-For', from) };
     if (passkey) {
       const o = (await who.post('/api/v1/profile/passkeys/register/options', { confirm: { password: PASSWORD } }).expect(200)).body.data;
       const { response } = who.key.create(o);

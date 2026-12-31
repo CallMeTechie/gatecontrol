@@ -32,7 +32,7 @@
 //     POST   /recordings/:rid/play  a recording of a session on this gateway → { url }
 
 const { Router } = require('express');
-const { requireAdminSession } = require('../../middleware/auth');
+const { requireAdminSession, requirePerson } = require('../../middleware/auth');
 const { gatewaySshLimiter } = require('../../middleware/rateLimit');
 const logger = require('../../utils/logger');
 
@@ -84,6 +84,9 @@ function keyView() {
 
 keyRouter.get('/', handle(() => keyView()));
 
+// the key opens every gateway: from here on only a person (docs/feature-mcp.md „Gesperrt“)
+keyRouter.use(requirePerson);
+
 keyRouter.put('/', handle((req) => {
   const b = req.body && typeof req.body === 'object' ? req.body : {};
   const by = { user: who(req), ip: req.ip };
@@ -132,7 +135,7 @@ const gwRouter = Router();
 
 gwRouter.get('/:id/ssh', requireAdminSession, handle((req) => ({ ssh: svc().gateway.view(req.params.id) })));
 
-gwRouter.put('/:id/ssh', requireAdminSession, handle((req) => {
+gwRouter.put('/:id/ssh', requireAdminSession, requirePerson, handle((req) => {
   const b = req.body && typeof req.body === 'object' ? req.body : {};
   const patch = {};
   if (b.enabled !== undefined) patch.enabled = b.enabled;
@@ -140,22 +143,22 @@ gwRouter.put('/:id/ssh', requireAdminSession, handle((req) => {
   return { ssh: svc().gateway.set(req.params.id, patch, { user: who(req), ip: req.ip }) };
 }));
 
-gwRouter.post('/:id/ssh/reauth', gatewaySshLimiter, requireAdminSession, handle(async (req) => svc().access.begin(req.session, req.params.id)));
+gwRouter.post('/:id/ssh/reauth', gatewaySshLimiter, requireAdminSession, requirePerson, handle(async (req) => svc().access.begin(req.session, req.params.id)));
 
-gwRouter.post('/:id/ssh/session', gatewaySshLimiter, requireAdminSession, handle(async (req) => {
+gwRouter.post('/:id/ssh/session', gatewaySshLimiter, requireAdminSession, requirePerson, handle(async (req) => {
   const b = req.body && typeof req.body === 'object' ? req.body : {};
   return svc().access.open(req.session, req.params.id, { passkey: b.passkey, code: b.code, password: b.password, record: b.record, files: b.files === true }, { ip: req.ip });
 }));
 
-gwRouter.post('/:id/ssh/scan', gatewaySshLimiter, requireAdminSession, handle(async (req) => ({ hostKey: await svc().manual.scan(req.params.id) })));
+gwRouter.post('/:id/ssh/scan', gatewaySshLimiter, requireAdminSession, requirePerson, handle(async (req) => ({ hostKey: await svc().manual.scan(req.params.id) })));
 
-gwRouter.post('/:id/ssh/install', gatewaySshLimiter, requireAdminSession, handle(async (req) => {
+gwRouter.post('/:id/ssh/install', gatewaySshLimiter, requireAdminSession, requirePerson, handle(async (req) => {
   const b = req.body && typeof req.body === 'object' ? req.body : {};
   const r = await svc().manual.install(req.session, req.params.id, { username: b.username, password: b.password, confirm: b.confirm }, { ip: req.ip });
   return { result: r, ssh: svc().gateway.view(req.params.id) };
 }));
 
-gwRouter.post('/:id/ssh/recordings/:rid/play', requireAdminSession, handle((req) => {
+gwRouter.post('/:id/ssh/recordings/:rid/play', requireAdminSession, requirePerson, handle((req) => {
   const p = svc().access.playback(req.session, req.params.id, req.params.rid);
   return { url: p.url };
 }));

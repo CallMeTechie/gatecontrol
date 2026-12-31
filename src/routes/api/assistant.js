@@ -20,7 +20,7 @@
  */
 
 const { Router } = require('express');
-const { requireAdminSession } = require('../../middleware/auth');
+const { requireAdminSession, requirePerson } = require('../../middleware/auth');
 const assistant = require('../../services/assistant');
 const settings = require('../../services/assistant/settings');
 const targets = require('../../services/assistant/targets');
@@ -28,7 +28,7 @@ const handbook = require('../../services/assistant/handbook');
 const logger = require('../../utils/logger');
 
 const router = Router();
-router.use(requireAdminSession);
+router.use(requireAdminSession, requirePerson); // never the access for Claude Code (docs/feature-mcp.md „Gesperrt“)
 // plans with approval: docs/feature-ki-assistent-plaene.md
 router.use('/plans', require('./assistantPlans'));
 // what the server notices by itself, orders, weekly reports: docs/feature-ki-assistent-beobachten.md
