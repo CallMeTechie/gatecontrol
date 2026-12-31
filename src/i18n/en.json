@@ -9604,6 +9604,7 @@
   "plugins.x.bundle_d.mobility": "Your car at a glance: charge, range, climate and locking.",
   "plugins.x.bundle_d.infrastructure": "Monitor Proxmox VE and a Synology NAS, with alerts on outages and full storage.",
   "plugins.x.bundle_d.other": "More plugins for your server.",
+  "settings.restore_warning_devices": "Devices locked or deleted since then get into the VPN again with it.",
   "settings.restore_warning_plugins": "Plugins that are not in the backup are removed – with their data.",
   "up.title": "User profile",
   "up.crumbs": "Breadcrumb",

@@ -138,6 +138,8 @@ async function personOn(userId, { by = null } = {}) {
   const left = Math.max(0, ids.length - room);
   ids = ids.slice(0, room);
   if (ids.length) await peers().batch('enable', ids, { by });
+  // what the licence had switched off and would have given back meanwhile
+  await require('./license').enforceLimits({ restoreOnly: true });
   return { on: ids.length, left };
 }
 
@@ -180,6 +182,8 @@ function ofDisabledAccounts() {
   }
   return [...out.values()];
 }
+/** Devices nothing switches on by itself: their person is disabled. → ids */
+const waitingForPerson = () => [...new Set(getDb().prepare('SELECT id FROM users WHERE enabled = 0').all().flatMap((u) => devicesOf(u.id).map((p) => p.id)))];
 /** One of them off; it comes back with the account. → false: it is none of them */
 async function offOfDisabled(peerId, { by = null } = {}) {
   const d = ofDisabledAccounts().find((x) => x.id === peerId);
@@ -218,4 +222,4 @@ function deviceAt(ip) {
   return row ? row.id : null;
 }
 
-module.exports = { resting, mayWhileResting, refuse, isApp, endWith, offIfAlone, shut, gone, revoke, lock, back, devicesOf, whenDeleted, offWithPerson, personOff, personOn, ofDisabledAccounts, offOfDisabled, withoutDevice, keep, report, deviceAt, KNOWN };
+module.exports = { resting, mayWhileResting, refuse, isApp, endWith, offIfAlone, shut, gone, revoke, lock, back, devicesOf, whenDeleted, offWithPerson, personOff, personOn, ofDisabledAccounts, offOfDisabled, waitingForPerson, withoutDevice, keep, report, deviceAt, KNOWN };

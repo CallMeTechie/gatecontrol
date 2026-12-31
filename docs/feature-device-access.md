@@ -37,6 +37,15 @@ sperrt oder von Hand schaltet, während ein Konto deaktiviert ist, entscheidet a
 
 **Neue Schlüssel:** Endete der Zugang, bekommt das Gerät neue WireGuard-Schlüssel, bevor es auf irgendeinem Weg wieder angeht
 (`peers.new_keys`, `freshKeys`). Lassen sie sich nicht erzeugen, bleibt es aus. Die Oberfläche sagt vorher, dass eine neue Einrichtung nötig ist.
+Eingeschaltet wird nur mit `new_keys = 0` in derselben Anweisung. Endet der Zugang währenddessen noch einmal, gibt es wieder neue Schlüssel.
+Nimmt jemand „Handy einrichten“ des KI-Assistenten zurück, gilt dasselbe (`shut`).
+
+**Lizenz:** Eine neue Lizenz schaltet keine Geräte ein, deren Person deaktiviert ist (`waitingForPerson`). Sie kommen mit dem Konto zurück,
+soweit die Lizenz es erlaubt.
+
+**Sicherung einspielen:** Danach gilt der Stand der Datei. Geräte, die seitdem gesperrt oder gelöscht wurden, kommen damit wieder ins VPN; das
+steht im Dialog. Dateien von vorher kennen `off_reason` und `new_keys` nicht, dann gilt die Vorgabe der Spalte (`older` in
+`backup.js`, `tests/backup_columns.test.js` prüft es für jede Spalte).
 
 **Codes:** Offene Codes für das Gerät verfallen beim Sperren, auch einer, der gerade eingelöst wird. Ist ein Gerät von Hand ausgeschaltet,
 richtet ein Code die App ein, das Gerät bleibt aus, und das steht beim Code.

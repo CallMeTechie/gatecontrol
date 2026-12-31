@@ -497,3 +497,50 @@ describe('from before', () => {
     assert.deepEqual([device.deviceAt(ip), device.deviceAt(`::ffff:${ip}`), device.deviceAt('203.0.113.9'), device.deviceAt('%'), device.deviceAt(null)], [id, id, null, null, null]);
   });
 });
+
+describe('locked again while it is switched on', () => {
+  // the access ends in the very moment between the new keys and „on“
+  const during = async (id, fn) => {
+    const wg = require('../src/services/wireguard');
+    const real = wg.removePeer;
+    let once = false;
+    wg.removePeer = async (...a) => { if (!once) { once = true; await device.shut(id); } return real(...a); };
+    try { await fn(); } finally { wg.removePeer = real; }
+    assert.ok(once);
+  };
+  const row = (id) => db.prepare('SELECT enabled, new_keys, public_key FROM peers WHERE id = ?').get(id);
+
+  for (const [name, go] of [['toggle', (id) => peers.toggle(id)], ['several at once', (id) => peers.batch('enable', [id])], ['the form', (id) => peers.update(id, { enabled: true, name: `neu-${n}` })]]) {
+    it(`${name}: on only with keys made after that`, async () => {
+      const id = await phone(await person('kim'));
+      await device.shut(id);
+      const first = row(id).public_key;
+      const rotated = () => db.prepare("SELECT COUNT(*) AS c FROM activity_log WHERE event_type = 'peer_keys_rotated' AND details LIKE ?").get(`%"peerId":${id},%`).c;
+      await during(id, () => go(id));
+      const now = row(id);
+      assert.deepEqual([now.enabled, now.new_keys, now.public_key !== first, rotated()], [1, 0, true, 2]);
+    });
+  }
+
+  it('switching off needs no new keys', async () => {
+    const id = await phone(null);
+    db.prepare('UPDATE peers SET new_keys = 1 WHERE id = ?').run(id);
+    await peers.toggle(id);
+    assert.deepEqual([row(id).enabled, row(id).new_keys], [0, 1]);
+  });
+});
+
+describe('a new licence', () => {
+  it('gives back no device of a disabled account; that one comes with the account', async () => {
+    const license = require('../src/services/license');
+    const [kim, alex] = [await person('kim'), await person('alex')];
+    const [a, b, c] = [await phone(kim), await phone(alex), await phone(null)];
+    access(c, kim);
+    db.prepare(`UPDATE peers SET enabled = 0, license_disabled = 1 WHERE id IN (${a}, ${b}, ${c})`).run();
+    await as('put', `/users/${kim}/toggle`).expect(200);
+    await license.enforceLimits({ restoreOnly: true });
+    assert.deepEqual([on(a), on(b), on(c)], [false, true, false]);
+    await as('put', `/users/${kim}/toggle`).expect(200);
+    assert.deepEqual([on(a), on(c)], [true, true]);
+  });
+});

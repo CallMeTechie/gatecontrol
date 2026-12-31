@@ -186,7 +186,7 @@ function announcePeerChange(before, after) {
 async function update(id, data, { by = null } = {}) {
   const db = getDb();
   if (data.enabled) await freshKeys([Number(id)]);
-  const peer = db.prepare('SELECT * FROM peers WHERE id = ?').get(id);
+  let peer = db.prepare('SELECT * FROM peers WHERE id = ?').get(id);
   if (!peer) throw new Error('Peer not found');
 
   if (data.name !== undefined) {
@@ -238,7 +238,8 @@ async function update(id, data, { by = null } = {}) {
   // Handle user_id: explicit null clears owner, undefined means no change
   const userIdValue = data.userId !== undefined ? (data.userId == null ? null : Number(data.userId)) : undefined;
 
-  db.prepare(`
+  // on only with keys of its own: its access may have ended again while they were made
+  const save = db.prepare(`
     UPDATE peers SET
       name = COALESCE(?, name),
       description = COALESCE(?, description),
@@ -251,8 +252,9 @@ async function update(id, data, { by = null } = {}) {
       group_id = CASE WHEN ? = 1 THEN ? ELSE group_id END,
       user_id = CASE WHEN ? = 1 THEN ? ELSE user_id END,
       updated_at = datetime('now')
-    WHERE id = ?
-  `).run(
+    WHERE id = ? AND (? = 0 OR enabled = 1 OR new_keys = 0)
+  `);
+  while (!save.run(
     data.name !== undefined ? sanitize(data.name) : null,
     data.description !== undefined ? sanitize(data.description) : null,
     data.dns === undefined ? 0 : 1, // emptied: as the server says
@@ -267,8 +269,12 @@ async function update(id, data, { by = null } = {}) {
     groupIdValue !== undefined ? groupIdValue : null,
     userIdValue !== undefined ? 1 : 0,
     userIdValue !== undefined ? userIdValue : null,
-    id
-  );
+    id, data.enabled ? 1 : 0
+  ).changes) {
+    await freshKeys([Number(id)]);
+    peer = db.prepare('SELECT * FROM peers WHERE id = ?').get(id);
+    if (!peer) throw new Error('Peer not found');
+  }
 
   // Before the WireGuard rewrite: a disabled device still hears it through the tunnel.
   const updated = db.prepare('SELECT * FROM peers WHERE id = ?').get(id);
@@ -390,9 +396,13 @@ async function toggle(id, { by = null, reason = null } = {}) {
   if (!peer) throw new Error('Peer not found');
 
   const newState = peer.enabled ? 0 : 1;
-  if (newState && await freshKeys([peer.id])) peer = db.prepare('SELECT * FROM peers WHERE id = ?').get(id);
-  if (!peer) throw new Error('Peer not found');
-  db.prepare('UPDATE peers SET enabled = ?, off_reason = ?, updated_at = datetime(\'now\') WHERE id = ?').run(newState, newState ? null : reason, id);
+  // on only with keys of its own: its access may have ended again while they were made
+  const save = db.prepare('UPDATE peers SET enabled = ?, off_reason = ?, updated_at = datetime(\'now\') WHERE id = ? AND (? = 0 OR new_keys = 0)');
+  while (!save.run(newState, newState ? null : reason, id, newState).changes) {
+    await freshKeys([peer.id]);
+    peer = db.prepare('SELECT * FROM peers WHERE id = ?').get(id);
+    if (!peer) throw new Error('Peer not found');
+  }
   gatewaySshPeerChanged(peer, { ...peer, enabled: newState });
   if (!newState) remoteSessionsOf([id])();
 
@@ -649,10 +659,13 @@ async function freshKeys(ids) {
   for (const p of ids.length ? getDb().prepare(`SELECT * FROM peers WHERE enabled = 0 AND new_keys = 1 AND id IN (${ids.map(() => '?').join(',')})`).all(...ids) : []) {
     const k = await newKeys();
     const now = getDb().prepare("SELECT datetime('now') AS t").get().t;
-    getDb().transaction(() => {
+    const done = getDb().transaction(() => {
+      // somebody else was faster: those keys may be on the device already
+      if (!getDb().prepare('UPDATE peers SET new_keys = 0 WHERE id = ? AND enabled = 0 AND new_keys = 1').run(p.id).changes) return false;
       getDb().prepare(SET_KEYS).run(k.publicKey, encrypt(k.privateKey), encrypt(k.presharedKey), now, null, p.id);
-      getDb().prepare('UPDATE peers SET new_keys = 0 WHERE id = ?').run(p.id);
+      return true;
     })();
+    if (!done) continue;
     activity.log('peer_keys_rotated', `Keys of peer "${p.name}" renewed: its access had ended`, { source: 'system', severity: 'info', details: { peerId: p.id, publicKey: keyPrefix(k.publicKey), previousPublicKey: keyPrefix(p.public_key) } });
     await takeOut([p.public_key]);
     n += 1;
@@ -815,7 +828,6 @@ async function batch(action, ids, { by = null, reason = null } = {}) {
     throw new Error(`Peers not found: ${missing.join(', ')}`);
   }
 
-  if (action === 'enable') await freshKeys(ids);
   const names = existing.map(p => p.name);
   const gatewaysBefore = db.prepare(`SELECT id, name, enabled, peer_type FROM peers WHERE peer_type = 'gateway' AND id IN (${placeholders})`).all(...ids);
   // Collect public keys before deletion for explicit removal from running interface
@@ -825,7 +837,12 @@ async function batch(action, ids, { by = null, reason = null } = {}) {
 
   const endRemote = action === 'enable' ? null : remoteSessionsOf(ids);
   if (action === 'enable') {
-    db.prepare(`UPDATE peers SET enabled = 1, off_reason = NULL, updated_at = datetime('now') WHERE id IN (${placeholders})`).run(...ids);
+    // each only with keys of its own: an access may have ended again while they were made
+    const waiting = db.prepare(`SELECT 1 FROM peers WHERE enabled = 0 AND new_keys = 1 AND id IN (${placeholders})`);
+    do {
+      await freshKeys(ids);
+      db.prepare(`UPDATE peers SET enabled = 1, off_reason = NULL, updated_at = datetime('now') WHERE id IN (${placeholders}) AND new_keys = 0`).run(...ids);
+    } while (waiting.get(...ids));
   } else if (action === 'disable') {
     db.prepare(`UPDATE peers SET off_reason = CASE WHEN enabled = 1 THEN ? ELSE off_reason END, enabled = 0, updated_at = datetime('now') WHERE id IN (${placeholders})`).run(reason, ...ids);
   } else if (action === 'delete') {

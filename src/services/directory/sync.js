@@ -469,6 +469,7 @@ async function enableAccount(db, dir, entry) {
     }
   }
   db.prepare("UPDATE directory_links SET state = 'active', disabled_peer_ids = NULL WHERE user_id = ?").run(uid);
+  await require('../license').enforceLimits({ restoreOnly: true });
   return { peers: restore.length };
 }
 

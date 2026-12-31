@@ -455,6 +455,10 @@ GateControl kennt drei Sicherungen. Du findest alle unter „Einstellungen“ �
   Herunterladen bestätigst du mit Passkey oder 2FA-Code, ohne beides mit dem
   Passwort.
 
+**Vor dem Einspielen:** Danach gilt alles so, wie es in der Datei steht. Geräte, die
+du seitdem gesperrt oder gelöscht hast, kommen damit wieder ins VPN. Sperre sie nach
+dem Einspielen noch einmal.
+
 **Prüfen:** Unter „Lokale Backup-Dateien“ steht beim neuesten Backup kein ⚠;
 beim Ziel außer Haus meldet „Wiederherstellung testen“ keine Warnung.
 

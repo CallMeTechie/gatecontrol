@@ -9604,6 +9604,7 @@
   "plugins.x.bundle_d.mobility": "Das Auto im Blick: Ladestand, Reichweite, Klima und Verriegeln.",
   "plugins.x.bundle_d.infrastructure": "Proxmox VE und Synology-NAS überwachen, mit Meldungen bei Ausfall und vollem Speicher.",
   "plugins.x.bundle_d.other": "Weitere Plugins für deinen Server.",
+  "settings.restore_warning_devices": "Seitdem gesperrte oder gelöschte Geräte kommen damit wieder ins VPN.",
   "settings.restore_warning_plugins": "Plugins, die nicht im Backup sind, werden entfernt – mit ihren Daten.",
   "up.title": "Benutzerprofil",
   "up.crumbs": "Brotkrumen-Navigation",
