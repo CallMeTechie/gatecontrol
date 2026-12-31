@@ -53,6 +53,21 @@ module.exports = (ctx) => {
         const many = await inside(m);
         step('files zip: a selection; what is missing is said and listed', many === 'Nicht enthalten.txt|bilder/|bilder/a.png|bilder/alt/|bilder/alt/b.png|index.html', many);
         await dlg(p).getByRole('button', { name: 'Schließen' }).click();
+        // a link among them leads elsewhere: that is said
+        const own = process.getuid() === 0; // who is root already gets it left out
+        fs.mkdirSync(at('geheim')); fs.writeFileSync(at('geheim', 's'), 's'); fs.symlinkSync('geheim', at('harmlos'));
+        await p.getByRole('button', { name: 'Neu laden' }).click();
+        await row(p, 'harmlos').locator('input').click();
+        const [l] = await Promise.all([p.waitForEvent('download'), p.locator('.rf-sel').getByRole('button', { name: 'Als ZIP herunterladen' }).click()]);
+        await dlg(p).getByRole('button', { name: 'Schließen' }).waitFor();
+        const told = await dlg(p).textContent();
+        await ctx.shot(p, '64-zip-links', false);
+        await dlg(p).getByRole('button', { name: 'Schließen' }).click();
+        const with3 = await inside(l);
+        step('files zip: a chosen link that leads elsewhere is said, or left out as root', own ? !with3.includes('harmlos') && /2 Einträge fehlen/.test(told) : with3.includes('harmlos/s') && told.includes('harmlos → ' + at('geheim')), told + ' ' + with3);
+        await row(p, 'harmlos').locator('input').click();
+        for (const f of ['harmlos', 'geheim']) fs.rmSync(at(f), { recursive: true });
+
         step('files zip: the selection is still there', await p.locator('.rf-sel').isVisible());
         await p.context().close();
 

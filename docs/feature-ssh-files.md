@@ -453,10 +453,12 @@ wird es gespeichert. Entpackt wird nichts, ZIP-Dateien auf dem Gerät bleiben ge
   (`zip_slow`). Die 20 GB gelten beim Packen noch einmal für das, was wirklich gelesen wird. Dateien ohne
   Größenangabe (`/proc`) kommen bis 2 MB ganz hinein, längere bleiben draußen und stehen in der Liste. Abgeschnitten wird nie.
 - **Links** unterhalb der Auswahl werden weder verfolgt noch eingepackt, ebenso Pipes und Geräte. Ein selbst ausgewählter Link steht wie beim
-  Herunterladen für sein Ziel. Wird eine Datei nach dem Zählen gegen einen Link getauscht, bleibt sie draußen.
+  Herunterladen für sein Ziel. Ist er einer von mehreren ausgewählten Einträgen, fällt das leicht nicht auf: Als root bleibt er dann draußen und
+  steht in der Liste. Als Konto wird ihm gefolgt, und Seite (`links`) und Protokoll nennen sein Ziel. Wird eine Datei nach dem Zählen gegen einen Link getauscht, bleibt sie draußen.
 - **Was fehlt,** steht mit Grund in „Nicht enthalten.txt“ am Ende des ZIP, auch Dateien ohne Leserechte. Die Seite sagt es dazu.
 - **Namen** sind für jedes System harmlos: `\ / : * ? " < > |`, Steuer- und Schreibrichtungszeichen werden zu `_`, ebenso Punkte und
-  Leerzeichen am Ende. Kein Name führt beim Entpacken aus dem Zielordner heraus, und keiner verdeckt einen anderen (sonst „(2)“).
+  Leerzeichen am Ende. Kein Name führt beim Entpacken aus dem Zielordner heraus, und keiner verdeckt einen anderen (sonst „(2)“), auch
+  nicht auf Windows und macOS, die Groß- und Kleinschreibung nicht unterscheiden. Vor Gerätenamen (`CON`, `NUL`, `COM1` …) steht ein `_`.
 - Rechte ohne setuid und setgid und die Uhrzeit stehen im ZIP, Besitzer nicht. Ab 4 GB wird ZIP64 benutzt.
 - Zählt als eine Übertragung, höchstens zwei gezählte warten auf das Abholen (60 Sekunden). Endet der Zugang, bricht der Download ab.
 - Protokoll: eine Zeile `download` mit `zip`, `count` (Dateien), `chosen` und der Größe des ZIP.

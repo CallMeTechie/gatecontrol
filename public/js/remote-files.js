@@ -321,7 +321,10 @@
       clear(tools).appendChild(hint);
       act(w, 'zip', { ids: list.map(function (e) { return e.id; }), lang: o.lang }).then(function (r) {
         fetchAway(w, r.download, r.name);
-        if (r.left) tell(r.name, N('zip_left', r.left));
+        var says = r.left ? [el('p', { text: N('zip_left', r.left) })] : [];
+        // among several nobody would notice that one of them leads elsewhere
+        if (r.links && list.length > 1) says.push(el('p', { text: N('zip_links', r.links.length) }), el('ul', { class: 'rf-names' }, r.links.slice(0, 5).map(function (x) { return el('li', null, [el('span', { text: x.name + ' → ' + x.to })]); }).concat(r.links.length > 5 ? [el('li', { text: N('and_more', r.links.length - 5) })] : [])));
+        if (says.length) ask(r.name, says, []);
       }).catch(function (x) { tell(T('download_failed'), say(x.code, name, w)); }).then(function () { if (hint.isConnected) drawTools(); });
     }
     /** What the server has ready under `key`. */

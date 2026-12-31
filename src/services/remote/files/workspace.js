@@ -816,17 +816,29 @@ class Workspace {
       await here(s, [at]); // the folder the person saw
       const from = at;
       const entries = [];
-      for (const n of names) { const p = paths.join(from, n); entries.push({ name: n, path: await s.realpath(p).then((r) => r.raw, (e) => { if (s.closed || e.code !== 'not_found') throw e; return p; }) }); }
+      const links = [];
+      for (let i = 0; i < names.length; i += TOGETHER) {
+        entries.push(...await Promise.all(names.slice(i, i + TOGETHER).map(async (n) => {
+          const p = paths.join(from, n);
+          return { name: n, path: await s.realpath(p).then((r) => r.raw, (e) => { if (s.closed || e.code !== 'not_found') throw e; return p; }) };
+        })));
+      }
+      // chosen itself, a link means what it leads to. Among several nobody notices it: as root it is left out and listed, else
+      // the log and the answer say where it leads
+      for (const e of entries) {
+        if (e.path.equals(paths.join(from, e.name))) continue;
+        if (this.trash.root && names.length > 1) e.skip = 'link'; else links.push({ name: show(e.name), to: show(e.path) });
+      }
       const plan = await zip.plan(s, entries, { still: () => this._still() });
       this._still();
       const up = paths.split(from);
       const name = Buffer.concat([names.length === 1 ? names[0] : up ? up.name : Buffer.from('Dateien'), Buffer.from('.zip')]);
       const key = crypto.randomBytes(12).toString('hex');
-      Object.assign(t, { zip: plan, lang: lang === 'en' ? 'en' : 'de', name, path: names.length === 1 ? entries[0].path : from, count: names.length, until: Date.now() + DOWNLOAD_MS });
+      Object.assign(t, { zip: plan, lang: lang === 'en' ? 'en' : 'de', name, path: names.length === 1 ? entries[0].path : from, links, count: names.length, until: Date.now() + DOWNLOAD_MS });
       t.timer = setTimeout(() => { this.tickets.delete(key); drop(); }, DOWNLOAD_MS);
       t.timer.unref();
       this.tickets.set(key, t);
-      return { download: key, name: show(name), files: plan.files, size: plan.size, left: plan.left.length };
+      return { download: key, name: show(name), files: plan.files, size: plan.size, left: plan.left.length, ...(links.length ? { links } : {}) };
     } catch (e) { drop(); throw e; }
   }
 
@@ -837,7 +849,7 @@ class Workspace {
     if (!t.zip) return this.download(t.dir, t.id, t.view ? 'open' : 'download');
     try {
       const s = await this._sftp();
-      return await this._outgoing('download', t.name, { zip: true, count: t.zip.files, ...(t.count > 1 ? { chosen: t.count } : {}) }, async () => {
+      return await this._outgoing('download', t.name, { zip: true, count: t.zip.files, ...(t.count > 1 ? { chosen: t.count } : {}), ...(t.count > 1 && t.links.length ? { links: t.links.slice(0, 20).map((x) => x.to), ...(t.links.length > 20 ? { more_links: t.links.length - 20 } : {}) } : {}) }, async () => {
         const body = zip.pack(s, t.zip, { lang: t.lang, still: () => this._still() });
         return { size: 0, path: t.path, body, close: async () => { await body.return(); } };
       });

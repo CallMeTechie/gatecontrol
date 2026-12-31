@@ -2336,6 +2336,8 @@
   "remote.files.zip_looks": "Dateien für das ZIP werden gezählt …",
   "remote.files.zip_left_one": "Ein Eintrag fehlt im ZIP, zum Beispiel eine Verknüpfung oder eine Datei ohne Leserechte. Er steht in „Nicht enthalten.txt“.",
   "remote.files.zip_left_other": "{{n}} Einträge fehlen im ZIP, zum Beispiel Verknüpfungen oder Dateien ohne Leserechte. Sie stehen in „Nicht enthalten.txt“.",
+  "remote.files.zip_links_one": "Eine Verknüpfung führt woandershin. Im ZIP ist, worauf sie zeigt:",
+  "remote.files.zip_links_other": "{{n}} Verknüpfungen führen woandershin. Im ZIP ist, worauf sie zeigen:",
   "remote.files.err_zip_slow": "Das Zählen dauert zu lange. Wähle weniger Ordner auf einmal.",
   "remote.files.err_zip_large": "Zusammen sind das mehr als 20 GB. Wähle weniger auf einmal.",
   "remote.files.open": "Öffnen",
