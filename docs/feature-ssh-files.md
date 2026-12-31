@@ -13,6 +13,7 @@ Teilen. **Stand: Server und Seite fertig. Erreichbar erst, wenn das Plugin „Fe
 | `src/services/remote/files/staged.js` | Gemeinsamer Kern von Upload und Kopie: vorläufiger Name, dann der richtige in einem Schritt | da |
 | `src/services/remote/files/copy.js` | Kopieren und Verschieben auf dem Gerät | da |
 | `src/services/remote/files/text.js` | Textdateien ganz lesen, Fingerabdruck des Inhalts | da |
+| `src/services/remote/files/account.js`, `way.js` | Kanal mit den Rechten eines Kontos, und wer in einem Ordner etwas ändert | Schritt 1 |
 | `src/services/remote/files/zip.js` | Ordner und mehrere Dateien als ZIP, beim Herunterladen gepackt | da |
 | `src/services/remote/files/find.js` | Suche nach Namen unterhalb eines Ordners | da |
 | `src/services/remote/files/rights.js` | Rechte einer Datei oder eines Ordners ansehen und ändern | da |
@@ -547,13 +548,21 @@ getippt wird. Bis zu 100 ausgewählte Einträge gehen zugleich, mit Leerzeichen 
 - Ist das Terminal nicht verbunden, sagt es die Seite. Am Handy schließt sich die Dateiliste danach, weil sie das Terminal verdeckt.
 - Dateien auf einer eigenen Seite und reine Ansichts-Sitzungen haben den Menüpunkt nicht.
 
-## Mit den Rechten des Kontos ändern („Weg 2“) — geplant, noch nicht gebaut
+## Mit den Rechten des Kontos ändern („Weg 2“) — Schritt 1 von 4 gebaut
+
+**Stand:** Kanal und Beweis (`account.js`), die Wahl des Wegs (`way.js`) und die Zeile darunter in der Dateiliste sind da. **Noch ändert keine Aktion etwas über
+einen solchen Kanal,** und es wird keiner geöffnet. Alles unter „Als Administrator“ läuft weiter über root mit den Regeln aus „Fallen anderer Konten“. Die
+Seite sagt deshalb in jedem Ordner, der nicht root allein gehört, „Hier dürfen auch andere etwas ändern“. Den Rest schalten die Schritte 2 bis 4 ein.
 
 „Als Administrator“ in einem Ordner, der einem anderen Konto gehört, soll nicht root ändern, sondern ein Kanal mit genau den Rechten dieses
 Kontos. Führt ein untergeschobener Link woandershin, lehnt das Gerät selbst ab. Dann hängt nichts mehr davon ab, ob ein Tausch bemerkt wird.
 
-**Grundsatz.** Welcher Weg gilt, entscheidet nur, was das Konto **nicht selbst ändern kann**: der Besitzer des Ordners, die Besitzer und Rechte der Ordner
-darüber, die ihm nicht gehören, und die Einträge in `/etc/passwd` und `/etc/group`. Könnte es den Weg beeinflussen, würde es sich den mit root aussuchen.
+**Grundsatz.** Welcher Weg gilt, soll nur entscheiden, was das Konto **nicht selbst ändern kann**: der Besitzer des Ordners, die Besitzer und Rechte der
+Ordner darüber, die ihm nicht gehören, und die Einträge in `/etc/passwd` und `/etc/group`. Könnte es den Weg beeinflussen, würde es sich den mit root
+aussuchen. **Drei Ausnahmen** lassen sich nicht vermeiden: Mit `chsh` kann es seine Shell ändern (nur auf eine aus `/etc/shells`, nennt die auch `nologin`,
+gilt es danach als Dienstkonto). Es kann eine Datei oder einen Ordner von root, der schon in seinem Bereich liegt, an den Namen schieben, um den es geht.
+Und ein drittes Konto kann seinen Ordner darüber sperren. In allen dreien gilt dann `move()` mit seinem Schutz aus „Fallen anderer Konten“, nie root ohne
+diesen Schutz.
 Gelesen wird das alles über den root-Kanal. Der Weg steht fest, **bevor** etwas geschieht, und die Seite nennt ihn. Nach einem Fehlschlag wird er nie
 gewechselt.
 
@@ -565,7 +574,7 @@ gewechselt.
 | 2 | gehört root, andere dürfen hineinschreiben (`/tmp`, Gruppenordner) | root über `move()` |
 | 3 | gehört einem Dienstkonto oder einer Kennung ohne passendes Anmeldekonto | root über `move()` |
 | 4 | gehört einem Anmeldekonto, das dort nicht hinkommt: Ein Ordner darüber, der ihm nicht gehört, lässt es nicht durch (`/root`, `/var/lib/docker`) | root über `move()` |
-| 5 | gehört einem Anmeldekonto, aber auf dem Gerät geht kein Kanal (altes `setpriv`, `MaxSessions`), oder beide sind an andere Konten vergeben | root über `move()` |
+| 5 | gehört einem Anmeldekonto, aber auf dem Gerät geht kein Kanal (altes `setpriv`, `MaxSessions`, `/proc` fehlt oder ist für root nicht lesbar), oder beide sind an andere Konten vergeben | root über `move()` |
 | 6 | gehört einem Anmeldekonto, sonst | **Kanal des Kontos** |
 
 - **Dürfen im Ordner mehrere schreiben,** bleibt es bei Zeile 6: Was der Besitzer nicht darf, kann dort auch kein Tausch anrichten. Im Kanal gelten dann die
@@ -583,11 +592,13 @@ Für die Zeilen 2 bis 5 gelten alle Regeln und Grenzen aus „Fallen anderer Kon
 
 ### Der Kanal (`open.js`, `openAs`)
 
-1. **Zahlen.** uid und gid sind ganze Zahlen von 1 bis 4294967294, ohne 65534, ohne führende Null. Geprüft wird in GateControl **und** noch einmal im
-   Skript auf dem Gerät. Das ist keine Formsache: `setpriv` mit 4294967295 oder 4294967296 bleibt root mit allen Rechten (nachgemessen). Alles andere
+1. **Zahlen.** uid, gid und **jede einzelne Gruppe** sind ganze Zahlen von 1 bis 4294967294, ohne 65534, ohne führende Null. Geprüft wird in GateControl **und** noch einmal im
+   Skript auf dem Gerät. Das ist keine Formsache: `setpriv` mit 4294967295 oder 4294967296 bleibt root mit allen Rechten,
+   und `--groups=4294967296` ergibt die Gruppe 0 (nachgemessen). Alles andere
    beendet den Kanal. Im Befehl steht nie ein Name, ein Pfad oder etwas von der Seite.
 2. **Nichts von root geht mit.** Vor dem Wechsel: alle Dateien außer 0 bis 2 geschlossen, `cd /`, Umgebung leer bis auf `PATH=/usr/bin:/bin` (`env -i`), umask
-   022, keine Speicherabbilder, höchstens 1024 offene Dateien. Alle Programme mit festem Pfad. Dann `exec setpriv` mit `--no-new-privs`,
+   022, keine Speicherabbilder, höchstens 1024 offene Dateien, die Grenze für die Zahl der Prozesse aufgehoben, wo root das darf (sonst könnte das Konto den Wechsel mit vielen
+   Prozessen verhindern). Alle Programme mit festem Pfad. Dann `exec setpriv` mit `--no-new-privs`,
    `--inh-caps=-all`, `--ambient-caps=-all`, `--bounding-set=-all`.
 3. **Kann das Gerät das?** Bevor der Kanal sich bereit meldet, probiert das Skript genau diese Optionen an `/bin/true`. Altes util-linux oder BusyBox
    scheitert dort, und es gilt Zeile 5.
@@ -595,9 +606,10 @@ Für die Zeilen 2 bis 5 gelten alle Regeln und Grenzen aus „Fallen anderer Kon
    `/etc/group` darin ist. Nie Gruppe 0 und nie eine, mit der man root werden oder Geräte lesen kann: docker, lxd, incus, libvirt, kvm, disk, sudo, wheel,
    admin, adm, shadow, systemd-journal.
 5. **Beweis durch root, nicht durch das Konto.** Das Skript nennt vor dem Wechsel seine Prozessnummer, sie bleibt beim `exec` gleich. Der root-Kanal liest
-   `/proc/<pid>/status` und verlangt: Name `sftp-server`, alle vier uid-Werte und alle vier gid-Werte richtig, genau die erwarteten Gruppen, `CapEff`,
+   `/proc/<pid>/status` und verlangt: Name `sftp-server`, kein beendeter Prozess (`State` nicht Z oder X), alle vier uid-Werte und alle vier gid-Werte richtig, genau die erwarteten Gruppen, `CapEff`,
    `CapPrm`, `CapBnd` und `CapAmb` null, `NoNewPrivs` 1. **Erst danach** schickt GateControl das erste Byte SFTP. Stimmt etwas nicht, wird der Kanal
-   geschlossen, und das Konto gilt als verloren (siehe unten).
+   geschlossen, und das Konto gilt als verloren (siehe unten). Ob root `/proc` überhaupt lesen kann, steht vorher fest: `whoami()` des root-Kanals
+   liefert sonst nichts, dann gilt Zeile 5. `hidepid` stört nicht, root sieht trotzdem alle Prozesse.
 6. Ein Kanal gehört für immer zu einem Konto. Zurück zu root oder zu einem anderen geht es nicht.
 
 **Woher die Kanäle kommen.** Höchstens zwei Konten zugleich.
@@ -612,7 +624,7 @@ Für die Zeilen 2 bis 5 gelten alle Regeln und Grenzen aus „Fallen anderer Kon
 ### Verlorener Kanal
 
 Das Konto kann seinen Kanal selbst beenden oder verhindern, dass er entsteht (zum Beispiel mit zu vielen Prozessen). Deshalb: Scheitert der Wechsel zu
-einem Konto, schlägt der Beweis fehl oder endet sein Kanal, ist dieses Konto **bis zum Ende von „Als Administrator“ verloren**. In seinen Ordnern wird dann
+einem Konto, widerlegt root den Beweis oder endet sein Kanal, ist dieses Konto **bis zum Ende von „Als Administrator“ verloren**. In seinen Ordnern wird dann
 nichts mehr geändert, auch nicht über root (`account_lost`): „Die Verbindung mit den Rechten von … ist abgebrochen. Beende ‚Als Administrator‘ und starte es
 neu.“ Ansehen geht weiter. Eine Änderung, die gerade lief, steht als `unclear` im Protokoll und wird nicht über root zu Ende gebracht. Zeile 5 gilt nur,
 wenn für dieses Konto noch gar kein Versuch begonnen hat.

@@ -67,4 +67,20 @@ async function whoami(sftp) {
   } catch (e) { if (sftp.closed) throw e; return null; } finally { await sftp.closeHandle(h).catch(() => {}); }
 }
 
-module.exports = { names, whoami, alone };
+/**
+ * The accounts and groups of the device as its own files name them → { users: [{ name, uid, gid, home, shell }], groups:
+ * [{ name, gid, members }], shells: [path] | null } | null: one of the first two cannot be read. Whoever comes from
+ * somewhere else (LDAP) is not in it.
+ */
+async function known(sftp) {
+  const [passwd, group, shells] = await Promise.all(['/etc/passwd', '/etc/group', '/etc/shells'].map((f) => textOf(sftp, f, null)));
+  if (!passwd || !group || Math.max(passwd.length, group.length) >= LIMIT) return null;
+  const rows = (t, n) => t.split('\n').map((l) => l.split(':')).filter((x) => x.length === n && /^[^\s:+-][^\s:]{0,63}$/.test(x[0]) && /^\d{1,10}$/.test(x[2]));
+  return {
+    users: rows(passwd, 7).filter((x) => /^\d{1,10}$/.test(x[3])).map((x) => ({ name: x[0], uid: Number(x[2]), gid: Number(x[3]), home: x[5], shell: x[6].trim() })),
+    groups: rows(group, 4).map((x) => ({ name: x[0], gid: Number(x[2]), members: x[3].split(',').map((m) => m.trim()).filter(Boolean) })),
+    shells: shells ? shells.split('\n').map((l) => l.trim()).filter((l) => l.startsWith('/')) : null,
+  };
+}
+
+module.exports = { names, whoami, alone, known };
