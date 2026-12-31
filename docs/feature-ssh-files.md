@@ -13,6 +13,10 @@ Teilen. **Stand: Server und Seite fertig. Erreichbar erst, wenn das Plugin „Fe
 | `src/services/remote/files/staged.js` | Gemeinsamer Kern von Upload und Kopie: vorläufiger Name, dann der richtige in einem Schritt | da |
 | `src/services/remote/files/copy.js` | Kopieren und Verschieben auf dem Gerät | da |
 | `src/services/remote/files/text.js` | Textdateien ganz lesen, Fingerabdruck des Inhalts | da |
+| `src/services/remote/files/zip.js` | Ordner und mehrere Dateien als ZIP, beim Herunterladen gepackt | da |
+| `src/services/remote/files/find.js` | Suche nach Namen unterhalb eines Ordners | da |
+| `src/services/remote/files/rights.js` | Rechte einer Datei oder eines Ordners ansehen und ändern | da |
+| `src/services/remote/files/tree.js` | Unfertige Kopien von GateControl entfernen | da |
 | `src/services/remote/files/same.js` | Eine Datei öffnen und prüfen, dass sie die am Pfad ist | da |
 | `src/services/remote/files/tries.js` | Versuche mit dem sudo-Passwort begrenzen | da |
 | `src/services/remote/files/paths.js`, `folder.js` | Pfade und Namen prüfen, Ordner lesen, anlegen, umbenennen | da |
@@ -389,12 +393,18 @@ Anfrage landet dort, wohin der Link führt. Das gilt für jeden Teil der Dateien
      der Ordner dort gehört uns allein und wurde genau in diesem Augenblick verändert, und was kam, gehört dem eigenen Konto. Sonst ließe sich auch der Rückweg umlenken oder eine fremde Datei an einen
      Systemort bringen. Ohne Beweis bleibt es, wo es ist, und das Protokoll nennt es (`in_bin`).
      Auch jedes Zurücklegen steht im Protokoll (`put_back`).
+   - **Ein Programm erneuert die Datei** in genau diesem Augenblick (schreibt sie neu und benennt sie um): Dann kommt die neue in den Papierkorb, und an
+     ihrem Platz ist keine. Konnte niemand sonst den Ordner selbst tauschen (alles darüber gehört root oder dem eigenen Konto), stimmen Besitzer
+     und Rechte und ist der Platz frei, geht sie zurück, und die Seite meldet `changed`. Sonst bleibt sie im Papierkorb, denn sie könnte aus einem
+     anderen Ordner sein und käme in fremde Hände. Das Protokoll nennt die Stelle.
    - **Endgültig gelöscht wird in Ordnern, die andere ändern dürfen, nie sofort** (`trash.shared`). Der Eintrag kommt in den Papierkorb, und die Seite
      sagt es (`kept`). Ein Tausch hin und zurück in einem Augenblick lässt sich über SFTP nicht sicher erkennen. Sofort endgültig
      geht es nur hier: als Konto in eigenen Ordnern, in die nicht jeder schreiben darf, und als root
      in Ordnern, die root gehören und in die sonst niemand schreiben darf. Für root ist also auch der Heimordner eines Kontos ein fremder Ordner.
      Jeder Ordner darüber muss ebenso sicher sein: Als root darf dort auch keine Gruppe schreiben. Als Konto zählt eine Gruppe nur, wenn laut
-     `/etc/group` und `/etc/passwd` noch jemand darin ist (umask 002 mit eigener Gruppe ist üblich). Was schon im Papierkorb liegt, lässt sich immer endgültig löschen.
+     `/etc/group` und `/etc/passwd` noch jemand darin ist (umask 002 mit eigener Gruppe ist üblich). Kennt das Gerät Konten auch
+     von woanders (`nsswitch.conf` nennt mehr als `files`, `compat` und `systemd`, ist nicht lesbar, oder es gibt eine Zeile mit `+`), gilt sie nie als eigene. Zusatzrechte
+     (ACL) zeigt SFTP nicht. Hat jemand darüber Schreibrecht in einem Ordner mit eigener Gruppe, bleibt das unbemerkt. Was schon im Papierkorb liegt, lässt sich immer endgültig löschen.
    - Umbenennen im selben Ordner geht über den Papierkorb, wenn dort andere etwas ändern dürfen. So ist immer eine der beiden Seiten sicher.
      Das sind mehr Anfragen: bei 40 ms Leitung etwa 1,7 statt 0,5 Sekunden. Ein
      normales Konto ohne Papierkorb dort benennt direkt um und löscht auf Nachfrage direkt. Der Ordner wird dabei davor und danach aufgelöst, eine
@@ -403,7 +413,9 @@ Anfrage landet dort, wohin der Link führt. Das gilt für jeden Teil der Dateien
    - Kann etwas im falschen Ordner gelandet sein und ließ sich nicht zurücknehmen, sagt das Protokoll es bei der Änderung (`astray`).
    - Was root für ein anderes Konto anlegt (hochladen, speichern, kopieren, neuer Ordner), gehört in so einem Ordner root, bis bewiesen ist, dass es
      am richtigen Platz liegt. Erst dann bekommt es über die offene Datei seinen Besitzer (`give`). Ein kopierter Ordner ist bis dahin verschlossen.
-     Lässt das Gerät keinen Beweis zu, bleibt es bei root.
+     Lässt das Gerät keinen Beweis zu, bleibt es bei root, und die Seite sagt es (`root`).
+   - setuid und setgid bekommt ein neuer Inhalt nie, weder beim Ersetzen und Speichern noch als Kopie. Hatte die alte Datei sie, sagt es die Seite
+     (`special`).
    - Beim Lesen eines Ordners zum Kopieren wird der echte Pfad davor und danach verglichen (`changed`).
    - **Bleibt unbemerkt:** Liegt hinter einem kurz getauschten Ordner ein harter Link auf dieselbe Datei, wird dieser Name genommen. Es ist dieselbe
      Datei. Und lässt sich nichts beweisen (`null`) oder nichts öffnen (Links), kann es ein Zwilling sein: gleich in Besitzer, Rechten, Größe und
@@ -412,7 +424,7 @@ Anfrage landet dort, wohin der Link führt. Das gilt für jeden Teil der Dateien
      sie zurückkommt. Reißt die Verbindung genau dann ab, bleibt sie dort.
 5. **Was offen ist, wird mit dem verglichen, was am Pfad liegt** (`same.js`): echter Pfad, Besitzer, Gruppe, Rechte, Größe und Zeit, beim Kopieren
    auch mit der gelesenen Liste (`changed`). Eine Datei, die nur wächst, gilt weiter als dieselbe. Das gilt für Kopieren,
-   Herunterladen und Textdateien.
+   Herunterladen, Textdateien und ZIP (dort steht der Eintrag dann unter „Nicht enthalten“).
 6. **Überschreibendes Umbenennen nur in privaten Ordnern** (siehe „Ersetzen ohne Lücke“).
 7. **uid 0 ist root,** ob über sudo oder direkt angemeldet. Welches Konto es ist, sagt `/proc/self/status`, nicht der Besitzer des Heimordners.
    Wer sich direkt als root anmeldet und dort keinen sicheren Papierkorb hat, kann einen Ordner hier deshalb nicht löschen (`no_trash`), so wie
@@ -450,6 +462,90 @@ bedeutet `no_text`, dann bietet die Seite das Herunterladen an.
 - Zugriffslisten (ACL) gehen beim Speichern verloren.
 - **Protokoll:** `open` beim Öffnen, `upload` mit `replaced` beim Speichern, nie der Inhalt.
 - „Neue Datei“ legt eine leere Datei an, nie über eine vorhandene, und öffnet sie.
+
+## Bilder ansehen
+
+Die Seite holt das Bild wie einen Download (`download` mit `view`), höchstens 30 MB (`too_large`, das prüft auch der Server), und zeigt es als `<img>` aus dem Speicher des Browsers.
+
+- Was es ist, sagen die ersten Bytes, nie der Name: PNG, JPEG, GIF, WebP, AVIF, BMP, ICO. Alles andere wird nicht gezeigt, nur heruntergeladen.
+- **Sehr große Bilder:** Eine kleine Datei kann ein Bild enthalten, das beim Anzeigen Gigabytes braucht. Die Seite liest die Abmessungen aus dem
+  Dateikopf (`pictureSize`), ohne zu dekodieren. Über 50 Megapixel, oder wenn die Datei sie nicht nennt, bietet sie „Herunterladen“ und
+  „Trotzdem anzeigen“ an.
+- **SVG** ist Text. Es kann Skripte enthalten und wird nie als Bild oder Seite geöffnet.
+- Das Protokoll sagt `open` statt `download`. Ein Bild zählt als eine Übertragung der Person und endet mit dem Zugang.
+- Wie jeder Download wird es mit der Datei am Pfad verglichen (`same.js`). Tauscht jemand sie beim Öffnen aus, kommt nichts an (`changed`).
+
+## ZIP herunterladen (`zip.js`)
+
+Ordner und mehrere Dateien kommen als ein ZIP. Es entsteht beim Herunterladen in GateControl. Auf dem Gerät läuft kein Programm, und nirgends
+wird es gespeichert. Entpackt wird nichts, ZIP-Dateien auf dem Gerät bleiben gewöhnliche Dateien.
+
+- **Vorher zählen:** `zip` sieht erst alles durch: höchstens 50.000 Einträge (`too_many`), 20 GB vor dem Packen (`zip_large`), 30 Sekunden
+  (`zip_slow`). Die 20 GB gelten beim Packen noch einmal für das, was wirklich gelesen wird. Dateien ohne
+  Größenangabe (`/proc`) kommen bis 2 MB ganz hinein, längere bleiben draußen und stehen in der Liste. Abgeschnitten wird nie.
+- **Links** unterhalb der Auswahl werden weder verfolgt noch eingepackt, ebenso Pipes und Geräte. Ein selbst ausgewählter Link steht wie beim
+  Herunterladen für sein Ziel. Ist er einer von mehreren ausgewählten Einträgen, fällt das leicht nicht auf: Als root bleibt er dann draußen und
+  steht in der Liste. Als Konto wird ihm gefolgt, und Seite (`links`) und Protokoll nennen sein Ziel. Wird eine Datei nach dem Zählen gegen einen Link getauscht, bleibt sie draußen.
+- **Gepackt wird, was angezeigt war:** Die Seite schickt mit, was sie zu jedem Eintrag angezeigt hat (`seen`: Datei, Ordner, Link). Stimmt das nicht
+  mehr, heißt es `changed`. Als root kommt bei einem einzeln ausgewählten Link zuerst nur sein Ziel zurück (`ask`). Erst mit der Zustimmung zu genau
+  diesem Ziel (`to`) wird gezählt und gepackt.
+- **Was fehlt,** steht mit Grund in „Nicht enthalten.txt“ am Ende des ZIP, auch Dateien ohne Leserechte. Die Seite sagt es dazu.
+- **Namen** sind für jedes System harmlos: `\ / : * ? " < > |`, Steuer- und Schreibrichtungszeichen werden zu `_`, ebenso Punkte und
+  Leerzeichen am Ende. Kein Name führt beim Entpacken aus dem Zielordner heraus, und keiner verdeckt einen anderen (sonst „(2)“), auch
+  nicht auf Windows und macOS, die Groß- und Kleinschreibung nicht unterscheiden. Vor Gerätenamen (`CON`, `NUL`, `COM1` …) steht ein `_`.
+- Rechte ohne setuid und setgid und die Uhrzeit stehen im ZIP, Besitzer nicht. Ab 4 GB wird ZIP64 benutzt.
+- Zählt als eine Übertragung, höchstens zwei gezählte warten auf das Abholen (60 Sekunden). Endet der Zugang, bricht der Download ab.
+- Protokoll: eine Zeile `download` mit `zip`, `count` (Dateien), `chosen` und der Größe des ZIP.
+
+## Suche (`find.js`)
+
+Gesucht wird nach einem Teil des Namens, im geöffneten Ordner und allen darunter. Groß- und Kleinschreibung zählt nicht. Auf dem Gerät läuft
+dafür kein Programm, GateControl liest die Ordner einen nach dem anderen, die nahen zuerst. In Dateien wird nicht hineingesehen.
+
+- **Takt:** `find` beginnt, `find_go` sucht je höchstens 1,2 Sekunden weiter und liefert die neuen Treffer. Fragt niemand mehr, steht die Suche
+  still und ist nach 2 Minuten weg. `find_stop` bricht ab. Je Bereich läuft eine Suche, eine neue beendet die alte.
+- **Links** werden gefunden, aber nie verfolgt, auch keiner, der inzwischen an der Stelle eines Ordners liegt.
+- **Grenzen:** 500 Treffer, 200.000 Einträge, 40 Ebenen, 2 Minuten Arbeit, 10 Sekunden und 20.000 Einträge je Ordner.
+- **Was fehlt, wird gesagt:** „Nicht alles wurde durchsucht“ steht über den Treffern, auch wenn es keine gibt, mit dem Grund (`over`, `left`):
+  Grenze erreicht, abgebrochen, Ordner nicht zu öffnen, zu groß oder zu tief. `/proc` und `/sys` bleiben draußen, wenn die Suche nicht dort beginnt.
+  Versteckte Einträge sind nur dabei, wenn die Liste sie zeigt. Auch das steht dort. Der Papierkorb wird nie durchsucht.
+- **Treffer** stehen in der gewohnten Liste mit ihrem Ordner unter dem Namen. Jede Aktion geschieht dort, wo der Treffer liegt.
+- „Nur lesen“ genügt. Das Protokoll nennt den Ordner (`find`), nicht den Suchtext.
+
+## Rechte (`rights.js`)
+
+Ein Dialog zeigt, was Besitzer, Gruppe und alle anderen dürfen, dazu die Zahl für `chmod`. Geändert wird immer genau eine Datei oder ein Ordner,
+nie, was darin liegt.
+
+- **Links werden nie verfolgt, ein Tausch wirkt nicht:** Datei oder Ordner wird geöffnet, mit dem Gezeigten verglichen (`openSame`: echter Pfad,
+  Besitzer, Gruppe, Rechte), und die Rechte werden an der offenen Datei gesetzt. Dürfen andere den Ordner ändern, wird vorher bewiesen, dass die
+  offene Datei die am Pfad ist (`isOpen`). Was danach an den Pfad gelegt wird, ist nicht betroffen.
+  Nur wer seine eigene Datei nicht einmal lesen darf, geht über den Pfad, mit `lsetstat@openssh.com` (OpenSSH ab 8.0, sonst `unsupported`).
+  Das folgt einem Link nie. Ordner und Datei werden davor und danach verglichen, eine Abweichung nennt das Protokoll (`astray`). Als root gibt es diesen zweiten Weg nicht.
+- **Nur, was die Person gesehen hat:** Sind die Rechte inzwischen andere, gibt es `changed`, und der Dialog öffnet sich neu.
+- **Nur der Besitzer** darf ändern. Was root oder jemand anderem gehört, geht nur „Als Administrator“ (`denied`), der Dialog zeigt es zum Ansehen.
+- **setuid und setgid** stehen unter „Besondere Rechte“. Wer sie neu setzt, bekommt eine deutliche Warnung, und der Server verlangt die
+  Zustimmung (`special`). Sind sie schon da, bleiben sie, wenn man sie nicht wegnimmt.
+- **Systemordner** und `.ssh` verlangen wie beim Löschen den eingetippten Namen (`system`).
+- **Aussperren:** Dürfen andere im Heimordner, in `.ssh` oder in `authorized_keys` schreiben, lehnt der SSH-Server des Geräts den Schlüssel ab, und
+  auch GateControl kommt nicht mehr hinein. Dann fragt die Seite noch einmal (`login`). Als root zählt auch der Heimordner des Kontos.
+- **Laufwerke ohne Rechte** (FAT, zum Beispiel `/boot/firmware`) heißen `no_rights`. Verglichen wird nach dem Ändern, was wirklich gilt.
+- Protokoll: `chmod` mit `was` und `mode`. „Nur lesen“ zeigt die Rechte, ändert sie aber nicht.
+
+## Pfad ins Terminal einfügen
+
+Neben einem Terminal, in das die Person schreiben darf, bietet das Menü an, den Pfad eines Eintrags in die Zeile zu setzen, die gerade
+getippt wird. Bis zu 100 ausgewählte Einträge gehen zugleich, mit Leerzeichen getrennt.
+
+- **Es wird nichts abgeschickt.** Der Text endet mit einem Leerzeichen, nie mit einem Zeilenumbruch. Abschicken muss die Person selbst.
+- **Immer in einfachen Anführungszeichen** (`shellPath`), ein Name kann also nie als Befehl gelesen werden. Anführungszeichen und Backslash
+  stehen einzeln außerhalb (`'a'\\'b'`), damit es auch in fish stimmt. Steuerzeichen, Zeilenumbrüche,
+  unsichtbare Zeichen und Bytes, die kein UTF-8 sind, stehen als Zahlen darin (`$'…\012…'`). bash, zsh und ksh lesen sie zurück, andere
+  Shells nicht.
+- **Zweite Sperre im Terminal** (`GCTerm.insert`): Text mit einem Steuerzeichen nimmt es nie an, egal woher er kommt.
+- Eingefügt wird wie aus der Zwischenablage, also als „bracketed paste“, wenn das Programm darum bittet.
+- Ist das Terminal nicht verbunden, sagt es die Seite. Am Handy schließt sich die Dateiliste danach, weil sie das Terminal verdeckt.
+- Dateien auf einer eigenen Seite und reine Ansichts-Sitzungen haben den Menüpunkt nicht.
 
 ## Gateways (`gatewaySsh/access.js`, `hostFiles.js`)
 

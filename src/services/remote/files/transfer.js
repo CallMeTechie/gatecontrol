@@ -129,7 +129,8 @@ class Upload extends Staged {
         now = mine.bytes;
       }
       // remembered: after a break the old one may be in the bin already
-      if (old) this.was = { uid: old.uid, gid: old.gid, mode: old.mode & 0o777 }; // setuid and setgid are not for a new content
+      if (old) this.was = { uid: old.uid, gid: old.gid, mode: old.mode & 0o777 }; // setuid and setgid are not for a new content: the page says so
+      this.special = !!old && !!(old.mode & 0o6000);
       const owner = this.was ? { uid: this.was.uid, gid: this.was.gid } : this.like ? null : this.owner;
       // the owner first. An account that may not give files away keeps them its own
       if (owner) await s.fsetstat(this.handle, owner).catch((e) => { if (s.closed || this.owner) throw e; });
@@ -143,6 +144,7 @@ class Upload extends Staged {
       // the person agreed to replace this file, wherever it lies
       const sure = await this._place(old, still, { system: true });
       if (give && sure) await give();
+      this.keptRoot = !!give && !sure; // nobody could prove that it lies there
       await this._shut();
       return this.target;
     } finally { this.busy = false; }

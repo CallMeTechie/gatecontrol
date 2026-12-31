@@ -64,7 +64,8 @@ class Item extends Staged {
       if (old && !this.replace) throw new SftpError('exists');
       // a copy; what is only moved keeps its owner all the way
       const give = this.moves ? null : await this.area.trash.keep(this.part, this.target, { full: true });
-      await this._place(old, still, { system: !!old && old.type !== 'dir', give });
+      const sure = await this._place(old, still, { system: !!old && old.type !== 'dir', give });
+      this.keptRoot = !!give && !sure;
       return this.target;
     } finally { this.busy = false; }
   }
@@ -102,6 +103,8 @@ class Job {
     this.failed = [];
     this.skipped = [];
     this.tight = 0; // copies only their owner may open (_look)
+    this.root = 0; // still belong to root: the device let nobody prove where they lie (trash.js keep)
+    this.special = 0; // had setuid or setgid, which a copy does not get
     this.kept = []; // moved to another file system, the original could not go into a bin
     this.error = null;
     this.item = null;
@@ -114,7 +117,7 @@ class Job {
 
   /** What the page hears. */
   report() {
-    return { state: this.state, now: this.now, at: this.at, of: this.names.length, files: this.files, bytes: this.bytes, all: this.all, ...(this.asks ? { asks: this.asks } : {}), done: this.done, failed: this.failed, skipped: this.skipped, kept: this.kept, ...(this.tight ? { tight: this.tight } : {}), ...(this.error ? { error: this.error } : {}) };
+    return { state: this.state, now: this.now, at: this.at, of: this.names.length, files: this.files, bytes: this.bytes, all: this.all, ...(this.asks ? { asks: this.asks } : {}), done: this.done, failed: this.failed, skipped: this.skipped, kept: this.kept, ...Object.fromEntries(['tight', 'root', 'special'].filter((k) => this[k]).map((k) => [k, this[k]])), ...(this.error ? { error: this.error } : {}) };
   }
 
   /** Work on for a moment → report(). answer: { taken, all } to what it asked. */
@@ -241,6 +244,7 @@ class Job {
       if (item.moves) area.uploads.set(item.id, item);
       await make(item);
       await item.finish(() => { if (this.gate.over) throw this.gate.over; area._still(); });
+      if (item.keptRoot) this.root++;
     } catch (e) {
       // can it not go now (the connection is gone), the next connection or the end of the area does it (workspace.js)
       item.orphan = true;
@@ -300,6 +304,7 @@ class Job {
         await s.setstat(at(e), { mode: (plain(e.mode, 0o755) & (e.tight ? 0o700 : 0o777)) | (e.below ? 0 : 0o200) });
       }
       this.tight += tight;
+      this.special += all.filter((e) => e.type !== 'link' && e.mode & 0o6000).length;
       return { size, ...(tight ? { tight } : {}), ...(all.length > 1 ? { count: all.length } : {}) };
     } catch (e) {
       // OpenSSH has no word for a full disk

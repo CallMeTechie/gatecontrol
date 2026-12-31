@@ -24,5 +24,10 @@
     if (area) area.reload(); else area = window.GCFiles.mount(side, cfg);
   }
   cfg.onClose = function () { show(false); };
+  // beside a terminal one may type in: a path into its line (remote-term.js)
+  if (window.GCTerm && window.GCTerm.insert) {
+    cfg.insert = window.GCTerm.insert;
+    cfg.covers = function () { return getComputedStyle(side).position === 'fixed'; };
+  }
   btn.addEventListener('click', function () { show(side.hidden); });
 }());

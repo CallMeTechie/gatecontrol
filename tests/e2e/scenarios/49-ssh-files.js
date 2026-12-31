@@ -367,7 +367,7 @@ module.exports = (ctx) => {
         await row(r, 'logo.png').waitFor();
         await row(r, 'logo.png').getByRole('button', { name: 'More for' }).click();
         const items = await r.getByRole('menuitem').allTextContents();
-        step('files: read only offers downloading and nothing that changes', items.join() === 'Download' && !(await r.getByRole('button', { name: 'Upload' }).count()), items.join());
+        step('files: read only offers downloading and nothing that changes', items.join() === 'View,Download,View rights' && !(await r.getByRole('button', { name: 'Upload' }).count()), items.join());
         await r.context().close();
 
         // a gateway: the hint, and what the next update replaces

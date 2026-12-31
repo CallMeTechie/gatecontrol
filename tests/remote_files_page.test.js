@@ -882,6 +882,26 @@ describe('the file area behind the page', { skip: real.skip }, () => {
     a.close();
   });
 
+  it('a picture to look at: the log says opened, and no more than the page can show', async () => {
+    const take = async (name, view) => supertest(app).get('/x/download/' + (await act({ op: 'download', dir: id(home), id: id(name), view })).download);
+    fs.writeFileSync(p('b.png'), 'bild');
+    fs.writeFileSync(p('gross.png'), ''); fs.truncateSync(p('gross.png'), 30 * 1024 * 1024 + 1);
+    for (const [view, line] of [[true, 'open'], ['true', 'download'], [undefined, 'download']]) {
+      log.length = 0;
+      const r = await take('b.png', view);
+      for (let i = 0; i < 200 && !log.length; i++) await new Promise((f) => { setTimeout(f, 5); }); // written once the answer is through
+      assert.deepEqual([r.status, r.body.toString(), log.map(([a, d]) => [a, d.size])], [200, 'bild', [[line, 4]]]);
+      assert.match(r.headers['content-disposition'], /^attachment/);
+      assert.match(r.headers['content-security-policy'], /sandbox/);
+    }
+    log.length = 0;
+    assert.equal((await take('gross.png', true)).status, 413);
+    assert.deepEqual(log, []);
+    // its place among the transfers is free again
+    for (let i = 0; i < 4; i++) assert.equal((await take('gross.png', true)).status, 413);
+    assert.equal((await take('b.png', true)).status, 200);
+  });
+
   it('what a caller forgets is noticed: person, log, check of the request, who asks', async () => {
     const connect = async () => {};
     for (const o of [{ connect, audit: () => {} }, { connect, person: 1 }, { person: 1, audit: () => {} }]) assert.throws(() => new Workspace(o), TypeError);

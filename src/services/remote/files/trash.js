@@ -163,7 +163,7 @@ class Trash {
       if (link) await this.sftp.hardlink(p, file); else place.sure = await this._move(p, file);
     } catch (e) {
       if (this.sftp.closed) throw e;
-      if (e.stays) throw Object.assign(new SftpError('moved'), { stays: true, place }); // it keeps its line in the list
+      if (e.stays && !e.lost) throw Object.assign(new SftpError('moved'), { stays: true, place }); // it keeps its line in the list
       if (h) await this.sftp.closeHandle(h).catch(() => {});
       await this.sftp.unlink(info).catch(() => {});
       // not allowed is not "no bin": deleting for good would be refused as well
@@ -458,6 +458,7 @@ class Trash {
   /**
    * As root: a new folder that belongs to somebody else. Made and given away inside the closed bin, then moved to its
    * place: by its final path the owner could be changed of something else that was swapped in meanwhile.
+   * → true: the device let nobody prove that it lies there, so it still belongs to root (keep)
    */
   async folderFor(path, owner, mode) {
     const bin = await this.binOf(paths.split(path).dir, { make: true });
@@ -466,7 +467,8 @@ class Trash {
     try {
       await this.sftp.setstat(tmp, owner);
       await this.sftp.setstat(tmp, { mode });
-      await this._move(tmp, path, await this.keep(tmp, path));
+      const give = await this.keep(tmp, path);
+      return !((await this._move(tmp, path, give)) || !give);
     } catch (e) { await this.sftp.rmdir(tmp).catch(() => {}); throw e; }
   }
 }
