@@ -42,7 +42,7 @@ Für jeden Bereich stellst du ein, was gilt:
 |---|---|---|
 | Nachsehen | Zustand, Listen, Protokolle | Allein, Aus |
 | Webadressen, nur im VPN | für diesen Rechner anlegen und schließen | Allein, Fragen, Aus |
-| Ins Internet öffnen | Webadressen anlegen, ein- und ausschalten | Fragen, Aus |
+| Ins Internet öffnen | Webadressen und Hosts anlegen, ändern, ein- und ausschalten, löschen | Fragen, Aus |
 | Geräte und Gateways | Namen, Notizen, Tags und Standorte ändern, Gateways prüfen, Geräte ein- und ausschalten | Allein, Fragen, Aus |
 | Server und Schutz | DNS-Server aller Geräte und getrennten Tunnel der Android-Geräte ändern, auf Probe | Fragen, Aus |
 
@@ -50,6 +50,12 @@ Für jeden Bereich stellst du ein, was gilt:
 Es fragt auch immer, bevor es ein Gerät ein- oder ausschaltet, seinen Namen im VPN
 ändert oder die Liste der Standorte bearbeitet. Deine eigenen Geräte und den Rechner,
 auf dem es arbeitet, kann es gar nicht ausschalten.
+
+An deinen Webadressen fragt Claude bei jeder Änderung, auch wenn sie nur im VPN
+gelten. Stellt es etwas ins Internet, ist das immer eine eigene Anfrage mit einer
+Warnung. Ist eine Adresse schon im Internet, warnt die Seite auch, wenn Claude sie nur
+woanders hinführt. Adressen, über die du GateControl selbst erreichst, kann es nicht
+ändern.
 Hattest du Claude schon verbunden, sind die neuen Bereiche **aus**, bis du sie
 einschaltest.
 

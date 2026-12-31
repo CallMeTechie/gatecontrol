@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.380.1] — 2026-12-31
+
+### Fixes
+- gescheitertes Löschen steht im Protokoll, Claude Code erfährt den Ausgang (#738)
+
+---
+
+## [1.380.0] — 2026-12-31
+
+### Features
+- Claude Code kümmert sich um Geräte und Gateways, mit Bestätigung (#734)
+
+---
+
 ## [1.379.5] — 2026-12-31
 
 ### Fixes

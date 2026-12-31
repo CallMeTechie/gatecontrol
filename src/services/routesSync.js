@@ -51,4 +51,19 @@ function settledWithin(job, ms) {
   return Promise.race([job.then(() => true), late]).finally(() => clearTimeout(timer));
 }
 
-module.exports = { withCaddySync, settledWithin };
+/**
+ * Is a delete through within its answer budget? For the access for Claude Code there is none: a „done“ in its log has to be
+ * true, and mcp/dispatch.js itself says when it took too long. names: what was deleted, as people know it; what: for the server log.
+ */
+async function deletedInTime(job, names, what = 'Route delete') {
+  const actor = require('../utils/actor').current();
+  if (await settledWithin(job, actor && actor.kind === 'claude' ? 0 : require('../../config/default').caddy.answerBudgetMs)) return true;
+  // nobody may be looking at the page any more that was told „pending“
+  job.catch((err) => {
+    logger.error({ names, error: err.message }, `${what}: Caddy sync failed after the answer — restored`);
+    try { require('./activity').log('route_delete_failed', `Not deleted, the web server did not take it: ${names.join(', ')}`, { source: 'system', severity: 'error', details: { names } }); } catch { /* the log is best effort */ }
+  });
+  return false;
+}
+
+module.exports = { withCaddySync, settledWithin, deletedInTime };

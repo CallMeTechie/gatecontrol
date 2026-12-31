@@ -72,7 +72,7 @@ async function prepared(access, step, requestId = null, undo = false) {
     throw new McpError('failed', { function: fn.id });
   }
   // the entry can only be loosened by itself, one case only be made stricter
-  return { fn: { ...fn, effect: r.effect || fn.effect, ...(r.always === true ? { always: true } : {}) }, undo: r.undo || null, claims: r.claims || [], function: fn.id, target: r.target, effect: r.effect || fn.effect, params: r.params, before: r.before, texts: r.texts, secret: fn.secret === true };
+  return { fn: { ...fn, effect: r.effect || fn.effect, ...(r.always === true ? { always: true } : {}) }, undo: r.undo || null, claims: r.claims || [], single: r.single === true, function: fn.id, target: r.target, effect: r.effect || fn.effect, params: r.params, before: r.before, texts: r.texts, secret: fn.secret === true };
 }
 
 /** Works the access, and does nothing more urgent forbid it? */
@@ -116,7 +116,12 @@ async function propose(accessId, body, now = Date.now(), { undoOf = null, byPers
   if (twin) return twin;
   let may = byPerson ? (steps.some((s) => s.fn.locked) ? 'refuse' : 'ask') : stage.stageOfAll(steps.map((s) => s.fn), accesses.areasOf(access));
   if (may === 'refuse') throw new McpError('refused');
-  if (steps.some((s) => APART.includes(s.effect) && steps.some((x) => x.effect !== s.effect))) throw new McpError('apart');
+  const mixed = steps.filter((s) => APART.includes(s.effect) && steps.some((x) => x.effect !== s.effect));
+  // the way back opens what was open before, beside the rest of the same request: always confirmed, the opening comes first
+  if (mixed.some((s) => undoOf === null || s.effect !== 'outward')) throw new McpError('apart');
+  if (mixed.length) { may = 'ask'; steps.sort((a, b) => (b.effect === 'outward') - (a.effect === 'outward')); }
+  // each opening is looked at by itself; only the way back may bring several of them at once, all of which were there before
+  if (undoOf === null && steps.length > 1 && steps.some((s) => s.single)) throw new McpError('apart');
   if (steps.length > 1 && steps.some((x) => x.fn.trial)) throw new McpError('alone');
   // the second step would meet a place the first has just changed: nobody was shown that
   const taken = steps.flatMap(placesOf);
@@ -401,10 +406,11 @@ async function undo(accessId, id, { reason = null, byPerson = false } = {}) {
   const access = store.access(accessId);
   if (!byPerson) need(access);
   for (const s of steps) {
-    const before = place.isFirst(s.after); // from before an update that sums up differently
+    const version = place.versionIn(s.after);
+    const before = version !== null && version !== place.NOW; // from before an update that sums up differently
     let is = null;
     const look = () => functions.get(s.function).state(s.params, { access, userId: access.owner_user_id, requestId: null, undo: true });
-    try { is = store.canonical(await (before ? place.asFirst(look) : look())); } catch { is = null; }
+    try { is = store.canonical(await (before ? place.asOf(version, look) : look())); } catch { is = null; }
     // the update may be the reason as well: nobody is told that somebody changed something
     if (is !== s.after) throw new McpError(before ? 'cannot_compare' : 'changed_since', { step: s.n });
   }
