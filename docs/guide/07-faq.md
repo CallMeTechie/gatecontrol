@@ -430,6 +430,21 @@ Old bookmarks of the page lead there. This applies from server **1.271.0**.
 More:
 [2.11 Names in the VPN](02-server-setup.md#211-names-in-the-vpn).
 
+### A device does not use “DNS servers for peers”
+
+The setting is under “Settings” → “VPN & network”. It holds for all devices without DNS
+servers of their own. Check in this order:
+
+1. **Does it say “Does not apply to … devices yet” there?** Then press “Apply now”.
+   GateControl used to write the default of the server into every device when it was made.
+   The setting therefore never held for these devices.
+2. **Does the device have DNS servers of its own?** Open the device under “Peers / Clients”
+   and empty the field “DNS Server (Override)” if it is to follow the setting.
+3. **Does it use the GateControl app?** It takes a change over by itself. A device without
+   the app needs a new WireGuard file or QR code.
+
+Gateways always keep the default of the server.
+
 ### A device name in the VPN is not found
 
 1. Open “Settings” → “VPN & network” → “State of the names”. If “Service” does

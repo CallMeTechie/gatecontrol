@@ -1435,11 +1435,33 @@
     if (!ok) return;
     vcAction(e.currentTarget, () => del('/api/v1/settings/vpn-cert'), 'st.vc.off_done');
   });
+  // „DNS-Server für Peers“ does not hold yet for devices made before (services/peerDns.js)
+  let dnsLater = null;
+  function renderDnsLater(d) {
+    dnsLater = d && d.is_custom && d.not_yet ? d : null;
+    const row = $('st-dns-later');
+    row.hidden = !dnsLater;
+    $('st-dns-now').disabled = !!$('st-dns').disabled;
+    if (dnsLater) $('st-dns-later-n').textContent = t(d.not_yet === 1 ? 'st.vpn.dns_later_one' : 'st.vpn.dns_later_other', { n: d.not_yet });
+  }
+  async function loadDnsLater() { const r = await get('/api/v1/settings/dns'); if (r.ok) renderDnsLater(r.data); }
+  $('st-dns-now').addEventListener('click', async (e) => {
+    if (!dnsLater) return;
+    const btn = e.currentTarget;
+    const ok = await D.confirm({ title: t('st.vpn.dns_now_title'), message: t(dnsLater.not_yet === 1 ? 'st.vpn.dns_now_text_one' : 'st.vpn.dns_now_text_other', { n: dnsLater.not_yet, dns: dnsLater.dns }), okLabel: t('st.vpn.dns_now') });
+    if (!ok) return;
+    busy(btn, true);
+    const r = await post('/api/v1/settings/dns/take-over');
+    busy(btn, false);
+    if (!r.ok) { toast(errText(r), 'error'); return; }
+    toast(t('st.vpn.dns_now_done'));
+    loadDnsLater();
+  });
   SECTIONS.netzwerk = {
     async load() {
       const [dns, data, rb, names, cert] = await Promise.all([get('/api/v1/settings/dns'), get('/api/v1/settings/data'), get('/api/v1/settings/route-block-default'), loadNames(), loadCert()]);
       const vals = Object.assign({}, names, cert);
-      if (dns.ok) vals.dns = dns.data.dns || '';
+      if (dns.ok) { vals.dns = dns.data.dns || ''; renderDnsLater(dns.data); }
       if (data.ok) vals['peer-timeout'] = data.data.peer_online_timeout;
       if (rb.ok) { vals['rb-action'] = rb.data.action || 'not_found'; vals['rb-url'] = rb.data.redirect_url || ''; vals['rb-body'] = rb.data.body || ''; }
       fill('netzwerk', vals);
@@ -1489,7 +1511,7 @@
       return errs;
     },
     groups: [
-      { fields: ['dns'], map: { dns: 'dns' }, errorField: 'dns', save: (v) => api.put('/api/v1/settings/dns', { dns: v.dns.trim() }) },
+      { fields: ['dns'], map: { dns: 'dns' }, errorField: 'dns', save: (v) => api.put('/api/v1/settings/dns', { dns: v.dns.trim() }), after: loadDnsLater },
       { fields: ['peer-timeout'], map: { peer_online_timeout: 'peer-timeout' }, errorField: 'peer-timeout',
         save: (v) => api.put('/api/v1/settings/data', { peer_online_timeout: v['peer-timeout'] }) },
       { fields: ['rb-action', 'rb-url', 'rb-body'], map: { action: 'rb-action', body: 'rb-body', redirect_url: 'rb-url' },

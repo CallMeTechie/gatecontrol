@@ -1491,6 +1491,9 @@ async function restoreBackup(backup) {
     logger.warn({ error: err.message }, 'Could not mark hostnames stale after restore');
   }
 
+  // Out of an older backup every device comes with the default written down.
+  require('./peerDns').settle();
+
   // The restored settings may name another zone for the device names.
   try {
     require('./vpnNames').apply();

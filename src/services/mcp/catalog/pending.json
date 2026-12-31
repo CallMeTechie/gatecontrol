@@ -223,6 +223,7 @@
  "PUT /settings/data",
  "PUT /settings/default-theme",
  "PUT /settings/dns",
+ "POST /settings/dns/take-over",
  "POST /settings/domains",
  "DELETE /settings/domains/:id",
  "POST /settings/domains/:id/verify",
