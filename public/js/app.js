@@ -38,7 +38,7 @@ function handleCsrfRotation(data) {
   return data;
 }
 
-// Stored, but the web server does not have it yet (services/caddySync.js). Shown on top of what the page itself says, and
+// Stored, but the web server does not have it yet (services/caddySync.js). Shown above what the page itself says, and
 // once more when the page loads anew in the meantime. A web server of another instance is said once per tab: it stays so.
 const WEB_SERVER_KEY = 'gc-web-server';
 function webServerNotice(state) {
@@ -51,6 +51,8 @@ function webServerNotice(state) {
     const text = window.GC.t && window.GC.t[`web_server.${state}`];
     if (!text) return;
     window.showToast(text, state === 'pending' ? 'warning' : 'info');
+    // above the place of the others: „Saved“ of the page may come before or after it
+    document.body.lastElementChild.classList.add('toast-web-server');
     setTimeout(() => { try { sessionStorage.removeItem(WEB_SERVER_KEY); } catch { /* nothing was kept */ } }, 2500);
   }, 80);
 }

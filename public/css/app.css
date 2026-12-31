@@ -4649,6 +4649,7 @@ button.rt-tag{cursor:pointer; font-family:inherit}
 .tg-link { color: var(--teal); }
 .tg-empty td { color: var(--muted); }
 .toast-warning { background: var(--amber-bg); color: var(--amber); border-color: var(--amber-bd); }
+.toast-web-server { bottom: 92px; backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); }
 
 /* ─── HSTS (hs-) ─── */
 /* Aurora overrides for the HSTS controls and dialogs. The base hs- block

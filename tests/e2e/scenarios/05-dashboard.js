@@ -315,8 +315,9 @@ module.exports = (ctx) => {
       await page.goto(BASE + '/dashboard');
       await save();
       const first = await said('warning');
-      const last = await page.evaluate(() => [...document.querySelectorAll('.toast')].at(-1).className);
-      step('the web server does not have a change yet: said, above „Saved“', /web server has not taken it over yet/.test(first) && last.includes('toast-warning'), first);
+      await page.waitForTimeout(400);
+      const apart = await page.evaluate(() => { const [x, y] = ['.toast-success', '.toast-web-server'].map((q) => document.querySelector(q).getBoundingClientRect()); return y.bottom <= x.top; });
+      step('the web server does not have a change yet: said, above „Saved“', /web server has not taken it over yet/.test(first) && apart, first);
       await shot(page, 'dashboard-web-server-pending', false);
       await save();
       await page.reload();
