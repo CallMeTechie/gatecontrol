@@ -30,7 +30,8 @@ const NONCE = 'e2enonce';
  */
 async function start({ admin = null } = {}) {
   const top = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gc-e2e-files-')));
-  const home = admin ? path.join(top, 'demo') : top;
+  const home = path.join(top, 'demo'); // a name a person would see
+  if (!admin) fs.mkdirSync(home);
   const more = { target: top, login: 'e2e' };
   let deviceEnv = process.env;
   if (admin) {

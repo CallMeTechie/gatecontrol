@@ -14,6 +14,7 @@ Teilen. **Stand: Server und Seite fertig. Erreichbar erst, wenn das Plugin „Fe
 | `src/services/remote/files/copy.js` | Kopieren und Verschieben auf dem Gerät | da |
 | `src/services/remote/files/text.js` | Textdateien ganz lesen, Fingerabdruck des Inhalts | da |
 | `src/services/remote/files/zip.js` | Ordner und mehrere Dateien als ZIP, beim Herunterladen gepackt | da |
+| `src/services/remote/files/find.js` | Suche nach Namen unterhalb eines Ordners | da |
 | `src/services/remote/files/tree.js` | Unfertige Kopien von GateControl entfernen | da |
 | `src/services/remote/files/tries.js` | Versuche mit dem sudo-Passwort begrenzen | da |
 | `src/services/remote/files/paths.js`, `folder.js` | Pfade und Namen prüfen, Ordner lesen, anlegen, umbenennen | da |
@@ -370,6 +371,21 @@ wird es gespeichert. Entpackt wird nichts, ZIP-Dateien auf dem Gerät bleiben ge
 - Rechte ohne setuid und setgid und die Uhrzeit stehen im ZIP, Besitzer nicht. Ab 4 GB wird ZIP64 benutzt.
 - Zählt als eine Übertragung, höchstens zwei gezählte warten auf das Abholen (60 Sekunden). Endet der Zugang, bricht der Download ab.
 - Protokoll: eine Zeile `download` mit `zip`, `count` (Dateien), `chosen` und der Größe des ZIP.
+
+## Suche (`find.js`)
+
+Gesucht wird nach einem Teil des Namens, im geöffneten Ordner und allen darunter. Groß- und Kleinschreibung zählt nicht. Auf dem Gerät läuft
+dafür kein Programm, GateControl liest die Ordner einen nach dem anderen, die nahen zuerst. In Dateien wird nicht hineingesehen.
+
+- **Takt:** `find` beginnt, `find_go` sucht je höchstens 1,2 Sekunden weiter und liefert die neuen Treffer. Fragt niemand mehr, steht die Suche
+  still und ist nach 2 Minuten weg. `find_stop` bricht ab. Je Bereich läuft eine Suche, eine neue beendet die alte.
+- **Links** werden gefunden, aber nie verfolgt, auch keiner, der inzwischen an der Stelle eines Ordners liegt.
+- **Grenzen:** 500 Treffer, 200.000 Einträge, 40 Ebenen, 2 Minuten Arbeit, 10 Sekunden und 20.000 Einträge je Ordner.
+- **Was fehlt, wird gesagt:** „Nicht alles wurde durchsucht“ steht über den Treffern, auch wenn es keine gibt, mit dem Grund (`over`, `left`):
+  Grenze erreicht, abgebrochen, Ordner nicht zu öffnen, zu groß oder zu tief. `/proc` und `/sys` bleiben draußen, wenn die Suche nicht dort beginnt.
+  Versteckte Einträge sind nur dabei, wenn die Liste sie zeigt. Auch das steht dort. Der Papierkorb wird nie durchsucht.
+- **Treffer** stehen in der gewohnten Liste mit ihrem Ordner unter dem Namen. Jede Aktion geschieht dort, wo der Treffer liegt.
+- „Nur lesen“ genügt. Das Protokoll nennt den Ordner (`find`), nicht den Suchtext.
 
 ## Gateways (`gatewaySsh/access.js`, `hostFiles.js`)
 

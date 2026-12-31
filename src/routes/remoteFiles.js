@@ -42,6 +42,9 @@ const OPS = new Map(Object.entries({
   root_off: (w) => w.rootOff(),
   bye: (w) => { if (w.bye) w.bye(); return {}; }, // the page is closed (remoteSession.js)
   list: async (w, b) => { const r = await w.list(b.dir); w.sweep(b.dir); return r; },
+  find: (w, b) => w.find(b.dir, b.text, b.hidden === true),
+  find_go: (w, b) => w.findGo(b.search),
+  find_stop: (w, b) => w.findStop(b.search),
   mkdir: (w, b) => w.mkdir(b.dir, b.name),
   folders: (w, b) => w.folders(b.dir, b.names, b.owner),
   rename: (w, b) => w.rename(b.dir, b.id, b.name, typeof b.confirm === 'string' ? b.confirm : null),

@@ -10,7 +10,7 @@
     image: 'M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM10 8.5a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0zM21 15l-5-5L5 21', archive: 'M3 3h18v5H3zM5 8v11a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8M10 12h4',
     link: 'M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1', other: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM8 12h8', up: 'M12 15V3M7 8l5-5 5 5M5 21h14', down: 'M12 3v12M7 10l5 5 5-5M5 21h14',
     trash: 'M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14', edit: 'M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z', more: 'M12 5h.01M12 12h.01M12 19h.01', close: 'M18 6 6 18M6 6l12 12', back: 'M19 12H5M12 19l-7-7 7-7',
-    home: 'M3 11l9-8 9 8M5 10v10h14V10', refresh: 'M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5', check: 'M20 6 9 17l-5-5', eye: 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12zM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z',
+    find: 'M18 11a7 7 0 1 1-14 0 7 7 0 0 1 14 0zM21 21l-5-5', home: 'M3 11l9-8 9 8M5 10v10h14V10', refresh: 'M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5', check: 'M20 6 9 17l-5-5', eye: 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12zM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z',
     copy: 'M10 8h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2zM4 16a2 2 0 0 1-1-2V5a2 2 0 0 1 2-2h9a2 2 0 0 1 2 1', move: FOLDER + 'M9 13h6M12.5 10.5 15 13l-2.5 2.5',
     shield: 'M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6zM9 12l2 2 4-4',
     lock: 'M6 11h12a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2zM8 11V7a4 4 0 0 1 8 0v4',
@@ -74,6 +74,8 @@
      * end. What the page shows by then may be another folder or another role.
      */
     function here(dir) { return Object.freeze({ dir: dir === undefined ? S.dir : dir, root: S.root, turn: S.turn }); }
+    /** The same for something about an entry: found by a search it lies in another folder than the one that is shown. */
+    function hereOf(e) { return here(e && e.dir ? e.dir : undefined); }
     var AREA = Object.freeze({ root: false }); // the area itself: start, root_on, root_off
     /** What a refusal says about the area itself. */
     function lost(code, w) {
@@ -99,7 +101,7 @@
       return p;
     }
     /** Show what is there now, when the page still shows where it was done. */
-    function after(w) { return S.fault || w.root !== S.root || w.dir !== S.dir ? Promise.resolve() : reload(); }
+    function after(w) { if (S.find && w.root === S.root) { seek(S.find.text); return Promise.resolve(); } return S.fault || w.root !== S.root || w.dir !== S.dir ? Promise.resolve() : reload(); }
 
     // ─── frame ───
     var live = el('div', { class: 'rf-sr', role: 'status', 'aria-live': 'polite' });
@@ -119,13 +121,14 @@
     var pickFiles = el('input', { type: 'file', multiple: true, hidden: true, on: { change: function () { add(K.fromInput(pickFiles.files), pickFor || here()); pickFor = null; pickFiles.value = ''; } } });
     var pickFolder = el('input', { type: 'file', webkitdirectory: true, multiple: true, hidden: true, on: { change: function () { add(K.fromInput(pickFolder.files), pickFor || here()); pickFor = null; pickFolder.value = ''; } } });
     function round(name, label, fn, cls) { return el('button', { class: 'rf-ib' + (cls ? ' ' + cls : ''), 'aria-label': label, title: label, on: { click: fn } }, [icon(name, 17)]); }
+    var findBtn = round('find', T('find'), function () { if (S.find) { S.find.input.focus(); return; } if (S.dir && !S.fault) startFind(); });
     var moreBtn = round('more', T('more'), function () { openMenu(moreBtn, menuOfPage()); });
     moreBtn.setAttribute('aria-haspopup', 'menu');
     clear(host).classList.add('rf');
     [el('header', { class: 'rf-head' }, [
       o.onClose ? round('back', T('back'), close, 'rf-back') : null,
       el('h2', { class: 'rf-title' }, [T('title'), el('span', { text: o.title ? ' · ' + o.title : '' })]),
-      round('refresh', T('refresh'), function () { reload(); }), moreBtn,
+      findBtn, round('refresh', T('refresh'), function () { reload(); }), moreBtn,
       o.onClose && !o.page ? round('close', T('close'), close, 'rf-x') : null,
     ]), strip, crumbs, gate, tools, main, page, ups, foot, drop, live, frame, pickFiles, pickFolder].forEach(function (n) { host.appendChild(n); });
 
@@ -133,7 +136,7 @@
       return [
         S.write && !S.bin && S.dir ? { icon: 'file', text: T('new_file'), run: newFile } : null,
         S.write && !S.bin && S.dir ? { icon: 'up', text: T('upload_folder'), run: function () { pickFor = here(); pickFolder.click(); } } : null,
-        S.bin ? null : { icon: 'eye', text: T(S.hidden ? 'hidden_hide' : 'hidden_show'), run: function () { S.hidden = !S.hidden; S.picked = {}; draw(); } },
+        S.bin || S.find ? null : { icon: 'eye', text: T(S.hidden ? 'hidden_hide' : 'hidden_show'), run: function () { S.hidden = !S.hidden; S.picked = {}; draw(); } },
         S.sudo && !S.root && S.dir ? { icon: 'shield', text: T('root_open'), run: becomeRoot } : null,
         S.bin || !S.dir ? null : { icon: 'trash', text: T('bin'), run: function () { S.bin = true; reload(); } },
       ].filter(Boolean);
@@ -216,6 +219,7 @@
       var n = ++S.load;
       var w = here(dir);
       S.bin = false;
+      noFind();
       host.setAttribute('aria-busy', 'true');
       return act(w, 'list').then(function (r) {
         if (n !== S.load) return;
@@ -233,6 +237,7 @@
     }
     function reload() {
       if (!S.dir) return begin();
+      if (S.find) { seek(S.find.text); return Promise.resolve(); }
       if (!S.bin) return open(S.dir);
       return act(here(), 'bin').then(function (r) { S.items = r.items; S.fault = null; draw(); }, function (e) { S.fault = { code: e.code, dir: S.dir }; draw(); });
     }
@@ -254,6 +259,7 @@
       strip.hidden = !on;
       host.classList.toggle('is-root', on);
       S.picked = {};
+      noFind();
       if (S.by === (on ? 'size' : 'owner')) S.by = 'name';
     }
     function becomeRoot() {
@@ -310,12 +316,12 @@
     function chosen() { return S.entries.filter(function (e) { return S.picked[e.id]; }); }
 
     function download(e) {
-      var w = here();
+      var w = hereOf(e);
       act(w, 'download', { id: e.id }).then(function (r) { fetchAway(w, r.download, e.name); }).catch(function (x) { tell(T('download_failed'), say(x.code, e.name, w)); });
     }
     /** Folders or several files as one ZIP. Looking at everything comes first and may take a while. */
     function zip(list) {
-      var w = here();
+      var w = hereOf(list[0]);
       var name = list.length === 1 ? list[0].name : null;
       var hint = el('span', { class: 'rf-note', role: 'status', text: T('zip_looks') });
       clear(tools).appendChild(hint);
@@ -348,7 +354,7 @@
       });
     }
     function rename(e) {
-      var w = here();
+      var w = hereOf(e);
       askName(T('rename'), e.name, T('rename')).then(function (name) {
         if (name && name !== e.name) renameNow(w, e, name, null);
       });
@@ -368,7 +374,7 @@
       return box;
     }
     function remove(list) {
-      var w = here();
+      var w = hereOf(list[0]);
       // when it cannot say: the answer to the deletion does
       act(w, 'has_bin').catch(function () { return { bin: true }; }).then(function (r) {
         if (w.turn !== S.turn) return; // the role changed while it was asked
@@ -474,7 +480,7 @@
       return p;
     }
     function paste(list, move) {
-      var w = here();
+      var w = hereOf(list[0]);
       chooseFolder(w, list.length === 1 ? T(move ? 'paste_name_move' : 'paste_name_copy', { name: list[0].name }) : N(move ? 'paste_many_move' : 'paste_many_copy', list.length), T(move ? 'paste_here_move' : 'paste_here_copy')).then(function (to) { if (to) pasteNow(w, list, to, move, null); });
     }
     /** It goes on only while the page asks: closed, it stands still and what is not finished goes. */
@@ -546,7 +552,7 @@
 
     /** A file as text; what is none can be downloaded. */
     function showText(e) {
-      var w = here();
+      var w = hereOf(e);
       var no = function (code) {
         var plain = code === 'no_text' ? T('text_no_text') : code === 'too_large' ? T('text_too_large') : null;
         return ask(plain ? e.name : T('text_failed'), [el('p', { text: plain || say(code, e.name, w) })], code === 'denied' || code === 'not_found' ? [] : [{ text: T('download'), cls: 'is-pri', value: true }]).then(function (y) { if (y) download(e); });
@@ -573,7 +579,7 @@
     /** A picture: loaded whole, and shown only when its bytes are one. */
     var PICTURE_MAX = 30 * 1024 * 1024;
     function showPicture(e) {
-      var w = here();
+      var w = hereOf(e);
       var back = document.activeElement;
       var halt = new AbortController();
       var url = null;
@@ -797,6 +803,114 @@
       }(0));
     }
 
+    // ─── searching ───
+    /** Names below the folder that is shown. S.find: { w, text, name, items, input, id, run, r } */
+    function startFind() {
+      var name = S.crumbs[S.crumbs.length - 1].name;
+      var input = el('input', { class: 'rf-in', type: 'search', maxlength: 100, autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', enterkeyhint: 'search', 'aria-label': T('find_in', { name: name }), placeholder: T('find_in', { name: name }) });
+      input.addEventListener('keydown', function (e) {
+        e.stopPropagation();
+        if (e.key === 'Enter') { e.preventDefault(); if (input.value.trim()) seek(input.value.trim()); }
+        if (e.key === 'Escape') { e.preventDefault(); endFind(); }
+      });
+      S.picked = {};
+      S.find = { w: here(), text: '', name: name, items: [], input: input, run: 0, on: false, r: null, error: null };
+      draw();
+      input.focus();
+    }
+    /** Nobody asks any more, the search on the server ends. */
+    function haltFind() {
+      var f = S.find;
+      if (!f) return;
+      f.run++;
+      f.on = false;
+      if (f.id) act(f.w, 'find_stop', { search: f.id }).catch(function () { /* it ends by itself */ });
+      f.id = null;
+    }
+    function noFind() { haltFind(); S.find = null; }
+    function endFind() { noFind(); findBtn.focus(); open(S.dir); }
+    function seek(text) {
+      var f = S.find;
+      if (!text) return;
+      haltFind();
+      var mine = f.run;
+      Object.assign(f, { text: text, items: [], on: true, r: null, error: null });
+      f.input.value = text;
+      draw();
+      var is = function () { return S.find === f && f.run === mine; };
+      act(f.w, 'find', { text: text, hidden: S.hidden }).then(function (x) {
+        if (!is()) return null;
+        f.id = x.search;
+        return (function next() {
+          return act(f.w, 'find_go', { search: x.search }).then(function (r) {
+            if (!is()) return null;
+            f.r = r;
+            f.items = f.items.concat(r.found);
+            if (!r.done) { drawFound(r.found); return next(); }
+            f.on = false;
+            f.id = null;
+            drawFound(r.found);
+            live.textContent = findSays().join(' ');
+            return null;
+          });
+        }());
+      }).catch(function (e) { if (is()) { f.on = false; f.error = e.code; drawFound([]); } });
+    }
+    /** How it stands: what was found, and above all what nobody looked at. */
+    function findSays() {
+      var f = S.find;
+      var r = f.r;
+      if (f.on || !r) return f.on ? [T('find_on', { n: (r ? r.seen : 0).toLocaleString(o.lang) })] : f.error ? [] : [T('find_stopped')];
+      var says = [f.items.length ? N('found', f.items.length) : T('found_none')];
+      var l = r.left;
+      if (!r.done) says.push(T('find_stopped'));
+      else if (r.over !== 'end') says.push(T('find_over_' + r.over));
+      if (l.denied) says.push(N('find_denied', l.denied));
+      if (l.long || l.depth) says.push(N('find_long', l.long + l.depth));
+      if (l.made_up) says.push(T('find_made_up'));
+      if (l.hidden) says.push(T('find_hidden'));
+      return says;
+    }
+    /** Not everything was looked at: it stands above the list, not to be missed. */
+    function findPart() { var f = S.find; var r = f.r; return !f.on && f.text && !f.error && (!r || !r.done || r.over !== 'end' || r.left.denied || r.left.long || r.left.depth); }
+    function drawFind() {
+      var f = S.find;
+      crumbs.appendChild(el('button', { on: { click: endFind } }, [icon('back', 15), el('span', { text: T('find_back', { name: f.name }) })]));
+      tools.appendChild(el('div', { class: 'rf-find' }, [f.input, f.on ? el('button', { class: 'rf-btn', text: T('find_stop'), on: { click: function () { haltFind(); draw(); f.input.focus(); } } })
+        : el('button', { class: 'rf-btn is-pri', on: { click: function () { if (f.input.value.trim()) seek(f.input.value.trim()); else f.input.focus(); } } }, [icon('find', 15), T('find')])]));
+      f.note = el('p', { class: 'rf-gate' });
+      f.ul = el('ul', { class: 'rf-list', hidden: true });
+      f.none = el('div', { class: 'rf-empty' });
+      main.appendChild(f.note);
+      main.appendChild(f.ul);
+      main.appendChild(f.none);
+      f.shown = 0;
+      showFound();
+      foot.appendChild(who() || el('span'));
+    }
+    /** New ones came: they are added, nothing that is there moves. */
+    function drawFound() {
+      if (S.find.on && S.find.ul && S.find.ul.isConnected) { showFound(); return; }
+      var typing = document.activeElement === S.find.input;
+      var top = main.scrollTop;
+      draw();
+      main.scrollTop = top;
+      if (typing) S.find.input.focus();
+    }
+    function showFound() {
+      var f = S.find;
+      f.items.slice(f.shown).forEach(function (e) { f.ul.appendChild(row(e, 0, f.items)); });
+      f.shown = f.items.length;
+      f.ul.hidden = !f.shown;
+      var says = f.error ? [say(f.error, null, f.w)] : f.text ? findSays() : [];
+      clear(f.note).hidden = !says.length || !(f.on || f.shown || findPart() || f.error);
+      f.note.classList.toggle('is-part', !!findPart());
+      if (findPart()) f.note.appendChild(el('b', { text: T('find_part') + ' ' }));
+      f.note.appendChild(document.createTextNode(says.join(' ')));
+      clear(f.none).hidden = !!f.shown || f.on || !!f.error;
+      if (!f.none.hidden) { f.none.appendChild(icon('find', 26)); f.none.appendChild(el('p', { text: f.text ? f.r && f.r.done ? T('found_none') + (findPart() || !f.r.left.hidden ? '' : ' ' + T('find_hidden')) : T('find_stopped') : T('find_hint') })); }
+    }
+
     // ─── bin ───
     function binDo(w, what, items) {
       var all = S.items;
@@ -848,6 +962,7 @@
       [crumbs, tools, main, foot].forEach(clear);
       if (S.fault) { drawFault(); return; }
       if (S.bin) { drawBin(); return; }
+      if (S.find) { drawFind(); return; }
       crumbsOf(crumbs, S.crumbs, open);
       crumbs.scrollLeft = crumbs.scrollWidth;
       drawTools();
@@ -919,6 +1034,7 @@
     function menuOf(e) {
       return [
         K.isFolder(e) ? { icon: 'folder', text: T('open'), run: function () { enter(e); } } : null,
+        e.dir ? { icon: 'folder', text: T('find_place'), run: function () { open(e.dir); } } : null,
         K.maybeText(e) ? { icon: 'text', text: T(S.write ? 'text_edit' : 'text_view'), run: function () { showText(e); } } : null,
         K.maybePicture(e) ? { icon: 'image', text: T('text_view'), run: function () { showPicture(e); } } : null,
         K.isFile(e) && !(S.picked[e.id] && chosen().length > 1) ? { icon: 'down', text: T('download'), run: function () { download(e); } } : null,
@@ -937,7 +1053,7 @@
       ]);
     }
     /** Open the folder of an entry: the path of this folder and its name, as bytes. */
-    function enter(e) { open(K.within(S.dir, e.id)); }
+    function enter(e) { open(K.within(e.dir || S.dir, e.id)); }
     function use(e) {
       if (K.isFolder(e)) enter(e);
       else if (K.maybeText(e)) showText(e);
@@ -964,14 +1080,14 @@
         S.last = i;
         picked(list, some);
       } } });
-      var li = el('li', { class: 'rf-row' + (S.picked[e.id] ? ' is-on' : ''), on: { contextmenu: function (ev) { ev.preventDefault(); openMenu({ x: ev.clientX, y: ev.clientY }, menuOf(e)); } } }, [
-        el('label', { class: 'rf-tick' }, [tick]),
+      var li = el('li', { class: 'rf-row' + (e.dir ? ' is-found' : '') + (!e.dir && S.picked[e.id] ? ' is-on' : ''), on: { contextmenu: function (ev) { ev.preventDefault(); openMenu({ x: ev.clientX, y: ev.clientY }, menuOf(e)); } } }, [
+        e.dir ? el('span') : el('label', { class: 'rf-tick' }, [tick]),
         el('button', { class: 'rf-open', title: e.link ? T('link_to', { path: e.link.target || '?' }) : e.name, on: { click: function () { use(e); } } }, [
           el('span', { class: 'rf-ic is-' + k }, [icon(k)]),
-          el('span', { class: 'rf-nm' }, [el('b', { text: e.name }), el('small', { class: e.link ? null : 'rf-sub', text: e.link ? '→ ' + (e.link.target || '?') : [last, date].filter(Boolean).join(' · ') })]),
+          el('span', { class: 'rf-nm' }, [el('b', { text: e.name }), el('small', { class: e.link || e.dir ? null : 'rf-sub', text: e.dir ? T('find_where', { path: e.where || S.find.name }) : e.link ? '→ ' + (e.link.target || '?') : [last, date].filter(Boolean).join(' · ') })]),
           e.replaced ? el('span', { class: 'rf-mark', text: T('replaced') }) : null]),
         el('span', { class: 'rf-c2', text: date }), el('span', { class: 'rf-c3', text: last, title: S.root ? last : null }), more]);
-      rows[e.id] = { li: li, tick: tick };
+      if (!e.dir) rows[e.id] = { li: li, tick: tick };
       return li;
     }
     function drawList(list, top) {

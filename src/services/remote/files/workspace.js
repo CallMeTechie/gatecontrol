@@ -28,6 +28,7 @@ const { Upload, download } = require('./transfer');
 const { Job, numbered } = require('./copy');
 const text = require('./text');
 const zip = require('./zip');
+const { Search } = require('./find');
 const { SftpError } = require('./sftp');
 
 const PART_BYTES = 8 * 1024 * 1024;
@@ -120,6 +121,7 @@ class Workspace {
     this.uploads = new Map(); // id → Upload, or what is being copied (copy.js)
     this.jobs = new Map(); // id → Job
     this.tickets = new Map(); // key of a download → { dir, id, until } or a ZIP: { zip, name, path, … }
+    this.search = null; // the one that is going on
     this.zips = 0; // of these ZIPs, and those still looked at
     this.ended = null; // the reason, once the access is over
     this.leaving = null; // the end of a root that is still being waited for
@@ -152,6 +154,7 @@ class Workspace {
    */
   _end(also, shut) {
     for (const j of this.jobs.values()) j.stop('ended');
+    if (this.search) this.search.stop();
     const all = [...this.uploads.values()];
     this.uploads.clear();
     const live = this.sftp && !this.sftp.closed;
@@ -404,14 +407,50 @@ class Workspace {
     return {
       dir: paths.idOf(r.path), crumbs, more: r.more, ...await this._owners(s, r.path),
       free: r.space ? r.space.free : null, total: r.space ? r.space.total : null, readOnly: !!(r.space && r.space.readOnly),
-      entries: r.entries.map((e) => ({
-        id: e.id, name: show(Buffer.from(e.id, 'base64url')), type: e.type, size: e.size == null ? null : e.size, mtime: e.mtime == null ? null : e.mtime, hidden: e.name.startsWith('.'), ...this._ownerOf(e),
-        ...(e.links ? { links: e.links } : {}),
-        ...(this.replaced && this.replaced(paths.join(r.path, Buffer.from(e.id, 'base64url')).toString('utf8')) ? { replaced: true } : {}),
-        ...(e.link ? { link: { target: e.link.target == null ? null : show(Buffer.from(e.link.target)), type: e.link.type } } : {}),
-      })),
+      entries: r.entries.map((e) => this._entry(r.path, e)),
     };
   }
+
+  /** An entry of the folder `at` as the page gets it. */
+  _entry(at, e) {
+    return {
+      id: e.id, name: show(Buffer.from(e.id, 'base64url')), type: e.type, size: e.size == null ? null : e.size, mtime: e.mtime == null ? null : e.mtime, hidden: e.name.startsWith('.'), ...this._ownerOf(e),
+      ...(e.links ? { links: e.links } : {}),
+      ...(this.replaced && this.replaced(paths.join(at, Buffer.from(e.id, 'base64url')).toString('utf8')) ? { replaced: true } : {}),
+      ...(e.link ? { link: { target: e.link.target == null ? null : show(Buffer.from(e.link.target)), type: e.link.type } } : {}),
+    };
+  }
+
+  // ─── searching (find.js) ───
+
+  /** → { search }; the page asks with findGo what was found, and it goes on only while somebody asks. One at a time. */
+  async find(dir, text, hidden = false) {
+    const s = await this._sftp();
+    const from = (await s.realpath(pathOfId(dir))).raw;
+    const f = new Search({ from, text, hidden, skip: [this.trash.homeBin] });
+    if (this.search) this.search.stop();
+    this.search = f;
+    f.onStop = () => { if (this.search === f) this.search = null; };
+    this.audit('find', { path: show(from) });
+    return { search: f.id };
+  }
+
+  /**
+   * → { found: [{ …entry, dir, where }], seen, done, over, left }: found since the last time; dir: the folder it lies in,
+   * where: its path below the one the search began in, to show. over: 'end' | 'found' | 'seen' | 'time'; left: folders
+   * nobody looked in, by reason.
+   */
+  async findGo(id) {
+    this._still();
+    const f = this.search;
+    if (!f || typeof id !== 'string' || f.id !== id) throw new SftpError('not_found');
+    const s = await this._sftp();
+    const r = await f.go(s, () => this._still());
+    this._still();
+    return { ...r, found: r.found.map((x) => ({ ...this._entry(x.dir, x.entry), dir: paths.idOf(x.dir), where: x.below ? show(x.below) : '' })) };
+  }
+
+  async findStop(id) { if (this.search && this.search.id === id) this.search.stop(); return {}; }
 
   // only the RootArea has something to say here
   async _owners() { return {}; }

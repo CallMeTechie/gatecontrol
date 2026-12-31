@@ -83,11 +83,12 @@ describe('file area: page', () => {
     const used = new Set([...js.matchAll(/\bT\('(\w+)'/g), ...js.matchAll(/, '([a-z_]+)', '', function|, '([a-z_]+)', ' is-red'/g)].flatMap((m) => m.slice(1).filter(Boolean)));
     for (const m of js.matchAll(/\bN\('(\w+)'/g)) { used.add(m[1] + '_one'); used.add(m[1] + '_other'); }
     for (const m of js.matchAll(/\b([TN])\([\w.]+ \? '(\w+)' : '(\w+)'/g)) for (const k of m.slice(2)) for (const end of m[1] === 'N' ? ['_one', '_other'] : ['']) used.add(k + end);
+    for (const k of ['found', 'seen', 'time']) used.add('find_over_' + k);
     for (const k of ['deleted', 'put_away']) { used.add(k + '_one'); used.add(k + '_other'); }
     for (const k of K.KNOWN) used.add('err_' + k);
     for (const k of ['err_other', 'name_slash', 'name_dots', 'name_long', 'name_empty', 'up_wait', 'up_done', 'up_stopped', 'hidden_show', 'hidden_hide', 'only_hidden', 'empty', 'sort_up', 'sort_down', 'denied_title', 'fault_title', 'root_over_title', 'signed_in', 'signed_root', 'err_denied_root', 'err_no_trash_root', 'link_gone', 'cancel', 'close',
       ...['name', 'mtime', 'size', 'owner'].flatMap((c) => ['col_' + c, 'sort_' + c])]) used.add(k);
-    used.delete('name_'); used.delete('sort_'); used.delete('col_'); used.delete('up_');
+    used.delete('name_'); used.delete('sort_'); used.delete('col_'); used.delete('up_'); used.delete('find_over_');
     assert.deepEqual([...used].filter((k) => !partial.includes(k)), [], 'missing in the partial');
     assert.deepEqual(partial.filter((k) => !used.has(k)), [], 'left over');
     for (const lang of ['de', 'en']) { const t = JSON.parse(read(`src/i18n/${lang}.json`)); for (const k of partial) assert.ok(t['remote.files.' + k], `${lang}: ${k}`); }

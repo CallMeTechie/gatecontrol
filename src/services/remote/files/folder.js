@@ -11,6 +11,21 @@ const { SftpError } = require('./sftp');
 
 const LINKS_MAX = 500; // links whose target is looked at
 
+/** An entry as sftp.list() gives it → the one of a list */
+function entryOf(e) {
+  const a = e.attrs;
+  const x = { id: paths.idOf(e.raw), name: e.name, utf8: e.utf8, type: a.type || 'other', size: a.size, mtime: a.mtime, mode: a.mode == null ? null : a.mode & 0o7777, uid: a.uid, gid: a.gid };
+  if (x.type === 'file' && e.links > 1) x.links = e.links;
+  if (x.type === 'link') x.link = { target: null, type: null };
+  return x;
+}
+
+/** Where the link `x` at `p` leads: only looked at, never followed further. */
+async function seeLink(sftp, p, x) {
+  const [t, a] = await Promise.all([sftp.readlink(p), sftp.stat(p)].map((q) => q.catch(() => null)));
+  x.link = { target: t ? t.name : null, type: a ? a.type : null };
+}
+
 /**
  * → { path, entries: [{ id, name, utf8, type, size, mtime, mode, uid, gid, link?, links? }], more, space }
  * path: the real one. links: a file with so many names (hard links), only when more than one. link: { target, type | null } (null: the target is gone or not to be seen). Uploads of
@@ -27,17 +42,11 @@ async function read(sftp, dir, { now = Date.now(), root = false } = {}) {
       if (parts.stale(e, now) && !(root && e.attrs.type === 'dir')) removeTree(sftp, paths.join(path, e.raw)).catch(() => {});
       continue;
     }
-    const a = e.attrs;
-    const x = { id: paths.idOf(e.raw), name: e.name, utf8: e.utf8, type: a.type || 'other', size: a.size, mtime: a.mtime, mode: a.mode == null ? null : a.mode & 0o7777, uid: a.uid, gid: a.gid };
-    if (x.type === 'file' && e.links > 1) x.links = e.links;
-    if (x.type === 'link') { x.link = { target: null, type: null }; if (links.length < LINKS_MAX) links.push([x, e.raw]); }
+    const x = entryOf(e);
+    if (x.type === 'link' && links.length < LINKS_MAX) links.push([x, e.raw]);
     out.push(x);
   }
-  await Promise.all(links.map(async ([x, raw]) => {
-    const p = paths.join(path, raw);
-    const [t, a] = await Promise.all([sftp.readlink(p), sftp.stat(p)].map((q) => q.catch(() => null)));
-    x.link = { target: t ? t.name : null, type: a ? a.type : null };
-  }));
+  await Promise.all(links.map(([x, raw]) => seeLink(sftp, paths.join(path, raw), x)));
   const space = await sftp.space(path).catch(() => null);
   if (sftp.closed) throw sftp.closed;
   return { path, entries: out, more, space };
@@ -63,4 +72,4 @@ async function rename(sftp, path, name, { system = false, also = [] } = {}) {
   return to;
 }
 
-module.exports = { read, create, rename };
+module.exports = { read, create, rename, entryOf, seeLink };
