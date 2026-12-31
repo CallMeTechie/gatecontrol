@@ -393,12 +393,17 @@ Anfrage landet dort, wohin der Link führt. Das gilt für jeden Teil der Dateien
      der Ordner dort gehört uns allein und wurde genau in diesem Augenblick verändert, und was kam, gehört dem eigenen Konto. Sonst ließe sich auch der Rückweg umlenken oder eine fremde Datei an einen
      Systemort bringen. Ohne Beweis bleibt es, wo es ist, und das Protokoll nennt es (`in_bin`).
      Auch jedes Zurücklegen steht im Protokoll (`put_back`).
+   - **Ein Programm erneuert die Datei** in genau diesem Augenblick (schreibt sie neu und benennt sie um): Dann kommt die neue in den Papierkorb, und an
+     ihrem Platz ist keine. War der Ordner kein anderer, stimmen Besitzer und Rechte und ist der Platz frei, geht sie zurück, und die Seite meldet
+     `changed`. Dateien von root bleiben im Papierkorb, denn in dem Ordner dürfen andere schreiben.
    - **Endgültig gelöscht wird in Ordnern, die andere ändern dürfen, nie sofort** (`trash.shared`). Der Eintrag kommt in den Papierkorb, und die Seite
      sagt es (`kept`). Ein Tausch hin und zurück in einem Augenblick lässt sich über SFTP nicht sicher erkennen. Sofort endgültig
      geht es nur hier: als Konto in eigenen Ordnern, in die nicht jeder schreiben darf, und als root
      in Ordnern, die root gehören und in die sonst niemand schreiben darf. Für root ist also auch der Heimordner eines Kontos ein fremder Ordner.
      Jeder Ordner darüber muss ebenso sicher sein: Als root darf dort auch keine Gruppe schreiben. Als Konto zählt eine Gruppe nur, wenn laut
-     `/etc/group` und `/etc/passwd` noch jemand darin ist (umask 002 mit eigener Gruppe ist üblich). Was schon im Papierkorb liegt, lässt sich immer endgültig löschen.
+     `/etc/group` und `/etc/passwd` noch jemand darin ist (umask 002 mit eigener Gruppe ist üblich). Kennt das Gerät Konten auch
+     von woanders (`nsswitch.conf` nennt mehr als `files`, `compat` und `systemd`, oder eine Zeile mit `+`), gilt sie nie als eigene. Zusatzrechte
+     (ACL) zeigt SFTP nicht. Hat jemand darüber Schreibrecht in einem Ordner mit eigener Gruppe, bleibt das unbemerkt. Was schon im Papierkorb liegt, lässt sich immer endgültig löschen.
    - Umbenennen im selben Ordner geht über den Papierkorb, wenn dort andere etwas ändern dürfen. So ist immer eine der beiden Seiten sicher.
      Das sind mehr Anfragen: bei 40 ms Leitung etwa 1,7 statt 0,5 Sekunden. Ein
      normales Konto ohne Papierkorb dort benennt direkt um und löscht auf Nachfrage direkt. Der Ordner wird dabei davor und danach aufgelöst, eine
@@ -407,7 +412,9 @@ Anfrage landet dort, wohin der Link führt. Das gilt für jeden Teil der Dateien
    - Kann etwas im falschen Ordner gelandet sein und ließ sich nicht zurücknehmen, sagt das Protokoll es bei der Änderung (`astray`).
    - Was root für ein anderes Konto anlegt (hochladen, speichern, kopieren, neuer Ordner), gehört in so einem Ordner root, bis bewiesen ist, dass es
      am richtigen Platz liegt. Erst dann bekommt es über die offene Datei seinen Besitzer (`give`). Ein kopierter Ordner ist bis dahin verschlossen.
-     Lässt das Gerät keinen Beweis zu, bleibt es bei root.
+     Lässt das Gerät keinen Beweis zu, bleibt es bei root, und die Seite sagt es (`root`).
+   - setuid und setgid bekommt ein neuer Inhalt nie, weder beim Ersetzen und Speichern noch als Kopie. Hatte die alte Datei sie, sagt es die Seite
+     (`special`).
    - Beim Lesen eines Ordners zum Kopieren wird der echte Pfad davor und danach verglichen (`changed`).
    - **Bleibt unbemerkt:** Liegt hinter einem kurz getauschten Ordner ein harter Link auf dieselbe Datei, wird dieser Name genommen. Es ist dieselbe
      Datei. Und lässt sich nichts beweisen (`null`) oder nichts öffnen (Links), kann es ein Zwilling sein: gleich in Besitzer, Rechten, Größe und
@@ -561,7 +568,8 @@ tut immer der Server. Verschieben und Kopieren bestimmen den Weg für Quelle und
 **Der Kanal** (`open.js`, `openReserve`):
 
 1. Beim Wechsel zum Administrator kommt zuerst der root-Kanal. Erst wenn das Passwort stimmt, öffnen mit demselben Passwort **zwei** weitere Kanäle.
-   Ein falsches Passwort zählt so auf dem Gerät nur einmal. Danach wird es verworfen wie bisher. Gelingt der Vorrat nicht, bleibt es beim root-Kanal,
+   Ein falsches Passwort zählt so auf dem Gerät nur einmal. Bis der letzte Vorratskanal gestartet ist, längstens 20 Sekunden, bleibt es dafür im
+   Speicher, danach wird es verworfen. Gespeichert, protokolliert oder in einen Befehl geschrieben wird es nie. Gelingt der Vorrat nicht, bleibt es beim root-Kanal,
    und niemand wird noch einmal gefragt.
 2. Ein Vorratskanal läuft als root, liest genau eine Zeile `uid gid` und wird dann mit `exec setpriv` zu `sftp-server` mit den Rechten dieses Kontos.
    Angenommen werden nur zwei Zahlen über 0. Alles andere beendet ihn. Im Befehl steht nie ein Name, ein Pfad oder etwas von der Seite.
@@ -570,12 +578,15 @@ tut immer der Server. Verschieben und Kopieren bestimmen den Weg für Quelle und
 4. Ein Kanal gehört für immer zu einem Konto. Zurück zu root oder zu einem anderen geht es nicht.
 5. Fragt sudo nicht nach einem Passwort, entsteht ein Kanal erst bei Bedarf. Auch dann sind es höchstens zwei zugleich.
 
+Wer sich direkt als root anmeldet, hat keinen solchen Kanal, dort bleibt es beim heutigen Weg.
+
 **Nicht möglich** ist er ohne `setpriv` auf dem Gerät, für ein Konto ohne Eintrag in `/etc/passwd` (`sftp-server` startet dann nicht), wenn beide
 Vorratskanäle vergeben sind oder der Server keine weiteren erlaubt (`MaxSessions`, üblich 10). Dann gilt der Weg über `move()`, ohne Fehlermeldung.
 
 **Was der Kanal tut:** Löschen, Umbenennen, neue Ordner, Hochladen, Speichern, Kopieren, Verschieben und Rechte. Er hat einen eigenen Papierkorb im
-Heimordner des Kontos, nach den Regeln für ein normales Konto. Die Seite zeigt ihn an diesem Ort als „Papierkorb von …“. Lesen aus Ordnern des Kontos
-geht ebenfalls über ihn, damit auch Herunterladen nichts hinter einem Link öffnet, was dem Konto verschlossen ist. Soll etwas Neues root oder einem
+Heimordner des Kontos, nach den Regeln für ein normales Konto. Die Seite zeigt ihn an diesem Ort als „Papierkorb von …“. Dateien, die dem Konto
+gehören, liest er ebenfalls, damit Herunterladen nichts hinter einem Link öffnet, was dem Konto verschlossen ist. Dateien anderer in seinem Ordner,
+zum Beispiel von root, liest der root-Kanal wie bisher (`openSame`). Soll etwas Neues root oder einem
 dritten Konto gehören, oder gehört die Datei, die ersetzt wird, nicht dem Konto, ist das der Weg über `move()`.
 
 **Was nie passiert:**
