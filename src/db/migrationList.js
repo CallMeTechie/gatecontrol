@@ -5250,6 +5250,29 @@ const migrations = [
       ALTER TABLE mcp_request_steps ADD COLUMN undo TEXT;`,
     detect: (db) => hasColumn(db, 'mcp_requests', 'by_person') && hasColumn(db, 'mcp_request_steps', 'undo'),
   },
+  {
+    // 188 is taken by feat/mcp-webadresse
+    version: 189,
+    name: 'net_trials',
+    // A network change on trial (docs/feature-net-trial.md): what was there before (JSON), written down before anything
+    // changes. started_at by the clock on the wall, up since the machine started (boot).
+    sql: `
+      CREATE TABLE IF NOT EXISTS net_trials (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        place TEXT NOT NULL,
+        state TEXT NOT NULL,
+        code TEXT,
+        user_id INTEGER NOT NULL,
+        source TEXT NOT NULL,
+        before TEXT NOT NULL,
+        after TEXT,
+        started_at INTEGER NOT NULL,
+        up INTEGER NOT NULL,
+        boot TEXT,
+        ended_at INTEGER
+      );`,
+    detect: (db) => tableExists(db, 'net_trials'),
+  },
 ];
 
 module.exports = { migrations };

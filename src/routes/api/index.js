@@ -106,6 +106,8 @@ router.use('/access', require('./access'));
 // Picker for groups and people of plugin frames (GC.pickPrincipals): admin session only
 router.use('/principals', require('./principals'));
 router.use('/enrollment', require('./enrollment'));
+// A network change on trial: „Passt so“, „Jetzt zurückstellen“ (docs/feature-net-trial.md): admin session only
+router.use('/net-trial', require('./netTrial'));
 // A Linux computer shows a code, an administrator confirms it (docs/feature-linux-pairing.md): admin session only
 router.use('/linux-pairing', require('./linuxPairing'));
 router.use('/profile', require('./profile'));
