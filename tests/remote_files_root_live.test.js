@@ -206,6 +206,18 @@ describe('the file area as root', { skip: required ? false : 'GC_TEST_FILES_ROOT
     });
   }
 
+  it('files of somebody else in a folder of root: renamed, deleted for good and put back like any other', async () => {
+    await open();
+    for (const f of ['a', 'b', 'c']) { fs.writeFileSync(p('system', f), f); fs.chownSync(p('system', f), SOMEBODY, SOMEBODY); }
+    await folder.rename(s, p('system/a'), 'a2', { trash });
+    await trash.deleteForever(p('system/b'));
+    const { bin, id, sure } = await trash.put(p('system/c'));
+    assert.equal(sure, true);
+    await trash.restore(bin, id);
+    assert.deepEqual(fs.readdirSync(p('system')).sort(), ['a2', 'c']);
+    assert.deepEqual((await trash.list(trash.homeBin)).items, []);
+  });
+
   it('a file its owner holds with a lease does not hold up root', async () => {
     await open();
     fs.writeFileSync(p('demo/n'), 'x'); fs.chownSync(p('demo/n'), SOMEBODY, SOMEBODY);

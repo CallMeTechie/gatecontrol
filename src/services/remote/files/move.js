@@ -129,7 +129,7 @@ async function move(sftp, from, to, { closed = async () => false, mine = async (
       // Looking is not enough: exchanged for a moment, it may be another one that looks the same, or what we brought there is
       // somewhere else and the other one a bait. No proof to be had: what we bring to others stays in doubt
       const it = h && got ? await isOpen(sftp, h, to) : undefined;
-      if (it || (ok && !(safe && theirs) && (it === undefined || (it === null && !safe)))) return true;
+      if (it || (ok && !(safe && !safeTo && theirs) && (it === undefined || (it === null && !safe)))) return true;
       if (ok && !it && it !== false) return false;
       // the device said yes and it is not there: it did nothing, or the folder was another one for that moment
       if (!got) throw Object.assign(new SftpError('not_found'), { stays: true });
