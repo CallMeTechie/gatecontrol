@@ -39,7 +39,8 @@ const AT_ONCE = 4; // requests of one area that run at a time; more wait
 const WAITING_MAX = 20;
 const running = new Map(); // person → transfers under way
 // ms: a file that is just being replaced is brought to its end before the connection goes, but not for ever
-const limits = { grace: 3000 };
+// stall: a transfer that does not move for this long (a browser that reads or sends nothing more) ends by itself
+const limits = { grace: 3000, stall: 5 * 60 * 1000 };
 
 // refused before anything was changed: no line in the log
 const NOTHING_DONE = new Set(['invalid', 'system', 'exists', 'is_folder', 'no_trash', 'mounted', 'moved', 'in_trash', 'not_found', 'busy', 'offset', 'size', 'no_space', 'unsupported']);
@@ -71,6 +72,18 @@ function atMost(ms, p) {
   let timer;
   const over = new Promise((r) => { timer = setTimeout(r, ms); });
   return Promise.race([p.catch(() => {}), over]).finally(() => clearTimeout(timer));
+}
+
+/** What comes from `source`, as long as something comes: nothing for `ms` is "timeout" (the page sends the part again). */
+async function* steady(source, ms) {
+  const it = (source[Symbol.asyncIterator] || source[Symbol.iterator]).call(source);
+  for (;;) {
+    let timer;
+    const late = new Promise((_, no) => { timer = setTimeout(() => no(new SftpError('timeout')), ms); });
+    const r = await Promise.race([it.next(), late]).finally(() => clearTimeout(timer));
+    if (r.done) return;
+    yield r.value;
+  }
 }
 
 class Workspace {
@@ -557,7 +570,8 @@ class Workspace {
         if (taken !== 'both' || (e.code !== 'exists' && e.code !== 'is_folder') || n >= 99) throw e;
       }
     }
-    if (this.ended) throw new SftpError('ended');
+    // ended meanwhile: its part does not stay
+    try { this._still(); } catch (e) { await atMost(limits.grace, u.cancel()); throw e; }
     this.uploads.set(u.id, u);
     return { upload: u.id, part: PART_BYTES, name: show(paths.split(u.target).name) };
   }
@@ -577,7 +591,7 @@ class Workspace {
     try {
       const u = await this._upload(id);
       let left = PART_BYTES;
-      const limited = (async function* () { for await (const d of source) { left -= d.length; if (left < 0) throw new SftpError('too_large'); yield d; } })();
+      const limited = (async function* () { for await (const d of steady(source, limits.stall)) { left -= d.length; if (left < 0) throw new SftpError('too_large'); yield d; } })();
       return { at: await u.append(at, limited) };
     } finally { free(); }
   }
@@ -634,9 +648,13 @@ class Workspace {
     let whole = false;
     let over = false;
     const cut = () => { done().catch(() => {}); };
+    // the browser takes nothing more: over, or it would keep the area open as long as its ticket lives
+    const stalled = new AbortController();
+    const timer = setTimeout(() => { stalled.abort(new SftpError('timeout')); cut(); }, limits.stall);
     const done = async () => {
       if (over) return;
       over = true;
+      clearTimeout(timer);
       this.signal.removeEventListener('abort', cut);
       free();
       this.audit('download', { path: show(d.path), size, ...(whole || (d.size && size >= d.size) ? {} : { broken: true }) });
@@ -645,11 +663,11 @@ class Workspace {
     // the access ends: the place is free at once, whether the browser reads on or not
     this.signal.addEventListener('abort', cut);
     if (this.ended) { await done(); throw new SftpError('ended'); }
-    const { signal } = this;
+    const signal = AbortSignal.any([this.signal, stalled.signal]);
     const body = (async function* () {
-      try { for await (const x of d.body) { if (signal.aborted) throw signal.reason; size += x.length; yield x; } whole = true; } finally { await done(); }
+      try { for await (const x of d.body) { if (signal.aborted) throw signal.reason; size += x.length; timer.refresh(); yield x; } whole = true; } finally { await done(); }
     })();
-    return { name, size: d.size, body, close: async () => { await body.return(); await done(); } };
+    return { name, size: d.size, body, signal, close: async () => { await body.return(); await done(); } };
   }
 }
 

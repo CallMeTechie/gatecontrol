@@ -93,6 +93,7 @@ function isCore(t) { return !!(t && t.core && CORE_OWNERS.has(t.pluginId)); }
 function coreAccess() { return require('../gatewaySsh/access'); }
 
 const tickets = new Map(); // ref → ticket
+const making = new Set(); // tickets that are just being made (create)
 const senderRefs = new Map(); // senderRef of a screen ticket → its ref
 const live = new Map();    // remote_sessions.id → { close(reason) }
 
@@ -227,7 +228,12 @@ async function create(plugin, a, ctx = {}) {
     try { tmux = require('./term').cleanTmux(o.options.tmux); } catch (e) { throw new SessionError('invalid', e.message); }
   }
   const target = targets.normalise(o.target);
-  const ep = await targets.endpoint(plugin, target);
+  // the one wait before there is a ticket: what ends tickets meanwhile has to hit this one as well (endWhere, endFiles)
+  const draft = { kind: 'session', ref: null, pluginId: plugin.id, userId: user.id, target, engine, files, origins: asked.origins, claimedBy: null, credential: o.credential == null ? null : String(o.credential) };
+  making.add(draft);
+  let ep;
+  try { ep = await targets.endpoint(plugin, target); } finally { making.delete(draft); }
+  if (draft.ended) throw new SessionError('not_allowed', 'ended while it was being made — ask again');
   if (!ep.host) throw new SessionError('listener_required', 'a LAN target of a gateway needs a listener (gc.remote.listener)');
   const credential = o.credential == null ? null : String(o.credential);
   if (credential === CORE_KEY_REF) {
@@ -251,7 +257,7 @@ async function create(plugin, a, ctx = {}) {
   const ref = crypto.randomBytes(32).toString('base64url');
   const now = Date.now();
   tickets.set(ref, {
-    kind: 'session', ref, pluginId: plugin.id, userId: user.id, target, protocol, engine, mode, record, tmux, credential, options, files,
+    kind: 'session', ref, pluginId: plugin.id, userId: user.id, target, protocol, engine, mode, record, tmux, credential, options, files: draft.files,
     origins: asked.origins,
     createdAt: now, openBy: now + ttlS * 1000, claimedBy: null, claimedAt: null, expiresAt: null, tokens: 0,
   });
@@ -259,7 +265,7 @@ async function create(plugin, a, ctx = {}) {
   // Windows PC opens 3389 for exactly it (stage 2); a listener target is reached through its gateway
   // (the terminal of the core connects from the same address)
   const from = target.listener ? null : targets.hubIp();
-  return { ref, url: '/remote/session/' + ref, expiresAt: new Date(now + ttlS * 1000).toISOString(), mode, protocol, engine, record, from, files };
+  return { ref, url: '/remote/session/' + ref, expiresAt: new Date(now + ttlS * 1000).toISOString(), mode, protocol, engine, record, from, files: draft.files };
 }
 
 /**
@@ -325,6 +331,7 @@ function endCoreKey(reason = 'key_revoked') {
  * screen relay, which also runs while only one side is there. → { tickets, ended } (ended: closed connections)
  */
 function endWhere(filter, reason) {
+  for (const d of making) if (picks(filter, d)) d.ended = reason;
   const hits = [...tickets.values()].filter((t) => picks(filter, t));
   let ended = 0;
   // all tickets first: nothing connects again while the others close
@@ -930,6 +937,7 @@ function byPerson(o) {
 
 /** The files go, a terminal stays → { ended, tickets } (tickets: those that lost their files). */
 function endFiles(filter, reason) {
+  for (const d of making) if (d.files && picks(filter, d)) { d.files = null; if (d.engine === 'files') d.ended = reason; }
   const hits = [...tickets.values()].filter((t) => t.files && picks(filter, t));
   let ended = 0;
   for (const t of hits) t.files = null; // first, so that nothing opens again
@@ -984,9 +992,10 @@ function _resetForTest() {
   senderRefs.clear();
   live.clear();
 }
+function _makingForTest() { return making.size; }
 function _ticketForTest(ref) { return process.env.NODE_ENV === 'test' ? tickets.get(ref) || null : null; }
 
 module.exports = {
   SessionError, admit, admitFiles, endFiles, create, createCore, endCore, endCoreKey, endWhere, refsWhere, linksOf, belongsTo, moveOrigin, endOrphans, stillAllowed, CORE_KEY_REF, isCore, CORE_OWNERS, createScreen, claimSender, dropScreenTicket, screenAborted, screenMode, admitScreen, createPlayback, claim, claimApp, playbackOf, mint, admitTunnel, admitTerm, pluginOfTicket, opened, started, heartbeat, end, endFor, endGatewayFor, endAllFor, list,
-  activeCount, closeLeftovers, PROTOCOLS, MODES, ENGINES, WS_PATH, REF_RE, OPTION_RULES, _resetForTest, _ticketForTest, _hookMs: null,
+  activeCount, closeLeftovers, PROTOCOLS, MODES, ENGINES, WS_PATH, REF_RE, OPTION_RULES, _resetForTest, _ticketForTest, _makingForTest, _hookMs: null,
 };

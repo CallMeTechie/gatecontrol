@@ -55,6 +55,17 @@ function record(t, action, d) {
 
 /** The connection of an area: the ticket still good, the host key pinned, the secret from the vault only now. */
 async function connect(t, a) {
+  // whatever it waits for just now (an address, the device, a host key): the end of the area does not wait
+  const { signal } = a.w;
+  let over;
+  const ended = new Promise((_, no) => { over = () => no(new SftpError('ended')); signal.addEventListener('abort', over); });
+  try {
+    if (signal.aborted) throw new SftpError('ended');
+    return await Promise.race([reach(t, a), ended]);
+  } finally { signal.removeEventListener('abort', over); }
+}
+
+async function reach(t, a) {
   const plugin = sessions().admitFiles(t);
   if (!plugin) throw new SftpError('ended');
   const { connectSsh, secretOf } = require('../term');
@@ -64,7 +75,8 @@ async function connect(t, a) {
   if (!t.target.listener) t.endpointHost = ep.host; // the VPN device behind a name (sessions.linksOf)
   const secret = secretOf(t.pluginId, t.credential, t.target);
   let client = null;
-  const stop = () => { try { if (client) client.end(); } catch { /* closed */ } };
+  // destroy: while it connects, end() would wait for the device
+  const stop = () => { try { if (client) { client.end(); client.destroy(); } } catch { /* closed */ } };
   a.w.signal.addEventListener('abort', stop);
   try {
     if (a.w.ended) throw new SftpError('ended');
