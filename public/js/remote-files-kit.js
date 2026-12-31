@@ -133,8 +133,21 @@
     return b;
   }
 
-  /** Is it worth trying to show this as text? (Its size may be unknown: a link.) */
-  function maybeText(e) { return isFile(e) && ['image', 'archive'].indexOf(kind(e)) < 0; }
+  /** Is it worth trying to show this as text? (Its size may be unknown: a link.) An SVG is one: it can hold scripts. */
+  function maybeText(e) { return isFile(e) && (/\.svg$/i.test(e.name) || ['image', 'archive'].indexOf(kind(e)) < 0); }
+  function maybePicture(e) { return isFile(e) && kind(e) === 'image' && !maybeText(e); }
+
+  /** What kind of picture these bytes are, by their beginning, never by the name → a type every browser can show | null */
+  function pictureType(b) {
+    var is = function (at, s) { for (var i = 0; i < s.length; i++) if (b[at + i] !== s.charCodeAt(i)) return false; return true; };
+    if (is(0, '\x89PNG\r\n\x1a\n')) return 'image/png';
+    if (is(0, '\xff\xd8\xff')) return 'image/jpeg';
+    if (is(0, 'GIF87a') || is(0, 'GIF89a')) return 'image/gif';
+    if (is(0, 'RIFF') && is(8, 'WEBP')) return 'image/webp';
+    if (is(4, 'ftypavif') || is(4, 'ftypavis')) return 'image/avif';
+    if (is(0, 'BM')) return 'image/bmp';
+    return is(0, '\x00\x00\x01\x00') ? 'image/x-icon' : null;
+  }
 
   /** Ids in pieces one request can carry: the server takes 1000 entries, a proxy maybe no more than 100 KB. */
   function pieces(ids) {
@@ -205,5 +218,5 @@
     return inTurn(entries, function (e) { return walk(e, []); }).then(function () { return out; });
   }
 
-  return { size: size, when: when, sort: sort, kind: kind, isFolder: isFolder, isFile: isFile, nameFault: nameFault, errorKey: errorKey, again: again, backoff: backoff, fromInput: fromInput, fromDrop: fromDrop, downloadUrl: downloadUrl, within: within, textIn: textIn, textBack: textBack, textOf: textOf, changed: changed, maybeText: maybeText, pieces: pieces, nextPart: nextPart, KNOWN: KNOWN };
+  return { size: size, when: when, sort: sort, kind: kind, isFolder: isFolder, isFile: isFile, nameFault: nameFault, errorKey: errorKey, again: again, backoff: backoff, fromInput: fromInput, fromDrop: fromDrop, downloadUrl: downloadUrl, within: within, textIn: textIn, textBack: textBack, textOf: textOf, changed: changed, maybeText: maybeText, maybePicture: maybePicture, pictureType: pictureType, pieces: pieces, nextPart: nextPart, KNOWN: KNOWN };
 }));

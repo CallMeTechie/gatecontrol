@@ -557,6 +557,65 @@
       });
     }
 
+    /** A picture: loaded whole, and shown only when its bytes are one. */
+    var PICTURE_MAX = 30 * 1024 * 1024;
+    function showPicture(e) {
+      var w = here();
+      var back = document.activeElement;
+      var halt = new AbortController();
+      var url = null;
+      var size = el('span', { class: 'rf-state', role: 'status', text: '…' });
+      var stage = el('div', { class: 'rf-stage' });
+      var me = { w: w, name: e.name, dirty: function () { return false; } };
+      me.end = function () { halt.abort(); if (url) URL.revokeObjectURL(url); if (back && back.isConnected) back.focus(); };
+      function no(text) {
+        if (edit !== me) return;
+        size.textContent = '';
+        clear(stage).appendChild(el('div', { class: 'rf-empty', role: 'alert' }, [icon('image', 26), el('p', { text: text })]));
+      }
+      function load(address) {
+        return fetch(address, { credentials: 'same-origin', signal: halt.signal }).then(function (r) {
+          if (!r.ok) return answer(r);
+          var from = r.body.getReader();
+          var parts = [];
+          var n = 0;
+          return (function next() {
+            return from.read().then(function (x) {
+              if (x.done) return new Blob(parts, { type: K.pictureType(parts.length ? parts[0] : []) || '' });
+              n += x.value.length;
+              if (n > PICTURE_MAX) { halt.abort(); throw fault('big'); }
+              // the first piece may be shorter than what tells the kind
+              if (parts.length === 1 && parts[0].length < 16) { var both = new Uint8Array(parts[0].length + x.value.length); both.set(parts[0]); both.set(x.value, parts[0].length); parts[0] = both; } else parts.push(x.value);
+              size.textContent = K.size(n, o.lang);
+              return next();
+            });
+          }());
+        });
+      }
+      clear(page);
+      page.appendChild(el('header', { class: 'rf-head' }, [round('back', T('text_back'), endEdit), el('h2', { class: 'rf-title' }, [el('b', { text: e.name })]), size,
+        el('button', { class: 'rf-btn', 'aria-label': T('download'), on: { click: function () { download(e); } } }, [icon('down', 15), el('span', { class: 'rf-more-room', text: T('download') })])]));
+      page.appendChild(stage);
+      page.onkeydown = function (ev) { if (ev.key === 'Escape') { ev.stopPropagation(); endEdit(); } };
+      if (edit) edit.end();
+      edit = me;
+      host.classList.add('is-editing');
+      page.hidden = false;
+      page.querySelector('button').focus();
+      if (e.type === 'file' && e.size > PICTURE_MAX) return no(T('picture_big'));
+      return act(w, 'download', { id: e.id, view: true }).then(function (r) { return load(K.downloadUrl(o.base, r.download, w.root)); }).then(function (blob) {
+        if (edit !== me) return null;
+        if (!blob.type) return no(T('picture_none'));
+        url = URL.createObjectURL(blob);
+        var img = el('img', { alt: e.name });
+        img.onload = function () { size.textContent = img.naturalWidth + ' × ' + img.naturalHeight + ' · ' + K.size(blob.size, o.lang); };
+        img.onerror = function () { no(T('picture_none')); };
+        img.src = url;
+        clear(stage).appendChild(img);
+        return null;
+      }).catch(function (x) { no(x.code === 'big' ? T('picture_big') : say(x.code || 'offline', null, w)); });
+    }
+
     /** The editor takes the place of the list; the strip of the administrator and the line below stay. */
     function startEdit(w, name, r) {
       var was = K.textIn(r.text, r.latin1);
@@ -841,6 +900,7 @@
       return [
         K.isFolder(e) ? { icon: 'folder', text: T('open'), run: function () { enter(e); } } : null,
         K.maybeText(e) ? { icon: 'text', text: T(S.write ? 'text_edit' : 'text_view'), run: function () { showText(e); } } : null,
+        K.maybePicture(e) ? { icon: 'image', text: T('text_view'), run: function () { showPicture(e); } } : null,
         K.isFile(e) ? { icon: 'down', text: T('download'), run: function () { download(e); } } : null,
       ].concat(menuOfMany(S.picked[e.id] ? chosen() : [e]), [
         S.write ? { icon: 'edit', text: T('rename'), run: function () { rename(e); } } : null,
@@ -860,6 +920,7 @@
     function use(e) {
       if (K.isFolder(e)) enter(e);
       else if (K.maybeText(e)) showText(e);
+      else if (K.maybePicture(e)) showPicture(e);
       else if (K.isFile(e)) download(e);
       else tell(e.name, T(e.type === 'link' ? 'link_gone' : 'err_not_file'));
     }

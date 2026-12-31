@@ -2499,6 +2499,8 @@
   "remote.files.new_file": "New file",
   "remote.files.text_edit": "Edit",
   "remote.files.text_view": "View",
+  "remote.files.picture_none": "The browser cannot show this picture. You can download it.",
+  "remote.files.picture_big": "The picture is too large to show here. The limit is 30 MB. You can download it.",
   "remote.files.text_failed": "The file cannot be opened",
   "remote.files.text_no_text": "This is not a text file. You can download it.",
   "remote.files.text_too_large": "The file is too large to edit here. The limit is 1 MB. You can download it.",

@@ -129,6 +129,14 @@ describe('file area: page', () => {
     for (const [a, c, want] of [['a\nb\nc', 'a\nx\nc', [1, 1, 1]], ['a', 'a', [1, 0, 0]], ['a\nb', 'a\nx\ny\nb', [1, 0, 2]], ['a\na\na', 'a\na', [2, 1, 0]], ['', 'a\nb', [0, 1, 2]]]) assert.deepEqual(Object.values(K.changed(a, c)), want, JSON.stringify([a, c]));
   });
 
+  it('a picture is what its bytes say; an SVG is text', () => {
+    const f = (name) => K.maybePicture({ name, type: 'file' });
+    assert.deepEqual([f('a.png'), f('a.JPG'), f('a.svg'), f('a.html'), K.maybeText({ name: 'a.svg', type: 'file' })], [true, true, false, false, true]);
+    const t = (s) => K.pictureType(Buffer.from(s, 'latin1'));
+    assert.deepEqual([t('\x89PNG\r\n\x1a\nxx'), t('\xff\xd8\xff\xe0'), t('GIF89a'), t('RIFF1234WEBP'), t('\0\0\0\x1cftypavif'), t('BM12'), t('\0\0\x01\0')], ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif', 'image/bmp', 'image/x-icon']);
+    for (const bad of ['', '<svg xmlns="x">', '<html>', '\x89PN', 'RIFF1234WAVE', '\0\0\0\x1cftypheic', ' GIF89a']) assert.equal(t(bad), null, bad);
+  });
+
   it('maybeText: not a picture, an archive or a folder; the size may be unknown', () => {
     const f = (name, x) => K.maybeText({ name, type: 'file', ...x });
     assert.deepEqual([f('a.html'), f('a.txt'), f('Makefile'), f('a.png'), f('a.zip'), f('x', { type: 'dir' }), f('l', { type: 'link', link: { type: 'file' } })], [true, true, true, false, false, false, true]);

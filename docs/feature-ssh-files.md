@@ -344,6 +344,14 @@ bedeutet `no_text`, dann bietet die Seite das Herunterladen an.
 - **Protokoll:** `open` beim Öffnen, `upload` mit `replaced` beim Speichern, nie der Inhalt.
 - „Neue Datei“ legt eine leere Datei an, nie über eine vorhandene, und öffnet sie.
 
+## Bilder ansehen
+
+Die Seite holt das Bild wie einen Download (`download` mit `view`), höchstens 30 MB, und zeigt es als `<img>` aus dem Speicher des Browsers.
+
+- Was es ist, sagen die ersten Bytes, nie der Name: PNG, JPEG, GIF, WebP, AVIF, BMP, ICO. Alles andere wird nicht gezeigt, nur heruntergeladen.
+- **SVG** ist Text. Es kann Skripte enthalten und wird nie als Bild oder Seite geöffnet.
+- Das Protokoll sagt `open` statt `download`. Ein Bild zählt als eine Übertragung der Person und endet mit dem Zugang.
+
 ## Gateways (`gatewaySsh/access.js`, `hostFiles.js`)
 
 Nur der Weg des Kerns, nie ein Ticket des Plugins. Es gelten dieselben Regeln wie für das Terminal zum Gateway:

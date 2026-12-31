@@ -692,7 +692,8 @@ class Workspace {
    * A download is asked for first → { download: key }, good once and for a minute: the address the browser fetches then
    * holds no path (addresses end up in logs).
    */
-  async downloadAsk(dir, id) {
+  /** view: shown in the page, not kept — the log says „opened“. */
+  async downloadAsk(dir, id, view = false) {
     pathOfId(dir);
     paths.nameOfId(id);
     await this._sftp();
@@ -700,7 +701,7 @@ class Workspace {
     for (const [k, t] of this.tickets) if (now >= t.until) this.tickets.delete(k);
     if (this.tickets.size >= 100) throw new SftpError('busy');
     const key = crypto.randomBytes(12).toString('hex');
-    this.tickets.set(key, { dir, id, until: now + DOWNLOAD_MS });
+    this.tickets.set(key, { dir, id, view: view === true, until: now + DOWNLOAD_MS });
     return { download: key };
   }
 
@@ -708,11 +709,11 @@ class Workspace {
     const t = this.tickets.get(key);
     this.tickets.delete(key);
     if (!t || Date.now() >= t.until) throw new SftpError('not_found');
-    return this.download(t.dir, t.id);
+    return this.download(t.dir, t.id, t.view ? 'open' : 'download');
   }
 
   /** → { name, size, body, close } — the end of body (or close) writes the log: whole or broken. */
-  async download(dir, id) {
+  async download(dir, id, action = 'download') {
     const name = paths.nameOfId(id);
     const free = this._transfer();
     let d;
@@ -730,7 +731,7 @@ class Workspace {
       clearTimeout(timer);
       this.signal.removeEventListener('abort', cut);
       free();
-      this.audit('download', { path: show(d.path), size, ...(whole || (d.size && size >= d.size) ? {} : { broken: true }) });
+      this.audit(action, { path: show(d.path), size, ...(whole || (d.size && size >= d.size) ? {} : { broken: true }) });
       await d.close();
     };
     // the access ends: the place is free at once, whether the browser reads on or not

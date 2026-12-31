@@ -2499,6 +2499,8 @@
   "remote.files.new_file": "Neue Datei",
   "remote.files.text_edit": "Bearbeiten",
   "remote.files.text_view": "Ansehen",
+  "remote.files.picture_none": "Dieses Bild kann der Browser nicht anzeigen. Du kannst es herunterladen.",
+  "remote.files.picture_big": "Das Bild ist zu groß zum Anzeigen. Das geht bis 30 MB. Du kannst es herunterladen.",
   "remote.files.text_failed": "Die Datei lässt sich nicht öffnen",
   "remote.files.text_no_text": "Das ist keine Textdatei. Du kannst sie herunterladen.",
   "remote.files.text_too_large": "Die Datei ist zu groß zum Bearbeiten. Das geht bis 1 MB. Du kannst sie herunterladen.",

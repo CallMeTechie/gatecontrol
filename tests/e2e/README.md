@@ -382,7 +382,7 @@ Temp-Ordner. Was ein Systemordner, ein fehlender Papierkorb oder ein gesperrter 
 selbst (`page.route`): Kein Test schickt eine Löschanfrage für einen echten Systemordner ab.
 `54-ssh-files-admin.js` (`sshfilesadmin`) nimmt dieselbe App mit einem Skript, das sudo spielt. Es gibt keine anderen Rechte.
 `61-ssh-files-copy.js` (`sshfilescopy`) prüft mit derselben App Kopieren und Verschieben, `62-ssh-files-text.js` (`sshfilestext`) das
-Bearbeiten von Textdateien.
+Bearbeiten von Textdateien, `63-ssh-files-pictures.js` (`sshfilespictures`) das Ansehen von Bildern.
 
 ## Was hier absichtlich nicht geprüft wird
 
