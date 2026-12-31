@@ -16,6 +16,7 @@ const crypto = require('node:crypto');
 const paths = require('./paths');
 const parts = require('./parts');
 const { Staged } = require('./staged');
+const { openSame } = require('./same');
 const { SftpError } = require('./sftp');
 
 const SIZE_MAX = 10 * 1024 * 1024 * 1024;
@@ -149,18 +150,12 @@ class Upload extends Staged {
 /** Open a file to download → { size, path, body, close } — body: async generator that closes the file at its end. */
 async function download(sftp, path) {
   const real = (await sftp.realpath(paths.absolute(path))).raw; // a link: the log names its target
-  // the type before opening: a pipe would hang, opening a device can do anything
-  if ((await sftp.lstat(real)).type !== 'file') throw new SftpError('not_file');
-  const h = await sftp.openFile(real, 'read');
+  const { h, attrs } = await openSame(sftp, real);
   let open = true;
   const shut = async () => { if (open) { open = false; await sftp.closeHandle(h).catch(() => {}); } };
-  try {
-    const a = await sftp.fstat(h);
-    if (a.type !== 'file') throw new SftpError('not_file');
-    const body = (async function* () { try { yield* sftp.whole(h); } finally { await shut(); } })();
-    // `shut` as well: a generator that never began never reaches its finally
-    return { size: a.size, path: real, body, close: async () => { await body.return(); await shut(); } };
-  } catch (e) { await shut(); throw e; }
+  const body = (async function* () { try { yield* sftp.whole(h); } finally { await shut(); } })();
+  // `shut` as well: a generator that never began never reaches its finally
+  return { size: attrs.size, path: real, body, close: async () => { await body.return(); await shut(); } };
 }
 
 module.exports = { Upload, download, SIZE_MAX };

@@ -273,8 +273,12 @@ class Workspace {
     // signed in as root: the same care as „Als Administrator“
     this.trash = new Trash(sftp, { home, uid, root: uid === 0, system: this.system, still: () => this._still() });
     this.sftp = sftp;
-    // what a copy that broke off left: the old one back before anybody looks
-    await atMost(limits.grace, Promise.all([...this.uploads.values()].filter((u) => u.orphan && !u.leaving).map((u) => { u.leaving = true; return this._giveUp(u, sftp).then(() => this.uploads.delete(u.id), () => { u.leaving = false; }); })));
+    // what a copy that broke off left: the old one back before anybody looks. Then its part goes, which can take long
+    await atMost(limits.grace, Promise.all([...this.uploads.values()].filter((u) => u.orphan && !u.leaving).map(async (u) => {
+      u.leaving = true;
+      try { await this._giveBack(u, sftp); } catch { u.leaving = false; return; }
+      u.cancel(sftp).then(() => { this.uploads.delete(u.id); }, () => { u.leaving = false; });
+    })));
     if (this.ended) throw new SftpError('ended');
     return sftp;
   }
@@ -615,8 +619,8 @@ class Workspace {
     }
   }
 
-  async _giveUp(u, s = null) {
-    if (!s) s = await this._sftp(); // the connection may be another one than it was begun with
+  async _giveUp(u) {
+    const s = await this._sftp(); // the connection may be another one than it was begun with
     await u.cancel(s).catch(() => {}); // its part goes after a day
     await this._giveBack(u, s);
   }

@@ -324,6 +324,7 @@ Auf dem Gerät läuft dafür kein Befehl, ein Name kann also nie als Befehl gele
 - **Derselbe Ordner unter anderem Pfad** (bind mount) zählt als derselbe Ordner.
 - Wartet eine Aufgabe auf eine Antwort, gibt sie ihren Platz unter den Übertragungen frei. Zwei arbeiten also zugleich, bis zu vier sind offen.
 - Reißt die Verbindung ab, während etwas ersetzt wird, holt die nächste Verbindung das Alte zurück, bevor jemand den Ordner sieht.
+  Erst danach räumt sie auf, was unfertig liegt.
 - Hat ein Ordner für seinen Besitzer kein Schreibrecht, bekommt es seine Kopie: Sonst ließe sie sich nicht an ihren Platz schieben.
 - Eine Datei ohne Größenangabe (`/proc`), die nach 16 MB nicht endet, wird nicht kopiert (`not_file`). Eine volle Platte heißt `no_space`.
 
@@ -341,7 +342,9 @@ Anfrage landet dort, wohin der Link führt. Das gilt für jeden Teil der Dateien
    sonst schreiben darf. Geht beides nicht, wird er nur über seine offene Datei geschrieben und kann nach einem Abriss nicht weitergehen.
 4. **Der echte Pfad wird verglichen,** vor und nach dem Lesen eines Ordners beim Kopieren und vor dem letzten Umbenennen (`changed`, `moved`).
    Das verkleinert die Lücke, schließt sie aber nicht. Deshalb gibt es zusätzlich die Regel für fremde Besitzer.
-5. **uid 0 ist root,** ob über sudo oder direkt angemeldet. Welches Konto es ist, sagt `/proc/self/status`, nicht der Besitzer des Heimordners.
+5. **Was offen ist, wird mit dem verglichen, was am Pfad liegt** (`same.js`): echter Pfad, Besitzer, Gruppe, Rechte, Größe und Zeit, beim Kopieren
+   auch mit der gelesenen Liste (`changed`). Eine Datei, die nur wächst, gilt weiter als dieselbe. Das gilt für Kopieren und Herunterladen.
+6. **uid 0 ist root,** ob über sudo oder direkt angemeldet. Welches Konto es ist, sagt `/proc/self/status`, nicht der Besitzer des Heimordners.
 
 Neue Funktionen bekommen dafür Tests in `tests/remote_files_traps.test.js`, die im schlimmsten Augenblick tauschen.
 

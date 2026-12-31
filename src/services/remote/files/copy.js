@@ -17,6 +17,7 @@ const paths = require('./paths');
 const parts = require('./parts');
 const mounts = require('./mounts');
 const { Staged } = require('./staged');
+const { openSame } = require('./same');
 const { SftpError } = require('./sftp');
 
 const RESERVE = 16 * 1024 * 1024; // stays free on the device
@@ -344,13 +345,9 @@ class Job {
 
   /** One file, through open handles only: what is swapped behind them does not matter. */
   async _file(s, from, to, e) {
-    const h = await s.openFile(from, 'read');
+    const { h, attrs: a } = await openSame(s, from, e);
     let w = null;
     try {
-      const a = await s.fstat(h);
-      if (a.type !== 'file') throw new SftpError('not_file');
-      // another one than was looked at
-      if (a.uid !== e.uid) throw new SftpError('changed');
       w = await s.openFile(to, 'create', 0o600);
       let at = 0;
       let direct = s.has('copy-data');

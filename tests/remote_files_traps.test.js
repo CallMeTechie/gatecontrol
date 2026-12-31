@@ -171,7 +171,8 @@ describe('traps of others', { skip: real.skip }, () => {
     const { fstat } = s;
     s.list = async (q, o) => { const r = await list.call(s, q, o); if (String(q).endsWith('/u')) for (const e of r.entries) e.attrs = { ...e.attrs, uid: e.attrs.uid + 1 }; return r; };
     s.fstat = async (h) => { const a = await fstat.call(s, h); return h === s.of ? { ...a, uid: a.uid + 1 } : a; };
-    const { openFile } = s;
+    const { openFile, lstat } = s;
+    s.lstat = async (q) => { const a = await lstat.call(s, q); return String(q).endsWith('/u/x') ? { ...a, uid: a.uid + 1 } : a; };
     s.openFile = async (q, how, m) => { const h = await openFile.call(s, q, how, m); if (how === 'read' && String(q).endsWith('/u/x')) s.of = h; return h; };
     s.fsetstat = ((f) => async (h, a) => (a.uid != null ? undefined : f.call(s, h, a)))(s.fsetstat); // as root: not really given away
     const r = await paste(['q'], 'offen');
@@ -180,13 +181,51 @@ describe('traps of others', { skip: real.skip }, () => {
     assert.equal(log.at(-1)[1].tight, 1);
   });
 
-  it('a file swapped for one of somebody else is no copy', async () => {
-    make({ x: 'x' });
+  it('a file swapped while it is opened is neither copied nor downloaded, whether the link is still there or gone again', async () => {
+    make({ q: { x: 'harmlos' }, zu: { x: 'GEHEIM!' } }); // as long as the other: only its time tells
+    fs.utimesSync(p('zu/x'), 1e9, 1e9);
     const s = w.sftp;
-    const { fstat } = s;
+    const { openFile } = s;
+    for (const back of [false, true]) {
+      const trap = async (q, how, m) => {
+        if (String(q) !== p('q/x') || how !== 'read') return openFile.call(s, q, how, m);
+        swap(p('q/x'), p('zu/x'));
+        const h = await openFile.call(s, q, how, m);
+        if (back) { fs.rmSync(p('q/x')); fs.renameSync(p('q/x-weg'), p('q/x')); }
+        return h;
+      };
+      s.openFile = trap;
+      assert.deepEqual((await paste(['q'], 'offen')).failed.map((f) => f.code), ['changed'], String(back));
+      if (!back) { fs.rmSync(p('q/x')); fs.renameSync(p('q/x-weg'), p('q/x')); }
+      await assert.rejects(w.download(id(p('q')), id('x')), (e) => e.code === 'changed');
+      if (!back) { fs.rmSync(p('q/x')); fs.renameSync(p('q/x-weg'), p('q/x')); }
+      s.openFile = openFile;
+      assert.deepEqual(all(p('offen')), []);
+    }
+    // the folder above it is the link: at the path lies the very file that is open
+    s.openFile = async (q, how, m) => { if (String(q) === p('q/x') && how === 'read') swap(p('q'), p('zu')); return openFile.call(s, q, how, m); };
+    await assert.rejects(w.download(id(p('q')), id('x')), (e) => e.code === 'changed');
+    fs.rmSync(p('q')); fs.renameSync(p('q-weg'), p('q'));
+    s.openFile = openFile;
+    // other rights than in the list: another file
+    const { list } = s;
+    s.list = async (q, o) => { const r = await list.call(s, q, o); if (String(q) === p('q')) for (const e of r.entries) e.attrs = { ...e.attrs, mode: e.attrs.mode ^ 0o040 }; return r; };
+    assert.deepEqual((await paste(['q'], 'offen')).failed.map((f) => f.code), ['changed']);
+  });
+
+  it('a file that grows all the time is copied and downloaded, as far as it was', async () => {
+    make({ log: 'a'.repeat(1000) });
+    const s = w.sftp;
+    // it grew between the first look at the open file and the last
+    const { fstat, openFile } = s;
     let n = 0;
-    s.fstat = async (h) => { const a = await fstat.call(s, h); return a.size === 1 && !n++ ? { ...a, uid: a.uid + 1 } : a; };
-    assert.deepEqual((await paste(['x'], 'offen')).failed.map((f) => f.code), ['changed']);
+    s.openFile = async (q, how, m) => { if (how === 'read') n = 0; return openFile.call(s, q, how, m); };
+    s.fstat = async (h) => { const a = await fstat.call(s, h); return n++ ? a : { ...a, size: a.size - 3, mtime: a.mtime - 1 }; };
+    for (let i = 0; i < 5; i++) assert.deepEqual((await paste(['log'], 'offen', {}, 'both')).failed, []);
+    assert.deepEqual(fs.readdirSync(p('offen')).map((f) => fs.statSync(p('offen', f)).size), [1000, 1000, 1000, 1000, 1000]);
+    const d = await w.download(id(home), id('log'));
+    assert.equal(d.size, 1000);
+    await d.close();
   });
 
   it('the folder it goes to is swapped at the end: nothing lands behind the link, the old one is not lost', async () => {
@@ -219,8 +258,32 @@ describe('traps of others', { skip: real.skip }, () => {
     assert.deepEqual(entries.map((e) => e.name), ['q']);
     assert.deepEqual(all(p('z')), ['q', 'q/wichtig']);
     assert.ok(log.some(([a, d]) => a === 'restore' && d.path === p('z/q')));
-    assert.equal(w.uploads.size, 0);
+    for (let i = 0; i < 300 && w.uploads.size; i++) await wait(10);
     assert.deepEqual(all(home).filter((f) => f.endsWith('.part')), []);
+  });
+
+  it('broken off with much to clear away: the old one is back at once, the rest goes afterwards', async () => {
+    make({ q: Object.fromEntries(Array.from({ length: 300 }, (_, i) => [`x${i}`, 'n'])), z: { q: { wichtig: 'alt' } } });
+    const s = w.sftp;
+    const { rename } = s;
+    s.rename = async (a, b) => { if (String(a).endsWith('.part')) { w.client.end(); await wait(50); } return rename.call(s, a, b); };
+    const { job } = await act({ op: 'paste', dir: id(home), ids: [id('q')], to: id(p('z')), taken: 'replace' });
+    while ((await act({ op: 'paste_go', job })).state !== 'done');
+    const cleared = [];
+    const { clear } = Object.getPrototypeOf(w.trash);
+    let go;
+    const held = new Promise((r) => { go = r; });
+    Object.getPrototypeOf(w.trash).clear = async function (...a) { cleared.push(fs.existsSync(p('z/q/wichtig'))); await held; return clear.apply(this, a); };
+    try {
+      const began = Date.now();
+      assert.deepEqual((await act({ op: 'list', dir: id(p('z')) })).entries.map((e) => e.name), ['q']);
+      assert.ok(Date.now() - began < 2000, 'nobody waits for the clearing');
+      for (let i = 0; i < 100 && !cleared.length; i++) await wait(10);
+      assert.deepEqual(cleared, [true], 'it began when the old one was back');
+      go();
+      for (let i = 0; i < 300 && w.uploads.size; i++) await wait(10);
+      assert.deepEqual(all(home).filter((f) => f.includes('.part')), []);
+    } finally { Object.getPrototypeOf(w.trash).clear = clear; go(); }
   });
 
   it('it looks like one file system and is none: replacing works all the same', async () => {
