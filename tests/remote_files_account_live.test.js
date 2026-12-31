@@ -36,6 +36,11 @@ else for (const way0 of [{ name: 'root signs in itself', bin: null }, ...ways]) 
     const kim = () => ({ ...world.id.gcwkim, groups: [world.id.gcwkim.gid] });
     const reserve = () => openReserve(client, way0.bin ? { password: PW } : { direct: true });
     const as = async (who) => become(await reserve(), who, root);
+    /** root, but what it reads is changed. Its own object: derived from it, the two would count their requests apart */
+    const lying = (change) => ({
+      get closed() { return root.closed; }, onClosed: (f) => root.onClosed(f), openFile: (...a) => root.openFile(...a), closeHandle: (h) => root.closeHandle(h),
+      read: async (...a) => { const d = await root.read(...a); return d && Buffer.from(change(d.toString('latin1')), 'latin1'); },
+    });
     const codeOf = (q) => q.then(() => 'ok', (e) => { if (!(e instanceof SftpError)) throw e; return e.code; });
     // Z: it is dead, and only nobody asked how it ended (in a container whose first process does not clean up)
     const state = (pid) => { try { return /^State:\s*(\S)/m.exec(fs.readFileSync(`/proc/${pid}/status`, 'latin1'))[1]; } catch { return null; } };
@@ -99,14 +104,12 @@ else for (const way0 of [{ name: 'root signs in itself', bin: null }, ...ways]) 
     });
 
     it('not proved: closed, and not one byte of SFTP was said to it', async () => {
-      const lies = Object.assign(Object.create(root), {});
       for (const change of [(t) => t.replace(/^CapEff:.*$/m, 'CapEff:\t0000000000000001'), (t) => t.replace(/^NoNewPrivs:.*$/m, 'NoNewPrivs:\t0'), (t) => t.replace(/^Groups:.*$/m, 'Groups:\t0')]) {
         const r = await reserve();
         const said = [];
         const { write } = r.ch;
         r.ch.write = function (d, ...a) { said.push(String(d)); return write.call(this, d, ...a); };
-        lies.read = async (...a) => { const d = await root.read(...a); return d && Buffer.from(change(d.toString('latin1')), 'latin1'); };
-        assert.equal(await codeOf(become(r, kim(), lies)), 'account_lost');
+        assert.equal(await codeOf(become(r, kim(), lying(change))), 'account_lost');
         assert.deepEqual(said, [`${kim().uid} ${kim().gid} ${kim().gid}\n`]);
         assert.ok(await gone(r.pid), `still there: ${state(r.pid)}`);
       }
@@ -251,8 +254,7 @@ else for (const way0 of [{ name: 'root signs in itself', bin: null }, ...ways]) 
     });
 
     it('a change that cannot succeed is a loss as well; a wrong password opens nothing and is tried once', async () => {
-      const lies = Object.assign(Object.create(root), { read: async (...x) => { const d = await root.read(...x); return d && Buffer.from(d.toString('latin1').replace(/^CapEff:.*$/m, 'CapEff:\t1'), 'latin1'); } });
-      const a = new Accounts(client, lies, { direct: !way0.bin });
+      const a = new Accounts(client, lying((t) => t.replace(/^CapEff:.*$/m, 'CapEff:\t1')), { direct: !way0.bin });
       a.able(true);
       await a.spare(way0.bin ? Buffer.from(PW) : null);
       assert.equal(await codeOf(a.get(kim())), 'account_lost');
