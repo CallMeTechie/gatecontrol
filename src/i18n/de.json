@@ -2534,6 +2534,7 @@
   "remote.files.text_system": "Ein Fehler in dieser Datei kann dazu führen, dass das Gerät nicht mehr richtig startet oder sich niemand mehr anmelden kann. Die vorige Fassung liegt nach dem Speichern im Papierkorb.",
   "remote.files.text_login_title": "„{{name}}“ regelt die Anmeldung",
   "remote.files.text_login": "In dieser Datei steht, wer sich auf dem Gerät anmelden darf, auch GateControl. Fehlt danach eine Zeile, kommst du vielleicht nicht mehr hinein. Die vorige Fassung liegt nach dem Speichern im Papierkorb.",
+  "remote.files.text_gap": "In diesem Ordner darf auch ein anderes Konto schreiben, oder das Gerät kann Dateien nicht in einem Schritt ersetzen. Bricht die Verbindung beim Speichern ab, kann die Datei deshalb kurz fehlen. Sie liegt dann im Papierkorb und kommt zurück, sobald du wieder als Administrator arbeitest.",
   "remote.files.text_stale_rights": "Besitzer oder Rechte der Datei sind jetzt andere. Vielleicht können sie mehr Personen lesen als vorher.",
   "remote.files.text_tight": "Die Rechte der ursprünglichen Datei ließen sich nicht übernehmen. Diese Datei darf deshalb nur ihr Besitzer lesen.",
   "remote.files.text_unseen_one": "Zeile {{line}} enthält ein unsichtbares Zeichen.",

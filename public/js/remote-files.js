@@ -642,7 +642,7 @@
         }
         if (bytes.length > TEXT_MAX) return tell(T('text_not_saved'), T('text_grown'));
         if (!warned) {
-          return ask(r.danger === 'login' ? T('text_login_title', { name: me.name }) : T('text_system_title', { name: me.name }), [el('p', { text: r.danger === 'login' ? T('text_login') : T('text_system') })], [{ text: T('text_save'), cls: 'is-pri', value: true }]).then(function (y) { if (y && edit === me) { warned = true; save(then); } });
+          return ask(r.danger === 'login' ? T('text_login_title', { name: me.name }) : T('text_system_title', { name: me.name }), [el('p', { text: r.danger === 'login' ? T('text_login') : T('text_system') }), r.gap ? el('p', { text: T('text_gap') }) : null], [{ text: T('text_save'), cls: 'is-pri', value: true }]).then(function (y) { if (y && edit === me) { warned = true; save(then); } });
         }
         if (!unlocked) {
           return ask(T('text_locked_title', { name: me.name }), [el('p', { text: T('text_locked') })], [{ text: T('text_locked_do'), cls: 'is-pri', value: true }]).then(function (y) { if (y && edit === me) { unlocked = true; save(then); } });

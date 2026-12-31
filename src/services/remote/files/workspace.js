@@ -27,6 +27,7 @@ const { Trash } = require('./trash');
 const { Upload, download } = require('./transfer');
 const { Job, numbered } = require('./copy');
 const text = require('./text');
+const { canAtOnce } = require('./staged');
 const mounts = require('./mounts');
 const { SftpError } = require('./sftp');
 
@@ -271,8 +272,10 @@ class Workspace {
     if (this.mending || !due()) return;
     const go = (n) => {
       this.mending = n < limits.mend.length ? setTimeout(async () => {
-        if (due() && (!this.sftp || this.sftp.closed)) await this._connected().catch(() => {});
-        if (due() && this.sftp.closed) go(n + 1); else this.mending = null;
+        let no = null;
+        if (due() && (!this.sftp || this.sftp.closed)) await this._connected().catch((e) => { no = e; });
+        // „ended“: the person may not any more
+        if (due() && this.sftp.closed && !(no && no.code === 'ended')) go(n + 1); else this.mending = null;
       }, limits.mend[n]) : null;
       if (this.mending) this.mending.unref();
     };
@@ -647,9 +650,13 @@ class Workspace {
     this._still();
     this.audit('open', { path: show(r.path), size: r.size });
     const at = paths.split(r.path);
-    return { text: r.text, latin1: r.latin1, stamp: r.stamp, mtime: r.mtime, locked: r.locked, rights: r.rights, danger: this.write ? this._dangerOf(list, r.path) : null, dir: paths.idOf(at.dir), id: paths.idOf(at.name), ...(r.path.equals(asked) ? {} : { path: show(r.path) }) };
+    const danger = this.write ? this._dangerOf(list, r.path) : null;
+    const gap = !!danger && await this._gapIn(s, at.dir);
+    return { text: r.text, latin1: r.latin1, stamp: r.stamp, mtime: r.mtime, locked: r.locked, rights: r.rights, danger, ...(gap ? { gap } : {}), dir: paths.idOf(at.dir), id: paths.idOf(at.name), ...(r.path.equals(asked) ? {} : { path: show(r.path) }) };
   }
 
+  // the account connects again by itself (_mend)
+  async _gapIn() { return false; }
   /** What the page asks about before the first saving: 'login' (who may sign in) | 'system' | null */
   _dangerOf(list, path) {
     if (/\/authorized_keys2?$/.test(path.toString('latin1'))) return 'login';
@@ -859,6 +866,9 @@ class RootArea extends Workspace {
     this.area.lastActive = Date.now();
     return this.sftp;
   }
+
+  /** Would a break while something is replaced here leave it in the bin until somebody becomes root again? */
+  async _gapIn(s, dir) { return !canAtOnce(s) || !(await this.trash.isPrivate(dir)); }
 
   _name(uid) { return uid == null ? null : show(Buffer.from(this.names.get(uid) || String(uid))); }
   _ownerOf(e) { return { owner: this._name(e.uid) }; }

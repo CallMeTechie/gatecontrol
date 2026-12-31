@@ -15,7 +15,7 @@ require('./helpers/test-env');
 const real = require('./helpers/sftpServer');
 const bridge = require('./helpers/sshBridge');
 const { SftpError } = require('../src/services/remote/files/sftp');
-const { Workspace } = require('../src/services/remote/files/workspace');
+const { Workspace, _RootArea } = require('../src/services/remote/files/workspace');
 const { stampOf, TEXT_MAX } = require('../src/services/remote/files/text');
 const { handlers } = require('../src/routes/remoteFiles');
 
@@ -374,6 +374,16 @@ describe('text files', { skip: real.skip }, () => {
     const of = async (f) => (await act({ op: 'text', dir: id(path.dirname(p(f))), id: id(path.basename(f)) })).danger;
     w.system = [p('amt')];
     assert.deepEqual([await of('.ssh/authorized_keys'), await of('.ssh/config'), await of('amt/x'), await of('x')], ['login', null, 'system', null]);
+    // as administrator: said where a break would leave it in the bin
+    const gap = async (f) => (await act({ op: 'text', dir: id(path.dirname(p(f))), id: id(path.basename(f)) })).gap;
+    assert.equal(await gap('.ssh/authorized_keys'), undefined);
+    w._gapIn = _RootArea.prototype._gapIn;
+    assert.deepEqual([await gap('.ssh/authorized_keys'), await gap('x')], [undefined, undefined]);
+    fs.chmodSync(p('.ssh'), 0o777);
+    assert.deepEqual([await gap('.ssh/authorized_keys'), await gap('x')], [true, undefined]);
+    fs.chmodSync(p('.ssh'), 0o700);
+    w.sftp.extensions.delete('hardlink@openssh.com');
+    assert.equal(await gap('.ssh/authorized_keys'), true);
     w.write = false;
     assert.equal(await of('.ssh/authorized_keys'), null);
   });

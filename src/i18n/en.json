@@ -2534,6 +2534,7 @@
   "remote.files.text_system": "A mistake in this file can keep the device from starting properly or everybody from signing in. The previous version is in the bin after saving.",
   "remote.files.text_login_title": "“{{name}}” decides who can sign in",
   "remote.files.text_login": "This file says who may sign in to the device, GateControl included. If a line is missing afterwards, you may not get in any more. The previous version is in the bin after saving.",
+  "remote.files.text_gap": "Another account may write in this folder, too, or the device cannot replace files in one step. So if the connection breaks while saving, the file may be missing for a while. It is in the bin then and comes back as soon as you work as administrator again.",
   "remote.files.text_stale_rights": "The owner or the rights of the file are different now. More people than before may be able to read it.",
   "remote.files.text_tight": "The rights of the original file could not be taken over. So only the owner of this file may read it.",
   "remote.files.text_unseen_one": "Line {{line}} contains an invisible character.",

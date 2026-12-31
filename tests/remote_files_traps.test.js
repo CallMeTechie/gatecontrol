@@ -81,6 +81,39 @@ describe('traps of others: deleting', { skip: real.skip }, () => {
     }
   });
 
+  it('replacing: a folder that becomes a link in the last step, nothing at its other end is replaced', async () => {
+    const send = async (o, bytes) => {
+      const { upload } = await w.uploadStart(id(p('offen', 'd')), 'a', bytes.length, 'replace', 'folder', o);
+      await w.uploadPart(upload, 0, [bytes]);
+      return w.uploadFinish(upload);
+    };
+    const ways = {
+      saving: async () => { const t = await w.text(id(p('offen', 'd')), id('a')); return () => send({ id: t.id, stamp: t.stamp }, Buffer.from('boese')); },
+      'an upload': async () => () => send({}, Buffer.from('boese')),
+      copying: async () => async () => {
+        const { job } = await w.paste(id(p('quelle')), [id('a')], id(p('offen', 'd')), { taken: 'replace' });
+        let r; do { r = await w.pasteGo(job); } while (r.state !== 'done');
+      },
+    };
+    for (const [name, way] of Object.entries(ways)) {
+      for (const at of ['hardlink', 'replace', 'rename']) {
+        await reset();
+        make({ quelle: { a: 'boese' } });
+        make({ d: { a: 'harmlos' } }, p('offen'));
+        const go = await way();
+        const s = w.sftp;
+        const f = s[at];
+        let n = 0;
+        // the very last request: what is made is just getting its name
+        s[at] = async (x, y) => { if ((String(x).endsWith('.part') || String(y).endsWith('.part')) && !n++) swap(p('offen', 'd'), p('privat')); return f.call(s, x, y); };
+        await go().catch((e) => { if (!(e instanceof SftpError)) throw e; });
+        assert.equal(fs.readFileSync(p('privat', 'a'), 'utf8'), 'a', `${name}, ${at}`);
+        untouched(`${name}, ${at}`);
+        if (at === 'rename') assert.ok(n, `${name}: over the bin`); else assert.equal(n, 0, `${name}: no ${at} here`);
+      }
+    }
+  });
+
   it('without a bin: a folder with something in it only where nobody else may write', async () => {
     make({ voll: { a: 'a' }, leer: {}, datei: 'x' }, p('offen'));
     make({ zu: { voll: { a: { b: 'b' } } } });

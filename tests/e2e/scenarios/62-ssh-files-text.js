@@ -310,6 +310,21 @@ module.exports = (ctx) => {
           await row(a, 'index.html').waitFor();
           await show(a, 'index.html');
           await type(a, 'root'); await save(a); await isSaved(a);
+          // the keys of somebody else: a break could leave the file in the bin, that is said as well
+          await back(a);
+          fs.mkdirSync(path.join(root.home, 'konto')); fs.chmodSync(path.join(root.home, 'konto'), 0o777);
+          fs.writeFileSync(path.join(root.home, 'konto', 'authorized_keys'), 'a\n');
+          await a.locator('.rf-head').getByRole('button', { name: 'Neu laden' }).click();
+          await row(a, 'konto').locator('.rf-open').click();
+          await show(a, 'authorized_keys');
+          await type(a, 'b'); await save(a);
+          await dlg(a).getByText('kann die Datei deshalb kurz fehlen').waitFor();
+          await ctx.shot(a, '62-text-danger-gap', false);
+          await dlg(a).getByRole('button', { name: 'Speichern', exact: true }).click();
+          await isSaved(a);
+          await back(a);
+          await a.locator('.rf-crumbs').getByRole('button', { name: 'demo' }).click();
+          await show(a, 'index.html');
           let once = 0;
           await a.route('**/do', (r) => (r.request().postDataJSON().op === 'upload_finish' && !once++ ? r.fulfill({ status: 409, json: { ok: false, error: 'keeps_owner' } }) : r.continue()));
           await type(a, 'mehr'); await save(a);
@@ -326,7 +341,7 @@ module.exports = (ctx) => {
           await area(a).waitFor({ state: 'detached' });
           await a.locator('.rf-root').waitFor({ state: 'hidden' });
           const by = root.log.filter(([x]) => x === 'open' || x === 'upload').map(([x, y]) => x + ' ' + y.as);
-          step('files text: as administrator', still === 'alt\nrootmehr' && fs.readFileSync(path.join(root.home, 'index.html'), 'utf8') === 'alt\nroot' && by.join() === 'open root,upload root', JSON.stringify([still, by]));
+          step('files text: as administrator', still === 'alt\nrootmehr' && fs.readFileSync(path.join(root.home, 'index.html'), 'utf8') === 'alt\nroot' && by.join() === 'open root,upload root,open root,upload root,open root', JSON.stringify([still, by]));
           await a.context().close();
         } finally { await root.close(); }
 

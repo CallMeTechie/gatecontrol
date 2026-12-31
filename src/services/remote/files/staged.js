@@ -16,6 +16,8 @@ const { SftpError } = require('./sftp');
 /** The same file under two names, as far as SFTP can tell. */
 const alike = (a, b) => ['type', 'size', 'mtime', 'atime', 'uid', 'gid', 'mode'].every((k) => a[k] === b[k]);
 
+const canAtOnce = (s) => s.has('hardlink@openssh.com') && s.has('posix-rename@openssh.com');
+
 class Staged {
   constructor(o) {
     Object.assign(this, { id: null, sftp: null, trash: null, target: null, part: null, busy: false, done: false, cancelled: false, stop: null, finishing: null, old: null, placed: false, used: Date.now(), ...o });
@@ -73,11 +75,15 @@ class Staged {
    * Replace a file without a moment in which there is none: the old one gets a second name in the bin, then the new one
    * takes its place in one step → true | false: not possible here, nothing has happened (no OpenSSH, FAT, a file of
    * somebody else, one that was just exchanged).
+   *
+   * Only in a private folder. A rename that replaces must never happen where somebody else could put a link in the place
+   * of the folder: it would replace the file of that name at the other end. The way over the bin never replaces anything.
    */
   async _atOnce(old, here, system) {
     const s = this.sftp;
-    if (old.type !== 'file' || !s.has('hardlink@openssh.com') || !s.has('posix-rename@openssh.com')) return false;
-    const part = await s.lstat(this.part);
+    if (old.type !== 'file' || !canAtOnce(s)) return false;
+    const [part, closed] = await Promise.all([s.lstat(this.part), this.trash.isPrivate(paths.split(this.target).dir)]);
+    if (!closed) return false;
     // something that is moved may be the same file under another name: renaming one to the other does nothing then
     if (part.type !== 'file' || (this.moves && alike(part, old))) return false;
     try { await this.trash.put(this.target, { system, link: true, onPlace: (place) => { this.old = { ...place, linked: true }; } }); } catch (e) {
@@ -146,4 +152,4 @@ class Staged {
   }
 }
 
-module.exports = { Staged };
+module.exports = { Staged, canAtOnce };

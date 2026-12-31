@@ -339,13 +339,18 @@ Gilt für Hochladen, Speichern, Kopieren und Verschieben, wenn eine Datei eine a
 3. Ein zweiter solcher Name und `posix-rename@openssh.com` gehen direkt hintereinander hinaus, ohne auf eine Antwort zu warten. So hat auch eine
    Datei, die in diesem Augenblick den Platz einnimmt, noch einen Namen und kommt in den Papierkorb.
 
-Es gibt keinen Moment ohne Datei, auch wenn die Verbindung abreißt. Dann entfernt die nächste Verbindung nur den zweiten Namen.
+**Feste Regel: Überschreibendes Umbenennen nur in privaten Ordnern** (`trash.isPrivate`). Darf ein anderes Konto den Ordner ändern, könnte es ihn vor
+dem letzten Schritt gegen einen Link tauschen, und ersetzt würde eine gleichnamige Datei an anderer Stelle. Dort gilt immer der Weg über den
+Papierkorb, denn dessen Umbenennen überschreibt nie. Auch neuer Code darf `replace()` (`posix-rename@openssh.com`) nur so benutzen.
 
-- **Wo das nicht geht** (kein OpenSSH, FAT, eine Datei, die Linux uns nicht verlinken lässt), kommt die alte zuerst in den Papierkorb. Reißt es dann ab,
+In privaten Ordnern gibt es keinen Moment ohne Datei, auch wenn die Verbindung abreißt. Dann entfernt die nächste Verbindung nur den zweiten Namen.
+
+- **Wo das nicht geht** (fremder Ordner, kein OpenSSH, FAT, eine Datei, die Linux uns nicht verlinken lässt), kommt die alte zuerst in den Papierkorb. Reißt es dann ab,
   verbindet sich GateControl von selbst neu (`_mend`, acht Versuche in etwa vier Minuten) und legt sie zurück. „Als Administrator“ geht das
-  nicht, denn das Passwort ist nicht gespeichert: Dort legt sie der nächste Wechsel zum Administrator zurück, wie bisher.
-- **Rest:** Nimmt im letzten Umlauf der Leitung die Datei eines anderen Kontos den Platz ein, die wir nicht verlinken dürfen, wird sie ohne Papierkorb
-  ersetzt.
+  nicht, denn das Passwort ist nicht gespeichert: Dort legt sie der nächste Wechsel zum Administrator zurück. Die
+  Rückfrage vor dem Speichern wichtiger Dateien sagt das (`gap`).
+- **Rest:** Legt root im letzten Umlauf der Leitung eine eigene Datei an den Platz, die unser Konto nicht verlinken darf, wird sie ohne Papierkorb
+  ersetzt. Andere Konten können das nicht, denn in ihren Ordnern gilt der Weg über den Papierkorb.
 
 ## Fallen anderer Konten
 
@@ -365,7 +370,8 @@ Anfrage landet dort, wohin der Link führt. Das gilt für jeden Teil der Dateien
 5. **Was offen ist, wird mit dem verglichen, was am Pfad liegt** (`same.js`): echter Pfad, Besitzer, Gruppe, Rechte, Größe und Zeit, beim Kopieren
    auch mit der gelesenen Liste (`changed`). Eine Datei, die nur wächst, gilt weiter als dieselbe. Das gilt für Kopieren,
    Herunterladen und Textdateien.
-6. **uid 0 ist root,** ob über sudo oder direkt angemeldet. Welches Konto es ist, sagt `/proc/self/status`, nicht der Besitzer des Heimordners.
+6. **Überschreibendes Umbenennen nur in privaten Ordnern** (siehe „Ersetzen ohne Lücke“).
+7. **uid 0 ist root,** ob über sudo oder direkt angemeldet. Welches Konto es ist, sagt `/proc/self/status`, nicht der Besitzer des Heimordners.
    Wer sich direkt als root anmeldet und dort keinen sicheren Papierkorb hat, kann einen Ordner hier deshalb nicht löschen (`no_trash`), so wie
    „Als Administrator“. Das geht dann nur im Terminal.
 

@@ -398,7 +398,19 @@ describe('the file area behind the page', { skip: real.skip }, () => {
         w.connect = async () => { if (++tries < 3) throw new SftpError('unreachable'); return connect(); };
         assert.ok(await soon(() => fs.existsSync(p('z.conf'))));
         assert.equal(tries, 3);
+        // the access was taken away: asked once, not again
         fs.rmSync(p('z.conf'));
+        await broken();
+        let asked = 0;
+        w.connect = async () => { asked++; throw new SftpError('ended'); };
+        await new Promise((r) => { setTimeout(r, 300); });
+        assert.equal(asked, 1);
+        w.close('logout');
+        await w.ending;
+        w = area();
+        w.connect = async () => { tries++; return connect(); };
+        tries = 2;
+        fs.rmSync(p('z.conf'), { force: true });
         await broken();
         w.close('logout');
         await new Promise((r) => { setTimeout(r, 200); });
