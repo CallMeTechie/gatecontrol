@@ -1,0 +1,71 @@
+'use strict';
+
+// Who may do what with one entry (docs/feature-ssh-files.md): shown, and changed (chmod). One file or one folder at a
+// time, never what lies in it.
+//
+// Changed is the very entry, by lsetstat: a link is never followed, whoever may have put one there. A server that does not
+// know it gets no change. What the page showed must still be so ("changed").
+
+const paths = require('./paths');
+const mounts = require('./mounts');
+const owners = require('./owners');
+const { SftpError } = require('./sftp');
+
+const SETUID = 0o4000;
+const SETGID = 0o2000;
+
+const isMode = (v) => Number.isInteger(v) && v >= 0 && v <= 0o7777;
+
+/** → { path (the real folder, its own name), attrs }: "is_link" for a link, "not_file" for a pipe or a device. */
+async function look(sftp, path) {
+  const p = await paths.real(sftp, path);
+  const attrs = await sftp.lstat(p);
+  if (attrs.type === 'link') throw new SftpError('is_link');
+  if (attrs.type !== 'file' && attrs.type !== 'dir') throw new SftpError('not_file');
+  if (attrs.mode == null) throw new SftpError('unsupported');
+  return { path: p, attrs };
+}
+
+/** → { path, type, mode, owner, group, mine } — mine: the account may change them (as root always). */
+async function read(sftp, path, { uid, root }) {
+  const { path: p, attrs: a } = await look(sftp, path);
+  const [users, groups] = await Promise.all([owners.names(sftp), owners.names(sftp, '/etc/group')]);
+  const of = (m, n) => (n == null ? null : m.get(n) || String(n));
+  return { path: p, type: a.type, mode: a.mode & 0o7777, owner: of(users, a.uid), group: of(groups, a.gid), mine: root || a.uid === uid };
+}
+
+/**
+ * With other rights for these three, the SSH server of the device refuses the key: nobody gets in any more, GateControl
+ * neither. (sshd, StrictModes: nobody else may write on the way to authorized_keys, and it must be readable.)
+ */
+function locksOut(p, mode, home) {
+  const [ssh, keys] = [paths.join(home, '.ssh'), paths.join(paths.join(home, '.ssh'), 'authorized_keys')];
+  if (p.equals(home) || p.equals(ssh)) return (mode & 0o022) !== 0 || (mode & 0o500) !== 0o500;
+  return p.equals(keys) && ((mode & 0o022) !== 0 || !(mode & 0o400));
+}
+
+/**
+ * mode: the new one; seen: the one the person saw. The person has to agree to: `system` (a folder of the system),
+ * `special` (setuid or setgid that was not there: whoever runs it gets the rights of its owner or group), `login`
+ * (locksOut; homes: of root and of the account that signs in) — else an error of that name, before anything is changed. → { path, mode, was }
+ */
+async function change(sftp, path, { mode, seen, uid, root, homes, also = [], agreed = {} }) {
+  if (!isMode(mode) || !isMode(seen)) throw new SftpError('invalid');
+  const { path: p, attrs: a } = await look(sftp, path);
+  const was = a.mode & 0o7777;
+  if (was !== seen) throw new SftpError('changed');
+  if (!root && a.uid !== uid) throw new SftpError('denied');
+  const danger = mounts.danger(await mounts.read(sftp), p, also);
+  if (danger === 'root') throw new SftpError('invalid');
+  if (danger && !agreed.system) throw new SftpError('system');
+  if (mode & ~was & (SETUID | SETGID) && !agreed.special) throw new SftpError('special');
+  if (homes.some((h) => locksOut(p, mode, h)) && !agreed.login) throw new SftpError('login');
+  if (mode === was) return { path: p, mode, was };
+  await sftp.lsetstat(p, { mode });
+  // a drive that knows no rights (FAT) takes it without a word; Linux takes setgid away from who is not in the group
+  const now = await sftp.lstat(p);
+  if ((now.mode & 0o7777) !== mode) throw new SftpError((now.mode & 0o7777) === was ? 'no_rights' : 'partly');
+  return { path: p, mode, was };
+}
+
+module.exports = { read, change, locksOut };

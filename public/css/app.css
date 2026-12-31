@@ -11509,6 +11509,9 @@ html.as-sizing iframe{pointer-events:none}
 .rf-empty p{margin:0; max-width:44ch} .rf-empty h3{margin:0; font:700 19px/1.3 var(--font-body); color:var(--text)}
 .rf-big{display:grid; place-items:center; width:58px; height:58px; border-radius:50%; background:var(--red-bg); color:var(--red)}
 @media (forced-colors:active){.rf input[type="checkbox"],.rf input[type="radio"]{appearance:auto}}
+.rf-rights{margin:0 0 10px; border:1px solid var(--line); border-radius:12px; background:var(--surface-2); overflow:hidden} .rf-rights > div{display:grid; grid-template-columns:minmax(0,1fr) repeat(3,minmax(62px,auto)); align-items:center; min-height:42px; padding-left:13px} .rf-rights > div + div{border-top:1px solid var(--line)}
+.rf-rights [role="rowheader"]{overflow:hidden; text-overflow:ellipsis; white-space:nowrap} .rf-rights [role="columnheader"]{padding:0 6px; color:var(--muted); font-size:12.5px; text-align:center} .rf-rights label{display:flex; align-items:center; justify-content:center; align-self:stretch; min-height:42px; cursor:pointer}
+.rf-dlg code{display:block; margin:0 0 12px; color:var(--muted); font:13px var(--font-mono)} .rf-more{margin:0 0 12px} .rf-more summary{min-height:32px; color:var(--muted); cursor:pointer} .rf-more .rf-check{align-items:flex-start; margin:8px 0} .rf-special{padding:10px 13px; border:1px solid var(--red); border-radius:11px}
 .rf-find{display:flex; flex:1; gap:8px} .rf .rf-find .rf-in{flex:1; min-width:0; min-height:36px; margin:0; padding:0 13px; background-image:none} .rf-row.is-found{grid-template-columns:12px minmax(0,1fr) 92px 74px 40px} .rf-main .rf-gate{margin:0 0 10px} .rf-gate.is-part{border:1px solid var(--amber,#d97706)} .rf-gate.is-part b{display:block}
 .rf.is-editing > :is(.rf-head,.rf-crumbs,.rf-tools,.rf-main,.rf-gate){display:none}
 .rf-edit{display:flex; flex:1; flex-direction:column; min-height:0} .rf-edit[hidden]{display:none}

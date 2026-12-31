@@ -384,7 +384,7 @@ selbst (`page.route`): Kein Test schickt eine Löschanfrage für einen echten Sy
 `61-ssh-files-copy.js` (`sshfilescopy`) prüft mit derselben App Kopieren und Verschieben, `62-ssh-files-text.js` (`sshfilestext`) das
 Bearbeiten von Textdateien, `63-ssh-files-pictures.js` (`sshfilespictures`) das Ansehen von Bildern,
 `64-ssh-files-zip.js` (`sshfileszip`) das Herunterladen als ZIP (liest es mit Python zurück),
-`65-ssh-files-find.js` (`sshfilesfind`) die Suche.
+`65-ssh-files-find.js` (`sshfilesfind`) die Suche, `66-ssh-files-rights.js` (`sshfilesrights`) die Rechte.
 
 ## Was hier absichtlich nicht geprüft wird
 

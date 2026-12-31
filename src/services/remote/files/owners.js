@@ -5,11 +5,11 @@
 
 const LIMIT = 256 * 1024;
 
-/** → Map uid → name; no such file (or an odd one): empty, then the numbers are shown. */
-async function names(sftp) {
+/** file: /etc/passwd or /etc/group, both name the number third. → Map uid → name; no such file (or an odd one): empty, then the numbers are shown. */
+async function names(sftp, file = '/etc/passwd') {
   const out = new Map();
   let h;
-  try { h = await sftp.openFile('/etc/passwd', 'read'); } catch (e) { if (sftp.closed) throw e; return out; }
+  try { h = await sftp.openFile(file, 'read'); } catch (e) { if (sftp.closed) throw e; return out; }
   let text = '';
   try {
     if ((await sftp.fstat(h)).type !== 'file') return out;

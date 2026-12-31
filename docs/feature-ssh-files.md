@@ -15,6 +15,7 @@ Teilen. **Stand: Server und Seite fertig. Erreichbar erst, wenn das Plugin „Fe
 | `src/services/remote/files/text.js` | Textdateien ganz lesen, Fingerabdruck des Inhalts | da |
 | `src/services/remote/files/zip.js` | Ordner und mehrere Dateien als ZIP, beim Herunterladen gepackt | da |
 | `src/services/remote/files/find.js` | Suche nach Namen unterhalb eines Ordners | da |
+| `src/services/remote/files/rights.js` | Rechte einer Datei oder eines Ordners ansehen und ändern | da |
 | `src/services/remote/files/tree.js` | Unfertige Kopien von GateControl entfernen | da |
 | `src/services/remote/files/tries.js` | Versuche mit dem sudo-Passwort begrenzen | da |
 | `src/services/remote/files/paths.js`, `folder.js` | Pfade und Namen prüfen, Ordner lesen, anlegen, umbenennen | da |
@@ -386,6 +387,23 @@ dafür kein Programm, GateControl liest die Ordner einen nach dem anderen, die n
   Versteckte Einträge sind nur dabei, wenn die Liste sie zeigt. Auch das steht dort. Der Papierkorb wird nie durchsucht.
 - **Treffer** stehen in der gewohnten Liste mit ihrem Ordner unter dem Namen. Jede Aktion geschieht dort, wo der Treffer liegt.
 - „Nur lesen“ genügt. Das Protokoll nennt den Ordner (`find`), nicht den Suchtext.
+
+## Rechte (`rights.js`)
+
+Ein Dialog zeigt, was Besitzer, Gruppe und alle anderen dürfen, dazu die Zahl für `chmod`. Geändert wird immer genau eine Datei oder ein Ordner,
+nie, was darin liegt.
+
+- **Links werden nie verfolgt.** Geändert wird mit `lsetstat@openssh.com` (OpenSSH ab 8.0), das einen Link ablehnt, auch einen, den jemand eben
+  erst hingelegt hat. Kennt der Server das nicht, wird nichts geändert (`unsupported`).
+- **Nur, was die Person gesehen hat:** Sind die Rechte inzwischen andere, gibt es `changed`, und der Dialog öffnet sich neu.
+- **Nur der Besitzer** darf ändern. Was root oder jemand anderem gehört, geht nur „Als Administrator“ (`denied`), der Dialog zeigt es zum Ansehen.
+- **setuid und setgid** stehen unter „Besondere Rechte“. Wer sie neu setzt, bekommt eine deutliche Warnung, und der Server verlangt die
+  Zustimmung (`special`). Sind sie schon da, bleiben sie, wenn man sie nicht wegnimmt.
+- **Systemordner** und `.ssh` verlangen wie beim Löschen den eingetippten Namen (`system`).
+- **Aussperren:** Dürfen andere im Heimordner, in `.ssh` oder in `authorized_keys` schreiben, lehnt der SSH-Server des Geräts den Schlüssel ab, und
+  auch GateControl kommt nicht mehr hinein. Dann fragt die Seite noch einmal (`login`). Als root zählt auch der Heimordner des Kontos.
+- **Laufwerke ohne Rechte** (FAT, zum Beispiel `/boot/firmware`) heißen `no_rights`. Verglichen wird nach dem Ändern, was wirklich gilt.
+- Protokoll: `chmod` mit `was` und `mode`. „Nur lesen“ zeigt die Rechte, ändert sie aber nicht.
 
 ## Gateways (`gatewaySsh/access.js`, `hostFiles.js`)
 

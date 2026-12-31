@@ -42,7 +42,7 @@ module.exports = (ctx) => {
         const menu = await p.getByRole('menuitem').allTextContents();
         const [d] = await Promise.all([p.waitForEvent('download'), p.getByRole('menuitem', { name: 'Als ZIP herunterladen' }).click()]);
         const one = await inside(d);
-        step('files zip: a folder from its menu', d.suggestedFilename() === 'bilder.zip' && one === 'bilder/|bilder/a.png|bilder/alt/|bilder/alt/b.png' && menu.join('|') === 'Öffnen|Als ZIP herunterladen|Kopieren nach …|Verschieben nach …|Umbenennen|Löschen', one + ' ' + menu.join('|'));
+        step('files zip: a folder from its menu', d.suggestedFilename() === 'bilder.zip' && one === 'bilder/|bilder/a.png|bilder/alt/|bilder/alt/b.png' && menu.join('|') === 'Öffnen|Als ZIP herunterladen|Kopieren nach …|Verschieben nach …|Umbenennen|Rechte ändern|Löschen', one + ' ' + menu.join('|'));
 
         fs.symlinkSync('/etc/passwd', at('bilder', 'link'));
         for (const n of ['bilder', 'index.html']) await row(p, n).locator('input').click();
@@ -73,7 +73,7 @@ module.exports = (ctx) => {
         await r.getByRole('menuitem', { name: 'Download as ZIP' }).click();
         await dlg(r).waitFor();
         const says = await dlg(r).textContent();
-        step('files zip: looking only offers it; too much is said before', ro.join('|') === 'Open|Download as ZIP' && /20 GB/.test(says), ro.join('|') + says);
+        step('files zip: looking only offers it; too much is said before', ro.join('|') === 'Open|Download as ZIP|View rights' && /20 GB/.test(says), ro.join('|') + says);
         step('files zip: no errors in the console', !errors.length, errors.join(' | '));
       } finally {
         await browser.close();

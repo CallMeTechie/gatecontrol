@@ -29,6 +29,7 @@ const { Job, numbered } = require('./copy');
 const text = require('./text');
 const zip = require('./zip');
 const { Search } = require('./find');
+const rights = require('./rights');
 const { SftpError } = require('./sftp');
 
 const PART_BYTES = 8 * 1024 * 1024;
@@ -52,7 +53,7 @@ const limits = { grace: 3000, stall: 5 * 60 * 1000, stallDown: 30 * 60 * 1000 };
 // its parts go as well
 const LEFT = new Set(['normal', 'idle', 'time_limit']);
 // refused before anything was changed: no line in the log
-const NOTHING_DONE = new Set(['invalid', 'system', 'exists', 'is_folder', 'no_trash', 'mounted', 'moved', 'in_trash', 'not_found', 'busy', 'offset', 'size', 'no_space', 'unsupported', 'stopped', 'stale', 'keeps_owner', 'into_itself', 'same_place', 'too_many', 'changed', 'not_file']);
+const NOTHING_DONE = new Set(['invalid', 'system', 'exists', 'is_folder', 'no_trash', 'mounted', 'moved', 'in_trash', 'not_found', 'busy', 'offset', 'size', 'no_space', 'unsupported', 'stopped', 'stale', 'keeps_owner', 'special', 'login', 'is_link', 'no_rights', 'into_itself', 'same_place', 'too_many', 'changed', 'not_file']);
 
 // what nobody sees: control characters, breaks, marks of the writing direction, joiners, fillers, tags …
 const UNSEEN = /[\p{Cc}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\ufff9-\ufffb]/gu;
@@ -419,6 +420,30 @@ class Workspace {
       ...(this.replaced && this.replaced(paths.join(at, Buffer.from(e.id, 'base64url')).toString('utf8')) ? { replaced: true } : {}),
       ...(e.link ? { link: { target: e.link.target == null ? null : show(Buffer.from(e.link.target)), type: e.link.type } } : {}),
     };
+  }
+
+  // ─── rights (rights.js) ───
+
+  async _me(s) { return { uid: await this.trash._uid(), root: this.trash.root }; }
+
+  /** → { type, mode, owner, group, mine } */
+  async rights(dir, id) {
+    const s = await this._sftp();
+    const r = await rights.read(s, paths.join(pathOfId(dir), paths.nameOfId(id)), await this._me(s));
+    return { type: r.type, mode: r.mode, owner: show(Buffer.from(r.owner || '')), group: show(Buffer.from(r.group || '')), mine: this.write && r.mine };
+  }
+
+  /** confirm: the name of a folder of the system; agreed: { special, login } (rights.js change) → { mode } */
+  async chmod(dir, id, mode, seen, { confirm = null, special = false, login = false } = {}) {
+    this._writing();
+    const s = await this._sftp();
+    const name = paths.nameOfId(id);
+    const p = paths.join(pathOfId(dir), name);
+    const text = (m) => (Number.isInteger(m) && m >= 0 && m <= 0o7777 ? m.toString(8).padStart(3, '0') : null);
+    const r = await this._change(s, 'chmod', { path: show(p), mode: text(mode), was: text(seen) }, async () => rights.change(s, p, {
+      mode, seen, ...await this._me(s), homes: [this.home, ...(this.area ? [this.area.home] : [])], also: this.system, agreed: { system: confirm === name.toString('utf8'), special, login },
+    }));
+    return { mode: r.mode };
   }
 
   // ─── searching (find.js) ───

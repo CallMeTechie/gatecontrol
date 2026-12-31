@@ -803,6 +803,60 @@
       }(0));
     }
 
+    // ─── rights ───
+    /** Who may do what with one file or folder: three lines to tick, as numbers below for those who know them. */
+    function showRights(e) {
+      var w = hereOf(e);
+      act(w, 'rights', { id: e.id }).then(function (r) { if (w.turn === S.turn) askRights(w, e, r); }, function (x) { tell(T('rights'), say(x.code, e.name, w)); });
+    }
+    function askRights(w, e, r) {
+      var dir = r.type === 'dir';
+      var mode = r.mode;
+      var off = !r.mine;
+      var code = el('code', { 'aria-live': 'polite' });
+      var warn = el('p', { class: 'rf-err rf-special', role: 'alert' });
+      var go = null;
+      function paint() {
+        code.textContent = T('rights_code', { mode: ('00' + mode.toString(8)).slice(mode > 511 ? -4 : -3) });
+        var adds = mode & ~r.mode & 3072;
+        warn.textContent = adds ? T(dir ? 'rights_special_dir' : 'rights_special', { owner: adds & 2048 ? r.owner : r.group }) : '';
+        if (go) { go.disabled = mode === r.mode; go.classList.toggle('is-danger', !!adds); go.classList.toggle('is-pri', !adds); }
+      }
+      function box(bit, label) {
+        var b = el('input', { type: 'checkbox', checked: !!(mode & bit), disabled: off, 'aria-label': label, on: { change: function () { mode = b.checked ? mode | bit : mode & ~bit; paint(); } } });
+        return b;
+      }
+      var cols = [T('rights_read'), T('rights_write'), T(dir ? 'rights_enter' : 'rights_run')];
+      var lines = [[T('rights_owner', { name: r.owner }), 6], [T('rights_group', { name: r.group }), 3], [T('rights_others'), 0]];
+      var table = el('div', { class: 'rf-rights', role: 'table', 'aria-label': T('rights') }, [el('div', { role: 'row' }, [el('span', { role: 'columnheader', text: '' })].concat(cols.map(function (c) { return el('span', { role: 'columnheader', text: c }); })))]
+        .concat(lines.map(function (l) {
+          return el('div', { role: 'row' }, [el('span', { role: 'rowheader', text: l[0] })].concat([4, 2, 1].map(function (b, i) { return el('label', { role: 'cell' }, [box(b << l[1], l[0] + ': ' + cols[i])]); })));
+        })));
+      // what is special stays away, unless it is there
+      var more = el('details', { class: 'rf-more', open: r.mode > 511 }, [el('summary', { text: T('rights_more') })].concat([
+        // without a meaning here: only shown when it is set
+        dir && !(r.mode & 2048) ? null : [2048, T('rights_setuid', { owner: r.owner })],
+        [1024, dir ? T('rights_setgid_dir', { group: r.group }) : T('rights_setgid', { group: r.group })],
+        !dir && !(r.mode & 512) ? null : [512, T('rights_sticky')],
+      ].map(function (x) { return x ? el('label', { class: 'rf-check' }, [box(x[0], x[1]), el('span', { text: x[1] })]) : null; })));
+      var body = [el('p', { text: T(dir ? 'rights_dir' : 'rights_file') }), table, code, off && !(r.mode > 511) ? null : more, warn,
+        off ? el('p', { text: !S.write ? T('read_only') : S.sudo && !S.root ? T('rights_not_mine_root', { owner: r.owner }) : T('rights_not_mine', { owner: r.owner }) }) : dir ? el('p', { text: T('rights_only_itself') }) : null];
+      var p = ask(off ? T('rights_look') + ': ' + e.name : T('rights_title', { name: e.name }), body, off ? [] : [{ text: T('rights_do'), cls: 'is-pri', get: function () { return true; }, bind: function (b) { go = b; } }]);
+      paint();
+      p.then(function (y) { if (y) setRights(w, e, r, mode, { special: !!(mode & ~r.mode & 3072) }); });
+    }
+    /** The server asks for what the person has to agree to: a folder of the system, or that nobody gets in any more. */
+    function setRights(w, e, r, mode, yes) {
+      return during(act(w, 'chmod', Object.assign({ id: e.id, mode: mode, seen: r.mode }, yes))).then(function () {
+        live.textContent = T('rights_done', { name: e.name });
+        return after(w);
+      }, function (x) {
+        if (x.code === 'system' && !yes.confirm) return typeName(e, T('rights_system', { name: e.name }), T('rights_do')).then(function (v) { return v ? setRights(w, e, r, mode, Object.assign({}, yes, { confirm: v })) : null; });
+        if (x.code === 'login' && !yes.login) return sure(T('rights_login_title'), [el('p', { class: 'rf-err', text: T('rights_login') })], T('rights_login_do')).then(function (y) { return y ? setRights(w, e, r, mode, Object.assign({}, yes, { login: true })) : null; });
+        return tell(T('rights'), say(x.code, e.name, w)).then(function () { return x.code === 'changed' ? showRights(e) : null; });
+      });
+    }
+
     // ─── searching ───
     /** Names below the folder that is shown. S.find: { w, text, name, items, input, id, run, r } */
     function startFind() {
@@ -1040,6 +1094,7 @@
         K.isFile(e) && !(S.picked[e.id] && chosen().length > 1) ? { icon: 'down', text: T('download'), run: function () { download(e); } } : null,
       ].concat(menuOfMany(S.picked[e.id] ? chosen() : [e]), [
         S.write ? { icon: 'edit', text: T('rename'), run: function () { rename(e); } } : null,
+        e.type === 'file' || e.type === 'dir' ? { icon: 'lock', text: T(S.write ? 'rights' : 'rights_look'), run: function () { showRights(e); } } : null,
         S.write ? { icon: 'trash', text: T('delete'), danger: true, run: function () { remove(S.picked[e.id] ? chosen() : [e]); } } : null,
       ]).filter(Boolean);
     }

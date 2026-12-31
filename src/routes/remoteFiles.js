@@ -22,7 +22,7 @@ const { SftpError } = require('../services/remote/files/sftp');
 const { show } = require('../services/remote/files/workspace');
 
 const STATUS = new Map(Object.entries({
-  invalid: 400, source: 400, too_large: 413, offset: 409, exists: 409, is_folder: 409, busy: 429, not_found: 404, not_file: 409, no_text: 409, zip_slow: 409, zip_large: 413, stale: 409, keeps_owner: 409, stopped: 409, into_itself: 409, same_place: 409, too_many: 409, changed: 409, denied: 403, read_only: 403, system: 409,
+  invalid: 400, source: 400, too_large: 413, offset: 409, exists: 409, is_folder: 409, busy: 429, not_found: 404, not_file: 409, is_link: 409, special: 409, login: 409, no_rights: 409, partly: 409, no_text: 409, zip_slow: 409, zip_large: 413, stale: 409, keeps_owner: 409, stopped: 409, into_itself: 409, same_place: 409, too_many: 409, changed: 409, denied: 403, read_only: 403, system: 409,
   in_trash: 409, mounted: 409, moved: 409, idle: 409, no_trash: 409, no_space: 507, size: 409, unsupported: 409, failure: 409, no_sftp: 409, exec_refused: 409, ended: 410, timeout: 504, closed: 502, protocol: 502, short: 502,
   // „Als Administrator“ (open.js, tries.js)
   sudo_off: 403, password_needed: 409, password_wrong: 403, account_locked: 403, sudo_wait: 429, second_factor: 409, no_sudo: 403, sudo_limited: 403, sudo_tty: 409, sudo_missing: 409, sudo_failed: 502, root_over: 409,
@@ -45,6 +45,8 @@ const OPS = new Map(Object.entries({
   find: (w, b) => w.find(b.dir, b.text, b.hidden === true),
   find_go: (w, b) => w.findGo(b.search),
   find_stop: (w, b) => w.findStop(b.search),
+  rights: (w, b) => w.rights(b.dir, b.id),
+  chmod: (w, b) => w.chmod(b.dir, b.id, b.mode, b.seen, { confirm: typeof b.confirm === 'string' ? b.confirm : null, special: b.special === true, login: b.login === true }),
   mkdir: (w, b) => w.mkdir(b.dir, b.name),
   folders: (w, b) => w.folders(b.dir, b.names, b.owner),
   rename: (w, b) => w.rename(b.dir, b.id, b.name, typeof b.confirm === 'string' ? b.confirm : null),
