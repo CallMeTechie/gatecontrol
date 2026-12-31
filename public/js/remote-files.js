@@ -327,7 +327,10 @@
       clear(tools).appendChild(hint);
       act(w, 'zip', { ids: list.map(function (e) { return e.id; }), lang: o.lang }).then(function (r) {
         fetchAway(w, r.download, r.name);
-        if (r.left) tell(r.name, N('zip_left', r.left));
+        var says = r.left ? [el('p', { text: N('zip_left', r.left) })] : [];
+        // among several nobody would notice that one of them leads elsewhere
+        if (r.links && list.length > 1) says.push(el('p', { text: N('zip_links', r.links.length) }), el('ul', { class: 'rf-names' }, r.links.slice(0, 5).map(function (x) { return el('li', null, [el('span', { text: x.name + ' → ' + x.to })]); }).concat(r.links.length > 5 ? [el('li', { text: N('and_more', r.links.length - 5) })] : [])));
+        if (says.length) ask(r.name, says, []);
       }).catch(function (x) { tell(T('download_failed'), say(x.code, name, w)); }).then(function () { if (hint.isConnected) drawTools(); });
     }
     /** What the server has ready under `key`. */
@@ -397,7 +400,7 @@
      * through ends it: `error` its code, and what the ones before did is not lost.
      */
     function inPieces(w, op, a, ids) {
-      var out = { done: [], failed: [], all: ids.length, error: null };
+      var out = { done: [], failed: [], kept: [], all: ids.length, error: null };
       function next(left) {
         if (!left.length) return out;
         if (left.length < out.all && w.turn === S.turn && w.dir === S.dir) { clear(tools); tools.appendChild(el('span', { class: 'rf-note', role: 'status', text: T('working', { n: (out.all - left.length).toLocaleString(o.lang), all: out.all.toLocaleString(o.lang) }) })); }
@@ -405,6 +408,7 @@
         return act(w, op, Object.assign({}, a, { ids: some })).then(function (r) {
           out.done = out.done.concat(r.done);
           out.failed = out.failed.concat(r.failed);
+          out.kept = out.kept.concat(r.kept || []);
           if (r.error) { lost(r.error, w); throw fault(r.error); }
           // rest: the server did not begin with these any more
           return next((r.rest || []).concat(left.slice(some.length)));
@@ -426,9 +430,12 @@
         var noBin = !asks ? [] : r.failed.filter(function (f) { return f.code === 'no_trash'; }).map(of);
         var rest = r.failed.filter(function (f) { return f.code !== 'system' && (!asks || f.code !== 'no_trash'); });
         return after(w).then(function () {
-          if (r.done.length) live.textContent = N(forever ? 'deleted' : 'put_away', r.done.length);
+          if (r.done.length) live.textContent = N(forever && !r.kept.length ? 'deleted' : 'put_away', r.done.length);
           if (r.error) return tell(T('del_failed'), partly(r, w));
           return rest.length ? tell(T('del_failed'), rest.slice(0, 5).map(function (f) { return say(f.code, of(f).name, w); }).join('\n')) : null;
+        }).then(function () {
+          // others may write there: it is only in the bin, to be looked at first
+          return r.kept.length ? tell(N('put_away', r.kept.length), N('del_kept', r.kept.length)) : null;
         }).then(function () {
           if (r.error || w.turn !== S.turn) noBin = system = [];
           return noBin.length ? noBinAsk(w, noBin, confirm) : null;

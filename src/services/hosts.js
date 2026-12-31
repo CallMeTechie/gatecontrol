@@ -87,9 +87,10 @@ function computeOverride(db, zone, members) {
   if (!zt) {
     const first = members[0];
     zt = routeTarget(first);
-    db.prepare(`UPDATE domains SET gateway_kind = ?, gateway_peer_id = ?, gateway_pool_id = ?,
-      default_external_enabled = ? WHERE id = ? AND gateway_kind IS NULL`)
-      .run(zt.kind, zt.peer_id, zt.pool_id, first.external_enabled ? 1 : 0, zone.id);
+    // Only where it leads. That this one is open to the internet is no wish for all later ones: they would be open without
+    // anybody having said so. The preset is set by a person (PUT /domains/:id/defaults).
+    db.prepare('UPDATE domains SET gateway_kind = ?, gateway_peer_id = ?, gateway_pool_id = ? WHERE id = ? AND gateway_kind IS NULL')
+      .run(zt.kind, zt.peer_id, zt.pool_id, zone.id);
   }
   return members.some((m) => !sameTarget(routeTarget(m), zt)) ? 1 : 0;
 }

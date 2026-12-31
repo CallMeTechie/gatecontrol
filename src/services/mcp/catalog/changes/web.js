@@ -44,7 +44,7 @@ function routeState(id) {
   return {
     domain: r.domain || null, port: http ? null : r.l4_listen_port, enabled: flag(r.enabled), managed: r.managed_by || null,
     access: guard.accessOf(r), external: flag(r.external_enabled), login: (guard.authOf(r, login) || { kind: null }).kind, targets, group: pool ? { name: pool.name, gateways: members.map((m) => m.peer_id).sort((a, b) => a - b) } : null, mirrors, devices: allowed ? allowed.length : null, names: aliases,
-    sum: place.sum({ route: place.strip('routes', r), rest: Object.fromEntries(place.ofRoutes().map((t) => [t, place.rows(t, 'route_id', id)])), rules: place.rows('access_rules', 'target_id', id).filter((x) => x.target_type === 'route'), devices: devices.map(deviceRow), pool: place.strip('gateway_pools', pool), members, allowed, names: aliases }),
+    sum: place.sum({ route: place.strip('routes', r), rest: place.onRoute(id), rules: place.rows('access_rules', 'target_id', id).filter((x) => x.target_type === 'route'), devices: devices.map(deviceRow), pool: place.strip('gateway_pools', pool), members, allowed, names: aliases }),
   };
 }
 /** Can somebody without the VPN reach it? A list of devices does not count: whether it holds is not judged here. */
@@ -200,6 +200,9 @@ module.exports = {
     plan(p, now) {
       if (now.managed) throw new McpError('managed', { by: 'CON10ER' });
       if (now.enabled === p.on) throw new McpError('no_change');
+      // the person confirms, and takes back, over the very address that would be gone
+      const ways = require('../../../assistant/plans/actions/routes');
+      if (!p.on && ways.carriesUs(ways.row(p.id), {})) throw new McpError('own_way');
       const next = { ...now, enabled: p.on };
       const open = isPublic(next);
       return {

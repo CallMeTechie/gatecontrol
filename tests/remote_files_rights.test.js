@@ -160,14 +160,15 @@ describe('rights', { skip: real.skip }, () => {
 
   it('the file or its folder is exchanged at any request: only what was shown is changed', async () => {
     const { change: set } = require('../src/services/remote/files/rights');
-    for (const what of ['d', 'd/x', 'd/o']) {
+    // twin: the same in everything that can be seen
+    for (const [what, twin] of ['d', 'd/x', 'd/o'].flatMap((x) => [[x, false], [x, true]])) {
       for (const back of [0, 1, 2, 3]) {
         let k = 1;
         for (; k < 100; k++) {
           for (const f of ['d', 'e', 'zu']) fs.rmSync(p(f), { recursive: true, force: true });
           for (const d of ['d', 'd/o', 'zu', 'zu/o']) fs.mkdirSync(p(d));
-          for (const [f, m] of [['d/x', 0o640], ['zu/x', 0o600]]) { fs.writeFileSync(p(f), f); fs.chmodSync(p(f), m); }
-          fs.chmodSync(p('zu/o'), 0o700);
+          for (const [f, m] of [['d/x', 0o640], ['zu/x', twin ? 0o640 : 0o600]]) { fs.writeFileSync(p(f), 'gleich'); fs.chmodSync(p(f), m); fs.utimesSync(p(f), 1e9, 1e9); }
+          if (!twin) fs.chmodSync(p('zu/o'), 0o700); else for (const d of ['d/o', 'zu/o']) fs.utimesSync(p(d), 1e9, 1e9);
           const s = await w._sftp();
           const { _ask } = s;
           const to = what === 'd' ? 'zu' : what.replace('d', 'zu');
@@ -179,12 +180,39 @@ describe('rights', { skip: real.skip }, () => {
           // as root: nothing else stands in the way
           try { await set(s, Buffer.from(p('d', name)), { mode: 0o777, seen: name === 'o' ? 0o755 : 0o640, uid: 0, root: true, homes: [] }); } catch (e) { if (!(e instanceof SftpError)) throw e; code = e.code; }
           s._ask = _ask;
-          assert.deepEqual([mode('zu/x'), mode('zu/o')], ['600', '700'], `${what}, request ${k}, back after ${back}: ${code}`);
+          assert.deepEqual([mode('zu/x'), mode('zu/o')], twin ? ['640', '755'] : ['600', '700'], `${what}, request ${k}, back after ${back}: ${code}`);
           if (n < k) { assert.equal(code, 'ok'); break; }
         }
         assert.ok(k > 8 && k < 100);
       }
     }
+  });
+
+  it('a file its owner may not read, by the path: exchanged at any request nothing else is changed, or the log says so', async () => {
+    const s = await w._sftp();
+    const { openFile } = s;
+    w._me = async () => ({ uid: process.getuid(), root: false });
+    for (const back of [0, 1, 2, 3]) {
+      let k = 1;
+      for (; k < 100; k++) {
+        for (const f of ['d', 'e', 'zu']) fs.rmSync(p(f), { recursive: true, force: true });
+        for (const d of ['d', 'zu']) { fs.mkdirSync(p(d)); fs.writeFileSync(p(d, 'x'), d); fs.chmodSync(p(d, 'x'), 0o200); }
+        s.openFile = async (q, ...a) => { if (String(q) === p('d/x')) throw new SftpError('denied'); return openFile.call(s, q, ...a); };
+        log.length = 0;
+        const { _ask } = s;
+        let n = 0;
+        let last = Promise.resolve();
+        s._ask = (...a) => { const r = last.then(() => { if (a[0] !== 5) { n++; if (n === k) { fs.renameSync(p('d'), p('e')); fs.symlinkSync(p('zu'), p('d')); } if (back && n === k + back && fs.existsSync(p('e'))) { fs.rmSync(p('d')); fs.renameSync(p('e'), p('d')); } } return _ask.apply(s, a); }); last = r.catch(() => {}); return r; };
+        let code = 'ok';
+        try { await w.chmod(id(p('d')), id('x'), 0o600, 0o200); } catch (e) { if (!(e instanceof SftpError)) throw e; code = e.code; }
+        s._ask = _ask;
+        const what = `request ${k}, back after ${back}: ${code} ${JSON.stringify(log)}`;
+        if (mode('zu/x') !== '200') assert.ok(log.some(([a, d]) => a === 'chmod' && d.astray), what);
+        if (n < k) { assert.deepEqual([code, mode('d/x')], ['ok', '600'], what); break; }
+      }
+      assert.ok(k > 5 && k < 100);
+    }
+    s.openFile = openFile;
   });
 
   it('a drive that knows no rights is said to be one', async () => {

@@ -96,6 +96,39 @@ function checkTcp(targetIp, targetPort) {
   });
 }
 
+/** What a gateway itself found at a route with its last sign of life: true | false | null (it says nothing about it). */
+function reportedBy(peerId, routeId) {
+  const row = getDb().prepare('SELECT alive, last_health FROM gateway_meta WHERE peer_id = ?').get(peerId);
+  if (!row || row.alive !== 1) return null;
+  let list = null;
+  try { list = JSON.parse(row.last_health || 'null').route_reachability; } catch { list = null; }
+  const it = Array.isArray(list) ? list.find((x) => x && Number(x.route_id) === routeId) : null;
+  return it && typeof it.reachable === 'boolean' ? it.reachable : null;
+}
+
+/**
+ * Behind a gateway only the gateway can look: target_ip of such a route is a placeholder (127.0.0.1), and what answers there is
+ * this server itself. → { up, responseTime } or null: nobody could look. That is no outage of the service; a gateway that is
+ * gone has its own message.
+ */
+async function checkBehindGateway(route) {
+  // a TCP connection says nothing about UDP
+  if (route.route_type === 'l4' && route.l4_protocol === 'udp') return null;
+  const port = route.target_lan_port || route.target_port;
+  if (!route.target_lan_host || !port) return null;
+  const peers = require('./gatewayWake').wakeCandidates({ peerId: route.target_peer_id, poolId: route.target_pool_id });
+  for (const peerId of peers) {
+    const start = Date.now();
+    let r = null;
+    try { r = await require('./gateways').probeGatewayTarget(peerId, route.target_lan_host, port); } catch { r = null; }
+    // rejected: outside of the networks it looks into, the gateway's own services among them. Not looked is not down
+    if (r && r.probed_target && !r.rejected) return { up: !!r.probe_result, responseTime: Number.isFinite(r.probe_latency_ms) ? r.probe_latency_ms : Date.now() - start };
+    const said = reportedBy(peerId, route.id);
+    if (said !== null) return { up: said };
+  }
+  return null;
+}
+
 /**
  * Check a single route and update its status
  */
@@ -104,21 +137,27 @@ async function checkRoute(route) {
   let result;
 
   // Determine target IP (peer WG IP or direct target_ip)
-  let targetIp = route.target_ip;
-  if (route.peer_id) {
+  const behindGateway = route.target_kind === 'gateway';
+  let targetIp = behindGateway ? route.target_lan_host : route.target_ip;
+  const targetPort = behindGateway ? route.target_lan_port || route.target_port : route.target_port;
+  if (!behindGateway && route.peer_id) {
     const peer = db.prepare('SELECT allowed_ips FROM peers WHERE id = ?').get(route.peer_id);
     if (peer) targetIp = peer.allowed_ips.split('/')[0];
   }
 
-  if (!targetIp || !route.target_port) {
+  if (!targetIp || !targetPort) {
     return null;
   }
 
-  if (route.route_type === 'l4') {
-    result = await checkTcp(targetIp, route.target_port);
+  if (behindGateway) {
+    result = await checkBehindGateway(route);
+    if (!result) return null;
+  } else if (route.route_type === 'l4') {
+    result = await checkTcp(targetIp, targetPort);
   } else {
-    result = await checkHttp(targetIp, route.target_port, !!route.backend_https);
+    result = await checkHttp(targetIp, targetPort, !!route.backend_https);
   }
+  const took = result.responseTime == null ? '' : ` (${result.responseTime}ms)`;
 
   const newStatus = result.up ? 'up' : 'down';
   const oldStatus = route.monitoring_status;
@@ -129,7 +168,7 @@ async function checkRoute(route) {
   const updateFields = {
     monitoring_status: newStatus,
     monitoring_last_check: now,
-    monitoring_response_time: result.responseTime,
+    monitoring_response_time: result.responseTime ?? null,
   };
   if (statusChanged) {
     updateFields.monitoring_last_change = now;
@@ -155,8 +194,8 @@ async function checkRoute(route) {
     const severity = newStatus === 'down' ? 'error' : 'success';
     const eventType = newStatus === 'down' ? 'route_down' : 'route_up';
     const message = newStatus === 'down'
-      ? `Route "${route.domain}" is DOWN (${result.responseTime}ms)`
-      : `Route "${route.domain}" recovered (${result.responseTime}ms)`;
+      ? `Route "${route.domain}" is DOWN${took}`
+      : `Route "${route.domain}" recovered${took}`;
 
     // activity.log fires the webhooks (and only those subscribed to this
     // type); a second webhook.notify here delivered every change twice.
@@ -174,7 +213,7 @@ async function checkRoute(route) {
     const alertEmail = notifications.wantsEmail(eventType) ? notifications.recipient() : '';
     // Rule with e-mail fallback (notification center): sent later, only when
     // no app confirmed the push in time.
-    const monitoring = { domain: route.domain, status: newStatus, responseTime: result.responseTime, target: `${targetIp}:${route.target_port}` };
+    const monitoring = { domain: route.domain, status: newStatus, responseTime: result.responseTime, target: `${targetIp}:${targetPort}` };
     if (alertEmail && require('./notify').claimMail(eventType, { subject: `[GateControl] ${message}`, text: message, monitoring })) {
       // deferred
     } else if (alertEmail) {
@@ -185,7 +224,7 @@ async function checkRoute(route) {
           domain: route.domain,
           status: newStatus,
           responseTime: result.responseTime,
-          target: `${targetIp}:${route.target_port}`,
+          target: `${targetIp}:${targetPort}`,
         });
       } catch (err) {
         logger.warn({ err: err.message, domain: route.domain }, 'Failed to send monitoring email alert');
@@ -195,7 +234,8 @@ async function checkRoute(route) {
     logger.info({ routeId: route.id, domain: route.domain, status: newStatus, responseTime: result.responseTime }, 'Route status changed');
 
     // Auto-WoL: gateway routes with wol_enabled trigger a magic packet on down
-    if (oldStatus === 'up' && newStatus === 'down') {
+    // „nur bei Bedarf“: it is off on purpose, nobody wakes it for being off
+    if (oldStatus === 'up' && newStatus === 'down' && !route.on_demand) {
       try { handleRouteDownDetected(route.id); } catch (err) {
         logger.warn({ err: err.message, routeId: route.id }, 'handleRouteDownDetected failed');
       }

@@ -1,5 +1,5 @@
 {
   "about": "What Claude Code does without a question when an area is set to „Allein“, and how the page describes the area. tests/mcp_web.test.js fails when a function is added or does more than before.",
-  "devices": { "functions": ["peers.rename@1"], "de": "Namen und Notizen ändern", "en": "Changing names and notes" },
+  "devices": { "functions": ["gateways.check@1", "gateways.locate@1", "gateways.self_test@1", "peers.rename@1", "peers.tag@1"], "de": "Namen, Notizen, Tags und Standort ändern, Gateways prüfen", "en": "Changing names, notes, tags and location, checking gateways" },
   "vpn_own": { "functions": ["routes.close@1", "routes.create@1"], "de": "Für diesen Rechner anlegen und schließen", "en": "Making and closing them for this computer" }
 }
