@@ -126,7 +126,11 @@ async function control(b) {
     require('../../src/services/wireguard').getStatus = async () => ({ peers: [{ publicKey: 'k-werkstatt', isOnline: true }] });
     claude = { id, ip: '10.8.0.41', token: require('../../src/services/tokens').create({ name: 'agent', scopes: ['client'], peerId: id }).rawToken };
   }
-  if (b.claude && b.claude.agent) require('../../src/services/mcp/agents').note(db().prepare("SELECT id FROM peers WHERE name = 'debian-werkstatt'").get().id, 'linux', 'mcp');
+  if (b.claude && b.claude.agent) { // updated: the version that can do it
+    const id = db().prepare("SELECT id FROM peers WHERE name = 'debian-werkstatt'").get().id;
+    db().prepare("UPDATE peers SET client_version = '1.4.0' WHERE id = ?").run(id);
+    require('../../src/services/mcp/agents').note(id, 'linux', 'mcp');
+  }
   if (b.claude && b.claude.age) db().prepare("UPDATE admin_passkeys SET created_at = datetime('now', ?)").run(`-${b.claude.age} days`);
   if (b.claude && b.claude.reads) {
     const add = db().prepare('INSERT OR REPLACE INTO mcp_reads (access_id, hour, function, n, first_at) SELECT id, ?, ?, ?, ? FROM mcp_accesses ORDER BY id LIMIT 1');
