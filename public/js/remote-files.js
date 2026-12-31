@@ -226,7 +226,7 @@
       return act(w, 'list').then(function (r) {
         if (n !== S.load) return;
         var same = S.dir === r.dir;
-        S.dir = r.dir; S.crumbs = r.crumbs; S.entries = r.entries; S.free = r.free; S.more = r.more; S.owner = r.owner; S.ask = r.ask; S.fault = null;
+        S.dir = r.dir; S.crumbs = r.crumbs; S.entries = r.entries; S.free = r.free; S.more = r.more; S.owner = r.owner; S.ask = r.ask; S.way = r.way ? { way: r.way, as: r.as } : null; S.fault = null;
         if (!same) { S.picked = {}; S.last = null; }
         draw();
         if (!same) { live.textContent = T('opened', { name: r.crumbs[r.crumbs.length - 1].name }); main.scrollTop = 0; }
@@ -1081,6 +1081,8 @@
       main.scrollTop = top;
       if (S.more) foot.appendChild(el('span', { text: T('too_many', { n: S.entries.length.toLocaleString(o.lang) }) }));
       else foot.appendChild(who() || el('span', { text: N('entries', list.length) }));
+      var by = whoChanges();
+      if (by) foot.appendChild(by);
       if (S.free != null) foot.appendChild(el('span', { text: T('free', { size: K.size(S.free, o.lang) }) }));
     }
     function drawTools() {
@@ -1113,6 +1115,12 @@
       if (!S.account) return null;
       var t = T(S.root ? 'signed_root' : 'signed_in').split('{{account}}');
       return el('span', null, [t[0], el('b', { text: S.account }), t[1], S.root ? el('b', { class: 'is-root', text: 'root' }) : null]);
+    }
+    /** As root: who changes something in this folder, when it is not simply root */
+    function whoChanges() {
+      var w = S.way && S.way.way;
+      var text = w === 'move' ? T('way_move') : w === 'account' ? T('way_account', { name: S.way.as }) : w === 'lost' ? T('way_lost', { name: S.way.as }) : '';
+      return text && !S.fault && !S.bin ? el('span', { class: 'rf-way' + (w === 'lost' ? ' is-lost' : ''), text: text }) : null;
     }
     function drawFault() {
       var c = S.fault.code;

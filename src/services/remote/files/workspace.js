@@ -23,6 +23,7 @@ const folder = require('./folder');
 const { openPlain, openRoot } = require('./open');
 const tries = require('./tries');
 const owners = require('./owners');
+const { wayFor } = require('./way');
 const { Trash } = require('./trash');
 const { Upload, download } = require('./transfer');
 const { Job, numbered } = require('./copy');
@@ -58,6 +59,7 @@ const limits = { mend: [300, 1000, 3000, 10000, 30000, 60000, 60000, 60000], gra
 // its parts go as well
 const LEFT = new Set(['normal', 'idle', 'time_limit']);
 // refused before anything was changed: no line in the log
+const KNOWN_MS = 30 * 1000; // /etc/passwd and the like, read as root (_wayFor)
 const NOTHING_DONE = new Set(['invalid', 'system', 'exists', 'is_folder', 'no_trash', 'mounted', 'moved', 'in_trash', 'not_found', 'busy', 'offset', 'size', 'no_space', 'unsupported', 'stopped', 'stale', 'keeps_owner', 'special', 'login', 'is_link', 'no_rights', 'into_itself', 'same_place', 'too_many', 'changed', 'no_place', 'not_file']);
 
 // what nobody sees: control characters, breaks, marks of the writing direction, joiners, fillers, tags …
@@ -459,7 +461,7 @@ class Workspace {
       at = up && up.dir;
     }
     return {
-      dir: paths.idOf(r.path), crumbs, more: r.more, ...await this._owners(s, r.path),
+      dir: paths.idOf(r.path), crumbs, more: r.more, ...await this._owners(s, r.path), ...await this._wayIn(s, r.path),
       free: r.space ? r.space.free : null, total: r.space ? r.space.total : null, readOnly: !!(r.space && r.space.readOnly),
       entries: r.entries.map((e) => this._entry(r.path, e)),
     };
@@ -532,6 +534,25 @@ class Workspace {
 
   // only the RootArea has something to say here
   async _owners() { return {}; }
+  /** As root: who changes something in the folder, for the page to say → { way, as? } (way.js); an account always does it itself. */
+  async _wayIn(s, path) {
+    if (!this.trash.root) return {};
+    const { way, who } = await this._wayFor(s, path);
+    return { way, ...(way === 'account' || way === 'lost' ? { as: show(Buffer.from(who.name)) } : {}) };
+  }
+  /** Channels with the rights of an account (account.js Accounts): `accounts`, once there are any. */
+  _wayFor(s, path) {
+    const a = this.accounts;
+    return wayFor(path, {
+      root: s, isPrivate: (d) => this.trash.isPrivate(d), can: (uid) => !!a && a.can(uid), lost: (uid) => !!a && a.lost(uid),
+      known: () => {
+        // for a moment: every folder asks, and they hardly ever change
+        if (!this.known || this.known.of !== s || performance.now() - this.known.at > KNOWN_MS) this.known = { of: s, at: performance.now(), list: owners.known(s) };
+        this.known.list.catch(() => { this.known = null; });
+        return this.known.list;
+      },
+    });
+  }
   _ownerOf() { return {}; }
   /** The owner of something new → { uid, gid } | null (whoever makes it) */
   async _newOwner() { return null; }

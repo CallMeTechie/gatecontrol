@@ -847,6 +847,10 @@ router.get('/api/v1/client/push', requireAuth, pushStreamLimiter, require('../se
 // machine binding are checked by the handlers.
 router.use('/api/v1/client/plugins', requireAuth, require('../services/household').adoptOnRequest, require('../services/householdSignin').sessionOnRequest, require('./api/client/plugins'));
 
+// ─── Files of SSH devices in the apps (docs/feature-ssh-files.md „In den Apps“) — token-authed ──
+// Before the apiLimiter as well: a folder of small files is three requests each. Its own limiter per token.
+router.use('/api/v1/client/remote/files', requireAuth, require('../middleware/rateLimit').remoteFilesAppLimiter, require('../services/household').adoptOnRequest, require('./api/client/remoteFiles'));
+
 // ─── Portal API (source-IP identity + portal/web session) ───────
 const portalIdentity = require('../middleware/portalIdentity');
 const portalOwner = require('../middleware/portalOwner');

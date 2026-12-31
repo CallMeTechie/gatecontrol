@@ -169,6 +169,7 @@ function convert(tokenId, { reason = 'start', actorId = null, ip = null, pin = f
     if (t.peer_id != null) db().prepare("UPDATE peers SET user_id = ?, updated_at = datetime('now') WHERE id = ?").run(hh, t.peer_id);
     db().prepare('DELETE FROM device_users WHERE token_id = ?').run(t.id);
   })();
+  require('./remote/revoke').token(t.id, 'token_changed'); // what the one before had open remotely
   forgetDeliveries(t.id);
   try { deviceHooks().announce({ removed: before, added: deviceHooks().entriesFor({ tokenIds: [t.id] }, 'owner_changed') }); } catch { /* best-effort */ }
   const who = nameOf(formerOwner);
@@ -213,6 +214,7 @@ function makePersonal(tokenId, { userId = null, actorId = null, ip = null } = {}
       .run(owner.id, JSON.stringify(scopes), t.id);
     if (t.peer_id != null) db().prepare("UPDATE peers SET user_id = ?, updated_at = datetime('now') WHERE id = ?").run(owner.id, t.peer_id);
   })();
+  require('./remote/revoke').token(t.id, 'token_changed'); // what the one before had open remotely
   forgetDeliveries(t.id);
   try { deviceHooks().announce({ removed: before, added: deviceHooks().entriesFor({ tokenIds: [t.id] }, 'owner_changed') }); } catch { /* best-effort */ }
   activity.log('token_updated', `Household device "${t.name}" is now a personal device of "${owner.display_name || owner.username}"`, {
