@@ -69,7 +69,7 @@ class Staged {
       if (e.stays) this.strayed = true; // its part is gone, but not to its place
       const r = await this.giveBack(s, this.trash).catch(() => null); // else when it is given up
       // what lies there now is only the old one again: the error is the one of the move
-      if ((r && r.back) || e.code === 'moved' || e.code === 'changed') throw e;
+      if ((r && r.back) || e.stays || e.code === 'moved' || e.code === 'changed') throw e;
       throw new SftpError(await s.lstat(this.target).then(() => true, () => false) ? 'exists' : e.code);
     }
     this.done = true;

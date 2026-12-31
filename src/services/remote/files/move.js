@@ -48,7 +48,8 @@ async function move(sftp, from, to, { closed = async () => false } = {}) {
   const dirs = [parent(from), parent(to)];
   // the last look before: as late as possible
   const [was] = await Promise.all([sftp.lstat(from), free(sftp, to), here(sftp, dirs)]);
-  const [sources, targets] = await watched(sftp, dirs, () => sftp.rename(from, to));
+  const one = dirs[0].equals(dirs[1]); // looked at once: both are where that one was
+  const [sources, targets = sources] = await watched(sftp, one ? [dirs[0]] : dirs, () => sftp.rename(from, to));
   const name = (p) => paths.split(p).name;
   const look = (dir, p) => sftp.lstat(paths.join(dir, name(p))).catch((e) => { if (e.code === 'not_found') return null; throw e; });
   // where did it go? In doubt it is looked for
@@ -62,7 +63,8 @@ async function move(sftp, from, to, { closed = async () => false } = {}) {
   const source = sources.length === 1 ? sources[0] : sources.find((d) => d.equals(dirs[0]) === right) || null;
   const same = source && there && source.equals(dirs[0]) && there.equals(dirs[1]);
   if (same && right) return;
-  if (same && !got) throw new SftpError('not_found'); // the device said yes and did nothing
+  // the device said yes and it is not there: it did nothing, or the folder was another one for that very moment
+  if (same && !got) throw Object.assign(new SftpError('not_found'), { stays: true });
   const err = Object.assign(new SftpError(same ? 'changed' : 'moved'), { stays: true });
   if (source && there && got && await closed(source) && await closed(there)) {
     try { await free(sftp, paths.join(source, name(from))); await sftp.rename(paths.join(there, name(to)), paths.join(source, name(from))); err.stays = false; } catch (e) { if (sftp.closed) throw e; }
@@ -75,10 +77,13 @@ async function make(sftp, p, mode, { closed = async () => false } = {}) {
   const dirs = [parent(p)];
   await Promise.all([free(sftp, p), here(sftp, dirs)]);
   const [places] = await watched(sftp, dirs, () => sftp.mkdir(p, mode));
-  if (places.length === 1 && places[0].equals(dirs[0])) return;
-  // an empty one of that name, where it can have landed
-  for (const d of places) if (!d.equals(dirs[0]) && await closed(d)) await sftp.rmdir(paths.join(d, paths.split(p).name)).catch(() => {});
-  throw new SftpError('moved');
+  if (places.length === 1 && places[0].equals(dirs[0])) {
+    await sftp.lstat(p).catch((e) => { throw Object.assign(e, { stays: true }); });
+    return;
+  }
+  // only when it is certain that it landed there: else an empty one that was there before would go
+  const gone = places.length === 1 && await closed(places[0]) && await sftp.rmdir(paths.join(places[0], paths.split(p).name)).then(() => true, () => false);
+  throw Object.assign(new SftpError('moved'), { stays: !gone });
 }
 
 async function free(sftp, p) {
