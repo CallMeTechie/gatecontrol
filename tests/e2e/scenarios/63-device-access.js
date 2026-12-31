@@ -115,6 +115,15 @@ module.exports = (ctx) => {
       await yes(page);
       step('… and it is on with new keys', await until(page, (x) => { const e = document.querySelector(x); return !!e && e.getAttribute('aria-checked') === 'true'; }, again) && await soon(() => on(S.phone)) && key() !== was);
 
+      // ── A backup: what was locked since gets in again. Only asked, not put in ──
+      await page.goto(BASE + '/settings/gefahr');
+      await page.setInputFiles('#st-rs-file', { name: 'backup.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ version: 5, created_at: '2026-01-01T00:00:00.000Z', data: { peers: [], routes: [], settings: [], webhooks: [] } })) });
+      await until(page, () => !document.getElementById('st-rs-go').hidden);
+      await page.click('#st-rs-go');
+      step('putting in a backup says that devices locked since get in again', /(locked or deleted since|gesperrte oder gelöschte Geräte)/.test(await asks(page)));
+      await shot(page, 'device-access-backup');
+      await page.keyboard.press('Escape');
+
       // ── Person deleted ──
       withDb((db) => db.prepare('UPDATE peers SET enabled = 1 WHERE id = ?').run(S.nas));
       await page.goto(`${BASE}/users/${S.person}`);
