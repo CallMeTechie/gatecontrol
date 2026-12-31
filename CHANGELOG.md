@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.385.1] — 2026-12-31
+
+### Fixes
+- eine leere Zugriffsliste lässt niemanden hinein (#756)
+
+---
+
 ## [1.385.0] — 2026-12-31
 
 ### Features
