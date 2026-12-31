@@ -221,6 +221,7 @@ describe('traps of others: copying, uploads, looking', { skip: real.skip }, () =
     make({ q: { x: 'neu' }, z: { q: { wichtig: 'alt' } } });
     const s = w.sftp;
     const { rename } = s;
+    s.extensions.delete('hardlink@openssh.com'); // a device without it: there is a gap
     s.rename = async (a, b) => { if (String(a).endsWith('.part')) { w.client.end(); await wait(50); } return rename.call(s, a, b); };
     const { job } = await act({ op: 'paste', dir: id(home), ids: [id('q')], to: id(p('z')), taken: 'replace' });
     let r;
@@ -238,6 +239,7 @@ describe('traps of others: copying, uploads, looking', { skip: real.skip }, () =
     make({ q: Object.fromEntries(Array.from({ length: 300 }, (_, i) => [`x${i}`, 'n'])), z: { q: { wichtig: 'alt' } } });
     const s = w.sftp;
     const { rename } = s;
+    s.extensions.delete('hardlink@openssh.com'); // a device without it: there is a gap
     s.rename = async (a, b) => { if (String(a).endsWith('.part')) { w.client.end(); await wait(50); } return rename.call(s, a, b); };
     const { job } = await act({ op: 'paste', dir: id(home), ids: [id('q')], to: id(p('z')), taken: 'replace' });
     while ((await act({ op: 'paste_go', job })).state !== 'done');

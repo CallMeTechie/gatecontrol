@@ -158,6 +158,31 @@
     return ms > 20000 ? Math.max(Math.min(max, 128 * 1024), Math.floor(last / 2)) : last;
   }
 
+  /**
+   * What a text holds that nobody sees → { count, line (of the first), turns (it changes the writing direction) } | null.
+   * Not meant: line ends, tabs and what holds an emoji together. bytes: each character is one byte of an unknown encoding.
+   */
+  function unseen(text, bytes) {
+    var re = /[\p{Cc}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\ufff9-\ufffb]/gu;
+    var out = { count: 0, line: 0, turns: false };
+    var first = -1;
+    for (var m = re.exec(text); m; m = re.exec(text)) {
+      var c = m[0];
+      if (c === '\n' || c === '\r' || c === '\t' || (bytes && c >= '\x80')) continue;
+      var before = text.slice(Math.max(0, m.index - 2), m.index);
+      if (c === '\u200d' && /[\p{Extended_Pictographic}\p{Emoji_Modifier}\u20e3\ufe0f]$/u.test(before) && /^\p{Extended_Pictographic}/u.test(text.slice(m.index + 1, m.index + 3))) continue;
+      if (c === '\ufe0f' && (/\p{Extended_Pictographic}$/u.test(before) || (/[0-9#*]$/.test(before) && text[m.index + 1] === '\u20e3'))) continue;
+      out.count++;
+      var turns = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/.test(c);
+      // the line of the first one that turns the direction says more than any other
+      if (first < 0 || (turns && !out.turns)) first = m.index;
+      out.turns = out.turns || turns;
+    }
+    if (!out.count) return null;
+    out.line = text.slice(0, first).split('\n').length;
+    return out;
+  }
+
   // the codes the page has a sentence for (texts err_<code>)
   var KNOWN = ['exists', 'too_large', 'payload_too_large', 'not_found', 'not_file', 'no_place', 'no_text', 'keeps_owner', 'stale', 'into_itself', 'same_place', 'too_many', 'changed', 'denied', 'read_only', 'system', 'in_trash', 'mounted', 'moved', 'idle', 'no_trash', 'no_space', 'busy', 'no_sftp', 'ended', 'timeout', 'closed', 'auth_failed', 'unreachable',
     'host_key_mismatch', 'host_key_unpinned', 'invalid', 'offline', 'areas', 'sudo_off', 'sudo_wait', 'second_factor', 'account_locked', 'no_sudo', 'sudo_limited', 'sudo_tty', 'sudo_missing', 'root_over'];
@@ -205,5 +230,5 @@
     return inTurn(entries, function (e) { return walk(e, []); }).then(function () { return out; });
   }
 
-  return { size: size, when: when, sort: sort, kind: kind, isFolder: isFolder, isFile: isFile, nameFault: nameFault, errorKey: errorKey, again: again, backoff: backoff, fromInput: fromInput, fromDrop: fromDrop, downloadUrl: downloadUrl, within: within, textIn: textIn, textBack: textBack, textOf: textOf, changed: changed, maybeText: maybeText, pieces: pieces, nextPart: nextPart, KNOWN: KNOWN };
+  return { size: size, when: when, sort: sort, kind: kind, isFolder: isFolder, isFile: isFile, nameFault: nameFault, errorKey: errorKey, again: again, backoff: backoff, fromInput: fromInput, fromDrop: fromDrop, downloadUrl: downloadUrl, within: within, unseen: unseen, textIn: textIn, textBack: textBack, textOf: textOf, changed: changed, maybeText: maybeText, pieces: pieces, nextPart: nextPart, KNOWN: KNOWN };
 }));

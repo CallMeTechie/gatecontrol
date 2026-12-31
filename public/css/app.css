@@ -11514,6 +11514,7 @@ html.as-sizing iframe{pointer-events:none}
 .rf-edit{display:flex; flex:1; flex-direction:column; min-height:0} .rf-edit[hidden]{display:none}
 .rf-edit .rf-head{flex-wrap:wrap; gap:8px; padding:8px 12px 8px 6px} .rf-edit .rf-title{flex:0 1 auto} .rf-edit .rf-title b{white-space:pre}
 .rf-state{flex:1; min-width:0; color:var(--muted); font-size:13px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap} .rf-edit .rf-title:has(+ .rf-state:not(:empty)) b::after{content:" ·"; color:var(--muted); font-weight:400}
+.rf-unseen{margin:12px 12px 0; padding:9px 12px; border:1px solid color-mix(in srgb,var(--amber) 45%,var(--line)); border-radius:12px; background:color-mix(in srgb,var(--amber) 10%,var(--surface)); font-size:13px; line-height:1.45} .rf-unseen[hidden]{display:none}
 .rf-sheet{display:flex; flex:1; min-height:0; margin:12px; border:1px solid var(--line); border-radius:14px; background:var(--surface); overflow:hidden; font:13px/21px var(--font-mono)} .rf-sheet:focus-within{border-color:var(--teal)}
 .rf-gutter{flex:none; min-width:40px; padding:10px 10px 0; overflow:hidden; background:var(--surface-2); color:var(--muted); text-align:right; user-select:none} .rf-nums{margin:0; font:inherit}
 .rf-paper{position:relative; flex:1; min-width:0; overflow:hidden} .rf-changed{position:absolute; left:0; right:0; background:color-mix(in srgb,var(--teal) 14%,transparent); pointer-events:none}

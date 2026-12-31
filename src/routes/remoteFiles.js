@@ -54,7 +54,7 @@ const OPS = new Map(Object.entries({
   bin_do: (w, b) => w.binDo(b.dir, b.what, b.ids),
   download: (w, b) => w.downloadAsk(b.dir, b.id),
   text: (w, b) => w.text(b.dir, b.id),
-  upload: (w, b) => w.uploadStart(b.dir, b.name, b.size, ['both', 'replace'].includes(b.taken) ? b.taken : 'ask', b.owner, { id: b.id == null ? null : b.id, stamp: b.stamp == null ? null : b.stamp }),
+  upload: (w, b) => w.uploadStart(b.dir, b.name, b.size, ['both', 'replace'].includes(b.taken) ? b.taken : 'ask', b.owner, { id: b.id == null ? null : b.id, stamp: b.stamp == null ? null : b.stamp, rights: b.rights == null ? null : b.rights }),
   upload_finish: (w, b) => w.uploadFinish(b.upload, b.stamp == null ? null : b.stamp),
   upload_cancel: (w, b) => w.uploadCancel(b.upload),
 }));

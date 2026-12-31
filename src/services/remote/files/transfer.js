@@ -30,25 +30,25 @@ class Upload extends Staged {
   /**
    * → Upload. `replace`: an existing file goes into the bin (`trash`) when the new one is complete. `owner`: { uid, gid }
    * for a new file („Als Administrator“). `stamp` (with replace): only the very contents the person had open are replaced
-   * ("stale"), and the owner stays or nothing is saved ("keeps_owner"). Errors: exists | is_folder | too_large | no_space | those of the client.
+   * ("stale"), and the owner stays or nothing is saved ("keeps_owner"). `like`: { name, rights } a text saved beside the file
+   * it was opened from, or because that one is gone: it gets the rights of that file (_likeOld). Errors: exists | is_folder | too_large | no_space | those of the client.
    */
-  static async start(sftp, { dir, name, size, replace = false, owner = null, trash = null, stamp = null }) {
+  static async start(sftp, { dir, name, size, replace = false, owner = null, trash = null, stamp = null, like = null }) {
     if (!Number.isSafeInteger(size) || size < 0 || (replace && !trash)) throw new SftpError('invalid');
     if (size > (stamp === null ? SIZE_MAX : text.TEXT_MAX)) throw new SftpError('too_large');
     const folder = (await sftp.realpath(paths.absolute(dir))).raw;
     const u = new Upload();
     u.target = paths.join(folder, name);
-    Object.assign(u, { sftp, trash, replace, size, owner, stamp, was: null, at: 0, writing: null });
+    Object.assign(u, { sftp, trash, replace, size, owner, stamp, like: like && { ...like, path: paths.join(folder, like.name) }, was: null, at: 0, writing: null });
     const old = await sftp.lstat(u.target).catch(orNull);
     if (old && old.type === 'dir') throw new SftpError('is_folder');
     if (old && (!replace || old.type !== 'file')) throw new SftpError('exists');
-    // not only when all of it has arrived
-    if (old) await trash.ready(u.target);
-    const v = await sftp.space(folder);
+    // beside its place only where nobody else can write; is there no better one, it can not go on after a break
+    const where = async () => (trash ? (!trash.root && await trash.isPrivate(folder) ? { at: folder, closed: true } : trash.place(folder)) : { at: folder, closed: true });
+    // ready: not only when all of it has arrived. All at once, a slow line needs long for each answer
+    const [, v, place] = await Promise.all([old ? trash.ready(u.target) : null, sftp.space(folder), where()]);
     if (v && v.free - RESERVE < size) throw new SftpError('no_space');
     u.id = crypto.randomBytes(12).toString('hex');
-    // beside its place only where nobody else can write; is there no better one, it can not go on after a break
-    const place = trash ? (!trash.root && await trash.isPrivate(folder) ? { at: folder, closed: true } : await trash.place(folder)) : { at: folder, closed: true };
     u.stuck = !place.closed;
     u.part = paths.join(place.at, `.gc-${u.id}.part`);
     u.handle = await sftp.openFile(u.part, 'create', 0o600);
@@ -116,27 +116,53 @@ class Upload extends Staged {
     this.busy = true;
     const s = this.sftp;
     try {
-      if ((await s.fstat(this.handle)).size !== this.size) throw new SftpError('size'); // what the device really has
-      const old = await s.lstat(this.target).catch(orNull);
+      const [made, old] = await Promise.all([s.fstat(this.handle), s.lstat(this.target).catch(orNull)]);
+      if (made.size !== this.size) throw new SftpError('size'); // what the device really has
       if (old && (!this.replace || old.type !== 'file')) throw new SftpError('exists');
-      if (this.stamp !== null && (!old || !(await this._same(this.target)))) throw new SftpError('stale'); // before anything is moved
-      // what the next saving compares with; read while it is still the account's own
-      if (this.stamp !== null) this.saved = await text.stampAt(s, this.part);
+      let now = null;
+      if (this.stamp !== null) {
+        // before anything is moved. now: what the next saving compares with, read while it is still the account's own
+        const [same, mine] = await Promise.all([old && this._same(this.target), text.contentsOf(s, this.part)]);
+        if (!same) throw new SftpError('stale');
+        now = mine.bytes;
+      }
       // remembered: after a break the old one may be in the bin already
       if (old) this.was = { uid: old.uid, gid: old.gid, mode: old.mode & 0o777 }; // setuid and setgid are not for a new content
-      const owner = this.was ? { uid: this.was.uid, gid: this.was.gid } : this.owner;
+      const owner = this.was ? { uid: this.was.uid, gid: this.was.gid } : this.like ? null : this.owner;
       // the owner first. An account that may not give files away keeps them its own
       if (owner) await s.fsetstat(this.handle, owner).catch((e) => { if (s.closed || this.owner) throw e; });
       if (this.stamp !== null) {
-        const now = await s.fstat(this.handle);
-        if (now.uid !== this.was.uid || now.gid !== this.was.gid) throw new SftpError('keeps_owner');
+        const a = await s.fstat(this.handle);
+        if (a.uid !== this.was.uid || a.gid !== this.was.gid) throw new SftpError('keeps_owner');
       }
-      await s.fsetstat(this.handle, { mode: this.was ? this.was.mode : 0o644 });
+      await s.fsetstat(this.handle, { mode: this.was ? this.was.mode : this.like ? await this._likeOld() : 0o644 });
+      if (now) this.saved = text.stampOf(now, await s.fstat(this.handle));
       // the person agreed to replace this file, wherever it lies
       await this._place(old, still, { system: true });
       await this._shut();
       return this.target;
     } finally { this.busy = false; }
+  }
+
+  /**
+   * A text saved under another name: whose the file it comes from is and what others may do with that one → the mode. It is
+   * gone, it is another one than was opened, or its owner cannot be kept: only the owner may read it (`tight`).
+   */
+  async _likeOld() {
+    const s = this.sftp;
+    const { path, rights } = this.like;
+    const a = await s.lstat(path).catch(orNull);
+    const same = !!a && a.type === 'file' && (!rights || (a.uid === rights.uid && a.gid === rights.gid));
+    const owner = same ? a : !a ? rights : null;
+    let holds = false;
+    if (owner && owner.uid != null) {
+      await s.fsetstat(this.handle, { uid: owner.uid, gid: owner.gid }).catch((e) => { if (s.closed) throw e; });
+      const now = await s.fstat(this.handle);
+      holds = now.uid === owner.uid && now.gid === owner.gid;
+    }
+    const mode = same && holds ? a.mode & (rights ? rights.mode : 0o777) & 0o777 : 0o600;
+    this.tight = !(same && holds);
+    return mode;
   }
 
   /** Is this the text the person had open? */

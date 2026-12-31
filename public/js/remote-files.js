@@ -574,6 +574,8 @@
       var saving = false;
       var utf8 = false; // agreed to
       var unlocked = !r.locked; // agreed to
+      var warned = !r.danger; // told once what a mistake in this file can do
+      var note = el('div', { class: 'rf-unseen', role: 'status', hidden: true });
       var me = { w: w, name: name, dirty: function () { return dirty; } };
 
       area.value = was.text;
@@ -585,6 +587,10 @@
         var c = dirty ? K.changed(was.text, area.value) : null;
         mark.hidden = !c || !c.now;
         if (c) { mark.style.top = 10 + c.from * LINE + 'px'; mark.style.height = c.now * LINE + 'px'; }
+        var un = K.unseen(area.value, was.latin1);
+        var says = un ? N(un.turns ? 'text_turns' : 'text_unseen', un.count).split('{{line}}').join(un.line) : '';
+        if (note.textContent !== says) note.textContent = says;
+        note.hidden = !un;
         drawState();
       }
       function drawState() {
@@ -635,6 +641,9 @@
           return ask(T('text_utf8_title'), [el('p', { text: T('text_utf8') })], [{ text: T('text_utf8_do'), cls: 'is-pri', value: true }]).then(function (y) { if (y && edit === me) { utf8 = true; save(then); } });
         }
         if (bytes.length > TEXT_MAX) return tell(T('text_not_saved'), T('text_grown'));
+        if (!warned) {
+          return ask(r.danger === 'login' ? T('text_login_title', { name: me.name }) : T('text_system_title', { name: me.name }), [el('p', { text: r.danger === 'login' ? T('text_login') : T('text_system') })], [{ text: T('text_save'), cls: 'is-pri', value: true }]).then(function (y) { if (y && edit === me) { warned = true; save(then); } });
+        }
         if (!unlocked) {
           return ask(T('text_locked_title', { name: me.name }), [el('p', { text: T('text_locked') })], [{ text: T('text_locked_do'), cls: 'is-pri', value: true }]).then(function (y) { if (y && edit === me) { unlocked = true; save(then); } });
         }
@@ -647,6 +656,7 @@
       function saved(x, now) {
         r.id = x.id;
         r.stamp = x.stamp;
+        if (x.rights) r.rights = x.rights;
         was = now;
         utf8 = false;
         live.textContent = T('text_saved', { name: me.name });
@@ -671,12 +681,17 @@
         }, function (x) { return conflict(null, x.code, text, bytes); });
       }
       function asCopy(bytes) {
-        return during(put(bytes, { dir: r.dir, id: r.id, taken: 'both' })).then(function (x) { me.name = x.name; showName(); return act(w, 'text', { dir: r.dir, id: x.id }); }).then(function (n) { r = n; unlocked = true; saved(n, K.textIn(n.text, n.latin1)); }, function (x) { return tell(T('text_not_saved'), say(x.code, me.name, w) + '\n' + T('text_kept')); });
+        var tight = false;
+        return during(put(bytes, { dir: r.dir, id: r.id, taken: 'both', rights: r.rights })).then(function (x) { tight = x.tight; me.name = x.name; showName(); return act(w, 'text', { dir: r.dir, id: x.id }); }).then(function (n) { r = n; unlocked = warned = true; saved(n, K.textIn(n.text, n.latin1)); return tight ? onlyOwner() : null; }, function (x) { return tell(T('text_not_saved'), say(x.code, me.name, w) + '\n' + T('text_kept')); });
       }
+      function onlyOwner() { return tell(T('text_saved', { name: me.name }), T('text_tight')); }
       /** Somebody else wrote meanwhile. now: what is there; else `code`, why it cannot be shown. */
       function conflict(now, code, text, bytes) {
         var gone = code === 'not_found';
-        return ask(T(gone ? 'text_gone_title' : 'text_stale_title', { name: me.name }), [el('p', { text: (gone ? T('text_gone') : now ? T('text_stale', { when: K.when(now.mtime, o.lang) }) : say(code, null, w)) + ' ' + T('text_kept') })], [
+        var other = !!now && now.rights !== r.rights; // whose it is or who may read it
+        var there = now ? K.textIn(now.text, now.latin1) : null;
+        var says = gone ? T('text_gone') : !now ? say(code, null, w) : [there.text === was.text && other ? '' : T('text_stale', { when: K.when(now.mtime, o.lang) }), other ? T('text_stale_rights') : ''].filter(Boolean).join(' ');
+        return ask(T(gone ? 'text_gone_title' : 'text_stale_title', { name: me.name }), [el('p', { text: says + ' ' + T('text_kept') })], [
           { text: T('text_copy'), value: 'copy' },
           now ? { text: T('text_reload'), value: 'reload' } : null,
           now || gone ? { text: T(gone ? 'text_save' : 'text_replace'), cls: gone ? 'is-pri' : 'is-danger', value: 'replace' } : null,
@@ -684,14 +699,18 @@
           if (!v || edit !== me) return null;
           if (v === 'reload') { edit = null; startEdit(w, me.name, now); edit.end = me.end; return null; }
           if (v === 'copy') return asCopy(bytes);
-          return during(put(bytes, gone ? { dir: r.dir, id: r.id, taken: 'ask' } : { dir: r.dir, id: r.id, taken: 'replace', stamp: now.stamp })).then(function (x) {
+          var tight = false;
+          return during(put(bytes, gone ? { dir: r.dir, id: r.id, taken: 'ask', rights: r.rights } : { dir: r.dir, id: r.id, taken: 'replace', stamp: now.stamp })).then(function (x) {
+            if (now) r.rights = now.rights;
+            tight = x.tight;
             return x.stamp ? x : act(w, 'text', { dir: r.dir, id: x.id });
-          }).then(function (x) { sent(x, bytes); }, function (x) { return refused(x, text, bytes); });
+          }).then(function (x) { sent(x, bytes); return tight ? onlyOwner() : null; }, function (x) { return refused(x, text, bytes); });
         });
       }
 
       clear(page);
       page.appendChild(el('header', { class: 'rf-head' }, [round('back', T('text_back'), leave, 'rf-back-on'), el('h2', { class: 'rf-title' }, [title]), state, S.write ? drops : null, S.write ? saves : null]));
+      page.appendChild(note);
       page.appendChild(el('div', { class: 'rf-sheet' }, [el('div', { class: 'rf-gutter' }, [numbers]), el('div', { class: 'rf-paper' }, [mark, area])]));
       showName();
       edit = me;

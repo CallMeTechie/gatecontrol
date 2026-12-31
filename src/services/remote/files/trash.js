@@ -94,11 +94,12 @@ class Trash {
   }
 
   async _ours(bin) {
-    await this._way(bin);
-    for (const p of [bin, paths.join(bin, 'files'), paths.join(bin, 'info')]) {
+    const me = await this._uid();
+    // all at once: over a slow line each answer that is waited for counts
+    await Promise.all([this._way(bin), ...[bin, paths.join(bin, 'files'), paths.join(bin, 'info')].map(async (p) => {
       const a = await this.sftp.lstat(p);
-      if (a.type !== 'dir' || a.uid !== await this._uid() || (a.mode & 0o077)) throw new SftpError('no_trash');
-    }
+      if (a.type !== 'dir' || a.uid !== me || (a.mode & 0o077)) throw new SftpError('no_trash');
+    })]);
   }
 
   /** The top folder of the file system that holds `dir`. */
@@ -115,8 +116,7 @@ class Trash {
 
   /** The bin for entries of the real folder `dir` → its path. `make`: it is there and ours afterwards, or "no_trash". */
   async binOf(dir, { make = false } = {}) {
-    const here = await this.sftp.space(dir);
-    const there = await this.sftp.space(this.home);
+    const [here, there] = await Promise.all([this.sftp.space(dir), this.sftp.space(this.home)]);
     const other = here && there && here.id !== there.id;
     const bin = other ? paths.join(await this._top(paths.absolute(dir), here.id), `.Trash-${await this._uid()}`) : this.homeBin;
     if (!make) return bin;
@@ -135,9 +135,9 @@ class Trash {
   /**
    * Move an entry (a link: the link itself) into the bin → { bin, id }. "system": the person has to agree first
    * (`system: true`, paths.danger); "mounted": a drive is mounted there or below. onPlace: told where it will lie,
-   * just before it moves.
+   * just before it moves. link: it stays where it is and has a second name in the bin (Staged._atOnce).
    */
-  async put(path, { now = new Date(), system = false, onPlace = () => {} } = {}) {
+  async put(path, { now = new Date(), system = false, link = false, onPlace = () => {} } = {}) {
     const p = await this._may(path, system);
     const { dir, name } = paths.split(p);
     const bin = await this.binOf(dir, { make: true });
@@ -156,7 +156,8 @@ class Trash {
       h = null; // closed once, also when that goes wrong: the device gives the number to the next file
       await this.sftp.closeHandle(written);
       onPlace(place);
-      await move(this.sftp, p, paths.join(paths.join(bin, 'files'), nm));
+      const file = paths.join(paths.join(bin, 'files'), nm);
+      if (link) await this.sftp.hardlink(p, file); else await move(this.sftp, p, file);
     } catch (e) {
       if (this.sftp.closed) throw e;
       if (h) await this.sftp.closeHandle(h).catch(() => {});
@@ -170,9 +171,8 @@ class Trash {
   /** May `path` go at all? → its real path */
   async _may(path, system) {
     const p = await paths.real(this.sftp, path);
-    const list = await mounts.read(this.sftp);
     if (paths.danger(p) === 'root') throw new SftpError('invalid');
-    await this.sftp.lstat(p); // not_found before anything is made
+    const [list] = await Promise.all([mounts.read(this.sftp), this.sftp.lstat(p)]); // not_found before anything is made
     // before "system": there is nothing to agree to
     if (list && mounts.below(list, p)) throw new SftpError('mounted');
     const danger = mounts.danger(list, p, this.system);
@@ -200,6 +200,13 @@ class Trash {
 
   /** Where the entry `id` lies. */
   fileOf(bin, id) { return paths.join(paths.join(bin, 'files'), paths.nameOfId(String(id).split('.')[0])); }
+
+  /** The second name goes again: the file still has its own (put with `link`). */
+  async unlink(bin, id) {
+    const { nm } = await this._entry(bin, id);
+    await this.sftp.unlink(this.fileOf(bin, id));
+    await this.sftp.unlink(this._infoPath(bin, nm)).catch(() => {});
+  }
 
   /** Does this entry still lie there, whole? */
   async has(bin, id) {
@@ -318,9 +325,8 @@ class Trash {
 
   /** The bin for `dir` when entries can be moved from there to it and back, made when there is none; null: none. */
   async workplace(dir) {
-    let bin;
-    try { bin = await this.binOf(dir, { make: true }); } catch (e) { if (e.code !== 'no_trash') throw e; return null; }
-    return mounts.same(await mounts.read(this.sftp), bin, dir) === false ? null : bin;
+    const [bin, list] = await Promise.all([this.binOf(dir, { make: true }).catch((e) => { if (e.code !== 'no_trash') throw e; return null; }), mounts.read(this.sftp)]);
+    return !bin || mounts.same(list, bin, dir) === false ? null : bin;
   }
 
   /** Can nobody else change what lies in the real folder `dir`, nor put another folder in its place? */

@@ -27,6 +27,7 @@ const { Trash } = require('./trash');
 const { Upload, download } = require('./transfer');
 const { Job, numbered } = require('./copy');
 const text = require('./text');
+const mounts = require('./mounts');
 const { SftpError } = require('./sftp');
 
 const PART_BYTES = 8 * 1024 * 1024;
@@ -44,7 +45,8 @@ const running = new Map(); // person → transfers under way
 // ms: a file that is just being replaced is brought to its end before the connection goes, but not for ever
 // stall, stallDown: an upload or a download that does not move for this long ends by itself. A download has longer: the
 // way to the browser takes megabytes at once, and a slow line says nothing until they are through
-const limits = { grace: 3000, stall: 5 * 60 * 1000, stallDown: 30 * 60 * 1000 };
+// mend: the waits before a new connection is tried while a file that was being replaced still has to come back
+const limits = { mend: [300, 1000, 3000, 10000, 30000, 60000, 60000, 60000], grace: 3000, stall: 5 * 60 * 1000, stallDown: 30 * 60 * 1000 };
 
 // ends that take nothing away: the page is closed, nobody used it, its time is over. Nobody goes on with what was begun, so
 // its parts go as well
@@ -106,6 +108,7 @@ class Workspace {
     this.atOnce = 0;
     this.waiting = [];
     this.starting = 0; // uploads that are just being begun
+    this.begins = new Set(); // … and their promises
     this.root = null; // the RootArea, while the person works as administrator
     this.rising = false;
     this.transfers = 0; // under way, those of root included
@@ -120,6 +123,7 @@ class Workspace {
     this.jobs = new Map(); // id → Job
     this.tickets = new Map(); // key of a download → { dir, id, until }
     this.ended = null; // the reason, once the access is over
+    this.mending = null; // the timer of _mend()
     this.leaving = null; // the end of a root that is still being waited for
     this.owed = []; // uploads of a root that broke off, whose old file still lies in the bin
     this.lastActive = Date.now();
@@ -132,6 +136,7 @@ class Workspace {
     if (this.ended) return;
     this.ended = reason;
     this.why = reason;
+    clearTimeout(this.mending);
     if (this.root) this.root.close('ended', reason);
     this.aborter.abort(new SftpError('ended'));
     for (const go of this.waiting.splice(0)) go();
@@ -154,6 +159,8 @@ class Workspace {
     this.uploads.clear();
     const live = this.sftp && !this.sftp.closed;
     const wait = also.filter(Boolean);
+    // one that is just being begun takes its part away itself (_uploadStart)
+    if (live && LEFT.has(this.why)) wait.push(...[...this.begins].map((p) => p.catch(() => {})));
     const left = (u) => u.finishing || u.old || (!u.done && (u.cancelled || LEFT.has(this.why)));
     if (live) wait.push(...all.filter(left).map((u) => this._through(u)));
     const last = () => { shut(); for (const u of all) this._left(u); };
@@ -192,6 +199,7 @@ class Workspace {
   _left(u) {
     if (!u.old) return;
     this._owes(u);
+    if (u.old.linked) { u.old = null; return; } // it is still where it was, or its successor is
     // broken off just when it was moved, there or back: nobody knows where it lies
     this._stillInBin(u, u.old.sure && !u.old.moving ? {} : { code: 'closed', unclear: true });
   }
@@ -246,8 +254,29 @@ class Workspace {
     if (this.ended) throw new SftpError('ended');
     this.lastActive = Date.now();
     if (this.sftp && !this.sftp.closed) return this.sftp;
+    return this._connected();
+  }
+
+  _connected() {
     if (!this.opening) this.opening = this._open().finally(() => { this.opening = null; });
     return this.opening;
+  }
+
+  /**
+   * The connection broke while a file was being replaced: a new one at once, not only when the person does something, and
+   * _open brings the old file back. connect() asks again whether the person still may.
+   */
+  _mend() {
+    const due = () => !this.ended && [...this.uploads.values()].some((u) => u.old);
+    if (this.mending || !due()) return;
+    const go = (n) => {
+      this.mending = n < limits.mend.length ? setTimeout(async () => {
+        if (due() && (!this.sftp || this.sftp.closed)) await this._connected().catch(() => {});
+        if (due() && this.sftp.closed) go(n + 1); else this.mending = null;
+      }, limits.mend[n]) : null;
+      if (this.mending) this.mending.unref();
+    };
+    go(0);
   }
 
   async _open() {
@@ -275,7 +304,11 @@ class Workspace {
     this.trash = new Trash(sftp, { home, uid, root: uid === 0, system: this.system, still: () => this._still() });
     this.sftp = sftp;
     // what a copy that broke off left: the old one back before anybody looks. Then its part goes, which can take long
-    await atMost(limits.grace, Promise.all([...this.uploads.values()].filter((u) => u.orphan && !u.leaving).map(async (u) => {
+    sftp.onClosed(() => this._mend());
+    await atMost(limits.grace, Promise.all([...this.uploads.values()].filter((u) => (u.orphan || u.old) && !u.leaving).map(async (u) => {
+      await u.finishing;
+      // an upload can go on: only the old file comes back
+      if (!u.orphan) { await this._giveBack(u, sftp).catch(() => {}); return; }
       u.leaving = true;
       try { await this._giveBack(u, sftp); } catch { u.leaving = false; return; }
       u.cancel(sftp).then(() => { this.uploads.delete(u.id); }, () => { u.leaving = false; });
@@ -354,7 +387,7 @@ class Workspace {
       if (this.ended || mine !== this.rise) { root.close('root_over'); throw new SftpError(this.ended ? 'ended' : 'root_over'); }
       this.root = root;
       root.announce();
-      await atMost(limits.grace, Promise.all(this.owed.splice(0).map(({ target, old }) => root.bringBack(target, old))));
+      await atMost(limits.grace, Promise.all(this.owed.splice(0).map((o) => root.bringBack(o))));
       return {};
     } catch (e) {
       // what sudo says while the access ends is only its end
@@ -610,23 +643,37 @@ class Workspace {
   async text(dir, id) {
     const s = await this._sftp();
     const asked = await paths.real(s, paths.join(pathOfId(dir), paths.nameOfId(id)));
-    const r = await text.read(s, asked);
+    const [r, list] = await Promise.all([text.read(s, asked), this.write ? mounts.read(s) : null]);
     this._still();
     this.audit('open', { path: show(r.path), size: r.size });
     const at = paths.split(r.path);
-    return { text: r.text, latin1: r.latin1, stamp: r.stamp, mtime: r.mtime, locked: r.locked, dir: paths.idOf(at.dir), id: paths.idOf(at.name), ...(r.path.equals(asked) ? {} : { path: show(r.path) }) };
+    return { text: r.text, latin1: r.latin1, stamp: r.stamp, mtime: r.mtime, locked: r.locked, rights: r.rights, danger: this.write ? this._dangerOf(list, r.path) : null, dir: paths.idOf(at.dir), id: paths.idOf(at.name), ...(r.path.equals(asked) ? {} : { path: show(r.path) }) };
   }
 
-  /** id, stamp: a text that is saved — the file by its id (its name may be no text) and what it held (text() below). */
-  async uploadStart(dir, name, size, taken = 'ask', owner = 'folder', { id = null, stamp = null } = {}) {
+  /** What the page asks about before the first saving: 'login' (who may sign in) | 'system' | null */
+  _dangerOf(list, path) {
+    if (/\/authorized_keys2?$/.test(path.toString('latin1'))) return 'login';
+    return mounts.danger(list, path, this.system) ? 'system' : null;
+  }
+
+  /**
+   * id, stamp: a text that is saved — the file by its id (its name may be no text) and what it held (text() above). Without
+   * a stamp it is a new file beside the one it was opened from, or in its place when that is gone; rights: how that one was
+   * when it was opened.
+   */
+  async uploadStart(dir, name, size, taken = 'ask', owner = 'folder', { id = null, stamp = null, rights = null } = {}) {
     this._writing();
     if (stamp !== null && (!text.isStamp(stamp) || taken !== 'replace')) throw new SftpError('invalid');
     if (id !== null) name = paths.nameOfId(id);
+    const like = id !== null && stamp === null ? { name, rights: rights === null ? null : text.rightsIn(rights) } : null;
+    if (rights !== null && !(like && like.rights)) throw new SftpError('invalid');
     this._leftUploads();
     // counted before the first wait: a hundred at once do not all see room
     if ([...this.uploads.values()].filter((u) => !u.leaving).length + this.starting >= UPLOADS_MAX) throw new SftpError('busy');
     this.starting++;
-    try { return await this._uploadStart(dir, name, size, taken, owner, stamp); } finally { this.starting--; }
+    const begun = this._uploadStart(dir, name, size, taken, owner, stamp, like);
+    this.begins.add(begun);
+    try { return await begun; } finally { this.starting--; this.begins.delete(begun); }
   }
 
   /** Uploads nobody went on with for half an hour go, with their part; a file they were to replace comes back. */
@@ -644,13 +691,13 @@ class Workspace {
     await this._giveBack(u, s);
   }
 
-  async _uploadStart(dir, name, size, taken, owner, stamp) {
+  async _uploadStart(dir, name, size, taken, owner, stamp, like) {
     const s = await this._sftp();
     const d = (await s.realpath(pathOfId(dir))).raw;
     const own = await this._newOwner(s, d, owner);
     let u = null;
     for (let n = 1; !u; n++) {
-      try { u = await Upload.start(s, { dir: d, name: n === 1 ? name : numbered(name, n), size, replace: taken === 'replace', owner: own, trash: this.trash, stamp }); } catch (e) {
+      try { u = await Upload.start(s, { dir: d, name: n === 1 ? name : numbered(name, n), size, replace: taken === 'replace', owner: own, trash: this.trash, stamp, like }); } catch (e) {
         if (taken !== 'both' || (e.code !== 'exists' && e.code !== 'is_folder') || n >= 99) throw e;
       }
     }
@@ -665,6 +712,7 @@ class Workspace {
     const s = await this._sftp();
     const u = typeof id === 'string' ? this.uploads.get(id) : null;
     if (!u) throw new SftpError('not_found');
+    await u.returning; // its old file is just coming back
     if (u.sftp !== s) await u.attach(s, this.trash);
     return u;
   }
@@ -688,7 +736,7 @@ class Workspace {
     const p = await this._change(u.sftp, 'upload', { path: show(u.target), size: u.size, ...(u.replace ? { replaced: true } : {}) }, () => u.finish(() => this._still()));
     this.uploads.delete(id);
     this._forget(p);
-    return { id: paths.idOf(paths.split(p).name), ...(u.saved ? { stamp: u.saved } : {}) };
+    return { id: paths.idOf(paths.split(p).name), ...(u.saved ? { stamp: u.saved } : {}), ...(u.tight ? { tight: true } : {}) };
   }
 
   async uploadCancel(id) {
@@ -797,11 +845,13 @@ class RootArea extends Workspace {
   }
 
   /** What root left in the bin when it broke off: the next root of the same area brings it back. */
-  _owes(u) { if (!this.area.ended) this.area.owed.push({ target: u.target, old: u.old }); }
-  bringBack(target, old) {
+  _owes(u) { if (!this.area.ended) this.area.owed.push({ target: u.target, old: u.old, part: u.done ? null : u.part }); }
+  bringBack({ target, old, part }) {
     const u = Object.assign(new Upload(), { target, old, cancelled: true, done: true, leaving: true });
     this.uploads.set(u, u); // the end of root waits for it
-    return this._giveBack(u, this.sftp).then(() => { this.uploads.delete(u); }, () => { this._left(u); });
+    // its part is gone though nobody took it away: it did get the name
+    const placed = part ? this.sftp.lstat(part).then(() => false, (e) => { if (e.code === 'not_found') return true; throw e; }) : Promise.resolve(false);
+    return placed.then((is) => { u.placed = is; return this._giveBack(u, this.sftp); }).then(() => { this.uploads.delete(u); }, () => { this._left(u); });
   }
 
   async _sftp() {

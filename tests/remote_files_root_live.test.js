@@ -151,17 +151,18 @@ describe('the file area as root', { skip: required ? false : 'GC_TEST_FILES_ROOT
     }
   });
 
-  it('replacing keeps owner and mode, also after a break between the bin and the name; never setuid', async () => {
+  for (const gap of [true, false]) it(`replacing keeps owner and mode, also after a break between the bin and the name; never setuid (${gap ? 'with' : 'without'} a gap)`, async () => {
     fs.writeFileSync(p('system/x'), 'old');
     fs.chownSync(p('system/x'), SOMEBODY, SOMEBODY);
     fs.chmodSync(p('system/x'), 0o6640);
     await open();
     const u = await Upload.start(s, { dir: p('system'), name: 'x', size: 3, replace: true, trash });
     await u.append(0, [Buffer.from('new')]);
+    if (gap) s.extensions.delete('hardlink@openssh.com'); else s.replace = async () => { s.close(); throw s.closed; };
     const { rename } = s;
     s.rename = (a, b) => { if (String(b) === p('system/x')) s.close(); return rename.call(s, a, b); };
     await assert.rejects(u.finish());
-    assert.ok(!fs.existsSync(p('system/x')));
+    assert.equal(fs.existsSync(p('system/x')), !gap);
     await open();
     await u.attach(s, trash);
     await u.finish();

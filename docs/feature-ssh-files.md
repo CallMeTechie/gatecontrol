@@ -325,10 +325,27 @@ Auf dem Gerät läuft dafür kein Befehl, ein Name kann also nie als Befehl gele
   sind Ordner von root, in die sonst niemand schreiben darf (zum Beispiel `/var/www`).
 - **Derselbe Ordner unter anderem Pfad** (bind mount) zählt als derselbe Ordner.
 - Wartet eine Aufgabe auf eine Antwort, gibt sie ihren Platz unter den Übertragungen frei. Zwei arbeiten also zugleich, bis zu vier sind offen.
-- Reißt die Verbindung ab, während etwas ersetzt wird, holt die nächste Verbindung das Alte zurück, bevor jemand den Ordner sieht.
+- Reißt die Verbindung ab, während etwas ersetzt wird, holt die nächste Verbindung das Alte zurück, bevor jemand den Ordner sieht (siehe unten, „Ersetzen ohne Lücke“).
   Erst danach räumt sie auf, was unfertig liegt.
 - Hat ein Ordner für seinen Besitzer kein Schreibrecht, bekommt es seine Kopie: Sonst ließe sie sich nicht an ihren Platz schieben.
 - Eine Datei ohne Größenangabe (`/proc`), die nach 16 MB nicht endet, wird nicht kopiert (`not_file`). Eine volle Platte heißt `no_space`.
+
+## Ersetzen ohne Lücke (`staged.js`, `_atOnce`)
+
+Gilt für Hochladen, Speichern, Kopieren und Verschieben, wenn eine Datei eine andere ersetzt.
+
+1. Die alte Datei bekommt im Papierkorb einen zweiten Namen (`hardlink@openssh.com`). Sie bleibt dabei an ihrem Platz.
+2. Dort wird sie geprüft, dann noch einmal, ob am Platz dieselbe liegt.
+3. Ein zweiter solcher Name und `posix-rename@openssh.com` gehen direkt hintereinander hinaus, ohne auf eine Antwort zu warten. So hat auch eine
+   Datei, die in diesem Augenblick den Platz einnimmt, noch einen Namen und kommt in den Papierkorb.
+
+Es gibt keinen Moment ohne Datei, auch wenn die Verbindung abreißt. Dann entfernt die nächste Verbindung nur den zweiten Namen.
+
+- **Wo das nicht geht** (kein OpenSSH, FAT, eine Datei, die Linux uns nicht verlinken lässt), kommt die alte zuerst in den Papierkorb. Reißt es dann ab,
+  verbindet sich GateControl von selbst neu (`_mend`, acht Versuche in etwa vier Minuten) und legt sie zurück. „Als Administrator“ geht das
+  nicht, denn das Passwort ist nicht gespeichert: Dort legt sie der nächste Wechsel zum Administrator zurück, wie bisher.
+- **Rest:** Nimmt im letzten Umlauf der Leitung die Datei eines anderen Kontos den Platz ein, die wir nicht verlinken dürfen, wird sie ohne Papierkorb
+  ersetzt.
 
 ## Fallen anderer Konten
 
@@ -364,6 +381,14 @@ bedeutet `no_text`, dann bietet die Seite das Herunterladen an.
   einmal, wenn die alte Fassung schon im Papierkorb liegt: Hat in diesem Augenblick jemand geschrieben, kommt sie zurück.
 - **Bei `stale` fragt die Seite:** meine als Kopie speichern, neu laden, trotzdem ersetzen. Ersetzt wird nur die Fassung, die der Person dabei
   gemeldet wurde (`upload_finish` mit `stamp`). Ändert sich die Datei noch einmal, wird wieder gefragt.
+- **Was zählt:** Der Fingerabdruck enthält auch Besitzer, Gruppe und Rechte. Derselbe Text in einer Datei, die jetzt andere lesen dürfen, ist
+  nicht mehr dieselbe Datei. Die Seite sagt das dazu.
+- **Kopie und Neuanlegen:** „Meine als Kopie speichern“ übernimmt die Rechte des Originals, als Administrator auch Besitzer und Gruppe, nie mehr,
+  als beim Öffnen galt. Ist das Original weg, gehört es inzwischen jemand anderem oder lässt sich der Besitzer nicht halten, bekommt die neue
+  Datei `0600` (`tight`), und die Seite sagt es.
+- **Rückfrage bei wichtigen Dateien:** Bei Systemdateien (`danger: 'system'`, `paths.js`) und `authorized_keys` (`'login'`) sagt die Seite
+  einmal je geöffneter Datei vor dem ersten Speichern, was ein Fehler anrichten kann. Getippt werden muss nichts, gesperrt ist nichts.
+- **Unsichtbare Zeichen:** Eine Leiste nennt Anzahl und Zeile, auch bei Zeichen, die die Schreibrichtung ändern. Der Text bleibt, wie er ist.
 - **Die vorige Fassung** liegt nach jedem Speichern im Papierkorb.
 - **Was bleibt:** Rechte, Besitzer und Gruppe. Lassen sich Besitzer oder Gruppe nicht erhalten, wird nicht gespeichert (`keeps_owner`). Die
   Seite bietet eine Kopie an und nennt „Als Administrator“ nur, wer es darf. Zeilenenden bleiben je Zeile, ebenso die Markierung am Dateianfang (BOM). Dateien ohne UTF-8 werden

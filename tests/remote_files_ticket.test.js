@@ -285,8 +285,9 @@ describe('files behind a ticket', { skip: real.skip }, () => {
   it('access withdrawn while a file is being replaced: the new one is there, then the connection goes; it hangs: the log says where the old one lies', async () => {
     const { limits: time } = require('../src/services/remote/files/workspace');
     const before = time.grace;
-    for (const hangs of [false, true]) {
-      const p = await person(hangs ? 'swaphang' : 'swap');
+    // gap: a device that cannot replace in one step
+    for (const [gap, hangs] of [[true, false], [true, true], [false, false], [false, true]]) {
+      const p = await person((hangs ? 'swaphang' : 'swap') + (gap ? '' : 'once'));
       const file = path.join(home, 'z.conf');
       fs.writeFileSync(file, 'alt');
       const a = await area(p);
@@ -294,11 +295,13 @@ describe('files behind a ticket', { skip: real.skip }, () => {
       const u = await a.act({ op: 'upload', dir: id(home), name: 'z.conf', size: 3, taken: 'replace' });
       await a.put(u.upload, 0, Buffer.from('neu')).expect(200);
       const s = areas._areas.get(a.ref).w.sftp;
-      const { rename } = s;
+      const { rename, replace } = s;
+      if (gap) s.extensions.delete('hardlink@openssh.com');
       let go;
       let began;
       const at = new Promise((r) => { began = r; });
       s.rename = async (from, to) => { if (String(from).endsWith('.part')) { began(); await new Promise((r) => { go = r; }); } return rename.call(s, from, to); };
+      s.replace = async (from, to) => { began(); await new Promise((r) => { go = r; }); return replace.call(s, from, to); };
       const done = p.web.post(a.cfg.base + '/do').set('X-CSRF-Token', a.cfg.csrf).send({ op: 'upload_finish', upload: u.upload }).then((r) => r.status, () => 0);
       await at;
       if (hangs) time.grace = 100;
@@ -311,9 +314,16 @@ describe('files behind a ticket', { skip: real.skip }, () => {
         if (hangs) go();
         await done;
       } finally { time.grace = before; }
-      const lost = logs().filter((r) => r.event_type === 'remote_file_replace_broken');
+      const lost = logs().filter((r) => r.event_type === 'remote_file_replace_broken').filter((r) => r.details.path === file);
+      if (!gap) {
+        // it was never away
+        assert.equal(fs.readFileSync(file, 'utf8'), hangs ? 'alt' : 'neu');
+        assert.equal(lost.length, 1); // the one from before
+        continue;
+      }
       assert.equal(lost.length, hangs ? 1 : 0);
       if (!hangs) { assert.equal(fs.readFileSync(file, 'utf8'), 'neu'); continue; }
+      assert.ok(!fs.existsSync(file));
       assert.equal(lost[0].severity, 'warning');
       assert.match(lost[0].message, /did not finish replacing ".*z\.conf" — the old file lies in the bin: ".*Trash\/files\/z\.conf\..*"$/);
       assert.equal(fs.readFileSync(lost[0].details.in_bin, 'utf8'), 'alt');

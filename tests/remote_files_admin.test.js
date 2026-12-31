@@ -389,6 +389,7 @@ describe('as administrator behind the page', { skip: real.skip }, () => {
     let go;
     let began;
     const at = new Promise((r) => { began = r; });
+    s.extensions.delete('hardlink@openssh.com'); // a device without it: there is a gap
     s.rename = async (from, to) => { if (String(from).endsWith('.part')) { began(); await new Promise((r) => { go = r; }); } return rename.call(s, from, to); };
     const done = supertest(app).post('/x/do').send({ op: 'upload_finish', as: 'root', upload: u.upload }).then((r) => r.body);
     await at;

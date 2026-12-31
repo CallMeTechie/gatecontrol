@@ -32,7 +32,8 @@ const NONCE = 'e2enonce';
 async function start({ admin = null } = {}) {
   const top = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gc-e2e-files-')));
   const home = admin ? path.join(top, 'demo') : top;
-  const more = { target: top, login: 'e2e' };
+  // an account of its own: the tries with a sudo password are counted per account, over all scenarios of a run
+  const more = { target: top, login: `e2e ${top}` };
   let deviceEnv = process.env;
   if (admin) {
     for (const d of ['demo', 'root', 'bin']) fs.mkdirSync(path.join(top, d));
