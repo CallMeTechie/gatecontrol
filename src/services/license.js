@@ -933,9 +933,11 @@ async function enforceLimitsInternal({ restoreOnly = false } = {}) {
       // room for marked entries: -1 = no limit (SQLite LIMIT -1)
       const room = limit === -1 ? -1 : limit - count;
       if (room === 0 || room < -1) continue;
+      // not a device whose access ended, nor one whose person is disabled: that one waits for the account
+      const wait = type === 'peer' ? require('./deviceAccess').waitingForPerson() : [];
       const back = db.prepare(
-        `SELECT id, ${nameCol} as label FROM ${table} WHERE enabled = 0 AND license_disabled = 1${cond} ORDER BY created_at ASC, id ASC LIMIT ?`
-      ).all(room);
+        `SELECT id, ${nameCol} as label FROM ${table} WHERE enabled = 0 AND license_disabled = 1${type === 'peer' ? ` AND new_keys = 0 AND id NOT IN (${wait.map(() => '?').join(',')})` : ''}${cond} ORDER BY created_at ASC, id ASC LIMIT ?`
+      ).all(...wait, room);
       if (back.length === 0) continue;
       const on = db.prepare(`UPDATE ${table} SET enabled = 1, license_disabled = 0, updated_at = datetime('now') WHERE id = ?`);
       for (const row of back) {

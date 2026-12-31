@@ -188,7 +188,7 @@ function close(pluginId, known) {
   }
   if (st.tokenDeviceId) require('../tokens').revoke(st.tokenDeviceId, null, { source: 'assistant' });
   const p = st.peerId ? db().prepare('SELECT enabled FROM peers WHERE id = ?').get(st.peerId) : null;
-  return { made: true, closed: p && p.enabled === 1 ? Promise.resolve(require('../peers').toggle(st.peerId)) : Promise.resolve() };
+  return { made: true, closed: p && p.enabled === 1 ? require('../deviceAccess').shut(st.peerId) : Promise.resolve() };
 }
 
 module.exports = { create, status, revoke, issue, look, busy, close, EnrollmentError, TICKET_RE };

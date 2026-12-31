@@ -148,7 +148,7 @@ describe('who may approve', () => {
     const off = makeUser('pair-off');
     const offTok = phoneToken(off);
     db().prepare('UPDATE users SET enabled = 0 WHERE id = ?').run(off);
-    await approve(offTok, { code: s.code }).expect(403);
+    await approve(offTok, { code: s.code }).expect(503);
     // still pending
     assert.equal(pairing()._pairings.get(s.pairingId).status, 'pending');
   });

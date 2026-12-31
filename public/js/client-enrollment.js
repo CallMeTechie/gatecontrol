@@ -65,6 +65,7 @@
       qrImg.style.opacity = '1';
       codeEl.textContent = data.code;
       expiresAt = data.expiresAt;
+      if (data.device_off) showError(modal.dataset.deviceOff);
       expiryEl.style.display = '';
       tick();
       timer = setInterval(tick, 1000);
