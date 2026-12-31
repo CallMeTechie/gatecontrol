@@ -3107,7 +3107,7 @@
   $('st-rs-go').addEventListener('click', async (e) => {
     if (!rsReady) return;
     const detail = t('settings.restore_warning_detail') + ' ' + t('settings.restore_warning_devices') + (rsPluginAware ? ' ' + t('settings.restore_warning_plugins') : '');
-    if (!(await D.confirm({ title: t('settings.restore_confirm'), message: t('settings.restore_warning'), detail, okLabel: t('settings.restore_confirm_ok'), danger: true }))) return;
+    if (!(await D.confirm({ danger: true, title: t('settings.restore_confirm'), message: t('settings.restore_warning'), detail, okLabel: t('settings.restore_confirm_ok') }))) return;
     // „Bist du es?“ before the file goes out (it can be large)
     const btn = $('st-rs-go');
     const token = await window.GCConfirm.ask({ method: 'POST', path: '/api/v1/settings/restore', level: 'admin' });
