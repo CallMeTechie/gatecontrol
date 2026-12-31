@@ -21,10 +21,10 @@ const AREAS = Object.freeze({
   personal: [ASK_ONLY, 'off'],
 });
 /**
- * What of it can be used so far: there are functions that only look, and nobody can be asked yet (part E widens this).
+ * What of it can be used so far: areas with functions (catalog/). A reading function is not asked for yet.
  * The page shows nothing else and stores the rest as „off“, so that nothing starts to count later that nobody saw.
  */
-const USABLE = Object.freeze({ read: ['alone', 'off'] });
+const USABLE = Object.freeze({ read: ['alone', 'off'], outward: ['ask', 'off'], devices: ['alone', 'ask', 'off'] });
 const EFFECTS = Object.freeze(['read', 'vpn_own', 'change', 'outward', 'hard', 'identity', 'personal', 'unknown']);
 // whatever the area says: these need a person, also with full access
 const NEVER_ALONE = Object.freeze(['identity', 'personal', 'unknown']);

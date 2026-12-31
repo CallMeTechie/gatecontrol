@@ -114,8 +114,8 @@ describe('the protocol', () => {
     assert.equal(d.result._meta[`${META}serverInfo`].name, 'gatecontrol');
     assert.ok(d.result.instructions.length < 4096);
     const l = (await send(k, 'tools/list').expect(200)).body.result;
-    assert.deepEqual(l.tools.map((t) => t.name), ['gc_status', 'gc_find', 'gc_describe', 'gc_read']);
-    assert.equal(l.tools.every((t) => t.annotations.readOnlyHint === true && t.description.length < 4096), true);
+    assert.deepEqual(l.tools.map((t) => t.name), ['gc_status', 'gc_find', 'gc_describe', 'gc_read', 'gc_wait', 'gc_change', 'gc_undo']);
+    assert.equal(l.tools.every((t) => t.annotations.readOnlyHint === !['gc_change', 'gc_undo'].includes(t.name) && t.description.length < 4096), true);
     assert.equal((await use(k, 'gc_find', { words: 'peers' })).result.resultType, 'complete');
   });
   it('holds headers and body together', async () => {
@@ -136,7 +136,7 @@ describe('the protocol', () => {
     await bad(h, -32602, 400, none);
     const unknown = message('resources/list');
     await bad(headersOf(unknown), -32601, 404, unknown);
-    const tool = message('tools/call', { name: 'gc_change' });
+    const tool = message('tools/call', { name: 'gc_nope' });
     await bad(headersOf(tool), -32602, 400, tool);
   });
   it('2025-11-25: initialize without a session, then the same tools', async () => {
@@ -146,7 +146,7 @@ describe('the protocol', () => {
     const h = { 'MCP-Protocol-Version': '2025-11-25' };
     await raw(k, { jsonrpc: '2.0', method: 'notifications/initialized' }, h).expect(202);
     const l = (await raw(k, { jsonrpc: '2.0', id: 'a', method: 'tools/list' }, h).expect(200)).body;
-    assert.deepEqual([l.id, l.result.tools.length, l.result.resultType], ['a', 4, undefined]);
+    assert.deepEqual([l.id, l.result.tools.length, l.result.resultType], ['a', 7, undefined]);
     assert.deepEqual((await raw(k, { jsonrpc: '2.0', id: 2, method: 'ping' }, h).expect(200)).body.result, {});
     assert.equal((await raw(k, { jsonrpc: '2.0', id: 3, method: 'nope' }, h).expect(200)).body.error.code, -32601);
   });
@@ -175,7 +175,7 @@ describe('the tools', () => {
     const en = (await use(k, 'gc_find', { words: 'traffic over time' })).value.functions.map((f) => f.function);
     assert.ok(de.includes('status.traffic') && en.includes('status.traffic'));
     const all = (await use(k, 'gc_find')).value.areas;
-    assert.equal(Object.values(all).reduce((a, b) => a + b, 0), require('../src/services/mcp/catalog').all().size);
+    assert.equal(Object.values(all).reduce((a, b) => a + b, 0), require('../src/services/mcp/catalog').all().size + require('../src/services/mcp/catalog/changes').all().size);
     assert.ok((await use(k, 'gc_find', { words: 'post peers' })).value.not_available_yet.length);
     const d = (await use(k, 'gc_describe', { function: 'peers.get' })).value;
     assert.deepEqual([d.stage, d.changes_something, d.parameters.type], ['alone', false, 'object']);
@@ -225,10 +225,11 @@ describe('the tools', () => {
     const other = await w.access(kim, w.peer('kiste-zwei', '10.8.0.62'), 'demo');
     const third = await w.access(kim, w.peer('kiste-drei', '10.8.0.63'), 'demo');
     const read = require('../src/services/mcp/read');
-    const entry = require('../src/services/mcp/catalog').get('peers.list');
     const at = []; // what works right now: end() answers, through() is the endpoint being done with it
     t.mock.method(require('../src/services/mcp/dispatch'), 'call', (route, given, who, finished = () => {}) => new Promise((end, fail) => { at.push({ who: who.accessId, end: () => end({ status: 200, body: { ok: true, peers: [] } }), giveUp: () => fail(Object.assign(new Error('timeout'), { code: 'timeout' })), through: finished }); }));
-    const go = (id) => read.run(entry, {}, { accessId: id, userId: kim.id }).then(() => 'ok', (e) => e.code);
+    const looked = () => w.db.prepare("SELECT COALESCE(SUM(n), 0) AS n FROM mcp_reads WHERE function = 'peers.list'").get().n;
+    const start = looked();
+    const go = (id) => read.read(id, 'peers.list', {}).then(() => 'ok', (e) => e.code);
     const until = async (n) => { for (let i = 0; i < 100 && at.length < n; i++) await new Promise((r) => { setTimeout(r, 10); }); return at.length; };
     const all = [go(access.id), go(access.id), go(access.id)];
     await until(3);
@@ -237,6 +238,7 @@ describe('the tools', () => {
     assert.equal(await until(4), 4);
     assert.equal(await go(third.id), 'busy', 'four of all');
     assert.equal(await all[2], 'busy');
+    assert.equal(looked() - start, 4, 'who was told „busy“ has not looked anything up');
     // nobody waits any more, but it still works
     at[0].giveUp();
     assert.equal(await all[0], 'timeout');

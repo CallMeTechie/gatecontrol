@@ -39,7 +39,11 @@ router.post('/', mcpLimiter, express.json({ limit: '256kb' }), async (req, res) 
   try {
     store.used(access.id);
     const lang = require('../services/notify/text').userLang(access.owner_user_id);
-    const r = await protocol.handle(req.body, req.headers, { accessId: access.id, ip: req.ip, lang });
+    // whoever closes the connection only stops waiting; what was laid out goes its way
+    const gone = new AbortController();
+    res.on('close', () => gone.abort());
+    const r = await protocol.handle(req.body, req.headers, { accessId: access.id, ip: req.ip, lang, signal: gone.signal });
+    if (gone.signal.aborted) return undefined;
     return r.body ? res.status(r.status).json(r.body) : res.status(r.status).end();
   } catch (e) {
     logger.error({ err: e.message, stack: e.stack }, 'mcp: request failed');

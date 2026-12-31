@@ -48,7 +48,7 @@ const { loc } = require('../../services/plugins/manifest');
 const { ID_RE, LIMITS } = require('../../services/plugins/constants');
 const { pluginApiLimiter, uploadLimiter } = require('../../middleware/rateLimit');
 const logger = require('../../utils/logger');
-const { actorId } = require('../../utils/principal');
+const { actorId, personId } = require('../../utils/principal');
 
 const router = Router();
 
@@ -686,6 +686,7 @@ function forwardPath(raw) {
 /** The app token or the browser login behind a request (personContext.origins). */
 function originOf(req) {
   if (req.tokenAuth === true) return req.tokenId == null ? null : 'app:' + req.tokenId;
+  if (personId(req) === null) return null; // Claude Code: neither an app nor a browser
   return req.sessionID ? require('../../services/userSessions').originOf(req.sessionID) : null;
 }
 
@@ -741,3 +742,4 @@ router.all('/:id/api/{*rest}', forwarder((req) => currentUser(req)));
 
 module.exports = router;
 module.exports.forwarder = forwarder;
+module.exports.originOf = originOf;

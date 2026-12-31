@@ -30,6 +30,28 @@ describe('the page', () => {
     }
   });
 
+  it('one request has a page of its own, reached from the notice through the sign-in and nothing else', async () => {
+    const id = `req_${'a1'.repeat(12)}`;
+    const r = await kim.get(`/claude-code/${id}`).expect(200);
+    assert.ok(r.text.includes(`data-request="${id}"`));
+    assert.match(r.headers['content-security-policy'], /frame-ancestors 'none'/);
+    for (const bad of ['x', 'req_1', `${id}1`, `${id}%22`]) assert.equal((await kim.get(`/claude-code/${bad}`)).headers.location, '/claude-code');
+    assert.equal((await kim.get(`${B}/requests/${id}`)).status, 404);
+    const to = (await supertest(w.app).get(`/portal/claude/${id}`).expect(302)).headers.location;
+    assert.equal(to, `http://localhost:3000/login?returnTo=${encodeURIComponent(`/claude-code/${id}`)}`);
+    const { portalNext } = require('../src/services/portalTickets');
+    const { safeApprovalsLink } = require('../src/middleware/auth');
+    assert.equal(portalNext(`/portal/claude/${id}`), `/portal/claude/${id}`);
+    assert.equal(safeApprovalsLink(`/claude-code/${id}`), `/claude-code/${id}`);
+    for (const bad of [`${id}/x`, id.toUpperCase(), 'req_', `${id}?a=//boese.example`]) {
+      assert.equal(portalNext(`/portal/claude/${bad}`), null, bad);
+      assert.equal(safeApprovalsLink(`/claude-code/${bad}`), null, bad);
+      assert.ok(!/boese/.test((await supertest(w.app).get(`/portal/claude/${bad}`)).headers.location || ''));
+    }
+    const mia = await w.person('mia-zwei', { role: 'user', passkey: false });
+    assert.equal((await mia.get(`/claude-code/${id}`)).headers.location, '/profile');
+  });
+
   it('is in the menu once there is a Linux computer with the agent; one: straight there, several: a choice', async () => {
     const menu = async () => (await kim.get('/peers')).text.includes('id="nav-claude"');
     assert.equal(await menu(), false);
@@ -56,7 +78,7 @@ describe('the page', () => {
 
   it('offers only what can be used; internet never alone', async () => {
     const areas = (await kim.get(B).expect(200)).body.areas;
-    assert.deepEqual(areas.filter((a) => a.usable.length).map((a) => [a.id, a.usable]), [['read', ['alone', 'off']]]);
+    assert.deepEqual(areas.filter((a) => a.usable.length).map((a) => [a.id, a.usable]), [['read', ['alone', 'off']], ['outward', ['ask', 'off']], ['devices', ['alone', 'ask', 'off']]]);
     assert.ok(!areas.find((a) => a.id === 'outward').modes.includes('alone'));
     for (const l of ['de', 'en']) {
       const s = require(`../src/i18n/${l}.json`);

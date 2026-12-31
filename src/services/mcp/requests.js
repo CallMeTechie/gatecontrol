@@ -29,31 +29,42 @@ const APART = Object.freeze(['identity', 'outward']);
 const HOUR = 3600000;
 const REASON_MAX = 200;
 const KEY_RE = /^[A-Za-z0-9_-]{8,64}$/;
-// control, direction and invisible characters: they could make a text look like another one
-const HIDDEN_RE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Co}\p{Cn}]/gu;
 
 const iso = (ms) => (ms ? new Date(ms).toISOString() : null);
 
 function cleanReason(v) {
   if (v === undefined || v === null || v === '') return null;
   if (typeof v !== 'string' || v.length > 4000) throw new McpError('invalid', { field: 'reason' });
-  const text = v.toWellFormed().replace(/\s+/g, ' ').replace(HIDDEN_RE, '').trim();
-  return text ? [...text].slice(0, REASON_MAX).join('') : null;
+  return require('./plain').said(v, REASON_MAX) || null;
+}
+
+/**
+ * Places an endpoint is still working at although nobody waits for it any more: it may write there at any moment, so nothing
+ * else does until it is through. In memory: with the server the endpoint ends, too.
+ */
+const held = new Map(); // place → how many
+const placesOf = (s) => [s.target, ...s.claims];
+const isHeld = (s) => placesOf(s).some((p) => held.has(p));
+function hold(s, finished, then) {
+  const all = placesOf(s);
+  for (const p of all) held.set(p, (held.get(p) || 0) + 1);
+  finished.then(then).catch((e) => logger.warn({ err: e.message }, 'mcp: late step not looked at')).then(() => { for (const p of all) { const n = held.get(p) - 1; if (n) held.set(p, n); else held.delete(p); } });
 }
 
 /** One step as GateControl understands it now. Throws McpError. */
-async function prepared(access, step, requestId = null) {
+async function prepared(access, step, requestId = null, undo = false) {
   const fn = functions.get(step.function);
   if (!fn) throw new McpError('unknown_function', { function: String(step.function).slice(0, 100) });
   if (fn.locked) throw new McpError('refused', { function: fn.id });
-  const r = await fn.prepare(step.params, { access, userId: access.owner_user_id, requestId });
+  const r = await fn.prepare(step.params, { access, userId: access.owner_user_id, requestId, undo });
   if (typeof r.target !== 'string' || !r.target) throw new Error(`function ${fn.id} names no target`);
   // said now, not after somebody confirmed it for nothing: what cannot be compared would never run
   try { for (const v of [r.params, r.before, r.texts]) store.canonical(v); } catch (e) {
     logger.error({ err: e.message, function: fn.id }, 'mcp: function lays out what cannot be compared');
     throw new McpError('failed', { function: fn.id });
   }
-  return { fn: { ...fn, effect: r.effect || fn.effect }, function: fn.id, target: r.target, effect: r.effect || fn.effect, params: r.params, before: r.before, texts: r.texts, secret: fn.secret === true };
+  // the entry can only be loosened by itself, one case only be made stricter
+  return { fn: { ...fn, effect: r.effect || fn.effect, ...(r.always === true ? { always: true } : {}) }, undo: r.undo || null, claims: r.claims || [], function: fn.id, target: r.target, effect: r.effect || fn.effect, params: r.params, before: r.before, texts: r.texts, secret: fn.secret === true };
 }
 
 /** Works the access, and does nothing more urgent forbid it? */
@@ -62,47 +73,59 @@ function need(access) {
   if (why) throw new McpError(why === 'stopped' ? 'stopped' : 'no_access');
 }
 
+/** What speaks against a request going on: for what the person began herself only she counts, not how the access is set. */
+function problemOf(r, access) {
+  if (!r.by_person) return accesses.problemOf(access);
+  return access && access.owner_user_id === r.owner_user_id && accesses.admin(r.owner_user_id) ? null : 'owner';
+}
+/** The stage of a function for a request. The person confirms each of her own, whatever an area says; locked stays locked. */
+const stageFor = (r, fn, access) => (r.by_person ? (fn.locked ? 'refuse' : 'ask') : stage.stageOf(fn, accesses.areasOf(access)));
+
 /**
  * Claude proposes. body: { steps: [{ function, params }], reason?, request_key } → the request's row: already approved
  * when the access may do all of it alone, else open.
  */
-async function propose(accessId, body, now = Date.now()) {
+async function propose(accessId, body, now = Date.now(), { undoOf = null, byPerson = false } = {}) {
   const b = body && typeof body === 'object' ? body : {};
   switchOff();
-  need(store.access(accessId));
+  if (!byPerson) need(store.access(accessId));
   if (typeof b.request_key !== 'string' || !KEY_RE.test(b.request_key)) throw new McpError('invalid', { field: 'request_key' });
   if (!Array.isArray(b.steps) || !b.steps.length || b.steps.length > MAX_STEPS) throw new McpError('invalid', { field: 'steps' });
   if (b.steps.some((s) => !s || typeof s !== 'object' || Object.keys(s).some((k) => !['function', 'params'].includes(k)))) throw new McpError('invalid', { field: 'steps' });
   const reason = cleanReason(b.reason);
   const steps = [];
-  for (const s of b.steps) steps.push(await prepared(store.access(accessId), s));
+  for (const s of b.steps) steps.push(await prepared(store.access(accessId), s, null, undoOf !== null));
 
   // from here to the insert nothing waits: what is checked is what is stored
   tidy(now);
   const access = store.access(accessId);
-  need(access);
+  if (!byPerson) need(access);
   const content = store.contentOf(steps);
   const known = store.byKey(accessId, b.request_key);
   if (known) { if (known.content === content) return known; throw new McpError('key_reused'); }
   const live = store.liveOf(accessId);
-  const twin = live.find((r) => r.content === content);
+  const twin = live.find((r) => r.content === content && r.undo_of === undoOf && !r.by_person === !byPerson);
   if (twin) return twin;
-  const may = stage.stageOfAll(steps.map((s) => s.fn), accesses.areasOf(access));
+  const may = byPerson ? (steps.some((s) => s.fn.locked) ? 'refuse' : 'ask') : stage.stageOfAll(steps.map((s) => s.fn), accesses.areasOf(access));
   if (may === 'refuse') throw new McpError('refused');
   if (steps.some((s) => APART.includes(s.effect) && steps.some((x) => x.effect !== s.effect))) throw new McpError('apart');
-  if (may === 'ask') {
-    if (live.filter((r) => r.state === 'open').length >= MAX_OPEN) throw new McpError('too_many', { max: MAX_OPEN });
+  // the second step would meet a place the first has just changed: nobody was shown that
+  const taken = steps.flatMap(placesOf);
+  if (new Set(taken).size !== taken.length) throw new McpError('same_target');
+  if (steps.some(isHeld)) throw new McpError('held');
+  if (may === 'ask' && !byPerson) {
+    if (live.filter((r) => r.state === 'open' && !r.by_person).length >= MAX_OPEN) throw new McpError('too_many', { max: MAX_OPEN });
     if (store.rejections(accessId, now - HOUR) >= REJECT_ALL || steps.some((s) => store.rejectedAt(accessId, s.function, s.target, now - HOUR) >= REJECT_SAME)) throw new McpError('paused');
   }
-  const r = store.addRequest({ access, stage: may, state: may === 'alone' ? 'approved' : 'open', reason, requestKey: b.request_key, catalogVersion: functions.VERSION, expiresAt: now + VALID_MS }, steps, now);
-  if (may === 'alone') { store.move(r.id, 'approved', 'approved', { via: 'rule', decided_at: now }); schedule(r.id); } else tell(accessId);
+  const r = store.addRequest({ access, stage: may, state: may === 'alone' ? 'approved' : 'open', reason, requestKey: b.request_key, undoOf, byPerson, catalogVersion: functions.VERSION, expiresAt: now + VALID_MS }, steps, now);
+  if (may === 'alone') { store.move(r.id, 'approved', 'approved', { via: 'rule', decided_at: now }); schedule(r.id); } else if (!byPerson) tell(accessId); // she is looking at it already
   return store.request(r.id);
 }
 
 /** One notice at a time per access: the next one goes out when the first is decided. */
 function tell(accessId) {
   if (notices.isWaiting(accessId)) return;
-  const next = store.inState('open').find((r) => r.access_id === accessId);
+  const next = store.inState('open').find((r) => r.access_id === accessId && !r.by_person);
   if (next) notices.waiting(next, store.steps(next.id).length);
 }
 function settled(r) { notices.withdraw(r.id); tell(r.access_id); }
@@ -123,7 +146,7 @@ function checkApprove(id, digest, who) {
   if (accesses.sameComputer(who.ip, accesses.peer(access.peer_id))) throw new McpError('same_computer');
   if (r.state !== 'open') throw closed(r);
   if (typeof digest !== 'string' || digest !== r.digest || !store.intact(r, store.steps(id))) throw new McpError('digest');
-  const why = accesses.problemOf(access);
+  const why = problemOf(r, access);
   if (why) throw new McpError(why === 'stopped' ? 'stopped' : 'no_access');
   return r;
 }
@@ -204,13 +227,13 @@ async function run(id) {
   if (!store.intact(r, store.steps(id)) || r.catalog_version !== functions.VERSION) return end(id, 'canceled', 'digest');
   for (const s of store.steps(id)) {
     const access = store.access(r.access_id);
-    const why = accesses.problemOf(access);
+    const why = problemOf(r, access);
     if (why) return end(id, 'canceled', why);
     let now;
     let asShown;
     const params = store.paramsOf(s);
     try {
-      now = await prepared(access, { function: s.function, params }, id);
+      now = await prepared(access, { function: s.function, params }, id, !!r.undo_of);
       // everything the person saw or that decides: a function that forgets a name in `before` still shows it in its texts
       asShown = now.effect === s.effect && now.target === s.target && store.canonical(now.before) === s.before && store.same(now.params, params) && store.same(now.texts, store.parse(s.texts));
     } catch (e) {
@@ -218,19 +241,28 @@ async function run(id) {
       return end(id, 'changed', e instanceof McpError ? e.code : 'internal');
     }
     // asked again with the settings of this moment: an area switched off since then counts
-    const may = stage.stageOf(now.fn, accesses.areasOf(store.access(r.access_id)));
-    if (accesses.problemOf(store.access(r.access_id)) || may === 'refuse') return end(id, 'canceled', 'refused');
+    const may = stageFor(r, now.fn, store.access(r.access_id));
+    if (problemOf(r, store.access(r.access_id)) || may === 'refuse') return end(id, 'canceled', 'refused');
     // stricter than it was let through with: nobody agreed to that
     if (may === 'ask' && r.stage === 'alone') return end(id, 'changed', 'stricter');
+    if (isHeld(now)) return end(id, 'changed', 'held');
     if (!asShown) return end(id, 'changed', 'changed');
     if (!store.moveStep(id, s.n, 'waiting', 'running')) return end(id, 'needs_attention', 'state');
     try {
       const result = await actor.run({ kind: 'claude', accessId: r.access_id, requestId: id, step: s.n, approvedBy: r.via === 'portal' ? r.decided_name : null },
         () => now.fn.apply(now.params, { access, userId: access.owner_user_id, requestId: id }));
       store.setResult(id, s.n, result);
+      if (now.undo && !now.secret) await keepUndo(id, s.n, now, access);
       store.moveStep(id, s.n, 'running', 'done');
     } catch (e) {
       logger.warn({ err: e.message, requestId: id, step: s.n }, 'mcp: step failed');
+      // nobody waited for its end: it may still do it, or have done it. „as before“ would be a guess. When it is through and
+      // the place is another one, the step can be taken back like any other
+      if (e.finished) {
+        hold(now, e.finished, async () => { if (!now.secret && now.undo && !(await stillBefore(s, access))) await keepUndo(id, s.n, now, access); });
+        store.moveStep(id, s.n, 'running', 'attention', e.code);
+        return end(id, 'needs_attention', 'late');
+      }
       const untouched = await stillBefore(s, access);
       store.moveStep(id, s.n, 'running', untouched ? 'failed' : 'attention', e instanceof McpError ? e.code : 'failed');
       return end(id, untouched ? 'failed' : 'needs_attention', 'failed');
@@ -239,9 +271,41 @@ async function run(id) {
   return end(id, 'done');
 }
 
+/** The step is done whatever happens here: at worst it cannot be taken back. */
+async function keepUndo(id, n, step, access) {
+  try { store.setUndo(id, n, store.canonical(await step.fn.state(step.params, { access, userId: access.owner_user_id, requestId: id })), step.undo); } catch (e) { logger.warn({ err: e.message, requestId: id, step: n }, 'mcp: the way back of a step is not kept'); }
+}
+
+/** What of a request can be taken back, last step first. → [{ n, function, params, after }] */
+const undoable = (id) => store.steps(id).filter((s) => ['done', 'attention'].includes(s.state) && s.undo && s.after).reverse().map((s) => ({ n: s.n, ...store.parse(s.undo), after: s.after }));
+
+/**
+ * Takes back what a request did: a request of its own, with the stage of what it leads to. Never over something that
+ * was changed since. byPerson: she does it herself on the page, also while the access is off or stopped. Throws McpError: not_found, not_undoable, undone, changed_since, and what propose() throws.
+ */
+async function undo(accessId, id, { reason = null, byPerson = false } = {}) {
+  const r = store.request(id);
+  if (!r || r.access_id !== accessId) throw new McpError('not_found');
+  const steps = undoable(id);
+  if (!steps.length) throw new McpError('not_undoable');
+  const known = store.undoOf(id);
+  if (known && known.state === 'open' && !known.by_person === !byPerson) return known;
+  // hers and Claude's at the same time: whichever is confirmed first counts, the other then finds the place changed
+  const other = known && known.state === 'open';
+  if (known && !other) throw new McpError('undone');
+  const access = store.access(accessId);
+  if (!byPerson) need(access);
+  for (const s of steps) {
+    let is = null;
+    try { is = store.canonical(await functions.get(s.function).state(s.params, { access, userId: access.owner_user_id, requestId: null })); } catch { is = null; }
+    if (is !== s.after) throw new McpError('changed_since', { step: s.n });
+  }
+  return propose(accessId, { steps: steps.map((s) => ({ function: s.function, params: s.params })), reason, request_key: `undo-${require('node:crypto').randomBytes(12).toString('hex')}` }, Date.now(), { undoOf: id, byPerson });
+}
+
 /** Is the place of a step exactly as it was before it? What cannot be read is not. */
 async function stillBefore(s, access) {
-  try { return store.canonical((await prepared(access, { function: s.function, params: store.paramsOf(s) }, s.request_id)).before) === s.before; } catch { return false; }
+  try { return store.canonical((await prepared(access, { function: s.function, params: store.paramsOf(s) }, s.request_id, !!(store.request(s.request_id) || {}).undo_of)).before) === s.before; } catch { return false; }
 }
 
 // ─── Time, stop, restart ───
@@ -265,12 +329,15 @@ function tidy(now = Date.now()) {
   }
 }
 
-/** Nothing undecided and nothing not yet begun goes on; a step at work is finished. accessId null: all of them. */
-function cancel(code, accessId = null) {
+/**
+ * Nothing undecided and nothing not yet begun goes on; a step at work is finished. accessId null: all of them. What the
+ * person began herself stays: stopping Claude does not stop her. people: that as well (a backup was put in).
+ */
+function cancel(code, accessId = null, { people = false } = {}) {
   require('./parts').drop(accessId);
   let n = 0;
   for (const r of store.inState('open', 'approved')) {
-    if (accessId !== null && r.access_id !== accessId) continue;
+    if ((accessId !== null && r.access_id !== accessId) || (r.by_person && !people)) continue;
     if (store.move(r.id, r.state, 'canceled', { code, ended_at: Date.now() })) { store.skipRest(r.id); notices.withdraw(r.id); n += 1; }
   }
   return n;
@@ -292,11 +359,11 @@ async function settle() {
 
 /** A backup was put in: numbers mean something else now, a running step cannot be looked at any more. */
 function dropAll(code) {
-  cancel(code);
+  cancel(code, null, { people: true });
   for (const r of store.inState('running')) {
     for (const s of store.steps(r.id)) store.moveStep(r.id, s.n, 'running', 'attention', code);
     if (store.move(r.id, 'running', 'needs_attention', { code, ended_at: Date.now() })) store.skipRest(r.id);
   }
 }
 
-module.exports = { VALID_MS, MAX_OPEN, MAX_STEPS, propose, beginApprove, approve, reject, begin, confirmed, row, tidy, cancel, settle, dropAll, iso, _idle: () => chain };
+module.exports = { VALID_MS, MAX_OPEN, MAX_STEPS, propose, undo, undoable, beginApprove, approve, reject, begin, confirmed, row, tidy, cancel, settle, dropAll, iso, _idle: () => chain };

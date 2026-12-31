@@ -10,6 +10,7 @@
  *   GET  /computers                              Linux computers with the agent      GET /computers/:id      GET /accesses/:id/log   what it looked up, what changed
  *   GET  /requests?access=&state=open|closed&limit=      GET /requests/:id
  *   POST /requests/:id/confirm { digest }   POST /requests/:id/approve { digest, confirmation } → 202   POST /requests/:id/reject
+ *   POST /requests/:id/undo → 201 the request that takes it back
  *   POST /stop      POST /resume/confirm      POST /resume { confirmation }
  */
 
@@ -62,7 +63,7 @@ router.post('/accesses/confirm', mcpDecisionLimiter, answer(async (req) => begun
 router.post('/accesses', mcpDecisionLimiter, answer(async (req) => ({ access: await mcp.saveAccess(null, body(req), taken(req)) }), 201));
 router.post('/accesses/:id/confirm', mcpDecisionLimiter, answer(async (req) => begun(req, await mcp.beginAccess(idOf(req), body(req), who(req)))));
 router.put('/accesses/:id', mcpDecisionLimiter, answer(async (req) => ({ access: await mcp.saveAccess(idOf(req), body(req), taken(req)) })));
-router.get('/accesses/:id/log', answer((req) => ({ entries: mcp.log(idOf(req), req.language) })));
+router.get('/accesses/:id/log', answer((req) => ({ entries: mcp.log(idOf(req), req.language, who(req)) })));
 router.delete('/accesses/:id', answer((req) => { mcp.removeAccess(idOf(req), who(req)); return {}; }));
 
 router.get('/requests', answer((req) => {
@@ -75,6 +76,8 @@ router.get('/requests/:id', answer(requestOf));
 router.post('/requests/:id/confirm', mcpDecisionLimiter, answer(async (req) => begun(req, await mcp.beginApprove(String(req.params.id), body(req), who(req)))));
 router.post('/requests/:id/approve', mcpDecisionLimiter, answer(async (req) => { await mcp.approve(String(req.params.id), body(req), taken(req)); return requestOf(req); }, 202));
 router.post('/requests/:id/reject', answer((req) => { mcp.reject(String(req.params.id), who(req)); return requestOf(req); }));
+
+router.post('/requests/:id/undo', mcpDecisionLimiter, answer(async (req) => ({ request: await mcp.undo(String(req.params.id), who(req)) }), 201));
 
 router.post('/stop', answer((req) => { mcp.stopAll(who(req)); return mcp.overview(personId(req)); }));
 router.post('/resume/confirm', mcpDecisionLimiter, answer(async (req) => begun(req, await mcp.beginResume(who(req)))));

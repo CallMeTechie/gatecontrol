@@ -74,6 +74,8 @@ const NEXT_RE = /^\/(?:portal\/?)?(?:#([a-z0-9-]{1,60}))?$/;
 // „Ansehen“ on a waiting plan of the assistant: a page of the portal that only leads on to the sign-in of the administration
 const PLAN_RE = /^\/portal\/plan\/plan_([0-9a-f]{24})$/;
 
+const CLAUDE_RE = /^\/portal\/claude\/req_([0-9a-f]{24})$/; // the same for a request of Claude Code
+
 // the same for what the assistant noticed by itself, its orders and weekly reports (docs/feature-ki-assistent-beobachten.md)
 const WATCH_RE = /^\/portal\/(?:observation\/obs_([0-9a-f]{24})|report\/(\d{4})-W(\d{2})|(observations|orders))$/;
 function watchPath(raw) {
@@ -89,6 +91,8 @@ function portalNext(raw) {
   if (typeof raw !== 'string' || !raw || raw.length > NEXT_MAX) return null;
   const plan = PLAN_RE.exec(raw);
   if (plan) return `/portal/plan/plan_${plan[1]}`;
+  const claude = CLAUDE_RE.exec(raw);
+  if (claude) return `/portal/claude/req_${claude[1]}`;
   const seen = watchPath(raw);
   if (seen) return seen;
   const m = NEXT_RE.exec(raw);

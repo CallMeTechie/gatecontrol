@@ -33,19 +33,19 @@ function allowed(accessId, id, params) {
  */
 async function read(accessId, id, params, { ip = null, lang = 'de' } = {}) {
   const { e, access } = allowed(accessId, id, params);
-  reads.count(accessId, e.id);
-  return run(e, params, { accessId, userId: access.owner_user_id, ip, lang });
+  return run(e, params, { accessId, userId: access.owner_user_id, ip, lang }, () => reads.count(accessId, e.id));
 }
 
 /** The values of a row as one text, without the names of its fields. */
 const shown = (x) => (x !== null && typeof x === 'object' ? Object.values(x).map(shown).join(' ') : String(x)).toLowerCase();
 
 /** Without asking anybody: read() above, and later a confirmed request. */
-async function run(e, params, who) {
+async function run(e, params, who, count = () => {}) {
   const { q, ...given } = catalog.parse(e, params);
   const free = await slots.place(who.accessId);
   let call;
-  try { call = dispatch.call(e.route, given, who, free); } catch (x) { free(); throw x; }
+  // counted only now: whoever was told „busy“ has not looked anything up
+  try { count(); call = dispatch.call(e.route, given, who, free); } catch (x) { free(); throw x; }
   const r = await call;
   if (r.status === 404) throw new McpError('not_found', { function: e.id });
   if (r.status < 200 || r.status > 299 || !r.body) {

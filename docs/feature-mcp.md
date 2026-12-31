@@ -9,7 +9,8 @@ Umkehrbare erst nach Bestätigung am Handy, auf Wunsch zeitlich begrenzt ohne R�
 | B | Zugänge, Anfragen, Bestätigung, Not-Aus (`src/services/mcp/`, `src/routes/api/mcp.js`, Migration 185), noch ohne Eingang und ohne Funktionen | **vorhanden** |
 | C | Verzeichnis (`services/mcp/catalog/`), 188 lesende Funktionen, davon 30 `personal`, Verteiler (`dispatch.js`), Formfilter (`shape.js`), Freitext (`cleaner.js`) | **vorhanden** |
 | D | Eingang `/mcp` (`src/routes/mcp.js`, `services/mcp/{keys,protocol,tools,reads}.js`, Migration 186), Lesen; Seite „Claude Code“ je Rechner | **vorhanden** |
-| E, F | Ändern mit Bestätigung und Rückgängig, dann die übrigen Funktionen | geplant |
+| E | Ändern mit Bestätigung und Rückgängig (`catalog/changes/`, `gc_change`, `gc_wait`, `gc_undo`, Migration 187) | E1 **vorhanden**: Ablauf, Bestätigungsseite, Protokoll mit „Rückgängig“ und zwei Funktionen (`peers.rename`, `routes.switch`). E2 geplant: Webadresse anlegen, Domain je Zugang, Bremse |
+| F | die übrigen Funktionen | geplant |
 | G | Vollzugriff auf Zeit | geplant |
 | H | Funktionen der Plugins | geplant |
 
@@ -60,10 +61,10 @@ Die Folgen sind absichtlich ungleich:
 - `isToken(req)` ist für Claude `false`. Der CSRF-Schutz greift also, und wo nur Schlüssel ausgeschlossen sind, käme Claude durch. Deshalb darf **nur** der Verteiler einen Handler so aufrufen,
   und nur für eine Funktion aus dem Verzeichnis, deren Stufe gerade geprüft ist.
 
-**Pflicht vor E, erstens:** `services/remote/facade.js` (`middleware`), `routes/api/rdp.js` (`appOnly`) und `routes/api/plugins.js` (`originOf`) lesen „kein Schlüssel“ weiter als „Browser“. Ein Anrufer, der
-beides nicht ist, käme dort als Browser vorbei. Heute endet das bei 410 oder ohne Folge; vor E müssen die drei nach `personId` fragen.
+**Erledigt vor E:** `services/remote/facade.js` (`middleware`), `routes/api/rdp.js` (`appOnly`) und `routes/api/plugins.js` (`originOf`) lasen „kein Schlüssel“ als „Browser“. Sie fragen jetzt nach der Person; wer beides nicht ist,
+bekommt 403 oder keine Herkunft (`tests/mcp_neither.test.js`).
 
-**Pflicht vor E, zweitens:** 130 Zeilen in 41 Dateien der Verwaltungs-API und dazu `confirmIdentity`, `gatewaySsh/access` und `twoFactorPolicy` lesen `req.session.userId` als **handelnde** Person, nicht als
+**Pflicht je Funktion:** 130 Zeilen in 41 Dateien der Verwaltungs-API und dazu `confirmIdentity`, `gatewaySsh/access` und `twoFactorPolicy` lesen `req.session.userId` als **handelnde** Person, nicht als
 Wächter. Ohne Sitzung brechen sie ab. Sie werden je Bereich umgestellt, wenn seine Funktionen dazukommen (C, E, F). Eine Browser-Sitzung wird nicht nachgeahmt.
 
 ## Zugang (Teil B)
@@ -127,8 +128,8 @@ Entschieden wird **je Faktor** (`reauth.begin`, Option `factor` als Funktion): Z
 | Tabelle | Felder |
 |---|---|
 | `mcp_accesses` | id, owner_user_id, peer_id, person_basis, computer_basis, account, enabled, areas (JSON), created_at, last_used_at, revoked_at |
-| `mcp_requests` | id, access_id, owner_user_id, state, stage, digest, content (Prüfwert „dieselbe Sache“), catalog_version, reason, request_key, created_at, expires_at, decided_at, decided_by, decided_name, method, via, code, started_at, ended_at |
-| `mcp_request_steps` | request_id, n, function, target, effect, params, secret, before, texts, state, code, result. Geheime Parameter liegen verschlüsselt und werden mit dem Ende der Anfrage gelöscht |
+| `mcp_requests` | id, undo_of (E), access_id, owner_user_id, state, stage, digest, content (Prüfwert „dieselbe Sache“), catalog_version, reason, request_key, created_at, expires_at, decided_at, decided_by, decided_name, method, via, code, started_at, ended_at |
+| `mcp_request_steps` | request_id, n, function, target, effect, params, secret, before, texts, state, code, result, after, undo (E). Geheime Parameter liegen verschlüsselt und werden mit dem Ende der Anfrage gelöscht |
 | dazu später | `web_domain` (E) und `idle_minutes` (G) am Zugang |
 | `mcp_marks` | kind (`user`, `peer`), ref, rev, factor_lost_at, old_email, email_changed_at. Trigger schreiben hier. Baut eine spätere Migration `users`, `peers`, `api_tokens` oder `admin_passkeys` neu auf, muss sie die Trigger wieder anlegen (Test) |
 | `mcp_factors` | user_id, factor, since, counts_at, mail, devices, told_at, reminded, pressed_at, blocked |
@@ -217,7 +218,7 @@ Solche Adressen sind als „von Claude angelegt“ gekennzeichnet. Sie schließe
 
 - Antworten werden Feld für Feld gebaut, nie durchgereicht.
 - Zugriffsprotokolle **ohne Abfrageteil** (alles ab `?`). Was wie ein Einmal-Link aussieht (lange zufällige Teile eines Pfads), wird gekürzt.
-- **Nicht zu viel auf einmal** (`slots.js`): Zwei Abfragen je Zugang und vier insgesamt arbeiten gleichzeitig, weitere bekommen nach 5 Sekunden `busy`. Der Platz wird erst frei, wenn der Endpunkt wirklich fertig ist, nicht wenn niemand mehr wartet. Das Lesen großer Protokolle gibt nach 8 ms
+- **Nicht zu viel auf einmal** (`slots.js`): Zwei Abfragen je Zugang und vier insgesamt arbeiten gleichzeitig, weitere bekommen nach 5 Sekunden `busy`. Der Platz wird erst frei, wenn der Endpunkt wirklich fertig ist, nicht wenn niemand mehr wartet, spätestens nach 3 Minuten. `busy` zählt nicht als Abfrage. Das Lesen großer Protokolle gibt nach 8 ms
   allen anderen die Gelegenheit, dranzukommen, auch wenn ein Administrator im Browser fragt.
 - Eine **Lesebremse**: 600 Abfragen je Stunde und Zugang, jeder Teil einer Antwort zählt. Darüber `too_many_reads` bis zum Ende der Stunde und ein Eintrag im Protokoll. Sie stört keine Arbeit, begrenzt aber das Abziehen von Netzdaten.
 - **`personal`** ist, was jemand getan hat und wann oder wo jemand war: Aktivitätsprotokoll, Zugriffe auf Webadressen auch über die Web-Firewall, Anmeldungen und Sperren, Geräte im Heimnetz, DNS-Anfragen, Datenverkehr im Verlauf und je Gerät,
@@ -233,6 +234,22 @@ Solche Adressen sind als „von Claude angelegt“ gekennzeichnet. Sie schließe
 - **Server-Protokoll nur mit benannten Feldern** (`FIELDS` in `reads/operation.js`). Alle anderen stehen als „vorhanden, nicht gezeigt“ in `hidden`, nur mit Namen.
 - **Kennungen haben eine feste Form:** eine Zahl, bei Plugins ein Name, der nicht das Wort eines Nachbar-Endpunkts ist (`history`, `updates`).
 - **Lesen schreibt nichts.** `GET /settings/backup/ssh-key` legt beim ersten Mal ein Schlüsselpaar an und ist deshalb keine lesende Funktion.
+
+### Regeln für ändernde Funktionen
+
+Sie gelten für **jede** Funktion in `catalog/changes/`, auch für die der Plugins.
+
+1. **Verglichen wird alles, was wirkt.** `state` nennt, was die Seite zeigt, und dazu einen Prüfwert über die **ganze** Zeile und alles, was daran hängt (`place.js`): weitere Ziele, Spiegelung, ein Verbund von Gateways mit seinen Mitgliedern, Filter, Zugriffsliste samt der Geräte berechtigter Personen, Anmeldung, Zeitfenster, weitere Namen.
+   Ausgenommen ist nur, was dort als Messwert oder Ereignis benannt ist. Eine neue Spalte oder Tabelle zählt damit von selbst. Der Prüfwert ist mit einem Schlüssel gebildet, denn in den Zeilen stehen auch Prüfsummen von Passwörtern.
+2. **Gezeigt wird jedes Ziel.** Jede Stelle, zu der etwas führt oder die eine Kopie bekommt, steht als eigene Zeile da, ebenso die Zahl der erlaubten Geräte.
+3. **Keine Antwort heißt „Bitte nachsehen“.** Antwortet ein Endpunkt nicht rechtzeitig, ist der Schritt `attention` und die Anfrage `needs_attention`, nie `failed`: „alles wie vorher“ wäre geraten. Bis er wirklich fertig ist, ist **genau diese Stelle** gesperrt (`held`), für Claude und für die Person; alles andere läuft weiter. Hat er es doch noch getan, lässt es sich danach zurücknehmen.
+4. **Namen, die Claude vergeben hat, stehen nie allein.** Hat es ein Gerät umbenannt, steht 7 Tage lang der frühere Name dabei, überall wo eine Bestätigungsseite das Gerät nennt (`names.deviceOf`). Vergibt die Person danach selbst einen Namen, endet das. Ein neuer Name darf keine Adresse enthalten und
+   keinem anderen Gerät bis auf Groß- und Kleinschreibung, Punkte, Striche oder Leerzeichen gleichen. Zurück zum alten Namen geht immer. Dasselbe gilt für alles andere, dem Claude einen Namen geben kann.
+5. **Texte** laufen durch `plain.js`: nichts Unsichtbares, höchstens zwei Zeichen übereinander. In der Begründung werden Anführungszeichen ersetzt, damit sie die der Seite nicht schließen kann. Umlaute und fremde Schriften bleiben.
+6. **Zwei Schritte einer Anfrage** dürfen weder dieselbe Stelle ändern noch denselben Endwert beanspruchen (`claims`).
+7. **Halb Ausgeführtes** steht im Protokoll je Schritt so, wie es ist, und lässt sich zurücknehmen.
+8. **Mitteilungen über Gescheitertes** kommen je Zugang höchstens alle 10 Minuten, aber nur für das, was Claude ohne Rückfrage tun wollte. Was die Person bestätigt hat und was „Bitte nachsehen“ heißt, wird immer gemeldet. Alles steht im Protokoll.
+9. **Kein Erraten:** Was eine Ablehnung über Vorhandenes verrät (`taken`), gibt es nur, wenn „Nachsehen“ an ist, sonst heißt es allgemein `not_possible`.
 
 ### Tests, ohne die nichts dazukommt
 
@@ -324,6 +341,14 @@ Basis `/api/v1/mcp`, nur Administrator-Sitzung, CSRF. Fehler wie überall `{ ok:
 
 **„Alles stoppen“** übersteht Neustart und das Einspielen einer Sicherung. Ein Schritt, der gerade läuft, wird fertig; die Oberfläche sagt das. Danach beginnt keiner mehr.
 
+**Zurücknehmen** (`gc_undo`, `POST /requests/:id/undo`): Nach jedem Schritt merkt sich GateControl, wie die Stelle danach ist (`after`) und welcher Schritt zurückführt (`undo`). Zurückgenommen wird mit einer **eigenen Anfrage** (`undo_of`), in umgekehrter Reihenfolge.
+
+- Hat seitdem jemand dieselbe Stelle geändert, geschieht nichts (`changed_since`). Einmal zurückgenommen ist `undone`; eine abgelehnte Rücknahme darf noch einmal versucht werden.
+- Nicht zurücknehmen lassen sich Schritte mit geheimen Werten und Funktionen ohne `undo` (`not_undoable`).
+- Eine Anfrage ändert jede Stelle höchstens einmal (`same_target`): Der zweite Schritt träfe sonst auf einen Stand, den niemand gesehen hat.
+- **Nimmt die Person selbst zurück** (`by_person`), geht das auch, wenn der Zugang aus, entfernt oder alles gestoppt ist, denn gerade dann will man aufräumen. Dafür zählt nur sie: Administrator, Besitzerin des Zugangs, nicht vom Rechner aus. Es fragt **immer**, auch wo Claude es allein dürfte,
+  und geht nur über die Seite: `gc_undo` setzt es nie. So eine Anfrage meldet sich nicht am Handy, zählt nicht zu den offenen Anfragen und Ablehnungen von Claude und bleibt bei „Alles stoppen“ stehen.
+
 **`undo`** kann wieder öffnen, was zu war. Die Stufe wird deshalb am Zustand **nach** der Rücknahme berechnet, wie bei jeder anderen Änderung.
 
 Das Protokoll liegt in eigenen Tabellen. „Protokolle löschen“ in den Einstellungen leert es nicht.
@@ -351,7 +376,9 @@ im Schlüssel gespeicherten. Die Quelle kommt aus Caddy: `trust proxy` muss `loo
 | `gc_web_address` | Webadresse anlegen (dieselbe Funktion, bequemer) | E |
 | `gc_shares` | eigene Freigaben zeigen und beenden | mit `publish` |
 
-- `gc_change` wartet nie. `gc_wait` antwortet nach höchstens 100 Sekunden, Fortschritt alle 15: `waiting`, `done`, `rejected`, `expired`, `changed`, `failed`. Bricht der Strom ab, endet nur das Warten, nie die Anfrage.
+- `gc_change` wartet auf niemanden. Was ohne Rückfrage läuft, ist meist gleich fertig (höchstens 20 Sekunden), sonst kommt die Nummer der Anfrage.
+- `gc_wait` antwortet nach höchstens **50 Sekunden** (`waiting`, `done`, `rejected`, `expired`, `changed`, `failed`, `needs_attention`, `canceled`); steht es noch auf `waiting`, fragt das Modell noch einmal. Bewusst ohne Strom und Fortschritt: So bleibt jede Antwort eine gewöhnliche, und kein Weg
+  dazwischen muss Ströme können. Bricht die Verbindung ab, endet nur das Warten, nie die Anfrage. Höchstens 5 warten je Zugang.
 - Nur die lesenden Werkzeuge und `gc_wait` tragen `readOnlyHint`. Einen so gekennzeichneten Aufruf kann Claude Code nach einem Abriss von selbst wiederholen. `request_key` ist Pflicht, damit auch ein wiederholtes `gc_change` nichts doppelt tut.
 - Ergebnisse höchstens 40.000 Zeichen, mit Blättern, höchstens 5 Teile. Alle Teile stammen aus demselben Augenblick (`parts.js`: nur im Speicher, 3 Minuten, zwei Antworten je Zugang, beim Entzug weg; danach `part_gone`), und bei jedem steht, dass es fremde Daten sind. Über 50.000 legt Claude Code sie als Datei ab. Beschreibungen und `instructions` höchstens 4.096 Zeichen, das Wichtigste zuerst.
 - Fehler in Parametern kommen als Ergebnis mit `isError`, damit das Modell sie berichtigen kann.
@@ -363,7 +390,12 @@ im Schlüssel gespeicherten. Die Quelle kommt aus Caddy: `trust proxy` muss `loo
 `/peers/<id>/claude` (`claude-code.njk`, `claude-code.js`), eine Seite des Kerns. Hinein geht es über „Claude Code“ im Menü (`/claude-code`; sichtbar mit Lizenz, sobald es einen Linux-Rechner mit Agent gibt; bei genau einem direkt zu dessen Seite)
 und über „⋯“ beim Rechner unter „Peers / Clients“.
 
-- Sie zeigt nur, was sich benutzen lässt: `stage.USABLE`. In D ist das „Nachsehen“ mit „Allein“ und „Aus“. „Fragen“ fehlt, weil es noch keine Rückfrage gibt. **Alles andere speichert sie als „Aus“**, damit mit E nichts zu gelten beginnt, was niemand gesehen hat.
+- Sie zeigt nur, was sich benutzen lässt: `stage.USABLE`. In E1 sind das „Nachsehen“ (Allein, Aus), „Ins Internet öffnen“ (Fragen, Aus) und „Geräte und Gateways“ (Allein, Fragen, Aus). **Alles andere speichert sie als „Aus“**, damit nichts zu gelten beginnt, was niemand gesehen hat.
+  Zugänge aus D haben die neuen Bereiche deshalb auf „Aus“.
+- **Eine Anfrage** hat eine eigene Seite, `/claude-code/<Nummer>`: was sich ändert (Sätze von GateControl), Warnungen, getrennt davon die Begründung von Claude, „Mit Passkey bestätigen“, „Ablehnen“, Restzeit. Der Passkey wird sofort gefragt, der Knopf ist die Entscheidung; mit der 2FA-App kommt der gemeinsame Dialog.
+  Danach steht dort, was daraus geworden ist. „Lieber mit Anmeldung davor“ kommt mit „Webadresse anlegen“ (E2).
+- Vom Handy führt „Ansehen“ über `/portal/claude/<Nummer>` zur Anmeldung der Verwaltung und von dort auf die Seite. Unterwegs steht nichts über den Inhalt; die Ziele werden aus festen Teilen neu gebaut (`safeClaudeLink`, `portalNext`).
+- Im Protokoll steht bei einer Änderung, wer sie erlaubt hat, und „Rückgängig“. Was nicht geschehen ist, steht dort nur mit seinem Titel.
 - Ohne zweiten Faktor führt sie zu dessen Einrichtung (`/profile#passkeys`, `/profile#two-factor`), ein zu junger wird mit Datum genannt.
 - Was eine Bestätigung braucht, sagt der Server (`confirm_required`); die Seite fragt dann mit dem gemeinsamen Dialog (`GCConfirm.run`) und schickt genau dasselbe noch einmal.
 - Niemand kann sie einbetten: `frame-ancestors 'none'` und `X-Frame-Options: DENY`.

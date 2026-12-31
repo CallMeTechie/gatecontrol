@@ -57,7 +57,7 @@ const used = (id, now = Date.now()) => db().prepare('UPDATE mcp_accesses SET las
  */
 function digestOf(r, steps) {
   return sha(canonical({
-    v: 1, id: r.id, stage: r.stage, access: r.access_id, owner: r.owner_user_id, catalog: r.catalog_version, expires: r.expires_at, reason: r.reason,
+    v: 1, id: r.id, stage: r.stage, access: r.access_id, owner: r.owner_user_id, catalog: r.catalog_version, expires: r.expires_at, reason: r.reason, ...(r.undo_of ? { undoes: r.undo_of } : {}), ...(r.by_person ? { person: 1 } : {}),
     steps: steps.map((s) => ({ n: s.n, function: s.function, effect: s.effect, params: s.params, before: s.before, texts: s.texts })),
   }));
 }
@@ -72,10 +72,10 @@ function addRequest(r, steps, now) {
   const id = `req_${crypto.randomBytes(12).toString('hex')}`;
   const content = contentOf(steps);
   const rows = steps.map((s, i) => { const row = rowOf(s); return { ...row, n: i + 1, params: s.secret ? encrypt(row.params) : row.params, secret: s.secret ? 1 : 0 }; });
-  const head = { id, access_id: r.access.id, owner_user_id: r.access.owner_user_id, catalog_version: r.catalogVersion, expires_at: r.expiresAt, reason: r.reason, stage: r.stage };
+  const head = { id, access_id: r.access.id, owner_user_id: r.access.owner_user_id, catalog_version: r.catalogVersion, expires_at: r.expiresAt, reason: r.reason, stage: r.stage, undo_of: r.undoOf || null, by_person: r.byPerson ? 1 : 0 };
   db().transaction(() => {
-    db().prepare(`INSERT INTO mcp_requests (id, access_id, owner_user_id, state, stage, digest, content, catalog_version, reason, request_key, created_at, expires_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, head.access_id, head.owner_user_id, r.state, r.stage, digestOf(head, rows), content, head.catalog_version, head.reason, r.requestKey, now, head.expires_at);
+    db().prepare(`INSERT INTO mcp_requests (id, access_id, owner_user_id, state, stage, digest, content, catalog_version, reason, request_key, created_at, expires_at, undo_of, by_person)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, head.access_id, head.owner_user_id, r.state, r.stage, digestOf(head, rows), content, head.catalog_version, head.reason, r.requestKey, now, head.expires_at, head.undo_of, head.by_person);
     const ins = db().prepare('INSERT INTO mcp_request_steps (request_id, n, function, target, effect, params, secret, before, texts) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
     for (const s of rows) ins.run(id, s.n, s.function, s.target, s.effect, s.params, s.secret, s.before, s.texts);
   })();
@@ -104,13 +104,18 @@ const moveStep = (id, n, from, to, code = null) => db().prepare('UPDATE mcp_requ
 const skipRest = (id) => db().prepare("UPDATE mcp_request_steps SET state = 'skipped' WHERE request_id = ? AND state = 'waiting'").run(id);
 const setResult = (id, n, result) => db().prepare('UPDATE mcp_request_steps SET result = ? WHERE request_id = ? AND n = ?').run(result == null ? null : JSON.stringify(result), id, n);
 
+/** How the place is after a step and the step that leads back; without both nothing can be taken back. */
+const setUndo = (id, n, after, undo) => db().prepare('UPDATE mcp_request_steps SET after = ?, undo = ? WHERE request_id = ? AND n = ?').run(after, JSON.stringify(undo), id, n);
+/** The request that takes this one back: at work, waiting or done. */
+const undoOf = (id) => db().prepare("SELECT * FROM mcp_requests WHERE undo_of = ? AND state IN ('open', 'approved', 'running', 'done', 'needs_attention') ORDER BY rowid DESC LIMIT 1").get(id) || null;
+
 const inState = (...states) => db().prepare(`SELECT * FROM mcp_requests WHERE state IN (${states.map(() => '?').join(', ')}) ORDER BY created_at, rowid`).all(...states);
 const liveOf = (accessId) => inState(...LIVE).filter((r) => r.access_id === accessId);
 const byKey = (accessId, key) => db().prepare('SELECT * FROM mcp_requests WHERE access_id = ? AND request_key = ?').get(accessId, key) || null;
 /** Said no since `since`: to everything, or to one function at one target, whatever else was different. */
-const rejections = (accessId, since) => db().prepare("SELECT COUNT(*) AS n FROM mcp_requests WHERE access_id = ? AND state = 'rejected' AND decided_at >= ?").get(accessId, since).n;
+const rejections = (accessId, since) => db().prepare("SELECT COUNT(*) AS n FROM mcp_requests WHERE access_id = ? AND by_person = 0 AND state = 'rejected' AND decided_at >= ?").get(accessId, since).n;
 const rejectedAt = (accessId, fn, target, since) => db().prepare(`SELECT COUNT(DISTINCT r.id) AS n FROM mcp_requests r JOIN mcp_request_steps s ON s.request_id = r.id
-  WHERE r.access_id = ? AND r.state = 'rejected' AND r.decided_at >= ? AND s.function = ? AND s.target = ?`).get(accessId, since, fn, target).n;
+  WHERE r.access_id = ? AND r.by_person = 0 AND r.state = 'rejected' AND r.decided_at >= ? AND s.function = ? AND s.target = ?`).get(accessId, since, fn, target).n;
 function list({ accessId = null, open = null, limit = 50 } = {}) {
   const where = [];
   const args = [];
@@ -123,4 +128,4 @@ function prune(now) {
   return db().prepare("DELETE FROM mcp_requests WHERE state NOT IN ('open', 'approved', 'running') AND created_at < ?").run(now - KEEP_MS).changes;
 }
 
-module.exports = { LIVE, canonical, same, sha, parse, access, accesses, accessFor, addAccess, setAccess, setBasis, revoke, used, contentOf, addRequest, isRequestId, request, steps, intact, paramsOf, move, moveStep, skipRest, setResult, inState, liveOf, byKey, rejections, rejectedAt, list, prune };
+module.exports = { LIVE, canonical, same, sha, parse, access, accesses, accessFor, addAccess, setAccess, setBasis, revoke, used, contentOf, addRequest, isRequestId, request, steps, intact, paramsOf, move, moveStep, skipRest, setResult, setUndo, undoOf, inState, liveOf, byKey, rejections, rejectedAt, list, prune };

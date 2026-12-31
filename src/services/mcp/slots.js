@@ -10,7 +10,7 @@ const logger = require('../../utils/logger');
 const PER_ACCESS = 2;
 const ALL = 4;
 const WAIT_MS = 5000;
-const STUCK_MS = 10 * 60000; // an endpoint that never answers must not keep its place for ever
+const STUCK_MS = 3 * 60000; // an endpoint that never answers must not keep its place for ever
 
 const taken = new Map(); // accessId → how many
 let total = 0;
