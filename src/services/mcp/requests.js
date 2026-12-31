@@ -114,7 +114,10 @@ async function propose(accessId, body, now = Date.now(), { undoOf = null, byPers
   if (twin) return twin;
   let may = byPerson ? (steps.some((s) => s.fn.locked) ? 'refuse' : 'ask') : stage.stageOfAll(steps.map((s) => s.fn), accesses.areasOf(access));
   if (may === 'refuse') throw new McpError('refused');
-  if (steps.some((s) => APART.includes(s.effect) && steps.some((x) => x.effect !== s.effect))) throw new McpError('apart');
+  const mixed = steps.filter((s) => APART.includes(s.effect) && steps.some((x) => x.effect !== s.effect));
+  // the way back opens what was open before, beside the rest of the same request: always confirmed, the opening comes first
+  if (mixed.some((s) => undoOf === null || s.effect !== 'outward')) throw new McpError('apart');
+  if (mixed.length) { may = 'ask'; steps.sort((a, b) => (b.effect === 'outward') - (a.effect === 'outward')); }
   // the second step would meet a place the first has just changed: nobody was shown that
   const taken = steps.flatMap(placesOf);
   if (new Set(taken).size !== taken.length) throw new McpError('same_target');

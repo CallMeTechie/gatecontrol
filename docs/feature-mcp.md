@@ -302,7 +302,7 @@ Zustand eines Schritts: `waiting`, `running`, `done`, `failed`, `attention`, `sk
 - **Nur die Person, der der Zugang gehört.** Andere Administratoren sehen und stoppen, bestätigen aber nicht. Von der VPN-Adresse des Rechners, auf dem Claude läuft, wird abgelehnt. Das ist nur eine Hilfe gegen Versehen: Derselbe Rechner
   erreicht GateControl auch am VPN vorbei. **Schutz ist der Faktor.**
 - Gültig 15 Minuten. Direkt vor jedem Schritt wird der Zustand mit dem gezeigten verglichen und die Stufe am **dann** geltenden Zustand neu berechnet. Weicht etwas ab oder wird die Stufe strenger: `changed`, nichts wird geschrieben.
-- Höchstens 10 Schritte je Anfrage. `identity` und `outward` stehen nie mit etwas anderem in einer Anfrage. Die Seite zeigt die strengsten zuerst und nennt die Reihenfolge der Ausführung.
+- Höchstens 10 Schritte je Anfrage. `identity` und `outward` stehen nie mit etwas anderem in einer Anfrage. Ausnahme ist das Zurücknehmen: War eine Webadresse vorher offen, steht das Öffnen zusammen mit dem Rest der Anfrage da, zuerst, mit Warnung und immer mit neuer Bestätigung. Die Seite zeigt die strengsten zuerst und nennt die Reihenfolge der Ausführung.
 - Einmal: `open → approved → running` je Wechsel nur einmal möglich. Startet der Server mitten in einem Schritt neu, sieht er nach, was gilt, und wiederholt nie. Freigegebenes, das noch nicht begonnen hat, verfällt dann.
 - `request_key` oder gleicher Inhalt liefert die offene Anfrage zurück. Höchstens 5 offene. **Höchstens eine offene Mitteilung über Anfragen** je Zugang: Die nächste kommt, wenn über die erste entschieden ist.
   Warnungen (Öffnung ins Internet, Zugang ein oder aus, Bremse) warten nie dahinter.
