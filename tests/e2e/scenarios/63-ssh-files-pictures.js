@@ -28,6 +28,8 @@ module.exports = (ctx) => {
         await row(p, 'logo.png').waitFor();
         return p;
       }
+      /** A line is written when the last byte is through, the page may be ahead of it. */
+      const logged = async (p, n) => { for (let i = 0; i < 400 && app.log.length < n; i++) await p.waitForTimeout(20); };
       const row = (p, name) => p.locator('.rf-row', { has: p.locator('.rf-nm b').and(p.getByText(name, { exact: true })) });
       const click = (p, name) => row(p, name).locator('.rf-open').click();
       const state = (p) => p.locator('.rf-state');
@@ -57,6 +59,7 @@ module.exports = (ctx) => {
         step('files pictures: downloaded from there, Escape goes back and lets go of it', fs.readFileSync(await d.path()).equals(png) && gone);
         errors.length = 0; // the fetch above is refused, that is what it asks
 
+        await logged(p, 2);
         const log = app.log.map(([a, x]) => a + ' ' + path.basename(x.path || '')).join();
         step('files pictures: the log tells looking from downloading', log === 'open logo.png,download logo.png', log);
 
@@ -66,6 +69,7 @@ module.exports = (ctx) => {
         await back(p);
         const says = [];
         for (const n of ['falsch.png', 'kaputt.png']) { await click(p, n); await p.locator('.rf-stage').getByText('nicht anzeigen').waitFor(); says.push(n); await back(p); }
+        await logged(p, 5);
         const before = app.log.length;
         await click(p, 'riesig.png');
         await p.locator('.rf-stage').getByText('zu groß zum Anzeigen').waitFor();
