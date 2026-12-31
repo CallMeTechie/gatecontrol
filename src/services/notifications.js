@@ -66,8 +66,8 @@ const CATALOGUE = [
   { id: 'routes', events: [
     { id: 'route_state', types: ['route_down', 'route_up'], free: true },
     { id: 'route_lifecycle', types: ['route_created', 'route_deleted'] },
-    // An access list that is on and holds nobody (services/emptyLists.js): once per address
-    { id: 'route_list', types: ['route_list_empty'] },
+    // An access list that is on and holds nobody, or that the update switched off (services/emptyLists.js): once per address
+    { id: 'route_list', types: ['route_list_empty', 'route_list_off'] },
   ] },
   { id: 'system', events: [
     { id: 'system_restart', types: ['system_start', 'wg_restart'] },

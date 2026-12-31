@@ -5323,6 +5323,21 @@ const migrations = [
     sql: `
       UPDATE routes SET monitoring_status = NULL, monitoring_last_change = NULL, monitoring_response_time = NULL WHERE target_kind = 'gateway';`,
   },
+  {
+    version: 192,
+    name: 'route_list_off',
+    // An access list that is on and holds no device lets nobody in from now on (services/emptyLists.js). One case was a described
+    // state: people or groups entered, their devices not let through, no device ticked — the list restricted nothing, people only
+    // decide who sees and opens the address. There the list is switched off: the same as before. Run for older backups as well.
+    sql: "INSERT OR IGNORE INTO settings (key, value) VALUES ('route_list_off_told', '[]');",
+    run(db) {
+      const people = (json) => { try { const v = JSON.parse(json || '[]'); return Array.isArray(v) && v.length > 0; } catch { return false; } };
+      const rows = db.prepare(`SELECT r.id, r.domain, r.user_ids, EXISTS (SELECT 1 FROM route_group_acl g WHERE g.route_id = r.id) AS groups FROM routes r
+        WHERE r.acl_enabled = 1 AND r.acl_people = 0 AND r.route_type <> 'l4' AND NOT EXISTS (SELECT 1 FROM route_peer_acl a WHERE a.route_id = r.id)`).all().filter((r) => r.groups || people(r.user_ids));
+      for (const r of rows) db.prepare('UPDATE routes SET acl_enabled = 0 WHERE id = ?').run(r.id);
+      db.prepare("UPDATE settings SET value = ? WHERE key = 'route_list_off_told'").run(JSON.stringify(rows.map((r) => r.id)));
+    },
+  },
 ];
 
 module.exports = { migrations };

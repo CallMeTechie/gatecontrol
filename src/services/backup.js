@@ -20,7 +20,7 @@ const BACKUP_VERSION = 5;
 const SUPPORTED_VERSIONS = [2, 3, 4, 5];
 // Settings never taken from a backup: the "unsigned plugins" switch needs a
 // typed confirmation on this server (a restore must not turn it on).
-const RESTORE_SKIP_SETTINGS = new Set(['plugins.allow_unsigned']);
+const RESTORE_SKIP_SETTINGS = new Set(['plugins.allow_unsigned', 'route_list_off_told']);
 
 // Tables intentionally skipped in backup: they are ephemeral (sessions,
 // activity_log, login_attempts, traffic_snapshots, peer_traffic_snapshots,
@@ -507,6 +507,7 @@ function exportTables(db) {
       settings,
       webhooks,
       route_auth: routeAuth,
+      empty_lists: 'nobody', // what an access list without a device means in this file (emptyLists.asBefore)
       plugins: null, // collectBackup()
       builtin_integrations: exportBuiltin(db),
       // Einstellungen › Sicherheit: bans set by hand (the automatic ones are
@@ -1449,6 +1450,7 @@ async function restoreBackup(backup) {
     // Tables of the former built-in integrations (kept until imported into
     // their plugins): replaced only when the backup carries them.
     builtinRows = require('./builtinBackup').restoreAll(db, builtinIntegrations, { userIdByName });
+    if (backup.data.empty_lists !== 'nobody') require('./emptyLists').asBefore(db);
     settlePlans();
     settleMcp();
     // … and nothing the assistant noticed or was told to watch goes on by itself (docs/feature-ki-assistent-beobachten.md)
