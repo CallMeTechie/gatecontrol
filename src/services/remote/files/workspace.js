@@ -540,8 +540,9 @@ class Workspace {
     this._writing();
     const s = await this._sftp();
     const at = pathOfId(dir);
-    const p = await this._change(s, 'mkdir', { path: show(paths.join(at, name)) }, async () => folder.create(s, at, name, { owner: await this._newOwner(s, at, 'folder'), trash: this.trash }));
-    return { id: paths.idOf(paths.split(p).name) };
+    let root = 0;
+    const p = await this._change(s, 'mkdir', { path: show(paths.join(at, name)) }, async () => folder.create(s, at, name, { owner: await this._newOwner(s, at, 'folder'), trash: this.trash, onRoot: () => { root++; } }));
+    return { id: paths.idOf(paths.split(p).name), ...(root ? { root } : {}) };
   }
 
   /** The folders of an uploaded folder, one inside the other; the ones that are there are used → { dir } */
@@ -551,6 +552,7 @@ class Workspace {
     names.forEach((n) => paths.name(n)); // all of them before the first is made
     const s = await this._sftp();
     let at = pathOfId(dir);
+    let root = 0;
     await here(s, [at]);
     for (const n of names) {
       this._still();
@@ -559,10 +561,10 @@ class Workspace {
       // a link to a folder is not followed: the files would land somewhere else than shown
       if (a && a.type !== 'dir') throw new SftpError('exists');
       // „whose the folder is“: of the one it is made in, which may be somebody else's than the one above
-      if (!a) { const into = at; await this._change(s, 'mkdir', { path: show(p) }, async () => folder.create(s, into, n, { owner: await this._newOwner(s, into, owner), trash: this.trash })); }
+      if (!a) { const into = at; await this._change(s, 'mkdir', { path: show(p) }, async () => folder.create(s, into, n, { owner: await this._newOwner(s, into, owner), trash: this.trash, onRoot: () => { root++; } })); }
       at = p;
     }
-    return { dir: paths.idOf(at) };
+    return { dir: paths.idOf(at), ...(root ? { root } : {}) };
   }
 
   /** "system": only with its name of now in `confirm` */
@@ -833,7 +835,7 @@ class Workspace {
     const p = await this._change(u.sftp, 'upload', { path: show(u.target), size: u.size, ...(u.replace ? { replaced: true } : {}) }, () => u.finish(() => this._still()));
     this.uploads.delete(id);
     this._forget(p);
-    return { id: paths.idOf(paths.split(p).name), ...(u.saved ? { stamp: u.saved } : {}), ...(u.tight ? { tight: true } : {}) };
+    return { id: paths.idOf(paths.split(p).name), ...(u.saved ? { stamp: u.saved } : {}), ...(u.tight ? { tight: true } : {}), ...(u.keptRoot ? { root: 1 } : {}), ...(u.special ? { special: 1 } : {}) };
   }
 
   async uploadCancel(id) {
