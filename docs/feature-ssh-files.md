@@ -456,6 +456,9 @@ wird es gespeichert. Entpackt wird nichts, ZIP-Dateien auf dem Gerät bleiben ge
 - **Links** unterhalb der Auswahl werden weder verfolgt noch eingepackt, ebenso Pipes und Geräte. Ein selbst ausgewählter Link steht wie beim
   Herunterladen für sein Ziel. Ist er einer von mehreren ausgewählten Einträgen, fällt das leicht nicht auf: Als root bleibt er dann draußen und
   steht in der Liste. Als Konto wird ihm gefolgt, und Seite (`links`) und Protokoll nennen sein Ziel. Wird eine Datei nach dem Zählen gegen einen Link getauscht, bleibt sie draußen.
+- **Gepackt wird, was angezeigt war:** Die Seite schickt mit, was sie zu jedem Eintrag angezeigt hat (`seen`: Datei, Ordner, Link). Stimmt das nicht
+  mehr, heißt es `changed`. Als root kommt bei einem einzeln ausgewählten Link zuerst nur sein Ziel zurück (`ask`). Erst mit der Zustimmung zu genau
+  diesem Ziel (`to`) wird gezählt und gepackt.
 - **Was fehlt,** steht mit Grund in „Nicht enthalten.txt“ am Ende des ZIP, auch Dateien ohne Leserechte. Die Seite sagt es dazu.
 - **Namen** sind für jedes System harmlos: `\ / : * ? " < > |`, Steuer- und Schreibrichtungszeichen werden zu `_`, ebenso Punkte und
   Leerzeichen am Ende. Kein Name führt beim Entpacken aus dem Zielordner heraus, und keiner verdeckt einen anderen (sonst „(2)“), auch

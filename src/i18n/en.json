@@ -2360,6 +2360,8 @@
   "remote.files.zip_left_other": "{{n}} entries are missing in the ZIP, for example links or files you may not read. They are listed in “Not included.txt”.",
   "remote.files.zip_links_one": "One link leads elsewhere. The ZIP holds what it points to:",
   "remote.files.zip_links_other": "{{n}} links lead elsewhere. The ZIP holds what they point to:",
+  "remote.files.zip_link_title": "Download a link?",
+  "remote.files.zip_link_to": "“{{name}}” is a link. As administrator, the ZIP will hold what it points to:",
   "remote.files.err_zip_slow": "Counting takes too long. Choose fewer folders at a time.",
   "remote.files.err_zip_large": "Together this is more than 20 GB. Choose less at a time.",
   "remote.files.open": "Open",
