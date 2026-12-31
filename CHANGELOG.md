@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.383.1] — 2026-12-31
+
+### Fixes
+- Hinweis auf Weiterleitungen und Anmeldungen, die nicht wirken (#749)
+
+---
+
 ## [1.383.0] — 2026-12-31
 
 ### Features
