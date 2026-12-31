@@ -5326,14 +5326,19 @@ const migrations = [
   {
     version: 191,
     name: 'device_access',
-    // A device and the access of its app belong together (docs/feature-device-access.md). off_reason 'access': switched off
-    // because its access ended, on again when it is set up anew. disabled_peer_ids: what disabling the account switched off.
-    // token_id: the app that opened a web address; without its access, or with the device off, the session does not count.
+    // A device and the access of its app belong together (docs/feature-device-access.md). off_reason: 'access', its access
+    // ended (on again when it is set up anew), 'account', the account of its person is disabled (on again with it),
+    // 'directory', switched off by a directory sync (on again with it, also those from before), else by hand.
+    // new_keys: before it is on again it gets new ones. token_id: the app that opened a web address; without its access, or with
+    // the device off, the session does not count — those from before do not say which app it was: the apps open the address anew.
     sql: `
       ALTER TABLE peers ADD COLUMN off_reason TEXT;
-      ALTER TABLE users ADD COLUMN disabled_peer_ids TEXT;
-      ALTER TABLE route_auth_sessions ADD COLUMN token_id INTEGER;`,
-    detect: (db) => hasColumn(db, 'peers', 'off_reason') && hasColumn(db, 'users', 'disabled_peer_ids') && hasColumn(db, 'route_auth_sessions', 'token_id'),
+      ALTER TABLE peers ADD COLUMN new_keys INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE route_auth_sessions ADD COLUMN token_id INTEGER;
+      UPDATE peers SET off_reason = 'directory' WHERE enabled = 0 AND id IN (
+        SELECT j.value FROM directory_links l, json_each(CASE WHEN json_valid(l.disabled_peer_ids) THEN l.disabled_peer_ids ELSE '[]' END) j);
+      DELETE FROM route_auth_sessions WHERE email LIKE 'app:%';`,
+    detect: (db) => hasColumn(db, 'peers', 'off_reason') && hasColumn(db, 'peers', 'new_keys') && hasColumn(db, 'route_auth_sessions', 'token_id'),
   },
 ];
 

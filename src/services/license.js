@@ -934,7 +934,7 @@ async function enforceLimitsInternal({ restoreOnly = false } = {}) {
       const room = limit === -1 ? -1 : limit - count;
       if (room === 0 || room < -1) continue;
       const back = db.prepare(
-        `SELECT id, ${nameCol} as label FROM ${table} WHERE enabled = 0 AND license_disabled = 1${cond} ORDER BY created_at ASC, id ASC LIMIT ?`
+        `SELECT id, ${nameCol} as label FROM ${table} WHERE enabled = 0 AND license_disabled = 1${type === 'peer' ? ' AND new_keys = 0' : ''}${cond} ORDER BY created_at ASC, id ASC LIMIT ?`
       ).all(room);
       if (back.length === 0) continue;
       const on = db.prepare(`UPDATE ${table} SET enabled = 1, license_disabled = 0, updated_at = datetime('now') WHERE id = ?`);

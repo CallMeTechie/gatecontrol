@@ -82,6 +82,7 @@
       case 'aria-current': n.setAttribute('aria-current', s); break;
       case 'data-user-id': n.dataset.userId = s; break;
       case 'data-token-id': n.dataset.tokenId = s; break;
+      case 'data-peer-id': n.dataset.peerId = s; break;
       case 'data-device-id': n.dataset.deviceId = s; break;
       case 'data-scope': n.dataset.scope = s; break;
       case 'data-mb-state': n.dataset.mbState = s; break;
@@ -518,18 +519,34 @@
   }
   // ── Accesses of apps whose device is gone (services/deviceAccess.js) ─
   async function loadNoDevice() {
-    try { state.noDevice = (await call('GET', '/api/v1/users/tokens-without-device')).tokens || []; } catch (_) { state.noDevice = []; }
+    let r = {};
+    try { r = await call('GET', '/api/v1/users/tokens-without-device'); } catch (_) { /* not shown then */ }
+    state.noDevice = r.tokens || [];
+    state.stillOn = r.devices || [];
     const n = state.noDevice.length;
-    show($('us-nodev'), n > 0);
-    if (n) {
-      $('us-nodev-title').textContent = P('us.nodev.title', n);
-      $('us-nodev-text').textContent = P('us.nodev.text', n);
+    const m = state.stillOn.length;
+    show($('us-nodev'), n + m > 0);
+    if (n + m) {
+      $('us-nodev-title').textContent = [m ? P('us.nodev.on', m) : '', n ? P('us.nodev.title', n) : ''].filter(Boolean).join(' · ');
+      $('us-nodev-text').textContent = T('us.nodev.text');
     }
     if ($('us-dlg-nodev').style.display === 'flex') renderNoDevice();
   }
   function renderNoDevice() {
     const list = clear($('us-nodev-list'));
-    if (!state.noDevice.length) { list.appendChild(el('li', { class: 'us-muted' }, T('us.nodev.empty'))); return; }
+    state.stillOn.forEach((d) => {
+      const off = el('button', { type: 'button', class: 'btn btn-sm us-btn-danger' }, T('us.nodev.off'));
+      off.addEventListener('click', async () => {
+        if (!await D.confirm({ danger: true, title: T('us.nodev.off_title', { name: d.name }), message: T('us.nodev.off_text', { user: d.user }) + (d.id === state.here ? ' ' + T('us.confirm.own_device') : ''), okLabel: T('us.nodev.off_ok') })) return;
+        window.btnLoading(off);
+        try { pendingHint(await call('PUT', '/api/v1/users/devices-of-disabled/' + d.id + '/off')); await loadNoDevice(); } catch (err) { window.btnReset(off); D.alert({ message: errMsg(err), danger: true }); }
+      });
+      list.appendChild(el('li', { class: 'us-orph', 'data-peer-id': String(d.id) }, [
+        el('div', { class: 'us-orph-info' }, [el('b', null, d.name), el('div', { class: 'us-hint' }, d.user + ' · ' + T('us.nodev.on_row'))]),
+        el('div', { class: 'us-orph-ctl' }, [off]),
+      ]));
+    });
+    if (!state.noDevice.length && !state.stillOn.length) { list.appendChild(el('li', { class: 'us-muted' }, T('us.nodev.empty'))); return; }
     state.noDevice.forEach((t) => {
       const keep = el('button', { type: 'button', class: 'btn btn-sm btn-ghost' }, T('us.nodev.keep'));
       const revoke = el('button', { type: 'button', class: 'btn btn-sm us-btn-danger' }, T('us.revoke'));
@@ -1023,6 +1040,7 @@
     try {
       const res = await call('PUT', '/api/v1/users/' + u.id + '/toggle');
       toast(off ? T('us.toast.enabled', { name }) : T('us.toast.disabled', { name }));
+      pendingHint(res);
       if (off && res.devices && res.devices.left) D.alert({ message: P('us.confirm.left_off', res.devices.left) });
       await loadUsers();
       if (state.selId === u.id) await refreshDetail();
@@ -1245,17 +1263,21 @@
     if (state.selId) await refreshDetail();
   }
 
+  /** The running VPN did not take it over yet: said, not hidden behind „done“ */
+  function pendingHint(r) { if (r && r.vpn_pending) D.alert({ message: T('us.confirm.vpn_pending'), danger: true }); }
   async function revokeToken(t, after) {
     const ok = await D.confirm({
       danger: true,
       title: T('us.confirm.revoke_title', { name: t.name }),
       message: T(!isDevice(t) ? 'us.confirm.revoke_api' : (t.gone ? 'us.nodev.revoke_text' : (t.shares_device ? 'us.confirm.revoke_shared' : 'us.confirm.revoke_device')))
-        + (!t.shares_device && t.peer_id != null && t.peer_id === state.here ? ' ' + T('us.confirm.own_device') : ''),
+        + (!t.shares_device && t.peer_id != null && t.peer_id === state.here ? ' ' + T('us.confirm.own_device') : '')
+        + (isDevice(t) && !t.shares_device ? ' ' + T('us.confirm.browser_stays') : ''),
       okLabel: T('us.confirm.revoke_ok'),
     });
     if (!ok) return false;
     try {
-      await call('DELETE', '/api/v1/tokens/' + t.id);
+      const res = await call('DELETE', '/api/v1/tokens/' + t.id);
+      pendingHint(res);
       toast(T('us.toast.revoked', { name: t.name }));
       if (after) await after();
       return true;
@@ -1878,7 +1900,7 @@
     $('us-wz-code-value').textContent = res.code || '';
     $('us-wz-code-value').classList.remove('is-expired');
     summaryRows($('us-wz-summary'), info);
-    $('us-wz-help').textContent = wz.kind === 'device' ? T('us.wz.help_device') : T('us.wz.help_api');
+    $('us-wz-help').textContent = (wz.kind === 'device' ? T('us.wz.help_device') : T('us.wz.help_api')) + (res.device_off ? ' ' + T('us.wz.device_off') : '');
     const curl = $('us-wz-curl');
     const showCurl = wz.kind === 'token';
     curl.hidden = !showCurl;
@@ -2343,11 +2365,12 @@
     const btn = $('us-del-ok');
     window.btnLoading(btn);
     try {
-      await call('DELETE', '/api/v1/users/' + delUser.id);
+      const gone = await call('DELETE', '/api/v1/users/' + delUser.id);
       window.btnReset(btn);
       closeDlg('us-dlg-delete');
       toast(T('us.del.done', { name: nameOf(delUser) }));
       // The profile of a deleted user is gone: back to the list.
+      if (gone.vpn_pending) await D.alert({ message: T('us.confirm.vpn_pending'), danger: true });
       if (PROFILE && state.selId === delUser.id) { window.location.assign('/users'); return; }
       await Promise.all([loadUsers(), loadOrphans()]);
     } catch (err) { window.btnReset(btn); btn.disabled = false; setError('us-del-error', errMsg(err)); }

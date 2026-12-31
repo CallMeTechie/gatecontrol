@@ -709,7 +709,7 @@ function restoreStorageTargets(db, rows, { peerIdMap, routeIdByDomain }) {
  * conflicts find their account by the restored id (user_ref), else by
  * username. Returns { count, secretReentry: [name] }.
  */
-function restoreDirectories(db, { directories, links, conflicts }, { userIdMap, userIdByName, peerIdMap }) {
+function restoreDirectories(db, { directories, links, conflicts }, { userIdMap, userIdByName, peerIdMap, oldPeers = false }) {
   const result = { count: 0, secretReentry: [] };
   const dCols = columnsOf(db, 'directories');
   if (!dCols.length) return result;
@@ -758,6 +758,8 @@ function restoreDirectories(db, { directories, links, conflicts }, { userIdMap, 
     const uid = userOf(l.user_ref, l.user_name);
     if (!uid) continue;
     const peers = Array.isArray(l.disabled_peer_names) ? l.disabled_peer_names.map(n => peerIdMap.get(n)).filter(Boolean) : [];
+    // a file from before peers.off_reason: what the sync had switched off comes back with the account, as it did
+    if (oldPeers) for (const id of peers) db.prepare("UPDATE peers SET off_reason = 'directory' WHERE id = ? AND enabled = 0 AND off_reason IS NULL").run(id);
     try {
       insLink.run(uid, l.directory_ref, peers.length ? JSON.stringify(peers.map(Number)) : null, ...lCols.map(c => (l[c] === undefined ? null : l[c])));
     } catch (e) { logger.warn({ err: e.message }, 'directory link restore skipped'); }
@@ -1176,7 +1178,7 @@ async function restoreBackup(backup) {
     if (Array.isArray(directoryRows)) {
       directoryResult = restoreDirectories(db,
         { directories: directoryRows, links: directoryLinks, conflicts: directoryConflicts },
-        { userIdMap, userIdByName, peerIdMap });
+        { userIdMap, userIdByName, peerIdMap, oldPeers: !peers.some((p) => 'off_reason' in p) });
     }
 
     // Restore profile pictures — only together with the users they belong

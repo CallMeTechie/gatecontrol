@@ -29,6 +29,8 @@ module.exports = (ctx) => {
   }
   const on = (id) => withDb((db) => (db.prepare('SELECT enabled FROM peers WHERE id = ?').get(id) || {}).enabled === 1);
   const left = (id) => withDb((db) => !!db.prepare('SELECT 1 FROM api_tokens WHERE id = ?').get(id));
+  /** the answer of the server comes after the dialog has closed */
+  const soon = async (fn) => { for (let i = 0; i < 160 && !fn(); i++) await new Promise((x) => setTimeout(x, 50)); return fn(); };
   const asks = async (page) => { await page.waitForSelector('.gcd-dialog .gcd-ok', { timeout: 5000 }); return page.textContent('.gcd-dialog'); };
   const yes = async (page) => { await page.click('.gcd-dialog .gcd-ok'); await until(page, () => !document.querySelector('.gcd-dialog')); };
 
@@ -38,7 +40,8 @@ module.exports = (ctx) => {
       await ctx.login(page);
       const S = seed();
 
-      // ── Accesses without a device ──
+      // ── Accesses without a device, and a device that is on while its account is disabled ──
+      withDb((db) => db.prepare('UPDATE users SET enabled = 0 WHERE id = ?').run(S.person));
       await page.goto(BASE + '/users');
       step('accesses without a device are pointed out', await until(page, () => !document.getElementById('us-nodev').hidden));
       await shot(page, 'device-access-hint');
@@ -53,6 +56,14 @@ module.exports = (ctx) => {
       await asks(page);
       await yes(page);
       step('"revoke" ends the other', await until(page, (n) => document.querySelectorAll('#us-nodev-list .us-orph').length === n - 2, before) && !left(S.t.gone2));
+
+      step('devices of the disabled account are listed, the gateway is not', await page.locator(`#us-nodev-list [data-peer-id="${S.phone}"]`).count() === 1 && await page.locator(`#us-nodev-list [data-peer-id="${S.home}"]`).count() === 0);
+      await page.click(`#us-nodev-list [data-peer-id="${S.phone}"] button`);
+      await asks(page);
+      await shot(page, 'device-access-still-on');
+      await yes(page);
+      step('"switch off" takes it out of the VPN and off the list', await until(page, (id) => !document.querySelector(`#us-nodev-list [data-peer-id="${id}"]`), S.phone) && await soon(() => !on(S.phone)) && on(S.laptop));
+      withDb((db) => { db.prepare('UPDATE users SET enabled = 1 WHERE id = ?').run(S.person); db.prepare('UPDATE peers SET enabled = 1, off_reason = NULL WHERE id = ?').run(S.phone); });
 
       // ── Switching a device off asks ──
       await page.goto(BASE + '/peers');
@@ -75,13 +86,11 @@ module.exports = (ctx) => {
       await shot(page, 'device-access-account');
       await yes(page);
       await until(page, () => !document.getElementById('up-toggle').disabled);
-      await page.waitForTimeout(600);
-      step('disabled: the devices are off, the gateway stays on', !on(S.phone) && !on(S.laptop) && on(S.home));
+      step('disabled: the devices are off, the gateway stays on', await soon(() => !on(S.phone) && !on(S.laptop)) && on(S.home));
       await page.click('#up-toggle');
       await asks(page);
       await yes(page);
-      await page.waitForTimeout(600);
-      step('enabled: they are on again, and only they', on(S.phone) && on(S.laptop) && !on(S.nas));
+      step('enabled: they are on again, and only they', await soon(() => on(S.phone) && on(S.laptop)) && !on(S.nas));
 
       // ── Access of a device revoked ──
       await page.goto(`${BASE}/users/${S.person}?tab=access`);
@@ -91,7 +100,20 @@ module.exports = (ctx) => {
       await asks(page);
       await shot(page, 'device-access-revoke');
       await yes(page);
-      step('revoked: the device is off as well', await until(page, () => !document.querySelector('.gcd-dialog')) && !on(S.phone) && on(S.laptop) && !left(S.t.phone));
+      step('revoked: the device is off as well', await soon(() => !on(S.phone) && !left(S.t.phone)) && on(S.laptop));
+
+      // ── On again after its access ended: new keys, and it says so ──
+      const key = () => withDb((db) => db.prepare('SELECT public_key FROM peers WHERE id = ?').get(S.phone).public_key);
+      const was = key();
+      await page.goto(BASE + '/peers');
+      await page.click('#pl-view [data-view="cards"]');
+      const again = `.pl-card[data-peer-id="${S.phone}"] [data-action="toggle"]`;
+      await until(page, (x) => !!document.querySelector(x), again);
+      await page.click(again);
+      step('switching it on again asks first, for its access had ended', /sam-handy/.test(await asks(page)) && !on(S.phone));
+      await shot(page, 'device-access-new-keys');
+      await yes(page);
+      step('… and it is on with new keys', await until(page, (x) => { const e = document.querySelector(x); return !!e && e.getAttribute('aria-checked') === 'true'; }, again) && await soon(() => on(S.phone)) && key() !== was);
 
       // ── Person deleted ──
       withDb((db) => db.prepare('UPDATE peers SET enabled = 1 WHERE id = ?').run(S.nas));

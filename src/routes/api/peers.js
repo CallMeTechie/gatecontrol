@@ -107,7 +107,7 @@ router.post('/batch', async (req, res) => {
     }
 
     const affected = await peers.batch(action, ids, { by: personId(req) });
-    res.json({ ok: true, affected });
+    res.json({ ok: true, affected, vpn_pending: peers.vpnPending() });
   } catch (err) {
     logger.error({ error: err.message }, 'Failed to batch operate on peers');
     if (/gateway_is_failover_home/.test(err.message || '')) {
@@ -475,7 +475,7 @@ router.get('/:id/delete-impact', (req, res) => {
 router.delete('/:id', async (req, res) => {
   try {
     await peers.remove(req.params.id);
-    res.json({ ok: true });
+    res.json({ ok: true, vpn_pending: peers.vpnPending() });
   } catch (err) {
     logger.error({ error: err.message }, 'Failed to delete peer');
     if (/gateway_is_failover_home/.test(err.message || '')) {
@@ -509,7 +509,7 @@ router.put('/:id/toggle', async (req, res) => {
       }
     }
     const peer = await peers.toggle(req.params.id, { by: personId(req) });
-    res.json({ ok: true, peer: stripPeer(peer) });
+    res.json({ ok: true, peer: stripPeer(peer), vpn_pending: peers.vpnPending() });
   } catch (err) {
     logger.error({ error: err.message }, 'Failed to toggle peer');
     const { status, error } = resolveError(req, err, VALIDATION_ERROR_MAP, 'error.peers.toggle');

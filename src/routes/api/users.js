@@ -234,11 +234,22 @@ router.get('/unassigned-tokens', (req, res) => {
 
 /**
  * GET /api/v1/users/tokens-without-device — accesses of apps whose device is gone (services/deviceAccess.js)
+ *   and the devices that are on while their account is disabled
  * PUT /api/v1/users/tokens-without-device/:tokenId/keep — this one is all right
+ * PUT /api/v1/users/devices-of-disabled/:peerId/off — this one leaves the VPN
  */
 router.get('/tokens-without-device', (req, res) => {
   const names = new Map(users.list().map((u) => [u.id, u.display_name || u.username]));
-  res.json({ ok: true, tokens: require('../../services/deviceAccess').withoutDevice().map((t) => ({ ...t, user: t.user_id == null ? null : names.get(t.user_id) || null })) });
+  res.json({ ok: true, tokens: require('../../services/deviceAccess').withoutDevice().map((t) => ({ ...t, user: t.user_id == null ? null : names.get(t.user_id) || null })), devices: require('../../services/deviceAccess').ofDisabledAccounts() });
+});
+router.put('/devices-of-disabled/:peerId/off', async (req, res) => {
+  try {
+    if (!(await require('../../services/deviceAccess').offOfDisabled(Number(req.params.peerId), { by: req.session.userId }))) return res.status(404).json({ ok: false, error: req.t('error.peers.not_found') });
+    return res.json({ ok: true, vpn_pending: require('../../services/peers').vpnPending() });
+  } catch (err) {
+    logger.error({ error: err.message }, 'Failed to switch off a device of a disabled account');
+    return res.status(500).json({ ok: false, error: req.t('error.peers.toggle') });
+  }
 });
 router.put('/tokens-without-device/:tokenId/keep', (req, res) => {
   const id = Number(req.params.tokenId);
@@ -764,7 +775,7 @@ router.delete('/:id', async (req, res) => {
     // Invalidate the deleted user's sessions (route-level, like the password-change flow).
     revokeSessions(req, id, 'user deleted');
     await Promise.all(wait);
-    res.json({ ok: true });
+    res.json({ ok: true, vpn_pending: require('../../services/peers').vpnPending() });
   } catch (err) {
     logger.error({ error: err.message }, 'Failed to delete user');
     if (sendKnownError(req, res, err)) return undefined;
@@ -795,7 +806,7 @@ router.put('/:id/toggle', async (req, res) => {
     // and its devices leave the VPN; enabled again, those this switched off come back
     const device = require('../../services/deviceAccess');
     const devices = user.enabled !== 1 ? { off: await device.personOff(id, { by: req.session.userId }) } : await device.personOn(id, { by: req.session.userId });
-    res.json({ ok: true, user, devices });
+    res.json({ ok: true, user, devices, vpn_pending: require('../../services/peers').vpnPending() });
   } catch (err) {
     logger.error({ error: err.message }, 'Failed to toggle user');
     if (sendKnownError(req, res, err)) return undefined;

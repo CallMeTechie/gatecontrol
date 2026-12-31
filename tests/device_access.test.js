@@ -185,7 +185,7 @@ describe('an account is disabled', () => {
     db.prepare("UPDATE peers SET peer_type = 'gateway' WHERE id = ?").run(gateway);
     const all = [own, byAccess, offBefore, shared, others, ranOut, gateway];
     const r = await as('put', `/users/${kim}/toggle`).expect(200);
-    assert.deepEqual([r.body.devices, r.body.user.disabled_peer_ids], [{ off: 3 }, undefined]);
+    assert.deepEqual(r.body.devices, { off: 3 });
     assert.deepEqual(all.map(on), [false, false, false, true, true, false, true]);
     // for a while: an app must not forget its setup, also an older one that does so with 403
     const mine = access(own, kim);
@@ -193,7 +193,6 @@ describe('an account is disabled', () => {
     db.prepare("UPDATE peers SET expires_at = '2020-01-01T00:00:00.000Z' WHERE id = ?").run(ranOut);
     assert.deepEqual((await as('put', `/users/${kim}/toggle`).expect(200)).body.devices, { on: 2, left: 0 });
     assert.deepEqual(all.map(on), [true, true, false, true, true, false, true]);
-    assert.equal(db.prepare('SELECT disabled_peer_ids AS j FROM users WHERE id = ?').get(kim).j, null);
   });
 
   it('no more than the licence allows, and it says how many are left', async () => {
@@ -253,6 +252,200 @@ describe('a person is deleted', () => {
   });
 });
 
+describe('what comes back, and how', () => {
+  const row = (id) => db.prepare('SELECT enabled, off_reason, new_keys, public_key FROM peers WHERE id = ?').get(id);
+  const enroll = () => require('../src/services/clientEnrollment');
+  const code = (peerId, user) => enroll().createCode({ peerId, userId: user });
+  const redeem = (c) => enroll().redeemCode(c.code, { hostname: 'x', platform: 'android' });
+  const account = (id) => as('put', `/users/${id}/toggle`).expect(200);
+
+  it('its access ended while the account was disabled: it does not come back with the account', async () => {
+    const kim = await person('kim');
+    const [a, b, c] = [await phone(kim), await phone(kim), await phone(kim)];
+    const [ta, tc] = [access(a, kim), access(c, kim)];
+    await account(kim);
+    await as('delete', `/tokens/${ta.id}`).expect(200);
+    assert.deepEqual([row(a).off_reason, row(a).new_keys, row(b).off_reason], ['access', 1, 'account']);
+    await device.lock(tc.id, kim, null);
+    assert.deepEqual((await account(kim)).body.devices, { on: 1, left: 0 });
+    assert.deepEqual([a, b, c].map(on), [false, true, false]);
+  });
+
+  it('switched by hand meanwhile: it stays as the hand left it', async () => {
+    const kim = await person('kim');
+    const [a, b] = [await phone(kim), await phone(kim)];
+    await account(kim);
+    await as('put', `/peers/${a}/toggle`).expect(200);
+    await as('put', `/peers/${a}`, { enabled: false }).expect(200);
+    await account(kim);
+    assert.deepEqual([on(a), on(b)], [false, true]);
+  });
+
+  it('two people use one device: it is on as long as one of them is', async () => {
+    const [kim, eva] = [await person('kim'), await person('eva')];
+    const x = await phone(null);
+    const [k, e] = [access(x, kim), access(x, eva)];
+    await account(kim);
+    assert.equal(on(x), true);
+    await account(eva);
+    assert.equal(on(x), false);
+    await account(kim);
+    assert.deepEqual([on(x), await status(k, 'permissions'), await status(e, 'permissions')], [true, 200, 503]);
+    await account(eva);
+    assert.equal(on(x), true);
+  });
+
+  it('new keys before it is on again, whatever way: set up anew, by hand, edited, many at once', async () => {
+    const kim = await person('kim');
+    const ways = {
+      code: async (id) => { const r = await redeem(code(id, kim)); assert.ok(r.config.includes('[Interface]')); assert.equal(r.config, await peers.getClientConfig(id)); },
+      hand: (id) => as('put', `/peers/${id}/toggle`).expect(200),
+      edit: (id) => as('put', `/peers/${id}`, { enabled: true }).expect(200),
+      many: (id) => as('post', '/peers/batch', { action: 'enable', ids: [id] }).expect(200),
+    };
+    for (const [name, way] of Object.entries(ways)) {
+      const id = await phone(kim);
+      const was = [row(id).public_key, await peers.getClientConfig(id)];
+      await device.lock(access(id, kim).id, kim, null);
+      assert.deepEqual([on(id), row(id).new_keys, row(id).public_key], [false, 1, was[0]], name);
+      await way(id);
+      assert.deepEqual([on(id), row(id).new_keys, row(id).off_reason], [true, 0, null], name);
+      assert.notEqual(row(id).public_key, was[0], name);
+      assert.notEqual(await peers.getClientConfig(id), was[1], name);
+    }
+    // off and on without its access having ended: the same keys
+    const id = await phone(kim);
+    const key = row(id).public_key;
+    await peers.toggle(id);
+    await peers.toggle(id);
+    assert.equal(row(id).public_key, key);
+  });
+
+  it('new keys cannot be made: it stays off', async (t) => {
+    const id = await phone(null);
+    await device.shut(id);
+    t.mock.method(require('../src/utils/crypto'), 'generateKeyPair', async () => { throw new Error('no'); });
+    await as('put', `/peers/${id}/toggle`).expect(500);
+    assert.deepEqual([on(id), row(id).new_keys], [false, 1]);
+  });
+
+  it('switched off by hand: setting the app up does not switch it on, and that is said', async () => {
+    const id = await phone(null);
+    assert.equal(code(id, null).deviceOff, false);
+    await peers.toggle(id);
+    assert.equal((await as('post', '/enrollment', { peerId: id }).expect(201)).body.device_off, true);
+    await device.shut(id);
+    assert.equal((await as('post', '/enrollment', { peerId: id }).expect(201)).body.device_off, undefined);
+  });
+
+  it('a person deleted: only what goes off by it comes back with a new setup; all get new keys', async () => {
+    const kim = await person('kim');
+    const [a, byHand] = [await phone(kim), await phone(kim)];
+    await peers.toggle(byHand);
+    await as('delete', `/users/${kim}`).expect(200);
+    assert.deepEqual([row(a).off_reason, row(byHand).off_reason, row(a).new_keys, row(byHand).new_keys], ['access', null, 1, 1]);
+  });
+
+  it('while a device is being set up, its access ends or the account is disabled or deleted: nothing is left on', async (t) => {
+    const real = peers.create;
+    const between = async (during, how) => {
+      n += 1;
+      const kim = await person('kim');
+      let made;
+      const m = t.mock.method(peers, 'create', async (...a) => { made = await real(...a); await during(kim); return made; });
+      const r = await how(kim);
+      m.mock.restore();
+      const p = row(made.id);
+      assert.ok(!p || p.enabled === 0 || db.prepare('SELECT COUNT(*) AS n FROM api_tokens WHERE peer_id = ?').get(made.id).n > 0, 'on without an access');
+      assert.ok(!r.config, 'a config given');
+      return r;
+    };
+    let tok;
+    const register = async (kim) => { tok = access(null, kim); const r = await ask(tok, 'register', 'post').send({ hostname: `mitten-${n}`, platform: 'android' }); return { status: r.status, config: r.body.config }; };
+    const redeemed = async (kim) => redeem(code(null, kim)).catch((e) => ({ code: e.code }));
+    assert.equal((await between(() => device.revoke(tok.id, null), register)).status, 401);
+    assert.equal((await between((kim) => account(kim), register)).status, 503);
+    assert.equal((await between((kim) => as('delete', `/users/${kim}`), register)).status, 401);
+    assert.equal((await between((kim) => account(kim), redeemed)).code, 'user_disabled');
+    assert.equal((await between((kim) => as('delete', `/users/${kim}`), redeemed)).code, 'user_not_found');
+  });
+
+  it('locked in the middle of a new setup: the code gives nothing', async (t) => {
+    const kim = await person('kim');
+    const id = await phone(kim);
+    const first = access(id, kim);
+    await device.lock(first.id, kim, null);
+    const c = code(id, kim);
+    const crypto = require('../src/utils/crypto');
+    const real = crypto.generateKeyPair;
+    t.mock.method(crypto, 'generateKeyPair', async () => { const k = await real(); const now = db.prepare('SELECT id FROM api_tokens WHERE peer_id = ?').get(id); await device.lock(now.id, kim, null); return k; });
+    await assert.rejects(redeem(c), { code: 'invalid_or_expired' });
+    assert.deepEqual([on(id), row(id).off_reason, db.prepare('SELECT COUNT(*) AS n FROM api_tokens WHERE peer_id = ?').get(id).n], [false, 'access', 0]);
+  });
+
+  it('the running VPN does not take it over: said, pointed out, and tried again', async (t) => {
+    const wg = require('../src/services/wireguard');
+    let works = false;
+    const out = [];
+    t.mock.method(wg, 'isInterfaceUp', async () => true);
+    t.mock.method(wg, 'getStatus', async () => ({ peers: [] }));
+    t.mock.method(wg, 'removePeer', async (k) => { if (!works) return null; out.push(k); return ''; });
+    peers._retryWgMs = 20;
+    const problem = async () => (await require('../src/services/dashboardProblems').list({ access: null })).problems.some((p) => p.kind === 'vpn_pending');
+    const id = await phone(null);
+    const tok = access(id, null);
+    const r = await as('delete', `/tokens/${tok.id}`).expect(200);
+    assert.deepEqual([r.body.vpn_pending, await problem(), on(id)], [true, true, false]);
+    works = true;
+    for (let i = 0; i < 100 && peers.vpnPending(); i++) await new Promise((x) => setTimeout(x, 10));
+    assert.deepEqual([peers.vpnPending(), out.includes(row(id).public_key), await problem()], [false, true, false]);
+    delete peers._retryWgMs;
+    // without an interface nobody is in it
+    wg.isInterfaceUp.mock.mockImplementation(async () => false);
+    works = false;
+    assert.equal((await as('put', `/peers/${await phone(null)}/toggle`)).body.vpn_pending, false);
+    // at the start: who is off and still inside
+    wg.isInterfaceUp.mock.mockImplementation(async () => true);
+    works = true;
+    const [off, still] = [await phone(null), await phone(null)];
+    db.prepare('UPDATE peers SET enabled = 0 WHERE id = ?').run(off);
+    wg.getStatus.mock.mockImplementation(async () => ({ peers: [off, still].map((x) => ({ publicKey: row(x).public_key })) }));
+    out.length = 0;
+    await peers.settleWg();
+    assert.deepEqual(out, [row(off).public_key]);
+  });
+
+  it('a backup keeps why each one is off', async () => {
+    const kim = await person('kim');
+    const [a, b, c] = [await phone(kim), await phone(kim), await phone(kim)];
+    const names = [a, b, c].map((id) => peers.getById(id).name);
+    await device.lock(access(a, kim).id, kim, null);
+    await peers.toggle(c);
+    await account(kim);
+    const backup = require('../src/services/backup');
+    const file = JSON.parse(JSON.stringify(await backup.createBackup()));
+    for (let i = 0; i < 3; i++) await phone(null);
+    await backup.restoreBackup(file);
+    const user = db.prepare('SELECT id FROM users WHERE username = ?').get(`kim${n}`).id;
+    users.toggle(user);
+    assert.deepEqual(await device.personOn(user), { on: 1, left: 0 });
+    assert.deepEqual(names.map((x) => db.prepare('SELECT enabled, off_reason, new_keys FROM peers WHERE name = ?').get(x)), [{ enabled: 0, off_reason: 'access', new_keys: 1 }, { enabled: 1, off_reason: null, new_keys: 0 }, { enabled: 0, off_reason: null, new_keys: 0 }]);
+  });
+
+  it('the update: web addresses opened by an app are opened anew; what a directory switched off is known as that', () => {
+    const { migrations } = require('../src/db/migrationList');
+    const m = migrations.find((x) => x.name === 'device_access');
+    const old = new (require('better-sqlite3'))(':memory:');
+    old.exec(`CREATE TABLE peers (id INTEGER PRIMARY KEY, enabled INTEGER); CREATE TABLE route_auth_sessions (id TEXT, email TEXT); CREATE TABLE directory_links (user_id INTEGER, disabled_peer_ids TEXT);
+      INSERT INTO peers VALUES (1, 0), (2, 1), (3, 0); INSERT INTO directory_links VALUES (1, '[1,2]'), (2, NULL), (3, 'x');
+      INSERT INTO route_auth_sessions VALUES ('a', 'app:user:1'), ('b', 'app:token:2'), ('c', 'kim@example.com'), ('d', 'share');`);
+    old.exec(m.sql);
+    assert.deepEqual(old.prepare('SELECT id FROM route_auth_sessions ORDER BY id').all().map((x) => x.id), ['c', 'd']);
+    assert.deepEqual(old.prepare('SELECT off_reason, new_keys FROM peers ORDER BY id').all(), [{ off_reason: 'directory', new_keys: 0 }, { off_reason: null, new_keys: 0 }, { off_reason: null, new_keys: 0 }]);
+    old.close();
+  });
+});
+
 describe('from before', () => {
   it('accesses of apps without a device are listed, not ended; one can be all right', async () => {
     const settings = require('../src/services/settings');
@@ -276,6 +469,26 @@ describe('from before', () => {
     await as('put', `/users/tokens-without-device/${script.id}/keep`).expect(404);
     assert.deepEqual((await get()).map((t) => t.id), [app_.id]);
     assert.ok(waiting.id && settings.get(device.KNOWN));
+  });
+
+  it('devices of a disabled account that are still on are listed and pointed out, and go off only when somebody says so', async () => {
+    const kim = await person('kim');
+    const [a, off, gw] = [await phone(kim), await phone(kim), await phone(kim)];
+    db.prepare("UPDATE peers SET peer_type = 'gateway' WHERE id = ?").run(gw);
+    await peers.toggle(off);
+    db.prepare('UPDATE users SET enabled = 0 WHERE id = ?').run(kim);
+    const mine = async () => (await admin.get('/api/v1/users/tokens-without-device').expect(200)).body.devices.filter((d) => d.user_id === kim).map((d) => d.id);
+    const problem = async () => (await require('../src/services/dashboardProblems').list({ access: null })).problems.find((p) => p.kind === 'account_off');
+    assert.deepEqual(await mine(), [a]);
+    assert.ok((await problem()).devices.count >= 1);
+    device.report();
+    assert.equal(on(a), true);
+    await as('put', `/users/devices-of-disabled/${off}/off`).expect(404);
+    await as('put', `/users/devices-of-disabled/${gw}/off`).expect(404);
+    await as('put', `/users/devices-of-disabled/${a}/off`).expect(200);
+    assert.deepEqual([on(a), await mine(), await problem()], [false, [], undefined]);
+    await as('put', `/users/${kim}/toggle`).expect(200);
+    assert.deepEqual([on(a), on(off)], [true, false], 'back with the account');
   });
 
   it('the device a request comes from', async () => {

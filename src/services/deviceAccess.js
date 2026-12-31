@@ -7,9 +7,11 @@
 //   endWith(peerIds)          inside the transaction that deletes devices: their accesses end as well
 //   revoke(tokenId, …)        an access ends and its device is switched off, unless another access is still on it
 //   lock(tokenId, userId, …)  a person locks an own device: every access of theirs on it
-//   back(peer)                set up again after that: on again
+//   shut(peer)                off, and never on again with its present keys (peers.new_keys, peers.js freshKeys)
+//   back(peer)                set up again after that: new keys, on again
 //   personOff / personOn      an account disabled, enabled: its devices, only what this switched off comes back
 //   whenDeleted / offWithPerson   a person deleted: the same, for good — whoever gets such a device sets its app up anew
+//   ofDisabledAccounts / offOfDisabled   devices still on while their account is disabled
 //   withoutDevice()           accesses of apps whose device is gone, from before this
 //   deviceAt(ip)              the device a request comes from, in the VPN
 //
@@ -20,7 +22,8 @@ const logger = require('../utils/logger');
 const activity = require('./activity');
 const settings = require('./settings');
 
-const OFF_BY_ACCESS = 'access';
+const OFF_BY_ACCESS = 'access'; // peers.off_reason: switched off because its last access ended
+const OFF_BY_ACCOUNT = 'account'; // … because the account of its person is disabled; null: by hand, or it ran out
 const KNOWN = 'tokens.without_device_known';
 const RETRY_S = 300;
 // How an app learns that the device is off, and that it is on again. 401 on /ping makes the Android app forget its setup.
@@ -50,8 +53,12 @@ const tokensOn = (peerIds) => (peerIds.length ? getDb().prepare(`SELECT id, user
 const tokens = () => require('./tokens');
 const peers = () => require('./peers');
 
-/** Codes not used yet that would let the device in again */
-const dropCodes = (peerIds) => { if (peerIds.length) getDb().prepare(`DELETE FROM client_enrollment_codes WHERE consumed_at IS NULL AND peer_id IN (${marks(peerIds)})`).run(...peerIds); };
+/** Codes for the device that are not used yet, also one that is being redeemed this moment (clientEnrollment.js asks for revoked_at). */
+const dropCodes = (peerIds) => {
+  if (!peerIds.length) return;
+  getDb().prepare(`UPDATE client_enrollment_codes SET revoked_at = ? WHERE token_id IS NULL AND consumed_at IS NOT NULL AND revoked_at IS NULL AND peer_id IN (${marks(peerIds)})`).run(Date.now(), ...peerIds);
+  getDb().prepare(`DELETE FROM client_enrollment_codes WHERE consumed_at IS NULL AND peer_id IN (${marks(peerIds)})`).run(...peerIds);
+};
 
 function endWith(peerIds) {
   const ids = peerIds.map(Number);
@@ -59,15 +66,21 @@ function endWith(peerIds) {
   for (const t of tokensOn(ids)) tokens().revoke(t.id, null, { source: 'system' });
 }
 
+/** Off, and never on again with the keys it has. → was it on? */
+async function shut(peerId, { by = null } = {}) {
+  const p = getDb().prepare('SELECT id, enabled FROM peers WHERE id = ?').get(peerId);
+  if (!p) return false;
+  dropCodes([p.id]);
+  // first of all, and also when it was off already: whatever happens next, nothing switches it on as it was
+  getDb().prepare('UPDATE peers SET new_keys = 1, off_reason = CASE WHEN enabled = 1 THEN off_reason ELSE ? END WHERE id = ?').run(OFF_BY_ACCESS, p.id);
+  if (p.enabled !== 1) return false;
+  await peers().toggle(p.id, { by, reason: OFF_BY_ACCESS });
+  return true;
+}
 /** The device goes off when no access is on it any more. → was it switched off? */
 async function offIfAlone(peerId, { by = null } = {}) {
-  const p = peerId == null ? null : getDb().prepare('SELECT id, enabled, peer_type FROM peers WHERE id = ?').get(peerId);
-  if (!p || p.peer_type === 'gateway' || tokensOn([p.id]).length) return false;
-  dropCodes([p.id]);
-  if (p.enabled !== 1) return false;
-  await peers().toggle(p.id, { by });
-  getDb().prepare('UPDATE peers SET off_reason = ? WHERE id = ? AND enabled = 0').run(OFF_BY_ACCESS, p.id);
-  return true;
+  const p = peerId == null ? null : getDb().prepare('SELECT id, peer_type FROM peers WHERE id = ?').get(peerId);
+  return !p || p.peer_type === 'gateway' || tokensOn([p.id]).length ? false : shut(p.id, { by });
 }
 
 async function revoke(tokenId, ip, { by = null, source = 'admin' } = {}) {
@@ -84,9 +97,21 @@ async function lock(tokenId, userId, ip) {
   return { device_off: await offIfAlone(t.peer_id, { by: userId }) };
 }
 
+/** Set up anew: with keys nobody else has. On again, when it was off only because its access had ended. → off by hand? */
 async function back(peerId) {
+  await peers().freshKeys([peerId]);
   const p = getDb().prepare('SELECT id, enabled, off_reason FROM peers WHERE id = ?').get(peerId);
-  if (p && p.enabled !== 1 && p.off_reason === OFF_BY_ACCESS) await peers().toggle(p.id);
+  // locked again while the keys were made: the new access is gone as well
+  if (!p || p.enabled === 1 || p.off_reason !== OFF_BY_ACCESS || !tokensOn([p.id]).length) return !!p && p.enabled !== 1;
+  await peers().toggle(p.id);
+  return false;
+}
+
+/** Asked again after a wait, before something is handed out: does the access still count? → null | 'ended' | 'account_disabled' */
+function gone(tokenId) {
+  const t = tokens().getById(tokenId);
+  if (!t) return 'ended';
+  return t.user_id && !require('./users').isEnabled(t.user_id) ? 'account_disabled' : null;
 }
 
 /** The devices of a person: theirs, and those one of their accesses is on — but not one another person uses as well. */
@@ -98,22 +123,21 @@ function devicesOf(userId) {
 }
 async function personOff(userId, { by = null } = {}) {
   const ids = devicesOf(userId).filter((p) => p.enabled === 1).map((p) => p.id);
-  const known = list((getDb().prepare('SELECT disabled_peer_ids AS j FROM users WHERE id = ?').get(userId) || {}).j);
-  // written down first: whatever happens next, it is known what to switch on again
-  getDb().prepare('UPDATE users SET disabled_peer_ids = ? WHERE id = ?').run(JSON.stringify([...new Set([...known, ...ids])]), userId);
-  if (ids.length) await peers().batch('disable', ids, { by });
+  if (ids.length) await peers().batch('disable', ids, { by, reason: OFF_BY_ACCOUNT });
   return ids.length;
 }
-/** → { on, left } — left: not on again, because the licence allows no more devices */
+/**
+ * What a disabled account switched off, also one of somebody who uses it together with this person. Not: switched by hand since,
+ * ran out, or its access ended. → { on, left } — left: not on again, because the licence allows no more devices
+ */
 async function personOn(userId, { by = null } = {}) {
-  const known = list((getDb().prepare('SELECT disabled_peer_ids AS j FROM users WHERE id = ?').get(userId) || {}).j);
-  let ids = devicesOf(userId).filter((p) => p.enabled !== 1 && !over(p.expires_at) && known.includes(p.id)).map((p) => p.id);
+  let ids = getDb().prepare(`SELECT p.id, p.expires_at FROM peers p WHERE p.enabled = 0 AND p.off_reason = ? AND p.new_keys = 0
+    AND (p.user_id = ? OR EXISTS (SELECT 1 FROM api_tokens t WHERE t.peer_id = p.id AND t.user_id = ?)) ORDER BY p.id`).all(OFF_BY_ACCOUNT, userId, userId).filter((p) => !over(p.expires_at)).map((p) => p.id);
   const limit = require('./license').getFeatureLimit('vpn_peers');
   const room = limit === -1 ? ids.length : Math.max(0, limit - getDb().prepare('SELECT COUNT(*) AS n FROM peers WHERE enabled = 1').get().n);
   const left = Math.max(0, ids.length - room);
   ids = ids.slice(0, room);
   if (ids.length) await peers().batch('enable', ids, { by });
-  getDb().prepare('UPDATE users SET disabled_peer_ids = NULL WHERE id = ?').run(userId);
   return { on: ids.length, left };
 }
 
@@ -143,9 +167,25 @@ function whenDeleted(userId) {
 function offWithPerson(userId, peerIds) {
   const gone = getDb().prepare(`SELECT id FROM api_tokens WHERE user_id = ?${peerIds.length ? ` OR (installation_id IS NULL AND peer_id IN (${marks(peerIds)}))` : ''}`).all(userId, ...peerIds).map((t) => t.id);
   if (gone.length) getDb().prepare(`DELETE FROM api_tokens WHERE id IN (${marks(gone)})`).run(...gone);
-  if (peerIds.length) getDb().prepare(`UPDATE peers SET enabled = 0, off_reason = ?, updated_at = datetime('now') WHERE id IN (${marks(peerIds)})`).run(OFF_BY_ACCESS, ...peerIds);
+  if (peerIds.length) getDb().prepare(`UPDATE peers SET off_reason = CASE WHEN enabled = 1 OR off_reason = '${OFF_BY_ACCOUNT}' THEN '${OFF_BY_ACCESS}' ELSE off_reason END, enabled = 0, new_keys = 1, updated_at = datetime('now') WHERE id IN (${marks(peerIds)})`).run(...peerIds);
   dropCodes(peerIds);
   return gone;
+}
+
+/** Devices still on while the account of their person is disabled: from before this, or switched on by hand. Nothing ends by itself. */
+function ofDisabledAccounts() {
+  const out = new Map();
+  for (const u of getDb().prepare('SELECT id, username, display_name FROM users WHERE enabled = 0 ORDER BY id').all()) {
+    for (const p of devicesOf(u.id)) if (p.enabled === 1 && !over(p.expires_at) && !out.has(p.id)) out.set(p.id, { id: p.id, name: getDb().prepare('SELECT name FROM peers WHERE id = ?').get(p.id).name, user_id: u.id, user: u.display_name || u.username });
+  }
+  return [...out.values()];
+}
+/** One of them off; it comes back with the account. → false: it is none of them */
+async function offOfDisabled(peerId, { by = null } = {}) {
+  const d = ofDisabledAccounts().find((x) => x.id === peerId);
+  if (!d) return false;
+  await peers().batch('disable', [d.id], { by, reason: OFF_BY_ACCOUNT });
+  return true;
 }
 
 /** Used by an app before, on no device now. Not: an access that waits for its first device, or one of a script. */
@@ -178,4 +218,4 @@ function deviceAt(ip) {
   return row ? row.id : null;
 }
 
-module.exports = { resting, mayWhileResting, refuse, isApp, endWith, offIfAlone, revoke, lock, back, devicesOf, whenDeleted, offWithPerson, personOff, personOn, withoutDevice, keep, report, deviceAt, KNOWN };
+module.exports = { resting, mayWhileResting, refuse, isApp, endWith, offIfAlone, shut, gone, revoke, lock, back, devicesOf, whenDeleted, offWithPerson, personOff, personOn, ofDisabledAccounts, offOfDisabled, withoutDevice, keep, report, deviceAt, KNOWN };

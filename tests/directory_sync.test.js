@@ -201,6 +201,14 @@ describe('disabling and enabling', () => {
     assert.equal(details.disabled[0].why, 'deactivated');
     assert.equal(details.disabled[0].peers, 2);
 
+    // meanwhile somebody locks one of two more, and switches the other on and off by hand: both stay as they were left
+    const peerSvc = require('../src/services/peers');
+    const more = [54, 55].map((ip) => Number(db().prepare(`INSERT INTO peers (name, public_key, allowed_ips, enabled, off_reason, peer_type, user_id) VALUES (?, ?, ?, 0, 'directory', 'regular', ?)`).run(`d1-more-${ip}`, crypto.randomBytes(8).toString('hex'), `10.8.0.${ip}/32`, uid).lastInsertRowid));
+    db().prepare('UPDATE directory_links SET disabled_peer_ids = ? WHERE user_id = ?').run(JSON.stringify([peerOwned, peerApp, ...more]), uid);
+    await require('../src/services/deviceAccess').shut(more[0]);
+    await peerSvc.toggle(more[1]);
+    await peerSvc.toggle(more[1]);
+
     // active again → account and exactly the remembered peers, not the token
     fake.state.users.get('d1').enabled = true;
     const back = await sync().run(d.id);
@@ -211,6 +219,7 @@ describe('disabling and enabling', () => {
     assert.equal(db().prepare('SELECT enabled FROM peers WHERE id = ?').get(peerOwned).enabled, 1);
     assert.equal(db().prepare('SELECT enabled FROM peers WHERE id = ?').get(peerApp).enabled, 1);
     assert.equal(db().prepare('SELECT enabled FROM peers WHERE id = ?').get(peerOff).enabled, 0, 'a peer that was off before stays off');
+    assert.deepEqual(more.map((id) => db().prepare('SELECT enabled FROM peers WHERE id = ?').get(id).enabled), [0, 0], 'locked or switched by hand: not by itself');
     assert.equal(db().prepare('SELECT COUNT(*) AS c FROM api_tokens WHERE user_id = ?').get(uid).c, 0, 'tokens stay revoked');
     assert.equal(linkOf(uid).state, 'active');
   });

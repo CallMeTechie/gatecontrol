@@ -142,7 +142,7 @@ router.delete('/devices/:tokenId', selfServiceLimiter, async (req, res) => {
     activity.log('self_device_revoked', `User "${me(req).username}" locked own device "${row.name}"`, {
       source: 'user', ipAddress: req.ip, severity: 'warning', details: { userId: req.meUserId, tokenId: row.id, peerId: row.peer_id },
     });
-    res.json({ ok: true, ...r });
+    res.json({ ok: true, ...r, vpn_pending: require('../../services/peers').vpnPending() });
   } catch (err) {
     logger.error({ err: err.message }, 'me: revoking a device failed');
     res.status(500).json({ ok: false, error: req.t('error.me.revoke') });

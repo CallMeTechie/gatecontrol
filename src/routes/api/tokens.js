@@ -210,7 +210,7 @@ router.delete('/:id', async (req, res) => {
   try {
     // its device leaves the VPN as well, unless another access is still on it
     const r = await require('../../services/deviceAccess').revoke(parseInt(req.params.id, 10), req.ip, { by: req.session ? req.session.userId || null : null });
-    res.json({ ok: true, ...r });
+    res.json({ ok: true, ...r, vpn_pending: require('../../services/peers').vpnPending() });
   } catch (err) {
     logger.error({ error: err.message }, 'Failed to revoke token');
     if (err.message === 'Token not found') {

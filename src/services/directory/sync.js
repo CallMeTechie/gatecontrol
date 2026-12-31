@@ -28,7 +28,8 @@
  *              accounts, memberships, then disabling: sessions end, app/API
  *              tokens are revoked, the person's VPN peers are disabled at once
  *              (remembered in directory_links.disabled_peer_ids; re-enabling
- *              restores the account and exactly those peers, not the tokens).
+ *              restores the account and exactly those peers, not the tokens;
+ *              a peer somebody locked or switched by hand meanwhile stays off).
  *
  * Groups: every selected directory group becomes one GateControl group
  * (kind 'team', source 'directory:<id>', external_id = the directory id),
@@ -446,7 +447,7 @@ async function disableAccount(db, dir, entry) {
   }
   // 4. VPN peers at once
   if (enabledPeers.length) {
-    try { await require('../peers').batch('disable', enabledPeers); } catch (err) {
+    try { await require('../peers').batch('disable', enabledPeers, { reason: 'directory' }); } catch (err) {
       logger.warn({ userId: uid, err: err.message }, 'directory: peers could not be disabled');
     }
   }
@@ -460,7 +461,7 @@ async function enableAccount(db, dir, entry) {
   if (!changed) return null;
   const remembered = parseJson(entry.link.disabled_peer_ids, []).filter((n) => Number.isSafeInteger(n) && n > 0);
   const restore = remembered.length
-    ? db.prepare(`SELECT id FROM peers WHERE enabled = 0 AND id IN (${remembered.map(() => '?').join(',')})`).all(...remembered).map((r) => r.id)
+    ? db.prepare(`SELECT id FROM peers WHERE enabled = 0 AND off_reason = 'directory' AND new_keys = 0 AND id IN (${remembered.map(() => '?').join(',')})`).all(...remembered).map((r) => r.id)
     : [];
   if (restore.length) {
     try { await require('../peers').batch('enable', restore); } catch (err) {

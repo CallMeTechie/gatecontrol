@@ -854,6 +854,8 @@ var DT = function (k, p) { return D.t(k, p); };
   window.addEventListener('resize', closeMenu);
 
   // ─── Enable / disable (asks first when the device is connected) ─
+  /** The running VPN did not take it over yet: said, not hidden behind „done“ */
+  function pendingHint(r) { if (r && r.vpn_pending) D.alert({ message: L('pl.vpn_pending'), danger: true }); }
   /** „You are connected by this very device“ */
   function ownHint(list) { return list.some(function (p) { return p.this_device; }) ? ' ' + L('pl.confirm_own') : ''; }
   async function togglePeer(id) {
@@ -862,12 +864,14 @@ var DT = function (k, p) { return D.t(k, p); };
       var ok = await D.confirm({ danger: true, title: L('pl.confirm_disable_title', { name: p.name }), message: L('pl.confirm_disable') + (p.isOnline ? ' ' + L('pl.confirm_disable_online') : '') + ownHint([p]), okLabel: L('pl.act_disable') });
       if (!ok) return;
     }
+    if (p && !p.enabled && p.new_keys && !await D.confirm({ title: L('pl.confirm_new_keys_title', { name: p.name }), message: L('pl.confirm_new_keys'), okLabel: L('pl.act_enable') })) return;
     try {
       var data = await api.put('/api/peers/' + id + '/toggle');
       if (data && !data.ok) {
         showToast(data.error || 'Error', 'error');
         return;
       }
+      pendingHint(data);
       loadPeers();
     } catch (err) {
       showToast(err.message, 'error');
@@ -894,6 +898,7 @@ var DT = function (k, p) { return D.t(k, p); };
   function selectedPeers() { return allPeers.filter(function (p) { return selected.has(p.id); }); }
   function bulkDone(r) {
     if (!r || r.ok === false) { D.alert({ message: (r && r.error) || DT('common.error'), danger: true }); return; }
+    pendingHint(r);
     showToast(L('pl.bulk_done', { n: r.affected != null ? r.affected : selected.size }));
     selected.clear();
     loadPeers();
@@ -924,6 +929,7 @@ var DT = function (k, p) { return D.t(k, p); };
     if (act === 'clear') { selected.clear(); render(); return; }
     if (!n) return;
     try {
+      if (act === 'enable' && selectedPeers().some(function (p) { return !p.enabled && p.new_keys; }) && !await D.confirm({ message: L('pl.bulk_confirm_new_keys'), okLabel: L('pl.act_enable') })) return;
       if (act === 'enable') return bulkDone(await api.post('/api/peers/batch', { action: 'enable', ids: ids() }));
       if (act === 'disable') {
         var online = selectedPeers().filter(function (p) { return p.enabled && p.isOnline; }).length;
@@ -1760,7 +1766,7 @@ var DT = function (k, p) { return D.t(k, p); };
     var btn = this;
     btnLoading(btn);
     try {
-      await api.del('/api/peers/' + pendingDeleteId);
+      pendingHint(await api.del('/api/peers/' + pendingDeleteId));
       closeModal('modal-confirm');
       pendingDeleteId = null;
       loadPeers();

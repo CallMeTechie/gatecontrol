@@ -21,13 +21,35 @@ der Zugang einer anderen aktiven Person, bleibt es an. Abgelaufene Geräte gehen
 **Kein Ausschalten bei Regel 3**, wenn der Zugang nur ersetzt wird: Beim neuen Einrichten desselben Geräts
 (`clientEnrollment`) wird der alte Zugang erst widerrufen, wenn der neue da ist. Dann hängt noch einer daran.
 
-**Neu einrichten** schaltet ein Gerät wieder ein, das nur wegen seines Zugangs aus ist (`peers.off_reason = 'access'`). Eines, das
-jemand von Hand ausgeschaltet hat, bleibt aus. Offene Codes für das Gerät verfallen beim Sperren.
+## Warum ein Gerät aus ist, und was es wieder einschaltet
+
+`peers.off_reason` sagt, wer es ausgeschaltet hat. Nur derselbe Weg schaltet es von selbst wieder ein:
+
+| `off_reason` | aus, weil | geht an mit |
+|---|---|---|
+| `access` | sein letzter Zugang endete (gesperrt, widerrufen, Person gelöscht) | neuer Einrichtung oder von Hand |
+| `account` | das Konto seiner Person deaktiviert ist | dem Konto; benutzen es mehrere, mit dem ersten von ihnen |
+| `directory` | der Verzeichnisabgleich die Person deaktiviert hat | dem Abgleich, auch ein Gerät ohne App |
+| leer | jemand es von Hand ausgeschaltet hat, oder es abgelaufen ist | nur von Hand |
+
+Endet der Zugang eines Geräts, das schon aus ist, wird daraus `access`. Schaltet jemand von Hand, gilt nur noch die Hand. Wer ein Gerät
+sperrt oder von Hand schaltet, während ein Konto deaktiviert ist, entscheidet also endgültig, auch gegenüber dem Verzeichnisabgleich.
+
+**Neue Schlüssel:** Endete der Zugang, bekommt das Gerät neue WireGuard-Schlüssel, bevor es auf irgendeinem Weg wieder angeht
+(`peers.new_keys`, `freshKeys`). Lassen sie sich nicht erzeugen, bleibt es aus. Die Oberfläche sagt vorher, dass eine neue Einrichtung nötig ist.
+
+**Codes:** Offene Codes für das Gerät verfallen beim Sperren, auch einer, der gerade eingelöst wird. Ist ein Gerät von Hand ausgeschaltet,
+richtet ein Code die App ein, das Gerät bleibt aus, und das steht beim Code.
+
+**Währenddessen:** Wird ein Gerät gerade eingerichtet, während sein Zugang endet oder das Konto deaktiviert wird, bleibt davon nichts übrig.
+
+**Übernimmt WireGuard eine Änderung nicht**, sagt die Antwort `vpn_pending`, es steht unter „Probleme“, und GateControl versucht es alle 30
+Sekunden weiter. Beim Start nimmt es Geräte heraus, die aus sind und noch in der laufenden Schnittstelle stehen.
 
 **Eigenes Gerät sperren** (Portal) beendet alle Zugänge dieser Person auf dem Gerät. In der Verwaltung endet genau der eine.
 
 Was die App ohne Anmeldeseite geöffnet hat (`route_auth_sessions.token_id`), und das Portal auf dem Gerät, gelten nur, solange
-Zugang und Gerät gelten.
+Zugang und Gerät gelten. Beim Update enden solche Anmeldungen einmal; die App öffnet die Adresse neu.
 
 ## Was ein ruhendes Gerät darf
 
@@ -79,8 +101,9 @@ Ein schon offener Push-Kanal bekommt `control: peer_state` wie heute und bleibt 
 ## Firmenverzeichnis
 
 `directory/sync.js` macht Regel 4 schon: Es merkt sich in `directory_links.disabled_peer_ids`, was es ausgeschaltet hat, und
-widerruft dazu die Zugänge. Das bleibt so. Für das Deaktivieren von Hand kommt dieselbe Liste an das Konto
-(`users.disabled_peer_ids`). Gelöscht wird dort nie jemand.
+widerruft dazu die Zugänge. Das bleibt so: Kommt die Person zurück, gehen genau diese Geräte wieder an, auch ohne
+App, die Zugänge nicht. Ausnahme: Hat inzwischen jemand ein Gerät gesperrt oder von Hand geschaltet, bleibt es, wie es ist. Gelöscht wird
+dort nie jemand.
 
 ## Altbestand
 
@@ -89,6 +112,12 @@ Gerät verloren hat oder nie eines hatte. Auf der Seite „Benutzer“ steht ein
 „Zugänge ohne Gerät“ mit einer Liste: Name, Person, zuletzt benutzt, „Ist in Ordnung“ und „Widerrufen“. Darin stehen Zugänge,
 die eine App eingerichtet hat (`enrolled = 1`) oder die nur Rechte der Apps haben und schon benutzt wurden. Beim ersten Start
 steht ihre Zahl einmal im Protokoll. Nichts davon wird beim Update gesperrt.
+
+In derselben Liste stehen Geräte, die noch an sind, obwohl das Konto ihrer Person deaktiviert ist, mit „Abschalten“. Solange es solche
+gibt, steht das im Dashboard unter „Probleme“. Abgeschaltet kommen sie mit dem Konto zurück.
+
+**Nicht erfasst** sind Anmeldungen in einem Browser (Verwaltung, Webadressen mit eigener Anmeldung): Dort ist kein Gerät bekannt. Die
+Rückfrage beim Sperren und das Handbuch nennen den Weg, sie zu beenden.
 
 ## Texte
 
