@@ -15,7 +15,9 @@ const functions = require('./functions');
 const stage = require('./stage');
 const notices = require('./notices');
 const brake = require('./brake');
+const place = require('./catalog/changes/place');
 const { McpError } = require('./errors');
+const { BlockList, isIP } = require('node:net');
 const reauth = require('../reauth');
 const actor = require('../../utils/actor');
 const logger = require('../../utils/logger');
@@ -159,9 +161,33 @@ function checkApprove(id, digest, who) {
   if (accesses.sameComputer(who.ip, accesses.peer(access.peer_id))) throw new McpError('same_computer');
   if (r.state !== 'open') throw closed(r);
   if (typeof digest !== 'string' || digest !== r.digest || !store.intact(r, store.steps(id))) throw new McpError('digest');
+  if (fromItself(r, who.ip)) throw new McpError('own_device');
   const why = problemOf(r, access);
   if (why) throw new McpError(why === 'stopped' ? 'stopped' : 'no_access');
   return r;
+}
+/** Does this come from a device the request cuts off, or through it? Whoever confirms it there could not take it back. */
+function fromItself(r, ip) {
+  const plain = String(ip || '').replace(/^::ffff:/i, '');
+  return store.steps(r.id).some((s) => {
+    const fn = functions.get(s.function);
+    return !!(fn && fn.notFrom) && r.state === 'open' && fn.notFrom(store.paramsOf(s)).some((id) => { const p = accesses.peer(id); return !!p && covers(p.allowed_ips, plain); });
+  });
+}
+function covers(ranges, ip) {
+  const kind = isIP(ip);
+  if (!kind) return false;
+  const list = new BlockList();
+  for (const x of String(ranges).split(',')) { const [net, bits] = x.trim().split('/'); if (isIP(net)) list.addSubnet(net, bits === undefined ? (isIP(net) === 4 ? 32 : 128) : Number(bits), isIP(net) === 4 ? 'ipv4' : 'ipv6'); }
+  return list.check(ip, kind === 4 ? 'ipv4' : 'ipv6');
+}
+/** What is true for this person right now, beside what they confirm. → words of mcp.warn.* */
+async function notesOf(r, who) {
+  const access = store.access(r.access_id);
+  if (r.state !== 'open' || !access) return [];
+  const out = [];
+  for (const s of store.steps(r.id)) { const fn = functions.get(s.function); if (fn && fn.notes) out.push(...await fn.notes(store.paramsOf(s), { access, who })); }
+  return [...new Set(out)];
 }
 const purposeOf = (r) => `mcp:approve:${r.id}:${r.digest}`;
 
@@ -285,7 +311,7 @@ async function carry(r, s, now, access) {
   const id = r.id;
   try {
     const result = await actor.run({ kind: 'claude', accessId: r.access_id, requestId: id, step: s.n, approvedBy: r.via === 'portal' ? r.decided_name : null },
-      () => now.fn.apply(now.params, { access, userId: access.owner_user_id, requestId: id }));
+      () => now.fn.apply(now.params, { access, userId: access.owner_user_id, requestId: id, undo: !!r.undo_of }));
     store.setResult(id, s.n, result);
     if (now.undo && !now.secret) await keepUndo(id, s.n, now, access);
     store.moveStep(id, s.n, 'running', 'done');
@@ -308,12 +334,12 @@ async function carry(r, s, now, access) {
 }
 async function wanted(s, now, access) {
   if (!now.fn.reached) return false;
-  return now.fn.reached(now.params, await now.fn.state(now.params, { access, userId: access.owner_user_id, requestId: s.request_id }), store.parse(s.before)) === true;
+  return now.fn.reached(now.params, await now.fn.state(now.params, { access, userId: access.owner_user_id, requestId: s.request_id, undo: !!(store.request(s.request_id) || {}).undo_of }), store.parse(s.before)) === true;
 }
 
 /** The step is done whatever happens here: at worst it cannot be taken back. */
 async function keepUndo(id, n, step, access) {
-  try { store.setUndo(id, n, store.canonical(await step.fn.state(step.params, { access, userId: access.owner_user_id, requestId: id })), step.undo); } catch (e) { logger.warn({ err: e.message, requestId: id, step: n }, 'mcp: the way back of a step is not kept'); }
+  try { store.setUndo(id, n, store.canonical(await step.fn.state(step.params, { access, userId: access.owner_user_id, requestId: id, undo: !!(store.request(id) || {}).undo_of })), step.undo); } catch (e) { logger.warn({ err: e.message, requestId: id, step: n }, 'mcp: the way back of a step is not kept'); }
 }
 
 /** Did it end by itself, so that there is nothing left to take back? */
@@ -323,7 +349,7 @@ const undoable = (id) => store.steps(id).filter((s) => ['done', 'attention'].inc
 
 /**
  * Takes back what a request did: a request of its own, with the stage of what it leads to. Never over something that
- * was changed since. byPerson: she does it herself on the page, also while the access is off or stopped. Throws McpError: not_found, not_undoable, undone, changed_since, and what propose() throws.
+ * was changed since. byPerson: she does it herself on the page, also while the access is off or stopped. Throws McpError: not_found, not_undoable, undone, changed_since, cannot_compare, and what propose() throws.
  */
 async function undo(accessId, id, { reason = null, byPerson = false } = {}) {
   const r = store.request(id);
@@ -338,9 +364,12 @@ async function undo(accessId, id, { reason = null, byPerson = false } = {}) {
   const access = store.access(accessId);
   if (!byPerson) need(access);
   for (const s of steps) {
+    const before = place.isFirst(s.after); // from before an update that sums up differently
     let is = null;
-    try { is = store.canonical(await functions.get(s.function).state(s.params, { access, userId: access.owner_user_id, requestId: null })); } catch { is = null; }
-    if (is !== s.after) throw new McpError('changed_since', { step: s.n });
+    const look = () => functions.get(s.function).state(s.params, { access, userId: access.owner_user_id, requestId: null, undo: true });
+    try { is = store.canonical(await (before ? place.asFirst(look) : look())); } catch { is = null; }
+    // the update may be the reason as well: nobody is told that somebody changed something
+    if (is !== s.after) throw new McpError(before ? 'cannot_compare' : 'changed_since', { step: s.n });
   }
   return propose(accessId, { steps: steps.map((s) => ({ function: s.function, params: s.params })), reason, request_key: `undo-${require('node:crypto').randomBytes(12).toString('hex')}` }, Date.now(), { undoOf: id, byPerson });
 }
@@ -437,4 +466,4 @@ function dropAll(code) {
   }
 }
 
-module.exports = { VALID_MS, MAX_OPEN, MAX_STEPS, propose, undo, undoable, behindSignIn, replace, beginApprove, approve, reject, begin, confirmed, row, tidy, cancel, settle, dropAll, iso, _idle: async () => { do { await Promise.all([...aside]); await chain; } while (aside.size); } };
+module.exports = { fromItself, notesOf, VALID_MS, MAX_OPEN, MAX_STEPS, propose, undo, undoable, behindSignIn, replace, beginApprove, approve, reject, begin, confirmed, row, tidy, cancel, settle, dropAll, iso, _idle: async () => { do { await Promise.all([...aside]); await chain; } while (aside.size); } };

@@ -193,7 +193,7 @@ describe('traps of others: copying, uploads, looking', { skip: real.skip }, () =
     // it grew between the first look at the open file and the last
     const { fstat, openFile } = s;
     let n = 0;
-    s.openFile = async (q, how, m) => { if (how === 'read') n = 0; return openFile.call(s, q, how, m); };
+    s.openFile = async (q, how, m) => { if (how === 'read') n = String(q).endsWith('.part') ? 1 : 0; return openFile.call(s, q, how, m); };
     s.fstat = async (h) => { const a = await fstat.call(s, h); return n++ ? a : { ...a, size: a.size - 3, mtime: a.mtime - 1 }; };
     for (let i = 0; i < 5; i++) assert.deepEqual((await paste(['log'], 'offen', {}, 'both')).failed, []);
     assert.deepEqual(fs.readdirSync(p('offen')).map((f) => fs.statSync(p('offen', f)).size), [1000, 1000, 1000, 1000, 1000]);

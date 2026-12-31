@@ -11,6 +11,7 @@ const paths = require('./paths');
 const mounts = require('./mounts');
 const owners = require('./owners');
 const { openSame } = require('./same');
+const { here, watched } = require('./move');
 const { SftpError } = require('./sftp');
 
 const SETUID = 0o4000;
@@ -75,8 +76,15 @@ async function set(sftp, p, a, mode, root) {
   let h;
   try { ({ h } = await openSame(sftp, p, a, a.type)); } catch (e) {
     if (root || e.code !== 'denied') throw e;
-    await sftp.lsetstat(p, { mode });
-    return sftp.lstat(p);
+    // by the path: the folder and the entry are looked at right before and right after
+    const { dir } = paths.split(p);
+    const [now] = await Promise.all([sftp.lstat(p), here(sftp, [dir])]);
+    if (['type', 'uid', 'gid', 'mode'].some((k) => now[k] !== a[k])) throw new SftpError('changed');
+    const [places] = await watched(sftp, [dir], () => sftp.lsetstat(p, { mode }));
+    const after = await sftp.lstat(p).catch((x) => { if (sftp.closed) throw x; return null; });
+    // exchanged in that moment: something of that name elsewhere may have got the rights. That is said (workspace.js astray)
+    if (places.length !== 1 || !places[0].equals(dir) || !after || (after.mode & 0o7777) === (a.mode & 0o7777)) throw Object.assign(new SftpError('moved'), { stays: true });
+    return after;
   }
   try { await sftp.fsetstat(h, { mode }); return await sftp.fstat(h); } finally { await sftp.closeHandle(h).catch(() => {}); }
 }

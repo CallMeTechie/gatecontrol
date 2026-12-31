@@ -81,6 +81,20 @@ describe('searching', { skip: real.skip }, () => {
     assert.deepEqual((await find('ziel', { dir: p('innen') })).names, ['ziel-link', 'ziel.txt']);
   });
 
+  it('hundreds of links: where they lead is asked together, not one after the other', async () => {
+    for (let i = 0; i < 300; i++) fs.symlinkSync(i % 2 ? '/nirgends' : home, p('l' + String(i).padStart(3, '0')));
+    const s = await w._sftp();
+    const { readlink } = s;
+    let on = 0;
+    let most = 0;
+    // how many of them wait for an answer at the same time
+    s.readlink = async (q) => { most = Math.max(most, ++on); try { await new Promise((r) => { setTimeout(r, 5); }); return await readlink.call(s, q); } finally { on--; } };
+    const r = await find('l');
+    s.readlink = readlink;
+    assert.deepEqual([r.items.length, most], [300, 32]);
+    assert.deepEqual(r.items.slice(0, 2).map((e) => e.link), [{ target: home, type: 'dir' }, { target: '/nirgends', type: null }]);
+  });
+
   it('hidden ones only when asked; the bin and unfinished things of GateControl never', async () => {
     make({ '.env': '', '.config': { 'env.txt': '' }, env: '', weg_env: '', [`.gc-${'a'.repeat(24)}.part`]: '' });
     await act({ op: 'remove', dir: id(home), ids: [id('weg_env')] });

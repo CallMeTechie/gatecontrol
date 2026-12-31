@@ -233,6 +233,98 @@ describe('traps of others: deleting', { skip: real.skip }, () => {
     }
   });
 
+  for (const [name, op] of Object.entries({ ...ops, 'back from the bin': async (d) => failedOf(w.binDo(id(d), 'restore', [(await w.bin(id(d))).items[0].id])) })) {
+    for (const how of ['larger and newer', 'the same in everything that can be seen']) it(`behind the link lies a file that looks like it, ${how} (${name}): it stays, or it still exists`, async () => {
+      const twin = how !== 'larger and newer';
+      const day = Math.floor(Date.now() / 1000) - 86400;
+      const files = ['x', 'y', 'n'];
+      const own = { uploading: 'neu', replacing: 'neu', saving: 'neu', copying: 'neu', 'moving there': 'neu' }[name] || 'harmlos';
+      const its = (f) => (twin ? 'GEHEIM!!!!'.slice(0, own.length - 1) + f : 'GEHEIM und laenger ' + f);
+      for (const back of [0, 1, 2, 3]) {
+        let k = 1;
+        for (; k < 200; k++) {
+          for (const f of ['offen', 'geheim', 'quelle', 'ziel', '.local']) fs.rmSync(p(f), { recursive: true, force: true });
+          make({ offen: { d: { x: 'harmlos' } }, geheim: Object.fromEntries(files.map((f) => [f, its(f)])), quelle: { x: 'neu' }, ziel: {} });
+          fs.chmodSync(p('offen'), 0o777);
+          for (const f of ['offen/d/x', 'quelle/x', ...(twin && !['uploading', 'replacing', 'saving', 'copying'].includes(name) ? files.map((x) => 'geheim/' + x) : [])]) fs.utimesSync(p(f), day, day); // what is made now is of today, like the ones behind the link
+          const s = await w._sftp();
+          if (name === 'back from the bin') await w.remove(id(p('offen/d')), [id('x')]);
+          log.length = 0;
+          const { _ask } = s;
+          let n = 0;
+          let last = Promise.resolve();
+          // one after the other, also what is sent together: every order can happen
+          s._ask = (...a) => {
+            const r = last.then(() => {
+              if (![4, 5, 6].includes(a[0])) {
+                n++;
+                if (n === k) { fs.renameSync(p('offen/d'), p('offen/e')); fs.symlinkSync(p('geheim'), p('offen/d')); }
+                if (back && n === k + back && fs.existsSync(p('offen/e'))) { fs.rmSync(p('offen/d')); fs.renameSync(p('offen/e'), p('offen/d')); }
+              }
+              return _ask.apply(s, a);
+            });
+            last = r.catch(() => {});
+            return r;
+          };
+          let code = 'ok';
+          try { await op(p('offen/d')); } catch (e) { if (!(e instanceof SftpError)) throw e; code = e.code; }
+          s._ask = _ask;
+          const what = `${name}, request ${k}, back after ${back}: ${code} ${JSON.stringify(log)}`;
+          const everything = fs.readdirSync(home, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => fs.readFileSync(path.join(e.parentPath, e.name), 'utf8'));
+          for (const f of files) {
+            if (text(p('geheim', f)) === its(f)) continue;
+            // exchanged for good it always comes back; there and back within one request it cannot be told where it was
+            assert.ok(back, what);
+            assert.ok(everything.includes(its(f)), 'gone for good: ' + what);
+            if (!twin) assert.ok(log.some(([, d]) => d.code), 'nobody is told: ' + what); // the same in everything: it cannot be seen
+          }
+          if (n < k) { assert.equal(code, 'ok', what); break; }
+        }
+        assert.ok(k > 5 && k < 200);
+      }
+    });
+  }
+
+  it('deleted for good where others may write: only into the bin, and the answer says so', async () => {
+    make({ d: { x: 'x', y: 'y' }, zu: { x: 'x' } }, p('offen'));
+    make({ eigen: { x: 'x' } });
+    const gone = async (dir, ...n) => act({ op: 'remove', dir: id(p(dir)), ids: n.map(id), forever: true });
+    assert.deepEqual(await gone('offen/d', 'x', 'y'), { ok: true, done: [id('x'), id('y')], failed: [], kept: [id('x'), id('y')] });
+    assert.equal(inBin().length, 2);
+    assert.deepEqual([log.filter(([a]) => a === 'trash').length, log.some(([a]) => a === 'delete')], [2, false]);
+    assert.deepEqual(await gone('eigen', 'x'), { ok: true, done: [id('x')], failed: [] });
+    assert.equal(inBin().length, 2);
+  });
+
+  it('a log that is emptied while it is deleted or moved is still the one that was meant', async () => {
+    make({ d: { x: 'viele zeilen' } }, p('offen')); make({ ziel: {}, privat2: { x: 'viele zeilen' } });
+    const s = await w._sftp();
+    const { rename } = s;
+    for (const dir of ['offen/d', 'privat2']) {
+      s.rename = async (a, b) => { if (String(a) === p(dir, 'x')) fs.truncateSync(p(dir, 'x'), 0); return rename.call(s, a, b); };
+      await failedOf(w.remove(id(p(dir)), [id('x')]));
+    }
+    s.rename = rename;
+    assert.deepEqual([log.filter(([, d]) => d.code), inBin().map((f) => fs.statSync(f).size)], [[], [0, 0]]);
+  });
+
+  it('a log that is written all the time is moved and deleted like any other file, also where others may write', async () => {
+    make({ d: { x: 'a' } }, p('offen')); make({ ziel: {}, privat2: { x: 'a' } });
+    const s = await w._sftp();
+    const { rename } = s;
+    for (const dir of ['offen/d', 'privat2']) {
+      const h = fs.openSync(p(dir, 'x'), 'a');
+      const t = setInterval(() => fs.writeSync(h, 'zeile\n'), 1);
+      s.rename = async (...a) => { const r = await rename.apply(s, a); fs.writeSync(h, 'mehr\n'); return r; };
+      try {
+        await w.rename(id(p(dir)), id('x'), 'z');
+        await paste(dir, 'ziel', true).catch(() => {}); // „x“ is not there any more
+        await failedOf(w.remove(id(p(dir)), [id('z')]));
+      } finally { clearInterval(t); s.rename = rename; fs.closeSync(h); }
+    }
+    assert.deepEqual(log.filter(([, d]) => d.code && d.code !== 'not_found'), []);
+  });
+
   it('without a bin: a folder with something in it only where nobody else may write', async () => {
     make({ voll: { a: 'a' }, leer: {}, datei: 'x' }, p('offen'));
     make({ zu: { voll: { a: { b: 'b' } } } });

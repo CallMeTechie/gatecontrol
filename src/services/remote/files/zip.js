@@ -12,6 +12,7 @@ const { createDeflateRaw, crc32 } = require('node:zlib');
 const { pipeline } = require('node:stream/promises');
 const { isUtf8 } = require('node:buffer');
 const { openSame } = require('./same');
+const { numbered } = require('./copy');
 const { SftpError } = require('./sftp');
 
 const FILES_MAX = 50000; // entries, folders as well
@@ -32,8 +33,9 @@ const WORDS = {
 /** One name as it stands in the ZIP: nothing a system takes for a separator, a drive, a stream or a mark of the writing direction. */
 function clean(raw) {
   const text = isUtf8(raw) ? raw.toString('utf8') : raw.toString('latin1');
-  const t = text.replace(/[\\/:*?"<>|\p{Cc}\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu, '_').replace(/[. ]+$/, (d) => '_'.repeat(d.length));
-  return t || '_';
+  const t = text.replace(/[\\/:*?"<>|\p{Cc}\p{Zl}\p{Zp}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu, '_').replace(/[. ]+$/, (d) => '_'.repeat(d.length));
+  // a name of a device: Windows writes such a file nowhere, or into the device
+  return /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]|conin\$|conout\$) *(\.|$)/i.test(t) ? '_' + t : t || '_';
 }
 
 /** Several workers over a list that grows; the first error ends it. */
@@ -58,21 +60,28 @@ async function walk(first, n, fn) {
 const skips = (s, e) => !s.closed && ['denied', 'not_found', 'not_file', 'changed', 'failure'].includes(e.code);
 
 /**
- * entries: [{ path (the real one), name (raw) }] → { list: [{ src, path, dir, size, uid, gid, mode, mtime }], size, files, left:
+ * entries: [{ path (the real one), name (raw), skip? (why it is left out) }] → { list: [{ src, path, dir, size, uid, gid, mode, mtime }], size, files, left:
  * [{ path, why }] }. Errors: too_many | zip_large | zip_slow
  */
 async function plan(s, entries, { still = () => {} } = {}) {
   const until = performance.now() + LOOK_MS;
   const list = [];
   const left = [];
-  const used = new Set();
+  const used = new Set(); // as Windows and macOS compare names: upper and lower case are the same there
+  const next = new Map(); // name → the number to go on with: many that end up the same are not counted from 2 each time
+  const fold = (x) => x.normalize('NFC').toLowerCase();
   let size = 0;
   let seen = 0;
   const free = (at, raw) => {
     const name = clean(raw);
+    const key = fold(at + name);
     let p = at + name;
-    for (let n = 2; used.has(p); n++) p = `${at}${name} (${n})`;
-    used.add(p);
+    if (used.has(key)) {
+      let n = next.get(key) || 2;
+      do p = at + numbered(name, n++); while (used.has(fold(p)));
+      next.set(key, n);
+    }
+    used.add(fold(p));
     return p;
   };
   const add = (src, path, a) => {
@@ -84,9 +93,10 @@ async function plan(s, entries, { still = () => {} } = {}) {
     return e;
   };
   const first = [];
-  for (const { path, name } of entries) {
+  for (const { path, name, skip } of entries) {
     if (++seen > FILES_MAX) throw new SftpError('too_many');
     const at = free('', name);
+    if (skip) { left.push({ path: at, why: skip }); continue; }
     try { const e = add(path, at, await s.lstat(path)); if (e && e.dir) first.push(e); } catch (e) { if (!skips(s, e)) throw e; left.push({ path: at, why: e.code }); }
   }
   await walk(first, FOLDERS, async (d, more) => {
@@ -98,7 +108,10 @@ async function plan(s, entries, { still = () => {} } = {}) {
     try { await is(); r = await s.list(d.src); await is(); } catch (e) { if (!skips(s, e)) throw e; left.push({ path: d.path + '/', why: e.code }); return; }
     seen += r.entries.length;
     if (r.more || seen > FILES_MAX) throw new SftpError('too_many');
+    let n = 0;
     for (const x of r.entries) {
+      // others wait for this process as well, and a folder with many names takes time, too
+      if (++n % 500 === 0) { await new Promise(setImmediate); still(); if (performance.now() > until) throw new SftpError('zip_slow'); }
       const src = Buffer.concat([d.src, d.src.length === 1 ? Buffer.alloc(0) : Buffer.from('/'), x.raw]);
       const at = free(d.path + '/', x.raw);
       let a = x.attrs;

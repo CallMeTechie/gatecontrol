@@ -205,6 +205,6 @@ function byGateway() {
 }
 
 module.exports = {
-  LIMITS, FIELDS, LocationError, normalize, list, get, create, update, remove,
+  LIMITS, FIELDS, LocationError, normalize, foldName, nameTaken, list, get, create, update, remove,
   resolveId, setForGateways, byGateway,
 };

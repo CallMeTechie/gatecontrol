@@ -115,6 +115,53 @@ describe('zip', { skip: real.skip }, () => {
     assert.ok(got.includes('normal.txt') && got.includes('fÿ'));
   });
 
+  it('names Windows and macOS take for the same, and names of devices: each file gets one of its own', async () => {
+    make({ x: { 'Datei.txt': '1', 'datei.txt': '2', 'DATEI.TXT': '3', 'datei (2).txt': '4', CON: '5', 'nul.txt': '6', 'Com1.log': '7', 'lpt9': '8', 'aux .x': '9', console: '10', 'com.txt': '11' } });
+    const r = await get(['x']);
+    const got = Object.keys(r.in).filter((n) => n !== 'x/').map((n) => n.slice(2));
+    assert.equal(new Set(got.map((n) => n.toLowerCase())).size, 11);
+    assert.deepEqual(got.map((n) => Number(r.in['x/' + n].text)).sort((a, b) => a - b), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    for (const n of ['_CON', '_nul.txt', '_Com1.log', '_lpt9', '_aux .x', 'console', 'com.txt']) assert.ok(got.includes(n), n);
+    assert.ok(got.every((n) => !/txt./i.test(n)), 'the ending stays at the end');
+  });
+
+  it('twenty thousand names that all end up the same: quick, and the process answers others meanwhile', async () => {
+    const raws = Array.from({ length: 20000 }, (_, i) => Buffer.from(Array.from({ length: 4 }, (__, j) => 1 + ((i >> (4 * j)) & 15)).map((c) => (c >= 9 ? c + 5 : c))));
+    const folder = (n) => ({ closed: null, lstat: async () => ({ type: 'dir', size: 0 }), realpath: async (q) => ({ raw: Buffer.from(q) }), list: async () => ({ more: false, entries: raws.slice(0, n).map((raw) => ({ raw, attrs: { type: 'file', size: 0, mode: 0o100644, mtime: 1 } })) }) });
+    let longest = 0;
+    let last = performance.now();
+    const t = setInterval(() => { const x = performance.now(); longest = Math.max(longest, x - last); last = x; }, 5);
+    const began = performance.now();
+    const cpu = process.cpuUsage();
+    const { list } = await zip.plan(folder(20000), [{ path: Buffer.from('/d'), name: Buffer.from('d') }]);
+    const { user } = process.cpuUsage(cpu);
+    clearInterval(t);
+    assert.equal(new Set(list.map((e) => e.path)).size, 20001);
+    assert.ok(user < 2e6, `${user} µs of work`); // it was 60 s and more
+    assert.ok(longest < 1000 && performance.now() - began < 20000, `stood still for ${longest} ms`);
+    // the 30 seconds count inside a folder as well
+    const { now } = performance;
+    let extra = 0;
+    performance.now = () => now.call(performance) + (extra += 1000);
+    try { await assert.rejects(zip.plan(folder(20000), [{ path: Buffer.from('/d'), name: Buffer.from('d') }]), (e) => e.code === 'zip_slow'); } finally { performance.now = now; }
+  });
+
+  it('links chosen among several: followed by an account, and it is said where; left out and listed as root', async () => {
+    make({ web: { echt: 'x', b: 'b' }, geheim: { schluessel: 'GEHEIM' } });
+    fs.symlinkSync('../geheim', p('web', 'raus'));
+    w.trash.root = false;
+    const r = await get(['echt', 'raus'], { dir: p('web') });
+    assert.deepEqual([r.links, Object.keys(r.in).sort()], [[{ name: 'raus', to: p('geheim') }], ['echt', 'raus/', 'raus/schluessel']]);
+    assert.deepEqual(lines('download').at(-1).links, [p('geheim')]);
+    w.trash.root = true;
+    const q = await get(['echt', 'raus'], { dir: p('web') });
+    assert.deepEqual([q.links, q.left, Object.keys(q.in).sort()], [undefined, 1, ['Nicht enthalten.txt', 'echt']]);
+    assert.ok(q.in['Nicht enthalten.txt'].text.includes('raus – Verknüpfung') && !q.raw.includes('GEHEIM'));
+    // alone it is what was meant
+    const l = await get(['raus'], { dir: p('web') });
+    assert.deepEqual([l.links, lines('download').at(-1).path], [[{ name: 'raus', to: p('geheim') }], p('geheim')]);
+  });
+
   it('what cannot be read is left out and listed; gone between looking and packing as well', async () => {
     make({ web: { a: 'a', b: 'b', c: 'c' } });
     const s = w.sftp;
