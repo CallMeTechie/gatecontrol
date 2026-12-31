@@ -267,6 +267,9 @@ async function start() {
     // Accesses of apps without a device: said once. Never throws.
     require('./services/deviceAccess').report();
 
+    // Redirects for blocked addresses that are not used: said in the log. Never throws.
+    require('./services/unusedRedirects').report();
+
     // A network change on trial goes on, or is put back now (services/netTrial.js). Never throws.
     require('./services/netTrial').start();
 

@@ -1,7 +1,7 @@
 # Gerät und Zugang gehören zusammen
 
 Ein Gerät im VPN (`peers`) und der Zugang seiner App (`api_tokens`) wurden bis
-1.382 getrennt verwaltet. Jetzt gilt: Was mit dem einen geschieht, gilt auch für das andere. Umsetzung: `services/deviceAccess.js`.
+1.383 getrennt verwaltet. Jetzt gilt: Was mit dem einen geschieht, gilt auch für das andere. Umsetzung: `services/deviceAccess.js`.
 
 ## Regeln
 

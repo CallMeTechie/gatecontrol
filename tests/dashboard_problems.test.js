@@ -296,6 +296,31 @@ test('problems are sorted: errors first, gateways before entries', async () => {
   db.prepare('DELETE FROM peers WHERE id = ?').run(peerId);
 });
 
+test('a sign-in that lets nobody in: a second factor without e-mail and password', async () => {
+  const add = (domain, x, cols = {}) => {
+    const id = insertRoute({ domain, ...cols });
+    const r = { route_id: id, auth_type: 'email_code', email: 'kim@example.com', two_factor_enabled: 1, two_factor_method: 'totp', ...x };
+    db.prepare(`INSERT INTO route_auth (${Object.keys(r).join(', ')}) VALUES (${Object.keys(r).map(() => '?').join(', ')})`).run(...Object.values(r));
+    return id;
+  };
+  const code = add('si1.example', {});
+  const appCode = add('si2.example', { auth_type: 'totp', password_hash: 'x', email: null });
+  add('si3.example', { password_hash: 'x' });
+  add('si4.example', { two_factor_enabled: 0, two_factor_method: null });
+  add('si5.example', { auth_type: 'email_password', password_hash: 'x' });
+  add('si6.example', {}, { enabled: 0 });
+  add('si7.example', {}, { basic_auth_enabled: 1 });
+  const con10er = add('si8.example', { auth_type: 'password', email: null, two_factor_enabled: 0, two_factor_method: null });
+  add('si9.example', { auth_type: 'password', password_hash: 'x', two_factor_enabled: 0, two_factor_method: null });
+  const rows = (await problems.list({ access: null })).problems.filter((p) => p.kind === 'sign_in_blocked');
+  assert.deepEqual(rows.map((p) => p.id).sort(), ['sign_in:' + code, 'sign_in:' + appCode, 'sign_in:' + con10er].sort());
+  assert.deepEqual([byId(rows, 'sign_in:' + code).reason, byId(rows, 'sign_in:' + con10er).reason], ['second_factor', 'not_set_up']);
+  assert.equal(rows[0].severity, 'warning');
+  assert.ok(rows[0].href.startsWith('/routes') && rows[0].entry.fqdn);
+  db.prepare("DELETE FROM routes WHERE domain LIKE 'si_.example'").run();
+  assert.equal((await problems.list({ access: null })).problems.filter((p) => p.kind === 'sign_in_blocked').length, 0);
+});
+
 // ─── API ────────────────────────────────────────────────
 
 test('GET /api/v1/dashboard/problems returns the documented shape', async () => {

@@ -3055,6 +3055,7 @@ body.rdp-session-body {
 .so-err-detail { font-family: var(--font-mono); font-size: 11px; color: var(--text-3); overflow-wrap: anywhere; }
 .so-warn { display: flex; gap: 8px; align-items: flex-start; padding: 10px 12px; margin: 4px 0 12px; background: var(--amber-lt); border: 1px solid var(--amber-bd); border-left: 3px solid var(--amber); border-radius: var(--radius-sm); font-size: 12.5px; line-height: 1.5; color: var(--text-1); }
 .so-warn .so-ic { color: var(--amber); margin-top: 2px; }
+.stx-card .so-warn { margin: 4px 20px 12px; }
 
 /* ── Entry editor blocks (general / auth / security tabs) ── */
 .so-editor-block { margin-bottom: 14px; }

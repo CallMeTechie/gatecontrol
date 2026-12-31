@@ -101,3 +101,5 @@ router.use('/', require('./securityGuards'));
 router.use('/', require('./scan'));
 
 module.exports = router;
+// places of this router no API token gets to (tests/settings_public_allowlist.test.js)
+module.exports.TOKEN_FORBIDDEN = TOKEN_FORBIDDEN;
