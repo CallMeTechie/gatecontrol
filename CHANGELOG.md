@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.375.0] — 2026-12-31
+
+### Features
+- Rechner verbinden – ein Linux-Rechner zeigt einen Code (#715)
+
+---
+
 ## [1.374.0] — 2026-12-31
 
 ### Features
