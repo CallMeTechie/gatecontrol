@@ -365,7 +365,7 @@ Anfrage landet dort, wohin der Link führt. Das gilt für jeden Teil der Dateien
      in Ordnern, die root gehören und in die sonst niemand schreiben darf. Für root ist also auch der Heimordner eines Kontos ein fremder Ordner.
      Jeder Ordner darüber muss ebenso sicher sein. Was schon im Papierkorb liegt, lässt sich immer endgültig löschen.
    - Umbenennen im selben Ordner geht über den Papierkorb, wenn dort andere etwas ändern dürfen. So ist immer eine der beiden Seiten sicher.
-     Das sind mehr Anfragen: bei 40 ms Leitung etwa 1,5 statt 0,5 Sekunden. Ein
+     Das sind mehr Anfragen: bei 40 ms Leitung etwa 1,7 statt 0,5 Sekunden. Ein
      normales Konto ohne Papierkorb dort benennt direkt um und löscht auf Nachfrage direkt. Der Ordner wird dabei davor und danach aufgelöst, eine
      Abweichung heißt `moved` und steht im Protokoll. Rückgängig machen lässt sich das Löschen dann nicht,
      und ein Tausch hin und zurück innerhalb einer Anfrage bleibt dabei unbemerkt.
