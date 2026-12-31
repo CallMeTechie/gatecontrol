@@ -22,7 +22,7 @@ async function read(sftp, dir, { now = Date.now() } = {}) {
   const links = [];
   for (const e of entries) {
     if (parts.isPart(e)) {
-      if (parts.stale(e, now)) sftp.unlink(paths.join(path, e.raw)).catch(() => {});
+      if (e.attrs.type === 'file' && parts.stale(e, now)) sftp.unlink(paths.join(path, e.raw)).catch(() => {});
       continue;
     }
     const a = e.attrs;

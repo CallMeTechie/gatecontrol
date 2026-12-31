@@ -2468,6 +2468,7 @@
   "remote.files.err_payload_too_large": "Das war zu viel auf einmal. Wähle weniger aus.",
   "remote.files.err_not_found": "Das gibt es nicht mehr.",
   "remote.files.err_not_file": "Das ist keine normale Datei.",
+  "remote.files.err_no_place": "In diesem Ordner dürfen auch andere schreiben, und ein eigener Papierkorb ist dort nicht möglich. Weil jemand eingreifen könnte, macht GateControl das hier nicht.",
   "remote.files.err_denied": "Dein Konto auf dem Gerät darf das nicht.",
   "remote.files.err_read_only": "Du darfst hier nur ansehen und herunterladen.",
   "remote.files.err_system": "Das gehört zum System und lässt sich so nicht ändern.",

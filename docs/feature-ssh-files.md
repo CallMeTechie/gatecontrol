@@ -12,6 +12,7 @@ Teilen. **Stand: Server und Seite fertig. Erreichbar erst, wenn das Plugin „Fe
 | `src/services/remote/files/open.js` | Öffnen des Kanals: Subsystem `sftp`, als Administrator über `sudo` | da |
 | `src/services/remote/files/tries.js` | Versuche mit dem sudo-Passwort begrenzen | da |
 | `src/services/remote/files/paths.js`, `folder.js` | Pfade und Namen prüfen, Ordner lesen, anlegen, umbenennen | da |
+| `src/services/remote/files/tree.js` | Einen Ordner mit Inhalt entfernen, nur im verschlossenen Ordner | da |
 | `src/services/remote/files/trash.js`, `mounts.js` | Papierkorb, endgültig löschen, Schutz für Eingehängtes | da |
 | `src/services/remote/files/transfer.js`, `parts.js`, `move.js` | Hochladen in Stücken, Herunterladen, Umbenennen ohne Überschreiben | da |
 | `src/services/remote/files/cwd.js` | Ordner, in dem die Person gerade arbeitet (tmux) | da |
@@ -293,6 +294,18 @@ dazu hat (`sudo`), sieht den Knopf. Ist das Konto schon root, gibt es ihn nicht.
 - Neue Unterordner bekommen bei „Besitzer des Ordners“ den Besitzer des Ordners, in dem sie wirklich entstehen.
 - Protokoll: `sudo_on`, `sudo_refused`, genau ein `sudo_off` mit `reason` (`finished`, `page`, `closed` oder der Grund, aus dem der Zugang
   endete), und `as: root` an jeder Aktion.
+
+## Fallen anderer Konten
+
+SFTP kennt nur Pfade. Wer in einem Ordner schreiben darf, kann einen Eintrag zwischen zwei Anfragen austauschen. Das gilt für jeden Teil der
+Dateien, auch für neue:
+
+1. **Nichts Rekursives außerhalb des eigenen verschlossenen Ordners.** Mit Inhalt entfernt wird nur an einer Stelle (`tree.js`), und nur im
+   Papierkorb oder in einem Ordner, in den niemand sonst schreiben darf. Unterordner anderer Konten werden erst in den verschlossenen Ordner
+   geschoben und dort geleert. Sonst heißt es `no_place`.
+2. **uid 0 ist root,** ob über sudo oder direkt angemeldet. Welches Konto es ist, sagt `/proc/self/status`, nicht der Besitzer des Heimordners.
+
+Neue Funktionen bekommen dafür Tests in `tests/remote_files_traps.test.js`, die im schlimmsten Augenblick tauschen.
 
 ## Gateways (`gatewaySsh/access.js`, `hostFiles.js`)
 
