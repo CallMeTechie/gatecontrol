@@ -10967,7 +10967,7 @@
   "mcp.ui.plain": "{{value}}",
   "mcp.ui.to_log": "To the log",
   "mcp.ui.to_claude": "To Claude Code",
-  "mcp.ui.look": "Look",
+  "mcp.ui.look": "View",
   "mcp.ui.details": "Details",
   "mcp.ui.by_you": "Confirmed by you",
   "mcp.ui.by_name": "Confirmed by {{name}}",

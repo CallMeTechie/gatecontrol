@@ -50,7 +50,7 @@ them on.
 
 ## When Claude asks for permission
 
-1. Your phone says “Claude asks for permission”. Tap **“Look”** and sign in. You
+1. Your phone says “Claude asks for permission”. Tap **“View”** and sign in. You
    also find the request on the page “Claude Code”.
 2. Read what changes. GateControl writes these facts. What Claude writes stands
    apart below them.
