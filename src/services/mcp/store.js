@@ -110,6 +110,12 @@ const setResult = (id, n, result) => db().prepare('UPDATE mcp_request_steps SET 
 
 /** How the place is after a step and the step that leads back; without both nothing can be taken back. */
 const setUndo = (id, n, after, undo) => db().prepare('UPDATE mcp_request_steps SET after = ?, undo = ? WHERE request_id = ? AND n = ?').run(after, JSON.stringify(undo), id, n);
+/** The request a network change on trial belongs to (netTrial.js), null for none. functions: the ones that run on trial; one of them at work is it, should its number not be noted yet. */
+function requestOfTrial(trial, functions = []) {
+  const x = db().prepare('SELECT request_id AS id FROM mcp_request_steps WHERE result = ? ORDER BY rowid DESC LIMIT 1').get(JSON.stringify({ trial }))
+    || (functions.length ? db().prepare(`SELECT request_id AS id FROM mcp_request_steps WHERE state = 'running' AND result IS NULL AND function IN (${functions.map(() => '?').join(',')}) ORDER BY rowid DESC LIMIT 1`).get(...functions) : null);
+  return x ? x.id : null;
+}
 const setReplaced = (id, by) => db().prepare('UPDATE mcp_requests SET replaced_by = ? WHERE id = ?').run(by, id);
 /** The request that takes this one back: at work, waiting or done. */
 const undoOf = (id) => db().prepare("SELECT * FROM mcp_requests WHERE undo_of = ? AND state IN ('open', 'approved', 'running', 'done', 'needs_attention') ORDER BY rowid DESC LIMIT 1").get(id) || null;
@@ -133,4 +139,4 @@ function prune(now) {
   return db().prepare("DELETE FROM mcp_requests WHERE state NOT IN ('open', 'approved', 'running') AND created_at < ?").run(now - KEEP_MS).changes;
 }
 
-module.exports = { LIVE, canonical, same, sha, parse, access, accesses, accessFor, addAccess, setAccess, setBasis, revoke, used, contentOf, addRequest, isRequestId, request, steps, intact, paramsOf, move, moveStep, skipRest, setResult, setUndo, setReplaced, undoOf, inState, liveOf, byKey, rejections, rejectedAt, list, prune };
+module.exports = { LIVE, canonical, same, sha, parse, access, accesses, accessFor, addAccess, setAccess, setBasis, revoke, used, contentOf, addRequest, isRequestId, request, steps, intact, paramsOf, move, moveStep, skipRest, setResult, setUndo, setReplaced, requestOfTrial, undoOf, inState, liveOf, byKey, rejections, rejectedAt, list, prune };

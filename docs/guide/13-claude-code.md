@@ -42,19 +42,51 @@ You set for every area what applies:
 |---|---|---|
 | Looking things up | State, lists, logs | Alone, Off |
 | Web addresses, only in the VPN | making and closing them for this computer | Alone, Ask, Off |
-| Opening to the internet | Making web addresses, switching them on and off | Ask, Off |
+| Opening to the internet | Making, changing, switching and deleting web addresses and hosts | Ask, Off |
 | Devices and gateways | Changing names, notes, tags and locations, checking gateways, switching devices on and off | Alone, Ask, Off |
+| Server and protection | Change the DNS servers for all devices, on trial | Ask, Off |
 
 “Alone” means: without asking you. For your own devices Claude asks all the same.
 It also always asks before it switches a device on or off, changes its name in the
 VPN or edits the list of locations. It cannot switch off your own devices or the
 computer it works on at all.
+
+For your web addresses Claude asks before every change, also when they only work in
+the VPN. Opening something to the internet is always a request of its own with a
+warning. If an address is on the internet already, the page also warns when Claude
+only leads it elsewhere. It cannot change addresses you reach GateControl itself
+through.
 If you had connected Claude before, the new areas are **off** until you switch
 them on.
 
 If Claude can do more in an area after an update, it asks there again until you
 choose “Alone” anew. If it changes very much in a short time, it asks about
 everything until you confirm something.
+
+### Network change on trial
+
+Under “Server and protection” Claude can change the DNS servers for all devices. The area
+is off until you switch it on.
+
+Read the notes on the page before you confirm. A DNS server sees which pages your devices
+open, and can give false answers. You do not notice that when trying it out. The GateControl
+app on phones, tablets, TVs and Windows PCs takes the servers over. All other devices, and
+those with DNS servers of their own, keep theirs.
+
+Such a change can cut your way to GateControl. After you confirmed it, it therefore
+counts for **3 minutes on trial** first:
+
+1. Try out whether everything works, with a device that has the GateControl app and is
+   connected to the VPN. If the page asks for it, connect the VPN once more.
+2. Press **“Works”**. Then the change stays.
+3. If you press nothing, or no longer reach the page, GateControl puts back the old
+   state by itself after 3 minutes. You do not have to do anything.
+
+Connected devices get the old state by themselves when they reach GateControl. If one does
+not find pages any more, switch the VPN there off and on again.
+
+Do not download a WireGuard file or QR code during the trial: the new DNS server stays in
+it for good.
 
 ### Domain for Claude
 

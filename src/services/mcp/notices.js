@@ -58,7 +58,9 @@ function ended(r) {
   // however often something goes wrong: one notice of a kind in a while, the log has them all
   // only what ran without a question: the person waits for what they confirmed, and what nobody is sure about is always said
   const quiet = r.via === 'rule' && r.state !== 'needs_attention';
-  if (r.state !== 'done' && !(quiet && told(type, r.access_id))) tell(type, r);
+  // a trial says itself how it ended (netTrial.js)
+  const trial = require('./store').steps(r.id).some((s) => /^trial_(?:returned|changed|replaced)/.test(s.code || ''));
+  if (r.state !== 'done' && !trial && !(quiet && told(type, r.access_id))) tell(type, r);
 }
 
 const QUIET_MS = 10 * 60000;

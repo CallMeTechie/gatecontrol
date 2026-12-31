@@ -214,6 +214,16 @@ describe('a web address', () => {
     }
   });
 
+  it('the defaults of the columns a sum leaves out stay what they were, or older sums no longer fit', () => {
+    const { ofRoutes } = require('../src/services/mcp/catalog/changes/place');
+    const was = require('./fixtures/mcp-defaults.json');
+    const tables = ['routes', 'peers', 'gateway_meta', 'access_rules', 'gateway_pools', 'gateway_pool_members', 'service_bundles', 'domains', ...ofRoutes()];
+    const is = Object.fromEntries(tables.map((t) => [t, Object.fromEntries(w.db.prepare(`PRAGMA table_info(${t})`).all().map((c) => [c.name, c.dflt_value]))]));
+    // changed: raise NOW in place.js. A new column or table: write it down here, nothing else to do
+    for (const [t, cols] of Object.entries(was.tables)) for (const [c, d] of Object.entries(cols)) assert.deepEqual(is[t] && is[t][c], d, `the default of ${t}.${c} changed: raise NOW in catalog/changes/place.js`);
+    assert.deepEqual(is, was.tables, 'new: write it down in tests/fixtures/mcp-defaults.json');
+  });
+
   it('every table that hangs on a route is looked at: it counts, or it stands with the events', () => {
     const { ofRoutes, EVENTS, columns } = require('../src/services/mcp/catalog/changes/place');
     // a new one: does it say who gets where (nothing to do, add it here) or what happened (place.js EVENTS)?
@@ -286,6 +296,34 @@ describe('a web address', () => {
 });
 
 describe('the way back', () => {
+  it('closed something and changed something else in one request: both back, the opening first, with its warning, confirmed anew', async () => {
+    areas({ devices: 'alone' });
+    const [a, id] = [w.peer('gemischt', '10.8.0.57'), route('gemischt.example.com', { external_enabled: 1 })];
+    const r = await change([['routes.switch', { id, on: false }], ['peers.rename', { id: a, name: 'gemischt-neu' }]]);
+    await approve(r.request);
+    assert.deepEqual([onOf(id), nameOf(a)], [0, 'gemischt-neu']);
+    const back = await gc('gc_undo', { request: r.request });
+    assert.equal(back.state, 'waiting', JSON.stringify(back));
+    const v = await seen(back.request);
+    assert.deepEqual(v.steps.map((s) => [s.function, s.effect]), [['routes.switch', 'outward'], ['peers.rename', 'change']]);
+    assert.deepEqual(v.steps[0].texts.warnings.map((x) => x.key), ['mcp.warn.open_to_all']);
+    assert.deepEqual([onOf(id), nameOf(a)], [0, 'gemischt-neu'], 'nothing before she confirmed it');
+    await approve(back.request);
+    assert.deepEqual([onOf(id), nameOf(a)], [1, 'gemischt']);
+    // laid out new it stays apart, whatever Claude calls it
+    assert.equal((await change([['routes.switch', { id: route('neu.example.com', { enabled: 0, external_enabled: 1 }), on: true }], ['peers.rename', { id: a, name: 'x-neu' }]])).error, 'apart');
+  });
+
+  it('by the person on the page as well', async () => {
+    const [a, id] = [w.peer('gemischt-2', '10.8.0.58'), route('gemischt-2.example.com', { external_enabled: 1 })];
+    const r = await change([['peers.rename', { id: a, name: 'gemischt-2-neu' }], ['routes.switch', { id, on: false }]]);
+    await approve(r.request);
+    const back = (await kim.post(`/api/v1/mcp/requests/${r.request}/undo`)).body.request;
+    assert.ok(back, 'offered and possible');
+    await approve(back.id);
+    assert.deepEqual([onOf(id), nameOf(a)], [1, 'gemischt-2']);
+  });
+
   const switched = async (domain, extra) => { const id = route(domain, extra); const r = await change([['routes.switch', { id, on: false }]]); await approve(r.request); assert.equal(onOf(id), 0); return [id, r.request]; };
 
   it('is a request of its own, judged by where it leads: switching off again is opening again', async () => {

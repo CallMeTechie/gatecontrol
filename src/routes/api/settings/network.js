@@ -11,6 +11,7 @@ const caddySync = require('../../../services/caddySync');
 const { requireFeature } = require('../../../middleware/license');
 const { hasFeature } = require('../../../services/license');
 const config = require('../../../../config/default');
+const peerDns = require('../../../services/peerDns');
 
 const router = Router();
 
@@ -24,6 +25,8 @@ router.get('/dns', (req, res) => {
       dns: settings.get('custom_dns') || config.wireguard.dns.join(','),
       is_custom: !!settings.get('custom_dns'),
       default_dns: config.wireguard.dns.join(','),
+      // who it holds for (services/peerDns.js)
+      ...peerDns.overview(),
     },
   });
 });
@@ -48,6 +51,7 @@ router.put('/dns', requireFeature('custom_dns'), (req, res) => {
       } else {
         settings.set('custom_dns', '');
       }
+      peerDns.settle();
       // DNS is part of every client config without its own peer DNS — tell
       // the open app streams (best-effort; over-inclusive is fine).
       try { require('../../../services/notify/control').configChanged({ all: true }); } catch (err) {
@@ -59,6 +63,22 @@ router.put('/dns', requireFeature('custom_dns'), (req, res) => {
     });
     res.json({ ok: true });
   } catch (err) {
+    res.status(500).json({ ok: false, error: req.t('common.error') });
+  }
+});
+
+/**
+ * POST /api/settings/dns/take-over — „Jetzt übernehmen“: the DNS servers for all hold for the devices that still have the
+ * default of the server written down. Servers somebody entered at a device stay.
+ */
+router.post('/dns/take-over', requireFeature('custom_dns'), (req, res) => {
+  try {
+    const devices = peerDns.takeOver();
+    if (devices) activity.log('dns_taken_over', `DNS servers now hold for ${devices} more device(s)`, { source: 'admin', ipAddress: req.ip, severity: 'info', details: { devices } });
+    res.json({ ok: true, devices });
+  } catch (err) {
+    if (err.code === 'trial_running') return res.status(409).json({ ok: false, code: err.code, error: req.t('st.vpn.dns_on_trial') });
+    logger.error({ error: err.message }, 'DNS servers not taken over');
     res.status(500).json({ ok: false, error: req.t('common.error') });
   }
 });

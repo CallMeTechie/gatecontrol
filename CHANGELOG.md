@@ -1,5 +1,54 @@
 # Changelog
 
+## [1.382.0] — 2026-12-31
+
+### Features
+- DNS-Server ändern mit Claude Code, zuerst drei Minuten auf Probe (#745)
+
+---
+
+## [1.381.3] — 2026-12-31
+
+### Fixes
+- „DNS-Server für Peers“ gilt für alle Geräte ohne eigene DNS-Server (#746)
+
+---
+
+## [1.381.2] — 2026-12-31
+
+### Fixes
+- Split-Tunnel-Vorgabe sagt, für welche Geräte sie gilt (#744)
+
+---
+
+## [1.381.1] — 2026-12-31
+
+### Fixes
+- Umziehen auf ein anderes Gateway ganz oder gar nicht, Gateways erfahren es sofort (#736)
+
+---
+
+## [1.381.0] — 2026-12-31
+
+### Features
+- Claude Code verwaltet Webadressen und Hosts, immer mit Bestätigung (#742)
+
+---
+
+## [1.380.1] — 2026-12-31
+
+### Fixes
+- gescheitertes Löschen steht im Protokoll, Claude Code erfährt den Ausgang (#738)
+
+---
+
+## [1.380.0] — 2026-12-31
+
+### Features
+- Claude Code kümmert sich um Geräte und Gateways, mit Bestätigung (#734)
+
+---
+
 ## [1.379.5] — 2026-12-31
 
 ### Fixes
