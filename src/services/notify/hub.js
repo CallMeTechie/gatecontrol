@@ -298,7 +298,7 @@ function coreFacts(lang, type, details, ctx) {
         f('days_left', type !== 'tls_recovered' && Number.isFinite(left) ? String(Math.max(0, left)) : null)].filter(Boolean);
     }
     // the names only here, never in the text of a locked phone
-    if (type === 'route_list_empty') {
+    if (type === 'route_list_empty' || type === 'route_list_off') {
       const hosts = (Array.isArray(d.items) ? d.items : []).filter((i) => i && typeof i.host === 'string').map((i) => i.host);
       return [f('domain', hosts.length ? sanitize.line(hosts.slice(0, 3).join(', ') + (hosts.length > 3 ? ', …' : ''), 120) : null)].filter(Boolean);
     }

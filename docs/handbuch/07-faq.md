@@ -401,6 +401,11 @@ machst, gilt immer für beides: die App **und** das VPN.
 - **Neue Schlüssel:** Nach dem Sperren, Widerrufen oder Löschen einer Person bekommt
   ein Gerät neue Schlüssel, bevor es wieder angeht. Die alte Einrichtung gilt dann
   nicht mehr, auch keine gespeicherte WireGuard-Datei.
+- **Bekommt eine andere Person das Gerät,** verliert es, was es über Zugriffslisten von
+  Webadressen erreichen durfte. Der Dialog nennt die Adressen vorher. Bei derselben
+  Person bleibt alles, auch nach einer Sperre. Gateways behalten ihre Freigaben immer.
+  Frühere Wechsel kennt GateControl nicht. Sieh deshalb einmal nach: Öffne unter
+  „Domains / Routen“ eine Adresse, unter „Wer darf zugreifen?“ stehen ihre Geräte.
 - **Von Hand geschaltet** heißt: Es bleibt so, auch wenn das Konto wieder aktiviert
   wird oder die Person ins Verzeichnis zurückkommt.
 - **Mehrere Personen an einem Gerät:** Es ist an, solange eine von ihnen aktiv ist.
@@ -433,6 +438,11 @@ machst, gilt immer für beides: die App **und** das VPN.
 Bei einer Webadresse ist die Liste erlaubter Geräte eingeschaltet, es steht aber kein
 Gerät mehr darin. Dann lässt GateControl niemanden hinein. Früher galt eine leere Liste
 als „keine Einschränkung“; solche Adressen sind seit dem Update zu.
+
+Ausnahme: Waren Personen oder Gruppen eingetragen und ihre Geräte ausdrücklich nicht
+durchgelassen, hat das Update nur die leere Geräteliste ausgeschaltet. Dort bleibt alles
+wie bisher, und du bekommst einmal eine Mitteilung mit den Adressen. Schränke sie bei
+Bedarf ein, indem du die Liste einschaltest und Geräte anhakst.
 
 1. Öffne die Weiterleitung über „Probleme“ im Dashboard.
 2. Hake unter „Wer darf zugreifen?“ Geräte an, oder schalte die Zugriffskontrolle für

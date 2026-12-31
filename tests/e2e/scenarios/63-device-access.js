@@ -124,6 +124,23 @@ module.exports = (ctx) => {
       await shot(page, 'device-access-backup');
       await page.keyboard.press('Escape');
 
+      // ── To another person: without what it may reach ──
+      const list = withDb((db) => { const r = Number(db.prepare("INSERT INTO routes (domain, target_ip, target_port, enabled, route_type, acl_enabled) VALUES ('fotos.e2e-sam.example.com', '10.8.0.203', 8010, 1, 'http', 1)").run().lastInsertRowid); db.prepare('INSERT INTO route_peer_acl (route_id, peer_id) VALUES (?, ?)').run(r, S.phone); return r; });
+      const listed = () => withDb((db) => db.prepare('SELECT COUNT(*) AS n FROM route_peer_acl WHERE route_id = ?').get(list).n);
+      await page.goto(BASE + '/peers');
+      const edit = `[data-action="edit"][data-id="${S.phone}"]:visible`;
+      await page.waitForSelector(edit);
+      await page.click(edit);
+      await until(page, () => document.querySelectorAll('#edit-peer-owner option').length > 2);
+      const other = await page.evaluate((id) => [...document.querySelectorAll('#edit-peer-owner option')].map((o) => o.value).find((v) => v && v !== String(id)), S.person);
+      await page.selectOption('#edit-peer-owner', other);
+      await page.click('#btn-edit-peer-submit');
+      step('to another person: names the addresses it loses', /fotos\.e2e-sam\.example\.com/.test(await asks(page)) && listed() === 1);
+      await shot(page, 'device-access-owner');
+      await yes(page);
+      step('… and then it is out of the list', await soon(() => listed() === 0));
+      withDb((db) => db.prepare('UPDATE peers SET user_id = ? WHERE id = ?').run(S.person, S.phone));
+
       // ── Person deleted ──
       withDb((db) => db.prepare('UPDATE peers SET enabled = 1 WHERE id = ?').run(S.nas));
       await page.goto(`${BASE}/users/${S.person}`);

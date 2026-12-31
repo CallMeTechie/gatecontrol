@@ -89,6 +89,28 @@ describe('to another person', () => {
   });
 });
 
+describe('out of a backup', () => {
+  it('the last person comes with it; in an older file only the present one is known', async () => {
+    const backup = require('../src/services/backup');
+    const [a, b] = [await phone(kim), await phone(kim)];
+    const [na, nb] = [a, b].map((id) => peers.getById(id).name);
+    const domain = get(route({}, [a, b])).domain;
+    await assign(a, null);
+    const file = JSON.parse(JSON.stringify(await backup.createBackup()));
+    const old = JSON.parse(JSON.stringify(file));
+    for (const p of old.data.peers) delete p.last_user_id;
+    peers.rewriteWgConfig = async () => {};
+    const after = async (x) => {
+      await backup.restoreBackup(x);
+      const id = (name) => db.prepare('SELECT id FROM peers WHERE name = ?').get(name).id;
+      grants.assign([id(na), id(nb)], alex);
+      return who(db.prepare('SELECT id FROM routes WHERE domain = ?').get(domain).id);
+    };
+    assert.equal(await after(file), 'nobody');
+    assert.equal((await after(old)).length, 1, 'whose the one without a person was, nobody knows');
+  });
+});
+
 describe('the same person after locking it', () => {
   it('keeps what the device may reach', async () => {
     const a = await phone(kim);

@@ -40,6 +40,21 @@ sperrt oder von Hand schaltet, während ein Konto deaktiviert ist, entscheidet a
 Eingeschaltet wird nur mit `new_keys = 0` in derselben Anweisung. Endet der Zugang währenddessen noch einmal, gibt es wieder neue Schlüssel.
 Nimmt jemand „Handy einrichten“ des KI-Assistenten zurück, gilt dasselbe (`shut`).
 
+**Freigaben eines Geräts** (`services/deviceGrants.js`): Einträge in der Zugriffsliste einer Webadresse und IP-Filter, die genau seine
+VPN-Adresse erlauben, galten der Person, die es benutzt hat.
+
+| Wechsel | Freigaben |
+|---|---|
+| zu einer anderen Person, einzeln oder mehrere, auch über „keiner Person“ | fallen weg |
+| zur selben Person, auch nach einer Sperre und über „keiner Person“ oder das Haushaltskonto | bleiben |
+| Person gelöscht, Gerät gelöscht | fallen sofort weg, auch für das nächste Gerät mit dieser Adresse |
+| Gerät ohne Person bekommt seine erste Person; Gateways immer | bleiben |
+
+Zeitregeln am Gerät, sperrende IP-Filter und Filter für ganze Netze bleiben. Rechte auf Dienste hängen am App-Zugang oder an der Person,
+Zuweisungen an Plugins führen zum Gerät hin. Eine leere Liste lässt niemanden hinein (`docs/groups.md`). Die Dialoge nennen die Adressen
+vorher (`look: true` von `POST /peers/batch-owner`), das Protokoll nachher (`peer_grants_removed`). Übernimmt der Webserver es nicht, sagt die
+Antwort `web_pending`, und GateControl versucht es weiter. `peers.last_user_id` ist die letzte Person; beim Update nur die heutige.
+
 **Lizenz:** Eine neue Lizenz schaltet keine Geräte ein, deren Person deaktiviert ist (`waitingForPerson`). Sie kommen mit dem Konto zurück,
 soweit die Lizenz es erlaubt.
 

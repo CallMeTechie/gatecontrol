@@ -98,6 +98,55 @@ describe('nobody in the list: nobody gets in', () => {
     assert.deepEqual([told(id(dx)), told(id(dy)).length], [NOBODY, 1]);
   });
 
+  it('what restricted no device by description stays as it was: after the update, and out of an older backup', async () => {
+    const [kim, alex] = [await person(), await person()];
+    const pk = await phone(kim);
+    const m = require('../src/db/migrationList').migrations.find((x) => x.name === 'route_list_off');
+    const seen = (id) => [kim, alex].map((u) => access.canSeeRoute(get(id), u));
+    const people = { acl_people: 0, user_ids: JSON.stringify([kim]) };
+    const make = () => {
+      const ids = { people: route(people), group: route({ acl_people: 0 }), broken: route({ acl_people: 0, user_ids: '{' }), nobody: route({ acl_people: 0 }), on: route({ ...people, acl_people: 1, user_ids: JSON.stringify([alex]) }), ticked: route(people, [pk]) };
+      const g = Number(db.prepare("INSERT INTO groups (kind, name) VALUES ('team', ?)").run(`T${++n}`).lastInsertRowid);
+      db.prepare('INSERT INTO route_group_acl (route_id, group_id) VALUES (?, ?)').run(ids.group, g);
+      return ids;
+    };
+    const check = (ids, before) => {
+      assert.deepEqual([told(ids.people), told(ids.group)], [null, null], 'as before: no device is kept out');
+      assert.deepEqual([told(ids.broken), told(ids.nobody), told(ids.on)], [NOBODY, NOBODY, NOBODY]);
+      assert.equal(told(ids.ticked).length, 1);
+      assert.deepEqual(seen(ids.people), before);
+      db.prepare("DELETE FROM activity_log WHERE event_type = 'route_list_off'").run();
+      empty.report();
+      empty.report();
+      const logs = db.prepare("SELECT details FROM activity_log WHERE event_type = 'route_list_off'").all().map((x) => JSON.parse(x.details).items.map((i) => i.host).sort());
+      assert.deepEqual(logs, [[get(ids.people).domain, get(ids.group).domain].sort()]);
+    };
+    const ids = make();
+    const before = seen(ids.people);
+    assert.deepEqual(before, [true, false]);
+    db.exec(m.sql);
+    m.run(db);
+    check(ids, before);
+    // switched on again and saved: the new rule
+    await as('put', `/routes/${ids.people}`, { acl_enabled: true, acl_people: false, acl_peers: [] }).expect(200);
+    assert.deepEqual(told(ids.people), NOBODY);
+
+    db.prepare('DELETE FROM routes').run();
+    const again = make();
+    const domains = Object.fromEntries(Object.entries(again).map(([k, id]) => [k, get(id).domain]));
+    const backup = require('../src/services/backup');
+    const now = JSON.parse(JSON.stringify(await backup.createBackup()));
+    const old = JSON.parse(JSON.stringify(now));
+    delete old.data.empty_lists;
+    const byName = () => Object.fromEntries(Object.entries(domains).map(([k, d]) => [k, db.prepare('SELECT id FROM routes WHERE domain = ?').get(d).id]));
+    peers.rewriteWgConfig = async () => {};
+    await backup.restoreBackup(now);
+    assert.deepEqual(told(byName().people), NOBODY, 'a file of today means what it says');
+    await backup.restoreBackup(old);
+    const r = byName();
+    assert.deepEqual([told(r.people), told(r.group), told(r.nobody), told(r.on), told(r.ticked).length], [null, null, NOBODY, NOBODY, 1]);
+  });
+
   it('everywhere else it is judged the same', async () => {
     const id = route();
     assert.equal(require('../src/services/routeGuard').accessOf(get(id)), 'peers');
@@ -142,15 +191,15 @@ describe('somebody has to know', () => {
     assert.deepEqual(log()[2], [get(x).domain]);
   });
 
-  it('a notice with a rule, a title and a text; the address stands only in the opened one', () => {
+  for (const type of ['route_list_empty', 'route_list_off']) it(`${type}: a notice with a rule, a title and a text; the address stands only in the opened one`, () => {
     const [hub, rules, text] = ['hub', 'rules', 'text'].map((m) => require(`../src/services/notify/${m}`));
-    assert.ok(rules.get(rules.eventForType('route_list_empty').eventId).enabled);
+    assert.ok(rules.get(rules.eventForType(type).eventId).enabled);
     for (const lang of ['de', 'en']) {
-      assert.ok(text.has(lang, 'push.type.route_list_empty'));
+      assert.ok(text.has(lang, `push.type.${type}`));
       const details = { count: 2, items: [{ host: 'a.example.com' }, { host: 'b.example.com' }] };
-      const body = hub.coreBody(lang, 'route_list_empty', details, {});
+      const body = hub.coreBody(lang, type, details, {});
       assert.ok(body && !/\{\{|example/.test(body), body);
-      assert.ok(hub.coreFacts(lang, 'route_list_empty', details, {}).some((f) => JSON.stringify(f).includes('a.example.com')));
+      assert.ok(hub.coreFacts(lang, type, details, {}).some((f) => JSON.stringify(f).includes('a.example.com')));
     }
   });
 
