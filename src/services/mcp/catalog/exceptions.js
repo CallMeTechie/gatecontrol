@@ -32,7 +32,8 @@ const OTHER = Object.freeze({
   // belongs to a dialog a person has open in the browser
   dialog: ['GET /cloud-accounts/drafts/:id', 'GET /cloud-accounts/folders', 'GET /logs/events/export/preview'],
   // the same is in another function; asked for by its key or number, it would answer „is there one with …?“ about hidden text
-  covered: ['GET /logs/events/item', 'GET /logs/problems/item'],
+  // several addresses at once: one step for each, so that the person sees every one of them
+  covered: ['GET /logs/events/item', 'GET /logs/problems/item', 'POST /routes/batch', 'POST /routes/relocate', 'PUT /routes/:id/toggle'],
   // GET, but it does something (makes the key pair when there is none): looked at like a change (pending until then)
   acts: ['GET /settings/backup/ssh-key', 'GET /settings/vpn-cert/test', 'GET /tls/preflight/:host', 'GET /peers/:id/support-bundles/:bundleId'],
   // pages of the handbook: long HTML for people
