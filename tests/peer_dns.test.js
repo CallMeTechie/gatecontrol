@@ -106,6 +106,19 @@ describe('devices made before', () => {
     assert.deepEqual([entry(id), await gets(id)], [null, OLD]);
   });
 
+  it('emptied only on trial: not settled, what comes back would hold for them for the first time', async () => {
+    const id = await old();
+    settings.set('custom_dns', '10.8.0.53');
+    const trials = require('../src/services/netTrial');
+    try {
+      await trials.run({ place: 'vpn_dns', userId: 1, change: () => put('/settings/dns', { dns: '' }).expect(200) });
+      peerDns.settle();
+      assert.equal(entry(id), OLD);
+    } finally { trials.stop(); trials.dropAll(); }
+    settings.set('custom_dns', '10.8.0.53');
+    assert.deepEqual([await gets(id), (await seen()).not_yet], [OLD, 1]);
+  });
+
   it('after that, the default entered at a device is one somebody made: it stays', async () => {
     const id = await make({ dns: OLD });
     peerDns.settle();

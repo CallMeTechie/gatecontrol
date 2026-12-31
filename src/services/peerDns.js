@@ -29,6 +29,9 @@ const differs = () => forAll() !== '' && forAll() !== listOf(byDefault());
 /** Devices for which „DNS-Server für Peers“ does not hold yet although nobody decided so. */
 const waiting = () => (settings.get(DONE) === '1' || !differs() ? [] : entries());
 
+/** What stands in the setting may go back by itself (netTrial.js): nothing is settled on the strength of it. */
+const onTrial = () => !!getDb().prepare("SELECT 1 FROM net_trials WHERE place = 'vpn_dns' AND state IN ('applying', 'trial', 'returning')").get();
+
 function clear(ids) {
   getDb().transaction(() => {
     const up = getDb().prepare('UPDATE peers SET dns = NULL WHERE id = ?');
@@ -39,7 +42,7 @@ function clear(ids) {
 /** At the start, after a backup was put in and when the setting changes: only where no device gets anything else by it. Never throws. */
 function settle() {
   try {
-    if (settings.get(DONE) === '1') return;
+    if (settings.get(DONE) === '1' || onTrial()) return;
     const ids = entries();
     if (differs() && ids.length) return;
     clear(ids);
