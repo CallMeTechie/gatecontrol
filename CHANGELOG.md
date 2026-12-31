@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.376.0] — 2026-12-31
+
+### Features
+- „Kopieren nach“ und „Verschieben nach“ in der Dateiliste (#723)
+
+---
+
 ## [1.375.2] — 2026-12-31
 
 ### Fixes
