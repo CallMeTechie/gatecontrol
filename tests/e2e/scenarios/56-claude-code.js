@@ -230,6 +230,7 @@ module.exports = (ctx) => {
         await has('Abgelehnt');
         // ── Addresses and hosts of the person ──
         const look = async (fn, params, reason, texts, name) => {
+          await world({ claude: { calm: true } });
           const r = await change(fn, params, reason);
           await page.goto(`${B}/claude-code/${r.request}`);
           await visible(page, '.clc-askbuttons .btn-primary');

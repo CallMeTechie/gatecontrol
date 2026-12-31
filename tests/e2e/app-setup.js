@@ -147,6 +147,8 @@ async function control(b) {
   if (b.claude && b.claude.mail) {
     for (const [k, v] of [['smtp_host', 'mail.example.com'], ['smtp_port', '587'], ['smtp_from', 'gc@example.com']]) require('../../src/services/settings').set(k, v);
   }
+  // five times no within an hour is a pause: the pictures want to go on
+  if (b.claude && b.claude.calm) db().prepare("DELETE FROM mcp_requests WHERE state = 'rejected'").run();
   if (b.claude && b.claude.more) db().prepare("UPDATE mcp_accesses SET alone = '{}', brake_at = ?").run(Date.now());
   if (b.claude && b.claude.ended) { db().prepare('UPDATE mcp_web SET ends_at = 1 WHERE ends_at IS NOT NULL').run(); await require('../../src/services/mcp/web').sweep(); }
   if (b.claude && b.claude.moved) db().prepare("UPDATE peers SET description = 'von Kim' WHERE name LIKE 'telefon%'").run();
