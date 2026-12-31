@@ -4,26 +4,17 @@
 // else 404 and so does this, and the key (services/mcp/keys.js) only works from the address its computer has now.
 // No session, no cookie: whoever is signed in here with a browser is nobody at this address.
 
-const { BlockList, isIPv4 } = require('node:net');
 const express = require('express');
 const { mcpLimiter } = require('../middleware/rateLimit');
 const keys = require('../services/mcp/keys');
 const protocol = require('../services/mcp/protocol');
 const store = require('../services/mcp/store');
-const config = require('../../config/default');
+const fromVpn = require('../utils/fromVpn');
 const logger = require('../utils/logger');
 
 const router = express.Router();
 
-/** The VPN as Caddy knows it, without exception for this server itself: whoever needs /mcp has an address there. */
-function fromVpn(given) {
-  const ip = String(given || '').replace(/^::ffff:/i, '');
-  if (!isIPv4(ip)) return false;
-  const list = new BlockList();
-  for (const r of config.wireguard.internalOnlyRanges) { const [net, bits] = r.split('/'); if (isIPv4(net)) list.addSubnet(net, Number(bits), 'ipv4'); }
-  return list.check(ip, 'ipv4');
-}
-
+// whoever needs /mcp has an address in the VPN
 router.use((req, res, next) => {
   res.set('Cache-Control', 'no-store');
   if (!fromVpn(req.ip)) return res.status(404).end();

@@ -26,6 +26,7 @@
 //   gateway_vpn_cert_stale  a gateway in "Darf abholen" still holds an older
 //                        wildcard of the VPN names for more than 24 h
 //                        (vpnCert.staleGateways — a short delay is no problem)
+//   net_trial_stuck      a network change on trial was put back, but what follows from it fails (netTrial.js)
 //   license_offline      the licence server cannot be reached, the signed
 //                        licence runs in its offline grace: days until the
 //                        fallback to Community (error from 3 days left)
@@ -222,7 +223,7 @@ function entryHref(row, rdpIds) {
 
 const SEVERITY_RANK = { error: 0, warning: 1, info: 2 };
 const KIND_RANK = [
-  'gateway_offline', 'entry_down', 'tls_failed', 'tls_paused', 'tls_expiring',
+  'net_trial_stuck', 'gateway_offline', 'entry_down', 'tls_failed', 'tls_paused', 'tls_expiring',
   'update_failed', 'update_rolled_back', 'backup_failed', 'backup_incomplete', 'gateway_disk', 'waf_engine_missing',
   'gateway_vpn_cert_stale', 'license_upgrade', 'license_fallback', 'license_offline', 'child_vpn',
 ];
@@ -350,6 +351,12 @@ function updateProblem() {
       rollback_failed: failed && !!st.bad_image,
     },
   }];
+}
+
+/** A network change that was put back, but not everywhere yet (services/netTrial.js). */
+function netTrialProblem() {
+  const t = require('./netTrial').stuck();
+  return t ? [{ id: 'net_trial', kind: 'net_trial_stuck', severity: 'error', href: '/logs', since: t.since }] : [];
 }
 
 function backupProblems(db) {
@@ -553,7 +560,7 @@ async function list({ now = Date.now(), access, people = false } = {}) {
 
   // 3–7. Certificates (broken or expiring), update, off-site backups, WAF module, gateways with an old VPN certificate.
   problems.push(...tlsProblems(), ...updateProblem(), ...backupProblems(db), ...(await backupIncompleteProblem()), ...gatewayDiskProblems(), ...wafEngineProblem(db), ...gatewayVpnCertProblems(now),
-    ...licenseProblems(), ...(people ? childProblems(now) : []));
+    ...netTrialProblem(), ...licenseProblems(), ...(people ? childProblems(now) : []));
 
   problems.sort((a, b) => {
     const s = SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity];

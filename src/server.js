@@ -261,6 +261,9 @@ async function start() {
     try { require('./services/mcp').start(); }
     catch (err) { logger.warn({ err: err.message }, 'mcp not started'); }
 
+    // A network change on trial goes on, or is put back now (services/netTrial.js). Never throws.
+    require('./services/netTrial').start();
+
     // DNS protection of the VPN devices (services/vpnDns.js): claims the DNS
     // chain again when it was on. Does nothing without a plugin that holds
     // permissions.vpnDns.
@@ -506,6 +509,7 @@ const shutdown = createShutdownHandler({
     () => require('./services/logProblems').stop(),
     () => require('./services/assistant').stop(),
     () => require('./services/mcp').halt(),
+    () => require('./services/netTrial').stop(),
     () => { require('./services/diskHealth').stop().catch(() => {}); },
     () => stopLicenseRefresh(),
     () => require('./services/gatewaySsh/rotation').stop(),

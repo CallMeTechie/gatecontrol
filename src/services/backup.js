@@ -441,7 +441,8 @@ function exportTables(db) {
   } catch (err) { logger.warn({ err: err.message }, 'backup export: gateway_meta skipped'); }
 
   // ── settings / webhooks / route_auth (unchanged) ────────────
-  const settings = db.prepare('SELECT key, value FROM settings').all();
+  // of a network change on trial the values before it: nobody has said yet that it works (services/netTrial.js)
+  const settings = require('./netTrial').untried(db.prepare('SELECT key, value FROM settings').all());
 
   const rawWebhooks = db.prepare('SELECT * FROM webhooks').all();
   const webhooks = rawWebhooks.map(w => ({
@@ -1003,6 +1004,7 @@ async function restoreBackup(backup) {
   if (errors.length > 0) {
     throw new Error('Backup validation failed:\n  - ' + errors.join('\n  - '));
   }
+  require('./netTrial').mayRestore();
 
   const db = getDb();
   const {
@@ -1068,6 +1070,9 @@ async function restoreBackup(backup) {
     const settlePlans = require('./assistant/plans').beforeRestore();
     // Accesses for Claude Code: all off afterwards, nothing undecided survives (docs/feature-mcp.md)
     const settleMcp = require('./mcp').beforeRestore();
+    // a network change on trial ends: what is in the backup counts (docs/feature-net-trial.md); not while one is being made
+    require('./netTrial').mayRestore();
+    require('./netTrial').dropAll();
     // Clear existing data in dependency order
     db.prepare('DELETE FROM route_peer_acl').run();
     db.prepare('DELETE FROM route_auth_otp').run();
