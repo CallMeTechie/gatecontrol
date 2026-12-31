@@ -20,6 +20,7 @@ const TURN_MS = 1200; // one go()
 const LIST_MS = 10000; // one folder
 const LEFT_MS = 2 * 60 * 1000; // nobody asks any more
 const TOGETHER = 8; // folders at a time
+const LINKS = 32; // links whose target is looked at, at a time
 const TEXT_MAX = 100;
 
 /** What the device makes up itself: without end, and no files of anybody. Left out unless the search begins in there. */
@@ -67,7 +68,9 @@ class Search {
       // a folder can bring new ones when the others have nothing left to do: once more then
       do await Promise.all(Array.from({ length: TOGETHER }, work)); while (this.queue.length && !this.over && !failed && performance.now() < until);
       if (failed) throw failed;
-      for (const x of out) if (x.entry.type === 'link') await folder.seeLink(s, paths.join(x.dir, x.raw), x.entry);
+      // together: over a slow line hundreds of them one after the other take a minute
+      const links = out.filter((x) => x.entry.type === 'link');
+      for (let i = 0; i < links.length; i += LINKS) await Promise.all(links.slice(i, i + LINKS).map((x) => folder.seeLink(s, paths.join(x.dir, x.raw), x.entry)));
     } finally { this.busy = false; this.worked += performance.now() - began; }
     if (this.stopped) throw new SftpError('not_found');
     if (!this.over) this.over = !this.queue.length ? 'end' : this.worked >= this.limits.work ? 'time' : null;
