@@ -72,9 +72,13 @@
 
   let state = null;
   async function load() {
-    try { state = await call('GET', ''); } catch (e) { state = null; body.replaceChildren(card(el('p', { role: 'alert', text: e.message }), el('div', {}, [button(T('mcp.ui.retry'), null, load)]))); }
+    try { const [s, c] = await Promise.all([call('GET', ''), call('GET', `/computers/${peerId}`)]); state = { ...s, computer: c.computer }; head(); } catch (e) { state = null; body.replaceChildren(card(el('p', { role: 'alert', text: e.message }), el('div', {}, [button(T('mcp.ui.retry'), null, load)]))); }
     body.removeAttribute('aria-busy');
     if (state) draw();
+  }
+  function head() {
+    const c = state.computer;
+    document.getElementById('clc-state').replaceChildren(el('span', { class: `clc-dot ${c.online ? 'green' : 'grey'}`, 'aria-hidden': 'true' }), [T(c.online ? 'mcp.ui.online' : 'mcp.ui.offline'), c.agent ? T('mcp.ui.agent', { v: c.agent }) : null].filter(Boolean).join(' · '));
   }
   const mine = () => state.accesses.filter((a) => a.peerId === peerId);
 
@@ -89,7 +93,8 @@
     if (state.stopped) out.push(stopped());
     if (!all.length) { if (state.licensed) out.push(first()); } else {
       all.forEach((a) => out.push(...accessCards(a, all.length > 1)));
-      if (state.licensed && state.factor.ready) out.push(el('div', {}, [button(T('mcp.ui.another'), null, () => connect())]));
+      if (!state.computer.ready) out.push(agentOld());
+      else if (state.licensed && state.factor.ready) out.push(el('div', {}, [button(T('mcp.ui.another'), null, () => connect())]));
       else if (state.licensed) out.push(factorNote());
     }
     if (all.length && !state.stopped) out.push(card(two(h(T('mcp.ui.stop')), T('mcp.ui.stop_sub'), button(T('mcp.ui.stop_do'), 'stop', stop, 'clc-red'))));
@@ -107,8 +112,15 @@
   }
 
   function first() {
+    if (!state.computer.agent) return card(h(T('mcp.ui.agent_none')), el('p', { class: 'clc-muted', text: T('mcp.ui.none') }));
+    if (!state.computer.ready) return agentOld();
     if (!state.factor.ready) return factorNote();
     return card(h(T('mcp.ui.first')), el('p', { class: 'clc-muted', text: T('mcp.ui.first_sub', { computer }) }), el('div', {}, [button(T('mcp.ui.connect'), null, () => connect(), 'btn-primary')]));
+  }
+
+  /** Its agent does not know Claude Code: said at once, instead of waiting for a call that cannot come. */
+  function agentOld() {
+    return card(h(T('mcp.ui.agent_old')), el('p', { class: 'clc-muted', text: T('mcp.ui.agent_old_sub', { computer, v: state.computer.agent || '–' }) }), el('div', {}, [button(T('mcp.ui.again'), null, load)]));
   }
 
   function stopped() {
@@ -126,10 +138,11 @@
     const title = !a.enabled ? T('mcp.ui.is_off') : a.problem === 'stopped' ? T('mcp.ui.is_stopped') : a.problem ? T('mcp.ui.is_blocked') : a.lastUsedAt ? T('mcp.ui.is_on') : T('mcp.ui.is_waiting');
     const sub = [T('mcp.ui.place', { account: a.account, computer }), own || !a.owner ? null : T('mcp.ui.of', { name: a.owner.name }), a.lastUsedAt ? T('mcp.ui.last', { ago: ago(a.lastUsedAt) }) : null].filter(Boolean).join(' · ');
     // switching off may everybody, on only the person it belongs to
-    const sw = own || a.enabled ? el('input', { type: 'checkbox', role: 'switch', class: 'clc-switch', checked: a.enabled, 'aria-label': T('mcp.ui.switch', { account: a.account }), on: { change: (e) => change(a, { enabled: e.target.checked }) } }) : null;
+    // while everything is stopped no switch: „on“ beside „stopped“ would say two things
+    const sw = !state.stopped && (own || a.enabled) ? el('input', { type: 'checkbox', role: 'switch', class: 'clc-switch', checked: a.enabled, 'aria-label': T('mcp.ui.switch', { account: a.account }), on: { change: (e) => change(a, { enabled: e.target.checked }) } }) : null;
     if (sw) sw.checked = a.enabled;
     const out = [card(two(h(title, works ? (a.lastUsedAt ? 'green' : 'amber') : 'grey'), sub,
-      works && !a.lastUsedAt && own ? button(T('mcp.ui.command'), null, () => connect(a)) : null,
+      works && !a.lastUsedAt && own && state.computer.ready ? button(T('mcp.ui.command'), null, () => connect(a)) : null,
       button(T('mcp.ui.log'), 'log', () => { window.location.hash = `log-${a.id}`; }, 'clc-tolog'), sw),
     a.enabled && a.problem && a.problem !== 'stopped' ? el('p', { class: 'clc-muted', text: T(`mcp.ui.problem.${a.problem}`) }) : null)];
     const areas = state.areas.filter((x) => x.usable.length);
@@ -243,8 +256,5 @@
   }
   window.addEventListener('hashchange', () => { if (state) draw(); });
 
-  call('GET', `/computers/${peerId}`).then(({ computer: c }) => {
-    document.getElementById('clc-state').replaceChildren(el('span', { class: `clc-dot ${c.online ? 'green' : 'grey'}`, 'aria-hidden': 'true' }), [T(c.online ? 'mcp.ui.online' : 'mcp.ui.offline'), c.agent ? T('mcp.ui.agent', { v: c.agent }) : null].filter(Boolean).join(' · '));
-  }).catch(() => {});
   load();
 }());

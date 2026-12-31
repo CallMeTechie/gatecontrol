@@ -18,20 +18,22 @@ function count(accessId, id, now = Date.now()) {
   const hour = Math.floor(now / HOUR);
   const n = sum(accessId, hour);
   if (n >= PER_HOUR) throw new McpError('too_many_reads', { again: new Date((hour + 1) * HOUR).toISOString() });
-  getDb().prepare('INSERT INTO mcp_reads (access_id, hour, function, n) VALUES (?, ?, ?, 1) ON CONFLICT(access_id, hour, function) DO UPDATE SET n = n + 1').run(accessId, hour, id);
+  getDb().prepare('INSERT INTO mcp_reads (access_id, hour, function, n, first_at) VALUES (?, ?, ?, 1, ?) ON CONFLICT(access_id, hour, function) DO UPDATE SET n = n + 1').run(accessId, hour, id, now);
   if (n + 1 === PER_HOUR) notices.log('mcp_reads_paused', 'Claude Code looked up very much this hour and waits for the next', { accessId, reads: PER_HOUR }, { source: 'claude', severity: 'warning' });
   if (n === 0) getDb().prepare('DELETE FROM mcp_reads WHERE hour < ?').run(hour - KEEP);
 }
 
-/** For the log: per hour, newest first. → [{ at, functions: [{ id, n }] }] */
+/** For the log: per hour, newest first. at: the first time in that hour. → [{ at, functions: [{ id, n }] }] */
 function list(accessId, hours = 100) {
   const out = new Map();
-  for (const r of getDb().prepare(`SELECT hour, function, n FROM mcp_reads WHERE access_id = ? AND hour IN (SELECT DISTINCT hour FROM mcp_reads WHERE access_id = ? ORDER BY hour DESC LIMIT ?)
+  for (const r of getDb().prepare(`SELECT hour, function, n, first_at FROM mcp_reads WHERE access_id = ? AND hour IN (SELECT DISTINCT hour FROM mcp_reads WHERE access_id = ? ORDER BY hour DESC LIMIT ?)
     ORDER BY hour DESC, n DESC, function`).all(accessId, accessId, hours)) {
-    if (!out.has(r.hour)) out.set(r.hour, { at: new Date(r.hour * HOUR).toISOString(), functions: [] });
-    out.get(r.hour).functions.push({ id: r.function, n: r.n });
+    if (!out.has(r.hour)) out.set(r.hour, { first: r.first_at, functions: [] });
+    const h = out.get(r.hour);
+    h.first = Math.min(h.first, r.first_at);
+    h.functions.push({ id: r.function, n: r.n });
   }
-  return [...out.values()];
+  return [...out.values()].map((h) => ({ at: new Date(h.first).toISOString(), functions: h.functions }));
 }
 
 module.exports = { count, list, PER_HOUR };

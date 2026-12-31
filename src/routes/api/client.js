@@ -39,6 +39,7 @@ router.use((req, res, next) => {
       product: req.headers['x-client-type'],
       platform: req.headers['x-client-platform'],
     });
+    require('../../services/mcp/agents').note(req.tokenPeerId, req.headers['x-client-platform'], req.headers['x-client-features']);
   }
   next();
 });

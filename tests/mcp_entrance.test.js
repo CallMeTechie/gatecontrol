@@ -205,7 +205,7 @@ describe('the tools', () => {
       assert.ok(Date.parse(r.value.again) > Date.now());
     }
     assert.equal(w.db.prepare("SELECT COUNT(*) AS n FROM activity_log WHERE event_type = 'mcp_reads_paused'").get().n, 1);
-    assert.deepEqual(Object.keys(w.db.prepare('SELECT * FROM mcp_reads').get()).sort(), ['access_id', 'function', 'hour', 'n']);
+    assert.deepEqual(Object.keys(w.db.prepare('SELECT * FROM mcp_reads').get()).sort(), ['access_id', 'first_at', 'function', 'hour', 'n']);
     assert.equal((await use(k, 'gc_find', { words: 'backup' })).error, false, 'looking for a function is free');
   });
 });

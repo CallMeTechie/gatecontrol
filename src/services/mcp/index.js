@@ -63,7 +63,7 @@ async function computer(id) {
   const row = require('../../db/connection').getDb().prepare('SELECT client_platform, client_version FROM peers WHERE id = ?').get(id);
   let online = false;
   try { online = (await require('../wireguard').getStatus()).peers.some((x) => x.publicKey === p.public_key && x.isOnline === true); } catch { online = false; }
-  return { id, name: p.name, online, agent: row.client_platform === 'linux' ? row.client_version || null : null };
+  return { id, name: p.name, online, agent: row.client_platform === 'linux' ? row.client_version || null : null, ready: row.client_platform === 'linux' && require('./agents').can(id) };
 }
 
 const LOGGED = ['mcp_access_created', 'mcp_access_changed', 'mcp_access_removed', 'mcp_stopped', 'mcp_resumed', 'mcp_reads_paused'];

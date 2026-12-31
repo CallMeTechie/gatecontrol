@@ -24,7 +24,7 @@
 //   device     { name, own } Mia gets a device: her own, or one an administrator set up → its token and address
 //   phone      an Android phone uses this code    connected   every device shook hands just now
 //   claude     { init: a Linux computer with the agent and an administrator with a name → its number, token and address,
-//                age: the passkeys are so many days old, reads: Claude Code looked something up yesterday }
+//                agent: its agent knows Claude Code, age: the passkeys are so many days old, reads: Claude Code looked something up yesterday }
 //   answer     how the plugin answers (its /assistant)    redeem   a computer uses this code and comes into the VPN
 
 process.env.NODE_ENV = 'test';
@@ -126,11 +126,12 @@ async function control(b) {
     require('../../src/services/wireguard').getStatus = async () => ({ peers: [{ publicKey: 'k-werkstatt', isOnline: true }] });
     claude = { id, ip: '10.8.0.41', token: require('../../src/services/tokens').create({ name: 'agent', scopes: ['client'], peerId: id }).rawToken };
   }
+  if (b.claude && b.claude.agent) require('../../src/services/mcp/agents').note(db().prepare("SELECT id FROM peers WHERE name = 'debian-werkstatt'").get().id, 'linux', 'mcp');
   if (b.claude && b.claude.age) db().prepare("UPDATE admin_passkeys SET created_at = datetime('now', ?)").run(`-${b.claude.age} days`);
   if (b.claude && b.claude.reads) {
-    const add = db().prepare('INSERT OR REPLACE INTO mcp_reads (access_id, hour, function, n) SELECT id, ?, ?, ? FROM mcp_accesses ORDER BY id LIMIT 1');
+    const add = db().prepare('INSERT OR REPLACE INTO mcp_reads (access_id, hour, function, n, first_at) SELECT id, ?, ?, ?, ? FROM mcp_accesses ORDER BY id LIMIT 1');
     const now = Math.floor(Date.now() / 3600000);
-    for (const [ago, fn, n] of [[24, 'status.problems', 2], [24, 'backups.targets', 1], [25, 'peers.list', 4], [25, 'routes.list', 3], [25, 'logs.errors', 1]]) add.run(now - ago, fn, n);
+    for (const [ago, fn, n] of [[24, 'status.problems', 2], [24, 'backups.targets', 1], [25, 'peers.list', 4], [25, 'routes.list', 3], [25, 'logs.errors', 1]]) add.run(now - ago, fn, n, (now - ago) * 3600000 + 17 * 60000);
   }
   if (b.mail !== undefined) for (const [k, v] of [['smtp_host', 'mail.example.com'], ['smtp_port', '587'], ['smtp_from', 'gc@example.com']]) require('../../src/services/settings').set(k, b.mail ? v : '');
   if (b.bent !== undefined) bent = b.bent;

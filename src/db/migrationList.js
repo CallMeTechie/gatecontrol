@@ -5216,7 +5216,8 @@ const migrations = [
     version: 186,
     name: 'mcp_way_in',
     // The way in for Claude Code (docs/feature-mcp.md „Eingang“): the short-lived keys the agent of a computer gets
-    // (only their hash), and how often an access looked something up, per hour and function, never what it saw.
+    // (only their hash), how often an access looked something up, per hour and function, never what it saw, and which
+    // computers have an agent that knows Claude Code.
     sql: `
       CREATE TABLE IF NOT EXISTS mcp_tokens (
         hash TEXT PRIMARY KEY,
@@ -5228,9 +5229,14 @@ const migrations = [
         hour INTEGER NOT NULL,
         function TEXT NOT NULL,
         n INTEGER NOT NULL DEFAULT 0,
+        first_at INTEGER NOT NULL,
         PRIMARY KEY (access_id, hour, function)
+      );
+      CREATE TABLE IF NOT EXISTS mcp_agents (
+        peer_id INTEGER PRIMARY KEY REFERENCES peers(id) ON DELETE CASCADE,
+        seen_at INTEGER NOT NULL
       );`,
-    detect: (db) => ['mcp_tokens', 'mcp_reads'].every((t) => tableExists(db, t)),
+    detect: (db) => ['mcp_tokens', 'mcp_reads', 'mcp_agents'].every((t) => tableExists(db, t)),
   },
 ];
 

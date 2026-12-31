@@ -18,7 +18,7 @@ module.exports = (ctx) => {
       if (!app.up) { await app.stop(); return; }
       const B = app.base;
       const world = async (b) => { const r = await (await fetch(`${B}/__setup`, { method: 'POST', body: JSON.stringify(b) })).json(); if (r.error) throw new Error(r.error); return r; };
-      const context = await first.context().browser().newContext({ viewport: { width: 1280, height: 900 }, colorScheme: 'dark', locale: 'de-DE' });
+      const context = await first.context().browser().newContext({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 2, colorScheme: 'dark', locale: 'de-DE' });
       const errors = [];
       const page = await context.newPage();
       page.on('pageerror', (e) => errors.push(String(e).slice(0, 200)));
@@ -31,7 +31,10 @@ module.exports = (ctx) => {
           await page.evaluate((m) => document.documentElement.setAttribute('data-theme', m), mode);
           await page.waitForTimeout(350);
           step(`claude: ${name}: nothing is wider than the window (${w} ${mode})`, await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
-          await shot(page, `claude-${name}-${w === 390 ? 'handy' : 'pc'}-${mode}`, !(await page.$('.gcd-dialog')));
+          // as high as the page is: the bar at the bottom of the phone stays at the bottom
+          if (!(await page.$('.gcd-dialog'))) await page.setViewportSize({ width: w, height: Math.max(h, await page.evaluate(() => document.documentElement.scrollHeight)) });
+          await page.waitForTimeout(100);
+          await shot(page, `claude-${name}-${w === 390 ? 'handy' : 'pc'}-${mode}`, false);
         }
         await page.setViewportSize({ width: 1280, height: 900 });
       };
@@ -50,6 +53,11 @@ module.exports = (ctx) => {
         const head = (await page.goto(`${B}/peers/${claude.id}/claude`)).headers();
         step('claude: no page may show it inside itself', /frame-ancestors 'none'/.test(head['content-security-policy']) && head['x-frame-options'] === 'DENY');
         step('claude: name and state of the computer', await has('Online · Agent 1.3.0', '#clc-state') && await has('debian-werkstatt', '.clc-name'));
+
+        step('claude: an agent that is too old: says so, offers nothing that would wait for ever', await has('Version 1.3.0 kann Claude Code noch nicht verbinden') && !(await page.$('#clc-body .btn-primary')));
+        await pics('0-agent-zu-alt');
+        await world({ claude: { agent: true } });
+        await page.click('#clc-body .btn');
 
         // ── Without a factor ──
         step('claude: without a factor straight to setting one up', await visible(page, '#clc-body a[href="/profile#passkeys"]') && await visible(page, '#clc-body a[href="/profile#two-factor"]') && !(await page.$('#clc-body button')));
@@ -122,7 +130,7 @@ module.exports = (ctx) => {
         // ── Stopping ──
         await visible(page, '.clc-red');
         await page.click('.clc-red');
-        step('claude: stopped at once', await has('überall gestoppt') && !(await read('peers.list')));
+        step('claude: stopped at once', await has('überall gestoppt') && !(await read('peers.list')) && !(await page.$('.clc-switch')));
         await pics('7-gestoppt');
         await page.click('#clc-body .btn-primary');
         await answer();

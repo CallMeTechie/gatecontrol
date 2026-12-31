@@ -43,7 +43,14 @@ describe('the page', () => {
     assert.ok(text.includes(`href="/peers/${box}/claude"`) && text.includes(`href="/peers/${two}/claude"`));
     w.db.prepare('DELETE FROM api_tokens WHERE peer_id = ?').run(two);
     assert.deepEqual((await kim.get(`${B}/computers`)).body.computers.map((c) => c.id), [box], 'without the agent it is none');
-    assert.deepEqual((await kim.get(`${B}/computers/${box}`)).body.computer, { id: box, name: 'kiste<b>', online: false, agent: '1.3.0' });
+    assert.deepEqual((await kim.get(`${B}/computers/${box}`)).body.computer, { id: box, name: 'kiste<b>', online: false, agent: '1.3.0', ready: false });
+    const agent = require('../src/services/tokens').create({ name: 'agent2', scopes: ['client'], peerId: box }).rawToken;
+    const says = (h) => supertest(w.app).get('/api/v1/client/ping').set('Authorization', `Bearer ${agent}`).set('X-Client-Platform', 'linux').set(h);
+    const ready = async () => (await kim.get(`${B}/computers/${box}`)).body.computer.ready;
+    await says({ 'X-Client-Features': 'x, mcp' });
+    assert.equal(await ready(), true, 'the agent says that it can');
+    await says({});
+    assert.equal(await ready(), false, 'an older version was put in again');
     await kim.get(`${B}/computers/999`).expect(404);
   });
 
@@ -62,10 +69,12 @@ describe('the page', () => {
   it('the log says what was looked up and who changed what, not what was seen', async () => {
     const a = await w.access(kim, box, 'demo');
     const reads = require('../src/services/mcp/reads');
-    for (const f of ['peers.list', 'peers.list', 'routes.list']) reads.count(a.id, f);
+    const hour = Math.floor(Date.now() / 3600000) * 3600000;
+    for (const [f, min] of [['peers.list', 26], ['peers.list', 40], ['routes.list', 31]]) reads.count(a.id, f, hour + min * 60000);
     await kim.put(`${B}/accesses/${a.id}`, { enabled: false }).expect(200);
     const { entries } = (await kim.get(`${B}/accesses/${a.id}/log`).expect(200)).body;
     const looked = entries.find((e) => e.kind === 'read');
+    assert.equal(looked.at, new Date(hour + 26 * 60000).toISOString(), 'the first time, not the beginning of the hour');
     assert.deepEqual([looked.reads, looked.areas, looked.functions.map((f) => f.n)], [3, 2, [2, 1]]);
     assert.deepEqual(entries.filter((e) => e.kind !== 'read').map((e) => [e.kind, e.by]), [['off', 'Name kim'], ['created', 'Name kim']]);
     await kim.get(`${B}/accesses/999/log`).expect(404);
