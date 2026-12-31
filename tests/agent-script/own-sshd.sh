@@ -3,6 +3,7 @@
 #   file       a unit below /etc/systemd/system        link      systemctl link
 #   usrlocal   … /usr/local/lib/systemd/system         usrlib    … /usr/lib/systemd/system
 #   socket     ssh.socket with ssh@.service            stopped   switched on, but not running now
+#   deleted    … /etc/systemd/system, and the file is gone while it runs
 #   othername  a unit with a name nobody knows
 # own-sshd.sh off     takes it away again
 # own-sshd.sh state   what answers on port 22 and what systemd says about the units
@@ -48,7 +49,7 @@ for d in /run/sshd /usr/share/empty.sshd /usr/local/lib/systemd/system; do insta
 unit() { printf '[Unit]\nDescription=own\n[Service]\nExecStartPre=/bin/mkdir -p -m 755 /run/sshd\nExecStart=/opt/ssh/sshd -D -f /opt/ssh/sshd_config\nKillMode=process\n[Install]\nWantedBy=multi-user.target\n' >"$1"; }
 name=sshd.service
 case $1 in
-  file) unit /etc/systemd/system/sshd.service ;;
+  file | deleted) unit /etc/systemd/system/sshd.service ;;
   link) unit /opt/units/sshd.service; systemctl link /opt/units/sshd.service ;;
   usrlocal) unit /usr/local/lib/systemd/system/sshd.service ;;
   usrlib | stopped) unit /usr/lib/systemd/system/sshd.service; touch /opt/ssh/usrlib ;;
@@ -60,4 +61,5 @@ case $1 in
 esac
 systemctl daemon-reload
 if [ "$1" = stopped ]; then systemctl enable $name; else systemctl enable --now $name; fi
+if [ "$1" = deleted ]; then rm /etc/systemd/system/sshd.service; systemctl daemon-reload; fi
 sleep 1

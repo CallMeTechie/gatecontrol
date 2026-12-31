@@ -167,12 +167,12 @@ fi
 say 'an SSH server of its own from elsewhere: it goes on, nothing comes next to it'
 sh_box 'gatecontrol-agent unenroll' >/dev/null 2>&1 || true
 docker cp -q "$here/own-sshd.sh" "$box:/own-sshd.sh"
-for kind in file link usrlocal usrlib socket stopped othername; do
+for kind in file link usrlocal usrlib socket deleted stopped othername; do
   in_box sh /own-sshd.sh $kind >"$work/out" 2>&1 || { tail -5 "$work/out"; fail "cannot make $kind"; }
   in_box sh /own-sshd.sh state >"$work/before"
   if [ $kind = stopped ]; then ! grep SSH-2.0 "$work/before" >/dev/null; else grep SSH-2.0 "$work/before" >/dev/null; fi || { cat "$work/before"; fail "$kind: not the state it should be"; }
   ! paste root "$script" 9999-9999-9999-9999 || fail "$kind: a wrong code succeeded"
-  case $kind in stopped) expect 'ließ sich nicht prüfen. Grund: sshd.service' ;; othername) expect 'Port 22 ist schon belegt' ;; *) expect 'neuen Code' ;; esac
+  case $kind in stopped) expect 'ließ sich nicht prüfen. Grund: sshd.service' ;; othername) expect 'Port 22 ist schon belegt' ;; deleted) expect 'neuen Code'; expect 'nicht mehr installiert' ;; *) expect 'neuen Code' ;; esac
   in_box sh /own-sshd.sh state >"$work/after"
   diff "$work/before" "$work/after" || fail "$kind: not as before"
   ! sh_box 'PATH=/usr/sbin:/usr/bin command -v sshd' >/dev/null || fail "$kind: a second server was installed"

@@ -234,14 +234,20 @@ left_over() { # <unit>
   esac
 }
 
-# SSH that somebody may rely on, wherever its sshd and its unit come from
+# SSH that somebody may rely on, wherever its sshd and its unit come from. A service that runs always counts, also when its unit is
+# gone: only a socket can be active with nothing behind it.
 ssh_runs() {
   systemctl daemon-reload >/dev/null 2>&1 || true
   for unit in $ssh_units; do
-    if systemctl is-active --quiet "$unit" && [ "$(load_state "$unit")" = loaded ]; then return 0; fi
+    systemctl is-active --quiet "$unit" || continue
+    case $unit in *.service) return 0 ;; esac
+    [ "$(load_state "$unit")" != loaded ] || return 0
   done
   return 1
 }
+
+# Does systemd know a unit that starts it again?
+ssh_installed() { for unit in $ssh_units; do [ "$(load_state "$unit")" != loaded ] || return 0; done; return 1; }
 
 sshd_settings() {
   # (Ubuntu starts sshd on the first connection: its run directory may not exist yet. OpenSSH 10 writes "Port 22".)
@@ -389,7 +395,14 @@ cleanup() {
 
 install_missing() {
   fresh_ssh=''
-  if [ -n "$ssh" ] && ! ssh_runs; then fresh_ssh=yes; hold_ssh; fi
+  if [ -n "$ssh" ]; then
+    if ! ssh_runs; then
+      fresh_ssh=yes; hold_ssh
+    elif ! have sshd && ! ssh_installed; then
+      warn 'SSH läuft hier noch, ist aber nicht mehr installiert. Nach dem nächsten Neustart ist es aus. Soll es bleiben, installiere openssh-server.' \
+        'SSH still runs here, but it is not installed any more. After the next restart it is off. To keep it, install openssh-server.'
+    fi
+  fi
   set --
   have nft || set -- "$@" nftables
   if [ -n "$ssh" ]; then
