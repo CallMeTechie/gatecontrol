@@ -121,7 +121,7 @@ function addressesOf(row) {
 }
 
 function peers(ids) {
-  const refs = new Set();
+  let hit = null;
   try {
     const list = [...new Set(ids.map(Number))];
     const marks = list.map(() => '?').join(',');
@@ -129,12 +129,12 @@ function peers(ids) {
     const peerIds = new Set(rows.map((r) => r.id));
     const ips = new Set(rows.flatMap(addressesOf));
     const tokens = new Set(db().prepare(`SELECT id FROM api_tokens WHERE peer_id IN (${marks})`).all(...list).map((r) => String(r.id)));
-    for (const t of sessions().refsWhere((x) => {
+    hit = sessions().caught((x) => {
       const l = sessions().linksOf(x);
       return l.peerIds.some((id) => peerIds.has(id)) || l.addresses.some((a) => ips.has(a)) || l.tokenIds.some((id) => tokens.has(id));
-    })) refs.add(t);
+    });
   } catch (err) { logger.warn({ err: err.message }, 'remote sessions of a VPN device not found'); }
-  return (cause = 'device_disabled') => (refs.size ? endAll((t) => refs.has(t.ref), 'device_blocked', cause, { peerIds: ids }) : 0);
+  return (cause = 'device_disabled') => (hit && hit.any ? endAll(hit, 'device_blocked', cause, { peerIds: ids }) : 0);
 }
 
 /** The accounts were replaced (a restored backup): a number may be another person's now. */

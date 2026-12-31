@@ -100,6 +100,8 @@
 
     // ─── frame ───
     var live = el('div', { class: 'rf-sr', role: 'status', 'aria-live': 'polite' });
+    var gateMore = el('span', { text: ' ' + T('gateway_updates') });
+    var gate = el('p', { class: 'rf-gate', hidden: true }, [el('b', { text: T('gateway_title') }), el('span', { text: ' ' + T('gateway_text') }), gateMore]);
     var strip = el('div', { class: 'rf-root', hidden: true }, [icon('shield', 18), el('b', null, [el('span', { class: 'rf-wide', text: T('root_strip') }), el('span', { class: 'rf-slim', text: T('root_strip_short') })]),
       el('button', { class: 'rf-btn', 'aria-label': T('root_end_label'), text: T('root_end'), on: { click: leaveRoot } })]);
     var crumbs = el('nav', { class: 'rf-crumbs', 'aria-label': T('path') });
@@ -121,7 +123,7 @@
       el('h2', { class: 'rf-title' }, [T('title'), el('span', { text: o.title ? ' · ' + o.title : '' })]),
       round('refresh', T('refresh'), function () { reload(); }), moreBtn,
       o.onClose && !o.page ? round('close', T('close'), close, 'rf-x') : null,
-    ]), strip, crumbs, tools, main, ups, foot, drop, live, frame, pickFiles, pickFolder].forEach(function (n) { host.appendChild(n); });
+    ]), strip, crumbs, gate, tools, main, ups, foot, drop, live, frame, pickFiles, pickFolder].forEach(function (n) { host.appendChild(n); });
 
     function menuOfPage() {
       return [
@@ -233,7 +235,7 @@
       S.fault = null;
       [tools, main, foot, crumbs].forEach(clear);
       main.appendChild(el('p', { class: 'rf-empty', text: T('connecting') }));
-      return act(AREA, 'start').then(function (r) { S.home = r.home; S.write = r.write; S.account = r.account; S.sudo = r.sudo; setRoot(false); return open(r.dir); }, function (e) { S.fault = { code: e.code, dir: null }; draw(); });
+      return act(AREA, 'start').then(function (r) { S.home = r.home; S.write = r.write; S.account = r.account; S.sudo = r.sudo; gate.hidden = !r.gateway; gateMore.hidden = !r.updates; setRoot(false); return open(r.dir); }, function (e) { S.fault = { code: e.code, dir: null }; draw(); });
     }
 
     // ─── „Als Administrator“ ───
@@ -514,7 +516,7 @@
         el('div', { class: 'rf-acts' }, [
           !S.over && S.home && S.fault.dir !== S.home ? el('button', { class: 'rf-btn' + (denied && !rise ? ' is-pri' : ''), text: S.account && !S.root ? T('to_account', { account: S.account }) : T('to_home'), on: { click: function () { open(S.home); } } }) : null,
           rise ? el('button', { class: 'rf-btn is-pri', on: { click: becomeRoot } }, [icon('shield', 15), T('root_open')]) : null,
-          S.over || denied ? null : el('button', { class: 'rf-btn is-pri', text: T('retry'), on: { click: function () { if (S.fault.dir) open(S.fault.dir); else begin(); } } })])]));
+          S.over || denied ? null : el('button', { class: 'rf-btn is-pri', text: T('retry'), on: { click: function () { if (S.fault.dir && c !== 'idle') open(S.fault.dir); else begin(); } } })])]));
       if (S.account && !S.over) foot.appendChild(who());
     }
     function drawSelection(p) {
@@ -570,7 +572,8 @@
         el('label', { class: 'rf-tick' }, [tick]),
         el('button', { class: 'rf-open', title: e.link ? T('link_to', { path: e.link.target || '?' }) : e.name, on: { click: function () { use(e); } } }, [
           el('span', { class: 'rf-ic is-' + k }, [icon(k)]),
-          el('span', { class: 'rf-nm' }, [el('b', { text: e.name }), el('small', { class: e.link ? null : 'rf-sub', text: e.link ? '→ ' + (e.link.target || '?') : [last, date].filter(Boolean).join(' · ') })])]),
+          el('span', { class: 'rf-nm' }, [el('b', { text: e.name }), el('small', { class: e.link ? null : 'rf-sub', text: e.link ? '→ ' + (e.link.target || '?') : [last, date].filter(Boolean).join(' · ') })]),
+          e.replaced ? el('span', { class: 'rf-mark', text: T('replaced') }) : null]),
         el('span', { class: 'rf-c2', text: date }), el('span', { class: 'rf-c3', text: last, title: S.root ? last : null }), more]);
       rows[e.id] = { li: li, tick: tick };
       return li;

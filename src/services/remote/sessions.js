@@ -255,6 +255,7 @@ async function create(plugin, a, ctx = {}) {
   stillAsked(asked);
   if (tickets.size >= TICKETS_MAX) throw new SessionError('limit', 'too_many_tickets');
   const ref = crypto.randomBytes(32).toString('base64url');
+  draft.ref = ref;
   const now = Date.now();
   tickets.set(ref, {
     kind: 'session', ref, pluginId: plugin.id, userId: user.id, target, protocol, engine, mode, record, tmux, credential, options, files: draft.files,
@@ -275,6 +276,7 @@ async function create(plugin, a, ctx = {}) {
  * → { ref, url, expiresAt, record }
  * reauth 'page' (version 11, a gateway opened from the plugin „Fernzugriff“): the session page asks for the fresh
  * confirmation before the first token (access.js confirmTicket); `via` names the plugin for the activity log.
+ * `engine` 'files' (no terminal) and `files` { mode, sudo }: the file area of the gateway (files/areas.js).
  * `sid`: the login that asks (only its digest is kept); with `via` the plugin's request in flight tells it.
  * `since`: accessMarks.now() when the person began (before the confirmation).
  */
@@ -289,7 +291,9 @@ function createCore(o) {
   if (!/^[A-Za-z0-9_.:-]{1,64}$/.test(tid)) throw new SessionError('invalid', 'target.id');
   const c = c0;
   if (typeof c.host !== 'string' || !c.host || !Number.isInteger(c.port) || typeof c.username !== 'string' || !c.username) throw new SessionError('invalid', 'core endpoint');
-  const pre = admit({ pluginId: owner, targetId: tid, userId: user.id });
+  const engine = o.engine === 'files' ? 'files' : 'term';
+  const files = cleanFiles(o.files, engine);
+  const pre = (engine === 'files' ? require('./files/areas') : module.exports).admit({ pluginId: owner, targetId: tid, userId: user.id });
   if (!pre.ok) throw new SessionError('limit', pre.reason);
   sweep();
   if (tickets.size >= TICKETS_MAX) throw new SessionError('limit', 'too_many_tickets');
@@ -298,7 +302,7 @@ function createCore(o) {
   const record = o.record === true;
   tickets.set(ref, {
     kind: 'session', ref, pluginId: owner, userId: user.id, target: { id: tid, name: o.target.name ? String(o.target.name).slice(0, 120) : null },
-    protocol: 'ssh', engine: 'term', mode: 'control', record, tmux: null, credential: null, options: {},
+    protocol: 'ssh', engine, mode: 'control', record: record && engine === 'term', tmux: null, credential: null, options: {}, files,
     core: {
       host: c.host, port: c.port, username: c.username, peerId: c.peerId || null, idleMs: Number.isInteger(c.idleMs) && c.idleMs > 0 ? c.idleMs : 0,
       reauth: c.reauth === 'page' ? 'page' : null, reauthedAt: null, via: typeof c.via === 'string' ? c.via.slice(0, 64) : null,
@@ -362,6 +366,17 @@ function endOrphans(reason) {
 
 /** The refs of the tickets `filter(ticket)` picks. */
 function refsWhere(filter) { return [...tickets.values()].filter((t) => picks(filter, t)).map((t) => t.ref); }
+
+/**
+ * What `filter` picks now, to be ended later (revoke.js peers: before and after a change) → (ticket) => boolean, for
+ * endWhere. Tickets that are just being made count as well, whether they are one by then or not.
+ */
+function caught(filter) {
+  const hits = new Set([...tickets.values(), ...making].filter((t) => picks(filter, t)));
+  const has = (t) => hits.has(t) || [...hits].some((d) => d.ref !== null && d.ref === t.ref);
+  has.any = hits.size > 0;
+  return has;
+}
 
 /**
  * Who asks for a ticket: the logins and app tokens of the person's requests in flight (plugins/personContext.js; or the
@@ -630,6 +645,8 @@ function pluginOf(pluginId) {
 async function mint(t, { clientIp, via = 'browser', role = 'viewer', language = null } = {}) {
   if (!t || t.kind !== 'session' || !admitAccess(t)) return { ok: false, status: 404, code: 'not_found' };
   if (role === 'viewer' && clientIp) t.clientIp = clientIp;
+  // a file area has no tunnel: its page asks routes/remoteFiles.js
+  if (t.engine === 'files') return { ok: false, status: 404, code: 'not_found' };
   if (isCore(t)) {
     // the core's terminal: its own conditions (still allowed, key there), no plugin, no licence
     if (via !== 'browser') return { ok: false, status: 404, code: 'not_found' };
@@ -642,8 +659,6 @@ async function mint(t, { clientIp, via = 'browser', role = 'viewer', language = 
     t.tokens++;
     return { ok: true, ...r, engine: 'term' };
   }
-  // a file area has no tunnel: its page asks routes/remoteFiles.js
-  if (t.engine === 'files') return { ok: false, status: 404, code: 'not_found' };
   const plugin = pluginOf(t.pluginId);
   if (!plugin || !running(plugin.id)) return { ok: false, status: 503, code: 'plugin_unavailable' };
   if (!licensed(plugin)) return { ok: false, status: 403, code: 'unlicensed' };
@@ -753,9 +768,10 @@ function admitScreen(entry) {
   return a.ok ? { ok: true, ticket: t } : a;
 }
 
-/** The file area of a ticket, before every request and every connection → its plugin, or null: there is nothing any more. */
+/** The file area of a ticket, before every request and every connection → its plugin (true: a gateway, the core's own rules), or null: there is nothing any more. */
 function admitFiles(t) {
   if (!t || tickets.get(t.ref) !== t || t.kind !== 'session' || !t.files || !t.claimedBy || Date.now() >= t.expiresAt || !admitAccess(t)) return null;
+  if (isCore(t)) return coreAccess().admitFiles(t) ? true : null;
   return pluginOfTicket(t);
 }
 
@@ -837,7 +853,10 @@ function started(id, { recordingId = null, hostKey = null } = {}) {
   const l = live.get(id);
   if (CORE_OWNERS.has(row.plugin_id)) {
     const tk = l ? tickets.get(l.ref) : null;
-    try { coreAccess().sessionStarted(row, { hostKey, via: tk && tk.core ? tk.core.via : null }); } catch (e) { logger.warn({ err: e.message }, 'gateway ssh start not logged'); }
+    // what really started with this ticket counts, not what it could start: 'term' | 'files'
+    const kind = row.engine === 'files' ? 'files' : 'term';
+    const told = !!(tk && tk.engine === 'term' && tk.told && tk.told !== kind);
+    try { coreAccess().sessionStarted(row, { hostKey, via: tk && tk.core ? tk.core.via : null, told }); if (tk && (!told || kind === 'term')) tk.told = kind; } catch (e) { logger.warn({ err: e.message }, 'gateway ssh start not logged'); }
     return;
   }
   emit(row.plugin_id, eventOf({ ...row, ref: l ? l.ref : null }, 'start', hostKey ? { hostKey } : {}));
@@ -886,13 +905,14 @@ function endReason(o) {
 /**
  * gc.remote.gatewaySsh.end({ ref }, reason?) (version 14) → { ended, tickets } — a gateway terminal this plugin opened
  * (gatewaySsh.open) whose person it does not allow any more. Only tickets of the core with this plugin as the way in:
- * never one of the gateway page, never another plugin's.
+ * never one of the gateway page, never another plugin's. Version 15, `files: true`: only its files, the terminal stays.
  */
 function endGatewayFor(plugin, a) {
   const o = a && typeof a === 'object' ? a : {};
   const reason = endReason(o);
   if (typeof o.ref !== 'string' || !REF_RE.test(o.ref)) throw new SessionError('invalid', 'invalid ref');
-  return endWhere((t) => t.ref === o.ref && isCore(t) && t.core.via === plugin.id, reason);
+  const mine = (t) => t.ref === o.ref && isCore(t) && t.core.via === plugin.id;
+  return o.files === true ? endFiles(mine, reason) : endWhere(mine, reason);
 }
 
 /**
@@ -996,6 +1016,6 @@ function _makingForTest() { return making.size; }
 function _ticketForTest(ref) { return process.env.NODE_ENV === 'test' ? tickets.get(ref) || null : null; }
 
 module.exports = {
-  SessionError, admit, admitFiles, endFiles, create, createCore, endCore, endCoreKey, endWhere, refsWhere, linksOf, belongsTo, moveOrigin, endOrphans, stillAllowed, CORE_KEY_REF, isCore, CORE_OWNERS, createScreen, claimSender, dropScreenTicket, screenAborted, screenMode, admitScreen, createPlayback, claim, claimApp, playbackOf, mint, admitTunnel, admitTerm, pluginOfTicket, opened, started, heartbeat, end, endFor, endGatewayFor, endAllFor, list,
+  SessionError, admit, admitFiles, endFiles, cleanFiles, create, createCore, endCore, endCoreKey, endWhere, refsWhere, caught, linksOf, belongsTo, moveOrigin, endOrphans, stillAllowed, CORE_KEY_REF, isCore, CORE_OWNERS, createScreen, claimSender, dropScreenTicket, screenAborted, screenMode, admitScreen, createPlayback, claim, claimApp, playbackOf, mint, admitTunnel, admitTerm, pluginOfTicket, opened, started, heartbeat, end, endFor, endGatewayFor, endAllFor, list,
   activeCount, closeLeftovers, PROTOCOLS, MODES, ENGINES, WS_PATH, REF_RE, OPTION_RULES, _resetForTest, _ticketForTest, _makingForTest, _hookMs: null,
 };

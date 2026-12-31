@@ -11468,6 +11468,8 @@ html.as-sizing iframe{pointer-events:none}
 .rf-crumbs button{display:inline-flex; align-items:center; gap:6px; min-height:30px; padding:2px 7px; border-radius:7px}
 .rf-crumbs button:hover{background:var(--surface-3); color:var(--text)}
 .rf-crumbs b{padding:2px 7px; color:var(--text)} .rf-crumbs i{font-style:normal; opacity:.6}
+.rf-gate{flex:none; margin:0 12px 10px; padding:9px 13px; border-radius:11px; background:var(--surface-3); color:var(--text); font-size:13px; line-height:1.45} .rf-gate[hidden]{display:none}
+.rf-mark{flex:none; margin-left:auto; padding:2px 8px; border-radius:7px; background:var(--surface-3); color:var(--text); font-size:11.5px; font-weight:600; white-space:nowrap}
 .rf-tools{display:flex; align-items:center; flex-wrap:wrap; gap:8px; flex:none; padding:0 12px 10px} .rf-tools:empty{display:none}
 .rf-note{color:var(--muted); font-size:13px}
 .rf .rf-btn{display:inline-flex; align-items:center; justify-content:center; gap:7px; min-height:36px; padding:0 13px; border:1px solid var(--line-2); border-radius:10px; background:var(--surface-2); font-weight:600; font-size:13px; white-space:nowrap}
@@ -11532,6 +11534,7 @@ html.as-sizing iframe{pointer-events:none}
 [data-theme="dark"] .rf-drop{color:var(--teal)}
 @container rf (max-width:520px){
   .rf-row{grid-template-columns:42px minmax(0,1fr) 46px; min-height:56px} .rf-c2,.rf-c3{display:none} .rf-nm .rf-sub{display:block}
+  .rf .rf-open:has(.rf-mark){flex-wrap:wrap; row-gap:3px} .rf-open:has(.rf-mark) .rf-nm{flex:1 1 calc(100% - 50px)} .rf-mark{margin:0 0 3px 40px}
   .rf-row.is-head{min-height:40px} .rf-row.is-head span{display:none}
   .rf-tools > .rf-btn{flex:1; min-height:44px; font-size:14.5px}
   .rf .rf-btn{min-height:44px} .rf button.rf-ib{width:44px; height:44px} .rf-sel .rf-btn{width:44px; padding:0} .rf-sel .rf-btn span{display:none}

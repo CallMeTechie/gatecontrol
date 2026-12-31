@@ -177,7 +177,7 @@ const filesArea = (req) => {
   if (!t || !t.files) return null;
   if (req.ip) t.clientIp = req.ip;
   const areas = require('../services/remote/files/areas');
-  return req.body && req.body.op === 'bye' ? { person: t.userId, turn: (fn) => fn(), bye: () => areas.bye(t.ref) } : areas.of(t);
+  return req.body && req.body.op === 'bye' ? { person: t.userId, turn: (fn) => fn(), bye: () => areas.bye(t.ref) } : areas.of(t, !!(req.body && req.body.op === 'start'));
 };
 const files = require('./remoteFiles').handlers({ workspaceOf: filesArea, personOf: viewerId, csrf: require('../middleware/csrf').csrfProtection });
 const filesOf = (t) => (t.files ? { base: `/remote/session/${t.ref}/files`, target: t.target.name || null } : null);

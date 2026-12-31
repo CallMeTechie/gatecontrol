@@ -363,6 +363,27 @@ describe('files behind a ticket', { skip: real.skip }, () => {
     } finally { targets.endpoint = endpoint; }
   });
 
+  it('a VPN device is switched off while a ticket to it is being made: there is none', async () => {
+    const { endpoint } = targets;
+    const p = await person('peer');
+    const pid = db.prepare("INSERT INTO peers (name, public_key, allowed_ips, enabled) VALUES ('ger', 'k-ger', '10.8.0.250/32', 1)").run().lastInsertRowid;
+    const other = db.prepare("INSERT INTO peers (name, public_key, allowed_ips, enabled) VALUES ('ger2', 'k-ger2', '10.8.0.251/32', 1)").run().lastInsertRowid;
+    try {
+      for (const [peer, when, made] of [[pid, 'before', false], [pid, 'between', false], [other, 'before', true]]) {
+        let go;
+        const at = new Promise((r) => { targets.endpoint = async () => { r(); await new Promise((x) => { go = x; }); return endpoint(); }; });
+        const t = ticket(p);
+        await at;
+        const end = revoke.peers([peer]); // reads what belongs to the device, before the change
+        if (when === 'between') { go(); await wait(100); } // it was made just then
+        end('device_disabled');
+        if (when === 'before') go();
+        const r = await t;
+        assert.equal(!!(r.ok && sessions._ticketForTest(r.result.ref)), made, `${when} ${made}`);
+      }
+    } finally { targets.endpoint = endpoint; db.prepare('DELETE FROM peers WHERE id IN (?, ?)').run(pid, other); }
+  });
+
   it('ended at any moment of connecting: the request is answered at once, no connection stays', async () => {
     const term = require('../src/services/remote/term');
     const orig = term.connectSsh;
@@ -409,8 +430,8 @@ describe('files behind a ticket', { skip: real.skip }, () => {
 
   it('a transfer that stands still ends by itself: its place is free, the area can close', async () => {
     const { limits: time } = require('../src/services/remote/files/workspace');
-    const before = time.stall;
-    time.stall = 300;
+    const before = { ...time };
+    Object.assign(time, { stall: 300, stallDown: 300 });
     try {
       const p = await person('still');
       const a = await area(p);
@@ -433,7 +454,26 @@ describe('files behind a ticket', { skip: real.skip }, () => {
       areas.check();
       assert.ok(!areas._areas.has(a.ref));
       assert.ok(logs().some((r) => r.event_type === 'remote_file_download' && r.details.broken));
-    } finally { time.stall = before; }
+    } finally { Object.assign(time, before); }
+  });
+  it('a download has longer than an upload: the browser takes much at once and is slow to say so', async () => {
+    const { limits: time } = require('../src/services/remote/files/workspace');
+    assert.deepEqual([time.stall, time.stallDown], [5 * 60000, 30 * 60000]);
+    const before = { ...time };
+    Object.assign(time, { stall: 100, stallDown: 60000 });
+    try {
+      const p = await person('gemach');
+      const a = await area(p);
+      fs.writeFileSync(path.join(home, 'lang'), Buffer.alloc(40e6));
+      await a.act({ op: 'start' });
+      const { download } = await a.act({ op: 'download', dir: id(home), id: id('lang') });
+      const d = slow(p, 'GET', `${a.cfg.base}/download/${download}`, a);
+      for (let i = 0; i < 200 && !d.started; i++) await wait(10);
+      await wait(500);
+      assert.equal(areas._areas.get(a.ref).w.transfers, 1, 'still there');
+      d.read();
+      assert.equal(await d.done, 200, 'and it comes to its end');
+    } finally { Object.assign(time, before); }
   });
   it('one that is slow but goes on is not ended', async () => {
     const { limits: time } = require('../src/services/remote/files/workspace');
