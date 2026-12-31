@@ -302,6 +302,7 @@
  "DELETE /tokens/:id",
  "PATCH /tokens/:id",
  "PUT /tokens/:id/assign",
+ "POST /tokens/:id/owner-impact",
  "DELETE /tokens/:id/binding",
  "PUT /tokens/:id/binding",
  "POST /users",

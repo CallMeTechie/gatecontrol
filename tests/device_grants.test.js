@@ -107,7 +107,109 @@ describe('out of a backup', () => {
       return who(db.prepare('SELECT id FROM routes WHERE domain = ?').get(domain).id);
     };
     assert.equal(await after(file), 'nobody');
-    assert.equal((await after(old)).length, 1, 'whose the one without a person was, nobody knows');
+    assert.equal(await after(old), 'nobody', 'whose the one without a person was nobody knows: gone unless somebody keeps it');
+  });
+});
+
+describe('nobody knows whose it was before', () => {
+  const unknown = (id) => db.prepare('UPDATE peers SET user_id = NULL, last_user_id = 0 WHERE id = ?').run(id);
+  it('its grants go with the first person, unless whoever decides keeps them; asked before', async () => {
+    for (const keep of [false, true]) {
+      for (const way of ['form', 'several']) {
+        const a = await phone(null);
+        unknown(a);
+        const id = route({}, [a]);
+        const look = (await as('post', '/peers/owner-impact', { peer_ids: [a], user_id: alex }).expect(200)).body.losing;
+        assert.deepEqual([look[0].unknown, look[0].addresses], [true, [get(id).domain]]);
+        const more = keep ? { keep_unknown: true } : {};
+        if (way === 'form') await as('put', `/peers/${a}`, { user_id: alex, ...more }).expect(200);
+        else await as('post', '/peers/batch-owner', { peer_ids: [a], user_id: alex, ...more }).expect(200);
+        assert.deepEqual(who(id), keep ? [ip(a)] : 'nobody', `${way} ${keep}`);
+      }
+    }
+    // somebody known: nothing to decide
+    const b = await phone(kim);
+    const id = route({}, [b]);
+    await as('put', `/peers/${b}`, { user_id: alex, keep_unknown: true }).expect(200);
+    assert.equal(who(id), 'nobody');
+  });
+  it('from before: the present person, 0 without one or with the household account; migration and older backup alike', async () => {
+    const hh = require('../src/services/household').ensureAccount();
+    const [a, b, c] = [await phone(kim), await phone(null), await phone(null)];
+    db.prepare('UPDATE peers SET user_id = ? WHERE id = ?').run(hh, c);
+    const names = [a, b, c].map((id) => peers.getById(id).name);
+    const last = () => names.map((x) => db.prepare('SELECT last_user_id FROM peers WHERE name = ?').get(x).last_user_id);
+    const sql = require('../src/db/migrationList').migrations.find((m) => m.name === 'device_grants').sql.split(';')[1];
+    db.prepare(sql).run();
+    assert.deepEqual(last(), [kim, 0, 0]);
+    const backup = require('../src/services/backup');
+    const old = JSON.parse(JSON.stringify(await backup.createBackup()));
+    for (const p of old.data.peers) delete p.last_user_id;
+    peers.rewriteWgConfig = async () => {};
+    await backup.restoreBackup(old);
+    assert.deepEqual(last(), [kim, 0, 0]);
+  });
+});
+
+describe('an access of an app goes to somebody else', () => {
+  const tokens = () => require('../src/services/tokens');
+  const token = (peerId, userId) => tokens().create({ name: 'App', scopes: ['client'], userId, peerId }).token.id;
+  const ownerOf = (id) => db.prepare('SELECT user_id FROM peers WHERE id = ?').get(id).user_id;
+
+  it('its device with it, and what that may reach stays behind', async () => {
+    const a = await phone(kim);
+    const [t, id] = [token(a, kim), route({}, [a])];
+    const look = (await as('post', `/tokens/${t}/owner-impact`, { user_id: alex }).expect(200)).body;
+    assert.deepEqual([look.device.shared, look.losing.map((x) => x.addresses)], [false, [[get(id).domain]]]);
+    const r = (await as('patch', `/tokens/${t}`, { user_id: alex }).expect(200)).body;
+    assert.deepEqual([ownerOf(a), who(id), r.grants_removed[0].addresses], [alex, 'nobody', [get(id).domain]]);
+    // to nobody, and back to the same person
+    const other = route({}, [a]);
+    await as('patch', `/tokens/${t}`, { user_id: null }).expect(200);
+    await as('put', `/tokens/${t}/assign`, { userId: alex }).expect(200);
+    assert.deepEqual([ownerOf(a), who(other)], [alex, [ip(a)]]);
+  });
+
+  it('used by somebody else as well: whoever decides says whether the device goes along', async () => {
+    for (const [how, setup] of [['a second access', (a) => { token(a, kim); return token(a, kim); }], ['an access of nobody at the device of Kim', (a) => token(a, null)]]) {
+      for (const device of [undefined, false, true]) {
+        const a = await phone(kim);
+        const [t, id] = [setup(a), route({}, [a])];
+        assert.equal((await as('post', `/tokens/${t}/owner-impact`, { user_id: alex }).expect(200)).body.device.shared, true, how);
+        const nobody = tokens().getById(t).user_id === null;
+        const r = nobody ? await as('put', `/tokens/${t}/assign`, { userId: alex, device }) : await as('patch', `/tokens/${t}`, { user_id: alex, device });
+        const name = `${how}, ${device}`;
+        if (device === undefined) {
+          assert.deepEqual([r.status, r.body.code, tokens().getById(t).user_id, who(id)], [409, 'DEVICE_SHARED', nobody ? null : kim, [ip(a)]], name);
+        } else assert.deepEqual([r.status, tokens().getById(t).user_id, ownerOf(a), who(id)], [200, alex, device ? alex : kim, device ? 'nobody' : [ip(a)]], name);
+      }
+    }
+  });
+
+  it('the change of the access fails: the device stays as well', async () => {
+    const a = await phone(kim);
+    const [t, id] = [token(a, kim), route({}, [a])];
+    db.prepare('UPDATE users SET enabled = 0 WHERE id = ?').run(alex);
+    assert.equal((await as('patch', `/tokens/${t}`, { user_id: alex })).status, 400);
+    assert.deepEqual([ownerOf(a), who(id)], [kim, [ip(a)]]);
+  });
+
+  it('a code for a device of nobody: whoever redeems it gets the device without what it could reach', async () => {
+    const codes = require('../src/services/clientEnrollment');
+    for (const kind of ['device', 'token']) {
+      const a = await phone(kim);
+      const id = route({}, [a]);
+      await assign(a, null);
+      const c = kind === 'device' ? codes.createCode({ peerId: a, userId: alex }) : codes.createTokenCode({ name: 'x', scopes: ['client'], peerId: a, userId: alex });
+      await codes.redeemCode(c.code, { platform: 'android', hostname: 'x', clientVersion: '1' });
+      assert.deepEqual([ownerOf(a), who(id)], [alex, 'nobody'], kind);
+      // given to somebody else while the code waits
+      const b = await phone(null);
+      const c2 = kind === 'device' ? codes.createCode({ peerId: b, userId: alex }) : codes.createTokenCode({ name: 'x', scopes: ['client'], peerId: b, userId: alex });
+      await assign(b, kim);
+      await assert.rejects(codes.redeemCode(c2.code, { platform: 'android', hostname: 'x', clientVersion: '1' }), { code: 'peer_owner_mismatch' });
+      assert.equal(ownerOf(b), kim);
+    }
   });
 });
 
@@ -156,6 +258,18 @@ describe('an IP filter', () => {
     assert.deepEqual([rules(one), rules(range), rules(block), rules(port)], [['192.0.2.1'], ['10.8.0.0/24'], [ip(a)], []]);
     assert.equal((await require('../src/services/ipFilter').checkAccess(port, ip(a))).allowed, false, 'empty: nobody');
     assert.ok(!('match' in require('../src/services/l4').buildL4FilterRoute(get(port), 'none')), 'empty: closes everybody');
+  });
+
+  it('however the address is written there; saved anew it has one spelling, what is stored stays', async () => {
+    const a = await phone(kim);
+    const x = ip(a);
+    const forms = [['ip', x], ['ip', ` ${x} `], ['ip', `::ffff:${x}`], ['cidr', `${x}/32`], ['cidr', `${x}/032`], ['cidr', ` ${x}/32 `], ['cidr', `::ffff:${x}/128`]];
+    const made = forms.map(([type, value]) => route({ acl_enabled: 0, ip_filter_enabled: 1, ip_filter_mode: 'whitelist', ip_filter_rules: JSON.stringify([{ type, value }, { type: 'cidr', value: ' 10.8.0.0/024 ' }]) }));
+    await assign(a, alex);
+    for (const [i, id] of made.entries()) assert.deepEqual(rules(id), [' 10.8.0.0/024 '], forms[i].join(' '));
+    const saved = { ip_filter_rules: [{ type: 'ip', value: ` ${x} ` }, { type: 'cidr', value: '192.0.2.0/024' }, { type: 'country', value: 'DE' }] };
+    require('../src/services/routesValidation').validateIpFilter(saved, { routeType: 'http' });
+    assert.deepEqual(saved.ip_filter_rules.map((r) => r.value), [x, '192.0.2.0/24', 'DE']);
   });
 
   it('empty after that: a list of who gets in lets nobody in; one of who does not is never touched, whatever it is called', async () => {

@@ -142,6 +142,33 @@ module.exports = (ctx) => {
       step('… and then it is out of the list', await soon(() => listed() === 0));
       withDb((db) => { db.prepare('UPDATE peers SET user_id = ?, last_user_id = ? WHERE id = ?').run(S.person, S.person, S.phone); db.prepare('INSERT INTO route_peer_acl (route_id, peer_id) VALUES (?, ?)').run(list, S.phone); });
 
+      // ── Nobody knows whose it was: whoever decides may keep what it reaches ──
+      withDb((db) => { db.prepare('UPDATE peers SET user_id = NULL, last_user_id = 0 WHERE id = ?').run(S.laptop); db.prepare('INSERT INTO route_peer_acl (route_id, peer_id) VALUES (?, ?)').run(list, S.laptop); });
+      await page.goto(BASE + '/peers');
+      const edit2 = `[data-action="edit"][data-id="${S.laptop}"]:visible`;
+      await page.waitForSelector(edit2);
+      await page.click(edit2);
+      await until(page, () => document.querySelectorAll('#edit-peer-owner option').length > 2);
+      await page.selectOption('#edit-peer-owner', String(S.person));
+      await page.click('#btn-edit-peer-submit');
+      await page.waitForSelector('.gcd-second');
+      await shot(page, 'device-access-unknown');
+      await page.click('.gcd-second');
+      step('not known whose it was: „keep“ leaves it in the list', await soon(() => withDb((db) => db.prepare('SELECT user_id FROM peers WHERE id = ?').get(S.laptop).user_id) === S.person) && withDb((db) => db.prepare('SELECT COUNT(*) AS n FROM route_peer_acl WHERE route_id = ? AND peer_id = ?').get(list, S.laptop).n) === 1);
+
+      // ── An access of nobody at a device others use ──
+      const lone = withDb((db) => { const id = Number(db.prepare("INSERT INTO api_tokens (name, token_hash, scopes, user_id, peer_id, enrolled) VALUES ('App: sam-laptop 2', ?, '[\"client\"]', NULL, ?, 1)").run(crypto.randomBytes(32).toString('hex'), S.laptop).lastInsertRowid); return id; });
+      await page.goto(BASE + '/users');
+      await page.click('#us-orphans-assign');
+      const orphan = page.locator('.us-orph', { hasText: 'App: sam-laptop 2' });
+      await orphan.locator('select').selectOption(other);
+      await orphan.locator('button').first().click();
+      await page.waitForSelector('.gcd-second');
+      await shot(page, 'device-access-shared');
+      await page.click('.gcd-second');
+      step('used by others as well: „only the access“ leaves the device', await soon(() => String(withDb((db) => db.prepare('SELECT user_id FROM api_tokens WHERE id = ?').get(lone).user_id)) === other) && withDb((db) => db.prepare('SELECT user_id FROM peers WHERE id = ?').get(S.laptop).user_id) === S.person);
+      withDb((db) => { db.prepare('DELETE FROM api_tokens WHERE id = ?').run(lone); db.prepare('DELETE FROM route_peer_acl WHERE peer_id = ?').run(S.laptop); });
+
       // ── Person deleted ──
       withDb((db) => db.prepare('UPDATE peers SET enabled = 1 WHERE id = ?').run(S.nas));
       await page.goto(`${BASE}/users/${S.person}`);

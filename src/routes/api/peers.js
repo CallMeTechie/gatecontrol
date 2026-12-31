@@ -154,7 +154,7 @@ router.post('/batch-owner', async (req, res) => {
     const grants = require('../../services/deviceGrants');
     const owner = user_id == null ? null : Number(user_id);
     const ids = getDb().prepare(`SELECT id FROM peers WHERE id IN (${peer_ids.map(() => '?').join(',')})`).all(...peer_ids).map((p) => p.id);
-    const lost = grants.assign(ids, owner);
+    const lost = grants.assign(ids, owner, { keepUnknown: req.body.keep_unknown === true });
     const settled = await grants.settle(lost, { by: personId(req) });
     res.json({ ok: true, affected: ids.length, grants_removed: lost, web_pending: !settled });
   } catch (err) {
@@ -405,7 +405,7 @@ router.put('/:id', async (req, res) => {
       updateData.userId = user_id;
     }
 
-    let peer = await peers.update(req.params.id, updateData, { by: personId(req) });
+    let peer = await peers.update(req.params.id, updateData, { by: personId(req), keepUnknown: req.body.keep_unknown === true });
     if (update_channel !== undefined && peer) {
       const result = clientUpdates.setPeerChannel(peer.id, update_channel);
       if (result.changed) {

@@ -267,7 +267,7 @@ kept nobody out.
   people only decide who sees and opens the address. Migration 192 switches the list off there (`acl_enabled = 0`). A backup from
   before (without `empty_lists`) is treated the same way, for routes whose `acl_peer_names` were empty in the file.
 - **GateControl itself:** an empty list does not count at a web address that really leads to it, under the name of
-  `GC_BASE_URL` and with this server as its only target (`groupAccess.isManagement`): everybody gets to its sign-in page.
+  `GC_BASE_URL` and with GateControl itself as its only target, at an address it listens on (`GC_HOST`, `groupAccess.isManagement`): everybody gets to its sign-in page.
 - **Said** by `services/emptyLists.js`: under „Probleme“ (`list_empty`, reason `shut`, `own` or `off`; `off` until the list is on again or
   somebody says „Ist so gewollt“, `POST /system/notices/route-list-off/dismiss`, which holds while access, sign-in and target stay the same), once per address as a notice to the administrators
   (`route_list_empty`, `route_list_own`, `route_list_off`), and before devices are deleted (`POST /peers/delete-impact` → `closes`, `opens`).
