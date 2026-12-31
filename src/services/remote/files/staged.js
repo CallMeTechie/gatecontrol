@@ -42,7 +42,7 @@ class Staged {
       // where it will lie is known before it goes: a break can come at any moment
       try { await this.trash.put(this.target, { system, onPlace: (place) => { this.old = place; } }); this.old = { ...this.old, sure: true }; } catch (e) { if (!s.closed) this.old = null; throw e; }
     }
-    try { await move(s, this.part, this.target, this.trash ? { closed: (d) => this.trash.isPrivate(d) } : {}); } catch (e) {
+    try { await move(s, this.part, this.target, this.trash ? this.trash.guard() : {}); } catch (e) {
       if (s.closed) throw e;
       if (e.stays) this.strayed = true; // its part is gone, but not to its place
       const r = await this.giveBack(s, this.trash).catch(() => null); // else when it is given up

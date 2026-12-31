@@ -52,6 +52,8 @@ function runCleanup() {
         WHERE revoked_at IS NOT NULL OR datetime(expires_at) <= datetime('now')
       )
     `).run();
+    // Guests whose link is gone: nobody could end them any more
+    const guestsWithoutLink = db.prepare("DELETE FROM route_auth_sessions WHERE email = 'share' AND share_link_id IS NULL").run();
     const expiredShareLinks = db.prepare(`
       DELETE FROM route_auth_share_links
       WHERE revoked_at IS NOT NULL OR datetime(expires_at) <= datetime('now')
@@ -64,6 +66,7 @@ function runCleanup() {
         expiredOtps: expiredOtps.changes,
         expiredShareSessions: expiredShareSessions.changes,
         expiredShareLinks: expiredShareLinks.changes,
+        guestsWithoutLink: guestsWithoutLink.changes,
       },
       'Route auth session cleanup complete'
     );
@@ -73,10 +76,11 @@ function runCleanup() {
 }
 
 /**
- * Start the periodic session cleanup (every 15 minutes)
+ * Start the periodic session cleanup (now and every 15 minutes)
  */
 function startSessionCleanup() {
   if (cleanupInterval) return;
+  runCleanup();
   cleanupInterval = setInterval(require('../utils/loopStall').task('routeAuth.cleanup', runCleanup), 15 * 60 * 1000);
   cleanupInterval.unref();
   logger.info('Route auth session cleanup started (15 min interval)');
@@ -146,6 +150,17 @@ function endedBy(was, data) {
   if (data.totp_secret) { let same = false; try { same = decrypt(was.totp_secret_encrypted) === data.totp_secret; } catch { same = false; } if (!same) return 'all'; }
   return has('app_login') && was.app_login === 1 && !toFlag(data.app_login) ? 'apps' : null;
 }
+/**
+ * Does the sign-in read before still hold? Asked after every wait and right before a session is made: a session made after
+ * endSessions() would otherwise stay. A longer stay changes nothing for who signs in now.
+ */
+function stillHolds(read) {
+  const now = getAuthForRoute(read.route_id);
+  const same = ['id', 'auth_type', 'email', 'password_hash', 'totp_secret_encrypted', 'two_factor_enabled', 'two_factor_method'];
+  return !!now && same.every((k) => now[k] === read[k]) && (now.session_max_age || SESSION_MS) >= (read.session_max_age || SESSION_MS);
+}
+/** Sessions of the apps and of guests are named like this (routes/routeAuth.js, shareLinks.js): no person has such an address. */
+const isAppName = (email) => /^\s*(app:|share\s*$)/i.test(String(email == null ? '' : email));
 /** Guests stay: they came in with a link of their own, which ends by itself or with shareLinks.js. */
 function endSessions(routeId, who) {
   const db = getDb();
@@ -172,6 +187,8 @@ async function createOrUpdateAuth(routeId, data, ipAddress) {
     session_max_age,
     app_login,
   } = data;
+
+  if (isAppName(email)) throw Object.assign(new Error('This is no e-mail address'), { code: 'EMAIL_INVALID' });
 
   // Hash password if provided
   let passwordHash = undefined;
@@ -349,6 +366,12 @@ function deleteSession(sessionId) {
 // ---------------------------------------------------------------------------
 
 /**
+ * Is a password the first step here? A stored hash alone says nothing: it stays when the kind is changed. 'password' is the
+ * kind CON10ER makes; with a second factor the first step is always the password (pages/route-auth-login.njk).
+ */
+const usesPassword = (a) => !!a && (a.auth_type === 'email_password' || a.auth_type === 'password' || !!a.two_factor_enabled);
+
+/**
  * Verify a user's email and password against the stored auth config.
  * Constant-time across existence: always runs argon2.verify against a
  * dummy hash when the config/email is missing, so a timing side-channel
@@ -359,7 +382,7 @@ async function verifyPassword(authConfig, email, password) {
   const hash = (authConfig && authConfig.password_hash) ? authConfig.password_hash : ROUTE_AUTH_DUMMY_HASH;
   let pwOk = false;
   try { pwOk = await argon2.verify(hash, password); } catch { pwOk = false; }
-  if (!authConfig || !authConfig.email || !authConfig.password_hash) return false;
+  if (!usesPassword(authConfig) || !authConfig.email || !authConfig.password_hash) return false;
   if (authConfig.email !== email) return false;
   return pwOk;
 }
@@ -641,6 +664,8 @@ module.exports = {
   getAuthByDomain,
   createOrUpdateAuth,
   deleteAuth,
+  stillHolds,
+  isAppName,
   // Sessions
   createSession,
   verifySession,

@@ -196,7 +196,8 @@ endgültig gelöscht werden soll.
 - Zurückgeholt wird nur in den echten Ordner von damals. Ist er heute ein Link, kommt `moved`.
 - Kein Papierkorb möglich, zum Beispiel auf einem gemeinsamen Laufwerk mit Schreibrecht für eine Gruppe: Die Seite sagt vor dem Löschen, dass es
   endgültig ist (`has_bin`). Ersetzen geht dort nicht und wird vor dem ersten Byte abgelehnt.
-- Als root wird endgültig nur über den Papierkorb gelöscht. Jeder Ordner darin wird erst übernommen (root, 0700), dann
+- Als root wird endgültig nur über den Papierkorb gelöscht. In Ordnern, die andere ändern dürfen, bleibt der Eintrag dort (siehe „Fallen anderer
+  Konten“). Jeder Ordner darin wird erst übernommen (root, 0700), dann
   betreten. Ein neuer Ordner für jemand anderen entsteht im Papierkorb und wird fertig an seinen Platz geschoben.
 - Nach 30 Tagen verschwinden nur Einträge, die GateControl selbst hineingelegt hat, und nur beim Öffnen von „Dateien“. Die Zeit in
   der Info-Datei **und** deren Änderungszeit auf dem Gerät müssen älter sein. Gehen die Uhren von Gerät und GateControl mehr
@@ -346,10 +347,36 @@ Anfrage landet dort, wohin der Link führt. Das gilt für jeden Teil der Dateien
    was etwas ändert. Umbenannt wird nur über `move()` und angelegt nur über `make()` (`move.js`):
    - Die letzte Prüfung geht unmittelbar vor der Änderung hinaus. Mit der Änderung zusammen, ohne auf Antworten zu warten, wird der Ordner davor
      und danach noch einmal aufgelöst. So ist bekannt, wo sie wirklich stattfand.
-   - Kam etwas anderes als erwartet, wird es sofort zurückgelegt, aber nur an einen Ort, an dem niemand sonst etwas ändern kann. Sonst ließe
-     sich auch der Rückweg umlenken. Dann bleibt es im Papierkorb, und das Protokoll nennt die Stelle (`in_bin`).
-   - Umbenennen im selben Ordner geht als root über den Papierkorb, wenn dort andere etwas ändern dürfen. So ist immer eine der beiden Seiten sicher.
+   - **Ist es die richtige Datei?** Dürfen andere den Ordner ändern, bleibt sie von vorher an offen. Sie wird
+     davor und danach angesehen, und was am neuen Platz liegt, muss dazwischen liegen. So geht auch ein Log, in das dauernd geschrieben wird.
+   - **Beweis** (`isOpen`): An der offenen Datei wird kurz die Zugriffszeit geändert. Ändert sie sich am fraglichen Pfad mit, ist es dieselbe. Er ist
+     immer nötig, wo andere ändern dürfen: Für einen Augenblick getauscht, könnte es eine andere Datei sein, die nur genauso aussieht. Das Änderungsdatum verliert dabei die Bruchteile
+     der Sekunde, SFTP kennt keine. Lässt das Gerät keinen Beweis zu (`null`,
+     zum Beispiel weil die Datei einem anderen gehört), zählt der Vergleich, und ein getauschter Ordner heißt `moved`.
+   - **Öffnen darf nie warten** (`hold`): Eine Pipe, die jemand an den Platz legt, würde den SFTP-Dienst sonst anhalten. Wo andere ändern dürfen, wird
+     ein Ordner deshalb als Ordner geöffnet und eine Datei zum Lesen und Schreiben. Geschrieben wird nichts. Darf das Konto die Datei nur lesen, wird
+     unmittelbar davor noch einmal nachgesehen, ein kleiner Rest bleibt.
+   - **Dateien anderer Konten werden nicht geöffnet,** wo andere ändern dürfen. Ihr Besitzer könnte jedes Öffnen aufhalten (Leihsperre), länger als
+     eine Anfrage dauern darf. Bei ihnen wird nur verglichen. War der Ordner für einen Augenblick getauscht, kann deshalb eine andere Datei
+     desselben Kontos in den Papierkorb kommen, umbenannt oder verschoben werden, ohne dass es auffällt. Vernichtet wird dabei nichts, solange es
+     einen Papierkorb gibt.
+   - Kam etwas anderes, wird es zurückgelegt, aber nur mit Beweis: Der Ordner hinter dem Link gehört uns allein und wurde genau in diesem
+     Augenblick verändert, und was kam, gehört dem eigenen Konto. Sonst ließe sich auch der Rückweg umlenken oder eine fremde Datei an einen
+     Systemort bringen. Ohne Beweis bleibt es, wo es ist, und das Protokoll nennt es (`in_bin`).
+   - **Endgültig gelöscht wird in Ordnern, die andere ändern dürfen, nie sofort** (`trash.shared`). Der Eintrag kommt in den Papierkorb, und die Seite
+     sagt es (`kept`). Ein Tausch hin und zurück in einem Augenblick lässt sich über SFTP nicht sicher erkennen. Sofort endgültig
+     geht es nur hier: als Konto in eigenen Ordnern, in die nicht jeder schreiben darf (die Gruppe darf, das ist mit umask 002 üblich), und als root
+     in Ordnern, die root gehören und in die sonst niemand schreiben darf. Für root ist also auch der Heimordner eines Kontos ein fremder Ordner.
+     Jeder Ordner darüber muss ebenso sicher sein. Was schon im Papierkorb liegt, lässt sich immer endgültig löschen.
+   - Umbenennen im selben Ordner geht über den Papierkorb, wenn dort andere etwas ändern dürfen. So ist immer eine der beiden Seiten sicher.
+     Das sind mehr Anfragen: bei 40 ms Leitung etwa 1,7 statt 0,5 Sekunden. Ein
+     normales Konto ohne Papierkorb dort benennt direkt um und löscht auf Nachfrage direkt. Der Ordner wird dabei davor und danach aufgelöst, eine
+     Abweichung heißt `moved` und steht im Protokoll. Rückgängig machen lässt sich das Löschen dann nicht,
+     und ein Tausch hin und zurück innerhalb einer Anfrage bleibt dabei unbemerkt.
    - Beim Lesen eines Ordners zum Kopieren wird der echte Pfad davor und danach verglichen (`changed`).
+   - **Bleibt unbemerkt:** Liegt hinter einem kurz getauschten Ordner ein harter Link auf dieselbe Datei, wird dieser Name genommen. Es ist dieselbe
+     Datei. Und lässt sich nichts beweisen (`null`) oder nichts öffnen (Links), kann es ein Zwilling sein: gleich in Besitzer, Rechten, Größe und
+     Zeit. Vernichtet wird dabei nichts, solange es einen Papierkorb gibt.
    - **Rest:** SFTP kann nicht „nur, wenn es noch derselbe Ordner ist“ umbenennen. Eine Datei kann für einen Augenblick im Papierkorb sein, bevor
      sie zurückkommt. Reißt die Verbindung genau dann ab, bleibt sie dort.
 5. **Was offen ist, wird mit dem verglichen, was am Pfad liegt** (`same.js`): echter Pfad, Besitzer, Gruppe, Rechte, Größe und Zeit, beim Kopieren
