@@ -283,8 +283,8 @@ Noch nicht aufrufbar bleiben hier: die Einstellungen der Suche im Heimnetz, Supp
 
 | Funktion | Allein möglich | Rückweg |
 |---|---|---|
-| `home.rename_device` | ja; fragt bei Geräten, die neu oder „Im Blick“ sind oder einer Person gehören | alter Name |
-| `home.rename_sensor` (nur übernommene Sensoren) | ja | alter Name |
+| `home.rename_device` | ja; fragt bei Geräten, die neu oder „Im Blick“ sind, einer Person gehören oder an den Gateways eines Heimnetzes verschieden eingetragen sind, und wenn schon etwas im Heimnetz oder im VPN so heißt | alter Name; keiner, wenn die Einträge verschieden waren |
+| `home.rename_sensor` (nur übernommene Sensoren) | ja; fragt, wenn im Heimnetz schon etwas so heißt | alter Name |
 | `home.scan`, `home.find_printers`, `home.map_zigbee`, `home.radio_check`, `home.measure_wifi`, `home.channel_advice`, `home.channel_job`, `home.radio_firmware` | ja | keiner nötig, sie ändern nichts |
 | `home.speedtest`, `home.test_uplink`, `home.search_lamps`, `home.blink_lamp`, `home.reconnect_zigbee`, `home.check_domain` | nein | keiner nötig |
 | `home.switch` (Netzwerk-Wächter, offene Ports prüfen, Internetqualität, Drucken & Scannen), `home.set_cache` | nein | alte Werte |
@@ -293,7 +293,14 @@ Noch nicht aufrufbar bleiben hier: die Einstellungen der Suche im Heimnetz, Supp
 - **Suchen und Messen antwortet mit „gestartet“ oder mit Zahlen.** Wer zu Hause ist, steht weiter nur in `home.devices`, und das ist `personal`. Kein Aufruf nimmt ein Ziel an, außer der Domain und der Lampe; diese beiden fragen.
 - **Pausen** gelten je Gateway und Funktion, egal wie viele Zugänge fragen (`too_soon`): Funkkarte, Geschwindigkeitstest und Notleitung 10 Minuten, die anderen 5 bis 60 Sekunden.
 - **Vorher geprüft:** Gateway an, Funktion eingeschaltet (`switched_off_there`), vom Gateway beherrscht (`gateway_too_old`), Smart Home vorhanden (`smart_home_not_there`). Für etwas, das nicht gehen kann, wird niemand gefragt.
-- **`home.open_for_alexa` und `home.connect_smarthome`** öffnen den Zigbee-Dienst 60 Sekunden lang für jede App im Heimnetz. Sie fragen immer, auch im Vollzugriff.
+- **`home.open_for_alexa` und `home.connect_smarthome`** öffnen den Zigbee-Dienst 60 Sekunden lang für jede App im Heimnetz und im VPN. Sie fragen immer, auch im Vollzugriff. Steht irgendein Weg zu Phoscon im Internet, lehnen sie ab (`reachable_from_internet`): Er muss erst auf „nur VPN“. Alle diese Routen zählen mit Anmeldung und Schaltern zum Prüfwert. Mit zigbee2mqtt gehen sie nicht (`not_deconz`).
+- **Gescheitert oder unklar:** Antwortet das Gateway nicht, ist der Schritt `failed`, und die Pause gilt nicht. Nur was dabei schon etwas geöffnet haben kann (die beiden oben), endet mit „Bitte nachsehen“ (`unseen`). Verglichen wird nur die Stelle, nicht ob sich der Schritt gerade noch einmal vorlegen ließe.
+- **Zeitgrenze:** `patience` je Funktion, immer länger als der Aufruf dahinter (WLAN messen und Funk prüfen 45 s, Smart Home 150 s, sonst 30 s).
+- **Was nur gespeichert ist:** Ist das Gateway offline, sagen es Seite, Antwort (`arrived: false`) und Protokoll. Bleibt bei Smart Home noch etwas von Hand zu tun, steht im Protokoll nicht „verbunden“ (`outcome`).
+- **Namen:** Hat Claude ein Gerät oder einen Sensor umbenannt, steht eine Woche lang der frühere Name daneben. Gleicht der neue Name einem Gerät im VPN, hält der Fernzugriff beide für dasselbe (`remote/candidates.js`); deshalb fragt Claude dann.
+- **Vergessen** nennt das Profil des Werbefilters und die laufende Internetpause, die für das Gerät wegfallen, auch wenn sie nur über seine Person gelten. Beides gehört zum Prüfwert.
+- **Mehrere Gateways, ein Heimnetz:** Umbenennen und Vergessen gelten für alle Einträge des Geräts, und alle gehören zum Prüfwert. Sind sie verschieden, zeigt die Seite jeden.
+- **Ohne das Recht „persönlich“** antworten `home.rename_device`, `home.forget_device` und `home.alarm_seen` immer gleich (`refused`, `needs: personal`), ob es das Gerät oder den Alarm gibt oder nicht. Zurücknehmen geht weiter.
 - **Nie über Claude:** Schlüssel verschlüsselter Sensoren. Sensoren übernehmen, Besitzer und Anwesenheit eines Geräts, einzelne Arten im Zwischenspeicher und alle anderen Schalter eines Gateways bleiben in `pending.json`.
 - `PUT …/wlan/devices/:mac/name` ändert denselben Namen wie `home.rename_device` und steht deshalb unter `covered`.
 

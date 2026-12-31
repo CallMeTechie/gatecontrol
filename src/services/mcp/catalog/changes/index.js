@@ -28,6 +28,10 @@
 //   trial                    a place of netTrial.js: it counts for three minutes and goes back unless the person keeps it. Alone in its request
 //   single (from plan)       it opens something to the internet: nothing else in its request, not even another opening
 //   isOver(params, accessId)  what it made ended by itself: nothing to take back
+//   patience                 how long the endpoint may take (ms), longer than what it waits for itself; else TIMEOUT_MS of dispatch.js
+//   unseen(error)            it did not work, and state() cannot show what it left behind (error null: nobody knows why):
+//                            true → „bitte nachsehen“ instead of „as before“
+//   outcome(result)          → { did?, sum? } other words for the log, when less came of it than `did` says
 //   deletes, rev             ../../brake.js; ../../functions.js loosened()
 //   out(body)                → what the model gets, named by hand
 //
@@ -126,7 +130,7 @@ function functionOf(id, e) {
         let through;
         const finished = new Promise((ok) => { through = ok; });
         let r;
-        try { r = await require('../../dispatch').call(route, given, { accessId: ctx.access.id, userId: ctx.userId, requestId: ctx.requestId }, () => through()); } catch (x) {
+        try { r = await require('../../dispatch').call(route, given, { accessId: ctx.access.id, userId: ctx.userId, requestId: ctx.requestId }, () => through(), e.patience); } catch (x) {
           // the endpoint may still be at work: nobody can say what holds (../../requests.js run)
           if (x instanceof McpError && ['timeout', 'too_large'].includes(x.code)) x.finished = finished;
           throw x;

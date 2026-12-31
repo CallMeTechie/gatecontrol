@@ -117,6 +117,7 @@ async function control(b) {
   if (b.connected) db().prepare("UPDATE peers SET latest_handshake = ? WHERE peer_type <> 'gateway'").run(Math.floor(Date.now() / 1000) + 1);
   if (b.expire) db().prepare('UPDATE client_enrollment_codes SET expires_at = ? WHERE consumed_at IS NULL').run(Date.now() - 1);
   let claude;
+  let ids;
   if (b.claude && b.claude.init) {
     require('../../src/services/license')._overrideForTest({ vpn_peers: -1, http_routes: -1, api_tokens: true, route_auth: true });
     db().prepare("UPDATE users SET display_name = 'Kim Beispiel', email = 'kim@example.com', language = 'de' WHERE role = 'admin'").run();
@@ -135,7 +136,7 @@ async function control(b) {
     db().prepare('UPDATE peers SET enabled = 0 WHERE id = ?').run(lost);
     db().prepare("INSERT INTO activity_log (event_type, message, details, source, severity, created_at) VALUES ('peer_disabled', 'x', ?, 'admin', 'info', datetime('now', '-9 days'))").run(JSON.stringify({ peerId: lost, userId: db().prepare("SELECT id FROM users WHERE role = 'admin' ORDER BY id LIMIT 1").get().id }));
     const house = (await require('../../src/services/gateways').createGateway({ name: 'pi-keller' })).peer.id;
-    db().prepare('UPDATE gateway_meta SET last_health = ? WHERE peer_id = ?').run(JSON.stringify({ telemetry: { capabilities: ['radio'], radio: { stack: 'deconz' } } }), house);
+    db().prepare('UPDATE gateway_meta SET last_health = ? WHERE peer_id = ?').run(JSON.stringify({ telemetry: { capabilities: ['radio', 'netwatch', 'inetq', 'print'], radio: { stack: 'deconz' } } }), house);
     db().prepare("INSERT INTO netwatch_devices (peer_id, mac, hostname, status, first_seen, last_seen, created_at) VALUES (?, '02:00:00:00:00:41', 'android-7f3a', 'new', 1, 1, 1)").run(house);
     const publish = require('../../src/services/assistant/plans/actions/publish');
     publish.reachable = async () => {}; // no DNS here
@@ -153,6 +154,20 @@ async function control(b) {
   // five times no within an hour is a pause: the pictures want to go on
   if (b.claude && b.claude.calm) db().prepare("DELETE FROM mcp_requests WHERE state = 'rejected'").run();
   if (b.claude && b.claude.more) db().prepare("UPDATE mcp_accesses SET alone = '{}', brake_at = ?").run(Date.now());
+  if (b.claude && b.claude.home) { // the person lets it read who is at home; a device there with a profile, the gateway away
+    const store = require('../../src/services/mcp/store');
+    for (const a of store.accesses()) store.setAccess(a.id, { enabled: true, areas: { ...JSON.parse(a.areas), personal: 'ask' } });
+    const house = db().prepare("SELECT id FROM peers WHERE name = 'pi-keller'").get().id;
+    const dns = require('../../src/services/homeDns');
+    dns.setGeneral(house, { enabled: true });
+    const kid = db().prepare("INSERT INTO users (username, display_name, password_hash, role, enabled) VALUES ('mia', 'Mia Beispiel', 'x', 'user', 1)").run().lastInsertRowid;
+    const box = db().prepare("INSERT INTO netwatch_devices (peer_id, mac, name, hostname, status, owner_user_id, first_seen, last_seen, created_at) VALUES (?, '02:00:00:00:00:52', 'Spielkonsole', 'konsole', 'known', ?, 1, 1, 1)").run(house, kid).lastInsertRowid;
+    dns.createProfile(house, { name: 'Kinder', users: [Number(kid)], devices: [], schedules: [] });
+    require('../../src/services/homeInternet').pause(Number(kid), new Date(Date.now() + 3600000).toISOString());
+    require('../../src/services/gatewayFeatures').set(house, { inetq: { enabled: false } });
+    db().prepare('UPDATE gateway_meta SET alive = 0 WHERE peer_id = ?').run(house);
+    ids = { console: Number(box) };
+  }
   if (b.claude && b.claude.ended) { db().prepare('UPDATE mcp_web SET ends_at = 1 WHERE ends_at IS NOT NULL').run(); await require('../../src/services/mcp/web').sweep(); }
   if (b.claude && b.claude.moved) db().prepare("UPDATE peers SET description = 'von Kim' WHERE name LIKE 'telefon%'").run();
   if (b.claude && b.claude.trial) {
@@ -163,7 +178,6 @@ async function control(b) {
     if (b.claude.trial === 'over') { db().prepare('UPDATE net_trials SET up = up - 200000, started_at = started_at - 200000').run(); await trials._look(); }
     if (b.claude.trial === 'allowed') { require('../../src/services/license')._overrideForTest({ vpn_peers: -1, http_routes: -1, api_tokens: true, route_auth: true, custom_dns: true }); const store = require('../../src/services/mcp/store'); for (const a of store.accesses()) store.setAccess(a.id, { enabled: true, areas: { ...JSON.parse(a.areas), server: 'ask' } }); }
   }
-  let ids;
   if (b.claude && b.claude.ids) {
     const web = (d) => db().prepare('SELECT id, enabled FROM routes WHERE domain = ?').get(d);
     ids = { web: db().prepare("SELECT COUNT(*) AS n FROM routes WHERE domain LIKE '%.werkstatt.example.com' AND claude_ref IS NOT NULL").get().n, open: web('vorschau.example.com').id, on: web('vorschau.example.com').enabled, inner: web('intern.example.com').id, print: web('druck.example.com').id, phone: db().prepare("SELECT id FROM peers WHERE name LIKE 'telefon%'").get().id, lost: db().prepare("SELECT id FROM peers WHERE name = 'laptop-alt'").get().id, gateway: db().prepare("SELECT id FROM peers WHERE name = 'pi-keller'").get().id, inhouse: db().prepare("SELECT id FROM netwatch_devices WHERE hostname = 'android-7f3a'").get().id, printer: db().prepare("SELECT id FROM peers WHERE name LIKE 'drucker%'").get().id };

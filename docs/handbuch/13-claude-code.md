@@ -44,7 +44,7 @@ Für jeden Bereich stellst du ein, was gilt:
 | Webadressen, nur im VPN | für diesen Rechner anlegen und schließen | Allein, Fragen, Aus |
 | Ins Internet öffnen | Webadressen und Hosts anlegen, ändern, ein- und ausschalten, löschen | Fragen, Aus |
 | Geräte und Gateways | Namen, Notizen, Tags und Standorte ändern, Gateways prüfen, Geräte ein- und ausschalten | Allein, Fragen, Aus |
-| Heimnetz | Geräte und Sensoren umbenennen, Geräte und Drucker suchen, Zigbee und WLAN messen, Funktionen eines Gateways schalten | Allein, Fragen, Aus |
+| Heimnetz | Sensoren umbenennen, Geräte und Drucker suchen, Zigbee und WLAN messen, Funktionen eines Gateways schalten | Allein, Fragen, Aus |
 | Server und Schutz | DNS-Server für alle Geräte ändern, auf Probe | Fragen, Aus |
 
 „Allein“ heißt: ohne dich zu fragen. An deinen eigenen Geräten fragt Claude trotzdem.
@@ -54,9 +54,9 @@ auf dem es arbeitet, kann es gar nicht ausschalten.
 
 Im Heimnetz sucht, misst und benennt Claude allein, wenn du es erlaubst. Es fragt
 immer, bevor es etwas ein- oder ausschaltet, etwas vergisst oder leert, die
-Internetleitung misst oder Zigbee für neue Apps öffnet. Es fragt auch beim Umbenennen,
-wenn ein Gerät neu ist, du es im Blick hast oder es einer Person gehört. Welche Geräte zu
-Hause sind, sieht es dabei nicht.
+Internetleitung misst oder Zigbee für neue Apps öffnet. Welche Geräte zu Hause sind,
+sieht es dabei nicht. Deshalb kann es einzelne Geräte dort noch nicht umbenennen oder
+vergessen und keinen WLAN-Alarm als gesehen markieren.
 
 An deinen Webadressen fragt Claude bei jeder Änderung, auch wenn sie nur im VPN
 gelten. Stellt es etwas ins Internet, ist das immer eine eigene Anfrage mit einer
