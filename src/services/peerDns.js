@@ -20,8 +20,8 @@ const listOf = (v) => String(v || '').split(',').map((x) => x.trim()).filter(Boo
 const byDefault = () => config.wireguard.dns.join(',');
 /** What stands in „DNS-Server für Peers“, '' for nothing. */
 const forAll = () => listOf(settings.get('custom_dns'));
-/** The DNS servers in the config of this device. peer: { dns } */
-const of = (peer) => peer.dns || forAll() || byDefault();
+/** The DNS servers in the config of this device. peer: { dns, peer_type }; {}: a new one */
+const of = (peer) => peer.dns || (peer.peer_type === 'gateway' ? '' : forAll()) || byDefault();
 
 /** Devices that got the default written down: → [id] */
 const entries = () => getDb().prepare("SELECT id, dns FROM peers WHERE dns IS NOT NULL AND COALESCE(peer_type, 'regular') <> 'gateway'").all().filter((p) => listOf(p.dns) === listOf(byDefault())).map((p) => p.id);
@@ -48,8 +48,9 @@ function settle() {
     clear(ids);
   } catch (err) { logger.warn({ err: err.message }, 'DNS entries of the devices not settled'); }
 }
-/** „Jetzt übernehmen“ → how many devices */
+/** „Jetzt übernehmen“ → how many devices. Throws 'trial_running': what stands there now may be gone in three minutes. */
 function takeOver() {
+  if (onTrial()) throw Object.assign(new Error('the DNS servers are on trial'), { code: 'trial_running' });
   const ids = waiting();
   if (!ids.length) return 0;
   clear(ids);
@@ -57,4 +58,21 @@ function takeOver() {
   return ids.length;
 }
 
-module.exports = { of, waiting, settle, takeOver, DONE };
+/**
+ * For the settings: who follows, who does not yet, who never.
+ *   own         devices with DNS servers of their own; one with an older default of the server is among them, nobody can tell
+ *   protection  null: no DNS protection of the VPN; else how many of those that follow, and of those that do not yet, it holds
+ *               for now, children's devices apart. asks_us: do the servers of now lead there?
+ */
+function overview() {
+  const all = getDb().prepare("SELECT id, dns FROM peers WHERE COALESCE(peer_type, 'regular') <> 'gateway'").all();
+  const later = waiting();
+  const child = require('./childProtection');
+  const follow = child.protectedAmong(all.filter((p) => !p.dns).map((p) => p.id));
+  return {
+    not_yet: later.length, own: all.filter((p) => p.dns && !later.includes(p.id)).length, on_trial: onTrial(), gateway_ip: config.wireguard.gatewayIp,
+    protection: follow && { follow, not_yet: child.protectedAmong(later), asks_us: child.asksUs(of({}).split(',').map((x) => x.trim())) },
+  };
+}
+
+module.exports = { overview, of, waiting, settle, takeOver, DONE };

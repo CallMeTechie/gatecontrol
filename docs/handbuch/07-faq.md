@@ -522,6 +522,9 @@ Geräte ohne eigene DNS-Server. Prüfe der Reihe nach:
 
 Gateways behalten immer die Vorgabe des Servers.
 
+> **Mit Kindergeräten:** Trägst du andere DNS-Server als GateControl ein, gelten die Zeiten
+> und Sperren aus dem DNS-Schutz im VPN nicht mehr. GateControl warnt dich vorher.
+
 ### Ein Gerätename im VPN wird nicht gefunden
 
 1. Öffne „Einstellungen“ → „VPN & Netzwerk“ → „Zustand der Namen“. Steht bei

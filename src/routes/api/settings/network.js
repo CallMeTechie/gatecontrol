@@ -25,8 +25,8 @@ router.get('/dns', (req, res) => {
       dns: settings.get('custom_dns') || config.wireguard.dns.join(','),
       is_custom: !!settings.get('custom_dns'),
       default_dns: config.wireguard.dns.join(','),
-      // devices this does not hold for yet although nobody gave them servers of their own (services/peerDns.js)
-      not_yet: peerDns.waiting().length,
+      // who it holds for (services/peerDns.js)
+      ...peerDns.overview(),
     },
   });
 });
@@ -77,6 +77,7 @@ router.post('/dns/take-over', requireFeature('custom_dns'), (req, res) => {
     if (devices) activity.log('dns_taken_over', `DNS servers now hold for ${devices} more device(s)`, { source: 'admin', ipAddress: req.ip, severity: 'info', details: { devices } });
     res.json({ ok: true, devices });
   } catch (err) {
+    if (err.code === 'trial_running') return res.status(409).json({ ok: false, code: err.code, error: req.t('st.vpn.dns_on_trial') });
     logger.error({ error: err.message }, 'DNS servers not taken over');
     res.status(500).json({ ok: false, error: req.t('common.error') });
   }

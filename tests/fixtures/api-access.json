@@ -686,7 +686,7 @@
   "POST /settings/backup/targets/:id/trust": "+abcicciccccccccccce",
   "POST /settings/backup/targets/:id/verify": "+abcicciccccccccccce",
   "POST /settings/clear-logs": "+abcicciccccccccccce",
-  "POST /settings/dns/take-over": "+abc+cc+ccccccccccce",
+  "POST /settings/dns/take-over": "+abcicciccccccccccce",
   "POST /settings/domains": "+abcicciccccccccccce",
   "POST /settings/domains/:id/verify": "+abcicciccccccccccce",
   "POST /settings/household/devices/:id/household": "+abcicciccccccccccce",
