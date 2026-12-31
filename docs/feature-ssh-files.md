@@ -394,15 +394,16 @@ Anfrage landet dort, wohin der Link führt. Das gilt für jeden Teil der Dateien
      Systemort bringen. Ohne Beweis bleibt es, wo es ist, und das Protokoll nennt es (`in_bin`).
      Auch jedes Zurücklegen steht im Protokoll (`put_back`).
    - **Ein Programm erneuert die Datei** in genau diesem Augenblick (schreibt sie neu und benennt sie um): Dann kommt die neue in den Papierkorb, und an
-     ihrem Platz ist keine. War der Ordner kein anderer, stimmen Besitzer und Rechte und ist der Platz frei, geht sie zurück, und die Seite meldet
-     `changed`. Dateien von root bleiben im Papierkorb, denn in dem Ordner dürfen andere schreiben.
+     ihrem Platz ist keine. Konnte niemand sonst den Ordner selbst tauschen (alles darüber gehört root oder dem eigenen Konto), stimmen Besitzer
+     und Rechte und ist der Platz frei, geht sie zurück, und die Seite meldet `changed`. Sonst bleibt sie im Papierkorb, denn sie könnte aus einem
+     anderen Ordner sein und käme in fremde Hände. Das Protokoll nennt die Stelle.
    - **Endgültig gelöscht wird in Ordnern, die andere ändern dürfen, nie sofort** (`trash.shared`). Der Eintrag kommt in den Papierkorb, und die Seite
      sagt es (`kept`). Ein Tausch hin und zurück in einem Augenblick lässt sich über SFTP nicht sicher erkennen. Sofort endgültig
      geht es nur hier: als Konto in eigenen Ordnern, in die nicht jeder schreiben darf, und als root
      in Ordnern, die root gehören und in die sonst niemand schreiben darf. Für root ist also auch der Heimordner eines Kontos ein fremder Ordner.
      Jeder Ordner darüber muss ebenso sicher sein: Als root darf dort auch keine Gruppe schreiben. Als Konto zählt eine Gruppe nur, wenn laut
      `/etc/group` und `/etc/passwd` noch jemand darin ist (umask 002 mit eigener Gruppe ist üblich). Kennt das Gerät Konten auch
-     von woanders (`nsswitch.conf` nennt mehr als `files`, `compat` und `systemd`, oder eine Zeile mit `+`), gilt sie nie als eigene. Zusatzrechte
+     von woanders (`nsswitch.conf` nennt mehr als `files`, `compat` und `systemd`, ist nicht lesbar, oder es gibt eine Zeile mit `+`), gilt sie nie als eigene. Zusatzrechte
      (ACL) zeigt SFTP nicht. Hat jemand darüber Schreibrecht in einem Ordner mit eigener Gruppe, bleibt das unbemerkt. Was schon im Papierkorb liegt, lässt sich immer endgültig löschen.
    - Umbenennen im selben Ordner geht über den Papierkorb, wenn dort andere etwas ändern dürfen. So ist immer eine der beiden Seiten sicher.
      Das sind mehr Anfragen: bei 40 ms Leitung etwa 1,7 statt 0,5 Sekunden. Ein
@@ -551,75 +552,119 @@ getippt wird. Bis zu 100 ausgewählte Einträge gehen zugleich, mit Leerzeichen 
 „Als Administrator“ in einem Ordner, der einem anderen Konto gehört, soll nicht root ändern, sondern ein Kanal mit genau den Rechten dieses
 Kontos. Führt ein untergeschobener Link woandershin, lehnt das Gerät selbst ab. Dann hängt nichts mehr davon ab, ob ein Tausch bemerkt wird.
 
-**Wann er gilt.** `wayFor(dir)` entscheidet das vor jeder Änderung neu, nur nach dem, was der root-Kanal am echten Pfad sieht:
+**Grundsatz.** Welcher Weg gilt, entscheidet nur, was das Konto **nicht selbst ändern kann**: der Besitzer des Ordners, die Besitzer und Rechte der Ordner
+darüber, die ihm nicht gehören, und die Einträge in `/etc/passwd` und `/etc/group`. Könnte es den Weg beeinflussen, würde es sich den mit root aussuchen.
+Gelesen wird das alles über den root-Kanal. Der Weg steht fest, **bevor** etwas geschieht, und die Seite nennt ihn. Nach einem Fehlschlag wird er nie
+gewechselt.
 
-| Ordner | Weg | Anzeige |
+### Welcher Weg (`wayFor(dir)`), der Reihe nach
+
+| | Ordner | Weg |
 |---|---|---|
-| gehört root, und bis zur Wurzel kann ihn niemand sonst ändern (`isPrivate`) | root wie bisher | – |
-| gehört einem Konto. Im Ordner und darüber dürfen nur root und dieses Konto schreiben (Sticky zählt wie bei `isPrivate`) | **Kanal des Kontos** | „mit den Rechten von …“ |
-| gehört root, aber andere dürfen hineinschreiben (`/tmp`, Gruppenordner) | root über `move()` | „Hier dürfen mehrere schreiben“ |
-| mehrere Konten können den Ordner oder einen darüber tauschen | root über `move()` | „Hier dürfen mehrere schreiben“ |
-| gehört einem Konto, aber der Eintrag selbst ist ein Ordner, der nicht ihm gehört (oft mit sudo angelegt) | root über `move()` | „Gehört root“ bzw. das andere Konto |
-| Kanal nicht möglich (siehe unten) | root über `move()` | „Hier dürfen mehrere schreiben“ |
+| 1 | gehört root, bis zur Wurzel kann ihn niemand sonst ändern (`isPrivate`) | root wie bisher |
+| 2 | gehört root, andere dürfen hineinschreiben (`/tmp`, Gruppenordner) | root über `move()` |
+| 3 | gehört einem Dienstkonto oder einer Kennung ohne passendes Anmeldekonto | root über `move()` |
+| 4 | gehört einem Anmeldekonto, das dort nicht hinkommt: Ein Ordner darüber, der ihm nicht gehört, lässt es nicht durch (`/root`, `/var/lib/docker`) | root über `move()` |
+| 5 | gehört einem Anmeldekonto, aber auf dem Gerät geht kein Kanal (altes `setpriv`, `MaxSessions`), oder beide sind an andere Konten vergeben | root über `move()` |
+| 6 | gehört einem Anmeldekonto, sonst | **Kanal des Kontos** |
 
-Alle Zeilen mit `move()` behalten alle Regeln und Grenzen aus „Fallen anderer Konten“. Die Seite erfährt den Weg mit der Liste (`way`), entscheiden
-tut immer der Server. Verschieben und Kopieren bestimmen den Weg für Quelle und Ziel getrennt.
+- **Dürfen im Ordner mehrere schreiben,** bleibt es bei Zeile 6: Was der Besitzer nicht darf, kann dort auch kein Tausch anrichten. Im Kanal gelten dann die
+  Regeln für ein normales Konto, auch `shared()` samt „allein in der Gruppe“ (umask 002).
+- **Ein Ordner darüber gehört einem dritten Konto:** ebenso Zeile 6. Dieses kann den Ordner tauschen, aber nur gegen etwas, das der Besitzer ohnehin
+  ändern darf. Die Seite sagt „Hier dürfen mehrere schreiben“.
+- **Anmeldekonto** heißt: Eintrag in `/etc/passwd`, Shell steht in `/etc/shells` und ist nicht `nologin` oder `false`, der Heimordner gehört diesem Konto, und
+  alle Ordner darüber gehören root. Dass der Heimordner verschlossen ist, wird **nicht** verlangt, denn das könnte das Konto ändern.
+- **Durchkommen** (Zeile 4) wird aus Besitzer, Gruppe und Rechten jedes Ordners bis zur Wurzel berechnet. Ordner, die dem Konto selbst gehören, zählen
+  dabei als offen: Sperrt es sich selbst aus, gibt es eine Ablehnung und nicht root.
+- **Einzelne Einträge:** Ein Ordner in seinem Ordner, der ihm nicht gehört (oft mit sudo angelegt), geht immer über `move()`, denn das Konto darf ihn nicht
+  verschieben. Eine Datei, die ersetzt wird und ihm nicht gehört, ebenso. Dateien anderer liest der root-Kanal (`openSame`).
 
-**Der Kanal** (`open.js`, `openReserve`):
+Für die Zeilen 2 bis 5 gelten alle Regeln und Grenzen aus „Fallen anderer Konten“. Verschieben und Kopieren bestimmen den Weg für Quelle und Ziel getrennt.
 
-1. Beim Wechsel zum Administrator kommt zuerst der root-Kanal. Erst wenn das Passwort stimmt, öffnen mit demselben Passwort **zwei** weitere Kanäle.
-   Ein falsches Passwort zählt so auf dem Gerät nur einmal. Bis der letzte Vorratskanal gestartet ist, längstens 20 Sekunden, bleibt es dafür im
-   Speicher, danach wird es verworfen. Gespeichert, protokolliert oder in einen Befehl geschrieben wird es nie. Gelingt der Vorrat nicht, bleibt es beim root-Kanal,
-   und niemand wird noch einmal gefragt.
-2. Ein Vorratskanal läuft als root, liest genau eine Zeile `uid gid` und wird dann mit `exec setpriv` zu `sftp-server` mit den Rechten dieses Kontos.
-   Angenommen werden nur zwei Zahlen über 0. Alles andere beendet ihn. Im Befehl steht nie ein Name, ein Pfad oder etwas von der Seite.
-3. Die Zahlen kommen vom Besitzer des Ordners, wie ihn der root-Kanal sieht, die Gruppe aus `/etc/passwd`, nie vom Browser. Es sind alle Gruppen des
-   Kontos dabei, Sonderrechte keine. Danach wird geprüft, dass `/proc/self/status` genau diese uid nennt. Sonst wird er geschlossen.
-   **Nichts von root geht mit:** Vor dem Wechsel sind alle geöffneten Dateien außer der Verbindung selbst geschlossen, das Verzeichnis ist `/`, die
-   Umgebung leer bis auf `PATH=/usr/bin:/bin` (`env -i`), umask 022, keine Speicherabbilder (`ulimit -c 0`) und höchstens 1024 offene Dateien. Dazu
-   `--no-new-privs` und keine Sonderrechte, auch nicht als Obergrenze. Ein Test liest das am laufenden Prozess von außen ab (`/proc/<pid>/`: `fd`, `cwd`,
-   `environ`, `limits`, `status`), mit beiden Arten von sudo und mit absichtlich anderer umask, Umgebung und anderem Verzeichnis davor.
-4. Ein Kanal gehört für immer zu einem Konto. Zurück zu root oder zu einem anderen geht es nicht.
-5. Fragt sudo nicht nach einem Passwort, entsteht ein Kanal erst bei Bedarf. Auch dann sind es höchstens zwei zugleich.
+### Der Kanal (`open.js`, `openAs`)
 
-Wer sich direkt als root anmeldet, hat keinen solchen Kanal, dort bleibt es beim heutigen Weg.
+1. **Zahlen.** uid und gid sind ganze Zahlen von 1 bis 4294967294, ohne 65534, ohne führende Null. Geprüft wird in GateControl **und** noch einmal im
+   Skript auf dem Gerät. Das ist keine Formsache: `setpriv` mit 4294967295 oder 4294967296 bleibt root mit allen Rechten (nachgemessen). Alles andere
+   beendet den Kanal. Im Befehl steht nie ein Name, ein Pfad oder etwas von der Seite.
+2. **Nichts von root geht mit.** Vor dem Wechsel: alle Dateien außer 0 bis 2 geschlossen, `cd /`, Umgebung leer bis auf `PATH=/usr/bin:/bin` (`env -i`), umask
+   022, keine Speicherabbilder, höchstens 1024 offene Dateien. Alle Programme mit festem Pfad. Dann `exec setpriv` mit `--no-new-privs`,
+   `--inh-caps=-all`, `--ambient-caps=-all`, `--bounding-set=-all`.
+3. **Kann das Gerät das?** Bevor der Kanal sich bereit meldet, probiert das Skript genau diese Optionen an `/bin/true`. Altes util-linux oder BusyBox
+   scheitert dort, und es gilt Zeile 5.
+4. **Gruppen so wenige wie möglich** (`--groups`): die Hauptgruppe des Kontos und die Gruppe des Ordners, für den der Kanal entsteht, wenn das Konto laut
+   `/etc/group` darin ist. Nie Gruppe 0 und nie eine, mit der man root werden oder Geräte lesen kann: docker, lxd, incus, libvirt, kvm, disk, sudo, wheel,
+   admin, adm, shadow, systemd-journal.
+5. **Beweis durch root, nicht durch das Konto.** Das Skript nennt vor dem Wechsel seine Prozessnummer, sie bleibt beim `exec` gleich. Der root-Kanal liest
+   `/proc/<pid>/status` und verlangt: Name `sftp-server`, alle vier uid-Werte und alle vier gid-Werte richtig, genau die erwarteten Gruppen, `CapEff`,
+   `CapPrm`, `CapBnd` und `CapAmb` null, `NoNewPrivs` 1. **Erst danach** schickt GateControl das erste Byte SFTP. Stimmt etwas nicht, wird der Kanal
+   geschlossen, und das Konto gilt als verloren (siehe unten).
+6. Ein Kanal gehört für immer zu einem Konto. Zurück zu root oder zu einem anderen geht es nicht.
 
-**Passt das Konto wirklich?** Eine Kennung kann nur zufällig passen: ein Dienstkonto wie `www-data`, oder die Kennung aus einem Container, die auf dem
-Gerät jemand anderem gehört. `sftp-server` läuft auch dort (geprüft mit `www-data` und `daemon`, `nologin` stört nicht), aber solche Konten haben
-keinen eigenen Papierkorb, und Gelöschtes wäre sofort weg. Der Kanal gilt deshalb nur, wenn der Heimordner laut `/etc/passwd` diesem Konto selbst gehört
-und dort ein sicherer Papierkorb möglich ist, nach dem, was root sieht. Sonst gilt der Weg über `move()` mit dem Papierkorb von root. Die Nummer allein
-(unter 1000) entscheidet nichts.
+**Woher die Kanäle kommen.** Höchstens zwei Konten zugleich.
 
-**Nicht möglich** ist er ohne `setpriv` auf dem Gerät, für ein Konto ohne Eintrag in `/etc/passwd` (`sftp-server` startet dann nicht), wenn beide
-Vorratskanäle vergeben sind oder der Server keine weiteren erlaubt (`MaxSessions`, üblich 10). Dann gilt der Weg über `move()`, ohne Fehlermeldung.
+- *Mit sudo-Passwort:* erst der root-Kanal. Stimmt das Passwort, danach **nacheinander** zwei Vorratskanäle, beim ersten Fehlschlag ist Schluss. So zählt
+  ein falsches Passwort auf dem Gerät nur einmal.
+- *Ohne sudo-Passwort und bei direkter Anmeldung als root:* erst bei Bedarf, ohne Vorrat. Bei direkter Anmeldung geht es sogar ohne sudo, derselbe Befehl
+  läuft über einen zweiten Kanal der Verbindung. Sie ist deshalb nicht ausgenommen.
+- *Das Passwort* liegt als Buffer vor, wird nach dem letzten Vorratskanal oder dem ersten Fehlschlag sofort überschrieben, ebenso wenn der Zugang vorher
+  endet, spätestens nach 20 Sekunden. Der Text aus der Anfrage des Browsers lässt sich in Node nicht überschreiben. Er wird nirgends festgehalten.
 
-**Was der Kanal tut:** Löschen, Umbenennen, neue Ordner, Hochladen, Speichern, Kopieren, Verschieben und Rechte. Er hat einen eigenen Papierkorb im
-Heimordner des Kontos, nach den Regeln für ein normales Konto. Die Seite zeigt ihn an diesem Ort als „Papierkorb von …“. Dateien, die dem Konto
-gehören, liest er ebenfalls, damit Herunterladen nichts hinter einem Link öffnet, was dem Konto verschlossen ist. Dateien anderer in seinem Ordner,
-zum Beispiel von root, liest der root-Kanal wie bisher (`openSame`). Soll etwas Neues root oder einem
-dritten Konto gehören, oder gehört die Datei, die ersetzt wird, nicht dem Konto, ist das der Weg über `move()`.
+### Verlorener Kanal
 
-**Was nie passiert:**
+Das Konto kann seinen Kanal selbst beenden oder verhindern, dass er entsteht (zum Beispiel mit zu vielen Prozessen). Deshalb: Scheitert der Wechsel zu
+einem Konto, schlägt der Beweis fehl oder endet sein Kanal, ist dieses Konto **bis zum Ende von „Als Administrator“ verloren**. In seinen Ordnern wird dann
+nichts mehr geändert, auch nicht über root (`account_lost`): „Die Verbindung mit den Rechten von … ist abgebrochen. Beende ‚Als Administrator‘ und starte es
+neu.“ Ansehen geht weiter. Eine Änderung, die gerade lief, steht als `unclear` im Protokoll und wird nicht über root zu Ende gebracht. Zeile 5 gilt nur,
+wenn für dieses Konto noch gar kein Versuch begonnen hat.
 
-- **Seinen Antworten wird nicht geglaubt.** Das Konto könnte seinen eigenen Prozess beeinflussen. OpenSSH sperrt das (`/proc/<pid>` gehört root),
-  darauf verlassen wir uns nicht. Was er meldet (Pfade, Besitzer, Größe, „ist da“), wird
-  angezeigt und protokolliert, aber nie zur Grundlage für etwas, das der root-Kanal tut. Vor jeder Änderung durch root sieht root selbst nach.
-- Nach einer Ablehnung (`denied`) versucht root es **nicht** selbst. Genau diese Ablehnung ist der Schutz. Der Weg steht vorher fest: Einen Ordner von
-  root darf das Konto nicht verschieben, das weiß `wayFor` schon aus der Liste und nicht erst aus dem Fehlschlag.
-- Bricht der Kanal mitten in einer Änderung ab, wird sie nicht über root zu Ende gebracht. Das Protokoll sagt `unclear`.
+### Was über welchen Kanal läuft
+
+- **Die Ordnerliste kommt immer vom root-Kanal,** ebenso alles, wonach entschieden wird. Der Kanal des Kontos liefert nur Inhalte seiner Dateien und das
+  Ergebnis seiner eigenen Änderungen.
+- **Seinen Antworten wird nicht geglaubt.** Das Konto könnte den Prozess beeinflussen. OpenSSH sperrt das, darauf verlassen wir uns nicht. Sein „ok“ steht im
+  Protokoll als „laut Konto …“ (`by`), und nie folgt daraus etwas, das root tut.
+- Nach einer Ablehnung (`denied`) versucht root es nicht selbst. Genau diese Ablehnung ist der Schutz.
 - Daten von einem Kanal zum anderen laufen durch GateControl, nie über einen Pfad, den beide öffnen.
+- Hängt der Kanal (Pipe, Leihsperre), wird er nach der Zeitgrenze geschlossen, das Konto ist verloren, root bleibt benutzbar.
 - Der KI-Assistent bekommt davon nichts.
 
-**Ende.** Alle Kanäle enden zusammen mit „Als Administrator“: beim Beenden, mit dem Zugang, beim Abmelden, wenn die Verbindung abreißt und nach der
-Zeit ohne Benutzung. Ein Vorratskanal, den niemand gebraucht hat, endet spätestens nach 10 Minuten. Danach gilt bis zum nächsten Wechsel `move()`.
+### Wohin Gelöschtes kommt
 
-**Protokoll.** Jede Zeile nennt neben der Person auch `as`: `root` oder das Konto. `sudo_on` und `sudo_off` bleiben je einmal.
+Das steht mit dem Weg vorher fest, und die Seite sagt es in der Rückfrage:
 
-**Eigene Punkte in diesem Teil:** Herunterladen und Rechte dürfen nicht hängen, wenn der Besitzer eine Pipe hinlegt oder das Öffnen aufhält
-(Leihsperre). Über den Kanal des Kontos trifft das nur diesen, root bleibt benutzbar. Er wird dann geschlossen und zählt als verbraucht.
+| Fall | Ziel |
+|---|---|
+| Kanal des Kontos, Eintrag gehört ihm oder ist eine Datei | Papierkorb dieses Kontos, „Papierkorb von …“ |
+| dort ist gerade kein sicherer Papierkorb möglich (Heimordner offen für andere) | keiner. Die Seite fragt wie bei einem normalen Konto, ob endgültig gelöscht werden soll. **Nie** der von root |
+| Weg über `move()`, auch jedes Dienstkonto wie `www-data` | Papierkorb von root. Ein Heimordner wie `/var/www` kann öffentlich abrufbar sein, dort entsteht nie einer |
+| anderes Dateisystem | Papierkorb des Kontos auf diesem Laufwerk (`.Trash-<uid>`), wenn es ihn dort anlegen darf. Sonst wie Zeile 2 |
 
-**Reihenfolge:** (1) Kanal, `wayFor` und Anzeige. (2) Löschen, Papierkorb, Umbenennen, neue Ordner, Rechte. (3) Hochladen, Speichern. (4) Kopieren und
-Verschieben, Herunterladen. Jeder Schritt mit den Fallentests für alle Zeilen der Tabelle.
+### Einzelfälle
+
+- **Gruppe nicht erhaltbar:** Darf der Kanal die Gruppe der alten Datei nicht setzen, wird ein Text nicht gespeichert (`keeps_owner`, die Seite bietet eine Kopie
+  an). Beim Ersetzen und Kopieren gilt die Hauptgruppe, und die Seite sagt es.
+- **Datei mit Rechten 000,** die dem Konto gehört: Verschieben und Löschen gehen, Lesen nicht. Die Seite rät, erst die Rechte zu ändern. root liest sie nicht.
+- **Ordner von root im Papierkorb des Kontos** (von früher oder vom Konto dorthin gelegt): Das Konto kann ihn nicht leeren. Er bleibt liegen, die Seite
+  nennt ihn mit `denied`. Das Aufräumen nach 30 Tagen überspringt ihn.
+- **Verschieben zwischen Konten,** auch zwischen root und einem Konto: immer Kopieren über GateControl, danach kommt das Original in den Papierkorb seiner Seite.
+  Die Kopie gehört dem Konto am Ziel. Das sagt die Seite vorher.
+- **Neues, das root oder einem dritten Konto gehören soll,** in einem Ordner nach Zeile 6: Weg über `move()` mit `give`, wie heute.
+- **Zusatzrechte (ACL)** zeigt SFTP nicht. Käme ein Konto nur ihretwegen durch, gilt Zeile 4.
+
+### Ende, Protokoll, Tests
+
+- Alle Kanäle enden zusammen mit „Als Administrator“: beim Beenden, mit dem Zugang, beim Abmelden, beim Abriss und nach der Zeit ohne Benutzung. Ein
+  unbenutzter Vorratskanal endet nach 10 Minuten, dann gilt Zeile 5.
+- Jede Zeile im Protokoll nennt `as` (root oder das Konto) und bei dessen Kanal „laut Konto“. `sudo_on` und `sudo_off` bleiben je einmal, der Verlust eines Kanals
+  bekommt eine eigene Zeile.
+- Tests, mit beiden Arten von sudo und mit direkter Anmeldung: der Beweis aus Punkt 5 an einem laufenden Prozess, mit absichtlich anderer umask,
+  Umgebung, offenen Dateien und anderem Verzeichnis davor; jede ungültige Zahl; Kanal vom Konto beendet, an jeder Anfrage; jede Zeile der Tabelle; und
+  dass nichts, was das Konto ändern kann (eigene Rechte, Heimordner, Prozesse, Shell), den Weg zu root verschiebt.
+- **Reihenfolge:** (1) Kanal, Beweis, `wayFor` und Anzeige, zuerst bei direkter Anmeldung. (2) Löschen, Papierkorb, Umbenennen, neue Ordner, Rechte.
+  (3) Hochladen, Speichern. (4) Kopieren, Verschieben, Herunterladen. Jeder Schritt mit eigener Prüfung.
+
+**Nachgemessen** (sudo 1.9.15 und sudo-rs 0.2.16): Beweis über `/proc/<pid>/status`, die abgelehnten Zahlen, was der Prozess von root erbt, dass
+`sftp-server` auch bei `nologin` startet, dass das Konto seinen Kanal beenden kann. **Nur angenommen:** BusyBox und altes util-linux scheitern an der Probe.
 
 ## Gateways (`gatewaySsh/access.js`, `hostFiles.js`)
 
