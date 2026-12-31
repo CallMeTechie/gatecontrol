@@ -1531,7 +1531,7 @@
   "error.settings.block_action_invalid": "Unbekannte Antwort.",
   "error.settings.block_body_required": "Für „Eigene Seite“ wird HTML gebraucht.",
   "error.settings.block_body_too_large": "Die Seite ist größer als 16 KB.",
-  "error.settings.block_redirect_invalid": "Bitte eine gültige http(s)-Adresse eingeben.",
+  "error.settings.block_redirect_invalid": "Bitte eine feste http(s)-Adresse eingeben, ohne geschweifte Klammern.",
   "error.backup.create": "Backup konnte nicht erstellt werden",
   "error.backup.preview": "Backup-Vorschau fehlgeschlagen",
   "error.backup.restore": "Backup konnte nicht wiederhergestellt werden",
