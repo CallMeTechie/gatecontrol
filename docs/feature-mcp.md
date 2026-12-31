@@ -9,7 +9,8 @@ Umkehrbare erst nach Bestätigung am Handy, auf Wunsch zeitlich begrenzt ohne R�
 | B | Zugänge, Anfragen, Bestätigung, Not-Aus (`src/services/mcp/`, `src/routes/api/mcp.js`, Migration 185), noch ohne Eingang und ohne Funktionen | **vorhanden** |
 | C | Verzeichnis (`services/mcp/catalog/`), 188 lesende Funktionen, davon 30 `personal`, Verteiler (`dispatch.js`), Formfilter (`shape.js`), Freitext (`cleaner.js`) | **vorhanden** |
 | D | Eingang `/mcp` (`src/routes/mcp.js`, `services/mcp/{keys,protocol,tools,reads}.js`, Migration 186), Lesen; Seite „Claude Code“ je Rechner | **vorhanden** |
-| E, F | Ändern mit Bestätigung und Rückgängig, dann die übrigen Funktionen | geplant |
+| E | Ändern mit Bestätigung und Rückgängig (`catalog/changes/`, `gc_change`, `gc_wait`, `gc_undo`, Migration 187) | in Arbeit: Ablauf und zwei Funktionen (`peers.rename`, `routes.switch`), Oberfläche fehlt |
+| F | die übrigen Funktionen | geplant |
 | G | Vollzugriff auf Zeit | geplant |
 | H | Funktionen der Plugins | geplant |
 
@@ -60,10 +61,10 @@ Die Folgen sind absichtlich ungleich:
 - `isToken(req)` ist für Claude `false`. Der CSRF-Schutz greift also, und wo nur Schlüssel ausgeschlossen sind, käme Claude durch. Deshalb darf **nur** der Verteiler einen Handler so aufrufen,
   und nur für eine Funktion aus dem Verzeichnis, deren Stufe gerade geprüft ist.
 
-**Pflicht vor E, erstens:** `services/remote/facade.js` (`middleware`), `routes/api/rdp.js` (`appOnly`) und `routes/api/plugins.js` (`originOf`) lesen „kein Schlüssel“ weiter als „Browser“. Ein Anrufer, der
-beides nicht ist, käme dort als Browser vorbei. Heute endet das bei 410 oder ohne Folge; vor E müssen die drei nach `personId` fragen.
+**Erledigt vor E:** `services/remote/facade.js` (`middleware`), `routes/api/rdp.js` (`appOnly`) und `routes/api/plugins.js` (`originOf`) lasen „kein Schlüssel“ als „Browser“. Sie fragen jetzt nach der Person; wer beides nicht ist,
+bekommt 403 oder keine Herkunft (`tests/mcp_neither.test.js`).
 
-**Pflicht vor E, zweitens:** 130 Zeilen in 41 Dateien der Verwaltungs-API und dazu `confirmIdentity`, `gatewaySsh/access` und `twoFactorPolicy` lesen `req.session.userId` als **handelnde** Person, nicht als
+**Pflicht je Funktion:** 130 Zeilen in 41 Dateien der Verwaltungs-API und dazu `confirmIdentity`, `gatewaySsh/access` und `twoFactorPolicy` lesen `req.session.userId` als **handelnde** Person, nicht als
 Wächter. Ohne Sitzung brechen sie ab. Sie werden je Bereich umgestellt, wenn seine Funktionen dazukommen (C, E, F). Eine Browser-Sitzung wird nicht nachgeahmt.
 
 ## Zugang (Teil B)
@@ -127,8 +128,8 @@ Entschieden wird **je Faktor** (`reauth.begin`, Option `factor` als Funktion): Z
 | Tabelle | Felder |
 |---|---|
 | `mcp_accesses` | id, owner_user_id, peer_id, person_basis, computer_basis, account, enabled, areas (JSON), created_at, last_used_at, revoked_at |
-| `mcp_requests` | id, access_id, owner_user_id, state, stage, digest, content (Prüfwert „dieselbe Sache“), catalog_version, reason, request_key, created_at, expires_at, decided_at, decided_by, decided_name, method, via, code, started_at, ended_at |
-| `mcp_request_steps` | request_id, n, function, target, effect, params, secret, before, texts, state, code, result. Geheime Parameter liegen verschlüsselt und werden mit dem Ende der Anfrage gelöscht |
+| `mcp_requests` | id, undo_of (E), access_id, owner_user_id, state, stage, digest, content (Prüfwert „dieselbe Sache“), catalog_version, reason, request_key, created_at, expires_at, decided_at, decided_by, decided_name, method, via, code, started_at, ended_at |
+| `mcp_request_steps` | request_id, n, function, target, effect, params, secret, before, texts, state, code, result, after, undo (E). Geheime Parameter liegen verschlüsselt und werden mit dem Ende der Anfrage gelöscht |
 | dazu später | `web_domain` (E) und `idle_minutes` (G) am Zugang |
 | `mcp_marks` | kind (`user`, `peer`), ref, rev, factor_lost_at, old_email, email_changed_at. Trigger schreiben hier. Baut eine spätere Migration `users`, `peers`, `api_tokens` oder `admin_passkeys` neu auf, muss sie die Trigger wieder anlegen (Test) |
 | `mcp_factors` | user_id, factor, since, counts_at, mail, devices, told_at, reminded, pressed_at, blocked |
@@ -321,6 +322,13 @@ Basis `/api/v1/mcp`, nur Administrator-Sitzung, CSRF. Fehler wie überall `{ ok:
 
 **„Alles stoppen“** übersteht Neustart und das Einspielen einer Sicherung. Ein Schritt, der gerade läuft, wird fertig; die Oberfläche sagt das. Danach beginnt keiner mehr.
 
+**Zurücknehmen** (`gc_undo`, `POST /requests/:id/undo`): Nach jedem Schritt merkt sich GateControl, wie die Stelle danach ist (`after`) und welcher Schritt zurückführt (`undo`). Zurückgenommen wird mit einer **eigenen Anfrage** (`undo_of`), in umgekehrter Reihenfolge.
+
+- Hat seitdem jemand dieselbe Stelle geändert, geschieht nichts (`changed_since`). Einmal zurückgenommen ist `undone`; eine abgelehnte Rücknahme darf noch einmal versucht werden.
+- Nicht zurücknehmen lassen sich Schritte mit geheimen Werten und Funktionen ohne `undo` (`not_undoable`).
+- Eine Anfrage ändert jede Stelle höchstens einmal (`same_target`): Der zweite Schritt träfe sonst auf einen Stand, den niemand gesehen hat.
+- **Offen:** Ist der Zugang aus oder alles gestoppt, kann auch die Person hier nichts zurücknehmen, nur auf den gewöhnlichen Seiten.
+
 **`undo`** kann wieder öffnen, was zu war. Die Stufe wird deshalb am Zustand **nach** der Rücknahme berechnet, wie bei jeder anderen Änderung.
 
 Das Protokoll liegt in eigenen Tabellen. „Protokolle löschen“ in den Einstellungen leert es nicht.
@@ -348,7 +356,9 @@ im Schlüssel gespeicherten. Die Quelle kommt aus Caddy: `trust proxy` muss `loo
 | `gc_web_address` | Webadresse anlegen (dieselbe Funktion, bequemer) | E |
 | `gc_shares` | eigene Freigaben zeigen und beenden | mit `publish` |
 
-- `gc_change` wartet nie. `gc_wait` antwortet nach höchstens 100 Sekunden, Fortschritt alle 15: `waiting`, `done`, `rejected`, `expired`, `changed`, `failed`. Bricht der Strom ab, endet nur das Warten, nie die Anfrage.
+- `gc_change` wartet auf niemanden. Was ohne Rückfrage läuft, ist meist gleich fertig (höchstens 20 Sekunden), sonst kommt die Nummer der Anfrage.
+- `gc_wait` antwortet nach höchstens **50 Sekunden** (`waiting`, `done`, `rejected`, `expired`, `changed`, `failed`, `needs_attention`, `canceled`); steht es noch auf `waiting`, fragt das Modell noch einmal. Bewusst ohne Strom und Fortschritt: So bleibt jede Antwort eine gewöhnliche, und kein Weg
+  dazwischen muss Ströme können. Bricht die Verbindung ab, endet nur das Warten, nie die Anfrage. Höchstens 5 warten je Zugang.
 - Nur die lesenden Werkzeuge und `gc_wait` tragen `readOnlyHint`. Einen so gekennzeichneten Aufruf kann Claude Code nach einem Abriss von selbst wiederholen. `request_key` ist Pflicht, damit auch ein wiederholtes `gc_change` nichts doppelt tut.
 - Ergebnisse höchstens 40.000 Zeichen, mit Blättern. Über 50.000 legt Claude Code sie als Datei ab. Beschreibungen und `instructions` höchstens 4.096 Zeichen, das Wichtigste zuerst.
 - Fehler in Parametern kommen als Ergebnis mit `isError`, damit das Modell sie berichtigen kann.

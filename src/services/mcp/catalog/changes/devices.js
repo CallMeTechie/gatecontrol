@@ -1,0 +1,46 @@
+'use strict';
+
+// Devices and gateways.
+
+const { getDb } = require('../../../../db/connection');
+const config = require('../../../../../config/default');
+const { McpError } = require('../../errors');
+const { validatePeerName } = require('../../../../utils/validate');
+
+const NAME = { type: 'text', max: 63, say: 'New name: letters, digits, spaces, dots, hyphens, underscores' };
+
+/** A name like the one GateControl is opened with: people would take the device for it. */
+function likeGateControl(name) {
+  let host = '';
+  try { host = new URL(config.app.baseUrl || '').hostname.toLowerCase(); } catch { host = ''; }
+  const n = name.toLowerCase().replace(/[\s_]+/g, '-');
+  return n === 'gatecontrol' || (!!host && (n === host || n === host.split('.')[0]));
+}
+
+module.exports = {
+  'peers.rename': {
+    route: 'PUT /peers/:id', partial: true, area: 'devices', effect: 'change', always: false, why: 'A name and a note change nobody\'s access and are taken back at once.',
+    de: 'Name oder Notiz eines Geräts ändern', en: 'Change the name or the note of a device',
+    params: { id: { type: 'id', say: 'Number of the device from peers.list' }, name: { ...NAME, optional: true }, description: { type: 'text', max: 255, optional: true, say: 'Note; empty removes it' } },
+    state({ id }) {
+      const p = getDb().prepare("SELECT name, COALESCE(description, '') AS description, peer_type, user_id FROM peers WHERE id = ?").get(id);
+      if (!p) throw new McpError('not_found', { field: 'id' });
+      return { name: p.name, description: p.description, gateway: p.peer_type === 'gateway', owner: p.user_id };
+    },
+    plan(p, now, ctx) {
+      if (p.name !== undefined && (validatePeerName(p.name) || getDb().prepare('SELECT 1 FROM peers WHERE name = ? AND id <> ?').get(p.name, p.id))) throw new McpError('params', { field: 'name', reason: validatePeerName(p.name) ? 'invalid' : 'taken' });
+      const name = p.name !== undefined && p.name !== now.name;
+      const note = p.description !== undefined && p.description !== now.description;
+      if (!name && !note) throw new McpError('no_change');
+      return {
+        target: `peer:${p.id}`,
+        lines: [['device', now.name], ...(name ? [['new_name', p.name]] : []), ...(note ? [['old_note', now.description || '–'], ['new_note', p.description || '–']] : [])],
+        // of the person the access belongs to: always asked; and a name that could be taken for GateControl
+        always: (now.owner !== null && now.owner === ctx.userId) || (name && likeGateControl(p.name)),
+        undo: { function: 'peers.rename', params: { id: p.id, ...(name ? { name: now.name } : {}), ...(note ? { description: now.description } : {}) } },
+      };
+    },
+    call: ({ id, ...body }) => ({ params: { id }, body }),
+    out: (b) => ({ id: b.peer.id, name: b.peer.name, description: b.peer.description }),
+  },
+};

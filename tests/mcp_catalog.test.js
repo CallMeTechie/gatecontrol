@@ -14,6 +14,7 @@ const hello = require('./fixtures/plugins/hello/plugin.json');
 
 const { exceptionOf, OTHER } = require('../src/services/mcp/catalog/exceptions');
 const pending = require('../src/services/mcp/catalog/pending.json');
+const changes = require('../src/services/mcp/catalog/changes');
 
 const ACCESS_LOG = path.join(require('../config/default').caddy.dataDir, 'access.log');
 let w, catalog, endpoints;
@@ -31,9 +32,13 @@ describe('the catalogue', () => {
   it('knows every administration endpoint exactly once: entry, exception with a reason, or not looked at yet', () => {
     const named = new Map([...catalog.all().values()].map((e) => [e.route, e.id]));
     assert.equal(named.size, catalog.all().size, 'two entries for one endpoint');
+    // a change that covers only part of what its endpoint can do leaves it where it was
+    const changed = [...changes.all().values()];
+    const whole = new Set(changed.filter((e) => !e.partial).map((e) => e.route));
+    for (const e of changed.filter((x) => x.partial)) assert.ok(pending.includes(e.route), `${e.id}: ${e.route} is not in pending.json`);
     const wrong = [];
     for (const e of new Set([...endpoints, ...real()])) {
-      const n = [named.has(e), !!exceptionOf(e), pending.includes(e)].filter(Boolean).length;
+      const n = [named.has(e), whole.has(e), !!exceptionOf(e), pending.includes(e)].filter(Boolean).length;
       if (n !== 1) wrong.push(`${e}: ${n} times`);
     }
     // a new endpoint: src/services/mcp/catalog — reads/… when it only looks, else pending.json

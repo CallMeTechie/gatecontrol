@@ -44,10 +44,19 @@ function view(r, who) {
     ...(r.state === 'open' && (!own || same) ? { whyNot: own ? 'same_computer' : 'not_yours' } : {}),
     // `n` is the order it runs in; the page shows the strictest first (`first`)
     first: store.steps(r.id).slice().sort((a, b) => stage.severity(b.effect) - stage.severity(a.effect) || a.n - b.n).map((s) => s.n),
+    undoOf: r.undo_of || null, undo: r.state === 'done' && own && !same && requests.undoable(r.id).length > 0 && !store.undoOf(r.id),
     steps: store.steps(r.id).map((s) => ({ n: s.n, function: s.function, effect: s.effect, state: s.state, code: s.code, texts: store.parse(s.texts) })),
   };
 }
 function get(id, who) { requests.tidy(); return view(requests.row(id), who); }
+/** The person takes back what Claude did: a request like any other, theirs to confirm. */
+async function undo(id, who) {
+  const r = requests.row(id);
+  const a = store.access(r.access_id);
+  if (!a || a.owner_user_id !== who.userId || !accesses.admin(who.userId)) throw new McpError('not_yours');
+  if (accesses.sameComputer(who.ip, accesses.peer(a.peer_id))) throw new McpError('same_computer');
+  return get((await requests.undo(r.access_id, id)).id, who);
+}
 function list({ access = null, open = null, limit = 50 }, who) { requests.tidy(); return store.list({ accessId: access, open, limit }).map((r) => view(r, who)); }
 
 /** The Linux computers with the agent, for the way to their pages. → [{ id, name, connected }] */
@@ -193,4 +202,4 @@ function beforeRestore() {
   };
 }
 
-module.exports = { McpError, overview, computers, computer, log, get, list, beginAccess, saveAccess, removeAccess, stopAll, beginResume, resume, propose: requests.propose, beginApprove: requests.beginApprove, approve: requests.approve, reject: requests.reject, onAck, start, halt, beforeRestore };
+module.exports = { McpError, overview, computers, computer, log, get, list, undo, beginAccess, saveAccess, removeAccess, stopAll, beginResume, resume, propose: requests.propose, beginApprove: requests.beginApprove, approve: requests.approve, reject: requests.reject, onAck, start, halt, beforeRestore };

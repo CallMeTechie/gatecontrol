@@ -53,7 +53,8 @@ async function prepared(access, step, requestId = null) {
     logger.error({ err: e.message, function: fn.id }, 'mcp: function lays out what cannot be compared');
     throw new McpError('failed', { function: fn.id });
   }
-  return { fn: { ...fn, effect: r.effect || fn.effect }, function: fn.id, target: r.target, effect: r.effect || fn.effect, params: r.params, before: r.before, texts: r.texts, secret: fn.secret === true };
+  // the entry can only be loosened by itself, one case only be made stricter
+  return { fn: { ...fn, effect: r.effect || fn.effect, ...(r.always === true ? { always: true } : {}) }, undo: r.undo || null, function: fn.id, target: r.target, effect: r.effect || fn.effect, params: r.params, before: r.before, texts: r.texts, secret: fn.secret === true };
 }
 
 /** Works the access, and does nothing more urgent forbid it? */
@@ -66,7 +67,7 @@ function need(access) {
  * Claude proposes. body: { steps: [{ function, params }], reason?, request_key } → the request's row: already approved
  * when the access may do all of it alone, else open.
  */
-async function propose(accessId, body, now = Date.now()) {
+async function propose(accessId, body, now = Date.now(), undoOf = null) {
   const b = body && typeof body === 'object' ? body : {};
   switchOff();
   need(store.access(accessId));
@@ -85,16 +86,18 @@ async function propose(accessId, body, now = Date.now()) {
   const known = store.byKey(accessId, b.request_key);
   if (known) { if (known.content === content) return known; throw new McpError('key_reused'); }
   const live = store.liveOf(accessId);
-  const twin = live.find((r) => r.content === content);
+  const twin = live.find((r) => r.content === content && r.undo_of === undoOf);
   if (twin) return twin;
   const may = stage.stageOfAll(steps.map((s) => s.fn), accesses.areasOf(access));
   if (may === 'refuse') throw new McpError('refused');
   if (steps.some((s) => APART.includes(s.effect) && steps.some((x) => x.effect !== s.effect))) throw new McpError('apart');
+  // the second step would meet a place the first has just changed: nobody was shown that
+  if (new Set(steps.map((s) => s.target)).size !== steps.length) throw new McpError('same_target');
   if (may === 'ask') {
     if (live.filter((r) => r.state === 'open').length >= MAX_OPEN) throw new McpError('too_many', { max: MAX_OPEN });
     if (store.rejections(accessId, now - HOUR) >= REJECT_ALL || steps.some((s) => store.rejectedAt(accessId, s.function, s.target, now - HOUR) >= REJECT_SAME)) throw new McpError('paused');
   }
-  const r = store.addRequest({ access, stage: may, state: may === 'alone' ? 'approved' : 'open', reason, requestKey: b.request_key, catalogVersion: functions.VERSION, expiresAt: now + VALID_MS }, steps, now);
+  const r = store.addRequest({ access, stage: may, state: may === 'alone' ? 'approved' : 'open', reason, requestKey: b.request_key, undoOf, catalogVersion: functions.VERSION, expiresAt: now + VALID_MS }, steps, now);
   if (may === 'alone') { store.move(r.id, 'approved', 'approved', { via: 'rule', decided_at: now }); schedule(r.id); } else tell(accessId);
   return store.request(r.id);
 }
@@ -228,6 +231,7 @@ async function run(id) {
       const result = await actor.run({ kind: 'claude', accessId: r.access_id, requestId: id, step: s.n, approvedBy: r.via === 'portal' ? r.decided_name : null },
         () => now.fn.apply(now.params, { access, userId: access.owner_user_id, requestId: id }));
       store.setResult(id, s.n, result);
+      if (now.undo && !now.secret) await keepUndo(id, s.n, now, access);
       store.moveStep(id, s.n, 'running', 'done');
     } catch (e) {
       logger.warn({ err: e.message, requestId: id, step: s.n }, 'mcp: step failed');
@@ -237,6 +241,36 @@ async function run(id) {
     }
   }
   return end(id, 'done');
+}
+
+/** The step is done whatever happens here: at worst it cannot be taken back. */
+async function keepUndo(id, n, step, access) {
+  try { store.setUndo(id, n, store.canonical(await step.fn.state(step.params, { access, userId: access.owner_user_id, requestId: id })), step.undo); } catch (e) { logger.warn({ err: e.message, requestId: id, step: n }, 'mcp: the way back of a step is not kept'); }
+}
+
+/** What of a request can be taken back, last step first. → [{ n, function, params, after }] */
+const undoable = (id) => store.steps(id).filter((s) => s.state === 'done' && s.undo && s.after).reverse().map((s) => ({ n: s.n, ...store.parse(s.undo), after: s.after }));
+
+/**
+ * Takes back what a request did: a request of its own, with the stage of what it leads to. Never over something that
+ * was changed since. Throws McpError: not_found, not_undoable, undone, changed_since, and what propose() throws.
+ */
+async function undo(accessId, id, reason = null) {
+  const r = store.request(id);
+  if (!r || r.access_id !== accessId) throw new McpError('not_found');
+  const steps = undoable(id);
+  if (!steps.length) throw new McpError('not_undoable');
+  const known = store.undoOf(id);
+  if (known && known.state === 'open') return known;
+  if (known) throw new McpError('undone');
+  const access = store.access(accessId);
+  need(access);
+  for (const s of steps) {
+    let is = null;
+    try { is = store.canonical(await functions.get(s.function).state(s.params, { access, userId: access.owner_user_id, requestId: null })); } catch { is = null; }
+    if (is !== s.after) throw new McpError('changed_since', { step: s.n });
+  }
+  return propose(accessId, { steps: steps.map((s) => ({ function: s.function, params: s.params })), reason, request_key: `undo-${require('node:crypto').randomBytes(12).toString('hex')}` }, Date.now(), id);
 }
 
 /** Is the place of a step exactly as it was before it? What cannot be read is not. */
@@ -298,4 +332,4 @@ function dropAll(code) {
   }
 }
 
-module.exports = { VALID_MS, MAX_OPEN, MAX_STEPS, propose, beginApprove, approve, reject, begin, confirmed, row, tidy, cancel, settle, dropAll, iso, _idle: () => chain };
+module.exports = { VALID_MS, MAX_OPEN, MAX_STEPS, propose, undo, undoable, beginApprove, approve, reject, begin, confirmed, row, tidy, cancel, settle, dropAll, iso, _idle: () => chain };

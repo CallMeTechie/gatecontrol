@@ -435,7 +435,7 @@ describe('emergency stop, restart, backup', () => {
   it('after a restart nothing runs again: it looks at what is', async () => {
     let to = 10;
     const make = async (at, state, step) => {
-      const r = await w.propose(access, [['set', at, to += 1], ['set', at, to += 1]]);
+      const r = await w.propose(access, [['set', at, to += 1], ['set', at === 'a' ? 'b' : 'a', to += 1]]);
       w.db.prepare('UPDATE mcp_requests SET state = ? WHERE id = ?').run(state, r.id);
       if (step) w.db.prepare("UPDATE mcp_request_steps SET state = 'running' WHERE request_id = ? AND n = 1").run(r.id);
       return r.id;
