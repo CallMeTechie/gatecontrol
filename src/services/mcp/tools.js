@@ -115,6 +115,7 @@ const SENTENCE = {
   managed: 'This belongs to another program that manages it. It has to be changed there.',
   key_reused: 'This request_key was used for something else. Take a new one.',
   same_target: 'Two steps change the same thing. Put it into one step, or lay out the second one after the first is done.',
+  held: 'GateControl is still working at this place from an earlier request. Try again in a few minutes.',
   not_own: 'Only an address you made yourself with routes.create can be closed this way.',
   apart: 'What opens something to the internet, or is about people, needs a request of its own.',
   too_many: 'Too many requests are waiting for the person. Wait for them first.',

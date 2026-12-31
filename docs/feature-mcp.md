@@ -238,16 +238,17 @@ Solche Adressen sind als „von Claude angelegt“ gekennzeichnet. Sie schließe
 
 Sie gelten für **jede** Funktion in `catalog/changes/`, auch für die der Plugins.
 
-1. **Verglichen wird alles, was wirkt.** `state` nennt, was die Seite zeigt, und dazu einen Prüfwert über die **ganze** Zeile und alles, was daran hängt (`place.js`): weitere Ziele, Spiegelung, Filter, Zugriffsliste samt der Geräte berechtigter Personen, Anmeldung, Zeitfenster, weitere Namen.
+1. **Verglichen wird alles, was wirkt.** `state` nennt, was die Seite zeigt, und dazu einen Prüfwert über die **ganze** Zeile und alles, was daran hängt (`place.js`): weitere Ziele, Spiegelung, ein Verbund von Gateways mit seinen Mitgliedern, Filter, Zugriffsliste samt der Geräte berechtigter Personen, Anmeldung, Zeitfenster, weitere Namen.
    Ausgenommen ist nur, was dort als Messwert oder Ereignis benannt ist. Eine neue Spalte oder Tabelle zählt damit von selbst. Der Prüfwert ist mit einem Schlüssel gebildet, denn in den Zeilen stehen auch Prüfsummen von Passwörtern.
 2. **Gezeigt wird jedes Ziel.** Jede Stelle, zu der etwas führt oder die eine Kopie bekommt, steht als eigene Zeile da, ebenso die Zahl der erlaubten Geräte.
-3. **Keine Antwort heißt „Bitte nachsehen“.** Antwortet ein Endpunkt nicht rechtzeitig, ist der Schritt `attention` und die Anfrage `needs_attention`, nie `failed`: „alles wie vorher“ wäre geraten. Die nächste Anfrage beginnt erst, wenn er wirklich fertig ist, spätestens nach 3 Minuten.
-4. **Namen, die Claude vergeben hat, stehen nie allein.** Hat es ein Gerät umbenannt, steht 7 Tage lang der frühere Name dabei, überall wo eine Bestätigungsseite das Gerät nennt (`names.deviceOf`). Vergibt die Person danach selbst einen Namen, endet das. Ein neuer Name darf nicht wie eine Adresse aussehen und
+3. **Keine Antwort heißt „Bitte nachsehen“.** Antwortet ein Endpunkt nicht rechtzeitig, ist der Schritt `attention` und die Anfrage `needs_attention`, nie `failed`: „alles wie vorher“ wäre geraten. Bis er wirklich fertig ist, ist **genau diese Stelle** gesperrt (`held`), für Claude und für die Person; alles andere läuft weiter. Hat er es doch noch getan, lässt es sich danach zurücknehmen.
+4. **Namen, die Claude vergeben hat, stehen nie allein.** Hat es ein Gerät umbenannt, steht 7 Tage lang der frühere Name dabei, überall wo eine Bestätigungsseite das Gerät nennt (`names.deviceOf`). Vergibt die Person danach selbst einen Namen, endet das. Ein neuer Name darf keine Adresse enthalten und
    keinem anderen Gerät bis auf Groß- und Kleinschreibung, Punkte, Striche oder Leerzeichen gleichen. Zurück zum alten Namen geht immer. Dasselbe gilt für alles andere, dem Claude einen Namen geben kann.
 5. **Texte** laufen durch `plain.js`: nichts Unsichtbares, höchstens zwei Zeichen übereinander. In der Begründung werden Anführungszeichen ersetzt, damit sie die der Seite nicht schließen kann. Umlaute und fremde Schriften bleiben.
 6. **Zwei Schritte einer Anfrage** dürfen weder dieselbe Stelle ändern noch denselben Endwert beanspruchen (`claims`).
 7. **Halb Ausgeführtes** steht im Protokoll je Schritt so, wie es ist, und lässt sich zurücknehmen.
-8. **Mitteilungen über Gescheitertes** kommen je Zugang höchstens alle 10 Minuten. Alle stehen im Protokoll.
+8. **Mitteilungen über Gescheitertes** kommen je Zugang höchstens alle 10 Minuten, aber nur für das, was Claude ohne Rückfrage tun wollte. Was die Person bestätigt hat und was „Bitte nachsehen“ heißt, wird immer gemeldet. Alles steht im Protokoll.
+9. **Kein Erraten:** Was eine Ablehnung über Vorhandenes verrät (`taken`), gibt es nur, wenn „Nachsehen“ an ist, sonst heißt es allgemein `not_possible`.
 
 ### Tests, ohne die nichts dazukommt
 

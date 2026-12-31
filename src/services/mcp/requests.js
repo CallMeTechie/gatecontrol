@@ -29,7 +29,6 @@ const REJECT_ALL = 5;  // of anything
 const APART = Object.freeze(['identity', 'outward']);
 const HOUR = 3600000;
 const REASON_MAX = 200;
-const LATE_MS = 3 * 60000; // an endpoint nobody waits for any more: so long the next request waits for it all the same
 const KEY_RE = /^[A-Za-z0-9_-]{8,64}$/;
 
 const iso = (ms) => (ms ? new Date(ms).toISOString() : null);
@@ -38,6 +37,19 @@ function cleanReason(v) {
   if (v === undefined || v === null || v === '') return null;
   if (typeof v !== 'string' || v.length > 4000) throw new McpError('invalid', { field: 'reason' });
   return require('./plain').said(v, REASON_MAX) || null;
+}
+
+/**
+ * Places an endpoint is still working at although nobody waits for it any more: it may write there at any moment, so nothing
+ * else does until it is through. In memory: with the server the endpoint ends, too.
+ */
+const held = new Map(); // place → how many
+const placesOf = (s) => [s.target, ...s.claims];
+const isHeld = (s) => placesOf(s).some((p) => held.has(p));
+function hold(s, finished, then) {
+  const all = placesOf(s);
+  for (const p of all) held.set(p, (held.get(p) || 0) + 1);
+  finished.then(then).catch((e) => logger.warn({ err: e.message }, 'mcp: late step not looked at')).then(() => { for (const p of all) { const n = held.get(p) - 1; if (n) held.set(p, n); else held.delete(p); } });
 }
 
 /** One step as GateControl understands it now. Throws McpError. */
@@ -99,8 +111,9 @@ async function propose(accessId, body, now = Date.now(), { undoOf = null, byPers
   if (may === 'refuse') throw new McpError('refused');
   if (steps.some((s) => APART.includes(s.effect) && steps.some((x) => x.effect !== s.effect))) throw new McpError('apart');
   // the second step would meet a place the first has just changed: nobody was shown that
-  const taken = steps.flatMap((s) => [s.target, ...s.claims]);
+  const taken = steps.flatMap(placesOf);
   if (new Set(taken).size !== taken.length) throw new McpError('same_target');
+  if (steps.some(isHeld)) throw new McpError('held');
   const braked = may === 'alone' && brake.over(access, steps.map((s) => s.fn), now);
   if (braked) {
     may = 'ask';
@@ -239,6 +252,7 @@ async function run(id) {
     if (problemOf(r, store.access(r.access_id)) || may === 'refuse') return end(id, 'canceled', 'refused');
     // stricter than it was let through with: nobody agreed to that
     if (may === 'ask' && r.stage === 'alone') return end(id, 'changed', 'stricter');
+    if (isHeld(now)) return end(id, 'changed', 'held');
     if (!asShown) return end(id, 'changed', 'changed');
     if (!store.moveStep(id, s.n, 'waiting', 'running')) return end(id, 'needs_attention', 'state');
     try {
@@ -249,13 +263,12 @@ async function run(id) {
       store.moveStep(id, s.n, 'running', 'done');
     } catch (e) {
       logger.warn({ err: e.message, requestId: id, step: s.n }, 'mcp: step failed');
-      // nobody waited for its end: it may still do it, or have done it. „as before“ would be a guess, and the next request
-      // would meet a place that is about to change
+      // nobody waited for its end: it may still do it, or have done it. „as before“ would be a guess. When it is through and
+      // the place is another one, the step can be taken back like any other
       if (e.finished) {
+        hold(now, e.finished, async () => { if (!now.secret && now.undo && !(await stillBefore(s, access))) await keepUndo(id, s.n, now, access); });
         store.moveStep(id, s.n, 'running', 'attention', e.code);
-        end(id, 'needs_attention', 'late');
-        await Promise.race([e.finished, new Promise((r) => { setTimeout(r, LATE_MS).unref(); })]);
-        return undefined;
+        return end(id, 'needs_attention', 'late');
       }
       const untouched = await stillBefore(s, access);
       store.moveStep(id, s.n, 'running', untouched ? 'failed' : 'attention', e instanceof McpError ? e.code : 'failed');
@@ -271,7 +284,7 @@ async function keepUndo(id, n, step, access) {
 }
 
 /** What of a request can be taken back, last step first. → [{ n, function, params, after }] */
-const undoable = (id) => store.steps(id).filter((s) => s.state === 'done' && s.undo && s.after).reverse().map((s) => ({ n: s.n, ...store.parse(s.undo), after: s.after }));
+const undoable = (id) => store.steps(id).filter((s) => ['done', 'attention'].includes(s.state) && s.undo && s.after).reverse().map((s) => ({ n: s.n, ...store.parse(s.undo), after: s.after }));
 
 /**
  * Takes back what a request did: a request of its own, with the stage of what it leads to. Never over something that

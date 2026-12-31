@@ -37,7 +37,7 @@ module.exports = {
         if (validatePeerName(p.name)) throw no('invalid');
         // back to the name it had is always allowed
         if (!ctx.undo && names.looksLikeAddress(p.name)) throw no('looks_like_address');
-        if (ctx.undo ? getDb().prepare('SELECT 1 FROM peers WHERE name = ? AND id <> ?').get(p.name, p.id) : names.twin(p.name, p.id)) throw no('taken');
+        if (ctx.undo ? getDb().prepare('SELECT 1 FROM peers WHERE name = ? AND id <> ?').get(p.name, p.id) : names.twin(p.name, p.id)) throw no(require('../../accesses').areasOf(ctx.access).read === 'off' ? 'not_possible' : 'taken'); // no way to find out names one may not look at
       }
       const name = p.name !== undefined && p.name !== now.name;
       const note = p.description !== undefined && p.description !== now.description;
