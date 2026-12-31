@@ -197,7 +197,39 @@ describe('the confirmation', () => {
     const row = db().prepare('SELECT machine_binding, token_name FROM client_enrollment_codes ORDER BY rowid DESC LIMIT 1').get();
     assert.deepEqual([row.machine_binding, row.token_name], [1, 'Büro 1']);
     const e = await require('../src/services/clientEnrollment').redeemCode(r.code, { hostname: 'anders', platform: 'linux', clientVersion: '1.3.0', fingerprint: 'a'.repeat(64) });
-    assert.equal(e.peerName, 'B_ro_1');
+    assert.equal(e.peerName, 'Buero_1');
+    const peer = db().prepare('SELECT description FROM peers WHERE id = ?').get(e.peerId);
+    assert.equal(peer.description, 'Linux Agent (linux, v1.3.0) · Büro 1');
+    assert.equal(db().prepare('SELECT name FROM api_tokens WHERE peer_id = ?').get(e.peerId).name, 'Büro 1');
+  });
+
+  // [confirmed, what the computer calls itself, in the VPN]
+  const NAMES = [
+    ['Ölkeller', 'x', 'Oelkeller'], ['(alt) Server', 'x', 'alt_Server'], ['сервер', 'werkstatt-pi', 'werkstatt-pi'], ['.x', 'y', 'x'], ['Jörgs Büro-PC', 'x', 'Joergs_Buero-PC'],
+    ['Straße é', 'x', 'Strasse_e'], ['сервер 2', 'keller', 'keller'], ['сервер', '-büro', 'buero'], ['сервер', 'сервер', 'device'], ['сервер', undefined, 'device'], ['42', 'x', '42'],
+  ];
+  const redeem = (code, hostname) => require('../src/services/clientEnrollment').redeemCode(code, { hostname, platform: 'linux', clientVersion: '1.3.0', fingerprint: 'b'.repeat(64) });
+
+  it('every name that can be confirmed can be redeemed', async () => {
+    for (const [name, host, want] of NAMES) {
+      const s = P.start({ ...ORDER, name }, '198.51.100.7');
+      P.approve(1, { id: s.pairingId, code: s.code });
+      const r = await P.poll(s);
+      assert.equal(r.order.name, name);
+      const e = await redeem(r.code, host);
+      assert.equal(e.peerName, want, name);
+      assert.equal(db().prepare('SELECT name FROM api_tokens WHERE peer_id = ?').get(e.peerId).name, name);
+      await require('../src/services/peers').remove(e.peerId);
+      P._resetForTest();
+    }
+  });
+
+  it('and so can the codes of „Fernzugriff“', async () => {
+    for (const [name, host, want] of NAMES.slice(0, 9)) {
+      const e = await redeem(require('../src/services/remote/enrollment').issue('gatecontrol-remote', { userId: 1, name, actorId: 1 }).code, host);
+      assert.equal(e.peerName, want, name);
+      await require('../src/services/peers').remove(e.peerId);
+    }
   });
 });
 
@@ -287,6 +319,8 @@ describe('what the computer says', () => {
       ['10.0.0.2', '10.0.0.2', 'unknown'], ['127.0.0.1', '127.0.0.1', 'unknown'], ['::1', '::1', 'unknown'], ['192.168.1.5', '192.168.1.6', 'unknown'], ['172.20.0.1', '172.20.0.1', 'unknown'],
       ['100.64.3.4', '100.64.3.4', 'unknown'], ['169.254.1.1', '169.254.1.1', 'unknown'], ['fe80::1%eth0', 'fe80::1', 'unknown'], ['fd00:1::1', 'fd00:1::1', 'unknown'],
       ['198.51.100.7', '192.168.1.6', 'unknown'], ['::ffff:10.0.0.2', '198.51.100.7', 'unknown'],
+      // IPv4 written as IPv6, and through a translator
+      ['::ffff:cb00:7107', '::ffff:c633:6407', 'unknown'], ['::ffff:cb00:7107', '::ffff:cb00:7107', 'unknown'], ['64:ff9b::cb00:7107', '64:ff9b::c633:6407', 'unknown'], ['64:ff9b:1::1', '64:ff9b:1::1', 'unknown'],
       ['198.51.100.7', '2001:db8::1', 'unknown'], ['198.51.100.7', '10.8.0.5', 'unknown'], [null, '198.51.100.7', 'unknown'], ['x', 'x', 'unknown'],
     ]) assert.equal(n(a, b), want, `${a} ${b}`);
   });

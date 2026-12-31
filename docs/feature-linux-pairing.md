@@ -37,7 +37,8 @@ administrator) · page `/rechner-verbinden` (`linux-pair.njk`, `public/js/linux-
   your own, IPv4 here and IPv6 there. Then a yellow note asks whether the computer is in front of you. The same connection is no proof
   either (mobile networks, hotels, companies share addresses).
 * The setup code is bound to the computer that redeems it (where machine binding is switched on), and the device gets the name that
-  was confirmed.
+  was confirmed. In the VPN it has only plain letters („Jörgs Büro-PC“ → `Joergs_Buero-PC`; nothing readable left: its host name, else
+  `device`); the name itself stays in the access and the description. The same holds for codes of „Fernzugriff“.
 * What the computer sends is text of letters, digits and a few signs; names that look empty or carry quotes are refused. Never markup. `root` and `gatecontrol` are refused.
 * No place in the licence: said before the confirmation, the request stays open.
 * Activity log: `linux_pair_approved`, `_declined`, `_completed`, `_failed`, `_locked`. Never the code, the id or the secret in full.

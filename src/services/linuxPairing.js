@@ -119,7 +119,10 @@ function sender(ip) {
   return { near: a, site: a };
 }
 
-/** Room for one more. When everything is full, the oldest open one of whoever has the most goes: nobody can lock the others out. */
+/**
+ * Room for one more. When everything is full, the oldest open one of whoever has the most goes, so one
+ * connection cannot push the others out. (Thousands of different addresses can: then the computer has to start again.)
+ */
 function makeRoom(from) {
   const all = [...requests.entries()];
   if (all.filter(([, r]) => r.from.near === from.near).length >= PER_ADDRESS || all.filter(([, r]) => r.from.site === from.site).length >= PER_SITE) throw coded('busy');
@@ -217,11 +220,12 @@ function inVpn(ip) {
   } catch { return false; }
 }
 
-// addresses that say nothing about where somebody is: private, loopback, link-local, shared by a provider, not in use
-const LOCAL = new net.BlockList();
-for (const [a, bits] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.168.0.0', 16], ['224.0.0.0', 3]]) LOCAL.addSubnet(a, bits, 'ipv4');
-for (const [a, bits] of [['::', 127], ['fc00::', 7], ['fe80::', 10], ['ff00::', 8]]) LOCAL.addSubnet(a, bits, 'ipv6');
-const isLocal = (ip) => LOCAL.check(ip.split('%')[0], net.isIPv6(ip) ? 'ipv6' : 'ipv4');
+// addresses that say nothing about where somebody is: private, loopback, link-local, shared by a provider, not in use; in IPv6
+// also what stands for an IPv4 address (::/64 with ::ffff:0:0/96, and 64:ff9b::/96 of a translator): all of them have the same /64
+const LOCAL = { ipv4: new net.BlockList(), ipv6: new net.BlockList() }; // (a list for both takes ::/64 for every IPv4 address)
+for (const [a, bits] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.168.0.0', 16], ['224.0.0.0', 3]]) LOCAL.ipv4.addSubnet(a, bits, 'ipv4');
+for (const [a, bits] of [['::', 64], ['64:ff9b::', 96], ['64:ff9b:1::', 48], ['fc00::', 7], ['fe80::', 10], ['ff00::', 8]]) LOCAL.ipv6.addSubnet(a, bits, 'ipv6');
+const isLocal = (ip) => { const f = net.isIPv6(ip) ? 'ipv6' : 'ipv4'; return LOCAL[f].check(ip.split('%')[0], f); };
 
 /**
  * Do the computer and the person come from the same internet connection? 'same' | 'other' | 'unknown'. Only two public addresses
