@@ -6,6 +6,7 @@ const paths = require('./paths');
 const parts = require('./parts');
 const mounts = require('./mounts');
 const { move, free } = require('./move');
+const { removeTree } = require('./tree');
 const { SftpError } = require('./sftp');
 
 const LINKS_MAX = 500; // links whose target is looked at
@@ -15,14 +16,15 @@ const LINKS_MAX = 500; // links whose target is looked at
  * path: the real one. link: { target, type | null } (null: the target is gone or not to be seen). Uploads of
  * GateControl under way are left out; the ones nobody finished within a day are removed.
  */
-async function read(sftp, dir, { now = Date.now() } = {}) {
+async function read(sftp, dir, { now = Date.now(), root = false } = {}) {
   const path = (await sftp.realpath(paths.absolute(dir))).raw;
   const { entries, more } = await sftp.list(path);
   const out = [];
   const links = [];
   for (const e of entries) {
     if (parts.isPart(e)) {
-      if (parts.stale(e, now)) sftp.unlink(paths.join(path, e.raw)).catch(() => {});
+      // as root a folder lies only in the closed bin (trash.js sweep): what looks like one here may be somebody's trap
+      if (parts.stale(e, now) && !(root && e.attrs.type === 'dir')) removeTree(sftp, paths.join(path, e.raw)).catch(() => {});
       continue;
     }
     const a = e.attrs;

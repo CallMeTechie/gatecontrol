@@ -399,6 +399,15 @@ class Sftp {
 
   readlink(path) { return this._one(T.READLINK, path); }
 
+  /** A new link at `at` that leads to `target`, as it stands there. OpenSSH takes the two the other way round than the draft says. */
+  async symlink(target, at) { await this._ask(T.SYMLINK, [str(dataBytes(target)), pathBytes(at)], T.STATUS); }
+
+  /** `length` bytes from one open file to another, on the device itself (OpenSSH since 9.0); has('copy-data') tells. */
+  async copyData(from, offset, length, to, at) {
+    if (!this.has('copy-data')) throw new SftpError('unsupported');
+    await this._extendedStatus('copy-data', [str(from), u64(offset), u64(length), str(to), u64(at)]);
+  }
+
   /**
    * The entries of a folder → { entries: [{ name, raw, utf8, attrs }], more } — `more`: there is more than `max`
    * entries or 16 MiB of names. Everything the server delivers counts, so that a folder of "." ends as well.
