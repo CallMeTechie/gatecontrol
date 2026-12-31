@@ -155,6 +155,8 @@ async function control(b) {
     for (const [k, v] of [['smtp_host', 'mail.example.com'], ['smtp_port', '25'], ['smtp_from', 'gc@example.com']]) require('../../src/services/settings').set(k, v);
     const id = db().prepare("SELECT id FROM routes WHERE domain = 'vorschau.example.com'").get().id;
     // as it was afterwards: what comes later is taken back only when nobody changed it
+    if (b.claude.entrance === 'link') { const made = require('../../src/services/shareLinks').createShareLink(id, { expiresInHours: 72, label: 'Vorschau für den Kunden' }); return { claude: { link: made.id } }; }
+    if (b.claude.entrance === 'off') db().prepare('DELETE FROM route_auth_share_links WHERE route_id = ?').run(id);
     if (b.claude.entrance === 'off') db().prepare('DELETE FROM route_auth WHERE route_id = ?').run(id);
     else db().prepare("INSERT OR IGNORE INTO route_auth (route_id, auth_type, email, session_max_age) VALUES (?, 'email_code', 'kim@example.com', 86400000)").run(id);
   }

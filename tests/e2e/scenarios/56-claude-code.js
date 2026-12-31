@@ -301,7 +301,11 @@ module.exports = (ctx) => {
         await look('routes.remove_sign_in', { id: ids.open }, 'Die Seite soll für alle offen sein.', ['Anmeldung vor einer Webadresse entfernen', 'Alle im Internet', 'ohne sich anzumelden'], '42-anmeldung-weg');
         await look('routes.allow_devices', { id: ids.inner, devices: `${ids.phone},${ids.printer}` }, 'Nur diese beiden brauchen sie.', ['welche Geräte eine Webadresse erreichen', 'Darf hinein', 'Alle anderen Geräte'], '43-geraete');
         await look('routes.add_times', { id: ids.open, mode: 'allow', times: 'Mo-Fr 08:00-18:00', label: 'Arbeitszeit' }, 'Abends braucht sie niemand.', ['Zugriffszeit für eine Webadresse anlegen', 'Nur Mo-Fr 08:00-18:00', 'Uhr des Servers'], '44-zeiten');
+        const { claude: { link } } = await world({ claude: { entrance: 'link' } });
+        await look('routes.end_guest_link', { id: ids.open, link }, 'Der Kunde hat alles gesehen.', ['Gastlink beenden', 'Vorschau für den Kunden', 'sofort abgemeldet'], '45-gastlink');
+        await look('routes.refusal', { show: 'elsewhere', url: 'https://www.example.org/hinweis' }, 'Besucher sollen eine Erklärung sehen.', ['Fehlerseite „Nicht gefunden“', 'Weiter zu https://www.example.org/hinweis', 'Prüfe, ob du sie kennst'], '46-sperrseite');
         await world({ claude: { entrance: 'off' } });
+        await look('routes.accept_risk', { id: ids.open }, 'Die Seite ist absichtlich öffentlich.', ['Warnung des Routenschutzes bestätigen', 'Keine Anmeldung davor', 'warnt dich vor dieser Adresse nicht mehr'], '47-ist-absicht');
         await world({ claude: { more: true } });
         await page.goto(`${B}/peers/${claude.id}/claude`);
         step('claude: something was added, or it was too much: says why it asks again', await has('kann Claude jetzt mehr als vorher') && await has('in kurzer Zeit sehr viel geändert'));
