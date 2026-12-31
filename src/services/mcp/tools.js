@@ -128,6 +128,7 @@ const SENTENCE = {
   not_undoable: 'There is nothing in this request that can be taken back.',
   undone: 'This was taken back already.',
   changed_since: 'Somebody changed the same place since then. Taking it back would undo their work, so it was not done.',
+  undo_for_nobody: 'No device takes these DNS servers over any more, so nobody could try it out. The person can change them under Settings, VPN & network.',
   cannot_compare: 'GateControl was updated since then and cannot tell whether the place is still as this request left it, so nothing was taken back. Look at it with gc_read; to have it as before, lay out a change of its own.',
   too_many_waits: 'Too many calls wait at the same time.',
 };

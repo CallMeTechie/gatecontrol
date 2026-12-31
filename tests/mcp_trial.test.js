@@ -266,6 +266,55 @@ describe('a network change of Claude', () => {
       } finally { w.db.prepare('DELETE FROM peers WHERE id = ?').run(made.id); w.db.prepare('UPDATE peers SET enabled = 1 WHERE id = ?').run(phone); }
     });
 
+    it('P1: taken back when no device takes it over any more: refused, with where to change it', async () => {
+      const peers = require('../src/services/peers');
+      const { id } = await peers.create({ name: 'p-eins', userId: kim.id });
+      w.db.prepare("UPDATE peers SET client_platform = 'android' WHERE id = ?").run(id);
+      w.db.prepare('UPDATE peers SET enabled = 0 WHERE id = ?').run(phone);
+      const ip = w.db.prepare('SELECT allowed_ips FROM peers WHERE id = ?').get(id).allowed_ips.split('/')[0];
+      try {
+        const r = await change('network.dns', { servers: '10.8.0.53' });
+        const v = await onTrial(r);
+        trials.fetched(id, 'config');
+        await keep(v.trial.id, ip).expect(200);
+        await w.requests._idle();
+        await peers.update(id, { dns: '9.9.9.9' });
+        const u = await gc('gc_undo', { request: r.request });
+        assert.equal(u.error, 'undo_for_nobody');
+        assert.ok(u.message.includes('Settings'));
+        const mine = await kim.post(`/api/v1/mcp/requests/${r.request}/undo`);
+        assert.deepEqual([mine.status, mine.body.code, mine.body.error.includes('VPN')], [409, 'undo_for_nobody', true]);
+        assert.equal(dns(), '10.8.0.53');
+        await peers.update(id, { dns: '' });
+        assert.equal((await gc('gc_undo', { request: r.request })).state, 'waiting', 'and again once one does');
+      } finally { w.db.prepare('DELETE FROM peers WHERE id = ?').run(id); w.db.prepare('UPDATE peers SET enabled = 1 WHERE id = ?').run(phone); }
+    });
+
+    it('only devices of other people: the person hears that none of theirs can say „Passt so“', async () => {
+      const { id } = await require('../src/services/peers').create({ name: 'von-alex', userId: alex.id });
+      w.db.prepare("UPDATE peers SET client_platform = 'windows' WHERE id = ?").run(id);
+      const words = async () => (await seen((await change('network.dns', { servers: '10.8.0.53' })).request)).steps[0].texts.warnings.map((x) => x.key.slice(9));
+      try {
+        assert.ok(!(await words()).includes('dns_only_others'));
+        w.db.prepare('DELETE FROM mcp_requests').run();
+        w.db.prepare('UPDATE peers SET enabled = 0 WHERE id = ?').run(phone);
+        assert.ok((await words()).includes('dns_only_others'));
+      } finally { w.db.prepare('DELETE FROM peers WHERE id = ?').run(id); w.db.prepare('UPDATE peers SET enabled = 1 WHERE id = ?').run(phone); }
+    });
+
+    it('how many devices leave the DNS protection, and none when it asks GateControl still', async () => {
+      const vpn = require('../src/services/vpnDns');
+      const cfg = require('../config/default');
+      const was = [vpn.available, cfg.dns.enabled];
+      [vpn.available, cfg.dns.enabled] = [() => true, true];
+      w.db.prepare('INSERT INTO vpn_dns (id, settings, updated_at) VALUES (1, ?, 1)').run(JSON.stringify({ enabled: true, profiles: [{ id: 'default' }] }));
+      try {
+        const t = (await seen((await change('network.dns', { servers: '9.9.9.9' })).request)).steps[0].texts.warnings.find((x) => x.key === 'mcp.warn.dns_unprotected');
+        assert.ok(t.params.n >= 1);
+        assert.equal(t.params.kids, '0');
+      } finally { [vpn.available, cfg.dns.enabled] = was; w.db.prepare('DELETE FROM vpn_dns').run(); }
+    });
+
     it('devices the setting does not hold for yet: said before, and a trial that goes back does not take them along', async () => {
       const peerDns = require('../src/services/peerDns');
       const old = w.peer('von-frueher', '10.8.0.71', kim.id);
@@ -376,7 +425,7 @@ describe('a network change of Claude', () => {
       for (const x of ['running', 'returned', 'returned_now', 'changed', 'replaced', 'too_long']) assert.ok(s[`mcp.ui.reason.trial_${x}`]);
       for (const p of Object.keys(trials.PLACES)) assert.ok(s[`mcp.ui.trial.hint.${p}`]);
       for (const x of ['trial_device', 'dns_sees', 'dns_sees_claude', 'dns_nobody', 'dns_home', 'dns_names_gone', 'dns_back']) assert.ok(s[`mcp.warn.${x}`]);
-      assert.ok(s['mcp.ui.why.trial_running'] && s['mcp.err.trial_running'] && s['mcp.word.dns_takers'] && s['mcp.line.taken_by'] && s['mcp.warn.dns_later_1'] && s['mcp.warn.dns_later_n'] && s['mcp.word.dns_default'] && s['pl.dns_trial'] && s['mcp.line.for_whom'] && s['net_trial.err.not_affected']);
+      assert.ok(s['mcp.ui.why.trial_running'] && s['mcp.err.trial_running'] && s['mcp.word.dns_takers'] && s['mcp.line.taken_by'] && s['mcp.warn.dns_later_1'] && s['mcp.warn.dns_later_n'] && s['mcp.warn.dns_only_others'] && s['mcp.warn.dns_unprotected'] && s['mcp.err.undo_for_nobody'] && s['mcp.word.dns_default'] && s['pl.dns_trial'] && s['mcp.line.for_whom'] && s['net_trial.err.not_affected']);
     }
   });
 });

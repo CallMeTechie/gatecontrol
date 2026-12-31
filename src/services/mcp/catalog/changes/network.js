@@ -39,7 +39,15 @@ function serverLine(word, ip) {
 const serverLines = (word, stored) => (stored ? listOf(stored) : byDefault()).map((ip) => serverLine(word, ip));
 
 /** Devices whose app takes them over by itself: without DNS servers of their own, as netTrial.js lets them count. */
-const takers = () => getDb().prepare("SELECT COUNT(*) AS n FROM peers WHERE enabled = 1 AND dns IS NULL AND COALESCE(peer_type, 'regular') <> 'gateway' AND client_platform IN ('android', 'android-tv', 'windows')").get().n;
+const takers = () => getDb().prepare("SELECT id, user_id FROM peers WHERE enabled = 1 AND COALESCE(dns, '') = '' AND COALESCE(peer_type, 'regular') <> 'gateway' AND client_platform IN ('android', 'android-tv', 'windows')").all();
+/** Devices that ask the DNS protection of the VPN now and would not with these servers. */
+function leaving(list) {
+  const child = require('../../../childProtection');
+  if (child.asksUs(list)) return null;
+  const all = getDb().prepare("SELECT id FROM peers WHERE COALESCE(dns, '') = '' AND COALESCE(peer_type, 'regular') <> 'gateway'").all().map((p) => p.id);
+  const p = child.protectedAmong(all);
+  return p && p.devices ? p : null;
+}
 
 module.exports = {
   'network.dns': {
@@ -54,12 +62,14 @@ module.exports = {
     state: () => ({ servers: settings().get('custom_dns') || '' }),
     plan(p, now, ctx) {
       if (listOf(now.servers).join(',') === p.servers) throw new McpError('no_change');
-      const n = takers();
+      const devices = takers();
+      const n = devices.length;
       // nothing would happen, and nobody could say that it works
-      if (!n && !ctx.undo) throw no('servers', 'for_nobody');
+      if (!n) throw ctx.undo ? new McpError('undo_for_nobody') : no('servers', 'for_nobody');
       const later = require('../../../peerDns').waiting().length;
       // what the devices get, also when that is the default of this server
       const list = p.servers ? listOf(p.servers) : byDefault();
+      const lost = leaving(list);
       const by = (kind) => list.filter((ip) => kindOf(ip) === kind);
       const at = new Map(by('vpn').map((ip) => [ip, deviceAt(ip)]));
       const pc = by('vpn').find((ip) => at.get(ip) && at.get(ip).id === ctx.access.peer_id);
@@ -68,7 +78,7 @@ module.exports = {
       return {
         target: 'setting:vpn_dns', did: ['dns_changed', { to: list.join(', ') }],
         lines: [...serverLines('before', now.servers), ...serverLines('after', p.servers), ['taken_by', { word: n === 1 ? 'devices_1' : 'devices_n', n }], ['for_whom', { word: 'dns_takers' }]],
-        warnings: [...(later ? [[later === 1 ? 'dns_later_1' : 'dns_later_n', { n: later }]] : []), ...by('outside').map((ip) => ['dns_sees', { server: ip }]), ...others.map((ip) => ['dns_sees', { server: `${names.deviceOf(at.get(ip).id).name} (${ip})` }]), ...(pc ? [['dns_sees_claude', { server: pc }]] : []),
+        warnings: [...(devices.some((d) => d.user_id !== null && d.user_id === ctx.access.owner_user_id) ? [] : ['dns_only_others']), ...(lost ? [['dns_unprotected', { n: lost.devices, kids: lost.children }]] : []), ...(later ? [[later === 1 ? 'dns_later_1' : 'dns_later_n', { n: later }]] : []), ...by('outside').map((ip) => ['dns_sees', { server: ip }]), ...others.map((ip) => ['dns_sees', { server: `${names.deviceOf(at.get(ip).id).name} (${ip})` }]), ...(pc ? [['dns_sees_claude', { server: pc }]] : []),
           ...by('vpn').filter((ip) => !at.get(ip)).map((ip) => ['dns_nobody', { server: ip }]), ...by('home').map((ip) => ['dns_home', { server: ip }]), ...(list.some((ip) => !own(ip)) ? ['dns_names_gone'] : []), 'dns_back'],
         undo: { function: 'network.dns', params: { servers: now.servers } },
       };
