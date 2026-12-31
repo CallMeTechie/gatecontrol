@@ -62,6 +62,9 @@ const TTL_MIN_S = 30;
 const TTL_MAX_S = 600;
 const MAX_TICKET_MS = 8 * 60 * 60 * 1000;
 const TICKETS_MAX = 500;
+const PERSON_MAX = 60; // of one person, opened or not
+const ADMIN_ROOM = 20; // of TICKETS_MAX: for administrators only
+const AGAIN_MS = 2 * 60 * 1000; // so long a ticket stays after its last use, whatever comes: reloaded, the network changed
 const UNOPENED_MAX = 20; // of one person, made and not opened yet: each goes by itself after its time to open (ttlS)
 const WS_PATH = '/api/v1/remote/guac-tunnel';
 
@@ -138,7 +141,7 @@ function sweep(now = Date.now()) {
   for (const [ref, t] of tickets) {
     let dead;
     if (t.engine === 'screen') dead = now >= t.expiresAt || (!t.claimedBy && !t.senderClaimedAt && now >= t.openBy);
-    else dead = t.claimedBy ? now >= t.expiresAt : now >= t.openBy;
+    else dead = t.claimedBy ? now >= t.expiresAt || (!!t.leftAt && now - t.leftAt >= AGAIN_MS) : now >= t.openBy;
     if (dead && !liveOf(ref).length) {
       tickets.delete(ref);
       if (t.senderRef) senderRefs.delete(t.senderRef);
@@ -146,12 +149,30 @@ function sweep(now = Date.now()) {
   }
 }
 
-/** Room for one more ticket (after sweep()), in all and for this person: one alone cannot use up what is there for everybody. */
-function roomFor(userId) {
-  if (tickets.size >= TICKETS_MAX) throw new SessionError('limit', 'too_many_tickets');
-  let n = 0;
-  for (const t of tickets.values()) if (t.userId === userId && !t.claimedBy && !t.senderClaimedAt) n++;
-  if (n >= UNOPENED_MAX) throw new SessionError('limit', `too many sessions of this person wait to be opened (${UNOPENED_MAX}) — open one, or try again in a few minutes`);
+const isAdmin = (id) => { const u = db().prepare('SELECT role FROM users WHERE id = ?').get(id); return !!u && u.role === 'admin'; };
+
+/**
+ * Room for one more ticket of this person (after sweep()): one alone cannot use up what is there for everybody, and the last
+ * places are the administrators'. With PERSON_MAX tickets the one goes that was not used for the longest time and that
+ * nothing runs through. Never one that is open, that is a screen (a side may be waiting), or that was used just now: the
+ * network changed, or its page is only being opened.
+ */
+function roomFor(userId, now = Date.now()) {
+  const mine = [...tickets.values()].filter((t) => t.userId === userId);
+  if (mine.filter((t) => !t.claimedBy && !t.senderClaimedAt).length >= UNOPENED_MAX) throw new SessionError('limit', `too many sessions of this person wait to be opened (${UNOPENED_MAX}) — open one, or try again in a few minutes`);
+  if (mine.length >= PERSON_MAX) {
+    const over = mine.filter((t) => t.claimedBy && t.engine !== 'screen' && !t.sending && (t.leftAt || now - usedAt(t) >= AGAIN_MS) && !liveOf(t.ref).length).sort((a, b) => usedAt(a) - usedAt(b));
+    if (!over.length) throw new SessionError('limit', `too many sessions of this person (${PERSON_MAX}) — end one, or try again in a few minutes`);
+    tickets.delete(over[0].ref);
+  }
+  if (tickets.size >= TICKETS_MAX - (isAdmin(userId) ? 0 : ADMIN_ROOM)) throw new SessionError('limit', 'too_many_tickets');
+}
+const usedAt = (t) => Math.max(t.claimedAt || 0, t.usedAt || 0);
+
+/** The page or the app closed the files, and nothing goes on: an app never comes back with this ticket, a page that is loaded again does. */
+function left(t) {
+  if (!t || t.engine !== 'files' || tickets.get(t.ref) !== t) return;
+  if (t.device != null) tickets.delete(t.ref); else t.leftAt = Date.now();
 }
 
 function liveOf(ref) {
@@ -636,6 +657,8 @@ function claimBy(ref, userId, origin, now) {
     if (t.engine !== 'screen') t.expiresAt = now + (t.kind === 'play' ? PLAY_MAX_MS : MAX_TICKET_MS);
     if (t.kind === 'play') viewed(t);
   } else if (t.claimedBy !== origin || now >= t.expiresAt) return null;
+  t.usedAt = now;
+  t.leftAt = null;
   return t;
 }
 
@@ -913,6 +936,8 @@ const ENGINE_ROWS = ['guac', 'term', 'screen', 'files'];
 function end(id, reason = 'normal') {
   const l = live.get(id); // the ticket: only known while it is open (no column of the row)
   live.delete(id);
+  const over = l && tickets.get(l.ref);
+  if (over) over.usedAt = Date.now();
   const row = db().prepare('SELECT * FROM remote_sessions WHERE id = ?').get(id);
   if (!row || row.status !== 'active') return null;
   const dur = Math.max(0, Math.floor((Date.now() - Date.parse(row.started_at + 'Z')) / 1000));
@@ -1054,6 +1079,6 @@ function _makingForTest() { return making.size; }
 function _ticketForTest(ref) { return process.env.NODE_ENV === 'test' ? tickets.get(ref) || null : null; }
 
 module.exports = {
-  SessionError, admit, admitFiles, endFiles, cleanFiles, create, createCore, endCore, endCoreKey, endWhere, refsWhere, caught, linksOf, belongsTo, moveOrigin, endOrphans, stillAllowed, CORE_KEY_REF, isCore, CORE_OWNERS, createScreen, claimSender, dropScreenTicket, screenAborted, screenMode, admitScreen, createPlayback, claim, claimApp, claimAppFiles, playbackOf, mint, admitTunnel, admitTerm, pluginOfTicket, opened, started, heartbeat, end, endFor, endGatewayFor, endAllFor, list,
+  SessionError, admit, admitFiles, endFiles, cleanFiles, create, createCore, endCore, endCoreKey, endWhere, refsWhere, caught, linksOf, belongsTo, moveOrigin, endOrphans, stillAllowed, CORE_KEY_REF, isCore, CORE_OWNERS, createScreen, claimSender, dropScreenTicket, screenAborted, screenMode, admitScreen, createPlayback, claim, claimApp, claimAppFiles, left, playbackOf, mint, admitTunnel, admitTerm, pluginOfTicket, opened, started, heartbeat, end, endFor, endGatewayFor, endAllFor, list,
   activeCount, closeLeftovers, PROTOCOLS, MODES, ENGINES, WS_PATH, REF_RE, OPTION_RULES, _resetForTest, _ticketForTest, _makingForTest, _hookMs: null,
 };

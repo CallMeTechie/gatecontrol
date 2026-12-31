@@ -120,17 +120,18 @@ async function recording(req, res) {
   res.set('X-Content-Type-Options', 'nosniff');
   res.set('Content-Disposition', 'inline');
   if (c.size) res.set('Content-Length', String(c.size));
+  t.sending = (t.sending || 0) + 1; // it runs: its ticket stays (sessions.js roomFor)
   try {
     for await (const chunk of c.chunks()) {
       if (t.ended) return res.destroy(); // the access was withdrawn while it plays
-      if (!res.write(chunk)) await new Promise((r) => res.once('drain', r));
+      if (!res.write(chunk)) await new Promise((r) => { res.once('drain', r); res.once('close', r); });
       if (res.destroyed) return undefined;
     }
     return res.end();
   } catch (err) {
     logger.warn({ err: err.message }, 'remote recording could not be read');
     return res.destroy();
-  }
+  } finally { t.sending--; }
 }
 
 /** The confirmation of a gateway ticket of the plugin (services/gatewaySsh/access.js beginTicket / confirmTicket). */
