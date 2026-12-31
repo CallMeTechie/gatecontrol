@@ -21,7 +21,7 @@ function urlOf(route, params = {}, query = {}) {
   const path = route.split(' ')[1].replace(/:(\w+)/g, (_, name) => {
     const v = params[name];
     // „.“ and „..“ stay what they are when encoded
-    if (!['string', 'number'].includes(typeof v) || !/^[^/\\\p{Cc}]{1,200}$/u.test(String(v)) || /^\.{1,2}$/.test(String(v))) throw new McpError('params', { field: name });
+    if (!['string', 'number'].includes(typeof v) || !/^[^/\\\p{Cc}]{1,200}$/u.test(String(v)) || !String(v).isWellFormed() || /^\.{1,2}$/.test(String(v))) throw new McpError('params', { field: name });
     return encodeURIComponent(String(v));
   });
   const q = new URLSearchParams(Object.entries(query).filter(([, v]) => v !== undefined && v !== null).map(([k, v]) => [k, String(v)])).toString();

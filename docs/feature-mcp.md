@@ -7,7 +7,7 @@ Umkehrbare erst nach Bestätigung am Handy, auf Wunsch zeitlich begrenzt ohne R�
 |---|---|---|
 | A | dieser Vertrag, `src/utils/principal.js` | **vorhanden** |
 | B | Zugänge, Anfragen, Bestätigung, Not-Aus (`src/services/mcp/`, `src/routes/api/mcp.js`, Migration 185), noch ohne Eingang und ohne Funktionen | **vorhanden** |
-| C | Verzeichnis (`services/mcp/catalog/`), 191 lesende Funktionen, Verteiler (`dispatch.js`), Formfilter (`shape.js`) | **vorhanden**, noch ohne Eingang |
+| C | Verzeichnis (`services/mcp/catalog/`), 188 lesende Funktionen, davon 22 `personal`, Verteiler (`dispatch.js`), Formfilter (`shape.js`), Freitext (`cleaner.js`) | **vorhanden**, noch ohne Eingang |
 | D | Eingang `/mcp`, Lesen, Oberfläche „Claude Code“ | geplant |
 | E, F | Ändern mit Bestätigung und Rückgängig, dann die übrigen Funktionen | geplant |
 | G | Vollzugriff auf Zeit | geplant |
@@ -192,7 +192,7 @@ Vor jeder Stufe `refuse`. Die Sperre steht im Verteiler **und** in den Handlern 
 - **Die Person, der der Zugang gehört**, nach betroffener Person, nicht nach Pfad: ihre Anmeldung (Passwort, 2FA, Passkeys, E-Mail-Adresse, Rolle, ein und aus, Löschen), ihre Sitzungen und neue Geräte auf ihren Namen. An **ihren vorhandenen Geräten**
   gesperrt sind Zugang, Schlüssel, Ausschalten, Löschen und Besitzer; Name, Beschreibung und übrige Einstellungen fragen immer. Sonst bliebe in einem Haushalt mit einer Person fast nichts zu verwalten.
   Das gilt für `/profile`, `/me`, `/settings/profile|password` ebenso wie für `/users/:id/…`, Gerätecodes und Schlüssel mit ihr als Ziel. Trifft eine Funktion mehrere Personen, genügt es, dass sie darunter ist.
-- **Sitzungen auf anderen Rechnern:** Bildschirm, RDP, VNC, Kiosk, Terminal, Dateisitzungen (`services/remote/files`), SSH zu Gateways samt Schlüssel und Einrichten, Aufzeichnungen ansehen. Ebenso jede Funktion eines Plugins, die
+- **Sitzungen auf anderen Rechnern:** Bildschirm, RDP, VNC, Kiosk, Terminal, Dateisitzungen (`services/remote/files`), SSH zu Gateways samt Schlüssel, Einschalten und Einrichten, Aufzeichnungen ansehen. Ebenso jede Funktion eines Plugins, die
   so etwas öffnet. In so einer Sitzung könnte ein angemeldeter Browser stehen.
 - **Der eingebaute KI-Assistent ganz** (`/assistant`): auch fragen, Karten und Aufträge anlegen. Sonst schriebe Claude Pläne auf eine zweite Freigabeseite.
 - Einstellungen und Regeln der Mitteilungszentrale (`/notify/settings`, `/notify/rules`). Meldungen dieses Zugangs werden außerdem **unabhängig von allen Regeln** zugestellt.
@@ -216,12 +216,22 @@ Solche Adressen sind als „von Claude angelegt“ gekennzeichnet. Sie schließe
 - Antworten werden Feld für Feld gebaut, nie durchgereicht.
 - Zugriffsprotokolle **ohne Abfrageteil** (alles ab `?`). Was wie ein Einmal-Link aussieht (lange zufällige Teile eines Pfads), wird gekürzt.
 - Eine **Lesebremse**: 600 Abfragen je Stunde und Zugang. Darüber `too_many_reads` bis zum Ende der Stunde und ein Eintrag im Protokoll. Sie stört keine Arbeit, begrenzt aber das Abziehen von Netzdaten.
-- `personal` statt `read`: DNS-Anfragen je Gerät, Anwesenheit und Standorte, Mitteilungsverlauf, Gespräche mit der KI, Diagnosepakete, Kamerabilder, E-Mails, Chats, Tresor.
+- **`personal`** ist, was jemand getan hat und wann oder wo jemand war: Aktivitätsprotokoll, Zugriffe auf Webadressen, Anmeldungen und Sperren, Geräte im Heimnetz, DNS-Anfragen je Gerät, Datenverkehr eines Geräts im Verlauf, Standorte, Mitteilungen und
+  ihre Empfänger, gesperrte Adressen, Gespräche mit der KI, Diagnosepakete, Kamerabilder, E-Mails, Chats, Tresor. **`read`** ist, was es gibt und wie es eingestellt ist. Zeitpunkte der letzten Benutzung und Namen von Handelnden stehen dort nicht.
+  Protokolle mit `read` (Server, Plugins) enthalten keine Person, keine IP, kein Gerät: Adressen werden aus dem Text genommen. Bewusste Ausnahme: `peers.*` und `gateways.*` sagen, ob ein VPN-Gerät online ist; ohne das lässt sich keine Störung finden.
+- **Kein Orakel:** Kein Parameter sucht in Rohdaten. Wer fragen darf „gibt es einen Eintrag mit …?“, liest auch, was die Antwort verbirgt. Ein Parameter hat deshalb eine feste Form (Zahl, Zeit, Zeiger, Wort, Auswahl) und sortiert nur nach etwas, das die
+  Antwort zeigt. `q` gibt es bei wenigen Funktionen (`find`): Es durchsucht die **fertig gefilterte** Antwort dieser einen Seite. Ein Eintrag lässt sich nicht über seine Kennung oder seinen Schlüssel holen, beide hängen am Rohtext.
+- **Freitext** (`cleaner.js`): Namen mit geheimem Teil samt Wert (`smtp_password=`, `"accessToken":`, `token X`, `--token X`), `Authorization` und `Cookie` bis zum Zeilenende, Anmeldung in Adressen, alles hinter `?`, bekannte Schlüsselformen, Codes in Gruppen,
+  lange Zufallswerte; dazu Steuer-, Richtungs- und unsichtbare Zeichen. **Das ist ein Netz mit Löchern:** Ein Passwort, das ein gewöhnliches Wort in einem gewöhnlichen Satz ist, kommt durch. Was nicht hinausdarf, wird im Verzeichnis nicht benannt.
+- **Server-Protokoll nur mit benannten Feldern** (`FIELDS` in `reads/operation.js`). Alle anderen stehen als „vorhanden, nicht gezeigt“ in `hidden`, nur mit Namen.
+- **Kennungen haben eine feste Form:** eine Zahl, bei Plugins ein Name, der nicht das Wort eines Nachbar-Endpunkts ist (`history`, `updates`).
+- **Lesen schreibt nichts.** `GET /settings/backup/ssh-key` legt beim ersten Mal ein Schlüsselpaar an und ist deshalb keine lesende Funktion.
 
 ### Tests, ohne die nichts dazukommt
 
 - **Vollständig:** Ein Verwaltungs-Endpunkt ohne Eintrag und ohne begründete Ausnahme macht die CI rot, ebenso `always: false` ohne `why`.
-- **Köder:** Jede Funktion, lesend **und ändernd**, läuft gegen gesetzte Köder-Geheimnisse. Gesucht wird in der Antwort, in Fehlertexten und im Protokoll. Antworten, die selbst ein Geheimnis sind (Einladung, Gastlink, Einrichtungspaket,
+- **Köder:** Jede Funktion, lesend **und ändernd**, läuft gegen gesetzte Köder-Geheimnisse, auf drei Wegen: in der Datenbank und in Antworten von außen (so weit sie dort etwas zum Beschreiben hat, die Zahl steht in der Ausgabe des Tests), in jedem Text und jedem Objekt
+  ihrer echten Antwort, und in jedem Text der Form, die das Verzeichnis beschreibt. Gesucht wird in der Antwort, in Fehlertexten und im Protokoll. Antworten, die selbst ein Geheimnis sind (Einladung, Gastlink, Einrichtungspaket,
   MQTT-Passwort), tragen `secretOut` und liefern dem Modell „verborgen“.
 - **Gesperrt:** jede gesperrte Funktion über Verzeichnis, Plugin-Weg, Mehrfachschritt und normale API.
 

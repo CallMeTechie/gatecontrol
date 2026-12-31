@@ -28,9 +28,13 @@ async function read(accessId, id, params, { ip = null, lang = 'de' } = {}) {
   return run(e, params, { accessId, userId: access.owner_user_id, ip, lang });
 }
 
+/** The values of a row as one text, without the names of its fields. */
+const shown = (x) => (x !== null && typeof x === 'object' ? Object.values(x).map(shown).join(' ') : String(x)).toLowerCase();
+
 /** Without asking anybody: read() above, and later a confirmed request. */
 async function run(e, params, who) {
-  const r = await dispatch.call(e.route, catalog.parse(e, params), who);
+  const { q, ...given } = catalog.parse(e, params);
+  const r = await dispatch.call(e.route, given, who);
   if (r.status === 404) throw new McpError('not_found', { function: e.id });
   if (r.status < 200 || r.status > 299 || !r.body) {
     logger.warn({ function: e.id, status: r.status, code: r.body && r.body.code }, 'mcp: function not answered');
@@ -38,7 +42,14 @@ async function run(e, params, who) {
   }
   const rest = Array.isArray(r.body) ? r.body : { ...r.body };
   delete rest.ok;
+  for (const [list, keep] of Object.entries(e.rows)) if (Array.isArray(rest[list])) rest[list] = rest[list].filter((x) => x && typeof x === 'object' && keep(x));
   const { value, hidden } = shape(rest, e.out);
+  // only now, in what the model sees anyway: a search in the raw rows would answer „is there one with …?“ about the rest
+  if (q !== null && value && Array.isArray(value[e.find])) {
+    const words = q.toLowerCase();
+    value.searched = value[e.find].length;
+    value[e.find] = value[e.find].filter((x) => shown(x).includes(words));
+  }
   return { function: e.id, result: value, hidden: [...new Set([...hidden])].sort() };
 }
 

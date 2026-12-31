@@ -6,7 +6,7 @@
 const { f, map } = require('../fields');
 
 const POLICY = f('kill_switch auto_connect autostart lock_settings lock_server', { split_tunnel_modes: [1] });
-const TV = f('id name role pinned peer tv lastUsedAt', { owner: f('id name') });
+const TV = f('id name role pinned peer tv', { owner: f('id name') });
 const COUNTS = f('routes peers users settings');
 
 module.exports = {
@@ -24,9 +24,9 @@ module.exports = {
   'settings.gateway_failover': { route: 'GET /settings/gateway-failover', effect: 'read', de: 'Ausfallschutz der Gateways', en: 'Failover of the gateways', out: { data: f('gateway_down_threshold_s') } },
   'settings.household': { route: 'GET /settings/household', effect: 'read', de: 'Fernseher als Haushaltsgeräte', en: 'TVs as household devices', out: { data: { enabled: 1, devices: [TV], personal: [TV] } } },
   'settings.ip_block': { route: 'GET /settings/ip-block', effect: 'read', de: 'IP-Sperre', en: 'IP block', out: { config: f('enabled threshold window_min unknown_user_weight notify', { sources: map(), lists: map(), durations_min: [1] }), exceptions: [f('ip label kind')],
-    bans: [f('ip manual level reason hits targetCount note country createdAt expiresAt')], stats: f('blocked blockedDay blockedManual failures24h failureIps24h blockedHits24h exceptions'), engine: 1, licensed: 1 } },
+    stats: f('blocked blockedDay blockedManual failures24h failureIps24h blockedHits24h exceptions'), engine: 1, licensed: 1 } },
   'settings.countries': { route: 'GET /settings/ip2location', effect: 'read', de: 'Länder von Adressen', en: 'Countries of addresses', out: { data: f('has_api_key') } },
-  'settings.lockout': { route: 'GET /settings/lockout', effect: 'read', de: 'Gesperrte Anmeldungen', en: 'Locked sign-ins', out: { locked: [f('identifier type attempts lastIp remainingSeconds')] } },
+  'settings.lockout': { route: 'GET /settings/lockout', effect: 'personal', de: 'Gesperrte Anmeldungen', en: 'Locked sign-ins', out: { locked: [f('identifier type attempts lastIp remainingSeconds')] } },
   'settings.machine_binding': { route: 'GET /settings/machine-binding', effect: 'read', de: 'Bindung an Rechner', en: 'Binding to machines', out: { data: f('mode') } },
   'settings.metrics': { route: 'GET /settings/metrics', effect: 'read', de: 'Messwerte für Prometheus', en: 'Metrics for Prometheus', out: { data: f('enabled') } },
   'settings.monitoring': { route: 'GET /settings/monitoring', effect: 'read', de: 'Überwachung der Webadressen', en: 'Monitoring of web addresses', out: { data: f('interval emailAlerts') } },
@@ -49,7 +49,6 @@ module.exports = {
   'backups.list': { route: 'GET /settings/autobackup/list', effect: 'read', de: 'Vorhandene Sicherungen', en: 'Backups there are', out: { files: [f('filename size created', { incomplete: [f('id name')] })] } },
   'backups.before_updates': { route: 'GET /settings/backup/pre-migration', effect: 'read', de: 'Sicherungen vor Updates', en: 'Backups before updates', out: { files: [f('name size from_version to_version created_at')] } },
   'backups.offsite': { route: 'GET /settings/backup/offsite', effect: 'read', de: 'Sicherung außer Haus', en: 'Off-site backup', out: f('passphrase_set include_key') },
-  'backups.ssh_key': { route: 'GET /settings/backup/ssh-key', effect: 'read', de: 'SSH-Schlüssel der Sicherung (öffentlicher Teil)', en: 'SSH key of the backup (public part)', out: f('public_key') },
   'backups.targets': { route: 'GET /settings/backup/targets', effect: 'read', de: 'Sicherungsziele', en: 'Backup targets', out: { targets: [f('id name type enabled keep config_error last_run_at last_status last_error last_verify_at last_verify_status created_at', {
     config: { ...f('host port share path bucket prefix region encrypt has_password has_secret_access_key'), url: 'url', endpoint: 'url' }, last_verify: f('file size created_at gc_version', { counts: COUNTS, warnings: [1] }) })] } },
   'backups.target_files': { route: 'GET /settings/backup/targets/:id/files', effect: 'read', de: 'Dateien auf einem Sicherungsziel', en: 'Files on a backup target', out: { files: [f('name size modified')] } },

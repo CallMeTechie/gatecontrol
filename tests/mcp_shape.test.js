@@ -6,7 +6,7 @@ require('./helpers/test-env');
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
-const { shape, text, url, log } = require('../src/services/mcp/shape');
+const { shape, text, trace, url, log } = require('../src/services/mcp/shape');
 
 describe('what of an answer reaches the model', () => {
   it('only the named fields; of the others only the name', () => {
@@ -37,10 +37,56 @@ describe('what of an answer reaches the model', () => {
       const out = text(s);
       assert.ok(!/Geheim4711|a1a1|b2b2|c3c3|eyJ|xxxx/.test(out) && !out.includes(wg), out);
     }
-    for (const s of ['drucker-werkstatt', 'vorschau.example.com', '10.8.0.40/32', '2026-12-30T10:00:00Z', 'Das Passwort wurde geändert', 'https://nas.example.com:5001/web', crypto.randomBytes(32).toString('hex')]) assert.equal(text(s), s);
+  });
+  it('a net for the usual ways to write a secret', () => {
+    const S = 'Ab3dEf6hIj9kLm2n';
+    // the list of the review of #717, and what else came to mind
+    const list = [`Authorization: Bearer ${S}`, 'authorization: Basic a2ltOmdlaGVpbQ==', `Proxy-Authorization=Digest ${S}`, `Bearer ${S}`, `smtp_password=${S}`, `db_password: ${S}`, `client_secret=${S}`, `access_token=${S}`, `refresh_token: ${S}`,
+      `{"accessToken":"${S}"}`, `{"client_secret":"${S}"}`, `{"passwords":["${S}","x"]}`, `X-Api-Key: ${S}`, `psk=${S}`, `passphrase: ${S}`, `password "${S}"`, `password "drei gewöhnliche ${S} Wörter"`, `Passwort ${S}`, `pwd=${S}`, `Kennwort: ${S}`, `Schlüssel=${S}`,
+      `https://a.example.com/reset/${S}Qq44`, `https://a.example.com?token=${S}`, `https://a.example.com/x?sig=${S}`, `https://a.example.com/#access_token=${S}`, `GET /x?code=${S} 200`, `mysql://u:p/w${S}@h/x`, `mysql://u:p?w${S}@h/x`, `--token ${S}`, `--db-password=${S}`, `-p${S}`, `mysql -p${S} -u x`,
+      `Cookie: sid=${S}`, `Cookie: a=1; sid=${S}`, `set-cookie: gc.sid=s%3A${S}`, `token ${S}`, `accessToken ${S} · client_secret ${S} · user x`, `smtp_password ganz${S}`, `apiKey => ${S}`, `password=(${S})`, `x\u200b password\u200b=\u202e${S}`,
+      `secret:\n${S}`, `config password = ${S}`, `PASSWORD=${S}`, `DB_PASS=${S}`, `userPin: ${S}`, `token client_secret ${S}`, `password_changed --token ${S}`];
+    for (const s of list) assert.ok(!text(s).includes(S) && !text(s).includes('a2ltOmd'), `${s} → ${text(s)}`);
+    const shapes = ['pin=4711', 'pin 4711', 'code 1A2B-3C4D-5E6F-7A8B', 'code=483920', 'XXXX7-9ABCD-12345-EFGHI', 'Code 7K2M-9QXB', '031-45-154', '3497-011-2332', 'github_pat_11ABCDEFG0123456789abcdef', `ghp_${'a1B2'.repeat(9)}`, 'AIzaSyA1234567890abcdefghijklmnopqrstuv',
+      '123456789:AAF1234567890abcdefghijklmnopqrstuv', 'sk-ant-api03-abcdefghijklmnopqrst', 'AKIAIOSFODNN7EXAMPLE', 'xoxb-1234567890-abcdefghij', 'deadbeefdeadbeefdeadbeefdeadbeef', crypto.randomBytes(32).toString('hex'), crypto.randomBytes(20).toString('hex'),
+      '$argon2id$v=19$m=65536,t=3,p=4$c29tZXNhbHQ$abc', '$2b$10$abcdefghijklmnopqrstuv'];
+    for (const s of shapes) assert.ok(text(s).includes('[hidden]') && !text(s).includes(s.split(/[ =]/).pop()), `${s} → ${text(s)}`);
+    // thrown together in any alphabet: hardly one gets through
+    let through = 0;
+    for (let i = 0; i < 1000; i++) for (const e of ['hex', 'base64url', 'base64']) { const r = crypto.randomBytes(24).toString(e); if (text(`x ${r} y`).includes(r)) through += 1; }
+    assert.ok(through <= 15, `${through} of 3000 random values`);
+  });
+  it('… and leaves what is none', () => {
+    for (const s of ['drucker-werkstatt', 'vorschau.example.com', '10.8.0.40/32', '2026-12-30T10:00:00Z', '2026-12-30T10:00:00.123Z', 'Das Passwort wurde geändert', 'Token abgelaufen', 'token expired after 5 minutes', 'https://nas.example.com:5001/web', 'gatecontrol-backup-2026-12-30-101500.json.gz',
+      '3f2504e0-4f89-11d3-9a0c-0305e82c3301', 'aa:bb:cc:dd:ee:ff', 'fe80::1', 'token count 5', 'keys: 3', 'password_set: true', 'has_password=true', 'Zeit 10:15:30', 'DESKTOP-4F7K2J9', '0x00158d0001a2b3c4', 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.0.0',
+      'GateControl 1.372.8', 'Synology DS920+ (Intel(R) Celeron(R) J4125 CPU @ 2.00GHz)', 'code: ECONNREFUSED', 'error code ERR_STREAM_PREMATURE', 'code=http_502', 'session ended', 'shipping: morgen', 'mapping=eins', '/api/v1/users/3/tokens', 'ghcr.io/callmetechie/gatecontrol-gateway:1.20.0', 'statusCode: 502',
+      'http 502 · 12 ms', 'Zertifikat für cloud.example.com abgelaufen', 'container exited with code 137', 'Büro 2. Stock, Raum 214', 'Host-Key geändert', 'SSH-Schlüssel erneuert', 'a\nb']) assert.equal(text(s), s);
+  });
+  it('takes out what nobody sees', () => {
+    assert.equal(text('a\u202eb\u200bc\nd\u0007\u{E0041}\u{E0100}\u3164e\t\ud800f\u2028g'), 'abc\nde \ufffdf\ng');
+    assert.deepEqual(Object.keys(shape({ 'na\u200bme': 1 }, { '*': 1 }).value), ['name']);
+  });
+  it('a secret cut in the middle does not become harmless', () => {
+    const s = `${'wort '.repeat(1599)}xy password=${'g'.repeat(40)}`;
+    assert.ok(!text(s).includes('ggg'));
+    assert.ok(!text(`password=x ${'a '.repeat(3990)} ghp_${'a1B2'.repeat(9)}`).includes('a1B2'));
+  });
+  it('logs also lose the addresses of people and devices', () => {
+    assert.equal(trace('login of kim@example.com from 203.0.113.7:51820, aa:bb:cc:dd:ee:ff, 2001:db8::7 at 10:15:30 with v1.2.3'), 'login of [address] from [address]:51820, [address], [address] at 10:15:30 with v1.2.3');
+    assert.deepEqual(shape({ e: { err: { message: 'connect 10.8.0.3 password=x1y2', stack: 'S' } } }, { e: { err: 'error' } }).value, { e: { err: 'connect [address] password=[hidden]' } });
+  });
+  it('a public key or a fingerprint only in exactly that form', () => {
+    const k = `SHA256:${crypto.randomBytes(32).toString('base64').slice(0, 43)}`;
+    assert.deepEqual(shape({ a: k, b: 'password: x' }, { a: 'key', b: 'key' }).value, { a: k, b: '[hidden]' });
+  });
+  it('is quick, also for texts made to be slow', () => {
+    const t0 = Date.now();
+    for (const s of ['a_password ', '/a?', 'x:', 'a@', 'token "', '::', 'a.', '-', '1A2B-', 'key=[', '=', '\\"', 'http://a:', '.pass']) trace(s.repeat(20000));
+    assert.ok(Date.now() - t0 < 2000, `${Date.now() - t0} ms`);
   });
   it('addresses lose their query, paths of the access log also random parts', () => {
     assert.equal(url('https://a.example.com/x?token=1#y'), 'https://a.example.com/x');
+    assert.equal(url('https://kim:ge?heim@a.example.com/x'), 'https://a.example.com/x');
     assert.equal(log('/reset/f3Kd92jfLsm20dkWqz81?x=1'), '/reset/f3Kd…');
     assert.equal(log('/assets/2026/index.html'), '/assets/2026/index.html');
     assert.equal(log('/meine-lange-seite-ohne-zahlen-darin/'), '/meine-lange-seite-ohne-zahlen-darin/');

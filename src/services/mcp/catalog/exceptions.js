@@ -11,6 +11,8 @@ const LOCKED = Object.freeze([
   ['assistant', /^\w+ \/assistant(?:\/|$)/],
   ['session', /^POST \/gateways\/:id\/ssh\/(?:reauth|session|scan|install|recordings\/:rid\/play)$/],
   ['session', /^(?:POST|PUT) \/gateway-ssh(?:\/|$)/],
+  ['session', /^PUT \/gateways\/:id\/ssh$/],
+  ['session', /^POST \/users\/:id\/kiosk\/pair$/],
   ['notices', /^PUT \/notify\/(?:settings|rules\/:eventId)$/],
 ]);
 
@@ -25,8 +27,10 @@ const OTHER = Object.freeze({
   stream: ['GET /plugins/:id/events', 'GET /routes/:id/trace'],
   // belongs to a dialog a person has open in the browser
   dialog: ['GET /cloud-accounts/drafts/:id', 'GET /cloud-accounts/folders', 'GET /logs/events/export/preview'],
-  // GET, but it does something: looked at like a change (pending until then)
-  acts: ['GET /settings/vpn-cert/test', 'GET /tls/preflight/:host', 'GET /peers/:id/support-bundles/:bundleId'],
+  // the same is in another function; asked for by its key or number, it would answer „is there one with …?“ about hidden text
+  covered: ['GET /logs/events/item', 'GET /logs/problems/item'],
+  // GET, but it does something (makes the key pair when there is none): looked at like a change (pending until then)
+  acts: ['GET /settings/backup/ssh-key', 'GET /settings/vpn-cert/test', 'GET /tls/preflight/:host', 'GET /peers/:id/support-bundles/:bundleId'],
   // pages of the handbook: long HTML for people
   handbook: ['GET /gateways/handbook', 'GET /plugins/:id/handbook'],
   // the API of the plugins behind one endpoint (part H)

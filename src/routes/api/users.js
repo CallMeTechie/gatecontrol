@@ -674,7 +674,7 @@ router.get('/:id/kiosk', (req, res) => {
   }
 });
 
-router.post('/:id/kiosk/pair', require('../../middleware/rateLimit').kioskCodeLimiter, async (req, res) => {
+router.post('/:id/kiosk/pair', require('../../middleware/auth').requirePerson, require('../../middleware/rateLimit').kioskCodeLimiter, async (req, res) => {
   const id = parseId(req);
   const user = id && users.getById(id);
   if (!user) return res.status(404).json({ ok: false, error: req.t('error.users.not_found') });
