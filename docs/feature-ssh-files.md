@@ -208,9 +208,9 @@ endgültig gelöscht werden soll.
 
 ## Übertragung (`transfer.js`, `workspace.js`)
 
-- Hochladen in Stücken von höchstens 8 MiB (die Seite beginnt mit 1 MiB und passt sich der Leitung an), der Reihe nach, in eine eigene Datei `.gc-<id>.part` (0600) neben dem Ziel. Erst wenn
+- Hochladen in Stücken von höchstens 8 MiB (die Seite beginnt mit 1 MiB und passt sich der Leitung an), der Reihe nach, in eine eigene Datei `.gc-<id>.part` (0600). Erst wenn
   jedes Byte da ist, bekommt sie Rechte und Namen. Ein abgerissenes Stück wird ganz wiederholt, auch auf einer neuen
-  Verbindung. Reste verschwinden nach einem Tag, wenn der Ordner geöffnet wird.
+  Verbindung. Reste verschwinden nach einem Tag, wenn jemand mit „Lesen und ändern“ den Ordner oder die Dateien des Geräts öffnet.
   Ein laufender Upload gilt nie als Rest, auch wenn die Uhr des Geräts falsch geht.
 - Abbrechen beendet das laufende Stück, wartet auf das, was gerade geschrieben wird, und entfernt dann die Teil-Datei. Geht das nicht, sagt die
   Antwort es. Ein Upload, der gerade fertiggestellt wird, lässt sich nicht mehr abbrechen (`busy`).
@@ -227,9 +227,9 @@ endgültig gelöscht werden soll.
   die Zeile nennt ebenfalls den Ort. Wer hier selbst eine neue Datei an diese Stelle bringt, sie löscht oder umbenennt, bekommt die alte
   nicht mehr zurückgelegt. Jede Zeile kommt einmal, und nur wenn die alte Datei wirklich im Papierkorb liegt.
   Bricht die Verbindung genau beim Verschieben ab, trägt die Zeile `unclear`. Endet der Bereich beim Zurücklegen, wartet er darauf.
-- Als root liegt die Teil-Datei im geschlossenen Papierkorb. Neben dem Ziel könnte jemand beim Neuverbinden einen Link an ihre
-  Stelle setzen, und root schriebe in eine fremde Datei. Gibt es dort keinen Papierkorb, liegt sie neben dem Ziel und der Upload
-  beginnt nach einem Abbruch von vorn.
+- Die Teil-Datei liegt neben dem Ziel, wenn dort niemand sonst schreiben darf, sonst (und als root immer) im geschlossenen Papierkorb. Neben
+  dem Ziel könnte sonst jemand beim Neuverbinden einen Link an ihre Stelle setzen, und GateControl schriebe in eine andere Datei. Gibt es
+  dort keinen Papierkorb, liegt sie neben dem Ziel, und der Upload beginnt nach einem Abbruch von vorn.
 - Ein vorhandener Name wird nie still überschrieben: fragen, „Name (2)“ oder ersetzen (die alte Datei in den Papierkorb).
 - Beim Ersetzen bleiben Besitzer und Rechte, auch nach einem Abbruch mittendrin. setuid und setgid fallen immer weg. **ACLs
   gehen verloren**, und ein zweiter Name derselben Datei (Hardlink) zeigt weiter den alten Inhalt: SFTP kennt beides nicht.
@@ -301,9 +301,9 @@ dazu hat (`sudo`), sieht den Knopf. Ist das Konto schon root, gibt es ihn nicht.
 
 Auf dem Gerät läuft dafür kein Befehl, ein Name kann also nie als Befehl gelesen werden.
 
-- **Erst fertig, dann sichtbar:** Jeder Eintrag, auch ein ganzer Ordner, entsteht als `.gc-<id>.part` (0700) und bekommt seinen Namen in
-  einem Schritt (`staged.js`, wie beim Upload). Als root liegt er so lange im verschlossenen Papierkorb. Geht etwas schief, bleibt von
-  diesem Eintrag nichts übrig, die anderen laufen weiter.
+- **Erst fertig, dann sichtbar:** Jeder Eintrag, auch ein ganzer Ordner, entsteht als `.gc-<id>.part` (0700) im eigenen, verschlossenen
+  Papierkorb und bekommt seinen Namen in einem Schritt (`staged.js`). Gibt es dort keinen Papierkorb, entsteht er am Ziel, wenn dort niemand
+  sonst schreiben darf, sonst gar nicht (`no_place`). Geht etwas schief, bleibt von diesem Eintrag nichts übrig, die anderen laufen weiter.
 - **Nie überschreiben:** Ist der Name vergeben, fragt die Seite: beide behalten, ersetzen (das Alte kommt in den Papierkorb, auch ein ganzer
   Ordner), überspringen. Neben sich selbst bekommt eine Kopie immer eine Nummer.
 - **Links** werden als Link kopiert, nie verfolgt. Sockets, Pipes und Geräte lassen den Eintrag scheitern (`not_file`).
@@ -315,11 +315,35 @@ Auf dem Gerät läuft dafür kein Befehl, ein Name kann also nie als Befehl gele
 - **Weg der Daten:** `copy-data` von OpenSSH ab 9.0 kopiert auf dem Gerät selbst. Kann es das nicht, liest und schreibt GateControl.
 - **Takt:** Eine Aufgabe (`paste`) arbeitet nur, solange die Seite nachfragt (`paste_go`, je höchstens 1,5 Sekunden). Fragt zwei Minuten niemand,
   endet der Zugang oder root, hört sie auf und räumt weg, was nicht fertig ist. Sie zählt als eine Übertragung der Person.
-- **Grenzen:** 1000 Einträge je Aufgabe, 50.000 Dateien und Ordner je Eintrag, 4 Aufgaben je Bereich, der Platz wird vorher geprüft. Wird eine
+- **Grenzen:** 1000 Einträge je Aufgabe, 50.000 Dateien und Ordner je Eintrag, 4 offene Aufgaben je Bereich, davon 2 zugleich an der Arbeit, der Platz wird vorher geprüft. Wird eine
   Datei beim Kopieren kürzer, gilt das als Fehler (`changed`).
-- **Protokoll:** eine Zeile je Eintrag, `copy` oder `move`, mit `path`, `to`, `size`, `count`, `replaced`, `kept`.
-- `removeTree` entfernt nur Ordner mit dem Namensmuster von GateControl. Als root geschieht das nur im verschlossenen Papierkorb, denn einen
-  Ordner mit so einem Namen kann anderswo auch jemand anderes angelegt haben.
+- **Protokoll:** eine Zeile je Eintrag, `copy` oder `move`, mit `path`, `to`, `size`, `count`, `replaced`, `kept`, `tight`.
+- **Fremde Besitzer:** Gehört ein Eintrag jemand anderem als der Ordner, in dem er liegt, darf nur sein Besitzer die Kopie öffnen (`tight`),
+  die Seite sagt es. Genau so sieht es nämlich aus, wenn jemand einen Link auf einen verschlossenen Ordner untergeschoben hat. Ausgenommen
+  sind Ordner von root, in die sonst niemand schreiben darf (zum Beispiel `/var/www`).
+- **Derselbe Ordner unter anderem Pfad** (bind mount) zählt als derselbe Ordner.
+- Wartet eine Aufgabe auf eine Antwort, gibt sie ihren Platz unter den Übertragungen frei. Zwei arbeiten also zugleich, bis zu vier sind offen.
+- Reißt die Verbindung ab, während etwas ersetzt wird, holt die nächste Verbindung das Alte zurück, bevor jemand den Ordner sieht.
+- Hat ein Ordner für seinen Besitzer kein Schreibrecht, bekommt es seine Kopie: Sonst ließe sie sich nicht an ihren Platz schieben.
+- Eine Datei ohne Größenangabe (`/proc`), die nach 16 MB nicht endet, wird nicht kopiert (`not_file`). Eine volle Platte heißt `no_space`.
+
+## Fallen anderer Konten
+
+SFTP kennt nur Pfade. Wer in einem Ordner schreiben darf, kann einen Eintrag zwischen zwei Anfragen gegen einen Link tauschen, und die nächste
+Anfrage landet dort, wohin der Link führt. Das gilt für jeden Teil der Dateien, auch für neue:
+
+1. **Nichts Rekursives außerhalb des eigenen verschlossenen Ordners.** Mit Inhalt entfernt wird nur an einer Stelle (`tree.js`), und nur im
+   Papierkorb oder in einem Ordner, in den niemand sonst schreiben darf. Unterordner anderer Konten werden erst in den verschlossenen Ordner
+   geschoben und dort geleert. Sonst heißt es `no_place`.
+2. **Ansehen verändert nichts.** Beim Auflisten geht höchstens eine einen Tag alte `.gc-….part`-Datei weg, mit einem einzelnen `unlink`, und nur
+   mit „Lesen und ändern“. Ein liegen gebliebener Ordner dieses Namens wird angezeigt und lässt sich löschen.
+3. **Unfertiges entsteht dort, wo es niemand tauschen kann** (`trash.js`, `place`). Ein Upload liegt neben seinem Ziel nur, wenn dort niemand
+   sonst schreiben darf. Geht beides nicht, wird er nur über seine offene Datei geschrieben und kann nach einem Abriss nicht weitergehen.
+4. **Der echte Pfad wird verglichen,** vor und nach dem Lesen eines Ordners beim Kopieren und vor dem letzten Umbenennen (`changed`, `moved`).
+   Das verkleinert die Lücke, schließt sie aber nicht. Deshalb gibt es zusätzlich die Regel für fremde Besitzer.
+5. **uid 0 ist root,** ob über sudo oder direkt angemeldet. Welches Konto es ist, sagt `/proc/self/status`, nicht der Besitzer des Heimordners.
+
+Neue Funktionen bekommen dafür Tests in `tests/remote_files_traps.test.js`, die im schlimmsten Augenblick tauschen.
 
 ## Gateways (`gatewaySsh/access.js`, `hostFiles.js`)
 

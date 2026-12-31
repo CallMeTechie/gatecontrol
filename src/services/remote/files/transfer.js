@@ -4,12 +4,13 @@
 // request go straight to the device and back.
 //
 // An upload arrives in parts, in order, each at the offset the one before reached. It is written to a file of its own
-// next to the target (.gc-<id>.part, 0600) and gets its name only when every byte is there. A part that broke off is
-// sent again from its start; after a new connection attach() goes on where the last whole part ended.
+// (.gc-<id>.part, 0600) and gets its name only when every byte is there. A part that broke off is sent again from its
+// start; after a new connection attach() goes on where the last whole part ended.
 //
-// As root the part lies in the closed bin: next to the target, somebody else could put a link in its place while the
-// connection is new, and root would write into the file it points to. Is there no bin, it lies next to the target, is
-// only written through the handle it was made with, and can not go on after a break.
+// The part lies next to the target when nobody else can write there, else (as root always) in the closed bin: somebody
+// could put a link in its place while the connection is new, and we would write into the file it points to. Is there no
+// bin either, it lies next to the target, is only written through the handle it was made with, and can not go on after a
+// break.
 
 const crypto = require('node:crypto');
 const paths = require('./paths');
@@ -43,9 +44,10 @@ class Upload extends Staged {
     const v = await sftp.space(folder);
     if (v && v.free - RESERVE < size) throw new SftpError('no_space');
     u.id = crypto.randomBytes(12).toString('hex');
-    const closed = trash && trash.root ? await trash.workplace(folder) : null;
-    u.stuck = !!(trash && trash.root && !closed);
-    u.part = paths.join(closed || folder, `.gc-${u.id}.part`);
+    // beside its place only where nobody else can write; is there no better one, it can not go on after a break
+    const place = trash ? (!trash.root && await trash.isPrivate(folder) ? { at: folder, closed: true } : await trash.place(folder)) : { at: folder, closed: true };
+    u.stuck = !place.closed;
+    u.part = paths.join(place.at, `.gc-${u.id}.part`);
     u.handle = await sftp.openFile(u.part, 'create', 0o600);
     parts.add(u);
     return u;

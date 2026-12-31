@@ -16,7 +16,6 @@ const crypto = require('node:crypto');
 const paths = require('./paths');
 const parts = require('./parts');
 const mounts = require('./mounts');
-const { removeTree } = require('./tree');
 const { Staged } = require('./staged');
 const { SftpError } = require('./sftp');
 
@@ -72,7 +71,8 @@ class Item extends Staged {
     if (this.stop) this.stop();
     await this.working;
     if (this.old) this.placed = !(await sftp.lstat(this.part).catch(orNull));
-    if (!this.moves) await removeTree(sftp, this.part);
+    // it lies in a closed folder; is the access over, it goes all the same
+    if (!this.moves && await sftp.lstat(this.part).catch(orNull)) await this.area.trash.clear(this.part, { still: () => {} });
     this.done = true;
     parts.done(this);
   }
@@ -83,8 +83,8 @@ class Job {
    * area: the Workspace (or RootArea) it belongs to; from: the folder, names: [Buffer] in it, to: the folder they go to.
    * move; taken: 'ask' | 'both' | 'replace' | 'skip'; confirm: the name typed for something of the system.
    */
-  constructor(area, { from, names, to, move = false, taken = 'ask', confirm = null }) {
-    Object.assign(this, { area, from, names, to, move, taken, confirm });
+  constructor(area, { from, names, to, move = false, taken = 'ask', confirm = null, place = { take() {}, leave() {} } }) {
+    Object.assign(this, { area, from, names, to, move, taken, confirm, place });
     this.id = crypto.randomBytes(12).toString('hex');
     this.gate = new Gate();
     this.state = 'run'; // run | ask | done
@@ -97,6 +97,7 @@ class Job {
     this.done = [];
     this.failed = [];
     this.skipped = [];
+    this.tight = 0; // copies only their owner may open (_look)
     this.kept = []; // moved to another file system, the original could not go into a bin
     this.error = null;
     this.item = null;
@@ -109,7 +110,7 @@ class Job {
 
   /** What the page hears. */
   report() {
-    return { state: this.state, now: this.now, at: this.at, of: this.names.length, files: this.files, bytes: this.bytes, all: this.all, ...(this.asks ? { asks: this.asks } : {}), done: this.done, failed: this.failed, skipped: this.skipped, kept: this.kept, ...(this.error ? { error: this.error } : {}) };
+    return { state: this.state, now: this.now, at: this.at, of: this.names.length, files: this.files, bytes: this.bytes, all: this.all, ...(this.asks ? { asks: this.asks } : {}), done: this.done, failed: this.failed, skipped: this.skipped, kept: this.kept, ...(this.tight ? { tight: this.tight } : {}), ...(this.error ? { error: this.error } : {}) };
   }
 
   /** Work on for a moment → report(). answer: { taken, all } to what it asked. */
@@ -117,6 +118,7 @@ class Job {
     if (this.state === 'done') return this.report();
     this._left();
     if (this.state === 'ask' && answer && ['both', 'replace', 'skip'].includes(answer.taken)) {
+      this.place.take(); // "busy": the question stays
       if (answer.all === true) this.taken = answer.taken;
       this.state = 'run';
       this.asks = null;
@@ -163,6 +165,7 @@ class Job {
     if (this.taken !== 'ask') return this.taken;
     this.asks = { id: paths.idOf(name), type: there.type, size: there.size, mtime: there.mtime };
     this.state = 'ask';
+    this.place.leave();
     const answer = new Promise((r) => { this.answered = r; });
     this._tell();
     const v = await answer;
@@ -178,57 +181,64 @@ class Job {
     const a = await s.lstat(from);
     if (a.type !== 'dir' && a.type !== 'file' && a.type !== 'link') throw new SftpError('not_file');
     const to = (await s.realpath(this.to)).raw;
-    if (a.type === 'dir' && paths.isInside(to, from)) throw new SftpError('into_itself');
     const list = await mounts.read(s);
+    // the same folder can have several paths (bind mounts): what it is counts, not how it is called
+    const every = list ? mounts.names(list, to) : [to];
+    const inside = (p, f) => (list ? mounts.names(list, p) : [p]).some((x) => paths.isInside(x, f));
+    if (a.type === 'dir' && inside(to, from)) throw new SftpError('into_itself');
+    const beside = every.some((x) => x.equals(paths.split(from).dir));
     if (this.move) {
       const danger = mounts.danger(list, from, area.system);
       if (danger === 'root' || (danger && !(this.names.length === 1 && this.confirm === name.toString('utf8')))) throw new SftpError('system');
       if (list && mounts.below(list, from)) throw new SftpError('mounted');
-      if (paths.split(from).dir.equals(to)) throw new SftpError('same_place');
+      if (beside) throw new SftpError('same_place');
     }
     // where to: beside itself a copy always gets another name
     let target = paths.join(to, name);
     let replace = false;
     const old = await s.lstat(target).catch(orNull);
     if (old) {
-      const v = target.equals(from) ? 'both' : await this._ask(name, old);
+      const v = beside ? 'both' : await this._ask(name, old);
       if (v === 'skip') return 'skip';
       if (v === 'both') target = await this._free(s, to, name); else if (v === 'replace') replace = true; else throw new SftpError('stopped');
       // the one that is replaced must not hold what comes
-      if (replace && paths.isInside(from, target)) throw new SftpError('into_itself');
+      if (replace && inside(from, target)) throw new SftpError('into_itself');
     }
     const [here, there] = await Promise.all([s.space(paths.split(from).dir), s.space(to)]);
     const near = this.move && !(here && there && here.id !== there.id) && mounts.same(list, from, to) !== false;
     const what = { path: area._show(from), to: area._show(target), ...(replace ? { replaced: true } : {}) };
-    try {
-      return await area._change(s, this.move ? 'move' : 'copy', what, async (d) => {
-        if (near) {
-          try { await this._item(s, { target, replace, moves: true, part: from }, async () => {}); return 'moved'; } catch (e) {
-            // it looks like one file system and is none (parts of a btrfs): a copy then
-            if (e.code !== 'failure') throw e;
-          }
+    const how = await area._change(s, this.move ? 'move' : 'copy', what, async (d) => {
+      if (near) {
+        try { await this._item(s, { target, replace, moves: true, part: from }, async () => {}); return 'moved'; } catch (e) {
+          // it looks like one file system and is none (parts of a btrfs): a copy then
+          if (e.code !== 'failure') throw e;
         }
-        let made;
-        await this._item(s, { target, replace, moves: false }, async (item) => { made = await this._make(s, item, from, a, to, there); });
-        Object.assign(d, made);
-        if (!this.move) return 'copied';
-        // all of it is there: the original goes where it can be brought back from
-        try { await area.trash.put(from, { system: this.confirm != null }); return 'moved'; } catch (e) { if (s.closed) throw e; d.kept = true; return 'kept'; }
-      });
-    } finally { area._forget(target); if (this.move) area._forget(from, true); }
+      }
+      let made;
+      await this._item(s, { target, replace, moves: false }, async (item) => { made = await this._make(s, item, from, a, to); });
+      Object.assign(d, made);
+      if (!this.move) return 'copied';
+      // all of it is there: the original goes where it can be brought back from
+      try { await area.trash.put(from, { system: this.confirm != null }); return 'moved'; } catch (e) { if (s.closed) throw e; d.kept = true; return 'kept'; }
+    });
+    // only now: does it fail, the old one still has to come back
+    area._forget(target);
+    if (this.move) area._forget(from, true);
+    return how;
   }
 
   /** make(item) builds it, then it gets its name; what goes wrong on the way leaves nothing behind. */
   async _item(s, o, make) {
     const { area } = this;
-    const item = new Item({ id: crypto.randomBytes(12).toString('hex'), sftp: s, trash: area.trash, ...o });
+    const item = new Item({ id: crypto.randomBytes(12).toString('hex'), sftp: s, area, trash: area.trash, ...o });
     this.item = item;
     try {
       if (item.moves) area.uploads.set(item.id, item);
       await make(item);
       await item.finish(() => { if (this.gate.over) throw this.gate.over; area._still(); });
     } catch (e) {
-      // can it not go now (the connection is gone), the end of the area or a day does it
+      // can it not go now (the connection is gone), the next connection or the end of the area does it (workspace.js)
+      item.orphan = true;
       if (!item.done && !area.ended && !area.closing && item.part) { await item.cancel().catch(() => {}); await area._giveBack(item, s).catch(() => {}); }
       throw e;
     } finally {
@@ -247,17 +257,19 @@ class Job {
     throw new SftpError('exists');
   }
 
-  /** The copy under its own name: as root in the closed bin, where nobody can put something else in its way. */
-  async _make(s, item, from, a, to, space) {
+  /** The copy under its own name, in a closed folder: nobody can put something else in its way (trash.js place). */
+  async _make(s, item, from, a, to) {
     const { area } = this;
-    const closed = area.trash.root ? await area.trash.workplace(to) : null;
-    if (area.trash.root && !closed) throw new SftpError('no_trash');
-    item.part = paths.join(closed || to, `.gc-${item.id}.part`);
+    const place = await area.trash.place(to);
+    if (!place.closed) throw new SftpError('no_place');
+    const space = await s.space(place.at);
+    item.part = paths.join(place.at, `.gc-${item.id}.part`);
     let over;
     item.working = new Promise((r) => { over = r; });
     item.stop = () => { this.gate.end(new SftpError(area.ended ? 'ended' : 'stopped')); };
     try {
       const all = await this._look(s, from, a);
+      const tight = all.filter((e) => e.tight).length;
       const size = all.reduce((n, e) => n + (e.size || 0), 0);
       if (space && space.free - RESERVE < size) throw new SftpError('no_space');
       this.all += size;
@@ -270,7 +282,7 @@ class Job {
       const rest = all.filter((e) => e.type !== 'dir');
       await each(rest, TOGETHER, async (e) => {
         await this.gate.pass();
-        if (e.type === 'link') await s.symlink((await s.readlink(src(e))).raw, at(e)); else await this._file(s, src(e), at(e));
+        if (e.type === 'link') await s.symlink((await s.readlink(src(e))).raw, at(e)); else await this._file(s, src(e), at(e), e);
         this.files++;
         item.used = Date.now();
       });
@@ -279,22 +291,35 @@ class Job {
         if (e.type !== 'dir') continue;
         await this.gate.pass();
         if (area.trash.root) await s.setstat(at(e), { uid: e.uid, gid: e.gid });
-        await s.setstat(at(e), { mode: plain(e.mode, 0o755) });
+        // the copy itself stays changeable for its owner: else it could not be moved to its place
+        await s.setstat(at(e), { mode: (plain(e.mode, 0o755) & (e.tight ? 0o700 : 0o777)) | (e.below ? 0 : 0o200) });
       }
-      return { size, ...(all.length > 1 ? { count: all.length } : {}) };
+      this.tight += tight;
+      return { size, ...(tight ? { tight } : {}), ...(all.length > 1 ? { count: all.length } : {}) };
+    } catch (e) {
+      // OpenSSH has no word for a full disk
+      if (e.code === 'failure' && !s.closed) { const v = await s.space(place.at).catch(() => null); if (v && v.free < 1024 * 1024) throw new SftpError('no_space'); }
+      throw e;
     } finally { item.stop = null; over(); }
   }
 
-  /** Everything that belongs to the entry → [{ below (null: itself), type, size, mode, uid, gid }], folders before what is in them. */
+  /**
+   * Everything that belongs to the entry → [{ below (null: itself), type, size, mode, uid, gid, tight }], folders before
+   * what is in them. tight: it belongs to somebody else than the folder it lies in. That is usual (then the page says it),
+   * and it is also what it looks like when somebody has put a link to a closed folder in the way: the copy of such an
+   * entry is for its owner only, else what was closed could be read in the copy.
+   */
   async _look(s, from, a) {
-    const of = (below, x) => ({ below, type: x.type, size: x.type === 'file' ? x.size : 0, mode: x.mode, uid: x.uid, gid: x.gid });
-    const out = [of(null, a)];
+    const of = (below, x, up) => ({ below, type: x.type, size: x.type === 'file' ? x.size : 0, mode: x.mode, uid: x.uid, gid: x.gid,
+      tight: x.type !== 'link' && x.uid !== up.uid && !(up.uid === 0 && !(up.mode & 0o022)) });
+    const out = [of(null, a, await s.lstat(paths.split(from).dir))];
     if (a.type !== 'dir') return out;
     for (let i = 0; i < out.length; i++) {
       const e = out[i];
       if (e.type !== 'dir') continue;
       await this.gate.pass();
-      const { entries, more } = await s.list(e.below ? Buffer.concat([from, Buffer.from('/'), e.below]) : from);
+      const p = e.below ? Buffer.concat([from, Buffer.from('/'), e.below]) : from;
+      const { entries, more } = await this._same(s, p, () => s.list(p));
       if (more || out.length + entries.length > ENTRIES_MAX) throw new SftpError('too_many');
       for (const x of entries) {
         let at = x.attrs;
@@ -302,19 +327,30 @@ class Job {
         if (!at.type) at = await s.lstat(Buffer.concat([from, Buffer.from('/'), below]));
         // a pipe or a device is no content
         if (!['dir', 'file', 'link'].includes(at.type)) throw new SftpError('not_file');
-        out.push(of(below, at));
+        out.push(of(below, at, e));
       }
     }
     return out;
   }
 
+  /** fn() on the folder `p`, which is the real one before and after: not a link somebody put in its place ("changed"). */
+  async _same(s, p, fn) {
+    const is = async () => { if (!(await s.realpath(p)).raw.equals(p)) throw new SftpError('changed'); };
+    await is();
+    const r = await fn();
+    await is();
+    return r;
+  }
+
   /** One file, through open handles only: what is swapped behind them does not matter. */
-  async _file(s, from, to) {
+  async _file(s, from, to, e) {
     const h = await s.openFile(from, 'read');
     let w = null;
     try {
       const a = await s.fstat(h);
       if (a.type !== 'file') throw new SftpError('not_file');
+      // another one than was looked at
+      if (a.uid !== e.uid) throw new SftpError('changed');
       w = await s.openFile(to, 'create', 0o600);
       let at = 0;
       let direct = s.has('copy-data');
@@ -328,12 +364,13 @@ class Job {
         this.bytes += n;
         if (this.item) this.item.used = Date.now();
       }
-      // names no size: what there is, a little
-      if (!a.size) at = await s.writeAll(w, upTo(s.contents(h), LITTLE), { offset: 0 });
+      // names no size: what there is, when it is little. Cut off it would look complete
+      if (!a.size) at = await s.writeAll(w, upTo(s.contents(h), LITTLE + 1), { offset: 0 });
+      if (!a.size && at > LITTLE) throw new SftpError('not_file');
       // cut while it was read: not a copy of anything
       if ((await s.fstat(w)).size !== at || (a.size && (await s.fstat(h)).size < a.size)) throw new SftpError('changed');
       if (this.area.trash.root) await s.fsetstat(w, { uid: a.uid, gid: a.gid });
-      await s.fsetstat(w, { mode: plain(a.mode, 0o644) });
+      await s.fsetstat(w, { mode: plain(a.mode, 0o644) & (e.tight ? 0o700 : 0o777) });
     } finally {
       await s.closeHandle(h).catch(() => {});
       if (w != null) await s.closeHandle(w).catch(() => {});
