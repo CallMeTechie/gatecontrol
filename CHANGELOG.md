@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.383.0] — 2026-12-31
+
+### Features
+- Textdateien in SSH-Sitzungen ansehen und bearbeiten, „Neue Datei“ (#728)
+
+---
+
 ## [1.382.3] — 2026-12-31
 
 ### Fixes

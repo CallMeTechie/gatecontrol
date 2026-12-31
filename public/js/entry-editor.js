@@ -957,7 +957,8 @@
             byId('edit-ra-method').value = f2method;
             setToggleGroup('edit-ra-2fa-method-group', 'edit-ra-method', f2method);
           } else {
-            setToggleGroup('edit-ra-method-group', 'edit-ra-method', auth.auth_type || 'email_password');
+            // 'password': made by CON10ER, still without e-mail and password — to be set up here as this kind
+            setToggleGroup('edit-ra-method-group', 'edit-ra-method', !auth.auth_type || auth.auth_type === 'password' ? 'email_password' : auth.auth_type);
             var sfEmail = byId('edit-ra-email');
             if (sfEmail) sfEmail.value = email;
           }
@@ -1692,6 +1693,7 @@
       blockAction.value = route.external_block_action || 'inherit';
       setVal('edit-route-block-body', route.external_block_body || '');
       setVal('edit-route-block-redirect', route.external_block_redirect_url || '');
+      if (byId('edit-route-block-unused')) byId('edit-route-block-unused').hidden = !route.external_block_redirect_unused;
       syncBlockVisibility('edit');
     }
 
