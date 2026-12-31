@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.382.1] — 2026-12-31
+
+### Fixes
+- Beim Ändern in gemeinsamen Ordnern nie eine fremde Datei treffen (#743)
+
+---
+
 ## [1.382.0] — 2026-12-31
 
 ### Features
