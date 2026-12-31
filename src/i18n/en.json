@@ -2504,7 +2504,7 @@
   "remote.files.err_system": "This belongs to the system and cannot be changed this way.",
   "remote.files.err_in_trash": "The bin itself cannot be deleted.",
   "remote.files.err_mounted": "A drive or another folder is mounted here. GateControl does not delete this, so that nothing on it is lost. Unmount it on the device first.",
-  "remote.files.err_moved": "The original folder is now a link to another folder. The entry stays in the bin.",
+  "remote.files.err_moved": "The folder has been exchanged for another one meanwhile. Open it again. What is missing lies in the bin.",
   "remote.files.err_idle": "Nothing happened here for 30 minutes, so the connection was closed.",
   "remote.files.err_no_trash": "There is no bin here, so the old file cannot be replaced. Upload the new one under another name.",
   "remote.files.err_no_space": "There is not enough space on the device.",
