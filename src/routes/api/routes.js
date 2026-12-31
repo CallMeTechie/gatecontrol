@@ -9,8 +9,7 @@ const stripFields = require('../../utils/stripFields');
 const asyncHandler = require('../../utils/asyncHandler');
 const { validateDomain, validatePort, validateDescription, validateIp, validateCssColor, validateCssBg } = require('../../utils/validate');
 const { uploadLimiter } = require('../../middleware/rateLimit');
-const config = require('../../../config/default');
-const { settledWithin } = require('../../services/routesSync');
+const { deletedInTime } = require('../../services/routesSync');
 const { requireLimit, requireFeatureField, requireFeature } = require('../../middleware/license');
 const { getDb } = require('../../db/connection');
 const { checkDomainPolicy } = require('../../services/routeDomainPolicy');
@@ -118,6 +117,8 @@ const lockAlways = (field) => lockManaged(() => field);
 const httpRouteCountFn = () => getDb().prepare("SELECT COUNT(*) as count FROM routes WHERE route_type = 'http' OR route_type IS NULL").get().count;
 const l4RouteCountFn = () => getDb().prepare("SELECT COUNT(*) as count FROM routes WHERE route_type = 'l4'").get().count;
 
+/** A route as people know it, asked before it is deleted. */
+const nameOf = (id) => { const r = getDb().prepare('SELECT domain, l4_listen_port FROM routes WHERE id = ?').get(id); return r ? r.domain || `Port ${r.l4_listen_port}` : `#${id}`; };
 const stripRoute = (r) => stripFields(r, ['basic_auth_password_hash', 'tls']);
 
 // Persons (user_ids) and groups (group_ids) of a route — docs/groups.md
@@ -321,12 +322,12 @@ router.post('/batch', async (req, res) => {
       return ownership.lockedResponse(req, res, action === 'delete' ? 'route' : 'enabled');
     }
 
+    const names = action === 'delete' ? ids.map(nameOf) : [];
     const job = routes.batch(action, ids);
     // delete: the answer budget of DELETE /:id (below) — after it 202
     // { pending }, the sync completes in the background, a failure restores
     // the rows and says so on the routes event (`sync: 'failed'`, per route).
-    if (action === 'delete' && !(await settledWithin(job, config.caddy.answerBudgetMs))) {
-      job.catch((err) => logger.error({ routeIds: ids, error: err.message }, 'Batch route delete: Caddy sync failed after the answer — routes restored'));
+    if (action === 'delete' && !(await deletedInTime(job, names, 'Batch route delete'))) {
       return res.status(202).json({ ok: true, pending: true, affected: ids.length });
     }
     const affected = await job;
@@ -922,10 +923,9 @@ router.put('/:id',
 // announced on the routes event (`sync: 'failed'`).
 router.delete('/:id', lockAlways('route'), async (req, res) => {
   try {
+    const name = nameOf(req.params.id);
     const job = routes.remove(req.params.id);
-    const done = await settledWithin(job, config.caddy.answerBudgetMs);
-    if (!done) {
-      job.catch((err) => logger.error({ routeId: req.params.id, error: err.message }, 'Route delete: Caddy sync failed after the answer — route restored'));
+    if (!(await deletedInTime(job, [name]))) {
       return res.status(202).json({ ok: true, pending: true });
     }
     res.json({ ok: true });
