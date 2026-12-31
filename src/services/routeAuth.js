@@ -17,6 +17,7 @@ const logger = require('../utils/logger');
 // ---------------------------------------------------------------------------
 
 let cleanupInterval = null;
+const SESSION_MS = 86400000; // how long somebody stays signed in unless it says otherwise
 
 /**
  * Delete expired sessions, stale 2FA pending sessions (>5 min), and used/expired OTPs
@@ -128,7 +129,32 @@ function toFlag(v) {
 }
 
 /**
- * Create or update auth config for a route.
+ * Who has to sign in again after this change: 'all' when they came in another way than what holds now (address, kind, second
+ * factor, a new password or app key, a shorter stay), 'apps' when only the automatic sign-in of the apps was switched off,
+ * null when nothing of it changed. was: the stored row, undefined for none.
+ */
+function endedBy(was, data) {
+  if (!was) return 'all';
+  const has = (k) => data[k] !== undefined;
+  const text = (v) => String(v == null ? '' : v).trim().toLowerCase();
+  const second = (on, method) => (on ? method || '' : 'none');
+  if (has('auth_type') && data.auth_type !== was.auth_type) return 'all';
+  if (has('email') && text(data.email) !== text(was.email)) return 'all';
+  if (data.password) return 'all';
+  if (second(has('two_factor_enabled') ? data.two_factor_enabled : was.two_factor_enabled, has('two_factor_method') ? data.two_factor_method : was.two_factor_method) !== second(was.two_factor_enabled, was.two_factor_method)) return 'all';
+  if (has('session_max_age') && (Number(data.session_max_age) || SESSION_MS) < (Number(was.session_max_age) || SESSION_MS)) return 'all';
+  if (data.totp_secret) { let same = false; try { same = decrypt(was.totp_secret_encrypted) === data.totp_secret; } catch { same = false; } if (!same) return 'all'; }
+  return has('app_login') && was.app_login === 1 && !toFlag(data.app_login) ? 'apps' : null;
+}
+/** Guests stay: they came in with a link of their own, which ends by itself or with shareLinks.js. */
+function endSessions(routeId, who) {
+  const db = getDb();
+  if (who === 'all') db.prepare('DELETE FROM route_auth_otp WHERE route_id = ?').run(routeId);
+  return db.prepare(`DELETE FROM route_auth_sessions WHERE route_id = ? AND share_link_id IS NULL${who === 'apps' ? " AND email LIKE 'app:%'" : ''}`).run(routeId).changes;
+}
+
+/**
+ * Create or update auth config for a route. Whoever is signed in under the old one has to do it again (endedBy).
  * Disables basic_auth on the route (mutual exclusivity).
  * Hashes password with argon2, encrypts TOTP secret.
  */
@@ -159,51 +185,55 @@ async function createOrUpdateAuth(routeId, data, ipAddress) {
     totpSecretEncrypted = encrypt(totp_secret);
   }
 
-  const existing = db.prepare('SELECT id FROM route_auth WHERE route_id = ?').get(routeId);
+  const existing = db.prepare('SELECT * FROM route_auth WHERE route_id = ?').get(routeId);
+  const who = endedBy(existing, data);
+  let ended = 0;
+  db.transaction(() => {
+    if (existing) {
+      // Build dynamic UPDATE
+      const fields = [];
+      const values = [];
 
-  if (existing) {
-    // Build dynamic UPDATE
-    const fields = [];
-    const values = [];
+      if (auth_type !== undefined) { fields.push('auth_type = ?'); values.push(auth_type); }
+      if (two_factor_enabled !== undefined) { fields.push('two_factor_enabled = ?'); values.push(two_factor_enabled ? 1 : 0); }
+      if (two_factor_method !== undefined) { fields.push('two_factor_method = ?'); values.push(two_factor_method); }
+      if (email !== undefined) { fields.push('email = ?'); values.push(email); }
+      if (passwordHash !== undefined) { fields.push('password_hash = ?'); values.push(passwordHash); }
+      if (totpSecretEncrypted !== undefined) { fields.push('totp_secret_encrypted = ?'); values.push(totpSecretEncrypted); }
+      if (session_max_age !== undefined) { fields.push('session_max_age = ?'); values.push(session_max_age); }
+      if (app_login !== undefined) { fields.push('app_login = ?'); values.push(toFlag(app_login)); }
 
-    if (auth_type !== undefined) { fields.push('auth_type = ?'); values.push(auth_type); }
-    if (two_factor_enabled !== undefined) { fields.push('two_factor_enabled = ?'); values.push(two_factor_enabled ? 1 : 0); }
-    if (two_factor_method !== undefined) { fields.push('two_factor_method = ?'); values.push(two_factor_method); }
-    if (email !== undefined) { fields.push('email = ?'); values.push(email); }
-    if (passwordHash !== undefined) { fields.push('password_hash = ?'); values.push(passwordHash); }
-    if (totpSecretEncrypted !== undefined) { fields.push('totp_secret_encrypted = ?'); values.push(totpSecretEncrypted); }
-    if (session_max_age !== undefined) { fields.push('session_max_age = ?'); values.push(session_max_age); }
-    if (app_login !== undefined) { fields.push('app_login = ?'); values.push(toFlag(app_login)); }
-
-    if (fields.length > 0) {
-      fields.push("updated_at = datetime('now')");
-      values.push(routeId);
-      db.prepare(`UPDATE route_auth SET ${fields.join(', ')} WHERE route_id = ?`).run(...values);
+      if (fields.length > 0) {
+        fields.push("updated_at = datetime('now')");
+        values.push(routeId);
+        db.prepare(`UPDATE route_auth SET ${fields.join(', ')} WHERE route_id = ?`).run(...values);
+      }
+    } else {
+      db.prepare(`
+        INSERT INTO route_auth (route_id, auth_type, two_factor_enabled, two_factor_method, email, password_hash, totp_secret_encrypted, session_max_age, app_login)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        routeId,
+        auth_type || 'password',
+        two_factor_enabled ? 1 : 0,
+        two_factor_method || null,
+        email || null,
+        passwordHash || null,
+        totpSecretEncrypted || null,
+        session_max_age !== undefined ? session_max_age : SESSION_MS,
+        toFlag(app_login)
+      );
     }
-  } else {
-    db.prepare(`
-      INSERT INTO route_auth (route_id, auth_type, two_factor_enabled, two_factor_method, email, password_hash, totp_secret_encrypted, session_max_age, app_login)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      routeId,
-      auth_type || 'password',
-      two_factor_enabled ? 1 : 0,
-      two_factor_method || null,
-      email || null,
-      passwordHash || null,
-      totpSecretEncrypted || null,
-      session_max_age !== undefined ? session_max_age : 86400000,
-      toFlag(app_login)
-    );
-  }
 
-  // Disable basic_auth on the route (mutual exclusivity)
-  db.prepare(`
-    UPDATE routes SET basic_auth_enabled = 0, updated_at = datetime('now') WHERE id = ?
-  `).run(routeId);
+    // Disable basic_auth on the route (mutual exclusivity)
+    db.prepare(`
+      UPDATE routes SET basic_auth_enabled = 0, updated_at = datetime('now') WHERE id = ?
+    `).run(routeId);
+    if (who) ended = endSessions(routeId, who);
+  })();
 
   activity.log('route_auth_updated', `Route auth configured for route ${routeId}`, {
-    details: { routeId, auth_type, two_factor_enabled, two_factor_method, app_login: app_login === undefined ? undefined : !!toFlag(app_login) },
+    details: { routeId, auth_type, two_factor_enabled, two_factor_method, app_login: app_login === undefined ? undefined : !!toFlag(app_login), ...(ended ? { sessions_ended: ended } : {}) },
     source: 'admin',
     ipAddress,
     severity: 'success',
