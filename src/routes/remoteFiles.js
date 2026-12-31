@@ -2,7 +2,7 @@
 
 /**
  * The file area of an SSH session, behind the page (public/js/remote-files.js, docs/feature-ssh-files.md), mounted
- * by routes/remoteSession.js below the address of the ticket.
+ * by routes/remoteSession.js below the address of the ticket, and for the apps by routes/api/client/remoteFiles.js.
  *
  *   POST  <base>/do                 { op, … } → the operations below, JSON in and out
  *                                   as: 'root' → „Als Administrator“; the same as ?as=root below
@@ -100,7 +100,7 @@ function secret(req, res, next) {
  * → { act: [middleware …], part: [middleware …], download }
  * workspaceOf(req) → Workspace | null (no such ticket for this person and login, or not any more: "ended")
  * personOf(req) → the id of the signed-in person; an area of somebody else is none ("ended")
- * csrf             the middleware that checks where a changing request comes from (middleware/csrf.js)
+ * csrf             the middleware that checks where a changing request comes from (middleware/csrf.js; an app: its token)
  */
 function handlers({ workspaceOf, personOf, csrf } = {}) {
   if (typeof workspaceOf !== 'function' || typeof personOf !== 'function' || typeof csrf !== 'function') throw new TypeError('remote files: workspaceOf, personOf and csrf are needed');

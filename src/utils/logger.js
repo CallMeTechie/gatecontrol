@@ -7,7 +7,9 @@ const serverLogFile = require('./serverLogFile');
 // Header values that carry a secret never reach a log line, wherever an
 // object with headers is logged (AI provider keys: authorization,
 // x-api-key, x-goog-api-key — docs/plugins.md "AI requests").
-const SECRET_HEADERS = ['authorization', 'proxy-authorization', 'x-api-key', 'x-goog-api-key', 'cookie', 'set-cookie'];
+const SECRET_HEADERS = ['authorization', 'proxy-authorization', 'x-api-key', 'x-goog-api-key', 'cookie', 'set-cookie',
+  // a ticket of the file area in the apps (routes/api/client/remoteFiles.js)
+  'x-gc-remote-ref'];
 const REDACT_PATHS = [];
 for (const h of SECRET_HEADERS) {
   const k = /^[a-z]+$/.test(h) ? `.${h}` : `["${h}"]`;

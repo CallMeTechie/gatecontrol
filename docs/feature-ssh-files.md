@@ -26,6 +26,7 @@ Teilen. **Stand: Server und Seite fertig. Erreichbar erst, wenn das Plugin „Fe
 | `src/services/remote/files/cwd.js` | Ordner, in dem die Person gerade arbeitet (tmux) | da |
 | `src/services/remote/files/workspace.js` | ein offener Dateibereich: Verbindung, Vorgänge, Protokoll, `close(grund)` | da |
 | `src/routes/remoteFiles.js` | Anfragen der Seite, unter `/remote/session/<ref>/files/` | da |
+| `src/routes/api/client/remoteFiles.js` | dieselben Anfragen aus den Apps, unter `/api/v1/client/remote/files/` | da |
 | `public/js/remote-files*.js`, `remote-files.njk`, `partials/remote-files-texts.njk` | die Seite, allein und neben dem Terminal | da |
 | `src/services/remote/files/areas.js`, `sessions.js` | Dateibereich hinter einem Ticket, Grenzen, Protokoll | da |
 | Recht, Hauptschalter, Knöpfe | Plugin „Fernzugriff“ | folgt |
@@ -277,6 +278,27 @@ Das Plugin entscheidet vor jedem Ticket über Hauptschalter und Rechte. Der Kern
   `as: root`. Nur im Protokoll (`logOnly`): keine Webhooks, Mails oder Mitteilungen. Der KI-Assistent liest diese Einträge nicht, das
   Plugin auch nicht. Sie werden wie alle Einträge nach der eingestellten Zeit gelöscht.
 - Adressen enthalten keine Pfade. Ein Download bekommt vorher eine Nummer, die einmal und eine Minute gilt.
+
+## In den Apps (`routes/api/client/remoteFiles.js`, gc.remote Version 16)
+
+`POST /api/v1/client/remote/files/do`, `PUT …/upload/<id>?at=`, `GET …/download/<nummer>`: dieselben Aktionen, Antworten und Fehlercodes wie
+auf der Seite, denn dahinter stehen dieselben `handlers()`. Alle Regeln dieses Dokuments gelten unverändert.
+
+- **Der `ref` steht im Kopffeld `X-GC-Remote-Ref`,** nie in einer Adresse. Das Server-Log ersetzt ihn, wo Kopffelder protokolliert werden.
+- **Das Ticket gehört von Anfang an einer App.** Das Plugin nennt sie beim Anlegen (`device`). Kein Browser und kein anderes Gerät kann es öffnen,
+  auch nicht vor der ersten Anfrage. Umgekehrt rührt dieser Weg kein Ticket an, das für einen Browser gemacht wurde: Es bleibt für seine Seite
+  benutzbar. Beides heißt `ended`, wie alles Unbekannte.
+- **Nur mit App-Token** (`requireClientToken`: Scope, Bindung an den Rechner), nie auf einem Haushaltsgerät. Eine Browser-Anmeldung ist hier keine
+  (`token_required`), auch wenn ein Token dabei ist. Deshalb braucht es keinen CSRF-Schutz: Was ein Browser von selbst mitschickt, öffnet nichts.
+- **Ende sofort,** mit laufenden Übertragungen und auch bei noch nicht geöffneten Tickets: Zugang der App widerrufen, ihr Gerät im VPN
+  ausgeschaltet oder gelöscht, Konto gesperrt, dazu alles, was ein Ticket sonst beendet. Vor jeder Anfrage wird nachgesehen, ob das Gerät noch an
+  ist und nicht abgelaufen. Läuft es ab, während eine Übertragung läuft, endet sie nach höchstens 30 Sekunden (`revoke.check`). Abmelden im
+  Browser beendet nichts in der App.
+- **Neben einem Terminal** gilt ein `ref` für beides (`term-token` und Dateien).
+- **Eigene Grenze:** 6000 Anfragen je Minute und App-Zugang (`remoteFilesAppLimiter`), neben der allgemeinen der Apps. Die Grenzen für offene Bereiche
+  und Übertragungen gelten je Person, Browser und Apps zusammen.
+- **Protokoll** wie sonst, mit `via: app`.
+- **Gateways nicht:** Ihre Tickets gehören dem Kern und gehen nie an eine App (`claimApp`).
 
 ## Als Administrator (`workspace.js RootArea`)
 
@@ -560,7 +582,7 @@ Nur der Weg des Kerns, nie ein Ticket des Plugins. Es gelten dieselben Regeln wi
 - **Host-Schlüssel:** nur der gemeldete. Ein noch nicht bestätigter lässt sich hier nicht bestätigen.
 - **Meldung** an die Administratoren (`gateway_ssh_started`), sobald mit einem Ticket das erste aufgeht, Terminal oder Dateien. Das andere der
   beiden steht dann nur im Protokoll (`gateway_ssh_files_started`, `gateway_ssh_terminal_started`). Es zählt, was wirklich gestartet ist.
-- Nur im Browser, nicht in den Apps.
+- Nur im Browser, nicht in den Apps (auch nicht mit Version 16).
 - Die Seite zeigt den Hinweis „Das ist dein Gateway …“. Dateien, die der Host-Updater des Pi ersetzt, sind markiert. Die Liste steht in
   `hostFiles.js` und muss zu `ALLOWED` in `gatecontrol-host-update` (Gateway-Repo) passen. Die Ordner von GateControl und `.ssh` samt
   Inhalt fragen beim Löschen und Umbenennen nach dem Namen. `.ssh` liegt in dem Home, das das Gerät nennt.
@@ -576,10 +598,10 @@ Keine Zeile gibt es nur, wenn vor der ersten Änderung abgelehnt wurde (Name ver
 
 1. **Bindung:** `workspaceOf(req)` gibt nur einen Bereich zurück, der zu dieser Person **und** dieser Anmeldung gehört. Zusätzlich
    vergleicht `handlers()` `personOf(req)` mit `Workspace.person`.
-2. **Herkunft:** Ändernde Anfragen gehen durch die CSRF-Prüfung. Ohne sie startet `handlers()` nicht.
+2. **Herkunft:** Ändernde Anfragen gehen durch die CSRF-Prüfung, in den Apps durch die Prüfung des App-Tokens. Ohne sie startet `handlers()` nicht.
 3. **Recht bei jeder Verbindung:** `connect()` prüft den Zugang vor und nach jedem Verbinden neu, auch nach einem Abriss.
 4. **Ende:** Abmelden, gesperrtes Konto, entzogenes Recht rufen sofort `close(grund)`.
-5. **Begrenzung:** eine Grenze für Anfragen je Adresse (`remoteFilesLimiter`) und eine für offene Bereiche.
+5. **Begrenzung:** eine Grenze für Anfragen je Adresse oder App-Zugang (`remoteFilesLimiter`, `remoteFilesAppLimiter`) und eine für offene Bereiche.
 
 Beenden (`gc.remote.end`, Entzug) trifft auch ein Ticket, das gerade erst entsteht: `create()` antwortet dann `not_allowed`, ein Terminal verliert
 bei `files: true` nur seine Dateien. Endet der Bereich beim Verbinden, wartet die Antwort auf nichts mehr. Ein Upload, bei dem
@@ -601,7 +623,7 @@ nimmt beide echten sudo mit eigenen Testkonten (`GC_TEST_SUDO=classic,rs`, nur a
 
 `tests/remote_files_admin.test.js` und `tests/e2e/scenarios/54-ssh-files-admin.js` nehmen das gespielte sudo
 (`tests/helpers/fakeSudo.js`). `tests/remote_files_ticket.test.js` prüft
-Ticket, Entzug, Grenzen und Protokoll mit der ganzen App. Dass Dateien wirklich den Besitzer wechseln, prüft der CI-Schritt, der als root läuft.
+Ticket, Entzug, Grenzen und Protokoll mit der ganzen App, `tests/remote_files_apps.test.js` dasselbe für die Apps. Dass Dateien wirklich den Besitzer wechseln, prüft der CI-Schritt, der als root läuft.
 
 `tests/remote_files_ops.test.js` und `remote_files_page.test.js` arbeiten in einem Temp-Ordner,
 `tests/e2e/scenarios/49-ssh-files.js` bedient die Seite im Browser. **Kein Test schickt eine Lösch- oder
