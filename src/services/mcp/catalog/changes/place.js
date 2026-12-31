@@ -13,7 +13,7 @@ const { canonical } = require('../../store');
 const MEASURED = Object.freeze({
   '*': ['created_at', 'updated_at'],
   routes: ['monitoring_status', 'monitoring_last_check', 'monitoring_last_change', 'monitoring_response_time', 'circuit_breaker_status', 'bot_blocker_count', 'waf_mode_changed_at'],
-  route_auth_share_links: ['redeemed_count', 'last_redeemed_at'],
+  route_auth_share_links: ['redeemed_count', 'last_redeemed_at', 'last_redeemed_ip'],
 });
 /** Hang on a route, but say what happened, not who gets where. */
 const EVENTS = Object.freeze(['route_auth_sessions', 'route_auth_otp', 'route_auth_totp_used', 'route_app_tickets', 'route_guard_acks', 'waf_events', 'remote_listeners', 'smarthome_gateways']);

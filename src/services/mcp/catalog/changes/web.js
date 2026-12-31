@@ -30,14 +30,17 @@ function routeState(id) {
   const several = http && r.target_kind !== 'gateway' ? targetsOf(parse(r.backends)) : [];
   const targets = several.length ? several : [{ device: single.device || null, at: single.at }];
   const mirrors = http && flag(r.mirror_enabled) ? targetsOf(parse(r.mirror_targets).slice(0, 5)) : [];
+  // a group of gateways: any of them may answer, and the same address in the home network exists in every second home
+  const pool = r.target_kind === 'gateway' && r.target_pool_id ? getDb().prepare('SELECT * FROM gateway_pools WHERE id = ?').get(r.target_pool_id) || null : null;
+  const members = pool ? place.rows('gateway_pool_members', 'pool_id', pool.id) : [];
   const list = flag(r.acl_enabled) ? aclRanges(r) : null;
   const allowed = list && list.configured ? [...list.ranges].sort() : null;
   const aliases = http && r.domain ? require('../../../assistant/plans/actions/loginGate').row(id).names.slice(1) : [];
-  const devices = [...new Set([r.peer_id, r.target_peer_id, ...parse(r.backends).map((t) => t && t.peer_id), ...parse(r.mirror_targets).map((t) => t && t.peer_id)].filter((x) => Number.isSafeInteger(x)))].sort((a, b) => a - b);
+  const devices = [...new Set([r.peer_id, r.target_peer_id, r.original_peer_id, ...members.map((m) => m.peer_id), ...parse(r.backends).map((t) => t && t.peer_id), ...parse(r.mirror_targets).map((t) => t && t.peer_id)].filter((x) => Number.isSafeInteger(x)))].sort((a, b) => a - b);
   return {
     domain: r.domain || null, port: http ? null : r.l4_listen_port, enabled: flag(r.enabled), managed: r.managed_by || null,
-    access: guard.accessOf(r), external: flag(r.external_enabled), login: (guard.authOf(r, login) || { kind: null }).kind, targets, mirrors, devices: allowed ? allowed.length : null, names: aliases,
-    sum: place.sum({ route: place.strip('routes', r), rest: Object.fromEntries(place.ofRoutes().map((t) => [t, place.rows(t, 'route_id', id)])), rules: place.rows('access_rules', 'target_id', id).filter((x) => x.target_type === 'route'), devices: devices.map(deviceRow), allowed, names: aliases }),
+    access: guard.accessOf(r), external: flag(r.external_enabled), login: (guard.authOf(r, login) || { kind: null }).kind, targets, group: pool ? { name: pool.name, gateways: members.map((m) => m.peer_id).sort((a, b) => a - b) } : null, mirrors, devices: allowed ? allowed.length : null, names: aliases,
+    sum: place.sum({ route: place.strip('routes', r), rest: Object.fromEntries(place.ofRoutes().map((t) => [t, place.rows(t, 'route_id', id)])), rules: place.rows('access_rules', 'target_id', id).filter((x) => x.target_type === 'route'), devices: devices.map(deviceRow), pool: place.strip('gateway_pools', pool), members, allowed, names: aliases }),
   };
 }
 /** Can somebody without the VPN reach it? A list of devices does not count: whether it holds is not judged here. */
@@ -48,7 +51,7 @@ const to = (t) => (t.device ? { device: names.deviceOf(t.device), rest: t.at } :
 /** Every name it answers to, every place it leads to, and who gets a copy. */
 function linesOf(s) {
   return [['address', s.domain ? written(s.domain) : `Port ${s.port}`], ...s.names.map((n) => ['also_address', written(n)]),
-    ['leads_to', to(s.targets[0])], ...s.targets.slice(1).map((t) => ['also_leads_to', to(t)]), ...s.mirrors.map((t) => ['mirrored', to(t), 'warn'])];
+    ['leads_to', to(s.targets[0])], ...(s.group ? [['via_group', s.group.name], ...s.group.gateways.map((g) => ['via_gateway', { device: names.deviceOf(g) }])] : []), ...s.targets.slice(1).map((t) => ['also_leads_to', to(t)]), ...s.mirrors.map((t) => ['mirrored', to(t), 'warn'])];
 }
 /** Who gets in, once it is on. */
 const whoOf = (s) => [['who', { word: `who_${s.access}` }], ...(s.devices === null ? [] : [['devices', { word: s.devices === 1 ? 'devices_1' : 'devices_n', n: s.devices }]])];

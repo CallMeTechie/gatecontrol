@@ -56,14 +56,16 @@ function ended(r) {
   if (!type) return;
   log(type, text, { requestId: r.id, accessId: r.access_id, userId: r.owner_user_id, state: r.state, code: r.code }, { source: 'claude', severity });
   // however often something goes wrong: one notice of a kind in a while, the log has them all
-  if (r.state !== 'done' && !told(type, r.access_id)) tell(type, r);
+  // only what ran without a question: the person waits for what they confirmed, and what nobody is sure about is always said
+  const quiet = r.via === 'rule' && r.state !== 'needs_attention';
+  if (r.state !== 'done' && !(quiet && told(type, r.access_id))) tell(type, r);
 }
 
 const QUIET_MS = 10 * 60000;
-/** Did the person hear of something like it from this access a moment ago? */
+/** Did the person hear a moment ago that something this access did alone went wrong? */
 function told(type, accessId, now = Date.now()) {
   try {
-    return getDb().prepare("SELECT 1 FROM notifications n JOIN mcp_requests r ON n.collapse_key = 'mcp-request:' || r.id WHERE r.access_id = ? AND n.source = 'system' AND n.event_type = ? AND n.created_at > ? LIMIT 1").get(accessId, type, new Date(now - QUIET_MS).toISOString()) !== undefined;
+    return getDb().prepare("SELECT 1 FROM notifications n JOIN mcp_requests r ON n.collapse_key = 'mcp-request:' || r.id WHERE r.access_id = ? AND r.via = 'rule' AND n.source = 'system' AND n.event_type = ? AND n.created_at > ? LIMIT 1").get(accessId, type, new Date(now - QUIET_MS).toISOString()) !== undefined;
   } catch { return false; }
 }
 
