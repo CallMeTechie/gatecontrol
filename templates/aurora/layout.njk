@@ -61,6 +61,8 @@
       waf: {{ ('true' if license.features.waf else 'false') | safe }},
     },
     t: {
+      'web_server.pending': {{ t('web_server.pending') | json }},
+      'web_server.other_instance': {{ t('web_server.other_instance') | json }},
       'peers.no_peers': {{ t('peers.no_peers') | json }},
       'peers.online': {{ t('peers.online') | json }},
       'peers.offline': {{ t('peers.offline') | json }},

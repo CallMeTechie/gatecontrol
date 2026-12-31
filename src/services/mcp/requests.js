@@ -344,7 +344,7 @@ async function carry(r, s, now, access) {
     }
     const untouched = await stillBefore(s, access);
     // stored as wanted, only the web server does not have it yet: it can be taken back all the same
-    if (e instanceof McpError && e.code === 'not_served' && !untouched && now.undo && !now.secret && await wanted(s, now, access)) await keepUndo(id, s.n, now, access);
+    if (e instanceof McpError && ['not_served', 'other_web_server'].includes(e.code) && !untouched && now.undo && !now.secret && await wanted(s, now, access)) await keepUndo(id, s.n, now, access);
     store.moveStep(id, s.n, 'running', untouched ? 'failed' : 'attention', e instanceof McpError ? e.code : 'failed');
     end(id, untouched ? 'failed' : 'needs_attention', 'failed');
     return false;

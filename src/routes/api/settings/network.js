@@ -181,7 +181,7 @@ router.get('/route-block-default', (req, res) => {
 /**
  * PUT /api/settings/route-block-default — Update global external-block defaults
  */
-router.put('/route-block-default', (req, res) => {
+router.put('/route-block-default', async (req, res) => {
   try {
     const { action, body } = req.body;
     let { redirect_url } = req.body;
@@ -212,7 +212,7 @@ router.put('/route-block-default', (req, res) => {
     apply('route_external_block_redirect_url', redirect_url);
 
     if (changed) {
-      caddySync.requestCaddySync().catch(err => logger.warn({ err: err.message }, 'Caddy sync after route-block-default change failed'));
+      await caddySync.syncUntilDone('blocked addresses');
       activity.log('route_block_default_updated', 'Route external-block default updated', {
         source: 'admin', ipAddress: req.ip, severity: 'info',
       });

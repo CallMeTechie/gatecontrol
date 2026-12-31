@@ -7,5 +7,7 @@ const { McpError } = require('../../errors');
  * step is no „done“ (not_served): the old state may still hold. caddySync.js goes on trying by itself.
  */
 module.exports = async function served() {
-  if (!await require('../../../caddySync').syncUntilDone('claude')) throw new McpError('not_served');
+  if (await require('../../../caddySync').syncUntilDone('claude')) return;
+  // the web server of another GateControl: nobody tries on there, and the person has to hear that it never gets there from here
+  throw new McpError(require('../../../caddyConfig').isForeign() ? 'other_web_server' : 'not_served');
 };

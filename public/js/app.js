@@ -34,8 +34,31 @@ function handleCsrfRotation(data) {
   if (data && data.csrfToken) {
     window.GC.csrfToken = data.csrfToken;
   }
+  if (data && data.web_server && !data.warning) webServerNotice(data.web_server);
   return data;
 }
+
+// Stored, but the web server does not have it yet (services/caddySync.js). Shown on top of what the page itself says, and
+// once more when the page loads anew in the meantime. A web server of another instance is said once per tab: it stays so.
+const WEB_SERVER_KEY = 'gc-web-server';
+function webServerNotice(state) {
+  try {
+    if (state === 'other_instance' && sessionStorage.getItem(`${WEB_SERVER_KEY}-other`)) return;
+    if (state === 'other_instance') sessionStorage.setItem(`${WEB_SERVER_KEY}-other`, '1');
+    sessionStorage.setItem(WEB_SERVER_KEY, state);
+  } catch { /* without storage it is said now and that is all */ }
+  setTimeout(() => {
+    const text = window.GC.t && window.GC.t[`web_server.${state}`];
+    if (!text) return;
+    window.showToast(text, state === 'pending' ? 'warning' : 'info');
+    setTimeout(() => { try { sessionStorage.removeItem(WEB_SERVER_KEY); } catch { /* nothing was kept */ } }, 2500);
+  }, 80);
+}
+window.addEventListener('DOMContentLoaded', () => {
+  let state = null;
+  try { state = sessionStorage.getItem(WEB_SERVER_KEY); sessionStorage.removeItem(WEB_SERVER_KEY); } catch { state = null; }
+  if (state) { try { sessionStorage.removeItem(`${WEB_SERVER_KEY}-other`); } catch { /* said again */ } webServerNotice(state); }
+});
 
 function apiUrl(url) {
   // Rewrite /api/ to /api/v1/ for all API calls

@@ -1622,7 +1622,8 @@ function syncToCaddy() {
   const queuedAt = Date.now();
   const run = () => _syncToCaddyInner({ queuedAt });
   _syncChain = _syncChain.then(run, run);
-  return _syncChain;
+  // false, no error: stored, but not there (services/caddySync.js)
+  return _syncChain.then((r) => { require('./caddySync').noted(r); return r; });
 }
 
 // A sync above this many ms is logged as a warning with its phases.
