@@ -1,5 +1,15 @@
 # Changelog
 
+## [Unreleased]
+
+### Features
+- Claude Code kümmert sich um Geräte und Gateways im Alltag: Namen, Tags, Standorte, Prüfen, Ein- und Ausschalten mit Bestätigung
+
+### Changed
+- Geräte mit dem Namen `wpad` oder `isatap` sind im VPN nicht mehr unter diesem Namen erreichbar, denn Browser und Windows suchen diese Namen von selbst. Gib einem solchen Gerät einen anderen Namen
+
+---
+
 ## [1.379.1] — 2026-12-31
 
 ### Fixes
