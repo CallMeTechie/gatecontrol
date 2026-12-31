@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.379.0] — 2026-12-31
+
+### Features
+- Claude Code legt Webadressen für den eigenen Rechner an, im VPN allein, ins Internet mit Bestätigung (#730)
+
+---
+
 ## [1.378.0] — 2026-12-31
 
 ### Features
