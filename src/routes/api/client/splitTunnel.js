@@ -12,6 +12,7 @@ const router = Router();
 router.get('/split-tunnel', (req, res) => {
   try {
     const preset = clientPolicy.resolveSplitTunnelPreset(req.tokenAuth ? req.tokenId : null);
+    if (req.tokenAuth) require('../../../services/netTrial').fetched(req.tokenPeerId, 'split');
     if (preset.mode === 'off') {
       return res.json({ ok: true, mode: 'off', networks: [], locked: false, source: 'none' });
     }

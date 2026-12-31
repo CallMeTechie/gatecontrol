@@ -1004,6 +1004,7 @@ async function restoreBackup(backup) {
   if (errors.length > 0) {
     throw new Error('Backup validation failed:\n  - ' + errors.join('\n  - '));
   }
+  require('./netTrial').mayRestore();
 
   const db = getDb();
   const {
@@ -1069,7 +1070,8 @@ async function restoreBackup(backup) {
     const settlePlans = require('./assistant/plans').beforeRestore();
     // Accesses for Claude Code: all off afterwards, nothing undecided survives (docs/feature-mcp.md)
     const settleMcp = require('./mcp').beforeRestore();
-    // a network change on trial ends: what is in the backup counts (docs/feature-net-trial.md)
+    // a network change on trial ends: what is in the backup counts (docs/feature-net-trial.md); not while one is being made
+    require('./netTrial').mayRestore();
     require('./netTrial').dropAll();
     // Clear existing data in dependency order
     db.prepare('DELETE FROM route_peer_acl').run();

@@ -39,7 +39,7 @@ Zurückgeschrieben werden nur diese Werte, nie eine ganze Tabelle und nie alle E
 
 1. **Vor** der Änderung wird der alte Stand in die Datenbank geschrieben. Gelingt das nicht, wird nichts geändert.
 2. Die Änderung läuft über den normalen Endpunkt.
-3. Ist sie durch, wird der neue Stand festgehalten, und die 3 Minuten beginnen. Scheitert sie, wird sofort zurückgestellt. Kommt keine Antwort, muss der Aufrufer warten, bis der Endpunkt wirklich fertig ist, erst danach darf `change()` enden.
+3. Ist sie durch, wird der neue Stand festgehalten, und die 3 Minuten beginnen. Scheitert sie, wird sofort zurückgestellt. Dauert sie selbst länger als 3 Minuten, wird zurückgestellt, ohne auf sie zu warten (`too_long`), und nach ihrem Ende noch einmal geprüft: Was sie danach noch geschrieben hat, geht ebenfalls zurück. So lange nimmt diese Stelle keine neue Probe an. `change()` darf erst enden, wenn der Endpunkt wirklich fertig ist.
 4. „Passt so“ → `kept`. Frist vorbei oder „Jetzt zurückstellen“ → `returned`.
 
 Zurückgestellt wird in zwei Schritten: zuerst die Werte in der Datenbank, in einem Zug mit dem neuen Zustand, dann ihre Folgen. So gilt der alte Stand auch dann, wenn der Server zwischen beiden ausfällt.
@@ -54,6 +54,8 @@ Zurückgestellt wird in zwei Schritten: zuerst die Werte in der Datenbank, in ei
 
 - „Passt so“ braucht eine Anmeldung im Browser, aber keinen zweiten Passkey. Die Änderung selbst ist schon bestätigt. Der Knopf beweist nur, dass die Person den Server noch erreicht.
 - **Der Beweis muss den richtigen Weg nehmen:** Betrifft die Änderung das VPN (DNS, Tunnel, Namen), zählt „Passt so“ nur aus dem VPN. Sonst sagt die Seite: „Öffne diese Seite über das VPN.“ Wer über Mobilfunk drückt, würde sonst etwas bestätigen, das er gar nicht geprüft hat.
+- **Die App muss den neuen Stand schon haben:** „Passt so“ zählt erst, wenn das Gerät seine Einstellungen seit Beginn der Probe geholt hat (`GET /client/config`, `/client/config/check` oder `/client/split-tunnel`). Sonst sagt die Seite: „Verbinde das VPN einmal neu.“ (`not_fetched`). Ein Gerät ohne GateControl-App holt nichts, von dort zählt es nie (`no_app`).
+- Gibt es die Person nicht mehr, bekommen die übrigen Administratoren die Mitteilungen. Bestätigen kann dann niemand, es stellt sich zurück.
 - Verlängern gibt es nicht.
 
 ## 4. Wenn etwas dazwischenkommt
@@ -68,10 +70,13 @@ Zurückgestellt wird in zwei Schritten: zuerst die Werte in der Datenbank, in ei
 | **Uhr springt** | Es zählt die Zeit seit dem Start der Maschine, die nicht springt, auch über einen Neustart von GateControl hinweg. Nur wenn die Maschine selbst neu gestartet ist (`boot_id`), zählt einmal die Uhrzeit; liegt der Beginn dann in der Zukunft, wird sofort zurückgestellt. |
 | **Zweite Änderung auf Probe** | Abgelehnt (`trial_running`, mit Uhrzeit). Es gibt immer nur eine Probe auf dem ganzen Server. |
 | **Jemand ändert dieselbe Stelle von Hand** | Seine Änderung gilt. Die Probe endet mit `changed`, zurückgestellt wird nichts mehr, und die Person bekommt eine Mitteilung. Verglichen werden genau die Werte aus Abschnitt 1. |
+| **Jemand ändert dieselbe Stelle, während die Änderung noch ausgeführt wird** (`applying`, meist unter einer Sekunde) | Das lässt sich nicht unterscheiden: Seine Änderung gilt als Teil der Probe und geht mit ihr zurück. |
 | **Jemand ändert etwas anderes** | Stört nicht und bleibt erhalten. |
-| **Rückkehr gelingt nicht** (z. B. DNS-Dienst startet nicht, Datenbank nimmt nichts an) | Es wird weiter versucht, bis es klappt, spätestens alle 30 Sekunden. Die Person bekommt einmal eine Mitteilung; sind nur die Folgen offen, steht es auch in der Problemliste. |
-| **Sicherung während der Probe** | Enthält für diese Stelle den Stand vor der Probe. So landet nichts Ungeprüftes in einer Sicherung. |
-| **Sicherung einspielen** | Beendet die Probe ohne Rückkehr. Es gilt, was eingespielt wurde. |
+| **Rückkehr gelingt nicht** (z. B. DNS-Dienst startet nicht, Datenbank nimmt nichts an) | Es wird alle 30 Sekunden weiter versucht, bis es klappt. Eine Folge, die länger als 30 Sekunden braucht, gilt als gescheitert und hält nichts auf. Die Person bekommt einmal eine Mitteilung; sind nur die Folgen offen, steht es auch in der Problemliste. |
+| **Sicherung während der Probe** | Enthält für diese Stelle den Stand vor der Probe, außer jemand hat sie inzwischen von Hand geändert. So landet nichts Ungeprüftes in einer Sicherung. Eine Probe verhindert nie eine Sicherung. |
+| **Sicherung einspielen** | Beendet die Probe ohne Rückkehr. Es gilt, was eingespielt wurde. Während die Änderung noch ausgeführt wird, ist Einspielen gesperrt (409 `trial_running`). |
+| **Älterer Server nach einem Zurückgehen** kennt die Stelle nicht | Er stellt trotzdem zurück: Welche Einstellungen es sind, steht im gespeicherten alten Stand. |
+| **Datenbank gesperrt** | Zurückstellen, Protokoll und Mitteilung werden nachgeholt. |
 | **„Alles stoppen“, Zugang aus oder entfernt** | Die Probe läuft weiter und stellt sich zurück. „Passt so“ geht weiterhin. |
 | **Update des Servers** | Wie ein Neustart. |
 
@@ -86,10 +91,10 @@ Mitteilung bei Beginn, bei `returned`, bei `changed` und wenn das Zurückstellen
 const trial = await netTrial.run({ place: 'vpn_dns', userId, source: 'claude', change: async () => { … } });
 ```
 - `userId` ist die Person, die bestätigt hat. Der Dienst ist nicht auf Claude festgelegt: Eine Einstellungsseite kann ihn genauso benutzen (`source: 'admin'`).
-- Eine neue Stelle ist ein Eintrag in `PLACES`: ihre Schlüssel in `settings`, ob sie das VPN betrifft, und was beim Speichern von Hand sonst noch geschieht (`effects`). Stellen in anderen Tabellen brauchen eigenes Lesen und Schreiben.
+- Eine neue Stelle ist ein Eintrag in `PLACES`: ihre Schlüssel in `settings`, ob sie das VPN betrifft, wie eine App sie holt (`fetch`), und was beim Speichern von Hand sonst noch geschieht (`effects`). Stellen in anderen Tabellen brauchen eigenes Lesen und Schreiben.
 
 | Weg (nur Administrator im Browser) | Wirkung |
 |---|---|
 | `GET /api/v1/net-trial` | die laufende oder letzte Probe, ohne Werte |
-| `POST /api/v1/net-trial/:id/keep` | „Passt so“. 403 `not_yours`, `same_computer`, `not_in_vpn`, 409 `over`, `changed` |
+| `POST /api/v1/net-trial/:id/keep` | „Passt so“. 403 `not_yours`, `same_computer`, `not_in_vpn`, `no_app`, `not_fetched`, 409 `over`, `changed` |
 | `POST /api/v1/net-trial/:id/return` | „Jetzt zurückstellen“ |

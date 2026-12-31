@@ -185,7 +185,10 @@ describe('something in between', () => {
     await change();
     settings.set('custom_dns', '9.9.9.8');
     const t = trials.current({ userId: kim.id, ip: VPN });
-    assert.equal((await kim.post(`${API}/${t.id}/keep`, {}, VPN)).body.code, 'changed');
+    const phone = w.peer('handy-kim', '10.8.0.19');
+    w.db.prepare("UPDATE peers SET client_platform = 'android' WHERE id = ?").run(phone);
+    trials.fetched(phone, 'config');
+    assert.equal((await kim.post(`${API}/${t.id}/keep`, {}, '10.8.0.19')).body.code, 'changed');
     assert.equal(dns(), '9.9.9.8');
   });
 
@@ -244,10 +247,112 @@ describe('something in between', () => {
   });
 });
 
+describe('what hangs, and what nobody expected', () => {
+  it('N1: what follows from putting back may hang: thirty seconds, then again; the rest goes on', async (t) => {
+    await change();
+    let n = 0;
+    trials.PLACES.vpn_dns.effects = () => { n += 1; return n === 1 ? new Promise(() => {}) : undefined; };
+    wait(180000);
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const p = trials._look();
+    for (let i = 0; i < 5; i++) await new Promise((r) => { setImmediate(r); });
+    t.mock.timers.tick(trials.EFFECT_MS);
+    await p;
+    assert.deepEqual([dns(), state()[0], types()], ['10.8.0.1', 'returning', ['started', 'stuck']]);
+    await trials._look();
+    assert.deepEqual([state()[0], types()], ['returned', ['returned']]);
+  });
+
+  it('N1: a change that does not end is put back after three minutes, and once more when it ends after all', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    let go;
+    const p = change('', { change: () => { settings.set('custom_dns', '10.9.9.9'); return new Promise((r) => { go = r; }); } });
+    p.catch(() => {});
+    for (let i = 0; i < 5; i++) await new Promise((r) => { setImmediate(r); });
+    t.mock.timers.tick(trials.TRIAL_MS);
+    await assert.rejects(p, { code: 'too_long' });
+    assert.deepEqual([dns(), state()], ['10.8.0.1', ['returned', 'broke_off']]);
+    assert.throws(() => trials.mayRestore(), { code: 'trial_running' });
+    await assert.rejects(change(), { code: 'trial_running' }, 'the same place is not free yet');
+    types();
+    settings.set('custom_dns', '10.9.9.8'); // written late
+    go();
+    for (let i = 0; i < 50 && state()[1] !== 'late'; i++) await new Promise((r) => { setImmediate(r); });
+    await trials._look();
+    assert.deepEqual([dns(), state(), types()], ['10.8.0.1', ['returned', 'late'], ['returned']]);
+    trials.mayRestore();
+  });
+
+  it('N2: no backup is put in while a change is being made', async () => {
+    let go;
+    const p = change('', { change: () => new Promise((r) => { go = () => { settings.set('custom_dns', '10.9.9.9'); r(); }; }) });
+    for (let i = 0; i < 5 && !go; i++) await new Promise((r) => { setImmediate(r); });
+    const backup = require('../src/services/backup');
+    const file = JSON.parse(JSON.stringify(await backup.createBackup()));
+    await assert.rejects(backup.restoreBackup(file), { code: 'trial_running' });
+    go();
+    await p;
+    assert.equal(state()[0], 'trial');
+  });
+
+  it('N3: changed by hand and not looked at yet: the backup holds what is there', async () => {
+    await change();
+    settings.set('custom_dns', '9.9.9.9');
+    const file = await require('../src/services/backup').createBackup();
+    assert.equal(file.data.settings.find((s) => s.key === 'custom_dns').value, '9.9.9.9');
+  });
+
+  it('N4: a place this version does not know goes back by what was written down; nothing here prevents a backup', async () => {
+    await change();
+    w.db.prepare("UPDATE net_trials SET place = 'kommt_spaeter'").run();
+    assert.equal(trials.current({ userId: kim.id, ip: VPN }).needsVpn, true);
+    const { untried } = trials;
+    assert.equal(untried([{ key: 'custom_dns', value: '10.9.9.9' }])[0].value, '10.8.0.1');
+    const caddy = require('../src/services/caddyConfig');
+    const real2 = caddy.syncToCaddy;
+    caddy.syncToCaddy = async () => {};
+    wait(180000);
+    try { await trials._look(); } finally { caddy.syncToCaddy = real2; }
+    assert.deepEqual([dns(), state()], ['10.8.0.1', ['returned', 'time']]);
+    w.db.prepare("UPDATE net_trials SET state = 'trial', before = 'kaputt'").run();
+    assert.deepEqual(untried([{ key: 'custom_dns', value: 'x' }]), [{ key: 'custom_dns', value: 'x' }]);
+    w.db.prepare('DELETE FROM net_trials').run();
+  });
+
+  it('N5: what could not be written into the log is written later, the notice too', async () => {
+    const logged = () => w.db.prepare("SELECT event_type FROM activity_log WHERE event_type LIKE 'net_trial_%' ORDER BY id").all().map((x) => x.event_type.slice(10));
+    w.db.prepare("DELETE FROM activity_log").run();
+    await change();
+    wait(180000);
+    w.db.exec("CREATE TRIGGER zz_s BEFORE UPDATE ON settings BEGIN SELECT RAISE(ABORT, 'locked'); END; CREATE TRIGGER zz_l BEFORE INSERT ON activity_log BEGIN SELECT RAISE(ABORT, 'locked'); END; CREATE TRIGGER zz_n BEFORE INSERT ON notifications BEGIN SELECT RAISE(ABORT, 'locked'); END");
+    const count = () => w.db.prepare("SELECT COUNT(*) AS n FROM notifications WHERE event_type = 'net_trial_stuck'").get().n;
+    const was = count();
+    try { await trials._look(); } finally { w.db.exec('DROP TRIGGER zz_s; DROP TRIGGER zz_l; DROP TRIGGER zz_n'); }
+    assert.deepEqual([logged(), count() - was], [['started'], 0]);
+    await trials._look();
+    assert.deepEqual([logged(), count() - was], [['started', 'stuck', 'returned'], 1]);
+  });
+
+  it('the person is gone: another administrator hears of it', async () => {
+    const eva = await w.person('eva');
+    const heard = [];
+    hub.emitNetTrial = (what, x) => { heard.push([what, x.userId]); };
+    await trials.run({ place: 'vpn_dns', userId: eva.id, change: async () => settings.set('custom_dns', '10.9.9.9') });
+    w.db.prepare('DELETE FROM users WHERE id = ?').run(eva.id);
+    wait(180000);
+    await trials._look();
+    assert.deepEqual(heard[0], ['started', eva.id]);
+    const admins = w.db.prepare("SELECT id FROM users WHERE enabled = 1 AND role = 'admin' ORDER BY id").all().map((u) => u.id);
+    assert.deepEqual(heard.slice(1), admins.map((id) => ['returned', id]));
+  });
+});
+
 describe('„Passt so“', () => {
   let ida, bob;
-  before(async () => { ida = await w.person('ida'); bob = await w.person('bob'); });
-  const begin = async () => (await trials.run({ place: 'vpn_dns', userId: ida.id, change: async () => settings.set('custom_dns', '10.9.9.9') })).id;
+  before(async () => { ida = await w.person('ida'); bob = await w.person('bob'); phone = w.peer('handy-ida', VPN); w.db.prepare("UPDATE peers SET client_platform = 'android' WHERE id = ?").run(phone); });
+  let phone;
+  /** fetch: the app on her phone has got the new state */
+  const begin = async (fetch = true) => { const { id } = await trials.run({ place: 'vpn_dns', userId: ida.id, change: async () => settings.set('custom_dns', '10.9.9.9') }); if (fetch) trials.fetched(phone, 'config'); return id; };
 
   it('the person from the VPN: stays', async () => {
     const id = await begin();
@@ -281,6 +386,33 @@ describe('„Passt so“', () => {
     assert.equal((await bob.post(`${API}/${id}/return`, {}, OUT)).body.code, 'over');
   });
 
+  it('N7: not before the app has fetched the new state, and not from a device that never does', async () => {
+    const id = await begin(false);
+    const keep = async (ip = VPN) => (await ida.post(`${API}/${id}/keep`, {}, ip)).body;
+    assert.deepEqual([(await ida.get(API, VPN)).body.trial.whyNot, (await keep()).code], ['not_fetched', 'not_fetched']);
+    trials.fetched(phone, 'split');
+    trials.fetched(phone + 1000, 'config');
+    assert.equal((await keep()).code, 'not_fetched', 'something else, or somebody else');
+    w.peer('router', '10.8.0.10');
+    assert.equal((await keep('10.8.0.10')).code, 'no_app');
+    assert.equal((await keep('10.8.0.11')).code, 'no_app', 'nobody has this address');
+    // the real way of the app: with the new configuration in the answer, or the very same already
+    const token = require('../src/services/tokens').create({ name: 'app', scopes: ['client'], peerId: phone }).rawToken;
+    const app = (p) => require('supertest')(w.app).get(`/api/v1/client${p}`).set('Authorization', `Bearer ${token}`).set('X-Forwarded-For', VPN);
+    w.db.prepare('UPDATE peers SET private_key_encrypted = ? WHERE id = ?').run(require('../src/utils/crypto').encrypt('x'.repeat(43) + '='), phone);
+    const { hash } = (await app(`/config?peerId=${phone}`).expect(200)).body;
+    assert.equal((await ida.get(API, VPN)).body.trial.can.keep, true);
+    w.db.prepare('UPDATE net_trials SET fetched = NULL').run();
+    assert.equal((await app(`/config/check?peerId=${phone}&hash=${hash}`).expect(200)).body.updated, false);
+    assert.equal((await keep()).trial.state, 'kept');
+    // the split tunnel has its own way
+    const s = await trials.run({ place: 'split_tunnel', userId: ida.id, change: async () => settings.set('split_tunnel_preset', '{"mode":"include"}') });
+    await app(`/config?peerId=${phone}`);
+    assert.equal((await ida.get(API, VPN)).body.trial.whyNot, 'not_fetched');
+    await app('/split-tunnel').expect(200);
+    assert.equal((await ida.post(`${API}/${s.id}/keep`, {}, VPN)).body.trial.state, 'kept');
+  });
+
   it('never Claude, an API token or the computer Claude works on', async () => {
     const pc = w.peer('werkstatt', '10.8.0.40');
     const access = await w.access(ida, pc);
@@ -302,7 +434,7 @@ describe('„Passt so“', () => {
     for (const l of ['de', 'en']) {
       const t = require(`../src/i18n/${l}.json`);
       for (const x of ['started', 'returned', 'changed', 'stuck']) assert.ok(t[`push.type.net_trial_${x}`] && t[`push.body.net_trial_${x}`], x);
-      for (const x of ['not_found', 'over', 'changed', 'not_yours', 'same_computer', 'not_in_vpn', 'trial_running']) assert.ok(t[`net_trial.err.${x}`], x);
+      for (const x of ['not_found', 'over', 'changed', 'not_yours', 'same_computer', 'not_in_vpn', 'no_app', 'not_fetched', 'too_long', 'restore', 'trial_running']) assert.ok(t[`net_trial.err.${x}`], x);
     }
   });
 });
