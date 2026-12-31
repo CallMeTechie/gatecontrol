@@ -169,6 +169,7 @@ function convert(tokenId, { reason = 'start', actorId = null, ip = null, pin = f
     if (t.peer_id != null) require('./deviceGrants').assign([t.peer_id], hh);
     db().prepare('DELETE FROM device_users WHERE token_id = ?').run(t.id);
   })();
+  require('./remote/revoke').token(t.id, 'token_changed'); // what the one before had open remotely
   forgetDeliveries(t.id);
   try { deviceHooks().announce({ removed: before, added: deviceHooks().entriesFor({ tokenIds: [t.id] }, 'owner_changed') }); } catch { /* best-effort */ }
   const who = nameOf(formerOwner);
@@ -214,6 +215,7 @@ function makePersonal(tokenId, { userId = null, actorId = null, ip = null } = {}
       .run(owner.id, JSON.stringify(scopes), t.id);
     if (t.peer_id != null) lost = require('./deviceGrants').assign([t.peer_id], owner.id);
   })();
+  require('./remote/revoke').token(t.id, 'token_changed'); // what the one before had open remotely
   require('./deviceGrants').settle(lost, { by: actorId }).catch((err) => logger.warn({ err: err.message }, 'household: grants of a device not settled'));
   forgetDeliveries(t.id);
   try { deviceHooks().announce({ removed: before, added: deviceHooks().entriesFor({ tokenIds: [t.id] }, 'owner_changed') }); } catch { /* best-effort */ }

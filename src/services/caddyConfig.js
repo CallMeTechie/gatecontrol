@@ -84,7 +84,9 @@ const INTERNAL_ONLY_RANGES = config.wireguard.internalOnlyRanges;
 // http.log.error), which land in the unrotated container log.
 //   • our own: X-Api-Token / X-Api-Key (app and desktop tokens, gc_…),
 //     X-Machine-Fingerprint (device binding), X-Gateway-Token (gateway push
-//     token), X-Csrf-Token (UI CSRF token)
+//     token), X-Csrf-Token (UI CSRF token), X-Gc-Remote-Ref (a ticket for files
+//     of an SSH device), X-Gc-Session (a person signed in on a shared TV),
+//     X-Gc-Confirm (the confirmation before a change of the sign-in)
 //   • common ones of proxied apps: Csrfpreventiontoken (Proxmox), X-Plex-Token,
 //     X-Emby-*/X-Mediabrowser-Token (Jellyfin/Emby), Private-Token (GitLab),
 //     X-Vault-Token, …
@@ -96,6 +98,9 @@ const SENSITIVE_LOG_HEADERS = [
   'X-Api-Key',
   'X-Machine-Fingerprint',
   'X-Gateway-Token',
+  'X-Gc-Remote-Ref',
+  'X-Gc-Session',
+  'X-Gc-Confirm',
   'X-Csrf-Token',
   'X-Xsrf-Token',
   'X-Csrftoken',
