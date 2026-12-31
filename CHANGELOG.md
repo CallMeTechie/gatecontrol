@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.375.2] — 2026-12-31
+
+### Fixes
+- Ordner mit Inhalt sicher löschen, wenn mehrere Konten auf dem Gerät arbeiten (#726)
+
+---
+
 ## [1.375.1] — 2026-12-31
 
 ### Fixes
