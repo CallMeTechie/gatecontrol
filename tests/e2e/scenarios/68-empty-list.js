@@ -7,12 +7,15 @@ const crypto = require('node:crypto');
 
 module.exports = (ctx) => {
   const { BASE, step, shot } = ctx;
-  const until = (page, fn, arg) => page.waitForFunction(fn, arg, { timeout: 8000 }).then(() => true, () => false);
+  const [EMPTY, LAST] = ['leer.e2e-list.example.com', 'fotos.e2e-list.example.com'];
+  /** Is the address a word of its own in what the page says there? */
+  const names = (text, address) => text.split(/[\s:,]+/).some((w) => w.replace(/\.$/, '') === address);
+  const says = async (page, selector, address) => { for (let i = 0; i < 80; i++) { if (names(await page.textContent(selector), address)) return true; await page.waitForTimeout(100); } return false; };
   const withDb = (fn) => { const D = require('better-sqlite3'); const db = new D(process.env.GC_DB_PATH); db.pragma('busy_timeout = 5000'); try { return fn(db); } finally { db.close(); } };
   const seed = () => withDb((db) => {
     const device = Number(db.prepare("INSERT INTO peers (name, public_key, allowed_ips, enabled) VALUES ('e2e-tablet', ?, '10.8.0.211/32', 0)").run(crypto.randomBytes(32).toString('base64')).lastInsertRowid);
     const route = (domain) => Number(db.prepare("INSERT INTO routes (domain, target_ip, target_port, enabled, external_enabled, route_type, acl_enabled) VALUES (?, '10.8.0.211', 8080, 1, 1, 'http', 1)").run(domain).lastInsertRowid);
-    const [empty, last] = [route('leer.e2e-list.example.com'), route('fotos.e2e-list.example.com')];
+    const [empty, last] = [route(EMPTY), route(LAST)];
     db.prepare('INSERT INTO route_peer_acl (route_id, peer_id) VALUES (?, ?)').run(last, device);
     return { device, empty, last };
   });
@@ -24,7 +27,7 @@ module.exports = (ctx) => {
       const S = seed();
       try {
         await page.goto(BASE + '/dashboard');
-        step('the dashboard names the address nobody reaches', await until(page, () => document.body.textContent.includes('leer.e2e-list.example.com')) && !(await page.textContent('body')).includes('fotos.e2e-list.example.com'));
+        step('the dashboard names the address nobody reaches', await says(page, 'main.main', EMPTY) && !names(await page.textContent('main.main'), LAST));
         await shot(page, 'empty-list-dashboard');
 
         await page.goto(BASE + '/peers');
@@ -35,13 +38,13 @@ module.exports = (ctx) => {
         await page.waitForTimeout(600);
         await page.click(menu);
         await page.click('#pl-menu [role="menuitem"] >> nth=-1');
-        step('deleting the last device of a list names what nobody reaches any more', await until(page, () => /fotos\.e2e-list\.example\.com/.test(document.getElementById('confirm-message').textContent)));
+        step('deleting the last device of a list names what nobody reaches any more', await says(page, '#confirm-message', LAST));
         await shot(page, 'empty-list-delete');
         await page.click('#btn-confirm-yes');
-        await until(page, (x) => !document.querySelector(x), menu);
+        await page.waitForSelector(menu, { state: 'detached', timeout: 8000 });
 
         await page.goto(BASE + '/dashboard');
-        step('… and then it stands there as well', await until(page, () => document.body.textContent.includes('fotos.e2e-list.example.com')));
+        step('… and then it stands there as well', await says(page, 'main.main', LAST));
       } finally { withDb((db) => { db.prepare('DELETE FROM routes WHERE id IN (?, ?)').run(S.empty, S.last); db.prepare('DELETE FROM peers WHERE id = ?').run(S.device); }); }
     },
   };
