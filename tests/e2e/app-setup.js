@@ -130,6 +130,10 @@ async function control(b) {
     const printer = Number(add.run('drucker-alt', 'k-drucker', '10.8.0.43/32', null, null).lastInsertRowid);
     db().prepare("INSERT INTO routes (domain, target_ip, target_port, enabled, external_enabled, route_type, peer_id, mirror_enabled, mirror_targets) VALUES ('druck.example.com', '10.8.0.43', 631, 0, 1, 'http', ?, 1, ?)").run(printer, JSON.stringify([{ peer_id: id + 1, port: 9100 }]));
     db().prepare("INSERT OR IGNORE INTO domains (domain, status) VALUES ('example.com', 'verified')").run();
+    const lost = Number(add.run('laptop-alt', 'k-laptop', '10.8.0.44/32', null, null).lastInsertRowid);
+    db().prepare('UPDATE peers SET enabled = 0 WHERE id = ?').run(lost);
+    db().prepare("INSERT INTO activity_log (event_type, message, details, source, severity, created_at) VALUES ('peer_disabled', 'x', ?, 'admin', 'info', datetime('now', '-9 days'))").run(JSON.stringify({ peerId: lost, userId: db().prepare("SELECT id FROM users WHERE role = 'admin' ORDER BY id LIMIT 1").get().id }));
+    await require('../../src/services/gateways').createGateway({ name: 'pi-keller' });
     const publish = require('../../src/services/assistant/plans/actions/publish');
     publish.reachable = async () => {}; // no DNS here
     publish.guard = async (routeId) => { db().prepare('UPDATE routes SET external_enabled = 1 WHERE id = ?').run(routeId); };
@@ -143,13 +147,15 @@ async function control(b) {
   if (b.claude && b.claude.mail) {
     for (const [k, v] of [['smtp_host', 'mail.example.com'], ['smtp_port', '587'], ['smtp_from', 'gc@example.com']]) require('../../src/services/settings').set(k, v);
   }
+  // five times no within an hour is a pause: the pictures want to go on
+  if (b.claude && b.claude.calm) db().prepare("DELETE FROM mcp_requests WHERE state = 'rejected'").run();
   if (b.claude && b.claude.more) db().prepare("UPDATE mcp_accesses SET alone = '{}', brake_at = ?").run(Date.now());
   if (b.claude && b.claude.ended) { db().prepare('UPDATE mcp_web SET ends_at = 1 WHERE ends_at IS NOT NULL').run(); await require('../../src/services/mcp/web').sweep(); }
   if (b.claude && b.claude.moved) db().prepare("UPDATE peers SET description = 'von Kim' WHERE name LIKE 'telefon%'").run();
   let ids;
   if (b.claude && b.claude.ids) {
     const web = (d) => db().prepare('SELECT id, enabled FROM routes WHERE domain = ?').get(d);
-    ids = { web: db().prepare("SELECT COUNT(*) AS n FROM routes WHERE domain LIKE '%.werkstatt.example.com' AND claude_ref IS NOT NULL").get().n, open: web('vorschau.example.com').id, on: web('vorschau.example.com').enabled, inner: web('intern.example.com').id, print: web('druck.example.com').id, phone: db().prepare("SELECT id FROM peers WHERE name LIKE 'telefon%'").get().id, printer: db().prepare("SELECT id FROM peers WHERE name LIKE 'drucker%'").get().id };
+    ids = { web: db().prepare("SELECT COUNT(*) AS n FROM routes WHERE domain LIKE '%.werkstatt.example.com' AND claude_ref IS NOT NULL").get().n, open: web('vorschau.example.com').id, on: web('vorschau.example.com').enabled, inner: web('intern.example.com').id, print: web('druck.example.com').id, phone: db().prepare("SELECT id FROM peers WHERE name LIKE 'telefon%'").get().id, lost: db().prepare("SELECT id FROM peers WHERE name = 'laptop-alt'").get().id, gateway: db().prepare("SELECT id FROM peers WHERE name = 'pi-keller'").get().id, printer: db().prepare("SELECT id FROM peers WHERE name LIKE 'drucker%'").get().id };
   }
   if (b.claude && b.claude.age) db().prepare("UPDATE admin_passkeys SET created_at = datetime('now', ?)").run(`-${b.claude.age} days`);
   if (b.claude && b.claude.reads) {

@@ -1,5 +1,54 @@
 # Changelog
 
+## [1.381.1] — 2026-12-31
+
+### Fixes
+- Umziehen auf ein anderes Gateway ganz oder gar nicht, Gateways erfahren es sofort (#736)
+
+---
+
+## [1.381.0] — 2026-12-31
+
+### Features
+- Claude Code verwaltet Webadressen und Hosts, immer mit Bestätigung (#742)
+
+---
+
+## [1.380.1] — 2026-12-31
+
+### Fixes
+- gescheitertes Löschen steht im Protokoll, Claude Code erfährt den Ausgang (#738)
+
+---
+
+## [1.380.0] — 2026-12-31
+
+### Features
+- Claude Code kümmert sich um Geräte und Gateways, mit Bestätigung (#734)
+
+---
+
+## [1.379.5] — 2026-12-31
+
+### Fixes
+- eine offene Adresse stellt neue Einträge der Domain nicht mehr ins Internet (#740)
+
+---
+
+## [1.379.4] — 2026-12-31
+
+### Fixes
+- Claude Code schaltet nicht die Webadresse aus, über die man GateControl erreicht (#739)
+
+---
+
+## [1.379.3] — 2026-12-31
+
+### Fixes
+- Überwachung hinter einem Gateway fragt das Gerät statt den Server (#737)
+
+---
+
 ## [1.379.2] — 2026-12-31
 
 ### Fixes

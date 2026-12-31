@@ -20,8 +20,9 @@ const gc = async (name, args = {}) => {
   return JSON.parse(r.body.result.content[0].text);
 };
 const change = (steps, extra = {}) => gc('gc_change', { steps: steps.map(([f, params]) => ({ function: f, params })), request_key: `key-${String(++n).padStart(8, '0')}`, ...extra });
-const areas = (a) => w.db.prepare('UPDATE mcp_accesses SET areas = ?, alone = ? WHERE id = ?').run(JSON.stringify({ ...require('../src/services/mcp/stage').defaults(), ...a }), ALONE, access.id);
-const ALONE = JSON.stringify({ devices: ['peers.rename@1'], vpn_own: ['routes.close@1', 'routes.create@1'] });
+const areas = (a) => w.db.prepare('UPDATE mcp_accesses SET areas = ?, alone = ? WHERE id = ?').run(JSON.stringify({ ...require('../src/services/mcp/stage').defaults(), ...a }), ALONE(), access.id);
+const { loosened } = require('../src/services/mcp/functions');
+const ALONE = () => JSON.stringify({ devices: loosened('devices'), vpn_own: loosened('vpn_own') });
 const seen = async (id) => (await kim.get(`/api/v1/mcp/requests/${id}`).expect(200)).body.request;
 const approve = async (id) => { const r = await seen(id); const a = await w.approve(kim, r); await w.requests._idle(); return a; };
 const nameOf = (id) => w.db.prepare('SELECT name FROM peers WHERE id = ?').get(id).name;
@@ -119,6 +120,19 @@ describe('a web address', () => {
     assert.equal((await change([['routes.switch', { id: route('box.example.com', { managed_by: 'con10er' }), on: false }]])).error, 'managed');
   });
 
+  it('what GateControl itself is reached over is not switched off: nobody could confirm or take it back after that', async () => {
+    const config = require('../config/default');
+    const was = config.app.baseUrl;
+    config.app.baseUrl = 'https://gc.example.com';
+    try {
+      const own = route('GC.example.com');
+      const port = route(null, { route_type: 'l4', l4_protocol: 'tcp', l4_listen_port: '440-450', l4_tls_mode: 'none' });
+      for (const id of [own, port]) { assert.equal((await change([['routes.switch', { id, on: false }]])).error, 'own_way'); assert.equal(onOf(id), 1); }
+      w.db.prepare('UPDATE routes SET enabled = 0 WHERE id = ?').run(own);
+      assert.equal((await change([['routes.switch', { id: own, on: true }]])).state, 'waiting', 'on is no harm');
+    } finally { config.app.baseUrl = was; }
+  });
+
   it('says when the licence is the reason, and the place is as before', async () => {
     const lic = require('../src/services/license');
     const id = route('grenze.example.com', { enabled: 0 });
@@ -198,6 +212,16 @@ describe('a web address', () => {
       await approve(q.request);
       assert.deepEqual([w.store.request(q.request).state, onOf(id)], ['changed', 0], String(move));
     }
+  });
+
+  it('the defaults of the columns a sum leaves out stay what they were, or older sums no longer fit', () => {
+    const { ofRoutes } = require('../src/services/mcp/catalog/changes/place');
+    const was = require('./fixtures/mcp-defaults.json');
+    const tables = ['routes', 'peers', 'gateway_meta', 'access_rules', 'gateway_pools', 'gateway_pool_members', 'service_bundles', 'domains', ...ofRoutes()];
+    const is = Object.fromEntries(tables.map((t) => [t, Object.fromEntries(w.db.prepare(`PRAGMA table_info(${t})`).all().map((c) => [c.name, c.dflt_value]))]));
+    // changed: raise NOW in place.js. A new column or table: write it down here, nothing else to do
+    for (const [t, cols] of Object.entries(was.tables)) for (const [c, d] of Object.entries(cols)) assert.deepEqual(is[t] && is[t][c], d, `the default of ${t}.${c} changed: raise NOW in catalog/changes/place.js`);
+    assert.deepEqual(is, was.tables, 'new: write it down in tests/fixtures/mcp-defaults.json');
   });
 
   it('every table that hangs on a route is looked at: it counts, or it stands with the events', () => {

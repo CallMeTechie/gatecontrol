@@ -10,7 +10,7 @@ Umkehrbare erst nach Bestätigung am Handy, auf Wunsch zeitlich begrenzt ohne R�
 | C | Verzeichnis (`services/mcp/catalog/`), 188 lesende Funktionen, davon 30 `personal`, Verteiler (`dispatch.js`), Formfilter (`shape.js`), Freitext (`cleaner.js`) | **vorhanden** |
 | D | Eingang `/mcp` (`src/routes/mcp.js`, `services/mcp/{keys,protocol,tools,reads}.js`, Migration 186), Lesen; Seite „Claude Code“ je Rechner | **vorhanden** |
 | E | Ändern mit Bestätigung und Rückgängig (`catalog/changes/`, `gc_change`, `gc_wait`, `gc_undo`, Migration 187) | E1 **vorhanden**: Ablauf, Bestätigungsseite, Protokoll mit „Rückgängig“ und zwei Funktionen (`peers.rename`, `routes.switch`). E2 **vorhanden**: Webadresse anlegen und schließen (`web.js`), „Lieber mit Anmeldung davor“, Domain je Zugang, Bremse (`brake.js`), Migration 188 |
-| F | die übrigen Funktionen | geplant |
+| F | die übrigen Funktionen, in Gruppen | F1 **vorhanden**: Geräte und Gateways im Alltag (`devices.js`, `gateways.js`). F2 **vorhanden**: Webadressen und Hosts (`addresses.js`, `hosts.js`). F3 bis F12 geplant |
 | G | Vollzugriff auf Zeit | geplant |
 | H | Funktionen der Plugins | geplant |
 
@@ -256,12 +256,63 @@ Solche Adressen tragen „Claude Code (Rechner)“ in der Beschreibung.
 - **Kennungen haben eine feste Form:** eine Zahl, bei Plugins ein Name, der nicht das Wort eines Nachbar-Endpunkts ist (`history`, `updates`).
 - **Lesen schreibt nichts.** `GET /settings/backup/ssh-key` legt beim ersten Mal ein Schlüsselpaar an und ist deshalb keine lesende Funktion.
 
+### Geräte und Gateways (F1)
+
+| Funktion | Allein möglich | Rückweg |
+|---|---|---|
+| `peers.rename`, `peers.tag`, `gateways.locate` | ja, nicht an Geräten der Person | alte Werte |
+| `gateways.check`, `gateways.self_test` | ja | keiner nötig, sie ändern nichts |
+| `peers.hostname` (Name im VPN) | nein: Ein Name kann auf ein anderes Gerät zeigen als bisher | alter Name; danach gilt er als von Hand gesetzt |
+| `peers.switch` | nein | umgekehrt |
+| `locations.create`, `locations.change` | nein | löschen, alte Angaben |
+| `locations.delete` | nein, schwer umkehrbar | nur, wenn kein Gateway dort stand |
+
+`peers.switch` ist gesperrt (`refused`) für Geräte der Person, der der Zugang gehört, und für den Rechner, auf dem Claude arbeitet. Bestätigen lässt es sich auch nicht von dem Gerät selbst oder über das Gateway, das ausgeschaltet werden soll (`own_device`).
+
+- **Aus:** Besitzer oder „Keiner Person zugeordnet“, die Zahl der Weiterleitungen dahinter (auch über einen Verbund, als eines von mehreren Zielen oder als Kopie), jeder Verbund. Bei einem Gateway sagt die Seite, ob die Person oder Claudes Rechner im selben Heimnetz steht: gleiche Adresse im Internet, bei IPv6 die ersten 64 Bit. Private Adressen und IPv4 gegen IPv6 lassen sich nicht vergleichen, dann steht da, dass es sich nicht feststellen lässt.
+  Kommt die Person am VPN vorbei und hat das Gerät dieselbe Internetadresse, sagt die Seite „Das könnte das Gerät sein, das du gerade benutzt“ (`maybe_this_device`).
+- **Ein:** seit wann und warum es aus ist: von wem ausgeschaltet, Zeit abgelaufen, Besitzer gesperrt, Lizenz, sonst „Grund unbekannt“. Hat es seit dem letzten Ausschalten jemand eingeschaltet, ist der Grund ebenfalls unbekannt. Das Aktivitätsprotokoll nennt dafür die Person (`userId`); ältere Einträge kennen sie nicht.
+- **Name im VPN:** Hieß in den letzten 7 Tagen ein anderes Gerät so, steht es da. `wpad` und `isatap` sind überall gesperrt, weil Browser und Windows sie von selbst suchen; weitere Namen von Diensten sind es für Claude (`reserved`).
+- **Tags** gehen beim Zurücknehmen genau so zurück, wie sie dastanden. Geht das nicht, lehnt GateControl schon vorher ab (`no_way_back`).
+- **Prüfen** geht je Gateway höchstens alle 30 Sekunden, der **Selbsttest** alle 10 Minuten (`too_soon`), egal wie viele Zugänge fragen.
+- **Prüfwert:** `place.deviceSum`, die ganze Zeile des Geräts, sein Teil als Gateway, seine Regeln und Verbünde, ohne Messwerte. Jede Funktion, die ein Gerät nennt, benutzt ihn.
+
+Noch nicht aufrufbar bleiben hier: Suche im Heimnetz (ihr Ergebnis ist `personal`), ihre Einstellungen, Support-Pakete anfordern, die Tag-Liste selbst, gescheiterte Updates verwerfen.
+
+### Webadressen und Hosts (F2)
+
+Alles steht im Bereich „Ins Internet öffnen“ und **fragt immer**. Es sind Adressen der Person.
+
+| Funktion | Rückweg |
+|---|---|
+| `routes.add` (Webadresse für ein Gerät im VPN oder Heimnetz), `routes.add_port` (TCP/UDP) | löschen |
+| `routes.point` (Ziel), `routes.visible` (Internet oder nur VPN), `routes.rename` (Domain), `routes.note`, `routes.watch` | alte Werte |
+| `routes.check`, `routes.check_name`, `routes.certificate_retry`, `routes.reset_breaker` | keiner nötig |
+| `routes.delete`, `routes.remove_logo`, `routes.remove_background` | keiner |
+| `hosts.create`, `hosts.add_entry` | löschen |
+| `hosts.change` (Name, weitere Namen, Adresse im Heimnetz, Notiz), `hosts.switch` | alte Werte |
+| `hosts.follow_domain`, `hosts.delete` | keiner |
+
+- **Der Zustand danach zählt.** Ist eine Adresse danach im Internet, ist die Wirkung `outward`, auch wenn nur ihr Ziel wechselt. Ist sie ausgeschaltet, aber fürs Internet eingestellt, steht da, dass sie beim Einschalten offen ist. Die Seite zeigt, wohin sie führte und wohin sie führt.
+- **Öffnen geht nur einzeln** (`single` in `plan`): nichts anderes in der Anfrage, auch kein zweites Öffnen. Das gilt auch für `routes.create` und `routes.switch`. Ausnahme ist nur das Zurücknehmen: Es stellt her, was vorher offen war, und zeigt jeden Schritt.
+- **Neues wird geschlossen angelegt** und erst geöffnet, wenn der Name hierher führt und die Anmeldung davor hält. Bis dahin ist sie gekennzeichnet wie eine Adresse von Claude mit Ende (`mcp_web`, höchstens 1 Stunde). Klappt es nicht, endet sie sofort, wird nicht mehr ausgeliefert und so oft entfernt, bis es geht. Steht sie, gehört sie der Person und hat kein Ende. Die Vorgabe der Domain wird dadurch nie „Internet“. Ein neuer Host ist immer nur im VPN, auch wenn die Domain anderes vorgibt.
+  `hosts.add_entry` richtet sich nach der Domain; steht die auf Internet, sagt es die Seite, und der Eintrag zählt als Öffnen.
+- **Ziele** (`leads.js`): ein Gerät im VPN, oder eine IPv4-Adresse hinter einem Gateway oder Verbund. Nie GateControl selbst, ein Gateway oder Loopback, auch nicht als „Gerät“. Ob die Namen von GateControl zu dieser Adresse im Heimnetz führen, wird direkt vor dem Schreiben geprüft (`leads_to_gatecontrol`); lässt es sich nicht feststellen, sagt es die Seite. Ein Netz, das das Gateway nicht kennt oder nicht gemeldet hat, steht als Warnung da.
+- **Nicht änderbar** sind Adressen von CON10ER (`managed`), Adressen, die Claude mit Ende angelegt hat (`made_by_claude`, dafür gibt es `routes.close`), und Adressen, über die GateControl erreicht wird (`own_way`).
+- **Prüfen** geht nur bei Namen und Adressen, die es hier schon gibt. Sonst ließe sich über eine DNS-Abfrage etwas hinaustragen.
+- `POST /routes/batch`, `/routes/relocate` und `PUT /routes/:id/toggle` sind keine eigenen Funktionen (`covered`): Mehrere Adressen sind mehrere Schritte, höchstens 10, jeder für sich zu sehen.
+
+Noch nicht aufrufbar: „Scan in Ordner“ (`scan-to-folder`, legt einen Weg ins Netz an, kommt mit F9), die Vorschau der Berechtigten (`access/preview`, F3) und die übrigen Felder von `PUT /routes/:id` (Anmeldung und Zugriffsliste F3, Web-Firewall F8).
+
 ### Regeln für ändernde Funktionen
 
 Sie gelten für **jede** Funktion in `catalog/changes/`, auch für die der Plugins.
 
+**Was die Person beim Bestätigen nicht erfährt, aber wissen müsste, steht auf der Seite.** Dazu gehört auch „nicht bekannt“: Was GateControl nicht feststellen kann, sagt es, statt zu schweigen.
+Festes steht in `lines` und `warnings` und ist Teil der Bestätigung. Was vom Augenblick abhängt oder davon, wer gerade hinsieht, liefert `notes`; es wird gezeigt, aber nicht mitbestätigt. Wo eine Bestätigung den eigenen Rückweg abschneiden würde, nennt `notFrom` die Geräte, von denen aus sie nicht geht (`own_device`).
+
 1. **Verglichen wird alles, was wirkt.** `state` nennt, was die Seite zeigt, und dazu einen Prüfwert über die **ganze** Zeile und alles, was daran hängt (`place.js`): weitere Ziele, Spiegelung, ein Verbund von Gateways mit seinen Mitgliedern, Filter, Zugriffsliste samt der Geräte berechtigter Personen, Anmeldung, Zeitfenster, weitere Namen.
-   Ausgenommen ist nur, was dort als Messwert oder Ereignis benannt ist. Eine neue Spalte oder Tabelle zählt damit von selbst. Der Prüfwert ist mit einem Schlüssel gebildet, denn in den Zeilen stehen auch Prüfsummen von Passwörtern.
+   Ausgenommen ist nur, was dort als Messwert oder Ereignis benannt ist, und bei Webadressen der Name des Geräts dahinter: Er steht auf der Seite, ist aber kein anderer Ort. Eine neue Spalte oder Tabelle zählt damit von selbst. Was auf dem Vorgabewert seiner Spalte steht, bleibt draußen: Eine neue Spalte entwertet so keinen älteren Prüfwert. Wer die Rechnung **oder die Vorgabe einer Spalte** ändert, erhöht `NOW` in `place.js`; `tests/fixtures/mcp-defaults.json` hält die Vorgaben fest. Der Prüfwert ist mit einem Schlüssel gebildet, denn in den Zeilen stehen auch Prüfsummen von Passwörtern.
 2. **Gezeigt wird jedes Ziel.** Jede Stelle, zu der etwas führt oder die eine Kopie bekommt, steht als eigene Zeile da, ebenso die Zahl der erlaubten Geräte.
 3. **Keine Antwort heißt „Bitte nachsehen“.** Antwortet ein Endpunkt nicht rechtzeitig, ist der Schritt `attention` und die Anfrage `needs_attention`, nie `failed`: „alles wie vorher“ wäre geraten. Bis er wirklich fertig ist, ist **genau diese Stelle** gesperrt (`held`), für Claude und für die Person; alles andere läuft weiter. Danach lässt es sich nur zurücknehmen, wenn die Stelle genau dem entspricht, was der Schritt wollte (`reached`). Sonst war es jemand anderes.
 4. **Namen, die Claude vergeben hat, stehen nie allein.** Hat es ein Gerät umbenannt, steht 7 Tage lang der frühere Name dabei, überall wo eine Bestätigungsseite das Gerät nennt (`names.deviceOf`). Vergibt die Person danach selbst einen Namen, endet das. Ein neuer Name darf keine Adresse enthalten und
@@ -302,7 +353,7 @@ Zustand eines Schritts: `waiting`, `running`, `done`, `failed`, `attention`, `sk
 - **Nur die Person, der der Zugang gehört.** Andere Administratoren sehen und stoppen, bestätigen aber nicht. Von der VPN-Adresse des Rechners, auf dem Claude läuft, wird abgelehnt. Das ist nur eine Hilfe gegen Versehen: Derselbe Rechner
   erreicht GateControl auch am VPN vorbei. **Schutz ist der Faktor.**
 - Gültig 15 Minuten. Direkt vor jedem Schritt wird der Zustand mit dem gezeigten verglichen und die Stufe am **dann** geltenden Zustand neu berechnet. Weicht etwas ab oder wird die Stufe strenger: `changed`, nichts wird geschrieben.
-- Höchstens 10 Schritte je Anfrage. `identity` und `outward` stehen nie mit etwas anderem in einer Anfrage. Ausnahme ist das Zurücknehmen: War eine Webadresse vorher offen, steht das Öffnen zusammen mit dem Rest der Anfrage da, zuerst, mit Warnung und immer mit neuer Bestätigung. Die Seite zeigt die strengsten zuerst und nennt die Reihenfolge der Ausführung.
+- Höchstens 10 Schritte je Anfrage. `identity` und `outward` stehen nie mit etwas anderem in einer Anfrage, und was etwas ins Internet öffnet, steht allein (`single`). Ausnahme ist das Zurücknehmen: War eine Webadresse vorher offen, steht das Öffnen zusammen mit dem Rest der Anfrage da, zuerst, mit Warnung und immer mit neuer Bestätigung. Die Seite zeigt die strengsten zuerst und nennt die Reihenfolge der Ausführung.
 - Einmal: `open → approved → running` je Wechsel nur einmal möglich. Startet der Server mitten in einem Schritt neu, sieht er nach, was gilt, und wiederholt nie. Freigegebenes, das noch nicht begonnen hat, verfällt dann.
 - `request_key` oder gleicher Inhalt liefert die offene Anfrage zurück. Höchstens 5 offene. **Höchstens eine offene Mitteilung über Anfragen** je Zugang: Die nächste kommt, wenn über die erste entschieden ist.
   Warnungen (Öffnung ins Internet, Zugang ein oder aus, Bremse) warten nie dahinter.
@@ -365,7 +416,7 @@ Basis `/api/v1/mcp`, nur Administrator-Sitzung, CSRF. Fehler wie überall `{ ok:
 
 **Zurücknehmen** (`gc_undo`, `POST /requests/:id/undo`): Nach jedem Schritt merkt sich GateControl, wie die Stelle danach ist (`after`) und welcher Schritt zurückführt (`undo`). Zurückgenommen wird mit einer **eigenen Anfrage** (`undo_of`), in umgekehrter Reihenfolge.
 
-- Hat seitdem jemand dieselbe Stelle geändert, geschieht nichts (`changed_since`). Einmal zurückgenommen ist `undone`; eine abgelehnte Rücknahme darf noch einmal versucht werden.
+- Hat seitdem jemand dieselbe Stelle geändert, geschieht nichts (`changed_since`). Stammt der Prüfwert von vor einem Update, das anders rechnet (bis 1.379), wird nach der alten Regel verglichen; passt es dann nicht, heißt es `cannot_compare`, denn auch das Update kann der Grund sein. Einmal zurückgenommen ist `undone`; eine abgelehnte Rücknahme darf noch einmal versucht werden.
 - Nicht zurücknehmen lassen sich Schritte mit geheimen Werten und Funktionen ohne `undo` (`not_undoable`).
 - Eine Anfrage ändert jede Stelle höchstens einmal (`same_target`): Der zweite Schritt träfe sonst auf einen Stand, den niemand gesehen hat.
 - **Nimmt die Person selbst zurück** (`by_person`), geht das auch, wenn der Zugang aus, entfernt oder alles gestoppt ist, denn gerade dann will man aufräumen. Dafür zählt nur sie: Administrator, Besitzerin des Zugangs, nicht vom Rechner aus. Es fragt **immer**, auch wo Claude es allein dürfte,

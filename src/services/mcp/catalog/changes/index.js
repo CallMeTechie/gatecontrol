@@ -8,7 +8,8 @@
 //   de, en   title      area, effect, always, why   ../../stage.js; `always: false` needs `why`
 //   params   { name: { type: 'id' | 'int' | 'boolean' | 'text' | 'choice', min?, max?, of?, optional?, say } }
 //   state(params, ctx)       how the place is now: everything the person is shown and everything that
-//                            decides, with a sum over the whole row and what hangs on it (place.js). McpError not_found
+//                            decides, with a sum over the whole row and what hangs on it (place.js). McpError not_found.
+//                            The function that leads back has the same state for the same place: they are compared
 //   plan(params, now, ctx)   → { target, lines, did, warnings?, effect?, always?, undo? } — nothing is changed here
 //                            lines: [[word of mcp.line.*, value (valueOf), 'warn'?]]; a device always as
 //                            { device: names.deviceOf(id) }, so that a name Claude gave it stands beside the old one undo: { function, params } leads back
@@ -16,11 +17,14 @@
 //                            did: [word of mcp.did.*, { values of its .sum }], for the log; mcp.ask.* is the title it is asked with
 //   call(params, now)        → { params, body } for the endpoint
 //   run(params, now, ctx)    instead of call, when it takes several steps; ctx.call(route, { params, body }) is an endpoint
-//   clean(params)            the same in one spelling, throws McpError params
+//   clean(params, ctx)       the same in one spelling, throws McpError params. ctx.undo: it leads back, take it as it is
+//   notFrom(params)          numbers of devices nobody may confirm it from: it would cut off their own way back
+//   notes(params, { access, who })  what is true for whoever looks right now, as words of mcp.warn.*; shown, not confirmed
 //   behindSignIn(params)        the same with a login in front, null when it has one or needs none
 //   reached(params, now, before)  does the place hold what the step wanted? Asked when its answer came too late: without a
 //                            yes nobody can say whose change is there, and it cannot be taken back. Needed with `undo`
 //   slow(params)             it waits for something outside (a certificate): others go on meanwhile, its place stays taken
+//   single (from plan)       it opens something to the internet: nothing else in its request, not even another opening
 //   isOver(params, accessId)  what it made ended by itself: nothing to take back
 //   deletes, rev             ../../brake.js; ../../functions.js loosened()
 //   out(body)                → what the model gets, named by hand
@@ -31,12 +35,12 @@
 const { McpError } = require('../../errors');
 const plain = require('../../plain');
 
-const FILES = ['devices', 'web'];
+const FILES = ['devices', 'gateways', 'web', 'addresses', 'hosts'];
 /** A value as the person sees it. Nothing that decides is ever cut off: what is too long is refused in params. */
 const { shown } = plain;
 
 /** What the model sent, checked. A field nobody named is a mistake, not passed on. */
-function parse(entry, given) {
+function parse(entry, given, ctx = null) {
   const g = given === undefined || given === null ? {} : given;
   const bad = (field, reason) => new McpError('params', { field, ...(reason ? { reason } : {}) });
   if (typeof g !== 'object' || Array.isArray(g)) throw bad('params');
@@ -52,7 +56,7 @@ function parse(entry, given) {
           : typeof v !== 'string' || v.length > t.max || !v.isWellFormed() || plain.has(v)))) throw bad(k);
     out[k] = t.type === 'text' ? v.trim() : v;
   }
-  return entry.clean ? entry.clean(out) : out;
+  return entry.clean ? entry.clean(out, ctx) : out;
 }
 
 const TYPE = { int: (t) => ({ type: 'integer', minimum: t.min || 1, ...(t.max ? { maximum: t.max } : {}), description: t.say }), id: (t) => ({ type: 'integer', minimum: 1, description: t.say }), boolean: (t) => ({ type: 'boolean', description: t.say }), text: (t) => ({ type: 'string', maxLength: t.max, description: t.say }), choice: (t) => ({ type: 'string', enum: [...t.of], description: t.say }) };
@@ -63,7 +67,8 @@ const schemaOf = (entry) => ({
 /** 'text' | { word, n?, to? } one of ours | { device: names.deviceOf(id), rest? } */
 function valueOf(v) {
   if (v === null || typeof v !== 'object') return { value: shown(v) };
-  if (v.word) return { word: `mcp.word.${v.word}`, ...(v.n === undefined ? {} : { n: v.n }), ...(v.to === undefined ? {} : { to: shown(v.to) }) };
+  const at = v.at ? { at: v.at } : {};
+  if (v.word) return { word: `mcp.word.${v.word}`, ...at, ...(v.n === undefined ? {} : { n: v.n }), ...(v.to === undefined ? {} : { to: shown(v.to) }) };
   const d = v.device;
   return { value: shown(d.name), ...(v.rest ? { rest: shown(v.rest) } : {}), ...(d.was ? { was: shown(d.was), since: new Date(d.since).toISOString() } : {}) };
 }
@@ -71,13 +76,13 @@ function valueOf(v) {
 function functionOf(id, e) {
   return Object.freeze({
     ...e, id,
-    state: async (p, ctx) => e.state(parse(e, p), ctx),
+    state: async (p, ctx) => e.state(parse(e, p, ctx), ctx),
     async prepare(given, ctx) {
-      const params = parse(e, given);
+      const params = parse(e, given, ctx);
       const now = await e.state(params, ctx);
       const r = await e.plan(params, now, ctx);
       return {
-        params, before: now, target: r.target, effect: r.effect, always: r.always, claims: r.claims || [], undo: r.undo || null,
+        params, before: now, target: r.target, effect: r.effect, always: r.always, single: r.single === true, claims: r.claims || [], undo: r.undo || null,
         texts: { title: { key: `mcp.ask.${r.did[0]}`, params: {} }, lines: r.lines.map(([word, value, kind]) => ({ key: `mcp.line.${word}`, params: valueOf(value), ...(kind ? { kind } : {}) })), warnings: (r.warnings || []).map((w) => ({ key: `mcp.warn.${w}`, params: {} })),
           did: { key: `mcp.did.${r.did[0]}`, params: {} }, sum: { key: `mcp.did.${r.did[0]}.sum`, params: Object.fromEntries(Object.entries(r.did[1]).map(([k, v]) => [k, shown(v)])) } },
       };

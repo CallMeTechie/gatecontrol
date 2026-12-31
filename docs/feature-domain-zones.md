@@ -186,6 +186,8 @@ type ScanInput = { vip_ip: string; target: { mode: 'existing'; route_id: number 
                                         | { mode: 'new'; nas_ip: string; nas_gateway_peer_id: number } };
 ```
 
+Eine Domain ohne Ziel übernimmt das Ziel ihrer ersten Adresse, aber nie deren
+Öffnung ins Internet: `default_external_enabled` bleibt, wie es eingestellt ist.
 Neue Einträge erben `external_enabled` von `zone.default_external_enabled`
 und das Ziel von der Zone; `https_enabled` = 1 bei `type: 'http'`.
 

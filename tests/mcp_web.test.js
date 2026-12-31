@@ -65,6 +65,17 @@ describe('a web address for its computer', () => {
     assert.equal((await gc('gc_status')).web_domain, '*.werkstatt.example.com');
   });
 
+  it('sealed before an update that sums up differently: still as Claude left it, until somebody changes it', async () => {
+    await make('alt.werkstatt.example.com');
+    const id = routeOf('alt.werkstatt.example.com').id;
+    const place = require('../src/services/mcp/catalog/changes/place');
+    const sums = place.asOf(1, () => { web.seal(id); return w.db.prepare('SELECT sum FROM mcp_web WHERE route_id = ?').get(id).sum; });
+    assert.match(sums, /^[0-9a-f]{64}$/);
+    assert.equal(web.untouched(web.mine(id)), true);
+    w.db.prepare("UPDATE routes SET custom_headers = '{}' WHERE id = ?").run(id);
+    assert.equal(web.untouched(web.mine(id)), false);
+  });
+
   it('asks outside of its domain, without one, and always for the internet, and says what it is', async () => {
     const other = await make('foto.example.com');
     assert.equal(other.state, 'waiting');
@@ -439,9 +450,15 @@ describe('rather with a sign-in in front', () => {
     assert.equal((await change([['routes.close', { address: 'lang.werkstatt.example.com' }]])).error, undefined);
   });
 
-  it('two of them in one request come one after the other', async (t) => {
-    swap(t, 'reachable', async (d) => { if (d.startsWith('zweite')) assert.ok(routeOf('erste.werkstatt.example.com')); });
-    const r = await change([['routes.create', { address: 'erste.werkstatt.example.com', port: 1, visible: 'internet' }], ['routes.create', { address: 'zweite.werkstatt.example.com', port: 2, visible: 'internet' }]]);
+  it('two of them never in one request, but for the way back; there they come one after the other', async (t) => {
+    swap(t, 'reachable', async () => {});
+    const [one, two] = ['erste', 'zweite'].map((x, i) => ['routes.create', { address: `${x}.werkstatt.example.com`, port: i + 1, visible: 'internet' }]);
+    assert.equal((await change([one, two])).error, 'apart');
+    for (const x of [one, two]) await approve((await change([x])).request);
+    const shut = await change([two, one].map(([, p]) => ['routes.close', { address: p.address }]));
+    assert.equal(shut.state, 'done');
+    publish.reachable = async (d) => { if (d.startsWith('zweite')) assert.ok(routeOf('erste.werkstatt.example.com')); };
+    const r = await gc('gc_undo', { request: shut.request });
     await approve(r.request);
     assert.deepEqual([w.store.request(r.request).state, w.store.steps(r.request).map((s) => s.state)], ['done', ['done', 'done']]);
     assert.ok(routeOf('zweite.werkstatt.example.com'));

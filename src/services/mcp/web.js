@@ -67,12 +67,17 @@ function sumOf(routeId) {
   const r = getDb().prepare('SELECT * FROM routes WHERE id = ?').get(routeId);
   if (!r) return null;
   const { claude_until: _, ...rest } = place.strip('routes', r);
-  return place.sum({ route: rest, rest: Object.fromEntries(place.ofRoutes().map((t) => [t, place.rows(t, 'route_id', routeId)])), rules: place.rows('access_rules', 'target_id', routeId).filter((x) => x.target_type === 'route'), names: r.route_type === 'l4' ? [] : require('../assistant/plans/actions/loginGate').row(routeId).names });
+  return place.sum({ route: rest, rest: place.onRoute(routeId), rules: place.rows('access_rules', 'target_id', routeId).filter((x) => x.target_type === 'route'), names: r.route_type === 'l4' ? [] : require('../assistant/plans/actions/loginGate').row(routeId).names });
 }
 /** As Claude left it. */
 const seal = (routeId) => getDb().prepare('UPDATE mcp_web SET sum = ? WHERE route_id = ? AND closed_at IS NULL').run(sumOf(routeId), routeId);
 /** Did nobody but Claude change it? What cannot be told counts as changed: Claude then asks. */
-const untouched = (w) => !!w.sum && w.sum === sumOf(w.route_id);
+function untouched(w) {
+  if (!w.sum) return false;
+  // sealed before an update that sums up differently
+  const place = require('./catalog/changes/place');
+  return w.sum === place.asOf(place.versionOf(w.sum), () => sumOf(w.route_id));
+}
 
 // a clock that was corrected by a moment is no reason, one that was wrong by hours would keep an address open for as long
 const CLOCK_MS = 10 * 60000;
@@ -92,6 +97,17 @@ function due(id, now = Date.now()) {
 const making = new Set();
 /** → done() */
 function busyWith(id) { making.add(id); return () => making.delete(id); }
+/**
+ * An address made for the person, not for the computer of Claude (routes.add): it only has an end while it is being made, so
+ * that whatever happens on the way is cleaned up. Finished: it is hers, and nothing here is left of it.
+ */
+function handOver(id) {
+  const db = getDb();
+  db.transaction(() => {
+    db.prepare('UPDATE routes SET claude_ref = NULL, claude_from = NULL, claude_until = NULL WHERE claude_ref = (SELECT ref FROM mcp_web WHERE id = ?)').run(id);
+    db.prepare('DELETE FROM mcp_web WHERE id = ?').run(id);
+  })();
+}
 /** The person keeps it: no end any more, and no longer Claude's. → 'kept' | 'none' | 'busy': it is not finished yet, or it has to go */
 function keep(routeId, now = Date.now()) {
   const db = getDb();
@@ -177,7 +193,7 @@ async function sweeping(now) {
     if (w.route_id !== r.id) getDb().prepare('UPDATE mcp_web SET route_id = ? WHERE id = ?').run(r.id, w.id);
     // the access may be gone; the person may have led it elsewhere, then the computer does not matter
     const p = getDb().prepare('SELECT allowed_ips FROM peers WHERE id = ?').get(w.peer_id == null ? r.peer_id : w.peer_id);
-    const there = r.target_ip !== w.target_ip || (!!p && String(p.allowed_ips).split(',').some((x) => x.trim().split('/')[0] === w.target_ip));
+    const there = making.has(w.id) || r.target_ip !== w.target_ip || (!!p && String(p.allowed_ips).split(',').some((x) => x.trim().split('/')[0] === w.target_ip));
     const over = past(w.created_at, w.ends_at, now) || isOver(r, now);
     if (there && !over) continue;
     try {
@@ -202,4 +218,4 @@ function relink(rows) {
 }
 const rows = () => getDb().prepare('SELECT * FROM mcp_web').all();
 
-module.exports = { loginEmail, clean, under, domainFor, mine, openOf, openFor, closeAll, markFor, seal, untouched, isOver, due, keep, busyWith, listed, room, begin, link, forget, NOTE, closed, sweep, rows, relink, OPEN_MAX, DAY_MAX, WEEK_MAX, SAME_MAX };
+module.exports = { loginEmail, clean, under, domainFor, mine, openOf, openFor, closeAll, markFor, seal, untouched, isOver, due, keep, handOver, busyWith, listed, room, begin, link, forget, NOTE, closed, sweep, rows, relink, OPEN_MAX, DAY_MAX, WEEK_MAX, SAME_MAX };
