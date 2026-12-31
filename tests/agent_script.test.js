@@ -147,7 +147,7 @@ describe('the script', () => {
   it('wrong arguments stop it with a sentence, in German or English', () => {
     const cases = [[[], /Der Code fehlt/, null], [[], /unvollständig/, '7F3A-91C2'], [[], /falsche Zeichen/, '7F3A-91C2-0B5D-E44G'], [[], /falsche Zeichen/, `${CODE.slice(0, 18)}\n`],
       // the code as an argument would be in the process list
-      [[CODE], /Aufruf: GC_CODE=/], [['--bogus'], /Aufruf/], [['--user'], /Aufruf/], [['--user', 'root'], /root kann nicht/], [['--user', 'Kim X'], /Ungültiger Kontoname/],
+      [[CODE], /Aufruf: \[GC_CODE=/], [['--bogus'], /Aufruf/], [['--user'], /Aufruf/], [['--user', 'root'], /root kann nicht/], [['--user', 'Kim X'], /Ungültiger Kontoname/],
       [['--user', '-rf'], /Ungültiger Kontoname/], [['--user', 'a'.repeat(33)], /zu lang/], [['--name', 'a\nb'], /Ungültiger Gerätename/], [['--name', 'x'.repeat(401)], /Ungültiger Gerätename/], [['--no-ssh'], /Aufruf/]];
     for (const [args, re, code] of cases) {
       const r = run(args, { env: { LANG: 'de_DE.UTF-8' }, code });
@@ -160,6 +160,38 @@ describe('the script', () => {
 
   // stops the script right after its arguments and shows what a program it starts would see
   const afterArguments = (cmd) => agentScript.script().body.replace('  if [ "$(id -u)" -ne 0 ]; then through_sudo; return; fi\n', `  ${cmd}\n  exit 0\n`);
+
+  // what the shell knows after the arguments, in a terminal of its own (script, util-linux)
+  const inTerminal = (args, { stdin = '', env = {} } = {}) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gc-agentsh-'));
+    fs.writeFileSync(`${dir}/s`, afterArguments('printf "console=%s code=%s\\n" "$console" "$code"'));
+    return spawnSync('script', ['-qec', `cat ${dir}/s | sh -s -- ${args}`, '/dev/null'], { input: stdin, encoding: 'utf8', timeout: 20000, env: { PATH: process.env.PATH, LANG: 'de_DE.UTF-8', ...env } });
+  };
+
+  it('without a code the console of the agent takes over, with one nothing changes', (t) => {
+    if (spawnSync('script', ['--version']).status !== 0) return t.skip('no script');
+    assert.match(inTerminal('--user kim --name Test --no-tmux --desktop').stdout, /console=yes code=\r?\n/);
+    assert.match(inTerminal('--user kim', { env: { GC_CODE: CODE } }).stdout, new RegExp(`console= code=${CODE}`));
+    // a code that is there but wrong is said, not passed over
+    assert.match(inTerminal('', { env: { GC_CODE: '7F3A' } }).stdout, /unvollständig/);
+    // what the console cannot do asks for a code as before
+    for (const a of ['--open', '--no-ssh --desktop']) assert.match(inTerminal(a, { stdin: `${CODE}\n` }).stdout, new RegExp(`Code aus GateControl:[^]*console= code=${CODE}`), a);
+  });
+
+  it('the console gets every option as it was given, and an agent without one is named', () => {
+    const hand = (version, help, set) => run([], { text: agentScript.script().body.replace('\nmain "$@"\n', () => `
+tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+printf '%s\\n' '#!/bin/sh' 'case $1 in version) echo gatecontrol-agent ${version} ;; help) echo "${help}" ;; *) for a; do printf "<%s>" "$a"; done ;; esac' >"$tmp/gatecontrol-agent"; chmod 755 "$tmp/gatecontrol-agent"; PATH=$tmp:$PATH
+package='' lang=de tmux=yes user='' name='' desktop=''; ${set}
+confirm_in_gatecontrol
+`) });
+    const help = 'sudo gatecontrol-agent setup <server> [--lan]';
+    assert.equal(hand('9.0.0', help, '').stdout, `<setup><https://${HOST}><--lang><de>`);
+    assert.equal(hand('9.0.0', help, "user=kim name='Kims Büro' tmux='' desktop=yes").stdout, `<setup><https://${HOST}><--lang><de><--user><kim><--name><Kims Büro><--no-tmux><--desktop>`);
+    const old = hand('1.4.0', 'sudo gatecontrol-agent setup', '');
+    assert.deepEqual([old.status, old.stdout], [1, '']);
+    assert.match(old.stderr, /Der installierte gatecontrol-agent 1\.4\.0 kann das noch nicht, nötig ist \d+\.\d+\.\d+\. .*Fernzugriff einen Code/);
+  });
 
   it('no program the script starts finds the code in its environment, not even through a variable of the person', () => {
     const r = run([], { text: afterArguments('env'), env: { code: 'exported', GC_CODE: CODE } });
