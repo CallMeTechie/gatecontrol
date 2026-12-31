@@ -110,6 +110,7 @@
     setSwitch('gssh-enabled', v.enabled, false);
     setSwitch('gssh-remote', v.enabled && v.remote, !v.enabled);
     setSwitch('gssh-share', v.enabled && v.share, !v.enabled);
+    setSwitch('gssh-files', v.enabled && v.files, !v.enabled);
     stTag.hidden = false;
     stTag.className = 'tag ' + (v.enabled && v.key ? 'tag-green' : 'tag-grey');
     stTag.textContent = t(v.enabled && v.key ? 'st.gssh.state_on' : 'st.gssh.state_off');
@@ -247,6 +248,7 @@
   toggle('gssh-enabled', 'enabled');
   toggle('gssh-remote', 'remote');
   toggle('gssh-share', 'share');
+  toggle('gssh-files', 'files');
 
   window.GCSettingsExt = window.GCSettingsExt || {};
   window.GCSettingsExt.fernwartung = { load() { return reload(); } };

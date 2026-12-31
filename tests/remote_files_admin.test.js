@@ -355,6 +355,32 @@ describe('as administrator behind the page', { skip: real.skip }, () => {
       assert.deepEqual(log.filter(([a]) => ['upload', 'sudo_off'].includes(a)).map(([a, d]) => [a, d.as, d.code]), [['upload', 'root', undefined], ['sudo_off', undefined, undefined]], 'the end is the last line');
     });
   }
+  it('the page is closed: what root had begun goes as well, wherever it lies; a withdrawal still ends at once', async () => {
+    const parts = () => { const out = []; const look = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { if (e.isDirectory()) look(path.join(d, e.name)); else if (/^\.gc-.*\.part$/.test(e.name)) out.push(e.name); } }; look(home); look(rootHome); return out.length; };
+    for (const [reason, stay] of [['normal', 0], ['logout', 1]]) {
+      w = area();
+      await act({ op: 'start' });
+      await rise();
+      w.root.trash._uid = async () => process.getuid();
+      await act({ op: 'upload', as: 'root', dir: id(home), name: 'n', size: 5 });
+      assert.equal(parts(), 1);
+      const s = w.root.sftp;
+      w.close(reason);
+      if (stay) assert.ok(s.closed);
+      await w.ending;
+      assert.ok(s.closed);
+      assert.equal(parts(), stay, reason);
+      for (const d of [home, rootHome]) { fs.rmSync(d, { recursive: true, force: true }); fs.mkdirSync(d); }
+    }
+  });
+  it('the access ends while sudo is asked: „ended“, not an error of the connection', async () => {
+    fs.writeFileSync(mode, 'hang');
+    await act({ op: 'start' });
+    const r = supertest(app).post('/x/do').send({ op: 'root_on', password: PW }).then((x) => [x.status, x.body.error]);
+    await pause(100);
+    w.close('logout');
+    assert.deepEqual(await r, [410, 'ended']);
+  });
   it('a request that hangs does not keep anybody administrator, not even when nothing more fits in', async () => {
     const before = limits.grace;
     limits.grace = 200;

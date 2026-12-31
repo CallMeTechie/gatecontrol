@@ -362,7 +362,7 @@ function peerChanged(before, after) {
 function lastSession(peerId) {
   try {
     const r = db().prepare(`SELECT s.id, s.user_id, s.started_at, s.ended_at, s.duration_seconds, s.status, s.recording_id, s.end_reason, u.username, u.display_name
-      FROM remote_sessions s LEFT JOIN users u ON u.id = s.user_id WHERE s.plugin_id = ? AND s.target_id = ? ORDER BY s.id DESC LIMIT 1`).get(OWNER, targetId(peerId));
+      FROM remote_sessions s LEFT JOIN users u ON u.id = s.user_id WHERE s.plugin_id = ? AND s.target_id = ? AND s.engine != 'files' ORDER BY s.id DESC LIMIT 1`).get(OWNER, targetId(peerId));
     if (!r) return null;
     let rec = null;
     if (r.recording_id) {
@@ -403,6 +403,7 @@ function view(peerId) {
     line: mode === 'manual' ? manualLine() : null,
     lastSession: lastSession(row.id),
     recording: rec,
+    files: keys.filesAllowed(),
     canOpen: !!(st.enabled && keys.enabled() && s.current && keys.readable(s.current) && mode !== 'update' && (mode === 'manual' ? !!st.user : true)),
   };
 }

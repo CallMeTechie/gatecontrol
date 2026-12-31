@@ -131,6 +131,28 @@ SNMP).
 **Prüfen:** Das Terminal zeigt oben „SSH · <Gateway> · gcadmin“ und eine
 Eingabeaufforderung wie `gcadmin@gw-keller:~$`.
 
+### Schritt 4: Dateien ansehen und übertragen (freiwillig)
+
+Ohne Befehle zu tippen, kannst du auch Dateien auf dem Gateway ansehen, hoch-
+und herunterladen, umbenennen und löschen.
+
+1. Öffne **Einstellungen › Fernwartung per SSH** und schalte **Dateien auf
+   Gateways erlauben** ein. Der Schalter ist am Anfang aus.
+2. Klicke auf der Gateway-Seite unter **Funktionen** auf **Dateien** und
+   bestätige wie beim Terminal. Ist das Terminal schon offen, findest du
+   **Dateien** auch dort.
+
+Das solltest du wissen:
+
+- Gelöschtes liegt 30 Tage im **Papierkorb** und lässt sich zurückholen.
+- Für Dateien, die dem System gehören, gibt es **Als Administrator öffnen**. Ein
+  roter Balken zeigt, solange das gilt.
+- Dateien, die das nächste Update des Gateways ersetzt, sind markiert.
+- Wer was hoch- oder herunterlädt, ändert oder löscht, steht im Protokoll. Der
+  Inhalt steht dort nie.
+- Nach 30 Minuten ohne Benutzung ist Schluss. Ausschalten beendet die Dateien
+  sofort.
+
 ### Kopieren und Einfügen im Terminal
 
 Das gilt für jedes SSH-Terminal von GateControl, auch im Plugin „Fernzugriff“.

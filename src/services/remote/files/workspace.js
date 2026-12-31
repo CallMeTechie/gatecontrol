@@ -39,9 +39,13 @@ const AT_ONCE = 4; // requests of one area that run at a time; more wait
 const WAITING_MAX = 20;
 const running = new Map(); // person → transfers under way
 // ms: a file that is just being replaced is brought to its end before the connection goes, but not for ever
-// stall: a transfer that does not move for this long (a browser that reads or sends nothing more) ends by itself
-const limits = { grace: 3000, stall: 5 * 60 * 1000 };
+// stall, stallDown: an upload or a download that does not move for this long ends by itself. A download has longer: the
+// way to the browser takes megabytes at once, and a slow line says nothing until they are through
+const limits = { grace: 3000, stall: 5 * 60 * 1000, stallDown: 30 * 60 * 1000 };
 
+// ends that take nothing away: the page is closed, nobody used it, its time is over. Nobody goes on with what was begun, so
+// its parts go as well
+const LEFT = new Set(['normal', 'idle', 'time_limit']);
 // refused before anything was changed: no line in the log
 const NOTHING_DONE = new Set(['invalid', 'system', 'exists', 'is_folder', 'no_trash', 'mounted', 'moved', 'in_trash', 'not_found', 'busy', 'offset', 'size', 'no_space', 'unsupported']);
 
@@ -87,12 +91,14 @@ async function* steady(source, ms) {
 }
 
 class Workspace {
-  constructor({ person, connect, target = '', login = null, account = null, startIn = null, write = false, sudo = false, rootHome = '/root', system = [], audit }) {
+  constructor({ person, connect, target = '', login = null, account = null, startIn = null, write = false, sudo = false, rootHome = '/root', system = [], gateway = false, replaced = null, audit }) {
     // forgotten, nobody would notice: whose it is, and that what happens is written down
     if (person == null || typeof audit !== 'function' || typeof connect !== 'function') throw new TypeError('Workspace: person, connect and audit are needed');
     // without them the tries with a sudo password would be counted for nobody
     if (sudo && (!target || (typeof login !== 'string' && typeof login !== 'function') || !login)) throw new TypeError('Workspace: sudo needs target and login');
-    Object.assign(this, { person, connect, target, login, account, startIn, write, sudo, rootHome, system, audit }); // system: paths.danger
+    Object.assign(this, { person, connect, target, login, account, startIn, write, sudo, rootHome, system, gateway, replaced, audit });
+    // system: paths.danger; gateway: the page says so; replaced(path): the next update writes this file anew
+    this.given = system;
     this.aborter = new AbortController();
     this.atOnce = 0;
     this.waiting = [];
@@ -121,6 +127,7 @@ class Workspace {
   close(reason = 'closed') {
     if (this.ended) return;
     this.ended = reason;
+    this.why = reason;
     if (this.root) this.root.close('ended', reason);
     this.aborter.abort(new SftpError('ended'));
     for (const go of this.waiting.splice(0)) go();
@@ -142,8 +149,7 @@ class Workspace {
     this.uploads.clear();
     const live = this.sftp && !this.sftp.closed;
     const wait = also.filter(Boolean);
-    // the page is closed ('normal'): nobody goes on with what was begun, so its part goes as well
-    const left = (u) => u.finishing || u.old || (!u.done && (u.cancelled || this.ended === 'normal'));
+    const left = (u) => u.finishing || u.old || (!u.done && (u.cancelled || LEFT.has(this.why)));
     if (live) wait.push(...all.filter(left).map((u) => this._through(u)));
     const last = () => { shut(); for (const u of all) this._left(u); };
     if (!wait.length) { last(); return; }
@@ -153,7 +159,7 @@ class Workspace {
 
   async _through(u) {
     await u.finishing;
-    if (!u.done && (u.cancelled || this.ended === 'normal')) await u.cancel(this.sftp).catch(() => {}); // its part still lies there
+    if (!u.done && (u.cancelled || LEFT.has(this.why))) await u.cancel(this.sftp).catch(() => {}); // its part still lies there
     await this._giveBack(u, this.sftp);
   }
 
@@ -255,6 +261,8 @@ class Workspace {
     } catch (e) { client.end(); throw this.ended ? new SftpError('ended') : e; }
     if (this.ended) { sftp.close('ended'); throw new SftpError('ended'); }
     this.home = home;
+    // without the line in it GateControl does not get in any more: what lies in it asks for its name as well
+    if (this.gateway) this.system = [...this.given, paths.join(home, '.ssh')];
     this.trash = new Trash(sftp, { home, system: this.system, still: () => this._still() });
     this.sftp = sftp;
     return sftp;
@@ -291,7 +299,7 @@ class Workspace {
         if (p && (await s.stat(paths.absolute(p))).type === 'dir') dir = paths.absolute(p);
       } catch { if (s.closed) throw s.closed; /* the home then */ }
     }
-    return { dir: paths.idOf(dir), home: paths.idOf(this.home), write: this.write, account: this.account,
+    return { dir: paths.idOf(dir), home: paths.idOf(this.home), write: this.write, account: this.account, ...(this.gateway ? { gateway: true, updates: !!this.replaced } : {}),
       sudo: this.sudo && (await s.stat(this.home)).uid !== 0 }; // who is root already needs no sudo
   }
 
@@ -332,6 +340,10 @@ class Workspace {
       root.announce();
       for (const { target, old } of this.owed.splice(0)) root.bringBack(target, old);
       return {};
+    } catch (e) {
+      // what sudo says while the access ends is only its end
+      if (this.ended) throw new SftpError('ended');
+      throw e;
     } finally { this.rising = false; }
   }
 
@@ -386,6 +398,7 @@ class Workspace {
       free: r.space ? r.space.free : null, total: r.space ? r.space.total : null, readOnly: !!(r.space && r.space.readOnly),
       entries: r.entries.map((e) => ({
         id: e.id, name: show(Buffer.from(e.id, 'base64url')), type: e.type, size: e.size == null ? null : e.size, mtime: e.mtime == null ? null : e.mtime, hidden: e.name.startsWith('.'), ...this._ownerOf(e),
+        ...(this.replaced && this.replaced(paths.join(r.path, Buffer.from(e.id, 'base64url')).toString('utf8')) ? { replaced: true } : {}),
         ...(e.link ? { link: { target: e.link.target == null ? null : show(Buffer.from(e.link.target)), type: e.link.type } } : {}),
       })),
     };
@@ -650,7 +663,7 @@ class Workspace {
     const cut = () => { done().catch(() => {}); };
     // the browser takes nothing more: over, or it would keep the area open as long as its ticket lives
     const stalled = new AbortController();
-    const timer = setTimeout(() => { stalled.abort(new SftpError('timeout')); cut(); }, limits.stall);
+    const timer = setTimeout(() => { stalled.abort(new SftpError('timeout')); cut(); }, limits.stallDown);
     const done = async () => {
       if (over) return;
       over = true;
@@ -677,7 +690,7 @@ class Workspace {
  */
 class RootArea extends Workspace {
   constructor(area, sftp, own, names) {
-    super({ person: area.person, connect: async () => { throw new SftpError('root_over'); }, account: area.account, write: area.write, system: area.system, audit: (a, d) => area.audit(a, { ...d, as: 'root' }) });
+    super({ person: area.person, connect: async () => { throw new SftpError('root_over'); }, account: area.account, write: area.write, system: area.system, replaced: area.replaced, audit: (a, d) => area.audit(a, { ...d, as: 'root' }) });
     Object.assign(this, { area, sftp, own, names, home: paths.absolute(area.rootHome) });
     this.trash = new Trash(sftp, { home: this.home, root: true, system: this.system, still: () => this._still() });
   }
@@ -696,6 +709,7 @@ class RootArea extends Workspace {
   close(reason, why = reason, waited = false) {
     if (this.ended) return;
     this.ended = reason;
+    this.why = why;
     this.aborter.abort(new SftpError(reason));
     if (waited) this.sftp.close(reason);
     this._end([], () => {

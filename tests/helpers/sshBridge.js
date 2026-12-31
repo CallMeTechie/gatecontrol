@@ -54,9 +54,11 @@ async function start({ wrap = (cmd) => ['/bin/sh', ['-c', cmd]], env = process.e
     },
     /** Nothing of the device runs any more: what it still had to do is done. Whoever does not end by itself is ended. */
     async idle(ms = 3000) {
-      const over = [...log.children].map((c) => new Promise((r) => { c.once('close', r); }));
-      const timer = setTimeout(() => { for (const c of log.children) c.kill('SIGKILL'); }, ms);
-      await Promise.all(over);
+      const over = Promise.all([...log.children].map((c) => new Promise((r) => { c.once('close', r); })));
+      let timer;
+      // what a killed shell had started may sleep on: that does nothing any more
+      const late = new Promise((r) => { timer = setTimeout(() => { for (const c of log.children) c.kill('SIGKILL'); log.children.clear(); r(); }, ms); });
+      await Promise.race([over, late]);
       clearTimeout(timer);
     },
     stop() { for (const c of clients) c.end(); srv.close(); for (const c of log.children) c.kill('SIGKILL'); },
