@@ -370,6 +370,21 @@ Adressen im VPN und im eigenen Netz werden ohnehin nie gesperrt.
 **Prüfen:** In der Liste „Gerade gesperrt“ steht bei solchen Adressen
 „Anmeldeversuche mit unbekannten Benutzernamen“.
 
+### Ich habe die Anmeldung einer Webadresse geändert – wer muss sich neu anmelden?
+
+Alle, die dort angemeldet sind, wenn du die E-Mail-Adresse, die Art der
+Anmeldung, das Passwort oder den zweiten Faktor änderst oder die Dauer verkürzt.
+Schaltest du nur „Anmeldung aus den GateControl-Apps erlauben“ aus, müssen sich
+nur die neu anmelden, die über die App hineingekommen sind. Speicherst du ohne
+solche Änderung oder verlängerst du die Dauer, bleibt jeder angemeldet.
+
+- **Freigabe-Links gelten weiter.** Wie viele es sind, steht im Formular bei der
+  Anmeldung. Beenden kannst du sie direkt darunter.
+- **Schon offene Dauerverbindungen (WebSocket) laufen weiter,** bis die Seite
+  neu geladen wird oder die Verbindung abbricht. Erst dann gilt die neue
+  Anmeldung auch für sie. Das betrifft Seiten, die sich ständig selbst
+  aktualisieren, zum Beispiel eine Haussteuerung.
+
 ### Was ist im Backup?
 
 GateControl kennt drei Sicherungen. Du findest alle unter „Einstellungen“ →

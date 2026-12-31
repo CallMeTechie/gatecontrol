@@ -61,6 +61,8 @@ function disableSharing(routeId) {
   const db = getDb();
   const tx = db.transaction(() => {
     const auth = db.prepare('SELECT auth_type FROM route_auth WHERE route_id = ?').get(routeId);
+    // the guests first: with the link gone their share_link_id is empty (ON DELETE SET NULL)
+    db.prepare("DELETE FROM route_auth_sessions WHERE route_id = ? AND (share_link_id IS NOT NULL OR email = 'share')").run(routeId);
     db.prepare('DELETE FROM route_auth_share_links WHERE route_id = ?').run(routeId);
     if (auth && auth.auth_type === 'share') {
       db.prepare('DELETE FROM route_auth_sessions WHERE route_id = ?').run(routeId);
@@ -70,7 +72,6 @@ function disableSharing(routeId) {
       });
       return true;
     }
-    db.prepare('DELETE FROM route_auth_sessions WHERE route_id = ? AND share_link_id IS NOT NULL').run(routeId);
     return false;
   });
   return tx();
