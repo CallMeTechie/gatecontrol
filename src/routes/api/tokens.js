@@ -108,7 +108,7 @@ router.post('/:id/owner-impact', (req, res) => {
   const grants = require('../../services/deviceGrants');
   const user = Number(req.body && req.body.user_id);
   const device = grants.deviceOf(token, user);
-  return res.json({ ok: true, device, ...(device ? grants.look([device.id], user) : { losing: [], accesses: [], own: false, household: false, anew: false }) });
+  return res.json({ ok: true, device, ...(device ? grants.look([device.id], user) : { losing: [], accesses: [], own: false, household: [], anew: false }) });
 });
 
 /**

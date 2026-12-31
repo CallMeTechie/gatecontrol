@@ -61,7 +61,7 @@ einer anderen Person geht. Benutzen es mehrere, muss die Anfrage sagen, ob es mi
 Vorschau `POST /tokens/:id/owner-impact`). Adressen für bestimmte Personen erreicht jedes Gerät, das ihnen
 gehört oder auf dem sie einen App-Zugang haben, und damit alle, die es benutzen; der Dialog sagt das. App-Zugänge anderer Personen bleiben auf dem
 Gerät, außer `end_accesses` beendet sie (Vorgabe im Dialog), auch die ohne Person. Der Zugang des Haushaltskontos bleibt immer; die Vorschau meldet ihn
-(`household`), und der Dialog kommt dann auch, wenn nichts wegfällt. `anew` heißt: Ohne die anderen Zugänge bleibt dem Gerät keiner, es muss neu eingerichtet werden. Besitzer, Freigaben, Zugänge und das Sperren mit neuen Schlüsseln ändern sich
+(`household`, die Namen der Geräte), und der Dialog kommt dann auch, wenn nichts wegfällt. `anew` heißt: Ohne die anderen Zugänge bleibt dem Gerät keiner, es muss neu eingerichtet werden. Besitzer, Freigaben, Zugänge und das Sperren mit neuen Schlüsseln ändern sich
 in einer Transaktion (`deviceGrants.give`, `deviceAccess.endOthers`); VPN, Webserver und Mitteilungen folgen, ein Fehler dort lässt nichts offen. Verglichen wird unabhängig von der Schreibweise im IP-Filter.
 
 **Lizenz:** Eine neue Lizenz schaltet keine Geräte ein, deren Person deaktiviert ist (`waitingForPerson`). Sie kommen mit dem Konto zurück,
