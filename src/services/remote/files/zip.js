@@ -16,7 +16,7 @@ const { SftpError } = require('./sftp');
 const FILES_MAX = 50000; // entries, folders as well
 const SIZE_MAX = 20 * 1024 * 1024 * 1024; // before packing
 const LOOK_MS = 30000;
-const LITTLE = 16 * 1024 * 1024; // of a file that names no size (/proc)
+const LITTLE = 2 * 1024 * 1024; // a file that names no size (/proc) is read whole before it goes in, or it is left out
 const SMALL = 256 * 1024; // read ahead, several at a time: over a slow line each needs many answers
 const AHEAD = 8;
 const FOLDERS = 8; // looked at at a time
@@ -24,8 +24,8 @@ const BIG = 0xfffffffe; // from here on the numbers need ZIP64
 const NOTES = 1000; // lines
 const SQUEEZED = /\.(zip|gz|tgz|bz2|xz|zst|7z|rar|jar|docx|xlsx|pptx|odt|apk|deb|rpm|png|jpe?g|gif|webp|avif|heic|mp[34]|m4[av]|mov|mkv|webm|ogg|opus|flac|woff2?|pdf)$/i;
 const WORDS = {
-  de: { note: 'Nicht enthalten.txt', title: 'Diese Einträge sind nicht im ZIP:', link: 'Verknüpfung', denied: 'keine Leserechte', not_found: 'inzwischen weg', not_file: 'keine normale Datei', more: (n) => `… und ${n} weitere` },
-  en: { note: 'Not included.txt', title: 'These entries are not in the ZIP:', link: 'link', denied: 'no permission to read', not_found: 'gone meanwhile', not_file: 'not a regular file', more: (n) => `… and ${n} more` },
+  de: { note: 'Nicht enthalten.txt', title: 'Diese Einträge sind nicht im ZIP:', link: 'Verknüpfung', denied: 'keine Leserechte', not_found: 'inzwischen weg', not_file: 'keine normale Datei', no_size: 'nennt keine Größe und ist zu lang', more: (n) => `… und ${n} weitere` },
+  en: { note: 'Not included.txt', title: 'These entries are not in the ZIP:', link: 'link', denied: 'no permission to read', not_found: 'gone meanwhile', not_file: 'not a regular file', no_size: 'names no size and is too long', more: (n) => `… and ${n} more` },
 };
 
 /** One name as it stands in the ZIP: nothing a system takes for a separator, a drive, a stream or a mark of the writing direction. */
@@ -186,13 +186,15 @@ async function* pack(s, { list, left }, { lang = 'de', still = () => {}, big = B
       open.add(h);
       const a = await s.fstat(h);
       if (a.type !== 'file') throw new SftpError('not_file');
-      if (!a.size || a.size > SMALL) return { e, a, h };
+      if (a.size > SMALL) return { e, a, h };
       const parts = [];
-      for await (const d of s.contents(h, { window: 3 })) parts.push(d);
+      let n = 0;
+      for await (const d of s.contents(h, { window: 3 })) { parts.push(d); n += d.length; if (!a.size && n > LITTLE) break; }
+      if (!a.size && n > LITTLE) { await shut(h); return { e, why: 'no_size' }; } // cut off it would look complete
       const all = Buffer.concat(parts);
       if (all.length < a.size) throw new SftpError('short');
       await shut(h);
-      return { e, a, data: all.subarray(0, a.size) }; // a log that grows meanwhile: as far as it was
+      return { e, a, data: a.size ? all.subarray(0, a.size) : all }; // a log that grows meanwhile: as far as it was
     } catch (x) {
       if (h) await shut(h);
       if (skips(s, x)) return { e, why: x.code };
@@ -207,7 +209,7 @@ async function* pack(s, { list, left }, { lang = 'de', still = () => {}, big = B
       if (some.length) yield some;
       if (n >= size) return;
     }
-    if (size !== LITTLE && n < size) throw new SftpError('short');
+    if (n < size) throw new SftpError('short');
   }
   const ahead = [];
   try {
@@ -218,7 +220,7 @@ async function* pack(s, { list, left }, { lang = 'de', still = () => {}, big = B
       still();
       if (why) { out.push({ path: e.path, why }); continue; }
       if (e.dir) { yield* entry(e.path, { dir: true, mode: e.mode, mtime: e.mtime }); continue; }
-      try { yield* entry(e.path, { mode: a.mode, mtime: a.mtime, size: a.size || 0, body: data ? [data] : upTo(h, a.size || LITTLE) }); } finally { if (h) await shut(h); }
+      try { yield* entry(e.path, { mode: a.mode, mtime: a.mtime, size: data ? data.length : a.size, body: data ? [data] : upTo(h, a.size) }); } finally { if (h) await shut(h); }
     }
     if (out.length) {
       const text = [words.title, '', ...out.slice(0, NOTES).map((x) => `${x.path} – ${words[x.why] || words.not_file}`), ...(out.length > NOTES ? [words.more(out.length - NOTES)] : []), ''].join('\r\n');

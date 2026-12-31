@@ -360,7 +360,8 @@ Ordner und mehrere Dateien kommen als ein ZIP. Es entsteht beim Herunterladen in
 wird es gespeichert. Entpackt wird nichts, ZIP-Dateien auf dem Gerät bleiben gewöhnliche Dateien.
 
 - **Vorher zählen:** `zip` sieht erst alles durch: höchstens 50.000 Einträge (`too_many`), 20 GB vor dem Packen (`zip_large`), 30 Sekunden
-  (`zip_slow`). Die 20 GB gelten beim Packen noch einmal für das, was wirklich gelesen wird. Dateien ohne Größenangabe (`/proc`) enden nach 16 MB.
+  (`zip_slow`). Die 20 GB gelten beim Packen noch einmal für das, was wirklich gelesen wird. Dateien ohne
+  Größenangabe (`/proc`) kommen bis 2 MB ganz hinein, längere bleiben draußen und stehen in der Liste. Abgeschnitten wird nie.
 - **Links** unterhalb der Auswahl werden weder verfolgt noch eingepackt, ebenso Pipes und Geräte. Ein selbst ausgewählter Link steht wie beim
   Herunterladen für sein Ziel. Wird eine Datei nach dem Zählen gegen einen Link getauscht, bleibt sie draußen.
 - **Was fehlt,** steht mit Grund in „Nicht enthalten.txt“ am Ende des ZIP, auch Dateien ohne Leserechte. Die Seite sagt es dazu.

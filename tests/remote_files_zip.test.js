@@ -35,9 +35,9 @@ describe('zip', { skip: real.skip }, () => {
   const lines = (a) => log.filter(([x]) => x === a).map(([, d]) => d);
   const make = (tree, at = home) => { for (const [k, v] of Object.entries(tree)) { if (typeof v === 'object' && !Buffer.isBuffer(v)) { fs.mkdirSync(path.join(at, k)); make(v, path.join(at, k)); } else fs.writeFileSync(path.join(at, k), v); } };
   /** Written to a file and read by Python → { name: { … } } */
-  const read = (bytes) => { const f = path.join(tmp, crypto.randomBytes(6).toString('hex')); fs.writeFileSync(f, bytes); const l = JSON.parse(execFileSync('python3', ['-I', '-c', READ, f], { maxBuffer: 1 << 28 })); fs.rmSync(f); return Object.assign(Object.fromEntries(l.map((e) => [e.name, { ...e, text: e.data == null ? null : Buffer.from(e.data, 'base64').toString() }])), {}); };
+  const readZip = (bytes) => { const f = path.join(tmp, crypto.randomBytes(6).toString('hex')); fs.writeFileSync(f, bytes); const l = JSON.parse(execFileSync('python3', ['-I', '-c', READ, f], { maxBuffer: 1 << 28 })); fs.rmSync(f); return Object.assign(Object.fromEntries(l.map((e) => [e.name, { ...e, text: e.data == null ? null : Buffer.from(e.data, 'base64').toString() }])), {}); };
   const fetch = async (key) => supertest(app).get('/x/download/' + key).buffer(true).parse((res, cb) => { const b = []; res.on('data', (d) => b.push(d)); res.on('end', () => cb(null, Buffer.concat(b))); res.on('error', cb); });
-  const get = async (names, o = {}) => { const a = await act({ op: 'zip', ...o, dir: id(o.dir || home), ids: names.map(id) }); const r = await fetch(a.download); assert.equal(r.status, 200); return { ...a, head: r.headers, raw: r.body, in: read(r.body) }; };
+  const get = async (names, o = {}) => { const a = await act({ op: 'zip', ...o, dir: id(o.dir || home), ids: names.map(id) }); const r = await fetch(a.download); assert.equal(r.status, 200); return { ...a, head: r.headers, raw: r.body, in: readZip(r.body) }; };
 
   const area = (o = {}) => { const mine = log; return new Workspace({ person: 1, account: 'demo', write: true, connect: () => device.connect(), audit: (a, d) => mine.push([a, d]), ...o }); };
   before(async () => {
@@ -122,7 +122,7 @@ describe('zip', { skip: real.skip }, () => {
     s.openFile = async (q, how, m) => { if (String(q).endsWith('/b')) throw new SftpError('denied'); return openFile.call(s, q, how, m); };
     const a = await act({ op: 'zip', dir: id(home), ids: [id('web')] });
     fs.rmSync(p('web', 'c'));
-    const got = read((await fetch(a.download)).body);
+    const got = readZip((await fetch(a.download)).body);
     assert.deepEqual(Object.keys(got).sort(), ['Nicht enthalten.txt', 'web/', 'web/a']);
     assert.ok(/web\/b – keine Leserechte/.test(got['Nicht enthalten.txt'].text) && /web\/c – inzwischen weg/.test(got['Nicht enthalten.txt'].text));
     s.list = async () => { throw new SftpError('denied'); };
@@ -137,7 +137,7 @@ describe('zip', { skip: real.skip }, () => {
     fs.rmSync(p('web', 'a'));
     fs.symlinkSync('../geheim', p('web', 'a'));
     const { body } = await fetch(a.download);
-    assert.ok(/web\/a – keine normale Datei/.test(read(body)['Nicht enthalten.txt'].text) && !body.includes('GEHEIM'));
+    assert.ok(/web\/a – keine normale Datei/.test(readZip(body)['Nicht enthalten.txt'].text) && !body.includes('GEHEIM'));
   });
 
   it('too much is refused before anything is read', async () => {
@@ -158,15 +158,26 @@ describe('zip', { skip: real.skip }, () => {
     assert.deepEqual(lines('download'), []);
   });
 
-  it('files that say nothing of their size do not go on without end', async () => {
-    const block = Buffer.alloc(8 * 1024 * 1024);
-    const s = { closed: null, lstat: async () => ({ type: 'file' }), openFile: async () => 'h', fstat: async () => ({ type: 'file', size: 0 }), closeHandle: async () => {}, contents: async function* () { for (;;) yield block; } };
-    const list = [{ src: Buffer.from('/x'), path: 'x.png', dir: false, size: 0 }];
-    let n = 0;
-    for await (const c of zip.pack(s, { list, left: [] })) n += c.length;
-    assert.ok(n < 17 * 1024 * 1024);
-    // many of them: what is really read counts, not what was said before
-    await assert.rejects((async () => { for await (const c of zip.pack(s, { list: list.concat(list), left: [] }, { max: 20 * 1024 * 1024 })) n += c.length; })(), (e) => e.code === 'zip_large');
+  it('a file that says nothing of its size: whole, or left out and listed — never cut off', async () => {
+    const MB = 1024 * 1024;
+    const block = Buffer.alloc(MB, 'x');
+    let read = 0;
+    const s = { closed: null, lstat: async () => ({ type: 'file' }), openFile: async (q) => String(q), fstat: async (h) => ({ type: 'file', size: h.startsWith('/gross') ? 3 * MB : 0 }), closeHandle: async () => {},
+      contents: async function* (h) { const end = h === '/endlos' ? Infinity : h === '/genau' ? 2 : h === '/leer' ? 0 : 3; for (let i = 0; i < end; i++) { read++; yield block; } } };
+    const list = (...n) => n.map((x) => ({ src: Buffer.from('/' + x), path: x, dir: false, size: 0 }));
+    const out = [];
+    for await (const c of zip.pack(s, { list: list('genau', 'endlos', 'leer', 'laenger'), left: [] })) out.push(c);
+    const got = readZip(Buffer.concat(out));
+    assert.deepEqual([got.genau.size, got.leer.size, Object.keys(got).sort()], [2 * MB, 0, ['Nicht enthalten.txt', 'genau', 'leer']]);
+    for (const n of ['endlos', 'laenger']) assert.ok(got['Nicht enthalten.txt'].text.includes(n + ' – nennt keine Größe'), n);
+    assert.ok(read < 12);
+    // what is really read counts, not what was said before
+    await assert.rejects((async () => { for await (const c of zip.pack(s, { list: list('gross1', 'gross2'), left: [] }, { max: 5 * MB })) out.push(c); })(), (e) => e.code === 'zip_large');
+  });
+
+  it('/proc as it is: a text there comes whole', { skip: !fs.existsSync('/proc/self/limits') }, async () => {
+    const got = await get(['limits'], { dir: '/proc/self' });
+    assert.ok(/Max open files/.test(got.in.limits.text) && got.in.limits.text.endsWith('\n'));
   });
 
   it('the numbers of ZIP64, tried with small ones', async () => {
@@ -175,7 +186,7 @@ describe('zip', { skip: real.skip }, () => {
     const plan = await zip.plan(s, [{ path: Buffer.from(p('web')), name: Buffer.from('web') }]);
     const out = [];
     for await (const c of zip.pack(s, plan, { big: 10 })) out.push(c);
-    const got = read(Buffer.concat(out));
+    const got = readZip(Buffer.concat(out));
     assert.deepEqual([got['web/a'].text, got['web/b'].text, got['web/c/d'].text], ['a'.repeat(3000), 'b', 'd']);
   });
 
