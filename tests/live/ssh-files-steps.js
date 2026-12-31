@@ -68,7 +68,7 @@ async function run(h) {
     };
     /** A button of the plugin → the session page it opens (a tab of its own). */
     const opened = async (p, click) => { const [n] = await Promise.all([p.context().waitForEvent('page'), click()]); n.setDefaultTimeout(15000); await n.waitForLoadState('domcontentloaded'); return n; };
-    const row = (p, name) => p.locator('.rf-row', { has: p.locator('.rf-nm b', { hasText: new RegExp('^' + name.replace(/[.()]/g, '\\$&') + '$') }) });
+    const row = (p, name) => p.locator('.rf-row', { has: p.locator('.rf-nm b').and(p.getByText(name, { exact: true })) });
     const dlg = (p) => p.locator('dialog.rf-dlg');
     const menu = async (p, name, item) => { await row(p, name).getByRole('button', { name: 'Mehr zu' }).click(); await p.getByRole('menuitem', { name: item, exact: true }).click(); };
     /** The sftp-server programs that run on the device, of everybody or of one account (sudo itself not counted). */
