@@ -225,6 +225,17 @@ describe('the times', () => {
     assert.deepEqual(rules.listRules('route', id).map((x) => [x.mode, x.schedule]), [['allow', work.times]]);
   });
 
+  it('what is left holds for some days only, or is over: taking the other away opens the address', async () => {
+    const id = route('u.example.com', open);
+    const add = (x) => rules.createRule({ target_type: 'route', target_id: id, mode: 'allow', schedule: work.times, ...x }).id;
+    const rule = add({});
+    const over = add({ schedule: 'Sa 10:00-12:00', valid_until: '2020-01-01' });
+    const effect = async () => { const p = await page(await change('routes.remove_times', { id, rule })); w.db.prepare('DELETE FROM mcp_requests').run(); return p.effect; };
+    assert.equal(await effect(), 'outward');
+    rules.updateRule(over, { valid_until: null });
+    assert.equal(await effect(), 'change', 'narrower: the other one still holds every week');
+  });
+
   it('closed right now is said; a rule of another address is not found; nonsense is refused', async () => {
     const id = route('p.example.com');
     assert.ok((await page(await change('routes.add_times', { id, mode: 'block', times: 'Mo-So 00:00-23:59' }))).warnings.includes('closed_now'));

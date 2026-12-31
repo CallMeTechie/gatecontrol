@@ -290,8 +290,9 @@ module.exports = {
     plan(p, now) {
       const r = oneRule(p, now);
       const next = now.rules.filter((x) => x !== r);
-      // the last „only at these times“ gone, or a block: open at more times. One of several „only“: fewer
-      const wider = r.on && (r.mode === 'block' || !next.some((x) => x.on && x.mode === 'allow'));
+      // the last „only at these times“ gone, or a block: open at more times. One of several „only“: fewer. One that holds for
+      // some days only does not count as left: on the others the address would be open all day
+      const wider = r.on && (r.mode === 'block' || !next.some((x) => x.on && x.mode === 'allow' && !x.from && !x.until));
       return timesPlan(p, now, next, wider, { shown: [], did: ['times_removed', { address: nameOf(now) }], lines: [ruleLine('times_was', r)], undo: r.on ? { function: 'routes.add_times', params: { id: p.id, ...givenRule(r) } } : null });
     },
     reached: (p, now, was) => now.rules.length === was.rules.length - 1,
