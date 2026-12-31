@@ -201,9 +201,13 @@
         return is((n & 0x3fff) + 1, ((n >>> 14) & 0x3fff) + 1);
       },
       'image/avif': function () {
-        // the boxes „ispe“, of the whole picture and of its parts, stand near the beginning
+        // „ispe“, of the whole picture and of its parts, stands in the box „meta“; in any other it means nothing
+        var from = 0;
+        while (word(from + 4) !== 'meta') { if (v.getUint32(from) < 8) return null; from += v.getUint32(from); }
+        var end = from + v.getUint32(from);
+        if (end - from < 8 || end > 65536) return null; // more than anybody needs to say it
         var all = [];
-        for (var at = 4; at + 16 <= b.length && at < 65536; at++) if (b[at] === 0x69 && word(at) === 'ispe') all.push(is(v.getUint32(at + 8), v.getUint32(at + 12)));
+        for (var at = from + 8; at + 16 <= Math.min(end, b.length); at++) if (b[at] === 0x69 && word(at) === 'ispe') all.push(is(v.getUint32(at + 8), v.getUint32(at + 12)));
         return most(all);
       },
       'image/bmp': function () { return dib(14); },

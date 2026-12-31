@@ -144,6 +144,7 @@ describe('file area: page', () => {
     const seg = (m, data) => B([0xff, m], be(data.length + 2, 2), data);
     const sof = (m, w, h) => seg(m, B([8], be(h, 2), be(w, 2), [3, 0, 0, 0]));
     const gif = (w, h, ...frames) => B('GIF89a', le(w, 2), le(h, 2), [0x80, 0, 0], Buffer.alloc(6), [0x21, 0xf9, 4, 0, 0, 0, 0, 0], ...frames.map(([x, y, fw, fh]) => B([0x2c], le(x, 2), le(y, 2), le(fw, 2), le(fh, 2), [0, 2, 2, 0x44, 1, 0])), [0x3b]);
+    const meta = (...x) => { const d = B(be(0, 4), ...x); return B(be(d.length + 8, 4), 'meta', d); };
     const ispe = (w, h) => B(be(20, 4), 'ispe', be(0, 4), be(w, 4), be(h, 4));
     const dib = (w, h) => { const b = Buffer.alloc(40); b.writeUInt32LE(40, 0); b.writeInt32LE(w, 4); b.writeInt32LE(h, 8); return b; };
     const files = {
@@ -154,7 +155,7 @@ describe('file area: page', () => {
       'webp VP8X': [riff('VP8X', B([0, 0, 0, 0], le(16383999, 3), le(9, 3))), 16384000, 10],
       'webp VP8': [riff('VP8 ', B([0, 0, 0], [0x9d, 1, 0x2a], le(16000, 2), le(0xc000 + 12000, 2))), 16000, 12000],
       'webp VP8L': [riff('VP8L', B([0x2f], le(11999 * 16384 + 15999, 4), [0])), 16000, 12000],
-      avif: [B(be(20, 4), 'ftypavif', Buffer.alloc(8), ispe(512, 512), ispe(9000, 8000)), 9000, 8000],
+      avif: [B(be(20, 4), 'ftypavif', Buffer.alloc(8), be(24, 4), 'free', ispe(1, 1).subarray(0, 16), meta(ispe(512, 512), ispe(9000, 8000))), 9000, 8000],
       'bmp, upside down': [B('BM', Buffer.alloc(12), dib(20000, -15000)), 20000, 15000],
       'icon with a png': [B([0, 0, 1, 0, 1, 0], Buffer.alloc(12), le(22, 4), png(40000, 30000)), 40000, 30000],
     };
@@ -168,6 +169,10 @@ describe('file area: page', () => {
     assert.equal(K.pictureSize(new Uint8Array(png(0, 5)), 'image/png'), null);
     assert.equal(K.pictureSize(new Uint8Array(B([0xff, 0xd8], sof(0xc0, 50, 0))), 'image/jpeg'), null);
     assert.equal(K.pictureSize(new Uint8Array(png(5, 5)), 'constructor'), null);
+    // a small size put in front, the real one far behind: not known, so the page asks first
+    const far = B(be(20, 4), 'ftypavif', Buffer.alloc(8), be(70000, 4), 'free', ispe(8, 8), Buffer.alloc(70000 - 28));
+    assert.deepEqual({ ...K.pictureSize(new Uint8Array(B(be(20, 4), 'ftypavif', Buffer.alloc(8), be(28, 4), 'free', ispe(8, 8), meta(ispe(60000, 60000)))), 'image/avif') }, { w: 60000, h: 60000 });
+    for (const x of [B(far, meta(ispe(60000, 60000))), B(be(20, 4), 'ftypavif', Buffer.alloc(8), meta(ispe(8, 8), Buffer.alloc(66000), ispe(60000, 60000)))]) assert.equal(K.pictureSize(new Uint8Array(x), 'image/avif'), null);
     // not from the start of its buffer
     const all = B('xyz', png(7, 8));
     assert.equal(K.pictureSize(new Uint8Array(all.buffer, all.byteOffset + 3, all.length - 3), 'image/png').h, 8);
