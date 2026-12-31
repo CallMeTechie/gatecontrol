@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.381.0] — 2026-12-31
+
+### Features
+- Claude Code verwaltet Webadressen und Hosts, immer mit Bestätigung (#742)
+
+---
+
 ## [1.380.1] — 2026-12-31
 
 ### Fixes
