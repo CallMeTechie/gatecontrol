@@ -302,6 +302,21 @@ describe('text files', { skip: real.skip }, () => {
     assert.deepEqual(parts(), []);
   });
 
+  it('the connection ends just when the old one lies in the bin: said as that, whichever way', async () => {
+    for (const gap of [false, true]) {
+      fs.writeFileSync(p('a'), 'alt');
+      const upload = await begin(await show('a'), 'neu');
+      if (gap) w.sftp.extensions.delete('hardlink@openssh.com');
+      const { trash, sftp } = w;
+      const u = w.uploads.get(upload);
+      const { put } = trash;
+      // as the end of root does it (workspace.js _left)
+      trash.put = async (...x) => { const r = await put.apply(trash, x); sftp.close('closed'); u.old = null; return r; };
+      assert.equal((await act({ op: 'upload_finish', upload }, 502)).error, 'closed');
+      assert.equal(u.old, null);
+    }
+  });
+
   it('a device that cannot do it, and two names of one file: as before', async () => {
     for (const without of ['hardlink@openssh.com', 'posix-rename@openssh.com', null]) {
       fs.writeFileSync(p('a'), 'alt');

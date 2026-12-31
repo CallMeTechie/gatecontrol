@@ -35,6 +35,12 @@ class Staged {
     return p;
   }
 
+  /** It lies in the bin for sure. The end of root may have come with the answer and looks after it already (workspace.js _left). */
+  _putAway() {
+    if (!this.old) throw this.sftp.closed || new SftpError('closed');
+    this.old = { ...this.old, sure: true };
+  }
+
   /** Whoever extends it may look at the old one, once nobody finds it by its name any more. */
   async _checkOld() {}
 
@@ -52,7 +58,7 @@ class Staged {
     const atOnce = !!old && await this._atOnce(old, here, system);
     if (old && !atOnce) {
       // where it will lie is known before it goes: a break can come at any moment
-      try { await this.trash.put(this.target, { system, onPlace: (place) => { this.old = place; } }); this.old = { ...this.old, sure: true }; } catch (e) { if (!s.closed) this.old = null; throw e; }
+      try { await this.trash.put(this.target, { system, onPlace: (place) => { this.old = place; } }); this._putAway(); } catch (e) { if (!s.closed) this.old = null; throw e; }
       // what lies in the bin now is what was really replaced: is it not what it should be, back with it
       try { await this._checkOld(this.trash.fileOf(this.old.bin, this.old.id)); } catch (e) {
         if (!s.closed) await this.giveBack(s, this.trash).catch(() => {});
@@ -91,6 +97,7 @@ class Staged {
       this.old = null;
       return false;
     }
+    this._putAway();
     const { bin, id } = this.old;
     const file = this.trash.fileOf(bin, id);
     const undo = async () => { if (!s.closed) await this.giveBack(s, this.trash).catch(() => {}); };
