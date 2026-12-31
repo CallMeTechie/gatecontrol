@@ -11464,7 +11464,7 @@ html.as-sizing iframe{pointer-events:none}
 .rf-title span{font-weight:400; color:var(--muted)}
 .rf-root:not([hidden]){display:flex; align-items:center; gap:10px; flex:none; min-height:46px; padding:6px 12px 6px 14px; background:#b8271f; color:#fff} .rf-root b{flex:1; min-width:0; font-weight:700; font-size:13.5px} .rf-root .rf-slim{display:none}
 .rf .rf-root .rf-btn{border-color:rgba(255,255,255,.75); background:transparent; color:#fff} .rf .rf-root .rf-btn:hover{border-color:#fff; background:rgba(255,255,255,.14)} .rf .rf-root .rf-btn:focus-visible{outline-color:#fff}
-.rf-foot b{color:var(--text)} .rf-foot b.is-root{color:var(--red)}
+.rf-foot:has(.rf-way){flex-wrap:wrap} .rf-way.is-lost{color:var(--red)} .rf-foot b{color:var(--text)} .rf-foot b.is-root{color:var(--red)}
 .rf-radio{margin-bottom:16px; padding:5px 14px; border:1px solid var(--line-2); border-radius:12px; background:var(--surface-2)} .rf-radio label{display:flex; align-items:center; gap:10px; min-height:40px; cursor:pointer} .rf-radio span{min-width:0; overflow-wrap:anywhere}
 .rf input[type="radio"]{appearance:none; flex:none; width:18px; height:18px; margin:0; border:1.5px solid var(--muted); border-radius:50%; cursor:pointer} .rf input[type="radio"]:checked{border:5.5px solid var(--teal)}
 .rf button.rf-ib,.rf span.rf-ib{display:inline-flex; align-items:center; justify-content:center; flex:none; width:36px; height:36px; padding:0; border-radius:9px; color:var(--muted)}
