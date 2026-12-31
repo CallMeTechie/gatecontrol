@@ -40,12 +40,12 @@ const serverLines = (word, stored) => (stored ? listOf(stored) : byDefault()).ma
 
 /** Devices whose app takes them over by itself: without DNS servers of their own, as netTrial.js lets them count. */
 const takers = () => getDb().prepare("SELECT id, user_id FROM peers WHERE enabled = 1 AND COALESCE(dns, '') = '' AND COALESCE(peer_type, 'regular') <> 'gateway' AND client_platform IN ('android', 'android-tv', 'windows')").all();
-/** Devices that ask the DNS protection of the VPN now and would not with these servers. */
-function leaving(list) {
+/** Of the devices that take them over, those that ask the DNS protection of the VPN until now and would not with these servers. */
+function leaving(before, after, devices) {
   const child = require('../../../childProtection');
-  if (child.asksUs(list)) return null;
-  const all = getDb().prepare("SELECT id FROM peers WHERE COALESCE(dns, '') = '' AND COALESCE(peer_type, 'regular') <> 'gateway'").all().map((p) => p.id);
-  const p = child.protectedAmong(all);
+  // it did not hold before either: nothing is lost
+  if (child.asksUs(after) || !child.asksUs(before)) return null;
+  const p = child.protectedAmong(devices.map((d) => d.id));
   return p && p.devices ? p : null;
 }
 
@@ -69,7 +69,7 @@ module.exports = {
       const later = require('../../../peerDns').waiting().length;
       // what the devices get, also when that is the default of this server
       const list = p.servers ? listOf(p.servers) : byDefault();
-      const lost = leaving(list);
+      const lost = leaving(now.servers ? listOf(now.servers) : byDefault(), list, devices);
       const by = (kind) => list.filter((ip) => kindOf(ip) === kind);
       const at = new Map(by('vpn').map((ip) => [ip, deviceAt(ip)]));
       const pc = by('vpn').find((ip) => at.get(ip) && at.get(ip).id === ctx.access.peer_id);

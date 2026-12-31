@@ -302,17 +302,43 @@ describe('a network change of Claude', () => {
       } finally { w.db.prepare('DELETE FROM peers WHERE id = ?').run(id); w.db.prepare('UPDATE peers SET enabled = 1 WHERE id = ?').run(phone); }
     });
 
-    it('how many devices leave the DNS protection, and none when it asks GateControl still', async () => {
+    it('how many of the devices that take them over leave the DNS protection, and none where it did not hold before', async () => {
+      const peers = require('../src/services/peers');
       const vpn = require('../src/services/vpnDns');
       const cfg = require('../config/default');
-      const was = [vpn.available, cfg.dns.enabled];
+      const was = [vpn.available, cfg.dns.enabled, cfg.wireguard.dns];
       [vpn.available, cfg.dns.enabled] = [() => true, true];
       w.db.prepare('INSERT INTO vpn_dns (id, settings, updated_at) VALUES (1, ?, 1)').run(JSON.stringify({ enabled: true, profiles: [{ id: 'default' }] }));
+      const family = w.db.prepare("INSERT INTO groups (name, kind) VALUES ('Familie', 'family')").run().lastInsertRowid;
+      w.db.prepare("INSERT INTO group_members (group_id, user_id, role) VALUES (?, ?, 'child')").run(family, alex.id);
+      const made = [];
+      const make = async (name, platform, userId) => { const { id } = await peers.create({ name, userId }); made.push(id); w.db.prepare('UPDATE peers SET client_platform = ? WHERE id = ?').run(platform, id); };
+      /** → [taken over by, who leaves] with `now` in the setting */
+      const said = async (now, servers) => {
+        settings.set('custom_dns', now);
+        const t = (await seen((await change('network.dns', { servers })).request)).steps[0].texts;
+        w.db.prepare('DELETE FROM mcp_requests').run();
+        const x = t.warnings.find((y) => y.key === 'mcp.warn.dns_unprotected');
+        return [t.lines.find((l) => l.key === 'mcp.line.taken_by').params.n, x ? [Number(x.params.n), Number(x.params.kids)] : null];
+      };
       try {
-        const t = (await seen((await change('network.dns', { servers: '9.9.9.9' })).request)).steps[0].texts.warnings.find((x) => x.key === 'mcp.warn.dns_unprotected');
-        assert.ok(t.params.n >= 1);
-        assert.equal(t.params.kids, '0');
-      } finally { [vpn.available, cfg.dns.enabled] = was; w.db.prepare('DELETE FROM vpn_dns').run(); }
+        // the phone of before(), one of a child, and an iPhone with plain WireGuard, which takes nothing over by itself
+        await make('kinderhandy', 'android', alex.id);
+        await make('iphone', null, kim.id);
+        assert.deepEqual(await said('', '9.9.9.9'), [2, [2, 1]]);
+        assert.deepEqual(await said('10.8.0.1', '10.8.0.1, 9.9.9.9'), [2, [2, 1]]);
+        assert.deepEqual(await said('9.9.9.9', ''), [2, null], 'back to GateControl');
+        assert.deepEqual(await said('10.8.0.1,9.9.9.9', '9.9.9.9'), [2, null], 'mixed before');
+        assert.deepEqual(await said('10.8.0.1,9.9.9.9', '10.8.0.1,8.8.8.8'), [2, null], 'mixed before and after');
+        cfg.wireguard.dns = ['1.1.1.1'];
+        assert.deepEqual(await said('', '9.9.9.9'), [2, null], 'a foreign default before');
+      } finally {
+        [vpn.available, cfg.dns.enabled, cfg.wireguard.dns] = was;
+        w.db.prepare('DELETE FROM vpn_dns').run();
+        w.db.prepare('DELETE FROM group_members WHERE group_id = ?').run(family);
+        w.db.prepare('DELETE FROM groups WHERE id = ?').run(family);
+        for (const id of made) w.db.prepare('DELETE FROM peers WHERE id = ?').run(id);
+      }
     });
 
     it('devices the setting does not hold for yet: said before, and a trial that goes back does not take them along', async () => {
