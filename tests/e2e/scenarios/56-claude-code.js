@@ -228,6 +228,20 @@ module.exports = (ctx) => {
         await pics('22-gateway-aus');
         await page.click('.clc-askbuttons button:has-text("Ablehnen")');
         await has('Abgelehnt');
+        // ── Addresses and hosts of the person ──
+        const look = async (fn, params, reason, texts, name) => {
+          const r = await change(fn, params, reason);
+          await page.goto(`${B}/claude-code/${r.request}`);
+          await visible(page, '.clc-askbuttons .btn-primary');
+          const all = await page.textContent('#clc-body');
+          step(`claude: ${fn}: says what the person has to know`, texts.every((x) => all.includes(x)), all);
+          await pics(name);
+          await page.click('.clc-askbuttons button:has-text("Ablehnen")');
+          await has('Abgelehnt');
+        };
+        await look('routes.point', { id: ids.open, device: ids.phone, port: 8080 }, 'Die Seite läuft jetzt auf dem anderen Gerät.', ['Führt bisher zu', 'Alle im Internet', 'landet danach bei diesem Ziel'], '23-ziel');
+        await look('routes.add_port', { protocol: 'tcp', listen: 2222, device: ids.printer, port: 22, visible: 'internet' }, 'Für die Fernwartung.', ['Port ins Internet öffnen', 'Port 2222', 'fernsteuern'], '24-port');
+        await look('routes.delete', { id: ids.inner }, 'Wird nicht mehr gebraucht.', ['Webadresse löschen', 'Alle Einstellungen gehen verloren', 'lässt sich nicht zurücknehmen'], '25-loeschen');
         await world({ claude: { more: true } });
         await page.goto(`${B}/peers/${claude.id}/claude`);
         step('claude: something was added, or it was too much: says why it asks again', await has('kann Claude jetzt mehr als vorher') && await has('in kurzer Zeit sehr viel geändert'));

@@ -72,7 +72,7 @@ async function prepared(access, step, requestId = null, undo = false) {
     throw new McpError('failed', { function: fn.id });
   }
   // the entry can only be loosened by itself, one case only be made stricter
-  return { fn: { ...fn, effect: r.effect || fn.effect, ...(r.always === true ? { always: true } : {}) }, undo: r.undo || null, claims: r.claims || [], function: fn.id, target: r.target, effect: r.effect || fn.effect, params: r.params, before: r.before, texts: r.texts, secret: fn.secret === true };
+  return { fn: { ...fn, effect: r.effect || fn.effect, ...(r.always === true ? { always: true } : {}) }, undo: r.undo || null, claims: r.claims || [], single: r.single === true, function: fn.id, target: r.target, effect: r.effect || fn.effect, params: r.params, before: r.before, texts: r.texts, secret: fn.secret === true };
 }
 
 /** Works the access, and does nothing more urgent forbid it? */
@@ -117,6 +117,8 @@ async function propose(accessId, body, now = Date.now(), { undoOf = null, byPers
   let may = byPerson ? (steps.some((s) => s.fn.locked) ? 'refuse' : 'ask') : stage.stageOfAll(steps.map((s) => s.fn), accesses.areasOf(access));
   if (may === 'refuse') throw new McpError('refused');
   if (steps.some((s) => APART.includes(s.effect) && steps.some((x) => x.effect !== s.effect))) throw new McpError('apart');
+  // each opening is looked at by itself; only the way back may bring several of them at once, all of which were there before
+  if (undoOf === null && steps.length > 1 && steps.some((s) => s.single)) throw new McpError('apart');
   // the second step would meet a place the first has just changed: nobody was shown that
   const taken = steps.flatMap(placesOf);
   if (new Set(taken).size !== taken.length) throw new McpError('same_target');
