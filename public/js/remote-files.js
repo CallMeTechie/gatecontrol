@@ -311,6 +311,21 @@
 
     function download(e) {
       var w = here();
+      act(w, 'download', { id: e.id }).then(function (r) { fetchAway(w, r.download, e.name); }).catch(function (x) { tell(T('download_failed'), say(x.code, e.name, w)); });
+    }
+    /** Folders or several files as one ZIP. Looking at everything comes first and may take a while. */
+    function zip(list) {
+      var w = here();
+      var name = list.length === 1 ? list[0].name : null;
+      var hint = el('span', { class: 'rf-note', role: 'status', text: T('zip_looks') });
+      clear(tools).appendChild(hint);
+      act(w, 'zip', { ids: list.map(function (e) { return e.id; }), lang: o.lang }).then(function (r) {
+        fetchAway(w, r.download, r.name);
+        if (r.left) tell(r.name, N('zip_left', r.left));
+      }).catch(function (x) { tell(T('download_failed'), say(x.code, name, w)); }).then(function () { if (hint.isConnected) drawTools(); });
+    }
+    /** What the server has ready under `key`. */
+    function fetchAway(w, key, name) {
       frame.onload = function () {
         // only a refusal is a page in the frame, a file is not
         var t = '';
@@ -319,14 +334,12 @@
         var code = 'other';
         try { code = JSON.parse(t).error; } catch (x) { /* not ours */ }
         lost(code, w);
-        tell(T('download_failed'), say(code, e.name, w));
+        tell(T('download_failed'), say(code, name, w));
       };
-      act(w, 'download', { id: e.id }).then(function (r) {
-        var url = K.downloadUrl(o.base, r.download, w.root);
-        if (!url) throw fault('invalid');
-        frame.src = url;
-        live.textContent = T('download_started', { name: e.name });
-      }).catch(function (x) { tell(T('download_failed'), say(x.code, e.name, w)); });
+      var url = K.downloadUrl(o.base, key, w.root);
+      if (!url) throw fault('invalid');
+      frame.src = url;
+      live.textContent = T('download_started', { name: name });
     }
     function newFolder() {
       var w = here();
@@ -898,7 +911,7 @@
       more.setAttribute('aria-haspopup', 'menu');
       tools.appendChild(el('div', { class: 'rf-sel' }, [
         el('b', { text: N('picked', p.length) }), el('small', { text: bytes ? K.size(bytes, o.lang) : '' }), el('span', { class: 'rf-grow' }),
-        one && K.isFile(one) ? b('down', 'download', '', function () { download(one); }) : null,
+        one && K.isFile(one) ? b('down', 'download', '', function () { download(one); }) : b('down', 'download_zip', '', function () { zip(p); }),
         S.write ? b('trash', 'delete', ' is-red', function () { remove(p); }) : null,
         S.write ? more : null,
         round('close', T('pick_none'), function () { S.picked = {}; var l = shown(); picked(l, l); })]));
@@ -908,7 +921,7 @@
         K.isFolder(e) ? { icon: 'folder', text: T('open'), run: function () { enter(e); } } : null,
         K.maybeText(e) ? { icon: 'text', text: T(S.write ? 'text_edit' : 'text_view'), run: function () { showText(e); } } : null,
         K.maybePicture(e) ? { icon: 'image', text: T('text_view'), run: function () { showPicture(e); } } : null,
-        K.isFile(e) ? { icon: 'down', text: T('download'), run: function () { download(e); } } : null,
+        K.isFile(e) && !(S.picked[e.id] && chosen().length > 1) ? { icon: 'down', text: T('download'), run: function () { download(e); } } : null,
       ].concat(menuOfMany(S.picked[e.id] ? chosen() : [e]), [
         S.write ? { icon: 'edit', text: T('rename'), run: function () { rename(e); } } : null,
         S.write ? { icon: 'trash', text: T('delete'), danger: true, run: function () { remove(S.picked[e.id] ? chosen() : [e]); } } : null,
@@ -916,11 +929,12 @@
     }
     /** What goes with one entry and with many. */
     function menuOfMany(list) {
-      if (!S.write) return [];
-      return [
+      var pack = list.length > 1 || K.isFolder(list[0]) ? [{ icon: 'down', text: T('download_zip'), run: function () { zip(list); } }] : [];
+      if (!S.write) return pack;
+      return pack.concat([
         { icon: 'copy', text: T('copy_to'), run: function () { paste(list, false); } },
         { icon: 'move', text: T('move_to'), run: function () { paste(list, true); } },
-      ];
+      ]);
     }
     /** Open the folder of an entry: the path of this folder and its name, as bytes. */
     function enter(e) { open(K.within(S.dir, e.id)); }

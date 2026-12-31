@@ -13,6 +13,7 @@ Teilen. **Stand: Server und Seite fertig. Erreichbar erst, wenn das Plugin „Fe
 | `src/services/remote/files/staged.js` | Gemeinsamer Kern von Upload und Kopie: vorläufiger Name, dann der richtige in einem Schritt | da |
 | `src/services/remote/files/copy.js` | Kopieren und Verschieben auf dem Gerät | da |
 | `src/services/remote/files/text.js` | Textdateien ganz lesen, Fingerabdruck des Inhalts | da |
+| `src/services/remote/files/zip.js` | Ordner und mehrere Dateien als ZIP, beim Herunterladen gepackt | da |
 | `src/services/remote/files/tree.js` | Unfertige Kopien von GateControl entfernen | da |
 | `src/services/remote/files/tries.js` | Versuche mit dem sudo-Passwort begrenzen | da |
 | `src/services/remote/files/paths.js`, `folder.js` | Pfade und Namen prüfen, Ordner lesen, anlegen, umbenennen | da |
@@ -352,6 +353,22 @@ Die Seite holt das Bild wie einen Download (`download` mit `view`), höchstens 3
 - Was es ist, sagen die ersten Bytes, nie der Name: PNG, JPEG, GIF, WebP, AVIF, BMP, ICO. Alles andere wird nicht gezeigt, nur heruntergeladen.
 - **SVG** ist Text. Es kann Skripte enthalten und wird nie als Bild oder Seite geöffnet.
 - Das Protokoll sagt `open` statt `download`. Ein Bild zählt als eine Übertragung der Person und endet mit dem Zugang.
+
+## ZIP herunterladen (`zip.js`)
+
+Ordner und mehrere Dateien kommen als ein ZIP. Es entsteht beim Herunterladen in GateControl. Auf dem Gerät läuft kein Programm, und nirgends
+wird es gespeichert. Entpackt wird nichts, ZIP-Dateien auf dem Gerät bleiben gewöhnliche Dateien.
+
+- **Vorher zählen:** `zip` sieht erst alles durch: höchstens 50.000 Einträge (`too_many`), 20 GB vor dem Packen (`zip_large`), 30 Sekunden
+  (`zip_slow`). Die 20 GB gelten beim Packen noch einmal für das, was wirklich gelesen wird. Dateien ohne Größenangabe (`/proc`) enden nach 16 MB.
+- **Links** unterhalb der Auswahl werden weder verfolgt noch eingepackt, ebenso Pipes und Geräte. Ein selbst ausgewählter Link steht wie beim
+  Herunterladen für sein Ziel. Wird eine Datei nach dem Zählen gegen einen Link getauscht, bleibt sie draußen.
+- **Was fehlt,** steht mit Grund in „Nicht enthalten.txt“ am Ende des ZIP, auch Dateien ohne Leserechte. Die Seite sagt es dazu.
+- **Namen** sind für jedes System harmlos: `\ / : * ? " < > |`, Steuer- und Schreibrichtungszeichen werden zu `_`, ebenso Punkte und
+  Leerzeichen am Ende. Kein Name führt beim Entpacken aus dem Zielordner heraus, und keiner verdeckt einen anderen (sonst „(2)“).
+- Rechte ohne setuid und setgid und die Uhrzeit stehen im ZIP, Besitzer nicht. Ab 4 GB wird ZIP64 benutzt.
+- Zählt als eine Übertragung, höchstens zwei gezählte warten auf das Abholen (60 Sekunden). Endet der Zugang, bricht der Download ab.
+- Protokoll: eine Zeile `download` mit `zip`, `count` (Dateien), `chosen` und der Größe des ZIP.
 
 ## Gateways (`gatewaySsh/access.js`, `hostFiles.js`)
 

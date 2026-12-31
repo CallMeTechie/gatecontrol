@@ -92,7 +92,7 @@ module.exports = (ctx) => {
         });
         await row(p, 'logo.png').waitFor({ state: 'detached' });
         const bin = fs.readdirSync(at('.local/share/Trash/files'));
-        step('files move: several at once, the one that was there lies in the bin', many.join('|') === 'Kopieren nach …|Verschieben nach …' && text('sicherung', 'index.html') === 'neu' && bin.length === 1 && text('sicherung', 'css', 'a.css') === 'a' && !fs.existsSync(at('css')), JSON.stringify([many, bin]));
+        step('files move: several at once, the one that was there lies in the bin', many.join('|') === 'Als ZIP herunterladen|Kopieren nach …|Verschieben nach …' && text('sicherung', 'index.html') === 'neu' && bin.length === 1 && text('sicherung', 'css', 'a.css') === 'a' && !fs.existsSync(at('css')), JSON.stringify([many, bin]));
 
         // into itself: said in words
         await menu(p, 'sicherung', 'Kopieren nach');

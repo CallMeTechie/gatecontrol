@@ -27,6 +27,7 @@ const { Trash } = require('./trash');
 const { Upload, download } = require('./transfer');
 const { Job, numbered } = require('./copy');
 const text = require('./text');
+const zip = require('./zip');
 const { SftpError } = require('./sftp');
 
 const PART_BYTES = 8 * 1024 * 1024;
@@ -118,7 +119,8 @@ class Workspace {
     this.opening = null;
     this.uploads = new Map(); // id → Upload, or what is being copied (copy.js)
     this.jobs = new Map(); // id → Job
-    this.tickets = new Map(); // key of a download → { dir, id, until }
+    this.tickets = new Map(); // key of a download → { dir, id, until } or a ZIP: { zip, name, path, … }
+    this.zips = 0; // of these ZIPs, and those still looked at
     this.ended = null; // the reason, once the access is over
     this.leaving = null; // the end of a root that is still being waited for
     this.owed = []; // uploads of a root that broke off, whose old file still lies in the bin
@@ -706,19 +708,62 @@ class Workspace {
     return { download: key };
   }
 
+  /**
+   * Folders and several files as one ZIP, made while it is downloaded → { download, name, files, size, left }. Everything
+   * is looked at before; left: so many entries can not go in (they are listed in the ZIP). What the person chose may be
+   * a link, as with a download; links below it are not followed.
+   */
+  async zipAsk(dir, ids, lang = 'de') {
+    if (!Array.isArray(ids) || !ids.length || ids.length > ITEMS_MAX || new Set(ids).size !== ids.length) throw new SftpError('invalid');
+    const at = pathOfId(dir);
+    const names = ids.map((x) => paths.nameOfId(x));
+    if (this.zips >= 2) throw new SftpError('busy'); // looked at and not fetched: each can hold many names
+    this.zips++;
+    const drop = () => { if (t.on) { t.on = false; clearTimeout(t.timer); this.zips--; } };
+    const t = { on: true, drop };
+    try {
+      const s = await this._sftp();
+      const from = (await s.realpath(at)).raw;
+      const entries = [];
+      for (const n of names) { const p = paths.join(from, n); entries.push({ name: n, path: await s.realpath(p).then((r) => r.raw, (e) => { if (s.closed || e.code !== 'not_found') throw e; return p; }) }); }
+      const plan = await zip.plan(s, entries, { still: () => this._still() });
+      this._still();
+      const up = paths.split(from);
+      const name = Buffer.concat([names.length === 1 ? names[0] : up ? up.name : Buffer.from('Dateien'), Buffer.from('.zip')]);
+      const key = crypto.randomBytes(12).toString('hex');
+      Object.assign(t, { zip: plan, lang: lang === 'en' ? 'en' : 'de', name, path: names.length === 1 ? entries[0].path : from, count: names.length, until: Date.now() + DOWNLOAD_MS });
+      t.timer = setTimeout(() => { this.tickets.delete(key); drop(); }, DOWNLOAD_MS);
+      t.timer.unref();
+      this.tickets.set(key, t);
+      return { download: key, name: show(name), files: plan.files, size: plan.size, left: plan.left.length };
+    } catch (e) { drop(); throw e; }
+  }
+
   async downloadTake(key) {
     const t = this.tickets.get(key);
     this.tickets.delete(key);
     if (!t || Date.now() >= t.until) throw new SftpError('not_found');
-    return this.download(t.dir, t.id, t.view ? 'open' : 'download');
+    if (!t.zip) return this.download(t.dir, t.id, t.view ? 'open' : 'download');
+    try {
+      const s = await this._sftp();
+      return await this._outgoing('download', t.name, { zip: true, count: t.zip.files, ...(t.count > 1 ? { chosen: t.count } : {}) }, async () => {
+        const body = zip.pack(s, t.zip, { lang: t.lang, still: () => this._still() });
+        return { size: 0, path: t.path, body, close: async () => { await body.return(); } };
+      });
+    } finally { t.drop(); }
   }
 
   /** → { name, size, body, close } — the end of body (or close) writes the log: whole or broken. */
   async download(dir, id, action = 'download') {
     const name = paths.nameOfId(id);
+    return this._outgoing(action, name, {}, async () => download(await this._sftp(), paths.join(pathOfId(dir), name)));
+  }
+
+  /** make() → { size (0: not known), path, body, close }; more: goes into the log as well. */
+  async _outgoing(action, name, more, make) {
     const free = this._transfer();
     let d;
-    try { d = await download(await this._sftp(), paths.join(pathOfId(dir), name)); } catch (e) { free(); throw e; }
+    try { d = await make(); } catch (e) { free(); throw e; }
     let size = 0;
     let whole = false;
     let over = false;
@@ -732,7 +777,7 @@ class Workspace {
       clearTimeout(timer);
       this.signal.removeEventListener('abort', cut);
       free();
-      this.audit(action, { path: show(d.path), size, ...(whole || (d.size && size >= d.size) ? {} : { broken: true }) });
+      this.audit(action, { path: show(d.path), size, ...more, ...(whole || (d.size && size >= d.size) ? {} : { broken: true }) });
       await d.close();
     };
     // the access ends: the place is free at once, whether the browser reads on or not
@@ -740,7 +785,7 @@ class Workspace {
     if (this.ended) { await done(); throw new SftpError('ended'); }
     const signal = AbortSignal.any([this.signal, stalled.signal]);
     const body = (async function* () {
-      try { for await (const x of d.body) { if (signal.aborted) throw signal.reason; size += x.length; timer.refresh(); yield x; } whole = true; } finally { await done(); }
+      try { for await (const x of d.body) { if (signal.aborted) throw signal.reason; size += x.length; timer.refresh(); yield x; } if (signal.aborted) throw signal.reason; whole = true; } finally { await done(); }
     })();
     return { name, size: d.size, body, signal, close: async () => { await body.return(); await done(); } };
   }
