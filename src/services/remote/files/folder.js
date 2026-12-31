@@ -54,11 +54,11 @@ async function read(sftp, dir, { now = Date.now(), write = false } = {}) {
 }
 
 /** A new folder in the real folder `dir` → its path; the name is taken: "exists", `dir` is another one by now: "moved". `owner` ({ uid, gid }, as root) needs the bin of root. */
-async function create(sftp, dir, name, { owner = null, trash = null } = {}) {
+async function create(sftp, dir, name, { owner = null, trash = null, onRoot = () => {} } = {}) {
   const at = paths.absolute(dir);
   const p = paths.join(at, name);
   await here(sftp, [at]);
-  if (owner) await trash.folderFor(p, owner, 0o755); else await make(sftp, p, 0o755, trash ? trash.guard() : {});
+  if (owner) { if (await trash.folderFor(p, owner, 0o755)) onRoot(); } else await make(sftp, p, 0o755, trash ? trash.guard() : {});
   return p;
 }
 

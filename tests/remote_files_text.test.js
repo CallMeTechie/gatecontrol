@@ -76,6 +76,14 @@ describe('text files', { skip: real.skip }, () => {
     assert.ok(!JSON.stringify(log).includes('eins') && !JSON.stringify(log).includes('geheim'));
   });
 
+  it('setuid is not for a new text: the answer says that it is gone', async () => {
+    for (const [m, said] of [[0o4755, 1], [0o2750, 1], [0o755, undefined]]) {
+      fs.writeFileSync(p('a'), 'x'); fs.chmodSync(p('a'), m);
+      const r = await save(await show('a'), 'neu');
+      assert.deepEqual([mode('a'), r.special], [(m & 0o777).toString(8), said]);
+    }
+  });
+
   it('to nothing at all, and from nothing', async () => {
     fs.writeFileSync(p('leer'), '');
     const t = await show('leer');
@@ -340,7 +348,7 @@ describe('text files', { skip: real.skip }, () => {
       fs.writeFileSync(p('a'), 'x'); fs.chmodSync(p('a'), m);
       const r = await copy(await show('a'));
       const name = Buffer.from(r.id, 'base64url').toString();
-      assert.deepEqual([mode(name), r.tight], [want, undefined]);
+      assert.deepEqual([mode(name), r.tight, r.special], [want, undefined, undefined]);
       fs.rmSync(p(name));
     }
     // opened with other rights than it has now: what both allow

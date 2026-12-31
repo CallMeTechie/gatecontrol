@@ -100,6 +100,8 @@
       p.then(end, end);
       return p;
     }
+    /** What became of rights and owner, when it is not what was meant → [text] */
+    function notes(r) { return [r.root ? N('stays_root', r.root) : '', r.special ? N('special_gone', r.special) : ''].filter(Boolean); }
     /** Show what is there now, when the page still shows where it was done. */
     function after(w) { if (S.find && w.root === S.root) { seek(S.find.text); return Promise.resolve(); } return S.fault || w.root !== S.root || w.dir !== S.dir ? Promise.resolve() : reload(); }
 
@@ -358,7 +360,7 @@
     function newFolder() {
       var w = here();
       askName(T('new_folder'), '', T('create')).then(function (name) {
-        if (name) during(act(w, 'mkdir', { name: name })).then(function () { return after(w); }, function (e) { tell(T('new_folder'), say(e.code, name, w)); });
+        if (name) during(act(w, 'mkdir', { name: name })).then(function (r) { var n = notes(r); if (n.length) tell(name, n.join('\n')); return after(w); }, function (e) { tell(T('new_folder'), say(e.code, name, w)); });
       });
     }
     function rename(e) {
@@ -500,12 +502,12 @@
       var of = {};
       list.forEach(function (e) { of[e.id] = e; });
       var x = { w: w, move: move, n: list.length, state: 'run', r: null, row: null };
-      var sum = { done: [], failed: [], skipped: [], kept: [], error: null, at: 0, tight: 0 };
+      var sum = { done: [], failed: [], skipped: [], kept: [], error: null, at: 0, tight: 0, root: 0, special: 0 };
       var always = null;
       pastes.push(x);
       drawUps();
       x.stop = function () { x.state = 'stopped'; if (x.job) act(w, 'paste_stop', { job: x.job }).catch(function () { /* nobody asks any more: it ends by itself */ }); };
-      function ends(r) { ['done', 'failed', 'skipped', 'kept'].forEach(function (f) { sum[f] = sum[f].concat(r[f]); }); sum.at += r.of; sum.tight += r.tight || 0; if (r.error) throw fault(r.error); }
+      function ends(r) { ['done', 'failed', 'skipped', 'kept'].forEach(function (f) { sum[f] = sum[f].concat(r[f]); }); sum.at += r.of; ['tight', 'root', 'special'].forEach(function (f) { sum[f] += r[f] || 0; }); if (r.error) throw fault(r.error); }
       function next(answer, tries) {
         return act(w, 'paste_go', { job: x.job, answer: answer }).then(function (r) {
           x.r = r;
@@ -542,6 +544,7 @@
         var says = bad.slice(0, 5).map(function (f) { return say(f.code, of[f.id].name, w); }).concat(bad.length > 5 ? [N('and_more', bad.length - 5)] : []);
         if (sum.kept.length) says.push(T('paste_kept', { name: of[sum.kept[0]].name }) + (sum.kept.length > 1 ? ' ' + N('and_more', sum.kept.length - 1) : ''));
         if (sum.tight) says.push(N('paste_tight', sum.tight));
+        says = says.concat(notes(sum));
         if (sum.error && sum.error !== 'stopped') says.push((list.length > 1 ? T('partly', { n: sum.done.length.toLocaleString(o.lang), all: list.length.toLocaleString(o.lang) }) + ' ' : '') + say(sum.error, null, w));
         return (says.length ? tell(T(move ? 'move_to' : 'copy_to').replace(/ ?…$/, ''), says.join('\n')) : Promise.resolve()).then(function () {
           if (!system.length || w.turn !== S.turn) return null;
@@ -579,7 +582,8 @@
       var make = function (name, owner) {
         return during(act(w, 'upload', { name: name, size: 0, taken: 'ask', owner: owner }).then(function (u) { return act(w, 'upload_finish', { upload: u.upload }); })).then(function (r) {
           after(w);
-          return showText({ id: r.id, name: name, type: 'file', size: 0 });
+          var n = notes(r);
+          return (n.length ? tell(name, n.join('\n')) : Promise.resolve()).then(function () { return showText({ id: r.id, name: name, type: 'file', size: 0 }); });
         }, function (x) { return tell(T('new_file'), say(x.code, name, w)); });
       };
       askName(T('new_file'), '', T('create')).then(function (name) {
@@ -774,7 +778,8 @@
       function store(text, bytes, a, then) {
         saving = true;
         drawState();
-        return during(put(bytes, a)).then(function (x) { sent(x, bytes); }, function (e) { return refused(e, text, bytes); }).then(function () { saving = false; if (edit === me) drawLines(); if (then) then(); });
+        var got = null;
+        return during(put(bytes, a)).then(function (x) { got = x; sent(x, bytes); }, function (e) { return refused(e, text, bytes); }).then(function () { saving = false; if (edit === me) drawLines(); return got && rightsOf(got); }).then(function () { if (then) then(); });
       }
       function refused(e, text, bytes) {
         if (e.code === 'keeps_owner') {
@@ -789,10 +794,11 @@
         }, function (x) { return conflict(null, x.code, text, bytes); });
       }
       function asCopy(bytes) {
-        var tight = false;
-        return during(put(bytes, { dir: r.dir, id: r.id, taken: 'both', rights: r.rights })).then(function (x) { tight = x.tight; me.name = x.name; showName(); return act(w, 'text', { dir: r.dir, id: x.id }); }).then(function (n) { r = n; unlocked = warned = true; saved(n, K.textIn(n.text, n.latin1)); return tight ? onlyOwner() : null; }, function (x) { return tell(T('text_not_saved'), say(x.code, me.name, w) + '\n' + T('text_kept')); });
+        var got = {};
+        return during(put(bytes, { dir: r.dir, id: r.id, taken: 'both', rights: r.rights })).then(function (x) { got = x; me.name = x.name; showName(); return act(w, 'text', { dir: r.dir, id: x.id }); }).then(function (n) { r = n; unlocked = warned = true; saved(n, K.textIn(n.text, n.latin1)); return rightsOf(got); }, function (x) { return tell(T('text_not_saved'), say(x.code, me.name, w) + '\n' + T('text_kept')); });
       }
-      function onlyOwner() { return tell(T('text_saved', { name: me.name }), T('text_tight')); }
+      /** Saved, but not with the rights that were meant */
+      function rightsOf(x) { var n = (x.tight ? [T('text_tight')] : []).concat(notes(x)); return n.length ? tell(T('text_saved', { name: me.name }), n.join('\n')) : null; }
       /** Somebody else wrote meanwhile. now: what is there; else `code`, why it cannot be shown. */
       function conflict(now, code, text, bytes) {
         var gone = code === 'not_found';
@@ -807,12 +813,12 @@
           if (!v || edit !== me) return null;
           if (v === 'reload') { edit = null; startEdit(w, me.name, now); edit.end = me.end; return null; }
           if (v === 'copy') return asCopy(bytes);
-          var tight = false;
+          var got = {};
           return during(put(bytes, gone ? { dir: r.dir, id: r.id, taken: 'ask', rights: r.rights } : { dir: r.dir, id: r.id, taken: 'replace', stamp: now.stamp })).then(function (x) {
             if (now) r.rights = now.rights;
-            tight = x.tight;
+            got = x;
             return x.stamp ? x : act(w, 'text', { dir: r.dir, id: x.id });
-          }).then(function (x) { sent(x, bytes); return tight ? onlyOwner() : null; }, function (x) { return refused(x, text, bytes); });
+          }).then(function (x) { sent(x, bytes); return rightsOf(got); }, function (x) { return refused(x, text, bytes); });
         });
       }
 
@@ -1200,7 +1206,7 @@
     function folderOf(j) {
       if (!j.folders.length) return Promise.resolve(j.dir);
       var key = '/' + j.folders.join('/');
-      if (!j.made[key]) j.made[key] = actOf(j, 'folders', { dir: j.dir, names: j.folders, owner: j.owner }).then(function (r) { return r.dir; }, function (e) { delete j.made[key]; throw e; });
+      if (!j.made[key]) j.made[key] = actOf(j, 'folders', { dir: j.dir, names: j.folders, owner: j.owner }).then(function (r) { count(r); return r.dir; }, function (e) { delete j.made[key]; throw e; });
       return j.made[key];
     }
     /** → { upload, part } | null (skipped) */
@@ -1271,13 +1277,15 @@
         return begun(j, dir, 'ask').then(function (u) {
           if (!u) { j.state = 'stopped'; return null; }
           // from here on there is a part on the device: whatever happens now, also „stopped“ meanwhile, it is taken away
-          return Promise.resolve().then(function () { return send(j, u); }).then(function () { check(j); return actOf(j, 'upload_finish', { upload: u.upload }); }).catch(function (e) {
+          return Promise.resolve().then(function () { return send(j, u); }).then(function () { check(j); return actOf(j, 'upload_finish', { upload: u.upload }); }).then(function (r) { count(r); }).catch(function (e) {
             takeAway(j, u, 0);
             throw e;
           });
         });
       }).then(function () { if (j.state === 'run') { j.state = 'done'; j.sent = j.size; } }, function (e) { if (j.state !== 'stopped') { j.state = 'failed'; j.why = e.code; } });
     }
+    var said = { root: 0, special: 0 }; // of the uploads since the last time all were done
+    function count(r) { said.root += r.root || 0; said.special += r.special || 0; }
     function work() {
       if (working) return;
       var j = jobs.filter(function (x) { return x.state === 'wait'; })[0];
@@ -1287,6 +1295,9 @@
         var good = jobs.filter(function (x) { return x.state === 'done'; }).length;
         if (jobs.length) live.textContent = N('up_ready', good) + (bad ? ' ' + N('up_bad', bad) : '');
         if (good && !S.bin && !S.over && !S.fault) reload();
+        var n = notes(said);
+        said = { root: 0, special: 0 };
+        if (n.length) tell(T('upload'), n.join('\n'));
         // all went well: the list of uploads goes by itself
         clearTimeout(tidy);
         if (jobs.length && !bad) tidy = setTimeout(function () { if (!jobs.some(active) && !ups.contains(document.activeElement)) { jobs = []; drawUps(); } }, 8000);

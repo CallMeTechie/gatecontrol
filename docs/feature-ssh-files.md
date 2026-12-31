@@ -392,12 +392,17 @@ Anfrage landet dort, wohin der Link führt. Das gilt für jeden Teil der Dateien
      der Ordner dort gehört uns allein und wurde genau in diesem Augenblick verändert, und was kam, gehört dem eigenen Konto. Sonst ließe sich auch der Rückweg umlenken oder eine fremde Datei an einen
      Systemort bringen. Ohne Beweis bleibt es, wo es ist, und das Protokoll nennt es (`in_bin`).
      Auch jedes Zurücklegen steht im Protokoll (`put_back`).
+   - **Ein Programm erneuert die Datei** in genau diesem Augenblick (schreibt sie neu und benennt sie um): Dann kommt die neue in den Papierkorb, und an
+     ihrem Platz ist keine. War der Ordner kein anderer, stimmen Besitzer und Rechte und ist der Platz frei, geht sie zurück, und die Seite meldet
+     `changed`. Dateien von root bleiben im Papierkorb, denn in dem Ordner dürfen andere schreiben.
    - **Endgültig gelöscht wird in Ordnern, die andere ändern dürfen, nie sofort** (`trash.shared`). Der Eintrag kommt in den Papierkorb, und die Seite
      sagt es (`kept`). Ein Tausch hin und zurück in einem Augenblick lässt sich über SFTP nicht sicher erkennen. Sofort endgültig
      geht es nur hier: als Konto in eigenen Ordnern, in die nicht jeder schreiben darf, und als root
      in Ordnern, die root gehören und in die sonst niemand schreiben darf. Für root ist also auch der Heimordner eines Kontos ein fremder Ordner.
      Jeder Ordner darüber muss ebenso sicher sein: Als root darf dort auch keine Gruppe schreiben. Als Konto zählt eine Gruppe nur, wenn laut
-     `/etc/group` und `/etc/passwd` noch jemand darin ist (umask 002 mit eigener Gruppe ist üblich). Was schon im Papierkorb liegt, lässt sich immer endgültig löschen.
+     `/etc/group` und `/etc/passwd` noch jemand darin ist (umask 002 mit eigener Gruppe ist üblich). Kennt das Gerät Konten auch
+     von woanders (`nsswitch.conf` nennt mehr als `files`, `compat` und `systemd`, oder eine Zeile mit `+`), gilt sie nie als eigene. Zusatzrechte
+     (ACL) zeigt SFTP nicht. Hat jemand darüber Schreibrecht in einem Ordner mit eigener Gruppe, bleibt das unbemerkt. Was schon im Papierkorb liegt, lässt sich immer endgültig löschen.
    - Umbenennen im selben Ordner geht über den Papierkorb, wenn dort andere etwas ändern dürfen. So ist immer eine der beiden Seiten sicher.
      Das sind mehr Anfragen: bei 40 ms Leitung etwa 1,7 statt 0,5 Sekunden. Ein
      normales Konto ohne Papierkorb dort benennt direkt um und löscht auf Nachfrage direkt. Der Ordner wird dabei davor und danach aufgelöst, eine
@@ -406,7 +411,9 @@ Anfrage landet dort, wohin der Link führt. Das gilt für jeden Teil der Dateien
    - Kann etwas im falschen Ordner gelandet sein und ließ sich nicht zurücknehmen, sagt das Protokoll es bei der Änderung (`astray`).
    - Was root für ein anderes Konto anlegt (hochladen, speichern, kopieren, neuer Ordner), gehört in so einem Ordner root, bis bewiesen ist, dass es
      am richtigen Platz liegt. Erst dann bekommt es über die offene Datei seinen Besitzer (`give`). Ein kopierter Ordner ist bis dahin verschlossen.
-     Lässt das Gerät keinen Beweis zu, bleibt es bei root.
+     Lässt das Gerät keinen Beweis zu, bleibt es bei root, und die Seite sagt es (`root`).
+   - setuid und setgid bekommt ein neuer Inhalt nie, weder beim Ersetzen und Speichern noch als Kopie. Hatte die alte Datei sie, sagt es die Seite
+     (`special`).
    - Beim Lesen eines Ordners zum Kopieren wird der echte Pfad davor und danach verglichen (`changed`).
    - **Bleibt unbemerkt:** Liegt hinter einem kurz getauschten Ordner ein harter Link auf dieselbe Datei, wird dieser Name genommen. Es ist dieselbe
      Datei. Und lässt sich nichts beweisen (`null`) oder nichts öffnen (Links), kann es ein Zwilling sein: gleich in Besitzer, Rechten, Größe und

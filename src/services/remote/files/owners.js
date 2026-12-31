@@ -33,10 +33,18 @@ async function names(sftp) {
   return out;
 }
 
-/** Is the account `uid` the only one in the group `gid`, as the device lists them? Not listed, or cut off: no. */
+/**
+ * Is the account `uid` the only one in the group `gid`, as the device lists them? Not listed, cut off, or the device knows
+ * accounts from somewhere else as well (LDAP, SSSD, a line with +): no. systemd: only names of services and of homes it
+ * keeps itself.
+ */
 async function alone(sftp, gid, uid) {
-  const [group, passwd] = await Promise.all(['/etc/group', '/etc/passwd'].map((f) => textOf(sftp, f)));
-  if (Math.max(group.length, passwd.length) >= LIMIT) return false;
+  const [group, passwd, from] = await Promise.all(['/etc/group', '/etc/passwd', '/etc/nsswitch.conf'].map((f) => textOf(sftp, f)));
+  if (Math.max(group.length, passwd.length, from.length) >= LIMIT || /^[+-]/m.test(group) || /^[+-]/m.test(passwd)) return false;
+  for (const l of from.split('\n')) {
+    const m = /^\s*(?:passwd|group|initgroups)\s*:([^#]*)/.exec(l);
+    if (m && m[1].replace(/\[[^\]]*\]/g, ' ').split(/\s+/).some((x) => x && !['files', 'compat', 'systemd'].includes(x))) return false;
+  }
   const users = passwd.split('\n').map((l) => l.split(':')).filter((x) => x.length > 3);
   const mine = users.filter((x) => Number(x[2]) === uid).map((x) => x[0]);
   const groups = group.split('\n').map((l) => l.split(':')).filter((x) => x.length > 3 && x[2] !== '' && Number(x[2]) === gid);
