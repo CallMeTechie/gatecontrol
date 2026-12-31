@@ -4100,6 +4100,7 @@ input[type=date]:focus, select:focus {
 .rt-mt{margin-top:6px !important}
 .rt-grow{flex:1 1 auto; min-width:0}
 .rt-hint{display:block; margin-top:5px; color:var(--rt-muted); font-size:12.5px; line-height:1.45}
+.rt-hint[hidden]{display:none}
 .rt-hint-warn{color:var(--rt-amber-ink)}
 .rt-hint.rt-err, .rt-err{color:var(--rt-red-ink)}
 .rt-hint.rt-ok, .rt-ok{color:var(--rt-green-ink)}
