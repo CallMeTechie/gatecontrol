@@ -345,9 +345,12 @@ class Trash {
     if (list && mounts.below(list, path)) throw new SftpError('mounted');
     const { dir } = paths.split(path);
     if (!bin && !(await this.isPrivate(dir))) {
-      // one entry can go: nothing in it is looked at
-      const one = (await this.sftp.lstat(path)).type === 'dir' ? this.sftp.rmdir(path).catch((e) => { throw this.sftp.closed || e.code !== 'failure' ? e : new SftpError('no_place'); }) : this.sftp.unlink(path);
-      await one;
+      // one entry can go: nothing in it is looked at. A file that refuses without a word has something mounted on it
+      const isDir = (await this.sftp.lstat(path)).type === 'dir';
+      try { await (isDir ? this.sftp.rmdir(path) : this.sftp.unlink(path)); } catch (e) {
+        if (this.sftp.closed || e.code !== 'failure') throw e;
+        throw isDir ? new SftpError('no_place') : !list ? new SftpError('mounted') : e;
+      }
       if (onGone) onGone();
       return;
     }
