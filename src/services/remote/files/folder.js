@@ -60,8 +60,11 @@ async function rename(sftp, path, name, { system = false, also = [], trash = nul
   await sftp.lstat(from);
   const to = paths.join(paths.split(from).dir, name);
   if (to.equals(from)) return from;
-  if (trash && trash.root && !(await trash.isPrivate(paths.split(from).dir))) await trash.rename(from, to, { system });
-  else await move(sftp, from, to, trash ? trash.guard() : {});
+  if (trash && await trash.shared(paths.split(from).dir)) {
+    // no bin there: an account does it at once, root does not
+    try { await trash.rename(from, to, { system }); return to; } catch (e) { if (e.code !== 'no_trash' || trash.root) throw e; }
+  }
+  await move(sftp, from, to, trash ? trash.guard() : {});
   return to;
 }
 

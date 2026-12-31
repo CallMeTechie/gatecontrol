@@ -357,7 +357,8 @@ Anfrage landet dort, wohin der Link führt. Das gilt für jeden Teil der Dateien
    - **Endgültig gelöscht wird in Ordnern, die andere ändern dürfen, nie sofort** (`trash.shared`). Der Eintrag kommt in den Papierkorb, und die Seite
      sagt es (`kept`). Ein Tausch hin und zurück in einem Augenblick lässt sich über SFTP nicht sicher erkennen. Bei normalen Konten zählt ein
      Ordner, in den nur die eigene Gruppe schreiben darf, als eigener.
-   - Umbenennen im selben Ordner geht als root über den Papierkorb, wenn dort andere etwas ändern dürfen. So ist immer eine der beiden Seiten sicher.
+   - Umbenennen im selben Ordner geht über den Papierkorb, wenn dort andere etwas ändern dürfen. So ist immer eine der beiden Seiten sicher. Ein
+     normales Konto ohne Papierkorb dort benennt direkt um.
    - Beim Lesen eines Ordners zum Kopieren wird der echte Pfad davor und danach verglichen (`changed`).
    - **Rest:** SFTP kann nicht „nur, wenn es noch derselbe Ordner ist“ umbenennen. Eine Datei kann für einen Augenblick im Papierkorb sein, bevor
      sie zurückkommt. Reißt die Verbindung genau dann ab, bleibt sie dort.

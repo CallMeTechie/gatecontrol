@@ -267,7 +267,7 @@ class Trash {
   }
 
   /**
-   * As root, in a folder somebody else may change: over the bin, so that it is certain what was taken and where it went. No
+   * In a folder somebody else may change: over the bin, so that it is certain what was taken and where it went. No
    * bin: "no_trash". It does not get its new name: back with it, else err.place says where it lies.
    */
   async rename(from, to, { system = false } = {}) {
