@@ -575,10 +575,20 @@ tut immer der Server. Verschieben und Kopieren bestimmen den Weg für Quelle und
    Angenommen werden nur zwei Zahlen über 0. Alles andere beendet ihn. Im Befehl steht nie ein Name, ein Pfad oder etwas von der Seite.
 3. Die Zahlen kommen vom Besitzer des Ordners, wie ihn der root-Kanal sieht, die Gruppe aus `/etc/passwd`, nie vom Browser. Es sind alle Gruppen des
    Kontos dabei, Sonderrechte keine. Danach wird geprüft, dass `/proc/self/status` genau diese uid nennt. Sonst wird er geschlossen.
+   **Nichts von root geht mit:** Vor dem Wechsel sind alle geöffneten Dateien außer der Verbindung selbst geschlossen, das Verzeichnis ist `/`, die
+   Umgebung leer bis auf `PATH=/usr/bin:/bin` (`env -i`), umask 022, keine Speicherabbilder (`ulimit -c 0`) und höchstens 1024 offene Dateien. Dazu
+   `--no-new-privs` und keine Sonderrechte, auch nicht als Obergrenze. Ein Test liest das am laufenden Prozess von außen ab (`/proc/<pid>/`: `fd`, `cwd`,
+   `environ`, `limits`, `status`), mit beiden Arten von sudo und mit absichtlich anderer umask, Umgebung und anderem Verzeichnis davor.
 4. Ein Kanal gehört für immer zu einem Konto. Zurück zu root oder zu einem anderen geht es nicht.
 5. Fragt sudo nicht nach einem Passwort, entsteht ein Kanal erst bei Bedarf. Auch dann sind es höchstens zwei zugleich.
 
 Wer sich direkt als root anmeldet, hat keinen solchen Kanal, dort bleibt es beim heutigen Weg.
+
+**Passt das Konto wirklich?** Eine Kennung kann nur zufällig passen: ein Dienstkonto wie `www-data`, oder die Kennung aus einem Container, die auf dem
+Gerät jemand anderem gehört. `sftp-server` läuft auch dort (geprüft mit `www-data` und `daemon`, `nologin` stört nicht), aber solche Konten haben
+keinen eigenen Papierkorb, und Gelöschtes wäre sofort weg. Der Kanal gilt deshalb nur, wenn der Heimordner laut `/etc/passwd` diesem Konto selbst gehört
+und dort ein sicherer Papierkorb möglich ist, nach dem, was root sieht. Sonst gilt der Weg über `move()` mit dem Papierkorb von root. Die Nummer allein
+(unter 1000) entscheidet nichts.
 
 **Nicht möglich** ist er ohne `setpriv` auf dem Gerät, für ein Konto ohne Eintrag in `/etc/passwd` (`sftp-server` startet dann nicht), wenn beide
 Vorratskanäle vergeben sind oder der Server keine weiteren erlaubt (`MaxSessions`, üblich 10). Dann gilt der Weg über `move()`, ohne Fehlermeldung.
@@ -591,7 +601,8 @@ dritten Konto gehören, oder gehört die Datei, die ersetzt wird, nicht dem Kont
 
 **Was nie passiert:**
 
-- **Seinen Antworten wird nicht geglaubt.** Das Konto kann seinen eigenen Prozess beeinflussen. Was er meldet (Pfade, Besitzer, Größe, „ist da“), wird
+- **Seinen Antworten wird nicht geglaubt.** Das Konto könnte seinen eigenen Prozess beeinflussen. OpenSSH sperrt das (`/proc/<pid>` gehört root),
+  darauf verlassen wir uns nicht. Was er meldet (Pfade, Besitzer, Größe, „ist da“), wird
   angezeigt und protokolliert, aber nie zur Grundlage für etwas, das der root-Kanal tut. Vor jeder Änderung durch root sieht root selbst nach.
 - Nach einer Ablehnung (`denied`) versucht root es **nicht** selbst. Genau diese Ablehnung ist der Schutz. Der Weg steht vorher fest: Einen Ordner von
   root darf das Konto nicht verschieben, das weiß `wayFor` schon aus der Liste und nicht erst aus dem Fehlschlag.

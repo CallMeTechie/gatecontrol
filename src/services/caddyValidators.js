@@ -95,6 +95,47 @@ function expandHeaderValue(value) {
   return String(value).replace(HEADER_PLACEHOLDER_TOKEN_RE, (tok) => HEADER_PLACEHOLDERS[tok]);
 }
 
+/** Braces, also percent-encoded once or more: such a value is no fixed text. */
+function hasBraces(value) {
+  let s = String(value == null ? '' : value).normalize('NFKC');
+  for (let i = 0; i < 4; i++) {
+    if (/[{}]|%7[bd]/i.test(s)) return true;
+    const next = s.replace(/%25/g, '%');
+    if (next === s) return false;
+    s = next;
+  }
+  return true;
+}
+
+/** A brace as text. */
+const OPENING = '\\{';
+const CLOSING = '\\}';
+/**
+ * Text of a person or from the database for a field the web server expands: it comes out there exactly as it is here.
+ *
+ * This marks braces, it is no quoting with backslashes. The web server (replacer.go) looks at the one character right before
+ * a brace: a backslash there is taken away and the brace is text. Every other backslash is text already, also one that stood
+ * before the brace: marking those too would add characters to the page.
+ */
+function literal(value) {
+  let out = '';
+  for (const c of String(value == null ? '' : value)) {
+    if (c === '{') out += OPENING;
+    else if (c === '}') out += CLOSING;
+    else out += c;
+  }
+  return out;
+}
+
+/** A fixed http(s) address, trimmed; null for anything else. */
+function fixedUrl(value) {
+  const s = String(value == null ? '' : value).trim();
+  if (!s || /[\s\p{Cc}]/u.test(s) || hasBraces(s)) return null;
+  let u;
+  try { u = new URL(s); } catch { return null; }
+  return /^https?:$/.test(u.protocol) && !hasBraces(u.href) ? s : null;
+}
+
 function sanitizeRateWindow(window) {
   return VALID_RATE_WINDOWS.includes(window) ? window : '1m';
 }
@@ -104,6 +145,9 @@ function sanitizeStickyCookieName(name) {
 }
 
 module.exports = {
+  hasBraces,
+  literal,
+  fixedUrl,
   CADDY_PLACEHOLDER_RE,
   BOT_BLOCKER_RANGES,
   escapeHtmlForDefender,

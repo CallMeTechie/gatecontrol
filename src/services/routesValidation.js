@@ -50,6 +50,13 @@ function validateBrandingFields(data) {
   }
 }
 
+/** Where a blocked address sends somebody from outside: a fixed http(s) address, whoever writes the route. */
+function validateExternalBlockUrl(data) {
+  const url = data.external_block_redirect_url;
+  if (url == null || !String(url).trim() || require('./caddyValidators').fixedUrl(url)) return;
+  throw secError('EXTERNAL_BLOCK_URL_INVALID', 'external_block_redirect_url must be a fixed http(s) address');
+}
+
 /**
  * Validate bot-blocker mode + nested JSON config. Mutates `data.bot_blocker_config`
  * to a normalised JSON string when the original value was an object — the SQL
@@ -704,6 +711,7 @@ function onDemandFlag(v) {
 }
 
 module.exports = {
+  validateExternalBlockUrl,
   validateCustomHeaders,
   CUSTOM_HEADERS_MAX,
   normalizeLabel,

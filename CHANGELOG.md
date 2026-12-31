@@ -1,5 +1,26 @@
 # Changelog
 
+## [1.382.3] — 2026-12-31
+
+### Fixes
+- Geänderte Anmeldung gilt auch für schon Angemeldete (#748)
+
+---
+
+## [1.382.2] — 2026-12-31
+
+### Fixes
+- Weiterleitung der Sperrseite nimmt nur feste Adressen an (#747)
+
+---
+
+## [1.382.1] — 2026-12-31
+
+### Fixes
+- Beim Ändern in gemeinsamen Ordnern nie eine fremde Datei treffen (#743)
+
+---
+
 ## [1.382.0] — 2026-12-31
 
 ### Features

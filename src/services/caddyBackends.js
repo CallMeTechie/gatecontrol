@@ -27,7 +27,7 @@ function resolveBackends(db, route) {
   if (!Array.isArray(raw)) return null;
 
   return raw.map(b => {
-    if (!b.peer_id) return null;
+    if (!b.peer_id || !Number.isInteger(Number(b.port))) return null;
     const peer = db.prepare('SELECT allowed_ips, enabled FROM peers WHERE id = ?').get(b.peer_id);
     if (!peer || !peer.enabled) return null;
     return {
