@@ -276,7 +276,7 @@ describe('traps of others: deleting', { skip: real.skip }, () => {
             // exchanged for good it always comes back; there and back within one request it cannot be told where it was
             assert.ok(back, what);
             assert.ok(everything.includes(its(f)), 'gone for good: ' + what);
-            if (!twin) assert.ok(log.some(([, d]) => d.code), 'nobody is told: ' + what); // the same in everything: it cannot be seen
+            assert.ok(log.some(([, d]) => d.code), 'nobody is told: ' + what);
           }
           if (n < k) { assert.equal(code, 'ok', what); break; }
         }
@@ -323,6 +323,165 @@ describe('traps of others: deleting', { skip: real.skip }, () => {
       } finally { clearInterval(t); s.rename = rename; fs.closeSync(h); }
     }
     assert.deepEqual(log.filter(([, d]) => d.code && d.code !== 'not_found'), []);
+  });
+
+  /** One request after the other; before each one `at(type, n)`. → undo */
+  function each(s, at) {
+    const { _ask } = s;
+    let n = 0;
+    let last = Promise.resolve();
+    s._ask = (...a) => { const r = last.then(() => { at(a[0], ++n); return _ask.apply(s, a); }); last = r.catch(() => {}); return r; };
+    return () => { s._ask = _ask; return n; };
+  }
+  const RENAME = 18;
+
+  it('a log another program writes as fast as it can: renamed every time, where others may write as well', async () => {
+    const { spawn } = require('node:child_process');
+    make({ d: {} }, p('offen'));
+    for (const how of ['while :; do echo zeile; done >>x', 'while :; do for i in 1 2 3 4 5 6 7 8 9; do echo zeile >>x; done; : >x; done']) {
+      fs.writeFileSync(p('offen/d/x'), 'a\n');
+      const c = spawn('bash', ['-c', how.replaceAll('x;', '/proc/self/fd/3;').replace(/x$/, '/proc/self/fd/3')], { cwd: p('offen/d'), stdio: ['ignore', 'ignore', 'ignore', fs.openSync(p('offen/d/x'), 'r+')] });
+      try {
+        for (let i = 0; i < 40; i++) await w.rename(id(p('offen/d')), id(i ? 'l' + (i - 1) : 'x'), 'l' + i).catch((e) => { throw new Error(`${how}, no. ${i}: ${e.code}`); });
+      } finally { c.kill('SIGKILL'); }
+      assert.deepEqual([all(p('offen/d')), inBin()], [['l39'], []]);
+      fs.rmSync(p('offen/d/l39'));
+    }
+  });
+
+  it('a pipe put in the place of a file or folder at any moment does not stop the device', async () => {
+    const { execFileSync } = require('node:child_process');
+    for (const kind of ['file', 'folder']) {
+      for (const [name, op] of Object.entries({ renaming: (d) => w.rename(id(d), id('x'), 'y'), deleting: (d) => w.remove(id(d), [id('x')]).then(failedOf) })) {
+        let k = 1;
+        for (; k < 200; k++) {
+          for (const f of ['offen', '.local']) fs.rmSync(p(f), { recursive: true, force: true });
+          make({ offen: { d: { x: kind === 'file' ? 'harmlos' : { i: 'harmlos' } } } });
+          fs.chmodSync(p('offen/d'), 0o777);
+          const s = await w._sftp();
+          const undo = each(s, (t, n) => { if (n === k && fs.existsSync(p('offen/d/x'))) { fs.renameSync(p('offen/d/x'), p('offen/weg')); execFileSync('mkfifo', [p('offen/d/x')]); } });
+          let free;
+          const slow = new Promise((r) => { free = setTimeout(() => { r('hangs'); if (fs.existsSync(p('offen/d/x'))) fs.closeSync(fs.openSync(p('offen/d/x'), 'r+')); }, 3000); });
+          const done = op(p('offen/d')).then(() => 'ok', (e) => { if (!(e instanceof SftpError)) throw e; return e.code; });
+          const r = await Promise.race([done, slow]);
+          clearTimeout(free);
+          await done;
+          assert.notEqual(r, 'hangs', `${kind}, ${name}, request ${k}`);
+          if (undo() < k) break;
+        }
+        assert.ok(k > 5 && k < 200);
+      }
+    }
+  });
+
+  it('what belongs to somebody else is not opened (it could hold us up), and nothing is opened behind a link put in its place', async () => {
+    const OPEN = 3;
+    const opened = (s, f) => { const { _ask } = s; s._ask = (...a) => { if (a[0] === OPEN && String(a[1][0].subarray(4)) === p('offen/d/x')) f(); return _ask.apply(s, a); }; return () => { s._ask = _ask; }; };
+    const does = { renaming: (d) => w.rename(id(d), id('x'), 'y'), deleting: (d) => w.remove(id(d), [id('x')]).then(failedOf) };
+    for (const [name, op] of Object.entries(does)) {
+      const fresh = async () => {
+        for (const f of ['offen', '.local', 'geraet']) fs.rmSync(p(f), { recursive: true, force: true });
+        make({ offen: { d: { x: 'harmlos' } }, geraet: 'x' });
+        fs.chmodSync(p('offen/d'), 0o777);
+        return w._sftp();
+      };
+      let s = await fresh();
+      const { lstat } = s;
+      const theirs = async (q) => { const a = await lstat.call(s, q); return a.type === 'file' ? { ...a, uid: a.uid + 1 } : a; };
+      s.lstat = theirs;
+      let n = 0;
+      let undo = opened(s, () => { n++; });
+      await op(p('offen/d'));
+      undo(); s.lstat = lstat;
+      assert.equal(n, 0, name);
+      // a link instead of it, at any request
+      const at = [];
+      let k = 1;
+      for (; k < 200; k++) {
+        s = await fresh();
+        const stop = each(s, (t, i) => { if (i === k && fs.existsSync(p('offen/d/x'))) { fs.renameSync(p('offen/d/x'), p('offen/weg')); fs.symlinkSync(p('geraet'), p('offen/d/x')); } });
+        undo = opened(s, () => {});
+        const { openFile } = s;
+        s.openFile = (q, ...a) => { const r = openFile.call(s, q, ...a); if (String(q) === p('offen/d/x')) r.then((h) => { if (fs.lstatSync(p('offen/d/x'), { throwIfNoEntry: false })?.isSymbolicLink()) at.push([k, h]); }, () => {}); return r; };
+        await op(p('offen/d')).catch((e) => { if (!(e instanceof SftpError)) throw e; });
+        s.openFile = openFile;
+        undo();
+        if (stop() < k) break;
+      }
+      assert.ok(k > 5 && k < 200);
+      // exactly between the last look and the opening: SFTP cannot say „only if it is no link“
+      assert.ok(at.length <= 1, `${name}: at ${at.map(([x]) => x)}`);
+    }
+  });
+
+  it('exchanged just for the rename, and something that looks the same put where it should be: never „ok“', async () => {
+    for (const name of ['uploading', 'copying', 'moving there', 'renaming']) {
+      for (const f of ['offen', 'geheim', 'quelle', 'ziel', '.local']) fs.rmSync(p(f), { recursive: true, force: true });
+      make({ offen: { d: name === 'renaming' ? { x: 'harmlos' } : {} }, geheim: {}, quelle: { x: 'neu' }, ziel: {} });
+      fs.chmodSync(p('offen/d'), 0o777);
+      log.length = 0;
+      const s = await w._sftp();
+      const file = { renaming: 'y', uploading: 'n' }[name] || 'x';
+      let left = name === 'renaming' ? 2 : 1; // renaming goes over the bin
+      let back = false;
+      const undo = each(s, (t) => {
+        if (back) {
+          back = false;
+          fs.rmSync(p('offen/d')); fs.renameSync(p('offen/e'), p('offen/d'));
+          const a = fs.lstatSync(p('geheim', file)); // the bait: the same in everything that can be seen
+          fs.copyFileSync(p('geheim', file), p('offen/d', file)); fs.chmodSync(p('offen/d', file), a.mode); fs.utimesSync(p('offen/d', file), a.atime, a.mtime);
+        } else if (t === RENAME && --left === 0) { fs.renameSync(p('offen/d'), p('offen/e')); fs.symlinkSync(p('geheim'), p('offen/d')); back = true; }
+      });
+      let code = 'ok';
+      try { await ops[name](p('offen/d')); } catch (e) { if (!(e instanceof SftpError)) throw e; code = e.code; }
+      undo();
+      assert.deepEqual([left, all(p('geheim'))], [0, [file]], name);
+      assert.notEqual(code, 'ok', name);
+      assert.ok(log.some(([, d]) => d.code), `${name}: ${JSON.stringify(log)}`);
+    }
+  });
+
+  it('a device that lets nobody prove which file it is: exchanged for ever is not „ok“ either', async () => {
+    make({ d: {} }, p('offen')); make({ geheim: {}, quelle: { x: 'neu' } });
+    fs.chmodSync(p('offen/d'), 0o777);
+    const s = await w._sftp();
+    const { fsetstat } = s;
+    for (const how of ['refused', 'not kept']) {
+      s.fsetstat = (h, a) => (a.atime == null ? fsetstat.call(s, h, a) : how === 'refused' ? Promise.reject(new SftpError('denied')) : Promise.resolve());
+      // undisturbed it works
+      await ops['moving there'](p('offen/d'));
+      assert.deepEqual([all(p('offen/d')), all(p('quelle'))], [['x'], []]);
+      let then = 0;
+      const undo = each(s, (t) => { if (t === RENAME) then = 1; else if (then && then++ === 1) { fs.renameSync(p('offen/d'), p('offen/e')); fs.symlinkSync(p('geheim'), p('offen/d')); } });
+      fs.writeFileSync(p('quelle/x'), 'neu'); fs.rmSync(p('offen/d/x'));
+      await assert.rejects(ops['moving there'](p('offen/d')), (e) => ['moved', 'changed', 'not_found'].includes(e.code), how);
+      undo();
+      fs.rmSync(p('offen/d')); fs.renameSync(p('offen/e'), p('offen/d'));
+      fs.rmSync(p('offen/d/x'), { force: true }); fs.writeFileSync(p('quelle/x'), 'neu');
+    }
+    s.fsetstat = fsetstat;
+  });
+
+  it('an account without a bin: exchanged in the moment something is deleted, that is said', async () => {
+    for (const x of ['datei', 'ordner']) {
+      for (const f of ['offen', 'geheim']) fs.rmSync(p(f), { recursive: true, force: true });
+      const what = x === 'datei' ? 'x' : {};
+      make({ offen: { d: { x: what } }, geheim: { x: what } });
+      fs.chmodSync(p('offen/d'), 0o777);
+      log.length = 0;
+      const s = await w._sftp();
+      w.trash.root = false;
+      w.trash.put = async () => { throw new SftpError('no_trash'); };
+      const undo = each(s, (t) => { if (t === (x === 'datei' ? 13 : 15)) { fs.renameSync(p('offen/d'), p('offen/e')); fs.symlinkSync(p('geheim'), p('offen/d')); } });
+      const r = await w.remove(id(p('offen/d')), [id('x')], { forever: true });
+      undo();
+      assert.deepEqual([r.failed.map((f) => f.code), all(p('geheim'))], [['moved'], []], x);
+      assert.ok(log.some(([a, d]) => a === 'delete' && d.code === 'moved'), JSON.stringify(log));
+      // undisturbed
+      fs.rmSync(p('offen/d')); fs.renameSync(p('offen/e'), p('offen/d'));
+      await failedOf(await w.remove(id(p('offen/d')), [id('x')], { forever: true }));
+      assert.deepEqual(all(p('offen/d')), []);
+    }
   });
 
   it('without a bin: a folder with something in it only where nobody else may write', async () => {

@@ -225,6 +225,63 @@ describe('the file area as root', { skip: required ? false : 'GC_TEST_FILES_ROOT
     }
   });
 
+  it('a new folder and a copy for somebody else: root owns them until they lie there for certain, never the stranger elsewhere', async () => {
+    const { Job } = require('../src/services/remote/files/copy');
+    const { Workspace } = require('../src/services/remote/files/workspace');
+    const make = {
+      folder: () => folder.create(s, p('fremd'), 'n', { owner: { uid: SOMEBODY, gid: SOMEBODY }, trash }),
+      ...Object.fromEntries(['file', 'tree'].map((k) => [k, async () => {
+        const j = new Job(Object.assign(Object.create(Workspace.prototype), { sftp: s, _sftp: async () => s, trash, system: [], uploads: new Map(), ended: null, audit() {}, _still() {}, _forget() {} }), { from: Buffer.from(p('quelle', k)), names: [Buffer.from('n')], to: Buffer.from(p('fremd')) });
+        let r;
+        for (let i = 0; i < 50; i++) { r = await j.go(); if (r.state === 'done') break; }
+        if (r.failed.length || r.error) throw Object.assign(new Error(JSON.stringify(r)), { code: r.error || r.failed[0].code });
+      }])),
+    };
+    for (const [name, fn] of Object.entries(make)) {
+      for (const swap of [false, true]) {
+        for (const d of ['fremd', 'weg', 'anders', 'quelle']) fs.rmSync(p(d), { recursive: true, force: true });
+        for (const d of ['fremd', 'anders']) { fs.mkdirSync(p(d)); fs.chownSync(p(d), SOMEBODY, SOMEBODY); }
+        fs.mkdirSync(p('quelle/file'), { recursive: true }); fs.writeFileSync(p('quelle/file/n'), 'x'); fs.mkdirSync(p('quelle/tree/n'), { recursive: true }); fs.writeFileSync(p('quelle/tree/n/x'), 'x');
+        for (const f of ['file/n', 'tree/n', 'tree/n/x']) fs.chownSync(p('quelle', f), SOMEBODY, SOMEBODY);
+        if (s) s.close();
+        await open();
+        const { rename } = s;
+        let before = null;
+        s.rename = (a, b) => { if (String(b) === p('fremd/n')) { const q = fs.statSync(String(a)); before = [q.uid, name === 'tree' ? q.mode & 0o777 : 0]; if (swap) { fs.renameSync(p('fremd'), p('weg')); fs.symlinkSync(p('anders'), p('fremd')); } } return rename.call(s, a, b); };
+        if (swap) await assert.rejects(fn(), (e) => ['moved', 'changed'].includes(e.code)); else await fn();
+        assert.deepEqual(before, [0, name === 'tree' ? 0o700 : 0], name);
+        if (swap) { if (fs.existsSync(p('anders/n'))) assert.equal(fs.statSync(p('anders/n')).uid, 0, name); } else { const a = fs.statSync(p('fremd/n')); assert.deepEqual([a.uid, a.gid, (a.mode & 0o7777).toString(8)], [SOMEBODY, SOMEBODY, name === 'file' ? '644' : '755'], name); }
+      }
+    }
+  });
+
+  it('files of somebody else in a folder of root: renamed, deleted for good and put back like any other', async () => {
+    await open();
+    for (const f of ['a', 'b', 'c']) { fs.writeFileSync(p('system', f), f); fs.chownSync(p('system', f), SOMEBODY, SOMEBODY); }
+    await folder.rename(s, p('system/a'), 'a2', { trash });
+    await trash.deleteForever(p('system/b'));
+    const { bin, id, sure } = await trash.put(p('system/c'));
+    assert.equal(sure, true);
+    await trash.restore(bin, id);
+    assert.deepEqual(fs.readdirSync(p('system')).sort(), ['a2', 'c']);
+    assert.deepEqual((await trash.list(trash.homeBin)).items, []);
+  });
+
+  it('a file its owner holds with a lease does not hold up root', async () => {
+    await open();
+    fs.writeFileSync(p('demo/n'), 'x'); fs.chownSync(p('demo/n'), SOMEBODY, SOMEBODY);
+    const holds = spawn('setpriv', [`--reuid=${SOMEBODY}`, `--regid=${SOMEBODY}`, '--clear-groups', 'python3', '-I', '-c',
+      'import fcntl,os,signal,sys,time\nsignal.signal(signal.SIGIO,signal.SIG_IGN)\nf=os.open(sys.argv[1],os.O_RDWR);fcntl.fcntl(f,fcntl.F_SETLEASE,fcntl.F_WRLCK);print("held",flush=True);time.sleep(60)', p('demo/n')], { stdio: ['ignore', 'pipe', 'inherit'] });
+    try {
+      assert.equal(String(await new Promise((r) => { holds.stdout.once('data', r); holds.once('exit', () => r('gone')); })), 'held\n');
+      const began = Date.now();
+      await folder.rename(s, p('demo/n'), 'm', { trash });
+      await trash.put(p('demo/m'));
+      assert.ok(Date.now() - began < 3000, `${Date.now() - began} ms`);
+      assert.deepEqual([fs.readdirSync(p('demo')), (await trash.list(trash.homeBin)).items.length], [[], 1]);
+    } finally { holds.kill('SIGKILL'); }
+  });
+
   it('a new folder for somebody else, and deleting what is theirs', async () => {
     await open();
     await folder.create(s, p('demo'), 'd', { owner: { uid: SOMEBODY, gid: SOMEBODY }, trash });
