@@ -169,6 +169,12 @@ function fingerprint(r, access, auth, target) {
   return crypto.createHash('sha256').update(JSON.stringify([access, auth ? auth.kind : null, target.host, target.port, r.domain, r.route_type])).digest('hex').slice(0, 16);
 }
 
+/** What a route is like now, as „Ist Absicht“ holds it: who reaches it, the sign-in in front, where it leads. → null: not there */
+function stateOf(id) {
+  const r = db().prepare('SELECT * FROM routes WHERE id = ?').get(id);
+  return r ? fingerprint(r, accessOf(r), authOf(r, db().prepare('SELECT * FROM route_auth WHERE route_id = ?').get(id)), targetOf(r)) : null;
+}
+
 /** Risk of one route → { level, reasons[] } (see the header). */
 function risk(r, { access, auth, target, waf }) {
   const reasons = [];
@@ -327,7 +333,7 @@ function restoreBackup(list) {
   return n;
 }
 
-module.exports = {
+module.exports = { stateOf,
   accessOf, authOf,
   COUNTRY_PRESETS, ADMIN_PORTS, DANGEROUS_L4_PORTS, RouteGuardError,
   getDefaults, setDefaults, applyDefaults, risk, looksAdmin, overview, attentionCount,

@@ -32,6 +32,7 @@ const CORE_DEFAULTS = {
   peer_connection: { priority: 'info', app: false },
   peer_lifecycle: { priority: 'info' },
   peer_expired: { priority: 'normal' },
+  peer_access_ended: { priority: 'high' },
   gateway_state: { priority: 'critical' },
   gateway_flap: { priority: 'high' },
   route_state: { priority: 'high' },

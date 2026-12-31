@@ -65,7 +65,8 @@
       qrImg.style.opacity = '1';
       codeEl.textContent = data.code;
       expiresAt = data.expiresAt;
-      if (data.device_off) showError(modal.dataset.deviceOff);
+      const notes = [data.device_off ? modal.dataset.deviceOff : '', data.drops ? window.GCDialog.t('devown.code_drops', { list: data.drops.join(', ') }) : ''].filter(Boolean);
+      if (notes.length) showError(notes.join(' '));
       expiryEl.style.display = '';
       tick();
       timer = setInterval(tick, 1000);

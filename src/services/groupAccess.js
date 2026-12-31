@@ -277,22 +277,35 @@ function ipOf(allowedIps) {
 }
 
 /**
- * A web address that really leads to GateControl itself, under the name and port people open it with (GC_BASE_URL): whoever
- * empties its list would shut themselves out. It has its own sign-in. The name alone is not enough: with another target it is
- * a web address like any other.
+ * Does GateControl itself answer at this address, on its port? Only where it listens (GC_HOST): usually nowhere but on
+ * 127.0.0.1, so another program may have the same port at every other address of the server.
+ */
+function isOwnAddress(host) {
+  const h = String(host || '').trim().toLowerCase();
+  const listens = String(require('../../config/default').app.host || '').trim().toLowerCase();
+  if (h && h === listens) return true;
+  if (listens === '127.0.0.1') return h === 'localhost';
+  if (listens === 'localhost') return h === '127.0.0.1' || h === '::1';
+  if (listens !== '0.0.0.0' && listens !== '::') return false;
+  if (/^127\.\d+\.\d+\.\d+$/.test(h) || h === 'localhost' || (listens === '::' && h === '::1')) return true;
+  return Object.values(require('node:os').networkInterfaces()).flat().some((a) => a && a.address.toLowerCase() === h && (listens === '::' || a.family === 'IPv4'));
+}
+/** Several targets, or something nobody can read: not known to be only this server. */
+const hasBackends = (json) => { if (json === null || json === undefined || json === '') return false; try { const v = JSON.parse(json); return !(v === null || (Array.isArray(v) && !v.length)); } catch { return true; } };
+
+/**
+ * A web address that really leads to GateControl itself, under the name people open it with (GC_BASE_URL): whoever empties its
+ * list would shut themselves out. It has its own sign-in. The name alone is not enough: with another target it is a web address
+ * like any other. The port of GC_BASE_URL says nothing, something else may stand in front.
  */
 function isManagement(route) {
   if (!route || !route.domain) return false;
   const config = require('../../config/default');
-  let base;
-  try { base = new URL(config.app.baseUrl); } catch { return false; }
   const name = (h) => String(h).toLowerCase().replace(/\.$/, '');
-  if (name(base.hostname) !== name(route.domain)) return false;
-  const r = route.target_ip === undefined || route.https_enabled === undefined ? getDb().prepare('SELECT * FROM routes WHERE id = ?').get(toId(route.id) || 0) : route;
-  if (!r || r.route_type === 'l4' || (r.target_kind || 'peer') !== 'peer' || r.peer_id || parseIdList(r.backends).length) return false;
-  if ((Number(base.port) || (base.protocol === 'http:' ? 80 : 443)) !== (r.https_enabled ? 443 : 80)) return false;
-  const own = ['127.0.0.1', '::1', 'localhost', config.wireguard.gatewayIp, config.wireguard.host];
-  return own.includes(String(r.target_ip || '').toLowerCase()) && Number(r.target_port) === Number(config.app.port);
+  try { if (name(new URL(config.app.baseUrl).hostname) !== name(route.domain)) return false; } catch { return false; }
+  const r = route.target_ip === undefined || route.backends === undefined ? getDb().prepare('SELECT * FROM routes WHERE id = ?').get(toId(route.id) || 0) : route;
+  if (!r || r.route_type === 'l4' || (r.target_kind || 'peer') !== 'peer' || r.peer_id || hasBackends(r.backends)) return false;
+  return Number(r.target_port) === Number(config.app.port) && isOwnAddress(r.target_ip);
 }
 
 /**

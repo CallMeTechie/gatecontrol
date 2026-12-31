@@ -39,6 +39,7 @@ module.exports = (ctx) => {
       await page.context().clearCookies();
       await ctx.login(page);
       const S = seed();
+      const LOST = 'fotos.e2e-sam.example.com';
 
       // ── Accesses without a device, and a device that is on while its account is disabled ──
       withDb((db) => db.prepare('UPDATE users SET enabled = 0 WHERE id = ?').run(S.person));
@@ -64,6 +65,20 @@ module.exports = (ctx) => {
       await yes(page);
       step('"switch off" takes it out of the VPN and off the list', await until(page, (id) => !document.querySelector(`#us-nodev-list [data-peer-id="${id}"]`), S.phone) && await soon(() => !on(S.phone)) && on(S.laptop));
       withDb((db) => { db.prepare('UPDATE users SET enabled = 1 WHERE id = ?').run(S.person); db.prepare('UPDATE peers SET enabled = 1, off_reason = NULL WHERE id = ?').run(S.phone); });
+
+      // ── The access of its app ended before that ended the VPN ──
+      withDb((db) => { db.prepare('UPDATE peers SET client_version = NULL').run(); db.prepare("INSERT INTO activity_log (event_type, message, details, source, severity, created_at) VALUES ('token_deleted', 'x', ?, 'admin', 'warning', datetime('now', '-9 days'))").run(JSON.stringify({ peerId: S.nas })); db.prepare('UPDATE peers SET enabled = 1 WHERE id = ?').run(S.nas); });
+      await page.goto(BASE + '/users');
+      await until(page, () => !document.getElementById('us-nodev').hidden);
+      await page.click('#us-nodev-open');
+      const ended = `#us-nodev-list [data-peer-id="${S.nas}"]`;
+      step('a device whose app access ended is listed, those with an access are not', await until(page, (x) => !!document.querySelector(x), ended) && await page.locator(`#us-nodev-list [data-peer-id="${S.phone}"]`).count() === 0);
+      await shot(page, 'device-access-ended');
+      await page.click(`${ended} .us-btn-danger`);
+      await asks(page);
+      await shot(page, 'device-access-ended-ask');
+      await yes(page);
+      step('switched off, with new keys before it is on again', await soon(() => !on(S.nas) && withDb((db) => db.prepare('SELECT new_keys FROM peers WHERE id = ?').get(S.nas).new_keys) === 1) && await until(page, (x) => !document.querySelector(x), ended));
 
       // ── Switching a device off asks ──
       await page.goto(BASE + '/peers');
@@ -124,6 +139,64 @@ module.exports = (ctx) => {
       await shot(page, 'device-access-backup');
       await page.keyboard.press('Escape');
 
+      // ── To another person: without what it may reach ──
+      const list = withDb((db) => { const r = Number(db.prepare("INSERT INTO routes (domain, target_ip, target_port, enabled, route_type, acl_enabled) VALUES (?, '10.8.0.203', 8010, 1, 'http', 1)").run(LOST).lastInsertRowid); db.prepare('INSERT INTO route_peer_acl (route_id, peer_id) VALUES (?, ?)').run(r, S.phone); return r; });
+      const listed = () => withDb((db) => db.prepare('SELECT COUNT(*) AS n FROM route_peer_acl WHERE route_id = ?').get(list).n);
+      await page.goto(BASE + '/peers');
+      const edit = `[data-action="edit"][data-id="${S.phone}"]:visible`;
+      await page.waitForSelector(edit);
+      await page.click(edit);
+      await until(page, () => document.querySelectorAll('#edit-peer-owner option').length > 2);
+      const other = await page.evaluate((id) => [...document.querySelectorAll('#edit-peer-owner option')].map((o) => o.value).find((v) => v && v !== String(id)), S.person);
+      await page.selectOption('#edit-peer-owner', other);
+      await page.click('#btn-edit-peer-submit');
+      step('to another person: names the addresses it loses', !!(await asks(page)) && (await page.textContent('.gcd-detail')) === `sam-handy: ${LOST}` && listed() === 1);
+      await shot(page, 'device-access-owner');
+      await yes(page);
+      step('… and then it is out of the list', await soon(() => listed() === 0));
+      withDb((db) => { db.prepare('UPDATE peers SET user_id = ?, last_user_id = ? WHERE id = ?').run(S.person, S.person, S.phone); db.prepare('INSERT INTO route_peer_acl (route_id, peer_id) VALUES (?, ?)').run(list, S.phone); });
+
+      // ── … and the app of the one before is still on it ──
+      const stay = withDb((db) => { db.prepare('UPDATE peers SET enabled = 1, new_keys = 0, user_id = ?, last_user_id = ? WHERE id = ?').run(S.person, S.person, S.phone); db.prepare("INSERT INTO routes (domain, target_ip, target_port, enabled, route_type, acl_enabled, acl_people, user_ids) VALUES ('nur.e2e-sam.example.com', '10.8.0.203', 8011, 1, 'http', 1, 1, ?)").run(JSON.stringify([Number(other)])); return Number(db.prepare("INSERT INTO api_tokens (name, token_hash, scopes, user_id, peer_id, enrolled) VALUES ('App: sam-handy', ?, '[\"client\"]', ?, ?, 1)").run(crypto.randomBytes(32).toString('hex'), S.person, S.phone).lastInsertRowid); });
+      await page.goto(BASE + '/peers');
+      await page.waitForSelector(edit);
+      await page.click(edit);
+      await until(page, () => document.querySelectorAll('#edit-peer-owner option').length > 2);
+      await page.selectOption('#edit-peer-owner', other);
+      await page.click('#btn-edit-peer-submit');
+      step('says whose app access stays on it, and offers to end it', /Sam Beispiel/.test(await asks(page)) && await page.isChecked('.gcd-tick'));
+      await shot(page, 'device-access-others');
+      await yes(page);
+      step('… ended, and the device has to be set up anew', await soon(() => !left(stay) && !on(S.phone)));
+      withDb((db) => { db.prepare('UPDATE peers SET user_id = ?, last_user_id = ? WHERE id = ?').run(S.person, S.person, S.phone); db.prepare('INSERT OR IGNORE INTO route_peer_acl (route_id, peer_id) VALUES (?, ?)').run(list, S.phone); });
+
+      // ── Nobody knows whose it was: whoever decides may keep what it reaches ──
+      withDb((db) => { db.prepare('UPDATE peers SET user_id = NULL, last_user_id = 0 WHERE id = ?').run(S.laptop); db.prepare('INSERT INTO route_peer_acl (route_id, peer_id) VALUES (?, ?)').run(list, S.laptop); });
+      await page.goto(BASE + '/peers');
+      const edit2 = `[data-action="edit"][data-id="${S.laptop}"]:visible`;
+      await page.waitForSelector(edit2);
+      await page.click(edit2);
+      await until(page, () => document.querySelectorAll('#edit-peer-owner option').length > 2);
+      await page.selectOption('#edit-peer-owner', String(S.person));
+      await page.click('#btn-edit-peer-submit');
+      await page.waitForSelector('.gcd-second');
+      await shot(page, 'device-access-unknown');
+      await page.click('.gcd-second');
+      step('not known whose it was: „keep“ leaves it in the list', await soon(() => withDb((db) => db.prepare('SELECT user_id FROM peers WHERE id = ?').get(S.laptop).user_id) === S.person) && withDb((db) => db.prepare('SELECT COUNT(*) AS n FROM route_peer_acl WHERE route_id = ? AND peer_id = ?').get(list, S.laptop).n) === 1);
+
+      // ── An access of nobody at a device others use ──
+      const lone = withDb((db) => { const id = Number(db.prepare("INSERT INTO api_tokens (name, token_hash, scopes, user_id, peer_id, enrolled) VALUES ('App: sam-laptop 2', ?, '[\"client\"]', NULL, ?, 1)").run(crypto.randomBytes(32).toString('hex'), S.laptop).lastInsertRowid); return id; });
+      await page.goto(BASE + '/users');
+      await page.click('#us-orphans-assign');
+      const orphan = page.locator('.us-orph', { hasText: 'App: sam-laptop 2' });
+      await orphan.locator('select').selectOption(other);
+      await orphan.locator('button').first().click();
+      await page.waitForSelector('.gcd-second');
+      await shot(page, 'device-access-shared');
+      await page.click('.gcd-second');
+      step('used by others as well: „only the access“ leaves the device', await soon(() => String(withDb((db) => db.prepare('SELECT user_id FROM api_tokens WHERE id = ?').get(lone).user_id)) === other) && withDb((db) => db.prepare('SELECT user_id FROM peers WHERE id = ?').get(S.laptop).user_id) === S.person);
+      withDb((db) => { db.prepare('DELETE FROM api_tokens WHERE id = ?').run(lone); db.prepare('DELETE FROM route_peer_acl WHERE peer_id = ?').run(S.laptop); });
+
       // ── Person deleted ──
       withDb((db) => db.prepare('UPDATE peers SET enabled = 1 WHERE id = ?').run(S.nas));
       await page.goto(`${BASE}/users/${S.person}`);
@@ -131,6 +204,7 @@ module.exports = (ctx) => {
       await page.click('#up-more');
       await page.click('#up-act-delete');
       step('the dialog names devices, web addresses and the gateway', await until(page, () => { const x = document.getElementById('us-del-effects').textContent; return ['sam-handy', 'sam-laptop', 'sam-nas', 'sam-zuhause'].every((n) => x.includes(n)) && document.querySelectorAll('#us-del-effects li').length >= 4; }));
+      step('… what the devices may reach, and what nobody reaches any more', await until(page, (x) => [...document.querySelectorAll('#us-del-effects li')].filter((li) => li.textContent.split(/[\s„“,]+/).some((w) => w === x || w === `${x}.`)).length === 2, LOST));
       await shot(page, 'device-access-delete');
       await page.fill('#us-del-confirm', 'e2e-sam');
       await page.click('#us-del-ok');
