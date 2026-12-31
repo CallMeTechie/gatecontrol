@@ -302,6 +302,8 @@ auf der Seite, denn dahinter stehen dieselben `handlers()`. Alle Regeln dieses D
   und Übertragungen gelten je Person, Browser und Apps zusammen.
 - **Ungeöffnete Tickets:** höchstens 20 je Person, Terminals und Bildschirme mitgezählt (`limit`). Jedes verfällt nach seiner Zeit zum Öffnen (Dateien und
   Terminals des Plugins: zwei Minuten).
+  **Bekannte Grenze:** Geöffnete Tickets zählen dabei nicht. Sie bleiben bis zu 8 Stunden im gemeinsamen Vorrat von 500. Eine angemeldete Person mit Recht
+  auf SSH, die jedes gleich öffnet, kann ihn also füllen. Ältere Tickets zu verdrängen, würde offene Sitzungen treffen.
 - **Protokoll** wie sonst, mit `via: app`.
 - **Gateways nicht:** Ihre Tickets gehören dem Kern und gehen nie an eine App (`claimApp`).
 
