@@ -11511,12 +11511,18 @@ html.as-sizing iframe{pointer-events:none}
 .rf-empty p{margin:0; max-width:44ch} .rf-empty h3{margin:0; font:700 19px/1.3 var(--font-body); color:var(--text)}
 .rf-big{display:grid; place-items:center; width:58px; height:58px; border-radius:50%; background:var(--red-bg); color:var(--red)}
 @media (forced-colors:active){.rf input[type="checkbox"],.rf input[type="radio"]{appearance:auto}}
+.rf-rights{margin:0 0 10px; border:1px solid var(--line); border-radius:12px; background:var(--surface-2); overflow:hidden} .rf-rights > div{display:grid; grid-template-columns:minmax(0,1fr) repeat(3,minmax(62px,auto)); align-items:center; min-height:42px; padding-left:13px} .rf-rights > div + div{border-top:1px solid var(--line)}
+.rf-rights [role="rowheader"]{overflow:hidden; text-overflow:ellipsis; white-space:nowrap} .rf-rights [role="columnheader"]{padding:0 6px; color:var(--muted); font-size:12.5px; text-align:center} .rf-rights label{display:flex; align-items:center; justify-content:center; align-self:stretch; min-height:42px; cursor:pointer}
+.rf-dlg code{display:block; margin:0 0 12px; color:var(--muted); font:13px var(--font-mono)} .rf-more{margin:0 0 12px} .rf-more summary{min-height:32px; color:var(--muted); cursor:pointer} .rf-more .rf-check{align-items:flex-start; margin:8px 0} .rf-special{padding:10px 13px; border:1px solid var(--red); border-radius:11px}
+.rf-find{display:flex; flex:1; gap:8px} .rf .rf-find .rf-in{flex:1; min-width:0; min-height:36px; margin:0; padding:0 13px; background-image:none} .rf-row.is-found{grid-template-columns:12px minmax(0,1fr) 92px 74px 40px} .rf-main .rf-gate{margin:0 0 10px} .rf-gate.is-part{border:1px solid var(--amber,#d97706)} .rf-gate.is-part b{display:block}
 .rf.is-editing > :is(.rf-head,.rf-crumbs,.rf-tools,.rf-main,.rf-gate){display:none}
 .rf-edit{display:flex; flex:1; flex-direction:column; min-height:0} .rf-edit[hidden]{display:none}
 .rf-edit .rf-head{flex-wrap:wrap; gap:8px; padding:8px 12px 8px 6px} .rf-edit .rf-title{flex:0 1 auto} .rf-edit .rf-title b{white-space:pre}
 .rf-state{flex:1; min-width:0; color:var(--muted); font-size:13px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap} .rf-edit .rf-title:has(+ .rf-state:not(:empty)) b::after{content:" ·"; color:var(--muted); font-weight:400}
 .rf-unseen{margin:12px 12px 0; padding:9px 12px; border:1px solid color-mix(in srgb,var(--amber) 45%,var(--line)); border-radius:12px; background:color-mix(in srgb,var(--amber) 10%,var(--surface)); font-size:13px; line-height:1.45} .rf-unseen[hidden]{display:none}
 .rf-sheet{display:flex; flex:1; min-height:0; margin:12px; border:1px solid var(--line); border-radius:14px; background:var(--surface); overflow:hidden; font:13px/21px var(--font-mono)} .rf-sheet:focus-within{border-color:var(--teal)}
+.rf-stage{display:grid; flex:1; min-height:0; margin:12px; place-items:center; border:1px solid var(--line); border-radius:14px; background:var(--surface-2) repeating-conic-gradient(var(--surface-3) 0 25%,transparent 0 50%) 0 0/22px 22px; overflow:hidden} .rf-stage:has(.rf-empty){background:none}
+.rf-stage:focus{outline:none} .rf-stage .rf-empty{align-self:stretch; justify-self:stretch; background:var(--surface)} .rf-stage img{display:block; max-width:100%; max-height:100%; min-width:0; min-height:0; object-fit:contain}
 .rf-gutter{flex:none; min-width:40px; padding:10px 10px 0; overflow:hidden; background:var(--surface-2); color:var(--muted); text-align:right; user-select:none} .rf-nums{margin:0; font:inherit}
 .rf-paper{position:relative; flex:1; min-width:0; overflow:hidden} .rf-changed{position:absolute; left:0; right:0; background:color-mix(in srgb,var(--teal) 14%,transparent); pointer-events:none}
 .rf-text{position:relative; display:block; width:100%; height:100%; margin:0; padding:10px 12px; border:0; outline:0; background:transparent; color:var(--text); font:inherit; line-height:21px; tab-size:4; white-space:pre; overflow:auto; resize:none; overscroll-behavior:contain}
@@ -11547,7 +11553,7 @@ html.as-sizing iframe{pointer-events:none}
 .rf-drop{position:absolute; inset:8px; z-index:5; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:8px; padding:20px; border:2px dashed var(--teal); border-radius:16px; background:color-mix(in srgb,var(--surface) 88%,transparent); color:var(--teal-dim); text-align:center; pointer-events:none; overflow-wrap:anywhere}
 [data-theme="dark"] .rf-drop{color:var(--teal)}
 @container rf (max-width:520px){
-  .rf-row{grid-template-columns:42px minmax(0,1fr) 46px; min-height:56px} .rf-c2,.rf-c3{display:none} .rf-nm .rf-sub{display:block}
+  .rf-row{grid-template-columns:42px minmax(0,1fr) 46px; min-height:56px} .rf-c2,.rf-c3{display:none} .rf-nm .rf-sub{display:block} .rf-row.is-found{grid-template-columns:12px minmax(0,1fr) 46px} .rf .rf-find .rf-in{min-height:44px}
   .rf .rf-open:has(.rf-mark){flex-wrap:wrap; row-gap:3px} .rf-open:has(.rf-mark) .rf-nm{flex:1 1 calc(100% - 50px)} .rf-mark{margin:0 0 3px 40px}
   .rf-row.is-head{min-height:40px} .rf-row.is-head span{display:none}
   .rf-tools > .rf-btn{flex:1; min-height:44px; font-size:14.5px}

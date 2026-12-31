@@ -27,6 +27,9 @@ const { Trash } = require('./trash');
 const { Upload, download } = require('./transfer');
 const { Job, numbered } = require('./copy');
 const text = require('./text');
+const zip = require('./zip');
+const { Search } = require('./find');
+const rights = require('./rights');
 const { canAtOnce } = require('./staged');
 const mounts = require('./mounts');
 const { here } = require('./move');
@@ -39,6 +42,7 @@ const UPLOADS_MAX = 50; // begun and not finished
 const UPLOAD_IDLE_MS = 30 * 60 * 1000; // begun and left: makes room for others
 const ITEMS_MAX = 1000; // in one request
 const DOWNLOAD_MS = 60000;
+const VIEW_MAX = 30 * 1024 * 1024; // PICTURE_MAX of the page
 const REQUEST_MS = 10000; // then a request over many entries takes no new one
 const TOGETHER = 16; // entries of such a request at a time: over a slow line each needs many answers
 const AT_ONCE = 4; // requests of one area that run at a time; more wait
@@ -54,7 +58,7 @@ const limits = { mend: [300, 1000, 3000, 10000, 30000, 60000, 60000, 60000], gra
 // its parts go as well
 const LEFT = new Set(['normal', 'idle', 'time_limit']);
 // refused before anything was changed: no line in the log
-const NOTHING_DONE = new Set(['invalid', 'system', 'exists', 'is_folder', 'no_trash', 'mounted', 'moved', 'in_trash', 'not_found', 'busy', 'offset', 'size', 'no_space', 'unsupported', 'stopped', 'stale', 'keeps_owner', 'into_itself', 'same_place', 'too_many', 'changed', 'no_place', 'not_file']);
+const NOTHING_DONE = new Set(['invalid', 'system', 'exists', 'is_folder', 'no_trash', 'mounted', 'moved', 'in_trash', 'not_found', 'busy', 'offset', 'size', 'no_space', 'unsupported', 'stopped', 'stale', 'keeps_owner', 'special', 'login', 'is_link', 'no_rights', 'into_itself', 'same_place', 'too_many', 'changed', 'no_place', 'not_file']);
 
 // what nobody sees: control characters, breaks, marks of the writing direction, joiners, fillers, tags …
 const UNSEEN = /[\p{Cc}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\ufff9-\ufffb]/gu;
@@ -123,7 +127,9 @@ class Workspace {
     this.opening = null;
     this.uploads = new Map(); // id → Upload, or what is being copied (copy.js)
     this.jobs = new Map(); // id → Job
-    this.tickets = new Map(); // key of a download → { dir, id, until }
+    this.tickets = new Map(); // key of a download → { dir, id, until } or a ZIP: { zip, name, path, … }
+    this.search = null; // the one that is going on
+    this.zips = 0; // of these ZIPs, and those still looked at
     this.ended = null; // the reason, once the access is over
     this.mending = null; // the timer of _mend()
     this.leaving = null; // the end of a root that is still being waited for
@@ -157,6 +163,7 @@ class Workspace {
    */
   _end(also, shut) {
     for (const j of this.jobs.values()) j.stop('ended');
+    if (this.search) this.search.stop();
     const all = [...this.uploads.values()];
     this.uploads.clear();
     const live = this.sftp && !this.sftp.closed;
@@ -454,14 +461,74 @@ class Workspace {
     return {
       dir: paths.idOf(r.path), crumbs, more: r.more, ...await this._owners(s, r.path),
       free: r.space ? r.space.free : null, total: r.space ? r.space.total : null, readOnly: !!(r.space && r.space.readOnly),
-      entries: r.entries.map((e) => ({
-        id: e.id, name: show(Buffer.from(e.id, 'base64url')), type: e.type, size: e.size == null ? null : e.size, mtime: e.mtime == null ? null : e.mtime, hidden: e.name.startsWith('.'), ...this._ownerOf(e),
-        ...(e.links ? { links: e.links } : {}),
-        ...(this.replaced && this.replaced(paths.join(r.path, Buffer.from(e.id, 'base64url')).toString('utf8')) ? { replaced: true } : {}),
-        ...(e.link ? { link: { target: e.link.target == null ? null : show(Buffer.from(e.link.target)), type: e.link.type } } : {}),
-      })),
+      entries: r.entries.map((e) => this._entry(r.path, e)),
     };
   }
+
+  /** An entry of the folder `at` as the page gets it. */
+  _entry(at, e) {
+    return {
+      id: e.id, name: show(Buffer.from(e.id, 'base64url')), type: e.type, size: e.size == null ? null : e.size, mtime: e.mtime == null ? null : e.mtime, hidden: e.name.startsWith('.'), ...this._ownerOf(e),
+      ...(e.links ? { links: e.links } : {}),
+      ...(this.replaced && this.replaced(paths.join(at, Buffer.from(e.id, 'base64url')).toString('utf8')) ? { replaced: true } : {}),
+      ...(e.link ? { link: { target: e.link.target == null ? null : show(Buffer.from(e.link.target)), type: e.link.type } } : {}),
+    };
+  }
+
+  // ─── rights (rights.js) ───
+
+  async _me(s) { return { uid: await this.trash._uid(), root: this.trash.root }; }
+
+  /** → { type, mode, owner, group, mine } */
+  async rights(dir, id) {
+    const s = await this._sftp();
+    const r = await rights.read(s, paths.join(pathOfId(dir), paths.nameOfId(id)), await this._me(s));
+    return { type: r.type, mode: r.mode, owner: show(Buffer.from(r.owner || '')), group: show(Buffer.from(r.group || '')), mine: this.write && r.mine };
+  }
+
+  /** confirm: the name of a folder of the system; agreed: { special, login } (rights.js change) → { mode } */
+  async chmod(dir, id, mode, seen, { confirm = null, special = false, login = false } = {}) {
+    this._writing();
+    const s = await this._sftp();
+    const name = paths.nameOfId(id);
+    const p = paths.join(pathOfId(dir), name);
+    const text = (m) => (Number.isInteger(m) && m >= 0 && m <= 0o7777 ? m.toString(8).padStart(3, '0') : null);
+    const r = await this._change(s, 'chmod', { path: show(p), mode: text(mode), was: text(seen) }, async () => rights.change(s, p, {
+      mode, seen, ...await this._me(s), homes: [this.home, ...(this.area ? [this.area.home] : [])], also: this.system, closed: (d) => this.trash.isPrivate(d), agreed: { system: confirm === name.toString('utf8'), special, login },
+    }));
+    return { mode: r.mode };
+  }
+
+  // ─── searching (find.js) ───
+
+  /** → { search }; the page asks with findGo what was found, and it goes on only while somebody asks. One at a time. */
+  async find(dir, text, hidden = false) {
+    const s = await this._sftp();
+    const from = (await s.realpath(pathOfId(dir))).raw;
+    const f = new Search({ from, text, hidden, skip: [this.trash.homeBin] });
+    if (this.search) this.search.stop();
+    this.search = f;
+    f.onStop = () => { if (this.search === f) this.search = null; };
+    this.audit('find', { path: show(from) });
+    return { search: f.id };
+  }
+
+  /**
+   * → { found: [{ …entry, dir, where }], seen, done, over, left }: found since the last time; dir: the folder it lies in,
+   * where: its path below the one the search began in, to show. over: 'end' | 'found' | 'seen' | 'time'; left: folders
+   * nobody looked in, by reason.
+   */
+  async findGo(id) {
+    this._still();
+    const f = this.search;
+    if (!f || typeof id !== 'string' || f.id !== id) throw new SftpError('not_found');
+    const s = await this._sftp();
+    const r = await f.go(s, () => this._still());
+    this._still();
+    return { ...r, found: r.found.map((x) => ({ ...this._entry(x.dir, x.entry), dir: paths.idOf(x.dir), where: x.below ? show(x.below) : '' })) };
+  }
+
+  async findStop(id) { if (this.search && this.search.id === id) this.search.stop(); return {}; }
 
   // only the RootArea has something to say here
   async _owners() { return {}; }
@@ -473,8 +540,9 @@ class Workspace {
     this._writing();
     const s = await this._sftp();
     const at = pathOfId(dir);
-    const p = await this._change(s, 'mkdir', { path: show(paths.join(at, name)) }, async () => folder.create(s, at, name, { owner: await this._newOwner(s, at, 'folder'), trash: this.trash }));
-    return { id: paths.idOf(paths.split(p).name) };
+    let root = 0;
+    const p = await this._change(s, 'mkdir', { path: show(paths.join(at, name)) }, async () => folder.create(s, at, name, { owner: await this._newOwner(s, at, 'folder'), trash: this.trash, onRoot: () => { root++; } }));
+    return { id: paths.idOf(paths.split(p).name), ...(root ? { root } : {}) };
   }
 
   /** The folders of an uploaded folder, one inside the other; the ones that are there are used → { dir } */
@@ -484,6 +552,7 @@ class Workspace {
     names.forEach((n) => paths.name(n)); // all of them before the first is made
     const s = await this._sftp();
     let at = pathOfId(dir);
+    let root = 0;
     await here(s, [at]);
     for (const n of names) {
       this._still();
@@ -492,10 +561,10 @@ class Workspace {
       // a link to a folder is not followed: the files would land somewhere else than shown
       if (a && a.type !== 'dir') throw new SftpError('exists');
       // „whose the folder is“: of the one it is made in, which may be somebody else's than the one above
-      if (!a) { const into = at; await this._change(s, 'mkdir', { path: show(p) }, async () => folder.create(s, into, n, { owner: await this._newOwner(s, into, owner), trash: this.trash })); }
+      if (!a) { const into = at; await this._change(s, 'mkdir', { path: show(p) }, async () => folder.create(s, into, n, { owner: await this._newOwner(s, into, owner), trash: this.trash, onRoot: () => { root++; } })); }
       at = p;
     }
-    return { dir: paths.idOf(at) };
+    return { dir: paths.idOf(at), ...(root ? { root } : {}) };
   }
 
   /** "system": only with its name of now in `confirm` */
@@ -766,7 +835,7 @@ class Workspace {
     const p = await this._change(u.sftp, 'upload', { path: show(u.target), size: u.size, ...(u.replace ? { replaced: true } : {}) }, () => u.finish(() => this._still()));
     this.uploads.delete(id);
     this._forget(p);
-    return { id: paths.idOf(paths.split(p).name), ...(u.saved ? { stamp: u.saved } : {}), ...(u.tight ? { tight: true } : {}) };
+    return { id: paths.idOf(paths.split(p).name), ...(u.saved ? { stamp: u.saved } : {}), ...(u.tight ? { tight: true } : {}), ...(u.keptRoot ? { root: 1 } : {}), ...(u.special ? { special: 1 } : {}) };
   }
 
   async uploadCancel(id) {
@@ -781,9 +850,10 @@ class Workspace {
 
   /**
    * A download is asked for first → { download: key }, good once and for a minute: the address the browser fetches then
-   * holds no path (addresses end up in logs).
+   * holds no path (addresses end up in logs). view: a picture that is shown in the page and not kept: the log says
+   * „opened“, and it is VIEW_MAX at most ("too_large").
    */
-  async downloadAsk(dir, id) {
+  async downloadAsk(dir, id, view = false) {
     pathOfId(dir);
     paths.nameOfId(id);
     await this._sftp();
@@ -791,23 +861,93 @@ class Workspace {
     for (const [k, t] of this.tickets) if (now >= t.until) this.tickets.delete(k);
     if (this.tickets.size >= 100) throw new SftpError('busy');
     const key = crypto.randomBytes(12).toString('hex');
-    this.tickets.set(key, { dir, id, until: now + DOWNLOAD_MS });
+    this.tickets.set(key, { dir, id, view: view === true, until: now + DOWNLOAD_MS });
     return { download: key };
+  }
+
+  /**
+   * Folders and several files as one ZIP, made while it is downloaded → { download, name, files, size, left }. Everything
+   * is looked at before; left: so many entries can not go in (they are listed in the ZIP). What the person chose may be
+   * a link, as with a download; links below it are not followed.
+   */
+  async zipAsk(dir, ids, { seen, to = null, lang = 'de' } = {}) {
+    if (!Array.isArray(ids) || !ids.length || ids.length > ITEMS_MAX || new Set(ids).size !== ids.length) throw new SftpError('invalid');
+    if (!Array.isArray(seen) || seen.length !== ids.length || !seen.every((x) => typeof x === 'string')) throw new SftpError('invalid');
+    const at = pathOfId(dir);
+    const names = ids.map((x) => paths.nameOfId(x));
+    if (this.zips >= 2) throw new SftpError('busy'); // looked at and not fetched: each can hold many names
+    this.zips++;
+    const drop = () => { if (t.on) { t.on = false; clearTimeout(t.timer); this.zips--; } };
+    const t = { on: true, drop };
+    try {
+      const s = await this._sftp();
+      await here(s, [at]); // the folder the person saw
+      const from = at;
+      const entries = [];
+      const links = [];
+      for (let i = 0; i < names.length; i += TOGETHER) {
+        entries.push(...await Promise.all(names.slice(i, i + TOGETHER).map(async (n, j) => {
+          const p = paths.join(from, n);
+          const gone = (e) => { if (s.closed || e.code !== 'not_found') throw e; return null; };
+          const now = await s.lstat(p).catch(gone);
+          const real = await s.realpath(p).then((r) => r.raw, gone) || p;
+          // a link nobody was shown as one is not what was chosen
+          if (now && now.type !== seen[i + j] || seen[i + j] !== 'link' && !real.equals(p)) throw new SftpError('changed');
+          return { name: n, path: real };
+        })));
+      }
+      // chosen itself, a link means what it leads to. Among several nobody notices it: as root it is left out and listed, else
+      // the log and the answer say where it leads
+      for (const e of entries) {
+        if (e.path.equals(paths.join(from, e.name))) continue;
+        if (this.trash.root && names.length > 1) e.skip = 'link'; else links.push({ name: show(e.name), to: show(e.path) });
+      }
+      if (this.trash.root && names.length === 1 && links.length) {
+        // said before anything is read; what was agreed to is this very place
+        const target = Buffer.from(entries[0].path).toString('base64url');
+        if (to === null) { drop(); return { ask: { ...links[0], id: target } }; }
+        if (to !== target) throw new SftpError('changed');
+      }
+      const plan = await zip.plan(s, entries, { still: () => this._still() });
+      this._still();
+      const up = paths.split(from);
+      const name = Buffer.concat([names.length === 1 ? names[0] : up ? up.name : Buffer.from('Dateien'), Buffer.from('.zip')]);
+      const key = crypto.randomBytes(12).toString('hex');
+      Object.assign(t, { zip: plan, lang: lang === 'en' ? 'en' : 'de', name, path: names.length === 1 ? entries[0].path : from, links, count: names.length, until: Date.now() + DOWNLOAD_MS });
+      t.timer = setTimeout(() => { this.tickets.delete(key); drop(); }, DOWNLOAD_MS);
+      t.timer.unref();
+      this.tickets.set(key, t);
+      return { download: key, name: show(name), files: plan.files, size: plan.size, left: plan.left.length, ...(links.length ? { links } : {}) };
+    } catch (e) { drop(); throw e; }
   }
 
   async downloadTake(key) {
     const t = this.tickets.get(key);
     this.tickets.delete(key);
     if (!t || Date.now() >= t.until) throw new SftpError('not_found');
-    return this.download(t.dir, t.id);
+    if (!t.zip) return this.download(t.dir, t.id, t.view ? 'open' : 'download');
+    try {
+      const s = await this._sftp();
+      return await this._outgoing('download', t.name, { zip: true, count: t.zip.files, ...(t.count > 1 ? { chosen: t.count } : {}), ...(t.count > 1 && t.links.length ? { links: t.links.slice(0, 20).map((x) => x.to), ...(t.links.length > 20 ? { more_links: t.links.length - 20 } : {}) } : {}) }, async () => {
+        const body = zip.pack(s, t.zip, { lang: t.lang, still: () => this._still() });
+        return { size: 0, path: t.path, body, close: async () => { await body.return(); } };
+      });
+    } finally { t.drop(); }
   }
 
   /** → { name, size, body, close } — the end of body (or close) writes the log: whole or broken. */
-  async download(dir, id) {
+  async download(dir, id, action = 'download') {
     const name = paths.nameOfId(id);
+    return this._outgoing(action, name, {}, async () => download(await this._sftp(), paths.join(pathOfId(dir), name)));
+  }
+
+  /** make() → { size (0: not known), path, body, close }; more: goes into the log as well. */
+  async _outgoing(action, name, more, make) {
     const free = this._transfer();
     let d;
-    try { d = await download(await this._sftp(), paths.join(pathOfId(dir), name)); } catch (e) { free(); throw e; }
+    try { d = await make(); } catch (e) { free(); throw e; }
+    const max = action === 'open' ? VIEW_MAX : Infinity;
+    if (d.size > max) { free(); await d.close(); throw new SftpError('too_large'); }
     let size = 0;
     let whole = false;
     let over = false;
@@ -821,7 +961,7 @@ class Workspace {
       clearTimeout(timer);
       this.signal.removeEventListener('abort', cut);
       free();
-      this.audit('download', { path: show(d.path), size, ...(whole || (d.size && size >= d.size) ? {} : { broken: true }) });
+      this.audit(action, { path: show(d.path), size, ...more, ...(whole || (d.size && size >= d.size) ? {} : { broken: true }) });
       await d.close();
     };
     // the access ends: the place is free at once, whether the browser reads on or not
@@ -829,7 +969,7 @@ class Workspace {
     if (this.ended) { await done(); throw new SftpError('ended'); }
     const signal = AbortSignal.any([this.signal, stalled.signal]);
     const body = (async function* () {
-      try { for await (const x of d.body) { if (signal.aborted) throw signal.reason; size += x.length; timer.refresh(); yield x; } whole = true; } finally { await done(); }
+      try { for await (const x of d.body) { if (signal.aborted) throw signal.reason; size += x.length; if (size > max) throw new SftpError('too_large'); timer.refresh(); yield x; } if (signal.aborted) throw signal.reason; whole = true; } finally { await done(); }
     })();
     return { name, size: d.size, body, signal, close: async () => { await body.return(); await done(); } };
   }

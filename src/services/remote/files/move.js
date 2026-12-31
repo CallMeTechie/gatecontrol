@@ -141,6 +141,18 @@ async function move(sftp, from, to, { closed = async () => false, mine = async (
       if (ok && !it && it !== false) return false;
       // the device said yes and it is not there: it did nothing, or the folder was another one for that moment
       if (!got) throw Object.assign(new SftpError('not_found'), { stays: true });
+      // The folder is the same and the file is not: a program renewed it just now (mv), and it would be missing there. Back with
+      // it, but only where nobody could exchange the folder itself: else it may have come from somewhere else, and a stranger
+      // would get it
+      if (!safe && safeTo && alike(was, got) && paths.split(dirs[0]) && await closed(parent(dirs[0]))) {
+        try { await move(sftp, to, from, { closed, mine }); } catch (e) {
+          if (sftp.closed) throw e;
+          // its place is taken, by an even newer one: it stays where it is. Or it went somewhere else on the way back
+          const here2 = await look(dirs[1], to);
+          throw Object.assign(new SftpError('changed'), { stays: true, lost: !here2 });
+        }
+        throw Object.assign(new SftpError('changed'), { stays: false, back: true });
+      }
       const gone = safe && await closed(dirs[1]) && await back(to, from);
       throw Object.assign(new SftpError('changed'), { stays: !gone, back: gone });
     }
@@ -187,4 +199,4 @@ async function free(sftp, p) {
   throw new SftpError('exists');
 }
 
-module.exports = { move, make, free, here, watched };
+module.exports = { move, make, free, here, watched, isOpen };
