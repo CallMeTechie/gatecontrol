@@ -224,6 +224,14 @@ module.exports = (ctx) => {
         await page.setExtraHTTPHeaders({ 'X-Forwarded-For': '10.8.0.42' });
         step('claude: trial: the phone still works with the old settings', await has('Verbinde das VPN einmal neu', '.clc-clock h3'));
         await pics('33-probe-neu-verbinden');
+        // a file or QR code of now would keep the new servers
+        await page.goto(`${B}/peers`);
+        await page.waitForSelector(`[data-action="menu"][data-id="${ids.printer}"]:visible`);
+        await page.click(`[data-action="menu"][data-id="${ids.printer}"]:visible`);
+        step('claude: trial: a file downloaded now keeps the DNS servers: the menu says so', await has('sind neue DNS-Server auf Probe', '#pl-menu'));
+        await pics('38-probe-datei');
+        await page.goto(`${B}/claude-code/${dns.request}`);
+        await has('Verbinde das VPN einmal neu', '.clc-clock h3');
         await context.setOffline(true);
         step('claude: trial: no connection: says that nothing has to be done, and the time goes on', await has('Keine Verbindung zu GateControl', '.clc-clock h3') && await has('Diese Seite versucht es weiter') && !(await page.$('.clc-askbuttons')));
         const t2 = await clock();
