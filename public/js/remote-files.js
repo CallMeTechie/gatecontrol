@@ -314,12 +314,17 @@
       act(w, 'download', { id: e.id }).then(function (r) { fetchAway(w, r.download, e.name); }).catch(function (x) { tell(T('download_failed'), say(x.code, e.name, w)); });
     }
     /** Folders or several files as one ZIP. Looking at everything comes first and may take a while. */
-    function zip(list) {
+    function zip(list, to) {
       var w = here();
       var name = list.length === 1 ? list[0].name : null;
       var hint = el('span', { class: 'rf-note', role: 'status', text: T('zip_looks') });
       clear(tools).appendChild(hint);
-      act(w, 'zip', { ids: list.map(function (e) { return e.id; }), lang: o.lang }).then(function (r) {
+      act(w, 'zip', { ids: list.map(function (e) { return e.id; }), seen: list.map(function (e) { return e.type; }), to: to, lang: o.lang }).then(function (r) {
+        if (r.ask) {
+          ask(T('zip_link_title'), [el('p', { text: T('zip_link_to', { name: r.ask.name }) }), el('ul', { class: 'rf-names' }, [el('li', null, [el('span', { text: r.ask.to })])])], [{ text: T('download_zip'), value: true, cls: 'is-pri' }])
+            .then(function (yes) { if (yes) zip(list, r.ask.id); });
+          return;
+        }
         fetchAway(w, r.download, r.name);
         var says = r.left ? [el('p', { text: N('zip_left', r.left) })] : [];
         // among several nobody would notice that one of them leads elsewhere
