@@ -320,6 +320,7 @@
     ['vpn_pending', 'dashboard.sum_vpn_pending'],
     ['account_off', 'dashboard.sum_account_off'],
     ['sign_in_blocked', 'dashboard.sum_sign_in'],
+    ['list_empty', 'dashboard.sum_list_empty'],
     ['tls_failed', 'dashboard.sum_tls_broken'],
     ['tls_paused', 'dashboard.sum_tls_broken'],
     ['tls_expiring', 'dashboard.sum_tls_expiring'],
