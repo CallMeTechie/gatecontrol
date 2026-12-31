@@ -66,6 +66,20 @@ module.exports = (ctx) => {
         const with3 = await inside(l);
         step('files zip: a chosen link that leads elsewhere is said, or left out as root', own ? !with3.includes('harmlos') && /2 Einträge fehlen/.test(told) : with3.includes('harmlos/s') && told.includes('harmlos → ' + at('geheim')), told + ' ' + with3);
         await row(p, 'harmlos').locator('input').click();
+        // alone: as root the page says where it leads before anything is packed
+        const alone = async () => { await row(p, 'harmlos').getByRole('button', { name: 'Mehr zu' }).click(); await p.getByRole('menuitem', { name: 'Als ZIP herunterladen' }).click(); };
+        let asked = '';
+        const [s] = await Promise.all([p.waitForEvent('download'), (async () => {
+          await alone();
+          if (!own) return;
+          asked = await dlg(p).textContent();
+          await ctx.shot(p, '64-zip-link', false);
+          await dlg(p).getByRole('button', { name: 'Abbrechen' }).click();
+          await alone();
+          await dlg(p).getByRole('button', { name: 'Als ZIP herunterladen' }).click();
+        })()]);
+        const only = await inside(s);
+        step('files zip: a single link; as root its target is agreed to first', only === 'harmlos/|harmlos/s' && (!own || asked.includes(at('geheim'))), asked + ' ' + only);
         for (const f of ['harmlos', 'geheim']) fs.rmSync(at(f), { recursive: true });
 
         step('files zip: the selection is still there', await p.locator('.rf-sel').isVisible());

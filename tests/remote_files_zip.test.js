@@ -37,7 +37,10 @@ describe('zip', { skip: real.skip }, () => {
   /** Written to a file and read by Python → { name: { … } } */
   const readZip = (bytes) => { const f = path.join(tmp, crypto.randomBytes(6).toString('hex')); fs.writeFileSync(f, bytes); const l = JSON.parse(execFileSync('python3', ['-I', '-c', READ, f], { maxBuffer: 1 << 28 })); fs.rmSync(f); return Object.assign(Object.fromEntries(l.map((e) => [e.name, { ...e, text: e.data == null ? null : Buffer.from(e.data, 'base64').toString() }])), {}); };
   const fetch = async (key) => supertest(app).get('/x/download/' + key).buffer(true).parse((res, cb) => { const b = []; res.on('data', (d) => b.push(d)); res.on('end', () => cb(null, Buffer.concat(b))); res.on('error', cb); });
-  const get = async (names, o = {}) => { const a = await act({ op: 'zip', ...o, dir: id(o.dir || home), ids: names.map(id) }); const r = await fetch(a.download); assert.equal(r.status, 200); return { ...a, head: r.headers, raw: r.body, in: readZip(r.body) }; };
+  const typeOf = (q) => { try { const a = fs.lstatSync(q); return a.isSymbolicLink() ? 'link' : a.isDirectory() ? 'dir' : 'file'; } catch { return 'file'; } };
+  const look = (names, o = {}, status) => act({ op: 'zip', seen: names.map((n) => typeOf(path.join(o.dir || home, n))), ...o, dir: id(o.dir || home), ids: names.map(id) }, status);
+  // a single link as root is asked about first: agreed
+  const get = async (names, o = {}) => { let a = await look(names, o); if (a.ask) a = await look(names, { ...o, to: a.ask.id }); const r = await fetch(a.download); assert.equal(r.status, 200); return { ...a, head: r.headers, raw: r.body, in: readZip(r.body) }; };
 
   const area = (o = {}) => { const mine = log; return new Workspace({ person: 1, account: 'demo', write: true, connect: () => device.connect(), audit: (a, d) => mine.push([a, d]), ...o }); };
   before(async () => {
@@ -162,25 +165,50 @@ describe('zip', { skip: real.skip }, () => {
     assert.deepEqual([l.links, lines('download').at(-1).path], [[{ name: 'raus', to: p('geheim') }], p('geheim')]);
   });
 
+  it('what was shown is what is packed: a folder exchanged for a link before the first look is refused', async () => {
+    make({ geheim: { schluessel: 'GEHEIM' } });
+    fs.symlinkSync('geheim', p('bilder'));
+    for (const root of [false, true]) {
+      w.trash.root = root;
+      for (const seen of [['dir'], ['file']]) assert.equal((await act({ op: 'zip', dir: id(home), ids: [id('bilder')], seen }, 409)).error, 'changed');
+      assert.equal((await act({ op: 'zip', dir: id(home), ids: [id('geheim')], seen: ['link'] }, 409)).error, 'changed');
+    }
+    for (const seen of [undefined, [], ['dir', 'dir'], [1]]) await act({ op: 'zip', dir: id(home), ids: [id('geheim')], seen }, 400);
+    assert.equal(w.zips, 0);
+  });
+
+  it('a single link as root: where it leads is said first, and only that is agreed to', async () => {
+    make({ geheim: { schluessel: 'GEHEIM' }, anders: { x: 'ANDERS' } });
+    fs.symlinkSync('geheim', p('raus'));
+    w.trash.root = true;
+    const q = { op: 'zip', dir: id(home), ids: [id('raus')], seen: ['link'] };
+    assert.deepEqual(await act(q), { ok: true, ask: { name: 'raus', to: p('geheim'), id: id(p('geheim')) } });
+    assert.deepEqual([w.zips, lines('download')], [0, []]);
+    assert.deepEqual(Object.keys((await get(['raus'], { to: id(p('geheim')) })).in).sort(), ['raus/', 'raus/schluessel']);
+    fs.rmSync(p('raus')); fs.symlinkSync('anders', p('raus'));
+    assert.equal((await act({ ...q, to: id(p('geheim')) }, 409)).error, 'changed');
+    assert.equal(w.zips, 0);
+  });
+
   it('what cannot be read is left out and listed; gone between looking and packing as well', async () => {
     make({ web: { a: 'a', b: 'b', c: 'c' } });
     const s = w.sftp;
     const { openFile } = s;
     s.openFile = async (q, how, m) => { if (String(q).endsWith('/b')) throw new SftpError('denied'); return openFile.call(s, q, how, m); };
-    const a = await act({ op: 'zip', dir: id(home), ids: [id('web')] });
+    const a = await act({ op: 'zip', dir: id(home), ids: [id('web')], seen: ['dir'] });
     fs.rmSync(p('web', 'c'));
     const got = readZip((await fetch(a.download)).body);
     assert.deepEqual(Object.keys(got).sort(), ['Nicht enthalten.txt', 'web/', 'web/a']);
     assert.ok(/web\/b – keine Leserechte/.test(got['Nicht enthalten.txt'].text) && /web\/c – inzwischen weg/.test(got['Nicht enthalten.txt'].text));
     s.list = async () => { throw new SftpError('denied'); };
-    assert.equal((await act({ op: 'zip', dir: id(home), ids: [id('web')] })).left, 1);
+    assert.equal((await act({ op: 'zip', dir: id(home), ids: [id('web')], seen: ['dir'] })).left, 1);
     s.lstat = async () => { throw new SftpError('denied'); };
-    assert.equal((await act({ op: 'zip', dir: id(home), ids: [id('web')] }, 403)).error, 'denied', 'nothing at all: no ZIP');
+    assert.equal((await act({ op: 'zip', dir: id(home), ids: [id('web')], seen: ['dir'] }, 403)).error, 'denied', 'nothing at all: no ZIP');
   });
 
   it('a file swapped for a link after looking is not followed', async () => {
     make({ web: { a: 'a' }, geheim: 'GEHEIM' });
-    const a = await act({ op: 'zip', dir: id(home), ids: [id('web')] });
+    const a = await act({ op: 'zip', dir: id(home), ids: [id('web')], seen: ['dir'] });
     fs.rmSync(p('web', 'a'));
     fs.symlinkSync('../geheim', p('web', 'a'));
     const { body } = await fetch(a.download);
@@ -188,7 +216,7 @@ describe('zip', { skip: real.skip }, () => {
   });
 
   it('a file or a folder exchanged at any request, for ever or for a moment: nothing of what lies behind the link is packed', async () => {
-    for (const what of ['d/x', 'd/t']) { // what was chosen itself may be a link
+    for (const what of ['d', 'd/x', 'd/t']) {
       for (const back of [0, 1, 3]) {
         let k = 1;
         for (; k < 300; k++) {
@@ -196,14 +224,14 @@ describe('zip', { skip: real.skip }, () => {
           make({ d: { x: 'harmlos', t: { x: 'tief' } }, zu: { x: 'GEHEIM, laenger', t: { x: 'GEHEIM, laenger' } } });
           const s = await w._sftp();
           const { _ask } = s;
-          const there = () => { fs.renameSync(p(what), p('weg')); fs.symlinkSync(p('zu', what === 'd/x' ? 'x' : 't'), p(what)); };
+          const there = () => { fs.renameSync(p(what), p('weg')); fs.symlinkSync(p('zu', what === 'd/x' ? 'x' : what === 'd' ? '.' : 't'), p(what)); };
           const again = () => { if (fs.existsSync(p('weg'))) { fs.rmSync(p(what)); fs.renameSync(p('weg'), p(what)); } };
           let n = 0;
           let last = Promise.resolve();
           // one after the other, also what is sent together: every order can happen
           s._ask = (...a) => { const r = last.then(() => { if (a[0] !== 5) { n++; if (n === k) there(); if (back && n === k + back) again(); } return _ask.apply(s, a); }); last = r.catch(() => {}); return r; };
           let got = null;
-          try { const { download } = await w.zipAsk(id(home), [id('d')]); const z = await w.downloadTake(download); const b = []; for await (const c of z.body) b.push(c); got = readZip(Buffer.concat(b)); } catch (e) { if (!(e instanceof SftpError)) throw e; }
+          try { const { download } = await w.zipAsk(id(home), [id('d')], { seen: ['dir'] }); const z = await w.downloadTake(download); const b = []; for await (const c of z.body) b.push(c); got = readZip(Buffer.concat(b)); } catch (e) { if (!(e instanceof SftpError)) throw e; }
           s._ask = _ask;
           for (const e of Object.values(got || {})) assert.ok(!(e.text || '').includes('GEHEIM'), `${what}, request ${k}, back after ${back}: ${e.name}`);
           if (n < k) { assert.equal(got['d/x'].text + got['d/t/x'].text, 'harmlostief'); break; }
@@ -216,11 +244,11 @@ describe('zip', { skip: real.skip }, () => {
   it('too much is refused before anything is read', async () => {
     make({ web: { a: '' } });
     fs.truncateSync(p('web', 'a'), 20 * 1024 ** 3 + 1);
-    assert.equal((await act({ op: 'zip', dir: id(home), ids: [id('web')] }, 413)).error, 'zip_large');
+    assert.equal((await act({ op: 'zip', dir: id(home), ids: [id('web')], seen: ['dir'] }, 413)).error, 'zip_large');
     const s = w.sftp;
     const { list } = s;
     s.list = async (q) => { const r = await list.call(s, q); return { more: false, entries: Array.from({ length: 50001 }, () => r.entries[0]) }; };
-    assert.equal((await act({ op: 'zip', dir: id(home), ids: [id('web')] }, 409)).error, 'too_many');
+    assert.equal((await act({ op: 'zip', dir: id(home), ids: [id('web')], seen: ['dir'] }, 409)).error, 'too_many');
     // folders without end, each with little in it: the time is up
     const { realpath } = s;
     s.realpath = async (q) => (/\/t$/.test(String(q)) ? { raw: Buffer.from(q) } : realpath.call(s, q));
@@ -228,7 +256,7 @@ describe('zip', { skip: real.skip }, () => {
     const { now } = performance;
     let extra = 0;
     performance.now = () => now.call(performance) + (extra += 200);
-    try { assert.equal((await act({ op: 'zip', dir: id(home), ids: [id('web')] }, 409)).error, 'zip_slow'); } finally { performance.now = now; }
+    try { assert.equal((await act({ op: 'zip', dir: id(home), ids: [id('web')], seen: ['dir'] }, 409)).error, 'zip_slow'); } finally { performance.now = now; }
     assert.equal(w.zips, 0);
     assert.deepEqual(lines('download'), []);
   });
@@ -268,7 +296,7 @@ describe('zip', { skip: real.skip }, () => {
 
   it('the access ends in the middle: the answer breaks off, the place is free, no handle stays', async () => {
     make({ web: { ...Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`f${i}.png`, crypto.randomBytes(2000000)])) } });
-    const a = await act({ op: 'zip', dir: id(home), ids: [id('web')] });
+    const a = await act({ op: 'zip', dir: id(home), ids: [id('web')], seen: ['dir'] });
     const t = await w.downloadTake(a.download);
     const it = t.body[Symbol.asyncIterator]();
     for (let i = 0; i < 20; i++) await it.next();
@@ -281,13 +309,13 @@ describe('zip', { skip: real.skip }, () => {
 
   it('two looked at and not fetched, no third; fetched once only; not fetched, they go', async () => {
     make({ web: { a: 'a' } });
-    const ask = (status) => act({ op: 'zip', dir: id(home), ids: [id('web')] }, status);
+    const ask = (status) => act({ op: 'zip', dir: id(home), ids: [id('web')], seen: ['dir'] }, status);
     const [one] = [await ask(), await ask()];
     assert.equal((await ask(429)).error, 'busy');
     assert.equal((await fetch(one.download)).status, 200);
     assert.equal((await fetch(one.download)).status, 404);
     await ask();
-    for (const bad of [{ ids: [] }, { ids: 'a' }, { ids: [id('web'), id('web')] }, { ids: ['..'] }, { dir: null }]) await act({ op: 'zip', dir: id(home), ids: [id('web')], ...bad }, 400);
+    for (const bad of [{ ids: [] }, { ids: 'a' }, { ids: [id('web'), id('web')], seen: ['dir', 'dir'] }, { ids: ['..'] }, { dir: null }]) await act({ op: 'zip', dir: id(home), ids: [id('web')], seen: ['dir'], ...bad }, 400);
     assert.ok(limits.stallDown > 0);
   });
 
