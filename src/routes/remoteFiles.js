@@ -1,13 +1,13 @@
 'use strict';
 
 /**
- * The file area of an SSH session, behind the page (public/js/remote-files.js, docs/feature-ssh-files.md). Not mounted
- * yet: the ticket kind „files“ brings workspaceOf(req) and the limits of routes/index.js.
+ * The file area of an SSH session, behind the page (public/js/remote-files.js, docs/feature-ssh-files.md), mounted
+ * by routes/remoteSession.js below the address of the ticket.
  *
  *   POST  <base>/do                 { op, … } → the operations below, JSON in and out
  *                                   as: 'root' → „Als Administrator“; the same as ?as=root below
  *   PUT   <base>/upload/:id?at=     one part of an upload, the raw bytes (≤ 8 MiB)
- *   GET   <base>/download?dir=&id=  one file, always as a download
+ *   GET   <base>/download/:key      one file, always as a download; the key from op download, good once
  *
  * What a caller has to do before it is mounted is in the contract („Pflichten“); handlers() refuses to start without
  * a check of the request (CSRF) and without knowing who asks.
@@ -26,12 +26,13 @@ const STATUS = new Map(Object.entries({
   in_trash: 409, mounted: 409, moved: 409, no_trash: 409, no_space: 507, size: 409, unsupported: 409, failure: 409, no_sftp: 409, exec_refused: 409, ended: 410, timeout: 504, closed: 502, protocol: 502, short: 502,
   // „Als Administrator“ (open.js, tries.js)
   sudo_off: 403, password_needed: 409, password_wrong: 403, account_locked: 403, sudo_wait: 429, second_factor: 409, no_sudo: 403, sudo_limited: 403, sudo_tty: 409, sudo_missing: 409, sudo_failed: 502, root_over: 409,
-  // connectSsh (term.js)
-  auth_failed: 502, unreachable: 502, host_key_mismatch: 409, host_key_unpinned: 409, key_unreadable: 409,
+  areas: 429,
+  // connectSsh, secretOf (term.js)
+  auth_failed: 502, unreachable: 502, host_key_mismatch: 409, host_key_unpinned: 409, key_unreadable: 409, credential_unreadable: 409, credential_not_found: 409, credential_required: 409,
 }));
 
 // these are asked of the area itself, never „as root“
-const PLAIN = new Set(['start', 'root_on', 'root_off']);
+const PLAIN = new Set(['start', 'root_on', 'root_off', 'bye']);
 const OPS = new Map(Object.entries({
   start: (w) => w.start(),
   root_on: (w, b, password) => {
@@ -39,6 +40,7 @@ const OPS = new Map(Object.entries({
     return w.rootOn(password == null ? null : password);
   },
   root_off: (w) => w.rootOff(),
+  bye: (w) => { if (w.bye) w.bye(); return {}; }, // the page is closed (remoteSession.js)
   list: async (w, b) => { const r = await w.list(b.dir); w.sweep(b.dir); return r; },
   mkdir: (w, b) => w.mkdir(b.dir, b.name),
   folders: (w, b) => w.folders(b.dir, b.names, b.owner),
@@ -47,14 +49,17 @@ const OPS = new Map(Object.entries({
   has_bin: (w, b) => w.hasBin(b.dir),
   bin: (w, b) => w.bin(b.dir),
   bin_do: (w, b) => w.binDo(b.dir, b.what, b.ids),
+  download: (w, b) => w.downloadAsk(b.dir, b.id),
   upload: (w, b) => w.uploadStart(b.dir, b.name, b.size, ['both', 'replace'].includes(b.taken) ? b.taken : 'ask', b.owner),
   upload_finish: (w, b) => w.uploadFinish(b.upload),
   upload_cancel: (w, b) => w.uploadCancel(b.upload),
 }));
 
-function refuse(res, e) {
+function refuse(req, res, e) {
   if (res.headersSent) { res.destroy(); return; }
   const code = e && STATUS.has(e.code) ? e.code : 'failed';
+  // the rest of a part nobody wants any more: answer, then hang up
+  if (!req.complete) { res.set('Connection', 'close'); res.once('finish', () => req.destroy()); }
   if (code === 'failed') logger.warn({ err: e && e.message }, 'file area: request failed');
   res.status(STATUS.get(code) || 500).json({ ok: false, error: code, ...Object.fromEntries(['at', 'left', 'wait'].filter((k) => e && Number.isSafeInteger(e[k])).map((k) => [k, e[k]])) });
 }
@@ -83,8 +88,8 @@ function secret(req, res, next) {
 
 /**
  * → { act: [middleware …], part: [middleware …], download }
- * workspaceOf(req) → Workspace | null (no such ticket for this person and login: 404)
- * personOf(req) → the id of the signed-in person; an area of somebody else is none (404)
+ * workspaceOf(req) → Workspace | null (no such ticket for this person and login, or not any more: "ended")
+ * personOf(req) → the id of the signed-in person; an area of somebody else is none ("ended")
  * csrf             the middleware that checks where a changing request comes from (middleware/csrf.js)
  */
 function handlers({ workspaceOf, personOf, csrf } = {}) {
@@ -96,9 +101,9 @@ function handlers({ workspaceOf, personOf, csrf } = {}) {
     try {
       const w = await workspaceOf(req);
       const person = personOf(req);
-      if (!w || person == null || w.person !== person) { res.status(404).json({ ok: false, error: 'not_found' }); return; }
+      if (!w || person == null || w.person !== person) throw new SftpError('ended');
       await fn(w, req, res);
-    } catch (e) { refuse(res, e); }
+    } catch (e) { refuse(req, res, e); }
   };
   return {
     act: [secret, csrf, wrap(async (w, req, res) => {
@@ -118,7 +123,7 @@ function handlers({ workspaceOf, personOf, csrf } = {}) {
     })],
     download: wrap(async (w, req, res) => {
       const area = w.as(req.query.as);
-      const d = await area.download(String(req.query.dir || ''), String(req.query.id || ''));
+      const d = await area.downloadTake(String(req.params.key));
       res.set('Content-Type', 'application/octet-stream');
       res.set('Content-Security-Policy', "sandbox; default-src 'none'");
       res.set('Content-Disposition', disposition(d.name));
@@ -128,7 +133,7 @@ function handlers({ workspaceOf, personOf, csrf } = {}) {
         let left = d.size || Infinity;
         for await (const x of d.body) { if (left > 0) yield x.length > left ? x.subarray(0, left) : x; left -= x.length; }
       })();
-      try { await pipeline(body, res, { signal: area.signal }); } catch (e) {
+      try { await pipeline(body, res, { signal: d.signal }); } catch (e) {
         res.destroy(); // the browser must see that something is missing
         logger.debug({ code: e && e.code }, 'file area: download broke off');
       } finally { await d.close().catch(() => {}); }

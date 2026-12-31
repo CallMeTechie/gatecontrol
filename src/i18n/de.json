@@ -2453,6 +2453,7 @@
   "remote.files.err_sudo_wait": "Zu viele falsche Passwörter. Versuche es später noch einmal.",
   "remote.files.err_second_factor": "Das Gerät verlangt mehr als das Passwort, zum Beispiel einen Code. Das geht nur im Terminal.",
   "remote.files.err_account_locked": "Das Gerät hat dieses Konto gesperrt. Versuche es später noch einmal.",
+  "remote.files.err_areas": "Es sind schon zu viele Dateibereiche offen. Schließe einen und versuche es noch einmal.",
   "remote.files.err_no_sudo": "Dieses Konto darf auf dem Gerät nicht als Administrator arbeiten.",
   "remote.files.err_sudo_limited": "Dieses Konto darf auf dem Gerät nur einzelne Befehle als Administrator ausführen.",
   "remote.files.err_sudo_tty": "Auf diesem Gerät geht „Als Administrator“ nur im Terminal.",

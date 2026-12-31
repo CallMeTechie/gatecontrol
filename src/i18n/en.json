@@ -2453,6 +2453,7 @@
   "remote.files.err_sudo_wait": "Too many wrong passwords. Try again later.",
   "remote.files.err_second_factor": "The device asks for more than the password, for example a code. That is only possible in the terminal.",
   "remote.files.err_account_locked": "The device has locked this account. Try again later.",
+  "remote.files.err_areas": "Too many file areas are open already. Close one and try again.",
   "remote.files.err_no_sudo": "This account may not work as administrator on the device.",
   "remote.files.err_sudo_limited": "This account may only run certain commands as administrator on the device.",
   "remote.files.err_sudo_tty": "On this device “As administrator” works only in the terminal.",

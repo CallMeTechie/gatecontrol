@@ -302,6 +302,15 @@ config.remoteScreen = {
   maxMinutes: envInt('GC_REMOTE_SCREEN_MAX_MIN', 240),
 };
 
+// The file areas of SSH devices (services/remote/files/areas.js, docs/feature-ssh-files.md), apart from the limits of
+// the terminals: open at once in all, per device, per person; closed when nobody uses one for idleMinutes.
+config.remoteFiles = {
+  max:          envInt('GC_REMOTE_FILES_MAX', 50),
+  maxPerTarget: envInt('GC_REMOTE_FILES_MAX_PER_TARGET', 8),
+  maxPerUser:   envInt('GC_REMOTE_FILES_MAX_PER_USER', 4),
+  idleMinutes:  envInt('GC_REMOTE_FILES_IDLE_MIN', 30),
+};
+
 // gc.remote version 7 (services/remote/targets.js, docs/feature-remote-access.md): the range a listener
 // with listenPort 'auto' takes its port from — the L4 port on the server behind „Gerät hinzufügen“ of the
 // plugin „Fernzugriff“ (internal only, nobody has to pick it).

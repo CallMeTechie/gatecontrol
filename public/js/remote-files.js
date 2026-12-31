@@ -117,10 +117,10 @@
     moreBtn.setAttribute('aria-haspopup', 'menu');
     clear(host).classList.add('rf');
     [el('header', { class: 'rf-head' }, [
-      o.onClose ? round('back', T('back'), o.onClose, 'rf-back') : null,
+      o.onClose ? round('back', T('back'), close, 'rf-back') : null,
       el('h2', { class: 'rf-title' }, [T('title'), el('span', { text: o.title ? ' · ' + o.title : '' })]),
       round('refresh', T('refresh'), function () { reload(); }), moreBtn,
-      o.onClose && !o.page ? round('close', T('close'), o.onClose, 'rf-x') : null,
+      o.onClose && !o.page ? round('close', T('close'), close, 'rf-x') : null,
     ]), strip, crumbs, tools, main, ups, foot, drop, live, frame, pickFiles, pickFolder].forEach(function (n) { host.appendChild(n); });
 
     function menuOfPage() {
@@ -278,6 +278,11 @@
       }
       return rise(undefined);
     }
+    /** Closing „Dateien“ ends the administrator, as the password window says. */
+    function close() {
+      if (!S.root) { o.onClose(); return; }
+      leaveRoot().then(function () { if (!S.root) o.onClose(); });
+    }
     function leaveRoot() {
       var mine = jobs.filter(function (j) { return j.root && active(j); });
       // one that hangs must not keep anybody administrator: it can be ended all the same
@@ -307,10 +312,12 @@
         lost(code, w);
         tell(T('download_failed'), say(code, e.name, w));
       };
-      var url = K.downloadUrl(o.base, Object.assign({ dir: w.dir, id: e.id }, w.root ? { as: 'root' } : {}));
-      if (!url) { tell(T('download_failed'), say('invalid', e.name, w)); return; }
-      frame.src = url;
-      live.textContent = T('download_started', { name: e.name });
+      act(w, 'download', { id: e.id }).then(function (r) {
+        var url = K.downloadUrl(o.base, r.download, w.root);
+        if (!url) throw fault('invalid');
+        frame.src = url;
+        live.textContent = T('download_started', { name: e.name });
+      }).catch(function (x) { tell(T('download_failed'), say(x.code, e.name, w)); });
     }
     function newFolder() {
       var w = here();
@@ -683,6 +690,13 @@
       }
       return next(0);
     }
+    /** Its part goes from the device. No reception just now: again, a few minutes long; then the server does it. */
+    function takeAway(j, u, tries) {
+      if (S.over) return;
+      actOf(j, 'upload_cancel', { upload: u.upload }).catch(function (e) {
+        if (K.again(e.code) && tries < 12) wait(K.backoff(tries) || 30000).then(function () { takeAway(j, u, tries + 1); });
+      });
+    }
     function one(j) {
       j.state = 'run';
       drawUps();
@@ -693,7 +707,7 @@
           if (!u) { j.state = 'stopped'; return null; }
           // from here on there is a part on the device: whatever happens now, also „stopped“ meanwhile, it is taken away
           return Promise.resolve().then(function () { return send(j, u); }).then(function () { check(j); return actOf(j, 'upload_finish', { upload: u.upload }); }).catch(function (e) {
-            if (!S.over) actOf(j, 'upload_cancel', { upload: u.upload }).catch(function () { /* removed after a day */ });
+            takeAway(j, u, 0);
             throw e;
           });
         });
@@ -769,6 +783,12 @@
     });
     function busy() { return jobs.some(active); }
     window.addEventListener('beforeunload', function (e) { if (busy()) { e.preventDefault(); e.returnValue = ''; } });
+
+    // the page goes: the connection to the device and the administrator with it, not after half an hour
+    window.addEventListener('pagehide', function (e) {
+      if (e.persisted || S.over) return;
+      fetch(o.base + '/do', { method: 'POST', keepalive: true, credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': o.csrf }, body: '{"op":"bye"}' }).catch(function () { /* gone */ });
+    });
 
     begin();
     return { reload: reload, busy: busy };

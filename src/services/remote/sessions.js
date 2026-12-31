@@ -52,7 +52,8 @@ class SessionError extends Error {
 const PROTOCOLS = Object.freeze(['rdp', 'vnc', 'ssh', 'telnet']);
 const MODES = Object.freeze(['view', 'control']);
 // version 3: guac (guacd, every protocol) | term (the SSH terminal of the core, term.js — ssh only)
-const ENGINES = Object.freeze(['guac', 'term']);
+// version 15: files (the file area of an SSH device without a terminal, files/areas.js — ssh only)
+const ENGINES = Object.freeze(['guac', 'term', 'files']);
 const PLAY_TTL_S = 60;
 const PLAY_MAX_MS = 2 * 60 * 60 * 1000;
 const REF_RE = /^[A-Za-z0-9_-]{43}$/;
@@ -92,6 +93,7 @@ function isCore(t) { return !!(t && t.core && CORE_OWNERS.has(t.pluginId)); }
 function coreAccess() { return require('../gatewaySsh/access'); }
 
 const tickets = new Map(); // ref → ticket
+const making = new Set(); // tickets that are just being made (create)
 const senderRefs = new Map(); // senderRef of a screen ticket → its ref
 const live = new Map();    // remote_sessions.id → { close(reason) }
 
@@ -161,11 +163,12 @@ function activeRows() {
 }
 
 /** Active remote sessions (for the overall limit of guacSessions.admitSession). */
-function activeCount() { return activeRows().length; }
+function activeCount() { return activeRows().filter((s) => s.engine !== 'files').length; }
 
 function admit({ pluginId, targetId, userId }) {
   for (const s of activeRows()) if (!live.has(s.id) && isStale(s.last_heartbeat)) end(s.id, 'reclaimed');
-  const rows = activeRows();
+  // file areas have limits of their own (files/areas.js): they never take a terminal its place
+  const rows = activeRows().filter((s) => s.engine !== 'files');
   let rdp = 0;
   try { rdp = db().prepare("SELECT COUNT(*) AS c FROM rdp_sessions WHERE status = 'active'").get().c; } catch { rdp = 0; }
   // the overall limit is guacd's: terminal sessions of the core (engine term) do not use it
@@ -178,9 +181,23 @@ function admit({ pluginId, targetId, userId }) {
 // ─── Tickets ─────────────────────────────────────
 
 /**
+ * `files` of a ticket (version 15): what the plugin allows this person with the files of the device → { mode, sudo } | null.
+ * view: look and download only. sudo: „Als Administrator“ may be used (the device still asks for the password).
+ */
+function cleanFiles(v, engine) {
+  if (v == null) { if (engine === 'files') throw new SessionError('invalid', 'engine files: files { mode, sudo? }'); return null; }
+  if (engine !== 'files' && engine !== 'term') throw new SessionError('invalid', 'files: engine term or files only');
+  if (typeof v !== 'object' || Array.isArray(v) || Object.keys(v).some((k) => k !== 'mode' && k !== 'sudo')) throw new SessionError('invalid', 'files: { mode, sudo? }');
+  if (!MODES.includes(v.mode)) throw new SessionError('invalid', 'files.mode: view or control');
+  if (v.sudo != null && typeof v.sudo !== 'boolean') throw new SessionError('invalid', 'files.sudo: true or false');
+  return Object.freeze({ mode: v.mode, sudo: v.sudo === true });
+}
+
+/**
  * gc.remote.session({ user, target, protocol, engine?, mode?, record?, credential?, options?, ttlS? })
  * → { ref, url, expiresAt, mode, protocol, engine, record, from }
  * engine term (ssh only, version 3): the terminal of the core; options.tmux { attach | create: name }.
+ * version 15: engine files, or `files: { mode, sudo? }` beside engine term — the file area (files/areas.js).
  * `ctx` (the core's own callers only, facade.js): { since, origin } of askedBy.
  */
 async function create(plugin, a, ctx = {}) {
@@ -190,40 +207,49 @@ async function create(plugin, a, ctx = {}) {
   const asked = askedBy(plugin.id, user.id, ctx);
   const protocol = String(o.protocol || '');
   if (!PROTOCOLS.includes(protocol)) throw new SessionError('invalid', `protocol: one of ${PROTOCOLS.join(', ')}`);
-  const mode = o.mode == null ? 'control' : String(o.mode);
-  if (!MODES.includes(mode)) throw new SessionError('invalid', 'mode: view or control');
   const engine = o.engine == null ? 'guac' : String(o.engine);
-  if (!ENGINES.includes(engine)) throw new SessionError('invalid', 'engine: guac or term');
-  if (engine === 'term' && protocol !== 'ssh') throw new SessionError('invalid', 'engine term: protocol ssh only');
+  if (!ENGINES.includes(engine)) throw new SessionError('invalid', `engine: one of ${ENGINES.join(', ')}`);
+  const ssh = engine === 'term' || engine === 'files'; // the core's own ssh2, no guacd
+  if (ssh && protocol !== 'ssh') throw new SessionError('invalid', `engine ${engine}: protocol ssh only`);
+  const files = cleanFiles(o.files, engine);
+  if (engine === 'files' && o.mode != null) throw new SessionError('invalid', 'engine files: the mode is files.mode');
+  const mode = engine === 'files' ? files.mode : o.mode == null ? 'control' : String(o.mode);
+  if (!MODES.includes(mode)) throw new SessionError('invalid', 'mode: view or control');
   if (o.record != null && typeof o.record !== 'boolean') throw new SessionError('invalid', 'record: true or false');
   const record = o.record === true;
+  if (record && engine === 'files') throw new SessionError('invalid', 'engine files: nothing to record');
   if (record) {
     const why = require('./recordings').refusal(engine);
     if (why) throw new SessionError('recording_unavailable', why);
   }
   let tmux = null;
   if (o.options && typeof o.options === 'object' && !Array.isArray(o.options) && o.options.tmux != null) {
-    if (engine !== 'term') throw new SessionError('invalid', 'options.tmux: engine term only');
+    if (!ssh) throw new SessionError('invalid', 'options.tmux: engine term or files only');
     try { tmux = require('./term').cleanTmux(o.options.tmux); } catch (e) { throw new SessionError('invalid', e.message); }
   }
   const target = targets.normalise(o.target);
-  const ep = await targets.endpoint(plugin, target);
+  // the one wait before there is a ticket: what ends tickets meanwhile has to hit this one as well (endWhere, endFiles)
+  const draft = { kind: 'session', ref: null, pluginId: plugin.id, userId: user.id, target, engine, files, origins: asked.origins, claimedBy: null, credential: o.credential == null ? null : String(o.credential) };
+  making.add(draft);
+  let ep;
+  try { ep = await targets.endpoint(plugin, target); } finally { making.delete(draft); }
+  if (draft.ended) throw new SessionError('not_allowed', 'ended while it was being made — ask again');
   if (!ep.host) throw new SessionError('listener_required', 'a LAN target of a gateway needs a listener (gc.remote.listener)');
   const credential = o.credential == null ? null : String(o.credential);
   if (credential === CORE_KEY_REF) {
     // version 11: the GateControl SSH key of the core — the terminal only, a registered target with a pinned host key
-    if (engine !== 'term') throw new SessionError('invalid', 'credential gc:server: engine term only');
+    if (!ssh) throw new SessionError('invalid', 'credential gc:server: engine term or files only');
     require('../gatewaySsh/coreKey').admit(plugin.id, target);
   } else if (credential != null) {
     const meta = vault.isHandle(credential) ? vault.info(plugin.id, credential) : null;
     if (!meta) throw new SessionError('credential_not_found', 'no such vault entry of this plugin');
     if (!meta.readable) throw new SessionError('credential_unreadable', 'the vault entry cannot be read (server key changed) — enter it again');
-    if (engine === 'term' && !(meta.has.username && (meta.has.password || meta.has.privateKey))) throw new SessionError('credential_required', 'the terminal needs a username and a password or a key');
-  } else if (engine === 'term') throw new SessionError('credential_required', 'the terminal needs a vault entry (username and a password or a key)');
+    if (ssh && !(meta.has.username && (meta.has.password || meta.has.privateKey))) throw new SessionError('credential_required', 'the terminal needs a username and a password or a key');
+  } else if (ssh) throw new SessionError('credential_required', 'the terminal needs a vault entry (username and a password or a key)');
   const options = cleanOptions(o.options);
   const ttlS = o.ttlS == null ? TTL_DEFAULT_S : Number(o.ttlS);
   if (!Number.isInteger(ttlS) || ttlS < TTL_MIN_S || ttlS > TTL_MAX_S) throw new SessionError('invalid', `ttlS: ${TTL_MIN_S}…${TTL_MAX_S}`);
-  const pre = admit({ pluginId: plugin.id, targetId: target.id, userId: user.id });
+  const pre = (engine === 'files' ? require('./files/areas') : module.exports).admit({ pluginId: plugin.id, targetId: target.id, userId: user.id });
   if (!pre.ok) throw new SessionError('limit', pre.reason);
   sweep();
   stillAsked(asked);
@@ -231,7 +257,7 @@ async function create(plugin, a, ctx = {}) {
   const ref = crypto.randomBytes(32).toString('base64url');
   const now = Date.now();
   tickets.set(ref, {
-    kind: 'session', ref, pluginId: plugin.id, userId: user.id, target, protocol, engine, mode, record, tmux, credential, options,
+    kind: 'session', ref, pluginId: plugin.id, userId: user.id, target, protocol, engine, mode, record, tmux, credential, options, files: draft.files,
     origins: asked.origins,
     createdAt: now, openBy: now + ttlS * 1000, claimedBy: null, claimedAt: null, expiresAt: null, tokens: 0,
   });
@@ -239,7 +265,7 @@ async function create(plugin, a, ctx = {}) {
   // Windows PC opens 3389 for exactly it (stage 2); a listener target is reached through its gateway
   // (the terminal of the core connects from the same address)
   const from = target.listener ? null : targets.hubIp();
-  return { ref, url: '/remote/session/' + ref, expiresAt: new Date(now + ttlS * 1000).toISOString(), mode, protocol, engine, record, from };
+  return { ref, url: '/remote/session/' + ref, expiresAt: new Date(now + ttlS * 1000).toISOString(), mode, protocol, engine, record, from, files: draft.files };
 }
 
 /**
@@ -305,6 +331,7 @@ function endCoreKey(reason = 'key_revoked') {
  * screen relay, which also runs while only one side is there. → { tickets, ended } (ended: closed connections)
  */
 function endWhere(filter, reason) {
+  for (const d of making) if (picks(filter, d)) d.ended = reason;
   const hits = [...tickets.values()].filter((t) => picks(filter, t));
   let ended = 0;
   // all tickets first: nothing connects again while the others close
@@ -615,6 +642,8 @@ async function mint(t, { clientIp, via = 'browser', role = 'viewer', language = 
     t.tokens++;
     return { ok: true, ...r, engine: 'term' };
   }
+  // a file area has no tunnel: its page asks routes/remoteFiles.js
+  if (t.engine === 'files') return { ok: false, status: 404, code: 'not_found' };
   const plugin = pluginOf(t.pluginId);
   if (!plugin || !running(plugin.id)) return { ok: false, status: 503, code: 'plugin_unavailable' };
   if (!licensed(plugin)) return { ok: false, status: 403, code: 'unlicensed' };
@@ -686,7 +715,7 @@ async function mint(t, { clientIp, via = 'browser', role = 'viewer', language = 
 /** Admission at the tunnel (after the token checked out): the ticket still lives, the limits hold. */
 function admitTunnel(conn) {
   const t = tickets.get(conn.remoteRef);
-  if (!t || t.kind !== 'session' || t.engine === 'term' || t.engine === 'screen' || t.pluginId !== conn.remotePlugin || !t.claimedBy || Date.now() >= t.expiresAt || !admitAccess(t)) return { ok: false, reason: 'ticket_gone' };
+  if (!t || t.kind !== 'session' || t.engine !== 'guac' || t.pluginId !== conn.remotePlugin || !t.claimedBy || Date.now() >= t.expiresAt || !admitAccess(t)) return { ok: false, reason: 'ticket_gone' };
   const plugin = pluginOf(t.pluginId);
   if (!plugin || !running(plugin.id) || !licensed(plugin)) return { ok: false, reason: 'plugin_unavailable' };
   return admit({ pluginId: t.pluginId, targetId: t.target.id, userId: t.userId });
@@ -722,6 +751,12 @@ function admitScreen(entry) {
   if (!plugin || !running(plugin.id) || !licensed(plugin)) return { ok: false, reason: 'plugin_unavailable' };
   const a = require('./screen').admit(t, entry.role);
   return a.ok ? { ok: true, ticket: t } : a;
+}
+
+/** The file area of a ticket, before every request and every connection → its plugin, or null: there is nothing any more. */
+function admitFiles(t) {
+  if (!t || tickets.get(t.ref) !== t || t.kind !== 'session' || !t.files || !t.claimedBy || Date.now() >= t.expiresAt || !admitAccess(t)) return null;
+  return pluginOfTicket(t);
 }
 
 /** The plugin of a ticket while it runs with a licence, else null. */
@@ -775,7 +810,7 @@ function opened(conn, { clientIp, close, engine = 'guac', via = 'browser' } = {}
       require('./recordings').startGuac(recId, { pluginId: conn.remotePlugin, sessionId: id, targetId: conn.remoteTarget, userId: conn.remoteUser, protocol: conn.protocol });
     } catch (e) { logger.warn({ err: e.message }, 'remote recording row not written'); }
   }
-  live.set(id, { ref: conn.remoteRef, close: typeof close === 'function' ? close : () => {} });
+  live.set(id, { ref: conn.remoteRef, engine, close: typeof close === 'function' ? close : () => {} });
   const row = { ...db().prepare('SELECT * FROM remote_sessions WHERE id = ?').get(id), ref: conn.remoteRef };
   if (CORE_OWNERS.has(row.plugin_id)) return id; // the core logs its own start once connected (started → gatewaySsh)
   try {
@@ -815,7 +850,7 @@ function heartbeat(id) {
 // a screen session ends normally by either side (sender: the phone's "Beenden", viewer: the helper); signed_out: the
 // person signed out in the browser
 const NORMAL_REASONS = new Set(['normal', 'ended_by_plugin', 'sender', 'viewer', 'signed_out']);
-const ENGINE_ROWS = ['guac', 'term', 'screen'];
+const ENGINE_ROWS = ['guac', 'term', 'screen', 'files'];
 
 /** A tunnel closed (or was ended) → the row ends, hook `remoteSession` end | abort. */
 function end(id, reason = 'normal') {
@@ -863,11 +898,16 @@ function endGatewayFor(plugin, a) {
 /**
  * gc.remote.end({ ref } | { sessionId } | { user?, target? }, reason?) → { ended, tickets } — the ticket goes (no
  * reconnect) and its open tunnels close now. Since version 13 also with sessionId (its ticket goes too), and for
- * everything of this plugin a person opened and / or to one target (target: the id).
+ * everything of this plugin a person opened and / or to one target (target: the id). Version 15, `files: true`: only the
+ * file areas of what is picked — a terminal stays open and loses its files; without user and target all of the plugin.
  */
 function endFor(plugin, a) {
   const o = a && typeof a === 'object' ? a : {};
   const reason = endReason(o);
+  if (o.files != null) {
+    if (o.files !== true || o.ref != null || o.sessionId != null) throw new SessionError('invalid', 'files: true, with user and / or target');
+    return endFiles((t) => t.pluginId === plugin.id && byPerson(o)(t), reason);
+  }
   if (o.ref != null) {
     if (typeof o.ref !== 'string' || !REF_RE.test(o.ref)) throw new SessionError('invalid', 'invalid ref');
     // a screen ticket ends by either of its refs
@@ -875,10 +915,8 @@ function endFor(plugin, a) {
     return endWhere((t) => t.ref === ref && t.pluginId === plugin.id, reason);
   }
   if (o.sessionId == null && (o.user != null || o.target != null)) {
-    const user = o.user == null ? null : Number(o.user);
-    if (user !== null && (!Number.isSafeInteger(user) || user <= 0)) throw new SessionError('invalid', 'user: a user id');
-    const target = o.target == null ? null : String(o.target);
-    return endWhere((t) => t.pluginId === plugin.id && t.kind === 'session' && (user === null || t.userId === user) && (target === null || t.target.id === target), reason);
+    const mine = byPerson(o);
+    return endWhere((t) => t.pluginId === plugin.id && mine(t), reason);
   }
   const id = Number(o.sessionId);
   if (!Number.isSafeInteger(id) || id <= 0) throw new SessionError('invalid', 'ref, sessionId, user or target required');
@@ -888,6 +926,24 @@ function endFor(plugin, a) {
   const r = l ? endWhere((t) => t.ref === l.ref, reason) : { ended: 0, tickets: 0 };
   if (r.ended === 0) { closeLive(id, reason); r.ended = 1; } // a row nobody serves any more
   return r;
+}
+
+function byPerson(o) {
+  const user = o.user == null ? null : Number(o.user);
+  if (user !== null && (!Number.isSafeInteger(user) || user <= 0)) throw new SessionError('invalid', 'user: a user id');
+  const target = o.target == null ? null : String(o.target);
+  return (t) => t.kind === 'session' && (user === null || t.userId === user) && (target === null || t.target.id === target);
+}
+
+/** The files go, a terminal stays → { ended, tickets } (tickets: those that lost their files). */
+function endFiles(filter, reason) {
+  for (const d of making) if (d.files && picks(filter, d)) { d.files = null; if (d.engine === 'files') d.ended = reason; }
+  const hits = [...tickets.values()].filter((t) => t.files && picks(filter, t));
+  let ended = 0;
+  for (const t of hits) t.files = null; // first, so that nothing opens again
+  for (const t of hits) for (const id of liveOf(t.ref)) if (live.get(id).engine === 'files') { closeLive(id, reason); ended++; }
+  for (const t of hits) if (t.engine === 'files') tickets.delete(t.ref);
+  return { ended, tickets: hits.length };
 }
 
 /** Close first, write then: an error of the database (a full disk) never leaves a connection open. */
@@ -936,9 +992,10 @@ function _resetForTest() {
   senderRefs.clear();
   live.clear();
 }
+function _makingForTest() { return making.size; }
 function _ticketForTest(ref) { return process.env.NODE_ENV === 'test' ? tickets.get(ref) || null : null; }
 
 module.exports = {
-  SessionError, create, createCore, endCore, endCoreKey, endWhere, refsWhere, linksOf, belongsTo, moveOrigin, endOrphans, stillAllowed, CORE_KEY_REF, isCore, CORE_OWNERS, createScreen, claimSender, dropScreenTicket, screenAborted, screenMode, admitScreen, createPlayback, claim, claimApp, playbackOf, mint, admitTunnel, admitTerm, pluginOfTicket, opened, started, heartbeat, end, endFor, endGatewayFor, endAllFor, list,
-  activeCount, closeLeftovers, PROTOCOLS, MODES, ENGINES, WS_PATH, REF_RE, OPTION_RULES, _resetForTest, _ticketForTest, _hookMs: null,
+  SessionError, admit, admitFiles, endFiles, create, createCore, endCore, endCoreKey, endWhere, refsWhere, linksOf, belongsTo, moveOrigin, endOrphans, stillAllowed, CORE_KEY_REF, isCore, CORE_OWNERS, createScreen, claimSender, dropScreenTicket, screenAborted, screenMode, admitScreen, createPlayback, claim, claimApp, playbackOf, mint, admitTunnel, admitTerm, pluginOfTicket, opened, started, heartbeat, end, endFor, endGatewayFor, endAllFor, list,
+  activeCount, closeLeftovers, PROTOCOLS, MODES, ENGINES, WS_PATH, REF_RE, OPTION_RULES, _resetForTest, _ticketForTest, _makingForTest, _hookMs: null,
 };
