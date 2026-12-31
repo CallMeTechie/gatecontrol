@@ -340,17 +340,15 @@ const clientEnrollLimiter = rateLimit({
 
 // GET /agent.sh — the set-up script of the Linux agent (routes/agentScript.js):
 // public, a fixed text from memory. Per address; many computers behind one NAT
-// are set up in a row, each fetches it once or twice.
+// are set up in a row, each fetches it once or twice. The route answers itself
+// (req.agentScriptLimited): the caller is `… | sh`, which takes a refusal for an empty script.
 const agentScriptLimiter = rateLimit({
   windowMs: 60 * 1000,
   max: 30,
   standardHeaders: true,
   legacyHeaders: false,
   keyGenerator: (req) => `agent-script:${ipKeyGenerator(req.ip)}`,
-  handler: (req, res) => {
-    res.set('Cache-Control', 'no-store');
-    res.status(429).type('text/plain').send('rate_limited\n');
-  },
+  handler: (req, res, next) => { req.agentScriptLimited = true; next(); },
 });
 
 // Guest share-link redeem. Generous (the 256-bit token defeats brute force;
