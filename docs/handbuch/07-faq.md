@@ -391,18 +391,20 @@ Bei einer Webadresse ist die Liste erlaubter Geräte eingeschaltet, es steht abe
 Gerät mehr darin. Dann lässt GateControl niemanden hinein. Früher galt eine leere Liste
 als „keine Einschränkung“; solche Adressen sind seit dem Update zu.
 
-Ausnahme: Waren Personen oder Gruppen eingetragen und ihre Geräte ausdrücklich nicht
-durchgelassen, hat das Update nur die leere Geräteliste ausgeschaltet. Dort bleibt alles
-wie bisher, und du bekommst einmal eine Mitteilung mit den Adressen. Schränke sie bei
-Bedarf ein, indem du die Liste einschaltest und Geräte anhakst.
-
 1. Öffne die Weiterleitung über „Probleme“ im Dashboard.
 2. Hake unter „Wer darf zugreifen?“ Geräte an, oder schalte die Zugriffskontrolle für
    Geräte aus. Ohne sie kommt jeder hinein, der die Adresse erreicht.
 
 Eine Liste wird auch leer, wenn du ihr letztes Gerät löschst. Der Dialog nennt die
 Adressen vorher. Für die Adresse von GateControl selbst gilt eine leere Liste nicht,
-damit du dich nicht aussperrst.
+damit du dich nicht aussperrst: Jeder, der sie erreicht, kommt auf die Anmeldeseite.
+
+**„Ohne Geräteschutz, bitte prüfen“:** Bei mindestens einer Webadresse war die
+Geräteliste eingeschaltet, aber leer. Sie hat niemanden abgehalten und ist jetzt
+ausgeschaltet. Jeder, der die Adresse erreicht, kommt bis zur Seite dahinter, auch wenn
+dort Personen eingetragen sind. Vielleicht wurde das letzte Gerät der Liste gelöscht.
+Hake Geräte an, wenn nur bestimmte hinein sollen. Ist es so gewollt, drücke unter
+„Probleme“ auf „Ist so gewollt“.
 
 **Prüfen:** Der Hinweis verschwindet unter „Probleme“, und die Adresse öffnet sich auf
 einem Gerät aus der Liste.

@@ -269,10 +269,10 @@ describe('a route', () => {
     const rules = JSON.stringify([{ type: 'ip', value: '203.0.113.7' }]);
     const cases = [
       ['no guard', false, () => {}],
-      ['ACL without entries', false, () => set({ acl_enabled: 1 })],
+      ['ACL without entries', 'public_nobody', () => set({ acl_enabled: 1 })],
       ['ACL with a device', true, () => { set({ acl_enabled: 1 }); acl(1); }],
-      ['ACL with a person', true, () => set({ acl_enabled: 1, user_ids: JSON.stringify([w.adminId]) })],
-      ['a person, but persons do not count here', false, () => set({ acl_enabled: 1, acl_people: 0, user_ids: JSON.stringify([w.adminId]) })],
+      ['ACL with a person who has no device', 'public_nobody', () => set({ acl_enabled: 1, user_ids: JSON.stringify([w.adminId]) })],
+      ['a person, but persons do not count here', 'public_nobody', () => set({ acl_enabled: 1, acl_people: 0, user_ids: JSON.stringify([w.adminId]) })],
       ['block list', false, () => set({ ip_filter_enabled: 1, ip_filter_mode: 'blacklist', ip_filter_rules: rules })],
       ['allow list', true, () => set({ ip_filter_enabled: 1, ip_filter_mode: 'whitelist', ip_filter_rules: rules })],
       ['allow list nobody can read', false, () => set({ ip_filter_enabled: 1, ip_filter_mode: 'whitelist', ip_filter_rules: '{' })],
@@ -286,8 +286,17 @@ describe('a route', () => {
       w.fresh(); acl(0); w.db.prepare('DELETE FROM route_auth').run();
       set({ acl_enabled: 0, acl_people: 1, user_ids: null, ip_filter_enabled: 0, basic_auth_enabled: 0, basic_auth_user: null, basic_auth_password_hash: null, mtls_enabled: 0, mtls_ca_pem: null, https_enabled: 1 });
       make();
-      assert.deepEqual(codes(await w.propose('Schalte laden.example.com ein.', on)), [on2 ? 'public_guarded' : 'public_open'], name);
+      assert.deepEqual(codes(await w.propose('Schalte laden.example.com ein.', on)), [typeof on2 === 'string' ? on2 : (on2 ? 'public_guarded' : 'public_open')], name);
     }
+    // the empty list of GateControl's own address does not count
+    const config = require('../config/default');
+    const was = config.app.baseUrl;
+    config.app.baseUrl = 'https://laden.example.com';
+    try {
+      w.fresh(); acl(0);
+      set({ acl_enabled: 1, target_kind: 'peer', peer_id: null, target_ip: '127.0.0.1', target_port: config.app.port });
+      assert.deepEqual(codes(await w.propose('Schalte laden.example.com ein.', on)), ['public_open'], 'GateControl itself');
+    } finally { config.app.baseUrl = was; }
     // none of the web guards stands before a TCP route
     const tcp = w.route('tcp.example.com', { type: 'l4', port: '9100', external: 1 });
     w.db.prepare('UPDATE routes SET enabled = 0, acl_enabled = 1, basic_auth_enabled = 1 WHERE id = ?').run(tcp);

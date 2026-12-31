@@ -20,7 +20,7 @@ const BACKUP_VERSION = 5;
 const SUPPORTED_VERSIONS = [2, 3, 4, 5];
 // Settings never taken from a backup: the "unsigned plugins" switch needs a
 // typed confirmation on this server (a restore must not turn it on).
-const RESTORE_SKIP_SETTINGS = new Set(['plugins.allow_unsigned', 'route_list_off_told']);
+const RESTORE_SKIP_SETTINGS = new Set(['plugins.allow_unsigned', 'route_list_off', 'route_list_told', 'peers.released_ips']);
 
 // Tables intentionally skipped in backup: they are ephemeral (sessions,
 // activity_log, login_attempts, traffic_snapshots, peer_traffic_snapshots,
@@ -1078,6 +1078,8 @@ async function restoreBackup(backup) {
   const restore = db.transaction(() => {
     // Plans of the assistant: no open one survives, the emergency stop does (docs/feature-ki-assistent-plaene.md)
     const settlePlans = require('./assistant/plans').beforeRestore();
+    // addresses in the VPN of today: not for a new device until the web server has the restored lists
+    const today = [...new Set([...require('./caddySync').released(), ...db.prepare('SELECT allowed_ips FROM peers').all().map((p) => String(p.allowed_ips || '').split(',')[0].split('/')[0])])];
     // Accesses for Claude Code: all off afterwards, nothing undecided survives (docs/feature-mcp.md)
     const settleMcp = require('./mcp').beforeRestore();
     // a network change on trial ends: what is in the backup counts (docs/feature-net-trial.md); not while one is being made
@@ -1272,6 +1274,7 @@ async function restoreBackup(backup) {
 
     // Restore routes (dynamic columns), re-mapping peer_id/target_peer_id
     const routeIdByDomain = new Map();
+    const emptyBefore = []; // their list held no device in the file; one that is only missing here is another matter
     const insertAcl = db.prepare('INSERT OR IGNORE INTO route_peer_acl (route_id, peer_id) VALUES (?, ?)');
     for (const r of routes) {
       const row = { ...r };
@@ -1305,6 +1308,7 @@ async function restoreBackup(backup) {
         }
       }
       if (r.domain) routeIdByDomain.set(r.domain, result.lastInsertRowid);
+      if (!Array.isArray(r.acl_peer_names) || !r.acl_peer_names.length) emptyBefore.push(Number(result.lastInsertRowid));
       if (Array.isArray(r.acl_peer_names)) {
         for (const peerName of r.acl_peer_names) {
           const aclPeerId = peerIdMap.get(peerName);
@@ -1450,7 +1454,8 @@ async function restoreBackup(backup) {
     // Tables of the former built-in integrations (kept until imported into
     // their plugins): replaced only when the backup carries them.
     builtinRows = require('./builtinBackup').restoreAll(db, builtinIntegrations, { userIdByName });
-    if (backup.data.empty_lists !== 'nobody') require('./emptyLists').asBefore(db);
+    if (backup.data.empty_lists !== 'nobody') require('./emptyLists').asBefore(db, emptyBefore);
+    require('./caddySync').release(today);
     settlePlans();
     settleMcp();
     // … and nothing the assistant noticed or was told to watch goes on by itself (docs/feature-ki-assistent-beobachten.md)

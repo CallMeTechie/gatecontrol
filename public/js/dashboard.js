@@ -332,7 +332,9 @@
         };
       }
       case 'list_empty':
-        return { title: t('problems.list_empty', { entry: entryTitle(p.entry) }), detail: [t(p.reason === 'management' ? 'problems.list_empty_management' : 'problems.list_empty_detail')] };
+        if (p.reason === 'off') return { title: t('problems.list_off', { entry: entryTitle(p.entry) }), detail: [t('problems.list_off_detail')] };
+        if (p.reason === 'own') return { title: t('problems.list_own', { entry: entryTitle(p.entry) }), detail: [t('problems.list_own_detail')] };
+        return { title: t('problems.list_empty', { entry: entryTitle(p.entry) }), detail: [t('problems.list_empty_detail')] };
       case 'sign_in_blocked':
         return { title: t('problems.sign_in_blocked', { entry: entryTitle(p.entry) }), detail: [t(p.reason === 'not_set_up' ? 'problems.sign_in_blocked_not_set_up' : 'problems.sign_in_blocked_detail')] };
       case 'net_trial_stuck':
@@ -406,6 +408,17 @@
     });
     return b;
   }
+  /** The list of devices stays off, as somebody wants it (services/emptyLists.js). */
+  function meantButton(p) {
+    var b = el('button', { type: 'button', class: 'db-btn db-btn-sm', text: t('problems.list_off_ok') });
+    b.addEventListener('click', function () {
+      b.disabled = true;
+      window.api.post('/api/v1/system/notices/route-list-off/dismiss', { id: p.entry.id }).catch(function () {
+        if (window.showToast) window.showToast(t('dashboard.pihole_removed.dismiss_failed'), 'error');
+      }).then(function () { run('problems'); });
+    });
+    return b;
+  }
   function problemRow(p) {
     var d = describe(p);
     var sev = p.severity === 'error' ? 'crit' : p.severity === 'warning' ? 'warn' : 'info';
@@ -421,6 +434,7 @@
         p.href ? el('div', { class: 'db-prow-actions' }, [
           el('a', { class: 'db-btn db-btn-sm', href: p.href, text: t(p.kind === 'child_vpn' && p.child && p.child.why === 'device' ? 'problems.open' : ACTION_KEY[p.kind] || 'problems.open') }),
           p.kind === 'child_vpn' ? hideButton(p) : null,
+          p.kind === 'list_empty' && p.reason === 'off' ? meantButton(p) : null,
         ]) : null,
       ]),
       when ? el('span', { class: 'db-prow-when', text: when }) : null,
