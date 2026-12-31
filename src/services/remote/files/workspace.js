@@ -867,8 +867,9 @@ class Workspace {
    * is looked at before; left: so many entries can not go in (they are listed in the ZIP). What the person chose may be
    * a link, as with a download; links below it are not followed.
    */
-  async zipAsk(dir, ids, lang = 'de') {
+  async zipAsk(dir, ids, { seen, to = null, lang = 'de' } = {}) {
     if (!Array.isArray(ids) || !ids.length || ids.length > ITEMS_MAX || new Set(ids).size !== ids.length) throw new SftpError('invalid');
+    if (!Array.isArray(seen) || seen.length !== ids.length || !seen.every((x) => typeof x === 'string')) throw new SftpError('invalid');
     const at = pathOfId(dir);
     const names = ids.map((x) => paths.nameOfId(x));
     if (this.zips >= 2) throw new SftpError('busy'); // looked at and not fetched: each can hold many names
@@ -882,9 +883,14 @@ class Workspace {
       const entries = [];
       const links = [];
       for (let i = 0; i < names.length; i += TOGETHER) {
-        entries.push(...await Promise.all(names.slice(i, i + TOGETHER).map(async (n) => {
+        entries.push(...await Promise.all(names.slice(i, i + TOGETHER).map(async (n, j) => {
           const p = paths.join(from, n);
-          return { name: n, path: await s.realpath(p).then((r) => r.raw, (e) => { if (s.closed || e.code !== 'not_found') throw e; return p; }) };
+          const gone = (e) => { if (s.closed || e.code !== 'not_found') throw e; return null; };
+          const now = await s.lstat(p).catch(gone);
+          const real = await s.realpath(p).then((r) => r.raw, gone) || p;
+          // a link nobody was shown as one is not what was chosen
+          if (now && now.type !== seen[i + j] || seen[i + j] !== 'link' && !real.equals(p)) throw new SftpError('changed');
+          return { name: n, path: real };
         })));
       }
       // chosen itself, a link means what it leads to. Among several nobody notices it: as root it is left out and listed, else
@@ -892,6 +898,12 @@ class Workspace {
       for (const e of entries) {
         if (e.path.equals(paths.join(from, e.name))) continue;
         if (this.trash.root && names.length > 1) e.skip = 'link'; else links.push({ name: show(e.name), to: show(e.path) });
+      }
+      if (this.trash.root && names.length === 1 && links.length) {
+        // said before anything is read; what was agreed to is this very place
+        const target = Buffer.from(entries[0].path).toString('base64url');
+        if (to === null) { drop(); return { ask: { ...links[0], id: target } }; }
+        if (to !== target) throw new SftpError('changed');
       }
       const plan = await zip.plan(s, entries, { still: () => this._still() });
       this._still();
