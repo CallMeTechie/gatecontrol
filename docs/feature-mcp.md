@@ -193,6 +193,7 @@ Vor jeder Stufe `refuse`. Die Sperre steht im Verteiler **und** in den Handlern 
 - Alles unter `/api/v1/mcp`.
 - **Die Person, der der Zugang gehört**, nach betroffener Person, nicht nach Pfad: ihre Anmeldung (Passwort, 2FA, Passkeys, E-Mail-Adresse, Rolle, ein und aus, Löschen), ihre Sitzungen und neue Geräte auf ihren Namen. An **ihren vorhandenen Geräten**
   gesperrt sind Zugang, Schlüssel, Ausschalten, Löschen und Besitzer; Name, Beschreibung und übrige Einstellungen fragen immer. Sonst bliebe in einem Haushalt mit einer Person fast nichts zu verwalten.
+  Dazu gehört „Rechner verbinden“ (`/linux-pairing`): Ansehen, Bestätigen und Ablehnen macht nur die Person selbst.
   Das gilt für `/profile`, `/me`, `/settings/profile|password` ebenso wie für `/users/:id/…`, Gerätecodes und Schlüssel mit ihr als Ziel. Trifft eine Funktion mehrere Personen, genügt es, dass sie darunter ist.
 - **Sitzungen auf anderen Rechnern:** Bildschirm, RDP, VNC, Kiosk, Terminal, Dateisitzungen (`services/remote/files`), SSH zu Gateways samt Schlüssel, Einschalten und Einrichten, Aufzeichnungen ansehen. Ebenso jede Funktion eines Plugins, die
   so etwas öffnet. In so einer Sitzung könnte ein angemeldeter Browser stehen.

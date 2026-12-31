@@ -8,6 +8,8 @@ const LOCKED = Object.freeze([
   ['own_limits', /^\w+ \/mcp(?:\/|$)/],
   ['own_signin', /^\w+ \/(?:me|profile)(?:\/|$)/],
   ['own_signin', /^\w+ \/settings\/(?:profile|password|language)$/],
+  // a new computer in the name of this person, and what is shown there is for their eyes (docs/feature-linux-pairing.md)
+  ['own_device', /^\w+ \/linux-pairing(?:\/|$)/],
   ['assistant', /^\w+ \/assistant(?:\/|$)/],
   ['session', /^POST \/gateways\/:id\/ssh\/(?:reauth|session|scan|install|recordings\/:rid\/play)$/],
   ['session', /^(?:POST|PUT) \/gateway-ssh(?:\/|$)/],
