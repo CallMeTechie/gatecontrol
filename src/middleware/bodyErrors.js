@@ -36,7 +36,7 @@ const KNOWN = {
   'request.size.invalid': { code: 'invalid_body_size', error: 'Request size did not match content length' },
   'parameters.too.many': { code: 'too_many_parameters', error: 'Too many parameters' },
 };
-// the page of the file area (routes/remoteFiles.js) and the apps read JSON and a code, whatever it says it accepts
+// the page of the file area (routes/remoteFiles.js) and the apps read JSON and a code, whatever they say they accept
 const FILES_RE = /^\/(?:remote\/session\/[^/]+|api\/v1\/client\/remote)\/files\//;
 const FALLBACK = { code: 'bad_request', error: 'Bad request' };
 const MSG = 'malformed request body';

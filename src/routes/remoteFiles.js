@@ -16,7 +16,6 @@
  * The text of a device's error goes nowhere; a refusal is a code.
  */
 
-const { pipeline } = require('node:stream/promises');
 const logger = require('../utils/logger');
 const { SftpError } = require('../services/remote/files/sftp');
 const { show } = require('../services/remote/files/workspace');
@@ -89,6 +88,31 @@ function within(signal, p) {
   return Promise.race([p, end]).finally(() => signal.removeEventListener('abort', off));
 }
 
+/**
+ * The bytes of `source` as the answer; `size`: what was announced (0: not known) — what grows meanwhile is cut there. With the
+ * last announced byte the answer is over, not only when the device has closed the file: the next request may already be on
+ * the same connection, and an area that ends then („Beenden“) must not take it away. Until then its end cuts the answer off.
+ */
+async function pour(source, res, size, signal) {
+  const cut = () => { if (!res.writableFinished) res.destroy(); };
+  signal.addEventListener('abort', cut);
+  res.on('error', () => {}); // it shows in writableFinished
+  try {
+    let left = size || Infinity;
+    if (signal.aborted) throw signal.reason;
+    for await (const x of source) {
+      if (signal.aborted) throw signal.reason;
+      if (res.destroyed) throw new SftpError('closed'); // the browser went away
+      if (x.length >= left) { res.end(x.subarray(0, left)); break; }
+      left -= x.length;
+      if (!res.write(x) && !res.destroyed) await new Promise((r) => { const go = () => { res.off('drain', go); res.off('close', go); r(); }; res.on('drain', go); res.on('close', go); });
+    }
+    if (!res.writableEnded) { if (size) throw new SftpError('short'); res.end(); }
+    if (!res.writableFinished && !res.destroyed) await new Promise((r) => { res.once('finish', r); res.once('close', r); });
+    if (!res.writableFinished) throw new SftpError('closed');
+  } finally { signal.removeEventListener('abort', cut); }
+}
+
 // The sudo password leaves the body before anything else looks at the request, whatever becomes of it.
 const secrets = new WeakMap(); // request → password
 function secret(req, res, next) {
@@ -139,12 +163,8 @@ function handlers({ workspaceOf, personOf, csrf } = {}) {
       res.set('Content-Disposition', disposition(d.name));
       // /proc and the like: no size, no length. A log that grows meanwhile is cut at the size announced
       if (d.size) res.set('Content-Length', String(d.size));
-      const body = (async function* () {
-        let left = d.size || Infinity;
-        for await (const x of d.body) { if (left > 0) yield x.length > left ? x.subarray(0, left) : x; left -= x.length; }
-      })();
-      try { await pipeline(body, res, { signal: d.signal }); } catch (e) {
-        res.destroy(); // the browser must see that something is missing
+      try { await pour(d.body, res, d.size, d.signal); } catch (e) {
+        if (!res.writableFinished) res.destroy(); // the browser must see that something is missing
         logger.debug({ code: e && e.code }, 'file area: download broke off');
       } finally { await d.close().catch(() => {}); }
     }),

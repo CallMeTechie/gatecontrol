@@ -268,6 +268,37 @@ describe('files of an SSH device in the apps', { skip: real.skip }, () => {
     assert.ok(!all.includes(PW) && !all.includes('falsch-82'));
   });
 
+  it('„Beenden“ right after a whole download as root, on the same connection: it is answered', async () => {
+    const p = person('alive');
+    const a = client(p.dev, await refOf(p, { files: { mode: 'control', sudo: true } }));
+    const line = new http.Agent({ keepAlive: true, maxSockets: 1 });
+    const over = new Set();
+    const ask = (method, address, body) => new Promise((resolve, reject) => {
+      const data = body ? JSON.stringify(body) : null;
+      const q = http.request({ port, host: '127.0.0.1', agent: line, method, path: address, headers: { 'X-API-Token': a.dev.raw, [REF]: a.ref, ...(data ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) } : {}) } }, (res) => {
+        const b = [];
+        over.add(q.socket);
+        res.on('data', (x) => b.push(x)); res.on('error', reject);
+        res.on('end', () => resolve({ status: res.statusCode, body: Buffer.concat(b) }));
+      });
+      q.on('error', reject);
+      q.end(data);
+    });
+    try {
+      for (let i = 0; i < 20; i++) {
+        const size = [6, 70000, 3e6][i % 3];
+        fs.writeFileSync(path.join(home, 'r'), Buffer.alloc(size));
+        await a.act({ op: 'root_on', password: PW });
+        const { download } = await a.act({ op: 'download', dir: id(home), id: id('r'), as: 'root' });
+        const d = await ask('GET', `${BASE}/download/${download}?as=root`);
+        assert.deepEqual([d.status, d.body.length], [200, size]);
+        const off = await ask('POST', BASE + '/do', { op: 'root_off' });
+        assert.deepEqual([off.status, JSON.parse(off.body)], [200, { ok: true }], `round ${i}`);
+      }
+      assert.equal(over.size, 1, 'one connection for all of it');
+    } finally { line.destroy(); }
+  });
+
   // what takes the access away → how; `again`: may the same app have a new ticket at once
   const ends = [
     ['the VPN device of the app is switched off', (p) => api('put', `/peers/${p.dev.peerId}/toggle`).expect(200)],

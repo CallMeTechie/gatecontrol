@@ -245,6 +245,8 @@ endgültig gelöscht werden soll.
   Umbenennen sonst überschreiben. Ein kleiner Zeitraum dazwischen bleibt dort.
 - Herunterladen immer als Anhang unbekannten Typs in einer Sandbox, nie als Seite. Endet die Datei zu früh, wird die
   Verbindung zerstört, damit der Browser sie nicht für vollständig hält.
+  Mit dem letzten angekündigten Byte ist die Antwort zu Ende, nicht erst, wenn das Gerät die Datei geschlossen hat: Auf derselben Verbindung kann schon
+  die nächste Anfrage liegen, und „Beenden“ genau dann darf sie nicht mit abreißen (`pour`).
 - **Entzug:** `close()` zerstört auch die Antwort an den Browser und gibt den Platz sofort frei, ob der Browser weiterliest oder nicht.
   Was schon in den Puffern des Netzes liegt, kommt noch an.
 - Grenzen: 10 GiB je Datei, 16 MiB bleiben auf dem Gerät frei, 2 Übertragungen zugleich je Person, 50 begonnene Uploads (nach 30 Minuten ohne Fortgang machen sie Platz), 4 Anfragen zugleich je Bereich (20 weitere warten), 1000 Einträge je Anfrage.
