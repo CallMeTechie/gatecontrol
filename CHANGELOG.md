@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.379.3] — 2026-12-31
+
+### Fixes
+- Überwachung hinter einem Gateway fragt das Gerät statt den Server (#737)
+
+---
+
 ## [1.379.2] — 2026-12-31
 
 ### Fixes
