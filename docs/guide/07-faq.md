@@ -445,6 +445,9 @@ servers of their own. Check in this order:
 
 Gateways always keep the default of the server.
 
+> **With children’s devices:** If you enter other DNS servers than GateControl, the times and
+> blocks of the DNS protection no longer hold in the VPN. GateControl warns you before.
+
 ### A device name in the VPN is not found
 
 1. Open “Settings” → “VPN & network” → “State of the names”. If “Service” does

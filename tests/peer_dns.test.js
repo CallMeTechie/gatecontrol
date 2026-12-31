@@ -59,6 +59,11 @@ describe('a device made the normal way', () => {
     const id = await make({ peerType: 'gateway' });
     settings.set('custom_dns', '9.9.9.9');
     assert.deepEqual([entry(id), await gets(id)], [OLD, OLD]);
+    // D5: also emptied through the API, and one that has none for whatever reason
+    await put(`/peers/${id}`, { dns: '' }).expect(200);
+    assert.deepEqual([entry(id), await gets(id)], [OLD, OLD]);
+    db().prepare('UPDATE peers SET dns = NULL WHERE id = ?').run(id);
+    assert.equal(await gets(id), OLD);
   });
 });
 
@@ -126,6 +131,41 @@ describe('devices made before', () => {
     assert.deepEqual([await gets(id), (await seen()).not_yet], [OLD, 0]);
   });
 
+  it('D3: not while other servers are on trial, and the page hears why', async () => {
+    const id = await old();
+    settings.set('custom_dns', '10.8.0.53');
+    const trials = require('../src/services/netTrial');
+    try {
+      await trials.run({ place: 'vpn_dns', userId: 1, change: () => put('/settings/dns', { dns: '10.8.0.66' }).expect(200) });
+      assert.equal((await seen()).on_trial, true);
+      const r = await post('/settings/dns/take-over');
+      assert.deepEqual([r.status, r.body.code, entry(id)], [409, 'trial_running', OLD]);
+      assert.ok(r.body.error.length > 20);
+    } finally { trials.stop(); trials.dropAll(); }
+    assert.equal((await seen()).on_trial, false);
+  });
+
+  it('D6: devices with servers of their own are counted, one with an earlier default among them', async () => {
+    const cfg = require('../config/default').wireguard;
+    const [a] = [await old(), await old({ dns: '9.9.9.9' }), await old({ peerType: 'gateway' })];
+    settings.set('custom_dns', '10.8.0.53');
+    assert.deepEqual([(await seen()).not_yet, (await seen()).own], [1, 1]);
+    const was = cfg.dns;
+    cfg.dns = ['1.1.1.1'];
+    try { assert.deepEqual([(await seen()).not_yet, (await seen()).own], [0, 2]); } finally { cfg.dns = was; }
+    await post('/settings/dns/take-over').expect(200);
+    assert.deepEqual([entry(a), (await seen()).own], [null, 1]);
+  });
+
+  it('D2: for a person in the browser only, no API token', async () => {
+    const app = require('../src/app').createApp();
+    for (const scope of ['settings', 'full-access']) {
+      const { rawToken } = require('../src/services/tokens').create({ name: `t-${scope}`, scopes: [scope], userId: 1 });
+      const by = (m, p) => require('supertest')(app)[m](`/api/v1/settings/dns${p}`).set('Authorization', `Bearer ${rawToken}`).send({});
+      assert.deepEqual([(await by('post', '/take-over')).status, (await by('put', '')).status, (await by('get', '')).status], [403, 403, 403], scope);
+    }
+  });
+
   it('without the licence nobody takes over', async () => {
     const id = await old();
     settings.set('custom_dns', '10.8.0.53');
@@ -144,6 +184,50 @@ describe('devices made before', () => {
     await backup.restoreBackup(file);
     assert.equal(db().prepare('SELECT dns FROM peers WHERE name = ?').get(name).dns, null);
     assert.equal(settings.get(peerDns.DONE), '1');
+  });
+});
+
+describe('the DNS protection, for children as well', () => {
+  let was; let mia; let vpn; let child; let cfg;
+  before(async () => {
+    [vpn, child, cfg] = [require('../src/services/vpnDns'), require('../src/services/childProtection'), require('../config/default')];
+    was = [vpn.available, vpn.status, cfg.dns.enabled];
+    vpn.available = () => true;
+    vpn.status = () => ({ state: 'filtering' });
+    cfg.dns.enabled = true;
+    mia = require('./helpers/notify').makeUser('mia', { role: 'user' });
+    const g = db().prepare("INSERT INTO groups (name, kind) VALUES ('Familie', 'family')").run().lastInsertRowid;
+    db().prepare("INSERT INTO group_members (group_id, user_id, role) VALUES (?, ?, 'child')").run(g, mia);
+    db().prepare('INSERT INTO vpn_dns (id, settings, updated_at) VALUES (1, ?, 1)').run(JSON.stringify({ enabled: true, profiles: [{ id: 'default' }, { id: 'kinder', name: 'Kinder', users: [mia], safeSearch: true }] }));
+  });
+  after(() => { [vpn.available, vpn.status, cfg.dns.enabled] = was; db().prepare('DELETE FROM vpn_dns').run(); });
+
+  it('D1: a device still to come is judged by the servers it will really get', async () => {
+    const dns = require('../src/services/homeDns');
+    const home = await make({ peerType: 'gateway' });
+    db().prepare('INSERT OR IGNORE INTO gateway_meta (peer_id, api_port, api_token_hash, push_token_encrypted, created_at) VALUES (?, 9876, ?, ?, 1)').run(home, 'h', 'e');
+    dns.setGeneral(home, { enabled: true });
+    dns.updateProfile(home, dns.createProfile(home, { name: 'Kinder' }).id, { users: [mia], safeSearch: true });
+    assert.equal(child.forNewDevice(mia).why, null);
+    await put('/settings/dns', { dns: '1.1.1.1' }).expect(200);
+    assert.equal(child.forNewDevice(mia).why, 'off');
+    const id = await make({ userId: mia });
+    assert.equal(await gets(id), '1.1.1.1', 'and that is what it gets');
+    // one of two is enough to go around it
+    await put('/settings/dns', { dns: `${OLD}, 1.1.1.1` }).expect(200);
+    assert.equal(child.forNewDevice(mia).why, 'off');
+  });
+
+  it('D4: how many leave the protection, and how many of them are a child’s', async () => {
+    const [a] = [await old({ userId: mia }), await old(), await old({ dns: '9.9.9.9' })];
+    settings.set('custom_dns', '1.1.1.1');
+    assert.deepEqual((await seen()).protection, { follow: { devices: 0, children: 0 }, not_yet: { devices: 2, children: 1 }, asks_us: false });
+    await post('/settings/dns/take-over').expect(200);
+    assert.equal(vpn.resolve().find((d) => d.peerId === a).state, 'ownDns');
+    await put('/settings/dns', { dns: '' }).expect(200);
+    assert.deepEqual((await seen()).protection, { follow: { devices: 2, children: 1 }, not_yet: { devices: 0, children: 0 }, asks_us: true });
+    cfg.dns.enabled = false;
+    try { assert.equal((await seen()).protection, null); } finally { cfg.dns.enabled = true; }
   });
 });
 
@@ -174,6 +258,6 @@ describe('who else asks for it', () => {
   });
 
   it('both languages have the words of the line', () => {
-    for (const l of ['de', 'en']) { const s = require(`../src/i18n/${l}.json`); for (const k of ['later_one', 'later_other', 'later_hint', 'now', 'now_title', 'now_text_one', 'now_text_other', 'now_done']) assert.ok(s[`st.vpn.dns_${k}`], `${l} ${k}`); }
+    for (const l of ['de', 'en']) { const s = require(`../src/i18n/${l}.json`); for (const k of ['later_one', 'later_other', 'later_hint', 'now', 'now_title', 'now_text_one', 'now_text_other', 'now_done', 'own_one', 'own_other', 'own_hint', 'own_look', 'on_trial', 'leaves_one', 'leaves_other', 'leaves_child_only', 'leaves_child_one', 'leaves_child_other', 'save_title', 'save_ok']) assert.ok(s[`st.vpn.dns_${k}`], `${l} ${k}`); }
   });
 });

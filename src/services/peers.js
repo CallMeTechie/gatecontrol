@@ -254,7 +254,7 @@ async function update(id, data, { by = null } = {}) {
     data.name !== undefined ? sanitize(data.name) : null,
     data.description !== undefined ? sanitize(data.description) : null,
     data.dns === undefined ? 0 : 1, // emptied: as the server says
-    data.dns || null,
+    data.dns || (peer.peer_type === 'gateway' ? config.wireguard.dns.join(',') : null),
     data.persistentKeepalive || null,
     data.enabled !== undefined ? (data.enabled ? 1 : 0) : null,
     data.tags !== undefined ? sanitize(data.tags) : null,
