@@ -35,12 +35,16 @@ const access = (id) => (Number.isSafeInteger(id) ? db().prepare('SELECT * FROM m
 const accesses = () => db().prepare('SELECT * FROM mcp_accesses WHERE revoked_at IS NULL ORDER BY id').all();
 const accessFor = (peerId, account) => db().prepare('SELECT * FROM mcp_accesses WHERE peer_id = ? AND account = ? AND revoked_at IS NULL').get(peerId, account) || null;
 
+/** What „alone“ stands for today in the areas that have it: the functions the person agrees to. */
+const aloneFor = (areas) => JSON.stringify(Object.fromEntries(Object.entries(areas).filter(([a, m]) => m === 'alone' && a !== 'read').map(([a]) => [a, require('./functions').loosened(a)])));
+
 function addAccess(a, now) {
-  return Number(db().prepare('INSERT INTO mcp_accesses (owner_user_id, peer_id, person_basis, computer_basis, account, enabled, areas, created_at) VALUES (?, ?, ?, ?, ?, 1, ?, ?)')
-    .run(a.ownerId, a.peerId, a.personBasis, a.computerBasis, a.account, JSON.stringify(a.areas), now).lastInsertRowid);
+  return Number(db().prepare('INSERT INTO mcp_accesses (owner_user_id, peer_id, person_basis, computer_basis, account, enabled, areas, created_at, web_domain, alone) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?)')
+    .run(a.ownerId, a.peerId, a.personBasis, a.computerBasis, a.account, JSON.stringify(a.areas), now, a.webDomain || null, aloneFor(a.areas)).lastInsertRowid);
 }
-function setAccess(id, { enabled, areas }) {
-  return db().prepare('UPDATE mcp_accesses SET enabled = ?, areas = ? WHERE id = ? AND revoked_at IS NULL').run(enabled ? 1 : 0, JSON.stringify(areas), id).changes === 1;
+/** webDomain undefined: stays. areas: as they count now, so an „alone“ in it was confirmed for every function there is. */
+function setAccess(id, { enabled, areas, webDomain }) {
+  return db().prepare(`UPDATE mcp_accesses SET enabled = ?, areas = ?, alone = ?${webDomain === undefined ? '' : ', web_domain = ?'} WHERE id = ? AND revoked_at IS NULL`).run(enabled ? 1 : 0, JSON.stringify(areas), aloneFor(areas), ...(webDomain === undefined ? [] : [webDomain]), id).changes === 1;
 }
 /** Confirmed anew: what the access stands on from now on. */
 const setBasis = (id, person, computer) => db().prepare('UPDATE mcp_accesses SET person_basis = ?, computer_basis = ? WHERE id = ?').run(person, computer, id);
@@ -106,6 +110,7 @@ const setResult = (id, n, result) => db().prepare('UPDATE mcp_request_steps SET 
 
 /** How the place is after a step and the step that leads back; without both nothing can be taken back. */
 const setUndo = (id, n, after, undo) => db().prepare('UPDATE mcp_request_steps SET after = ?, undo = ? WHERE request_id = ? AND n = ?').run(after, JSON.stringify(undo), id, n);
+const setReplaced = (id, by) => db().prepare('UPDATE mcp_requests SET replaced_by = ? WHERE id = ?').run(by, id);
 /** The request that takes this one back: at work, waiting or done. */
 const undoOf = (id) => db().prepare("SELECT * FROM mcp_requests WHERE undo_of = ? AND state IN ('open', 'approved', 'running', 'done', 'needs_attention') ORDER BY rowid DESC LIMIT 1").get(id) || null;
 
@@ -128,4 +133,4 @@ function prune(now) {
   return db().prepare("DELETE FROM mcp_requests WHERE state NOT IN ('open', 'approved', 'running') AND created_at < ?").run(now - KEEP_MS).changes;
 }
 
-module.exports = { LIVE, canonical, same, sha, parse, access, accesses, accessFor, addAccess, setAccess, setBasis, revoke, used, contentOf, addRequest, isRequestId, request, steps, intact, paramsOf, move, moveStep, skipRest, setResult, setUndo, undoOf, inState, liveOf, byKey, rejections, rejectedAt, list, prune };
+module.exports = { LIVE, canonical, same, sha, parse, access, accesses, accessFor, addAccess, setAccess, setBasis, revoke, used, contentOf, addRequest, isRequestId, request, steps, intact, paramsOf, move, moveStep, skipRest, setResult, setUndo, setReplaced, undoOf, inState, liveOf, byKey, rejections, rejectedAt, list, prune };

@@ -290,4 +290,4 @@ const publish = {
 };
 
 module.exports = [create, publish];
-Object.assign(module.exports, { missing, address, find, keeps });
+Object.assign(module.exports, { guard, need, reachable, missing, address, find, keeps });

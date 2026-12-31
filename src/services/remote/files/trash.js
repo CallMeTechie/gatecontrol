@@ -23,7 +23,7 @@
 const crypto = require('node:crypto');
 const paths = require('./paths');
 const mounts = require('./mounts');
-const { move } = require('./move');
+const { move, free, here } = require('./move');
 const { sweepParts } = require('./parts');
 const { removeTree } = require('./tree');
 const { SftpError } = require('./sftp');
@@ -136,6 +136,8 @@ class Trash {
    * Move an entry (a link: the link itself) into the bin → { bin, id }. "system": the person has to agree first
    * (`system: true`, paths.danger); "mounted": a drive is mounted there or below. onPlace: told where it will lie,
    * just before it moves. link: it stays where it is and has a second name in the bin (Staged._atOnce).
+   * "moved": its folder is another one than the person saw, or was exchanged. Could it not be taken
+   * back, err.place says where it lies in the bin.
    */
   async put(path, { now = new Date(), system = false, link = false, onPlace = () => {} } = {}) {
     const p = await this._may(path, system);
@@ -157,20 +159,25 @@ class Trash {
       await this.sftp.closeHandle(written);
       onPlace(place);
       const file = paths.join(paths.join(bin, 'files'), nm);
-      if (link) await this.sftp.hardlink(p, file); else await move(this.sftp, p, file);
+      if (link) await this.sftp.hardlink(p, file); else await this._move(p, file);
     } catch (e) {
       if (this.sftp.closed) throw e;
+      if (e.stays) throw Object.assign(e, { place }); // it keeps its line in the list
       if (h) await this.sftp.closeHandle(h).catch(() => {});
       await this.sftp.unlink(info).catch(() => {});
       // not allowed is not "no bin": deleting for good would be refused as well
-      throw e.code === 'denied' || e.code === 'not_found' ? e : new SftpError('no_trash');
+      throw ['denied', 'not_found', 'moved', 'changed'].includes(e.code) ? e : new SftpError('no_trash');
     }
     return place;
   }
 
-  /** May `path` go at all? → its real path */
+  /** Rename; what went astray comes back where nobody but us can change anything. */
+  _move(from, to) { return move(this.sftp, from, to, { closed: (dir) => this.isPrivate(dir) }); }
+
+  /** May `path` go at all? → its real path, which is the one that was asked for (else "moved") */
   async _may(path, system) {
     const p = await paths.real(this.sftp, path);
+    if (!p.equals(paths.absolute(path))) throw new SftpError('moved');
     if (paths.danger(p) === 'root') throw new SftpError('invalid');
     const [list] = await Promise.all([mounts.read(this.sftp), this.sftp.lstat(p)]); // not_found before anything is made
     // before "system": there is nothing to agree to
@@ -259,13 +266,28 @@ class Trash {
   async restore(bin, id, { onMove = () => {} } = {}) {
     const { nm, path } = await this._entry(bin, id);
     if (!path) throw new SftpError('invalid');
-    const { dir } = paths.split(path);
-    if (!(await this.sftp.realpath(dir)).raw.equals(dir)) throw new SftpError('moved');
+    await here(this.sftp, [paths.split(path).dir]);
     onMove();
-    await move(this.sftp, paths.join(paths.join(bin, 'files'), nm), path);
+    await this._move(paths.join(paths.join(bin, 'files'), nm), path);
     // it is back, whatever becomes of its info file (without a file it is in no list)
     await this.sftp.unlink(this._infoPath(bin, nm)).catch(() => {});
     return path;
+  }
+
+  /**
+   * As root, in a folder somebody else may change: over the bin, so that it is certain what was taken and where it went. No
+   * bin: "no_trash". It does not get its new name: back with it, else err.place says where it lies.
+   */
+  async rename(from, to, { system = false } = {}) {
+    await free(this.sftp, to);
+    const place = await this.put(from, { system });
+    const nm = paths.nameOfId(place.id.split('.')[0]);
+    try { await this._move(paths.join(paths.join(place.bin, 'files'), nm), to); } catch (e) {
+      if (!this.sftp.closed && !e.stays) await this.restore(place.bin, place.id).catch(() => { e.place = place; });
+      else e.place = place;
+      throw e;
+    }
+    await this.sftp.unlink(this._infoPath(place.bin, nm)).catch(() => {});
   }
 
   /** Remove one entry for good. The info file last: broken off, the rest is still in the list. */
@@ -357,7 +379,8 @@ class Trash {
     const { dir } = paths.split(path);
     if (!bin && !(await this.isPrivate(dir))) {
       // one entry can go: nothing in it is looked at. A file that refuses without a word has something mounted on it
-      const isDir = (await this.sftp.lstat(path)).type === 'dir';
+      const [{ type }] = await Promise.all([this.sftp.lstat(path), here(this.sftp, [dir])]);
+      const isDir = type === 'dir';
       try { await (isDir ? this.sftp.rmdir(path) : this.sftp.unlink(path)); } catch (e) {
         if (this.sftp.closed || e.code !== 'failure') throw e;
         throw isDir ? new SftpError('no_place') : !list ? new SftpError('mounted') : e;
@@ -394,7 +417,7 @@ class Trash {
     try {
       await this.sftp.setstat(tmp, owner);
       await this.sftp.setstat(tmp, { mode });
-      await move(this.sftp, tmp, path);
+      await this._move(tmp, path);
     } catch (e) { await this.sftp.rmdir(tmp).catch(() => {}); throw e; }
   }
 }

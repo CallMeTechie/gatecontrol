@@ -108,7 +108,7 @@ module.exports = (ctx) => {
         await page.click('.clc-dialog .gcd-foot .btn');
         step('claude: connected', await has('Claude ist verbunden') && await has('Konto demo auf debian-werkstatt'));
         const shown = await page.$$eval('.clc-seg button', (l) => l.map((n) => n.textContent + n.getAttribute('aria-pressed')).join());
-        step('claude: only what can be used is there, the internet never alone', shown === 'Alleintrue,Ausfalse,Fragentrue,Ausfalse,Alleinfalse,Fragentrue,Ausfalse' && !(await page.$('#clc-body :disabled')) && !/Vollzugriff|Persönliche/.test(await page.textContent('#clc-body')), shown);
+        step('claude: only what can be used is there, the internet never alone', shown === 'Alleintrue,Ausfalse,Alleintrue,Fragenfalse,Ausfalse,Fragentrue,Ausfalse,Alleinfalse,Fragentrue,Ausfalse' && !(await page.$('#clc-body :disabled')) && !/Vollzugriff|Persönliche/.test(await page.textContent('#clc-body')), shown);
         await pics('5-verbunden');
 
         // ── What it may do ──
@@ -167,10 +167,59 @@ module.exports = (ctx) => {
         await page.goto(`${B}/peers/${claude.id}/claude`);
         await has('Claude ist verbunden');
 
+        // ── Web addresses of its own ──
+        const address = (name, visible, extra = {}) => use('gc_web_address', { address: name, port: 3000, visible, request_key: `e2e-${String(made2 += 1).padStart(8, '0')}`, ...extra });
+        step('claude: without a domain every address asks', (await address('ohne.example.com', 'vpn')).state === 'waiting' && await has('Keine. Claude fragt bei jeder Webadresse.'));
+        await page.click('#clc-body button:has-text("Festlegen")');
+        await visible(page, '#clc-domain');
+        await page.fill('#clc-domain', 'nicht-geprueft.org');
+        await page.press('#clc-domain', 'Enter');
+        step('claude: a domain GateControl has not verified', await has('nicht geprüft', '#clc-derr'));
+        await page.fill('#clc-domain', 'werkstatt.example.com');
+        step('claude: the error goes when one types on', (await page.textContent('#clc-derr')) === '');
+        await pics('13-domain');
+        await page.press('#clc-domain', 'Enter');
+        step('claude: what it means, and who you are', await has('unter *.werkstatt.example.com anlegen, nur im VPN und nur für debian-werkstatt', '.gcd-msg'));
+        await answer();
+        step('claude: the domain is there', await has('*.werkstatt.example.com: Darunter legt Claude Adressen ohne Rückfrage an.'));
+        const alone = await address('vorschau.werkstatt.example.com', 'vpn', { hours: 2 });
+        step('claude: below it alone', alone.state === 'done' && alone.steps[0].result.url === 'https://vorschau.werkstatt.example.com', JSON.stringify(alone).slice(0, 300));
+        await pics('14-bereiche');
+        // ── The page of the route says until when it is there ──
+        await page.goto(`${B}/routes`);
+        await page.waitForFunction(() => !!window.GCEntryEditor);
+        await page.evaluate((id) => window.GCEntryEditor.open(id), alone.steps[0].result.id);
+        await visible(page, '#ee-claude');
+        step('claude: the page of the address says until when it is there', await has('Sie schließt sich von selbst:', '#ee-claude'));
+        await pics('18-ende');
+        await page.click('#ee-claude-keep');
+        step('claude: „Behalten“: no longer Claude’s', await until(() => document.getElementById('ee-claude').hidden) && (await use('gc_change', { steps: [{ function: 'routes.close', params: { address: 'vorschau.werkstatt.example.com' } }], request_key: 'e2e-behalten' })).error === 'not_own');
+        await address('entwurf.werkstatt.example.com', 'vpn', { hours: 2 });
+        await address('bleibt.werkstatt.example.com', 'vpn');
+        await world({ claude: { mail: true } });
+        const open1 = await address('kunde.werkstatt.example.com', 'internet', { reason: 'Der Kunde soll sich den Entwurf der Seite ansehen.' });
+        await page.goto(`${B}/claude-code/${open1.request}`);
+        step('claude: the internet always asks, with its end', await has('Neue Webadresse ins Internet stellen') && await has('Von selbst nach 24 Stunden') && await has('dauerhaft in öffentlichen Listen') && await visible(page, 'button:has-text("Lieber mit Anmeldung davor")'));
+        await pics('15-neue-adresse');
+        await page.click('button:has-text("Lieber mit Anmeldung davor")');
+        step('claude: with a sign-in in front: a request of its own', await has('Code per E-Mail an kim@example.com') && !page.url().includes(open1.request) && !(await page.$('button:has-text("Lieber mit")')));
+        await pics('16-mit-anmeldung');
+        await page.click('.clc-askbuttons .btn-primary');
+        step('claude: open, and Claude hears of it by the old number', await has('Erledigt') && (await use('gc_wait', { request: open1.request })).steps[0].result.login === true);
+        await world({ claude: { ended: true } });
+        step('claude: both ended by themselves', ['kunde', 'vorschau'].every((x) => x) && (await address('kunde.werkstatt.example.com', 'internet')).state === 'waiting');
+        await world({ claude: { more: true } });
+        await page.goto(`${B}/peers/${claude.id}/claude`);
+        step('claude: something was added, or it was too much: says why it asks again', await has('kann Claude jetzt mehr als vorher') && await has('in kurzer Zeit sehr viel geändert'));
+        await pics('17-fragt-wieder');
+        await page.click('.clc-seg >> nth=1 >> button >> nth=0');
+        await answer();
+        step('claude: „Allein“ chosen again', await until(() => ![...document.querySelectorAll('.clc-note')].some((x) => x.textContent.includes('jetzt mehr als vorher'))));
+
         // ── The log ──
         await world({ claude: { reads: true } });
         await page.click('#clc-body .btn:has-text("Protokoll")');
-        step('claude: the log says how much, in which areas, and what was changed by whom', await has('Nachgesehen') && await has('Bereiche: 2') && await has('drucker-alt heißt jetzt drucker-werkstatt') && await has('Von dir bestätigt') && await has('1 von 2 ausgeführt') && await has('Abgelehnt') && await has('Zugang angelegt') && await has('von Kim Beispiel'));
+        step('claude: the log says how much, in which areas, and what was changed by whom', await has('Nachgesehen') && await has('Bereiche: 2') && await has('drucker-alt heißt jetzt drucker-werkstatt') && await has('Von dir bestätigt') && await has('Webadresse von selbst geschlossen') && await has('1 von 2 ausgeführt') && await has('Abgelehnt') && await has('Zugang angelegt') && await has('von Kim Beispiel'));
         await page.click('.clc-log summary');
         step('claude: … and what exactly', await has('(3)', '.clc-log details'));
         await pics('6-protokoll');
@@ -190,7 +239,7 @@ module.exports = (ctx) => {
         step('claude: stopped at once', await has('überall gestoppt') && !(await read('peers.list')) && !(await page.$('.clc-switch')));
         await pics('7-gestoppt');
         await page.click('.clc-tolog');
-        await page.click('.clc-asked:has-text("vorschau") button');
+        await page.click('.clc-asked:has-text("vorschau.example.com") button');
         step('claude: stopped, and the person takes back all the same', await has('Rückgängig machen?', '#clc-asktitle') && await visible(page, '.clc-askbuttons .btn-primary'));
         await page.click('.clc-askbuttons .btn-primary');
         step('claude: … the web address is off again', await has('Erledigt') && (await world({ claude: { ids: true } })).ids.on === 0);
@@ -207,6 +256,15 @@ module.exports = (ctx) => {
         const phone = await menu(claude.id + 1);
         await page.reload();
         step('claude: in the menu of the Linux computer, not of a phone', !phone && await menu(claude.id));
+
+        // ── Removing the access ──
+        await page.goto(`${B}/peers/${claude.id}/claude`);
+        await page.click('#clc-body .clc-red:has-text("Zugang entfernen")');
+        step('claude: removing says which addresses stay', await has('bleibt.werkstatt.example.com', '.clc-stay') && await visible(page, '#clc-closeall'));
+        await pics('19-entfernen');
+        await page.check('#clc-closeall');
+        await page.click('.gcd-dialog .btn-danger');
+        step('claude: removed, and the addresses with it', await visible(page, '#clc-body .btn-primary') && (await world({ claude: { ids: true } })).ids.web === 0);
         step('claude: no errors in the page', errors.length === 0, errors.join(' | '));
       } catch (e) {
         await shot(page, 'claude-crash');

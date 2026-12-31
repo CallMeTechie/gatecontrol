@@ -47,11 +47,14 @@ function view(r, who) {
     ...(r.state === 'open' && (!own || same) ? { whyNot: own ? 'same_computer' : 'not_yours' } : {}),
     // `n` is the order it runs in; the page shows the strictest first (`first`)
     first: store.steps(r.id).slice().sort((a, b) => stage.severity(b.effect) - stage.severity(a.effect) || a.n - b.n).map((s) => s.n),
-    undoOf: r.undo_of || null, undone: (store.undoOf(r.id) || {}).state === 'done', undo: ENDED.includes(r.state) && own && !same && requests.undoable(r.id).length > 0 && (store.undoOf(r.id) || { state: 'open' }).state === 'open',
+    undoOf: r.undo_of || null, replacedBy: r.replaced_by || null, braked: r.stage === 'ask' && !r.by_person && !!(access && access.brake_at), undone: (store.undoOf(r.id) || {}).state === 'done', undo: ENDED.includes(r.state) && own && !same && requests.undoable(r.id).length > 0 && (store.undoOf(r.id) || { state: 'open' }).state === 'open',
     steps: store.steps(r.id).map((s) => ({ n: s.n, function: s.function, effect: s.effect, state: s.state, code: s.code, texts: store.parse(s.texts) })),
   };
 }
-function get(id, who) { requests.tidy(); return view(requests.row(id), who); }
+/** One request; behindSignIn: the person can ask for a login in front instead. */
+async function get(id, who) { requests.tidy(); const r = requests.row(id); const v = view(r, who); return { ...v, behindSignIn: v.can.approve && (await requests.behindSignIn(r)) !== null }; }
+/** „Lieber mit Anmeldung davor“ */
+async function behindSignIn(id, who) { return get((await requests.replace(id, who)).id, who); }
 /** The person takes back what Claude did: a request like any other, theirs to confirm. */
 async function undo(id, who) {
   const r = requests.row(id);
@@ -78,7 +81,7 @@ async function computer(id) {
   return { id, name: p.name, online, agent: row.client_platform === 'linux' ? row.client_version || null : null, ready: row.client_platform === 'linux' && require('./agents').can(id) };
 }
 
-const LOGGED = ['mcp_access_created', 'mcp_access_changed', 'mcp_access_removed', 'mcp_stopped', 'mcp_resumed', 'mcp_reads_paused'];
+const LOGGED = ['mcp_access_created', 'mcp_access_changed', 'mcp_access_removed', 'mcp_stopped', 'mcp_resumed', 'mcp_reads_paused', 'mcp_web_closed', 'mcp_brake'];
 /** What happened with an access: looked up per hour, and what was changed about the access itself. Newest first. */
 function log(id, lang, who) {
   if (!store.access(id)) throw new McpError('not_found');
@@ -93,7 +96,7 @@ function log(id, lang, who) {
       const u = Number.isSafeInteger(r.d.userId) && !r.d.reason ? name.get(r.d.userId) : null;
       const kind = r.type === 'mcp_access_changed' ? (r.d.enabled ? 'changed' : (['identity', 'moved'].includes(r.d.reason) ? r.d.reason : 'off')) : r.type.replace(/^mcp_(access_)?/, '');
       const looks = ['created', 'changed'].includes(kind) && r.d.areas ? r.d.areas.read : null;
-      return { at: r.at, kind, ...(['alone', 'off'].includes(looks) ? { looks } : {}), by: u ? u.display_name || u.username : null };
+      return { at: r.at, kind, ...(kind === 'web_closed' ? { what: String(r.d.domain) } : {}), ...(['alone', 'off'].includes(looks) ? { looks } : {}), by: u ? u.display_name || u.username : null };
     });
   // what it changed or wanted to; `did` and `sum` are written by GateControl when it is laid out
   const asked = store.list({ accessId: id, limit: 100 }).filter((r) => r.state !== 'open' || !r.by_person).map((r) => {
@@ -136,15 +139,17 @@ async function saveAccess(id, body, who) {
   const saved = accesses.save(plan, who.userId);
   if (!plan.enabled) requests.cancel('off', saved);
   notices.log(id === null ? 'mcp_access_created' : 'mcp_access_changed', `Access for Claude Code ${id === null ? 'created' : 'changed'}`,
-    { accessId: saved, peerId: plan.peerId, account: plan.account, enabled: plan.enabled, areas: plan.areas, userId: who.userId, method }, { ip: who.ip, severity: plan.asks ? 'warning' : 'info' });
+    { accessId: saved, peerId: plan.peerId, account: plan.account, enabled: plan.enabled, areas: plan.areas, webDomain: plan.webDomain || null, userId: who.userId, method }, { ip: who.ip, severity: plan.asks ? 'warning' : 'info' });
   // switched on, new or looser: the person hears of it on every device, whoever sat there
   if (plan.asks) notices.access(store.access(saved), true);
   return accesses.view(store.access(saved), who.userId);
 }
-function removeAccess(id, who) {
+/** close: its open web addresses as well. → the names that could not be closed yet; every round tries again */
+async function removeAccess(id, who, { close = false } = {}) {
   if (!store.revoke(id, Date.now())) throw new McpError('not_found');
   requests.cancel('off', id);
   notices.log('mcp_access_removed', 'Access for Claude Code removed', { accessId: id, userId: who.userId }, { ip: who.ip });
+  return close ? require('./web').closeAll(id) : [];
 }
 
 // ─── Emergency stop ───
@@ -189,9 +194,13 @@ let timer = null;
 let pruned = 0;
 function start() {
   const settled = requests.settle().catch((e) => logger.error({ err: e.message }, 'mcp: requests not settled after the restart'));
+  const ends = () => { require('./web').sweep().catch((e) => logger.warn({ err: e.message }, 'mcp: web addresses not looked at')); };
+  // also what ended while the server was down
+  ends();
   if (!timer) {
     timer = setInterval(require('../../utils/loopStall').task('mcp.requests', () => {
       try { require('./parts').sweep(); requests.tidy(); factors.watch(); if (Date.now() - pruned > 3600000) { pruned = Date.now(); store.prune(pruned); } } catch (e) { logger.warn({ err: e.message }, 'mcp: tick failed'); }
+      ends(); // by itself: nothing above may keep an address open
     }), TICK_MS);
     timer.unref();
   }
@@ -207,14 +216,16 @@ function beforeRestore() {
   const was = accesses.stopped();
   const all = store.accesses();
   const blocked = factors.blockedBefore();
+  const addresses = require('./web').rows();
   return () => {
     if (was && !accesses.stopped()) accesses.setStopped(was);
     for (const a of all) store.setAccess(a.id, { enabled: false, areas: accesses.areasOf(a) });
     requests.dropAll('restored');
+    require('./web').relink(addresses);
     factors.blockedAfter(blocked);
     // the accounts may be others now: no factor of the last week decides
     require('../../db/connection').getDb().prepare("INSERT INTO mcp_marks (kind, ref, rev, factor_lost_at) SELECT 'user', id, 1, ? FROM users WHERE true ON CONFLICT(kind, ref) DO UPDATE SET rev = rev + 1, factor_lost_at = excluded.factor_lost_at").run(Date.now());
   };
 }
 
-module.exports = { McpError, overview, computers, computer, log, get, list, undo, beginAccess, saveAccess, removeAccess, stopAll, beginResume, resume, propose: requests.propose, beginApprove: requests.beginApprove, approve: requests.approve, reject: requests.reject, onAck, start, halt, beforeRestore };
+module.exports = { McpError, overview, computers, computer, log, get, list, undo, behindSignIn, beginAccess, saveAccess, removeAccess, stopAll, beginResume, resume, propose: requests.propose, beginApprove: requests.beginApprove, approve: requests.approve, reject: requests.reject, onAck, start, halt, beforeRestore };

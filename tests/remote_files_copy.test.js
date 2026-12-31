@@ -123,7 +123,7 @@ describe('copying and moving', { skip: real.skip }, () => {
     await act({ op: 'start' });
     const codes = async (n, to, o) => (await paste(n, to, o)).failed.map((f) => f.code);
     assert.deepEqual(await codes(['o'], 'o/tief'), ['into_itself']);
-    assert.deepEqual(await codes(['o'], 'umweg', { send: { move: true } }), ['into_itself'], 'nor through a link');
+    assert.deepEqual(await codes(['o'], 'umweg', { send: { move: true } }), ['moved'], 'a link is not the folder that was shown');
     assert.deepEqual(await codes(['a'], '.', { send: { move: true } }), ['same_place']);
     assert.deepEqual(await codes(['gemischt', 'a'], 'o'), ['not_file'], 'the others go on');
     assert.deepEqual(fs.readdirSync(p('o')).sort(), ['a', 'tief'], 'nothing half');

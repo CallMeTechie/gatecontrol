@@ -10,7 +10,7 @@
 const crypto = require('node:crypto');
 const paths = require('./paths');
 const parts = require('./parts');
-const { move } = require('./move');
+const { move, here } = require('./move');
 const { SftpError } = require('./sftp');
 
 /** The same file under two names, as far as SFTP can tell. */
@@ -52,10 +52,9 @@ class Staged {
     const s = this.sftp;
     // the folder is still the one it was: nobody put a link to somewhere else in its place
     const { dir } = paths.split(this.target);
-    const here = async () => { if (!(await s.realpath(dir)).raw.equals(dir)) throw new SftpError('moved'); };
-    await here();
+    await here(s, [dir]);
     still();
-    const atOnce = !!old && await this._atOnce(old, here, system);
+    const atOnce = !!old && await this._atOnce(old, () => here(s, [dir]), system);
     if (old && !atOnce) {
       // where it will lie is known before it goes: a break can come at any moment
       try { await this.trash.put(this.target, { system, onPlace: (place) => { this.old = place; } }); this._putAway(); } catch (e) { if (!s.closed) this.old = null; throw e; }
@@ -65,11 +64,12 @@ class Staged {
         throw e;
       }
     }
-    if (!atOnce) try { if (old) await here(); await move(s, this.part, this.target); } catch (e) {
+    if (!atOnce) try { await move(s, this.part, this.target, this.trash ? { closed: (d) => this.trash.isPrivate(d) } : {}); } catch (e) {
       if (s.closed) throw e;
+      if (e.stays) this.strayed = true; // its part is gone, but not to its place
       const r = await this.giveBack(s, this.trash).catch(() => null); // else when it is given up
       // what lies there now is only the old one again: the error is the one of the move
-      if (r && r.back) throw e;
+      if ((r && r.back) || e.code === 'moved' || e.code === 'changed') throw e;
       throw new SftpError(await s.lstat(this.target).then(() => true, () => false) ? 'exists' : e.code);
     }
     this.done = true;
@@ -135,7 +135,7 @@ class Staged {
     const is = (p) => sftp.lstat(p).then(() => true, (e) => { if (e.code === 'not_found') return false; throw e; });
     const there = await is(this.target);
     // its part is gone although nobody removed it: it has the name, only the answer was lost
-    const mine = there && (this.placed || (!this.done && !(await is(this.part))));
+    const mine = there && !this.strayed && (this.placed || (!this.done && !(await is(this.part))));
     if (mine) { this.old = null; return null; }
     if (!(await trash.has(bin, id))) {
       // it was on its way back when the connection broke, and got there
