@@ -185,7 +185,7 @@ function createCode({ peerId = null, userId, scopes, machineBinding = false,
       { source: logSource, severity: 'info', details: { peerId: peer ? peer.id : null, userId: ownerId, scopes: resolvedScopes, expiresAt: codeExpiresAt, ...(ticket ? { plugin: ticket.pluginId } : {}), ...(actorId ? { issuedBy: actorId } : {}) } });
   } catch (err) { logger.warn({ err: err.message }, 'activity log write failed (client_enrollment_created)'); }
 
-  return { code, expiresAt: codeExpiresAt, scopes: resolvedScopes, peerId: peer ? peer.id : null, userId: ownerId };
+  return { code, expiresAt: codeExpiresAt, scopes: resolvedScopes, peerId: peer ? peer.id : null, userId: ownerId, deviceOff: _staysOff(peer) };
 }
 
 /**
@@ -231,7 +231,7 @@ function createTokenCode({ name, scopes, userId = null, peerId = null, expiresAt
       { source: 'admin', severity: 'info', details: { userId: ownerId, peerId, scopes: resolvedScopes, expiresAt: codeExpiresAt } });
   } catch (err) { logger.warn({ err: err.message }, 'activity log write failed (client_enrollment_created)'); }
 
-  return { code, expiresAt: codeExpiresAt, scopes: resolvedScopes };
+  return { code, expiresAt: codeExpiresAt, scopes: resolvedScopes, deviceOff: _staysOff(peerId != null ? peers.getById(Number(peerId)) : null) };
 }
 
 /** Wizard scopes: any valid scope (full-access included), capped by the owner's role. */
@@ -307,6 +307,9 @@ function _hashConfig(config) {
   return crypto.createHash('sha256').update(config).digest('hex');
 }
 
+/** Switched off by hand (or it ran out): setting the app up does not switch it on. Said where the code is shown. */
+const _staysOff = (peer) => !!peer && peer.enabled !== 1 && peer.off_reason !== 'access';
+
 /**
  * Redeem a code. Throws Error with .code:
  *   invalid_or_expired  unknown, expired or already used (never says which)
@@ -374,9 +377,12 @@ async function redeemCode(rawCode, { hostname, platform, clientVersion, fingerpr
         issuedBy: row.issued_by,
       }, sourceIp);
       createdTokenId = created.token.id;
-      db.prepare('UPDATE client_enrollment_codes SET token_id = ?, redeemed_peer_id = ?, redeemed_platform = ? WHERE code_hash = ?')
+      const kept = db.prepare('UPDATE client_enrollment_codes SET token_id = ?, redeemed_peer_id = ?, redeemed_platform = ? WHERE code_hash = ? AND revoked_at IS NULL')
         .run(created.token.id, boundPeer ? boundPeer.id : null, _platformOf(platform), codeHash);
+      if (!kept.changes) throw _error('invalid_or_expired');
       if (bindingWanted) tokens.bindMachineFingerprint(created.token.id, fp);
+      if (boundPeer) await require('./deviceAccess').back(boundPeer.id);
+      if (!tokens.getById(created.token.id)) throw _error('invalid_or_expired'); // locked again meanwhile
       const tokenConfig = boundPeer ? await peers.getClientConfig(boundPeer.id) : null;
 
       try {
@@ -421,6 +427,8 @@ async function redeemCode(rawCode, { hostname, platform, clientVersion, fingerpr
       createdPeerId = peer.id;
     }
 
+    // while the device was made: the account may be disabled or gone by now
+    if (row.user_id != null && !users.isEnabled(row.user_id)) throw _error(users.getById(row.user_id) ? 'user_disabled' : 'user_not_found');
     const created = tokens.create({
       name: (row.token_name || `${TOKEN_NAME_PREFIX}${peer.name}`).substring(0, 100),
       scopes,
@@ -441,6 +449,9 @@ async function redeemCode(rawCode, { hostname, platform, clientVersion, fingerpr
     if (!kept.changes) throw _error('invalid_or_expired');
 
     if (bindingWanted) tokens.bindMachineFingerprint(created.token.id, fp);
+    // locked before, set up again now
+    await require('./deviceAccess').back(peer.id);
+    if (!tokens.getById(created.token.id)) throw _error('invalid_or_expired'); // locked again meanwhile
 
     // Last step that can fail — before anything irreversible happens.
     const config = await peers.getClientConfig(peer.id);

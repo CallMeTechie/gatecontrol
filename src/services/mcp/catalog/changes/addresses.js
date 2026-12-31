@@ -9,6 +9,7 @@ const { getDb } = require('../../../../db/connection');
 const { McpError } = require('../../errors');
 const web = require('../../web');
 const leads = require('./leads');
+const served = require('./served');
 const logger = require('../../../../utils/logger');
 const { same } = require('../../store');
 const { routeState, isPublic, linesOf, whoOf, nameOf, titleOf, written } = require('./webstate');
@@ -104,6 +105,7 @@ async function make(p, body, ctx) {
   try {
     const x = await makeIt(p, body, ctx, mark);
     if (mark) web.handOver(mark);
+    await served(); // it stays: hers already, and GateControl goes on trying
     return x;
   } catch (e) {
     late = e.finished || null;
@@ -239,6 +241,7 @@ module.exports = {
       await leads.notOwn(p.host, ctx);
       const { body } = leads.leadsTo(p, ctx);
       await ctx.call('PUT /routes/:id', { params: { id: p.id }, body: { ...body, ...(p.https === undefined ? {} : { backend_https: p.https }) } });
+      await served();
       return { id: p.id, changed: true };
     },
   },
@@ -266,6 +269,7 @@ module.exports = {
     async run(p, now, ctx) {
       if (p.visible === 'internet' && now.domain && now.port === null) await leadsHere(now.domain);
       await open(ctx, p.id, p.visible === 'internet');
+      await served();
       return { id: p.id, visible: p.visible };
     },
   },
@@ -295,6 +299,7 @@ module.exports = {
     async run(p, now, ctx) {
       if (isPublic(now)) await leadsHere(p.address);
       const b = await ctx.call('PUT /routes/:id', { params: { id: p.id }, body: { domain: p.address } });
+      await served();
       return { id: p.id, address: b.route.domain, ...(b.tls ? { certificate: b.tls.state } : {}) };
     },
   },
@@ -352,7 +357,7 @@ module.exports = {
       if (!r.claude_ref) mayTouch(is.id, is, { away: true });
       return { target: `route:${is.id}`, claims: placeName(is), did: ['web_deleted', { address: nameOf(is) }], lines: [...linesOf(is), ...inside(is)], warnings: ['all_goes', 'no_way_back'] };
     },
-    async run(p, { is }, ctx) { const b = await ctx.call('DELETE /routes/:id', { params: { id: is.id } }); return { deleted: nameOf(is), ...(b.pending ? { not_finished: true } : {}) }; },
+    async run(p, { is }, ctx) { const b = await ctx.call('DELETE /routes/:id', { params: { id: is.id } }); if (!b.pending) await served(); return { deleted: nameOf(is), ...(b.pending ? { not_finished: true } : {}) }; },
     reached: (p, now) => !now.is,
   },
   'routes.remove_logo': without('logo', 'DELETE /routes/:id/branding/logo', 'Logo von einer Anmeldeseite entfernen', 'Remove the logo from a sign-in page'),

@@ -23,7 +23,7 @@
 //   notes(params, { access, who })  what is true for whoever looks right now, as words of mcp.warn.*; shown, not confirmed;
 //                            [word, { values }] when it says something about a value
 //   behindSignIn(params)        the same with a login in front, null when it has one or needs none
-//   reached(params, now, before)  does the place hold what the step wanted? Asked when its answer came too late: without a
+//   reached(params, now, before, { access })  does the place hold what the step wanted? Asked when its answer came too late: without a
 //                            yes nobody can say whose change is there, and it cannot be taken back. Needed with `undo`
 //   slow(params)             it waits for something outside (a certificate): others go on meanwhile, its place stays taken
 //   trial                    a place of netTrial.js: it counts for three minutes and goes back unless the person keeps it. Alone in its request

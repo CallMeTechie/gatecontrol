@@ -9,6 +9,7 @@ const { getDb } = require('../../../../db/connection');
 const { McpError } = require('../../errors');
 const names = require('../../names');
 const place = require('./place');
+const served = require('./served');
 const leads = require('./leads');
 const { same } = require('../../store');
 const { routeState, isPublic, linesOf, nameOf, titleOf } = require('./webstate');
@@ -46,8 +47,6 @@ const signLines = (s) => (!s.by ? [['sign_in', { word: s.kind === 'share' ? 'sig
 const before = (lines) => lines.map(([k, ...x]) => [`${k}_was`, ...x]);
 /** The same as parameters, null when they cannot say it. */
 const asParams = (id, s) => (s && s.by && (s.by === 'password' ? s.has.password : s.second === 'none') && (s.has.app || (s.by !== 'app' && s.second !== 'app')) && Number.isInteger(s.minutes) && s.minutes >= 5 && s.minutes <= 525600 ? { id, by: s.by, ...(s.by === 'app' ? {} : { email: s.email }), second: s.second, minutes: s.minutes, apps: s.apps } : null);
-/** The endpoints say „done“ when it is stored. Whether the web server took it over is asked here; if not, it is tried on by itself. */
-async function served() { if (!await require('../../../caddySync').syncUntilDone('claude')) throw new McpError('not_served'); }
 /** One call of its endpoint, and the web server has it. */
 const through = (route, call, out) => async (p, now, ctx) => { const b = await ctx.call(route, call(p, now)); await served(); return out(b); };
 /** Nobody gets in without one of these once the sign-in is gone. */
@@ -84,7 +83,7 @@ function ruleIn(p, undo = true) {
   return r;
 }
 const bare = ({ mode, times, from, until, label }) => ({ mode, times, from, until, label });
-const ruleLine = (word, r, ...kind) => [word, { word: `times_${r.mode}`, to: [r.times, r.from || r.until ? `(${r.from || '…'} – ${r.until || '…'})` : '', r.label ? `„${r.label.replace(QUOTES, "'")}“` : ''].filter(Boolean).join(' ') }, ...kind];
+const ruleLine = (word, r, ...kind) => [word, { word: `times_${r.mode}${r.on === false ? '_off' : ''}`, to: [r.times, r.from || r.until ? `(${r.from || '…'} – ${r.until || '…'})` : '', r.label ? `„${r.label.replace(QUOTES, "'")}“` : ''].filter(Boolean).join(' ') }, ...kind];
 const stored = (r) => ({ mode: r.mode, schedule: r.times, valid_from: r.from || null, valid_until: r.until || null, label: r.label || null });
 const givenRule = (r) => Object.fromEntries(Object.entries(bare(r)).filter(([, v]) => v !== ''));
 const timesState = ({ id }) => ({ ...routeState(id), rules: rulesOf(id) });
@@ -101,7 +100,7 @@ function timesPlan(p, now, next, wider, x) {
   const someDays = only.length > 0 && only.every((r) => r.from || r.until);
   return {
     target: `route:${p.id}`, claims: placeName(now), ...opening(now, wider), ...x,
-    lines: [['address', titleOf(now)], ...x.lines, ...next.filter((r) => !x.shown.includes(r)).map((r) => ruleLine(holds(r) ? 'times_other' : 'times_idle', r)), ...inside(now)],
+    lines: [['address', titleOf(now)], ...x.lines, ...next.filter((r) => !x.shown.includes(r)).map((r) => ruleLine(!r.on || holds(r) ? 'times_other' : 'times_idle', r)), ...inside(now)],
     warnings: [...(always ? ['times_always'] : ['server_clock']), ...(someDays ? ['times_some_days'] : []), ...(wider ? openWarnings(now, portOf(p.id)) : []), ...(x.undo ? [] : ['no_way_back'])],
   };
 }
@@ -221,7 +220,9 @@ module.exports = {
       if (next.by === 'password' && !(now.sign && now.sign.has.password)) throw no('by', 'not_set_up');
       if ((next.by === 'app' || next.second === 'app') && !(now.sign && now.sign.has.app)) throw no(next.by === 'app' ? 'by' : 'second', 'not_set_up');
       if ((next.by === 'mail' || next.second === 'mail') && !require('../../../email').isSmtpConfigured()) throw no('by', 'no_mail_server');
-      if (was && same(next, { by: was.by, email: was.by === 'app' ? '' : was.email, second: was.second, minutes: was.minutes, apps: was.apps })) throw new McpError('no_change');
+      const already = !!was && same(next, { by: was.by, email: was.by === 'app' ? '' : was.email, second: was.second, minutes: was.minutes, apps: was.apps });
+      // with an address named Claude would hear whether it guessed right: only the person sees that it is so already
+      if (already && p.email === undefined) throw new McpError('no_change');
       const mine = (getDb().prepare('SELECT email FROM users WHERE id = ?').get(ctx.access.owner_user_id) || {}).email || '';
       const after = { ...now, login: 'route' };
       const links = require('../../../shareLinks').listShareLinks(p.id).length;
@@ -234,7 +235,7 @@ module.exports = {
         // where nobody was asked before it can only get narrower
         target: `route:${p.id}`, claims: placeName(now), ...opening(after, now.login !== null), did: [now.sign ? 'sign_changed' : 'sign_made', { address: nameOf(now) }],
         lines: [['address', titleOf(now)], ...(now.sign ? before(signLines(now.sign).filter((l) => !signLines({ ...next, kind }).some((x) => same(x, l)))) : [['sign_in_was', { word: `login_${now.login || 'none'}` }]]), ...signLines({ ...next, kind }), ...(links ? [['guest_links', { word: links === 1 ? 'links_1' : 'links_n', n: links }]] : []), ...inside(after).filter(([k]) => k !== 'login')],
-        warnings: [...(other ? (next.by === 'mail' ? ['sign_other_mail'] : ['sign_other_name', ...(next.second === 'mail' ? ['sign_other_second'] : [])]) : []), ...(was && was.second !== 'none' && next.second === 'none' ? ['guards_less'] : []), ...(next.apps && !(was && was.apps) ? [who === null ? 'sign_apps_all' : ['sign_apps_n', { n: who }]] : []), ...(again === 'all' ? ['sign_again'] : (again === 'apps' ? ['sign_again_apps'] : [])), ...(links ? [links === 1 ? 'guest_stays' : 'guests_stay'] : []), ...(canLook(p.id, after) ? [] : ['sign_not_looked']), ...(undo ? [] : ['no_way_back'])],
+        warnings: [...(already ? ['nothing_new'] : []), ...(other ? (next.by === 'mail' ? ['sign_other_mail'] : ['sign_other_name', ...(next.second === 'mail' ? ['sign_other_second'] : [])]) : []), ...(was && was.second !== 'none' && next.second === 'none' ? ['guards_less'] : []), ...(next.apps && !(was && was.apps) ? [who === null ? 'sign_apps_all' : ['sign_apps_n', { n: who }]] : []), ...(again === 'all' ? ['sign_again'] : (again === 'apps' ? ['sign_again_apps'] : [])), ...(links ? [links === 1 ? 'guest_stays' : 'guests_stay'] : []), ...(canLook(p.id, after) ? [] : ['sign_not_looked']), ...(undo ? [] : ['no_way_back'])],
         undo: undo ? { function: now.sign ? 'routes.set_sign_in' : 'routes.remove_sign_in', params: undo } : null,
       };
     },
@@ -245,10 +246,12 @@ module.exports = {
       const mine = () => (getDb().prepare('SELECT email FROM users WHERE id = ?').get(ctx.access.owner_user_id) || {}).email || '';
       return { by, email: by === 'app' ? '' : (p.email || (was && was.email) || mine()).trim(), second: p.second || (was ? was.second : 'none'), minutes: p.minutes || (was ? was.minutes : 1440), apps: p.apps === undefined ? !!(was && was.apps) : p.apps };
     },
-    reached(p, now, was) {
+    reached(p, now, was, ctx) {
       const s = now.sign;
-      if (!s || !s.by || (!p.email && s.by !== 'app' && !(was.sign && was.sign.email))) return false;
+      if (!s || !s.by) return false;
       const want = { ...(was.sign && was.sign.by ? was.sign : { by: 'mail', second: 'none', minutes: 1440, apps: false }), ...p };
+      // not named and none before: the one of the person (next)
+      if (!want.email) want.email = this.next(p, was, ctx).email;
       return ['by', 'second', 'minutes', 'apps', ...(s.by === 'app' ? [] : ['email'])].every((k) => s[k] === want[k]);
     },
     slow: () => true, // it looks whether the sign-in holds
@@ -304,10 +307,11 @@ module.exports = {
       // a list with nobody on it, or only with persons, cannot be said with numbers of devices
       const back = !now.list || now.listed.length > 0;
       const device = (id) => ({ device: names.deviceOf(id) });
+      const switchedOff = [...ids, ...people].filter((id) => !getDb().prepare('SELECT enabled FROM peers WHERE id = ?').get(id).enabled).map((id) => names.deviceOf(id).name);
       return {
         target: `route:${p.id}`, claims: placeName(now), ...opening(next, was !== null && (!on || added.length > 0)), did: [on ? 'list_set' : 'list_off', { address: nameOf(now) }],
         lines: [...linesOf(now), ...(on ? [...ids.map((x) => [added.includes(x) && was ? 'device_new' : 'device_in', device(x)]), ...people.map((x) => ['device_by_person', device(x)])] : []), ...gone.map((x) => ['device_out', device(x), 'warn']), ...inside(next)],
-        warnings: [...(on ? ['only_these_devices'] : [...(was ? ['list_gone'] : []), ...openWarnings(next, portOf(p.id))]), ...(on && [...ids, ...people].includes(ctx.access.peer_id) ? ['list_has_claude'] : []), ...(back ? [] : ['no_way_back'])],
+        warnings: [...(on ? ['only_these_devices', ...(switchedOff.length ? [['devices_off', { names: switchedOff.join(', ') }]] : [])] : [...(was ? ['list_gone'] : []), ...openWarnings(next, portOf(p.id))]), ...(on && [...ids, ...people].includes(ctx.access.peer_id) ? ['list_has_claude'] : []), ...(back ? [] : ['no_way_back'])],
         undo: back ? { function: 'routes.allow_devices', params: { id: p.id, devices: now.list ? now.listed.join(',') : '' } } : null,
       };
     },

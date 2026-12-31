@@ -10,7 +10,9 @@ const { withTask } = require('../utils/loopStall');
 // that racily overwrite each other's config. Shared so the reconciler +
 // monitor + any future caller funnel through one coalesced entry point.
 let pendingSync = null;
-async function requestCaddySync() {
+/** Whoever joins one that is under way hears of its end as well. */
+const requestCaddySync = async () => { noted(await shared()); };
+async function shared() {
   if (pendingSync) return pendingSync;
   pendingSync = (async () => {
     // One tick to let a burst of near-simultaneous state changes land
@@ -18,7 +20,7 @@ async function requestCaddySync() {
     await new Promise(r => setImmediate(r));
     try {
       const { syncToCaddy } = require('./routes');
-      await syncToCaddy();
+      return await syncToCaddy();
     } finally {
       pendingSync = null;
     }
@@ -34,27 +36,61 @@ const times = { firstMs: 3000, maxMs: 60000 };
 let retry = null;
 
 const settings = () => require('./settings');
+// Addresses in the VPN of deleted devices: until the web server has forgotten them, whoever got one next would be let in by a
+// list that was meant for somebody else (utils/ip.js does not hand them out).
+const RELEASED = 'peers.released_ips';
+const released = () => { try { const v = JSON.parse(settings().get(RELEASED, '[]')); return Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []; } catch { return []; } };
+/** Inside the transaction that deletes the devices; afterwards syncUntilDone(). */
+const release = (ips) => { const all = [...new Set([...released(), ...ips.filter(Boolean)])]; if (all.length) settings().set(RELEASED, JSON.stringify(all)); };
+const free = (ips) => { const now = released(); if (now.length) settings().set(RELEASED, JSON.stringify(now.filter((x) => !ips.includes(x)))); };
 const isPending = () => settings().get(PENDING, '') === '1';
+
+// ─── Stored, but the web server does not have it ───
+
+// The web server says no without an error (false) when it could not be asked, or belongs to another instance. What was stored
+// stays: nothing is loosened again behind anybody's back. Whoever changed it hears of it with the answer (`web_server`).
+const { say } = require('../middleware/webServerState');
+
+/** After every sync, with what it gave back. false: tell whoever waits for it, and try on, but not at a web server of another instance. */
+function noted(result) {
+  if (result === true) {
+    say(null);
+    // addresses of deleted devices wait for the next try of syncUntilDone(), which hands them out again
+    if (isPending()) { settings().set(PENDING, ''); if (retry && !released().length) { clearTimeout(retry); retry = null; } }
+    return;
+  }
+  if (result !== false) return;
+  if (require('./caddyConfig').isForeign()) return say('other_instance');
+  say('pending');
+  if (!isPending()) settings().set(PENDING, '1');
+  if (!retry) later('change', times.firstMs);
+}
 
 /** One try now; when it does not work the rest goes on by itself. → did it work? */
 async function syncUntilDone(reason, wait = times.firstMs) {
   if (retry) { clearTimeout(retry); retry = null; }
   let err = null;
+  // those of now: what is deleted while it is at work waits for the next one
+  const gone = released();
   try {
     // false: the web server could not be asked, or is not ours; nothing was loaded, without an error
     if ((await require('./caddyConfig').syncToCaddy()) === false) err = new Error('Caddy did not take the configuration');
   } catch (e) { err = e; }
   if (!err) {
+    free(gone);
     if (retry) { clearTimeout(retry); retry = null; }
     if (isPending()) { settings().set(PENDING, ''); logger.info({ reason }, 'Caddy has the stored configuration now'); }
     return true;
   }
   // never wait for the web server of another instance: it could be free for a moment, and it is not ours to take
   if (require('./caddyConfig').isForeign()) {
+    say('other_instance');
+    free(gone);
     if (isPending()) settings().set(PENDING, '');
     logger.error({ reason }, 'Caddy belongs to another GateControl instance — not trying again');
     return false;
   }
+  say('pending');
   if (!isPending()) settings().set(PENDING, '1');
   logger.warn({ reason, error: err.message, nextTryMs: wait }, 'Caddy does not have the stored configuration yet — trying again');
   later(reason, wait);
@@ -69,7 +105,7 @@ function later(reason, wait) {
   retry.unref();
 }
 /** Server start: what did not get there before goes on. */
-function resume() { if (isPending()) later('restart', times.firstMs); }
+function resume() { if (isPending() || released().length) later('restart', times.firstMs); }
 function stop() { if (retry) clearTimeout(retry); retry = null; }
 
-module.exports = { requestCaddySync, syncUntilDone, isPending, resume, stop, _resetForTest: (t) => { stop(); Object.assign(times, t); if (t) settings().set(PENDING, ''); } };
+module.exports = { requestCaddySync, noted, syncUntilDone, isPending, released, release, resume, stop, _resetForTest: (t) => { stop(); Object.assign(times, t); if (t) for (const k of [PENDING, RELEASED]) settings().set(k, ''); } };

@@ -185,6 +185,28 @@ describe('the sign-in', () => {
     assert.deepEqual([line(p, 'sign_in_was'), p.warnings], [[['sign_in_was', 'sign_not_set_up']], ['no_way_back']]);
   });
 
+  it('an address cannot be guessed: right or wrong, Claude hears the same, and only the person sees that it is so already', async () => {
+    const [id, other] = [await route('se.example.com', open), await route('sf.example.com', open)];
+    for (const x of [id, other]) await signIn(x);
+    const plain = (r) => JSON.stringify({ ...r, request: 0, expires_at: 0 });
+    const guess = async (email) => {
+      const beside = await steps([['routes.set_sign_in', { id, email }], ['routes.remove_sign_in', { id: other }]]);
+      const watched = await steps([['routes.set_sign_in', { id, email }], ['routes.watch', { id: other, on: true }]]);
+      const r = await change('routes.set_sign_in', { id, email });
+      const p = await page(r);
+      const x = await done(r);
+      w.db.prepare('DELETE FROM mcp_requests').run();
+      return [plain(beside), plain(watched), plain({ ...r, steps: r.steps }), plain(x), p.warnings.includes('nothing_new')];
+    };
+    const right = await guess('kim@example.com');
+    const wrong = await guess('gast@example.com');
+    assert.deepEqual([right.at(-1), wrong.at(-1)], [true, false]);
+    assert.deepEqual(right.slice(0, -1), wrong.slice(0, -1));
+    // another step that is so already does not come before „apart“ either
+    assert.equal((await steps([['routes.set_sign_in', { id }], ['routes.remove_sign_in', { id: other }]])).error, 'apart');
+    assert.equal((await steps([['routes.set_sign_in', { id }], ['routes.watch', { id: other, on: true }]])).error, 'no_change');
+  });
+
   it('from guest links to a sign-in: guests stay, and nobody is said to sign in again', async () => {
     const id = await route('sd.example.com', open);
     share.ensureShareGate(id);
@@ -215,7 +237,8 @@ describe('the sign-in', () => {
     const id = await route('zd.example.com', open);
     const gate_ = await route('ze.example.com', open);
     share.ensureShareGate(gate_);
-    const said = async (f, p) => { const x = await yes(await change(f, p)); return [x.state, x.steps[0].code]; };
+    const said = async (f, p) => { const x = await yes(await change(f, p)); back[f] = x.can_be_taken_back; return [x.state, x.steps[0].code]; };
+    const back = {};
     const no = ['needs_attention', 'not_served'];
     assert.deepEqual(await said('routes.set_sign_in', { id }), no);
     answer = async () => false;
@@ -228,6 +251,8 @@ describe('the sign-in', () => {
     const rule = rules.listRules('route', plain)[0].id;
     assert.deepEqual(await said('routes.change_times', { id: plain, rule, mode: 'allow', times: 'Sa 08:00-18:00' }), no);
     assert.deepEqual(await said('routes.remove_times', { id: plain, rule }), no);
+    // stored as wanted: it can be taken back all the same, where there is a way back
+    assert.deepEqual(back, { 'routes.set_sign_in': true, 'routes.remove_sign_in': true, 'routes.end_guest_links': false, 'routes.refusal': true, 'routes.allow_devices': true, 'routes.add_times': true, 'routes.change_times': true, 'routes.remove_times': true });
     // „GateControl keeps trying“ is true
     const sync = require('../src/services/caddySync');
     assert.equal(sync.isPending(), true);
@@ -306,6 +331,16 @@ describe('which devices', () => {
     assert.deepEqual([line(p, 'device_by_person'), p.warnings], [[['device_by_person', 'werkstatt'], ['device_by_person', 'handy']], ['only_these_devices', 'list_has_claude']]);
   });
 
+  it('a device that is switched off is said; an empty list lets nobody in, so the first device opens it', async () => {
+    const id = await route('zm.example.com', { ...open, acl_enabled: true, acl_peers: [] });
+    await require('../src/services/peers').toggle(tv);
+    try {
+      const r = await change('routes.allow_devices', { id, devices: String(tv) });
+      const t = (await seen(r.request)).steps[0].texts;
+      assert.deepEqual([(await page(r)).effect, t.warnings.find((x) => x.key === 'mcp.warn.devices_off').params.names], ['outward', 'fernseher']);
+    } finally { await require('../src/services/peers').toggle(tv); }
+  });
+
   it('devices of the persons of the address are named as well; what is wrong is said', async () => {
     const id = await route('l.example.com', { acl_enabled: true, acl_people: true, user_ids: [kim.id] });
     const p = await page(await change('routes.allow_devices', { id, devices: String(tv) }));
@@ -372,7 +407,7 @@ describe('the times', () => {
     rules.updateRule(off, { enabled: 0 });
     const block = rules.createRule({ target_type: 'route', target_id: id, mode: 'block', schedule: 'Sa 08:00-18:00' }).id;
     const p = await page(await change('routes.remove_times', { id, rule: block }));
-    assert.deepEqual([line(p, 'times_other'), line(p, 'times_idle').length, p.warnings[0]], [[], 2, 'times_always']);
+    assert.deepEqual([line(p, 'times_other'), line(p, 'times_idle').length, p.warnings[0]], [[['times_other', 'times_allow_off So 10:00-11:00']], 1, 'times_always']);
     assert.ok(over);
   });
 
@@ -389,6 +424,16 @@ describe('the times', () => {
     await done(r);
     await done(await undo(r));
     assert.equal(rules.listRules('route', id)[0].label, 'Büro „oben“');
+  });
+
+  it('what it is about goes while the request is open: it can still be looked at', async () => {
+    const id = await route('zl.example.com');
+    const rule = rules.createRule({ target_type: 'route', target_id: id, mode: 'allow', schedule: work.times }).id;
+    const r = await change('routes.remove_times', { id, rule });
+    rules.deleteRule(rule);
+    assert.deepEqual((await seen(r.request)).notes, []);
+    w.db.prepare('DELETE FROM routes WHERE id = ?').run(id);
+    assert.equal((await yes(r)).state, 'changed');
   });
 
   it('closed right now is said; a rule of another address is not found; nonsense is refused', async () => {

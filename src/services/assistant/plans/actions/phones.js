@@ -140,7 +140,7 @@ const byConfig = {
       getDb().prepare('UPDATE peers SET enabled = 0 WHERE id = ?').run(r.id);
       return { made: false, closed: quiet(peers().remove(r.id)) };
     }
-    return { made: true, closed: r.enabled === 1 ? quiet(peers().toggle(r.id)) : Promise.resolve() };
+    return { made: true, closed: quiet(require('../../../deviceAccess').shut(r.id)) }; // for good, as remote access does: its code let somebody in
   },
 };
 const WAYS = Object.freeze({ code: byCode, wireguard: byConfig });

@@ -302,6 +302,8 @@ Alles steht im Bereich „Ins Internet öffnen“ und **fragt immer**. Es sind A
 - **Prüfen** geht nur bei Namen und Adressen, die es hier schon gibt. Sonst ließe sich über eine DNS-Abfrage etwas hinaustragen.
 - `POST /routes/batch`, `/routes/relocate` und `PUT /routes/:id/toggle` sind keine eigenen Funktionen (`covered`): Mehrere Adressen sind mehrere Schritte, höchstens 10, jeder für sich zu sehen.
 
+- **Fertig heißt übernommen.** Ist etwas gespeichert, aber der Webserver hat es nicht angenommen, heißt der Schritt „Bitte nachsehen“ (`not_served`), und GateControl versucht es weiter (`served.js`, `caddySync.syncUntilDone`). Gehört der Webserver einer anderen GateControl-Installation, heißt es `other_web_server`: Dort versucht GateControl nichts, und so steht es auch da. Das gilt für jedes Anlegen, Ändern, Schalten und Löschen einer Adresse oder eines Hosts. Eine neue Adresse bleibt bestehen. Zurücknehmen lässt sich der Schritt wie sonst, wenn die Stelle genau dem entspricht, was er wollte.
+
 Noch nicht aufrufbar: „Scan in Ordner“ (`scan-to-folder`, legt einen Weg ins Netz an, kommt mit F9) und die übrigen Felder von `PUT /routes/:id` (Web-Firewall F8).
 
 ### Wer hineinkommt (F3)
@@ -321,13 +323,13 @@ Bereich „Ins Internet öffnen“, **fragt immer** (`entrance.js`).
 
 - **Weiter öffnen steht allein.** Lässt eine Änderung mehr Leute oder zu mehr Zeiten hinein als bisher, ist sie `single`, auch bei Adressen, die nur im VPN gelten; im Internet ist sie zusätzlich `outward`. Dazu zählen auch jede Änderung einer vorhandenen Anmeldung und eine weitere Vorgabe für die Länder. Die Seite sagt, wer danach hineinkommt. „Jeder im Internet“ steht nur da, wo auch keine Zugriffsliste gilt. Endet mit dem letzten Freigabe-Link auch die Tür, die nur diese Links hatten, zählt das ebenso.
 - **Kein Geheimnis geht hier durch.** Ein Passwort oder der Schlüssel einer App kann bleiben, wenn die Person ihn eingerichtet hat, aber nicht angelegt oder geändert werden. Dafür gibt es keinen Parameter. Den Text einer eigenen Sperrseite kann Claude auch nicht schreiben.
-- **Die E-Mail-Adresse für den Code** steht auf der Seite. Ist es nicht die der Person, warnt sie. Claude bekommt sie nicht zurück.
+- **Die E-Mail-Adresse für den Code** steht auf der Seite. Ist es nicht die der Person, warnt sie. Claude bekommt sie nicht zurück und kann sie auch nicht erraten: Nennt es eine Adresse, wird immer gefragt, und dass alles schon so ist, liest nur die Person.
 - **Nach dem Einrichten wird nachgesehen, ob die Anmeldung wirkt** (`loginGate.js`). Lässt es sich nicht feststellen, heißt es `needs_attention` mit `login_not_sure`. Bei Adressen mit Zugriffsliste oder Zertifikat geht das Nachsehen nicht.
 - **Wer schon angemeldet ist:** Die Seite sagt, wenn sich alle oder nur die Apps neu anmelden müssen (`routeAuth.endedBy`). Freigabe-Links und ihre Gäste bleiben, auch das steht da, mit ihrer Zahl. „Alle Freigabe-Links beenden“ meldet alle Gäste ab, wer sich anders angemeldet hat, bleibt. Endet der letzte Link einer Adresse, die nur Freigabe-Links kennt, kommt niemand mehr hinein.
 - **Zweiter Faktor** nur zusammen mit dem Passwort, alles andere wird vor der Bestätigung abgelehnt (`only_with_password`).
-- **Fertig heißt übernommen.** Hat der Webserver die Änderung nicht angenommen, heißt es `needs_attention` mit `not_served`, und GateControl versucht es weiter (`caddySync.syncUntilDone`).
+- **Fertig heißt übernommen** gilt hier ebenso (siehe Webadressen und Hosts).
 - **Weiterleitung der Sperrseite:** nur feste Adressen mit https, nicht zu einer Adresse, die selbst gesperrt ist. Steht eine gespeichert, die nicht angenommen wird (`unusedRedirects.js`), sagt die Seite nur, dass es sie gibt. Der Wert steht weder dort noch in einer Antwort oder im Protokoll, und zu ihm führt kein „Rückgängig“.
-- **Zugriffszeiten** gelten nach der Uhr des Servers. Haben sie einen ersten oder letzten Tag, sagt die Seite, dass die Adresse an allen anderen Tagen offen ist. Die Seite zeigt auch die übrigen Zeiten der Adresse und sagt, wenn sie danach gerade gesperrt ist (`notes`: das hängt von der Uhrzeit ab und wird nicht mitbestätigt).
+- **Zugriffszeiten** gelten nach der Uhr des Servers. Haben sie einen ersten oder letzten Tag, sagt die Seite, dass die Grenze an anderen Tagen nicht gilt. Ausgeschaltete Regeln und Geräte sind als solche gekennzeichnet. Die Seite zeigt auch die übrigen Zeiten der Adresse und sagt, wenn sie danach gerade gesperrt ist (`notes`: das hängt von der Uhrzeit ab und wird nicht mitbestätigt).
 - **Die Zugriffsliste** nennt jedes Gerät mit Namen, auch die, die über eine Person hineinkommen oder herausfallen.
 - `POST /settings/route-guard/routes/:id/vpn-only` ist keine eigene Funktion (`covered`), dafür gibt es `routes.visible`. Noch nicht aufrufbar: die Vorschau der Berechtigten (`access/preview`, mit den Personen in F10) und neue Freigabe-Links (F12, der Link ist ein Geheimnis).
 

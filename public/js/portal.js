@@ -537,11 +537,11 @@
   }
   function lockDevice(d) {
     // Sensitive: locking an own device asks first.
-    portalConfirm({ title: T('portal.devices.lock_title', { name: d.name }), message: T('portal.devices.lock_text'), okLabel: T('portal.devices.lock_ok'), danger: true })
+    portalConfirm({ title: T('portal.devices.lock_title', { name: d.name }), message: T('portal.devices.lock_text') + (d.this_device ? ' ' + T('portal.devices.lock_own') : '') + ' ' + T('portal.devices.lock_browser'), okLabel: T('portal.devices.lock_ok'), danger: true })
       .then(function (ok) {
         if (!ok) return;
         send('DELETE', '/api/v1/portal/me/devices/' + Number(d.id)).then(function (res) {
-          if (res.body && res.body.ok) { toast(T('portal.devices.locked', { name: d.name })); loadDevices(); return; }
+          if (res.body && res.body.ok) { toast(res.body.vpn_pending ? T('portal.devices.vpn_pending') : T('portal.devices.locked', { name: d.name }), res.body.vpn_pending ? 'error' : undefined); loadDevices(); return; }
           toast(T('portal.devices.lock_failed'), 'error');
         }).catch(function () { toast(T('portal.devices.lock_failed'), 'error'); });
       });

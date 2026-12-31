@@ -262,14 +262,14 @@ module.exports = (ctx) => {
         // ── A device off: whose it is, what lies behind it ──
         const off = await use('gc_change', { steps: [{ function: 'peers.switch', params: { id: ids.printer, on: false } }], reason: 'Er antwortet seit Tagen nicht mehr.', request_key: 'e2e-drucker-aus' });
         await page.goto(`${B}/claude-code/${off.request}`);
-        step('claude: switching a device off says what happens', await has('Gerät ausschalten') && await has('kommt nicht mehr ins VPN'));
+        step('claude: switching a device off says what happens', await has('Gerät ausschalten') && await has('kommt danach weder in die App noch ins VPN'));
         await pics('20-geraet-aus');
         step('claude: … and that it belongs to nobody', await has('Keiner Person zugeordnet') && await has('Prüfe, ob es dein eigenes ist'));
         await page.click('.clc-askbuttons button:has-text("Ablehnen")');
         await has('Abgelehnt');
         const gone = await use('gc_change', { steps: [{ function: 'peers.switch', params: { id: ids.lost, on: true } }], request_key: 'e2e-verloren-an' });
         await page.goto(`${B}/claude-code/${gone.request}`);
-        step('claude: switching one on says since when, why and by whom it was off', await has('Von Kim Beispiel ausgeschaltet') && await has('Aus seit') && await has('Jemand hat es ausgeschaltet'));
+        step('claude: switching one on says since when, why and by whom it was off', await has('Von Kim Beispiel ausgeschaltet') && await has('Aus seit') && await has('Jemand hat es ausgeschaltet') && await has('seine App funktioniert wieder, ohne neue Einrichtung'));
         await pics('21-geraet-ein');
         await page.click('.clc-askbuttons button:has-text("Ablehnen")');
         await has('Abgelehnt');

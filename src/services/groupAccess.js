@@ -26,13 +26,12 @@
  *     (historic behaviour of rdpAcl / routes.getForUser).
  *   • Caddy peer ACL (acl_enabled): allowed source IPs = the listed devices ∪
  *     — only with acl_people = 1 — the devices (peers owned, peers bound to
- *     their tokens) of the persons and of the effective group members. When
- *     something counts as listed but no IP results, the route fails closed
- *     (aclRanges → configured, no ranges).
+ *     their tokens) of the persons and of the effective group members. A list
+ *     that is on and holds nobody lets nobody in, whatever way it became
+ *     empty (aclRanges → configured, no ranges; services/emptyLists.js says it).
  *   • acl_people = 0 ("Geräte der Personen und Gruppen durchlassen" off):
  *     only the listed devices pass, exactly the behaviour before person
- *     groups — persons and groups do not count as listed, so an ACL route
- *     without devices has no peer matcher at all (historic). Migration 111
+ *     groups — persons and groups do not count as listed. Migration 111
  *     sets 0 for existing routes with the ACL on and at least one person
  *     (legacyAclPeople), so the update does not widen their access; every
  *     other route, and every new one, has 1. acl_people only touches the
@@ -278,19 +277,31 @@ function ipOf(allowedIps) {
 }
 
 /**
- * Source ranges of an acl_enabled route. configured = something is listed
- * (devices; with acl_people also persons or groups); a configured route with
- * no ranges must fail closed (caddyConfig), an unconfigured one keeps the
- * historic behaviour (no peer matcher).
+ * A web address that really leads to GateControl itself, under the name and port people open it with (GC_BASE_URL): whoever
+ * empties its list would shut themselves out. It has its own sign-in. The name alone is not enough: with another target it is
+ * a web address like any other.
+ */
+function isManagement(route) {
+  if (!route || !route.domain) return false;
+  const config = require('../../config/default');
+  let base;
+  try { base = new URL(config.app.baseUrl); } catch { return false; }
+  const name = (h) => String(h).toLowerCase().replace(/\.$/, '');
+  if (name(base.hostname) !== name(route.domain)) return false;
+  const r = route.target_ip === undefined || route.https_enabled === undefined ? getDb().prepare('SELECT * FROM routes WHERE id = ?').get(toId(route.id) || 0) : route;
+  if (!r || r.route_type === 'l4' || (r.target_kind || 'peer') !== 'peer' || r.peer_id || parseIdList(r.backends).length) return false;
+  if ((Number(base.port) || (base.protocol === 'http:' ? 80 : 443)) !== (r.https_enabled ? 443 : 80)) return false;
+  const own = ['127.0.0.1', '::1', 'localhost', config.wireguard.gatewayIp, config.wireguard.host];
+  return own.includes(String(r.target_ip || '').toLowerCase()) && Number(r.target_port) === Number(config.app.port);
+}
+
+/**
+ * Source ranges of an acl_enabled route. configured and no ranges: nobody gets in (caddyConfig). Not configured: the list
+ * does not count, only for the address of GateControl itself while its list is empty.
  */
 function aclRanges(route) {
-  const db = getDb();
-  const explicit = route && route.id != null
-    ? db.prepare('SELECT COUNT(*) AS c FROM route_peer_acl WHERE route_id = ?').get(route.id).c : 0;
-  const configured = explicit > 0 || (aclPeopleOn(route)
-    && isRestricted(parseIdList(route && route.user_ids), routeGroupIds(route && route.id)));
   const ranges = [...new Set(aclPeers(route).map((p) => ipOf(p.allowedIps)).filter(Boolean).map((ip) => `${ip}/32`))];
-  return { configured, ranges };
+  return { configured: ranges.length > 0 || !isManagement(route), ranges };
 }
 
 // ─── validation (admin API) ───────────────────────────────────────────────
@@ -488,7 +499,7 @@ let sync = null;
 function startCaddySync({ reload, intervalMs } = {}) {
   if (sync) return sync.reloader;
   const reloader = createReloader({
-    reload: reload || (() => require('./caddySync').requestCaddySync()),
+    reload: reload || (async () => { try { return await require('./caddySync').requestCaddySync(); } finally { require('./emptyLists').report(); } }),
     intervalMs,
   });
   const groups = require('./groups');
@@ -513,7 +524,7 @@ module.exports = {
   NOBODY, RELOAD_INTERVAL_MS, DEVICE_EVENTS,
   parseIdList, isRestricted, allows, userGroupSet,
   routeGroupMap, routeGroupIds, setRouteGroups, canSeeRoute,
-  effectiveUsers, devicesOfUsers, aclPeopleOn, legacyAclPeople, aclPeers, aclRanges,
+  effectiveUsers, devicesOfUsers, aclPeopleOn, legacyAclPeople, aclPeers, aclRanges, isManagement,
   validateGroupIds, validateUserIds,
   preview,
   aclDependsOnPeople, createReloader, startCaddySync, stopCaddySync,

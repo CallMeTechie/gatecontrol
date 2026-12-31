@@ -1,5 +1,26 @@
 # Changelog
 
+## [1.385.0] — 2026-12-31
+
+### Features
+- Gerät und App-Zugang gelten immer zusammen (#750)
+
+---
+
+## [1.384.1] — 2026-12-31
+
+### Fixes
+- Text bearbeiten markiert die Zeile, in der man schreibt (#754)
+
+---
+
+## [1.384.0] — 2026-12-31
+
+### Features
+- Dateien in SSH-Sitzungen: Bilder ansehen, ZIP herunterladen, suchen, Rechte ändern, Pfad ins Terminal einfügen (#752)
+
+---
+
 ## [1.383.1] — 2026-12-31
 
 ### Fixes
