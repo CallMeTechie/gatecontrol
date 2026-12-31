@@ -284,25 +284,14 @@ router.post('/relocate', async (req, res) => {
     if (validatePort(it.target_lan_port)) return res.status(400).json({ ok: false, code: 'target_lan_port_invalid', error: req.t('error.routes.relocate_lan_port_invalid') });
   }
 
-  const upd = db.prepare(`UPDATE routes
-      SET target_peer_id = ?, target_pool_id = NULL, original_peer_id = NULL,
-          target_lan_host = ?, target_lan_port = ?, updated_at = datetime('now')
-      WHERE id = ? AND target_kind = 'gateway'`);
-  let moved = 0;
-  const tx = db.transaction(() => {
-    for (const it of items) {
-      const r = upd.run(targetPeerId, it.target_lan_host.trim(), parseInt(it.target_lan_port, 10), parseInt(it.id, 10));
-      moved += r.changes;
-    }
-  });
-  tx();
-
   try {
-    await require('../../services/caddyConfig').syncToCaddy();
+    const moved = await routes.relocate(targetPeerId, items.map((it) => ({ id: parseInt(it.id, 10), host: it.target_lan_host.trim(), port: parseInt(it.target_lan_port, 10) })));
+    res.json({ ok: true, moved });
   } catch (err) {
-    logger.error({ error: err.message }, 'caddy resync after relocate failed');
+    logger.error({ error: err.message }, 'Failed to relocate routes');
+    const { status, error, code } = resolveError(req, err, 'error.routes.update');
+    res.status(status).json({ ok: false, error, ...(code ? { code } : {}) });
   }
-  res.json({ ok: true, moved });
 });
 
 /**
