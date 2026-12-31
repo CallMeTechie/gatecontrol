@@ -860,7 +860,8 @@ var DT = function (k, p) { return D.t(k, p); };
   async function ownerAsk(ids, user) {
     var r = null;
     try { r = await api.post('/api/v1/peers/owner-impact', { peer_ids: ids, user_id: user }); } catch (err) { r = null; }
-    return window.GCDeviceOwner.ask(r && r.ok ? r : null, '');
+    var u = allUsers[user];
+    return window.GCDeviceOwner.ask(r && r.ok ? r : null, u ? u.display_name || u.username : '');
   }
   function pendingHint(r) { if (r && r.vpn_pending) D.alert({ message: L('pl.vpn_pending'), danger: true }); }
   /** „You are connected by this very device“ */

@@ -186,6 +186,50 @@ describe('an access of an app goes to somebody else', () => {
     }
   });
 
+  it('the same person sent along is no change, also when others use the device', async () => {
+    const a = await phone(kim);
+    const [t, id] = [token(a, alex), route({}, [a])];
+    token(a, kim);
+    assert.equal((await as('post', `/tokens/${t}/owner-impact`, { user_id: alex }).expect(200)).body.device, null);
+    await as('patch', `/tokens/${t}`, { name: 'Neu', user_id: alex }).expect(200);
+    assert.deepEqual([ownerOf(a), who(id)], [kim, [ip(a)]]);
+  });
+
+  it('asked before: whose access stays on it, and whether there is something for the new person only; ended when wanted', async () => {
+    const look = async (id, user) => { const r = (await as('post', '/peers/owner-impact', { peer_ids: [id], user_id: user }).expect(200)).body; return [r.accesses.map((x) => x.user), r.own]; };
+    for (const way of ['form', 'several']) {
+      for (const end of [false, true]) {
+        db.prepare('DELETE FROM routes').run();
+        const a = await phone(kim);
+        const [t, mine] = [token(a, kim), token(a, alex)];
+        const name = db.prepare('SELECT username FROM users WHERE id = ?').get(kim).username;
+        assert.deepEqual(await look(a, alex), [[name], false]);
+        route({ acl_people: 0, user_ids: JSON.stringify([alex]) });
+        assert.deepEqual(await look(a, alex), [[name], false], 'devices of people are not let in there');
+        route({ user_ids: JSON.stringify([alex]) });
+        assert.deepEqual([await look(a, alex), await look(a, kim), await look(a, null)], [[[name], true], [[], false], [[], false]]);
+        const more = end ? { end_accesses: true } : {};
+        if (way === 'form') await as('put', `/peers/${a}`, { user_id: alex, ...more }).expect(200);
+        else await as('post', '/peers/batch-owner', { peer_ids: [a], user_id: alex, ...more }).expect(200);
+        assert.deepEqual([ownerOf(a), !!tokens().getById(t), !!tokens().getById(mine)], [alex, !end, true], `${way} ${end}`);
+      }
+    }
+    // the last access on it: the device is locked, as whenever an access ends
+    const b = await phone(kim);
+    token(b, kim);
+    await as('put', `/peers/${b}`, { user_id: alex, end_accesses: true }).expect(200);
+    assert.deepEqual(db.prepare('SELECT enabled, new_keys FROM peers WHERE id = ?').get(b), { enabled: 0, new_keys: 1 });
+  });
+
+  it('a code says what the device no longer reaches when it is redeemed', async () => {
+    const codes = require('../src/services/clientEnrollment');
+    const a = await phone(null);
+    const id = route({}, [a]);
+    assert.deepEqual(codes.createCode({ peerId: a, userId: alex }).drops, [], 'it never was with anybody');
+    db.prepare('UPDATE peers SET last_user_id = 0 WHERE id = ?').run(a);
+    assert.deepEqual([codes.createCode({ peerId: a, userId: alex }).drops, codes.createTokenCode({ name: 'x', scopes: ['client'], peerId: a, userId: alex }).drops, codes.createCode({ peerId: a }).drops], [[get(id).domain], [get(id).domain], []]);
+  });
+
   it('the change of the access fails: the device stays as well', async () => {
     const a = await phone(kim);
     const [t, id] = [token(a, kim), route({}, [a])];

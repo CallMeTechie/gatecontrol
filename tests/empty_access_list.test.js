@@ -194,6 +194,13 @@ describe('nobody in the list: nobody gets in', () => {
           }
         } finally { await new Promise((ok) => { server.close(ok); }); }
       }
+      // whichever of the two it is: both are this server
+      Object.assign(config.app, { host: 'localhost', port: 3000 });
+      for (const [target, is] of [['127.0.0.1', true], ['::1', true], ['localhost', true], [config.wireguard.gatewayIp, false]]) {
+        const id = route({ domain: 'verwaltung.example.com', target_ip: target, target_port: 3000 });
+        assert.equal(access.isManagement(get(id)), is, target);
+        db.prepare('DELETE FROM routes').run();
+      }
     } finally { Object.assign(config.app, was); }
   });
 

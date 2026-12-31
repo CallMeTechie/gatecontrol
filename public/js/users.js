@@ -1935,7 +1935,7 @@
     $('us-wz-code-value').textContent = res.code || '';
     $('us-wz-code-value').classList.remove('is-expired');
     summaryRows($('us-wz-summary'), info);
-    $('us-wz-help').textContent = (wz.kind === 'device' ? T('us.wz.help_device') : T('us.wz.help_api')) + (res.device_off ? ' ' + T('us.wz.device_off') : '');
+    $('us-wz-help').textContent = (wz.kind === 'device' ? T('us.wz.help_device') : T('us.wz.help_api')) + (res.device_off ? ' ' + T('us.wz.device_off') : '') + (res.drops ? ' ' + D.t('devown.code_drops', { list: res.drops.join(', ') }) : '');
     const curl = $('us-wz-curl');
     const showCurl = wz.kind === 'token';
     curl.hidden = !showCurl;

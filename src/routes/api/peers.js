@@ -131,11 +131,18 @@ router.post('/batch', async (req, res) => {
   }
 });
 
-// Only looked up { peer_ids, user_id }: what the devices would no longer reach with that person → { losing: [{ id, name, addresses }] }
+/** `end_accesses` with a new person: the accesses of apps other people have on the devices end; locked as ever, so they are set up anew. */
+async function endOthers(req, ids, owner) {
+  if (req.body.end_accesses !== true || owner == null) return 0;
+  const list = require('../../services/deviceGrants').look(ids, owner).accesses;
+  return () => list.reduce((p, t) => p.then(() => require('../../services/deviceAccess').revoke(t.id, req.ip, { by: personId(req) })), Promise.resolve());
+}
+
+// Only looked up { peer_ids, user_id }: what changes when the devices go to that person → { losing: [{ id, name, addresses }], accesses: [{ id, peer, user }], own } (deviceGrants.look)
 router.post('/owner-impact', (req, res) => {
   const { peer_ids: ids, user_id: user } = req.body || {};
   if (!Array.isArray(ids) || !ids.length || ids.length > 500 || !ids.every((n) => Number.isInteger(n) && n > 0)) return res.status(400).json({ ok: false, error: req.t('error.peers.bulk_invalid_ids') });
-  return res.json({ ok: true, losing: require('../../services/deviceGrants').losing(ids, user == null ? null : Number(user)) });
+  return res.json({ ok: true, ...require('../../services/deviceGrants').look(ids, user == null ? null : Number(user)) });
 });
 
 // Bulk owner assignment. Registered BEFORE '/:id' so the literal path isn't
@@ -154,8 +161,10 @@ router.post('/batch-owner', async (req, res) => {
     const grants = require('../../services/deviceGrants');
     const owner = user_id == null ? null : Number(user_id);
     const ids = getDb().prepare(`SELECT id FROM peers WHERE id IN (${peer_ids.map(() => '?').join(',')})`).all(...peer_ids).map((p) => p.id);
+    const end = await endOthers(req, ids, owner);
     const lost = grants.assign(ids, owner, { keepUnknown: req.body.keep_unknown === true });
     const settled = await grants.settle(lost, { by: personId(req) });
+    if (end) await end();
     res.json({ ok: true, affected: ids.length, grants_removed: lost, web_pending: !settled });
   } catch (err) {
     res.status(500).json({ ok: false, error: req.t('common.error') });
@@ -405,7 +414,9 @@ router.put('/:id', async (req, res) => {
       updateData.userId = user_id;
     }
 
+    const end = user_id === undefined ? 0 : await endOthers(req, [Number(req.params.id)], user_id == null || user_id === '' ? null : Number(user_id));
     let peer = await peers.update(req.params.id, updateData, { by: personId(req), keepUnknown: req.body.keep_unknown === true });
+    if (end) await end();
     if (update_channel !== undefined && peer) {
       const result = clientUpdates.setPeerChannel(peer.id, update_channel);
       if (result.changed) {
