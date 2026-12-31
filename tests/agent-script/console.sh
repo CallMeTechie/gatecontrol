@@ -14,7 +14,11 @@ if [ -z "${GC_TEST_NO_WG:-}" ]; then
   GC_TEST_HUB_KEY=$(wg pubkey <<<"$hub") GC_TEST_CLIENT_KEY=$client GC_TEST_HUB_PORT=$((40000 + RANDOM % 9000))
   export GC_TEST_HUB_KEY GC_TEST_CLIENT_KEY GC_TEST_HUB_PORT
   $sudo ip link add gc-hub type wireguard
-  $sudo wg set gc-hub listen-port "$GC_TEST_HUB_PORT" private-key /dev/stdin peer "$(wg pubkey <<<"$client")" allowed-ips 10.8.0.0/24 <<<"$hub"
+  # (Ubuntu's AppArmor profile lets wg read key files in /etc/wireguard only, not even its standard input)
+  $sudo mkdir -p /etc/wireguard
+  $sudo sh -c 'umask 077; cat >/etc/wireguard/gc-hub.key' <<<"$hub"
+  $sudo wg set gc-hub listen-port "$GC_TEST_HUB_PORT" private-key /etc/wireguard/gc-hub.key peer "$(wg pubkey <<<"$client")" allowed-ips 10.8.0.0/24
+  $sudo rm -f /etc/wireguard/gc-hub.key
   $sudo ip addr add 10.8.0.1/24 dev gc-hub
   $sudo ip link set gc-hub up
 else

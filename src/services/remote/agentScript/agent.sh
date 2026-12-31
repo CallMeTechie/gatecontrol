@@ -17,7 +17,7 @@
 #   4. redeems the code and shares SSH for one account (default: gcwartung, no password, no sudo)
 # It never shares root, never changes the default route or DNS, and stops at the first error.
 #
-# Options: --user ACCOUNT   an existing account instead of gcwartung
+# Options: --user ACCOUNT   an existing account instead of gcwartung (without a code: instead of the one that called sudo)
 #          --name NAME      name of the device (default: the host name)
 #          --no-tmux  --no-ssh  --desktop  --open (permitted people connect without a code)
 #          --code-stdin     read the code from standard input
@@ -185,7 +185,8 @@ check_system() {
       "This computer is already connected to another GateControl ($known). Sign it off first: gatecontrol-agent unenroll"
   fi
   if [ -n "$ssh" ]; then
-    if [ -n "$user" ]; then
+    # (the console makes gcwartung itself, and takes the account that called sudo when none is named)
+    if [ -n "$user" ] && [ "$console$user" != yesgcwartung ]; then
       id -u "$user" >/dev/null 2>&1 || die "Das Konto $user gibt es hier nicht." "The account $user does not exist here."
     fi
     if id -u "${user:-gcwartung}" >/dev/null 2>&1; then
