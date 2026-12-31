@@ -30,4 +30,17 @@ async function names(sftp) {
   return out;
 }
 
-module.exports = { names };
+/**
+ * Which account the SFTP server runs as → its uid | null (no Linux, no /proc). The owner of the home does not tell: a
+ * home can belong to somebody else, and who signs in as root is root.
+ */
+async function whoami(sftp) {
+  let h;
+  try { h = await sftp.openFile('/proc/self/status', 'read'); } catch (e) { if (sftp.closed) throw e; return null; }
+  try {
+    const m = /^Uid:\t\d+\t(\d{1,10})\t/m.exec(((await sftp.read(h, 0, 16 * 1024)) || Buffer.alloc(0)).toString('latin1'));
+    return m ? Number(m[1]) : null;
+  } catch (e) { if (sftp.closed) throw e; return null; } finally { await sftp.closeHandle(h).catch(() => {}); }
+}
+
+module.exports = { names, whoami };

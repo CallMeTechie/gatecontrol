@@ -1,13 +1,13 @@
 {
   "name": "gatecontrol",
-  "version": "1.374.0",
+  "version": "1.377.0",
   "description": "Unified WireGuard VPN + Caddy Reverse Proxy Management",
   "main": "src/server.js",
   "scripts": {
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
-    "test": "node --require ./tests/helpers/test-env.js --test --test-force-exit tests/*.test.js",
-    "test:file": "node --require ./tests/helpers/test-env.js --test --test-force-exit",
+    "test": "node --require ./tests/helpers/test-env.js --test --test-timeout=600000 tests/*.test.js",
+    "test:file": "node --require ./tests/helpers/test-env.js --test --test-timeout=600000",
     "test:config-hash-stub": "node scripts/install-config-hash-stub.js"
   },
   "dependencies": {

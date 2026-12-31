@@ -64,4 +64,4 @@ function danger(list, p, also) {
 /** Both are reached through the same mount (rename works only within one); null: unknown. */
 const same = (list, a, b) => (list ? holder(list, a) === holder(list, b) : null);
 
-module.exports = { read, below, danger, same, FILE };
+module.exports = { read, below, names, danger, same, FILE };

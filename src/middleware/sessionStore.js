@@ -26,6 +26,7 @@ class SQLiteStore extends session.Store {
     super();
     // Bulk cleanup every 5 minutes for stale sessions
     this._cleanupInterval = setInterval(require('../utils/loopStall').task('sessions.cleanup', () => this._cleanup()), 300000);
+    this._cleanupInterval.unref(); // the server keeps the process, not this
   }
 
   _expiresAt(sessionData) {

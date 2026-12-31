@@ -53,6 +53,19 @@ aus `config/default.js` aufgelöste Datenpfad muss unter `os.tmpdir()` liegen,
 und keine Testdatei darf Dateien im Repo-Baum anlegen. Ein neuer `/data`-Pfad
 in `src/` fällt damit auf, ohne dass jemand diese Seite pflegt.
 
+## Jede Datei endet von selbst
+
+`npm test` läuft ohne `--test-force-exit`. Der Schalter beendete eine Testdatei,
+bevor ihre letzten Ergebnisse beim Runner waren: Je nach Lauf fehlten einige
+Dutzend Tests im Bericht, manchmal auch der Name des gescheiterten.
+
+Deshalb muss jede Datei schließen, was sie öffnet: Server, Timer,
+Kindprozesse, am besten in `after()`. Läuft sie 30 Sekunden nach ihrem letzten
+Test noch, scheitert sie, und `tests/helpers/must-end.js` nennt die Datei und
+was offen ist. Hängt ein Test, endet die Datei nach 10 Minuten
+(`--test-timeout`). Ein Timer im Dienst, der nur nebenher aufräumt, bekommt
+`unref()`.
+
 ## Unprivilegiert laufen lassen
 
 Die CI checkt als normaler Benutzer aus. Ein Test, der nach `/data` oder
@@ -63,7 +76,7 @@ Lauf sollte deshalb ebenfalls unprivilegiert sein — im Container:
 docker run --rm --user 1000:1000 -e HOME=/tmp \
   -v "$PWD":/app:ro -v "$PWD/node_modules":/app/node_modules:ro \
   -w /app node:24-alpine \
-  node --require ./tests/helpers/test-env.js --test --test-force-exit tests/zones_api.test.js
+  node --require ./tests/helpers/test-env.js --test --test-timeout=600000 tests/zones_api.test.js
 ```
 
 `/app` read-only ist absichtlich strenger als die CI: dort ist die
