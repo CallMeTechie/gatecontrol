@@ -55,7 +55,7 @@ describe('the page', () => {
       const s = require(`../src/i18n/${l}.json`);
       for (const a of areas.filter((x) => x.usable.length)) assert.ok(s[`mcp.area.${a.id}`] && s[`mcp.area.${a.id}.sub`]);
       const src = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'claude-code.js'), 'utf8');
-      for (const [, k] of src.matchAll(/T\('([a-z_0-9.]+)'/g)) assert.ok(s[`mcp.ui.${k}`], `${l} mcp.ui.${k}`);
+      for (const [k] of src.matchAll(/mcp\.ui\.[a-z_0-9.]+[a-z_0-9]/g)) if (!Object.keys(s).some((x) => x.startsWith(`${k}.`))) assert.ok(s[k], `${l} ${k}`);
     }
   });
 
