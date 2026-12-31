@@ -1691,6 +1691,7 @@
       blockAction.value = route.external_block_action || 'inherit';
       setVal('edit-route-block-body', route.external_block_body || '');
       setVal('edit-route-block-redirect', route.external_block_redirect_url || '');
+      if (byId('edit-route-block-unused')) byId('edit-route-block-unused').hidden = !route.external_block_redirect_unused;
       syncBlockVisibility('edit');
     }
 

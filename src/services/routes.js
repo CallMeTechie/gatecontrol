@@ -281,7 +281,7 @@ function toApiRows(list) {
   // UDP entries behind a gateway/pool: does the target forward UDP? (one query per gateway/pool)
   const udpJudge = require('./gatewayUdp').makeRowJudge();
   return list.map((row) => {
-    const r = stripFields(row, ['basic_auth_password_hash']);
+    const r = require('./unusedRedirects').shown(stripFields(row, ['basic_auth_password_hash']));
     const isPub = !!(r.domain && isPublicDomain(r.domain));
     return {
       ...r,

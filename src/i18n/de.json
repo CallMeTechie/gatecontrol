@@ -924,6 +924,7 @@
   "routes.block_not_found": "Echte 404",
   "routes.block_custom": "Eigene 404-Seite",
   "routes.block_redirect": "Umleitung",
+  "routes.block_redirect_unused": "Diese Weiterleitung wird nicht benutzt. Trage eine feste Adresse ein.",
   "routes.block_empty": "Leere Seite",
   "routes.block_body_ph": "<h1>Nicht gefunden</h1>",
   "routes.block_redirect_ph": "https://beispiel.de/seite",

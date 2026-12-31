@@ -924,6 +924,7 @@
   "routes.block_not_found": "Real 404",
   "routes.block_custom": "Custom 404 page",
   "routes.block_redirect": "Redirect",
+  "routes.block_redirect_unused": "This redirect is not used. Enter a fixed address.",
   "routes.block_empty": "Blank page",
   "routes.block_body_ph": "<h1>Not found</h1>",
   "routes.block_redirect_ph": "https://example.com/page",

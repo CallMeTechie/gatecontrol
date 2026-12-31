@@ -120,7 +120,7 @@ const l4RouteCountFn = () => getDb().prepare("SELECT COUNT(*) as count FROM rout
 
 /** A route as people know it, asked before it is deleted. */
 const nameOf = (id) => { const r = getDb().prepare('SELECT domain, l4_listen_port FROM routes WHERE id = ?').get(id); return r ? r.domain || `Port ${r.l4_listen_port}` : `#${id}`; };
-const stripRoute = (r) => stripFields(r, ['basic_auth_password_hash', 'tls']);
+const stripRoute = (r) => require('../../services/unusedRedirects').shown(stripFields(r, ['basic_auth_password_hash', 'tls']));
 
 // Persons (user_ids) and groups (group_ids) of a route — docs/groups.md
 // "Zugriff per Gruppe". Absent = keep; groups must exist and not be archived

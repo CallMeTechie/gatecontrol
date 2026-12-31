@@ -585,7 +585,7 @@
   <section class="pgx-card stx-card" aria-labelledby="st-c-block">
     {% call cardHead('st-c-block', t('st.block.title'), t('st.block.desc')) %}{% endcall %}
     {{ segRow('st-rb-action', 'rb-action', t('st.block.action'), [['not_found', t('st.block.not_found')], ['custom', t('st.block.custom')], ['redirect', t('st.block.redirect')], ['empty', t('st.block.empty')]]) }}
-    <div data-st-show="rb-action=redirect">{{ textRow('st-rb-url', 'rb-url', t('st.block.url'), t('st.block.url_hint'), type='url', placeholder=t('st.block.url_ph'), mono=true, maxlength=2048) }}</div>
+    <div data-st-show="rb-action=redirect"><p class="so-warn" id="st-rb-unused" role="alert" hidden>{{ t('routes.block_redirect_unused') }}</p>{{ textRow('st-rb-url', 'rb-url', t('st.block.url'), t('st.block.url_hint'), type='url', placeholder=t('st.block.url_ph'), mono=true, maxlength=2048) }}</div>
     <div class="st-row st-row-stack" data-st-row="rb-body" data-st-show="rb-action=custom">
       {{ rowText('st-rb-body', t('st.block.body'), t('st.block.body_hint'), '', true) }}
       <textarea class="st-textarea st-mono" id="st-rb-body" data-st-field="rb-body" rows="5" maxlength="16384" spellcheck="false" placeholder="{{ t('routes.block_body_ph') }}" aria-describedby="st-rb-body-hint st-rb-body-err"></textarea>
