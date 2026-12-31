@@ -550,7 +550,9 @@ router.get('/:id/qr', async (req, res) => {
     const conf = await peers.getClientConfig(req.params.id);
     const dataUrl = await qrcode.toDataUrl(conf);
 
-    res.json({ ok: true, qr: dataUrl, config: conf, name: peer.name });
+    // a DNS server on trial stays in a config put in by hand (services/netTrial.js)
+    const dnsTrialUntil = peer.dns ? null : require('../../services/netTrial').dnsUntil();
+    res.json({ ok: true, qr: dataUrl, config: conf, name: peer.name, ...(dnsTrialUntil ? { dnsTrialUntil } : {}) });
   } catch (err) {
     logger.error({ error: err.message }, 'Failed to generate QR code');
     res.status(500).json({ ok: false, error: req.t('error.peers.qr') });

@@ -76,7 +76,7 @@ const broken = (rules, v, vpn) => rules.find((r) => !holdsAll(r.profile, r.home,
 function protection(userId, { live = true } = {}) {
   const vpn = require('./vpnDns');
   const s = vpn.get();
-  const on = filterOn(s) && asksUs(require('../../config/default').wireguard.dns || []) && (!live || vpn.status().state === 'filtering');
+  const on = filterOn(s) && asksUs(require('./peerDns').of({}).split(',').map((x) => x.trim())) && (!live || vpn.status().state === 'filtering');
   const paused = vpn.pauses().some((x) => x.scope === 'all' || (x.scope === 'user' && x.id === userId));
   const mine = s.profiles.find((p) => p.id === vpn.profileOfUser(userId, s).profileId) || s.profiles[0];
   const rules = rulesAtHome(userId);
@@ -118,7 +118,7 @@ function notices(now = Date.now()) {
         const v = s.profiles.find((x) => x.id === d.profileId) || s.profiles[0];
         const pause = pauses.find((x) => x.scope === 'all' || (x.scope === 'user' && x.id === u.id) || (x.scope === 'peer' && x.id === p.id));
         const gap = broken(rules, v, s);
-        const own = String(p.dns || (require('../../config/default').wireguard.dns || []).join(',')).split(',').map((x) => x.trim()).filter(Boolean);
+        const own = require('./peerDns').of(p).split(',').map((x) => x.trim()).filter(Boolean);
         const why = !on ? 'off' : (d.state === 'excluded' || !asksUs(own) ? 'device' : (pause ? 'paused' : (gap ? 'rules' : null)));
         if (!why) continue;
         if (!found.has(why)) found.set(why, { home: (gap || rules[0]).profile.name, since: why === 'paused' ? pause.since : null, devices: [], said: [] });
@@ -175,4 +175,13 @@ function forNewDevice(userId) {
   return { why: g.why, home: g.home, profile: g.profile, href: href() };
 }
 
-module.exports = { protection, anyChild, notices, open, dismiss, forNewDevice, href, PAUSE_COUNTS_MS, DISMISSED_KEY };
+/** Of these devices, those the DNS protection of the VPN holds for now → { devices, children }; null when there is none. */
+function protectedAmong(ids) {
+  const vpn = require('./vpnDns');
+  const s = vpn.get();
+  if (!filterOn(s)) return null;
+  const here = vpn.resolve(s).filter((d) => ids.includes(d.peerId) && d.state === 'filtered');
+  return { devices: here.length, children: here.filter((d) => d.user && isChild(d.user.id)).length };
+}
+
+module.exports = { asksUs, protectedAmong, protection, anyChild, notices, open, dismiss, forNewDevice, href, PAUSE_COUNTS_MS, DISMISSED_KEY };

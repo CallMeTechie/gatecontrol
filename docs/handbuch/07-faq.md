@@ -507,6 +507,24 @@ Kopfzeile. Unter welcher Endung die Namen laufen, stellst du unter
 Server **1.271.0**. Mehr dazu:
 [2.11 Namen im VPN](02-server-einrichten.md#211-namen-im-vpn).
 
+### Ein Gerät benutzt „DNS-Server für Peers“ nicht
+
+Die Einstellung steht unter „Einstellungen“ → „VPN & Netzwerk“. Sie gilt für alle
+Geräte ohne eigene DNS-Server. Prüfe der Reihe nach:
+
+1. **Steht dort „Gilt noch nicht für … Geräte“?** Dann drücke „Jetzt übernehmen“.
+   Früher hat GateControl jedem Gerät beim Anlegen die Vorgabe des Servers fest
+   eingetragen. Die Einstellung galt deshalb für diese Geräte nie.
+2. **Hat das Gerät eigene DNS-Server?** Öffne unter „Peers / Clients“ das Gerät und
+   leere das Feld „DNS-Server (Override)“, wenn es sich nach der Einstellung richten soll.
+3. **Benutzt es die GateControl-App?** Sie übernimmt eine Änderung von selbst. Ein Gerät
+   ohne App braucht eine neue WireGuard-Datei oder einen neuen QR-Code.
+
+Gateways behalten immer die Vorgabe des Servers.
+
+> **Mit Kindergeräten:** Trägst du andere DNS-Server als GateControl ein, gelten die Zeiten
+> und Sperren aus dem DNS-Schutz im VPN nicht mehr. GateControl warnt dich vorher.
+
 ### Ein Gerätename im VPN wird nicht gefunden
 
 1. Öffne „Einstellungen“ → „VPN & Netzwerk“ → „Zustand der Namen“. Steht bei
