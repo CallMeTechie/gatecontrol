@@ -182,9 +182,9 @@ module.exports = {
       const next = this.next(p, now, ctx);
       const kind = TYPE[next.by];
       if (next.by !== 'app' && !require('../../../assistant/plans/actions/publish').address(next.email)) throw no('email', next.email ? 'invalid' : 'missing');
+      if (next.by !== 'password' && next.second !== 'none') throw no('second', 'only_with_password');
       if (next.by === 'password' && !(now.sign && now.sign.has.password)) throw no('by', 'not_set_up');
       if ((next.by === 'app' || next.second === 'app') && !(now.sign && now.sign.has.app)) throw no(next.by === 'app' ? 'by' : 'second', 'not_set_up');
-      if (next.by !== 'password' && next.second !== 'none') throw no('second', 'only_with_password');
       if ((next.by === 'mail' || next.second === 'mail') && !require('../../../email').isSmtpConfigured()) throw no('by', 'no_mail_server');
       if (was && same(next, { by: was.by, email: was.by === 'app' ? '' : was.email, second: was.second, minutes: was.minutes, apps: was.apps })) throw new McpError('no_change');
       const mine = (getDb().prepare('SELECT email FROM users WHERE id = ?').get(ctx.access.owner_user_id) || {}).email || '';
