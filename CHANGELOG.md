@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.385.0] — 2026-12-31
+
+### Features
+- Gerät und App-Zugang gelten immer zusammen (#750)
+
+---
+
 ## [1.384.1] — 2026-12-31
 
 ### Fixes
