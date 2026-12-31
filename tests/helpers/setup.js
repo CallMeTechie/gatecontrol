@@ -13,8 +13,7 @@ const testEnv = require('./test-env');
 
 // Set test env before any imports
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gc-test-'));
-// Remove THIS process's temp dir on any exit — normal, process.exit(), or
-// `--test-force-exit`. Registered immediately after creation so even a throw in
+// Remove THIS process's temp dir on any exit, normal or process.exit(). Registered immediately after creation so even a throw in
 // the requires below can't leak the dir. This (plus the afterEach teardown())
 // is what keeps /tmp from filling across many runs.
 process.on('exit', () => { try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch { /* ignore */ } });

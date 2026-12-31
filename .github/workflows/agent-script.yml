@@ -113,3 +113,39 @@ jobs:
           BASE: ${{ matrix.base }}
           PACKAGES: ${{ matrix.packages }}
         run: tests/agent-script/ssh.sh "$BASE" $PACKAGES
+
+  console:
+    name: Without a code - ${{ matrix.base }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { base: 'debian:12', packages: 'wget sudo' }
+          - { base: 'debian:13', packages: 'curl sudo' }
+          - { base: 'ubuntu:24.04', packages: 'wget sudo' }
+          - { base: 'ubuntu:22.04', packages: 'curl sudo' }
+          - { base: 'fedora:43', packages: 'curl sudo' }
+          - { base: 'archlinux:latest', packages: 'curl sudo' }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          registry-url: https://npm.pkg.github.com/
+          scope: '@callmetechie'
+
+      - run: npm ci --ignore-scripts
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GH_PACKAGES_TOKEN }}
+
+      - name: WireGuard for the hub
+        run: sudo modprobe wireguard && sudo apt-get update -q && sudo apt-get install -y -q wireguard-tools
+
+      - name: Confirmed in GateControl, a typed code, an older agent
+        env:
+          BASE: ${{ matrix.base }}
+          PACKAGES: ${{ matrix.packages }}
+        run: tests/agent-script/console.sh "$BASE" $PACKAGES

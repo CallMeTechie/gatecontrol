@@ -23,7 +23,9 @@ const release = new Map(fs.readdirSync(releaseDir).map((f) => [f, fs.readFileSyn
 const NAME = 'Kims Büro';
 const facts = new Set();
 const ORIGIN = agentScript.origin();
-const HUB_KEY = crypto.randomBytes(32).toString('base64');
+// console.sh brings a WireGuard hub of its own: its public key, the private key of the computer, its port
+const { GC_TEST_HUB_KEY, GC_TEST_CLIENT_KEY, GC_TEST_HUB_PORT } = process.env;
+const HUB_KEY = GC_TEST_HUB_KEY || crypto.randomBytes(32).toString('base64');
 const SSH_KEY = (() => {
   const s = (b) => Buffer.concat([Buffer.from([0, 0, 0, b.length]), b]);
   return 'ssh-ed25519 ' + Buffer.concat([s(Buffer.from('ssh-ed25519')), s(crypto.randomBytes(32))]).toString('base64');
@@ -71,10 +73,22 @@ app.post('/api/v1/client/enroll', (req, res) => {
   const token = 'gc_' + crypto.randomBytes(48).toString('hex');
   const ip = `10.8.0.${40 + n}`;
   tokens.set(token, { id: 100000 + n, ip, ssh: null, shareMode: 'code', shareFails: SHARE_FAILS.get(code) || 0 });
-  const wg = `[Interface]\nPrivateKey = ${crypto.randomBytes(32).toString('base64')}\nAddress = ${ip}/32\nDNS = 10.8.0.1\n\n[Peer]\nPublicKey = ${HUB_KEY}\n`
-    + 'Endpoint = 192.0.2.1:51820\nAllowedIPs = 0.0.0.0/0\nPersistentKeepalive = 25\n';
+  const wg = `[Interface]\nPrivateKey = ${GC_TEST_CLIENT_KEY || crypto.randomBytes(32).toString('base64')}\nAddress = ${ip}/32\nDNS = 10.8.0.1\n\n[Peer]\nPublicKey = ${HUB_KEY}\n`
+    + `Endpoint = ${GC_TEST_HUB_PORT ? `gate.example.test:${GC_TEST_HUB_PORT}` : '192.0.2.1:51820'}\nAllowedIPs = 0.0.0.0/0\nPersistentKeepalive = 25\n`;
   return res.json({ ok: true, kind: 'device', token, peerId: n, peerName: 'appserver', config: wg, hash: crypto.createHash('sha256').update(wg).digest('hex'),
     scopes: ['client'], vpn: { subnet: '10.8.0.0/24', gateway: '10.8.0.1' } });
+});
+
+// „Rechner verbinden“ (docs/feature-linux-pairing.md): confirmed at the third question, except for a computer called „wartet“
+let pair = null;
+app.post('/api/v1/client/linux-pair/start', (req, res) => {
+  pair = { order: req.body, asked: 0 };
+  facts.add(`pairing ${/^[a-z]+$/.test(req.body.account) ? req.body.account : '?'} ${req.body.tmux ? 'tmux' : 'no-tmux'}`);
+  res.status(201).json({ ok: true, pairingId: 'id', pollSecret: 'secret', code: 'K7QM-4RXD', interval: 2, link: `${ORIGIN}/login?returnTo=%2Frechner-verbinden` });
+});
+app.post('/api/v1/client/linux-pair/poll', (req, res) => {
+  if (!pair || ++pair.asked < 3 || pair.order.name === 'wartet') return res.json({ ok: true, status: 'pending', interval: 2 });
+  return res.json({ ok: true, status: 'approved', code: '2222-2222-2222-2222', order: pair.order, open: true });
 });
 
 const P = '/api/v1/client/plugins/gatecontrol-remote/api/host';
