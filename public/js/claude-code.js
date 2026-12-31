@@ -78,7 +78,7 @@
   const iconOf = (fn) => el('span', { class: 'clc-ic small', 'aria-hidden': 'true' }, [icon(...(fn.startsWith('routes.') ? IC.web : IC.device))]);
 
   function stepCard(s, many) {
-    const rows = s.texts.lines.map((l) => el('div', {}, [el('dt', { text: T(l.key) }), el('dd', { class: l.kind === 'warn' ? 'clc-red' : null, text: l.params.word ? L[l.params.word] || '' : l.params.value })]));
+    const rows = s.texts.lines.map((l) => el('div', {}, [el('dt', { text: T(l.key) }), el('dd', { class: l.kind === 'warn' ? 'clc-red' : null, text: l.params.word ? T(l.params.word, l.params) : l.params.value })]));
     return [
       el('div', { class: 'clc-what' }, [iconOf(s.function), el('h3', { text: phrase(s.texts.title) })]),
       el('section', { class: 'clc-card' }, [el('dl', { class: 'clc-facts' }, rows), many && s.state !== 'waiting' ? el('p', { class: 'clc-muted', text: T(`mcp.ui.did_step.${s.state}`) }) : null]),
@@ -123,8 +123,8 @@
       const good = r.state === 'done';
       const text = r.state === 'rejected' && r.byPerson ? T('mcp.ui.end.left') : T(`mcp.ui.end.${r.state}`);
       const more = r.decision && r.decision.by && ['rejected', 'done'].includes(r.state) ? T(good ? 'mcp.ui.confirmed_by' : 'mcp.ui.rejected_by', { name: r.decision.by, when: when(r.decision.at) }) : null;
-      const limit = r.steps.some((s) => s.code === 'license_limit') ? T('mcp.ui.license_limit') : null;
-      return [card(two(h(text, good ? 'green' : LIVE.includes(r.state) ? 'amber' : r.state === 'needs_attention' ? 'red' : 'grey'), [limit, more, r.undone ? T('mcp.ui.undone') : null].filter(Boolean).join(' · '))),
+      const why = r.steps.map((s) => L[`mcp.ui.reason_${s.code}`]).find(Boolean) || null;
+      return [card(two(h(text, good ? 'green' : LIVE.includes(r.state) ? 'amber' : r.state === 'needs_attention' ? 'red' : 'grey'), [why, more, r.undone ? T('mcp.ui.undone') : null].filter(Boolean).join(' · '))),
         LIVE.includes(r.state) ? null : el('div', { class: 'clc-askbuttons' }, [r.undo ? button(T('mcp.ui.undo'), 'back', (e) => press(e, () => undo(id))) : null, link(T('mcp.ui.to_log'), logOf(), 'btn')])];
     }
     function open() {
@@ -133,7 +133,8 @@
       const no = button(T(r.byPerson ? 'mcp.ui.cancel' : 'mcp.ui.reject'), null, (e) => press(e, () => call('POST', `/requests/${id}/reject`, {})), r.byPerson ? '' : 'clc-red');
       if (!r.can.approve) return [note(T(`mcp.ui.why.${r.whyNot}`, { computer: (r.access && r.access.computer) || '' })), el('div', { class: 'clc-askbuttons' }, [no]), el('p', { class: 'clc-muted center', text: left })];
       const yes = factor && factor.ready ? button(T(factor.method === 'passkey' ? 'mcp.ui.with_passkey' : 'mcp.ui.with_code'), 'lock', (e) => press(e, approve), 'btn-primary') : null;
-      return [yes ? null : factorNote(factor), el('div', { class: 'clc-askbuttons' }, [yes, no]), el('p', { class: 'clc-muted center', text: left })];
+      const login = yes && r.withLogin ? button(T('mcp.ui.with_login'), null, (e) => press(e, async () => { const x = await call('POST', `/requests/${id}/with-login`, {}); window.location.replace(`/claude-code/${x.request.id}`); })) : null;
+      return [r.braked ? note(T('mcp.ui.braked')) : null, yes ? null : factorNote(factor), el('div', { class: 'clc-askbuttons' }, [yes, login, no]), el('p', { class: 'clc-muted center', text: left })];
     }
 
     async function show() {
@@ -255,12 +256,39 @@
     a.enabled && a.problem && a.problem !== 'stopped' ? el('p', { class: 'clc-muted', text: T(`mcp.ui.problem.${a.problem}`) }) : null)];
     const areas = state.areas.filter((x) => x.usable.length);
     if (a.enabled) {
-      out.push(card(h(many ? T('mcp.ui.may_of', { account: a.account }) : T('mcp.ui.may')), ...areas.map((x) => two(el('b', { text: L[`mcp.area.${x.id}`] }), L[`mcp.area.${x.id}.sub`],
-        el('div', { class: 'clc-seg', role: 'group', 'aria-label': L[`mcp.area.${x.id}`] }, x.usable.map((m) => el('button', { type: 'button', 'aria-pressed': a.areas[x.id] === m ? 'true' : 'false', text: T(`mcp.ui.mode.${m}`), on: { click: () => { if (a.areas[x.id] !== m) change(a, { areas: { [x.id]: m } }); } } })))))));
+      out.push(card(h(many ? T('mcp.ui.may_of', { account: a.account }) : T('mcp.ui.may')), ...areas.flatMap((x) => [two(el('b', { text: L[`mcp.area.${x.id}`] }), L[`mcp.area.${x.id}.sub`],
+        el('div', { class: 'clc-seg', role: 'group', 'aria-label': L[`mcp.area.${x.id}`] }, x.usable.map((m) => el('button', { type: 'button', 'aria-pressed': a.areas[x.id] === m ? 'true' : 'false', text: T(`mcp.ui.mode.${m}`), on: { click: () => { if (a.areas[x.id] !== m) change(a, { areas: { [x.id]: m } }); } } })))),
+      x.id === 'vpn_own' && a.areas.vpn_own !== 'off' ? domainRow(a, own) : null])));
+      a.renewed.forEach((x) => out.push(note(T('mcp.ui.renewed', { area: L[`mcp.area.${x}`] }))));
+      if (a.braked) out.push(note(T('mcp.ui.braked')));
       out.push(note(T(areas.some((x) => x.id !== 'read' && a.areas[x.id] !== 'off') ? 'mcp.ui.asks_for' : 'mcp.ui.only_looks')));
     }
     if (!a.enabled) out[0].append(el('div', {}, [button(T('mcp.ui.remove'), null, () => remove(a), 'clc-red')]));
     return out;
+  }
+  /** The domain below which it makes addresses without asking. */
+  function domainRow(a, own) {
+    const text = !a.webDomain ? T('mcp.ui.domain_none') : T(a.areas.vpn_own === 'alone' ? 'mcp.ui.domain_is' : 'mcp.ui.domain_ask', { domain: a.webDomain });
+    return two(el('b', { text: T('mcp.ui.domain') }), text, own ? button(T(a.webDomain ? 'mcp.ui.domain_change' : 'mcp.ui.domain_set'), null, () => domainDialog(a)) : null);
+  }
+  function domainDialog(a) {
+    let go = () => {};
+    const d = D.dialog({ title: T('mcp.ui.domain'), onEnter: () => go() });
+    d.overlay.classList.add('clc-dialog');
+    const input = el('input', { type: 'text', id: 'clc-domain', class: 'form-input', maxLength: 253, autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', inputmode: 'url', placeholder: 'werkstatt.example.com', 'aria-describedby': 'clc-derr' });
+    input.value = a.webDomain || '';
+    const err = el('p', { class: 'clc-err', id: 'clc-derr', role: 'alert' });
+    d.body.append(el('label', { class: 'clc-muted', for: 'clc-domain', text: T('mcp.ui.domain_label') }), input, err, note(T('mcp.ui.domain_hint')));
+    const ok = button(T('mcp.ui.save'), null, () => go(), 'btn-primary');
+    d.foot.append(button(T('mcp.ui.cancel'), null, () => d.close(null), 'btn-ghost'), ok);
+    input.focus();
+    go = async () => {
+      const domain = input.value.trim().replace(/^\*\./, '');
+      err.textContent = '';
+      ok.disabled = true;
+      try { if (await confirmed('PUT', `/accesses/${a.id}`, `/accesses/${a.id}/confirm`, { webDomain: domain || null }, T('mcp.ui.domain_confirm', { account: a.account, computer, domain }))) { d.close(null); say(T('mcp.ui.saved')); load(); return; } } catch (e) { err.textContent = e.message; input.focus(); }
+      ok.disabled = false;
+    };
   }
   async function change(a, data) {
     try { if (await confirmed('PUT', `/accesses/${a.id}`, `/accesses/${a.id}/confirm`, data, T('mcp.ui.confirm_change', { account: a.account, computer }))) say(T('mcp.ui.saved')); } catch (e) { await failed(e); }

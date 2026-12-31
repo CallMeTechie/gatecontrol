@@ -14,6 +14,7 @@ const accesses = require('./accesses');
 const functions = require('./functions');
 const stage = require('./stage');
 const notices = require('./notices');
+const brake = require('./brake');
 const { McpError } = require('./errors');
 const reauth = require('../reauth');
 const actor = require('../../utils/actor');
@@ -96,17 +97,22 @@ async function propose(accessId, body, now = Date.now(), { undoOf = null, byPers
   const live = store.liveOf(accessId);
   const twin = live.find((r) => r.content === content && r.undo_of === undoOf && !r.by_person === !byPerson);
   if (twin) return twin;
-  const may = byPerson ? (steps.some((s) => s.fn.locked) ? 'refuse' : 'ask') : stage.stageOfAll(steps.map((s) => s.fn), accesses.areasOf(access));
+  let may = byPerson ? (steps.some((s) => s.fn.locked) ? 'refuse' : 'ask') : stage.stageOfAll(steps.map((s) => s.fn), accesses.areasOf(access));
   if (may === 'refuse') throw new McpError('refused');
   if (steps.some((s) => APART.includes(s.effect) && steps.some((x) => x.effect !== s.effect))) throw new McpError('apart');
   // the second step would meet a place the first has just changed: nobody was shown that
   if (new Set(steps.map((s) => s.target)).size !== steps.length) throw new McpError('same_target');
+  const braked = may === 'alone' && brake.over(access, steps.map((s) => s.fn), now);
+  if (braked) {
+    may = 'ask';
+    if (brake.pull(access, now)) notices.log('mcp_brake', 'Claude Code changed very much in a short time and asks until the person has confirmed something', { accessId, userId: access.owner_user_id }, { source: 'claude', severity: 'warning' });
+  }
   if (may === 'ask' && !byPerson) {
     if (live.filter((r) => r.state === 'open' && !r.by_person).length >= MAX_OPEN) throw new McpError('too_many', { max: MAX_OPEN });
     if (store.rejections(accessId, now - HOUR) >= REJECT_ALL || steps.some((s) => store.rejectedAt(accessId, s.function, s.target, now - HOUR) >= REJECT_SAME)) throw new McpError('paused');
   }
   const r = store.addRequest({ access, stage: may, state: may === 'alone' ? 'approved' : 'open', reason, requestKey: b.request_key, undoOf, byPerson, catalogVersion: functions.VERSION, expiresAt: now + VALID_MS }, steps, now);
-  if (may === 'alone') { store.move(r.id, 'approved', 'approved', { via: 'rule', decided_at: now }); schedule(r.id); } else if (!byPerson) tell(accessId); // she is looking at it already
+  if (may === 'alone') { brake.note(access, steps.map((s) => s.fn), now); store.move(r.id, 'approved', 'approved', { via: 'rule', decided_at: now }); schedule(r.id); } else if (!byPerson) tell(accessId); // she is looking at it already
   return store.request(r.id);
 }
 
@@ -176,6 +182,7 @@ async function approve(id, body, who) {
   const r = checkApprove(id, body.digest, who);
   const person = accesses.admin(who.userId);
   if (!store.move(id, 'open', 'approved', { decided_at: Date.now(), decided_by: person.id, decided_name: person.name, method, via: 'portal' })) throw closed(row(id));
+  if (!r.by_person) brake.release(r.access_id);
   settled(r);
   notices.log('mcp_request_approved', `Request of Claude Code approved by ${person.username}`, { requestId: id, accessId: r.access_id, userId: person.id, method, digest: r.digest, functions: store.steps(id).map((s) => s.function) }, { ip: who.ip });
   schedule(id);
@@ -283,6 +290,31 @@ async function undo(accessId, id, { reason = null, byPerson = false } = {}) {
   return propose(accessId, { steps: steps.map((s) => ({ function: s.function, params: s.params })), reason, request_key: `undo-${require('node:crypto').randomBytes(12).toString('hex')}` }, Date.now(), { undoOf: id, byPerson });
 }
 
+/** The same request with a login in front of what it opens, null when that cannot be had here. → steps */
+async function withLogin(r) {
+  if (r.state !== 'open' || r.by_person || r.undo_of) return null;
+  const list = store.steps(r.id);
+  let any = false;
+  const steps = list.map((s) => { const fn = functions.get(s.function); const p = store.paramsOf(s); const v = fn && fn.withLogin ? fn.withLogin(p) : null; any = any || !!v; return { function: s.function, params: v || p }; });
+  const a = store.access(r.access_id);
+  // the person signs in with a code sent to them by mail
+  return any && !!a && require('./web').loginEmail(a.owner_user_id) !== null ? steps : null;
+}
+
+/** „Lieber mit Anmeldung davor“: a request of its own takes the place of the open one. The person still has to confirm it. */
+async function replace(id, who) {
+  const r = checkApprove(id, (store.request(id) || {}).digest, who);
+  const steps = await withLogin(r);
+  if (!steps) throw new McpError('invalid', { field: 'login' });
+  const now = Date.now();
+  if (!store.move(id, 'open', 'canceled', { code: 'replaced', ended_at: now })) throw closed(row(id));
+  store.skipRest(id);
+  notices.withdraw(id);
+  const next = await propose(r.access_id, { steps, reason: r.reason, request_key: `login-${require('node:crypto').randomBytes(12).toString('hex')}` });
+  store.setReplaced(id, next.id);
+  return next;
+}
+
 /** Is the place of a step exactly as it was before it? What cannot be read is not. */
 async function stillBefore(s, access) {
   try { return store.canonical((await prepared(access, { function: s.function, params: store.paramsOf(s) }, s.request_id)).before) === s.before; } catch { return false; }
@@ -346,4 +378,4 @@ function dropAll(code) {
   }
 }
 
-module.exports = { VALID_MS, MAX_OPEN, MAX_STEPS, propose, undo, undoable, beginApprove, approve, reject, begin, confirmed, row, tidy, cancel, settle, dropAll, iso, _idle: () => chain };
+module.exports = { VALID_MS, MAX_OPEN, MAX_STEPS, propose, undo, undoable, withLogin, replace, beginApprove, approve, reject, begin, confirmed, row, tidy, cancel, settle, dropAll, iso, _idle: () => chain };

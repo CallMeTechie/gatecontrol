@@ -44,6 +44,8 @@ const TOOLS = Object.freeze([
     inputSchema: { type: 'object', properties: { request: { type: 'string', maxLength: 40, description: 'Number of the request' } }, required: ['request'], additionalProperties: false } },
   { name: 'gc_change', title: 'GateControl: change something', description: 'Lays out one or more changes that belong together (steps from gc_find with changes_something: true). GateControl decides whether they run at once or the person confirms them on their phone first. Answers at once with the result or the number of the request.', changes: true,
     inputSchema: { type: 'object', properties: { steps: { type: 'array', minItems: 1, maxItems: requests.MAX_STEPS, items: { type: 'object', properties: { function: { type: 'string', maxLength: 100 }, params: { type: 'object' } }, required: ['function', 'params'], additionalProperties: false }, description: 'Carried out in this order' }, reason: { type: 'string', maxLength: 200, description: 'Why, for the person, in their language. Shown apart from what GateControl writes itself.' }, request_key: { type: 'string', pattern: '^[A-Za-z0-9_-]{8,64}$', maxLength: 64, description: 'Made up by you, new for every new intention. The same key never does anything twice.' } }, required: ['steps', 'request_key'], additionalProperties: false } },
+  { name: 'gc_web_address', title: 'GateControl: web address for this computer', description: 'Gives a program on this computer an https address, in the VPN or on the internet. The same as gc_change with routes.create, easier to call. On the internet the person confirms it first. Close it with routes.close when it is not needed any more.', changes: true,
+    inputSchema: { type: 'object', properties: { ...changes.schemaOf(changes.get('routes.create')).properties, reason: { type: 'string', maxLength: 200, description: 'Why, for the person, in their language' }, request_key: { type: 'string', maxLength: 64, description: 'Made up by you, new for every new address' } }, required: ['address', 'port', 'visible', 'request_key'], additionalProperties: false } },
   { name: 'gc_undo', title: 'GateControl: take a change back', description: 'Takes back what one of your own requests did. Runs or asks like any other change; refused when somebody changed the same place since.', changes: true,
     inputSchema: { type: 'object', properties: { request: { type: 'string', maxLength: 40 }, reason: { type: 'string', maxLength: 200 } }, required: ['request'], additionalProperties: false } },
 ].map(({ changes: does, ...t }) => Object.freeze({ ...t, annotations: { readOnlyHint: !does, ...(does ? { destructiveHint: true, idempotentHint: true } : {}), openWorldHint: false } })));
@@ -78,7 +80,7 @@ function find(access, given) {
 async function status(access, who) {
   const areas = accesses.areasOf(access);
   const p = accesses.peer(access.peer_id);
-  const out = { about: ABOUT, computer: p ? p.name : null, account: access.account, person: (accesses.admin(access.owner_user_id) || {}).name || null, areas, waiting_requests: store.liveOf(access.id).map((r) => r.id) };
+  const out = { about: ABOUT, computer: p ? p.name : null, account: access.account, person: (accesses.admin(access.owner_user_id) || {}).name || null, areas, web_domain: access.web_domain ? `*.${access.web_domain}` : null, ...(access.brake_at ? { paused: 'You changed very much in a short time. Everything asks until the person has confirmed something.' } : {}), waiting_requests: store.liveOf(access.id).map((r) => r.id) };
   if (areas.read !== 'alone') return out;
   for (const [key, id] of [['problems', 'status.problems'], ['figures', 'status.figures']]) {
     try { out[key] = (await read.run(catalog.get(id), {}, who, () => reads.count(access.id, id))).result; } catch (e) { if (!(e instanceof McpError)) throw e; out[key] = { error: e.code }; }
@@ -113,6 +115,7 @@ const SENTENCE = {
   managed: 'This belongs to another program that manages it. It has to be changed there.',
   key_reused: 'This request_key was used for something else. Take a new one.',
   same_target: 'Two steps change the same thing. Put it into one step, or lay out the second one after the first is done.',
+  not_own: 'Only an address you made yourself with routes.create can be closed this way.',
   apart: 'What opens something to the internet, or is about people, needs a request of its own.',
   too_many: 'Too many requests are waiting for the person. Wait for them first.',
   paused: 'The person said no several times. Leave it for now and tell them what you wanted.',
@@ -129,15 +132,23 @@ const STATE = { open: 'waiting', approved: 'running' };
 const SAY = {
   open: 'The person has been asked on their phone. Go on with other work and call gc_wait with this number. Do not lay it out again.',
   rejected: 'The person said no. Do not try it another way.',
+  canceled: 'It was called off; nothing more is done.',
   expired: 'Nobody decided in time. Ask the person before you lay it out again.',
   changed: 'Something was no longer as it had been shown, so nothing more was done. Look again and lay it out anew if it is still needed.',
   failed: 'A step did not work; its place is as it was before.',
   needs_attention: 'It is not certain what holds at one place. Look at it with gc_read and tell the person.',
 };
+const STEP = {
+  license_limit: 'The licence does not allow another one.',
+  name_leads_elsewhere: 'The name does not lead to this GateControl from the internet (DNS). Take one below a domain that does.',
+  no_certificate: 'There was no certificate for the name in time.',
+  login_not_held: 'It could not be made sure that the login holds, so the address was closed again.',
+};
 /** What the model hears about a request of its own. */
 function told(id) {
   const r = store.request(id);
-  const steps = store.steps(id).map((s) => ({ function: s.function, state: s.state, ...(s.code ? { code: s.code } : {}), ...(s.state === 'done' && s.result ? { result: store.parse(s.result) } : {}) }));
+  const steps = store.steps(id).map((s) => ({ function: s.function, state: s.state, ...(s.code ? { code: s.code, ...(STEP[s.code] ? { why: STEP[s.code] } : {}) } : {}), ...(s.state === 'done' && s.result ? { result: store.parse(s.result) } : {}) }));
+  if (r.code === 'replaced' && r.replaced_by) return { ...told(r.replaced_by), say: 'The person wanted it with a login in front. This request took the place of yours; wait for this number.' };
   return { request: r.id, state: STATE[r.state] || r.state, ...(SAY[r.state] ? { say: SAY[r.state] } : {}), ...(r.code ? { code: r.code } : {}), ...(r.state === 'open' ? { expires_at: requests.iso(r.expires_at) } : {}), steps, ...(r.state === 'done' ? { can_be_taken_back: requests.undoable(id).length === steps.length && !store.undoOf(id) } : {}) };
 }
 const own = (accessId, id) => { const r = store.request(id); if (!r || r.access_id !== accessId) throw new McpError('not_found'); return r; };
@@ -197,7 +208,7 @@ function argsOf(tool, given) {
   const props = tool.inputSchema.properties || {};
   for (const [k, v] of Object.entries(a)) {
     const p = Object.hasOwn(props, k) ? props[k] : null;
-    const ok = p && (p.type === 'string' ? typeof v === 'string' && v.length <= p.maxLength : (p.type === 'array' ? Array.isArray(v) : p.type === 'integer' ? Number.isSafeInteger(v) && v >= p.minimum : v !== null && typeof v === 'object' && !Array.isArray(v)));
+    const ok = p && (p.type === 'string' ? typeof v === 'string' && (p.enum ? p.enum.includes(v) : v.length <= p.maxLength) : (p.type === 'array' ? Array.isArray(v) : p.type === 'integer' ? Number.isSafeInteger(v) && v >= p.minimum && v <= (p.maximum ?? Infinity) : p.type === 'boolean' ? typeof v === 'boolean' : v !== null && typeof v === 'object' && !Array.isArray(v)));
     if (!ok) throw new McpError('params', { field: k.slice(0, 50) });
   }
   for (const k of tool.inputSchema.required || []) if (!Object.hasOwn(a, k)) throw new McpError('params', { field: k });
@@ -225,6 +236,7 @@ async function call(accessId, name, given, { ip, lang, signal }) {
     if (name === 'gc_describe') return answer(describe(access, a.function));
     // only what became of its own request: said also when the access went off in the meantime
     if (name === 'gc_change') return answer({ about: ABOUT, ...await laidOut(await requests.propose(accessId, a), signal) });
+    if (name === 'gc_web_address') { const { reason, request_key: k, ...params } = a; return answer({ about: ABOUT, ...await laidOut(await requests.propose(accessId, { steps: [{ function: 'routes.create', params }], reason, request_key: k }), signal) }); }
     if (name === 'gc_undo') return answer({ about: ABOUT, ...await laidOut(await requests.undo(accessId, a.request, { reason: a.reason }), signal) });
     if (name === 'gc_wait') return answer({ about: ABOUT, ...await wait(accessId, a.request, signal) });
     const r = await reading(accessId, a, who);

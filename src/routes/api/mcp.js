@@ -6,10 +6,11 @@
  *
  *   GET  /                                       licence, emergency stop, areas, accesses
  *   POST /accesses/confirm      POST /accesses { peerId, account, areas?, confirmation }
- *   POST /accesses/:id/confirm  PUT /accesses/:id { enabled?, areas?, confirmation? }   DELETE /accesses/:id
+ *   POST /accesses/:id/confirm  PUT /accesses/:id { enabled?, areas?, webDomain?, confirmation? }   DELETE /accesses/:id
  *   GET  /computers                              Linux computers with the agent      GET /computers/:id      GET /accesses/:id/log   what it looked up, what changed
  *   GET  /requests?access=&state=open|closed&limit=      GET /requests/:id
  *   POST /requests/:id/confirm { digest }   POST /requests/:id/approve { digest, confirmation } → 202   POST /requests/:id/reject
+ *   POST /requests/:id/with-login → 201 the request in its place, with a login in front of what it opens
  *   POST /requests/:id/undo → 201 the request that takes it back
  *   POST /stop      POST /resume/confirm      POST /resume { confirmation }
  */
@@ -43,6 +44,7 @@ function taken(req) {
 
 /** A factor that is too young: from when on it counts, and what does until then. */
 function textOf(req, e) {
+  if (e.code === 'invalid' && e.extra.field === 'webDomain') return req.t(`mcp.err.webdomain_${e.extra.reason}`);
   if (e.code !== 'factor_new') return req.t(`mcp.err.${e.code}`);
   return req.t(e.extra.older ? 'mcp.err.factor_new_older' : 'mcp.err.factor_new', { when: require('../../services/mcp/factors').when(Date.parse(e.extra.from), req.language) });
 }
@@ -53,7 +55,7 @@ const answer = (fn, status = 200) => async (req, res) => {
     return res.status(500).json({ ok: false, code: 'internal', error: req.t('common.error') });
   }
 };
-const requestOf = (req) => ({ request: mcp.get(String(req.params.id), who(req)) });
+const requestOf = async (req) => ({ request: await mcp.get(String(req.params.id), who(req)) });
 
 router.get('/', answer((req) => mcp.overview(personId(req))));
 router.get('/computers', answer(() => ({ computers: mcp.computers() })));
@@ -77,6 +79,7 @@ router.post('/requests/:id/confirm', mcpDecisionLimiter, answer(async (req) => b
 router.post('/requests/:id/approve', mcpDecisionLimiter, answer(async (req) => { await mcp.approve(String(req.params.id), body(req), taken(req)); return requestOf(req); }, 202));
 router.post('/requests/:id/reject', answer((req) => { mcp.reject(String(req.params.id), who(req)); return requestOf(req); }));
 
+router.post('/requests/:id/with-login', mcpDecisionLimiter, answer(async (req) => ({ request: await mcp.withLogin(String(req.params.id), who(req)) }), 201));
 router.post('/requests/:id/undo', mcpDecisionLimiter, answer(async (req) => ({ request: await mcp.undo(String(req.params.id), who(req)) }), 201));
 
 router.post('/stop', answer((req) => { mcp.stopAll(who(req)); return mcp.overview(personId(req)); }));

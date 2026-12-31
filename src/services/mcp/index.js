@@ -44,11 +44,14 @@ function view(r, who) {
     ...(r.state === 'open' && (!own || same) ? { whyNot: own ? 'same_computer' : 'not_yours' } : {}),
     // `n` is the order it runs in; the page shows the strictest first (`first`)
     first: store.steps(r.id).slice().sort((a, b) => stage.severity(b.effect) - stage.severity(a.effect) || a.n - b.n).map((s) => s.n),
-    undoOf: r.undo_of || null, undone: (store.undoOf(r.id) || {}).state === 'done', undo: r.state === 'done' && own && !same && requests.undoable(r.id).length > 0 && (store.undoOf(r.id) || { state: 'open' }).state === 'open',
+    undoOf: r.undo_of || null, replacedBy: r.replaced_by || null, braked: r.stage === 'ask' && !r.by_person && !!(access && access.brake_at), undone: (store.undoOf(r.id) || {}).state === 'done', undo: r.state === 'done' && own && !same && requests.undoable(r.id).length > 0 && (store.undoOf(r.id) || { state: 'open' }).state === 'open',
     steps: store.steps(r.id).map((s) => ({ n: s.n, function: s.function, effect: s.effect, state: s.state, code: s.code, texts: store.parse(s.texts) })),
   };
 }
-function get(id, who) { requests.tidy(); return view(requests.row(id), who); }
+/** One request; withLogin: the person can ask for a login in front instead. */
+async function get(id, who) { requests.tidy(); const r = requests.row(id); const v = view(r, who); return { ...v, withLogin: v.can.approve && (await requests.withLogin(r)) !== null }; }
+/** „Lieber mit Anmeldung davor“ */
+async function withLogin(id, who) { return get((await requests.replace(id, who)).id, who); }
 /** The person takes back what Claude did: a request like any other, theirs to confirm. */
 async function undo(id, who) {
   const r = requests.row(id);
@@ -133,7 +136,7 @@ async function saveAccess(id, body, who) {
   const saved = accesses.save(plan, who.userId);
   if (!plan.enabled) requests.cancel('off', saved);
   notices.log(id === null ? 'mcp_access_created' : 'mcp_access_changed', `Access for Claude Code ${id === null ? 'created' : 'changed'}`,
-    { accessId: saved, peerId: plan.peerId, account: plan.account, enabled: plan.enabled, areas: plan.areas, userId: who.userId, method }, { ip: who.ip, severity: plan.asks ? 'warning' : 'info' });
+    { accessId: saved, peerId: plan.peerId, account: plan.account, enabled: plan.enabled, areas: plan.areas, webDomain: plan.webDomain || null, userId: who.userId, method }, { ip: who.ip, severity: plan.asks ? 'warning' : 'info' });
   // switched on, new or looser: the person hears of it on every device, whoever sat there
   if (plan.asks) notices.access(store.access(saved), true);
   return accesses.view(store.access(saved), who.userId);
@@ -188,7 +191,7 @@ function start() {
   const settled = requests.settle().catch((e) => logger.error({ err: e.message }, 'mcp: requests not settled after the restart'));
   if (!timer) {
     timer = setInterval(require('../../utils/loopStall').task('mcp.requests', () => {
-      try { require('./parts').sweep(); requests.tidy(); factors.watch(); if (Date.now() - pruned > 3600000) { pruned = Date.now(); store.prune(pruned); } } catch (e) { logger.warn({ err: e.message }, 'mcp: tick failed'); }
+      try { require('./parts').sweep(); requests.tidy(); require('./web').sweep().catch((e) => logger.warn({ err: e.message }, 'mcp: web addresses not looked at')); factors.watch(); if (Date.now() - pruned > 3600000) { pruned = Date.now(); store.prune(pruned); } } catch (e) { logger.warn({ err: e.message }, 'mcp: tick failed'); }
     }), TICK_MS);
     timer.unref();
   }
@@ -204,14 +207,16 @@ function beforeRestore() {
   const was = accesses.stopped();
   const all = store.accesses();
   const blocked = factors.blockedBefore();
+  const addresses = require('./web').rows();
   return () => {
     if (was && !accesses.stopped()) accesses.setStopped(was);
     for (const a of all) store.setAccess(a.id, { enabled: false, areas: accesses.areasOf(a) });
     requests.dropAll('restored');
+    require('./web').relink(addresses);
     factors.blockedAfter(blocked);
     // the accounts may be others now: no factor of the last week decides
     require('../../db/connection').getDb().prepare("INSERT INTO mcp_marks (kind, ref, rev, factor_lost_at) SELECT 'user', id, 1, ? FROM users WHERE true ON CONFLICT(kind, ref) DO UPDATE SET rev = rev + 1, factor_lost_at = excluded.factor_lost_at").run(Date.now());
   };
 }
 
-module.exports = { McpError, overview, computers, computer, log, get, list, undo, beginAccess, saveAccess, removeAccess, stopAll, beginResume, resume, propose: requests.propose, beginApprove: requests.beginApprove, approve: requests.approve, reject: requests.reject, onAck, start, halt, beforeRestore };
+module.exports = { McpError, overview, computers, computer, log, get, list, undo, withLogin, beginAccess, saveAccess, removeAccess, stopAll, beginResume, resume, propose: requests.propose, beginApprove: requests.beginApprove, approve: requests.approve, reject: requests.reject, onAck, start, halt, beforeRestore };
