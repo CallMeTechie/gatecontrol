@@ -1512,7 +1512,7 @@
     validate(v, dirty) {
       const errs = {};
       if (dirty.some((d) => d.startsWith('rb-'))) {
-        if (v['rb-action'] === 'redirect' && !/^https?:\/\/\S+$/i.test(v['rb-url'].trim())) errs['rb-url'] = t('error.settings.block_redirect_invalid');
+        if (v['rb-action'] === 'redirect' && !/^https?:\/\/[^\s{}]+$/i.test(v['rb-url'].trim())) errs['rb-url'] = t('error.settings.block_redirect_invalid');
         if (v['rb-action'] === 'custom' && !v['rb-body'].trim()) errs['rb-body'] = t('error.settings.block_body_required');
       }
       // the live check already said that this subdomain is taken
