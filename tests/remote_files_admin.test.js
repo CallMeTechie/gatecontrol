@@ -249,6 +249,64 @@ describe('as administrator behind the page', { skip: real.skip }, () => {
 
   const wait = async (fn) => { for (let i = 0; i < 500; i++) { const v = fn(); if (v) return v; await new Promise((r) => { setTimeout(r, 10); }); } throw new Error('did not happen'); };
 
+  it('a copy as root is readable for nobody who could not read the original, and is made where nobody else gets in', { skip: asRoot ? false : 'needs root to give files away' }, async () => {
+    const secret = path.join(dir, 'geheim');
+    fs.rmSync(secret, { recursive: true, force: true });
+    fs.mkdirSync(secret, { mode: 0o700 });
+    fs.writeFileSync(path.join(secret, 'schluessel'), 'k', { mode: 0o600 });
+    fs.mkdirSync(path.join(secret, 'fremd'), { mode: 0o750 });
+    fs.chownSync(path.join(secret, 'fremd'), 12345, 12346);
+    fs.writeFileSync(path.join(secret, 'fremd', 'x'), 'x', { mode: 0o640 });
+    fs.chownSync(path.join(secret, 'fremd', 'x'), 12345, 12346);
+    fs.chownSync(home, 12345, 12346);
+    await act({ op: 'start' });
+    await rise();
+    const made = [];
+    const s = w.root.sftp;
+    const { openFile, mkdir } = s;
+    s.openFile = (q, how, m) => { if (how === 'create') made.push(String(q)); return openFile.call(s, q, how, m); };
+    s.mkdir = (q, m) => { made.push(String(q)); return mkdir.call(s, q, m); };
+    const { job } = await act({ op: 'paste', as: 'root', dir: id(secret), ids: ['schluessel', 'fremd'].map(id), to: id(home) });
+    let r;
+    do r = await act({ op: 'paste_go', as: 'root', job }); while (r.state !== 'done');
+    assert.deepEqual([r.done.length, r.failed], [2, []]);
+    const of = (...a) => { const x = fs.statSync(p(...a)); return [x.uid, x.gid, x.mode & 0o777]; };
+    assert.deepEqual([of('schluessel'), of('fremd'), of('fremd', 'x')], [[0, 0, 0o600], [12345, 12346, 0o750], [12345, 12346, 0o640]]);
+    assert.ok(made.length && made.every((f) => f.startsWith(rootHome + '/')), made.join());
+    assert.deepEqual(log.filter(([a]) => a === 'copy').map(([, d]) => d.as), ['root', 'root']);
+    // the account does not get at the job of root
+    await act({ op: 'paste_go', job }, 404);
+  });
+  it('„Beenden“ in the middle of a copy: nothing half stays; a folder somebody named like ours is no reason to delete as root', async () => {
+    fs.mkdirSync(p('viele'));
+    for (let i = 0; i < 40; i++) fs.writeFileSync(p('viele', `f${i}`), 'x');
+    fs.mkdirSync(p('nach'));
+    const trap = p('nach', `.gc-${'b'.repeat(24)}.part`);
+    fs.mkdirSync(trap);
+    fs.writeFileSync(path.join(trap, 'wichtig'), 'x');
+    const old = Date.now() / 1000 - 3 * 86400;
+    fs.utimesSync(trap, old, old);
+    await act({ op: 'start' });
+    await rise();
+    w.root.trash._uid = async () => process.getuid();
+    const s = w.root.sftp;
+    if (!asRoot) for (const k of ['setstat', 'fsetstat']) { const f = s[k]; s[k] = (q, a) => (a.uid === undefined ? f.call(s, q, a) : Promise.resolve()); }
+    const { openFile } = s;
+    let n = 0;
+    s.openFile = async (q, how, m) => { if (how === 'create' && String(q).includes('.part/')) { n++; await pause(20); } return openFile.call(s, q, how, m); };
+    const { job } = await act({ op: 'paste', as: 'root', dir: id(home), ids: [id('viele')], to: id(p('nach')) });
+    for (let i = 0; i < 400 && n < 9; i++) await w.root.jobs.get(job).go(null, 15);
+    await act({ op: 'root_off' });
+    await act({ op: 'paste_go', as: 'root', job }, 409);
+    const parts = fs.readdirSync(rootHome, { recursive: true }).map(String).filter((f) => f.endsWith('.part'));
+    assert.deepEqual(parts, []);
+    assert.deepEqual(fs.readdirSync(p('nach')), [path.basename(trap)]);
+    await rise();
+    await act({ op: 'list', as: 'root', dir: id(p('nach')) });
+    await pause(80);
+    assert.ok(fs.existsSync(path.join(trap, 'wichtig')));
+    assert.equal(w.transfers, 0);
+  });
   it('root ends in the middle: the line in the log says as root and that nobody knows', async () => {
     await rise();
     // without root (as in the CI) „the bin of root“ belongs to who runs the tests: refused before anything began otherwise

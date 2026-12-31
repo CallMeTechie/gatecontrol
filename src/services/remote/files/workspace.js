@@ -25,10 +25,12 @@ const tries = require('./tries');
 const owners = require('./owners');
 const { Trash } = require('./trash');
 const { Upload, download } = require('./transfer');
+const { Job, numbered } = require('./copy');
 const { SftpError } = require('./sftp');
 
 const PART_BYTES = 8 * 1024 * 1024;
 const TRANSFERS_MAX = 2; // per person, over all their open file areas
+const JOBS_MAX = 4; // copying or moving, at a time in one area
 const UPLOADS_MAX = 50; // begun and not finished
 const UPLOAD_IDLE_MS = 30 * 60 * 1000; // begun and left: makes room for others
 const ITEMS_MAX = 1000; // in one request
@@ -47,7 +49,7 @@ const limits = { grace: 3000, stall: 5 * 60 * 1000, stallDown: 30 * 60 * 1000 };
 // its parts go as well
 const LEFT = new Set(['normal', 'idle', 'time_limit']);
 // refused before anything was changed: no line in the log
-const NOTHING_DONE = new Set(['invalid', 'system', 'exists', 'is_folder', 'no_trash', 'mounted', 'moved', 'in_trash', 'not_found', 'busy', 'offset', 'size', 'no_space', 'unsupported', 'no_place']);
+const NOTHING_DONE = new Set(['invalid', 'system', 'exists', 'is_folder', 'no_trash', 'mounted', 'moved', 'in_trash', 'not_found', 'busy', 'offset', 'size', 'no_space', 'unsupported', 'stopped', 'into_itself', 'same_place', 'too_many', 'changed', 'no_place', 'not_file']);
 
 // what nobody sees: control characters, breaks, marks of the writing direction, joiners, fillers, tags …
 const UNSEEN = /[\p{Cc}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\ufff9-\ufffb]/gu;
@@ -113,7 +115,8 @@ class Workspace {
     this.trash = null;
     this.home = null;
     this.opening = null;
-    this.uploads = new Map(); // id → Upload
+    this.uploads = new Map(); // id → Upload, or what is being copied (copy.js)
+    this.jobs = new Map(); // id → Job
     this.tickets = new Map(); // key of a download → { dir, id, until }
     this.ended = null; // the reason, once the access is over
     this.leaving = null; // the end of a root that is still being waited for
@@ -145,6 +148,7 @@ class Workspace {
    * has to come back from the bin, when that is through — at most after limits.grace.
    */
   _end(also, shut) {
+    for (const j of this.jobs.values()) j.stop('ended');
     const all = [...this.uploads.values()];
     this.uploads.clear();
     const live = this.sftp && !this.sftp.closed;
@@ -269,6 +273,13 @@ class Workspace {
     // signed in as root: the same care as „Als Administrator“
     this.trash = new Trash(sftp, { home, uid, root: uid === 0, system: this.system, still: () => this._still() });
     this.sftp = sftp;
+    // what a copy that broke off left: the old one back before anybody looks. Then its part goes, which can take long
+    await atMost(limits.grace, Promise.all([...this.uploads.values()].filter((u) => u.orphan && !u.leaving).map(async (u) => {
+      u.leaving = true;
+      try { await this._giveBack(u, sftp); } catch { u.leaving = false; return; }
+      u.cancel(sftp).then(() => { this.uploads.delete(u.id); }, () => { u.leaving = false; });
+    })));
+    if (this.ended) throw new SftpError('ended');
     return sftp;
   }
 
@@ -342,7 +353,7 @@ class Workspace {
       if (this.ended || mine !== this.rise) { root.close('root_over'); throw new SftpError(this.ended ? 'ended' : 'root_over'); }
       this.root = root;
       root.announce();
-      for (const { target, old } of this.owed.splice(0)) root.bringBack(target, old);
+      await atMost(limits.grace, Promise.all(this.owed.splice(0).map(({ target, old }) => root.bringBack(target, old))));
       return {};
     } catch (e) {
       // what sudo says while the access ends is only its end
@@ -364,6 +375,7 @@ class Workspace {
     this.root = null;
     if (!r) { await this.leaving; return; }
     r.closing = true;
+    for (const j of r.jobs.values()) j.stop('root_over');
     // one that is being finished comes to its end, the others go; a device that does not answer holds nobody up
     const leaving = atMost(limits.grace, Promise.all([...r.uploads.values()].map(async (u) => {
       await u.finishing;
@@ -390,7 +402,7 @@ class Workspace {
   async list(dir) {
     const s = await this._sftp();
     this._leftUploads();
-    const r = await folder.read(s, pathOfId(dir));
+    const r = await folder.read(s, pathOfId(dir), { write: this.write });
     const crumbs = [];
     for (let at = r.path; at;) {
       const up = paths.split(at);
@@ -499,6 +511,42 @@ class Workspace {
       this._forget(p, true);
     }, { together: TOGETHER });
   }
+
+  // ─── copying and moving (copy.js) ───
+
+  /** → { job }; the page asks with pasteGo how far it is, and it goes on only while somebody asks. */
+  async paste(dir, ids, to, { move = false, taken = 'ask', confirm = null } = {}) {
+    this._writing();
+    if (!Array.isArray(ids) || !ids.length || ids.length > ITEMS_MAX || new Set(ids).size !== ids.length) throw new SftpError('invalid');
+    const what = { from: pathOfId(dir), names: ids.map((i) => paths.nameOfId(i)), to: pathOfId(to), move, taken, confirm };
+    if ([...this.jobs.values()].filter((j) => j.state !== 'done').length >= JOBS_MAX) throw new SftpError('busy');
+    // it takes one of the places for transfers while it works; while it waits for an answer it takes none
+    const place = { free: this._transfer(), take: () => { if (!place.free) place.free = this._transfer(); }, leave: () => { if (place.free) place.free(); place.free = null; } };
+    try { await this._sftp(); this._still(); } catch (e) { place.leave(); throw e; }
+    const job = new Job(this, { ...what, place });
+    job.onOver = () => { place.leave(); setTimeout(() => this.jobs.delete(job.id), 60000).unref(); }; // its last word can be asked for again
+    this.jobs.set(job.id, job);
+    return { job: job.id };
+  }
+
+  async pasteGo(id, answer) {
+    this._still();
+    const job = typeof id === 'string' ? this.jobs.get(id) : null;
+    if (!job) throw new SftpError('not_found');
+    this.lastActive = Date.now();
+    return job.go(answer);
+  }
+
+  /** What is finished stays; the entry it is at goes. */
+  async pasteStop(id) {
+    const job = typeof id === 'string' ? this.jobs.get(id) : null;
+    if (!job) throw new SftpError('not_found');
+    job.stop();
+    await atMost(limits.grace, job.over);
+    return job.report();
+  }
+
+  _show(path) { return show(path); }
 
   // ─── the bin of the file system a folder is on ───
 
@@ -732,7 +780,7 @@ class RootArea extends Workspace {
   bringBack(target, old) {
     const u = Object.assign(new Upload(), { target, old, cancelled: true, done: true, leaving: true });
     this.uploads.set(u, u); // the end of root waits for it
-    this._giveBack(u, this.sftp).then(() => { this.uploads.delete(u); }, () => { this._left(u); });
+    return this._giveBack(u, this.sftp).then(() => { this.uploads.delete(u); }, () => { this._left(u); });
   }
 
   async _sftp() {
@@ -754,17 +802,6 @@ class RootArea extends Workspace {
     if (a.uid == null || a.gid == null) throw new SftpError('unsupported');
     return a.uid === 0 ? null : { uid: a.uid, gid: a.gid };
   }
-}
-
-/** „bild.jpg“ → „bild (2).jpg“, „.profile“ → „.profile (2)“, within the 255 bytes of a name */
-function numbered(name, n) {
-  const s = String(name);
-  const dot = s.lastIndexOf('.');
-  const ext = dot > 0 && s.length - dot <= 12 ? s.slice(dot) : '';
-  const tail = ` (${n})${ext}`;
-  const stem = Array.from(ext ? s.slice(0, dot) : s);
-  while (Buffer.byteLength(stem.join('') + tail) > 255) stem.pop();
-  return stem.join('') + tail;
 }
 
 module.exports = { Workspace, show, numbered, limits, PART_BYTES, _running: running, _RootArea: RootArea };

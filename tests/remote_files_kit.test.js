@@ -82,6 +82,7 @@ describe('file area: page', () => {
     const partial = [...read('templates/aurora/partials/remote-files-texts.njk').matchAll(/^ {2}(\w+): t\('remote\.files\.(\w+)'\)/gm)].map((m) => { assert.equal(m[1], m[2]); return m[1]; });
     const used = new Set([...js.matchAll(/\bT\('(\w+)'/g), ...js.matchAll(/, '([a-z_]+)', '', function|, '([a-z_]+)', ' is-red'/g)].flatMap((m) => m.slice(1).filter(Boolean)));
     for (const m of js.matchAll(/\bN\('(\w+)'/g)) { used.add(m[1] + '_one'); used.add(m[1] + '_other'); }
+    for (const m of js.matchAll(/\b([TN])\((?:x\.)?move \? '(\w+)' : '(\w+)'/g)) for (const k of m.slice(2)) for (const end of m[1] === 'N' ? ['_one', '_other'] : ['']) used.add(k + end);
     for (const k of ['deleted', 'put_away']) { used.add(k + '_one'); used.add(k + '_other'); }
     for (const k of K.KNOWN) used.add('err_' + k);
     for (const k of ['err_other', 'name_slash', 'name_dots', 'name_long', 'name_empty', 'up_wait', 'up_done', 'up_stopped', 'hidden_show', 'hidden_hide', 'only_hidden', 'empty', 'sort_up', 'sort_down', 'denied_title', 'fault_title', 'root_over_title', 'signed_in', 'signed_root', 'err_denied_root', 'err_no_trash_root', 'link_gone', 'cancel', 'close',

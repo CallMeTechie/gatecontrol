@@ -120,6 +120,8 @@ class Trash {
     const other = here && there && here.id !== there.id;
     const bin = other ? paths.join(await this._top(paths.absolute(dir), here.id), `.Trash-${await this._uid()}`) : this.homeBin;
     if (!make) return bin;
+    // mostly it is there: over a slow line each request counts
+    if (await this._ours(bin).then(() => true, (e) => { if (this.sftp.closed) throw e; return false; })) return bin;
     if (other) await this._way(bin); // before anything is made there
     // the usual folders above the bin of the home; how they are is the person's own business
     const above = other ? [] : ['/.local', '/.local/share'].map((p) => Buffer.concat([this.homeBin.subarray(0, this.homeBin.length - '/.local/share/Trash'.length), Buffer.from(p)]));
@@ -323,6 +325,15 @@ class Trash {
     const a = await this.sftp.lstat(dir);
     if (a.type !== 'dir' || (a.uid !== 0 && a.uid !== await this._uid()) || (a.mode & 0o022)) return false;
     try { if (paths.split(dir)) await this._way(dir, { own: false }); return true; } catch (e) { if (e.code !== 'no_trash') throw e; return false; }
+  }
+
+  /**
+   * Where something that is to lie in `dir` is made → { at, closed }: in the bin, else beside its place. closed: nobody else
+   * can swap it there. A folder must not be made in one that is not closed.
+   */
+  async place(dir) {
+    const bin = await this.workplace(dir);
+    return bin ? { at: bin, closed: true } : { at: dir, closed: await this.isPrivate(dir) };
   }
 
   /** Remove `path` with everything in it; it lies in a closed folder. top: where folders of others are taken out to. */

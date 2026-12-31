@@ -215,7 +215,7 @@ module.exports = (ctx) => {
         await p.keyboard.press('ArrowDown');
         const second = await p.evaluate(() => document.activeElement.textContent);
         await p.keyboard.press('Escape');
-        step('files: hidden files, sort by size, menu by right click with arrows and Escape', hid.includes('.profile') && big === 'logo.png' && second === 'Umbenennen' && !(await p.isVisible('.rf-menu')), JSON.stringify([hid, big, second]));
+        step('files: hidden files, sort by size, menu by right click with arrows and Escape', hid.includes('.profile') && big === 'logo.png' && second === 'Kopieren nach …' && !(await p.isVisible('.rf-menu')), JSON.stringify([hid, big, second]));
 
         // a large folder: drawn in parts, a tick touches its row only
         fs.mkdirSync(at('riesig'));
