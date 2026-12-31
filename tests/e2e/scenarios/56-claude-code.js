@@ -108,30 +108,93 @@ module.exports = (ctx) => {
         await page.click('.clc-dialog .gcd-foot .btn');
         step('claude: connected', await has('Claude ist verbunden') && await has('Konto demo auf debian-werkstatt'));
         const shown = await page.$$eval('.clc-seg button', (l) => l.map((n) => n.textContent + n.getAttribute('aria-pressed')).join());
-        step('claude: only what can be used is there', shown === 'Alleintrue,Ausfalse' && !(await page.$('#clc-body :disabled')) && !/Internet öffnen|Vollzugriff|Fragen/.test(await page.textContent('#clc-body')), shown);
+        step('claude: only what can be used is there, the internet never alone', shown === 'Alleintrue,Ausfalse,Fragentrue,Ausfalse,Alleinfalse,Fragentrue,Ausfalse' && !(await page.$('#clc-body :disabled')) && !/Vollzugriff|Persönliche/.test(await page.textContent('#clc-body')), shown);
         await pics('5-verbunden');
 
         // ── What it may do ──
-        await page.click('.clc-seg button:last-child');
+        await page.click('.clc-seg >> nth=0 >> button >> nth=1');
         step('claude: stricter needs no confirmation and counts at once', await until(() => document.querySelector('.clc-seg button:last-child').getAttribute('aria-pressed') === 'true') && !(await page.$('#gcc-ok')) && !(await read('peers.list')));
-        await page.click('.clc-seg button:first-child');
+        await page.click('.clc-seg >> nth=0 >> button >> nth=0');
         await answer();
         step('claude: looser asks who you are', await until(() => document.querySelector('.clc-seg button').getAttribute('aria-pressed') === 'true') && await read('peers.list'));
+
+        // ── It asks ──
+        const use = async (name, args) => {
+          const body = { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args, _meta: { [`${META}protocolVersion`]: '2026-07-28', [`${META}clientCapabilities`]: {} } } };
+          const r = await (await fetch(`${B}/mcp`, { method: 'POST', headers: { ...from, Authorization: `Bearer ${key}`, 'MCP-Protocol-Version': '2026-07-28', 'Mcp-Method': 'tools/call', 'Mcp-Name': name }, body: JSON.stringify(body) })).json();
+          return JSON.parse(r.result.content[0].text);
+        };
+        let made2 = 0;
+        const change = (fn, params, reason) => use('gc_change', { steps: [{ function: fn, params }], reason, request_key: `e2e-${String(made2 += 1).padStart(8, '0')}` });
+        const { ids } = await world({ claude: { ids: true } });
+        const first1 = await change('routes.switch', { id: ids.open, on: true }, 'Der Kunde soll sich den Entwurf der Seite ansehen.');
+        await page.reload();
+        step('claude: the page of the computer says that it asks', await has('Claude bittet um Erlaubnis') && await visible(page, `#clc-body a[href="/claude-code/${first1.request}"]`));
+        await page.click(`#clc-body a[href="/claude-code/${first1.request}"]`);
+        await visible(page, '.clc-askbuttons .btn-primary');
+        const words = await page.textContent('#clc-body');
+        step('claude: what is going to happen, in the words of GateControl', ['vorschau.example.com', 'debian-werkstatt, 10.8.0.41:3000', 'Alle im Internet', 'Keine', 'Jeder kann diese Seite öffnen', '„Der Kunde soll'].every((x) => words.includes(x)), words);
+        await pics('8-anfrage');
+        await page.click('.clc-askbuttons .btn-primary');
+        step('claude: one press and the passkey: done', await has('Erledigt') && await has('Bestätigt von Kim Beispiel') && !(await page.$('.gcd-dialog')) && (await use('gc_wait', { request: first1.request })).state === 'done');
+        await pics('9-erledigt');
+
+        const second = await change('peers.rename', { id: ids.printer, name: 'drucker-werkstatt' }, 'Er steht jetzt in der Werkstatt.');
+        await page.goto(`${B}/claude-code/${second.request}`);
+        await page.click('.clc-askbuttons .btn-primary');
+        await has('Erledigt');
+        const named = await change('routes.switch', { id: ids.print, on: true }, 'Damit alle „drucken“ können.');
+        await page.goto(`${B}/claude-code/${named.request}`);
+        await visible(page, '.clc-askbuttons .btn-primary');
+        const both = await page.textContent('#clc-body');
+        step('claude: a device it renamed stands there with its old name, and who gets a copy', both.includes('drucker-werkstatt, 10.8.0.43:631') && /Hieß bis .* „drucker-alt“\. Claude hat es umbenannt/.test(both) && both.includes('Kopie geht an') && both.includes("„Damit alle 'drucken' können.“"), both);
+        await pics('11-umbenannt');
+        await page.click('.clc-askbuttons .clc-red');
+        await has('Abgelehnt');
+        // two steps; somebody changes the second place in between
+        const half = await use('gc_change', { steps: [{ function: 'routes.switch', params: { id: ids.inner, on: false } }, { function: 'peers.rename', params: { id: ids.phone, name: 'telefon-kim' } }], request_key: 'e2e-halb-0001' });
+        await world({ claude: { moved: true } });
+        await page.goto(`${B}/claude-code/${half.request}`);
+        await page.click('.clc-askbuttons .btn-primary');
+        step('claude: half carried out: says so and offers the way back', await has('1 von 2 ausgeführt') && await has('Nur zum Teil ausgeführt') && await visible(page, '.clc-askbuttons button:has-text("Rückgängig")'));
+        await pics('12-halb');
+        const third = await change('routes.switch', { id: ids.inner, on: true });
+        await page.goto(`${B}/claude-code/${third.request}`);
+        await page.click('.clc-askbuttons .clc-red');
+        step('claude: rejected, nothing changed', await has('Abgelehnt. Es wurde nichts geändert.') && (await use('gc_wait', { request: third.request })).state === 'rejected');
+        await page.goto(`${B}/claude-code/req_${'0'.repeat(24)}`);
+        step('claude: a request that is not there', await has('Das gibt es nicht mehr'));
+        await page.goto(`${B}/peers/${claude.id}/claude`);
+        await has('Claude ist verbunden');
 
         // ── The log ──
         await world({ claude: { reads: true } });
         await page.click('#clc-body .btn:has-text("Protokoll")');
-        step('claude: the log says how much, in which areas, and what was changed by whom', await has('Nachgesehen') && await has('Bereiche: 2') && await has('Zugang angelegt') && await has('von Kim Beispiel'));
+        step('claude: the log says how much, in which areas, and what was changed by whom', await has('Nachgesehen') && await has('Bereiche: 2') && await has('drucker-alt heißt jetzt drucker-werkstatt') && await has('Von dir bestätigt') && await has('1 von 2 ausgeführt') && await has('Abgelehnt') && await has('Zugang angelegt') && await has('von Kim Beispiel'));
         await page.click('.clc-log summary');
         step('claude: … and what exactly', await has('(3)', '.clc-log details'));
         await pics('6-protokoll');
+        await page.click('.clc-kinds button >> nth=1');
+        step('claude: only the changes', !(await page.textContent('.clc-log')).includes('Nachgesehen') && await has('Webadresse geöffnet', '.clc-log'));
+        await page.click('.clc-asked:has-text("drucker-alt") .btn');
+        step('claude: taking back shows what it does and asks', await has('Rückgängig machen?', '#clc-asktitle') && await has('drucker-alt') && await visible(page, '.clc-askbuttons .btn-primary'));
+        await pics('10-rueckgaengig');
+        await page.click('.clc-askbuttons .btn-primary');
+        step('claude: taken back', await has('Erledigt'));
+        await page.click('.clc-askbuttons a');
+        step('claude: the log knows', await has('Zurückgenommen', '.clc-log') && await has('Rückgängig: Name eines Geräts geändert', '.clc-log'));
         await page.click('.clc-logtop .btn');
 
         // ── Stopping ──
-        await visible(page, '.clc-red');
-        await page.click('.clc-red');
+        await page.click('#clc-body .clc-red:has-text("Stoppen")');
         step('claude: stopped at once', await has('überall gestoppt') && !(await read('peers.list')) && !(await page.$('.clc-switch')));
         await pics('7-gestoppt');
+        await page.click('.clc-tolog');
+        await page.click('.clc-asked:has-text("vorschau") button');
+        step('claude: stopped, and the person takes back all the same', await has('Rückgängig machen?', '#clc-asktitle') && await visible(page, '.clc-askbuttons .btn-primary'));
+        await page.click('.clc-askbuttons .btn-primary');
+        step('claude: … the web address is off again', await has('Erledigt') && (await world({ claude: { ids: true } })).ids.on === 0);
+        await page.goto(`${B}/peers/${claude.id}/claude`);
         await page.click('#clc-body .btn-primary');
         await answer();
         step('claude: allowed again only with the passkey', await has('Claude ist verbunden') && await read('peers.list'));
