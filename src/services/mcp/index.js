@@ -37,14 +37,15 @@ function view(r, who) {
   const access = store.access(r.access_id);
   const own = r.owner_user_id != null && r.owner_user_id === who.userId;
   const same = !!access && accesses.sameComputer(who.ip, accesses.peer(access.peer_id));
+  const itself = r.state === 'open' && requests.fromItself(r, who.ip);
   return {
     id: r.id, state: r.state, code: r.code, digest: r.digest, stage: r.stage, reason: r.reason,
     access: access ? { id: access.id, account: access.account, peerId: access.peer_id, computer: (accesses.peer(access.peer_id) || {}).name || null } : null, byPerson: r.by_person === 1,
     createdAt: iso(r.created_at), expiresAt: iso(r.expires_at), startedAt: iso(r.started_at), endedAt: iso(r.ended_at),
     decision: r.decided_at ? { by: r.decided_name, via: r.via, method: r.method, at: iso(r.decided_at) } : null,
-    can: { approve: r.state === 'open' && own && !same, reject: r.state === 'open' },
+    can: { approve: r.state === 'open' && own && !same && !itself, reject: r.state === 'open' },
     // why there is no button to confirm
-    ...(r.state === 'open' && (!own || same) ? { whyNot: own ? 'same_computer' : 'not_yours' } : {}),
+    ...(r.state === 'open' && (!own || same || itself) ? { whyNot: !own ? 'not_yours' : same ? 'same_computer' : 'own_device' } : {}),
     // `n` is the order it runs in; the page shows the strictest first (`first`)
     first: store.steps(r.id).slice().sort((a, b) => stage.severity(b.effect) - stage.severity(a.effect) || a.n - b.n).map((s) => s.n),
     undoOf: r.undo_of || null, replacedBy: r.replaced_by || null, braked: r.stage === 'ask' && !r.by_person && !!(access && access.brake_at), undone: (store.undoOf(r.id) || {}).state === 'done', undo: ENDED.includes(r.state) && own && !same && requests.undoable(r.id).length > 0 && (store.undoOf(r.id) || { state: 'open' }).state === 'open',
@@ -52,7 +53,7 @@ function view(r, who) {
   };
 }
 /** One request; behindSignIn: the person can ask for a login in front instead. */
-async function get(id, who) { requests.tidy(); const r = requests.row(id); const v = view(r, who); return { ...v, behindSignIn: v.can.approve && (await requests.behindSignIn(r)) !== null }; }
+async function get(id, who) { requests.tidy(); const r = requests.row(id); const v = view(r, who); return { ...v, notes: await requests.notesOf(r, who), behindSignIn: v.can.approve && (await requests.behindSignIn(r)) !== null }; }
 /** „Lieber mit Anmeldung davor“ */
 async function behindSignIn(id, who) { return get((await requests.replace(id, who)).id, who); }
 /** The person takes back what Claude did: a request like any other, theirs to confirm. */

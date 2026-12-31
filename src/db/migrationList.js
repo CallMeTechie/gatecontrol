@@ -5315,6 +5315,14 @@ const migrations = [
       );`,
     detect: (db) => tableExists(db, 'net_trials'),
   },
+  {
+    version: 190,
+    name: 'monitoring_behind_gateways_anew',
+    // Uptime of routes behind a gateway was looked at on this server itself: what stands there is about nothing. Unknown until
+    // the next round, so that nobody is told that something came back that never was away.
+    sql: `
+      UPDATE routes SET monitoring_status = NULL, monitoring_last_change = NULL, monitoring_response_time = NULL WHERE target_kind = 'gateway';`,
+  },
 ];
 
 module.exports = { migrations };
