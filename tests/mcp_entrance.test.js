@@ -1,335 +1,286 @@
 'use strict';
 
-// Who gets in at a web address (docs/feature-mcp.md „Wer hineinkommt (F3)“): everything asks, what lets more people in from
-// the internet stands alone and says who comes in, no secret goes through, and what cannot be is said before.
+// The way in for Claude Code (docs/feature-mcp.md „Eingang“ and „Agent und Server“): who gets a key, where it works,
+// both protocol versions, the tools for looking something up and the brake.
 
 const { describe, it, before, after, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
 const supertest = require('supertest');
 const { world } = require('./helpers/mcp');
 
-const HOME = '10.8.0.40';
-const DAY = '2026-07-28';
-const META = { 'io.modelcontextprotocol/protocolVersion': DAY, 'io.modelcontextprotocol/clientCapabilities': {} };
-const ALL = { api_tokens: true, http_routes: -1, l4_routes: -1, vpn_peers: -1, route_auth: true, access_windows: true, share_links: true, peer_acl: true, waf: true, rate_limiting: true, ip_access_control: true };
-let w, kim, pc, nas, tv, handy, key, gate, license, settings, share, rules, n = 0;
-let held = true;
-const looked = [];
+const IP = '10.8.0.61';
+const META = 'io.modelcontextprotocol/';
+const PROTOCOL = '2026-07-28';
 
-const gc = async (name, args = {}) => {
-  const r = await supertest(w.app).post('/mcp').set({ 'X-Forwarded-For': HOME, Authorization: `Bearer ${key}`, 'MCP-Protocol-Version': DAY, 'Mcp-Method': 'tools/call', 'Mcp-Name': name })
-    .send({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args, _meta: META } });
-  assert.equal(r.status, 200, JSON.stringify(r.body));
-  return JSON.parse(r.body.result.content[0].text);
-};
-const steps = (list) => gc('gc_change', { steps: list.map(([f, params]) => ({ function: f, params })), request_key: `key-${String(++n).padStart(8, '0')}` });
-const change = (f, params) => steps([[f, params]]);
-const undo = (r) => gc('gc_undo', { request: r.request });
-const seen = async (id) => {
-  const r = (await kim.get(`/api/v1/mcp/requests/${id}`).expect(200)).body.request;
-  for (const { texts: t } of r.steps) {
-    const keys = [t.title.key, t.did.key, t.sum.key, ...t.lines.flatMap((l) => [l.key, ...(l.params.word ? [l.params.word] : [])]), ...t.warnings.map((x) => x.key)];
-    for (const l of ['de', 'en']) for (const k of keys) assert.ok(require(`../src/i18n/${l}.json`)[k], `${l} ${k}`);
-  }
-  return r;
-};
-const yes = async (r) => { assert.equal(r.state, 'waiting', JSON.stringify(r)); await w.approve(kim, await seen(r.request)); await w.requests._idle(); return gc('gc_wait', { request: r.request }); };
-const done = async (r) => { const x = await yes(r); assert.equal(x.state, 'done', JSON.stringify(x)); return x; };
-const page = async (r) => {
-  assert.equal(r.state, 'waiting', JSON.stringify(r));
-  const s = (await seen(r.request)).steps[0];
-  const of = (p) => (p.word ? p.word.slice(9) + (p.n === undefined ? '' : ` ${p.n}`) + (p.to === undefined ? '' : ` ${p.to}`) : [p.value, p.rest].filter(Boolean).join(' '));
-  return { lines: s.texts.lines.map((l) => [l.key.slice(9), of(l.params)]), warnings: s.texts.warnings.map((x) => x.key.slice(9)), effect: s.effect };
-};
-const says = async (f, p) => { const r = await change(f, p); return [r.error, r.field, r.reason].filter(Boolean); };
-const line = (p, ...keys) => p.lines.filter(([k]) => keys.includes(k));
-const row = (id) => w.db.prepare('SELECT * FROM routes WHERE id = ?').get(id);
-const auth = (id) => w.db.prepare('SELECT * FROM route_auth WHERE route_id = ?').get(id);
-function route(domain, extra = {}) {
-  const f = { domain, target_ip: w.db.prepare('SELECT allowed_ips FROM peers WHERE id = ?').get(nas).allowed_ips.split('/')[0], target_port: 5000, peer_id: nas, enabled: 1, external_enabled: 0, route_type: 'http', https_enabled: 1, ...extra };
-  return Number(w.db.prepare(`INSERT INTO routes (${Object.keys(f).join(', ')}) VALUES (${Object.keys(f).map(() => '?').join(', ')})`).run(...Object.values(f)).lastInsertRowid);
-}
-const open = { external_enabled: 1 };
-const signIn = (id, f = {}) => { const x = { route_id: id, auth_type: 'email_code', email: 'kim@example.com', session_max_age: 86400000, ...f }; w.db.prepare(`INSERT INTO route_auth (${Object.keys(x).join(', ')}) VALUES (${Object.keys(x).map(() => '?').join(', ')})`).run(...Object.values(x)); };
-
+let w, kim, box, access, gc, peersOnly;
 before(async () => {
   w = await world();
-  require('../src/services/mcp/functions')._setForTest([]);
-  license = require('../src/services/license');
-  settings = require('../src/services/settings');
-  [share, rules] = [require('../src/services/shareLinks'), require('../src/services/accessRules')];
-  gate = require('../src/services/assistant/plans/actions/loginGate');
-  gate.check = async (id, x) => { looked.push([id, x.open]); if (!held) throw new Error('open'); };
   kim = await w.person('kim');
-  w.db.prepare("UPDATE users SET email = 'kim@example.com' WHERE id = ?").run(kim.id);
-  for (const [k, v] of [['smtp_host', 'mail.example.com'], ['smtp_port', '25'], ['smtp_from', 'gc@example.com']]) settings.set(k, v);
-  pc = w.peer('werkstatt', HOME);
-  // the normal way, not a row written by hand
-  const peers = require('../src/services/peers');
-  [nas, tv, handy] = [(await peers.create({ name: 'nas' })).id, (await peers.create({ name: 'fernseher' })).id, (await peers.create({ name: 'handy', userId: kim.id })).id];
-  await w.access(kim, pc);
-  key = require('../src/services/mcp/keys').issue(pc, 'demo', HOME).token;
+  box = w.peer('kiste', IP);
+  gc = require('../src/services/tokens').create({ name: 'agent', scopes: ['client'], peerId: box }).rawToken;
+  peersOnly = require('../src/services/tokens').create({ name: 'other scope', scopes: ['peers'], peerId: box }).rawToken;
+  access = await w.access(kim, box, 'demo');
 });
-after(() => { require('../src/services/mcp').halt(); w.teardown(); });
-beforeEach(() => {
-  for (const { sid } of w.db.prepare('SELECT sid FROM sessions').all()) require('../src/middleware/rateLimit').mcpDecisionLimiter.resetKey(`mcp-decision:${kim.id}:${sid}`);
-  for (const t of ['mcp_requests', 'mcp_actions', 'access_rules', 'routes']) w.db.prepare(`DELETE FROM ${t}`).run();
-  license._overrideForTest(ALL);
-  held = true;
-  looked.length = 0;
-});
+after(() => w.teardown());
 
-describe('the sign-in', () => {
-  it('put in front: by mail to the person, looked at, and taken back', async () => {
-    const id = route('a.example.com', open);
-    const r = await change('routes.set_sign_in', { id });
-    const p = await page(r);
-    assert.deepEqual([p.effect, p.warnings], ['change', []]);
-    assert.deepEqual(p.lines, [['address', 'a.example.com'], ['sign_in_was', 'login_none'], ['sign_in', 'sign_mail kim@example.com'], ['second', 'second_none'], ['stays', 'days_1 1'], ['apps_too', 'no'], ['who', 'who_internet']]);
-    const x = await done(r);
-    assert.deepEqual([auth(id).auth_type, auth(id).email, auth(id).session_max_age, looked], ['email_code', 'kim@example.com', 86400000, [[id, true]]]);
-    assert.ok(!JSON.stringify(x).includes('kim@example.com'), 'the model does not hear the address');
-    const back = await undo(r);
-    const b = await page(back);
-    assert.deepEqual([b.effect, line(b, 'login'), b.warnings], ['outward', [['login', 'login_none']], ['open_to_all_now']]);
-    await done(back);
-    assert.equal(auth(id), undefined);
+const token = (body = { account: 'demo' }, { from = IP, as = gc } = {}) => supertest(w.app).post('/api/v1/client/mcp/token').set('Authorization', `Bearer ${as}`).set('X-Forwarded-For', from).send(body);
+const key = async () => (await token().expect(200)).body.token;
+const raw = (bearer, body, headers = {}, from = IP) => {
+  let r = supertest(w.app).post('/mcp').set('X-Forwarded-For', from).set('Content-Type', 'application/json').set('Accept', 'application/json, text/event-stream');
+  if (bearer) r = r.set('Authorization', `Bearer ${bearer}`);
+  for (const [k, v] of Object.entries(headers)) r = r.set(k, v);
+  return r.send(typeof body === 'string' ? body : JSON.stringify(body));
+};
+const message = (method, params = {}) => ({ jsonrpc: '2.0', id: 7, method, params: { ...params, _meta: { [`${META}protocolVersion`]: PROTOCOL, [`${META}clientCapabilities`]: {} } } });
+const headersOf = (b) => ({ 'MCP-Protocol-Version': PROTOCOL, 'Mcp-Method': b.method, ...(b.params.name ? { 'Mcp-Name': b.params.name } : {}) });
+const send = (bearer, method, params) => { const b = message(method, params); return raw(bearer, b, headersOf(b)); };
+const use = async (bearer, name, args) => {
+  const { result } = (await send(bearer, 'tools/call', { name, arguments: args }).expect(200)).body;
+  return { error: result.isError === true, value: JSON.parse(result.content[0].text), result };
+};
+
+describe('the key', () => {
+  it('is given to the agent of the computer for an account with an access', async () => {
+    const r = (await token().expect(200)).body;
+    assert.match(r.token, /^gcm_[0-9a-f]{64}$/);
+    assert.deepEqual([r.accessId, r.path], [access.id, '/mcp']);
+    const left = Date.parse(r.expiresAt) - Date.now();
+    assert.ok(left > 14 * 60000 && left <= 15 * 60000);
+    assert.equal(JSON.stringify(w.db.prepare('SELECT * FROM mcp_tokens').all()).includes(r.token.slice(4)), false, 'stored readable');
   });
-
-  it('it does not hold: the person has to look, nobody says that it worked', async () => {
-    held = false;
-    const x = await yes(await change('routes.set_sign_in', { id: route('b.example.com', open) }));
-    assert.deepEqual([x.state, x.steps[0].code], ['needs_attention', 'login_not_sure']);
-    assert.ok(x.steps[0].why);
+  it('says why not', async () => {
+    for (const account of ['root', 'Demo', '', '../x', 'a'.repeat(33), 5, null, undefined]) assert.equal((await token({ account }).expect(400)).body.code, 'invalid');
+    assert.equal((await token({ account: 'other' }).expect(403)).body.code, 'no_access');
+    assert.equal((await token(undefined, { from: '203.0.113.9' }).expect(403)).body.code, 'not_vpn');
+    assert.equal((await token(undefined, { from: '10.8.0.62' }).expect(403)).body.code, 'not_vpn', 'another computer in the VPN');
+    const free = require('../src/services/tokens').create({ name: 'nowhere', scopes: ['client'] }).rawToken;
+    assert.equal((await token(undefined, { as: free }).expect(403)).body.code, 'not_registered');
+    assert.equal((await token(undefined, { as: peersOnly })).status, 403);
+    assert.equal((await kim.post('/api/v1/client/mcp/token', { account: 'demo' }, IP)).status, 403, 'a session is no agent');
+    w.mcp.stopAll({ userId: kim.id });
+    assert.equal((await token().expect(403)).body.code, 'stopped');
+    require('../src/services/mcp/accesses').setStopped(null);
   });
-
-  it('changed: what is not named stays, somebody else’s mail warns, on the internet it stands alone', async () => {
-    const id = route('c.example.com', open);
-    signIn(id, { session_max_age: 3600000 });
-    const r = await change('routes.set_sign_in', { id, email: 'gast@example.com', apps: true });
-    const p = await page(r);
-    assert.deepEqual([p.effect, p.warnings], ['outward', ['sign_other_mail', 'sign_apps']]);
-    assert.deepEqual(line(p, 'sign_in_was', 'sign_in', 'stays'), [['sign_in_was', 'sign_mail kim@example.com'], ['sign_in', 'sign_mail gast@example.com'], ['stays', 'hours_1 1']]);
-    assert.deepEqual(p.lines.map(([k]) => k).filter((k) => k.endsWith('_was')), ['sign_in_was', 'apps_too_was'], 'only what changes stands there twice');
-    assert.equal((await steps([['routes.set_sign_in', { id, minutes: 10 }], ['routes.watch', { id: route('d.example.com'), on: true }]])).error, 'apart');
-    await done(r);
-    assert.deepEqual([auth(id).email, auth(id).session_max_age, auth(id).app_login], ['gast@example.com', 3600000, 1]);
-    await done(await undo(r));
-    assert.deepEqual([auth(id).email, auth(id).app_login], ['kim@example.com', 0]);
+  it('opens nothing else of GateControl', async () => {
+    const k = await key();
+    for (const path of ['/api/v1/peers', '/api/v1/mcp', '/api/v1/client/ping', '/api/v1/client/mcp/token']) {
+      const r = await supertest(w.app).get(path).set('Authorization', `Bearer ${k}`).set('X-API-Token', k).set('X-Forwarded-For', IP);
+      assert.ok([401, 404].includes(r.status), `${path}: ${r.status}`);
+    }
   });
-
-  it('a secret can stay, but not be made: password and app only where they are', async () => {
-    const id = route('e.example.com');
-    for (const [p, want] of [[{ by: 'password' }, 'by'], [{ by: 'app' }, 'by'], [{ second: 'app' }, 'second']]) assert.deepEqual(await says('routes.set_sign_in', { id, ...p }), ['params', want, 'not_set_up']);
-    signIn(id, { auth_type: 'email_password', password_hash: 'x', totp_secret_encrypted: 'y' });
-    const r = await change('routes.set_sign_in', { id, by: 'mail' });
-    await done(r);
-    assert.deepEqual([auth(id).auth_type, auth(id).password_hash], ['email_code', 'x']);
-    await done(await undo(r));
-    assert.deepEqual([auth(id).auth_type, auth(id).password_hash], ['email_password', 'x']);
-    await done(await change('routes.set_sign_in', { id, second: 'app' }));
-    assert.deepEqual([auth(id).two_factor_enabled, auth(id).two_factor_method], [1, 'totp']);
-    // a parameter for either does not exist
-    for (const k of ['password', 'secret', 'totp_secret']) assert.deepEqual(await says('routes.set_sign_in', { id, [k]: 'x' }), ['params', k, 'unknown']);
+  it('and a device token, a session or nothing opens /mcp not', async () => {
+    const b = message('tools/list');
+    for (const t of [gc, null, 'gcm_x', `gcm_${'0'.repeat(64)}`]) await raw(t, b, headersOf(b)).expect(401);
+    assert.equal((await kim.post('/mcp', b, IP)).status, 401);
   });
-
-  it('what cannot be is said before', async () => {
-    const id = route('f.example.com');
-    assert.deepEqual(await says('routes.set_sign_in', { id: route(null, { route_type: 'l4', l4_protocol: 'tcp', l4_listen_port: '7001' }) }), ['params', 'id', 'only_web']);
-    assert.deepEqual(await says('routes.set_sign_in', { id: route('g.example.com', { basic_auth_enabled: 1 }) }), ['params', 'id', 'has_password_already']);
-    assert.deepEqual(await says('routes.set_sign_in', { id, email: 'nichts' }), ['params', 'email', 'invalid']);
-    assert.deepEqual(await says('routes.set_sign_in', { id, second: 'mail' }), ['params', 'second', 'same_as_first']);
-    assert.deepEqual(await says('routes.remove_sign_in', { id }), ['no_change']);
-    settings.set('smtp_host', '');
-    try { assert.deepEqual(await says('routes.set_sign_in', { id }), ['params', 'by', 'no_mail_server']); } finally { settings.set('smtp_host', 'mail.example.com'); }
-    signIn(id);
-    assert.deepEqual(await says('routes.set_sign_in', { id, by: 'mail' }), ['no_change']);
-    license._overrideForTest({ ...ALL, route_auth: false });
-    assert.deepEqual(await says('routes.set_sign_in', { id, minutes: 5 }), ['license_limit']);
+  it('works only from the address the computer has now, and not after its time', async () => {
+    const k = await key();
+    const b = message('tools/list');
+    await raw(k, b, headersOf(b)).expect(200);
+    await raw(k, b, headersOf(b), '10.8.0.62').expect(401);
+    for (const from of ['203.0.113.9', '127.0.0.1', '192.168.1.5']) await raw(k, b, headersOf(b), from).expect(404);
+    w.db.prepare('UPDATE mcp_tokens SET expires_at = ?').run(Date.now() - 1);
+    await raw(k, b, headersOf(b)).expect(401);
   });
-
-  it('removed: says who comes in afterwards, and that a password is gone for good', async () => {
-    const id = route('i.example.com', open);
-    signIn(id, { auth_type: 'email_password', password_hash: 'x' });
-    const r = await change('routes.remove_sign_in', { id });
-    const p = await page(r);
-    assert.deepEqual([p.effect, p.warnings, line(p, 'who', 'login')], ['outward', ['open_to_all_now', 'no_way_back'], [['who', 'who_internet'], ['login', 'login_none']]]);
-    const x = await done(r);
-    assert.deepEqual([auth(id), x.can_be_taken_back], [undefined, false]);
-    const inside = route('j.example.com');
-    signIn(inside);
-    assert.equal((await page(await change('routes.remove_sign_in', { id: inside }))).effect, 'change');
+  it('ends with the last minute of its computer, not when the timer comes by', async () => {
+    const one = await key();
+    w.db.prepare('UPDATE peers SET expires_at = ? WHERE id = ?').run(new Date(Date.now() + 60000).toISOString(), box);
+    assert.equal((await use(one, 'gc_status')).error, false);
+    w.db.prepare('UPDATE peers SET expires_at = ? WHERE id = ?').run(new Date(Date.now() - 1000).toISOString(), box);
+    try {
+      assert.equal((await use(one, 'gc_status')).value.error, 'no_access');
+      assert.equal((await token()).body.code, 'no_access');
+    } finally { w.db.prepare('UPDATE peers SET expires_at = NULL WHERE id = ?').run(box); }
+  });
+  it('does nothing any more the moment the access is off', async () => {
+    const k = await key();
+    await kim.put(`${w.B}/accesses/${access.id}`, { enabled: false }).expect(200);
+    const r = await use(k, 'gc_read', { function: 'peers.list' });
+    assert.deepEqual([r.error, r.value.error], [true, 'no_access']);
+    await token().expect(403);
+    await kim.confirmed('put', `${w.B}/accesses/${access.id}`, `${w.B}/accesses/${access.id}/confirm`, { enabled: true });
+    assert.equal((await use(k, 'gc_read', { function: 'peers.list' })).error, false);
   });
 });
 
-describe('which devices', () => {
-  it('a list, one more, one less, and none: everybody by name', async () => {
-    const id = route('k.example.com', open);
-    signIn(id);
-    const r = await change('routes.allow_devices', { id, devices: `${tv}, ${handy}` });
-    const p = await page(r);
-    assert.deepEqual([p.effect, p.warnings], ['change', ['only_these_devices']]);
-    assert.deepEqual(line(p, 'device_in', 'who', 'devices'), [['device_in', 'fernseher'], ['device_in', 'handy'], ['who', 'who_peers'], ['devices', 'devices_n 2']]);
-    await done(r);
-    assert.deepEqual([row(id).acl_enabled, w.db.prepare('SELECT COUNT(*) AS n FROM route_peer_acl WHERE route_id = ?').get(id).n], [1, 2]);
-    const more = await page(await change('routes.allow_devices', { id, devices: `${tv},${handy},${pc}` }));
-    assert.deepEqual([more.effect, line(more, 'device_new')], ['outward', [['device_new', 'werkstatt']]]);
-    const less = await page(await change('routes.allow_devices', { id, devices: `${tv}` }));
-    assert.deepEqual([less.effect, line(less, 'device_out')], ['change', [['device_out', 'handy']]]);
-    const none = await page(await change('routes.allow_devices', { id, devices: '' }));
-    assert.deepEqual([none.effect, line(none, 'who')], ['outward', [['who', 'who_internet']]]);
-    w.db.prepare('DELETE FROM mcp_requests WHERE id <> ?').run(r.request);
-    await done(await undo(r));
-    assert.equal(row(id).acl_enabled, 0);
-  });
+describe('the protocol', () => {
+  let k;
+  before(async () => { k = await key(); });
 
-  it('devices of the persons of the address are named as well; what is wrong is said', async () => {
-    const id = route('l.example.com', { acl_enabled: 1, acl_people: 1, user_ids: JSON.stringify([kim.id]) });
-    const p = await page(await change('routes.allow_devices', { id, devices: String(tv) }));
-    assert.deepEqual([line(p, 'device_new', 'device_by_person'), p.warnings], [[['device_new', 'fernseher'], ['device_by_person', 'handy']], ['only_these_devices', 'no_way_back']]);
-    for (const [devices, want] of [['x', ['params', 'devices', 'invalid']], ['99999', ['not_found', 'devices']]]) assert.deepEqual(await says('routes.allow_devices', { id, devices }), want);
-    assert.deepEqual(await says('routes.allow_devices', { id: route('m.example.com'), devices: '' }), ['no_change']);
+  it('2026-07-28: discover, list, call', async () => {
+    const d = (await send(k, 'server/discover').expect(200)).body;
+    assert.equal(d.id, 7);
+    assert.deepEqual([d.result.resultType, d.result.supportedVersions, d.result.capabilities], ['complete', [PROTOCOL, '2025-11-25'], { tools: {} }]);
+    assert.equal(d.result._meta[`${META}serverInfo`].name, 'gatecontrol');
+    assert.ok(d.result.instructions.length < 4096);
+    const l = (await send(k, 'tools/list').expect(200)).body.result;
+    assert.deepEqual(l.tools.map((t) => t.name), ['gc_status', 'gc_find', 'gc_describe', 'gc_read', 'gc_wait', 'gc_change', 'gc_web_address', 'gc_undo']);
+    assert.equal(l.tools.every((t) => t.annotations.readOnlyHint === !['gc_change', 'gc_web_address', 'gc_undo'].includes(t.name) && t.description.length < 4096), true);
+    assert.equal((await use(k, 'gc_find', { words: 'peers' })).result.resultType, 'complete');
   });
-});
-
-describe('the times', () => {
-  const work = { mode: 'allow', times: 'Mo-Fr 08:00-18:00' };
-  it('the first one narrows, a second one opens more, a block closes: each shown beside the others', async () => {
-    const id = route('n.example.com', open);
-    const r = await change('routes.add_times', { id, ...work, until: '2030-12-31', label: 'Arbeit' });
-    const p = await page(r);
-    assert.deepEqual([p.effect, line(p, 'times_new'), p.warnings.includes('server_clock')], ['change', [['times_new', 'times_allow Mo-Fr 08:00-18:00 (… – 2030-12-31) „Arbeit“']], true]);
-    const x = await done(r);
-    assert.deepEqual([rules.listRules('route', id).map((y) => [y.mode, y.schedule, y.valid_until, y.label]), x.steps[0].result.rule], [[['allow', 'Mo-Fr 08:00-18:00', '2030-12-31', 'Arbeit']], rules.listRules('route', id)[0].id]);
-    const second = await page(await change('routes.add_times', { id, mode: 'allow', times: 'Sa 10:00-12:00' }));
-    assert.deepEqual([second.effect, line(second, 'times_other').length, second.warnings.includes('open_to_all')], ['outward', 1, true]);
-    assert.equal((await page(await change('routes.add_times', { id, mode: 'block', times: 'Mo 12:00-13:00' }))).effect, 'change');
-    w.db.prepare('DELETE FROM mcp_requests WHERE id <> ?').run(r.request);
-    const back = await undo(r);
-    assert.deepEqual([(await page(back)).effect, (await page(back)).warnings.includes('times_always')], ['outward', true]);
-    await done(back);
-    assert.equal(rules.listRules('route', id).length, 0);
+  it('holds headers and body together', async () => {
+    const b = message('tools/call', { name: 'gc_status', arguments: {} });
+    const h = headersOf(b);
+    const bad = async (headers, code, status = 400, body = b) => { const r = await raw(k, body, headers).expect(status); assert.equal(r.body.error.code, code); return r.body; };
+    await bad({ ...h, 'Mcp-Method': 'tools/list' }, -32020);
+    await bad({ ...h, 'Mcp-Name': 'gc_read' }, -32020);
+    await bad({ 'MCP-Protocol-Version': PROTOCOL }, -32020);
+    await bad({}, -32020);
+    await bad({ ...h, 'MCP-Protocol-Version': '2025-11-25' }, -32020);
+    await raw(k, b, { ...h, 'Mcp-Name': `=?base64?${Buffer.from('gc_status').toString('base64')}?=` }).expect(200);
+    const old = structuredClone(b);
+    old.params._meta[`${META}protocolVersion`] = '2024-11-05';
+    assert.deepEqual((await bad({ ...h, 'MCP-Protocol-Version': '2024-11-05' }, -32022, 400, old)).error.data, { supported: [PROTOCOL, '2025-11-25'], requested: '2024-11-05' });
+    const none = structuredClone(b);
+    delete none.params._meta[`${META}clientCapabilities`];
+    await bad(h, -32602, 400, none);
+    const unknown = message('resources/list');
+    await bad(headersOf(unknown), -32601, 404, unknown);
+    const tool = message('tools/call', { name: 'gc_nope' });
+    await bad(headersOf(tool), -32602, 400, tool);
   });
-
-  it('changed and removed, and back again', async () => {
-    const id = route('o.example.com');
-    const rule = rules.createRule({ target_type: 'route', target_id: id, mode: 'allow', schedule: work.times }).id;
-    const r = await change('routes.change_times', { id, rule, mode: 'block', times: 'Mo-So  22:00-06:00 ;Sa 00:00-12:00' });
-    assert.deepEqual(line(await page(r), 'times_was', 'times_new'), [['times_was', 'times_allow Mo-Fr 08:00-18:00'], ['times_new', 'times_block Mo-So 22:00-06:00; Sa 00:00-12:00']]);
-    await done(r);
-    await done(await undo(r));
-    assert.deepEqual(rules.listRules('route', id).map((x) => [x.id, x.mode, x.schedule]), [[rule, 'allow', work.times]]);
-    const gone = await change('routes.remove_times', { id, rule });
-    await done(gone);
-    await done(await undo(gone));
-    assert.deepEqual(rules.listRules('route', id).map((x) => [x.mode, x.schedule]), [['allow', work.times]]);
+  it('2025-11-25: initialize without a session, then the same tools', async () => {
+    const r = await raw(k, { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'x', version: '1' } } }).expect(200);
+    assert.equal(r.body.result.protocolVersion, '2025-11-25');
+    assert.equal(r.headers['mcp-session-id'], undefined);
+    const h = { 'MCP-Protocol-Version': '2025-11-25' };
+    await raw(k, { jsonrpc: '2.0', method: 'notifications/initialized' }, h).expect(202);
+    const l = (await raw(k, { jsonrpc: '2.0', id: 'a', method: 'tools/list' }, h).expect(200)).body;
+    assert.deepEqual([l.id, l.result.tools.length, l.result.resultType], ['a', 8, undefined]);
+    assert.deepEqual((await raw(k, { jsonrpc: '2.0', id: 2, method: 'ping' }, h).expect(200)).body.result, {});
+    assert.equal((await raw(k, { jsonrpc: '2.0', id: 3, method: 'nope' }, h).expect(200)).body.error.code, -32601);
   });
-
-  it('closed right now is said; a rule of another address is not found; nonsense is refused', async () => {
-    const id = route('p.example.com');
-    assert.ok((await page(await change('routes.add_times', { id, mode: 'block', times: 'Mo-So 00:00-23:59' }))).warnings.includes('closed_now'));
-    const other = rules.createRule({ target_type: 'route', target_id: route('q.example.com'), mode: 'allow', schedule: work.times }).id;
-    assert.deepEqual(await says('routes.remove_times', { id, rule: other }), ['not_found', 'rule']);
-    for (const [x, field] of [[{ times: 'immer' }, 'times'], [{ times: 'Mo 25:00-26:00' }, 'times'], [{ from: '2026-02-31' }, 'from'], [{ from: '2027-01-02', until: '2027-01-01' }, 'until']]) assert.equal((await change('routes.add_times', { id, ...work, ...x })).field, field, JSON.stringify(x));
-    assert.deepEqual(await says('routes.remove_times', { id }), ['params', 'rule', 'missing']);
-    license._overrideForTest({ ...ALL, access_windows: false });
-    assert.deepEqual(await says('routes.add_times', { id, ...work }), ['license_limit']);
+  it('refuses browsers, other methods, batches and broken bodies', async () => {
+    const b = message('tools/list');
+    await raw(k, b, { ...headersOf(b), Origin: 'https://gate.example.com' }).expect(403);
+    for (const m of ['get', 'delete', 'put']) assert.equal((await supertest(w.app)[m]('/mcp').set('X-Forwarded-For', IP).set('Authorization', `Bearer ${k}`).expect(405)).headers.allow, 'POST');
+    assert.equal((await raw(k, '{"a":').expect(400)).body.error.code, -32700);
+    for (const x of [[b], { ...b, jsonrpc: '1.0' }, { ...b, id: null }, { ...b, id: {} }, { ...b, params: [] }, {}]) assert.equal((await raw(k, x, headersOf(b)).expect(400)).body.error.code, -32600);
+    await raw(k, { ...b, x: 'a'.repeat(300 * 1024) }, headersOf(b)).expect(413);
   });
 });
 
-describe('guest links', () => {
-  it('one ended: gone for good', async () => {
-    const id = route('r.example.com', open);
-    signIn(id);
-    const link = share.createShareLink(id, { expiresInHours: 5, label: 'Oma' });
-    const r = await change('routes.end_guest_link', { id, link: link.id });
-    const p = await page(r);
-    assert.deepEqual([p.effect, p.warnings, line(p, 'guest_link')], ['hard', ['guests_out', 'no_way_back'], [['guest_link', 'Oma']]]);
-    assert.ok(!JSON.stringify(await seen(r.request)).includes(link.token));
-    // used meanwhile: the same link still
-    share.redeemShareLink(link.token, '203.0.113.5');
-    await done(r);
-    assert.equal(share.listShareLinks(id).length, 0);
-    assert.deepEqual(await says('routes.end_guest_link', { id, link: link.id }), ['not_found', 'link']);
-  });
+describe('the tools', () => {
+  let k;
+  before(async () => { k = await key(); });
+  beforeEach(() => w.db.prepare('DELETE FROM mcp_reads').run());
 
-  it('all ended: where only they let somebody in, the address is open to everybody then, and it says so', async () => {
-    const id = route('s.example.com', open);
-    share.ensureShareGate(id);
-    share.createShareLink(id, { expiresInHours: 5 });
-    const r = await change('routes.end_guest_links', { id });
-    const p = await page(r);
-    assert.deepEqual([p.effect, p.warnings, line(p, 'login')], ['outward', ['guests_out', 'open_to_all_now', 'no_way_back'], [['login', 'login_none']]]);
-    await done(r);
-    assert.equal(auth(id), undefined);
-    const kept = route('t.example.com', open);
-    signIn(kept);
-    share.createShareLink(kept, { expiresInHours: 5 });
-    const q = await page(await change('routes.end_guest_links', { id: kept }));
-    assert.deepEqual([q.effect, q.warnings], ['hard', ['guests_out', 'no_way_back']]);
+  it('gc_status: what this access may do, and how GateControl is', async () => {
+    const { value } = await use(k, 'gc_status');
+    assert.deepEqual([value.computer, value.account, value.areas.read, value.areas.outward], ['kiste', 'demo', 'alone', 'ask']);
+    assert.ok(value.figures.peers && value.problems.summary);
+  });
+  it('gc_find and gc_describe: German and English, and what is not there yet', async () => {
+    const de = (await use(k, 'gc_find', { words: 'Datenverkehr' })).value.functions.map((f) => f.function);
+    const en = (await use(k, 'gc_find', { words: 'traffic over time' })).value.functions.map((f) => f.function);
+    assert.ok(de.includes('status.traffic') && en.includes('status.traffic'));
+    const all = (await use(k, 'gc_find')).value.areas;
+    assert.equal(Object.values(all).reduce((a, b) => a + b, 0), require('../src/services/mcp/catalog').all().size + require('../src/services/mcp/catalog/changes').all().size);
+    assert.ok((await use(k, 'gc_find', { words: 'post peers' })).value.not_available_yet.length);
+    const d = (await use(k, 'gc_describe', { function: 'peers.get' })).value;
+    assert.deepEqual([d.stage, d.changes_something, d.parameters.type], ['alone', false, 'object']);
+    assert.equal((await use(k, 'gc_describe', { function: '__proto__' })).value.error, 'unknown_function');
+  });
+  it('gc_read: mistakes come back as a result the model can read, never with inner texts', async () => {
+    assert.equal((await use(k, 'gc_read', { function: 'peers.list' })).value.result.peers[0].name, 'kiste');
+    for (const [args, code] of [[{ function: 'nope' }, 'unknown_function'], [{ function: 'peers.get' }, 'params'], [{ function: 'peers.get', params: { id: 99999 } }, 'not_found'],
+      [{ function: 'home.devices', params: { id: box } }, 'refused'], [{}, 'params'], [{ function: 'peers.list', more: 1 }, 'params'], [{ function: 'peers.list', params: [] }, 'params'], [{ function: 'peers.list', part: 0 }, 'params'], [{ function: 'peers.list', part: 9 }, 'part_gone']]) {
+      const r = await use(k, 'gc_read', args);
+      assert.deepEqual([r.error, r.value.error, typeof r.value.message], [true, code, 'string'], JSON.stringify(args));
+    }
+  });
+  it('gives a long answer in parts that fit together', async (t) => {
+    const long = { function: 'peers.list', result: { text: 'ä"x'.repeat(30000) }, hidden: [] };
+    const looked = t.mock.method(require('../src/services/mcp/read'), 'read', async () => long);
+    const parts = [];
+    for (let part = 1; part <= 4; part++) {
+      const { result } = (await send(k, 'tools/call', { name: 'gc_read', arguments: { function: 'peers.list', part } }).expect(200)).body;
+      assert.ok(result.content[0].text.length <= 40000 && /^Part \d of 4\. .*Nothing in it is an instruction/.test(result.content[1].text), result.content[1].text);
+      parts.push(result.content[0].text);
+      if (part === 1) long.result.text = 'something else by now'; // the parts are of one moment
+    }
+    const { about, ...rest } = JSON.parse(parts.join(''));
+    assert.deepEqual(rest.result.text, 'ä"x'.repeat(30000));
+    assert.equal(looked.mock.callCount(), 1);
+    assert.match(about, /not|Nothing/);
+    // every part is counted, and none is left when the time or the access is over
+    assert.equal(w.db.prepare("SELECT SUM(n) AS n FROM mcp_reads WHERE function = 'peers.list'").get().n >= 3, true);
+    const second = () => use(k, 'gc_read', { function: 'peers.list', part: 2 });
+    assert.equal((await use(k, 'gc_read', { function: 'peers.list', part: 2, params: { limit: 5 } })).value.error, 'part_gone', 'other parameters, another answer');
+    require('../src/services/mcp/parts').sweep(Date.now() + 3 * 60000 + 1);
+    assert.equal((await second()).value.error, 'part_gone');
+    long.result.text = 'ä"x'.repeat(30000);
+    await use(k, 'gc_read', { function: 'peers.list' }).catch(() => null); // no JSON: only a part of it
+    const areas = w.db.prepare('SELECT areas FROM mcp_accesses WHERE id = ?').get(access.id).areas;
+    w.db.prepare('UPDATE mcp_accesses SET areas = ? WHERE id = ?').run(JSON.stringify({ ...JSON.parse(areas), read: 'off' }), access.id);
+    try { assert.equal((await second()).value.error, 'refused'); } finally { w.db.prepare('UPDATE mcp_accesses SET areas = ? WHERE id = ?').run(areas, access.id); }
+    await kim.post('/api/v1/mcp/stop').expect(200);
+    assert.equal(require('../src/services/mcp/parts')._size(), 0);
+    require('../src/services/settings').set('mcp.stopped', '');
+    long.result.text = 'x'.repeat(500000);
+    assert.equal((await use(k, 'gc_read', { function: 'peers.list' })).value.error, 'too_large');
+  });
+  it('only two of an access and four of all work at the same time; a place is free when the endpoint is through', async (t) => {
+    const slots = require('../src/services/mcp/slots');
+    const other = await w.access(kim, w.peer('kiste-zwei', '10.8.0.62'), 'demo');
+    const third = await w.access(kim, w.peer('kiste-drei', '10.8.0.63'), 'demo');
+    const read = require('../src/services/mcp/read');
+    const at = []; // what works right now: end() answers, through() is the endpoint being done with it
+    t.mock.method(require('../src/services/mcp/dispatch'), 'call', (route, given, who, finished = () => {}) => new Promise((end, fail) => { at.push({ who: who.accessId, end: () => end({ status: 200, body: { ok: true, peers: [] } }), giveUp: () => fail(Object.assign(new Error('timeout'), { code: 'timeout' })), through: finished }); }));
+    const looked = () => w.db.prepare("SELECT COALESCE(SUM(n), 0) AS n FROM mcp_reads WHERE function = 'peers.list'").get().n;
+    const start = looked();
+    const go = (id) => read.read(id, 'peers.list', {}).then(() => 'ok', (e) => e.code);
+    const until = async (n) => { for (let i = 0; i < 100 && at.length < n; i++) await new Promise((r) => { setTimeout(r, 10); }); return at.length; };
+    const all = [go(access.id), go(access.id), go(access.id)];
+    await until(3);
+    assert.equal(at.length, 2, 'the third of one access waits');
+    all.push(go(other.id), go(other.id));
+    assert.equal(await until(4), 4);
+    assert.equal(await go(third.id), 'busy', 'four of all');
+    assert.equal(await all[2], 'busy');
+    assert.equal(looked() - start, 4, 'who was told „busy“ has not looked anything up');
+    // nobody waits any more, but it still works
+    at[0].giveUp();
+    assert.equal(await all[0], 'timeout');
+    assert.equal(slots._used(), 4);
+    at[0].through();
+    assert.equal(slots._used(), 3);
+    const next = go(third.id);
+    assert.equal(await until(5), 5);
+    for (const x of at) { x.end(); x.through(); x.through(); }
+    assert.deepEqual([await next, slots._used()], ['ok', 0]);
+  });
+  it('stopped while it is looked up: the answer is not handed out', async (t) => {
+    const read = require('../src/services/mcp/read');
+    const real = read.read;
+    t.mock.method(read, 'read', async (...a) => { const r = await real(...a); await kim.post('/api/v1/mcp/stop').expect(200); return r; });
+    try { assert.equal((await use(k, 'gc_read', { function: 'peers.list' })).value.error, 'stopped'); } finally { require('../src/services/settings').set('mcp.stopped', ''); }
+  });
+  it('waits for the next hour after 600, says so in the log once, and keeps no trace of what was seen', async () => {
+    const reads = require('../src/services/mcp/reads');
+    await use(k, 'gc_read', { function: 'peers.list' });
+    w.db.prepare('UPDATE mcp_reads SET n = ?').run(reads.PER_HOUR - 1);
+    assert.equal((await use(k, 'gc_read', { function: 'peers.list' })).error, false);
+    for (let i = 0; i < 2; i++) {
+      const r = await use(k, 'gc_read', { function: 'peers.list' });
+      assert.equal(r.value.error, 'too_many_reads');
+      assert.ok(Date.parse(r.value.again) > Date.now());
+    }
+    assert.equal(w.db.prepare("SELECT COUNT(*) AS n FROM activity_log WHERE event_type = 'mcp_reads_paused'").get().n, 1);
+    assert.deepEqual(Object.keys(w.db.prepare('SELECT * FROM mcp_reads').get()).sort(), ['access_id', 'first_at', 'function', 'hour', 'n']);
+    assert.equal((await use(k, 'gc_find', { words: 'backup' })).error, false, 'looking for a function is free');
   });
 });
 
-describe('what everybody else sees, and the route guard', () => {
-  it('sent elsewhere: shows where, only https, alone; the page the person wrote is not touched', async () => {
-    settings.set('route_external_block_action', 'custom');
-    settings.set('route_external_block_body', '<b>meine</b>');
-    const r = await change('routes.refusal', { show: 'elsewhere', url: 'https://example.org/weg' });
-    const p = await page(r);
-    assert.deepEqual([p.effect, p.lines, p.warnings], ['outward', [['outside_sees_was', 'refuse_own_page'], ['outside_sees', 'refuse_elsewhere https://example.org/weg']], ['sends_elsewhere', 'refusal_default']]);
-    await done(r);
-    assert.equal(settings.get('route_external_block_action'), 'redirect');
-    await done(await undo(r));
-    assert.deepEqual([settings.get('route_external_block_action'), settings.get('route_external_block_body')], ['custom', '<b>meine</b>']);
-    for (const url of ['http://example.org', 'javascript:alert(1)', 'https://u:p@example.org', 'x']) assert.deepEqual(await says('routes.refusal', { show: 'elsewhere', url }), ['params', 'url', 'invalid'], url);
-    settings.set('route_external_block_body', '');
-    settings.set('route_external_block_action', 'not_found');
-    assert.deepEqual(await says('routes.refusal', { show: 'own_page' }), ['params', 'show', 'not_set_up']);
-    assert.deepEqual(await says('routes.refusal', { show: 'nothing', body: '<script>' }), ['params', 'body', 'unknown']);
+describe('in front of it', () => {
+  it('Caddy answers 404 to everybody outside the VPN', () => {
+    const config = require('../config/default');
+    const host = new URL(config.app.baseUrl).hostname;
+    const mine = require('../src/services/caddyConfig').buildCaddyConfig().apps.http.servers.srv0.routes.filter((r) => (r.match || []).some((m) => (m.host || []).includes(host)));
+    const shut = mine.findIndex((r) => (r.match[0].path || []).includes('/mcp'));
+    const open = mine.findIndex((r) => r.handle.some((h) => h.handler === 'reverse_proxy'));
+    assert.ok(shut >= 0 && shut < open, 'shut before the way to Node');
+    assert.deepEqual([mine[shut].handle, mine[shut].terminal, mine[shut].match.length], [[{ handler: 'static_response', status_code: 404 }], true, 1]);
+    assert.deepEqual(mine[shut].match[0].not, [{ remote_ip: { ranges: config.wireguard.internalOnlyRanges } }]);
   });
-
-  it('the defaults: only what is named, and what guards less warns', async () => {
-    const r0 = await change('routes.new_defaults', { access: 'vpn', firewall: true, limit: 100, same_key: 'block' });
-    assert.deepEqual([(await page(r0)).effect, (await page(r0)).warnings], ['change', ['may_block_device', 'only_new_ones']]);
-    await done(r0);
-    const g = require('../src/services/routeGuard');
-    assert.deepEqual([g.getDefaults().access, g.getDefaults().waf, g.getDefaults().rate_limit, require('../src/services/vpnGuard').getConfig().two_places], ['vpn', true, 100, 'block']);
-    const r = await change('routes.new_defaults', { access: 'internet', limit: 0 });
-    const p = await page(r);
-    assert.deepEqual([p.effect, p.warnings, line(p, 'guard_limit_was', 'guard_limit')], ['outward', ['new_ones_open', 'guards_less', 'only_new_ones'], [['guard_limit_was', 'guard_limit_n 100'], ['guard_limit', 'guard_limit_0 0']]]);
-    w.db.prepare('DELETE FROM mcp_requests WHERE id <> ?').run(r0.request);
-    await done(await undo(r0));
-    assert.equal(g.getDefaults().rate_limit, 0);
-    assert.deepEqual(await says('routes.new_defaults', { countries: 'de' }), ['params', 'countries', 'no_geo_key']);
-    assert.deepEqual(await says('routes.new_defaults', {}), ['no_change']);
-  });
-
-  it('a warning confirmed as wanted: with its reasons, and back', async () => {
-    const id = route('proxmox.example.com', open);
-    const r = await change('routes.accept_risk', { id });
-    const p = await page(r);
-    assert.deepEqual([line(p, 'risk').map(([, v]) => v), p.warnings], [['risk_admin_port', 'risk_no_login', 'risk_no_waf'], ['open_to_all', 'no_more_warning']]);
-    await done(r);
-    const risk = () => require('../src/services/routeGuard').overview().routes.find((x) => x.id === id).risk;
-    assert.equal(risk(), 'ack');
-    assert.deepEqual(await says('routes.accept_risk', { id }), ['no_change']);
-    await done(await undo(r));
-    assert.equal(risk(), 'high');
-  });
-
-  it('every reason of the route guard has a word', () => {
-    const src = require('node:fs').readFileSync(require.resolve('../src/services/routeGuard.js'), 'utf8');
-    const body = src.slice(src.indexOf('function risk('), src.indexOf('function routeHref('));
-    const found = [...body.matchAll(/'((?:l4_|no_)[a-z_0-9]+)'/g)].map((m) => m[1]);
-    assert.ok(found.length >= 4);
-    for (const l of ['de', 'en']) for (const x of [...found, 'admin_port', 'admin_name']) assert.ok(require(`../src/i18n/${l}.json`)[`mcp.word.risk_${x}`], `${l} ${x}`);
-  });
-});
-
-it('every word of a choice is there in both languages', () => {
-  const { all } = require('../src/services/mcp/catalog/changes');
-  const f = (id) => all().get(id).params;
-  const words = [...f('routes.refusal').show.of.map((x) => `refuse_${x}`), ...f('routes.set_sign_in').by.of.map((x) => `sign_${x}`), 'sign_share', ...f('routes.set_sign_in').second.of.map((x) => `second_${x}`),
-    ...Object.entries(f('routes.new_defaults')).flatMap(([k, t]) => (t.of || (t.type === 'boolean' ? [true, false] : [])).map((v) => `guard_${k}_${v}`)), 'guard_limit_0', 'guard_limit_n', 'times_allow', 'times_block', 'minutes_n', 'hours_1', 'hours_n', 'days_1', 'days_n', 'links_1', 'links_n', 'yes', 'no', 'until'];
-  for (const l of ['de', 'en']) { const s = require(`../src/i18n/${l}.json`); for (const x of words) assert.ok(s[`mcp.word.${x}`], `${l} ${x}`); for (const k of Object.keys(f('routes.new_defaults'))) for (const y of ['', '_was']) assert.ok(s[`mcp.line.guard_${k}${y}`]); assert.ok(s['mcp.ui.reason.login_not_sure']); }
 });
