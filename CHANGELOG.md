@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.373.0] — 2026-12-31
+
+### Features
+- Dateien auf Gateways und in SSH-Sitzungen des Fernzugriffs (#720)
+
+---
+
 ## [1.372.8] — 2026-12-30
 
 ### Fixes
