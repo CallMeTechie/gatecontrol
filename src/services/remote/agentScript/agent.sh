@@ -220,18 +220,28 @@ install_packages() { # <package …>
   esac || die 'Die Installation ist fehlgeschlagen, siehe oben. Danach die Zeile noch einmal einfügen.' 'The installation failed, see above. Then paste the line again.'
 }
 
-# SSH that somebody may rely on: it runs, and there is an sshd. (After `apt remove openssh-server` Ubuntu leaves ssh.socket active
-# until the next start, with nothing behind it. A service of somebody's own may start an sshd from elsewhere.)
+ssh_units='ssh.socket ssh.service sshd.socket sshd.service'
+
+load_state() { systemctl show -p LoadState --value "$1" 2>/dev/null; }
+
+# Only the rest of a removed package? Its units say not-found, also while one is still active (Ubuntu: ssh.socket, until the next start
+# of the computer, with nothing behind it). Ubuntu 22.04 locks them instead and notes that it was the package.
+left_over() { # <unit>
+  case $(load_state "$1") in
+    not-found) return 0 ;;
+    masked) ! have sshd && [ -e "/var/lib/systemd/deb-systemd-helper-masked/$1" ] ;;
+    *) return 1 ;;
+  esac
+}
+
+# SSH that somebody may rely on, wherever its sshd and its unit come from
 ssh_runs() {
-  systemctl is-active --quiet ssh.service ssh.socket sshd.service sshd.socket || return 1
-  ! have sshd || return 0
-  for unit in ssh.service sshd.service; do
-    [ -f "/etc/systemd/system/$unit" ] && [ ! -L "/etc/systemd/system/$unit" ] && systemctl is-active --quiet "$unit" && return 0
+  systemctl daemon-reload >/dev/null 2>&1 || true
+  for unit in $ssh_units; do
+    if systemctl is-active --quiet "$unit" && [ "$(load_state "$unit")" = loaded ]; then return 0; fi
   done
   return 1
 }
-
-ssh_units='ssh.socket ssh.service sshd.socket sshd.service'
 
 sshd_settings() {
   # (Ubuntu starts sshd on the first connection: its run directory may not exist yet. OpenSSH 10 writes "Port 22".)
@@ -298,18 +308,34 @@ ssh_keys_only() { # <unit>
   printf '%s\n' "$got" | grep -qx 'passwordauthentication no' || { why='sshd -T'; return 2; }
 }
 
+ssh_unclear() { # $why
+  die "SSH ist auf diesem Rechner aus und bleibt aus: Ob seine Einstellungen Passwörter zulassen, ließ sich nicht prüfen. Grund: $why. Prüfe sie als root (Befehl: sshd -t) oder schalte SSH bewusst selbst ein. Danach die Zeile noch einmal einfügen, der Code gilt noch." \
+    "SSH is off on this computer and stays off: whether its settings allow passwords could not be checked. Reason: $why. Check them as root with \"sshd -t\" or switch SSH on yourself on purpose. Then paste the line again, the code is still good."
+}
+
 # Nobody could sign in over SSH so far. Until it was checked the service must not start either (the package starts it),
 # and until the computer is signed in everything is taken back at the end (cleanup).
 hold_ssh() {
-  undo_ssh=yes made_dropin='' ssh_before=''
-  if have sshd; then
-    for unit in $ssh_units; do
-      if systemctl is-enabled --quiet "$unit" 2>/dev/null; then ssh_before="$ssh_before $unit"; fi
-    done
-  else
-    # what a removed package left behind: links that count for nothing, and a socket that would let the new server answer at once
-    for unit in $ssh_units; do systemctl stop "$unit" >/dev/null 2>&1 || true; done
+  ssh_before='' ssh_left='' left_active=''
+  for unit in $ssh_units; do
+    if left_over "$unit"; then
+      ssh_left="$ssh_left $unit"
+      if systemctl is-active --quiet "$unit"; then left_active=yes; fi
+    elif systemctl is-enabled --quiet "$unit" 2>/dev/null; then
+      ssh_before="$ssh_before $unit"
+      why=$unit
+      have sshd || ssh_unclear # a server of somebody's own that is stopped right now
+    fi
+  done
+  # a server under a name nobody knows, or something else: two do not fit, and the try alone would hurt it (/run/sshd goes with
+  # the service that fails). 0016 0A: listens on port 22
+  if [ -z "$left_active" ] && grep -qsE '^ *[0-9]+: [0-9A-F]+:0016 [0-9A-F]+:0000 0A ' /proc/net/tcp /proc/net/tcp6; then
+    die 'Port 22 ist schon belegt, aber nicht von einem bekannten SSH-Dienst. Geändert wurde nichts. Beende das andere Programm, oder richte den Rechner ohne SSH ein (--no-ssh). Der Code gilt noch.' \
+      'Port 22 is in use already, but not by an SSH service this script knows. Nothing was changed. Stop the other program, or set the computer up without SSH (--no-ssh). The code is still good.'
   fi
+  undo_ssh=yes made_dropin=''
+  # a socket that was left over would let the new server answer at once
+  for unit in $ssh_left; do systemctl stop "$unit" >/dev/null 2>&1 || true; done
   # shellcheck disable=SC2086 # a list
   systemctl mask --runtime $ssh_units >/dev/null 2>&1 || true
   if [ ! -e "$sshd_dropin" ]; then
@@ -330,6 +356,11 @@ start_ssh() {
   quiet ssh-keygen -A || true
   # the package is installed: from here on nothing but this script starts the service (a held one shows no settings)
   release_ssh
+  case " $ssh_left " in
+    *' ssh.socket '*)
+      # Debian, Ubuntu 22.04 (one sshd for each connection): the package itself never switches it on, a removed one left it so
+      if [ "$(systemctl show -p Accept --value ssh.socket 2>/dev/null)" = yes ]; then systemctl disable --now ssh.socket >/dev/null 2>&1 || true; fi ;;
+  esac
   if systemctl is-enabled --quiet ssh.socket 2>/dev/null; then unit=ssh.socket; elif [ "$family" = deb ]; then unit=ssh.service; else unit=sshd.service; fi
   checked=0
   ssh_keys_only "$unit" || checked=$?
@@ -337,8 +368,7 @@ start_ssh() {
     0) ;;
     1) die "SSH ist auf diesem Rechner aus und bleibt aus: Seine Einstellungen unter /etc/ssh lassen Anmeldungen mit Passwort zu. Gefunden: $why. Ändere das (PasswordAuthentication no) oder schalte SSH bewusst selbst ein. Danach die Zeile noch einmal einfügen, der Code gilt noch." \
       "SSH is off on this computer and stays off: its settings below /etc/ssh allow signing in with a password. Found: $why. Change that (PasswordAuthentication no) or switch SSH on yourself on purpose. Then paste the line again, the code is still good." ;;
-    *) die "SSH ist auf diesem Rechner aus und bleibt aus: Ob seine Einstellungen Passwörter zulassen, ließ sich nicht prüfen. Grund: $why. Prüfe sie als root (Befehl: sshd -t) oder schalte SSH bewusst selbst ein. Danach die Zeile noch einmal einfügen, der Code gilt noch." \
-      "SSH is off on this computer and stays off: whether its settings allow passwords could not be checked. Reason: $why. Check them as root with \"sshd -t\" or switch SSH on yourself on purpose. Then paste the line again, the code is still good." ;;
+    *) ssh_unclear ;;
   esac
   quiet systemctl enable --now "$unit" || die 'Der SSH-Dienst startet nicht (systemctl status ssh).' 'The SSH service does not start (systemctl status sshd).'
   warn "SSH lief bisher nicht und ist jetzt an, nur mit Schlüssel. Passwörter bleiben aus ($sshd_dropin)." \
@@ -363,7 +393,8 @@ install_missing() {
   set --
   have nft || set -- "$@" nftables
   if [ -n "$ssh" ]; then
-    if ! have sshd; then if [ "$family" = arch ]; then set -- "$@" openssh; else set -- "$@" openssh-server; fi; fi
+    # (next to a running server of somebody's own no second one)
+    if [ -n "$fresh_ssh" ] && ! have sshd; then if [ "$family" = arch ]; then set -- "$@" openssh; else set -- "$@" openssh-server; fi; fi
     [ -z "$tmux" ] || have tmux || set -- "$@" tmux
   fi
   if [ $# -gt 0 ]; then

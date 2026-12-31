@@ -6,7 +6,7 @@
 # SSH may only go on when the settings in force let nobody in with a password — else it stays off and the script says why.
 # Also here: what a wrong code leaves behind, the hint at accounts with administrator rights, and who can read the code.
 # The variables of run.sh apply. GC_TEST_KEEP_GOING=1: count the failures instead of stopping at the first.
-# shellcheck disable=SC2016,SC2086  # texts for the shell in the container; lists of arguments
+# shellcheck disable=SC2015,SC2016,SC2086  # texts for the shell in the container; lists of arguments
 set -euo pipefail
 missing='tmux gatecontrol-agent'
 # shellcheck source=lib.sh source-path=SCRIPTDIR
@@ -85,7 +85,7 @@ if sh_box 'command -v apt-get' >/dev/null; then
   removed='systemctl enable --now ssh.socket; apt-get remove -y -qq openssh-server; systemctl is-active ssh.socket >/socket'
   unsafe 'a removed package whose socket is still active' "printf 'PasswordAuthentication yes\n' >/etc/ssh/sshd_config.d/00-a.conf; ($removed) >/dev/null 2>&1"
   if [ "$(sh_box '. /etc/os-release; echo $ID$VERSION_ID')" = ubuntu24.04 ]; then [ "$(in_box cat /socket)" = active ] || fail 'the socket was not active: this proves nothing'; fi
-  say 'the same without old settings: a wrong code leaves SSH off, a good one lets in with keys only'
+  say 'the same without old settings: a wrong code leaves SSH off'
   restore; sh_box "($removed) >/dev/null 2>&1; true"
   ! paste root "$script" 9999-9999-9999-9999 || fail 'a wrong code succeeded'
   expect 'jetzt an, nur mit Schlüssel'
@@ -153,6 +153,30 @@ restore
 sh_box 'printf "PasswordAuthentication yes\n" >/etc/ssh/sshd_config.d/00-a.conf; systemctl start ssh || systemctl start sshd'
 ! paste root "$script" 9999-9999-9999-9999 || fail 'a wrong code succeeded'
 password_works || fail 'the SSH of somebody else was changed'
+
+if [ -n "${removed:-}" ]; then
+  say 'a removed package whose socket is still active, a good code: SSH goes on with keys only'
+  sh_box 'gatecontrol-agent unenroll' >/dev/null 2>&1 || true
+  restore; sh_box "($removed) >/dev/null 2>&1; true"
+  paste root "$script" 2222-2222-2222-2222 --user kim || { cat "$work/out"; fail 'refused because of a socket that was left over'; }
+  expect 'nur mit Schlüssel'
+  ssh_on || fail 'SSH is not on'
+  ! password_works || fail 'a sign-in with a password works'
+fi
+
+say 'an SSH server of its own from elsewhere: it goes on, nothing comes next to it'
+sh_box 'gatecontrol-agent unenroll' >/dev/null 2>&1 || true
+docker cp -q "$here/own-sshd.sh" "$box:/own-sshd.sh"
+for kind in file link usrlocal usrlib socket stopped othername; do
+  in_box sh /own-sshd.sh $kind >"$work/out" 2>&1 || { tail -5 "$work/out"; fail "cannot make $kind"; }
+  in_box sh /own-sshd.sh state >"$work/before"
+  if [ $kind = stopped ]; then ! grep SSH-2.0 "$work/before" >/dev/null; else grep SSH-2.0 "$work/before" >/dev/null; fi || { cat "$work/before"; fail "$kind: not the state it should be"; }
+  ! paste root "$script" 9999-9999-9999-9999 || fail "$kind: a wrong code succeeded"
+  case $kind in stopped) expect 'ließ sich nicht prüfen. Grund: sshd.service' ;; othername) expect 'Port 22 ist schon belegt' ;; *) expect 'neuen Code' ;; esac
+  in_box sh /own-sshd.sh state >"$work/after"
+  diff "$work/before" "$work/after" || fail "$kind: not as before"
+  ! sh_box 'PATH=/usr/sbin:/usr/bin command -v sshd' >/dev/null || fail "$kind: a second server was installed"
+done
 
 [ "$bad" = 0 ] || { echo "$bad failures"; exit 1; }
 say "ok: $base ($packages)"
