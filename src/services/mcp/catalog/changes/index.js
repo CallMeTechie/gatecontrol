@@ -37,7 +37,7 @@
 const { McpError } = require('../../errors');
 const plain = require('../../plain');
 
-const FILES = ['devices', 'gateways', 'web', 'addresses', 'hosts', 'network'];
+const FILES = ['devices', 'gateways', 'web', 'addresses', 'hosts', 'network', 'home'];
 /** A value as the person sees it. Nothing that decides is ever cut off: what is too long is refused in params. */
 const { shown } = plain;
 
