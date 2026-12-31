@@ -56,6 +56,8 @@ them on.
    apart below them.
 3. Tap **“Confirm with passkey”** or **“Reject”**.
 
+If Claude renamed a device, its old name stands there as well for a week.
+
 The confirmation counts only for exactly this change. If something is different
 by then, nothing happens. Without an answer the request expires after 15 minutes.
 

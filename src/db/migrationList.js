@@ -5272,7 +5272,7 @@ const migrations = [
       CREATE TABLE IF NOT EXISTS mcp_web (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         access_id INTEGER REFERENCES mcp_accesses(id) ON DELETE SET NULL,
-        route_id INTEGER NOT NULL,
+        route_id INTEGER,
         domain TEXT NOT NULL,
         target_ip TEXT NOT NULL,
         port INTEGER NOT NULL,

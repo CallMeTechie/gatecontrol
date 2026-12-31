@@ -17,6 +17,7 @@ const DAY_MAX = 10;
 // Let's Encrypt allows 50 new certificates a week for a domain, and the person needs room, too
 const WEEK_MAX = 20;
 const SAME_MAX = 2;
+const MAKING_MS = 10 * 60000;
 
 /** As a browser asks for it; null for anything that is no name. */
 function clean(v) {
@@ -44,11 +45,21 @@ function domainFor(v) {
 }
 
 const mine = (id) => getDb().prepare('SELECT * FROM mcp_web WHERE route_id = ? AND closed_at IS NULL').get(id) || null;
-const routeOf = (w) => getDb().prepare('SELECT id, target_ip FROM routes WHERE id = ? AND LOWER(domain) = ? AND target_ip = ? AND target_port = ?').get(w.route_id, w.domain, w.target_ip, w.port) || null;
+const NOTE = 'Claude Code (';
+/** The route of a row, null when it is not there (any more) or became something else. */
+function routeOf(w) {
+  if (w.route_id !== null) return getDb().prepare('SELECT id FROM routes WHERE id = ? AND LOWER(domain) = ? AND target_ip = ? AND target_port = ?').get(w.route_id, w.domain, w.target_ip, w.port) || null;
+  // made, but nobody heard of it (the server went down, no answer in time): it gets its end all the same
+  const r = getDb().prepare('SELECT id FROM routes WHERE LOWER(domain) = ? AND target_ip = ? AND target_port = ? AND substr(description, 1, ?) = ?').get(w.domain, w.target_ip, w.port, NOTE.length, NOTE) || null;
+  if (r) link(w.id, r.id);
+  return r;
+}
+const link = (id, routeId) => getDb().prepare('UPDATE mcp_web SET route_id = ? WHERE id = ?').run(routeId, id);
 /** The open address of this access with this name, null when there is none (any more). */
 function openOf(accessId, domain) {
   const w = getDb().prepare('SELECT * FROM mcp_web WHERE access_id = ? AND domain = ? AND closed_at IS NULL').get(accessId, domain);
-  return w && routeOf(w) ? w : null;
+  const r = w && routeOf(w);
+  return r ? { ...w, route_id: r.id } : null;
 }
 /** The address a code for the login goes to, null when there can be none (licence, no mail server, no address). */
 function loginEmail(userId) {
@@ -67,28 +78,32 @@ function room(accessId, name, now = Date.now()) {
   return !listed(name) || (n('listed = 1 AND created_at > ?', now - 7 * DAY) < WEEK_MAX && n('domain = ? AND listed = 1 AND created_at > ?', name, now - 7 * DAY) < SAME_MAX);
 }
 
-function add(w, now = Date.now()) {
-  getDb().prepare('INSERT INTO mcp_web (access_id, route_id, domain, target_ip, port, https, internet, login, listed, created_at, ends_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-    .run(w.accessId, w.routeId, w.domain, w.targetIp, w.port, w.https ? 1 : 0, w.internet ? 1 : 0, w.login ? 1 : 0, listed(w.domain) ? 1 : 0, now, w.hours ? now + w.hours * 3600000 : null);
+/** Written down before it is made, so that nothing is open without an end. → its number here */
+function begin(w, now = Date.now()) {
+  return Number(getDb().prepare('INSERT INTO mcp_web (access_id, domain, target_ip, port, https, internet, login, listed, created_at, ends_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(w.accessId, w.domain, w.targetIp, w.port, w.https ? 1 : 0, w.internet ? 1 : 0, w.login ? 1 : 0, listed(w.domain) ? 1 : 0, now, w.hours ? now + w.hours * 3600000 : null).lastInsertRowid);
 }
 const closed = (id, now = Date.now()) => getDb().prepare('UPDATE mcp_web SET closed_at = ? WHERE id = ? AND closed_at IS NULL').run(now, id);
+/** It was not made after all. */
+const forget = (id) => getDb().prepare('DELETE FROM mcp_web WHERE id = ?').run(id);
 
 let busy = false;
-/** Closes what is over: its time, or its computer left or has another address. What does not work is tried again. */
+/** Whoever stopped Claude or switched it off, and whatever the server was doing before: the end of an address holds. Closes what is over: its time, or its computer left or has another address. What does not work is tried again. */
 async function sweep(now = Date.now()) {
   if (busy) return;
   busy = true;
   try {
     for (const w of getDb().prepare('SELECT w.*, a.peer_id FROM mcp_web w LEFT JOIN mcp_accesses a ON a.id = w.access_id WHERE w.closed_at IS NULL').all()) {
-      if (!routeOf(w)) { closed(w.id, now); continue; } // somebody deleted it or made it their own
+      const r = routeOf(w);
+      if (!r) { if (w.route_id !== null || now - w.created_at > MAKING_MS) closed(w.id, now); continue; } // somebody deleted it or made it their own
       const p = w.peer_id == null ? null : getDb().prepare('SELECT allowed_ips FROM peers WHERE id = ?').get(w.peer_id);
       const there = !!p && String(p.allowed_ips).split(',').some((x) => x.trim().split('/')[0] === w.target_ip);
       if (there && !(w.ends_at && w.ends_at <= now)) continue;
       try {
-        await require('../routes').remove(w.route_id);
+        await require('../routes').remove(r.id);
         closed(w.id, now);
-        require('./notices').log('mcp_web_closed', `Web address of Claude Code closed: ${there ? 'its time is over' : 'its computer is not there any more'}`, { accessId: w.access_id, routeId: w.route_id, domain: w.domain, reason: there ? 'time' : 'computer' }, { source: 'system' });
-      } catch (e) { logger.warn({ err: e.message, routeId: w.route_id }, 'mcp: web address not closed yet'); }
+        require('./notices').log('mcp_web_closed', `Web address of Claude Code closed: ${there ? 'its time is over' : 'its computer is not there any more'}`, { accessId: w.access_id, routeId: r.id, domain: w.domain, reason: there ? 'time' : 'computer' }, { source: 'system' });
+      } catch (e) { logger.warn({ err: e.message, routeId: r.id }, 'mcp: web address not closed yet'); }
     }
   } finally { busy = false; }
 }
@@ -105,4 +120,4 @@ function relink(rows) {
 }
 const rows = () => getDb().prepare('SELECT * FROM mcp_web').all();
 
-module.exports = { loginEmail, clean, under, domainFor, mine, openOf, listed, room, add, closed, sweep, rows, relink, OPEN_MAX, DAY_MAX, WEEK_MAX, SAME_MAX };
+module.exports = { loginEmail, clean, under, domainFor, mine, openOf, listed, room, begin, link, forget, NOTE, closed, sweep, rows, relink, OPEN_MAX, DAY_MAX, WEEK_MAX, SAME_MAX };

@@ -127,7 +127,8 @@ async function control(b) {
     const web = db().prepare('INSERT INTO routes (domain, target_ip, target_port, enabled, external_enabled, route_type, peer_id) VALUES (?, ?, ?, ?, ?, ?, ?)');
     web.run('vorschau.example.com', '10.8.0.41', 3000, 0, 1, 'http', id);
     web.run('intern.example.com', '10.8.0.41', 8080, 1, 0, 'http', id);
-    add.run('drucker-alt', 'k-drucker', '10.8.0.43/32', null, null);
+    const printer = Number(add.run('drucker-alt', 'k-drucker', '10.8.0.43/32', null, null).lastInsertRowid);
+    db().prepare("INSERT INTO routes (domain, target_ip, target_port, enabled, external_enabled, route_type, peer_id, mirror_enabled, mirror_targets) VALUES ('druck.example.com', '10.8.0.43', 631, 0, 1, 'http', ?, 1, ?)").run(printer, JSON.stringify([{ peer_id: id + 1, port: 9100 }]));
     claude = { id, ip: '10.8.0.41', token: require('../../src/services/tokens').create({ name: 'agent', scopes: ['client'], peerId: id }).rawToken };
   }
   if (b.claude && b.claude.agent) { // updated: the version that can do it
@@ -135,10 +136,11 @@ async function control(b) {
     db().prepare("UPDATE peers SET client_version = '1.4.0' WHERE id = ?").run(id);
     require('../../src/services/mcp/agents').note(id, 'linux', 'mcp');
   }
+  if (b.claude && b.claude.moved) db().prepare("UPDATE peers SET description = 'von Kim' WHERE name LIKE 'telefon%'").run();
   let ids;
   if (b.claude && b.claude.ids) {
     const web = (d) => db().prepare('SELECT id, enabled FROM routes WHERE domain = ?').get(d);
-    ids = { open: web('vorschau.example.com').id, on: web('vorschau.example.com').enabled, inner: web('intern.example.com').id, printer: db().prepare("SELECT id FROM peers WHERE name LIKE 'drucker%'").get().id };
+    ids = { open: web('vorschau.example.com').id, on: web('vorschau.example.com').enabled, inner: web('intern.example.com').id, print: web('druck.example.com').id, phone: db().prepare("SELECT id FROM peers WHERE name LIKE 'telefon%'").get().id, printer: db().prepare("SELECT id FROM peers WHERE name LIKE 'drucker%'").get().id };
   }
   if (b.claude && b.claude.age) db().prepare("UPDATE admin_passkeys SET created_at = datetime('now', ?)").run(`-${b.claude.age} days`);
   if (b.claude && b.claude.reads) {

@@ -7,9 +7,12 @@
 //   partial  this endpoint can do more than the entry: it stays in pending.json until the rest is described, too
 //   de, en   title      area, effect, always, why   ../../stage.js; `always: false` needs `why`
 //   params   { name: { type: 'id' | 'int' | 'boolean' | 'text' | 'choice', min?, max?, of?, optional?, say } }
-//   state(params, ctx)       how the place is now: everything the person is shown and everything that decides. McpError not_found
+//   state(params, ctx)       how the place is now: everything the person is shown and everything that
+//                            decides, with a sum over the whole row and what hangs on it (place.js). McpError not_found
 //   plan(params, now, ctx)   → { target, lines, did, warnings?, effect?, always?, undo? } — nothing is changed here
-//                            lines: [[word of mcp.line.*, value or { word of mcp.word.* }, 'warn'?]]; undo: { function, params } leads back
+//                            lines: [[word of mcp.line.*, value (valueOf), 'warn'?]]; a device always as
+//                            { device: names.deviceOf(id) }, so that a name Claude gave it stands beside the old one undo: { function, params } leads back
+//                            claims: ['name:…'] what two steps of one request must not both take
 //                            did: [word of mcp.did.*, { values of its .sum }], for the log; mcp.ask.* is the title it is asked with
 //   call(params, now)        → { params, body } for the endpoint
 //   run(params, now, ctx)    instead of call, when it takes several steps; ctx.call(route, { params, body }) is an endpoint
@@ -22,13 +25,11 @@
 // word that says what it is.
 
 const { McpError } = require('../../errors');
+const plain = require('../../plain');
 
 const FILES = ['devices', 'web'];
-// control, direction and invisible characters: they could make a text look like another one
-const HIDDEN_RE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Co}\p{Cn}]/gu;
-
 /** A value as the person sees it. Nothing that decides is ever cut off: what is too long is refused in params. */
-const shown = (v) => String(v ?? '').toWellFormed().replace(HIDDEN_RE, '\ufffd');
+const { shown } = plain;
 
 /** What the model sent, checked. A field nobody named is a mistake, not passed on. */
 function parse(entry, given) {
@@ -44,7 +45,7 @@ function parse(entry, given) {
       : (t.type === 'boolean' ? typeof v !== 'boolean'
         : (t.type === 'choice' ? !t.of.includes(v)
           // a text with a hidden character is refused: what is shown has to be what is written
-          : typeof v !== 'string' || v.length > t.max || !v.isWellFormed() || v.search(HIDDEN_RE) >= 0))) throw bad(k);
+          : typeof v !== 'string' || v.length > t.max || !v.isWellFormed() || plain.has(v)))) throw bad(k);
     out[k] = t.type === 'text' ? v.trim() : v;
   }
   return entry.clean ? entry.clean(out) : out;
@@ -55,6 +56,14 @@ const schemaOf = (entry) => ({
   type: 'object', properties: Object.fromEntries(Object.entries(entry.params).map(([k, t]) => [k, TYPE[t.type](t)])), required: Object.keys(entry.params).filter((k) => !entry.params[k].optional), additionalProperties: false,
 });
 
+/** 'text' | { word, n?, to? } one of ours | { device: names.deviceOf(id), rest? } */
+function valueOf(v) {
+  if (v === null || typeof v !== 'object') return { value: shown(v) };
+  if (v.word) return { word: `mcp.word.${v.word}`, ...(v.n === undefined ? {} : { n: v.n }), ...(v.to === undefined ? {} : { to: shown(v.to) }) };
+  const d = v.device;
+  return { value: shown(d.name), ...(v.rest ? { rest: shown(v.rest) } : {}), ...(d.was ? { was: shown(d.was), since: new Date(d.since).toISOString() } : {}) };
+}
+
 function functionOf(id, e) {
   return Object.freeze({
     ...e, id,
@@ -64,15 +73,22 @@ function functionOf(id, e) {
       const now = await e.state(params, ctx);
       const r = await e.plan(params, now, ctx);
       return {
-        params, before: now, target: r.target, effect: r.effect, always: r.always, undo: r.undo || null,
-        texts: { title: { key: `mcp.ask.${r.did[0]}`, params: {} }, lines: r.lines.map(([word, value, kind]) => ({ key: `mcp.line.${word}`, params: value !== null && typeof value === 'object' ? { ...value, word: `mcp.word.${value.word}` } : { value: shown(value) }, ...(kind ? { kind } : {}) })), warnings: (r.warnings || []).map((w) => ({ key: `mcp.warn.${w}`, params: {} })),
+        params, before: now, target: r.target, effect: r.effect, always: r.always, claims: r.claims || [], undo: r.undo || null,
+        texts: { title: { key: `mcp.ask.${r.did[0]}`, params: {} }, lines: r.lines.map(([word, value, kind]) => ({ key: `mcp.line.${word}`, params: valueOf(value), ...(kind ? { kind } : {}) })), warnings: (r.warnings || []).map((w) => ({ key: `mcp.warn.${w}`, params: {} })),
           did: { key: `mcp.did.${r.did[0]}`, params: {} }, sum: { key: `mcp.did.${r.did[0]}.sum`, params: Object.fromEntries(Object.entries(r.did[1]).map(([k, v]) => [k, shown(v)])) } },
       };
     },
     async apply(params, ctx) {
       const now = await e.state(params, ctx);
       const call = async (route, given) => {
-        const r = await require('../../dispatch').call(route, given, { accessId: ctx.access.id, userId: ctx.userId, requestId: ctx.requestId });
+        let through;
+        const finished = new Promise((ok) => { through = ok; });
+        let r;
+        try { r = await require('../../dispatch').call(route, given, { accessId: ctx.access.id, userId: ctx.userId, requestId: ctx.requestId }, () => through()); } catch (x) {
+          // the endpoint may still be at work: nobody can say what holds (../../requests.js run)
+          if (x instanceof McpError && ['timeout', 'too_large'].includes(x.code)) x.finished = finished;
+          throw x;
+        }
         if (r.status >= 200 && r.status <= 299 && r.body && r.body.ok === true) return r.body;
         // the text of the error stays here: it may quote what is stored
         if (r.status === 403 && r.body && r.body.feature) throw new McpError('license_limit');

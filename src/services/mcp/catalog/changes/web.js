@@ -4,32 +4,55 @@
 
 const { getDb } = require('../../../../db/connection');
 const { McpError } = require('../../errors');
+const names = require('../../names');
+const place = require('./place');
 const web = require('../../web');
 
 const flag = (v) => v === 1 || v === true;
 
-/** Everything of a route that decides who gets where: when one of it changes, the request is no longer what was shown. */
+const parse = (v) => { try { const x = JSON.parse(v || '[]'); return Array.isArray(x) ? x : []; } catch { return []; } };
+const deviceRow = (id) => (id ? getDb().prepare('SELECT id, name, allowed_ips, enabled, user_id FROM peers WHERE id = ?').get(id) || null : null);
+const ipOf = (p) => String(p.allowed_ips).split(',')[0].trim().split('/')[0];
+/** As the web server uses them (caddyBackends.js, caddyConfig.js): a device that is off or gone gets nothing. */
+const targetsOf = (list) => list.map((t) => { const p = deviceRow(t && t.peer_id); return p && p.enabled ? { device: p.id, at: `${ipOf(p)}:${t.port}` } : null; }).filter(Boolean);
+
+/**
+ * Everything of a route that decides who gets where. What the page names stands by itself; `sum` goes over the whole row,
+ * everything that hangs on it, the devices it leads to and the addresses its list lets in (place.js).
+ */
 function routeState(id) {
   const r = getDb().prepare('SELECT * FROM routes WHERE id = ?').get(id);
   if (!r) throw new McpError('not_found', { field: 'id' });
   const guard = require('../../../routeGuard');
+  const { aclRanges } = require('../../../groupAccess');
+  const http = r.route_type !== 'l4';
   const login = getDb().prepare('SELECT auth_type, two_factor_enabled FROM route_auth WHERE route_id = ?').get(id);
-  const target = r.target_kind === 'gateway' ? [r.target_lan_host, r.target_lan_port || r.target_port] : [r.target_ip, r.target_port];
-  const via = r.target_kind === 'gateway' ? r.target_peer_id : r.peer_id;
-  const device = via ? getDb().prepare('SELECT name FROM peers WHERE id = ?').get(via) : null;
+  const single = r.target_kind === 'gateway' ? { device: r.target_peer_id, at: `${r.target_lan_host || '–'}:${r.target_lan_port || r.target_port || '–'}` } : { device: r.peer_id, at: `${r.peer_id && deviceRow(r.peer_id) ? ipOf(deviceRow(r.peer_id)) : r.target_ip || '–'}:${r.target_port || '–'}` };
+  const several = http && r.target_kind !== 'gateway' ? targetsOf(parse(r.backends)) : [];
+  const targets = several.length ? several : [{ device: single.device || null, at: single.at }];
+  const mirrors = http && flag(r.mirror_enabled) ? targetsOf(parse(r.mirror_targets).slice(0, 5)) : [];
+  const list = flag(r.acl_enabled) ? aclRanges(r) : null;
+  const allowed = list && list.configured ? [...list.ranges].sort() : null;
+  const aliases = http && r.domain ? require('../../../assistant/plans/actions/loginGate').row(id).names.slice(1) : [];
+  const devices = [...new Set([r.peer_id, r.target_peer_id, ...parse(r.backends).map((t) => t && t.peer_id), ...parse(r.mirror_targets).map((t) => t && t.peer_id)].filter((x) => Number.isSafeInteger(x)))].sort((a, b) => a - b);
   return {
-    domain: r.domain || null, port: r.route_type === 'l4' ? r.l4_listen_port : null, enabled: flag(r.enabled), managed: r.managed_by || null,
-    access: guard.accessOf(r), external: flag(r.external_enabled), login: (guard.authOf(r, login) || { kind: null }).kind, device: device ? device.name : null, target: `${target[0] || '–'}:${target[1] || '–'}`,
+    domain: r.domain || null, port: http ? null : r.l4_listen_port, enabled: flag(r.enabled), managed: r.managed_by || null,
+    access: guard.accessOf(r), external: flag(r.external_enabled), login: (guard.authOf(r, login) || { kind: null }).kind, targets, mirrors, devices: allowed ? allowed.length : null, names: aliases,
+    sum: place.sum({ route: place.strip('routes', r), rest: Object.fromEntries(place.ofRoutes().map((t) => [t, place.rows(t, 'route_id', id)])), rules: place.rows('access_rules', 'target_id', id).filter((x) => x.target_type === 'route'), devices: devices.map(deviceRow), allowed, names: aliases }),
   };
 }
 /** Can somebody without the VPN reach it? A list of devices does not count: whether it holds is not judged here. */
 const isPublic = (s) => s.enabled && s.external;
-const shown = (v) => require('./index').shown(v);
 const puny = (d) => { try { return new URL(`http://${d}`).hostname; } catch { return d; } };
+const written = (d) => (puny(d) === d ? d : `${d} (${puny(d)})`);
+const to = (t) => (t.device ? { device: names.deviceOf(t.device), rest: t.at } : t.at);
+/** Every name it answers to, every place it leads to, and who gets a copy. */
 function linesOf(s) {
-  const address = s.domain ? (puny(s.domain) === s.domain ? s.domain : `${s.domain} (${puny(s.domain)})`) : `Port ${s.port}`;
-  return [['address', address], ['leads_to', s.device ? `${s.device}, ${s.target}` : s.target]];
+  return [['address', s.domain ? written(s.domain) : `Port ${s.port}`], ...s.names.map((n) => ['also_address', written(n)]),
+    ['leads_to', to(s.targets[0])], ...s.targets.slice(1).map((t) => ['also_leads_to', to(t)]), ...s.mirrors.map((t) => ['mirrored', to(t), 'warn'])];
 }
+/** Who gets in, once it is on. */
+const whoOf = (s) => [['who', { word: `who_${s.access}` }], ...(s.devices === null ? [] : [['devices', { word: s.devices === 1 ? 'devices_1' : 'devices_n', n: s.devices }]])];
 
 // ─── Addresses for the computer of the access ───
 
@@ -83,8 +106,8 @@ module.exports = {
       return {
         target: `address:${p.address}`, effect: open ? 'outward' : 'vpn_own', always: !open && !(own && room),
         did: [open ? 'web_made_open' : 'web_made', { address: twoWays(p.address) }],
-        lines: [['address', twoWays(p.address)], ['leads_to', `${now.computer}, ${now.ip}:${p.port}`], ['who', { word: open ? 'who_internet' : 'who_vpn' }],
-          ...(open ? [email ? ['login', { word: 'login_mail', to: shown(email) }] : ['login', { word: 'login_none' }, 'warn']] : []), ['ends', p.hours ? { word: p.hours === 1 ? 'hour' : 'hours', n: p.hours } : { word: 'never' }]],
+        lines: [['address', twoWays(p.address)], ['leads_to', { device: names.deviceOf(ctx.access.peer_id), rest: `${now.ip}:${p.port}` }], ['who', { word: open ? 'who_internet' : 'who_vpn' }],
+          ...(open ? [email ? ['login', { word: 'login_mail', to: email }] : ['login', { word: 'login_none' }, 'warn']] : []), ['ends', p.hours ? { word: p.hours === 1 ? 'hour' : 'hours', n: p.hours } : { word: 'never' }]],
         warnings: [...(open && !email ? ['open_to_all'] : []), ...(web.listed(p.address) ? ['name_listed'] : []), ...(!open && !own ? ['not_own_domain'] : []), ...(room ? [] : ['many'])],
         undo: { function: 'routes.close', params: { address: p.address } },
       };
@@ -95,16 +118,18 @@ module.exports = {
       const publish = require('../../../assistant/plans/actions/publish');
       // its name has to lead here before anybody is told an address
       if (open) { try { await publish.reachable(p.address); } catch { throw new McpError('name_leads_elsewhere'); } }
-      const made = await ctx.call('POST /routes', { body: { domain: p.address, peer_id: ctx.access.peer_id, target_port: p.port, route_type: 'http', https_enabled: true, backend_https: p.https, external_enabled: open && !p.login, description: `Claude Code (${now.computer})` } });
+      const row = web.begin({ accessId: ctx.access.id, domain: p.address, targetIp: now.ip, port: p.port, https: p.https, internet: open, login: p.login, hours: p.hours });
+      let made;
+      try { made = await ctx.call('POST /routes', { body: { domain: p.address, peer_id: ctx.access.peer_id, target_port: p.port, route_type: 'http', https_enabled: true, backend_https: p.https, external_enabled: open && !p.login, description: `${web.NOTE}${now.computer})` } }); } catch (e) { if (!e.finished) web.forget(row); throw e; }
       const id = made.route.id;
-      web.add({ accessId: ctx.access.id, routeId: id, domain: p.address, targetIp: made.route.target_ip, port: p.port, https: p.https, internet: open, login: p.login, hours: p.hours });
+      web.link(row, id);
       if (p.login) {
         // closed until the login is there and seen to hold (assistant/plans/actions/publish.js does the same for its plans)
         const accesses = require('../../accesses');
         const may = () => { if (accesses.problemOf(require('../../store').access(ctx.access.id))) throw new McpError('no_access'); };
         try { await publish.guard(id, { email: web.loginEmail(ctx.userId), env: { may }, note: () => {}, mine: () => ({ ...routeState(id), login: null }) }); } catch (e) {
           await require('../../../routes').remove(id);
-          web.closed(web.mine(id).id);
+          web.closed(row);
           throw e.code === 'publish_cert' ? new McpError('no_certificate') : new McpError('login_not_held');
         }
       }
@@ -124,7 +149,7 @@ module.exports = {
       const left = w.ends_at ? Math.max(1, Math.ceil((w.ends_at - Date.now()) / 3600000)) : null;
       return {
         target: `address:${p.address}`, did: ['web_closed', { address: twoWays(p.address) }],
-        lines: [['address', twoWays(p.address)], ['leads_to', `${now.computer}, ${now.ip}:${w.port}`], ['who', { word: `who_${now.route.access}` }]],
+        lines: [['address', twoWays(p.address)], ...linesOf(now.route).slice(1), ...whoOf(now.route)],
         undo: { function: 'routes.create', params: { address: p.address, port: w.port, visible: w.internet ? 'internet' : 'vpn', ...(w.login ? { login: true } : {}), ...(w.https ? { https: true } : {}), ...(left ? { hours: Math.min(left, HOURS_MAX) } : {}) } },
       };
     },
@@ -149,7 +174,7 @@ module.exports = {
       return {
         target: `route:${p.id}`, effect: open ? 'outward' : 'change',
         did: [p.on ? (open ? 'web_opened' : 'web_on') : 'web_off', { address: now.domain || `Port ${now.port}` }],
-        lines: [...linesOf(now), ...(p.on ? [['who', { word: `who_${now.access}` }], ['login', { word: `login_${now.login || 'none'}` }, ...(open && !now.login ? ['warn'] : [])]] : [])],
+        lines: [...linesOf(now), ...(p.on ? [...whoOf(now), ['login', { word: `login_${now.login || 'none'}` }, ...(open && !now.login ? ['warn'] : [])]] : [])],
         warnings: open && !now.login && now.access === 'internet' ? ['open_to_all'] : [],
         undo: { function: 'routes.switch', params: { id: p.id, on: now.enabled } },
       };

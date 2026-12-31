@@ -80,7 +80,7 @@ function find(access, given) {
 async function status(access, who) {
   const areas = accesses.areasOf(access);
   const p = accesses.peer(access.peer_id);
-  const out = { about: ABOUT, computer: p ? p.name : null, account: access.account, person: (accesses.admin(access.owner_user_id) || {}).name || null, areas, web_domain: access.web_domain ? `*.${access.web_domain}` : null, ...(access.brake_at ? { paused: 'You changed very much in a short time. Everything asks until the person has confirmed something.' } : {}), waiting_requests: store.liveOf(access.id).map((r) => r.id) };
+  const out = { about: ABOUT, computer: p ? p.name : null, account: access.account, person: (accesses.admin(access.owner_user_id) || {}).name || null, areas, web_domain: access.web_domain ? `*.${access.web_domain}` : null, ...(access.brake_at ? { paused: 'You changed very much in a short time. Everything asks until the person has confirmed something.' } : {}), waiting_requests: store.liveOf(access.id).filter((r) => !r.by_person).map((r) => r.id) };
   if (areas.read !== 'alone') return out;
   for (const [key, id] of [['problems', 'status.problems'], ['figures', 'status.figures']]) {
     try { out[key] = (await read.run(catalog.get(id), {}, who, () => reads.count(access.id, id))).result; } catch (e) { if (!(e instanceof McpError)) throw e; out[key] = { error: e.code }; }
@@ -129,6 +129,13 @@ const failure = (e) => ({ isError: true, content: [{ type: 'text', text: JSON.st
 // ─── Changing ───
 
 const STATE = { open: 'waiting', approved: 'running' };
+const STEP = {
+  license_limit: 'The licence does not allow another one.',
+  name_leads_elsewhere: 'The name does not lead to this GateControl from the internet (DNS). Take one below a domain that does.',
+  no_certificate: 'There was no certificate for the name in time.',
+  login_not_held: 'It could not be made sure that the login holds, so the address was closed again.',
+  timeout: 'GateControl did not answer in time. It may still have been done.',
+};
 const SAY = {
   open: 'The person has been asked on their phone. Go on with other work and call gc_wait with this number. Do not lay it out again.',
   rejected: 'The person said no. Do not try it another way.',
@@ -138,20 +145,14 @@ const SAY = {
   failed: 'A step did not work; its place is as it was before.',
   needs_attention: 'It is not certain what holds at one place. Look at it with gc_read and tell the person.',
 };
-const STEP = {
-  license_limit: 'The licence does not allow another one.',
-  name_leads_elsewhere: 'The name does not lead to this GateControl from the internet (DNS). Take one below a domain that does.',
-  no_certificate: 'There was no certificate for the name in time.',
-  login_not_held: 'It could not be made sure that the login holds, so the address was closed again.',
-};
 /** What the model hears about a request of its own. */
 function told(id) {
   const r = store.request(id);
   const steps = store.steps(id).map((s) => ({ function: s.function, state: s.state, ...(s.code ? { code: s.code, ...(STEP[s.code] ? { why: STEP[s.code] } : {}) } : {}), ...(s.state === 'done' && s.result ? { result: store.parse(s.result) } : {}) }));
   if (r.code === 'replaced' && r.replaced_by) return { ...told(r.replaced_by), say: 'The person wanted it with a login in front. This request took the place of yours; wait for this number.' };
-  return { request: r.id, state: STATE[r.state] || r.state, ...(SAY[r.state] ? { say: SAY[r.state] } : {}), ...(r.code ? { code: r.code } : {}), ...(r.state === 'open' ? { expires_at: requests.iso(r.expires_at) } : {}), steps, ...(r.state === 'done' ? { can_be_taken_back: requests.undoable(id).length === steps.length && !store.undoOf(id) } : {}) };
+  return { request: r.id, state: STATE[r.state] || r.state, ...(SAY[r.state] ? { say: SAY[r.state] } : {}), ...(r.code ? { code: r.code } : {}), ...(r.state === 'open' ? { expires_at: requests.iso(r.expires_at) } : {}), steps, ...(store.LIVE.includes(r.state) ? {} : { can_be_taken_back: requests.undoable(id).length > 0 && !store.undoOf(id) }) };
 }
-const own = (accessId, id) => { const r = store.request(id); if (!r || r.access_id !== accessId) throw new McpError('not_found'); return r; };
+const own = (accessId, id) => { const r = store.request(id); if (!r || r.access_id !== accessId || r.by_person) throw new McpError('not_found'); return r; }; // what the person began is hers
 /** Until `is(state)` or the time is over or nobody listens any more: the request goes on in any case. */
 async function until(id, is, ms, signal) {
   const end = Date.now() + ms;
@@ -237,7 +238,7 @@ async function call(accessId, name, given, { ip, lang, signal }) {
     // only what became of its own request: said also when the access went off in the meantime
     if (name === 'gc_change') return answer({ about: ABOUT, ...await laidOut(await requests.propose(accessId, a), signal) });
     if (name === 'gc_web_address') { const { reason, request_key: k, ...params } = a; return answer({ about: ABOUT, ...await laidOut(await requests.propose(accessId, { steps: [{ function: 'routes.create', params }], reason, request_key: k }), signal) }); }
-    if (name === 'gc_undo') return answer({ about: ABOUT, ...await laidOut(await requests.undo(accessId, a.request, { reason: a.reason }), signal) });
+    if (name === 'gc_undo') { own(accessId, a.request); return answer({ about: ABOUT, ...await laidOut(await requests.undo(accessId, a.request, { reason: a.reason }), signal) }); }
     if (name === 'gc_wait') return answer({ about: ABOUT, ...await wait(accessId, a.request, signal) });
     const r = await reading(accessId, a, who);
     // stopped or switched off while it was looked up: not handed out any more, nor when only this function was

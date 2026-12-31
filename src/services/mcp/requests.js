@@ -29,25 +29,23 @@ const REJECT_ALL = 5;  // of anything
 const APART = Object.freeze(['identity', 'outward']);
 const HOUR = 3600000;
 const REASON_MAX = 200;
+const LATE_MS = 3 * 60000; // an endpoint nobody waits for any more: so long the next request waits for it all the same
 const KEY_RE = /^[A-Za-z0-9_-]{8,64}$/;
-// control, direction and invisible characters: they could make a text look like another one
-const HIDDEN_RE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Co}\p{Cn}]/gu;
 
 const iso = (ms) => (ms ? new Date(ms).toISOString() : null);
 
 function cleanReason(v) {
   if (v === undefined || v === null || v === '') return null;
   if (typeof v !== 'string' || v.length > 4000) throw new McpError('invalid', { field: 'reason' });
-  const text = v.toWellFormed().replace(/\s+/g, ' ').replace(HIDDEN_RE, '').trim();
-  return text ? [...text].slice(0, REASON_MAX).join('') : null;
+  return require('./plain').said(v, REASON_MAX) || null;
 }
 
 /** One step as GateControl understands it now. Throws McpError. */
-async function prepared(access, step, requestId = null) {
+async function prepared(access, step, requestId = null, undo = false) {
   const fn = functions.get(step.function);
   if (!fn) throw new McpError('unknown_function', { function: String(step.function).slice(0, 100) });
   if (fn.locked) throw new McpError('refused', { function: fn.id });
-  const r = await fn.prepare(step.params, { access, userId: access.owner_user_id, requestId });
+  const r = await fn.prepare(step.params, { access, userId: access.owner_user_id, requestId, undo });
   if (typeof r.target !== 'string' || !r.target) throw new Error(`function ${fn.id} names no target`);
   // said now, not after somebody confirmed it for nothing: what cannot be compared would never run
   try { for (const v of [r.params, r.before, r.texts]) store.canonical(v); } catch (e) {
@@ -55,7 +53,7 @@ async function prepared(access, step, requestId = null) {
     throw new McpError('failed', { function: fn.id });
   }
   // the entry can only be loosened by itself, one case only be made stricter
-  return { fn: { ...fn, effect: r.effect || fn.effect, ...(r.always === true ? { always: true } : {}) }, undo: r.undo || null, function: fn.id, target: r.target, effect: r.effect || fn.effect, params: r.params, before: r.before, texts: r.texts, secret: fn.secret === true };
+  return { fn: { ...fn, effect: r.effect || fn.effect, ...(r.always === true ? { always: true } : {}) }, undo: r.undo || null, claims: r.claims || [], function: fn.id, target: r.target, effect: r.effect || fn.effect, params: r.params, before: r.before, texts: r.texts, secret: fn.secret === true };
 }
 
 /** Works the access, and does nothing more urgent forbid it? */
@@ -85,7 +83,7 @@ async function propose(accessId, body, now = Date.now(), { undoOf = null, byPers
   if (b.steps.some((s) => !s || typeof s !== 'object' || Object.keys(s).some((k) => !['function', 'params'].includes(k)))) throw new McpError('invalid', { field: 'steps' });
   const reason = cleanReason(b.reason);
   const steps = [];
-  for (const s of b.steps) steps.push(await prepared(store.access(accessId), s));
+  for (const s of b.steps) steps.push(await prepared(store.access(accessId), s, null, undoOf !== null));
 
   // from here to the insert nothing waits: what is checked is what is stored
   tidy(now);
@@ -101,7 +99,8 @@ async function propose(accessId, body, now = Date.now(), { undoOf = null, byPers
   if (may === 'refuse') throw new McpError('refused');
   if (steps.some((s) => APART.includes(s.effect) && steps.some((x) => x.effect !== s.effect))) throw new McpError('apart');
   // the second step would meet a place the first has just changed: nobody was shown that
-  if (new Set(steps.map((s) => s.target)).size !== steps.length) throw new McpError('same_target');
+  const taken = steps.flatMap((s) => [s.target, ...s.claims]);
+  if (new Set(taken).size !== taken.length) throw new McpError('same_target');
   const braked = may === 'alone' && brake.over(access, steps.map((s) => s.fn), now);
   if (braked) {
     may = 'ask';
@@ -228,7 +227,7 @@ async function run(id) {
     let asShown;
     const params = store.paramsOf(s);
     try {
-      now = await prepared(access, { function: s.function, params }, id);
+      now = await prepared(access, { function: s.function, params }, id, !!r.undo_of);
       // everything the person saw or that decides: a function that forgets a name in `before` still shows it in its texts
       asShown = now.effect === s.effect && now.target === s.target && store.canonical(now.before) === s.before && store.same(now.params, params) && store.same(now.texts, store.parse(s.texts));
     } catch (e) {
@@ -250,6 +249,14 @@ async function run(id) {
       store.moveStep(id, s.n, 'running', 'done');
     } catch (e) {
       logger.warn({ err: e.message, requestId: id, step: s.n }, 'mcp: step failed');
+      // nobody waited for its end: it may still do it, or have done it. „as before“ would be a guess, and the next request
+      // would meet a place that is about to change
+      if (e.finished) {
+        store.moveStep(id, s.n, 'running', 'attention', e.code);
+        end(id, 'needs_attention', 'late');
+        await Promise.race([e.finished, new Promise((r) => { setTimeout(r, LATE_MS).unref(); })]);
+        return undefined;
+      }
       const untouched = await stillBefore(s, access);
       store.moveStep(id, s.n, 'running', untouched ? 'failed' : 'attention', e instanceof McpError ? e.code : 'failed');
       return end(id, untouched ? 'failed' : 'needs_attention', 'failed');
@@ -317,7 +324,7 @@ async function replace(id, who) {
 
 /** Is the place of a step exactly as it was before it? What cannot be read is not. */
 async function stillBefore(s, access) {
-  try { return store.canonical((await prepared(access, { function: s.function, params: store.paramsOf(s) }, s.request_id)).before) === s.before; } catch { return false; }
+  try { return store.canonical((await prepared(access, { function: s.function, params: store.paramsOf(s) }, s.request_id, !!(store.request(s.request_id) || {}).undo_of)).before) === s.before; } catch { return false; }
 }
 
 // ─── Time, stop, restart ───
