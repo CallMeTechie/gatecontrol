@@ -169,8 +169,10 @@ describe('traps of others: copying, uploads, looking', { skip: real.skip }, () =
       s.openFile = trap;
       assert.deepEqual((await paste(['q'], 'offen')).failed.map((f) => f.code), ['changed'], String(back));
       if (!back) { fs.rmSync(p('q/x')); fs.renameSync(p('q/x-weg'), p('q/x')); }
-      await assert.rejects(w.download(id(p('q')), id('x')), (e) => e.code === 'changed');
-      if (!back) { fs.rmSync(p('q/x')); fs.renameSync(p('q/x-weg'), p('q/x')); }
+      for (const how of ['download', 'open']) { // open: a picture to look at
+        await assert.rejects(w.download(id(p('q')), id('x'), how), (e) => e.code === 'changed');
+        if (!back) { fs.rmSync(p('q/x')); fs.renameSync(p('q/x-weg'), p('q/x')); }
+      }
       s.openFile = openFile;
       assert.deepEqual(all(p('offen')), []);
     }

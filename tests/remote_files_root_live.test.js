@@ -259,6 +259,22 @@ describe('the file area as root', { skip: required ? false : 'GC_TEST_FILES_ROOT
     }
   });
 
+  it('nobody can prove where it lies: it stays with root, and that is said', async () => {
+    await open();
+    fs.chownSync(p('demo'), SOMEBODY, SOMEBODY);
+    const { fsetstat } = s;
+    s.fsetstat = (h, a) => (a.atime == null ? fsetstat.call(s, h, a) : Promise.reject(new SftpError('denied')));
+    let root = 0;
+    const o = { owner: { uid: SOMEBODY, gid: SOMEBODY }, trash };
+    await folder.create(s, p('demo'), 'n', { ...o, onRoot: () => { root++; } });
+    const u = await Upload.start(s, { dir: p('demo'), name: 'f', size: 0, ...o });
+    await u.finish();
+    assert.deepEqual([root, u.keptRoot, fs.statSync(p('demo/n')).uid, fs.statSync(p('demo/f')).uid], [1, true, 0, 0]);
+    s.fsetstat = fsetstat;
+    await folder.create(s, p('demo'), 'n2', { ...o, onRoot: () => { root++; } });
+    assert.deepEqual([root, fs.statSync(p('demo/n2')).uid], [1, SOMEBODY]);
+  });
+
   it('files of somebody else in a folder of root: renamed, deleted for good and put back like any other', async () => {
     await open();
     for (const f of ['a', 'b', 'c']) { fs.writeFileSync(p('system', f), f); fs.chownSync(p('system', f), SOMEBODY, SOMEBODY); }

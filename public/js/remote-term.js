@@ -85,7 +85,9 @@
 
   function sendJson(o) { try { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); } catch (e) { /* closed */ } }
 
+  var ready = false; // the shell takes what is typed
   function connect() {
+    ready = false;
     if (!ref) { fail('not_found'); return; }
     stopped = false;
     exited = false;
@@ -114,6 +116,7 @@
           $('rterm-trust').focus();
         } else if (m.t === 'ready') {
           attempt = 0;
+          ready = true;
           show('rterm-reconnect', false);
           show('rterm-hostkey', false);
           state('connected');
@@ -175,6 +178,17 @@
     var el = document.documentElement;
     if (document.fullscreenElement) document.exitFullscreen(); else if (el.requestFullscreen) el.requestFullscreen();
   });
+  /**
+   * Text into the line that is being typed, as if pasted → was it taken? Never anything that could send the line off: a
+   * line break or another control character is refused, whatever the caller did (remote-files-page.js: a path).
+   */
+  window.GCTerm = { insert: view ? null : function (text) {
+    if (typeof text !== 'string' || !text || text.length > 65536 || /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(text)) return false;
+    if (!ws || ws.readyState !== 1 || !ready) return false;
+    term.paste(text);
+    term.focus();
+    return true;
+  } };
   // marking, copy and paste: remote-term-copy.js
   window.GCTermCopy.attach({ term: term, host: $('rterm-host'), view: view, T: T });
   $('rterm-btn-disconnect').addEventListener('click', function () {
