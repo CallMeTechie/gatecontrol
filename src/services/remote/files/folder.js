@@ -14,7 +14,7 @@ const LINKS_MAX = 500; // links whose target is looked at
  * → { path, entries: [{ id, name, utf8, type, size, mtime, mode, uid, gid, link? }], more, space }
  * path: the real one. link: { target, type | null } (null: the target is gone or not to be seen). Uploads of
  * GateControl under way are left out. `write`: files nobody finished within a day are removed. Looking removes nothing
- * else: an old unfinished folder is shown, the person can delete it.
+ * else: an unfinished folder that was left behind is shown, the person can delete it.
  */
 async function read(sftp, dir, { now = Date.now(), write = false } = {}) {
   const path = (await sftp.realpath(paths.absolute(dir))).raw;
@@ -23,10 +23,9 @@ async function read(sftp, dir, { now = Date.now(), write = false } = {}) {
   const links = [];
   for (const e of entries) {
     if (parts.isPart(e)) {
-      const old = parts.stale(e, now);
       // one name goes, whatever it is by now (never what a link leads to, never what is in a folder)
-      if (old && write && e.attrs.type === 'file') sftp.unlink(paths.join(path, e.raw)).catch(() => {});
-      if (!(old && e.attrs.type === 'dir')) continue;
+      if (write && e.attrs.type === 'file' && parts.stale(e, now)) sftp.unlink(paths.join(path, e.raw)).catch(() => {});
+      if (e.attrs.type !== 'dir' || parts.known(e)) continue;
     }
     const a = e.attrs;
     const x = { id: paths.idOf(e.raw), name: e.name, utf8: e.utf8, type: a.type || 'other', size: a.size, mtime: a.mtime, mode: a.mode == null ? null : a.mode & 0o7777, uid: a.uid, gid: a.gid };

@@ -12,9 +12,10 @@ Teilen. **Stand: Server und Seite fertig. Erreichbar erst, wenn das Plugin „Fe
 | `src/services/remote/files/open.js` | Öffnen des Kanals: Subsystem `sftp`, als Administrator über `sudo` | da |
 | `src/services/remote/files/staged.js` | Gemeinsamer Kern von Upload und Kopie: vorläufiger Name, dann der richtige in einem Schritt | da |
 | `src/services/remote/files/copy.js` | Kopieren und Verschieben auf dem Gerät | da |
-| `src/services/remote/files/tree.js` | Unfertige Kopien von GateControl entfernen | da |
+| `src/services/remote/files/same.js` | Eine Datei öffnen und prüfen, dass sie die am Pfad ist | da |
 | `src/services/remote/files/tries.js` | Versuche mit dem sudo-Passwort begrenzen | da |
 | `src/services/remote/files/paths.js`, `folder.js` | Pfade und Namen prüfen, Ordner lesen, anlegen, umbenennen | da |
+| `src/services/remote/files/tree.js` | Einen Ordner mit Inhalt entfernen, nur im verschlossenen Ordner | da |
 | `src/services/remote/files/trash.js`, `mounts.js` | Papierkorb, endgültig löschen, Schutz für Eingehängtes | da |
 | `src/services/remote/files/transfer.js`, `parts.js`, `move.js` | Hochladen in Stücken, Herunterladen, Umbenennen ohne Überschreiben | da |
 | `src/services/remote/files/cwd.js` | Ordner, in dem die Person gerade arbeitet (tmux) | da |
@@ -337,7 +338,8 @@ Anfrage landet dort, wohin der Link führt. Das gilt für jeden Teil der Dateien
    Papierkorb oder in einem Ordner, in den niemand sonst schreiben darf. Unterordner anderer Konten werden erst in den verschlossenen Ordner
    geschoben und dort geleert. Sonst heißt es `no_place`.
 2. **Ansehen verändert nichts.** Beim Auflisten geht höchstens eine einen Tag alte `.gc-….part`-Datei weg, mit einem einzelnen `unlink`, und nur
-   mit „Lesen und ändern“. Ein liegen gebliebener Ordner dieses Namens wird angezeigt und lässt sich löschen.
+   mit „Lesen und ändern“. Ein liegen gebliebener Ordner dieses Namens wird angezeigt, sobald keine
+   laufende Kopie mehr dazugehört, und lässt sich löschen.
 3. **Unfertiges entsteht dort, wo es niemand tauschen kann** (`trash.js`, `place`). Ein Upload liegt neben seinem Ziel nur, wenn dort niemand
    sonst schreiben darf. Geht beides nicht, wird er nur über seine offene Datei geschrieben und kann nach einem Abriss nicht weitergehen.
 4. **Der echte Pfad wird verglichen,** vor und nach dem Lesen eines Ordners beim Kopieren und vor dem letzten Umbenennen (`changed`, `moved`).
@@ -345,8 +347,10 @@ Anfrage landet dort, wohin der Link führt. Das gilt für jeden Teil der Dateien
 5. **Was offen ist, wird mit dem verglichen, was am Pfad liegt** (`same.js`): echter Pfad, Besitzer, Gruppe, Rechte, Größe und Zeit, beim Kopieren
    auch mit der gelesenen Liste (`changed`). Eine Datei, die nur wächst, gilt weiter als dieselbe. Das gilt für Kopieren und Herunterladen.
 6. **uid 0 ist root,** ob über sudo oder direkt angemeldet. Welches Konto es ist, sagt `/proc/self/status`, nicht der Besitzer des Heimordners.
+   Wer sich direkt als root anmeldet und dort keinen sicheren Papierkorb hat, kann einen Ordner hier deshalb nicht löschen (`no_trash`), so wie
+   „Als Administrator“. Das geht dann nur im Terminal.
 
-Neue Funktionen bekommen dafür Tests in `tests/remote_files_traps.test.js`, die im schlimmsten Augenblick tauschen.
+Neue Funktionen bekommen dafür Tests in `tests/remote_files_traps*.test.js`, die im schlimmsten Augenblick tauschen.
 
 ## Gateways (`gatewaySsh/access.js`, `hostFiles.js`)
 
