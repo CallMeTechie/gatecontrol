@@ -66,7 +66,8 @@ let markSeq = 0;
 async function settle(streams) {
   markSeq += 1;
   const n = markSeq;
-  for (const d of streams.keys()) stream.send(d.tokenId, 'marker', { n });
+  // past stream.writeEvent: a device that is switched off is sent hello and control only
+  for (const d of streams.keys()) { const c = stream.get(d.tokenId); if (c) c.res.write(`event: marker\ndata: ${JSON.stringify({ n })}\n\n`); }
   for (const s of streams.values()) await s.waitFor((e) => e.event === 'marker' && e.data.n === n);
 }
 

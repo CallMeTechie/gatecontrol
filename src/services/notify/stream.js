@@ -91,8 +91,9 @@ function rawWrite(conn, chunk) {
   return true;
 }
 
-/** Write one SSE event (`id` optional) to a connection. */
+/** Write one SSE event (`id` optional) to a connection. A device that is switched off hears only that (services/deviceAccess.js). */
 function writeEvent(conn, event, data, id) {
+  if (conn && conn.peerId != null && event !== 'hello' && event !== 'control' && require('../deviceAccess').resting({ peer_id: conn.peerId })) return false;
   const head = id != null ? `id: ${id}\n` : '';
   return rawWrite(conn, `${head}event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
 }

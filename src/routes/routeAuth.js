@@ -254,7 +254,8 @@ router.get('/app/:ticket', routeAppRedeemLimiter, (req, res) => {
     const db = getDb();
     const route = db.prepare('SELECT id, domain, enabled, basic_auth_enabled FROM routes WHERE id = ?').get(t.routeId);
     const authConfig = route ? db.prepare('SELECT * FROM route_auth WHERE route_id = ?').get(route.id) : null;
-    const tokenOk = (t.tokenId == null || !!db.prepare('SELECT 1 FROM api_tokens WHERE id = ?').get(t.tokenId))
+    const access = t.tokenId == null ? null : db.prepare('SELECT peer_id, installation_id FROM api_tokens WHERE id = ?').get(t.tokenId);
+    const tokenOk = (t.tokenId == null || (!!access && !require('../services/deviceAccess').resting(access)))
       && (t.userId == null || require('../services/users').isEnabled(t.userId));
     const visible = !!route && require('../services/routes').getForUser(t.userId || null).some((r) => r.id === route.id);
     if (!route || !route.enabled || route.basic_auth_enabled || !authConfig || authConfig.app_login !== 1
@@ -264,7 +265,7 @@ router.get('/app/:ticket', routeAppRedeemLimiter, (req, res) => {
 
     const who = t.userId != null ? `app:user:${t.userId}` : `app:token:${t.tokenId}`;
     const maxAge = authConfig.session_max_age || 86400000;
-    const { id: sessionId } = createSession(route.id, who, req.ip, maxAge, false);
+    const { id: sessionId } = createSession(route.id, who, req.ip, maxAge, false, t.tokenId);
     setSessionCookie(res, sessionId, maxAge);
     activity.log('route_app_login', `Route ${route.id} opened from the app (automatic login)`, {
       details: { routeId: route.id, tokenId: t.tokenId, userId: t.userId },

@@ -119,6 +119,22 @@ describe('always asked', () => {
     assert.equal(peer(own).enabled + peer(pc).enabled, 2);
   });
 
+  it('its access had ended: why it is off, new keys, a new setup; Claude Code on it rests with it', async () => {
+    const a = w.peer('handy-alt', '10.8.0.68', alex.id);
+    w.db.prepare("INSERT INTO mcp_accesses (owner_user_id, peer_id, person_basis, computer_basis, account, enabled, areas, created_at) VALUES (?, ?, 'x', 'y', 'z', 1, '{}', 1)").run(alex.id, a);
+    assert.deepEqual((await texts(await change('peers.switch', { id: a, on: false }))).warnings, ['device_goes', 'claude_rests']);
+    w.db.prepare('DELETE FROM mcp_requests').run();
+    await require('../src/services/deviceAccess').shut(a);
+    const key = peer(a).public_key;
+    const r = await change('peers.switch', { id: a, on: true });
+    const t = await texts(r);
+    const word = (await seen(r.request)).steps[0].texts.lines.find((l) => l.key === 'mcp.line.off_why').params.word;
+    assert.deepEqual([word, t.warnings], ['mcp.word.off_access', ['device_new_keys']]);
+    await yes(r);
+    assert.deepEqual([peer(a).enabled, peer(a).new_keys, peer(a).public_key === key], [1, 0, false]);
+    for (const l of ['de', 'en']) for (const k of ['mcp.word.off_access', 'mcp.warn.device_new_keys', 'mcp.warn.claude_rests']) assert.ok(require(`../src/i18n/${l}.json`)[k], k);
+  });
+
   it('a gateway: another warning', async () => {
     assert.deepEqual((await texts(await change('peers.switch', { id: gw, on: false }))).warnings, ['gateway_goes']);
   });

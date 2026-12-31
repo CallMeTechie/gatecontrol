@@ -131,6 +131,18 @@
   }
 
   /**
+   * The same for the eye: { from, now }. A new line that is like the one before it (Enter above an empty line) could be either
+   * of them; `line` is where the person writes (from 0), so that one.
+   */
+  function marked(old, text, line) {
+    var c = changed(old, text);
+    var b = text.split('\n');
+    var from = c.from;
+    if (!c.before && c.now) while (from > line && b[from - 1] === b[from + c.now - 1]) from--;
+    return { from: from, now: c.now };
+  }
+
+  /**
    * What the editor holds as the bytes to save. A line that was not touched keeps its ending, a new one gets the most
    * common. null: a character that one byte cannot hold (only latin1; utf8 true: as UTF-8 then).
    */
@@ -334,5 +346,5 @@
     return inTurn(entries, function (e) { return walk(e, []); }).then(function () { return out; });
   }
 
-  return { size: size, when: when, sort: sort, kind: kind, isFolder: isFolder, isFile: isFile, nameFault: nameFault, errorKey: errorKey, again: again, backoff: backoff, fromInput: fromInput, fromDrop: fromDrop, downloadUrl: downloadUrl, within: within, shellPath: shellPath, unseen: unseen, textIn: textIn, textBack: textBack, textOf: textOf, changed: changed, maybeText: maybeText, maybePicture: maybePicture, pictureType: pictureType, pictureSize: pictureSize, pieces: pieces, nextPart: nextPart, KNOWN: KNOWN };
+  return { size: size, when: when, sort: sort, kind: kind, isFolder: isFolder, isFile: isFile, nameFault: nameFault, errorKey: errorKey, again: again, backoff: backoff, fromInput: fromInput, fromDrop: fromDrop, downloadUrl: downloadUrl, within: within, shellPath: shellPath, unseen: unseen, textIn: textIn, textBack: textBack, textOf: textOf, changed: changed, marked: marked, maybeText: maybeText, maybePicture: maybePicture, pictureType: pictureType, pictureSize: pictureSize, pieces: pieces, nextPart: nextPart, KNOWN: KNOWN };
 }));
