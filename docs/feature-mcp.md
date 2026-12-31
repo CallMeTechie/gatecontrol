@@ -302,7 +302,7 @@ Alles steht im Bereich „Ins Internet öffnen“ und **fragt immer**. Es sind A
 - **Prüfen** geht nur bei Namen und Adressen, die es hier schon gibt. Sonst ließe sich über eine DNS-Abfrage etwas hinaustragen.
 - `POST /routes/batch`, `/routes/relocate` und `PUT /routes/:id/toggle` sind keine eigenen Funktionen (`covered`): Mehrere Adressen sind mehrere Schritte, höchstens 10, jeder für sich zu sehen.
 
-- **Fertig heißt übernommen.** Ist etwas gespeichert, aber der Webserver hat es nicht angenommen, heißt der Schritt „Bitte nachsehen“ (`not_served`), und GateControl versucht es weiter (`served.js`, `caddySync.syncUntilDone`). Das gilt für jede Änderung, jedes Schalten und jedes Löschen einer vorhandenen Adresse oder eines Hosts.
+- **Fertig heißt übernommen.** Ist etwas gespeichert, aber der Webserver hat es nicht angenommen, heißt der Schritt „Bitte nachsehen“ (`not_served`), und GateControl versucht es weiter (`served.js`, `caddySync.syncUntilDone`). Das gilt für jedes Anlegen, Ändern, Schalten und Löschen einer Adresse oder eines Hosts. Eine neue Adresse bleibt bestehen. Zurücknehmen lässt sich der Schritt wie sonst, wenn die Stelle genau dem entspricht, was er wollte.
 
 Noch nicht aufrufbar: „Scan in Ordner“ (`scan-to-folder`, legt einen Weg ins Netz an, kommt mit F9), die Vorschau der Berechtigten (`access/preview`, F3) und die übrigen Felder von `PUT /routes/:id` (Anmeldung und Zugriffsliste F3, Web-Firewall F8).
 

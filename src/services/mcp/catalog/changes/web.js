@@ -59,6 +59,7 @@ async function made(p, now, ctx, row) {
   }
   web.seal(id);
   const ends = web.mine(id).ends_at;
+  await served(); // it stays, with its end, and GateControl goes on trying
   return { id, url: `https://${p.address}`, visible: p.visible, login: p.login, ...(r.tls ? { certificate: r.tls.state } : {}), ends_at: ends ? new Date(ends).toISOString() : null };
 }
 

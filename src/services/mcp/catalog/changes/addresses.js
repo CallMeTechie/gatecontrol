@@ -105,6 +105,7 @@ async function make(p, body, ctx) {
   try {
     const x = await makeIt(p, body, ctx, mark);
     if (mark) web.handOver(mark);
+    await served(); // it stays: hers already, and GateControl goes on trying
     return x;
   } catch (e) {
     late = e.finished || null;

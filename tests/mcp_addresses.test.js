@@ -634,6 +634,34 @@ describe('the web server does not take it over', () => {
     await done(await change('routes.point', { id: a, device: nas, port: 81 }));
     for (const l of ['de', 'en']) assert.ok(require(`../src/i18n/${l}.json`)['mcp.ui.reason.not_served']);
   });
+
+  it('a new address or host is there, but nobody says that it can be opened', async (t) => {
+    const caddy = require('../src/services/caddyConfig');
+    const sync = require('../src/services/caddySync');
+    let takes = true;
+    t.mock.method(caddy, 'syncToCaddy', async () => takes);
+    t.after(() => { sync._resetForTest({ firstMs: 3000, maxMs: 60000 }); });
+    swap(t, 'reachable', async () => {});
+    await done(await change('hosts.create', { domain: zone, name: 'h1', host: '192.168.1.77', port: 8123 }));
+    const { id } = host('h1.example.com');
+    takes = false;
+    const settle = async (x) => (x.state === 'waiting' ? yes(x) : x);
+    let first;
+    for (const [f, p] of [['routes.add', { address: 'n1.example.com', device: nas, port: 5000, visible: 'vpn' }], ['routes.add', { address: 'n2.example.com', device: nas, port: 5000, visible: 'internet' }], ['routes.add_port', { protocol: 'tcp', listen: 7001, device: nas, port: 22, visible: 'vpn' }],
+      ['routes.create', { address: 'n3.werkstatt.example.com', port: 3000, visible: 'vpn' }], ['hosts.create', { domain: zone, name: 'h2', host: '192.168.1.78', port: 8123 }], ['hosts.add_entry', { id, kind: 'tcp', port: 22, listen: 7002 }]]) {
+      const x = await settle(await change(f, p));
+      assert.deepEqual([x.state, x.steps[0].code, x.can_be_taken_back], ['needs_attention', 'not_served', true], `${f} ${JSON.stringify(x)}`);
+      if (p.address === 'n1.example.com') first = x;
+    }
+    // all of it is stored, hers, and stays
+    assert.ok(at('n1.example.com') && at('n2.example.com').external_enabled === 1 && host('h2.example.com'));
+    assert.equal(at('n1.example.com').claude_ref, null);
+    assert.ok(web.openOf(access.id, 'n3.werkstatt.example.com'), 'still closed at its end, and by Claude');
+    assert.equal(sync.isPending(), true);
+    takes = true;
+    await done(await undo(first));
+    assert.equal(at('n1.example.com'), undefined);
+  });
 });
 
 it('nothing of it ever runs alone but in full access, and „Allein“ of the other areas stays what it was', () => {

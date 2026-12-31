@@ -144,6 +144,7 @@ module.exports = {
       await leads.notOwn(p.host, ctx);
       const x = newHost(p, ctx);
       const b = await ctx.call('POST /domains/:id/hosts', { params: { id: p.domain }, body: x.body });
+      await served();
       return { id: b.host.id, address: x.fqdn, visible: 'vpn', entries: x.entries.map((e) => ({ type: e.type, port: e.target_port, ...(e.listen_port ? { listen: Number(e.listen_port) } : {}) })) };
     },
   },
@@ -281,8 +282,11 @@ module.exports = {
     },
     isOver: (p) => p.kind !== 'web' && !find({ protocol: p.kind, listen: p.listen }).is,
     reached: (p, { is }) => !!is && asMade({ visible: is.external ? 'internet' : 'vpn' }, whereTo(p, { undo: true, access: {} }), is) && (getDb().prepare('SELECT bundle_id FROM routes WHERE id = ?').get(is.id) || {}).bundle_id === p.id,
-    call: (p) => ({ params: { id: p.id }, body: { type: p.kind === 'web' ? 'http' : p.kind, target_port: p.port, ...(p.kind === 'web' ? { backend_https: p.https === true } : { listen_port: String(p.listen), tls_mode: 'none' }), ...(p.note ? { description: p.note } : {}) } }),
-    out: (b) => ({ id: b.entry.id }),
+    async run(p, now, ctx) {
+      const b = await ctx.call('POST /hosts/:id/entries', { params: { id: p.id }, body: { type: p.kind === 'web' ? 'http' : p.kind, target_port: p.port, ...(p.kind === 'web' ? { backend_https: p.https === true } : { listen_port: String(p.listen), tls_mode: 'none' }), ...(p.note ? { description: p.note } : {}) } });
+      await served();
+      return { id: b.entry.id };
+    },
   },
   'hosts.delete': {
     route: 'DELETE /hosts/:id', area: 'outward', effect: 'hard', deletes: true,
