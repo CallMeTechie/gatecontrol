@@ -141,9 +141,10 @@ async function move(sftp, from, to, { closed = async () => false, mine = async (
       if (ok && !it && it !== false) return false;
       // the device said yes and it is not there: it did nothing, or the folder was another one for that moment
       if (!got) throw Object.assign(new SftpError('not_found'), { stays: true });
-      if (!safe && safeTo && alike(was, got) && !(got.uid === 0 && await mine(got))) {
-        // The folder is the same and the file is not: a program renewed it just now (mv), and it would be missing there. Back
-        // with it, as with anything that is put back. What belongs to root stays: a stranger may write in that folder
+      // The folder is the same and the file is not: a program renewed it just now (mv), and it would be missing there. Back with
+      // it, but only where nobody could exchange the folder itself: else it may have come from somewhere else, and a stranger
+      // would get it
+      if (!safe && safeTo && alike(was, got) && paths.split(dirs[0]) && await closed(parent(dirs[0]))) {
         try { await move(sftp, to, from, { closed, mine }); } catch (e) {
           if (sftp.closed) throw e;
           // its place is taken, by an even newer one: it stays where it is. Or it went somewhere else on the way back
