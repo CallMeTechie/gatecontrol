@@ -16,7 +16,7 @@ const MEASURED = Object.freeze({
   route_auth_share_links: ['redeemed_count', 'last_redeemed_at', 'last_redeemed_ip'],
 });
 /** Hang on a route, but say what happened, not who gets where. */
-const EVENTS = Object.freeze(['route_auth_sessions', 'route_auth_otp', 'route_auth_totp_used', 'route_app_tickets', 'route_guard_acks', 'waf_events', 'remote_listeners', 'smarthome_gateways']);
+const EVENTS = Object.freeze(['route_auth_sessions', 'route_auth_otp', 'route_auth_totp_used', 'route_app_tickets', 'route_guard_acks', 'waf_events', 'remote_listeners', 'smarthome_gateways', 'mcp_web']);
 
 const table = (t) => { if (!/^[a-z_][a-z0-9_]*$/.test(t)) throw new Error(`table ${t}`); return t; };
 const columns = (t) => getDb().prepare(`PRAGMA table_info(${table(t)})`).all().map((c) => c.name);

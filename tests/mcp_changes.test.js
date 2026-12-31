@@ -20,7 +20,8 @@ const gc = async (name, args = {}) => {
   return JSON.parse(r.body.result.content[0].text);
 };
 const change = (steps, extra = {}) => gc('gc_change', { steps: steps.map(([f, params]) => ({ function: f, params })), request_key: `key-${String(++n).padStart(8, '0')}`, ...extra });
-const areas = (a) => w.db.prepare('UPDATE mcp_accesses SET areas = ? WHERE id = ?').run(JSON.stringify({ ...require('../src/services/mcp/stage').defaults(), ...a }), access.id);
+const areas = (a) => w.db.prepare('UPDATE mcp_accesses SET areas = ?, alone = ? WHERE id = ?').run(JSON.stringify({ ...require('../src/services/mcp/stage').defaults(), ...a }), ALONE, access.id);
+const ALONE = JSON.stringify({ devices: ['peers.rename@1'], vpn_own: ['routes.close@1', 'routes.create@1'] });
 const seen = async (id) => (await kim.get(`/api/v1/mcp/requests/${id}`).expect(200)).body.request;
 const approve = async (id) => { const r = await seen(id); const a = await w.approve(kim, r); await w.requests._idle(); return a; };
 const nameOf = (id) => w.db.prepare('SELECT name FROM peers WHERE id = ?').get(id).name;
@@ -437,6 +438,22 @@ describe('an endpoint that takes too long', () => {
     assert.equal((await gc('gc_undo', { request: r.request })).state, 'done');
     assert.deepEqual([nameOf(a), deviceOf(a).was], ['langsam', undefined]);
   });
+
+  it('it did nothing, and the person changed the place meanwhile: that is hers, Claude cannot take it back', async (t) => {
+    areas({ devices: 'alone' });
+    const dispatch = require('../src/services/mcp/dispatch');
+    const { McpError } = require('../src/services/mcp/errors');
+    const a = w.peer('still', '10.8.0.122');
+    let through;
+    const m = t.mock.method(dispatch, 'call', async (route, given, who, finished) => { through = finished; throw new McpError('timeout'); });
+    const r = await change([['peers.rename', { id: a, name: 'von-claude' }]]);
+    m.mock.restore();
+    await kim.put(`/api/v1/peers/${a}`, { name: 'Kims Name' }).then((x) => assert.equal(x.status, 200, JSON.stringify(x.body)));
+    through();
+    await new Promise((x) => { setTimeout(x, 50); });
+    assert.equal((await gc('gc_undo', { request: r.request })).error, 'not_undoable');
+    assert.equal(nameOf(a), 'Kims Name');
+  });
 });
 
 describe('waiting', () => {
@@ -520,5 +537,16 @@ describe('every entry', () => {
     for (const m of src.matchAll(/\[?\['([a-z_]+)', (?:now\.|p\.|s\.|\{ word|address)/g)) for (const t of [de, en]) assert.ok(t[`mcp.line.${m[1]}`], m[1]);
     for (const t of [de, en]) for (const x of ['renamed', 'noted', 'web_opened', 'web_on', 'web_off']) assert.ok(t[`mcp.did.${x}`] && t[`mcp.ask.${x}`] && t[`mcp.did.${x}.sum`], x);
     for (const x of ['who_internet', 'who_vpn', 'who_peers', 'login_none', 'login_basic', 'login_route', 'login_mtls']) for (const t of [de, en]) assert.ok(t[`mcp.word.${x}`], x);
+  });
+});
+
+describe('what is locked', () => {
+  it('an entry that would lead there gets no further, whatever it was written to do', async () => {
+    const entry = require('../src/services/mcp/catalog/changes/web')['routes.switch'];
+    const { functionOf } = require('../src/services/mcp/catalog/changes');
+    for (const r of ['POST /linux-pairing/look', 'POST /mcp/stop', 'POST /routes/:id/keep']) {
+      const bad = functionOf('x.y', { ...entry, state: () => ({}), run: (p, now, ctx) => ctx.call(r, { params: { id: 1 } }) });
+      await assert.rejects(bad.apply({ id: 1, on: true }, { access, userId: kim.id, requestId: null }), { code: 'refused' }, r);
+    }
   });
 });

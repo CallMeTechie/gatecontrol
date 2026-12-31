@@ -41,12 +41,37 @@ Für jeden Bereich stellst du ein, was gilt:
 | Bereich | Was dazugehört | Möglich |
 |---|---|---|
 | Nachsehen | Zustand, Listen, Protokolle | Allein, Aus |
-| Ins Internet öffnen | Webadressen ein- und ausschalten | Fragen, Aus |
+| Webadressen, nur im VPN | für diesen Rechner anlegen und schließen | Allein, Fragen, Aus |
+| Ins Internet öffnen | Webadressen anlegen, ein- und ausschalten | Fragen, Aus |
 | Geräte und Gateways | Namen und Notizen ändern | Allein, Fragen, Aus |
 
 „Allein“ heißt: ohne dich zu fragen. An deinen eigenen Geräten fragt Claude trotzdem.
 Hattest du Claude schon verbunden, sind die neuen Bereiche **aus**, bis du sie
 einschaltest.
+
+Kann Claude nach einem Update in einem Bereich mehr als vorher, fragt es dort
+wieder, bis du „Allein“ neu wählst. Ändert es in kurzer Zeit sehr viel, fragt es
+bei allem, bis du etwas bestätigst.
+
+### Domain für Claude
+
+Lege fest, unter welcher Domain Claude Adressen ohne Rückfrage anlegen darf, zum
+Beispiel `werkstatt.example.com`. Solche Adressen gelten nur im VPN und führen
+nur zu diesem Rechner. Ohne Domain fragt Claude bei jeder Adresse.
+
+> **Gut zu wissen:** Bei einer öffentlichen Domain steht jeder Name danach
+> dauerhaft in öffentlichen Listen, auch wenn die Adresse nur im VPN gilt.
+
+Adressen im Internet schließen sich nach 24 Stunden von selbst, spätestens nach
+7 Tagen. Das gilt auch, wenn Claude gestoppt ist, und auch, wenn du die Adresse
+geändert hast. Soll sie bleiben, öffne sie unter **Domains / Routen** und klicke
+auf **„Behalten“**. Dann gehört sie dir, und Claude schließt sie nicht mehr.
+Spielst du später eine ältere Sicherung ein, gilt wieder das alte Ende. Klicke dann
+noch einmal auf **„Behalten“**.
+
+> **Gut zu wissen:** Dein Programm sieht bei jedem Aufruf die VPN-Adresse von
+> GateControl, nicht die des Besuchers. Lässt es Zugriffe aus dem VPN ohne
+> Anmeldung zu, gilt das für jeden, der die Webadresse öffnen kann.
 
 ## Wenn Claude um Erlaubnis bittet
 
@@ -57,6 +82,10 @@ einschaltest.
 3. Tippe auf **„Mit Passkey bestätigen“** oder auf **„Ablehnen“**.
 
 Hat Claude ein Gerät umbenannt, steht dort eine Woche lang auch der alte Name.
+
+Bei einer neuen Adresse im Internet kannst du **„Lieber mit Anmeldung davor“**
+wählen. Dann kommt nur hinein, wer den Code aus deinem Postfach hat. Dafür braucht
+GateControl einen Mailserver.
 
 Die Bestätigung gilt nur für genau diese Änderung. Ist inzwischen etwas anders,
 geschieht nichts. Ohne Antwort verfällt die Anfrage nach 15 Minuten.
@@ -83,6 +112,9 @@ Zugang geändert hat.
 Von selbst geht ein Zugang aus, wenn sich deine Anmeldung ändert (Passwort,
 E-Mail-Adresse, Passkey, 2FA) oder der Rechner (Adresse, Schlüssel, Besitzer,
 Agent). Du bekommst eine Mitteilung und schaltest ihn danach wieder ein.
+
+Entfernst du einen Zugang, bleiben seine Webadressen. Das Fenster zeigt dir,
+welche das sind. Mit **„Mit schließen“** verschwinden sie gleich mit.
 
 ## „Neuer Passkey für dein Konto“
 

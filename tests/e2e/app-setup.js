@@ -118,8 +118,8 @@ async function control(b) {
   if (b.expire) db().prepare('UPDATE client_enrollment_codes SET expires_at = ? WHERE consumed_at IS NULL').run(Date.now() - 1);
   let claude;
   if (b.claude && b.claude.init) {
-    require('../../src/services/license')._overrideForTest({ vpn_peers: -1, http_routes: -1, api_tokens: true });
-    db().prepare("UPDATE users SET display_name = 'Kim Beispiel', language = 'de' WHERE role = 'admin'").run();
+    require('../../src/services/license')._overrideForTest({ vpn_peers: -1, http_routes: -1, api_tokens: true, route_auth: true });
+    db().prepare("UPDATE users SET display_name = 'Kim Beispiel', email = 'kim@example.com', language = 'de' WHERE role = 'admin'").run();
     const add = db().prepare("INSERT INTO peers (name, public_key, allowed_ips, dns, enabled, peer_type, client_platform, client_version) VALUES (?, ?, ?, '10.8.0.1', 1, 'regular', ?, ?)");
     const id = Number(add.run('debian-werkstatt', 'k-werkstatt', '10.8.0.41/32', 'linux', '1.3.0').lastInsertRowid);
     add.run('telefon', 'k-telefon', '10.8.0.42/32', 'android', '3.0.0');
@@ -129,6 +129,10 @@ async function control(b) {
     web.run('intern.example.com', '10.8.0.41', 8080, 1, 0, 'http', id);
     const printer = Number(add.run('drucker-alt', 'k-drucker', '10.8.0.43/32', null, null).lastInsertRowid);
     db().prepare("INSERT INTO routes (domain, target_ip, target_port, enabled, external_enabled, route_type, peer_id, mirror_enabled, mirror_targets) VALUES ('druck.example.com', '10.8.0.43', 631, 0, 1, 'http', ?, 1, ?)").run(printer, JSON.stringify([{ peer_id: id + 1, port: 9100 }]));
+    db().prepare("INSERT OR IGNORE INTO domains (domain, status) VALUES ('example.com', 'verified')").run();
+    const publish = require('../../src/services/assistant/plans/actions/publish');
+    publish.reachable = async () => {}; // no DNS here
+    publish.guard = async (routeId) => { db().prepare('UPDATE routes SET external_enabled = 1 WHERE id = ?').run(routeId); };
     claude = { id, ip: '10.8.0.41', token: require('../../src/services/tokens').create({ name: 'agent', scopes: ['client'], peerId: id }).rawToken };
   }
   if (b.claude && b.claude.agent) { // updated: the version that can do it
@@ -136,11 +140,16 @@ async function control(b) {
     db().prepare("UPDATE peers SET client_version = '1.4.0' WHERE id = ?").run(id);
     require('../../src/services/mcp/agents').note(id, 'linux', 'mcp');
   }
+  if (b.claude && b.claude.mail) {
+    for (const [k, v] of [['smtp_host', 'mail.example.com'], ['smtp_port', '587'], ['smtp_from', 'gc@example.com']]) require('../../src/services/settings').set(k, v);
+  }
+  if (b.claude && b.claude.more) db().prepare("UPDATE mcp_accesses SET alone = '{}', brake_at = ?").run(Date.now());
+  if (b.claude && b.claude.ended) { db().prepare('UPDATE mcp_web SET ends_at = 1 WHERE ends_at IS NOT NULL').run(); await require('../../src/services/mcp/web').sweep(); }
   if (b.claude && b.claude.moved) db().prepare("UPDATE peers SET description = 'von Kim' WHERE name LIKE 'telefon%'").run();
   let ids;
   if (b.claude && b.claude.ids) {
     const web = (d) => db().prepare('SELECT id, enabled FROM routes WHERE domain = ?').get(d);
-    ids = { open: web('vorschau.example.com').id, on: web('vorschau.example.com').enabled, inner: web('intern.example.com').id, print: web('druck.example.com').id, phone: db().prepare("SELECT id FROM peers WHERE name LIKE 'telefon%'").get().id, printer: db().prepare("SELECT id FROM peers WHERE name LIKE 'drucker%'").get().id };
+    ids = { web: db().prepare("SELECT COUNT(*) AS n FROM routes WHERE domain LIKE '%.werkstatt.example.com' AND claude_ref IS NOT NULL").get().n, open: web('vorschau.example.com').id, on: web('vorschau.example.com').enabled, inner: web('intern.example.com').id, print: web('druck.example.com').id, phone: db().prepare("SELECT id FROM peers WHERE name LIKE 'telefon%'").get().id, printer: db().prepare("SELECT id FROM peers WHERE name LIKE 'drucker%'").get().id };
   }
   if (b.claude && b.claude.age) db().prepare("UPDATE admin_passkeys SET created_at = datetime('now', ?)").run(`-${b.claude.age} days`);
   if (b.claude && b.claude.reads) {
