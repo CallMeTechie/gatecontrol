@@ -7,7 +7,7 @@ Umkehrbare erst nach Bestätigung am Handy, auf Wunsch zeitlich begrenzt ohne R�
 |---|---|---|
 | A | dieser Vertrag, `src/utils/principal.js` | **vorhanden** |
 | B | Zugänge, Anfragen, Bestätigung, Not-Aus (`src/services/mcp/`, `src/routes/api/mcp.js`, Migration 185), noch ohne Eingang und ohne Funktionen | **vorhanden** |
-| C | Verzeichnis (`services/mcp/catalog/`), 188 lesende Funktionen, davon 22 `personal`, Verteiler (`dispatch.js`), Formfilter (`shape.js`), Freitext (`cleaner.js`) | **vorhanden**, noch ohne Eingang |
+| C | Verzeichnis (`services/mcp/catalog/`), 188 lesende Funktionen, davon 30 `personal`, Verteiler (`dispatch.js`), Formfilter (`shape.js`), Freitext (`cleaner.js`) | **vorhanden**, noch ohne Eingang |
 | D | Eingang `/mcp`, Lesen, Oberfläche „Claude Code“ | geplant |
 | E, F | Ändern mit Bestätigung und Rückgängig, dann die übrigen Funktionen | geplant |
 | G | Vollzugriff auf Zeit | geplant |
@@ -216,9 +216,12 @@ Solche Adressen sind als „von Claude angelegt“ gekennzeichnet. Sie schließe
 - Antworten werden Feld für Feld gebaut, nie durchgereicht.
 - Zugriffsprotokolle **ohne Abfrageteil** (alles ab `?`). Was wie ein Einmal-Link aussieht (lange zufällige Teile eines Pfads), wird gekürzt.
 - Eine **Lesebremse**: 600 Abfragen je Stunde und Zugang. Darüber `too_many_reads` bis zum Ende der Stunde und ein Eintrag im Protokoll. Sie stört keine Arbeit, begrenzt aber das Abziehen von Netzdaten.
-- **`personal`** ist, was jemand getan hat und wann oder wo jemand war: Aktivitätsprotokoll, Zugriffe auf Webadressen, Anmeldungen und Sperren, Geräte im Heimnetz, DNS-Anfragen je Gerät, Datenverkehr eines Geräts im Verlauf, Standorte, Mitteilungen und
-  ihre Empfänger, gesperrte Adressen, Gespräche mit der KI, Diagnosepakete, Kamerabilder, E-Mails, Chats, Tresor. **`read`** ist, was es gibt und wie es eingestellt ist. Zeitpunkte der letzten Benutzung und Namen von Handelnden stehen dort nicht.
-  Protokolle mit `read` (Server, Plugins) enthalten keine Person, keine IP, kein Gerät: Adressen werden aus dem Text genommen. Bewusste Ausnahme: `peers.*` und `gateways.*` sagen, ob ein VPN-Gerät online ist; ohne das lässt sich keine Störung finden.
+- **`personal`** ist, was jemand getan hat und wann oder wo jemand war: Aktivitätsprotokoll, Zugriffe auf Webadressen auch über die Web-Firewall, Anmeldungen und Sperren, Geräte im Heimnetz, DNS-Anfragen, Datenverkehr im Verlauf und je Gerät,
+  Standorte, Mitteilungen und ihre Empfänger, gesperrte Adressen, Nutzung der KI, Diagnosepakete, Kamerabilder, E-Mails, Chats, Tresor. Dazu **Rohtext fremder Programme**: Protokolle der Plugins, Ausgabe eines gescheiterten Gateway-Updates.
+- **`read`** ist, was es gibt, wie es eingestellt ist und ob es geht. Bei gewöhnlichen VPN-Geräten steht dort nur online ja oder nein, Zeitpunkte und Mengen nur bei Gateways. **Prüfstein und Test:** Meldet sich jemand an, ruft etwas auf, kommt nach Hause
+  oder benutzt sein Gerät, ändert sich keine einzige `read`-Antwort, auch keine Zahl und kein Name eines verborgenen Feldes. Das ist auch der Grund, warum `read` keine Zähler über Persönliches kennt: Mit `from` und `to` ließe sich daraus ein Zeitpunkt lesen.
+- Protokolle mit `read` sind das Server-Protokoll und von den Plugins nur, dass, wann und mit welchem bekannten Fehler etwas war, nicht der Text. Aus dem Server-Protokoll werden Adressen (IP, MAC, E-Mail) herausgenommen und Felder mit Personen nicht gezeigt.
+  Ein **Name, der im Satz selbst steht, bleibt** stehen; den erkennt kein Filter.
 - **Kein Orakel:** Kein Parameter sucht in Rohdaten. Wer fragen darf „gibt es einen Eintrag mit …?“, liest auch, was die Antwort verbirgt. Ein Parameter hat deshalb eine feste Form (Zahl, Zeit, Zeiger, Wort, Auswahl) und sortiert nur nach etwas, das die
   Antwort zeigt. `q` gibt es bei wenigen Funktionen (`find`): Es durchsucht die **fertig gefilterte** Antwort dieser einen Seite. Ein Eintrag lässt sich nicht über seine Kennung oder seinen Schlüssel holen, beide hängen am Rohtext.
 - **Freitext** (`cleaner.js`): Namen mit geheimem Teil samt Wert (`smtp_password=`, `"accessToken":`, `token X`, `--token X`), `Authorization` und `Cookie` bis zum Zeilenende, Anmeldung in Adressen, alles hinter `?`, bekannte Schlüsselformen, Codes in Gruppen,

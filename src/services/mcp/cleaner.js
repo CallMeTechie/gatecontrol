@@ -31,6 +31,8 @@ function secretName(name) {
   return words.some((w) => WORD.has(w)) ? (words.length > 1 ? 'compound' : 'short') : null;
 }
 /** Nothing worth hiding: true, null, a small number. */
+/** Names of a password in the narrow sense: it may have several words. */
+const LONG = /pass(?:word|wort|phrase|wd)?$|pwd$|kennwort$|secret$|geheimnis$|token$/i;
 const HARMLESS = /^(?:true|false|null|none|undefined|\d{1,3})$/i;
 // „code“ is mostly the name of an error: ECONNREFUSED, http_502, not_found
 const ERROR_NAME = /^(?:[A-Z][A-Z_]*|[a-z][a-z_]*|[A-Za-z_]+\d{1,4})$/;
@@ -42,12 +44,14 @@ const odd = (v) => (/\d/.test(v) || /[a-z][A-Z]/.test(v) || /[^\p{L}\d.,;:!?'")\
 const QUOTED = '"(?:[^"\\\\]|\\\\.)*"|\'(?:[^\'\\\\]|\\\\.)*\'';
 const NAME = '[A-Za-zÄÖÜäöüß_][\\wÄÖÜäöüß.-]{0,63}';
 // name=value, "name": "value", name => value
-const PAIR = new RegExp(`(?<![\\w.]|\\w-)(${NAME})(["']?\\s{0,3}(?:=>|[:=])\\s{0,3})(${QUOTED}|\\[[^\\]\\n]{0,400}\\]|[^\\s,;&|"'<>{}\\[\\]]+)`, 'g');
+const PAIR = new RegExp(`(?:(?<![\\w.]|\\w-)|(?<=%[0-9A-Fa-f]{2}))(${NAME})(["'\\]]{0,2}\\s{0,3}(?:=>|[:=]|%3[ADad])\\s{0,3})(${QUOTED}|["'][^\\n]*|\\[[^\\]\\n]{0,400}\\]|[^\\s,;&|"'<>{}\\[\\]]+)`, 'g');
+// after „password: “ several words may follow: up to a sign that ends them, or the next name
+const MORE = /^(?:\s{1,2}(?![\w-]+\s{0,2}[:=])[^\s,;&|"'<>{}·]+)+/;
 // --name value, name value, name "value"
 const SPACED = new RegExp(`(?<![\\w.-])(--?)?(${NAME})(\\s{1,3})(${QUOTED}|[^\\s·|<>]+)`, 'g');
 
 /** Looks at every name, also at one that stands where a value would be. */
-function named(s, re, decide) {
+function named(s, re, decide, more = () => 0) {
   let out = '';
   let from = 0;
   re.lastIndex = 0;
@@ -56,6 +60,8 @@ function named(s, re, decide) {
     if (cut === null) { re.lastIndex = m.index + (m[0].indexOf(m[1] && /^--?$/.test(m[1]) ? m[2] : m[1] || m[2]) + (/^--?$/.test(m[1] || '') || !m[1] ? m[2] : m[1]).length); continue; }
     out += s.slice(from, m.index) + cut;
     from = m.index + m[0].length;
+    from += more(m, s.slice(from, from + 200));
+    re.lastIndex = from;
   }
   return out + s.slice(from);
 }
@@ -64,7 +70,7 @@ const pairs = (s) => named(s, PAIR, (m) => {
   if (!v || v.startsWith(HIDDEN) || HARMLESS.test(v) || !secretName(m[1]) || (isCode(m[1]) && ERROR_NAME.test(v) && !/pass|setup|install|recovery|access/i.test(m[1]))) return null;
   const q = /^["']/.test(m[3]) ? m[3][0] : '';
   return `${m[1]}${m[2]}${q}${HIDDEN}${q}`;
-});
+}, (m, rest) => (/^["'[]/.test(m[3]) || !LONG.test(m[1]) ? 0 : (MORE.exec(rest) || [''])[0].length));
 const spaced = (s) => named(s, SPACED, (m) => {
   const kind = secretName(m[2]);
   const v = m[4].replace(/^["']|["']$/g, '');
@@ -80,6 +86,16 @@ const spaced = (s) => named(s, SPACED, (m) => {
 // ─── Shapes of secrets ───
 
 const SHAPES = [
+  // JSON inside JSON: the quotes count, not how often they are masked
+  [/\\+(?=["'])|\\+u0022/g, (m) => (m.endsWith('u0022') ? '"' : '')],
+  // a name and its value as two fields, in either order; a tag; what a shell or a database is told
+  [/((?:name|key|field|param|parameter|header|id)["']?\s{0,2}[:=]\s{0,2}["']?([\w.-]{2,60})["']?[\s,;]{1,4}["']?(?:value|val|content|data|text)["']?\s{0,2}[:=]\s{0,2})("[^"\n]*"?|'[^'\n]*'?|[^\s,;}>]+)/gi, (m, a, name) => (secretName(name) ? `${a}${HIDDEN}` : m)],
+  [/((?:value|val|content|data|text)["']?\s{0,2}[:=]\s{0,2})("[^"\n]*"|'[^'\n]*'|[^\s,;}>]+)([\s,;]{1,4}["']?(?:name|key|field|param|parameter|header|id)["']?\s{0,2}[:=]\s{0,2}["']?([\w.-]{2,60}))/gi, (m, a, v, b, name) => (secretName(name) ? `${a}${HIDDEN}${b}` : m)],
+  [/<([\w:.-]{2,60})(\s[^<>]{0,200})?>([^<]{1,2000})<\/\1>/g, (m, tag, attr = '') => (secretName(tag.split(':').pop()) ? `<${tag}${attr}>${HIDDEN}</${tag}>` : m)],
+  [/(?<=^|\s)(-u|--user|--proxy-user)([\s=]{1,3})[^\s:"']+:[^\s"']+/g, `$1$2${HIDDEN}`],
+  [/\b((?:sshpass|mysql\w*|mariadb\w*|docker login|podman login|smbclient|ldap\w+|redis-cli|psql|mongo\w*)\b(?:[^\n]{0,200}?\s)?-(?:p|w|a)\s?)(?!\s)(?:"[^"\n]*"|'[^'\n]*'|[^\s"']+)/g, `$1${HIDDEN}`],
+  [/\b(identified\s+(?:with\s+\S+\s+)?(?:by|as)\s+)(?:'[^'\n]*'?|"[^"\n]*"?|\S+)/gi, `$1${HIDDEN}`],
+  [/(\bWIFI:[^\n]{0,300}?\bP:)(?:\\.|[^;\\\n])*/g, `$1${HIDDEN}`],
   [/-----BEGIN [A-Z0-9 ]*-----[\s\S]*?(?:-----END [A-Z0-9 ]*-----|$)/g, HIDDEN],
   // the rest of the line belongs to it
   [/\b((?:proxy-)?authorization["']?\s*[:=]\s*["']?)[^\n"']+/gi, `$1${HIDDEN}`],
@@ -104,6 +120,8 @@ const SHAPES = [
   [/\$(?:argon2\w*|2[abxy]|5|6|scrypt)\$[^\s"']+/g, HIDDEN],
   // codes in groups: set-up, recovery, HomeKit, Matter (a UUID has another form)
   [/(?<![\w-])(?:[0-9A-Z]{4,5}-){2,}[0-9A-Z]{4,5}(?![\w-])/g, HIDDEN],
+  // the set-up code of a device, however somebody typed it (services/clientEnrollment.js normalizeCode)
+  [/(?<![\w-])(?=[0-9a-f -]*\d)(?=[0-9 -]*[a-f])(?:[0-9a-f]{4}([ -]?)[0-9a-f]{4}\1[0-9a-f]{4}\1[0-9a-f]{4})(?![\w-])/gi, HIDDEN],
   [/(?<![\w-])(?=[A-Z0-9-]*\d)(?=[A-Z0-9-]*[A-Z])[A-Z0-9]{4}-[A-Z0-9]{4}(?![\w-])/g, HIDDEN],
   [/(?<![\w.-])(?:\d{3}-\d{2}-\d{3}|\d{4}-\d{3}-\d{4}|\d{3} \d{3} ?\d{3})(?![\w-])/g, HIDDEN],
   [/(?<![A-Za-z0-9+/=])[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=(?![A-Za-z0-9+/=])/g, HIDDEN],

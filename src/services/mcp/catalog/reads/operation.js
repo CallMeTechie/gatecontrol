@@ -6,31 +6,33 @@
 // opened or when they signed in is `personal`. No parameter searches in the raw entries: whoever may ask „is there one with
 // …?“ reads what the answer hides. `find` looks through the answer, after it was cleaned (../../read.js).
 
-const { f, map, PERIOD } = require('../fields');
+const { f, all, map, PERIOD } = require('../fields');
 
 const LEVEL = Object.freeze(['error', 'warn', 'info', 'debug']);
 const SOURCE = Object.freeze(['server', 'plugins']);
 const EVENT = { ...f('source ts time level levelName plugin pluginName code'), msg: 'trace' };
 const EVENTS = { level: LEVEL, source: SOURCE, plugin: 'word', from: 'time', to: 'time' };
-const FIELDS = { ...f('code status count action kind type state step phase task provider plugin pluginId peerId gatewayId routeId poolId domainId directoryId planId port interface version toVersion durationMs ms intervalMs timeoutMs attempt tries exitCode domain area op why cause topic bytes'),
+const FIELDS = { ...all('trace', 'code status count action kind type state step phase task provider plugin pluginId peerId gatewayId routeId poolId domainId directoryId planId port interface version toVersion durationMs ms intervalMs timeoutMs attempt tries exitCode domain area op why cause topic bytes'),
   err: 'error', error: 'error', reason: 'trace' };
+/** What a plugin writes is not ours and may be anything: that it did, when and which known error it is, but not the text. */
+const own = (x) => (x.source === 'plugins' ? { ...x, msg: undefined, text_of_plugin: true } : x);
 const PROBLEM = f('code known level count first last status mutedUntil notifyOnReturn guarded', { title: 'trace', sources: map(), plugins: map(), samples: [EVENT], flags: f('new returned quiet') });
 const NOTE = { ...f('id event_id topic priority source created_at recipients_label delivered total read silent status'), title: 1, body: 1 };
 
 module.exports = {
   'status.problems': { route: 'GET /dashboard/problems', effect: 'read', de: 'Störungen und Hinweise', en: 'Problems and notices', out: { generated_at: 1, summary: f('total error warning on_demand'),
     problems: [f('id kind reason since severity', { evidence: 'trace', entry: f('id label fqdn proto listen target lan_host external on_demand') })] } },
-  'status.figures': { route: 'GET /dashboard/stats', effect: 'read', de: 'Zahlen der Startseite', en: 'Figures of the start page', out: { peers: f('total online', { clients: f('total online'), gateways: f('total online') }), routes: f('active'), monitoring: f('total up down'), traffic: f('today todayUpload todayDownload uploadRate downloadRate'), wireguard: f('running'), latency: 1 } },
-  'status.security': { route: 'GET /dashboard/security-summary', effect: 'read', de: 'Sicherheit in Kürze', en: 'Security at a glance', out: { generated_at: 1, waf: f('blocked_24h events_24h banned_ips'), logins: f('failed_24h locked_accounts'), bots: f('total routes'), vpnDns: f('total blocked percent'), check: f('pass fail info total critical', { open: [f('id severity title')] }) } },
-  'status.top_devices': { route: 'GET /dashboard/top-peers', effect: 'read', de: 'Geräte mit dem meisten Verkehr', en: 'Devices with the most traffic', query: { limit: 'int', period: PERIOD }, out: { period: 1, peers: [f('peer_id name peer_type upload download total online')], clients: f('below_min unreported outdated') } },
-  'status.traffic': { route: 'GET /dashboard/traffic', effect: 'read', de: 'Datenverkehr im Verlauf', en: 'Traffic over time', query: { period: PERIOD }, out: { period: 1, unit: 1, data: [f('time upload download peers')] } },
+  'status.figures': { route: 'GET /dashboard/stats', effect: 'read', de: 'Zahlen der Startseite', en: 'Figures of the start page', out: { peers: f('total online', { clients: f('total online'), gateways: f('total online') }), routes: f('active'), monitoring: f('total up down'), wireguard: f('running'), latency: 1 } },
+  'status.security': { route: 'GET /dashboard/security-summary', effect: 'read', de: 'Sicherheit in Kürze', en: 'Security at a glance', out: { generated_at: 1, check: f('pass fail info total critical', { open: [f('id severity title')] }) } },
+  'status.top_devices': { route: 'GET /dashboard/top-peers', effect: 'personal', de: 'Geräte mit dem meisten Verkehr', en: 'Devices with the most traffic', query: { limit: 'int', period: PERIOD }, out: { period: 1, peers: [f('peer_id name peer_type upload download total online')], clients: f('below_min unreported outdated') } },
+  'status.traffic': { route: 'GET /dashboard/traffic', effect: 'personal', de: 'Datenverkehr im Verlauf', en: 'Traffic over time', query: { period: PERIOD }, out: { period: 1, unit: 1, data: [f('time upload download peers')] } },
   'status.updates': { route: 'GET /dashboard/updates', effect: 'read', de: 'Verfügbare Updates', en: 'Available updates', out: { state: 1, updates: 1, checked_at: 1, server: f('state running_version latest_version update_available checked_at check_failed', { auto: f('status mode age_s last_action') }),
     plugins: f('state installed', { updates: [f('id name from to')] }), gateways: f('state total outdated latest_version', { items: [f('id name version update_available')] }), apps: f('state total outdated unknown', { products: [f('product channel latest_version total outdated')] }) } },
   'security.check': { route: 'GET /security/check', effect: 'read', de: 'Sicherheitsprüfung', en: 'Security check', out: { generated_at: 1, summary: f('pass fail info'), checks: [f('id severity status count mode pending last_action', { items: [f('kind id label why')] })] } },
   'security.exposure': { route: 'GET /security/exposure', effect: 'read', de: 'Was aus dem Internet erreichbar ist', en: 'What the internet can reach', out: { entries: [f('route_id host zone type target health listen_port protocol', { protections: f('auth mtls ip_filter waf hsts rate_limit tls_min') })] } },
 
-  'logs.all': { route: 'GET /logs/events', effect: 'read', de: 'Protokoll des Servers und der Plugins', en: 'Log of the server and the plugins', query: { ...EVENTS, limit: 'int', before: 'cursor' }, fixed: { source: 'server,plugins' }, find: 'entries', out: { entries: [EVENT], next: 1, more: 1 } },
-  'logs.figures': { route: 'GET /logs/events/stats', effect: 'read', de: 'Protokolle: Zahlen im Verlauf', en: 'Logs: figures over time', query: EVENTS, fixed: { source: 'server,plugins' }, out: { total: 1, counts: { levels: map(), sources: map(), plugins: [f('id name count')] }, kpi: f('errors errorsBefore warnings') } },
+  'logs.all': { route: 'GET /logs/events', effect: 'read', de: 'Protokoll des Servers und der Plugins', en: 'Log of the server and the plugins', query: { ...EVENTS, limit: 'int', before: 'cursor' }, fixed: { source: 'server,plugins' }, find: 'entries', rows: { entries: own }, out: { entries: [EVENT], next: 1, more: 1 } },
+  'logs.figures': { route: 'GET /logs/events/stats', effect: 'read', de: 'Protokolle: Zahlen im Verlauf', en: 'Logs: figures over time', query: EVENTS, fixed: { source: 'server,plugins' }, out: { total: 1, counts: { levels: map(), sources: f('server plugins'), plugins: [f('id name count')] } } },
   'logs.sources': { route: 'GET /logs/meta', effect: 'read', de: 'Protokolle: Quellen und Filter', en: 'Logs: sources and filters', out: { sources: [1], levels: [1], plugins: [f('id name version')], knownCodes: [1] } },
   'logs.activity': { route: 'GET /logs/activity', effect: 'personal', de: 'Aktivitätsprotokoll: wer was getan hat', en: 'Activity log: who did what', query: { page: 'int', limit: 'int', severity: ['info', 'success', 'warning', 'error'], event: 'word', from: 'time', to: 'time' }, find: 'entries',
     out: { entries: [f('event_type source ip_address severity created_at message')], total: 1, page: 1, limit: 1, totalPages: 1 } },
@@ -40,13 +42,14 @@ module.exports = {
   'logs.server': { route: 'GET /logs/server', effect: 'read', de: 'Server-Protokoll mit Einzelheiten', en: 'Server log with details', query: { limit: 'int', before: 'cursor' }, find: 'entries', out: { enabled: 1, entries: [{ ...f('ts time level levelName'), msg: 'trace', fields: FIELDS }], next: 1, more: 1 } },
   // those of the server and the plugins; the title of the others may name a person
   'logs.errors': { route: 'GET /logs/problems', effect: 'read', de: 'Wiederkehrende Fehler', en: 'Recurring errors', query: { status: ['open', 'watch', 'resolved', 'muted'], sort: ['last', 'count', 'severity'] }, find: 'problems',
-    rows: { problems: (p) => Array.isArray(p.samples) && p.samples.length > 0 && p.samples.every((x) => SOURCE.includes(x.source)) && !['activity', 'access', 'sessions'].some((x) => Object.hasOwn(p.sources || {}, x)) }, out: { problems: [PROBLEM] } },
+    rows: { problems: (p) => Array.isArray(p.samples) && p.samples.length > 0 && p.samples.every((x) => SOURCE.includes(x.source)) 
+      && !['activity', 'access', 'sessions'].some((x) => Object.hasOwn(p.sources || {}, x)) && { ...p, title: p.samples.some((x) => x.source === 'plugins') ? undefined : p.title, samples: p.samples.map(own) } }, out: { problems: [PROBLEM] } },
   'logs.saved_views': { route: 'GET /logs/saved', effect: 'read', de: 'Gespeicherte Protokollansichten', en: 'Saved log views', out: { saved: [f('id kind name createdAt')] } },
 
   'notices.devices': { route: 'GET /notify/devices', effect: 'personal', de: 'Geräte, die Mitteilungen bekommen', en: 'Devices that get notifications', out: { devices: [f('token_id name platform app_version state via connected_since last_seen queued', { user: f('id name role') })] } },
   'notices.history': { route: 'GET /notify/history', effect: 'personal', de: 'Mitteilungsverlauf', en: 'History of notifications', query: { limit: 'int', before: 'int', days: 'int' }, out: { items: [NOTE], next_before: 1 } },
   'notices.get': { route: 'GET /notify/history/:id', effect: 'personal', de: 'Eine Mitteilung', en: 'One notification', out: { notification: NOTE, deliveries: [f('device_name user_name state via queued_at delivered_at read_at')] } },
-  'notices.overview': { route: 'GET /notify/overview', effect: 'read', de: 'Mitteilungszentrale: Überblick', en: 'Notification centre: overview', out: { kpis: f('devices_connected devices_total direct tunnel delivered_24h read_24h queued queued_devices failed_7d'), hub: f('enabled retention_h max_queue allow_direct') } },
+  'notices.overview': { route: 'GET /notify/overview', effect: 'read', de: 'Mitteilungszentrale: Überblick', en: 'Notification centre: overview', out: { kpis: f('devices_total'), hub: f('enabled retention_h max_queue allow_direct') } },
   'notices.rules': { route: 'GET /notify/rules', effect: 'read', de: 'Mitteilungszentrale: Regeln', en: 'Notification centre: rules', out: { rules: [f('event_id group label priority ch_app ch_email ch_webhook delay_s bundle_s recovery enabled plugin_id', { recipients: f('admins owner subscribers', { users: [1], groups: [1], person_groups: [1] }) })] } },
   'notices.settings': { route: 'GET /notify/settings', effect: 'read', de: 'Mitteilungszentrale: Einstellungen', en: 'Notification centre: settings', out: f('enabled retention_h history_days max_queue allow_direct email_fallback_s') },
 

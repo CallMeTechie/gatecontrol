@@ -56,11 +56,20 @@ describe('what of an answer reaches the model', () => {
     for (let i = 0; i < 1000; i++) for (const e of ['hex', 'base64url', 'base64']) { const r = crypto.randomBytes(24).toString(e); if (text(`x ${r} y`).includes(r)) through += 1; }
     assert.ok(through <= 15, `${through} of 3000 random values`);
   });
+  it('… also inside other ways to write things down', () => {
+    const S = 'Sommerhaus';
+    for (const s of [`body {\\"password\\":\\"${S}\\"}`, `{\\\\\\"token\\\\\\":\\\\\\"${S}\\\\\\"}`, `{"name":"password","value":"${S}"}`, `{"value":"${S}","name":"password"}`, `<password>${S}</password>`, `<ns:Password type="x">${S}</ns:Password>`, `name="password" value="${S}"`,
+      `[password] => ${S}`, `['password'] = '${S}'`, `password%3D${S}`, `user%3Dkim%26password%3D${S}`, `password: Haus X ${S}`, `password = a ${S} b`, `secret="${S}`, `secret='a ${S}`, `curl -u kim:${S} https://a.example.com`, `curl --user kim:${S} x`, `sshpass -p ${S} ssh kim@x`, `mysql -u kim -p${S} db`,
+      `ldapsearch -D cn=x -w ${S} -b y`, `docker login -u kim -p ${S} x`, `CREATE USER kim IDENTIFIED BY '${S}'`, `ALTER USER kim IDENTIFIED WITH x AS '${S}'`, `WIFI:S:Haus;T:WPA;P:${S};;`, `WIFI:T:WPA;P:a\\;${S};S:x;;`, `Kennwort: ${S}, danach`, `X-Auth-Token: a ${S}`,
+      `machine a login kim password ${S}1`, `PASSWORD '${S}'`]) assert.ok(!text(s).includes(S), `${s} → ${text(s)}`);
+    // the codes a device is set up with, as people and GateControl write them
+    for (const s of ['1a2b-3c4d-5e6f-7a8b', '1A2B3C4D5E6F7A8B', '1a2b3c4d5e6f7a8b', '1a2b 3c4d 5e6f 7a8b']) assert.ok(!text(`Code ${s} eingelöst`).includes(s), text(`Code ${s} eingelöst`));
+  });
   it('… and leaves what is none', () => {
     for (const s of ['drucker-werkstatt', 'vorschau.example.com', '10.8.0.40/32', '2026-12-30T10:00:00Z', '2026-12-30T10:00:00.123Z', 'Das Passwort wurde geändert', 'Token abgelaufen', 'token expired after 5 minutes', 'https://nas.example.com:5001/web', 'gatecontrol-backup-2026-12-30-101500.json.gz',
       '3f2504e0-4f89-11d3-9a0c-0305e82c3301', 'aa:bb:cc:dd:ee:ff', 'fe80::1', 'token count 5', 'keys: 3', 'password_set: true', 'has_password=true', 'Zeit 10:15:30', 'DESKTOP-4F7K2J9', '0x00158d0001a2b3c4', 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.0.0',
       'GateControl 1.372.8', 'Synology DS920+ (Intel(R) Celeron(R) J4125 CPU @ 2.00GHz)', 'code: ECONNREFUSED', 'error code ERR_STREAM_PREMATURE', 'code=http_502', 'session ended', 'shipping: morgen', 'mapping=eins', '/api/v1/users/3/tokens', 'ghcr.io/callmetechie/gatecontrol-gateway:1.20.0', 'statusCode: 502',
-      'http 502 · 12 ms', 'Zertifikat für cloud.example.com abgelaufen', 'container exited with code 137', 'Büro 2. Stock, Raum 214', 'Host-Key geändert', 'SSH-Schlüssel erneuert', 'a\nb']) assert.equal(text(s), s);
+      'http 502 · 12 ms', 'Zertifikat für cloud.example.com abgelaufen', 'container exited with code 137', 'Büro 2. Stock, Raum 214', 'Host-Key geändert', 'SSH-Schlüssel erneuert', 'Name: Haus, Wert: 3', '<b>fett</b>', '[error] => timeout', 'a%3Db', 'ssh -p 22 host', 'mkdir -p /srv/x', '0x00158d0001a2b3c4 online', 'a\nb']) assert.equal(text(s), s);
   });
   it('takes out what nobody sees', () => {
     assert.equal(text('a\u202eb\u200bc\nd\u0007\u{E0041}\u{E0100}\u3164e\t\ud800f\u2028g'), 'abc\nde \ufffdf\ng');
