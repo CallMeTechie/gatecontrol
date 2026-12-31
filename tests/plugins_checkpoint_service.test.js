@@ -135,7 +135,9 @@ describe('checkpoint thread of the plugin databases', () => {
     assert.ok(Date.now() - t0 < 500);
     gate.release(gate.shared(), gate.HOST);
     assert.ok(await until(() => real('cs-gate-a').length && real('cs-gate-b').length), 'both follow');
-    const list = [...real('cs-gate-a').slice(0, 1), ...real('cs-gate-b').slice(0, 1)].sort((x, y) => x.at - y.at);
+    // in the order the thread reports them: both can begin in the same millisecond, then `at` does not say which was first
+    const first = [real('cs-gate-a')[0], real('cs-gate-b')[0]];
+    const list = seen.filter((m) => first.includes(m));
     assert.ok(list[1].at >= list[0].at + list[0].ms, `one after the other: ${JSON.stringify(list.map((m) => [m.id, m.at, m.ms]))}`);
     // with everyMs 20 the thread may hold the gate (PLUGINS) for its next checkpoint at this very moment:
     // a left-over hold stays, one in progress ends within milliseconds
