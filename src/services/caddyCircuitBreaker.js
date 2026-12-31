@@ -10,7 +10,7 @@ function buildCircuitBreakerOpenHandler(timeoutSeconds) {
     handler: 'static_response',
     status_code: '503',
     body: 'Service temporarily unavailable',
-    headers: { 'Retry-After': [String(timeoutSeconds || 30)] },
+    headers: { 'Retry-After': [String(Number(timeoutSeconds) || 30)] },
   };
 }
 

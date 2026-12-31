@@ -60,7 +60,7 @@ module.exports = (ctx) => {
       GC_PORT: String(port),
       GC_BASE_URL: `http://localhost:${port}`,
       GC_SERVER_LOG: 'off',
-      E2E_FEATURES: 'gateway_pools,gateway_pool_failover,gateway_tcp_routing,gateway_peers=-1,l4_routes=-1,http_routes=-1,vpn_peers=-1',
+      E2E_FEATURES: 'gateway_pools,gateway_pool_failover,gateway_tcp_routing,gateway_peers=-1,l4_routes=-1,http_routes=-1,vpn_peers=-1,route_auth,share_links',
     });
     fs.mkdirSync(path.join(dir, 'dns'), { recursive: true });
     const logFile = path.join(dir, 'app.log');
@@ -255,6 +255,52 @@ module.exports = (ctx) => {
         res = await saveEditor();
         row = routeRow(app, id3);
         step('routetargets: with a new gateway the entry saves', res.status() === 200 && row.target_peer_id === S.b, res.status() + ' ' + JSON.stringify(row));
+        await edClosed();
+
+        // ── the sign-in in front: a stay that is not in the list is kept, guests are named ──
+        const web = withDb(app, (db) => Number(db.prepare(`INSERT INTO routes (domain, target_ip, target_port, enabled, route_type, https_enabled, external_enabled, target_kind, target_peer_id, target_lan_host, target_lan_port)
+          VALUES ('anmeldung.e2e-targets.example.com', '10.8.0.50', 80, 1, 'http', 1, 1, 'gateway', ?, '192.168.60.11', 80)`).run(S.a).lastInsertRowid));
+        const signIn = await api('POST', '/api/v1/routes/' + web + '/auth', { auth_type: 'email_password', email: 'kim@example.com', password: 'E2e-Anmeldung!1', session_max_age: 5400000 });
+        const stay = () => withDb(app, (db) => db.prepare('SELECT session_max_age AS n FROM route_auth WHERE route_id = ?').get(web).n);
+        const note = () => p.evaluate(() => { const n = document.getElementById('ee-ra-links-stay'); return { on: !n.hidden, text: n.textContent }; });
+        const tab = () => p.evaluate(() => { const b = document.querySelector('#modal-edit-route [data-ee-section="auth"]'); if (b) b.click(); return !!b; });
+        const link = () => api('POST', '/api/v1/routes/' + web + '/share-links', { expiresInHours: 24 });
+        await openEditor(web);
+        step('routetargets: a stay of 90 minutes is one more choice and chosen',
+          signIn.status === 200 && await until(p, () => { const x = document.getElementById('edit-ra-session-duration'); return x.value === '5400000' && /90/.test(x.selectedOptions[0].textContent) && x.options.length === 6; }));
+        step('routetargets: no share link, no note', !(await note()).on);
+        res = await saveEditor();
+        step('routetargets: saving keeps the 90 minutes', res.status() === 200 && stay() === 5400000, String(stay()));
+        await edClosed();
+        const made = [(await link()).status];
+        await openEditor(web);
+        step('routetargets: one share link is named at the sign-in', await until(p, () => /^1 share link keeps/.test(document.getElementById('ee-ra-links-stay').textContent)), JSON.stringify([made, await note()]));
+        await p.keyboard.press('Escape');
+        await edClosed();
+        made.push((await link()).status);
+        await openEditor(web);
+        step('routetargets: two share links are named', await until(p, () => /^2 share links keep/.test(document.getElementById('ee-ra-links-stay').textContent)), JSON.stringify([made, await note()]));
+        const inSight = await tab();
+        await p.locator('#ee-ra-links-stay').scrollIntoViewIfNeeded().catch(() => {});
+        step('routetargets: the note is in sight above the links', inSight && await p.isVisible('#ee-ra-links-stay'));
+        await shot(p, 'routetargets-links-stay');
+        await p.keyboard.press('Escape');
+        await edClosed();
+        // made by CON10ER: a sign-in without e-mail and password, to be set up here
+        withDb(app, (db) => db.prepare("UPDATE route_auth SET auth_type = 'password', email = NULL, password_hash = NULL WHERE route_id = ?").run(web));
+        await openEditor(web);
+        await tab();
+        step('routetargets: a sign-in CON10ER asked for opens as e-mail and password',
+          await until(p, () => document.getElementById('edit-ra-method').value === 'email_password' && !!document.querySelector('#edit-ra-method-group .on[data-value="email_password"], #edit-ra-method-group .active[data-value="email_password"]') && document.getElementById('edit-ra-email').offsetParent !== null));
+        await p.fill('#edit-ra-email', 'kim@example.com');
+        await p.fill('#edit-ra-password', 'E2e-Anmeldung!2');
+        await saveEditor();
+        await edClosed();
+        const kept = withDb(app, (db) => db.prepare("SELECT auth_type, email, password_hash <> '' AS pw FROM route_auth WHERE route_id = ?").get(web));
+        step('routetargets: and it saves', kept.auth_type === 'email_password' && kept.email === 'kim@example.com' && kept.pw === 1, JSON.stringify(kept));
+        await openEditor(id1);
+        step('routetargets: another entry has neither the note nor the extra choice', await until(p, () => document.getElementById('ee-ra-links-stay').hidden && document.querySelectorAll('#edit-ra-session-duration option').length === 5));
+        await p.keyboard.press('Escape');
         await edClosed();
 
         // ── a host in the gateway zone: "Weiterleitung hinzufügen" ──

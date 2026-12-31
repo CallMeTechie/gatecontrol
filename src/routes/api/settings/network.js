@@ -13,6 +13,8 @@ const { hasFeature } = require('../../../services/license');
 const config = require('../../../../config/default');
 const peerDns = require('../../../services/peerDns');
 
+const { fixedUrl } = require('../../../services/caddyValidators');
+
 const router = Router();
 
 /**
@@ -163,12 +165,15 @@ const EB_BODY_MAX = 16384;
  * GET /api/settings/route-block-default — Read global external-block defaults
  */
 router.get('/route-block-default', (req, res) => {
+  const unused = require('../../../services/unusedRedirects').inSettings();
   res.json({
     ok: true,
     data: {
       action: settings.get('route_external_block_action', 'not_found'),
       body: settings.get('route_external_block_body', ''),
-      redirect_url: settings.get('route_external_block_redirect_url', ''),
+      redirect_url: unused ? '' : settings.get('route_external_block_redirect_url', ''),
+      // something is stored there that is not taken (services/unusedRedirects.js)
+      ...(unused ? { redirect_unused: true } : {}),
     },
   });
 });
@@ -178,7 +183,8 @@ router.get('/route-block-default', (req, res) => {
  */
 router.put('/route-block-default', (req, res) => {
   try {
-    const { action, body, redirect_url } = req.body;
+    const { action, body } = req.body;
+    let { redirect_url } = req.body;
     if (action !== undefined && !EB_ACTIONS.includes(action)) {
       return res.status(400).json({ ok: false, error: req.t('error.settings.block_action_invalid'), fields: { action: req.t('error.settings.block_action_invalid') } });
     }
@@ -186,11 +192,11 @@ router.put('/route-block-default', (req, res) => {
       if (!body || !String(body).trim()) return res.status(400).json({ ok: false, error: req.t('error.settings.block_body_required'), fields: { body: req.t('error.settings.block_body_required') } });
       if (Buffer.byteLength(String(body), 'utf8') > EB_BODY_MAX) return res.status(400).json({ ok: false, error: req.t('error.settings.block_body_too_large'), fields: { body: req.t('error.settings.block_body_too_large') } });
     }
-    if (action === 'redirect') {
-      try {
-        const u = new URL(String(redirect_url || '').trim());
-        if (!/^https?:$/.test(u.protocol)) throw new Error('proto');
-      } catch { return res.status(400).json({ ok: false, error: req.t('error.settings.block_redirect_invalid'), fields: { redirect_url: req.t('error.settings.block_redirect_invalid') } }); }
+    // stored before only fixed addresses were taken, and not used any more: the page sends it along with something else
+    if (action !== undefined && action !== 'redirect' && redirect_url && !fixedUrl(redirect_url) && String(redirect_url) === settings.get('route_external_block_redirect_url', '')) redirect_url = '';
+    // also when only the address is sent: it is used as soon as somebody chooses „redirect“
+    if (action === 'redirect' || (redirect_url !== undefined && String(redirect_url || '').trim())) {
+      if (!fixedUrl(redirect_url)) return res.status(400).json({ ok: false, error: req.t('error.settings.block_redirect_invalid'), fields: { redirect_url: req.t('error.settings.block_redirect_invalid') } });
     }
 
     // Only trigger a Caddy rebuild when one of the three keys actually changes

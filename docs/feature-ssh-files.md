@@ -418,15 +418,16 @@ Anfrage landet dort, wohin der Link führt. Das gilt für jeden Teil der Dateien
      Systemort bringen. Ohne Beweis bleibt es, wo es ist, und das Protokoll nennt es (`in_bin`).
      Auch jedes Zurücklegen steht im Protokoll (`put_back`).
    - **Ein Programm erneuert die Datei** in genau diesem Augenblick (schreibt sie neu und benennt sie um): Dann kommt die neue in den Papierkorb, und an
-     ihrem Platz ist keine. War der Ordner kein anderer, stimmen Besitzer und Rechte und ist der Platz frei, geht sie zurück, und die Seite meldet
-     `changed`. Dateien von root bleiben im Papierkorb, denn in dem Ordner dürfen andere schreiben.
+     ihrem Platz ist keine. Konnte niemand sonst den Ordner selbst tauschen (alles darüber gehört root oder dem eigenen Konto), stimmen Besitzer
+     und Rechte und ist der Platz frei, geht sie zurück, und die Seite meldet `changed`. Sonst bleibt sie im Papierkorb, denn sie könnte aus einem
+     anderen Ordner sein und käme in fremde Hände. Das Protokoll nennt die Stelle.
    - **Endgültig gelöscht wird in Ordnern, die andere ändern dürfen, nie sofort** (`trash.shared`). Der Eintrag kommt in den Papierkorb, und die Seite
      sagt es (`kept`). Ein Tausch hin und zurück in einem Augenblick lässt sich über SFTP nicht sicher erkennen. Sofort endgültig
      geht es nur hier: als Konto in eigenen Ordnern, in die nicht jeder schreiben darf, und als root
      in Ordnern, die root gehören und in die sonst niemand schreiben darf. Für root ist also auch der Heimordner eines Kontos ein fremder Ordner.
      Jeder Ordner darüber muss ebenso sicher sein: Als root darf dort auch keine Gruppe schreiben. Als Konto zählt eine Gruppe nur, wenn laut
      `/etc/group` und `/etc/passwd` noch jemand darin ist (umask 002 mit eigener Gruppe ist üblich). Kennt das Gerät Konten auch
-     von woanders (`nsswitch.conf` nennt mehr als `files`, `compat` und `systemd`, oder eine Zeile mit `+`), gilt sie nie als eigene. Zusatzrechte
+     von woanders (`nsswitch.conf` nennt mehr als `files`, `compat` und `systemd`, ist nicht lesbar, oder es gibt eine Zeile mit `+`), gilt sie nie als eigene. Zusatzrechte
      (ACL) zeigt SFTP nicht. Hat jemand darüber Schreibrecht in einem Ordner mit eigener Gruppe, bleibt das unbemerkt. Was schon im Papierkorb liegt, lässt sich immer endgültig löschen.
    - Umbenennen im selben Ordner geht über den Papierkorb, wenn dort andere etwas ändern dürfen. So ist immer eine der beiden Seiten sicher.
      Das sind mehr Anfragen: bei 40 ms Leitung etwa 1,7 statt 0,5 Sekunden. Ein

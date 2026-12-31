@@ -907,7 +907,8 @@
       var n = byId(fid); if (n) n.value = '';
     });
     var raDuration = byId('edit-ra-session-duration');
-    if (raDuration) raDuration.value = '86400000';
+    if (raDuration) setSessionDuration(raDuration, 86400000);
+    renderLinksStay(0);
     // "Anmeldung aus den GateControl-Apps erlauben" — default off.
     setToggle('edit-ra-app-login', false);
     pendingTotpSecret = null;
@@ -956,11 +957,12 @@
             byId('edit-ra-method').value = f2method;
             setToggleGroup('edit-ra-2fa-method-group', 'edit-ra-method', f2method);
           } else {
-            setToggleGroup('edit-ra-method-group', 'edit-ra-method', auth.auth_type || 'email_password');
+            // 'password': made by CON10ER, still without e-mail and password — to be set up here as this kind
+            setToggleGroup('edit-ra-method-group', 'edit-ra-method', !auth.auth_type || auth.auth_type === 'password' ? 'email_password' : auth.auth_type);
             var sfEmail = byId('edit-ra-email');
             if (sfEmail) sfEmail.value = email;
           }
-          if (raDuration) raDuration.value = String(auth.session_max_age || 86400000);
+          if (raDuration) setSessionDuration(raDuration, auth.session_max_age || 86400000);
           setToggle('edit-ra-app-login', !!auth.app_login);
         }
       }
@@ -1691,6 +1693,7 @@
       blockAction.value = route.external_block_action || 'inherit';
       setVal('edit-route-block-body', route.external_block_body || '');
       setVal('edit-route-block-redirect', route.external_block_redirect_url || '');
+      if (byId('edit-route-block-unused')) byId('edit-route-block-unused').hidden = !route.external_block_redirect_unused;
       syncBlockVisibility('edit');
     }
 
@@ -2942,6 +2945,31 @@
     return d.toLocaleString();
   }
 
+  // A stay that is not in the list (set by the API or Claude Code) is one more choice: saving must not change it.
+  function setSessionDuration(sel, ms) {
+    var own = sel.querySelector('option[data-own]');
+    if (own) own.remove();
+    var value = String(ms);
+    if (!Array.prototype.some.call(sel.options, function (o) { return o.value === value; })) {
+      var min = ms / 60000;
+      var unit = min % 1440 === 0 ? ['day', min / 1440] : (min % 60 === 0 ? ['hour', min / 60] : ['minute', min]);
+      var text = new Intl.NumberFormat(document.documentElement.lang || 'de', { style: 'unit', unit: unit[0], unitDisplay: 'long', maximumFractionDigits: 1 }).format(unit[1]);
+      var opt = el('option', { value: value, text: text });
+      opt.setAttribute('data-own', '');
+      var next = Array.prototype.find.call(sel.options, function (o) { return Number(o.value) > ms; });
+      sel.insertBefore(opt, next || null);
+    }
+    sel.value = value;
+  }
+
+  // Guests keep their way in when the sign-in is changed: said right there.
+  function renderLinksStay(n) {
+    var box = byId('ee-ra-links-stay');
+    if (!box) return;
+    box.hidden = !n;
+    box.textContent = !n ? '' : (n === 1 ? T('route_auth.links_stay_1', '1 share link keeps working. You can revoke it below.') : T('route_auth.links_stay_n', '{{n}} share links keep working. You can revoke them below.').replace('{{n}}', String(n)));
+  }
+
   async function loadShareLinks(routeId) {
     var list = byId('share-links-list');
     if (!list) return;
@@ -2958,6 +2986,8 @@
       if (!res.ok) throw new Error('HTTP ' + res.status);
       var data = await res.json();
       var links = (data && data.links) || [];
+      var section = byId('share-links-section');
+      if (section && section.getAttribute('data-route-id') === String(routeId)) renderLinksStay(links.length);
       if (!links.length) {
         list.appendChild(el('div', { class: 'form-hint', text: T('route_auth.share_none', 'No share links yet.') }));
         return;

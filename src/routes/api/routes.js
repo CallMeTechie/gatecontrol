@@ -14,6 +14,7 @@ const { requireLimit, requireFeatureField, requireFeature } = require('../../mid
 const { getDb } = require('../../db/connection');
 const { checkDomainPolicy } = require('../../services/routeDomainPolicy');
 const ownership = require('../../services/routeOwnership');
+const { fixedUrl } = require('../../services/caddyValidators');
 const { requireAdminSession, requirePerson } = require('../../middleware/auth');
 const activity = require('../../services/activity');
 const multer = require('multer');
@@ -119,7 +120,7 @@ const l4RouteCountFn = () => getDb().prepare("SELECT COUNT(*) as count FROM rout
 
 /** A route as people know it, asked before it is deleted. */
 const nameOf = (id) => { const r = getDb().prepare('SELECT domain, l4_listen_port FROM routes WHERE id = ?').get(id); return r ? r.domain || `Port ${r.l4_listen_port}` : `#${id}`; };
-const stripRoute = (r) => stripFields(r, ['basic_auth_password_hash', 'tls']);
+const stripRoute = (r) => require('../../services/unusedRedirects').shown(stripFields(r, ['basic_auth_password_hash', 'tls']));
 
 // Persons (user_ids) and groups (group_ids) of a route — docs/groups.md
 // "Zugriff per Gruppe". Absent = keep; groups must exist and not be archived
@@ -223,6 +224,8 @@ function inVerifiedZone(domain) {
 const EXTERNAL_BLOCK_ACTIONS = ['inherit', 'not_found', 'custom', 'redirect', 'empty'];
 const EXTERNAL_BLOCK_BODY_MAX = 16384; // 16 KB — see plan Global Constraints
 
+/** What is wrong with the address of the redirect, in the language of the person */
+const blockError = (req, msg) => (/redirect_url/.test(msg) ? { ok: false, error: req.t('error.settings.block_redirect_invalid'), code: 'EXTERNAL_BLOCK_URL_INVALID', fields: { external_block_redirect_url: req.t('error.settings.block_redirect_invalid') } } : { ok: false, error: msg });
 // Returns an error string, or null when valid.
 //   body     — req.body
 //   domain   — the route's own host (for the redirect-loop check)
@@ -230,6 +233,13 @@ const EXTERNAL_BLOCK_BODY_MAX = 16384; // 16 KB — see plan Global Constraints
 //              update keep its stored body/url without re-sending it.
 function validateExternalBlock(body, domain, existing) {
   const action = body.external_block_action;
+  const given = body.external_block_redirect_url;
+  if (given != null && String(given).trim() && !fixedUrl(given)) {
+    // stored before only fixed addresses were taken, and not used: the dialog sends it along with something else
+    const unused = action === undefined ? !!existing && existing.external_block_action !== 'redirect' : action !== 'redirect';
+    if (!unused || !existing || String(given) !== existing.external_block_redirect_url) return 'external_block_redirect_url must be a fixed http(s) address';
+    body.external_block_redirect_url = '';
+  }
   if (action === undefined) return null; // not being set
   if (!EXTERNAL_BLOCK_ACTIONS.includes(action)) return 'invalid external_block_action';
 
@@ -246,6 +256,7 @@ function validateExternalBlock(body, domain, existing) {
     let parsed;
     try { parsed = new URL(String(url).trim()); } catch { return 'external_block_redirect_url must be a valid URL'; }
     if (!/^https?:$/.test(parsed.protocol)) return 'external_block_redirect_url must be http(s)';
+    if (!fixedUrl(url)) return 'external_block_redirect_url must be a fixed http(s) address';
     // URL.hostname is always lowercase; normalise the route host the same way.
     const host = String(domain || '').trim().toLowerCase();
     if (host && parsed.hostname === host) return 'redirect target must not be the route host (loop)';
@@ -625,7 +636,7 @@ router.post('/',
     }
 
     const ebErr = validateExternalBlock(req.body, req.body.domain, null);
-    if (ebErr) return res.status(400).json({ ok: false, error: ebErr });
+    if (ebErr) return res.status(400).json(blockError(req, ebErr));
 
     const access = accessInput(req, []);
     if (access.error) return res.status(400).json({ ok: false, error: access.error, code: access.code });
@@ -835,7 +846,7 @@ router.put('/:id',
       }
     }
     const ebErrU = validateExternalBlock(req.body, req.body.domain || existingRoute.domain, existingRoute);
-    if (ebErrU) return res.status(400).json({ ok: false, error: ebErrU });
+    if (ebErrU) return res.status(400).json(blockError(req, ebErrU));
 
     const accessU = accessInput(req, existingRoute.group_ids);
     if (accessU.error) return res.status(400).json({ ok: false, error: accessU.error, code: accessU.code });

@@ -7,6 +7,7 @@ const { syncToCaddy } = require('../../services/routes');
 const {
   getAuthForRoute,
   createOrUpdateAuth,
+  isAppName,
   deleteAuth,
   generateTotpSecret,
   verifyTotp,
@@ -79,6 +80,9 @@ router.post('/', requireFeature('route_auth'), (req, res) => {
     if (['email_password', 'email_code'].includes(auth_type) && !email) {
       return res.status(400).json({ ok: false, error: req.t('route_auth.email_required') });
     }
+    if (isAppName(email)) {
+      return res.status(400).json({ ok: false, error: req.t('route_auth.email_invalid') });
+    }
 
     // Password required for password-based auth
     const existing = getAuthForRoute(routeId);
@@ -99,6 +103,12 @@ router.post('/', requireFeature('route_auth'), (req, res) => {
     // SMTP required for email_code
     if (auth_type === 'email_code' && !isSmtpConfigured()) {
       return res.status(400).json({ ok: false, error: req.t('route_auth.smtp_required') });
+    }
+
+    // A second factor comes after the password only. Left out, the stored one stays.
+    const second = two_factor_enabled === undefined ? !!(existing && existing.two_factor_enabled) : !!two_factor_enabled;
+    if (second && auth_type !== 'email_password') {
+      return res.status(400).json({ ok: false, error: req.t('route_auth.second_needs_password') });
     }
 
     // Validate 2FA method if 2FA enabled

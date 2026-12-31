@@ -1474,7 +1474,7 @@
       const vals = Object.assign({}, names, cert);
       if (dns.ok) { vals.dns = dns.data.dns || ''; renderDns(dns.data); }
       if (data.ok) vals['peer-timeout'] = data.data.peer_online_timeout;
-      if (rb.ok) { vals['rb-action'] = rb.data.action || 'not_found'; vals['rb-url'] = rb.data.redirect_url || ''; vals['rb-body'] = rb.data.body || ''; }
+      if (rb.ok) { vals['rb-action'] = rb.data.action || 'not_found'; vals['rb-url'] = rb.data.redirect_url || ''; $('st-rb-unused').hidden = !rb.data.redirect_unused; vals['rb-body'] = rb.data.body || ''; }
       fill('netzwerk', vals);
       renderNames();
       renderCert();
@@ -1512,7 +1512,7 @@
     validate(v, dirty) {
       const errs = {};
       if (dirty.some((d) => d.startsWith('rb-'))) {
-        if (v['rb-action'] === 'redirect' && !/^https?:\/\/\S+$/i.test(v['rb-url'].trim())) errs['rb-url'] = t('error.settings.block_redirect_invalid');
+        if (v['rb-action'] === 'redirect' && !/^https?:\/\/[^\s{}]+$/i.test(v['rb-url'].trim())) errs['rb-url'] = t('error.settings.block_redirect_invalid');
         if (v['rb-action'] === 'custom' && !v['rb-body'].trim()) errs['rb-body'] = t('error.settings.block_body_required');
       }
       // the live check already said that this subdomain is taken
@@ -1534,7 +1534,7 @@
       { fields: ['peer-timeout'], map: { peer_online_timeout: 'peer-timeout' }, errorField: 'peer-timeout',
         save: (v) => api.put('/api/v1/settings/data', { peer_online_timeout: v['peer-timeout'] }) },
       { fields: ['rb-action', 'rb-url', 'rb-body'], map: { action: 'rb-action', body: 'rb-body', redirect_url: 'rb-url' },
-        save: (v) => api.put('/api/v1/settings/route-block-default', { action: v['rb-action'], body: v['rb-body'], redirect_url: v['rb-url'].trim() }) },
+        save: (v) => api.put('/api/v1/settings/route-block-default', { action: v['rb-action'], body: v['rb-body'], redirect_url: v['rb-url'].trim() }), after: () => { $('st-rb-unused').hidden = true; } },
       { fields: ['vn-domain', 'vn-sub'], map: { base_domain: 'vn-domain', sub: 'vn-sub' }, errorField: 'vn-sub',
         save: (v) => api.put('/api/v1/settings/vpn-names', { base_domain: v['vn-domain'], sub: String(v['vn-sub'] || '').trim().toLowerCase() }),
         after: async () => {

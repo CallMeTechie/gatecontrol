@@ -255,6 +255,7 @@
             </select>
             <textarea id="edit-route-block-body" class="rt-input rt-textarea rt-mono" style="display:none" maxlength="16384" placeholder="{{ t('routes.block_body_ph') }}" aria-label="{{ t('routes.block_custom') }}"></textarea>
             <input id="edit-route-block-redirect" type="url" class="rt-input" style="display:none" placeholder="{{ t('routes.block_redirect_ph') or 'https://…' }}" aria-label="{{ t('routes.block_redirect') }}">
+            <p class="so-warn" id="edit-route-block-unused" role="alert" hidden>{{ t('routes.block_redirect_unused') }}</p>
           </div>
         </div>
         {# "Nur bei Bedarf" (docs/feature-next-package.md S3 §2) #}
@@ -513,6 +514,7 @@
               <option value="2592000000">{{ t('route_auth.session_30d') }}</option>
             </select>
           </div>
+          <p class="so-warn" id="ee-ra-links-stay" role="status" hidden></p>
           <div class="rt-hint">{{ t('entry_editor.branding_link_pre') }} <button type="button" class="rt-link-btn" data-ee-goto="branding">{{ t('entry_editor.sec_branding') }}</button></div>
         </div>
 

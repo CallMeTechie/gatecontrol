@@ -6,7 +6,7 @@ const { validateDomain, validatePort, validateLanHost, validateDescription, vali
 const bcrypt = require('bcryptjs');
 const { syncToCaddy, buildCaddyConfig, caddyApi, getAclPeers, setAclPeers } = require('./caddyConfig');
 const { restoreRouteRow, reinsertRouteRow } = require('./routesRollback');
-const { validateIfProvided, validateBrandingFields, validateBotBlockerConfig, resolveHstsFields, hasHstsInput, hstsDefaultToFields, parseHstsDefault, resolveSecurityFields, resolveWafFields, hasWafInput, wafModeChanged, parseWafDefault, wafDefaultToFields, resolveBackendFingerprint, normalizeLabel, onDemandFlag, validateIpFilter, validateL4ConnRate, validateCustomHeaders } = require('./routesValidation');
+const { validateIfProvided, validateBrandingFields, validateBotBlockerConfig, validateExternalBlockUrl, resolveHstsFields, hasHstsInput, hstsDefaultToFields, parseHstsDefault, resolveSecurityFields, resolveWafFields, hasWafInput, wafModeChanged, parseWafDefault, wafDefaultToFields, resolveBackendFingerprint, normalizeLabel, onDemandFlag, validateIpFilter, validateL4ConnRate, validateCustomHeaders } = require('./routesValidation');
 const { withCaddySync } = require('./routesSync');
 const routeHold = require('./routeHold');
 const activity = require('./activity');
@@ -281,7 +281,7 @@ function toApiRows(list) {
   // UDP entries behind a gateway/pool: does the target forward UDP? (one query per gateway/pool)
   const udpJudge = require('./gatewayUdp').makeRowJudge();
   return list.map((row) => {
-    const r = stripFields(row, ['basic_auth_password_hash']);
+    const r = require('./unusedRedirects').shown(stripFields(row, ['basic_auth_password_hash']));
     const isPub = !!(r.domain && isPublicDomain(r.domain));
     return {
       ...r,
@@ -465,6 +465,7 @@ async function create(data, opts = {}) {
     : null;
 
   validateBotBlockerConfig(data);
+  validateExternalBlockUrl(data);
 
   // Defaults for new routes (Einstellungen › Sicherheit › Routenschutz,
   // services/routeGuard.js): only for the fields this creation leaves open;
@@ -903,6 +904,7 @@ async function update(id, data, opts = {}) {
     : route.mirror_targets;
 
   validateBotBlockerConfig(data);
+  validateExternalBlockUrl(data);
 
   // IP filter + connection rate (docs/feature-next-package.md §S1.2/§S1.3).
   validateIpFilter(data, { routeType });

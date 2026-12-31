@@ -33,6 +33,8 @@ const MUST_NOT_LEAK = {
   'security.password.min_length': 'LEAKMARK-pw-minlen',
   'security.password.require_special': 'LEAKMARK-pw-special',
   route_external_block_body: 'LEAKMARK-<p>interne Notiz</p>',
+  route_external_block_redirect_url: 'LEAKMARK-https://example.org/',
+  split_tunnel_preset: '{"mode":"off","networks":[{"cidr":"10.9.0.0/24","label":"LEAKMARK"}]}',
 };
 
 before(async () => {
@@ -89,4 +91,25 @@ test('the allowlist itself contains no sensitive key', () => {
   for (const key of settings.PUBLIC_KEYS) {
     assert.doesNotMatch(key, /key|secret|token|password|credential/i, `verdächtiger Eintrag: ${key}`);
   }
+});
+
+// Every public key belongs to a place in the settings. Is that place closed to API tokens, GET /settings/app would give them
+// the value all the same: then it is not public, or it says here why it may be.
+test('no public key goes around a place that is closed to API tokens', () => {
+  const { TOKEN_FORBIDDEN } = require('../src/routes/api/settings');
+  const PLACE = {
+    default_theme: '/default-theme', metrics_enabled: '/metrics', gateway_down_threshold_s: '/gateway-failover',
+    'machine_binding.mode': '/machine-binding', 'domains.server_ip_warning': '/domains', route_external_block_action: '/route-block-default',
+    email_alerts_enabled: '/alerts', 'monitoring.interval': '/monitoring', 'tls.max_attempts': '/tls',
+  };
+  const place = (k) => PLACE[k] || (/^data\./.test(k) && '/data') || (/^autobackup_/.test(k) && '/autobackup') || (/^alerts\./.test(k) && '/alerts') || (/^portal\./.test(k) && '/portal') || (/^auto_update\./.test(k) && '/system/update');
+  const MAY = {
+    metrics_enabled: 'on or off, and /metrics itself answers it',
+    autobackup_enabled: 'on or off', autobackup_schedule: 'how often', autobackup_retention: 'how many', autobackup_last_run: 'when: scripts watch it',
+    'machine_binding.mode': 'off, global or individual: an app is told so when it signs in',
+    'domains.server_ip_warning': 'yes or no, no address',
+    route_external_block_action: 'the kind of answer, which anybody outside sees',
+  };
+  const closed = [...settings.PUBLIC_KEYS].filter((k) => { assert.ok(place(k), `${k}: where is it set?`); return TOKEN_FORBIDDEN.some((rx) => rx.test(place(k))); });
+  assert.deepEqual(closed.sort(), Object.keys(MAY).sort());
 });
