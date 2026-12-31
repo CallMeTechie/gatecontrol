@@ -36,6 +36,7 @@ const CORE_DEFAULTS = {
   gateway_flap: { priority: 'high' },
   route_state: { priority: 'high' },
   route_lifecycle: { priority: 'info' },
+  route_list: { priority: 'high' },
   system_restart: { priority: 'info' },
   backup_restored: { priority: 'normal' },
   backup_problem: { priority: 'high' },

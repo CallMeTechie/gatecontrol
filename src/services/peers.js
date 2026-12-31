@@ -364,6 +364,7 @@ async function remove(id) {
   } catch (err) {
     logger.warn({ err: err.message }, 'Caddy sync after peer delete failed');
   }
+  require('./emptyLists').report();
 
   activity.log('peer_deleted', `Peer "${peer.name}" deleted`, {
     source: 'admin',
@@ -786,6 +787,11 @@ async function batch(action, ids, { by = null } = {}) {
     try { await wireguard.removePeer(pk); } catch (err) { logger.debug({ err: err.message }, 'removing peer from running WireGuard interface failed'); }
   }
 
+  if (action === 'delete') {
+    // whoever gets one of their addresses in the VPN next is in no list
+    await require('./caddySync').syncUntilDone('peers_deleted');
+    require('./emptyLists').report();
+  }
   const actionPast = action === 'enable' ? 'enabled' : action === 'disable' ? 'disabled' : 'deleted';
   activity.log(
     `batch_peers_${actionPast}`,

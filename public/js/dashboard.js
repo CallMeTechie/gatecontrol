@@ -260,7 +260,7 @@
     update_rolled_back: 'dashboard.fix_update', backup_failed: 'dashboard.fix_backup', backup_incomplete: 'dashboard.fix_backup',
     gateway_disk: 'dashboard.fix_gateway', waf_engine_missing: 'dashboard.fix_waf', gateway_vpn_cert_stale: 'dashboard.fix_gateway',
     license_offline: 'dashboard.fix_license', license_fallback: 'dashboard.fix_license', license_upgrade: 'dashboard.fix_license',
-    child_vpn: 'dashboard.vpndns.open', net_trial_stuck: 'dashboard.fix_logs', sign_in_blocked: 'dashboard.fix_entry',
+    child_vpn: 'dashboard.vpndns.open', net_trial_stuck: 'dashboard.fix_logs', sign_in_blocked: 'dashboard.fix_entry', list_empty: 'dashboard.fix_entry',
   };
   var CHILD_WHY = {
     off: ['problems.child_vpn_off', 'problems.child_vpn_off_help'], device: ['problems.child_vpn_device', 'problems.child_vpn_device_help'],
@@ -331,6 +331,8 @@
           detail: O.incompleteHelp(plugins, tt),
         };
       }
+      case 'list_empty':
+        return { title: t('problems.list_empty', { entry: entryTitle(p.entry) }), detail: [t(p.reason === 'management' ? 'problems.list_empty_management' : 'problems.list_empty_detail')] };
       case 'sign_in_blocked':
         return { title: t('problems.sign_in_blocked', { entry: entryTitle(p.entry) }), detail: [t(p.reason === 'not_set_up' ? 'problems.sign_in_blocked_not_set_up' : 'problems.sign_in_blocked_detail')] };
       case 'net_trial_stuck':

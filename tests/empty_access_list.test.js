@@ -1,0 +1,196 @@
+'use strict';
+
+// An access list that is on and holds nobody lets nobody in (docs/groups.md, src/services/emptyLists.js).
+
+const { describe, it, before, after, beforeEach } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const http = require('node:http');
+const net = require('node:net');
+const os = require('node:os');
+const path = require('node:path');
+const { spawn } = require('node:child_process');
+const { setup, teardown, getCsrf } = require('./helpers/setup');
+
+let admin; let db; let peers; let users; let access; let caddy; let acl; let routes; let empty; let n = 0;
+const as = (m, p, body = {}) => admin[m](`/api/v1${p}`).set('X-CSRF-Token', getCsrf()).send(body);
+const person = async (x = {}) => (await users.create({ username: `person${++n}`, role: 'user', ...x })).id;
+const phone = async (user = null) => (await peers.create({ name: `geraet-${++n}`, userId: user })).id;
+const route = (x = {}, list = []) => {
+  const row = { domain: `a${++n}.example.com`, target_ip: '10.8.0.9', target_port: 80, enabled: 1, external_enabled: 1, https_enabled: 0, route_type: 'http', acl_enabled: 1, acl_people: 1, ...x };
+  const id = Number(db.prepare(`INSERT INTO routes (${Object.keys(row).join()}) VALUES (${Object.keys(row).map(() => '?').join()})`).run(...Object.values(row)).lastInsertRowid);
+  acl.setAclPeers(id, list);
+  return id;
+};
+const get = (id) => db.prepare('SELECT * FROM routes WHERE id = ?').get(id);
+/** What the web server is told: the ranges of the route, null without any. */
+const told = (id) => { let out; JSON.stringify(caddy.buildCaddyConfig(), (k, v) => { if (v && v['@id'] === `gc_route_${id}`) out = v; return v; }); return out ? ((out.match || []).map((m) => m.remote_ip && m.remote_ip.ranges).find(Boolean) || null) : undefined; };
+const NOBODY = ['0.0.0.0/32'];
+
+before(async () => {
+  ({ agent: admin } = await setup());
+  db = require('../src/db/connection').getDb();
+  [peers, users, access, caddy, acl, routes] = ['peers', 'users', 'groupAccess', 'caddyConfig', 'caddyAcl', 'routes'].map((x) => require(`../src/services/${x}`));
+  empty = require('../src/services/emptyLists');
+  require('../src/services/license')._overrideForTest({ vpn_peers: -1, http_routes: -1, l4_routes: -1, route_auth: true, api_tokens: true, peer_acl: true });
+  db.prepare("INSERT OR IGNORE INTO domains (domain, status) VALUES ('example.com', 'verified')").run();
+  caddy.syncToCaddy = async () => {};
+});
+after(teardown);
+beforeEach(() => { db.prepare('DELETE FROM routes').run(); });
+
+describe('nobody in the list: nobody gets in', () => {
+  it('whatever way it became empty', async () => {
+    const [a, b, c, d] = [await phone(), await phone(), await phone(), await phone()];
+    const never = route();
+    const gone = route({}, [a]);
+    const several = route({}, [b, c]);
+    const saved = route({}, [d]);
+    assert.deepEqual([told(never), told(gone).length, told(several).length], [NOBODY, 1, 2]);
+    await as('delete', `/peers/${a}`).expect(200);
+    await as('post', '/peers/batch', { action: 'delete', ids: [b, c] }).expect(200);
+    await as('put', `/routes/${saved}`, { acl_enabled: true, acl_peers: [] }).expect(200);
+    for (const id of [never, gone, several, saved]) assert.deepEqual([told(id), access.aclRanges(get(id))], [NOBODY, { configured: true, ranges: [] }], get(id).domain);
+    await as('put', `/routes/${saved}`, { acl_enabled: false }).expect(200);
+    assert.equal(told(saved), null, 'list off: as without one');
+  });
+
+  it('made new, only in the VPN, and with a sign-in in front as well', async () => {
+    const r = await as('post', '/routes', { domain: 'neu.example.com', peer_id: await phone(), target_port: 80, https_enabled: false, acl_enabled: true, acl_peers: [] });
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    assert.deepEqual(told(r.body.route.id), NOBODY);
+    const inside = route({ external_enabled: 0 });
+    assert.deepEqual(told(inside), NOBODY);
+    const auth = route();
+    db.prepare("INSERT INTO route_auth (route_id, auth_type, password_hash, email) VALUES (?, 'email_password', 'x', 'kim@example.com')").run(auth);
+    assert.deepEqual(told(auth), NOBODY);
+  });
+
+  it('people and groups: without a device, disabled, deleted, or not let through', async () => {
+    const [kim, alex, sam] = [await person(), await person(), await person()];
+    const [pk, pa] = [await phone(kim), await phone(alex)];
+    const ids = (...x) => ({ user_ids: JSON.stringify(x) });
+    const [without, off, deleted, seen] = [route(ids(sam)), route(ids(kim)), route(ids(alex)), route({ ...ids(alex), acl_people: 0 })];
+    assert.deepEqual([told(without), told(off).length, told(deleted).length, told(seen)], [NOBODY, 1, 1, NOBODY]);
+    await as('put', `/users/${kim}/toggle`).expect(200);
+    await as('delete', `/users/${alex}`).expect(200);
+    assert.deepEqual([told(off), told(deleted)], [NOBODY, NOBODY]);
+    assert.ok(pk && pa);
+  });
+
+  it('a device that is off or ran out stays in the list, and nobody else gets in', async () => {
+    const a = await phone();
+    const id = route({}, [a]);
+    await as('put', `/peers/${a}/toggle`).expect(200);
+    assert.equal(told(id).length, 1);
+    assert.notDeepEqual(told(id), NOBODY);
+  });
+
+  it('out of a backup', async () => {
+    const a = await phone();
+    const [x, y] = [route({}, []), route({}, [a])];
+    const [dx, dy] = [get(x).domain, get(y).domain];
+    const backup = require('../src/services/backup');
+    const data = JSON.parse(JSON.stringify(await backup.createBackup()));
+    peers.rewriteWgConfig = async () => {};
+    await backup.restoreBackup(data);
+    const id = (d) => db.prepare('SELECT id FROM routes WHERE domain = ?').get(d).id;
+    assert.deepEqual([told(id(dx)), told(id(dy)).length], [NOBODY, 1]);
+  });
+
+  it('everywhere else it is judged the same', async () => {
+    const id = route();
+    assert.equal(require('../src/services/routeGuard').accessOf(get(id)), 'peers');
+    assert.equal(require('../src/services/mcp/catalog/changes/webstate').routeState(id).devices, 0);
+    assert.deepEqual(access.aclPeers(get(id)), []);
+    // forwards of a port have no such list: a switch that does nothing is not taken for one
+    const port = route({ route_type: 'l4', domain: null, l4_protocol: 'tcp', l4_listen_port: '7001', external_enabled: 1 });
+    assert.equal(require('../src/services/routeGuard').accessOf(get(port)), 'internet');
+  });
+
+  it('the address of GateControl itself is not shut by it, but it is said', () => {
+    const config = require('../config/default');
+    const was = config.app.baseUrl;
+    config.app.baseUrl = 'https://verwaltung.example.com';
+    try {
+      const id = route({ domain: 'verwaltung.example.com' });
+      assert.equal(told(id), null);
+      assert.deepEqual(access.aclRanges(get(id)), { configured: false, ranges: [] });
+      assert.deepEqual(empty.list().map((x) => [x.domain, x.shut]), [['verwaltung.example.com', false]]);
+    } finally { config.app.baseUrl = was; }
+  });
+});
+
+describe('somebody has to know', () => {
+  const log = () => db.prepare("SELECT details FROM activity_log WHERE event_type = 'route_list_empty' ORDER BY id").all().map((x) => JSON.parse(x.details).items.map((i) => i.host));
+  beforeEach(() => { db.prepare("DELETE FROM activity_log WHERE event_type = 'route_list_empty'").run(); require('../src/services/settings').set(empty.TOLD, '[]'); });
+
+  it('at the start once, in one notice for all; again when another one is added, and when it was fine in between', async () => {
+    const a = await phone();
+    const [x, y, z] = [route(), route(), route({}, [a])];
+    route({ enabled: 0 });
+    route({ acl_enabled: 0 });
+    empty.report();
+    empty.report();
+    assert.deepEqual(log(), [[get(x).domain, get(y).domain].sort()]);
+    await as('delete', `/peers/${a}`).expect(200);
+    assert.deepEqual(log()[1], [get(z).domain]);
+    acl.setAclPeers(x, [await phone()]);
+    empty.report();
+    acl.setAclPeers(x, []);
+    empty.report();
+    assert.deepEqual(log()[2], [get(x).domain]);
+  });
+
+  it('a notice with a rule, a title and a text; the address stands only in the opened one', () => {
+    const [hub, rules, text] = ['hub', 'rules', 'text'].map((m) => require(`../src/services/notify/${m}`));
+    assert.ok(rules.get(rules.eventForType('route_list_empty').eventId).enabled);
+    for (const lang of ['de', 'en']) {
+      assert.ok(text.has(lang, 'push.type.route_list_empty'));
+      const details = { count: 2, items: [{ host: 'a.example.com' }, { host: 'b.example.com' }] };
+      const body = hub.coreBody(lang, 'route_list_empty', details, {});
+      assert.ok(body && !/\{\{|example/.test(body), body);
+      assert.ok(hub.coreFacts(lang, 'route_list_empty', details, {}).some((f) => JSON.stringify(f).includes('a.example.com')));
+    }
+  });
+
+  it('stands under „Probleme“ as long as it is so', async () => {
+    const id = route();
+    const rows = async () => (await require('../src/services/dashboardProblems').list({ access: null })).problems.filter((p) => p.kind === 'list_empty').map((p) => p.entry.id);
+    assert.deepEqual(await rows(), [id]);
+    acl.setAclPeers(id, [await phone()]);
+    assert.deepEqual(await rows(), []);
+  });
+
+  it('before devices are deleted: names what nobody reaches any more, and only that', async () => {
+    const [a, b] = [await phone(), await phone()];
+    const [x, y] = [route({}, [a]), route({}, [a, b])];
+    assert.deepEqual((await as('get', `/peers/${a}/delete-impact`).expect(200)).body.closes, [get(x).domain]);
+    const look = (await as('post', '/peers/batch', { action: 'delete', ids: [a, b], look: true }).expect(200)).body;
+    assert.deepEqual(look.closes, [get(x).domain, get(y).domain].sort());
+    assert.ok(peers.getById(a), 'only looked up');
+  });
+});
+
+const BIN = [process.env.GC_CADDY_BIN, '/usr/local/bin/caddy', '/usr/bin/caddy'].find((b) => b && fs.existsSync(b));
+describe('a real Caddy', { skip: BIN ? false : 'no Caddy here' }, () => {
+  it('shuts the address with an empty list, and not the one without a list', async () => {
+    const [shut, open, auth] = [route(), route({ acl_enabled: 0 }), route()];
+    db.prepare("INSERT INTO route_auth (route_id, auth_type, password_hash, email) VALUES (?, 'email_password', 'x', 'kim@example.com')").run(auth);
+    const free = () => new Promise((ok, no) => { const s = net.createServer(); s.once('error', no); s.listen(0, '127.0.0.1', () => { const { port: p } = s.address(); s.close(() => ok(p)); }); });
+    const port = await free();
+    const backend = http.createServer((q, s) => s.end('hier')).listen(0, '127.0.0.1');
+    await new Promise((ok) => { backend.once('listening', ok); });
+    const cfg = JSON.parse(JSON.stringify(caddy.buildCaddyConfig(), (k, v) => (k === 'dial' ? `127.0.0.1:${backend.address().port}` : v)));
+    const all = Object.values(cfg.apps.http.servers).flatMap((s) => s.routes);
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gc-caddy-list-'));
+    fs.writeFileSync(path.join(dir, 'c.json'), JSON.stringify({ admin: { disabled: true, config: { persist: false } }, apps: { http: { servers: { s: { listen: [`127.0.0.1:${port}`], automatic_https: { disable: true }, routes: all } } } } }));
+    const child = spawn(BIN, ['run', '--config', path.join(dir, 'c.json')], { env: { PATH: process.env.PATH, HOME: dir, XDG_DATA_HOME: dir, XDG_CONFIG_HOME: dir }, stdio: 'ignore' });
+    const ask = (id) => new Promise((ok) => { http.get({ host: '127.0.0.1', port, path: '/', headers: { host: get(id).domain } }, (r) => { let body = ''; r.on('data', (x) => { body += x; }); r.on('end', () => ok({ status: r.statusCode, body })); }).on('error', () => ok(null)); });
+    try {
+      for (let i = 0; i < 100 && !(await ask(open)); i++) await new Promise((r) => { setTimeout(r, 100); });
+      assert.equal((await ask(open)).body, 'hier');
+      for (const id of [shut, auth]) assert.ok(!(await ask(id)).body.includes('hier'), get(id).domain);
+    } finally { child.kill(); backend.close(); }
+  });
+});

@@ -929,7 +929,7 @@ var DT = function (k, p) { return D.t(k, p); };
         return bulkDone(await api.post('/api/peers/batch', { action: 'disable', ids: ids() }));
       }
       if (act === 'delete') {
-        if (!await D.confirm({ message: L('pl.bulk_confirm_delete', { n: n }), danger: true, okLabel: DT('common.delete') })) return;
+        if (!await D.confirm({ message: L('pl.bulk_confirm_delete', { n: n }) + closesHint(await api.post('/api/peers/batch', { action: 'delete', ids: ids(), look: true })), danger: true, okLabel: DT('common.delete') })) return;
         return bulkDone(await api.post('/api/peers/batch', { action: 'delete', ids: ids() }));
       }
       if (act === 'group') {
@@ -1746,10 +1746,14 @@ var DT = function (k, p) { return D.t(k, p); };
   // ─── Delete ──────────────────────────────────────────────
   var pendingDeleteId = null;
 
-  function showConfirmDelete(id, name) {
+  // the last device of an access list: which web addresses nobody reaches any more
+  function closesHint(r) { return r && r.ok && r.closes && r.closes.length ? ' ' + L('pl.delete_closes', { list: r.closes.slice(0, 6).join(', ') + (r.closes.length > 6 ? ', …' : '') }) : ''; }
+  async function showConfirmDelete(id, name) {
+    var hint = '';
+    try { hint = closesHint(await api.get('/api/peers/' + id + '/delete-impact')); } catch (err) { hint = ''; }
     pendingDeleteId = id;
     document.getElementById('confirm-message').textContent =
-      (GC.t['peers.confirm_delete'] || 'Are you sure you want to delete this peer?').replace('?', ' "' + (name || id) + '"?');
+      (GC.t['peers.confirm_delete'] || 'Are you sure you want to delete this peer?').replace('?', ' "' + (name || id) + '"?') + hint;
     openModal('modal-confirm');
   }
 

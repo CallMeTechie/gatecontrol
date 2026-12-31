@@ -26,13 +26,12 @@
  *     (historic behaviour of rdpAcl / routes.getForUser).
  *   • Caddy peer ACL (acl_enabled): allowed source IPs = the listed devices ∪
  *     — only with acl_people = 1 — the devices (peers owned, peers bound to
- *     their tokens) of the persons and of the effective group members. When
- *     something counts as listed but no IP results, the route fails closed
- *     (aclRanges → configured, no ranges).
+ *     their tokens) of the persons and of the effective group members. A list
+ *     that is on and holds nobody lets nobody in, whatever way it became
+ *     empty (aclRanges → configured, no ranges; services/emptyLists.js says it).
  *   • acl_people = 0 ("Geräte der Personen und Gruppen durchlassen" off):
  *     only the listed devices pass, exactly the behaviour before person
- *     groups — persons and groups do not count as listed, so an ACL route
- *     without devices has no peer matcher at all (historic). Migration 111
+ *     groups — persons and groups do not count as listed. Migration 111
  *     sets 0 for existing routes with the ACL on and at least one person
  *     (legacyAclPeople), so the update does not widen their access; every
  *     other route, and every new one, has 1. acl_people only touches the
@@ -277,20 +276,19 @@ function ipOf(allowedIps) {
   return ip || null;
 }
 
+/** A web address made for GateControl itself: whoever empties its list would shut themselves out. It has its own sign-in. */
+function isManagement(route) {
+  if (!route || !route.domain) return false;
+  try { return new URL(require('../../config/default').app.baseUrl).hostname.toLowerCase() === String(route.domain).toLowerCase(); } catch { return false; }
+}
+
 /**
- * Source ranges of an acl_enabled route. configured = something is listed
- * (devices; with acl_people also persons or groups); a configured route with
- * no ranges must fail closed (caddyConfig), an unconfigured one keeps the
- * historic behaviour (no peer matcher).
+ * Source ranges of an acl_enabled route. configured and no ranges: nobody gets in (caddyConfig). Not configured: the list
+ * does not count, only for the address of GateControl itself while its list is empty.
  */
 function aclRanges(route) {
-  const db = getDb();
-  const explicit = route && route.id != null
-    ? db.prepare('SELECT COUNT(*) AS c FROM route_peer_acl WHERE route_id = ?').get(route.id).c : 0;
-  const configured = explicit > 0 || (aclPeopleOn(route)
-    && isRestricted(parseIdList(route && route.user_ids), routeGroupIds(route && route.id)));
   const ranges = [...new Set(aclPeers(route).map((p) => ipOf(p.allowedIps)).filter(Boolean).map((ip) => `${ip}/32`))];
-  return { configured, ranges };
+  return { configured: ranges.length > 0 || !isManagement(route), ranges };
 }
 
 // ─── validation (admin API) ───────────────────────────────────────────────
@@ -513,7 +511,7 @@ module.exports = {
   NOBODY, RELOAD_INTERVAL_MS, DEVICE_EVENTS,
   parseIdList, isRestricted, allows, userGroupSet,
   routeGroupMap, routeGroupIds, setRouteGroups, canSeeRoute,
-  effectiveUsers, devicesOfUsers, aclPeopleOn, legacyAclPeople, aclPeers, aclRanges,
+  effectiveUsers, devicesOfUsers, aclPeopleOn, legacyAclPeople, aclPeers, aclRanges, isManagement,
   validateGroupIds, validateUserIds,
   preview,
   aclDependsOnPeople, createReloader, startCaddySync, stopCaddySync,
