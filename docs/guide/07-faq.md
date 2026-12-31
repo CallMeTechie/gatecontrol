@@ -444,6 +444,8 @@ More:
    Android app needs no update.
 4. If the name is marked “stale”, it comes from a restored backup. It still
    applies. As soon as the device reports again, the mark disappears.
+   If the device is called `wpad` or `isatap`, give it another name: these two
+   are reserved.
 
 5. The name is found, but nothing answers? Then it is probably the name of a
    gateway. Only the server reaches it; the interface says so below the name.

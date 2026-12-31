@@ -204,6 +204,23 @@ module.exports = (ctx) => {
         await gone(p, 'team.jpg');
         step('files: with the tick it is gone for good', fs.readdirSync(at('.local/share/Trash/files')).length === 0);
 
+        // where others may write it only goes into the bin, and that is said
+        fs.mkdirSync(at('gemeinsam')); fs.chmodSync(at('gemeinsam'), 0o777); fs.writeFileSync(at('gemeinsam', 'liste.txt'), 'x');
+        await p.getByRole('button', { name: 'Neu laden' }).click();
+        await row(p, 'gemeinsam').locator('.rf-open').click();
+        await menu(p, 'liste.txt', 'Löschen');
+        await dlg(p).getByText('Sofort endgültig löschen').click();
+        await dlg(p).getByRole('button', { name: 'Löschen' }).click();
+        await dlg(p).getByText('In diesem Ordner dürfen auch andere schreiben. Der Eintrag liegt jetzt im Papierkorb').waitFor();
+        await ctx.shot(p, '49-files-kept', false);
+        await dlg(p).getByRole('button', { name: 'Schließen' }).click();
+        await gone(p, 'liste.txt');
+        step('files: where others may write nothing is gone for good at once', fs.readdirSync(at('.local/share/Trash/files')).length === 1);
+        fs.rmdirSync(at('gemeinsam'));
+        for (const d of ['files', 'info']) for (const f of fs.readdirSync(at('.local/share/Trash', d))) fs.rmSync(at('.local/share/Trash', d, f));
+        await p.locator('.rf-crumbs button').last().click();
+        await row(p, 'logo.png').waitFor();
+
         // hidden files, sorting, menu by right click and keyboard
         await p.getByRole('button', { name: 'Mehr', exact: true }).click();
         await p.getByRole('menuitem', { name: 'Versteckte Dateien zeigen' }).click();

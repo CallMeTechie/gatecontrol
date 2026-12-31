@@ -521,6 +521,8 @@ Server **1.271.0**. Mehr dazu:
    die App. Die Android-App braucht kein Update.
 4. Steht am Namen „veraltet“, stammt er aus einer zurückgespielten Sicherung.
    Er gilt weiter. Sobald sich das Gerät wieder meldet, verschwindet der Hinweis.
+   Heißt das Gerät `wpad` oder `isatap`, gib ihm einen anderen Namen: Diese
+   beiden sind gesperrt.
 
 5. Der Name wird gefunden, aber es antwortet nichts? Dann ist es
    wahrscheinlich der Name eines Gateways. Ihn erreicht nur der Server; die

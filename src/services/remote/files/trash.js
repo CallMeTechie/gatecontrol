@@ -133,7 +133,7 @@ class Trash {
   }
 
   /**
-   * Move an entry (a link: the link itself) into the bin → { bin, id }. "system": the person has to agree first
+   * Move an entry (a link: the link itself) into the bin → { bin, id, sure } (move()). "system": the person has to agree first
    * (`system: true`, paths.danger); "mounted": a drive is mounted there or below. onPlace: told where it will lie,
    * just before it moves. link: it stays where it is and has a second name in the bin (Staged._atOnce).
    * "moved": its folder is another one than the person saw, or was exchanged. Could it not be taken
@@ -159,10 +159,10 @@ class Trash {
       await this.sftp.closeHandle(written);
       onPlace(place);
       const file = paths.join(paths.join(bin, 'files'), nm);
-      if (link) await this.sftp.hardlink(p, file); else await this._move(p, file);
+      if (link) await this.sftp.hardlink(p, file); else place.sure = await this._move(p, file);
     } catch (e) {
       if (this.sftp.closed) throw e;
-      if (e.stays) throw Object.assign(e, { place }); // it keeps its line in the list
+      if (e.stays) throw Object.assign(new SftpError('moved'), { stays: true, place }); // it keeps its line in the list
       if (h) await this.sftp.closeHandle(h).catch(() => {});
       await this.sftp.unlink(info).catch(() => {});
       // not allowed is not "no bin": deleting for good would be refused as well
@@ -172,7 +172,10 @@ class Trash {
   }
 
   /** Rename; what went astray comes back where nobody but us can change anything. */
-  _move(from, to) { return move(this.sftp, from, to, { closed: (dir) => this.isPrivate(dir) }); }
+  _move(from, to) { return move(this.sftp, from, to, this.guard()); }
+
+  /** What move() and make() have to know of the account. */
+  guard() { return { closed: (dir) => this.isPrivate(dir), mine: async (a) => a.uid === await this._uid() }; }
 
   /** May `path` go at all? → its real path, which is the one that was asked for (else "moved") */
   async _may(path, system) {
@@ -275,16 +278,17 @@ class Trash {
   }
 
   /**
-   * As root, in a folder somebody else may change: over the bin, so that it is certain what was taken and where it went. No
+   * In a folder somebody else may change: over the bin, so that it is certain what was taken and where it went. No
    * bin: "no_trash". It does not get its new name: back with it, else err.place says where it lies.
    */
   async rename(from, to, { system = false } = {}) {
     await free(this.sftp, to);
     const place = await this.put(from, { system });
     const nm = paths.nameOfId(place.id.split('.')[0]);
+    if (!place.sure) throw Object.assign(new SftpError('moved'), { stays: true, place });
     try { await this._move(paths.join(paths.join(place.bin, 'files'), nm), to); } catch (e) {
       if (!this.sftp.closed && !e.stays) await this.restore(place.bin, place.id).catch(() => { e.place = place; });
-      else e.place = place;
+      else if (this.sftp.closed || await this._exists(paths.join(paths.join(place.bin, 'files'), nm)).catch(() => true)) e.place = place;
       throw e;
     }
     await this.sftp.unlink(this._infoPath(place.bin, nm)).catch(() => {});
@@ -359,6 +363,17 @@ class Trash {
   }
 
   /**
+   * Can somebody else exchange what lies in `dir`? There nothing is deleted for good at once (workspace.js remove): a folder
+   * that is exchanged and put back in one moment cannot be told. For an account a group may write (umask 002 is usual).
+   */
+  async shared(dir) {
+    if (this.root) return !(await this.isPrivate(dir));
+    const a = await this.sftp.lstat(dir);
+    if (a.uid !== await this._uid() || (a.mode & 0o002)) return true;
+    try { if (paths.split(dir)) await this._way(dir, { own: true }); return false; } catch (e) { if (e.code !== 'no_trash') throw e; return true; }
+  }
+
+  /**
    * Where something that is to lie in `dir` is made → { at, closed }: in the bin, else beside its place. closed: nobody else
    * can swap it there. A folder must not be made in one that is not closed.
    */
@@ -403,6 +418,8 @@ class Trash {
       return;
     }
     onMoved(); // whatever comes now, it is not where it was
+    // not certain that it is what the person saw: it stays in the bin, nothing is destroyed
+    if (!put.sure) throw Object.assign(new SftpError('moved'), { stays: true, place: put });
     await this.remove(put.bin, put.id, onGone);
   }
 
