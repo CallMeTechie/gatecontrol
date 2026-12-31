@@ -387,6 +387,11 @@ nicht unter dem Bereich der Gerätenamen liegen: `nas.example.com` geht,
 Namen“ gehen interne Routen mit eigenem Namen unter der Zone, etwa
 `nas-web.vpn.example.com` (siehe [2.12](#212-gültiges-zertifikat-für-die-namen-im-vpn)).
 
+**Gesperrte Namen:** `wpad` und `isatap` gehen nicht. Browser und Windows suchen
+diese Namen von selbst und würden dem Gerät dahinter ihren ganzen Verkehr
+anvertrauen. Hieß ein Gerät bisher so, ist es unter diesem Namen nicht mehr
+erreichbar. Gib ihm einen anderen.
+
 Namen unter der eigenen Domain gibt es ab Server **1.271.0**. Die Windows-Apps
 lösen sie ab GateControl Pro **1.85.0** und Community **1.49.0** auf – sie
 legen dafür je Zone eine DNS-Regel an. Ältere Apps lösen nur die Schreibweise
