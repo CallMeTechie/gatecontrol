@@ -108,7 +108,7 @@ module.exports = (ctx) => {
         await page.click('.clc-dialog .gcd-foot .btn');
         step('claude: connected', await has('Claude ist verbunden') && await has('Konto demo auf debian-werkstatt'));
         const shown = await page.$$eval('.clc-seg button', (l) => l.map((n) => n.textContent + n.getAttribute('aria-pressed')).join());
-        step('claude: only what can be used is there, the internet never alone', shown === 'Alleintrue,Ausfalse,Alleintrue,Fragenfalse,Ausfalse,Fragentrue,Ausfalse,Alleinfalse,Fragentrue,Ausfalse,Fragenfalse,Austrue' && !(await page.$('#clc-body :disabled')) && !/Vollzugriff|Persönliche/.test(await page.textContent('#clc-body')), shown);
+        step('claude: only what can be used is there, the internet never alone', shown === 'Alleintrue,Ausfalse,Alleintrue,Fragenfalse,Ausfalse,Fragentrue,Ausfalse,Alleinfalse,Fragentrue,Ausfalse,Alleinfalse,Fragentrue,Ausfalse,Fragenfalse,Austrue' && !(await page.$('#clc-body :disabled')) && !/Vollzugriff|Persönliche/.test(await page.textContent('#clc-body')), shown);
         await pics('5-verbunden');
 
         // ── What it may do ──
