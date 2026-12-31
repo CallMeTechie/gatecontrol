@@ -3,6 +3,7 @@
 // services/mcp/dispatch.js: Claude Code gets to the real handler with the rights of its person and to nothing else, and
 // what is locked is locked a second time in the handlers — asked here past the catalogue.
 
+const { endpointsOf } = require('./helpers/routerMounts'); // before the routers
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -41,8 +42,10 @@ describe('the dispatcher', () => {
   it('what is locked is refused by the handlers too, and nobody it is but Claude', async () => {
     const { exceptionOf } = require('../src/services/mcp/catalog/exceptions');
     const { endpoints } = require('./fixtures/api-access.json');
-    const locked = Object.keys(endpoints).filter((e) => (exceptionOf(e) || {}).locked);
+    // the routers themselves too: the fixture may be behind
+    const locked = [...new Set([...Object.keys(endpoints), ...endpointsOf(require('../src/routes/api'))])].filter((e) => (exceptionOf(e) || {}).locked);
     assert.ok(locked.length > 120, `${locked.length}`);
+    assert.ok(locked.some((e) => e.includes('/linux-pairing/')));
     for (const e of locked) {
       const params = Object.fromEntries([...e.matchAll(/:(\w+)/g)].map((m) => [m[1], '1']));
       const r = await dispatch.call(e, { params, body: {} }, who);
@@ -69,10 +72,14 @@ describe('the dispatcher', () => {
     const { Router } = require('express');
     const api = require('../src/routes/api');
     api.use('/probe-endless', new Router().get('/', (req, res) => { res.write('data: 1\n\n'); }));
-    const p = dispatch.call('GET /probe-endless', {}, who);
+    let through = 0;
+    await dispatch.call('GET /peers', {}, who, () => { through += 1; });
+    assert.equal(through, 1);
+    const p = dispatch.call('GET /probe-endless', {}, who, () => { through += 1; });
     const seen = assert.rejects(p, { code: 'timeout' });
     await new Promise((ok) => { setImmediate(() => setImmediate(ok)); });
     t.mock.timers.tick(dispatch.TIMEOUT_MS + 1);
     await seen;
+    assert.equal(through, 1, 'nobody waits any more, but it is not through');
   });
 });

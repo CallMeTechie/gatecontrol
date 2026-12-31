@@ -3348,6 +3348,7 @@
     syncHstsDup();
     renderSummaries();
     renderFlow();
+    showClaude(detail || route);
     applyManagedLock(route);
     state.snapshot = formSnapshot();
     renderChanges();
@@ -3358,6 +3359,28 @@
     if (focusEl && typeof focusEl.scrollIntoView === 'function') focusEl.scrollIntoView({ block: 'nearest' });
     var firstTab = modal.querySelector('.rt-ee-tab[aria-current="page"]');
     if (firstTab) firstTab.focus();
+  }
+
+  // An address Claude Code made ends by itself, also after the person changed it: said here, and lifted here
+  // (docs/feature-mcp.md „Nur im VPN, für diesen Rechner“). Nothing the form saves.
+  function showClaude(route) {
+    var note = byId('ee-claude');
+    if (!note) return;
+    note.hidden = !route.claude_ref;
+    if (note.hidden) return;
+    var until = route.claude_until == null ? null : new Date(route.claude_until).toLocaleString(document.documentElement.lang || 'de', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
+    byId('ee-claude-text').textContent = until ? note.dataset.ends.replace('%s', until) : note.dataset.stays;
+    byId('ee-claude-keep').onclick = async function () {
+      this.disabled = true;
+      try {
+        var r = await window.api.post('/api/routes/' + route.id + '/keep', {});
+        if (!r || !r.ok) throw new Error((r && r.error) || loadFailedText());
+        route.claude_ref = null;
+        note.hidden = true;
+        toast(note.dataset.kept, 'success');
+      } catch (e) { toast(e.message, 'error'); }
+      this.disabled = false;
+    };
   }
 
   // A route CON10ER owns (routes.managed_by, docs/feature-con10er-integration.md):

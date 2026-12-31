@@ -231,6 +231,7 @@ router.get('/config', async (req, res) => {
     // first load after "Schlüssel erneuern" (the admin's dialog shows it as a step)
     if (peer.keys_rotated_at) peers.markKeysFetched(peer.id);
 
+    require('../../../services/netTrial').fetched(peer.id, 'config');
     res.json({ ok: true, config, hash, peerName: peer.name, internalDns: internalDns() });
   } catch (err) {
     logger.error({ error: err.message }, 'Failed to fetch client config');
@@ -257,6 +258,8 @@ router.get('/config/check', async (req, res) => {
     const config = await peers.getClientConfig(peer.id);
     const currentHash = hashConfig(config);
     const clientHash = req.query.hash;
+    // the new one is in the answer, or it has it already
+    require('../../../services/netTrial').fetched(peer.id, 'config');
 
     if (clientHash && clientHash === currentHash) {
       // internalDns also here: the zones of the device names can change

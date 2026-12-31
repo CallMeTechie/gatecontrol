@@ -1,0 +1,262 @@
+'use strict';
+
+// The file area on a device with several accounts (docs/feature-ssh-files.md „Fallen anderer Konten“): SFTP knows only paths, and
+// whoever may write in a folder can change an entry between two requests. Here the test does it itself, at the worst moment,
+// in a folder of its own. `privat` is what must stay as it is.
+
+const { describe, it, before, after, beforeEach } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const express = require('express');
+const supertest = require('supertest');
+require('./helpers/test-env');
+const real = require('./helpers/sftpServer');
+const bridge = require('./helpers/sshBridge');
+const { SftpError } = require('../src/services/remote/files/sftp');
+const { Workspace } = require('../src/services/remote/files/workspace');
+const { Trash } = require('../src/services/remote/files/trash');
+const owners = require('../src/services/remote/files/owners');
+const { handlers } = require('../src/routes/remoteFiles');
+
+const id = (s) => Buffer.from(s).toString('base64url');
+
+describe('traps of others: deleting', { skip: real.skip }, () => {
+  let home, device, w, log, app;
+  const p = (...a) => path.join(home, ...a);
+  const act = async (body, status = 200) => { const r = await supertest(app).post('/x/do').send(body); assert.equal(r.status, status, JSON.stringify(r.body)); return r.body; };
+  const make = (tree, at = home) => { for (const [k, v] of Object.entries(tree)) { if (typeof v === 'object') { fs.mkdirSync(path.join(at, k)); make(v, path.join(at, k)); } else fs.writeFileSync(path.join(at, k), v); } };
+  const all = (d) => fs.readdirSync(d, { recursive: true }).map(String).sort();
+  const inBin = () => { const d = p('.local/share/Trash/files'); return fs.existsSync(d) ? fs.readdirSync(d).map((f) => path.join(d, f)) : []; };
+  /** `q` becomes a link to `to`; what it was goes somewhere else. */
+  const swap = (q, to) => { fs.renameSync(q, p('offen', 'weg')); fs.symlinkSync(to, q); };
+
+  before(async () => {
+    home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gc-traps-')));
+    device = await bridge.start({ cwd: home });
+    const h = handlers({ workspaceOf: () => w, personOf: () => 1, csrf: (req, res, next) => next() });
+    app = express();
+    app.use(express.json());
+    app.post('/x/do', h.act);
+  });
+  const reset = async () => {
+    if (w) { w.close(); await w.ending; await device.idle(); w = null; }
+    for (const f of fs.readdirSync(home)) fs.rmSync(p(f), { recursive: true, force: true });
+    log = [];
+    make({ privat: { a: 'a', b: 'b', tief: { x: 'x' } }, offen: {} });
+    fs.chmodSync(p('offen'), 0o777); // others may write here
+    w = new Workspace({ person: 1, account: 'demo', write: true, connect: () => device.connect(), audit: (a, d) => log.push([a, d]) });
+    await act({ op: 'start' });
+  };
+  beforeEach(reset);
+  after(async () => { if (w) { w.close(); await w.ending; await device.idle(); } if (device) await device.stop(); fs.rmSync(home, { recursive: true, force: true }); });
+  const untouched = (what) => { assert.deepEqual(all(p('privat')), ['a', 'b', 'tief', 'tief/x'], what); assert.equal((fs.lstatSync(p('privat')).mode & 0o7777).toString(8), '755', what); };
+
+  it('a folder of somebody else in what is removed: a link swapped in goes itself, not what it leads to', async () => {
+    const day = 86400000;
+    const ways = {
+      'one entry of the bin': (t, bin, i) => t.remove(bin, i),
+      'the whole bin': (t, bin) => t.empty(bin),
+      'after 30 days': (t, bin) => { t._clock = async () => Date.now() + 31 * day; return t.sweep(bin, { now: Date.now() + 31 * day }); },
+      'at once': null,
+    };
+    for (const [name, way] of Object.entries(ways)) {
+      await reset();
+      make({ ding: { fremd: { u: { x: 'x' }, v: { y: 'y' }, f: 'f' }, mein: { z: 'z' } } });
+      const s = w.sftp;
+      const t = new Trash(s, { home: Buffer.from(home), uid: process.getuid(), root: false });
+      const put = way ? await t.put(Buffer.from(p('ding'))) : null;
+      let swapped = 0;
+      const { lstat, list, rename } = s;
+      const trap = (q) => { if (!swapped++) swap(String(q), p('privat')); };
+      s.lstat = async (q) => { const a = await lstat.call(s, q); return String(q).endsWith('/fremd') ? { ...a, uid: a.uid + 1 } : a; };
+      // the moment before it is looked in, or taken away
+      s.list = async (q, o) => { if (String(q).endsWith('/fremd/u')) trap(q); return list.call(s, q, o); };
+      s.rename = async (a, b) => { if (String(a).endsWith('/fremd/u')) trap(a); return rename.call(s, a, b); };
+      if (way) await way(t, put.bin, put.id); else await t.deleteForever(Buffer.from(p('ding')));
+      assert.ok(swapped, name);
+      untouched(name);
+      assert.ok(!fs.existsSync(p('ding')), name);
+      assert.deepEqual(all(p('.local/share/Trash')), ['files', 'info'], name + ': nothing is left');
+    }
+  });
+
+  it('replacing: a folder that becomes a link in the last step, nothing at its other end is replaced', async () => {
+    const send = async (o, bytes) => {
+      const { upload } = await w.uploadStart(id(p('offen', 'd')), 'a', bytes.length, 'replace', 'folder', o);
+      await w.uploadPart(upload, 0, [bytes]);
+      return w.uploadFinish(upload);
+    };
+    const ways = {
+      saving: async () => { const t = await w.text(id(p('offen', 'd')), id('a')); return () => send({ id: t.id, stamp: t.stamp }, Buffer.from('boese')); },
+      'an upload': async () => () => send({}, Buffer.from('boese')),
+      copying: async () => async () => {
+        const { job } = await w.paste(id(p('quelle')), [id('a')], id(p('offen', 'd')), { taken: 'replace' });
+        let r; do { r = await w.pasteGo(job); } while (r.state !== 'done');
+      },
+    };
+    for (const [name, way] of Object.entries(ways)) {
+      for (const at of ['hardlink', 'replace', 'rename']) {
+        await reset();
+        make({ quelle: { a: 'boese' } });
+        make({ d: { a: 'harmlos' } }, p('offen'));
+        const go = await way();
+        const s = w.sftp;
+        const f = s[at];
+        let n = 0;
+        // the very last request: what is made is just getting its name
+        s[at] = async (x, y) => { if ((String(x).endsWith('.part') || String(y).endsWith('.part')) && !n++) swap(p('offen', 'd'), p('privat')); return f.call(s, x, y); };
+        await go().catch((e) => { if (!(e instanceof SftpError)) throw e; });
+        assert.equal(fs.readFileSync(p('privat', 'a'), 'utf8'), 'a', `${name}, ${at}`);
+        untouched(`${name}, ${at}`);
+        if (at === 'rename') assert.ok(n, `${name}: over the bin`); else assert.equal(n, 0, `${name}: no ${at} here`);
+      }
+    }
+  });
+
+  const text = (q) => { try { return fs.readFileSync(q, 'utf8'); } catch { return null; } };
+  const ops = {
+    replacing: async (d) => { const { upload } = await w.uploadStart(id(d), 'x', 3, 'replace'); await w.uploadPart(upload, 0, [Buffer.from('neu')]); await w.uploadFinish(upload).catch(async (e) => { await w.uploadCancel(upload).catch(() => {}); throw e; }); },
+    saving: async (d) => { const t = await w.text(id(d), id('x')); const { upload } = await w.uploadStart(t.dir, null, 3, 'replace', 'folder', { id: t.id, stamp: t.stamp }); await w.uploadPart(upload, 0, [Buffer.from('neu')]); await w.uploadFinish(upload).catch(async (e) => { await w.uploadCancel(upload).catch(() => {}); throw e; }); },
+    uploading: async (d) => { const { upload } = await w.uploadStart(id(d), 'n', 3); await w.uploadPart(upload, 0, [Buffer.from('neu')]); await w.uploadFinish(upload).catch(async (e) => { await w.uploadCancel(upload).catch(() => {}); throw e; }); },
+    copying: (d) => paste('quelle', d),
+    'moving there': (d) => paste('quelle', d, true),
+    'moving away': (d) => paste(d, 'ziel', true),
+    deleting: (d) => failedOf(w.remove(id(d), [id('x')])),
+    'deleting for good': (d) => failedOf(w.remove(id(d), [id('x')], { forever: true })),
+    renaming: (d) => w.rename(id(d), id('x'), 'y'),
+    'a new folder': (d) => w.mkdir(id(d), 'n'),
+    folders: (d) => w.folders(id(d), ['n', 'm']),
+  };
+  async function failedOf(q) { const r = await q; if (r.failed.length || r.error) throw new SftpError(r.error || r.failed[0].code); }
+  async function paste(from, to, move = false) {
+    const [a, b] = [from, to].map((x) => (path.isAbsolute(x) ? x : p(x)));
+    const { job } = await w.paste(id(a), [id('x')], id(b), { taken: 'replace', move });
+    let r; do { r = await w.pasteGo(job); } while (r.state !== 'done');
+    await failedOf(r);
+  }
+  for (const [name, op] of Object.entries(ops)) {
+    it(`the folder is exchanged at any request (${name}): what lies behind the link stays, or the log says where it is`, async () => {
+      // for ever, or only for a moment
+      for (const back of [0, 1]) {
+        let k = 1;
+        let astray = 0;
+        for (; k < 400; k++) {
+          for (const f of ['offen', 'geheim', 'quelle', 'ziel', '.local']) fs.rmSync(p(f), { recursive: true, force: true });
+          make({ offen: { d: { x: 'harmlos' } }, geheim: { x: 'GEHEIM' }, quelle: { x: 'neu' }, ziel: {} });
+          fs.chmodSync(p('offen'), 0o777);
+          fs.chmodSync(p('geheim/x'), 0o600);
+          log.length = 0;
+          const s = await w._sftp();
+          const { _ask } = s;
+          const there = () => { fs.renameSync(p('offen/d'), p('offen/e')); fs.symlinkSync(p('geheim'), p('offen/d')); };
+          const again = () => { fs.rmSync(p('offen/d')); fs.renameSync(p('offen/e'), p('offen/d')); };
+          let n = 0; // requests that name a path; not closing, reading and writing through a handle
+          s._ask = function (...a) { if ([4, 5, 6].includes(a[0])) return _ask.apply(s, a); n++; if (n === k) there(); if (back && n === k + back && fs.existsSync(p('offen/e'))) again(); return _ask.apply(s, a); };
+          let code = 'ok';
+          try { await op(p('offen/d')); } catch (e) { if (!(e instanceof SftpError)) throw e; code = e.code; }
+          s._ask = _ask;
+          const said = log.map(([, d]) => d.in_bin).filter(Boolean).map(text);
+          const what = `${name}, request ${k}, back after ${back}: ${code} ${JSON.stringify(log)}`;
+          if (text(p('geheim/x')) !== 'GEHEIM') { astray++; assert.ok(said.includes('GEHEIM'), what); }
+          // a new folder is only taken away again where it certainly is
+          const more = fs.readdirSync(p('geheim')).filter((f) => f !== 'x');
+          if (more.length) assert.ok(/folder/.test(name) && log.some(([a, d]) => a === 'mkdir' && d.astray), what);
+          const lost = [p('offen/d/x'), p('offen/e/x'), p('offen/d/y'), p('offen/e/y'), p('ziel/x'), ...(name === 'deleting for good' ? [] : inBin())].every((q) => text(q) !== 'harmlos');
+          if (lost) assert.ok(name === 'deleting for good' && (code === 'ok' || n < k || log.some(([a]) => a === 'delete')), what);
+          if (n < k) { assert.equal(code, 'ok', what); break; }
+        }
+        assert.ok(k > 5 && k < 400);
+        // there and back within the time the device needs for one request is the only case left
+        assert.ok(astray <= (back ? 2 : 0), `${name}: ${astray} times in the bin`);
+      }
+    });
+  }
+
+  it('a new folder: an empty one of that name behind the link stays, whenever the folder is exchanged', async () => {
+    for (const back of [0, 1, 2]) {
+      for (let k = 1; k < 20; k++) {
+        await reset();
+        make({ d: {} }, p('offen')); make({ n: {} }, p('privat'));
+        const s = await w._sftp();
+        const { _ask } = s;
+        let n = 0;
+        let last = Promise.resolve();
+        // one after the other, also what is sent together: every order can happen
+        s._ask = (...a) => {
+          const r = last.then(() => {
+            n++;
+            if (n === k) { fs.renameSync(p('offen/d'), p('offen/e')); fs.symlinkSync(p('privat'), p('offen/d')); }
+            if (back && n === k + back) { fs.rmSync(p('offen/d')); fs.renameSync(p('offen/e'), p('offen/d')); }
+            return _ask.apply(s, a);
+          });
+          last = r.catch(() => {});
+          return r;
+        };
+        await w.mkdir(id(p('offen/d')), 'n').catch((e) => { if (!(e instanceof SftpError)) throw e; });
+        s._ask = _ask;
+        assert.ok(fs.existsSync(p('privat/n')), `request ${k}, back after ${back}`);
+        fs.rmdirSync(p('privat/n'));
+        untouched(`request ${k}, back after ${back}`);
+        if (n < k) break;
+      }
+    }
+  });
+
+  it('landed in another folder for that very moment, and nobody can take it back: the log says so', async () => {
+    const all6 = { uploading: ['rename', 'upload'], copying: ['rename', 'copy'], 'moving there': ['rename', 'move'], 'moving away': ['rename', 'move'], renaming: ['rename', 'rename'], 'a new folder': ['mkdir', 'mkdir'] };
+    for (const [name, [request, action]] of Object.entries(all6)) {
+      await reset();
+      const x = ['uploading', 'copying', 'moving there', 'a new folder'].includes(name) ? {} : { x: 'fremd' };
+      make({ offen2: { d: { ...(x.x ? { x: 'harmlos' } : {}) }, anders: x }, quelle: { x: 'neu' }, ziel: {} });
+      for (const d of ['offen2', 'offen2/anders']) fs.chmodSync(p(d), 0o777);
+      const s = await w._sftp();
+      const f = s[request];
+      const { realpath } = s;
+      let n = 0;
+      let done = null;
+      // there and back between two requests that were sent together: the answers of the device wait for each other
+      s[request] = (...a) => {
+        if (n++) return f.apply(s, a);
+        done = (async () => { await new Promise((r) => { setTimeout(r, 20); }); fs.renameSync(p('offen2/d'), p('offen2/e')); fs.symlinkSync(p('offen2/anders'), p('offen2/d')); try { return await f.apply(s, a); } finally { fs.rmSync(p('offen2/d')); fs.renameSync(p('offen2/e'), p('offen2/d')); } })();
+        done.catch(() => {});
+        return done;
+      };
+      s.realpath = async (...a) => { if (done) await done.catch(() => {}); return realpath.apply(s, a); };
+      const before = fs.readdirSync(p('offen2/anders')).join();
+      await assert.rejects(Promise.resolve(ops[name](p('offen2/d'))), SftpError, name);
+      Object.assign(s, { [request]: f, realpath });
+      assert.notEqual(fs.readdirSync(p('offen2/anders')).join(), before, `${name}: it did land there`);
+      const line = log.find(([a]) => a === action);
+      assert.ok(line && (line[1].astray || line[1].in_bin) && line[1].code, `${name}: ${JSON.stringify(log)}`);
+    }
+  });
+
+  it('without a bin: a folder with something in it only where nobody else may write', async () => {
+    make({ voll: { a: 'a' }, leer: {}, datei: 'x' }, p('offen'));
+    make({ zu: { voll: { a: { b: 'b' } } } });
+    w.trash.put = async () => { throw new SftpError('no_trash'); };
+    w.trash.root = false;
+    const gone = async (dir, n) => (await act({ op: 'remove', dir: id(p(dir)), ids: [id(n)], forever: true })).failed.map((f) => f.code);
+    assert.deepEqual([await gone('offen', 'voll'), await gone('offen', 'leer'), await gone('offen', 'datei'), await gone('zu', 'voll')], [['no_place'], [], [], []]);
+    assert.deepEqual([all(p('offen')), all(p('zu'))], [['voll', 'voll/a'], []]);
+    // a folder that can be swapped above it is not closed either
+    fs.mkdirSync(p('offen', 'innen'), { mode: 0o755 });
+    assert.deepEqual([await w.trash.isPrivate(Buffer.from(p('offen', 'innen'))), await w.trash.isPrivate(Buffer.from(p('zu')))], [false, true]);
+  });
+
+  it('a folder that was taken out and left behind when the connection broke goes after a day', async () => {
+    await act({ op: 'remove', dir: id(home), ids: [id('offen')] });
+    const bin = p('.local/share/Trash');
+    make({ [`.gc-${'a'.repeat(24)}.part`]: { x: 'x' }, [`.gc-${'b'.repeat(24)}.part`]: { x: 'x' } }, bin);
+    fs.utimesSync(path.join(bin, `.gc-${'a'.repeat(24)}.part`), 1, 1);
+    await w.trash.sweep(Buffer.from(bin));
+    assert.deepEqual(fs.readdirSync(bin).filter((f) => f.startsWith('.gc-')), [`.gc-${'b'.repeat(24)}.part`]);
+  });
+
+  it('who we are is said by the device, not by whose the home is', async () => {
+    assert.equal(await owners.whoami(w.sftp), process.getuid());
+    assert.equal(w.trash.root, process.getuid() === 0);
+  });
+});

@@ -130,9 +130,25 @@ module.exports = (ctx) => {
         await type(p, '?'); await save(p);
         await dlg(p).getByText('gibt es nicht mehr').waitFor();
         await dlg(p).getByRole('button', { name: 'Speichern', exact: true }).click();
+        // whose it was and who might read it is not on the device any more
+        await dlg(p).getByText('darf deshalb nur ihr Besitzer lesen').waitFor();
+        await ctx.shot(p, '62-text-tight', false);
+        await dlg(p).getByRole('button', { name: 'Schließen' }).click();
         await isSaved(p);
         await type(p, '.'); await save(p); await isSaved(p);
-        step('files text: deleted meanwhile, saved as a new one', text('notizen.txt') === 'nochmal\nmein!?.');
+        step('files text: deleted meanwhile, saved as a new one, for its owner only', text('notizen.txt') === 'nochmal\nmein!?.' && (fs.statSync(at('notizen.txt')).mode & 0o777) === 0o600);
+
+        // the same text, but others may read it now
+        await type(p, 'geheim');
+        fs.chmodSync(at('notizen.txt'), 0o644);
+        await save(p);
+        await dlg(p).getByText('Besitzer oder Rechte der Datei sind jetzt andere').waitFor();
+        const only = await dlg(p).textContent();
+        await ctx.shot(p, '62-text-rights', false);
+        await dlg(p).getByRole('button', { name: 'Meine als Kopie speichern' }).click();
+        await isSaved(p);
+        const copy = fs.readdirSync(app.home).find((f) => /^notizen \(\d\)\.txt$/.test(f) && text(f).endsWith('geheim'));
+        step('files text: other rights meanwhile — asked, the copy is not open to more people than before', !/gespeichert \(/.test(only) && !!copy && (fs.statSync(at(copy)).mode & 0o777) === 0o600 && !text('notizen.txt').includes('geheim'), only);
         await back(p);
 
         // what protects itself, an old encoding, what is no text
@@ -175,6 +191,47 @@ module.exports = (ctx) => {
         await isSaved(p);
         await p.unroute('**/do');
         step('files text: it would change hands — a copy is offered, the administrator only to who may', !/Administrator/.test(hint) && text('eins (2).txt') === 'eins\nxyz' && text('eins.txt') === 'eins\nxy', hint);
+        await back(p);
+
+        // what a mistake can do is said once for each opened file, and nothing has to be typed
+        for (const [dir, name, says] of [['.ssh', 'authorized_keys', 'wer sich auf dem Gerät anmelden darf'], ['amt', 'dienst.conf', 'nicht mehr richtig startet']]) {
+          fs.mkdirSync(at(dir)); fs.writeFileSync(at(dir, name), 'a\n');
+          app.renew({ system: [at('amt')] });
+          const s = await open({ theme: dir === 'amt' ? 'dark' : 'light' });
+          if (dir === '.ssh') { await s.getByRole('button', { name: 'Mehr', exact: true }).first().click(); await s.getByRole('menuitem', { name: /ersteckte/ }).click(); }
+          await row(s, dir).locator('.rf-open').click();
+          await row(s, name).waitFor();
+          await show(s, name);
+          await type(s, 'b'); await save(s);
+          await dlg(s).getByText(says).waitFor();
+          await ctx.shot(s, `62-text-danger-${dir === 'amt' ? 'system' : 'login'}`, false);
+          const inputs = await dlg(s).locator('input').count();
+          await dlg(s).getByRole('button', { name: 'Abbrechen' }).click();
+          const waits = fs.readFileSync(at(dir, name), 'utf8');
+          await save(s);
+          await dlg(s).getByRole('button', { name: 'Speichern', exact: true }).click();
+          await isSaved(s);
+          await type(s, 'c'); await save(s); await isSaved(s);
+          step(`files text: ${name} — asked once, without typing the name`, !inputs && waits === 'a\n' && fs.readFileSync(at(dir, name), 'utf8') === 'a\nbc');
+          await s.context().close();
+        }
+        app.renew();
+
+        // what nobody sees is said, and stays as it is
+        fs.writeFileSync(at('unsichtbar.txt'), 'eins\nzwei\u200b\ndrei \u202egnp.exe\n');
+        await p.getByRole('button', { name: 'Neu laden' }).click();
+        await show(p, 'unsichtbar.txt');
+        const unseen = p.locator('.rf-unseen');
+        const first = await unseen.textContent();
+        await ctx.shot(p, '62-text-unseen', false);
+        await type(p, 'x'); await save(p); await isSaved(p);
+        const same = text('unsichtbar.txt') === 'eins\nzwei\u200b\ndrei \u202egnp.exe\nx';
+        await area(p).fill('eins');
+        await unseen.waitFor({ state: 'hidden' });
+        step('files text: invisible characters are said with their line, the text stays as it is', /2 unsichtbare Zeichen\. In Zeile 3/.test(first) && same, first);
+        await p.locator('.rf-edit').getByRole('button', { name: 'Verwerfen' }).click();
+        await dlg(p).getByRole('button', { name: 'Verwerfen' }).click();
+        await isSaved(p);
         await back(p);
 
         // a new one
@@ -253,6 +310,21 @@ module.exports = (ctx) => {
           await row(a, 'index.html').waitFor();
           await show(a, 'index.html');
           await type(a, 'root'); await save(a); await isSaved(a);
+          // the keys of somebody else: a break could leave the file in the bin, that is said as well
+          await back(a);
+          fs.mkdirSync(path.join(root.home, 'konto')); fs.chmodSync(path.join(root.home, 'konto'), 0o777);
+          fs.writeFileSync(path.join(root.home, 'konto', 'authorized_keys'), 'a\n');
+          await a.locator('.rf-head').getByRole('button', { name: 'Neu laden' }).click();
+          await row(a, 'konto').locator('.rf-open').click();
+          await show(a, 'authorized_keys');
+          await type(a, 'b'); await save(a);
+          await dlg(a).getByText('kann die Datei deshalb kurz fehlen').waitFor();
+          await ctx.shot(a, '62-text-danger-gap', false);
+          await dlg(a).getByRole('button', { name: 'Speichern', exact: true }).click();
+          await isSaved(a);
+          await back(a);
+          await a.locator('.rf-crumbs').getByRole('button', { name: 'demo' }).click();
+          await show(a, 'index.html');
           let once = 0;
           await a.route('**/do', (r) => (r.request().postDataJSON().op === 'upload_finish' && !once++ ? r.fulfill({ status: 409, json: { ok: false, error: 'keeps_owner' } }) : r.continue()));
           await type(a, 'mehr'); await save(a);
@@ -269,7 +341,7 @@ module.exports = (ctx) => {
           await area(a).waitFor({ state: 'detached' });
           await a.locator('.rf-root').waitFor({ state: 'hidden' });
           const by = root.log.filter(([x]) => x === 'open' || x === 'upload').map(([x, y]) => x + ' ' + y.as);
-          step('files text: as administrator', still === 'alt\nrootmehr' && fs.readFileSync(path.join(root.home, 'index.html'), 'utf8') === 'alt\nroot' && by.join() === 'open root,upload root', JSON.stringify([still, by]));
+          step('files text: as administrator', still === 'alt\nrootmehr' && fs.readFileSync(path.join(root.home, 'index.html'), 'utf8') === 'alt\nroot' && by.join() === 'open root,upload root,open root,upload root,open root', JSON.stringify([still, by]));
           await a.context().close();
         } finally { await root.close(); }
 

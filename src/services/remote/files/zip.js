@@ -11,6 +11,7 @@
 const { createDeflateRaw, crc32 } = require('node:zlib');
 const { pipeline } = require('node:stream/promises');
 const { isUtf8 } = require('node:buffer');
+const { openSame } = require('./same');
 const { SftpError } = require('./sftp');
 
 const FILES_MAX = 50000; // entries, folders as well
@@ -24,8 +25,8 @@ const BIG = 0xfffffffe; // from here on the numbers need ZIP64
 const NOTES = 1000; // lines
 const SQUEEZED = /\.(zip|gz|tgz|bz2|xz|zst|7z|rar|jar|docx|xlsx|pptx|odt|apk|deb|rpm|png|jpe?g|gif|webp|avif|heic|mp[34]|m4[av]|mov|mkv|webm|ogg|opus|flac|woff2?|pdf)$/i;
 const WORDS = {
-  de: { note: 'Nicht enthalten.txt', title: 'Diese Einträge sind nicht im ZIP:', link: 'Verknüpfung', denied: 'keine Leserechte', not_found: 'inzwischen weg', not_file: 'keine normale Datei', no_size: 'nennt keine Größe und ist zu lang', more: (n) => `… und ${n} weitere` },
-  en: { note: 'Not included.txt', title: 'These entries are not in the ZIP:', link: 'link', denied: 'no permission to read', not_found: 'gone meanwhile', not_file: 'not a regular file', no_size: 'names no size and is too long', more: (n) => `… and ${n} more` },
+  de: { note: 'Nicht enthalten.txt', title: 'Diese Einträge sind nicht im ZIP:', link: 'Verknüpfung', denied: 'keine Leserechte', not_found: 'inzwischen weg', not_file: 'keine normale Datei', changed: 'währenddessen geändert', no_size: 'nennt keine Größe und ist zu lang', more: (n) => `… und ${n} weitere` },
+  en: { note: 'Not included.txt', title: 'These entries are not in the ZIP:', link: 'link', denied: 'no permission to read', not_found: 'gone meanwhile', not_file: 'not a regular file', changed: 'changed meanwhile', no_size: 'names no size and is too long', more: (n) => `… and ${n} more` },
 };
 
 /** One name as it stands in the ZIP: nothing a system takes for a separator, a drive, a stream or a mark of the writing direction. */
@@ -54,10 +55,10 @@ async function walk(first, n, fn) {
 }
 
 /** What may be left out; everything else (the connection, the time) ends it. */
-const skips = (s, e) => !s.closed && ['denied', 'not_found', 'not_file', 'failure'].includes(e.code);
+const skips = (s, e) => !s.closed && ['denied', 'not_found', 'not_file', 'changed', 'failure'].includes(e.code);
 
 /**
- * entries: [{ path (the real one), name (raw) }] → { list: [{ src, path, dir, size, mode, mtime }], size, files, left:
+ * entries: [{ path (the real one), name (raw) }] → { list: [{ src, path, dir, size, uid, gid, mode, mtime }], size, files, left:
  * [{ path, why }] }. Errors: too_many | zip_large | zip_slow
  */
 async function plan(s, entries, { still = () => {} } = {}) {
@@ -76,7 +77,7 @@ async function plan(s, entries, { still = () => {} } = {}) {
   };
   const add = (src, path, a) => {
     if (a.type !== 'dir' && a.type !== 'file') { left.push({ path, why: a.type === 'link' ? 'link' : 'not_file' }); return null; }
-    const e = { src, path, dir: a.type === 'dir', size: a.type === 'file' ? a.size || 0 : 0, mode: a.mode, mtime: a.mtime };
+    const e = { src, path, dir: a.type === 'dir', size: a.type === 'file' ? a.size || 0 : 0, uid: a.uid, gid: a.gid, mode: a.mode, mtime: a.mtime };
     list.push(e);
     size += e.size;
     if (size > SIZE_MAX) throw new SftpError('zip_large');
@@ -92,7 +93,9 @@ async function plan(s, entries, { still = () => {} } = {}) {
     still();
     if (performance.now() > until) throw new SftpError('zip_slow');
     let r;
-    try { r = await s.list(d.src); } catch (e) { if (!skips(s, e)) throw e; left.push({ path: d.path + '/', why: e.code }); return; }
+    // the real folder before and after: not a link somebody put in its place (contract, „Fallen anderer Konten“)
+    const is = async () => { if (!(await s.realpath(d.src)).raw.equals(d.src)) throw new SftpError('changed'); };
+    try { await is(); r = await s.list(d.src); await is(); } catch (e) { if (!skips(s, e)) throw e; left.push({ path: d.path + '/', why: e.code }); return; }
     seen += r.entries.length;
     if (r.more || seen > FILES_MAX) throw new SftpError('too_many');
     for (const x of r.entries) {
@@ -180,12 +183,11 @@ async function* pack(s, { list, left }, { lang = 'de', still = () => {}, big = B
     if (e.dir) return { e };
     let h = null;
     try {
-      // the type before opening: a pipe would hang
-      if ((await s.lstat(e.src)).type !== 'file') return { e, why: 'not_file' };
-      h = await s.openFile(e.src, 'read');
+      // the very file that was looked at: whoever may write there can put a link in its place
+      const same = await openSame(s, e.src, e);
+      ({ h } = same);
       open.add(h);
-      const a = await s.fstat(h);
-      if (a.type !== 'file') throw new SftpError('not_file');
+      const a = same.attrs;
       if (a.size > SMALL) return { e, a, h };
       const parts = [];
       let n = 0;

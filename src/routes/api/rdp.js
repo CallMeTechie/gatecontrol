@@ -13,12 +13,16 @@
 //     integrations (routes/api/index.js).
 
 const { Router } = require('express');
+const { isToken, personId } = require('../../utils/principal');
 const { middleware: facade, unavailable, DATASET_PLUGIN } = require('../../services/remote/facade');
 
 const router = Router();
 
 // app tokens only (the facade passes a browser session on to the 410 below)
-const appOnly = (req, res, next) => (req.tokenAuth ? unavailable(req, res) : next());
+const appOnly = (req, res, next) => {
+  if (isToken(req)) return unavailable(req, res);
+  return personId(req) !== null ? next() : res.status(403).json({ ok: false, error: 'session_required' });
+};
 router.get('/status', facade('statusAll'), appOnly);
 router.post('/:id/wol', facade('wake'), appOnly);
 router.get('/:id/wol/status', facade('statusAdmin'), appOnly);

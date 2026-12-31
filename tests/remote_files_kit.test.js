@@ -126,6 +126,54 @@ describe('file area: page', () => {
     for (const [raw, l] of [['\ufeffa\r\n', false], ['\u00fc\n', true]]) assert.deepEqual(K.textOf(K.textBack(K.textIn(raw, l), K.textIn(raw, l).text), l), K.textIn(raw, l));
   });
 
+  it('what nobody sees in a text: counted, with its line; not line ends, tabs and emojis', () => {
+    const f = (t, b) => { const r = K.unseen(t, b); return r && [r.count, r.line, r.turns]; };
+    for (const t of ['', 'a\tb\r\nc\n', 'ä 😀 👨\u200d👩\u200d👧 ❤\ufe0f 1\ufe0f\u20e3 \u00a0']) assert.equal(f(t), null, t);
+    assert.deepEqual(f('a\nb\u200b'), [1, 2, false]);
+    assert.deepEqual(f('a\u200b\nb\nc\u202e\u2066'), [3, 3, true]);
+    assert.deepEqual(f('\u001b[31m\u0085'), [2, 1, false]);
+    assert.deepEqual([f('gr\u0085n', true), f('a\u0001', true)], [null, [1, 1, false]]);
+    assert.ok(f('\u200b'.repeat(100000))[0] === 100000);
+  });
+
+  it('how large a picture is, without decoding it; what is broken says nothing and never throws', () => {
+    const be = (n, k) => { const b = Buffer.alloc(k); b.writeUIntBE(n, 0, k); return b; };
+    const le = (n, k) => { const b = Buffer.alloc(k); b.writeUIntLE(n, 0, k); return b; };
+    const B = (...x) => Buffer.concat(x.map((y) => (typeof y === 'string' ? Buffer.from(y, 'latin1') : Buffer.from(y))));
+    const riff = (kind, data) => B('RIFF', le(4 + 8 + data.length, 4), 'WEBP', kind, le(data.length, 4), data);
+    const png = (w, h) => B('\x89PNG\r\n\x1a\n', be(13, 4), 'IHDR', be(w, 4), be(h, 4), [8, 6, 0, 0, 0]);
+    const seg = (m, data) => B([0xff, m], be(data.length + 2, 2), data);
+    const sof = (m, w, h) => seg(m, B([8], be(h, 2), be(w, 2), [3, 0, 0, 0]));
+    const gif = (w, h, ...frames) => B('GIF89a', le(w, 2), le(h, 2), [0x80, 0, 0], Buffer.alloc(6), [0x21, 0xf9, 4, 0, 0, 0, 0, 0], ...frames.map(([x, y, fw, fh]) => B([0x2c], le(x, 2), le(y, 2), le(fw, 2), le(fh, 2), [0, 2, 2, 0x44, 1, 0])), [0x3b]);
+    const ispe = (w, h) => B(be(20, 4), 'ispe', be(0, 4), be(w, 4), be(h, 4));
+    const dib = (w, h) => { const b = Buffer.alloc(40); b.writeUInt32LE(40, 0); b.writeInt32LE(w, 4); b.writeInt32LE(h, 8); return b; };
+    const files = {
+      png: [png(60000, 50000), 60000, 50000],
+      'jpeg behind a preview': [B([0xff, 0xd8], seg(0xe1, B('Exif', [0xff, 0xd8], sof(0xc0, 160, 120))), [0xff], seg(0xc4, Buffer.alloc(20)), sof(0xc2, 65000, 64000)), 65000, 64000],
+      gif: [gif(300, 200, [0, 0, 300, 200]), 300, 200],
+      'gif with a larger frame': [gif(1, 1, [0, 0, 1, 1], [5, 0, 60000, 40000]), 60005, 40000],
+      'webp VP8X': [riff('VP8X', B([0, 0, 0, 0], le(16383999, 3), le(9, 3))), 16384000, 10],
+      'webp VP8': [riff('VP8 ', B([0, 0, 0], [0x9d, 1, 0x2a], le(16000, 2), le(0xc000 + 12000, 2))), 16000, 12000],
+      'webp VP8L': [riff('VP8L', B([0x2f], le(11999 * 16384 + 15999, 4), [0])), 16000, 12000],
+      avif: [B(be(20, 4), 'ftypavif', Buffer.alloc(8), ispe(512, 512), ispe(9000, 8000)), 9000, 8000],
+      'bmp, upside down': [B('BM', Buffer.alloc(12), dib(20000, -15000)), 20000, 15000],
+      'icon with a png': [B([0, 0, 1, 0, 1, 0], Buffer.alloc(12), le(22, 4), png(40000, 30000)), 40000, 30000],
+    };
+    for (const [name, [b, w, h]] of Object.entries(files)) {
+      const type = K.pictureType(b);
+      assert.deepEqual({ ...K.pictureSize(new Uint8Array(b), type) }, { w, h }, name);
+      // cut off anywhere: a size or nothing, no error
+      for (let n = 0; n < b.length; n++) { const r = K.pictureSize(new Uint8Array(b.subarray(0, n)), type); assert.ok(r === null || (r.w > 0 && r.h > 0), name); }
+      assert.equal(K.pictureSize(new Uint8Array(b.subarray(0, 12)), type), null, name);
+    }
+    assert.equal(K.pictureSize(new Uint8Array(png(0, 5)), 'image/png'), null);
+    assert.equal(K.pictureSize(new Uint8Array(B([0xff, 0xd8], sof(0xc0, 50, 0))), 'image/jpeg'), null);
+    assert.equal(K.pictureSize(new Uint8Array(png(5, 5)), 'constructor'), null);
+    // not from the start of its buffer
+    const all = B('xyz', png(7, 8));
+    assert.equal(K.pictureSize(new Uint8Array(all.buffer, all.byteOffset + 3, all.length - 3), 'image/png').h, 8);
+  });
+
   it('changed: the lines between what stayed at the start and at the end', () => {
     for (const [a, c, want] of [['a\nb\nc', 'a\nx\nc', [1, 1, 1]], ['a', 'a', [1, 0, 0]], ['a\nb', 'a\nx\ny\nb', [1, 0, 2]], ['a\na\na', 'a\na', [2, 1, 0]], ['', 'a\nb', [0, 1, 2]]]) assert.deepEqual(Object.values(K.changed(a, c)), want, JSON.stringify([a, c]));
   });

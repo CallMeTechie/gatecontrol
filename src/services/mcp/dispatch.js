@@ -51,9 +51,10 @@ function handler() {
 
 /**
  * who: { accessId, userId, requestId?, ip?, lang? } → { status, type, body } — body is the parsed JSON, null for
- * anything else (files, streams and pages have their own way or none).
+ * anything else (files, streams and pages have their own way or none). finished(): the endpoint is through with it, also
+ * when nobody waited any more.
  */
-function call(route, { params, query, body } = {}, who) {
+function call(route, { params, query, body } = {}, who, finished = () => {}) {
   const method = route.split(' ')[0];
   const url = urlOf(route, params, query);
   return new Promise((resolve, reject) => {
@@ -82,6 +83,7 @@ function call(route, { params, query, body } = {}, who) {
     res.end = (chunk, enc) => {
       keep(chunk, enc);
       res.finished = true;
+      finished();
       const type = String(res.getHeader('content-type') || '').split(';')[0];
       let json = null;
       if (type === 'application/json') { try { json = JSON.parse(Buffer.concat(parts).toString('utf8')); } catch { json = null; } }
@@ -92,7 +94,7 @@ function call(route, { params, query, body } = {}, who) {
     // a stream that never ends (server-sent events) or a handler that forgot to answer
     timer = setTimeout(() => { req.emit('close'); end(reject, new McpError('timeout')); }, TIMEOUT_MS);
     timer.unref();
-    handler()(req, res, (err) => end(resolve, { status: err ? err.status || 500 : 404, type: '', body: null }));
+    handler()(req, res, (err) => { finished(); end(resolve, { status: err ? err.status || 500 : 404, type: '', body: null }); });
   });
 }
 

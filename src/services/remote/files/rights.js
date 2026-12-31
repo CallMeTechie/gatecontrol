@@ -3,12 +3,14 @@
 // Who may do what with one entry (docs/feature-ssh-files.md): shown, and changed (chmod). One file or one folder at a
 // time, never what lies in it.
 //
-// Changed is the very entry, by lsetstat: a link is never followed, whoever may have put one there. A server that does not
-// know it gets no change. What the page showed must still be so ("changed").
+// Changed is the very entry the person saw: it is opened, compared with what was shown, and its rights are set through the
+// open handle. Whatever is put in its place afterwards does not matter. Only an account that may not even read its own file
+// goes by the path, with lsetstat: a link is never followed.
 
 const paths = require('./paths');
 const mounts = require('./mounts');
 const owners = require('./owners');
+const { openSame } = require('./same');
 const { SftpError } = require('./sftp');
 
 const SETUID = 0o4000;
@@ -16,9 +18,10 @@ const SETGID = 0o2000;
 
 const isMode = (v) => Number.isInteger(v) && v >= 0 && v <= 0o7777;
 
-/** → { path (the real folder, its own name), attrs }: "is_link" for a link, "not_file" for a pipe or a device. */
+/** → { path (its folder is the one that was shown, else "moved"), attrs }: "is_link" for a link, "not_file" for a pipe or a device. */
 async function look(sftp, path) {
   const p = await paths.real(sftp, path);
+  if (!p.equals(paths.absolute(path))) throw new SftpError('moved');
   const attrs = await sftp.lstat(p);
   if (attrs.type === 'link') throw new SftpError('is_link');
   if (attrs.type !== 'file' && attrs.type !== 'dir') throw new SftpError('not_file');
@@ -61,11 +64,21 @@ async function change(sftp, path, { mode, seen, uid, root, homes, also = [], agr
   if (mode & ~was & (SETUID | SETGID) && !agreed.special) throw new SftpError('special');
   if (homes.some((h) => locksOut(p, mode, h)) && !agreed.login) throw new SftpError('login');
   if (mode === was) return { path: p, mode, was };
-  await sftp.lsetstat(p, { mode });
+  const now = await set(sftp, p, a, mode, root);
   // a drive that knows no rights (FAT) takes it without a word; Linux takes setgid away from who is not in the group
-  const now = await sftp.lstat(p);
   if ((now.mode & 0o7777) !== mode) throw new SftpError((now.mode & 0o7777) === was ? 'no_rights' : 'partly');
   return { path: p, mode, was };
+}
+
+/** The mode of the entry `a` that lies at `p` → what it is then. */
+async function set(sftp, p, a, mode, root) {
+  let h;
+  try { ({ h } = await openSame(sftp, p, a, a.type)); } catch (e) {
+    if (root || e.code !== 'denied') throw e;
+    await sftp.lsetstat(p, { mode });
+    return sftp.lstat(p);
+  }
+  try { await sftp.fsetstat(h, { mode }); return await sftp.fstat(h); } finally { await sftp.closeHandle(h).catch(() => {}); }
 }
 
 module.exports = { read, change, locksOut };

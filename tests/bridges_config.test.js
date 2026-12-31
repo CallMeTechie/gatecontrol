@@ -412,7 +412,7 @@ describe('the service with stage 2', () => {
     childId = Number(add.run('child-bridges2', 'x', 'user', 'de', 'Kind').lastInsertRowid);
     process.env.GC_BRIDGES_PREVIEW = '1';
   });
-  after(() => { delete process.env.GC_BRIDGES_PREVIEW; teardown(); });
+  after(async () => { delete process.env.GC_BRIDGES_PREVIEW; await bridges.stop(); teardown(); });
 
   it('writes the configuration when switched on, and tells update.sh its revision', () => {
     bridges.configure({ enabled: true, networks: { whatsapp: true } }, { actor: { id: adminId, name: 'admin' }, pluginId: PLUGIN.id });

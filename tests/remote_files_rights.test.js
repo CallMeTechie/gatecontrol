@@ -15,6 +15,7 @@ require('./helpers/test-env');
 const real = require('./helpers/sftpServer');
 const bridge = require('./helpers/sshBridge');
 const { Workspace } = require('../src/services/remote/files/workspace');
+const { SftpError } = require('../src/services/remote/files/sftp');
 const { locksOut } = require('../src/services/remote/files/rights');
 const { handlers } = require('../src/routes/remoteFiles');
 
@@ -73,10 +74,21 @@ describe('rights', { skip: real.skip }, () => {
     assert.equal((await look('l', 409)).error, 'is_link');
     assert.equal((await act({ op: 'chmod', dir: id(home), id: id('l'), mode: 0o777, seen: 0o777 }, 409)).error, 'is_link');
     const s = w.sftp;
-    const { lsetstat } = s;
+    const { lsetstat, fsetstat, openFile } = s;
+    // opened already: the one that was opened is changed, wherever it lies by then
     fs.writeFileSync(p('x'), 'x', { mode: 0o644 });
-    s.lsetstat = async (q, a) => { fs.rmSync(p('x')); fs.symlinkSync('start.sh', p('x')); return lsetstat.call(s, q, a); };
-    await change('x', 0o777, {}, 409);
+    s.fsetstat = async (h, a) => { fs.renameSync(p('x'), p('weg')); fs.symlinkSync('start.sh', p('x')); return fsetstat.call(s, h, a); };
+    await change('x', 0o777);
+    assert.deepEqual([mode('start.sh'), mode('weg')], ['644', '777']);
+    s.fsetstat = fsetstat;
+    // nobody can open it (its owner may not read it): by the path, and a link is not followed
+    s.openFile = async (q, ...a) => { if (/\/(y|ordner)$/.test(String(q))) throw new SftpError('denied'); return openFile.call(s, q, ...a); };
+    fs.writeFileSync(p('y'), 'y', { mode: 0o200 });
+    w._me = async () => ({ uid: process.getuid(), root: false });
+    await change('y', 0o600);
+    assert.equal(mode('y'), '600');
+    s.lsetstat = async (q, a) => { fs.rmSync(p('y')); fs.symlinkSync('start.sh', p('y')); return lsetstat.call(s, q, a); };
+    await change('y', 0o777, {}, 409);
     assert.equal(mode('start.sh'), '644');
     // a server that cannot do it without following: nothing is changed
     s.lsetstat = lsetstat;
@@ -146,11 +158,40 @@ describe('rights', { skip: real.skip }, () => {
     assert.equal((await act({ op: 'rights', dir: id('/'), id: id('etc') })).type, 'dir', 'to look at, like any other');
   });
 
+  it('the file or its folder is exchanged at any request: only what was shown is changed', async () => {
+    const { change: set } = require('../src/services/remote/files/rights');
+    for (const what of ['d', 'd/x', 'd/o']) {
+      for (const back of [0, 1, 2, 3]) {
+        let k = 1;
+        for (; k < 100; k++) {
+          for (const f of ['d', 'e', 'zu']) fs.rmSync(p(f), { recursive: true, force: true });
+          for (const d of ['d', 'd/o', 'zu', 'zu/o']) fs.mkdirSync(p(d));
+          for (const [f, m] of [['d/x', 0o640], ['zu/x', 0o600]]) { fs.writeFileSync(p(f), f); fs.chmodSync(p(f), m); }
+          fs.chmodSync(p('zu/o'), 0o700);
+          const s = await w._sftp();
+          const { _ask } = s;
+          const to = what === 'd' ? 'zu' : what.replace('d', 'zu');
+          let n = 0;
+          let last = Promise.resolve();
+          s._ask = (...a) => { const r = last.then(() => { if (a[0] !== 5) { n++; if (n === k) { fs.renameSync(p(what), p('e')); fs.symlinkSync(p(to), p(what)); } if (back && n === k + back && fs.existsSync(p('e'))) { fs.rmSync(p(what)); fs.renameSync(p('e'), p(what)); } } return _ask.apply(s, a); }); last = r.catch(() => {}); return r; };
+          const name = what === 'd/o' ? 'o' : 'x';
+          let code = 'ok';
+          // as root: nothing else stands in the way
+          try { await set(s, Buffer.from(p('d', name)), { mode: 0o777, seen: name === 'o' ? 0o755 : 0o640, uid: 0, root: true, homes: [] }); } catch (e) { if (!(e instanceof SftpError)) throw e; code = e.code; }
+          s._ask = _ask;
+          assert.deepEqual([mode('zu/x'), mode('zu/o')], ['600', '700'], `${what}, request ${k}, back after ${back}: ${code}`);
+          if (n < k) { assert.equal(code, 'ok'); break; }
+        }
+        assert.ok(k > 8 && k < 100);
+      }
+    }
+  });
+
   it('a drive that knows no rights is said to be one', async () => {
     const s = w.sftp;
-    s.lsetstat = async () => {};
+    s.fsetstat = async () => {};
     assert.equal((await change('start.sh', 0o755, {}, 409)).error, 'no_rights');
-    s.lsetstat = async (q) => { fs.chmodSync(String(q), 0o700); };
+    s.fsetstat = async () => { fs.chmodSync(p('start.sh'), 0o700); };
     assert.equal((await change('start.sh', 0o755, {}, 409)).error, 'partly');
     assert.deepEqual(lines().map((d) => d.code), ['partly'], 'something was changed: it is in the log');
   });

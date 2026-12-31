@@ -21,6 +21,7 @@ finish() {
   fi
   docker rm -f "$box" >/dev/null 2>&1 || true
   [ -z "$mock" ] || kill "$mock" 2>/dev/null || true
+  [ -z "${GC_TEST_HUB_PORT:-}" ] || ${sudo:-} ip link delete gc-hub 2>/dev/null || true
   rm -rf "$work"
   exit "$rc"
 }
@@ -77,9 +78,13 @@ paste() {
   for _ in 1 2; do
     rc=0
     docker exec -i -u "$who" -e LANG=de_DE.UTF-8 "$box" sh >"$work/out" 2>&1 <<<"$load $GC_BASE_URL/$file | $(line_of "$code" "$*")" || rc=$?
-    ! grep -qE '^(==>|Abgebrochen)' "$work/out" || return "$rc"
-    # the script did not arrive, and an empty one ends well: GateControl gives it to one address 30 times a minute
-    echo '(the script did not arrive, once more in a minute)'; cat "$work/out"; sleep 61
+    # (GateControl gives the script to one address 30 times a minute)
+    if ! grep -q 'zu viele Abrufe' "$work/out"; then
+      grep -qE '^(==>|Abgebrochen)' "$work/out" || { cat "$work/out"; fail 'the script did not arrive'; }
+      return "$rc"
+    fi
+    [ "$rc" -ne 0 ] || fail 'fetched too often, and it ended well'
+    echo '(fetched too often, once more in a minute)'; sleep 61
   done
   fail 'the script does not arrive'
 }
