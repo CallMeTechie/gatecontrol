@@ -374,6 +374,46 @@ describe('traps of others: deleting', { skip: real.skip }, () => {
     }
   });
 
+  it('what belongs to somebody else is not opened (it could hold us up), and nothing is opened behind a link put in its place', async () => {
+    const OPEN = 3;
+    const opened = (s, f) => { const { _ask } = s; s._ask = (...a) => { if (a[0] === OPEN && String(a[1][0].subarray(4)) === p('offen/d/x')) f(); return _ask.apply(s, a); }; return () => { s._ask = _ask; }; };
+    const does = { renaming: (d) => w.rename(id(d), id('x'), 'y'), deleting: (d) => w.remove(id(d), [id('x')]).then(failedOf) };
+    for (const [name, op] of Object.entries(does)) {
+      const fresh = async () => {
+        for (const f of ['offen', '.local', 'geraet']) fs.rmSync(p(f), { recursive: true, force: true });
+        make({ offen: { d: { x: 'harmlos' } }, geraet: 'x' });
+        fs.chmodSync(p('offen/d'), 0o777);
+        return w._sftp();
+      };
+      let s = await fresh();
+      const { lstat } = s;
+      const theirs = async (q) => { const a = await lstat.call(s, q); return a.type === 'file' ? { ...a, uid: a.uid + 1 } : a; };
+      s.lstat = theirs;
+      let n = 0;
+      let undo = opened(s, () => { n++; });
+      await op(p('offen/d'));
+      undo(); s.lstat = lstat;
+      assert.equal(n, 0, name);
+      // a link instead of it, at any request
+      const at = [];
+      let k = 1;
+      for (; k < 200; k++) {
+        s = await fresh();
+        const stop = each(s, (t, i) => { if (i === k && fs.existsSync(p('offen/d/x'))) { fs.renameSync(p('offen/d/x'), p('offen/weg')); fs.symlinkSync(p('geraet'), p('offen/d/x')); } });
+        undo = opened(s, () => {});
+        const { openFile } = s;
+        s.openFile = (q, ...a) => { const r = openFile.call(s, q, ...a); if (String(q) === p('offen/d/x')) r.then((h) => { if (fs.lstatSync(p('offen/d/x'), { throwIfNoEntry: false })?.isSymbolicLink()) at.push([k, h]); }, () => {}); return r; };
+        await op(p('offen/d')).catch((e) => { if (!(e instanceof SftpError)) throw e; });
+        s.openFile = openFile;
+        undo();
+        if (stop() < k) break;
+      }
+      assert.ok(k > 5 && k < 200);
+      // exactly between the last look and the opening: SFTP cannot say „only if it is no link“
+      assert.ok(at.length <= 1, `${name}: at ${at.map(([x]) => x)}`);
+    }
+  });
+
   it('exchanged just for the rename, and something that looks the same put where it should be: never „ok“', async () => {
     for (const name of ['uploading', 'copying', 'moving there', 'renaming']) {
       for (const f of ['offen', 'geheim', 'quelle', 'ziel', '.local']) fs.rmSync(p(f), { recursive: true, force: true });
