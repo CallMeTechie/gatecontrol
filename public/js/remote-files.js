@@ -59,6 +59,7 @@
     var jobs = []; // uploads: { name, size, sent, state: wait | run | done | failed | stopped, … }
     var working = false;
     var tidy = null;
+    var edit = null; // the text that is open: startEdit()
     var always = null; // „für alle“ of the conflict dialog, for the uploads that are waiting now
 
     // ─── requests ───
@@ -109,6 +110,7 @@
     var crumbs = el('nav', { class: 'rf-crumbs', 'aria-label': T('path') });
     var tools = el('div', { class: 'rf-tools' });
     var main = el('div', { class: 'rf-main' });
+    var page = el('section', { class: 'rf-edit', hidden: true, 'aria-label': T('text_edit') });
     var ups = el('section', { class: 'rf-ups', hidden: true, 'aria-label': T('uploads') });
     var foot = el('div', { class: 'rf-foot' });
     var drop = el('div', { class: 'rf-drop', hidden: true }, [icon('up', 26), el('b')]);
@@ -125,10 +127,11 @@
       el('h2', { class: 'rf-title' }, [T('title'), el('span', { text: o.title ? ' · ' + o.title : '' })]),
       round('refresh', T('refresh'), function () { reload(); }), moreBtn,
       o.onClose && !o.page ? round('close', T('close'), close, 'rf-x') : null,
-    ]), strip, crumbs, gate, tools, main, ups, foot, drop, live, frame, pickFiles, pickFolder].forEach(function (n) { host.appendChild(n); });
+    ]), strip, crumbs, gate, tools, main, page, ups, foot, drop, live, frame, pickFiles, pickFolder].forEach(function (n) { host.appendChild(n); });
 
     function menuOfPage() {
       return [
+        S.write && !S.bin && S.dir ? { icon: 'file', text: T('new_file'), run: newFile } : null,
         S.write && !S.bin && S.dir ? { icon: 'up', text: T('upload_folder'), run: function () { pickFor = here(); pickFolder.click(); } } : null,
         S.bin ? null : { icon: 'eye', text: T(S.hidden ? 'hidden_hide' : 'hidden_show'), run: function () { S.hidden = !S.hidden; S.picked = {}; draw(); } },
         S.sudo && !S.root && S.dir ? { icon: 'shield', text: T('root_open'), run: becomeRoot } : null,
@@ -291,8 +294,10 @@
       var mine = jobs.filter(function (j) { return j.root && active(j); });
       // one that hangs must not keep anybody administrator: it can be ended all the same
       return (S.running ? sure(T('root_end_label'), [el('p', { text: T('root_running_end') })], T('root_end_anyway'))
+        : edit && edit.w.root && edit.dirty() ? sure(T('root_end_label'), [el('p', { text: T('text_lost', { name: edit.name }) })], T('root_end'))
         : mine.length ? sure(T('root_end_label'), [el('p', { text: T('root_busy') })], T('root_end')) : Promise.resolve(true)).then(function (y) {
         if (!y) return null;
+        if (edit && edit.w.root) endEdit();
         mine = jobs.filter(function (j) { return j.root && active(j); });
         mine.forEach(stop);
         S.running = 0;
@@ -527,6 +532,223 @@
       x.row.querySelector('small').textContent = r.all ? K.size(r.bytes, o.lang) + ' / ' + K.size(r.all, o.lang) : r.files ? N('files_n', r.files) : '';
     }
 
+    // ─── text ───
+    var LINE = 21; // px, as in app.css: numbers and the mark of the changed lines go by it
+    var TEXT_MAX = 1024 * 1024;
+
+    /** A file as text; what is none can be downloaded. */
+    function showText(e) {
+      var w = here();
+      var no = function (code) {
+        var plain = code === 'no_text' ? T('text_no_text') : code === 'too_large' ? T('text_too_large') : null;
+        return ask(plain ? e.name : T('text_failed'), [el('p', { text: plain || say(code, e.name, w) })], code === 'denied' || code === 'not_found' ? [] : [{ text: T('download'), cls: 'is-pri', value: true }]).then(function (y) { if (y) download(e); });
+      };
+      if (e.type === 'file' && e.size > TEXT_MAX) return no('too_large');
+      host.setAttribute('aria-busy', 'true');
+      return act(w, 'text', { id: e.id }).then(function (r) { host.removeAttribute('aria-busy'); startEdit(w, e.name, Object.assign(r, { links: e.links })); }, function (x) { host.removeAttribute('aria-busy'); return no(x.code); });
+    }
+    function newFile() {
+      var w = here();
+      var make = function (name, owner) {
+        return during(act(w, 'upload', { name: name, size: 0, taken: 'ask', owner: owner }).then(function (u) { return act(w, 'upload_finish', { upload: u.upload }); })).then(function (r) {
+          after(w);
+          return showText({ id: r.id, name: name, type: 'file', size: 0 });
+        }, function (x) { return tell(T('new_file'), say(x.code, name, w)); });
+      };
+      askName(T('new_file'), '', T('create')).then(function (name) {
+        if (!name) return null;
+        if (!w.root || !S.ask || w.turn !== S.turn || w.dir !== S.dir) return make(name, w.root ? 'folder' : undefined);
+        return whose(1, 'new').then(function (owner) { return owner ? make(name, owner) : null; });
+      });
+    }
+
+    /** The editor takes the place of the list; the strip of the administrator and the line below stay. */
+    function startEdit(w, name, r) {
+      var was = K.textIn(r.text, r.latin1);
+      var back = document.activeElement;
+      var numbers = el('pre', { class: 'rf-nums', 'aria-hidden': 'true' });
+      var mark = el('div', { class: 'rf-changed', hidden: true });
+      var area = el('textarea', { class: 'rf-text', 'aria-label': name, spellcheck: 'false', autocapitalize: 'off', autocomplete: 'off', autocorrect: 'off', wrap: 'off', readonly: !S.write });
+      var state = el('span', { class: 'rf-state', role: 'status' });
+      var title = el('b');
+      var drops = el('button', { class: 'rf-btn rf-more-room', text: T('text_drop'), on: { click: revert } });
+      var saves = el('button', { class: 'rf-btn is-pri', text: T('text_save'), on: { click: function () { save(); } } });
+      var lines = 0;
+      var dirty = false;
+      var saving = false;
+      var utf8 = false; // agreed to
+      var unlocked = !r.locked; // agreed to
+      var warned = !r.danger; // told once what a mistake in this file can do
+      var note = el('div', { class: 'rf-unseen', role: 'status', hidden: true });
+      var me = { w: w, name: name, dirty: function () { return dirty; } };
+
+      area.value = was.text;
+      function drawLines() {
+        var n = 1;
+        for (var i = area.value.indexOf('\n'); i >= 0; i = area.value.indexOf('\n', i + 1)) n++;
+        if (n !== lines) { lines = n; var t = []; for (var k = 1; k <= n; k++) t.push(k); numbers.textContent = t.join('\n'); }
+        dirty = area.value !== was.text;
+        var c = dirty ? K.changed(was.text, area.value) : null;
+        mark.hidden = !c || !c.now;
+        if (c) { mark.style.top = 10 + c.from * LINE + 'px'; mark.style.height = c.now * LINE + 'px'; }
+        var un = K.unseen(area.value, was.latin1);
+        var says = un ? N(un.turns ? 'text_turns' : 'text_unseen', un.count).split('{{line}}').join(un.line) : '';
+        if (note.textContent !== says) note.textContent = says;
+        note.hidden = !un;
+        drawState();
+      }
+      function drawState() {
+        state.textContent = saving ? T('text_saving') : dirty ? T('text_dirty') : !S.write ? T('read_only') : '';
+        drops.disabled = saves.disabled = saving || !dirty;
+        area.readOnly = saving || !S.write;
+      }
+      function follow() { numbers.style.transform = 'translateY(' + -area.scrollTop + 'px)'; mark.style.transform = 'translateY(' + -area.scrollTop + 'px)'; }
+      var soon = 0;
+      area.addEventListener('input', function () { dirty = true; cancelAnimationFrame(soon); soon = requestAnimationFrame(drawLines); });
+      area.addEventListener('scroll', follow);
+      page.onkeydown = function (e) {
+        e.stopPropagation(); // not the terminal's
+        if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 's') { e.preventDefault(); if (!saves.disabled) save(); }
+      };
+
+      function showName() { title.textContent = me.name; title.title = r.path || me.name; area.setAttribute('aria-label', me.name); }
+      function revert() {
+        sure(T('text_drop_title'), [el('p', { text: T('text_lost', { name: me.name }) })], T('text_drop')).then(function (y) { if (y && edit === me) { area.value = was.text; drawLines(); area.focus(); } });
+      }
+      function leave() {
+        if (saving) return;
+        drawLines();
+        if (!dirty) { endEdit(); return; }
+        ask(T('text_leave', { name: me.name }), [el('p', { text: T('text_leave_text') })], [{ text: T('text_drop'), cls: 'is-danger', value: 'drop' }, { text: T('text_save'), cls: 'is-pri', value: 'save' }]).then(function (v) {
+          if (edit !== me) return;
+          if (v === 'drop') endEdit();
+          if (v === 'save') save(function () { if (edit === me && !dirty) endEdit(); });
+        });
+      }
+      me.end = function () { if (back && back.isConnected) back.focus(); };
+
+      /** The bytes to the device: an upload that replaces the file, if it is still the one that was opened. */
+      function put(bytes, a, stampNow) {
+        var u = null;
+        return act(w, 'upload', Object.assign({ size: bytes.length }, a)).then(function (x) {
+          u = x;
+          return bytes.length ? sendText(w, u, bytes) : null;
+        }).then(function () {
+          return act(w, 'upload_finish', { upload: u.upload, stamp: stampNow });
+        }).then(function (x) { x.name = u.name; return x; }, function (e) { if (u) takeAway({ w: w }, u, 0); throw e; });
+      }
+      function save(then) {
+        if (saving) return null;
+        var text = area.value;
+        var bytes = K.textBack(was, text, utf8);
+        if (!bytes) {
+          return ask(T('text_utf8_title'), [el('p', { text: T('text_utf8') })], [{ text: T('text_utf8_do'), cls: 'is-pri', value: true }]).then(function (y) { if (y && edit === me) { utf8 = true; save(then); } });
+        }
+        if (bytes.length > TEXT_MAX) return tell(T('text_not_saved'), T('text_grown'));
+        if (!warned) {
+          return ask(r.danger === 'login' ? T('text_login_title', { name: me.name }) : T('text_system_title', { name: me.name }), [el('p', { text: r.danger === 'login' ? T('text_login') : T('text_system') }), r.gap ? el('p', { text: T('text_gap') }) : null], [{ text: T('text_save'), cls: 'is-pri', value: true }]).then(function (y) { if (y && edit === me) { warned = true; save(then); } });
+        }
+        if (!unlocked) {
+          return ask(T('text_locked_title', { name: me.name }), [el('p', { text: T('text_locked') })], [{ text: T('text_locked_do'), cls: 'is-pri', value: true }]).then(function (y) { if (y && edit === me) { unlocked = true; save(then); } });
+        }
+        if (r.links > 1) {
+          return ask(T('text_links_title', { name: me.name }), [el('p', { text: N('text_links', r.links - 1) })], [{ text: T('text_locked_do'), cls: 'is-pri', value: true }]).then(function (y) { if (y && edit === me) { r.links = 0; save(then); } });
+        }
+        return store(text, bytes, { dir: r.dir, id: r.id, taken: 'replace', stamp: r.stamp }, then);
+      }
+      /** x: where it lies now and its stamp; now: the text as it is there. */
+      function saved(x, now) {
+        r.id = x.id;
+        r.stamp = x.stamp;
+        if (x.rights) r.rights = x.rights;
+        was = now;
+        utf8 = false;
+        live.textContent = T('text_saved', { name: me.name });
+        after(w);
+      }
+      function sent(x, bytes) { saved(x, K.textOf(bytes, was.latin1 && !utf8)); }
+      function store(text, bytes, a, then) {
+        saving = true;
+        drawState();
+        return during(put(bytes, a)).then(function (x) { sent(x, bytes); }, function (e) { return refused(e, text, bytes); }).then(function () { saving = false; if (edit === me) drawLines(); if (then) then(); });
+      }
+      function refused(e, text, bytes) {
+        if (e.code === 'keeps_owner') {
+          return ask(T('text_not_saved'), [el('p', { text: T('err_keeps_owner') + (S.sudo ? ' ' + T('text_as_root') : '') + ' ' + T('text_kept') })], [{ text: T('text_copy'), cls: 'is-pri', value: true }]).then(function (y) { return y && edit === me ? asCopy(bytes) : null; });
+        }
+        if (e.code !== 'stale') return tell(T('text_not_saved'), say(e.code, me.name, w) + '\n' + T('text_kept'));
+        return act(w, 'text', { dir: r.dir, id: r.id }).then(function (n) {
+          // it is what we wanted: our own answer was lost on the way, or somebody had the same idea
+          var there = K.textIn(n.text, n.latin1);
+          if (there.text === text) { saved(n, there); return null; }
+          return conflict(n, null, text, bytes);
+        }, function (x) { return conflict(null, x.code, text, bytes); });
+      }
+      function asCopy(bytes) {
+        var tight = false;
+        return during(put(bytes, { dir: r.dir, id: r.id, taken: 'both', rights: r.rights })).then(function (x) { tight = x.tight; me.name = x.name; showName(); return act(w, 'text', { dir: r.dir, id: x.id }); }).then(function (n) { r = n; unlocked = warned = true; saved(n, K.textIn(n.text, n.latin1)); return tight ? onlyOwner() : null; }, function (x) { return tell(T('text_not_saved'), say(x.code, me.name, w) + '\n' + T('text_kept')); });
+      }
+      function onlyOwner() { return tell(T('text_saved', { name: me.name }), T('text_tight')); }
+      /** Somebody else wrote meanwhile. now: what is there; else `code`, why it cannot be shown. */
+      function conflict(now, code, text, bytes) {
+        var gone = code === 'not_found';
+        var other = !!now && now.rights !== r.rights; // whose it is or who may read it
+        var there = now ? K.textIn(now.text, now.latin1) : null;
+        var says = gone ? T('text_gone') : !now ? say(code, null, w) : [there.text === was.text && other ? '' : T('text_stale', { when: K.when(now.mtime, o.lang) }), other ? T('text_stale_rights') : ''].filter(Boolean).join(' ');
+        return ask(T(gone ? 'text_gone_title' : 'text_stale_title', { name: me.name }), [el('p', { text: says + ' ' + T('text_kept') })], [
+          { text: T('text_copy'), value: 'copy' },
+          now ? { text: T('text_reload'), value: 'reload' } : null,
+          now || gone ? { text: T(gone ? 'text_save' : 'text_replace'), cls: gone ? 'is-pri' : 'is-danger', value: 'replace' } : null,
+        ].filter(Boolean)).then(function (v) {
+          if (!v || edit !== me) return null;
+          if (v === 'reload') { edit = null; startEdit(w, me.name, now); edit.end = me.end; return null; }
+          if (v === 'copy') return asCopy(bytes);
+          var tight = false;
+          return during(put(bytes, gone ? { dir: r.dir, id: r.id, taken: 'ask', rights: r.rights } : { dir: r.dir, id: r.id, taken: 'replace', stamp: now.stamp })).then(function (x) {
+            if (now) r.rights = now.rights;
+            tight = x.tight;
+            return x.stamp ? x : act(w, 'text', { dir: r.dir, id: x.id });
+          }).then(function (x) { sent(x, bytes); return tight ? onlyOwner() : null; }, function (x) { return refused(x, text, bytes); });
+        });
+      }
+
+      clear(page);
+      page.appendChild(el('header', { class: 'rf-head' }, [round('back', T('text_back'), leave, 'rf-back-on'), el('h2', { class: 'rf-title' }, [title]), state, S.write ? drops : null, S.write ? saves : null]));
+      page.appendChild(note);
+      page.appendChild(el('div', { class: 'rf-sheet' }, [el('div', { class: 'rf-gutter' }, [numbers]), el('div', { class: 'rf-paper' }, [mark, area])]));
+      showName();
+      edit = me;
+      host.classList.add('is-editing');
+      page.hidden = false;
+      drawLines();
+      live.textContent = T('opened', { name: name });
+      area.focus({ preventScroll: true });
+      area.setSelectionRange(0, 0);
+      area.scrollTop = 0;
+      follow();
+    }
+    function endEdit() {
+      var was = edit;
+      edit = null;
+      clear(page).hidden = true;
+      page.onkeydown = null;
+      host.classList.remove('is-editing');
+      if (was) was.end();
+    }
+    /** All of it in one piece: it is small. Broken off: again a few times, the server says where it stands. */
+    function sendText(w, u, bytes) {
+      var j = { w: w, root: w.root, file: new Blob([bytes]), size: bytes.length };
+      var tries = 0;
+      return (function next(at) {
+        if (at >= bytes.length) return Promise.resolve();
+        return sendPart(j, u, at, bytes.length).then(next, function (e) {
+          if (e.code === 'offset' && e.at != null && e.at !== at) return next(e.at);
+          if (!K.again(e.code) || tries >= 3) throw e;
+          return wait(K.backoff(tries++)).then(function () { return next(at); });
+        });
+      }(0));
+    }
+
     // ─── bin ───
     function binDo(w, what, items) {
       var all = S.items;
@@ -595,6 +817,7 @@
       else if (S.write) {
         tools.appendChild(el('button', { class: 'rf-btn is-pri', on: { click: function () { pickFor = here(); pickFiles.click(); } } }, [icon('up', 15), T('upload')]));
         tools.appendChild(el('button', { class: 'rf-btn', on: { click: newFolder } }, [icon('plus', 15), T('new_folder')]));
+        tools.appendChild(el('button', { class: 'rf-btn rf-more-room', on: { click: newFile } }, [icon('file', 15), T('new_file')]));
       } else tools.appendChild(el('span', { class: 'rf-note', text: T('read_only') }));
     }
     /** Ticks changed: only the rows concerned and the tools, never the whole list. */
@@ -648,6 +871,7 @@
     function menuOf(e) {
       return [
         K.isFolder(e) ? { icon: 'folder', text: T('open'), run: function () { enter(e); } } : null,
+        K.maybeText(e) ? { icon: 'text', text: T(S.write ? 'text_edit' : 'text_view'), run: function () { showText(e); } } : null,
         K.isFile(e) ? { icon: 'down', text: T('download'), run: function () { download(e); } } : null,
       ].concat(menuOfMany(S.picked[e.id] ? chosen() : [e]), [
         S.write ? { icon: 'edit', text: T('rename'), run: function () { rename(e); } } : null,
@@ -666,6 +890,7 @@
     function enter(e) { open(K.within(S.dir, e.id)); }
     function use(e) {
       if (K.isFolder(e)) enter(e);
+      else if (K.maybeText(e)) showText(e);
       else if (K.isFile(e)) download(e);
       else tell(e.name, T(e.type === 'link' ? 'link_gone' : 'err_not_file'));
     }
@@ -730,10 +955,10 @@
       whose(list.length).then(function (owner) { if (owner) put(w, list, owner); });
     }
     /** As administrator into a folder of somebody else → 'folder' | 'root' | 'account' | null */
-    function whose(n) {
+    function whose(n, made) {
       var name = S.crumbs[S.crumbs.length - 1].name;
       var pick = 'folder';
-      var t = T('whose_text', { name: name }).split('{{owner}}');
+      var t = T(made ? 'whose_new' : 'whose_text', { name: name }).split('{{owner}}');
       var kinds = [['folder', T('whose_folder', { owner: S.owner })], ['root', 'root']].concat(S.account && S.account !== S.owner ? [['account', S.account]] : []);
       var first = null;
       var box = el('div', { class: 'rf-radio', role: 'radiogroup', 'aria-label': N('whose', n) }, kinds.map(function (k) {
@@ -741,7 +966,7 @@
         first = first || r;
         return el('label', null, [r, el('span', { text: k[1] })]);
       }));
-      return ask(N('whose', n), [el('p', null, [t[0], el('b', { text: S.owner }), t[1]]), box], [{ text: T('upload'), cls: 'is-pri', enter: true, get: function () { return pick; } }], first);
+      return ask(N('whose', n), [el('p', null, [t[0], el('b', { text: S.owner }), t[1]]), box], [{ text: T(made ? 'create' : 'upload'), cls: 'is-pri', enter: true, get: function () { return pick; } }], first);
     }
     function put(w, list, owner) {
       var made = {};
@@ -847,7 +1072,7 @@
         if (good && !S.bin && !S.over && !S.fault) reload();
         // all went well: the list of uploads goes by itself
         clearTimeout(tidy);
-        if (jobs.length && !bad) tidy = setTimeout(function () { if (!busy() && !ups.contains(document.activeElement)) { jobs = []; drawUps(); } }, 8000);
+        if (jobs.length && !bad) tidy = setTimeout(function () { if (!jobs.some(active) && !ups.contains(document.activeElement)) { jobs = []; drawUps(); } }, 8000);
         return;
       }
       working = true;
@@ -909,7 +1134,7 @@
       var w = here();
       K.fromDrop(e.dataTransfer).then(function (l) { add(l, w); }, function () { tell(T('uploads'), T('drop_failed')); });
     });
-    function busy() { return jobs.some(active); }
+    function busy() { return jobs.some(active) || !!(edit && edit.dirty()); }
     window.addEventListener('beforeunload', function (e) { if (busy()) { e.preventDefault(); e.returnValue = ''; } });
 
     // the page goes: the connection to the device and the administrator with it, not after half an hour

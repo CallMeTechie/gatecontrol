@@ -352,6 +352,7 @@ describe('the file area', { skip: real.skip }, () => {
       const u = await Upload.start(s, { dir: home, name: 'x', size: 3, replace: true, trash });
       await u.append(0, [Buffer.from('neu')]);
       const { rename } = s;
+      s.extensions.delete('hardlink@openssh.com'); // a device without it: there is a gap
       s.rename = (a, b) => (String(b) === p('x') ? Promise.reject(new SftpError('failure')) : rename.call(s, a, b)); // neither the new one nor the old one gets there
       try { await assert.rejects(u.finish(), code('failure')); } finally { s.rename = rename; }
       assert.ok(!fs.existsSync(p('x')));

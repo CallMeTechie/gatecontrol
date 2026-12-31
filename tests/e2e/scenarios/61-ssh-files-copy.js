@@ -57,7 +57,7 @@ module.exports = (ctx) => {
         const items = await p.getByRole('menuitem').allTextContents();
         await ctx.shot(p, '61-copy-menu', false);
         await p.keyboard.press('Escape');
-        step('files copy: the menu of a file', items.join('|') === 'Herunterladen|Kopieren nach …|Verschieben nach …|Umbenennen|Löschen', items.join('|'));
+        step('files copy: the menu of a file', items.join('|') === 'Bearbeiten|Herunterladen|Kopieren nach …|Verschieben nach …|Umbenennen|Löschen', items.join('|'));
 
         // one file into a folder two steps away
         await menu(p, 'notizen.txt', 'Kopieren nach');
@@ -168,7 +168,7 @@ module.exports = (ctx) => {
         const r = await open();
         await row(r, 'index.html').getByRole('button', { name: 'Mehr zu' }).click();
         const ro = await r.getByRole('menuitem').allTextContents();
-        step('files copy: read only offers neither', ro.join('|') === 'Herunterladen', ro.join('|'));
+        step('files copy: read only offers neither', ro.join('|') === 'Ansehen|Herunterladen', ro.join('|'));
         step('files copy: no script or CSP error', errors.length === 0, errors.slice(0, 3).join(' | '));
       } finally {
         await browser.close();
