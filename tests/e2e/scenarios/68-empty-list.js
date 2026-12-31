@@ -30,8 +30,11 @@ module.exports = (ctx) => {
         await page.goto(BASE + '/peers');
         const menu = `[data-action="menu"][data-id="${S.device}"]:visible`;
         await page.waitForSelector(menu);
+        // scrolling closes the menu
+        await page.locator(menu).scrollIntoViewIfNeeded();
+        await page.waitForTimeout(600);
         await page.click(menu);
-        await page.click('#pl-menu [data-act="delete"], #pl-menu [data-action="delete"]');
+        await page.click('#pl-menu [role="menuitem"] >> nth=-1');
         step('deleting the last device of a list names what nobody reaches any more', await until(page, () => /fotos\.e2e-list\.example\.com/.test(document.getElementById('confirm-message').textContent)));
         await shot(page, 'empty-list-delete');
         await page.click('#btn-confirm-yes');
