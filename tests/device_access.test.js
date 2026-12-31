@@ -585,6 +585,28 @@ describe('devices whose app access ended before that ended the VPN', () => {
     await as('put', `/users/devices-ended/${await phone(null)}/off`).expect(404);
   });
 
+  it('done for good: not back when the log was cleaned up, nor out of a backup, and no notice about it', async () => {
+    const [off, fine, open] = [await phone(null), await phone(null), await phone(null)];
+    db.prepare("UPDATE peers SET client_version = '1.2.3' WHERE id IN (?, ?, ?)").run(off, fine, open);
+    for (const id of [off, fine, open]) revokeOnly(access(id, null));
+    await as('put', `/users/devices-ended/${off}/off`).expect(200);
+    await as('put', `/users/devices-ended/${fine}/keep`).expect(200);
+    await as('put', `/peers/${off}/toggle`).expect(200); // on again, with new keys
+    db.prepare("DELETE FROM activity_log WHERE event_type IN ('token_deleted', 'devices_access_ended')").run();
+    settings().set('peers.access_ended_told', '[]');
+    const names = async () => (await all()).ended.map((x) => x.name);
+    const name = peers.getById(open).name;
+    assert.deepEqual(await names(), [name]);
+    device.reportEnded();
+    assert.deepEqual(db.prepare("SELECT details FROM activity_log WHERE event_type = 'devices_access_ended'").all().map((x) => JSON.parse(x.details).count), [1]);
+    const backup = require('../src/services/backup');
+    const file = JSON.parse(JSON.stringify(await backup.createBackup()));
+    const was = peers.rewriteWgConfig;
+    peers.rewriteWgConfig = async () => {};
+    try { file.data.users = []; await backup.restoreBackup(file); } finally { peers.rewriteWgConfig = was; }
+    assert.deepEqual(device.accessEnded().devices.map((x) => x.name), [name]);
+  });
+
   it('„Ist in Ordnung“: not asked about again; told once, and only those that are new', async () => {
     const said = () => db.prepare("SELECT details FROM activity_log WHERE event_type = 'devices_access_ended' ORDER BY id").all().map((x) => JSON.parse(x.details).count);
     device.reportEnded();

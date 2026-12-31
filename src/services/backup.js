@@ -261,6 +261,7 @@ function exportTables(db) {
   const rawPeers = db.prepare('SELECT * FROM peers').all();
   const peers = rawPeers.map(p => {
     const entry = pickColumns(p, peerCols);
+    if (require('./deviceAccess').isEndedDone(p.id)) entry.access_ended_done = true; // looked through (deviceAccess.js accessEnded)
     entry.group_name = p.group_id
       ? (db.prepare('SELECT name FROM peer_groups WHERE id = ?').get(p.group_id)?.name || null)
       : null;
@@ -1476,6 +1477,7 @@ async function restoreBackup(backup) {
     // their plugins): replaced only when the backup carries them.
     builtinRows = require('./builtinBackup').restoreAll(db, builtinIntegrations, { userIdByName });
     if (backup.data.empty_lists !== 'nobody') require('./emptyLists').asBefore(db, emptyBefore);
+    require('./deviceAccess').endedDone(peers.filter((p) => p.access_ended_done === true).map((p) => Number(peerIdMap.get(p.name))).filter(Boolean));
     require('./caddySync').release(today);
     settlePlans();
     settleMcp();

@@ -26,7 +26,7 @@ const settings = require('./settings');
 const OFF_BY_ACCESS = 'access'; // peers.off_reason: switched off because its last access ended
 const OFF_BY_ACCOUNT = 'account'; // … because the account of its person is disabled; null: by hand, or it ran out
 const KNOWN = 'tokens.without_device_known';
-const ENDED_KNOWN = 'peers.access_ended_known'; // „Ist in Ordnung“
+const ENDED_KNOWN = 'peers.access_ended_known'; // „Ist in Ordnung“, or its old keys are void: done for good, whatever the log still knows
 const ENDED_TOLD = 'peers.access_ended_told';
 const RETRY_S = 300;
 // How an app learns that the device is off, and that it is on again. 401 on /ping makes the Android app forget its setup.
@@ -240,10 +240,15 @@ async function offOfEnded(peerId, { by = null } = {}) {
 }
 function keepEnded(peerId) {
   if (!isEnded(peerId)) return false;
-  const known = list(settings.get(ENDED_KNOWN, '[]')).filter((id) => getDb().prepare('SELECT 1 FROM peers WHERE id = ?').get(id));
-  settings.set(ENDED_KNOWN, JSON.stringify([...known, peerId]));
+  endedDone([peerId]);
   return true;
 }
+/** Not one of them any more. Also said by peers.js freshKeys and by a backup (names there, for the numbers are new). */
+function endedDone(ids) {
+  const known = list(settings.get(ENDED_KNOWN, '[]')).filter((id) => getDb().prepare('SELECT 1 FROM peers WHERE id = ?').get(id));
+  settings.set(ENDED_KNOWN, JSON.stringify([...new Set([...known, ...ids])]));
+}
+const isEndedDone = (peerId) => list(settings.get(ENDED_KNOWN, '[]')).includes(peerId);
 /** At the start and after a backup was put in: each of them is told once. Never throws. */
 function reportEnded() {
   try {
@@ -272,4 +277,4 @@ function deviceAt(ip) {
   return row ? row.id : null;
 }
 
-module.exports = { resting, mayWhileResting, refuse, isApp, endWith, offIfAlone, shut, gone, revoke, lock, back, devicesOf, whenDeleted, offWithPerson, personOff, personOn, ofDisabledAccounts, offOfDisabled, waitingForPerson, withoutDevice, keep, report, accessEnded, offOfEnded, keepEnded, reportEnded, deviceAt, KNOWN };
+module.exports = { resting, mayWhileResting, refuse, isApp, endWith, offIfAlone, shut, gone, revoke, lock, back, devicesOf, whenDeleted, offWithPerson, personOff, personOn, ofDisabledAccounts, offOfDisabled, waitingForPerson, withoutDevice, keep, report, accessEnded, offOfEnded, keepEnded, endedDone, isEndedDone, reportEnded, deviceAt, KNOWN };
