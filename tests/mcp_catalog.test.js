@@ -347,7 +347,8 @@ describe('looking something up', () => {
     const ask = async () => {
       const out = {};
       for (const e of catalog.all().values()) {
-        if (e.effect !== 'read') continue;
+        // the processor, memory and disk of this very machine: they move by themselves, whoever does what
+        if (e.effect !== 'read' || e.id === 'system.load') continue;
         const params = Object.fromEntries(e.path.map((p, i) => [p, /edge\/plugins/.test(e.route) ? 'edge-demo' : (/plugins\/:|plugin-catalog\/:/.test(e.route) ? 'hello' : (i ? 1 : (Object.entries(own).find(([x]) => e.route.startsWith(x)) || [0, 1])[1]))]));
         try { const r = await read.run(e, params, who); flat({ '': r.result, hidden: r.hidden }, e.id, out); } catch (x) { out[e.id] = x.code; }
       }
