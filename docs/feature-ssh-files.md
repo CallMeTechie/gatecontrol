@@ -539,6 +539,66 @@ getippt wird. Bis zu 100 ausgewählte Einträge gehen zugleich, mit Leerzeichen 
 - Ist das Terminal nicht verbunden, sagt es die Seite. Am Handy schließt sich die Dateiliste danach, weil sie das Terminal verdeckt.
 - Dateien auf einer eigenen Seite und reine Ansichts-Sitzungen haben den Menüpunkt nicht.
 
+## Mit den Rechten des Kontos ändern („Weg 2“) — geplant, noch nicht gebaut
+
+„Als Administrator“ in einem Ordner, der einem anderen Konto gehört, soll nicht root ändern, sondern ein Kanal mit genau den Rechten dieses
+Kontos. Führt ein untergeschobener Link woandershin, lehnt das Gerät selbst ab. Dann hängt nichts mehr davon ab, ob ein Tausch bemerkt wird.
+
+**Wann er gilt.** `wayFor(dir)` entscheidet das vor jeder Änderung neu, nur nach dem, was der root-Kanal am echten Pfad sieht:
+
+| Ordner | Weg | Anzeige |
+|---|---|---|
+| gehört root, und bis zur Wurzel kann ihn niemand sonst ändern (`isPrivate`) | root wie bisher | – |
+| gehört einem Konto. Im Ordner und darüber dürfen nur root und dieses Konto schreiben (Sticky zählt wie bei `isPrivate`) | **Kanal des Kontos** | „mit den Rechten von …“ |
+| gehört root, aber andere dürfen hineinschreiben (`/tmp`, Gruppenordner) | root über `move()` | „Hier dürfen mehrere schreiben“ |
+| mehrere Konten können den Ordner oder einen darüber tauschen | root über `move()` | „Hier dürfen mehrere schreiben“ |
+| gehört einem Konto, aber der Eintrag selbst ist ein Ordner, der nicht ihm gehört (oft mit sudo angelegt) | root über `move()` | „Gehört root“ bzw. das andere Konto |
+| Kanal nicht möglich (siehe unten) | root über `move()` | „Hier dürfen mehrere schreiben“ |
+
+Alle Zeilen mit `move()` behalten alle Regeln und Grenzen aus „Fallen anderer Konten“. Die Seite erfährt den Weg mit der Liste (`way`), entscheiden
+tut immer der Server. Verschieben und Kopieren bestimmen den Weg für Quelle und Ziel getrennt.
+
+**Der Kanal** (`open.js`, `openReserve`):
+
+1. Beim Wechsel zum Administrator kommt zuerst der root-Kanal. Erst wenn das Passwort stimmt, öffnen mit demselben Passwort **zwei** weitere Kanäle.
+   Ein falsches Passwort zählt so auf dem Gerät nur einmal. Danach wird es verworfen wie bisher. Gelingt der Vorrat nicht, bleibt es beim root-Kanal,
+   und niemand wird noch einmal gefragt.
+2. Ein Vorratskanal läuft als root, liest genau eine Zeile `uid gid` und wird dann mit `exec setpriv` zu `sftp-server` mit den Rechten dieses Kontos.
+   Angenommen werden nur zwei Zahlen über 0. Alles andere beendet ihn. Im Befehl steht nie ein Name, ein Pfad oder etwas von der Seite.
+3. Die Zahlen kommen vom Besitzer des Ordners, wie ihn der root-Kanal sieht, die Gruppe aus `/etc/passwd`, nie vom Browser. Es sind alle Gruppen des
+   Kontos dabei, Sonderrechte keine. Danach wird geprüft, dass `/proc/self/status` genau diese uid nennt. Sonst wird er geschlossen.
+4. Ein Kanal gehört für immer zu einem Konto. Zurück zu root oder zu einem anderen geht es nicht.
+5. Fragt sudo nicht nach einem Passwort, entsteht ein Kanal erst bei Bedarf. Auch dann sind es höchstens zwei zugleich.
+
+**Nicht möglich** ist er ohne `setpriv` auf dem Gerät, für ein Konto ohne Eintrag in `/etc/passwd` (`sftp-server` startet dann nicht), wenn beide
+Vorratskanäle vergeben sind oder der Server keine weiteren erlaubt (`MaxSessions`, üblich 10). Dann gilt der Weg über `move()`, ohne Fehlermeldung.
+
+**Was der Kanal tut:** Löschen, Umbenennen, neue Ordner, Hochladen, Speichern, Kopieren, Verschieben und Rechte. Er hat einen eigenen Papierkorb im
+Heimordner des Kontos, nach den Regeln für ein normales Konto. Die Seite zeigt ihn an diesem Ort als „Papierkorb von …“. Lesen aus Ordnern des Kontos
+geht ebenfalls über ihn, damit auch Herunterladen nichts hinter einem Link öffnet, was dem Konto verschlossen ist. Soll etwas Neues root oder einem
+dritten Konto gehören, oder gehört die Datei, die ersetzt wird, nicht dem Konto, ist das der Weg über `move()`.
+
+**Was nie passiert:**
+
+- **Seinen Antworten wird nicht geglaubt.** Das Konto kann seinen eigenen Prozess beeinflussen. Was er meldet (Pfade, Besitzer, Größe, „ist da“), wird
+  angezeigt und protokolliert, aber nie zur Grundlage für etwas, das der root-Kanal tut. Vor jeder Änderung durch root sieht root selbst nach.
+- Nach einer Ablehnung (`denied`) versucht root es **nicht** selbst. Genau diese Ablehnung ist der Schutz. Der Weg steht vorher fest: Einen Ordner von
+  root darf das Konto nicht verschieben, das weiß `wayFor` schon aus der Liste und nicht erst aus dem Fehlschlag.
+- Bricht der Kanal mitten in einer Änderung ab, wird sie nicht über root zu Ende gebracht. Das Protokoll sagt `unclear`.
+- Daten von einem Kanal zum anderen laufen durch GateControl, nie über einen Pfad, den beide öffnen.
+- Der KI-Assistent bekommt davon nichts.
+
+**Ende.** Alle Kanäle enden zusammen mit „Als Administrator“: beim Beenden, mit dem Zugang, beim Abmelden, wenn die Verbindung abreißt und nach der
+Zeit ohne Benutzung. Ein Vorratskanal, den niemand gebraucht hat, endet spätestens nach 10 Minuten. Danach gilt bis zum nächsten Wechsel `move()`.
+
+**Protokoll.** Jede Zeile nennt neben der Person auch `as`: `root` oder das Konto. `sudo_on` und `sudo_off` bleiben je einmal.
+
+**Eigene Punkte in diesem Teil:** Herunterladen und Rechte dürfen nicht hängen, wenn der Besitzer eine Pipe hinlegt oder das Öffnen aufhält
+(Leihsperre). Über den Kanal des Kontos trifft das nur diesen, root bleibt benutzbar. Er wird dann geschlossen und zählt als verbraucht.
+
+**Reihenfolge:** (1) Kanal, `wayFor` und Anzeige. (2) Löschen, Papierkorb, Umbenennen, neue Ordner, Rechte. (3) Hochladen, Speichern. (4) Kopieren und
+Verschieben, Herunterladen. Jeder Schritt mit den Fallentests für alle Zeilen der Tabelle.
+
 ## Gateways (`gatewaySsh/access.js`, `hostFiles.js`)
 
 Nur der Weg des Kerns, nie ein Ticket des Plugins. Es gelten dieselben Regeln wie für das Terminal zum Gateway:
