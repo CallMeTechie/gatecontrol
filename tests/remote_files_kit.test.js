@@ -181,6 +181,11 @@ describe('file area: page', () => {
 
   it('changed: the lines between what stayed at the start and at the end', () => {
     for (const [a, c, want] of [['a\nb\nc', 'a\nx\nc', [1, 1, 1]], ['a', 'a', [1, 0, 0]], ['a\nb', 'a\nx\ny\nb', [1, 0, 2]], ['a\na\na', 'a\na', [2, 1, 0]], ['', 'a\nb', [0, 1, 2]]]) assert.deepEqual(Object.values(K.changed(a, c)), want, JSON.stringify([a, c]));
+    // for the eye: Enter above an empty line marks the line the person is in, not its twin below; what replaces something stays
+    for (const [a, c, line, want] of [
+      ['a\n\nb', 'a\n\n\nb', 1, [1, 1]], ['a\n\nb', 'a\n\n\nb', 2, [2, 1]], ['a\n\nb', 'a\n\n\nb', 0, [1, 1]], ['x\nx\nx', 'x\nx\nx\nx', 1, [1, 1]], ['a\nb', 'a\nb\na\nb', 2, [2, 2]], ['a\nb\nc', 'a\nb\na\nb\nc', 0, [0, 2]],
+      ['a\nb\nc', 'a\nx\nc', 0, [1, 1]], ['a\na\nb', 'a\na\na', 0, [2, 1]], ['a\na\na', 'a\na', 0, [2, 0]], ['a', 'a', 0, [1, 0]],
+    ]) assert.deepEqual(Object.values(K.marked(a, c, line)), want, JSON.stringify([a, c, line]));
   });
 
   it('a path for the shell: one word, the very bytes, and nothing that ends the line', () => {
