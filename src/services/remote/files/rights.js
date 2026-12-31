@@ -11,7 +11,7 @@ const paths = require('./paths');
 const mounts = require('./mounts');
 const owners = require('./owners');
 const { openSame } = require('./same');
-const { here, watched } = require('./move');
+const { here, watched, isOpen } = require('./move');
 const { SftpError } = require('./sftp');
 
 const SETUID = 0o4000;
@@ -53,7 +53,7 @@ function locksOut(p, mode, home) {
  * `special` (setuid or setgid that was not there: whoever runs it gets the rights of its owner or group), `login`
  * (locksOut; homes: of root and of the account that signs in) — else an error of that name, before anything is changed. → { path, mode, was }
  */
-async function change(sftp, path, { mode, seen, uid, root, homes, also = [], agreed = {} }) {
+async function change(sftp, path, { mode, seen, uid, root, homes, also = [], agreed = {}, closed = async () => false }) {
   if (!isMode(mode) || !isMode(seen)) throw new SftpError('invalid');
   const { path: p, attrs: a } = await look(sftp, path);
   const was = a.mode & 0o7777;
@@ -65,14 +65,14 @@ async function change(sftp, path, { mode, seen, uid, root, homes, also = [], agr
   if (mode & ~was & (SETUID | SETGID) && !agreed.special) throw new SftpError('special');
   if (homes.some((h) => locksOut(p, mode, h)) && !agreed.login) throw new SftpError('login');
   if (mode === was) return { path: p, mode, was };
-  const now = await set(sftp, p, a, mode, root);
+  const now = await set(sftp, p, a, mode, root, closed);
   // a drive that knows no rights (FAT) takes it without a word; Linux takes setgid away from who is not in the group
   if ((now.mode & 0o7777) !== mode) throw new SftpError((now.mode & 0o7777) === was ? 'no_rights' : 'partly');
   return { path: p, mode, was };
 }
 
 /** The mode of the entry `a` that lies at `p` → what it is then. */
-async function set(sftp, p, a, mode, root) {
+async function set(sftp, p, a, mode, root, closed) {
   let h;
   try { ({ h } = await openSame(sftp, p, a, a.type)); } catch (e) {
     if (root || e.code !== 'denied') throw e;
@@ -86,7 +86,12 @@ async function set(sftp, p, a, mode, root) {
     if (places.length !== 1 || !places[0].equals(dir) || !after || (after.mode & 0o7777) === (a.mode & 0o7777)) throw Object.assign(new SftpError('moved'), { stays: true });
     return after;
   }
-  try { await sftp.fsetstat(h, { mode }); return await sftp.fstat(h); } finally { await sftp.closeHandle(h).catch(() => {}); }
+  try {
+    // where others may exchange it: is what is open the very file that lies there? One can look like the other in everything
+    if (!await closed(paths.split(p).dir) && !await isOpen(sftp, h, p)) throw new SftpError('changed');
+    await sftp.fsetstat(h, { mode });
+    return await sftp.fstat(h);
+  } finally { await sftp.closeHandle(h).catch(() => {}); }
 }
 
 module.exports = { read, change, locksOut };

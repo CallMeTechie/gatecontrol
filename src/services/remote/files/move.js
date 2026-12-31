@@ -144,4 +144,4 @@ async function free(sftp, p) {
   throw new SftpError('exists');
 }
 
-module.exports = { move, make, free, here, watched };
+module.exports = { move, make, free, here, watched, isOpen };

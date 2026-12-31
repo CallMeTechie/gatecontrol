@@ -486,7 +486,8 @@ Ein Dialog zeigt, was Besitzer, Gruppe und alle anderen dürfen, dazu die Zahl f
 nie, was darin liegt.
 
 - **Links werden nie verfolgt, ein Tausch wirkt nicht:** Datei oder Ordner wird geöffnet, mit dem Gezeigten verglichen (`openSame`: echter Pfad,
-  Besitzer, Gruppe, Rechte), und die Rechte werden an der offenen Datei gesetzt. Was danach an den Pfad gelegt wird, ist nicht betroffen.
+  Besitzer, Gruppe, Rechte), und die Rechte werden an der offenen Datei gesetzt. Dürfen andere den Ordner ändern, wird vorher bewiesen, dass die
+  offene Datei die am Pfad ist (`isOpen`). Was danach an den Pfad gelegt wird, ist nicht betroffen.
   Nur wer seine eigene Datei nicht einmal lesen darf, geht über den Pfad, mit `lsetstat@openssh.com` (OpenSSH ab 8.0, sonst `unsupported`).
   Das folgt einem Link nie. Ordner und Datei werden davor und danach verglichen, eine Abweichung nennt das Protokoll (`astray`). Als root gibt es diesen zweiten Weg nicht.
 - **Nur, was die Person gesehen hat:** Sind die Rechte inzwischen andere, gibt es `changed`, und der Dialog öffnet sich neu.

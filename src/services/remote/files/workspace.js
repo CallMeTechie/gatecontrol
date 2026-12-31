@@ -493,7 +493,7 @@ class Workspace {
     const p = paths.join(pathOfId(dir), name);
     const text = (m) => (Number.isInteger(m) && m >= 0 && m <= 0o7777 ? m.toString(8).padStart(3, '0') : null);
     const r = await this._change(s, 'chmod', { path: show(p), mode: text(mode), was: text(seen) }, async () => rights.change(s, p, {
-      mode, seen, ...await this._me(s), homes: [this.home, ...(this.area ? [this.area.home] : [])], also: this.system, agreed: { system: confirm === name.toString('utf8'), special, login },
+      mode, seen, ...await this._me(s), homes: [this.home, ...(this.area ? [this.area.home] : [])], also: this.system, closed: (d) => this.trash.isPrivate(d), agreed: { system: confirm === name.toString('utf8'), special, login },
     }));
     return { mode: r.mode };
   }
