@@ -140,6 +140,39 @@ module.exports = (ctx) => {
             await m.unroute('**/do', h);
           }
           step(`files as administrator on a phone (${theme}): it says who changes something here`, JSON.stringify(ways) === JSON.stringify({ none: [[], 0], move: [['Hier dürfen auch andere etwas ändern.'], 0], account: [['Änderungen hier geschehen mit den Rechten von „kim“.'], 0], lost: [['Die Verbindung mit den Rechten von „kim“ ist abgebrochen. Beende „Als Administrator“ und starte es neu.'], 0] }), JSON.stringify(ways));
+          // in the folder of an account it does the deleting: into its own bin, and that is said; no bin there: the page may ask
+          {
+            const sent = [];
+            let has = { bin: true, forever: true, whose: 'kim' };
+            const h = async (r) => {
+              const b = r.request().postDataJSON();
+              const day = Date.now() - 3600e3;
+              if (b.op === 'has_bin') await r.fulfill({ json: { ok: true, ...has } });
+              else if (b.op === 'remove') { sent.push(b.forever); await r.fulfill({ json: { ok: true, done: [], failed: b.ids.map((id) => ({ id, code: 'account_lost' })) } }); } else if (b.op === 'bin') await r.fulfill({ json: { ok: true, more: false, items: [{ id: '1000_YQ.0', name: 'alt.html', from: '/home/kim/web', at: day, own: true, type: 'file', size: 3, whose: 'kim' }, { id: 'Yg.0', name: 'von-root', from: '/home/kim/web', at: day, own: true, type: 'dir', size: null, whose: 'root' }] } });
+              else await r.fallback();
+            };
+            await m.route('**/do', h);
+            const click = async () => { await row(m, 'kontakt.html').getByRole('button', { name: /Mehr/ }).click(); await m.getByRole('menuitem', { name: 'Löschen' }).click(); };
+            await click();
+            await dlg(m).getByText('Das kommt in den Papierkorb von „kim“').waitFor();
+            await ctx.shot(m, '54-admin-phone-delete-of-' + theme, false);
+            await dlg(m).getByRole('button', { name: 'Löschen' }).click();
+            await dlg(m).getByText('Zur Sicherheit wird in seinen Ordnern nichts mehr geändert').waitFor();
+            await dlg(m).getByRole('button', { name: 'Schließen' }).click();
+            has = { bin: false, forever: true, whose: 'kim' };
+            await click();
+            await dlg(m).getByText('endgültig weg').waitFor();
+            await dlg(m).getByRole('button', { name: 'Abbrechen' }).click();
+            await m.getByRole('button', { name: 'Mehr', exact: true }).first().click();
+            await m.getByRole('menuitem', { name: 'Papierkorb' }).click();
+            await m.locator('.rf-row.is-bin').first().waitFor();
+            const says = await m.locator('.rf-row.is-bin small').allTextContents();
+            await ctx.shot(m, '54-admin-phone-bin-of-' + theme, false);
+            step(`files as administrator on a phone (${theme}): whose bin it is, before and after; a lost channel is said`, JSON.stringify(sent) === '[false]' && says.length === 2 && /^Papierkorb von kim · /.test(says[0]) && /^Papierkorb von root · /.test(says[1]) && await wide(m) <= 0, JSON.stringify([sent, says]));
+            await m.unroute('**/do', h);
+            await m.getByRole('button', { name: 'Zu den Dateien' }).click();
+            await row(m, 'kontakt.html').waitFor();
+          }
           // what the device would say to a system folder and without a bin: answered here
           const asked = [];
           let say = (b) => (b.confirm ? null : 'system');

@@ -395,6 +395,28 @@ else for (const way0 of [{ name: 'root signs in itself', bin: null }, ...ways]) 
         }
       });
 
+      it('what lies in the bin of an account for more than 30 days goes when its channel is used first; what is not from GateControl stays', async () => {
+        const c = list.find((x) => x.name === '6 in a closed home');
+        const home = world.home('gcwtom');
+        for (const n of ['alt', 'fremd', 'jung']) { put(c, n); await ok(a.remove(id(c.dir), [id(n)])); }
+        const info = path.join(home, '.local/share/Trash/info');
+        const day = new Date(Date.now() - 31 * 86400e3);
+        for (const f of fs.readdirSync(info)) {
+          const q = path.join(info, f);
+          if (f.startsWith('jung')) continue;
+          fs.writeFileSync(q, fs.readFileSync(q, 'utf8').replace(/^DeletionDate=.*$/m, `DeletionDate=${day.toISOString().slice(0, 19)}`).replace(/^X-GateControl=.*\n/m, f.startsWith('alt') ? `X-GateControl=${day.toISOString()}\n` : ''));
+          fs.utimesSync(q, day, day);
+        }
+        await end();
+        await area();
+        await a.mkdir(id(c.dir), 'weckt');
+        for (let i = 0; i < 100 && bin(home).includes('alt'); i++) await new Promise((r) => { setTimeout(r, 20); });
+        assert.deepEqual(bin(home).filter((n) => ['alt', 'fremd', 'jung'].includes(n)), ['fremd', 'jung']);
+        await new Promise((r) => { setTimeout(r, 50); });
+        assert.ok(log.some(([x, d]) => x === 'trash_sweep' && d.by === 'gcwtom' && d.count === 1), JSON.stringify(log));
+        fs.rmSync(path.join(c.dir, 'weckt'), { recursive: true, force: true });
+      });
+
       it('its home open to others: no bin of its own, the page may ask, and never the one of root', async () => {
         const c = list.find((x) => x.name === '6 everybody may write as well');
         const home = world.home('gcwkim');
@@ -408,6 +430,26 @@ else for (const way0 of [{ name: 'root signs in itself', bin: null }, ...ways]) 
           await ok(a.remove(id(c.dir), [id('x')], { forever: true }));
           assert.deepEqual([fs.existsSync(path.join(c.dir, 'x')), rootBin().length], [false, was]);
         } finally { fs.chmodSync(home, 0o755); }
+      });
+
+      it('the account puts a drive of its own over its home (FUSE) that root may not look at: refused, and root does not do it', { skip: fs.existsSync('/dev/fuse') ? false : 'no FUSE in this kernel' }, async () => {
+        const c = list.find((x) => x.name === '6 below a folder of a third account');
+        put(c, 'f');
+        const home = world.home('gcwkim');
+        const o = c.owner;
+        const holds = spawn('python3', ['-I', '-c', `import ctypes,os,sys,time
+l=ctypes.CDLL(None,use_errno=True);f=os.open("/dev/fuse",os.O_RDWR)
+r=l.mount(b"gc",sys.argv[1].encode(),b"fuse",6,("fd=%d,rootmode=40000,user_id=%s,group_id=%s"%(f,sys.argv[2],sys.argv[3])).encode())
+print("ok" if r==0 else "errno %d"%ctypes.get_errno(),flush=True);time.sleep(60)`, home, String(o.uid), String(o.gid)], { stdio: ['ignore', 'pipe', 'inherit'] });
+        try {
+          assert.equal(String(await new Promise((r) => { holds.stdout.once('data', r); })).trim(), 'ok');
+          const had = rootBin().length;
+          log.length = 0;
+          for (const [what, q] of Object.entries({ remove: () => ok(a.remove(id(c.dir), [id('f')])), forever: () => ok(a.remove(id(c.dir), [id('f')], { forever: true })), rename: () => a.rename(id(c.dir), id('f'), 'g'), mkdir: () => a.mkdir(id(c.dir), 'n'), chmod: () => a.chmod(id(c.dir), id('f'), 0o600, 0o644) })) assert.equal(await codeOf(q()), 'account_unclear', what);
+          assert.deepEqual([fs.readdirSync(c.dir).sort().includes('f'), rootBin().length - had, log], [true, 0, []]);
+          assert.equal((await a.list(id(c.dir))).entries.length > 0, true, 'looking goes on');
+        } finally { spawnSync('umount', ['-l', home]); holds.kill('SIGKILL'); }
+        await ok(a.remove(id(c.dir), [id('f')]));
       });
 
       it('its channel is ended by the account: refused until administrator ends, looking goes on, others go on; then it works again', async () => {

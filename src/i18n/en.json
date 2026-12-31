@@ -2556,6 +2556,7 @@
   "remote.files.err_sudo_missing": "There is no sudo on this device.",
   "remote.files.err_sudo_failed": "sudo on this device answered in an unexpected way. This happens, for example, with old versions of sudo-rs. Update sudo on the device. Until then, “As administrator” only works in the terminal.",
   "remote.files.err_account_lost": "The connection with the rights of this account broke off. To be safe, nothing more is changed in its folders. End “As administrator” and start it again.",
+  "remote.files.err_account_unclear": "It could not be checked safely which account this folder belongs to. So nothing was changed. Try again.",
   "remote.files.err_root_over": "The connection was interrupted or administrator mode was ended. Enter the password again to continue.",
   "remote.files.copy_to": "Copy to …",
   "remote.files.move_to": "Move to …",

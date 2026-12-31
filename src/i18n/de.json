@@ -2556,6 +2556,7 @@
   "remote.files.err_sudo_missing": "Auf diesem Gerät gibt es kein sudo.",
   "remote.files.err_sudo_failed": "sudo hat auf diesem Gerät anders geantwortet als erwartet. Das kommt zum Beispiel bei alten Versionen von sudo-rs vor. Aktualisiere sudo auf dem Gerät. Bis dahin geht „Als Administrator“ nur im Terminal.",
   "remote.files.err_account_lost": "Die Verbindung mit den Rechten dieses Kontos ist abgebrochen. Zur Sicherheit wird in seinen Ordnern nichts mehr geändert. Beende „Als Administrator“ und starte es neu.",
+  "remote.files.err_account_unclear": "Es ließ sich nicht sicher prüfen, welchem Konto dieser Ordner gehört. Deshalb wurde nichts geändert. Versuche es noch einmal.",
   "remote.files.err_root_over": "Die Verbindung war unterbrochen oder der Administrator wurde beendet. Gib das Passwort noch einmal ein, um weiterzumachen.",
   "remote.files.copy_to": "Kopieren nach …",
   "remote.files.move_to": "Verschieben nach …",

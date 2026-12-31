@@ -554,7 +554,8 @@ class Workspace {
   /** As root: who changes something in the folder, for the page to say → { way, as? } (way.js); an account always does it itself. */
   async _wayIn(s, path) {
     if (!this.trash.root) return {};
-    const { way, who } = await this._wayFor(s, path);
+    // it cannot be told: looking goes on, only changing something will be refused
+    const { way, who } = await this._wayFor(s, path).catch((e) => { if (e.code !== 'account_unclear') throw e; return { way: 'move' }; });
     // uploading and copying are still root's: only when all is the account's the page may say so
     if (way === 'account' && !ALL_BY_ACCOUNT) return { way: 'move' };
     return { way, ...(way === 'account' || way === 'lost' ? { as: show(Buffer.from(who.name)) } : {}) };
@@ -585,8 +586,13 @@ class Workspace {
 
   async _as(who) {
     const s = await this.accounts.get(who);
-    if (!this.trashes.has(who.uid)) this.trashes.set(who.uid, new Trash(s, { home: who.home, uid: who.uid, system: this.system, still: () => this._still() }));
-    return { s, trash: this.trashes.get(who.uid), by: show(Buffer.from(who.name)), who };
+    const by = show(Buffer.from(who.name));
+    if (!this.trashes.has(who.uid)) {
+      const trash = new Trash(s, { home: who.home, uid: who.uid, system: this.system, still: () => this._still() });
+      this.trashes.set(who.uid, trash);
+      this._sweepBin(trash, trash.homeBin, { by }); // what lies in its bin longer than 30 days goes as well
+    }
+    return { s, trash: this.trashes.get(who.uid), by, who };
   }
   /** Something the account of `d` did: it is said whose word that is, and when its channel is gone, that nobody goes on for it. */
   async _by(d, action, details, fn) {
@@ -783,7 +789,7 @@ class Workspace {
   async _bins(s, dir) {
     const at = (await s.realpath(pathOfId(dir))).raw;
     const own = { s, trash: this.trash, bin: await this.trash.binOf(at), mark: '' };
-    const d = await this._doer(s, at).catch((e) => { if (e.code !== 'account_lost') throw e; return own; }); // looking goes on
+    const d = await this._doer(s, at).catch((e) => { if (!['account_lost', 'account_unclear'].includes(e.code)) throw e; return own; }); // looking goes on
     return d.by ? [{ ...d, bin: await d.trash.binOf(at), mark: `${d.who.uid}_` }, own] : [own];
   }
   async bin(dir) {
@@ -818,14 +824,18 @@ class Workspace {
   }
   _inBin(bin, i) { return show(paths.join(paths.join(bin, 'files'), paths.nameOfId(i.split('.')[0]))); }
 
+  async _sweepBin(trash, bin, more = {}) {
+    let count = 0;
+    try { await trash.sweep(bin, { onEntry: () => { count++; } }); } catch { /* next time */ } finally { if (count) this.audit('trash_sweep', { path: show(bin), count, ...more }); }
+  }
+
   /** Entries older than 30 days go, once per opened area; what goes wrong here disturbs nobody. */
   async sweep(dir) {
     if (!this.write || this.swept) return;
     this.swept = true;
     try {
       const bin = await this._bin(await this._sftp(), dir);
-      let count = 0;
-      try { await this.trash.sweep(bin, { onEntry: () => { count++; } }); } finally { if (count) this.audit('trash_sweep', { path: show(bin), count }); }
+      await this._sweepBin(this.trash, bin);
     } catch { /* next time */ }
   }
 

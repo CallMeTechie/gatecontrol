@@ -59,6 +59,26 @@ describe('the channel of an account', () => {
       ['a shell that is none', [{ ...kim, shell: '/home/kim/shell' }]], ['no shell', [{ ...kim, shell: '' }]], ['its home belongs to root', [{ ...kim, home: '/var/www' }]], ['its home is not there', [{ ...kim, home: '/home/weg' }]],
       ['its home is /', [{ ...kim, home: '/' }]], ['its home where everybody may write', [{ ...kim, home: '/offen/kim' }]], ['its group is that of root', [{ ...kim, gid: 0 }]], ['its group is docker', [kim], { groups: [{ name: 'docker', gid: 1000, members: [] }] }],
     ]) assert.equal(await of(users, o), 'service', what);
+    // it cannot be told: nobody does it, and never root instead. The account can bring that about itself
+    const { lstat, realpath } = root;
+    for (const code of ['denied', 'failure', 'invalid', 'timeout']) {
+      const bad = async (p) => { if (String(p) === '/home/kim') throw new SftpError(code); return lstat(p); };
+      root.lstat = bad;
+      await assert.rejects(of([kim]), (e) => e.code === 'account_unclear', code);
+      root.lstat = lstat; root.realpath = async () => { throw new SftpError(code); };
+      await assert.rejects(of([kim]), (e) => e.code === 'account_unclear', code);
+      root.realpath = realpath;
+    }
+    await assert.rejects(wayFor(Buffer.from('/home/kim/d'), { root, isPrivate: async () => false, known: async () => { throw new SftpError('account_unclear'); }, can: () => true }), (e) => e.code === 'account_unclear');
+    // a drive of the account itself lies over its home and says that it is somebody else's
+    dirs['/home/kim'] = [1234, 0o755];
+    const text = Buffer.from('1 0 8:1 / / rw - ext4 /dev/sda1 rw\n2 1 0:50 / /home/kim rw,nosuid - fuse.eigen eigen rw,user_id=1000\n');
+    Object.assign(root, { openFile: async () => 'h', closeHandle: async () => {}, contents: async function* () { yield text; } });
+    await assert.rejects(of([kim]), (e) => e.code === 'account_unclear');
+    root.contents = async function* () { yield text.subarray(0, text.indexOf('\n') + 1); };
+    assert.equal(await of([kim]), 'service');
+    root.closed = new SftpError('closed'); root.lstat = async () => { throw root.closed; };
+    await assert.rejects(of([kim]), (e) => e.code === 'closed', 'the connection is gone: that is what is said');
   });
 
   it('the script stands in single quotes, and any shell can read it', () => {
