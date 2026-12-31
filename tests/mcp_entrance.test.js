@@ -225,10 +225,11 @@ describe('the tools', () => {
     const other = await w.access(kim, w.peer('kiste-zwei', '10.8.0.62'), 'demo');
     const third = await w.access(kim, w.peer('kiste-drei', '10.8.0.63'), 'demo');
     const read = require('../src/services/mcp/read');
-    const entry = require('../src/services/mcp/catalog').get('peers.list');
     const at = []; // what works right now: end() answers, through() is the endpoint being done with it
     t.mock.method(require('../src/services/mcp/dispatch'), 'call', (route, given, who, finished = () => {}) => new Promise((end, fail) => { at.push({ who: who.accessId, end: () => end({ status: 200, body: { ok: true, peers: [] } }), giveUp: () => fail(Object.assign(new Error('timeout'), { code: 'timeout' })), through: finished }); }));
-    const go = (id) => read.run(entry, {}, { accessId: id, userId: kim.id }).then(() => 'ok', (e) => e.code);
+    const looked = () => w.db.prepare("SELECT COALESCE(SUM(n), 0) AS n FROM mcp_reads WHERE function = 'peers.list'").get().n;
+    const start = looked();
+    const go = (id) => read.read(id, 'peers.list', {}).then(() => 'ok', (e) => e.code);
     const until = async (n) => { for (let i = 0; i < 100 && at.length < n; i++) await new Promise((r) => { setTimeout(r, 10); }); return at.length; };
     const all = [go(access.id), go(access.id), go(access.id)];
     await until(3);
@@ -237,6 +238,7 @@ describe('the tools', () => {
     assert.equal(await until(4), 4);
     assert.equal(await go(third.id), 'busy', 'four of all');
     assert.equal(await all[2], 'busy');
+    assert.equal(looked() - start, 4, 'who was told „busy“ has not looked anything up');
     // nobody waits any more, but it still works
     at[0].giveUp();
     assert.equal(await all[0], 'timeout');

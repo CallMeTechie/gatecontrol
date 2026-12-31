@@ -545,13 +545,13 @@ describe('the notice', () => {
     assert.equal(w.mcp.overview(ella.id).stopped, null);
   });
 
-  it('goes only to the person, names nothing, has one button and that one rejects', async () => {
+  it('goes only to the person, names nothing; it can be looked at and rejected, never approved', async () => {
     const r = await w.propose(access, [['set', 'a', 2]], { reason: 'werkstatt.example.com' });
     const n = w.db.prepare("SELECT * FROM notifications WHERE event_type = 'mcp_request_waiting' ORDER BY id DESC LIMIT 1").get();
     assert.deepEqual(JSON.parse(n.target), { users: [kim.id] });
     assert.equal(n.collapse_key, `mcp-request:${r.id}`);
     for (const word of ['werkstatt', 'example', 'demo', 'kim']) assert.ok(!`${n.title} ${n.body}`.includes(word), word);
-    assert.deepEqual(JSON.parse(n.data).actions.map((a) => [a.id, a.type]), [['mcp_request_reject', 'callback']]);
+    assert.deepEqual(JSON.parse(n.data).actions.map((a) => [a.id, a.type, a.target]), [['mcp_request_view', 'open_portal', `/portal/claude/${r.id}`], ['mcp_request_reject', 'callback', undefined]]);
     const other = [{ user_id: alex.id, notification_id: n.id }];
     assert.equal(w.mcp.onAck(other, 'mcp_request_reject', kim.id), 0);
     assert.equal(w.mcp.onAck([{ user_id: kim.id, notification_id: n.id }], 'approve', kim.id), 0);

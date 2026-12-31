@@ -55,7 +55,9 @@ describe('a change', () => {
     assert.equal(r.state, 'waiting');
     assert.equal(nameOf(printer), 'drucker-alt');
     const v = await seen(r.request);
-    assert.deepEqual(v.steps[0].texts, { title: { key: 'mcp.fn.peers.rename', params: {} }, lines: [{ key: 'mcp.line.device', params: { value: 'drucker-alt' } }, { key: 'mcp.line.new_name', params: { value: 'drucker-werkstatt' } }], warnings: [] });
+    assert.deepEqual([v.steps[0].texts.did.key, v.steps[0].texts.sum.params], ['mcp.did.renamed', { from: 'drucker-alt', to: 'drucker-werkstatt' }]);
+    const { did, sum, ...shownTexts } = v.steps[0].texts;
+    assert.deepEqual(shownTexts, { title: { key: 'mcp.ask.renamed', params: {} }, lines: [{ key: 'mcp.line.device', params: { value: 'drucker-alt' } }, { key: 'mcp.line.new_name', params: { value: 'drucker-werkstatt' } }], warnings: [] });
     assert.equal(v.reason, 'Heißt sonst wie der alte.');
     assert.equal((await approve(r.request)).status, 202);
     const done = await gc('gc_wait', { request: r.request });
@@ -103,17 +105,27 @@ describe('a web address', () => {
     let r = await change([['routes.switch', { id: open, on: true }]]);
     let v = await seen(r.request);
     assert.deepEqual([v.steps[0].effect, v.steps[0].texts.warnings], ['outward', [{ key: 'mcp.warn.open_to_all', params: {} }]]);
-    assert.deepEqual(v.steps[0].texts.lines.map((l) => [l.key, l.params.value || l.params.word, l.kind]), [['mcp.line.address', 'vorschau.example.com', undefined], ['mcp.line.leads_to', `${HOME}:3000`, undefined], ['mcp.line.state', 'mcp.word.on', undefined], ['mcp.line.who', 'mcp.word.who_internet', undefined], ['mcp.line.login', 'mcp.word.login_none', 'warn']]);
+    assert.deepEqual(v.steps[0].texts.lines.map((l) => [l.key, l.params.value || l.params.word, l.kind]), [['mcp.line.address', 'vorschau.example.com', undefined], ['mcp.line.leads_to', `${HOME}:3000`, undefined], ['mcp.line.who', 'mcp.word.who_internet', undefined], ['mcp.line.login', 'mcp.word.login_none', 'warn']]);
     assert.equal((await change([['routes.switch', { id: open, on: true }], ['routes.switch', { id: inner, on: true }]])).error, 'apart');
     r = await change([['routes.switch', { id: inner, on: true }]]);
     v = await seen(r.request);
-    assert.deepEqual([v.steps[0].effect, v.steps[0].texts.warnings, v.steps[0].texts.lines[3].params.word], ['change', [], 'mcp.word.who_vpn']);
+    assert.deepEqual([v.steps[0].effect, v.steps[0].texts.warnings, v.steps[0].texts.lines[2].params.word], ['change', [], 'mcp.word.who_vpn']);
   });
 
   it('a name with foreign letters also shows how it is really written; one of another program is refused', async () => {
     const a = route('bücher.example.com');
     assert.equal((await seen((await change([['routes.switch', { id: a, on: false }]])).request)).steps[0].texts.lines[0].params.value, 'bücher.example.com (xn--bcher-kva.example.com)');
     assert.equal((await change([['routes.switch', { id: route('box.example.com', { managed_by: 'con10er' }), on: false }]])).error, 'managed');
+  });
+
+  it('says when the licence is the reason, and the place is as before', async () => {
+    const lic = require('../src/services/license');
+    const id = route('grenze.example.com', { enabled: 0 });
+    const r = await change([['routes.switch', { id, on: true }]]);
+    lic._overrideForTest({ api_tokens: true, http_routes: 0 });
+    try { await approve(r.request); } finally { lic._overrideForTest({ api_tokens: true, http_routes: -1 }); }
+    const w1 = await gc('gc_wait', { request: r.request });
+    assert.deepEqual([w1.state, w1.steps[0].code, onOf(id)], ['failed', 'license_limit', 0]);
   });
 
   it('does not run when it leads somewhere else than shown', async () => {
@@ -172,6 +184,42 @@ describe('the way back', () => {
     assert.equal((await kim.post(url)).body.code, 'undone');
   });
 
+  it('the person also while Claude is stopped or switched off, each time with a confirmation, and Claude never', async () => {
+    for (const off of ['stopped', 'off', 'area', 'removed']) {
+      const [id, first] = await switched(`${off}.example.com`);
+      if (off === 'stopped') await kim.post('/api/v1/mcp/stop').expect(200);
+      if (off === 'off') await kim.put(`/api/v1/mcp/accesses/${access.id}`, { enabled: false }).expect(200);
+      if (off === 'area') areas({ outward: 'off' });
+      if (off === 'removed') await kim.del(`/api/v1/mcp/accesses/${access.id}`).expect(200);
+      try {
+        assert.ok((await gc('gc_undo', { request: first })).error, `Claude: ${off}`);
+        const url = `/api/v1/mcp/requests/${first}/undo`;
+        const r = (await kim.post(url).expect(201)).body.request;
+        assert.deepEqual([r.byPerson, r.state, r.stage, r.can.approve], [true, 'open', 'ask', true], off);
+        assert.equal(w.db.prepare("SELECT COUNT(*) AS n FROM notifications WHERE collapse_key = ?").get(`mcp-request:${r.id}`).n, 0, 'she is looking at it');
+        assert.equal((await kim.post(`/api/v1/mcp/requests/${r.id}/approve`, { digest: r.digest })).body.code, 'confirm_required');
+        assert.equal(onOf(id), 0);
+        assert.equal((await kim.post(url)).body.request.id, r.id, 'pressed twice is once');
+        if (off === 'stopped') { await kim.post('/api/v1/mcp/stop').expect(200); assert.equal(w.store.request(r.id).state, 'open', 'stopping Claude does not stop her'); }
+        assert.equal((await approve(r.id)).status, 202);
+        assert.deepEqual([w.store.request(r.id).state, onOf(id)], ['done', 1], off);
+      } finally {
+        require('../src/services/settings').set('mcp.stopped', '');
+        w.db.prepare('UPDATE mcp_accesses SET enabled = 1, revoked_at = NULL WHERE id = ?').run(access.id);
+        areas({});
+      }
+    }
+    // the same place was changed since: nothing, stopped or not
+    const [id, first] = await switched('stopp-dazwischen.example.com');
+    w.db.prepare('UPDATE routes SET target_port = 82 WHERE id = ?').run(id);
+    await kim.post('/api/v1/mcp/stop').expect(200);
+    try { assert.equal((await kim.post(`/api/v1/mcp/requests/${first}/undo`)).body.code, 'changed_since'); } finally { require('../src/services/settings').set('mcp.stopped', ''); }
+    // no longer an administrator: nothing
+    const [, again] = await switched('rolle.example.com');
+    const r = (await kim.post(`/api/v1/mcp/requests/${again}/undo`).expect(201)).body.request;
+    assert.equal((await alex.post(`/api/v1/mcp/requests/${r.id}/confirm`, { digest: r.digest })).body.code, 'not_yours');
+  });
+
   it('only of what is one\'s own, and what did something', async () => {
     const other = await w.access(kim, w.peer('zweit', '10.8.0.70'), 'demo');
     const [, first] = await switched('fremd.example.com');
@@ -180,6 +228,25 @@ describe('the way back', () => {
     const a = w.peer('offen-y', '10.8.0.71');
     const open = await change([['peers.rename', { id: a, name: 'offen-z' }]]);
     assert.equal((await gc('gc_undo', { request: open.request })).error, 'not_undoable');
+  });
+});
+
+describe('the log', () => {
+  it('says what was done, who allowed it and what can be taken back; of what did not happen only what it was about', async () => {
+    areas({ devices: 'alone' });
+    const a = w.peer('protokoll', '10.8.0.90');
+    const one = await change([['peers.rename', { id: a, name: 'protokoll-neu' }]]);
+    const id = route('protokoll.example.com');
+    const two = await change([['routes.switch', { id, on: false }]]);
+    await approve(two.request);
+    const three = await change([['routes.switch', { id, on: true }]]);
+    await alex.post(`/api/v1/mcp/requests/${three.request}/reject`).expect(200);
+    const log = async (who) => (await who.get(`/api/v1/mcp/accesses/${access.id}/log`).expect(200)).body.entries.filter((e) => e.kind === 'request');
+    const by = Object.fromEntries((await log(kim)).map((e) => [e.id, e]));
+    assert.deepEqual([by[one.request].via, by[one.request].undo, by[one.request].did[0].did.key, by[one.request].did[0].sum.params], ['rule', true, 'mcp.did.renamed', { from: 'protokoll', to: 'protokoll-neu' }]);
+    assert.deepEqual([by[two.request].via, by[two.request].mine, by[two.request].did[0].did.key], ['portal', true, 'mcp.did.web_off']);
+    assert.deepEqual([by[three.request].state, by[three.request].by, by[three.request].undo, by[three.request].did[0].did.key, by[three.request].did[0].sum.params], ['rejected', 'Name alex', false, 'mcp.ask.web_on', { value: 'protokoll.example.com' }]);
+    assert.ok((await log(alex)).every((e) => !e.undo), 'only the person it belongs to takes something back');
   });
 });
 
@@ -219,7 +286,8 @@ describe('every entry', () => {
       assert.equal(typeof e.state, 'function');
     }
     const src = require('node:fs').readdirSync(`${__dirname}/../src/services/mcp/catalog/changes`).map((f) => require('node:fs').readFileSync(`${__dirname}/../src/services/mcp/catalog/changes/${f}`, 'utf8')).join('\n');
-    for (const m of src.matchAll(/\['([a-z_]+)', (?:now|p|s|\{|address|name)/g)) for (const t of [de, en]) assert.ok(t[`mcp.line.${m[1]}`], m[1]);
-    for (const x of ['on', 'off', 'who_internet', 'who_vpn', 'who_peers', 'login_none', 'login_basic', 'login_route', 'login_mtls']) for (const t of [de, en]) assert.ok(t[`mcp.word.${x}`], x);
+    for (const m of src.matchAll(/\[?\['([a-z_]+)', (?:now\.|p\.|s\.|\{ word|address)/g)) for (const t of [de, en]) assert.ok(t[`mcp.line.${m[1]}`], m[1]);
+    for (const t of [de, en]) for (const x of ['renamed', 'noted', 'web_opened', 'web_on', 'web_off']) assert.ok(t[`mcp.did.${x}`] && t[`mcp.ask.${x}`] && t[`mcp.did.${x}.sum`], x);
+    for (const x of ['who_internet', 'who_vpn', 'who_peers', 'login_none', 'login_basic', 'login_route', 'login_mtls']) for (const t of [de, en]) assert.ok(t[`mcp.word.${x}`], x);
   });
 });

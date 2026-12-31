@@ -11607,6 +11607,35 @@ html.as-sizing iframe{pointer-events:none}
 .clc-dialog .gcd-body{display:flex; flex-direction:column; gap:18px}
 /* the last card stays clear of the bar at the bottom */
 @media (max-width:900px){.clc{padding-bottom:calc(28px + env(safe-area-inset-bottom))}}
+.clc-ask{width:100%; max-width:560px; margin:0 auto}
+.clc-askhead{display:flex; align-items:center; gap:12px}
+.clc-askhead .clc-title{flex:1; min-width:0; font-size:20px}
+.clc-x{display:grid; place-items:center; flex:none; width:44px; height:44px; margin-left:-10px; border-radius:12px; color:var(--muted)}
+.clc-x:hover{background:var(--surface-2)} .clc-x svg{width:22px; height:22px}
+.clc-what{display:flex; align-items:center; gap:14px}
+.clc-what h3{margin:0; font-size:20px; font-weight:700; line-height:1.3; color:var(--text)}
+.clc-ic.small{width:38px; height:38px}
+.clc-facts{display:flex; flex-direction:column; gap:12px; margin:0}
+.clc-facts > div{display:grid; grid-template-columns:minmax(86px,30%) 1fr; gap:12px}
+.clc-facts dt{color:var(--muted)}
+.clc-facts dd{min-width:0; margin:0; color:var(--text); font-weight:600; overflow-wrap:anywhere}
+.clc-facts dd.clc-red{color:var(--red)}
+.clc-note.warn{border-color:var(--amber); background:var(--amber-bg); color:var(--text)}
+.clc-note.warn svg{color:var(--amber)}
+.clc-reason{margin:0; color:var(--text); overflow-wrap:anywhere}
+.clc-askbuttons{display:flex; flex-direction:column; gap:12px}
+.clc-askbuttons:empty{display:none}
+.clc-askbuttons .btn{justify-content:center; min-height:48px; font-size:15px}
+.clc-askbuttons .btn.clc-red{border-color:var(--red)}
+.clc-muted.center{text-align:center}
+.clc-chip.bad{background:var(--red-bg); color:var(--red)}
+.clc-kinds{display:flex; flex-wrap:wrap; gap:8px}
+.clc-kinds button{min-height:40px; padding:0 16px; border:1px solid var(--line-2); border-radius:99px; background:transparent; color:var(--text); font:600 14px var(--font-body); cursor:pointer}
+.clc-kinds button[aria-pressed="true"]{border-color:var(--teal); background:var(--teal-soft); color:var(--teal)}
+.clc-kinds button:focus-visible{outline:3px solid var(--teal); outline-offset:2px}
+.clc-log .clc-text ul{margin:2px 0; padding-left:18px; color:var(--muted); font-size:14px}
+.clc-more{display:inline-block; padding:5px 0; color:var(--teal); font-size:14px; font-weight:600}
+.clc-act{flex:none; min-width:150px; text-align:right}
 @media (max-width:640px){
   .clc-card{padding:18px 16px}
   .clc-row{flex-wrap:wrap}
@@ -11617,5 +11646,7 @@ html.as-sizing iframe{pointer-events:none}
   .clc-log > li{flex-wrap:wrap}
   .clc-log .clc-text{flex:1 1 60%}
   .clc-log .clc-chip{order:3}
+  .clc-log .clc-chip,.clc-log .clc-act{align-self:center}
+  .clc-log .clc-act{order:4; min-width:0; margin-left:auto}
   .clc-code{flex-direction:column; align-items:stretch}
 }

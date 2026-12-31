@@ -3,12 +3,13 @@
 [← AI assistant](12-ai-assistant.md) · [Contents](README.md)
 
 **Claude Code** is an AI tool that works on your computer. You can allow it to
-look things up in GateControl. Then you ask it, for example: “Which web
-addresses are open?” or “Why is the gateway gone?”
+look things up in GateControl and to propose changes. Then you ask it, for
+example: “Why is the gateway gone?” or say: “Switch on the preview for the
+customer.”
 
-> **Good to know:** Claude Code can **only look things up** in GateControl. It
-> changes nothing and never gets fields with keys or passwords. After the update everything
-> is **off**.
+> **Good to know:** What reaches the internet you **always confirm yourself**,
+> with a passkey or 2FA code. Claude never gets fields with keys or passwords.
+> After the update everything is **off**.
 
 ## What you need
 
@@ -33,9 +34,41 @@ addresses are open?” or “Why is the gateway gone?”
 
 **Check:** The page says “Claude is connected”.
 
+## What Claude may do
+
+You set for every area what applies:
+
+| Area | What belongs to it | Possible |
+|---|---|---|
+| Looking things up | State, lists, logs | Alone, Off |
+| Opening to the internet | Switching web addresses on and off | Ask, Off |
+| Devices and gateways | Changing names and notes | Alone, Ask, Off |
+
+“Alone” means: without asking you. For your own devices Claude asks all the same.
+If you had connected Claude before, the new areas are **off** until you switch
+them on.
+
+## When Claude asks for permission
+
+1. Your phone says “Claude asks for permission”. Tap **“Look”** and sign in. You
+   also find the request on the page “Claude Code”.
+2. Read what changes. GateControl writes these facts. What Claude writes stands
+   apart below them.
+3. Tap **“Confirm with passkey”** or **“Reject”**.
+
+The confirmation counts only for exactly this change. If something is different
+by then, nothing happens. Without an answer the request expires after 15 minutes.
+
+## Taking something back
+
+Open **“Log”** and click **“Take back”** at the change. You see what applies
+then and confirm it. This also works while Claude is stopped or switched off. If
+somebody changed the same place since, nothing happens.
+
 ## Seeing what it did
 
-**“Log”** shows per hour how often Claude looked something up and what exactly.
+**“Log”** shows every change and who allowed it, and per hour how often Claude
+looked something up and what exactly.
 What it saw is not stored. It also shows who changed the access.
 
 ## Switching off and stopping

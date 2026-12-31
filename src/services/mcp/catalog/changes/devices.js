@@ -35,6 +35,7 @@ module.exports = {
       return {
         target: `peer:${p.id}`,
         lines: [['device', now.name], ...(name ? [['new_name', p.name]] : []), ...(note ? [['old_note', now.description || '–'], ['new_note', p.description || '–']] : [])],
+        did: name ? ['renamed', { from: now.name, to: p.name }] : ['noted', { device: now.name }],
         // of the person the access belongs to: always asked; and a name that could be taken for GateControl
         always: (now.owner !== null && now.owner === ctx.userId) || (name && likeGateControl(p.name)),
         undo: { function: 'peers.rename', params: { id: p.id, ...(name ? { name: now.name } : {}), ...(note ? { description: now.description } : {}) } },

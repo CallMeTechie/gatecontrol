@@ -750,14 +750,14 @@ router.get('/users/:id/devices/:peerId', apiLimiter, requireAuth, (req, res) => 
 
 // Access for Claude Code on one computer (docs/feature-mcp.md „Oberfläche“). It leads to confirmations, so no page may
 // show it inside itself. /claude-code is the way there from the menu: straight on with one computer, else a choice.
-const CLAUDE_I18N_PREFIXES = ['mcp.ui.', 'mcp.area.'];
-function claudePage(req, res, peer) {
+const CLAUDE_I18N_PREFIXES = ['mcp.ui.', 'mcp.area.', 'mcp.ask.', 'mcp.line.', 'mcp.word.', 'mcp.warn.', 'mcp.did.'];
+function claudePage(req, res, peer, request = null) {
   const csp = res.getHeader('Content-Security-Policy');
   if (typeof csp === 'string') res.setHeader('Content-Security-Policy', csp.replace(/frame-ancestors [^;]*/, "frame-ancestors 'none'"));
   res.setHeader('X-Frame-Options', 'DENY');
   return res.render(`${res.locals.theme}/pages/claude-code.njk`, {
-    title: 'Claude Code', activeNav: 'claude', claudePeer: peer,
-    claudeComputers: peer ? [] : require('../services/mcp').computers(),
+    title: 'Claude Code', activeNav: 'claude', claudePeer: peer, claudeRequest: request,
+    claudeComputers: peer || request ? [] : require('../services/mcp').computers(),
     claudeI18n: JSON.stringify(stringsWithPrefix(req.language || res.locals.language, CLAUDE_I18N_PREFIXES)).replace(/</g, '\\u003c'),
   });
 }
@@ -771,6 +771,12 @@ router.get('/claude-code', apiLimiter, requireAuth, (req, res) => {
   if (!adminOrRedirect(req, res)) return undefined;
   const all = require('../services/mcp').computers();
   return all.length === 1 ? res.redirect(`/peers/${all[0].id}/claude`) : claudePage(req, res, null);
+});
+
+/** One request of Claude Code: what it wants to change, to confirm or to refuse. The page says itself when there is none. */
+router.get('/claude-code/:request', apiLimiter, requireAuth, (req, res) => {
+  if (!adminOrRedirect(req, res)) return undefined;
+  return require('../services/mcp/store').isRequestId(req.params.request) ? claudePage(req, res, null, req.params.request) : res.redirect('/claude-code');
 });
 
 // The browser session page of an old Remote Desktops route: the plugin „Fernzugriff“ opens its sessions

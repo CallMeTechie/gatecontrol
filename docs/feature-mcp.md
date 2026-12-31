@@ -9,7 +9,7 @@ Umkehrbare erst nach Bestätigung am Handy, auf Wunsch zeitlich begrenzt ohne R�
 | B | Zugänge, Anfragen, Bestätigung, Not-Aus (`src/services/mcp/`, `src/routes/api/mcp.js`, Migration 185), noch ohne Eingang und ohne Funktionen | **vorhanden** |
 | C | Verzeichnis (`services/mcp/catalog/`), 188 lesende Funktionen, davon 30 `personal`, Verteiler (`dispatch.js`), Formfilter (`shape.js`), Freitext (`cleaner.js`) | **vorhanden** |
 | D | Eingang `/mcp` (`src/routes/mcp.js`, `services/mcp/{keys,protocol,tools,reads}.js`, Migration 186), Lesen; Seite „Claude Code“ je Rechner | **vorhanden** |
-| E | Ändern mit Bestätigung und Rückgängig (`catalog/changes/`, `gc_change`, `gc_wait`, `gc_undo`, Migration 187) | in Arbeit: Ablauf und zwei Funktionen (`peers.rename`, `routes.switch`), Oberfläche fehlt |
+| E | Ändern mit Bestätigung und Rückgängig (`catalog/changes/`, `gc_change`, `gc_wait`, `gc_undo`, Migration 187) | E1 **vorhanden**: Ablauf, Bestätigungsseite, Protokoll mit „Rückgängig“ und zwei Funktionen (`peers.rename`, `routes.switch`). E2 geplant: Webadresse anlegen, Domain je Zugang, Bremse |
 | F | die übrigen Funktionen | geplant |
 | G | Vollzugriff auf Zeit | geplant |
 | H | Funktionen der Plugins | geplant |
@@ -217,7 +217,7 @@ Solche Adressen sind als „von Claude angelegt“ gekennzeichnet. Sie schließe
 
 - Antworten werden Feld für Feld gebaut, nie durchgereicht.
 - Zugriffsprotokolle **ohne Abfrageteil** (alles ab `?`). Was wie ein Einmal-Link aussieht (lange zufällige Teile eines Pfads), wird gekürzt.
-- **Nicht zu viel auf einmal** (`slots.js`): Zwei Abfragen je Zugang und vier insgesamt arbeiten gleichzeitig, weitere bekommen nach 5 Sekunden `busy`. Der Platz wird erst frei, wenn der Endpunkt wirklich fertig ist, nicht wenn niemand mehr wartet. Das Lesen großer Protokolle gibt nach 8 ms
+- **Nicht zu viel auf einmal** (`slots.js`): Zwei Abfragen je Zugang und vier insgesamt arbeiten gleichzeitig, weitere bekommen nach 5 Sekunden `busy`. Der Platz wird erst frei, wenn der Endpunkt wirklich fertig ist, nicht wenn niemand mehr wartet, spätestens nach 3 Minuten. `busy` zählt nicht als Abfrage. Das Lesen großer Protokolle gibt nach 8 ms
   allen anderen die Gelegenheit, dranzukommen, auch wenn ein Administrator im Browser fragt.
 - Eine **Lesebremse**: 600 Abfragen je Stunde und Zugang, jeder Teil einer Antwort zählt. Darüber `too_many_reads` bis zum Ende der Stunde und ein Eintrag im Protokoll. Sie stört keine Arbeit, begrenzt aber das Abziehen von Netzdaten.
 - **`personal`** ist, was jemand getan hat und wann oder wo jemand war: Aktivitätsprotokoll, Zugriffe auf Webadressen auch über die Web-Firewall, Anmeldungen und Sperren, Geräte im Heimnetz, DNS-Anfragen, Datenverkehr im Verlauf und je Gerät,
@@ -329,7 +329,8 @@ Basis `/api/v1/mcp`, nur Administrator-Sitzung, CSRF. Fehler wie überall `{ ok:
 - Hat seitdem jemand dieselbe Stelle geändert, geschieht nichts (`changed_since`). Einmal zurückgenommen ist `undone`; eine abgelehnte Rücknahme darf noch einmal versucht werden.
 - Nicht zurücknehmen lassen sich Schritte mit geheimen Werten und Funktionen ohne `undo` (`not_undoable`).
 - Eine Anfrage ändert jede Stelle höchstens einmal (`same_target`): Der zweite Schritt träfe sonst auf einen Stand, den niemand gesehen hat.
-- **Offen:** Ist der Zugang aus oder alles gestoppt, kann auch die Person hier nichts zurücknehmen, nur auf den gewöhnlichen Seiten.
+- **Nimmt die Person selbst zurück** (`by_person`), geht das auch, wenn der Zugang aus, entfernt oder alles gestoppt ist, denn gerade dann will man aufräumen. Dafür zählt nur sie: Administrator, Besitzerin des Zugangs, nicht vom Rechner aus. Es fragt **immer**, auch wo Claude es allein dürfte,
+  und geht nur über die Seite: `gc_undo` setzt es nie. So eine Anfrage meldet sich nicht am Handy, zählt nicht zu den offenen Anfragen und Ablehnungen von Claude und bleibt bei „Alles stoppen“ stehen.
 
 **`undo`** kann wieder öffnen, was zu war. Die Stufe wird deshalb am Zustand **nach** der Rücknahme berechnet, wie bei jeder anderen Änderung.
 
@@ -372,7 +373,12 @@ im Schlüssel gespeicherten. Die Quelle kommt aus Caddy: `trust proxy` muss `loo
 `/peers/<id>/claude` (`claude-code.njk`, `claude-code.js`), eine Seite des Kerns. Hinein geht es über „Claude Code“ im Menü (`/claude-code`; sichtbar mit Lizenz, sobald es einen Linux-Rechner mit Agent gibt; bei genau einem direkt zu dessen Seite)
 und über „⋯“ beim Rechner unter „Peers / Clients“.
 
-- Sie zeigt nur, was sich benutzen lässt: `stage.USABLE`. In D ist das „Nachsehen“ mit „Allein“ und „Aus“. „Fragen“ fehlt, weil es noch keine Rückfrage gibt. **Alles andere speichert sie als „Aus“**, damit mit E nichts zu gelten beginnt, was niemand gesehen hat.
+- Sie zeigt nur, was sich benutzen lässt: `stage.USABLE`. In E1 sind das „Nachsehen“ (Allein, Aus), „Ins Internet öffnen“ (Fragen, Aus) und „Geräte und Gateways“ (Allein, Fragen, Aus). **Alles andere speichert sie als „Aus“**, damit nichts zu gelten beginnt, was niemand gesehen hat.
+  Zugänge aus D haben die neuen Bereiche deshalb auf „Aus“.
+- **Eine Anfrage** hat eine eigene Seite, `/claude-code/<Nummer>`: was sich ändert (Sätze von GateControl), Warnungen, getrennt davon die Begründung von Claude, „Mit Passkey bestätigen“, „Ablehnen“, Restzeit. Der Passkey wird sofort gefragt, der Knopf ist die Entscheidung; mit der 2FA-App kommt der gemeinsame Dialog.
+  Danach steht dort, was daraus geworden ist. „Lieber mit Anmeldung davor“ kommt mit „Webadresse anlegen“ (E2).
+- Vom Handy führt „Ansehen“ über `/portal/claude/<Nummer>` zur Anmeldung der Verwaltung und von dort auf die Seite. Unterwegs steht nichts über den Inhalt; die Ziele werden aus festen Teilen neu gebaut (`safeClaudeLink`, `portalNext`).
+- Im Protokoll steht bei einer Änderung, wer sie erlaubt hat, und „Rückgängig“. Was nicht geschehen ist, steht dort nur mit seinem Titel.
 - Ohne zweiten Faktor führt sie zu dessen Einrichtung (`/profile#passkeys`, `/profile#two-factor`), ein zu junger wird mit Datum genannt.
 - Was eine Bestätigung braucht, sagt der Server (`confirm_required`); die Seite fragt dann mit dem gemeinsamen Dialog (`GCConfirm.run`) und schickt genau dasselbe noch einmal.
 - Niemand kann sie einbetten: `frame-ancestors 'none'` und `X-Frame-Options: DENY`.

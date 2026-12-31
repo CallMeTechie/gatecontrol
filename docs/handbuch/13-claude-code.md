@@ -3,12 +3,13 @@
 [← KI-Assistent](12-ki-assistent.md) · [Inhaltsverzeichnis](README.md)
 
 **Claude Code** ist ein KI-Werkzeug, das auf deinem Rechner arbeitet. Du kannst
-ihm erlauben, in GateControl nachzusehen. Dann fragst du es zum Beispiel:
-„Welche Webadressen sind offen?“ oder „Warum ist das Gateway weg?“
+ihm erlauben, in GateControl nachzusehen und Änderungen vorzuschlagen. Dann
+fragst du es zum Beispiel: „Warum ist das Gateway weg?“ oder sagst: „Schalte die
+Vorschau für den Kunden ein.“
 
-> **Gut zu wissen:** Claude Code kann in GateControl **nur nachsehen**. Es
-> ändert nichts, und Felder mit Schlüsseln oder Passwörtern bekommt es nie. Nach dem Update
-> ist alles **aus**.
+> **Gut zu wissen:** Was ins Internet geht, bestätigst du **immer selbst** mit
+> Passkey oder 2FA-Code. Felder mit Schlüsseln oder Passwörtern bekommt Claude
+> nie. Nach dem Update ist alles **aus**.
 
 ## Was du brauchst
 
@@ -33,9 +34,41 @@ ihm erlauben, in GateControl nachzusehen. Dann fragst du es zum Beispiel:
 
 **Prüfen:** Auf der Seite steht „Claude ist verbunden“.
 
+## Was Claude darf
+
+Für jeden Bereich stellst du ein, was gilt:
+
+| Bereich | Was dazugehört | Möglich |
+|---|---|---|
+| Nachsehen | Zustand, Listen, Protokolle | Allein, Aus |
+| Ins Internet öffnen | Webadressen ein- und ausschalten | Fragen, Aus |
+| Geräte und Gateways | Namen und Notizen ändern | Allein, Fragen, Aus |
+
+„Allein“ heißt: ohne dich zu fragen. An deinen eigenen Geräten fragt Claude trotzdem.
+Hattest du Claude schon verbunden, sind die neuen Bereiche **aus**, bis du sie
+einschaltest.
+
+## Wenn Claude um Erlaubnis bittet
+
+1. Dein Handy meldet sich mit „Claude bittet um Erlaubnis“. Tippe auf **„Ansehen“**
+   und melde dich an. Du findest die Anfrage auch auf der Seite „Claude Code“.
+2. Lies, was sich ändert. Diese Angaben schreibt GateControl. Was Claude dazu
+   schreibt, steht getrennt darunter.
+3. Tippe auf **„Mit Passkey bestätigen“** oder auf **„Ablehnen“**.
+
+Die Bestätigung gilt nur für genau diese Änderung. Ist inzwischen etwas anders,
+geschieht nichts. Ohne Antwort verfällt die Anfrage nach 15 Minuten.
+
+## Etwas zurücknehmen
+
+Öffne **„Protokoll“** und klicke bei der Änderung auf **„Rückgängig“**. Du siehst,
+was dann gilt, und bestätigst es. Das geht auch, wenn Claude gestoppt oder
+ausgeschaltet ist. Hat inzwischen jemand dieselbe Stelle geändert, geschieht nichts.
+
 ## Nachsehen, was es getan hat
 
-**„Protokoll“** zeigt je Stunde, wie oft Claude nachgesehen hat und was genau.
+**„Protokoll“** zeigt jede Änderung und wer sie erlaubt hat. Dazu steht dort je
+Stunde, wie oft Claude nachgesehen hat und was genau.
 Was es dabei gesehen hat, wird nicht gespeichert. Dort steht auch, wer den
 Zugang geändert hat.
 

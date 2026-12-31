@@ -8,8 +8,9 @@
 //   de, en   title      area, effect, always, why   ../../stage.js; `always: false` needs `why`
 //   params   { name: { type: 'id' | 'boolean' | 'text' | 'choice', max?, of?, optional?, say } }
 //   state(params)            how the place is now: everything the person is shown and everything that decides. McpError not_found
-//   plan(params, now, ctx)   → { target, lines, warnings?, effect?, always?, undo? } — nothing is changed here
+//   plan(params, now, ctx)   → { target, lines, did, warnings?, effect?, always?, undo? } — nothing is changed here
 //                            lines: [[word of mcp.line.*, value or { word of mcp.word.* }, 'warn'?]]; undo: { function, params } leads back
+//                            did: [word of mcp.did.*, { values of its .sum }], for the log; mcp.ask.* is the title it is asked with
 //   call(params, now)        → { params, body } for the endpoint
 //   out(body)                → what the model gets, named by hand
 //
@@ -60,7 +61,8 @@ function functionOf(id, e) {
       const r = await e.plan(params, now, ctx);
       return {
         params, before: now, target: r.target, effect: r.effect, always: r.always, undo: r.undo || null,
-        texts: { title: { key: `mcp.fn.${id}`, params: {} }, lines: r.lines.map(([word, value, kind]) => ({ key: `mcp.line.${word}`, params: value !== null && typeof value === 'object' ? { word: `mcp.word.${value.word}` } : { value: shown(value) }, ...(kind ? { kind } : {}) })), warnings: (r.warnings || []).map((w) => ({ key: `mcp.warn.${w}`, params: {} })) },
+        texts: { title: { key: `mcp.ask.${r.did[0]}`, params: {} }, lines: r.lines.map(([word, value, kind]) => ({ key: `mcp.line.${word}`, params: value !== null && typeof value === 'object' ? { word: `mcp.word.${value.word}` } : { value: shown(value) }, ...(kind ? { kind } : {}) })), warnings: (r.warnings || []).map((w) => ({ key: `mcp.warn.${w}`, params: {} })),
+          did: { key: `mcp.did.${r.did[0]}`, params: {} }, sum: { key: `mcp.did.${r.did[0]}.sum`, params: Object.fromEntries(Object.entries(r.did[1]).map(([k, v]) => [k, shown(v)])) } },
       };
     },
     async apply(params, ctx) {
@@ -68,6 +70,7 @@ function functionOf(id, e) {
       const r = await require('../../dispatch').call(e.route, e.call(params, now), { accessId: ctx.access.id, userId: ctx.userId, requestId: ctx.requestId });
       if (r.status < 200 || r.status > 299 || !r.body || r.body.ok !== true) {
         // the text of the error stays here: it may quote what is stored
+        if (r.status === 403 && r.body && r.body.feature) throw new McpError('license_limit');
         const reason = r.body && typeof r.body.code === 'string' && /^[A-Za-z_]{1,60}$/.test(r.body.code) ? r.body.code : null;
         throw new McpError('failed', { status: r.status, ...(reason ? { reason } : {}) });
       }

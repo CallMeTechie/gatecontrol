@@ -42,7 +42,8 @@ module.exports = {
       const open = isPublic(next);
       return {
         target: `route:${p.id}`, effect: open ? 'outward' : 'change',
-        lines: [...linesOf(now), ['state', { word: p.on ? 'on' : 'off' }], ...(p.on ? [['who', { word: `who_${now.access}` }], ['login', { word: `login_${now.login || 'none'}` }, ...(open && !now.login ? ['warn'] : [])]] : [])],
+        did: [p.on ? (open ? 'web_opened' : 'web_on') : 'web_off', { address: now.domain || `Port ${now.port}` }],
+        lines: [...linesOf(now), ...(p.on ? [['who', { word: `who_${now.access}` }], ['login', { word: `login_${now.login || 'none'}` }, ...(open && !now.login ? ['warn'] : [])]] : [])],
         warnings: open && !now.login && now.access === 'internet' ? ['open_to_all'] : [],
         undo: { function: 'routes.switch', params: { id: p.id, on: now.enabled } },
       };

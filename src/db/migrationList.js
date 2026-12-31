@@ -5242,12 +5242,13 @@ const migrations = [
     version: 187,
     name: 'mcp_undo',
     // Taking back what Claude Code changed (docs/feature-mcp.md „Rückgängig“): how the place was after a step, the step
-    // that leads back, and which request takes back which.
+    // that leads back, which request takes back which, and whether the person began it.
     sql: `
       ALTER TABLE mcp_requests ADD COLUMN undo_of TEXT;
+      ALTER TABLE mcp_requests ADD COLUMN by_person INTEGER NOT NULL DEFAULT 0;
       ALTER TABLE mcp_request_steps ADD COLUMN after TEXT;
       ALTER TABLE mcp_request_steps ADD COLUMN undo TEXT;`,
-    detect: (db) => hasColumn(db, 'mcp_requests', 'undo_of') && hasColumn(db, 'mcp_request_steps', 'undo'),
+    detect: (db) => hasColumn(db, 'mcp_requests', 'by_person') && hasColumn(db, 'mcp_request_steps', 'undo'),
   },
 ];
 

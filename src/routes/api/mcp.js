@@ -63,7 +63,7 @@ router.post('/accesses/confirm', mcpDecisionLimiter, answer(async (req) => begun
 router.post('/accesses', mcpDecisionLimiter, answer(async (req) => ({ access: await mcp.saveAccess(null, body(req), taken(req)) }), 201));
 router.post('/accesses/:id/confirm', mcpDecisionLimiter, answer(async (req) => begun(req, await mcp.beginAccess(idOf(req), body(req), who(req)))));
 router.put('/accesses/:id', mcpDecisionLimiter, answer(async (req) => ({ access: await mcp.saveAccess(idOf(req), body(req), taken(req)) })));
-router.get('/accesses/:id/log', answer((req) => ({ entries: mcp.log(idOf(req), req.language) })));
+router.get('/accesses/:id/log', answer((req) => ({ entries: mcp.log(idOf(req), req.language, who(req)) })));
 router.delete('/accesses/:id', answer((req) => { mcp.removeAccess(idOf(req), who(req)); return {}; }));
 
 router.get('/requests', answer((req) => {

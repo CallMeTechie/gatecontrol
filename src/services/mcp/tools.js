@@ -81,7 +81,7 @@ async function status(access, who) {
   const out = { about: ABOUT, computer: p ? p.name : null, account: access.account, person: (accesses.admin(access.owner_user_id) || {}).name || null, areas, waiting_requests: store.liveOf(access.id).map((r) => r.id) };
   if (areas.read !== 'alone') return out;
   for (const [key, id] of [['problems', 'status.problems'], ['figures', 'status.figures']]) {
-    try { reads.count(access.id, id); out[key] = (await read.run(catalog.get(id), {}, who)).result; } catch (e) { if (!(e instanceof McpError)) throw e; out[key] = { error: e.code }; }
+    try { out[key] = (await read.run(catalog.get(id), {}, who, () => reads.count(access.id, id))).result; } catch (e) { if (!(e instanceof McpError)) throw e; out[key] = { error: e.code }; }
   }
   return out;
 }
@@ -225,7 +225,7 @@ async function call(accessId, name, given, { ip, lang, signal }) {
     if (name === 'gc_describe') return answer(describe(access, a.function));
     // only what became of its own request: said also when the access went off in the meantime
     if (name === 'gc_change') return answer({ about: ABOUT, ...await laidOut(await requests.propose(accessId, a), signal) });
-    if (name === 'gc_undo') return answer({ about: ABOUT, ...await laidOut(await requests.undo(accessId, a.request, a.reason), signal) });
+    if (name === 'gc_undo') return answer({ about: ABOUT, ...await laidOut(await requests.undo(accessId, a.request, { reason: a.reason }), signal) });
     if (name === 'gc_wait') return answer({ about: ABOUT, ...await wait(accessId, a.request, signal) });
     const r = await reading(accessId, a, who);
     // stopped or switched off while it was looked up: not handed out any more, nor when only this function was

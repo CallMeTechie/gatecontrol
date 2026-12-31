@@ -36,7 +36,7 @@ function view(r, who) {
   const same = !!access && accesses.sameComputer(who.ip, accesses.peer(access.peer_id));
   return {
     id: r.id, state: r.state, code: r.code, digest: r.digest, stage: r.stage, reason: r.reason,
-    access: access ? { id: access.id, account: access.account, computer: (accesses.peer(access.peer_id) || {}).name || null } : null,
+    access: access ? { id: access.id, account: access.account, peerId: access.peer_id, computer: (accesses.peer(access.peer_id) || {}).name || null } : null, byPerson: r.by_person === 1,
     createdAt: iso(r.created_at), expiresAt: iso(r.expires_at), startedAt: iso(r.started_at), endedAt: iso(r.ended_at),
     decision: r.decided_at ? { by: r.decided_name, via: r.via, method: r.method, at: iso(r.decided_at) } : null,
     can: { approve: r.state === 'open' && own && !same, reject: r.state === 'open' },
@@ -44,7 +44,7 @@ function view(r, who) {
     ...(r.state === 'open' && (!own || same) ? { whyNot: own ? 'same_computer' : 'not_yours' } : {}),
     // `n` is the order it runs in; the page shows the strictest first (`first`)
     first: store.steps(r.id).slice().sort((a, b) => stage.severity(b.effect) - stage.severity(a.effect) || a.n - b.n).map((s) => s.n),
-    undoOf: r.undo_of || null, undo: r.state === 'done' && own && !same && requests.undoable(r.id).length > 0 && !store.undoOf(r.id),
+    undoOf: r.undo_of || null, undone: (store.undoOf(r.id) || {}).state === 'done', undo: r.state === 'done' && own && !same && requests.undoable(r.id).length > 0 && (store.undoOf(r.id) || { state: 'open' }).state === 'open',
     steps: store.steps(r.id).map((s) => ({ n: s.n, function: s.function, effect: s.effect, state: s.state, code: s.code, texts: store.parse(s.texts) })),
   };
 }
@@ -55,7 +55,7 @@ async function undo(id, who) {
   const a = store.access(r.access_id);
   if (!a || a.owner_user_id !== who.userId || !accesses.admin(who.userId)) throw new McpError('not_yours');
   if (accesses.sameComputer(who.ip, accesses.peer(a.peer_id))) throw new McpError('same_computer');
-  return get((await requests.undo(r.access_id, id)).id, who);
+  return get((await requests.undo(r.access_id, id, { byPerson: true })).id, who);
 }
 function list({ access = null, open = null, limit = 50 }, who) { requests.tidy(); return store.list({ accessId: access, open, limit }).map((r) => view(r, who)); }
 
@@ -77,7 +77,7 @@ async function computer(id) {
 
 const LOGGED = ['mcp_access_created', 'mcp_access_changed', 'mcp_access_removed', 'mcp_stopped', 'mcp_resumed', 'mcp_reads_paused'];
 /** What happened with an access: looked up per hour, and what was changed about the access itself. Newest first. */
-function log(id, lang) {
+function log(id, lang, who) {
   if (!store.access(id)) throw new McpError('not_found');
   const db = require('../../db/connection').getDb();
   const title = (fn) => { const e = require('./catalog').get(fn); return e ? e[lang === 'en' ? 'en' : 'de'] : fn; };
@@ -92,7 +92,19 @@ function log(id, lang) {
       const looks = ['created', 'changed'].includes(kind) && r.d.areas ? r.d.areas.read : null;
       return { at: r.at, kind, ...(['alone', 'off'].includes(looks) ? { looks } : {}), by: u ? u.display_name || u.username : null };
     });
-  return [...looked, ...own].sort((a, b) => (a.at === b.at ? 0 : a.at < b.at ? 1 : -1)).slice(0, 100);
+  // what it changed or wanted to; `did` and `sum` are written by GateControl when it is laid out
+  const asked = store.list({ accessId: id, limit: 100 }).filter((r) => r.state !== 'open' || !r.by_person).map((r) => {
+    const back = store.undoOf(r.id);
+    return {
+      at: iso(r.ended_at || r.created_at), kind: 'request', id: r.id, state: r.state, via: r.via, by: r.decided_name, mine: r.decided_by != null && r.decided_by === who.userId, back: !!r.undo_of,
+      did: store.steps(r.id).map((s) => { const t = store.parse(s.texts) || { lines: [] };
+        // „changed“ only when it was; before that what it is about
+        return r.state === 'done' && t.did ? { did: t.did, sum: t.sum || null } : { did: t.title, sum: t.lines[0] && t.lines[0].params.value ? { key: 'mcp.ui.plain', params: { value: t.lines[0].params.value } } : null };
+      }),
+      undone: !!back && back.state === 'done', undo: view(r, who).undo, final: r.state === 'done' && !r.undo_of && !requests.undoable(r.id).length,
+    };
+  });
+  return [...looked, ...asked, ...own].sort((a, b) => (a.at === b.at ? 0 : a.at < b.at ? 1 : -1)).slice(0, 100);
 }
 
 // ─── Accesses ───

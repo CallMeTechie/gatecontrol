@@ -1,11 +1,21 @@
 {% extends theme + "/layout.njk" %}
 
 {#- Access for Claude Code on one computer (docs/feature-mcp.md „Oberfläche“): connect, what Claude may do, log, stop.
-    Without a computer: the choice of one. Static shell; public/js/claude-code.js draws from /api/v1/mcp (textContent only).
+    Without a computer: the choice of one, or one request to confirm. Static shell; public/js/claude-code.js draws from /api/v1/mcp (textContent only).
     It shows only what can be used so far. -#}
 
 {% block content %}
-{% if claudePeer %}
+{% if claudeRequest %}
+<div class="clc clc-ask" id="clc" data-request="{{ claudeRequest }}">
+  <header class="clc-askhead">
+    <a class="clc-x" id="clc-x" href="/claude-code" aria-label="{{ t('mcp.ui.back') }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></a>
+    <h2 class="clc-title" id="clc-asktitle">{{ t('mcp.ui.ask') }}</h2>
+    <time class="clc-muted" id="clc-time"></time>
+  </header>
+  <div class="clc-body" id="clc-body" aria-busy="true"><p class="clc-muted">{{ t('common.loading') }}</p></div>
+  <p class="st-sr" id="clc-live" aria-live="polite"></p>
+</div>
+{% elif claudePeer %}
 <div class="clc" id="clc" data-peer-id="{{ claudePeer.id }}" data-peer-name="{{ claudePeer.name }}">
   <header class="clc-head">
     <span class="clc-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M13 15h4"/></svg></span>
@@ -35,7 +45,7 @@
   </section>
 </div>
 {% endif %}
-<script type="application/json" id="clc-i18n" data-prefixes="mcp.ui. mcp.area." nonce="{{ cspNonce }}">{{ claudeI18n | default('{}') | safe }}</script>
+<script type="application/json" id="clc-i18n" data-prefixes="mcp.ui. mcp.area. mcp.ask. mcp.line. mcp.word. mcp.warn. mcp.did." nonce="{{ cspNonce }}">{{ claudeI18n | default('{}') | safe }}</script>
 {% endblock %}
 
 {% block scripts %}

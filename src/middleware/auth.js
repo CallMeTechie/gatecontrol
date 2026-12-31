@@ -180,8 +180,14 @@ function safeWatchLink(v) {
   if (m[3]) return `/approvals?report=${Number(m[3])}-W${String(Number(m[4])).padStart(2, '0')}`;
   return m[5] === 'orders' ? '/approvals?tab=orders' : '/approvals?tab=observations';
 }
+// „Ansehen“ on a request of Claude Code (docs/feature-mcp.md „Oberfläche“): put together anew in the same way.
+const CLAUDE_LINK_RE = /^\/claude-code\/req_([0-9a-f]{12})([0-9a-f]{12})$/;
+function safeClaudeLink(v) {
+  const m = typeof v === 'string' ? CLAUDE_LINK_RE.exec(v) : null;
+  return m ? `/claude-code/req_${hex12(m[1])}${hex12(m[2])}` : null;
+}
 /** Any page „Freigaben“ of the assistant a login may return to, and the own account („Das war ich nicht“, services/mcp/factors.js). */
-const safeApprovalsLink = (v) => safePlanLink(v) || safeWatchLink(v) || (v === '/profile' ? '/profile' : null);
+const safeApprovalsLink = (v) => safePlanLink(v) || safeWatchLink(v) || safeClaudeLink(v) || (v === '/profile' ? '/profile' : null);
 
 // Paths below /api/v1 that a session WITHOUT the admin role may still use:
 // its own profile, password, language, 2FA and portal PIN, the session probe
