@@ -52,7 +52,7 @@ function record(t, action, d) {
     const what = `${ACTIONS[action] || action}${d.path ? ` "${d.path}"` : ''}${d.to ? ` → "${d.to}"` : ''}${d.mode ? ` from ${d.was} to ${d.mode}` : ''}${d.links ? ` with what links lead to: ${d.links.map((x) => `"${x}"`).join(', ')}${d.more_links ? ` and ${d.more_links} more` : ''}` : ''}${d.as === 'root' ? ' as root' : ''}${d.by ? ` with the rights of "${d.by}", by its own word` : ''}${d.in_bin ? ` — the old file ${d.unclear ? 'may lie' : 'lies'} in the bin: "${d.in_bin}"` : ''}${d.astray ? ' — its folder was exchanged for another one in that moment, look there as well' : ''}${d.put_back ? ' — its folder was exchanged for another one in that moment, what was moved is back where it was' : ''}${d.broken ? ' (broken off)' : ''}${d.unclear ? ` (outcome unknown: ${d.code})` : d.code ? ` (failed: ${d.code})` : ''}`;
     require('../../activity').log('remote_file_' + action, `Files on "${t.target.name || t.target.id}": ${u ? u.username : '#' + t.userId} ${what}`, {
       source: t.core && !t.core.via ? 'admin' : 'plugin', severity: action === 'sudo_refused' || action === 'replace_broken' ? 'warning' : 'info', ipAddress: t.clientIp || null, logOnly: true,
-      details: { plugin: t.core ? t.core.via : t.pluginId, ...(t.core ? { peer_id: t.core.peerId } : {}), userId: t.userId, targetId: t.target.id, targetName: t.target.name || null, action, ...d },
+      details: { plugin: t.core ? t.core.via : t.pluginId, ...(t.core ? { peer_id: t.core.peerId } : {}), userId: t.userId, targetId: t.target.id, targetName: t.target.name || null, action, ...(t.device == null ? {} : { via: 'app' }), ...d },
     });
   } catch (e) { logger.warn({ err: e.message, action }, 'file area: action not logged'); }
 }
@@ -144,9 +144,17 @@ function of(t, begin = false, now = Date.now()) {
   areas.set(t.ref, a);
   try {
     a.sid = sessions().opened({ remoteRef: t.ref, remotePlugin: t.pluginId, remoteTarget: t.target.id, remoteUser: t.userId, protocol: 'ssh', remoteMode: t.files.mode },
-      { clientIp: t.clientIp || null, engine: 'files', via: 'browser', close: (reason) => shut(a, reason) });
+      { clientIp: t.clientIp || null, engine: 'files', via: t.device == null ? 'browser' : 'app', close: (reason) => shut(a, reason) });
   } catch { shut(a, 'ended'); throw new SftpError('ended'); }
   return a.w;
+}
+
+/** What a request to the files of a claimed ticket works with (routes/remoteFiles.js workspaceOf); nothing there: null. */
+function forRequest(t, req) {
+  if (!t || !t.files) return null;
+  if (req.ip) t.clientIp = req.ip;
+  const op = req.body && req.body.op;
+  return op === 'bye' ? { person: t.userId, turn: (fn) => fn(), bye: () => bye(t.ref) } : of(t, op === 'start');
 }
 
 function shut(a, reason) {
@@ -181,4 +189,4 @@ function check(now = Date.now()) {
 const timer = setInterval(() => { try { check(); } catch (e) { logger.warn({ err: e.message }, 'file areas not checked'); } }, CHECK_MS);
 if (timer.unref) timer.unref();
 
-module.exports = { of, admit, bye, leave, check, _areas: areas };
+module.exports = { of, forRequest, admit, bye, leave, check, _areas: areas };

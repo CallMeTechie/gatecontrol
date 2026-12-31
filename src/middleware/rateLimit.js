@@ -414,6 +414,16 @@ const remoteFilesLimiter = rateLimit({
   handler: (req, res) => { res.status(429).json({ ok: false, error: 'busy' }); },
 });
 
+// The same from an app (routes/api/client/remoteFiles.js): per app token, beside the general budget of the apps.
+const remoteFilesAppLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 6000,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => (req.tokenAuth && req.tokenId != null ? `remote-files-app:${req.tokenId}` : `remote-files-app-ip:${ipKeyGenerator(req.ip)}`),
+  handler: (req, res) => { res.status(429).json({ ok: false, error: 'busy' }); },
+});
+
 // "Wer bist du?" PIN check. The per-person lockout (services/portalPin, 5
 // wrong PINs → 15 min) is the real brute-force guard; this caps the attempts
 // per address across all people of a device.
@@ -581,7 +591,7 @@ const sessionLocalsLimiter = rateLimit({
 });
 
 module.exports = { agentScriptLimiter, sessionLocalsLimiter, pluginApiLimiter, pluginPageLimiter, pluginCatalogLimiter, pluginCatalogRefreshLimiter, loginLimiter, twoFactorSetupLimiter, passkeyLoginLimiter, passkeyManageLimiter, confirmLimiter, gatewaySshLimiter, apiLimiter, assistantLimiter, assistantBrakeLimiter, routeAuthLoginLimiter, routeAuthCodeLimiter, uploadLimiter, hostnameReportLimiter, gatewayApiLimiter, gatewayCacheLimiter, gatewayBulkLimiter, gatewayBudget, gatewayAuthLimiter, gatewayPairLimiter, clientEnrollLimiter, shareRedeemLimiter,
-  eventStreamLimiter, portalApiLimiter, portalPageLimiter, remoteFilesLimiter, portalPinLimiter, portalLinkLimiter, portalPinSetLimiter, homeNetworkLimiter, serviceOpenLimiter, routeAppRedeemLimiter,
+  eventStreamLimiter, portalApiLimiter, portalPageLimiter, remoteFilesLimiter, remoteFilesAppLimiter, portalPinLimiter, portalLinkLimiter, portalPinSetLimiter, homeNetworkLimiter, serviceOpenLimiter, routeAppRedeemLimiter,
   pushStreamLimiter, pushTestLimiter, notifySendLimiter, integrationAuthLimiter, integrationLimiter };
 
 // POST /api/v1/client/actions/:plugin/:id — plugin quick actions of the apps

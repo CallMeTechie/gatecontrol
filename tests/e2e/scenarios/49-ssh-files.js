@@ -269,7 +269,7 @@ module.exports = (ctx) => {
         await p.unroute('**/do');
         step('files: a piece that does not get through: how many went, why, and the list as it is', p.pieces === 2 && wentAway === p.first && p.first > 0 && new RegExp(`^${p.first} von 5`).test(reason) && /abgerissen/.test(reason), JSON.stringify([p.pieces, p.first, wentAway, reason, shows]));
         for (let i = 0; i < 5000; i++) fs.writeFileSync(at('riesig', `datei-${i}.txt`), '');
-        const named = p.waitForResponse((r) => r.url().endsWith('/do') && r.request().postDataJSON().op === 'list');
+        const again = p.waitForResponse((r) => r.url().endsWith('/do') && r.request().postDataJSON().op === 'list');
         await p.getByRole('button', { name: 'Neu laden' }).click();
         await again;
         await p.waitForTimeout(500);
