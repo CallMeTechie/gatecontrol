@@ -35,7 +35,7 @@ before(async () => {
   annaId = Number(add.run('anna-bridges', 'x', 'user', 'de', 'Anna').lastInsertRowid);
   benId = Number(add.run('ben-bridges', 'x', 'user', 'de', 'Ben').lastInsertRowid);
 });
-after(() => { delete process.env.GC_BRIDGES_PREVIEW; teardown(); });
+after(async () => { delete process.env.GC_BRIDGES_PREVIEW; await bridges.stop(); teardown(); });
 
 function off() {
   const s = require('../src/services/settings');

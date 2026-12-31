@@ -132,7 +132,7 @@ module.exports = (ctx) => {
 
         // cancel, once before the server has said that the upload began, once while its first part is on its way: the
         // page tidies up when it knows of the part, so the test waits for that answer and not for a time
-        const partsLeft = () => fs.readdirSync(app.home).filter((f) => f.endsWith('.part'));
+        const partsLeft = () => fs.readdirSync(app.home, { recursive: true }).map(String).filter((f) => f.endsWith('.part'));
         const cancelled = () => p.waitForResponse((r) => r.url().endsWith('/do') && r.request().postDataJSON().op === 'upload_cancel');
         for (const when of ['begin', 'part']) {
           let on;

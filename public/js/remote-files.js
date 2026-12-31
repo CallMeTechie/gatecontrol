@@ -482,12 +482,12 @@
       var of = {};
       list.forEach(function (e) { of[e.id] = e; });
       var x = { w: w, move: move, n: list.length, state: 'run', r: null, row: null };
-      var sum = { done: [], failed: [], skipped: [], kept: [], error: null, at: 0 };
+      var sum = { done: [], failed: [], skipped: [], kept: [], error: null, at: 0, tight: 0 };
       var always = null;
       pastes.push(x);
       drawUps();
       x.stop = function () { x.state = 'stopped'; if (x.job) act(w, 'paste_stop', { job: x.job }).catch(function () { /* nobody asks any more: it ends by itself */ }); };
-      function ends(r) { ['done', 'failed', 'skipped', 'kept'].forEach(function (f) { sum[f] = sum[f].concat(r[f]); }); sum.at += r.of; if (r.error) throw fault(r.error); }
+      function ends(r) { ['done', 'failed', 'skipped', 'kept'].forEach(function (f) { sum[f] = sum[f].concat(r[f]); }); sum.at += r.of; sum.tight += r.tight || 0; if (r.error) throw fault(r.error); }
       function next(answer, tries) {
         return act(w, 'paste_go', { job: x.job, answer: answer }).then(function (r) {
           x.r = r;
@@ -503,9 +503,9 @@
             return next(v, 0);
           });
         }, function (e) {
-          // no reception: the server waits two minutes for the next question
-          if (e.code !== 'offline' || tries > 5 || x.state === 'stopped') throw e;
-          return wait(K.backoff(tries)).then(function () { return next(answer, tries + 1); });
+          // no reception: the server waits two minutes for the next question. Answered while others work: it takes its turn
+          if ((e.code !== 'offline' || tries > 5) && e.code !== 'busy' || x.state === 'stopped') throw e;
+          return wait(e.code === 'busy' ? 2000 : K.backoff(tries)).then(function () { return next(answer, tries + 1); });
         });
       }
       function piece(pieces) {
@@ -523,6 +523,7 @@
         var bad = sum.failed.filter(function (f) { return f.code !== 'system'; });
         var says = bad.slice(0, 5).map(function (f) { return say(f.code, of[f.id].name, w); }).concat(bad.length > 5 ? [N('and_more', bad.length - 5)] : []);
         if (sum.kept.length) says.push(T('paste_kept', { name: of[sum.kept[0]].name }) + (sum.kept.length > 1 ? ' ' + N('and_more', sum.kept.length - 1) : ''));
+        if (sum.tight) says.push(N('paste_tight', sum.tight));
         if (sum.error && sum.error !== 'stopped') says.push((list.length > 1 ? T('partly', { n: sum.done.length.toLocaleString(o.lang), all: list.length.toLocaleString(o.lang) }) + ' ' : '') + say(sum.error, null, w));
         return (says.length ? tell(T(move ? 'move_to' : 'copy_to').replace(/ ?…$/, ''), says.join('\n')) : Promise.resolve()).then(function () {
           if (!system.length || w.turn !== S.turn) return null;
@@ -572,13 +573,14 @@
 
     /** A picture: loaded whole, and shown only when its bytes are one. */
     var PICTURE_MAX = 30 * 1024 * 1024;
+    var POINTS_MAX = 50e6; // more pixels may be too much for a phone: asked first
     function showPicture(e) {
       var w = here();
       var back = document.activeElement;
       var halt = new AbortController();
       var url = null;
       var size = el('span', { class: 'rf-state', role: 'status', text: '…' });
-      var stage = el('div', { class: 'rf-stage' });
+      var stage = el('div', { class: 'rf-stage', tabindex: '-1' });
       var me = { w: w, name: e.name, dirty: function () { return false; } };
       me.end = function () { halt.abort(); if (url) URL.revokeObjectURL(url); if (back && back.isConnected) back.focus(); };
       function no(text) {
@@ -619,6 +621,13 @@
       return act(w, 'download', { id: e.id, view: true }).then(function (r) { return load(K.downloadUrl(o.base, r.download, w.root)); }).then(function (blob) {
         if (edit !== me) return null;
         if (!blob.type) return no(T('picture_none'));
+        return blob.arrayBuffer().then(function (b) {
+          if (edit !== me) return null;
+          var d = K.pictureSize(new Uint8Array(b), blob.type);
+          return d && d.w * d.h <= POINTS_MAX ? put(blob) : askFirst(blob, d);
+        });
+      }).catch(function (x) { no(x.code === 'big' || x.code === 'too_large' ? T('picture_big') : say(x.code || 'offline', null, w)); });
+      function put(blob) {
         url = URL.createObjectURL(blob);
         var img = el('img', { alt: e.name });
         img.onload = function () { size.textContent = img.naturalWidth + ' × ' + img.naturalHeight + ' · ' + K.size(blob.size, o.lang); };
@@ -626,7 +635,17 @@
         img.src = url;
         clear(stage).appendChild(img);
         return null;
-      }).catch(function (x) { no(x.code === 'big' ? T('picture_big') : say(x.code || 'offline', null, w)); });
+      }
+      /** Shown it would need a lot of memory, or the file does not say how much: that is up to the person. */
+      function askFirst(blob, d) {
+        size.textContent = K.size(blob.size, o.lang);
+        var get = el('button', { class: 'rf-btn is-pri', text: T('download'), on: { click: function () { download(e); } } });
+        clear(stage).appendChild(el('div', { class: 'rf-empty', role: 'alert' }, [icon('image', 26), el('h3', { text: T('picture_huge') }),
+          el('p', { text: d ? T('picture_huge_text', { size: d.w.toLocaleString(o.lang) + ' × ' + d.h.toLocaleString(o.lang) }) : T('picture_unknown') }),
+          el('div', { class: 'rf-acts' }, [el('button', { class: 'rf-btn', text: T('picture_anyway'), on: { click: function () { put(blob); stage.focus(); } } }), get])]));
+        get.focus();
+        return null;
+      }
     }
 
     /** The editor takes the place of the list; the strip of the administrator and the line below stay. */
@@ -645,6 +664,8 @@
       var saving = false;
       var utf8 = false; // agreed to
       var unlocked = !r.locked; // agreed to
+      var warned = !r.danger; // told once what a mistake in this file can do
+      var note = el('div', { class: 'rf-unseen', role: 'status', hidden: true });
       var me = { w: w, name: name, dirty: function () { return dirty; } };
 
       area.value = was.text;
@@ -656,6 +677,10 @@
         var c = dirty ? K.changed(was.text, area.value) : null;
         mark.hidden = !c || !c.now;
         if (c) { mark.style.top = 10 + c.from * LINE + 'px'; mark.style.height = c.now * LINE + 'px'; }
+        var un = K.unseen(area.value, was.latin1);
+        var says = un ? N(un.turns ? 'text_turns' : 'text_unseen', un.count).split('{{line}}').join(un.line) : '';
+        if (note.textContent !== says) note.textContent = says;
+        note.hidden = !un;
         drawState();
       }
       function drawState() {
@@ -706,6 +731,9 @@
           return ask(T('text_utf8_title'), [el('p', { text: T('text_utf8') })], [{ text: T('text_utf8_do'), cls: 'is-pri', value: true }]).then(function (y) { if (y && edit === me) { utf8 = true; save(then); } });
         }
         if (bytes.length > TEXT_MAX) return tell(T('text_not_saved'), T('text_grown'));
+        if (!warned) {
+          return ask(r.danger === 'login' ? T('text_login_title', { name: me.name }) : T('text_system_title', { name: me.name }), [el('p', { text: r.danger === 'login' ? T('text_login') : T('text_system') }), r.gap ? el('p', { text: T('text_gap') }) : null], [{ text: T('text_save'), cls: 'is-pri', value: true }]).then(function (y) { if (y && edit === me) { warned = true; save(then); } });
+        }
         if (!unlocked) {
           return ask(T('text_locked_title', { name: me.name }), [el('p', { text: T('text_locked') })], [{ text: T('text_locked_do'), cls: 'is-pri', value: true }]).then(function (y) { if (y && edit === me) { unlocked = true; save(then); } });
         }
@@ -718,6 +746,7 @@
       function saved(x, now) {
         r.id = x.id;
         r.stamp = x.stamp;
+        if (x.rights) r.rights = x.rights;
         was = now;
         utf8 = false;
         live.textContent = T('text_saved', { name: me.name });
@@ -742,12 +771,17 @@
         }, function (x) { return conflict(null, x.code, text, bytes); });
       }
       function asCopy(bytes) {
-        return during(put(bytes, { dir: r.dir, id: r.id, taken: 'both' })).then(function (x) { me.name = x.name; showName(); return act(w, 'text', { dir: r.dir, id: x.id }); }).then(function (n) { r = n; unlocked = true; saved(n, K.textIn(n.text, n.latin1)); }, function (x) { return tell(T('text_not_saved'), say(x.code, me.name, w) + '\n' + T('text_kept')); });
+        var tight = false;
+        return during(put(bytes, { dir: r.dir, id: r.id, taken: 'both', rights: r.rights })).then(function (x) { tight = x.tight; me.name = x.name; showName(); return act(w, 'text', { dir: r.dir, id: x.id }); }).then(function (n) { r = n; unlocked = warned = true; saved(n, K.textIn(n.text, n.latin1)); return tight ? onlyOwner() : null; }, function (x) { return tell(T('text_not_saved'), say(x.code, me.name, w) + '\n' + T('text_kept')); });
       }
+      function onlyOwner() { return tell(T('text_saved', { name: me.name }), T('text_tight')); }
       /** Somebody else wrote meanwhile. now: what is there; else `code`, why it cannot be shown. */
       function conflict(now, code, text, bytes) {
         var gone = code === 'not_found';
-        return ask(T(gone ? 'text_gone_title' : 'text_stale_title', { name: me.name }), [el('p', { text: (gone ? T('text_gone') : now ? T('text_stale', { when: K.when(now.mtime, o.lang) }) : say(code, null, w)) + ' ' + T('text_kept') })], [
+        var other = !!now && now.rights !== r.rights; // whose it is or who may read it
+        var there = now ? K.textIn(now.text, now.latin1) : null;
+        var says = gone ? T('text_gone') : !now ? say(code, null, w) : [there.text === was.text && other ? '' : T('text_stale', { when: K.when(now.mtime, o.lang) }), other ? T('text_stale_rights') : ''].filter(Boolean).join(' ');
+        return ask(T(gone ? 'text_gone_title' : 'text_stale_title', { name: me.name }), [el('p', { text: says + ' ' + T('text_kept') })], [
           { text: T('text_copy'), value: 'copy' },
           now ? { text: T('text_reload'), value: 'reload' } : null,
           now || gone ? { text: T(gone ? 'text_save' : 'text_replace'), cls: gone ? 'is-pri' : 'is-danger', value: 'replace' } : null,
@@ -755,14 +789,18 @@
           if (!v || edit !== me) return null;
           if (v === 'reload') { edit = null; startEdit(w, me.name, now); edit.end = me.end; return null; }
           if (v === 'copy') return asCopy(bytes);
-          return during(put(bytes, gone ? { dir: r.dir, id: r.id, taken: 'ask' } : { dir: r.dir, id: r.id, taken: 'replace', stamp: now.stamp })).then(function (x) {
+          var tight = false;
+          return during(put(bytes, gone ? { dir: r.dir, id: r.id, taken: 'ask', rights: r.rights } : { dir: r.dir, id: r.id, taken: 'replace', stamp: now.stamp })).then(function (x) {
+            if (now) r.rights = now.rights;
+            tight = x.tight;
             return x.stamp ? x : act(w, 'text', { dir: r.dir, id: x.id });
-          }).then(function (x) { sent(x, bytes); }, function (x) { return refused(x, text, bytes); });
+          }).then(function (x) { sent(x, bytes); return tight ? onlyOwner() : null; }, function (x) { return refused(x, text, bytes); });
         });
       }
 
       clear(page);
       page.appendChild(el('header', { class: 'rf-head' }, [round('back', T('text_back'), leave, 'rf-back-on'), el('h2', { class: 'rf-title' }, [title]), state, S.write ? drops : null, S.write ? saves : null]));
+      page.appendChild(note);
       page.appendChild(el('div', { class: 'rf-sheet' }, [el('div', { class: 'rf-gutter' }, [numbers]), el('div', { class: 'rf-paper' }, [mark, area])]));
       showName();
       edit = me;

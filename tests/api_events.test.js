@@ -74,12 +74,14 @@ describe('SSE /api/v1/events', () => {
     const res = {
       writeHead() {}, flushHeaders() {}, end() {},
       write() { writeCount++; return false; },
-      once() {},
+      once() {}, removeListener() {},
     };
-    const req = { on() {} };
+    let close;
+    const req = { on(name, fn) { if (name === 'close') close = fn; } };
     sseHandler(req, res);
     bus.publish('peer', { peerId: 1 });
     bus.publish('peer', { peerId: 2 });
+    close();
     assert.equal(writeCount, 1);
   });
 });

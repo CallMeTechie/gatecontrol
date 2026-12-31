@@ -26,7 +26,7 @@ function admin(userId) {
   const u = getDb().prepare("SELECT id, username, display_name FROM users WHERE id = ? AND enabled = 1 AND role = 'admin'").get(userId);
   return u ? { id: u.id, username: u.username, name: u.display_name || u.username } : null;
 }
-const peer = (id) => (Number.isSafeInteger(id) ? getDb().prepare('SELECT id, name, enabled, user_id, allowed_ips, public_key FROM peers WHERE id = ?').get(id) || null : null);
+const peer = (id) => (Number.isSafeInteger(id) ? getDb().prepare('SELECT id, name, enabled, user_id, allowed_ips, public_key, expires_at FROM peers WHERE id = ?').get(id) || null : null);
 /** The addresses of a computer in the VPN. */
 const addresses = (p) => String((p && p.allowed_ips) || '').split(',').map((a) => a.trim().split('/')[0]).filter(Boolean);
 const hasDevice = (peerId) => !!getDb().prepare("SELECT 1 FROM api_tokens WHERE peer_id = ? AND COALESCE(device_role, 'personal') <> 'household' LIMIT 1").get(peerId);
@@ -63,9 +63,14 @@ function tooNew(userId, since, now = Date.now()) {
   return first === since && !(lost && now - lost < FACTOR_AGE_MS) ? null : from;
 }
 
+/** Linux computers whose agent has a token of its own and spoke to this server. */
+const computers = () => getDb().prepare("SELECT id, name FROM peers WHERE client_platform = 'linux' AND enabled = 1 AND COALESCE(peer_type, 'client') <> 'gateway' ORDER BY name COLLATE NOCASE, id").all().filter((p) => hasDevice(p.id));
+
 /** Why a computer cannot be managed by this person, null when it can. */
 function peerProblem(p, ownerId) {
   if (!p || p.enabled !== 1) return 'computer';
+  // the device is switched off by a timer, up to a minute later
+  if (p.expires_at && String(p.expires_at) < new Date().toISOString()) return 'computer';
   if (p.user_id != null && p.user_id !== ownerId) return 'computer';
   return hasDevice(p.id) ? null : 'computer';
 }
@@ -83,8 +88,14 @@ function problemOf(a) {
   return computerBasis(p) === a.computer_basis ? null : 'moved';
 }
 
+/** Areas set to „alone“ in which Claude can do more than when the person confirmed it: it asks there again. */
+function renewed(a) {
+  const areas = stage.readAreas(a.areas);
+  const known = store.parse(a.alone) || {};
+  return Object.keys(areas).filter((x) => x !== 'read' && areas[x] === 'alone' && !require('./functions').loosened(x).every((f) => Array.isArray(known[x]) && known[x].includes(f)));
+}
 /** The areas of an access as they count. */
-const areasOf = (a) => stage.readAreas(a.areas);
+const areasOf = (a) => ({ ...stage.readAreas(a.areas), ...Object.fromEntries(renewed(a).map((x) => [x, 'ask'])) });
 
 /** Deciding from the computer Claude works on would let Claude decide: a browser there is not enough of a person. */
 function sameComputer(ip, p) {
@@ -92,7 +103,7 @@ function sameComputer(ip, p) {
   return addresses(p).includes(plain);
 }
 
-const KEYS = { create: ['peerId', 'account', 'areas'], change: ['enabled', 'areas'] };
+const KEYS = { create: ['peerId', 'account', 'areas'], change: ['enabled', 'areas', 'webDomain'] };
 /**
  * What the page asks for, checked and complete: exactly this is confirmed and then stored.
  * id null: a new access. → { id, peerId, account, enabled, areas, asks, was }  asks: needs a confirmation
@@ -110,16 +121,16 @@ function plan(id, body, userId) {
   }
   const a = store.access(id);
   if (!a || a.revoked_at) throw new McpError('not_found');
-  const was = { enabled: a.enabled === 1, areas: areasOf(a) };
+  const was = { enabled: a.enabled === 1, areas: areasOf(a), webDomain: a.web_domain || null };
   if (b.enabled !== undefined && typeof b.enabled !== 'boolean') throw new McpError('invalid', { field: 'enabled' });
-  const next = { enabled: b.enabled === undefined ? was.enabled : b.enabled, areas: b.areas === undefined ? was.areas : stage.mergeAreas(was.areas, b.areas) };
-  const asks = (next.enabled && !was.enabled) || stage.looser(was.areas, next.areas);
+  const next = { enabled: b.enabled === undefined ? was.enabled : b.enabled, areas: b.areas === undefined ? was.areas : stage.mergeAreas(was.areas, b.areas), webDomain: b.webDomain === undefined ? was.webDomain : require('./web').domainFor(b.webDomain) };
+  const asks = (next.enabled && !was.enabled) || stage.looser(was.areas, next.areas) || (next.webDomain !== was.webDomain && next.webDomain !== null);
   // others may only make it stricter
   if (asks && a.owner_user_id !== userId) throw new McpError('not_yours');
   return { id, peerId: a.peer_id, account: a.account, ...next, asks, was };
 }
 /** What the confirmation is bound to: also what it was before, so that nothing changed in between slips in. */
-const purposeOf = (p) => `mcp:access:${store.sha(store.canonical({ id: p.id, peerId: p.peerId, account: p.account, enabled: p.enabled, areas: p.areas, was: p.was }))}`;
+const purposeOf = (p) => `mcp:access:${store.sha(store.canonical({ id: p.id, peerId: p.peerId, account: p.account, enabled: p.enabled, areas: p.areas, webDomain: p.webDomain || null, was: p.was }))}`;
 
 function save(p, userId, now = Date.now()) {
   if (p.id !== null) {
@@ -134,10 +145,10 @@ function view(a, userId) {
   const p = peer(a.peer_id);
   const owner = a.owner_user_id == null ? null : getDb().prepare('SELECT username, display_name FROM users WHERE id = ?').get(a.owner_user_id);
   return {
-    id: a.id, peerId: a.peer_id, computer: p ? p.name : null, account: a.account, enabled: a.enabled === 1, problem: problemOf(a), areas: areasOf(a),
+    id: a.id, peerId: a.peer_id, computer: p ? p.name : null, account: a.account, enabled: a.enabled === 1, problem: problemOf(a), areas: areasOf(a), renewed: renewed(a), webDomain: a.web_domain || null, addresses: require('./web').openFor(a.id).map(({ address, endsAt }) => ({ address, endsAt })), braked: a.brake_at ? new Date(a.brake_at).toISOString() : null,
     owner: owner ? { name: owner.display_name || owner.username, self: a.owner_user_id === userId } : null,
     createdAt: new Date(a.created_at).toISOString(), lastUsedAt: a.last_used_at ? new Date(a.last_used_at).toISOString() : null,
   };
 }
 
-module.exports = { stopped, setStopped, licensed, admin, peer, problemOf, tooNew, areasOf, sameComputer, plan, purposeOf, save, view };
+module.exports = { _personBasis: personBasis, _computerBasis: computerBasis, stopped, setStopped, licensed, admin, peer, computers, problemOf, tooNew, areasOf, renewed, sameComputer, plan, purposeOf, save, view };

@@ -5212,6 +5212,109 @@ const migrations = [
         BEGIN INSERT INTO mcp_marks (kind, ref, rev, factor_lost_at) VALUES ('peer', NEW.peer_id, 1, NULL) ON CONFLICT(kind, ref) DO UPDATE SET rev = rev + 1, factor_lost_at = COALESCE(excluded.factor_lost_at, factor_lost_at); END;`,
     detect: (db) => ['mcp_accesses', 'mcp_requests', 'mcp_request_steps', 'mcp_marks', 'mcp_factors'].every((t) => tableExists(db, t)),
   },
+  {
+    version: 186,
+    name: 'mcp_way_in',
+    // The way in for Claude Code (docs/feature-mcp.md „Eingang“): the short-lived keys the agent of a computer gets
+    // (only their hash), how often an access looked something up, per hour and function, never what it saw, and which
+    // computers have an agent that knows Claude Code.
+    sql: `
+      CREATE TABLE IF NOT EXISTS mcp_tokens (
+        hash TEXT PRIMARY KEY,
+        access_id INTEGER NOT NULL REFERENCES mcp_accesses(id) ON DELETE CASCADE,
+        expires_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS mcp_reads (
+        access_id INTEGER NOT NULL REFERENCES mcp_accesses(id) ON DELETE CASCADE,
+        hour INTEGER NOT NULL,
+        function TEXT NOT NULL,
+        n INTEGER NOT NULL DEFAULT 0,
+        first_at INTEGER NOT NULL,
+        PRIMARY KEY (access_id, hour, function)
+      );
+      CREATE TABLE IF NOT EXISTS mcp_agents (
+        peer_id INTEGER PRIMARY KEY REFERENCES peers(id) ON DELETE CASCADE,
+        seen_at INTEGER NOT NULL
+      );`,
+    detect: (db) => ['mcp_tokens', 'mcp_reads', 'mcp_agents'].every((t) => tableExists(db, t)),
+  },
+  {
+    version: 187,
+    name: 'mcp_undo',
+    // Taking back what Claude Code changed (docs/feature-mcp.md „Rückgängig“): how the place was after a step, the step
+    // that leads back, which request takes back which, and whether the person began it.
+    sql: `
+      ALTER TABLE mcp_requests ADD COLUMN undo_of TEXT;
+      ALTER TABLE mcp_requests ADD COLUMN by_person INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE mcp_request_steps ADD COLUMN after TEXT;
+      ALTER TABLE mcp_request_steps ADD COLUMN undo TEXT;`,
+    detect: (db) => hasColumn(db, 'mcp_requests', 'by_person') && hasColumn(db, 'mcp_request_steps', 'undo'),
+  },
+  {
+    version: 188,
+    name: 'mcp_web',
+    // Claude Code makes web addresses (docs/feature-mcp.md „Nur im VPN, für diesen Rechner“) and works alone within limits:
+    // the domain of an access, what „alone“ was confirmed for, the brake, the addresses it made with their end.
+    sql: `
+      ALTER TABLE mcp_accesses ADD COLUMN web_domain TEXT;
+      ALTER TABLE mcp_accesses ADD COLUMN alone TEXT;
+      ALTER TABLE mcp_accesses ADD COLUMN brake_at INTEGER;
+      ALTER TABLE mcp_accesses ADD COLUMN brake_from INTEGER;
+      ALTER TABLE mcp_requests ADD COLUMN replaced_by TEXT;
+      UPDATE mcp_accesses SET alone = '{"devices":["peers.rename@1"]}' WHERE json_valid(areas) AND json_extract(areas, '$.devices') = 'alone';
+      CREATE TABLE IF NOT EXISTS mcp_actions (
+        access_id INTEGER NOT NULL REFERENCES mcp_accesses(id) ON DELETE CASCADE,
+        user_id INTEGER NOT NULL,
+        at INTEGER NOT NULL,
+        kind TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_mcp_actions ON mcp_actions(access_id, kind, at);
+      CREATE TABLE IF NOT EXISTS mcp_web (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        access_id INTEGER REFERENCES mcp_accesses(id) ON DELETE SET NULL,
+        route_id INTEGER,
+        domain TEXT NOT NULL,
+        target_ip TEXT NOT NULL,
+        port INTEGER NOT NULL,
+        https INTEGER NOT NULL DEFAULT 0,
+        internet INTEGER NOT NULL DEFAULT 0,
+        login INTEGER NOT NULL DEFAULT 0,
+        listed INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        ends_at INTEGER,
+        closed_at INTEGER,
+        ref TEXT NOT NULL DEFAULT '',
+        sum TEXT
+      );
+      -- at the route itself, so that a backup and the copy before a migration keep it: who made it, when, until when
+      ALTER TABLE routes ADD COLUMN claude_ref TEXT;
+      ALTER TABLE routes ADD COLUMN claude_from INTEGER;
+      ALTER TABLE routes ADD COLUMN claude_until INTEGER;`,
+    detect: (db) => hasColumn(db, 'mcp_accesses', 'web_domain') && hasColumn(db, 'routes', 'claude_until') && ['mcp_actions', 'mcp_web'].every((t) => tableExists(db, t)),
+  },
+  {
+    version: 189,
+    name: 'net_trials',
+    // A network change on trial (docs/feature-net-trial.md): what was there before (JSON), written down before anything
+    // changes. started_at by the clock on the wall, up since the machine started (boot). fetched: devices whose app got the new state.
+    sql: `
+      CREATE TABLE IF NOT EXISTS net_trials (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        place TEXT NOT NULL,
+        state TEXT NOT NULL,
+        code TEXT,
+        user_id INTEGER NOT NULL,
+        source TEXT NOT NULL,
+        before TEXT NOT NULL,
+        after TEXT,
+        started_at INTEGER NOT NULL,
+        up INTEGER NOT NULL,
+        boot TEXT,
+        fetched TEXT,
+        ended_at INTEGER
+      );`,
+    detect: (db) => tableExists(db, 'net_trials'),
+  },
 ];
 
 module.exports = { migrations };

@@ -56,7 +56,7 @@ before(async () => {
   adminId = db.prepare("SELECT id FROM users WHERE role = 'admin' ORDER BY id LIMIT 1").get().id;
   userId = Number(db.prepare("INSERT INTO users (username, password_hash, role, enabled) VALUES ('kind', 'x', 'user', 1)").run().lastInsertRowid);
 });
-after(() => teardown());
+after(async () => { await require('../src/services/plugins').stop(); teardown(); });
 
 describe('who may', () => {
   it('only an administrator with a request to this plugin in flight; the actions need a changing one', async () => {

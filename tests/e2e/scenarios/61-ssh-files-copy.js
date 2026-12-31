@@ -102,15 +102,35 @@ module.exports = (ctx) => {
         await dlg(p).getByText('passt nicht in sich selbst').waitFor();
         await dlg(p).getByRole('button', { name: 'Schließen' }).click();
 
+        // some belong to somebody else than their folder: said in words
+        await p.route('**/do', async (r) => { if (r.request().postDataJSON().op !== 'paste_go') { await r.continue(); return; } const a = await r.fetch(); await r.fulfill({ response: a, json: { ...await a.json(), tight: 2 } }); });
+        await menu(p, 'notizen.txt', 'Kopieren nach');
+        await into(p, 'bilder');
+        await dlg(p).locator('.rf-crumbs b', { hasText: 'bilder' }).waitFor();
+        await dlg(p).getByRole('button', { name: 'Hierhin kopieren' }).click();
+        await dlg(p).getByText('Bei 2 Dateien und Ordnern').waitFor();
+        await ctx.shot(p, '61-copy-tight', false);
+        const said = await dlg(p).textContent();
+        await dlg(p).getByRole('button', { name: 'Schließen' }).click();
+        await p.unroute('**/do');
+        step('files copy: copies only their owner may open are said', /Diese Kopien darf nur ihr Besitzer öffnen/.test(said) && text('bilder', 'notizen.txt') === 'n', said);
+
         // a long one: how far it is, and stopped
         fs.mkdirSync(at('viele'));
         for (let i = 0; i < 300; i++) fs.writeFileSync(at('viele', `f${i}`), 'x'.repeat(5000));
         await p.locator('.rf-head').getByRole('button', { name: 'Neu laden' }).click();
         await row(p, 'viele').waitFor();
-        let n = 0;
+        // the page stands still as soon as it was told of some bytes, however long the device takes to come to them
+        let some = false;
         let go;
         const held = new Promise((r) => { go = r; });
-        await p.route('**/do', async (r) => { if (r.request().postDataJSON().op === 'paste_go' && ++n === 2) await held; await r.fallback(); });
+        await p.route('**/do', async (r) => {
+          if (r.request().postDataJSON().op !== 'paste_go') { await r.fallback(); return; }
+          if (some) await held;
+          const a = await r.fetch();
+          some = (await a.json()).bytes > 1024;
+          await r.fulfill({ response: a });
+        });
         app.slow(150); // each new file takes a moment
         await menu(p, 'viele', 'Kopieren nach');
         await into(p, 'webseite');

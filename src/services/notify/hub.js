@@ -466,7 +466,9 @@ function emitMcp(type, { userId, requestId, accessId, factor, when, ttlS = null 
   if (!Object.hasOwn(MCP_NOTES, type) || !num(userId) || !about) return null;
   // it goes to one person: in their language
   const lang = text.userLang(num(userId));
-  const actions = type === 'mcp_request_waiting' ? [{ id: 'mcp_request_reject', label: text.t(lang, 'push.action.plan_reject'), type: 'callback' }] : [];
+  // nothing about it is said on the way: the page asks for the sign-in of the administration first
+  const look = type.startsWith('mcp_request_') ? [{ id: 'mcp_request_view', label: text.t(lang, 'push.action.plan_view'), type: 'open_portal', target: `/portal/claude/${requestId}` }] : [];
+  const actions = type === 'mcp_request_waiting' ? [...look, { id: 'mcp_request_reject', label: text.t(lang, 'push.action.plan_reject'), type: 'callback' }] : look;
   if (type.startsWith('mcp_factor_')) {
     if (type !== 'mcp_factor_stays') actions.push({ id: 'mcp_factor_not_me', label: text.t(lang, 'push.action.not_me'), type: 'callback' });
     actions.push({ id: 'mcp_factor_look', label: text.t(lang, 'push.action.sign_in_settings'), type: 'open_portal', target: '/portal/sign-in-settings' });
@@ -475,6 +477,22 @@ function emitMcp(type, { userId, requestId, accessId, factor, when, ttlS = null 
     eventId: 'mcp_request', eventType: type, topic: 'admin_notice', source: 'system', priority: MCP_NOTES[type],
     title: sanitize.title(text.t(lang, `push.type.${type}`)), body: sanitize.body(text.t(lang, `push.body.${type}`, when ? { when: when(lang) } : undefined)), collapseKey: about, ttlS,
     data: sanitize.data({ route: 'inbox', ...(actions.length ? { actions } : {}) }, { core: true }).data, target: { users: [num(userId)] },
+  }, { route: { users: [num(userId)], unmutable: true } });
+}
+
+const TRIAL_NOTES = Object.freeze({ started: 'high', returned: 'high', changed: 'normal', stuck: 'high' });
+/**
+ * A network change on trial (services/netTrial.js), to the person who confirmed it, past every rule: whoever does not hear
+ * of it cannot say „Passt so“. The text names no setting. → { id, devices } or null
+ */
+function emitNetTrial(what, { userId, trialId }) {
+  if (!Object.hasOwn(TRIAL_NOTES, what) || !num(userId) || !num(trialId)) return null;
+  const lang = text.userLang(num(userId));
+  const type = `net_trial_${what}`;
+  return publish({
+    eventId: 'net_trial', eventType: type, topic: 'admin_notice', source: 'system', priority: TRIAL_NOTES[what],
+    title: sanitize.title(text.t(lang, `push.type.${type}`)), body: sanitize.body(text.t(lang, `push.body.${type}`)), collapseKey: `net-trial:${num(trialId)}`, ttlS: what === 'started' ? 180 : null,
+    data: sanitize.data({ route: 'inbox' }, { core: true }).data, target: { users: [num(userId)] },
   }, { route: { users: [num(userId)], unmutable: true } });
 }
 
@@ -1123,7 +1141,7 @@ function topicsForUser(userId, lang) {
 
 function _resetForTest() { lastEmit.clear(); }
 
-module.exports = { emitMcp,
+module.exports = { emitMcp, emitNetTrial,
   emitActivity, webhookAllowed, publish, claimMail, sweepEmail, releaseHeld, tick, revoke, emitPlugin,
   sendManual, sendTest, resend, onAck, markRead, syncRead, topicsForUser, writeDelivery, pushRows, licensed,
   coreContext, coreTitle, coreFacts, coreBody, sendMailNow, deliverLate, fmtWhen, wlanUpdate, updateOpen, revokeOpen, _resetForTest,

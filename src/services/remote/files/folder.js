@@ -5,27 +5,28 @@
 const paths = require('./paths');
 const parts = require('./parts');
 const mounts = require('./mounts');
-const { move, free } = require('./move');
-const { removeTree } = require('./tree');
+const { move, make, here } = require('./move');
 const { SftpError } = require('./sftp');
 
 const LINKS_MAX = 500; // links whose target is looked at
 
 /**
  * → { path, entries: [{ id, name, utf8, type, size, mtime, mode, uid, gid, link?, links? }], more, space }
- * path: the real one. links: a file with so many names (hard links), only when more than one. link: { target, type | null } (null: the target is gone or not to be seen). Uploads of
- * GateControl under way are left out; the ones nobody finished within a day are removed.
+ * path: the real one. links: a file with so many names (hard links), only when more than one. link: { target, type | null }
+ * (null: the target is gone or not to be seen). Uploads of GateControl under way are left out. `write`: files nobody
+ * finished within a day are removed. Looking removes nothing else: an unfinished folder that was left behind is shown, the
+ * person can delete it.
  */
-async function read(sftp, dir, { now = Date.now(), root = false } = {}) {
+async function read(sftp, dir, { now = Date.now(), write = false } = {}) {
   const path = (await sftp.realpath(paths.absolute(dir))).raw;
   const { entries, more } = await sftp.list(path);
   const out = [];
   const links = [];
   for (const e of entries) {
     if (parts.isPart(e)) {
-      // as root a folder lies only in the closed bin (trash.js sweep): what looks like one here may be somebody's trap
-      if (parts.stale(e, now) && !(root && e.attrs.type === 'dir')) removeTree(sftp, paths.join(path, e.raw)).catch(() => {});
-      continue;
+      // one name goes, whatever it is by now (never what a link leads to, never what is in a folder)
+      if (write && e.attrs.type === 'file' && parts.stale(e, now)) sftp.unlink(paths.join(path, e.raw)).catch(() => {});
+      if (e.attrs.type !== 'dir' || parts.known(e)) continue;
     }
     const a = e.attrs;
     const x = { id: paths.idOf(e.raw), name: e.name, utf8: e.utf8, type: a.type || 'other', size: a.size, mtime: a.mtime, mode: a.mode == null ? null : a.mode & 0o7777, uid: a.uid, gid: a.gid };
@@ -43,23 +44,26 @@ async function read(sftp, dir, { now = Date.now(), root = false } = {}) {
   return { path, entries: out, more, space };
 }
 
-/** A new folder → its path; the name is taken: "exists". `owner` ({ uid, gid }, as root) needs the bin of root. */
+/** A new folder in the real folder `dir` → its path; the name is taken: "exists", `dir` is another one by now: "moved". `owner` ({ uid, gid }, as root) needs the bin of root. */
 async function create(sftp, dir, name, { owner = null, trash = null } = {}) {
-  const p = paths.join((await sftp.realpath(paths.absolute(dir))).raw, name);
-  await free(sftp, p);
-  if (owner) await trash.folderFor(p, owner, 0o755); else await sftp.mkdir(p, 0o755);
+  const at = paths.absolute(dir);
+  const p = paths.join(at, name);
+  await here(sftp, [at]);
+  if (owner) await trash.folderFor(p, owner, 0o755); else await make(sftp, p, 0o755, trash ? { closed: (d) => trash.isPrivate(d) } : {});
   return p;
 }
 
 /** Another name in the same folder → the new path. `system`, `also`: as in trash.js. */
-async function rename(sftp, path, name, { system = false, also = [] } = {}) {
+async function rename(sftp, path, name, { system = false, also = [], trash = null } = {}) {
   const from = await paths.real(sftp, path);
+  if (!from.equals(paths.absolute(path))) throw new SftpError('moved');
   const danger = mounts.danger(await mounts.read(sftp), from, also);
   if (danger === 'root' || (danger && !system)) throw new SftpError('system');
   await sftp.lstat(from);
   const to = paths.join(paths.split(from).dir, name);
   if (to.equals(from)) return from;
-  await move(sftp, from, to);
+  if (trash && trash.root && !(await trash.isPrivate(paths.split(from).dir))) await trash.rename(from, to, { system });
+  else await move(sftp, from, to, trash ? { closed: (d) => trash.isPrivate(d) } : {});
   return to;
 }
 

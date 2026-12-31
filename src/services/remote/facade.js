@@ -41,6 +41,7 @@
 // host (peer_hostname, peer_fqdn, peer_fqdn_primary — undefined in the answer)
 // gets them (internal_dns), so the plugin needs no access to the peers.
 
+const { isToken, personId } = require('../../utils/principal');
 const logger = require('../../utils/logger');
 
 const DATASET_PLUGIN = 'gatecontrol-remote';
@@ -198,7 +199,10 @@ function middleware(op) {
   if (!OPS.has(op)) throw new Error('unknown facade op ' + op);
   return async (req, res, next) => {
     // the admin API: only the app tokens; the admin's browser session keeps the core's answers
-    if (ADMIN_OPS.has(op) && !req.tokenAuth) return next();
+    if (ADMIN_OPS.has(op) && !isToken(req)) {
+      // „no token“ is not „a browser“: Claude Code is neither (docs/feature-mcp.md „Was Claude ist“)
+      return personId(req) !== null ? next() : res.status(403).json({ ok: false, error: 'session_required' });
+    }
     const plugin = active();
     if (!plugin) return next();
     if (!running(plugin.id)) {
