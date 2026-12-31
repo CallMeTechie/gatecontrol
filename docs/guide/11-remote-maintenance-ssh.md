@@ -126,6 +126,26 @@ On a Synology, SSH must be on in DSM (Control Panel → Terminal & SNMP).
 **Check:** The terminal shows “SSH · <gateway> · gcadmin” on top and a prompt
 like `gcadmin@gw-keller:~$`.
 
+### Step 4: view and transfer files (optional)
+
+Without typing commands you can also view, upload, download, rename and delete
+files on the gateway.
+
+1. Open **Settings › Remote maintenance over SSH** and switch on **Allow files
+   on gateways**. The switch is off at first.
+2. On the gateway page, under **Features**, click **Files** and confirm as for
+   the terminal. While the terminal is open, **Files** is there as well.
+
+Good to know:
+
+- What you delete stays in the **bin** for 30 days and can be brought back.
+- For files that belong to the system there is **Open as administrator**. A red
+  bar shows while it applies.
+- Files the next update of the gateway replaces are marked.
+- Who uploads, downloads, changes or deletes what is in the log, never the
+  contents.
+- After 30 minutes without use it ends. Switching it off ends the files at once.
+
 ## Using the key in Remote access too
 
 The same key is the sign-in **“GateControl key”** in the plugin **“Remote

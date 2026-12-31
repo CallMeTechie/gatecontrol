@@ -329,8 +329,10 @@ Keine Zeile gibt es nur, wenn vor der ersten Änderung abgelehnt wurde (Name ver
 5. **Begrenzung:** eine Grenze für Anfragen je Adresse (`remoteFilesLimiter`) und eine für offene Bereiche.
 
 Beenden (`gc.remote.end`, Entzug) trifft auch ein Ticket, das gerade erst entsteht: `create()` antwortet dann `not_allowed`, ein Terminal verliert
-bei `files: true` nur seine Dateien. Endet der Bereich beim Verbinden, wartet die Antwort auf nichts mehr. Eine Übertragung, bei der
-5 Minuten lang nichts ankommt oder abgenommen wird (`limits.stall`), endet von selbst, sonst hielte sie den Bereich bis zum Ende des Tickets offen.
+bei `files: true` nur seine Dateien. Endet der Bereich beim Verbinden, wartet die Antwort auf nichts mehr. Ein Upload, bei dem
+5 Minuten lang nichts ankommt (`limits.stall`), und ein Download, von dem 30 Minuten lang nichts abgenommen wird (`limits.stallDown`), enden von
+selbst, sonst hielten sie den Bereich bis zum Ende des Tickets offen. Ein Download hat länger Zeit, weil der Weg zum Browser Megabytes auf
+einmal aufnimmt und sich bei langsamer Leitung lange nicht meldet.
 Bei einem Upload schickt die Seite das Teilstück erneut.
 
 `person` und `audit` sind Pflicht, mit `sudo` auch `target` und `login` (Text oder Funktion), sonst entsteht kein `Workspace`.

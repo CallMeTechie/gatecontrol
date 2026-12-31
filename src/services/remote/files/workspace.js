@@ -39,8 +39,9 @@ const AT_ONCE = 4; // requests of one area that run at a time; more wait
 const WAITING_MAX = 20;
 const running = new Map(); // person → transfers under way
 // ms: a file that is just being replaced is brought to its end before the connection goes, but not for ever
-// stall: a transfer that does not move for this long (a browser that reads or sends nothing more) ends by itself
-const limits = { grace: 3000, stall: 5 * 60 * 1000 };
+// stall, stallDown: an upload or a download that does not move for this long ends by itself. A download has longer: the
+// way to the browser takes megabytes at once, and a slow line says nothing until they are through
+const limits = { grace: 3000, stall: 5 * 60 * 1000, stallDown: 30 * 60 * 1000 };
 
 // refused before anything was changed: no line in the log
 const NOTHING_DONE = new Set(['invalid', 'system', 'exists', 'is_folder', 'no_trash', 'mounted', 'moved', 'in_trash', 'not_found', 'busy', 'offset', 'size', 'no_space', 'unsupported']);
@@ -122,6 +123,7 @@ class Workspace {
   close(reason = 'closed') {
     if (this.ended) return;
     this.ended = reason;
+    this.why = reason; // 'normal': the page is closed. Nobody goes on with what was begun, so its parts go as well
     if (this.root) this.root.close('ended', reason);
     this.aborter.abort(new SftpError('ended'));
     for (const go of this.waiting.splice(0)) go();
@@ -143,8 +145,7 @@ class Workspace {
     this.uploads.clear();
     const live = this.sftp && !this.sftp.closed;
     const wait = also.filter(Boolean);
-    // the page is closed ('normal'): nobody goes on with what was begun, so its part goes as well
-    const left = (u) => u.finishing || u.old || (!u.done && (u.cancelled || this.ended === 'normal'));
+    const left = (u) => u.finishing || u.old || (!u.done && (u.cancelled || this.why === 'normal'));
     if (live) wait.push(...all.filter(left).map((u) => this._through(u)));
     const last = () => { shut(); for (const u of all) this._left(u); };
     if (!wait.length) { last(); return; }
@@ -154,7 +155,7 @@ class Workspace {
 
   async _through(u) {
     await u.finishing;
-    if (!u.done && (u.cancelled || this.ended === 'normal')) await u.cancel(this.sftp).catch(() => {}); // its part still lies there
+    if (!u.done && (u.cancelled || this.why === 'normal')) await u.cancel(this.sftp).catch(() => {}); // its part still lies there
     await this._giveBack(u, this.sftp);
   }
 
@@ -333,6 +334,10 @@ class Workspace {
       root.announce();
       for (const { target, old } of this.owed.splice(0)) root.bringBack(target, old);
       return {};
+    } catch (e) {
+      // what sudo says while the access ends is only its end
+      if (this.ended) throw new SftpError('ended');
+      throw e;
     } finally { this.rising = false; }
   }
 
@@ -652,7 +657,7 @@ class Workspace {
     const cut = () => { done().catch(() => {}); };
     // the browser takes nothing more: over, or it would keep the area open as long as its ticket lives
     const stalled = new AbortController();
-    const timer = setTimeout(() => { stalled.abort(new SftpError('timeout')); cut(); }, limits.stall);
+    const timer = setTimeout(() => { stalled.abort(new SftpError('timeout')); cut(); }, limits.stallDown);
     const done = async () => {
       if (over) return;
       over = true;
@@ -698,6 +703,7 @@ class RootArea extends Workspace {
   close(reason, why = reason, waited = false) {
     if (this.ended) return;
     this.ended = reason;
+    this.why = why;
     this.aborter.abort(new SftpError(reason));
     if (waited) this.sftp.close(reason);
     this._end([], () => {

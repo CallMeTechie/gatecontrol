@@ -255,6 +255,7 @@ async function create(plugin, a, ctx = {}) {
   stillAsked(asked);
   if (tickets.size >= TICKETS_MAX) throw new SessionError('limit', 'too_many_tickets');
   const ref = crypto.randomBytes(32).toString('base64url');
+  draft.ref = ref;
   const now = Date.now();
   tickets.set(ref, {
     kind: 'session', ref, pluginId: plugin.id, userId: user.id, target, protocol, engine, mode, record, tmux, credential, options, files: draft.files,
@@ -365,6 +366,17 @@ function endOrphans(reason) {
 
 /** The refs of the tickets `filter(ticket)` picks. */
 function refsWhere(filter) { return [...tickets.values()].filter((t) => picks(filter, t)).map((t) => t.ref); }
+
+/**
+ * What `filter` picks now, to be ended later (revoke.js peers: before and after a change) → (ticket) => boolean, for
+ * endWhere. Tickets that are just being made count as well, whether they are one by then or not.
+ */
+function caught(filter) {
+  const hits = new Set([...tickets.values(), ...making].filter((t) => picks(filter, t)));
+  const has = (t) => hits.has(t) || [...hits].some((d) => d.ref !== null && d.ref === t.ref);
+  has.any = hits.size > 0;
+  return has;
+}
 
 /**
  * Who asks for a ticket: the logins and app tokens of the person's requests in flight (plugins/personContext.js; or the
@@ -1001,6 +1013,6 @@ function _makingForTest() { return making.size; }
 function _ticketForTest(ref) { return process.env.NODE_ENV === 'test' ? tickets.get(ref) || null : null; }
 
 module.exports = {
-  SessionError, admit, admitFiles, endFiles, cleanFiles, create, createCore, endCore, endCoreKey, endWhere, refsWhere, linksOf, belongsTo, moveOrigin, endOrphans, stillAllowed, CORE_KEY_REF, isCore, CORE_OWNERS, createScreen, claimSender, dropScreenTicket, screenAborted, screenMode, admitScreen, createPlayback, claim, claimApp, playbackOf, mint, admitTunnel, admitTerm, pluginOfTicket, opened, started, heartbeat, end, endFor, endGatewayFor, endAllFor, list,
+  SessionError, admit, admitFiles, endFiles, cleanFiles, create, createCore, endCore, endCoreKey, endWhere, refsWhere, caught, linksOf, belongsTo, moveOrigin, endOrphans, stillAllowed, CORE_KEY_REF, isCore, CORE_OWNERS, createScreen, claimSender, dropScreenTicket, screenAborted, screenMode, admitScreen, createPlayback, claim, claimApp, playbackOf, mint, admitTunnel, admitTerm, pluginOfTicket, opened, started, heartbeat, end, endFor, endGatewayFor, endAllFor, list,
   activeCount, closeLeftovers, PROTOCOLS, MODES, ENGINES, WS_PATH, REF_RE, OPTION_RULES, _resetForTest, _ticketForTest, _makingForTest, _hookMs: null,
 };
