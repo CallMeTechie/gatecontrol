@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.381.1] — 2026-12-31
+
+### Fixes
+- Umziehen auf ein anderes Gateway ganz oder gar nicht, Gateways erfahren es sofort (#736)
+
+---
+
 ## [1.381.0] — 2026-12-31
 
 ### Features
