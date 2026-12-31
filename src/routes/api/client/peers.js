@@ -189,7 +189,7 @@ router.post('/register', requireLimit('vpn_peers', peerCountFn), async (req, res
     logger.error({ error: err.message }, 'Client registration failed');
 
     if (err.message.includes('No available')) {
-      return res.status(409).json({ ok: false, error: req.t ? req.t('error.peers.no_ips') : 'No available IP addresses' });
+      return res.status(409).json({ ok: false, error: req.t ? req.t(err.code === 'IPS_WAITING' ? 'error.peers.ips_waiting' : 'error.peers.no_ips') : 'No available IP addresses' });
     }
     if (err.message.includes('limit')) {
       return res.status(403).json({ ok: false, error: req.t ? req.t('error.license.limit_reached') : 'Peer limit reached' });

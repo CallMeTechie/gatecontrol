@@ -110,7 +110,7 @@ describe('nobody in the list: nobody gets in', () => {
       db.prepare('INSERT INTO route_group_acl (route_id, group_id) VALUES (?, ?)').run(ids.group, g);
       return ids;
     };
-    const check = (ids, before) => {
+    const check = async (ids, before) => {
       assert.deepEqual([told(ids.people), told(ids.group)], [null, null], 'as before: no device is kept out');
       assert.deepEqual([told(ids.broken), told(ids.nobody), told(ids.on)], [NOBODY, NOBODY, NOBODY]);
       assert.equal(told(ids.ticked).length, 1);
@@ -120,13 +120,19 @@ describe('nobody in the list: nobody gets in', () => {
       empty.report();
       const logs = db.prepare("SELECT details FROM activity_log WHERE event_type = 'route_list_off'").all().map((x) => JSON.parse(x.details).items.map((i) => i.host).sort());
       assert.deepEqual(logs, [[get(ids.people).domain, get(ids.group).domain].sort()]);
+      // until somebody says that it is meant
+      const rows = async () => (await require('../src/services/dashboardProblems').list({ access: null })).problems.filter((p) => p.reason === 'off').map((p) => p.entry.id).sort((q, w) => q - w);
+      assert.deepEqual(await rows(), [ids.people, ids.group]);
+      await as('post', '/system/notices/route-list-off/dismiss', { id: ids.group }).expect(200);
+      await as('post', '/system/notices/route-list-off/dismiss', { id: ids.nobody }).expect(404);
+      assert.deepEqual(await rows(), [ids.people]);
     };
     const ids = make();
     const before = seen(ids.people);
     assert.deepEqual(before, [true, false]);
     db.exec(m.sql);
     m.run(db);
-    check(ids, before);
+    await check(ids, before);
     // switched on again and saved: the new rule
     await as('put', `/routes/${ids.people}`, { acl_enabled: true, acl_people: false, acl_peers: [] }).expect(200);
     assert.deepEqual(told(ids.people), NOBODY);
@@ -138,13 +144,15 @@ describe('nobody in the list: nobody gets in', () => {
     const now = JSON.parse(JSON.stringify(await backup.createBackup()));
     const old = JSON.parse(JSON.stringify(now));
     delete old.data.empty_lists;
+    // named there, but not among its devices: that list was not empty
+    old.data.routes.push({ ...old.data.routes.find((x) => x.domain === domains.people), domain: 'fehlt.example.com', acl_peer_names: ['gibt-es-nicht'] });
     const byName = () => Object.fromEntries(Object.entries(domains).map(([k, d]) => [k, db.prepare('SELECT id FROM routes WHERE domain = ?').get(d).id]));
     peers.rewriteWgConfig = async () => {};
     await backup.restoreBackup(now);
     assert.deepEqual(told(byName().people), NOBODY, 'a file of today means what it says');
     await backup.restoreBackup(old);
     const r = byName();
-    assert.deepEqual([told(r.people), told(r.group), told(r.nobody), told(r.on), told(r.ticked).length], [null, null, NOBODY, NOBODY, 1]);
+    assert.deepEqual([told(r.people), told(r.group), told(r.nobody), told(r.on), told(r.ticked).length, told(db.prepare("SELECT id FROM routes WHERE domain = 'fehlt.example.com'").get().id)], [null, null, NOBODY, NOBODY, 1, NOBODY]);
   });
 
   it('everywhere else it is judged the same', async () => {
@@ -157,15 +165,29 @@ describe('nobody in the list: nobody gets in', () => {
     assert.equal(require('../src/services/routeGuard').accessOf(get(port)), 'internet');
   });
 
-  it('the address of GateControl itself is not shut by it, but it is said', () => {
+  it('GateControl itself is not shut by it: only under its own name and port, and only when the address leads there', async () => {
     const config = require('../config/default');
     const was = config.app.baseUrl;
-    config.app.baseUrl = 'https://verwaltung.example.com';
+    const own = { domain: 'verwaltung.example.com', https_enabled: 1, target_ip: '127.0.0.1', target_port: config.app.port };
+    const a = await phone();
     try {
-      const id = route({ domain: 'verwaltung.example.com' });
-      assert.equal(told(id), null);
-      assert.deepEqual(access.aclRanges(get(id)), { configured: false, ranges: [] });
-      assert.deepEqual(empty.list().map((x) => [x.domain, x.shut]), [['verwaltung.example.com', false]]);
+      for (const [base, x, is] of [['https://verwaltung.example.com', {}, true], ['https://Verwaltung.Example.com.', {}, true], ['https://verwaltung.example.com', { target_ip: config.wireguard.gatewayIp }, true],
+        ['https://verwaltung.example.com:8443', {}, false], ['http://verwaltung.example.com', {}, false], ['http://verwaltung.example.com', { https_enabled: 0 }, true],
+        ['https://verwaltung.example.com', { target_ip: '10.8.0.9' }, false], ['https://verwaltung.example.com', { target_port: 81 }, false], ['https://verwaltung.example.com', { target_kind: 'gateway' }, false],
+        ['https://verwaltung.example.com', { peer_id: a }, false], ['https://andere.example.com', {}, false], ['kaputt', {}, false]]) {
+        config.app.baseUrl = base;
+        const id = route({ ...own, ...x });
+        const name = `${base} ${JSON.stringify(x)}`;
+        assert.equal(access.isManagement(get(id)), is, name);
+        if (x.target_kind !== 'gateway') assert.deepEqual(told(id), is ? null : NOBODY, name);
+        assert.deepEqual(empty.list().map((y) => y.kind), [is ? 'own' : 'shut'], name);
+        assert.equal(require('../src/services/securityCheck').protectionsOf ? require('../src/services/securityCheck').protectionsOf(get(id)).ip_filter : !is, !is, name);
+        db.prepare('DELETE FROM routes').run();
+      }
+      config.app.baseUrl = 'https://verwaltung.example.com';
+      const id = route(own, [a]);
+      const other = route({}, [a]);
+      assert.deepEqual((await as('post', '/peers/delete-impact', { ids: [a] }).expect(200)).body, { ok: true, closes: [get(other).domain], opens: [get(id).domain] });
     } finally { config.app.baseUrl = was; }
   });
 });
@@ -191,7 +213,7 @@ describe('somebody has to know', () => {
     assert.deepEqual(log()[2], [get(x).domain]);
   });
 
-  for (const type of ['route_list_empty', 'route_list_off']) it(`${type}: a notice with a rule, a title and a text; the address stands only in the opened one`, () => {
+  for (const type of ['route_list_empty', 'route_list_own', 'route_list_off']) it(`${type}: a notice with a rule, a title and a text; the address stands only in the opened one`, () => {
     const [hub, rules, text] = ['hub', 'rules', 'text'].map((m) => require(`../src/services/notify/${m}`));
     assert.ok(rules.get(rules.eventForType(type).eventId).enabled);
     for (const lang of ['de', 'en']) {
@@ -211,13 +233,84 @@ describe('somebody has to know', () => {
     assert.deepEqual(await rows(), []);
   });
 
-  it('before devices are deleted: names what nobody reaches any more, and only that', async () => {
+  it('before devices are deleted: names what nobody reaches any more, and only that; looking deletes nothing', async () => {
     const [a, b] = [await phone(), await phone()];
     const [x, y] = [route({}, [a]), route({}, [a, b])];
     assert.deepEqual((await as('get', `/peers/${a}/delete-impact`).expect(200)).body.closes, [get(x).domain]);
-    const look = (await as('post', '/peers/batch', { action: 'delete', ids: [a, b], look: true }).expect(200)).body;
-    assert.deepEqual(look.closes, [get(x).domain, get(y).domain].sort());
-    assert.ok(peers.getById(a), 'only looked up');
+    assert.deepEqual((await as('post', '/peers/delete-impact', { ids: [a, b] }).expect(200)).body, { ok: true, closes: [get(x).domain, get(y).domain].sort(), opens: [] });
+    for (const ids of [undefined, [], ['1'], [0], 'x']) await as('post', '/peers/delete-impact', { ids }).expect(400);
+    assert.ok(peers.getById(a) && peers.getById(b));
+  });
+
+  it('also when an account is disabled, somebody leaves a group, or an empty list is saved', async () => {
+    const a = await phone();
+    const id = route({}, [a]);
+    await as('put', `/routes/${id}`, { acl_peers: [] }).expect(200);
+    assert.deepEqual(log(), [[get(id).domain]]);
+    const kim = await person();
+    await phone(kim);
+    const other = route({ user_ids: JSON.stringify([kim]) });
+    access.stopCaddySync();
+    access.startCaddySync({ intervalMs: 1 });
+    try {
+      await as('put', `/users/${kim}/toggle`).expect(200);
+      for (let i = 0; i < 100 && log().length < 2; i++) await new Promise((ok) => { setTimeout(ok, 10); });
+      assert.deepEqual(log()[1], [get(other).domain]);
+    } finally { access.stopCaddySync(); }
+  });
+});
+
+describe('the address in the VPN of a deleted device', () => {
+  const ip = (id) => peers.getById(id).allowed_ips.split('/')[0];
+  const sync = require('../src/services/caddySync');
+  let real;
+  beforeEach(() => { real = caddy.syncToCaddy; sync._resetForTest({ firstMs: 20, maxMs: 40 }); });
+
+  for (const [how, answer] of [['does not answer', async () => { throw new Error('down'); }], ['refuses', async () => false]]) {
+    it(`the web server ${how}: nobody gets it until the lists are taken over, one by one and several at once`, async () => {
+      try {
+        for (const several of [false, true]) {
+          const list = [await phone(), await phone()];
+          const ips = list.map(ip);
+          caddy.syncToCaddy = answer;
+          if (several) await as('post', '/peers/batch', { action: 'delete', ids: list }).expect(200);
+          else for (const id of list) await as('delete', `/peers/${id}`).expect(200);
+          assert.deepEqual([sync.isPending(), [...sync.released()].sort()], [true, [...ips].sort()]);
+          const next = await phone();
+          assert.ok(!ips.includes(ip(next)));
+          // a server that was started again goes on
+          sync.stop();
+          caddy.syncToCaddy = async () => {};
+          sync.resume();
+          for (let i = 0; i < 200 && sync.released().length; i++) await new Promise((ok) => { setTimeout(ok, 10); });
+          assert.deepEqual([sync.isPending(), sync.released()], [false, []]);
+          assert.equal(ip(await phone()), ips[0], 'free again');
+        }
+      } finally { caddy.syncToCaddy = real; sync._resetForTest({ firstMs: 3000, maxMs: 60000 }); }
+    });
+  }
+
+  it('the server ended before it even tried: held, and tried at the start', async () => {
+    const a = await phone();
+    sync.release([ip(a)]);
+    sync.resume();
+    for (let i = 0; i < 200 && sync.released().length; i++) await new Promise((ok) => { setTimeout(ok, 10); });
+    assert.deepEqual(sync.released(), []);
+  });
+
+  it('nothing else free: refused, and it says why', async () => {
+    const config = require('../config/default');
+    const was = config.wireguard.subnet;
+    db.prepare('DELETE FROM peers').run();
+    config.wireguard.subnet = '10.8.0.0/30';
+    try {
+      sync.release(['10.8.0.2']);
+      const r = await as('post', '/peers', { name: 'letztes' });
+      assert.deepEqual([r.status, r.body.error], [r.status, require('../src/i18n/en.json')['error.peers.ips_waiting']]);
+      assert.ok(r.status >= 400);
+      sync._resetForTest({ firstMs: 20, maxMs: 40 });
+      await as('post', '/peers', { name: 'letztes' }).expect(201);
+    } finally { config.wireguard.subnet = was; }
   });
 });
 

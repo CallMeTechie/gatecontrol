@@ -261,13 +261,19 @@ only when a route with the ACL depends on persons or groups.
 
 **Empty list = nobody.** An access list that is on and holds no device lets nobody in, whatever way it became empty: saved
 that way, the last device deleted, a group without members, an account disabled, a backup. Before, a list without any entry
-restricted nothing. One such case was a described state: people or groups entered, their devices not let through
-(`acl_people = 0`), no device ticked, so that people only decide who sees and opens the address. Migration 192 switches the
-list off there (`acl_enabled = 0`), which is the same as before; the administrators hear of it once (`route_list_off`). A
-backup from before (without `empty_lists`) is treated the same way. Exception: the address of GateControl itself (`GC_BASE_URL`), whose empty list does not count
-(`groupAccess.isManagement`). `services/emptyLists.js` says it: under „Probleme“ (`list_empty`) as long as it is so, once per
-address as a notice to the administrators (`route_list_empty`, at the start, after a restore and after deleting devices), and
-in the dialog that deletes the last device (`closes` of `GET /peers/:id/delete-impact`, `look: true` of `POST /peers/batch`).
+kept nobody out.
+
+- **One case stays as it was:** people or groups entered, their devices not let through (`acl_people = 0`), no device ticked, so that
+  people only decide who sees and opens the address. Migration 192 switches the list off there (`acl_enabled = 0`). A backup from
+  before (without `empty_lists`) is treated the same way, for routes whose `acl_peer_names` were empty in the file.
+- **GateControl itself:** an empty list does not count at a web address that really leads to it, under the name and port of
+  `GC_BASE_URL` (`groupAccess.isManagement`): everybody gets to its sign-in page.
+- **Said** by `services/emptyLists.js`: under „Probleme“ (`list_empty`, reason `shut`, `own` or `off`; `off` until the list is on again or
+  somebody says „Ist so gewollt“, `POST /system/notices/route-list-off/dismiss`), once per address as a notice to the administrators
+  (`route_list_empty`, `route_list_own`, `route_list_off`), and before devices are deleted (`POST /peers/delete-impact` → `closes`, `opens`).
+- **The address of a deleted device** is not given to a new one until the web server has taken over the lists
+  (`caddySync.release`, `utils/ip.js`), also after a restart.
+
 Forwards of a port (L4) have no access list, only the IP filter; there an empty allow list lets nobody in either.
 
 **Geräte der Personen und Gruppen durchlassen** (`routes.acl_people`). A

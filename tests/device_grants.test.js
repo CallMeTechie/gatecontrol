@@ -69,7 +69,7 @@ describe('to another person', () => {
   it('asked before: names what is lost, and changes nothing', async () => {
     const a = await phone(kim);
     const id = route({}, [a]);
-    const look = async (user) => (await as('post', '/peers/batch-owner', { peer_ids: [a], user_id: user, look: true }).expect(200)).body.losing;
+    const look = async (user) => (await as('post', '/peers/owner-impact', { peer_ids: [a], user_id: user }).expect(200)).body.losing;
     assert.deepEqual((await look(alex)).map((x) => x.addresses), [[get(id).domain]]);
     assert.deepEqual([await look(kim), await look(null)], [[], []]);
     assert.deepEqual([who(id), db.prepare('SELECT user_id FROM peers WHERE id = ?').get(a).user_id], [[ip(a)], kim]);

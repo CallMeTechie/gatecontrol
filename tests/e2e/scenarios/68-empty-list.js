@@ -7,7 +7,7 @@ const crypto = require('node:crypto');
 
 module.exports = (ctx) => {
   const { BASE, step, shot } = ctx;
-  const [EMPTY, LAST] = ['leer.e2e-list.example.com', 'fotos.e2e-list.example.com'];
+  const [EMPTY, LAST, OFF] = ['leer.e2e-list.example.com', 'fotos.e2e-list.example.com', 'familie.e2e-list.example.com'];
   /** Is the address a word of its own in what the page says there? */
   const names = (text, address) => text.split(/[\s:,]+/).some((w) => w.replace(/\.$/, '') === address);
   const says = async (page, selector, address) => { for (let i = 0; i < 80; i++) { if (names(await page.textContent(selector), address)) return true; await page.waitForTimeout(100); } return false; };
@@ -17,7 +17,11 @@ module.exports = (ctx) => {
     const route = (domain) => Number(db.prepare("INSERT INTO routes (domain, target_ip, target_port, enabled, external_enabled, route_type, acl_enabled) VALUES (?, '10.8.0.211', 8080, 1, 1, 'http', 1)").run(domain).lastInsertRowid);
     const [empty, last] = [route(EMPTY), route(LAST)];
     db.prepare('INSERT INTO route_peer_acl (route_id, peer_id) VALUES (?, ?)').run(last, device);
-    return { device, empty, last };
+    // one the update switched off, for it had kept nobody out
+    const off = route(OFF);
+    db.prepare('UPDATE routes SET acl_enabled = 0 WHERE id = ?').run(off);
+    db.prepare("INSERT INTO settings (key, value) VALUES ('route_list_off', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify([off]));
+    return { device, empty, last, off };
   });
 
   return {
@@ -29,6 +33,11 @@ module.exports = (ctx) => {
         await page.goto(BASE + '/dashboard');
         step('the dashboard names the address nobody reaches', await says(page, 'main.main', EMPTY) && !names(await page.textContent('main.main'), LAST));
         await shot(page, 'empty-list-dashboard');
+
+        const row = page.locator(`[data-problem-id="list_empty:${S.off}"]`);
+        await row.locator('button').click();
+        step('„Ist so gewollt“ takes the one the update switched off from the list', await row.waitFor({ state: 'detached', timeout: 8000 }).then(() => true, () => false)
+          && withDb((db) => db.prepare("SELECT value FROM settings WHERE key = 'route_list_off'").get().value) === '[]' && await says(page, 'main.main', EMPTY));
 
         await page.goto(BASE + '/peers');
         const menu = `[data-action="menu"][data-id="${S.device}"]:visible`;
@@ -45,7 +54,7 @@ module.exports = (ctx) => {
 
         await page.goto(BASE + '/dashboard');
         step('… and then it stands there as well', await says(page, 'main.main', LAST));
-      } finally { withDb((db) => { db.prepare('DELETE FROM routes WHERE id IN (?, ?)').run(S.empty, S.last); db.prepare('DELETE FROM peers WHERE id = ?').run(S.device); }); }
+      } finally { withDb((db) => { db.prepare('DELETE FROM routes WHERE id IN (?, ?, ?)').run(S.empty, S.last, S.off); db.prepare('DELETE FROM peers WHERE id = ?').run(S.device); }); }
     },
   };
 };

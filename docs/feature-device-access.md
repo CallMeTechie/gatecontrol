@@ -52,7 +52,7 @@ VPN-Adresse erlauben, galten der Person, die es benutzt hat.
 
 Zeitregeln am Gerät, sperrende IP-Filter und Filter für ganze Netze bleiben. Rechte auf Dienste hängen am App-Zugang oder an der Person,
 Zuweisungen an Plugins führen zum Gerät hin. Eine leere Liste lässt niemanden hinein (`docs/groups.md`). Die Dialoge nennen die Adressen
-vorher (`look: true` von `POST /peers/batch-owner`), das Protokoll nachher (`peer_grants_removed`). Übernimmt der Webserver es nicht, sagt die
+vorher (`POST /peers/owner-impact`), das Protokoll nachher (`peer_grants_removed`). Übernimmt der Webserver es nicht, sagt die
 Antwort `web_pending`, und GateControl versucht es weiter. `peers.last_user_id` ist die letzte Person; beim Update nur die heutige.
 
 **Lizenz:** Eine neue Lizenz schaltet keine Geräte ein, deren Person deaktiviert ist (`waitingForPerson`). Sie kommen mit dem Konto zurück,
