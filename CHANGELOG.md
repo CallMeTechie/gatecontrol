@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.384.1] — 2026-12-31
+
+### Fixes
+- Text bearbeiten markiert die Zeile, in der man schreibt (#754)
+
+---
+
 ## [1.384.0] — 2026-12-31
 
 ### Features
