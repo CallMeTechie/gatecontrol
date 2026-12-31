@@ -153,7 +153,7 @@ module.exports = {
     isOver: (p, accessId) => !web.openOf(accessId, p.address),
     reached: (p, now) => !!now.mine && now.route.external === (p.visible === 'internet' && !p.login) && now.route.targets.length === 1 && now.route.targets[0].at === `${now.ip}:${p.port}`,
     slow: (p) => p.visible === 'internet',
-    withLogin: (p) => (p.visible === 'internet' && !p.login ? { ...p, login: true } : null),
+    behindSignIn: (p) => (p.visible === 'internet' && !p.login ? { ...p, login: true } : null),
     async run(p, now, ctx) {
       const open = p.visible === 'internet';
       const publish = require('../../../assistant/plans/actions/publish');

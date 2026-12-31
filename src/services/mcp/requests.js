@@ -346,11 +346,11 @@ async function undo(accessId, id, { reason = null, byPerson = false } = {}) {
 }
 
 /** The same request with a login in front of what it opens, null when that cannot be had here. → steps */
-async function withLogin(r) {
+async function behindSignIn(r) {
   if (r.state !== 'open' || r.by_person || r.undo_of) return null;
   const list = store.steps(r.id);
   let any = false;
-  const steps = list.map((s) => { const fn = functions.get(s.function); const p = store.paramsOf(s); const v = fn && fn.withLogin ? fn.withLogin(p) : null; any = any || !!v; return { function: s.function, params: v || p }; });
+  const steps = list.map((s) => { const fn = functions.get(s.function); const p = store.paramsOf(s); const v = fn && fn.behindSignIn ? fn.behindSignIn(p) : null; any = any || !!v; return { function: s.function, params: v || p }; });
   const a = store.access(r.access_id);
   // the person signs in with a code sent to them by mail
   return any && !!a && require('./web').loginEmail(a.owner_user_id) !== null ? steps : null;
@@ -366,7 +366,7 @@ function stepAside(id, now) {
 /** „Lieber mit Anmeldung davor“: a request of its own takes the place of the open one. The person still has to confirm it. */
 async function replace(id, who) {
   const r = checkApprove(id, (store.request(id) || {}).digest, who);
-  const steps = await withLogin(r);
+  const steps = await behindSignIn(r);
   if (!steps) throw new McpError('invalid', { field: 'login' });
   const next = await propose(r.access_id, { steps, reason: r.reason, request_key: `login-${require('node:crypto').randomBytes(12).toString('hex')}` }, Date.now(), { instead: id });
   stepAside(id, Date.now()); // the same was asked for already
@@ -437,4 +437,4 @@ function dropAll(code) {
   }
 }
 
-module.exports = { VALID_MS, MAX_OPEN, MAX_STEPS, propose, undo, undoable, withLogin, replace, beginApprove, approve, reject, begin, confirmed, row, tidy, cancel, settle, dropAll, iso, _idle: async () => { do { await Promise.all([...aside]); await chain; } while (aside.size); } };
+module.exports = { VALID_MS, MAX_OPEN, MAX_STEPS, propose, undo, undoable, behindSignIn, replace, beginApprove, approve, reject, begin, confirmed, row, tidy, cancel, settle, dropAll, iso, _idle: async () => { do { await Promise.all([...aside]); await chain; } while (aside.size); } };

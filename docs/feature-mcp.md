@@ -344,6 +344,7 @@ Basis `/api/v1/mcp`, nur Administrator-Sitzung, CSRF. Fehler wie überall `{ ok:
 | `POST /requests/:id/confirm`, `POST /requests/:id/approve` `{ digest, confirmation }` | bestätigen |
 | `POST /requests/:id/reject` | ablehnen, jeder Administrator, von überall |
 | `POST /requests/:id/undo` (E) | zurücknehmen |
+| `POST /requests/:id/behind-sign-in` (E2) | „Lieber mit Anmeldung davor“: dieselbe Anfrage neu, mit Anmeldung vor dem, was sie öffnet. Sie ist damit noch nicht bestätigt |
 | `POST /accesses/confirm`, `POST /accesses/:id/confirm` | Bestätigung beginnen, mit demselben Körper wie danach. Sie gilt nur für genau diese Änderung und den Stand, auf dem sie aufsetzt |
 | `POST /accesses/:id/full` `{ minutes, confirmation }`, `DELETE /accesses/:id/full` (G) | Vollzugriff ein, aus |
 | `POST /stop` | „Alles stoppen“, ohne Bestätigung |

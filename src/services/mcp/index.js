@@ -51,10 +51,10 @@ function view(r, who) {
     steps: store.steps(r.id).map((s) => ({ n: s.n, function: s.function, effect: s.effect, state: s.state, code: s.code, texts: store.parse(s.texts) })),
   };
 }
-/** One request; withLogin: the person can ask for a login in front instead. */
-async function get(id, who) { requests.tidy(); const r = requests.row(id); const v = view(r, who); return { ...v, withLogin: v.can.approve && (await requests.withLogin(r)) !== null }; }
+/** One request; behindSignIn: the person can ask for a login in front instead. */
+async function get(id, who) { requests.tidy(); const r = requests.row(id); const v = view(r, who); return { ...v, behindSignIn: v.can.approve && (await requests.behindSignIn(r)) !== null }; }
 /** „Lieber mit Anmeldung davor“ */
-async function withLogin(id, who) { return get((await requests.replace(id, who)).id, who); }
+async function behindSignIn(id, who) { return get((await requests.replace(id, who)).id, who); }
 /** The person takes back what Claude did: a request like any other, theirs to confirm. */
 async function undo(id, who) {
   const r = requests.row(id);
@@ -228,4 +228,4 @@ function beforeRestore() {
   };
 }
 
-module.exports = { McpError, overview, computers, computer, log, get, list, undo, withLogin, beginAccess, saveAccess, removeAccess, stopAll, beginResume, resume, propose: requests.propose, beginApprove: requests.beginApprove, approve: requests.approve, reject: requests.reject, onAck, start, halt, beforeRestore };
+module.exports = { McpError, overview, computers, computer, log, get, list, undo, behindSignIn, beginAccess, saveAccess, removeAccess, stopAll, beginResume, resume, propose: requests.propose, beginApprove: requests.beginApprove, approve: requests.approve, reject: requests.reject, onAck, start, halt, beforeRestore };

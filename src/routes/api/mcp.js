@@ -10,7 +10,7 @@
  *   GET  /computers                              Linux computers with the agent      GET /computers/:id      GET /accesses/:id/log   what it looked up, what changed
  *   GET  /requests?access=&state=open|closed&limit=      GET /requests/:id
  *   POST /requests/:id/confirm { digest }   POST /requests/:id/approve { digest, confirmation } → 202   POST /requests/:id/reject
- *   POST /requests/:id/with-login → 201 the request in its place, with a login in front of what it opens
+ *   POST /requests/:id/behind-sign-in → 201 the request in its place, with a login in front of what it opens
  *   POST /requests/:id/undo → 201 the request that takes it back
  *   POST /stop      POST /resume/confirm      POST /resume { confirmation }
  */
@@ -79,7 +79,7 @@ router.post('/requests/:id/confirm', mcpDecisionLimiter, answer(async (req) => b
 router.post('/requests/:id/approve', mcpDecisionLimiter, answer(async (req) => { await mcp.approve(String(req.params.id), body(req), taken(req)); return requestOf(req); }, 202));
 router.post('/requests/:id/reject', answer((req) => { mcp.reject(String(req.params.id), who(req)); return requestOf(req); }));
 
-router.post('/requests/:id/with-login', mcpDecisionLimiter, answer(async (req) => ({ request: await mcp.withLogin(String(req.params.id), who(req)) }), 201));
+router.post('/requests/:id/behind-sign-in', mcpDecisionLimiter, answer(async (req) => ({ request: await mcp.behindSignIn(String(req.params.id), who(req)) }), 201));
 router.post('/requests/:id/undo', mcpDecisionLimiter, answer(async (req) => ({ request: await mcp.undo(String(req.params.id), who(req)) }), 201));
 
 router.post('/stop', answer((req) => { mcp.stopAll(who(req)); return mcp.overview(personId(req)); }));

@@ -370,18 +370,18 @@ function basis() {
 
 describe('rather with a sign-in in front', () => {
   it('another request takes its place, closed until the login holds; Claude hears of it by the old number', async (t) => {
-    assert.equal((await seen((await make('ohne.werkstatt.example.com', { visible: 'internet' })).request)).withLogin, false, 'no mail server');
+    assert.equal((await seen((await make('ohne.werkstatt.example.com', { visible: 'internet' })).request)).behindSignIn, false, 'no mail server');
     for (const [a, b] of [['smtp_host', 'mail.example.com'], ['smtp_port', '587'], ['smtp_from', 'gc@example.com'], ['smtp_user', 'x'], ['smtp_password', 'x']]) settings.set(a, b);
     swap(t, 'reachable', async () => {});
     const order = [];
     swap(t, 'guard', async (id, o) => { order.push(w.db.prepare('SELECT external_enabled AS e FROM routes WHERE id = ?').get(id).e, o.email); w.db.prepare('UPDATE routes SET external_enabled = 1 WHERE id = ?').run(id); });
     const r = await make('mit.werkstatt.example.com', { visible: 'internet' });
-    assert.equal((await seen(r.request)).withLogin, true);
-    assert.equal((await alex.post(`${B}/requests/${r.request}/with-login`)).body.code, 'not_yours');
-    assert.equal((await kim.post(`${B}/requests/${r.request}/with-login`, {}, HOME)).body.code, 'same_computer');
-    const next = (await kim.post(`${B}/requests/${r.request}/with-login`).expect(201)).body.request;
+    assert.equal((await seen(r.request)).behindSignIn, true);
+    assert.equal((await alex.post(`${B}/requests/${r.request}/behind-sign-in`)).body.code, 'not_yours');
+    assert.equal((await kim.post(`${B}/requests/${r.request}/behind-sign-in`, {}, HOME)).body.code, 'same_computer');
+    const next = (await kim.post(`${B}/requests/${r.request}/behind-sign-in`).expect(201)).body.request;
     assert.notEqual(next.id, r.request);
-    assert.deepEqual([(await seen(r.request)).state, (await seen(r.request)).replacedBy, next.withLogin], ['canceled', next.id, false]);
+    assert.deepEqual([(await seen(r.request)).state, (await seen(r.request)).replacedBy, next.behindSignIn], ['canceled', next.id, false]);
     assert.deepEqual((await lines(next.id)).login, { word: 'mcp.word.login_mail', to: 'kim@example.com' });
     const old = await seen(r.request);
     assert.equal((await kim.post(`${B}/requests/${r.request}/confirm`, { digest: old.digest })).body.code, 'closed', 'the old one cannot be confirmed any more');
@@ -476,7 +476,7 @@ describe('rather with a sign-in in front', () => {
     mail();
     const r = await make('ersatz.werkstatt.example.com', { visible: 'internet' });
     w.db.prepare("INSERT INTO routes (domain, target_ip, target_port, enabled, route_type) VALUES ('ersatz.werkstatt.example.com', '10.8.0.9', 80, 1, 'http')").run();
-    await kim.post(`${B}/requests/${r.request}/with-login`).expect(409);
+    await kim.post(`${B}/requests/${r.request}/behind-sign-in`).expect(409);
     assert.equal((await seen(r.request)).state, 'open');
   });
 });

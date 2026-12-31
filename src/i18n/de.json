@@ -10980,7 +10980,7 @@
   "mcp.warn.many": "Claude hat schon viele Adressen angelegt.",
   "mcp.area.vpn_own": "Webadressen, nur im VPN",
   "mcp.area.vpn_own.sub": "Für diesen Rechner anlegen und schließen",
-  "mcp.ui.with_login": "Lieber mit Anmeldung davor",
+  "mcp.ui.behind_sign_in": "Lieber mit Anmeldung davor",
   "mcp.ui.braked": "Claude hat in kurzer Zeit sehr viel geändert. Deshalb fragt es jetzt bei allem, bis du etwas bestätigst.",
   "mcp.ui.renewed": "Unter „{{area}}“ kann Claude jetzt mehr als vorher. Deshalb fragt es dort, bis du „Allein“ neu wählst.",
   "mcp.ui.domain": "Domain für Claude",

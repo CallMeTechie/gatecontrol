@@ -10980,7 +10980,7 @@
   "mcp.warn.many": "Claude has made many addresses already.",
   "mcp.area.vpn_own": "Web addresses, only in the VPN",
   "mcp.area.vpn_own.sub": "Making and closing them for this computer",
-  "mcp.ui.with_login": "Rather with a sign-in in front",
+  "mcp.ui.behind_sign_in": "Rather with a sign-in in front",
   "mcp.ui.braked": "Claude changed very much in a short time. So it asks about everything now, until you confirm something.",
   "mcp.ui.renewed": "Under “{{area}}” Claude can do more than before. So it asks there until you choose “Alone” again.",
   "mcp.ui.domain": "Domain for Claude",
