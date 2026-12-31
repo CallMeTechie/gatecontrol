@@ -88,7 +88,8 @@ async function set(sftp, p, a, mode, root, closed) {
   }
   try {
     // where others may exchange it: is what is open the very file that lies there? One can look like the other in everything
-    if (!await closed(paths.split(p).dir) && !await isOpen(sftp, h, p)) throw new SftpError('changed');
+    // null: a drive that keeps no such times keeps no rights either (FAT)
+    if (!await closed(paths.split(p).dir)) { const it = await isOpen(sftp, h, p); if (!it) throw new SftpError(it === null ? 'no_rights' : 'changed'); }
     await sftp.fsetstat(h, { mode });
     return await sftp.fstat(h);
   } finally { await sftp.closeHandle(h).catch(() => {}); }

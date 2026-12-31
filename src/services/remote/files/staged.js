@@ -49,7 +49,7 @@ class Staged {
    * person agreed to replace it).
    * → is it certain that it lies there (move())?
    */
-  async _place(old, still, { system = false } = {}) {
+  async _place(old, still, { system = false, give = null } = {}) {
     const s = this.sftp;
     // the folder is still the one it was: nobody put a link to somewhere else in its place
     const { dir } = paths.split(this.target);
@@ -66,7 +66,7 @@ class Staged {
       }
     }
     let sure = true;
-    if (!atOnce) try { sure = await move(s, this.part, this.target, this.trash ? this.trash.guard() : {}); } catch (e) {
+    if (!atOnce) try { sure = await move(s, this.part, this.target, this.trash ? { ...this.trash.guard(), give } : {}); } catch (e) {
       if (s.closed) throw e;
       if (e.stays) this.strayed = true; // its part is gone, but not to its place
       const r = await this.giveBack(s, this.trash).catch(() => null); // else when it is given up
