@@ -526,6 +526,8 @@ function update(id, data, { ip = null, actorId = null } = {}) {
   const ownerChanged = changes.includes('owner');
   const before = ownerChanged && row.user_id != null ? deviceEntries({ tokenIds: [id] }, 'owner_changed') : [];
   db.prepare(`UPDATE api_tokens SET ${fields.join(', ')} WHERE id = ?`).run(...values);
+  // another owner or other rights: what it has open remotely was allowed to the one before
+  if (ownerChanged || (changes.includes('scopes') && !sameScopes(row.id, row.scopes))) require('./remote/revoke').token(row.id, 'token_changed');
   if (ownerChanged) {
     // a device of another person now: gone for the old owner, new for the new one (plugins' devicesChanged)
     announceDevices({ removed: before, added: ownerId != null ? deviceEntries({ tokenIds: [id] }, 'owner_changed') : [] });
@@ -657,6 +659,12 @@ function listUnassigned() {
   return rows.map(formatToken);
 }
 
+/** Has the token still the rights it had (`before`: its column), in whatever order? */
+function sameScopes(id, before) {
+  const sorted = (v) => JSON.stringify([...JSON.parse(v || '[]')].sort());
+  return sorted(before) === sorted(getDb().prepare('SELECT scopes FROM api_tokens WHERE id = ?').get(id).scopes);
+}
+
 /**
  * Assign an unassigned token to a user
  */
@@ -666,6 +674,7 @@ function assignToUser(tokenId, userId) {
   if (!token) throw new Error('Token not found');
   if (token.user_id !== null) throw new Error('Token is already assigned to a user');
   db.prepare('UPDATE api_tokens SET user_id = ? WHERE id = ?').run(userId, tokenId);
+  require('./remote/revoke').token(tokenId, 'token_changed');
   announceDevices({ added: deviceEntries({ tokenIds: [tokenId] }, 'owner_changed') });
   return formatToken(db.prepare('SELECT * FROM api_tokens WHERE id = ?').get(tokenId));
 }
