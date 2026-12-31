@@ -133,7 +133,7 @@ const gwRouter = Router();
 
 gwRouter.get('/:id/ssh', requireAdminSession, handle((req) => ({ ssh: svc().gateway.view(req.params.id) })));
 
-gwRouter.put('/:id/ssh', requireAdminSession, handle((req) => {
+gwRouter.put('/:id/ssh', requireAdminSession, requirePerson, handle((req) => {
   const b = req.body && typeof req.body === 'object' ? req.body : {};
   const patch = {};
   if (b.enabled !== undefined) patch.enabled = b.enabled;

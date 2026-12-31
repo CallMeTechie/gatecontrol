@@ -7,7 +7,7 @@ look things up in GateControl. Then you ask it, for example: “Which web
 addresses are open?” or “Why is the gateway gone?”
 
 > **Good to know:** Claude Code can **only look things up** in GateControl. It
-> changes nothing and never sees keys or passwords. After the update everything
+> changes nothing and never gets fields with keys or passwords. After the update everything
 > is **off**.
 
 ## What you need
@@ -74,6 +74,10 @@ There are two exceptions:
 
 - Claude sees real names, addresses and log lines of your network. They go to
   the provider of Claude.
+- It does not see what single people did: activity, sign-ins, web addresses they
+  opened and devices in the home network stay hidden.
+- GateControl takes out what looks like a password or a key. In free text this is
+  not certain. So never write passwords into names or descriptions.
 - Every program in the same account of the computer can use the access as well,
   and so can `root` on that computer.
 - It works only through the VPN. The access cannot be reached from the internet.

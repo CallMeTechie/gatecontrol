@@ -7,7 +7,7 @@ ihm erlauben, in GateControl nachzusehen. Dann fragst du es zum Beispiel:
 „Welche Webadressen sind offen?“ oder „Warum ist das Gateway weg?“
 
 > **Gut zu wissen:** Claude Code kann in GateControl **nur nachsehen**. Es
-> ändert nichts, und Schlüssel oder Passwörter sieht es nie. Nach dem Update
+> ändert nichts, und Felder mit Schlüsseln oder Passwörtern bekommt es nie. Nach dem Update
 > ist alles **aus**.
 
 ## Was du brauchst
@@ -76,6 +76,11 @@ Zwei Ausnahmen gibt es:
 
 - Claude sieht echte Namen, Adressen und Protokollzeilen aus deinem Netz. Sie
   gehen an den Anbieter von Claude.
+- Was einzelne Personen getan haben, sieht es nicht: Aktivitäten, Anmeldungen,
+  aufgerufene Webadressen und Geräte im Heimnetz bleiben verborgen.
+- GateControl nimmt heraus, was wie ein Passwort oder Schlüssel aussieht. Ganz
+  sicher ist das bei Freitext nicht. Schreibe Passwörter deshalb nie in Namen
+  oder Beschreibungen.
 - Jedes Programm im selben Konto des Rechners kann den Zugang mitbenutzen, und
   `root` auf diesem Rechner auch.
 - Es geht nur über das VPN. Aus dem Internet ist der Zugang nicht erreichbar.

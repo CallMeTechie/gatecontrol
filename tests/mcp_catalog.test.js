@@ -47,8 +47,11 @@ describe('the catalogue', () => {
     for (const e of catalog.all().values()) {
       assert.ok(e.de !== e.en || ['Domains'].includes(e.de), e.id);
       assert.equal(catalog.schemaOf(e).additionalProperties, false);
-      const params = Object.fromEntries(e.path.map((p) => [p, 1]));
+      const slug = /\/(?:plugins|plugin-catalog)\/:/.test(e.route);
+      const params = Object.fromEntries(e.path.map((p) => [p, slug ? 'hello' : 1]));
       assert.deepEqual(catalog.parse(e, params).params, params);
+      // a number is a number, a plugin has a name, and neither is the word of another endpoint
+      for (const p of e.path) for (const bad of ['1/2', '..', '1 ', '01', 0, -1, 1.5, '\ud800', ...(slug ? [1, '1', 'A', 'x'.repeat(65), ...(e.route === 'GET /plugins/:id' ? ['history', 'contributions'] : (e.route === 'GET /plugin-catalog/:id' ? ['updates'] : []))] : ['hello', 'state', 'peers', 'choices'])]) assert.throws(() => catalog.parse(e, { ...params, [p]: bad }), { code: 'params' }, `${e.id} ${p} ${bad}`);
       assert.throws(() => catalog.parse(e, { ...params, nope: 1 }), { code: 'params' });
       for (const p of e.path) assert.throws(() => catalog.parse(e, { ...params, [p]: '' }), { code: 'params' });
       for (const [k, t] of Object.entries(e.query)) for (const bad of [{}, [], true, -1, 'x'.repeat(201), ...(t === 'int' ? ['5'] : [5])]) assert.throws(() => catalog.parse(e, { ...params, [k]: bad }), { code: 'params' }, `${e.id} ${k} ${bad}`);
@@ -103,6 +106,10 @@ async function fill(who) {
   row('plugin_logs', { plugin_id: 'gatecontrol-x', level: 'warn', message: 'GET https://a.example.com/x?token=KOEDER-log password=KOEDER-log2', created_at: Date.now() });
   row('plugin_logs', { plugin_id: 'gatecontrol-x', level: 'error', message: 'storage timed out', created_at: Date.now() });
   row('login_attempts', { identifier: 'kim', type: 'user' });
+  row('access_rules', { target_type: 'peer', target_id: gateway, mode: 'allow', label: 'Abends', schedule: '[]', enabled: 1 });
+  row('access_rules', { target_type: 'route', target_id: route, mode: 'allow', label: 'Abends', schedule: '[]', enabled: 1 });
+  row('gateway_pool_members', { pool_id: 1, peer_id: gateway, priority: 1 });
+  row('backup_targets', { name: 'Außer Haus', type: 'smb', enabled: 1, last_error: 'x', config: JSON.stringify({ host: 'nas.example.com', share: 'x' }) });
   const activity = require('../src/services/activity');
   activity.log('login_failed', 'GET https://a.example.com/reset?code=KOEDER-activity token=KOEDER-activity2', { details: { password: 'KOEDER-details' }, severity: 'warning' });
   const settings = require('../src/services/settings');
@@ -134,7 +141,69 @@ function picture() {
   return out;
 }
 
+// ─── Free text ───
+
+// what is written when somebody looks for the first time, and why that is no change
+const FIRST_TIME = {
+  notify_rules: ['notices.rules'], // the rules a plugin brought along, with their defaults
+  routes: ['status.figures'], // two columns of the circuit breaker, added by its own first use; no value changes
+};
+
+/** Columns that hold one of a few words, a time or a number, or that others look up by: nothing somebody could write into. */
+const FIXED = /_at$|^at$|^ts$|status|state|kind|type|mode|role|level|severity|scopes|^source$|event_id|plugin_id|_enc|encrypted|language|username|_id$|^id$|^key$|^mac$|^ip$|_ip$|allowed_ips|^domain$|subdomain|^host$|cidr|port|public_key|policy$|^action$|^method$|priority|topic|^day$|^month$|collapse_key|^hash$|channel|platform$|version|^data$|action$|^engine$|preset|^recovery$|^algo/i;
+const WAYS = [(b) => ` smtp_password=${b}`, (b) => ` {"accessToken":"${b}"}`, (b) => ` Authorization: Bearer ${b}`, (b) => ` https://a.example.com/x?sig=${b}`, (b) => ` client_secret ${b}`, (b) => ` https://kim:${b}@a.example.com/`];
+/** A secret at the end of every text somebody could have written, also inside JSON, and a field nobody knows beside it. → how many */
+function freeText(who) {
+  const { db } = w;
+  let n = 0;
+  const bait = (at) => { n += 1; return WAYS[n % WAYS.length](`KOEDER${n}x-${at}`); };
+  const into = (x, at) => {
+    if (Array.isArray(x)) return x.map((y) => into(y, at));
+    if (x && typeof x === 'object') return { ...Object.fromEntries(Object.entries(x).map(([k, y]) => [k, FIXED.test(k) ? y : into(y, `${at}.${k}`)])), nobody_knows_this: `KOEDER-unknown-${at}` };
+    return typeof x === 'string' ? x + bait(at) : x;
+  };
+  for (const { name: t } of db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '%_fts%' AND name NOT LIKE 'mcp_%' AND name NOT IN ('sessions', 'settings', 'migration_history', 'schema_version', 'admin_passkeys', 'notify_rules', 'plugins')").all()) {
+    for (const c of db.prepare(`PRAGMA table_info(${t})`).all()) {
+      if (c.pk || /INT|REAL|BLOB/i.test(c.type) || (SECRET_COLUMN.test(c.name) && !NOT_SECRET.test(c.name)) || (t === 'users' && /password|session|email/.test(c.name))) continue;
+      let rows;
+      try { rows = db.prepare(`SELECT rowid AS r, ${c.name} AS v FROM ${t}`).all(); } catch { continue; } // a table without row numbers
+      for (const { r, v } of rows) {
+        let next = null;
+        if (v === null && /^details$|config|meta|json|_spec$|payload/.test(c.name)) next = JSON.stringify(into({}, `${t}.${c.name}`));
+        else if (typeof v === 'string' && /^\s*[[{]/.test(v)) { try { next = JSON.stringify(into(JSON.parse(v), `${t}.${c.name}`)); } catch { next = null; } } else if (!FIXED.test(c.name) && (t !== 'users' || r !== who.id || /name|reason/.test(c.name))) next = `${v || ''}${bait(`${t}.${c.name}`)}`;
+        if (next !== null) try { db.prepare(`UPDATE ${t} SET ${c.name} = ? WHERE rowid = ?`).run(next, r); } catch { /* a fixed set of values */ }
+      }
+    }
+  }
+  return n;
+}
+/** An answer as the catalogue describes it, a secret in every text and a field nobody knows in every object. */
+function madeUp(spec, way) {
+  if (Array.isArray(spec)) return [madeUp(spec[0], way), madeUp(spec[0], way + 1)];
+  if (spec && typeof spec === 'object') {
+    const o = Object.fromEntries(Object.entries(spec).map(([k, x], i) => [k === '*' ? 'one' : k, madeUp(x, way + i)]));
+    if (Object.hasOwn(spec, '*')) return { ...o, wlan_password: 'KOEDERwort' };
+    return { ...o, nobody_knows_this: 'KOEDER-unknown', '__proto__x': { password: 'KOEDER-inside' } };
+  }
+  return `Text${WAYS[way % WAYS.length]('KOEDER-made4Up')}`;
+}
+
 describe('looking something up', () => {
+  it('no field of any function lets a secret in a text through, and none a field nobody named', () => {
+    const { shape } = require('../src/services/mcp/shape');
+    const leaks = [];
+    let texts = 0;
+    for (const e of catalog.all().values()) for (let way = 0; way < WAYS.length; way++) {
+      const given = madeUp(e.out, way);
+      if (!way) texts += JSON.stringify(given).split('KOEDER-made4Up').length - 1;
+      const out = JSON.stringify(shape(given, e.out));
+      const told = /.{0,60}KOEDER.{0,20}/.exec(out);
+      if (told) leaks.push(`${e.id}: ${told[0]}`);
+    }
+    assert.deepEqual(leaks, []);
+    assert.ok(texts > 1500, `${texts} texts`);
+  });
+
   it('never tells a secret, whatever is asked, and changes nothing', async (t) => {
     const read = require('../src/services/mcp/read');
     const dispatch = require('../src/services/mcp/dispatch');
@@ -152,6 +221,7 @@ describe('looking something up', () => {
     await require('../src/services/plugins/pluginSettings').saveSecret(plugin, 'token', 'KOEDER-plugin');
     const { gateway, route, planted } = await fill(kim);
     assert.ok(planted > 45, `${planted} baits`);
+    assert.ok(freeText(kim) > 150);
     const who = { accessId: 1, userId: kim.id };
     const own = { 'GET /gateways/:id': gateway, 'GET /edge/gateways/:id': gateway, 'GET /routes/:id': route, 'GET /users/:id': kim.id };
     const idFor = (r) => (Object.entries(own).find(([p]) => r.startsWith(p)) || [null, 1])[1];
@@ -165,8 +235,6 @@ describe('looking something up', () => {
     t.mock.method(require('../src/services/plugins/catalog'), 'enabled', () => true);
     mock('plugins/catalog', 'get', { plugins: new Map() });
     t.mock.method(require('../src/services/plugins/catalog'), 'detail', () => ({ id: 'hello', name: 'Hallo', latest: { version: '1.0.0', notes: RUN, downloadUrl: 'KOEDER-download' }, versions: [], keywords: [] }));
-    const first = async (id, list, field) => ((await read.run(catalog.get(id), {}, who)).result[list][0] || {})[field];
-    const query = { 'logs.entry': { id: await first('logs.all', 'entries', 'id') }, 'logs.error': { key: (await read.run(catalog.get('logs.errors'), {}, who)).result.problems.map((p) => p.key).find((k) => !k.includes('[hidden]')) } };
     // the first answers seed defaults (rules, own settings): asked twice, the second time nothing may move
     const answered = [];
     const refused = {};
@@ -174,10 +242,21 @@ describe('looking something up', () => {
     const leaks = [];
     const ask = async (e, raw) => {
       const params = Object.fromEntries(e.path.map((p, i) => [p, /edge\/plugins/.test(e.route) ? 'edge-demo' : (/plugins\/:|plugin-catalog\/:/.test(e.route) ? 'hello' : (i ? 1 : idFor(e.route)))]));
-      if (raw) seen.push([e.id, JSON.stringify((await dispatch.call(e.route, { params, query: query[e.id] }, who)).body || null)]);
-      try { const r = await read.run(e, { ...params, ...query[e.id] }, who); return JSON.stringify(r); } catch (err) { refused[e.id] = `${err.code} ${JSON.stringify(err.extra || {})}`; assert.ok(err.code, `${e.id}: ${err.stack}`); return `${err.message} ${JSON.stringify(err.extra)}`; }
+      if (raw) seen.push([e.id, JSON.stringify((await dispatch.call(e.route, { params }, who)).body || null)]);
+      try { const r = await read.run(e, params, who); return JSON.stringify(r); } catch (err) { refused[e.id] = `${err.code} ${JSON.stringify(err.extra || {})}`; assert.ok(err.code, `${e.id}: ${err.stack}`); return `${err.message} ${JSON.stringify(err.extra)}`; }
     };
-    for (const e of catalog.all().values()) await ask(e);
+    // … and what that first time may write is listed here: a function that makes something when asked stands out
+    const born = picture();
+    const wrote = {};
+    let was = born;
+    for (const e of catalog.all().values()) {
+      await ask(e);
+      const is = picture();
+      for (const x of Object.keys(is)) if (is[x] !== was[x]) (wrote[x] ||= []).push(e.id);
+      was = is;
+    }
+    delete wrote.plugin_logs; // the plugin itself, which is running
+    assert.deepEqual(wrote, FIRST_TIME);
     const before = picture();
     for (const e of catalog.all().values()) {
       const out = await ask(e, true);
@@ -189,9 +268,27 @@ describe('looking something up', () => {
     const after = picture();
     const moved = Object.keys(after).filter((x) => after[x] !== before[x]);
     assert.deepEqual(moved, [], 'a function that only looks wrote');
-    t.diagnostic(`${answered.length} of ${catalog.all().size} answered; ${seen.filter(([, s]) => s.includes('KOEDER')).length} endpoints had a bait in the answer`);
-    // the test has teeth: the endpoints themselves did carry baits
-    assert.ok(seen.filter(([, s]) => s.includes('KOEDER')).length >= 3);
+    const baited = new Set(seen.filter(([, x]) => x.includes('KOEDER')).map(([id]) => id));
+    t.diagnostic(`${answered.length} of ${catalog.all().size} answered; the real answers of ${baited.size} carried a bait`);
+    assert.ok(baited.size >= 100, `${baited.size}`);
+    // every function once more: its real answer, with a secret put behind every text and an unknown field into every object
+    const { call } = dispatch;
+    let put = 0;
+    const into = (x, k) => {
+      if (Array.isArray(x)) return x.map((y) => into(y, k));
+      if (x && typeof x === 'object') return { ...Object.fromEntries(Object.entries(x).map(([n, y]) => [n, into(y, n)])), nobody_knows_this: WAYS[0]('KOEDER-unknown1'), wlan_password: 'KOEDERwort' };
+      if (typeof x !== 'string' || k === 'source') return x;
+      put += 1;
+      return x + WAYS[put % WAYS.length](`KOEDER${put}x`);
+    };
+    t.mock.method(dispatch, 'call', async (...a) => { const r = await call(...a); return { ...r, body: into(r.body) }; });
+    for (const e of catalog.all().values()) {
+      const told = /.{0,60}KOEDER.{0,30}/.exec(await ask(e));
+      if (told) leaks.push(`${e.id}: ${told[0]}`);
+    }
+    t.diagnostic(`${put} texts of real answers got one put in`);
+    assert.deepEqual(leaks, []);
+    assert.ok(put > 1000);
     // a new entry that does not answer here needs something to answer with, else it was never measured
     assert.deepEqual(refused, {});
   });
@@ -206,6 +303,45 @@ describe('looking something up', () => {
     };
     for (const e of catalog.all().values()) walk(e.id, e.out);
     assert.deepEqual(odd, []);
+  });
+
+  it('no parameter answers „is there one with …?“ about what the answer hides', async () => {
+    const read = require('../src/services/mcp/read');
+    const mona = await w.person('mona');
+    const who = { accessId: 1, userId: mona.id };
+    w.db.prepare("INSERT INTO plugin_logs (plugin_id, level, message, created_at) VALUES ('gatecontrol-x', 'warn', 'GET /reset?code=5f3a9c kaputt token=Zp55qq', ?)").run(Date.now());
+    require('../src/services/activity').log('x_test', 'reset https://a.example.com/r?code=5f3a9c', { details: { password: 'inDetails9' } });
+    const found = async (id, q) => { const { result } = await read.run(catalog.get(id), { q }, who); return result[catalog.get(id).find].length; };
+    assert.equal(await found('logs.all', 'KAPUTT'), 1);
+    assert.equal(await found('logs.activity', 'X_TEST'), 1);
+    for (const id of ['logs.all', 'logs.activity', 'logs.server']) for (const q of ['code=5', '5f3a9c', 'Zp55', 'inDetails9', 'details', '"level"']) assert.equal(await found(id, q), 0, `${id} ${q}`);
+    // what is sent on is a number, a time, a cursor or a word out of a list or a shown field, never free text
+    for (const e of catalog.all().values()) for (const [k, t] of Object.entries(e.query)) {
+      assert.ok(Array.isArray(t) || ['int', 'word', 'time', 'cursor'].includes(t) , `${e.id} ${k}`);
+      assert.ok(!['q', 'search', 'key', 'text'].includes(k), `${e.id} ${k}`);
+      if (!Array.isArray(t)) for (const bad of ['a b', 'x?code=5', '%', '../x', '"']) if (t !== 'int') assert.throws(() => catalog.parse(e, { ...Object.fromEntries(e.path.map((p) => [p, 1])), [k]: bad }), { code: 'params' });
+    }
+    for (const gone of ['logs.entry', 'logs.error', 'backups.ssh_key']) assert.equal(catalog.get(gone), null);
+  });
+
+  it('what somebody did is personal; what is read names no person, address or device in the logs', async () => {
+    const read = require('../src/services/mcp/read');
+    const nils = await w.person('nils');
+    const who = { accessId: 1, userId: nils.id };
+    for (const id of ['logs.activity', 'logs.recent', 'logs.requests', 'people.activity', 'people.sessions', 'home.devices', 'gateways.discovered', 'peers.traffic', 'waf.bans', 'settings.lockout', 'notices.devices']) assert.equal(catalog.get(id).effect, 'personal', id);
+    require('../src/services/activity').log('login_failed', 'Failed login for nils', { ipAddress: '203.0.113.7', severity: 'error' });
+    w.db.prepare("INSERT INTO plugin_logs (plugin_id, level, message, created_at) VALUES ('gatecontrol-x', 'error', 'mail for nils@example.com from 203.0.113.7 refused', ?)").run(Date.now());
+    for (const id of ['logs.all', 'logs.server', 'logs.errors', 'logs.figures', 'plugins.logs']) {
+      const text = JSON.stringify((await read.run(catalog.get(id), catalog.get(id).path.length ? { id: 'gatecontrol-x' } : {}, who).catch(() => ({ result: null }))).result);
+      assert.ok(!/nils|203\.0\.113/.test(text), `${id}: ${/.{0,80}(?:nils|203\.0\.113).{0,20}/.exec(text)}`);
+    }
+    const { result } = await read.run(catalog.get('logs.all'), {}, who);
+    assert.ok(result.entries.length && result.entries.every((x) => ['server', 'plugins'].includes(x.source)));
+    await assert.rejects(async () => read.run(catalog.get('logs.all'), { source: 'access' }, who), { code: 'params' });
+    const { shape } = require('../src/services/mcp/shape');
+    // of the fields of a log line only the named ones
+    const line = shape({ entries: [{ msg: 'x', fields: { err: { message: 'y' }, peerId: 3, accessToken: 'Qx81AccTok', username: 'nils', ip: '203.0.113.7' } }] }, catalog.get('logs.server').out);
+    assert.deepEqual(line, { value: { entries: [{ msg: 'x', fields: { err: 'y', peerId: 3 } }] }, hidden: ['entries[].fields.accessToken', 'entries[].fields.ip', 'entries[].fields.username'] });
   });
 
   it('asks the stage of the access first', async () => {

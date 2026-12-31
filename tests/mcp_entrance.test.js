@@ -188,7 +188,11 @@ describe('the tools', () => {
       assert.ok(result.content[0].text.length <= 40000 && /^Part \d of 4/.test(result.content[1].text));
       parts.push(result.content[0].text);
     }
-    assert.deepEqual(JSON.parse(parts.join('')), long);
+    const { about, ...rest } = JSON.parse(parts.join(''));
+    assert.deepEqual(rest, long);
+    assert.match(about, /not|Nothing/);
+    long.result.text = 'x'.repeat(500000);
+    assert.equal((await use(k, 'gc_read', { function: 'peers.list' })).value.error, 'too_large');
   });
   it('waits for the next hour after 600, says so in the log once, and keeps no trace of what was seen', async () => {
     const reads = require('../src/services/mcp/reads');
