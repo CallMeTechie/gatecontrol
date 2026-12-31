@@ -540,7 +540,7 @@
       };
       if (e.type === 'file' && e.size > TEXT_MAX) return no('too_large');
       host.setAttribute('aria-busy', 'true');
-      return act(w, 'text', { id: e.id }).then(function (r) { host.removeAttribute('aria-busy'); startEdit(w, e.name, r); }, function (x) { host.removeAttribute('aria-busy'); return no(x.code); });
+      return act(w, 'text', { id: e.id }).then(function (r) { host.removeAttribute('aria-busy'); startEdit(w, e.name, Object.assign(r, { links: e.links })); }, function (x) { host.removeAttribute('aria-busy'); return no(x.code); });
     }
     function newFile() {
       var w = here();
@@ -696,6 +696,9 @@
         if (!unlocked) {
           return ask(T('text_locked_title', { name: me.name }), [el('p', { text: T('text_locked') })], [{ text: T('text_locked_do'), cls: 'is-pri', value: true }]).then(function (y) { if (y && edit === me) { unlocked = true; save(then); } });
         }
+        if (r.links > 1) {
+          return ask(T('text_links_title', { name: me.name }), [el('p', { text: N('text_links', r.links - 1) })], [{ text: T('text_locked_do'), cls: 'is-pri', value: true }]).then(function (y) { if (y && edit === me) { r.links = 0; save(then); } });
+        }
         return store(text, bytes, { dir: r.dir, id: r.id, taken: 'replace', stamp: r.stamp }, then);
       }
       /** x: where it lies now and its stamp; now: the text as it is there. */
@@ -714,6 +717,9 @@
         return during(put(bytes, a)).then(function (x) { sent(x, bytes); }, function (e) { return refused(e, text, bytes); }).then(function () { saving = false; if (edit === me) drawLines(); if (then) then(); });
       }
       function refused(e, text, bytes) {
+        if (e.code === 'keeps_owner') {
+          return ask(T('text_not_saved'), [el('p', { text: T('err_keeps_owner') + (S.sudo ? ' ' + T('text_as_root') : '') + ' ' + T('text_kept') })], [{ text: T('text_copy'), cls: 'is-pri', value: true }]).then(function (y) { return y && edit === me ? asCopy(bytes) : null; });
+        }
         if (e.code !== 'stale') return tell(T('text_not_saved'), say(e.code, me.name, w) + '\n' + T('text_kept'));
         return act(w, 'text', { dir: r.dir, id: r.id }).then(function (n) {
           // it is what we wanted: our own answer was lost on the way, or somebody had the same idea
@@ -721,6 +727,9 @@
           if (there.text === text) { saved(n, there); return null; }
           return conflict(n, null, text, bytes);
         }, function (x) { return conflict(null, x.code, text, bytes); });
+      }
+      function asCopy(bytes) {
+        return during(put(bytes, { dir: r.dir, id: r.id, taken: 'both' })).then(function (x) { me.name = x.name; showName(); return act(w, 'text', { dir: r.dir, id: x.id }); }).then(function (n) { r = n; unlocked = true; saved(n, K.textIn(n.text, n.latin1)); }, function (x) { return tell(T('text_not_saved'), say(x.code, me.name, w) + '\n' + T('text_kept')); });
       }
       /** Somebody else wrote meanwhile. now: what is there; else `code`, why it cannot be shown. */
       function conflict(now, code, text, bytes) {
@@ -732,9 +741,7 @@
         ].filter(Boolean)).then(function (v) {
           if (!v || edit !== me) return null;
           if (v === 'reload') { edit = null; startEdit(w, me.name, now); edit.end = me.end; return null; }
-          if (v === 'copy') {
-            return during(put(bytes, { dir: r.dir, id: r.id, taken: 'both' })).then(function (x) { me.name = x.name; showName(); return act(w, 'text', { dir: r.dir, id: x.id }); }).then(function (n) { r = n; unlocked = true; saved(n, K.textIn(n.text, n.latin1)); }, function (x) { return tell(T('text_not_saved'), say(x.code, me.name, w) + '\n' + T('text_kept')); });
-          }
+          if (v === 'copy') return asCopy(bytes);
           return during(put(bytes, gone ? { dir: r.dir, id: r.id, taken: 'ask' } : { dir: r.dir, id: r.id, taken: 'replace', stamp: now.stamp })).then(function (x) {
             return x.stamp ? x : act(w, 'text', { dir: r.dir, id: x.id });
           }).then(function (x) { sent(x, bytes); }, function (x) { return refused(x, text, bytes); });

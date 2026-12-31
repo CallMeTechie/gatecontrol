@@ -333,14 +333,15 @@ bedeutet `no_text`, dann bietet die Seite das Herunterladen an.
 - **Bei `stale` fragt die Seite:** meine als Kopie speichern, neu laden, trotzdem ersetzen. Ersetzt wird nur die Fassung, die der Person dabei
   gemeldet wurde (`upload_finish` mit `stamp`). Ändert sich die Datei noch einmal, wird wieder gefragt.
 - **Die vorige Fassung** liegt nach jedem Speichern im Papierkorb.
-- **Was bleibt:** Rechte, Besitzer und Gruppe. Lassen sich Besitzer oder Gruppe nicht erhalten, wird nicht gespeichert (`keeps_owner`), die
-  Seite verweist auf „Als Administrator“. Zeilenenden bleiben je Zeile, ebenso die Markierung am Dateianfang (BOM). Dateien ohne UTF-8 werden
+- **Was bleibt:** Rechte, Besitzer und Gruppe. Lassen sich Besitzer oder Gruppe nicht erhalten, wird nicht gespeichert (`keeps_owner`). Die
+  Seite bietet eine Kopie an und nennt „Als Administrator“ nur, wer es darf. Zeilenenden bleiben je Zeile, ebenso die Markierung am Dateianfang (BOM). Dateien ohne UTF-8 werden
   Byte für Byte erhalten. Passt ein neues Zeichen nicht hinein, fragt die Seite, ob sie als UTF-8 gespeichert werden soll.
 - **Links:** Gezeigt und gespeichert wird die Datei, auf die der Link führt. Der Link bleibt. Wird die Datei selbst inzwischen zu einem Link,
   folgt das Speichern ihm nicht.
 - **Schreibgeschützt** (`locked`, niemand darf schreiben): Die Seite fragt einmal.
-- **Nicht erkannt:** weitere Namen derselben Datei (harte Links). SFTP nennt sie nicht. Sie behalten nach dem Speichern den alten Inhalt.
-  Zugriffslisten (ACL) gehen beim Speichern verloren.
+- **Mehrere Namen (harte Links):** Die anderen Namen behalten nach dem Speichern den alten Inhalt. Die Seite sagt das vorher. Die Zahl steht nur
+  in der Listenzeile von OpenSSH (`links`), andere Server nennen sie nicht. Wer die Datei über einen Link öffnet, bekommt den Hinweis nicht.
+- Zugriffslisten (ACL) gehen beim Speichern verloren.
 - **Protokoll:** `open` beim Öffnen, `upload` mit `replaced` beim Speichern, nie der Inhalt.
 - „Neue Datei“ legt eine leere Datei an, nie über eine vorhandene, und öffnet sie.
 

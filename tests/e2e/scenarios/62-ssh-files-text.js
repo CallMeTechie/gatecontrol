@@ -156,6 +156,27 @@ module.exports = (ctx) => {
         const [d] = await Promise.all([p.waitForEvent('download'), dlg(p).getByRole('button', { name: 'Herunterladen' }).click()]);
         step('files text: what is no text can be downloaded', d.suggestedFilename() === 'daten.bin');
 
+        // a second name of the same file; a file that would change hands
+        fs.writeFileSync(at('eins.txt'), 'eins\n'); fs.linkSync(at('eins.txt'), at('zwei.txt'));
+        await p.getByRole('button', { name: 'Neu laden' }).click();
+        await show(p, 'eins.txt');
+        await type(p, 'x'); await save(p);
+        await dlg(p).getByText('unter einem anderen Namen').waitFor();
+        await dlg(p).getByRole('button', { name: 'Trotzdem speichern' }).click();
+        await isSaved(p);
+        await type(p, 'y'); await save(p); await isSaved(p);
+        step('files text: a second name keeps the old text, said once', text('eins.txt') === 'eins\nxy' && text('zwei.txt') === 'eins\n');
+        let once = 0;
+        await p.route('**/do', (r) => (r.request().postDataJSON().op === 'upload_finish' && !once++ ? r.fulfill({ status: 409, json: { ok: false, error: 'keeps_owner' } }) : r.continue()));
+        await type(p, 'z'); await save(p);
+        await dlg(p).getByText('gehört jemand anderem').waitFor();
+        const hint = await dlg(p).textContent();
+        await dlg(p).getByRole('button', { name: 'Meine als Kopie speichern' }).click();
+        await isSaved(p);
+        await p.unroute('**/do');
+        step('files text: it would change hands — a copy is offered, the administrator only to who may', !/Administrator/.test(hint) && text('eins (2).txt') === 'eins\nxyz' && text('eins.txt') === 'eins\nxy', hint);
+        await back(p);
+
         // a new one
         await p.getByRole('button', { name: 'Neue Datei' }).click();
         await dlg(p).locator('input').fill('index.html');
@@ -232,7 +253,12 @@ module.exports = (ctx) => {
           await row(a, 'index.html').waitFor();
           await show(a, 'index.html');
           await type(a, 'root'); await save(a); await isSaved(a);
-          await type(a, 'mehr');
+          let once = 0;
+          await a.route('**/do', (r) => (r.request().postDataJSON().op === 'upload_finish' && !once++ ? r.fulfill({ status: 409, json: { ok: false, error: 'keeps_owner' } }) : r.continue()));
+          await type(a, 'mehr'); await save(a);
+          await dlg(a).getByText('„Als Administrator“ bleibt der Besitzer').waitFor();
+          await dlg(a).getByRole('button', { name: 'Abbrechen' }).click();
+          await a.unroute('**/do');
           await ctx.shot(a, '62-text-root', false);
           await a.locator('.rf-root button').click();
           await dlg(a).getByText('gehen verloren').waitFor();

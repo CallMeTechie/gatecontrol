@@ -12,8 +12,8 @@ const { SftpError } = require('./sftp');
 const LINKS_MAX = 500; // links whose target is looked at
 
 /**
- * → { path, entries: [{ id, name, utf8, type, size, mtime, mode, uid, gid, link? }], more, space }
- * path: the real one. link: { target, type | null } (null: the target is gone or not to be seen). Uploads of
+ * → { path, entries: [{ id, name, utf8, type, size, mtime, mode, uid, gid, link?, links? }], more, space }
+ * path: the real one. links: a file with so many names (hard links), only when more than one. link: { target, type | null } (null: the target is gone or not to be seen). Uploads of
  * GateControl under way are left out; the ones nobody finished within a day are removed.
  */
 async function read(sftp, dir, { now = Date.now(), root = false } = {}) {
@@ -29,6 +29,7 @@ async function read(sftp, dir, { now = Date.now(), root = false } = {}) {
     }
     const a = e.attrs;
     const x = { id: paths.idOf(e.raw), name: e.name, utf8: e.utf8, type: a.type || 'other', size: a.size, mtime: a.mtime, mode: a.mode == null ? null : a.mode & 0o7777, uid: a.uid, gid: a.gid };
+    if (x.type === 'file' && e.links > 1) x.links = e.links;
     if (x.type === 'link') { x.link = { target: null, type: null }; if (links.length < LINKS_MAX) links.push([x, e.raw]); }
     out.push(x);
   }
