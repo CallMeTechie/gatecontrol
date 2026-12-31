@@ -62,7 +62,9 @@ class Item extends Staged {
     try {
       const old = await this.sftp.lstat(this.target).catch(orNull);
       if (old && !this.replace) throw new SftpError('exists');
-      await this._place(old, still, { system: !!old && old.type !== 'dir' });
+      // a copy; what is only moved keeps its owner all the way
+      const give = this.moves ? null : await this.area.trash.keep(this.part, this.target, { full: true });
+      await this._place(old, still, { system: !!old && old.type !== 'dir', give });
       return this.target;
     } finally { this.busy = false; }
   }
