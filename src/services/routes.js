@@ -1218,7 +1218,6 @@ async function update(id, data, opts = {}) {
 
   // Log ACL changes
   const newAclEnabled = data.acl_enabled !== undefined ? !!data.acl_enabled : !!route.acl_enabled;
-  if (!newAclEnabled) db.prepare('UPDATE routes SET acl_closed = 0 WHERE id = ?').run(id);
   const oldAclEnabled = !!route.acl_enabled;
   const oldAclPeople = route.acl_people !== 0;
   const newAclPeople = aclPeopleFlag(data.acl_people, oldAclPeople ? 1 : 0) === 1;

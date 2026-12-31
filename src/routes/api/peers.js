@@ -106,6 +106,9 @@ router.post('/batch', async (req, res) => {
       return res.json({ ok: true, affected });
     }
 
+    // only looked up: which web addresses nobody would reach any more
+    if (action === 'delete' && req.body.look === true) return res.json({ ok: true, closes: require('../../services/emptyLists').without(ids) });
+
     const affected = await peers.batch(action, ids, { by: personId(req) });
     res.json({ ok: true, affected, vpn_pending: peers.vpnPending() });
   } catch (err) {
@@ -465,6 +468,7 @@ router.get('/:id/delete-impact', (req, res) => {
       },
       httpRoutes,
       rdpRoutes,
+      closes: require('../../services/emptyLists').without([id]),
     });
   } catch (err) {
     logger.error({ error: err.message }, 'Failed to compute delete impact');

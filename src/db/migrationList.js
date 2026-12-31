@@ -5344,13 +5344,11 @@ const migrations = [
     version: 192,
     name: 'device_grants',
     // What a device may reach does not go to another person with it (services/deviceGrants.js). last_user_id: the person it was
-    // with last; from before only the present one is known. acl_closed: the last device of the access list went that way, or
-    // was deleted: nobody gets in until somebody saves the list anew. An empty list alone restricts nothing.
+    // with last; from before only the present one is known.
     sql: `
       ALTER TABLE peers ADD COLUMN last_user_id INTEGER;
-      ALTER TABLE routes ADD COLUMN acl_closed INTEGER NOT NULL DEFAULT 0;
       UPDATE peers SET last_user_id = user_id WHERE user_id IN (SELECT id FROM users WHERE system_account IS NULL);`,
-    detect: (db) => hasColumn(db, 'peers', 'last_user_id') && hasColumn(db, 'routes', 'acl_closed'),
+    detect: (db) => hasColumn(db, 'peers', 'last_user_id'),
   },
 ];
 

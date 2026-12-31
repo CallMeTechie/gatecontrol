@@ -20,7 +20,6 @@ function setAclPeers(routeId, peerIds) {
     for (const peerId of peerIds) {
       insert.run(routeId, peerId);
     }
-    db.prepare('UPDATE routes SET acl_closed = 0 WHERE id = ?').run(routeId);
   }
 }
 

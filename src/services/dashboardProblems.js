@@ -34,6 +34,7 @@
 //                        yet (peers.js vpnPending); tried again every 30 s
 //   account_off          devices are on in the VPN while the account of their person is
 //                        disabled (deviceAccess.js)
+//   list_empty           the access list of an entry is on and holds nobody: nobody gets in (emptyLists.js)
 //   license_offline      the licence server cannot be reached, the signed
 //                        licence runs in its offline grace: days until the
 //                        fallback to Community (error from 3 days left)
@@ -230,7 +231,7 @@ function entryHref(row, rdpIds) {
 
 const SEVERITY_RANK = { error: 0, warning: 1, info: 2 };
 const KIND_RANK = [
-  'vpn_pending', 'net_trial_stuck', 'gateway_offline', 'entry_down', 'account_off', 'sign_in_blocked', 'tls_failed', 'tls_paused', 'tls_expiring',
+  'vpn_pending', 'net_trial_stuck', 'gateway_offline', 'entry_down', 'account_off', 'sign_in_blocked', 'list_empty', 'tls_failed', 'tls_paused', 'tls_expiring',
   'update_failed', 'update_rolled_back', 'backup_failed', 'backup_incomplete', 'gateway_disk', 'waf_engine_missing',
   'gateway_vpn_cert_stale', 'license_upgrade', 'license_fallback', 'license_offline', 'child_vpn',
 ];
@@ -374,6 +375,12 @@ function signInProblems(db, rows, rdpIds) {
 function accountProblem() {
   const n = require('./deviceAccess').ofDisabledAccounts().length;
   return n ? [{ id: 'account_off', kind: 'account_off', severity: 'warning', href: '/users', since: null, devices: { count: n } }] : [];
+}
+
+/** An access list that is on and holds nobody (services/emptyLists.js). */
+function emptyListProblems(rows, rdpIds) {
+  const empty = new Map(require('./emptyLists').list().map((x) => [x.route, x.shut]));
+  return rows.filter((r) => empty.has(r.id)).map((r) => ({ id: 'list_empty:' + r.id, kind: 'list_empty', reason: empty.get(r.id) ? 'shut' : 'management', severity: 'warning', href: entryHref(r, rdpIds), since: null, entry: entryView(r, rdpIds) }));
 }
 
 /** A network change that was put back, but not everywhere yet (services/netTrial.js). */
@@ -584,7 +591,7 @@ async function list({ now = Date.now(), access, people = false } = {}) {
 
   // 3–7. Certificates (broken or expiring), update, off-site backups, WAF module, gateways with an old VPN certificate.
   if (require('./peers').vpnPending()) problems.push({ id: 'vpn_pending', kind: 'vpn_pending', severity: 'error', href: '/logs', since: null });
-  problems.push(...accountProblem(), ...signInProblems(db, active, rdpIds), ...tlsProblems(), ...updateProblem(), ...backupProblems(db), ...(await backupIncompleteProblem()), ...gatewayDiskProblems(), ...wafEngineProblem(db), ...gatewayVpnCertProblems(now),
+  problems.push(...accountProblem(), ...signInProblems(db, active, rdpIds), ...emptyListProblems(active, rdpIds), ...tlsProblems(), ...updateProblem(), ...backupProblems(db), ...(await backupIncompleteProblem()), ...gatewayDiskProblems(), ...wafEngineProblem(db), ...gatewayVpnCertProblems(now),
     ...netTrialProblem(), ...licenseProblems(), ...(people ? childProblems(now) : []));
 
   problems.sort((a, b) => {

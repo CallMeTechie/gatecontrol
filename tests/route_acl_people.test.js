@@ -172,7 +172,7 @@ describe('Caddy layer follows acl_people', () => {
     assert.equal(access().aclPeopleOn({ id: 999999 }), true, 'unknown route: default');
   });
 
-  it('fails closed only with acl_people 1; with 0 and no device: no matcher (historic)', () => {
+  it('nobody in the list: closed, with acl_people 1 and with 0', () => {
     const empty = groups().create({ kind: 'team', name: 'ACL-People-Leer' });
     const on = route('fc-on.ap.test', { acl: 1, people: 1 });
     access().setRouteGroups(on, [empty.id]);
@@ -180,8 +180,8 @@ describe('Caddy layer follows acl_people', () => {
     access().setRouteGroups(off, [empty.id]);
     const cfg = build(on, off);
     assert.deepEqual(rangesOf(cfg, 'fc-on.ap.test'), ['0.0.0.0/32'], 'persons/groups listed, no address → closed');
-    assert.deepEqual(rangesOf(cfg, 'fc-off.ap.test'), [], 'acl_people 0 without devices: no peer matcher');
-    assert.deepEqual(access().aclRanges(row(off)), { configured: false, ranges: [] });
+    assert.deepEqual(rangesOf(cfg, 'fc-off.ap.test'), ['0.0.0.0/32'], 'acl_people 0 without devices → closed');
+    assert.deepEqual(access().aclRanges(row(off)), { configured: true, ranges: [] });
     assert.deepEqual(access().aclRanges(row(on)), { configured: true, ranges: [] });
   });
 

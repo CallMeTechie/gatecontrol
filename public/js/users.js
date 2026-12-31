@@ -2341,6 +2341,8 @@
         list.appendChild(effect('us-dot-crit', P('us.del.off', dv.off.length), T('us.del.off_text', { names: some(dv.off) })));
         const web = dv.off.filter((p) => p.on && p.addresses);
         const claude = dv.off.filter((p) => p.claude);
+        const reach = [...new Set(dv.off.flatMap((p) => p.reaches))];
+        if (reach.length) list.appendChild(effect('us-dot-warn', T('us.del.reach_title'), T('us.del.reach_text', { names: some(reach.map((name) => ({ name }))) })));
         if (web.length) list.appendChild(effect('us-dot-crit', T('us.del.web_title'), T('us.del.web_text', { names: web.map((p) => '„' + p.name + '“ (' + P('us.del.web_n', p.addresses) + ')').join(', ') })));
         if (claude.length) list.appendChild(effect('us-dot-warn', T('us.del.claude_title'), T('us.del.claude_text', { names: some(claude) })));
         list.appendChild(effect('us-dot-off', T('us.del.find_title'), T('us.del.find_text')));

@@ -880,8 +880,12 @@ async function batch(action, ids, { by = null, reason = null } = {}) {
 
   // Explicitly remove peers from running interface (syncconf doesn't remove)
   await takeOut(pubKeys);
-  await require('./deviceGrants').settle(lost, { by });
 
+  if (action === 'delete') {
+    // whoever gets one of their addresses in the VPN next is in no list
+    if (lost.length) await require('./deviceGrants').settle(lost, { by });
+    else await require('./caddySync').syncUntilDone('peers_deleted');
+  }
   const actionPast = action === 'enable' ? 'enabled' : action === 'disable' ? 'disabled' : 'deleted';
   activity.log(
     `batch_peers_${actionPast}`,

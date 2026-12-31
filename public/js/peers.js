@@ -855,6 +855,14 @@ var DT = function (k, p) { return D.t(k, p); };
 
   // ─── Enable / disable (asks first when the device is connected) ─
   /** The running VPN did not take it over yet: said, not hidden behind „done“ */
+  function webHint(r) { if (r && r.web_pending) D.alert({ message: L('pl.web_pending'), danger: true }); }
+  // to another person: what the devices may reach now does not go along
+  async function ownerOk(ids, user) {
+    var r = await api.post('/api/v1/peers/batch-owner', { peer_ids: ids, user_id: user, look: true });
+    if (!r.ok) throw new Error(r.error);
+    if (!r.losing.length) return true;
+    return D.confirm({ danger: true, title: L('pl.owner_loses_title'), message: L('pl.owner_loses'), detail: r.losing.map(function (x) { return x.name + ': ' + x.addresses.join(', '); }).join(' · '), okLabel: L('pl.owner_loses_ok') });
+  }
   function pendingHint(r) { if (r && r.vpn_pending) D.alert({ message: L('pl.vpn_pending'), danger: true }); }
   /** „You are connected by this very device“ */
   function ownHint(list) { return list.some(function (p) { return p.this_device; }) ? ' ' + L('pl.confirm_own') : ''; }
@@ -937,7 +945,7 @@ var DT = function (k, p) { return D.t(k, p); };
         return bulkDone(await api.post('/api/peers/batch', { action: 'disable', ids: ids() }));
       }
       if (act === 'delete') {
-        if (!await D.confirm({ message: L('pl.bulk_confirm_delete', { n: n }) + ownHint(selectedPeers()), danger: true, okLabel: DT('common.delete') })) return;
+        if (!await D.confirm({ message: L('pl.bulk_confirm_delete', { n: n }) + ownHint(selectedPeers()) + closesHint(await api.post('/api/peers/batch', { action: 'delete', ids: ids(), look: true })), danger: true, okLabel: DT('common.delete') })) return;
         return bulkDone(await api.post('/api/peers/batch', { action: 'delete', ids: ids() }));
       }
       if (act === 'group') {
@@ -951,7 +959,10 @@ var DT = function (k, p) { return D.t(k, p); };
         var ow = await chooseDialog(L('pl.bulk_owner_title', { n: n }), L('pl.f_owner'),
           [['', L('pl.owner_none')]].concat(users.map(function (u) { return [String(u.id), u.display_name ? u.display_name + ' (' + u.username + ')' : u.username]; })));
         if (!ow) return;
-        var r = await api.post('/api/v1/peers/batch-owner', { peer_ids: ids(), user_id: ow.value === '' ? null : Number(ow.value) });
+        var newOwner = ow.value === '' ? null : Number(ow.value);
+        if (!await ownerOk(ids(), newOwner)) return;
+        var r = await api.post('/api/v1/peers/batch-owner', { peer_ids: ids(), user_id: newOwner });
+        webHint(r);
         return bulkDone(r);
       }
       if (act === 'rekey') return rekeyBulk();
@@ -1668,6 +1679,7 @@ var DT = function (k, p) { return D.t(k, p); };
         var policyNow = JSON.stringify(peerPolicyForm.getValue());
         if (policyNow !== peerPolicyLoaded) payload.client_policy = peerPolicyForm.getValue();
       }
+      if (!await ownerOk([Number(id)], payload.user_id)) return;
       var data = await api.put('/api/peers/' + id, payload);
       if (!data.ok) {
         if (data.fields) {
@@ -1689,6 +1701,7 @@ var DT = function (k, p) { return D.t(k, p); };
         }
       }
 
+      webHint(data.peer);
       clearFieldErrors();
       closeModal('modal-edit-peer');
       loadPeers();
@@ -1754,10 +1767,14 @@ var DT = function (k, p) { return D.t(k, p); };
   // ─── Delete ──────────────────────────────────────────────
   var pendingDeleteId = null;
 
-  function showConfirmDelete(id, name) {
+  // the last device of an access list: which web addresses nobody reaches any more
+  function closesHint(r) { return r && r.ok && r.closes && r.closes.length ? ' ' + L('pl.delete_closes', { list: r.closes.slice(0, 6).join(', ') + (r.closes.length > 6 ? ', …' : '') }) : ''; }
+  async function showConfirmDelete(id, name) {
+    var hint = '';
+    try { hint = closesHint(await api.get('/api/peers/' + id + '/delete-impact')); } catch (err) { hint = ''; }
     pendingDeleteId = id;
     document.getElementById('confirm-message').textContent =
-      L('pl.confirm_delete', { name: name || id }) + ownHint([peerById(id)].filter(Boolean));
+      L('pl.confirm_delete', { name: name || id }) + ownHint([peerById(id)].filter(Boolean)) + hint;
     openModal('modal-confirm');
   }
 

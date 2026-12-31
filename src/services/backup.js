@@ -1522,6 +1522,7 @@ async function restoreBackup(backup) {
   // Out of an older backup every device comes with the default written down.
   require('./peerDns').settle();
   require('./unusedRedirects').report();
+  require('./emptyLists').report();
 
   // The restored settings may name another zone for the device names.
   try {

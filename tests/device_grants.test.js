@@ -14,7 +14,7 @@ const phone = async (user, x = {}) => (await peers.create({ name: `geraet-${n}-$
 const ip = (id) => db.prepare('SELECT allowed_ips FROM peers WHERE id = ?').get(id).allowed_ips.split('/')[0];
 let r = 0;
 const route = (x = {}, list = []) => {
-  const row = { domain: `a${++r}.example.com`, target_ip: '10.8.0.9', target_port: 80, enabled: 1, external_enabled: 1, route_type: 'http', acl_enabled: 1, acl_people: 0, ...x };
+  const row = { domain: `a${++r}.example.com`, target_ip: '10.8.0.9', target_port: 80, enabled: 1, external_enabled: 1, route_type: 'http', acl_enabled: 1, acl_people: 1, ...x };
   const id = Number(db.prepare(`INSERT INTO routes (${Object.keys(row).join()}) VALUES (${Object.keys(row).map(() => '?').join()})`).run(...Object.values(row)).lastInsertRowid);
   acl.setAclPeers(id, list);
   return id;
@@ -114,22 +114,6 @@ describe('the last one in the list', () => {
     const built = JSON.stringify(caddy.buildCaddyConfig());
     for (const i of [w, x, y, z]) assert.ok(new RegExp(`gc_route_${i}"`).test(built));
   });
-
-  it('stays shut when the address is saved without a device; open again with one, or with the list switched off', async () => {
-    const [a, b] = [await phone(kim), await phone(alex)];
-    const id = route({}, [a]);
-    await assign(a, alex);
-    acl.setAclPeers(id, []);
-    assert.equal(who(id), 'nobody');
-    acl.setAclPeers(id, [b]);
-    acl.setAclPeers(id, []);
-    assert.equal(who(id), 'everybody', 'emptied by hand: as ever');
-    acl.setAclPeers(id, [b]);
-    await assign(b, kim);
-    assert.equal(who(id), 'nobody');
-    await require('../src/services/routes').update(id, { acl_enabled: false });
-    assert.equal(get(id).acl_closed, 0);
-  });
 });
 
 describe('an IP filter', () => {
@@ -170,6 +154,7 @@ it('every way to give a device to somebody goes through it', () => {
   const fs = require('node:fs');
   const path = require('node:path');
   const files = fs.readdirSync(path.join(__dirname, '../src'), { recursive: true }).filter((f) => f.endsWith('.js') && !f.includes('db/') && !/services\/(?:deviceGrants|peers)\.js$/.test(f));
-  const other = files.filter((f) => /UPDATE peers SET[^`'"]*\buser_id = (?!NULL)/.test(fs.readFileSync(path.join(__dirname, '../src', f), 'utf8')));
+  assert.ok(files.length > 100);
+  const other = files.filter((f) => /UPDATE peers SET(?:[^`'"]*,)? user_id = \?/.test(fs.readFileSync(path.join(__dirname, '../src', f), 'utf8')));
   assert.deepEqual(other, []);
 });

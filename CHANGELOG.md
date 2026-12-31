@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.384.0] — 2026-12-31
+
+### Features
+- Dateien in SSH-Sitzungen: Bilder ansehen, ZIP herunterladen, suchen, Rechte ändern, Pfad ins Terminal einfügen (#752)
+
+---
+
 ## [1.383.1] — 2026-12-31
 
 ### Fixes

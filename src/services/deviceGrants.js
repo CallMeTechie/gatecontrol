@@ -12,7 +12,7 @@
 //
 // peers.last_user_id is the person it was with last. „Nobody“ and the household account change nothing: with the same person
 // it is as before. A gateway belongs to a place, not to a person: it keeps what it has.
-// A list that becomes empty lets nobody in (routes.acl_closed), until somebody saves it anew.
+// A list that becomes empty that way lets nobody in (groupAccess.aclRanges).
 
 const { getDb } = require('../db/connection');
 const activity = require('./activity');
@@ -40,7 +40,6 @@ function drop(ids) {
     const [lists, filters] = [listsWith(p.id), filtersFor(ipOf(p))];
     if (!lists.length && !filters.length) continue;
     getDb().prepare('DELETE FROM route_peer_acl WHERE peer_id = ?').run(p.id);
-    for (const r of lists) getDb().prepare('UPDATE routes SET acl_closed = 1 WHERE id = ? AND NOT EXISTS (SELECT 1 FROM route_peer_acl WHERE route_id = routes.id)').run(r.id);
     // an empty filter lets nobody in already (ipFilter.js, l4.js)
     for (const r of filters) getDb().prepare('UPDATE routes SET ip_filter_rules = ? WHERE id = ?').run(JSON.stringify(r.rest), r.id);
     out.push({ id: p.id, name: p.name, addresses: names([...lists, ...filters]) });
@@ -70,6 +69,7 @@ function assign(ids, userId) {
 async function settle(lost, { by = null } = {}) {
   if (!lost.length) return true;
   for (const x of lost) activity.log('peer_grants_removed', `Device "${x.name}" may no longer reach: ${x.addresses.join(', ')}`, { source: by === null ? 'system' : 'admin', severity: 'warning', details: { peerId: x.id, addresses: x.addresses, ...(by === null ? {} : { userId: by }) } });
+  require('./emptyLists').report();
   // stored either way, and tried on until the web server has it
   return require('./caddySync').syncUntilDone('device_grants');
 }

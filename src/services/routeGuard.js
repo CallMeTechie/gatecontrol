@@ -130,14 +130,8 @@ function parseRules(raw) {
 }
 
 function accessOf(r) {
-  if (r.acl_enabled) {
-    // persons / groups of the route pass too when acl_people is on (services/groupAccess.js)
-    let people = false;
-    try { const v = JSON.parse(r.user_ids || '[]'); people = !!r.acl_people && Array.isArray(v) && v.length > 0; } catch { people = false; }
-    let peers = 0;
-    try { peers = db().prepare('SELECT COUNT(*) AS n FROM route_peer_acl WHERE route_id = ?').get(r.id).n; } catch { peers = 0; }
-    if (peers > 0 || people || r.acl_closed) return 'peers';
-  }
+  // an empty list lets nobody in; forwards of a port have none
+  if (r.acl_enabled && r.route_type !== 'l4' && require('./groupAccess').aclRanges(r).configured) return 'peers';
   return r.external_enabled ? 'internet' : 'vpn';
 }
 
