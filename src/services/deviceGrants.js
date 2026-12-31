@@ -82,15 +82,28 @@ function hasOwn(userId) {
   return isPerson(userId) && getDb().prepare("SELECT id, user_ids FROM routes WHERE enabled = 1 AND acl_enabled = 1 AND acl_people = 1 AND route_type <> 'l4'").all()
     .some((r) => access.effectiveUsers({ persons: ids(r.user_ids), groups: access.routeGroupIds(r.id) }).has(userId));
 }
-/** Accesses of apps that other people have on these devices → [{ id, peer, user }]. They go on when the device goes to userId. */
+/** Accesses of apps that other people have on these devices → [{ id, peer, user | null }]. They go on when the device goes to userId. */
 function accessesOfOthers(ids, userId) {
-  return ids.flatMap((id) => getDb().prepare(`SELECT t.id, t.peer_id AS peer, COALESCE(NULLIF(u.display_name, ''), u.username) AS user FROM api_tokens t JOIN users u ON u.id = t.user_id
-    WHERE t.peer_id = ? AND t.installation_id IS NULL AND t.user_id <> ? AND u.system_account IS NULL ORDER BY t.id`).all(id, userId));
+  return ids.flatMap((id) => getDb().prepare(`SELECT t.id, t.peer_id AS peer, COALESCE(NULLIF(u.display_name, ''), u.username) AS user FROM api_tokens t LEFT JOIN users u ON u.id = t.user_id
+    WHERE t.peer_id = ? AND t.installation_id IS NULL AND (t.user_id IS NULL OR t.user_id <> ?) AND u.system_account IS NULL ORDER BY t.id`).all(id, userId));
+}
+/** Devices that really go to this person. A gateway has an access of its own. */
+const going = (ids, userId) => (isPerson(userId) ? ids.map(peer).filter((p) => p && p.peer_type !== 'gateway' && p.user_id !== userId).map((p) => p.id) : []);
+/**
+ * Devices to a person or to nobody, in one go: whose they are, what they no longer reach and, when wanted, the end of the accesses
+ * everybody else has on them. → { lost, ended, after }: after() tells the VPN and the web server → does the web server have it?
+ */
+function give(ids, userId, { keepUnknown = false, endAccesses = false } = {}) {
+  const r = getDb().transaction(() => {
+    const to = endAccesses ? going(ids, userId) : [];
+    const lost = assign(ids, userId, { keepUnknown });
+    return { lost, ...require('./deviceAccess').endOthers(to, userId) };
+  })();
+  return { lost: r.lost, ended: r.ended.length, after: async (o) => { await r.after(); return settle(r.lost, o); } };
 }
 /** What the question names before a device goes to a person → { losing, accesses, own } */
 function look(ids, userId) {
-  if (!isPerson(userId)) return { losing: [], accesses: [], own: false };
-  const to = ids.map(peer).filter((p) => p && p.peer_type !== 'gateway' && p.user_id !== userId).map((p) => p.id);
+  const to = going(ids, userId);
   return { losing: losing(to, userId), accesses: accessesOfOthers(to, userId), own: to.length > 0 && hasOwn(userId) };
 }
 
@@ -119,4 +132,4 @@ async function settle(lost, { by = null } = {}) {
   return require('./caddySync').syncUntilDone('device_grants');
 }
 
-module.exports = { assign, deviceOf, withToken, losing, look, drop, grantsOf, shutBy, settle };
+module.exports = { assign, give, deviceOf, withToken, losing, look, drop, grantsOf, shutBy, settle };

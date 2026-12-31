@@ -185,7 +185,7 @@ function announcePeerChange(before, after) {
   });
 }
 
-async function update(id, data, { by = null, keepUnknown = false } = {}) {
+async function update(id, data, { by = null, keepUnknown = false, endAccesses = false } = {}) {
   const db = getDb();
   if (data.enabled) await freshKeys([Number(id)]);
   let peer = db.prepare('SELECT * FROM peers WHERE id = ?').get(id);
@@ -241,7 +241,8 @@ async function update(id, data, { by = null, keepUnknown = false } = {}) {
   const userIdValue = data.userId !== undefined ? (data.userId == null ? null : Number(data.userId)) : undefined;
 
   // to another person: without what it could reach before, and that before it may be on
-  const lost = userIdValue === undefined ? [] : require('./deviceGrants').assign([peer.id], userIdValue, { keepUnknown });
+  const given = userIdValue === undefined ? { lost: [], ended: 0, after: async () => true } : require('./deviceGrants').give([peer.id], userIdValue, { keepUnknown, endAccesses });
+  const { lost } = given;
   // on only with keys of its own: its access may have ended again while they were made
   const save = db.prepare(`
     UPDATE peers SET
@@ -258,7 +259,7 @@ async function update(id, data, { by = null, keepUnknown = false } = {}) {
       updated_at = datetime('now')
     WHERE id = ? AND (? = 0 OR enabled = 1 OR new_keys = 0)
   `);
-  while (!save.run(
+  try { while (!save.run(
     data.name !== undefined ? sanitize(data.name) : null,
     data.description !== undefined ? sanitize(data.description) : null,
     data.dns === undefined ? 0 : 1, // emptied: as the server says
@@ -278,10 +279,10 @@ async function update(id, data, { by = null, keepUnknown = false } = {}) {
     await freshKeys([Number(id)]);
     peer = db.prepare('SELECT * FROM peers WHERE id = ?').get(id);
     if (!peer) throw new Error('Peer not found');
-  }
+  } } catch (err) { await given.after({ by }); throw err; }
 
   // Before the WireGuard rewrite: a disabled device still hears it through the tunnel.
-  const settled = await require('./deviceGrants').settle(lost, { by });
+  const settled = await given.after({ by });
   const updated = db.prepare('SELECT * FROM peers WHERE id = ?').get(id);
   announcePeerChange(peer, updated);
   gatewaySshPeerChanged(peer, updated);
@@ -302,7 +303,7 @@ async function update(id, data, { by = null, keepUnknown = false } = {}) {
 
   dns.scheduleRebuild();
 
-  return lost.length ? { ...getById(id), grants_removed: lost[0].addresses, web_pending: !settled } : getById(id);
+  return lost.length || given.ended ? { ...getById(id), grants_removed: lost.length ? lost[0].addresses : [], accesses_ended: given.ended, web_pending: !settled } : getById(id);
 }
 
 /**

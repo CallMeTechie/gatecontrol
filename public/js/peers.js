@@ -962,8 +962,9 @@ var DT = function (k, p) { return D.t(k, p); };
         var newOwner = ow.value === '' ? null : Number(ow.value);
         var said = await ownerAsk(ids(), newOwner);
         if (!said) return;
-        var r = await api.post('/api/v1/peers/batch-owner', Object.assign({ peer_ids: ids(), user_id: newOwner }, said));
+        var r = await api.post('/api/v1/peers/batch-owner', { peer_ids: ids(), user_id: newOwner, ...said });
         webHint(r);
+        pendingHint(r);
         return bulkDone(r);
       }
       if (act === 'rekey') return rekeyBulk();
@@ -1708,6 +1709,7 @@ var DT = function (k, p) { return D.t(k, p); };
       }
 
       webHint(data.peer);
+      pendingHint(data);
       clearFieldErrors();
       closeModal('modal-edit-peer');
       loadPeers();

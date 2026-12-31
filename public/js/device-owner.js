@@ -31,7 +31,7 @@
   async function ask(look, person) {
     if (!look) return (await D.confirm({ danger: true, title: T('devown.title'), message: T('devown.not_known'), okLabel: T('devown.ok') })) ? {} : null;
     const losing = look.losing || [];
-    const others = [...new Set((look.accesses || []).map((x) => x.user))].join(', ');
+    const others = [...new Set((look.accesses || []).map((x) => x.user || T('devown.nobody')))].join(', ');
     const detail = losing.map((x) => x.name + ': ' + x.addresses.join(', ')).join(' · ');
     const own = look.own ? T('devown.own', { person: person }) : '';
     if (look.device && look.device.shared) {

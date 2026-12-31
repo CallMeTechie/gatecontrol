@@ -221,6 +221,75 @@ describe('an access of an app goes to somebody else', () => {
     assert.deepEqual(db.prepare('SELECT enabled, new_keys FROM peers WHERE id = ?').get(b), { enabled: 0, new_keys: 1 });
   });
 
+  describe('the accesses of the others end in the same go', () => {
+    const accesses = (id) => db.prepare('SELECT user_id FROM api_tokens WHERE peer_id = ? ORDER BY user_id').all(id).map((x) => x.user_id);
+    const state = (id) => db.prepare('SELECT user_id, enabled, new_keys FROM peers WHERE id = ?').get(id);
+    const send = (way, id, more = {}) => (way === 'form' ? as('put', `/peers/${id}`, { user_id: alex, end_accesses: true, ...more }) : as('post', '/peers/batch-owner', { peer_ids: [id], user_id: alex, end_accesses: true, ...more }));
+
+    for (const way of ['form', 'several']) {
+      it(`${way}: while the web server is waited for nobody else has one any more, and one made for the new person meanwhile stays`, async () => {
+        const a = await phone(kim);
+        route({}, [a]);
+        for (const u of [kim, null]) token(a, u);
+        let mine; let seen;
+        const real = caddy.syncToCaddy;
+        caddy.syncToCaddy = async () => { seen = [accesses(a), state(a)]; mine = token(a, alex); };
+        try { await send(way, a).expect(200); } finally { caddy.syncToCaddy = real; }
+        assert.deepEqual(seen, [[], { user_id: alex, enabled: 0, new_keys: 1 }]);
+        assert.deepEqual([accesses(a), !!tokens().getById(mine)], [[alex], true]);
+      });
+
+      it(`${way}: something fails afterwards: nothing is left open, and it is said`, async () => {
+        const a = await phone(kim);
+        for (const u of [kim, kim, null]) token(a, u);
+        const revoke = require('../src/services/remote/revoke');
+        const remote = revoke.token;
+        revoke.token = () => { throw new Error('no'); };
+        const wireguard = require('../src/services/wireguard');
+        const [remove, up] = [wireguard.removePeer, wireguard.isInterfaceUp];
+        wireguard.removePeer = async () => null;
+        wireguard.isInterfaceUp = async () => true;
+        let r;
+        try { r = (await send(way, a).expect(200)).body; } finally { revoke.token = remote; wireguard.removePeer = remove; wireguard.isInterfaceUp = up; }
+        assert.deepEqual([accesses(a), state(a), r.vpn_pending], [[], { user_id: alex, enabled: 0, new_keys: 1 }, true]);
+        if (way === 'form') assert.deepEqual([r.peer.enabled, r.peer.accesses_ended], [0, 3]);
+        await peers.settleWg();
+      });
+
+      it(`${way}: the change itself fails: everything as it was`, async () => {
+        const a = await phone(kim);
+        const id = route({}, [a]);
+        token(a, kim);
+        db.exec("CREATE TRIGGER no_off BEFORE UPDATE OF new_keys ON peers BEGIN SELECT RAISE(ABORT, 'no'); END");
+        try { assert.ok((await send(way, a)).status >= 400); } finally { db.exec('DROP TRIGGER no_off'); }
+        assert.deepEqual([accesses(a), state(a), who(id)], [[kim], { user_id: kim, enabled: 1, new_keys: 0 }, [ip(a)]]);
+      });
+    }
+
+    it('one of nobody is named and ends as well; one of the household account does not', async () => {
+      const a = await phone(kim);
+      token(a, null);
+      assert.deepEqual((await as('post', '/peers/owner-impact', { peer_ids: [a], user_id: alex }).expect(200)).body.accesses.map((x) => x.user), [null]);
+      const hh = require('../src/services/household').ensureAccount();
+      db.prepare("INSERT INTO api_tokens (name, token_hash, scopes, user_id, peer_id) VALUES ('tv', ?, '[]', ?, ?)").run(`h${n}`, hh, a);
+      await send('form', a).expect(200);
+      assert.deepEqual([accesses(a), state(a).enabled], [[hh], 1]);
+    });
+
+    it('an access that goes to somebody else: it, its device and what that reaches change together or not at all', async () => {
+      const a = await phone(kim);
+      const [t, id] = [token(a, kim), route({}, [a])];
+      db.exec("CREATE TRIGGER no_token BEFORE UPDATE OF user_id ON api_tokens BEGIN SELECT RAISE(ABORT, 'no'); END");
+      try { assert.ok((await as('patch', `/tokens/${t}`, { user_id: alex })).status >= 400); } finally { db.exec('DROP TRIGGER no_token'); }
+      assert.deepEqual([tokens().getById(t).user_id, ownerOf(a), who(id)], [kim, kim, [ip(a)]]);
+      let seen;
+      const real = caddy.syncToCaddy;
+      caddy.syncToCaddy = async () => { seen = [tokens().getById(t).user_id, ownerOf(a), who(id)]; };
+      try { await as('patch', `/tokens/${t}`, { user_id: alex }).expect(200); } finally { caddy.syncToCaddy = real; }
+      assert.deepEqual(seen, [alex, alex, 'nobody']);
+    });
+  });
+
   it('a code says what the device no longer reaches when it is redeemed', async () => {
     const codes = require('../src/services/clientEnrollment');
     const a = await phone(null);

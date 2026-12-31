@@ -131,13 +131,6 @@ router.post('/batch', async (req, res) => {
   }
 });
 
-/** `end_accesses` with a new person: the accesses of apps other people have on the devices end; locked as ever, so they are set up anew. */
-async function endOthers(req, ids, owner) {
-  if (req.body.end_accesses !== true || owner == null) return 0;
-  const list = require('../../services/deviceGrants').look(ids, owner).accesses;
-  return () => list.reduce((p, t) => p.then(() => require('../../services/deviceAccess').revoke(t.id, req.ip, { by: personId(req) })), Promise.resolve());
-}
-
 // Only looked up { peer_ids, user_id }: what changes when the devices go to that person → { losing: [{ id, name, addresses }], accesses: [{ id, peer, user }], own } (deviceGrants.look)
 router.post('/owner-impact', (req, res) => {
   const { peer_ids: ids, user_id: user } = req.body || {};
@@ -161,11 +154,10 @@ router.post('/batch-owner', async (req, res) => {
     const grants = require('../../services/deviceGrants');
     const owner = user_id == null ? null : Number(user_id);
     const ids = getDb().prepare(`SELECT id FROM peers WHERE id IN (${peer_ids.map(() => '?').join(',')})`).all(...peer_ids).map((p) => p.id);
-    const end = await endOthers(req, ids, owner);
-    const lost = grants.assign(ids, owner, { keepUnknown: req.body.keep_unknown === true });
-    const settled = await grants.settle(lost, { by: personId(req) });
-    if (end) await end();
-    res.json({ ok: true, affected: ids.length, grants_removed: lost, web_pending: !settled });
+    // `end_accesses`: the accesses of apps everybody else has on them end in the same go
+    const given = grants.give(ids, owner, { keepUnknown: req.body.keep_unknown === true, endAccesses: req.body.end_accesses === true });
+    const settled = await given.after({ by: personId(req) });
+    res.json({ ok: true, affected: ids.length, grants_removed: given.lost, accesses_ended: given.ended, web_pending: !settled, vpn_pending: peers.vpnPending() });
   } catch (err) {
     res.status(500).json({ ok: false, error: req.t('common.error') });
   }
@@ -414,9 +406,7 @@ router.put('/:id', async (req, res) => {
       updateData.userId = user_id;
     }
 
-    const end = user_id === undefined ? 0 : await endOthers(req, [Number(req.params.id)], user_id == null || user_id === '' ? null : Number(user_id));
-    let peer = await peers.update(req.params.id, updateData, { by: personId(req), keepUnknown: req.body.keep_unknown === true });
-    if (end) await end();
+    let peer = await peers.update(req.params.id, updateData, { by: personId(req), keepUnknown: req.body.keep_unknown === true, endAccesses: req.body.end_accesses === true });
     if (update_channel !== undefined && peer) {
       const result = clientUpdates.setPeerChannel(peer.id, update_channel);
       if (result.changed) {
@@ -435,7 +425,7 @@ router.put('/:id', async (req, res) => {
       });
       peer = peers.getById(peer.id);
     }
-    res.json({ ok: true, peer: stripPeer(clientPolicy.decoratePeer(clientUpdates.decoratePeer(peer))) });
+    res.json({ ok: true, peer: stripPeer(clientPolicy.decoratePeer(clientUpdates.decoratePeer(peer))), vpn_pending: peers.vpnPending() });
   } catch (err) {
     logger.error({ error: err.message }, 'Failed to update peer');
     const { status, error } = resolveError(req, err, VALIDATION_ERROR_MAP, 'error.peers.update');
