@@ -307,6 +307,29 @@ module.exports = (ctx) => {
       step('901–1100 px: the menu stands on the left or behind its button, never neither', !lost.length, lost.join(', '));
       await page.setViewportSize({ width: 1440, height: 1000 });
       await page.unroute('**/api/v1/dashboard/updates*');
+      // stored, but not in the web server yet (public/js/app.js webServerNotice): on top of what the page says, and after a reload
+      let state = 'pending';
+      const said = (kind) => page.waitForSelector(`.toast-${kind}.toast-visible`, { timeout: 5000 }).then((x) => x.textContent()).catch(() => '');
+      const save = () => page.evaluate(async () => { document.querySelectorAll('.toast').forEach((x) => x.remove()); await window.api.put('/api/e2e-web-server', {}); window.showToast('Saved'); });
+      await page.route('**/api/v1/e2e-web-server', (r) => r.fulfill({ json: { ok: true, web_server: state } }));
+      await page.goto(BASE + '/dashboard');
+      await save();
+      const first = await said('warning');
+      const last = await page.evaluate(() => [...document.querySelectorAll('.toast')].at(-1).className);
+      step('the web server does not have a change yet: said, above „Saved“', /web server has not taken it over yet/.test(first) && last.includes('toast-warning'), first);
+      await shot(page, 'dashboard-web-server-pending');
+      await save();
+      await page.reload();
+      step('… and once more when the page loads anew', /web server has not taken it over yet/.test(await said('warning')));
+      await page.waitForTimeout(3000);
+      state = 'other_instance';
+      await save();
+      const other = await said('info');
+      await page.waitForTimeout(3000);
+      await save();
+      await page.waitForTimeout(400);
+      step('a web server of another installation: said once', /another GateControl installation/.test(other) && !(await page.$('.toast-info')), other);
+      await page.unroute('**/api/v1/e2e-web-server');
       // Leave the dashboard before the next scenario (its timers keep polling).
       await page.goto('about:blank');
     },
