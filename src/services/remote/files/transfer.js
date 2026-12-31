@@ -15,6 +15,7 @@ const crypto = require('node:crypto');
 const paths = require('./paths');
 const parts = require('./parts');
 const { Staged } = require('./staged');
+const text = require('./text');
 const { SftpError } = require('./sftp');
 
 const SIZE_MAX = 10 * 1024 * 1024 * 1024;
@@ -26,15 +27,16 @@ const orNull = (e) => { if (e.code === 'not_found') return null; throw e; };
 class Upload extends Staged {
   /**
    * → Upload. `replace`: an existing file goes into the bin (`trash`) when the new one is complete. `owner`: { uid, gid }
-   * for a new file („Als Administrator“). Errors: exists | is_folder | too_large | no_space | those of the client.
+   * for a new file („Als Administrator“). `stamp` (with replace): only the very contents the person had open are replaced
+   * ("stale"), and the owner stays or nothing is saved ("keeps_owner"). Errors: exists | is_folder | too_large | no_space | those of the client.
    */
-  static async start(sftp, { dir, name, size, replace = false, owner = null, trash = null }) {
+  static async start(sftp, { dir, name, size, replace = false, owner = null, trash = null, stamp = null }) {
     if (!Number.isSafeInteger(size) || size < 0 || (replace && !trash)) throw new SftpError('invalid');
-    if (size > SIZE_MAX) throw new SftpError('too_large');
+    if (size > (stamp === null ? SIZE_MAX : text.TEXT_MAX)) throw new SftpError('too_large');
     const folder = (await sftp.realpath(paths.absolute(dir))).raw;
     const u = new Upload();
     u.target = paths.join(folder, name);
-    Object.assign(u, { sftp, trash, replace, size, owner, was: null, at: 0, writing: null });
+    Object.assign(u, { sftp, trash, replace, size, owner, stamp, was: null, at: 0, writing: null });
     const old = await sftp.lstat(u.target).catch(orNull);
     if (old && old.type === 'dir') throw new SftpError('is_folder');
     if (old && (!replace || old.type !== 'file')) throw new SftpError('exists');
@@ -114,11 +116,18 @@ class Upload extends Staged {
       if ((await s.fstat(this.handle)).size !== this.size) throw new SftpError('size'); // what the device really has
       const old = await s.lstat(this.target).catch(orNull);
       if (old && (!this.replace || old.type !== 'file')) throw new SftpError('exists');
+      if (this.stamp !== null && (!old || !(await this._same(this.target)))) throw new SftpError('stale'); // before anything is moved
+      // what the next saving compares with; read while it is still the account's own
+      if (this.stamp !== null) this.saved = await text.stampAt(s, this.part);
       // remembered: after a break the old one may be in the bin already
       if (old) this.was = { uid: old.uid, gid: old.gid, mode: old.mode & 0o777 }; // setuid and setgid are not for a new content
       const owner = this.was ? { uid: this.was.uid, gid: this.was.gid } : this.owner;
       // the owner first. An account that may not give files away keeps them its own
       if (owner) await s.fsetstat(this.handle, owner).catch((e) => { if (s.closed || this.owner) throw e; });
+      if (this.stamp !== null) {
+        const now = await s.fstat(this.handle);
+        if (now.uid !== this.was.uid || now.gid !== this.was.gid) throw new SftpError('keeps_owner');
+      }
       await s.fsetstat(this.handle, { mode: this.was ? this.was.mode : 0o644 });
       // the person agreed to replace this file, wherever it lies
       await this._place(old, still, { system: true });
@@ -126,6 +135,13 @@ class Upload extends Staged {
       return this.target;
     } finally { this.busy = false; }
   }
+
+  /** Is this the text the person had open? */
+  async _same(path) {
+    try { return (await text.stampAt(this.sftp, path)) === this.stamp; } catch (e) { if (this.sftp.closed || e.code === 'denied') throw e; return false; }
+  }
+
+  async _checkOld(path) { if (this.stamp !== null && !(await this._same(path))) throw new SftpError('stale'); }
 
   /**
    * Given up: a part on its way ends, what is being written is waited for, then the file goes — over `sftp`, the

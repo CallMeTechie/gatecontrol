@@ -1,0 +1,261 @@
+'use strict';
+
+// Text files in the file area (docs/feature-ssh-files.md, public/js/remote-files.js startEdit, services/remote/files/
+// text.js): opened by a click, changed, saved, left, written by somebody else meanwhile, new ones; on PC and phone, light
+// and dark. The page with a real sftp-server like in 49-ssh-files.js, in a folder of the test.
+
+const fs = require('node:fs');
+const path = require('node:path');
+const files = require('../files-app');
+
+const NOTES = 'Notizen zur Webseite\n\n- Logo austauschen\n- Öffnungszeiten prüfen\n\nSicherung: jeden Sonntag\nals ZIP-Datei\n';
+
+module.exports = (ctx) => {
+  const { step } = ctx;
+  return {
+    async sshfilestext() {
+      const { chromium } = require('playwright');
+      const app = await files.start();
+      const browser = await chromium.launch();
+      const errors = [];
+      const at = (...f) => path.join(app.home, ...f);
+      const text = (...f) => fs.readFileSync(at(...f), 'utf8');
+      const bin = () => { try { return fs.readdirSync(at('.local/share/Trash/files')).map((f) => text('.local/share/Trash/files', f)); } catch { return []; } };
+      const fill = () => {
+        for (const f of fs.readdirSync(app.home)) fs.rmSync(at(f), { recursive: true, force: true });
+        fs.mkdirSync(at('css'));
+        for (const [f, t] of [['index.html', '<script>window.boese=1</script>\r\n<p>Hallo</p>\r\n'], ['notizen.txt', NOTES], ['start.sh', '#!/bin/sh\n'], ['daten.bin', Buffer.from([1, 0, 2])], ['alt.txt', Buffer.from([0x67, 0x72, 0xfc, 0x0a])]]) fs.writeFileSync(at(f), t);
+        fs.chmodSync(at('start.sh'), 0o555);
+      };
+      async function open({ size = { width: 1100, height: 760 }, theme = 'light', lang = 'de', page = 'files', url = app.url(page, lang) } = {}) {
+        const c = await browser.newContext({ viewport: size, colorScheme: theme, hasTouch: size.width < 500 });
+        const p = await c.newPage();
+        p.setDefaultTimeout(8000);
+        p.on('pageerror', (e) => errors.push(String(e)));
+        p.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) errors.push(m.text()); });
+        await p.addInitScript((t) => { try { localStorage.setItem('gc-theme-mode', t); } catch (_) { /* ignore */ } }, theme);
+        await p.goto(url);
+        if (page === 'term') { await p.getByText('demo@debian').first().waitFor(); await p.locator('#rterm-btn-files').click(); }
+        await row(p, 'index.html').waitFor();
+        return p;
+      }
+      const row = (p, name) => p.locator('.rf-row', { has: p.locator('.rf-nm b').and(p.getByText(name, { exact: true })) });
+      const dlg = (p) => p.locator('dialog.rf-dlg');
+      const area = (p) => p.locator('.rf-text');
+      const show = async (p, name) => { await row(p, name).locator('.rf-open').click(); await area(p).waitFor(); };
+      const state = (p) => p.locator('.rf-state');
+      const type = async (p, t) => { await area(p).press('Control+End'); await area(p).pressSequentially(t); await state(p).getByText('geändert').waitFor(); };
+      const save = async (p) => { await p.locator('.rf-edit').getByRole('button', { name: 'Speichern' }).click(); };
+      const isSaved = async (p) => { await p.waitForFunction(() => { const s = document.querySelector('.rf-state'); return s && !s.textContent && document.querySelector('.rf-edit .is-pri').disabled; }); };
+      const back = (p) => p.getByRole('button', { name: 'Zurück zur Liste' }).click();
+      const wide = (p) => p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+
+      try {
+        fill();
+        const p = await open();
+
+        // HTML is text here, never a page
+        await show(p, 'index.html');
+        step('files text: HTML is shown as text', (await area(p).inputValue()) === '<script>window.boese=1</script>\n<p>Hallo</p>\n' && !(await p.evaluate(() => window.boese)));
+        await type(p, 'neu');
+        await save(p); await isSaved(p);
+        step('files text: saved, the lines end as before, the old one lies in the bin', text('index.html') === '<script>window.boese=1</script>\r\n<p>Hallo</p>\r\nneu' && bin().length === 1, JSON.stringify(text('index.html')));
+        await back(p);
+        await area(p).waitFor({ state: 'detached' });
+        step('files text: back in the list, at the file', await p.evaluate(() => (document.activeElement.textContent || '').includes('index.html')) || (await row(p, 'index.html').isVisible()));
+
+        // the numbers and the mark of what changed
+        await show(p, 'notizen.txt');
+        await area(p).evaluate((x) => { const i = x.value.indexOf('\n\nSicherung'); x.setSelectionRange(i, i); });
+        await area(p).pressSequentially('\n- Kontaktformular testen');
+        await state(p).getByText('geändert, noch nicht gespeichert').waitFor();
+        await p.locator('.rf-changed').waitFor();
+        const g = await p.evaluate(() => { const m = document.querySelector('.rf-changed').getBoundingClientRect(); const a = document.querySelector('.rf-text').getBoundingClientRect(); return { n: document.querySelector('.rf-nums').textContent.split('\n').length, line: Math.round((m.top - a.top - 10) / 21) + 1, h: m.height }; });
+        step('files text: line numbers, the changed line is marked', g.n === 9 && g.line === 5 && g.h === 21, JSON.stringify(g));
+        await ctx.shot(p, '62-text-editor', false);
+
+        // leaving with something unsaved asks
+        await back(p);
+        await dlg(p).getByText('noch nicht gespeichert').waitFor();
+        await ctx.shot(p, '62-text-leave', false);
+        await dlg(p).getByRole('button', { name: 'Abbrechen' }).click();
+        const kept = await area(p).inputValue();
+        await p.locator('.rf-edit').getByRole('button', { name: 'Verwerfen' }).click();
+        await dlg(p).getByRole('button', { name: 'Verwerfen' }).click();
+        await isSaved(p);
+        step('files text: cancelled it stays, discarded it is as it was', kept.includes('Kontaktformular') && (await area(p).inputValue()) === NOTES && text('notizen.txt') === NOTES);
+
+        // Ctrl+S; somebody else writes meanwhile
+        await type(p, 'A');
+        await area(p).press('Control+s'); await isSaved(p);
+        fs.writeFileSync(at('notizen.txt'), 'von Claude\n');
+        await type(p, 'B');
+        await save(p);
+        await dlg(p).getByText('notizen.txt wurde inzwischen geändert').waitFor();
+        await ctx.shot(p, '62-text-conflict', false);
+        const asked = await dlg(p).getByRole('button').allTextContents();
+        await dlg(p).getByRole('button', { name: 'Meine als Kopie speichern' }).click();
+        await isSaved(p);
+        step('files text: written meanwhile — asked; mine as a copy, both stay', asked.join('|') === 'Abbrechen|Meine als Kopie speichern|Neu laden|Trotzdem ersetzen' && text('notizen.txt') === 'von Claude\n' && text('notizen (2).txt') === NOTES + 'AB' && (await p.locator('.rf-edit .rf-title').textContent()) === 'notizen (2).txt', JSON.stringify([asked, fs.readdirSync(app.home)]));
+        await type(p, 'C'); await save(p); await isSaved(p);
+        step('files text: goes on in the copy', text('notizen (2).txt') === NOTES + 'ABC' && text('notizen.txt') === 'von Claude\n');
+        await back(p);
+
+        await show(p, 'notizen.txt');
+        await type(p, 'mein');
+        fs.writeFileSync(at('notizen.txt'), 'nochmal\n');
+        await save(p);
+        await dlg(p).getByRole('button', { name: 'Neu laden' }).click();
+        await p.waitForFunction(() => document.querySelector('.rf-text').value === 'nochmal\n');
+        await type(p, 'mein');
+        fs.writeFileSync(at('notizen.txt'), 'drei\n');
+        await save(p);
+        await dlg(p).getByRole('button', { name: 'Trotzdem ersetzen' }).click();
+        await isSaved(p);
+        step('files text: reloaded, or replaced all the same: the other one lies in the bin', text('notizen.txt') === 'nochmal\nmein' && bin().includes('drei\n'), JSON.stringify([text('notizen.txt'), bin()]));
+
+        // the answer to the last step is lost: it is saved all the same, and says so
+        await type(p, '!');
+        let lost = 0;
+        await p.route('**/do', async (r) => { if (r.request().postDataJSON().op !== 'upload_finish' || lost++) { await r.continue(); return; } await r.fetch(); await r.abort(); });
+        await save(p);
+        await dlg(p).getByText('Deine Änderungen sind noch da').waitFor();
+        await dlg(p).getByRole('button', { name: 'Schließen' }).click();
+        await save(p); await isSaved(p);
+        await p.unroute('**/do');
+        step('files text: an answer that got lost asks nothing the second time', text('notizen.txt') === 'nochmal\nmein!');
+
+        // gone meanwhile
+        fs.rmSync(at('notizen.txt'));
+        await type(p, '?'); await save(p);
+        await dlg(p).getByText('gibt es nicht mehr').waitFor();
+        await dlg(p).getByRole('button', { name: 'Speichern', exact: true }).click();
+        await isSaved(p);
+        await type(p, '.'); await save(p); await isSaved(p);
+        step('files text: deleted meanwhile, saved as a new one', text('notizen.txt') === 'nochmal\nmein!?.');
+        await back(p);
+
+        // what protects itself, an old encoding, what is no text
+        await show(p, 'start.sh');
+        await type(p, 'x'); await save(p);
+        await dlg(p).getByRole('button', { name: 'Trotzdem speichern' }).click();
+        await isSaved(p);
+        step('files text: a write-protected file asks once and stays one', text('start.sh') === '#!/bin/sh\nx' && (fs.statSync(at('start.sh')).mode & 0o777) === 0o555);
+        await back(p);
+        await show(p, 'alt.txt');
+        const old = await area(p).inputValue();
+        await type(p, 'ß'); await save(p); await isSaved(p);
+        const bytes = fs.readFileSync(at('alt.txt')).toString('hex');
+        await type(p, '€'); await save(p);
+        await dlg(p).getByRole('button', { name: 'Als UTF-8 speichern' }).click();
+        await isSaved(p);
+        step('files text: an old encoding stays until a character does not fit', old === 'grü\n' && bytes === '6772fc0adf' && text('alt.txt') === 'grü\nß€', bytes);
+        await back(p);
+        await row(p, 'daten.bin').locator('.rf-open').click();
+        await dlg(p).getByText('keine Textdatei').waitFor();
+        const [d] = await Promise.all([p.waitForEvent('download'), dlg(p).getByRole('button', { name: 'Herunterladen' }).click()]);
+        step('files text: what is no text can be downloaded', d.suggestedFilename() === 'daten.bin');
+
+        // a new one
+        await p.getByRole('button', { name: 'Neue Datei' }).click();
+        await dlg(p).locator('input').fill('index.html');
+        await dlg(p).getByRole('button', { name: 'Anlegen' }).click();
+        await dlg(p).getByText('gibt es').waitFor();
+        await dlg(p).getByRole('button', { name: 'Schließen' }).click();
+        await p.getByRole('button', { name: 'Neue Datei' }).click();
+        await dlg(p).locator('input').fill('.env');
+        await dlg(p).getByRole('button', { name: 'Anlegen' }).click();
+        await area(p).waitFor();
+        await type(p, 'A=1\n'); await save(p); await isSaved(p);
+        step('files text: a new file, never over one that is there', text('.env') === 'A=1\n' && text('index.html').endsWith('neu'));
+
+        // the access ends: the text can still be copied
+        await type(p, 'B=2');
+        app.end('access_revoked');
+        await save(p);
+        await dlg(p).getByText('Deine Änderungen sind noch da').waitFor();
+        await dlg(p).getByRole('button', { name: 'Schließen' }).click();
+        step('files text: access withdrawn — said, and the text is still there', (await area(p).inputValue()) === 'A=1\nB=2' && text('.env') === 'A=1\n');
+        await p.context().close();
+
+        // only looking
+        app.renew({ write: false });
+        const r = await open();
+        await show(r, 'index.html');
+        step('files text: only looking', (await area(r).getAttribute('readonly')) !== null && !(await r.locator('.rf-edit').getByRole('button', { name: 'Speichern' }).count()));
+        await r.context().close();
+        app.renew();
+
+        // beside the terminal, dark; long lines and many of them
+        fs.writeFileSync(at('lang.log'), Array.from({ length: 3000 }, (_, i) => `Zeile ${i + 1} ${'x'.repeat(i % 7 ? 20 : 300)}`).join('\n'));
+        fs.writeFileSync(at('notizen.txt'), NOTES);
+        const t = await open({ page: 'term', theme: 'dark', size: { width: 1280, height: 760 } });
+        await show(t, 'lang.log');
+        await area(t).evaluate((x) => { x.scrollTop = 2000 * 21; });
+        await t.waitForFunction(() => /-42000px/.test(document.querySelector('.rf-nums').style.transform));
+        const line = await t.evaluate(() => { const a = document.querySelector('.rf-text'); const n = document.querySelector('.rf-nums'); return [n.getBoundingClientRect().height === a.value.split('\n').length * 21, document.documentElement.scrollWidth <= window.innerWidth]; });
+        step('files text: the numbers go along, long lines scroll inside', line.every(Boolean), JSON.stringify(line));
+        await back(t);
+        await show(t, 'notizen.txt');
+        await type(t, '- fertig');
+        await ctx.shot(t, '62-text-term-dark', false);
+        await t.context().close();
+
+        // phone
+        for (const theme of ['light', 'dark']) {
+          const m = await open({ size: { width: 390, height: 844 }, theme });
+          await show(m, 'notizen.txt');
+          await type(m, '- fertig');
+          await ctx.shot(m, `62-text-phone-${theme}`, false);
+          const box = await m.locator('.rf-edit').getByRole('button', { name: 'Speichern' }).boundingBox();
+          const px = await area(m).evaluate((x) => parseFloat(getComputedStyle(x).fontSize));
+          step(`files text: phone (${theme})`, (await wide(m)) <= 0 && box.height >= 44 && box.x + box.width <= 390 && px >= 14, JSON.stringify([box, px]));
+          await m.context().close();
+        }
+        const m = await open({ size: { width: 390, height: 844 } });
+        await m.getByRole('button', { name: 'Mehr', exact: true }).first().click();
+        step('files text: a new file on the phone from the menu', (await m.getByRole('menuitem').allTextContents()).includes('Neue Datei') && !(await m.locator('.rf-tools').getByRole('button', { name: 'Neue Datei' }).isVisible()));
+        await m.context().close();
+
+        // as administrator: the strip stays, ending it with something unsaved asks
+        const root = await files.start({ admin: { password: 'pw' } });
+        try {
+          fs.writeFileSync(path.join(root.home, 'index.html'), 'alt\n');
+          // who is root already is not offered it
+          if (process.getuid() === 0) fs.chownSync(root.home, 1000, 1000);
+          const a = await open({ url: root.url() });
+          await a.getByRole('button', { name: 'Mehr', exact: true }).first().click();
+          await a.getByRole('menuitem', { name: 'Als Administrator' }).click();
+          await dlg(a).locator('input').fill('pw');
+          await dlg(a).getByRole('button', { name: 'Weiter' }).click();
+          await a.locator('.rf-root').waitFor();
+          await row(a, 'index.html').waitFor();
+          await show(a, 'index.html');
+          await type(a, 'root'); await save(a); await isSaved(a);
+          await type(a, 'mehr');
+          await ctx.shot(a, '62-text-root', false);
+          await a.locator('.rf-root button').click();
+          await dlg(a).getByText('gehen verloren').waitFor();
+          await dlg(a).getByRole('button', { name: 'Abbrechen' }).click();
+          const still = await area(a).inputValue();
+          await a.locator('.rf-root button').click();
+          await dlg(a).getByRole('button', { name: 'Beenden' }).click();
+          await area(a).waitFor({ state: 'detached' });
+          await a.locator('.rf-root').waitFor({ state: 'hidden' });
+          const by = root.log.filter(([x]) => x === 'open' || x === 'upload').map(([x, y]) => x + ' ' + y.as);
+          step('files text: as administrator', still === 'alt\nrootmehr' && fs.readFileSync(path.join(root.home, 'index.html'), 'utf8') === 'alt\nroot' && by.join() === 'open root,upload root', JSON.stringify([still, by]));
+          await a.context().close();
+        } finally { await root.close(); }
+
+        const en = await open({ lang: 'en' });
+        await row(en, 'notizen.txt').locator('.rf-open').click();
+        await area(en).waitFor();
+        step('files text: English', await en.getByRole('button', { name: 'Discard' }).isVisible() && !/text_|remote\.files/.test(await en.locator('.rf').textContent()));
+        step('files text: no errors in the console', !errors.length, errors.join(' | '));
+      } finally {
+        await browser.close();
+        await app.close();
+      }
+    },
+  };
+};

@@ -52,8 +52,8 @@ module.exports = (ctx) => {
         step('files: says which account is signed in', /^Angemeldet als demo/.test(await p.textContent('.rf-foot')), await p.textContent('.rf-foot'));
 
         // download
-        const [d] = await Promise.all([p.waitForEvent('download'), row(p, 'index.html').locator('.rf-open').click()]);
-        step('files: a click on a file downloads it, HTML does not run', d.suggestedFilename() === 'index.html' && fs.readFileSync(await d.path(), 'utf8').includes('boese') && !(await p.evaluate(() => window.boese)));
+        const [d] = await Promise.all([p.waitForEvent('download'), menu(p, 'index.html', 'Herunterladen')]);
+        step('files: a file is downloaded, HTML does not run', d.suggestedFilename() === 'index.html' && fs.readFileSync(await d.path(), 'utf8').includes('boese') && !(await p.evaluate(() => window.boese)));
 
         // new folder, rename, into it and back
         await p.getByRole('button', { name: 'Neuer Ordner' }).click();
@@ -215,7 +215,7 @@ module.exports = (ctx) => {
         await p.keyboard.press('ArrowDown');
         const second = await p.evaluate(() => document.activeElement.textContent);
         await p.keyboard.press('Escape');
-        step('files: hidden files, sort by size, menu by right click with arrows and Escape', hid.includes('.profile') && big === 'logo.png' && second === 'Kopieren nach …' && !(await p.isVisible('.rf-menu')), JSON.stringify([hid, big, second]));
+        step('files: hidden files, sort by size, menu by right click with arrows and Escape', hid.includes('.profile') && big === 'logo.png' && second === 'Herunterladen' && !(await p.isVisible('.rf-menu')), JSON.stringify([hid, big, second]));
 
         // a large folder: drawn in parts, a tick touches its row only
         fs.mkdirSync(at('riesig'));

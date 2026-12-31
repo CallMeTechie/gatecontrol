@@ -12,6 +12,7 @@ Teilen. **Stand: Server und Seite fertig. Erreichbar erst, wenn das Plugin „Fe
 | `src/services/remote/files/open.js` | Öffnen des Kanals: Subsystem `sftp`, als Administrator über `sudo` | da |
 | `src/services/remote/files/staged.js` | Gemeinsamer Kern von Upload und Kopie: vorläufiger Name, dann der richtige in einem Schritt | da |
 | `src/services/remote/files/copy.js` | Kopieren und Verschieben auf dem Gerät | da |
+| `src/services/remote/files/text.js` | Textdateien ganz lesen, Fingerabdruck des Inhalts | da |
 | `src/services/remote/files/tree.js` | Unfertige Kopien von GateControl entfernen | da |
 | `src/services/remote/files/tries.js` | Versuche mit dem sudo-Passwort begrenzen | da |
 | `src/services/remote/files/paths.js`, `folder.js` | Pfade und Namen prüfen, Ordner lesen, anlegen, umbenennen | da |
@@ -320,6 +321,28 @@ Auf dem Gerät läuft dafür kein Befehl, ein Name kann also nie als Befehl gele
 - **Protokoll:** eine Zeile je Eintrag, `copy` oder `move`, mit `path`, `to`, `size`, `count`, `replaced`, `kept`.
 - `removeTree` entfernt nur Ordner mit dem Namensmuster von GateControl. Als root geschieht das nur im verschlossenen Papierkorb, denn einen
   Ordner mit so einem Namen kann anderswo auch jemand anderes angelegt haben.
+
+## Text bearbeiten (`text.js`)
+
+Ein Klick auf eine Datei, die kein Bild und kein Archiv ist, öffnet sie als Text, bis 1 MB. HTML und Skripte sind dort nur Text. Ein Null-Byte
+bedeutet `no_text`, dann bietet die Seite das Herunterladen an.
+
+- **Nie still überschreiben:** `text` liefert mit dem Inhalt seinen SHA-256 (`stamp`). Gespeichert wird mit einem Upload, der ihn mitschickt.
+  Ist der Inhalt auf dem Gerät ein anderer, gibt es `stale`, und nichts wird bewegt. Größe und Uhrzeit reichen dafür nicht. Verglichen wird noch
+  einmal, wenn die alte Fassung schon im Papierkorb liegt: Hat in diesem Augenblick jemand geschrieben, kommt sie zurück.
+- **Bei `stale` fragt die Seite:** meine als Kopie speichern, neu laden, trotzdem ersetzen. Ersetzt wird nur die Fassung, die der Person dabei
+  gemeldet wurde (`upload_finish` mit `stamp`). Ändert sich die Datei noch einmal, wird wieder gefragt.
+- **Die vorige Fassung** liegt nach jedem Speichern im Papierkorb.
+- **Was bleibt:** Rechte, Besitzer und Gruppe. Lassen sich Besitzer oder Gruppe nicht erhalten, wird nicht gespeichert (`keeps_owner`), die
+  Seite verweist auf „Als Administrator“. Zeilenenden bleiben je Zeile, ebenso die Markierung am Dateianfang (BOM). Dateien ohne UTF-8 werden
+  Byte für Byte erhalten. Passt ein neues Zeichen nicht hinein, fragt die Seite, ob sie als UTF-8 gespeichert werden soll.
+- **Links:** Gezeigt und gespeichert wird die Datei, auf die der Link führt. Der Link bleibt. Wird die Datei selbst inzwischen zu einem Link,
+  folgt das Speichern ihm nicht.
+- **Schreibgeschützt** (`locked`, niemand darf schreiben): Die Seite fragt einmal.
+- **Nicht erkannt:** weitere Namen derselben Datei (harte Links). SFTP nennt sie nicht. Sie behalten nach dem Speichern den alten Inhalt.
+  Zugriffslisten (ACL) gehen beim Speichern verloren.
+- **Protokoll:** `open` beim Öffnen, `upload` mit `replaced` beim Speichern, nie der Inhalt.
+- „Neue Datei“ legt eine leere Datei an, nie über eine vorhandene, und öffnet sie.
 
 ## Gateways (`gatewaySsh/access.js`, `hostFiles.js`)
 

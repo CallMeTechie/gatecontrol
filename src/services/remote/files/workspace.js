@@ -26,6 +26,7 @@ const owners = require('./owners');
 const { Trash } = require('./trash');
 const { Upload, download } = require('./transfer');
 const { Job, numbered } = require('./copy');
+const text = require('./text');
 const { SftpError } = require('./sftp');
 
 const PART_BYTES = 8 * 1024 * 1024;
@@ -49,7 +50,7 @@ const limits = { grace: 3000, stall: 5 * 60 * 1000, stallDown: 30 * 60 * 1000 };
 // its parts go as well
 const LEFT = new Set(['normal', 'idle', 'time_limit']);
 // refused before anything was changed: no line in the log
-const NOTHING_DONE = new Set(['invalid', 'system', 'exists', 'is_folder', 'no_trash', 'mounted', 'moved', 'in_trash', 'not_found', 'busy', 'offset', 'size', 'no_space', 'unsupported', 'stopped', 'into_itself', 'same_place', 'too_many', 'changed', 'not_file']);
+const NOTHING_DONE = new Set(['invalid', 'system', 'exists', 'is_folder', 'no_trash', 'mounted', 'moved', 'in_trash', 'not_found', 'busy', 'offset', 'size', 'no_space', 'unsupported', 'stopped', 'stale', 'keeps_owner', 'into_itself', 'same_place', 'too_many', 'changed', 'not_file']);
 
 // what nobody sees: control characters, breaks, marks of the writing direction, joiners, fillers, tags …
 const UNSEEN = /[\p{Cc}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\ufff9-\ufffb]/gu;
@@ -589,13 +590,30 @@ class Workspace {
    * taken: 'ask' ("exists") | 'both' („name (2)“) | 'replace' (the old one into the bin) → { upload, part, name }.
    * owner, as administrator: 'folder' (whose the folder is) | 'root' | 'account'; one that is replaced keeps its own.
    */
-  async uploadStart(dir, name, size, taken = 'ask', owner = 'folder') {
+  /**
+   * A text file, whole → { text, latin1, stamp, mtime, locked, dir, id, path }: dir and id are what saving names (of a link: where the
+   * file really is, then with its path to show).
+   */
+  async text(dir, id) {
+    const s = await this._sftp();
+    const asked = await paths.real(s, paths.join(pathOfId(dir), paths.nameOfId(id)));
+    const r = await text.read(s, asked);
+    this._still();
+    this.audit('open', { path: show(r.path), size: r.size });
+    const at = paths.split(r.path);
+    return { text: r.text, latin1: r.latin1, stamp: r.stamp, mtime: r.mtime, locked: r.locked, dir: paths.idOf(at.dir), id: paths.idOf(at.name), ...(r.path.equals(asked) ? {} : { path: show(r.path) }) };
+  }
+
+  /** id, stamp: a text that is saved — the file by its id (its name may be no text) and what it held (text() below). */
+  async uploadStart(dir, name, size, taken = 'ask', owner = 'folder', { id = null, stamp = null } = {}) {
     this._writing();
+    if (stamp !== null && (!text.isStamp(stamp) || taken !== 'replace')) throw new SftpError('invalid');
+    if (id !== null) name = paths.nameOfId(id);
     this._leftUploads();
     // counted before the first wait: a hundred at once do not all see room
     if ([...this.uploads.values()].filter((u) => !u.leaving).length + this.starting >= UPLOADS_MAX) throw new SftpError('busy');
     this.starting++;
-    try { return await this._uploadStart(dir, name, size, taken, owner); } finally { this.starting--; }
+    try { return await this._uploadStart(dir, name, size, taken, owner, stamp); } finally { this.starting--; }
   }
 
   /** Uploads nobody went on with for half an hour go, with their part; a file they were to replace comes back. */
@@ -613,13 +631,13 @@ class Workspace {
     await this._giveBack(u, s);
   }
 
-  async _uploadStart(dir, name, size, taken, owner) {
+  async _uploadStart(dir, name, size, taken, owner, stamp) {
     const s = await this._sftp();
     const d = (await s.realpath(pathOfId(dir))).raw;
     const own = await this._newOwner(s, d, owner);
     let u = null;
     for (let n = 1; !u; n++) {
-      try { u = await Upload.start(s, { dir: d, name: n === 1 ? name : numbered(name, n), size, replace: taken === 'replace', owner: own, trash: this.trash }); } catch (e) {
+      try { u = await Upload.start(s, { dir: d, name: n === 1 ? name : numbered(name, n), size, replace: taken === 'replace', owner: own, trash: this.trash, stamp }); } catch (e) {
         if (taken !== 'both' || (e.code !== 'exists' && e.code !== 'is_folder') || n >= 99) throw e;
       }
     }
@@ -649,13 +667,15 @@ class Workspace {
     } finally { free(); }
   }
 
-  async uploadFinish(id) {
+  /** stamp: „Trotzdem speichern“ — the contents of now, which the person saw after "stale". */
+  async uploadFinish(id, stamp = null) {
     this._writing();
     const u = await this._upload(id);
+    if (stamp !== null) { if (u.stamp === null || !text.isStamp(stamp)) throw new SftpError('invalid'); u.stamp = stamp; }
     const p = await this._change(u.sftp, 'upload', { path: show(u.target), size: u.size, ...(u.replace ? { replaced: true } : {}) }, () => u.finish(() => this._still()));
     this.uploads.delete(id);
     this._forget(p);
-    return { id: paths.idOf(paths.split(p).name) };
+    return { id: paths.idOf(paths.split(p).name), ...(u.saved ? { stamp: u.saved } : {}) };
   }
 
   async uploadCancel(id) {

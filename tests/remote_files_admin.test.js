@@ -475,6 +475,19 @@ describe('as administrator behind the page', { skip: real.skip }, () => {
     if (asRoot) assert.equal(fs.readFileSync(p('z.conf'), 'utf8'), 'alt');
   });
 
+  it('a text of somebody else, saved as root: owner, group and mode stay, nobody else can read the old one', { skip: !asRoot }, async () => {
+    fs.writeFileSync(p('z.conf'), 'alt');
+    fs.chownSync(p('z.conf'), 1234, 1235);
+    fs.chmodSync(p('z.conf'), 0o640);
+    await rise();
+    const t = await act({ op: 'text', as: 'root', dir: id(home), id: id('z.conf') });
+    const { upload } = await act({ op: 'upload', as: 'root', dir: t.dir, id: t.id, size: 0, taken: 'replace', stamp: t.stamp, owner: 'root' });
+    await act({ op: 'upload_finish', as: 'root', upload });
+    const n = fs.statSync(p('z.conf'));
+    assert.deepEqual([n.uid, n.gid, n.mode & 0o7777, n.size], [1234, 1235, 0o640, 0]);
+    assert.deepEqual(log.filter(([a]) => a === 'open' || a === 'upload').map(([a, d]) => [a, d.as]), [['open', 'root'], ['upload', 'root']]);
+  });
+
   it('sudo needs somebody the tries are counted for', () => {
     const o = { person: 1, connect: async () => {}, audit: () => {}, sudo: true };
     for (const more of [{}, { target: 'x' }, { login: 'x' }, { target: '', login: 'x' }, { target: 'x', login: '' }]) assert.throws(() => new Workspace({ ...o, ...more }), TypeError, JSON.stringify(more));

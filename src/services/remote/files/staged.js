@@ -27,6 +27,9 @@ class Staged {
     return p;
   }
 
+  /** Whoever extends it may look at the old one, once nobody finds it by its name any more. */
+  async _checkOld() {}
+
   /**
    * The step in which it gets its name: what was there (`old`) into the bin first, `system`: also one of the system (the
    * person agreed to replace it).
@@ -37,6 +40,11 @@ class Staged {
     if (old) {
       // where it will lie is known before it goes: a break can come at any moment
       try { await this.trash.put(this.target, { system, onPlace: (place) => { this.old = place; } }); this.old = { ...this.old, sure: true }; } catch (e) { if (!s.closed) this.old = null; throw e; }
+      // what lies in the bin now is what was really replaced: is it not what it should be, back with it
+      try { await this._checkOld(this.trash.fileOf(this.old.bin, this.old.id)); } catch (e) {
+        if (!s.closed) await this.giveBack(s, this.trash).catch(() => {});
+        throw e;
+      }
     }
     try { await move(s, this.part, this.target); } catch (e) {
       if (s.closed) throw e;

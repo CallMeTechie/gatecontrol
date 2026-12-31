@@ -193,6 +193,9 @@ class Trash {
     return { nm, ...i };
   }
 
+  /** Where the entry `id` lies. */
+  fileOf(bin, id) { return paths.join(paths.join(bin, 'files'), paths.nameOfId(String(id).split('.')[0])); }
+
   /** Does this entry still lie there, whole? */
   async has(bin, id) {
     try {
