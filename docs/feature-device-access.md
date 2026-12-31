@@ -40,6 +40,30 @@ sperrt oder von Hand schaltet, während ein Konto deaktiviert ist, entscheidet a
 Eingeschaltet wird nur mit `new_keys = 0` in derselben Anweisung. Endet der Zugang währenddessen noch einmal, gibt es wieder neue Schlüssel.
 Nimmt jemand „Handy einrichten“ des KI-Assistenten zurück, gilt dasselbe (`shut`).
 
+**Freigaben eines Geräts** (`services/deviceGrants.js`): Einträge in der Zugriffsliste einer Webadresse und IP-Filter, die genau seine
+VPN-Adresse erlauben, galten der Person, die es benutzt hat.
+
+| Wechsel | Freigaben |
+|---|---|
+| zu einer anderen Person, einzeln oder mehrere, auch über „keiner Person“ | fallen weg |
+| zur selben Person, auch nach einer Sperre und über „keiner Person“ oder das Haushaltskonto | bleiben |
+| Person gelöscht, Gerät gelöscht | fallen sofort weg, auch für das nächste Gerät mit dieser Adresse |
+| Gerät, das noch nie jemandem gehörte, bekommt seine erste Person; Gateways immer | bleiben |
+| nicht bekannt, wem es gehörte (beim Update ohne Besitzer oder beim Haushaltskonto) | fallen weg, außer die Rückfrage behält sie (`keep_unknown`) |
+
+Zeitregeln am Gerät, sperrende IP-Filter und Filter für ganze Netze bleiben. Wird eine Erlaubnisliste dabei leer, bleibt der Filter
+an und lässt niemanden hinein; Sperrlisten werden nie angefasst. Rechte auf Dienste hängen am App-Zugang oder an der Person,
+Zuweisungen an Plugins führen zum Gerät hin. Eine leere Liste lässt niemanden hinein (`docs/groups.md`). Die Dialoge nennen die Adressen
+vorher (`POST /peers/owner-impact`), das Protokoll nachher (`peer_grants_removed`). Übernimmt der Webserver es nicht, sagt die
+Antwort `web_pending`, und GateControl versucht es weiter. `peers.last_user_id` ist die letzte Person; beim Update nur die heutige,
+0 heißt: nicht bekannt. Auch ein eingelöster Code gibt ein Gerät ohne Besitzer seiner Person, und ein App-Zugang nimmt sein Gerät mit, wenn er zu
+einer anderen Person geht. Benutzen es mehrere, muss die Anfrage sagen, ob es mitgeht (`device`, sonst 409 `DEVICE_SHARED`;
+Vorschau `POST /tokens/:id/owner-impact`). Adressen für bestimmte Personen erreicht jedes Gerät, das ihnen
+gehört oder auf dem sie einen App-Zugang haben, und damit alle, die es benutzen; der Dialog sagt das. App-Zugänge anderer Personen bleiben auf dem
+Gerät, außer `end_accesses` beendet sie (Vorgabe im Dialog), auch die ohne Person. Der Zugang des Haushaltskontos bleibt immer; die Vorschau meldet ihn
+(`household`, die Namen der Geräte), und der Dialog kommt dann auch, wenn nichts wegfällt. `anew` heißt: Ohne die anderen Zugänge bleibt dem Gerät keiner, es muss neu eingerichtet werden. Besitzer, Freigaben, Zugänge und das Sperren mit neuen Schlüsseln ändern sich
+in einer Transaktion (`deviceGrants.give`, `deviceAccess.endOthers`); VPN, Webserver und Mitteilungen folgen, ein Fehler dort lässt nichts offen. Verglichen wird unabhängig von der Schreibweise im IP-Filter.
+
 **Lizenz:** Eine neue Lizenz schaltet keine Geräte ein, deren Person deaktiviert ist (`waitingForPerson`). Sie kommen mit dem Konto zurück,
 soweit die Lizenz es erlaubt.
 

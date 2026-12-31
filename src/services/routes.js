@@ -1255,7 +1255,7 @@ async function update(id, data, opts = {}) {
     restoreRouteRow(db, id, snapshot);
     if (data.group_ids !== undefined) groupAccess.setRouteGroups(id, oldGroupIds);
   }, 'route update');
-  if (newAclEnabled) require('./emptyLists').report();
+  require('./emptyLists').report();
 
   activity.log('route_updated', `Route "${route.domain}" updated`, {
     source: 'admin',
