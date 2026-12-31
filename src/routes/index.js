@@ -157,6 +157,7 @@ router.get('/metrics', async (req, res) => {
           const owner = users.getById(tokenRecord.user_id);
           scopes = owner && owner.enabled === 1 ? users.filterScopesForRole(scopes, owner.role) : [];
         }
+        if (require('../services/deviceAccess').resting(tokenRecord)) scopes = [];
         if (scopes.includes('system') || scopes.includes('read-only') || scopes.includes('full-access')) {
           authenticated = true;
         }

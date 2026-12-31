@@ -385,6 +385,73 @@ solche Änderung oder verlängerst du die Dauer, bleibt jeder angemeldet.
   Anmeldung auch für sie. Das betrifft Seiten, die sich ständig selbst
   aktualisieren, zum Beispiel eine Haussteuerung.
 
+### Gerät verloren, ausgeschaltet oder gelöscht – was gilt dann?
+
+Ein Gerät und der Zugang seiner App gehören zusammen. Was du mit dem Gerät
+machst, gilt immer für beides: die App **und** das VPN.
+
+| Was du tust | Was passiert | Geht es wieder? |
+|---|---|---|
+| **Sperren** (Portal, „Meine Geräte“) oder Zugang **widerrufen** | Das Gerät kommt weder in die App noch ins VPN | Ja, nach neuer Einrichtung |
+| Gerät **deaktivieren**, oder es läuft ab | Dasselbe, solange es aus ist | Ja, beim Aktivieren, ohne neue Einrichtung |
+| Gerät **löschen** | Dasselbe, für immer | Nur als neues Gerät |
+| **Konto deaktivieren** | Alle Geräte der Person sind aus | Beim Aktivieren gehen genau diese wieder an, ohne neue Einrichtung |
+| **Person löschen** | Ihre Geräte werden ausgeschaltet, nicht gelöscht | Ja: unter „Peers / Clients“ mit dem Filter „Ohne Besitzer“ jemandem zuordnen, einschalten, App neu einrichten |
+
+- **Neue Schlüssel:** Nach dem Sperren, Widerrufen oder Löschen einer Person bekommt
+  ein Gerät neue Schlüssel, bevor es wieder angeht. Die alte Einrichtung gilt dann
+  nicht mehr, auch keine gespeicherte WireGuard-Datei.
+- **Von Hand geschaltet** heißt: Es bleibt so, auch wenn das Konto wieder aktiviert
+  wird oder die Person ins Verzeichnis zurückkommt.
+- **Mehrere Personen an einem Gerät:** Es ist an, solange eine von ihnen aktiv ist.
+- **„Das VPN hat es noch nicht übernommen“:** Die Änderung ist gespeichert, eine
+  bestehende Verbindung kann aber kurz weiterlaufen. GateControl versucht es alle
+  30 Sekunden weiter, bis dahin steht es im Dashboard unter „Probleme“.
+- **Offener Einrichtungscode:** Ein Code für ein neues Gerät, den die Person gerade
+  erzeugt hat, gilt bis zu zehn Minuten weiter, auch wenn du ein anderes Gerät von
+  ihr sperrst. Mit dem Deaktivieren des Kontos verfällt auch er.
+- **Offene Seiten:** Was in einer App oder einem Browser schon geladen ist, bleibt
+  sichtbar, bis es neu geladen wird.
+- **Mehrere Zugänge an einem Gerät:** Widerruft ein Administrator nur einen,
+  bleibt das Gerät an, bis auch der letzte weg ist. Die Rückfrage sagt das.
+- **Gateways** bleiben beim Deaktivieren oder Löschen einer Person immer an, denn
+  daran hängen das Heimnetz und seine Webadressen.
+- **App-Zugänge ohne Gerät und Geräte deaktivierter Konten:** Gibt es aus älteren
+  Versionen noch solche, steht oben auf der Seite „Benutzer“ ein Hinweis mit einer
+  Liste. Sieh sie durch und widerrufe oder schalte ab, was du nicht mehr brauchst.
+  GateControl beendet nichts davon von selbst.
+- **Anmeldungen im Browser** des Geräts enden damit nicht, denn GateControl weiß
+  dort nicht, welches Gerät es ist. Ist ein Gerät verloren, beende sie zusätzlich:
+  - Verwaltung und „Mein Bereich“: Passwort ändern, oder „Benutzer“ → Person →
+    „Anmeldung & Sicherheit“ → „Alle abmelden“.
+  - Webadresse mit eigener Anmeldung: dort ein neues Passwort eintragen oder die
+    Dauer verkürzen. Dann müssen sich alle neu anmelden.
+  - Portal: gilt höchstens acht Stunden und endet auf dem Gerät mit dem Sperren.
+
+### „Niemand kommt hinein, die Zugriffsliste ist leer“
+
+Bei einer Webadresse ist die Liste erlaubter Geräte eingeschaltet, es steht aber kein
+Gerät mehr darin. Dann lässt GateControl niemanden hinein. Früher galt eine leere Liste
+als „keine Einschränkung“; solche Adressen sind seit dem Update zu.
+
+1. Öffne die Weiterleitung über „Probleme“ im Dashboard.
+2. Hake unter „Wer darf zugreifen?“ Geräte an, oder schalte die Zugriffskontrolle für
+   Geräte aus. Ohne sie kommt jeder hinein, der die Adresse erreicht.
+
+Eine Liste wird auch leer, wenn du ihr letztes Gerät löschst. Der Dialog nennt die
+Adressen vorher. Für die Adresse von GateControl selbst gilt eine leere Liste nicht,
+damit du dich nicht aussperrst: Jeder, der sie erreicht, kommt auf die Anmeldeseite.
+
+**„Ohne Geräteschutz, bitte prüfen“:** Bei mindestens einer Webadresse war die
+Geräteliste eingeschaltet, aber leer. Sie hat niemanden abgehalten und ist jetzt
+ausgeschaltet. Jeder, der die Adresse erreicht, kommt bis zur Seite dahinter, auch wenn
+dort Personen eingetragen sind. Vielleicht wurde das letzte Gerät der Liste gelöscht.
+Hake Geräte an, wenn nur bestimmte hinein sollen. Ist es so gewollt, drücke unter
+„Probleme“ auf „Ist so gewollt“.
+
+**Prüfen:** Der Hinweis verschwindet unter „Probleme“, und die Adresse öffnet sich auf
+einem Gerät aus der Liste.
+
 ### Was ist im Backup?
 
 GateControl kennt drei Sicherungen. Du findest alle unter „Einstellungen“ →
@@ -411,6 +478,10 @@ GateControl kennt drei Sicherungen. Du findest alle unter „Einstellungen“ �
   das letzte vollständige Backup (ohne ⚠) herunterladen und aufheben. Vor dem
   Herunterladen bestätigst du mit Passkey oder 2FA-Code, ohne beides mit dem
   Passwort.
+
+**Vor dem Einspielen:** Danach gilt alles so, wie es in der Datei steht. Geräte, die
+du seitdem gesperrt oder gelöscht hast, kommen damit wieder ins VPN. Sperre sie nach
+dem Einspielen noch einmal.
 
 **Prüfen:** Unter „Lokale Backup-Dateien“ steht beim neuesten Backup kein ⚠;
 beim Ziel außer Haus meldet „Wiederherstellung testen“ keine Warnung.

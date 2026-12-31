@@ -854,18 +854,24 @@ var DT = function (k, p) { return D.t(k, p); };
   window.addEventListener('resize', closeMenu);
 
   // ─── Enable / disable (asks first when the device is connected) ─
+  /** The running VPN did not take it over yet: said, not hidden behind „done“ */
+  function pendingHint(r) { if (r && r.vpn_pending) D.alert({ message: L('pl.vpn_pending'), danger: true }); }
+  /** „You are connected by this very device“ */
+  function ownHint(list) { return list.some(function (p) { return p.this_device; }) ? ' ' + L('pl.confirm_own') : ''; }
   async function togglePeer(id) {
     var p = peerById(id);
-    if (p && p.enabled && p.isOnline) {
-      var ok = await D.confirm({ message: L('pl.confirm_disable_online', { name: p.name }), danger: true, okLabel: L('pl.act_disable') });
+    if (p && p.enabled) {
+      var ok = await D.confirm({ danger: true, title: L('pl.confirm_disable_title', { name: p.name }), message: L('pl.confirm_disable') + (p.isOnline ? ' ' + L('pl.confirm_disable_online') : '') + ownHint([p]), okLabel: L('pl.act_disable') });
       if (!ok) return;
     }
+    if (p && !p.enabled && p.new_keys && !await D.confirm({ title: L('pl.confirm_new_keys_title', { name: p.name }), message: L('pl.confirm_new_keys'), okLabel: L('pl.act_enable') })) return;
     try {
       var data = await api.put('/api/peers/' + id + '/toggle');
       if (data && !data.ok) {
         showToast(data.error || 'Error', 'error');
         return;
       }
+      pendingHint(data);
       loadPeers();
     } catch (err) {
       showToast(err.message, 'error');
@@ -892,6 +898,7 @@ var DT = function (k, p) { return D.t(k, p); };
   function selectedPeers() { return allPeers.filter(function (p) { return selected.has(p.id); }); }
   function bulkDone(r) {
     if (!r || r.ok === false) { D.alert({ message: (r && r.error) || DT('common.error'), danger: true }); return; }
+    pendingHint(r);
     showToast(L('pl.bulk_done', { n: r.affected != null ? r.affected : selected.size }));
     selected.clear();
     loadPeers();
@@ -922,14 +929,15 @@ var DT = function (k, p) { return D.t(k, p); };
     if (act === 'clear') { selected.clear(); render(); return; }
     if (!n) return;
     try {
+      if (act === 'enable' && selectedPeers().some(function (p) { return !p.enabled && p.new_keys; }) && !await D.confirm({ message: L('pl.bulk_confirm_new_keys'), okLabel: L('pl.act_enable') })) return;
       if (act === 'enable') return bulkDone(await api.post('/api/peers/batch', { action: 'enable', ids: ids() }));
       if (act === 'disable') {
         var online = selectedPeers().filter(function (p) { return p.enabled && p.isOnline; }).length;
-        if (online && !await D.confirm({ message: L('pl.bulk_confirm_disable_online', { n: online }), danger: true, okLabel: L('pl.bulk_disable') })) return;
+        if (!await D.confirm({ danger: true, message: L('pl.bulk_confirm_disable', { n: n }) + (online ? ' ' + L('pl.bulk_confirm_disable_online', { n: online }) : '') + ownHint(selectedPeers()), okLabel: L('pl.bulk_disable') })) return;
         return bulkDone(await api.post('/api/peers/batch', { action: 'disable', ids: ids() }));
       }
       if (act === 'delete') {
-        if (!await D.confirm({ message: L('pl.bulk_confirm_delete', { n: n }), danger: true, okLabel: DT('common.delete') })) return;
+        if (!await D.confirm({ message: L('pl.bulk_confirm_delete', { n: n }) + ownHint(selectedPeers()) + await deleteHint(ids()), danger: true, okLabel: DT('common.delete') })) return;
         return bulkDone(await api.post('/api/peers/batch', { action: 'delete', ids: ids() }));
       }
       if (act === 'group') {
@@ -1746,10 +1754,19 @@ var DT = function (k, p) { return D.t(k, p); };
   // ─── Delete ──────────────────────────────────────────────
   var pendingDeleteId = null;
 
-  function showConfirmDelete(id, name) {
+  // the last device of an access list: what nobody reaches any more, and what everybody does. Unknown: asked without it
+  async function deleteHint(ids) {
+    var r = null;
+    try { r = await api.post('/api/peers/delete-impact', { ids: ids }); } catch (err) { r = null; }
+    if (!r || !r.ok) return '';
+    var some = function (list) { return list.slice(0, 6).join(', ') + (list.length > 6 ? ', …' : ''); };
+    return (r.closes.length ? ' ' + L('pl.delete_closes', { list: some(r.closes) }) : '') + (r.opens.length ? ' ' + L('pl.delete_opens', { list: some(r.opens) }) : '');
+  }
+  async function showConfirmDelete(id, name) {
+    var hint = await deleteHint([id]);
     pendingDeleteId = id;
     document.getElementById('confirm-message').textContent =
-      (GC.t['peers.confirm_delete'] || 'Are you sure you want to delete this peer?').replace('?', ' "' + (name || id) + '"?');
+      L('pl.confirm_delete', { name: name || id }) + ownHint([peerById(id)].filter(Boolean)) + hint;
     openModal('modal-confirm');
   }
 
@@ -1758,7 +1775,7 @@ var DT = function (k, p) { return D.t(k, p); };
     var btn = this;
     btnLoading(btn);
     try {
-      await api.del('/api/peers/' + pendingDeleteId);
+      pendingHint(await api.del('/api/peers/' + pendingDeleteId));
       closeModal('modal-confirm');
       pendingDeleteId = null;
       loadPeers();

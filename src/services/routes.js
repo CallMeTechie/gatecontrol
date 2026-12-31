@@ -664,6 +664,7 @@ async function create(data, opts = {}) {
       db.prepare('DELETE FROM route_peer_acl WHERE route_id = ?').run(routeId);
       db.prepare('DELETE FROM routes WHERE id = ?').run(routeId);
     }, 'route create');
+    if (data.acl_enabled) require('./emptyLists').report();
   }
 
   if (!opts.skipSync) {
@@ -1254,6 +1255,7 @@ async function update(id, data, opts = {}) {
     restoreRouteRow(db, id, snapshot);
     if (data.group_ids !== undefined) groupAccess.setRouteGroups(id, oldGroupIds);
   }, 'route update');
+  if (newAclEnabled) require('./emptyLists').report();
 
   activity.log('route_updated', `Route "${route.domain}" updated`, {
     source: 'admin',

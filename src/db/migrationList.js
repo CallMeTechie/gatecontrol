@@ -5323,6 +5323,40 @@ const migrations = [
     sql: `
       UPDATE routes SET monitoring_status = NULL, monitoring_last_change = NULL, monitoring_response_time = NULL WHERE target_kind = 'gateway';`,
   },
+  {
+    version: 191,
+    name: 'device_access',
+    // A device and the access of its app belong together (docs/feature-device-access.md). off_reason: 'access', its access
+    // ended (on again when it is set up anew), 'account', the account of its person is disabled (on again with it),
+    // 'directory', switched off by a directory sync (on again with it, also those from before), else by hand.
+    // new_keys: before it is on again it gets new ones. token_id: the app that opened a web address; without its access, or with
+    // the device off, the session does not count — those from before do not say which app it was: the apps open the address anew.
+    sql: `
+      ALTER TABLE peers ADD COLUMN off_reason TEXT;
+      ALTER TABLE peers ADD COLUMN new_keys INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE route_auth_sessions ADD COLUMN token_id INTEGER;
+      UPDATE peers SET off_reason = 'directory' WHERE enabled = 0 AND id IN (
+        SELECT j.value FROM directory_links l, json_each(CASE WHEN json_valid(l.disabled_peer_ids) THEN l.disabled_peer_ids ELSE '[]' END) j);
+      DELETE FROM route_auth_sessions WHERE email LIKE 'app:%';`,
+    detect: (db) => hasColumn(db, 'peers', 'off_reason') && hasColumn(db, 'peers', 'new_keys') && hasColumn(db, 'route_auth_sessions', 'token_id'),
+  },
+  {
+    version: 192,
+    name: 'route_list_off',
+    // An access list that is on and holds no device lets nobody in from now on (services/emptyLists.js). One case was a described
+    // state: people or groups entered, their devices not let through, no device ticked — the list kept nobody out, people only
+    // decide who sees and opens the address. There the list is switched off: the same as before, and the administrators are asked
+    // to look at it. Also run for older backups (only: the ids it may touch).
+    sql: "INSERT OR IGNORE INTO settings (key, value) VALUES ('route_list_off', '[]');",
+    run(db, only = null) {
+      const people = (json) => { try { const v = JSON.parse(json || '[]'); return Array.isArray(v) && v.length > 0; } catch { return false; } };
+      const rows = db.prepare(`SELECT r.id, r.user_ids, EXISTS (SELECT 1 FROM route_group_acl g WHERE g.route_id = r.id) AS groups FROM routes r
+        WHERE r.acl_enabled = 1 AND r.acl_people = 0 AND r.route_type <> 'l4' AND NOT EXISTS (SELECT 1 FROM route_peer_acl a WHERE a.route_id = r.id)`).all()
+        .filter((r) => (r.groups || people(r.user_ids)) && (!only || only.has(r.id)));
+      for (const r of rows) db.prepare('UPDATE routes SET acl_enabled = 0 WHERE id = ?').run(r.id);
+      db.prepare("UPDATE settings SET value = ? WHERE key = 'route_list_off'").run(JSON.stringify(rows.map((r) => r.id)));
+    },
+  },
 ];
 
 module.exports = { migrations };

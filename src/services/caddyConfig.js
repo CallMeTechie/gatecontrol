@@ -903,10 +903,8 @@ function buildCaddyConfig(injectedRoutes, options = {}) {
 
     // Peer ACL: the listed devices plus the devices of the released persons
     // and of the effective members of the released groups (docs/groups.md
-    // "Zugriff per Gruppe", services/groupAccess.js). Something listed but no
-    // address left (e.g. every member left the group, accounts disabled) →
-    // fail closed with a source range no connection comes from; nothing
-    // listed keeps the historic behaviour (no peer matcher).
+    // "Zugriff per Gruppe", services/groupAccess.js). Nobody in it → fail
+    // closed with a source range no connection comes from.
     if (route.acl_enabled) {
       const { configured, ranges } = aclRanges(route);
       if (ranges.length > 0) {
@@ -918,8 +916,8 @@ function buildCaddyConfig(injectedRoutes, options = {}) {
 
     // External-exposure gate: an internal-only route (external_enabled=0) is
     // served ONLY to VPN source IPs. Key off the EFFECTIVE matcher
-    // (routeConfig.match), NOT the acl_enabled flag — an ACL with zero selected
-    // peers leaves match unset and would otherwise fall OPEN. Fail-closed.
+    // (routeConfig.match), NOT the acl_enabled flag — the list of
+    // GateControl's own address may be empty and leave match unset. Fail-closed.
     // Monitoring is unaffected: monitor.js probes the backend targetIp directly,
     // never the Caddy front, so no loopback carve-out is needed. remote_ip =
     // real connection IP (NOT X-Forwarded-For) → cannot be spoofed via headers;

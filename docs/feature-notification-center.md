@@ -341,7 +341,7 @@ mit `unknown_group` abgelehnt.
     (`login_failed`, `account_locked`, `password_changed`, `waf_ip_banned`),
     Geräte & Gateways (`peer_connection` — App aus, `peer_lifecycle`,
     `peer_expired`, `gateway_state`), Routen (`route_state`,
-    `route_lifecycle`), System (`system_restart`, `backup_restored`,
+    `route_lifecycle`, `route_list`), System (`system_restart`, `backup_restored`,
     `backup_problem`, `update`, `gateway_update`, `resources`, `support_bundle`).
   * `support_bundle` („Support-Paket empfangen“, `support_bundle_uploaded`):
     Titel „Support-Paket von <Gerät>“, Fakten Client, Anlass, Größe; Thema

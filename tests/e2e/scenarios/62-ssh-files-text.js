@@ -81,10 +81,17 @@ module.exports = (ctx) => {
         // the numbers and the mark of what changed
         await show(p, 'notizen.txt');
         await area(p).evaluate((x) => { const i = x.value.indexOf('\n\nSicherung'); x.setSelectionRange(i, i); });
-        await area(p).pressSequentially('\n- Kontaktformular testen');
+        // the lines are drawn with the next picture after a key, once for all keys until then: what is asked for now comes behind it
+        const drawn = () => p.evaluate(() => new Promise((r) => { requestAnimationFrame(r); }));
+        const look = () => p.evaluate(() => { const m = document.querySelector('.rf-changed').getBoundingClientRect(); const a = document.querySelector('.rf-text').getBoundingClientRect(); return { n: document.querySelector('.rf-nums').textContent.split('\n').length, line: Math.round((m.top - a.top - 10) / 21) + 1, h: m.height }; });
+        await area(p).press('Enter');
+        await drawn();
+        const e = await look();
+        step('files text: Enter above an empty line marks the line the person writes in', e.n === 9 && e.line === 5 && e.h === 21, JSON.stringify(e));
+        await area(p).pressSequentially('- Kontaktformular testen');
+        await drawn();
         await state(p).getByText('geändert, noch nicht gespeichert').waitFor();
-        await p.locator('.rf-changed').waitFor();
-        const g = await p.evaluate(() => { const m = document.querySelector('.rf-changed').getBoundingClientRect(); const a = document.querySelector('.rf-text').getBoundingClientRect(); return { n: document.querySelector('.rf-nums').textContent.split('\n').length, line: Math.round((m.top - a.top - 10) / 21) + 1, h: m.height }; });
+        const g = await look();
         step('files text: line numbers, the changed line is marked', g.n === 9 && g.line === 5 && g.h === 21, JSON.stringify(g));
         await ctx.shot(p, '62-text-editor', false);
 

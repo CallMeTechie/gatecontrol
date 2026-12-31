@@ -145,7 +145,7 @@ describe('client API', () => {
     H.db().prepare('UPDATE users SET enabled = 0 WHERE id = ?').run(cleo);
     // The token middleware already refuses disabled accounts.
     const r = await report(dev, FIX);
-    assert.equal(r.status, 403);
+    assert.deepEqual([r.status, r.body.error], [503, 'account_disabled']);
     assert.equal(H.db().prepare('SELECT COUNT(*) AS c FROM device_locations WHERE peer_id = ?').get(dev.peerId).c, 0);
   });
 

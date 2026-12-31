@@ -390,6 +390,9 @@ Bearbeiten von Textdateien, `63-ssh-files-pictures.js` (`sshfilespictures`) das 
 `65-ssh-files-find.js` (`sshfilesfind`) die Suche, `66-ssh-files-rights.js` (`sshfilesrights`) die Rechte,
 `67-ssh-files-path.js` (`sshfilespath`) das Einfügen eines Pfads ins Terminal.
 
+`63-device-access.js` (`deviceaccess`) prüft, was gefragt wird und gilt, wenn ein Gerät, ein Zugang, ein Konto oder eine Person endet.
+`68-empty-list.js` (`emptylist`) prüft, dass eine leere Zugriffsliste im Dashboard und vor dem Löschen des letzten Geräts genannt wird.
+
 `56-claude-code.js` (`claudecode`) mit eigener App: der Zugang für Claude Code an einem Rechner, von der Einrichtung des Passkeys
 über das Verbinden bis zum Protokoll. Den Agenten und Claude Code spielt der Test mit echten Aufrufen an `/mcp`.
 
