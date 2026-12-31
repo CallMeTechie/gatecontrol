@@ -84,7 +84,7 @@ describe('a network change of Claude', () => {
     const r = await change('network.dns', { servers: '10.8.0.53' });
     const s = (await seen(r.request)).steps[0];
     assert.deepEqual(s.texts.warnings.map((x) => x.key), ['mcp.warn.trial_first', 'mcp.warn.trial_device', 'mcp.warn.dns_names_gone', 'mcp.warn.dns_back']);
-    assert.deepEqual(s.texts.lines.map((l) => [l.key, l.params.value || l.params.to]), [['mcp.line.before', '10.8.0.1'], ['mcp.line.after', 'filter'], ['mcp.line.for_whom', undefined]]);
+    assert.deepEqual(s.texts.lines.map((l) => [l.key, l.params.value || l.params.to]), [['mcp.line.before', '10.8.0.1'], ['mcp.line.after', 'filter'], ['mcp.line.taken_by', undefined], ['mcp.line.for_whom', undefined]]);
     const v = await onTrial(r);
     assert.deepEqual([v.state, v.trial.state, v.trial.secondsLeft, v.trial.can, v.trial.whyNot, dns()], ['running', 'trial', 180, { keep: false, return: true }, 'not_in_vpn', '10.8.0.53']);
     assert.equal((await seen(r.request, PHONE)).trial.whyNot, 'not_fetched');
@@ -189,7 +189,7 @@ describe('a network change of Claude', () => {
       assert.equal(r.state, 'waiting', JSON.stringify(r));
       const t = (await seen(r.request)).steps[0].texts;
       w.db.prepare('DELETE FROM mcp_requests').run();
-      return { lines: t.lines.slice(0, -1).map((l) => [l.key.slice(9), l.params.word ? [l.params.word.slice(9), l.params.to].filter(Boolean).join(' ') : [l.params.value, l.params.rest].filter(Boolean).join(' '), ...(l.kind ? [l.kind] : [])]), warnings: t.warnings.slice(2, -1).map((x) => (x.params.server ? [x.key.slice(9), x.params.server] : x.key.slice(9))) };
+      return { lines: t.lines.slice(0, -2).map((l) => [l.key.slice(9), l.params.word ? [l.params.word.slice(9), l.params.to].filter(Boolean).join(' ') : [l.params.value, l.params.rest].filter(Boolean).join(' '), ...(l.kind ? [l.kind] : [])]), warnings: t.warnings.slice(2, -1).map((x) => (x.params.server ? [x.key.slice(9), x.params.server] : x.key.slice(9))) };
     };
 
     it('S1: no DNS server that is no other computer', async () => {
@@ -231,6 +231,55 @@ describe('a network change of Claude', () => {
       const r = await change('network.dns', { servers: '10.8.0.53' });
       const t = (await seen(r.request)).steps[0].texts;
       assert.deepEqual([t.lines.at(-1).key, t.lines.at(-1).params.word, t.warnings.at(-1).key], ['mcp.line.for_whom', 'mcp.word.dns_takers', 'mcp.warn.dns_back']);
+    });
+
+    it('nobody would take it over: not laid out at all', async () => {
+      const off = (v) => w.db.prepare('UPDATE peers SET dns = ? WHERE id = ?').run(v, phone);
+      off('9.9.9.9');
+      try { const r = await change('network.dns', { servers: '10.8.0.53' }); assert.deepEqual([r.field, r.reason], ['servers', 'for_nobody']); } finally { off(null); }
+    });
+
+    it('a device made the normal way: takes the new servers, keeps them after „Passt so“, has the old ones again otherwise', async () => {
+      const peers = require('../src/services/peers');
+      const made = await peers.create({ name: 'normal', userId: kim.id });
+      const ip = w.db.prepare('SELECT allowed_ips FROM peers WHERE id = ?').get(made.id).allowed_ips.split('/')[0];
+      w.db.prepare("UPDATE peers SET client_platform = 'android' WHERE id = ?").run(made.id);
+      w.db.prepare('UPDATE peers SET enabled = 0 WHERE id = ?').run(phone);
+      const { rawToken } = require('../src/services/tokens').create({ name: 'normal-app', scopes: ['client'], userId: kim.id });
+      w.db.prepare("UPDATE api_tokens SET peer_id = ? WHERE name = 'normal-app'").run(made.id);
+      const gets = async () => /^DNS = (.*)$/m.exec((await require('supertest')(w.app).get(`/api/v1/client/config?peerId=${made.id}`).set('Authorization', `Bearer ${rawToken}`).set('X-Forwarded-For', ip)).body.config)[1];
+      try {
+        assert.equal(await gets(), '10.8.0.1');
+        const r = await change('network.dns', { servers: '10.8.0.53' });
+        const v = await onTrial(r);
+        const said = v.steps[0].texts.lines.find((l) => l.key === 'mcp.line.taken_by').params;
+        assert.deepEqual(said, { word: 'mcp.word.devices_1', n: 1 });
+        assert.equal((await keep(v.trial.id, ip)).body.code, 'not_fetched');
+        assert.equal(await gets(), '10.8.0.53');
+        await over();
+        assert.equal(await gets(), '10.8.0.1', 'back');
+        const v2 = await onTrial(await change('network.dns', { servers: '10.8.0.54' }));
+        assert.equal(await gets(), '10.8.0.54');
+        await keep(v2.trial.id, ip).expect(200);
+        await w.requests._idle();
+        assert.equal(await gets(), '10.8.0.54');
+      } finally { w.db.prepare('DELETE FROM peers WHERE id = ?').run(made.id); w.db.prepare('UPDATE peers SET enabled = 1 WHERE id = ?').run(phone); }
+    });
+
+    it('devices the setting does not hold for yet: said before, and a trial that goes back does not take them along', async () => {
+      const peerDns = require('../src/services/peerDns');
+      const old = w.peer('von-frueher', '10.8.0.71', kim.id);
+      w.db.prepare("UPDATE peers SET dns = '10.8.0.1' WHERE id = ?").run(old);
+      settings.set('custom_dns', '10.8.0.53');
+      settings.set(peerDns.DONE, '');
+      try {
+        const v = await onTrial(await change('network.dns', { servers: '' }));
+        assert.ok(v.steps[0].texts.warnings.some((x) => x.key === 'mcp.warn.dns_later_1'));
+        assert.deepEqual([dns(), peerDns.waiting().length], ['', 0]);
+        peerDns.settle();
+        await over();
+        assert.deepEqual([dns(), w.db.prepare('SELECT dns FROM peers WHERE id = ?').get(old).dns, peerDns.waiting().length], ['10.8.0.53', '10.8.0.1', 1]);
+      } finally { w.db.prepare('DELETE FROM peers WHERE id = ?').run(old); settings.set(peerDns.DONE, '1'); }
     });
 
     it('the split tunnel is no function: the apps would not go back to the old one', async () => {
@@ -327,7 +376,7 @@ describe('a network change of Claude', () => {
       for (const x of ['running', 'returned', 'returned_now', 'changed', 'replaced', 'too_long']) assert.ok(s[`mcp.ui.reason.trial_${x}`]);
       for (const p of Object.keys(trials.PLACES)) assert.ok(s[`mcp.ui.trial.hint.${p}`]);
       for (const x of ['trial_device', 'dns_sees', 'dns_sees_claude', 'dns_nobody', 'dns_home', 'dns_names_gone', 'dns_back']) assert.ok(s[`mcp.warn.${x}`]);
-      assert.ok(s['mcp.ui.why.trial_running'] && s['mcp.err.trial_running'] && s['mcp.word.dns_takers'] && s['mcp.word.dns_default'] && s['pl.dns_trial'] && s['mcp.line.for_whom'] && s['net_trial.err.not_affected']);
+      assert.ok(s['mcp.ui.why.trial_running'] && s['mcp.err.trial_running'] && s['mcp.word.dns_takers'] && s['mcp.line.taken_by'] && s['mcp.warn.dns_later_1'] && s['mcp.warn.dns_later_n'] && s['mcp.word.dns_default'] && s['pl.dns_trial'] && s['mcp.line.for_whom'] && s['net_trial.err.not_affected']);
     }
   });
 });

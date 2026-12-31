@@ -38,11 +38,14 @@ function serverLine(word, ip) {
 }
 const serverLines = (word, stored) => (stored ? listOf(stored) : byDefault()).map((ip) => serverLine(word, ip));
 
+/** Devices whose app takes them over by itself: without DNS servers of their own, as netTrial.js lets them count. */
+const takers = () => getDb().prepare("SELECT COUNT(*) AS n FROM peers WHERE enabled = 1 AND dns IS NULL AND COALESCE(peer_type, 'regular') <> 'gateway' AND client_platform IN ('android', 'android-tv', 'windows')").get().n;
+
 module.exports = {
   'network.dns': {
     route: 'PUT /settings/dns', area: 'server', effect: 'change', trial: 'vpn_dns',
     de: 'DNS-Server für alle Geräte ändern', en: 'Change the DNS servers for all devices',
-    params: { servers: { type: 'text', max: 100, say: 'Up to three IPv4 addresses, separated by commas; empty: GateControl itself. Taken over by the GateControl apps for Android, TV and Windows; every other device, and one with DNS servers of its own, keeps what it has' } },
+    params: { servers: { type: 'text', max: 100, say: 'Up to three IPv4 addresses, separated by commas; empty: GateControl itself. for_nobody: no device would take them over; the person has to look at „DNS-Server für Peers“ in the settings. Taken over by the GateControl apps for Android, TV and Windows; every other device, and one with DNS servers of its own, keeps what it has' } },
     clean(p, ctx) {
       const list = listOf(p.servers);
       if (!(ctx && ctx.undo) && (list.length > 3 || new Set(list).size !== list.length || list.some((x) => !net.isIPv4(x) || NOWHERE.includes(ipaddr.IPv4.parse(x).range())))) throw no('servers', 'invalid');
@@ -51,6 +54,10 @@ module.exports = {
     state: () => ({ servers: settings().get('custom_dns') || '' }),
     plan(p, now, ctx) {
       if (listOf(now.servers).join(',') === p.servers) throw new McpError('no_change');
+      const n = takers();
+      // nothing would happen, and nobody could say that it works
+      if (!n && !ctx.undo) throw no('servers', 'for_nobody');
+      const later = require('../../../peerDns').waiting().length;
       // what the devices get, also when that is the default of this server
       const list = p.servers ? listOf(p.servers) : byDefault();
       const by = (kind) => list.filter((ip) => kindOf(ip) === kind);
@@ -60,8 +67,8 @@ module.exports = {
       const others = by('vpn').filter((ip) => ip !== pc && at.get(ip) && (at.get(ip).user_id === null || at.get(ip).user_id !== ctx.access.owner_user_id));
       return {
         target: 'setting:vpn_dns', did: ['dns_changed', { to: list.join(', ') }],
-        lines: [...serverLines('before', now.servers), ...serverLines('after', p.servers), ['for_whom', { word: 'dns_takers' }]],
-        warnings: [...by('outside').map((ip) => ['dns_sees', { server: ip }]), ...others.map((ip) => ['dns_sees', { server: `${names.deviceOf(at.get(ip).id).name} (${ip})` }]), ...(pc ? [['dns_sees_claude', { server: pc }]] : []),
+        lines: [...serverLines('before', now.servers), ...serverLines('after', p.servers), ['taken_by', { word: n === 1 ? 'devices_1' : 'devices_n', n }], ['for_whom', { word: 'dns_takers' }]],
+        warnings: [...(later ? [[later === 1 ? 'dns_later_1' : 'dns_later_n', { n: later }]] : []), ...by('outside').map((ip) => ['dns_sees', { server: ip }]), ...others.map((ip) => ['dns_sees', { server: `${names.deviceOf(at.get(ip).id).name} (${ip})` }]), ...(pc ? [['dns_sees_claude', { server: pc }]] : []),
           ...by('vpn').filter((ip) => !at.get(ip)).map((ip) => ['dns_nobody', { server: ip }]), ...by('home').map((ip) => ['dns_home', { server: ip }]), ...(list.some((ip) => !own(ip)) ? ['dns_names_gone'] : []), 'dns_back'],
         undo: { function: 'network.dns', params: { servers: now.servers } },
       };
