@@ -220,7 +220,16 @@ install_packages() { # <package …>
   esac || die 'Die Installation ist fehlgeschlagen, siehe oben. Danach die Zeile noch einmal einfügen.' 'The installation failed, see above. Then paste the line again.'
 }
 
-ssh_runs() { systemctl is-active --quiet ssh.service ssh.socket sshd.service sshd.socket; }
+# SSH that somebody may rely on: it runs, and there is an sshd. (After `apt remove openssh-server` Ubuntu leaves ssh.socket active
+# until the next start, with nothing behind it. A service of somebody's own may start an sshd from elsewhere.)
+ssh_runs() {
+  systemctl is-active --quiet ssh.service ssh.socket sshd.service sshd.socket || return 1
+  ! have sshd || return 0
+  for unit in ssh.service sshd.service; do
+    [ -f "/etc/systemd/system/$unit" ] && [ ! -L "/etc/systemd/system/$unit" ] && systemctl is-active --quiet "$unit" && return 0
+  done
+  return 1
+}
 
 ssh_units='ssh.socket ssh.service sshd.socket sshd.service'
 
@@ -293,9 +302,14 @@ ssh_keys_only() { # <unit>
 # and until the computer is signed in everything is taken back at the end (cleanup).
 hold_ssh() {
   undo_ssh=yes made_dropin='' ssh_before=''
-  for unit in $ssh_units; do
-    if systemctl is-enabled --quiet "$unit" 2>/dev/null; then ssh_before="$ssh_before $unit"; fi
-  done
+  if have sshd; then
+    for unit in $ssh_units; do
+      if systemctl is-enabled --quiet "$unit" 2>/dev/null; then ssh_before="$ssh_before $unit"; fi
+    done
+  else
+    # what a removed package left behind: links that count for nothing, and a socket that would let the new server answer at once
+    for unit in $ssh_units; do systemctl stop "$unit" >/dev/null 2>&1 || true; done
+  fi
   # shellcheck disable=SC2086 # a list
   systemctl mask --runtime $ssh_units >/dev/null 2>&1 || true
   if [ ! -e "$sshd_dropin" ]; then

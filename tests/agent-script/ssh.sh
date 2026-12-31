@@ -80,6 +80,16 @@ if sh_box 'command -v apt-get' >/dev/null; then
   unsafe 'left over from a removed package' 'printf "Match User kim\n  PasswordAuthentication yes\n" >>/etc/ssh/sshd_config; apt-get remove -y -qq openssh-server >/dev/null 2>&1; journalctl --rotate -q; journalctl --vacuum-time=1s -q 2>/dev/null; sleep 2' "$unclear"
   in_box test -x /usr/sbin/sshd || fail 'the package was not installed again: this proves nothing'
   ! sh_box 'journalctl --no-pager -u ssh.service -u ssh.socket --since=-90s' | grep -E 'Server listening|Listening on' >/dev/null || fail 'SSH was on for a moment'
+
+  # Ubuntu leaves ssh.socket active until the next start of the computer: with nothing behind it that is no SSH that runs
+  removed='systemctl enable --now ssh.socket; apt-get remove -y -qq openssh-server; systemctl is-active ssh.socket >/socket'
+  unsafe 'a removed package whose socket is still active' "printf 'PasswordAuthentication yes\n' >/etc/ssh/sshd_config.d/00-a.conf; ($removed) >/dev/null 2>&1"
+  if [ "$(sh_box '. /etc/os-release; echo $ID$VERSION_ID')" = ubuntu24.04 ]; then [ "$(in_box cat /socket)" = active ] || fail 'the socket was not active: this proves nothing'; fi
+  say 'the same without old settings: a wrong code leaves SSH off, a good one lets in with keys only'
+  restore; sh_box "($removed) >/dev/null 2>&1; true"
+  ! paste root "$script" 9999-9999-9999-9999 || fail 'a wrong code succeeded'
+  expect 'jetzt an, nur mit Schlüssel'
+  stays_off 'a removed package, a wrong code'
 fi
 
 say 'an Include that allows no password does no harm; a wrong code switches SSH off again'
