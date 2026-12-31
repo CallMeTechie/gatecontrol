@@ -371,6 +371,7 @@ Anfrage landet dort, wohin der Link führt. Das gilt für jeden Teil der Dateien
      und danach noch einmal aufgelöst. So ist bekannt, wo sie wirklich stattfand.
    - Kam etwas anderes als erwartet, wird es sofort zurückgelegt, aber nur an einen Ort, an dem niemand sonst etwas ändern kann. Sonst ließe
      sich auch der Rückweg umlenken. Dann bleibt es im Papierkorb, und das Protokoll nennt die Stelle (`in_bin`).
+   - Kann etwas im falschen Ordner gelandet sein und ließ sich nicht zurücknehmen, sagt das Protokoll es bei der Änderung (`astray`).
    - Umbenennen im selben Ordner geht als root über den Papierkorb, wenn dort andere etwas ändern dürfen. So ist immer eine der beiden Seiten sicher.
    - Beim Lesen eines Ordners zum Kopieren wird der echte Pfad davor und danach verglichen (`changed`).
    - **Rest:** SFTP kann nicht „nur, wenn es noch derselbe Ordner ist“ umbenennen. Eine Datei kann für einen Augenblick im Papierkorb sein, bevor

@@ -30,6 +30,7 @@ async function start({ wrap = (cmd) => ['/bin/sh', ['-c', cmd]], env = process.e
   const key = hostKey();
   const srv = new Server({ hostKeys: [key] }, (c) => {
     c.on('error', () => {});
+    c.setNoDelay(true); // like sshd: else small packets wait 40 ms for each other
     c.on('authentication', (x) => x.accept());
     c.on('session', (ok) => {
       const s = ok();

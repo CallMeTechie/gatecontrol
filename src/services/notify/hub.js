@@ -480,6 +480,22 @@ function emitMcp(type, { userId, requestId, accessId, factor, when, ttlS = null 
   }, { route: { users: [num(userId)], unmutable: true } });
 }
 
+const TRIAL_NOTES = Object.freeze({ started: 'high', returned: 'high', changed: 'normal', stuck: 'high' });
+/**
+ * A network change on trial (services/netTrial.js), to the person who confirmed it, past every rule: whoever does not hear
+ * of it cannot say „Passt so“. The text names no setting. → { id, devices } or null
+ */
+function emitNetTrial(what, { userId, trialId }) {
+  if (!Object.hasOwn(TRIAL_NOTES, what) || !num(userId) || !num(trialId)) return null;
+  const lang = text.userLang(num(userId));
+  const type = `net_trial_${what}`;
+  return publish({
+    eventId: 'net_trial', eventType: type, topic: 'admin_notice', source: 'system', priority: TRIAL_NOTES[what],
+    title: sanitize.title(text.t(lang, `push.type.${type}`)), body: sanitize.body(text.t(lang, `push.body.${type}`)), collapseKey: `net-trial:${num(trialId)}`, ttlS: what === 'started' ? 180 : null,
+    data: sanitize.data({ route: 'inbox' }, { core: true }).data, target: { users: [num(userId)] },
+  }, { route: { users: [num(userId)], unmutable: true } });
+}
+
 /** Should the generic webhook go out for this activity type (rule ch_webhook)? */
 function webhookAllowed(type) {
   try {
@@ -1125,7 +1141,7 @@ function topicsForUser(userId, lang) {
 
 function _resetForTest() { lastEmit.clear(); }
 
-module.exports = { emitMcp,
+module.exports = { emitMcp, emitNetTrial,
   emitActivity, webhookAllowed, publish, claimMail, sweepEmail, releaseHeld, tick, revoke, emitPlugin,
   sendManual, sendTest, resend, onAck, markRead, syncRead, topicsForUser, writeDelivery, pushRows, licensed,
   coreContext, coreTitle, coreFacts, coreBody, sendMailNow, deliverLate, fmtWhen, wlanUpdate, updateOpen, revokeOpen, _resetForTest,

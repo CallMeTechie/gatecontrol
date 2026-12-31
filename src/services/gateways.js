@@ -102,6 +102,7 @@ function _deadRequest(message = 'gateway has no address for its transport') {
 }
 
 const _smCache = new Map(); // peerId → StateMachine
+const _lastProbe = new Map(); // peerId → when it was looked at last, by a clock that does not jump
 
 function _getSm(peerId) {
   let sm = _smCache.get(peerId);
@@ -1399,6 +1400,7 @@ function rotateGatewayTokens(peerId) {
  * before the next real heartbeat arrives.
  */
 function recordProbeResult(peerId, healthy) {
+  _lastProbe.set(peerId, performance.now());
   const sm = _getSm(peerId);
   const prevStatus = sm.status;
   sm.recordHeartbeat(!!healthy);
@@ -1924,11 +1926,16 @@ async function refreshHealth(peerId) {
   });
 
   if (!fresh) {
-    // Connect failure → feed a SINGLE probe failure into the state machine
-    // (consistent with the background prober; respects the SM's hysteresis &
-    // cooldown — do NOT pump synthetic failures, which corrupt flap/window
-    // tracking). The caller surfaces `reachable: false` for immediate UI feedback.
-    recordProbeResult(peerId, false);
+    // Connect failure → counts for the state machine only where the background
+    // prober would have looked, too: no heartbeat for its grace time, and not
+    // sooner after the last look than it takes. Three failures of five mean
+    // „offline“ (alarm, offline page): a few clicks in a row while the gateway
+    // was away for a moment used to be enough. The caller surfaces
+    // `reachable: false` for immediate UI feedback.
+    const { HEARTBEAT_GRACE_MS, PROBE_INTERVAL_MS } = require('./gatewayProbe');
+    const last = db.prepare('SELECT last_seen_at FROM gateway_meta WHERE peer_id = ?').get(peerId);
+    const silent = !last || !last.last_seen_at || last.last_seen_at < Date.now() - HEARTBEAT_GRACE_MS;
+    if (silent && performance.now() - (_lastProbe.get(peerId) ?? -Infinity) >= PROBE_INTERVAL_MS) recordProbeResult(peerId, false);
     return { reachable: false };
   }
   let stored = {};

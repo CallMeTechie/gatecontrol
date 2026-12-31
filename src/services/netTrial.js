@@ -1,0 +1,374 @@
+'use strict';
+
+// A network change on trial (docs/feature-net-trial.md): it counts for three minutes, and unless the person says „Passt
+// so“, the server puts back what was there before. By itself: no page, no phone and no sign-in is needed for it.
+//
+//   applying → trial → kept | returned | changed | replaced        returning: put back, its effects not yet
+//
+// What was there is written down before anything changes. Putting back has two parts: the values, in one go with the new
+// state, then what follows from them. So the old state holds even when the server goes down in between.
+//
+// Nothing starts a trial yet. Whoever will calls run(); it is not made for Claude Code alone.
+
+const fs = require('node:fs');
+const os = require('node:os');
+const { getDb } = require('../db/connection');
+const logger = require('../utils/logger');
+
+const TRIAL_MS = 3 * 60000;
+const RETRY_MS = 30000;
+const EFFECT_MS = 30000; // what follows from putting back: longer means it hangs
+const TICK_MS = 5000; // a timer that sleeps with the machine is never late by more
+const LIVE = Object.freeze(['applying', 'trial', 'returning']);
+
+const control = () => require('./notify/control');
+/**
+ * What can be on trial: exactly these settings are put back, nothing beside them. vpn: it may cut the VPN, so „Passt so“
+ * counts only from there. effects(): what saving it by hand does as well; may throw, is then tried again. fetch: how an app
+ * gets the new state ('config' | 'split', fetched()); „Passt so“ over an old one would prove nothing.
+ */
+const PLACES = {
+  vpn_dns: { keys: ['custom_dns'], vpn: true, fetch: 'config', effects: () => { control().configChanged({ all: true }); } },
+  split_tunnel: { keys: ['split_tunnel_preset'], vpn: true, fetch: 'split', effects: () => { control().configChanged({ all: true }); control().policyChanged({ all: true }); } },
+};
+
+class TrialError extends Error {
+  constructor(code, extra = {}) { super(code); this.name = 'TrialError'; this.code = code; this.extra = extra; }
+}
+
+// ─── Time ───
+
+let bootId;
+function boot() {
+  if (bootId === undefined) { try { bootId = fs.readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim() || null; } catch { bootId = null; } }
+  return bootId;
+}
+/** wall: may jump. up: since the machine started, does not; it means nothing after it was started again (boot). */
+const clock = { now: () => ({ wall: Date.now(), up: Math.round(os.uptime() * 1000), boot: boot() }) };
+/** What is left of the three minutes, 0 when they are over or nobody can say. */
+function left(t, at = clock.now()) {
+  // the same start of the machine: only the clock that does not jump counts
+  const gone = t.boot && t.boot === at.boot ? at.up - t.up : at.wall - t.started_at;
+  return gone < 0 ? 0 : Math.max(0, TRIAL_MS - gone);
+}
+
+// ─── Table ───
+
+const db = () => getDb();
+const all = () => db().prepare(`SELECT * FROM net_trials WHERE state IN (${LIVE.map(() => '?').join(',')}) ORDER BY id`).all(...LIVE);
+const live = () => all().pop() || null;
+/** A place another version of the server knew: what was there says which settings it is about. */
+const placeOf = (t) => PLACES[t.place] || { keys: Object.keys(JSON.parse(t.before)), vpn: true, fetch: null, effects: () => { control().configChanged({ all: true }); control().policyChanged({ all: true }); return require('./caddyConfig').syncToCaddy(); } };
+const row = (id) => db().prepare('SELECT * FROM net_trials WHERE id = ?').get(id) || null;
+function values(keys) {
+  const get = db().prepare('SELECT value FROM settings WHERE key = ?');
+  // null: not set, which is not the same as empty
+  return JSON.stringify(Object.fromEntries(keys.map((k) => { const r = get.get(k); return [k, r ? r.value : null]; })));
+}
+function write(json) {
+  const was = JSON.parse(json);
+  for (const k of Object.keys(was)) {
+    if (was[k] === null) db().prepare('DELETE FROM settings WHERE key = ?').run(k);
+    else require('./settings').set(k, was[k]);
+  }
+}
+const move = (id, from, to, code = null) => db().prepare('UPDATE net_trials SET state = ?, code = ?, ended_at = ? WHERE id = ? AND state = ?').run(to, code, LIVE.includes(to) ? null : Date.now(), id, from).changes === 1;
+
+// ─── Telling ───
+
+const WORDS = { started: 'on trial', kept: 'kept', returned: 'put back', changed: 'ended, somebody changed the same setting', stuck: 'not put back completely yet' };
+/** To whom: the person who confirmed it, every administrator when they are not there any more. */
+function people(t) {
+  const is = (id) => db().prepare("SELECT 1 FROM users WHERE id = ? AND enabled = 1 AND role = 'admin'").get(id);
+  return is(t.user_id) ? [t.user_id] : db().prepare("SELECT id FROM users WHERE enabled = 1 AND role = 'admin' ORDER BY id").all().map((u) => u.id);
+}
+let untold = []; // what could not be said (the database was locked): said later, whatever became of the trial
+/** Names the place, never its values. Whatever goes wrong here does not touch the trial. */
+function tell(t, what, { ip = null, userId = null, code = null } = {}) {
+  untold.push(() => require('./activity').log(`net_trial_${what}`, `Network change (${t.place}) ${WORDS[what]}`, {
+    source: userId ? 'admin' : (what === 'started' ? t.source : 'system'), ipAddress: ip, severity: ['kept', 'started'].includes(what) ? 'info' : 'warning', details: { trialId: t.id, place: t.place, userId: userId || t.user_id, ...(code ? { code } : {}) },
+  }));
+  if (what !== 'kept') untold.push(() => { for (const u of people(t)) require('./notify/hub').emitNetTrial(what, { userId: u, trialId: t.id }); });
+  say();
+}
+function say() {
+  const list = untold;
+  untold = [];
+  for (const f of list) { try { f(); } catch (e) { untold.push(f); logger.warn({ err: e.message }, 'net trial: not said yet'); } }
+}
+
+// ─── Putting back ───
+
+/** The values, without what follows from them. A step that broke off (applying) goes back whatever it had done. */
+function putBack(t, code) {
+  return db().transaction(() => {
+    const now = row(t.id);
+    if (!now || !['applying', 'trial'].includes(now.state)) return null;
+    if (now.state === 'trial' && values(placeOf(now).keys) !== now.after) { move(now.id, 'trial', 'changed'); return 'changed'; }
+    write(now.before);
+    move(now.id, now.state, 'returning', code);
+    return 'returning';
+  })();
+}
+
+const failing = new Set(); // trials the person was told about, in this run of the server
+function failed(t, err) {
+  logger.error({ err: err.message, trialId: t.id, place: t.place }, 'net trial: not put back completely, trying again');
+  if (failing.has(t.id)) return;
+  failing.add(t.id);
+  tell(t, 'stuck');
+}
+
+/** fn, or an error when it takes too long: what hangs must not hold up everything else. */
+function within(ms, fn) {
+  let t;
+  return Promise.race([Promise.resolve().then(fn), new Promise((_, no) => { t = setTimeout(() => no(new Error('took too long')), ms); })]).finally(() => clearTimeout(t));
+}
+
+let working = null;
+/** Puts back what is over and does what follows from it. Never throws; what fails is tried again. */
+async function look() {
+  while (working) await working;
+  working = (async () => {
+    say();
+    let list = [];
+    try { list = all(); } catch (e) { logger.error({ err: e.message }, 'net trial: not looked at, trying again'); }
+    for (const t of list) await one(t);
+  })();
+  try { await working; } finally { working = null; arm(); }
+}
+async function one(t) {
+  try {
+    // of this run of the server and still at work: run() ends it
+    if (t.state === 'applying' && mine.has(t.id)) return;
+    if (t.state === 'trial' && left(t) > 0) return;
+    if (t.state !== 'returning') {
+      const r = putBack(t, t.state === 'applying' ? 'broke_off' : 'time');
+      if (r === 'changed') { tell(t, 'changed'); return; }
+      if (!r) return;
+    }
+    await within(EFFECT_MS, placeOf(t).effects);
+    const { code } = row(t.id);
+    if (move(t.id, 'returning', 'returned', code)) { failing.delete(t.id); tell(t, 'returned', { code }); }
+  } catch (e) { failed(t, e); }
+}
+
+let timer = null;
+let on = false;
+/** The next look. Only while there is something to look at. */
+function arm() {
+  clearTimeout(timer);
+  timer = null;
+  if (!on) return;
+  let wait = RETRY_MS;
+  try {
+    const list = all();
+    if (!list.length && !untold.length) return;
+    for (const t of list) {
+      if (failing.has(t.id)) continue;
+      if (t.state === 'trial') wait = Math.min(wait, left(t) + 50, TICK_MS);
+      else if (t.state === 'applying') wait = Math.min(wait, TICK_MS);
+    }
+  } catch { /* the database is not there for a moment: again later */ }
+  timer = setTimeout(() => { look(); }, wait);
+  timer.unref(); // the server keeps the process
+}
+
+/** entrypoint.sh, before the configuration of the web server is made: the values only. Never keeps the server from starting. */
+function beforeStart() {
+  try {
+    const t = live();
+    if (!t || t.state === 'returning' || (t.state === 'trial' && left(t) > 0)) return null;
+    // somebody changed it by hand: stays, and look() says so after the start
+    if (t.state === 'trial' && values(placeOf(t).keys) !== t.after) return null;
+    return putBack(t, t.state === 'applying' ? 'broke_off' : 'time');
+  } catch (e) { logger.error({ err: e.message }, 'net trial: not looked at before the start'); return null; }
+}
+/** After the start of the server: the three minutes go on, they do not begin anew. */
+function start() {
+  on = true;
+  try {
+    const t = live();
+    const at = clock.now();
+    // the machine was started again: what is left was told by the clock on the wall, from here on by the one that does not jump
+    if (t && t.state === 'trial' && t.boot !== at.boot && left(t, at) > 0) { const gone = TRIAL_MS - left(t, at); db().prepare('UPDATE net_trials SET started_at = ?, up = ?, boot = ? WHERE id = ?').run(at.wall - gone, at.up - gone, at.boot, t.id); }
+  } catch (e) { logger.error({ err: e.message }, 'net trial: not looked at after the start'); }
+  return look();
+}
+function stop() { on = false; clearTimeout(timer); timer = null; }
+
+// ─── A change on trial ───
+
+const mine = new Set(); // changes at work in this run of the server
+// place → a change that did not end in time: it may still write
+const late = new Map();
+/**
+ * Carries out `change` (saves the settings of `place`, throws when it cannot) and begins the three minutes.
+ * It settles only when nothing of it is at work any more. Does it take longer than a trial, everything is put back without
+ * waiting for it, and once more when it ends after all.
+ * userId: the person who confirmed it, the only one who can keep it. source: 'claude' | 'admin'
+ * → the trial, null when it changed nothing. Throws TrialError trial_running { until }, too_long, and what change() throws:
+ * then all is as it was.
+ */
+async function run({ place, userId, source = 'admin', change }) {
+  if (!Object.hasOwn(PLACES, place)) throw new Error(`net trial: unknown place ${place}`);
+  if (!Number.isSafeInteger(userId)) throw new Error('net trial: whose is it?');
+  const { keys } = PLACES[place];
+  const id = db().transaction(() => {
+    const other = live();
+    if (other) throw new TrialError('trial_running', { until: until(other) });
+    if (late.has(place)) throw new TrialError('trial_running', {});
+    db().prepare('DELETE FROM net_trials WHERE id NOT IN (SELECT id FROM net_trials ORDER BY id DESC LIMIT 20)').run();
+    const at = clock.now();
+    return Number(db().prepare("INSERT INTO net_trials (place, state, user_id, source, before, started_at, up, boot) VALUES (?, 'applying', ?, ?, ?, ?, ?, ?)").run(place, userId, source, values(keys), at.wall, at.up, at.boot).lastInsertRowid);
+  })();
+  mine.add(id);
+  on = true;
+  try {
+    const work = Promise.resolve().then(change);
+    let ended = false;
+    work.then(() => { ended = true; }, () => { ended = true; });
+    try { await within(TRIAL_MS, () => work); } catch (e) {
+      if (ended) throw e;
+      late.set(place, id);
+      work.catch(() => {}).then(() => again(place, id));
+      throw new TrialError('too_long');
+    }
+    const begun = db().transaction(() => {
+      const after = values(keys);
+      if (after === row(id).before) { db().prepare('DELETE FROM net_trials WHERE id = ?').run(id); return false; }
+      const at = clock.now();
+      return db().prepare("UPDATE net_trials SET state = 'trial', after = ?, started_at = ?, up = ?, boot = ? WHERE id = ? AND state = 'applying'").run(after, at.wall, at.up, at.boot, id).changes === 1;
+    })();
+    if (!begun) return null;
+    tell(row(id), 'started');
+    return view(row(id));
+  } catch (e) {
+    mine.delete(id);
+    // it did nothing: nothing to put back and nothing to tell. Else back at once
+    let nothing = false;
+    try { nothing = !late.has(place) && db().prepare("DELETE FROM net_trials WHERE id = ? AND state = 'applying' AND before = ?").run(id, values(keys)).changes === 1; } catch { /* locked: look() does it later */ }
+    if (!nothing) await look();
+    throw e;
+  } finally { mine.delete(id); arm(); }
+}
+/** A change that took too long has ended after all: what it wrote since goes back as well. */
+async function again(place, id) {
+  try {
+    db().transaction(() => {
+      const t = row(id);
+      if (t && ['returned', 'returning'].includes(t.state) && values(PLACES[place].keys) !== t.before) { write(t.before); db().prepare("UPDATE net_trials SET state = 'returning', code = 'late', ended_at = NULL WHERE id = ?").run(id); }
+    })();
+    late.delete(place);
+  } catch (e) {
+    logger.error({ err: e.message, trialId: id }, 'net trial: late change not looked at, trying again');
+    setTimeout(() => again(place, id), RETRY_MS).unref();
+    return;
+  }
+  await look();
+}
+
+const until = (t) => new Date(Date.now() + left(t)).toISOString();
+
+// ─── The person ───
+
+/** The device with this address in the VPN. */
+const peerAt = (ip) => { const plain = String(ip || '').replace(/^::ffff:/i, ''); return db().prepare('SELECT id, allowed_ips, client_platform FROM peers WHERE enabled = 1').all().find((p) => String(p.allowed_ips).split(',').some((x) => x.trim().split('/')[0] === plain)) || null; };
+/** An app has fetched its settings (kind: PLACES.fetch). Only what it got since the trial began counts. */
+function fetched(peerId, kind) {
+  try {
+    const t = live();
+    if (!t || t.state !== 'trial' || placeOf(t).fetch !== kind || !Number.isSafeInteger(peerId)) return;
+    const list = JSON.parse(t.fetched || '[]');
+    if (!list.includes(peerId)) db().prepare("UPDATE net_trials SET fetched = ? WHERE id = ? AND state = 'trial'").run(JSON.stringify([...list, peerId].slice(-1000)), t.id);
+  } catch (e) { logger.debug({ err: e.message }, 'net trial: fetch not noted'); }
+}
+/** Why this person cannot keep it from there, null when they can. */
+function whyNot(t, who) {
+  if (t.state !== 'trial') return 'over';
+  if (t.user_id !== who.userId) return 'not_yours';
+  if (claudeAt(who.ip)) return 'same_computer';
+  const { vpn, fetch } = placeOf(t);
+  if (vpn && !require('../utils/fromVpn')(who.ip)) return 'not_in_vpn';
+  if (fetch) {
+    const p = peerAt(who.ip);
+    // it works with the settings somebody put into it once: nothing it does says anything about the new ones
+    if (!p || !p.client_platform) return 'no_app';
+    if (!JSON.parse(t.fetched || '[]').includes(p.id)) return 'not_fetched';
+  }
+  return null;
+}
+/** Does Claude Code work on the computer the browser is on? */
+function claudeAt(ip) {
+  const accesses = require('./mcp/accesses');
+  return require('./mcp/store').accesses().some((a) => accesses.sameComputer(ip, accesses.peer(a.peer_id)));
+}
+function view(t, who = null) {
+  const why = who ? whyNot(t, who) : null;
+  return {
+    id: t.id, place: t.place, state: t.state, code: t.code, stuck: t.state === 'returning' && failing.has(t.id), needsVpn: placeOf(t).vpn === true,
+    ...(t.state === 'trial' ? { until: until(t), secondsLeft: Math.ceil(left(t) / 1000) } : {}), endedAt: t.ended_at ? new Date(t.ended_at).toISOString() : null,
+    ...(who ? { can: { keep: why === null, return: t.state === 'trial' && !claudeAt(who.ip) }, ...(why && t.state === 'trial' ? { whyNot: why } : {}) } : {}),
+  };
+}
+/** The one that is on, else the last one. */
+function current(who) {
+  const t = live() || db().prepare('SELECT * FROM net_trials ORDER BY id DESC LIMIT 1').get() || null;
+  return t ? view(t, who) : null;
+}
+function need(id) { const t = row(id); if (!t) throw new TrialError('not_found'); return t; }
+
+/** „Passt so“. who: { userId, ip } */
+function keep(id, who) {
+  const t = need(id);
+  const why = whyNot(t, who);
+  if (why) throw new TrialError(why);
+  const r = db().transaction(() => {
+    // asked in one go with the change: a second too late is too late
+    if (left(t) <= 0) return 'over';
+    if (values(placeOf(t).keys) !== t.after) return move(id, 'trial', 'changed') ? 'changed' : 'over';
+    return move(id, 'trial', 'kept') ? null : 'over';
+  })();
+  if (r === 'changed') tell(t, 'changed');
+  if (r) throw new TrialError(r);
+  tell(t, 'kept', { ip: who.ip, userId: who.userId });
+  arm();
+  return view(row(id), who);
+}
+/** „Jetzt zurückstellen“: every administrator. */
+async function giveBack(id, who) {
+  const t = need(id);
+  if (claudeAt(who.ip)) throw new TrialError('same_computer');
+  if (t.state !== 'trial') throw new TrialError('over');
+  const r = putBack(t, 'person');
+  if (r === 'changed') { tell(t, 'changed'); arm(); throw new TrialError('changed'); }
+  if (!r) throw new TrialError('over');
+  await look();
+  return view(row(id), who);
+}
+
+// ─── Backups ───
+
+/**
+ * The settings for a backup: of what is on trial the values before it, unless somebody has changed them by hand since.
+ * Whatever goes wrong here never prevents a backup. rows: [{ key, value }]
+ */
+function untried(rows) {
+  try {
+    const t = live();
+    if (!t || t.state === 'returning' || (t.state === 'trial' && values(placeOf(t).keys) !== t.after)) return rows;
+    const was = JSON.parse(t.before);
+    return [...rows.filter((r) => !Object.hasOwn(was, r.key)), ...Object.keys(was).filter((k) => was[k] !== null).map((k) => ({ key: k, value: was[k] }))];
+  } catch (e) { logger.warn({ err: e.message }, 'net trial: backup made with the settings as they are'); return rows; }
+}
+/** Not while a change is at work: it would write into what was just put in. Throws. */
+function mayRestore() {
+  if (late.size || all().some((t) => t.state === 'applying')) throw Object.assign(new Error('A network change is being made right now. Try again in a few minutes.'), { code: 'trial_running', statusCode: 409 });
+}
+/** A backup was put in: what is in it counts. */
+function dropAll() { db().prepare("UPDATE net_trials SET state = 'replaced', code = 'restored', ended_at = ? WHERE state IN ('trial', 'returning')").run(Date.now()); }
+
+/** For the problem list: put back, but what follows from it does not work. */
+function stuck() { const t = all().find((x) => x.state === 'returning' && failing.has(x.id)); return t ? { id: t.id, place: t.place, since: new Date(t.started_at).toISOString() } : null; }
+
+module.exports = { TRIAL_MS, EFFECT_MS, PLACES, TrialError, run, fetched, mayRestore, keep, giveBack, current, beforeStart, start, stop, untried, dropAll, stuck, _clock: clock, _look: look };
