@@ -138,6 +138,13 @@ describe('the last one in the list', () => {
   });
 });
 
+it('before a person is deleted: what the devices may reach, and what nobody reaches any more', async () => {
+  const [a, b] = [await phone(kim), await phone(alex)];
+  const [x, y] = [route({}, [a]), route({}, [a, b])];
+  const im = (await as('get', `/users/${kim}/delete-impact`).expect(200)).body.impact;
+  assert.deepEqual([im.devices.off.map((p) => p.reaches), im.closes, im.opens], [[[get(x).domain, get(y).domain].sort()], [get(x).domain], []]);
+});
+
 describe('an IP filter', () => {
   const rules = (id) => JSON.parse(get(id).ip_filter_rules).map((x) => x.value);
   const filter = (mode, ...values) => ({ acl_enabled: 0, ip_filter_enabled: 1, ip_filter_mode: mode, ip_filter_rules: JSON.stringify(values.map((value) => ({ type: value.includes('/') ? 'cidr' : 'ip', value }))) });
@@ -149,6 +156,30 @@ describe('an IP filter', () => {
     assert.deepEqual([rules(one), rules(range), rules(block), rules(port)], [['192.0.2.1'], ['10.8.0.0/24'], [ip(a)], []]);
     assert.equal((await require('../src/services/ipFilter').checkAccess(port, ip(a))).allowed, false, 'empty: nobody');
     assert.ok(!('match' in require('../src/services/l4').buildL4FilterRoute(get(port), 'none')), 'empty: closes everybody');
+  });
+
+  it('empty after that: a list of who gets in lets nobody in; one of who does not is never touched, whatever it is called', async () => {
+    const a = await phone(kim);
+    const cases = [['http', 'whitelist', true], ['http', 'blacklist', false], ['http', null, false], ['http', 'allow', false], ['l4', 'whitelist', true], ['l4', 'allow', true], ['l4', null, true], ['l4', 'blacklist', false], ['l4', 'deny', false]];
+    const made = cases.map(([type, mode], i) => route({ ...filter(mode, ip(a)), ...(type === 'l4' ? { route_type: 'l4', domain: null, label: `p${i}`, l4_protocol: 'tcp', l4_listen_port: String(7100 + i) } : {}) }));
+    const [filters, l4] = [require('../src/services/ipFilter'), require('../src/services/l4')];
+    /** Does somebody with this address get in? */
+    const lets = async (id, from) => {
+      if (get(id).route_type !== 'l4') return (await filters.checkAccess(id, from)).allowed;
+      const f = l4.l4IpFilter(get(id));
+      return !f || (f.mode === 'allow' ? f.ranges.some((x) => x.split('/')[0] === from) : !f.ranges.some((x) => x.split('/')[0] === from));
+    };
+    const before = await Promise.all(made.map((id) => lets(id, '203.0.113.7')));
+    const closes = (await as('post', '/peers/delete-impact', { ids: [a] }).expect(200)).body.closes;
+    assert.deepEqual(closes, made.filter((id, i) => cases[i][2]).map((id) => get(id).domain || get(id).label).sort());
+    await as('delete', `/peers/${a}`).expect(200);
+    for (const [i, id] of made.entries()) {
+      const name = cases[i].join(' ');
+      assert.deepEqual(rules(id).length, cases[i][2] ? 0 : 1, name);
+      assert.equal(get(id).ip_filter_enabled, 1, name);
+      assert.equal(await lets(id, '203.0.113.7'), before[i], `${name}: a stranger gets in only where it was so before`);
+      if (cases[i][2]) assert.equal(await lets(id, '203.0.113.7'), false, name);
+    }
   });
 
   it('a deleted device leaves nothing to the next one with its address', async () => {

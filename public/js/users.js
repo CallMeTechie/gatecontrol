@@ -2343,6 +2343,9 @@
         const claude = dv.off.filter((p) => p.claude);
         const reach = [...new Set(dv.off.flatMap((p) => p.reaches))];
         if (reach.length) list.appendChild(effect('us-dot-warn', T('us.del.reach_title'), T('us.del.reach_text', { names: some(reach.map((name) => ({ name }))) })));
+        const only = (list) => some(list.map((name) => ({ name })));
+        if (im.closes.length) list.appendChild(effect('us-dot-crit', T('us.del.closes_title'), T('us.del.closes_text', { names: only(im.closes) })));
+        if (im.opens.length) list.appendChild(effect('us-dot-crit', T('us.del.opens_title'), T('us.del.opens_text', { names: only(im.opens) })));
         if (web.length) list.appendChild(effect('us-dot-crit', T('us.del.web_title'), T('us.del.web_text', { names: web.map((p) => '„' + p.name + '“ (' + P('us.del.web_n', p.addresses) + ')').join(', ') })));
         if (claude.length) list.appendChild(effect('us-dot-warn', T('us.del.claude_title'), T('us.del.claude_text', { names: some(claude) })));
         list.appendChild(effect('us-dot-off', T('us.del.find_title'), T('us.del.find_text')));

@@ -21,13 +21,16 @@ const parse = (json) => { try { const v = JSON.parse(json || '[]'); return Array
 const ipOf = (p) => String(p.allowed_ips || '').split(',')[0].split('/')[0].trim();
 const names = (rows) => [...new Set(rows.map((r) => r.domain || r.label || `#${r.id}`))].sort();
 
-/** Filters that let in exactly this address. A wider range was not meant for one device. */
-function filtersFor(ip) {
-  if (!ip) return [];
-  const mine = (r) => r && ((r.type === 'ip' && r.value === ip) || (r.type === 'cidr' && r.value === `${ip}/32`));
-  return getDb().prepare("SELECT id, domain, label, ip_filter_rules FROM routes WHERE ip_filter_rules LIKE '%' || ? || '%' AND COALESCE(ip_filter_mode, 'whitelist') NOT IN ('blacklist', 'deny')").all(ip)
-    .map((r) => ({ ...r, all: parse(r.ip_filter_rules) })).filter((r) => r.all.some(mine)).map((r) => ({ ...r, rest: r.all.filter((x) => !mine(x)) }));
+/** Is it a list of who gets in, the way it is really judged (ipFilter.js, l4.js)? One of who does not is never touched. */
+const letsIn = (r) => (r.route_type === 'l4' ? !['blacklist', 'deny'].includes(r.ip_filter_mode) : r.ip_filter_mode === 'whitelist');
+/** Filters that let in exactly these addresses. A wider range was not meant for one device. → rest: what stays; nothing: nobody gets in */
+function filtersFor(...ips) {
+  const mine = (r) => r && ips.some((ip) => ip && ((r.type === 'ip' && r.value === ip) || (r.type === 'cidr' && r.value === `${ip}/32`)));
+  return getDb().prepare("SELECT id, domain, label, route_type, enabled, ip_filter_enabled, ip_filter_mode, ip_filter_rules FROM routes WHERE ip_filter_rules IS NOT NULL AND ip_filter_rules <> ''").all()
+    .filter(letsIn).map((r) => ({ ...r, all: parse(r.ip_filter_rules) })).filter((r) => r.all.some(mine)).map((r) => ({ ...r, rest: r.all.filter((x) => !mine(x)) }));
 }
+/** Without these devices nobody gets in there any more, for the filter is empty then. → names */
+const shutBy = (ids) => names(filtersFor(...ids.map(peer).filter(Boolean).map(ipOf)).filter((r) => r.enabled === 1 && r.ip_filter_enabled === 1 && !r.rest.length));
 const listsWith = (id) => getDb().prepare('SELECT r.id, r.domain, r.label FROM routes r JOIN route_peer_acl a ON a.route_id = r.id WHERE a.peer_id = ?').all(id);
 const peer = (id) => getDb().prepare('SELECT id, name, allowed_ips, peer_type, user_id, last_user_id FROM peers WHERE id = ?').get(id);
 function grantsOf(id) { const p = peer(id); return p ? names([...listsWith(p.id), ...filtersFor(ipOf(p))]) : []; }
@@ -40,7 +43,7 @@ function drop(ids) {
     const [lists, filters] = [listsWith(p.id), filtersFor(ipOf(p))];
     if (!lists.length && !filters.length) continue;
     getDb().prepare('DELETE FROM route_peer_acl WHERE peer_id = ?').run(p.id);
-    // an empty filter lets nobody in already (ipFilter.js, l4.js)
+    // stays on, also when nothing is left in it: nobody gets in then
     for (const r of filters) getDb().prepare('UPDATE routes SET ip_filter_rules = ? WHERE id = ?').run(JSON.stringify(r.rest), r.id);
     out.push({ id: p.id, name: p.name, addresses: names([...lists, ...filters]) });
   }
@@ -74,4 +77,4 @@ async function settle(lost, { by = null } = {}) {
   return require('./caddySync').syncUntilDone('device_grants');
 }
 
-module.exports = { assign, losing, drop, grantsOf, settle };
+module.exports = { assign, losing, drop, grantsOf, shutBy, settle };
