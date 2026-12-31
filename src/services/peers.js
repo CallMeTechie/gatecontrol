@@ -185,7 +185,7 @@ function announcePeerChange(before, after) {
   });
 }
 
-async function update(id, data, { by = null } = {}) {
+async function update(id, data, { by = null, keepUnknown = false } = {}) {
   const db = getDb();
   if (data.enabled) await freshKeys([Number(id)]);
   let peer = db.prepare('SELECT * FROM peers WHERE id = ?').get(id);
@@ -241,7 +241,7 @@ async function update(id, data, { by = null } = {}) {
   const userIdValue = data.userId !== undefined ? (data.userId == null ? null : Number(data.userId)) : undefined;
 
   // to another person: without what it could reach before, and that before it may be on
-  const lost = userIdValue === undefined ? [] : require('./deviceGrants').assign([peer.id], userIdValue);
+  const lost = userIdValue === undefined ? [] : require('./deviceGrants').assign([peer.id], userIdValue, { keepUnknown });
   // on only with keys of its own: its access may have ended again while they were made
   const save = db.prepare(`
     UPDATE peers SET

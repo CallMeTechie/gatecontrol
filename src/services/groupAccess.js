@@ -276,12 +276,18 @@ function ipOf(allowedIps) {
   return ip || null;
 }
 
-/** Addresses of this very server: whatever goes there on the port of GateControl is GateControl. */
+/**
+ * Does GateControl itself answer at this address, on its port? Only where it listens (GC_HOST): usually nowhere but on
+ * 127.0.0.1, so another program may have the same port at every other address of the server.
+ */
 function isOwnAddress(host) {
-  const h = String(host || '').toLowerCase();
-  const config = require('../../config/default');
-  if (/^127\.\d+\.\d+\.\d+$/.test(h) || ['::1', 'localhost', config.wireguard.gatewayIp, config.wireguard.host].includes(h)) return true;
-  return Object.values(require('node:os').networkInterfaces()).flat().some((a) => a && a.address.toLowerCase() === h);
+  const h = String(host || '').trim().toLowerCase();
+  const listens = String(require('../../config/default').app.host || '').trim().toLowerCase();
+  if (h && h === listens) return true;
+  if (listens === '127.0.0.1') return h === 'localhost';
+  if (listens !== '0.0.0.0' && listens !== '::') return false;
+  if (/^127\.\d+\.\d+\.\d+$/.test(h) || h === 'localhost' || (listens === '::' && h === '::1')) return true;
+  return Object.values(require('node:os').networkInterfaces()).flat().some((a) => a && a.address.toLowerCase() === h && (listens === '::' || a.family === 'IPv4'));
 }
 /** Several targets, or something nobody can read: not known to be only this server. */
 const hasBackends = (json) => { if (json === null || json === undefined || json === '') return false; try { const v = JSON.parse(json); return !(v === null || (Array.isArray(v) && !v.length)); } catch { return true; } };

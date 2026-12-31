@@ -730,6 +730,7 @@
   "POST /tags": "+abc+cccccccccccccce",
   "POST /tls/:host/retry": "+abc+c+cccccccccccce",
   "POST /tokens": "+abcjcccccccccccccce",
+  "POST /tokens/:id/owner-impact": "+abcjcccccccccccccce",
   "POST /users": "+abcfcccccccccccccce",
   "POST /users/:id/invite": "+abcfcccccccccccccce",
   "POST /users/:id/kiosk/pair": "+abcfcccccccccccccce",

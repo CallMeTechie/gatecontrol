@@ -856,14 +856,11 @@ var DT = function (k, p) { return D.t(k, p); };
   // ─── Enable / disable (asks first when the device is connected) ─
   /** The running VPN did not take it over yet: said, not hidden behind „done“ */
   function webHint(r) { if (r && r.web_pending) D.alert({ message: L('pl.web_pending'), danger: true }); }
-  // to another person: what the devices may reach now does not go along
-  async function ownerOk(ids, user) {
+  // to another person: what the devices may reach now does not go along → null: stop, or what goes into the request
+  async function ownerAsk(ids, user) {
     var r = null;
     try { r = await api.post('/api/v1/peers/owner-impact', { peer_ids: ids, user_id: user }); } catch (err) { r = null; }
-    // not known: said without the addresses
-    if (!r || !r.ok) return D.confirm({ danger: true, title: L('pl.owner_loses_title'), message: L('pl.owner_loses_unknown'), okLabel: L('pl.owner_loses_ok') });
-    if (!r.losing.length) return true;
-    return D.confirm({ danger: true, title: L('pl.owner_loses_title'), message: L('pl.owner_loses'), detail: r.losing.map(function (x) { return x.name + ': ' + x.addresses.join(', '); }).join(' · '), okLabel: L('pl.owner_loses_ok') });
+    return window.GCDeviceOwner.ask(r && r.ok ? r : null, '');
   }
   function pendingHint(r) { if (r && r.vpn_pending) D.alert({ message: L('pl.vpn_pending'), danger: true }); }
   /** „You are connected by this very device“ */
@@ -962,8 +959,9 @@ var DT = function (k, p) { return D.t(k, p); };
           [['', L('pl.owner_none')]].concat(users.map(function (u) { return [String(u.id), u.display_name ? u.display_name + ' (' + u.username + ')' : u.username]; })));
         if (!ow) return;
         var newOwner = ow.value === '' ? null : Number(ow.value);
-        if (!await ownerOk(ids(), newOwner)) return;
-        var r = await api.post('/api/v1/peers/batch-owner', { peer_ids: ids(), user_id: newOwner });
+        var said = await ownerAsk(ids(), newOwner);
+        if (!said) return;
+        var r = await api.post('/api/v1/peers/batch-owner', Object.assign({ peer_ids: ids(), user_id: newOwner }, said));
         webHint(r);
         return bulkDone(r);
       }
@@ -1682,7 +1680,11 @@ var DT = function (k, p) { return D.t(k, p); };
         if (policyNow !== peerPolicyLoaded) payload.client_policy = peerPolicyForm.getValue();
       }
       var was = allPeers.find(function (p) { return String(p.id) === String(id); });
-      if ((!was || (was.user_id == null ? null : Number(was.user_id)) !== payload.user_id) && !await ownerOk([Number(id)], payload.user_id)) return;
+      if (!was || (was.user_id == null ? null : Number(was.user_id)) !== payload.user_id) {
+        var said = await ownerAsk([Number(id)], payload.user_id);
+        if (!said) return;
+        Object.assign(payload, said);
+      }
       var data = await api.put('/api/peers/' + id, payload);
       if (!data.ok) {
         if (data.fields) {

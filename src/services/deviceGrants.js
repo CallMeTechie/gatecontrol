@@ -6,12 +6,15 @@
 // deleted device neither. What only restricts (times, a filter that shuts out) stays.
 //
 //   assign(ids, userId)   every way to give a device to a person or to nobody → what it lost
+//   withToken(token, …)   the access of an app goes to somebody else: the device with it, when nobody else uses it
 //   losing(ids, userId)   the same, only looked up, to ask before
 //   drop(ids)             for good: inside the transaction of whoever deletes devices or their person
 //   grantsOf(id)          → names of web addresses
 //
 // peers.last_user_id is the person it was with last. „Nobody“ and the household account change nothing: with the same person
-// it is as before. A gateway belongs to a place, not to a person: it keeps what it has.
+// it is as before. 0: it was with somebody before that was written down, nobody knows with whom; then what it may reach goes as
+// well, unless the person who decides says that it stays. null: it never was with anybody, its first person gets it as it is.
+// A gateway belongs to a place, not to a person: it keeps what it has.
 // A list that becomes empty that way lets nobody in (groupAccess.aclRanges).
 
 const { getDb } = require('../db/connection');
@@ -25,7 +28,10 @@ const names = (rows) => [...new Set(rows.map((r) => r.domain || r.label || `#${r
 const letsIn = (r) => (r.route_type === 'l4' ? !['blacklist', 'deny'].includes(r.ip_filter_mode) : r.ip_filter_mode === 'whitelist');
 /** Filters that let in exactly these addresses. A wider range was not meant for one device. → rest: what stays; nothing: nobody gets in */
 function filtersFor(...ips) {
-  const mine = (r) => r && ips.some((ip) => ip && ((r.type === 'ip' && r.value === ip) || (r.type === 'cidr' && r.value === `${ip}/32`)));
+  // however it is written there (blanks, /032, ::ffff:)
+  const { toRange } = require('./l4');
+  const own = new Set(ips.filter(Boolean).map(toRange));
+  const mine = (r) => r && ['ip', 'cidr'].includes(r.type) && own.has(toRange(r.value));
   return getDb().prepare("SELECT id, domain, label, route_type, enabled, ip_filter_enabled, ip_filter_mode, ip_filter_rules FROM routes WHERE ip_filter_rules IS NOT NULL AND ip_filter_rules <> ''").all()
     .filter(letsIn).map((r) => ({ ...r, all: parse(r.ip_filter_rules) })).filter((r) => r.all.some(mine)).map((r) => ({ ...r, rest: r.all.filter((x) => !mine(x)) }));
 }
@@ -55,17 +61,33 @@ const former = (p) => (isPerson(p.user_id) ? p.user_id : p.last_user_id);
 const changes = (p, userId) => p.peer_type !== 'gateway' && isPerson(userId) && former(p) != null && former(p) !== userId;
 
 function losing(ids, userId) {
-  return ids.map(peer).filter((p) => p && changes(p, userId)).map((p) => ({ id: p.id, name: p.name, addresses: grantsOf(p.id) })).filter((x) => x.addresses.length);
+  return ids.map(peer).filter((p) => p && changes(p, userId)).map((p) => ({ id: p.id, name: p.name, addresses: grantsOf(p.id), ...(former(p) === 0 ? { unknown: true } : {}) })).filter((x) => x.addresses.length);
 }
 
-function assign(ids, userId) {
+/** keepUnknown: what a device may reach whose last person nobody knows stays, as somebody decided. */
+function assign(ids, userId, { keepUnknown = false } = {}) {
   const set = getDb().prepare("UPDATE peers SET user_id = ?, last_user_id = ?, updated_at = datetime('now') WHERE id = ?");
   return getDb().transaction(() => {
     const rows = ids.map(peer).filter(Boolean);
-    const lost = drop(rows.filter((p) => changes(p, userId)).map((p) => p.id));
+    const lost = drop(rows.filter((p) => changes(p, userId) && !(keepUnknown && former(p) === 0)).map((p) => p.id));
     for (const p of rows) set.run(userId, isPerson(userId) ? userId : former(p), p.id);
     return lost;
   })();
+}
+
+/** The device of an access that goes to userId → null (none, or it is theirs) | { id, name, shared }: somebody else uses it as well */
+function deviceOf(token, userId) {
+  const p = token && token.peer_id != null && !token.installation_id && isPerson(userId) ? peer(token.peer_id) : null;
+  if (!p || p.peer_type === 'gateway' || p.user_id === userId) return null;
+  const others = getDb().prepare('SELECT 1 FROM api_tokens WHERE peer_id = ? AND id <> ? AND installation_id IS NULL AND (user_id IS NULL OR user_id <> ?)').get(p.id, token.id, userId);
+  return { id: p.id, name: p.name, shared: !!others || (isPerson(p.user_id) && p.user_id !== token.user_id) };
+}
+/** Inside the transaction that gives the access to userId. device: does it go along? Has to be said when it is shared. → what it lost */
+function withToken(token, userId, { device, keepUnknown = false } = {}) {
+  const d = deviceOf(token, userId);
+  if (!d || device === false) return [];
+  if (d.shared && device !== true) throw Object.assign(new Error('the device is used by somebody else as well'), { code: 'DEVICE_SHARED' });
+  return assign([d.id], userId, { keepUnknown });
 }
 
 /** After it: the web server takes it over, and the log says it. → does it hold already? */
@@ -77,4 +99,4 @@ async function settle(lost, { by = null } = {}) {
   return require('./caddySync').syncUntilDone('device_grants');
 }
 
-module.exports = { assign, losing, drop, grantsOf, shutBy, settle };
+module.exports = { assign, deviceOf, withToken, losing, drop, grantsOf, shutBy, settle };

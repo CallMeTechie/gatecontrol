@@ -502,7 +502,10 @@
         if (!sel.value) { sel.focus(); return; }
         window.btnLoading(assign);
         try {
-          const res = await call('PATCH', '/api/v1/tokens/' + t.id, { user_id: Number(sel.value) });
+          const said = await deviceToo(t, Number(sel.value));
+          if (!said) { window.btnReset(assign); return; }
+          const res = await call('PATCH', '/api/v1/tokens/' + t.id, { user_id: Number(sel.value), ...said });
+          webHint(res);
           toast(res.dropped && res.dropped.length ? T('us.assign.done_capped', { rights: res.dropped.map(rightLabel).join(', ') }) : T('us.assign.done'));
           await Promise.all([loadOrphans(), loadUsers()]);
         } catch (err) { window.btnReset(assign); D.alert({ message: errMsg(err), danger: true }); }
@@ -1288,6 +1291,14 @@
   }
 
   /** The running VPN did not take it over yet: said, not hidden behind „done“ */
+  function webHint(r) { if (r && r.web_pending) D.alert({ message: T('us.confirm.web_pending'), danger: true }); }
+  // the access goes to another person, and its device with it (public/js/device-owner.js) → null: stop
+  async function deviceToo(t, userId) {
+    let look = null;
+    try { look = await call('POST', '/api/v1/tokens/' + t.id + '/owner-impact', { user_id: userId }); } catch (_) { look = null; }
+    const u = state.users.find((x) => x.id === userId);
+    return window.GCDeviceOwner.ask(look, u ? u.display_name || u.username : '');
+  }
   function pendingHint(r) { if (r && r.vpn_pending) D.alert({ message: T('us.confirm.vpn_pending'), danger: true }); }
   async function revokeToken(t, after) {
     const ok = await D.confirm({
@@ -2157,7 +2168,13 @@
     if (!Object.keys(body).length) { closeDlg('us-dlg-edit'); return; }
     window.btnLoading(btn);
     try {
+      if (body.user_id) {
+        const said = await deviceToo(t, body.user_id);
+        if (!said) { window.btnReset(btn); return; }
+        Object.assign(body, said);
+      }
       const res = await call('PATCH', '/api/v1/tokens/' + t.id, body);
+      webHint(res);
       window.btnReset(btn);
       closeDlg('us-dlg-edit');
       toast(res.dropped && res.dropped.length ? T('us.ed.saved_capped', { rights: res.dropped.map(rightLabel).join(', ') }) : T('us.ed.saved'));

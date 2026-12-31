@@ -88,20 +88,44 @@ router.post('/', requireFeature('api_tokens'), async (req, res) => {
   }
 });
 
+// An access goes to another person: its device with it (services/deviceGrants.js), in one go. Used by somebody else as well:
+// `device` says whether it goes along, else 409 DEVICE_SHARED. `keep_unknown`: what it may reach stays when nobody knows whose it was.
+async function giveTo(req, id, userId, change) {
+  const grants = require('../../services/deviceGrants');
+  const { device, keep_unknown: keep } = req.body || {};
+  const { lost, result } = require('../../db/connection').getDb().transaction(() => ({
+    lost: userId == null ? [] : grants.withToken(tokens.getById(id), userId, { device: typeof device === 'boolean' ? device : undefined, keepUnknown: keep === true }), result: change(),
+  }))();
+  return { lost, result, settled: await grants.settle(lost, { by: (req.session && req.session.userId) || null }) };
+}
+const shared = (req, res) => res.status(409).json({ ok: false, code: 'DEVICE_SHARED', error: req.t('error.tokens.device_shared') });
+
+/** POST /api/v1/tokens/:id/owner-impact { user_id } — only looked up: → { device: { id, name, shared } | null, losing } */
+router.post('/:id/owner-impact', (req, res) => {
+  if (isToken(req)) return res.status(403).json({ ok: false, error: req.t('error.tokens.no_escalation') });
+  const token = tokens.getById(Number.parseInt(req.params.id, 10));
+  if (!token) return res.status(404).json({ ok: false, error: req.t('error.tokens.not_found') });
+  const grants = require('../../services/deviceGrants');
+  const user = Number(req.body && req.body.user_id);
+  const device = grants.deviceOf(token, user);
+  return res.json({ ok: true, device, losing: device ? grants.losing([device.id], user) : [] });
+});
+
 /**
  * PUT /api/v1/tokens/:id/assign — Assign token to a user
  */
-router.put('/:id/assign', (req, res) => {
+router.put('/:id/assign', async (req, res) => {
   if (isToken(req)) {
     return res.status(403).json({ ok: false, error: req.t('error.tokens.no_escalation') });
   }
   try {
     const { userId } = req.body;
     if (!userId) return res.status(400).json({ ok: false, error: 'userId is required' });
-    const token = tokens.assignToUser(parseInt(req.params.id, 10), parseInt(userId, 10));
-    res.json({ ok: true, token: tokens.toAdminView(token) });
+    const { result: token, lost, settled } = await giveTo(req, parseInt(req.params.id, 10), parseInt(userId, 10), () => tokens.assignToUser(parseInt(req.params.id, 10), parseInt(userId, 10)));
+    res.json({ ok: true, token: tokens.toAdminView(token), grants_removed: lost, web_pending: !settled });
   } catch (err) {
     logger.error({ error: err.message }, 'Failed to assign token');
+    if (err.code === 'DEVICE_SHARED') return shared(req, res);
     if (err.message === 'Token not found') {
       return res.status(404).json({ ok: false, error: req.t('error.tokens.not_found') });
     }
@@ -170,7 +194,7 @@ router.patch('/:id', async (req, res) => {
     const ends = (v) => (v ? new Date(v).getTime() : Infinity);
     if (was && ((!had && tokens.isFullAccess(data.scopes)) || (had && data.expiresAt !== undefined && ends(data.expiresAt) > ends(was.expires_at)))
       && !(await confirmIdentity(req, res, { level: 'admin' }))) return undefined;
-    const result = tokens.update(id, data, { ip: req.ip, actorId: req.session && req.session.userId });
+    const { result, lost, settled } = await giveTo(req, id, data.userId, () => tokens.update(id, data, { ip: req.ip, actorId: req.session && req.session.userId }));
     if (usageChange) {
       try {
         require('../../services/portalDevices').setUsage(id, { usage: body.device_usage, userIds: body.device_users },
@@ -181,12 +205,13 @@ router.patch('/:id', async (req, res) => {
         throw err;
       }
     }
-    res.json({ ok: true, token: tokens.toAdminView(tokens.getById(id) || result.token), dropped: result.dropped });
+    res.json({ ok: true, token: tokens.toAdminView(tokens.getById(id) || result.token), dropped: result.dropped, grants_removed: lost, web_pending: !settled });
   } catch (err) {
     if (err.message === 'Token not found') {
       return res.status(404).json({ ok: false, error: req.t('error.tokens.not_found') });
     }
     if (err.code === 'USER_NOT_FOUND') return res.status(404).json({ ok: false, error: req.t('error.users.not_found') });
+    if (err.code === 'DEVICE_SHARED') return shared(req, res);
     if (err.code === 'OWNER_DISABLED') return res.status(400).json({ ok: false, error: req.t('error.users.disabled') });
     if (err.code === 'NO_VALID_SCOPES') return res.status(400).json({ ok: false, error: req.t('error.users.no_valid_scopes') });
     if (err.message.includes('required')) return res.status(400).json({ ok: false, error: req.t('error.tokens.name_required') });
