@@ -15,6 +15,7 @@ const {
   completeTwoFactor,
   deleteSession,
   verifyPassword,
+  stillHolds,
   sendOtpInBackground,
   verifyOtp,
   verifyTotp,
@@ -382,6 +383,10 @@ router.post('/login', routeAuthLoginLimiter, (req, res) => {
 
     // Verify password
     const valid = await verifyPassword(authConfig, email, password);
+    // Changed or removed while the password was checked: nobody gets in by the old one. From here to the session nothing waits.
+    if (!stillHolds(authConfig)) {
+      return res.status(401).json({ ok: false, error: req.t('route_auth.changed_meanwhile') });
+    }
     if (!valid) {
       // A route has one account: an e-mail address other than its own
       // matches no account and counts with the weight of "Unbekannte

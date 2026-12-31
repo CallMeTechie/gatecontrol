@@ -146,6 +146,17 @@ function endedBy(was, data) {
   if (data.totp_secret) { let same = false; try { same = decrypt(was.totp_secret_encrypted) === data.totp_secret; } catch { same = false; } if (!same) return 'all'; }
   return has('app_login') && was.app_login === 1 && !toFlag(data.app_login) ? 'apps' : null;
 }
+/**
+ * Does the sign-in read before still hold? Asked after every wait and right before a session is made: a session made after
+ * endSessions() would otherwise stay. A longer stay changes nothing for who signs in now.
+ */
+function stillHolds(read) {
+  const now = getAuthForRoute(read.route_id);
+  const same = ['id', 'auth_type', 'email', 'password_hash', 'totp_secret_encrypted', 'two_factor_enabled', 'two_factor_method'];
+  return !!now && same.every((k) => now[k] === read[k]) && (now.session_max_age || SESSION_MS) >= (read.session_max_age || SESSION_MS);
+}
+/** Sessions of the apps are named like this (routes/routeAuth.js), so no person can have such an address. */
+const isAppName = (email) => /^\s*app:/i.test(String(email == null ? '' : email));
 /** Guests stay: they came in with a link of their own, which ends by itself or with shareLinks.js. */
 function endSessions(routeId, who) {
   const db = getDb();
@@ -172,6 +183,8 @@ async function createOrUpdateAuth(routeId, data, ipAddress) {
     session_max_age,
     app_login,
   } = data;
+
+  if (isAppName(email)) throw Object.assign(new Error('This is no e-mail address'), { code: 'EMAIL_INVALID' });
 
   // Hash password if provided
   let passwordHash = undefined;
@@ -640,6 +653,8 @@ module.exports = {
   getAuthByDomain,
   createOrUpdateAuth,
   deleteAuth,
+  stillHolds,
+  isAppName,
   // Sessions
   createSession,
   verifySession,

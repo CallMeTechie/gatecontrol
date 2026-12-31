@@ -86,3 +86,77 @@ describe('who has to sign in again', () => {
     assert.equal(await inside('a.example.com', sid.mail), false);
   });
 });
+
+// The order is fixed here: the change comes in exactly between two steps of a sign-in.
+describe('changed while somebody signs in', () => {
+  const PW = 'Erstes-Passwort-1!';
+  const HOST = { 'X-Forwarded-Host': 'a.example.com', 'X-Forwarded-For': '203.0.113.7' };
+  const cookie = (r) => ((r.headers['set-cookie'] || []).join(';').match(/gc\.route\.sid=([^;]+)/) || [])[1];
+  const signed = async () => { const r = await supertest(app).get('/route-auth/login?route=a.example.com').set(HOST); return (/name="_csrf"[^>]*value="([^"]+)"/.exec(r.text) || /csrf[^"']{0,30}["']([0-9a-z.:]{30,})["']/i.exec(r.text))[1]; };
+  // these are not about how often somebody may try
+  const { routeAuthLoginLimiter } = require('../src/middleware/rateLimit');
+  const post = async (path, body, sid_) => { for (const k of ['203.0.113.7', '127.0.0.1', '::ffff:127.0.0.1']) await routeAuthLoginLimiter.resetKey(k); return supertest(app).post(`/route-auth/${path}`).set({ ...HOST, ...(sid_ ? { Cookie: `gc.route.sid=${sid_}` } : {}) }).send({ domain: 'a.example.com', _csrf: await signed(), ...body }); };
+  const sessions = () => db.prepare('SELECT COUNT(*) AS n FROM route_auth_sessions WHERE route_id = ? AND share_link_id IS NULL').get(id).n;
+  /** The password is right, and before the answer the sign-in is changed. */
+  const between = async (t, change, first = {}) => {
+    const argon2 = require('argon2');
+    await auth.createOrUpdateAuth(id, { ...BASE, auth_type: 'email_password', password: PW, ...first });
+    const body = { email: 'kim@example.com', password: PW, _csrf: await signed() };
+    const real = argon2.verify;
+    const m = t.mock.method(argon2, 'verify', async (...a) => { const ok = await real(...a); await change(); return ok; });
+    const r = await post('login', body);
+    assert.equal(m.mock.callCount(), 1);
+    m.mock.restore();
+    return r;
+  };
+
+  it('nobody gets in by the old password, address, second factor or longer stay', async (t) => {
+    const set = (x) => () => auth.createOrUpdateAuth(id, x);
+    const changes = { password: set({ password: 'Zweites-Passwort-1!' }), email: set({ email: 'gast@example.com' }), second: set({ two_factor_enabled: true, two_factor_method: 'email_code' }), kind: set({ auth_type: 'email_code' }), shorter: set({ session_max_age: HOUR }), gone: () => auth.deleteAuth(id) };
+    for (const [name, change] of Object.entries(changes)) {
+      const r = await between(t, change);
+      assert.deepEqual([r.status, cookie(r), sessions()], [401, undefined, 0], name);
+      // not even the first step of two
+      const two = await between(t, change, { two_factor_enabled: true, two_factor_method: 'totp', totp_secret: 'JBSWY3DPEHPK3PXP' });
+      assert.deepEqual([two.status, cookie(two), sessions()], [401, undefined, 0], `${name}, first of two`);
+    }
+  });
+
+  it('a longer stay, the apps or another web address keep nobody out', async (t) => {
+    for (const x of [{ session_max_age: 48 * HOUR }, { app_login: false }, { app_login: true }]) {
+      const r = await between(t, () => auth.createOrUpdateAuth(id, x));
+      assert.equal(r.status, 200);
+      assert.equal(await inside('a.example.com', cookie(r)), true);
+    }
+  });
+
+  it('between two steps: the second does not finish what the change ended', async () => {
+    await auth.createOrUpdateAuth(id, { ...BASE, auth_type: 'email_password', password: PW, two_factor_enabled: true, two_factor_method: 'email_code' });
+    const first = await post('login', { email: 'kim@example.com', password: PW });
+    assert.equal(first.body.twoFactorRequired, true);
+    const { code } = auth.issueOtp(id, 'kim@example.com');
+    await auth.createOrUpdateAuth(id, { password: 'Zweites-Passwort-1!' });
+    const second = await post('verify-code', { code }, cookie(first));
+    assert.deepEqual([second.status, sessions()], [403, 0]);
+    // one code alone, sent before the change
+    await auth.createOrUpdateAuth(id, BASE);
+    const old = auth.issueOtp(id, 'kim@example.com').code;
+    await auth.createOrUpdateAuth(id, { session_max_age: HOUR });
+    assert.deepEqual([(await post('verify-code', { code: old })).status, sessions()], [401, 0]);
+  });
+
+  it('a ticket of the app counts only while the apps may sign in', async () => {
+    const { ticket } = require('../src/services/routeAppTickets').create({ routeId: id, tokenId: null, userId: null });
+    await auth.createOrUpdateAuth(id, { app_login: false });
+    const r = await supertest(app).get(`/route-auth/app/${ticket}`).set(HOST);
+    assert.equal(cookie(r), undefined);
+  });
+});
+
+it('an address like the name of an app session is none', async () => {
+  for (const email of ['app:user:1', ' APP:x@example.com']) {
+    await agent.post(`/api/v1/routes/${id}/auth`).set('X-CSRF-Token', getCsrf()).send({ ...BASE, email }).expect(400);
+    await assert.rejects(auth.createOrUpdateAuth(id, { email }), { code: 'EMAIL_INVALID' });
+  }
+  assert.equal(auth.getAuthForRoute(id).email, 'kim@example.com');
+});

@@ -7,6 +7,7 @@ const { syncToCaddy } = require('../../services/routes');
 const {
   getAuthForRoute,
   createOrUpdateAuth,
+  isAppName,
   deleteAuth,
   generateTotpSecret,
   verifyTotp,
@@ -78,6 +79,9 @@ router.post('/', requireFeature('route_auth'), (req, res) => {
     // Email required for email-based auth types
     if (['email_password', 'email_code'].includes(auth_type) && !email) {
       return res.status(400).json({ ok: false, error: req.t('route_auth.email_required') });
+    }
+    if (isAppName(email)) {
+      return res.status(400).json({ ok: false, error: req.t('route_auth.email_invalid') });
     }
 
     // Password required for password-based auth
