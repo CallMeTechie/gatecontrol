@@ -297,7 +297,7 @@ module.exports = (ctx) => {
         // ── The home network ──
         await look('home.open_for_alexa', { gateway: ids.gateway }, 'Alexa soll die Lampen schalten.', ['Alexa koppeln', '60 Sekunden lang jede neue App', 'lässt sich nicht zurücknehmen'], '39-alexa');
         await look('home.rename_device', { gateway: ids.gateway, device: ids.inhouse, name: 'Tablet Küche' }, 'So findest du es leichter.', ['Gerät im Heimnetz umbenennen', 'android-7f3a', '02:00:00:00:00:41', 'noch nicht bestätigt'], '40-heimnetz-name');
-        await look('home.switch', { gateway: ids.gateway, feature: 'internet_quality', on: true }, 'Damit wir die Ausfälle sehen.', ['Internetqualität einschalten', 'pi-keller'], '41-heimnetz-schalter');
+        await look('home.switch', { gateway: ids.gateway, feature: 'internet_quality', on: false }, 'Die Messung stört gerade.', ['Internetqualität ausschalten', 'pi-keller', 'nicht mehr aufgezeichnet'], '41-heimnetz-schalter');
         await world({ claude: { more: true } });
         await page.goto(`${B}/peers/${claude.id}/claude`);
         step('claude: something was added, or it was too much: says why it asks again', await has('kann Claude jetzt mehr als vorher') && await has('in kurzer Zeit sehr viel geändert'));
