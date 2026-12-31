@@ -191,7 +191,9 @@ module.exports = (ctx) => {
             await q.fulfill(h.json ? { response: answer, json: h.json } : { response: answer });
           });
           const elsewhere = () => r.evaluate(async (base) => { const { csrf } = JSON.parse(document.getElementById('rf-cfg').textContent); await fetch(base, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf }, body: JSON.stringify({ op: 'root_off' }) }); }, new URL('/x/files/do', app.url()).href);
-          const rise = async () => { await r.getByRole('button', { name: 'Als Administrator öffnen' }).click(); await type(r, PW); await strip(r).waitFor(); await r.locator('.rf-row:not(.is-head)').first().waitFor(); };
+          // no list is on its way any more: its answer after the end of root would close a question under the click
+          const quiet = () => r.locator('.rf:not([aria-busy])').waitFor();
+          const rise = async () => { await r.getByRole('button', { name: 'Als Administrator öffnen' }).click(); await type(r, PW); await strip(r).waitFor(); await r.locator('.rf-row:not(.is-head)').first().waitFor(); await quiet(); };
           const alike = (want) => sent.length > 0 && sent.every((x) => x.join() === want);
           await toDenied(r);
           await r.getByRole('button', { name: 'Als Administrator öffnen' }).click();
@@ -223,6 +225,7 @@ module.exports = (ctx) => {
           sent.length = 0;
           fs.writeFileSync(at('html', 'robots.txt'), 'x');
           await r.locator('.rf-head').getByRole('button', { name: 'Neu laden' }).click();
+          await quiet();
           await row(r, 'robots.txt').getByRole('button', { name: /Mehr/ }).click();
           await r.getByRole('menuitem', { name: 'Löschen' }).click();
           await dlg(r).getByRole('button', { name: 'Löschen' }).waitFor();
