@@ -1,5 +1,5 @@
 /* The file area of an SSH session: beside the terminal (remote-term.njk) and as a page of its own (remote-files.njk).
-   GCFiles.mount(element, { base, csrf, lang, texts, title, page, onClose }) — requests: routes/remoteFiles.js.
+   GCFiles.mount(element, { base, csrf, lang, texts, title, page, onClose, insert(text) → taken?, covers() }) — requests: routes/remoteFiles.js.
    Names come from the device: they are only ever set as text, never as markup. */
 (function () {
   'use strict';
@@ -12,7 +12,7 @@
     trash: 'M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14', edit: 'M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z', more: 'M12 5h.01M12 12h.01M12 19h.01', close: 'M18 6 6 18M6 6l12 12', back: 'M19 12H5M12 19l-7-7 7-7',
     find: 'M18 11a7 7 0 1 1-14 0 7 7 0 0 1 14 0zM21 21l-5-5', home: 'M3 11l9-8 9 8M5 10v10h14V10', refresh: 'M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5', check: 'M20 6 9 17l-5-5', eye: 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12zM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z',
     copy: 'M10 8h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2zM4 16a2 2 0 0 1-1-2V5a2 2 0 0 1 2-2h9a2 2 0 0 1 2 1', move: FOLDER + 'M9 13h6M12.5 10.5 15 13l-2.5 2.5',
-    shield: 'M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6zM9 12l2 2 4-4',
+    term: 'M4 17l6-5-6-5M12 19h8', shield: 'M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6zM9 12l2 2 4-4',
     lock: 'M6 11h12a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2zM8 11V7a4 4 0 0 1 8 0v4',
   };
   var NS = 'http://www.w3.org/2000/svg';
@@ -1092,14 +1092,28 @@
         K.maybeText(e) ? { icon: 'text', text: T(S.write ? 'text_edit' : 'text_view'), run: function () { showText(e); } } : null,
         K.maybePicture(e) ? { icon: 'image', text: T('text_view'), run: function () { showPicture(e); } } : null,
         K.isFile(e) && !(S.picked[e.id] && chosen().length > 1) ? { icon: 'down', text: T('download'), run: function () { download(e); } } : null,
-      ].concat(menuOfMany(S.picked[e.id] ? chosen() : [e]), [
+      ].concat(onDevice(S.picked[e.id] ? chosen() : [e]), [
         S.write ? { icon: 'edit', text: T('rename'), run: function () { rename(e); } } : null,
         e.type === 'file' || e.type === 'dir' ? { icon: 'lock', text: T(S.write ? 'rights' : 'rights_look'), run: function () { showRights(e); } } : null,
+      ], pathInto(S.picked[e.id] ? chosen() : [e]), [
         S.write ? { icon: 'trash', text: T('delete'), danger: true, run: function () { remove(S.picked[e.id] ? chosen() : [e]); } } : null,
       ]).filter(Boolean);
     }
     /** What goes with one entry and with many. */
     function menuOfMany(list) {
+      return onDevice(list).concat(pathInto(list));
+    }
+    function pathInto(list) {
+      return o.insert && list.length <= 100 ? [{ icon: 'term', text: N('path_insert', list.length), run: function () { insertPath(list); } }] : [];
+    }
+    /** The paths as words for the line that is being typed in the terminal. Nothing is run: that is up to the person. */
+    function insertPath(list) {
+      var words = list.map(function (e) { return K.shellPath(e.dir || S.dir, e.id); });
+      if (!o.insert(words.join(' ') + ' ')) { tell(N('path_insert', list.length), T('path_offline')); return; }
+      live.textContent = N('path_done', list.length);
+      if (o.covers && o.covers()) close(); // on a phone the terminal lies below
+    }
+    function onDevice(list) {
       var pack = list.length > 1 || K.isFolder(list[0]) ? [{ icon: 'down', text: T('download_zip'), run: function () { zip(list); } }] : [];
       if (!S.write) return pack;
       return pack.concat([

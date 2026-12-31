@@ -405,6 +405,20 @@ nie, was darin liegt.
 - **Laufwerke ohne Rechte** (FAT, zum Beispiel `/boot/firmware`) heißen `no_rights`. Verglichen wird nach dem Ändern, was wirklich gilt.
 - Protokoll: `chmod` mit `was` und `mode`. „Nur lesen“ zeigt die Rechte, ändert sie aber nicht.
 
+## Pfad ins Terminal einfügen
+
+Neben einem Terminal, in das die Person schreiben darf, bietet das Menü an, den Pfad eines Eintrags in die Zeile zu setzen, die gerade
+getippt wird. Bis zu 100 ausgewählte Einträge gehen zugleich, mit Leerzeichen getrennt.
+
+- **Es wird nichts abgeschickt.** Der Text endet mit einem Leerzeichen, nie mit einem Zeilenumbruch. Abschicken muss die Person selbst.
+- **Immer in einfachen Anführungszeichen** (`shellPath`), ein Name kann also nie als Befehl gelesen werden. Steuerzeichen, Zeilenumbrüche,
+  unsichtbare Zeichen und Bytes, die kein UTF-8 sind, stehen als Zahlen darin (`$'…\012…'`). bash, zsh und ksh lesen sie zurück, andere
+  Shells nicht.
+- **Zweite Sperre im Terminal** (`GCTerm.insert`): Text mit einem Steuerzeichen nimmt es nie an, egal woher er kommt.
+- Eingefügt wird wie aus der Zwischenablage, also als „bracketed paste“, wenn das Programm darum bittet.
+- Ist das Terminal nicht verbunden, sagt es die Seite. Am Handy schließt sich die Dateiliste danach, weil sie das Terminal verdeckt.
+- Dateien auf einer eigenen Seite und reine Ansichts-Sitzungen haben den Menüpunkt nicht.
+
 ## Gateways (`gatewaySsh/access.js`, `hostFiles.js`)
 
 Nur der Weg des Kerns, nie ein Ticket des Plugins. Es gelten dieselben Regeln wie für das Terminal zum Gateway:

@@ -73,6 +73,22 @@
     return '/' + base.slice(1).split('/').map(encodeURIComponent).join('/') + '/download/' + encodeURIComponent(key) + (root ? '?as=root' : '');
   }
 
+  /**
+   * The path of the entry `id` in the folder `dir` as one word for a shell, always quoted. Nothing in it can end the
+   * quotes or break the line: control characters, bytes that are no UTF-8 and what nobody sees (marks of the writing
+   * direction) are written as numbers — $'…', which bash, zsh and ksh read back as the very bytes.
+   */
+  function shellPath(dir, id) {
+    var raw = atob(within(dir, id).replace(/-/g, '+').replace(/_/g, '/'));
+    var bytes = Uint8Array.from(raw, function (c) { return c.charCodeAt(0); });
+    var text = null;
+    try { text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes); } catch (e) { /* no UTF-8 */ }
+    if (text !== null && !/[\p{Cc}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u.test(text)) return "'" + text.replace(/'/g, "'\\''") + "'";
+    return "$'" + Array.prototype.map.call(bytes, function (b) {
+      return b < 32 || b > 126 || b === 39 || b === 92 ? '\\' + ('00' + b.toString(8)).slice(-3) : String.fromCharCode(b);
+    }).join('') + "'";
+  }
+
   /** The id of the entry `id` in the folder `dir`: both as bytes, whatever their encoding is. */
   function within(dir, id) {
     var dec = function (s) { return atob(s.replace(/-/g, '+').replace(/_/g, '/')); };
@@ -218,5 +234,5 @@
     return inTurn(entries, function (e) { return walk(e, []); }).then(function () { return out; });
   }
 
-  return { size: size, when: when, sort: sort, kind: kind, isFolder: isFolder, isFile: isFile, nameFault: nameFault, errorKey: errorKey, again: again, backoff: backoff, fromInput: fromInput, fromDrop: fromDrop, downloadUrl: downloadUrl, within: within, textIn: textIn, textBack: textBack, textOf: textOf, changed: changed, maybeText: maybeText, maybePicture: maybePicture, pictureType: pictureType, pieces: pieces, nextPart: nextPart, KNOWN: KNOWN };
+  return { size: size, when: when, sort: sort, kind: kind, isFolder: isFolder, isFile: isFile, nameFault: nameFault, errorKey: errorKey, again: again, backoff: backoff, fromInput: fromInput, fromDrop: fromDrop, downloadUrl: downloadUrl, within: within, shellPath: shellPath, textIn: textIn, textBack: textBack, textOf: textOf, changed: changed, maybeText: maybeText, maybePicture: maybePicture, pictureType: pictureType, pieces: pieces, nextPart: nextPart, KNOWN: KNOWN };
 }));

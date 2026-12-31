@@ -67,22 +67,26 @@ async function start({ admin = null } = {}) {
     const files = { base: '/x/files', target: 'Debian-Server' };
     res.type('html').send(env.render(`aurora/pages/remote-${req.path === '/term' ? 'term' : 'files'}.njk`, {
       t: (k) => (texts[k] != null ? texts[k] : k), language: lang, appName: 'GateControl', appVersion: 'e2e', cspNonce: NONCE, csrfToken: CSRF,
-      remoteRef: 'A'.repeat(43), files, term: { mode: 'control', record: false, tmux: 'work', target: files.target, gateway: null, files },
+      remoteRef: 'A'.repeat(43), files, term: { mode: req.query.mode === 'view' ? 'view' : 'control', record: false, tmux: 'work', target: files.target, gateway: null, files },
     }));
   });
   app.use(express.static(path.join(ROOT, 'public')));
   const server = await new Promise((r) => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
   const wss = new WebSocketServer({ server, path: '/ws', handleProtocols: () => 'gc-term.v1' });
   const sizes = [];
+  const typed = []; // what the terminal sent to the shell
   wss.on('connection', (s) => s.on('message', (d, bin) => {
-    if (bin) return;
+    if (bin) { typed.push(String(d)); return; }
     const m = JSON.parse(String(d));
     if (m.cols) sizes.push(m.cols);
     if (m.t === 'hello') { s.send(JSON.stringify({ t: 'ready', tmux: { available: true, session: 'work' }, mode: 'control' })); s.send(Buffer.from('demo@debian:~/webseite$ claude\r\n')); }
   }));
   return {
     url: (page = 'files', lang = 'de') => `http://127.0.0.1:${server.address().port}/${page}?lang=${lang}`,
-    home, log, sizes, renew,
+    home, log, sizes, typed, renew,
+    /** What the shell writes, and its end. */
+    shell: (text) => { for (const c of wss.clients) c.send(Buffer.from(text)); },
+    hangUp: () => { for (const c of wss.clients) { c.send(JSON.stringify({ t: 'exit', code: 0 })); c.close(1000); } },
     /** Every file made inside a copy takes `ms` longer (0: as it is). */
     slow: (ms) => { late = ms; const f = area.sftp; if (f && !f.late) { f.late = true; const { openFile } = f; f.openFile = async (q, how, mode) => { if (late && how === 'create' && String(q).includes('.part/')) await new Promise((r) => { setTimeout(r, late); }); return openFile.call(f, q, how, mode); }; } },
     drop: () => { if (area.client) area.client.end(); },
