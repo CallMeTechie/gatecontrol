@@ -260,6 +260,7 @@ describe('copying and moving', { skip: real.skip }, () => {
     let go;
     let began;
     const at = new Promise((r) => { began = r; });
+    s.extensions.delete('hardlink@openssh.com'); // a device without it: there is a gap
     s.rename = async (x, y) => { if (String(x).endsWith('.part')) { began(); await new Promise((r) => { go = r; }); } return rename.call(s, x, y); };
     const { job } = await act({ op: 'paste', dir: id(home), ids: [id('a')], to: id(p('nach')), taken: 'replace' });
     w.jobs.get(job).go();

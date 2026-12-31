@@ -80,6 +80,62 @@
     return btoa((d === '/' ? d : d + '/') + dec(id)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   }
 
+  /**
+   * A text for the editor, which knows only \n → { text, … }: endings and the mark at the start are kept for textBack().
+   * latin1: no UTF-8, each character is one byte.
+   */
+  function textIn(raw, latin1) {
+    var bom = !latin1 && raw.charAt(0) === '\ufeff';
+    if (bom) raw = raw.slice(1);
+    var ends = raw.match(/\r\n|\r|\n/g) || [];
+    var n = {};
+    ends.forEach(function (e) { n[e] = (n[e] || 0) + 1; });
+    var most = Object.keys(n).sort(function (a, b) { return n[b] - n[a]; })[0] || '\n';
+    return { text: raw.replace(/\r\n?/g, '\n'), ends: ends, most: most, bom: bom, latin1: !!latin1 };
+  }
+
+  /** Bytes that were saved, as textIn() takes them. */
+  function textOf(bytes, latin1) {
+    if (!latin1) return textIn(new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes), false);
+    var s = '';
+    for (var i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+    return textIn(s, true);
+  }
+
+  /** Which lines differ → { from, before, now }: as many lines from line `from` on in the old text and in the new one. */
+  function changed(old, text) {
+    var a = old.split('\n');
+    var b = text.split('\n');
+    var i = 0;
+    while (i < a.length && i < b.length && a[i] === b[i]) i++;
+    var j = 0;
+    while (j < a.length - i && j < b.length - i && a[a.length - 1 - j] === b[b.length - 1 - j]) j++;
+    return { from: i, before: a.length - i - j, now: b.length - i - j };
+  }
+
+  /**
+   * What the editor holds as the bytes to save. A line that was not touched keeps its ending, a new one gets the most
+   * common. null: a character that one byte cannot hold (only latin1; utf8 true: as UTF-8 then).
+   */
+  function textBack(t, text, utf8) {
+    var c = changed(t.text, text);
+    var lines = text.split('\n');
+    var shift = c.now - c.before;
+    var out = t.bom ? ['\ufeff'] : [];
+    lines.forEach(function (l, i) {
+      out.push(l);
+      if (i < lines.length - 1) out.push((i < c.from ? t.ends[i] : i >= c.from + c.now ? t.ends[i - shift] : null) || t.most);
+    });
+    var s = out.join('');
+    if (!t.latin1 || utf8) return new TextEncoder().encode(s);
+    var b = new Uint8Array(s.length);
+    for (var i = 0; i < s.length; i++) { if (s.charCodeAt(i) > 255) return null; b[i] = s.charCodeAt(i); }
+    return b;
+  }
+
+  /** Is it worth trying to show this as text? (Its size may be unknown: a link.) */
+  function maybeText(e) { return isFile(e) && ['image', 'archive'].indexOf(kind(e)) < 0; }
+
   /** Ids in pieces one request can carry: the server takes 1000 entries, a proxy maybe no more than 100 KB. */
   function pieces(ids) {
     var out = [[]];
@@ -102,8 +158,33 @@
     return ms > 20000 ? Math.max(Math.min(max, 128 * 1024), Math.floor(last / 2)) : last;
   }
 
+  /**
+   * What a text holds that nobody sees → { count, line (of the first), turns (it changes the writing direction) } | null.
+   * Not meant: line ends, tabs and what holds an emoji together. bytes: each character is one byte of an unknown encoding.
+   */
+  function unseen(text, bytes) {
+    var re = /[\p{Cc}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\ufff9-\ufffb]/gu;
+    var out = { count: 0, line: 0, turns: false };
+    var first = -1;
+    for (var m = re.exec(text); m; m = re.exec(text)) {
+      var c = m[0];
+      if (c === '\n' || c === '\r' || c === '\t' || (bytes && c >= '\x80')) continue;
+      var before = text.slice(Math.max(0, m.index - 2), m.index);
+      if (c === '\u200d' && /[\p{Extended_Pictographic}\p{Emoji_Modifier}\u20e3\ufe0f]$/u.test(before) && /^\p{Extended_Pictographic}/u.test(text.slice(m.index + 1, m.index + 3))) continue;
+      if (c === '\ufe0f' && (/\p{Extended_Pictographic}$/u.test(before) || (/[0-9#*]$/.test(before) && text[m.index + 1] === '\u20e3'))) continue;
+      out.count++;
+      var turns = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/.test(c);
+      // the line of the first one that turns the direction says more than any other
+      if (first < 0 || (turns && !out.turns)) first = m.index;
+      out.turns = out.turns || turns;
+    }
+    if (!out.count) return null;
+    out.line = text.slice(0, first).split('\n').length;
+    return out;
+  }
+
   // the codes the page has a sentence for (texts err_<code>)
-  var KNOWN = ['exists', 'too_large', 'payload_too_large', 'not_found', 'not_file', 'no_place', 'into_itself', 'same_place', 'too_many', 'changed', 'denied', 'read_only', 'system', 'in_trash', 'mounted', 'moved', 'idle', 'no_trash', 'no_space', 'busy', 'no_sftp', 'ended', 'timeout', 'closed', 'auth_failed', 'unreachable',
+  var KNOWN = ['exists', 'too_large', 'payload_too_large', 'not_found', 'not_file', 'no_place', 'no_text', 'keeps_owner', 'stale', 'into_itself', 'same_place', 'too_many', 'changed', 'denied', 'read_only', 'system', 'in_trash', 'mounted', 'moved', 'idle', 'no_trash', 'no_space', 'busy', 'no_sftp', 'ended', 'timeout', 'closed', 'auth_failed', 'unreachable',
     'host_key_mismatch', 'host_key_unpinned', 'invalid', 'offline', 'areas', 'sudo_off', 'sudo_wait', 'second_factor', 'account_locked', 'no_sudo', 'sudo_limited', 'sudo_tty', 'sudo_missing', 'root_over'];
   var SAME = { protocol: 'closed', short: 'closed', key_unreadable: 'auth_failed', credential_unreadable: 'auth_failed', credential_not_found: 'auth_failed', credential_required: 'auth_failed', is_folder: 'exists' };
   function errorKey(code) {
@@ -149,5 +230,5 @@
     return inTurn(entries, function (e) { return walk(e, []); }).then(function () { return out; });
   }
 
-  return { size: size, when: when, sort: sort, kind: kind, isFolder: isFolder, isFile: isFile, nameFault: nameFault, errorKey: errorKey, again: again, backoff: backoff, fromInput: fromInput, fromDrop: fromDrop, downloadUrl: downloadUrl, within: within, pieces: pieces, nextPart: nextPart, KNOWN: KNOWN };
+  return { size: size, when: when, sort: sort, kind: kind, isFolder: isFolder, isFile: isFile, nameFault: nameFault, errorKey: errorKey, again: again, backoff: backoff, fromInput: fromInput, fromDrop: fromDrop, downloadUrl: downloadUrl, within: within, unseen: unseen, textIn: textIn, textBack: textBack, textOf: textOf, changed: changed, maybeText: maybeText, pieces: pieces, nextPart: nextPart, KNOWN: KNOWN };
 }));

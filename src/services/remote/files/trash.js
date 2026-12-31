@@ -23,6 +23,7 @@
 const crypto = require('node:crypto');
 const paths = require('./paths');
 const mounts = require('./mounts');
+const { alone } = require('./owners');
 const { move, free, here, watched } = require('./move');
 const { sweepParts } = require('./parts');
 const { removeTree } = require('./tree');
@@ -94,11 +95,12 @@ class Trash {
   }
 
   async _ours(bin) {
-    await this._way(bin);
-    for (const p of [bin, paths.join(bin, 'files'), paths.join(bin, 'info')]) {
+    const me = await this._uid();
+    // all at once: over a slow line each answer that is waited for counts
+    await Promise.all([this._way(bin), ...[bin, paths.join(bin, 'files'), paths.join(bin, 'info')].map(async (p) => {
       const a = await this.sftp.lstat(p);
-      if (a.type !== 'dir' || a.uid !== await this._uid() || (a.mode & 0o077)) throw new SftpError('no_trash');
-    }
+      if (a.type !== 'dir' || a.uid !== me || (a.mode & 0o077)) throw new SftpError('no_trash');
+    })]);
   }
 
   /** The top folder of the file system that holds `dir`. */
@@ -115,8 +117,7 @@ class Trash {
 
   /** The bin for entries of the real folder `dir` → its path. `make`: it is there and ours afterwards, or "no_trash". */
   async binOf(dir, { make = false } = {}) {
-    const here = await this.sftp.space(dir);
-    const there = await this.sftp.space(this.home);
+    const [here, there] = await Promise.all([this.sftp.space(dir), this.sftp.space(this.home)]);
     const other = here && there && here.id !== there.id;
     const bin = other ? paths.join(await this._top(paths.absolute(dir), here.id), `.Trash-${await this._uid()}`) : this.homeBin;
     if (!make) return bin;
@@ -135,10 +136,11 @@ class Trash {
   /**
    * Move an entry (a link: the link itself) into the bin → { bin, id, sure } (move()). "system": the person has to agree first
    * (`system: true`, paths.danger); "mounted": a drive is mounted there or below. onPlace: told where it will lie,
-   * just before it moves. "moved": its folder is another one than the person saw, or was exchanged. Could it not be taken
+   * just before it moves. link: it stays where it is and has a second name in the bin (Staged._atOnce).
+   * "moved": its folder is another one than the person saw, or was exchanged. Could it not be taken
    * back, err.place says where it lies in the bin.
    */
-  async put(path, { now = new Date(), system = false, onPlace = () => {} } = {}) {
+  async put(path, { now = new Date(), system = false, link = false, onPlace = () => {} } = {}) {
     const p = await this._may(path, system);
     const { dir, name } = paths.split(p);
     const bin = await this.binOf(dir, { make: true });
@@ -157,7 +159,8 @@ class Trash {
       h = null; // closed once, also when that goes wrong: the device gives the number to the next file
       await this.sftp.closeHandle(written);
       onPlace(place);
-      place.sure = await this._move(p, paths.join(paths.join(bin, 'files'), nm));
+      const file = paths.join(paths.join(bin, 'files'), nm);
+      if (link) await this.sftp.hardlink(p, file); else place.sure = await this._move(p, file);
     } catch (e) {
       if (this.sftp.closed) throw e;
       if (e.stays) throw Object.assign(new SftpError('moved'), { stays: true, place }); // it keeps its line in the list
@@ -170,7 +173,21 @@ class Trash {
   }
 
   /** Rename; what went astray comes back where nobody but us can change anything. */
-  _move(from, to) { return move(this.sftp, from, to, this.guard()); }
+  _move(from, to, give = null) { return move(this.sftp, from, to, { ...this.guard(), give }); }
+
+  /**
+   * As root, before something for somebody else that lies at `at`, in a closed folder, goes to `to`, where others may change
+   * things: it belongs to root until it lies there for certain → what move() gives it then | null: nothing to do. Gone astray,
+   * a stranger would own something there. A folder with something in it (`full`) is closed until then.
+   */
+  async keep(at, to, { full = false } = {}) {
+    if (!this.root || await this.isPrivate(paths.split(to).dir)) return null;
+    const { type, uid, gid, mode } = await this.sftp.lstat(at);
+    if (type === 'link' || (uid === 0 && gid === 0)) return null;
+    await this.sftp.setstat(at, { uid: 0, gid: 0 });
+    if (full && type === 'dir') await this.sftp.setstat(at, { mode: 0o700 });
+    return { uid, gid, mode };
+  }
 
   /** What move() and make() have to know of the account. */
   guard() { return { closed: (dir) => this.isPrivate(dir), mine: async (a) => a.uid === await this._uid() }; }
@@ -179,9 +196,8 @@ class Trash {
   async _may(path, system) {
     const p = await paths.real(this.sftp, path);
     if (!p.equals(paths.absolute(path))) throw new SftpError('moved');
-    const list = await mounts.read(this.sftp);
     if (paths.danger(p) === 'root') throw new SftpError('invalid');
-    await this.sftp.lstat(p); // not_found before anything is made
+    const [list] = await Promise.all([mounts.read(this.sftp), this.sftp.lstat(p)]); // not_found before anything is made
     // before "system": there is nothing to agree to
     if (list && mounts.below(list, p)) throw new SftpError('mounted');
     const danger = mounts.danger(list, p, this.system);
@@ -205,6 +221,16 @@ class Trash {
     const i = await this._info(bin, nm).catch((e) => { if (e.code === 'not_found') return { stamp: NO_INFO }; throw e; });
     if (i.stamp !== stamp) throw new SftpError('not_found');
     return { nm, ...i };
+  }
+
+  /** Where the entry `id` lies. */
+  fileOf(bin, id) { return paths.join(paths.join(bin, 'files'), paths.nameOfId(String(id).split('.')[0])); }
+
+  /** The second name goes again: the file still has its own (put with `link`). */
+  async unlink(bin, id) {
+    const { nm } = await this._entry(bin, id);
+    await this.sftp.unlink(this.fileOf(bin, id));
+    await this.sftp.unlink(this._infoPath(bin, nm)).catch(() => {});
   }
 
   /** Does this entry still lie there, whole? */
@@ -340,9 +366,8 @@ class Trash {
 
   /** The bin for `dir` when entries can be moved from there to it and back, made when there is none; null: none. */
   async workplace(dir) {
-    let bin;
-    try { bin = await this.binOf(dir, { make: true }); } catch (e) { if (e.code !== 'no_trash') throw e; return null; }
-    return mounts.same(await mounts.read(this.sftp), bin, dir) === false ? null : bin;
+    const [bin, list] = await Promise.all([this.binOf(dir, { make: true }).catch((e) => { if (e.code !== 'no_trash') throw e; return null; }), mounts.read(this.sftp)]);
+    return !bin || mounts.same(list, bin, dir) === false ? null : bin;
   }
 
   /** Can nobody else change what lies in the real folder `dir`, nor put another folder in its place? */
@@ -354,13 +379,27 @@ class Trash {
 
   /**
    * Can somebody else exchange what lies in `dir`? There nothing is deleted for good at once (workspace.js remove): a folder
-   * that is exchanged and put back in one moment cannot be told. For an account a group may write (umask 002 is usual).
+   * that is exchanged and put back in one moment cannot be told. An account has folders its group may write in (umask 002 is
+   * usual): that counts when somebody else is in the group and may exchange `dir`, so in a folder above it.
    */
   async shared(dir) {
     if (this.root) return !(await this.isPrivate(dir));
+    const me = await this._uid();
     const a = await this.sftp.lstat(dir);
-    if (a.uid !== await this._uid() || (a.mode & 0o002)) return true;
-    try { if (paths.split(dir)) await this._way(dir, { own: true }); return false; } catch (e) { if (e.code !== 'no_trash') throw e; return true; }
+    if (a.uid !== me || (a.mode & 0o002)) return true;
+    for (let at = paths.split(dir); at; at = paths.split(at.dir)) {
+      const x = await this.sftp.lstat(at.dir);
+      if (x.type !== 'dir' || (x.uid !== 0 && x.uid !== me)) return true;
+      if (!(x.mode & 0o022) || (x.mode & 0o1000)) continue; // sticky: only its owner may exchange an entry
+      if ((x.mode & 0o002) || !(await this._alone(x.gid))) return true;
+    }
+    return false;
+  }
+
+  _alone(gid) {
+    if (!this.groups) this.groups = new Map();
+    if (!this.groups.has(gid)) this.groups.set(gid, this._uid().then((me) => alone(this.sftp, gid, me)).catch((e) => { this.groups.delete(gid); throw e; }));
+    return this.groups.get(gid);
   }
 
   /**
@@ -427,7 +466,7 @@ class Trash {
     try {
       await this.sftp.setstat(tmp, owner);
       await this.sftp.setstat(tmp, { mode });
-      await this._move(tmp, path);
+      await this._move(tmp, path, await this.keep(tmp, path));
     } catch (e) { await this.sftp.rmdir(tmp).catch(() => {}); throw e; }
   }
 }

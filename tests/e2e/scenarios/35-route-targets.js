@@ -286,6 +286,18 @@ module.exports = (ctx) => {
         await shot(p, 'routetargets-links-stay');
         await p.keyboard.press('Escape');
         await edClosed();
+        // made by CON10ER: a sign-in without e-mail and password, to be set up here
+        withDb(app, (db) => db.prepare("UPDATE route_auth SET auth_type = 'password', email = NULL, password_hash = NULL WHERE route_id = ?").run(web));
+        await openEditor(web);
+        await tab();
+        step('routetargets: a sign-in CON10ER asked for opens as e-mail and password',
+          await until(p, () => document.getElementById('edit-ra-method').value === 'email_password' && !!document.querySelector('#edit-ra-method-group .on[data-value="email_password"], #edit-ra-method-group .active[data-value="email_password"]') && document.getElementById('edit-ra-email').offsetParent !== null));
+        await p.fill('#edit-ra-email', 'kim@example.com');
+        await p.fill('#edit-ra-password', 'E2e-Anmeldung!2');
+        await saveEditor();
+        await edClosed();
+        const kept = withDb(app, (db) => db.prepare("SELECT auth_type, email, password_hash <> '' AS pw FROM route_auth WHERE route_id = ?").get(web));
+        step('routetargets: and it saves', kept.auth_type === 'email_password' && kept.email === 'kim@example.com' && kept.pw === 1, JSON.stringify(kept));
         await openEditor(id1);
         step('routetargets: another entry has neither the note nor the extra choice', await until(p, () => document.getElementById('ee-ra-links-stay').hidden && document.querySelectorAll('#edit-ra-session-duration option').length === 5));
         await p.keyboard.press('Escape');

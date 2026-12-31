@@ -4,7 +4,7 @@ const { getDb } = require('../db/connection');
 const { decrypt, encrypt } = require('../utils/crypto');
 const peersService = require('./peers');
 const routesService = require('./routes');
-const { validatePeerName, validateDomain, validatePort, validateIp } = require('../utils/validate');
+const { validatePeerName, validateDomain, validatePort, validateIp, parsePortRange } = require('../utils/validate');
 const { validateWebhookUrl } = require('./webhook');
 const logger = require('../utils/logger');
 const fs = require('node:fs');
@@ -804,6 +804,13 @@ async function exportPluginsRaw() {
   }
 }
 
+/** "10.8.0.5/32, fd00::5/128": addresses with or without a length, nothing else. */
+function isAddressList(v) {
+  const net = require('node:net');
+  return typeof v === 'string' && v.split(',').every((x) => { const [ip, bits, more] = x.trim().split('/'); const kind = net.isIP(ip); return kind !== 0 && more === undefined && (bits === undefined || (/^\d{1,3}$/.test(bits) && Number(bits) <= (kind === 4 ? 32 : 128))); });
+}
+const isNumber = (v) => typeof v === 'number' || /^\d+$/.test(String(v).trim());
+
 /**
  * Validate backup data structure
  */
@@ -839,6 +846,7 @@ function validateBackup(backup) {
     }
     if (!p.public_key) errors.push(`Peer #${i + 1}: missing public_key`);
     if (!p.allowed_ips) errors.push(`Peer #${i + 1}: missing allowed_ips`);
+    else if (!isAddressList(p.allowed_ips)) errors.push(`Peer #${i + 1}: invalid allowed_ips`);
   }
 
   for (let i = 0; i < routes.length; i++) {
@@ -850,13 +858,14 @@ function validateBackup(backup) {
       if (domErr) errors.push(`Route #${i + 1}: ${domErr}`);
     }
     if (r.target_port) {
-      const portErr = validatePort(r.target_port);
+      const portErr = isNumber(r.target_port) ? validatePort(r.target_port) : 'Port must be a number';
       if (portErr) errors.push(`Route #${i + 1}: ${portErr}`);
     }
     if (r.target_ip) {
       const ipErr = validateIp(r.target_ip);
       if (ipErr) errors.push(`Route #${i + 1}: ${ipErr}`);
     }
+    if (r.l4_listen_port && !parsePortRange(String(r.l4_listen_port))) errors.push(`Route #${i + 1}: invalid listen port`);
   }
 
   errors.push(...require('./plugins/backup').validate(backup.data.plugins));
@@ -1493,6 +1502,7 @@ async function restoreBackup(backup) {
 
   // Out of an older backup every device comes with the default written down.
   require('./peerDns').settle();
+  require('./unusedRedirects').report();
 
   // The restored settings may name another zone for the device names.
   try {

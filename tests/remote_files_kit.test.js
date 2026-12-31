@@ -82,7 +82,7 @@ describe('file area: page', () => {
     const partial = [...read('templates/aurora/partials/remote-files-texts.njk').matchAll(/^ {2}(\w+): t\('remote\.files\.(\w+)'\)/gm)].map((m) => { assert.equal(m[1], m[2]); return m[1]; });
     const used = new Set([...js.matchAll(/\bT\('(\w+)'/g), ...js.matchAll(/, '([a-z_]+)', '', function|, '([a-z_]+)', ' is-red'/g)].flatMap((m) => m.slice(1).filter(Boolean)));
     for (const m of js.matchAll(/\bN\('(\w+)'/g)) { used.add(m[1] + '_one'); used.add(m[1] + '_other'); }
-    for (const m of js.matchAll(/\b([TN])\((?:x\.)?move \? '(\w+)' : '(\w+)'/g)) for (const k of m.slice(2)) for (const end of m[1] === 'N' ? ['_one', '_other'] : ['']) used.add(k + end);
+    for (const m of js.matchAll(/\b([TN])\([\w.]+ \? '(\w+)' : '(\w+)'/g)) for (const k of m.slice(2)) for (const end of m[1] === 'N' ? ['_one', '_other'] : ['']) used.add(k + end);
     for (const k of ['deleted', 'put_away']) { used.add(k + '_one'); used.add(k + '_other'); }
     for (const k of K.KNOWN) used.add('err_' + k);
     for (const k of ['err_other', 'name_slash', 'name_dots', 'name_long', 'name_empty', 'up_wait', 'up_done', 'up_stopped', 'hidden_show', 'hidden_hide', 'only_hidden', 'empty', 'sort_up', 'sort_down', 'denied_title', 'fault_title', 'root_over_title', 'signed_in', 'signed_root', 'err_denied_root', 'err_no_trash_root', 'link_gone', 'cancel', 'close',
@@ -105,5 +105,42 @@ describe('file area: page', () => {
     for (const line of page.split('\n').filter((l) => /rterm-btn-files|rterm-files|remote-files|rf-cfg/.test(l))) assert.ok(/\{% if term\.files %\}|\{% endif %\}|include|rf-cfg|script src/.test(line), line);
     // and it hands one over only for a ticket that has files
     assert.match(read('src/routes/remoteSession.js'), /filesOf = \(t\) => \(t\.files \?/);
+  });
+
+  it('a text for the editor and back: endings, the mark at the start and the encoding stay', () => {
+    const b = (v) => Buffer.from(v);
+    const back = (raw, edit, latin1 = false) => { const t = K.textIn(raw, latin1); const r = K.textBack(t, edit(t.text)); return r && Buffer.from(r); };
+    const same = (t) => t;
+    for (const raw of ['', 'a', 'a\n', 'a\r\nb\r\n', '\ufeffa\r\nb', 'a\rb\r', 'a\r\nb\nc\r\n\n', '\n\n', '\u2028x\u00a0']) assert.ok(back(raw, same).equals(b(raw)), JSON.stringify(raw));
+    assert.equal(K.textIn('\ufeffa\r\nb', false).text, 'a\nb');
+    // untouched lines keep their own ending, new ones get the most common
+    assert.equal(String(back('a\r\nb\nc\r\nd', (t) => t.replace('b\n', 'b\nneu\n'))), 'a\r\nb\nneu\r\nc\r\nd');
+    assert.equal(String(back('a\r\nb\nc\r\nd', (t) => t.replace('a\n', ''))), 'b\nc\r\nd');
+    assert.equal(String(back('a\nb\r\nc', (t) => t + '\n')), 'a\nb\r\nc\n');
+    assert.equal(String(back('x', () => '')), '');
+    assert.ok(back('gr\u00fc\u0080\r\n', (t) => t + '\u00df', true).equals(Buffer.from([0x67, 0x72, 0xfc, 0x80, 0x0d, 0x0a, 0xdf])));
+    const t = K.textIn('\u00fc\r\n', true);
+    assert.equal(K.textBack(t, '\u00fc\n\u20ac'), null, 'one byte does not hold it');
+    assert.equal(Buffer.from(K.textBack(t, '\u00fc\n\u20ac', true)).toString(), '\u00fc\r\n\u20ac');
+    for (const [raw, l] of [['\ufeffa\r\n', false], ['\u00fc\n', true]]) assert.deepEqual(K.textOf(K.textBack(K.textIn(raw, l), K.textIn(raw, l).text), l), K.textIn(raw, l));
+  });
+
+  it('what nobody sees in a text: counted, with its line; not line ends, tabs and emojis', () => {
+    const f = (t, b) => { const r = K.unseen(t, b); return r && [r.count, r.line, r.turns]; };
+    for (const t of ['', 'a\tb\r\nc\n', 'ä 😀 👨\u200d👩\u200d👧 ❤\ufe0f 1\ufe0f\u20e3 \u00a0']) assert.equal(f(t), null, t);
+    assert.deepEqual(f('a\nb\u200b'), [1, 2, false]);
+    assert.deepEqual(f('a\u200b\nb\nc\u202e\u2066'), [3, 3, true]);
+    assert.deepEqual(f('\u001b[31m\u0085'), [2, 1, false]);
+    assert.deepEqual([f('gr\u0085n', true), f('a\u0001', true)], [null, [1, 1, false]]);
+    assert.ok(f('\u200b'.repeat(100000))[0] === 100000);
+  });
+
+  it('changed: the lines between what stayed at the start and at the end', () => {
+    for (const [a, c, want] of [['a\nb\nc', 'a\nx\nc', [1, 1, 1]], ['a', 'a', [1, 0, 0]], ['a\nb', 'a\nx\ny\nb', [1, 0, 2]], ['a\na\na', 'a\na', [2, 1, 0]], ['', 'a\nb', [0, 1, 2]]]) assert.deepEqual(Object.values(K.changed(a, c)), want, JSON.stringify([a, c]));
+  });
+
+  it('maybeText: not a picture, an archive or a folder; the size may be unknown', () => {
+    const f = (name, x) => K.maybeText({ name, type: 'file', ...x });
+    assert.deepEqual([f('a.html'), f('a.txt'), f('Makefile'), f('a.png'), f('a.zip'), f('x', { type: 'dir' }), f('l', { type: 'link', link: { type: 'file' } })], [true, true, true, false, false, false, true]);
   });
 });

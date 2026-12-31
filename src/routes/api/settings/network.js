@@ -165,12 +165,15 @@ const EB_BODY_MAX = 16384;
  * GET /api/settings/route-block-default — Read global external-block defaults
  */
 router.get('/route-block-default', (req, res) => {
+  const unused = require('../../../services/unusedRedirects').inSettings();
   res.json({
     ok: true,
     data: {
       action: settings.get('route_external_block_action', 'not_found'),
       body: settings.get('route_external_block_body', ''),
-      redirect_url: settings.get('route_external_block_redirect_url', ''),
+      redirect_url: unused ? '' : settings.get('route_external_block_redirect_url', ''),
+      // something is stored there that is not taken (services/unusedRedirects.js)
+      ...(unused ? { redirect_unused: true } : {}),
     },
   });
 });

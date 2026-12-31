@@ -12,6 +12,7 @@ Teilen. **Stand: Server und Seite fertig. Erreichbar erst, wenn das Plugin „Fe
 | `src/services/remote/files/open.js` | Öffnen des Kanals: Subsystem `sftp`, als Administrator über `sudo` | da |
 | `src/services/remote/files/staged.js` | Gemeinsamer Kern von Upload und Kopie: vorläufiger Name, dann der richtige in einem Schritt | da |
 | `src/services/remote/files/copy.js` | Kopieren und Verschieben auf dem Gerät | da |
+| `src/services/remote/files/text.js` | Textdateien ganz lesen, Fingerabdruck des Inhalts | da |
 | `src/services/remote/files/same.js` | Eine Datei öffnen und prüfen, dass sie die am Pfad ist | da |
 | `src/services/remote/files/tries.js` | Versuche mit dem sudo-Passwort begrenzen | da |
 | `src/services/remote/files/paths.js`, `folder.js` | Pfade und Namen prüfen, Ordner lesen, anlegen, umbenennen | da |
@@ -325,10 +326,32 @@ Auf dem Gerät läuft dafür kein Befehl, ein Name kann also nie als Befehl gele
   sind Ordner von root, in die sonst niemand schreiben darf (zum Beispiel `/var/www`).
 - **Derselbe Ordner unter anderem Pfad** (bind mount) zählt als derselbe Ordner.
 - Wartet eine Aufgabe auf eine Antwort, gibt sie ihren Platz unter den Übertragungen frei. Zwei arbeiten also zugleich, bis zu vier sind offen.
-- Reißt die Verbindung ab, während etwas ersetzt wird, holt die nächste Verbindung das Alte zurück, bevor jemand den Ordner sieht.
+- Reißt die Verbindung ab, während etwas ersetzt wird, holt die nächste Verbindung das Alte zurück, bevor jemand den Ordner sieht (siehe unten, „Ersetzen ohne Lücke“).
   Erst danach räumt sie auf, was unfertig liegt.
 - Hat ein Ordner für seinen Besitzer kein Schreibrecht, bekommt es seine Kopie: Sonst ließe sie sich nicht an ihren Platz schieben.
 - Eine Datei ohne Größenangabe (`/proc`), die nach 16 MB nicht endet, wird nicht kopiert (`not_file`). Eine volle Platte heißt `no_space`.
+
+## Ersetzen ohne Lücke (`staged.js`, `_atOnce`)
+
+Gilt für Hochladen, Speichern, Kopieren und Verschieben, wenn eine Datei eine andere ersetzt.
+
+1. Die alte Datei bekommt im Papierkorb einen zweiten Namen (`hardlink@openssh.com`). Sie bleibt dabei an ihrem Platz.
+2. Dort wird sie geprüft, dann noch einmal, ob am Platz dieselbe liegt.
+3. Ein zweiter solcher Name und `posix-rename@openssh.com` gehen direkt hintereinander hinaus, ohne auf eine Antwort zu warten. So hat auch eine
+   Datei, die in diesem Augenblick den Platz einnimmt, noch einen Namen und kommt in den Papierkorb.
+
+**Feste Regel: Überschreibendes Umbenennen nur in privaten Ordnern** (`trash.isPrivate`). Darf ein anderes Konto den Ordner ändern, könnte es ihn vor
+dem letzten Schritt gegen einen Link tauschen, und ersetzt würde eine gleichnamige Datei an anderer Stelle. Dort gilt immer der Weg über den
+Papierkorb, denn dessen Umbenennen überschreibt nie. Auch neuer Code darf `replace()` (`posix-rename@openssh.com`) nur so benutzen.
+
+In privaten Ordnern gibt es keinen Moment ohne Datei, auch wenn die Verbindung abreißt. Dann entfernt die nächste Verbindung nur den zweiten Namen.
+
+- **Wo das nicht geht** (fremder Ordner, kein OpenSSH, FAT, eine Datei, die Linux uns nicht verlinken lässt), kommt die alte zuerst in den Papierkorb. Reißt es dann ab,
+  verbindet sich GateControl von selbst neu (`_mend`, acht Versuche in etwa vier Minuten) und legt sie zurück. „Als Administrator“ geht das
+  nicht, denn das Passwort ist nicht gespeichert: Dort legt sie der nächste Wechsel zum Administrator zurück. Die
+  Rückfrage vor dem Speichern wichtiger Dateien sagt das (`gap`).
+- **Rest:** Legt root im letzten Umlauf der Leitung eine eigene Datei an den Platz, die unser Konto nicht verlinken darf, wird sie ohne Papierkorb
+  ersetzt. Andere Konten können das nicht, denn in ihren Ordnern gilt der Weg über den Papierkorb.
 
 ## Fallen anderer Konten
 
@@ -344,7 +367,7 @@ Anfrage landet dort, wohin der Link führt. Das gilt für jeden Teil der Dateien
 3. **Unfertiges entsteht dort, wo es niemand tauschen kann** (`trash.js`, `place`). Ein Upload liegt neben seinem Ziel nur, wenn dort niemand
    sonst schreiben darf. Geht beides nicht, wird er nur über seine offene Datei geschrieben und kann nach einem Abriss nicht weitergehen.
 4. **Geändert wird nur im Ordner, den die Person gesehen hat.** Ist er ein anderer oder inzwischen ein Link, heißt es `moved`. Das gilt für alles,
-   was etwas ändert. Umbenannt wird nur über `move()` und angelegt nur über `make()` (`move.js`):
+   was etwas ändert, und für das Öffnen eines Textes. Umbenannt wird nur über `move()` und angelegt nur über `make()` (`move.js`):
    - Die letzte Prüfung geht unmittelbar vor der Änderung hinaus. Mit der Änderung zusammen, ohne auf Antworten zu warten, wird der Ordner davor
      und danach noch einmal aufgelöst. So ist bekannt, wo sie wirklich stattfand.
    - **Ist es die richtige Datei?** Dürfen andere den Ordner ändern, bleibt sie von vorher an offen. Sie wird
@@ -354,25 +377,33 @@ Anfrage landet dort, wohin der Link führt. Das gilt für jeden Teil der Dateien
      der Sekunde, SFTP kennt keine. Lässt das Gerät keinen Beweis zu (`null`,
      zum Beispiel weil die Datei einem anderen gehört), zählt der Vergleich, und ein getauschter Ordner heißt `moved`.
    - **Öffnen darf nie warten** (`hold`): Eine Pipe, die jemand an den Platz legt, würde den SFTP-Dienst sonst anhalten. Wo andere ändern dürfen, wird
-     ein Ordner deshalb als Ordner geöffnet und eine Datei zum Lesen und Schreiben. Geschrieben wird nichts. Darf das Konto die Datei nur lesen, wird
+     ein Ordner deshalb als Ordner geöffnet und eine Datei zum Lesen und Schreiben. Geschrieben wird nichts,
+     aber Programme, die den Ordner überwachen, sehen ein zusätzliches „nach Schreiben geschlossen“. Ausführbare Dateien werden nur zum Lesen
+     geöffnet, sonst ließen sie sich in dem Augenblick nicht starten. Darf das Konto die Datei nur lesen, wird
      unmittelbar davor noch einmal nachgesehen, ein kleiner Rest bleibt.
    - **Dateien anderer Konten werden nicht geöffnet,** wo andere ändern dürfen. Ihr Besitzer könnte jedes Öffnen aufhalten (Leihsperre), länger als
      eine Anfrage dauern darf. Bei ihnen wird nur verglichen. War der Ordner für einen Augenblick getauscht, kann deshalb eine andere Datei
      desselben Kontos in den Papierkorb kommen, umbenannt oder verschoben werden, ohne dass es auffällt. Vernichtet wird dabei nichts, solange es
      einen Papierkorb gibt.
-   - Kam etwas anderes, wird es zurückgelegt, aber nur mit Beweis: Der Ordner hinter dem Link gehört uns allein und wurde genau in diesem
-     Augenblick verändert, und was kam, gehört dem eigenen Konto. Sonst ließe sich auch der Rückweg umlenken oder eine fremde Datei an einen
+   - Kam etwas anderes, wird es zurückgelegt, aber nur mit Beweis: Der Pfad führte schon unmittelbar vor dem Umbenennen woandershin,
+     der Ordner dort gehört uns allein und wurde genau in diesem Augenblick verändert, und was kam, gehört dem eigenen Konto. Sonst ließe sich auch der Rückweg umlenken oder eine fremde Datei an einen
      Systemort bringen. Ohne Beweis bleibt es, wo es ist, und das Protokoll nennt es (`in_bin`).
+     Auch jedes Zurücklegen steht im Protokoll (`put_back`).
    - **Endgültig gelöscht wird in Ordnern, die andere ändern dürfen, nie sofort** (`trash.shared`). Der Eintrag kommt in den Papierkorb, und die Seite
      sagt es (`kept`). Ein Tausch hin und zurück in einem Augenblick lässt sich über SFTP nicht sicher erkennen. Sofort endgültig
-     geht es nur hier: als Konto in eigenen Ordnern, in die nicht jeder schreiben darf (die Gruppe darf, das ist mit umask 002 üblich), und als root
+     geht es nur hier: als Konto in eigenen Ordnern, in die nicht jeder schreiben darf, und als root
      in Ordnern, die root gehören und in die sonst niemand schreiben darf. Für root ist also auch der Heimordner eines Kontos ein fremder Ordner.
-     Jeder Ordner darüber muss ebenso sicher sein. Was schon im Papierkorb liegt, lässt sich immer endgültig löschen.
+     Jeder Ordner darüber muss ebenso sicher sein: Als root darf dort auch keine Gruppe schreiben. Als Konto zählt eine Gruppe nur, wenn laut
+     `/etc/group` und `/etc/passwd` noch jemand darin ist (umask 002 mit eigener Gruppe ist üblich). Was schon im Papierkorb liegt, lässt sich immer endgültig löschen.
    - Umbenennen im selben Ordner geht über den Papierkorb, wenn dort andere etwas ändern dürfen. So ist immer eine der beiden Seiten sicher.
      Das sind mehr Anfragen: bei 40 ms Leitung etwa 1,7 statt 0,5 Sekunden. Ein
      normales Konto ohne Papierkorb dort benennt direkt um und löscht auf Nachfrage direkt. Der Ordner wird dabei davor und danach aufgelöst, eine
-     Abweichung heißt `moved` und steht im Protokoll. Rückgängig machen lässt sich das Löschen dann nicht,
+     Abweichung heißt `moved` und steht im Protokoll (`astray`). Rückgängig machen lässt sich das Löschen dann nicht,
      und ein Tausch hin und zurück innerhalb einer Anfrage bleibt dabei unbemerkt.
+   - Kann etwas im falschen Ordner gelandet sein und ließ sich nicht zurücknehmen, sagt das Protokoll es bei der Änderung (`astray`).
+   - Was root für ein anderes Konto anlegt (hochladen, speichern, kopieren, neuer Ordner), gehört in so einem Ordner root, bis bewiesen ist, dass es
+     am richtigen Platz liegt. Erst dann bekommt es über die offene Datei seinen Besitzer (`give`). Ein kopierter Ordner ist bis dahin verschlossen.
+     Lässt das Gerät keinen Beweis zu, bleibt es bei root.
    - Beim Lesen eines Ordners zum Kopieren wird der echte Pfad davor und danach verglichen (`changed`).
    - **Bleibt unbemerkt:** Liegt hinter einem kurz getauschten Ordner ein harter Link auf dieselbe Datei, wird dieser Name genommen. Es ist dieselbe
      Datei. Und lässt sich nichts beweisen (`null`) oder nichts öffnen (Links), kann es ein Zwilling sein: gleich in Besitzer, Rechten, Größe und
@@ -380,12 +411,45 @@ Anfrage landet dort, wohin der Link führt. Das gilt für jeden Teil der Dateien
    - **Rest:** SFTP kann nicht „nur, wenn es noch derselbe Ordner ist“ umbenennen. Eine Datei kann für einen Augenblick im Papierkorb sein, bevor
      sie zurückkommt. Reißt die Verbindung genau dann ab, bleibt sie dort.
 5. **Was offen ist, wird mit dem verglichen, was am Pfad liegt** (`same.js`): echter Pfad, Besitzer, Gruppe, Rechte, Größe und Zeit, beim Kopieren
-   auch mit der gelesenen Liste (`changed`). Eine Datei, die nur wächst, gilt weiter als dieselbe. Das gilt für Kopieren und Herunterladen.
-6. **uid 0 ist root,** ob über sudo oder direkt angemeldet. Welches Konto es ist, sagt `/proc/self/status`, nicht der Besitzer des Heimordners.
+   auch mit der gelesenen Liste (`changed`). Eine Datei, die nur wächst, gilt weiter als dieselbe. Das gilt für Kopieren,
+   Herunterladen und Textdateien.
+6. **Überschreibendes Umbenennen nur in privaten Ordnern** (siehe „Ersetzen ohne Lücke“).
+7. **uid 0 ist root,** ob über sudo oder direkt angemeldet. Welches Konto es ist, sagt `/proc/self/status`, nicht der Besitzer des Heimordners.
    Wer sich direkt als root anmeldet und dort keinen sicheren Papierkorb hat, kann einen Ordner hier deshalb nicht löschen (`no_trash`), so wie
    „Als Administrator“. Das geht dann nur im Terminal.
 
 Neue Funktionen bekommen dafür Tests in `tests/remote_files_traps*.test.js`, die im schlimmsten Augenblick tauschen.
+
+## Text bearbeiten (`text.js`)
+
+Ein Klick auf eine Datei, die kein Bild und kein Archiv ist, öffnet sie als Text, bis 1 MB. HTML und Skripte sind dort nur Text. Ein Null-Byte
+bedeutet `no_text`, dann bietet die Seite das Herunterladen an.
+
+- **Nie still überschreiben:** `text` liefert mit dem Inhalt seinen SHA-256 (`stamp`). Gespeichert wird mit einem Upload, der ihn mitschickt.
+  Ist der Inhalt auf dem Gerät ein anderer, gibt es `stale`, und nichts wird bewegt. Größe und Uhrzeit reichen dafür nicht. Verglichen wird noch
+  einmal, wenn die alte Fassung schon im Papierkorb liegt: Hat in diesem Augenblick jemand geschrieben, kommt sie zurück.
+- **Bei `stale` fragt die Seite:** meine als Kopie speichern, neu laden, trotzdem ersetzen. Ersetzt wird nur die Fassung, die der Person dabei
+  gemeldet wurde (`upload_finish` mit `stamp`). Ändert sich die Datei noch einmal, wird wieder gefragt.
+- **Was zählt:** Der Fingerabdruck enthält auch Besitzer, Gruppe und Rechte. Derselbe Text in einer Datei, die jetzt andere lesen dürfen, ist
+  nicht mehr dieselbe Datei. Die Seite sagt das dazu.
+- **Kopie und Neuanlegen:** „Meine als Kopie speichern“ übernimmt die Rechte des Originals, als Administrator auch Besitzer und Gruppe, nie mehr,
+  als beim Öffnen galt. Ist das Original weg, gehört es inzwischen jemand anderem oder lässt sich der Besitzer nicht halten, bekommt die neue
+  Datei `0600` (`tight`), und die Seite sagt es.
+- **Rückfrage bei wichtigen Dateien:** Bei Systemdateien (`danger: 'system'`, `paths.js`) und `authorized_keys` (`'login'`) sagt die Seite
+  einmal je geöffneter Datei vor dem ersten Speichern, was ein Fehler anrichten kann. Getippt werden muss nichts, gesperrt ist nichts.
+- **Unsichtbare Zeichen:** Eine Leiste nennt Anzahl und Zeile, auch bei Zeichen, die die Schreibrichtung ändern. Der Text bleibt, wie er ist.
+- **Die vorige Fassung** liegt nach jedem Speichern im Papierkorb.
+- **Was bleibt:** Rechte, Besitzer und Gruppe. Lassen sich Besitzer oder Gruppe nicht erhalten, wird nicht gespeichert (`keeps_owner`). Die
+  Seite bietet eine Kopie an und nennt „Als Administrator“ nur, wer es darf. Zeilenenden bleiben je Zeile, ebenso die Markierung am Dateianfang (BOM). Dateien ohne UTF-8 werden
+  Byte für Byte erhalten. Passt ein neues Zeichen nicht hinein, fragt die Seite, ob sie als UTF-8 gespeichert werden soll.
+- **Links:** Gezeigt und gespeichert wird die Datei, auf die der Link führt. Der Link bleibt. Wird die Datei selbst inzwischen zu einem Link,
+  folgt das Speichern ihm nicht.
+- **Schreibgeschützt** (`locked`, niemand darf schreiben): Die Seite fragt einmal.
+- **Mehrere Namen (harte Links):** Die anderen Namen behalten nach dem Speichern den alten Inhalt. Die Seite sagt das vorher. Die Zahl steht nur
+  in der Listenzeile von OpenSSH (`links`), andere Server nennen sie nicht. Wer die Datei über einen Link öffnet, bekommt den Hinweis nicht.
+- Zugriffslisten (ACL) gehen beim Speichern verloren.
+- **Protokoll:** `open` beim Öffnen, `upload` mit `replaced` beim Speichern, nie der Inhalt.
+- „Neue Datei“ legt eine leere Datei an, nie über eine vorhandene, und öffnet sie.
 
 ## Gateways (`gatewaySsh/access.js`, `hostFiles.js`)
 

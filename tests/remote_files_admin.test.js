@@ -389,6 +389,7 @@ describe('as administrator behind the page', { skip: real.skip }, () => {
     let go;
     let began;
     const at = new Promise((r) => { began = r; });
+    s.extensions.delete('hardlink@openssh.com'); // a device without it: there is a gap
     s.rename = async (from, to) => { if (String(from).endsWith('.part')) { began(); await new Promise((r) => { go = r; }); } return rename.call(s, from, to); };
     const done = supertest(app).post('/x/do').send({ op: 'upload_finish', as: 'root', upload: u.upload }).then((r) => r.body);
     await at;
@@ -473,6 +474,19 @@ describe('as administrator behind the page', { skip: real.skip }, () => {
     if (!asRoot) { w.root.trash._uid = async () => process.getuid(); }
     for (let i = 0; i < 100 && !fs.existsSync(p('z.conf')); i++) await pause(10);
     if (asRoot) assert.equal(fs.readFileSync(p('z.conf'), 'utf8'), 'alt');
+  });
+
+  it('a text of somebody else, saved as root: owner, group and mode stay, nobody else can read the old one', { skip: !asRoot }, async () => {
+    fs.writeFileSync(p('z.conf'), 'alt');
+    fs.chownSync(p('z.conf'), 1234, 1235);
+    fs.chmodSync(p('z.conf'), 0o640);
+    await rise();
+    const t = await act({ op: 'text', as: 'root', dir: id(home), id: id('z.conf') });
+    const { upload } = await act({ op: 'upload', as: 'root', dir: t.dir, id: t.id, size: 0, taken: 'replace', stamp: t.stamp, owner: 'root' });
+    await act({ op: 'upload_finish', as: 'root', upload });
+    const n = fs.statSync(p('z.conf'));
+    assert.deepEqual([n.uid, n.gid, n.mode & 0o7777, n.size], [1234, 1235, 0o640, 0]);
+    assert.deepEqual(log.filter(([a]) => a === 'open' || a === 'upload').map(([a, d]) => [a, d.as]), [['open', 'root'], ['upload', 'root']]);
   });
 
   it('sudo needs somebody the tries are counted for', () => {

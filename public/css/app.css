@@ -3055,6 +3055,7 @@ body.rdp-session-body {
 .so-err-detail { font-family: var(--font-mono); font-size: 11px; color: var(--text-3); overflow-wrap: anywhere; }
 .so-warn { display: flex; gap: 8px; align-items: flex-start; padding: 10px 12px; margin: 4px 0 12px; background: var(--amber-lt); border: 1px solid var(--amber-bd); border-left: 3px solid var(--amber); border-radius: var(--radius-sm); font-size: 12.5px; line-height: 1.5; color: var(--text-1); }
 .so-warn .so-ic { color: var(--amber); margin-top: 2px; }
+.stx-card .so-warn { margin: 4px 20px 12px; }
 
 /* ── Entry editor blocks (general / auth / security tabs) ── */
 .so-editor-block { margin-bottom: 14px; }
@@ -11510,6 +11511,15 @@ html.as-sizing iframe{pointer-events:none}
 .rf-empty p{margin:0; max-width:44ch} .rf-empty h3{margin:0; font:700 19px/1.3 var(--font-body); color:var(--text)}
 .rf-big{display:grid; place-items:center; width:58px; height:58px; border-radius:50%; background:var(--red-bg); color:var(--red)}
 @media (forced-colors:active){.rf input[type="checkbox"],.rf input[type="radio"]{appearance:auto}}
+.rf.is-editing > :is(.rf-head,.rf-crumbs,.rf-tools,.rf-main,.rf-gate){display:none}
+.rf-edit{display:flex; flex:1; flex-direction:column; min-height:0} .rf-edit[hidden]{display:none}
+.rf-edit .rf-head{flex-wrap:wrap; gap:8px; padding:8px 12px 8px 6px} .rf-edit .rf-title{flex:0 1 auto} .rf-edit .rf-title b{white-space:pre}
+.rf-state{flex:1; min-width:0; color:var(--muted); font-size:13px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap} .rf-edit .rf-title:has(+ .rf-state:not(:empty)) b::after{content:" ·"; color:var(--muted); font-weight:400}
+.rf-unseen{margin:12px 12px 0; padding:9px 12px; border:1px solid color-mix(in srgb,var(--amber) 45%,var(--line)); border-radius:12px; background:color-mix(in srgb,var(--amber) 10%,var(--surface)); font-size:13px; line-height:1.45} .rf-unseen[hidden]{display:none}
+.rf-sheet{display:flex; flex:1; min-height:0; margin:12px; border:1px solid var(--line); border-radius:14px; background:var(--surface); overflow:hidden; font:13px/21px var(--font-mono)} .rf-sheet:focus-within{border-color:var(--teal)}
+.rf-gutter{flex:none; min-width:40px; padding:10px 10px 0; overflow:hidden; background:var(--surface-2); color:var(--muted); text-align:right; user-select:none} .rf-nums{margin:0; font:inherit}
+.rf-paper{position:relative; flex:1; min-width:0; overflow:hidden} .rf-changed{position:absolute; left:0; right:0; background:color-mix(in srgb,var(--teal) 14%,transparent); pointer-events:none}
+.rf-text{position:relative; display:block; width:100%; height:100%; margin:0; padding:10px 12px; border:0; outline:0; background:transparent; color:var(--text); font:inherit; line-height:21px; tab-size:4; white-space:pre; overflow:auto; resize:none; overscroll-behavior:contain}
 .rf-foot{display:flex; justify-content:space-between; gap:12px; flex:none; padding:7px 14px; border-top:1px solid var(--line); background:var(--surface); color:var(--muted); font-size:12.5px}
 .rf-menu{position:absolute; z-index:6; min-width:220px; padding:6px; border:1px solid var(--line-2); border-radius:13px; background:var(--surface); box-shadow:0 14px 40px rgba(0,0,0,.35)}
 .rf .rf-menu button{display:flex; align-items:center; gap:10px; width:100%; min-height:38px; padding:0 10px; border-radius:9px; font-weight:500; text-align:left}
@@ -11543,6 +11553,7 @@ html.as-sizing iframe{pointer-events:none}
   .rf-tools > .rf-btn{flex:1; min-height:44px; font-size:14.5px}
   .rf .rf-btn{min-height:44px} .rf button.rf-ib{width:44px; height:44px} .rf-sel .rf-btn{width:44px; padding:0} .rf-sel .rf-btn span{display:none}
   .rf .rf-menu button{min-height:46px} .rf-crumbs button{min-height:40px} .rf-dlg .rf-btn{flex:1}
+  .rf .rf-more-room{display:none} .rf-edit .rf-title{flex:1} .rf-edit .rf-title b::after{display:none} .rf-state{order:9; flex:1 0 100%; padding:0 8px} .rf-state:empty{display:none} .rf-sheet{margin:8px; font-size:14px} .rf-gutter{min-width:34px; padding-inline:8px}
   .rf-root .rf-wide{display:none} .rf-root .rf-slim{display:inline}
 }
 .rf-page{display:flex; height:100dvh; margin:0; background:var(--bg)} .rf-page .rf{flex:1; max-width:1100px; margin:0 auto; border-inline:1px solid var(--line)}

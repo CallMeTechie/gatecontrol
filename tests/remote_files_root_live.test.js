@@ -151,17 +151,18 @@ describe('the file area as root', { skip: required ? false : 'GC_TEST_FILES_ROOT
     }
   });
 
-  it('replacing keeps owner and mode, also after a break between the bin and the name; never setuid', async () => {
+  for (const gap of [true, false]) it(`replacing keeps owner and mode, also after a break between the bin and the name; never setuid (${gap ? 'with' : 'without'} a gap)`, async () => {
     fs.writeFileSync(p('system/x'), 'old');
     fs.chownSync(p('system/x'), SOMEBODY, SOMEBODY);
     fs.chmodSync(p('system/x'), 0o6640);
     await open();
     const u = await Upload.start(s, { dir: p('system'), name: 'x', size: 3, replace: true, trash });
     await u.append(0, [Buffer.from('new')]);
+    if (gap) s.extensions.delete('hardlink@openssh.com'); else s.replace = async () => { s.close(); throw s.closed; };
     const { rename } = s;
     s.rename = (a, b) => { if (String(b) === p('system/x')) s.close(); return rename.call(s, a, b); };
     await assert.rejects(u.finish());
-    assert.ok(!fs.existsSync(p('system/x')));
+    assert.equal(fs.existsSync(p('system/x')), !gap);
     await open();
     await u.attach(s, trash);
     await u.finish();
@@ -189,7 +190,7 @@ describe('the file area as root', { skip: required ? false : 'GC_TEST_FILES_ROOT
   });
 
   for (const how of ['put', 'rename', 'replace']) {
-    it(`a folder of somebody else is exchanged for a link just when root changes something in it (${how}): what lies behind stays`, async () => {
+    it(`a folder of somebody else is exchanged for a link just when root changes something in it (${how}): what lies behind stays, or it is said where it is`, async () => {
       for (const d of ['fremd', 'dienst']) fs.mkdirSync(p(d));
       fs.writeFileSync(p('fremd/x'), 'harmlos');
       for (const q of ['fremd', 'fremd/x']) fs.chownSync(p(q), SOMEBODY, SOMEBODY);
@@ -197,14 +198,66 @@ describe('the file area as root', { skip: required ? false : 'GC_TEST_FILES_ROOT
       await open();
       const { rename } = s;
       let n = 0;
+      let err;
       s.rename = (a, b) => { if (!n++) { fs.renameSync(p('fremd'), p('weg')); fs.symlinkSync(p('dienst'), p('fremd')); } return rename.call(s, a, b); };
       const u = how === 'replace' ? await Upload.start(s, { dir: p('fremd'), name: 'x', size: 3, replace: true, trash }) : null;
       if (u) await u.append(0, [Buffer.from('neu')]);
-      await assert.rejects(how === 'put' ? trash.put(p('fremd/x')) : u ? u.finish() : folder.rename(s, p('fremd/x'), 'y', { trash }), (e) => e.code === 'moved' && !e.stays, how);
-      assert.deepEqual([fs.readdirSync(p('dienst')), fs.readFileSync(p('dienst/x'), 'utf8'), fs.statSync(p('dienst/x')).uid], [['x'], 'wichtig', 0], how);
+      await assert.rejects(how === 'put' ? trash.put(p('fremd/x')) : u ? u.finish() : folder.rename(s, p('fremd/x'), 'y', { trash }), (e) => { err = e; return e.code === 'moved'; }, how);
+      // exchanged between the last look and the renaming it stays in the bin, and the error says where; else it is back
+      assert.ok(err.place || err.back, how);
+      const at = err.place ? String(trash.fileOf(err.place.bin, err.place.id)) : p('dienst/x');
+      assert.deepEqual([fs.readdirSync(p('dienst')), fs.readFileSync(at, 'utf8'), fs.statSync(at).uid], [err.place ? [] : ['x'], 'wichtig', 0], how);
       assert.equal(fs.readFileSync(p('weg/x'), 'utf8'), 'harmlos', how);
     });
   }
+
+  it('an upload into a folder of somebody else belongs to root until it lies there for certain', async () => {
+    for (const swap of [false, true]) {
+      for (const d of ['fremd', 'weg', 'anders']) fs.rmSync(p(d), { recursive: true, force: true });
+      for (const d of ['fremd', 'anders']) { fs.mkdirSync(p(d)); fs.chownSync(p(d), SOMEBODY, SOMEBODY); }
+      if (s) s.close();
+      await open();
+      const u = await Upload.start(s, { dir: p('fremd'), name: 'n', size: 3, owner: { uid: SOMEBODY, gid: SOMEBODY }, trash });
+      await u.append(0, [Buffer.from('neu')]);
+      const { rename } = s;
+      let before = null;
+      s.rename = (a, b) => { if (String(b) === p('fremd/n')) { before = fs.statSync(String(a)).uid; if (swap) { fs.renameSync(p('fremd'), p('weg')); fs.symlinkSync(p('anders'), p('fremd')); } } return rename.call(s, a, b); };
+      if (swap) await assert.rejects(u.finish()); else await u.finish();
+      assert.equal(before, 0);
+      if (!swap) { const a = fs.statSync(p('fremd/n')); assert.deepEqual([a.uid, a.gid, a.mode & 0o7777], [SOMEBODY, SOMEBODY, 0o644]); }
+      if (fs.existsSync(p('anders/n'))) assert.equal(fs.statSync(p('anders/n')).uid, 0);
+    }
+  });
+
+  it('a new folder and a copy for somebody else: root owns them until they lie there for certain, never the stranger elsewhere', async () => {
+    const { Job } = require('../src/services/remote/files/copy');
+    const { Workspace } = require('../src/services/remote/files/workspace');
+    const make = {
+      folder: () => folder.create(s, p('fremd'), 'n', { owner: { uid: SOMEBODY, gid: SOMEBODY }, trash }),
+      ...Object.fromEntries(['file', 'tree'].map((k) => [k, async () => {
+        const j = new Job(Object.assign(Object.create(Workspace.prototype), { sftp: s, _sftp: async () => s, trash, system: [], uploads: new Map(), ended: null, audit() {}, _still() {}, _forget() {} }), { from: Buffer.from(p('quelle', k)), names: [Buffer.from('n')], to: Buffer.from(p('fremd')) });
+        let r;
+        for (let i = 0; i < 50; i++) { r = await j.go(); if (r.state === 'done') break; }
+        if (r.failed.length || r.error) throw Object.assign(new Error(JSON.stringify(r)), { code: r.error || r.failed[0].code });
+      }])),
+    };
+    for (const [name, fn] of Object.entries(make)) {
+      for (const swap of [false, true]) {
+        for (const d of ['fremd', 'weg', 'anders', 'quelle']) fs.rmSync(p(d), { recursive: true, force: true });
+        for (const d of ['fremd', 'anders']) { fs.mkdirSync(p(d)); fs.chownSync(p(d), SOMEBODY, SOMEBODY); }
+        fs.mkdirSync(p('quelle/file'), { recursive: true }); fs.writeFileSync(p('quelle/file/n'), 'x'); fs.mkdirSync(p('quelle/tree/n'), { recursive: true }); fs.writeFileSync(p('quelle/tree/n/x'), 'x');
+        for (const f of ['file/n', 'tree/n', 'tree/n/x']) fs.chownSync(p('quelle', f), SOMEBODY, SOMEBODY);
+        if (s) s.close();
+        await open();
+        const { rename } = s;
+        let before = null;
+        s.rename = (a, b) => { if (String(b) === p('fremd/n')) { const q = fs.statSync(String(a)); before = [q.uid, name === 'tree' ? q.mode & 0o777 : 0]; if (swap) { fs.renameSync(p('fremd'), p('weg')); fs.symlinkSync(p('anders'), p('fremd')); } } return rename.call(s, a, b); };
+        if (swap) await assert.rejects(fn(), (e) => ['moved', 'changed'].includes(e.code)); else await fn();
+        assert.deepEqual(before, [0, name === 'tree' ? 0o700 : 0], name);
+        if (swap) { if (fs.existsSync(p('anders/n'))) assert.equal(fs.statSync(p('anders/n')).uid, 0, name); } else { const a = fs.statSync(p('fremd/n')); assert.deepEqual([a.uid, a.gid, (a.mode & 0o7777).toString(8)], [SOMEBODY, SOMEBODY, name === 'file' ? '644' : '755'], name); }
+      }
+    }
+  });
 
   it('files of somebody else in a folder of root: renamed, deleted for good and put back like any other', async () => {
     await open();
