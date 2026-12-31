@@ -65,6 +65,20 @@ module.exports = (ctx) => {
       step('"switch off" takes it out of the VPN and off the list', await until(page, (id) => !document.querySelector(`#us-nodev-list [data-peer-id="${id}"]`), S.phone) && await soon(() => !on(S.phone)) && on(S.laptop));
       withDb((db) => { db.prepare('UPDATE users SET enabled = 1 WHERE id = ?').run(S.person); db.prepare('UPDATE peers SET enabled = 1, off_reason = NULL WHERE id = ?').run(S.phone); });
 
+      // ── The access of its app ended before that ended the VPN ──
+      withDb((db) => { db.prepare('UPDATE peers SET client_version = NULL').run(); db.prepare("INSERT INTO activity_log (event_type, message, details, source, severity, created_at) VALUES ('token_deleted', 'x', ?, 'admin', 'warning', datetime('now', '-9 days'))").run(JSON.stringify({ peerId: S.nas })); db.prepare('UPDATE peers SET enabled = 1 WHERE id = ?').run(S.nas); });
+      await page.goto(BASE + '/users');
+      await until(page, () => !document.getElementById('us-nodev').hidden);
+      await page.click('#us-nodev-open');
+      const ended = `#us-nodev-list [data-peer-id="${S.nas}"]`;
+      step('a device whose app access ended is listed, those with an access are not', await until(page, (x) => !!document.querySelector(x), ended) && await page.locator(`#us-nodev-list [data-peer-id="${S.phone}"]`).count() === 0);
+      await shot(page, 'device-access-ended');
+      await page.click(`${ended} .us-btn-danger`);
+      await asks(page);
+      await shot(page, 'device-access-ended-ask');
+      await yes(page);
+      step('switched off, with new keys before it is on again', await soon(() => !on(S.nas) && withDb((db) => db.prepare('SELECT new_keys FROM peers WHERE id = ?').get(S.nas).new_keys) === 1) && await until(page, (x) => !document.querySelector(x), ended));
+
       // ── Switching a device off asks ──
       await page.goto(BASE + '/peers');
       await page.click('#pl-view [data-view="cards"]');

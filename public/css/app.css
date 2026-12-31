@@ -6660,6 +6660,8 @@ a.sc-item:hover { border-color: var(--teal); color: var(--teal); }
 .us-orph-list{list-style:none; margin:12px 0 0; padding:0; display:flex; flex-direction:column; gap:10px}
 .us-orph{display:flex; flex-wrap:wrap; align-items:center; gap:10px 14px; padding:12px 14px; border-radius:12px; border:1px solid var(--line); background:var(--chip)}
 .us-orph-info{flex:1 1 220px; min-width:0}
+.us-orph-head{margin-top:8px}
+.us-orph-head:first-child{margin-top:0}
 .us-orph-ctl{display:flex; flex-wrap:wrap; gap:8px; align-items:center}
 .us-orph-ctl select{min-height:40px; width:auto; min-width:180px}
 /* roles matrix */
