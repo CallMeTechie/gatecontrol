@@ -289,7 +289,7 @@ describe('which devices', () => {
     const less = await page(await change('routes.allow_devices', { id, devices: `${tv}` }));
     assert.deepEqual([less.effect, line(less, 'device_out')], ['change', [['device_out', 'handy']]]);
     const none = await page(await change('routes.allow_devices', { id, devices: '' }));
-    assert.deepEqual([none.effect, line(none, 'who')], ['outward', [['who', 'who_internet']]]);
+    assert.deepEqual([none.effect, line(none, 'who'), none.warnings], ['outward', [['who', 'who_internet']], ['list_gone']]);
     w.db.prepare('DELETE FROM mcp_requests WHERE id <> ?').run(r.request);
     await done(await undo(r));
     assert.equal(row(id).acl_enabled, 0);

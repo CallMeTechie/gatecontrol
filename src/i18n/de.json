@@ -11428,6 +11428,7 @@
   "mcp.warn.sign_other_second": "Auch der Code für den zweiten Faktor geht an diese andere Adresse.",
   "mcp.warn.open_to_all_now": "Danach kann jeder im Internet diese Seite öffnen, ohne sich anzumelden.",
   "mcp.warn.no_sign_in_then": "Danach muss sich niemand mehr anmelden, der diese Adresse erreicht.",
+  "mcp.warn.list_gone": "Bisher kommen nur ausgewählte Geräte hinein. Diese Grenze fällt weg.",
   "mcp.warn.only_these_devices": "Alle anderen Geräte kommen danach nicht mehr hinein. Außerhalb des VPN erreicht sie niemand.",
   "mcp.warn.times_always": "Ohne Zugriffszeit ist die Adresse immer erreichbar.",
   "mcp.warn.server_clock": "Es gilt die Uhr des Servers.",

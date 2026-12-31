@@ -307,7 +307,7 @@ module.exports = {
       return {
         target: `route:${p.id}`, claims: placeName(now), ...opening(next, was !== null && (!on || added.length > 0)), did: [on ? 'list_set' : 'list_off', { address: nameOf(now) }],
         lines: [...linesOf(now), ...(on ? [...ids.map((x) => [added.includes(x) && was ? 'device_new' : 'device_in', device(x)]), ...people.map((x) => ['device_by_person', device(x)])] : []), ...gone.map((x) => ['device_out', device(x), 'warn']), ...inside(next)],
-        warnings: [...(on ? ['only_these_devices'] : openWarnings(next, portOf(p.id))), ...(on && [...ids, ...people].includes(ctx.access.peer_id) ? ['list_has_claude'] : []), ...(back ? [] : ['no_way_back'])],
+        warnings: [...(on ? ['only_these_devices'] : [...(was ? ['list_gone'] : []), ...openWarnings(next, portOf(p.id))]), ...(on && [...ids, ...people].includes(ctx.access.peer_id) ? ['list_has_claude'] : []), ...(back ? [] : ['no_way_back'])],
         undo: back ? { function: 'routes.allow_devices', params: { id: p.id, devices: now.list ? now.listed.join(',') : '' } } : null,
       };
     },

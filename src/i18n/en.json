@@ -11428,6 +11428,7 @@
   "mcp.warn.sign_other_second": "The code for the second factor goes to that other address as well.",
   "mcp.warn.open_to_all_now": "Everybody on the internet can open this page then, without a sign-in.",
   "mcp.warn.no_sign_in_then": "Afterwards nobody who reaches this address has to sign in any more.",
+  "mcp.warn.list_gone": "So far only selected devices get in. That limit goes away.",
   "mcp.warn.only_these_devices": "No other device gets in any more. Nobody reaches it from outside the VPN.",
   "mcp.warn.times_always": "Without an access time the address can be reached at any time.",
   "mcp.warn.server_clock": "The clock of the server counts.",

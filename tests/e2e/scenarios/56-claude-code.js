@@ -310,7 +310,7 @@ module.exports = (ctx) => {
         await look('routes.remove_times', { id: ids.open, rule }, 'Die Zeiten braucht niemand mehr.', ['Zugriffszeit einer Webadresse entfernen', 'immer erreichbar'], '51-zeiten-weg');
         await world({ claude: { entrance: 'no_times' } });
         await world({ claude: { entrance: 'list' } });
-        await look('routes.allow_devices', { id: ids.open, devices: '' }, 'Der Kunde soll von überall hinein.', ['Zugriffsliste einer Webadresse aufheben', 'Alle im Internet'], '52-liste-weg');
+        await look('routes.allow_devices', { id: ids.open, devices: '' }, 'Der Kunde soll von überall hinein.', ['Zugriffsliste einer Webadresse aufheben', 'Alle im Internet', 'Diese Grenze fällt weg'], '52-liste-weg');
         await world({ claude: { entrance: 'no_list' } });
         await look('routes.refusal', { show: 'elsewhere', url: 'https://www.example.org/hinweis' }, 'Besucher sollen eine Erklärung sehen.', ['Fehlerseite „Nicht gefunden“', 'Weiter zu https://www.example.org/hinweis', 'Prüfe, ob du sie kennst'], '46-sperrseite');
         await look('routes.new_defaults', { access: 'vpn', firewall: false, same_key: 'block' }, 'So passt es besser zu deinem Alltag.', ['Vorgaben des Routenschutzes ändern', 'Gerät ausschalten', 'Das kann auch deins sein'], '49-vorgaben');
