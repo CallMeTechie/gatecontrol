@@ -78,3 +78,11 @@ irrelevant** and a mixed-version fleet safe:
   `fix/rdp-gateway-true-health` (based on v1.13.2). CI assigns the released version on merge.
 - **`gatecontrol`** (server): `probeGatewayTarget` + `rdpMonitor` true-health, branch
   `fix/rdp-gateway-true-health` (based on v1.80.2). CI assigns the released version on merge.
+
+## Uptime of web addresses and ports behind a gateway
+
+`services/monitor.js` had the same mistake for `routes`: `target_ip` of a route behind a gateway is a placeholder (`127.0.0.1`),
+so the monitor looked at ports of the server itself. That gave false alarms, and false „up“ whenever something of the server
+used the same port number. Now the gateway looks (`probeGatewayTarget`), for a pool its live members in the order Caddy uses
+them. Where it does not look (`rejected`, an old gateway, no answer), its own `route_reachability` of the last sign of life counts.
+If nobody can tell, the known status stays and nobody is notified; UDP is never judged. Migration 190 clears the old values.

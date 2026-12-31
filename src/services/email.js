@@ -303,7 +303,7 @@ async function sendMonitoringAlert({ to, domain, status, responseTime, target })
     `Domain: ${safeDomain}`,
     `Target: ${safeTarget}`,
     `Status: ${escapeHtml(status).toUpperCase()}`,
-    `Response time: ${responseTime}ms`,
+    ...(responseTime == null ? [] : [`Response time: ${responseTime}ms`]),
     `Time: ${new Date().toISOString()}`,
     '',
     '— GateControl Monitoring',
