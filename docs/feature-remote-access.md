@@ -266,7 +266,9 @@ package `gatecontrol-agent`), redeems the code and shares SSH for one account. E
 * **Public** (`routes/agentScript.js`): no login, no session, no database, 30 requests per minute and address,
   `Cache-Control: public, max-age=300` with an `ETag`. The only thing filled in is the origin of `GC_BASE_URL` — nothing
   of the request — and it is served only under exactly that host name (else 404), so it names no address the caller does
-  not know. What it does tell: that this is GateControl, and the pinned release of the agent.
+  not know. What it does tell: that this is GateControl, and the pinned release of the agent. Fetched more often it answers
+  with status 200 and a script of one sentence that ends with an error, not with 429: `wget -q … | sh` would say nothing and end
+  as if it had worked.
 * **The code** stands in front of `sh` as a variable of its environment. It is never part of an address (access logs) and
   not an argument: those are readable for every account of the computer (`/proc/<pid>/cmdline`), the environment only for the
   same account and root. The script takes it over and unsets it before it starts any other program. It passes the code on
