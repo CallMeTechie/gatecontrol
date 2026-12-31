@@ -11233,6 +11233,7 @@
   "mcp.word.split_include": "Nur diese Netze über das VPN",
   "mcp.warn.trial_first": "**Gilt zuerst 3 Minuten auf Probe.** Danach stellt GateControl den alten Stand von selbst wieder her, wenn du nicht „Passt so“ drückst.",
   "mcp.warn.trial_device": "Dafür brauchst du ein Gerät mit der GateControl-App, das **mit dem VPN verbunden** ist. Verbinde dich am besten jetzt.",
+  "mcp.warn.trial_device_android": "Dafür brauchst du ein **Android-Gerät** mit der GateControl-App, das **mit dem VPN verbunden** ist. Verbinde es am besten jetzt.",
   "mcp.warn.dns_names_gone": "Kennt ein Server die Namen deiner Geräte im VPN nicht, erreichst du sie darüber nicht mehr zuverlässig.",
   "mcp.warn.split_only_these": "Nur die genannten Netze laufen dann über das VPN. Alles andere läuft daran vorbei, auch das Internet.",
   "mcp.ui.trial.title": "Netzänderung auf Probe",

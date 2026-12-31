@@ -189,6 +189,7 @@ describe('a network change of Claude', () => {
     const s = (await seen(r.request)).steps[0].texts;
     assert.deepEqual(s.lines.map((l) => l.params.value || l.params.word.slice(9)), ['split_exclude', '192.168.1.0/24 (Mein Zuhause)', '10.0.0.0/8', 'yes', 'split_include', '10.8.0.0/24 (VPN)', 'yes', 'android_only']);
     assert.ok(s.warnings.some((x) => x.key === 'mcp.warn.split_only_these'));
+    assert.deepEqual(s.warnings.slice(0, 2).map((x) => x.key.slice(9)), ['trial_first', 'trial_device_android']);
     const v = await onTrial(r);
     trials.fetched(phone, 'split');
     await keep(v.trial.id).expect(200);
@@ -346,7 +347,7 @@ describe('a network change of Claude', () => {
       for (const x of ['returned', 'person', 'changed', 'replaced']) assert.ok(s[`mcp.ui.trial.how.${x}`]);
       for (const x of ['running', 'returned', 'returned_now', 'changed', 'replaced', 'too_long']) assert.ok(s[`mcp.ui.reason.trial_${x}`]);
       for (const p of Object.keys(trials.PLACES)) assert.ok(s[`mcp.ui.trial.hint.${p}`]);
-      for (const x of ['dns_sees', 'dns_sees_claude', 'dns_nobody', 'dns_home', 'dns_names_gone', 'split_all_past', 'split_only_these', 'split_these_past', 'split_own_choice', 'split_unlocked']) assert.ok(s[`mcp.warn.${x}`]);
+      for (const x of ['trial_device', 'trial_device_android', 'dns_sees', 'dns_sees_claude', 'dns_nobody', 'dns_home', 'dns_names_gone', 'split_all_past', 'split_only_these', 'split_these_past', 'split_own_choice', 'split_unlocked']) assert.ok(s[`mcp.warn.${x}`]);
       assert.ok(s['mcp.ui.why.trial_running'] && s['mcp.err.trial_running'] && s['mcp.word.android_only'] && s['net_trial.err.other_app']);
       for (const m of ['off', 'exclude', 'include']) assert.ok(s[`mcp.word.split_${m}`]);
     }
