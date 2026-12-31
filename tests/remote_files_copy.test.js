@@ -87,6 +87,7 @@ describe('copying and moving', { skip: real.skip }, () => {
       assert.deepEqual([fs.readlinkSync(p('nach', 'von', 'link')), fs.readlinkSync(p('nach', 'von', 'tot'))], ['/etc/passwd', 'weg']);
       const mode = (...a) => (fs.statSync(p(...a)).mode & 0o7777).toString(8);
       assert.deepEqual([mode('nach', 'a.bin'), mode('nach', 'von', 'x.txt'), mode('nach', 'von', 'tief')], ['640', '755', '500'], 'setuid is not copied');
+      assert.equal(r.special, 1, 'and that is said');
       assert.ok(fs.existsSync(p('nach', 'von', 'leer')));
       assert.equal(text('von', 'x.txt'), 'x', 'the original stays');
       assert.deepEqual(parts(), []);
