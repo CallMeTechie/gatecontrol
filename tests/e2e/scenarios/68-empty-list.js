@@ -11,7 +11,6 @@ module.exports = (ctx) => {
   /** Is the address a word of its own in what the page says there? */
   const names = (text, address) => text.split(/[\s:,]+/).some((w) => w.replace(/\.$/, '') === address);
   const says = async (page, selector, address) => { for (let i = 0; i < 80; i++) { if (names(await page.textContent(selector), address)) return true; await page.waitForTimeout(100); } return false; };
-  const until = (page, fn, arg) => page.waitForFunction(fn, arg, { timeout: 8000 }).then(() => true, () => false);
   const withDb = (fn) => { const D = require('better-sqlite3'); const db = new D(process.env.GC_DB_PATH); db.pragma('busy_timeout = 5000'); try { return fn(db); } finally { db.close(); } };
   const seed = () => withDb((db) => {
     const device = Number(db.prepare("INSERT INTO peers (name, public_key, allowed_ips, enabled) VALUES ('e2e-tablet', ?, '10.8.0.211/32', 0)").run(crypto.randomBytes(32).toString('base64')).lastInsertRowid);
@@ -42,7 +41,7 @@ module.exports = (ctx) => {
         step('deleting the last device of a list names what nobody reaches any more', await says(page, '#confirm-message', LAST));
         await shot(page, 'empty-list-delete');
         await page.click('#btn-confirm-yes');
-        await until(page, (x) => !document.querySelector(x), menu);
+        await page.waitForSelector(menu, { state: 'detached', timeout: 8000 });
 
         await page.goto(BASE + '/dashboard');
         step('… and then it stands there as well', await says(page, 'main.main', LAST));
