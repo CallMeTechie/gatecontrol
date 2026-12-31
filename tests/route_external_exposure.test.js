@@ -368,7 +368,7 @@ describe('caddyConfig: external-exposure gate (remote_ip fail-closed)', () => {
     assert.ok(!Object.keys(route.match[0]).includes('remote_ip'), 'external route is not subnet-restricted');
   });
 
-  it('internal-only route with acl_enabled but ZERO peers still fails closed (subnet-restricted)', () => {
+  it('internal-only route with acl_enabled but ZERO peers lets nobody in', () => {
     const { buildCaddyConfig } = require('../src/services/caddyConfig');
     const cfg = buildCaddyConfig([
       { id: 3, domain: 'acl0.example.com', route_type: 'http', https_enabled: 1,
@@ -377,7 +377,7 @@ describe('caddyConfig: external-exposure gate (remote_ip fail-closed)', () => {
     ]);
     const route = findRouteByHost(cfg, 'acl0.example.com');
     assert.ok(route, 'route for acl0.example.com present in srv0');
-    assert.ok(route.match[0].remote_ip.ranges.includes('10.8.0.0/24'), 'falls closed to VPN subnet, not open');
+    assert.deepEqual(route.match[0].remote_ip.ranges, ['0.0.0.0/32'], 'an empty list: nobody, also not from the VPN');
   });
 
   it('internal-only route with acl_enabled AND a selected peer keeps the stricter /32 matcher', () => {

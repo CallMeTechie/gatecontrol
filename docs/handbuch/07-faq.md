@@ -425,6 +425,11 @@ machst, gilt immer für beides: die App **und** das VPN.
   Versionen noch solche, steht oben auf der Seite „Benutzer“ ein Hinweis mit einer
   Liste. Sieh sie durch und widerrufe oder schalte ab, was du nicht mehr brauchst.
   GateControl beendet nichts davon von selbst.
+- **App-Zugang früher beendet, Gerät noch im VPN:** In älteren Versionen endete beim
+  Sperren nur der Zugang der App. Solche Geräte stehen in derselben Liste. „Abschalten“
+  nimmt sie aus dem VPN, und sie bekommen neue Schlüssel, bevor sie wieder angehen.
+  Benutzt du das Gerät mit Absicht weiter, zum Beispiel mit einer WireGuard-Datei,
+  drücke „Ist in Ordnung“.
 - **Anmeldungen im Browser** des Geräts enden damit nicht, denn GateControl weiß
   dort nicht, welches Gerät es ist. Ist ein Gerät verloren, beende sie zusätzlich:
   - Verwaltung und „Mein Bereich“: Passwort ändern, oder „Benutzer“ → Person →
@@ -439,18 +444,20 @@ Bei einer Webadresse ist die Liste erlaubter Geräte eingeschaltet, es steht abe
 Gerät mehr darin. Dann lässt GateControl niemanden hinein. Früher galt eine leere Liste
 als „keine Einschränkung“; solche Adressen sind seit dem Update zu.
 
-Ausnahme: Waren Personen oder Gruppen eingetragen und ihre Geräte ausdrücklich nicht
-durchgelassen, hat das Update nur die leere Geräteliste ausgeschaltet. Dort bleibt alles
-wie bisher, und du bekommst einmal eine Mitteilung mit den Adressen. Schränke sie bei
-Bedarf ein, indem du die Liste einschaltest und Geräte anhakst.
-
 1. Öffne die Weiterleitung über „Probleme“ im Dashboard.
 2. Hake unter „Wer darf zugreifen?“ Geräte an, oder schalte die Zugriffskontrolle für
    Geräte aus. Ohne sie kommt jeder hinein, der die Adresse erreicht.
 
 Eine Liste wird auch leer, wenn du ihr letztes Gerät löschst. Der Dialog nennt die
 Adressen vorher. Für die Adresse von GateControl selbst gilt eine leere Liste nicht,
-damit du dich nicht aussperrst.
+damit du dich nicht aussperrst: Jeder, der sie erreicht, kommt auf die Anmeldeseite.
+
+**„Ohne Geräteschutz, bitte prüfen“:** Bei mindestens einer Webadresse war die
+Geräteliste eingeschaltet, aber leer. Sie hat niemanden abgehalten und ist jetzt
+ausgeschaltet. Jeder, der die Adresse erreicht, kommt bis zur Seite dahinter, auch wenn
+dort Personen eingetragen sind. Vielleicht wurde das letzte Gerät der Liste gelöscht.
+Hake Geräte an, wenn nur bestimmte hinein sollen. Ist es so gewollt, drücke unter
+„Probleme“ auf „Ist so gewollt“.
 
 **Prüfen:** Der Hinweis verschwindet unter „Probleme“, und die Adresse öffnet sich auf
 einem Gerät aus der Liste.

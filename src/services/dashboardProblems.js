@@ -34,7 +34,8 @@
 //                        yet (peers.js vpnPending); tried again every 30 s
 //   account_off          devices are on in the VPN while the account of their person is
 //                        disabled (deviceAccess.js)
-//   list_empty           the access list of an entry is on and holds nobody: nobody gets in (emptyLists.js)
+//   list_empty           the access list of an entry is on and holds nobody: nobody gets in (emptyLists.js); or the update
+//                        switched it off, for it had kept nobody out: until somebody says that is meant
 //   license_offline      the licence server cannot be reached, the signed
 //                        licence runs in its offline grace: days until the
 //                        fallback to Community (error from 3 days left)
@@ -379,8 +380,8 @@ function accountProblem() {
 
 /** An access list that is on and holds nobody (services/emptyLists.js). */
 function emptyListProblems(rows, rdpIds) {
-  const empty = new Map(require('./emptyLists').list().map((x) => [x.route, x.shut]));
-  return rows.filter((r) => empty.has(r.id)).map((r) => ({ id: 'list_empty:' + r.id, kind: 'list_empty', reason: empty.get(r.id) ? 'shut' : 'management', severity: 'warning', href: entryHref(r, rdpIds), since: null, entry: entryView(r, rdpIds) }));
+  const empty = new Map(require('./emptyLists').list().map((x) => [x.route, x.kind]));
+  return rows.filter((r) => empty.has(r.id)).map((r) => ({ id: 'list_empty:' + r.id, kind: 'list_empty', reason: empty.get(r.id), severity: 'warning', href: entryHref(r, rdpIds), since: null, entry: entryView(r, rdpIds) }));
 }
 
 /** A network change that was put back, but not everywhere yet (services/netTrial.js). */

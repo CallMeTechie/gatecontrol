@@ -1,59 +1,63 @@
 'use strict';
 
 // Web addresses whose access list is on and holds nobody (docs/groups.md): the web server lets nobody in, and somebody has to
-// know. In „Probleme“ as long as it is so, at the address in the editor, and once as a notice to the administrators.
+// know. In „Probleme“ as long as it is so, at the address in the editor, and once as a notice to the administrators. The same
+// for lists the update switched off, for they had kept nobody out (migration 192), until somebody says that this is meant.
 
 const { getDb } = require('../db/connection');
 const logger = require('../utils/logger');
 const settings = require('./settings');
 
-const TOLD = 'route_list_empty_told';
-const OFF = 'route_list_off_told'; // ids of migration 192: switched off for they restricted nothing, not told yet
-const lists = () => getDb().prepare("SELECT id, domain, label, acl_enabled, acl_people, user_ids, route_type FROM routes WHERE enabled = 1 AND acl_enabled = 1 AND route_type <> 'l4' ORDER BY domain").all();
+const TOLD = 'route_list_told'; // what the administrators were told of
+const OFF = 'route_list_off'; // ids: switched off by the update, not looked at yet
 const access = () => require('./groupAccess');
-const isEmpty = (r) => !access().aclRanges(r).ranges.length;
+const parse = (key) => { try { const v = JSON.parse(settings.get(key, '[]')); return Array.isArray(v) ? v : []; } catch { return []; } };
 const nameOf = (r) => r.domain || r.label || `#${r.id}`;
+const lists = () => getDb().prepare("SELECT * FROM routes WHERE enabled = 1 AND acl_enabled = 1 AND route_type <> 'l4' ORDER BY domain").all();
 
-/** → [{ route, domain, shut }] — shut: false, it is the address of GateControl itself (groupAccess.isManagement) */
-const list = () => lists().filter(isEmpty).map((r) => ({ route: r.id, domain: nameOf(r), shut: !access().isManagement(r) }));
-/** What nobody would reach any more without these devices. → names */
+/** → [{ route, domain, kind }] — 'shut'; 'own': GateControl itself, its empty list does not count (groupAccess.isManagement); 'off' */
+function list() {
+  const out = lists().filter((r) => !access().aclRanges(r).ranges.length).map((r) => ({ route: r.id, domain: nameOf(r), kind: access().isManagement(r) ? 'own' : 'shut' }));
+  for (const id of parse(OFF)) {
+    const r = getDb().prepare('SELECT id, domain, label FROM routes WHERE id = ? AND enabled = 1 AND acl_enabled = 0').get(id);
+    if (r) out.push({ route: r.id, domain: nameOf(r), kind: 'off' });
+  }
+  return out;
+}
+/** Without these devices: → { closes, opens } names of what nobody reaches any more, and of GateControl's own when everybody would */
 function without(peerIds) {
   const gone = new Set(peerIds.map(Number));
-  return lists().filter((r) => { const now = access().aclPeers(r); return now.length > 0 && now.every((p) => gone.has(p.peerId)) && !access().isManagement(r); }).map(nameOf);
+  const rows = lists().filter((r) => { const now = access().aclPeers(r); return now.length > 0 && now.every((p) => gone.has(p.peerId)); });
+  const own = rows.filter((r) => access().isManagement(r));
+  return { closes: rows.filter((r) => !own.includes(r)).map(nameOf), opens: own.map(nameOf) };
 }
-
-const say = (type, message, rows) => require('./activity').log(type, `${message}: ${rows.map((x) => x.domain).join(', ')}`, {
-  source: 'system', severity: 'warning', details: { items: rows.slice(0, 50).map((x) => ({ routeId: x.route, host: x.domain })), count: rows.length },
-});
-/** A backup from before the rule: its lists mean what they meant then. */
-function asBefore(db) {
+/** „Ist so gewollt“ → false: it is none of them */
+function meant(routeId) {
+  if (!parse(OFF).includes(routeId)) return false;
+  settings.set(OFF, JSON.stringify(parse(OFF).filter((id) => id !== routeId)));
+  return true;
+}
+/** A backup from before the rule: its lists mean what they meant then. ids: those that held no device in the file. */
+function asBefore(db, ids) {
   const m = require('../db/migrationList').migrations.find((x) => x.name === 'route_list_off');
   db.exec(m.sql);
-  m.run(db);
+  m.run(db, new Set(ids));
 }
 
-/** At the start, after a backup was put in and after devices were deleted: those nobody was told of yet, in one notice. Never throws. */
+const SAY = { shut: ['route_list_empty', 'Nobody gets in, the access list holds no device'], own: ['route_list_own', 'Everybody gets to the sign-in page of GateControl, the access list holds no device'],
+  off: ['route_list_off', 'The access list kept nobody out and is switched off now'] };
+/** At the start, after a backup was put in, and when a list may have become empty: what nobody was told of yet, one notice for each kind. Never throws. */
 function report() {
   try {
-    const now = list().filter((x) => x.shut);
-    let told = [];
-    try { told = JSON.parse(settings.get(TOLD, '[]')); } catch { told = []; }
-    if (!Array.isArray(told)) told = [];
-    const key = (x) => `${x.route}:${x.domain}`;
-    const fresh = now.filter((x) => !told.includes(key(x)));
-    if (fresh.length) {
-      say('route_list_empty', 'Nobody gets in, the access list holds no device', fresh);
+    const now = list();
+    const told = parse(TOLD);
+    const key = (x) => `${x.kind}:${x.route}:${x.domain}`;
+    for (const [kind, [type, message]] of Object.entries(SAY)) {
+      const fresh = now.filter((x) => x.kind === kind && !told.includes(key(x)));
+      if (fresh.length) require('./activity').log(type, `${message}: ${fresh.map((x) => x.domain).join(', ')}`, { source: 'system', severity: 'warning', details: { items: fresh.slice(0, 50).map((x) => ({ routeId: x.route, host: x.domain })), count: fresh.length } });
     }
-    let off = [];
-    try { off = JSON.parse(settings.get(OFF, '[]')); } catch { off = []; }
-    if (Array.isArray(off) && off.length) {
-      const rows = off.map((id) => getDb().prepare('SELECT id, domain, label FROM routes WHERE id = ? AND acl_enabled = 0').get(id)).filter(Boolean).map((r) => ({ route: r.id, domain: nameOf(r) }));
-      if (rows.length) say('route_list_off', 'The access list restricted no device and is switched off now, everything else stays as it was', rows);
-      settings.set(OFF, '[]');
-    }
-    const keys = JSON.stringify(now.map(key));
-    if (keys !== JSON.stringify(told)) settings.set(TOLD, keys);
+    if (JSON.stringify(now.map(key)) !== JSON.stringify(told)) settings.set(TOLD, JSON.stringify(now.map(key)));
   } catch (err) { logger.warn({ err: err.message }, 'empty access lists not looked at'); }
 }
 
-module.exports = { list, without, report, asBefore, TOLD, OFF };
+module.exports = { list, without, meant, report, asBefore, TOLD, OFF };

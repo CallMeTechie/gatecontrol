@@ -62,9 +62,20 @@ function rotateFail(req, res, err) {
 /** Map service-layer error messages to i18n keys */
 const VALIDATION_ERROR_MAP = {
   'already exists': 'error.peers.name_exists',
+  'No available IP addresses: ': 'error.peers.ips_waiting',
   'No available': 'error.peers.no_ips',
   'not found': 'error.peers.not_found',
 };
+
+/**
+ * POST /api/peers/delete-impact { ids } — only looked up: → { closes, opens } (services/emptyLists.js without): the web
+ * addresses nobody reaches without these devices, and GateControl's own when its list would be empty then
+ */
+router.post('/delete-impact', (req, res) => {
+  const ids = req.body && req.body.ids;
+  if (!Array.isArray(ids) || !ids.length || ids.length > 500 || !ids.every((n) => Number.isInteger(n) && n > 0)) return res.status(400).json({ ok: false, error: req.t('error.peers.bulk_invalid_ids') });
+  return res.json({ ok: true, ...require('../../services/emptyLists').without(ids) });
+});
 
 /**
  * POST /api/peers/batch — Batch enable/disable/delete peers
@@ -106,9 +117,6 @@ router.post('/batch', async (req, res) => {
       return res.json({ ok: true, affected });
     }
 
-    // only looked up: which web addresses nobody would reach any more
-    if (action === 'delete' && req.body.look === true) return res.json({ ok: true, closes: require('../../services/emptyLists').without(ids) });
-
     const affected = await peers.batch(action, ids, { by: personId(req) });
     res.json({ ok: true, affected, vpn_pending: peers.vpnPending() });
   } catch (err) {
@@ -121,6 +129,13 @@ router.post('/batch', async (req, res) => {
     }
     res.status(500).json({ ok: false, error: req.t('error.batch.failed') });
   }
+});
+
+// Only looked up { peer_ids, user_id }: what the devices would no longer reach with that person → { losing: [{ id, name, addresses }] }
+router.post('/owner-impact', (req, res) => {
+  const { peer_ids: ids, user_id: user } = req.body || {};
+  if (!Array.isArray(ids) || !ids.length || ids.length > 500 || !ids.every((n) => Number.isInteger(n) && n > 0)) return res.status(400).json({ ok: false, error: req.t('error.peers.bulk_invalid_ids') });
+  return res.json({ ok: true, losing: require('../../services/deviceGrants').losing(ids, user == null ? null : Number(user)) });
 });
 
 // Bulk owner assignment. Registered BEFORE '/:id' so the literal path isn't
@@ -139,8 +154,6 @@ router.post('/batch-owner', async (req, res) => {
     const grants = require('../../services/deviceGrants');
     const owner = user_id == null ? null : Number(user_id);
     const ids = getDb().prepare(`SELECT id FROM peers WHERE id IN (${peer_ids.map(() => '?').join(',')})`).all(...peer_ids).map((p) => p.id);
-    // to another person: what they lose, only looked up
-    if (req.body.look === true) return res.json({ ok: true, losing: grants.losing(ids, owner) });
     const lost = grants.assign(ids, owner);
     const settled = await grants.settle(lost, { by: personId(req) });
     res.json({ ok: true, affected: ids.length, grants_removed: lost, web_pending: !settled });
@@ -468,7 +481,7 @@ router.get('/:id/delete-impact', (req, res) => {
       },
       httpRoutes,
       rdpRoutes,
-      closes: require('../../services/emptyLists').without([id]),
+      ...require('../../services/emptyLists').without([id]),
     });
   } catch (err) {
     logger.error({ error: err.message }, 'Failed to compute delete impact');

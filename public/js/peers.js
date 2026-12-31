@@ -858,8 +858,10 @@ var DT = function (k, p) { return D.t(k, p); };
   function webHint(r) { if (r && r.web_pending) D.alert({ message: L('pl.web_pending'), danger: true }); }
   // to another person: what the devices may reach now does not go along
   async function ownerOk(ids, user) {
-    var r = await api.post('/api/v1/peers/batch-owner', { peer_ids: ids, user_id: user, look: true });
-    if (!r.ok) throw new Error(r.error);
+    var r = null;
+    try { r = await api.post('/api/v1/peers/owner-impact', { peer_ids: ids, user_id: user }); } catch (err) { r = null; }
+    // not known: said without the addresses
+    if (!r || !r.ok) return D.confirm({ danger: true, title: L('pl.owner_loses_title'), message: L('pl.owner_loses_unknown'), okLabel: L('pl.owner_loses_ok') });
     if (!r.losing.length) return true;
     return D.confirm({ danger: true, title: L('pl.owner_loses_title'), message: L('pl.owner_loses'), detail: r.losing.map(function (x) { return x.name + ': ' + x.addresses.join(', '); }).join(' · '), okLabel: L('pl.owner_loses_ok') });
   }
@@ -945,7 +947,7 @@ var DT = function (k, p) { return D.t(k, p); };
         return bulkDone(await api.post('/api/peers/batch', { action: 'disable', ids: ids() }));
       }
       if (act === 'delete') {
-        if (!await D.confirm({ message: L('pl.bulk_confirm_delete', { n: n }) + ownHint(selectedPeers()) + closesHint(await api.post('/api/peers/batch', { action: 'delete', ids: ids(), look: true })), danger: true, okLabel: DT('common.delete') })) return;
+        if (!await D.confirm({ message: L('pl.bulk_confirm_delete', { n: n }) + ownHint(selectedPeers()) + await deleteHint(ids()), danger: true, okLabel: DT('common.delete') })) return;
         return bulkDone(await api.post('/api/peers/batch', { action: 'delete', ids: ids() }));
       }
       if (act === 'group') {
@@ -1679,7 +1681,8 @@ var DT = function (k, p) { return D.t(k, p); };
         var policyNow = JSON.stringify(peerPolicyForm.getValue());
         if (policyNow !== peerPolicyLoaded) payload.client_policy = peerPolicyForm.getValue();
       }
-      if (!await ownerOk([Number(id)], payload.user_id)) return;
+      var was = allPeers.find(function (p) { return String(p.id) === String(id); });
+      if ((!was || (was.user_id == null ? null : Number(was.user_id)) !== payload.user_id) && !await ownerOk([Number(id)], payload.user_id)) return;
       var data = await api.put('/api/peers/' + id, payload);
       if (!data.ok) {
         if (data.fields) {
@@ -1767,11 +1770,16 @@ var DT = function (k, p) { return D.t(k, p); };
   // ─── Delete ──────────────────────────────────────────────
   var pendingDeleteId = null;
 
-  // the last device of an access list: which web addresses nobody reaches any more
-  function closesHint(r) { return r && r.ok && r.closes && r.closes.length ? ' ' + L('pl.delete_closes', { list: r.closes.slice(0, 6).join(', ') + (r.closes.length > 6 ? ', …' : '') }) : ''; }
+  // the last device of an access list: what nobody reaches any more, and what everybody does. Unknown: asked without it
+  async function deleteHint(ids) {
+    var r = null;
+    try { r = await api.post('/api/peers/delete-impact', { ids: ids }); } catch (err) { r = null; }
+    if (!r || !r.ok) return '';
+    var some = function (list) { return list.slice(0, 6).join(', ') + (list.length > 6 ? ', …' : ''); };
+    return (r.closes.length ? ' ' + L('pl.delete_closes', { list: some(r.closes) }) : '') + (r.opens.length ? ' ' + L('pl.delete_opens', { list: some(r.opens) }) : '');
+  }
   async function showConfirmDelete(id, name) {
-    var hint = '';
-    try { hint = closesHint(await api.get('/api/peers/' + id + '/delete-impact')); } catch (err) { hint = ''; }
+    var hint = await deleteHint([id]);
     pendingDeleteId = id;
     document.getElementById('confirm-message').textContent =
       L('pl.confirm_delete', { name: name || id }) + ownHint([peerById(id)].filter(Boolean)) + hint;
