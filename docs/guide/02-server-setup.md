@@ -381,6 +381,11 @@ Exception: with a valid “certificate for the names”, internal routes with a
 name of their own work below the zone, such as `nas-web.vpn.example.com` (see
 [2.12](#212-a-valid-certificate-for-the-names-in-the-vpn)).
 
+**Reserved names:** `wpad` and `isatap` are not possible. Browsers and Windows
+look for these names by themselves and would trust the device behind them with
+all their traffic. If a device was called that so far, it can no longer be
+reached under this name. Give it another one.
+
 Names under your own domain exist from server **1.271.0**. The Windows apps
 resolve them from GateControl Pro **1.85.0** and Community **1.49.0** – they
 create one DNS rule per zone for this. Older apps only resolve the spelling

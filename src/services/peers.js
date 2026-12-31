@@ -182,7 +182,7 @@ function announcePeerChange(before, after) {
   });
 }
 
-async function update(id, data) {
+async function update(id, data, { by = null } = {}) {
   const db = getDb();
   const peer = db.prepare('SELECT * FROM peers WHERE id = ?').get(id);
   if (!peer) throw new Error('Peer not found');
@@ -281,7 +281,7 @@ async function update(id, data) {
   activity.log('peer_updated', `Peer "${peer.name}" updated`, {
     source: 'admin',
     severity: 'info',
-    details: { peerId: id },
+    details: { peerId: id, ...(peer.enabled === updated.enabled ? {} : { enabled: updated.enabled === 1 }), ...(by === null ? {} : { userId: by }) },
   });
 
   dns.scheduleRebuild();
@@ -366,7 +366,7 @@ async function remove(id) {
   activity.log('peer_deleted', `Peer "${peer.name}" deleted`, {
     source: 'admin',
     severity: 'warning',
-    details: { peerId: id, ip: peer.allowed_ips },
+    details: { peerId: id, name: peer.name, hostname: peer.hostname || null, ip: peer.allowed_ips },
   });
 
   logger.info({ peerId: id, name: peer.name }, 'Peer deleted');
@@ -377,7 +377,8 @@ async function remove(id) {
 /**
  * Toggle peer enabled/disabled
  */
-async function toggle(id) {
+/** by: the person who did it (id), when it was one: whoever switches it on again is told */
+async function toggle(id, { by = null } = {}) {
   const db = getDb();
   const peer = db.prepare('SELECT * FROM peers WHERE id = ?').get(id);
   if (!peer) throw new Error('Peer not found');
@@ -406,7 +407,7 @@ async function toggle(id) {
   activity.log(
     newState ? 'peer_enabled' : 'peer_disabled',
     `Peer "${peer.name}" ${newState ? 'enabled' : 'disabled'}`,
-    { source: 'admin', severity: 'info', details: { peerId: id } }
+    { source: 'admin', severity: 'info', details: { peerId: id, ...(by === null ? {} : { userId: by }) } }
   );
 
   dns.scheduleRebuild();
@@ -723,7 +724,7 @@ async function checkExpiredPeers() {
  * Batch enable, disable, or delete peers.
  * Returns the count of affected peers.
  */
-async function batch(action, ids) {
+async function batch(action, ids, { by = null } = {}) {
   if (!['enable', 'disable', 'delete'].includes(action)) {
     throw new Error('Invalid batch action');
   }
@@ -735,7 +736,7 @@ async function batch(action, ids) {
 
   // Validate all IDs exist
   const placeholders = ids.map(() => '?').join(',');
-  const existing = db.prepare(`SELECT id, name FROM peers WHERE id IN (${placeholders})`).all(...ids);
+  const existing = db.prepare(`SELECT id, name, hostname FROM peers WHERE id IN (${placeholders})`).all(...ids);
   if (existing.length !== ids.length) {
     const found = new Set(existing.map(p => p.id));
     const missing = ids.filter(id => !found.has(id));
@@ -792,7 +793,7 @@ async function batch(action, ids) {
     {
       source: 'admin',
       severity: action === 'delete' ? 'warning' : 'info',
-      details: { peerIds: ids, action },
+      details: { peerIds: ids, action, ...(action === 'delete' ? { hostnames: existing.filter((p) => p.hostname).map((p) => ({ peerId: p.id, name: p.name, hostname: p.hostname })) } : {}), ...(by === null ? {} : { userId: by }) },
     }
   );
 
