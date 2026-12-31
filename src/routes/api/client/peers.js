@@ -127,6 +127,13 @@ router.post('/register', requireLimit('vpn_peers', peerCountFn), async (req, res
         actorId: req.tokenAuth ? (db.prepare('SELECT issued_by FROM api_tokens WHERE id = ?').get(req.tokenId) || {}).issued_by : null,
       });
       isNew = true;
+      // while the device was made: the access may have ended, or its account been disabled
+      const device = require('../../../services/deviceAccess');
+      const gone = req.tokenAuth ? device.gone(req.tokenId) : null;
+      if (gone) {
+        await peers.remove(peer.id);
+        return gone === 'ended' ? res.status(401).json({ ok: false, error: 'Unauthorized' }) : device.refuse(res, gone);
+      }
 
       activity.log('client_registered', `${clientLabel(platform)} "${uniqueName}" registered`, {
         source: 'api',
@@ -141,6 +148,7 @@ router.post('/register', requireLimit('vpn_peers', peerCountFn), async (req, res
     if (req.tokenAuth) {
       const bound = tokens.bindPeer(req.tokenId, peer.id);
       if (!bound) {
+        if (isNew) await peers.remove(peer.id);
         return res.status(403).json({ ok: false, error: 'Token is already bound to a different peer' });
       }
       logger.info({ tokenId: req.tokenId, peerId: peer.id }, 'Token bound to peer on registration');

@@ -317,6 +317,8 @@
     ['net_trial_stuck', 'dashboard.sum_net_trial'],
     ['gateway_offline', 'dashboard.sum_gateway_offline'],
     ['entry_down', 'dashboard.sum_entry_down'],
+    ['vpn_pending', 'dashboard.sum_vpn_pending'],
+    ['account_off', 'dashboard.sum_account_off'],
     ['sign_in_blocked', 'dashboard.sum_sign_in'],
     ['list_empty', 'dashboard.sum_list_empty'],
     ['tls_failed', 'dashboard.sum_tls_broken'],

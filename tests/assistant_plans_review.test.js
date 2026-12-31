@@ -294,7 +294,7 @@ describe('a route', () => {
     config.app.baseUrl = 'https://laden.example.com';
     try {
       w.fresh(); acl(0);
-      set({ acl_enabled: 1, target_kind: 'peer', peer_id: null, target_ip: '127.0.0.1', target_port: config.app.port });
+      set({ acl_enabled: 1, https_enabled: 1, mtls_enabled: 0, user_ids: null, target_kind: 'peer', peer_id: null, target_ip: '127.0.0.1', target_port: config.app.port });
       assert.deepEqual(codes(await w.propose('Schalte laden.example.com ein.', on)), ['public_open'], 'GateControl itself');
     } finally { config.app.baseUrl = was; }
     // none of the web guards stands before a TCP route

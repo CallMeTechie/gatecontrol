@@ -285,15 +285,16 @@ function deleteAuth(routeId, ipAddress) {
 /**
  * Create a new session for a route auth login
  */
-function createSession(routeId, email, ip, maxAge, twoFactorPending = false) {
+/** tokenId: the access of the app that opened it — the session ends with the access and rests with its device */
+function createSession(routeId, email, ip, maxAge, twoFactorPending = false, tokenId = null) {
   const db = getDb();
   const id = crypto.randomUUID();
   const expiresAt = new Date(Date.now() + maxAge).toISOString();
 
   db.prepare(`
-    INSERT INTO route_auth_sessions (id, route_id, email, ip_address, two_factor_pending, expires_at)
-    VALUES (?, ?, ?, ?, ?, ?)
-  `).run(id, routeId, email, ip || null, twoFactorPending ? 1 : 0, expiresAt);
+    INSERT INTO route_auth_sessions (id, route_id, email, ip_address, two_factor_pending, expires_at, token_id)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+  `).run(id, routeId, email, ip || null, twoFactorPending ? 1 : 0, expiresAt, tokenId);
 
   return { id, expiresAt };
 }
@@ -303,13 +304,16 @@ function createSession(routeId, email, ip, maxAge, twoFactorPending = false) {
  */
 function verifySession(sessionId, routeId) {
   const db = getDb();
-  return db.prepare(`
+  const s = db.prepare(`
     SELECT * FROM route_auth_sessions
     WHERE id = ?
       AND route_id = ?
       AND two_factor_pending = 0
       AND datetime(expires_at) > datetime('now')
   `).get(sessionId, routeId);
+  if (!s || s.token_id == null) return s;
+  const token = db.prepare('SELECT peer_id, installation_id FROM api_tokens WHERE id = ?').get(s.token_id);
+  return token && !require('./deviceAccess').resting(token) ? s : undefined;
 }
 
 /**

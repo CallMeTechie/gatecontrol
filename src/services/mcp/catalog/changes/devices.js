@@ -76,7 +76,8 @@ function offBecause(p) {
   if (p.license_disabled) return { why: 'license', ...at };
   if (p.expires_at && Date.parse(p.expires_at) <= Date.now()) return { why: 'expired', at: new Date(Date.parse(p.expires_at)).toISOString() };
   const owner = p.user_id === null ? null : getDb().prepare('SELECT enabled FROM users WHERE id = ?').get(p.user_id);
-  if (owner && !owner.enabled) return { why: 'owner', ...at };
+  if (p.off_reason === 'access') return { why: 'access', ...at };
+  if ((owner && !owner.enabled) || p.off_reason === 'account') return { why: 'owner', ...at };
   if (!e) return { why: 'unknown' };
   if (e.source === 'claude' || e.source === 'assistant') return { why: e.source, by: e.d.approvedBy || null, ...at };
   const by = nameOf(e.d.userId);
@@ -198,7 +199,7 @@ module.exports = {
     route: 'PUT /peers/:id/toggle', area: 'devices', effect: 'change',
     de: 'Gerät oder Gateway ein- oder ausschalten', en: 'Switch a device or gateway on or off',
     params: { id: { type: 'id', say: 'Number of the device from peers.list' }, on: { type: 'boolean', say: 'true: it may connect to the VPN, false: it may not' } },
-    state: ({ id }) => deviceState(id, (p) => ({ enabled: p.enabled === 1, address: String(p.allowed_ips).split(',')[0].trim().split('/')[0], ownerName: ownerName(p.user_id), behind: behind(id), off: p.enabled === 1 ? null : offBecause(p) })),
+    state: ({ id }) => deviceState(id, (p) => ({ enabled: p.enabled === 1, newKeys: p.new_keys === 1, claude: !!getDb().prepare('SELECT 1 FROM mcp_accesses WHERE peer_id = ? AND revoked_at IS NULL').get(id), address: String(p.allowed_ips).split(',')[0].trim().split('/')[0], ownerName: ownerName(p.user_id), behind: behind(id), off: p.enabled === 1 ? null : offBecause(p) })),
     plan(p, now, ctx) {
       notOwn(p.id, now, ctx);
       if (now.enabled === p.on) throw new McpError('no_change');
@@ -210,7 +211,7 @@ module.exports = {
           ...(p.on ? [['off_since', now.off.at ? { word: 'at', at: now.off.at } : { word: 'not_known' }], ['off_why', { word: `off_${now.off.why}`, ...(now.off.by ? { to: now.off.by } : { to: '–' }) }, ...(WARN_OFF[now.off.why] ? ['warn'] : [])]] : []),
           ...(routes.length ? [['behind', { word: routes.length === 1 ? 'addresses_1' : 'addresses_n', n: routes.length }, ...(p.on ? [] : ['warn'])]] : []),
           ...pools.map((g) => ['in_group', g.name, ...(!p.on && !g.others.length ? ['warn'] : [])])],
-        warnings: p.on ? ['device_gets_in', ...(WARN_OFF[now.off.why] ? [WARN_OFF[now.off.why]] : [])] : [now.gateway ? 'gateway_goes' : 'device_goes', ...(last.length ? ['group_empty'] : []), ...(now.owner === null && !now.gateway ? ['off_nobodys'] : [])],
+        warnings: p.on ? [now.newKeys ? 'device_new_keys' : 'device_gets_in', ...(WARN_OFF[now.off.why] ? [WARN_OFF[now.off.why]] : [])] : [now.gateway ? 'gateway_goes' : 'device_goes', ...(now.claude ? ['claude_rests'] : []), ...(last.length ? ['group_empty'] : []), ...(now.owner === null && !now.gateway ? ['off_nobodys'] : [])],
         undo: { function: 'peers.switch', params: { id: p.id, on: now.enabled } },
       };
     },

@@ -187,7 +187,8 @@ function announcePeerChange(before, after) {
 
 async function update(id, data, { by = null } = {}) {
   const db = getDb();
-  const peer = db.prepare('SELECT * FROM peers WHERE id = ?').get(id);
+  if (data.enabled) await freshKeys([Number(id)]);
+  let peer = db.prepare('SELECT * FROM peers WHERE id = ?').get(id);
   if (!peer) throw new Error('Peer not found');
 
   if (data.name !== undefined) {
@@ -239,25 +240,29 @@ async function update(id, data, { by = null } = {}) {
   // Handle user_id: explicit null clears owner, undefined means no change
   const userIdValue = data.userId !== undefined ? (data.userId == null ? null : Number(data.userId)) : undefined;
 
-  db.prepare(`
+  // on only with keys of its own: its access may have ended again while they were made
+  const save = db.prepare(`
     UPDATE peers SET
       name = COALESCE(?, name),
       description = COALESCE(?, description),
       dns = CASE WHEN ? = 1 THEN ? ELSE dns END,
       persistent_keepalive = COALESCE(?, persistent_keepalive),
+      off_reason = CASE WHEN ? IS NULL THEN off_reason ELSE NULL END,
       enabled = COALESCE(?, enabled),
       tags = COALESCE(?, tags),
       expires_at = CASE WHEN ? = 1 THEN ? ELSE expires_at END,
       group_id = CASE WHEN ? = 1 THEN ? ELSE group_id END,
       user_id = CASE WHEN ? = 1 THEN ? ELSE user_id END,
       updated_at = datetime('now')
-    WHERE id = ?
-  `).run(
+    WHERE id = ? AND (? = 0 OR enabled = 1 OR new_keys = 0)
+  `);
+  while (!save.run(
     data.name !== undefined ? sanitize(data.name) : null,
     data.description !== undefined ? sanitize(data.description) : null,
     data.dns === undefined ? 0 : 1, // emptied: as the server says
     data.dns || (peer.peer_type === 'gateway' ? config.wireguard.dns.join(',') : null),
     data.persistentKeepalive || null,
+    data.enabled !== undefined ? (data.enabled ? 1 : 0) : null,
     data.enabled !== undefined ? (data.enabled ? 1 : 0) : null,
     data.tags !== undefined ? sanitize(data.tags) : null,
     expiresAtValue !== undefined ? 1 : 0,
@@ -266,8 +271,12 @@ async function update(id, data, { by = null } = {}) {
     groupIdValue !== undefined ? groupIdValue : null,
     userIdValue !== undefined ? 1 : 0,
     userIdValue !== undefined ? userIdValue : null,
-    id
-  );
+    id, data.enabled ? 1 : 0
+  ).changes) {
+    await freshKeys([Number(id)]);
+    peer = db.prepare('SELECT * FROM peers WHERE id = ?').get(id);
+    if (!peer) throw new Error('Peer not found');
+  }
 
   // Before the WireGuard rewrite: a disabled device still hears it through the tunnel.
   const updated = db.prepare('SELECT * FROM peers WHERE id = ?').get(id);
@@ -319,6 +328,7 @@ async function remove(id) {
   const endRemote = remoteSessionsOf([id]);
   // Delete the peer row and its access rules atomically.
   db.transaction(() => {
+    require('./deviceAccess').endWith([id]);
     db.prepare('DELETE FROM peers WHERE id = ?').run(id);
     require('./caddySync').release([ipOf(peer)]);
     require('./accessRules').deleteForTarget('peer', id);
@@ -353,7 +363,7 @@ async function remove(id) {
 
   // Explicitly remove from running interface (syncconf doesn't remove peers)
   if (publicKey) {
-    try { await wireguard.removePeer(publicKey); } catch (err) { logger.debug({ err: err.message, peerId: id }, 'removing peer from running WireGuard interface failed'); }
+    await takeOut([publicKey]);
   }
 
   // Push the disabled-route state to Caddy so requests to those domains
@@ -378,13 +388,19 @@ async function remove(id) {
  * Toggle peer enabled/disabled
  */
 /** by: the person who did it (id), when it was one: whoever switches it on again is told */
-async function toggle(id, { by = null } = {}) {
+async function toggle(id, { by = null, reason = null } = {}) {
   const db = getDb();
-  const peer = db.prepare('SELECT * FROM peers WHERE id = ?').get(id);
+  let peer = db.prepare('SELECT * FROM peers WHERE id = ?').get(id);
   if (!peer) throw new Error('Peer not found');
 
   const newState = peer.enabled ? 0 : 1;
-  db.prepare('UPDATE peers SET enabled = ?, updated_at = datetime(\'now\') WHERE id = ?').run(newState, id);
+  // on only with keys of its own: its access may have ended again while they were made
+  const save = db.prepare('UPDATE peers SET enabled = ?, off_reason = ?, updated_at = datetime(\'now\') WHERE id = ? AND (? = 0 OR new_keys = 0)');
+  while (!save.run(newState, newState ? null : reason, id, newState).changes) {
+    await freshKeys([peer.id]);
+    peer = db.prepare('SELECT * FROM peers WHERE id = ?').get(id);
+    if (!peer) throw new Error('Peer not found');
+  }
   gatewaySshPeerChanged(peer, { ...peer, enabled: newState });
   if (!newState) remoteSessionsOf([id])();
 
@@ -397,11 +413,7 @@ async function toggle(id, { by = null } = {}) {
   // it only adds/updates. Explicitly remove the peer from the running
   // interface so the client is disconnected immediately.
   if (!newState && peer.public_key) {
-    try {
-      await wireguard.removePeer(peer.public_key);
-    } catch (err) {
-      logger.warn({ peerId: id, error: err.message }, 'Failed to remove peer from running interface');
-    }
+    await takeOut([peer.public_key]);
   }
 
   activity.log(
@@ -600,6 +612,65 @@ async function rewriteWgConfig(opts = {}) {
   return task;
 }
 
+// ─── What the running interface did not take over yet ────────────────────────
+// `wg syncconf` or `wg … remove` failed while the interface is up: the database says who may be in, the interface not yet.
+// Said to whoever changed it (vpnPending), and tried again until it holds.
+const RETRY_WG_MS = 30000;
+const strayKeys = new Set();
+let wgBehind = false;
+let wgRetry = null;
+
+const vpnPending = () => wgBehind || strayKeys.size > 0;
+function retryWg() {
+  if (wgRetry || !vpnPending()) return;
+  wgRetry = setTimeout(() => { wgRetry = null; settleWg().catch((err) => logger.warn({ err: err.message }, 'the running WireGuard interface is still behind')); }, module.exports._retryWgMs || RETRY_WG_MS);
+  if (wgRetry.unref) wgRetry.unref();
+}
+/** Keys out of the running interface: `wg syncconf` only adds and changes. */
+async function takeOut(keys) {
+  for (const key of keys.filter(Boolean)) {
+    let out = false;
+    try { out = (await wireguard.removePeer(key)) !== null; } catch (err) { logger.warn({ err: err.message }, 'removing peer from running WireGuard interface failed'); }
+    if (out) strayKeys.delete(key); else strayKeys.add(key);
+  }
+  // no interface, nobody in it
+  if (vpnPending() && !(await wireguard.isInterfaceUp().catch(() => false))) { strayKeys.clear(); wgBehind = false; }
+  retryWg();
+}
+/** Once more: the whole config, and what has to be out. At the start as well, for devices switched off before. */
+async function settleWg() {
+  const allowed = new Set(getDb().prepare('SELECT public_key FROM peers WHERE enabled = 1').all().map((p) => p.public_key));
+  for (const k of [...strayKeys]) if (allowed.has(k)) strayKeys.delete(k);
+  await rewriteWgConfig();
+  const off = new Set(getDb().prepare('SELECT public_key FROM peers WHERE enabled = 0').all().map((p) => p.public_key));
+  const inside = await wireguard.getStatus().then((s) => ((s && s.peers) || []).map((p) => p.publicKey), () => []);
+  await takeOut([...new Set([...strayKeys, ...inside.filter((k) => off.has(k))])]);
+  return !vpnPending();
+}
+
+/**
+ * New keys for devices whose access ended (deviceAccess.js): whoever still has the old config does not get in with it when the
+ * device is on again. Only while they are off, so the interface does not hear of it. → how many
+ */
+async function freshKeys(ids) {
+  let n = 0;
+  for (const p of ids.length ? getDb().prepare(`SELECT * FROM peers WHERE enabled = 0 AND new_keys = 1 AND id IN (${ids.map(() => '?').join(',')})`).all(...ids) : []) {
+    const k = await newKeys();
+    const now = getDb().prepare("SELECT datetime('now') AS t").get().t;
+    const done = getDb().transaction(() => {
+      // somebody else was faster: those keys may be on the device already
+      if (!getDb().prepare('UPDATE peers SET new_keys = 0 WHERE id = ? AND enabled = 0 AND new_keys = 1').run(p.id).changes) return false;
+      getDb().prepare(SET_KEYS).run(k.publicKey, encrypt(k.privateKey), encrypt(k.presharedKey), now, null, p.id);
+      return true;
+    })();
+    if (!done) continue;
+    activity.log('peer_keys_rotated', `Keys of peer "${p.name}" renewed: its access had ended`, { source: 'system', severity: 'info', details: { peerId: p.id, publicKey: keyPrefix(k.publicKey), previousPublicKey: keyPrefix(p.public_key) } });
+    await takeOut([p.public_key]);
+    n += 1;
+  }
+  return n;
+}
+
 async function _rewriteWgConfigInner({ strict = false } = {}) {
   const now = new Date();
   const db = getDb();
@@ -671,9 +742,11 @@ async function _rewriteWgConfigInner({ strict = false } = {}) {
 
     // Sync with running interface
     const synced = await wireguard.syncConfig();
+    wgBehind = synced === null;
     if (strict && synced === null) throw new Error('wg syncconf failed');
   } catch (err) {
     logger.error({ error: err.message }, 'Failed to rewrite WG config');
+    wgBehind = true;
     if (strict) throw err;
   }
 }
@@ -709,20 +782,32 @@ async function checkExpiredPeers() {
     pushControl((control) => control.peerState(expired.map((p) => p.id), false));
     remoteSessionsOf(expired.map((p) => p.id))('device_expired');
     await rewriteWgConfig();
-    // Remove expired peers from running interface
-    for (const peer of expired) {
-      if (peer.public_key) {
-        try { await wireguard.removePeer(peer.public_key); } catch (err) { logger.debug({ err: err.message, peerId: peer.id }, 'removing expired peer from running WireGuard interface failed'); }
-      }
-    }
+    await takeOut(expired.map((p) => p.public_key));
   }
+}
+
+/**
+ * Devices that a transaction of somebody else switches off (users.remove). Call it before; what it gives, after: their
+ * remote sessions end, they hear it, and they leave the running interface.
+ */
+function leaving(ids) {
+  const endRemote = remoteSessionsOf(ids);
+  const keys = ids.length ? getDb().prepare(`SELECT public_key FROM peers WHERE id IN (${ids.map(() => '?').join(',')})`).all(...ids).map((p) => p.public_key).filter(Boolean) : [];
+  return async () => {
+    if (!ids.length) return;
+    pushControl((control) => control.peerState(ids, false));
+    endRemote('device_disabled');
+    await rewriteWgConfig();
+    await takeOut(keys);
+    dns.scheduleRebuild();
+  };
 }
 
 /**
  * Batch enable, disable, or delete peers.
  * Returns the count of affected peers.
  */
-async function batch(action, ids, { by = null } = {}) {
+async function batch(action, ids, { by = null, reason = null } = {}) {
   if (!['enable', 'disable', 'delete'].includes(action)) {
     throw new Error('Invalid batch action');
   }
@@ -750,9 +835,14 @@ async function batch(action, ids, { by = null } = {}) {
 
   const endRemote = action === 'enable' ? null : remoteSessionsOf(ids);
   if (action === 'enable') {
-    db.prepare(`UPDATE peers SET enabled = 1, updated_at = datetime('now') WHERE id IN (${placeholders})`).run(...ids);
+    // each only with keys of its own: an access may have ended again while they were made
+    const waiting = db.prepare(`SELECT 1 FROM peers WHERE enabled = 0 AND new_keys = 1 AND id IN (${placeholders})`);
+    do {
+      await freshKeys(ids);
+      db.prepare(`UPDATE peers SET enabled = 1, off_reason = NULL, updated_at = datetime('now') WHERE id IN (${placeholders}) AND new_keys = 0`).run(...ids);
+    } while (waiting.get(...ids));
   } else if (action === 'disable') {
-    db.prepare(`UPDATE peers SET enabled = 0, updated_at = datetime('now') WHERE id IN (${placeholders})`).run(...ids);
+    db.prepare(`UPDATE peers SET off_reason = CASE WHEN enabled = 1 THEN ? ELSE off_reason END, enabled = 0, updated_at = datetime('now') WHERE id IN (${placeholders})`).run(reason, ...ids);
   } else if (action === 'delete') {
     // Block deleting any gateway that is the failover HOME of currently
     // pivoted loopback routes (FK ON DELETE SET NULL would silently null
@@ -765,6 +855,7 @@ async function batch(action, ids, { by = null } = {}) {
     }
     // Delete rows + their access rules atomically (one transaction).
     db.transaction(() => {
+      require('./deviceAccess').endWith(ids);
       require('./caddySync').release(db.prepare(`SELECT allowed_ips FROM peers WHERE id IN (${placeholders})`).all(...ids).map(ipOf));
       db.prepare(`DELETE FROM peers WHERE id IN (${placeholders})`).run(...ids);
       db.prepare(`UPDATE routes SET peer_id = NULL WHERE peer_id IN (${placeholders})`).run(...ids);
@@ -781,9 +872,7 @@ async function batch(action, ids, { by = null } = {}) {
   await rewriteWgConfig();
 
   // Explicitly remove peers from running interface (syncconf doesn't remove)
-  for (const pk of pubKeys) {
-    try { await wireguard.removePeer(pk); } catch (err) { logger.debug({ err: err.message }, 'removing peer from running WireGuard interface failed'); }
-  }
+  await takeOut(pubKeys);
 
   if (action === 'delete') {
     // whoever gets one of their addresses in the VPN next is in no list
@@ -941,12 +1030,7 @@ async function applyKeys(items) {
     throw rotateError('wg_write_failed', 'WireGuard config could not be written - keys restored');
   }
   // wg syncconf does not remove peers: the old keys must go explicitly
-  for (const it of items) {
-    if (!it.before.public_key || it.before.public_key === it.keys.publicKey) continue;
-    try { await wireguard.removePeer(it.before.public_key); } catch (err) {
-      logger.warn({ err: err.message, peerId: it.before.id }, 'removing the old key from the running WireGuard interface failed');
-    }
-  }
+  await takeOut(items.filter((it) => it.before.public_key !== it.keys.publicKey).map((it) => it.before.public_key));
   return now;
 }
 
@@ -1076,6 +1160,10 @@ function peersOfOwner(userId) {
 
 module.exports = {
   getAll,
+  freshKeys,
+  settleWg,
+  vpnPending,
+  leaving,
   batchGroup,
   batchAddTag,
   getById,

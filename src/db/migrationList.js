@@ -5324,6 +5324,23 @@ const migrations = [
       UPDATE routes SET monitoring_status = NULL, monitoring_last_change = NULL, monitoring_response_time = NULL WHERE target_kind = 'gateway';`,
   },
   {
+    version: 191,
+    name: 'device_access',
+    // A device and the access of its app belong together (docs/feature-device-access.md). off_reason: 'access', its access
+    // ended (on again when it is set up anew), 'account', the account of its person is disabled (on again with it),
+    // 'directory', switched off by a directory sync (on again with it, also those from before), else by hand.
+    // new_keys: before it is on again it gets new ones. token_id: the app that opened a web address; without its access, or with
+    // the device off, the session does not count — those from before do not say which app it was: the apps open the address anew.
+    sql: `
+      ALTER TABLE peers ADD COLUMN off_reason TEXT;
+      ALTER TABLE peers ADD COLUMN new_keys INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE route_auth_sessions ADD COLUMN token_id INTEGER;
+      UPDATE peers SET off_reason = 'directory' WHERE enabled = 0 AND id IN (
+        SELECT j.value FROM directory_links l, json_each(CASE WHEN json_valid(l.disabled_peer_ids) THEN l.disabled_peer_ids ELSE '[]' END) j);
+      DELETE FROM route_auth_sessions WHERE email LIKE 'app:%';`,
+    detect: (db) => hasColumn(db, 'peers', 'off_reason') && hasColumn(db, 'peers', 'new_keys') && hasColumn(db, 'route_auth_sessions', 'token_id'),
+  },
+  {
     version: 192,
     name: 'route_list_off',
     // An access list that is on and holds no device lets nobody in from now on (services/emptyLists.js). One case was a described

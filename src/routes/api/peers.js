@@ -118,7 +118,7 @@ router.post('/batch', async (req, res) => {
     }
 
     const affected = await peers.batch(action, ids, { by: personId(req) });
-    res.json({ ok: true, affected });
+    res.json({ ok: true, affected, vpn_pending: peers.vpnPending() });
   } catch (err) {
     logger.error({ error: err.message }, 'Failed to batch operate on peers');
     if (/gateway_is_failover_home/.test(err.message || '')) {
@@ -169,7 +169,9 @@ router.get('/', async (req, res) => {
     const policy = clientUpdates.getPolicy();
     // key_kind: how this peer gets new keys ("Schlüssel erneuern"): 'app' | 'manual' | 'gateway'
     const kinds = require('../../services/presharedKeys').kindsOf(list);
-    const enriched = list.map(p => clientPolicy.decoratePeer(clientUpdates.decoratePeer({ ...p, owner_name: p.user_id != null ? (uMap.get(p.user_id) || null) : null, key_kind: kinds.get(p.id) || null }, policy)));
+    // the device this request comes from: asked before it is switched off
+    const here = isToken(req) ? null : require('../../services/deviceAccess').deviceAt(req.ip);
+    const enriched = list.map(p => clientPolicy.decoratePeer(clientUpdates.decoratePeer({ ...p, ...(p.id === here ? { this_device: true } : {}), owner_name: p.user_id != null ? (uMap.get(p.user_id) || null) : null, key_kind: kinds.get(p.id) || null }, policy)));
     // Support bundles per device (admin session only — API tokens never see
     // anything about them): count and not yet opened ones for the list badge.
     if (!isToken(req)) {
@@ -485,7 +487,7 @@ router.get('/:id/delete-impact', (req, res) => {
 router.delete('/:id', async (req, res) => {
   try {
     await peers.remove(req.params.id);
-    res.json({ ok: true });
+    res.json({ ok: true, vpn_pending: peers.vpnPending() });
   } catch (err) {
     logger.error({ error: err.message }, 'Failed to delete peer');
     if (/gateway_is_failover_home/.test(err.message || '')) {
@@ -519,7 +521,7 @@ router.put('/:id/toggle', async (req, res) => {
       }
     }
     const peer = await peers.toggle(req.params.id, { by: personId(req) });
-    res.json({ ok: true, peer: stripPeer(peer) });
+    res.json({ ok: true, peer: stripPeer(peer), vpn_pending: peers.vpnPending() });
   } catch (err) {
     logger.error({ error: err.message }, 'Failed to toggle peer');
     const { status, error } = resolveError(req, err, VALIDATION_ERROR_MAP, 'error.peers.toggle');

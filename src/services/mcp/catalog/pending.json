@@ -325,6 +325,8 @@
  "DELETE /users/:id/sessions",
  "DELETE /users/:id/sessions/:ref",
  "PUT /users/:id/toggle",
+ "PUT /users/tokens-without-device/:tokenId/keep",
+ "PUT /users/devices-of-disabled/:peerId/off",
  "POST /users/:id/tokens",
  "PUT /users/settings/profile",
  "POST /waf/bans",

@@ -203,14 +203,14 @@ describe('scope device: the apps keep their own order', () => {
 });
 
 describe('who may call it', () => {
-  it('a token without an owner → 403 no_user; no token → 403 token_required; a disabled owner → 403', async () => {
+  it('a token without an owner → 403 no_user; no token → 403 token_required; a disabled owner → 503 for as long', async () => {
     const loose = tokens.create({ name: 'lay-loose', scopes: ['client'] }, '127.0.0.1').rawToken;
     assert.deepEqual((await supertest(app).get(URL).set('X-API-Token', loose).expect(403)).body, { ok: false, error: 'no_user' });
     assert.equal((await supertest(app).put(URL).set('X-API-Token', loose).send({ layout: LAYOUT }).expect(403)).body.error, 'no_user');
     assert.equal((await agent.get(URL).expect(403)).body.error, 'token_required');
     const disabled = H.makeUser('lay-off', { enabled: 0 });
     const offDev = H.makeDevice(disabled, { name: 'lay-off-phone' });
-    assert.equal((await get(offDev)).status, 403);
+    assert.deepEqual([(await get(offDev)).status, (await get(offDev)).body.error], [503, 'account_disabled']);
   });
 });
 

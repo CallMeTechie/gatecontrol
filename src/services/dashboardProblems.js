@@ -30,6 +30,10 @@
 //   sign_in_blocked      the sign-in in front of an entry lets nobody in: a second
 //                        factor after a code, which needs a password nobody has set, or one
 //                        CON10ER asked for that nobody has set up yet
+//   vpn_pending          the running WireGuard interface did not take over who may be in
+//                        yet (peers.js vpnPending); tried again every 30 s
+//   account_off          devices are on in the VPN while the account of their person is
+//                        disabled (deviceAccess.js)
 //   list_empty           the access list of an entry is on and holds nobody: nobody gets in (emptyLists.js); or the update
 //                        switched it off, for it had kept nobody out: until somebody says that is meant
 //   license_offline      the licence server cannot be reached, the signed
@@ -228,7 +232,7 @@ function entryHref(row, rdpIds) {
 
 const SEVERITY_RANK = { error: 0, warning: 1, info: 2 };
 const KIND_RANK = [
-  'net_trial_stuck', 'gateway_offline', 'entry_down', 'sign_in_blocked', 'list_empty', 'tls_failed', 'tls_paused', 'tls_expiring',
+  'vpn_pending', 'net_trial_stuck', 'gateway_offline', 'entry_down', 'account_off', 'sign_in_blocked', 'list_empty', 'tls_failed', 'tls_paused', 'tls_expiring',
   'update_failed', 'update_rolled_back', 'backup_failed', 'backup_incomplete', 'gateway_disk', 'waf_engine_missing',
   'gateway_vpn_cert_stale', 'license_upgrade', 'license_fallback', 'license_offline', 'child_vpn',
 ];
@@ -366,6 +370,12 @@ function signInProblems(db, rows, rdpIds) {
     AND (COALESCE(a.password_hash, '') = '' OR COALESCE(a.email, '') = '')`).all().map((a) => [a.route_id, a.auth_type === 'password' ? 'not_set_up' : 'second_factor']));
   return rows.filter((r) => why.has(r.id) && r.route_type !== 'l4')
     .map((r) => ({ id: 'sign_in:' + r.id, kind: 'sign_in_blocked', reason: why.get(r.id), severity: 'warning', href: entryHref(r, rdpIds), since: null, entry: entryView(r, rdpIds) }));
+}
+
+/** Devices still on while their account is disabled (services/deviceAccess.js): how many, no names. */
+function accountProblem() {
+  const n = require('./deviceAccess').ofDisabledAccounts().length;
+  return n ? [{ id: 'account_off', kind: 'account_off', severity: 'warning', href: '/users', since: null, devices: { count: n } }] : [];
 }
 
 /** An access list that is on and holds nobody (services/emptyLists.js). */
@@ -581,7 +591,8 @@ async function list({ now = Date.now(), access, people = false } = {}) {
   }
 
   // 3–7. Certificates (broken or expiring), update, off-site backups, WAF module, gateways with an old VPN certificate.
-  problems.push(...signInProblems(db, active, rdpIds), ...emptyListProblems(active, rdpIds), ...tlsProblems(), ...updateProblem(), ...backupProblems(db), ...(await backupIncompleteProblem()), ...gatewayDiskProblems(), ...wafEngineProblem(db), ...gatewayVpnCertProblems(now),
+  if (require('./peers').vpnPending()) problems.push({ id: 'vpn_pending', kind: 'vpn_pending', severity: 'error', href: '/logs', since: null });
+  problems.push(...accountProblem(), ...signInProblems(db, active, rdpIds), ...emptyListProblems(active, rdpIds), ...tlsProblems(), ...updateProblem(), ...backupProblems(db), ...(await backupIncompleteProblem()), ...gatewayDiskProblems(), ...wafEngineProblem(db), ...gatewayVpnCertProblems(now),
     ...netTrialProblem(), ...licenseProblems(), ...(people ? childProblems(now) : []));
 
   problems.sort((a, b) => {
