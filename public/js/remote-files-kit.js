@@ -65,14 +65,12 @@
 
   /**
    * The address of a file to download → a path of this site, or null. base: that of the area ("/remote/session/…/files"),
-   * query: ids of the server (base64url). Nothing else gets into it.
+   * key: from the server, good once; root: as administrator. Nothing else gets into it.
    */
-  var ID = /^[A-Za-z0-9_-]{1,8192}$/;
-  function downloadUrl(base, query) {
+  function downloadUrl(base, key, root) {
     if (typeof base !== 'string' || !/^\/[A-Za-z0-9_-]+(\/[A-Za-z0-9_-]+)*$/.test(base)) return null;
-    var keys = Object.keys(query);
-    if (!keys.every(function (k) { return ID.test(k) && typeof query[k] === 'string' && ID.test(query[k]); })) return null;
-    return '/' + base.slice(1).split('/').map(encodeURIComponent).join('/') + '/download?' + keys.map(function (k) { return k + '=' + encodeURIComponent(query[k]); }).join('&');
+    if (typeof key !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(key)) return null;
+    return '/' + base.slice(1).split('/').map(encodeURIComponent).join('/') + '/download/' + encodeURIComponent(key) + (root ? '?as=root' : '');
   }
 
   /** Ids in pieces one request can carry: the server takes 1000 entries, a proxy maybe no more than 100 KB. */
@@ -99,8 +97,8 @@
 
   // the codes the page has a sentence for (texts err_<code>)
   var KNOWN = ['exists', 'too_large', 'payload_too_large', 'not_found', 'not_file', 'denied', 'read_only', 'system', 'in_trash', 'mounted', 'moved', 'no_trash', 'no_space', 'busy', 'no_sftp', 'ended', 'timeout', 'closed', 'auth_failed', 'unreachable',
-    'host_key_mismatch', 'host_key_unpinned', 'invalid', 'offline', 'sudo_off', 'sudo_wait', 'second_factor', 'account_locked', 'no_sudo', 'sudo_limited', 'sudo_tty', 'sudo_missing', 'root_over'];
-  var SAME = { protocol: 'closed', short: 'closed', key_unreadable: 'auth_failed', is_folder: 'exists' };
+    'host_key_mismatch', 'host_key_unpinned', 'invalid', 'offline', 'areas', 'sudo_off', 'sudo_wait', 'second_factor', 'account_locked', 'no_sudo', 'sudo_limited', 'sudo_tty', 'sudo_missing', 'root_over'];
+  var SAME = { protocol: 'closed', short: 'closed', key_unreadable: 'auth_failed', credential_unreadable: 'auth_failed', credential_not_found: 'auth_failed', credential_required: 'auth_failed', is_folder: 'exists' };
   function errorKey(code) {
     var c = Object.prototype.hasOwnProperty.call(SAME, code) ? SAME[code] : code;
     return KNOWN.indexOf(c) >= 0 ? 'err_' + c : 'err_other';

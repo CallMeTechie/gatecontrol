@@ -101,6 +101,15 @@ module.exports = (ctx) => {
           const names = app.log.map((x) => x[0]).join(' ');
           step(`files as administrator (${theme}): „Beenden“ goes back to the account; the log says when, never the password`,
             !(await strip(p).isVisible()) && /Angemeldet als demo/.test(await p.textContent('.rf-foot')) && /sudo_refused sudo_on .*sudo_on sudo_off$/.test(names) && !/falsch|Beispiel/.test(JSON.stringify(app.log)), names);
+          await p.getByRole('button', { name: 'Mehr', exact: true }).click();
+          await p.getByRole('menuitem', { name: 'Als Administrator öffnen' }).click();
+          await type(p, PW);
+          await strip(p).waitFor();
+          await p.locator('.rterm-files .rf-x').click();
+          await p.locator('#rterm-files').waitFor({ state: 'hidden' });
+          await p.click('#rterm-btn-files');
+          await row(p, 'html').waitFor();
+          step(`files as administrator (${theme}): closing „Dateien“ ends it`, !(await strip(p).isVisible()) && app.log.at(-1)[0] === 'sudo_off', JSON.stringify(app.log.at(-1)));
           await p.context().close();
 
           tries._reset();

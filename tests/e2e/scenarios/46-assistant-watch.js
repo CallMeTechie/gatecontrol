@@ -80,10 +80,15 @@ module.exports = (ctx) => {
         await page.click('[data-go-obs="' + left + '"]');
         await visible(page, SIDE + ' [data-obs="' + left + '"]');
         await mock({ watch: { areas: Object.fromEntries(Object.keys(ON).map((k) => [k, 'off'])), settings: { orders: false, report: false } } });
-        const calls0 = (await mock({})).calls.length;
-        await go('/dashboard');
+        // only what the new page asks: the old one, still open, may read its observation once more just now (its connection for events came up)
+        await page.goto('about:blank');
+        const after = [];
+        const note = (r) => { if (/\/assistant\/watch/.test(r.url())) after.push(r.method() + ' ' + new URL(r.url()).pathname); };
+        page.on('request', note);
+        await page.goto(B + '/dashboard');
         await visible(page, '#as-start .as-sugb');
-        const after = (await mock({})).calls.slice(calls0).filter((c) => /\/watch/.test(c));
+        await page.waitForTimeout(500);
+        page.off('request', note);
         step('watch: switched off → an observation left open is neither fetched nor shown', !after.length && !(await count(SIDE)), after.join());
 
         // ── The number at the button; the sidebar never opens by itself ──
