@@ -250,14 +250,14 @@ describe('Caddy peer ACL: devices of released persons and group members', () => 
     db().prepare('UPDATE users SET enabled = 1 WHERE id = ?').run(eva);
   });
 
-  it('something listed but no address left → fails closed; nothing listed keeps the old behaviour', () => {
+  it('no address left, or nothing listed at all → fails closed', () => {
     const empty = groups().create({ kind: 'team', name: 'ACL-Leer' });
     const r2 = route('acl2.ga.test', { acl: 1 });
     access().setRouteGroups(r2, [empty.id]);
     const r3 = route('acl3.ga.test', { acl: 1 });
     const cfg = require('../src/services/caddyConfig').buildCaddyConfig(db().prepare('SELECT * FROM routes WHERE id IN (?, ?)').all(r2, r3));
     assert.deepEqual(rangesOf(cfg, 'acl2.ga.test'), ['0.0.0.0/32']);
-    assert.deepEqual(rangesOf(cfg, 'acl3.ga.test'), [], 'external route, ACL without anything listed: no peer matcher (as before)');
+    assert.deepEqual(rangesOf(cfg, 'acl3.ga.test'), ['0.0.0.0/32'], 'ACL without anything listed');
     assert.deepEqual(access().aclRanges({ id: r2, user_ids: null }), { configured: true, ranges: [] });
   });
 

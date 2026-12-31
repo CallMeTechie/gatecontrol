@@ -252,12 +252,29 @@ lets through the source IPs of the listed devices **plus the devices of the
 listed persons and of the effective group members** (peers the person owns
 and peers bound to their app tokens; gateways never). When something is listed
 but no address results (empty group, everybody disabled), the route fails
-closed (`0.0.0.0/32`); with nothing listed it behaves as before. Membership
+closed (`0.0.0.0/32`), and so does a list with nothing in it at all. Membership
 changes (`groups.events`), device and account changes (activity events
 `peer_*`, `token_*`, `client_registered`, `client_enrollment_redeemed`,
 `device_usage_changed`, `user_toggled`, `user_updated`, `user_deleted`)
 rebuild the Caddy config — throttled to at most one reload per 5 seconds and
 only when a route with the ACL depends on persons or groups.
+
+**Empty list = nobody.** An access list that is on and holds no device lets nobody in, whatever way it became empty: saved
+that way, the last device deleted, a group without members, an account disabled, a backup. Before, a list without any entry
+kept nobody out.
+
+- **One case stays as it was:** people or groups entered, their devices not let through (`acl_people = 0`), no device ticked, so that
+  people only decide who sees and opens the address. Migration 192 switches the list off there (`acl_enabled = 0`). A backup from
+  before (without `empty_lists`) is treated the same way, for routes whose `acl_peer_names` were empty in the file.
+- **GateControl itself:** an empty list does not count at a web address that really leads to it, under the name and port of
+  `GC_BASE_URL` (`groupAccess.isManagement`): everybody gets to its sign-in page.
+- **Said** by `services/emptyLists.js`: under „Probleme“ (`list_empty`, reason `shut`, `own` or `off`; `off` until the list is on again or
+  somebody says „Ist so gewollt“, `POST /system/notices/route-list-off/dismiss`), once per address as a notice to the administrators
+  (`route_list_empty`, `route_list_own`, `route_list_off`), and before devices are deleted (`POST /peers/delete-impact` → `closes`, `opens`).
+- **The address of a deleted device** is not given to a new one until the web server has taken over the lists
+  (`caddySync.release`, `utils/ip.js`), also after a restart.
+
+Forwards of a port (L4) have no access list, only the IP filter; there an empty allow list lets nobody in either.
 
 **Geräte der Personen und Gruppen durchlassen** (`routes.acl_people`). A
 switch under the ACL toggle decides whether persons and groups count for
@@ -268,8 +285,7 @@ Caddy at all:
   results.
 - **Off**: only the ticked devices pass ("Aus: Nur die angehakten Geräte
   kommen durch, Personen und Gruppen steuern nur die Sichtbarkeit.") —
-  exactly the behaviour before groups existed, including "ACL on, no device
-  ticked = no peer matcher". Persons and groups then only decide who sees and
+  no device ticked = nobody. Persons and groups then only decide who sees and
   opens the route (app, portal tiles, route login, "Was sieht <Name>?"); that
   part never depends on the switch. Membership changes do not rebuild Caddy
   for such routes.
