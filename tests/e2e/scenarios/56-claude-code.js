@@ -294,6 +294,10 @@ module.exports = (ctx) => {
         await look('routes.point', { id: ids.open, device: ids.phone, port: 8080 }, 'Die Seite läuft jetzt auf dem anderen Gerät.', ['Führt bisher zu', 'Alle im Internet', 'landet danach bei diesem Ziel'], '23-ziel');
         await look('routes.add_port', { protocol: 'tcp', listen: 2222, device: ids.printer, port: 22, visible: 'internet' }, 'Für die Fernwartung.', ['Port ins Internet öffnen', 'Port 2222', 'fernsteuern'], '24-port');
         await look('routes.delete', { id: ids.inner }, 'Wird nicht mehr gebraucht.', ['Webadresse löschen', 'Alle Einstellungen gehen verloren', 'lässt sich nicht zurücknehmen'], '25-loeschen');
+        // ── The home network ──
+        await look('home.open_for_alexa', { gateway: ids.gateway }, 'Alexa soll die Lampen schalten.', ['Alexa koppeln', '60 Sekunden lang jede neue App', 'lässt sich nicht zurücknehmen'], '39-alexa');
+        await look('home.rename_device', { gateway: ids.gateway, device: ids.inhouse, name: 'Tablet Küche' }, 'So findest du es leichter.', ['Gerät im Heimnetz umbenennen', 'android-7f3a', '02:00:00:00:00:41', 'noch nicht bestätigt'], '40-heimnetz-name');
+        await look('home.switch', { gateway: ids.gateway, feature: 'internet_quality', on: true }, 'Damit wir die Ausfälle sehen.', ['Internetqualität einschalten', 'pi-keller'], '41-heimnetz-schalter');
         await world({ claude: { more: true } });
         await page.goto(`${B}/peers/${claude.id}/claude`);
         step('claude: something was added, or it was too much: says why it asks again', await has('kann Claude jetzt mehr als vorher') && await has('in kurzer Zeit sehr viel geändert'));

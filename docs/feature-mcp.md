@@ -10,7 +10,7 @@ Umkehrbare erst nach Bestätigung am Handy, auf Wunsch zeitlich begrenzt ohne R�
 | C | Verzeichnis (`services/mcp/catalog/`), 188 lesende Funktionen, davon 30 `personal`, Verteiler (`dispatch.js`), Formfilter (`shape.js`), Freitext (`cleaner.js`) | **vorhanden** |
 | D | Eingang `/mcp` (`src/routes/mcp.js`, `services/mcp/{keys,protocol,tools,reads}.js`, Migration 186), Lesen; Seite „Claude Code“ je Rechner | **vorhanden** |
 | E | Ändern mit Bestätigung und Rückgängig (`catalog/changes/`, `gc_change`, `gc_wait`, `gc_undo`, Migration 187) | E1 **vorhanden**: Ablauf, Bestätigungsseite, Protokoll mit „Rückgängig“ und zwei Funktionen (`peers.rename`, `routes.switch`). E2 **vorhanden**: Webadresse anlegen und schließen (`web.js`), „Lieber mit Anmeldung davor“, Domain je Zugang, Bremse (`brake.js`), Migration 188 |
-| F | die übrigen Funktionen, in Gruppen | F1 **vorhanden**: Geräte und Gateways im Alltag (`devices.js`, `gateways.js`). F2 **vorhanden**: Webadressen und Hosts (`addresses.js`, `hosts.js`). F3 bis F12 geplant |
+| F | die übrigen Funktionen, in Gruppen | F1 **vorhanden**: Geräte und Gateways im Alltag (`devices.js`, `gateways.js`). F2 **vorhanden**: Webadressen und Hosts (`addresses.js`, `hosts.js`). F4 **vorhanden**: Heimnetz im Alltag (`home.js`). F3 und F5 bis F12 geplant |
 | G | Vollzugriff auf Zeit | geplant |
 | H | Funktionen der Plugins | geplant |
 
@@ -277,7 +277,25 @@ Solche Adressen tragen „Claude Code (Rechner)“ in der Beschreibung.
 - **Prüfen** geht je Gateway höchstens alle 30 Sekunden, der **Selbsttest** alle 10 Minuten (`too_soon`), egal wie viele Zugänge fragen.
 - **Prüfwert:** `place.deviceSum`, die ganze Zeile des Geräts, sein Teil als Gateway, seine Regeln und Verbünde, ohne Messwerte. Jede Funktion, die ein Gerät nennt, benutzt ihn.
 
-Noch nicht aufrufbar bleiben hier: Suche im Heimnetz (ihr Ergebnis ist `personal`), ihre Einstellungen, Support-Pakete anfordern, die Tag-Liste selbst, gescheiterte Updates verwerfen.
+Noch nicht aufrufbar bleiben hier: die Einstellungen der Suche im Heimnetz, Support-Pakete anfordern, die Tag-Liste selbst, gescheiterte Updates verwerfen.
+
+### Heimnetz (F4)
+
+| Funktion | Allein möglich | Rückweg |
+|---|---|---|
+| `home.rename_device` | ja; fragt bei Geräten, die neu oder „Im Blick“ sind oder einer Person gehören | alter Name |
+| `home.rename_sensor` (nur übernommene Sensoren) | ja | alter Name |
+| `home.scan`, `home.find_printers`, `home.map_zigbee`, `home.radio_check`, `home.measure_wifi`, `home.channel_advice`, `home.channel_job`, `home.radio_firmware` | ja | keiner nötig, sie ändern nichts |
+| `home.speedtest`, `home.test_uplink`, `home.search_lamps`, `home.blink_lamp`, `home.reconnect_zigbee`, `home.check_domain` | nein | keiner nötig |
+| `home.switch` (Netzwerk-Wächter, offene Ports prüfen, Internetqualität, Drucken & Scannen), `home.set_cache` | nein | alte Werte |
+| `home.forget_device`, `home.forget_sensor`, `home.clear_cache`, `home.open_for_alexa`, `home.connect_smarthome`, `home.alarm_seen` | nein, schwer umkehrbar | keiner |
+
+- **Suchen und Messen antwortet mit „gestartet“ oder mit Zahlen.** Wer zu Hause ist, steht weiter nur in `home.devices`, und das ist `personal`. Kein Aufruf nimmt ein Ziel an, außer der Domain und der Lampe; diese beiden fragen.
+- **Pausen** gelten je Gateway und Funktion, egal wie viele Zugänge fragen (`too_soon`): Funkkarte, Geschwindigkeitstest und Notleitung 10 Minuten, die anderen 5 bis 60 Sekunden.
+- **Vorher geprüft:** Gateway an, Funktion eingeschaltet (`switched_off_there`), vom Gateway beherrscht (`gateway_too_old`), Smart Home vorhanden (`smart_home_not_there`). Für etwas, das nicht gehen kann, wird niemand gefragt.
+- **`home.open_for_alexa` und `home.connect_smarthome`** öffnen den Zigbee-Dienst 60 Sekunden lang für jede App im Heimnetz. Sie fragen immer, auch im Vollzugriff.
+- **Nie über Claude:** Schlüssel verschlüsselter Sensoren. Sensoren übernehmen, Besitzer und Anwesenheit eines Geräts, einzelne Arten im Zwischenspeicher und alle anderen Schalter eines Gateways bleiben in `pending.json`.
+- `PUT …/wlan/devices/:mac/name` ändert denselben Namen wie `home.rename_device` und steht deshalb unter `covered`.
 
 ### Webadressen und Hosts (F2)
 
@@ -474,7 +492,7 @@ im Schlüssel gespeicherten. Die Quelle kommt aus Caddy: `trust proxy` muss `loo
 `/peers/<id>/claude` (`claude-code.njk`, `claude-code.js`), eine Seite des Kerns. Hinein geht es über „Claude Code“ im Menü (`/claude-code`; sichtbar mit Lizenz, sobald es einen Linux-Rechner mit Agent gibt; bei genau einem direkt zu dessen Seite)
 und über „⋯“ beim Rechner unter „Peers / Clients“.
 
-- Sie zeigt nur, was sich benutzen lässt: `stage.USABLE`. In E1 sind das „Nachsehen“ (Allein, Aus), „Ins Internet öffnen“ (Fragen, Aus) und „Geräte und Gateways“ (Allein, Fragen, Aus). **Alles andere speichert sie als „Aus“**, damit nichts zu gelten beginnt, was niemand gesehen hat.
+- Sie zeigt nur, was sich benutzen lässt: `stage.USABLE`. In E1 sind das „Nachsehen“ (Allein, Aus), „Ins Internet öffnen“ (Fragen, Aus) und „Geräte und Gateways“ (Allein, Fragen, Aus), mit F4 auch „Heimnetz“ (Allein, Fragen, Aus). **Alles andere speichert sie als „Aus“**, damit nichts zu gelten beginnt, was niemand gesehen hat.
   Zugänge aus D haben die neuen Bereiche deshalb auf „Aus“.
 - **Eine Anfrage** hat eine eigene Seite, `/claude-code/<Nummer>`: was sich ändert (Sätze von GateControl), Warnungen, getrennt davon die Begründung von Claude, „Mit Passkey bestätigen“, „Ablehnen“, Restzeit. Der Passkey wird sofort gefragt, der Knopf ist die Entscheidung; mit der 2FA-App kommt der gemeinsame Dialog.
   Danach steht dort, was daraus geworden ist. „Lieber mit Anmeldung davor“ kommt mit „Webadresse anlegen“ (E2).

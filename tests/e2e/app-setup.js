@@ -134,7 +134,9 @@ async function control(b) {
     const lost = Number(add.run('laptop-alt', 'k-laptop', '10.8.0.44/32', null, null).lastInsertRowid);
     db().prepare('UPDATE peers SET enabled = 0 WHERE id = ?').run(lost);
     db().prepare("INSERT INTO activity_log (event_type, message, details, source, severity, created_at) VALUES ('peer_disabled', 'x', ?, 'admin', 'info', datetime('now', '-9 days'))").run(JSON.stringify({ peerId: lost, userId: db().prepare("SELECT id FROM users WHERE role = 'admin' ORDER BY id LIMIT 1").get().id }));
-    await require('../../src/services/gateways').createGateway({ name: 'pi-keller' });
+    const house = (await require('../../src/services/gateways').createGateway({ name: 'pi-keller' })).peer.id;
+    db().prepare('UPDATE gateway_meta SET last_health = ? WHERE peer_id = ?').run(JSON.stringify({ telemetry: { capabilities: ['radio'], radio: { stack: 'deconz' } } }), house);
+    db().prepare("INSERT INTO netwatch_devices (peer_id, mac, hostname, status, first_seen, last_seen, created_at) VALUES (?, '02:00:00:00:00:41', 'android-7f3a', 'new', 1, 1, 1)").run(house);
     const publish = require('../../src/services/assistant/plans/actions/publish');
     publish.reachable = async () => {}; // no DNS here
     publish.guard = async (routeId) => { db().prepare('UPDATE routes SET external_enabled = 1 WHERE id = ?').run(routeId); };
@@ -164,7 +166,7 @@ async function control(b) {
   let ids;
   if (b.claude && b.claude.ids) {
     const web = (d) => db().prepare('SELECT id, enabled FROM routes WHERE domain = ?').get(d);
-    ids = { web: db().prepare("SELECT COUNT(*) AS n FROM routes WHERE domain LIKE '%.werkstatt.example.com' AND claude_ref IS NOT NULL").get().n, open: web('vorschau.example.com').id, on: web('vorschau.example.com').enabled, inner: web('intern.example.com').id, print: web('druck.example.com').id, phone: db().prepare("SELECT id FROM peers WHERE name LIKE 'telefon%'").get().id, lost: db().prepare("SELECT id FROM peers WHERE name = 'laptop-alt'").get().id, gateway: db().prepare("SELECT id FROM peers WHERE name = 'pi-keller'").get().id, printer: db().prepare("SELECT id FROM peers WHERE name LIKE 'drucker%'").get().id };
+    ids = { web: db().prepare("SELECT COUNT(*) AS n FROM routes WHERE domain LIKE '%.werkstatt.example.com' AND claude_ref IS NOT NULL").get().n, open: web('vorschau.example.com').id, on: web('vorschau.example.com').enabled, inner: web('intern.example.com').id, print: web('druck.example.com').id, phone: db().prepare("SELECT id FROM peers WHERE name LIKE 'telefon%'").get().id, lost: db().prepare("SELECT id FROM peers WHERE name = 'laptop-alt'").get().id, gateway: db().prepare("SELECT id FROM peers WHERE name = 'pi-keller'").get().id, inhouse: db().prepare("SELECT id FROM netwatch_devices WHERE hostname = 'android-7f3a'").get().id, printer: db().prepare("SELECT id FROM peers WHERE name LIKE 'drucker%'").get().id };
   }
   if (b.claude && b.claude.age) db().prepare("UPDATE admin_passkeys SET created_at = datetime('now', ?)").run(`-${b.claude.age} days`);
   if (b.claude && b.claude.reads) {
