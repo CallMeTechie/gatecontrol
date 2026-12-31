@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.373.2] — 2026-12-31
+
+### Fixes
+- der Einzeiler für Linux-Rechner sagt, wenn GateControl zu oft gefragt wurde (#721)
+
+---
+
 ## [1.373.1] — 2026-12-31
 
 ### Fixes
