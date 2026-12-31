@@ -5661,7 +5661,7 @@
   "us.nodev.unused": "noch nie benutzt",
   "us.nodev.nobody": "Ohne Besitzer",
   "us.nodev.keep": "Ist in Ordnung",
-  "us.nodev.intro": "Hier stehen Geräte deaktivierter Konten und App-Zugänge, zu denen es kein Gerät im VPN mehr gibt. Was du nicht kennst oder nicht mehr brauchst, schalte ab oder widerrufe es. GateControl beendet nichts davon von selbst.",
+  "us.nodev.intro": "Hier stehen Geräte und App-Zugänge, die vielleicht niemand mehr braucht. Schalte ab oder widerrufe, was du nicht kennst. GateControl beendet nichts davon von selbst.",
   "us.nodev.open": "Ansehen…",
   "us.nodev.off_text": "Das Gerät kommt danach weder in die App noch ins VPN. Aktivierst du das Konto von {{user}} wieder, geht auch das Gerät wieder an, ohne neue Einrichtung.",
   "us.nodev.off_title": "„{{name}}“ abschalten?",

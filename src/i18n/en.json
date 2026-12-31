@@ -5661,7 +5661,7 @@
   "us.nodev.unused": "never used",
   "us.nodev.nobody": "No owner",
   "us.nodev.keep": "Is all right",
-  "us.nodev.intro": "These are devices of disabled accounts, and app accesses whose device is no longer in the VPN. Switch off or revoke what you do not know or no longer need. GateControl ends none of it by itself.",
+  "us.nodev.intro": "Here are devices and app accesses that maybe nobody needs any more. Switch off or revoke what you do not know. GateControl ends none of it by itself.",
   "us.nodev.open": "Look…",
   "us.nodev.off_text": "The device then gets neither into the app nor into the VPN. Enable the account of {{user}} again and the device is on again as well, without setting it up anew.",
   "us.nodev.off_title": "Switch “{{name}}” off?",
