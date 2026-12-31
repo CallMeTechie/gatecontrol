@@ -18,6 +18,7 @@ const parts = require('./parts');
 const mounts = require('./mounts');
 const { Staged } = require('./staged');
 const { openSame } = require('./same');
+const { here } = require('./move');
 const { SftpError } = require('./sftp');
 
 const RESERVE = 16 * 1024 * 1024; // stays free on the device
@@ -178,10 +179,11 @@ class Job {
   async _one(name) {
     const { area } = this;
     const s = await area._sftp();
-    const from = await paths.real(s, paths.join(this.from, name));
+    await here(s, [this.from, this.to]); // the folders the person saw
+    const from = paths.join(this.from, name);
     const a = await s.lstat(from);
     if (a.type !== 'dir' && a.type !== 'file' && a.type !== 'link') throw new SftpError('not_file');
-    const to = (await s.realpath(this.to)).raw;
+    const { to } = this;
     const list = await mounts.read(s);
     // the same folder can have several paths (bind mounts): what it is counts, not how it is called
     const every = list ? mounts.names(list, to) : [to];
@@ -205,8 +207,8 @@ class Job {
       // the one that is replaced must not hold what comes
       if (replace && inside(from, target)) throw new SftpError('into_itself');
     }
-    const [here, there] = await Promise.all([s.space(paths.split(from).dir), s.space(to)]);
-    const near = this.move && !(here && there && here.id !== there.id) && mounts.same(list, from, to) !== false;
+    const [ours, theirs] = await Promise.all([s.space(paths.split(from).dir), s.space(to)]);
+    const near = this.move && !(ours && theirs && ours.id !== theirs.id) && mounts.same(list, from, to) !== false;
     const what = { path: area._show(from), to: area._show(target), ...(replace ? { replaced: true } : {}) };
     const how = await area._change(s, this.move ? 'move' : 'copy', what, async (d) => {
       if (near) {
@@ -220,7 +222,7 @@ class Job {
       Object.assign(d, made);
       if (!this.move) return 'copied';
       // all of it is there: the original goes where it can be brought back from
-      try { await area.trash.put(from, { system: this.confirm != null }); return 'moved'; } catch (e) { if (s.closed) throw e; d.kept = true; return 'kept'; }
+      try { await area.trash.put(from, { system: this.confirm != null }); return 'moved'; } catch (e) { if (s.closed || e.place) throw e; d.kept = true; return 'kept'; }
     });
     // only now: does it fail, the old one still has to come back
     area._forget(target);

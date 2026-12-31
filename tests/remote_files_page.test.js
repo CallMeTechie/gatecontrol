@@ -404,10 +404,10 @@ describe('the file area behind the page', { skip: real.skip }, () => {
               const at = String(a[0]);
               let now = null;
               if (k === 'lstat' && at === p('z.conf')) { looked++; now = moved ? 'look' : looked === 2 ? 'free' : null; }
-              if (k === 'rename' && at.includes('/Trash/files/')) now = 'rename';
+              if (k === 'rename' && at.includes('/Trash/files/')) { now = 'rename'; moved = true; } // the look after it is asked for at once
               if (k === 'unlink' && at.endsWith('.trashinfo')) now = 'info';
               if (now === step && how === 'before') stop();
-              try { return await f.apply(s, a); } finally { if (now === 'rename') moved = true; if (now === step && how === 'after') stop(); }
+              try { return await f.apply(s, a); } finally { if (now === step && how === 'after') stop(); }
             };
           }
           w.uploads.get(b.u.upload).used -= 31 * 60000;
@@ -555,8 +555,7 @@ describe('the file area behind the page', { skip: real.skip }, () => {
       const gone = new Promise((r) => { w.sftp.onClosed(r); });
       w.client.end();
       await gone;
-      await act({ op: 'list', dir: id(home) });
-      const s = w.sftp;
+      const s = await w._sftp(); // not by a list: that looks after the bin as well, with handles of its own
       const { fstat, closeHandle } = s;
       let n = 0;
       s.fstat = () => Promise.reject(new SftpError('failure'));

@@ -26,6 +26,7 @@ const owners = require('./owners');
 const { Trash } = require('./trash');
 const { Upload, download } = require('./transfer');
 const { Job, numbered } = require('./copy');
+const { here } = require('./move');
 const { SftpError } = require('./sftp');
 
 const PART_BYTES = 8 * 1024 * 1024;
@@ -234,8 +235,10 @@ class Workspace {
       return r;
     } catch (e) {
       const code = (e && e.code) || 'failed';
+      // what was taken instead could not go back: the log says where it lies
+      if (e && e.place) d.in_bin = this._inBin(e.place.bin, e.place.id);
       const unclear = !!(s.closed || this.ended || code === 'closed' || code === 'ended' || code === 'timeout');
-      if (unclear || d.count || d.moved || !NOTHING_DONE.has(code)) this.audit(action, { ...d, code, ...(unclear ? { unclear: true } : {}) });
+      if (unclear || d.count || d.moved || d.in_bin || (e && e.stays) || !NOTHING_DONE.has(code)) this.audit(action, { ...d, code, ...(unclear ? { unclear: true } : {}) });
       throw e;
     }
   }
@@ -429,7 +432,7 @@ class Workspace {
   async mkdir(dir, name) {
     this._writing();
     const s = await this._sftp();
-    const at = (await s.realpath(pathOfId(dir))).raw;
+    const at = pathOfId(dir);
     const p = await this._change(s, 'mkdir', { path: show(paths.join(at, name)) }, async () => folder.create(s, at, name, { owner: await this._newOwner(s, at, 'folder'), trash: this.trash }));
     return { id: paths.idOf(paths.split(p).name) };
   }
@@ -440,7 +443,8 @@ class Workspace {
     if (!Array.isArray(names) || !names.length || names.length > 64) throw new SftpError('invalid');
     names.forEach((n) => paths.name(n)); // all of them before the first is made
     const s = await this._sftp();
-    let at = (await s.realpath(pathOfId(dir))).raw;
+    let at = pathOfId(dir);
+    await here(s, [at]);
     for (const n of names) {
       this._still();
       const p = paths.join(at, n);
@@ -460,7 +464,7 @@ class Workspace {
     const s = await this._sftp();
     const from = paths.join(pathOfId(dir), paths.nameOfId(id));
     const to = await this._change(s, 'rename', { path: show(from), to: show(paths.join(paths.split(from).dir, name)) },
-      () => folder.rename(s, from, name, { system: confirm === paths.nameOfId(id).toString('utf8'), also: this.system }));
+      () => folder.rename(s, from, name, { system: confirm === paths.nameOfId(id).toString('utf8'), also: this.system, trash: this.trash }));
     this._forget(paths.join(paths.split(to).dir, paths.nameOfId(id)));
     return { id: paths.idOf(paths.split(to).name) };
   }
@@ -502,7 +506,8 @@ class Workspace {
     const s = await this._sftp();
     const at = pathOfId(dir);
     return this._each(s, ids, async (name) => {
-      const p = await paths.real(s, paths.join(at, name));
+      const p = paths.join(at, name);
+      await here(s, [at]);
       const system = ids.length === 1 && confirm === name.toString('utf8');
       const a = await s.lstat(p);
       const what = { path: show(p), ...(a.type === 'file' ? { size: a.size } : { type: a.type }) };
@@ -627,7 +632,8 @@ class Workspace {
 
   async _uploadStart(dir, name, size, taken, owner) {
     const s = await this._sftp();
-    const d = (await s.realpath(pathOfId(dir))).raw;
+    const d = pathOfId(dir);
+    await here(s, [d]);
     const own = await this._newOwner(s, d, owner);
     let u = null;
     for (let n = 1; !u; n++) {

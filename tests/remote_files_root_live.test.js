@@ -12,7 +12,7 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { Duplex } = require('node:stream');
 const real = require('./helpers/sftpServer');
-const { Sftp } = require('../src/services/remote/files/sftp');
+const { Sftp, SftpError } = require('../src/services/remote/files/sftp');
 const paths = require('../src/services/remote/files/paths');
 const folder = require('../src/services/remote/files/folder');
 const { Trash } = require('../src/services/remote/files/trash');
@@ -168,6 +168,43 @@ describe('the file area as root', { skip: required ? false : 'GC_TEST_FILES_ROOT
     const a = fs.statSync(p('system/x'));
     assert.deepEqual([a.uid, a.gid, a.mode & 0o7777], [SOMEBODY, SOMEBODY, 0o640]);
   });
+
+  it('another name as root, in a folder of somebody else and in one of its own: nothing is left in the bin, a taken name stays', async () => {
+    await open();
+    for (const [d, uid] of [['demo', SOMEBODY], ['system', 0]]) {
+      fs.mkdirSync(p(d, 'o')); fs.writeFileSync(p(d, 'o/f'), 'f'); fs.writeFileSync(p(d, 'da'), 'da');
+      for (const q of ['o', 'o/f', 'da']) fs.chownSync(p(d, q), SOMEBODY, SOMEBODY);
+      const ino = fs.statSync(p(d, 'o')).ino;
+      await assert.rejects(folder.rename(s, p(d, 'o'), 'da', { trash }), code('exists'));
+      await folder.rename(s, p(d, 'o'), 'neu', { trash });
+      assert.deepEqual([fs.readdirSync(p(d)).sort(), fs.readFileSync(p(d, 'neu/f'), 'utf8'), fs.statSync(p(d, 'neu')).ino, fs.statSync(p(d, 'neu')).uid, fs.statSync(p(d)).uid], [['da', 'neu'], 'f', ino, SOMEBODY, uid]);
+      assert.deepEqual((await trash.list(trash.homeBin)).items, []);
+    }
+    for (const x of ['files', 'info']) assert.deepEqual(fs.readdirSync(p('root/.local/share/Trash', x)), []);
+    // it cannot get its new name: back under the old one
+    const { rename } = s;
+    s.rename = (a, b) => (String(b) === p('demo/z') ? Promise.reject(new SftpError('failure')) : rename.call(s, a, b));
+    await assert.rejects(folder.rename(s, p('demo/neu'), 'z', { trash }), (e) => e.code === 'failure' && !e.place);
+    assert.equal(fs.readFileSync(p('demo/neu/f'), 'utf8'), 'f');
+  });
+
+  for (const how of ['put', 'rename', 'replace']) {
+    it(`a folder of somebody else is exchanged for a link just when root changes something in it (${how}): what lies behind stays`, async () => {
+      for (const d of ['fremd', 'dienst']) fs.mkdirSync(p(d));
+      fs.writeFileSync(p('fremd/x'), 'harmlos');
+      for (const q of ['fremd', 'fremd/x']) fs.chownSync(p(q), SOMEBODY, SOMEBODY);
+      fs.writeFileSync(p('dienst/x'), 'wichtig');
+      await open();
+      const { rename } = s;
+      let n = 0;
+      s.rename = (a, b) => { if (!n++) { fs.renameSync(p('fremd'), p('weg')); fs.symlinkSync(p('dienst'), p('fremd')); } return rename.call(s, a, b); };
+      const u = how === 'replace' ? await Upload.start(s, { dir: p('fremd'), name: 'x', size: 3, replace: true, trash }) : null;
+      if (u) await u.append(0, [Buffer.from('neu')]);
+      await assert.rejects(how === 'put' ? trash.put(p('fremd/x')) : u ? u.finish() : folder.rename(s, p('fremd/x'), 'y', { trash }), (e) => e.code === 'moved' && !e.stays, how);
+      assert.deepEqual([fs.readdirSync(p('dienst')), fs.readFileSync(p('dienst/x'), 'utf8'), fs.statSync(p('dienst/x')).uid], [['x'], 'wichtig', 0], how);
+      assert.equal(fs.readFileSync(p('weg/x'), 'utf8'), 'harmlos', how);
+    });
+  }
 
   it('a new folder for somebody else, and deleting what is theirs', async () => {
     await open();
