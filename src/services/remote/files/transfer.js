@@ -157,7 +157,8 @@ class Upload extends Staged {
     if (!trash || !trash.root || await trash.isPrivate(paths.split(this.target).dir)) return null;
     const { uid, gid, mode } = await s.fstat(this.handle);
     if (uid === 0 && gid === 0) return null;
-    await s.fsetstat(this.handle, { uid: 0, gid: 0 });
+    // a drive where not even root may give files away: as it was
+    try { await s.fsetstat(this.handle, { uid: 0, gid: 0 }); } catch (e) { if (s.closed) throw e; return null; }
     return async () => { await s.fsetstat(this.handle, { uid, gid }); await s.fsetstat(this.handle, { mode: mode & 0o7777 }); };
   }
 
