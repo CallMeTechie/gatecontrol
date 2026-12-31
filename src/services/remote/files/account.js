@@ -21,6 +21,7 @@ const GROUPS_MAX = 2;
 const WAIT_MS = 5000;
 const ACCOUNTS_MAX = 2;
 const SPARE_MS = 10000;
+const BREAK_MS = 500;
 const RESERVE_MS = 10 * 60 * 1000; // one that nobody needed
 /** Who is in one of these can become root, or read what lies on the drives and in the logs. */
 const NEVER = new Set(['root', 'docker', 'lxd', 'incus', 'incus-admin', 'libvirt', 'kvm', 'disk', 'sudo', 'wheel', 'admin', 'adm', 'shadow', 'systemd-journal']);
@@ -164,13 +165,16 @@ async function statusOf(root, pid) {
  * last: a wrong password counts once on the device. Without: a channel is opened when it is needed.
  */
 class Accounts {
-  constructor(client, root, { direct = false, reserveMs = RESERVE_MS, onLost = () => {} } = {}) {
-    Object.assign(this, { client, root, direct, reserveMs, onLost, spares: [], of: new Map(), gone: new Set(), onNeed: false, ended: false });
+  constructor(client, root, { direct = false, reserveMs = RESERVE_MS, gone = new Set(), onLost = () => {} } = {}) {
+    Object.assign(this, { client, root, direct, reserveMs, onLost, spares: [], of: new Map(), gone, onNeed: false, usable: false, ended: false });
   }
 
-  /** password: a Buffer, or null (sudo asks for none, or the connection is root's own). able: root can read /proc. */
-  async spare(password, { able = true } = {}) {
-    if (!able || this.ended) return 0;
+  /** Can root read /proc? Else nobody could prove who a channel is, and there is none. On its own connection it needs no more. */
+  able(yes) { this.usable = yes; this.onNeed = yes && this.direct; }
+
+  /** password: a Buffer, or null (sudo asks for none, or the connection is root's own). */
+  async spare(password) {
+    if (!this.usable || this.ended) return 0;
     if (!password) { this.onNeed = true; return 0; }
     while (this.spares.length < ACCOUNTS_MAX && !this.ended) {
       let r;
@@ -228,7 +232,11 @@ class Accounts {
     if (this.ended || this.gone.has(who.uid)) return;
     this.of.delete(who.uid);
     this.gone.add(who.uid);
-    this.onLost(who);
+    // did the whole connection break, all channels end, and it was not the account: then it is not lost for the next one
+    let off = () => {};
+    const timer = setTimeout(() => { off(); if (!this.ended) this.onLost(who); }, BREAK_MS);
+    timer.unref();
+    off = this.root.onClosed(() => { clearTimeout(timer); this.gone.delete(who.uid); });
   }
 
   end(reason = 'ended') {

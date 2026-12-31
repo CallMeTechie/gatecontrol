@@ -388,18 +388,21 @@
       // when it cannot say: the answer to the deletion does
       act(w, 'has_bin').catch(function () { return { bin: true }; }).then(function (r) {
         if (w.turn !== S.turn) return; // the role changed while it was asked
-        if (r.bin) removeAsk(w, list);
-        else if (w.root) tell(T('no_bin_root'), say('no_trash', null, w));
+        w.may = !!r.forever; // as root: only over the channel of the account
+        if (r.bin) removeAsk(w, list, r.whose);
+        else if (w.root && !w.may) tell(T('no_bin_root'), say('no_trash', null, w));
         else noBinAsk(w, list, null);
       });
     }
     function noBinAsk(w, list, confirm) {
       return sure(list.length === 1 ? T('del_forever_one', { name: list[0].name }) : N('del_title', list.length), [names(list), el('p', { class: 'rf-err', text: T('no_bin_text') })], T('delete_forever')).then(function (y) { return y ? removeNow(w, list, true, confirm) : null; });
     }
-    function removeAsk(w, list) {
+    function removeAsk(w, list, whose) {
+      // a folder of somebody else in there goes into the bin of root
+      var his = whose && !list.some(function (e) { return e.type === 'dir' && e.owner !== whose; });
       var box = el('input', { type: 'checkbox' });
       ask(list.length === 1 ? T('del_title_one', { name: list[0].name }) : N('del_title', list.length),
-        [names(list), el('p', { text: T('del_text') }), el('label', { class: 'rf-check' }, [box, T('del_forever')])],
+        [names(list), el('p', { text: his ? T('del_text_of', { name: whose }) : T('del_text') }), el('label', { class: 'rf-check' }, [box, T('del_forever')])],
         [{ text: T('delete'), cls: 'is-danger', get: function () { return box.checked ? 'forever' : 'bin'; } }]).then(function (how) { if (how) removeNow(w, list, how === 'forever', null); });
     }
     /**
@@ -433,7 +436,7 @@
         unpick(w);
         var system = r.failed.filter(function (f) { return f.code === 'system'; }).map(of);
         // as administrator nothing is deleted without the bin: there is nothing to ask
-        var asks = !forever && !w.root;
+        var asks = !forever && (!w.root || w.may);
         var noBin = !asks ? [] : r.failed.filter(function (f) { return f.code === 'no_trash'; }).map(of);
         var rest = r.failed.filter(function (f) { return f.code !== 'system' && (!asks || f.code !== 'no_trash'); });
         return after(w).then(function () {
@@ -1037,7 +1040,7 @@
     function binRow(i) {
       return el('li', { class: 'rf-row is-bin' }, [
         el('span', { class: 'rf-ic is-' + K.kind(i) }, [icon(K.kind(i))]),
-        el('span', { class: 'rf-nm' }, [el('b', { text: i.name }), el('small', { text: [i.at ? T('bin_at', { when: K.when(i.at / 1000, o.lang) }) : '', i.from ? T('bin_from', { path: i.from }) : ''].filter(Boolean).join(' · ') })]),
+        el('span', { class: 'rf-nm' }, [el('b', { text: i.name }), el('small', { text: [i.at ? T('bin_at', { when: K.when(i.at / 1000, o.lang) }) : '', i.from ? T('bin_from', { path: i.from }) : '', i.whose ? T('bin_whose', { name: i.whose }) : ''].filter(Boolean).join(' · ') })]),
         S.write && i.from ? el('button', { class: 'rf-btn is-sm', 'aria-label': T('restore_name', { name: i.name }), text: T('restore'), on: { click: function () { binDo(here(), 'restore', [i]); } } }) : null,
         S.write ? round('trash', T('delete_forever_name', { name: i.name }), function () {
           var w = here();
