@@ -46,5 +46,5 @@ module.exports = {
   'storage.get': { route: 'GET /storage-targets/:id', effect: 'read', de: 'Ein Speicherziel', en: 'One storage target', out: { target: TARGET } },
   'storage.usage': { route: 'GET /storage-targets/:id/usage', effect: 'read', de: 'Wer ein Speicherziel benutzt', en: 'Who uses a storage target', out: { areas: [f('plugin pluginName area label count bytes', { here: f('count bytes'), waiting: f('count bytes'), only: f('count bytes') })] } },
   'storage.choices': { route: 'GET /storage-targets/choices', effect: 'read', de: 'Wege zu einem Speicherziel', en: 'Ways to a storage target', out: { peers: [f('id label ip')], routes: [f('id label type gateway internal https')] } },
-  'storage.cloud_accounts': { route: 'GET /cloud-accounts', effect: 'read', de: 'Cloud-Konten', en: 'Cloud accounts', out: { apps: { google: f('configured secretSet updatedAt'), microsoft: f('configured secretSet updatedAt') }, connections: [f('id provider connectedAt error plugin pluginName usedAt', { user: f('id name') })] } },
+  'storage.cloud_accounts': { route: 'GET /cloud-accounts', effect: 'read', de: 'Cloud-Konten', en: 'Cloud accounts', out: { apps: { google: f('configured secretSet updatedAt'), microsoft: f('configured secretSet updatedAt') }, connections: [f('id provider connectedAt error plugin pluginName', { user: f('id name') })] } },
 };

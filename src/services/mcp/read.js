@@ -44,7 +44,7 @@ async function run(e, params, who) {
   }
   const rest = Array.isArray(r.body) ? r.body : { ...r.body };
   delete rest.ok;
-  for (const [list, keep] of Object.entries(e.rows)) if (Array.isArray(rest[list])) rest[list] = rest[list].filter((x) => x && typeof x === 'object' && keep(x));
+  for (const [list, keep] of Object.entries(e.rows)) if (Array.isArray(rest[list])) rest[list] = rest[list].flatMap((x) => { const y = x && typeof x === 'object' && keep(x); return y === true ? [x] : (y ? [y] : []); });
   const { value, hidden } = shape(rest, e.out);
   // only now, in what the model sees anyway: a search in the raw rows would answer „is there one with …?“ about the rest
   if (q !== null && value && Array.isArray(value[e.find])) {

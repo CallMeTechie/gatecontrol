@@ -5,8 +5,9 @@
 const { f, map, PERIOD } = require('../fields');
 
 const RULES = { rules: [f('id target_type target_id mode schedule valid_from valid_until label enabled created_at updated_at')], state: 1 };
-const PEER = f('id name description allowed_ips dns persistent_keepalive enabled latest_handshake created_at updated_at tags total_rx total_tx expires_at group_id hostname hostname_source peer_type '
-  + 'update_channel client_version client_product client_platform client_seen_at license_disabled keys_rotated_at isOnline key_kind update_channel_effective client_min_version client_below_min client_latest_version client_update_available has_preshared_key');
+// whether it is connected, not since when: the last contact of a phone is when its person was there (gateways.* tell times)
+const PEER = f('id name description allowed_ips dns persistent_keepalive enabled created_at tags expires_at group_id hostname hostname_source peer_type '
+  + 'update_channel client_version client_product client_platform license_disabled keys_rotated_at isOnline key_kind update_channel_effective client_min_version client_below_min client_latest_version client_update_available has_preshared_key');
 const POLICY = f('kill_switch auto_connect autostart lock_settings lock_server', { split_tunnel_modes: [1] });
 const LAN_ROUTE = f('id domain route_type target_lan_host target_lan_port l4_listen_port l4_protocol wol_enabled enabled on_demand');
 const POOL = f('id name mode lb_policy failback_cooldown_s outage_message enabled created_at updated_at license_disabled', { members: [f('peer_id priority peer_name name')] });
@@ -22,14 +23,14 @@ module.exports = {
   'peers.delete_impact': { route: 'GET /peers/:id/delete-impact', effect: 'read', de: 'Was beim Entfernen eines Geräts wegfällt', en: 'What goes when a device is removed',
     out: { peer: f('id name ip peer_type enabled'), httpRoutes: [f('id domain route_type target_lan_host target_lan_port')], rdpRoutes: [f('id name')] } },
   'peers.gateway_info': { route: 'GET /peers/:id/gateway-info', effect: 'read', de: 'Gateway-Angaben eines Geräts', en: 'Gateway facts of a device', out: { gateway: f('peer_id status state reachable offline_since expected_back_by health_status last_seen_at') } },
-  'peers.keys': { route: 'GET /peers/:id/keys', effect: 'read', de: 'Alter der Schlüssel eines Geräts', en: 'Age of the keys of a device', out: { keys: f('peer_id name kind enabled has_preshared_key keys_created_at keys_rotated_at keys_fetched_at online handshake_at handshake_after_rotation') } },
+  'peers.keys': { route: 'GET /peers/:id/keys', effect: 'read', de: 'Alter der Schlüssel eines Geräts', en: 'Age of the keys of a device', out: { keys: f('peer_id name kind enabled has_preshared_key keys_created_at keys_rotated_at online') } },
   'peers.traffic': { route: 'GET /peers/:id/traffic', effect: 'personal', de: 'Datenverkehr eines Geräts', en: 'Traffic of a device', query: { period: PERIOD }, out: { peer: f('id name total_rx total_tx'), data: [f('time upload download')] } },
   'peers.support_bundles': { route: 'GET /peers/:id/support-bundles', effect: 'personal', de: 'Diagnosepakete eines Geräts: Liste', en: 'Support bundles of a device: list', out: { bundles: [f('id peer_id created_at size_bytes client_version client_platform os reason is_new description')], requestedAt: 1 } },
   'peers.all_support_bundles': { route: 'GET /support-bundles', effect: 'personal', de: 'Alle Diagnosepakete: Liste', en: 'All support bundles: list', query: { limit: 'int', offset: 'int' },
     out: { bundles: [f('id peer_id peer_name created_at size_bytes client_version client_platform os reason is_new description')], total: 1, unviewed: 1 } },
   'peers.groups': { route: 'GET /peer-groups', effect: 'read', de: 'Gerätegruppen', en: 'Groups of devices', out: { groups: [f('id name color description peer_count created_at')] } },
   'peers.tags': { route: 'GET /tags', effect: 'read', de: 'Schlagwörter', en: 'Tags', out: { tags: [f('id name peer_count registered')] } },
-  'network.wireguard': { route: 'GET /wg/status', effect: 'read', de: 'WireGuard: Zustand', en: 'WireGuard: state', out: { running: 1, interface: f('listenPort'), peers: [f('allowedIps latestHandshake transferRx transferTx isOnline hasPresharedKey')] } },
+  'network.wireguard': { route: 'GET /wg/status', effect: 'read', de: 'WireGuard: Zustand', en: 'WireGuard: state', out: { running: 1, interface: f('listenPort'), peers: [f('allowedIps isOnline hasPresharedKey')] } },
   'network.egress': { route: 'GET /egress-routes', effect: 'read', de: 'Ausgehende Weiterleitungen', en: 'Outgoing forwardings', out: { data: [f('id name enabled near_peer_id near_pool_id vip_ip lan_listen_port target_route_id allowed_source_ips created_at updated_at')] } },
 
   'gateways.list': { route: 'GET /gateways', effect: 'read', de: 'Gateways mit Zustand', en: 'Gateways with their state', out: {
@@ -51,7 +52,7 @@ module.exports = {
   'gateways.setup_info': { route: 'GET /gateways/setup-info', effect: 'read', de: 'Angaben für ein neues Gateway', en: 'Facts for a new gateway', out: { latest_version: 1, dns_domain: 1, rpi_image: f('name size') } },
   'gateways.setup_status': { route: 'GET /gateways/:id/setup-status', effect: 'read', de: 'Einrichtung eines Gateways: Stand', en: 'Set-up of a gateway: progress', out: { gateway: f('peer_id name platform enabled created_at first_seen_at last_seen_at connected tunnel_up status state gateway_version hostname lan_ip hardware_supported', {
     pairing: f('expires_at consumed_at'), hardware: f('model arch cpu_cores mem_total storage_free platform') }) } },
-  'gateways.update_failure': { route: 'GET /gateways/:id/update-failure', effect: 'read', de: 'Gescheitertes Update eines Gateways', en: 'Failed update of a gateway', out: { log: 1 } },
+  'gateways.update_failure': { route: 'GET /gateways/:id/update-failure', effect: 'personal', de: 'Gescheitertes Update eines Gateways', en: 'Failed update of a gateway', out: { log: 1 } },
   'gateways.rekey': { route: 'GET /gateways/:id/rekey', effect: 'read', de: 'Schlüsselwechsel eines Gateways: Stand', en: 'Key renewal of a gateway: progress', out: { rekey: f('can_auto reason mode state requested_at expires_at done_at expired_at heartbeat_after_done has_preshared_key keys_created_at keys_rotated_at') } },
   'gateways.discovered': { route: 'GET /gateways/:id/discovered', effect: 'personal', de: 'Im Heimnetz gefundene Dienste', en: 'Services found in the home network', out: { licensed: 1, devices: [f('ip hostname', { ports: [f('port service name')], sources: [1] })], in_flight: 1, done: 1, timed_out: 1, updated_at: 1 } },
   'gateways.locations': { route: 'GET /gateway-locations', effect: 'read', de: 'Standorte der Gateways', en: 'Locations of the gateways', out: { locations: [f('id name city country gateway_count', { gateways: [f('peer_id name')] })] } },

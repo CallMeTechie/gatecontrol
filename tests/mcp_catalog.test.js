@@ -5,6 +5,8 @@
 
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 const { endpointsOf } = require('./helpers/routerMounts'); // before the routers
 const { world } = require('./helpers/mcp');
 const { helloPackage, edgePackage } = require('./helpers/plugins');
@@ -13,6 +15,7 @@ const hello = require('./fixtures/plugins/hello/plugin.json');
 const { exceptionOf, OTHER } = require('../src/services/mcp/catalog/exceptions');
 const pending = require('../src/services/mcp/catalog/pending.json');
 
+const ACCESS_LOG = path.join(require('../config/default').caddy.dataDir, 'access.log');
 let w, catalog, endpoints;
 before(async () => {
   w = await world();
@@ -106,6 +109,14 @@ async function fill(who) {
   row('plugin_logs', { plugin_id: 'gatecontrol-x', level: 'warn', message: 'GET https://a.example.com/x?token=KOEDER-log password=KOEDER-log2', created_at: Date.now() });
   row('plugin_logs', { plugin_id: 'gatecontrol-x', level: 'error', message: 'storage timed out', created_at: Date.now() });
   row('login_attempts', { identifier: 'kim', type: 'user' });
+  // the files other programs would write
+  fs.mkdirSync(process.env.GC_SERVER_LOG_DIR, { recursive: true });
+  fs.writeFileSync(path.join(process.env.GC_SERVER_LOG_DIR, 'server.log'), [
+    { msg: 'provider said no', accessToken: 'KOEDER-1', client_secret: 'KOEDER-2', username: 'zed', ip: '203.0.113.7', peerId: 4, code: 'ECONN', err: { message: 'GET https://a.example.com/x?k=KOEDER-3 password=KOEDER-4', stack: 'KOEDER-5' }, reason: 'token KOEDER-6' },
+    { msg: 'body {\\"password\\":\\"KOEDER-7\\"}', task: 'for zed@example.com 203.0.113.7', action: 'password=KOEDER-8 at aa:bb:cc:dd:ee:ff', domain: 'cloud.example.com' },
+  ].map((x) => `${JSON.stringify({ level: 50, time: Date.now(), pid: 1, hostname: 'h', ...x })}\n`).join(''));
+  fs.mkdirSync(path.dirname(ACCESS_LOG), { recursive: true });
+  fs.writeFileSync(ACCESS_LOG, `${JSON.stringify({ level: 'info', ts: Date.now() / 1000, logger: 'http.log.access', request: { remote_ip: '203.0.113.7', method: 'GET', host: 'cloud.example.com', uri: '/reset/x?code=KOEDER-9', headers: { Cookie: ['KOEDER-10'] } }, status: 502, duration: 0.1, size: 1 })}\n`);
   row('access_rules', { target_type: 'peer', target_id: gateway, mode: 'allow', label: 'Abends', schedule: '[]', enabled: 1 });
   row('access_rules', { target_type: 'route', target_id: route, mode: 'allow', label: 'Abends', schedule: '[]', enabled: 1 });
   row('gateway_pool_members', { pool_id: 1, peer_id: gateway, priority: 1 });
@@ -312,7 +323,8 @@ describe('looking something up', () => {
     w.db.prepare("INSERT INTO plugin_logs (plugin_id, level, message, created_at) VALUES ('gatecontrol-x', 'warn', 'GET /reset?code=5f3a9c kaputt token=Zp55qq', ?)").run(Date.now());
     require('../src/services/activity').log('x_test', 'reset https://a.example.com/r?code=5f3a9c', { details: { password: 'inDetails9' } });
     const found = async (id, q) => { const { result } = await read.run(catalog.get(id), { q }, who); return result[catalog.get(id).find].length; };
-    assert.equal(await found('logs.all', 'KAPUTT'), 1);
+    assert.equal(await found('logs.all', 'PROVIDER said'), 1);
+    assert.equal(await found('logs.all', 'kaputt'), 0, 'the text of a plugin is not in it');
     assert.equal(await found('logs.activity', 'X_TEST'), 1);
     for (const id of ['logs.all', 'logs.activity', 'logs.server']) for (const q of ['code=5', '5f3a9c', 'Zp55', 'inDetails9', 'details', '"level"']) assert.equal(await found(id, q), 0, `${id} ${q}`);
     // what is sent on is a number, a time, a cursor or a word out of a list or a shown field, never free text
@@ -324,6 +336,58 @@ describe('looking something up', () => {
     for (const gone of ['logs.entry', 'logs.error', 'backups.ssh_key']) assert.equal(catalog.get(gone), null);
   });
 
+  it('nothing that is read moves when a person does something', async () => {
+    const read = require('../src/services/mcp/read');
+    const olaf = await w.person('olaf');
+    const who = { accessId: 1, userId: olaf.id };
+    const gateway = w.db.prepare("SELECT id FROM peers WHERE peer_type = 'gateway'").get().id;
+    const phone = w.peer('handy-olaf', '10.8.0.88', olaf.id);
+    const own = { 'GET /gateways/:id': gateway, 'GET /edge/gateways/:id': gateway, 'GET /users/:id': olaf.id, 'GET /peers/:id': phone };
+    const flat = (x, at, out) => { if (x && typeof x === 'object') { for (const [k, y] of Object.entries(x)) flat(y, `${at}.${k}`, out); if (Array.isArray(x)) out[`${at}.length`] = x.length; } else out[at] = x; return out; };
+    const ask = async () => {
+      const out = {};
+      for (const e of catalog.all().values()) {
+        if (e.effect !== 'read') continue;
+        const params = Object.fromEntries(e.path.map((p, i) => [p, /edge\/plugins/.test(e.route) ? 'edge-demo' : (/plugins\/:|plugin-catalog\/:/.test(e.route) ? 'hello' : (i ? 1 : (Object.entries(own).find(([x]) => e.route.startsWith(x)) || [0, 1])[1]))]));
+        try { const r = await read.run(e, params, who); flat({ '': r.result, hidden: r.hidden }, e.id, out); } catch (x) { out[e.id] = x.code; }
+      }
+      return out;
+    };
+    await ask();
+    const a = await ask();
+    await new Promise((r) => { setTimeout(r, 1100); });
+    const b = await ask();
+    // ── He signs in, opens an address, starts a session, comes home, reads a message, uses his phone ──
+    const now = Date.now();
+    const sql = new Date(now).toISOString().slice(0, 19).replace('T', ' ');
+    const put = (t, v) => {
+      const c = w.db.prepare(`PRAGMA table_info(${t})`).all();
+      const all = Object.fromEntries(c.filter((x) => !(x.pk && /INT/i.test(x.type))).map((x) => [x.name, Object.hasOwn(v, x.name) ? v[x.name] : (/peer_id$/.test(x.name) ? gateway : /user_id$/.test(x.name) ? olaf.id : /_at$|^at$|^ts$/.test(x.name) ? (/INT/i.test(x.type) ? now : sql) : (x.notnull && x.dflt_value === null ? (/INT|REAL/i.test(x.type) ? 1 : `olaf${now}`) : undefined))]).filter(([, y]) => y !== undefined));
+      w.db.prepare(`INSERT INTO ${t} (${Object.keys(all).join(', ')}) VALUES (${Object.keys(all).map(() => '?').join(', ')})`).run(...Object.values(all));
+    };
+    for (let i = 0; i < 3; i++) {
+      put('activity_log', { event_type: 'login_failed', message: 'olaf', severity: 'error', ip_address: '203.0.113.9', created_at: sql, details: JSON.stringify({ plugin: 'hello' }) });
+      put('login_attempts', { identifier: `olaf${i}`, type: 'user' });
+      put('netwatch_devices', { mac: `aa:bb:cc:dd:ee:0${i}`, ip: `192.0.2.${50 + i}`, online: 1 });
+      put('notifications', { event_id: 'x', topic: 'x', priority: 'high', title: 'x', created_at: new Date(now).toISOString() });
+      put('ai_requests', {});
+      put('peer_traffic_snapshots', { peer_id: phone, upload_bytes: 5e8, download_bytes: 5e8, recorded_at: sql });
+      put('waf_events', { host: 'cloud.example.com', action: 'blocked', client_ip: '203.0.113.9' });
+    }
+    put('rdp_sessions', { status: 'active', started_at: sql });
+    put('waf_bans', { ip: '203.0.113.99' });
+    put('support_bundles', {});
+    w.db.prepare("UPDATE notification_deliveries SET state = 'read', read_at = ?, delivered_at = ?").run(new Date(now).toISOString(), new Date(now).toISOString());
+    w.db.prepare("UPDATE peers SET latest_handshake = ?, total_rx = 5000000, total_tx = 5000000, client_seen_at = ?, updated_at = ? WHERE id = ?").run(Math.floor(now / 1000), sql, '2031-01-01 00:00:00', phone);
+    w.db.prepare("UPDATE api_tokens SET last_used_at = '2031-01-01 00:00:00'").run();
+    w.db.prepare("UPDATE route_auth_share_links SET redeemed_count = redeemed_count + 1, last_redeemed_at = '2031-01-01 00:00:00'").run();
+    w.db.prepare('UPDATE users SET last_login_at = ? WHERE id = ?').run(sql, olaf.id);
+    fs.appendFileSync(ACCESS_LOG, `${JSON.stringify({ level: 'info', ts: now / 1000, logger: 'http.log.access', request: { remote_ip: '203.0.113.9', method: 'GET', host: 'cloud.example.com', uri: '/olaf' }, status: 502, duration: 0.1, size: 1 })}\n`);
+    const c = await ask();
+    const moved = [...new Set([...Object.keys(b), ...Object.keys(c)])].filter((k) => a[k] === b[k] && b[k] !== c[k]);
+    assert.deepEqual(moved, []);
+  });
+
   it('what somebody did is personal; what is read names no person, address or device in the logs', async () => {
     const read = require('../src/services/mcp/read');
     const nils = await w.person('nils');
@@ -333,7 +397,7 @@ describe('looking something up', () => {
     w.db.prepare("INSERT INTO plugin_logs (plugin_id, level, message, created_at) VALUES ('gatecontrol-x', 'error', 'mail for nils@example.com from 203.0.113.7 refused', ?)").run(Date.now());
     for (const id of ['logs.all', 'logs.server', 'logs.errors', 'logs.figures', 'plugins.logs']) {
       const text = JSON.stringify((await read.run(catalog.get(id), catalog.get(id).path.length ? { id: 'gatecontrol-x' } : {}, who).catch(() => ({ result: null }))).result);
-      assert.ok(!/nils|203\.0\.113/.test(text), `${id}: ${/.{0,80}(?:nils|203\.0\.113).{0,20}/.exec(text)}`);
+      assert.ok(!/nils|zed|203\.0\.113|aa:bb/.test(text), `${id}: ${/.{0,80}(?:nils|zed|203\.0\.113|aa:bb).{0,20}/.exec(text)}`);
     }
     const { result } = await read.run(catalog.get('logs.all'), {}, who);
     assert.ok(result.entries.length && result.entries.every((x) => ['server', 'plugins'].includes(x.source)));

@@ -7,6 +7,7 @@
 //   shape(value, spec)  → { value, hidden: ['peers[].private_key', …] }
 //
 //   spec   1               a plain value: number, true/false, text (cleaned and shortened)
+//          'flat'          a number or true/false, no text: settings of others
 //          'url'           an address without its query and without a user name in it
 //          'log'           a requested path of an access log: no query, long random parts shortened
 //          'trace'         free text of a log: also without addresses of people and devices
@@ -33,7 +34,7 @@ const origin = (s) => { try { const u = new URL(String(s)); return `${u.protocol
 const key = (s) => (/^(?:(?:SHA256|MD5):)?[A-Za-z0-9+/=:]{16,100}$/.test(s) ? s : '[hidden]');
 /** An error as a text, or the object a logger makes of it. */
 const error = trace;
-const PLAIN = { 1: text, url, log, trace, origin, key, error };
+const PLAIN = { flat: null, 1: text, url, log, trace, origin, key, error };
 
 const isMap = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const NAME_RE = /^[A-Za-z_][A-Za-z0-9_.-]{0,60}$/;
@@ -51,6 +52,7 @@ function shape(value, spec) {
   function walk(v, s, path) {
     if (v === null || v === undefined) return v === undefined ? undefined : null;
     if (s === 1 || typeof s === 'string') {
+      if (s === 'flat' && typeof v === 'string') return skip(path);
       if (typeof v === 'string') return PLAIN[s](v);
       if (s === 'error' && isMap(v) && typeof (v.message || v.code) === 'string') return error(v.message || v.code);
       if (typeof v === 'number' || typeof v === 'boolean') return v;

@@ -9,7 +9,7 @@
 //            sorts out by what the answer shows, or it is an oracle: „is there an entry with …?“ reads what is hidden
 //   find     the list of the answer `q` looks through, after it was cleaned (../read.js), never the endpoint
 //   fixed    what is always sent, unless the model chose from the same list
-//   rows     { list: (row) => boolean } rows that do not belong to this function
+//   rows     { list: (row) => boolean | row } rows that do not belong to this function, or with something taken out
 //   out      what of the answer goes to the model (shape.js) — written by hand, nothing passes by itself
 //
 // Changing endpoints nobody has looked at yet stand in pending.json, everything else in exceptions.js.
