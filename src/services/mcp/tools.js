@@ -119,6 +119,7 @@ const SENTENCE = {
   held: 'GateControl is still working at this place from an earlier request. Try again in a few minutes.',
   own_way: 'GateControl itself is reached over this. The person could not confirm or take it back afterwards; they have to do it by hand.',
   not_own: 'Only an address you made yourself with routes.create can be closed this way.',
+  trial_running: 'Another network change is on trial right now. Lay this one out again when that is over.',
   alone: 'This one runs on trial and has to be the only step of its request.',
   apart: 'What opens something to the internet, or is about people, needs a request of its own.',
   too_many: 'Too many requests are waiting for the person. Wait for them first.',

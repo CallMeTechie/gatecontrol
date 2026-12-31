@@ -53,7 +53,7 @@
       j = await res.json();
     } catch (_) { j = null; }
     if (j && j.ok) return j;
-    if (res && res.status === 401) window.location.assign('/login');
+    if (res && res.status === 401) window.location.assign(box.dataset.request ? `/login?returnTo=${encodeURIComponent(window.location.pathname)}` : '/login'); // and back to this page
     const e = new Error((j && j.error) || T('mcp.ui.err'));
     e.code = j && j.code;
     e.silent = !j; // no answer from GateControl at all
@@ -176,12 +176,16 @@
       tick();
       return { kids: [s, time], cls: `clc-card clc-clock${off ? ' off' : ''}` };
     }
-    /** Which of its pictures: works | no_vpn | reconnect | no_app | others | claude | offline | back */
+    /** Which of its pictures. The request may take a moment longer than the trial: what has become of it counts already. */
     function picture(offline) {
+      const t = r.trial;
+      if (['kept', 'changed', 'replaced', 'returned'].includes(t.state)) return t.state;
       if (offline) return 'offline';
-      if (r.trial.state !== 'trial') return 'back';
-      return r.trial.can.keep ? 'works' : { not_in_vpn: 'not_in_vpn', not_fetched: 'not_fetched', no_app: 'no_app', same_computer: 'same_computer' }[r.trial.whyNot] || 'not_yours';
+      if (t.stuck) return 'stuck';
+      if (t.state !== 'trial' || t.whyNot === 'over') return 'back';
+      return t.can.keep ? 'works' : (['not_in_vpn', 'not_fetched', 'no_app', 'other_app', 'same_computer'].includes(t.whyNot) ? t.whyNot : 'not_yours');
     }
+    const CLOCK = ['works', 'not_in_vpn', 'not_fetched', 'no_app', 'other_app', 'same_computer', 'not_yours', 'offline'];
     function drawTrial(offline = false) {
       const t = r.trial;
       const which = picture(offline);
@@ -193,7 +197,8 @@
       document.getElementById('clc-asktitle').textContent = T('mcp.ui.trial.title');
       const said = phrase({ key: `mcp.ui.trial.${which}.text`, params: { when: until, name: (r.decision && r.decision.by) || '–' } });
       const text = said.split(/\*\*(.+?)\*\*/).map((x, i) => (i % 2 ? el('b', { text: x }) : x));
-      const face = which === 'back' ? null : ring(offline);
+      const face = CLOCK.includes(which) ? ring(offline) : null;
+      if (!face) clearInterval(beat);
       const words = el('div', {}, [el('h3', { text: T(`mcp.ui.trial.${which}`) }), el('p', {}, text)]);
       const keep = button(T('mcp.ui.trial.keep'), 'ok', (e) => press(e, async () => { drawn = null; await call('POST', `/api/v1/net-trial/${t.id}/keep`, {}); }), 'btn-primary');
       keep.disabled = which !== 'works';
@@ -202,7 +207,7 @@
       const focused = body.contains(document.activeElement);
       body.replaceChildren(...[
         face ? el('section', { class: face.cls }, [...face.kids, words]) : el('section', { class: 'clc-card' }, [words]),
-        offline || which === 'back' ? null : el('div', { class: 'clc-askbuttons' }, [mine_ ? keep : null, t.can.return ? back : null]),
+        offline || !face ? null : el('div', { class: 'clc-askbuttons' }, [mine_ ? keep : null, t.can.return ? back : null]),
         offline ? el('div', { class: 'clc-note warn' }, [icon(...IC.warn), el('span', { text: T('mcp.ui.trial.offline.note') })]) : null,
         ...steps,
         which === 'works' ? el('div', { class: 'clc-note' }, [icon(...IC.info), el('span', { text: T('mcp.ui.trial.works.note') })]) : null,

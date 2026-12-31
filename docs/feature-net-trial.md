@@ -54,7 +54,7 @@ Zurückgestellt wird in zwei Schritten: zuerst die Werte in der Datenbank, in ei
 
 - „Passt so“ braucht eine Anmeldung im Browser, aber keinen zweiten Passkey. Die Änderung selbst ist schon bestätigt. Der Knopf beweist nur, dass die Person den Server noch erreicht.
 - **Der Beweis muss den richtigen Weg nehmen:** Betrifft die Änderung das VPN (DNS, Tunnel, Namen), zählt „Passt so“ nur aus dem VPN. Sonst sagt die Seite: „Öffne diese Seite über das VPN.“ Wer über Mobilfunk drückt, würde sonst etwas bestätigen, das er gar nicht geprüft hat.
-- **Die App muss den neuen Stand schon haben:** „Passt so“ zählt erst, wenn das Gerät seine Einstellungen seit Beginn der Probe geholt hat (`GET /client/config`, `/client/config/check` oder `/client/split-tunnel`). Sonst sagt die Seite: „Verbinde das VPN einmal neu.“ (`not_fetched`). Ein Gerät ohne GateControl-App holt nichts, von dort zählt es nie (`no_app`).
+- **Die App muss den neuen Stand schon haben:** „Passt so“ zählt erst, wenn das Gerät seine Einstellungen seit Beginn der Probe geholt hat (`GET /client/config`, `/client/config/check` oder `/client/split-tunnel`). Sonst sagt die Seite: „Verbinde das VPN einmal neu.“ (`not_fetched`). Ein Gerät ohne GateControl-App holt nichts, von dort zählt es nie (`no_app`). Den getrennten Tunnel übernimmt nur die Android-App; Windows, Linux und Fernseher zählen dort nicht (`other_app`).
 - Gibt es die Person nicht mehr, bekommen die übrigen Administratoren die Mitteilungen. Bestätigen kann dann niemand, es stellt sich zurück.
 - Verlängern gibt es nicht.
 
@@ -68,7 +68,7 @@ Zurückgestellt wird in zwei Schritten: zuerst die Werte in der Datenbank, in ei
 | **Absturz während der Änderung** (`applying`) | Beim Start sofort zurück, ohne die Frist abzuwarten. |
 | **Server startet nicht mehr** | Der Schritt vor dem Start greift bei jedem Startversuch. Gegen einen Fehler, der schon davor abbricht, hilft er nicht. |
 | **Uhr springt** | Es zählt die Zeit seit dem Start der Maschine, die nicht springt, auch über einen Neustart von GateControl hinweg. Nur wenn die Maschine selbst neu gestartet ist (`boot_id`), zählt einmal die Uhrzeit; liegt der Beginn dann in der Zukunft, wird sofort zurückgestellt. |
-| **Zweite Änderung auf Probe** | Abgelehnt (`trial_running`, mit Uhrzeit). Es gibt immer nur eine Probe auf dem ganzen Server. |
+| **Zweite Änderung auf Probe** | Schon beim Vorlegen abgelehnt (`trial_running`, mit Uhrzeit). War sie schon vorgelegt, lässt sie sich erst nach der Probe bestätigen. Es gibt immer nur eine Probe auf dem ganzen Server. |
 | **Jemand ändert dieselbe Stelle von Hand** | Seine Änderung gilt. Die Probe endet mit `changed`, zurückgestellt wird nichts mehr, und die Person bekommt eine Mitteilung. Verglichen werden genau die Werte aus Abschnitt 1. |
 | **Jemand ändert dieselbe Stelle, während die Änderung noch ausgeführt wird** (`applying`, meist unter einer Sekunde) | Was die Änderung schreibt, ist gekennzeichnet (`settings.onSet`), alles andere ist von Hand. Schrieb die Person zuletzt, gilt ihr Wert, es gibt keine Probe (`changed`), und sie hört davon. Schrieb die Änderung danach noch einmal, geht die Probe auf den Wert der Person zurück, nicht auf den älteren. Nur nach einem Absturz während der Änderung ist das nicht mehr bekannt, dann gilt der Stand davor. |
 | **Jemand ändert dieselbe Stelle, nachdem eine zu lange Änderung zurückgestellt ist** | Sein Wert bleibt, auch wenn die hängende Änderung doch noch endet und selbst noch schreibt. |
@@ -77,12 +77,12 @@ Zurückgestellt wird in zwei Schritten: zuerst die Werte in der Datenbank, in ei
 | **Sicherung während der Probe** | Enthält für diese Stelle den Stand vor der Probe, außer jemand hat sie inzwischen von Hand geändert. So landet nichts Ungeprüftes in einer Sicherung. Eine Probe verhindert nie eine Sicherung. |
 | **Sicherung einspielen** | Beendet die Probe ohne Rückkehr. Es gilt, was eingespielt wurde. Während die Änderung noch ausgeführt wird, ist Einspielen gesperrt (409 `trial_running`). |
 | **Älterer Server nach einem Zurückgehen** kennt die Stelle nicht | Er stellt trotzdem zurück: Welche Einstellungen es sind, steht im gespeicherten alten Stand. |
-| **Datenbank gesperrt** | Zurückstellen, Protokoll und Mitteilung werden nachgeholt. |
+| **Datenbank gesperrt** | Zurückstellen, Protokoll und Mitteilung werden nachgeholt, ebenso die Nummer der Probe an der Anfrage. Bis dahin findet die Seite sie über die laufende Probe. |
 | **„Alles stoppen“, Zugang aus oder entfernt** | Die Probe läuft weiter und stellt sich zurück. „Passt so“ geht weiterhin. |
 | **Update des Servers** | Wie ein Neustart. |
 
 ## 5. Was Claude sieht
-`gc_wait` antwortet `on_trial` mit der Uhrzeit (`until`), danach `done`, oder `failed` mit dem Grund am Schritt: `trial_returned`, `trial_returned_now`, `trial_replaced`, `trial_too_long`, `trial_running`; `trial_changed` ergibt `needs_attention`. Der Schritt läuft neben den anderen her und hält nur seine Stelle. Startet der Server neu, wartet die Anfrage weiter auf dieselbe Probe. So eine Änderung steht immer allein in einer Anfrage. Nach „Passt so“ gibt es wie üblich „Rückgängig“, das wieder auf Probe läuft.
+`gc_wait` antwortet `on_trial` mit der Uhrzeit (`until`), danach `done`, oder `failed` mit dem Grund am Schritt: `trial_returned`, `trial_returned_now`, `trial_replaced`, `trial_too_long`, `trial_running`; `trial_changed` (auch wenn eine zu lange Änderung von Hand überholt wurde) ergibt `needs_attention`. Der Schritt läuft neben den anderen her und hält nur seine Stelle. Startet der Server neu, wartet die Anfrage weiter auf dieselbe Probe. So eine Änderung steht immer allein in einer Anfrage. Nach „Passt so“ gibt es wie üblich „Rückgängig“, das wieder auf Probe läuft.
 
 ## 6. Mitteilungen und Protokoll
 Mitteilung bei Beginn, bei `returned`, bei `changed` und wenn das Zurückstellen nicht gelingt. Sie führt zur Seite der Anfrage. Die Anfrage selbst meldet das Ende nicht noch einmal. Im Aktivitätsprotokoll steht jeder Wechsel mit der Stelle, ohne die Werte.
@@ -99,17 +99,17 @@ Es ist die Seite der Anfrage (`/claude-code/<id>`, `public/js/claude-code.js`), 
 | „Keine Verbindung zu GateControl“, ohne Knöpfe | der Server antwortet nicht |
 | „Der alte Stand gilt wieder“ | vorbei; `changed` und `replaced` sagen, was jetzt gilt |
 
-Dazu kommen Texte für `no_app`, `not_yours` und `same_computer`. Auf der Seite des Rechners steht eine laufende Probe oben.
+Dazu kommen Texte für `no_app`, `other_app`, `not_yours` und `same_computer`, für das Ende, solange die Anfrage noch nicht abgeschlossen ist (`kept`, `changed`, `replaced`, `returned`), und für ein Zurückstellen, das hängt (`stuck`). Läuft die Anmeldung ab, führt sie auf diese Seite zurück. Auf der Seite des Rechners steht eine laufende Probe oben.
 
 ## 8. Für den Code
 ```
 const trial = await netTrial.run({ place: 'vpn_dns', userId, source: 'claude', change: async () => { … } });
 ```
 - `userId` ist die Person, die bestätigt hat. Der Dienst ist nicht auf Claude festgelegt: Eine Einstellungsseite kann ihn genauso benutzen (`source: 'admin'`).
-- Eine neue Stelle ist ein Eintrag in `PLACES`: ihre Schlüssel in `settings`, ob sie das VPN betrifft, wie eine App sie holt (`fetch`), und was beim Speichern von Hand sonst noch geschieht (`effects`). Stellen in anderen Tabellen brauchen eigenes Lesen und Schreiben.
+- Eine neue Stelle ist ein Eintrag in `PLACES`: ihre Schlüssel in `settings`, ob sie das VPN betrifft, wie eine App sie holt (`fetch`) und welche (`apps`), und was beim Speichern von Hand sonst noch geschieht (`effects`). Stellen in anderen Tabellen brauchen eigenes Lesen und Schreiben.
 
 | Weg (nur Administrator im Browser) | Wirkung |
 |---|---|
 | `GET /api/v1/net-trial` | die laufende oder letzte Probe, ohne Werte |
-| `POST /api/v1/net-trial/:id/keep` | „Passt so“. 403 `not_yours`, `same_computer`, `not_in_vpn`, `no_app`, `not_fetched`, 409 `over`, `changed` |
+| `POST /api/v1/net-trial/:id/keep` | „Passt so“. 403 `not_yours`, `same_computer`, `not_in_vpn`, `no_app`, `other_app`, `not_fetched`, 409 `over`, `changed` |
 | `POST /api/v1/net-trial/:id/return` | „Jetzt zurückstellen“ |

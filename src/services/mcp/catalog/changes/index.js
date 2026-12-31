@@ -10,7 +10,8 @@
 //   state(params, ctx)       how the place is now: everything the person is shown and everything that
 //                            decides, with a sum over the whole row and what hangs on it (place.js). McpError not_found.
 //                            The function that leads back has the same state for the same place: they are compared
-//   plan(params, now, ctx)   → { target, lines, did, warnings?, effect?, always?, undo? } — nothing is changed here
+//   plan(params, now, ctx)   → (warnings: words of mcp.warn.*, or [word, { values }])
+//                            → { target, lines, did, warnings?, effect?, always?, undo? } — nothing is changed here
 //                            lines: [[word of mcp.line.*, value (valueOf), 'warn'?]]; a device always as
 //                            { device: names.deviceOf(id) }, so that a name Claude gave it stands beside the old one undo: { function, params } leads back
 //                            claims: ['name:…'] what two steps of one request must not both take
@@ -82,7 +83,7 @@ async function onTrial(e, params, now, ctx, call) {
       // through only when nothing of the endpoint is at work any more
       change: async () => { try { await call(e.route, e.call(params, now)); } catch (x) { if (x.finished) { await x.finished; delete x.finished; } throw x; } } });
   } catch (x) {
-    if (x instanceof trials.TrialError) throw new McpError(x.code === 'trial_running' ? 'trial_running' : 'trial_too_long', x.extra);
+    if (x instanceof trials.TrialError) throw new McpError({ trial_running: 'trial_running', changed: 'trial_changed' }[x.code] || 'trial_too_long', x.extra);
     throw x;
   }
   if (!t) throw new McpError('no_change');
@@ -96,17 +97,22 @@ function kept(end, e) {
   throw new McpError(end && ['changed', 'replaced'].includes(end.state) ? `trial_${end.state}` : 'trial_returned');
 }
 
+/** Is there a trial on already? Throws trial_running { until }. */
+function free() { const t = require('../../../netTrial').running(); if (t) throw new McpError('trial_running', t.until ? { until: t.until } : {}); }
+
 function functionOf(id, e) {
   return Object.freeze({
     ...e, id,
     state: async (p, ctx) => e.state(parse(e, p, ctx), ctx),
     async prepare(given, ctx) {
       const params = parse(e, given, ctx);
+      // laid out now it would be confirmed for nothing; when it runs, run() of netTrial.js says it
+      if (e.trial && !ctx.requestId) free();
       const now = await e.state(params, ctx);
       const r = await e.plan(params, now, ctx);
       return {
         params, before: now, target: r.target, effect: r.effect, always: r.always, claims: r.claims || [], undo: r.undo || null,
-        texts: { title: { key: `mcp.ask.${r.did[0]}`, params: {} }, lines: r.lines.map(([word, value, kind]) => ({ key: `mcp.line.${word}`, params: valueOf(value), ...(kind ? { kind } : {}) })), warnings: [...(e.trial ? ['trial_first', 'trial_device'] : []), ...(r.warnings || [])].map((w) => ({ key: `mcp.warn.${w}`, params: {} })),
+        texts: { title: { key: `mcp.ask.${r.did[0]}`, params: {} }, lines: r.lines.map(([word, value, kind]) => ({ key: `mcp.line.${word}`, params: valueOf(value), ...(kind ? { kind } : {}) })), warnings: [...(e.trial ? ['trial_first', 'trial_device'] : []), ...(r.warnings || [])].map((w) => (Array.isArray(w) ? { key: `mcp.warn.${w[0]}`, params: Object.fromEntries(Object.entries(w[1]).map(([k, v]) => [k, shown(v)])) } : { key: `mcp.warn.${w}`, params: {} })),
           did: { key: `mcp.did.${r.did[0]}`, params: {} }, sum: { key: `mcp.did.${r.did[0]}.sum`, params: Object.fromEntries(Object.entries(r.did[1]).map(([k, v]) => [k, shown(v)])) } },
       };
     },
@@ -152,4 +158,4 @@ function all() {
 }
 const get = (id) => (typeof id === 'string' ? all().get(id) || null : null);
 
-module.exports = { kept, all, get, functionOf, parse, schemaOf, shown };
+module.exports = { kept, free, all, get, functionOf, parse, schemaOf, shown };

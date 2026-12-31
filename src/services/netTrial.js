@@ -26,11 +26,12 @@ const control = () => require('./notify/control');
 /**
  * What can be on trial: exactly these settings are put back, nothing beside them. vpn: it may cut the VPN, so „Passt so“
  * counts only from there. effects(): what saving it by hand does as well; may throw, is then tried again. fetch: how an app
- * gets the new state ('config' | 'split', fetched()); „Passt so“ over an old one would prove nothing.
+ * gets the new state ('config' | 'split', fetched()); „Passt so“ over an old one would prove nothing. apps: only these take it over.
  */
 const PLACES = {
   vpn_dns: { keys: ['custom_dns'], vpn: true, fetch: 'config', effects: () => { control().configChanged({ all: true }); } },
-  split_tunnel: { keys: ['split_tunnel_preset'], vpn: true, fetch: 'split', effects: () => { control().configChanged({ all: true }); control().policyChanged({ all: true }); } },
+  // only the Android app asks for it; the ones for Windows, Linux and the TV have a choice of their own
+  split_tunnel: { keys: ['split_tunnel_preset'], vpn: true, fetch: 'split', apps: ['android'], effects: () => { control().configChanged({ all: true }); control().policyChanged({ all: true }); } },
 };
 
 class TrialError extends Error {
@@ -288,7 +289,8 @@ async function run({ place, userId, source = 'admin', change, begun: note = () =
     })();
     if (begun === 'changed') { tell(row(id), 'changed'); return view(row(id)); }
     if (!begun) return null;
-    note(id);
+    // whatever goes wrong with writing it down there: the trial itself goes on, and back by itself
+    try { note(id); } catch (e) { logger.warn({ err: e.message, trialId: id }, 'net trial: not noted by who asked for it'); }
     tell(row(id), 'started');
     // the endpoint told the apps while this was not on trial yet: whoever was quick has to fetch it once more to count
     within(EFFECT_MS, placeOf(row(id)).effects).catch((e) => logger.warn({ err: e.message, trialId: id }, 'net trial: apps not told again'));
@@ -299,6 +301,8 @@ async function run({ place, userId, source = 'admin', change, begun: note = () =
     let nothing = false;
     try { nothing = !late.has(place) && db().prepare("DELETE FROM net_trials WHERE id = ? AND state = 'applying' AND before = ?").run(id, values(keys)).changes === 1; } catch { /* locked: look() does it later */ }
     if (!nothing) await look();
+    // somebody saved theirs meanwhile: it holds, not „the old state“
+    if (!nothing && (row(id) || {}).state === 'changed') throw new TrialError('changed');
     throw e;
   } finally { mine.delete(id); if (late.get(place) !== id) unwatch(id); arm(); }
 }
@@ -339,15 +343,16 @@ function fetched(peerId, kind) {
 }
 /** Why this person cannot keep it from there, null when they can. */
 function whyNot(t, who) {
-  if (t.state !== 'trial') return 'over';
+  if (t.state !== 'trial' || left(t) <= 0) return 'over';
   if (t.user_id !== who.userId) return 'not_yours';
   if (claudeAt(who.ip)) return 'same_computer';
-  const { vpn, fetch } = placeOf(t);
+  const { vpn, fetch, apps } = placeOf(t);
   if (vpn && !require('../utils/fromVpn')(who.ip)) return 'not_in_vpn';
   if (fetch) {
     const p = peerAt(who.ip);
     // it works with the settings somebody put into it once: nothing it does says anything about the new ones
     if (!p || !p.client_platform) return 'no_app';
+    if (apps && !apps.includes(p.client_platform)) return 'other_app';
     if (!JSON.parse(t.fetched || '[]').includes(p.id)) return 'not_fetched';
   }
   return null;
@@ -360,10 +365,16 @@ function claudeAt(ip) {
 function view(t, who = null) {
   const why = who ? whyNot(t, who) : null;
   return {
-    id: t.id, place: t.place, state: t.state, code: t.code, stuck: t.state === 'returning' && failing.has(t.id), needsVpn: placeOf(t).vpn === true,
+    id: t.id, place: t.place, state: t.state, code: t.code, stuck: failing.has(t.id), needsVpn: placeOf(t).vpn === true,
     ...(t.state === 'trial' ? { until: until(t), secondsLeft: Math.ceil(left(t) / 1000) } : {}), endedAt: t.ended_at ? new Date(t.ended_at).toISOString() : null,
-    ...(who ? { can: { keep: why === null, return: t.state === 'trial' && !claudeAt(who.ip) }, ...(why && t.state === 'trial' ? { whyNot: why } : {}) } : {}),
+    ...(who ? { can: { keep: why === null, return: t.state === 'trial' && left(t) > 0 && !claudeAt(who.ip) }, ...(why && t.state === 'trial' ? { whyNot: why } : {}) } : {}),
   };
+}
+/** The one that is on, also while its change is being made. → { id, place, until? } | null */
+function running() {
+  const t = live();
+  if (t) return { id: t.id, place: t.place, ...(t.state === 'trial' ? { until: until(t) } : {}) };
+  return late.size ? { id: null, place: [...late.keys()][0] } : null;
 }
 /** One of them, for the page of its request. */
 function get(id, who) { const t = Number.isSafeInteger(id) ? row(id) : null; return t ? view(t, who) : null; }
@@ -427,4 +438,4 @@ function dropAll() { db().prepare("UPDATE net_trials SET state = 'replaced', cod
 /** For the problem list: put back, but what follows from it does not work. */
 function stuck() { const t = all().find((x) => x.state === 'returning' && failing.has(x.id)); return t ? { id: t.id, place: t.place, since: new Date(t.started_at).toISOString() } : null; }
 
-module.exports = { ended, get, TRIAL_MS, EFFECT_MS, PLACES, TrialError, run, fetched, mayRestore, keep, giveBack, current, beforeStart, start, stop, untried, dropAll, stuck, _clock: clock, _look: look };
+module.exports = { running, ended, get, TRIAL_MS, EFFECT_MS, PLACES, TrialError, run, fetched, mayRestore, keep, giveBack, current, beforeStart, start, stop, untried, dropAll, stuck, _clock: clock, _look: look };

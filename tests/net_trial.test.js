@@ -318,7 +318,7 @@ describe('what hangs, and what nobody expected', () => {
       await turn();
       settings.set('custom_dns', '9.9.9.9');
       go();
-      await assert.rejects(p, { message: 'no' });
+      await assert.rejects(p, { code: 'changed' }, 'not „as before“: theirs holds');
       assert.equal(dns(), '9.9.9.9');
     });
 

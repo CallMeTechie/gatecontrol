@@ -246,6 +246,15 @@ module.exports = (ctx) => {
         await world({ claude: { trial: 'over' } });
         step('claude: trial: over, the old state holds', await has('Der alte Stand gilt wieder') && await has('Niemand hat „Passt so“ gedrückt') && await visible(page, 'a:has-text("Zum Protokoll")'));
         await pics('35-probe-zurueck');
+        // what a trial does not show stands there before
+        const dns3 = await change('network.dns', { servers: '10.8.0.1, 9.9.9.9' });
+        await page.goto(`${B}/claude-code/${dns3.request}`);
+        step('claude: trial: says who sees what the devices look up', await has('Der Server 9.9.9.9 sieht, welche Seiten alle deine Geräte aufrufen, und kann falsche Antworten geben.'), dns3.error || '');
+        await pics('36-warnung-dns');
+        const past = await change('network.split_tunnel', { mode: 'exclude', networks: '0.0.0.0/0' });
+        await page.goto(`${B}/claude-code/${past.request}`);
+        step('claude: trial: says what goes past the VPN then, and for whom', await has('Danach läuft alles am VPN vorbei') && await has('Handys und Tablets mit der Android-App'), past.error || '');
+        await pics('37-warnung-tunnel');
         // ── A device off: whose it is, what lies behind it ──
         const off = await use('gc_change', { steps: [{ function: 'peers.switch', params: { id: ids.printer, on: false } }], reason: 'Er antwortet seit Tagen nicht mehr.', request_key: 'e2e-drucker-aus' });
         await page.goto(`${B}/claude-code/${off.request}`);

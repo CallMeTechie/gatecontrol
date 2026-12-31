@@ -163,10 +163,13 @@ function checkApprove(id, digest, who) {
   if (r.state !== 'open') throw closed(r);
   if (typeof digest !== 'string' || digest !== r.digest || !store.intact(r, store.steps(id))) throw new McpError('digest');
   if (fromItself(r, who.ip)) throw new McpError('own_device');
+  if (waitsForTrial(r)) throw new McpError('trial_running');
   const why = problemOf(r, access);
   if (why) throw new McpError(why === 'stopped' ? 'stopped' : 'no_access');
   return r;
 }
+/** One at a time: confirmed now it would only be told so. */
+const waitsForTrial = (r) => r.state === 'open' && store.steps(r.id).some((s) => (functions.get(s.function) || {}).trial) && !!require('../netTrial').running();
 /** Does this come from a device the request cuts off, or through it? Whoever confirms it there could not take it back. */
 function fromItself(r, ip) {
   const plain = String(ip || '').replace(/^::ffff:/i, '');
@@ -311,7 +314,12 @@ async function go(id) {
 async function carry(r, s, now, access) {
   const id = r.id;
   // on trial: written down at once, so that it goes on after a restart (resume)
-  const begun = async (trial) => { store.setResult(id, s.n, { trial }); if (now.undo) await keepUndo(id, s.n, now, access); };
+  const begun = (trial) => {
+    // the database may be locked for a moment: found by trialOf() until then
+    const note = () => { try { if (store.steps(id).some((x) => x.n === s.n && x.state === 'running')) store.setResult(id, s.n, { trial }); } catch (e) { logger.warn({ err: e.message, requestId: id }, 'mcp: trial not noted yet'); setTimeout(note, 1000).unref(); } };
+    note();
+    if (now.undo) keepUndo(id, s.n, now, access).catch((e) => logger.warn({ err: e.message, requestId: id }, 'mcp: the way back of a trial is not kept'));
+  };
   try {
     const result = await actor.run({ kind: 'claude', accessId: r.access_id, requestId: id, step: s.n, approvedBy: r.via === 'portal' ? r.decided_name : null },
       () => now.fn.apply(now.params, { access, userId: access.owner_user_id, requestId: id, undo: !!r.undo_of, begun }));
@@ -340,8 +348,15 @@ async function wanted(s, now, access) {
   return now.fn.reached(now.params, await now.fn.state(now.params, { access, userId: access.owner_user_id, requestId: s.request_id, undo: !!(store.request(s.request_id) || {}).undo_of }), store.parse(s.before)) === true;
 }
 
-/** The trial of a step that is at work, null when it has none. */
-const trialOf = (s) => { const v = s.state === 'running' ? store.parse(s.result) : null; return v && Number.isSafeInteger(v.trial) ? v.trial : null; };
+/** The trial of a step that is at work, null when it has none. There is only one at a time: not noted yet, it is the one that is on. */
+function trialOf(s) {
+  if (s.state !== 'running') return null;
+  const v = store.parse(s.result);
+  if (v && Number.isSafeInteger(v.trial)) return v.trial;
+  const fn = functions.get(s.function);
+  const t = fn && fn.trial ? require('../netTrial').running() : null;
+  return t && t.place === fn.trial && t.until ? t.id : null;
+}
 /** After a restart: a trial goes on by itself, its request waits for the end of it as before. */
 function resume(r, s, trial, access) {
   const release = take({ target: s.target, claims: [] });
@@ -490,4 +505,4 @@ function dropAll(code) {
   }
 }
 
-module.exports = { trialOf, fromItself, notesOf, VALID_MS, MAX_OPEN, MAX_STEPS, propose, undo, undoable, behindSignIn, replace, beginApprove, approve, reject, begin, confirmed, row, tidy, cancel, settle, dropAll, iso, _idle: async () => { do { await Promise.all([...aside]); await chain; } while (aside.size); } };
+module.exports = { trialOf, waitsForTrial, fromItself, notesOf, VALID_MS, MAX_OPEN, MAX_STEPS, propose, undo, undoable, behindSignIn, replace, beginApprove, approve, reject, begin, confirmed, row, tidy, cancel, settle, dropAll, iso, _idle: async () => { do { await Promise.all([...aside]); await chain; } while (aside.size); } };

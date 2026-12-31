@@ -491,7 +491,7 @@ function emitNetTrial(what, { userId, trialId }) {
   const type = `net_trial_${what}`;
   // the page where „Passt so“ stands, when Claude Code asked for it
   let request = null;
-  try { request = require('../mcp/store').requestOfTrial(num(trialId)); } catch { request = null; }
+  try { request = require('../mcp/store').requestOfTrial(num(trialId), what === 'started' ? [...require('../mcp/catalog/changes').all().values()].filter((f) => f.trial).map((f) => f.id) : []); } catch { request = null; }
   return publish({
     eventId: 'net_trial', eventType: type, topic: 'admin_notice', source: 'system', priority: TRIAL_NOTES[what],
     title: sanitize.title(text.t(lang, `push.type.${type}`)), body: sanitize.body(text.t(lang, `push.body.${type}`)), collapseKey: `net-trial:${num(trialId)}`, ttlS: what === 'started' ? 180 : null,

@@ -44,7 +44,7 @@ Für jeden Bereich stellst du ein, was gilt:
 | Webadressen, nur im VPN | für diesen Rechner anlegen und schließen | Allein, Fragen, Aus |
 | Ins Internet öffnen | Webadressen anlegen, ein- und ausschalten | Fragen, Aus |
 | Geräte und Gateways | Namen, Notizen, Tags und Standorte ändern, Gateways prüfen, Geräte ein- und ausschalten | Allein, Fragen, Aus |
-| Server und Schutz | DNS-Server und getrennten Tunnel aller Geräte ändern, auf Probe | Fragen, Aus |
+| Server und Schutz | DNS-Server aller Geräte und getrennten Tunnel der Android-Geräte ändern, auf Probe | Fragen, Aus |
 
 „Allein“ heißt: ohne dich zu fragen. An deinen eigenen Geräten fragt Claude trotzdem.
 Es fragt auch immer, bevor es ein Gerät ein- oder ausschaltet, seinen Namen im VPN
@@ -59,14 +59,18 @@ bei allem, bis du etwas bestätigst.
 
 ### Netzänderung auf Probe
 
-Unter „Server und Schutz“ kann Claude die DNS-Server und den getrennten Tunnel für
-alle Geräte ändern. Der Bereich ist aus, bis du ihn einschaltest.
+Unter „Server und Schutz“ kann Claude die DNS-Server für alle Geräte und den getrennten
+Tunnel der Android-Geräte ändern. Der Bereich ist aus, bis du ihn einschaltest.
+
+Lies vor dem Bestätigen die Hinweise auf der Seite. Ein DNS-Server sieht, welche Seiten
+deine Geräte aufrufen, und kann falsche Antworten geben. Beim getrennten Tunnel steht da,
+was danach nicht mehr über das VPN läuft. Das merkst du beim Ausprobieren nicht.
 
 So eine Änderung kann dir den Weg zu GateControl abschneiden. Deshalb gilt sie nach
 deiner Bestätigung zuerst **3 Minuten auf Probe**:
 
 1. Probiere aus, ob alles funktioniert, mit einem Gerät mit der GateControl-App, das
-   mit dem VPN verbunden ist. Bittet dich die Seite darum, verbinde das VPN einmal neu.
+   mit dem VPN verbunden ist, beim getrennten Tunnel mit einem Android-Gerät. Bittet dich die Seite darum, verbinde das VPN einmal neu.
 2. Drücke **„Passt so“**. Dann bleibt die Änderung.
 3. Drückst du nichts oder kommst du nicht mehr auf die Seite, stellt GateControl den
    alten Stand nach 3 Minuten selbst wieder her. Du musst nichts tun.
