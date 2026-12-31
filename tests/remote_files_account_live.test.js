@@ -141,7 +141,7 @@ else for (const way0 of [{ name: 'root signs in itself', bin: null }, ...ways]) 
       const real2 = script('START', 'NONE');
       for (const [from, to] of [['--no-new-privs', '--kennt-es-nicht'], ['/usr/bin/setpriv', '/gibt/es/nicht'], ['/bin/true', '/bin/false']]) {
         assert.ok(real2.includes(from));
-        const r = spawnSync('/bin/sh', ['-c', real2.replaceAll(from, to)], { encoding: 'utf8', input: '1 1 1\n' });
+        const r = spawnSync('/bin/sh', [], { encoding: 'utf8', input: real2.replaceAll(from, to) });
         assert.deepEqual([r.status, r.stdout], [0, 'NONE\n'], from);
       }
     });

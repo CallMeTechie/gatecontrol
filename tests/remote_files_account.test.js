@@ -64,6 +64,6 @@ describe('the channel of an account', () => {
   it('the script stands in single quotes, and any shell can read it', () => {
     const s = account._script('START', 'NONE');
     assert.ok(!/['\n]/.test(s));
-    assert.equal(spawnSync('/bin/sh', ['-n', '-c', s]).status, 0);
+    assert.equal(spawnSync('/bin/sh', ['-n'], { input: s }).status, 0);
   });
 });
