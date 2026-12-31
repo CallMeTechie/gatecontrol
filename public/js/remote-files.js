@@ -560,13 +560,14 @@
 
     /** A picture: loaded whole, and shown only when its bytes are one. */
     var PICTURE_MAX = 30 * 1024 * 1024;
+    var POINTS_MAX = 50e6; // more pixels may be too much for a phone: asked first
     function showPicture(e) {
       var w = here();
       var back = document.activeElement;
       var halt = new AbortController();
       var url = null;
       var size = el('span', { class: 'rf-state', role: 'status', text: '…' });
-      var stage = el('div', { class: 'rf-stage' });
+      var stage = el('div', { class: 'rf-stage', tabindex: '-1' });
       var me = { w: w, name: e.name, dirty: function () { return false; } };
       me.end = function () { halt.abort(); if (url) URL.revokeObjectURL(url); if (back && back.isConnected) back.focus(); };
       function no(text) {
@@ -607,6 +608,13 @@
       return act(w, 'download', { id: e.id, view: true }).then(function (r) { return load(K.downloadUrl(o.base, r.download, w.root)); }).then(function (blob) {
         if (edit !== me) return null;
         if (!blob.type) return no(T('picture_none'));
+        return blob.arrayBuffer().then(function (b) {
+          if (edit !== me) return null;
+          var d = K.pictureSize(new Uint8Array(b), blob.type);
+          return d && d.w * d.h <= POINTS_MAX ? put(blob) : askFirst(blob, d);
+        });
+      }).catch(function (x) { no(x.code === 'big' || x.code === 'too_large' ? T('picture_big') : say(x.code || 'offline', null, w)); });
+      function put(blob) {
         url = URL.createObjectURL(blob);
         var img = el('img', { alt: e.name });
         img.onload = function () { size.textContent = img.naturalWidth + ' × ' + img.naturalHeight + ' · ' + K.size(blob.size, o.lang); };
@@ -614,7 +622,17 @@
         img.src = url;
         clear(stage).appendChild(img);
         return null;
-      }).catch(function (x) { no(x.code === 'big' || x.code === 'too_large' ? T('picture_big') : say(x.code || 'offline', null, w)); });
+      }
+      /** Shown it would need a lot of memory, or the file does not say how much: that is up to the person. */
+      function askFirst(blob, d) {
+        size.textContent = K.size(blob.size, o.lang);
+        var get = el('button', { class: 'rf-btn is-pri', text: T('download'), on: { click: function () { download(e); } } });
+        clear(stage).appendChild(el('div', { class: 'rf-empty', role: 'alert' }, [icon('image', 26), el('h3', { text: T('picture_huge') }),
+          el('p', { text: d ? T('picture_huge_text', { size: d.w.toLocaleString(o.lang) + ' × ' + d.h.toLocaleString(o.lang) }) : T('picture_unknown') }),
+          el('div', { class: 'rf-acts' }, [el('button', { class: 'rf-btn', text: T('picture_anyway'), on: { click: function () { put(blob); stage.focus(); } } }), get])]));
+        get.focus();
+        return null;
+      }
     }
 
     /** The editor takes the place of the list; the strip of the administrator and the line below stay. */

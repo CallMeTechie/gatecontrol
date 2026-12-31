@@ -68,13 +68,29 @@ module.exports = (ctx) => {
         await state(p).getByText('900 × 600').waitFor();
         await back(p);
         const says = [];
-        for (const n of ['falsch.png', 'kaputt.png']) { await click(p, n); await p.locator('.rf-stage').getByText('nicht anzeigen').waitFor(); says.push(n); await back(p); }
+        for (const n of ['falsch.png', 'kaputt.png']) { await click(p, n); if (n === 'kaputt.png') { await p.locator('.rf-stage').getByText('nennt die Abmessungen').waitFor(); await p.getByRole('button', { name: 'Trotzdem anzeigen' }).click(); } await p.locator('.rf-stage').getByText('nicht anzeigen').waitFor(); says.push(n); await back(p); }
         await logged(p, 5);
         const before = app.log.length;
         await click(p, 'riesig.png');
         await p.locator('.rf-stage').getByText('zu groß zum Anzeigen').waitFor();
         await back(p);
         step('files pictures: what is none, broken or too large is not shown', says.length === 2 && app.log.length === before && !(await p.evaluate(() => window.boese)));
+        // a small file, but 90 million pixels
+        const crc = (b) => { let c = -1; for (const x of b) { c ^= x; for (let i = 0; i < 8; i++) c = (c >>> 1) ^ (c & 1 ? 0xedb88320 : 0); } return (c ^ -1) >>> 0; };
+        const chunk = (kind, data) => { const k = Buffer.concat([Buffer.from(kind), data]); const n = Buffer.alloc(4); n.writeUInt32BE(data.length); const x = Buffer.alloc(4); x.writeUInt32BE(crc(k)); return Buffer.concat([n, k, x]); };
+        const head = Buffer.alloc(13); head.writeUInt32BE(10000, 0); head.writeUInt32BE(9000, 4); head[8] = 1;
+        fs.writeFileSync(at('plan.png'), Buffer.concat([png.subarray(0, 8), chunk('IHDR', head), chunk('IDAT', require('node:zlib').deflateSync(Buffer.alloc(1251 * 9000, 0))), chunk('IEND', Buffer.alloc(0))]));
+        await p.getByRole('button', { name: 'Neu laden' }).click();
+        await click(p, 'plan.png');
+        await p.locator('.rf-stage').getByText('Sehr großes Bild').waitFor();
+        const told = await p.locator('.rf-stage').innerText();
+        const drawn = await p.locator('.rf-stage img').count();
+        await ctx.shot(p, '63-picture-huge', false);
+        const [big] = await Promise.all([p.waitForEvent('download'), p.locator('.rf-stage').getByRole('button', { name: 'Herunterladen' }).click()]);
+        await p.getByRole('button', { name: 'Trotzdem anzeigen' }).click();
+        await state(p).getByText('10000 × 9000').waitFor();
+        step('files pictures: very large — asked first, by what its beginning says', /10\.000 × 9\.000/.test(told) && !drawn && big.suggestedFilename() === 'plan.png', told);
+        await back(p);
         await click(p, 'zeichen.svg');
         await p.locator('.rf-text').waitFor();
         step('files pictures: an SVG is text, it does not run', /onload/.test(await p.locator('.rf-text').inputValue()) && !(await p.evaluate(() => window.boese)));
@@ -100,6 +116,12 @@ module.exports = (ctx) => {
           await ctx.shot(m, `63-picture-phone-${theme}`, false);
           const b = await m.locator('.rf-stage img').boundingBox();
           step(`files pictures: phone (${theme})`, b.x >= 0 && b.x + b.width <= 390 && b.width > 300 && await m.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), JSON.stringify(b));
+          await back(m);
+          await click(m, 'plan.png');
+          await m.locator('.rf-stage').getByText('Sehr großes Bild').waitFor();
+          await ctx.shot(m, `63-picture-huge-phone-${theme}`, false);
+          const q = await m.getByRole('button', { name: 'Trotzdem anzeigen' }).boundingBox();
+          step(`files pictures: the question on the phone (${theme})`, q.height >= 42 && await m.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), JSON.stringify(q));
           await m.context().close();
         }
         step('files pictures: no errors in the console', !errors.length, errors.join(' | '));

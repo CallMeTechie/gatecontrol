@@ -413,6 +413,9 @@ bedeutet `no_text`, dann bietet die Seite das Herunterladen an.
 Die Seite holt das Bild wie einen Download (`download` mit `view`), höchstens 30 MB (`too_large`, das prüft auch der Server), und zeigt es als `<img>` aus dem Speicher des Browsers.
 
 - Was es ist, sagen die ersten Bytes, nie der Name: PNG, JPEG, GIF, WebP, AVIF, BMP, ICO. Alles andere wird nicht gezeigt, nur heruntergeladen.
+- **Sehr große Bilder:** Eine kleine Datei kann ein Bild enthalten, das beim Anzeigen Gigabytes braucht. Die Seite liest die Abmessungen aus dem
+  Dateikopf (`pictureSize`), ohne zu dekodieren. Über 50 Megapixel, oder wenn die Datei sie nicht nennt, bietet sie „Herunterladen“ und
+  „Trotzdem anzeigen“ an.
 - **SVG** ist Text. Es kann Skripte enthalten und wird nie als Bild oder Seite geöffnet.
 - Das Protokoll sagt `open` statt `download`. Ein Bild zählt als eine Übertragung der Person und endet mit dem Zugang.
 - Wie jeder Download wird es mit der Datei am Pfad verglichen (`same.js`). Tauscht jemand sie beim Öffnen aus, kommt nichts an (`changed`).
