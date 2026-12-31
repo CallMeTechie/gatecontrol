@@ -73,8 +73,15 @@ if sh_box 'command -v wget' >/dev/null; then load='wget -qO-'; else load='curl -
 # paste <user> <script> <code> <arguments>: what a person does. The line goes to the shell through its standard input, as from
 # a terminal, so that it is in no process list of its own. The output goes to $work/out, the status is the result.
 paste() {
-  local who=$1 file=$2 code=$3; shift 3
-  docker exec -i -u "$who" -e LANG=de_DE.UTF-8 "$box" sh >"$work/out" 2>&1 <<<"$load $GC_BASE_URL/$file | $(line_of "$code" "$*")"
+  local who=$1 file=$2 code=$3 rc; shift 3
+  for _ in 1 2; do
+    rc=0
+    docker exec -i -u "$who" -e LANG=de_DE.UTF-8 "$box" sh >"$work/out" 2>&1 <<<"$load $GC_BASE_URL/$file | $(line_of "$code" "$*")" || rc=$?
+    ! grep -qE '^(==>|Abgebrochen)' "$work/out" || return "$rc"
+    # the script did not arrive, and an empty one ends well: GateControl gives it to one address 30 times a minute
+    echo '(the script did not arrive, once more in a minute)'; cat "$work/out"; sleep 61
+  done
+  fail 'the script does not arrive'
 }
 if [ -n "${GC_TEST_OLD_LINE:-}" ]; then line_of() { echo "sh -s -- $1 $2"; }; else line_of() { echo "GC_CODE=$1 sh -s -- $2"; }; fi
 expect() { grep -q -- "$1" "$work/out" || { cat "$work/out"; fail "missing: $1"; }; }
