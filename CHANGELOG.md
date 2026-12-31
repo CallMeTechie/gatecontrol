@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.379.5] — 2026-12-31
+
+### Fixes
+- eine offene Adresse stellt neue Einträge der Domain nicht mehr ins Internet (#740)
+
+---
+
+## [1.379.4] — 2026-12-31
+
+### Fixes
+- Claude Code schaltet nicht die Webadresse aus, über die man GateControl erreicht (#739)
+
+---
+
 ## [1.379.3] — 2026-12-31
 
 ### Fixes

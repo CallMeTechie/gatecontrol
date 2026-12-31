@@ -43,9 +43,12 @@ Für jeden Bereich stellst du ein, was gilt:
 | Nachsehen | Zustand, Listen, Protokolle | Allein, Aus |
 | Webadressen, nur im VPN | für diesen Rechner anlegen und schließen | Allein, Fragen, Aus |
 | Ins Internet öffnen | Webadressen anlegen, ein- und ausschalten | Fragen, Aus |
-| Geräte und Gateways | Namen und Notizen ändern | Allein, Fragen, Aus |
+| Geräte und Gateways | Namen, Notizen, Tags und Standorte ändern, Gateways prüfen, Geräte ein- und ausschalten | Allein, Fragen, Aus |
 
 „Allein“ heißt: ohne dich zu fragen. An deinen eigenen Geräten fragt Claude trotzdem.
+Es fragt auch immer, bevor es ein Gerät ein- oder ausschaltet, seinen Namen im VPN
+ändert oder die Liste der Standorte bearbeitet. Deine eigenen Geräte und den Rechner,
+auf dem es arbeitet, kann es gar nicht ausschalten.
 Hattest du Claude schon verbunden, sind die neuen Bereiche **aus**, bis du sie
 einschaltest.
 

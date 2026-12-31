@@ -63,6 +63,31 @@ describe('domain zones: hosts service', () => {
 
   beforeEach(() => { syncCount = 0; failNextSync = false; });
 
+  // ── a domain without a target ──────────────────────────
+
+  it('the first address of a domain says where it leads, never that later ones are open to the internet', async () => {
+    const rule = (id) => db.prepare('SELECT gateway_kind, gateway_peer_id, default_external_enabled AS open FROM domains WHERE id = ?').get(id);
+    const target = { target_kind: 'gateway', target_peer_id: gw1, target_lan_host: '192.168.1.60', target_lan_port: 80, target_port: 80, https_enabled: true };
+    // made there, open
+    const a = addZone('neu-angelegt.example');
+    const first = await routes.create({ ...target, domain: 'www.neu-angelegt.example', external_enabled: true });
+    assert.equal(first.external_enabled, 1);
+    assert.deepEqual(rule(a), { gateway_kind: 'gateway', gateway_peer_id: gw1, open: 0 });
+    // moved there, open
+    const b = addZone('umbenannt.example');
+    await routes.update(first.id, { domain: 'www.umbenannt.example' });
+    assert.deepEqual(rule(b), { gateway_kind: 'gateway', gateway_peer_id: gw1, open: 0 });
+    // so what comes later is only in the VPN
+    const later = await hosts.create(b, { subdomain: 'spaeter', lan_host: '192.168.1.61', entries: [{ type: 'http', target_port: 80 }] });
+    assert.equal(routeRows(later.id)[0].external_enabled, 0);
+    // what a person had set stays
+    const c = addZone('gewollt.example', { external: 1 });
+    await routes.create({ ...target, domain: 'www.gewollt.example', external_enabled: false });
+    assert.equal(rule(c).open, 1);
+    for (const r of db.prepare("SELECT id FROM routes WHERE domain LIKE '%.example' AND domain NOT LIKE '%example.com'").all()) await routes.remove(r.id);
+    db.prepare('DELETE FROM domains WHERE id IN (?, ?, ?)').run(a, b, c);
+  });
+
   // ── create ─────────────────────────────────────────────
 
   it('creates a host with entries on the zone gateway and the zone default access', async () => {

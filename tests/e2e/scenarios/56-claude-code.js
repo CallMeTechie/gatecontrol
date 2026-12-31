@@ -208,6 +208,26 @@ module.exports = (ctx) => {
         step('claude: open, and Claude hears of it by the old number', await has('Erledigt') && (await use('gc_wait', { request: open1.request })).steps[0].result.login === true);
         await world({ claude: { ended: true } });
         step('claude: both ended by themselves', ['kunde', 'vorschau'].every((x) => x) && (await address('kunde.werkstatt.example.com', 'internet')).state === 'waiting');
+        // ── A device off: whose it is, what lies behind it ──
+        const off = await use('gc_change', { steps: [{ function: 'peers.switch', params: { id: ids.printer, on: false } }], reason: 'Er antwortet seit Tagen nicht mehr.', request_key: 'e2e-drucker-aus' });
+        await page.goto(`${B}/claude-code/${off.request}`);
+        step('claude: switching a device off says what happens', await has('Gerät ausschalten') && await has('kommt nicht mehr ins VPN'));
+        await pics('20-geraet-aus');
+        step('claude: … and that it belongs to nobody', await has('Keiner Person zugeordnet') && await has('Prüfe, ob es dein eigenes ist'));
+        await page.click('.clc-askbuttons button:has-text("Ablehnen")');
+        await has('Abgelehnt');
+        const gone = await use('gc_change', { steps: [{ function: 'peers.switch', params: { id: ids.lost, on: true } }], request_key: 'e2e-verloren-an' });
+        await page.goto(`${B}/claude-code/${gone.request}`);
+        step('claude: switching one on says since when, why and by whom it was off', await has('Von Kim Beispiel ausgeschaltet') && await has('Aus seit') && await has('Jemand hat es ausgeschaltet'));
+        await pics('21-geraet-ein');
+        await page.click('.clc-askbuttons button:has-text("Ablehnen")');
+        await has('Abgelehnt');
+        const house = await use('gc_change', { steps: [{ function: 'peers.switch', params: { id: ids.gateway, on: false } }], request_key: 'e2e-gateway-aus' });
+        await page.goto(`${B}/claude-code/${house.request}`);
+        step('claude: a gateway: says that nobody can tell who needs it', await has('GateControl kann nicht feststellen'));
+        await pics('22-gateway-aus');
+        await page.click('.clc-askbuttons button:has-text("Ablehnen")');
+        await has('Abgelehnt');
         await world({ claude: { more: true } });
         await page.goto(`${B}/peers/${claude.id}/claude`);
         step('claude: something was added, or it was too much: says why it asks again', await has('kann Claude jetzt mehr als vorher') && await has('in kurzer Zeit sehr viel geändert'));
