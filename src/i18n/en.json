@@ -11487,6 +11487,7 @@
   "mcp.word.entry_udp": "Port {{n}} (UDP) leads to port {{to}} on the device",
   "mcp.word.names_serve": "Show the same page",
   "mcp.word.names_redirect": "Send on to the main name",
+  "mcp.ui.reason.not_served": "It is stored, but the web server has not taken it over yet. Until then the old state may hold. Open the address and look.",
   "mcp.ui.reason.leads_to_gatecontrol": "This address in the home network belongs to GateControl itself. Nothing was changed.",
   "mcp.warn.opens_when_on": "Once switched on it stands on the internet.",
   "mcp.warn.joins_host": "There are ports under this name already. The address becomes part of that host.",
