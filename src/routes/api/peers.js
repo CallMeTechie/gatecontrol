@@ -12,7 +12,7 @@ const { getDb } = require('../../db/connection');
 const clientUpdates = require('../../services/clientUpdates');
 const clientPolicy = require('../../services/clientPolicy');
 const activity = require('../../services/activity');
-const { isToken } = require('../../utils/principal');
+const { isToken, personId } = require('../../utils/principal');
 
 const router = Router();
 
@@ -106,7 +106,7 @@ router.post('/batch', async (req, res) => {
       return res.json({ ok: true, affected });
     }
 
-    const affected = await peers.batch(action, ids);
+    const affected = await peers.batch(action, ids, { by: personId(req) });
     res.json({ ok: true, affected });
   } catch (err) {
     logger.error({ error: err.message }, 'Failed to batch operate on peers');
@@ -384,7 +384,7 @@ router.put('/:id', async (req, res) => {
       updateData.userId = user_id;
     }
 
-    let peer = await peers.update(req.params.id, updateData);
+    let peer = await peers.update(req.params.id, updateData, { by: personId(req) });
     if (update_channel !== undefined && peer) {
       const result = clientUpdates.setPeerChannel(peer.id, update_channel);
       if (result.changed) {
@@ -506,7 +506,7 @@ router.put('/:id/toggle', async (req, res) => {
         });
       }
     }
-    const peer = await peers.toggle(req.params.id);
+    const peer = await peers.toggle(req.params.id, { by: personId(req) });
     res.json({ ok: true, peer: stripPeer(peer) });
   } catch (err) {
     logger.error({ error: err.message }, 'Failed to toggle peer');

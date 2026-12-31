@@ -86,7 +86,7 @@
   /** A sentence of GateControl with its first words in bold: **…** */
   const rich = (x) => phrase(x).split(/\*\*(.+?)\*\*/).map((t, i) => (i % 2 ? el('b', { text: t }) : t));
   function stepCard(s, many, warn = true) {
-    const rows = s.texts.lines.map((l) => el('div', {}, [el('dt', { text: T(l.key) }), el('dd', { class: l.kind === 'warn' ? 'clc-red' : null, }, l.params.word ? [T(l.params.word, l.params)] : valueOf(l.params))]));
+    const rows = s.texts.lines.map((l) => el('div', {}, [el('dt', { text: T(l.key) }), el('dd', { class: l.kind === 'warn' ? 'clc-red' : null, }, l.params.word ? [T(l.params.word, { ...l.params, ...(l.params.at ? { when: when(l.params.at) } : {}) })] : valueOf(l.params))]));
     return [
       el('div', { class: 'clc-what' }, [iconOf(s.function), el('h3', { text: phrase(s.texts.title) })]),
       el('section', { class: 'clc-card' }, [el('dl', { class: 'clc-facts' }, rows), many && s.state !== 'waiting' ? el('p', { class: 'clc-muted', text: T(`mcp.ui.did_step.${s.state}`) }) : null]),
@@ -141,10 +141,11 @@
       const minutes = Math.max(1, Math.ceil((Date.parse(r.expiresAt) - Date.now()) / 60000));
       const left = T(minutes === 1 ? 'mcp.ui.left_one' : 'mcp.ui.left', { n: minutes });
       const no = button(T(r.byPerson ? 'mcp.ui.cancel' : 'mcp.ui.reject'), null, (e) => press(e, () => call('POST', `/requests/${id}/reject`, {})), r.byPerson ? '' : 'clc-red');
-      if (!r.can.approve) return [note(T(`mcp.ui.why.${r.whyNot}`, { computer: (r.access && r.access.computer) || '' })), el('div', { class: 'clc-askbuttons' }, [no]), el('p', { class: 'clc-muted center', text: left })];
+      const now = (r.notes || []).map((x) => el('div', { class: 'clc-note warn' }, [icon(...IC.warn), el('span', { text: T(`mcp.warn.${x}`) })]));
+      if (!r.can.approve) return [...now, note(T(`mcp.ui.why.${r.whyNot}`, { computer: (r.access && r.access.computer) || '' })), el('div', { class: 'clc-askbuttons' }, [no]), el('p', { class: 'clc-muted center', text: left })];
       const yes = factor && factor.ready ? button(T(factor.method === 'passkey' ? 'mcp.ui.with_passkey' : 'mcp.ui.with_code'), 'lock', (e) => press(e, approve), 'btn-primary') : null;
       const login = yes && r.behindSignIn ? button(T('mcp.ui.behind_sign_in'), null, (e) => press(e, async () => { const x = await call('POST', `/requests/${id}/behind-sign-in`, {}); window.location.replace(`/claude-code/${x.request.id}`); })) : null;
-      return [r.braked ? note(T('mcp.ui.braked')) : null, yes ? null : factorNote(factor), el('div', { class: 'clc-askbuttons' }, [yes, login, no]), el('p', { class: 'clc-muted center', text: left })];
+      return [...now, r.braked ? note(T('mcp.ui.braked')) : null, yes ? null : factorNote(factor), el('div', { class: 'clc-askbuttons' }, [yes, login, no]), el('p', { class: 'clc-muted center', text: left })];
     }
 
     // ─── On trial ───

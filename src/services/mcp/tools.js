@@ -112,6 +112,7 @@ const SENTENCE = {
   stopped: 'The person has stopped Claude Code in GateControl.',
   invalid: 'The request does not fit. See the parameters of this tool.',
   no_change: 'It is like that already. Nothing to do.',
+  too_soon: 'This was done for the same gateway a moment ago. Wait as long as `seconds` says.',
   managed: 'This belongs to another program that manages it. It has to be changed there.',
   key_reused: 'This request_key was used for something else. Take a new one.',
   same_target: 'Two steps change the same thing. Put it into one step, or lay out the second one after the first is done.',
@@ -125,6 +126,7 @@ const SENTENCE = {
   not_undoable: 'There is nothing in this request that can be taken back.',
   undone: 'This was taken back already.',
   changed_since: 'Somebody changed the same place since then. Taking it back would undo their work, so it was not done.',
+  cannot_compare: 'GateControl was updated since then and cannot tell whether the place is still as this request left it, so nothing was taken back. Look at it with gc_read; to have it as before, lay out a change of its own.',
   too_many_waits: 'Too many calls wait at the same time.',
 };
 const failure = (e) => ({ isError: true, content: [{ type: 'text', text: JSON.stringify({ error: e.code, message: SENTENCE[e.code] || e.code, ...e.extra }) }] });
@@ -137,6 +139,7 @@ const STEP = {
   name_leads_elsewhere: 'The name does not lead to this GateControl from the internet (DNS). Take one below a domain that does.',
   no_certificate: 'There was no certificate for the name in time.',
   login_not_held: 'It could not be made sure that the login holds, so the address was closed again.',
+  other_way: 'Somebody switched it at the same moment. Look how it is now with peers.get.',
   not_closed: 'It could not be made sure that the login holds, and the address is not closed for sure yet. GateControl keeps trying. Tell the person.',
   timeout: 'GateControl did not answer in time. It may still have been done.',
   trial_running: 'Another network change is on trial right now. Lay this one out again when that is over.',
