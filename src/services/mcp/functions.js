@@ -15,12 +15,19 @@
 // ctx: { access, userId, requestId }
 
 // part of what is confirmed: after an update an open request is laid out anew, its sentences may read differently now
-const VERSION = `${require('../../../package.json').version}/1`;
+const VERSION = `${require('../../../package.json').version}/2`;
 const entries = new Map();
 
 function get(id) { return typeof id === 'string' ? entries.get(id) || require('./catalog/changes').get(id) : null; }
 
+/**
+ * What Claude does without a question when an area is „alone“, as words that change when one is added or does more than
+ * before (`rev` of the entry). An access is „alone“ only for what stood here when the person confirmed it.
+ */
+const OWN = { vpn_own: 'vpn_own' };
+const loosened = (area) => [...require('./catalog/changes').all().values(), ...entries.values()].filter((f) => f.area === area && f.always === false && f.effect === (OWN[area] || 'change')).map((f) => `${f.id}@${f.rev || 1}`).sort();
+
 module.exports = {
-  VERSION, get,
+  VERSION, get, loosened,
   _setForTest: (list) => { if (process.env.NODE_ENV === 'test') { entries.clear(); for (const e of list) entries.set(e.id, Object.freeze({ ...e })); } },
 };

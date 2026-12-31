@@ -41,12 +41,37 @@ You set for every area what applies:
 | Area | What belongs to it | Possible |
 |---|---|---|
 | Looking things up | State, lists, logs | Alone, Off |
-| Opening to the internet | Switching web addresses on and off | Ask, Off |
+| Web addresses, only in the VPN | making and closing them for this computer | Alone, Ask, Off |
+| Opening to the internet | Making web addresses, switching them on and off | Ask, Off |
 | Devices and gateways | Changing names and notes | Alone, Ask, Off |
 
 “Alone” means: without asking you. For your own devices Claude asks all the same.
 If you had connected Claude before, the new areas are **off** until you switch
 them on.
+
+If Claude can do more in an area after an update, it asks there again until you
+choose “Alone” anew. If it changes very much in a short time, it asks about
+everything until you confirm something.
+
+### Domain for Claude
+
+Set below which domain Claude may make addresses without asking, for example
+`werkstatt.example.com`. Such addresses only work in the VPN and only lead to
+this computer. Without a domain Claude asks for every address.
+
+> **Good to know:** With a public domain every name then stands in public lists
+> for good, even if the address only works in the VPN.
+
+Addresses on the internet close by themselves after 24 hours, after 7 days at
+the latest. This also holds while Claude is stopped, and when you have changed
+the address. If it should stay, open it under **Domains / Routes** and click
+**“Keep”**. Then it is yours, and Claude does not close it any more.
+If you put in an older backup later, the old end holds again. Then click **“Keep”**
+once more.
+
+> **Good to know:** With every request your program sees the VPN address of
+> GateControl, not that of the visitor. If it lets anybody from the VPN in
+> without signing in, that holds for everyone who can open the web address.
 
 ## When Claude asks for permission
 
@@ -57,6 +82,10 @@ them on.
 3. Tap **“Confirm with passkey”** or **“Reject”**.
 
 If Claude renamed a device, its old name stands there as well for a week.
+
+For a new address on the internet you can choose **“Rather with a sign-in in
+front”**. Then only whoever has the code from your mailbox gets in. GateControl
+needs a mail server for that.
 
 The confirmation counts only for exactly this change. If something is different
 by then, nothing happens. Without an answer the request expires after 15 minutes.
@@ -82,6 +111,9 @@ What it saw is not stored. It also shows who changed the access.
 An access goes off by itself when your sign-in changes (password, e-mail
 address, passkey, 2FA) or the computer does (address, key, owner, agent). You
 get a notice and switch it on again.
+
+If you remove an access, its web addresses stay. The window shows you which.
+With **“Close them, too”** they go at the same time.
 
 ## “New passkey for your account”
 
