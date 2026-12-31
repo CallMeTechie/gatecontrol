@@ -166,6 +166,8 @@ function gatewaySshPeerChanged(before, after) {
 /** Before peers are disabled or deleted → end(cause): their open remote sessions (services/remote/revoke.js). */
 function remoteSessionsOf(ids) { return require('./remote/revoke').peers(ids); }
 
+const ipOf = (p) => String(p.allowed_ips || '').split(',')[0].split('/')[0].trim();
+
 /** Fields of a peer row that end up in its client config (getClientConfig). */
 const CONFIG_FIELDS = ['private_key_encrypted', 'preshared_key_encrypted', 'allowed_ips', 'dns', 'persistent_keepalive'];
 
@@ -328,6 +330,7 @@ async function remove(id) {
   db.transaction(() => {
     require('./deviceAccess').endWith([id]);
     db.prepare('DELETE FROM peers WHERE id = ?').run(id);
+    require('./caddySync').release([ipOf(peer)]);
     require('./accessRules').deleteForTarget('peer', id);
   })();
   gatewaySshPeerChanged(peer, null);
@@ -366,14 +369,9 @@ async function remove(id) {
   // Push the disabled-route state to Caddy so requests to those domains
   // stop being proxied to a now-non-existent gateway. Late-require to
   // avoid the routes ↔ peers circular import.
-  try {
-    const routesSvc = require('./routes');
-    if (typeof routesSvc.syncToCaddy === 'function') {
-      await routesSvc.syncToCaddy();
-    }
-  } catch (err) {
-    logger.warn({ err: err.message }, 'Caddy sync after peer delete failed');
-  }
+  // Tried on until it works: its access lists let in the address of this device.
+  await require('./caddySync').syncUntilDone('peers_deleted');
+  require('./emptyLists').report();
 
   activity.log('peer_deleted', `Peer "${peer.name}" deleted`, {
     source: 'admin',
@@ -858,6 +856,7 @@ async function batch(action, ids, { by = null, reason = null } = {}) {
     // Delete rows + their access rules atomically (one transaction).
     db.transaction(() => {
       require('./deviceAccess').endWith(ids);
+      require('./caddySync').release(db.prepare(`SELECT allowed_ips FROM peers WHERE id IN (${placeholders})`).all(...ids).map(ipOf));
       db.prepare(`DELETE FROM peers WHERE id IN (${placeholders})`).run(...ids);
       db.prepare(`UPDATE routes SET peer_id = NULL WHERE peer_id IN (${placeholders})`).run(...ids);
       db.prepare(`DELETE FROM access_rules WHERE target_type = 'peer' AND target_id IN (${placeholders})`).run(...ids);
@@ -875,6 +874,11 @@ async function batch(action, ids, { by = null, reason = null } = {}) {
   // Explicitly remove peers from running interface (syncconf doesn't remove)
   await takeOut(pubKeys);
 
+  if (action === 'delete') {
+    // whoever gets one of their addresses in the VPN next is in no list
+    await require('./caddySync').syncUntilDone('peers_deleted');
+    require('./emptyLists').report();
+  }
   const actionPast = action === 'enable' ? 'enabled' : action === 'disable' ? 'disabled' : 'deleted';
   activity.log(
     `batch_peers_${actionPast}`,

@@ -63,13 +63,19 @@ function getNextAvailableIp() {
     usedIps.add(ipToNum(peerIp));
   }
 
+  // those of deleted devices the web server may still know (services/caddySync.js)
+  const waiting = new Set(require('../services/caddySync').released().map(ipToNum));
+  let held = false;
+
   // Find the first available IP
   for (let addr = networkAddr + 2; addr < broadcastAddr; addr++) {
+    if (waiting.has(addr >>> 0) && !usedIps.has(addr >>> 0)) { held = true; continue; }
     if (!usedIps.has(addr >>> 0)) {
       return numToIp(addr >>> 0);
     }
   }
 
+  if (held) throw Object.assign(new Error('No available IP addresses: those of deleted devices wait for the web server'), { code: 'IPS_WAITING' });
   return null; // Subnet exhausted
 }
 

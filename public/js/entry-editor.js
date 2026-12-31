@@ -241,10 +241,9 @@
     var v = accessValue();
     syncAclPeopleHints(prefix);
     if (!aclPeopleOn(prefix) && !v.peerIds.length && (v.userIds.length || v.groupIds.length)) {
-      // Persons/groups only steer visibility here: without a ticked device the
-      // ACL restricts nothing (no peer matcher, as before person groups).
+      // Persons/groups only steer visibility here: without a ticked device nobody passes.
       hint.style.display = '';
-      hint.textContent = T('acl.people_off_no_devices', 'No device ticked: device access control restricts nothing this way — people and groups only control who sees the route.');
+      hint.textContent = T('acl.people_off_no_devices', 'No device ticked: nobody gets in. People and groups only control who sees the route.');
       hint.style.color = warnColor();
     } else if (!v.peerIds.length && !v.userIds.length && !v.groupIds.length) {
       // Nothing in "Wer darf zugreifen?": the ACL has no device to allow.

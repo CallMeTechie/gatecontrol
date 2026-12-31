@@ -81,7 +81,7 @@ const NAMED_TYPES = new Set([
 const ROUTE_FOR_EVENT = {
   gateway_update: 'gateways', gateway_flap: 'gateways',
   gateway_state: 'gateways', peer_connection: 'vpn', peer_lifecycle: 'vpn', peer_expired: 'vpn',
-  route_state: 'services', route_lifecycle: 'services',
+  route_state: 'services', route_lifecycle: 'services', route_list: 'services',
   netwatch_new_device: 'gateways', inet_outage: 'gateways', ups_state: 'gateways', dns_filter: 'gateways',
   wlan_attack: 'gateways', wlan_outage: 'gateways',
   uplink_state: 'gateways', uplink_backup: 'gateways',
@@ -296,6 +296,11 @@ function coreFacts(lang, type, details, ctx) {
       const left = Math.min(...items.map((i) => (Number.isFinite(i.days_left) ? i.days_left : Infinity)));
       return [f('domain', items.length ? sanitize.line(items.slice(0, 3).map((i) => i.host).join(', ') + (items.length > 3 ? ', …' : ''), 120) : null),
         f('days_left', type !== 'tls_recovered' && Number.isFinite(left) ? String(Math.max(0, left)) : null)].filter(Boolean);
+    }
+    // the names only here, never in the text of a locked phone
+    if (type.startsWith('route_list_')) {
+      const hosts = (Array.isArray(d.items) ? d.items : []).filter((i) => i && typeof i.host === 'string').map((i) => i.host);
+      return [f('domain', hosts.length ? sanitize.line(hosts.slice(0, 3).join(', ') + (hosts.length > 3 ? ', …' : ''), 120) : null)].filter(Boolean);
     }
     if (type === 'cert_expiring') {
       const days = Number(d.days_left != null ? d.days_left : d.days);

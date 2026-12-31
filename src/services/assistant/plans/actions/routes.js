@@ -30,6 +30,8 @@ function keepsOut(r, login) {
   if (r.basic_auth_enabled ? r.basic_auth_user && r.basic_auth_password_hash : login) return true;
   return !!(r.https_enabled && r.mtls_enabled && r.mtls_ca_pem);
 }
+/** Its list of allowed devices is on and empty: switched on it lets nobody in. */
+function nobody(r) { if (!r.acl_enabled || r.route_type === 'l4') return false; const { configured, ranges } = require('../../../groupAccess').aclRanges(r); return configured && !ranges.length; }
 function guards(r) {
   const login = getDb().prepare('SELECT auth_type, two_factor_enabled, two_factor_method, email, password_hash FROM route_auth WHERE route_id = ?').get(r.id) || null;
   const rules = all("SELECT * FROM access_rules WHERE target_type = 'route' AND target_id = ? ORDER BY id", r.id);
@@ -79,7 +81,7 @@ const action = (id, on, hint) => ({
     if ((r.enabled === 1) === on) throw new PlanError('already');
     check(r, on, env);
     const p = { domain: r.domain, target: targetOf(r) };
-    return { key: `route:${r.id}`, texts: texts(id, p, { warnings: [readable(r.domain), on && r.external_enabled !== 0 && (guards(r).on ? 'public_guarded' : 'public_open'), r.route_type === 'l4' && 'tcp'] }) };
+    return { key: `route:${r.id}`, texts: texts(id, p, { warnings: [readable(r.domain), on && r.external_enabled !== 0 && (nobody(r) ? 'public_nobody' : (guards(r).on ? 'public_guarded' : 'public_open')), r.route_type === 'l4' && 'tcp'] }) };
   },
   async apply({ route }) { await require('../../../routes').setEnabled(route, on); return {}; },
   reached: (_p, s) => s.on === on,
