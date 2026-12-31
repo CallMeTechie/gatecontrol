@@ -696,7 +696,7 @@
         for (var i = area.value.indexOf('\n'); i >= 0; i = area.value.indexOf('\n', i + 1)) n++;
         if (n !== lines) { lines = n; var t = []; for (var k = 1; k <= n; k++) t.push(k); numbers.textContent = t.join('\n'); }
         dirty = area.value !== was.text;
-        var c = dirty ? K.changed(was.text, area.value) : null;
+        var c = dirty ? K.marked(was.text, area.value, area.value.slice(0, area.selectionStart).split('\n').length - 1) : null;
         mark.hidden = !c || !c.now;
         if (c) { mark.style.top = 10 + c.from * LINE + 'px'; mark.style.height = c.now * LINE + 'px'; }
         var un = K.unseen(area.value, was.latin1);
