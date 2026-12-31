@@ -120,10 +120,17 @@ module.exports = (ctx) => {
         for (let i = 0; i < 300; i++) fs.writeFileSync(at('viele', `f${i}`), 'x'.repeat(5000));
         await p.locator('.rf-head').getByRole('button', { name: 'Neu laden' }).click();
         await row(p, 'viele').waitFor();
-        let n = 0;
+        // the page stands still as soon as it was told of some bytes, however long the device takes to come to them
+        let some = false;
         let go;
         const held = new Promise((r) => { go = r; });
-        await p.route('**/do', async (r) => { if (r.request().postDataJSON().op === 'paste_go' && ++n === 2) await held; await r.fallback(); });
+        await p.route('**/do', async (r) => {
+          if (r.request().postDataJSON().op !== 'paste_go') { await r.fallback(); return; }
+          if (some) await held;
+          const a = await r.fetch();
+          some = (await a.json()).bytes > 1024;
+          await r.fulfill({ response: a });
+        });
         app.slow(150); // each new file takes a moment
         await menu(p, 'viele', 'Kopieren nach');
         await into(p, 'webseite');

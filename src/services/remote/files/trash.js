@@ -120,6 +120,8 @@ class Trash {
     const other = here && there && here.id !== there.id;
     const bin = other ? paths.join(await this._top(paths.absolute(dir), here.id), `.Trash-${await this._uid()}`) : this.homeBin;
     if (!make) return bin;
+    // mostly it is there: over a slow line each request counts
+    if (await this._ours(bin).then(() => true, (e) => { if (this.sftp.closed) throw e; return false; })) return bin;
     if (other) await this._way(bin); // before anything is made there
     // the usual folders above the bin of the home; how they are is the person's own business
     const above = other ? [] : ['/.local', '/.local/share'].map((p) => Buffer.concat([this.homeBin.subarray(0, this.homeBin.length - '/.local/share/Trash'.length), Buffer.from(p)]));
