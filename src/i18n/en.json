@@ -10848,6 +10848,7 @@
   "mcp.ui.may": "What Claude may do",
   "mcp.ui.may_of": "What Claude may do in the account {{account}}",
   "mcp.ui.only_looks": "Claude can only look things up here and changes nothing. It does not get stored keys and passwords.",
+  "mcp.ui.sees": "Claude then sees names, addresses, how your network is built and whether devices are online. A secret in a text somebody wrote freely can slip through.",
   "mcp.ui.confirm_change": "Allow the access for Claude in the account {{account}} on {{computer}}.",
   "mcp.ui.confirm_new": "After this Claude in the account {{account}} on {{computer}} may look things up in GateControl in your name.",
   "mcp.ui.saved": "Saved",

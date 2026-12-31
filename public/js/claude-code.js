@@ -209,7 +209,7 @@
     const input = el('input', { type: 'text', id: 'clc-account', class: 'form-input', maxLength: 32, autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', 'aria-describedby': 'clc-err' });
     const err = el('p', { class: 'clc-err', id: 'clc-err', role: 'alert' });
     const ok = button(T('mcp.ui.next'), null, () => submit(), 'btn-primary');
-    list.append(step(1, T('mcp.ui.step1'), el('label', { class: 'clc-muted', for: 'clc-account', text: T('mcp.ui.step1_sub', { computer }) }), input, err));
+    list.append(step(1, T('mcp.ui.step1'), el('label', { class: 'clc-muted', for: 'clc-account', text: T('mcp.ui.step1_sub', { computer }) }), input, err, note(T('mcp.ui.sees'))));
     d.foot.append(button(T('mcp.ui.cancel'), null, () => d.close(null), 'btn-ghost'), ok);
     input.addEventListener('input', () => { err.textContent = ''; });
     input.focus();

@@ -449,6 +449,7 @@ function matchSearch(e, s) {
  *   q        search text (parseSearch), ≤ 300 characters
  *   from/to  epoch ms or ISO
  *   problem  a problem key (logProblems.js)
+ *   people   0: no entry that tells of a person (logPeople.js)
  */
 function parseFilter(query = {}, { allowed = SOURCES } = {}) {
   const levels = list(query.level);
@@ -472,6 +473,7 @@ function parseFilter(query = {}, { allowed = SOURCES } = {}) {
     from,
     to,
     problem: problem || null,
+    impersonal: require('./logPeople').filterOf(query.people),
   };
 }
 
@@ -487,6 +489,7 @@ function problemKeyOf(e) {
 
 /** Everything but level, source and plugin (those are the facets). */
 function matchBase(e, filter) {
+  if (filter.impersonal && !filter.impersonal(e.level, e.fields, e.msg)) return false;
   if (!matchSearch(e, filter.search)) return false;
   if (filter.problem && problemKeyOf(e) !== filter.problem) return false;
   return true;

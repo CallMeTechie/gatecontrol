@@ -1,0 +1,46 @@
+'use strict';
+
+// Which entries of the server's log say that a person was there: signed in, opened something, came home with a device.
+// Even without a name that tells, in a small household, who it was and when. With `people=0` the endpoints of the logs
+// leave them out (services/mcp/catalog: what Claude Code may read); the pages of the administrator show everything.
+
+const { getDb } = require('../db/connection');
+
+/** Names of fields, small and without „_“ and „-“. */
+const PERSON = /^(?:(?:\w*user|member|person|owner|resident|visitor)(?:name|id|ids|s)?|\w*tokenid|account(?:name|id)?|\w*e?mail|identifier|login|\w*sessionid|sid|\w*passkeyid|installationid|rdpid|recording|\w*ip|\w*address|mac|useragent)$/;
+/** Said without such a field: somebody sent a form that was too old. */
+const SAID = /csrf/i;
+/** A device in the VPN: a gateway is none of a person. */
+const DEVICE = /^(?:\w*peer(?:s|id|ids)?|deviceid)$/;
+
+function gateways() {
+  try { return new Set(getDb().prepare("SELECT id FROM peers WHERE peer_type = 'gateway'").all().map((r) => String(r.id))); } catch { return new Set(); }
+}
+
+/** → (fields of an entry) => does it tell of a person? One for each question: the gateways are looked up once. */
+function finder() {
+  let known = null;
+  const gateway = (v) => { known = known || gateways(); return (Array.isArray(v) ? v : [v]).every((x) => known.has(String(x))); };
+  const tells = (fields, deep) => {
+    for (const [k, v] of Object.entries(fields || {})) {
+      if (v === null || v === undefined) continue;
+      const name = k.toLowerCase().replace(/[_-]/g, '');
+      if (PERSON.test(name) || (DEVICE.test(name) && !gateway(v))) return true;
+      if (deep && typeof v === 'object' && !Array.isArray(v) && tells(v, false)) return true;
+    }
+    return false;
+  };
+  return (fields) => tells(fields, true);
+}
+
+/**
+ * Query `people` → null (everything) or a test (level, fields, msg) => may stay. Only warnings and errors stay: what went
+ * well is what somebody did.
+ */
+function filterOf(value) {
+  if (value !== '0') return null;
+  const person = finder();
+  return (level, fields, msg) => (level === 'warn' || level === 'error') && !SAID.test(String(msg || '')) && !person(fields);
+}
+
+module.exports = { filterOf };

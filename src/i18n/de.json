@@ -10848,6 +10848,7 @@
   "mcp.ui.may": "Was Claude darf",
   "mcp.ui.may_of": "Was Claude im Konto {{account}} darf",
   "mcp.ui.only_looks": "Claude kann hier nur nachsehen und ändert nichts. Gespeicherte Schlüssel und Passwörter bekommt es nicht.",
+  "mcp.ui.sees": "Claude sieht dann Namen, Adressen, den Aufbau deines Netzes und ob Geräte online sind. Ein Geheimnis in einem frei geschriebenen Text kann dabei durchrutschen.",
   "mcp.ui.confirm_change": "Zugang für Claude im Konto {{account}} auf {{computer}} erlauben.",
   "mcp.ui.confirm_new": "Claude im Konto {{account}} auf {{computer}} darf danach in deinem Namen in GateControl nachsehen.",
   "mcp.ui.saved": "Gespeichert",

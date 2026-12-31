@@ -55,6 +55,7 @@ function levelName(n) {
  *   plugin, module   exact value of that field
  *   msg     text in msg only
  *   field   key:value, exact value of a top-level field (≤ 5)
+ *   people  0: no entry that tells of a person (logPeople.js)
  */
 function parseFilter(query = {}) {
   const lv = list(query.level);
@@ -83,6 +84,7 @@ function parseFilter(query = {}) {
     from,
     to,
     fields,
+    impersonal: require('./logPeople').filterOf(query.people),
   };
 }
 
@@ -208,7 +210,7 @@ function head(raw) {
 }
 
 function needsParse(filter) {
-  return !!(filter.q || filter.msg || filter.fields.length);
+  return !!(filter.q || filter.msg || filter.fields.length || filter.impersonal);
 }
 
 // Search text of a parsed line: the message plus every field (JSON).
@@ -238,6 +240,7 @@ function matchRest(text, filter) {
     if (val == null || typeof val === 'object' || String(val).toLowerCase() !== v.toLowerCase()) return null;
   }
   if (filter.q && !searchText(obj).includes(filter.q)) return null;
+  if (filter.impersonal && !filter.impersonal(levelGroup(Number(obj.level)), obj, obj.msg)) return null;
   return obj;
 }
 
