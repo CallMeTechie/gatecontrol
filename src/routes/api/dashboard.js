@@ -6,7 +6,7 @@ const traffic = require('../../services/traffic');
 const logger = require('../../utils/logger');
 const { isAdminSession } = require('../../middleware/auth');
 const { getDb } = require('../../db/connection');
-const { isToken, personId } = require('../../utils/principal');
+const { isToken, actorId } = require('../../utils/principal');
 
 const router = Router();
 
@@ -179,7 +179,7 @@ router.get('/top-peers', (req, res) => {
  */
 router.get('/security-summary', async (req, res) => {
   try {
-    const userId = personId(req);
+    const userId = actorId(req);
     const data = await require('../../services/dashboardSecurity').summary({ userId, lang: req.language || '', t: req.t });
     res.json({ ok: true, ...data });
   } catch (err) {

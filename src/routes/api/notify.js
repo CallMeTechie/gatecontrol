@@ -25,7 +25,7 @@
  */
 
 const { Router } = require('express');
-const { requireAdminSession } = require('../../middleware/auth');
+const { requireAdminSession, requirePerson } = require('../../middleware/auth');
 const { hasFeature } = require('../../services/license');
 const { notifySendLimiter } = require('../../middleware/rateLimit');
 const { checkRanges, hasErrors, sendFieldErrors } = require('../../utils/settingsValidate');
@@ -119,7 +119,7 @@ router.get('/rules', (req, res) => {
   }
 });
 
-router.put('/rules/:eventId', (req, res) => {
+router.put('/rules/:eventId', requirePerson, (req, res) => {
   const eventId = String(req.params.eventId || '');
   if (!rules.exists(eventId)) return res.status(404).json({ ok: false, error: req.t('push.error.rule_not_found') });
   const { values, errors } = rules.validatePatch(eventId, req.body);
@@ -263,7 +263,7 @@ router.get('/settings', (req, res) => {
   res.json({ ok: true, ...config.get() });
 });
 
-router.put('/settings', (req, res) => {
+router.put('/settings', requirePerson, (req, res) => {
   const body = req.body || {};
   const { values, fields } = checkRanges(req, body, config.RANGES);
   for (const k of config.BOOLEANS) {

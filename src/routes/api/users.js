@@ -11,6 +11,7 @@ const avatars = require('../../services/avatars');
 const { avatarWriteLimiter } = require('../../middleware/rateLimit');
 const { confirmIdentity } = require('../../middleware/confirmIdentity');
 const { avatarUpload, handlers: avatarHandlers } = require('./avatarApi');
+const { actorId, personId } = require('../../utils/principal');
 
 const router = Router();
 
@@ -140,7 +141,7 @@ router.put('/settings/profile', (req, res) => {
 router.get('/:id/profile', (req, res) => {
   const id = parseId(req);
   if (!id) return res.status(404).json({ ok: false, error: req.t('error.users.not_found') });
-  try { return res.json({ ok: true, profile: profileSvc.adminView(id, req.session.userId) }); } catch (err) { return profileError(req, res, err); }
+  try { return res.json({ ok: true, profile: profileSvc.adminView(id, actorId(req)) }); } catch (err) { return profileError(req, res, err); }
 });
 router.post('/:id/profile/phones/:pid/confirm', (req, res) => {
   const id = parseId(req);
@@ -168,7 +169,7 @@ router.get('/', (req, res) => {
       lastAccess: u.last_token_use,
       ...lookOf(looks.get(u.id)),
     }));
-    res.json({ ok: true, users: list, current_user_id: req.session.userId });
+    res.json({ ok: true, users: list, current_user_id: actorId(req) });
   } catch (err) {
     logger.error({ error: err.message }, 'Failed to list users');
     res.status(500).json({ ok: false, error: req.t('error.users.list') });
@@ -261,7 +262,7 @@ router.get('/:id', (req, res) => {
       peers,
       passkeys,
       invite: require('../../services/userInvites').openFor(id),
-      is_self: id === req.session.userId,
+      is_self: id === actorId(req),
       last_admin: user.role === 'admin' && user.enabled === 1 && enabledAdmins <= 1,
       machine_binding: tokens.machineBindingState(),
       // Person groups with role; inherited ones (from a subgroup) direct: false.
@@ -373,7 +374,7 @@ router.get('/:id/delete-impact', (req, res) => {
   try {
     const id = parseId(req);
     if (!id) return res.status(404).json({ ok: false, error: req.t('error.users.not_found') });
-    res.json({ ok: true, impact: users.deleteImpact(id), is_self: id === req.session.userId });
+    res.json({ ok: true, impact: users.deleteImpact(id), is_self: id === actorId(req) });
   } catch (err) {
     if (sendKnownError(req, res, err)) return undefined;
     logger.error({ error: err.message }, 'Failed to compute delete impact');
@@ -423,7 +424,7 @@ router.get('/:id/activity', (req, res) => {
 router.get('/:id/sessions', (req, res) => {
   const id = parseId(req);
   if (!id || !users.getById(id)) return res.status(404).json({ ok: false, error: req.t('error.users.not_found') });
-  const sessions = require('../../services/userSessions').list(id, id === req.session.userId ? req.sessionID : null);
+  const sessions = require('../../services/userSessions').list(id, id === personId(req) ? req.sessionID : null);
   res.json({ ok: true, sessions });
 });
 
@@ -673,7 +674,7 @@ router.get('/:id/kiosk', (req, res) => {
   }
 });
 
-router.post('/:id/kiosk/pair', require('../../middleware/rateLimit').kioskCodeLimiter, async (req, res) => {
+router.post('/:id/kiosk/pair', require('../../middleware/auth').requirePerson, require('../../middleware/rateLimit').kioskCodeLimiter, async (req, res) => {
   const id = parseId(req);
   const user = id && users.getById(id);
   if (!user) return res.status(404).json({ ok: false, error: req.t('error.users.not_found') });

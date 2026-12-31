@@ -7,7 +7,7 @@ Umkehrbare erst nach Bestätigung am Handy, auf Wunsch zeitlich begrenzt ohne R�
 |---|---|---|
 | A | dieser Vertrag, `src/utils/principal.js` | **vorhanden** |
 | B | Zugänge, Anfragen, Bestätigung, Not-Aus (`src/services/mcp/`, `src/routes/api/mcp.js`, Migration 185), noch ohne Eingang und ohne Funktionen | **vorhanden** |
-| C | Verzeichnis der Funktionen mit Wirkung, zuerst alles Lesende | geplant |
+| C | Verzeichnis (`services/mcp/catalog/`), 188 lesende Funktionen, davon 30 `personal`, Verteiler (`dispatch.js`), Formfilter (`shape.js`), Freitext (`cleaner.js`) | **vorhanden**, noch ohne Eingang |
 | D | Eingang `/mcp`, Lesen, Oberfläche „Claude Code“ | geplant |
 | E, F | Ändern mit Bestätigung und Rückgängig, dann die übrigen Funktionen | geplant |
 | G | Vollzugriff auf Zeit | geplant |
@@ -49,12 +49,14 @@ Unterschiede im Inhalt einer Antwort, bis auf die Fälle in `tests/api_person_fi
 
 Gemessen damit (alle Lizenzmerkmale an): 661 Verwaltungs-Endpunkte in 42 Bereichen, 246 davon GET; 473 lassen nur eine Browser-Sitzung zu (162 GET), 188 auch einen Schlüssel mit `full-access`.
 
-### Was Claude später ist (Teil D und E)
+### Was Claude ist (Teil C)
 
 Ein vierter Wert `claude` mit `accessId`, `userId` und `requestId`. Setzen kann ihn nur der interne Verteiler, über eine `WeakMap` je Anfrage im selben Modul, nicht über ein Feld an `req`.
 Die Folgen sind absichtlich ungleich:
 
-- `personId(req)` ist für Claude `null`. Jeder Wächter „nur Browser-Sitzung“ lehnt also ab, bis er es ausdrücklich anders weiß. Vergisst man einen, ist zu wenig möglich, nie zu viel.
+- `personId(req)` ist für Claude `null`. Was nur ein Mensch darf, fragt danach (`requirePerson`) und lehnt ab. `actorId(req)` nennt die Person, in deren Namen gehandelt wird, und gilt für beide.
+- `requireAdminSession` lässt Claude mit den Rechten der Person durch, damit nicht jeder der 473 Endpunkte einzeln geöffnet werden muss. Ob die Funktion erlaubt ist, hat davor die Stufe entschieden. Was gesperrt ist, hat zusätzlich `requirePerson`;
+  `tests/mcp_dispatch.test.js` ruft jeden gesperrten Endpunkt am Verzeichnis vorbei auf und verlangt eine Ablehnung.
 - `isToken(req)` ist für Claude `false`. Der CSRF-Schutz greift also, und wo nur Schlüssel ausgeschlossen sind, käme Claude durch. Deshalb darf **nur** der Verteiler einen Handler so aufrufen,
   und nur für eine Funktion aus dem Verzeichnis, deren Stufe gerade geprüft ist.
 
@@ -111,9 +113,11 @@ Entschieden wird **je Faktor** (`reauth.begin`, Option `factor` als Funktion): Z
 - Wer den Faktor untergeschoben hat, sitzt an einer offenen Sitzung. Deshalb gelten alle Mitteilungen `mcp_*` **nur auf dem Gerät als gelesen, das sie selbst bestätigt**, nie durch das Portal oder ein anderes Gerät. Im Portal bleiben sie so lange ungelesen.
 - Erinnerung nach 24 Stunden und am Tag, bevor der Faktor zählt (bei kürzerer Frist zur Hälfte), außerdem sofort, wenn ein Gerät der Person in dieser Zeit verschwindet (`factors.watch`, alle 30 Sekunden). Ein Faktor, von dem noch niemand
   erfahren hat, wird dabei nachgeholt.
-- Die E-Mail geht an die heutige Adresse, an die beim Einrichten und an die davor, wenn sie in den 7 Tagen davor geändert wurde. Die alte Adresse wird nach 14 Tagen gelöscht.
-- **„Das war ich nicht“** geht ohne Anmeldung, auch vom Sperrbildschirm, weil es nur wegnimmt: Es stoppt Claude überall, beendet alle Browser-Sitzungen der Person und entfernt genau diesen Faktor (`services/mcp/factors.js`). Es wirkt **einmal** und nur,
-  solange der Faktor nicht zählt. Ist er der einzige der Person, bleibt er, damit nicht das Passwort allein genügt und niemand ausgesperrt wird; für Claude ist er dann auf Dauer gesperrt (Code `factor_blocked`), auch nach dem Einspielen einer Sicherung.
+- Die E-Mail geht an die heutige Adresse, an die beim Einrichten und an die davor, wenn sie in den 7 Tagen davor geändert wurde. Die alte Adresse wird nach 14 Tagen gelöscht. Die erste Meldung zu einem Faktor geht
+  immer hinaus; danach höchstens 6 E-Mails je Person und Tag und je Faktor höchstens dreimal „Gerät verschwunden“.
+- **„Das war ich nicht“** geht ohne Anmeldung, auch vom Sperrbildschirm, weil es nur wegnimmt: Es stoppt Claude überall, beendet alle Browser-Sitzungen der Person und entfernt genau diesen Faktor (`services/mcp/factors.js`). Es wirkt **einmal** je
+  Faktor, bis 30 Tage nachdem er zählt. Zählt er beim Drücken schon, wird er nicht mehr entfernt, alles andere geschieht trotzdem, und eine zweite Mitteilung (`mcp_factor_stays`) sagt, was noch zu tun ist. Ist er der einzige der Person, bleibt er, damit nicht das Passwort allein genügt und niemand ausgesperrt wird; für Claude ist er dann auf Dauer gesperrt (Code `factor_blocked`), auch nach dem Einspielen einer Sicherung (erkannt an der Kennung des Passkeys oder am
+  Zeitpunkt, nicht am Namen der Person).
 - „Anmeldung ansehen“ führt nach der Anmeldung zum eigenen Konto. Danach das Passwort ändern.
 
 **Mitteilung an alle Geräte der Person**, wenn ein Zugang eingeschaltet oder gelockert wird und wenn er von selbst ausgeht.
@@ -188,7 +192,7 @@ Vor jeder Stufe `refuse`. Die Sperre steht im Verteiler **und** in den Handlern 
 - **Die Person, der der Zugang gehört**, nach betroffener Person, nicht nach Pfad: ihre Anmeldung (Passwort, 2FA, Passkeys, E-Mail-Adresse, Rolle, ein und aus, Löschen), ihre Sitzungen und neue Geräte auf ihren Namen. An **ihren vorhandenen Geräten**
   gesperrt sind Zugang, Schlüssel, Ausschalten, Löschen und Besitzer; Name, Beschreibung und übrige Einstellungen fragen immer. Sonst bliebe in einem Haushalt mit einer Person fast nichts zu verwalten.
   Das gilt für `/profile`, `/me`, `/settings/profile|password` ebenso wie für `/users/:id/…`, Gerätecodes und Schlüssel mit ihr als Ziel. Trifft eine Funktion mehrere Personen, genügt es, dass sie darunter ist.
-- **Sitzungen auf anderen Rechnern:** Bildschirm, RDP, VNC, Kiosk, Terminal, Dateisitzungen (`services/remote/files`), SSH zu Gateways samt Schlüssel und Einrichten, Aufzeichnungen ansehen. Ebenso jede Funktion eines Plugins, die
+- **Sitzungen auf anderen Rechnern:** Bildschirm, RDP, VNC, Kiosk, Terminal, Dateisitzungen (`services/remote/files`), SSH zu Gateways samt Schlüssel, Einschalten und Einrichten, Aufzeichnungen ansehen. Ebenso jede Funktion eines Plugins, die
   so etwas öffnet. In so einer Sitzung könnte ein angemeldeter Browser stehen.
 - **Der eingebaute KI-Assistent ganz** (`/assistant`): auch fragen, Karten und Aufträge anlegen. Sonst schriebe Claude Pläne auf eine zweite Freigabeseite.
 - Einstellungen und Regeln der Mitteilungszentrale (`/notify/settings`, `/notify/rules`). Meldungen dieses Zugangs werden außerdem **unabhängig von allen Regeln** zugestellt.
@@ -212,12 +216,25 @@ Solche Adressen sind als „von Claude angelegt“ gekennzeichnet. Sie schließe
 - Antworten werden Feld für Feld gebaut, nie durchgereicht.
 - Zugriffsprotokolle **ohne Abfrageteil** (alles ab `?`). Was wie ein Einmal-Link aussieht (lange zufällige Teile eines Pfads), wird gekürzt.
 - Eine **Lesebremse**: 600 Abfragen je Stunde und Zugang. Darüber `too_many_reads` bis zum Ende der Stunde und ein Eintrag im Protokoll. Sie stört keine Arbeit, begrenzt aber das Abziehen von Netzdaten.
-- `personal` statt `read`: DNS-Anfragen je Gerät, Anwesenheit und Standorte, Mitteilungsverlauf, Gespräche mit der KI, Diagnosepakete, Kamerabilder, E-Mails, Chats, Tresor.
+- **`personal`** ist, was jemand getan hat und wann oder wo jemand war: Aktivitätsprotokoll, Zugriffe auf Webadressen auch über die Web-Firewall, Anmeldungen und Sperren, Geräte im Heimnetz, DNS-Anfragen, Datenverkehr im Verlauf und je Gerät,
+  Standorte, Mitteilungen und ihre Empfänger, gesperrte Adressen, Nutzung der KI, Diagnosepakete, Kamerabilder, E-Mails, Chats, Tresor. Dazu **Rohtext fremder Programme**: Protokolle der Plugins, Ausgabe eines gescheiterten Gateway-Updates.
+- **`read`** ist, was es gibt, wie es eingestellt ist und ob es geht. Bei gewöhnlichen VPN-Geräten steht dort nur online ja oder nein, Zeitpunkte und Mengen nur bei Gateways. **Prüfstein und Test:** Meldet sich jemand an, ruft etwas auf, kommt nach Hause
+  oder benutzt sein Gerät, ändert sich keine einzige `read`-Antwort, auch keine Zahl und kein Name eines verborgenen Feldes. Das ist auch der Grund, warum `read` keine Zähler über Persönliches kennt: Mit `from` und `to` ließe sich daraus ein Zeitpunkt lesen.
+- Protokolle mit `read` sind das Server-Protokoll und von den Plugins nur, dass, wann und mit welchem bekannten Fehler etwas war, nicht der Text. Aus dem Server-Protokoll werden Adressen (IP, MAC, E-Mail) herausgenommen und Felder mit Personen nicht gezeigt.
+  Ein **Name, der im Satz selbst steht, bleibt** stehen; den erkennt kein Filter.
+- **Kein Orakel:** Kein Parameter sucht in Rohdaten. Wer fragen darf „gibt es einen Eintrag mit …?“, liest auch, was die Antwort verbirgt. Ein Parameter hat deshalb eine feste Form (Zahl, Zeit, Zeiger, Wort, Auswahl) und sortiert nur nach etwas, das die
+  Antwort zeigt. `q` gibt es bei wenigen Funktionen (`find`): Es durchsucht die **fertig gefilterte** Antwort dieser einen Seite. Ein Eintrag lässt sich nicht über seine Kennung oder seinen Schlüssel holen, beide hängen am Rohtext.
+- **Freitext** (`cleaner.js`): Namen mit geheimem Teil samt Wert (`smtp_password=`, `"accessToken":`, `token X`, `--token X`), `Authorization` und `Cookie` bis zum Zeilenende, Anmeldung in Adressen, alles hinter `?`, bekannte Schlüsselformen, Codes in Gruppen,
+  lange Zufallswerte; dazu Steuer-, Richtungs- und unsichtbare Zeichen. **Das ist ein Netz mit Löchern:** Ein Passwort, das ein gewöhnliches Wort in einem gewöhnlichen Satz ist, kommt durch. Was nicht hinausdarf, wird im Verzeichnis nicht benannt.
+- **Server-Protokoll nur mit benannten Feldern** (`FIELDS` in `reads/operation.js`). Alle anderen stehen als „vorhanden, nicht gezeigt“ in `hidden`, nur mit Namen.
+- **Kennungen haben eine feste Form:** eine Zahl, bei Plugins ein Name, der nicht das Wort eines Nachbar-Endpunkts ist (`history`, `updates`).
+- **Lesen schreibt nichts.** `GET /settings/backup/ssh-key` legt beim ersten Mal ein Schlüsselpaar an und ist deshalb keine lesende Funktion.
 
 ### Tests, ohne die nichts dazukommt
 
 - **Vollständig:** Ein Verwaltungs-Endpunkt ohne Eintrag und ohne begründete Ausnahme macht die CI rot, ebenso `always: false` ohne `why`.
-- **Köder:** Jede Funktion, lesend **und ändernd**, läuft gegen gesetzte Köder-Geheimnisse. Gesucht wird in der Antwort, in Fehlertexten und im Protokoll. Antworten, die selbst ein Geheimnis sind (Einladung, Gastlink, Einrichtungspaket,
+- **Köder:** Jede Funktion, lesend **und ändernd**, läuft gegen gesetzte Köder-Geheimnisse, auf drei Wegen: in der Datenbank und in Antworten von außen (so weit sie dort etwas zum Beschreiben hat, die Zahl steht in der Ausgabe des Tests), in jedem Text und jedem Objekt
+  ihrer echten Antwort, und in jedem Text der Form, die das Verzeichnis beschreibt. Gesucht wird in der Antwort, in Fehlertexten und im Protokoll. Antworten, die selbst ein Geheimnis sind (Einladung, Gastlink, Einrichtungspaket,
   MQTT-Passwort), tragen `secretOut` und liefern dem Modell „verborgen“.
 - **Gesperrt:** jede gesperrte Funktion über Verzeichnis, Plugin-Weg, Mehrfachschritt und normale API.
 
