@@ -1,6 +1,6 @@
 'use strict';
 
-const { buildDefenderConfig } = require('./caddyValidators');
+const { buildDefenderConfig, literal } = require('./caddyValidators');
 const { buildCustomHeaderHandlers } = require('./caddyCustomHeaders');
 const { buildRateLimitHandler } = require('./caddyRateLimit');
 const { buildMirrorHandler } = require('./caddyMirror');
@@ -91,7 +91,7 @@ function buildBasicAuthHandler(route) {
   if (!route.basic_auth_enabled || !route.basic_auth_user || !route.basic_auth_password_hash) return null;
   return {
     handler: 'authentication',
-    providers: { http_basic: { accounts: [{ username: route.basic_auth_user, password: route.basic_auth_password_hash }] } },
+    providers: { http_basic: { accounts: [{ username: literal(route.basic_auth_user), password: literal(route.basic_auth_password_hash) }] } },
   };
 }
 
