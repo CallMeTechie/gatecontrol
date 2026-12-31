@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.382.2] — 2026-12-31
+
+### Fixes
+- Weiterleitung der Sperrseite nimmt nur feste Adressen an (#747)
+
+---
+
 ## [1.382.1] — 2026-12-31
 
 ### Fixes
