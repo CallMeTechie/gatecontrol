@@ -675,8 +675,11 @@ function remove(id, { actorId = null, ip = null, wait = [] } = {}) {
   const off = impact.devices.off.map((p) => p.id);
   const left = require('./peers').leaving(impact.devices.off.filter((p) => p.on).map((p) => p.id));
   let ended = [];
+  let lost = [];
   db.transaction(() => {
     ended = device.offWithPerson(id, off);
+    // what they could reach was meant for this person
+    lost = require('./deviceGrants').drop(off);
     // Positions the person shared go with the person (the peers stay).
     db.prepare('DELETE FROM device_locations WHERE user_id = ?').run(id);
     db.prepare('UPDATE peers SET user_id = NULL WHERE user_id = ?').run(id);
@@ -688,7 +691,7 @@ function remove(id, { actorId = null, ip = null, wait = [] } = {}) {
   endRemote(id, 'user_deleted');
   for (const t of ended) { require('./notify').onTokenRevoked(t); require('./remote/revoke').token(t); }
   const done = left().catch((err) => logger.warn({ err: err.message, userId: id }, 'devices of a deleted person are off, but the VPN did not take it over yet'));
-  wait.push(done);
+  wait.push(done, require('./deviceGrants').settle(lost, { by: actorId }));
   if (memberships.length) {
     try { require('./groups').userDeleted(id, memberships); } catch (err) {
       logger.warn({ err: err.message }, 'group change events for a deleted user skipped');

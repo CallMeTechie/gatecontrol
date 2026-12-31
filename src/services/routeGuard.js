@@ -136,7 +136,7 @@ function accessOf(r) {
     try { const v = JSON.parse(r.user_ids || '[]'); people = !!r.acl_people && Array.isArray(v) && v.length > 0; } catch { people = false; }
     let peers = 0;
     try { peers = db().prepare('SELECT COUNT(*) AS n FROM route_peer_acl WHERE route_id = ?').get(r.id).n; } catch { peers = 0; }
-    if (peers > 0 || people) return 'peers';
+    if (peers > 0 || people || r.acl_closed) return 'peers';
   }
   return r.external_enabled ? 'internet' : 'vpn';
 }

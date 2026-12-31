@@ -287,7 +287,9 @@ function aclRanges(route) {
   const db = getDb();
   const explicit = route && route.id != null
     ? db.prepare('SELECT COUNT(*) AS c FROM route_peer_acl WHERE route_id = ?').get(route.id).c : 0;
-  const configured = explicit > 0 || (aclPeopleOn(route)
+  // its last device went to somebody else or was deleted (deviceGrants.js): nobody, and not everybody
+  const closed = !!route && route.id != null && !!db.prepare('SELECT 1 FROM routes WHERE id = ? AND acl_closed = 1').get(route.id);
+  const configured = explicit > 0 || closed || (aclPeopleOn(route)
     && isRestricted(parseIdList(route && route.user_ids), routeGroupIds(route && route.id)));
   const ranges = [...new Set(aclPeers(route).map((p) => ipOf(p.allowedIps)).filter(Boolean).map((ip) => `${ip}/32`))];
   return { configured, ranges };

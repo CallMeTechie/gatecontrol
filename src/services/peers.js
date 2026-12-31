@@ -82,8 +82,8 @@ async function create(data) {
 
     const result = db.prepare(`
       INSERT INTO peers (name, description, public_key, private_key_encrypted, preshared_key_encrypted,
-                         allowed_ips, dns, persistent_keepalive, enabled, tags, expires_at, group_id, peer_type, user_id, announce_by)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)
+                         allowed_ips, dns, persistent_keepalive, enabled, tags, expires_at, group_id, peer_type, user_id, last_user_id, announce_by)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, @owner, (SELECT id FROM users WHERE id = @owner AND system_account IS NULL), ?)
     `).run(
       sanitize(data.name),
       sanitize(data.description) || null,
@@ -97,9 +97,9 @@ async function create(data) {
       data.expiresAt || null,
       data.groupId || null,
       data.peerType || 'regular',
-      data.userId != null ? Number(data.userId) : null,
       // the person hears of it when the device is there (services/newDeviceNotice.js)
-      (data.peerType || 'regular') === 'regular' ? Number(data.actorId) || 0 : null
+      (data.peerType || 'regular') === 'regular' ? Number(data.actorId) || 0 : null,
+      { owner: data.userId != null ? Number(data.userId) : null }
     );
 
     return { peerId: result.lastInsertRowid, ip, allowedIps };
@@ -238,6 +238,8 @@ async function update(id, data, { by = null } = {}) {
   // Handle user_id: explicit null clears owner, undefined means no change
   const userIdValue = data.userId !== undefined ? (data.userId == null ? null : Number(data.userId)) : undefined;
 
+  // to another person: without what it could reach before, and that before it may be on
+  const lost = userIdValue === undefined ? [] : require('./deviceGrants').assign([peer.id], userIdValue);
   // on only with keys of its own: its access may have ended again while they were made
   const save = db.prepare(`
     UPDATE peers SET
@@ -277,6 +279,7 @@ async function update(id, data, { by = null } = {}) {
   }
 
   // Before the WireGuard rewrite: a disabled device still hears it through the tunnel.
+  const settled = await require('./deviceGrants').settle(lost, { by });
   const updated = db.prepare('SELECT * FROM peers WHERE id = ?').get(id);
   announcePeerChange(peer, updated);
   gatewaySshPeerChanged(peer, updated);
@@ -297,7 +300,7 @@ async function update(id, data, { by = null } = {}) {
 
   dns.scheduleRebuild();
 
-  return getById(id);
+  return lost.length ? { ...getById(id), grants_removed: lost[0].addresses, web_pending: !settled } : getById(id);
 }
 
 /**
@@ -325,8 +328,9 @@ async function remove(id) {
   const publicKey = peer.public_key;
   const endRemote = remoteSessionsOf([id]);
   // Delete the peer row and its access rules atomically.
+  let lost = [];
   db.transaction(() => {
-    require('./deviceAccess').endWith([id]);
+    lost = require('./deviceAccess').endWith([id]);
     db.prepare('DELETE FROM peers WHERE id = ?').run(id);
     require('./accessRules').deleteForTarget('peer', id);
   })();
@@ -366,7 +370,8 @@ async function remove(id) {
   // Push the disabled-route state to Caddy so requests to those domains
   // stop being proxied to a now-non-existent gateway. Late-require to
   // avoid the routes ↔ peers circular import.
-  try {
+  if (lost.length) await require('./deviceGrants').settle(lost);
+  else try {
     const routesSvc = require('./routes');
     if (typeof routesSvc.syncToCaddy === 'function') {
       await routesSvc.syncToCaddy();
@@ -836,6 +841,7 @@ async function batch(action, ids, { by = null, reason = null } = {}) {
     : [];
 
   const endRemote = action === 'enable' ? null : remoteSessionsOf(ids);
+  let lost = [];
   if (action === 'enable') {
     // each only with keys of its own: an access may have ended again while they were made
     const waiting = db.prepare(`SELECT 1 FROM peers WHERE enabled = 0 AND new_keys = 1 AND id IN (${placeholders})`);
@@ -857,7 +863,7 @@ async function batch(action, ids, { by = null, reason = null } = {}) {
     }
     // Delete rows + their access rules atomically (one transaction).
     db.transaction(() => {
-      require('./deviceAccess').endWith(ids);
+      lost = require('./deviceAccess').endWith(ids);
       db.prepare(`DELETE FROM peers WHERE id IN (${placeholders})`).run(...ids);
       db.prepare(`UPDATE routes SET peer_id = NULL WHERE peer_id IN (${placeholders})`).run(...ids);
       db.prepare(`DELETE FROM access_rules WHERE target_type = 'peer' AND target_id IN (${placeholders})`).run(...ids);
@@ -874,6 +880,7 @@ async function batch(action, ids, { by = null, reason = null } = {}) {
 
   // Explicitly remove peers from running interface (syncconf doesn't remove)
   await takeOut(pubKeys);
+  await require('./deviceGrants').settle(lost, { by });
 
   const actionPast = action === 'enable' ? 'enabled' : action === 'disable' ? 'disabled' : 'deleted';
   activity.log(

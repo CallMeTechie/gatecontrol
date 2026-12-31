@@ -60,10 +60,12 @@ const dropCodes = (peerIds) => {
   getDb().prepare(`DELETE FROM client_enrollment_codes WHERE consumed_at IS NULL AND peer_id IN (${marks(peerIds)})`).run(...peerIds);
 };
 
+/** → what they could reach, for deviceGrants.settle(): whoever gets the address of a deleted device does not get that */
 function endWith(peerIds) {
   const ids = peerIds.map(Number);
   dropCodes(ids);
   for (const t of tokensOn(ids)) tokens().revoke(t.id, null, { source: 'system' });
+  return require('./deviceGrants').drop(ids);
 }
 
 /** Off, and never on again with the keys it has. → was it on? */
@@ -155,7 +157,7 @@ function addressesOf(peerId) {
 function whenDeleted(userId) {
   const about = (id) => {
     const p = getDb().prepare('SELECT id, name, allowed_ips, enabled FROM peers WHERE id = ?').get(id);
-    return { id: p.id, name: p.name, ip: String(p.allowed_ips || '').split('/')[0], on: p.enabled === 1, addresses: addressesOf(id), claude: !!getDb().prepare('SELECT 1 FROM mcp_accesses WHERE peer_id = ? AND revoked_at IS NULL').get(id) };
+    return { id: p.id, name: p.name, ip: String(p.allowed_ips || '').split('/')[0], on: p.enabled === 1, addresses: addressesOf(id), reaches: require('./deviceGrants').grantsOf(id), claude: !!getDb().prepare('SELECT 1 FROM mcp_accesses WHERE peer_id = ? AND revoked_at IS NULL').get(id) };
   };
   const off = devicesOf(userId).map((p) => p.id);
   const own = getDb().prepare('SELECT id, peer_type FROM peers WHERE user_id = ? ORDER BY name').all(userId);

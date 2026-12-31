@@ -1147,6 +1147,7 @@ async function restoreBackup(backup) {
       row.group_id = p.group_name ? (groupIdMap.get(p.group_name) || null) : null;
       if (row.enabled === undefined) row.enabled = 1;
       row.new_keys = row.new_keys ? 1 : 0;
+      if (p.last_user_id === undefined) row.last_user_id = p.user_id ?? null; // from before: only the present person is known
       row.announce_by = null; // a restored device is no new one (newDeviceNotice.js)
       const result = dynamicInsert(db, 'peers', ['group_name', 'private_key', 'preshared_key'], row);
       peerIdMap.set(p.name, result.lastInsertRowid);

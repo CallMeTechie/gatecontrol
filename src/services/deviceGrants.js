@@ -1,0 +1,77 @@
+'use strict';
+
+// What a device in the VPN may reach because of itself, not because of its person (docs/feature-device-access.md
+// „Freigaben eines Geräts“): entries in the access list of a web address, and an IP filter that names exactly its address.
+// They were meant for whoever used it then. Another person does not get them with the device, and whoever gets the address of a
+// deleted device neither. What only restricts (times, a filter that shuts out) stays.
+//
+//   assign(ids, userId)   every way to give a device to a person or to nobody → what it lost
+//   losing(ids, userId)   the same, only looked up, to ask before
+//   drop(ids)             for good: inside the transaction of whoever deletes devices or their person
+//   grantsOf(id)          → names of web addresses
+//
+// peers.last_user_id is the person it was with last. „Nobody“ and the household account change nothing: with the same person
+// it is as before. A gateway belongs to a place, not to a person: it keeps what it has.
+// A list that becomes empty lets nobody in (routes.acl_closed), until somebody saves it anew.
+
+const { getDb } = require('../db/connection');
+const activity = require('./activity');
+
+const parse = (json) => { try { const v = JSON.parse(json || '[]'); return Array.isArray(v) ? v : []; } catch { return []; } };
+const ipOf = (p) => String(p.allowed_ips || '').split(',')[0].split('/')[0].trim();
+const names = (rows) => [...new Set(rows.map((r) => r.domain || r.label || `#${r.id}`))].sort();
+
+/** Filters that let in exactly this address. A wider range was not meant for one device. */
+function filtersFor(ip) {
+  if (!ip) return [];
+  const mine = (r) => r && ((r.type === 'ip' && r.value === ip) || (r.type === 'cidr' && r.value === `${ip}/32`));
+  return getDb().prepare("SELECT id, domain, label, ip_filter_rules FROM routes WHERE ip_filter_rules LIKE '%' || ? || '%' AND COALESCE(ip_filter_mode, 'whitelist') NOT IN ('blacklist', 'deny')").all(ip)
+    .map((r) => ({ ...r, all: parse(r.ip_filter_rules) })).filter((r) => r.all.some(mine)).map((r) => ({ ...r, rest: r.all.filter((x) => !mine(x)) }));
+}
+const listsWith = (id) => getDb().prepare('SELECT r.id, r.domain, r.label FROM routes r JOIN route_peer_acl a ON a.route_id = r.id WHERE a.peer_id = ?').all(id);
+const peer = (id) => getDb().prepare('SELECT id, name, allowed_ips, peer_type, user_id, last_user_id FROM peers WHERE id = ?').get(id);
+function grantsOf(id) { const p = peer(id); return p ? names([...listsWith(p.id), ...filtersFor(ipOf(p))]) : []; }
+
+function drop(ids) {
+  const out = [];
+  for (const id of ids) {
+    const p = peer(id);
+    if (!p) continue;
+    const [lists, filters] = [listsWith(p.id), filtersFor(ipOf(p))];
+    if (!lists.length && !filters.length) continue;
+    getDb().prepare('DELETE FROM route_peer_acl WHERE peer_id = ?').run(p.id);
+    for (const r of lists) getDb().prepare('UPDATE routes SET acl_closed = 1 WHERE id = ? AND NOT EXISTS (SELECT 1 FROM route_peer_acl WHERE route_id = routes.id)').run(r.id);
+    // an empty filter lets nobody in already (ipFilter.js, l4.js)
+    for (const r of filters) getDb().prepare('UPDATE routes SET ip_filter_rules = ? WHERE id = ?').run(JSON.stringify(r.rest), r.id);
+    out.push({ id: p.id, name: p.name, addresses: names([...lists, ...filters]) });
+  }
+  return out;
+}
+
+const isPerson = (userId) => userId != null && !!getDb().prepare('SELECT 1 FROM users WHERE id = ? AND system_account IS NULL').get(userId);
+const former = (p) => (isPerson(p.user_id) ? p.user_id : p.last_user_id);
+const changes = (p, userId) => p.peer_type !== 'gateway' && isPerson(userId) && former(p) != null && former(p) !== userId;
+
+function losing(ids, userId) {
+  return ids.map(peer).filter((p) => p && changes(p, userId)).map((p) => ({ id: p.id, name: p.name, addresses: grantsOf(p.id) })).filter((x) => x.addresses.length);
+}
+
+function assign(ids, userId) {
+  const set = getDb().prepare("UPDATE peers SET user_id = ?, last_user_id = ?, updated_at = datetime('now') WHERE id = ?");
+  return getDb().transaction(() => {
+    const rows = ids.map(peer).filter(Boolean);
+    const lost = drop(rows.filter((p) => changes(p, userId)).map((p) => p.id));
+    for (const p of rows) set.run(userId, isPerson(userId) ? userId : former(p), p.id);
+    return lost;
+  })();
+}
+
+/** After it: the web server takes it over, and the log says it. → does it hold already? */
+async function settle(lost, { by = null } = {}) {
+  if (!lost.length) return true;
+  for (const x of lost) activity.log('peer_grants_removed', `Device "${x.name}" may no longer reach: ${x.addresses.join(', ')}`, { source: by === null ? 'system' : 'admin', severity: 'warning', details: { peerId: x.id, addresses: x.addresses, ...(by === null ? {} : { userId: by }) } });
+  // stored either way, and tried on until the web server has it
+  return require('./caddySync').syncUntilDone('device_grants');
+}
+
+module.exports = { assign, losing, drop, grantsOf, settle };
