@@ -139,16 +139,18 @@ class Workspace {
 
   /** The upload will not be finished: the old file back from the bin when nothing took its place. */
   async _giveBack(u, s) {
+    // two at once (given up, the end of the area): once back, once said
+    if (u.returning) { await u.returning; return; }
     if (!u.old) return;
-    try {
-      const p = await u.giveBack(s, this.trash);
-      if (p) this.audit('restore', { path: show(p) });
-    } catch (e) { if (s.closed) throw e; this._stillInBin(u, e.code); }
+    u.returning = u.giveBack(s, this.trash).then((p) => { if (p) this.audit('restore', { path: show(p) }); });
+    try { await u.returning; } catch (e) { if (s.closed) throw e; this._stillInBin(u, e.code); } finally { u.returning = null; }
   }
 
   _stillInBin(u, code) {
     if (!u.old) return;
-    this.audit('replace_broken', { path: show(u.target), in_bin: this._inBin(u.old.bin, u.old.id), ...(code ? { code } : {}) });
+    // broken off just when it moved back: nobody knows where it lies
+    const open = u.old.moving ? { code: 'closed', unclear: true } : null;
+    this.audit('replace_broken', { path: show(u.target), in_bin: this._inBin(u.old.bin, u.old.id), ...(open || (code ? { code } : {})) });
     this._owes(u);
     u.old = null;
   }
@@ -489,7 +491,7 @@ class Workspace {
     this._writing();
     this._leftUploads();
     // counted before the first wait: a hundred at once do not all see room
-    if (this.uploads.size + this.starting >= UPLOADS_MAX) throw new SftpError('busy');
+    if ([...this.uploads.values()].filter((u) => !u.leaving).length + this.starting >= UPLOADS_MAX) throw new SftpError('busy');
     this.starting++;
     try { return await this._uploadStart(dir, name, size, taken, owner); } finally { this.starting--; }
   }
@@ -497,9 +499,9 @@ class Workspace {
   /** Uploads nobody went on with for half an hour go, with their part; a file they were to replace comes back. */
   _leftUploads(now = Date.now()) {
     for (const [id, u] of this.uploads) {
-      if (u.busy || now - u.used <= UPLOAD_IDLE_MS) continue;
-      this.uploads.delete(id);
-      this._giveUp(u).catch(() => { this._stillInBin(u); });
+      if (u.busy || u.leaving || now - u.used <= UPLOAD_IDLE_MS) continue;
+      u.leaving = true; // it takes nobody's place any more, but the end of the area waits for it
+      this._giveUp(u).then(() => { this.uploads.delete(id); }, () => { u.leaving = false; if (this.ended) this._stillInBin(u); }); // broken off: again with the next connection
     }
   }
 
@@ -633,8 +635,9 @@ class RootArea extends Workspace {
   /** What root left in the bin when it broke off: the next root of the same area brings it back. */
   _owes(u) { if (!this.area.ended) this.area.owed.push({ target: u.target, old: u.old }); }
   bringBack(target, old) {
-    const u = Object.assign(new Upload(), { target, old });
-    this._giveBack(u, this.sftp).catch(() => { this._stillInBin(u); });
+    const u = Object.assign(new Upload(), { target, old, cancelled: true, done: true, leaving: true });
+    this.uploads.set(u, u); // the end of root waits for it
+    this._giveBack(u, this.sftp).then(() => { this.uploads.delete(u); }, () => { this._stillInBin(u); });
   }
 
   async _sftp() {

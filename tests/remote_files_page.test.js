@@ -72,8 +72,9 @@ describe('the file area behind the page', { skip: real.skip }, () => {
     app.put('/x/upload/:id', h.part);
     app.get('/x/download', h.download);
   });
-  beforeEach(() => {
-    if (w) w.close();
+  beforeEach(async () => {
+    // what it still says and what the device still does belongs to the test before
+    if (w) { w.close(); await w.ending; await device.idle(); }
     for (const f of fs.readdirSync(home)) fs.rmSync(p(f), { recursive: true, force: true });
     log = [];
     conns = 0;
@@ -343,6 +344,50 @@ describe('the file area behind the page', { skip: real.skip }, () => {
       assert.ok(await soon(() => fs.existsSync(p('z.conf'))));
       assert.equal(fs.readFileSync(p('z.conf'), 'utf8'), 'alt');
     });
+    // the last steps on the way back: the name is looked at, the file moves, it is looked at, its info file goes
+    for (const end of ['the access ends', 'the connection breaks']) {
+      for (const [step, how] of [['free', 'after'], ['rename', 'before'], ['rename', 'after'], ['look', 'after'], ['info', 'before'], ['info', 'after']]) {
+        it(`… it is on its way back and ${end}, ${how} „${step}“: the file is there or in the bin, and the log says nothing false`, async () => {
+          const b = await broken();
+          await act({ op: 'list', dir: id(home) });
+          const area1 = w;
+          const mine = log;
+          const s = w.sftp;
+          let there;
+          const reached = new Promise((r) => { there = r; });
+          const stop = () => { there(); if (end === 'the access ends') area1.close('logout'); else s.close('closed'); };
+          let looked = 0;
+          let moved = false;
+          for (const k of ['lstat', 'rename', 'unlink']) {
+            const f = s[k];
+            s[k] = async (...a) => {
+              const at = String(a[0]);
+              let now = null;
+              if (k === 'lstat' && at === p('z.conf')) { looked++; now = moved ? 'look' : looked === 2 ? 'free' : null; }
+              if (k === 'rename' && at.includes('/Trash/files/')) now = 'rename';
+              if (k === 'unlink' && at.endsWith('.trashinfo')) now = 'info';
+              if (now === step && how === 'before') stop();
+              try { return await f.apply(s, a); } finally { if (now === 'rename') moved = true; if (now === step && how === 'after') stop(); }
+            };
+          }
+          w.uploads.get(b.u.upload).used -= 31 * 60000;
+          w._leftUploads();
+          await reached;
+          if (end === 'the connection breaks') {
+            // the next connection goes on with it, when it is not back yet
+            await act({ op: 'list', dir: id(home) });
+            assert.ok(await soon(() => fs.existsSync(p('z.conf'))));
+            await new Promise((r) => { setTimeout(r, 30); });
+          }
+          w.close('logout');
+          await w.ending;
+          const said = mine.filter(([a]) => a === 'replace_broken').map(([, d]) => d);
+          for (const d of said) assert.ok(d.unclear || fs.existsSync(d.in_bin), JSON.stringify(d));
+          assert.equal(fs.readFileSync(p('z.conf'), 'utf8'), 'alt', 'back in every case');
+          assert.equal(said.length, 0);
+        });
+      }
+    }
     it('… somebody made a new one meanwhile: it stays, and so does the old one in the bin', async () => {
       const b = await broken();
       fs.writeFileSync(p('z.conf'), 'anders');

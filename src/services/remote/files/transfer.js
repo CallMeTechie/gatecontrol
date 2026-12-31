@@ -174,7 +174,13 @@ class Upload {
     if (!this.old) return null;
     const { bin, id } = this.old;
     const there = await sftp.lstat(this.target).then(() => true, (e) => { if (e.code === 'not_found') return false; throw e; });
-    const p = there ? null : await trash.restore(bin, id);
+    let p = null;
+    if (!there) {
+      try { p = await trash.restore(bin, id, { onMove: () => { this.old = { ...this.old, moving: true }; } }); } catch (e) {
+        if (!sftp.closed) this.old = { ...this.old, moving: false };
+        throw e;
+      }
+    } else if (this.old.moving && !(await trash.has(bin, id))) p = this.target; // it was on its way back when the connection broke, and got there
     this.old = null;
     return p;
   }

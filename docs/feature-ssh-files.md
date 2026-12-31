@@ -218,7 +218,8 @@ endgültig gelöscht werden soll.
 - Reißt die Verbindung in dieser Lücke ab und wird der Upload nicht fortgesetzt (abgebrochen, 30 Minuten liegen geblieben, Bereich
   beendet), kommt die alte Datei aus dem Papierkorb zurück, sobald es wieder eine Verbindung gibt (Protokoll `restore`). Bei root beim
   nächsten „Als Administrator öffnen“ desselben Bereichs. Geht das nicht, steht `replace_broken` im Protokoll, mit `path` und `in_bin`
-  (wo die alte Datei liegt). Hat inzwischen jemand eine neue Datei angelegt, bleibt diese.
+  (wo die alte Datei liegt). Hat inzwischen jemand eine neue Datei angelegt, bleibt diese. Endet der Bereich beim Zurücklegen, wartet
+  er darauf. Bricht die Verbindung genau beim Verschieben ab, geht es mit der nächsten weiter. Gibt es keine mehr, trägt die Zeile `unclear`.
 - Als root liegt die Teil-Datei im geschlossenen Papierkorb. Neben dem Ziel könnte jemand beim Neuverbinden einen Link an ihre
   Stelle setzen, und root schriebe in eine fremde Datei. Gibt es dort keinen Papierkorb, liegt sie neben dem Ziel und der Upload
   beginnt nach einem Abbruch von vorn.
