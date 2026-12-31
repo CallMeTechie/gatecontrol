@@ -52,6 +52,7 @@ module.exports = {
         undo: { function: 'peers.rename', params: { id: p.id, ...(name ? { name: now.name } : {}), ...(note ? { description: now.description } : {}) } },
       };
     },
+    reached: (p, now) => (p.name === undefined || now.name === p.name) && (p.description === undefined || now.description === p.description),
     call: ({ id, ...body }) => ({ params: { id }, body }),
     out: (b) => ({ id: b.peer.id, name: b.peer.name, description: b.peer.description }),
   },

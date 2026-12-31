@@ -135,7 +135,8 @@ module.exports = (ctx) => {
               const back = document.querySelector('#ee-nav [aria-current="page"]');
               const out = {};
               for (const n of document.querySelectorAll('#modal-edit-route .rt-hint[hidden], #ee-con10er-locked')) {
-                document.querySelector(`#ee-nav [data-ee-section="${n.closest('[data-panel]').dataset.panel}"]`).click();
+                const panel = n.closest('[data-panel]'); // one above the sections is there in all of them
+                if (panel) document.querySelector(`#ee-nav [data-ee-section="${panel.dataset.panel}"]`).click();
                 await new Promise((r) => { requestAnimationFrame(r); });
                 out[n.id] = n.getClientRects().length > 0;
               }
@@ -143,7 +144,7 @@ module.exports = (ctx) => {
               return out;
             });
             const hints = await seen();
-            step('hidden hints are not seen (CON10ER, VPN zone)', ['ee-con10er-locked', 'edit-route-external-zone'].every((id) => hints[id] === false) && !Object.values(hints).includes(true), JSON.stringify(hints));
+            step('hidden hints are not seen (CON10ER, VPN zone, Claude Code)', ['ee-con10er-locked', 'edit-route-external-zone', 'ee-claude'].every((id) => hints[id] === false) && !Object.values(hints).includes(true), JSON.stringify(hints));
             await shot(page, 'zones-entry-editor', false);
             await page.evaluate(() => { document.getElementById('ee-con10er-locked').hidden = false; });
             step('the CON10ER hint is seen when it is meant', (await seen())['ee-con10er-locked'] === true);

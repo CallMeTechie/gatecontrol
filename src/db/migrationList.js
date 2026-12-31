@@ -5251,7 +5251,48 @@ const migrations = [
     detect: (db) => hasColumn(db, 'mcp_requests', 'by_person') && hasColumn(db, 'mcp_request_steps', 'undo'),
   },
   {
-    // 188 is taken by feat/mcp-webadresse
+    version: 188,
+    name: 'mcp_web',
+    // Claude Code makes web addresses (docs/feature-mcp.md „Nur im VPN, für diesen Rechner“) and works alone within limits:
+    // the domain of an access, what „alone“ was confirmed for, the brake, the addresses it made with their end.
+    sql: `
+      ALTER TABLE mcp_accesses ADD COLUMN web_domain TEXT;
+      ALTER TABLE mcp_accesses ADD COLUMN alone TEXT;
+      ALTER TABLE mcp_accesses ADD COLUMN brake_at INTEGER;
+      ALTER TABLE mcp_accesses ADD COLUMN brake_from INTEGER;
+      ALTER TABLE mcp_requests ADD COLUMN replaced_by TEXT;
+      UPDATE mcp_accesses SET alone = '{"devices":["peers.rename@1"]}' WHERE json_valid(areas) AND json_extract(areas, '$.devices') = 'alone';
+      CREATE TABLE IF NOT EXISTS mcp_actions (
+        access_id INTEGER NOT NULL REFERENCES mcp_accesses(id) ON DELETE CASCADE,
+        user_id INTEGER NOT NULL,
+        at INTEGER NOT NULL,
+        kind TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_mcp_actions ON mcp_actions(access_id, kind, at);
+      CREATE TABLE IF NOT EXISTS mcp_web (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        access_id INTEGER REFERENCES mcp_accesses(id) ON DELETE SET NULL,
+        route_id INTEGER,
+        domain TEXT NOT NULL,
+        target_ip TEXT NOT NULL,
+        port INTEGER NOT NULL,
+        https INTEGER NOT NULL DEFAULT 0,
+        internet INTEGER NOT NULL DEFAULT 0,
+        login INTEGER NOT NULL DEFAULT 0,
+        listed INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        ends_at INTEGER,
+        closed_at INTEGER,
+        ref TEXT NOT NULL DEFAULT '',
+        sum TEXT
+      );
+      -- at the route itself, so that a backup and the copy before a migration keep it: who made it, when, until when
+      ALTER TABLE routes ADD COLUMN claude_ref TEXT;
+      ALTER TABLE routes ADD COLUMN claude_from INTEGER;
+      ALTER TABLE routes ADD COLUMN claude_until INTEGER;`,
+    detect: (db) => hasColumn(db, 'mcp_accesses', 'web_domain') && hasColumn(db, 'routes', 'claude_until') && ['mcp_actions', 'mcp_web'].every((t) => tableExists(db, t)),
+  },
+  {
     version: 189,
     name: 'net_trials',
     // A network change on trial (docs/feature-net-trial.md): what was there before (JSON), written down before anything
