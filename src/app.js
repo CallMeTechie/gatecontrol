@@ -56,6 +56,9 @@ function createApp() {
   // ─── Request bodies: 5 min each, media uploads longer (middleware/requestDeadline.js) ──
   app.use(require('./middleware/requestDeadline').requestDeadline);
 
+  // ─── The way in for Claude Code (docs/feature-mcp.md): VPN only, own key, own body limit; before sessions and cookies ──
+  app.use('/mcp', require('./routes/mcp'));
+
   // ─── Body parsing ────────────────────────────────
   // Gateway companion endpoints must stay small: heartbeats, probe
   // results, etc. Reject oversized bodies BEFORE express.json runs,

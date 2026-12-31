@@ -96,7 +96,7 @@ jobs:
       # (devices, server, internet), so no rule of the runner is touched. It
       # needs root — in `npm test` above it is skipped.
       - name: Firewall rules of the DNS protection against real netfilter
-        run: sudo env "PATH=$PATH" GC_TEST_NETFILTER=required node --test --test-force-exit tests/vpn_dns_firewall_live.test.js
+        run: sudo env "PATH=$PATH" GC_TEST_NETFILTER=required node --test --test-timeout=600000 tests/vpn_dns_firewall_live.test.js
 
       # „Als Administrator“ of the file area against the real sudo: the test makes
       # its own accounts and removes them. In `npm test` above it is skipped.
@@ -107,7 +107,7 @@ jobs:
         run: |
           dpkg-query -W sudo sudo-rs || sudo apt-get install -y -q --no-install-recommends sudo sudo-rs
           ls -l /usr/bin/sudo* /usr/sbin/visudo* /usr/lib/cargo/bin/ || true
-          sudo env "PATH=$PATH" GC_TEST_SUDO=classic,rs GC_TEST_FILES_ROOT=required GC_TEST_SFTP=required node --test --test-force-exit tests/remote_files_sudo_live.test.js tests/remote_files_admin.test.js tests/remote_files_root_live.test.js
+          sudo env "PATH=$PATH" GC_TEST_SUDO=classic,rs GC_TEST_FILES_ROOT=required GC_TEST_SFTP=required node --test --test-timeout=600000 tests/remote_files_sudo_live.test.js tests/remote_files_admin.test.js tests/remote_files_root_live.test.js
 
       # Only lcov.info of one Node version: the whole coverage/ folder holds
       # c8's raw V8 data (~100 MB per run) and filled the Actions storage.
@@ -175,7 +175,7 @@ jobs:
           curl -sf -X PUT http://127.0.0.1:5055/gc-test-bucket
 
       - name: Run the live storage target and off-site tests
-        run: node --test --test-force-exit tests/storage_targets_live.test.js tests/offsite_live.test.js
+        run: node --test --test-timeout=600000 tests/storage_targets_live.test.js tests/offsite_live.test.js
         env:
           NODE_ENV: test
           GC_TEST_S3_ENDPOINT: http://127.0.0.1:5055
@@ -356,7 +356,7 @@ jobs:
       - name: Browser scenarios
         env:
           NODE_PATH: /tmp/pw/node_modules
-        run: node tests/e2e/run.js ${{ github.event_name == 'workflow_dispatch' && inputs.browser_scenarios || 'login zones security passkey dashboard settings users portal portalplaces portalstart pluginviewport plugindialog notifications support storage storagegone logs securitysettings virenscan gatewaywizard gatewayedge gatewaynet gatewayhome gatewaypools gatewayprint gatewayradio gatewayradiodiag gatewayai gatewaycameras gatewaylocations gatewaydhcp gatewaydhcpha gatewayhouse gatewayhouselb gatewayssh terminalcopy sshfiles sshfilesadmin sshfilescopy sshfilestext sshfilespictures sshfileszip sshfilesfind gatewaydocs pluginhandbook pluginupdates peers vpnnames vpncert routetargets plugintargets assistant assistantplans assistantwatch assistantsetup assistantpublish assistantphone childnotice newdevice cursor' }}
+        run: node tests/e2e/run.js ${{ github.event_name == 'workflow_dispatch' && inputs.browser_scenarios || 'login zones security passkey dashboard settings users portal portalplaces portalstart pluginviewport plugindialog notifications support storage storagegone logs securitysettings virenscan gatewaywizard gatewayedge gatewaynet gatewayhome gatewaypools gatewayprint gatewayradio gatewayradiodiag gatewayai gatewaycameras gatewaylocations gatewaydhcp gatewaydhcpha gatewayhouse gatewayhouselb gatewayssh terminalcopy sshfiles sshfilesadmin sshfilescopy claudecode sshfilestext sshfilespictures sshfileszip sshfilesfind gatewaydocs pluginhandbook pluginupdates peers vpnnames vpncert routetargets plugintargets assistant assistantplans assistantwatch assistantsetup assistantpublish assistantphone childnotice newdevice cursor linuxpair' }}
 
       - name: App log
         if: failure()

@@ -22,7 +22,7 @@ const { SftpError } = require('../services/remote/files/sftp');
 const { show } = require('../services/remote/files/workspace');
 
 const STATUS = new Map(Object.entries({
-  invalid: 400, source: 400, too_large: 413, offset: 409, exists: 409, is_folder: 409, busy: 429, not_found: 404, not_file: 409, no_text: 409, zip_slow: 409, zip_large: 413, stale: 409, keeps_owner: 409, stopped: 409, into_itself: 409, same_place: 409, too_many: 409, changed: 409, denied: 403, read_only: 403, system: 409,
+  invalid: 400, source: 400, too_large: 413, offset: 409, exists: 409, is_folder: 409, busy: 429, not_found: 404, not_file: 409, no_place: 409, no_text: 409, zip_slow: 409, zip_large: 413, stale: 409, keeps_owner: 409, stopped: 409, into_itself: 409, same_place: 409, too_many: 409, changed: 409, denied: 403, read_only: 403, system: 409,
   in_trash: 409, mounted: 409, moved: 409, idle: 409, no_trash: 409, no_space: 507, size: 409, unsupported: 409, failure: 409, no_sftp: 409, exec_refused: 409, ended: 410, timeout: 504, closed: 502, protocol: 502, short: 502,
   // „Als Administrator“ (open.js, tries.js)
   sudo_off: 403, password_needed: 409, password_wrong: 403, account_locked: 403, sudo_wait: 429, second_factor: 409, no_sudo: 403, sudo_limited: 403, sudo_tty: 409, sudo_missing: 409, sudo_failed: 502, root_over: 409,
@@ -58,7 +58,7 @@ const OPS = new Map(Object.entries({
   download: (w, b) => w.downloadAsk(b.dir, b.id, b.view === true),
   zip: (w, b) => w.zipAsk(b.dir, b.ids, b.lang),
   text: (w, b) => w.text(b.dir, b.id),
-  upload: (w, b) => w.uploadStart(b.dir, b.name, b.size, ['both', 'replace'].includes(b.taken) ? b.taken : 'ask', b.owner, { id: b.id == null ? null : b.id, stamp: b.stamp == null ? null : b.stamp }),
+  upload: (w, b) => w.uploadStart(b.dir, b.name, b.size, ['both', 'replace'].includes(b.taken) ? b.taken : 'ask', b.owner, { id: b.id == null ? null : b.id, stamp: b.stamp == null ? null : b.stamp, rights: b.rights == null ? null : b.rights }),
   upload_finish: (w, b) => w.uploadFinish(b.upload, b.stamp == null ? null : b.stamp),
   upload_cancel: (w, b) => w.uploadCancel(b.upload),
 }));

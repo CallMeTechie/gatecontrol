@@ -177,7 +177,7 @@ test('management-UI vhost strips X-GC-Portal-Peer-IP (anti-forgery defense-in-de
   const serverRoutes = cfg?.apps?.http?.servers?.srv0?.routes || [];
 
   const mgmtRoute = serverRoutes.find(r =>
-    Array.isArray(r.match) && r.match.some(m => Array.isArray(m.host) && m.host.includes(gcHost))
+    Array.isArray(r.match) && r.match.some(m => Array.isArray(m.host) && m.host.includes(gcHost) && !m.path) // not the closed /mcp in front of it
   );
   assert.ok(mgmtRoute, `management vhost route for ${gcHost} not found`);
 

@@ -42,6 +42,11 @@
       </nav>
 
       <div class="rt-ee-panels" id="ee-panels">
+        {# made by Claude Code (docs/feature-mcp.md): until when it is there, and the way to keep it #}
+        <div class="rt-hint rt-ee-claude" id="ee-claude" role="note" data-ends="{{ t('entry.claude_ends') }}" data-stays="{{ t('entry.claude_stays') }}" data-kept="{{ t('entry.claude_kept') }}" hidden>
+          <span id="ee-claude-text"></span>
+          <button type="button" class="btn btn-ghost" id="ee-claude-keep">{{ t('entry.claude_keep') }}</button>
+        </div>
 
       {# ═══ Ziel & Ports ═══════════════════════════════════ #}
       <section class="rt-ee-panel edit-route-panel" data-panel="target" id="ee-panel-target" aria-labelledby="ee-h-target">

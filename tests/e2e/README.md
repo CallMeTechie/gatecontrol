@@ -371,6 +371,9 @@ einfacher Aufruf (`phone`, `connected` in `app-setup.js`), eine echte App läuft
 
 `53-cursor.js` (`cursor`): der Zeiger springt in Dialogen nicht aus dem Feld, in dem schon jemand tippt, auch nicht auf einem langsamen Rechner.
 
+`55-linux-pair.js` (`linuxpair`) mit eigener App: ein Linux-Rechner zeigt einen Code, die Seite „Rechner verbinden“ nimmt ihn auf oder lehnt ab.
+Den Rechner spielt der Test.
+
 `48-terminal-copy.js` (`terminalcopy`) braucht keine App: `term-app.js` liefert die echte
 Terminal-Seite mit ihrer CSP und spricht `gc-term.v1`; `term-fullscreen.js` ist ein
 Vollbildprogramm, das die Maus auswertet und ständig neu zeichnet – in einem Pseudoterminal
@@ -385,6 +388,9 @@ selbst (`page.route`): Kein Test schickt eine Löschanfrage für einen echten Sy
 Bearbeiten von Textdateien, `63-ssh-files-pictures.js` (`sshfilespictures`) das Ansehen von Bildern,
 `64-ssh-files-zip.js` (`sshfileszip`) das Herunterladen als ZIP (liest es mit Python zurück),
 `65-ssh-files-find.js` (`sshfilesfind`) die Suche.
+
+`56-claude-code.js` (`claudecode`) mit eigener App: der Zugang für Claude Code an einem Rechner, von der Einrichtung des Passkeys
+über das Verbinden bis zum Protokoll. Den Agenten und Claude Code spielt der Test mit echten Aufrufen an `/mcp`.
 
 ## Was hier absichtlich nicht geprüft wird
 

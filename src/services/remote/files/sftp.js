@@ -383,6 +383,12 @@ class Sftp {
     await this._extendedStatus('posix-rename@openssh.com', [pathBytes(from), pathBytes(to)]);
   }
 
+  /** A second name for the same file (hardlink@openssh.com; without it: "unsupported"). A name that is taken: "failure". */
+  async hardlink(from, to) {
+    if (!this.has('hardlink@openssh.com')) throw new SftpError('unsupported');
+    await this._extendedStatus('hardlink@openssh.com', [pathBytes(from), pathBytes(to)]);
+  }
+
   async _one(type, path) {
     return this._ask(type, [pathBytes(path)], T.NAME, (r) => {
       if (r.u32() !== 1) throw new SftpError('protocol');

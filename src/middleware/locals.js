@@ -85,6 +85,8 @@ function injectLocals(req, res, next) {
         try { res.locals.pluginBadge = require('../services/plugins').attentionCount(); } catch { res.locals.pluginBadge = 0; }
         // "Benachrichtigungen" badge: messages waiting for offline devices (cached count).
         try { res.locals.notifyQueued = require('../services/notify/admin').queuedBadge(); } catch { res.locals.notifyQueued = 0; }
+        // „Claude Code“ in the menu: while there is a Linux computer with the agent (docs/feature-mcp.md).
+        try { res.locals.claudeNav = require('../services/mcp/accesses').licensed() && require('../services/mcp').computers().length > 0; } catch { res.locals.claudeNav = false; }
         // "Support-Pakete" badge: bundles no admin opened yet.
         res.locals.supportUnviewed = require('../services/supportBundles').unviewedCount();
         // AI assistant (docs/feature-ki-assistent.md): its sidebar and button are part of

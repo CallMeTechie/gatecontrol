@@ -14,6 +14,7 @@ const hello = require('./fixtures/plugins/hello/plugin.json');
 
 const { exceptionOf, OTHER } = require('../src/services/mcp/catalog/exceptions');
 const pending = require('../src/services/mcp/catalog/pending.json');
+const changes = require('../src/services/mcp/catalog/changes');
 
 const ACCESS_LOG = path.join(require('../config/default').caddy.dataDir, 'access.log');
 let w, catalog, endpoints;
@@ -31,14 +32,25 @@ describe('the catalogue', () => {
   it('knows every administration endpoint exactly once: entry, exception with a reason, or not looked at yet', () => {
     const named = new Map([...catalog.all().values()].map((e) => [e.route, e.id]));
     assert.equal(named.size, catalog.all().size, 'two entries for one endpoint');
+    // a change that covers only part of what its endpoint can do leaves it where it was
+    const changed = [...changes.all().values()];
+    const whole = new Set(changed.filter((e) => !e.partial).map((e) => e.route));
+    for (const e of changed.filter((x) => x.partial)) assert.ok(pending.includes(e.route), `${e.id}: ${e.route} is not in pending.json`);
     const wrong = [];
     for (const e of new Set([...endpoints, ...real()])) {
-      const n = [named.has(e), !!exceptionOf(e), pending.includes(e)].filter(Boolean).length;
+      const n = [named.has(e), whole.has(e), !!exceptionOf(e), pending.includes(e)].filter(Boolean).length;
       if (n !== 1) wrong.push(`${e}: ${n} times`);
     }
     // a new endpoint: src/services/mcp/catalog — reads/… when it only looks, else pending.json
     assert.deepEqual(wrong, []);
     for (const e of [...named.keys(), ...pending, ...Object.values(OTHER).flat()]) assert.ok(endpoints.includes(e), `${e} does not exist`);
+  });
+
+  it('no change leads to what is locked, a new computer in the name of the person included', () => {
+    const locked = (e) => (exceptionOf(e) || {}).locked === true;
+    assert.deepEqual([...changes.all().values()].filter((e) => locked(e.route)).map((e) => e.id), []);
+    const pairing = real().filter((e) => e.includes('linux-pairing'));
+    assert.ok(pairing.length >= 3 && pairing.every(locked), pairing.join(', '));
   });
 
   it('what is not looked at yet cannot be called, and changes nothing by a GET', () => {
@@ -112,7 +124,7 @@ async function fill(who) {
   // the files other programs would write
   fs.mkdirSync(process.env.GC_SERVER_LOG_DIR, { recursive: true });
   fs.writeFileSync(path.join(process.env.GC_SERVER_LOG_DIR, 'server.log'), [
-    { msg: 'provider said no', accessToken: 'KOEDER-1', client_secret: 'KOEDER-2', username: 'zed', ip: '203.0.113.7', peerId: 4, code: 'ECONN', err: { message: 'GET https://a.example.com/x?k=KOEDER-3 password=KOEDER-4', stack: 'KOEDER-5' }, reason: 'token KOEDER-6' },
+    { msg: 'provider said no', accessToken: 'KOEDER-1', client_secret: 'KOEDER-2', host: '203.0.113.7', code: 'ECONN', err: { message: 'GET https://a.example.com/x?k=KOEDER-3 password=KOEDER-4', stack: 'KOEDER-5' }, reason: 'token KOEDER-6' },
     { msg: 'body {\\"password\\":\\"KOEDER-7\\"}', task: 'for zed@example.com 203.0.113.7', action: 'password=KOEDER-8 at aa:bb:cc:dd:ee:ff', domain: 'cloud.example.com' },
   ].map((x) => `${JSON.stringify({ level: 50, time: Date.now(), pid: 1, hostname: 'h', ...x })}\n`).join(''));
   fs.mkdirSync(path.dirname(ACCESS_LOG), { recursive: true });
@@ -373,6 +385,7 @@ describe('looking something up', () => {
       put('notifications', { event_id: 'x', topic: 'x', priority: 'high', title: 'x', created_at: new Date(now).toISOString() });
       put('ai_requests', {});
       put('peer_traffic_snapshots', { peer_id: phone, upload_bytes: 5e8, download_bytes: 5e8, recorded_at: sql });
+      put('ip_block_failures', { ip: '203.0.113.9', source: 'login' });
       put('waf_events', { host: 'cloud.example.com', action: 'blocked', client_ip: '203.0.113.9' });
     }
     put('rdp_sessions', { status: 'active', started_at: sql });

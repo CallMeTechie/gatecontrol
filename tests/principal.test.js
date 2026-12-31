@@ -48,8 +48,7 @@ describe('principal', () => {
   it('is the only place the admin API asks', () => {
     const own = {
       'integrationsCon10er.js': 1, // sets it: the token check of CON10ER
-      'plugins.js': 1,             // originOf: which token, for the plugin
-      'rdp.js': 1,                 // „app tokens only“
+      'plugins.js': 1,             // originOf: which token, for the plugin,                 // „app tokens only“
     };
     const found = {};
     (function walk(dir) {

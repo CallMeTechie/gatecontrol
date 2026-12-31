@@ -16,7 +16,7 @@
 
 require('./helpers/test-env');
 
-const { describe, it, before, beforeEach, afterEach, after } = require('node:test');
+const { describe, it, before, beforeEach, after } = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const jwt = require('jsonwebtoken');
@@ -94,11 +94,6 @@ const isEvil = (u) => { const p = parsed(u); return !!p && p.origin === new URL(
 
 before(() => { runMigrations(); FP = license._getHardwareFingerprint(); });
 after(() => { global.fetch = realFetch; license.stopLicenseRefresh(); });
-// Every request here is answered by the mock without I/O, so the whole file
-// would run without the event loop ever turning: the test reports would pile
-// up unwritten and --test-force-exit would end the child before they reach
-// the runner. One turn of the loop per test lets them out.
-afterEach(() => new Promise((resolve) => setImmediate(resolve)));
 
 beforeEach(() => {
   license._resetV2ForTest();

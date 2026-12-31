@@ -8,7 +8,7 @@
 
 const { f, all, map, PERIOD } = require('../fields');
 
-const LEVEL = Object.freeze(['error', 'warn', 'info', 'debug']);
+const LEVEL = Object.freeze(['error', 'warn']); // the rest is what somebody did: `people: '0'` leaves it out
 const SOURCE = Object.freeze(['server', 'plugins']);
 const EVENT = { ...f('source ts time level levelName plugin pluginName code'), msg: 'trace' };
 const EVENTS = { level: LEVEL, source: SOURCE, plugin: 'word', from: 'time', to: 'time' };
@@ -31,17 +31,17 @@ module.exports = {
   'security.check': { route: 'GET /security/check', effect: 'read', de: 'Sicherheitsprüfung', en: 'Security check', out: { generated_at: 1, summary: f('pass fail info'), checks: [f('id severity status count mode pending last_action', { items: [f('kind id label why')] })] } },
   'security.exposure': { route: 'GET /security/exposure', effect: 'read', de: 'Was aus dem Internet erreichbar ist', en: 'What the internet can reach', out: { entries: [f('route_id host zone type target health listen_port protocol', { protections: f('auth mtls ip_filter waf hsts rate_limit tls_min') })] } },
 
-  'logs.all': { route: 'GET /logs/events', effect: 'read', de: 'Protokoll des Servers und der Plugins', en: 'Log of the server and the plugins', query: { ...EVENTS, limit: 'int', before: 'cursor' }, fixed: { source: 'server,plugins' }, find: 'entries', rows: { entries: own }, out: { entries: [EVENT], next: 1, more: 1 } },
-  'logs.figures': { route: 'GET /logs/events/stats', effect: 'read', de: 'Protokolle: Zahlen im Verlauf', en: 'Logs: figures over time', query: EVENTS, fixed: { source: 'server,plugins' }, out: { total: 1, counts: { levels: map(), sources: f('server plugins'), plugins: [f('id name count')] } } },
+  'logs.all': { route: 'GET /logs/events', effect: 'read', de: 'Protokoll des Servers und der Plugins', en: 'Log of the server and the plugins', query: { ...EVENTS, limit: 'int', before: 'cursor' }, fixed: { source: 'server,plugins', people: '0' }, find: 'entries', rows: { entries: own }, out: { entries: [EVENT], next: 1, more: 1 } },
+  'logs.figures': { route: 'GET /logs/events/stats', effect: 'read', de: 'Protokolle: Zahlen im Verlauf', en: 'Logs: figures over time', query: EVENTS, fixed: { source: 'server,plugins', people: '0' }, out: { total: 1, counts: { levels: f('error warn'), sources: f('server plugins'), plugins: [f('id name count')] } } },
   'logs.sources': { route: 'GET /logs/meta', effect: 'read', de: 'Protokolle: Quellen und Filter', en: 'Logs: sources and filters', out: { sources: [1], levels: [1], plugins: [f('id name version')], knownCodes: [1] } },
   'logs.activity': { route: 'GET /logs/activity', effect: 'personal', de: 'Aktivitätsprotokoll: wer was getan hat', en: 'Activity log: who did what', query: { page: 'int', limit: 'int', severity: ['info', 'success', 'warning', 'error'], event: 'word', from: 'time', to: 'time' }, find: 'entries',
     out: { entries: [f('event_type source ip_address severity created_at message')], total: 1, page: 1, limit: 1, totalPages: 1 } },
   'logs.recent': { route: 'GET /logs/recent', effect: 'personal', de: 'Letzte Aktivitäten', en: 'Recent activity', query: { limit: 'int', category: ['login', 'peer', 'route', 'security'] }, out: { entries: [f('event_type source ip_address severity created_at category message')] } },
   'logs.requests': { route: 'GET /logs/access', effect: 'personal', de: 'Zugriffe auf Webadressen, ohne Abfrageteil', en: 'Requests to web addresses, without the query', query: { page: 'int', limit: 'int', domain: 'word', status: ['200', '300', '400', '500'], method: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'], from: 'time', to: 'time' },
     out: { entries: [{ ...f('timestamp time ts status method host domain remote_ip client_ip ip duration size'), uri: 'log', path: 'log', url: 'log' }], total: 1, page: 1, limit: 1, totalPages: 1 } },
-  'logs.server': { route: 'GET /logs/server', effect: 'read', de: 'Server-Protokoll mit Einzelheiten', en: 'Server log with details', query: { limit: 'int', before: 'cursor' }, find: 'entries', out: { enabled: 1, entries: [{ ...f('ts time level levelName'), msg: 'trace', fields: FIELDS }], next: 1, more: 1 } },
+  'logs.server': { route: 'GET /logs/server', effect: 'read', de: 'Server-Protokoll mit Einzelheiten', en: 'Server log with details', fixed: { people: '0' }, query: { limit: 'int', before: 'cursor' }, find: 'entries', out: { enabled: 1, entries: [{ ...f('ts time level levelName'), msg: 'trace', fields: FIELDS }], next: 1, more: 1 } },
   // those of the server and the plugins; the title of the others may name a person
-  'logs.errors': { route: 'GET /logs/problems', effect: 'read', de: 'Wiederkehrende Fehler', en: 'Recurring errors', query: { status: ['open', 'watch', 'resolved', 'muted'], sort: ['last', 'count', 'severity'] }, find: 'problems',
+  'logs.errors': { route: 'GET /logs/problems', effect: 'read', de: 'Wiederkehrende Fehler', en: 'Recurring errors', fixed: { people: '0' }, query: { status: ['open', 'watch', 'resolved', 'muted'], sort: ['last', 'count', 'severity'] }, find: 'problems',
     rows: { problems: (p) => Array.isArray(p.samples) && p.samples.length > 0 && p.samples.every((x) => SOURCE.includes(x.source)) 
       && !['activity', 'access', 'sessions'].some((x) => Object.hasOwn(p.sources || {}, x)) && { ...p, title: p.samples.some((x) => x.source === 'plugins') ? undefined : p.title, samples: p.samples.map(own) } }, out: { problems: [PROBLEM] } },
   'logs.saved_views': { route: 'GET /logs/saved', effect: 'read', de: 'Gespeicherte Protokollansichten', en: 'Saved log views', out: { saved: [f('id kind name createdAt')] } },

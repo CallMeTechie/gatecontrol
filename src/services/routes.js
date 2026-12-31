@@ -533,6 +533,9 @@ async function create(data, opts = {}) {
   const entryLabel = normalizeLabel(data.label);
   const onDemand = onDemandFlag(data.on_demand);
 
+  // made by Claude Code: its end stands in the row from the first moment (services/mcp/web.js)
+  const claude = require('./mcp/web').markFor({ domain, targetIp, port: parseInt(data.target_port, 10) });
+
   const result = db.prepare(`
     INSERT INTO routes (domain, target_ip, target_port, description, peer_id,
                         https_enabled, backend_https, basic_auth_enabled, basic_auth_user, basic_auth_password_hash,
@@ -552,9 +555,9 @@ async function create(data, opts = {}) {
                         backend_tls_verify, backend_tls_server_name, backend_tls_ca_pem, max_body_mb,
                         mtls_enabled, mtls_ca_pem, mtls_mode,
                         waf_enabled, waf_mode, waf_paranoia, waf_mode_changed_at, backend_tls_fingerprint,
-                        label, on_demand,
+                        label, on_demand, claude_ref, claude_from, claude_until,
                         enabled)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
   `).run(
     domain,
     targetIp,
@@ -638,6 +641,7 @@ async function create(data, opts = {}) {
     backendFingerprint,
     entryLabel,
     onDemand,
+    claude && claude.ref, claude && claude.from, claude && claude.until,
   );
 
   const routeId = result.lastInsertRowid;

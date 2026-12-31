@@ -12,7 +12,7 @@ const DAY_MS = 86400000;
 const PROBLEM = {
   gateway_offline: 'Gateway offline', entry_down: 'Weiterleitung antwortet nicht', tls_failed: 'Zertifikat gescheitert', tls_paused: 'Zertifikat angehalten nach mehreren Fehlern',
   tls_expiring: 'Zertifikat läuft bald ab', update_failed: 'Server-Update gescheitert', update_rolled_back: 'Server-Update zurückgenommen', backup_failed: 'Sicherung auf ein Ziel gescheitert',
-  gateway_disk: 'Speicherplatz eines Gateways knapp', backup_incomplete: 'Letzte Sicherung unvollständig', waf_engine_missing: 'Web Application Firewall fehlt', gateway_vpn_cert_stale: 'Gateway hat ein altes Zertifikat der VPN-Namen',
+  gateway_disk: 'Speicherplatz eines Gateways knapp', backup_incomplete: 'Letzte Sicherung unvollständig', waf_engine_missing: 'Web Application Firewall fehlt', net_trial_stuck: 'Netzänderung nicht ganz zurückgestellt', gateway_vpn_cert_stale: 'Gateway hat ein altes Zertifikat der VPN-Namen',
   license_offline: 'Lizenzserver nicht erreichbar', license_fallback: 'Lizenz eingeschränkt', license_upgrade: 'Lizenz gilt für eine ältere Hauptversion',
 };
 const REASON = { refused: 'Das Gerät antwortet, der Dienst nicht', unreachable: 'Das Gerät antwortet nicht' };

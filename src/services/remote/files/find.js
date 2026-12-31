@@ -87,7 +87,7 @@ class Search {
       this.left[e.code === 'timeout' ? 'long' : 'denied']++;
       return;
     }
-    if (!real.raw.equals(d.path)) return;
+    if (!real.raw.equals(d.path)) { this.left.denied++; return; } // said, like every folder that was not looked in
     if (r.more) this.left.long++;
     for (const e of r.entries) {
       if (this.over) return;

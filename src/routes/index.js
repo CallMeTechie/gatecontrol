@@ -382,6 +382,8 @@ const pages = [
   // Directory sync (docs/groups.md "Verzeichnis-Abgleich und Anmeldung"): data from /api/v1/directories.
   { path: '/directory', template: 'directory', titleKey: 'nav.directory' },
   { path: '/gateways', template: 'gateways', titleKey: 'nav.gateways' },
+  // A Linux computer shows a code (docs/feature-linux-pairing.md): type it, look, confirm. Opened by the QR code of the computer.
+  { path: '/rechner-verbinden', template: 'linux-pair', nav: 'linux-pair', titleKey: 'lp.title' },
 ];
 
 // The gateway pools live on the gateways page (groups in the fleet, the pool
@@ -437,6 +439,9 @@ const GROUPS_I18N_PREFIXES = ['grp.', 'error.groups.', 'common.', 'avatar.'];
 
 // Strings of the directory page (directory.js).
 const DIRECTORY_I18N_PREFIXES = ['dir.', 'error.directory.', 'common.'];
+
+// Strings of the page „Rechner verbinden“ (linux-pair.js).
+const LINUX_PAIR_I18N_PREFIXES = ['lp.'];
 
 // Tabs of the user profile (/users/:id?tab=…). The users list had the same
 // five in its side panel; old links /users?user=ID&tab=X lead to the profile.
@@ -621,6 +626,10 @@ pages.forEach(({ path, template, nav, titleKey, member }) => {
         .replace(/</g, '\\u003c');
     }
 
+    if (template === 'linux-pair') {
+      extraLocals.lpI18n = JSON.stringify(stringsWithPrefix(req.language || res.locals.language, LINUX_PAIR_I18N_PREFIXES)).replace(/</g, '\\u003c');
+    }
+
     if (template === 'groups') {
       extraLocals.groupsI18n = JSON.stringify(stringsWithPrefix(req.language || res.locals.language, GROUPS_I18N_PREFIXES))
         .replace(/</g, '\\u003c');
@@ -748,6 +757,37 @@ router.get('/users/:id/devices/:peerId', apiLimiter, requireAuth, (req, res) => 
   });
 });
 
+// Access for Claude Code on one computer (docs/feature-mcp.md „Oberfläche“). It leads to confirmations, so no page may
+// show it inside itself. /claude-code is the way there from the menu: straight on with one computer, else a choice.
+const CLAUDE_I18N_PREFIXES = ['mcp.ui.', 'mcp.area.', 'mcp.ask.', 'mcp.line.', 'mcp.word.', 'mcp.warn.', 'mcp.did.'];
+function claudePage(req, res, peer, request = null) {
+  const csp = res.getHeader('Content-Security-Policy');
+  if (typeof csp === 'string') res.setHeader('Content-Security-Policy', csp.replace(/frame-ancestors [^;]*/, "frame-ancestors 'none'"));
+  res.setHeader('X-Frame-Options', 'DENY');
+  return res.render(`${res.locals.theme}/pages/claude-code.njk`, {
+    title: 'Claude Code', activeNav: 'claude', claudePeer: peer, claudeRequest: request,
+    claudeComputers: peer || request ? [] : require('../services/mcp').computers(),
+    claudeI18n: JSON.stringify(stringsWithPrefix(req.language || res.locals.language, CLAUDE_I18N_PREFIXES)).replace(/</g, '\\u003c'),
+  });
+}
+router.get('/peers/:id/claude', apiLimiter, requireAuth, (req, res) => {
+  if (!adminOrRedirect(req, res)) return undefined;
+  const id = positiveId(req.params.id);
+  const peer = id && require('../services/mcp/accesses').peer(id);
+  return peer ? claudePage(req, res, { id: peer.id, name: peer.name }) : res.redirect('/peers');
+});
+router.get('/claude-code', apiLimiter, requireAuth, (req, res) => {
+  if (!adminOrRedirect(req, res)) return undefined;
+  const all = require('../services/mcp').computers();
+  return all.length === 1 ? res.redirect(`/peers/${all[0].id}/claude`) : claudePage(req, res, null);
+});
+
+/** One request of Claude Code: what it wants to change, to confirm or to refuse. The page says itself when there is none. */
+router.get('/claude-code/:request', apiLimiter, requireAuth, (req, res) => {
+  if (!adminOrRedirect(req, res)) return undefined;
+  return require('../services/mcp/store').isRequestId(req.params.request) ? claudePage(req, res, null, req.params.request) : res.redirect('/claude-code');
+});
+
 // The browser session page of an old Remote Desktops route: the plugin „Fernzugriff“ opens its sessions
 // at /remote/session/<ref> (routes/remoteSession.js); an old bookmark leads where /rdp leads.
 router.get('/rdp/:id/session', apiLimiter, requireAuth, (req, res) => {
@@ -771,6 +811,8 @@ router.use('/api/v1/client/enroll', clientEnrollLimiter, require('./api/client/e
 // (services/clientPairing.js): start/poll public like the redeem, approve
 // with the phone's device token. Each endpoint has its own limiter.
 router.use('/api/v1/client/pair', require('./api/client/pair'));
+// A Linux computer that shows a code (services/linuxPairing.js): public in the same way, own limiters.
+router.use('/api/v1/client/linux-pair', require('./api/client/linuxPair'));
 
 // Sign-in in the apps with the own account (docs/groups.md "Anmeldung in den
 // Apps") — public like the redeem: password or the handoff after "Mit
