@@ -15,6 +15,10 @@
 //   check(u, challenge, body)               → { method } | { code: 'failed', why, reason? } for (1)
 //   begin(user, purpose, { any })           a ticket for one purpose: { id, methods, passkeyOptions? }
 //   finish(id, user, purpose, body)         → { method } | { code: 'expired' | 'failed' | 'locked', why, reason? }
+//   begin(user, purpose, { factor })        as (1), but never the password: the access for Claude Code (services/mcp),
+//                                         where a password alone must not decide. true, or (kind, since) => boolean: a
+//                                         factor that does not count there is passed over for one that does.
+//                                         Without any: methods.none
 //   verifyDirect(user, body)                password or code without a ticket (2) → the same answer
 //   verifyLocalPassword(user, password)      the stored password, before it is replaced
 //   grant(user, sid, target, method) / takeGrant(...)       a single-use proof of a confirmation for one request of that session
@@ -147,6 +151,15 @@ function methodsFor(userId) {
   return out;
 }
 
+/** (1) without the password, asked factor by factor. ok: true, or (kind, since) => boolean on top of the waiting time. */
+function factorMethods(userId, ok) {
+  const f = factorsOf(userId);
+  const does = (kind, since) => counts(since) && (ok === true || ok(kind, sqlMs(since)));
+  const passkey = f.passkeys.some((s) => does('passkey', s));
+  const totp = !passkey && f.totp !== null && does('totp', f.totp);
+  return { ...methodsFor(userId), passkey, totp, password: false, none: !passkey && !totp };
+}
+
 /**
  * (2) Everything this person can confirm a change of the sign-in with. strong: with a factor that counts, only that.
  * admin: the same, and the password alone not right after the own last factor was removed (`held`).
@@ -181,11 +194,11 @@ async function byPasskey(u, challenge, b) {
   let res;
   try { res = await require('./adminPasskeys').finishAuthentication({ response: b.passkey, expectedChallenge: challenge }); } catch { return no('passkey not verified'); }
   if (!res || !res.user || res.user.id !== u.id) return no('passkey of another account');
-  return counts(res.passkey.created_at) ? { method: 'passkey' } : no('passkey set up too recently', 'waiting');
+  return counts(res.passkey.created_at) ? { method: 'passkey', factorSince: sqlMs(res.passkey.created_at) } : no('passkey set up too recently', 'waiting');
 }
 function byCode(u, b) {
   if (!require('./adminTwoFactor').verifyCode(u.id, typeof b.code === 'string' ? b.code : '')) return no('2FA code wrong');
-  return { method: 'totp' };
+  return { method: 'totp', factorSince: sqlMs(factorsOf(u.id).totp) };
 }
 async function byPassword(u, b) {
   const r = await checkPassword(u, b.password);
@@ -194,9 +207,8 @@ async function byPassword(u, b) {
 }
 
 /** (1) The confirmation of person `u` ({ id }); body: { passkey } | { code } | { password }. */
-async function check(u, challenge, body) {
+async function check(u, challenge, body, m = methodsFor(u.id)) {
   const b = body && typeof body === 'object' ? body : {};
-  const m = methodsFor(u.id);
   if (m.passkey) return byPasskey(u, challenge, b);
   if (m.totp) return byCode(u, b);
   if (m.held) return no('last factor removed too recently', 'held');
@@ -235,15 +247,15 @@ async function counted(userId, sid, fn) {
  * purpose: any string; finish() takes exactly the same one. any: (2) instead of (1), with its level (strong / admin);
  * target: what a grant of it is for (handed back by finish).
  */
-async function begin(userId, purpose, { any = false, strong = false, admin = false, target = null } = {}) {
-  const m = any ? accountMethods(userId, { strong, admin }) : methodsFor(userId);
+async function begin(userId, purpose, { any = false, strong = false, admin = false, factor = false, target = null } = {}) {
+  const m = factor ? factorMethods(userId, factor) : (any ? accountMethods(userId, { strong, admin }) : methodsFor(userId));
   const methods = any ? m : { ...m, totp: m.totp && !m.passkey }; // (1): the one that is asked for
   const c = methods.passkey ? await require('./adminPasskeys').beginAuthentication() : null;
   const now = Date.now();
   for (const [id, t] of tickets) if (now - t.at > TTL_MS || (t.userId === userId && t.purpose === purpose)) tickets.delete(id);
   while (tickets.size >= MAX_TICKETS) tickets.delete(tickets.keys().next().value);
   const id = crypto.randomBytes(24).toString('hex');
-  tickets.set(id, { userId, purpose, challenge: c ? c.challenge : null, any, strong, admin, target, at: now });
+  tickets.set(id, { userId, purpose, challenge: c ? c.challenge : null, any, strong, admin, factor, target, at: now });
   return { id, methods, ...(c ? { passkeyOptions: c.options } : {}) };
 }
 
@@ -252,7 +264,14 @@ async function finish(id, userId, purpose, body, { sid = null } = {}) {
   tickets.delete(id); // single use, also on failure
   if (!mayTry(userId, sid)) return { code: 'locked', why: 'too many failed confirmations' };
   if (!t || t.userId !== userId || t.purpose !== purpose || Date.now() - t.at > TTL_MS) return { code: 'expired', why: 'no confirmation begun for this' };
-  const r = await counted(userId, sid, (u) => (t.any ? checkAny(u, t.challenge, body, t) : check(u, t.challenge, body)));
+  const r = await counted(userId, sid, (u) => {
+    // asked again: the factor may be gone since begin(), and check() would take the password then
+    if (t.factor) {
+      const m = factorMethods(u.id, t.factor);
+      return m.none ? no('no factor that counts', 'no_method') : check(u, t.challenge, body, m);
+    }
+    return t.any ? checkAny(u, t.challenge, body, t) : check(u, t.challenge, body);
+  });
   return r.method && t.target ? { ...r, target: t.target } : r;
 }
 
@@ -293,8 +312,23 @@ function takeGrant(token, userId, sid, target) {
   return g.userId === userId && !!sid && g.sid === sid && !!target && g.target === target && Date.now() - g.at <= TTL_MS ? g.method : null;
 }
 
+/** Every factor of a person: [{ kind, ref, name, since }] — ref: the id of the passkey, or when the 2FA was set up (ms). */
+function factorList(userId) {
+  const out = [];
+  try { const pk = require('./adminPasskeys'); if (pk.isAvailable()) for (const p of pk.list(userId)) out.push({ kind: 'passkey', ref: p.id, name: p.name, since: sqlMs(p.created_at) }); } catch { /* none */ }
+  const { totp } = factorsOf(userId);
+  if (totp !== null) out.push({ kind: 'totp', ref: sqlMs(totp), name: null, since: sqlMs(totp) });
+  return out;
+}
+
+/** When the factors of a person that count were set up (ms), the oldest first. */
+function factorTimes(userId) {
+  const f = factorsOf(userId);
+  return [...f.passkeys, ...(f.totp !== null ? [f.totp] : [])].filter(counts).map(sqlMs).sort((a, b) => a - b);
+}
+
 module.exports = {
-  methodsFor, accountMethods, hasFactor, noteRemoval, clearRemoval, mayTry, failed, check, begin, finish, verifyDirect, verifyLocalPassword, grant, takeGrant,
+  factorTimes, factorList, methodsFor, accountMethods, hasFactor, noteRemoval, clearRemoval, mayTry, failed, check, begin, finish, verifyDirect, verifyLocalPassword, grant, takeGrant,
   TTL_MS, FAIL_MAX, FAIL_MAX_ACCOUNT, FACTOR_WAIT_MS,
   _resetForTest: () => { if (process.env.NODE_ENV === 'test') { fails.clear(); tickets.clear(); grants.clear(); } },
 };

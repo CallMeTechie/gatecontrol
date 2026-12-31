@@ -619,6 +619,12 @@ describe('withdrawn while the ticket is being made', () => {
   const users = () => require('../src/services/users');
   const context = () => require('../src/services/plugins/personContext');
   const plugin = () => require('../src/services/plugins/registry').get(ID);
+  /** The plugin is told of sessions that ended in the tests before; until it has answered, that counts as asked before the change. */
+  const answered = async () => {
+    const runtime = require('../src/services/plugins/runtime');
+    const now = require('../src/services/remote/accessMarks').now();
+    for (let i = 0; i < 300 && runtime.oldestCall(ID) < now; i++) await wait(10);
+  };
   it('no ticket for a role that changed meanwhile, for a request that began before, on every way', async () => {
     const p = await person('race', { role: 'admin' });
     const ask = { user: p.id, protocol: 'ssh', engine: 'term', target: { id: 'srv', host: '10.8.0.250', port: 22 }, credential: cred };
@@ -633,6 +639,7 @@ describe('withdrawn while the ticket is being made', () => {
       assert.equal(await pending, 'not_allowed');
     } finally { targets.endpoint = slow; }
 
+    await answered();
     await context().run(ID, p.id, true, async () => {
       const core = (extra) => sessions.createCore({ owner: 'core:gateway-ssh', user: p.id, target: { id: 'gw-9' }, core: { host: '10.8.0.2', port: 22, username: 'gc', peerId: 9, via: ID }, ...extra });
       const phone = await person('racephone');
@@ -651,6 +658,7 @@ describe('withdrawn while the ticket is being made', () => {
       await users().changeRole(phone.id, 'admin', { password: 'Neu!Muster12345' });
       assert.throws(() => sessions.createScreen(plugin(), { viewer: p.id, sender: { user: phone.id, device: phone.dev.tokenId }, target: { id: 'ph' } }), { code: 'not_allowed' }, 'the sharing person too');
     });
+    await answered();
     assert.ok((await sessions.create(plugin(), ask)).ref, 'a new request may again');
   });
 });

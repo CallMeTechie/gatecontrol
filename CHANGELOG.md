@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.372.8] — 2026-12-30
+
+### Fixes
+- Plugin-Seiten bleiben nicht mehr leer (#713)
+
+---
+
 ## [1.372.7] — 2026-12-30
 
 ### Fixes

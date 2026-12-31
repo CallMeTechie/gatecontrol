@@ -146,6 +146,8 @@ function connectSsh({ host, port, secret, verify, onClient, authHandler, readyTi
       if (lvl === 'client-timeout') return done(new TermError('timeout', 'the target did not answer'));
       return done(new TermError('unreachable', 'the target could not be reached'));
     });
+    // closed without an error, by us (end() while it connects) or by the other side: nothing else would say so
+    c.on('close', () => done(hostFail || new TermError('unreachable', 'the connection was closed')));
     c.on('keyboard-interactive', (name, instr, lang, prompts, finish) => {
       // a password asked for interactively: the stored one, never anything else
       finish((prompts || []).map(() => (secret.password ? String(secret.password) : '')));

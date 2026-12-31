@@ -66,6 +66,7 @@ describe('files behind a ticket', { skip: real.skip }, () => {
       const q = http.request({ port, host: '127.0.0.1', method, path: address, headers: { Cookie: cookie, 'X-CSRF-Token': a.cfg.csrf, ...(write ? { 'Content-Length': 1000, 'Content-Type': 'application/octet-stream' } : {}) } }, (res) => {
         out.started = true;
         out.status = res.statusCode;
+        out.read = () => res.resume();
         if (res.statusCode !== 200) { res.resume(); resolve(res.statusCode); return; }
         res.on('aborted', () => resolve('broken')); res.on('error', () => resolve('broken')); res.on('end', () => resolve(200));
         // nothing is read: a slow browser
@@ -318,6 +319,143 @@ describe('files behind a ticket', { skip: real.skip }, () => {
       assert.equal(fs.readFileSync(lost[0].details.in_bin, 'utf8'), 'alt');
     }
   });
+  it('ended while the ticket is being made: there is no ticket, for files and terminals alike', async () => {
+    const { endpoint } = targets;
+    const p = await person('making');
+    const other = await person('making2');
+    const target = { id: 'srv', host: '10.8.0.250', port: 22 };
+    const only = { engine: 'files', files: { mode: 'control' } };
+    const term = { engine: 'term' };
+    const both = { engine: 'term', files: { mode: 'control' } };
+    try {
+      for (const [what, o, end, want] of [
+        ['files off', only, () => call('end', { files: true }), 'refused'],
+        ['files of the person off', only, () => call('end', { files: true, user: p.id }), 'refused'],
+        ['files of the device off', only, () => call('end', { files: true, target: 'srv' }), 'refused'],
+        ['the person, files', only, () => call('end', { user: p.id }), 'refused'],
+        ['the person, terminal', term, () => call('end', { user: p.id, reason: 'access_revoked' }), 'refused'],
+        ['the device, terminal', term, () => call('end', { target: 'srv', reason: 'device_blocked' }), 'refused'],
+        ['files off, terminal with files', both, () => call('end', { files: true }), 'no files'],
+        ['files off, terminal', term, () => call('end', { files: true }), 'made'],
+        ['somebody else', only, () => call('end', { user: other.id }), 'made'],
+        ['another device', only, () => call('end', { target: 'pc' }), 'made'],
+      ]) {
+        let go;
+        const at = new Promise((r) => { targets.endpoint = async () => { r(); await new Promise((x) => { go = x; }); return endpoint(); }; });
+        const made = call('session', { user: p.id, protocol: 'ssh', target, credential: cred, ...o });
+        await at;
+        assert.equal((await end()).ok, true, what);
+        go();
+        const t = await made;
+        if (want === 'refused') { assert.equal(t.code, 'ERR_REMOTE_NOT_ALLOWED', what + JSON.stringify(t)); continue; }
+        assert.equal(t.ok, true, what + JSON.stringify(t));
+        assert.equal(!!t.result.files, want === 'made' && !!o.files, what);
+        assert.equal(!!sessions._ticketForTest(t.result.ref).files, want === 'made' && !!o.files, what);
+        await call('end', { ref: t.result.ref });
+      }
+      // the next one is made as ever
+      targets.endpoint = endpoint;
+      assert.equal((await ticket(p)).ok, true);
+      assert.equal(sessions._makingForTest(), 0);
+      targets.endpoint = async () => { throw new Error('no'); };
+      assert.equal((await ticket(p)).ok, false);
+      assert.equal(sessions._makingForTest(), 0, 'nor when it fails');
+    } finally { targets.endpoint = endpoint; }
+  });
+
+  it('ended at any moment of connecting: the request is answered at once, no connection stays', async () => {
+    const term = require('../src/services/remote/term');
+    const orig = term.connectSsh;
+    const { endpoint } = targets;
+    const net = require('node:net');
+    const silent = net.createServer((s) => { s.on('error', () => {}); });
+    await new Promise((r) => { silent.listen(0, '127.0.0.1', r); });
+    try {
+      for (const [when, set] of [
+        ['while the address is looked up', (f) => { targets.endpoint = () => { f(); return new Promise(() => {}); }; }],
+        ['before the device answers', (f) => { targets.endpoint = async () => ({ ...await endpoint(), port: silent.address().port }); term.connectSsh = (o) => { setTimeout(f, 30); return orig(o); }; }],
+        ['right after TCP', (f) => { term.connectSsh = (o) => { const x = orig(o); setTimeout(f, 0); return x; }; }],
+        ['before the host key is checked', (f) => { term.connectSsh = (o) => orig({ ...o, verify: async (fp) => { f(); await wait(20); return o.verify(fp); } }); }],
+        ['after the host key was checked', (f) => { term.connectSsh = (o) => orig({ ...o, verify: async (fp) => { const x = await o.verify(fp); setTimeout(f, 0); return x; } }); }],
+        ['after the login', (f) => { term.connectSsh = async (o) => { const c = await orig(o); f(); return c; }; }],
+      ]) {
+        for (const how of ['withdrawn', 'page closed']) {
+          const p = await person('conn');
+          // opening the page needs the address as well: only afterwards it is disturbed
+          const a = await area(p);
+          let client = null;
+          set(() => { if (how === 'withdrawn') sessions.endFor({ id: ID }, { files: true, user: p.id }); else areas.leave(a.ref); });
+          const inner = term.connectSsh;
+          term.connectSsh = (o) => inner({ ...o, onClient: (c) => { client = c; if (o.onClient) o.onClient(c); } });
+          const r = await Promise.race([p.web.post(a.cfg.base + '/do').set('X-CSRF-Token', a.cfg.csrf).send({ op: 'start' }).then((x) => x.status), wait(8000).then(() => 'hangs')]);
+          assert.equal(r, 410, `${when}, ${how}`);
+          const gone = () => !client || !client._sock || client._sock.destroyed || !client._sock.writable;
+          for (let i = 0; i < 200 && !gone(); i++) await wait(10);
+          assert.ok(gone(), `${when}, ${how}: the connection is gone`);
+          assert.equal(areas._areas.size, 0);
+          term.connectSsh = orig;
+          targets.endpoint = endpoint;
+        }
+      }
+    } finally { term.connectSsh = orig; targets.endpoint = endpoint; silent.close(); }
+  });
+
+  it('a connection that is closed while it is being made says so, for terminals too', async () => {
+    const { connectSsh } = require('../src/services/remote/term');
+    let c;
+    const p = connectSsh({ host: '127.0.0.1', port: device.port, secret: { username: 'demo', password: 'x' }, onClient: (x) => { c = x; }, verify: async () => { c.end(); return new Promise(() => {}); } });
+    assert.equal(await Promise.race([p.then(() => 'connected', (e) => e.code), wait(3000).then(() => 'hangs')]), 'unreachable');
+  });
+
+  it('a transfer that stands still ends by itself: its place is free, the area can close', async () => {
+    const { limits: time } = require('../src/services/remote/files/workspace');
+    const before = time.stall;
+    time.stall = 300;
+    try {
+      const p = await person('still');
+      const a = await area(p);
+      fs.writeFileSync(path.join(home, 'lang'), Buffer.alloc(40e6));
+      await a.act({ op: 'start' });
+      const { download } = await a.act({ op: 'download', dir: id(home), id: id('lang') });
+      const d = slow(p, 'GET', `${a.cfg.base}/download/${download}`, a);
+      const { upload } = await a.act({ op: 'upload', dir: id(home), name: 'halb', size: 1000 });
+      const u = slow(p, 'PUT', `${a.cfg.base}/upload/${upload}?at=0`, a, { write: true });
+      for (let i = 0; i < 100 && areas._areas.get(a.ref).w.transfers < 2; i++) await wait(5);
+      const { w } = areas._areas.get(a.ref);
+      assert.equal(w.transfers, 2);
+      areas.bye(a.ref);
+      assert.ok(areas._areas.has(a.ref), 'still under way');
+      for (let i = 0; i < 300 && w.transfers; i++) await wait(10);
+      assert.equal(w.transfers, 0);
+      assert.equal(await u.done, 504, 'the page sends the part again');
+      d.read(); // the browser reads on: it sees that something is missing
+      assert.equal(await d.done, 'broken');
+      areas.check();
+      assert.ok(!areas._areas.has(a.ref));
+      assert.ok(logs().some((r) => r.event_type === 'remote_file_download' && r.details.broken));
+    } finally { time.stall = before; }
+  });
+  it('one that is slow but goes on is not ended', async () => {
+    const { limits: time } = require('../src/services/remote/files/workspace');
+    const before = time.stall;
+    time.stall = 1500;
+    try {
+      const p = await person('langsam');
+      const a = await area(p);
+      await a.act({ op: 'start' });
+      const { upload } = await a.act({ op: 'upload', dir: id(home), name: 'langsam', size: 10 });
+      const cookie = p.web.jar.getCookies({ domain: '127.0.0.1', path: '/', secure: false, script: false }).toValueString();
+      const status = await new Promise((resolve, reject) => {
+        const q = http.request({ port, host: '127.0.0.1', method: 'PUT', path: `${a.cfg.base}/upload/${upload}?at=0`, headers: { Cookie: cookie, 'X-CSRF-Token': a.cfg.csrf, 'Content-Length': 10, 'Content-Type': 'application/octet-stream' } }, (r) => { r.resume(); resolve(r.statusCode); });
+        q.on('error', reject);
+        let n = 0;
+        const t = setInterval(() => { q.write('x'); if (++n === 10) { clearInterval(t); q.end(); } }, 200); // longer than the limit in all
+
+      });
+      assert.equal(status, 200);
+    } finally { time.stall = before; }
+  });
+
   it('access withdrawn while it connects: no connection stays', async () => {
     const p = await person('meanwhile');
     const a = await area(p);

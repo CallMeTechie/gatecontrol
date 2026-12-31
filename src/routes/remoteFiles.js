@@ -133,7 +133,7 @@ function handlers({ workspaceOf, personOf, csrf } = {}) {
         let left = d.size || Infinity;
         for await (const x of d.body) { if (left > 0) yield x.length > left ? x.subarray(0, left) : x; left -= x.length; }
       })();
-      try { await pipeline(body, res, { signal: area.signal }); } catch (e) {
+      try { await pipeline(body, res, { signal: d.signal }); } catch (e) {
         res.destroy(); // the browser must see that something is missing
         logger.debug({ code: e && e.code }, 'file area: download broke off');
       } finally { await d.close().catch(() => {}); }

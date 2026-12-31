@@ -52,6 +52,13 @@ async function start({ wrap = (cmd) => ['/bin/sh', ['-c', cmd]], env = process.e
       await new Promise((r, no) => { c.on('ready', r).on('error', no).connect({ host: '127.0.0.1', port: srv.address().port, username: 'x', password: 'x' }); });
       return c;
     },
+    /** Nothing of the device runs any more: what it still had to do is done. Whoever does not end by itself is ended. */
+    async idle(ms = 3000) {
+      const over = [...log.children].map((c) => new Promise((r) => { c.once('close', r); }));
+      const timer = setTimeout(() => { for (const c of log.children) c.kill('SIGKILL'); }, ms);
+      await Promise.all(over);
+      clearTimeout(timer);
+    },
     stop() { for (const c of clients) c.end(); srv.close(); for (const c of log.children) c.kill('SIGKILL'); },
   };
 }

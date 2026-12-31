@@ -302,6 +302,12 @@ router.get('/portal/plan/:id', portalPageLimiter, (req, res) => {
   return res.redirect(`${String(config.app.baseUrl).replace(/\/+$/, '')}/login?returnTo=${encodeURIComponent(`/approvals?plan=plan_${m[1]}`)}`);
 });
 
+// „Anmeldung ansehen“ on the notice about a new passkey or 2FA (services/mcp/factors.js): the own account
+router.get('/portal/sign-in-settings', portalPageLimiter, (req, res) => {
+  noStore(res);
+  return res.redirect(`${String(config.app.baseUrl).replace(/\/+$/, '')}/login?returnTo=${encodeURIComponent('/profile')}`);
+});
+
 // The same for what the assistant noticed by itself (docs/feature-ki-assistent-beobachten.md)
 const toApprovals = (res, query) => res.redirect(`${String(config.app.baseUrl).replace(/\/+$/, '')}/login?returnTo=${encodeURIComponent(`/approvals?${query}`)}`);
 router.get('/portal/observation/:id', portalPageLimiter, (req, res) => {

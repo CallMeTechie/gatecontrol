@@ -103,8 +103,9 @@ describe('as administrator behind the page', { skip: real.skip }, () => {
     app.put('/x/upload/:id', h.part);
     app.get('/x/download/:key', h.download);
   });
-  beforeEach(() => {
-    if (w) w.close();
+  beforeEach(async () => {
+    // what it still says and what the device still does belongs to the test before
+    if (w) { w.close(); await w.ending; await device.idle(); }
     for (const d of [home, rootHome]) { fs.rmSync(d, { recursive: true, force: true }); fs.mkdirSync(d); }
     fs.writeFileSync(mode, 'ask');
     fs.writeFileSync(seen, '');

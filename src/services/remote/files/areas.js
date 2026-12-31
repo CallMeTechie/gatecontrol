@@ -48,7 +48,7 @@ const ACTIONS = Object.freeze({
 function record(t, action, d) {
   try {
     const u = require('../../../db/connection').getDb().prepare('SELECT username FROM users WHERE id = ?').get(t.userId);
-    const what = `${ACTIONS[action] || action}${d.path ? ` "${d.path}"` : ''}${d.to ? ` → "${d.to}"` : ''}${d.as === 'root' ? ' as root' : ''}${d.in_bin ? ` — the old file lies in the bin: "${d.in_bin}"` : ''}${d.broken ? ' (broken off)' : ''}${d.unclear ? ` (outcome unknown: ${d.code})` : d.code ? ` (failed: ${d.code})` : ''}`;
+    const what = `${ACTIONS[action] || action}${d.path ? ` "${d.path}"` : ''}${d.to ? ` → "${d.to}"` : ''}${d.as === 'root' ? ' as root' : ''}${d.in_bin ? ` — the old file ${d.unclear ? 'may lie' : 'lies'} in the bin: "${d.in_bin}"` : ''}${d.broken ? ' (broken off)' : ''}${d.unclear ? ` (outcome unknown: ${d.code})` : d.code ? ` (failed: ${d.code})` : ''}`;
     require('../../activity').log('remote_file_' + action, `Files on "${t.target.name || t.target.id}": ${u ? u.username : '#' + t.userId} ${what}`, {
       source: t.core && !t.core.via ? 'admin' : 'plugin', severity: action === 'sudo_refused' || action === 'replace_broken' ? 'warning' : 'info', ipAddress: t.clientIp || null, logOnly: true,
       details: { plugin: t.core ? t.core.via : t.pluginId, ...(t.core ? { peer_id: t.core.peerId } : {}), userId: t.userId, targetId: t.target.id, targetName: t.target.name || null, action, ...d },
@@ -74,12 +74,24 @@ async function pluginWay(t, plugin) {
 
 /** The connection of an area: the ticket still good, the host key pinned, the secret from the vault only now. */
 async function connect(t, a) {
+  // whatever it waits for just now (an address, the device, a host key): the end of the area does not wait
+  const { signal } = a.w;
+  let over;
+  const ended = new Promise((_, no) => { over = () => no(new SftpError('ended')); signal.addEventListener('abort', over); });
+  try {
+    if (signal.aborted) throw new SftpError('ended');
+    return await Promise.race([reach(t, a), ended]);
+  } finally { signal.removeEventListener('abort', over); }
+}
+
+async function reach(t, a) {
   const plugin = sessions().admitFiles(t);
   if (!plugin) throw new SftpError('ended');
   const { connectSsh } = require('../term');
   const { host, port, secret, algorithms, check: pinned } = t.core ? gatewayWay(t) : await pluginWay(t, plugin);
   let client = null;
-  const stop = () => { try { if (client) client.end(); } catch { /* closed */ } };
+  // destroy: while it connects, end() would wait for the device
+  const stop = () => { try { if (client) { client.end(); client.destroy(); } } catch { /* closed */ } };
   a.w.signal.addEventListener('abort', stop);
   try {
     if (a.w.ended) throw new SftpError('ended');
