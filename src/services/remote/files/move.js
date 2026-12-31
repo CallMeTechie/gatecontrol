@@ -33,6 +33,8 @@ async function watched(sftp, dirs, change) {
 const all = (keys) => (a, b) => !!a && !!b && keys.every((k) => a[k] === b[k]);
 const alike = all(['type', 'uid', 'gid', 'mode']);
 const exact = all(['type', 'uid', 'gid', 'mode', 'size', 'mtime']);
+/** A name we gave it in the closed bin just now: nobody else ever had it open. */
+const MADE = /^\.gc-[0-9a-f]{24}(\.part)?$/;
 /** Is `b` what `a` was, or did it only grow meanwhile (a log)? */
 const grown = (a, b) => alike(a, b) && !(b.size < a.size) && !(b.mtime < a.mtime);
 
@@ -64,11 +66,12 @@ async function hold(sftp, p, a, safe) {
   const open = (q, how) => sftp.openFile(q, how).catch((e) => { if (sftp.closed) throw e; return null; });
   if (safe) return open(p, 'read');
   if (a.type === 'dir') return open(Buffer.concat([p, Buffer.from('/.')]), 'read');
+  // looked at once more just before: a link somebody put there could lead to a device
+  const still = async () => { const now = await sftp.lstat(p); return now.type === 'file' && now.uid === a.uid; };
+  if (!await still()) return null;
   const h = await open(p, 'both');
   if (h) return h;
-  // only to be read by this account: looked at once more just before
-  const now = await sftp.lstat(p);
-  return now.type === 'file' ? open(p, 'read') : null;
+  return await still() ? open(p, 'read') : null; // only to be read by this account
 }
 
 /**
@@ -88,8 +91,11 @@ async function move(sftp, from, to, { closed = async () => false, mine = async (
   const name = (p) => paths.split(p).name;
   const look = (dir, p) => sftp.lstat(paths.join(dir, name(p))).catch((e) => { if (sftp.closed) throw e; return null; });
   const [safe, safeTo, first] = await Promise.all([closed(dirs[0]), closed(dirs[1]), sftp.lstat(from)]);
+  // Whose a file is can hold back everybody who opens it (a lease), longer than a request may take: not opened, only compared.
+  // What lay behind an exchanged folder is then a file of that same person, too
+  const theirs = first.type === 'file' && !(await mine(first)) && !(safe && MADE.test(String(name(from))));
   // one that cannot be opened has to be the same to the byte and the second
-  const h = (safe && safeTo) || !['file', 'dir'].includes(first.type) ? null : await hold(sftp, from, first, safe);
+  const h = (safe && safeTo) || theirs || !['file', 'dir'].includes(first.type) ? null : await hold(sftp, from, first, safe);
   try {
     // the last look before: as late as possible
     const [was, held] = await Promise.all([sftp.lstat(from), h && sftp.fstat(h), free(sftp, to), here(sftp, dirs)]);
@@ -99,7 +105,7 @@ async function move(sftp, from, to, { closed = async () => false, mine = async (
       for (let n = 0; ; n++) {
         // one after the other on the device: a log that is written all the time lies between the two looks at what is open
         const [now, got, then] = await Promise.all([h && !safe ? sftp.fstat(h) : was, look(dir, to), h && !safe ? sftp.fstat(h) : null]);
-        if (safe ? alike(was, got) : then ? grown(now, got) && grown(got, then) : exact(now, got)) return { got, ok: true };
+        if (safe ? alike(was, got) : then ? grown(now, got) && grown(got, then) : theirs ? grown(was, got) : exact(now, got)) return { got, ok: true };
         if (!h || safe || n === 2 || !alike(now, got)) return { got, ok: false }; // emptied just now: looked at again
       }
     };
@@ -123,8 +129,8 @@ async function move(sftp, from, to, { closed = async () => false, mine = async (
       // Looking is not enough: exchanged for a moment, it may be another one that looks the same, or what we brought there is
       // somewhere else and the other one a bait. No proof to be had: what we bring to others stays in doubt
       const it = h && got ? await isOpen(sftp, h, to) : undefined;
-      if (it || (ok && (it === undefined || (it === null && !safe)))) return true;
-      if (ok && it === null) return false;
+      if (it || (ok && !(safe && theirs) && (it === undefined || (it === null && !safe)))) return true;
+      if (ok && !it && it !== false) return false;
       // the device said yes and it is not there: it did nothing, or the folder was another one for that moment
       if (!got) throw Object.assign(new SftpError('not_found'), { stays: true });
       const gone = safe && await closed(dirs[1]) && await back(to, from);
@@ -134,7 +140,8 @@ async function move(sftp, from, to, { closed = async () => false, mine = async (
     if (sure[1]) {
       // where did it come from?
       const got = await look(dirs[1], to);
-      const it = h && got ? await isOpen(sftp, h, to) : null;
+      // not opened: of another person it is another one in any case
+      const it = h && got ? await isOpen(sftp, h, to) : got && got.uid !== was.uid ? false : null;
       if (it && sources.some((d) => d.equals(dirs[0]))) return false;
       const x = other[0];
       // from behind the link: ours, for nobody else to write, never something a stranger would like to have there
