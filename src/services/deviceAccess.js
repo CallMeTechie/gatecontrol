@@ -176,6 +176,35 @@ function offWithPerson(userId, peerIds) {
   return gone;
 }
 
+/**
+ * Inside the transaction that gives devices to a person: the accesses everybody else has on them end (also those of nobody, not
+ * those of the household account), and a device without any is off, as in shut(). → { ended, after }: after() is everything
+ * that is not in the database; whatever fails there, nobody has an access any more
+ */
+function endOthers(peerIds, userId) {
+  const none = { ended: [], after: async () => {} };
+  if (!peerIds.length) return none;
+  const ended = getDb().prepare(`SELECT t.* FROM api_tokens t LEFT JOIN users u ON u.id = t.user_id WHERE t.installation_id IS NULL AND t.peer_id IN (${marks(peerIds)}) AND (t.user_id IS NULL OR t.user_id <> ?) AND u.system_account IS NULL`).all(...peerIds, userId);
+  if (!ended.length) return none;
+  const each = (what, fn) => { try { return fn(); } catch (err) { logger.warn({ err: err.message }, `accesses ended with the owner of a device: ${what}`); return null; } };
+  const devices = each('devices of plugins', () => require('./plugins/devices').entriesFor({ tokenIds: ended.map((t) => t.id) }, 'revoked')) || [];
+  getDb().prepare(`DELETE FROM api_tokens WHERE id IN (${marks(ended)})`).run(...ended.map((t) => t.id));
+  const off = [...new Set(ended.map((t) => t.peer_id))].filter((id) => !tokensOn([id]).length);
+  const on = off.filter((id) => getDb().prepare('SELECT 1 FROM peers WHERE id = ? AND enabled = 1').get(id));
+  const left = peers().leaving(on);
+  if (off.length) getDb().prepare(`UPDATE peers SET new_keys = 1, off_reason = '${OFF_BY_ACCESS}', enabled = 0, updated_at = datetime('now') WHERE id IN (${marks(off)})`).run(...off);
+  dropCodes(off);
+  return { ended, after: async () => {
+    for (const t of ended) {
+      each('push', () => require('./notify').onTokenRevoked(t.id));
+      each('remote sessions', () => require('./remote/revoke').token(t.id));
+      each('log', () => activity.log('token_deleted', `API token "${t.name}" revoked`, { source: 'admin', severity: 'warning', details: { tokenId: t.id, userId: t.user_id || null, peerId: t.peer_id } }));
+    }
+    if (devices.length) each('plugins', () => require('./plugins/devices').announce({ removed: devices }));
+    await left().catch((err) => logger.warn({ err: err.message, peerIds: on }, 'devices are off, but the VPN did not take it over yet'));
+  } };
+}
+
 /** Devices still on while the account of their person is disabled: from before this, or switched on by hand. Nothing ends by itself. */
 function ofDisabledAccounts() {
   const out = new Map();
@@ -224,4 +253,4 @@ function deviceAt(ip) {
   return row ? row.id : null;
 }
 
-module.exports = { resting, mayWhileResting, refuse, isApp, endWith, offIfAlone, shut, gone, revoke, lock, back, devicesOf, whenDeleted, offWithPerson, personOff, personOn, ofDisabledAccounts, offOfDisabled, waitingForPerson, withoutDevice, keep, report, deviceAt, KNOWN };
+module.exports = { resting, mayWhileResting, refuse, isApp, endWith, offIfAlone, shut, gone, revoke, lock, back, devicesOf, whenDeleted, offWithPerson, personOff, personOn, endOthers, ofDisabledAccounts, offOfDisabled, waitingForPerson, withoutDevice, keep, report, deviceAt, KNOWN };

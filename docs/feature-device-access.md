@@ -60,7 +60,8 @@ Antwort `web_pending`, und GateControl versucht es weiter. `peers.last_user_id` 
 einer anderen Person geht. Benutzen es mehrere, muss die Anfrage sagen, ob es mitgeht (`device`, sonst 409 `DEVICE_SHARED`;
 Vorschau `POST /tokens/:id/owner-impact`). Adressen für bestimmte Personen erreicht jedes Gerät, das ihnen
 gehört oder auf dem sie einen App-Zugang haben, und damit alle, die es benutzen; der Dialog sagt das. App-Zugänge anderer Personen bleiben auf dem
-Gerät, außer `end_accesses` beendet sie (Vorgabe im Dialog); dann gilt es als gesperrt und bekommt neue Schlüssel. Verglichen wird unabhängig von der Schreibweise im IP-Filter.
+Gerät, außer `end_accesses` beendet sie (Vorgabe im Dialog), auch die ohne Person. Besitzer, Freigaben, Zugänge und das Sperren mit neuen Schlüsseln ändern sich
+in einer Transaktion (`deviceGrants.give`, `deviceAccess.endOthers`); VPN, Webserver und Mitteilungen folgen, ein Fehler dort lässt nichts offen. Verglichen wird unabhängig von der Schreibweise im IP-Filter.
 
 **Lizenz:** Eine neue Lizenz schaltet keine Geräte ein, deren Person deaktiviert ist (`waitingForPerson`). Sie kommen mit dem Konto zurück,
 soweit die Lizenz es erlaubt.

@@ -16684,6 +16684,7 @@
   "pl.confirm_delete": "„{{name}}“ löschen? Das Gerät kommt danach weder in die App noch ins VPN. Um es wieder zu nutzen, musst du es neu einrichten.",
   "pl.confirm_own": "Achtung: Du bist gerade über dieses Gerät verbunden. Danach kommst du darüber nicht mehr hierher.",
   "pl.web_pending": "Gespeichert, aber der Webserver hat es noch nicht übernommen. Bis dahin gelten die alten Freigaben. GateControl versucht es weiter.",
+  "devown.nobody": "ohne Person",
   "devown.own": "Alle, die dieses Gerät benutzen, erreichen damit auch, was nur für {{person}} freigegeben ist.",
   "devown.stays": "Der App-Zugang von {{names}} bleibt auf dem Gerät bestehen, wenn du ihn nicht beendest.",
   "devown.end": "App-Zugang von {{names}} beenden. Das Gerät muss danach neu eingerichtet werden.",

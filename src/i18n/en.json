@@ -16684,6 +16684,7 @@
   "pl.confirm_delete": "Delete “{{name}}”? The device then gets neither into the app nor into the VPN. To use it again you have to set it up anew.",
   "pl.confirm_own": "Careful: you are connected by this device right now. Afterwards you cannot get here by it any more.",
   "pl.web_pending": "Stored, but the web server has not taken it over yet. Until then the old access lists apply. GateControl keeps trying.",
+  "devown.nobody": "nobody",
   "devown.own": "Everybody who uses this device also reaches with it what is released for {{person}} only.",
   "devown.stays": "The app access of {{names}} stays on the device unless you end it.",
   "devown.end": "End the app access of {{names}}. The device has to be set up anew afterwards.",
