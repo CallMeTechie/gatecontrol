@@ -213,6 +213,8 @@ describe('the DNS protection, for children as well', () => {
     assert.equal(child.forNewDevice(mia).why, 'off');
     const id = await make({ userId: mia });
     assert.equal(await gets(id), '1.1.1.1', 'and that is what it gets');
+    // the help names the setting it comes from
+    for (const [l, x] of [['de', 'st.vpn.dns'], ['en', 'st.vpn.dns']]) { const t = require(`../src/i18n/${l}.json`); assert.ok(t['assistant.setup.help.phone_child_off'].includes(t[x]), l); }
     // one of two is enough to go around it
     await put('/settings/dns', { dns: `${OLD}, 1.1.1.1` }).expect(200);
     assert.equal(child.forNewDevice(mia).why, 'off');
