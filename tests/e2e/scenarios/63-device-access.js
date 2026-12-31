@@ -142,6 +142,20 @@ module.exports = (ctx) => {
       step('… and then it is out of the list', await soon(() => listed() === 0));
       withDb((db) => { db.prepare('UPDATE peers SET user_id = ?, last_user_id = ? WHERE id = ?').run(S.person, S.person, S.phone); db.prepare('INSERT INTO route_peer_acl (route_id, peer_id) VALUES (?, ?)').run(list, S.phone); });
 
+      // ── … and the app of the one before is still on it ──
+      const stay = withDb((db) => { db.prepare('UPDATE peers SET enabled = 1, new_keys = 0, user_id = ?, last_user_id = ? WHERE id = ?').run(S.person, S.person, S.phone); db.prepare("INSERT INTO routes (domain, target_ip, target_port, enabled, route_type, acl_enabled, acl_people, user_ids) VALUES ('nur.e2e-sam.example.com', '10.8.0.203', 8011, 1, 'http', 1, 1, ?)").run(JSON.stringify([Number(other)])); return Number(db.prepare("INSERT INTO api_tokens (name, token_hash, scopes, user_id, peer_id, enrolled) VALUES ('App: sam-handy', ?, '[\"client\"]', ?, ?, 1)").run(crypto.randomBytes(32).toString('hex'), S.person, S.phone).lastInsertRowid); });
+      await page.goto(BASE + '/peers');
+      await page.waitForSelector(edit);
+      await page.click(edit);
+      await until(page, () => document.querySelectorAll('#edit-peer-owner option').length > 2);
+      await page.selectOption('#edit-peer-owner', other);
+      await page.click('#btn-edit-peer-submit');
+      step('says whose app access stays on it, and offers to end it', /Sam Beispiel/.test(await asks(page)) && await page.isChecked('.gcd-tick'));
+      await shot(page, 'device-access-others');
+      await yes(page);
+      step('… ended, and the device has to be set up anew', await soon(() => !left(stay) && !on(S.phone)));
+      withDb((db) => { db.prepare('UPDATE peers SET user_id = ?, last_user_id = ? WHERE id = ?').run(S.person, S.person, S.phone); db.prepare('INSERT OR IGNORE INTO route_peer_acl (route_id, peer_id) VALUES (?, ?)').run(list, S.phone); });
+
       // ── Nobody knows whose it was: whoever decides may keep what it reaches ──
       withDb((db) => { db.prepare('UPDATE peers SET user_id = NULL, last_user_id = 0 WHERE id = ?').run(S.laptop); db.prepare('INSERT INTO route_peer_acl (route_id, peer_id) VALUES (?, ?)').run(list, S.laptop); });
       await page.goto(BASE + '/peers');

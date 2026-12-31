@@ -397,7 +397,7 @@ All configuration is done through environment variables in the `.env` file.
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `GC_APP_NAME` | `GateControl` | Application name shown in UI |
-| `GC_HOST` | `0.0.0.0` | Listen address |
+| `GC_HOST` | `127.0.0.1` | Listen address |
 | `GC_PORT` | `3000` | Internal application port |
 | `GC_SECRET` | auto-generated | Session secret (auto-generated if empty) |
 | `GC_DB_PATH` | `/data/gatecontrol.db` | SQLite database path |

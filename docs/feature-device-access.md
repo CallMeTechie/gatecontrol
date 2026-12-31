@@ -58,7 +58,9 @@ vorher (`POST /peers/owner-impact`), das Protokoll nachher (`peer_grants_removed
 Antwort `web_pending`, und GateControl versucht es weiter. `peers.last_user_id` ist die letzte Person; beim Update nur die heutige,
 0 heißt: nicht bekannt. Auch ein eingelöster Code gibt ein Gerät ohne Besitzer seiner Person, und ein App-Zugang nimmt sein Gerät mit, wenn er zu
 einer anderen Person geht. Benutzen es mehrere, muss die Anfrage sagen, ob es mitgeht (`device`, sonst 409 `DEVICE_SHARED`;
-Vorschau `POST /tokens/:id/owner-impact`). Verglichen wird unabhängig von der Schreibweise im IP-Filter.
+Vorschau `POST /tokens/:id/owner-impact`). Adressen für bestimmte Personen erreicht jedes Gerät, das ihnen
+gehört oder auf dem sie einen App-Zugang haben, und damit alle, die es benutzen; der Dialog sagt das. App-Zugänge anderer Personen bleiben auf dem
+Gerät, außer `end_accesses` beendet sie (Vorgabe im Dialog); dann gilt es als gesperrt und bekommt neue Schlüssel. Verglichen wird unabhängig von der Schreibweise im IP-Filter.
 
 **Lizenz:** Eine neue Lizenz schaltet keine Geräte ein, deren Person deaktiviert ist (`waitingForPerson`). Sie kommen mit dem Konto zurück,
 soweit die Lizenz es erlaubt.

@@ -11730,3 +11730,8 @@ html.as-sizing iframe{pointer-events:none}
   .clc-log .clc-act{order:4; min-width:0; margin-left:auto}
   .clc-code{flex-direction:column; align-items:stretch}
 }
+
+/* A tick in a question (device-owner.js) */
+.gcd-tick-row{display:flex; align-items:flex-start; gap:10px; margin-top:12px; cursor:pointer}
+.gcd-tick-row input{margin-top:3px; flex:0 0 auto}
+.gcd-msg + .gcd-msg{margin-top:8px}

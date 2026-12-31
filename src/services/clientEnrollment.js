@@ -185,7 +185,7 @@ function createCode({ peerId = null, userId, scopes, machineBinding = false,
       { source: logSource, severity: 'info', details: { peerId: peer ? peer.id : null, userId: ownerId, scopes: resolvedScopes, expiresAt: codeExpiresAt, ...(ticket ? { plugin: ticket.pluginId } : {}), ...(actorId ? { issuedBy: actorId } : {}) } });
   } catch (err) { logger.warn({ err: err.message }, 'activity log write failed (client_enrollment_created)'); }
 
-  return { code, expiresAt: codeExpiresAt, scopes: resolvedScopes, peerId: peer ? peer.id : null, userId: ownerId, deviceOff: _staysOff(peer) };
+  return { code, expiresAt: codeExpiresAt, scopes: resolvedScopes, peerId: peer ? peer.id : null, userId: ownerId, deviceOff: _staysOff(peer), drops: _drops(peer, ownerId) };
 }
 
 /**
@@ -231,7 +231,7 @@ function createTokenCode({ name, scopes, userId = null, peerId = null, expiresAt
       { source: 'admin', severity: 'info', details: { userId: ownerId, peerId, scopes: resolvedScopes, expiresAt: codeExpiresAt } });
   } catch (err) { logger.warn({ err: err.message }, 'activity log write failed (client_enrollment_created)'); }
 
-  return { code, expiresAt: codeExpiresAt, scopes: resolvedScopes, deviceOff: _staysOff(peerId != null ? peers.getById(Number(peerId)) : null) };
+  return { code, expiresAt: codeExpiresAt, scopes: resolvedScopes, deviceOff: _staysOff(peerId != null ? peers.getById(Number(peerId)) : null), drops: _drops(peerId != null ? peers.getById(Number(peerId)) : null, ownerId) };
 }
 
 /** Wizard scopes: any valid scope (full-access included), capped by the owner's role. */
@@ -308,6 +308,8 @@ function _hashConfig(config) {
 }
 
 /** Switched off by hand (or it ran out): setting the app up does not switch it on. Said where the code is shown. */
+/** A device of nobody goes to the person of the code: the web addresses it no longer reaches then (deviceGrants.js). */
+const _drops = (peer, userId) => (peer && peer.user_id == null && userId != null ? require('./deviceGrants').losing([Number(peer.id)], Number(userId)).flatMap((x) => x.addresses) : []);
 const _staysOff = (peer) => !!peer && peer.enabled !== 1 && peer.off_reason !== 'access';
 
 /**

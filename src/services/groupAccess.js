@@ -285,6 +285,7 @@ function isOwnAddress(host) {
   const listens = String(require('../../config/default').app.host || '').trim().toLowerCase();
   if (h && h === listens) return true;
   if (listens === '127.0.0.1') return h === 'localhost';
+  if (listens === 'localhost') return h === '127.0.0.1' || h === '::1';
   if (listens !== '0.0.0.0' && listens !== '::') return false;
   if (/^127\.\d+\.\d+\.\d+$/.test(h) || h === 'localhost' || (listens === '::' && h === '::1')) return true;
   return Object.values(require('node:os').networkInterfaces()).flat().some((a) => a && a.address.toLowerCase() === h && (listens === '::' || a.family === 'IPv4'));
