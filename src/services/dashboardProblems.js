@@ -27,6 +27,8 @@
 //                        wildcard of the VPN names for more than 24 h
 //                        (vpnCert.staleGateways — a short delay is no problem)
 //   net_trial_stuck      a network change on trial was put back, but what follows from it fails (netTrial.js)
+//   sign_in_blocked      the sign-in in front of an entry lets nobody in: a second
+//                        factor after a code, which needs a password nobody has set
 //   license_offline      the licence server cannot be reached, the signed
 //                        licence runs in its offline grace: days until the
 //                        fallback to Community (error from 3 days left)
@@ -223,7 +225,7 @@ function entryHref(row, rdpIds) {
 
 const SEVERITY_RANK = { error: 0, warning: 1, info: 2 };
 const KIND_RANK = [
-  'net_trial_stuck', 'gateway_offline', 'entry_down', 'tls_failed', 'tls_paused', 'tls_expiring',
+  'net_trial_stuck', 'gateway_offline', 'entry_down', 'sign_in_blocked', 'tls_failed', 'tls_paused', 'tls_expiring',
   'update_failed', 'update_rolled_back', 'backup_failed', 'backup_incomplete', 'gateway_disk', 'waf_engine_missing',
   'gateway_vpn_cert_stale', 'license_upgrade', 'license_fallback', 'license_offline', 'child_vpn',
 ];
@@ -351,6 +353,14 @@ function updateProblem() {
       rollback_failed: failed && !!st.bad_image,
     },
   }];
+}
+
+/** Stored before only e-mail and password could have a second factor: the sign-in page asks for a password there is none of. */
+function signInProblems(db, rows, rdpIds) {
+  const ids = new Set(db.prepare(`SELECT route_id FROM route_auth WHERE two_factor_enabled = 1 AND auth_type IN ('email_code', 'totp')
+    AND (COALESCE(password_hash, '') = '' OR COALESCE(email, '') = '')`).all().map((r) => r.route_id));
+  return rows.filter((r) => ids.has(r.id) && r.route_type !== 'l4')
+    .map((r) => ({ id: 'sign_in:' + r.id, kind: 'sign_in_blocked', severity: 'warning', href: entryHref(r, rdpIds), since: null, entry: entryView(r, rdpIds) }));
 }
 
 /** A network change that was put back, but not everywhere yet (services/netTrial.js). */
@@ -526,7 +536,8 @@ async function list({ now = Date.now(), access, people = false } = {}) {
   }
 
   // 2. Entries whose target does not answer.
-  for (const row of activeRoutes(db)) {
+  const active = activeRoutes(db);
+  for (const row of active) {
     const offlineGw = row.target_kind === 'gateway' && row.target_peer_id != null && offlineIds.has(row.target_peer_id);
     if (offlineGw) {
       // The gateway row already says it — count the entry there instead of
@@ -559,7 +570,7 @@ async function list({ now = Date.now(), access, people = false } = {}) {
   }
 
   // 3–7. Certificates (broken or expiring), update, off-site backups, WAF module, gateways with an old VPN certificate.
-  problems.push(...tlsProblems(), ...updateProblem(), ...backupProblems(db), ...(await backupIncompleteProblem()), ...gatewayDiskProblems(), ...wafEngineProblem(db), ...gatewayVpnCertProblems(now),
+  problems.push(...signInProblems(db, active, rdpIds), ...tlsProblems(), ...updateProblem(), ...backupProblems(db), ...(await backupIncompleteProblem()), ...gatewayDiskProblems(), ...wafEngineProblem(db), ...gatewayVpnCertProblems(now),
     ...netTrialProblem(), ...licenseProblems(), ...(people ? childProblems(now) : []));
 
   problems.sort((a, b) => {

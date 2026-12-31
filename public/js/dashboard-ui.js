@@ -317,6 +317,7 @@
     ['net_trial_stuck', 'dashboard.sum_net_trial'],
     ['gateway_offline', 'dashboard.sum_gateway_offline'],
     ['entry_down', 'dashboard.sum_entry_down'],
+    ['sign_in_blocked', 'dashboard.sum_sign_in'],
     ['tls_failed', 'dashboard.sum_tls_broken'],
     ['tls_paused', 'dashboard.sum_tls_broken'],
     ['tls_expiring', 'dashboard.sum_tls_expiring'],
