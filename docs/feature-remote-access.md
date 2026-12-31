@@ -125,7 +125,8 @@ The core adds:
 * **Keys** — `gc.remote.vault.generate` makes an ed25519 pair in the core; the plugin shows the public key for
   `authorized_keys`, the private one never leaves the vault.
 * **Native apps** — `POST /api/v1/client/remote/term-token` turns a ticket into a WebSocket token for an app
-  token of the same person; the apps build their terminals natively (no WebView).
+  token of the same person; the apps build their terminals natively (no WebView). Files of SSH devices in the apps:
+  `/api/v1/client/remote/files/…` ([feature-ssh-files.md](feature-ssh-files.md) „In den Apps“).
 * **Recordings** — optional, only with the hint before the start and a red dot during the session. SSH in the
   terminal: asciicast v2 (output only). RDP/VNC/Telnet/SSH over guacd: guacd's recording on the drive
   `remote-recordings` (both `docker-compose.yml` files; `update.sh` marker 9 reports whether guacd and GateControl

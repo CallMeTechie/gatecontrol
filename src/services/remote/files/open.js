@@ -87,12 +87,20 @@ async function checkRoot(client, o) {
   return { asked };
 }
 
+/** The same without sudo, on a connection that is root's own (account.js) → { result } */
+async function direct(client, { timeoutMs = START_MS } = {}, script, use) {
+  const id = crypto.randomBytes(12).toString('hex');
+  return { result: await channel(client, 'exec', `/bin/sh -c '${script(`GC-START-${id}`, `GC-NONE-${id}`)}'`, timeoutMs, (ch) => begin(ch, { id, timeoutMs, use })) };
+}
+
 async function throughSudo(client, { password = null, timeoutMs = START_MS, quietMs = QUIET_MS } = {}, script, use) {
   let secret = null;
   if (password != null) {
     // one line: a line break would answer a second question as well
-    if (typeof password !== 'string' || !password || Buffer.byteLength(password) > PASSWORD_MAX || /[\r\n\0]/.test(password)) throw new SftpError('invalid');
-    secret = password;
+    // a Buffer belongs to the caller, who overwrites it when it is not needed any more; the copy here goes with the answer
+    if (typeof password !== 'string' && !Buffer.isBuffer(password)) throw new SftpError('invalid');
+    secret = Buffer.concat([Buffer.from(password), Buffer.from('\n')]);
+    if (secret.length < 2 || secret.length > PASSWORD_MAX + 1 || [0, 10, 13].some((c) => secret.subarray(0, -1).includes(c))) { secret.fill(0); throw new SftpError('invalid'); }
   }
   const given = secret != null;
   let asked = false;
@@ -110,15 +118,17 @@ async function throughSudo(client, { password = null, timeoutMs = START_MS, quie
         if (!isPassword) throw new SftpError('second_factor');
         if (asked) throw new SftpError('password_wrong');
         asked = true;
-        ch.write(secret + '\n');
+        const sent = secret;
         secret = null;
+        ch.write(sent, () => sent.fill(0));
+        ch.once('close', () => sent.fill(0)); // it never went out
       },
     }));
     return { result, asked };
   } catch (e) {
     if (asked) e.sent = true;
     throw e;
-  } finally { secret = null; }
+  } finally { if (secret) secret.fill(0); secret = null; }
 }
 
 /**
@@ -228,4 +238,4 @@ function begin(ch, { id, timeoutMs, use = (c, ms, head) => Sftp.open(c, { timeou
   });
 }
 
-module.exports = { openPlain, openRoot, checkRoot, SERVER_PATHS, _paths: null, _questions: questions };
+module.exports = { openPlain, openRoot, checkRoot, SERVER_PATHS, _paths: null, _questions: questions, _throughSudo: throughSudo, _direct: direct };

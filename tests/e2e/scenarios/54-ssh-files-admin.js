@@ -126,6 +126,20 @@ module.exports = (ctx) => {
           const y = await strip(m).boundingBox();
           const b = await strip(m).getByRole('button').boundingBox();
           step(`files as administrator on a phone (${theme}): strip in one line, button large enough, nothing sideways`, y.height < 64 && b.height >= 44 && await wide(m) <= 0 && /^Als Administrator \(root\)$/.test(await strip(m).locator('.rf-slim').innerText()), JSON.stringify([y, b]));
+          // who changes something in the folder: said below the list, in one line or two, never sideways
+          const ways = {};
+          for (const [k, way] of Object.entries({ none: { way: 'root' }, move: { way: 'move' }, account: { way: 'account', as: 'kim' }, lost: { way: 'lost', as: 'kim' } })) {
+            const h = async (r) => { if (r.request().postDataJSON().op !== 'list') { await r.fallback(); return; } const q = await r.fetch(); await r.fulfill({ response: q, json: { ...await q.json(), way: undefined, as: undefined, ...way } }); };
+            await m.route('**/do', h);
+            const again = m.waitForResponse((x) => x.url().endsWith('/do') && x.request().postDataJSON().op === 'list');
+            await m.getByRole('button', { name: 'Neu laden' }).click();
+            await again;
+            await m.locator('.rf:not([aria-busy])').waitFor();
+            ways[k] = [await m.locator('.rf-way').allTextContents(), await wide(m)];
+            if (k !== 'none') await ctx.shot(m, `54-admin-phone-way-${k}-${theme}`, false);
+            await m.unroute('**/do', h);
+          }
+          step(`files as administrator on a phone (${theme}): it says who changes something here`, JSON.stringify(ways) === JSON.stringify({ none: [[], 0], move: [['Hier dürfen auch andere etwas ändern.'], 0], account: [['Änderungen hier geschehen mit den Rechten von „kim“.'], 0], lost: [['Die Verbindung mit den Rechten von „kim“ ist abgebrochen. Beende „Als Administrator“ und starte es neu.'], 0] }), JSON.stringify(ways));
           // what the device would say to a system folder and without a bin: answered here
           const asked = [];
           let say = (b) => (b.confirm ? null : 'system');

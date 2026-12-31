@@ -12,7 +12,7 @@
 //   browsers(sids)               what these login sessions opened
 //   signOut(req)                 the same when the person signs out in this browser: other logins and the apps keep theirs
 //   regenerate(req, userId, cb)  a new session id at a sign-in: another person ends them, the same one keeps them
-//   token(tokenId)               what this app device opened or shares
+//   token(tokenId, cause)        what this app device opened or shares (revoked, or another owner, role or rights)
 //   peers(ids)                   → end(): the sessions to, through and from these VPN devices. Call it before the
 //                                change (it reads addresses and links that are gone afterwards), end() after it.
 //   everything(cause)            a restored backup with accounts
@@ -109,10 +109,10 @@ function regenerate(req, userId, done) {
   });
 }
 
-function token(tokenId) {
+function token(tokenId, cause = 'token_revoked') {
   const id = String(tokenId);
   marks.mark(['app:' + id]);
-  return endAll((t) => sessions().belongsTo(t).includes('app:' + id) || !!(t.sender && String(t.sender.deviceId) === id), 'access_revoked', 'token_revoked', { tokenId: Number(tokenId) });
+  return endAll((t) => sessions().belongsTo(t).includes('app:' + id) || !!(t.sender && String(t.sender.deviceId) === id), 'access_revoked', cause, { tokenId: Number(tokenId) });
 }
 
 /** The own addresses of a peer row (allowed_ips '10.8.0.5/32'). */
