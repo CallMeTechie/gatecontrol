@@ -853,7 +853,10 @@ function started(id, { recordingId = null, hostKey = null } = {}) {
   const l = live.get(id);
   if (CORE_OWNERS.has(row.plugin_id)) {
     const tk = l ? tickets.get(l.ref) : null;
-    try { coreAccess().sessionStarted(row, { hostKey, via: tk && tk.core ? tk.core.via : null, beside: !!(tk && tk.engine === 'term') }); } catch (e) { logger.warn({ err: e.message }, 'gateway ssh start not logged'); }
+    // what really started with this ticket counts, not what it could start: 'term' | 'files'
+    const kind = row.engine === 'files' ? 'files' : 'term';
+    const told = !!(tk && tk.engine === 'term' && tk.told && tk.told !== kind);
+    try { coreAccess().sessionStarted(row, { hostKey, via: tk && tk.core ? tk.core.via : null, told }); if (tk && (!told || kind === 'term')) tk.told = kind; } catch (e) { logger.warn({ err: e.message }, 'gateway ssh start not logged'); }
     return;
   }
   emit(row.plugin_id, eventOf({ ...row, ref: l ? l.ref : null }, 'start', hostKey ? { hostKey } : {}));

@@ -24,13 +24,11 @@ const REPLACED = [
 const replaced = (path) => REPLACED.some((r) => r.test(path));
 
 /** → { system: [folders], replaced: (path) → boolean | null } — null: this gateway has no host updater, nothing to mark. */
-function of(peerId, username) {
+function of(peerId) {
   const row = gw.gatewayRow(peerId);
   const tel = gw.telemetryOf(row);
   const updater = gw.platformOf(row, tel) === 'rpi' && require('../gatewayHostParts').hasUpdater(tel);
-  // without the line in it GateControl does not get in any more
-  const ssh = username === 'root' ? '/root/.ssh' : `/home/${username}/.ssh`;
-  return { system: [...FOLDERS, ssh], replaced: updater ? replaced : null };
+  return { system: FOLDERS, replaced: updater ? replaced : null };
 }
 
 module.exports = { of, replaced, FOLDERS };

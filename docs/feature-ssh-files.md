@@ -212,7 +212,7 @@ endgültig gelöscht werden soll.
 - Abbrechen beendet das laufende Stück, wartet auf das, was gerade geschrieben wird, und entfernt dann die Teil-Datei. Geht das nicht, sagt die
   Antwort es. Ein Upload, der gerade fertiggestellt wird, lässt sich nicht mehr abbrechen (`busy`).
   Kommt die Anfrage nicht an (kein Empfang), schickt die Seite sie einige Minuten lang erneut. Ließ sich die Teil-Datei nicht entfernen oder
-  wurde die Seite geschlossen, räumt der Server sie beim Schließen des Bereichs weg. Nur nach einem Entzug oder Abriss bleibt sie höchstens einen Tag.
+  wurde die Seite geschlossen oder nicht mehr benutzt, räumt der Server sie beim Schließen des Bereichs weg. Nur nach einem Entzug oder Abriss bleibt sie höchstens einen Tag.
 - **Ersetzen bleibt ganz oder gar nicht.** Zwischen „alte Datei in den Papierkorb“ und „neue bekommt ihren Namen“ gibt es die Datei kurz
   nicht. Endet der Bereich oder root genau dann („Beenden“, Neuladen, Entzug, Abmeldung, Leerlauf), beginnt nichts Neues mehr, dieser
   Schritt läuft aber noch höchstens 3 Sekunden (`limits.grace`) zu Ende. Danach schließt die Verbindung in jedem Fall. Schleifen
@@ -306,11 +306,12 @@ Nur der Weg des Kerns, nie ein Ticket des Plugins. Es gelten dieselben Regeln wi
   von allein geschieht es nicht. Spätestens nach 8 Stunden ist Schluss.
 - **Zählt nicht** zu „eine Sitzung je Gateway und Person“. Ein Ticket nur für Dateien wird nie ein Terminal.
 - **Host-Schlüssel:** nur der gemeldete. Ein noch nicht bestätigter lässt sich hier nicht bestätigen.
-- **Meldung** an die Administratoren wie beim Terminal; neben einem Terminal nur im Protokoll, dafür kam sie schon.
+- **Meldung** an die Administratoren (`gateway_ssh_started`), sobald mit einem Ticket das erste aufgeht, Terminal oder Dateien. Das andere der
+  beiden steht dann nur im Protokoll (`gateway_ssh_files_started`, `gateway_ssh_terminal_started`). Es zählt, was wirklich gestartet ist.
 - Nur im Browser, nicht in den Apps.
 - Die Seite zeigt den Hinweis „Das ist dein Gateway …“. Dateien, die der Host-Updater des Pi ersetzt, sind markiert. Die Liste steht in
-  `hostFiles.js` und muss zu `ALLOWED` in `gatecontrol-host-update` (Gateway-Repo) passen. Die Ordner von GateControl und `.ssh` fragen
-  beim Löschen und Umbenennen nach dem Namen.
+  `hostFiles.js` und muss zu `ALLOWED` in `gatecontrol-host-update` (Gateway-Repo) passen. Die Ordner von GateControl und `.ssh` samt
+  Inhalt fragen beim Löschen und Umbenennen nach dem Namen. `.ssh` liegt in dem Home, das das Gerät nennt.
 
 ## Protokoll (`workspace.js _change`)
 

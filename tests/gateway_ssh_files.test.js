@@ -61,6 +61,8 @@ describe('files of a gateway', { skip: real.skip }, () => {
     orig = hostFiles.of;
   });
   beforeEach(() => {
+    // 60 confirmations in 10 minutes are for a person, not for all tests of this file together
+    require('../src/middleware/rateLimit').gatewaySshLimiter.resetKey(`gateway-ssh:${db.prepare("SELECT id FROM users WHERE username = 'admin'").get().id}`);
     access._resetForTest();
     access.endAll('test');
     hostFiles.of = orig;
@@ -90,7 +92,7 @@ describe('files of a gateway', { skip: real.skip }, () => {
   });
 
   it('looks, uploads, knows its account and what the next update replaces; every action in the log', async () => {
-    hostFiles.of = (peerId, user) => ({ ...orig(peerId, user), replaced: (f) => f === p('update.sh') });
+    hostFiles.of = (peerId) => ({ ...orig(peerId), replaced: (f) => f === p('update.sh') });
     fs.writeFileSync(p('update.sh'), '');
     fs.writeFileSync(p('settings.txt'), '');
     const a = await area();
@@ -123,10 +125,77 @@ describe('files of a gateway', { skip: real.skip }, () => {
     } finally { db.prepare("DELETE FROM remote_sessions WHERE engine = 'term'").run(); }
     // a ticket for files never becomes a terminal
     assert.equal((await agent.post(a.url + '/token').set('X-CSRF-Token', csrf)).status, 404);
-    // beside the terminal: in the log, but the administrators were told already
-    const before = rows('gateway_ssh_files_started').length;
-    await t.act({ op: 'start' });
-    assert.equal(rows('gateway_ssh_files_started').length, before + 1);
+  });
+
+  it('the administrators are told once of every way in: never not at all, not twice for the same', async () => {
+    const hub = require('../src/services/notify');
+    const forPlugin = require('../src/services/gatewaySsh/forPlugin');
+    const { emit } = hub;
+    let heard = [];
+    hub.emit = (type, ...a) => { if (/^gateway_ssh_.*started$/.test(type)) heard.push(type); return emit.call(hub, type, ...a); };
+    const lines = () => db.prepare("SELECT event_type FROM activity_log WHERE event_type LIKE 'gateway_ssh_%started' ORDER BY id").all().length;
+    // what term.js does when the shell is there
+    const terminal = (ref) => {
+      const t = sessions._ticketForTest(ref);
+      const sid = sessions.opened({ remoteRef: ref, remotePlugin: t.pluginId, remoteTarget: t.target.id, remoteUser: t.userId, protocol: 'ssh', remoteMode: 'control' }, { engine: 'term' });
+      sessions.started(sid);
+      return () => sessions.end(sid);
+    };
+    const refOf = (u) => u.split('/').pop();
+    try {
+      // a ticket for a terminal, but only the files are opened with it
+      const a = await area({});
+      const n = lines();
+      await a.act({ op: 'start' });
+      assert.deepEqual(heard, ['gateway_ssh_started'], 'the files alone are a way in as well');
+      // the terminal after it: in the log, nobody is disturbed again
+      heard = [];
+      const end = terminal(refOf(a.url));
+      assert.deepEqual(heard.filter((x) => x === 'gateway_ssh_started'), []);
+      assert.equal(lines(), n + 2, 'each has its line');
+      end();
+      // the terminal first, as usual: the files beside it are only in the log
+      heard = [];
+      const b = await area({});
+      const end2 = terminal(refOf(b.url));
+      assert.deepEqual(heard, ['gateway_ssh_started']);
+      await b.act({ op: 'start' });
+      assert.deepEqual(heard.filter((x) => x === 'gateway_ssh_started').length, 1);
+      end2();
+      // through the plugin
+      heard = [];
+      const user = db.prepare("SELECT id FROM users WHERE username = 'admin'").get().id;
+      const r = await require('../src/services/plugins/personContext').run('gatecontrol-remote', user, true, async () => forPlugin.open({ id: 'gatecontrol-remote' }, { peerId: gw.peer.id, user, files: { mode: 'control' } }));
+      await agent.get(r.url).expect(200);
+      const send = (x, body) => agent.post(r.url + x).set('X-CSRF-Token', csrf).send(body);
+      await send('/reauth', {}).expect(200);
+      await send('/confirm', { password: PASSWORD }).expect(200);
+      await send('/files/do', { op: 'start' }).expect(200);
+      assert.deepEqual(heard, ['gateway_ssh_started']);
+    } finally { hub.emit = emit; }
+  });
+
+  it('what is left of an upload goes when the area is closed for want of use', async () => {
+    const a = await area();
+    await a.act({ op: 'start' });
+    const parts = () => fs.readdirSync(home).filter((f) => f.endsWith('.part')).length;
+    await a.act({ op: 'upload', dir: id(home), name: 'x', size: 5 });
+    assert.equal(parts(), 1);
+    const [ref] = [...areas._areas.keys()].slice(-1);
+    const { w } = areas._areas.get(ref);
+    w.lastActive -= 31 * 60000;
+    areas.check();
+    await w.ending;
+    assert.equal(parts(), 0);
+  });
+
+  it('the folder with the keys is the one in the home the device names, not a guess', async () => {
+    fs.mkdirSync(p('.ssh'));
+    fs.writeFileSync(p('.ssh', 'authorized_keys'), 'x');
+    const a = await area();
+    await a.act({ op: 'start' });
+    for (const [dir, name] of [[home, '.ssh'], [p('.ssh'), 'authorized_keys']]) assert.deepEqual((await a.act({ op: 'remove', dir: id(dir), ids: [id(name)] })).failed.map((f) => f.code), ['system'], name);
+    assert.ok(fs.existsSync(p('.ssh', 'authorized_keys')));
   });
 
   it('30 minutes without use: over, the person opens it again — a transfer keeps it', async () => {
@@ -188,12 +257,12 @@ describe('files of a gateway', { skip: real.skip }, () => {
 
   it('GateControl\'s own folders ask for their name, the marks only where a host updater is', () => {
     const paths = require('../src/services/remote/files/paths');
-    const { system, replaced } = orig(gw.peer.id, 'gcadmin');
-    for (const f of ['/opt', '/opt/gatecontrol-gateway', '/opt/gatecontrol-gateway/config', '/var/lib/gatecontrol', '/usr/local/sbin/gatecontrol-start', '/home/gcadmin/.ssh', '/home/gcadmin/.ssh/authorized_keys', '/boot/firmware/gatecontrol/settings.txt']) assert.equal(paths.danger(f, system), 'system', f);
+    const { system, replaced } = orig(gw.peer.id);
+    for (const f of ['/opt', '/opt/gatecontrol-gateway', '/opt/gatecontrol-gateway/config', '/var/lib/gatecontrol', '/usr/local/sbin/gatecontrol-start', '/boot/firmware/gatecontrol/settings.txt']) assert.equal(paths.danger(f, system), 'system', f);
     for (const f of ['/opt/gatecontrol-gateway/config/gateway.env', '/home/gcadmin/notiz.txt']) assert.equal(paths.danger(f, system), null, f);
     assert.equal(replaced, null, 'a gateway that never named an updater');
     db.prepare('UPDATE gateway_meta SET last_health = ? WHERE peer_id = ?').run(JSON.stringify({ telemetry: { capabilities: ['ssh-remote'], hardware: { source: 'rpi-image', host_bundle: { updater: true } } } }), gw.peer.id);
-    const r = orig(gw.peer.id, 'gcadmin').replaced;
+    const r = orig(gw.peer.id).replaced;
     for (const f of ['/opt/gatecontrol-gateway/update.sh', '/opt/gatecontrol-gateway/docker-compose.yml', '/usr/local/sbin/gatecontrol-start', '/etc/systemd/system/gatecontrol-ssh.path']) assert.ok(r(f), f);
     for (const f of ['/opt/gatecontrol-gateway/config', '/boot/firmware/gatecontrol/settings.txt', '/etc/systemd/system/ssh.service', '/x/opt/gatecontrol-gateway/update.sh', '/opt/gatecontrol-gateway/update.sh\n']) assert.ok(!r(f), f);
     db.prepare('UPDATE gateway_meta SET last_health = NULL WHERE peer_id = ?').run(gw.peer.id);

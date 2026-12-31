@@ -43,6 +43,9 @@ const running = new Map(); // person → transfers under way
 // way to the browser takes megabytes at once, and a slow line says nothing until they are through
 const limits = { grace: 3000, stall: 5 * 60 * 1000, stallDown: 30 * 60 * 1000 };
 
+// ends that take nothing away: the page is closed, nobody used it, its time is over. Nobody goes on with what was begun, so
+// its parts go as well
+const LEFT = new Set(['normal', 'idle', 'time_limit']);
 // refused before anything was changed: no line in the log
 const NOTHING_DONE = new Set(['invalid', 'system', 'exists', 'is_folder', 'no_trash', 'mounted', 'moved', 'in_trash', 'not_found', 'busy', 'offset', 'size', 'no_space', 'unsupported']);
 
@@ -95,6 +98,7 @@ class Workspace {
     if (sudo && (!target || (typeof login !== 'string' && typeof login !== 'function') || !login)) throw new TypeError('Workspace: sudo needs target and login');
     Object.assign(this, { person, connect, target, login, account, startIn, write, sudo, rootHome, system, gateway, replaced, audit });
     // system: paths.danger; gateway: the page says so; replaced(path): the next update writes this file anew
+    this.given = system;
     this.aborter = new AbortController();
     this.atOnce = 0;
     this.waiting = [];
@@ -123,7 +127,7 @@ class Workspace {
   close(reason = 'closed') {
     if (this.ended) return;
     this.ended = reason;
-    this.why = reason; // 'normal': the page is closed. Nobody goes on with what was begun, so its parts go as well
+    this.why = reason;
     if (this.root) this.root.close('ended', reason);
     this.aborter.abort(new SftpError('ended'));
     for (const go of this.waiting.splice(0)) go();
@@ -145,7 +149,7 @@ class Workspace {
     this.uploads.clear();
     const live = this.sftp && !this.sftp.closed;
     const wait = also.filter(Boolean);
-    const left = (u) => u.finishing || u.old || (!u.done && (u.cancelled || this.why === 'normal'));
+    const left = (u) => u.finishing || u.old || (!u.done && (u.cancelled || LEFT.has(this.why)));
     if (live) wait.push(...all.filter(left).map((u) => this._through(u)));
     const last = () => { shut(); for (const u of all) this._left(u); };
     if (!wait.length) { last(); return; }
@@ -155,7 +159,7 @@ class Workspace {
 
   async _through(u) {
     await u.finishing;
-    if (!u.done && (u.cancelled || this.why === 'normal')) await u.cancel(this.sftp).catch(() => {}); // its part still lies there
+    if (!u.done && (u.cancelled || LEFT.has(this.why))) await u.cancel(this.sftp).catch(() => {}); // its part still lies there
     await this._giveBack(u, this.sftp);
   }
 
@@ -257,6 +261,8 @@ class Workspace {
     } catch (e) { client.end(); throw this.ended ? new SftpError('ended') : e; }
     if (this.ended) { sftp.close('ended'); throw new SftpError('ended'); }
     this.home = home;
+    // without the line in it GateControl does not get in any more: what lies in it asks for its name as well
+    if (this.gateway) this.system = [...this.given, paths.join(home, '.ssh')];
     this.trash = new Trash(sftp, { home, system: this.system, still: () => this._still() });
     this.sftp = sftp;
     return sftp;

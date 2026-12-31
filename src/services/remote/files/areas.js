@@ -136,7 +136,7 @@ function of(t, begin = false, now = Date.now()) {
   a.w = new Workspace({
     person: t.userId, target: `${t.pluginId}\n${t.target.id}`, login: () => a.login, write: t.files.mode === 'control', sudo: t.files.sudo === true,
     connect: () => connect(t, a),
-    ...(t.core ? { gateway: true, ...require('../../gatewaySsh/hostFiles').of(t.core.peerId, t.core.username) } : {}),
+    ...(t.core ? { gateway: true, ...require('../../gatewaySsh/hostFiles').of(t.core.peerId) } : {}),
     startIn: t.tmux ? (c) => require('./cwd').tmuxCwd(c, t.tmux.attach || t.tmux.create) : null,
     audit: (action, d) => record(t, action, d),
   });

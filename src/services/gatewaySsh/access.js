@@ -277,14 +277,17 @@ function peerOfTarget(targetId) {
   return m ? Number(m[1]) : null;
 }
 
-/** `beside`: the files of a terminal — the administrators were told about that one already. */
-function sessionStarted(row, { hostKey = null, via = null, beside = false } = {}) {
+/**
+ * `told`: the administrators heard of this ticket already, of its terminal or of its files. The other one of the two is
+ * only written down then (an event of its own that nobody is told of).
+ */
+function sessionStarted(row, { hostKey = null, via = null, told = false } = {}) {
   const peerId = peerOfTarget(row.target_id);
   const u = userRow(row.user_id);
   const name = row.target_name || `peer-${peerId}`;
   const files = row.engine === 'files';
   // the way in: the gateway page, or the plugin „Fernzugriff“ (source remote)
-  activity(files && beside ? 'gateway_ssh_files_started' : 'gateway_ssh_started', `${files ? 'Files' : 'SSH session'} on gateway "${name}" started by "${u ? u.username : row.user_id}"${files ? '' : row.record === 1 ? ' (recorded)' : ' (not recorded)'}${via ? ` via plugin "${via}"` : ''}`,
+  activity(!told ? 'gateway_ssh_started' : files ? 'gateway_ssh_files_started' : 'gateway_ssh_terminal_started', `${files ? 'Files' : 'SSH session'} on gateway "${name}" started by "${u ? u.username : row.user_id}"${files ? '' : row.record === 1 ? ' (recorded)' : ' (not recorded)'}${via ? ` via plugin "${via}"` : ''}`,
     { peer_id: peerId, peer_name: name, user: u ? u.username : null, userId: row.user_id, sessionId: row.id, record: row.record === 1, hostKey, ...(files ? { engine: 'files' } : {}), ...(via ? { via, source: 'remote' } : {}) }, { ip: row.client_ip || null });
 }
 
