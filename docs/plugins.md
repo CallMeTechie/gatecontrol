@@ -5255,7 +5255,9 @@ process — TCP sockets, WebSockets and, since 1.216.0, IMAP sessions
   computer (`/peers/<id>/claude`, [feature-mcp.md](feature-mcp.md)), on admin pages only: only the number goes along,
   the plugin neither reads nor changes the access.
   `window.GC.navigate(pageId)` opens another of the plugin's pages and (since
-  1.185.0) `window.GC.openSettings()` its settings tab (Einstellungen ›
+  1.185.0) `window.GC.openSettings()` its settings tab (with `permissions.remote`
+  also `window.GC.openLinuxPairing()`: GateControl's page „Rechner verbinden“,
+  [feature-linux-pairing.md](feature-linux-pairing.md)) (Einstellungen ›
   Plugins › the plugin › Einstellungen) — both on admin pages only, never
   from the portal. Since 1.324.0 both first close the page's open dialogs and
   the dim of a dialog in the frame (before, the dim stayed over the new tab

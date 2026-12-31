@@ -758,6 +758,10 @@
         // the frame's dialog (gc-modal) ends with the switch: the dim must not stay over the new tab
         if (pluginId && !base.includes('/portal/')) { setModal(false); openPluginTab(pluginId, 'settings'); }
       }
+      else if (m.type === 'gc-linux-pairing') {
+        // one fixed address of this origin (docs/feature-linux-pairing.md); nothing of the message is used
+        if (remoteOn && !base.includes('/portal/')) { setModal(false); window.location.assign('/rechner-verbinden'); }
+      }
       else if (m.type === 'gc-nav') {
         const tab = settingsPages.find((p) => typeof p === 'string' && p === m.page);
         const target = pages.find((p) => typeof p === 'string' && p === m.page);
