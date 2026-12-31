@@ -13,6 +13,7 @@ Teilen. **Stand: Server und Seite fertig. Erreichbar erst, wenn das Plugin „Fe
 | `src/services/remote/files/staged.js` | Gemeinsamer Kern von Upload und Kopie: vorläufiger Name, dann der richtige in einem Schritt | da |
 | `src/services/remote/files/copy.js` | Kopieren und Verschieben auf dem Gerät | da |
 | `src/services/remote/files/text.js` | Textdateien ganz lesen, Fingerabdruck des Inhalts | da |
+| `src/services/remote/files/account.js`, `way.js` | Kanal mit den Rechten eines Kontos, und wer in einem Ordner etwas ändert | Schritt 1 |
 | `src/services/remote/files/zip.js` | Ordner und mehrere Dateien als ZIP, beim Herunterladen gepackt | da |
 | `src/services/remote/files/find.js` | Suche nach Namen unterhalb eines Ordners | da |
 | `src/services/remote/files/rights.js` | Rechte einer Datei oder eines Ordners ansehen und ändern | da |
@@ -26,6 +27,7 @@ Teilen. **Stand: Server und Seite fertig. Erreichbar erst, wenn das Plugin „Fe
 | `src/services/remote/files/cwd.js` | Ordner, in dem die Person gerade arbeitet (tmux) | da |
 | `src/services/remote/files/workspace.js` | ein offener Dateibereich: Verbindung, Vorgänge, Protokoll, `close(grund)` | da |
 | `src/routes/remoteFiles.js` | Anfragen der Seite, unter `/remote/session/<ref>/files/` | da |
+| `src/routes/api/client/remoteFiles.js` | dieselben Anfragen aus den Apps, unter `/api/v1/client/remote/files/` | da |
 | `public/js/remote-files*.js`, `remote-files.njk`, `partials/remote-files-texts.njk` | die Seite, allein und neben dem Terminal | da |
 | `src/services/remote/files/areas.js`, `sessions.js` | Dateibereich hinter einem Ticket, Grenzen, Protokoll | da |
 | Recht, Hauptschalter, Knöpfe | Plugin „Fernzugriff“ | folgt |
@@ -244,6 +246,8 @@ endgültig gelöscht werden soll.
   Umbenennen sonst überschreiben. Ein kleiner Zeitraum dazwischen bleibt dort.
 - Herunterladen immer als Anhang unbekannten Typs in einer Sandbox, nie als Seite. Endet die Datei zu früh, wird die
   Verbindung zerstört, damit der Browser sie nicht für vollständig hält.
+  Mit dem letzten angekündigten Byte ist die Antwort zu Ende, nicht erst, wenn das Gerät die Datei geschlossen hat: Auf derselben Verbindung kann schon
+  die nächste Anfrage liegen, und „Beenden“ genau dann darf sie nicht mit abreißen (`pour`).
 - **Entzug:** `close()` zerstört auch die Antwort an den Browser und gibt den Platz sofort frei, ob der Browser weiterliest oder nicht.
   Was schon in den Puffern des Netzes liegt, kommt noch an.
 - Grenzen: 10 GiB je Datei, 16 MiB bleiben auf dem Gerät frei, 2 Übertragungen zugleich je Person, 50 begonnene Uploads (nach 30 Minuten ohne Fortgang machen sie Platz), 4 Anfragen zugleich je Bereich (20 weitere warten), 1000 Einträge je Anfrage.
@@ -277,6 +281,32 @@ Das Plugin entscheidet vor jedem Ticket über Hauptschalter und Rechte. Der Kern
   `as: root`. Nur im Protokoll (`logOnly`): keine Webhooks, Mails oder Mitteilungen. Der KI-Assistent liest diese Einträge nicht, das
   Plugin auch nicht. Sie werden wie alle Einträge nach der eingestellten Zeit gelöscht.
 - Adressen enthalten keine Pfade. Ein Download bekommt vorher eine Nummer, die einmal und eine Minute gilt.
+
+## In den Apps (`routes/api/client/remoteFiles.js`, gc.remote Version 16)
+
+`POST /api/v1/client/remote/files/do`, `PUT …/upload/<id>?at=`, `GET …/download/<nummer>`: dieselben Aktionen, Antworten und Fehlercodes wie
+auf der Seite, denn dahinter stehen dieselben `handlers()`. Alle Regeln dieses Dokuments gelten unverändert.
+
+- **Der `ref` steht im Kopffeld `X-GC-Remote-Ref`,** nie in einer Adresse. Server und Caddy ersetzen ihn in ihren Protokollen.
+- **Das Ticket gehört von Anfang an einer App.** Das Plugin nennt sie beim Anlegen (`device`). Kein Browser und kein anderes Gerät kann es öffnen,
+  auch nicht vor der ersten Anfrage. Umgekehrt rührt dieser Weg kein Ticket an, das für einen Browser gemacht wurde: Es bleibt für seine Seite
+  benutzbar. Beides heißt `ended`, wie alles Unbekannte.
+- **Nur mit App-Token** (`requireClientToken`: Scope, Bindung an den Rechner), nie auf einem Haushaltsgerät. Eine Browser-Anmeldung ist hier keine
+  (`token_required`), auch wenn ein Token dabei ist. Deshalb braucht es keinen CSRF-Schutz: Was ein Browser von selbst mitschickt, öffnet nichts.
+- **Ende sofort,** mit laufenden Übertragungen und auch bei noch nicht geöffneten Tickets: Zugang der App widerrufen, Besitzer, Rechte oder
+  Rolle (Haushaltsgerät) des Zugangs geändert, ihr Gerät im VPN
+  ausgeschaltet oder gelöscht, Konto gesperrt, dazu alles, was ein Ticket sonst beendet. Vor jeder Anfrage wird nachgesehen, ob das Gerät noch an
+  ist und nicht abgelaufen. Läuft es ab, während eine Übertragung läuft, endet sie nach höchstens 30 Sekunden (`revoke.check`). Abmelden im
+  Browser beendet nichts in der App.
+- **Neben einem Terminal** gilt ein `ref` für beides (`term-token` und Dateien).
+- **Eigene Grenze:** 6000 Anfragen je Minute und App-Zugang (`remoteFilesAppLimiter`), neben der allgemeinen der Apps. Die Grenzen für offene Bereiche
+  und Übertragungen gelten je Person, Browser und Apps zusammen.
+- **Ungeöffnete Tickets:** höchstens 20 je Person, Terminals und Bildschirme mitgezählt (`limit`). Jedes verfällt nach seiner Zeit zum Öffnen (Dateien und
+  Terminals des Plugins: zwei Minuten).
+  **Bekannte Grenze:** Geöffnete Tickets zählen dabei nicht. Sie bleiben bis zu 8 Stunden im gemeinsamen Vorrat von 500. Eine angemeldete Person mit Recht
+  auf SSH, die jedes gleich öffnet, kann ihn also füllen. Ältere Tickets zu verdrängen, würde offene Sitzungen treffen.
+- **Protokoll** wie sonst, mit `via: app`.
+- **Gateways nicht:** Ihre Tickets gehören dem Kern und gehen nie an eine App (`claimApp`).
 
 ## Als Administrator (`workspace.js RootArea`)
 
@@ -547,6 +577,136 @@ getippt wird. Bis zu 100 ausgewählte Einträge gehen zugleich, mit Leerzeichen 
 - Ist das Terminal nicht verbunden, sagt es die Seite. Am Handy schließt sich die Dateiliste danach, weil sie das Terminal verdeckt.
 - Dateien auf einer eigenen Seite und reine Ansichts-Sitzungen haben den Menüpunkt nicht.
 
+## Mit den Rechten des Kontos ändern („Weg 2“) — Schritt 1 von 4 gebaut
+
+**Stand:** Kanal und Beweis (`account.js`), die Wahl des Wegs (`way.js`) und die Zeile darunter in der Dateiliste sind da. **Noch ändert keine Aktion etwas über
+einen solchen Kanal,** und es wird keiner geöffnet. Alles unter „Als Administrator“ läuft weiter über root mit den Regeln aus „Fallen anderer Konten“. Die
+Seite sagt deshalb in jedem Ordner, der nicht root allein gehört, „Hier dürfen auch andere etwas ändern“. Den Rest schalten die Schritte 2 bis 4 ein.
+
+„Als Administrator“ in einem Ordner, der einem anderen Konto gehört, soll nicht root ändern, sondern ein Kanal mit genau den Rechten dieses
+Kontos. Führt ein untergeschobener Link woandershin, lehnt das Gerät selbst ab. Dann hängt nichts mehr davon ab, ob ein Tausch bemerkt wird.
+
+**Grundsatz.** Welcher Weg gilt, soll nur entscheiden, was das Konto **nicht selbst ändern kann**: der Besitzer des Ordners, die Besitzer und Rechte der
+Ordner darüber, die ihm nicht gehören, und die Einträge in `/etc/passwd` und `/etc/group`. Könnte es den Weg beeinflussen, würde es sich den mit root
+aussuchen. **Drei Ausnahmen** lassen sich nicht vermeiden: Mit `chsh` kann es seine Shell ändern (nur auf eine aus `/etc/shells`, nennt die auch `nologin`,
+gilt es danach als Dienstkonto). Es kann eine Datei oder einen Ordner von root, der schon in seinem Bereich liegt, an den Namen schieben, um den es geht.
+Und ein drittes Konto kann seinen Ordner darüber sperren. In allen dreien gilt dann `move()` mit seinem Schutz aus „Fallen anderer Konten“, nie root ohne
+diesen Schutz.
+Gelesen wird das alles über den root-Kanal. Der Weg steht fest, **bevor** etwas geschieht, und die Seite nennt ihn. Nach einem Fehlschlag wird er nie
+gewechselt.
+
+### Welcher Weg (`wayFor(dir)`), der Reihe nach
+
+| | Ordner | Weg |
+|---|---|---|
+| 1 | gehört root, bis zur Wurzel kann ihn niemand sonst ändern (`isPrivate`) | root wie bisher |
+| 2 | gehört root, andere dürfen hineinschreiben (`/tmp`, Gruppenordner) | root über `move()` |
+| 3 | gehört einem Dienstkonto oder einer Kennung ohne passendes Anmeldekonto | root über `move()` |
+| 4 | gehört einem Anmeldekonto, das dort nicht hinkommt: Ein Ordner darüber, der ihm nicht gehört, lässt es nicht durch (`/root`, `/var/lib/docker`) | root über `move()` |
+| 5 | gehört einem Anmeldekonto, aber auf dem Gerät geht kein Kanal (altes `setpriv`, `MaxSessions`, `/proc` fehlt oder ist für root nicht lesbar), oder beide sind an andere Konten vergeben | root über `move()` |
+| 6 | gehört einem Anmeldekonto, sonst | **Kanal des Kontos** |
+
+- **Dürfen im Ordner mehrere schreiben,** bleibt es bei Zeile 6: Was der Besitzer nicht darf, kann dort auch kein Tausch anrichten. Im Kanal gelten dann die
+  Regeln für ein normales Konto, auch `shared()` samt „allein in der Gruppe“ (umask 002).
+- **Ein Ordner darüber gehört einem dritten Konto:** ebenso Zeile 6. Dieses kann den Ordner tauschen, aber nur gegen etwas, das der Besitzer ohnehin
+  ändern darf. Die Seite sagt „Hier dürfen mehrere schreiben“.
+- **Anmeldekonto** heißt: Eintrag in `/etc/passwd`, Shell steht in `/etc/shells` und ist nicht `nologin` oder `false`, der Heimordner gehört diesem Konto, und
+  alle Ordner darüber gehören root. Dass der Heimordner verschlossen ist, wird **nicht** verlangt, denn das könnte das Konto ändern.
+- **Durchkommen** (Zeile 4) wird aus Besitzer, Gruppe und Rechten jedes Ordners bis zur Wurzel berechnet. Ordner, die dem Konto selbst gehören, zählen
+  dabei als offen: Sperrt es sich selbst aus, gibt es eine Ablehnung und nicht root.
+- **Einzelne Einträge:** Ein Ordner in seinem Ordner, der ihm nicht gehört (oft mit sudo angelegt), geht immer über `move()`, denn das Konto darf ihn nicht
+  verschieben. Eine Datei, die ersetzt wird und ihm nicht gehört, ebenso. Dateien anderer liest der root-Kanal (`openSame`).
+
+Für die Zeilen 2 bis 5 gelten alle Regeln und Grenzen aus „Fallen anderer Konten“. Verschieben und Kopieren bestimmen den Weg für Quelle und Ziel getrennt.
+
+### Der Kanal (`open.js`, `openAs`)
+
+1. **Zahlen.** uid, gid und **jede einzelne Gruppe** sind ganze Zahlen von 1 bis 4294967294, ohne 65534, ohne führende Null. Geprüft wird in GateControl **und** noch einmal im
+   Skript auf dem Gerät. Das ist keine Formsache: `setpriv` mit 4294967295 oder 4294967296 bleibt root mit allen Rechten,
+   und `--groups=4294967296` ergibt die Gruppe 0 (nachgemessen). Alles andere
+   beendet den Kanal. Im Befehl steht nie ein Name, ein Pfad oder etwas von der Seite.
+2. **Nichts von root geht mit.** Vor dem Wechsel: alle Dateien außer 0 bis 2 geschlossen, `cd /`, Umgebung leer bis auf `PATH=/usr/bin:/bin` (`env -i`), umask
+   022, keine Speicherabbilder, höchstens 1024 offene Dateien, die Grenze für die Zahl der Prozesse aufgehoben, wo root das darf (sonst könnte das Konto den Wechsel mit vielen
+   Prozessen verhindern). Alle Programme mit festem Pfad. Dann `exec setpriv` mit `--no-new-privs`,
+   `--inh-caps=-all`, `--ambient-caps=-all`, `--bounding-set=-all`.
+3. **Kann das Gerät das?** Bevor der Kanal sich bereit meldet, probiert das Skript genau diese Optionen an `/bin/true`. Altes util-linux oder BusyBox
+   scheitert dort, und es gilt Zeile 5.
+4. **Gruppen so wenige wie möglich** (`--groups`): die Hauptgruppe des Kontos und die Gruppe des Ordners, für den der Kanal entsteht, wenn das Konto laut
+   `/etc/group` darin ist. Nie Gruppe 0 und nie eine, mit der man root werden oder Geräte lesen kann: docker, lxd, incus, libvirt, kvm, disk, sudo, wheel,
+   admin, adm, shadow, systemd-journal.
+5. **Beweis durch root, nicht durch das Konto.** Das Skript nennt vor dem Wechsel seine Prozessnummer, sie bleibt beim `exec` gleich. Der root-Kanal liest
+   `/proc/<pid>/status` und verlangt: Name `sftp-server`, kein beendeter Prozess (`State` nicht Z oder X), alle vier uid-Werte und alle vier gid-Werte richtig, genau die erwarteten Gruppen, `CapEff`,
+   `CapPrm`, `CapBnd` und `CapAmb` null, `NoNewPrivs` 1. **Erst danach** schickt GateControl das erste Byte SFTP. Stimmt etwas nicht, wird der Kanal
+   geschlossen, und das Konto gilt als verloren (siehe unten). Ob root `/proc` überhaupt lesen kann, steht vorher fest: `whoami()` des root-Kanals
+   liefert sonst nichts, dann gilt Zeile 5. `hidepid` stört nicht, root sieht trotzdem alle Prozesse.
+6. Ein Kanal gehört für immer zu einem Konto. Zurück zu root oder zu einem anderen geht es nicht.
+
+**Woher die Kanäle kommen.** Höchstens zwei Konten zugleich.
+
+- *Mit sudo-Passwort:* erst der root-Kanal. Stimmt das Passwort, danach **nacheinander** zwei Vorratskanäle, beim ersten Fehlschlag ist Schluss. So zählt
+  ein falsches Passwort auf dem Gerät nur einmal.
+- *Ohne sudo-Passwort und bei direkter Anmeldung als root:* erst bei Bedarf, ohne Vorrat. Bei direkter Anmeldung geht es sogar ohne sudo, derselbe Befehl
+  läuft über einen zweiten Kanal der Verbindung. Sie ist deshalb nicht ausgenommen.
+- *Das Passwort* liegt als Buffer vor, wird nach dem letzten Vorratskanal oder dem ersten Fehlschlag sofort überschrieben, ebenso wenn der Zugang vorher
+  endet, spätestens nach 20 Sekunden. Der Text aus der Anfrage des Browsers lässt sich in Node nicht überschreiben. Er wird nirgends festgehalten.
+
+### Verlorener Kanal
+
+Das Konto kann seinen Kanal selbst beenden oder verhindern, dass er entsteht (zum Beispiel mit zu vielen Prozessen). Deshalb: Scheitert der Wechsel zu
+einem Konto, widerlegt root den Beweis oder endet sein Kanal, ist dieses Konto **bis zum Ende von „Als Administrator“ verloren**. In seinen Ordnern wird dann
+nichts mehr geändert, auch nicht über root (`account_lost`): „Die Verbindung mit den Rechten von … ist abgebrochen. Beende ‚Als Administrator‘ und starte es
+neu.“ Ansehen geht weiter. Eine Änderung, die gerade lief, steht als `unclear` im Protokoll und wird nicht über root zu Ende gebracht. Zeile 5 gilt nur,
+wenn für dieses Konto noch gar kein Versuch begonnen hat.
+
+### Was über welchen Kanal läuft
+
+- **Die Ordnerliste kommt immer vom root-Kanal,** ebenso alles, wonach entschieden wird. Der Kanal des Kontos liefert nur Inhalte seiner Dateien und das
+  Ergebnis seiner eigenen Änderungen.
+- **Seinen Antworten wird nicht geglaubt.** Das Konto könnte den Prozess beeinflussen. OpenSSH sperrt das, darauf verlassen wir uns nicht. Sein „ok“ steht im
+  Protokoll als „laut Konto …“ (`by`), und nie folgt daraus etwas, das root tut.
+- Nach einer Ablehnung (`denied`) versucht root es nicht selbst. Genau diese Ablehnung ist der Schutz.
+- Daten von einem Kanal zum anderen laufen durch GateControl, nie über einen Pfad, den beide öffnen.
+- Hängt der Kanal (Pipe, Leihsperre), wird er nach der Zeitgrenze geschlossen, das Konto ist verloren, root bleibt benutzbar.
+- Der KI-Assistent bekommt davon nichts.
+
+### Wohin Gelöschtes kommt
+
+Das steht mit dem Weg vorher fest, und die Seite sagt es in der Rückfrage:
+
+| Fall | Ziel |
+|---|---|
+| Kanal des Kontos, Eintrag gehört ihm oder ist eine Datei | Papierkorb dieses Kontos, „Papierkorb von …“ |
+| dort ist gerade kein sicherer Papierkorb möglich (Heimordner offen für andere) | keiner. Die Seite fragt wie bei einem normalen Konto, ob endgültig gelöscht werden soll. **Nie** der von root |
+| Weg über `move()`, auch jedes Dienstkonto wie `www-data` | Papierkorb von root. Ein Heimordner wie `/var/www` kann öffentlich abrufbar sein, dort entsteht nie einer |
+| anderes Dateisystem | Papierkorb des Kontos auf diesem Laufwerk (`.Trash-<uid>`), wenn es ihn dort anlegen darf. Sonst wie Zeile 2 |
+
+### Einzelfälle
+
+- **Gruppe nicht erhaltbar:** Darf der Kanal die Gruppe der alten Datei nicht setzen, wird ein Text nicht gespeichert (`keeps_owner`, die Seite bietet eine Kopie
+  an). Beim Ersetzen und Kopieren gilt die Hauptgruppe, und die Seite sagt es.
+- **Datei mit Rechten 000,** die dem Konto gehört: Verschieben und Löschen gehen, Lesen nicht. Die Seite rät, erst die Rechte zu ändern. root liest sie nicht.
+- **Ordner von root im Papierkorb des Kontos** (von früher oder vom Konto dorthin gelegt): Das Konto kann ihn nicht leeren. Er bleibt liegen, die Seite
+  nennt ihn mit `denied`. Das Aufräumen nach 30 Tagen überspringt ihn.
+- **Verschieben zwischen Konten,** auch zwischen root und einem Konto: immer Kopieren über GateControl, danach kommt das Original in den Papierkorb seiner Seite.
+  Die Kopie gehört dem Konto am Ziel. Das sagt die Seite vorher.
+- **Neues, das root oder einem dritten Konto gehören soll,** in einem Ordner nach Zeile 6: Weg über `move()` mit `give`, wie heute.
+- **Zusatzrechte (ACL)** zeigt SFTP nicht. Käme ein Konto nur ihretwegen durch, gilt Zeile 4.
+
+### Ende, Protokoll, Tests
+
+- Alle Kanäle enden zusammen mit „Als Administrator“: beim Beenden, mit dem Zugang, beim Abmelden, beim Abriss und nach der Zeit ohne Benutzung. Ein
+  unbenutzter Vorratskanal endet nach 10 Minuten, dann gilt Zeile 5.
+- Jede Zeile im Protokoll nennt `as` (root oder das Konto) und bei dessen Kanal „laut Konto“. `sudo_on` und `sudo_off` bleiben je einmal, der Verlust eines Kanals
+  bekommt eine eigene Zeile.
+- Tests, mit beiden Arten von sudo und mit direkter Anmeldung: der Beweis aus Punkt 5 an einem laufenden Prozess, mit absichtlich anderer umask,
+  Umgebung, offenen Dateien und anderem Verzeichnis davor; jede ungültige Zahl; Kanal vom Konto beendet, an jeder Anfrage; jede Zeile der Tabelle; und
+  dass nichts, was das Konto ändern kann (eigene Rechte, Heimordner, Prozesse, Shell), den Weg zu root verschiebt.
+- **Reihenfolge:** (1) Kanal, Beweis, `wayFor` und Anzeige, zuerst bei direkter Anmeldung. (2) Löschen, Papierkorb, Umbenennen, neue Ordner, Rechte.
+  (3) Hochladen, Speichern. (4) Kopieren, Verschieben, Herunterladen. Jeder Schritt mit eigener Prüfung.
+
+**Nachgemessen** (sudo 1.9.15 und sudo-rs 0.2.16): Beweis über `/proc/<pid>/status`, die abgelehnten Zahlen, was der Prozess von root erbt, dass
+`sftp-server` auch bei `nologin` startet, dass das Konto seinen Kanal beenden kann. **Nur angenommen:** BusyBox und altes util-linux scheitern an der Probe.
+
 ## Gateways (`gatewaySsh/access.js`, `hostFiles.js`)
 
 Nur der Weg des Kerns, nie ein Ticket des Plugins. Es gelten dieselben Regeln wie für das Terminal zum Gateway:
@@ -561,7 +721,7 @@ Nur der Weg des Kerns, nie ein Ticket des Plugins. Es gelten dieselben Regeln wi
 - **Host-Schlüssel:** nur der gemeldete. Ein noch nicht bestätigter lässt sich hier nicht bestätigen.
 - **Meldung** an die Administratoren (`gateway_ssh_started`), sobald mit einem Ticket das erste aufgeht, Terminal oder Dateien. Das andere der
   beiden steht dann nur im Protokoll (`gateway_ssh_files_started`, `gateway_ssh_terminal_started`). Es zählt, was wirklich gestartet ist.
-- Nur im Browser, nicht in den Apps.
+- Nur im Browser, nicht in den Apps (auch nicht mit Version 16).
 - Die Seite zeigt den Hinweis „Das ist dein Gateway …“. Dateien, die der Host-Updater des Pi ersetzt, sind markiert. Die Liste steht in
   `hostFiles.js` und muss zu `ALLOWED` in `gatecontrol-host-update` (Gateway-Repo) passen. Die Ordner von GateControl und `.ssh` samt
   Inhalt fragen beim Löschen und Umbenennen nach dem Namen. `.ssh` liegt in dem Home, das das Gerät nennt.
@@ -577,10 +737,10 @@ Keine Zeile gibt es nur, wenn vor der ersten Änderung abgelehnt wurde (Name ver
 
 1. **Bindung:** `workspaceOf(req)` gibt nur einen Bereich zurück, der zu dieser Person **und** dieser Anmeldung gehört. Zusätzlich
    vergleicht `handlers()` `personOf(req)` mit `Workspace.person`.
-2. **Herkunft:** Ändernde Anfragen gehen durch die CSRF-Prüfung. Ohne sie startet `handlers()` nicht.
+2. **Herkunft:** Ändernde Anfragen gehen durch die CSRF-Prüfung, in den Apps durch die Prüfung des App-Tokens. Ohne sie startet `handlers()` nicht.
 3. **Recht bei jeder Verbindung:** `connect()` prüft den Zugang vor und nach jedem Verbinden neu, auch nach einem Abriss.
 4. **Ende:** Abmelden, gesperrtes Konto, entzogenes Recht rufen sofort `close(grund)`.
-5. **Begrenzung:** eine Grenze für Anfragen je Adresse (`remoteFilesLimiter`) und eine für offene Bereiche.
+5. **Begrenzung:** eine Grenze für Anfragen je Adresse oder App-Zugang (`remoteFilesLimiter`, `remoteFilesAppLimiter`) und eine für offene Bereiche.
 
 Beenden (`gc.remote.end`, Entzug) trifft auch ein Ticket, das gerade erst entsteht: `create()` antwortet dann `not_allowed`, ein Terminal verliert
 bei `files: true` nur seine Dateien. Endet der Bereich beim Verbinden, wartet die Antwort auf nichts mehr. Ein Upload, bei dem
@@ -602,7 +762,7 @@ nimmt beide echten sudo mit eigenen Testkonten (`GC_TEST_SUDO=classic,rs`, nur a
 
 `tests/remote_files_admin.test.js` und `tests/e2e/scenarios/54-ssh-files-admin.js` nehmen das gespielte sudo
 (`tests/helpers/fakeSudo.js`). `tests/remote_files_ticket.test.js` prüft
-Ticket, Entzug, Grenzen und Protokoll mit der ganzen App. Dass Dateien wirklich den Besitzer wechseln, prüft der CI-Schritt, der als root läuft.
+Ticket, Entzug, Grenzen und Protokoll mit der ganzen App, `tests/remote_files_apps.test.js` dasselbe für die Apps. Dass Dateien wirklich den Besitzer wechseln, prüft der CI-Schritt, der als root läuft.
 
 `tests/remote_files_ops.test.js` und `remote_files_page.test.js` arbeiten in einem Temp-Ordner,
 `tests/e2e/scenarios/49-ssh-files.js` bedient die Seite im Browser. **Kein Test schickt eine Lösch- oder

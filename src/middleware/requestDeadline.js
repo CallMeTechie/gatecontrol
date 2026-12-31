@@ -20,7 +20,7 @@ const UPLOAD_PATH_RE = /^\/api\/v1\/(?:client\/|portal\/)?plugins\/[^/]+\/media$
 // files into an upload link (routes/publicLinks.js, since 1.205.0)
 const LINK_UPLOAD_RE = /^\/s\/[A-Za-z0-9_-]{22,64}\/u$/;
 // a part (8 MiB) of a file onto an SSH device over a slow line (routes/remoteFiles.js)
-const FILES_UPLOAD_RE = /^\/remote\/session\/[A-Za-z0-9_-]{43}\/files\/upload\/[0-9a-f]{24}$/;
+const FILES_UPLOAD_RE = /^\/(?:remote\/session\/[A-Za-z0-9_-]{43}|api\/v1\/client\/remote)\/files\/upload\/[0-9a-f]{24}$/;
 
 /** Is this request a media upload (the route with the long deadline)? */
 function isMediaUpload(req) {
