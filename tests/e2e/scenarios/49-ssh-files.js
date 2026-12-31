@@ -132,7 +132,7 @@ module.exports = (ctx) => {
 
         // cancel, once before the server has said that the upload began, once while its first part is on its way: the
         // page tidies up when it knows of the part, so the test waits for that answer and not for a time
-        const partsLeft = () => fs.readdirSync(app.home).filter((f) => f.endsWith('.part'));
+        const partsLeft = () => fs.readdirSync(app.home, { recursive: true }).map(String).filter((f) => f.endsWith('.part'));
         const cancelled = () => p.waitForResponse((r) => r.url().endsWith('/do') && r.request().postDataJSON().op === 'upload_cancel');
         for (const when of ['begin', 'part']) {
           let on;
@@ -215,7 +215,7 @@ module.exports = (ctx) => {
         await p.keyboard.press('ArrowDown');
         const second = await p.evaluate(() => document.activeElement.textContent);
         await p.keyboard.press('Escape');
-        step('files: hidden files, sort by size, menu by right click with arrows and Escape', hid.includes('.profile') && big === 'logo.png' && second === 'Umbenennen' && !(await p.isVisible('.rf-menu')), JSON.stringify([hid, big, second]));
+        step('files: hidden files, sort by size, menu by right click with arrows and Escape', hid.includes('.profile') && big === 'logo.png' && second === 'Kopieren nach …' && !(await p.isVisible('.rf-menu')), JSON.stringify([hid, big, second]));
 
         // a large folder: drawn in parts, a tick touches its row only
         fs.mkdirSync(at('riesig'));

@@ -73,6 +73,13 @@
     return '/' + base.slice(1).split('/').map(encodeURIComponent).join('/') + '/download/' + encodeURIComponent(key) + (root ? '?as=root' : '');
   }
 
+  /** The id of the entry `id` in the folder `dir`: both as bytes, whatever their encoding is. */
+  function within(dir, id) {
+    var dec = function (s) { return atob(s.replace(/-/g, '+').replace(/_/g, '/')); };
+    var d = dec(dir);
+    return btoa((d === '/' ? d : d + '/') + dec(id)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+
   /** Ids in pieces one request can carry: the server takes 1000 entries, a proxy maybe no more than 100 KB. */
   function pieces(ids) {
     var out = [[]];
@@ -96,7 +103,7 @@
   }
 
   // the codes the page has a sentence for (texts err_<code>)
-  var KNOWN = ['exists', 'too_large', 'payload_too_large', 'not_found', 'not_file', 'denied', 'read_only', 'system', 'in_trash', 'mounted', 'moved', 'idle', 'no_trash', 'no_space', 'busy', 'no_sftp', 'ended', 'timeout', 'closed', 'auth_failed', 'unreachable',
+  var KNOWN = ['exists', 'too_large', 'payload_too_large', 'not_found', 'not_file', 'no_place', 'into_itself', 'same_place', 'too_many', 'changed', 'denied', 'read_only', 'system', 'in_trash', 'mounted', 'moved', 'idle', 'no_trash', 'no_space', 'busy', 'no_sftp', 'ended', 'timeout', 'closed', 'auth_failed', 'unreachable',
     'host_key_mismatch', 'host_key_unpinned', 'invalid', 'offline', 'areas', 'sudo_off', 'sudo_wait', 'second_factor', 'account_locked', 'no_sudo', 'sudo_limited', 'sudo_tty', 'sudo_missing', 'root_over'];
   var SAME = { protocol: 'closed', short: 'closed', key_unreadable: 'auth_failed', credential_unreadable: 'auth_failed', credential_not_found: 'auth_failed', credential_required: 'auth_failed', is_folder: 'exists' };
   function errorKey(code) {
@@ -142,5 +149,5 @@
     return inTurn(entries, function (e) { return walk(e, []); }).then(function () { return out; });
   }
 
-  return { size: size, when: when, sort: sort, kind: kind, isFolder: isFolder, isFile: isFile, nameFault: nameFault, errorKey: errorKey, again: again, backoff: backoff, fromInput: fromInput, fromDrop: fromDrop, downloadUrl: downloadUrl, pieces: pieces, nextPart: nextPart, KNOWN: KNOWN };
+  return { size: size, when: when, sort: sort, kind: kind, isFolder: isFolder, isFile: isFile, nameFault: nameFault, errorKey: errorKey, again: again, backoff: backoff, fromInput: fromInput, fromDrop: fromDrop, downloadUrl: downloadUrl, within: within, pieces: pieces, nextPart: nextPart, KNOWN: KNOWN };
 }));

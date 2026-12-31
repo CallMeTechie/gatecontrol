@@ -161,7 +161,7 @@ async function until(id, is, ms, signal) {
   for (;;) {
     requests.tidy();
     if (is(store.request(id).state) || Date.now() >= end || (signal && signal.aborted)) return;
-    await new Promise((r) => { const t = setTimeout(r, 500); t.unref(); });
+    await new Promise((r) => { setTimeout(r, 500); }); // somebody waits for it: no unref()
   }
 }
 const waits = new Map();

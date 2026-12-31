@@ -11522,6 +11522,9 @@ html.as-sizing iframe{pointer-events:none}
 .rf-check{display:flex; align-items:center; gap:10px; margin-bottom:14px; cursor:pointer}
 .rf-names{margin:0 0 12px !important; padding:5px 12px !important; border:1px solid var(--line); border-radius:12px; background:var(--surface-2)}
 .rf-names li{display:flex; align-items:center; gap:10px; min-height:32px} .rf-names span{flex:1; min-width:0} .rf-names small{color:var(--muted); white-space:nowrap} .rf-names svg{flex:none}
+.rf-pick{height:min(300px,42dvh); margin-bottom:14px; overflow-y:auto; border:1px solid var(--line); border-radius:12px; background:var(--surface-2)} .rf-dlg .rf-crumbs{margin:-4px 0 8px; padding:0}
+.rf .rf-pick > button:not(.rf-btn){display:flex; align-items:center; gap:10px; width:100%; min-height:44px; padding:0 12px; border-bottom:1px solid var(--line); text-align:left} .rf-pick span:last-child{min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:pre}
+.rf .rf-pick > button:not(.rf-btn):hover{background:var(--surface-3)} .rf-pick p{margin:18px 14px; text-align:center} .rf-pick .rf-btn{display:flex; margin:0 auto}
 .rf-acts{display:flex; flex-wrap:wrap; justify-content:flex-end; gap:9px; margin-top:4px} .rf-empty .rf-acts{justify-content:center}
 .rf-ups{flex:none; max-height:44%; overflow-y:auto; margin:0 12px 10px; padding:8px 8px 10px 14px; border:1px solid var(--line-2); border-radius:14px; background:var(--surface)}
 .rf-ups > small{color:var(--muted)}

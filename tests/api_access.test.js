@@ -6,7 +6,7 @@
 // A new endpoint is not in the file yet: no error, it is only listed by the update below. An endpoint that lets in or
 // refuses somebody else than before is one: if that is wanted, write the file anew and look at the difference:
 //
-//   GC_UPDATE_API_ACCESS=1 node --test --test-force-exit tests/api_access.test.js
+//   GC_UPDATE_API_ACCESS=1 node --test tests/api_access.test.js
 
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');

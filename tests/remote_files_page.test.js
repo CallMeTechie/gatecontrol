@@ -164,7 +164,8 @@ describe('the file area behind the page', { skip: real.skip }, () => {
 
   describe('cancelling an upload', () => {
     const { SftpError } = require('../src/services/remote/files/sftp');
-    const left = () => fs.readdirSync(home).filter((f) => f.endsWith('.part'));
+    // signed in as root they lie in the closed bin, else beside their place
+    const left = () => fs.readdirSync(home, { recursive: true }).map(String).filter((f) => f.endsWith('.part'));
     /** A part whose browser stands still in the middle → { status: Promise } */
     async function standing(u, bytes) {
       const srv = http.createServer(app).listen(0, '127.0.0.1');
@@ -759,7 +760,7 @@ describe('the file area behind the page', { skip: real.skip }, () => {
     await act({ op: 'start' });
     const r = await Promise.allSettled(Array.from({ length: 300 }, (_, i) => w.uploadStart(id(home), 'u' + i, 1)));
     assert.equal(r.filter((x) => x.status === 'fulfilled').length, 50);
-    assert.equal(fs.readdirSync(home).filter((f) => f.startsWith('.gc-')).length, 50);
+    assert.equal(fs.readdirSync(home, { recursive: true }).map(String).filter((f) => f.endsWith('.part')).length, 50);
     assert.equal((await act({ op: 'upload', dir: id(home), name: 'z', size: 1 }, 429)).error, 'busy');
     for (const u of [...w.uploads.values()].slice(0, 10)) u.used -= 31 * 60000;
     await act({ op: 'upload', dir: id(home), name: 'z', size: 1 });

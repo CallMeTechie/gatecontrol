@@ -43,6 +43,7 @@ async function start({ admin = null } = {}) {
   const device = await bridge.start({ cwd: home, env: deviceEnv });
   const log = [];
   let area = null;
+  let late = 0;
   const renew = (o = {}) => { if (area) area.close(); area = new Workspace({ person: 1, account: 'demo', write: true, connect: () => device.connect(), audit: (a, d) => log.push([a, d]), ...more, ...o }); };
   renew();
   const env = new nunjucks.Environment(new nunjucks.FileSystemLoader(path.join(ROOT, 'templates')), { autoescape: true });
@@ -81,6 +82,8 @@ async function start({ admin = null } = {}) {
   return {
     url: (page = 'files', lang = 'de') => `http://127.0.0.1:${server.address().port}/${page}?lang=${lang}`,
     home, log, sizes, renew,
+    /** Every file made inside a copy takes `ms` longer (0: as it is). */
+    slow: (ms) => { late = ms; const f = area.sftp; if (f && !f.late) { f.late = true; const { openFile } = f; f.openFile = async (q, how, mode) => { if (late && how === 'create' && String(q).includes('.part/')) await new Promise((r) => { setTimeout(r, late); }); return openFile.call(f, q, how, mode); }; } },
     drop: () => { if (area.client) area.client.end(); },
     end: (reason) => area.close(reason),
     async close() {

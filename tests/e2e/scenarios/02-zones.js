@@ -130,6 +130,25 @@ module.exports = (ctx) => {
             step('the editor shows the LAN port of the gateway target', Number(shown) === newPort, `field ${shown}`);
             const navs = await page.locator('#ee-nav [data-ee-section]').count();
             step('the editor has the eight sections', navs === 8, `${navs}`);
+            // a hidden hint must not be seen: each in its own section, there it would take up room
+            const seen = () => page.evaluate(async () => {
+              const back = document.querySelector('#ee-nav [aria-current="page"]');
+              const out = {};
+              for (const n of document.querySelectorAll('#modal-edit-route .rt-hint[hidden], #ee-con10er-locked')) {
+                const panel = n.closest('[data-panel]'); // one above the sections is there in all of them
+                if (panel) document.querySelector(`#ee-nav [data-ee-section="${panel.dataset.panel}"]`).click();
+                await new Promise((r) => { requestAnimationFrame(r); });
+                out[n.id] = n.getClientRects().length > 0;
+              }
+              back.click();
+              return out;
+            });
+            const hints = await seen();
+            step('hidden hints are not seen (CON10ER, VPN zone, Claude Code)', ['ee-con10er-locked', 'edit-route-external-zone', 'ee-claude'].every((id) => hints[id] === false) && !Object.values(hints).includes(true), JSON.stringify(hints));
+            await shot(page, 'zones-entry-editor', false);
+            await page.evaluate(() => { document.getElementById('ee-con10er-locked').hidden = false; });
+            step('the CON10ER hint is seen when it is meant', (await seen())['ee-con10er-locked'] === true);
+            await page.evaluate(() => { document.getElementById('ee-con10er-locked').hidden = true; });
             await page.fill('#edit-route-port', String(oldPort));
             await page.waitForTimeout(150);
             const changes = ((await page.textContent('#ee-changes').catch(() => '')) || '').trim();
