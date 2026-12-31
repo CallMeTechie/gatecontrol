@@ -131,7 +131,7 @@ router.post('/batch', async (req, res) => {
   }
 });
 
-// Only looked up { peer_ids, user_id }: what changes when the devices go to that person → { losing: [{ id, name, addresses }], accesses: [{ id, peer, user }], own } (deviceGrants.look)
+// Only looked up { peer_ids, user_id }: what changes when the devices go to that person → { losing: [{ id, name, addresses }], accesses: [{ id, peer, user }], own, household, anew } (deviceGrants.look)
 router.post('/owner-impact', (req, res) => {
   const { peer_ids: ids, user_id: user } = req.body || {};
   if (!Array.isArray(ids) || !ids.length || ids.length > 500 || !ids.every((n) => Number.isInteger(n) && n > 0)) return res.status(400).json({ ok: false, error: req.t('error.peers.bulk_invalid_ids') });

@@ -276,6 +276,22 @@ describe('an access of an app goes to somebody else', () => {
       assert.deepEqual([accesses(a), state(a).enabled], [[hh], 1]);
     });
 
+    it('asked before: a device for everybody at home, also when nothing is lost; set up anew only when no access is left', async () => {
+      const hh = require('../src/services/household').ensureAccount();
+      const home = (id) => db.prepare("INSERT INTO api_tokens (name, token_hash, scopes, user_id, peer_id) VALUES ('tv', ?, '[]', ?, ?)").run(`h${id}`, hh, id);
+      const look = async (id) => { const r = (await as('post', '/peers/owner-impact', { peer_ids: [id], user_id: alex }).expect(200)).body; return [r.losing.length, r.accesses.length, r.household, r.anew]; };
+      const [none, others, mine, tv, both] = [await phone(kim), await phone(kim), await phone(kim), await phone(null), await phone(kim)];
+      token(others, kim);
+      for (const u of [kim, alex]) token(mine, u);
+      home(tv);
+      home(both);
+      token(both, kim);
+      assert.deepEqual([await look(none), await look(others), await look(mine), await look(tv), await look(both)], [[0, 0, false, false], [0, 1, false, true], [0, 1, false, false], [0, 0, true, false], [0, 1, true, false]]);
+      const nobody = (await as('post', '/peers/owner-impact', { peer_ids: [tv], user_id: null }).expect(200)).body;
+      assert.equal(nobody.household, false, 'a device without a person: nothing to ask');
+      for (const [id, enabled] of [[others, 0], [mine, 1], [both, 1]]) { await send('form', id).expect(200); assert.equal(state(id).enabled, enabled); }
+    });
+
     it('an access that goes to somebody else: it, its device and what that reaches change together or not at all', async () => {
       const a = await phone(kim);
       const [t, id] = [token(a, kim), route({}, [a])];
