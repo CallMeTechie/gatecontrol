@@ -14,10 +14,23 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { setup, teardown, getAgent, getCsrf } = require('./helpers/setup');
 
-const T = '{env.GC_TEST_VALUE}';
-const NOT_FIXED = [`https://example.org/?a=${T}`, `https://example.org/${T}`, `https://${T}.example.org/`, 'https://example.org/%7Benv.GC_TEST_VALUE%7D', 'https://example.org/?a=%257benv.GC_TEST_VALUE%257d',
-  'https://example.org/?a=\uFF5Benv.GC_TEST_VALUE\uFF5D', 'https://example.org/a b', 'https://example.org/\u0007', 'ftp://example.org/', 'example.org', 'javascript:alert(1)'];
+const T = '{http.request.uuid}';
+const NOT_FIXED = [`https://example.org/?a=${T}`, `https://example.org/${T}`, `https://${T}.example.org/`, 'https://example.org/%7Bhttp.request.uuid%7D', 'https://example.org/?a=%257bhttp.request.uuid%257d',
+  'https://example.org/?a=\uFF5Bhttp.request.uuid\uFF5D', 'https://example.org/a b', 'https://example.org/\u0007', 'ftp://example.org/', 'example.org', 'javascript:alert(1)'];
 const FIXED = ['https://example.org/', 'http://example.org/weg?a=1&b=%20x#teil', 'https://example.org:8443/100%25'];
+/** 0 to 4 backslashes before an opening and a closing brace, around a name the web server knows, at the end and alone. */
+const BACKSLASHES = [0, 1, 2, 3, 4].flatMap((n) => { const b = '\\'.repeat(n); return [`a${b}{http.request.uuid}z`, `a{http.request.uuid${b}}z`, `${b}{http.request.uuid${b}}`, `a${b}{`, `a${b}}`, `{a}${b}`, `${b}`, `${b}x{${b}y}${b}`]; });
+/** As the web server reads it (Caddy 2.11.9, replacer.go): a backslash right before a brace goes, and the brace is text. */
+function read(s) {
+  let text = '';
+  let expanded = 0;
+  for (let i = 0; i < s.length; i++) {
+    if ((s[i] === '{' || s[i] === '}') && s[i - 1] === '\\') { text = text.slice(0, -1) + s[i]; continue; }
+    if (s[i] === '{' && s.indexOf('}', i) > 0) expanded++;
+    text += s[i];
+  }
+  return { text, expanded };
+}
 const CLOSED = [{ handler: 'static_response', status_code: 404 }];
 
 let agent; let csrf; let db; let settings; let caddy; let V;
@@ -90,7 +103,7 @@ describe('where a blocked address leads', () => {
 describe('every other text a person writes', () => {
   /** Strings the web server would expand, with where they stand. */
   const open = (v, at = '', out = []) => {
-    if (typeof v === 'string') { if (v.replace(/\\[{}]/g, '').includes('{env.')) out.push(at); } else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) open(x, `${at}.${k}`, out);
+    if (typeof v === 'string') { if (v.replace(/\\[{}]/g, '').includes('{http.request.uuid')) out.push(at); } else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) open(x, `${at}.${k}`, out);
     return out;
   };
   const LIVE = { target_ip: '10.8.0.9', target_port: 80, enabled: 1, route_type: 'http', https_enabled: 1, external_enabled: 0 };
@@ -122,7 +135,7 @@ describe('every other text a person writes', () => {
     settings.set('caddy.acme_email', '');
     const pool = Number(db.prepare("INSERT INTO gateway_pools (name, mode, enabled, failback_cooldown_s, created_at, outage_message) VALUES ('g', 'failover', 1, 300, 1, ?)").run(T).lastInsertRowid);
     const c = (await config({ target_kind: 'gateway', target_pool_id: pool, target_lan_host: '192.168.1.2', target_lan_port: 80 })).config;
-    assert.ok(JSON.stringify(c).includes('GC_TEST_VALUE'), 'the notice is there');
+    assert.ok(JSON.stringify(c).includes('http.request.uuid'), 'the notice is there');
     assert.deepEqual(open(c), []);
   });
 
@@ -130,7 +143,15 @@ describe('every other text a person writes', () => {
     await send('put', '/settings/acme-email', { email: `${T}@example.com` }).expect(400);
   });
 
-  it('literal: only braces are marked', () => { assert.equal(V.literal('a{b}\\{c} "<'), 'a\\{b\\}\\\\{c\\} "<'); assert.equal(V.literal(null), ''); });
+  it('literal: braces are marked, backslashes stay as they are, however many there are', () => {
+    assert.equal(V.literal('a{b}\\{c\\} "<'), 'a\\{b\\}\\\\{c\\\\} "<');
+    assert.equal(V.literal(null), '');
+    for (const t of BACKSLASHES) {
+      const marked = V.literal(t);
+      assert.equal(marked, t.replace(/[{}]/g, (c) => `\\${c}`), JSON.stringify(t));
+      assert.deepEqual(read(marked), { text: t, expanded: 0 }, JSON.stringify(t));
+    }
+  });
 });
 
 const BIN = [process.env.GC_CADDY_BIN, '/usr/local/bin/caddy', '/usr/bin/caddy'].find((b) => b && fs.existsSync(b));
@@ -145,10 +166,11 @@ describe('a real Caddy', { skip: BIN ? false : 'no Caddy here' }, () => {
     const on = (p, handle) => ({ match: [{ path: [p] }], handle, terminal: true });
     const cfg = { admin: { disabled: true, config: { persist: false } }, apps: { http: { servers: { s: { listen: [`127.0.0.1:${port}`], automatic_https: { disable: true }, routes: [
       on('/page', block({ external_block_action: 'custom', external_block_body: PAGE })), on('/stored', block({ external_block_action: 'redirect', external_block_redirect_url: NOT_FIXED[0] })),
+      ...BACKSLASHES.map((t, i) => on(`/b${i}`, block({ external_block_action: 'custom', external_block_body: `<${t}>` }))),
       on('/fixed', block({ external_block_action: 'redirect', external_block_redirect_url: FIXED[1] })),
     ] } } } } };
     fs.writeFileSync(path.join(dir, 'c.json'), JSON.stringify(cfg));
-    child = spawn(BIN, ['run', '--config', path.join(dir, 'c.json')], { env: { PATH: process.env.PATH, HOME: dir, XDG_DATA_HOME: dir, XDG_CONFIG_HOME: dir, GC_TEST_VALUE: 'expanded-value' }, stdio: 'ignore' });
+    child = spawn(BIN, ['run', '--config', path.join(dir, 'c.json')], { env: { PATH: process.env.PATH, HOME: dir, XDG_DATA_HOME: dir, XDG_CONFIG_HOME: dir }, stdio: 'ignore' });
     for (let i = 0; i < 100 && !(await get('/fixed')); i++) await new Promise((r) => { setTimeout(r, 100); });
   });
   after(async () => { if (child) { const gone = new Promise((r) => { child.once('exit', r); }); child.kill(); await gone; } fs.rmSync(dir, { recursive: true, force: true }); });
@@ -156,6 +178,7 @@ describe('a real Caddy', { skip: BIN ? false : 'no Caddy here' }, () => {
   it('a page comes out as it was written, an address leads where it says or nowhere', async () => {
     const page = await get('/page');
     assert.deepEqual([page.status, page.body], [404, PAGE]);
+    for (const [i, t] of BACKSLASHES.entries()) assert.equal((await get(`/b${i}`)).body, `<${t}>`, JSON.stringify(t));
     const stored = await get('/stored');
     assert.deepEqual([stored.status, stored.location, stored.body], [404, undefined, '']);
     assert.deepEqual([(await get('/fixed')).status, (await get('/fixed')).location], [302, FIXED[1]]);
