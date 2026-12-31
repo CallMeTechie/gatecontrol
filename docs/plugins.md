@@ -5251,6 +5251,9 @@ process — TCP sockets, WebSockets and, since 1.216.0, IMAP sessions
   sent its first message, everything the frame asks is kept and then sent
   once, in order. Chosen over a declarative JSON UI because it is general enough
   for the existing Smart Home / Klimaanlage / Fahrzeuge pages.
+  With `permissions.remote`, `window.GC.openClaudeCode(peerId)` opens GateControl's own page „Claude Code“ of that
+  computer (`/peers/<id>/claude`, [feature-mcp.md](feature-mcp.md)), on admin pages only: only the number goes along,
+  the plugin neither reads nor changes the access.
   `window.GC.navigate(pageId)` opens another of the plugin's pages and (since
   1.185.0) `window.GC.openSettings()` its settings tab (Einstellungen ›
   Plugins › the plugin › Einstellungen) — both on admin pages only, never

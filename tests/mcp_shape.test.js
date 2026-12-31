@@ -61,7 +61,9 @@ describe('what of an answer reaches the model', () => {
     for (const s of [`body {\\"password\\":\\"${S}\\"}`, `{\\\\\\"token\\\\\\":\\\\\\"${S}\\\\\\"}`, `{"name":"password","value":"${S}"}`, `{"value":"${S}","name":"password"}`, `<password>${S}</password>`, `<ns:Password type="x">${S}</ns:Password>`, `name="password" value="${S}"`,
       `[password] => ${S}`, `['password'] = '${S}'`, `password%3D${S}`, `user%3Dkim%26password%3D${S}`, `password: Haus X ${S}`, `password = a ${S} b`, `secret="${S}`, `secret='a ${S}`, `curl -u kim:${S} https://a.example.com`, `curl --user kim:${S} x`, `sshpass -p ${S} ssh kim@x`, `mysql -u kim -p${S} db`,
       `ldapsearch -D cn=x -w ${S} -b y`, `docker login -u kim -p ${S} x`, `CREATE USER kim IDENTIFIED BY '${S}'`, `ALTER USER kim IDENTIFIED WITH x AS '${S}'`, `WIFI:S:Haus;T:WPA;P:${S};;`, `WIFI:T:WPA;P:a\\;${S};S:x;;`, `Kennwort: ${S}, danach`, `X-Auth-Token: a ${S}`,
-      `machine a login kim password ${S}1`, `PASSWORD '${S}'`]) assert.ok(!text(s).includes(S), `${s} → ${text(s)}`);
+      `machine a login kim password ${S}1`, `PASSWORD '${S}'`,
+      `%22password%22%3A%22${S}%22`, `{&quot;password&quot;:&quot;${S}&quot;}`, `password=b'${S}'`, `password: |\n  ${S}\n  ${S}\nname: x`, `<password><![CDATA[${S}]]></password>`, `<key>password</key>\n<string>${S}</string>`,
+      `{"name":"password","type":"text","value":"${S}"}`, `password | ${S}`, `password;${S}`, `Passwort → ${S}`]) assert.ok(!text(s).includes(S), `${s} → ${text(s)}`);
     // the codes a device is set up with, as people and GateControl write them
     for (const s of ['1a2b-3c4d-5e6f-7a8b', '1A2B3C4D5E6F7A8B', '1a2b3c4d5e6f7a8b', '1a2b 3c4d 5e6f 7a8b']) assert.ok(!text(`Code ${s} eingelöst`).includes(s), text(`Code ${s} eingelöst`));
   });

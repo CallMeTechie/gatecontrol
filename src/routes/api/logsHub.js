@@ -28,6 +28,7 @@ const { requireAdminSession, isAdminSession } = require('../../middleware/auth')
 const { hasFeature } = require('../../services/license');
 const logEvents = require('../../services/logEvents');
 const logProblems = require('../../services/logProblems');
+const logPeople = require('../../services/logPeople');
 const logExport = require('../../services/logExport');
 const logQuery = require('../../utils/logQuery');
 const logger = require('../../utils/logger');
@@ -298,7 +299,7 @@ router.get('/problems', requireAdminSession, async (req, res) => {
     if (!logProblems.STATUSES.includes(status)) throw new logQuery.QueryError('status');
     const sort = req.query.sort ? String(req.query.sort) : 'last';
     if (!['last', 'count', 'severity'].includes(sort)) throw new logQuery.QueryError('sort');
-    const r = await logProblems.listProblems({ ...range(req), allowed: logEvents.SOURCES, status, sort });
+    const r = await logProblems.listProblems({ ...range(req), allowed: logEvents.SOURCES, status, sort, impersonal: logPeople.filterOf(req.query.people) });
     res.set('Cache-Control', 'no-store');
     res.json({ ok: true, ...r });
   } catch (err) {

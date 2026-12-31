@@ -55,6 +55,7 @@ function levelName(n) {
  *   plugin, module   exact value of that field
  *   msg     text in msg only
  *   field   key:value, exact value of a top-level field (≤ 5)
+ *   people  0: no entry that tells of a person (logPeople.js)
  */
 function parseFilter(query = {}) {
   const lv = list(query.level);
@@ -83,6 +84,7 @@ function parseFilter(query = {}) {
     from,
     to,
     fields,
+    impersonal: require('./logPeople').filterOf(query.people),
   };
 }
 
@@ -140,9 +142,13 @@ async function closeAll(handles) {
   await Promise.all(handles.map((h) => h.fh.close().catch(() => {})));
 }
 
-/** Lines of one file from the end to the start (Buffer slices, no newline). */
+const TURN_MS = 8;
+const turn = () => new Promise((r) => { setImmediate(r); });
+
+/** Lines of one file from the end to the start (Buffer slices, no newline). What the caller does with a line counts, too: after TURN_MS everybody else has a turn. */
 async function* linesBackward(fh, size) {
   let pos = size;
+  let since = performance.now();
   let carry = Buffer.alloc(0);
   let skipping = false;
   while (pos > 0) {
@@ -155,7 +161,10 @@ async function* linesBackward(fh, size) {
     for (let i = buf.length - 1; i >= 0; i--) {
       if (buf[i] !== 10) continue;
       if (skipping) skipping = false;
-      else if (end - i > 1) yield buf.subarray(i + 1, end);
+      else if (end - i > 1) {
+        yield buf.subarray(i + 1, end);
+        if (performance.now() - since > TURN_MS) { await turn(); since = performance.now(); }
+      }
       end = i;
     }
     carry = buf.subarray(0, end);
@@ -171,6 +180,7 @@ async function* linesBackward(fh, size) {
 /** Lines of one file from the start to the end. */
 async function* linesForward(fh, size) {
   let pos = 0;
+  let since = performance.now();
   let carry = Buffer.alloc(0);
   let skipping = false;
   while (pos < size) {
@@ -184,7 +194,10 @@ async function* linesForward(fh, size) {
     for (let i = 0; i < buf.length; i++) {
       if (buf[i] !== 10) continue;
       if (skipping) skipping = false;
-      else if (i > start) yield buf.subarray(start, i);
+      else if (i > start) {
+        yield buf.subarray(start, i);
+        if (performance.now() - since > TURN_MS) { await turn(); since = performance.now(); }
+      }
       start = i + 1;
     }
     carry = buf.subarray(start);
@@ -208,7 +221,7 @@ function head(raw) {
 }
 
 function needsParse(filter) {
-  return !!(filter.q || filter.msg || filter.fields.length);
+  return !!(filter.q || filter.msg || filter.fields.length || filter.impersonal);
 }
 
 // Search text of a parsed line: the message plus every field (JSON).
@@ -238,6 +251,7 @@ function matchRest(text, filter) {
     if (val == null || typeof val === 'object' || String(val).toLowerCase() !== v.toLowerCase()) return null;
   }
   if (filter.q && !searchText(obj).includes(filter.q)) return null;
+  if (filter.impersonal && !filter.impersonal(levelGroup(Number(obj.level)), Object.fromEntries(Object.entries(obj).filter(([k]) => !BASE_KEYS.has(k))), obj.msg)) return null;
   return obj;
 }
 
