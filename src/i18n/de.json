@@ -2547,6 +2547,7 @@
   "remote.files.err_sudo_limited": "Dieses Konto darf auf dem Gerät nur einzelne Befehle als Administrator ausführen.",
   "remote.files.err_sudo_tty": "Auf diesem Gerät geht „Als Administrator“ nur im Terminal.",
   "remote.files.err_sudo_missing": "Auf diesem Gerät gibt es kein sudo.",
+  "remote.files.err_sudo_failed": "sudo hat auf diesem Gerät anders geantwortet als erwartet. Das kommt zum Beispiel bei alten Versionen von sudo-rs vor. Aktualisiere sudo auf dem Gerät. Bis dahin geht „Als Administrator“ nur im Terminal.",
   "remote.files.err_root_over": "Die Verbindung war unterbrochen oder der Administrator wurde beendet. Gib das Passwort noch einmal ein, um weiterzumachen.",
   "remote.files.copy_to": "Kopieren nach …",
   "remote.files.move_to": "Verschieben nach …",

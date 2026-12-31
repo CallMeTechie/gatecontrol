@@ -2547,6 +2547,7 @@
   "remote.files.err_sudo_limited": "This account may only run certain commands as administrator on the device.",
   "remote.files.err_sudo_tty": "On this device “As administrator” works only in the terminal.",
   "remote.files.err_sudo_missing": "There is no sudo on this device.",
+  "remote.files.err_sudo_failed": "sudo on this device answered in an unexpected way. This happens, for example, with old versions of sudo-rs. Update sudo on the device. Until then, “As administrator” only works in the terminal.",
   "remote.files.err_root_over": "The connection was interrupted or administrator mode was ended. Enter the password again to continue.",
   "remote.files.copy_to": "Copy to …",
   "remote.files.move_to": "Move to …",

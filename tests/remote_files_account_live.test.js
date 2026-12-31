@@ -37,7 +37,9 @@ else for (const way0 of [{ name: 'root signs in itself', bin: null }, ...ways]) 
     const reserve = () => openReserve(client, way0.bin ? { password: PW } : { direct: true });
     const as = async (who) => become(await reserve(), who, root);
     const codeOf = (q) => q.then(() => 'ok', (e) => { if (!(e instanceof SftpError)) throw e; return e.code; });
-    const alive = (pid) => fs.existsSync(`/proc/${pid}`);
+    // Z: it is dead, and only nobody asked how it ended (in a container whose first process does not clean up)
+    const state = (pid) => { try { return /^State:\s*(\S)/m.exec(fs.readFileSync(`/proc/${pid}/status`, 'latin1'))[1]; } catch { return null; } };
+    const alive = (pid) => ![null, 'Z', 'X'].includes(state(pid));
     const gone = async (pid) => { for (let i = 0; i < 200 && alive(pid); i++) await new Promise((r) => { setTimeout(r, 10); }); return !alive(pid); };
 
     before(async () => {
@@ -106,7 +108,7 @@ else for (const way0 of [{ name: 'root signs in itself', bin: null }, ...ways]) 
         lies.read = async (...a) => { const d = await root.read(...a); return d && Buffer.from(change(d.toString('latin1')), 'latin1'); };
         assert.equal(await codeOf(become(r, kim(), lies)), 'account_lost');
         assert.deepEqual(said, [`${kim().uid} ${kim().gid} ${kim().gid}\n`]);
-        assert.ok(await gone(r.pid));
+        assert.ok(await gone(r.pid), `still there: ${state(r.pid)}`);
       }
     });
 
