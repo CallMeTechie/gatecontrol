@@ -80,7 +80,7 @@ const NAMED_TYPES = new Set([
 ]);
 const ROUTE_FOR_EVENT = {
   gateway_update: 'gateways', gateway_flap: 'gateways',
-  gateway_state: 'gateways', peer_connection: 'vpn', peer_lifecycle: 'vpn', peer_expired: 'vpn',
+  gateway_state: 'gateways', peer_connection: 'vpn', peer_lifecycle: 'vpn', peer_expired: 'vpn', peer_access_ended: 'vpn',
   route_state: 'services', route_lifecycle: 'services', route_list: 'services',
   netwatch_new_device: 'gateways', inet_outage: 'gateways', ups_state: 'gateways', dns_filter: 'gateways',
   wlan_attack: 'gateways', wlan_outage: 'gateways',

@@ -20,7 +20,7 @@ const BACKUP_VERSION = 5;
 const SUPPORTED_VERSIONS = [2, 3, 4, 5];
 // Settings never taken from a backup: the "unsigned plugins" switch needs a
 // typed confirmation on this server (a restore must not turn it on).
-const RESTORE_SKIP_SETTINGS = new Set(['plugins.allow_unsigned', 'route_list_off_told']);
+const RESTORE_SKIP_SETTINGS = new Set(['plugins.allow_unsigned', 'route_list_off_told', 'peers.access_ended_known', 'peers.access_ended_told']);
 
 // Tables intentionally skipped in backup: they are ephemeral (sessions,
 // activity_log, login_attempts, traffic_snapshots, peer_traffic_snapshots,
@@ -1525,6 +1525,7 @@ async function restoreBackup(backup) {
   require('./peerDns').settle();
   require('./unusedRedirects').report();
   require('./emptyLists').report();
+  require('./deviceAccess').reportEnded();
 
   // The restored settings may name another zone for the device names.
   try {

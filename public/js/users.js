@@ -523,17 +523,24 @@
     try { r = await call('GET', '/api/v1/users/tokens-without-device'); } catch (_) { /* not shown then */ }
     state.noDevice = r.tokens || [];
     state.stillOn = r.devices || [];
+    state.ended = r.ended || [];
+    state.plain = r.plain || 0;
+    const e = state.ended.length;
     const n = state.noDevice.length;
     const m = state.stillOn.length;
-    show($('us-nodev'), n + m > 0);
-    if (n + m) {
-      $('us-nodev-title').textContent = [m ? P('us.nodev.on', m) : '', n ? P('us.nodev.title', n) : ''].filter(Boolean).join(' · ');
+    show($('us-nodev'), n + m + e > 0);
+    if (n + m + e) {
+      $('us-nodev-title').textContent = [m ? P('us.nodev.on', m) : '', e ? P('us.nodev.ended', e) : '', n ? P('us.nodev.title', n) : ''].filter(Boolean).join(' · ');
       $('us-nodev-text').textContent = T('us.nodev.text');
     }
     if ($('us-dlg-nodev').style.display === 'flex') renderNoDevice();
   }
   function renderNoDevice() {
     const list = clear($('us-nodev-list'));
+    // a heading only where there are several kinds
+    const kinds = [state.stillOn, state.ended, state.noDevice].filter((x) => x.length).length;
+    const head = (key, items) => { if (items.length && (kinds > 1 || key === 'us.nodev.h_ended')) list.appendChild(el('li', { class: 'us-orph-head' }, [el('b', null, T(key)), key === 'us.nodev.h_ended' ? el('div', { class: 'us-hint' }, T('us.nodev.ended_hint')) : null].filter(Boolean))); };
+    head('us.nodev.h_on', state.stillOn);
     state.stillOn.forEach((d) => {
       const off = el('button', { type: 'button', class: 'btn btn-sm us-btn-danger' }, T('us.nodev.off'));
       off.addEventListener('click', async () => {
@@ -546,7 +553,24 @@
         el('div', { class: 'us-orph-ctl' }, [off]),
       ]));
     });
-    if (!state.noDevice.length && !state.stillOn.length) { list.appendChild(el('li', { class: 'us-muted' }, T('us.nodev.empty'))); return; }
+    head('us.nodev.h_ended', state.ended);
+    state.ended.forEach((d) => {
+      const keep = el('button', { type: 'button', class: 'btn btn-sm btn-ghost' }, T('us.nodev.keep'));
+      const off = el('button', { type: 'button', class: 'btn btn-sm us-btn-danger' }, T('us.nodev.off'));
+      const act = async (btn, what) => { window.btnLoading(btn); try { pendingHint(await call('PUT', '/api/v1/users/devices-ended/' + d.id + '/' + what)); await loadNoDevice(); } catch (err) { window.btnReset(btn); D.alert({ message: errMsg(err), danger: true }); } };
+      keep.addEventListener('click', () => act(keep, 'keep'));
+      off.addEventListener('click', async () => {
+        if (await D.confirm({ danger: true, title: T('us.nodev.off_title', { name: d.name }), message: T('us.nodev.ended_text') + (d.id === state.here ? ' ' + T('us.confirm.own_device') : ''), okLabel: T('us.nodev.off_ok') })) await act(off, 'off');
+      });
+      list.appendChild(el('li', { class: 'us-orph', 'data-peer-id': String(d.id) }, [
+        el('div', { class: 'us-orph-info' }, [el('b', null, d.name), el('div', { class: 'us-hint' }, [d.user || T('us.nodev.nobody'), T(d.on ? 'us.nodev.ended_on' : 'us.nodev.ended_off'), d.ended_at ? T('us.nodev.ended_at', { when: rel(d.ended_at) }) : ''].filter(Boolean).join(' · '))]),
+        el('div', { class: 'us-orph-ctl' }, [keep, off]),
+      ]));
+    });
+    $('us-nodev-plain').hidden = !state.plain;
+    $('us-nodev-plain').textContent = state.plain ? P('us.nodev.plain', state.plain) : '';
+    if (!kinds) { list.appendChild(el('li', { class: 'us-muted' }, T('us.nodev.empty'))); return; }
+    head('us.nodev.h_tokens', state.noDevice);
     state.noDevice.forEach((t) => {
       const keep = el('button', { type: 'button', class: 'btn btn-sm btn-ghost' }, T('us.nodev.keep'));
       const revoke = el('button', { type: 'button', class: 'btn btn-sm us-btn-danger' }, T('us.revoke'));
