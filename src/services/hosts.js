@@ -12,7 +12,8 @@
 const { getDb } = require('../db/connection');
 const logger = require('../utils/logger');
 const { withCaddySync } = require('./routesSync');
-const { restoreRouteRow } = require('./routesRollback');
+const rowsUndo = require('./rowsUndo');
+const { inTurn } = require('./inTurn');
 const domainZones = require('./domainZones');
 const hostTemplates = require('./hostTemplates');
 const {
@@ -662,10 +663,10 @@ async function update(hostId, patch = {}) {
   if (!tls && aliasTls) tls = aliasTls;
 
   const touched = [...new Map([...renameRows, ...lanRows].map((r) => [r.id, r])).values()];
-  const hostSnapshot = { ...host };
   const writeHost = db.prepare(`UPDATE service_bundles SET name = ?, description = ?, subdomain = ?, domain = ?,
     aliases = ?, alias_mode = ?, updated_at = datetime('now') WHERE id = ?`);
   const aliasesJson = next.aliases.length ? JSON.stringify(next.aliases) : null;
+  const undo = rowsUndo.begin(db, { hosts: [host.id], routes: touched.map((r) => r.id) });
   db.transaction(() => {
     writeHost.run(next.name, next.description, next.subdomain, next.domain, aliasesJson, next.alias_mode, host.id);
     if (renameRows.length) {
@@ -678,17 +679,12 @@ async function update(hostId, patch = {}) {
     }
   })();
 
+  undo.written();
+
   // Aliases live in the Caddy config too (alias routes, host matcher, ACME
   // subjects) → a pure alias change syncs as well.
   if (touched.length > 0 || aliasChanged || droppedAliasFqdns.length > 0) {
-    await withCaddySync(syncToCaddy, () => {
-      db.transaction(() => {
-        for (const row of touched) restoreRouteRow(db, row.id, row);
-        writeHost.run(hostSnapshot.name, hostSnapshot.description, hostSnapshot.subdomain, hostSnapshot.domain,
-          hostSnapshot.aliases, hostSnapshot.alias_mode, host.id);
-        db.prepare('UPDATE service_bundles SET updated_at = ? WHERE id = ?').run(hostSnapshot.updated_at, host.id);
-      })();
-    }, 'host update');
+    await withCaddySync(syncToCaddy, () => undo.back(), 'host update');
     forgetTlsRows(droppedAliasFqdns);
     if (touched.length > 0) {
       domainZones.notifyGateways(domainZones.peersForTargets(db, touched.map(routeTarget)));
@@ -803,14 +799,11 @@ async function addEntry(hostId, input) {
     };
 
   assertHostFree(host.id); // the certificate check took a while
+  const undo = rowsUndo.begin(db);
   const route = await routes.create(data, { skipSync: true });
   db.prepare('UPDATE routes SET bundle_id = ? WHERE id = ?').run(host.id, route.id);
-  await withCaddySync(syncToCaddy, () => {
-    db.transaction(() => {
-      db.prepare('DELETE FROM route_peer_acl WHERE route_id = ?').run(route.id);
-      db.prepare('DELETE FROM routes WHERE id = ?').run(route.id);
-    })();
-  }, 'host entry add');
+  undo.written({ routes: [route.id] });
+  await withCaddySync(syncToCaddy, () => undo.back(), 'host entry add');
 
   domainZones.notifyGateways(domainZones.peersForTargets(db, [target]));
   domainZones.rebuildDns('host entry add');
@@ -838,7 +831,7 @@ async function clearOverride(hostId) {
   await domainZones.retarget(db, rows.map((r) => r.id), target, {
     beforeRows: rows,
     extraWrite: () => setOverride.run(0, host.id),
-    extraRollback: () => setOverride.run(1, host.id),
+    hosts: [host.id],
     label: 'host gateway override clear',
   });
   domainZones.notifyGateways(domainZones.peersForTargets(db, [target, ...oldTargets]));
@@ -902,6 +895,9 @@ async function setupScanToFolder(hostId, input = {}) {
   return { egress_id: res.egressId, nas_route_id: res.nasRouteId };
 }
 
+/** Its web addresses: what changes the host waits for them, and they for it. */
+const routesOfHost = (hostId) => membersOf(getDb(), hostId).map((r) => r.id);
+
 module.exports = {
   // bookkeeping (routes service, serviceBundle, reconcile)
   assignRoute,
@@ -916,10 +912,10 @@ module.exports = {
   checkCreate,
   // mutations
   create,
-  update,
-  remove,
-  toggle,
+  update: inTurn(routesOfHost, update),
+  remove: inTurn(routesOfHost, remove),
+  toggle: inTurn(routesOfHost, toggle),
   addEntry,
-  clearOverride,
+  clearOverride: inTurn(routesOfHost, clearOverride),
   setupScanToFolder,
 };

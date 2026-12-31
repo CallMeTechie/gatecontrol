@@ -41,6 +41,9 @@ async function withCaddySync(syncFn, rollback, label = 'route mutation') {
         'Rollback failed after Caddy sync error — DB may be inconsistent with Caddy',
       );
     }
+    // the web server may have taken it all the same (its answer came too late), and it may start anew before the next change
+    require('./caddyConfig').persistStored();
+    require('./caddySync').noted(false);
     throw err;
   }
   if (result === false) require('./caddySync').noted(false);

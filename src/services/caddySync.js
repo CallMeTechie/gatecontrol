@@ -60,10 +60,24 @@ function noted(result) {
     return;
   }
   if (result !== false) return;
-  if (require('./caddyConfig').isForeign()) return say('other_instance');
+  if (require('./caddyConfig').isForeign()) { say('other_instance'); return watch(); }
   say('pending');
   if (!isPending()) settings().set(PENDING, '1');
   if (!retry) later('change', times.firstMs);
+}
+
+// The web server of another instance: left alone, but what was changed meanwhile has to get there once it is ours again.
+let looking = null;
+function watch() {
+  if (looking) return;
+  looking = setInterval(() => {
+    withTask('caddy.ours', async () => {
+      if (!await require('./caddyConfig').isOurs()) return;
+      clearInterval(looking); looking = null;
+      await syncUntilDone('the web server is ours again');
+    }).catch((e) => logger.warn({ err: e.message }, 'owner of the web server not looked at'));
+  }, times.maxMs);
+  looking.unref();
 }
 
 /** One try now; when it does not work the rest goes on by itself. → did it work? */
@@ -85,6 +99,7 @@ async function syncUntilDone(reason, wait = times.firstMs) {
   // never wait for the web server of another instance: it could be free for a moment, and it is not ours to take
   if (require('./caddyConfig').isForeign()) {
     say('other_instance');
+    watch();
     free(gone);
     if (isPending()) settings().set(PENDING, '');
     logger.error({ reason }, 'Caddy belongs to another GateControl instance — not trying again');
@@ -106,6 +121,6 @@ function later(reason, wait) {
 }
 /** Server start: what did not get there before goes on. */
 function resume() { if (isPending() || released().length) later('restart', times.firstMs); }
-function stop() { if (retry) clearTimeout(retry); retry = null; }
+function stop() { if (retry) clearTimeout(retry); retry = null; if (looking) clearInterval(looking); looking = null; }
 
 module.exports = { requestCaddySync, noted, syncUntilDone, isPending, released, release, resume, stop, _resetForTest: (t) => { stop(); Object.assign(times, t); if (t) for (const k of [PENDING, RELEASED]) settings().set(k, ''); } };
