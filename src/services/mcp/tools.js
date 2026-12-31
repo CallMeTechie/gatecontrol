@@ -120,12 +120,15 @@ const SENTENCE = {
   made_by_claude: 'Claude Code made this address, and it may have an end. Close it with routes.close and make it anew with routes.create.',
   own_way: 'GateControl itself is reached over this. The person could not confirm or take it back afterwards; they have to do it by hand.',
   not_own: 'Only an address you made yourself with routes.create can be closed this way.',
+  trial_running: 'Another network change is on trial right now. Lay this one out again when that is over.',
+  alone: 'This one runs on trial and has to be the only step of its request.',
   apart: 'What opens something to the internet, or is about people, needs a request of its own.',
   too_many: 'Too many requests are waiting for the person. Wait for them first.',
   paused: 'The person said no several times. Leave it for now and tell them what you wanted.',
   not_undoable: 'There is nothing in this request that can be taken back.',
   undone: 'This was taken back already.',
   changed_since: 'Somebody changed the same place since then. Taking it back would undo their work, so it was not done.',
+  undo_for_nobody: 'No device takes these DNS servers over any more, so nobody could try it out. The person can change them under Settings, VPN & network.',
   cannot_compare: 'GateControl was updated since then and cannot tell whether the place is still as this request left it, so nothing was taken back. Look at it with gc_read; to have it as before, lay out a change of its own.',
   too_many_waits: 'Too many calls wait at the same time.',
 };
@@ -144,6 +147,12 @@ const STEP = {
   other_way: 'Somebody switched it at the same moment. Look how it is now with peers.get.',
   not_closed: 'It could not be made sure that the login holds, and the address is not closed for sure yet. GateControl keeps trying. Tell the person.',
   timeout: 'GateControl did not answer in time. It may still have been done.',
+  trial_running: 'Another network change is on trial right now. Lay this one out again when that is over.',
+  trial_returned: 'Nobody said within three minutes that everything works, so the old state holds again. Ask the person before you try it again.',
+  trial_returned_now: 'The person put it back. The old state holds again.',
+  trial_changed: 'Somebody changed the same setting by hand meanwhile. What they entered holds.',
+  trial_replaced: 'A backup was put in meanwhile. What is in it holds.',
+  trial_too_long: 'The change took too long. The old state holds again.',
 };
 const SAY = {
   open: 'The person has been asked on their phone. Go on with other work and call gc_wait with this number. Do not lay it out again.',
@@ -154,12 +163,15 @@ const SAY = {
   failed: 'A step did not work; its place is as it was before.',
   needs_attention: 'It is not certain what holds at one place. Look at it with gc_read and tell the person.',
 };
+const ON_TRIAL = 'It counts on trial. The person tries it out and has until then to keep it, else GateControl puts back the old state by itself. Go on with other work and call gc_wait again.';
 /** What the model hears about a request of its own. */
 function told(id) {
   const r = store.request(id);
+  const trial = store.steps(id).map(requests.trialOf).find((x) => x !== null);
+  const on = trial === undefined ? null : require('../netTrial').get(trial);
   const steps = store.steps(id).map((s) => ({ function: s.function, state: s.state, ...(s.code ? { code: s.code, ...(STEP[s.code] ? { why: STEP[s.code] } : {}) } : {}), ...(s.state === 'done' && s.result ? { result: store.parse(s.result) } : {}) }));
   if (r.code === 'replaced' && r.replaced_by) return { ...told(r.replaced_by), say: 'The person wanted it with a login in front. This request took the place of yours; wait for this number.' };
-  return { request: r.id, state: STATE[r.state] || r.state, ...(SAY[r.state] ? { say: SAY[r.state] } : {}), ...(r.code ? { code: r.code } : {}), ...(r.state === 'open' ? { expires_at: requests.iso(r.expires_at) } : {}), steps, ...(store.LIVE.includes(r.state) ? {} : { can_be_taken_back: requests.undoable(id).length > 0 && !store.undoOf(id) }) };
+  return { request: r.id, ...(on && on.until ? { state: 'on_trial', until: on.until, say: ON_TRIAL } : { state: STATE[r.state] || r.state, ...(SAY[r.state] ? { say: SAY[r.state] } : {}) }), ...(r.code ? { code: r.code } : {}), ...(r.state === 'open' ? { expires_at: requests.iso(r.expires_at) } : {}), steps, ...(store.LIVE.includes(r.state) ? {} : { can_be_taken_back: requests.undoable(id).length > 0 && !store.undoOf(id) }) };
 }
 const own = (accessId, id) => { const r = store.request(id); if (!r || r.access_id !== accessId || r.by_person) throw new McpError('not_found'); return r; }; // what the person began is hers
 /** Until `is(state)` or the time is over or nobody listens any more: the request goes on in any case. */
@@ -261,4 +273,4 @@ async function call(accessId, name, given, { ip, lang, signal }) {
   }
 }
 
-module.exports = { TOOLS, INSTRUCTIONS, SENTENCE, call, PART };
+module.exports = { TOOLS, INSTRUCTIONS, SENTENCE, call, PART, _told: told };

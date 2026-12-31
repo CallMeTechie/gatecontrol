@@ -128,6 +128,7 @@ async function control(b) {
     web.run('vorschau.example.com', '10.8.0.41', 3000, 0, 1, 'http', id);
     web.run('intern.example.com', '10.8.0.41', 8080, 1, 0, 'http', id);
     const printer = Number(add.run('drucker-alt', 'k-drucker', '10.8.0.43/32', null, null).lastInsertRowid);
+    db().prepare('UPDATE peers SET dns = NULL WHERE id = ?').run(printer);
     db().prepare("INSERT INTO routes (domain, target_ip, target_port, enabled, external_enabled, route_type, peer_id, mirror_enabled, mirror_targets) VALUES ('druck.example.com', '10.8.0.43', 631, 0, 1, 'http', ?, 1, ?)").run(printer, JSON.stringify([{ peer_id: id + 1, port: 9100 }]));
     db().prepare("INSERT OR IGNORE INTO domains (domain, status) VALUES ('example.com', 'verified')").run();
     const lost = Number(add.run('laptop-alt', 'k-laptop', '10.8.0.44/32', null, null).lastInsertRowid);
@@ -160,6 +161,14 @@ async function control(b) {
   if (b.claude && b.claude.more) db().prepare("UPDATE mcp_accesses SET alone = '{}', brake_at = ?").run(Date.now());
   if (b.claude && b.claude.ended) { db().prepare('UPDATE mcp_web SET ends_at = 1 WHERE ends_at IS NOT NULL').run(); await require('../../src/services/mcp/web').sweep(); }
   if (b.claude && b.claude.moved) db().prepare("UPDATE peers SET description = 'von Kim' WHERE name LIKE 'telefon%'").run();
+  if (b.claude && b.claude.trial) {
+    const trials = require('../../src/services/netTrial');
+    const phone = db().prepare("SELECT id FROM peers WHERE name LIKE 'telefon%'").get().id;
+    db().prepare("UPDATE peers SET client_platform = 'android', dns = NULL WHERE id = ?").run(phone);
+    if (b.claude.trial === 'fetched') trials.fetched(phone, 'config');
+    if (b.claude.trial === 'over') { db().prepare('UPDATE net_trials SET up = up - 200000, started_at = started_at - 200000').run(); await trials._look(); }
+    if (b.claude.trial === 'allowed') { require('../../src/services/license')._overrideForTest({ vpn_peers: -1, http_routes: -1, api_tokens: true, route_auth: true, custom_dns: true }); const store = require('../../src/services/mcp/store'); for (const a of store.accesses()) store.setAccess(a.id, { enabled: true, areas: { ...JSON.parse(a.areas), server: 'ask' } }); }
+  }
   let ids;
   if (b.claude && b.claude.ids) {
     const web = (d) => db().prepare('SELECT id, enabled FROM routes WHERE domain = ?').get(d);

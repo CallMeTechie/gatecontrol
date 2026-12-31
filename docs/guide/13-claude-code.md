@@ -44,6 +44,7 @@ You set for every area what applies:
 | Web addresses, only in the VPN | making and closing them for this computer | Alone, Ask, Off |
 | Opening to the internet | Making, changing, switching and deleting web addresses and hosts; saying who gets in | Ask, Off |
 | Devices and gateways | Changing names, notes, tags and locations, checking gateways, switching devices on and off | Alone, Ask, Off |
+| Server and protection | Change the DNS servers for all devices, on trial | Ask, Off |
 
 “Alone” means: without asking you. For your own devices Claude asks all the same.
 It also always asks before it switches a device on or off, changes its name in the
@@ -67,6 +68,31 @@ them on.
 If Claude can do more in an area after an update, it asks there again until you
 choose “Alone” anew. If it changes very much in a short time, it asks about
 everything until you confirm something.
+
+### Network change on trial
+
+Under “Server and protection” Claude can change the DNS servers for all devices. The area
+is off until you switch it on.
+
+Read the notes on the page before you confirm. A DNS server sees which pages your devices
+open, and can give false answers. You do not notice that when trying it out. The GateControl
+app on phones, tablets, TVs and Windows PCs takes the servers over. All other devices, and
+those with DNS servers of their own, keep theirs.
+
+Such a change can cut your way to GateControl. After you confirmed it, it therefore
+counts for **3 minutes on trial** first:
+
+1. Try out whether everything works, with a device that has the GateControl app and is
+   connected to the VPN. If the page asks for it, connect the VPN once more.
+2. Press **“Works”**. Then the change stays.
+3. If you press nothing, or no longer reach the page, GateControl puts back the old
+   state by itself after 3 minutes. You do not have to do anything.
+
+Connected devices get the old state by themselves when they reach GateControl. If one does
+not find pages any more, switch the VPN there off and on again.
+
+Do not download a WireGuard file or QR code during the trial: the new DNS server stays in
+it for good.
 
 ### Domain for Claude
 

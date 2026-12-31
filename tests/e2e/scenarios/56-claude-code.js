@@ -108,7 +108,7 @@ module.exports = (ctx) => {
         await page.click('.clc-dialog .gcd-foot .btn');
         step('claude: connected', await has('Claude ist verbunden') && await has('Konto demo auf debian-werkstatt'));
         const shown = await page.$$eval('.clc-seg button', (l) => l.map((n) => n.textContent + n.getAttribute('aria-pressed')).join());
-        step('claude: only what can be used is there, the internet never alone', shown === 'Alleintrue,Ausfalse,Alleintrue,Fragenfalse,Ausfalse,Fragentrue,Ausfalse,Alleinfalse,Fragentrue,Ausfalse' && !(await page.$('#clc-body :disabled')) && !/Vollzugriff|Persönliche/.test(await page.textContent('#clc-body')), shown);
+        step('claude: only what can be used is there, the internet never alone', shown === 'Alleintrue,Ausfalse,Alleintrue,Fragenfalse,Ausfalse,Fragentrue,Ausfalse,Alleinfalse,Fragentrue,Ausfalse,Fragenfalse,Austrue' && !(await page.$('#clc-body :disabled')) && !/Vollzugriff|Persönliche/.test(await page.textContent('#clc-body')), shown);
         await pics('5-verbunden');
 
         // ── What it may do ──
@@ -208,6 +208,57 @@ module.exports = (ctx) => {
         step('claude: open, and Claude hears of it by the old number', await has('Erledigt') && (await use('gc_wait', { request: open1.request })).steps[0].result.login === true);
         await world({ claude: { ended: true } });
         step('claude: both ended by themselves', ['kunde', 'vorschau'].every((x) => x) && (await address('kunde.werkstatt.example.com', 'internet')).state === 'waiting');
+        // ── On trial: the network of the VPN ──
+        await world({ claude: { trial: 'allowed' } });
+        const dns = await change('network.dns', { servers: '10.8.0.53' }, 'Der neue Filter läuft auf 10.8.0.53.');
+        await page.goto(`${B}/claude-code/${dns.request}`);
+        step('claude: trial: says before that it counts for three minutes, and from where it can be kept', await has('Gilt zuerst 3 Minuten auf Probe.', '.clc-note b') && await has('mit dem VPN verbunden', '.clc-note b') && await has('10.8.0.1 (GateControl)') && await has('Alle anderen Geräte und solche mit eigenen DNS-Servern behalten ihre') && await has('VPN dort einmal aus- und wieder einzuschalten'), dns.error || '');
+        await pics('30-probe-vorher');
+        await page.click('.clc-askbuttons .btn-primary');
+        step('claude: trial: not from outside the VPN', await has('Netzänderung auf Probe', '#clc-asktitle') && await has('Verbinde dich mit dem VPN', '.clc-clock h3') && await until(() => document.querySelector('.clc-askbuttons .btn-primary').disabled));
+        const clock = () => page.evaluate(() => document.querySelector('.clc-clock > b').textContent);
+        const t1 = await clock();
+        await page.waitForTimeout(2200);
+        step('claude: trial: the time runs', /^[23]:\d\d$/.test(t1) && (await clock()) < t1, t1);
+        await pics('32-probe-ohne-vpn');
+        await page.setExtraHTTPHeaders({ 'X-Forwarded-For': '10.8.0.42' });
+        step('claude: trial: the phone still works with the old settings', await has('Verbinde das VPN einmal neu', '.clc-clock h3'));
+        await pics('33-probe-neu-verbinden');
+        // a file or QR code of now would keep the new servers
+        await page.goto(`${B}/peers`);
+        await page.waitForSelector(`[data-action="menu"][data-id="${ids.printer}"]:visible`);
+        await page.click(`[data-action="menu"][data-id="${ids.printer}"]:visible`);
+        step('claude: trial: a file downloaded now keeps the DNS servers: the menu says so', await has('sind neue DNS-Server auf Probe', '#pl-menu'));
+        await pics('38-probe-datei');
+        await page.goto(`${B}/claude-code/${dns.request}`);
+        await has('Verbinde das VPN einmal neu', '.clc-clock h3');
+        await context.setOffline(true);
+        step('claude: trial: no connection: says that nothing has to be done, and the time goes on', await has('Keine Verbindung zu GateControl', '.clc-clock h3') && await has('Diese Seite versucht es weiter') && !(await page.$('.clc-askbuttons')));
+        const t2 = await clock();
+        await page.waitForTimeout(1500);
+        step('claude: trial: also without the server', (await clock()) < t2);
+        await pics('34-probe-keine-verbindung');
+        await context.setOffline(false);
+        await world({ claude: { trial: 'fetched' } });
+        step('claude: trial: back again, and the phone has the new settings: „Passt so“', await has('Funktioniert alles?', '.clc-clock h3') && await until(() => !document.querySelector('.clc-askbuttons .btn-primary').disabled));
+        await page.waitForTimeout(4500);
+        step('claude: trial: the title stays while it looks again', await has('Netzänderung auf Probe', '#clc-asktitle'));
+        await pics('31-probe-laeuft');
+        await page.click('.clc-askbuttons .btn-primary');
+        step('claude: trial: kept', await has('Erledigt') && await visible(page, '.clc-askbuttons button:has-text("Rückgängig")') && (await use('gc_wait', { request: dns.request })).state === 'done');
+        const dns2 = await change('network.dns', { servers: '10.8.0.54' });
+        await page.setExtraHTTPHeaders({});
+        await page.goto(`${B}/claude-code/${dns2.request}`);
+        await page.click('.clc-askbuttons .btn-primary');
+        await has('Verbinde dich mit dem VPN', '.clc-clock h3');
+        await world({ claude: { trial: 'over' } });
+        step('claude: trial: over, the old state holds', await has('Der alte Stand gilt wieder') && await has('Niemand hat „Passt so“ gedrückt') && await visible(page, 'a:has-text("Zum Protokoll")'));
+        await pics('35-probe-zurueck');
+        // what a trial does not show stands there before
+        const dns3 = await change('network.dns', { servers: '10.8.0.1, 9.9.9.9' });
+        await page.goto(`${B}/claude-code/${dns3.request}`);
+        step('claude: trial: says who sees what the devices look up', await has('Der Server 9.9.9.9 sieht, welche Seiten alle deine Geräte aufrufen, und kann falsche Antworten geben.'), dns3.error || '');
+        await pics('36-warnung-dns');
         // ── A device off: whose it is, what lies behind it ──
         const off = await use('gc_change', { steps: [{ function: 'peers.switch', params: { id: ids.printer, on: false } }], reason: 'Er antwortet seit Tagen nicht mehr.', request_key: 'e2e-drucker-aus' });
         await page.goto(`${B}/claude-code/${off.request}`);
