@@ -185,6 +185,17 @@ module.exports = (ctx) => {
         const alone = await address('vorschau.werkstatt.example.com', 'vpn', { hours: 2 });
         step('claude: below it alone', alone.state === 'done' && alone.steps[0].result.url === 'https://vorschau.werkstatt.example.com', JSON.stringify(alone).slice(0, 300));
         await pics('14-bereiche');
+        // ── The page of the route says until when it is there ──
+        await page.goto(`${B}/routes`);
+        await page.waitForFunction(() => !!window.GCEntryEditor);
+        await page.evaluate((id) => window.GCEntryEditor.open(id), alone.steps[0].result.id);
+        await visible(page, '#ee-claude');
+        step('claude: the page of the address says until when it is there', await has('Sie schließt sich von selbst:', '#ee-claude'));
+        await pics('18-ende');
+        await page.click('#ee-claude-keep');
+        step('claude: „Behalten“: no longer Claude’s', await until(() => document.getElementById('ee-claude').hidden) && (await use('gc_change', { steps: [{ function: 'routes.close', params: { address: 'vorschau.werkstatt.example.com' } }], request_key: 'e2e-behalten' })).error === 'not_own');
+        await address('entwurf.werkstatt.example.com', 'vpn', { hours: 2 });
+        await address('bleibt.werkstatt.example.com', 'vpn');
         await world({ claude: { mail: true } });
         const open1 = await address('kunde.werkstatt.example.com', 'internet', { reason: 'Der Kunde soll sich den Entwurf der Seite ansehen.' });
         await page.goto(`${B}/claude-code/${open1.request}`);
@@ -245,6 +256,15 @@ module.exports = (ctx) => {
         const phone = await menu(claude.id + 1);
         await page.reload();
         step('claude: in the menu of the Linux computer, not of a phone', !phone && await menu(claude.id));
+
+        // ── Removing the access ──
+        await page.goto(`${B}/peers/${claude.id}/claude`);
+        await page.click('#clc-body .clc-red:has-text("Zugang entfernen")');
+        step('claude: removing says which addresses stay', await has('bleibt.werkstatt.example.com', '.clc-stay') && await visible(page, '#clc-closeall'));
+        await pics('19-entfernen');
+        await page.check('#clc-closeall');
+        await page.click('.gcd-dialog .btn-danger');
+        step('claude: removed, and the addresses with it', await visible(page, '#clc-body .btn-primary') && (await world({ claude: { ids: true } })).ids.web === 0);
         step('claude: no errors in the page', errors.length === 0, errors.join(' | '));
       } catch (e) {
         await shot(page, 'claude-crash');

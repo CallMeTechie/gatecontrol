@@ -4100,6 +4100,7 @@ input[type=date]:focus, select:focus {
 .rt-mt{margin-top:6px !important}
 .rt-grow{flex:1 1 auto; min-width:0}
 .rt-hint{display:block; margin-top:5px; color:var(--rt-muted); font-size:12.5px; line-height:1.45}
+.rt-hint[hidden]{display:none}
 .rt-hint-warn{color:var(--rt-amber-ink)}
 .rt-hint.rt-err, .rt-err{color:var(--rt-red-ink)}
 .rt-hint.rt-ok, .rt-ok{color:var(--rt-green-ink)}
@@ -11605,6 +11606,14 @@ html.as-sizing iframe{pointer-events:none}
 .clc-err{margin:0; color:var(--red); font-size:14px; font-weight:600}
 .clc-err:empty{display:none}
 .clc-dialog .gcd-body{display:flex; flex-direction:column; gap:18px}
+.clc-dialog .gcd-body p,.clc-stay{margin:0}
+.clc-stay{padding:0; list-style:none; display:grid; gap:8px; overflow-wrap:anywhere}
+.clc-stay li{display:flex; flex-wrap:wrap; gap:2px 12px}
+.clc-check{display:flex; align-items:center; gap:12px; min-height:44px; cursor:pointer}
+.clc-check input{width:20px; height:20px; flex:none}
+.rt-ee-claude{display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 16px; margin-bottom:16px}
+.rt-ee-claude[hidden]{display:none}
+.rt-ee-claude span{flex:1 1 260px}
 /* the last card stays clear of the bar at the bottom */
 @media (max-width:900px){.clc{padding-bottom:calc(28px + env(safe-area-inset-bottom))}}
 .clc-ask{width:100%; max-width:560px; margin:0 auto}

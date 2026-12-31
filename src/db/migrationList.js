@@ -5282,9 +5282,15 @@ const migrations = [
         listed INTEGER NOT NULL DEFAULT 0,
         created_at INTEGER NOT NULL,
         ends_at INTEGER,
-        closed_at INTEGER
-      );`,
-    detect: (db) => hasColumn(db, 'mcp_accesses', 'web_domain') && ['mcp_actions', 'mcp_web'].every((t) => tableExists(db, t)),
+        closed_at INTEGER,
+        ref TEXT NOT NULL DEFAULT '',
+        sum TEXT
+      );
+      -- at the route itself, so that a backup and the copy before a migration keep it: who made it, when, until when
+      ALTER TABLE routes ADD COLUMN claude_ref TEXT;
+      ALTER TABLE routes ADD COLUMN claude_from INTEGER;
+      ALTER TABLE routes ADD COLUMN claude_until INTEGER;`,
+    detect: (db) => hasColumn(db, 'mcp_accesses', 'web_domain') && hasColumn(db, 'routes', 'claude_until') && ['mcp_actions', 'mcp_web'].every((t) => tableExists(db, t)),
   },
 ];
 

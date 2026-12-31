@@ -3,10 +3,13 @@
 // Web addresses (routes). What an address does is judged by how it is afterwards, not by the field that was sent.
 
 const { getDb } = require('../../../../db/connection');
+const config = require('../../../../../config/default');
 const { McpError } = require('../../errors');
 const names = require('../../names');
 const place = require('./place');
+const logger = require('../../../../utils/logger');
 const web = require('../../web');
+const { same } = require('../../store');
 
 const flag = (v) => v === 1 || v === true;
 
@@ -60,6 +63,8 @@ const whoOf = (s) => [['who', { word: `who_${s.access}` }], ...(s.devices === nu
 // ─── Addresses for the computer of the access ───
 
 const HOURS_MAX = 168;
+/** Ways onto the computer itself: SSH, its screen (the agent manages both) and WireGuard. */
+const RESERVED = [22, 3389, 5900, config.wireguard.port];
 const HOURS_OPEN = 24; // on the internet nothing stays for ever by itself
 
 /** What stands under this name now: nothing, or everything that decides who gets where. */
@@ -67,7 +72,8 @@ function placeOf(address, ctx) {
   const r = getDb().prepare('SELECT id FROM routes WHERE LOWER(domain) = ?').get(address);
   const p = getDb().prepare('SELECT name, allowed_ips FROM peers WHERE id = ?').get(ctx.access.peer_id);
   if (!p) throw new McpError('no_access');
-  return { route: r ? { id: r.id, ...routeState(r.id) } : null, mine: !!web.openOf(ctx.access.id, address), computer: p.name, ip: String(p.allowed_ips).split(',')[0].trim().split('/')[0], domain: ctx.access.web_domain || null };
+  const w = web.openOf(ctx.access.id, address);
+  return { route: r ? { id: r.id, ...routeState(r.id) } : null, mine: w ? (web.untouched(w) ? 'as_made' : 'changed') : null, computer: p.name, ip: String(p.allowed_ips).split(',')[0].trim().split('/')[0], domain: ctx.access.web_domain || null };
 }
 const addressIn = (p) => {
   const address = web.clean(p.address);
@@ -90,6 +96,7 @@ module.exports = {
     },
     clean(p) {
       const r = addressIn(p);
+      if (RESERVED.includes(r.port)) throw new McpError('params', { field: 'port', reason: 'reserved' });
       if (r.login && r.visible !== 'internet') throw new McpError('params', { field: 'login', reason: 'only_internet' });
       if (r.visible === 'internet' && !r.hours) r.hours = HOURS_OPEN;
       return { address: r.address, port: r.port, visible: r.visible, login: r.login === true, https: r.https === true, ...(r.hours ? { hours: r.hours } : {}) };
@@ -116,6 +123,8 @@ module.exports = {
       };
     },
     isOver: (p, accessId) => !web.openOf(accessId, p.address),
+    reached: (p, now) => !!now.mine && now.route.external === (p.visible === 'internet' && !p.login) && now.route.targets.length === 1 && now.route.targets[0].at === `${now.ip}:${p.port}`,
+    slow: (p) => p.visible === 'internet',
     withLogin: (p) => (p.visible === 'internet' && !p.login ? { ...p, login: true } : null),
     async run(p, now, ctx) {
       const open = p.visible === 'internet';
@@ -127,16 +136,22 @@ module.exports = {
       try { made = await ctx.call('POST /routes', { body: { domain: p.address, peer_id: ctx.access.peer_id, target_port: p.port, route_type: 'http', https_enabled: true, backend_https: p.https, external_enabled: open && !p.login, description: `${web.NOTE}${now.computer})` } }); } catch (e) { if (!e.finished) web.forget(row); throw e; }
       const id = made.route.id;
       web.link(row, id);
+      web.seal(id);
       if (p.login) {
         // closed until the login is there and seen to hold (assistant/plans/actions/publish.js does the same for its plans)
         const accesses = require('../../accesses');
         const may = () => { if (accesses.problemOf(require('../../store').access(ctx.access.id))) throw new McpError('no_access'); };
         try { await publish.guard(id, { email: web.loginEmail(ctx.userId), env: { may }, note: () => {}, mine: () => ({ ...routeState(id), login: null }) }); } catch (e) {
-          await require('../../../routes').remove(id);
-          web.closed(row);
+          // over from now on, whatever comes next: not served again, and every round tries to remove it
+          web.due(row);
+          try { await require('../../../routes').remove(id); web.closed(row); } catch (x) {
+            logger.error({ err: x.message, routeId: id }, 'mcp: web address without a login that holds not removed yet');
+            throw new McpError('not_closed');
+          }
           throw e.code === 'publish_cert' ? new McpError('no_certificate') : new McpError('login_not_held');
         }
       }
+      web.seal(id);
       const ends = web.mine(id).ends_at;
       return { id, url: `https://${p.address}`, visible: p.visible, login: p.login, ...(made.tls ? { certificate: made.tls.state } : {}), ends_at: ends ? new Date(ends).toISOString() : null };
     },
@@ -154,9 +169,12 @@ module.exports = {
       return {
         target: `address:${p.address}`, did: ['web_closed', { address: twoWays(p.address) }],
         lines: [['address', twoWays(p.address)], ...linesOf(now.route).slice(1), ...whoOf(now.route)],
-        undo: { function: 'routes.create', params: { address: p.address, port: w.port, visible: w.internet ? 'internet' : 'vpn', ...(w.login ? { login: true } : {}), ...(w.https ? { https: true } : {}), ...(left ? { hours: Math.min(left, HOURS_MAX) } : {}) } },
+        // what the person made of it is not Claude's to throw away, and making it anew would not bring it back
+        always: now.mine !== 'as_made', warnings: now.mine === 'as_made' ? [] : ['changed_by_person'],
+        undo: now.mine !== 'as_made' ? null : { function: 'routes.create', params: { address: p.address, port: w.port, visible: w.internet ? 'internet' : 'vpn', ...(w.login ? { login: true } : {}), ...(w.https ? { https: true } : {}), ...(left ? { hours: Math.min(left, HOURS_MAX) } : {}) } },
       };
     },
+    reached: (p, now) => !now.route,
     async run(p, now, ctx) {
       const w = web.openOf(ctx.access.id, p.address);
       if (!w) throw new McpError('not_own');
@@ -183,7 +201,14 @@ module.exports = {
         undo: { function: 'routes.switch', params: { id: p.id, on: now.enabled } },
       };
     },
-    call: (p) => ({ body: { ids: [p.id], set: { enabled: p.on } } }),
-    out: (b) => ({ changed: b.changed }),
+    // `sum` moves with it: everything the page names besides has to be as it was
+    reached: (p, now, before) => now.enabled === p.on && same({ ...now, sum: 0 }, { ...before, enabled: p.on, sum: 0 }),
+    async run(p, now, ctx) {
+      const w = web.mine(p.id);
+      const own = !!w && web.untouched(w);
+      const b = await ctx.call('POST /routes/bulk', { body: { ids: [p.id], set: { enabled: p.on } } });
+      if (own) web.seal(p.id);
+      return { changed: b.changed };
+    },
   },
 };

@@ -15,6 +15,8 @@ const { requireLimit, requireFeatureField, requireFeature } = require('../../mid
 const { getDb } = require('../../db/connection');
 const { checkDomainPolicy } = require('../../services/routeDomainPolicy');
 const ownership = require('../../services/routeOwnership');
+const { requireAdminSession, requirePerson } = require('../../middleware/auth');
+const activity = require('../../services/activity');
 const multer = require('multer');
 const path = require('node:path');
 const fs = require('node:fs');
@@ -932,6 +934,16 @@ router.delete('/:id', lockAlways('route'), async (req, res) => {
     const { status, error } = resolveError(req, err, 'error.routes.delete');
     res.status(status).json({ ok: false, error });
   }
+});
+
+/**
+ * POST /api/routes/:id/keep — an address Claude Code made stays: no end any more, and no longer Claude's
+ * (docs/feature-mcp.md „Nur im VPN, für diesen Rechner“). Only a person in the browser.
+ */
+router.post('/:id/keep', requireAdminSession, requirePerson, (req, res) => {
+  if (!require('../../services/mcp/web').keep(req.params.id)) return res.status(404).json({ ok: false, error: req.t('error.routes.not_found') });
+  activity.log('route_updated', `Route ${req.params.id} made by Claude Code is kept`, { source: 'admin', ipAddress: req.ip, severity: 'info', details: { routeId: Number(req.params.id) } });
+  res.json({ ok: true });
 });
 
 /**

@@ -63,7 +63,13 @@ nur zu diesem Rechner. Ohne Domain fragt Claude bei jeder Adresse.
 > dauerhaft in öffentlichen Listen, auch wenn die Adresse nur im VPN gilt.
 
 Adressen im Internet schließen sich nach 24 Stunden von selbst, spätestens nach
-7 Tagen. Das gilt auch, wenn Claude gestoppt ist.
+7 Tagen. Das gilt auch, wenn Claude gestoppt ist, und auch, wenn du die Adresse
+geändert hast. Soll sie bleiben, öffne sie unter **Domains / Routen** und klicke
+auf **„Behalten“**. Dann gehört sie dir, und Claude schließt sie nicht mehr.
+
+> **Gut zu wissen:** Dein Programm sieht bei jedem Aufruf die VPN-Adresse von
+> GateControl, nicht die des Besuchers. Lässt es Zugriffe aus dem VPN ohne
+> Anmeldung zu, gilt das für jeden, der die Webadresse öffnen kann.
 
 ## Wenn Claude um Erlaubnis bittet
 
@@ -104,6 +110,9 @@ Zugang geändert hat.
 Von selbst geht ein Zugang aus, wenn sich deine Anmeldung ändert (Passwort,
 E-Mail-Adresse, Passkey, 2FA) oder der Rechner (Adresse, Schlüssel, Besitzer,
 Agent). Du bekommst eine Mitteilung und schaltest ihn danach wieder ein.
+
+Entfernst du einen Zugang, bleiben seine Webadressen. Das Fenster zeigt dir,
+welche das sind. Mit **„Mit schließen“** verschwinden sie gleich mit.
 
 ## „Neuer Passkey für dein Konto“
 

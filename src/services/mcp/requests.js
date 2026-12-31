@@ -46,10 +46,15 @@ function cleanReason(v) {
 const held = new Map(); // place → how many
 const placesOf = (s) => [s.target, ...s.claims];
 const isHeld = (s) => placesOf(s).some((p) => held.has(p));
-function hold(s, finished, then) {
+/** → release() */
+function take(s) {
   const all = placesOf(s);
   for (const p of all) held.set(p, (held.get(p) || 0) + 1);
-  finished.then(then).catch((e) => logger.warn({ err: e.message }, 'mcp: late step not looked at')).then(() => { for (const p of all) { const n = held.get(p) - 1; if (n) held.set(p, n); else held.delete(p); } });
+  return () => { for (const p of all) { const n = held.get(p) - 1; if (n) held.set(p, n); else held.delete(p); } };
+}
+function hold(s, finished, then) {
+  const release = take(s);
+  finished.then(then).catch((e) => logger.warn({ err: e.message }, 'mcp: late step not looked at')).then(release);
 }
 
 /** One step as GateControl understands it now. Throws McpError. */
@@ -86,7 +91,7 @@ const stageFor = (r, fn, access) => (r.by_person ? (fn.locked ? 'refuse' : 'ask'
  * Claude proposes. body: { steps: [{ function, params }], reason?, request_key } → the request's row: already approved
  * when the access may do all of it alone, else open.
  */
-async function propose(accessId, body, now = Date.now(), { undoOf = null, byPerson = false } = {}) {
+async function propose(accessId, body, now = Date.now(), { undoOf = null, byPerson = false, instead = null } = {}) {
   const b = body && typeof body === 'object' ? body : {};
   switchOff();
   if (!byPerson) need(store.access(accessId));
@@ -104,7 +109,7 @@ async function propose(accessId, body, now = Date.now(), { undoOf = null, byPers
   const content = store.contentOf(steps);
   const known = store.byKey(accessId, b.request_key);
   if (known) { if (known.content === content) return known; throw new McpError('key_reused'); }
-  const live = store.liveOf(accessId);
+  const live = store.liveOf(accessId).filter((x) => x.id !== instead);
   const twin = live.find((r) => r.content === content && r.undo_of === undoOf && !r.by_person === !byPerson);
   if (twin) return twin;
   let may = byPerson ? (steps.some((s) => s.fn.locked) ? 'refuse' : 'ask') : stage.stageOfAll(steps.map((s) => s.fn), accesses.areasOf(access));
@@ -123,6 +128,8 @@ async function propose(accessId, body, now = Date.now(), { undoOf = null, byPers
     if (live.filter((r) => r.state === 'open' && !r.by_person).length >= MAX_OPEN) throw new McpError('too_many', { max: MAX_OPEN });
     if (store.rejections(accessId, now - HOUR) >= REJECT_ALL || steps.some((s) => store.rejectedAt(accessId, s.function, s.target, now - HOUR) >= REJECT_SAME)) throw new McpError('paused');
   }
+  // everything speaks for the new one: only now the old one goes
+  if (instead !== null && !stepAside(instead, now)) throw closed(row(instead));
   const r = store.addRequest({ access, stage: may, state: may === 'alone' ? 'approved' : 'open', reason, requestKey: b.request_key, undoOf, byPerson, catalogVersion: functions.VERSION, expiresAt: now + VALID_MS }, steps, now);
   if (may === 'alone') { brake.note(access, steps.map((s) => s.fn), now); store.move(r.id, 'approved', 'approved', { via: 'rule', decided_at: now }); schedule(r.id); } else if (!byPerson) tell(accessId); // she is looking at it already
   return store.request(r.id);
@@ -217,8 +224,10 @@ function reject(id, who, via = 'portal') {
 
 // one after the other: the state one request was shown must not move because another one is at work
 let chain = Promise.resolve();
-function schedule(id) {
-  chain = chain.then(() => run(id)).catch((e) => logger.error({ err: e.message, requestId: id }, 'mcp: request not carried out'));
+// steps that wait for something outside (`slow`), beside the chain; each holds its own places
+const aside = new Set();
+function schedule(id, work = run) {
+  chain = chain.then(() => work(id)).catch((e) => logger.error({ err: e.message, requestId: id }, 'mcp: request not carried out'));
   return chain;
 }
 
@@ -232,7 +241,12 @@ async function run(id) {
   if (!store.move(id, 'approved', 'running', { started_at: Date.now() })) return;
   const r = store.request(id);
   if (!store.intact(r, store.steps(id)) || r.catalog_version !== functions.VERSION) return end(id, 'canceled', 'digest');
-  for (const s of store.steps(id)) {
+  return go(id);
+}
+/** What of it is still to be done. */
+async function go(id) {
+  const r = store.request(id);
+  for (const s of store.steps(id).filter((x) => x.state !== 'done')) {
     const access = store.access(r.access_id);
     const why = problemOf(r, access);
     if (why) return end(id, 'canceled', why);
@@ -255,27 +269,46 @@ async function run(id) {
     if (isHeld(now)) return end(id, 'changed', 'held');
     if (!asShown) return end(id, 'changed', 'changed');
     if (!store.moveStep(id, s.n, 'waiting', 'running')) return end(id, 'needs_attention', 'state');
-    try {
-      const result = await actor.run({ kind: 'claude', accessId: r.access_id, requestId: id, step: s.n, approvedBy: r.via === 'portal' ? r.decided_name : null },
-        () => now.fn.apply(now.params, { access, userId: access.owner_user_id, requestId: id }));
-      store.setResult(id, s.n, result);
-      if (now.undo && !now.secret) await keepUndo(id, s.n, now, access);
-      store.moveStep(id, s.n, 'running', 'done');
-    } catch (e) {
-      logger.warn({ err: e.message, requestId: id, step: s.n }, 'mcp: step failed');
-      // nobody waited for its end: it may still do it, or have done it. „as before“ would be a guess. When it is through and
-      // the place is another one, the step can be taken back like any other
-      if (e.finished) {
-        hold(now, e.finished, async () => { if (!now.secret && now.undo && !(await stillBefore(s, access))) await keepUndo(id, s.n, now, access); });
-        store.moveStep(id, s.n, 'running', 'attention', e.code);
-        return end(id, 'needs_attention', 'late');
-      }
-      const untouched = await stillBefore(s, access);
-      store.moveStep(id, s.n, 'running', untouched ? 'failed' : 'attention', e instanceof McpError ? e.code : 'failed');
-      return end(id, untouched ? 'failed' : 'needs_attention', 'failed');
+    if (now.fn.slow && now.fn.slow(params)) {
+      const release = take(now);
+      const waits = carry(r, s, now, access).catch((e) => { logger.error({ err: e.message, requestId: id }, 'mcp: request not carried out'); return false; }).then((ok) => { release(); aside.delete(waits); if (ok) schedule(id, go); });
+      aside.add(waits);
+      return undefined;
     }
+    if (!await carry(r, s, now, access)) return undefined;
   }
   return end(id, 'done');
+}
+
+/** One step, and what became of it. → is the request to go on? */
+async function carry(r, s, now, access) {
+  const id = r.id;
+  try {
+    const result = await actor.run({ kind: 'claude', accessId: r.access_id, requestId: id, step: s.n, approvedBy: r.via === 'portal' ? r.decided_name : null },
+      () => now.fn.apply(now.params, { access, userId: access.owner_user_id, requestId: id }));
+    store.setResult(id, s.n, result);
+    if (now.undo && !now.secret) await keepUndo(id, s.n, now, access);
+    store.moveStep(id, s.n, 'running', 'done');
+    return true;
+  } catch (e) {
+    logger.warn({ err: e.message, requestId: id, step: s.n }, 'mcp: step failed');
+    // nobody waited for its end: it may still do it, or have done it. „as before“ would be a guess. When it is through and
+    // the place is what the step wanted, it can be taken back like any other. Anything else there is somebody else's
+    if (e.finished) {
+      hold(now, e.finished, async () => { if (!now.secret && now.undo && await wanted(s, now, access)) await keepUndo(id, s.n, now, access); });
+      store.moveStep(id, s.n, 'running', 'attention', e.code);
+      end(id, 'needs_attention', 'late');
+      return false;
+    }
+    const untouched = await stillBefore(s, access);
+    store.moveStep(id, s.n, 'running', untouched ? 'failed' : 'attention', e instanceof McpError ? e.code : 'failed');
+    end(id, untouched ? 'failed' : 'needs_attention', 'failed');
+    return false;
+  }
+}
+async function wanted(s, now, access) {
+  if (!now.fn.reached) return false;
+  return now.fn.reached(now.params, await now.fn.state(now.params, { access, userId: access.owner_user_id, requestId: s.request_id }), store.parse(s.before)) === true;
 }
 
 /** The step is done whatever happens here: at worst it cannot be taken back. */
@@ -323,16 +356,20 @@ async function withLogin(r) {
   return any && !!a && require('./web').loginEmail(a.owner_user_id) !== null ? steps : null;
 }
 
+function stepAside(id, now) {
+  if (!store.move(id, 'open', 'canceled', { code: 'replaced', ended_at: now })) return false;
+  store.skipRest(id);
+  notices.withdraw(id);
+  return true;
+}
+
 /** „Lieber mit Anmeldung davor“: a request of its own takes the place of the open one. The person still has to confirm it. */
 async function replace(id, who) {
   const r = checkApprove(id, (store.request(id) || {}).digest, who);
   const steps = await withLogin(r);
   if (!steps) throw new McpError('invalid', { field: 'login' });
-  const now = Date.now();
-  if (!store.move(id, 'open', 'canceled', { code: 'replaced', ended_at: now })) throw closed(row(id));
-  store.skipRest(id);
-  notices.withdraw(id);
-  const next = await propose(r.access_id, { steps, reason: r.reason, request_key: `login-${require('node:crypto').randomBytes(12).toString('hex')}` });
+  const next = await propose(r.access_id, { steps, reason: r.reason, request_key: `login-${require('node:crypto').randomBytes(12).toString('hex')}` }, Date.now(), { instead: id });
+  stepAside(id, Date.now()); // the same was asked for already
   store.setReplaced(id, next.id);
   return next;
 }
@@ -400,4 +437,4 @@ function dropAll(code) {
   }
 }
 
-module.exports = { VALID_MS, MAX_OPEN, MAX_STEPS, propose, undo, undoable, withLogin, replace, beginApprove, approve, reject, begin, confirmed, row, tidy, cancel, settle, dropAll, iso, _idle: () => chain };
+module.exports = { VALID_MS, MAX_OPEN, MAX_STEPS, propose, undo, undoable, withLogin, replace, beginApprove, approve, reject, begin, confirmed, row, tidy, cancel, settle, dropAll, iso, _idle: async () => { do { await Promise.all([...aside]); await chain; } while (aside.size); } };

@@ -149,7 +149,7 @@ async function control(b) {
   let ids;
   if (b.claude && b.claude.ids) {
     const web = (d) => db().prepare('SELECT id, enabled FROM routes WHERE domain = ?').get(d);
-    ids = { open: web('vorschau.example.com').id, on: web('vorschau.example.com').enabled, inner: web('intern.example.com').id, print: web('druck.example.com').id, phone: db().prepare("SELECT id FROM peers WHERE name LIKE 'telefon%'").get().id, printer: db().prepare("SELECT id FROM peers WHERE name LIKE 'drucker%'").get().id };
+    ids = { web: db().prepare("SELECT COUNT(*) AS n FROM routes WHERE domain LIKE '%.werkstatt.example.com' AND claude_ref IS NOT NULL").get().n, open: web('vorschau.example.com').id, on: web('vorschau.example.com').enabled, inner: web('intern.example.com').id, print: web('druck.example.com').id, phone: db().prepare("SELECT id FROM peers WHERE name LIKE 'telefon%'").get().id, printer: db().prepare("SELECT id FROM peers WHERE name LIKE 'drucker%'").get().id };
   }
   if (b.claude && b.claude.age) db().prepare("UPDATE admin_passkeys SET created_at = datetime('now', ?)").run(`-${b.claude.age} days`);
   if (b.claude && b.claude.reads) {

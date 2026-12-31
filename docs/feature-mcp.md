@@ -134,7 +134,8 @@ Entschieden wird **je Faktor** (`reauth.begin`, Option `factor` als Funktion): Z
 | `mcp_requests` | id, undo_of (E), access_id, owner_user_id, state, stage, digest, content (Prüfwert „dieselbe Sache“), catalog_version, reason, request_key, created_at, expires_at, decided_at, decided_by, decided_name, method, via, code, started_at, ended_at |
 | `mcp_request_steps` | request_id, n, function, target, effect, params, secret, before, texts, state, code, result, after, undo (E). Geheime Parameter liegen verschlüsselt und werden mit dem Ende der Anfrage gelöscht |
 | `mcp_accesses` (E2) | web_domain, alone (wofür „Allein“ bestätigt wurde), brake_at, brake_from |
-| `mcp_web` (E2) | access_id, route_id, domain, target_ip, port, https, internet, login, listed, created_at, ends_at, closed_at |
+| `mcp_web` (E2) | access_id, route_id, domain, target_ip, port, https, internet, login, listed, created_at, ends_at, closed_at, ref, sum (wie Claude sie hinterließ) |
+| `routes` (E2) | claude_ref, claude_from, claude_until |
 | `mcp_actions` (E2) | access_id, user_id, at, kind: für die Bremse, 24 Stunden |
 | dazu später | `idle_minutes` (G) am Zugang |
 | `mcp_marks` | kind (`user`, `peer`), ref, rev, factor_lost_at, old_email, email_changed_at. Trigger schreiben hier. Baut eine spätere Migration `users`, `peers`, `api_tokens` oder `admin_passkeys` neu auf, muss sie die Trigger wieder anlegen (Test) |
@@ -222,8 +223,15 @@ Solche Adressen tragen „Claude Code (Rechner)“ in der Beschreibung.
 - **Ende:** im Internet von selbst nach 24 Stunden, höchstens nach 7 Tagen; im VPN nur, wenn Claude eines nennt. Die Zeit zählt ab dem Anlegen, also nach der Bestätigung. Der Server schließt höchstens 30 Sekunden zu spät (`web.sweep`), **auch wenn Claude gestoppt, der Zugang aus oder entfernt ist oder die Lizenz fehlt**. Was endete, während er aus war, schließt er beim Start.
   Die Adresse wird aufgeschrieben, **bevor** sie entsteht. So hat sie auch dann ein Ende, wenn der Server dabei ausfällt oder die Antwort ausbleibt. Nimmt der Webserver das Schließen nicht an, versucht er es jede Runde neu.
 - Sie schließen sich auch, wenn der Rechner entfernt wird oder eine andere VPN-Adresse bekommt.
-- Geschlossen wird nur, was noch dieselbe Adresse mit demselben Ziel ist. Hat die Person sie geändert, gehört sie ihr. Nach dem Einspielen einer Sicherung werden die Nummern neu zugeordnet.
-- **Im Internet** fragt es immer. Vorher wird geprüft, ob der Name hierher führt. „Lieber mit Anmeldung davor“ (Code per E-Mail an die Person) ersetzt die Anfrage durch eine eigene; Claude erfährt es unter der alten Nummer. Die Adresse bleibt zu, bis die Anmeldung nachweislich davor steht (derselbe Weg wie bei den Plänen des Assistenten), sonst wird sie wieder entfernt.
+- **Gekennzeichnet an der Route selbst** (`routes.claude_ref`, `claude_from`, `claude_until`), gesetzt nur vom Server und schon beim Anlegen der Zeile. Welche Adresse gemeint ist, sagt allein diese Kennung, nicht Nummer, Name oder Ziel. So reist das Ende mit jeder Sicherung und mit der Kopie vor einer Migration, auch auf einen anderen Server.
+  Der Webserver bekommt eine Adresse nach ihrem Ende nicht mehr (`caddyConfig.js`), auch bevor sie entfernt ist. Nach dem Einspielen ist eine gekennzeichnete Adresse ohne Ende nie im Internet offen, sie steht dann auf „nur im VPN“.
+- **Ändert die Person die Adresse**, fragt Claude vor dem Schließen immer und die Seite sagt es (`changed_by_person`); zurücknehmen lässt sich das Schließen dann nicht. Verglichen wird alles, was sich an ihr einstellen lässt; was sich nicht sagen lässt, gilt als geändert. Das Ende gilt weiter: „Weiterleitung bearbeiten“ zeigt es, und **„Behalten“** hebt es auf (`POST /routes/:id/keep`, nur für Menschen, für Claude gesperrt). Danach gehört die Adresse der Person und Claude kommt nicht mehr heran.
+- Liegt der Beginn mehr als 10 Minuten in der Zukunft, war die Uhr falsch: Eine Adresse mit Ende wird dann geschlossen.
+- **Nicht zu** den Ports 22, 3389 und 5900 (Fernzugriff auf den Rechner, vom Agenten verwaltet) und nicht zum WireGuard-Port (`reserved`). Der Agent selbst hat keinen Port im VPN.
+- Anfragen an das Programm kommen von der VPN-Adresse des Servers, nicht von der des Besuchers. Ein Programm, das Zugriffe aus dem VPN für vertrauenswürdig hält, vertraut damit jedem, der die Adresse öffnen kann.
+- **Wird der Zugang entfernt**, bleiben seine offenen Adressen (mit Ende bis dahin). Der Dialog nennt sie und bietet „Mit schließen“ (`DELETE /accesses/:id?addresses=close` → `left`: was noch nicht zu ist; jede Runde versucht es weiter).
+- **Im Internet** fragt es immer. Vorher wird geprüft, ob der Name hierher führt. „Lieber mit Anmeldung davor“ (Code per E-Mail an die Person) ersetzt die Anfrage durch eine eigene; Claude erfährt es unter der alten Nummer. Die Adresse bleibt zu, bis die Anmeldung nachweislich davor steht (derselbe Weg wie bei den Plänen des Assistenten), sonst wird sie wieder entfernt. Gelingt auch das nicht, ist sie sofort abgelaufen: Der Webserver bekommt sie nicht mehr, jede Runde versucht das Entfernen neu, und die Person bekommt „Bitte nachsehen“ (`not_closed`).
+  Die alte Anfrage weicht erst, wenn die neue vorbereitet ist. Während eine Adresse auf Namen und Zertifikat wartet, laufen andere Anfragen weiter; gesperrt ist nur ihre eigene Stelle (`slow`).
 - Allein schließen darf Claude nur eigene Adressen.
 
 ### Lesen
@@ -254,7 +262,7 @@ Sie gelten für **jede** Funktion in `catalog/changes/`, auch für die der Plugi
 1. **Verglichen wird alles, was wirkt.** `state` nennt, was die Seite zeigt, und dazu einen Prüfwert über die **ganze** Zeile und alles, was daran hängt (`place.js`): weitere Ziele, Spiegelung, ein Verbund von Gateways mit seinen Mitgliedern, Filter, Zugriffsliste samt der Geräte berechtigter Personen, Anmeldung, Zeitfenster, weitere Namen.
    Ausgenommen ist nur, was dort als Messwert oder Ereignis benannt ist. Eine neue Spalte oder Tabelle zählt damit von selbst. Der Prüfwert ist mit einem Schlüssel gebildet, denn in den Zeilen stehen auch Prüfsummen von Passwörtern.
 2. **Gezeigt wird jedes Ziel.** Jede Stelle, zu der etwas führt oder die eine Kopie bekommt, steht als eigene Zeile da, ebenso die Zahl der erlaubten Geräte.
-3. **Keine Antwort heißt „Bitte nachsehen“.** Antwortet ein Endpunkt nicht rechtzeitig, ist der Schritt `attention` und die Anfrage `needs_attention`, nie `failed`: „alles wie vorher“ wäre geraten. Bis er wirklich fertig ist, ist **genau diese Stelle** gesperrt (`held`), für Claude und für die Person; alles andere läuft weiter. Hat er es doch noch getan, lässt es sich danach zurücknehmen.
+3. **Keine Antwort heißt „Bitte nachsehen“.** Antwortet ein Endpunkt nicht rechtzeitig, ist der Schritt `attention` und die Anfrage `needs_attention`, nie `failed`: „alles wie vorher“ wäre geraten. Bis er wirklich fertig ist, ist **genau diese Stelle** gesperrt (`held`), für Claude und für die Person; alles andere läuft weiter. Danach lässt es sich nur zurücknehmen, wenn die Stelle genau dem entspricht, was der Schritt wollte (`reached`). Sonst war es jemand anderes.
 4. **Namen, die Claude vergeben hat, stehen nie allein.** Hat es ein Gerät umbenannt, steht 7 Tage lang der frühere Name dabei, überall wo eine Bestätigungsseite das Gerät nennt (`names.deviceOf`). Vergibt die Person danach selbst einen Namen, endet das. Ein neuer Name darf keine Adresse enthalten und
    keinem anderen Gerät bis auf Groß- und Kleinschreibung, Punkte, Striche oder Leerzeichen gleichen. Zurück zum alten Namen geht immer. Dasselbe gilt für alles andere, dem Claude einen Namen geben kann.
 5. **Texte** laufen durch `plain.js`: nichts Unsichtbares, höchstens zwei Zeichen übereinander. In der Begründung werden Anführungszeichen ersetzt, damit sie die der Seite nicht schließen kann. Umlaute und fremde Schriften bleiben.
@@ -330,7 +338,7 @@ Basis `/api/v1/mcp`, nur Administrator-Sitzung, CSRF. Fehler wie überall `{ ok:
 | Weg | Wirkung |
 |---|---|
 | `GET /` | Lizenz, Not-Aus, `factor` (womit die Person bestätigen kann), Bereiche mit Auswahl und Vorgabe, Zugänge mit `problem` |
-| `POST /accesses`, `PUT /accesses/:id`, `DELETE /accesses/:id` | Zugänge. Anlegen, einschalten und jede Lockerung eines Bereichs brauchen eine Bestätigung, Verschärfen und Ausschalten nicht |
+| `POST /accesses`, `PUT /accesses/:id`, `DELETE /accesses/:id` | Zugänge. Anlegen, einschalten und jede Lockerung eines Bereichs brauchen eine Bestätigung, Verschärfen und Ausschalten nicht. Ein Zugang nennt seine offenen Webadressen (`addresses`) |
 | `GET /requests`, `GET /requests/:id` | Anfragen |
 | `POST /requests/:id/confirm`, `POST /requests/:id/approve` `{ digest, confirmation }` | bestätigen |
 | `POST /requests/:id/reject` | ablehnen, jeder Administrator, von überall |

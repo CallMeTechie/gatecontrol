@@ -6,7 +6,7 @@
  *
  *   GET  /                                       licence, emergency stop, areas, accesses
  *   POST /accesses/confirm      POST /accesses { peerId, account, areas?, confirmation }
- *   POST /accesses/:id/confirm  PUT /accesses/:id { enabled?, areas?, webDomain?, confirmation? }   DELETE /accesses/:id
+ *   POST /accesses/:id/confirm  PUT /accesses/:id { enabled?, areas?, webDomain?, confirmation? }   DELETE /accesses/:id?addresses=close → { left }
  *   GET  /computers                              Linux computers with the agent      GET /computers/:id      GET /accesses/:id/log   what it looked up, what changed
  *   GET  /requests?access=&state=open|closed&limit=      GET /requests/:id
  *   POST /requests/:id/confirm { digest }   POST /requests/:id/approve { digest, confirmation } → 202   POST /requests/:id/reject
@@ -66,7 +66,7 @@ router.post('/accesses', mcpDecisionLimiter, answer(async (req) => ({ access: aw
 router.post('/accesses/:id/confirm', mcpDecisionLimiter, answer(async (req) => begun(req, await mcp.beginAccess(idOf(req), body(req), who(req)))));
 router.put('/accesses/:id', mcpDecisionLimiter, answer(async (req) => ({ access: await mcp.saveAccess(idOf(req), body(req), taken(req)) })));
 router.get('/accesses/:id/log', answer((req) => ({ entries: mcp.log(idOf(req), req.language, who(req)) })));
-router.delete('/accesses/:id', answer((req) => { mcp.removeAccess(idOf(req), who(req)); return {}; }));
+router.delete('/accesses/:id', answer(async (req) => ({ left: await mcp.removeAccess(idOf(req), who(req), { close: req.query.addresses === 'close' }) })));
 
 router.get('/requests', answer((req) => {
   const n = Number(req.query.limit);

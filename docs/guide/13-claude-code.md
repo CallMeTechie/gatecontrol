@@ -63,7 +63,13 @@ this computer. Without a domain Claude asks for every address.
 > for good, even if the address only works in the VPN.
 
 Addresses on the internet close by themselves after 24 hours, after 7 days at
-the latest. This also holds while Claude is stopped.
+the latest. This also holds while Claude is stopped, and when you have changed
+the address. If it should stay, open it under **Domains / Routes** and click
+**“Keep”**. Then it is yours, and Claude does not close it any more.
+
+> **Good to know:** With every request your program sees the VPN address of
+> GateControl, not that of the visitor. If it lets anybody from the VPN in
+> without signing in, that holds for everyone who can open the web address.
 
 ## When Claude asks for permission
 
@@ -103,6 +109,9 @@ What it saw is not stored. It also shows who changed the access.
 An access goes off by itself when your sign-in changes (password, e-mail
 address, passkey, 2FA) or the computer does (address, key, owner, agent). You
 get a notice and switch it on again.
+
+If you remove an access, its web addresses stay. The window shows you which.
+With **“Close them, too”** they go at the same time.
 
 ## “New passkey for your account”
 

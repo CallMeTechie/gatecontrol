@@ -303,8 +303,22 @@
     load();
   }
   async function remove(a) {
-    if (!await D.confirm({ title: T('mcp.ui.remove'), message: T('mcp.ui.remove_text', { account: a.account, computer }), okLabel: T('mcp.ui.remove_do'), danger: true })) return;
-    try { await call('DELETE', `/accesses/${a.id}`); } catch (e) { await failed(e); }
+    const d = D.dialog({ title: T('mcp.ui.remove') });
+    d.overlay.classList.add('clc-dialog');
+    d.body.append(el('p', { text: T('mcp.ui.remove_text', { account: a.account, computer }) }));
+    const close = el('input', { type: 'checkbox', id: 'clc-closeall' });
+    if (a.addresses.length) {
+      d.body.append(el('p', { text: T('mcp.ui.remove_stay') }), el('ul', { class: 'clc-stay' }, a.addresses.map((x) => el('li', {}, [el('b', { text: x.address }), x.endsAt ? el('span', { class: 'clc-muted', text: T('mcp.ui.remove_until', { when: when(x.endsAt) }) }) : null]))),
+        el('label', { class: 'clc-check', for: 'clc-closeall' }, [close, el('span', { text: T('mcp.ui.remove_close') })]));
+    }
+    const ok = button(T('mcp.ui.remove_do'), null, () => d.close(true), 'btn-danger');
+    d.foot.append(button(T('mcp.ui.cancel'), null, () => d.close(false), 'btn-ghost'), ok);
+    ok.focus();
+    if (await d.promise !== true) return;
+    try {
+      const r = await call('DELETE', `/accesses/${a.id}${close.checked ? '?addresses=close' : ''}`);
+      if (r.left.length) say(T('mcp.ui.remove_left', { names: r.left.join(', ') }));
+    } catch (e) { await failed(e); }
     load();
   }
 

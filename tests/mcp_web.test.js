@@ -261,14 +261,7 @@ describe('its end', () => {
     assert.equal(routeOf('weg.werkstatt.example.com'), undefined);
   });
 
-  it('never takes a route that is another one by now, also after a backup was put in', async () => {
-    await make(D, { hours: 1 });
-    const id = routeOf(D).id;
-    w.db.prepare("UPDATE routes SET target_port = 81 WHERE id = ?").run(id); // the person made it their own
-    over();
-    assert.ok(await tick());
-    w.db.prepare('DELETE FROM routes').run();
-    w.db.prepare('DELETE FROM mcp_web').run();
+  it('holds for the route it made, whatever number that has; one that only looks like it stays', async () => {
     await make(D, { hours: 1 });
     const settle = require('../src/services/mcp').beforeRestore();
     const old = routeOf(D);
@@ -278,6 +271,95 @@ describe('its end', () => {
     over();
     assert.equal(await tick(), undefined, 'its end holds after the restore');
     assert.ok(routeOf('andere.example.com'), 'the one that has its number now stays');
+    areas({});
+    w.db.prepare('DELETE FROM mcp_web').run();
+    await make(D, { hours: 1 });
+    w.db.prepare('DELETE FROM routes WHERE domain = ?').run(D);
+    w.db.prepare("INSERT INTO routes (domain, target_ip, target_port, enabled, route_type, description) VALUES (?, '10.8.0.40', 3000, 1, 'http', 'Claude Code (werkstatt)')").run(D);
+    over();
+    assert.ok(await tick(), 'made by a person since, with the same name');
+  });
+
+  it('a clock that went back: what was made far in the future is closed, a small correction is not', async () => {
+    await make(D, { hours: 1 });
+    const at = (ms) => { const now = Date.now(); w.db.prepare('UPDATE mcp_web SET created_at = ?, ends_at = ?').run(now + ms, now + ms + HOUR); w.db.prepare('UPDATE routes SET claude_from = ?, claude_until = ?').run(now + ms, now + ms + HOUR); };
+    at(60000);
+    assert.ok(await tick());
+    at(30 * 24 * HOUR);
+    assert.equal(await tick(), undefined);
+  });
+});
+
+describe('what the person changed about it', () => {
+  const D = 'ihr.werkstatt.example.com';
+  it('Claude asks before it closes it, and says so; what Claude did itself does not count', async () => {
+    await make(D);
+    const id = routeOf(D).id;
+    areas({ outward: 'ask' });
+    const off = await change([['routes.switch', { id, on: false }]]);
+    await approve(off.request);
+    assert.equal(routeOf(D).enabled, 0);
+    assert.equal((await change([['routes.close', { address: D }]])).state, 'done');
+    await make(D);
+    await kim.put(`/api/v1/routes/${routeOf(D).id}`, { external_enabled: true, description: 'Meine Seite' }).expect(200);
+    const c = await change([['routes.close', { address: D }]]);
+    assert.equal(c.state, 'waiting');
+    assert.ok((await seen(c.request)).steps[0].texts.warnings.some((x) => x.key === 'mcp.warn.changed_by_person'));
+    assert.ok(routeOf(D));
+  });
+
+  it('its end goes on, the page of the route shows it, and she can lift it; then it is hers', async () => {
+    await make(D, { hours: 1 });
+    const id = routeOf(D).id;
+    await kim.put(`/api/v1/routes/${id}`, { target_port: 81, description: 'Meine Seite' }).expect(200);
+    const shown = (await kim.get(`/api/v1/routes/${id}`).expect(200)).body.route;
+    assert.ok(shown.claude_until > Date.now());
+    const D2 = require('../src/services/mcp/dispatch');
+    assert.equal((await D2.call('POST /routes/:id/keep', { params: { id } }, { accessId: access.id, userId: kim.id })).status, 403, 'never Claude');
+    await kim.post(`/api/v1/routes/${id}/keep`).expect(200);
+    assert.deepEqual([routeOf(D).claude_ref, routeOf(D).claude_until], [null, null]);
+    await web.sweep(Date.now() + 400 * 24 * HOUR);
+    assert.ok(routeOf(D));
+    assert.equal((await change([['routes.close', { address: D }]])).error, 'not_own');
+    await kim.post(`/api/v1/routes/${id}/keep`).expect(404);
+  });
+
+  it('without that it ends when it was said', async () => {
+    await make(D, { hours: 1 });
+    await kim.put(`/api/v1/routes/${routeOf(D).id}`, { target_port: 81 }).expect(200);
+    await web.sweep(Date.now() + 2 * HOUR);
+    assert.equal(routeOf(D), undefined);
+  });
+});
+
+describe('ports and what is left over', () => {
+  it('not to the ports by which the computer itself is reached', async () => {
+    for (const port of [22, 3389, 5900, require('../config/default').wireguard.port]) {
+      const r = await make('port.werkstatt.example.com', { port });
+      assert.deepEqual([r.error, r.field, r.reason], ['params', 'port', 'reserved'], String(port));
+    }
+  });
+
+  it('removing the access says which addresses stay, and closes them on request', async () => {
+    await make('bleibt.werkstatt.example.com');
+    const a = (await kim.get(B).expect(200)).body.accesses.find((x) => x.id === access.id);
+    assert.deepEqual(a.addresses, [{ address: 'bleibt.werkstatt.example.com', endsAt: null }]);
+    const back = () => { w.db.prepare('UPDATE mcp_accesses SET enabled = 1, revoked_at = NULL WHERE id = ?').run(access.id); areas({}); };
+    await kim.del(`${B}/accesses/${access.id}`).expect(200);
+    assert.ok(routeOf('bleibt.werkstatt.example.com'));
+    back();
+    const r = await kim.del(`${B}/accesses/${access.id}?addresses=close`).expect(200);
+    assert.deepEqual(r.body.left, []);
+    assert.equal(routeOf('bleibt.werkstatt.example.com'), undefined);
+    back();
+    await make('zu.werkstatt.example.com');
+    const routes = require('../src/services/routes');
+    const real = routes.remove;
+    routes.remove = async () => { throw new Error('caddy'); };
+    try { assert.deepEqual((await kim.del(`${B}/accesses/${access.id}?addresses=close`).expect(200)).body.left, ['zu.werkstatt.example.com']); } finally { routes.remove = real; }
+    await web.sweep();
+    assert.equal(routeOf('zu.werkstatt.example.com'), undefined, 'the next round closes it');
+    back();
   });
 });
 function basis() {
@@ -312,6 +394,65 @@ describe('rather with a sign-in in front', () => {
     const bad = await make('nein.werkstatt.example.com', { visible: 'internet', login: true });
     await approve(bad.request);
     assert.deepEqual([(await gc('gc_wait', { request: bad.request })).steps[0].code, routeOf('nein.werkstatt.example.com')], ['login_not_held', undefined]);
+  });
+
+  const mail = () => { for (const [a, b] of [['smtp_host', 'mail.example.com'], ['smtp_port', '587'], ['smtp_from', 'gc@example.com'], ['smtp_user', 'x'], ['smtp_password', 'x']]) settings.set(a, b); };
+
+  it('the login does not hold and it cannot be removed: over at once, tried again every round, the person hears of it', async (t) => {
+    mail();
+    swap(t, 'reachable', async () => {});
+    swap(t, 'guard', async (id) => { w.db.prepare('UPDATE routes SET external_enabled = 1 WHERE id = ?').run(id); throw new Error('not seen'); });
+    const routes = require('../src/services/routes');
+    const real = routes.remove;
+    let down = true;
+    t.mock.method(routes, 'remove', async (id) => { if (down) throw new Error('caddy'); return real(id); });
+    const notices = require('../src/services/mcp/notices');
+    const ended = t.mock.method(notices, 'ended');
+    const r = await make('tot.werkstatt.example.com', { visible: 'internet', login: true });
+    await approve(r.request);
+    const got = await gc('gc_wait', { request: r.request });
+    assert.deepEqual([got.state, got.steps[0].code], ['needs_attention', 'not_closed']);
+    assert.equal(ended.mock.calls.at(-1).arguments[0].state, 'needs_attention');
+    assert.equal(JSON.stringify(require('../src/services/caddyConfig').buildCaddyConfig()).includes('"tot.werkstatt.example.com"'), false, 'no later reload serves it');
+    await web.sweep();
+    assert.ok(routeOf('tot.werkstatt.example.com'));
+    down = false;
+    await web.sweep();
+    assert.equal(routeOf('tot.werkstatt.example.com'), undefined);
+  });
+
+  it('while one waits for its certificate, others go on; its own place is taken', async (t) => {
+    mail();
+    swap(t, 'reachable', async () => {});
+    let go;
+    swap(t, 'guard', () => new Promise((ok) => { go = ok; }));
+    const r = await make('lang.werkstatt.example.com', { visible: 'internet', login: true });
+    await w.approve(kim, await seen(r.request));
+    for (let i = 0; i < 200 && !go; i++) await new Promise((ok) => { setTimeout(ok, 10); });
+    t.after(() => go());
+    assert.equal((await make('kurz.werkstatt.example.com')).state, 'done');
+    assert.equal(w.store.request(r.request).state, 'running');
+    assert.equal((await change([['routes.close', { address: 'lang.werkstatt.example.com' }]])).error, 'held');
+    go();
+    await w.requests._idle();
+    assert.equal(w.store.request(r.request).state, 'done');
+    assert.equal((await change([['routes.close', { address: 'lang.werkstatt.example.com' }]])).error, undefined);
+  });
+
+  it('two of them in one request come one after the other', async (t) => {
+    swap(t, 'reachable', async (d) => { if (d.startsWith('zweite')) assert.ok(routeOf('erste.werkstatt.example.com')); });
+    const r = await change([['routes.create', { address: 'erste.werkstatt.example.com', port: 1, visible: 'internet' }], ['routes.create', { address: 'zweite.werkstatt.example.com', port: 2, visible: 'internet' }]]);
+    await approve(r.request);
+    assert.deepEqual([w.store.request(r.request).state, w.store.steps(r.request).map((s) => s.state)], ['done', ['done', 'done']]);
+    assert.ok(routeOf('zweite.werkstatt.example.com'));
+  });
+
+  it('when the new request cannot be laid out, the old one stays', async () => {
+    mail();
+    const r = await make('ersatz.werkstatt.example.com', { visible: 'internet' });
+    w.db.prepare("INSERT INTO routes (domain, target_ip, target_port, enabled, route_type) VALUES ('ersatz.werkstatt.example.com', '10.8.0.9', 80, 1, 'http')").run();
+    await kim.post(`${B}/requests/${r.request}/with-login`).expect(409);
+    assert.equal((await seen(r.request)).state, 'open');
   });
 });
 
@@ -417,5 +558,72 @@ describe('„Allein“', () => {
       w.db.exec(sql);
       assert.equal(get(), expected);
     }
+  });
+});
+
+// last: it exchanges the database
+describe('its end and a backup', () => {
+  const D = 'sich.werkstatt.example.com';
+  beforeEach(() => {
+    // the one before put a backup in: people and computers have other numbers, the accesses are off
+    const user = w.db.prepare("SELECT id FROM users WHERE username = 'kim'").get().id;
+    pc = w.db.prepare("SELECT id FROM peers WHERE name = 'werkstatt'").get().id;
+    w.db.prepare('UPDATE mcp_accesses SET owner_user_id = ?, peer_id = ?, enabled = 1 WHERE id = ?').run(user, pc, access.id);
+    w.store.setBasis(access.id, ...basis());
+    areas({});
+    key = require('../src/services/mcp/keys').issue(pc, 'demo', HOME).token;
+  });
+  const live = () => JSON.stringify(require('../src/services/caddyConfig').buildCaddyConfig()).includes(`"${D}"`);
+  const open = (d) => w.db.prepare('UPDATE routes SET external_enabled = 1 WHERE domain = ?').run(d);
+  const back = async (file) => { await require('../src/services/backup').restoreBackup(file); const x = live(); await web.sweep(); return x; };
+  const save = async () => JSON.parse(JSON.stringify(await require('../src/services/backup').createBackup()));
+
+  it('comes back with the route; over in the meantime means never served and closed, also on a new server', async () => {
+    await make(D, { hours: 1 });
+    open(D);
+    assert.equal(live(), true);
+    const file = await save();
+    assert.equal(await back(file), true, 'its time is not over');
+    assert.ok(routeOf(D));
+    assert.equal(w.db.prepare('SELECT COUNT(*) AS n FROM mcp_web WHERE closed_at IS NULL').get().n, 1);
+    const late = file.data.routes.find((r) => r.domain === D);
+    late.claude_until = Date.now() - 1;
+    assert.equal(await back(file), false);
+    assert.equal(routeOf(D), undefined);
+    w.db.prepare('DELETE FROM mcp_web').run();
+    assert.equal(await back(file), false);
+    assert.equal(routeOf(D), undefined);
+    // a new server that knows nothing of it: the end of the route counts
+    late.claude_until = Date.now() + HOUR;
+    w.db.prepare('DELETE FROM mcp_web').run();
+    assert.equal(await back(file), true);
+    await web.sweep(Date.now() + 2 * HOUR);
+    assert.equal(routeOf(D), undefined);
+  });
+
+  it('without an end it is never open on the internet after it was put in', async () => {
+    await make(D);
+    open(D);
+    const file = await save();
+    await back(file);
+    assert.deepEqual([routeOf(D).external_enabled, routeOf(D).enabled], [0, 1]);
+    // the copy before a migration: the rows of Claude are left out, the route is all there is
+    open(D);
+    w.db.prepare('DELETE FROM mcp_web').run();
+    await web.sweep();
+    assert.equal(routeOf(D).external_enabled, 0);
+    assert.ok(w.db.prepare('SELECT 1 FROM mcp_web WHERE domain = ? AND closed_at IS NULL').get(D));
+  });
+
+  it('the copy before a migration keeps the end at the route', async () => {
+    await make(D, { hours: 1 });
+    w.db.prepare('DELETE FROM mcp_web').run();
+    await web.sweep();
+    assert.ok(routeOf(D));
+    w.db.prepare('UPDATE routes SET claude_until = 1 WHERE domain = ?').run(D);
+    w.db.prepare('DELETE FROM mcp_web').run();
+    assert.equal(live(), false);
+    await web.sweep();
+    assert.equal(routeOf(D), undefined);
   });
 });

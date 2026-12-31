@@ -417,7 +417,9 @@ function buildCaddyConfig(injectedRoutes, options = {}) {
   }
   const db = getDb();
   const gatewayProxyPort = options.gatewayProxyPort || 8080;
-  const routes = Array.isArray(injectedRoutes) ? injectedRoutes : db.prepare(`
+  const isOver = require('./mcp/web').isOver;
+  // an address Claude Code made is not served past its end, also right after a backup or a start (docs/feature-mcp.md)
+  const routes = (Array.isArray(injectedRoutes) ? injectedRoutes : db.prepare(`
     SELECT r.*, p.allowed_ips, p.name AS peer_name,
            gp.allowed_ips AS target_peer_allowed_ips, gp.name AS target_peer_name,
            gm.proxy_port AS target_peer_proxy_port, gm.last_seen_at AS target_peer_last_seen,
@@ -434,7 +436,7 @@ function buildCaddyConfig(injectedRoutes, options = {}) {
     LEFT JOIN service_bundles sb ON sb.id = r.bundle_id
     LEFT JOIN domains d ON d.id = sb.domain_id
     WHERE r.enabled = 1
-  `).all();
+  `).all()).filter((r) => !isOver(r));
 
   const httpRoutes = routes.filter(r => r.route_type !== 'l4');
   const l4Routes = routes.filter(r => r.route_type === 'l4');

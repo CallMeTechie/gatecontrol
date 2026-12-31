@@ -438,6 +438,22 @@ describe('an endpoint that takes too long', () => {
     assert.equal((await gc('gc_undo', { request: r.request })).state, 'done');
     assert.deepEqual([nameOf(a), deviceOf(a).was], ['langsam', undefined]);
   });
+
+  it('it did nothing, and the person changed the place meanwhile: that is hers, Claude cannot take it back', async (t) => {
+    areas({ devices: 'alone' });
+    const dispatch = require('../src/services/mcp/dispatch');
+    const { McpError } = require('../src/services/mcp/errors');
+    const a = w.peer('still', '10.8.0.122');
+    let through;
+    const m = t.mock.method(dispatch, 'call', async (route, given, who, finished) => { through = finished; throw new McpError('timeout'); });
+    const r = await change([['peers.rename', { id: a, name: 'von-claude' }]]);
+    m.mock.restore();
+    await kim.put(`/api/v1/peers/${a}`, { name: 'Kims Name' }).then((x) => assert.equal(x.status, 200, JSON.stringify(x.body)));
+    through();
+    await new Promise((x) => { setTimeout(x, 50); });
+    assert.equal((await gc('gc_undo', { request: r.request })).error, 'not_undoable');
+    assert.equal(nameOf(a), 'Kims Name');
+  });
 });
 
 describe('waiting', () => {

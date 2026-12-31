@@ -144,10 +144,12 @@ async function saveAccess(id, body, who) {
   if (plan.asks) notices.access(store.access(saved), true);
   return accesses.view(store.access(saved), who.userId);
 }
-function removeAccess(id, who) {
+/** close: its open web addresses as well. → the names that could not be closed yet; every round tries again */
+async function removeAccess(id, who, { close = false } = {}) {
   if (!store.revoke(id, Date.now())) throw new McpError('not_found');
   requests.cancel('off', id);
   notices.log('mcp_access_removed', 'Access for Claude Code removed', { accessId: id, userId: who.userId }, { ip: who.ip });
+  return close ? require('./web').closeAll(id) : [];
 }
 
 // ─── Emergency stop ───
