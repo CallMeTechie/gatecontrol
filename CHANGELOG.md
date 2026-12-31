@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.382.0] — 2026-12-31
+
+### Features
+- DNS-Server ändern mit Claude Code, zuerst drei Minuten auf Probe (#745)
+
+---
+
 ## [1.381.3] — 2026-12-31
 
 ### Fixes
