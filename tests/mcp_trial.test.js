@@ -319,6 +319,26 @@ describe('a network change of Claude', () => {
     assert.equal(w.store.request(r.request).state, 'done');
   });
 
+  it('S3: which picture the page draws, also when the request takes a moment longer or nobody answers', () => {
+    const src = require('node:fs').readFileSync(require.resolve('../public/js/claude-code.js'), 'utf8');
+    const code = /function picture\(offline\) \{\n[\s\S]*?\n {4}\}/.exec(src);
+    const clock = /const CLOCK = (\[[^\]]*\])/.exec(src);
+    assert.ok(code && clock);
+    const draws = (trial, offline = false) => require('node:vm').runInNewContext(`(${code[0]})(${offline})`, { r: { trial: { stuck: false, whyNot: null, can: { keep: false }, ...trial } } });
+    for (const state of ['kept', 'changed', 'replaced', 'returned']) assert.deepEqual([draws({ state }), draws({ state }, true)], [state, state]);
+    assert.equal(draws({ state: 'returning' }), 'back');
+    assert.equal(draws({ state: 'returning', stuck: true }), 'stuck');
+    assert.equal(draws({ state: 'trial', stuck: true, whyNot: 'over' }), 'stuck', 'the database refuses');
+    assert.equal(draws({ state: 'trial', whyNot: 'over' }), 'back');
+    assert.equal(draws({ state: 'trial' }, true), 'offline');
+    assert.equal(draws({ state: 'trial', can: { keep: true } }), 'works');
+    for (const whyNot of ['not_in_vpn', 'not_fetched', 'no_app', 'other_app', 'same_computer', 'not_yours']) { assert.equal(draws({ state: 'trial', whyNot }), whyNot); assert.ok(clock[1].includes(`'${whyNot}'`)); }
+    for (const x of ['kept', 'changed', 'replaced', 'returned', 'stuck', 'back']) assert.ok(!clock[1].includes(`'${x}'`), `${x}: no time that runs`);
+    // signed out meanwhile: back to this page after signing in, and only to a page the login lets through
+    assert.match(src, /status === 401\) window\.location\.assign\(box\.dataset\.request \? `\/login\?returnTo=\$\{encodeURIComponent\(window\.location\.pathname\)\}` : '\/login'\)/);
+    assert.equal(require('../src/middleware/auth').safeApprovalsLink(`/claude-code/req_${'a'.repeat(24)}`), `/claude-code/req_${'a'.repeat(24)}`);
+  });
+
   it('everything it says is there in both languages', () => {
     for (const l of ['de', 'en']) {
       const s = require(`../src/i18n/${l}.json`);
