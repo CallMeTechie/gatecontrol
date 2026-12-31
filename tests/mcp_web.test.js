@@ -65,6 +65,17 @@ describe('a web address for its computer', () => {
     assert.equal((await gc('gc_status')).web_domain, '*.werkstatt.example.com');
   });
 
+  it('sealed before an update that sums up differently: still as Claude left it, until somebody changes it', async () => {
+    await make('alt.werkstatt.example.com');
+    const id = routeOf('alt.werkstatt.example.com').id;
+    const place = require('../src/services/mcp/catalog/changes/place');
+    const sums = place.asFirst(() => { web.seal(id); return w.db.prepare('SELECT sum FROM mcp_web WHERE route_id = ?').get(id).sum; });
+    assert.match(sums, /^[0-9a-f]{64}$/);
+    assert.equal(web.untouched(web.mine(id)), true);
+    w.db.prepare("UPDATE routes SET custom_headers = '{}' WHERE id = ?").run(id);
+    assert.equal(web.untouched(web.mine(id)), false);
+  });
+
   it('asks outside of its domain, without one, and always for the internet, and says what it is', async () => {
     const other = await make('foto.example.com');
     assert.equal(other.state, 'waiting');

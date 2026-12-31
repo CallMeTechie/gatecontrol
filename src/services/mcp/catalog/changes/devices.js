@@ -2,6 +2,7 @@
 
 // Devices and gateways.
 
+const ipaddr = require('ipaddr.js');
 const { getDb } = require('../../../../db/connection');
 const config = require('../../../../../config/default');
 const { McpError } = require('../../errors');
@@ -57,14 +58,17 @@ const ownerName = (id) => { const u = id === null ? null : getDb().prepare('SELE
 const notOwn = (id, now, ctx) => { if ((now.owner !== null && now.owner === ctx.userId) || id === ctx.access.peer_id) throw new McpError('refused'); };
 
 const OFF_EVENTS = ['peer_disabled', 'peer_expired', 'peer_license_disabled', 'batch_peers_disabled', 'peer_updated'];
+/** Whoever switched it on later: what was before that does not explain why it is off now. */
+const ON_EVENTS = ['peer_enabled', 'batch_peers_enabled', 'peer_license_restored'];
 const nameOf = (userId) => { const u = Number.isSafeInteger(userId) ? getDb().prepare('SELECT username, display_name FROM users WHERE id = ?').get(userId) : null; return u ? u.display_name || u.username : null; };
 /** Why is a device off, since when and by whom? What nobody can say is said as well. → { why, by?, at? } */
 function offBecause(p) {
   let e = null;
-  for (const r of getDb().prepare(`SELECT event_type, source, details, created_at FROM activity_log WHERE event_type IN (${OFF_EVENTS.map(() => '?').join(',')}) ORDER BY id DESC LIMIT 5000`).all(...OFF_EVENTS)) {
+  for (const r of getDb().prepare(`SELECT event_type, source, details, created_at FROM activity_log WHERE event_type IN (${[...OFF_EVENTS, ...ON_EVENTS].map(() => '?').join(',')}) ORDER BY id DESC LIMIT 5000`).all(...OFF_EVENTS, ...ON_EVENTS)) {
     const d = parse(r.details) || {};
-    const it = r.event_type === 'peer_license_disabled' ? d.id : d.peerId;
-    if (r.event_type === 'batch_peers_disabled' ? !(d.peerIds || []).map(Number).includes(p.id) : Number(it) !== p.id || (r.event_type === 'peer_updated' && d.enabled !== false)) continue;
+    const it = r.event_type.startsWith('peer_license_') ? d.id : d.peerId;
+    if (r.event_type.startsWith('batch_') ? !(d.peerIds || []).map(Number).includes(p.id) : Number(it) !== p.id || (r.event_type === 'peer_updated' && typeof d.enabled !== 'boolean')) continue;
+    if (ON_EVENTS.includes(r.event_type) || d.enabled === true) break;
     e = { type: r.event_type, source: r.source, d, at: `${r.created_at.replace(' ', 'T')}Z` };
     break;
   }
@@ -92,9 +96,18 @@ function behind(id) {
 
 /** The address a device comes from on the internet, null when nobody knows. */
 async function homes() {
-  try { const { peers } = await require('../../../wireguard').getStatus(); return new Map(peers.filter((x) => x.endpoint).map((x) => [x.publicKey, String(x.endpoint).replace(/:\d+$/, '')])); } catch { return new Map(); }
+  try { const { peers } = await require('../../../wireguard').getStatus(); return new Map(peers.filter((x) => x.endpoint).map((x) => [x.publicKey, String(x.endpoint).replace(/:\d+$/, '').replace(/^\[(.*)\]$/, '$1')])); } catch { return new Map(); }
 }
-const PRIVATE = /^(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|127\.|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|f[cd]|fe80|::1)/i;
+const INSIDE = ['private', 'carrierGradeNat', 'linkLocal', 'loopback', 'uniqueLocal', 'unspecified', 'multicast', 'broadcast'];
+/** The connection an address belongs to: with IPv6 every device has its own, the first 64 bits are the home. Behind a private one can be any. → text | null */
+function connection(ip) {
+  let a;
+  try { a = ipaddr.process(ip); } catch { return null; }
+  if (INSIDE.includes(a.range())) return null;
+  return a.kind() === 'ipv6' ? `6:${a.parts.slice(0, 4).join(':')}` : `4:${a}`;
+}
+/** true, false, or null: nobody can tell. IPv4 of one and IPv6 of the other says nothing. */
+function sameHome(a, b) { const [x, y] = [connection(a), connection(b)]; return x && y && x[0] === y[0] ? x === y : null; }
 
 module.exports = {
   'peers.rename': {
@@ -205,17 +218,24 @@ module.exports = {
     notFrom: (p) => (p.on ? [] : [p.id]),
     /** Of this moment and for whoever looks: is this gateway the way of the person or of Claude's computer? Not part of what is confirmed. */
     async notes(p, { access, who }) {
-      const g = p.on ? null : getDb().prepare("SELECT public_key FROM peers WHERE id = ? AND peer_type = 'gateway'").get(p.id);
-      if (!g) return [];
+      if (p.on) return [];
+      const d = getDb().prepare('SELECT public_key, peer_type FROM peers WHERE id = ?').get(p.id);
+      if (!d) return [];
       const at = await homes();
-      const here = at.get(g.public_key) || null;
-      const pc = getDb().prepare('SELECT public_key FROM peers WHERE id = ?').get(access.peer_id);
-      const claude = pc ? at.get(pc.public_key) || null : null;
+      const here = at.get(d.public_key) || null;
       const accesses = require('../../accesses');
       const via = getDb().prepare('SELECT public_key, allowed_ips FROM peers').all().find((x) => accesses.sameComputer(who.ip, x));
-      const plain = String(who.ip || '').replace(/^::ffff:/i, '');
-      const person = via ? at.get(via.public_key) || null : (plain && !PRIVATE.test(plain) ? plain : null);
-      return [...(here && claude === here ? ['home_of_claude'] : []), ...(here && person === here ? ['home_of_you'] : []), ...(!here || !claude || !person ? ['home_not_known'] : [])];
+      const plain = String(who.ip || '').replace(/^::ffff:/i, '') || null;
+      if (d.peer_type !== 'gateway') {
+        // through the VPN it is known who it is (notFrom); past it, it may be this one
+        if (via || !here || !plain) return [];
+        const same = here === plain || sameHome(here, plain);
+        return same ? ['maybe_this_device'] : (same === null ? ['device_not_known'] : []);
+      }
+      const pc = getDb().prepare('SELECT public_key FROM peers WHERE id = ?').get(access.peer_id);
+      const claude = sameHome(here, pc ? at.get(pc.public_key) : null);
+      const person = sameHome(here, via ? at.get(via.public_key) : plain);
+      return [...(claude ? ['home_of_claude'] : []), ...(person ? ['home_of_you'] : []), ...(claude === null || person === null ? ['home_not_known'] : [])];
     },
     reached: (p, now) => now.enabled === p.on,
     // the endpoint turns it over, whatever it is: looked at right before, and at what came of it

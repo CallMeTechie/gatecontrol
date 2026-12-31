@@ -15,6 +15,7 @@ const functions = require('./functions');
 const stage = require('./stage');
 const notices = require('./notices');
 const brake = require('./brake');
+const place = require('./catalog/changes/place');
 const { McpError } = require('./errors');
 const { BlockList, isIP } = require('node:net');
 const reauth = require('../reauth');
@@ -348,7 +349,7 @@ const undoable = (id) => store.steps(id).filter((s) => ['done', 'attention'].inc
 
 /**
  * Takes back what a request did: a request of its own, with the stage of what it leads to. Never over something that
- * was changed since. byPerson: she does it herself on the page, also while the access is off or stopped. Throws McpError: not_found, not_undoable, undone, changed_since, and what propose() throws.
+ * was changed since. byPerson: she does it herself on the page, also while the access is off or stopped. Throws McpError: not_found, not_undoable, undone, changed_since, cannot_compare, and what propose() throws.
  */
 async function undo(accessId, id, { reason = null, byPerson = false } = {}) {
   const r = store.request(id);
@@ -363,9 +364,12 @@ async function undo(accessId, id, { reason = null, byPerson = false } = {}) {
   const access = store.access(accessId);
   if (!byPerson) need(access);
   for (const s of steps) {
+    const before = place.isFirst(s.after); // from before an update that sums up differently
     let is = null;
-    try { is = store.canonical(await functions.get(s.function).state(s.params, { access, userId: access.owner_user_id, requestId: null, undo: true })); } catch { is = null; }
-    if (is !== s.after) throw new McpError('changed_since', { step: s.n });
+    const look = () => functions.get(s.function).state(s.params, { access, userId: access.owner_user_id, requestId: null, undo: true });
+    try { is = store.canonical(await (before ? place.asFirst(look) : look())); } catch { is = null; }
+    // the update may be the reason as well: nobody is told that somebody changed something
+    if (is !== s.after) throw new McpError(before ? 'cannot_compare' : 'changed_since', { step: s.n });
   }
   return propose(accessId, { steps: steps.map((s) => ({ function: s.function, params: s.params })), reason, request_key: `undo-${require('node:crypto').randomBytes(12).toString('hex')}` }, Date.now(), { undoOf: id, byPerson });
 }

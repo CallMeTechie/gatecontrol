@@ -198,8 +198,78 @@ describe('always asked', () => {
       const phone = w.peer('handy-2', '10.8.0.72');
       assert.deepEqual(await notes({ [gw]: '198.51.100.7:51820', [pc]: '198.51.100.8:4000', [phone]: '198.51.100.7:999' }, '10.8.0.72'), ['home_of_you']);
       assert.deepEqual(await notes({ [gw]: '198.51.100.7:51820', [pc]: '198.51.100.8:4000' }, '10.8.0.72'), ['home_not_known']);
+      // Z1: with IPv6 every device has its own address, the first 64 bits are the home
+      assert.deepEqual(await notes({ [gw]: '[2001:db8:1:2::1]:51820', [pc]: '[2001:db8:1:2::2]:4000' }, '2001:db8:1:2::3'), ['home_of_claude', 'home_of_you']);
+      assert.deepEqual(await notes({ [gw]: '[2001:db8:1:2::1]:51820', [pc]: '[2001:db8:1:3::2]:4000', [phone]: '[2001:db8:1:2:9::9]:4' }, '10.8.0.72'), ['home_of_you']);
+      // IPv4 of one and IPv6 of the other, and what is private, says nothing
+      assert.deepEqual(await notes({ [gw]: '198.51.100.7:51820', [pc]: '[2001:db8:1:2::2]:4000' }, '2001:db8:1:2::3'), ['home_not_known']);
+      assert.deepEqual(await notes({ [gw]: '198.51.100.7:51820', [pc]: '198.51.100.7:4000' }, '2001:db8:1:2::3'), ['home_of_claude', 'home_not_known']);
+      for (const net of [['192.168.1.5:1', '192.168.1.6:1'], ['100.64.0.5:1', '100.64.0.5:2'], ['[fd00::1]:1', '[fd00::2]:1']]) assert.deepEqual(await notes({ [gw]: net[0], [pc]: net[1] }, '192.168.1.7'), ['home_not_known'], net[0]);
     } finally { wg.getStatus = real; }
     for (const l of ['de', 'en']) for (const x of ['home_not_known', 'home_of_claude', 'home_of_you']) assert.ok(require(`../src/i18n/${l}.json`)[`mcp.warn.${x}`]);
+  });
+
+  it('Z5: whoever comes past the VPN with the internet address of the device: it could be this one', async () => {
+    const wg = require('../src/services/wireguard');
+    const real = wg.getStatus;
+    const phone = w.peer('handy-3', '10.8.0.76');
+    w.peer('handy-4', '10.8.0.77');
+    const r = await change('peers.switch', { id: phone, on: false });
+    const notes = async (endpoint, ip) => { wg.getStatus = async () => ({ peers: endpoint ? [{ publicKey: peer(phone).public_key, endpoint }] : [] }); return (await kim.get(`/api/v1/mcp/requests/${r.request}`, ip)).body.request.notes; };
+    try {
+      assert.deepEqual(await notes('198.51.100.50:777', '198.51.100.50'), ['maybe_this_device']);
+      assert.deepEqual(await notes('[2001:db8:1:2::1]:777', '2001:db8:1:2::9'), ['maybe_this_device']);
+      assert.deepEqual(await notes('192.168.1.7:777', '192.168.1.7'), ['maybe_this_device']);
+      assert.deepEqual(await notes('198.51.100.50:777', '2001:db8:1:2::9'), ['device_not_known']);
+      for (const [e, ip] of [['198.51.100.50:777', '198.51.100.51'], [null, '198.51.100.50'], ['198.51.100.50:777', '10.8.0.77']]) assert.deepEqual(await notes(e, ip), [], ip);
+    } finally { wg.getStatus = real; }
+    for (const l of ['de', 'en']) for (const x of ['maybe_this_device', 'device_not_known']) assert.ok(require(`../src/i18n/${l}.json`)[`mcp.warn.${x}`]);
+  });
+
+  it('Z4: switched on again since: who switched it off before that is no reason any more', async () => {
+    const a = w.peer('wechsel', '10.8.0.78', alex.id);
+    const put = (enabled) => w.db.prepare('UPDATE peers SET enabled = ? WHERE id = ?').run(enabled, a);
+    for (const back of [() => kim.put(`/api/v1/peers/${a}/toggle`), () => kim.put(`/api/v1/peers/${a}`, { enabled: true }), () => kim.post('/api/v1/peers/batch', { action: 'enable', ids: [a] })]) {
+      put(1);
+      await kim.put(`/api/v1/peers/${a}/toggle`).expect(200);
+      assert.equal((await why(a))[0], 'off_person');
+      await back().expect(200);
+      put(0); // by whatever writes nothing down
+      assert.deepEqual(await why(a), ['off_unknown', '–', 'not_known', ['off_unknown']]);
+    }
+  });
+
+  it('Z2, Z3: the first connection of a new device, an update with a new column and one with other sums leave the way back', async () => {
+    const place = require('../src/services/mcp/catalog/changes/place');
+    const a = w.peer('neu-1', '10.8.0.79');
+    w.db.prepare('UPDATE peers SET announce_by = ? WHERE id = ?').run(kim.id, a);
+    let r = await change('peers.rename', { id: a, name: 'neu-2' });
+    w.db.prepare('UPDATE peers SET announce_by = NULL WHERE id = ?').run(a);
+    assert.equal((await undo(r)).state, 'done');
+    r = await change('peers.rename', { id: a, name: 'neu-3' });
+    w.db.exec("ALTER TABLE peers ADD COLUMN zz_a TEXT; ALTER TABLE peers ADD COLUMN zz_b INTEGER NOT NULL DEFAULT 7; ALTER TABLE peers ADD COLUMN zz_c TEXT DEFAULT 'it''s'");
+    try {
+      const sum = place.deviceSum(a);
+      for (const [c, v] of [['zz_a', 'x'], ['zz_b', 0], ['zz_c', null]]) { w.db.prepare(`UPDATE peers SET ${c} = ? WHERE id = ?`).run(v, a); assert.notEqual(place.deviceSum(a), sum, c); w.db.prepare(`UPDATE peers SET ${c} = ${c === 'zz_a' ? 'NULL' : (c === 'zz_b' ? '7' : "'it''s'")} WHERE id = ?`).run(a); }
+      assert.equal((await undo(r)).state, 'done');
+    } finally { for (const c of ['zz_a', 'zz_b', 'zz_c']) w.db.exec(`ALTER TABLE peers DROP COLUMN ${c}`); }
+    // as version 1.379 wrote it down
+    const old = async (name) => {
+      const x = await change('peers.rename', { id: a, name });
+      const p = peer(a);
+      const after = { name, description: '', gateway: false, owner: null, sum: require('node:crypto').createHmac('sha256', `mcp-place\u0000${require('../config/default').encryption.key}`).update(w.store.canonical(['name', 'description', 'allowed_ips', 'enabled', 'peer_type', 'user_id', 'group_id', 'hostname', 'tags', 'expires_at'].map((k) => p[k] ?? null))).digest('hex') };
+      w.db.prepare('UPDATE mcp_request_steps SET after = ? WHERE request_id = ?').run(w.store.canonical(after), x.request);
+      return x;
+    };
+    assert.equal((await undo(await old('neu-4'))).state, 'done');
+    r = await old('neu-5');
+    w.db.prepare("UPDATE peers SET tags = 'x' WHERE id = ?").run(a);
+    assert.equal((await undo(r)).error, 'cannot_compare');
+    assert.equal((await kim.post(`/api/v1/mcp/requests/${r.request}/undo`)).body.code, 'cannot_compare');
+    r = await change('peers.rename', { id: a, name: 'neu-6' });
+    w.db.prepare("UPDATE peers SET tags = 'y' WHERE id = ?").run(a);
+    assert.equal((await undo(r)).error, 'changed_since');
+    for (const l of ['de', 'en']) assert.ok(require(`../src/i18n/${l}.json`)['mcp.err.cannot_compare']);
   });
 
   it('G2: switching on says since when, why and by whom it was off', async () => {
