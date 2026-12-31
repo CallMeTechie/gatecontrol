@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.381.2] — 2026-12-31
+
+### Fixes
+- Split-Tunnel-Vorgabe sagt, für welche Geräte sie gilt (#744)
+
+---
+
 ## [1.381.1] — 2026-12-31
 
 ### Fixes
