@@ -44,6 +44,7 @@ Für jeden Bereich stellst du ein, was gilt:
 | Webadressen, nur im VPN | für diesen Rechner anlegen und schließen | Allein, Fragen, Aus |
 | Ins Internet öffnen | Webadressen anlegen, ein- und ausschalten | Fragen, Aus |
 | Geräte und Gateways | Namen und Notizen ändern | Allein, Fragen, Aus |
+| Server und Schutz | DNS-Server und getrennten Tunnel aller Geräte ändern, auf Probe | Fragen, Aus |
 
 „Allein“ heißt: ohne dich zu fragen. An deinen eigenen Geräten fragt Claude trotzdem.
 Hattest du Claude schon verbunden, sind die neuen Bereiche **aus**, bis du sie
@@ -52,6 +53,22 @@ einschaltest.
 Kann Claude nach einem Update in einem Bereich mehr als vorher, fragt es dort
 wieder, bis du „Allein“ neu wählst. Ändert es in kurzer Zeit sehr viel, fragt es
 bei allem, bis du etwas bestätigst.
+
+### Netzänderung auf Probe
+
+Unter „Server und Schutz“ kann Claude die DNS-Server und den getrennten Tunnel für
+alle Geräte ändern. Der Bereich ist aus, bis du ihn einschaltest.
+
+So eine Änderung kann dir den Weg zu GateControl abschneiden. Deshalb gilt sie nach
+deiner Bestätigung zuerst **3 Minuten auf Probe**:
+
+1. Probiere aus, ob alles funktioniert, mit einem Gerät mit der GateControl-App, das
+   mit dem VPN verbunden ist. Bittet dich die Seite darum, verbinde das VPN einmal neu.
+2. Drücke **„Passt so“**. Dann bleibt die Änderung.
+3. Drückst du nichts oder kommst du nicht mehr auf die Seite, stellt GateControl den
+   alten Stand nach 3 Minuten selbst wieder her. Du musst nichts tun.
+
+Findet ein Gerät danach keine Namen, schalte das VPN dort einmal aus und ein.
 
 ### Domain für Claude
 

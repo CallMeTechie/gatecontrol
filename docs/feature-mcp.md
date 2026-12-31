@@ -256,6 +256,10 @@ Solche Adressen tragen „Claude Code (Rechner)“ in der Beschreibung.
 - **Kennungen haben eine feste Form:** eine Zahl, bei Plugins ein Name, der nicht das Wort eines Nachbar-Endpunkts ist (`history`, `updates`).
 - **Lesen schreibt nichts.** `GET /settings/backup/ssh-key` legt beim ersten Mal ein Schlüsselpaar an und ist deshalb keine lesende Funktion.
 
+### Netz des VPN, auf Probe
+
+Bereich `server` („Server und Schutz“: Fragen, Aus), nach dem Update aus. `network.dns` und `network.split_tunnel` tragen `trial`: Nach der Bestätigung gelten sie 3 Minuten auf Probe und gehen von selbst zurück, wenn die Person nicht „Passt so“ drückt (docs/feature-net-trial.md). Sie stehen immer allein in einer Anfrage (`alone`). Rückgängig geht wieder auf Probe.
+
 ### Regeln für ändernde Funktionen
 
 Sie gelten für **jede** Funktion in `catalog/changes/`, auch für die der Plugins.

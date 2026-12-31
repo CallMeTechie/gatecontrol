@@ -146,6 +146,14 @@ async function control(b) {
   if (b.claude && b.claude.more) db().prepare("UPDATE mcp_accesses SET alone = '{}', brake_at = ?").run(Date.now());
   if (b.claude && b.claude.ended) { db().prepare('UPDATE mcp_web SET ends_at = 1 WHERE ends_at IS NOT NULL').run(); await require('../../src/services/mcp/web').sweep(); }
   if (b.claude && b.claude.moved) db().prepare("UPDATE peers SET description = 'von Kim' WHERE name LIKE 'telefon%'").run();
+  if (b.claude && b.claude.trial) {
+    const trials = require('../../src/services/netTrial');
+    const phone = db().prepare("SELECT id FROM peers WHERE name LIKE 'telefon%'").get().id;
+    db().prepare("UPDATE peers SET client_platform = 'android' WHERE id = ?").run(phone);
+    if (b.claude.trial === 'fetched') trials.fetched(phone, 'config');
+    if (b.claude.trial === 'over') { db().prepare('UPDATE net_trials SET up = up - 200000, started_at = started_at - 200000').run(); await trials._look(); }
+    if (b.claude.trial === 'allowed') { require('../../src/services/license')._overrideForTest({ vpn_peers: -1, http_routes: -1, api_tokens: true, route_auth: true, custom_dns: true }); const store = require('../../src/services/mcp/store'); for (const a of store.accesses()) store.setAccess(a.id, { enabled: true, areas: { ...JSON.parse(a.areas), server: 'ask' } }); }
+  }
   let ids;
   if (b.claude && b.claude.ids) {
     const web = (d) => db().prepare('SELECT id, enabled FROM routes WHERE domain = ?').get(d);

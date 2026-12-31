@@ -115,6 +115,7 @@ async function propose(accessId, body, now = Date.now(), { undoOf = null, byPers
   let may = byPerson ? (steps.some((s) => s.fn.locked) ? 'refuse' : 'ask') : stage.stageOfAll(steps.map((s) => s.fn), accesses.areasOf(access));
   if (may === 'refuse') throw new McpError('refused');
   if (steps.some((s) => APART.includes(s.effect) && steps.some((x) => x.effect !== s.effect))) throw new McpError('apart');
+  if (steps.length > 1 && steps.some((x) => x.fn.trial)) throw new McpError('alone');
   // the second step would meet a place the first has just changed: nobody was shown that
   const taken = steps.flatMap(placesOf);
   if (new Set(taken).size !== taken.length) throw new McpError('same_target');
@@ -269,7 +270,7 @@ async function go(id) {
     if (isHeld(now)) return end(id, 'changed', 'held');
     if (!asShown) return end(id, 'changed', 'changed');
     if (!store.moveStep(id, s.n, 'waiting', 'running')) return end(id, 'needs_attention', 'state');
-    if (now.fn.slow && now.fn.slow(params)) {
+    if (now.fn.trial || (now.fn.slow && now.fn.slow(params))) {
       const release = take(now);
       const waits = carry(r, s, now, access).catch((e) => { logger.error({ err: e.message, requestId: id }, 'mcp: request not carried out'); return false; }).then((ok) => { release(); aside.delete(waits); if (ok) schedule(id, go); });
       aside.add(waits);
@@ -283,11 +284,13 @@ async function go(id) {
 /** One step, and what became of it. → is the request to go on? */
 async function carry(r, s, now, access) {
   const id = r.id;
+  // on trial: written down at once, so that it goes on after a restart (resume)
+  const begun = async (trial) => { store.setResult(id, s.n, { trial }); if (now.undo) await keepUndo(id, s.n, now, access); };
   try {
     const result = await actor.run({ kind: 'claude', accessId: r.access_id, requestId: id, step: s.n, approvedBy: r.via === 'portal' ? r.decided_name : null },
-      () => now.fn.apply(now.params, { access, userId: access.owner_user_id, requestId: id }));
+      () => now.fn.apply(now.params, { access, userId: access.owner_user_id, requestId: id, begun }));
     store.setResult(id, s.n, result);
-    if (now.undo && !now.secret) await keepUndo(id, s.n, now, access);
+    if (now.undo && !now.secret && !now.fn.trial) await keepUndo(id, s.n, now, access);
     store.moveStep(id, s.n, 'running', 'done');
     return true;
   } catch (e) {
@@ -309,6 +312,25 @@ async function carry(r, s, now, access) {
 async function wanted(s, now, access) {
   if (!now.fn.reached) return false;
   return now.fn.reached(now.params, await now.fn.state(now.params, { access, userId: access.owner_user_id, requestId: s.request_id }), store.parse(s.before)) === true;
+}
+
+/** The trial of a step that is at work, null when it has none. */
+const trialOf = (s) => { const v = s.state === 'running' ? store.parse(s.result) : null; return v && Number.isSafeInteger(v.trial) ? v.trial : null; };
+/** After a restart: a trial goes on by itself, its request waits for the end of it as before. */
+function resume(r, s, trial, access) {
+  const release = take({ target: s.target, claims: [] });
+  const waits = require('../netTrial').ended(trial).then(async (x) => {
+    try {
+      store.setResult(r.id, s.n, require('./catalog/changes').kept(x, functions.get(s.function)));
+      store.moveStep(r.id, s.n, 'running', 'done');
+      end(r.id, 'done');
+    } catch (e) {
+      const untouched = !!access && await stillBefore(s, access);
+      store.moveStep(r.id, s.n, 'running', untouched ? 'failed' : 'attention', e instanceof McpError ? e.code : 'failed');
+      end(r.id, untouched ? 'failed' : 'needs_attention', 'failed');
+    }
+  }).catch((e) => logger.error({ err: e.message, requestId: r.id }, 'mcp: request on trial not finished')).then(() => { release(); aside.delete(waits); });
+  aside.add(waits);
 }
 
 /** The step is done whatever happens here: at worst it cannot be taken back. */
@@ -422,6 +444,8 @@ async function settle() {
   for (const r of store.inState('running')) {
     const s = store.steps(r.id).find((x) => x.state === 'running');
     const access = store.access(r.access_id);
+    const trial = s ? trialOf(s) : null;
+    if (trial !== null && functions.get(s.function) && require('../netTrial').get(trial)) { resume(r, s, trial, access); continue; }
     const untouched = !s || (!!access && await stillBefore(s, access));
     if (s) store.moveStep(r.id, s.n, 'running', untouched ? 'failed' : 'attention', 'restart');
     end(r.id, untouched ? 'failed' : 'needs_attention', 'restart');
@@ -437,4 +461,4 @@ function dropAll(code) {
   }
 }
 
-module.exports = { VALID_MS, MAX_OPEN, MAX_STEPS, propose, undo, undoable, behindSignIn, replace, beginApprove, approve, reject, begin, confirmed, row, tidy, cancel, settle, dropAll, iso, _idle: async () => { do { await Promise.all([...aside]); await chain; } while (aside.size); } };
+module.exports = { trialOf, VALID_MS, MAX_OPEN, MAX_STEPS, propose, undo, undoable, behindSignIn, replace, beginApprove, approve, reject, begin, confirmed, row, tidy, cancel, settle, dropAll, iso, _idle: async () => { do { await Promise.all([...aside]); await chain; } while (aside.size); } };

@@ -155,7 +155,7 @@ describe('the server goes down', () => {
   });
 
   it('between putting back the values and what follows from it: that is done after the start', () => {
-    const r = killed(`t.PLACES.vpn_dns.effects = async () => { ${DIE} }; await t.run({ place: 'vpn_dns', userId: 1, change: async () => s.set('custom_dns', 'neu') }); db.prepare('UPDATE net_trials SET up = up - 200000, started_at = started_at - 200000').run(); await t._look();`);
+    const r = killed(`await t.run({ place: 'vpn_dns', userId: 1, change: async () => s.set('custom_dns', 'neu') }); t.PLACES.vpn_dns.effects = async () => { ${DIE} }; db.prepare('UPDATE net_trials SET up = up - 200000, started_at = started_at - 200000').run(); await t._look();`);
     assert.deepEqual(r, ['alt', 'alt', [['returned', 'time']]]);
   });
 });
@@ -266,7 +266,7 @@ describe('what hangs, and what nobody expected', () => {
   it('N1: a change that does not end is put back after three minutes, and once more when it ends after all', async (t) => {
     t.mock.timers.enable({ apis: ['setTimeout'] });
     let go;
-    const p = change('', { change: () => { settings.set('custom_dns', '10.9.9.9'); return new Promise((r) => { go = r; }); } });
+    const p = change('', { change: async () => { settings.set('custom_dns', '10.9.9.9'); await new Promise((r) => { go = r; }); settings.set('custom_dns', '10.9.9.8'); } });
     p.catch(() => {});
     for (let i = 0; i < 5; i++) await new Promise((r) => { setImmediate(r); });
     t.mock.timers.tick(trials.TRIAL_MS);
@@ -275,17 +275,96 @@ describe('what hangs, and what nobody expected', () => {
     assert.throws(() => trials.mayRestore(), { code: 'trial_running' });
     await assert.rejects(change(), { code: 'trial_running' }, 'the same place is not free yet');
     types();
-    settings.set('custom_dns', '10.9.9.8'); // written late
-    go();
+    go(); // and writes late
     for (let i = 0; i < 50 && state()[1] !== 'late'; i++) await new Promise((r) => { setImmediate(r); });
     await trials._look();
     assert.deepEqual([dns(), state(), types()], ['10.8.0.1', ['returned', 'late'], ['returned']]);
     trials.mayRestore();
   });
 
+  describe('somebody saves the same setting by hand while the change is still at work', () => {
+    const turn = async (n = 5) => { for (let i = 0; i < n; i++) await new Promise((r) => { setImmediate(r); }); };
+    /** A change in two steps: writes, waits for go(), writes again when it is told to. */
+    const slow = (again) => { let go; const p = change('', { change: async () => { settings.set('custom_dns', '10.9.9.9'); await new Promise((r) => { go = r; }); if (again) settings.set('custom_dns', '10.9.9.8'); } }); return { p, go: () => go() }; };
+
+    it('N6: after the last thing the change wrote: theirs stays, there is no trial, and the person hears of it', async () => {
+      const x = slow(false);
+      await turn();
+      settings.set('custom_dns', '9.9.9.9');
+      x.go();
+      assert.equal((await x.p).state, 'changed');
+      wait(180000);
+      await trials._look();
+      assert.deepEqual([dns(), state()[0], types()], ['9.9.9.9', 'changed', ['changed']]);
+    });
+
+    it('N6: before it: the trial goes back to theirs, not to what was there earlier', async () => {
+      const x = slow(true);
+      await turn();
+      settings.set('custom_dns', '9.9.9.9');
+      x.go();
+      assert.equal((await x.p).state, 'trial');
+      wait(180000);
+      await trials._look();
+      assert.deepEqual([dns(), state()], ['9.9.9.9', ['returned', 'time']]);
+    });
+
+    it('N6: and the change fails: theirs stays', async () => {
+      await assert.rejects(change('', { change: async () => { settings.set('custom_dns', '10.9.9.9'); await turn(1); throw new Error('no'); } }).finally(() => {}), { message: 'no' });
+      assert.equal(dns(), '10.8.0.1');
+      let go;
+      const p = change('', { change: async () => { settings.set('custom_dns', '10.9.9.9'); await new Promise((r) => { go = r; }); throw new Error('no'); } });
+      p.catch(() => {});
+      await turn();
+      settings.set('custom_dns', '9.9.9.9');
+      go();
+      await assert.rejects(p, { message: 'no' });
+      assert.equal(dns(), '9.9.9.9');
+    });
+
+    for (const again of [false, true]) {
+      it(`Y1: it took too long, was put back, somebody saved theirs, and it ends after all, ${again ? 'writing once more' : 'writing nothing more'}: theirs stays`, async (t) => {
+        t.mock.timers.enable({ apis: ['setTimeout'] });
+        const x = slow(again);
+        x.p.catch(() => {});
+        await turn();
+        t.mock.timers.tick(trials.TRIAL_MS);
+        await assert.rejects(x.p, { code: 'too_long' });
+        assert.equal(dns(), '10.8.0.1');
+        settings.set('custom_dns', '9.9.9.9');
+        x.go();
+        await turn(50);
+        await trials._look();
+        assert.deepEqual([dns(), state()[0]], ['9.9.9.9', 'returned']);
+        t.mock.timers.reset();
+        assert.equal((await change()).state, 'trial', 'the place is free again');
+      });
+    }
+  });
+
+  it('the apps are told once more when the three minutes begin: who fetched before that did not count', async () => {
+    const calls = [];
+    trials.PLACES.vpn_dns.effects = () => { calls.push(state()[0]); };
+    await change();
+    await new Promise((r) => { setImmediate(r); });
+    assert.deepEqual(calls, ['trial']);
+  });
+
+  it('whoever waits for the end hears how it ended', async () => {
+    const a = await change();
+    const end = trials.ended(a.id);
+    wait(180000);
+    await trials._look();
+    assert.deepEqual([await end, await trials.ended(a.id), await trials.ended(9999)], [{ state: 'returned', code: 'time' }, { state: 'returned', code: 'time' }, null]);
+    const b = await change();
+    const back = trials.ended(b.id);
+    trials.dropAll();
+    assert.equal((await back).state, 'replaced');
+  });
+
   it('N2: no backup is put in while a change is being made', async () => {
     let go;
-    const p = change('', { change: () => new Promise((r) => { go = () => { settings.set('custom_dns', '10.9.9.9'); r(); }; }) });
+    const p = change('', { change: async () => { await new Promise((r) => { go = r; }); settings.set('custom_dns', '10.9.9.9'); } });
     for (let i = 0; i < 5 && !go; i++) await new Promise((r) => { setImmediate(r); });
     const backup = require('../src/services/backup');
     const file = JSON.parse(JSON.stringify(await backup.createBackup()));

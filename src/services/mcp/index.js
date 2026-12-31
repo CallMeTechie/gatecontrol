@@ -32,6 +32,13 @@ function overview(userId) {
 /** A request that ended, however: what of it was carried out can be taken back. */
 const ENDED = Object.freeze(['done', 'failed', 'changed', 'needs_attention', 'canceled']);
 
+/** A step on trial: how long still, and whether this person can keep it from there (netTrial.js). Also of one that has ended. */
+function trialView(r, who) {
+  const s = store.steps(r.id).find((x) => (require('./functions').get(x.function) || {}).trial);
+  const v = s && store.parse(s.result);
+  const t = v && Number.isSafeInteger(v.trial) ? require('../netTrial').get(v.trial, who) : null;
+  return t ? { trial: t } : {};
+}
 /** Every administrator sees every request; texts are { key, params }, a secret is not in them. */
 function view(r, who) {
   const access = store.access(r.access_id);
@@ -48,6 +55,7 @@ function view(r, who) {
     // `n` is the order it runs in; the page shows the strictest first (`first`)
     first: store.steps(r.id).slice().sort((a, b) => stage.severity(b.effect) - stage.severity(a.effect) || a.n - b.n).map((s) => s.n),
     undoOf: r.undo_of || null, replacedBy: r.replaced_by || null, braked: r.stage === 'ask' && !r.by_person && !!(access && access.brake_at), undone: (store.undoOf(r.id) || {}).state === 'done', undo: ENDED.includes(r.state) && own && !same && requests.undoable(r.id).length > 0 && (store.undoOf(r.id) || { state: 'open' }).state === 'open',
+    ...trialView(r, who),
     steps: store.steps(r.id).map((s) => ({ n: s.n, function: s.function, effect: s.effect, state: s.state, code: s.code, texts: store.parse(s.texts) })),
   };
 }
