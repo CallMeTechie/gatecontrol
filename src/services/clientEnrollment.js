@@ -377,6 +377,7 @@ async function redeemCode(rawCode, { hostname, platform, clientVersion, fingerpr
       db.prepare('UPDATE client_enrollment_codes SET token_id = ?, redeemed_peer_id = ?, redeemed_platform = ? WHERE code_hash = ?')
         .run(created.token.id, boundPeer ? boundPeer.id : null, _platformOf(platform), codeHash);
       if (bindingWanted) tokens.bindMachineFingerprint(created.token.id, fp);
+      if (boundPeer) await require('./deviceAccess').back(boundPeer.id);
       const tokenConfig = boundPeer ? await peers.getClientConfig(boundPeer.id) : null;
 
       try {
@@ -441,6 +442,8 @@ async function redeemCode(rawCode, { hostname, platform, clientVersion, fingerpr
     if (!kept.changes) throw _error('invalid_or_expired');
 
     if (bindingWanted) tokens.bindMachineFingerprint(created.token.id, fp);
+    // locked before, set up again now
+    await require('./deviceAccess').back(peer.id);
 
     // Last step that can fail — before anything irreversible happens.
     const config = await peers.getClientConfig(peer.id);

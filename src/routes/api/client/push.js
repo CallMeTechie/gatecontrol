@@ -178,17 +178,19 @@ function openStream(req, res, { cfg, via, vpnPeerId, peerId, configHash, configS
 
   const tokenId = req.tokenId;
   const userId = req.tokenUserId == null ? null : req.tokenUserId;
-  const state = control.stateFor(tokenId, peerId, configHash);
-  const conn = stream.add({ tokenId, userId, via, net: netOf(req.ip, via), vpnPeerId, res, connectedAt: store.iso() });
+  const off = require('../../../services/deviceAccess').resting({ peer_id: peerId });
+  const state = control.stateFor(tokenId, peerId, off ? null : configHash);
+  const conn = stream.add({ tokenId, userId, peerId, via, net: netOf(req.ip, via), vpnPeerId, res, connectedAt: store.iso() });
 
   stream.writeEvent(conn, 'hello', {
     server_time: new Date().toISOString(),
     keepalive_s: cfg.keepalive_s,
     retention_h: cfg.retention_h,
     via,
-    unread: store.unreadCount(tokenId),
-    topics: hub.topicsForUser(userId, text.userLang(userId)),
-    quiet: pushRouter.quietOf(userId),
+    // switched off, it hears nothing of the person (services/deviceAccess.js)
+    unread: off ? 0 : store.unreadCount(tokenId),
+    topics: off ? [] : hub.topicsForUser(userId, text.userLang(userId)),
+    quiet: pushRouter.quietOf(off ? null : userId),
     state,
   });
   // A config change while the hash was being computed: hello may carry the

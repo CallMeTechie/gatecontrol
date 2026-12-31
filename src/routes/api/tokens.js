@@ -201,15 +201,16 @@ router.patch('/:id', async (req, res) => {
 /**
  * DELETE /api/v1/tokens/:id — Revoke a token
  */
-router.delete('/:id', (req, res) => {
+router.delete('/:id', async (req, res) => {
   // Block token-based auth from deleting tokens
   if (isToken(req)) {
     return res.status(403).json({ ok: false, error: req.t('error.tokens.no_escalation') });
   }
 
   try {
-    tokens.revoke(parseInt(req.params.id, 10), req.ip);
-    res.json({ ok: true });
+    // its device leaves the VPN as well, unless another access is still on it
+    const r = await require('../../services/deviceAccess').revoke(parseInt(req.params.id, 10), req.ip, { by: req.session ? req.session.userId || null : null });
+    res.json({ ok: true, ...r });
   } catch (err) {
     logger.error({ error: err.message }, 'Failed to revoke token');
     if (err.message === 'Token not found') {

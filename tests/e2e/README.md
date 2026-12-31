@@ -387,6 +387,8 @@ selbst (`page.route`): Kein Test schickt eine Löschanfrage für einen echten Sy
 `61-ssh-files-copy.js` (`sshfilescopy`) prüft mit derselben App Kopieren und Verschieben, `62-ssh-files-text.js` (`sshfilestext`) das
 Bearbeiten von Textdateien.
 
+`63-device-access.js` (`deviceaccess`) prüft, was gefragt wird und gilt, wenn ein Gerät, ein Zugang, ein Konto oder eine Person endet.
+
 `56-claude-code.js` (`claudecode`) mit eigener App: der Zugang für Claude Code an einem Rechner, von der Einrichtung des Passkeys
 über das Verbinden bis zum Protokoll. Den Agenten und Claude Code spielt der Test mit echten Aufrufen an `/mcp`.
 

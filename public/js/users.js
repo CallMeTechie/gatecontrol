@@ -472,9 +472,11 @@
   // ── Owner-less accesses ────────────────────────────────────────────
   async function loadOrphans() {
     if (PROFILE) return;
+    loadNoDevice();
     try {
       const data = await call('GET', '/api/v1/users/unassigned-tokens');
       state.orphans = data.tokens || [];
+      state.here = data.here == null ? null : data.here;
       if (data.machine_binding) state.mb = data.machine_binding;
     } catch (_) { state.orphans = []; }
     const box = $('us-orphans');
@@ -514,6 +516,38 @@
       ]));
     });
   }
+  // ── Accesses of apps whose device is gone (services/deviceAccess.js) ─
+  async function loadNoDevice() {
+    try { state.noDevice = (await call('GET', '/api/v1/users/tokens-without-device')).tokens || []; } catch (_) { state.noDevice = []; }
+    const n = state.noDevice.length;
+    show($('us-nodev'), n > 0);
+    if (n) {
+      $('us-nodev-title').textContent = P('us.nodev.title', n);
+      $('us-nodev-text').textContent = P('us.nodev.text', n);
+    }
+    if ($('us-dlg-nodev').style.display === 'flex') renderNoDevice();
+  }
+  function renderNoDevice() {
+    const list = clear($('us-nodev-list'));
+    if (!state.noDevice.length) { list.appendChild(el('li', { class: 'us-muted' }, T('us.nodev.empty'))); return; }
+    state.noDevice.forEach((t) => {
+      const keep = el('button', { type: 'button', class: 'btn btn-sm btn-ghost' }, T('us.nodev.keep'));
+      const revoke = el('button', { type: 'button', class: 'btn btn-sm us-btn-danger' }, T('us.revoke'));
+      keep.addEventListener('click', async () => {
+        window.btnLoading(keep);
+        try { await call('PUT', '/api/v1/users/tokens-without-device/' + t.id + '/keep'); await loadNoDevice(); } catch (err) { window.btnReset(keep); D.alert({ message: errMsg(err), danger: true }); }
+      });
+      revoke.addEventListener('click', () => revokeToken({ id: t.id, name: t.name, enrolled: true, peer_id: null, gone: true }, async () => { await Promise.all([loadOrphans(), loadUsers()]); }));
+      list.appendChild(el('li', { class: 'us-orph' }, [
+        el('div', { class: 'us-orph-info' }, [
+          el('b', null, t.name),
+          el('div', { class: 'us-hint' }, (t.user || T('us.nodev.nobody')) + ' · ' + (t.last_used_at ? T('us.used_when', { when: rel(t.last_used_at) }) : T('us.nodev.unused'))),
+        ]),
+        el('div', { class: 'us-orph-ctl' }, [keep, revoke]),
+      ]));
+    });
+  }
+  if ($('us-nodev-open')) $('us-nodev-open').addEventListener('click', () => { renderNoDevice(); openDlg('us-dlg-nodev'); });
   if ($('us-orphans-assign')) $('us-orphans-assign').addEventListener('click', () => { renderOrphanDialog(); openDlg('us-dlg-orphans'); });
 
   // ── Profile: address, data, header ─────────────────────────────────
@@ -987,8 +1021,9 @@
     });
     if (!ok) return false;
     try {
-      await call('PUT', '/api/v1/users/' + u.id + '/toggle');
+      const res = await call('PUT', '/api/v1/users/' + u.id + '/toggle');
       toast(off ? T('us.toast.enabled', { name }) : T('us.toast.disabled', { name }));
+      if (off && res.devices && res.devices.left) D.alert({ message: P('us.confirm.left_off', res.devices.left) });
       await loadUsers();
       if (state.selId === u.id) await refreshDetail();
       return true;
@@ -1212,10 +1247,11 @@
 
   async function revokeToken(t, after) {
     const ok = await D.confirm({
-      title: T('us.confirm.revoke_title', { name: t.name }),
-      message: isDevice(t) ? T('us.confirm.revoke_device') : T('us.confirm.revoke_api'),
-      okLabel: T('us.confirm.revoke_ok'),
       danger: true,
+      title: T('us.confirm.revoke_title', { name: t.name }),
+      message: T(!isDevice(t) ? 'us.confirm.revoke_api' : (t.gone ? 'us.nodev.revoke_text' : (t.shares_device ? 'us.confirm.revoke_shared' : 'us.confirm.revoke_device')))
+        + (!t.shares_device && t.peer_id != null && t.peer_id === state.here ? ' ' + T('us.confirm.own_device') : ''),
+      okLabel: T('us.confirm.revoke_ok'),
     });
     if (!ok) return false;
     try {
@@ -2273,12 +2309,24 @@
       const res = await call('GET', '/api/v1/users/' + u.id + '/delete-impact');
       const im = res.impact;
       clear(list);
-      const devs = im.tokens.filter((t) => t.device);
+      const dv = im.devices;
+      const offIds = dv.off.map((p) => p.id);
+      const some = (arr) => arr.slice(0, 6).map((x) => '„' + x.name + '“').join(', ') + (arr.length > 6 ? ' ' + P('us.del.more', arr.length - 6) : '');
+      const devs = im.tokens.filter((t) => t.device && !offIds.includes(t.peer_id));
       const apis = im.tokens.filter((t) => !t.device);
       const q = (arr) => arr.map((x) => '„' + x.name + '“').join(', ');
+      if (dv.off.length) {
+        list.appendChild(effect('us-dot-crit', P('us.del.off', dv.off.length), T('us.del.off_text', { names: some(dv.off) })));
+        const web = dv.off.filter((p) => p.on && p.addresses);
+        const claude = dv.off.filter((p) => p.claude);
+        if (web.length) list.appendChild(effect('us-dot-crit', T('us.del.web_title'), T('us.del.web_text', { names: web.map((p) => '„' + p.name + '“ (' + P('us.del.web_n', p.addresses) + ')').join(', ') })));
+        if (claude.length) list.appendChild(effect('us-dot-warn', T('us.del.claude_title'), T('us.del.claude_text', { names: some(claude) })));
+        list.appendChild(effect('us-dot-off', T('us.del.find_title'), T('us.del.find_text')));
+      }
       if (devs.length) list.appendChild(effect('us-dot-crit', P('us.del.dev', devs.length), T('us.del.dev_text', { names: q(devs) })));
       if (apis.length) list.appendChild(effect('us-dot-crit', P('us.del.api', apis.length), T('us.del.api_text', { names: q(apis) })));
-      if (im.peers.length) list.appendChild(effect('us-dot-warn', P('us.del.peer', im.peers.length), T('us.del.peer_text', { names: im.peers.map((p) => '„' + p.name + '“ (' + p.ip + ')').join(', ') })));
+      if (dv.stay.length) list.appendChild(effect('us-dot-off', P('us.del.stay', dv.stay.length), T('us.del.stay_text', { names: some(dv.stay) })));
+      if (dv.gateways.length) list.appendChild(effect('us-dot-warn', P('us.del.gw', dv.gateways.length), T('us.del.gw_text', { names: some(dv.gateways) })));
       const vis = im.routes.concat(im.rdp);
       const removed = vis.filter((r) => !r.onlyThisUser);
       const hidden = vis.filter((r) => r.onlyThisUser);

@@ -385,6 +385,27 @@ solche Änderung oder verlängerst du die Dauer, bleibt jeder angemeldet.
   Anmeldung auch für sie. Das betrifft Seiten, die sich ständig selbst
   aktualisieren, zum Beispiel eine Haussteuerung.
 
+### Gerät verloren, ausgeschaltet oder gelöscht – was gilt dann?
+
+Ein Gerät und der Zugang seiner App gehören zusammen. Was du mit dem Gerät
+machst, gilt immer für beides: die App **und** das VPN.
+
+| Was du tust | Was passiert | Geht es wieder? |
+|---|---|---|
+| **Sperren** (Portal, „Meine Geräte“) oder Zugang **widerrufen** | Das Gerät kommt weder in die App noch ins VPN | Ja, nach neuer Einrichtung |
+| Gerät **deaktivieren**, oder es läuft ab | Dasselbe, solange es aus ist | Ja, beim Aktivieren, ohne neue Einrichtung |
+| Gerät **löschen** | Dasselbe, für immer | Nur als neues Gerät |
+| **Konto deaktivieren** | Alle Geräte der Person sind aus | Beim Aktivieren gehen genau diese wieder an, ohne neue Einrichtung |
+| **Person löschen** | Ihre Geräte werden ausgeschaltet, nicht gelöscht | Ja: unter „Peers / Clients“ mit dem Filter „Ohne Besitzer“ jemandem zuordnen, einschalten, App neu einrichten |
+
+- **Mehrere Zugänge an einem Gerät:** Widerruft ein Administrator nur einen,
+  bleibt das Gerät an, bis auch der letzte weg ist. Die Rückfrage sagt das.
+- **Gateways** bleiben beim Deaktivieren oder Löschen einer Person immer an, denn
+  daran hängen das Heimnetz und seine Webadressen.
+- **App-Zugänge ohne Gerät:** Gibt es aus älteren Versionen noch solche, steht
+  oben auf der Seite „Benutzer“ ein Hinweis mit einer Liste. Sieh sie durch und
+  widerrufe, was du nicht kennst. GateControl beendet sie nicht von selbst.
+
 ### Was ist im Backup?
 
 GateControl kennt drei Sicherungen. Du findest alle unter „Einstellungen“ →

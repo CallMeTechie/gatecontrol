@@ -854,10 +854,12 @@ var DT = function (k, p) { return D.t(k, p); };
   window.addEventListener('resize', closeMenu);
 
   // ─── Enable / disable (asks first when the device is connected) ─
+  /** „You are connected by this very device“ */
+  function ownHint(list) { return list.some(function (p) { return p.this_device; }) ? ' ' + L('pl.confirm_own') : ''; }
   async function togglePeer(id) {
     var p = peerById(id);
-    if (p && p.enabled && p.isOnline) {
-      var ok = await D.confirm({ message: L('pl.confirm_disable_online', { name: p.name }), danger: true, okLabel: L('pl.act_disable') });
+    if (p && p.enabled) {
+      var ok = await D.confirm({ danger: true, title: L('pl.confirm_disable_title', { name: p.name }), message: L('pl.confirm_disable') + (p.isOnline ? ' ' + L('pl.confirm_disable_online') : '') + ownHint([p]), okLabel: L('pl.act_disable') });
       if (!ok) return;
     }
     try {
@@ -925,11 +927,11 @@ var DT = function (k, p) { return D.t(k, p); };
       if (act === 'enable') return bulkDone(await api.post('/api/peers/batch', { action: 'enable', ids: ids() }));
       if (act === 'disable') {
         var online = selectedPeers().filter(function (p) { return p.enabled && p.isOnline; }).length;
-        if (online && !await D.confirm({ message: L('pl.bulk_confirm_disable_online', { n: online }), danger: true, okLabel: L('pl.bulk_disable') })) return;
+        if (!await D.confirm({ danger: true, message: L('pl.bulk_confirm_disable', { n: n }) + (online ? ' ' + L('pl.bulk_confirm_disable_online', { n: online }) : '') + ownHint(selectedPeers()), okLabel: L('pl.bulk_disable') })) return;
         return bulkDone(await api.post('/api/peers/batch', { action: 'disable', ids: ids() }));
       }
       if (act === 'delete') {
-        if (!await D.confirm({ message: L('pl.bulk_confirm_delete', { n: n }), danger: true, okLabel: DT('common.delete') })) return;
+        if (!await D.confirm({ message: L('pl.bulk_confirm_delete', { n: n }) + ownHint(selectedPeers()), danger: true, okLabel: DT('common.delete') })) return;
         return bulkDone(await api.post('/api/peers/batch', { action: 'delete', ids: ids() }));
       }
       if (act === 'group') {
@@ -1749,7 +1751,7 @@ var DT = function (k, p) { return D.t(k, p); };
   function showConfirmDelete(id, name) {
     pendingDeleteId = id;
     document.getElementById('confirm-message').textContent =
-      (GC.t['peers.confirm_delete'] || 'Are you sure you want to delete this peer?').replace('?', ' "' + (name || id) + '"?');
+      L('pl.confirm_delete', { name: name || id }) + ownHint([peerById(id)].filter(Boolean));
     openModal('modal-confirm');
   }
 

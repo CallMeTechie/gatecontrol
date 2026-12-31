@@ -46,7 +46,7 @@ function stripSensitive(row) {
   // 2FA secret and recovery-code hashes never leave the service; the
   // totp_enabled flag stays (users list badge / policy checks). Instead of
   // the hash only the fact that a real password exists is exposed.
-  const { password_hash, totp_secret_enc, recovery_codes, webauthn_user_id, portal_pin_hash, factor_removed_at, ...rest } = row;
+  const { password_hash, totp_secret_enc, recovery_codes, webauthn_user_id, portal_pin_hash, factor_removed_at, disabled_peer_ids, ...rest } = row;
   if (password_hash !== undefined) rest.has_password = !!password_hash && password_hash !== NO_PASSWORD_SENTINEL;
   // Portal PIN (shared devices): only whether one is set.
   if (portal_pin_hash !== undefined) rest.has_portal_pin = !!portal_pin_hash;
@@ -611,8 +611,10 @@ function deleteImpact(id) {
   const activityCount = count(`SELECT COUNT(*) AS c FROM activity_log WHERE json_valid(details) AND json_extract(details, '$.userId') = ?`);
   return {
     user: { id: user.id, username: user.username, role: user.role },
-    tokens: tokens.map((t) => ({ id: t.id, name: t.name, device: t.peer_id != null || t.enrolled === 1 })),
+    tokens: tokens.map((t) => ({ id: t.id, name: t.name, peer_id: t.peer_id, device: t.peer_id != null || t.enrolled === 1 })),
     peers,
+    // switched off, on because somebody else uses them, and gateways (services/deviceAccess.js)
+    devices: require('./deviceAccess').whenDeleted(id),
     routes,
     rdp,
     activity: activityCount,
@@ -644,11 +646,11 @@ function stripFromVisibility(db, table, id) {
 }
 
 /**
- * Delete a user. Prevents deleting the last admin. Tokens are deleted,
- * owned peers stay without an owner, visibility entries are removed (see
+ * Delete a user. Prevents deleting the last admin. Tokens are deleted, the devices are switched off
+ * and stay without an owner (gateways stay on; `wait` gets the promise of the running interface), visibility entries are removed (see
  * deleteImpact) and so are owner rows of the former built-in integrations.
  */
-function remove(id, { actorId = null, ip = null } = {}) {
+function remove(id, { actorId = null, ip = null, wait = [] } = {}) {
   assertPerson(id);
   const db = getDb();
   const user = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
@@ -669,8 +671,12 @@ function remove(id, { actorId = null, ip = null } = {}) {
   // the person's app devices go with the tokens (hook devicesChanged): read them before
   let devices = [];
   try { devices = user.enabled === 1 ? require('./plugins/devices').entriesFor({ userId: id }, 'user_deleted') : []; } catch { devices = []; }
+  const device = require('./deviceAccess');
+  const off = impact.devices.off.map((p) => p.id);
+  const left = require('./peers').leaving(impact.devices.off.filter((p) => p.on).map((p) => p.id));
+  let ended = [];
   db.transaction(() => {
-    db.prepare('DELETE FROM api_tokens WHERE user_id = ?').run(id);
+    ended = device.offWithPerson(id, off);
     // Positions the person shared go with the person (the peers stay).
     db.prepare('DELETE FROM device_locations WHERE user_id = ?').run(id);
     db.prepare('UPDATE peers SET user_id = NULL WHERE user_id = ?').run(id);
@@ -680,6 +686,9 @@ function remove(id, { actorId = null, ip = null } = {}) {
     db.prepare('DELETE FROM users WHERE id = ?').run(id);
   })();
   endRemote(id, 'user_deleted');
+  for (const t of ended) { require('./notify').onTokenRevoked(t); require('./remote/revoke').token(t); }
+  const done = left().catch((err) => logger.warn({ err: err.message, userId: id }, 'devices of a deleted person are off, but the VPN did not take it over yet'));
+  wait.push(done);
   if (memberships.length) {
     try { require('./groups').userDeleted(id, memberships); } catch (err) {
       logger.warn({ err: err.message }, 'group change events for a deleted user skipped');
@@ -693,7 +702,7 @@ function remove(id, { actorId = null, ip = null } = {}) {
     source: 'admin',
     ipAddress: ip,
     severity: 'warning',
-    details: { userId: id, actorId, tokens: impact.tokens.length, peers: impact.peers.length },
+    details: { userId: id, actorId, tokens: ended.length, peers: impact.peers.length, switched_off: impact.devices.off.filter((p) => p.on).map((p) => ({ id: p.id, name: p.name })) },
   });
 
   logger.info({ userId: id, username: user.username }, 'User deleted');

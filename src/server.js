@@ -264,6 +264,9 @@ async function start() {
     // DNS entries nobody made: gone where that changes nothing (services/peerDns.js). Never throws.
     require('./services/peerDns').settle();
 
+    // Accesses of apps without a device: said once. Never throws.
+    require('./services/deviceAccess').report();
+
     // A network change on trial goes on, or is put back now (services/netTrial.js). Never throws.
     require('./services/netTrial').start();
 

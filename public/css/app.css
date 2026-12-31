@@ -6542,6 +6542,8 @@ a.sc-item:hover { border-color: var(--teal); color: var(--teal); }
 /* dialogs */
 .us-dlg .modal{max-height:calc(100vh - 64px); display:flex; flex-direction:column}
 .us-modal-sm{max-width:520px}
+.us-modal .modal-foot{flex-wrap:wrap}
+.us-del-intro:focus{outline:none}
 .us-modal-md{max-width:680px}
 .us-modal-lg{max-width:760px}
 .us-modal-xl{max-width:1100px}

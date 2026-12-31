@@ -317,6 +317,7 @@ async function remove(id) {
   const endRemote = remoteSessionsOf([id]);
   // Delete the peer row and its access rules atomically.
   db.transaction(() => {
+    require('./deviceAccess').endWith([id]);
     db.prepare('DELETE FROM peers WHERE id = ?').run(id);
     require('./accessRules').deleteForTarget('peer', id);
   })();
@@ -386,7 +387,7 @@ async function toggle(id, { by = null } = {}) {
   if (!peer) throw new Error('Peer not found');
 
   const newState = peer.enabled ? 0 : 1;
-  db.prepare('UPDATE peers SET enabled = ?, updated_at = datetime(\'now\') WHERE id = ?').run(newState, id);
+  db.prepare('UPDATE peers SET enabled = ?, off_reason = NULL, updated_at = datetime(\'now\') WHERE id = ?').run(newState, id);
   gatewaySshPeerChanged(peer, { ...peer, enabled: newState });
   if (!newState) remoteSessionsOf([id])();
 
@@ -721,6 +722,25 @@ async function checkExpiredPeers() {
 }
 
 /**
+ * Devices that a transaction of somebody else switches off (users.remove). Call it before; what it gives, after: their
+ * remote sessions end, they hear it, and they leave the running interface.
+ */
+function leaving(ids) {
+  const endRemote = remoteSessionsOf(ids);
+  const keys = ids.length ? getDb().prepare(`SELECT public_key FROM peers WHERE id IN (${ids.map(() => '?').join(',')})`).all(...ids).map((p) => p.public_key).filter(Boolean) : [];
+  return async () => {
+    if (!ids.length) return;
+    pushControl((control) => control.peerState(ids, false));
+    endRemote('device_disabled');
+    await rewriteWgConfig();
+    for (const k of keys) {
+      try { await wireguard.removePeer(k); } catch (err) { logger.warn({ err: err.message }, 'removing peer from running WireGuard interface failed'); }
+    }
+    dns.scheduleRebuild();
+  };
+}
+
+/**
  * Batch enable, disable, or delete peers.
  * Returns the count of affected peers.
  */
@@ -752,7 +772,7 @@ async function batch(action, ids, { by = null } = {}) {
 
   const endRemote = action === 'enable' ? null : remoteSessionsOf(ids);
   if (action === 'enable') {
-    db.prepare(`UPDATE peers SET enabled = 1, updated_at = datetime('now') WHERE id IN (${placeholders})`).run(...ids);
+    db.prepare(`UPDATE peers SET enabled = 1, off_reason = NULL, updated_at = datetime('now') WHERE id IN (${placeholders})`).run(...ids);
   } else if (action === 'disable') {
     db.prepare(`UPDATE peers SET enabled = 0, updated_at = datetime('now') WHERE id IN (${placeholders})`).run(...ids);
   } else if (action === 'delete') {
@@ -767,6 +787,7 @@ async function batch(action, ids, { by = null } = {}) {
     }
     // Delete rows + their access rules atomically (one transaction).
     db.transaction(() => {
+      require('./deviceAccess').endWith(ids);
       db.prepare(`DELETE FROM peers WHERE id IN (${placeholders})`).run(...ids);
       db.prepare(`UPDATE routes SET peer_id = NULL WHERE peer_id IN (${placeholders})`).run(...ids);
       db.prepare(`DELETE FROM access_rules WHERE target_type = 'peer' AND target_id IN (${placeholders})`).run(...ids);
@@ -1072,6 +1093,7 @@ function peersOfOwner(userId) {
 
 module.exports = {
   getAll,
+  leaving,
   batchGroup,
   batchAddTag,
   getById,

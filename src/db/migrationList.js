@@ -5323,6 +5323,18 @@ const migrations = [
     sql: `
       UPDATE routes SET monitoring_status = NULL, monitoring_last_change = NULL, monitoring_response_time = NULL WHERE target_kind = 'gateway';`,
   },
+  {
+    version: 191,
+    name: 'device_access',
+    // A device and the access of its app belong together (docs/feature-device-access.md). off_reason 'access': switched off
+    // because its access ended, on again when it is set up anew. disabled_peer_ids: what disabling the account switched off.
+    // token_id: the app that opened a web address; without its access, or with the device off, the session does not count.
+    sql: `
+      ALTER TABLE peers ADD COLUMN off_reason TEXT;
+      ALTER TABLE users ADD COLUMN disabled_peer_ids TEXT;
+      ALTER TABLE route_auth_sessions ADD COLUMN token_id INTEGER;`,
+    detect: (db) => hasColumn(db, 'peers', 'off_reason') && hasColumn(db, 'users', 'disabled_peer_ids') && hasColumn(db, 'route_auth_sessions', 'token_id'),
+  },
 ];
 
 module.exports = { migrations };

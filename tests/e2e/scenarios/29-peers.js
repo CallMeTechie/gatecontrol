@@ -184,6 +184,8 @@ module.exports = (ctx) => {
         await page.check(`#pl-table .pl-cb[data-batch-id="${S.a}"]`);
         await page.check(`#pl-table .pl-cb[data-batch-id="${S.b}"]`);
         await page.click('#pl-bulkbar [data-bulk="disable"]');
+        await page.waitForSelector('.gcd-dialog .gcd-ok');
+        await page.click('.gcd-dialog .gcd-ok');
         step('bulk "Deaktivieren"', await until(page, () => !document.querySelector('#pl-bulkbar:not([hidden])'))
           && !(await peer(page, S.a)).enabled && !(await peer(page, S.b)).enabled);
 

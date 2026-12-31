@@ -225,11 +225,27 @@ router.post('/', async (req, res) => {
 router.get('/unassigned-tokens', (req, res) => {
   try {
     const list = withPeers(tokens.toAdminList(tokens.listUnassigned()));
-    res.json({ ok: true, tokens: list, machine_binding: tokens.machineBindingState() });
+    res.json({ ok: true, tokens: list, here: require('../../services/deviceAccess').deviceAt(req.ip), machine_binding: tokens.machineBindingState() });
   } catch (err) {
     logger.error({ error: err.message }, 'Failed to list unassigned tokens');
     res.status(500).json({ ok: false, error: req.t('error.users.unassigned_tokens') });
   }
+});
+
+/**
+ * GET /api/v1/users/tokens-without-device — accesses of apps whose device is gone (services/deviceAccess.js)
+ * PUT /api/v1/users/tokens-without-device/:tokenId/keep — this one is all right
+ */
+router.get('/tokens-without-device', (req, res) => {
+  const names = new Map(users.list().map((u) => [u.id, u.display_name || u.username]));
+  res.json({ ok: true, tokens: require('../../services/deviceAccess').withoutDevice().map((t) => ({ ...t, user: t.user_id == null ? null : names.get(t.user_id) || null })) });
+});
+router.put('/tokens-without-device/:tokenId/keep', (req, res) => {
+  const id = Number(req.params.tokenId);
+  const device = require('../../services/deviceAccess');
+  if (!device.withoutDevice().some((t) => t.id === id)) return res.status(404).json({ ok: false, error: req.t('error.tokens.not_found') });
+  device.keep(id);
+  return res.json({ ok: true });
 });
 
 function childOf(id) {
@@ -255,6 +271,7 @@ router.get('/:id', (req, res) => {
       .all(id).map((p) => ({ id: p.id, name: p.name, ip: String(p.allowed_ips || '').split('/')[0] }));
     const enabledAdmins = getDb().prepare("SELECT COUNT(*) AS c FROM users WHERE role = 'admin' AND enabled = 1").get().c;
     res.json({
+      here: require('../../services/deviceAccess').deviceAt(req.ip),
       ok: true,
       // administrators always see the picture; avatarHidden: "für andere verborgen" (who sees it is the person's choice)
       user: { ...user, ...lookOf(avatars.info(id)), ...hiddenOf(avatars.info(id)) },
@@ -735,16 +752,18 @@ router.put('/:id/color', avatarWriteLimiter, avatarTarget, avatarApi.putColor);
 /**
  * DELETE /api/v1/users/:id — Delete user (prevent self-deletion)
  */
-router.delete('/:id', (req, res) => {
+router.delete('/:id', async (req, res) => {
   try {
     const id = parseId(req);
     if (!id) return res.status(404).json({ ok: false, error: req.t('error.users.not_found') });
     if (id === req.session.userId) {
       return res.status(400).json({ ok: false, error: req.t('error.users.self_delete') });
     }
-    users.remove(id, { actorId: req.session.userId, ip: req.ip });
+    const wait = [];
+    users.remove(id, { actorId: req.session.userId, ip: req.ip, wait });
     // Invalidate the deleted user's sessions (route-level, like the password-change flow).
     revokeSessions(req, id, 'user deleted');
+    await Promise.all(wait);
     res.json({ ok: true });
   } catch (err) {
     logger.error({ error: err.message }, 'Failed to delete user');
@@ -773,7 +792,10 @@ router.put('/:id/toggle', async (req, res) => {
     if (user && user.enabled !== 1) {
       revokeSessions(req, id, 'user disabled');
     }
-    res.json({ ok: true, user });
+    // and its devices leave the VPN; enabled again, those this switched off come back
+    const device = require('../../services/deviceAccess');
+    const devices = user.enabled !== 1 ? { off: await device.personOff(id, { by: req.session.userId }) } : await device.personOn(id, { by: req.session.userId });
+    res.json({ ok: true, user, devices });
   } catch (err) {
     logger.error({ error: err.message }, 'Failed to toggle user');
     if (sendKnownError(req, res, err)) return undefined;

@@ -1,0 +1,113 @@
+'use strict';
+
+// A device and the access of its app belong together (docs/feature-device-access.md): what is asked before a device is
+// switched off or deleted, an access revoked, an account disabled or a person deleted — and the list of accesses whose device
+// is gone. Selectors, attributes and API answers; the texts are looked at for the names and numbers only.
+
+const crypto = require('node:crypto');
+
+module.exports = (ctx) => {
+  const { BASE, step, shot } = ctx;
+  const until = (page, fn, arg) => page.waitForFunction(fn, arg, { timeout: 8000 }).then(() => true, () => false);
+  const withDb = (fn) => { const D = require('better-sqlite3'); const db = new D(process.env.GC_DB_PATH); db.pragma('busy_timeout = 5000'); try { return fn(db); } finally { db.close(); } };
+
+  function seed() {
+    return withDb((db) => {
+      // room for these below the number of devices the licence allows, whatever the other scenarios left on
+      const rest = db.prepare('SELECT id FROM peers WHERE enabled = 1').all().map((x) => x.id);
+      db.prepare('UPDATE peers SET enabled = 0').run();
+      const person = Number(db.prepare("INSERT INTO users (username, password_hash, display_name, role) VALUES ('e2e-sam', '!', 'Sam Beispiel', 'user')").run().lastInsertRowid);
+      const peer = (name, ip, type = 'regular') => Number(db.prepare('INSERT INTO peers (name, public_key, allowed_ips, enabled, peer_type, user_id) VALUES (?, ?, ?, 1, ?, ?)').run(name, crypto.randomBytes(32).toString('base64'), `${ip}/32`, type, person).lastInsertRowid);
+      const token = (name, peerId, user = person) => Number(db.prepare("INSERT INTO api_tokens (name, token_hash, scopes, user_id, peer_id, enrolled, last_used_at) VALUES (?, ?, '[\"client\"]', ?, ?, 1, datetime('now', '-3 days'))").run(name, crypto.randomBytes(32).toString('hex'), user, peerId).lastInsertRowid);
+      const [phone, laptop, home, nas] = [peer('sam-handy', '10.8.0.201'), peer('sam-laptop', '10.8.0.202'), peer('sam-zuhause', '10.8.0.204', 'gateway'), peer('sam-nas', '10.8.0.203')];
+      // the licence of the test allows three at a time: the fourth is on only at the end
+      db.prepare('UPDATE peers SET enabled = 0 WHERE id = ?').run(nas);
+      for (const [i, d] of ['bilder', 'musik'].entries()) db.prepare("INSERT INTO routes (domain, target_ip, target_port, enabled, route_type, peer_id) VALUES (?, '10.8.0.203', ?, 1, 'http', ?)").run(`${d}.e2e-sam.example.com`, 8000 + i, nas);
+      const t = { phone: token('App: sam-handy', phone), laptop: token('App: sam-laptop', laptop), gone: token('App: altes-tablet', null), gone2: token('App: alter-laptop', null, null) };
+      return { rest, person, phone, laptop, nas, home, t };
+    });
+  }
+  const on = (id) => withDb((db) => (db.prepare('SELECT enabled FROM peers WHERE id = ?').get(id) || {}).enabled === 1);
+  const left = (id) => withDb((db) => !!db.prepare('SELECT 1 FROM api_tokens WHERE id = ?').get(id));
+  const asks = async (page) => { await page.waitForSelector('.gcd-dialog .gcd-ok', { timeout: 5000 }); return page.textContent('.gcd-dialog'); };
+  const yes = async (page) => { await page.click('.gcd-dialog .gcd-ok'); await until(page, () => !document.querySelector('.gcd-dialog')); };
+
+  return {
+    async deviceaccess(page) {
+      await page.context().clearCookies();
+      await ctx.login(page);
+      const S = seed();
+
+      // ── Accesses without a device ──
+      await page.goto(BASE + '/users');
+      step('accesses without a device are pointed out', await until(page, () => !document.getElementById('us-nodev').hidden));
+      await shot(page, 'device-access-hint');
+      await page.click('#us-nodev-open');
+      step('… and listed', await until(page, () => document.querySelectorAll('#us-nodev-list .us-orph').length >= 2));
+      await shot(page, 'device-access-list');
+      const before = await page.locator('#us-nodev-list .us-orph').count();
+      const row = (name) => page.locator('#us-nodev-list .us-orph', { hasText: name });
+      await row('altes-tablet').locator('button').nth(0).click();
+      step('"all right" takes one off the list and ends nothing', await until(page, (n) => document.querySelectorAll('#us-nodev-list .us-orph').length === n - 1, before) && left(S.t.gone));
+      await row('alter-laptop').locator('button').nth(1).click();
+      await asks(page);
+      await yes(page);
+      step('"revoke" ends the other', await until(page, (n) => document.querySelectorAll('#us-nodev-list .us-orph').length === n - 2, before) && !left(S.t.gone2));
+
+      // ── Switching a device off asks ──
+      await page.goto(BASE + '/peers');
+      await page.click('#pl-view [data-view="cards"]');
+      const sw = `.pl-card[data-peer-id="${S.laptop}"] [data-action="toggle"]`;
+      await until(page, (s) => !!document.querySelector(s), sw);
+      await page.click(sw);
+      step('switching off asks, with the name of the device', /sam-laptop/.test(await asks(page)) && on(S.laptop));
+      await shot(page, 'device-access-off');
+      await yes(page);
+      step('… then it is off, and its access is kept', await until(page, (s) => { const x = document.querySelector(s); return !!x && x.getAttribute('aria-checked') === 'false'; }, sw) && !on(S.laptop) && left(S.t.laptop));
+      await page.click(sw);
+      step('switching on asks nothing', await until(page, (s) => { const x = document.querySelector(s); return !!x && x.getAttribute('aria-checked') === 'true'; }, sw) && on(S.laptop));
+
+      // ── Account disabled and enabled ──
+      await page.goto(`${BASE}/users/${S.person}`);
+      await until(page, () => !document.getElementById('up-toggle').disabled);
+      await page.click('#up-toggle');
+      await asks(page);
+      await shot(page, 'device-access-account');
+      await yes(page);
+      await until(page, () => !document.getElementById('up-toggle').disabled);
+      await page.waitForTimeout(600);
+      step('disabled: the devices are off, the gateway stays on', !on(S.phone) && !on(S.laptop) && on(S.home));
+      await page.click('#up-toggle');
+      await asks(page);
+      await yes(page);
+      await page.waitForTimeout(600);
+      step('enabled: they are on again, and only they', on(S.phone) && on(S.laptop) && !on(S.nas));
+
+      // ── Access of a device revoked ──
+      await page.goto(`${BASE}/users/${S.person}?tab=access`);
+      const revoke = page.locator(`.us-item[data-token-id="${S.t.phone}"] .us-btn-danger`);
+      step('the devices of the person can be revoked', await revoke.waitFor({ timeout: 8000 }).then(() => true, () => false));
+      await revoke.click();
+      await asks(page);
+      await shot(page, 'device-access-revoke');
+      await yes(page);
+      step('revoked: the device is off as well', await until(page, () => !document.querySelector('.gcd-dialog')) && !on(S.phone) && on(S.laptop) && !left(S.t.phone));
+
+      // ── Person deleted ──
+      withDb((db) => db.prepare('UPDATE peers SET enabled = 1 WHERE id = ?').run(S.nas));
+      await page.goto(`${BASE}/users/${S.person}`);
+      await until(page, () => !document.getElementById('up-more').disabled);
+      await page.click('#up-more');
+      await page.click('#up-act-delete');
+      step('the dialog names devices, web addresses and the gateway', await until(page, () => { const x = document.getElementById('us-del-effects').textContent; return ['sam-handy', 'sam-laptop', 'sam-nas', 'sam-zuhause'].every((n) => x.includes(n)) && document.querySelectorAll('#us-del-effects li').length >= 4; }));
+      await shot(page, 'device-access-delete');
+      await page.fill('#us-del-confirm', 'e2e-sam');
+      await page.click('#us-del-ok');
+      await page.waitForURL(BASE + '/users');
+      step('deleted: the devices are off and still there, the gateway is on, the accesses are gone', !on(S.phone) && !on(S.nas) && on(S.home) && !left(S.t.phone) && !left(S.t.laptop)
+        && withDb((db) => db.prepare('SELECT COUNT(*) AS n FROM peers WHERE id IN (?, ?, ?, ?) AND user_id IS NULL').get(S.phone, S.laptop, S.nas, S.home).n) === 4);
+      step('the list is there again, without the person', await until(page, (id) => document.querySelectorAll('.us-row').length > 0 && !document.querySelector(`.us-row[data-user-id="${id}"]`), S.person));
+      withDb((db) => { for (const id of S.rest) db.prepare('UPDATE peers SET enabled = 1 WHERE id = ?').run(id); db.prepare('DELETE FROM peers WHERE id IN (?, ?, ?, ?)').run(S.phone, S.laptop, S.nas, S.home); db.prepare("DELETE FROM routes WHERE domain LIKE '%.e2e-sam.example.com'").run(); db.prepare('DELETE FROM api_tokens WHERE id = ?').run(S.t.gone); });
+    },
+  };
+};

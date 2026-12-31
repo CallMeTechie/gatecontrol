@@ -107,7 +107,9 @@ router.get('/devices', (req, res) => {
   try {
     const { withPeers } = require('../../services/tokenPeers');
     const own = withPeers(tokens.listByUserId(req.meUserId));
+    const here = require('../../services/deviceAccess').deviceAt(req.ip);
     const devices = own.filter(isDeviceToken).map((t) => ({
+      ...(here != null && t.peer_id === here ? { this_device: true } : {}),
       id: t.id,
       name: t.name,
       created_at: t.created_at,
@@ -127,7 +129,7 @@ router.get('/devices', (req, res) => {
 });
 
 /** DELETE /api/v1/me/devices/:tokenId — lock an own device (revoke its token) */
-router.delete('/devices/:tokenId', selfServiceLimiter, (req, res) => {
+router.delete('/devices/:tokenId', selfServiceLimiter, async (req, res) => {
   const tokenId = Number.parseInt(req.params.tokenId, 10);
   const row = Number.isSafeInteger(tokenId)
     ? getDb().prepare('SELECT id, name, user_id, peer_id, enrolled FROM api_tokens WHERE id = ? AND user_id = ?').get(tokenId, req.meUserId)
@@ -136,11 +138,11 @@ router.delete('/devices/:tokenId', selfServiceLimiter, (req, res) => {
     return res.status(404).json({ ok: false, error: req.t('error.me.device_not_found') });
   }
   try {
-    tokens.revoke(row.id, req.ip, { source: 'user' });
+    const r = await require('../../services/deviceAccess').lock(row.id, req.meUserId, req.ip);
     activity.log('self_device_revoked', `User "${me(req).username}" locked own device "${row.name}"`, {
       source: 'user', ipAddress: req.ip, severity: 'warning', details: { userId: req.meUserId, tokenId: row.id, peerId: row.peer_id },
     });
-    res.json({ ok: true });
+    res.json({ ok: true, ...r });
   } catch (err) {
     logger.error({ err: err.message }, 'me: revoking a device failed');
     res.status(500).json({ ok: false, error: req.t('error.me.revoke') });
