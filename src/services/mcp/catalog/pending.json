@@ -81,7 +81,6 @@
  "POST /gateways/:id/inetq/speedtest",
  "PUT /gateways/:id/location",
  "DELETE /gateways/:id/netwatch/devices/:deviceId",
- "GET /gateways/:id/netwatch/devices/:deviceId/forget",
  "PUT /gateways/:id/netwatch/devices/:deviceId",
  "POST /gateways/:id/netwatch/scan",
  "PUT /gateways/:id/platform",

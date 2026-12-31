@@ -2793,6 +2793,7 @@ body.rdp-session-body {
 .zn-dialog .modal-close svg { width: 16px; height: 16px; }
 .zn-dialog-body .form-group:last-child { margin-bottom: 0; }
 .zn-dialog-msg { font-size: 14px; line-height: 1.6; color: var(--text-1); }
+.zn-dialog-msg + .zn-dialog-msg { margin-top: 10px; }
 .zn-dialog-detail { margin-top: 8px; font-size: 12.5px; line-height: 1.5; color: var(--text-2); }
 .zn-dialog-body > .zn-dialog-detail:first-child { margin: 0 0 12px; }
 .zn-dialog-body > .form-hint { margin: -8px 0 12px; }

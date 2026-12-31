@@ -247,6 +247,7 @@ module.exports = (ctx) => {
         await until(page, () => document.querySelector('.gwn-dlg .gwn-forget'));
         await page.click('.gwn-dlg .gwn-forget');
         step('net: forgetting names the profile that no longer holds then', await until(page, () => [...document.querySelectorAll('.gcd-dialog .gcd-msg')].some((x) => x.textContent.includes('Kinder'))));
+        await page.waitForTimeout(400);
         await shot(page, 'gwnet-forget', false);
         await page.click('.gcd-dialog .gcd-cancel');
         await page.keyboard.press('Escape');
