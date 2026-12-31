@@ -107,8 +107,25 @@ function hasBraces(value) {
   return true;
 }
 
-/** Text of a person or from the database for a field the web server expands: it comes out there exactly as it is here. */
-function literal(value) { return String(value == null ? '' : value).replace(/[{}]/g, '\\$&'); }
+/** A brace as text. */
+const OPENING = '\\{';
+const CLOSING = '\\}';
+/**
+ * Text of a person or from the database for a field the web server expands: it comes out there exactly as it is here.
+ *
+ * This marks braces, it is no quoting with backslashes. The web server (replacer.go) looks at the one character right before
+ * a brace: a backslash there is taken away and the brace is text. Every other backslash is text already, also one that stood
+ * before the brace: marking those too would add characters to the page.
+ */
+function literal(value) {
+  let out = '';
+  for (const c of String(value == null ? '' : value)) {
+    if (c === '{') out += OPENING;
+    else if (c === '}') out += CLOSING;
+    else out += c;
+  }
+  return out;
+}
 
 /** A fixed http(s) address, trimmed; null for anything else. */
 function fixedUrl(value) {
