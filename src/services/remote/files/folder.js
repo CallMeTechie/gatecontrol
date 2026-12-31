@@ -47,7 +47,7 @@ async function create(sftp, dir, name, { owner = null, trash = null } = {}) {
   const at = paths.absolute(dir);
   const p = paths.join(at, name);
   await here(sftp, [at]);
-  if (owner) await trash.folderFor(p, owner, 0o755); else await make(sftp, p, 0o755, trash ? { closed: (d) => trash.isPrivate(d) } : {});
+  if (owner) await trash.folderFor(p, owner, 0o755); else await make(sftp, p, 0o755, trash ? trash.guard() : {});
   return p;
 }
 
@@ -61,7 +61,7 @@ async function rename(sftp, path, name, { system = false, also = [], trash = nul
   const to = paths.join(paths.split(from).dir, name);
   if (to.equals(from)) return from;
   if (trash && trash.root && !(await trash.isPrivate(paths.split(from).dir))) await trash.rename(from, to, { system });
-  else await move(sftp, from, to, trash ? { closed: (d) => trash.isPrivate(d) } : {});
+  else await move(sftp, from, to, trash ? trash.guard() : {});
   return to;
 }
 

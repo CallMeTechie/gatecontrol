@@ -2376,6 +2376,8 @@
   "remote.files.deleted_other": "{{n}} Einträge endgültig gelöscht",
   "remote.files.put_away_one": "{{n}} Eintrag im Papierkorb",
   "remote.files.put_away_other": "{{n}} Einträge im Papierkorb",
+  "remote.files.del_kept_one": "In diesem Ordner dürfen auch andere schreiben. Der Eintrag liegt jetzt im Papierkorb, dort kannst du ihn ansehen und endgültig löschen.",
+  "remote.files.del_kept_other": "In diesem Ordner dürfen auch andere schreiben. Die Einträge liegen jetzt im Papierkorb, dort kannst du sie ansehen und endgültig löschen.",
   "remote.files.and_more_one": "und {{n}} weiterer",
   "remote.files.and_more_other": "und {{n}} weitere",
   "remote.files.del_forever_one": "„{{name}}“ endgültig löschen?",

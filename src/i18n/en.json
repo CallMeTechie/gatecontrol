@@ -2376,6 +2376,8 @@
   "remote.files.deleted_other": "{{n}} entries deleted permanently",
   "remote.files.put_away_one": "{{n}} entry moved to the bin",
   "remote.files.put_away_other": "{{n}} entries moved to the bin",
+  "remote.files.del_kept_one": "Others may write in this folder, too. The entry is in the bin now. You can look at it there and delete it for good.",
+  "remote.files.del_kept_other": "Others may write in this folder, too. The entries are in the bin now. You can look at them there and delete them for good.",
   "remote.files.and_more_one": "and {{n}} more",
   "remote.files.and_more_other": "and {{n}} more",
   "remote.files.del_forever_one": "Permanently delete “{{name}}”?",

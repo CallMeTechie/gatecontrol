@@ -196,7 +196,8 @@ endgültig gelöscht werden soll.
 - Zurückgeholt wird nur in den echten Ordner von damals. Ist er heute ein Link, kommt `moved`.
 - Kein Papierkorb möglich, zum Beispiel auf einem gemeinsamen Laufwerk mit Schreibrecht für eine Gruppe: Die Seite sagt vor dem Löschen, dass es
   endgültig ist (`has_bin`). Ersetzen geht dort nicht und wird vor dem ersten Byte abgelehnt.
-- Als root wird endgültig nur über den Papierkorb gelöscht. Jeder Ordner darin wird erst übernommen (root, 0700), dann
+- Als root wird endgültig nur über den Papierkorb gelöscht. In Ordnern, die andere ändern dürfen, bleibt der Eintrag dort (siehe „Fallen anderer
+  Konten“). Jeder Ordner darin wird erst übernommen (root, 0700), dann
   betreten. Ein neuer Ordner für jemand anderen entsteht im Papierkorb und wird fertig an seinen Platz geschoben.
 - Nach 30 Tagen verschwinden nur Einträge, die GateControl selbst hineingelegt hat, und nur beim Öffnen von „Dateien“. Die Zeit in
   der Info-Datei **und** deren Änderungszeit auf dem Gerät müssen älter sein. Gehen die Uhren von Gerät und GateControl mehr
@@ -346,8 +347,16 @@ Anfrage landet dort, wohin der Link führt. Das gilt für jeden Teil der Dateien
    was etwas ändert. Umbenannt wird nur über `move()` und angelegt nur über `make()` (`move.js`):
    - Die letzte Prüfung geht unmittelbar vor der Änderung hinaus. Mit der Änderung zusammen, ohne auf Antworten zu warten, wird der Ordner davor
      und danach noch einmal aufgelöst. So ist bekannt, wo sie wirklich stattfand.
-   - Kam etwas anderes als erwartet, wird es sofort zurückgelegt, aber nur an einen Ort, an dem niemand sonst etwas ändern kann. Sonst ließe
-     sich auch der Rückweg umlenken. Dann bleibt es im Papierkorb, und das Protokoll nennt die Stelle (`in_bin`).
+   - **Ist es die richtige Datei?** Dürfen andere den Ordner ändern, bleibt sie von vorher an offen. Nur was genau dieser offenen Datei gleicht,
+     gilt als richtig. „Darf gewachsen sein“ (ein Log) gilt nur in Ordnern, die niemand sonst ändern kann. War der Ordner gerade getauscht, zählt
+     kein Vergleich von Größe und Zeit, sondern ein Beweis (`isOpen`): An der offenen Datei wird kurz die Zugriffszeit geändert. Ändert sie sich am
+     fraglichen Pfad mit, ist es dieselbe.
+   - Kam etwas anderes, wird es zurückgelegt, aber nur mit Beweis: Der Ordner hinter dem Link gehört uns allein und wurde genau in diesem
+     Augenblick verändert, und was kam, gehört dem eigenen Konto. Sonst ließe sich auch der Rückweg umlenken oder eine fremde Datei an einen
+     Systemort bringen. Ohne Beweis bleibt es, wo es ist, und das Protokoll nennt es (`in_bin`).
+   - **Endgültig gelöscht wird in Ordnern, die andere ändern dürfen, nie sofort** (`trash.shared`). Der Eintrag kommt in den Papierkorb, und die Seite
+     sagt es (`kept`). Ein Tausch hin und zurück in einem Augenblick lässt sich über SFTP nicht sicher erkennen. Bei normalen Konten zählt ein
+     Ordner, in den nur die eigene Gruppe schreiben darf, als eigener.
    - Umbenennen im selben Ordner geht als root über den Papierkorb, wenn dort andere etwas ändern dürfen. So ist immer eine der beiden Seiten sicher.
    - Beim Lesen eines Ordners zum Kopieren wird der echte Pfad davor und danach verglichen (`changed`).
    - **Rest:** SFTP kann nicht „nur, wenn es noch derselbe Ordner ist“ umbenennen. Eine Datei kann für einen Augenblick im Papierkorb sein, bevor
