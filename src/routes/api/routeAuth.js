@@ -105,6 +105,12 @@ router.post('/', requireFeature('route_auth'), (req, res) => {
       return res.status(400).json({ ok: false, error: req.t('route_auth.smtp_required') });
     }
 
+    // A second factor comes after the password only. Left out, the stored one stays.
+    const second = two_factor_enabled === undefined ? !!(existing && existing.two_factor_enabled) : !!two_factor_enabled;
+    if (second && auth_type !== 'email_password') {
+      return res.status(400).json({ ok: false, error: req.t('route_auth.second_needs_password') });
+    }
+
     // Validate 2FA method if 2FA enabled
     if (two_factor_enabled) {
       const validTwoFactorMethods = ['email_code', 'totp'];

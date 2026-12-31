@@ -1624,6 +1624,7 @@
   "route_auth.account_locked": "Zu viele Fehlversuche. Versuche es in {{minutes}} Minute(n) noch einmal.",
   "route_auth.invalid_code": "Ungültiger Code",
   "route_auth.session_expired": "Sitzung abgelaufen",
+  "route_auth.second_needs_password": "Ein zweiter Faktor geht nur zusammen mit E-Mail und Passwort.",
   "route_auth.links_stay_1": "1 Freigabe-Link gilt weiter. Beenden kannst du ihn unten.",
   "route_auth.links_stay_n": "{{n}} Freigabe-Links gelten weiter. Beenden kannst du sie unten.",
   "route_auth.changed_meanwhile": "Die Anmeldung für diese Seite wurde gerade geändert. Bitte lade die Seite neu.",

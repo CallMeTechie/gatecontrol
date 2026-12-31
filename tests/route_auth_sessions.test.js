@@ -38,7 +38,7 @@ const STAY = [true, true, true, true];
 
 describe('who has to sign in again', () => {
   it('another address, kind, second factor, password, app key, or a shorter stay: everybody of this address', async () => {
-    const changes = { email: { email: 'gast@example.com' }, kind: { auth_type: 'email_password', password: 'Neues-Passwort-1!' }, second: { two_factor_enabled: true, two_factor_method: 'totp', totp_secret: 'JBSWY3DPEHPK3PXP' }, shorter: { session_max_age: HOUR } };
+    const changes = { email: { email: 'gast@example.com' }, kind: { auth_type: 'email_password', password: 'Neues-Passwort-1!' }, second: { auth_type: 'email_password', password: 'Neues-Passwort-1!', two_factor_enabled: true, two_factor_method: 'totp', totp_secret: 'JBSWY3DPEHPK3PXP' }, shorter: { session_max_age: HOUR } };
     for (const [name, x] of Object.entries(changes)) {
       db.prepare('DELETE FROM route_auth WHERE route_id = ?').run(id);
       await auth.createOrUpdateAuth(id, BASE);
@@ -92,10 +92,11 @@ describe('changed while somebody signs in', () => {
   const PW = 'Erstes-Passwort-1!';
   const HOST = { 'X-Forwarded-Host': 'a.example.com', 'X-Forwarded-For': '203.0.113.7' };
   const cookie = (r) => ((r.headers['set-cookie'] || []).join(';').match(/gc\.route\.sid=([^;]+)/) || [])[1];
-  const signed = async () => { const r = await supertest(app).get('/route-auth/login?route=a.example.com').set(HOST); return (/name="_csrf"[^>]*value="([^"]+)"/.exec(r.text) || /csrf[^"']{0,30}["']([0-9a-z.:]{30,})["']/i.exec(r.text))[1]; };
+  let token;
+  const signed = async () => { if (token) return token; const r = await supertest(app).get('/route-auth/login?route=a.example.com').set(HOST); token = (/name="_csrf"[^>]*value="([^"]+)"/.exec(r.text) || /csrf[^"']{0,30}["']([0-9a-z.:]{30,})["']/i.exec(r.text))[1]; return token; };
   // these are not about how often somebody may try
-  const { routeAuthLoginLimiter } = require('../src/middleware/rateLimit');
-  const post = async (path, body, sid_) => { for (const k of ['203.0.113.7', '127.0.0.1', '::ffff:127.0.0.1']) await routeAuthLoginLimiter.resetKey(k); return supertest(app).post(`/route-auth/${path}`).set({ ...HOST, ...(sid_ ? { Cookie: `gc.route.sid=${sid_}` } : {}) }).send({ domain: 'a.example.com', _csrf: await signed(), ...body }); };
+  const { routeAuthLoginLimiter, routeAuthCodeLimiter } = require('../src/middleware/rateLimit');
+  const post = async (path, body, sid_) => { for (const k of ['203.0.113.7', '127.0.0.1', '::ffff:127.0.0.1']) { await routeAuthLoginLimiter.resetKey(k); await routeAuthCodeLimiter.resetKey(k); } return supertest(app).post(`/route-auth/${path}`).set({ ...HOST, ...(sid_ ? { Cookie: `gc.route.sid=${sid_}` } : {}) }).send({ domain: 'a.example.com', _csrf: await signed(), ...body }); };
   const sessions = () => db.prepare('SELECT COUNT(*) AS n FROM route_auth_sessions WHERE route_id = ? AND share_link_id IS NULL').get(id).n;
   /** The password is right, and before the answer the sign-in is changed. */
   const between = async (t, change, first = {}) => {
@@ -145,6 +146,52 @@ describe('changed while somebody signs in', () => {
     assert.deepEqual([(await post('verify-code', { code: old })).status, sessions()], [401, 0]);
   });
 
+  it('each step takes only the kind that holds', async () => {
+    const TOTP = { auth_type: 'totp', totp_secret: 'JBSWY3DPEHPK3PXP', two_factor_enabled: false, two_factor_method: null };
+    const pw = { ...BASE, auth_type: 'email_password', password: PW };
+    const body = { email: 'kim@example.com', password: PW };
+    for (const kind of [BASE, TOTP]) {
+      await auth.createOrUpdateAuth(id, pw);
+      assert.equal((await post('login', body)).status, 200);
+      await auth.createOrUpdateAuth(id, kind);
+      const argon2 = require('argon2');
+      const checked = argon2.verify;
+      let n = 0;
+      argon2.verify = async (...a) => { n++; return checked(...a); };
+      const r = await post('login', body).finally(() => { argon2.verify = checked; });
+      assert.deepEqual([r.status, cookie(r), sessions(), n], [401, undefined, 0, 1], `${kind.auth_type}: as long as any other wrong one`);
+      const wrong = await post('login', { email: 'kim@example.com', password: 'x' });
+      assert.deepEqual([wrong.status, wrong.body], [r.status, r.body], kind.auth_type);
+    }
+    // back again, the password holds as it was
+    await auth.createOrUpdateAuth(id, { auth_type: 'email_password' });
+    assert.equal((await post('login', body)).status, 200);
+    // the kind CON10ER makes
+    db.prepare("UPDATE route_auth SET auth_type = 'password' WHERE route_id = ?").run(id);
+    assert.equal((await post('login', body)).status, 200);
+    // a code is neither sent nor taken where the password is asked
+    const { code } = auth.issueOtp(id, 'kim@example.com');
+    for (const kind of ['password', 'email_password']) {
+      db.prepare('UPDATE route_auth SET auth_type = ? WHERE route_id = ?').run(kind, id);
+      assert.deepEqual([(await post('send-code', { email: 'kim@example.com' })).status, (await post('verify-code', { code })).status], [403, 403], kind);
+    }
+  });
+
+  it('with a second factor one step alone is not enough, whatever the kind', async () => {
+    const both = { two_factor_enabled: true, two_factor_method: 'totp', totp_secret: 'JBSWY3DPEHPK3PXP' };
+    for (const kind of ['email_code', 'totp']) {
+      const r = await agent.post(`/api/v1/routes/${id}/auth`).set('X-CSRF-Token', getCsrf()).send({ ...BASE, auth_type: kind, ...both });
+      assert.equal(r.status, 400, kind);
+      // stored before
+      await auth.createOrUpdateAuth(id, { ...BASE, auth_type: kind, ...both });
+      const { code } = auth.issueOtp(id, 'kim@example.com');
+      assert.deepEqual([(await post('send-code', { email: 'kim@example.com' })).status, (await post('verify-code', { code })).status, sessions()], [403, 403, 0], kind);
+    }
+    // left out, the stored second factor stays: said instead of saved
+    await auth.createOrUpdateAuth(id, { ...BASE, auth_type: 'email_password', password: PW, ...both });
+    await agent.post(`/api/v1/routes/${id}/auth`).set('X-CSRF-Token', getCsrf()).send({ auth_type: 'email_code', email: 'kim@example.com' }).expect(400);
+  });
+
   it('a ticket of the app counts only while the apps may sign in', async () => {
     const { ticket } = require('../src/services/routeAppTickets').create({ routeId: id, tokenId: null, userId: null });
     await auth.createOrUpdateAuth(id, { app_login: false });
@@ -153,8 +200,40 @@ describe('changed while somebody signs in', () => {
   });
 });
 
+describe('guests', () => {
+  const guest = (route) => share.redeemShareLink(share.createShareLink(route, { expiresInHours: 5 }).token, '203.0.113.8').sessionId;
+
+  it('all links ended: the guests are out, whoever signed in stays', async () => {
+    const two = guest(id);
+    assert.equal(share.disableSharing(id), false);
+    assert.deepEqual([await still(), await inside('a.example.com', two)], [[true, true, true, false], false]);
+    assert.equal(share.listShareLinks(id).length, 0);
+    // a page with links only
+    db.prepare('DELETE FROM route_auth WHERE route_id = ?').run(id);
+    share.ensureShareGate(id);
+    guest(id);
+    assert.equal(share.disableSharing(id), true);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM route_auth_sessions WHERE route_id = ?').get(id).n, 0);
+  });
+
+  it('a guest whose link is gone already: out at the start, and with the links', async () => {
+    db.prepare('DELETE FROM route_auth_share_links WHERE route_id = ?').run(id);
+    assert.equal(await inside('a.example.com', sid.guest), true);
+    auth.startSessionCleanup();
+    auth.stopSessionCleanup();
+    assert.deepEqual(await still(), [true, true, true, false]);
+    const late = guest(id);
+    db.prepare('DELETE FROM route_auth_share_links WHERE route_id = ?').run(id);
+    share.disableSharing(id);
+    assert.equal(await inside('a.example.com', late), false);
+    const now = guest(id);
+    auth._runCleanupForTest();
+    assert.equal(await inside('a.example.com', now), true, 'one with a link stays');
+  });
+});
+
 it('an address like the name of an app session is none', async () => {
-  for (const email of ['app:user:1', ' APP:x@example.com']) {
+  for (const email of ['app:user:1', ' APP:x@example.com', 'share']) {
     await agent.post(`/api/v1/routes/${id}/auth`).set('X-CSRF-Token', getCsrf()).send({ ...BASE, email }).expect(400);
     await assert.rejects(auth.createOrUpdateAuth(id, { email }), { code: 'EMAIL_INVALID' });
   }

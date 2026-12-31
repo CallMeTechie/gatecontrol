@@ -472,7 +472,7 @@ router.post('/send-code', routeAuthCodeLimiter, (req, res) => {
       return res.json({ ok: true, message: req.t('route_auth.code_sent') });
     }
 
-    if (authConfig.auth_type !== 'email_code') {
+    if (authConfig.auth_type !== 'email_code' || authConfig.two_factor_enabled) {
       // Password route without a pending second factor (expired / never logged in).
       return res.status(403).json({ ok: false, error: req.t('route_auth.session_expired') });
     }
@@ -534,7 +534,8 @@ router.post('/verify-code', routeAuthLoginLimiter, (req, res) => {
     const sessionId = req.cookies && req.cookies[COOKIE_SID];
     const pending = pendingSessionFor(req, authConfig);
     const isTwoFactor = !!pending;
-    if (isTwoFactor ? !authConfig.two_factor_enabled : !['email_code', 'totp'].includes(authConfig.auth_type)) {
+    // With a second factor one step alone is never enough, whatever the kind.
+    if (isTwoFactor ? !authConfig.two_factor_enabled : (authConfig.two_factor_enabled || !['email_code', 'totp'].includes(authConfig.auth_type))) {
       return res.status(403).json({ ok: false, error: req.t('route_auth.session_expired') });
     }
 
