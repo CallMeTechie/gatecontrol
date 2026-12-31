@@ -15,7 +15,7 @@
 // 'strong' — with a factor that counts only that (new recovery codes, download of a backup); 'admin' — whatever can hand out an administrator:
 // as 'strong', and not with the password alone right after the own last factor was removed (403 FACTOR_REMOVED).
 //
-// Nothing of that → 403 REAUTH_REQUIRED { methods, level }. An account that has nothing to confirm with (company sign-in
+// Nothing of that → 403 REAUTH_REQUIRED { methods, level, text? } (text: what the dialog says instead of „… how an account signs in“). An account that has nothing to confirm with (company sign-in
 // without a password here, no factor that counts yet) signs in again instead: 403 SIGNIN_REQUIRED unless the sign-in
 // is younger than SIGNIN_WINDOW_MS — nobody is locked out.
 
@@ -62,7 +62,7 @@ function refuse(req, res, r) {
 }
 
 /** true: go on. false: the answer has been sent. */
-async function confirmIdentity(req, res, { password = false, level = null } = {}) {
+async function confirmIdentity(req, res, { password = false, level = null, text = null } = {}) {
   const userId = req.session.userId;
   const need = { strong: level === 'strong', admin: level === 'admin' };
   const methods = reauth.accountMethods(userId, need);
@@ -87,7 +87,7 @@ async function confirmIdentity(req, res, { password = false, level = null } = {}
     } else refuse(req, res, r);
     return false;
   }
-  res.status(403).json({ ok: false, error: req.t('confirm.err.required'), code: 'REAUTH_REQUIRED', methods, ...(level ? { level } : {}) });
+  res.status(403).json({ ok: false, error: req.t('confirm.err.required'), code: 'REAUTH_REQUIRED', methods, ...(level ? { level } : {}), ...(text ? { text } : {}) });
   return false;
 }
 

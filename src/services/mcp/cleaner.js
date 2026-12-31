@@ -44,7 +44,7 @@ const odd = (v) => (/\d/.test(v) || /[a-z][A-Z]/.test(v) || /[^\p{L}\d.,;:!?'")\
 const QUOTED = '"(?:[^"\\\\]|\\\\.)*"|\'(?:[^\'\\\\]|\\\\.)*\'';
 const NAME = '[A-Za-zÄÖÜäöüß_][\\wÄÖÜäöüß.-]{0,63}';
 // name=value, "name": "value", name => value
-const PAIR = new RegExp(`(?:(?<![\\w.]|\\w-)|(?<=%[0-9A-Fa-f]{2}))(${NAME})(["'\\]]{0,2}\\s{0,3}(?:=>|[:=]|%3[ADad])\\s{0,3})(${QUOTED}|["'][^\\n]*|\\[[^\\]\\n]{0,400}\\]|[^\\s,;&|"'<>{}\\[\\]]+)`, 'g');
+const PAIR = new RegExp(`(?:(?<![\\w.]|\\w-)|(?<=%[0-9A-Fa-f]{2}))(${NAME})(["'\\]]{0,2}\\s{0,3}(?:=>|->|[→:=;|]|%3[ADad])\\s{0,3})([bBrRuU]{0,2}(?:${QUOTED})|["'][^\\n]*|\\[[^\\]\\n]{0,400}\\]|[^\\s,;&|"'<>{}\\[\\]]+)`, 'g');
 // after „password: “ several words may follow: up to a sign that ends them, or the next name
 const MORE = /^(?:\s{1,2}(?![\w-]+\s{0,2}[:=])[^\s,;&|"'<>{}·]+)+/;
 // --name value, name value, name "value"
@@ -66,7 +66,7 @@ function named(s, re, decide, more = () => 0) {
   return out + s.slice(from);
 }
 const pairs = (s) => named(s, PAIR, (m) => {
-  const v = m[3].replace(/^["']|["']$/g, '');
+  const v = m[3].replace(/^[bru]{0,2}["']|["']$/gi, '');
   if (!v || v.startsWith(HIDDEN) || HARMLESS.test(v) || !secretName(m[1]) || (isCode(m[1]) && ERROR_NAME.test(v) && !/pass|setup|install|recovery|access/i.test(m[1]))) return null;
   const q = /^["']/.test(m[3]) ? m[3][0] : '';
   return `${m[1]}${m[2]}${q}${HIDDEN}${q}`;
@@ -88,10 +88,17 @@ const spaced = (s) => named(s, SPACED, (m) => {
 const SHAPES = [
   // JSON inside JSON: the quotes count, not how often they are masked
   [/\\+(?=["'])|\\+u0022/g, (m) => (m.endsWith('u0022') ? '"' : '')],
+  // quotes as an address or a page writes them
+  [/%22|&quot;|&#(?:34|x22);/gi, '"'],
+  [/%27|&apos;|&#(?:39|x27);/gi, "'"],
+  // YAML: the value stands in the lines below
+  [/^([ \t-]{0,40}["']?([\w.-]{2,60})["']?:[ \t]{0,4}[|>][+-]?\d?[ \t]{0,4}\r?\n)(?:[ \t]+[^\n]*(?:\n|$))+/gm, (m, a, name) => (secretName(name) ? `${a}  ${HIDDEN}\n` : m)],
+  // plist
+  [/(<key>([^<]{1,60})<\/key>\s{0,20}<(\w{1,20})>)[^<]{1,2000}(?=<\/\3>)/gi, (m, a, name) => (secretName(name.trim()) ? `${a}${HIDDEN}` : m)],
   // a name and its value as two fields, in either order; a tag; what a shell or a database is told
-  [/((?:name|key|field|param|parameter|header|id)["']?\s{0,2}[:=]\s{0,2}["']?([\w.-]{2,60})["']?[\s,;]{1,4}["']?(?:value|val|content|data|text)["']?\s{0,2}[:=]\s{0,2})("[^"\n]*"?|'[^'\n]*'?|[^\s,;}>]+)/gi, (m, a, name) => (secretName(name) ? `${a}${HIDDEN}` : m)],
+  [/((?:name|key|field|param|parameter|header|id)["']?\s{0,2}[:=]\s{0,2}["']?([\w.-]{2,60})["']?[\s,;]{1,4}(?:["']?[\w.-]{1,40}["']?\s{0,2}[:=]\s{0,2}(?:"[^"\n]{0,200}"|'[^'\n]{0,200}'|[^\s,;}>"']{1,200})[\s,;]{1,4}){0,2}["']?(?:value|val|content|data|text)["']?\s{0,2}[:=]\s{0,2})("[^"\n]*"?|'[^'\n]*'?|[^\s,;}>]+)/gi, (m, a, name) => (secretName(name) ? `${a}${HIDDEN}` : m)],
   [/((?:value|val|content|data|text)["']?\s{0,2}[:=]\s{0,2})("[^"\n]*"|'[^'\n]*'|[^\s,;}>]+)([\s,;]{1,4}["']?(?:name|key|field|param|parameter|header|id)["']?\s{0,2}[:=]\s{0,2}["']?([\w.-]{2,60}))/gi, (m, a, v, b, name) => (secretName(name) ? `${a}${HIDDEN}${b}` : m)],
-  [/<([\w:.-]{2,60})(\s[^<>]{0,200})?>([^<]{1,2000})<\/\1>/g, (m, tag, attr = '') => (secretName(tag.split(':').pop()) ? `<${tag}${attr}>${HIDDEN}</${tag}>` : m)],
+  [/<([\w:.-]{2,60})(\s[^<>]{0,200})?>(<!\[CDATA\[[^\]]{0,2000}\]\]>|[^<]{1,2000})<\/\1>/g, (m, tag, attr = '') => (secretName(tag.split(':').pop()) ? `<${tag}${attr}>${HIDDEN}</${tag}>` : m)],
   [/(?<=^|\s)(-u|--user|--proxy-user)([\s=]{1,3})[^\s:"']+:[^\s"']+/g, `$1$2${HIDDEN}`],
   [/\b((?:sshpass|mysql\w*|mariadb\w*|docker login|podman login|smbclient|ldap\w+|redis-cli|psql|mongo\w*)\b(?:[^\n]{0,200}?\s)?-(?:p|w|a)\s?)(?!\s)(?:"[^"\n]*"|'[^'\n]*'|[^\s"']+)/g, `$1${HIDDEN}`],
   [/\b(identified\s+(?:with\s+\S+\s+)?(?:by|as)\s+)(?:'[^'\n]*'?|"[^"\n]*"?|\S+)/gi, `$1${HIDDEN}`],

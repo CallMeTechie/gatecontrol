@@ -758,12 +758,20 @@
         // the frame's dialog (gc-modal) ends with the switch: the dim must not stay over the new tab
         if (pluginId && !base.includes('/portal/')) { setModal(false); openPluginTab(pluginId, 'settings'); }
       }
+      else if (m.type === 'gc-linux-pairing') {
+        // one fixed address of this origin (docs/feature-linux-pairing.md); nothing of the message is used
+        if (remoteOn && !base.includes('/portal/')) { setModal(false); window.location.assign('/rechner-verbinden'); }
+      }
       else if (m.type === 'gc-nav') {
         const tab = settingsPages.find((p) => typeof p === 'string' && p === m.page);
         const target = pages.find((p) => typeof p === 'string' && p === m.page);
         if (!pluginId || base.includes('/portal/')) { /* admin frames only */ }
         else if (tab) { setModal(false); openPluginTab(pluginId, tab); }
         else if (target) window.location.assign('/plugins/' + encodeURIComponent(pluginId) + '/' + encodeURIComponent(target));
+      }
+      else if (m.type === 'gc-claude-code') {
+        // GateControl's own page of one computer (docs/feature-mcp.md); of the message only the number of the device
+        if (remoteOn && !base.includes('/portal/') && Number.isSafeInteger(m.peer) && m.peer > 0) { setModal(false); window.location.assign('/peers/' + m.peer + '/claude'); }
       }
     });
     frame.addEventListener('load', () => { setModal(false); sendTheme(); sendViewport(true); });

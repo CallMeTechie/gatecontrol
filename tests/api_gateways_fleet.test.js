@@ -58,11 +58,20 @@ describe('gateways fleet service', () => {
     assert.equal(lh.telemetry.gateway_version, '1.8.0');
     assert.notEqual(gateways.getHealthStatus(peerId), 'offline');
   });
-  it('on connect failure reports unreachable; repeated failures converge the SM to offline', async () => {
+  it('on connect failure reports unreachable; asking again and again never makes it „offline“ sooner than the background check', async (t) => {
+    const seen = (ago) => db.prepare('UPDATE gateway_meta SET last_seen_at = ? WHERE peer_id = ?').run(Date.now() - ago, peerId);
+    let now = performance.now() + 60000;
+    t.mock.method(performance, 'now', () => now);
     db.prepare('UPDATE gateway_meta SET api_port = 1 WHERE peer_id = ?').run(peerId); // port 1 → ECONNREFUSED
-    const r = await gateways.refreshHealth(peerId);
-    assert.equal(r.reachable, false);                              // immediate honest result
-    for (let i = 0; i < 4; i++) await gateways.refreshHealth(peerId); // each feeds ONE failure (no pump)
-    assert.equal(gateways.getHealthStatus(peerId), 'offline');     // SM converges via hysteresis
+    // its own heartbeat came a moment ago: the background check does not even look, a click does not count either
+    seen(5000);
+    for (let i = 0; i < 6; i++) { now += 15000; assert.equal((await gateways.refreshHealth(peerId)).reachable, false, 'the honest answer at once'); }
+    assert.notEqual(gateways.getHealthStatus(peerId), 'offline');
+    // no heartbeat any more: a click counts at most as often as the background check looks
+    seen(120000);
+    for (let i = 0; i < 8; i++) { now += 1000; await gateways.refreshHealth(peerId); }
+    assert.notEqual(gateways.getHealthStatus(peerId), 'offline', 'eight clicks in eight seconds');
+    for (let i = 0; i < 3; i++) { now += 15000; await gateways.refreshHealth(peerId); }
+    assert.equal(gateways.getHealthStatus(peerId), 'offline', 'really gone');
   });
 });

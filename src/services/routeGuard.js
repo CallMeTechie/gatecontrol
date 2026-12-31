@@ -334,6 +334,7 @@ function restoreBackup(list) {
 }
 
 module.exports = {
+  accessOf, authOf,
   COUNTRY_PRESETS, ADMIN_PORTS, DANGEROUS_L4_PORTS, RouteGuardError,
   getDefaults, setDefaults, applyDefaults, risk, looksAdmin, overview, attentionCount,
   vpnOnly, acknowledge, unacknowledge, exportBackup, restoreBackup,

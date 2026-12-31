@@ -87,8 +87,10 @@ class Search {
       this.left[e.code === 'timeout' ? 'long' : 'denied']++;
       return;
     }
-    if (!real.raw.equals(d.path)) return;
+    if (!real.raw.equals(d.path)) { this.left.denied++; return; } // said, like every folder that was not looked in
     if (r.more) this.left.long++;
+    // by name: a device lists in any order, and the same search shall look the same twice
+    r.entries.sort((x, y) => Buffer.compare(x.raw, y.raw));
     for (const e of r.entries) {
       if (this.over) return;
       if (++this.seen > this.limits.seen) { this.over = 'seen'; return; }

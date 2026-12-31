@@ -73,14 +73,14 @@ function states() {
  *      samples[], spark[], state, status, flags{ new, returned, quiet } }]
  * `times` (occurrence times) stays internal (correlation).
  */
-async function collect({ from, to, allowed }) {
+async function collect({ from, to, allowed, impersonal = null }) {
   const now = Date.now();
   const end = to != null ? to : now;
   const start = from != null ? from : end - 7 * 86400e3;
   const map = new Map();
   const sources = allowed.filter((s) => s !== 'sessions');
   for await (const e of logEvents.merged(sources, { from: start, to: end, desc: true })) {
-    if (!isProblem(e)) continue;
+    if (!isProblem(e) || (impersonal && !impersonal(e.level, e.fields, e.msg))) continue;
     const key = keyOf(e);
     let p = map.get(key);
     if (!p) {
@@ -163,8 +163,8 @@ function strip(p) {
 }
 
 /** List for the tab: counts per status and the problems of one status. */
-async function listProblems({ from, to, allowed, status = 'open', sort = 'last' }) {
-  const all = await collect({ from, to, allowed });
+async function listProblems({ from, to, allowed, status = 'open', sort = 'last', impersonal = null }) {
+  const all = await collect({ from, to, allowed, impersonal });
   const counts = { open: 0, watch: 0, resolved: 0, muted: 0 };
   for (const p of all) counts[p.status] += 1;
   const problems = all.filter((p) => p.status === status).sort(SORTS[sort] || SORTS.last).map(strip);

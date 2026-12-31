@@ -16,6 +16,7 @@ const supertest = require('supertest');
 const real = require('./helpers/sftpServer');
 const bridge = require('./helpers/sshBridge');
 const { Trash } = require('../src/services/remote/files/trash');
+const { Sftp } = require('../src/services/remote/files/sftp');
 const { fakeDevice } = require('./helpers/fakeDevice');
 const { Workspace, show, numbered, limits, PART_BYTES, _running } = require('../src/services/remote/files/workspace');
 const { tmuxCwd } = require('../src/services/remote/files/cwd');
@@ -164,7 +165,8 @@ describe('the file area behind the page', { skip: real.skip }, () => {
 
   describe('cancelling an upload', () => {
     const { SftpError } = require('../src/services/remote/files/sftp');
-    const left = () => fs.readdirSync(home).filter((f) => f.endsWith('.part'));
+    // signed in as root they lie in the closed bin, else beside their place
+    const left = () => fs.readdirSync(home, { recursive: true }).map(String).filter((f) => f.endsWith('.part'));
     /** A part whose browser stands still in the middle → { status: Promise } */
     async function standing(u, bytes) {
       const srv = http.createServer(app).listen(0, '127.0.0.1');
@@ -275,6 +277,7 @@ describe('the file area behind the page', { skip: real.skip }, () => {
       let go;
       let began;
       const at = new Promise((r) => { began = r; });
+      w.sftp.extensions.delete('hardlink@openssh.com'); // a device without it: there is a gap
       w.sftp.rename = async (...a) => { began(); await new Promise((r) => { go = r; }); return rename.apply(w.sftp, a); };
       const done = act({ op: 'upload_finish', upload: u.upload });
       await at;
@@ -299,6 +302,7 @@ describe('the file area behind the page', { skip: real.skip }, () => {
       let go;
       let began;
       const at = new Promise((r) => { began = r; });
+      s.extensions.delete('hardlink@openssh.com'); // a device without it: there is a gap
       s.rename = async (from, to) => { if (String(from).endsWith('.part')) { began(); await new Promise((r) => { go = r; }); } return rename.call(s, from, to); };
       const done = supertest(app).post('/x/do').send({ op: 'upload_finish', upload: u.upload }).then((r) => r.body);
       await at;
@@ -376,6 +380,51 @@ describe('the file area behind the page', { skip: real.skip }, () => {
       assert.deepEqual(lines('restore'), [{ path: p('z.conf') }]);
       assert.ok(!fs.readdirSync(home).some((f) => f.endsWith('.part')));
     });
+    it('… nobody does anything: GateControl connects again by itself, the old one is back and the upload can go on', async () => {
+      const b = await broken();
+      assert.ok(await soon(() => fs.existsSync(p('z.conf'))));
+      assert.ok(await soon(() => lines('restore').length === 1));
+      assert.equal(fs.readFileSync(p('z.conf'), 'utf8'), 'alt');
+      await act({ op: 'upload_finish', upload: b.u.upload });
+      assert.notEqual(fs.readFileSync(p('z.conf'), 'utf8'), 'alt');
+    });
+    it('… the device is away for a while: tried again, and not any more once the access ended', async () => {
+      const { mend } = limits;
+      const { connect } = w;
+      let tries = 0;
+      try {
+        limits.mend = [150, 5, 5, 5, 5];
+        await broken();
+        w.connect = async () => { if (++tries < 3) throw new SftpError('unreachable'); return connect(); };
+        assert.ok(await soon(() => fs.existsSync(p('z.conf'))));
+        assert.equal(tries, 3);
+        // the access was taken away: asked once, not again
+        fs.rmSync(p('z.conf'));
+        await broken();
+        let asked = 0;
+        w.connect = async () => { asked++; throw new SftpError('ended'); };
+        await new Promise((r) => { setTimeout(r, 300); });
+        assert.equal(asked, 1);
+        w.close('logout');
+        await w.ending;
+        w = area();
+        w.connect = async () => { tries++; return connect(); };
+        tries = 2;
+        fs.rmSync(p('z.conf'), { force: true });
+        await broken();
+        w.close('logout');
+        await new Promise((r) => { setTimeout(r, 200); });
+        assert.equal(tries, 3);
+      } finally { limits.mend = mend; }
+    });
+    it('the page is closed while an upload is just being begun: its part goes as well', async () => {
+      const s = await w._sftp();
+      const { openFile } = s;
+      s.openFile = async (...a) => { const h = openFile.apply(s, a); if (a[1] === 'create') w.close('normal'); return h; };
+      await supertest(app).post('/x/do').send({ op: 'upload', dir: id(home), name: 'n', size: 1 });
+      await w.ending;
+      assert.ok(!fs.readdirSync(home).some((f) => f.endsWith('.part')));
+    });
     it('… left for half an hour: the same, when somebody looks into a folder', async () => {
       const b = await broken();
       w.uploads.get(b.u.upload).used -= 31 * 60000;
@@ -387,30 +436,29 @@ describe('the file area behind the page', { skip: real.skip }, () => {
     for (const end of ['the access ends', 'the connection breaks']) {
       for (const [step, how] of [['free', 'after'], ['rename', 'before'], ['rename', 'after'], ['look', 'after'], ['info', 'before'], ['info', 'after']]) {
         it(`… it is on its way back and ${end}, ${how} „${step}“: the file is there or in the bin, and the log says nothing false`, async () => {
-          const b = await broken();
-          await act({ op: 'list', dir: id(home) });
+          await broken();
           const area1 = w;
           const mine = log;
-          const s = w.sftp;
+          const proto = Sftp.prototype; // the new connection brings it back before anybody has it in hand
+          const real = {};
           let there;
           const reached = new Promise((r) => { there = r; });
-          const stop = () => { there(); if (end === 'the access ends') area1.close('logout'); else s.close('closed'); };
+          const stop = (s) => { Object.assign(proto, real); there(); if (end === 'the access ends') area1.close('logout'); else s.close('closed'); };
           let looked = 0;
           let moved = false;
           for (const k of ['lstat', 'rename', 'unlink']) {
-            const f = s[k];
-            s[k] = async (...a) => {
+            real[k] = proto[k];
+            proto[k] = async function (...a) {
               const at = String(a[0]);
               let now = null;
               if (k === 'lstat' && at === p('z.conf')) { looked++; now = moved ? 'look' : looked === 2 ? 'free' : null; }
-              if (k === 'rename' && at.includes('/Trash/files/')) now = 'rename';
+              if (k === 'rename' && at.includes('/Trash/files/')) { now = 'rename'; moved = true; } // the look after it is asked for at once
               if (k === 'unlink' && at.endsWith('.trashinfo')) now = 'info';
-              if (now === step && how === 'before') stop();
-              try { return await f.apply(s, a); } finally { if (now === 'rename') moved = true; if (now === step && how === 'after') stop(); }
+              if (now === step && how === 'before') stop(this);
+              try { return await real[k].apply(this, a); } finally { if (now === step && how === 'after') stop(this); }
             };
           }
-          w.uploads.get(b.u.upload).used -= 31 * 60000;
-          w._leftUploads();
+          supertest(app).post('/x/do').send({ op: 'list', dir: id(home) }).then(() => {}, () => {});
           await reached;
           if (end === 'the connection breaks') {
             // the next connection goes on with it, when it is not back yet
@@ -445,7 +493,7 @@ describe('the file area behind the page', { skip: real.skip }, () => {
     });
     it('… the old one is not in the bin any more: nothing is claimed', async () => {
       const b = await broken();
-      await act({ op: 'bin_do', dir: id(home), what: 'empty' });
+      for (const f of ['files', 'info']) for (const x of fs.readdirSync(p('.local/share/Trash', f))) fs.rmSync(p('.local/share/Trash', f, x)); // by somebody at the device
       await act({ op: 'upload_cancel', upload: b.u.upload });
       assert.deepEqual([lines('restore').length, lines('replace_broken').length], [0, 0]);
     });
@@ -455,6 +503,7 @@ describe('the file area behind the page', { skip: real.skip }, () => {
       await put(u, 0, Buffer.from('neu')).expect(200);
       const s = w.sftp;
       const { rename } = s;
+      s.extensions.delete('hardlink@openssh.com'); // a device without it: there is a gap
       s.rename = async (from, to) => { await rename.call(s, from, to); if (String(from).endsWith('.part')) s.close('closed'); };
       assert.equal((await supertest(app).post('/x/do').send({ op: 'upload_finish', upload: u.upload })).body.ok, false);
       await act({ op: 'upload_cancel', upload: u.upload });
@@ -468,6 +517,11 @@ describe('the file area behind the page', { skip: real.skip }, () => {
     ]) {
       it(`… the person made it anew and ${what} it: what was deleted on purpose does not come back`, async () => {
         const b = await broken();
+        // the way back takes longer than the first request waits for it
+        const u = w.uploads.get(b.u.upload);
+        u.leaving = true;
+        await act({ op: 'list', dir: id(home) });
+        u.leaving = false;
         const v = await act({ op: 'upload', dir: id(home), name: 'z.conf', size: 2 });
         if (what !== 'deleted for good') fs.writeFileSync(p('z.conf'), 'v2'); // not by an upload: that alone is enough as well
         else { await put(v, 0, Buffer.from('v2')).expect(200); await act({ op: 'upload_finish', upload: v.upload }); }
@@ -554,8 +608,7 @@ describe('the file area behind the page', { skip: real.skip }, () => {
       const gone = new Promise((r) => { w.sftp.onClosed(r); });
       w.client.end();
       await gone;
-      await act({ op: 'list', dir: id(home) });
-      const s = w.sftp;
+      const s = await w._sftp(); // not by a list: that looks after the bin as well, with handles of its own
       const { fstat, closeHandle } = s;
       let n = 0;
       s.fstat = () => Promise.reject(new SftpError('failure'));
@@ -759,7 +812,7 @@ describe('the file area behind the page', { skip: real.skip }, () => {
     await act({ op: 'start' });
     const r = await Promise.allSettled(Array.from({ length: 300 }, (_, i) => w.uploadStart(id(home), 'u' + i, 1)));
     assert.equal(r.filter((x) => x.status === 'fulfilled').length, 50);
-    assert.equal(fs.readdirSync(home).filter((f) => f.startsWith('.gc-')).length, 50);
+    assert.equal(fs.readdirSync(home, { recursive: true }).map(String).filter((f) => f.endsWith('.part')).length, 50);
     assert.equal((await act({ op: 'upload', dir: id(home), name: 'z', size: 1 }, 429)).error, 'busy');
     for (const u of [...w.uploads.values()].slice(0, 10)) u.used -= 31 * 60000;
     await act({ op: 'upload', dir: id(home), name: 'z', size: 1 });
@@ -827,6 +880,26 @@ describe('the file area behind the page', { skip: real.skip }, () => {
     for (let i = 0; i < 3; i++) await assert.rejects(a.start());
     await Promise.all(all);
     a.close();
+  });
+
+  it('a picture to look at: the log says opened, and no more than the page can show', async () => {
+    const take = async (name, view) => supertest(app).get('/x/download/' + (await act({ op: 'download', dir: id(home), id: id(name), view })).download);
+    fs.writeFileSync(p('b.png'), 'bild');
+    fs.writeFileSync(p('gross.png'), ''); fs.truncateSync(p('gross.png'), 30 * 1024 * 1024 + 1);
+    for (const [view, line] of [[true, 'open'], ['true', 'download'], [undefined, 'download']]) {
+      log.length = 0;
+      const r = await take('b.png', view);
+      for (let i = 0; i < 200 && !log.length; i++) await new Promise((f) => { setTimeout(f, 5); }); // written once the answer is through
+      assert.deepEqual([r.status, r.body.toString(), log.map(([a, d]) => [a, d.size])], [200, 'bild', [[line, 4]]]);
+      assert.match(r.headers['content-disposition'], /^attachment/);
+      assert.match(r.headers['content-security-policy'], /sandbox/);
+    }
+    log.length = 0;
+    assert.equal((await take('gross.png', true)).status, 413);
+    assert.deepEqual(log, []);
+    // its place among the transfers is free again
+    for (let i = 0; i < 4; i++) assert.equal((await take('gross.png', true)).status, 413);
+    assert.equal((await take('b.png', true)).status, 200);
   });
 
   it('what a caller forgets is noticed: person, log, check of the request, who asks', async () => {

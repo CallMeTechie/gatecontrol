@@ -140,6 +140,32 @@ describe('zip', { skip: real.skip }, () => {
     assert.ok(/web\/a – keine normale Datei/.test(readZip(body)['Nicht enthalten.txt'].text) && !body.includes('GEHEIM'));
   });
 
+  it('a file or a folder exchanged at any request, for ever or for a moment: nothing of what lies behind the link is packed', async () => {
+    for (const what of ['d/x', 'd/t']) { // what was chosen itself may be a link
+      for (const back of [0, 1, 3]) {
+        let k = 1;
+        for (; k < 300; k++) {
+          for (const f of ['d', 'zu', 'weg']) fs.rmSync(p(f), { recursive: true, force: true });
+          make({ d: { x: 'harmlos', t: { x: 'tief' } }, zu: { x: 'GEHEIM, laenger', t: { x: 'GEHEIM, laenger' } } });
+          const s = await w._sftp();
+          const { _ask } = s;
+          const there = () => { fs.renameSync(p(what), p('weg')); fs.symlinkSync(p('zu', what === 'd/x' ? 'x' : 't'), p(what)); };
+          const again = () => { if (fs.existsSync(p('weg'))) { fs.rmSync(p(what)); fs.renameSync(p('weg'), p(what)); } };
+          let n = 0;
+          let last = Promise.resolve();
+          // one after the other, also what is sent together: every order can happen
+          s._ask = (...a) => { const r = last.then(() => { if (a[0] !== 5) { n++; if (n === k) there(); if (back && n === k + back) again(); } return _ask.apply(s, a); }); last = r.catch(() => {}); return r; };
+          let got = null;
+          try { const { download } = await w.zipAsk(id(home), [id('d')]); const z = await w.downloadTake(download); const b = []; for await (const c of z.body) b.push(c); got = readZip(Buffer.concat(b)); } catch (e) { if (!(e instanceof SftpError)) throw e; }
+          s._ask = _ask;
+          for (const e of Object.values(got || {})) assert.ok(!(e.text || '').includes('GEHEIM'), `${what}, request ${k}, back after ${back}: ${e.name}`);
+          if (n < k) { assert.equal(got['d/x'].text + got['d/t/x'].text, 'harmlostief'); break; }
+        }
+        assert.ok(k > 15 && k < 300);
+      }
+    }
+  });
+
   it('too much is refused before anything is read', async () => {
     make({ web: { a: '' } });
     fs.truncateSync(p('web', 'a'), 20 * 1024 ** 3 + 1);
@@ -149,6 +175,8 @@ describe('zip', { skip: real.skip }, () => {
     s.list = async (q) => { const r = await list.call(s, q); return { more: false, entries: Array.from({ length: 50001 }, () => r.entries[0]) }; };
     assert.equal((await act({ op: 'zip', dir: id(home), ids: [id('web')] }, 409)).error, 'too_many');
     // folders without end, each with little in it: the time is up
+    const { realpath } = s;
+    s.realpath = async (q) => (/\/t$/.test(String(q)) ? { raw: Buffer.from(q) } : realpath.call(s, q));
     s.list = async () => { await wait(5); return { more: false, entries: [{ raw: Buffer.from('t'), attrs: { type: 'dir', mode: 0o755 } }] }; };
     const { now } = performance;
     let extra = 0;
@@ -162,7 +190,7 @@ describe('zip', { skip: real.skip }, () => {
     const MB = 1024 * 1024;
     const block = Buffer.alloc(MB, 'x');
     let read = 0;
-    const s = { closed: null, lstat: async () => ({ type: 'file' }), openFile: async (q) => String(q), fstat: async (h) => ({ type: 'file', size: h.startsWith('/gross') ? 3 * MB : 0 }), closeHandle: async () => {},
+    const s = { closed: null, realpath: async (q) => ({ raw: Buffer.from(q) }), lstat: async (q) => ({ type: 'file', size: String(q).startsWith('/gross') ? 3 * MB : 0 }), openFile: async (q) => String(q), fstat: async (h) => ({ type: 'file', size: h.startsWith('/gross') ? 3 * MB : 0 }), closeHandle: async () => {},
       contents: async function* (h) { const end = h === '/endlos' ? Infinity : h === '/genau' ? 2 : h === '/leer' ? 0 : 3; for (let i = 0; i < end; i++) { read++; yield block; } } };
     const list = (...n) => n.map((x) => ({ src: Buffer.from('/' + x), path: x, dir: false, size: 0 }));
     const out = [];
@@ -176,7 +204,8 @@ describe('zip', { skip: real.skip }, () => {
   });
 
   it('/proc as it is: a text there comes whole', { skip: !fs.existsSync('/proc/self/limits') }, async () => {
-    const got = await get(['limits'], { dir: '/proc/self' });
+    const { dir } = await act({ op: 'list', dir: id('/proc/self') }); // the real one, as the page has it
+    const got = await get(['limits'], { dir: Buffer.from(dir, 'base64url').toString() });
     assert.ok(/Max open files/.test(got.in.limits.text) && got.in.limits.text.endsWith('\n'));
   });
 
