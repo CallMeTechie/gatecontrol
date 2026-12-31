@@ -2,7 +2,7 @@
 
 Dateibereich zu den SSH-Geräten von „Fernzugriff“ und zu den Gateways mit Fernwartung: ansehen, hoch- und
 herunterladen, neuer Ordner, umbenennen, Papierkorb. Dieses Dokument hält fest, was gelten muss, und wächst mit den
-Teilen. **Stand: alles bis zur Seite, aber noch nicht eingehängt.** Für niemanden sichtbar oder erreichbar.
+Teilen. **Stand: Server und Seite fertig. Erreichbar erst, wenn das Plugin „Fernzugriff“ ein Ticket mit `files` anfordert.**
 
 ## Bausteine
 
@@ -16,11 +16,11 @@ Teilen. **Stand: alles bis zur Seite, aber noch nicht eingehängt.** Für nieman
 | `src/services/remote/files/transfer.js`, `parts.js`, `move.js` | Hochladen in Stücken, Herunterladen, Umbenennen ohne Überschreiben | da |
 | `src/services/remote/files/cwd.js` | Ordner, in dem die Person gerade arbeitet (tmux) | da |
 | `src/services/remote/files/workspace.js` | ein offener Dateibereich: Verbindung, Vorgänge, Protokoll, `close(grund)` | da |
-| `src/routes/remoteFiles.js` | Anfragen der Seite, noch ohne Adresse | da |
+| `src/routes/remoteFiles.js` | Anfragen der Seite, unter `/remote/session/<ref>/files/` | da |
 | `public/js/remote-files*.js`, `remote-files.njk`, `partials/remote-files-texts.njk` | die Seite, allein und neben dem Terminal | da |
-| Ticketart `files`, Adresse, Protokoll | nach dem Umbau von `sessions.js` („Zugang entzogen beendet Sitzungen“) | folgt |
+| `src/services/remote/files/areas.js`, `sessions.js` | Dateibereich hinter einem Ticket, Grenzen, Protokoll | da |
 | Recht, Hauptschalter, Knöpfe | Plugin „Fernzugriff“ | folgt |
-| Gateways | Kern-Weg `gatewaySsh/access.js` | folgt |
+| `src/services/gatewaySsh/access.js`, `hostFiles.js` | Dateien auf Gateways | da |
 
 ## Regeln
 
@@ -211,15 +211,19 @@ endgültig gelöscht werden soll.
   Ein laufender Upload gilt nie als Rest, auch wenn die Uhr des Geräts falsch geht.
 - Abbrechen beendet das laufende Stück, wartet auf das, was gerade geschrieben wird, und entfernt dann die Teil-Datei. Geht das nicht, sagt die
   Antwort es. Ein Upload, der gerade fertiggestellt wird, lässt sich nicht mehr abbrechen (`busy`).
+  Kommt die Anfrage nicht an (kein Empfang), schickt die Seite sie einige Minuten lang erneut. Ließ sich die Teil-Datei nicht entfernen oder
+  wurde die Seite geschlossen oder nicht mehr benutzt, räumt der Server sie beim Schließen des Bereichs weg. Nur nach einem Entzug oder Abriss bleibt sie höchstens einen Tag.
 - **Ersetzen bleibt ganz oder gar nicht.** Zwischen „alte Datei in den Papierkorb“ und „neue bekommt ihren Namen“ gibt es die Datei kurz
   nicht. Endet der Bereich oder root genau dann („Beenden“, Neuladen, Entzug, Abmeldung, Leerlauf), beginnt nichts Neues mehr, dieser
-  Schritt läuft aber noch höchstens 3 Sekunden (`limits.grace`) zu Ende. Danach schließt die Verbindung in jedem Fall. Was in dieser
-  Zeit schon lief (etwa ein Löschen), läuft ebenso lange weiter.
+  Schritt läuft aber noch höchstens 3 Sekunden (`limits.grace`) zu Ende. Danach schließt die Verbindung in jedem Fall. Schleifen
+  (Papierkorb leeren, Ordner endgültig löschen, Ordner anlegen) prüfen vor jedem Eintrag, ob der Zugang noch gilt, und nutzen diese Zeit nicht.
 - Reißt die Verbindung in dieser Lücke ab und wird der Upload nicht fortgesetzt (abgebrochen, 30 Minuten liegen geblieben, Bereich
   beendet), kommt die alte Datei aus dem Papierkorb zurück, sobald es wieder eine Verbindung gibt (Protokoll `restore`). Bei root beim
   nächsten „Als Administrator öffnen“ desselben Bereichs. Geht das nicht, steht `replace_broken` im Protokoll, mit `path` und `in_bin`
-  (wo die alte Datei liegt). Hat inzwischen jemand eine neue Datei angelegt, bleibt diese. Endet der Bereich beim Zurücklegen, wartet
-  er darauf. Bricht die Verbindung genau beim Verschieben ab, geht es mit der nächsten weiter. Gibt es keine mehr, trägt die Zeile `unclear`.
+  (wo die alte Datei liegt). Hat inzwischen jemand anderes eine neue Datei angelegt, bleibt diese, und
+  die Zeile nennt ebenfalls den Ort. Wer hier selbst eine neue Datei an diese Stelle bringt, sie löscht oder umbenennt, bekommt die alte
+  nicht mehr zurückgelegt. Jede Zeile kommt einmal, und nur wenn die alte Datei wirklich im Papierkorb liegt.
+  Bricht die Verbindung genau beim Verschieben ab, trägt die Zeile `unclear`. Endet der Bereich beim Zurücklegen, wartet er darauf.
 - Als root liegt die Teil-Datei im geschlossenen Papierkorb. Neben dem Ziel könnte jemand beim Neuverbinden einen Link an ihre
   Stelle setzen, und root schriebe in eine fremde Datei. Gibt es dort keinen Papierkorb, liegt sie neben dem Ziel und der Upload
   beginnt nach einem Abbruch von vorn.
@@ -243,6 +247,26 @@ endgültig gelöscht werden soll.
 genau dann dort ablegt, zurückholt oder löscht, kann an anderer Stelle landen oder von dort kommen. Beim Leeren des Papierkorbs, beim
 Weitergeben neuer Ordner und beim Schreiben verhindert das der geschlossene Papierkorb. Beim Herunterladen gilt dasselbe zwischen
 dem Nachsehen und dem Öffnen: Es kann eine andere Datei kommen, oder bei einer Pipe hängt die Verbindung bis zur Zeitgrenze.
+
+## Ticket (`areas.js`, gc.remote Version 15)
+
+Das Plugin entscheidet vor jedem Ticket über Hauptschalter und Rechte. Der Kern hält das Ticket daran fest:
+
+- `files: { mode: 'view' | 'control', sudo }` steht im Ticket und lässt sich vom Browser nicht ändern. Allein mit
+  `engine: 'files'` oder neben einem Terminal mit `engine: 'term'`. Ohne `files` gibt es keinen Bereich.
+- Vor **jeder Anfrage** und vor und nach **jeder Verbindung** wird das Ticket neu geprüft (`sessions.admitFiles`: noch da, Person
+  aktiv, Plugin läuft, höchstens 8 Stunden). Sonst kommt `ended`, für Fremde und Unbekanntes genauso.
+- Der Bereich meldet sich mit `sessions.opened({ close })` an. Abmelden, gesperrtes Konto, entzogenes Recht: `close` bricht
+  laufende Übertragungen sofort ab (`Workspace.signal`), auch wenn der Browser langsam ist. `gc.remote.end({ files: true })`
+  beendet nur die Dateien und lässt ein Terminal daneben offen.
+- Der Host-Schlüssel muss schon bestätigt sein, sonst wird kein Passwort gesendet.
+- **Eigene Grenzen** (`GC_REMOTE_FILES_MAX` 50, `_MAX_PER_TARGET` 8, `_MAX_PER_USER` 4): Dateibereiche nehmen keinem Terminal
+  den Platz und umgekehrt. Nach `GC_REMOTE_FILES_IDLE_MIN` (30) Minuten ohne Benutzung schließt der Bereich, mit laufender
+  Übertragung nicht. Die Seite öffnet ihn bei Bedarf neu, „Als Administrator“ ist dann vorbei. Schließt die Seite, endet er gleich.
+- **Protokoll:** je Aktion ein Eintrag `remote_file_<aktion>` mit Person, Gerät, Aktion, Pfad (Steuerzeichen ersetzt), Größe und
+  `as: root`. Nur im Protokoll (`logOnly`): keine Webhooks, Mails oder Mitteilungen. Der KI-Assistent liest diese Einträge nicht, das
+  Plugin auch nicht. Sie werden wie alle Einträge nach der eingestellten Zeit gelöscht.
+- Adressen enthalten keine Pfade. Ein Download bekommt vorher eine Nummer, die einmal und eine Minute gilt.
 
 ## Als Administrator (`workspace.js RootArea`)
 
@@ -270,6 +294,25 @@ dazu hat (`sudo`), sieht den Knopf. Ist das Konto schon root, gibt es ihn nicht.
 - Protokoll: `sudo_on`, `sudo_refused`, genau ein `sudo_off` mit `reason` (`finished`, `page`, `closed` oder der Grund, aus dem der Zugang
   endete), und `as: root` an jeder Aktion.
 
+## Gateways (`gatewaySsh/access.js`, `hostFiles.js`)
+
+Nur der Weg des Kerns, nie ein Ticket des Plugins. Es gelten dieselben Regeln wie für das Terminal zum Gateway:
+
+- **Aus, bis ein Administrator es erlaubt:** „Dateien auf Gateways erlauben“ (`gateway_ssh.files`). Ausschalten beendet die Dateien
+  sofort, ein Terminal daneben bleibt.
+- **Bestätigung** wie beim Terminal: neben dem Terminal gilt dessen Bestätigung, allein geöffnet ist eine eigene nötig.
+- **Wer:** nur Administratoren. Über „Fernzugriff“ sagt das Plugin zusätzlich, was die Person darf (`gatewaySsh.open({ files })`).
+- **Ende** mit allem, was das Terminal beendet, und nach 30 Minuten ohne Benutzung. Danach öffnet die Person den Bereich selbst wieder,
+  von allein geschieht es nicht. Spätestens nach 8 Stunden ist Schluss.
+- **Zählt nicht** zu „eine Sitzung je Gateway und Person“. Ein Ticket nur für Dateien wird nie ein Terminal.
+- **Host-Schlüssel:** nur der gemeldete. Ein noch nicht bestätigter lässt sich hier nicht bestätigen.
+- **Meldung** an die Administratoren (`gateway_ssh_started`), sobald mit einem Ticket das erste aufgeht, Terminal oder Dateien. Das andere der
+  beiden steht dann nur im Protokoll (`gateway_ssh_files_started`, `gateway_ssh_terminal_started`). Es zählt, was wirklich gestartet ist.
+- Nur im Browser, nicht in den Apps.
+- Die Seite zeigt den Hinweis „Das ist dein Gateway …“. Dateien, die der Host-Updater des Pi ersetzt, sind markiert. Die Liste steht in
+  `hostFiles.js` und muss zu `ALLOWED` in `gatecontrol-host-update` (Gateway-Repo) passen. Die Ordner von GateControl und `.ssh` samt
+  Inhalt fragen beim Löschen und Umbenennen nach dem Namen. `.ssh` liegt in dem Home, das das Gerät nennt.
+
 ## Protokoll (`workspace.js _change`)
 
 Jede Änderung hat eine Zeile: Aktion, Pfad, Größe, nie Inhalte. Geht sie nicht ganz durch, steht `code` dabei und mit `count`, wie viel
@@ -286,6 +329,13 @@ Keine Zeile gibt es nur, wenn vor der ersten Änderung abgelehnt wurde (Name ver
 4. **Ende:** Abmelden, gesperrtes Konto, entzogenes Recht rufen sofort `close(grund)`.
 5. **Begrenzung:** eine Grenze für Anfragen je Adresse (`remoteFilesLimiter`) und eine für offene Bereiche.
 
+Beenden (`gc.remote.end`, Entzug) trifft auch ein Ticket, das gerade erst entsteht: `create()` antwortet dann `not_allowed`, ein Terminal verliert
+bei `files: true` nur seine Dateien. Endet der Bereich beim Verbinden, wartet die Antwort auf nichts mehr. Ein Upload, bei dem
+5 Minuten lang nichts ankommt (`limits.stall`), und ein Download, von dem 30 Minuten lang nichts abgenommen wird (`limits.stallDown`), enden von
+selbst, sonst hielten sie den Bereich bis zum Ende des Tickets offen. Ein Download hat länger Zeit, weil der Weg zum Browser Megabytes auf
+einmal aufnimmt und sich bei langsamer Leitung lange nicht meldet.
+Bei einem Upload schickt die Seite das Teilstück erneut.
+
 `person` und `audit` sind Pflicht, mit `sudo` auch `target` und `login` (Text oder Funktion), sonst entsteht kein `Workspace`.
 
 ## Tests
@@ -298,7 +348,8 @@ lokal wird ohne ihn übersprungen; `GC_TEST_SFTP_SERVER` nennt einen anderen Pfa
 nimmt beide echten sudo mit eigenen Testkonten (`GC_TEST_SUDO=classic,rs`, nur als root, eigener CI-Schritt; fehlt eines von beiden, ist er rot).
 
 `tests/remote_files_admin.test.js` und `tests/e2e/scenarios/54-ssh-files-admin.js` nehmen das gespielte sudo
-(`tests/helpers/fakeSudo.js`). Dass Dateien wirklich den Besitzer wechseln, prüft der CI-Schritt, der als root läuft.
+(`tests/helpers/fakeSudo.js`). `tests/remote_files_ticket.test.js` prüft
+Ticket, Entzug, Grenzen und Protokoll mit der ganzen App. Dass Dateien wirklich den Besitzer wechseln, prüft der CI-Schritt, der als root läuft.
 
 `tests/remote_files_ops.test.js` und `remote_files_page.test.js` arbeiten in einem Temp-Ordner,
 `tests/e2e/scenarios/49-ssh-files.js` bedient die Seite im Browser. **Kein Test schickt eine Lösch- oder

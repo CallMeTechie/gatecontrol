@@ -60,6 +60,7 @@ describe('the file area behind the page', { skip: real.skip }, () => {
   let home, device, w, log, app, conns;
   const p = (...a) => path.join(home, ...a);
   const act = async (body, status = 200) => (await supertest(app).post('/x/do').send(body).expect(status)).body;
+  const file = async (name) => '/x/download/' + (await act({ op: 'download', dir: id(home), id: id(name) })).download;
   const area = (o = {}) => new Workspace({ person: 1, account: 'demo', write: true, connect: async () => { conns++; return device.connect(); }, audit: (a, d) => log.push([a, d]), ...o });
   const put = (u, at, d) => supertest(app).put(`/x/upload/${u.upload}?at=${at}`).set('Content-Type', 'application/octet-stream').send(d);
   before(async () => {
@@ -70,7 +71,7 @@ describe('the file area behind the page', { skip: real.skip }, () => {
     app.use(express.json());
     app.post('/x/do', h.act);
     app.put('/x/upload/:id', h.part);
-    app.get('/x/download', h.download);
+    app.get('/x/download/:key', h.download);
   });
   beforeEach(async () => {
     // what it still says and what the device still does belongs to the test before
@@ -218,6 +219,44 @@ describe('the file area behind the page', { skip: real.skip }, () => {
       w.client.end();
       await gone;
       await act({ op: 'upload_cancel', upload: u.upload });
+      assert.deepEqual(left(), []);
+    });
+    it('it could not be removed at once: gone when the area ends, not after a day', async () => {
+      const u = await act({ op: 'upload', dir: id(home), name: 'x', size: 6 });
+      const { unlink } = w.sftp;
+      w.sftp.unlink = () => Promise.reject(new SftpError('failure'));
+      await supertest(app).post('/x/do').send({ op: 'upload_cancel', upload: u.upload });
+      assert.equal(left().length, 1);
+      w.sftp.unlink = unlink;
+      w.close('normal');
+      await w.ending;
+      assert.deepEqual(left(), []);
+    });
+    it('the page was closed before the cancelling arrived: nobody goes on with it, its part goes as well', async () => {
+      for (const [reason, stays] of [['normal', 0], ['logout', 1]]) {
+        w = area();
+        const u = await act({ op: 'upload', dir: id(home), name: 'x', size: 6 });
+        await put(u, 0, Buffer.from('abc')).expect(200);
+        const { sftp } = w;
+        w.close(reason);
+        if (stays) assert.ok(sftp.closed, 'withdrawn: at once, the part goes after a day');
+        await w.ending;
+        assert.equal(left().length, stays, reason);
+      }
+    });
+    it('the access ends while it is being removed: it still goes', async () => {
+      const u = await act({ op: 'upload', dir: id(home), name: 'x', size: 6 });
+      const { unlink } = w.sftp;
+      let go;
+      let began;
+      const at = new Promise((r) => { began = r; });
+      w.sftp.unlink = async (...a) => { began(); await new Promise((r) => { go = r; }); return unlink.apply(w.sftp, a); };
+      const done = supertest(app).post('/x/do').send({ op: 'upload_cancel', upload: u.upload }).then((r) => r.status);
+      await at;
+      w.close('logout');
+      go();
+      await done;
+      await w.ending;
       assert.deepEqual(left(), []);
     });
     it('that it could not be removed is said', async () => {
@@ -388,13 +427,88 @@ describe('the file area behind the page', { skip: real.skip }, () => {
         });
       }
     }
-    it('… somebody made a new one meanwhile: it stays, and so does the old one in the bin', async () => {
+    it('… somebody else made a new one meanwhile: it stays, the log says where the old one lies', async () => {
       const b = await broken();
       fs.writeFileSync(p('z.conf'), 'anders');
       await act({ op: 'upload_cancel', upload: b.u.upload });
       assert.equal(fs.readFileSync(p('z.conf'), 'utf8'), 'anders');
-      assert.equal(lines('restore').length + lines('replace_broken').length, 0);
+      assert.equal(lines('restore').length, 0);
+      const [d, ...more] = lines('replace_broken');
+      assert.equal(fs.readFileSync(d.in_bin, 'utf8'), 'alt');
+      assert.equal(more.length, 0);
     });
+    it('… given up three times at once: back once, said once', async () => {
+      const b = await broken();
+      await Promise.all([1, 2, 3].map(() => supertest(app).post('/x/do').send({ op: 'upload_cancel', upload: b.u.upload })));
+      assert.equal(fs.readFileSync(p('z.conf'), 'utf8'), 'alt');
+      assert.deepEqual([lines('restore').length, lines('replace_broken').length], [1, 0]);
+    });
+    it('… the old one is not in the bin any more: nothing is claimed', async () => {
+      const b = await broken();
+      await act({ op: 'bin_do', dir: id(home), what: 'empty' });
+      await act({ op: 'upload_cancel', upload: b.u.upload });
+      assert.deepEqual([lines('restore').length, lines('replace_broken').length], [0, 0]);
+    });
+    it('… only the answer to the last step was lost: the new one is there, nothing is claimed', async () => {
+      fs.writeFileSync(p('z.conf'), 'alt');
+      const u = await act({ op: 'upload', dir: id(home), name: 'z.conf', size: 3, taken: 'replace' });
+      await put(u, 0, Buffer.from('neu')).expect(200);
+      const s = w.sftp;
+      const { rename } = s;
+      s.rename = async (from, to) => { await rename.call(s, from, to); if (String(from).endsWith('.part')) s.close('closed'); };
+      assert.equal((await supertest(app).post('/x/do').send({ op: 'upload_finish', upload: u.upload })).body.ok, false);
+      await act({ op: 'upload_cancel', upload: u.upload });
+      assert.equal(fs.readFileSync(p('z.conf'), 'utf8'), 'neu');
+      assert.deepEqual([lines('restore').length, lines('replace_broken').length], [0, 0]);
+    });
+    for (const [what, then] of [
+      ['deleted', () => act({ op: 'remove', dir: id(home), ids: [id('z.conf')] })],
+      ['deleted for good', () => act({ op: 'remove', dir: id(home), ids: [id('z.conf')], forever: true })],
+      ['renamed', () => act({ op: 'rename', dir: id(home), id: id('z.conf'), name: 'y.conf' })],
+    ]) {
+      it(`… the person made it anew and ${what} it: what was deleted on purpose does not come back`, async () => {
+        const b = await broken();
+        const v = await act({ op: 'upload', dir: id(home), name: 'z.conf', size: 2 });
+        if (what !== 'deleted for good') fs.writeFileSync(p('z.conf'), 'v2'); // not by an upload: that alone is enough as well
+        else { await put(v, 0, Buffer.from('v2')).expect(200); await act({ op: 'upload_finish', upload: v.upload }); }
+        await then();
+        await act({ op: 'upload_cancel', upload: b.u.upload });
+        assert.ok(!fs.existsSync(p('z.conf')));
+        assert.deepEqual([lines('restore').length, lines('replace_broken').length], [0, 0]);
+      });
+    }
+    for (const [what, begin, left] of [
+      ['emptying the bin', () => act({ op: 'bin_do', dir: id(home), what: 'empty' }, 410), () => fs.readdirSync(p('.local/share/Trash/files')).filter((f) => f.startsWith('f')).length],
+      ['deleting a folder for good', () => supertest(app).post('/x/do').send({ op: 'remove', dir: id(home), ids: [id('viele')], forever: true }).then((r) => r.status), () => { const t = p('.local/share/Trash/files'); const d = fs.readdirSync(t).find((f) => f.startsWith('viele')); return fs.readdirSync(d ? path.join(t, d) : p('viele')).length; }],
+      ['making folders', () => act({ op: 'folders', dir: id(home), names: Array.from({ length: 20 }, () => 'n') }, 410), null],
+    ]) {
+      it(`the time for the file is not used by others: ${what} stops at once`, async () => {
+        fs.mkdirSync(p('viele'));
+        for (let i = 0; i < 200; i++) { fs.writeFileSync(p(`f${i}`), ''); fs.writeFileSync(p('viele', `g${i}`), ''); }
+        if (what === 'emptying the bin') await act({ op: 'remove', dir: id(home), ids: Array.from({ length: 200 }, (_, i) => id(`f${i}`)) });
+        const b = await between();
+        const s = b.s;
+        let changes = 0;
+        let ended = false;
+        let first;
+        const started = new Promise((r) => { first = r; });
+        for (const k of ['unlink', 'mkdir', 'rmdir']) { const f = s[k]; s[k] = async (...a) => { if (ended) changes++; else if (k !== 'mkdir' || String(a[0]).endsWith('/n')) first(); await new Promise((r) => { setTimeout(r, 5); }); return f.apply(s, a); }; }
+        const other = begin();
+        await started;
+        ended = true;
+        w.close('user_disabled');
+        const now = changes;
+        await new Promise((r) => { setTimeout(r, 150); });
+        assert.equal(s.closed, null, 'the file still has its time');
+        const after = changes - now;
+        b.go();
+        await b.done;
+        await other;
+        assert.equal(fs.readFileSync(p('z.conf'), 'utf8'), 'neu');
+        assert.ok(after <= 1, `${after} changes after the end`);
+        if (left) assert.ok(left() > 100, 'most of it is still there');
+      });
+    }
     it('… and the access ends without a connection: the log says where it lies', async () => {
       await broken();
       w.close('logout');
@@ -467,7 +581,7 @@ describe('the file area behind the page', { skip: real.skip }, () => {
     const name = 'bö"se\n.html';
     fs.writeFileSync(p(name), '<script>1</script>');
     const text = (res, cb) => { const b = []; res.on('data', (d) => b.push(d)); res.on('end', () => cb(null, Buffer.concat(b).toString())); };
-    const r = await supertest(app).get('/x/download').query({ dir: id(home), id: id(name) }).buffer(true).parse(text).expect(200);
+    const r = await supertest(app).get(await file(name)).buffer(true).parse(text).expect(200);
     assert.equal(r.body, '<script>1</script>');
     assert.equal(r.headers['content-type'], 'application/octet-stream');
     assert.equal(r.headers['content-length'], '18');
@@ -477,20 +591,20 @@ describe('the file area behind the page', { skip: real.skip }, () => {
     for (let i = 0; i < 50 && !log.length; i++) await new Promise((x) => { setTimeout(x, 10); }); // the last byte is out before the file is closed
     assert.deepEqual(log, [['download', { path: show(Buffer.from(p(name))), size: 18 }]]);
     fs.mkdirSync(p('ordner'));
-    await supertest(app).get('/x/download').query({ dir: id(home), id: id('ordner') }).expect(409);
+    await supertest(app).get(await file('ordner')).expect(409);
   });
 
   it('a file that ends too early breaks the answer off: the browser must not take it for whole', async () => {
     const srv = http.createServer(app).listen(0, '127.0.0.1');
     await new Promise((r) => { srv.once('listening', r); });
-    const get = () => new Promise((resolve) => {
-      http.get({ port: srv.address().port, host: '127.0.0.1', path: `/x/download?dir=${id(home)}&id=${id('a')}` }, (res) => {
+    const get = async () => { const address = await file('a'); return new Promise((resolve) => {
+      http.get({ port: srv.address().port, host: '127.0.0.1', path: address }, (res) => {
         let n = 0;
         res.on('data', (d) => { n += d.length; });
         res.on('error', () => resolve(['broken', n]));
         res.on('end', () => resolve([res.complete ? 'whole' : 'broken', n]));
       }).on('error', () => resolve(['broken', 0])); // torn off before the first byte arrived
-    });
+    }); };
     const { download } = w;
     const { SftpError } = require('../src/services/remote/files/sftp');
     // the size is known (100) or not (0): in both cases the end is no normal one
@@ -516,8 +630,9 @@ describe('the file area behind the page', { skip: real.skip }, () => {
       q.on('error', () => resolve('error'));
       q.write('a'); // and nothing more
     });
+    const address = await file('gross');
     const down = new Promise((resolve) => {
-      http.get({ port, host: '127.0.0.1', path: `/x/download?dir=${id(home)}&id=${id('gross')}` }, (res) => {
+      http.get({ port, host: '127.0.0.1', path: address }, (res) => {
         res.once('data', () => { res.pause(); setTimeout(() => { w.close('access_revoked'); res.resume(); }, 50); });
         res.on('error', () => resolve('broken'));
         res.on('end', () => resolve('whole'));
@@ -620,7 +735,9 @@ describe('the file area behind the page', { skip: real.skip }, () => {
     let end = null;
     let n = 0;
     let halted = false;
-    const res = await new Promise((r) => { http.get({ port: srv.address().port, host: '127.0.0.1', path: `/x/download?dir=${id(home)}&id=${id('gross')}` }, r); });
+    const { download: key } = await act({ op: 'download', dir: id(home), id: id('gross') });
+    const res = await new Promise((r) => { http.get({ port: srv.address().port, host: '127.0.0.1', path: `/x/download/${key}` }, r); });
+    assert.equal(res.statusCode, 200);
     res.on('error', () => { end = 'broken'; });
     res.on('end', () => { end = end || (res.complete ? 'whole' : 'broken'); });
     const paused = new Promise((r) => { res.on('data', (d) => { n += d.length; if (n > 100000 && !halted) { halted = true; res.pause(); r(); } }); });
@@ -721,9 +838,11 @@ describe('the file area behind the page', { skip: real.skip }, () => {
     // an area of person 1, asked for by person 2; a request from another site
     const u = await act({ op: 'upload', dir: id(home), name: 'x', size: 1 });
     fs.writeFileSync(p('a'), 'geheim');
-    await supertest(app).post('/x/do').set('x-person', '2').send({ op: 'start' }).expect(404);
-    await supertest(app).put(`/x/upload/${u.upload}?at=0`).set('x-person', '2').send(Buffer.from('a')).expect(404);
-    await supertest(app).get('/x/download').query({ dir: id(home), id: id('a') }).set('x-person', '2').expect(404);
+    await supertest(app).post('/x/do').set('x-person', '2').send({ op: 'start' }).expect(410);
+    await supertest(app).put(`/x/upload/${u.upload}?at=0`).set('x-person', '2').send(Buffer.from('a')).expect(410);
+    const { download: key } = await act({ op: 'download', dir: id(home), id: id('a') });
+    await supertest(app).get('/x/download/' + key).set('x-person', '2').expect(410);
+    await supertest(app).get('/x/download/' + key).expect(200);
     await supertest(app).post('/x/do').set('x-foreign', '1').send({ op: 'start' }).expect(403);
     await supertest(app).put(`/x/upload/${u.upload}?at=0`).set('x-foreign', '1').send(Buffer.from('a')).expect(403);
   });
@@ -742,7 +861,7 @@ describe('the file area behind the page', { skip: real.skip }, () => {
     fs.writeFileSync(p('a'), 'a');
     assert.equal((await act({ op: 'start' })).write, false);
     await act({ op: 'list', dir: id(home) });
-    await supertest(app).get('/x/download').query({ dir: id(home), id: id('a') }).expect(200);
+    await supertest(app).get(await file('a')).expect(200);
     for (const b of [{ op: 'mkdir', name: 'x' }, { op: 'folders', names: ['x'] }, { op: 'rename', id: id('a'), name: 'b' }, { op: 'remove', ids: [id('a')] }, { op: 'bin_do', what: 'empty' }, { op: 'upload', name: 'x', size: 1 }]) {
       assert.equal((await act({ dir: id(home), ...b }, 403)).error, 'read_only', b.op);
     }
@@ -750,7 +869,7 @@ describe('the file area behind the page', { skip: real.skip }, () => {
   });
 
   it('nobody\'s area, unknown and broken requests', async () => {
-    await supertest(app).post('/x/do').set('x-none', '1').send({ op: 'start' }).expect(404);
+    await supertest(app).post('/x/do').set('x-none', '1').send({ op: 'start' }).expect(410);
     for (const b of [{}, { op: 'nix' }, { op: 'constructor' }, { op: 'list' }, { op: 'list', dir: 'relativ' }, { op: 'list', dir: id('/a/../b') }, { op: 'remove', dir: id(home), ids: 'x' }, { op: 'mkdir', dir: id(home), name: { a: 1 } }]) await act(b, 400);
   });
 
@@ -758,10 +877,10 @@ describe('the file area behind the page', { skip: real.skip }, () => {
     fs.writeFileSync(p('a'), 'a');
     const other = area();
     const open = [await w.download(id(home), id('a')), await other.download(id(home), id('a'))];
-    await supertest(app).get('/x/download').query({ dir: id(home), id: id('a') }).expect(429);
+    await supertest(app).get(await file('a')).expect(429);
     for (const d of open) await d.close();
     other.close();
-    await supertest(app).get('/x/download').query({ dir: id(home), id: id('a') }).expect(200);
+    await supertest(app).get(await file('a')).expect(200);
   });
 
   it('begins in the folder of tmux, else at home', async () => {

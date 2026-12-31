@@ -16,6 +16,7 @@
  * POST /remote/session/:ref/token      a fresh single-use token (60 s) for a connect / reconnect — guacamole
  *                                      or gc-term.v1 (engine term) or gc-screen.v1 (engine screen, the viewer).
  * GET  /remote/session/:ref/recording  the decrypted recording of a playback ticket (asciicast or .guac).
+ * …    /remote/session/:ref/files/…    the file area of a ticket that has one (routes/remoteFiles.js, version 15)
  * POST /remote/session/:ref/reauth     a gateway opened from the plugin „Fernzugriff“ (version 11): what the fresh
  *                                      confirmation asks for (passkey options, else 2FA code, else password)
  * POST /remote/session/:ref/confirm    { passkey | code | password, record? } — the confirmation; tokens only after it
@@ -70,11 +71,14 @@ function page(req, res) {
       title: res.locals.t('remote.screen.title'), remoteRef: t.ref, screen: { mode: t.mode, device: t.target.name || null },
     });
   }
+  if (t.engine === 'files') {
+    return res.render(`${theme}/pages/remote-files.njk`, { title: res.locals.t('remote.files.title'), files: filesOf(t) });
+  }
   if (t.engine === 'term') {
     return res.render(`${theme}/pages/remote-term.njk`, {
       title: res.locals.t('remote.term.title'), remoteRef: t.ref,
       // gateway: the core's terminal of „Fernwartung per SSH“ (services/gatewaySsh) — its own texts, back to the gateways
-      term: { mode: t.mode, record: !!t.record, tmux: t.tmux ? (t.tmux.attach || t.tmux.create) : null, target: t.target.name || null,
+      term: { mode: t.mode, record: !!t.record, tmux: t.tmux ? (t.tmux.attach || t.tmux.create) : null, target: t.target.name || null, files: filesOf(t),
         gateway: t.core ? { user: t.core.username, confirm: t.core.reauth === 'page' && !t.core.reauthedAt, via: t.core.via ? 'remote' : null, recordAvailable: !!t.core.recordAvailable } : null },
     });
   }
@@ -167,4 +171,15 @@ async function confirm(req, res) {
   }
 }
 
-module.exports = { page, token, recording, reauth, confirm };
+/** The file area of the ticket (services/remote/files/areas.js); nothing there for this request: null. */
+const filesArea = (req) => {
+  const t = ticketOf(req);
+  if (!t || !t.files) return null;
+  if (req.ip) t.clientIp = req.ip;
+  const areas = require('../services/remote/files/areas');
+  return req.body && req.body.op === 'bye' ? { person: t.userId, turn: (fn) => fn(), bye: () => areas.bye(t.ref) } : areas.of(t, !!(req.body && req.body.op === 'start'));
+};
+const files = require('./remoteFiles').handlers({ workspaceOf: filesArea, personOf: viewerId, csrf: require('../middleware/csrf').csrfProtection });
+const filesOf = (t) => (t.files ? { base: `/remote/session/${t.ref}/files`, target: t.target.name || null } : null);
+
+module.exports = { page, token, recording, reauth, confirm, files };

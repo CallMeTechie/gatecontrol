@@ -115,6 +115,8 @@ jede Verbindung des Terminals durch den Tunnel. Teil des Config-Hash (`features`
 6. Log: `gateway_ssh_started` (Meldung an alle Admins, Katalog „Sicherheit“ → „SSH-Sitzung auf einem Gateway“),
    `gateway_ssh_ended`, `gateway_ssh_denied`; Zeilen in `remote_sessions` mit `plugin_id = core:gateway-ssh`.
 
+**Dateien** neben dem Terminal oder allein (`session` mit `files: true`): [feature-ssh-files.md](feature-ssh-files.md), Abschnitt „Gateways“.
+
 ## Im Fernzugriff (gc.remote Version 11)
 
 Vertrag für Plugin und Linux-Agent: [docs/plugins.md](plugins.md) „Remote access“.
@@ -152,7 +154,7 @@ Vertrag für Plugin und Linux-Agent: [docs/plugins.md](plugins.md) „Remote acc
 
 | Methode | Pfad | |
 |---|---|---|
-| GET/PUT | `/api/v1/gateway-ssh` | Karte mit `usage` (Gateways, Agents, Geräte – Name, Art, Zustand) und `pending`; `{ enabled?, remote?, share? }` |
+| GET/PUT | `/api/v1/gateway-ssh` | Karte mit `usage` (Gateways, Agents, Geräte – Name, Art, Zustand) und `pending`; `{ enabled?, remote?, share?, files? }` |
 | POST | `/api/v1/gateway-ssh/key` | erzeugen (auch „Neu erzeugen“ bei unlesbarem Schlüssel) |
 | POST | `/api/v1/gateway-ssh/key/rotate`, `/key/rotate/finish` `{ force, acknowledged }`, `/key/revoke` `{ removeLines }` | wechseln, abschließen, widerrufen |
 | POST | `/api/v1/gateway-ssh/key/lines/retry`, `/key/lines/:id/retry`, `/:id/remove`, `/:id/forget` | offene erneut versuchen, eine Zeile erneut / entfernen / vergessen |
