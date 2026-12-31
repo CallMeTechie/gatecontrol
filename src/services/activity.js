@@ -53,6 +53,8 @@ function log(eventType, message, options = {}) {
   // quiet: people were told already (a repeated failure of the same disturbance) — the log and the webhooks
   // still get the event, the notification center and the mail do not
   const quiet = options.quiet === true;
+  // logOnly: the entry stays in the log — nobody is told, no live event, no webhook, no mail (it holds a path of a person's device)
+  const logOnly = options.logOnly === true;
   // a step of an approved plan (docs/feature-ki-assistent-plaene.md "Protokoll"): the assistant acts, not the
   // person — only in the log; notifications, webhooks and mails get the message as it is
   const actor = require('../utils/actor').current();
@@ -68,6 +70,8 @@ function log(eventType, message, options = {}) {
     sanitizeIp(ipAddress),
     severity
   );
+
+  if (logOnly) return;
 
   eventBus.publish('activity', {
     id: info.lastInsertRowid, eventType, message, severity,

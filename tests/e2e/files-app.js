@@ -57,7 +57,7 @@ async function start({ admin = null } = {}) {
   const h = handlers({ workspaceOf: () => area, personOf: () => 1, csrf: (req, res, next) => { if (req.headers['x-csrf-token'] !== CSRF) res.status(403).json({ ok: false, error: 'csrf' }); else next(); } });
   app.post('/x/files/do', h.act);
   app.put('/x/files/upload/:id', h.part);
-  app.get('/x/files/download', h.download);
+  app.get('/x/files/download/:key', h.download);
   app.post(/^\/remote\/session\/[^/]+\/token$/, (req, res) => res.json({ ok: true, token: 'tok', wsPath: '/ws', ttl: 60, engine: 'term' }));
   app.get(['/term', '/files'], (req, res) => {
     const lang = req.query.lang === 'en' ? 'en' : 'de';
