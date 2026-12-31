@@ -124,8 +124,8 @@ async function recording(req, res) {
   try {
     for await (const chunk of c.chunks()) {
       if (t.ended) return res.destroy(); // the access was withdrawn while it plays
-      if (!res.write(chunk)) await new Promise((r) => { res.once('drain', r); res.once('close', r); });
-      if (res.destroyed) return undefined;
+      if (res.destroyed) return undefined; // the browser went away while this was read: nothing would ever drain
+      if (!res.write(chunk)) await new Promise((r) => { const go = () => { res.off('drain', go); res.off('close', go); r(); }; res.on('drain', go); res.on('close', go); });
     }
     return res.end();
   } catch (err) {

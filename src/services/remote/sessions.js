@@ -63,6 +63,7 @@ const TTL_MAX_S = 600;
 const MAX_TICKET_MS = 8 * 60 * 60 * 1000;
 const TICKETS_MAX = 500;
 const PERSON_MAX = 60; // of one person, opened or not
+const MANY_TIMES = 2; // times the average: whose tickets make room when all places are taken
 const ADMIN_ROOM = 20; // of TICKETS_MAX: for administrators only
 const AGAIN_MS = 2 * 60 * 1000; // so long a ticket stays after its last use, whatever comes: reloaded, the network changed
 const UNOPENED_MAX = 20; // of one person, made and not opened yet: each goes by itself after its time to open (ttlS)
@@ -151,23 +152,39 @@ function sweep(now = Date.now()) {
 
 const isAdmin = (id) => { const u = db().prepare('SELECT role FROM users WHERE id = ?').get(id); return !!u && u.role === 'admin'; };
 
+const usedAt = (t) => Math.max(t.claimedAt || 0, t.usedAt || 0);
+/**
+ * The ticket of `list` that was not used for the longest time and that nothing runs through, or null. Never one that is open,
+ * that is a screen (a side may be waiting), or that was used just now: the network changed, or its page is only being opened.
+ */
+function leastUsed(list, now) {
+  return list.filter((t) => t.claimedBy && t.engine !== 'screen' && !t.sending && (t.leftAt || now - usedAt(t) >= AGAIN_MS) && !liveOf(t.ref).length)
+    .sort((a, b) => usedAt(a) - usedAt(b))[0] || null;
+}
+
+/** All places are taken: one of whoever has the most, if that is at least twice what people have on average; or null. */
+function ofTheMany(now) {
+  const people = new Map();
+  for (const t of tickets.values()) people.set(t.userId, [...(people.get(t.userId) || []), t]);
+  const many = [...people.values()].filter((l) => l.length >= MANY_TIMES * tickets.size / people.size).sort((a, b) => b.length - a.length);
+  for (const l of many) { const t = leastUsed(l, now); if (t) return t; }
+  return null;
+}
+
 /**
  * Room for one more ticket of this person (after sweep()): one alone cannot use up what is there for everybody, and the last
- * places are the administrators'. With PERSON_MAX tickets the one goes that was not used for the longest time and that
- * nothing runs through. Never one that is open, that is a screen (a side may be waiting), or that was used just now: the
- * network changed, or its page is only being opened.
+ * places are the administrators'. With PERSON_MAX tickets their least used one goes. Nothing goes when there is no room afterwards.
  */
 function roomFor(userId, now = Date.now()) {
   const mine = [...tickets.values()].filter((t) => t.userId === userId);
   if (mine.filter((t) => !t.claimedBy && !t.senderClaimedAt).length >= UNOPENED_MAX) throw new SessionError('limit', `too many sessions of this person wait to be opened (${UNOPENED_MAX}) — open one, or try again in a few minutes`);
-  if (mine.length >= PERSON_MAX) {
-    const over = mine.filter((t) => t.claimedBy && t.engine !== 'screen' && !t.sending && (t.leftAt || now - usedAt(t) >= AGAIN_MS) && !liveOf(t.ref).length).sort((a, b) => usedAt(a) - usedAt(b));
-    if (!over.length) throw new SessionError('limit', `too many sessions of this person (${PERSON_MAX}) — end one, or try again in a few minutes`);
-    tickets.delete(over[0].ref);
-  }
-  if (tickets.size >= TICKETS_MAX - (isAdmin(userId) ? 0 : ADMIN_ROOM)) throw new SessionError('limit', 'too_many_tickets');
+  const full = mine.length >= PERSON_MAX;
+  let goes = full ? leastUsed(mine, now) : null;
+  if (full && !goes) throw new SessionError('limit', `too many sessions of this person (${PERSON_MAX}) — end one, or try again in a few minutes`);
+  const free = TICKETS_MAX - (isAdmin(userId) ? 0 : ADMIN_ROOM) - tickets.size;
+  if (free + 1 <= 0 || (free <= 0 && !goes && !(goes = ofTheMany(now)))) throw new SessionError('limit', 'too_many_tickets');
+  if (goes) tickets.delete(goes.ref);
 }
-const usedAt = (t) => Math.max(t.claimedAt || 0, t.usedAt || 0);
 
 /** The page or the app closed the files, and nothing goes on: an app never comes back with this ticket, a page that is loaded again does. */
 function left(t) {

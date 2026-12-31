@@ -451,6 +451,35 @@ describe('files of an SSH device in the apps', { skip: real.skip }, () => {
     drop(...people, user, admin);
   });
 
+  it('all places taken: the one with far more than others makes room; nothing goes when that would not help', async () => {
+    sessions.endWhere(() => true, 'test');
+    const greedy = person('most');
+    const people = [greedy];
+    const mine = [];
+    for (let i = 0; i < 60; i++) { const ref = await refOf(greedy, { engine: 'term' }); sessions.claimApp(ref, greedy.id, greedy.dev.tokenId); mine.push(ref); }
+    const here = () => mine.filter((r) => sessions._ticketForTest(r)).length;
+    for (let i = 0; i < 21; i++) { const p = person('some' + i); people.push(p); for (let k = 0; k < 20; k++) await refOf(p); }
+    const next = person('next1');
+    people.push(next);
+    // 480, and everything of the greedy one was used just now
+    assert.equal((await ticket(next)).code, 'ERR_REMOTE_LIMIT');
+    assert.equal(here(), 60);
+    earlier(mine, 10 * 60000);
+    earlier([mine[5]], 60000);
+    await client(next.dev, await refOf(next)).act({ op: 'start' });
+    assert.deepEqual([here(), sessions._ticketForTest(mine[5])], [59, null]);
+    // the last places are taken as well: one of the own ones more or less makes no room for this person
+    const boss = person('boss2');
+    people.push(boss);
+    db.prepare("UPDATE users SET role = 'admin' WHERE id = ?").run(boss.id);
+    for (let i = 0; i < 20; i++) await refOf(boss);
+    const before = here();
+    assert.equal((await ticket(greedy)).code, 'ERR_REMOTE_LIMIT');
+    assert.equal((await ticket(next)).code, 'ERR_REMOTE_LIMIT');
+    assert.equal(here(), before);
+    drop(...people);
+  });
+
   it('a download behind another one on the same connection: its place is free when the connection or the access ends', async () => {
     fs.writeFileSync(path.join(home, 'gross'), Buffer.alloc(80e6));
     for (const how of ['the connection', 'the access']) {

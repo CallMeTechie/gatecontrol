@@ -305,6 +305,9 @@ auf der Seite, denn dahinter stehen dieselben `handlers()`. Alle Regeln dieses D
 - **Tickets überhaupt:** höchstens 60 je Person, geöffnete mitgezählt. Beim nächsten geht das, das am längsten nicht benutzt wurde. Nie eines, durch das
   gerade etwas läuft, nie ein geteilter Bildschirm und nie eines, das in den letzten zwei Minuten benutzt wurde (Netzwechsel, Neuladen): Dann heißt es
   `limit`. Von den 500 Plätzen für alle sind die letzten 20 für Administratoren.
+  Sind alle vergeben, geht nach derselben Regel eines der Person mit den meisten, wenn sie mindestens doppelt so viele hat wie der Durchschnitt.
+  **Bekannte Grenze:** Füllen mehrere Personen den Vorrat gleichmäßig (mindestens acht mit je 60), heißt es für die nächste `limit`, bis Tickets
+  verfallen oder enden. Den Administratoren bleiben auch dann ihre 20.
 - **`bye`** (Reiter oder Fenster zu) gibt das Ticket einer App frei, die nur Dateien offen hatte, sobald kein Download mehr läuft. Neu öffnen heißt neues
   Ticket. Im Browser bleibt es zwei Minuten, denn beim Neuladen schickt die Seite ebenfalls `bye`. Neben einem Terminal bleibt es immer.
 - **Protokoll** wie sonst, mit `via: app`.
