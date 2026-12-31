@@ -230,6 +230,7 @@
   "GET /gateways/:id/house": "++bffccccccccccccfce",
   "GET /gateways/:id/inetq": "++bffccccccccccccfce",
   "GET /gateways/:id/netwatch": "++bffccccccccccccfce",
+  "GET /gateways/:id/netwatch/devices/:deviceId/forget": "++bffccccccccccccfce",
   "GET /gateways/:id/platform-check": "++bffccccccccccccfce",
   "GET /gateways/:id/radio": "++bffccccccccccccfce",
   "GET /gateways/:id/radio/zigbee/backups/:backup": "++bffccccccccccccfce",

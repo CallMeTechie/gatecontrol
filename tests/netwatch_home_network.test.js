@@ -200,6 +200,39 @@ describe('network watch: one device in the home network (A, B in a failover pool
     assert.equal(rowsOf(ROUTER).length, 2);
   });
 
+  it('before that it says which profile and pause go with the device, and afterwards every gateway is told', async () => {
+    await report(a, { full: true, devices: [dev(ROUTER), dev(PHONE), dev(TABLET)] });
+    await report(b, { full: true, devices: [dev(ROUTER), dev(PHONE)] });
+    const dns = require('../src/services/homeDns');
+    const look = async (mac) => { const r = await admin('get', a, '/netwatch/devices/' + rowOf(a, mac).id + '/forget').expect(200); return [r.body.profiles, r.body.paused]; };
+    assert.deepEqual(await look(PHONE), [[], false]);
+    // by its person, and by itself
+    await admin('put', a, '/netwatch/devices/' + rowOf(a, PHONE).id).send({ ownerUserId: annaId, status: 'known' }).expect(200);
+    dns.setGeneral(a.peer.id, { enabled: true });
+    dns.createProfile(a.peer.id, { name: 'Kinder', users: [annaId], devices: [rowOf(a, TABLET).id] });
+    assert.deepEqual([await look(PHONE), await look(TABLET), await look(ROUTER)], [[['Kinder'], false], [['Kinder'], false], [[], false]]);
+    require('../src/services/homeInternet').pause(annaId, new Date(Date.now() + 3600000).toISOString());
+    assert.deepEqual([await look(PHONE), await look(TABLET)], [[['Kinder'], true], [['Kinder'], false]]);
+    await admin('get', a, '/netwatch/devices/999999/forget').expect(404);
+    // neither counts for presence
+    const gateways = require('../src/services/gateways');
+    const old = gateways.notifyConfigChanged;
+    const told = [];
+    gateways.notifyConfigChanged = async (id) => { told.push(id); };
+    try {
+      for (const mac of [TABLET, PHONE]) {
+        told.length = 0;
+        await admin('delete', a, '/netwatch/devices/' + rowOf(a, mac).id).expect(200);
+        assert.deepEqual([...told].sort((x, y) => x - y), [a.peer.id, b.peer.id].sort((x, y) => x - y));
+      }
+    } finally {
+      gateways.notifyConfigChanged = old;
+      require('../src/services/homeInternet').resume(annaId);
+      dns.deleteProfile(a.peer.id, dns.get(a.peer.id).profiles[1].id);
+      dns.setGeneral(a.peer.id, { enabled: false });
+    }
+  });
+
   it('a gateway of another home network keeps its own device list and decisions', async () => {
     await report(a, { full: true, devices: [dev(ROUTER)] });
     await report(c, { full: true, devices: [dev(ROUTER)] });

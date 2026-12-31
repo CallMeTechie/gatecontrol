@@ -240,6 +240,20 @@ module.exports = (ctx) => {
         await page.keyboard.press('Escape');
         step('net: Escape closes the dialog', await until(page, () => !document.querySelector('.gwn-dlg')));
 
+        // forgetting it: what its person's profile did goes with it
+        await api(page, 'PUT', `/api/v1/gateways/${GW}/dns`, { enabled: true });
+        const kids = await api(page, 'POST', `/api/v1/gateways/${GW}/dns/profiles`, { name: 'Kinder', users: [FIXTURES.users.member], devices: [] });
+        await page.click('.gwn-listcard tr[data-device="3c:22:fb:00:00:02"] [data-fk^="edit:"]');
+        await until(page, () => document.querySelector('.gwn-dlg .gwn-forget'));
+        await page.click('.gwn-dlg .gwn-forget');
+        step('net: forgetting names the profile that no longer holds then', await until(page, () => [...document.querySelectorAll('.gcd-dialog .gcd-msg')].some((x) => x.textContent.includes('Kinder'))));
+        await shot(page, 'gwnet-forget', false);
+        await page.click('.gcd-dialog .gcd-cancel');
+        await page.keyboard.press('Escape');
+        await until(page, () => !document.querySelector('.gwn-dlg'));
+        await api(page, 'DELETE', `/api/v1/gateways/${GW}/dns/profiles/${kids.body.profile.id}`);
+        await api(page, 'PUT', `/api/v1/gateways/${GW}/dns`, { enabled: false });
+
         // "Jetzt scannen": no gateway behind the tunnel address here → message (502 expected)
         await page.click('[data-fk="gwn-scan"]');
         step('net: "Jetzt scannen" without a reachable gateway → in-app message', await until(page, () => document.querySelector('.gcd-dialog .gcd-msg'), null, 15000));
