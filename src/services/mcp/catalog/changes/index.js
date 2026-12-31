@@ -8,7 +8,8 @@
 //   de, en   title      area, effect, always, why   ../../stage.js; `always: false` needs `why`
 //   params   { name: { type: 'id' | 'int' | 'boolean' | 'text' | 'choice', min?, max?, of?, optional?, say } }
 //   state(params, ctx)       how the place is now: everything the person is shown and everything that
-//                            decides, with a sum over the whole row and what hangs on it (place.js). McpError not_found
+//                            decides, with a sum over the whole row and what hangs on it (place.js). McpError not_found.
+//                            The function that leads back has the same state for the same place: they are compared
 //   plan(params, now, ctx)   → { target, lines, did, warnings?, effect?, always?, undo? } — nothing is changed here
 //                            lines: [[word of mcp.line.*, value (valueOf), 'warn'?]]; a device always as
 //                            { device: names.deviceOf(id) }, so that a name Claude gave it stands beside the old one undo: { function, params } leads back
@@ -31,7 +32,7 @@
 const { McpError } = require('../../errors');
 const plain = require('../../plain');
 
-const FILES = ['devices', 'web'];
+const FILES = ['devices', 'gateways', 'web'];
 /** A value as the person sees it. Nothing that decides is ever cut off: what is too long is refused in params. */
 const { shown } = plain;
 

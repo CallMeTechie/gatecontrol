@@ -10,7 +10,7 @@ Umkehrbare erst nach Bestätigung am Handy, auf Wunsch zeitlich begrenzt ohne R�
 | C | Verzeichnis (`services/mcp/catalog/`), 188 lesende Funktionen, davon 30 `personal`, Verteiler (`dispatch.js`), Formfilter (`shape.js`), Freitext (`cleaner.js`) | **vorhanden** |
 | D | Eingang `/mcp` (`src/routes/mcp.js`, `services/mcp/{keys,protocol,tools,reads}.js`, Migration 186), Lesen; Seite „Claude Code“ je Rechner | **vorhanden** |
 | E | Ändern mit Bestätigung und Rückgängig (`catalog/changes/`, `gc_change`, `gc_wait`, `gc_undo`, Migration 187) | E1 **vorhanden**: Ablauf, Bestätigungsseite, Protokoll mit „Rückgängig“ und zwei Funktionen (`peers.rename`, `routes.switch`). E2 **vorhanden**: Webadresse anlegen und schließen (`web.js`), „Lieber mit Anmeldung davor“, Domain je Zugang, Bremse (`brake.js`), Migration 188 |
-| F | die übrigen Funktionen | geplant |
+| F | die übrigen Funktionen, in Gruppen | F1 **vorhanden**: Geräte und Gateways im Alltag (`devices.js`, `gateways.js`). F2 bis F12 geplant |
 | G | Vollzugriff auf Zeit | geplant |
 | H | Funktionen der Plugins | geplant |
 
@@ -255,6 +255,20 @@ Solche Adressen tragen „Claude Code (Rechner)“ in der Beschreibung.
 - **Server-Protokoll nur mit benannten Feldern** (`FIELDS` in `reads/operation.js`). Alle anderen stehen als „vorhanden, nicht gezeigt“ in `hidden`, nur mit Namen.
 - **Kennungen haben eine feste Form:** eine Zahl, bei Plugins ein Name, der nicht das Wort eines Nachbar-Endpunkts ist (`history`, `updates`).
 - **Lesen schreibt nichts.** `GET /settings/backup/ssh-key` legt beim ersten Mal ein Schlüsselpaar an und ist deshalb keine lesende Funktion.
+
+### Geräte und Gateways (F1)
+
+| Funktion | Allein möglich | Rückweg |
+|---|---|---|
+| `peers.rename`, `peers.tag`, `gateways.locate` | ja, nicht an Geräten der Person | alte Werte |
+| `gateways.check`, `gateways.self_test` | ja | keiner nötig, sie ändern nichts |
+| `peers.hostname` (Name im VPN) | nein: Ein Name kann auf ein anderes Gerät zeigen als bisher | alter Name; danach gilt er als von Hand gesetzt |
+| `peers.switch` | nein | umgekehrt |
+| `locations.create`, `locations.change` | nein | löschen, alte Angaben |
+| `locations.delete` | nein, schwer umkehrbar | nur, wenn kein Gateway dort stand |
+
+`peers.switch` ist gesperrt (`refused`) für Geräte der Person, der der Zugang gehört, und für den Rechner, auf dem Claude arbeitet. Die Bestätigung nennt den Besitzer und wie viele Weiterleitungen dahinter liegen.
+Noch nicht aufrufbar bleiben hier: Suche im Heimnetz (ihr Ergebnis ist `personal`), ihre Einstellungen, Support-Pakete anfordern, die Tag-Liste selbst, gescheiterte Updates verwerfen.
 
 ### Regeln für ändernde Funktionen
 

@@ -43,9 +43,12 @@ You set for every area what applies:
 | Looking things up | State, lists, logs | Alone, Off |
 | Web addresses, only in the VPN | making and closing them for this computer | Alone, Ask, Off |
 | Opening to the internet | Making web addresses, switching them on and off | Ask, Off |
-| Devices and gateways | Changing names and notes | Alone, Ask, Off |
+| Devices and gateways | Changing names, notes, tags and locations, checking gateways, switching devices on and off | Alone, Ask, Off |
 
 “Alone” means: without asking you. For your own devices Claude asks all the same.
+It also always asks before it switches a device on or off, changes its name in the
+VPN or edits the list of locations. It cannot switch off your own devices or the
+computer it works on at all.
 If you had connected Claude before, the new areas are **off** until you switch
 them on.
 
