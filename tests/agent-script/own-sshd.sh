@@ -17,6 +17,9 @@ fi
 for u in $units own-sshd.service; do systemctl disable --now "$u"; done >/dev/null 2>&1
 rm -f /etc/systemd/system/ssh.socket /etc/systemd/system/ssh@.service /etc/systemd/system/sshd.service /etc/systemd/system/own-sshd.service /usr/local/lib/systemd/system/sshd.service
 [ ! -e /opt/ssh/usrlib ] || rm -f /usr/lib/systemd/system/sshd.service /opt/ssh/usrlib
+if [ -d /opt/ssh/helpers ] && ! PATH=/usr/sbin:/usr/bin command -v sshd >/dev/null; then # (pacman does not install over them)
+  (cd /opt/ssh/helpers && find usr -type f) | while read -r f; do rm -f "/$f"; done
+fi
 systemctl daemon-reload
 [ "$1" != off ] || exit 0
 
