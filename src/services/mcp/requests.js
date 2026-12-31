@@ -283,8 +283,10 @@ async function keepUndo(id, n, step, access) {
   try { store.setUndo(id, n, store.canonical(await step.fn.state(step.params, { access, userId: access.owner_user_id, requestId: id })), step.undo); } catch (e) { logger.warn({ err: e.message, requestId: id, step: n }, 'mcp: the way back of a step is not kept'); }
 }
 
+/** Did it end by itself, so that there is nothing left to take back? */
+function isOver(s, id) { const fn = functions.get(s.function); return !!(fn && fn.isOver) && fn.isOver(store.paramsOf(s), store.request(id).access_id); }
 /** What of a request can be taken back, last step first. → [{ n, function, params, after }] */
-const undoable = (id) => store.steps(id).filter((s) => ['done', 'attention'].includes(s.state) && s.undo && s.after).reverse().map((s) => ({ n: s.n, ...store.parse(s.undo), after: s.after }));
+const undoable = (id) => store.steps(id).filter((s) => ['done', 'attention'].includes(s.state) && s.undo && s.after && !isOver(s, id)).reverse().map((s) => ({ n: s.n, ...store.parse(s.undo), after: s.after }));
 
 /**
  * Takes back what a request did: a request of its own, with the stage of what it leads to. Never over something that

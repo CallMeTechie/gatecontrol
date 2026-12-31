@@ -81,7 +81,7 @@ async function computer(id) {
   return { id, name: p.name, online, agent: row.client_platform === 'linux' ? row.client_version || null : null, ready: row.client_platform === 'linux' && require('./agents').can(id) };
 }
 
-const LOGGED = ['mcp_access_created', 'mcp_access_changed', 'mcp_access_removed', 'mcp_stopped', 'mcp_resumed', 'mcp_reads_paused'];
+const LOGGED = ['mcp_access_created', 'mcp_access_changed', 'mcp_access_removed', 'mcp_stopped', 'mcp_resumed', 'mcp_reads_paused', 'mcp_web_closed', 'mcp_brake'];
 /** What happened with an access: looked up per hour, and what was changed about the access itself. Newest first. */
 function log(id, lang, who) {
   if (!store.access(id)) throw new McpError('not_found');
@@ -96,7 +96,7 @@ function log(id, lang, who) {
       const u = Number.isSafeInteger(r.d.userId) && !r.d.reason ? name.get(r.d.userId) : null;
       const kind = r.type === 'mcp_access_changed' ? (r.d.enabled ? 'changed' : (['identity', 'moved'].includes(r.d.reason) ? r.d.reason : 'off')) : r.type.replace(/^mcp_(access_)?/, '');
       const looks = ['created', 'changed'].includes(kind) && r.d.areas ? r.d.areas.read : null;
-      return { at: r.at, kind, ...(['alone', 'off'].includes(looks) ? { looks } : {}), by: u ? u.display_name || u.username : null };
+      return { at: r.at, kind, ...(kind === 'web_closed' ? { what: String(r.d.domain) } : {}), ...(['alone', 'off'].includes(looks) ? { looks } : {}), by: u ? u.display_name || u.username : null };
     });
   // what it changed or wanted to; `did` and `sum` are written by GateControl when it is laid out
   const asked = store.list({ accessId: id, limit: 100 }).filter((r) => r.state !== 'open' || !r.by_person).map((r) => {

@@ -115,6 +115,7 @@ module.exports = {
         undo: { function: 'routes.close', params: { address: p.address } },
       };
     },
+    isOver: (p, accessId) => !web.openOf(accessId, p.address),
     withLogin: (p) => (p.visible === 'internet' && !p.login ? { ...p, login: true } : null),
     async run(p, now, ctx) {
       const open = p.visible === 'internet';

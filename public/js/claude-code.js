@@ -130,7 +130,7 @@
       const part = !good && !LIVE.includes(r.state) && done ? T('mcp.ui.part', { n: done, of: r.steps.length }) : null;
       const text = part ? T('mcp.ui.end.part') : r.state === 'rejected' && r.byPerson ? T('mcp.ui.end.left') : T(`mcp.ui.end.${r.state}`);
       const more = r.decision && r.decision.by && ['rejected', 'done'].includes(r.state) ? T(good ? 'mcp.ui.confirmed_by' : 'mcp.ui.rejected_by', { name: r.decision.by, when: when(r.decision.at) }) : null;
-      const why = r.steps.map((s) => L[`mcp.ui.reason_${s.code}`]).find(Boolean) || null;
+      const why = r.steps.map((s) => L[`mcp.ui.reason.${s.code}`]).find(Boolean) || null;
       return [card(two(h(text, good ? 'green' : LIVE.includes(r.state) ? 'amber' : r.state === 'needs_attention' ? 'red' : 'grey'), [part, part && r.state !== 'needs_attention' ? T('mcp.ui.part_why') : null, why, more, r.undone ? T('mcp.ui.undone') : null].filter(Boolean).join(' · '))),
         LIVE.includes(r.state) ? null : el('div', { class: 'clc-askbuttons' }, [r.undo ? button(T('mcp.ui.undo'), 'back', (e) => press(e, () => undo(id))) : null, link(T('mcp.ui.to_log'), logOf(), 'btn')])];
     }
@@ -286,6 +286,7 @@
     input.value = a.webDomain || '';
     const err = el('p', { class: 'clc-err', id: 'clc-derr', role: 'alert' });
     d.body.append(el('label', { class: 'clc-muted', for: 'clc-domain', text: T('mcp.ui.domain_label') }), input, err, note(T('mcp.ui.domain_hint')));
+    input.addEventListener('input', () => { err.textContent = ''; });
     const ok = button(T('mcp.ui.save'), null, () => go(), 'btn-primary');
     d.foot.append(button(T('mcp.ui.cancel'), null, () => d.close(null), 'btn-ghost'), ok);
     input.focus();
@@ -416,7 +417,7 @@
         if (x.kind === 'request') { list.append(asked(x, time)); return; }
         const reads = x.kind === 'read';
         const sub = reads ? T(x.reads === 1 ? 'mcp.ui.log_read_one' : 'mcp.ui.log_read_many', { n: x.reads, areas: x.areas })
-          : [x.by ? T('mcp.ui.log_by', { name: x.by }) : null, x.looks ? `${L['mcp.area.read']}: ${T(`mcp.ui.mode.${x.looks}`)}` : null].filter(Boolean).join(' · ');
+          : [x.what || null, x.by ? T('mcp.ui.log_by', { name: x.by }) : null, x.looks ? `${L['mcp.area.read']}: ${T(`mcp.ui.mode.${x.looks}`)}` : null].filter(Boolean).join(' · ');
         list.append(el('li', {}, [
           el('time', { datetime: x.at, text: reads ? T('mcp.ui.from', { time }) : time }),
           el('div', { class: 'clc-text' }, [el('b', { text: T(`mcp.ui.log.${x.kind}`) }), sub ? el('p', { class: 'clc-muted', text: sub }) : null,

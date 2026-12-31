@@ -11,6 +11,7 @@ const { world, PASSWORD } = require('./helpers/mcp');
 const HOME = '10.8.0.40';
 const B = '/api/v1/mcp';
 let w, kim, alex, pc, access;
+const setAreas = (a) => w.store.setAccess(access.id, { enabled: true, areas: { ...require('../src/services/mcp/stage').defaults(), ...a } });
 const code = (r) => [r.status, r.body.code];
 
 before(async () => {
@@ -23,7 +24,8 @@ before(async () => {
 after(() => w.teardown());
 beforeEach(() => {
   w.reset();
-  w.db.prepare('UPDATE mcp_accesses SET enabled = 1, revoked_at = NULL, areas = ? WHERE id = ?').run(JSON.stringify(require('../src/services/mcp/stage').defaults()), access.id);
+  w.db.prepare('UPDATE mcp_accesses SET enabled = 1, revoked_at = NULL WHERE id = ?').run(access.id);
+  setAreas({});
   require('../src/services/settings').set('mcp.stopped', '');
   require('../src/services/reauth')._resetForTest();
 });
@@ -297,11 +299,11 @@ describe('a request', () => {
       assert.equal((await w.propose(access, [[id, 'a', 2], [id, 'b', 2]])).state, 'open');
     }
     const r = await w.propose(access, [['vpn', 'a', 5], ['set', 'b', 5]]);
-    assert.deepEqual(w.mcp.get(r.id, { userId: kim.id }).first, [2, 1]);
+    assert.deepEqual((await w.mcp.get(r.id, { userId: kim.id })).first, [2, 1]);
   });
 
   it('let through alone and stricter since: it does not run', async () => {
-    w.db.prepare("UPDATE mcp_accesses SET areas = json_set(areas, '$.devices', 'alone') WHERE id = ?").run(access.id);
+    setAreas({ devices: 'alone' });
     let open;
     const gate = new Promise((ok) => { open = ok; });
     w.hooks.apply = () => gate;
@@ -337,13 +339,13 @@ describe('a request', () => {
 
   it('a secret is stored encrypted, shown nowhere and gone afterwards', async () => {
     const r = await w.propose(access, [['secret', 'a', 'Geheim-4711']]);
-    const everything = () => JSON.stringify([w.db.prepare('SELECT * FROM mcp_requests').all(), w.db.prepare('SELECT * FROM mcp_request_steps').all(), w.mcp.get(r.id, { userId: kim.id }), w.db.prepare('SELECT * FROM activity_log').all()]);
-    assert.ok(!everything().includes('Geheim'));
+    const everything = async () => JSON.stringify([w.db.prepare('SELECT * FROM mcp_requests').all(), w.db.prepare('SELECT * FROM mcp_request_steps').all(), await w.mcp.get(r.id, { userId: kim.id }), w.db.prepare('SELECT * FROM activity_log').all()]);
+    assert.ok(!(await everything()).includes('Geheim'));
     await w.approve(kim, r);
     assert.equal((await w.rest(r.id)).state, 'done');
     assert.equal(w.place.a, 'Geheim-4711');
     assert.equal(w.store.steps(r.id)[0].params, null);
-    assert.ok(!everything().includes('Geheim'));
+    assert.ok(!(await everything()).includes('Geheim'));
   });
 });
 

@@ -20,7 +20,8 @@ const gc = async (name, args = {}) => {
   return JSON.parse(r.body.result.content[0].text);
 };
 const change = (steps, extra = {}) => gc('gc_change', { steps: steps.map(([f, params]) => ({ function: f, params })), request_key: `key-${String(++n).padStart(8, '0')}`, ...extra });
-const areas = (a) => w.db.prepare('UPDATE mcp_accesses SET areas = ? WHERE id = ?').run(JSON.stringify({ ...require('../src/services/mcp/stage').defaults(), ...a }), access.id);
+const areas = (a) => w.db.prepare('UPDATE mcp_accesses SET areas = ?, alone = ? WHERE id = ?').run(JSON.stringify({ ...require('../src/services/mcp/stage').defaults(), ...a }), ALONE, access.id);
+const ALONE = JSON.stringify({ devices: ['peers.rename@1'], vpn_own: ['routes.close@1', 'routes.create@1'] });
 const seen = async (id) => (await kim.get(`/api/v1/mcp/requests/${id}`).expect(200)).body.request;
 const approve = async (id) => { const r = await seen(id); const a = await w.approve(kim, r); await w.requests._idle(); return a; };
 const nameOf = (id) => w.db.prepare('SELECT name FROM peers WHERE id = ?').get(id).name;

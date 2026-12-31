@@ -18,6 +18,7 @@
 //   run(params, now, ctx)    instead of call, when it takes several steps; ctx.call(route, { params, body }) is an endpoint
 //   clean(params)            the same in one spelling, throws McpError params
 //   withLogin(params)        the same with a login in front, null when it has one or needs none
+//   isOver(params, accessId)  what it made ended by itself: nothing to take back
 //   deletes, rev             ../../brake.js; ../../functions.js loosened()
 //   out(body)                → what the model gets, named by hand
 //

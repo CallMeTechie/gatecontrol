@@ -151,4 +151,4 @@ function view(a, userId) {
   };
 }
 
-module.exports = { stopped, setStopped, licensed, admin, peer, computers, problemOf, tooNew, areasOf, renewed, sameComputer, plan, purposeOf, save, view };
+module.exports = { _personBasis: personBasis, _computerBasis: computerBasis, stopped, setStopped, licensed, admin, peer, computers, problemOf, tooNew, areasOf, renewed, sameComputer, plan, purposeOf, save, view };

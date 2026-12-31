@@ -9,7 +9,7 @@ Umkehrbare erst nach Bestätigung am Handy, auf Wunsch zeitlich begrenzt ohne R�
 | B | Zugänge, Anfragen, Bestätigung, Not-Aus (`src/services/mcp/`, `src/routes/api/mcp.js`, Migration 185), noch ohne Eingang und ohne Funktionen | **vorhanden** |
 | C | Verzeichnis (`services/mcp/catalog/`), 188 lesende Funktionen, davon 30 `personal`, Verteiler (`dispatch.js`), Formfilter (`shape.js`), Freitext (`cleaner.js`) | **vorhanden** |
 | D | Eingang `/mcp` (`src/routes/mcp.js`, `services/mcp/{keys,protocol,tools,reads}.js`, Migration 186), Lesen; Seite „Claude Code“ je Rechner | **vorhanden** |
-| E | Ändern mit Bestätigung und Rückgängig (`catalog/changes/`, `gc_change`, `gc_wait`, `gc_undo`, Migration 187) | E1 **vorhanden**: Ablauf, Bestätigungsseite, Protokoll mit „Rückgängig“ und zwei Funktionen (`peers.rename`, `routes.switch`). E2 geplant: Webadresse anlegen, Domain je Zugang, Bremse |
+| E | Ändern mit Bestätigung und Rückgängig (`catalog/changes/`, `gc_change`, `gc_wait`, `gc_undo`, Migration 187) | E1 **vorhanden**: Ablauf, Bestätigungsseite, Protokoll mit „Rückgängig“ und zwei Funktionen (`peers.rename`, `routes.switch`). E2 **vorhanden**: Webadresse anlegen und schließen (`web.js`), „Lieber mit Anmeldung davor“, Domain je Zugang, Bremse (`brake.js`), Migration 188 |
 | F | die übrigen Funktionen | geplant |
 | G | Vollzugriff auf Zeit | geplant |
 | H | Funktionen der Plugins | geplant |
@@ -87,6 +87,9 @@ und nur mit einem Faktor, der schon zählt.
 | `people` | Personen und Anmeldung | fragen, aus | fragen |
 | `personal` | Persönliche Inhalte: E-Mails, Chats, Tresor, Standorte, Kamerabilder | fragen, aus | **aus** |
 
+**„Allein“ gilt nur für das, was es beim Bestätigen gab.** Der Zugang merkt sich je Bereich die Funktionen, für die „Allein“ bestätigt wurde (`alone`, `functions.loosened`). Kommt eine dazu oder kann eine mehr als vorher (`rev`), geht der **ganze Bereich** auf „Fragen“ zurück, bis die Person „Allein“ neu bestätigt; die Seite nennt den Grund.
+`read` ist ausgenommen, es ändert nichts. `tests/mcp_web.test.js` vergleicht mit `tests/fixtures/mcp-alone.json` und schlägt bei jeder neuen Funktion in einem solchen Bereich an: Dann sind die Liste, der Satz auf der Seite und, wenn eine vorhandene mehr kann, ihr `rev` zu ändern.
+
 „Allein“ bei `devices`, `home` und `plugins` gilt **nur** für Funktionen, die das Verzeichnis ausdrücklich gelockert hat (siehe „Stufe einer Funktion“). Einschalten braucht eine Bestätigung und zeigt vorher, was das heißt.
 Die Bremse zählt auch hier (siehe „Bremse“). **Entschieden vom Nutzer:** Für `outward` gibt es kein „allein“, die Oberfläche bietet dort nur „Fragen“ und „Aus“ an (anders als im Entwurf). Öffentliches wird immer am Handy bestätigt,
 ohne Rückfrage geht es nur im Vollzugriff auf Zeit.
@@ -130,7 +133,10 @@ Entschieden wird **je Faktor** (`reauth.begin`, Option `factor` als Funktion): Z
 | `mcp_accesses` | id, owner_user_id, peer_id, person_basis, computer_basis, account, enabled, areas (JSON), created_at, last_used_at, revoked_at |
 | `mcp_requests` | id, undo_of (E), access_id, owner_user_id, state, stage, digest, content (Prüfwert „dieselbe Sache“), catalog_version, reason, request_key, created_at, expires_at, decided_at, decided_by, decided_name, method, via, code, started_at, ended_at |
 | `mcp_request_steps` | request_id, n, function, target, effect, params, secret, before, texts, state, code, result, after, undo (E). Geheime Parameter liegen verschlüsselt und werden mit dem Ende der Anfrage gelöscht |
-| dazu später | `web_domain` (E) und `idle_minutes` (G) am Zugang |
+| `mcp_accesses` (E2) | web_domain, alone (wofür „Allein“ bestätigt wurde), brake_at, brake_from |
+| `mcp_web` (E2) | access_id, route_id, domain, target_ip, port, https, internet, login, listed, created_at, ends_at, closed_at |
+| `mcp_actions` (E2) | access_id, user_id, at, kind: für die Bremse, 24 Stunden |
+| dazu später | `idle_minutes` (G) am Zugang |
 | `mcp_marks` | kind (`user`, `peer`), ref, rev, factor_lost_at, old_email, email_changed_at. Trigger schreiben hier. Baut eine spätere Migration `users`, `peers`, `api_tokens` oder `admin_passkeys` neu auf, muss sie die Trigger wieder anlegen (Test) |
 | `mcp_factors` | user_id, factor, since, counts_at, mail, devices, told_at, reminded, pressed_at, blocked |
 | `mcp_tokens` (D) | hash, access_id, peer_ip, expires_at |
@@ -211,7 +217,14 @@ Allein geht das nur, wenn **alles** stimmt, sonst ist es `change` oder `outward`
   Domain; bestätigt wird es dort, nicht je Adresse. Deckt ein Platzhalter-Zertifikat die Domain ab, entfällt beides.
 - Nur Felder einer Positivliste: Name, Port, http oder https, Beschreibung, Ende. Nicht: Spiegeln, weitere Ziele oder Pfade, Kopfzeilen, Gastlinks, Gestaltung der Anmeldeseite.
 
-Solche Adressen sind als „von Claude angelegt“ gekennzeichnet. Sie schließen sich, wenn der Rechner entfernt wird oder eine andere VPN-Adresse bekommt.
+Solche Adressen tragen „Claude Code (Rechner)“ in der Beschreibung.
+
+- **Ende:** im Internet von selbst nach 24 Stunden, höchstens nach 7 Tagen; im VPN nur, wenn Claude eines nennt. Die Zeit zählt ab dem Anlegen, also nach der Bestätigung. Der Server schließt höchstens 30 Sekunden zu spät (`web.sweep`), **auch wenn Claude gestoppt, der Zugang aus oder entfernt ist oder die Lizenz fehlt**. Was endete, während er aus war, schließt er beim Start.
+  Die Adresse wird aufgeschrieben, **bevor** sie entsteht. So hat sie auch dann ein Ende, wenn der Server dabei ausfällt oder die Antwort ausbleibt. Nimmt der Webserver das Schließen nicht an, versucht er es jede Runde neu.
+- Sie schließen sich auch, wenn der Rechner entfernt wird oder eine andere VPN-Adresse bekommt.
+- Geschlossen wird nur, was noch dieselbe Adresse mit demselben Ziel ist. Hat die Person sie geändert, gehört sie ihr. Nach dem Einspielen einer Sicherung werden die Nummern neu zugeordnet.
+- **Im Internet** fragt es immer. Vorher wird geprüft, ob der Name hierher führt. „Lieber mit Anmeldung davor“ (Code per E-Mail an die Person) ersetzt die Anfrage durch eine eigene; Claude erfährt es unter der alten Nummer. Die Adresse bleibt zu, bis die Anmeldung nachweislich davor steht (derselbe Weg wie bei den Plänen des Assistenten), sonst wird sie wieder entfernt.
+- Allein schließen darf Claude nur eigene Adressen.
 
 ### Lesen
 
@@ -296,7 +309,7 @@ Die Seite „Freigaben“ des Assistenten bekommt dafür einen Reiter. Getrennt 
 ## Bremse
 
 Sie zählt je **Zugang und Person**, in der Datenbank, für alles ohne Rückfrage: im Vollzugriff und bei „allein“ in `vpn_own`, `devices`, `home` und `plugins`. Neues Einschalten setzt nichts zurück.
-Pause nach 30 Änderungen in 10 Minuten, 100 in 6 Stunden, 200 in 24 Stunden; ins Internet 3 je Stunde, 10 in 24 Stunden; Löschungen 5 je Stunde, 15 in 24 Stunden. Weiter nur mit Bestätigung. In der Pause fragt Claude.
+Pause nach 30 Änderungen in 10 Minuten, 100 in 6 Stunden, 200 in 24 Stunden; ins Internet 3 je Stunde, 10 in 24 Stunden; Löschungen 5 je Stunde, 15 in 24 Stunden. In der Pause fragt **alles**, bis die Person etwas von diesem Zugang bestätigt hat; danach zählt es neu. Zeit allein, Aus- und Einschalten und ein Neustart heben sie nicht auf.
 
 ## Vollzugriff auf Zeit (Teil G)
 
