@@ -157,10 +157,11 @@ async function control(b) {
     // as it was afterwards: what comes later is taken back only when nobody changed it
     if (b.claude.entrance === 'link') { const made = require('../../src/services/shareLinks').createShareLink(id, { expiresInHours: 72, label: 'Vorschau für den Kunden' }); return { claude: { link: made.id } }; }
     if (b.claude.entrance === 'times') { const rules = require('../../src/services/accessRules'); rules.deleteForTarget('route', id); return { claude: { rule: rules.createRule({ target_type: 'route', target_id: id, mode: 'allow', schedule: 'Mo-Fr 08:00-18:00', label: 'Arbeitszeit' }).id } }; }
-    if (b.claude.entrance === 'no_times') { require('../../src/services/accessRules').deleteForTarget('route', id); return undefined; }
-    if (b.claude.entrance === 'list') { await require('../../src/services/routes').update(id, { acl_enabled: true, acl_peers: [db().prepare("SELECT id FROM peers WHERE name LIKE 'telefon%'").get().id] }); return undefined; }
-    if (b.claude.entrance === 'no_list') { await require('../../src/services/routes').update(id, { acl_enabled: false }); return undefined; }
-    if (b.claude.entrance === 'wanted') { require('../../src/services/routeGuard').acknowledge(id); return undefined; }
+    if (b.claude.entrance === 'no_times') { require('../../src/services/accessRules').deleteForTarget('route', id); return {}; }
+    // and exactly as it was again: update() writes more of the row than what it is given
+    if (b.claude.entrance === 'list') { db().prepare('UPDATE routes SET acl_enabled = 1 WHERE id = ?').run(id); db().prepare("INSERT INTO route_peer_acl (route_id, peer_id) SELECT ?, id FROM peers WHERE name LIKE 'telefon%'").run(id); return {}; }
+    if (b.claude.entrance === 'no_list') { db().prepare('UPDATE routes SET acl_enabled = 0 WHERE id = ?').run(id); db().prepare('DELETE FROM route_peer_acl WHERE route_id = ?').run(id); return {}; }
+    if (b.claude.entrance === 'wanted') { require('../../src/services/routeGuard').acknowledge(id); return {}; }
     if (b.claude.entrance === 'off') db().prepare('DELETE FROM route_auth_share_links WHERE route_id = ?').run(id);
     if (b.claude.entrance === 'off') db().prepare('DELETE FROM route_auth WHERE route_id = ?').run(id);
     else db().prepare("INSERT OR IGNORE INTO route_auth (route_id, auth_type, email, session_max_age) VALUES (?, 'email_code', 'kim@example.com', 86400000)").run(id);

@@ -393,7 +393,16 @@ describe('the times', () => {
 
   it('closed right now is said; a rule of another address is not found; nonsense is refused', async () => {
     const id = await route('p.example.com');
-    assert.ok((await page(await change('routes.add_times', { id, mode: 'block', times: 'Mo-So 00:00-23:59' }))).warnings.includes('closed_now'));
+    // it moves with the clock: said, but not part of what is confirmed
+    const now = async (f, p) => { const r = await change(f, p); assert.ok(!(await page(r)).warnings.includes('closed_now')); return (await seen(r.request)).notes; };
+    assert.deepEqual(await now('routes.add_times', { id, mode: 'block', times: 'Mo-So 00:00-23:59; Mo-So 23:00-01:00' }), ['closed_now']);
+    const all = rules.createRule({ target_type: 'route', target_id: id, mode: 'block', schedule: 'Mo-So 00:00-23:59; Mo-So 23:00-01:00' }).id;
+    w.db.prepare('DELETE FROM mcp_requests').run();
+    assert.deepEqual(await now('routes.remove_times', { id, rule: all }), []);
+    w.db.prepare('DELETE FROM mcp_requests').run();
+    assert.deepEqual(await now('routes.change_times', { id, rule: all, mode: 'allow', times: 'Mo-So 00:00-23:59; Mo-So 23:00-01:00' }), []);
+    rules.deleteRule(all);
+    w.db.prepare('DELETE FROM mcp_requests').run();
     const other = rules.createRule({ target_type: 'route', target_id: await route('q.example.com'), mode: 'allow', schedule: work.times }).id;
     assert.deepEqual(await says('routes.remove_times', { id, rule: other }), ['not_found', 'rule']);
     for (const [x, field] of [[{ times: 'immer' }, 'times'], [{ times: 'Mo 25:00-26:00' }, 'times'], [{ from: '2026-02-31' }, 'from'], [{ from: '2027-01-02', until: '2027-01-01' }, 'until']]) assert.equal((await change('routes.add_times', { id, ...work, ...x })).field, field, JSON.stringify(x));

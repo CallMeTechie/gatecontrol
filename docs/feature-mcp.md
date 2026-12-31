@@ -327,7 +327,7 @@ Bereich „Ins Internet öffnen“, **fragt immer** (`entrance.js`).
 - **Zweiter Faktor** nur zusammen mit dem Passwort, alles andere wird vor der Bestätigung abgelehnt (`only_with_password`).
 - **Fertig heißt übernommen.** Hat der Webserver die Änderung nicht angenommen, heißt es `needs_attention` mit `not_served`, und GateControl versucht es weiter (`caddySync.syncUntilDone`).
 - **Weiterleitung der Sperrseite:** nur feste Adressen mit https, nicht zu einer Adresse, die selbst gesperrt ist. Steht eine gespeichert, die nicht angenommen wird (`unusedRedirects.js`), sagt die Seite nur, dass es sie gibt. Der Wert steht weder dort noch in einer Antwort oder im Protokoll, und zu ihm führt kein „Rückgängig“.
-- **Zugriffszeiten** gelten nach der Uhr des Servers. Haben sie einen ersten oder letzten Tag, sagt die Seite, dass die Adresse an allen anderen Tagen offen ist. Die Seite zeigt auch die übrigen Zeiten der Adresse und sagt, wenn sie danach gerade gesperrt ist.
+- **Zugriffszeiten** gelten nach der Uhr des Servers. Haben sie einen ersten oder letzten Tag, sagt die Seite, dass die Adresse an allen anderen Tagen offen ist. Die Seite zeigt auch die übrigen Zeiten der Adresse und sagt, wenn sie danach gerade gesperrt ist (`notes`: das hängt von der Uhrzeit ab und wird nicht mitbestätigt).
 - **Die Zugriffsliste** nennt jedes Gerät mit Namen, auch die, die über eine Person hineinkommen oder herausfallen.
 - `POST /settings/route-guard/routes/:id/vpn-only` ist keine eigene Funktion (`covered`), dafür gibt es `routes.visible`. Noch nicht aufrufbar: die Vorschau der Berechtigten (`access/preview`, mit den Personen in F10) und neue Gastlinks (F12, der Link ist ein Geheimnis).
 

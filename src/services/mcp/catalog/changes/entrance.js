@@ -93,7 +93,6 @@ const localDay = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() +
 function timesPlan(p, now, next, wider, x) {
   licensed('access_windows');
   mayTouch(p.id, now, { away: true });
-  const closed = require('../../../accessRules').decide(next.filter((r) => r.on).map(stored)).state === 'denied';
   const today = localDay();
   const holds = (r) => r.on && !(r.until && r.until < today);
   const always = !next.some(holds);
@@ -103,15 +102,21 @@ function timesPlan(p, now, next, wider, x) {
   return {
     target: `route:${p.id}`, claims: placeName(now), ...opening(now, wider), ...x,
     lines: [['address', titleOf(now)], ...x.lines, ...next.filter((r) => !x.shown.includes(r)).map((r) => ruleLine(holds(r) ? 'times_other' : 'times_idle', r)), ...inside(now)],
-    warnings: [...(always ? ['times_always'] : ['server_clock']), ...(someDays ? ['times_some_days'] : []), ...(closed && now.enabled ? ['closed_now'] : []), ...(wider ? openWarnings(now, portOf(p.id)) : []), ...(x.undo ? [] : ['no_way_back'])],
+    warnings: [...(always ? ['times_always'] : ['server_clock']), ...(someDays ? ['times_some_days'] : []), ...(wider ? openWarnings(now, portOf(p.id)) : []), ...(x.undo ? [] : ['no_way_back'])],
   };
 }
+/** Is it closed at this very moment, once it is so? Moves with the clock, so it is said beside what is confirmed. */
+const closedNow = (next) => (p) => { const now = timesState(p); return now.enabled && require('../../../accessRules').decide(next(p, now).filter((r) => r.on).map(stored)).state === 'denied' ? ['closed_now'] : []; };
 const RULE_ID = { type: 'id', say: 'Number of the rule from routes.access_rules' };
 const oneRule = (p, now) => {
   const r = p.rule !== undefined ? now.rules.find((x) => x.id === p.rule) : [...now.rules].reverse().find((x) => same(bare(x), ruleIn(p)));
   if (!r) throw new McpError('not_found', { field: 'rule' });
   return r;
 };
+
+const added = (p, now) => [...now.rules, { ...ruleIn(p), on: true }];
+const altered = (p, now) => now.rules.map((x) => (x.id === p.rule ? { ...ruleIn(p), id: p.rule, on: x.on } : x));
+const left = (p, now) => { const r = oneRule(p, now); return now.rules.filter((x) => x !== r); };
 
 // ─── Devices ───
 
@@ -322,6 +327,7 @@ module.exports = {
       return timesPlan(p, now, [...now.rules, r], wider, { shown: [r], did: ['times_made', { address: nameOf(now) }], lines: [ruleLine('times_new', r)], undo: { function: 'routes.remove_times', params: { id: p.id, ...givenRule(r) } } });
     },
     reached: (p, now, was) => now.rules.length === was.rules.length + 1 && same(bare(now.rules.at(-1)), ruleIn(p)),
+    notes: closedNow(added),
     run: through('POST /routes/:id/access-rules', ({ id, ...p }) => ({ params: { id }, body: stored(ruleIn(p)) }), (b) => ({ rule: b.id })),
   },
   'routes.change_times': {
@@ -337,6 +343,7 @@ module.exports = {
       return timesPlan(p, now, now.rules.map((x) => (x.id === p.rule ? r : x)), wider, { shown: [r], did: ['times_changed', { address: nameOf(now) }], lines: [ruleLine('times_was', was), ruleLine('times_new', r)], undo: { function: 'routes.change_times', params: { id: p.id, rule: p.rule, ...givenRule(was) } } });
     },
     reached: (p, now) => { const r = now.rules.find((x) => x.id === p.rule); return !!r && same(bare(r), ruleIn(p)); },
+    notes: closedNow(altered),
     run: through('PUT /routes/:id/access-rules/:ruleId', ({ id, rule, ...p }) => ({ params: { id, ruleId: rule }, body: stored(ruleIn(p)) }), () => ({ changed: true })),
   },
   'routes.remove_times': {
@@ -354,6 +361,7 @@ module.exports = {
       return timesPlan(p, now, next, wider, { shown: [], did: ['times_removed', { address: nameOf(now) }], lines: [ruleLine('times_was', r)], undo: r.on ? { function: 'routes.add_times', params: { id: p.id, ...givenRule(r) } } : null });
     },
     reached: (p, now, was) => now.rules.length === was.rules.length - 1,
+    notes: closedNow(left),
     run: through('DELETE /routes/:id/access-rules/:ruleId', (p, now) => ({ params: { id: p.id, ruleId: oneRule(p, now).id } }), () => ({ removed: true })),
   },
   'routes.end_guest_link': {
