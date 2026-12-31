@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.373.1] — 2026-12-31
+
+### Fixes
+- agent.sh hält ein entferntes SSH mit aktivem Socket nicht mehr für laufend (#718)
+
+---
+
 ## [1.373.0] — 2026-12-31
 
 ### Features
