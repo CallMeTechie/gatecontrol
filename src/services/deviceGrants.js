@@ -101,10 +101,16 @@ function give(ids, userId, { keepUnknown = false, endAccesses = false } = {}) {
   })();
   return { lost: r.lost, ended: r.ended.length, after: async (o) => { await r.after(); return settle(r.lost, o); } };
 }
-/** What the question names before a device goes to a person → { losing, accesses, own } */
+/** Accesses that stay on a device whatever is ended: of userId, and of the household account (a device for everybody at home). */
+const staying = (id, userId) => getDb().prepare('SELECT u.system_account IS NOT NULL AS household FROM api_tokens t JOIN users u ON u.id = t.user_id WHERE t.peer_id = ? AND t.installation_id IS NULL AND (t.user_id = ? OR u.system_account IS NOT NULL)').all(id, userId);
+/**
+ * What the question names before a device goes to a person → { losing, accesses, own, household, anew }
+ * household: everybody at home goes on using it · anew: without the others' accesses it has none left and is set up anew
+ */
 function look(ids, userId) {
   const to = going(ids, userId);
-  return { losing: losing(to, userId), accesses: accessesOfOthers(to, userId), own: to.length > 0 && hasOwn(userId) };
+  return { losing: losing(to, userId), accesses: accessesOfOthers(to, userId), own: to.length > 0 && hasOwn(userId),
+    household: !!userId && to.some((id) => staying(id, userId).some((t) => t.household)), anew: to.some((id) => accessesOfOthers([id], userId).length > 0 && !staying(id, userId).length) };
 }
 
 /** The device of an access that goes to userId → null (none, or it is theirs) | { id, name, shared }: somebody else uses it as well */

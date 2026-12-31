@@ -100,7 +100,7 @@ async function giveTo(req, id, userId, change) {
 }
 const shared = (req, res) => res.status(409).json({ ok: false, code: 'DEVICE_SHARED', error: req.t('error.tokens.device_shared') });
 
-/** POST /api/v1/tokens/:id/owner-impact { user_id } — only looked up: → { device: { id, name, shared } | null, losing, accesses, own } (deviceGrants.look) */
+/** POST /api/v1/tokens/:id/owner-impact { user_id } — only looked up: → { device: { id, name, shared } | null, losing, accesses, own, household, anew } (deviceGrants.look) */
 router.post('/:id/owner-impact', (req, res) => {
   if (isToken(req)) return res.status(403).json({ ok: false, error: req.t('error.tokens.no_escalation') });
   const token = tokens.getById(Number.parseInt(req.params.id, 10));
@@ -108,7 +108,7 @@ router.post('/:id/owner-impact', (req, res) => {
   const grants = require('../../services/deviceGrants');
   const user = Number(req.body && req.body.user_id);
   const device = grants.deviceOf(token, user);
-  return res.json({ ok: true, device, ...(device ? grants.look([device.id], user) : { losing: [], accesses: [], own: false }) });
+  return res.json({ ok: true, device, ...(device ? grants.look([device.id], user) : { losing: [], accesses: [], own: false, household: false, anew: false }) });
 });
 
 /**
