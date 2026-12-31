@@ -63,7 +63,7 @@ router.get('/device', async (req, res) => {
       transferRx: p.transferRx,
       transferTx: p.transferTx,
       allowed_ips: p.allowed_ips,
-      dns: p.dns,
+      dns: require('../../services/peerDns').of(p),
     } });
   } catch (err) {
     logger.error({ error: err.message }, 'portal /device failed');

@@ -20,7 +20,7 @@ const TOKEN_FORBIDDEN = [
   /^\/clear-logs$/,
   /^\/security$/,
   /^\/lockout(\/|$)/,
-  /^\/dns$/,
+  /^\/dns(\/|$)/,
   /^\/machine-binding$/,
   /^\/split-tunnel$/,
   /^\/autobackup(\/|$)/,

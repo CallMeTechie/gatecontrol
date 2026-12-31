@@ -1633,6 +1633,35 @@ function planBulkUpdate(input) {
   return { ids, set, plans };
 }
 
+/**
+ * Move gateway routes for good to another gateway (POST /routes/relocate): each with its new address in that home network.
+ * All or none: when Caddy does not take it, every row is as before. → how many were moved
+ */
+async function relocate(targetPeerId, items) {
+  const db = getDb();
+  const ids = [...new Set(items.map((it) => it.id))];
+  const before = db.prepare(`SELECT * FROM routes WHERE target_kind = 'gateway' AND id IN (${ids.map(() => '?').join(',')})`).all(...ids);
+  if (before.length === 0) return 0;
+  routeHold.assertFree(before.map((r) => r.id));
+  const upd = db.prepare(`UPDATE routes
+      SET target_peer_id = ?, target_pool_id = NULL, original_peer_id = NULL,
+          target_lan_host = ?, target_lan_port = ?, updated_at = datetime('now')
+      WHERE id = ? AND target_kind = 'gateway'`);
+  db.transaction(() => { for (const it of items) upd.run(targetPeerId, it.host, it.port, it.id); })();
+  await withCaddySync(() => require('./caddyConfig').syncToCaddy(), () => {
+    db.transaction(() => { for (const row of before) restoreRouteRow(db, row.id, row); })();
+  }, 'routes relocate');
+  const moved = before.map((r) => r.id);
+  activity.log('route_updated', `${moved.length} route(s) moved to another gateway`, { source: 'admin', severity: 'info', details: { routeIds: moved, targetPeerId } });
+  // the gateways of before and the new one: without it the new one hears of it only at its next poll
+  const peers = new Set([Number(targetPeerId)]);
+  for (const r of before) gatewayPeersOf(r, peers);
+  notifyGateways(peers);
+  try { dns.rebuildNow(); } catch (err) { logger.warn({ err: err?.message ?? String(err) }, 'DNS rebuild after relocate failed'); }
+  publishForRoutes(db, moved);
+  return moved.length;
+}
+
 /** Validate (planBulkUpdate) and apply a bulk update. → { updated: ids, changed: n }. */
 async function bulkUpdate(input) {
   const { ids, set, plans } = planBulkUpdate(input);
@@ -1748,6 +1777,7 @@ function userIdsColumn(v) {
 }
 
 module.exports = {
+  relocate,
   assertDomainAvailable,
   gatewayPeersOf,
   cleanupEmptyBundles,
