@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.378.0] — 2026-12-31
+
+### Features
+- Claude Code kann ändern, mit Bestätigung am Handy und Rückgängig (#725)
+
+---
+
 ## [1.377.0] — 2026-12-31
 
 ### Features
