@@ -509,13 +509,80 @@ describe('traps of others: deleting', { skip: real.skip }, () => {
   });
 
   it('who is alone in a group is read from the device; what is not listed counts as not alone', async () => {
-    const of = (group, passwd) => { const f = { '/etc/group': group, '/etc/passwd': passwd }; return { closed: null, openFile: async (q) => { if (f[q] == null) throw new SftpError('not_found'); return q; }, fstat: async () => ({ type: 'file' }), read: async (q, at) => { const b = Buffer.from(f[q]).subarray(at); return b.length ? b : null; }, closeHandle: async () => {} }; };
+    const of = (group, passwd, from = null) => { const f = { '/etc/group': group, '/etc/passwd': passwd, '/etc/nsswitch.conf': from }; return { closed: null, openFile: async (q) => { if (f[q] == null) throw new SftpError('not_found'); return q; }, fstat: async () => ({ type: 'file' }), read: async (q, at) => { const b = Buffer.from(f[q]).subarray(at); return b.length ? b : null; }, closeHandle: async () => {} }; };
     const users = 'root:x:0:0::/root:/bin/sh\nkim:x:1000:1000::/home/kim:/bin/sh\ntom:x:1001:1001::/home/tom:/bin/sh\n';
     for (const [group, passwd, is] of [
       ['kim:x:1000:\n', users, true], ['kim:x:1000:kim\n', users, true], ['kim:x:1000:kim,tom\n', users, false], ['kim:x:1000:tom\n', users, false],
       ['kim:x:1000:\n', users + 'eva:x:1002:1000::/:/bin/sh\n', false], ['team:x:50:\n', users, false], ['kim:x:1000:\nauch:x:1000:tom\n', users, false],
       [null, users, false], ['kim:x:1000:\n', null, false], ['kim:x:1000:\n', 'root:x:0:0::/root:/bin/sh\n', false], ['kim:x:1000:\n' + '#'.repeat(256 * 1024), users, false],
+      ['kim:x:1000:\n+:::\n', users, false], ['kim:x:1000:\n', users + '+::::::\n', false],
     ]) assert.equal(await owners.alone(of(group, passwd), 1000, 1000), is, `${group && group.slice(0, 40)}`);
+    // accounts that come from somewhere else as well
+    for (const [from, is] of [
+      ['passwd: files systemd\ngroup: files systemd\nhosts: files dns\n', true], ['passwd: compat # sss\n', true], ['passwd: files\ngroup: files [SUCCESS=merge] systemd\n', true],
+      ['passwd: files sss\ngroup: files\n', false], ['passwd: files\ngroup:files ldap\n', false], ['  initgroups: files winbind\n', false], ['#'.repeat(256 * 1024), false],
+    ]) assert.equal(await owners.alone(of('kim:x:1000:\n', users, from), 1000, 1000), is, from.slice(0, 60));
+    // it is there and cannot be read
+    for (const no of ['/etc/nsswitch.conf', '/etc/group', '/etc/passwd']) {
+      const s = of('kim:x:1000:\n', users, 'passwd: files\n');
+      const { openFile } = s;
+      s.openFile = async (q) => { if (q === no) throw new SftpError('denied'); return openFile(q); };
+      assert.equal(await owners.alone(s, 1000, 1000), false, no);
+    }
+  });
+
+  it('a program renews the file at any moment while it is replaced, renamed or deleted: there is always one in its place', async () => {
+    for (const [name, op] of Object.entries({ replacing: ops.replacing, renaming: ops.renaming, deleting: ops.deleting })) {
+      let k = 1;
+      let returned = 0;
+      for (; k < 300; k++) {
+        for (const f of ['offen', 'quelle', '.local', 'neu']) fs.rmSync(p(f), { recursive: true, force: true });
+        make({ offen: { d: { x: 'harmlos' } }, quelle: { x: 'neu' } });
+        fs.chmodSync(p('offen/d'), 0o777);
+        log.length = 0;
+        const s = await w._sftp();
+        const undo = each(s, (t, n) => { if (n === k) { fs.writeFileSync(p('neu'), 'kurz'); fs.renameSync(p('neu'), p('offen/d/x')); } });
+        let code = 'ok';
+        try { await op(p('offen/d')); } catch (e) { if (!(e instanceof SftpError)) throw e; code = e.code; }
+        const n = undo();
+        const what = `${name}, request ${k}: ${code} ${JSON.stringify(log)}`;
+        const there = all(p('offen/d')).filter((f) => !f.startsWith('.gc-'));
+        if (code !== 'ok') assert.deepEqual([there, text(p('offen/d/x'))], [['x'], 'kurz'], what);
+        if (log.some(([, d]) => d.put_back)) { returned++; assert.equal(code, 'changed', what); }
+        if (n < k) break;
+      }
+      assert.ok(k > 5 && k < 300);
+      assert.ok(returned > 0, name);
+    }
+  });
+
+  it('the folder exchanged for a moment and the file in it taken away: what came from behind the link never goes to the stranger', async () => {
+    for (const [name, op] of Object.entries({ replacing: ops.replacing, renaming: ops.renaming, deleting: ops.deleting, 'moving away': ops['moving away'] })) {
+      for (const back of [1, 2, 3]) {
+        let k = 1;
+        let came = 0;
+        for (; k < 300; k++) {
+          for (const f of ['offen', 'quelle', 'ziel', '.local', 'geheim']) fs.rmSync(p(f), { recursive: true, force: true });
+          make({ offen: { d: { x: 'harmlos' } }, quelle: { x: 'neu' }, ziel: {}, geheim: { x: 'GEHEIM', y: 'GEHEIM' } });
+          for (const d of ['offen', 'offen/d']) fs.chmodSync(p(d), 0o777);
+          log.length = 0;
+          const s = await w._sftp();
+          const undo = each(s, (t, n) => {
+            if (n === k) { fs.renameSync(p('offen/d'), p('offen/e')); fs.symlinkSync(p('geheim'), p('offen/d')); }
+            if (n === k + back) { fs.rmSync(p('offen/d')); fs.renameSync(p('offen/e'), p('offen/d')); fs.rmSync(p('offen/d/x'), { force: true }); }
+          });
+          let code = 'ok';
+          try { await op(p('offen/d')); } catch (e) { if (!(e instanceof SftpError)) throw e; code = e.code; }
+          const n = undo();
+          const d = fs.existsSync(p('offen/e')) ? 'offen/e' : 'offen/d';
+          for (const f of all(p(d))) assert.ok(!(text(p(d, f)) || '').includes('GEHEIM'), `${name}, request ${k}, back after ${back}: ${code} ${JSON.stringify(log)}`);
+          if (all(p('geheim')).length < 2) came++;
+          if (n < k) break;
+        }
+        assert.ok(k > 5 && k < 300);
+        if (back > 1) assert.ok(came > 0, `${name}: never happened`);
+      }
+    }
   });
 
   it('a program is not opened for writing: it can be started meanwhile', async () => {

@@ -83,11 +83,12 @@ describe('file area: page', () => {
     const used = new Set([...js.matchAll(/\bT\('(\w+)'/g), ...js.matchAll(/, '([a-z_]+)', '', function|, '([a-z_]+)', ' is-red'/g)].flatMap((m) => m.slice(1).filter(Boolean)));
     for (const m of js.matchAll(/\bN\('(\w+)'/g)) { used.add(m[1] + '_one'); used.add(m[1] + '_other'); }
     for (const m of js.matchAll(/\b([TN])\([\w.]+ \? '(\w+)' : '(\w+)'/g)) for (const k of m.slice(2)) for (const end of m[1] === 'N' ? ['_one', '_other'] : ['']) used.add(k + end);
+    for (const k of ['found', 'seen', 'time']) used.add('find_over_' + k);
     for (const k of ['deleted', 'put_away']) { used.add(k + '_one'); used.add(k + '_other'); }
     for (const k of K.KNOWN) used.add('err_' + k);
     for (const k of ['err_other', 'name_slash', 'name_dots', 'name_long', 'name_empty', 'up_wait', 'up_done', 'up_stopped', 'hidden_show', 'hidden_hide', 'only_hidden', 'empty', 'sort_up', 'sort_down', 'denied_title', 'fault_title', 'root_over_title', 'signed_in', 'signed_root', 'err_denied_root', 'err_no_trash_root', 'link_gone', 'cancel', 'close',
       ...['name', 'mtime', 'size', 'owner'].flatMap((c) => ['col_' + c, 'sort_' + c])]) used.add(k);
-    used.delete('name_'); used.delete('sort_'); used.delete('col_'); used.delete('up_');
+    used.delete('name_'); used.delete('sort_'); used.delete('col_'); used.delete('up_'); used.delete('find_over_');
     assert.deepEqual([...used].filter((k) => !partial.includes(k)), [], 'missing in the partial');
     assert.deepEqual(partial.filter((k) => !used.has(k)), [], 'left over');
     for (const lang of ['de', 'en']) { const t = JSON.parse(read(`src/i18n/${lang}.json`)); for (const k of partial) assert.ok(t['remote.files.' + k], `${lang}: ${k}`); }
@@ -135,8 +136,85 @@ describe('file area: page', () => {
     assert.ok(f('\u200b'.repeat(100000))[0] === 100000);
   });
 
+  it('how large a picture is, without decoding it; what is broken says nothing and never throws', () => {
+    const be = (n, k) => { const b = Buffer.alloc(k); b.writeUIntBE(n, 0, k); return b; };
+    const le = (n, k) => { const b = Buffer.alloc(k); b.writeUIntLE(n, 0, k); return b; };
+    const B = (...x) => Buffer.concat(x.map((y) => (typeof y === 'string' ? Buffer.from(y, 'latin1') : Buffer.from(y))));
+    const riff = (kind, data) => B('RIFF', le(4 + 8 + data.length, 4), 'WEBP', kind, le(data.length, 4), data);
+    const png = (w, h) => B('\x89PNG\r\n\x1a\n', be(13, 4), 'IHDR', be(w, 4), be(h, 4), [8, 6, 0, 0, 0]);
+    const seg = (m, data) => B([0xff, m], be(data.length + 2, 2), data);
+    const sof = (m, w, h) => seg(m, B([8], be(h, 2), be(w, 2), [3, 0, 0, 0]));
+    const gif = (w, h, ...frames) => B('GIF89a', le(w, 2), le(h, 2), [0x80, 0, 0], Buffer.alloc(6), [0x21, 0xf9, 4, 0, 0, 0, 0, 0], ...frames.map(([x, y, fw, fh]) => B([0x2c], le(x, 2), le(y, 2), le(fw, 2), le(fh, 2), [0, 2, 2, 0x44, 1, 0])), [0x3b]);
+    const meta = (...x) => { const d = B(be(0, 4), ...x); return B(be(d.length + 8, 4), 'meta', d); };
+    const ispe = (w, h) => B(be(20, 4), 'ispe', be(0, 4), be(w, 4), be(h, 4));
+    const dib = (w, h) => { const b = Buffer.alloc(40); b.writeUInt32LE(40, 0); b.writeInt32LE(w, 4); b.writeInt32LE(h, 8); return b; };
+    const files = {
+      png: [png(60000, 50000), 60000, 50000],
+      'jpeg behind a preview': [B([0xff, 0xd8], seg(0xe1, B('Exif', [0xff, 0xd8], sof(0xc0, 160, 120))), [0xff], seg(0xc4, Buffer.alloc(20)), sof(0xc2, 65000, 64000)), 65000, 64000],
+      gif: [gif(300, 200, [0, 0, 300, 200]), 300, 200],
+      'gif with a larger frame': [gif(1, 1, [0, 0, 1, 1], [5, 0, 60000, 40000]), 60005, 40000],
+      'webp VP8X': [riff('VP8X', B([0, 0, 0, 0], le(16383999, 3), le(9, 3))), 16384000, 10],
+      'webp VP8': [riff('VP8 ', B([0, 0, 0], [0x9d, 1, 0x2a], le(16000, 2), le(0xc000 + 12000, 2))), 16000, 12000],
+      'webp VP8L': [riff('VP8L', B([0x2f], le(11999 * 16384 + 15999, 4), [0])), 16000, 12000],
+      avif: [B(be(20, 4), 'ftypavif', Buffer.alloc(8), be(24, 4), 'free', ispe(1, 1).subarray(0, 16), meta(ispe(512, 512), ispe(9000, 8000))), 9000, 8000],
+      'bmp, upside down': [B('BM', Buffer.alloc(12), dib(20000, -15000)), 20000, 15000],
+      'icon with a png': [B([0, 0, 1, 0, 1, 0], Buffer.alloc(12), le(22, 4), png(40000, 30000)), 40000, 30000],
+    };
+    for (const [name, [b, w, h]] of Object.entries(files)) {
+      const type = K.pictureType(b);
+      assert.deepEqual({ ...K.pictureSize(new Uint8Array(b), type) }, { w, h }, name);
+      // cut off anywhere: a size or nothing, no error
+      for (let n = 0; n < b.length; n++) { const r = K.pictureSize(new Uint8Array(b.subarray(0, n)), type); assert.ok(r === null || (r.w > 0 && r.h > 0), name); }
+      assert.equal(K.pictureSize(new Uint8Array(b.subarray(0, 12)), type), null, name);
+    }
+    assert.equal(K.pictureSize(new Uint8Array(png(0, 5)), 'image/png'), null);
+    assert.equal(K.pictureSize(new Uint8Array(B([0xff, 0xd8], sof(0xc0, 50, 0))), 'image/jpeg'), null);
+    assert.equal(K.pictureSize(new Uint8Array(png(5, 5)), 'constructor'), null);
+    // a small size put in front, the real one far behind: not known, so the page asks first
+    const far = B(be(20, 4), 'ftypavif', Buffer.alloc(8), be(70000, 4), 'free', ispe(8, 8), Buffer.alloc(70000 - 28));
+    assert.deepEqual({ ...K.pictureSize(new Uint8Array(B(be(20, 4), 'ftypavif', Buffer.alloc(8), be(28, 4), 'free', ispe(8, 8), meta(ispe(60000, 60000)))), 'image/avif') }, { w: 60000, h: 60000 });
+    for (const x of [B(far, meta(ispe(60000, 60000))), B(be(20, 4), 'ftypavif', Buffer.alloc(8), meta(ispe(8, 8), Buffer.alloc(66000), ispe(60000, 60000)))]) assert.equal(K.pictureSize(new Uint8Array(x), 'image/avif'), null);
+    // not from the start of its buffer
+    const all = B('xyz', png(7, 8));
+    assert.equal(K.pictureSize(new Uint8Array(all.buffer, all.byteOffset + 3, all.length - 3), 'image/png').h, 8);
+  });
+
   it('changed: the lines between what stayed at the start and at the end', () => {
     for (const [a, c, want] of [['a\nb\nc', 'a\nx\nc', [1, 1, 1]], ['a', 'a', [1, 0, 0]], ['a\nb', 'a\nx\ny\nb', [1, 0, 2]], ['a\na\na', 'a\na', [2, 1, 0]], ['', 'a\nb', [0, 1, 2]]]) assert.deepEqual(Object.values(K.changed(a, c)), want, JSON.stringify([a, c]));
+    // for the eye: Enter above an empty line marks the line the person is in, not its twin below; what replaces something stays
+    for (const [a, c, line, want] of [
+      ['a\n\nb', 'a\n\n\nb', 1, [1, 1]], ['a\n\nb', 'a\n\n\nb', 2, [2, 1]], ['a\n\nb', 'a\n\n\nb', 0, [1, 1]], ['x\nx\nx', 'x\nx\nx\nx', 1, [1, 1]], ['a\nb', 'a\nb\na\nb', 2, [2, 2]], ['a\nb\nc', 'a\nb\na\nb\nc', 0, [0, 2]],
+      ['a\nb\nc', 'a\nx\nc', 0, [1, 1]], ['a\na\nb', 'a\na\na', 0, [2, 1]], ['a\na\na', 'a\na', 0, [2, 0]], ['a', 'a', 0, [1, 0]],
+    ]) assert.deepEqual(Object.values(K.marked(a, c, line)), want, JSON.stringify([a, c, line]));
+  });
+
+  it('a path for the shell: one word, the very bytes, and nothing that ends the line', () => {
+    const id = (b) => Buffer.from(b).toString('base64url');
+    const names = ['a.txt', 'mit leer', "it's", "'; echo x; '", '$(echo x)', '`echo x`', '$HOME', '"', '\\', 'a\\', '!!', '~', '*', '-n', '#x', 'ä ö', '😀', 'a\nb', 'a\recho x', '\x1b[200~x\x1b[201~', '\x03', '\x7f', 'x\u0085y', 'foto\u202egpj.png', 'a\u2028b', '%s%n', "$'x'", Buffer.from([0x66, 0xff, 0x27, 0x0a])];
+    const { execFileSync, spawnSync } = require('node:child_process');
+    // the ones that are there; fish reads a backslash in single quotes as nobody else does
+    const shells = ['sh', 'bash', 'dash', 'zsh', 'ksh', 'ksh93', 'fish', ...(process.env.GC_TEST_SHELLS || '').split(':').filter(Boolean)].filter((x) => { const r = spawnSync(x, ['-c', 'true']); return !r.error && r.status === 0; });
+    for (const n of names) {
+      const want = Buffer.concat([Buffer.from('/tmp/o r/'), Buffer.from(n)]);
+      const word = K.shellPath(id('/tmp/o r'), id(n));
+      assert.ok(!/[\p{Cc}\u2028\u2029\u202e]/u.test(word), JSON.stringify(word));
+      assert.ok(/^\$?'\/tmp/.test(word) && word.endsWith("'"), word);
+      // two of them, and something after: no word swallows the next
+      const got = execFileSync('bash', ['--norc', '-c', `printf '%s\\0' ${word} ${word} ende`]);
+      assert.ok(got.equals(Buffer.concat([want, Buffer.from([0]), want, Buffer.from([0]), Buffer.from('ende\0')])), JSON.stringify(word));
+      for (const sh of word[0] === '$' ? [] : shells) assert.ok(execFileSync(sh, ['-c', `printf '%s|' ${word} ende`]).equals(Buffer.concat([want, Buffer.from('|ende|')])), `${sh}: ${word}`);
+    }
+    assert.equal(K.shellPath(id('/'), id('etc')), "'/etc'");
+    assert.equal(K.shellPath(id('/a'), id("it's")), "'/a/it'\\''s'");
+    assert.equal(K.shellPath(id('/a'), id('b\\c')), "'/a/b'\\\\'c'");
+  });
+
+  it('a picture is what its bytes say; an SVG is text', () => {
+    const f = (name) => K.maybePicture({ name, type: 'file' });
+    assert.deepEqual([f('a.png'), f('a.JPG'), f('a.svg'), f('a.html'), K.maybeText({ name: 'a.svg', type: 'file' })], [true, true, false, false, true]);
+    const t = (s) => K.pictureType(Buffer.from(s, 'latin1'));
+    assert.deepEqual([t('\x89PNG\r\n\x1a\nxx'), t('\xff\xd8\xff\xe0'), t('GIF89a'), t('RIFF1234WEBP'), t('\0\0\0\x1cftypavif'), t('BM12'), t('\0\0\x01\0')], ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif', 'image/bmp', 'image/x-icon']);
+    for (const bad of ['', '<svg xmlns="x">', '<html>', '\x89PN', 'RIFF1234WAVE', '\0\0\0\x1cftypheic', ' GIF89a']) assert.equal(t(bad), null, bad);
   });
 
   it('maybeText: not a picture, an archive or a folder; the size may be unknown', () => {

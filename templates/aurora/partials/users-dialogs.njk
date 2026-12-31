@@ -317,7 +317,7 @@
   <div class="modal us-modal us-modal-sm" role="dialog" aria-modal="true" aria-labelledby="us-del-title">
     <div class="modal-head"><span class="mi danger" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg></span><h2 class="modal-title" id="us-del-title"></h2>{{ closeBtn(t('common.close')) }}</div>
     <form class="modal-body us-modal-body us-form" id="us-del-form" novalidate>
-      <p class="us-del-intro">{{ t('us.del.intro') }}</p>
+      <p class="us-del-intro" id="us-del-intro" tabindex="-1" data-autofocus>{{ t('us.del.intro') }}</p>
       <ul class="us-effects" id="us-del-effects"></ul>
       <div class="us-warnbox">{{ t('us.del.instead') }}</div>
       <label class="us-field"><span class="us-label" id="us-del-confirm-label"></span><input type="text" class="form-input" id="us-del-confirm" autocomplete="off" spellcheck="false"></label>
@@ -368,6 +368,17 @@
 </div>
 
 {# ── Owner-less accesses ─────────────────────────────────────────── #}
+<div class="modal-overlay us-dlg" id="us-dlg-nodev" style="display:none" data-us-dialog>
+  <div class="modal us-modal us-modal-md" role="dialog" aria-modal="true" aria-labelledby="us-nodev-dtitle">
+    <div class="modal-head"><h2 class="modal-title" id="us-nodev-dtitle">{{ t('us.nodev.heading') }}</h2>{{ closeBtn(t('common.close')) }}</div>
+    <div class="modal-body us-modal-body">
+      <p class="us-muted">{{ t('us.nodev.intro') }}</p>
+      <ul class="us-orph-list" id="us-nodev-list"></ul>
+    </div>
+    <div class="modal-foot"><button type="button" class="btn btn-ghost" data-us-close>{{ t('common.close') }}</button></div>
+  </div>
+</div>
+
 <div class="modal-overlay us-dlg" id="us-dlg-orphans" style="display:none" data-us-dialog>
   <div class="modal us-modal us-modal-md" role="dialog" aria-modal="true" aria-labelledby="us-orph-title">
     <div class="modal-head"><h2 class="modal-title" id="us-orph-title">{{ t('us.assign.title') }}</h2>{{ closeBtn(t('common.close')) }}</div>

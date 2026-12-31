@@ -33,6 +33,20 @@ function columnsOf(db, table) {
   return db.prepare(`PRAGMA table_info(${table})`).all().map(c => c.name);
 }
 
+/**
+ * A row out of a backup from before a column was there does not have it: where NULL is not allowed, the default of the
+ * column counts, as for rows that were there when it was added.
+ */
+function older(db, table, row) {
+  const out = { ...row };
+  for (const c of db.prepare(`PRAGMA table_info(${table})`).all()) {
+    if (c.notnull && c.dflt_value !== null && (out[c.name] === undefined || out[c.name] === null)) out[c.name] = db.prepare(`SELECT ${c.dflt_value} AS v`).get().v;
+  }
+  return out;
+}
+/** A list out of a backup, row by row; what is no row is left out. */
+const olderRows = (db, table, rows) => (Array.isArray(rows) ? rows : []).filter((r) => r && typeof r === 'object').map((r) => older(db, table, r));
+
 // Dynamic row copy: pick only known columns from a source row, coerce
 // undefined to null for positional binds.
 function pickColumns(row, cols) {
@@ -583,7 +597,7 @@ function restoreGroups(db, { groups, members, invites }, userIdByName) {
       pending.splice(i--, 1);
       progress = true;
       try {
-        const row = { ...g, parent_id: parent != null && restored.has(parent) ? parent : null };
+        const row = older(db, 'groups', { ...g, parent_id: parent != null && restored.has(parent) ? parent : null });
         const cols = columnsOf(db, 'groups').filter(c => c !== 'id');
         db.prepare(`INSERT INTO groups (id, ${cols.join(', ')}) VALUES (?, ${cols.map(() => '?').join(', ')})`)
           .run(g.group_ref, ...cols.map(c => (row[c] === undefined ? null : row[c])));
@@ -709,7 +723,7 @@ function restoreStorageTargets(db, rows, { peerIdMap, routeIdByDomain }) {
  * conflicts find their account by the restored id (user_ref), else by
  * username. Returns { count, secretReentry: [name] }.
  */
-function restoreDirectories(db, { directories, links, conflicts }, { userIdMap, userIdByName, peerIdMap }) {
+function restoreDirectories(db, { directories, links, conflicts }, { userIdMap, userIdByName, peerIdMap, oldPeers = false }) {
   const result = { count: 0, secretReentry: [] };
   const dCols = columnsOf(db, 'directories');
   if (!dCols.length) return result;
@@ -734,7 +748,7 @@ function restoreDirectories(db, { directories, links, conflicts }, { userIdMap, 
   const ins = db.prepare(`INSERT INTO directories (id, ${cols.join(', ')}) VALUES (?, ${cols.map(() => '?').join(', ')})`);
   for (const d of directories || []) {
     if (!d || !Number.isSafeInteger(d.directory_ref) || d.directory_ref < 1 || !d.kind || !d.name) continue;
-    const row = { ...d };
+    const row = older(db, 'directories', d);
     if (row.secret_enc) {
       try { decrypt(String(row.secret_enc)); } catch {
         row.secret_enc = null;
@@ -753,11 +767,13 @@ function restoreDirectories(db, { directories, links, conflicts }, { userIdMap, 
   const lCols = columnsOf(db, 'directory_links').filter(c => !['user_id', 'directory_id', 'disabled_peer_ids'].includes(c));
   const insLink = db.prepare(`INSERT OR IGNORE INTO directory_links (user_id, directory_id, disabled_peer_ids, ${lCols.join(', ')})
     VALUES (?, ?, ?, ${lCols.map(() => '?').join(', ')})`);
-  for (const l of links || []) {
+  for (const l of olderRows(db, 'directory_links', links)) {
     if (!l || !restored.has(l.directory_ref) || !l.external_id) continue;
     const uid = userOf(l.user_ref, l.user_name);
     if (!uid) continue;
     const peers = Array.isArray(l.disabled_peer_names) ? l.disabled_peer_names.map(n => peerIdMap.get(n)).filter(Boolean) : [];
+    // a file from before peers.off_reason: what the sync had switched off comes back with the account, as it did
+    if (oldPeers) for (const id of peers) db.prepare("UPDATE peers SET off_reason = 'directory' WHERE id = ? AND enabled = 0 AND off_reason IS NULL").run(id);
     try {
       insLink.run(uid, l.directory_ref, peers.length ? JSON.stringify(peers.map(Number)) : null, ...lCols.map(c => (l[c] === undefined ? null : l[c])));
     } catch (e) { logger.warn({ err: e.message }, 'directory link restore skipped'); }
@@ -765,7 +781,7 @@ function restoreDirectories(db, { directories, links, conflicts }, { userIdMap, 
   const cCols = columnsOf(db, 'directory_conflicts').filter(c => !['id', 'directory_id', 'user_id', 'resolved_by'].includes(c));
   const insConflict = db.prepare(`INSERT OR IGNORE INTO directory_conflicts (directory_id, user_id, resolved_by, ${cCols.join(', ')})
     VALUES (?, ?, ?, ${cCols.map(() => '?').join(', ')})`);
-  for (const c of conflicts || []) {
+  for (const c of olderRows(db, 'directory_conflicts', conflicts)) {
     if (!c || !restored.has(c.directory_ref) || !c.external_id) continue;
     const uid = c.user_ref == null && !c.user_name ? null : userOf(c.user_ref, c.user_name);
     // an open conflict about an account that is not there is moot
@@ -997,7 +1013,8 @@ function validateEncryptedFields(data) {
 // Helper: dynamically build INSERT for dynamic-column tables. Skips the
 // `id` primary key so SQLite assigns fresh ids and returns the row's new
 // rowid so we can rebuild FK maps.
-function dynamicInsert(db, table, excludeCols, row) {
+function dynamicInsert(db, table, excludeCols, given) {
+  const row = older(db, table, given);
   const cols = columnsOf(db, table).filter(c => c !== 'id' && !excludeCols.includes(c));
   const values = cols.map(c => (row[c] === undefined ? null : row[c]));
   const placeholders = cols.map(() => '?').join(', ');
@@ -1129,6 +1146,7 @@ async function restoreBackup(backup) {
       if (!row.preshared_key_encrypted && p.preshared_key) row.preshared_key_encrypted = encrypt(p.preshared_key);
       row.group_id = p.group_name ? (groupIdMap.get(p.group_name) || null) : null;
       if (row.enabled === undefined) row.enabled = 1;
+      row.new_keys = row.new_keys ? 1 : 0;
       row.announce_by = null; // a restored device is no new one (newDeviceNotice.js)
       const result = dynamicInsert(db, 'peers', ['group_name', 'private_key', 'preshared_key'], row);
       peerIdMap.set(p.name, result.lastInsertRowid);
@@ -1140,7 +1158,7 @@ async function restoreBackup(backup) {
     const userIdMap = new Map();
     let userRefs = false;
     if (Array.isArray(users) && users.length > 0) {
-      for (const u of users) {
+      for (const u of olderRows(db, 'users', users.map((x) => (x && typeof x === 'object' ? { ...x, role: x.role || 'user' } : x)))) { // never an administrator by default
         if (!u.username || !u.password_hash) continue;
         const ref = Number.isSafeInteger(u.user_ref) && u.user_ref > 0 ? u.user_ref : null;
         let result;
@@ -1176,7 +1194,7 @@ async function restoreBackup(backup) {
     if (Array.isArray(directoryRows)) {
       directoryResult = restoreDirectories(db,
         { directories: directoryRows, links: directoryLinks, conflicts: directoryConflicts },
-        { userIdMap, userIdByName, peerIdMap });
+        { userIdMap, userIdByName, peerIdMap, oldPeers: !peers.some((p) => 'off_reason' in p) });
     }
 
     // Restore profile pictures — only together with the users they belong
@@ -1203,7 +1221,7 @@ async function restoreBackup(backup) {
       const profile = require('./profile');
       const insPhone = db.prepare(`INSERT OR IGNORE INTO user_phones (user_id, kind, number_enc, number_hash, visibility, use_for_recognition, state, confirmed_at, created_at, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')), COALESCE(?, datetime('now')))`);
-      for (const p of Array.isArray(userPhones) ? userPhones : []) {
+      for (const p of olderRows(db, 'user_phones', userPhones)) {
         try {
           const uid = p && userIdByName.get(p.user_name);
           if (!uid || typeof p.number_enc !== 'string' || typeof p.number_hash !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(p.number_hash)
@@ -1214,7 +1232,7 @@ async function restoreBackup(backup) {
       }
       const insEmail = db.prepare(`INSERT OR IGNORE INTO user_emails (user_id, address, address_lc, state, confirmed_at, created_at)
         VALUES (?, ?, ?, ?, ?, COALESCE(?, datetime('now')))`);
-      for (const e of Array.isArray(userEmails) ? userEmails : []) {
+      for (const e of olderRows(db, 'user_emails', userEmails)) {
         try {
           const uid = e && userIdByName.get(e.user_name);
           if (!uid || typeof e.address !== 'string' || e.address.length > 255 || !['confirmed', 'unconfirmed'].includes(e.state)) continue;
@@ -1228,7 +1246,7 @@ async function restoreBackup(backup) {
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')), COALESCE(?, datetime('now')), ?)`);
       const restoredPlaces = new Set();
       const str = (v) => (typeof v === 'string' ? v : null);
-      for (const p of Array.isArray(userPlaces) ? userPlaces : []) {
+      for (const p of olderRows(db, 'user_places', userPlaces)) {
         try {
           const uid = p && userIdByName.get(p.user_name);
           const ok = uid && Number.isSafeInteger(p.id) && p.id > 0 && typeof p.name === 'string' && p.name.trim() && Array.from(p.name).length <= places.NAME_MAX
@@ -1242,7 +1260,7 @@ async function restoreBackup(backup) {
         } catch (e) { logger.warn({ err: e.message }, 'user place restore skipped'); }
       }
       const insUsage = db.prepare(`INSERT OR REPLACE INTO user_place_usage (place_id, plugin, kind, count, updated_at) VALUES (?, ?, ?, ?, COALESCE(?, datetime('now')))`);
-      for (const x of Array.isArray(userPlaceUsage) ? userPlaceUsage : []) {
+      for (const x of olderRows(db, 'user_place_usage', userPlaceUsage)) {
         try {
           if (!x || !restoredPlaces.has(x.place_id) || typeof x.plugin !== 'string' || x.plugin.length > 64 || typeof x.kind !== 'string' || !/^[a-z][a-z0-9_.-]{0,39}$/.test(x.kind)
             || !Number.isSafeInteger(x.count) || x.count <= 0) continue;
@@ -1332,7 +1350,7 @@ async function restoreBackup(backup) {
       try { require('./remote/hostKeys').restoreBackup(remoteHostKeys); } catch (err) { logger.warn({ err: err.message }, 'backup restore: remote host keys skipped'); }
     }
     if (Array.isArray(coreKeyLines)) {
-      try { require('./gatewaySsh/lines').restoreBackup(coreKeyLines); } catch (err) { logger.warn({ err: err.message }, 'backup restore: core key lines skipped'); }
+      try { require('./gatewaySsh/lines').restoreBackup(olderRows(db, 'core_key_lines', coreKeyLines)); } catch (err) { logger.warn({ err: err.message }, 'backup restore: core key lines skipped'); }
     }
 
     // Restore rdp_routes (re-map gateway_peer_id)

@@ -361,6 +361,12 @@ class Sftp {
   /** Owner, mode and times of an open file — never by path, so that no swapped link is hit. */
   async fsetstat(h, a) { await this._ask(T.FSETSTAT, [str(h), attrBytes(a)], T.STATUS); }
 
+  /** Like setstat, but on what lies at `path` itself: a link is never followed (OpenSSH since 8.0; else "unsupported"). */
+  async lsetstat(path, a) {
+    if (!this.has('lsetstat@openssh.com')) throw new SftpError('unsupported');
+    await this._extendedStatus('lsetstat@openssh.com', [pathBytes(path), attrBytes(a)]);
+  }
+
   async setstat(path, a) { await this._ask(T.SETSTAT, [pathBytes(path), attrBytes(a)], T.STATUS); }
 
   async mkdir(path, mode) {

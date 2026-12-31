@@ -92,7 +92,7 @@ function peopleForPicker(peerId) {
  * device: only its owner. Shared device: the owner and the listed people.
  */
 function userMayUseDevice(userId, peerId) {
-  if (userId == null || peerId == null) return false;
+  if (userId == null || peerId == null || require('./deviceAccess').resting({ peer_id: peerId })) return false;
   const info = usageForPeer(peerId);
   if (!info) return false;
   if (info.mode === 'multi') return info.allowedUserIds.includes(userId);

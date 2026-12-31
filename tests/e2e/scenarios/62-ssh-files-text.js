@@ -64,13 +64,34 @@ module.exports = (ctx) => {
         await area(p).waitFor({ state: 'detached' });
         step('files text: back in the list, at the file', await p.evaluate(() => (document.activeElement.textContent || '').includes('index.html')) || (await row(p, 'index.html').isVisible()));
 
+        // special rights are gone with a new text, and the page says so
+        fs.chmodSync(at('index.html'), 0o4755);
+        await show(p, 'index.html');
+        await type(p, '!');
+        await save(p);
+        await dlg(p).getByText('setuid oder setgid').waitFor();
+        await ctx.shot(p, '62-text-special', false);
+        await dlg(p).getByRole('button', { name: 'Schließen' }).click();
+        await isSaved(p);
+        step('files text: setuid is not kept, that is said', (fs.statSync(at('index.html')).mode & 0o7777) === 0o755);
+        await back(p);
+        await area(p).waitFor({ state: 'detached' });
+        fs.chmodSync(at('index.html'), 0o644);
+
         // the numbers and the mark of what changed
         await show(p, 'notizen.txt');
         await area(p).evaluate((x) => { const i = x.value.indexOf('\n\nSicherung'); x.setSelectionRange(i, i); });
-        await area(p).pressSequentially('\n- Kontaktformular testen');
+        // the lines are drawn with the next picture after a key, once for all keys until then: what is asked for now comes behind it
+        const drawn = () => p.evaluate(() => new Promise((r) => { requestAnimationFrame(r); }));
+        const look = () => p.evaluate(() => { const m = document.querySelector('.rf-changed').getBoundingClientRect(); const a = document.querySelector('.rf-text').getBoundingClientRect(); return { n: document.querySelector('.rf-nums').textContent.split('\n').length, line: Math.round((m.top - a.top - 10) / 21) + 1, h: m.height }; });
+        await area(p).press('Enter');
+        await drawn();
+        const e = await look();
+        step('files text: Enter above an empty line marks the line the person writes in', e.n === 9 && e.line === 5 && e.h === 21, JSON.stringify(e));
+        await area(p).pressSequentially('- Kontaktformular testen');
+        await drawn();
         await state(p).getByText('geändert, noch nicht gespeichert').waitFor();
-        await p.locator('.rf-changed').waitFor();
-        const g = await p.evaluate(() => { const m = document.querySelector('.rf-changed').getBoundingClientRect(); const a = document.querySelector('.rf-text').getBoundingClientRect(); return { n: document.querySelector('.rf-nums').textContent.split('\n').length, line: Math.round((m.top - a.top - 10) / 21) + 1, h: m.height }; });
+        const g = await look();
         step('files text: line numbers, the changed line is marked', g.n === 9 && g.line === 5 && g.h === 21, JSON.stringify(g));
         await ctx.shot(p, '62-text-editor', false);
 
@@ -245,7 +266,7 @@ module.exports = (ctx) => {
         await dlg(p).getByRole('button', { name: 'Anlegen' }).click();
         await area(p).waitFor();
         await type(p, 'A=1\n'); await save(p); await isSaved(p);
-        step('files text: a new file, never over one that is there', text('.env') === 'A=1\n' && text('index.html').endsWith('neu'));
+        step('files text: a new file, never over one that is there', text('.env') === 'A=1\n' && text('index.html').endsWith('neu!'));
 
         // the access ends: the text can still be copied
         await type(p, 'B=2');

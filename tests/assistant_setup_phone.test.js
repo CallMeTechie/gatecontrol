@@ -324,7 +324,7 @@ describe('the app', () => {
       const q = await done({ kind });
       w.db.prepare(`UPDATE peers SET name = 'Umbenannt', allowed_ips = '10.8.0.222/32' WHERE ${own} ?`).run(w.device);
       const b = await undo(q);
-      assert.deepEqual([b.steps[0].state, tokens().length, devices().map((x) => x.enabled)], ['undone', 0, [0]], kind);
+      assert.deepEqual([b.steps[0].state, tokens().length, devices().map((x) => [x.enabled, x.new_keys])], ['undone', 0, [[0, 1]]], kind);
       w.db.prepare(`DELETE FROM peers WHERE ${own} ?`).run(w.device);
     }
     const q = await done();
@@ -378,7 +378,7 @@ describe('an iPhone', () => {
     const all = JSON.stringify(sent) + JSON.stringify(w.db.prepare('SELECT * FROM assistant_plan_steps').all()) + JSON.stringify(w.db.prepare('SELECT * FROM activity_log').all()) + JSON.stringify(w.db.prepare('SELECT * FROM peers').all());
     assert.ok(!all.includes(key) && !all.includes(c.qr));
     const b = await undo(q);
-    assert.deepEqual([b.steps[0].state, devices().map((x) => x.enabled)], ['undone', [0]]);
+    assert.deepEqual([b.steps[0].state, devices().map((x) => [x.enabled, x.new_keys])], ['undone', [[0, 1]]]);
   });
 
   it('a new code, the end and ten minutes without it: the device goes, the picture is worth nothing', async () => {

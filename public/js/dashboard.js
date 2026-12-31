@@ -260,7 +260,7 @@
     update_rolled_back: 'dashboard.fix_update', backup_failed: 'dashboard.fix_backup', backup_incomplete: 'dashboard.fix_backup',
     gateway_disk: 'dashboard.fix_gateway', waf_engine_missing: 'dashboard.fix_waf', gateway_vpn_cert_stale: 'dashboard.fix_gateway',
     license_offline: 'dashboard.fix_license', license_fallback: 'dashboard.fix_license', license_upgrade: 'dashboard.fix_license',
-    child_vpn: 'dashboard.vpndns.open', net_trial_stuck: 'dashboard.fix_logs', sign_in_blocked: 'dashboard.fix_entry',
+    child_vpn: 'dashboard.vpndns.open', net_trial_stuck: 'dashboard.fix_logs', sign_in_blocked: 'dashboard.fix_entry', account_off: 'dashboard.fix_users', vpn_pending: 'dashboard.fix_logs',
   };
   var CHILD_WHY = {
     off: ['problems.child_vpn_off', 'problems.child_vpn_off_help'], device: ['problems.child_vpn_device', 'problems.child_vpn_device_help'],
@@ -330,6 +330,12 @@
           title: t('problems.backup_incomplete', { list: O.incompleteItems(plugins, tt).join('; ') }),
           detail: O.incompleteHelp(plugins, tt),
         };
+      }
+      case 'vpn_pending':
+        return { title: t('problems.vpn_pending'), detail: [t('problems.vpn_pending_detail')] };
+      case 'account_off': {
+        var on = (p.devices && p.devices.count) || 0;
+        return { title: t(on === 1 ? 'problems.account_off_one' : 'problems.account_off_other', { count: on }), detail: [t('problems.account_off_detail')] };
       }
       case 'sign_in_blocked':
         return { title: t('problems.sign_in_blocked', { entry: entryTitle(p.entry) }), detail: [t(p.reason === 'not_set_up' ? 'problems.sign_in_blocked_not_set_up' : 'problems.sign_in_blocked_detail')] };
