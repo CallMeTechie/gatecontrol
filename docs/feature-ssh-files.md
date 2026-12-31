@@ -286,19 +286,22 @@ Das Plugin entscheidet vor jedem Ticket über Hauptschalter und Rechte. Der Kern
 `POST /api/v1/client/remote/files/do`, `PUT …/upload/<id>?at=`, `GET …/download/<nummer>`: dieselben Aktionen, Antworten und Fehlercodes wie
 auf der Seite, denn dahinter stehen dieselben `handlers()`. Alle Regeln dieses Dokuments gelten unverändert.
 
-- **Der `ref` steht im Kopffeld `X-GC-Remote-Ref`,** nie in einer Adresse. Das Server-Log ersetzt ihn, wo Kopffelder protokolliert werden.
+- **Der `ref` steht im Kopffeld `X-GC-Remote-Ref`,** nie in einer Adresse. Server und Caddy ersetzen ihn in ihren Protokollen.
 - **Das Ticket gehört von Anfang an einer App.** Das Plugin nennt sie beim Anlegen (`device`). Kein Browser und kein anderes Gerät kann es öffnen,
   auch nicht vor der ersten Anfrage. Umgekehrt rührt dieser Weg kein Ticket an, das für einen Browser gemacht wurde: Es bleibt für seine Seite
   benutzbar. Beides heißt `ended`, wie alles Unbekannte.
 - **Nur mit App-Token** (`requireClientToken`: Scope, Bindung an den Rechner), nie auf einem Haushaltsgerät. Eine Browser-Anmeldung ist hier keine
   (`token_required`), auch wenn ein Token dabei ist. Deshalb braucht es keinen CSRF-Schutz: Was ein Browser von selbst mitschickt, öffnet nichts.
-- **Ende sofort,** mit laufenden Übertragungen und auch bei noch nicht geöffneten Tickets: Zugang der App widerrufen, ihr Gerät im VPN
+- **Ende sofort,** mit laufenden Übertragungen und auch bei noch nicht geöffneten Tickets: Zugang der App widerrufen, Besitzer, Rechte oder
+  Rolle (Haushaltsgerät) des Zugangs geändert, ihr Gerät im VPN
   ausgeschaltet oder gelöscht, Konto gesperrt, dazu alles, was ein Ticket sonst beendet. Vor jeder Anfrage wird nachgesehen, ob das Gerät noch an
   ist und nicht abgelaufen. Läuft es ab, während eine Übertragung läuft, endet sie nach höchstens 30 Sekunden (`revoke.check`). Abmelden im
   Browser beendet nichts in der App.
 - **Neben einem Terminal** gilt ein `ref` für beides (`term-token` und Dateien).
 - **Eigene Grenze:** 6000 Anfragen je Minute und App-Zugang (`remoteFilesAppLimiter`), neben der allgemeinen der Apps. Die Grenzen für offene Bereiche
   und Übertragungen gelten je Person, Browser und Apps zusammen.
+- **Ungeöffnete Tickets:** höchstens 20 je Person, Terminals und Bildschirme mitgezählt (`limit`). Jedes verfällt nach seiner Zeit zum Öffnen (Dateien und
+  Terminals des Plugins: zwei Minuten).
 - **Protokoll** wie sonst, mit `via: app`.
 - **Gateways nicht:** Ihre Tickets gehören dem Kern und gehen nie an eine App (`claimApp`).
 

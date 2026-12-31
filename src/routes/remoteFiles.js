@@ -92,25 +92,44 @@ function within(signal, p) {
  * The bytes of `source` as the answer; `size`: what was announced (0: not known) — what grows meanwhile is cut there. With the
  * last announced byte the answer is over, not only when the device has closed the file: the next request may already be on
  * the same connection, and an area that ends then („Beenden“) must not take it away. Until then its end cuts the answer off.
+ * An answer that stands behind another one on its connection has no connection of its own yet and says nothing when that is
+ * lost: every wait here ends with the connection of the request and with `signal` as well.
  */
-async function pour(source, res, size, signal) {
-  const cut = () => { if (!res.writableFinished) res.destroy(); };
+async function pour(source, req, res, size, signal) {
+  const line = req.socket;
+  let over;
+  const ended = new Promise((r) => { over = r; });
+  const cut = () => { if (!res.writableFinished) res.destroy(); over(); };
+  const till = async (event) => {
+    let on;
+    await Promise.race([new Promise((r) => { on = r; res.once(event, on); }), ended]);
+    res.off(event, on);
+  };
   signal.addEventListener('abort', cut);
+  res.once('close', over);
+  line.once('close', over);
   res.on('error', () => {}); // it shows in writableFinished
+  const still = () => {
+    if (signal.aborted) throw signal.reason;
+    if (res.destroyed || line.destroyed) throw new SftpError('closed'); // the browser went away
+  };
   try {
     let left = size || Infinity;
-    if (signal.aborted) throw signal.reason;
+    still();
     for await (const x of source) {
-      if (signal.aborted) throw signal.reason;
-      if (res.destroyed) throw new SftpError('closed'); // the browser went away
+      still();
       if (x.length >= left) { res.end(x.subarray(0, left)); break; }
       left -= x.length;
-      if (!res.write(x) && !res.destroyed) await new Promise((r) => { const go = () => { res.off('drain', go); res.off('close', go); r(); }; res.on('drain', go); res.on('close', go); });
+      if (!res.write(x)) await till('drain');
     }
-    if (!res.writableEnded) { if (size) throw new SftpError('short'); res.end(); }
-    if (!res.writableFinished && !res.destroyed) await new Promise((r) => { res.once('finish', r); res.once('close', r); });
+    if (!res.writableEnded) { still(); if (size) throw new SftpError('short'); res.end(); }
+    if (!res.writableFinished) await till('finish');
     if (!res.writableFinished) throw new SftpError('closed');
-  } finally { signal.removeEventListener('abort', cut); }
+  } finally {
+    signal.removeEventListener('abort', cut);
+    res.off('close', over);
+    line.off('close', over);
+  }
 }
 
 // The sudo password leaves the body before anything else looks at the request, whatever becomes of it.
@@ -163,7 +182,7 @@ function handlers({ workspaceOf, personOf, csrf } = {}) {
       res.set('Content-Disposition', disposition(d.name));
       // /proc and the like: no size, no length. A log that grows meanwhile is cut at the size announced
       if (d.size) res.set('Content-Length', String(d.size));
-      try { await pour(d.body, res, d.size, d.signal); } catch (e) {
+      try { await pour(d.body, req, res, d.size, d.signal); } catch (e) {
         if (!res.writableFinished) res.destroy(); // the browser must see that something is missing
         logger.debug({ code: e && e.code }, 'file area: download broke off');
       } finally { await d.close().catch(() => {}); }

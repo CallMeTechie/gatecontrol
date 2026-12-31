@@ -305,6 +305,9 @@ describe('files of an SSH device in the apps', { skip: real.skip }, () => {
     ['the VPN device of the app ran out', (p) => { db.prepare("UPDATE peers SET expires_at = '2020-01-01T00:00:00.000Z' WHERE id = ?").run(p.dev.peerId); revoke.check(); }],
     ['the VPN device of the app is deleted', (p) => api('delete', `/peers/${p.dev.peerId}`).expect(200)],
     ['the access of the app is revoked', (p) => { tokens.revoke(p.dev.tokenId, '127.0.0.1'); }],
+    ['the app belongs to somebody else now', (p) => { tokens.update(p.dev.tokenId, { userId: person('new').id }); }],
+    ['the app has other rights now', (p) => { tokens.update(p.dev.tokenId, { scopes: ['client:rdp'] }); }],
+    ['the app is a household device now', (p) => { require('../src/services/household').makeHousehold(p.dev.tokenId); }],
     ['the account is disabled', (p) => api('put', `/users/${p.id}/toggle`).expect(200)],
     ['the plugin takes the files of the person', (p) => call('end', { files: true, user: p.id, reason: 'access_revoked' })],
   ];
@@ -335,6 +338,79 @@ describe('files of an SSH device in the apps', { skip: real.skip }, () => {
       await b.act({ op: 'list', dir });
     });
   }
+
+  it('another name or the same rights in another order end nothing', async () => {
+    const p = person('renamed');
+    p.dev = H.makeDevice(p.id, { name: 'renamed2', platform: 'windows', scopes: ['client', 'client:rdp'] });
+    const a = client(p.dev, await refOf(p));
+    await a.act({ op: 'start' });
+    tokens.update(p.dev.tokenId, { name: 'Neuer Name', scopes: ['client:rdp', 'client'] });
+    await a.act({ op: 'list', dir: id(home) });
+  });
+
+  it('one person alone does not use up the tickets: 20 that nobody opened, opened ones do not count', async () => {
+    const [p, q] = [person('greedy'), person('next')];
+    // many tabs, one after the other and each opened: far more than 20
+    for (let i = 0; i < 30; i++) assert.equal((await client(p.dev, await refOf(p)).send({ op: 'bye' })).status, 200);
+    // a window with many tabs that all open at once
+    const many = await Promise.all(Array.from({ length: 20 }, () => ticket(p)));
+    assert.ok(many.every((t) => t.ok), JSON.stringify(many.find((t) => !t.ok)));
+    const no = await ticket(p);
+    assert.equal(no.code, 'ERR_REMOTE_LIMIT');
+    assert.match(no.error || no.message, /wait to be opened \(20\)/);
+    assert.equal((await ticket(p, { engine: 'term' })).code, 'ERR_REMOTE_LIMIT', 'terminals as well');
+    await refOf(q);
+    await client(p.dev, many[0].result.ref).send({ op: 'bye' });
+    await refOf(p); // room again
+    await call('end', { user: p.id });
+    await refOf(p);
+  });
+
+  it('a download behind another one on the same connection: its place is free when the connection or the access ends', async () => {
+    fs.writeFileSync(path.join(home, 'gross'), Buffer.alloc(80e6));
+    for (const how of ['the connection', 'the access']) {
+      const p = person('behind');
+      const a = client(p.dev, await refOf(p));
+      const keys = [];
+      for (let i = 0; i < 2; i++) keys.push((await a.act({ op: 'download', dir: id(home), id: id('gross') })).download);
+      const s = require('node:net').connect(port, '127.0.0.1');
+      s.on('error', () => {});
+      s.pause(); // nothing is read
+      s.write(keys.map((k) => `GET ${BASE}/download/${k} HTTP/1.1\r\nHost: x\r\nX-API-Token: ${p.dev.raw}\r\n${REF}: ${a.ref}\r\n\r\n`).join(''));
+      const { w } = areas._areas.get(a.ref);
+      for (let i = 0; i < 200 && w.transfers < 2; i++) await wait(10);
+      assert.equal(w.transfers, 2, how);
+      await wait(100);
+      if (how === 'the connection') s.destroy(); else await call('end', { files: true, user: p.id });
+      for (let i = 0; i < 200 && w.transfers; i++) await wait(10);
+      assert.equal(w.transfers, 0, how);
+      s.destroy();
+    }
+  });
+
+  it('an access bound to a computer: without its fingerprint or with another one nothing opens', async () => {
+    const license = require('../src/services/license');
+    const settings = require('../src/services/settings');
+    const p = person('bound');
+    const ref = await refOf(p);
+    const a = client(p.dev, ref);
+    fs.writeFileSync(path.join(home, 'b.txt'), 'geheim');
+    const u = await a.act({ op: 'upload', dir: id(home), name: 'neu', size: 3 });
+    const { download } = await a.act({ op: 'download', dir: id(home), id: id('b.txt') });
+    const [right, wrong] = ['a'.repeat(64), 'b'.repeat(64)];
+    const all = (fp) => [a.send({ op: 'list', dir: id(home) }), a.put(u.upload, 0, Buffer.from('abc')), a.get(download)].map((q) => (fp ? q.set('X-Machine-Fingerprint', fp) : q));
+    license._overrideForTest({ machine_binding: true });
+    settings.set('machine_binding.mode', 'global');
+    try {
+      tokens.bindMachineFingerprint(p.dev.tokenId, right);
+      for (const fp of [null, wrong]) for (const q of all(fp)) { const r = await q; assert.equal(r.status, 403, String(fp)); assert.doesNotMatch(String(r.body), /geheim/); }
+      const [list, put, get] = all(right);
+      assert.equal((await list).status, 200);
+      assert.deepEqual((await put).body, { ok: true, at: 3 });
+      const r = await get;
+      assert.deepEqual([r.status, r.body.toString()], [200, 'geheim']);
+    } finally { settings.set('machine_binding.mode', 'off'); license._overrideForTest({ machine_binding: false }); }
+  });
 
   it('a device that is off gets no files with a ticket of just now; on again it does', async () => {
     const p = person('off');

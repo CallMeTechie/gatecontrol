@@ -13,7 +13,7 @@ afterEach(teardown);
 
 const MUST_REDACT = [
   'X-Api-Token', 'X-Api-Key', 'X-Machine-Fingerprint', 'X-Gateway-Token',
-  'Csrfpreventiontoken', 'X-Csrf-Token', 'Proxy-Authorization',
+  'Csrfpreventiontoken', 'X-Csrf-Token', 'Proxy-Authorization', 'X-Gc-Remote-Ref', 'X-Gc-Session', 'X-Gc-Confirm',
 ];
 
 function assertRedacts(fields, where) {
@@ -52,7 +52,16 @@ test('header names are in Go canonical form (the filter matches case-sensitively
   }
 });
 
-test('every X- header of the code base carrying a token/key/fingerprint is in the list', () => {
+// Looked at one by one: nothing in them lets anybody in. A header that is new in src/ belongs here or in SENSITIVE_LOG_HEADERS —
+// its name alone does not tell (X-Gc-Remote-Ref, X-Gc-Session).
+const HARMLESS = new Set(`X-Accel-Buffering X-Activ8-Sha256 X-Amz-Content-Sha256 X-Amz-Copy-Source X-Amz-Copy-Source-Range X-Amz-Date X-Client-Features X-Client-Ip
+  X-Client-Name X-Client-Platform X-Client-Type X-Client-Version X-Con10er-Installation X-Content-Sha256 X-Content-Type-Options X-Dns-Prefetch-Control
+  X-Download-Options X-Forwarded-For X-Forwarded-Host X-Forwarded-Method X-Forwarded-Port X-Forwarded-Prefix X-Forwarded-Proto X-Forwarded-Uri X-Frame-Options
+  X-Gatecontrol X-Gateway-Target X-Gateway-Target-Domain X-Gc-Backup-Incomplete X-Gc-Block X-Gc-Local X-Gc-Plugin X-Gc-Portal-Peer-Ip X-Gc-Tls-Group X-Gzip
+  X-Infection-Found X-Peer-Id X-Permitted-Cross-Domain-Policies X-Powered-By X-Real-Ip X-Robots-Tag X-Route-Domain X-Snapshot-At X-Title X-Ua-Compatible
+  X-Upload-Content-Length X-Upload-Content-Type X-Violations-Found X-Virus-Id X-Wopi-Proof X-Wopi-Proofold X-Xss-Protection`.split(/\s+/));
+
+test('every X- header of the code base is in the list or known to be harmless', () => {
   const fs = require('node:fs');
   const path = require('node:path');
   const { __test } = require('../src/services/caddyConfig');
@@ -64,7 +73,7 @@ test('every X- header of the code base carrying a token/key/fingerprint is in th
       if (e.isDirectory()) walk(p);
       else if (/\.js$/.test(e.name)) {
         const src = fs.readFileSync(p, 'utf8');
-        for (const m of src.matchAll(/['"`](x-[a-z0-9-]*(?:token|secret|key|fingerprint)[a-z0-9-]*)['"`]/gi)) {
+        for (const m of src.matchAll(/['"`](x-[a-z0-9]+(?:-[a-z0-9]+)*)['"`]/gi)) {
           found.add(__test.canonicalHeaderKey(m[1]));
         }
       }
@@ -72,5 +81,9 @@ test('every X- header of the code base carrying a token/key/fingerprint is in th
   };
   walk(path.join(__dirname, '..', 'src'));
   assert.ok(found.has('X-Api-Token') && found.has('X-Gateway-Token'), 'scan finds the known headers');
-  for (const h of found) assert.ok(listed.has(h), `${h} missing in SENSITIVE_LOG_HEADERS`);
+  assert.ok(found.has('X-Gc-Remote-Ref'), 'and the ones without a telling name');
+  for (const h of found) {
+    assert.ok(listed.has(h) || HARMLESS.has(h), `${h}: new? a secret → SENSITIVE_LOG_HEADERS, else HARMLESS here`);
+    assert.ok(!(listed.has(h) && HARMLESS.has(h)), `${h}: both`);
+  }
 });

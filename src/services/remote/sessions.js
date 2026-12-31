@@ -62,6 +62,7 @@ const TTL_MIN_S = 30;
 const TTL_MAX_S = 600;
 const MAX_TICKET_MS = 8 * 60 * 60 * 1000;
 const TICKETS_MAX = 500;
+const UNOPENED_MAX = 20; // of one person, made and not opened yet: each goes by itself after its time to open (ttlS)
 const WS_PATH = '/api/v1/remote/guac-tunnel';
 
 // options a plugin may set — the columns of the old rdp_routes with the same meaning
@@ -143,6 +144,14 @@ function sweep(now = Date.now()) {
       if (t.senderRef) senderRefs.delete(t.senderRef);
     }
   }
+}
+
+/** Room for one more ticket (after sweep()), in all and for this person: one alone cannot use up what is there for everybody. */
+function roomFor(userId) {
+  if (tickets.size >= TICKETS_MAX) throw new SessionError('limit', 'too_many_tickets');
+  let n = 0;
+  for (const t of tickets.values()) if (t.userId === userId && !t.claimedBy && !t.senderClaimedAt) n++;
+  if (n >= UNOPENED_MAX) throw new SessionError('limit', `too many sessions of this person wait to be opened (${UNOPENED_MAX}) — open one, or try again in a few minutes`);
 }
 
 function liveOf(ref) {
@@ -263,7 +272,7 @@ async function create(plugin, a, ctx = {}) {
   if (!pre.ok) throw new SessionError('limit', pre.reason);
   sweep();
   stillAsked(asked);
-  if (tickets.size >= TICKETS_MAX) throw new SessionError('limit', 'too_many_tickets');
+  roomFor(user.id);
   const ref = crypto.randomBytes(32).toString('base64url');
   draft.ref = ref;
   const now = Date.now();
@@ -306,7 +315,7 @@ function createCore(o) {
   const pre = (engine === 'files' ? require('./files/areas') : module.exports).admit({ pluginId: owner, targetId: tid, userId: user.id });
   if (!pre.ok) throw new SessionError('limit', pre.reason);
   sweep();
-  if (tickets.size >= TICKETS_MAX) throw new SessionError('limit', 'too_many_tickets');
+  roomFor(user.id);
   const ref = crypto.randomBytes(32).toString('base64url');
   const now = Date.now();
   const record = o.record === true;
@@ -507,7 +516,7 @@ function createScreen(plugin, a) {
   const ttlS = o.ttlS == null ? TTL_DEFAULT_S : Number(o.ttlS);
   if (!Number.isInteger(ttlS) || ttlS < TTL_MIN_S || ttlS > TTL_MAX_S) throw new SessionError('invalid', `ttlS: ${TTL_MIN_S}…${TTL_MAX_S}`);
   sweep();
-  if (tickets.size >= TICKETS_MAX) throw new SessionError('limit', 'too_many_tickets');
+  roomFor(viewer.id);
   const ref = crypto.randomBytes(32).toString('base64url');
   const senderRef = crypto.randomBytes(32).toString('base64url');
   const now = Date.now();
@@ -590,7 +599,7 @@ function createPlayback(plugin, { user, recording }) {
   const asked = askedBy(plugin.id, u.id);
   stillAsked(asked);
   sweep();
-  if (tickets.size >= TICKETS_MAX) throw new SessionError('limit', 'too_many_tickets');
+  roomFor(u.id);
   const ref = crypto.randomBytes(32).toString('base64url');
   const now = Date.now();
   tickets.set(ref, {
