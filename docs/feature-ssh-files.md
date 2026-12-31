@@ -358,7 +358,8 @@ Anfrage landet dort, wohin der Link führt. Das gilt für jeden Teil der Dateien
      unmittelbar davor noch einmal nachgesehen, ein kleiner Rest bleibt.
    - **Dateien anderer Konten werden nicht geöffnet,** wo andere ändern dürfen. Ihr Besitzer könnte jedes Öffnen aufhalten (Leihsperre), länger als
      eine Anfrage dauern darf. Bei ihnen wird nur verglichen. War der Ordner für einen Augenblick getauscht, kann deshalb eine andere Datei
-     desselben Kontos in den Papierkorb kommen, ohne dass es auffällt. Vernichtet wird dabei nichts.
+     desselben Kontos in den Papierkorb kommen, umbenannt oder verschoben werden, ohne dass es auffällt. Vernichtet wird dabei nichts, solange es
+     einen Papierkorb gibt.
    - Kam etwas anderes, wird es zurückgelegt, aber nur mit Beweis: Der Ordner hinter dem Link gehört uns allein und wurde genau in diesem
      Augenblick verändert, und was kam, gehört dem eigenen Konto. Sonst ließe sich auch der Rückweg umlenken oder eine fremde Datei an einen
      Systemort bringen. Ohne Beweis bleibt es, wo es ist, und das Protokoll nennt es (`in_bin`).
