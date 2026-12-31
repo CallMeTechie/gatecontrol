@@ -21,6 +21,7 @@ finish() {
   fi
   docker rm -f "$box" >/dev/null 2>&1 || true
   [ -z "$mock" ] || kill "$mock" 2>/dev/null || true
+  [ -z "${GC_TEST_HUB_PORT:-}" ] || ${sudo:-} ip link delete gc-hub 2>/dev/null || true
   rm -rf "$work"
   exit "$rc"
 }

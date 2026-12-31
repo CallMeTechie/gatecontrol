@@ -250,6 +250,7 @@ gateways with their networks and the routes. Nothing new on the gateway and in t
 
 ```
 wget -qO- https://<GC_BASE_URL>/agent.sh | GC_CODE=7F3A-91C2-0B5D-E448 sh -s --
+wget -qO- https://<GC_BASE_URL>/agent.sh | sh          # without a code: confirmed with the phone
 ```
 
 `services/remote/agentScript/agent.sh` checks the system, installs what is missing (nftables, openssh-server, tmux, the
@@ -276,7 +277,14 @@ package `gatecontrol-agent`), redeems the code and shares SSH for one account. E
   same account and root. The script takes it over and unsets it before it starts any other program. It passes the code on
   through standard input — to `sudo` (which logs arguments) and to agents that know `--code-stdin` (1.2.0 or later; 1.1.x get
   it as an argument for the moment of signing in). A code given as an argument is refused. In the history of the shell it
-  stays; it works once and for 10 minutes. Without `GC_CODE` the script asks for it.
+  stays; it works once and for 10 minutes.
+* **Without a code** (and with a terminal) the script checks the system, installs only the package of the agent, and hands over to
+  `gatecontrol-agent setup <server>`: that shows a code and a QR code, an administrator confirms in GateControl
+  ([feature-linux-pairing.md](feature-linux-pairing.md)), and only then the agent itself installs what is missing, brings SSH up, signs
+  in and shares. A setup code can be typed there too (key 3). `--user`, `--name`, `--no-tmux` and `--desktop` go along. `--no-ssh` and
+  `--open` it does not know: with them the script asks for a code as before. Without a terminal and without a code it ends with an error.
+  An older agent is updated, and the script says so; one that claims to be new enough but has no console ends it with a sentence that
+  names both versions.
 * **Complete or not at all:** the file is one `{ … }` block, a download that breaks off is a syntax error.
 * **Not root:** with `sudo` it loads itself again and continues there; without, it says so („su -“).
 * **Again and again:** a used or wrong code on a computer that is signed in ends with an error, the sign-in and the shares
@@ -295,7 +303,8 @@ package `gatecontrol-agent`), redeems the code and shares SSH for one account. E
   needs systemd and WireGuard in the kernel and says so before it changes anything or uses the code.
 * **Tests:** `tests/agent_script.test.js` (what is served, the line, broken-off downloads, arguments) and
   `tests/agent-script/run.sh` — new systems in containers with systemd against a stand-in for GateControl — and
-  `tests/agent-script/ssh.sh` (SSH was off, foreign settings, who can read the code), workflow „Agent script“.
+  `tests/agent-script/ssh.sh` (SSH was off, foreign settings, who can read the code) and
+  `tests/agent-script/console.sh` (without a code), workflow „Agent script“.
 
 ## Access withdrawn
 

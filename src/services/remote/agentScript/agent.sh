@@ -1,9 +1,13 @@
 #!/bin/sh
 # GateControl: connects this Linux computer to remote access ("Fernzugriff") with one line:
 #
-#   wget -qO- https://<your GateControl>/agent.sh | GC_CODE=<code> sh -s --
+#   wget -qO- https://<your GateControl>/agent.sh | sh                          confirm it with the phone
+#   wget -qO- https://<your GateControl>/agent.sh | GC_CODE=<code> sh -s --     with a code from GateControl
 #
-# What it does, in this order:
+# Without a code it does 1, 2 and the installation of gatecontrol-agent, and hands over to `gatecontrol-agent setup`: that shows a
+# code and a QR code, an administrator confirms in GateControl, and only then anything else is done.
+#
+# What it does with a code, in this order:
 #   1. checks the system (nothing is changed until all checks passed)
 #   2. downloads the package gatecontrol-agent and verifies it: "sums" below is the SHA-256 of the
 #      release's SHA256SUMS, SHA256SUMS names the package. Both values are part of GateControl, so
@@ -17,8 +21,8 @@
 #          --name NAME      name of the device (default: the host name)
 #          --no-tmux  --no-ssh  --desktop  --open (permitted people connect without a code)
 #          --code-stdin     read the code from standard input
-# The code is no argument, because every account of a computer can read the arguments of all programs. Without a code it
-# asks for one. Run it again at any time with a new code.
+# The code is no argument, because every account of a computer can read the arguments of all programs. Run it again at any time
+# with a new code. With --no-ssh or --open and without a code it asks for one.
 #
 # The braces make the shell read the whole file before it runs anything: a download that breaks
 # off is a syntax error, never half a set-up.
@@ -32,8 +36,8 @@ PATH=/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
 
 server='@@SERVER@@'
-version='1.2.0'
-sums='de01ee0ac147cfe5b2d33c2570357870b2e58cc3bfbde9f74f0c3bd7bf33f620'
+version='1.5.0'
+sums='3d7fd4bf307f1b5d2e99d8a66aaa8a0147794e1cdcd8a57be467be826ad831cc'
 release="https://github.com/CallMeTechie/gatecontrol-linux-agent/releases/download/v$version"
 agent_json=/etc/gatecontrol-agent/agent.json
 sshd_dropin=/etc/ssh/sshd_config.d/01-gatecontrol.conf
@@ -46,8 +50,8 @@ t() { if [ "$lang" = de ]; then printf '%s\n' "$1"; else printf '%s\n' "$2"; fi;
 step() { printf '==> '; t "$@"; }
 warn() { t "Hinweis: $1" "Note: $2" >&2; }
 die() { t "Abgebrochen: $1" "Stopped: $2" >&2; exit 1; }
-usage() { die 'Aufruf: GC_CODE=<code> sh -s -- [--user KONTO] [--name NAME] [--no-tmux] [--no-ssh] [--desktop] [--open]' \
-  'Usage: GC_CODE=<code> sh -s -- [--user ACCOUNT] [--name NAME] [--no-tmux] [--no-ssh] [--desktop] [--open]'; }
+usage() { die 'Aufruf: [GC_CODE=<code>] sh -s -- [--user KONTO] [--name NAME] [--no-tmux] [--no-ssh] [--desktop] [--open]' \
+  'Usage: [GC_CODE=<code>] sh -s -- [--user ACCOUNT] [--name NAME] [--no-tmux] [--no-ssh] [--desktop] [--open]'; }
 have() { command -v "$1" >/dev/null 2>&1; }
 
 # fetch <https url> <file>
@@ -67,8 +71,23 @@ quiet() {
 # at_least <version> <minimum>
 at_least() { [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -n 1)" = "$2" ]; }
 
+ask_code() {
+  t 'Code aus GateControl:' 'Code from GateControl:' >/dev/tty
+  IFS= read -r code </dev/tty || true
+}
+
+check_code() {
+  case $code in
+    ????-????-????-????) ;;
+    *) die 'Der Code fehlt oder ist unvollständig. Er sieht so aus: 7F3A-91C2-0B5D-E448' 'The code is missing or incomplete. It looks like this: 7F3A-91C2-0B5D-E448' ;;
+  esac
+  case $code in
+    *[!0123456789ABCDEFabcdef-]*) die 'Der Code enthält falsche Zeichen (nur 0–9 und A–F).' 'The code has wrong characters (only 0–9 and A–F).' ;;
+  esac
+}
+
 read_arguments() {
-  user='' name='' ssh=yes tmux=yes desktop='' open='' code_stdin=''
+  user='' name='' ssh=yes tmux=yes desktop='' open='' code_stdin='' console=''
   while [ $# -gt 0 ]; do
     case $1 in
       --user) [ $# -gt 1 ] || usage; user=$2; [ -n "$user" ] || usage; shift ;;
@@ -86,16 +105,10 @@ read_arguments() {
   if [ -n "$code_stdin" ]; then
     IFS= read -r code || true
   elif [ -z "$code" ] && (: </dev/tty) 2>/dev/null; then
-    t 'Code aus GateControl:' 'Code from GateControl:' >/dev/tty
-    IFS= read -r code </dev/tty || true
+    # confirmed in GateControl instead (these two are chosen there, or need a code)
+    if [ -n "$ssh" ] && [ -z "$open" ]; then console=yes; else ask_code; fi
   fi
-  case $code in
-    ????-????-????-????) ;;
-    *) die 'Der Code fehlt oder ist unvollständig. Er sieht so aus: 7F3A-91C2-0B5D-E448' 'The code is missing or incomplete. It looks like this: 7F3A-91C2-0B5D-E448' ;;
-  esac
-  case $code in
-    *[!0123456789ABCDEFabcdef-]*) die 'Der Code enthält falsche Zeichen (nur 0–9 und A–F).' 'The code has wrong characters (only 0–9 and A–F).' ;;
-  esac
+  [ -n "$console" ] || check_code
   case $user in
     root | gatecontrol) die "Das Konto $user kann nicht freigegeben werden." "The account $user cannot be shared." ;;
     [!abcdefghijklmnopqrstuvwxyz_]* | *[!abcdefghijklmnopqrstuvwxyz0123456789_-]*)
@@ -117,14 +130,15 @@ through_sudo() {
   sudo true || die 'Dein Konto darf hier kein sudo. Melde dich mit „su -“ als root an und füge die Zeile noch einmal ein.' \
     'Your account may not use sudo here. Become root with "su -" and paste the line again.'
   fetch "$server/agent.sh" "$tmp/agent.sh" || die "GateControl ist nicht erreichbar: $server" "GateControl cannot be reached: $server"
-  set -- --code-stdin
+  set --
+  [ -n "$console" ] || set -- --code-stdin
   [ -z "$user" ] || set -- "$@" --user "$user"
   [ -z "$name" ] || set -- "$@" --name "$name"
   [ -n "$ssh" ] || set -- "$@" --no-ssh
   [ -n "$tmux" ] || set -- "$@" --no-tmux
   [ -z "$desktop" ] || set -- "$@" --desktop
   [ -z "$open" ] || set -- "$@" --open
-  printf '%s\n' "$code" | sudo sh "$tmp/agent.sh" "$@"
+  if [ -n "$console" ]; then sudo sh "$tmp/agent.sh" "$@" </dev/null; else printf '%s\n' "$code" | sudo sh "$tmp/agent.sh" "$@"; fi
 }
 
 # → family (deb | arch | rpm) and file (the package of this system)
@@ -199,8 +213,12 @@ wireguard_works() {
 
 # The package, verified, in $tmp — or nothing when this version (or a newer one) is installed.
 download_agent() {
-  package=''
-  if have gatecontrol-agent && at_least "$(gatecontrol-agent version | sed 's/.* //')" "$version"; then return 0; fi
+  package='' installed=''
+  if have gatecontrol-agent; then
+    installed=$(gatecontrol-agent version | sed 's/.* //')
+    if at_least "$installed" "$version"; then return 0; fi
+    [ -z "$console" ] || step "gatecontrol-agent $installed ist installiert und zu alt dafür, er wird aktualisiert" "gatecontrol-agent $installed is installed and too old for this, it is updated"
+  fi
   step "Lade gatecontrol-agent $version" "Downloading gatecontrol-agent $version"
   for f in SHA256SUMS "$file"; do
     fetch "$release/$f" "$tmp/$f" ||
@@ -486,6 +504,28 @@ share_all() {
   fi
 }
 
+# Everything else is done by the agent: it shows the code, waits for the confirmation, and only then installs what is missing,
+# brings SSH up with keys only, signs in and shares (gatecontrol-linux-agent, docs/HANDBUCH.md).
+confirm_in_gatecontrol() {
+  if [ -n "$package" ]; then
+    step "Installiere gatecontrol-agent $version" "Installing gatecontrol-agent $version"
+    [ "$family" != deb ] || quiet apt-get update || warn 'Die Paketlisten sind nicht ganz aktuell, es geht trotzdem weiter.' 'The package lists are not fully up to date, continuing anyway.'
+    install_packages "$package"
+  fi
+  case $(gatecontrol-agent help) in
+    *'setup <server>'*) ;;
+    *) installed=$(gatecontrol-agent version | sed 's/.* //')
+      die "Der installierte gatecontrol-agent $installed kann das noch nicht, nötig ist $version. Aktualisiere ihn, oder erzeuge in GateControl unter Fernzugriff einen Code und nimm die Zeile von dort." \
+        "The installed gatecontrol-agent $installed cannot do this yet, $version is needed. Update it, or create a code in GateControl under Remote access and use the line from there." ;;
+  esac
+  set -- setup "$server" --lang "$lang"
+  [ -z "$user" ] || set -- "$@" --user "$user"
+  [ -z "$name" ] || set -- "$@" --name "$name"
+  [ -n "$tmux" ] || set -- "$@" --no-tmux
+  [ -z "$desktop" ] || set -- "$@" --desktop
+  gatecontrol-agent "$@"
+}
+
 main() {
   undo_ssh=''
   tmp=$(mktemp -d)
@@ -496,6 +536,7 @@ main() {
   step 'Prüfe das System' 'Checking the system'
   check_system
   download_agent
+  if [ -n "$console" ]; then confirm_in_gatecontrol; return; fi
   # SSH before signing in: the first report to GateControl has to carry the host key
   install_missing
   enroll
