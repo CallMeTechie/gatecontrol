@@ -126,6 +126,20 @@ describe('nobody in the list: nobody gets in', () => {
       await as('post', '/system/notices/route-list-off/dismiss', { id: ids.group }).expect(200);
       await as('post', '/system/notices/route-list-off/dismiss', { id: ids.nobody }).expect(404);
       assert.deepEqual(await rows(), [ids.people]);
+      const ok = db.prepare("SELECT details FROM activity_log WHERE event_type = 'route_list_off_ok' ORDER BY id DESC LIMIT 1").get();
+      assert.deepEqual([JSON.parse(ok.details).domain, Number.isInteger(JSON.parse(ok.details).userId)], [get(ids.group).domain, true]);
+      // meant for the address as it was: asked again when it is reached by others, leads elsewhere, or loses its sign-in
+      const auth = () => db.prepare("INSERT INTO route_auth (route_id, auth_type) VALUES (?, 'password')").run(ids.group);
+      for (const [now, back] of [[{ external_enabled: 0 }, { external_enabled: 1 }], [{ target_port: 81 }, { target_port: 80 }]]) {
+        const set = (x) => { for (const [k, v] of Object.entries(x)) db.prepare(`UPDATE routes SET ${k} = ? WHERE id = ?`).run(v, ids.group); };
+        set(now);
+        assert.deepEqual(await rows(), [ids.people, ids.group], JSON.stringify(now));
+        set(back);
+        assert.deepEqual(await rows(), [ids.people]);
+      }
+      auth();
+      assert.deepEqual(await rows(), [ids.people, ids.group], 'a sign-in');
+      db.prepare('DELETE FROM route_auth WHERE route_id = ?').run(ids.group);
     };
     const ids = make();
     const before = seen(ids.people);
@@ -136,6 +150,9 @@ describe('nobody in the list: nobody gets in', () => {
     // switched on again and saved: the new rule
     await as('put', `/routes/${ids.people}`, { acl_enabled: true, acl_people: false, acl_peers: [] }).expect(200);
     assert.deepEqual(told(ids.people), NOBODY);
+
+    await as('put', `/routes/${ids.people}`, { acl_enabled: false }).expect(200);
+    assert.ok(!empty.list().some((x) => x.kind === 'off'), 'switched off on purpose: not one of the update any more');
 
     db.prepare('DELETE FROM routes').run();
     const again = make();
@@ -171,10 +188,15 @@ describe('nobody in the list: nobody gets in', () => {
     const own = { domain: 'verwaltung.example.com', https_enabled: 1, target_ip: '127.0.0.1', target_port: config.app.port };
     const a = await phone();
     try {
-      for (const [base, x, is] of [['https://verwaltung.example.com', {}, true], ['https://Verwaltung.Example.com.', {}, true], ['https://verwaltung.example.com', { target_ip: config.wireguard.gatewayIp }, true],
-        ['https://verwaltung.example.com:8443', {}, false], ['http://verwaltung.example.com', {}, false], ['http://verwaltung.example.com', { https_enabled: 0 }, true],
-        ['https://verwaltung.example.com', { target_ip: '10.8.0.9' }, false], ['https://verwaltung.example.com', { target_port: 81 }, false], ['https://verwaltung.example.com', { target_kind: 'gateway' }, false],
-        ['https://verwaltung.example.com', { peer_id: a }, false], ['https://andere.example.com', {}, false], ['kaputt', {}, false]]) {
+      const lan = Object.values(require('node:os').networkInterfaces()).flat().map((y) => y.address).filter((y) => !y.includes(':') && !y.startsWith('127.'));
+      const base1 = 'https://verwaltung.example.com';
+      for (const [base, x, is] of [[base1, {}, true], ['https://Verwaltung.Example.com.', {}, true], [base1, { target_ip: config.wireguard.gatewayIp }, true], [base1, { target_ip: '127.0.1.1' }, true],
+        ...lan.map((target_ip) => [base1, { target_ip }, true]),
+        // whatever stands in front: the port and the scheme of GC_BASE_URL say nothing
+        [`${base1}:8443`, {}, true], ['http://verwaltung.example.com', {}, true], [base1, { https_enabled: 0 }, true], [base1, { backends: '[]' }, true],
+        [base1, { target_ip: '10.8.0.9' }, false], [base1, { target_port: 81 }, false], [base1, { target_kind: 'gateway' }, false],
+        [base1, { backends: JSON.stringify([{ ip: '192.0.2.5', port: 8080 }]) }, false], [base1, { backends: '{' }, false], [base1, { backends: '{}' }, false],
+        [base1, { peer_id: a }, false], ['https://andere.example.com', {}, false], ['kaputt', {}, false]]) {
         config.app.baseUrl = base;
         const id = route({ ...own, ...x });
         const name = `${base} ${JSON.stringify(x)}`;
