@@ -29,7 +29,11 @@ function set(key, value) {
     VALUES (?, ?, datetime('now'))
     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = datetime('now')
   `).run(key, String(value));
+  for (const fn of listeners) fn(key, String(value));
 }
+/** fn(key, value) right after every set(). A network change on trial tells by it who wrote (netTrial.js). → off() */
+const listeners = new Set();
+function onSet(fn) { listeners.add(fn); return () => listeners.delete(fn); }
 
 /**
  * Get all settings as key-value object.
@@ -163,6 +167,7 @@ function getUserProfile(userId) {
 }
 
 module.exports = {
+  onSet,
   get,
   set,
   getAll,

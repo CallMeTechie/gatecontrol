@@ -32,23 +32,34 @@ function overview(userId) {
 /** A request that ended, however: what of it was carried out can be taken back. */
 const ENDED = Object.freeze(['done', 'failed', 'changed', 'needs_attention', 'canceled']);
 
+/** A step on trial: how long still, and whether this person can keep it from there (netTrial.js). Also of one that has ended. */
+function trialView(r, who) {
+  const s = store.steps(r.id).find((x) => (require('./functions').get(x.function) || {}).trial);
+  if (!s) return {};
+  const v = store.parse(s.result);
+  const id = v && Number.isSafeInteger(v.trial) ? v.trial : requests.trialOf(s);
+  const t = id === null ? null : require('../netTrial').get(id, who);
+  return t ? { trial: t } : {};
+}
 /** Every administrator sees every request; texts are { key, params }, a secret is not in them. */
 function view(r, who) {
   const access = store.access(r.access_id);
   const own = r.owner_user_id != null && r.owner_user_id === who.userId;
   const same = !!access && accesses.sameComputer(who.ip, accesses.peer(access.peer_id));
   const itself = r.state === 'open' && requests.fromItself(r, who.ip);
+  const busy = requests.waitsForTrial(r);
   return {
     id: r.id, state: r.state, code: r.code, digest: r.digest, stage: r.stage, reason: r.reason,
     access: access ? { id: access.id, account: access.account, peerId: access.peer_id, computer: (accesses.peer(access.peer_id) || {}).name || null } : null, byPerson: r.by_person === 1,
     createdAt: iso(r.created_at), expiresAt: iso(r.expires_at), startedAt: iso(r.started_at), endedAt: iso(r.ended_at),
     decision: r.decided_at ? { by: r.decided_name, via: r.via, method: r.method, at: iso(r.decided_at) } : null,
-    can: { approve: r.state === 'open' && own && !same && !itself, reject: r.state === 'open' },
+    can: { approve: r.state === 'open' && own && !same && !itself && !busy, reject: r.state === 'open' },
     // why there is no button to confirm
-    ...(r.state === 'open' && (!own || same || itself) ? { whyNot: !own ? 'not_yours' : same ? 'same_computer' : 'own_device' } : {}),
+    ...(r.state === 'open' && (!own || same || itself || busy) ? { whyNot: !own ? 'not_yours' : same ? 'same_computer' : itself ? 'own_device' : 'trial_running' } : {}),
     // `n` is the order it runs in; the page shows the strictest first (`first`)
     first: store.steps(r.id).slice().sort((a, b) => stage.severity(b.effect) - stage.severity(a.effect) || a.n - b.n).map((s) => s.n),
     undoOf: r.undo_of || null, replacedBy: r.replaced_by || null, braked: r.stage === 'ask' && !r.by_person && !!(access && access.brake_at), undone: (store.undoOf(r.id) || {}).state === 'done', undo: ENDED.includes(r.state) && own && !same && requests.undoable(r.id).length > 0 && (store.undoOf(r.id) || { state: 'open' }).state === 'open',
+    ...trialView(r, who),
     steps: store.steps(r.id).map((s) => ({ n: s.n, function: s.function, effect: s.effect, state: s.state, code: s.code, texts: store.parse(s.texts) })),
   };
 }

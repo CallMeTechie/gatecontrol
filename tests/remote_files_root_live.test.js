@@ -206,6 +206,33 @@ describe('the file area as root', { skip: required ? false : 'GC_TEST_FILES_ROOT
     });
   }
 
+  it('files of somebody else in a folder of root: renamed, deleted for good and put back like any other', async () => {
+    await open();
+    for (const f of ['a', 'b', 'c']) { fs.writeFileSync(p('system', f), f); fs.chownSync(p('system', f), SOMEBODY, SOMEBODY); }
+    await folder.rename(s, p('system/a'), 'a2', { trash });
+    await trash.deleteForever(p('system/b'));
+    const { bin, id, sure } = await trash.put(p('system/c'));
+    assert.equal(sure, true);
+    await trash.restore(bin, id);
+    assert.deepEqual(fs.readdirSync(p('system')).sort(), ['a2', 'c']);
+    assert.deepEqual((await trash.list(trash.homeBin)).items, []);
+  });
+
+  it('a file its owner holds with a lease does not hold up root', async () => {
+    await open();
+    fs.writeFileSync(p('demo/n'), 'x'); fs.chownSync(p('demo/n'), SOMEBODY, SOMEBODY);
+    const holds = spawn('setpriv', [`--reuid=${SOMEBODY}`, `--regid=${SOMEBODY}`, '--clear-groups', 'python3', '-I', '-c',
+      'import fcntl,os,signal,sys,time\nsignal.signal(signal.SIGIO,signal.SIG_IGN)\nf=os.open(sys.argv[1],os.O_RDWR);fcntl.fcntl(f,fcntl.F_SETLEASE,fcntl.F_WRLCK);print("held",flush=True);time.sleep(60)', p('demo/n')], { stdio: ['ignore', 'pipe', 'inherit'] });
+    try {
+      assert.equal(String(await new Promise((r) => { holds.stdout.once('data', r); holds.once('exit', () => r('gone')); })), 'held\n');
+      const began = Date.now();
+      await folder.rename(s, p('demo/n'), 'm', { trash });
+      await trash.put(p('demo/m'));
+      assert.ok(Date.now() - began < 3000, `${Date.now() - began} ms`);
+      assert.deepEqual([fs.readdirSync(p('demo')), (await trash.list(trash.homeBin)).items.length], [[], 1]);
+    } finally { holds.kill('SIGKILL'); }
+  });
+
   it('a new folder for somebody else, and deleting what is theirs', async () => {
     await open();
     await folder.create(s, p('demo'), 'd', { owner: { uid: SOMEBODY, gid: SOMEBODY }, trash });
