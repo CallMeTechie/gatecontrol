@@ -29,6 +29,9 @@ function overview(userId) {
   };
 }
 
+/** A request that ended, however: what of it was carried out can be taken back. */
+const ENDED = Object.freeze(['done', 'failed', 'changed', 'needs_attention', 'canceled']);
+
 /** Every administrator sees every request; texts are { key, params }, a secret is not in them. */
 function view(r, who) {
   const access = store.access(r.access_id);
@@ -44,7 +47,7 @@ function view(r, who) {
     ...(r.state === 'open' && (!own || same) ? { whyNot: own ? 'same_computer' : 'not_yours' } : {}),
     // `n` is the order it runs in; the page shows the strictest first (`first`)
     first: store.steps(r.id).slice().sort((a, b) => stage.severity(b.effect) - stage.severity(a.effect) || a.n - b.n).map((s) => s.n),
-    undoOf: r.undo_of || null, undone: (store.undoOf(r.id) || {}).state === 'done', undo: r.state === 'done' && own && !same && requests.undoable(r.id).length > 0 && (store.undoOf(r.id) || { state: 'open' }).state === 'open',
+    undoOf: r.undo_of || null, undone: (store.undoOf(r.id) || {}).state === 'done', undo: ENDED.includes(r.state) && own && !same && requests.undoable(r.id).length > 0 && (store.undoOf(r.id) || { state: 'open' }).state === 'open',
     steps: store.steps(r.id).map((s) => ({ n: s.n, function: s.function, effect: s.effect, state: s.state, code: s.code, texts: store.parse(s.texts) })),
   };
 }
@@ -99,9 +102,9 @@ function log(id, lang, who) {
       at: iso(r.ended_at || r.created_at), kind: 'request', id: r.id, state: r.state, via: r.via, by: r.decided_name, mine: r.decided_by != null && r.decided_by === who.userId, back: !!r.undo_of,
       did: store.steps(r.id).map((s) => { const t = store.parse(s.texts) || { lines: [] };
         // „changed“ only when it was; before that what it is about
-        return r.state === 'done' && t.did ? { did: t.did, sum: t.sum || null } : { did: t.title, sum: t.lines[0] && t.lines[0].params.value ? { key: 'mcp.ui.plain', params: { value: t.lines[0].params.value } } : null };
+        return s.state === 'done' && t.did ? { done: true, did: t.did, sum: t.sum || null } : { done: false, did: t.title, sum: t.lines[0] && t.lines[0].params.value ? { key: 'mcp.ui.plain', params: { value: t.lines[0].params.value } } : null };
       }),
-      undone: !!back && back.state === 'done', undo: view(r, who).undo, final: r.state === 'done' && !r.undo_of && !requests.undoable(r.id).length,
+      done: store.steps(r.id).filter((s) => s.state === 'done').length, undone: !!back && back.state === 'done', undo: view(r, who).undo, final: r.state === 'done' && !r.undo_of && !requests.undoable(r.id).length,
     };
   });
   return [...looked, ...asked, ...own].sort((a, b) => (a.at === b.at ? 0 : a.at < b.at ? 1 : -1)).slice(0, 100);

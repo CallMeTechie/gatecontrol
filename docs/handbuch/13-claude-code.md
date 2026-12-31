@@ -56,6 +56,8 @@ einschaltest.
    schreibt, steht getrennt darunter.
 3. Tippe auf **„Mit Passkey bestätigen“** oder auf **„Ablehnen“**.
 
+Hat Claude ein Gerät umbenannt, steht dort eine Woche lang auch der alte Name.
+
 Die Bestätigung gilt nur für genau diese Änderung. Ist inzwischen etwas anders,
 geschieht nichts. Ohne Antwort verfällt die Anfrage nach 15 Minuten.
 

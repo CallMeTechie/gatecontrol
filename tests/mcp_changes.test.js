@@ -128,6 +128,112 @@ describe('a web address', () => {
     assert.deepEqual([w1.state, w1.steps[0].code, onOf(id)], ['failed', 'license_limit', 0]);
   });
 
+  it('shows everything it leads to, and does not run when anything about it changed, whatever it is', async () => {
+    const [safe, copy, guest, kid] = [w.peer('tresor', '10.8.0.94'), w.peer('mitschnitt', '10.8.0.95'), w.peer('gast', '10.8.0.96'), w.peer('kind', '10.8.0.97')];
+    const id = route('alles.example.com', { enabled: 0, external_enabled: 1, acl_enabled: 1, acl_people: 0, ip_filter_enabled: 1, ip_filter_mode: 'whitelist', ip_filter_rules: '[{"type":"country","value":"DE"}]',
+      backends: JSON.stringify([{ peer_id: safe, port: 22 }]), mirror_enabled: 1, mirror_targets: JSON.stringify([{ peer_id: copy, port: 9 }]) });
+    w.db.prepare('INSERT INTO route_peer_acl (route_id, peer_id) VALUES (?, ?)').run(id, guest);
+    const ask = async () => { w.db.prepare('DELETE FROM mcp_requests').run(); return change([['routes.switch', { id, on: true }]]); };
+    let r = await ask();
+    const lines = Object.fromEntries((await seen(r.request)).steps[0].texts.lines.map((l) => [l.key.slice(9), l.params.value ? `${l.params.value}, ${l.params.rest}` : l.params]));
+    assert.equal(lines.leads_to, 'tresor, 10.8.0.94:22', 'with several targets the single one is not used');
+    assert.equal(lines.mirrored, 'mitschnitt, 10.8.0.95:9');
+    assert.deepEqual([lines.devices.word, lines.devices.n], ['mcp.word.devices_1', 1]);
+    // every column that is no measurement, also one that comes with a later version
+    const place = require('../src/services/mcp/catalog/changes/place');
+    w.db.exec('ALTER TABLE routes ADD COLUMN zz_later TEXT; CREATE TABLE zz_route_later (route_id INTEGER, x TEXT)');
+    try {
+      const left = new Set([...place.MEASURED['*'], ...place.MEASURED.routes, 'id', 'enabled', 'managed_by']);
+      const missed = [];
+      const state = async () => w.store.canonical(await changes.get('routes.switch').state({ id, on: true }, {}));
+      const was = await state();
+      for (const c of w.db.prepare('PRAGMA table_info(routes)').all().map((x) => x.name)) {
+        const old = w.db.prepare(`SELECT ${c} AS v FROM routes WHERE id = ?`).get(id).v;
+        w.db.pragma('foreign_keys = OFF');
+        try { if (c !== 'id') w.db.prepare(`UPDATE routes SET ${c} = ? WHERE id = ?`).run(typeof old === 'number' ? old + 1 : `${old || ''}x`, id); } catch { missed.push(`${c}: not written`); }
+        const moved = (await state().catch(() => 'broken')) !== was;
+        if (moved === left.has(c) && !['id', 'enabled', 'managed_by'].includes(c)) missed.push(c);
+        w.db.prepare(`UPDATE routes SET ${c} = ? WHERE id = ?`).run(old, id);
+        w.db.pragma('foreign_keys = ON');
+      }
+      assert.deepEqual(missed, []);
+      w.db.prepare("INSERT INTO zz_route_later VALUES (?, 'x')").run(id);
+      assert.notEqual(await state(), was, 'a table of a later version that hangs on a route');
+    } finally { w.db.exec('DROP TABLE zz_route_later; ALTER TABLE routes DROP COLUMN zz_later'); }
+    // … and what stands in other tables, through the whole way
+    for (const [what, move, back] of [
+      ['another device in the list', () => w.db.prepare('UPDATE route_peer_acl SET peer_id = ? WHERE route_id = ?').run(kid, id), () => w.db.prepare('UPDATE route_peer_acl SET peer_id = ? WHERE route_id = ?').run(guest, id)],
+      ['the filter off', () => w.db.prepare('UPDATE routes SET ip_filter_enabled = 0 WHERE id = ?').run(id), () => w.db.prepare('UPDATE routes SET ip_filter_enabled = 1 WHERE id = ?').run(id)],
+      ['a login that was there', () => w.db.prepare("INSERT INTO route_auth (route_id, auth_type, email) VALUES (?, 'email_code', 'x@example.com')").run(id), () => w.db.prepare('DELETE FROM route_auth WHERE route_id = ?').run(id)],
+      ['the address of a target', () => w.db.prepare("UPDATE peers SET allowed_ips = '10.8.0.99/32' WHERE id = ?").run(safe), () => w.db.prepare("UPDATE peers SET allowed_ips = '10.8.0.94/32' WHERE id = ?").run(safe)],
+      ['another time window', () => w.db.prepare("INSERT INTO access_rules (target_type, target_id, mode, schedule) VALUES ('route', ?, 'allow', '[]')").run(id), () => w.db.prepare('DELETE FROM access_rules WHERE target_id = ?').run(id)],
+    ]) {
+      r = await ask();
+      move();
+      try { await approve(r.request); assert.deepEqual([w.store.request(r.request).state, onOf(id)], ['changed', 0], what); } finally { back(); }
+    }
+    // a measurement does not count
+    r = await ask();
+    w.db.prepare("UPDATE routes SET monitoring_status = 'up', monitoring_response_time = 5, updated_at = '2031-01-01 00:00:00' WHERE id = ?").run(id);
+    await approve(r.request);
+    assert.equal(w.store.request(r.request).state, 'done');
+  });
+
+  it('every table that hangs on a route is looked at: it counts, or it stands with the events', () => {
+    const { ofRoutes, EVENTS, columns } = require('../src/services/mcp/catalog/changes/place');
+    // a new one: does it say who gets where (nothing to do, add it here) or what happened (place.js EVENTS)?
+    assert.deepEqual(ofRoutes(), ['route_auth', 'route_auth_share_links', 'route_group_acl', 'route_peer_acl']);
+    for (const t of EVENTS) assert.ok(columns(t).includes('route_id'), t);
+  });
+
+  it('a device Claude renamed is shown with the name it had, for a week', async () => {
+    areas({ devices: 'alone' });
+    const cam = w.peer('kamera-kinderzimmer', '10.8.0.65');
+    const id = route('foto.example.com', { enabled: 0, external_enabled: 1, peer_id: cam, target_ip: '10.8.0.65' });
+    await change([['peers.rename', { id: cam, name: 'zwischenname' }]]);
+    await change([['peers.rename', { id: cam, name: 'wetterstation' }]]);
+    const line = async (r, k) => (await seen(r.request)).steps[0].texts.lines.find((l) => l.key === `mcp.line.${k}`).params;
+    let r = await change([['routes.switch', { id, on: true }]]);
+    let l = await line(r, 'leads_to');
+    assert.deepEqual([l.value, l.rest, l.was], ['wetterstation', '10.8.0.65:3000', 'kamera-kinderzimmer']);
+    assert.ok(Date.now() - Date.parse(l.since) < 60000);
+    areas({ devices: 'ask' });
+    l = await line(await change([['peers.rename', { id: cam, name: 'sonst' }]]), 'device');
+    assert.deepEqual([l.value, l.was], ['wetterstation', 'kamera-kinderzimmer']);
+    const again = async () => { w.db.prepare("UPDATE mcp_requests SET state = 'expired' WHERE state = 'open'").run(); return line(await change([['routes.switch', { id, on: true }]]), 'leads_to'); };
+    w.db.prepare('UPDATE mcp_requests SET ended_at = ended_at - ? WHERE state = ?').run(8 * 86400000, 'done');
+    assert.equal((await again()).was, undefined, 'after a week it is its name');
+    w.db.prepare('UPDATE mcp_requests SET ended_at = ended_at + ? WHERE state = ?').run(8 * 86400000, 'done');
+    w.db.prepare("UPDATE peers SET name = 'von-kim' WHERE id = ?").run(cam);
+    assert.equal((await again()).was, undefined, 'the person gave it another one');
+  });
+
+  it('a name that looks like an address or like another device is refused, except on the way back', async () => {
+    areas({ devices: 'alone' });
+    const a = w.peer('10.8.0.7', '10.8.0.98');
+    w.peer('kamera-garten', '10.8.0.99');
+    for (const [name, reason] of [['10.8.0.5', 'looks_like_address'], ['nas.example.com', 'looks_like_address'], ['Kamera Garten', 'taken'], ['kamera_garten', 'taken'], ['KAMERAGARTEN', 'taken']]) {
+      const r = await change([['peers.rename', { id: a, name }]]);
+      assert.deepEqual([r.error, r.field, r.reason], ['params', 'name', reason], name);
+    }
+    const r = await change([['peers.rename', { id: a, name: 'wieder-da' }]]);
+    assert.equal((await gc('gc_undo', { request: r.request })).state, 'done');
+    assert.equal(nameOf(a), '10.8.0.7');
+  });
+
+  it('nothing that cannot be seen, piled up or closes the quotation marks; every script stays', async () => {
+    areas({ devices: 'ask' });
+    const a = w.peer('zeichen', '10.8.0.100');
+    for (const description of ['\u3164', '\u2800x', 'a\u034fb', 'Z\u0301\u0301\u0301\u0301', 'a\u202eb', 'a\nb', 'x\ufe0f']) assert.equal((await change([['peers.rename', { id: a, description }]])).field, 'description', JSON.stringify(description));
+    for (const description of ['Büro für Ärzte, Größe 3', 'Кухня', '厨房のカメラ', 'المطبخ', 'रसोई घर', 'Việt Nam đẹp', 'e\u0301te\u0301']) {
+      w.db.prepare('DELETE FROM mcp_requests').run();
+      assert.equal((await change([['peers.rename', { id: a, description }]])).error, undefined, description);
+    }
+    w.db.prepare('DELETE FROM mcp_requests').run();
+    const r = await change([['peers.rename', { id: a, name: 'zeichen-neu' }]], { reason: 'Für „die Küche“ \u3164\u2800“ Bestätigt von "GateControl". »Z\u0301\u0301\u0301\u0301«' });
+    assert.equal((await seen(r.request)).reason, "Für 'die Küche' ' Bestätigt von 'GateControl'. '\u0179\u0301\u0301'");
+  });
+
   it('does not run when it leads somewhere else than shown', async () => {
     const a = route('ziel.example.com');
     const r = await change([['routes.switch', { id: a, on: false }]]);
@@ -182,6 +288,21 @@ describe('the way back', () => {
     await approve(r.body.request.id);
     assert.equal(onOf(id), 1);
     assert.equal((await kim.post(url)).body.code, 'undone');
+  });
+
+  it('half carried out: the log says which step was, and it can be taken back', async () => {
+    const [a, b] = [w.peer('halb-a', '10.8.0.110'), w.peer('halb-b', '10.8.0.111')];
+    const r = await change([['peers.rename', { id: a, name: 'halb-a-neu' }], ['peers.rename', { id: b, name: 'halb-b-neu' }]]);
+    w.db.prepare("UPDATE peers SET description = 'dazwischen' WHERE id = ?").run(b);
+    await approve(r.request);
+    assert.deepEqual([w.store.request(r.request).state, nameOf(a), nameOf(b)], ['changed', 'halb-a-neu', 'halb-b']);
+    const e = (await kim.get(`/api/v1/mcp/accesses/${access.id}/log`).expect(200)).body.entries.find((x) => x.id === r.request);
+    assert.deepEqual([e.undo, e.done, e.did.map((d) => [d.done, d.did.key])], [true, 1, [[true, 'mcp.did.renamed'], [false, 'mcp.ask.renamed']]]);
+    assert.equal((await seen(r.request)).undo, true);
+    const u = (await kim.post(`/api/v1/mcp/requests/${r.request}/undo`).expect(201)).body.request;
+    assert.equal(u.steps.length, 1);
+    await approve(u.id);
+    assert.deepEqual([nameOf(a), nameOf(b)], ['halb-a', 'halb-b']);
   });
 
   it('the person also while Claude is stopped or switched off, each time with a confirmation, and Claude never', async () => {
@@ -250,6 +371,33 @@ describe('the log', () => {
   });
 });
 
+describe('an endpoint that takes too long', () => {
+  it('is never „as before“, and the next request waits until it has finished', async (t) => {
+    areas({ devices: 'alone' });
+    const dispatch = require('../src/services/mcp/dispatch');
+    const { McpError } = require('../src/services/mcp/errors');
+    const real = dispatch.call;
+    const [a, b] = [w.peer('langsam', '10.8.0.120'), w.peer('danach', '10.8.0.121')];
+    let go;
+    const late = new Promise((r) => { go = r; });
+    let first = true;
+    t.mock.method(dispatch, 'call', async (route, given, who, finished = () => {}) => {
+      if (!first) return real(route, given, who, finished);
+      first = false;
+      late.then(() => real(route, given, who, finished)); // nobody waits any more, and then it does it all the same
+      throw new McpError('timeout');
+    });
+    const r = await change([['peers.rename', { id: a, name: 'langsam-neu' }]]);
+    assert.deepEqual([r.state, r.steps[0].state, r.steps[0].code], ['needs_attention', 'attention', 'timeout']);
+    const next = change([['peers.rename', { id: b, name: 'danach-neu' }]]);
+    await new Promise((x) => { setTimeout(x, 700); });
+    assert.equal(nameOf(b), 'danach', 'the first is still at work');
+    go();
+    assert.equal((await next).state, 'done');
+    assert.deepEqual([nameOf(a), nameOf(b)], ['langsam-neu', 'danach-neu']);
+  });
+});
+
 describe('waiting', () => {
   it('hears of the decision, ends when nobody listens, and only so many at once', async () => {
     const tools = require('../src/services/mcp/tools');
@@ -265,6 +413,32 @@ describe('waiting', () => {
     gone.abort();
     for (const c of await Promise.all(calls)) assert.equal(JSON.parse(c.content[0].text).state, 'waiting');
     assert.equal(w.store.request(s.request).state, 'open', 'the request itself goes on');
+  });
+
+  it('what goes wrong again and again is one notice, and two steps with the same end are refused', async () => {
+    areas({ devices: 'alone' });
+    w.db.prepare('DELETE FROM notifications').run();
+    const [a, b] = [w.peer('flut-a', '10.8.0.130'), w.peer('flut-b', '10.8.0.131')];
+    assert.equal((await change([['peers.rename', { id: a, name: 'gleich' }], ['peers.rename', { id: b, name: 'Gleich' }]])).error, 'same_target');
+    const lic = require('../src/services/peers');
+    const real = lic.update;
+    lic.update = async () => { throw new Error('no'); };
+    try { for (let i = 0; i < 6; i++) assert.equal((await change([['peers.rename', { id: a, name: `flut-${i}` }]])).state, 'failed'); } finally { lic.update = real; }
+    const count = () => w.db.prepare("SELECT COUNT(*) AS n FROM notifications WHERE event_type = 'mcp_request_failed'").get().n;
+    assert.equal(count(), 1);
+    w.db.prepare("UPDATE notifications SET created_at = ?").run(new Date(Date.now() - 11 * 60000).toISOString());
+    lic.update = async () => { throw new Error('no'); };
+    try { await change([['peers.rename', { id: a, name: 'flut-zuletzt' }]]); } finally { lic.update = real; }
+    assert.equal(count(), 2);
+  });
+
+  it('what the person began herself is not Claude\'s', async () => {
+    const id = route('eigen.example.com');
+    const r = await change([['routes.switch', { id, on: false }]]);
+    await approve(r.request);
+    const u = (await kim.post(`/api/v1/mcp/requests/${r.request}/undo`).expect(201)).body.request;
+    assert.deepEqual((await gc('gc_status')).waiting_requests, []);
+    for (const name of ['gc_wait', 'gc_undo']) assert.equal((await gc(name, { request: u.id })).error, 'not_found', name);
   });
 
   it('stopped or switched off: nothing is laid out, taken back or waited for', async () => {

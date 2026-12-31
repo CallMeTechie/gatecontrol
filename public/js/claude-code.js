@@ -77,8 +77,13 @@
   const LIVE = ['approved', 'running'];
   const iconOf = (fn) => el('span', { class: 'clc-ic small', 'aria-hidden': 'true' }, [icon(...(fn.startsWith('routes.') ? IC.web : IC.device))]);
 
+  /** A name Claude gave a device in the last days never stands alone. */
+  function valueOf(p) {
+    const old = p.was ? el('span', { class: 'clc-was', text: T('mcp.ui.renamed_by_claude', { was: p.was, when: new Date(p.since).toLocaleDateString(lang, { day: 'numeric', month: 'long' }) }) }) : null;
+    return [p.rest ? `${p.value}, ${p.rest}` : p.value, old].filter(Boolean);
+  }
   function stepCard(s, many) {
-    const rows = s.texts.lines.map((l) => el('div', {}, [el('dt', { text: T(l.key) }), el('dd', { class: l.kind === 'warn' ? 'clc-red' : null, text: l.params.word ? L[l.params.word] || '' : l.params.value })]));
+    const rows = s.texts.lines.map((l) => el('div', {}, [el('dt', { text: T(l.key) }), el('dd', { class: l.kind === 'warn' ? 'clc-red' : null, }, l.params.word ? [T(l.params.word, l.params)] : valueOf(l.params))]));
     return [
       el('div', { class: 'clc-what' }, [iconOf(s.function), el('h3', { text: phrase(s.texts.title) })]),
       el('section', { class: 'clc-card' }, [el('dl', { class: 'clc-facts' }, rows), many && s.state !== 'waiting' ? el('p', { class: 'clc-muted', text: T(`mcp.ui.did_step.${s.state}`) }) : null]),
@@ -121,10 +126,12 @@
     /** What became of it, and what can still be done. */
     function ended() {
       const good = r.state === 'done';
-      const text = r.state === 'rejected' && r.byPerson ? T('mcp.ui.end.left') : T(`mcp.ui.end.${r.state}`);
+      const done = r.steps.filter((s) => s.state === 'done').length;
+      const part = !good && !LIVE.includes(r.state) && done ? T('mcp.ui.part', { n: done, of: r.steps.length }) : null;
+      const text = part ? T('mcp.ui.end.part') : r.state === 'rejected' && r.byPerson ? T('mcp.ui.end.left') : T(`mcp.ui.end.${r.state}`);
       const more = r.decision && r.decision.by && ['rejected', 'done'].includes(r.state) ? T(good ? 'mcp.ui.confirmed_by' : 'mcp.ui.rejected_by', { name: r.decision.by, when: when(r.decision.at) }) : null;
       const limit = r.steps.some((s) => s.code === 'license_limit') ? T('mcp.ui.license_limit') : null;
-      return [card(two(h(text, good ? 'green' : LIVE.includes(r.state) ? 'amber' : r.state === 'needs_attention' ? 'red' : 'grey'), [limit, more, r.undone ? T('mcp.ui.undone') : null].filter(Boolean).join(' · '))),
+      return [card(two(h(text, good ? 'green' : LIVE.includes(r.state) ? 'amber' : r.state === 'needs_attention' ? 'red' : 'grey'), [part, part && r.state !== 'needs_attention' ? T('mcp.ui.part_why') : null, limit, more, r.undone ? T('mcp.ui.undone') : null].filter(Boolean).join(' · '))),
         LIVE.includes(r.state) ? null : el('div', { class: 'clc-askbuttons' }, [r.undo ? button(T('mcp.ui.undo'), 'back', (e) => press(e, () => undo(id))) : null, link(T('mcp.ui.to_log'), logOf(), 'btn')])];
     }
     function open() {
@@ -340,23 +347,24 @@
   // ─── The log ───
 
   let only = 'all';
+  const ENDED = ['failed', 'changed', 'canceled'];
   const CHIP = { done: 'ok', needs_attention: 'bad', failed: 'bad', changed: 'bad' };
   /** Who allowed it, or why nothing came of it. */
   function chipOf(x) {
     if (x.state === 'done') return el('span', { class: `clc-chip ${x.via === 'portal' ? 'ok' : ''}`.trim(), text: x.via === 'portal' ? T(x.mine ? 'mcp.ui.by_you' : 'mcp.ui.by_name', { name: x.by || '–' }) : T('mcp.ui.mode.alone') });
-    return el('span', { class: `clc-chip ${CHIP[x.state] || ''}`.trim(), text: T(`mcp.ui.chip.${x.state}`) });
+    return el('span', { class: `clc-chip ${CHIP[x.state] || ''}`.trim(), text: T(x.done && ENDED.includes(x.state) ? 'mcp.ui.chip.part' : `mcp.ui.chip.${x.state}`) });
   }
   function asked(x, time) {
     const one = x.did.length === 1;
     const did = one ? phrase(x.did[0].did) : T('mcp.ui.steps', { n: x.did.length });
-    const list = one ? null : el('ul', {}, x.did.map((d) => el('li', { text: [phrase(d.did), phrase(d.sum)].filter(Boolean).join(': ') })));
+    const list = one ? null : el('ul', {}, x.did.map((d) => el('li', { text: [phrase(d.did), phrase(d.sum)].filter(Boolean).join(': ') + (d.done || x.state === 'open' ? '' : ` (${T('mcp.ui.not_done')})`) })));
     let right = null;
     if (x.state === 'open') right = link(T('mcp.ui.look'), `/claude-code/${x.id}`, 'btn');
     else if (x.undone) right = el('span', { class: 'clc-muted', text: T('mcp.ui.undone') });
     else if (x.undo) right = button(T('mcp.ui.undo'), 'back', async (e) => { e.currentTarget.disabled = true; const b = e.currentTarget; try { await undo(x.id); } catch (err) { await failed(err); b.disabled = false; draw(); } });
     else if (x.final) right = el('span', { class: 'clc-muted', text: T('mcp.ui.final') });
     return el('li', { class: 'clc-asked' }, [el('time', { datetime: x.at, text: time }),
-      el('div', { class: 'clc-text' }, [el('b', { text: x.back ? T('mcp.ui.back_of', { what: did }) : did }), one && x.did[0].sum ? el('p', { class: 'clc-muted', text: phrase(x.did[0].sum) }) : null, list, x.state !== 'open' ? el('a', { class: 'clc-more', href: `/claude-code/${x.id}`, text: T('mcp.ui.details') }) : null]),
+      el('div', { class: 'clc-text' }, [el('b', { text: x.back ? T('mcp.ui.back_of', { what: did }) : did }), one && x.did[0].sum ? el('p', { class: 'clc-muted', text: phrase(x.did[0].sum) }) : null, list, !one && x.done && x.done < x.did.length ? el('p', { class: 'clc-muted', text: T('mcp.ui.part', { n: x.done, of: x.did.length }) }) : null, x.state !== 'open' ? el('a', { class: 'clc-more', href: `/claude-code/${x.id}`, text: T('mcp.ui.details') }) : null]),
       chipOf(x), right ? el('div', { class: 'clc-act' }, [right]) : null]);
   }
 

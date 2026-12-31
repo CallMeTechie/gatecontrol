@@ -143,7 +143,22 @@ module.exports = (ctx) => {
         await page.goto(`${B}/claude-code/${second.request}`);
         await page.click('.clc-askbuttons .btn-primary');
         await has('Erledigt');
-        const third = await change('routes.switch', { id: ids.inner, on: false });
+        const named = await change('routes.switch', { id: ids.print, on: true }, 'Damit alle „drucken“ können.');
+        await page.goto(`${B}/claude-code/${named.request}`);
+        await visible(page, '.clc-askbuttons .btn-primary');
+        const both = await page.textContent('#clc-body');
+        step('claude: a device it renamed stands there with its old name, and who gets a copy', both.includes('drucker-werkstatt, 10.8.0.43:631') && /Hieß bis .* „drucker-alt“\. Claude hat es umbenannt/.test(both) && both.includes('Kopie geht an') && both.includes("„Damit alle 'drucken' können.“"), both);
+        await pics('11-umbenannt');
+        await page.click('.clc-askbuttons .clc-red');
+        await has('Abgelehnt');
+        // two steps; somebody changes the second place in between
+        const half = await use('gc_change', { steps: [{ function: 'routes.switch', params: { id: ids.inner, on: false } }, { function: 'peers.rename', params: { id: ids.phone, name: 'telefon-kim' } }], request_key: 'e2e-halb-0001' });
+        await world({ claude: { moved: true } });
+        await page.goto(`${B}/claude-code/${half.request}`);
+        await page.click('.clc-askbuttons .btn-primary');
+        step('claude: half carried out: says so and offers the way back', await has('1 von 2 ausgeführt') && await has('Nur zum Teil ausgeführt') && await visible(page, '.clc-askbuttons button:has-text("Rückgängig")'));
+        await pics('12-halb');
+        const third = await change('routes.switch', { id: ids.inner, on: true });
         await page.goto(`${B}/claude-code/${third.request}`);
         await page.click('.clc-askbuttons .clc-red');
         step('claude: rejected, nothing changed', await has('Abgelehnt. Es wurde nichts geändert.') && (await use('gc_wait', { request: third.request })).state === 'rejected');
@@ -155,7 +170,7 @@ module.exports = (ctx) => {
         // ── The log ──
         await world({ claude: { reads: true } });
         await page.click('#clc-body .btn:has-text("Protokoll")');
-        step('claude: the log says how much, in which areas, and what was changed by whom', await has('Nachgesehen') && await has('Bereiche: 2') && await has('drucker-alt heißt jetzt drucker-werkstatt') && await has('Von dir bestätigt') && await has('Abgelehnt') && await has('Zugang angelegt') && await has('von Kim Beispiel'));
+        step('claude: the log says how much, in which areas, and what was changed by whom', await has('Nachgesehen') && await has('Bereiche: 2') && await has('drucker-alt heißt jetzt drucker-werkstatt') && await has('Von dir bestätigt') && await has('1 von 2 ausgeführt') && await has('Abgelehnt') && await has('Zugang angelegt') && await has('von Kim Beispiel'));
         await page.click('.clc-log summary');
         step('claude: … and what exactly', await has('(3)', '.clc-log details'));
         await pics('6-protokoll');
