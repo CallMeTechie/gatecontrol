@@ -3,14 +3,12 @@
 const express = require('express');
 const gatewayPool = require('../../services/gatewayPool');
 const license = require('../../services/license');
-const { requireAuth } = require('../../middleware/auth');
 const { requireFeature, requireFeatureField } = require('../../middleware/license');
 const { applyPoolMutationWithSequencing } = require('../../services/gatewayPoolSync');
 const logger = require('../../utils/logger');
 
 const router = express.Router();
 
-router.use(requireAuth);
 router.use(requireFeature('gateway_pools'));
 
 router.get('/', (req, res) => {

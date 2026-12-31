@@ -22,7 +22,7 @@ function canonical(v) {
   if (typeof v === 'string' || typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v))) return JSON.stringify(v);
   const proto = typeof v === 'object' ? Object.getPrototypeOf(v) : undefined;
   if (!Array.isArray(v) && proto !== Object.prototype && proto !== null) throw new TypeError(`cannot be compared: ${typeof v}`);
-  if (Array.isArray(v)) return `[${v.map(canonical).join(',')}]`;
+  if (Array.isArray(v)) return `[${v.map((x) => { if (x === undefined) throw new TypeError('cannot be compared: a gap in a list'); return canonical(x); }).join(',')}]`;
   return `{${Object.keys(v).filter((k) => v[k] !== undefined).sort().map((k) => `${JSON.stringify(k)}:${canonical(v[k])}`).join(',')}}`;
 }
 const same = (a, b) => canonical(a) === canonical(b);

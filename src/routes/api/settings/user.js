@@ -14,8 +14,13 @@ const config = require('../../../../config/default');
 const logger = require('../../../utils/logger');
 const reauth = require('../../../services/reauth');
 const { confirmIdentity, refuse } = require('../../../middleware/confirmIdentity');
+const { requirePerson } = require('../../../middleware/auth');
+const { isToken } = require('../../../utils/principal');
 
 const router = Router();
+
+// The own account: never the access for Claude Code. What a token may was decided in ./index.js.
+router.use(['/profile', '/password', '/language'], (req, res, next) => (isToken(req) ? next() : requirePerson(req, res, next)));
 
 /**
  * GET /api/settings/profile — Get current user profile
