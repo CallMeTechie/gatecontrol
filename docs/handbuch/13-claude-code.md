@@ -58,7 +58,7 @@ woanders hinführt. Adressen, über die du GateControl selbst erreichst, kann es
 ändern.
 
 Claude kann auch ändern, **wer hineinkommt**: die Anmeldung vor einer Webadresse,
-welche Geräte sie erreichen, zu welchen Zeiten, und Gastlinks beenden. Kommen danach
+welche Geräte sie erreichen, zu welchen Zeiten, und Freigabe-Links beenden. Kommen danach
 mehr Leute hinein als vorher, steht das als eigene Anfrage da. Prüfe bei einer Anmeldung
 die E-Mail-Adresse: Wer sie liest, bekommt den Code. Passwörter kann Claude weder sehen
 noch setzen.

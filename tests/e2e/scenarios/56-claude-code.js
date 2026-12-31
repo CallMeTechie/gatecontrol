@@ -302,9 +302,9 @@ module.exports = (ctx) => {
         await look('routes.allow_devices', { id: ids.inner, devices: `${ids.phone},${ids.printer}` }, 'Nur diese beiden brauchen sie.', ['welche Geräte eine Webadresse erreichen', 'Darf hinein', 'Alle anderen Geräte'], '43-geraete');
         await look('routes.add_times', { id: ids.open, mode: 'allow', times: 'Mo-Fr 08:00-18:00', label: 'Arbeitszeit' }, 'Abends braucht sie niemand.', ['Zugriffszeit für eine Webadresse anlegen', 'Nur Mo-Fr 08:00-18:00', 'Uhr des Servers'], '44-zeiten');
         const { claude: { link } } = await world({ claude: { entrance: 'link' } });
-        await look('routes.end_guest_link', { id: ids.open, link }, 'Der Kunde hat alles gesehen.', ['Gastlink beenden', 'Vorschau für den Kunden', 'sofort abgemeldet'], '45-gastlink');
+        await look('routes.end_guest_link', { id: ids.open, link }, 'Der Kunde hat alles gesehen.', ['Freigabe-Link beenden', 'Vorschau für den Kunden', 'sofort abgemeldet'], '45-gastlink');
         await world({ claude: { entrance: 'link' } });
-        await look('routes.end_guest_links', { id: ids.open }, 'Das Projekt ist fertig.', ['Alle Gastlinks einer Webadresse beenden', '2 Gastlinks', 'sofort abgemeldet', 'lässt sich nicht zurücknehmen'], '48-alle-gastlinks');
+        await look('routes.end_guest_links', { id: ids.open }, 'Das Projekt ist fertig.', ['Alle Freigabe-Links einer Webadresse beenden', '2 Freigabe-Links', 'sofort abgemeldet', 'lässt sich nicht zurücknehmen'], '48-alle-gastlinks');
         const { claude: { rule } } = await world({ claude: { entrance: 'times' } });
         await look('routes.change_times', { id: ids.open, rule, mode: 'allow', times: 'Mo-Sa 08:00-20:00', label: 'Arbeitszeit' }, 'Der Kunde arbeitet auch samstags.', ['Zugriffszeit einer Webadresse ändern', 'Bisherige Zeit', 'Nur Mo-Sa 08:00-20:00'], '50-zeiten-aendern');
         await look('routes.remove_times', { id: ids.open, rule }, 'Die Zeiten braucht niemand mehr.', ['Zugriffszeit einer Webadresse entfernen', 'immer erreichbar'], '51-zeiten-weg');

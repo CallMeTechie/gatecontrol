@@ -366,7 +366,7 @@ module.exports = {
   },
   'routes.end_guest_link': {
     route: 'DELETE /routes/:id/share-links/:linkId', area: 'outward', effect: 'hard',
-    de: 'Gastlink einer Webadresse beenden', en: 'End a guest link of a web address', params: { id: ID, link: { type: 'id', say: 'Number of the link from routes.guest_links' } },
+    de: 'Freigabe-Link einer Webadresse beenden', en: 'End a share link of a web address', params: { id: ID, link: { type: 'id', say: 'Number of the link from routes.guest_links' } },
     state(p) { const s = routeState(p.id); const all = require('../../../shareLinks').listShareLinks(p.id); const l = all.find((x) => x.id === p.link); return { ...s, last: all.length === 1 && (auth(p.id) || {}).auth_type === 'share', link: l ? { label: l.label || '', until: l.expires_at } : null }; },
     plan(p, now) {
       licensed('share_links');
@@ -379,7 +379,7 @@ module.exports = {
   },
   'routes.end_guest_links': {
     route: 'POST /routes/:id/share-links/disable', area: 'outward', effect: 'hard',
-    de: 'Alle Gastlinks einer Webadresse beenden', en: 'End all guest links of a web address', params: { id: ID },
+    de: 'Alle Freigabe-Links einer Webadresse beenden', en: 'End all share links of a web address', params: { id: ID },
     state: ({ id }) => ({ ...routeState(id), links: require('../../../shareLinks').listShareLinks(id).length, gate: (auth(id) || {}).auth_type === 'share' }),
     plan({ id }, now) {
       licensed('share_links');

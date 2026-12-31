@@ -58,7 +58,7 @@ only leads it elsewhere. It cannot change addresses you reach GateControl itself
 through.
 
 Claude can also change **who gets in**: the sign-in in front of a web address, which
-devices reach it, at what times, and end guest links. If more people get in than before,
+devices reach it, at what times, and end share links. If more people get in than before,
 that is a request of its own. For a sign-in check the e-mail address: whoever reads it
 gets the code. Claude can neither see nor set passwords.
 
