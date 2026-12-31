@@ -310,19 +310,24 @@ Bereich „Ins Internet öffnen“, **fragt immer** (`entrance.js`).
 
 | Funktion | Rückweg |
 |---|---|
-| `routes.set_sign_in` (Anmeldung davor stellen oder ändern) | alte Anmeldung, oder entfernen |
+| `routes.set_sign_in` (Anmeldung davor stellen oder ändern) | alte Anmeldung, oder entfernen; keiner, wenn die alte so nicht mehr angenommen würde |
 | `routes.remove_sign_in` | nur bei Code per E-Mail; Passwort und App-Schlüssel sind weg |
 | `routes.allow_devices` (Zugriffsliste) | alte Liste |
 | `routes.add_times`, `routes.change_times`, `routes.remove_times` (Zugriffszeiten) | alte Zeiten |
 | `routes.end_guest_link`, `routes.end_guest_links` | keiner |
-| `routes.refusal` (was man von außen an gesperrten Adressen sieht), `routes.new_defaults` (Vorgaben des Routenschutzes) | alte Werte |
+| `routes.refusal` (was man von außen an gesperrten Adressen sieht) | alter Wert, außer einer Weiterleitung, die nicht angenommen wird |
+| `routes.new_defaults` (Vorgaben des Routenschutzes) | alte Werte |
 | `routes.accept_risk`, `routes.warn_again` („Ist Absicht“) | das jeweils andere |
 
-- **Weiter öffnen steht allein.** Lässt eine Änderung an einer Adresse im Internet mehr Leute oder zu mehr Zeiten hinein als bisher, ist sie `outward` und `single`. Die Seite sagt, wer danach hineinkommt. Endet mit dem letzten Gastlink auch die Tür, die nur diese Links hatten, zählt das ebenso.
+- **Weiter öffnen steht allein.** Lässt eine Änderung mehr Leute oder zu mehr Zeiten hinein als bisher, ist sie `single`, auch bei Adressen, die nur im VPN gelten; im Internet ist sie zusätzlich `outward`. Dazu zählen auch jede Änderung einer vorhandenen Anmeldung und eine weitere Vorgabe für die Länder. Die Seite sagt, wer danach hineinkommt. „Jeder im Internet“ steht nur da, wo auch keine Zugriffsliste gilt. Endet mit dem letzten Gastlink auch die Tür, die nur diese Links hatten, zählt das ebenso.
 - **Kein Geheimnis geht hier durch.** Ein Passwort oder der Schlüssel einer App kann bleiben, wenn die Person ihn eingerichtet hat, aber nicht angelegt oder geändert werden. Dafür gibt es keinen Parameter. Den Text einer eigenen Sperrseite kann Claude auch nicht schreiben.
 - **Die E-Mail-Adresse für den Code** steht auf der Seite. Ist es nicht die der Person, warnt sie. Claude bekommt sie nicht zurück.
 - **Nach dem Einrichten wird nachgesehen, ob die Anmeldung wirkt** (`loginGate.js`). Lässt es sich nicht feststellen, heißt es `needs_attention` mit `login_not_sure`. Bei Adressen mit Zugriffsliste oder Zertifikat geht das Nachsehen nicht.
-- **Zugriffszeiten** gelten nach der Uhr des Servers. Die Seite zeigt auch die übrigen Zeiten der Adresse und sagt, wenn sie danach gerade gesperrt ist.
+- **Wer schon angemeldet ist:** Die Seite sagt, wenn sich alle oder nur die Apps neu anmelden müssen (`routeAuth.endedBy`). Gastlinks und ihre Gäste bleiben, auch das steht da, mit ihrer Zahl. „Alle Gastlinks beenden“ meldet alle Gäste ab, wer sich anders angemeldet hat, bleibt. Endet der letzte Link einer Adresse, die nur Gastlinks kennt, kommt niemand mehr hinein.
+- **Zweiter Faktor** nur zusammen mit dem Passwort, alles andere wird vor der Bestätigung abgelehnt (`only_with_password`).
+- **Fertig heißt übernommen.** Hat der Webserver die Änderung nicht angenommen, heißt es `needs_attention` mit `not_served`, und GateControl versucht es weiter (`caddySync.syncUntilDone`).
+- **Weiterleitung der Sperrseite:** nur feste Adressen mit https, nicht zu einer Adresse, die selbst gesperrt ist. Steht eine gespeichert, die nicht angenommen wird (`unusedRedirects.js`), sagt die Seite nur, dass es sie gibt. Der Wert steht weder dort noch in einer Antwort oder im Protokoll, und zu ihm führt kein „Rückgängig“.
+- **Zugriffszeiten** gelten nach der Uhr des Servers. Haben sie einen ersten oder letzten Tag, sagt die Seite, dass die Adresse an allen anderen Tagen offen ist. Die Seite zeigt auch die übrigen Zeiten der Adresse und sagt, wenn sie danach gerade gesperrt ist.
 - **Die Zugriffsliste** nennt jedes Gerät mit Namen, auch die, die über eine Person hineinkommen oder herausfallen.
 - `POST /settings/route-guard/routes/:id/vpn-only` ist keine eigene Funktion (`covered`), dafür gibt es `routes.visible`. Noch nicht aufrufbar: die Vorschau der Berechtigten (`access/preview`, mit den Personen in F10) und neue Gastlinks (F12, der Link ist ein Geheimnis).
 

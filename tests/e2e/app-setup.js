@@ -156,6 +156,11 @@ async function control(b) {
     const id = db().prepare("SELECT id FROM routes WHERE domain = 'vorschau.example.com'").get().id;
     // as it was afterwards: what comes later is taken back only when nobody changed it
     if (b.claude.entrance === 'link') { const made = require('../../src/services/shareLinks').createShareLink(id, { expiresInHours: 72, label: 'Vorschau für den Kunden' }); return { claude: { link: made.id } }; }
+    if (b.claude.entrance === 'times') { const rules = require('../../src/services/accessRules'); rules.deleteForTarget('route', id); return { claude: { rule: rules.createRule({ target_type: 'route', target_id: id, mode: 'allow', schedule: 'Mo-Fr 08:00-18:00', label: 'Arbeitszeit' }).id } }; }
+    if (b.claude.entrance === 'no_times') { require('../../src/services/accessRules').deleteForTarget('route', id); return undefined; }
+    if (b.claude.entrance === 'list') { await require('../../src/services/routes').update(id, { acl_enabled: true, acl_peers: [db().prepare("SELECT id FROM peers WHERE name LIKE 'telefon%'").get().id] }); return undefined; }
+    if (b.claude.entrance === 'no_list') { await require('../../src/services/routes').update(id, { acl_enabled: false }); return undefined; }
+    if (b.claude.entrance === 'wanted') { require('../../src/services/routeGuard').acknowledge(id); return undefined; }
     if (b.claude.entrance === 'off') db().prepare('DELETE FROM route_auth_share_links WHERE route_id = ?').run(id);
     if (b.claude.entrance === 'off') db().prepare('DELETE FROM route_auth WHERE route_id = ?').run(id);
     else db().prepare("INSERT OR IGNORE INTO route_auth (route_id, auth_type, email, session_max_age) VALUES (?, 'email_code', 'kim@example.com', 86400000)").run(id);
