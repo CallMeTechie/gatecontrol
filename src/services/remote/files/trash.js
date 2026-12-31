@@ -23,7 +23,7 @@
 const crypto = require('node:crypto');
 const paths = require('./paths');
 const mounts = require('./mounts');
-const { move, free, here } = require('./move');
+const { move, free, here, watched } = require('./move');
 const { sweepParts } = require('./parts');
 const { removeTree } = require('./tree');
 const { SftpError } = require('./sftp');
@@ -172,7 +172,21 @@ class Trash {
   }
 
   /** Rename; what went astray comes back where nobody but us can change anything. */
-  _move(from, to) { return move(this.sftp, from, to, this.guard()); }
+  _move(from, to, give = null) { return move(this.sftp, from, to, { ...this.guard(), give }); }
+
+  /**
+   * As root, before something for somebody else that lies at `at`, in a closed folder, goes to `to`, where others may change
+   * things: it belongs to root until it lies there for certain → what move() gives it then | null: nothing to do. Gone astray,
+   * a stranger would own something there. A folder with something in it (`full`) is closed until then.
+   */
+  async keep(at, to, { full = false } = {}) {
+    if (!this.root || await this.isPrivate(paths.split(to).dir)) return null;
+    const { type, uid, gid, mode } = await this.sftp.lstat(at);
+    if (type === 'link' || (uid === 0 && gid === 0)) return null;
+    await this.sftp.setstat(at, { uid: 0, gid: 0 });
+    if (full && type === 'dir') await this.sftp.setstat(at, { mode: 0o700 });
+    return { uid, gid, mode };
+  }
 
   /** What move() and make() have to know of the account. */
   guard() { return { closed: (dir) => this.isPrivate(dir), mine: async (a) => a.uid === await this._uid() }; }
@@ -396,11 +410,14 @@ class Trash {
       // one entry can go: nothing in it is looked at. A file that refuses without a word has something mounted on it
       const [{ type }] = await Promise.all([this.sftp.lstat(path), here(this.sftp, [dir])]);
       const isDir = type === 'dir';
-      try { await (isDir ? this.sftp.rmdir(path) : this.sftp.unlink(path)); } catch (e) {
+      let at;
+      try { [at] = await watched(this.sftp, [dir], () => (isDir ? this.sftp.rmdir(path) : this.sftp.unlink(path))); } catch (e) {
         if (this.sftp.closed || e.code !== 'failure') throw e;
         throw isDir ? new SftpError('no_place') : !list ? new SftpError('mounted') : e;
       }
       if (onGone) onGone();
+      // the folder was exchanged in that moment: it may have been one of that name elsewhere. The log says so
+      if (at.length !== 1 || !at[0].equals(dir)) throw Object.assign(new SftpError('moved'), { stays: true });
       return;
     }
     await this.clear(path, { onGone, probe: !list, top: bin || dir });
@@ -434,7 +451,7 @@ class Trash {
     try {
       await this.sftp.setstat(tmp, owner);
       await this.sftp.setstat(tmp, { mode });
-      await this._move(tmp, path);
+      await this._move(tmp, path, await this.keep(tmp, path));
     } catch (e) { await this.sftp.rmdir(tmp).catch(() => {}); throw e; }
   }
 }

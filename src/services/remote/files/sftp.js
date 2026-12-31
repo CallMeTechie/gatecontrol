@@ -317,11 +317,12 @@ class Sftp {
 
   // ─── files ───
 
-  /** flags: 'read' | 'write' (exists) | 'create' (new only, never follows a link) → handle. `mode` is needed to create. */
+  /** flags: 'read' | 'write' (exists) | 'both' (exists) | 'create' (new only, never follows a link) → handle. `mode` is needed to create. */
   async openFile(path, how, mode = null) {
     let flags;
     if (how === 'read') flags = FLAGS.read;
     else if (how === 'write') flags = FLAGS.write;
+    else if (how === 'both') flags = FLAGS.read | FLAGS.write;
     else if (how === 'create') flags = FLAGS.write | FLAGS.create | FLAGS.exclusive;
     else throw new SftpError('invalid');
     if (how === 'create' && mode == null) throw new SftpError('invalid');
