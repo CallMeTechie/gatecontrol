@@ -409,7 +409,7 @@ class Sftp {
   }
 
   /**
-   * The entries of a folder → { entries: [{ name, raw, utf8, attrs }], more } — `more`: there is more than `max`
+   * The entries of a folder → { entries: [{ name, raw, utf8, links, attrs }], more } — `more`: there is more than `max`
    * entries or 16 MiB of names. Everything the server delivers counts, so that a folder of "." ends as well.
    */
   async list(path, { max = 20000, totalMs = LIST_MS } = {}) {
@@ -428,8 +428,9 @@ class Sftp {
         // a name is one path component; anything else is not from an honest server
         if (!raw.length || raw.length > LIST_NAME_BYTES || raw.includes(0x2f) || raw.includes(0)) throw new SftpError('protocol');
         const nm = nameOf(raw);
-        r.bytes(); // the line of ls -l: not used
-        out.push({ ...nm, attrs: r.attrs() });
+        // of the line of ls -l („-rw-r--r--    2 demo …“, OpenSSH) only how many names the file has: nothing else says it
+        const links = /^[-a-z][-a-zA-Z]{9}[.+@]? +(\d{1,9}) /.exec(r.bytes().subarray(0, 40).toString('latin1'));
+        out.push({ ...nm, links: links ? Number(links[1]) : null, attrs: r.attrs() });
       }
       return out;
     };

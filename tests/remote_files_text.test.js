@@ -128,6 +128,12 @@ describe('text files', { skip: real.skip }, () => {
     assert.equal(lines('open')[0].path, p('echt', 'conf'));
   });
 
+  it('the list tells how many names a file has', async () => {
+    fs.writeFileSync(p('a'), 'x'); fs.linkSync(p('a'), p('b')); fs.linkSync(p('a'), p('4 c')); fs.writeFileSync(p('allein'), 'x'); fs.mkdirSync(p('ordner')); fs.mkdirSync(p('ordner', 'x'));
+    const { entries } = await act({ op: 'list', dir: id(home) });
+    assert.deepEqual(Object.fromEntries(entries.map((e) => [e.name, e.links])), { a: 3, b: 3, '4 c': 3, allein: undefined, ordner: undefined });
+  });
+
   it('a name that is no text', async () => {
     const raw = Buffer.concat([Buffer.from(home + '/'), Buffer.from([0x66, 0xff, 0x2e, 0x74])]);
     fs.writeFileSync(raw, 'alt');
