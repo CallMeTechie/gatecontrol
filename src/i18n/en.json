@@ -11226,6 +11226,7 @@
   "mcp.fn.hosts.follow_domain": "Let a host follow its domain again",
   "mcp.fn.hosts.add_entry": "Add an entry to a host",
   "mcp.fn.hosts.delete": "Delete a host",
+  "mcp.line.leads_then": "Leads afterwards to",
   "mcp.line.led_to": "Leads so far to",
   "mcp.line.was_via_group": "So far through the group",
   "mcp.line.speaks": "Connection to the device",

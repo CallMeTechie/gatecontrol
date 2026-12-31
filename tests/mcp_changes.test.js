@@ -201,6 +201,16 @@ describe('a web address', () => {
     }
   });
 
+  it('the defaults of the columns a sum leaves out stay what they were, or older sums no longer fit', () => {
+    const { ofRoutes } = require('../src/services/mcp/catalog/changes/place');
+    const was = require('./fixtures/mcp-defaults.json');
+    const tables = ['routes', 'peers', 'gateway_meta', 'access_rules', 'gateway_pools', 'gateway_pool_members', 'service_bundles', 'domains', ...ofRoutes()];
+    const is = Object.fromEntries(tables.map((t) => [t, Object.fromEntries(w.db.prepare(`PRAGMA table_info(${t})`).all().map((c) => [c.name, c.dflt_value]))]));
+    // changed: raise NOW in place.js. A new column or table: write it down here, nothing else to do
+    for (const [t, cols] of Object.entries(was.tables)) for (const [c, d] of Object.entries(cols)) assert.deepEqual(is[t] && is[t][c], d, `the default of ${t}.${c} changed: raise NOW in catalog/changes/place.js`);
+    assert.deepEqual(is, was.tables, 'new: write it down in tests/fixtures/mcp-defaults.json');
+  });
+
   it('every table that hangs on a route is looked at: it counts, or it stands with the events', () => {
     const { ofRoutes, EVENTS, columns } = require('../src/services/mcp/catalog/changes/place');
     // a new one: does it say who gets where (nothing to do, add it here) or what happened (place.js EVENTS)?

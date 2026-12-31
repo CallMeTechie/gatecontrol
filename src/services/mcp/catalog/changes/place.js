@@ -26,6 +26,8 @@ const table = (t) => { if (!/^[a-z_][a-z0-9_]*$/.test(t)) throw new Error(`table
 const info = (t) => getDb().prepare(`PRAGMA table_info(${table(t)})`).all();
 const columns = (t) => info(t).map((c) => c.name);
 /** Sums made up to 1.379 went over every column by name, whatever stood in it. As long as a way back may hold one (90 days). */
+// Raise it with every change of how a sum is made, and also when the default of a column changes: what stands at the old one
+// would then count, and every older sum would say that somebody changed something (tests/fixtures/mcp-defaults.json).
 const NOW = '2.';
 let first = false;
 /** fn (what it does before it waits) with the sums of then. */

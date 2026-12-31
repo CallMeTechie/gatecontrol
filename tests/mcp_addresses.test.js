@@ -183,7 +183,7 @@ describe('an address that is there', () => {
     const id = route('wiki.example.com');
     const r = await change('routes.point', { id, gateway: gw, host: '192.168.1.44', port: 8080, https: true });
     const p = await page(r);
-    assert.deepEqual([p.effect, p.lines, p.warnings], ['change', [['address', 'wiki.example.com'], ['led_to', 'nas 10.8.0.60:5000'], ['leads_to', 'pi-keller 192.168.1.44:8080'], ['speaks', 'speaks_https'], ['who', 'who_vpn'], ['login', 'login_none']], []]);
+    assert.deepEqual([p.effect, p.lines, p.warnings], ['change', [['address', 'wiki.example.com'], ['led_to', 'nas 10.8.0.60:5000'], ['leads_then', 'pi-keller 192.168.1.44:8080'], ['speaks', 'speaks_https'], ['who', 'who_vpn'], ['login', 'login_none']], []]);
     await done(r);
     assert.deepEqual([row(id).target_kind, row(id).target_peer_id, row(id).target_lan_host, row(id).target_lan_port, row(id).peer_id, row(id).backend_https], ['gateway', gw, '192.168.1.44', 8080, null, 1]);
     await done(await undo(r));
@@ -420,7 +420,7 @@ describe('hosts', () => {
     w.db.prepare('UPDATE service_bundles SET gateway_override = 1').run();
     const r = await change('hosts.follow_domain', { id });
     const p = await page(r);
-    assert.deepEqual([p.lines[1], p.lines[3], p.warnings], [['led_to', 'pi-dach 192.168.1.50:80'], ['leads_to', 'pi-keller 192.168.1.50:80'], ['no_way_back']]);
+    assert.deepEqual([p.lines[1], p.lines[3], p.warnings], [['led_to', 'pi-dach 192.168.1.50:80'], ['leads_then', 'pi-keller 192.168.1.50:80'], ['no_way_back']]);
     assert.equal((await done(r)).can_be_taken_back, false);
     assert.equal(w.db.prepare('SELECT target_peer_id AS t FROM routes').get().t, gw);
     const d = await change('hosts.delete', { address: 'nas.example.com' });

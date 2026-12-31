@@ -43,6 +43,8 @@ function openWarnings(s, port) {
   if (!isPublic(s) || s.access !== 'internet') return [];
   return [...(s.login ? [] : [s.port ? 'port_to_all' : 'open_to_all']), ...(s.port && leads.REMOTE.includes(port) ? ['remote_port'] : [])];
 }
+/** Beside where it led: where it leads afterwards. */
+const then = (lines) => lines.map(([k, ...x]) => [k === 'leads_to' ? 'leads_then' : k, ...x]);
 const placeName = (s) => (s.domain ? [`address:${lower(s.domain)}`] : [`port:${s.udp ? 'udp' : 'tcp'}:${s.port}`]);
 const effectOf = (s) => (isPublic(s) ? 'outward' : 'change');
 /** Everything but the sums, which move with every change. */
@@ -199,7 +201,7 @@ module.exports = {
       const lost = kind && !!(r.wol_enabled || r.wol_mac || r.backend_tls_fingerprint);
       return {
         target: `route:${p.id}`, claims: placeName(now), effect: effectOf(next), did: ['web_pointed', { address: nameOf(now) }],
-        lines: [['address', titleOf(now)], ...linesOf(now).slice(1 + now.names.length).filter(([k]) => k === 'leads_to' || k === 'via_group').map(([k, v]) => [k === 'leads_to' ? 'led_to' : 'was_via_group', v]), ...linesOf(next).slice(1), ...(https === now.https ? [] : [['speaks', { word: https ? 'speaks_https' : 'speaks_http' }]]), ...inside(next)],
+        lines: [['address', titleOf(now)], ...linesOf(now).slice(1 + now.names.length).filter(([k]) => k === 'leads_to' || k === 'via_group').map(([k, v]) => [k === 'leads_to' ? 'led_to' : 'was_via_group', v]), ...then(linesOf(next).slice(1)), ...(https === now.https ? [] : [['speaks', { word: https ? 'speaks_https' : 'speaks_http' }]]), ...inside(next)],
         warnings: [...openWarnings(next, p.port), ...x.warnings, ...(isPublic(next) ? ['open_elsewhere'] : []), ...(!lost && r.wol_enabled ? ['wakes_other'] : []), ...(!lost && r.backend_tls_fingerprint ? ['pinned_other'] : []), ...(!back || lost ? ['no_way_back'] : [])],
         undo: back && !lost ? { function: 'routes.point', params: { id: p.id, ...back, ...(now.port === null ? { https: now.https } : {}) } } : null,
       };
@@ -377,4 +379,4 @@ function known(address) {
   return getDb().prepare('SELECT 1 FROM routes WHERE LOWER(domain) = ?').get(address) !== undefined
     || getDb().prepare('SELECT domain, aliases FROM service_bundles WHERE aliases IS NOT NULL AND domain IS NOT NULL').all().some((b) => zones.aliasFqdns(b.domain, zones.parseAliases(b.aliases)).map(lower).includes(address));
 }
-Object.defineProperty(module.exports, '_parts', { value: { mayTouch, inside, openWarnings, find, freePort, nameGoes, leadsHere, placeName, asMade, NOTE, ADDRESS }, enumerable: false });
+Object.defineProperty(module.exports, '_parts', { value: { mayTouch, inside, then, openWarnings, find, freePort, nameGoes, leadsHere, placeName, asMade, NOTE, ADDRESS }, enumerable: false });

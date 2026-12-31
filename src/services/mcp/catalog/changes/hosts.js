@@ -11,7 +11,7 @@ const web = require('../../web');
 const leads = require('./leads');
 const { same } = require('../../store');
 const { routeState, isPublic, linesOf, nameOf, written, to } = require('./webstate');
-const { mayTouch, inside, openWarnings, find, freePort, leadsHere, nameGoes, placeName, asMade, NOTE, ADDRESS } = require('./addresses')._parts;
+const { mayTouch, inside, then, openWarnings, find, freePort, leadsHere, nameGoes, placeName, asMade, NOTE, ADDRESS } = require('./addresses')._parts;
 
 const { no } = leads;
 const hosts = () => require('../../../hosts');
@@ -176,7 +176,7 @@ module.exports = {
           ...(x.list || x.mode || (x.moves && x.others.length) ? [...x.before.slice(1).map((n) => ['old_name_also', written(n)]), ...x.after.slice(1).map((n) => ['new_name_also', written(n)]), ...(x.others.length ? [['names_do', { word: x.serve ? 'names_serve' : 'names_redirect' }]] : [])] : []),
           ...(x.device ? x.was.map((l) => ['led_to', l]) : []),
           ...(x.note ? [['old_note', now.note || '–'], ['new_note', p.note || '–']] : []),
-          ...(real ? everything({ ...next, entries: next.entries.map((e) => ({ ...e, names: [] })) }) : []),
+          ...(real ? (x.device ? then : (l) => l)(everything({ ...next, entries: next.entries.map((e) => ({ ...e, names: [] })) })) : []),
         ],
         warnings: anyOf([...(real ? warnings(next) : []), ...x.leads.flatMap((y) => y.warnings), ...(x.device && anyOpen(next) ? ['open_elsewhere'] : []), ...(x.before.some((n) => !x.after.includes(n)) ? ['address_moves'] : []), ...(fresh.some((n) => web.listed(n)) ? ['name_listed'] : []),
           ...(x.device && x.home.some((r) => r.wol_enabled) ? ['wakes_other'] : []), ...(x.device && x.home.some((r) => r.backend_tls_fingerprint) ? ['pinned_other'] : []), ...(back ? [] : ['no_way_back'])]),
@@ -229,7 +229,7 @@ module.exports = {
       const next = { ...now, entries: now.entries.map((e) => { const i = rows.findIndex((r) => r.id === e.id); return i < 0 ? e : { ...e, targets: [x[i].target], group: x[i].group }; }) };
       return {
         target: `host:${p.id}`, claims: claimsOf(now), effect: anyOpen(next) ? 'outward' : 'change', did: ['host_follows', { address: titleOf(now) }],
-        lines: [['host', titleOf(now)], ...now.entries.map((e) => ['led_to', to(e.targets[0])]), ...everything(next)],
+        lines: [['host', titleOf(now)], ...now.entries.map((e) => ['led_to', to(e.targets[0])]), ...then(everything(next))],
         warnings: anyOf([...warnings(next), ...x.flatMap((y) => y.warnings), ...(anyOpen(next) ? ['open_elsewhere'] : []), 'no_way_back']),
       };
     },
