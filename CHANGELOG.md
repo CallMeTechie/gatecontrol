@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.379.1] — 2026-12-31
+
+### Fixes
+- mehrmals „Erneut prüfen“ löst keinen Fehlalarm „offline“ mehr aus (#732)
+
+---
+
 ## [1.379.0] — 2026-12-31
 
 ### Features
