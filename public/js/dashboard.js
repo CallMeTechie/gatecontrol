@@ -332,7 +332,7 @@
         };
       }
       case 'sign_in_blocked':
-        return { title: t('problems.sign_in_blocked', { entry: entryTitle(p.entry) }), detail: [t('problems.sign_in_blocked_detail')] };
+        return { title: t('problems.sign_in_blocked', { entry: entryTitle(p.entry) }), detail: [t(p.reason === 'not_set_up' ? 'problems.sign_in_blocked_not_set_up' : 'problems.sign_in_blocked_detail')] };
       case 'net_trial_stuck':
         return { title: t('problems.net_trial_stuck'), detail: [t('problems.net_trial_stuck_detail')] };
       case 'waf_engine_missing':

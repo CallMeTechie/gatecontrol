@@ -3932,6 +3932,7 @@
   "problems.net_trial_stuck_detail": "The old state is stored, but does not work everywhere yet. GateControl keeps trying.",
   "problems.sign_in_blocked": "{{entry}}: nobody gets in by the sign-in page",
   "problems.sign_in_blocked_detail": "The second factor works only together with e-mail and password, but no password is stored here. Open the entry and set up the sign-in again.",
+  "problems.sign_in_blocked_not_set_up": "CON10ER asked for a sign-in in front, but e-mail and password are still missing. Open the entry and enter them.",
   "net_trial.err.not_found": "There is no such change.",
   "net_trial.err.over": "This change is not on trial any more.",
   "net_trial.err.changed": "Somebody has changed the same setting in the meantime.",

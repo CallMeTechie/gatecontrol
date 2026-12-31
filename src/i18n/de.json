@@ -3932,6 +3932,7 @@
   "problems.net_trial_stuck_detail": "Der alte Stand ist gespeichert, wirkt aber noch nicht überall. GateControl versucht es weiter.",
   "problems.sign_in_blocked": "{{entry}}: Niemand kommt über die Anmeldeseite hinein",
   "problems.sign_in_blocked_detail": "Der zweite Faktor geht nur zusammen mit E-Mail und Passwort, hier ist aber kein Passwort gespeichert. Öffne die Weiterleitung und stell die Anmeldung neu ein.",
+  "problems.sign_in_blocked_not_set_up": "CON10ER hat eine Anmeldung davor gewünscht, E-Mail und Passwort fehlen aber noch. Öffne die Weiterleitung und trage sie ein.",
   "net_trial.err.not_found": "Diese Änderung gibt es nicht.",
   "net_trial.err.over": "Diese Änderung ist nicht mehr auf Probe.",
   "net_trial.err.changed": "Jemand hat dieselbe Einstellung inzwischen geändert.",

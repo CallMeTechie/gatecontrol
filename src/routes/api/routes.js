@@ -224,6 +224,8 @@ function inVerifiedZone(domain) {
 const EXTERNAL_BLOCK_ACTIONS = ['inherit', 'not_found', 'custom', 'redirect', 'empty'];
 const EXTERNAL_BLOCK_BODY_MAX = 16384; // 16 KB — see plan Global Constraints
 
+/** What is wrong with the address of the redirect, in the language of the person */
+const blockError = (req, msg) => (/redirect_url/.test(msg) ? { ok: false, error: req.t('error.settings.block_redirect_invalid'), code: 'EXTERNAL_BLOCK_URL_INVALID', fields: { external_block_redirect_url: req.t('error.settings.block_redirect_invalid') } } : { ok: false, error: msg });
 // Returns an error string, or null when valid.
 //   body     — req.body
 //   domain   — the route's own host (for the redirect-loop check)
@@ -634,7 +636,7 @@ router.post('/',
     }
 
     const ebErr = validateExternalBlock(req.body, req.body.domain, null);
-    if (ebErr) return res.status(400).json({ ok: false, error: ebErr });
+    if (ebErr) return res.status(400).json(blockError(req, ebErr));
 
     const access = accessInput(req, []);
     if (access.error) return res.status(400).json({ ok: false, error: access.error, code: access.code });
@@ -844,7 +846,7 @@ router.put('/:id',
       }
     }
     const ebErrU = validateExternalBlock(req.body, req.body.domain || existingRoute.domain, existingRoute);
-    if (ebErrU) return res.status(400).json({ ok: false, error: ebErrU });
+    if (ebErrU) return res.status(400).json(blockError(req, ebErrU));
 
     const accessU = accessInput(req, existingRoute.group_ids);
     if (accessU.error) return res.status(400).json({ ok: false, error: accessU.error, code: accessU.code });

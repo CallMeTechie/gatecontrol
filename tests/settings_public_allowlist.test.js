@@ -33,6 +33,7 @@ const MUST_NOT_LEAK = {
   'security.password.min_length': 'LEAKMARK-pw-minlen',
   'security.password.require_special': 'LEAKMARK-pw-special',
   route_external_block_body: 'LEAKMARK-<p>interne Notiz</p>',
+  route_external_block_redirect_url: 'LEAKMARK-https://example.org/',
 };
 
 before(async () => {

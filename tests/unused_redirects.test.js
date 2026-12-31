@@ -8,9 +8,9 @@ const assert = require('node:assert/strict');
 const { setup, teardown, getAgent, getCsrf } = require('./helpers/setup');
 
 const NOT_TAKEN = 'https://example.org/?mark={x}';
-let agent; let csrf; let db; let settings; let unused;
+let appOf; let agent; let csrf; let db; let settings; let unused;
 before(async () => {
-  await setup();
+  ({ app: appOf } = await setup());
   [agent, csrf] = [getAgent(), getCsrf()];
   db = require('../src/db/connection').getDb();
   [settings, unused] = [require('../src/services/settings'), require('../src/services/unusedRedirects')];
@@ -72,6 +72,13 @@ describe('a redirect that is not used', () => {
     await put(`/routes/${id}`, { external_block_action: 'redirect', external_block_redirect_url: 'https://example.org/neu' });
     await put('/settings/route-block-default', { action: 'redirect', redirect_url: 'https://example.org/neu' });
     assert.deepEqual([(await get(`/routes/${id}`)).route.external_block_redirect_unused, (await get('/settings/route-block-default')).data.redirect_unused, unused.list()], [undefined, undefined, []]);
+    settings.set('route_external_block_redirect_url', NOT_TAKEN);
+    const token = require('../src/services/tokens').create({ name: 'read', scopes: ['read-only'] }).rawToken;
+    const asked = await require('supertest')(appOf).get('/api/v1/settings/app').set('Authorization', `Bearer ${token}`).expect(200);
+    assert.ok(!JSON.stringify([asked.body, await get('/settings/app')]).includes('mark'));
+    const bad = await agent.put(`/api/v1/routes/${id}`).set('X-CSRF-Token', csrf).set('Accept-Language', 'de').send({ external_block_action: 'redirect', external_block_redirect_url: NOT_TAKEN }).expect(400);
+    assert.deepEqual([bad.body.code, bad.body.error], ['EXTERNAL_BLOCK_URL_INVALID', bad.body.fields.external_block_redirect_url]);
+    assert.ok([require('../src/i18n/de.json'), require('../src/i18n/en.json')].some((d) => d['error.settings.block_redirect_invalid'] === bad.body.error));
     for (const l of ['de', 'en']) assert.ok(require(`../src/i18n/${l}.json`)['routes.block_redirect_unused']);
   });
 

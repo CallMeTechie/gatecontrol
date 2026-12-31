@@ -309,8 +309,12 @@ test('a sign-in that lets nobody in: a second factor without e-mail and password
   add('si4.example', { two_factor_enabled: 0, two_factor_method: null });
   add('si5.example', { auth_type: 'email_password', password_hash: 'x' });
   add('si6.example', {}, { enabled: 0 });
+  add('si7.example', {}, { basic_auth_enabled: 1 });
+  const con10er = add('si8.example', { auth_type: 'password', email: null, two_factor_enabled: 0, two_factor_method: null });
+  add('si9.example', { auth_type: 'password', password_hash: 'x', two_factor_enabled: 0, two_factor_method: null });
   const rows = (await problems.list({ access: null })).problems.filter((p) => p.kind === 'sign_in_blocked');
-  assert.deepEqual(rows.map((p) => p.id).sort(), ['sign_in:' + code, 'sign_in:' + appCode].sort());
+  assert.deepEqual(rows.map((p) => p.id).sort(), ['sign_in:' + code, 'sign_in:' + appCode, 'sign_in:' + con10er].sort());
+  assert.deepEqual([byId(rows, 'sign_in:' + code).reason, byId(rows, 'sign_in:' + con10er).reason], ['second_factor', 'not_set_up']);
   assert.equal(rows[0].severity, 'warning');
   assert.ok(rows[0].href.startsWith('/routes') && rows[0].entry.fqdn);
   db.prepare("DELETE FROM routes WHERE domain LIKE 'si_.example'").run();

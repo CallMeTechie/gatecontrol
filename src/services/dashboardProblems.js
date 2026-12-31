@@ -28,7 +28,8 @@
 //                        (vpnCert.staleGateways — a short delay is no problem)
 //   net_trial_stuck      a network change on trial was put back, but what follows from it fails (netTrial.js)
 //   sign_in_blocked      the sign-in in front of an entry lets nobody in: a second
-//                        factor after a code, which needs a password nobody has set
+//                        factor after a code, which needs a password nobody has set, or one
+//                        CON10ER asked for that nobody has set up yet
 //   license_offline      the licence server cannot be reached, the signed
 //                        licence runs in its offline grace: days until the
 //                        fallback to Community (error from 3 days left)
@@ -357,10 +358,12 @@ function updateProblem() {
 
 /** Stored before only e-mail and password could have a second factor: the sign-in page asks for a password there is none of. */
 function signInProblems(db, rows, rdpIds) {
-  const ids = new Set(db.prepare(`SELECT route_id FROM route_auth WHERE two_factor_enabled = 1 AND auth_type IN ('email_code', 'totp')
-    AND (COALESCE(password_hash, '') = '' OR COALESCE(email, '') = '')`).all().map((r) => r.route_id));
-  return rows.filter((r) => ids.has(r.id) && r.route_type !== 'l4')
-    .map((r) => ({ id: 'sign_in:' + r.id, kind: 'sign_in_blocked', severity: 'warning', href: entryHref(r, rdpIds), since: null, entry: entryView(r, rdpIds) }));
+  // with a password of the web server in front it is not used; 'password' is what CON10ER makes, to be set up here
+  const why = new Map(db.prepare(`SELECT a.route_id, a.auth_type FROM route_auth a JOIN routes r ON r.id = a.route_id
+    WHERE COALESCE(r.basic_auth_enabled, 0) = 0 AND (a.auth_type = 'password' OR (a.two_factor_enabled = 1 AND a.auth_type IN ('email_code', 'totp')))
+    AND (COALESCE(a.password_hash, '') = '' OR COALESCE(a.email, '') = '')`).all().map((a) => [a.route_id, a.auth_type === 'password' ? 'not_set_up' : 'second_factor']));
+  return rows.filter((r) => why.has(r.id) && r.route_type !== 'l4')
+    .map((r) => ({ id: 'sign_in:' + r.id, kind: 'sign_in_blocked', reason: why.get(r.id), severity: 'warning', href: entryHref(r, rdpIds), since: null, entry: entryView(r, rdpIds) }));
 }
 
 /** A network change that was put back, but not everywhere yet (services/netTrial.js). */

@@ -102,7 +102,6 @@ const PUBLIC_KEYS = new Set([
   'split_tunnel_preset',
   'domains.server_ip_warning',
   'route_external_block_action',
-  'route_external_block_redirect_url',
   'tls.max_attempts',
 ]);
 
