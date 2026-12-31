@@ -45,17 +45,18 @@
 
   // ─── Requests ───
 
-  async function call(method, path, data) {
+  async function call(method, path, data, ms = null) {
     let res;
     let j = null;
     try {
-      res = await fetch(`/api/v1/mcp${path}`, { method, headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-CSRF-Token': window.GC.csrfToken }, body: data === undefined ? undefined : JSON.stringify(data) });
+      res = await fetch(path.startsWith('/api/') ? path : `/api/v1/mcp${path}`, { method, ...(ms ? { signal: AbortSignal.timeout(ms) } : {}), headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-CSRF-Token': window.GC.csrfToken }, body: data === undefined ? undefined : JSON.stringify(data) });
       j = await res.json();
     } catch (_) { j = null; }
     if (j && j.ok) return j;
-    if (res && res.status === 401) window.location.assign('/login');
+    if (res && res.status === 401) window.location.assign(box.dataset.request ? `/login?returnTo=${encodeURIComponent(window.location.pathname)}` : '/login'); // and back to this page
     const e = new Error((j && j.error) || T('mcp.ui.err'));
     e.code = j && j.code;
+    e.silent = !j; // no answer from GateControl at all
     throw e;
   }
   /** Sends it; wants the server to know who it is, it asks with passkey or code and sends exactly the same again. */
@@ -75,19 +76,21 @@
   // ─── One request ───
 
   const LIVE = ['approved', 'running'];
-  const iconOf = (fn) => el('span', { class: 'clc-ic small', 'aria-hidden': 'true' }, [icon(...(fn.startsWith('routes.') ? IC.web : IC.device))]);
+  const iconOf = (fn) => el('span', { class: 'clc-ic small', 'aria-hidden': 'true' }, [icon(...(/^(?:routes|network)\./.test(fn) ? IC.web : IC.device))]);
 
   /** A name Claude gave a device in the last days never stands alone. */
   function valueOf(p) {
     const old = p.was ? el('span', { class: 'clc-was', text: T('mcp.ui.renamed_by_claude', { was: p.was, when: new Date(p.since).toLocaleDateString(lang, { day: 'numeric', month: 'long' }) }) }) : null;
     return [p.rest ? `${p.value}, ${p.rest}` : p.value, old].filter(Boolean);
   }
-  function stepCard(s, many) {
+  /** A sentence of GateControl with its first words in bold: **…** */
+  const rich = (x) => phrase(x).split(/\*\*(.+?)\*\*/).map((t, i) => (i % 2 ? el('b', { text: t }) : t));
+  function stepCard(s, many, warn = true) {
     const rows = s.texts.lines.map((l) => el('div', {}, [el('dt', { text: T(l.key) }), el('dd', { class: l.kind === 'warn' ? 'clc-red' : null, }, l.params.word ? [T(l.params.word, { ...l.params, ...(l.params.at ? { when: when(l.params.at) } : {}) })] : valueOf(l.params))]));
     return [
       el('div', { class: 'clc-what' }, [iconOf(s.function), el('h3', { text: phrase(s.texts.title) })]),
       el('section', { class: 'clc-card' }, [el('dl', { class: 'clc-facts' }, rows), many && s.state !== 'waiting' ? el('p', { class: 'clc-muted', text: T(`mcp.ui.did_step.${s.state}`) }) : null]),
-      ...s.texts.warnings.map((x) => el('div', { class: 'clc-note warn' }, [icon(...IC.warn), el('span', { text: phrase(x) })])),
+      ...(warn ? s.texts.warnings : []).map((x) => el('div', { class: 'clc-note warn' }, [icon(...IC.warn), el('span', {}, rich(x))])),
     ];
   }
 
@@ -95,7 +98,7 @@
     let r = null;
     let factor = null;
     let timer = null;
-    const get = async () => { r = (await call('GET', `/requests/${id}`)).request; };
+    const get = async (ms) => { r = (await call('GET', `/requests/${id}`, undefined, ms)).request; if (r.trial && r.trial.until) clock = { at: performance.now(), left: r.trial.secondsLeft }; };
     const later = (fn, ms) => { clearTimeout(timer); timer = setTimeout(fn, ms); };
 
     /** With the passkey at once: pressing the button is the decision, no second dialog. Everything else through the shared one. */
@@ -145,9 +148,93 @@
       return [...now, r.braked ? note(T('mcp.ui.braked')) : null, yes ? null : factorNote(factor), el('div', { class: 'clc-askbuttons' }, [yes, login, no]), el('p', { class: 'clc-muted center', text: left })];
     }
 
+    // ─── On trial ───
+
+    const TRIAL_S = 180;
+    let clock = null; // { at, left }: what was left when the server said it, by a clock that does not jump
+    let drawn = null;
+    let beat = null;
+    const running = () => !!(r && r.trial && r.trial.until);
+    const secondsLeft = () => (clock ? Math.max(0, Math.ceil(clock.left - (performance.now() - clock.at) / 1000)) : 0);
+    const clockTime = (iso) => new Date(iso).toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' });
+    /** The ring with the time that is left; one of its own for every state, it goes on without the server. */
+    function ring(off) {
+      const ns = 'http://www.w3.org/2000/svg';
+      const s = document.createElementNS(ns, 'svg');
+      s.setAttribute('viewBox', '0 0 120 120');
+      s.setAttribute('aria-hidden', 'true');
+      for (const on of [false, true]) {
+        const c = document.createElementNS(ns, 'circle');
+        [['cx', '60'], ['cy', '60'], ['r', '52'], ['pathLength', '100']].forEach((a) => c.setAttribute(a[0], a[1]));
+        if (on) c.setAttribute('class', 'on');
+        s.append(c);
+      }
+      const time = el('b', { role: 'timer', 'aria-live': 'off' });
+      const tick = () => { const n = secondsLeft(); time.textContent = `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`; s.lastChild.setAttribute('stroke-dasharray', `${Math.min(100, (n / TRIAL_S) * 100)} 100`); };
+      clearInterval(beat);
+      beat = setInterval(tick, 250);
+      tick();
+      return { kids: [s, time], cls: `clc-card clc-clock${off ? ' off' : ''}` };
+    }
+    /** Which of its pictures. The request may take a moment longer than the trial: what has become of it counts already. */
+    function picture(offline) {
+      const t = r.trial;
+      if (['kept', 'changed', 'replaced', 'returned'].includes(t.state)) return t.state;
+      if (offline) return 'offline';
+      if (t.stuck) return 'stuck';
+      if (t.state !== 'trial' || t.whyNot === 'over') return 'back';
+      return t.can.keep ? 'works' : (['not_in_vpn', 'not_fetched', 'no_app', 'not_affected', 'same_computer'].includes(t.whyNot) ? t.whyNot : 'not_yours');
+    }
+    const CLOCK = ['works', 'not_in_vpn', 'not_fetched', 'no_app', 'not_affected', 'same_computer', 'not_yours', 'offline'];
+    function drawTrial(offline = false) {
+      const t = r.trial;
+      const which = picture(offline);
+      const key = [which, t.can.return, t.stuck].join();
+      if (key === drawn) return;
+      drawn = key;
+      const until = t.until ? clockTime(t.until) : '';
+      const steps = r.steps.flatMap((s) => stepCard(s, false, false));
+      document.getElementById('clc-asktitle').textContent = T('mcp.ui.trial.title');
+      const said = phrase({ key: `mcp.ui.trial.${which}.text`, params: { when: until, name: (r.decision && r.decision.by) || '–' } });
+      const text = said.split(/\*\*(.+?)\*\*/).map((x, i) => (i % 2 ? el('b', { text: x }) : x));
+      const face = CLOCK.includes(which) ? ring(offline) : null;
+      if (!face) clearInterval(beat);
+      const words = el('div', {}, [el('h3', { text: T(`mcp.ui.trial.${which}`) }), el('p', {}, text)]);
+      const keep = button(T('mcp.ui.trial.keep'), 'ok', (e) => press(e, async () => { drawn = null; await call('POST', `/api/v1/net-trial/${t.id}/keep`, {}); }), 'btn-primary');
+      keep.disabled = which !== 'works';
+      const back = button(T('mcp.ui.trial.return'), null, (e) => press(e, async () => { drawn = null; await call('POST', `/api/v1/net-trial/${t.id}/return`, {}); }), 'clc-red');
+      const mine_ = !['not_yours', 'same_computer'].includes(which);
+      const focused = body.contains(document.activeElement);
+      body.replaceChildren(...[
+        face ? el('section', { class: face.cls }, [...face.kids, words]) : el('section', { class: 'clc-card' }, [words]),
+        offline || !face ? null : el('div', { class: 'clc-askbuttons' }, [mine_ ? keep : null, t.can.return ? back : null]),
+        offline ? el('div', { class: 'clc-note warn' }, [icon(...IC.warn), el('span', { text: T('mcp.ui.trial.offline.note') })]) : null,
+        ...steps,
+        which === 'works' ? el('div', { class: 'clc-note' }, [icon(...IC.info), el('span', { text: T('mcp.ui.trial.works.note') })]) : null,
+      ].filter(Boolean));
+      say(words.querySelector('h3').textContent);
+      if (focused) (body.querySelector('button:not(:disabled)') || document.getElementById('clc-x')).focus();
+    }
+    /** It is over and did not stay. */
+    function trialOver() {
+      const t = r.trial;
+      const how = t.code === 'person' ? 'person' : t.state;
+      document.getElementById('clc-asktitle').textContent = T('mcp.ui.trial.title');
+      return [
+        card(two(h(T(['changed', 'replaced'].includes(t.state) ? `mcp.ui.trial.over.${t.state}` : 'mcp.ui.trial.over'), 'grey'), [T(`mcp.ui.trial.how.${how}`), t.endedAt ? T('mcp.ui.trial.at', { when: clockTime(t.endedAt) }) : null].filter(Boolean).join(' · '))),
+        ...r.steps.flatMap((s) => stepCard(s, false, false)),
+        t.state === 'returned' ? el('div', { class: 'clc-note' }, [icon(...IC.info), el('span', { text: T(`mcp.ui.trial.hint.${t.place}`) })]) : null,
+        el('div', { class: 'clc-askbuttons' }, [link(T('mcp.ui.to_log'), logOf(), 'btn')]),
+      ].filter(Boolean);
+    }
+
     async function show() {
       clearTimeout(timer);
-      try { const [, s] = await Promise.all([get(), call('GET', '')]); factor = s.factor; } catch (e) {
+      const trying = running();
+      try { const [, s] = await Promise.all([get(trying ? 5000 : null), trying ? { factor } : call('GET', '')]); factor = s.factor; } catch (e) {
+        // it may be cut off by this very change: the time goes on, and so does this page
+        if (trying && e.silent) { drawTrial(true); later(show, 2000); return; }
+        clearInterval(beat);
         body.removeAttribute('aria-busy');
         body.replaceChildren(card(el('p', { role: 'alert', text: e.message }), el('div', {}, [e.code === 'not_found' ? link(T('mcp.ui.to_claude'), '/claude-code') : button(T('mcp.ui.retry'), null, show)])));
         return;
@@ -158,6 +245,10 @@
       const at = document.getElementById('clc-time');
       at.dateTime = r.createdAt;
       at.textContent = new Date(r.createdAt).toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' });
+      if (r.trial && LIVE.includes(r.state)) { drawTrial(); later(show, 2000); return; }
+      clearInterval(beat);
+      drawn = null;
+      if (r.trial && ['returned', 'changed', 'replaced'].includes(r.trial.state)) { body.replaceChildren(...trialOver()); say(body.querySelector('.clc-title').textContent); if (focused) document.getElementById('clc-x').focus(); return; }
       const title = r.byPerson ? T('mcp.ui.ask_undo') : r.undoOf ? T('mcp.ui.ask_undo_claude') : T(r.state === 'open' ? 'mcp.ui.ask' : 'mcp.ui.asked');
       document.getElementById('clc-asktitle').textContent = title;
       const many = r.steps.length > 1;
@@ -189,7 +280,7 @@
 
   let state = null;
   async function load() {
-    try { const [s, c, q] = await Promise.all([call('GET', ''), call('GET', `/computers/${peerId}`), call('GET', '/requests?state=open&limit=50')]); state = { ...s, computer: c.computer, open: q.requests.filter((r) => r.state === 'open' && !r.byPerson && r.access && r.access.peerId === peerId) }; head(); } catch (e) { state = null; body.replaceChildren(card(el('p', { role: 'alert', text: e.message }), el('div', {}, [button(T('mcp.ui.retry'), null, load)]))); }
+    try { const [s, c, q] = await Promise.all([call('GET', ''), call('GET', `/computers/${peerId}`), call('GET', '/requests?state=open&limit=50')]); state = { ...s, computer: c.computer, open: q.requests.filter((r) => (r.state === 'open' || (r.trial && r.trial.until)) && !r.byPerson && r.access && r.access.peerId === peerId) }; head(); } catch (e) { state = null; body.replaceChildren(card(el('p', { role: 'alert', text: e.message }), el('div', {}, [button(T('mcp.ui.retry'), null, load)]))); }
     body.removeAttribute('aria-busy');
     if (state) draw();
   }
@@ -208,7 +299,7 @@
     const out = [];
     if (!state.licensed) { const hint = el('div', { class: 'clc-card' }); hint.append(window.GCLicenseHint ? window.GCLicenseHint.render('api_tokens', { title: T('mcp.ui.license') }) : el('p', { text: T('mcp.ui.license') })); out.push(hint); }
     if (state.stopped) out.push(stopped());
-    state.open.forEach((r) => out.push(card(two(h(T('mcp.ui.ask'), 'amber'), r.steps.map((s) => phrase(s.texts.title)).join(', '), link(T('mcp.ui.look'), `/claude-code/${r.id}`)))));
+    state.open.forEach((r) => out.push(card(two(h(T(r.state === 'open' ? 'mcp.ui.ask' : 'mcp.ui.trial.title'), 'amber'), r.steps.map((s) => phrase(s.texts.title)).join(', '), link(T('mcp.ui.look'), `/claude-code/${r.id}`)))));
     if (!all.length) { if (state.licensed) out.push(first()); } else {
       all.forEach((a) => out.push(...accessCards(a, all.length > 1)));
       if (!state.computer.ready) out.push(agentOld());

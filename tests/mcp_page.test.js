@@ -78,7 +78,7 @@ describe('the page', () => {
 
   it('offers only what can be used; internet never alone', async () => {
     const areas = (await kim.get(B).expect(200)).body.areas;
-    assert.deepEqual(areas.filter((a) => a.usable.length).map((a) => [a.id, a.usable]), [['read', ['alone', 'off']], ['vpn_own', ['alone', 'ask', 'off']], ['outward', ['ask', 'off']], ['devices', ['alone', 'ask', 'off']]]);
+    assert.deepEqual(areas.filter((a) => a.usable.length).map((a) => [a.id, a.usable]), [['read', ['alone', 'off']], ['vpn_own', ['alone', 'ask', 'off']], ['outward', ['ask', 'off']], ['devices', ['alone', 'ask', 'off']], ['server', ['ask', 'off']]]);
     assert.ok(!areas.find((a) => a.id === 'outward').modes.includes('alone'));
     for (const l of ['de', 'en']) {
       const s = require(`../src/i18n/${l}.json`);

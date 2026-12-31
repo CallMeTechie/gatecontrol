@@ -42,19 +42,51 @@ Für jeden Bereich stellst du ein, was gilt:
 |---|---|---|
 | Nachsehen | Zustand, Listen, Protokolle | Allein, Aus |
 | Webadressen, nur im VPN | für diesen Rechner anlegen und schließen | Allein, Fragen, Aus |
-| Ins Internet öffnen | Webadressen anlegen, ein- und ausschalten | Fragen, Aus |
+| Ins Internet öffnen | Webadressen und Hosts anlegen, ändern, ein- und ausschalten, löschen | Fragen, Aus |
 | Geräte und Gateways | Namen, Notizen, Tags und Standorte ändern, Gateways prüfen, Geräte ein- und ausschalten | Allein, Fragen, Aus |
+| Server und Schutz | DNS-Server für alle Geräte ändern, auf Probe | Fragen, Aus |
 
 „Allein“ heißt: ohne dich zu fragen. An deinen eigenen Geräten fragt Claude trotzdem.
 Es fragt auch immer, bevor es ein Gerät ein- oder ausschaltet, seinen Namen im VPN
 ändert oder die Liste der Standorte bearbeitet. Deine eigenen Geräte und den Rechner,
 auf dem es arbeitet, kann es gar nicht ausschalten.
+
+An deinen Webadressen fragt Claude bei jeder Änderung, auch wenn sie nur im VPN
+gelten. Stellt es etwas ins Internet, ist das immer eine eigene Anfrage mit einer
+Warnung. Ist eine Adresse schon im Internet, warnt die Seite auch, wenn Claude sie nur
+woanders hinführt. Adressen, über die du GateControl selbst erreichst, kann es nicht
+ändern.
 Hattest du Claude schon verbunden, sind die neuen Bereiche **aus**, bis du sie
 einschaltest.
 
 Kann Claude nach einem Update in einem Bereich mehr als vorher, fragt es dort
 wieder, bis du „Allein“ neu wählst. Ändert es in kurzer Zeit sehr viel, fragt es
 bei allem, bis du etwas bestätigst.
+
+### Netzänderung auf Probe
+
+Unter „Server und Schutz“ kann Claude die DNS-Server für alle Geräte ändern. Der Bereich
+ist aus, bis du ihn einschaltest.
+
+Lies vor dem Bestätigen die Hinweise auf der Seite. Ein DNS-Server sieht, welche Seiten
+deine Geräte aufrufen, und kann falsche Antworten geben. Das merkst du beim Ausprobieren
+nicht. Übernommen werden die Server von der GateControl-App auf Handys, Tablets, Fernsehern
+und Windows-PCs. Alle anderen Geräte und solche mit eigenen DNS-Servern behalten ihre.
+
+So eine Änderung kann dir den Weg zu GateControl abschneiden. Deshalb gilt sie nach
+deiner Bestätigung zuerst **3 Minuten auf Probe**:
+
+1. Probiere aus, ob alles funktioniert, mit einem Gerät mit der GateControl-App, das
+   mit dem VPN verbunden ist. Bittet dich die Seite darum, verbinde das VPN einmal neu.
+2. Drücke **„Passt so“**. Dann bleibt die Änderung.
+3. Drückst du nichts oder kommst du nicht mehr auf die Seite, stellt GateControl den
+   alten Stand nach 3 Minuten selbst wieder her. Du musst nichts tun.
+
+Verbundene Geräte holen den alten Stand von selbst, wenn sie GateControl erreichen. Findet
+eines keine Seiten mehr, schalte das VPN dort einmal aus und wieder ein.
+
+Lade während der Probe keine WireGuard-Datei und keinen QR-Code: Der neue DNS-Server
+bleibt darin dauerhaft stehen.
 
 ### Domain für Claude
 
