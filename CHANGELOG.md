@@ -1,12 +1,23 @@
 # Changelog
 
-## [Unreleased]
+## [1.379.5] — 2026-12-31
 
-### Features
-- Claude Code kümmert sich um Geräte und Gateways im Alltag: Namen, Tags, Standorte, Prüfen, Ein- und Ausschalten mit Bestätigung
+### Fixes
+- eine offene Adresse stellt neue Einträge der Domain nicht mehr ins Internet (#740)
 
-### Changed
-- Geräte mit dem Namen `wpad` oder `isatap` sind im VPN nicht mehr unter diesem Namen erreichbar, denn Browser und Windows suchen diese Namen von selbst. Gib einem solchen Gerät einen anderen Namen
+---
+
+## [1.379.4] — 2026-12-31
+
+### Fixes
+- Claude Code schaltet nicht die Webadresse aus, über die man GateControl erreicht (#739)
+
+---
+
+## [1.379.3] — 2026-12-31
+
+### Fixes
+- Überwachung hinter einem Gateway fragt das Gerät statt den Server (#737)
 
 ---
 
