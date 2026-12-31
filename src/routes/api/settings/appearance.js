@@ -86,7 +86,7 @@ router.put('/acme-email', async (req, res) => {
       return res.status(400).json({ ok: false, error: req.t('error.settings.acme_email_invalid') });
     }
     const trimmed = raw.trim();
-    if (trimmed && validateEmail(trimmed)) {
+    if (trimmed && (validateEmail(trimmed) || /[{}]/.test(trimmed))) {
       return res.status(400).json({ ok: false, error: req.t('error.settings.acme_email_invalid') });
     }
 

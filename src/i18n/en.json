@@ -1531,7 +1531,7 @@
   "error.settings.block_action_invalid": "Unknown response.",
   "error.settings.block_body_required": "“Own page” needs HTML.",
   "error.settings.block_body_too_large": "The page is larger than 16 KB.",
-  "error.settings.block_redirect_invalid": "Enter a valid http(s) address.",
+  "error.settings.block_redirect_invalid": "Enter a fixed http(s) address, without curly braces.",
   "error.backup.create": "Failed to create backup",
   "error.backup.preview": "Failed to preview backup",
   "error.backup.restore": "Failed to restore backup",

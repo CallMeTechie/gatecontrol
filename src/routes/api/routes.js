@@ -14,6 +14,7 @@ const { requireLimit, requireFeatureField, requireFeature } = require('../../mid
 const { getDb } = require('../../db/connection');
 const { checkDomainPolicy } = require('../../services/routeDomainPolicy');
 const ownership = require('../../services/routeOwnership');
+const { fixedUrl } = require('../../services/caddyValidators');
 const { requireAdminSession, requirePerson } = require('../../middleware/auth');
 const activity = require('../../services/activity');
 const multer = require('multer');
@@ -230,6 +231,13 @@ const EXTERNAL_BLOCK_BODY_MAX = 16384; // 16 KB — see plan Global Constraints
 //              update keep its stored body/url without re-sending it.
 function validateExternalBlock(body, domain, existing) {
   const action = body.external_block_action;
+  const given = body.external_block_redirect_url;
+  if (given != null && String(given).trim() && !fixedUrl(given)) {
+    // stored before only fixed addresses were taken, and not used: the dialog sends it along with something else
+    const unused = action === undefined ? !!existing && existing.external_block_action !== 'redirect' : action !== 'redirect';
+    if (!unused || !existing || String(given) !== existing.external_block_redirect_url) return 'external_block_redirect_url must be a fixed http(s) address';
+    body.external_block_redirect_url = '';
+  }
   if (action === undefined) return null; // not being set
   if (!EXTERNAL_BLOCK_ACTIONS.includes(action)) return 'invalid external_block_action';
 
@@ -246,6 +254,7 @@ function validateExternalBlock(body, domain, existing) {
     let parsed;
     try { parsed = new URL(String(url).trim()); } catch { return 'external_block_redirect_url must be a valid URL'; }
     if (!/^https?:$/.test(parsed.protocol)) return 'external_block_redirect_url must be http(s)';
+    if (!fixedUrl(url)) return 'external_block_redirect_url must be a fixed http(s) address';
     // URL.hostname is always lowercase; normalise the route host the same way.
     const host = String(domain || '').trim().toLowerCase();
     if (host && parsed.hostname === host) return 'redirect target must not be the route host (loop)';

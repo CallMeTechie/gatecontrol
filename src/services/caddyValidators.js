@@ -95,6 +95,30 @@ function expandHeaderValue(value) {
   return String(value).replace(HEADER_PLACEHOLDER_TOKEN_RE, (tok) => HEADER_PLACEHOLDERS[tok]);
 }
 
+/** Braces, also percent-encoded once or more: such a value is no fixed text. */
+function hasBraces(value) {
+  let s = String(value == null ? '' : value).normalize('NFKC');
+  for (let i = 0; i < 4; i++) {
+    if (/[{}]|%7[bd]/i.test(s)) return true;
+    const next = s.replace(/%25/g, '%');
+    if (next === s) return false;
+    s = next;
+  }
+  return true;
+}
+
+/** Text of a person or from the database for a field the web server expands: it comes out there exactly as it is here. */
+function literal(value) { return String(value == null ? '' : value).replace(/[{}]/g, '\\$&'); }
+
+/** A fixed http(s) address, trimmed; null for anything else. */
+function fixedUrl(value) {
+  const s = String(value == null ? '' : value).trim();
+  if (!s || /[\s\p{Cc}]/u.test(s) || hasBraces(s)) return null;
+  let u;
+  try { u = new URL(s); } catch { return null; }
+  return /^https?:$/.test(u.protocol) && !hasBraces(u.href) ? s : null;
+}
+
 function sanitizeRateWindow(window) {
   return VALID_RATE_WINDOWS.includes(window) ? window : '1m';
 }
@@ -104,6 +128,9 @@ function sanitizeStickyCookieName(name) {
 }
 
 module.exports = {
+  hasBraces,
+  literal,
+  fixedUrl,
   CADDY_PLACEHOLDER_RE,
   BOT_BLOCKER_RANGES,
   escapeHtmlForDefender,
