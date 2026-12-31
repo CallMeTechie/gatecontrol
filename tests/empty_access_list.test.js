@@ -199,7 +199,7 @@ describe('somebody has to know', () => {
       const details = { count: 2, items: [{ host: 'a.example.com' }, { host: 'b.example.com' }] };
       const body = hub.coreBody(lang, type, details, {});
       assert.ok(body && !/\{\{|example/.test(body), body);
-      assert.ok(hub.coreFacts(lang, type, details, {}).some((f) => JSON.stringify(f).includes('a.example.com')));
+      assert.deepEqual(hub.coreFacts(lang, type, details, {}).map((f) => f.value), ['a.example.com, b.example.com']);
     }
   });
 
