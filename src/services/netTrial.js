@@ -26,12 +26,12 @@ const control = () => require('./notify/control');
 /**
  * What can be on trial: exactly these settings are put back, nothing beside them. vpn: it may cut the VPN, so „Passt so“
  * counts only from there. effects(): what saving it by hand does as well; may throw, is then tried again. fetch: how an app
- * gets the new state ('config' | 'split', fetched()); „Passt so“ over an old one would prove nothing. apps: only these take it over.
+ * gets the new state ('config' | 'split', fetched()); „Passt so“ over an old one would prove nothing. apps, takes(peer): only these take it over.
  */
 const PLACES = {
-  vpn_dns: { keys: ['custom_dns'], vpn: true, fetch: 'config', effects: () => { control().configChanged({ all: true }); } },
-  // only the Android app asks for it; the ones for Windows, Linux and the TV have a choice of their own
-  split_tunnel: { keys: ['split_tunnel_preset'], vpn: true, fetch: 'split', apps: ['android'], effects: () => { control().configChanged({ all: true }); control().policyChanged({ all: true }); } },
+  // the Linux agent and a config put in by hand never take it over, nor does a device with DNS servers of its own
+  vpn_dns: { keys: ['custom_dns'], vpn: true, fetch: 'config', apps: ['android', 'android-tv', 'windows'], takes: (peer) => !peer.dns, effects: () => { control().configChanged({ all: true }); } },
+  // not here: the split tunnel. Putting it back on the server does not put it back on the devices (docs/feature-net-trial.md)
 };
 
 class TrialError extends Error {
@@ -331,7 +331,7 @@ const until = (t) => new Date(Date.now() + left(t)).toISOString();
 // ─── The person ───
 
 /** The device with this address in the VPN. */
-const peerAt = (ip) => { const plain = String(ip || '').replace(/^::ffff:/i, ''); return db().prepare('SELECT id, allowed_ips, client_platform FROM peers WHERE enabled = 1').all().find((p) => String(p.allowed_ips).split(',').some((x) => x.trim().split('/')[0] === plain)) || null; };
+const peerAt = (ip) => { const plain = String(ip || '').replace(/^::ffff:/i, ''); return db().prepare('SELECT id, allowed_ips, client_platform, dns FROM peers WHERE enabled = 1').all().find((p) => String(p.allowed_ips).split(',').some((x) => x.trim().split('/')[0] === plain)) || null; };
 /** An app has fetched its settings (kind: PLACES.fetch). Only what it got since the trial began counts. */
 function fetched(peerId, kind) {
   try {
@@ -346,13 +346,13 @@ function whyNot(t, who) {
   if (t.state !== 'trial' || left(t) <= 0) return 'over';
   if (t.user_id !== who.userId) return 'not_yours';
   if (claudeAt(who.ip)) return 'same_computer';
-  const { vpn, fetch, apps } = placeOf(t);
+  const { vpn, fetch, apps, takes } = placeOf(t);
   if (vpn && !require('../utils/fromVpn')(who.ip)) return 'not_in_vpn';
   if (fetch) {
     const p = peerAt(who.ip);
     // it works with the settings somebody put into it once: nothing it does says anything about the new ones
     if (!p || !p.client_platform) return 'no_app';
-    if (apps && !apps.includes(p.client_platform)) return 'other_app';
+    if ((apps && !apps.includes(p.client_platform)) || (takes && !takes(p))) return 'not_affected';
     if (!JSON.parse(t.fetched || '[]').includes(p.id)) return 'not_fetched';
   }
   return null;
@@ -438,4 +438,7 @@ function dropAll() { db().prepare("UPDATE net_trials SET state = 'replaced', cod
 /** For the problem list: put back, but what follows from it does not work. */
 function stuck() { const t = all().find((x) => x.state === 'returning' && failing.has(x.id)); return t ? { id: t.id, place: t.place, since: new Date(t.started_at).toISOString() } : null; }
 
-module.exports = { running, ended, get, TRIAL_MS, EFFECT_MS, PLACES, TrialError, run, fetched, mayRestore, keep, giveBack, current, beforeStart, start, stop, untried, dropAll, stuck, _clock: clock, _look: look };
+/** A config handed out now, by hand: it keeps the DNS servers that are on trial for good. → until when, null for no trial */
+function dnsUntil() { const t = live(); return t && t.place === 'vpn_dns' && t.state === 'trial' && left(t) > 0 ? until(t) : null; }
+
+module.exports = { dnsUntil, running, ended, get, TRIAL_MS, EFFECT_MS, PLACES, TrialError, run, fetched, mayRestore, keep, giveBack, current, beforeStart, start, stop, untried, dropAll, stuck, _clock: clock, _look: look };

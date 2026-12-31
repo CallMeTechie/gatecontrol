@@ -37,7 +37,7 @@ const dns = () => settings.get('custom_dns');
 before(async () => {
   w = await world();
   require('../src/services/mcp/functions')._setForTest([]);
-  require('../src/services/license')._overrideForTest({ api_tokens: true, custom_dns: true, split_tunnel_preset: true });
+  require('../src/services/license')._overrideForTest({ api_tokens: true, custom_dns: true });
   trials = require('../src/services/netTrial');
   settings = require('../src/services/settings');
   hub = require('../src/services/notify/hub');
@@ -45,7 +45,9 @@ before(async () => {
   alex = await w.person('alex');
   const pc = w.peer('werkstatt', HOME);
   phone = w.peer('handy', PHONE, kim.id);
-  w.peer('filter', '10.8.0.53');
+  w.peer('filter', '10.8.0.53', kim.id);
+  w.peer('alex-laptop', '10.8.0.50', alex.id);
+  w.peer('niemandes', '10.8.0.51');
   w.db.prepare("UPDATE peers SET client_platform = 'android' WHERE id = ?").run(phone);
   access = await w.access(kim, pc);
   key = require('../src/services/mcp/keys').issue(pc, 'demo', HOME).token;
@@ -61,7 +63,6 @@ beforeEach(async () => {
   await w.requests._idle();
   for (const t of ['mcp_requests', 'net_trials', 'notifications']) w.db.prepare(`DELETE FROM ${t}`).run();
   settings.set('custom_dns', '');
-  settings.set('split_tunnel_preset', '{}');
   at = { wall: Date.now(), up: 5000000, boot: 'eins' };
   trials._clock.now = () => ({ ...at });
   told = [];
@@ -74,7 +75,7 @@ describe('a network change of Claude', () => {
     assert.equal(require('../src/services/mcp/stage').defaults().server, 'off');
     assert.equal((await change('network.dns', { servers: '10.8.0.53' })).error, 'refused');
     areas({ server: 'ask' });
-    assert.equal((await steps([['network.dns', { servers: '10.8.0.53' }], ['network.split_tunnel', { mode: 'exclude', networks: '192.168.1.0/24' }]])).error, 'alone');
+    assert.equal((await steps([['network.dns', { servers: '10.8.0.53' }], ['locations.create', { name: 'Werkstatt' }]])).error, 'alone');
     for (const servers of ['10.8.0.300', 'dns.example.com', '1.1.1.1,1.1.1.1', '1.1.1.1,2.2.2.2,3.3.3.3,4.4.4.4', '::1']) assert.equal((await change('network.dns', { servers })).field, 'servers', servers);
     assert.equal((await change('network.dns', { servers: '' })).error, 'no_change');
   });
@@ -82,8 +83,8 @@ describe('a network change of Claude', () => {
   it('confirmed, tried out, kept from the VPN: done, and the way back is a trial again', async () => {
     const r = await change('network.dns', { servers: '10.8.0.53' });
     const s = (await seen(r.request)).steps[0];
-    assert.deepEqual(s.texts.warnings.map((x) => x.key), ['mcp.warn.trial_first', 'mcp.warn.trial_device', 'mcp.warn.dns_names_gone']);
-    assert.deepEqual(s.texts.lines.map((l) => [l.key, l.params.value || l.params.to]), [['mcp.line.before', '10.8.0.1'], ['mcp.line.after', 'filter']]);
+    assert.deepEqual(s.texts.warnings.map((x) => x.key), ['mcp.warn.trial_first', 'mcp.warn.trial_device', 'mcp.warn.dns_names_gone', 'mcp.warn.dns_back']);
+    assert.deepEqual(s.texts.lines.map((l) => [l.key, l.params.value || l.params.to]), [['mcp.line.before', '10.8.0.1'], ['mcp.line.after', 'filter'], ['mcp.line.for_whom', undefined]]);
     const v = await onTrial(r);
     assert.deepEqual([v.state, v.trial.state, v.trial.secondsLeft, v.trial.can, v.trial.whyNot, dns()], ['running', 'trial', 180, { keep: false, return: true }, 'not_in_vpn', '10.8.0.53']);
     assert.equal((await seen(r.request, PHONE)).trial.whyNot, 'not_fetched');
@@ -145,9 +146,9 @@ describe('a network change of Claude', () => {
 
   it('S4: while one is on, another is neither laid out nor confirmed for nothing', async () => {
     const one = await change('network.dns', { servers: '10.8.0.53' });
-    const two = await change('network.split_tunnel', { mode: 'exclude', networks: '192.168.1.0/24' });
+    const two = await change('network.dns', { servers: '10.8.0.54' });
     const v = await onTrial(one);
-    const three = await change('network.split_tunnel', { mode: 'exclude', networks: '192.168.2.0/24' });
+    const three = await change('network.dns', { servers: '10.8.0.55' });
     assert.equal(three.error, 'trial_running');
     assert.ok(Date.parse(three.until) > 0);
     const open = await seen(two.request);
@@ -158,7 +159,7 @@ describe('a network change of Claude', () => {
     await w.requests._idle();
     assert.equal((await seen(two.request)).can.approve, true);
     await onTrial(two);
-    assert.equal(JSON.parse(settings.get('split_tunnel_preset')).mode, 'exclude');
+    assert.equal(dns(), '10.8.0.54');
   });
 
   it('the server was started again meanwhile: the request waits for the same trial as before', async () => {
@@ -182,34 +183,13 @@ describe('a network change of Claude', () => {
     assert.deepEqual([w.store.request(q.request).state, dns()], ['failed', '10.8.0.53']);
   });
 
-  it('the split tunnel with its names, exactly back', async () => {
-    const was = { mode: 'exclude', networks: [{ cidr: '192.168.1.0/24', label: 'Mein Zuhause' }, { cidr: '10.0.0.0/8', label: '' }], locked: true };
-    settings.set('split_tunnel_preset', JSON.stringify(was));
-    const r = await change('network.split_tunnel', { mode: 'include', networks: '10.8.0.0/24 VPN' });
-    const s = (await seen(r.request)).steps[0].texts;
-    assert.deepEqual(s.lines.map((l) => l.params.value || l.params.word.slice(9)), ['split_exclude', '192.168.1.0/24 (Mein Zuhause)', '10.0.0.0/8', 'yes', 'split_include', '10.8.0.0/24 (VPN)', 'yes', 'android_only']);
-    assert.ok(s.warnings.some((x) => x.key === 'mcp.warn.split_only_these'));
-    assert.deepEqual(s.warnings.slice(0, 2).map((x) => x.key.slice(9)), ['trial_first', 'trial_device_android']);
-    const v = await onTrial(r);
-    trials.fetched(phone, 'split');
-    await keep(v.trial.id).expect(200);
-    await w.requests._idle();
-    const back = await onTrial(await gc('gc_undo', { request: r.request }));
-    assert.deepEqual(JSON.parse(settings.get('split_tunnel_preset')), was);
-    await kim.post(`/api/v1/net-trial/${back.trial.id}/return`, {}, OUT).expect(200);
-    await w.requests._idle();
-    for (const networks of ['192.168.1.0', '192.168.1.0/33', '192.168.1/24', 'x/8', '']) assert.equal((await change('network.split_tunnel', { mode: 'include', networks })).field, 'networks', networks);
-    settings.set('split_tunnel_preset', JSON.stringify({ mode: 'exclude', networks: [{ cidr: '10.0.0.0/8', label: 'a, b' }], locked: false }));
-    assert.equal((await change('network.split_tunnel', { mode: 'off' })).reason, 'no_way_back');
-  });
-
   describe('what the person has to know before (from the review)', () => {
     /** → { lines: [[line, value]], warnings: [word or [word, server]] } */
     const page = async (r) => {
       assert.equal(r.state, 'waiting', JSON.stringify(r));
       const t = (await seen(r.request)).steps[0].texts;
       w.db.prepare('DELETE FROM mcp_requests').run();
-      return { lines: t.lines.map((l) => [l.key.slice(9), l.params.word ? [l.params.word.slice(9), l.params.to].filter(Boolean).join(' ') : [l.params.value, l.params.rest].filter(Boolean).join(' '), ...(l.kind ? [l.kind] : [])]), warnings: t.warnings.slice(2).map((x) => (x.params.server ? [x.key.slice(9), x.params.server] : x.key.slice(9))) };
+      return { lines: t.lines.slice(0, -1).map((l) => [l.key.slice(9), l.params.word ? [l.params.word.slice(9), l.params.to].filter(Boolean).join(' ') : [l.params.value, l.params.rest].filter(Boolean).join(' '), ...(l.kind ? [l.kind] : [])]), warnings: t.warnings.slice(2, -1).map((x) => (x.params.server ? [x.key.slice(9), x.params.server] : x.key.slice(9))) };
     };
 
     it('S1: no DNS server that is no other computer', async () => {
@@ -228,36 +208,35 @@ describe('a network change of Claude', () => {
       assert.deepEqual((await page(await change('network.dns', { servers: '' }))).warnings, [], 'back to GateControl');
     });
 
-    const split = async (now, params) => { settings.set('split_tunnel_preset', JSON.stringify(now)); return change('network.split_tunnel', params); };
-    const off = { mode: 'off', networks: [], locked: false };
-    const inc = (...cidrs) => ({ mode: 'include', networks: cidrs.map((cidr) => ({ cidr, label: '' })), locked: true });
-
-    it('S2: judged by what goes through the VPN afterwards, however it is written', async () => {
-      const is = async (now, params) => { const p = await page(await split(now, params)); return [p.warnings, p.lines.filter(([k]) => k === 'leaves_vpn').map(([, v]) => v)]; };
-      for (const networks of ['0.0.0.0/0', '0.0.0.0/1, 128.0.0.0/1', '1.2.3.4/0']) assert.deepEqual(await is(off, { mode: 'exclude', networks }), [['split_all_past'], []], networks);
-      assert.deepEqual(await is(off, { mode: 'exclude', networks: '192.168.1.0/24' }), [['split_these_past'], []]);
-      assert.deepEqual(await is(off, { mode: 'include', networks: '192.168.1.0/24' }), [['split_only_these'], []]);
-      assert.deepEqual(await is(off, { mode: 'include', networks: '0.0.0.0/0' }), [[], []]);
-      // fewer than before, and the lock
-      assert.deepEqual(await is(inc('10.8.0.0/24', '192.168.1.0/24'), { mode: 'include', networks: '192.168.1.0/24', locked: false }), [['split_only_these', 'split_unlocked'], ['10.8.0.0/24']]);
-      assert.deepEqual(await is(inc('0.0.0.0/0'), { mode: 'include', networks: '10.8.0.0/24' }), [['split_only_these'], ['0.0.0.0/0']]);
-      assert.deepEqual(await is(inc('192.168.1.0/24'), { mode: 'include', networks: '192.168.0.0/16' }), [[], []], 'more than before');
-      assert.deepEqual(await is(inc('192.168.1.0/24'), { mode: 'off' }), [['split_own_choice', 'split_unlocked'], []]);
+    it('T1: „GateControl“ is only the server’s own address; a foreign default is named as one, with its warning', async () => {
+      const cfg = require('../config/default').wireguard;
+      const was = cfg.dns;
+      cfg.dns = ['1.1.1.1'];
+      try {
+        settings.set('custom_dns', '10.8.0.53');
+        for (const servers of ['', '1.1.1.1']) {
+          const p = await page(await change('network.dns', { servers }));
+          assert.deepEqual([p.lines.at(-1), p.warnings], [['after', 'dns_default 1.1.1.1', 'warn'], [['dns_sees', '1.1.1.1'], 'dns_names_gone']], servers || 'empty');
+        }
+        assert.deepEqual((await page(await change('network.dns', { servers: '10.8.0.1' }))).warnings, []);
+      } finally { cfg.dns = was; }
     });
 
-    it('S2: the network of the VPN itself is not taken out, and a name is not another network', async () => {
-      for (const networks of ['10.8.0.0/24 VPN', '10.8.0.0/25', '10.8.0.40/32']) assert.equal((await split(off, { mode: 'exclude', networks })).reason, 'vpn_itself', networks);
-      assert.equal((await split(off, { mode: 'exclude', networks: '10.0.0.0/8' })).state, 'waiting', 'the apps keep the VPN out of it');
-      for (const networks of ['0.0.0.0/0 192.168.1.0/24 Drucker', '10.0.0.0/8 nur 192.168.1.5', '10.0.0.0/8 /24']) assert.equal((await split(off, { mode: 'exclude', networks })).reason, 'looks_like_address', networks);
-      assert.equal((await page(await split(off, { mode: 'exclude', networks: '192.168.1.77/24 Drucker' }))).lines.find(([k]) => k === 'after_network')[1], '192.168.1.0/24 (Drucker)');
+    it('T2: a device in the VPN that is not the person’s own sees it as well', async () => {
+      for (const [servers, who] of [['10.8.0.50', 'alex-laptop (10.8.0.50)'], ['10.8.0.51', 'niemandes (10.8.0.51)']]) assert.deepEqual((await page(await change('network.dns', { servers }))).warnings, [['dns_sees', who], 'dns_names_gone']);
+      assert.deepEqual((await page(await change('network.dns', { servers: '10.8.0.53' }))).warnings, ['dns_names_gone'], 'their own');
     });
 
-    it('S2: only the Android app takes the split tunnel over: another device proves nothing', async () => {
-      const v = await onTrial(await change('network.split_tunnel', { mode: 'exclude', networks: '192.168.1.0/24' }));
-      trials.fetched(phone, 'split');
-      w.db.prepare("UPDATE peers SET client_platform = 'windows' WHERE id = ?").run(phone);
-      try { assert.equal((await keep(v.trial.id)).body.code, 'other_app'); } finally { w.db.prepare("UPDATE peers SET client_platform = 'android' WHERE id = ?").run(phone); }
-      await keep(v.trial.id).expect(200);
+    it('which devices take it over, and how they come back', async () => {
+      const r = await change('network.dns', { servers: '10.8.0.53' });
+      const t = (await seen(r.request)).steps[0].texts;
+      assert.deepEqual([t.lines.at(-1).key, t.lines.at(-1).params.word, t.warnings.at(-1).key], ['mcp.line.for_whom', 'mcp.word.dns_takers', 'mcp.warn.dns_back']);
+    });
+
+    it('the split tunnel is no function: the apps would not go back to the old one', async () => {
+      assert.equal(require('../src/services/mcp/catalog/changes').get('network.split_tunnel'), null);
+      assert.ok(require('../src/services/mcp/catalog/pending.json').includes('PUT /settings/split-tunnel'));
+      assert.ok((await change('network.split_tunnel', { mode: 'off' })).error);
     });
   });
 
@@ -333,7 +312,7 @@ describe('a network change of Claude', () => {
     assert.equal(draws({ state: 'trial', whyNot: 'over' }), 'back');
     assert.equal(draws({ state: 'trial' }, true), 'offline');
     assert.equal(draws({ state: 'trial', can: { keep: true } }), 'works');
-    for (const whyNot of ['not_in_vpn', 'not_fetched', 'no_app', 'other_app', 'same_computer', 'not_yours']) { assert.equal(draws({ state: 'trial', whyNot }), whyNot); assert.ok(clock[1].includes(`'${whyNot}'`)); }
+    for (const whyNot of ['not_in_vpn', 'not_fetched', 'no_app', 'not_affected', 'same_computer', 'not_yours']) { assert.equal(draws({ state: 'trial', whyNot }), whyNot); assert.ok(clock[1].includes(`'${whyNot}'`)); }
     for (const x of ['kept', 'changed', 'replaced', 'returned', 'stuck', 'back']) assert.ok(!clock[1].includes(`'${x}'`), `${x}: no time that runs`);
     // signed out meanwhile: back to this page after signing in, and only to a page the login lets through
     assert.match(src, /status === 401\) window\.location\.assign\(box\.dataset\.request \? `\/login\?returnTo=\$\{encodeURIComponent\(window\.location\.pathname\)\}` : '\/login'\)/);
@@ -343,13 +322,12 @@ describe('a network change of Claude', () => {
   it('everything it says is there in both languages', () => {
     for (const l of ['de', 'en']) {
       const s = require(`../src/i18n/${l}.json`);
-      for (const x of ['works', 'not_in_vpn', 'not_fetched', 'no_app', 'other_app', 'not_yours', 'same_computer', 'offline', 'back', 'kept', 'changed', 'replaced', 'returned', 'stuck']) for (const k of [`mcp.ui.trial.${x}`, `mcp.ui.trial.${x}.text`]) assert.ok(s[k], `${l} ${k}`);
+      for (const x of ['works', 'not_in_vpn', 'not_fetched', 'no_app', 'not_affected', 'not_yours', 'same_computer', 'offline', 'back', 'kept', 'changed', 'replaced', 'returned', 'stuck']) for (const k of [`mcp.ui.trial.${x}`, `mcp.ui.trial.${x}.text`]) assert.ok(s[k], `${l} ${k}`);
       for (const x of ['returned', 'person', 'changed', 'replaced']) assert.ok(s[`mcp.ui.trial.how.${x}`]);
       for (const x of ['running', 'returned', 'returned_now', 'changed', 'replaced', 'too_long']) assert.ok(s[`mcp.ui.reason.trial_${x}`]);
       for (const p of Object.keys(trials.PLACES)) assert.ok(s[`mcp.ui.trial.hint.${p}`]);
-      for (const x of ['trial_device', 'trial_device_android', 'dns_sees', 'dns_sees_claude', 'dns_nobody', 'dns_home', 'dns_names_gone', 'split_all_past', 'split_only_these', 'split_these_past', 'split_own_choice', 'split_unlocked']) assert.ok(s[`mcp.warn.${x}`]);
-      assert.ok(s['mcp.ui.why.trial_running'] && s['mcp.err.trial_running'] && s['mcp.word.android_only'] && s['net_trial.err.other_app']);
-      for (const m of ['off', 'exclude', 'include']) assert.ok(s[`mcp.word.split_${m}`]);
+      for (const x of ['trial_device', 'dns_sees', 'dns_sees_claude', 'dns_nobody', 'dns_home', 'dns_names_gone', 'dns_back']) assert.ok(s[`mcp.warn.${x}`]);
+      assert.ok(s['mcp.ui.why.trial_running'] && s['mcp.err.trial_running'] && s['mcp.word.dns_takers'] && s['mcp.word.dns_default'] && s['pl.dns_trial'] && s['mcp.line.for_whom'] && s['net_trial.err.not_affected']);
     }
   });
 });

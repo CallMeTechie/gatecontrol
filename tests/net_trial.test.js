@@ -75,12 +75,27 @@ describe('by itself', () => {
     assert.deepEqual([w.db.prepare("SELECT 1 FROM settings WHERE key = 'custom_dns'").get(), settings.get('portal.prefix')], [undefined, 'anders']);
   });
 
-  it('the split tunnel the same way', async () => {
+  it('the split tunnel is no place: the apps would not go back', async () => {
     settings.set('split_tunnel_preset', '{"mode":"off"}');
-    await trials.run({ place: 'split_tunnel', userId: kim.id, change: async () => settings.set('split_tunnel_preset', '{"mode":"include"}') });
+    await assert.rejects(trials.run({ place: 'split_tunnel', userId: kim.id, change: async () => assert.fail('must not run') }), /unknown place/);
+    assert.equal(settings.get('split_tunnel_preset'), '{"mode":"off"}');
+    assert.equal(w.db.prepare("SELECT COUNT(*) AS n FROM net_trials WHERE place = 'split_tunnel'").get().n, 0);
+  });
+
+  it('a QR code of now says that the DNS servers stay in it, only while they are on trial and only where they are in it', async () => {
+    const enc = require('../src/utils/crypto').encrypt(`${'x'.repeat(43)}=`);
+    const id = w.peer('von-hand', '10.8.0.77', kim.id);
+    w.db.prepare('UPDATE peers SET private_key_encrypted = ? WHERE id = ?').run(enc, id);
+    const until = async () => (await kim.get(`/api/v1/peers/${id}/qr`).expect(200)).body.dnsTrialUntil;
+    assert.equal(await until(), undefined);
+    await change();
+    assert.ok(Date.parse(await until()) > Date.now());
+    w.db.prepare("UPDATE peers SET dns = '9.9.9.9' WHERE id = ?").run(id);
+    assert.equal(await until(), undefined, 'it has its own');
+    w.db.prepare('UPDATE peers SET dns = NULL WHERE id = ?').run(id);
     wait(180000);
     await trials._look();
-    assert.equal(settings.get('split_tunnel_preset'), '{"mode":"off"}');
+    assert.equal(await until(), undefined);
   });
 
   it('through the real endpoints as well', async () => {
@@ -163,7 +178,7 @@ describe('the server goes down', () => {
 describe('something in between', () => {
   it('a second one is refused while one is on trial', async () => {
     await change();
-    await assert.rejects(trials.run({ place: 'split_tunnel', userId: kim.id, change: async () => assert.fail('must not run') }), (e) => e.code === 'trial_running' && Date.parse(e.extra.until) > Date.now());
+    await assert.rejects(trials.run({ place: 'vpn_dns', userId: kim.id, change: async () => assert.fail('must not run') }), (e) => e.code === 'trial_running' && Date.parse(e.extra.until) > Date.now());
   });
 
   it('a change that fails goes back at once; one that did nothing is none', async () => {
@@ -484,12 +499,15 @@ describe('„Passt so“', () => {
     w.db.prepare('UPDATE net_trials SET fetched = NULL').run();
     assert.equal((await app(`/config/check?peerId=${phone}&hash=${hash}`).expect(200)).body.updated, false);
     assert.equal((await keep()).trial.state, 'kept');
-    // the split tunnel has its own way
-    const s = await trials.run({ place: 'split_tunnel', userId: ida.id, change: async () => settings.set('split_tunnel_preset', '{"mode":"include"}') });
-    await app(`/config?peerId=${phone}`);
-    assert.equal((await ida.get(API, VPN)).body.trial.whyNot, 'not_fetched');
-    await app('/split-tunnel').expect(200);
-    assert.equal((await ida.post(`${API}/${s.id}/keep`, {}, VPN)).body.trial.state, 'kept');
+    // a device that does not take it over proves nothing: the Linux agent, one with DNS servers of its own
+    for (const [col, v] of [['client_platform', 'linux'], ['dns', '9.9.9.9']]) {
+      const was = w.db.prepare(`SELECT ${col} AS v FROM peers WHERE id = ?`).get(phone).v;
+      const x = await change(col === 'dns' ? '10.9.9.8' : '10.9.9.7', { userId: ida.id });
+      await app(`/config?peerId=${phone}`).expect(200);
+      w.db.prepare(`UPDATE peers SET ${col} = ? WHERE id = ?`).run(v, phone);
+      try { const no = await ida.post(`${API}/${x.id}/keep`, {}, VPN); assert.deepEqual([no.status, no.body.code], [403, 'not_affected'], `${col} ${v}`); } finally { w.db.prepare(`UPDATE peers SET ${col} = ? WHERE id = ?`).run(was, phone); }
+      trials.dropAll('test');
+    }
   });
 
   it('never Claude, an API token or the computer Claude works on', async () => {

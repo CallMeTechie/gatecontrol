@@ -4,16 +4,15 @@ Eine Änderung, die den Weg zu GateControl abschneiden kann, gilt zuerst **3 Min
 
 Code: `src/services/netTrial.js`, `src/routes/api/netTrial.js`, Tabelle `net_trials` (Migration 189), Tests `tests/net_trial.test.js`.
 
-**Stand:** Der Dienst, die Seite und die ersten zwei Stellen (DNS-Server, getrennter Tunnel) sind da. Eine Probe löst nur Claude Code aus, mit `network.dns` und `network.split_tunnel` (`services/mcp/catalog/changes/network.js`), immer nach einer Bestätigung. Die Einstellungsseiten speichern weiter sofort.
+**Stand:** Der Dienst, die Seite und die erste Stelle (DNS-Server) sind da. Eine Probe löst nur Claude Code aus, mit `network.dns` (`services/mcp/catalog/changes/network.js`), immer nach einer Bestätigung. Die Einstellungsseiten speichern weiter sofort.
 
 ## 1. Welche Änderungen
 
-**Aufnahme nur, wenn beides stimmt:** Die Änderung kann den Weg der Person abschneiden, und ihr alter Stand besteht nur aus gespeicherten Werten, die sich vollständig zurückschreiben lassen.
+**Aufnahme nur, wenn alles stimmt:** Die Änderung kann den Weg der Person abschneiden, ihr alter Stand besteht nur aus gespeicherten Werten, die sich vollständig zurückschreiben lassen, und **die Geräte kehren danach selbst zum alten Stand zurück**.
 
 | Stelle | Zurückgestellt wird genau |
 |---|---|
 | DNS-Server für die Geräte | `custom_dns` |
-| Getrennter Tunnel (Vorgabe) | `split_tunnel_preset` |
 | Namen im VPN (Zone) | Basisdomain und Teil davor (`vpnNames`) |
 | Adresse des Portals | `portal.base_domain`, `portal.prefix` |
 | Eigene Serveradresse | `server.public_ip`, `server.public_ipv6` |
@@ -27,11 +26,23 @@ Zurückgeschrieben werden nur diese Werte, nie eine ganze Tabelle und nie alle E
 |---|---|---|
 | Adressvergabe, Haus-Failover | Geräte behalten ihre Adresse bis zu Stunden; beide haben einen eigenen, langsameren Rückweg | fragen, mit Warnung |
 | Zertifikat für VPN-Namen ausschalten oder Schlüssel tauschen | Zugangsdaten und alter Schlüssel sind danach gelöscht | fragen, „kein Rückweg“ |
+| Getrennter Tunnel (Vorgabe) | Der Server stellt zurück, die Geräte nicht. Die Android-App schreibt die Vorgabe über die eigenen Werte der Person; heißt der alte Stand „keine Vorgabe“, benutzt sie danach die der Probe weiter. Windows holt die Vorgabe nicht, erzwingt aber den Modus einer gesperrten und behält ihn | noch nicht für Claude. Erst wenn beide Apps Vorgabe und eigene Werte getrennt halten |
 | Funkkanal, Firmware | Geräte ziehen selbst um | fragen, mit Warnung |
 | VPN oder Webserver neu starten | es gibt keinen alten Stand | fragen, mit Warnung |
 | Notleitung, WLAN, Egress-Routen und andere Einstellungen, die **auf einem Gateway** wirken | Der Server kann nur zurückstellen, was er noch erreicht. Verliert das Gateway durch die Änderung sein Internet, kommt der alte Stand dort nicht an | erst, wenn das Gateway selbst zurückstellt (eigener Teil im Gateway-Repo). Bis dahin fragen, mit der Warnung „Kann nur vor Ort behoben werden“ |
 
-**Grenze, die die Seite sagt:** Der Server ist nach 3 Minuten wieder wie vorher. Eine App, die sich den neuen Stand schon geholt hat, merkt das erst, wenn sie den Server wieder erreicht. Bei DNS und getrenntem Tunnel muss man das VPN am Gerät eventuell einmal aus- und einschalten.
+**Grenze, die die Seite sagt:** Der Server ist nach 3 Minuten wieder wie vorher, ein Gerät erst, wenn es das erfährt. Für DNS:
+
+| Gerät | Übernimmt den neuen und den alten Stand |
+|---|---|
+| Android-App, GateControl TV | sofort über den Push-Dienst (`config_changed`, beim Neuverbinden der Verbindung auch über `config_hash`), sonst beim nächsten Verbinden des VPN. Regelmäßig nachfragen tut die App nicht |
+| Windows (Pro, Community) | ebenso, dazu fragt sie alle 5 Minuten nach, mit Push-Dienst alle 30 |
+| Linux-Agent | nie, er benutzt die DNS-Server nicht |
+| Gerät mit eigenen DNS-Servern, von Hand eingetragene Konfiguration | nie, dort bleibt, was eingetragen ist |
+
+Alle Apps fragen beim Verbinden **vor** dem Aufbau des Tunnels. Findet ein Gerät wegen der neuen DNS-Server GateControl nicht mehr, hilft deshalb: VPN dort einmal aus und wieder ein. Das steht vor dem Bestätigen, ohne Verbindung und nach dem Zurückstellen auf der Seite.
+
+Eine WireGuard-Datei oder ein QR-Code von **während** der Probe behält die DNS-Server für immer. Das steht an diesen Stellen der Geräteseite, solange die Probe läuft (`dnsTrialUntil`).
 
 ## 2. Ablauf
 
@@ -54,7 +65,7 @@ Zurückgestellt wird in zwei Schritten: zuerst die Werte in der Datenbank, in ei
 
 - „Passt so“ braucht eine Anmeldung im Browser, aber keinen zweiten Passkey. Die Änderung selbst ist schon bestätigt. Der Knopf beweist nur, dass die Person den Server noch erreicht.
 - **Der Beweis muss den richtigen Weg nehmen:** Betrifft die Änderung das VPN (DNS, Tunnel, Namen), zählt „Passt so“ nur aus dem VPN. Sonst sagt die Seite: „Öffne diese Seite über das VPN.“ Wer über Mobilfunk drückt, würde sonst etwas bestätigen, das er gar nicht geprüft hat.
-- **Die App muss den neuen Stand schon haben:** „Passt so“ zählt erst, wenn das Gerät seine Einstellungen seit Beginn der Probe geholt hat (`GET /client/config`, `/client/config/check` oder `/client/split-tunnel`). Sonst sagt die Seite: „Verbinde das VPN einmal neu.“ (`not_fetched`). Ein Gerät ohne GateControl-App holt nichts, von dort zählt es nie (`no_app`). Den getrennten Tunnel übernimmt nur die Android-App; Windows, Linux und Fernseher zählen dort nicht (`other_app`).
+- **Die App muss den neuen Stand schon haben:** „Passt so“ zählt erst, wenn das Gerät seine Einstellungen seit Beginn der Probe geholt hat (`GET /client/config`, `/client/config/check` oder `/client/split-tunnel`). Sonst sagt die Seite: „Verbinde das VPN einmal neu.“ (`not_fetched`). Ein Gerät ohne GateControl-App holt nichts, von dort zählt es nie (`no_app`). Ebenso wenig von einem, das die Änderung gar nicht übernimmt: der Linux-Agent und Geräte mit eigenen DNS-Servern (`not_affected`).
 - Gibt es die Person nicht mehr, bekommen die übrigen Administratoren die Mitteilungen. Bestätigen kann dann niemand, es stellt sich zurück.
 - Verlängern gibt es nicht.
 
@@ -99,17 +110,17 @@ Es ist die Seite der Anfrage (`/claude-code/<id>`, `public/js/claude-code.js`), 
 | „Keine Verbindung zu GateControl“, ohne Knöpfe | der Server antwortet nicht |
 | „Der alte Stand gilt wieder“ | vorbei; `changed` und `replaced` sagen, was jetzt gilt |
 
-Dazu kommen Texte für `no_app`, `other_app`, `not_yours` und `same_computer`, für das Ende, solange die Anfrage noch nicht abgeschlossen ist (`kept`, `changed`, `replaced`, `returned`), und für ein Zurückstellen, das hängt (`stuck`). Läuft die Anmeldung ab, führt sie auf diese Seite zurück. Auf der Seite des Rechners steht eine laufende Probe oben.
+Dazu kommen Texte für `no_app`, `not_affected`, `not_yours` und `same_computer`, für das Ende, solange die Anfrage noch nicht abgeschlossen ist (`kept`, `changed`, `replaced`, `returned`), und für ein Zurückstellen, das hängt (`stuck`). Läuft die Anmeldung ab, führt sie auf diese Seite zurück. Auf der Seite des Rechners steht eine laufende Probe oben.
 
 ## 8. Für den Code
 ```
 const trial = await netTrial.run({ place: 'vpn_dns', userId, source: 'claude', change: async () => { … } });
 ```
 - `userId` ist die Person, die bestätigt hat. Der Dienst ist nicht auf Claude festgelegt: Eine Einstellungsseite kann ihn genauso benutzen (`source: 'admin'`).
-- Eine neue Stelle ist ein Eintrag in `PLACES`: ihre Schlüssel in `settings`, ob sie das VPN betrifft, wie eine App sie holt (`fetch`) und welche (`apps`), und was beim Speichern von Hand sonst noch geschieht (`effects`). Stellen in anderen Tabellen brauchen eigenes Lesen und Schreiben.
+- Eine neue Stelle ist ein Eintrag in `PLACES`: ihre Schlüssel in `settings`, ob sie das VPN betrifft, wie eine App sie holt (`fetch`) und welche (`apps`, `takes`), und was beim Speichern von Hand sonst noch geschieht (`effects`). Stellen in anderen Tabellen brauchen eigenes Lesen und Schreiben.
 
 | Weg (nur Administrator im Browser) | Wirkung |
 |---|---|
 | `GET /api/v1/net-trial` | die laufende oder letzte Probe, ohne Werte |
-| `POST /api/v1/net-trial/:id/keep` | „Passt so“. 403 `not_yours`, `same_computer`, `not_in_vpn`, `no_app`, `other_app`, `not_fetched`, 409 `over`, `changed` |
+| `POST /api/v1/net-trial/:id/keep` | „Passt so“. 403 `not_yours`, `same_computer`, `not_in_vpn`, `no_app`, `not_affected`, `not_fetched`, 409 `over`, `changed` |
 | `POST /api/v1/net-trial/:id/return` | „Jetzt zurückstellen“ |

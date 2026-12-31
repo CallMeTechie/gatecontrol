@@ -183,9 +183,9 @@
       if (offline) return 'offline';
       if (t.stuck) return 'stuck';
       if (t.state !== 'trial' || t.whyNot === 'over') return 'back';
-      return t.can.keep ? 'works' : (['not_in_vpn', 'not_fetched', 'no_app', 'other_app', 'same_computer'].includes(t.whyNot) ? t.whyNot : 'not_yours');
+      return t.can.keep ? 'works' : (['not_in_vpn', 'not_fetched', 'no_app', 'not_affected', 'same_computer'].includes(t.whyNot) ? t.whyNot : 'not_yours');
     }
-    const CLOCK = ['works', 'not_in_vpn', 'not_fetched', 'no_app', 'other_app', 'same_computer', 'not_yours', 'offline'];
+    const CLOCK = ['works', 'not_in_vpn', 'not_fetched', 'no_app', 'not_affected', 'same_computer', 'not_yours', 'offline'];
     function drawTrial(offline = false) {
       const t = r.trial;
       const which = picture(offline);

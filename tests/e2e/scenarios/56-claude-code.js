@@ -212,7 +212,7 @@ module.exports = (ctx) => {
         await world({ claude: { trial: 'allowed' } });
         const dns = await change('network.dns', { servers: '10.8.0.53' }, 'Der neue Filter läuft auf 10.8.0.53.');
         await page.goto(`${B}/claude-code/${dns.request}`);
-        step('claude: trial: says before that it counts for three minutes, and from where it can be kept', await has('Gilt zuerst 3 Minuten auf Probe.', '.clc-note b') && await has('mit dem VPN verbunden', '.clc-note b') && await has('10.8.0.1 (GateControl)'), dns.error || '');
+        step('claude: trial: says before that it counts for three minutes, and from where it can be kept', await has('Gilt zuerst 3 Minuten auf Probe.', '.clc-note b') && await has('mit dem VPN verbunden', '.clc-note b') && await has('10.8.0.1 (GateControl)') && await has('Alle anderen Geräte und solche mit eigenen DNS-Servern behalten ihre') && await has('VPN dort einmal aus- und wieder einzuschalten'), dns.error || '');
         await pics('30-probe-vorher');
         await page.click('.clc-askbuttons .btn-primary');
         step('claude: trial: not from outside the VPN', await has('Netzänderung auf Probe', '#clc-asktitle') && await has('Verbinde dich mit dem VPN', '.clc-clock h3') && await until(() => document.querySelector('.clc-askbuttons .btn-primary').disabled));
@@ -251,10 +251,6 @@ module.exports = (ctx) => {
         await page.goto(`${B}/claude-code/${dns3.request}`);
         step('claude: trial: says who sees what the devices look up', await has('Der Server 9.9.9.9 sieht, welche Seiten alle deine Geräte aufrufen, und kann falsche Antworten geben.'), dns3.error || '');
         await pics('36-warnung-dns');
-        const past = await change('network.split_tunnel', { mode: 'exclude', networks: '0.0.0.0/0' });
-        await page.goto(`${B}/claude-code/${past.request}`);
-        step('claude: trial: says what goes past the VPN then, and for whom', await has('Danach läuft alles am VPN vorbei') && await has('Handys und Tablets mit der Android-App'), past.error || '');
-        await pics('37-warnung-tunnel');
         // ── A device off: whose it is, what lies behind it ──
         const off = await use('gc_change', { steps: [{ function: 'peers.switch', params: { id: ids.printer, on: false } }], reason: 'Er antwortet seit Tagen nicht mehr.', request_key: 'e2e-drucker-aus' });
         await page.goto(`${B}/claude-code/${off.request}`);

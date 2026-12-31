@@ -261,6 +261,7 @@
  "POST /settings/scan/refresh",
  "POST /settings/scan/test",
  "PUT /settings/security",
+ "PUT /settings/split-tunnel",
  "PUT /settings/tls",
  "DELETE /settings/vpn-cert",
  "PUT /settings/vpn-cert",
