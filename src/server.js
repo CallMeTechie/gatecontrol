@@ -261,6 +261,9 @@ async function start() {
     try { require('./services/mcp').start(); }
     catch (err) { logger.warn({ err: err.message }, 'mcp not started'); }
 
+    // DNS entries nobody made: gone where that changes nothing (services/peerDns.js). Never throws.
+    require('./services/peerDns').settle();
+
     // A network change on trial goes on, or is put back now (services/netTrial.js). Never throws.
     require('./services/netTrial').start();
 

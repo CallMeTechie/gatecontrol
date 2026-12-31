@@ -64,7 +64,8 @@ async function create(data) {
   const { privateKey, publicKey } = await generateKeyPair();
   const presharedKey = await generatePresharedKey();
 
-  const peerDns = data.dns || config.wireguard.dns.join(',');
+  // null: whatever the server says (services/peerDns.js). Only a gateway gets it written down: it finds the names of this server through it.
+  const peerDns = data.dns || (data.peerType === 'gateway' ? config.wireguard.dns.join(',') : null);
   const keepalive = data.persistentKeepalive || config.wireguard.persistentKeepalive;
 
   // Wrap IP allocation + INSERT in a transaction to prevent race conditions
@@ -240,7 +241,7 @@ async function update(id, data, { by = null } = {}) {
     UPDATE peers SET
       name = COALESCE(?, name),
       description = COALESCE(?, description),
-      dns = COALESCE(?, dns),
+      dns = CASE WHEN ? = 1 THEN ? ELSE dns END,
       persistent_keepalive = COALESCE(?, persistent_keepalive),
       enabled = COALESCE(?, enabled),
       tags = COALESCE(?, tags),
@@ -252,7 +253,8 @@ async function update(id, data, { by = null } = {}) {
   `).run(
     data.name !== undefined ? sanitize(data.name) : null,
     data.description !== undefined ? sanitize(data.description) : null,
-    data.dns || null,
+    data.dns === undefined ? 0 : 1, // emptied: as the server says
+    data.dns || (peer.peer_type === 'gateway' ? config.wireguard.dns.join(',') : null),
     data.persistentKeepalive || null,
     data.enabled !== undefined ? (data.enabled ? 1 : 0) : null,
     data.tags !== undefined ? sanitize(data.tags) : null,
@@ -551,9 +553,7 @@ async function getClientConfig(id) {
   } catch (err) { logger.debug({ err: err.message }, 'could not derive server public key; config keeps the placeholder'); }
 
   const ip = peer.allowed_ips.split('/')[0];
-  const settings = require('./settings');
-  const customDns = settings.get('custom_dns');
-  const dns = peer.dns || customDns || config.wireguard.dns.join(',');
+  const dns = require('./peerDns').of(peer);
 
   let conf = `[Interface]
 PrivateKey = ${privateKey}

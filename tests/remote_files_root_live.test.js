@@ -190,7 +190,7 @@ describe('the file area as root', { skip: required ? false : 'GC_TEST_FILES_ROOT
   });
 
   for (const how of ['put', 'rename', 'replace']) {
-    it(`a folder of somebody else is exchanged for a link just when root changes something in it (${how}): what lies behind stays`, async () => {
+    it(`a folder of somebody else is exchanged for a link just when root changes something in it (${how}): what lies behind stays, or it is said where it is`, async () => {
       for (const d of ['fremd', 'dienst']) fs.mkdirSync(p(d));
       fs.writeFileSync(p('fremd/x'), 'harmlos');
       for (const q of ['fremd', 'fremd/x']) fs.chownSync(p(q), SOMEBODY, SOMEBODY);
@@ -198,11 +198,15 @@ describe('the file area as root', { skip: required ? false : 'GC_TEST_FILES_ROOT
       await open();
       const { rename } = s;
       let n = 0;
+      let err;
       s.rename = (a, b) => { if (!n++) { fs.renameSync(p('fremd'), p('weg')); fs.symlinkSync(p('dienst'), p('fremd')); } return rename.call(s, a, b); };
       const u = how === 'replace' ? await Upload.start(s, { dir: p('fremd'), name: 'x', size: 3, replace: true, trash }) : null;
       if (u) await u.append(0, [Buffer.from('neu')]);
-      await assert.rejects(how === 'put' ? trash.put(p('fremd/x')) : u ? u.finish() : folder.rename(s, p('fremd/x'), 'y', { trash }), (e) => e.code === 'moved' && !e.stays, how);
-      assert.deepEqual([fs.readdirSync(p('dienst')), fs.readFileSync(p('dienst/x'), 'utf8'), fs.statSync(p('dienst/x')).uid], [['x'], 'wichtig', 0], how);
+      await assert.rejects(how === 'put' ? trash.put(p('fremd/x')) : u ? u.finish() : folder.rename(s, p('fremd/x'), 'y', { trash }), (e) => { err = e; return e.code === 'moved'; }, how);
+      // exchanged between the last look and the renaming it stays in the bin, and the error says where; else it is back
+      assert.ok(err.place || err.back, how);
+      const at = err.place ? String(trash.fileOf(err.place.bin, err.place.id)) : p('dienst/x');
+      assert.deepEqual([fs.readdirSync(p('dienst')), fs.readFileSync(at, 'utf8'), fs.statSync(at).uid], [err.place ? [] : ['x'], 'wichtig', 0], how);
       assert.equal(fs.readFileSync(p('weg/x'), 'utf8'), 'harmlos', how);
     });
   }

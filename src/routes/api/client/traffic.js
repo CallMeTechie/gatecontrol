@@ -4,7 +4,6 @@ const { Router } = require('express');
 const config = require('../../../../config/default');
 const peers = require('../../../services/peers');
 const routes = require('../../../services/routes');
-const settings = require('../../../services/settings');
 const logger = require('../../../utils/logger');
 const { requirePeerOwnership, verifyMachineBinding, routeAuthSummary, routeStatus } = require('./helpers');
 const { getDb } = require('../../../db/connection');
@@ -98,8 +97,7 @@ router.get('/services', (req, res) => {
  * Returns VPN DNS config so the client can verify DNS goes through VPN
  */
 router.get('/dns-check', (req, res) => {
-  const customDns = settings.get('custom_dns');
-  const vpnDns = customDns || config.wireguard.dns.join(',');
+  const vpnDns = require('../../../services/peerDns').of((req.tokenPeerId && peers.getById(req.tokenPeerId)) || {});
 
   res.json({
     ok: true,

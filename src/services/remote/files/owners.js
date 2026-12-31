@@ -5,14 +5,12 @@
 
 const LIMIT = 256 * 1024;
 
-/** file: /etc/passwd or /etc/group, both name the number third. → Map uid → name; no such file (or an odd one): empty, then the numbers are shown. */
-async function names(sftp, file = '/etc/passwd') {
-  const out = new Map();
+/** The text of a small file; there is none, or an odd one: ''. */
+async function textOf(sftp, file) {
   let h;
-  try { h = await sftp.openFile(file, 'read'); } catch (e) { if (sftp.closed) throw e; return out; }
-  let text = '';
+  try { h = await sftp.openFile(file, 'read'); } catch (e) { if (sftp.closed) throw e; return ''; }
   try {
-    if ((await sftp.fstat(h)).type !== 'file') return out;
+    if ((await sftp.fstat(h)).type !== 'file') return '';
     const parts = [];
     let at = 0;
     while (at < LIMIT) {
@@ -21,13 +19,30 @@ async function names(sftp, file = '/etc/passwd') {
       parts.push(d);
       at += d.length;
     }
-    text = Buffer.concat(parts).toString('utf8');
-  } catch (e) { if (sftp.closed) throw e; } finally { await sftp.closeHandle(h).catch(() => {}); }
-  for (const line of text.split('\n')) {
+    return Buffer.concat(parts).toString('utf8');
+  } catch (e) { if (sftp.closed) throw e; return ''; } finally { await sftp.closeHandle(h).catch(() => {}); }
+}
+
+/** file: /etc/passwd or /etc/group, both name the number third. → Map uid → name; no such file (or an odd one): empty, then the numbers are shown. */
+async function names(sftp, file = '/etc/passwd') {
+  const out = new Map();
+  for (const line of (await textOf(sftp, file)).split('\n')) {
     const [name, , uid] = line.split(':');
     if (/^\d{1,10}$/.test(uid || '') && /^[^\s:]{1,64}$/.test(name) && !out.has(Number(uid))) out.set(Number(uid), name);
   }
   return out;
+}
+
+/** Is the account `uid` the only one in the group `gid`, as the device lists them? Not listed, or cut off: no. */
+async function alone(sftp, gid, uid) {
+  const [group, passwd] = await Promise.all(['/etc/group', '/etc/passwd'].map((f) => textOf(sftp, f)));
+  if (Math.max(group.length, passwd.length) >= LIMIT) return false;
+  const users = passwd.split('\n').map((l) => l.split(':')).filter((x) => x.length > 3);
+  const mine = users.filter((x) => Number(x[2]) === uid).map((x) => x[0]);
+  const groups = group.split('\n').map((l) => l.split(':')).filter((x) => x.length > 3 && x[2] !== '' && Number(x[2]) === gid);
+  return mine.length > 0 && groups.length > 0
+    && groups.every((x) => x[3].split(',').every((n) => !n.trim() || mine.includes(n.trim())))
+    && users.every((x) => Number(x[3]) !== gid || Number(x[2]) === uid);
 }
 
 /**
@@ -43,4 +58,4 @@ async function whoami(sftp) {
   } catch (e) { if (sftp.closed) throw e; return null; } finally { await sftp.closeHandle(h).catch(() => {}); }
 }
 
-module.exports = { names, whoami };
+module.exports = { names, whoami, alone };

@@ -481,7 +481,7 @@ Kind ist, wer in einer nicht archivierten Familiengruppe die Rolle `child` hat (
 
   | Grund | Wann |
   |---|---|
-  | `phone_child_off` | DNS-Schutz im VPN aus oder gerade ausgefallen, oder die VPN-Geräte fragen (auch) einen anderen DNS-Server (`GC_WG_DNS`) |
+  | `phone_child_off` | DNS-Schutz im VPN aus oder gerade ausgefallen, oder die VPN-Geräte fragen (auch) einen anderen DNS-Server („DNS-Server für Peers“ in den Einstellungen, sonst `GC_WG_DNS`) |
   | `phone_child_paused` | DNS-Schutz unterbrochen, für alle oder für diese Person, egal wie lange |
   | `phone_child_rules` | das Profil im VPN hält nicht alles ein, oder „Internet pausieren“ gilt im VPN nicht |
 
