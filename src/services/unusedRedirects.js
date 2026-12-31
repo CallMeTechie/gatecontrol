@@ -14,15 +14,18 @@ const refused = (url) => !!String(url || '').trim() && !fixedUrl(url);
 
 /** Is the default for all addresses one? */
 const inSettings = () => refused(settings.get('route_external_block_redirect_url', ''));
-/** A route for an answer: without such a redirect, and with the word that there is one. */
-const shown = (r) => (r && refused(r.external_block_redirect_url) ? { ...r, external_block_redirect_url: null, external_block_redirect_unused: true } : r);
+const byDefault = () => settings.get('route_external_block_action', 'not_found') === 'redirect';
+/** Would the route send somebody elsewhere? */
+const redirects = (action, inherited) => action === 'redirect' || (inherited && (!action || action === 'inherit'));
+/** A route for an answer: without such a redirect, and with the word that there is one, where it would be used. */
+const shown = (r) => (r && refused(r.external_block_redirect_url) ? { ...r, external_block_redirect_url: null, ...(redirects(r.external_block_action, byDefault()) ? { external_block_redirect_unused: true } : {}) } : r);
 
 /** Those that would be used: → [{ route: id | null (the default), domain }] */
 function list() {
-  const byDefault = settings.get('route_external_block_action', 'not_found') === 'redirect';
-  const rows = getDb().prepare("SELECT id, domain, external_block_action AS a, external_block_redirect_url AS u FROM routes WHERE route_type <> 'l4' AND external_enabled = 0").all().filter((r) => r.a === 'redirect' || (byDefault && (!r.a || r.a === 'inherit')));
+  const inherited = byDefault();
+  const rows = getDb().prepare("SELECT id, domain, external_block_action AS a, external_block_redirect_url AS u FROM routes WHERE route_type <> 'l4' AND external_enabled = 0").all().filter((r) => redirects(r.a, inherited));
   // one without an address of its own takes the default
-  const out = inSettings() && (byDefault || rows.some((r) => !String(r.u || '').trim())) ? [{ route: null, domain: null }] : [];
+  const out = inSettings() && (inherited || rows.some((r) => !String(r.u || '').trim())) ? [{ route: null, domain: null }] : [];
   for (const r of rows) if (refused(r.u)) out.push({ route: r.id, domain: r.domain });
   return out;
 }

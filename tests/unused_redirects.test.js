@@ -66,6 +66,8 @@ describe('a redirect that is not used', () => {
     assert.equal(all.routes.find((r) => r.id === id).external_block_redirect_unused, true);
     assert.deepEqual([preset.data.redirect_url, preset.data.redirect_unused], ['', true]);
     assert.ok(!JSON.stringify([one, all, preset]).includes('mark'));
+    const other = await get(`/routes/${route('anders.example.com', { ...BAD, external_block_action: 'not_found' })}`);
+    assert.deepEqual([other.route.external_block_redirect_url, other.route.external_block_redirect_unused], [null, undefined], 'not used anyway');
     const put = (p, body) => agent.put(`/api/v1${p}`).set('X-CSRF-Token', csrf).send(body).expect(200);
     await put(`/routes/${id}`, { external_block_action: 'redirect', external_block_redirect_url: 'https://example.org/neu' });
     await put('/settings/route-block-default', { action: 'redirect', redirect_url: 'https://example.org/neu' });
