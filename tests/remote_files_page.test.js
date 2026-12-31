@@ -452,10 +452,10 @@ describe('the file area behind the page', { skip: real.skip }, () => {
               const at = String(a[0]);
               let now = null;
               if (k === 'lstat' && at === p('z.conf')) { looked++; now = moved ? 'look' : looked === 2 ? 'free' : null; }
-              if (k === 'rename' && at.includes('/Trash/files/')) now = 'rename';
+              if (k === 'rename' && at.includes('/Trash/files/')) { now = 'rename'; moved = true; } // the look after it is asked for at once
               if (k === 'unlink' && at.endsWith('.trashinfo')) now = 'info';
               if (now === step && how === 'before') stop(this);
-              try { return await real[k].apply(this, a); } finally { if (now === 'rename') moved = true; if (now === step && how === 'after') stop(this); }
+              try { return await real[k].apply(this, a); } finally { if (now === step && how === 'after') stop(this); }
             };
           }
           supertest(app).post('/x/do').send({ op: 'list', dir: id(home) }).then(() => {}, () => {});

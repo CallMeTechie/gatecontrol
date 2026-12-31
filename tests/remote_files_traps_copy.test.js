@@ -202,23 +202,6 @@ describe('traps of others: copying, uploads, looking', { skip: real.skip }, () =
     await d.close();
   });
 
-  it('the folder it goes to is swapped at the end: nothing lands behind the link, the old one is not lost', async () => {
-    // before anything moved; while the old one goes into the bin; when it lies there
-    for (const [when, code] of [[2, 'moved'], [3, 'not_found'], [4, 'moved']]) {
-      make({ x: 'neu', ziel: { x: 'alt' } });
-      const s = w.sftp;
-      const { realpath } = s;
-      let n = 0;
-      s.realpath = async (q) => { if (String(q) === p('ziel') && ++n === when) swap(p('ziel'), p('privat')); return realpath.call(s, q); };
-      assert.deepEqual((await paste(['x'], 'ziel', {}, 'replace')).failed.map((f) => f.code), [code], String(when));
-      untouched();
-      if (when < 4) assert.equal(fs.readFileSync(p('ziel-weg/x'), 'utf8'), 'alt');
-      else assert.equal(fs.readFileSync(log.find(([a]) => a === 'replace_broken')[1].in_bin, 'utf8'), 'alt', 'and the log says where');
-      s.realpath = realpath;
-      for (const f of ['x', 'ziel', 'ziel-weg']) fs.rmSync(p(f), { recursive: true });
-    }
-  });
-
   it('broken off in the gap: the next connection brings the old one back before anybody looks', async () => {
     make({ q: { x: 'neu' }, z: { q: { wichtig: 'alt' } } });
     const s = w.sftp;

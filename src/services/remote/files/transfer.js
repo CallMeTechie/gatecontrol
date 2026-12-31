@@ -18,6 +18,7 @@ const parts = require('./parts');
 const { Staged } = require('./staged');
 const text = require('./text');
 const { openSame } = require('./same');
+const { here } = require('./move');
 const { SftpError } = require('./sftp');
 
 const SIZE_MAX = 10 * 1024 * 1024 * 1024;
@@ -36,7 +37,8 @@ class Upload extends Staged {
   static async start(sftp, { dir, name, size, replace = false, owner = null, trash = null, stamp = null, like = null }) {
     if (!Number.isSafeInteger(size) || size < 0 || (replace && !trash)) throw new SftpError('invalid');
     if (size > (stamp === null ? SIZE_MAX : text.TEXT_MAX)) throw new SftpError('too_large');
-    const folder = (await sftp.realpath(paths.absolute(dir))).raw;
+    const folder = paths.absolute(dir);
+    await here(sftp, [folder]);
     const u = new Upload();
     u.target = paths.join(folder, name);
     Object.assign(u, { sftp, trash, replace, size, owner, stamp, like: like && { ...like, path: paths.join(folder, like.name) }, was: null, at: 0, writing: null });

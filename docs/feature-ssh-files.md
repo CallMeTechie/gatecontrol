@@ -365,8 +365,16 @@ Anfrage landet dort, wohin der Link führt. Das gilt für jeden Teil der Dateien
    laufende Kopie mehr dazugehört, und lässt sich löschen.
 3. **Unfertiges entsteht dort, wo es niemand tauschen kann** (`trash.js`, `place`). Ein Upload liegt neben seinem Ziel nur, wenn dort niemand
    sonst schreiben darf. Geht beides nicht, wird er nur über seine offene Datei geschrieben und kann nach einem Abriss nicht weitergehen.
-4. **Der echte Pfad wird verglichen,** vor und nach dem Lesen eines Ordners beim Kopieren und vor dem letzten Umbenennen (`changed`, `moved`).
-   Das verkleinert die Lücke, schließt sie aber nicht. Deshalb gibt es zusätzlich die Regel für fremde Besitzer.
+4. **Geändert wird nur im Ordner, den die Person gesehen hat.** Ist er ein anderer oder inzwischen ein Link, heißt es `moved`. Das gilt für alles,
+   was etwas ändert, und für das Öffnen eines Textes. Umbenannt wird nur über `move()` und angelegt nur über `make()` (`move.js`):
+   - Die letzte Prüfung geht unmittelbar vor der Änderung hinaus. Mit der Änderung zusammen, ohne auf Antworten zu warten, wird der Ordner davor
+     und danach noch einmal aufgelöst. So ist bekannt, wo sie wirklich stattfand.
+   - Kam etwas anderes als erwartet, wird es sofort zurückgelegt, aber nur an einen Ort, an dem niemand sonst etwas ändern kann. Sonst ließe
+     sich auch der Rückweg umlenken. Dann bleibt es im Papierkorb, und das Protokoll nennt die Stelle (`in_bin`).
+   - Umbenennen im selben Ordner geht als root über den Papierkorb, wenn dort andere etwas ändern dürfen. So ist immer eine der beiden Seiten sicher.
+   - Beim Lesen eines Ordners zum Kopieren wird der echte Pfad davor und danach verglichen (`changed`).
+   - **Rest:** SFTP kann nicht „nur, wenn es noch derselbe Ordner ist“ umbenennen. Eine Datei kann für einen Augenblick im Papierkorb sein, bevor
+     sie zurückkommt. Reißt die Verbindung genau dann ab, bleibt sie dort.
 5. **Was offen ist, wird mit dem verglichen, was am Pfad liegt** (`same.js`): echter Pfad, Besitzer, Gruppe, Rechte, Größe und Zeit, beim Kopieren
    auch mit der gelesenen Liste (`changed`). Eine Datei, die nur wächst, gilt weiter als dieselbe. Das gilt für Kopieren,
    Herunterladen und Textdateien.
