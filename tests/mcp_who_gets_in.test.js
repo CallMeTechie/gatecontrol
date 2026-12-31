@@ -120,7 +120,7 @@ describe('the sign-in', () => {
 
   it('a secret can stay, but not be made: password and app only where they are', async () => {
     const id = route('e.example.com');
-    for (const [p, want] of [[{ by: 'password' }, 'by'], [{ by: 'app' }, 'by'], [{ second: 'app' }, 'second']]) assert.deepEqual(await says('routes.set_sign_in', { id, ...p }), ['params', want, 'not_set_up']);
+    for (const [p, want] of [[{ by: 'password' }, 'by'], [{ by: 'app' }, 'by'], [{ by: 'password', second: 'app' }, 'by']]) assert.deepEqual(await says('routes.set_sign_in', { id, ...p }), ['params', want, 'not_set_up']);
     signIn(id, { auth_type: 'email_password', password_hash: 'x', totp_secret_encrypted: 'y' });
     const r = await change('routes.set_sign_in', { id, by: 'mail' });
     await done(r);
@@ -129,6 +129,10 @@ describe('the sign-in', () => {
     assert.deepEqual([auth(id).auth_type, auth(id).password_hash], ['email_password', 'x']);
     await done(await change('routes.set_sign_in', { id, second: 'app' }));
     assert.deepEqual([auth(id).two_factor_enabled, auth(id).two_factor_method], [1, 'totp']);
+    // without the password the second factor has to go as well, and that is said, not done quietly
+    assert.deepEqual(await says('routes.set_sign_in', { id, by: 'mail' }), ['params', 'second', 'only_with_password']);
+    await done(await change('routes.set_sign_in', { id, by: 'mail', second: 'none' }));
+    assert.equal(auth(id).two_factor_enabled, 0);
     // a parameter for either does not exist
     for (const k of ['password', 'secret', 'totp_secret']) assert.deepEqual(await says('routes.set_sign_in', { id, [k]: 'x' }), ['params', k, 'unknown']);
   });
@@ -183,7 +187,7 @@ describe('the sign-in', () => {
     assert.deepEqual(await says('routes.set_sign_in', { id: route(null, { route_type: 'l4', l4_protocol: 'tcp', l4_listen_port: '7001' }) }), ['params', 'id', 'only_web']);
     assert.deepEqual(await says('routes.set_sign_in', { id: route('g.example.com', { basic_auth_enabled: 1 }) }), ['params', 'id', 'has_password_already']);
     assert.deepEqual(await says('routes.set_sign_in', { id, email: 'nichts' }), ['params', 'email', 'invalid']);
-    assert.deepEqual(await says('routes.set_sign_in', { id, second: 'mail' }), ['params', 'second', 'same_as_first']);
+    assert.deepEqual(await says('routes.set_sign_in', { id, second: 'app' }), ['params', 'second', 'only_with_password']);
     assert.deepEqual(await says('routes.remove_sign_in', { id }), ['no_change']);
     settings.set('smtp_host', '');
     try { assert.deepEqual(await says('routes.set_sign_in', { id }), ['params', 'by', 'no_mail_server']); } finally { settings.set('smtp_host', 'mail.example.com'); }
