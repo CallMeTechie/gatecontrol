@@ -81,6 +81,8 @@ function newHost(p, ctx) {
   const body = { subdomain: p.name, ...(p.host ? { lan_host: p.host } : {}), entries, external_enabled: false, ...(p.note ? { description: p.note } : {}) };
   return { entries, body, lead, fqdn: lower(said(() => hosts().checkCreate(zone.id, body), ctx).fqdn) };
 }
+/** Ports at the device behind a host as it would be made. */
+const newPorts = (p) => { try { return hosts().resolveEntries(p.template ? { template: p.template } : { entries: [{ type: 'http', target_port: p.port }] }).map((e) => e.target_port); } catch { return [p.port]; } };
 const newName = (p) => { const z = zoneOf(p.domain); return z && LABEL.test(p.name) ? lower(zones().fqdnOf(p.name, z.domain)) : null; };
 
 /** What hosts.change makes of a host: names, targets, and which of it really moves. */
@@ -138,7 +140,7 @@ module.exports = {
       const t = zones().zoneTarget(zoneOf(p.domain));
       return is.entries.every((e) => same(e.targets, [leadOf(t, p.host, p.port === undefined ? portOf(e) : p.port, { undo: true, access: {} }).target]));
     },
-    notes: leads.ownNotes,
+    notes: (p, x) => leads.ownNotes(p, x, newPorts(p)),
     async run(p, now, ctx) {
       await leads.notOwn(p.host, ctx);
       const x = newHost(p, ctx);
@@ -192,7 +194,7 @@ module.exports = {
     },
     reached: (p, now) => (p.name === undefined || now.sub === p.name) && (p.note === undefined || now.note === p.note) && (p.aliases === undefined || now.aliases.join(', ') === p.aliases) && (p.serve === undefined || now.serve === p.serve)
       && (p.host === undefined || entriesOf(p.id).filter((r) => r.target_kind === 'gateway').every((r) => r.target_lan_host === p.host)),
-    notes: leads.ownNotes,
+    notes: (p, x) => leads.ownNotes(p, x, entriesOf(p.id).map((r) => r.target_lan_port || r.target_port)),
     async run(p, now, ctx) {
       const x = changed(p, now, ctx);
       if (x.device) await leads.notOwn(p.host, ctx);

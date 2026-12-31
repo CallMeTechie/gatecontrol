@@ -149,6 +149,14 @@ async function control(b) {
   }
   // five times no within an hour is a pause: the pictures want to go on
   if (b.claude && b.claude.calm) db().prepare("DELETE FROM mcp_requests WHERE state = 'rejected'").run();
+  if (b.claude && b.claude.entrance) {
+    require('../../src/services/license')._overrideForTest({ vpn_peers: -1, http_routes: -1, l4_routes: -1, api_tokens: true, route_auth: true, access_windows: true, peer_acl: true, share_links: true });
+    for (const [k, v] of [['smtp_host', 'mail.example.com'], ['smtp_port', '25'], ['smtp_from', 'gc@example.com']]) require('../../src/services/settings').set(k, v);
+    const id = db().prepare("SELECT id FROM routes WHERE domain = 'vorschau.example.com'").get().id;
+    // as it was afterwards: what comes later is taken back only when nobody changed it
+    if (b.claude.entrance === 'off') db().prepare('DELETE FROM route_auth WHERE route_id = ?').run(id);
+    else db().prepare("INSERT OR IGNORE INTO route_auth (route_id, auth_type, email, session_max_age) VALUES (?, 'email_code', 'kim@example.com', 86400000)").run(id);
+  }
   if (b.claude && b.claude.more) db().prepare("UPDATE mcp_accesses SET alone = '{}', brake_at = ?").run(Date.now());
   if (b.claude && b.claude.ended) { db().prepare('UPDATE mcp_web SET ends_at = 1 WHERE ends_at IS NOT NULL').run(); await require('../../src/services/mcp/web').sweep(); }
   if (b.claude && b.claude.moved) db().prepare("UPDATE peers SET description = 'von Kim' WHERE name LIKE 'telefon%'").run();

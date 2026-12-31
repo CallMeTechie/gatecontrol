@@ -42,7 +42,7 @@ Für jeden Bereich stellst du ein, was gilt:
 |---|---|---|
 | Nachsehen | Zustand, Listen, Protokolle | Allein, Aus |
 | Webadressen, nur im VPN | für diesen Rechner anlegen und schließen | Allein, Fragen, Aus |
-| Ins Internet öffnen | Webadressen und Hosts anlegen, ändern, ein- und ausschalten, löschen | Fragen, Aus |
+| Ins Internet öffnen | Webadressen und Hosts anlegen, ändern, ein- und ausschalten, löschen; festlegen, wer hineinkommt | Fragen, Aus |
 | Geräte und Gateways | Namen, Notizen, Tags und Standorte ändern, Gateways prüfen, Geräte ein- und ausschalten | Allein, Fragen, Aus |
 
 „Allein“ heißt: ohne dich zu fragen. An deinen eigenen Geräten fragt Claude trotzdem.
@@ -55,6 +55,13 @@ gelten. Stellt es etwas ins Internet, ist das immer eine eigene Anfrage mit eine
 Warnung. Ist eine Adresse schon im Internet, warnt die Seite auch, wenn Claude sie nur
 woanders hinführt. Adressen, über die du GateControl selbst erreichst, kann es nicht
 ändern.
+
+Claude kann auch ändern, **wer hineinkommt**: die Anmeldung vor einer Webadresse,
+welche Geräte sie erreichen, zu welchen Zeiten, und Gastlinks beenden. Kommen danach
+mehr Leute hinein als vorher, steht das als eigene Anfrage da. Prüfe bei einer Anmeldung
+die E-Mail-Adresse: Wer sie liest, bekommt den Code. Passwörter kann Claude weder sehen
+noch setzen.
+
 Hattest du Claude schon verbunden, sind die neuen Bereiche **aus**, bis du sie
 einschaltest.
 

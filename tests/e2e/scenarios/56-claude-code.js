@@ -243,6 +243,14 @@ module.exports = (ctx) => {
         await look('routes.point', { id: ids.open, device: ids.phone, port: 8080 }, 'Die Seite läuft jetzt auf dem anderen Gerät.', ['Führt bisher zu', 'Alle im Internet', 'landet danach bei diesem Ziel'], '23-ziel');
         await look('routes.add_port', { protocol: 'tcp', listen: 2222, device: ids.printer, port: 22, visible: 'internet' }, 'Für die Fernwartung.', ['Port ins Internet öffnen', 'Port 2222', 'fernsteuern'], '24-port');
         await look('routes.delete', { id: ids.inner }, 'Wird nicht mehr gebraucht.', ['Webadresse löschen', 'Alle Einstellungen gehen verloren', 'lässt sich nicht zurücknehmen'], '25-loeschen');
+        // ── Who gets in ──
+        await world({ claude: { entrance: true } });
+        await look('routes.set_sign_in', { id: ids.inner, minutes: 720 }, 'Damit nur du die Seite siehst.', ['Anmeldung vor eine Webadresse stellen', 'Code per E-Mail an kim@example.com', '12 Stunden'], '40-anmeldung');
+        await look('routes.set_sign_in', { id: ids.open, email: 'gast@example.com' }, 'Der Kunde soll sich anmelden können.', ['Anmeldung vor einer Webadresse ändern', 'gast@example.com', 'eine andere Adresse als deine'], '41-anmeldung-aendern');
+        await look('routes.remove_sign_in', { id: ids.open }, 'Die Seite soll für alle offen sein.', ['Anmeldung vor einer Webadresse entfernen', 'Alle im Internet', 'ohne sich anzumelden'], '42-anmeldung-weg');
+        await look('routes.allow_devices', { id: ids.inner, devices: `${ids.phone},${ids.printer}` }, 'Nur diese beiden brauchen sie.', ['welche Geräte eine Webadresse erreichen', 'Darf hinein', 'Alle anderen Geräte'], '43-geraete');
+        await look('routes.add_times', { id: ids.open, mode: 'allow', times: 'Mo-Fr 08:00-18:00', label: 'Arbeitszeit' }, 'Abends braucht sie niemand.', ['Zugriffszeit für eine Webadresse anlegen', 'Nur Mo-Fr 08:00-18:00', 'Uhr des Servers'], '44-zeiten');
+        await world({ claude: { entrance: 'off' } });
         await world({ claude: { more: true } });
         await page.goto(`${B}/peers/${claude.id}/claude`);
         step('claude: something was added, or it was too much: says why it asks again', await has('kann Claude jetzt mehr als vorher') && await has('in kurzer Zeit sehr viel geändert'));

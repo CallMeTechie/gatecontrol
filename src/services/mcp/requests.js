@@ -192,7 +192,7 @@ async function notesOf(r, who) {
   if (r.state !== 'open' || !access) return [];
   const out = [];
   for (const s of store.steps(r.id)) { const fn = functions.get(s.function); if (fn && fn.notes) out.push(...await fn.notes(store.paramsOf(s), { access, who })); }
-  return [...new Set(out)];
+  return [...new Map(out.map((x) => [JSON.stringify(x), Array.isArray(x) ? { word: x[0], params: x[1] } : x])).values()];
 }
 const purposeOf = (r) => `mcp:approve:${r.id}:${r.digest}`;
 
