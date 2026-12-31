@@ -59,6 +59,7 @@ function defaultScopesFor() {
   return DEFAULT_SCOPES;
 }
 const TOKEN_NAME_PREFIX = 'App: ';
+const REMOTE_PLUGIN = 'gatecontrol-remote';
 
 function _generateCode() {
   const hex = crypto.randomBytes(8).toString('hex').toUpperCase();
@@ -248,6 +249,21 @@ function resolveTokenScopes(requested, userId) {
   return scopes;
 }
 
+const SPELLED = { ä: 'ae', ö: 'oe', ü: 'ue', ß: 'ss', æ: 'ae', œ: 'oe', ø: 'o', ł: 'l', đ: 'd', ð: 'd', þ: 'th', ı: 'i' };
+
+/** A name somebody chose („Jörgs Büro-PC“) as the name of a device in the VPN: Joergs_Buero-PC. '' when nothing readable is left. */
+function _peerNameFrom(text) {
+  const s = String(text || '').normalize('NFC')
+    .replace(/[äöüßæœøłđðþı]/giu, (c) => {
+      const l = SPELLED[c.toLowerCase()];
+      return c === c.toLowerCase() ? l : l[0].toUpperCase() + l.slice(1);
+    })
+    .normalize('NFKD').replace(/\p{M}/gu, '')
+    .replace(/[^\w.-]+/g, '_').replace(/^[^A-Za-z0-9]+/, '').substring(0, 50).replace(/_+$/, '');
+  // „сервер 2“ would be „2“: then rather what the computer calls itself
+  return /[A-Za-z]/.test(s) || !/\p{L}/u.test(String(text)) ? s : '';
+}
+
 function _uniquePeerName(hostname) {
   const db = getDb();
   const baseName = String(hostname || '').replace(/[^\w.\-]/g, '_').substring(0, 50) || 'device';
@@ -389,9 +405,15 @@ async function redeemCode(rawCode, { hostname, platform, clientVersion, fingerpr
     } else {
       const count = db.prepare('SELECT COUNT(*) AS c FROM peers').get().c;
       if (!license.isWithinLimit('vpn_peers', count)) throw _error('limit_reached');
+      // „Fernzugriff“ and „Rechner verbinden“ (services/linuxPairing.js): the name chosen or confirmed in GateControl counts, not
+      // what the computer says when it redeems the code. A device in the VPN has only plain letters, so the name itself stays in
+      // the access and, where it differs, in the description.
+      const chosen = row.ticket_plugin === REMOTE_PLUGIN && row.token_name ? row.token_name : null;
+      const peerName = _uniquePeerName(chosen ? _peerNameFrom(chosen) || _peerNameFrom(hostname) : hostname);
+      const label = _clientLabel(platform, clientVersion);
       peer = await peers.create({
-        name: _uniquePeerName(hostname),
-        description: _clientLabel(platform, clientVersion),
+        name: peerName,
+        description: chosen && chosen !== peerName ? `${label} · ${chosen}` : label,
         tags: _isTv(platform) ? 'tv-client' : _isAndroid(platform) ? 'mobile-client' : 'desktop-client',
         userId: row.user_id,
         actorId: row.issued_by,
