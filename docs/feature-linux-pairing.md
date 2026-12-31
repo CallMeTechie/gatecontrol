@@ -27,7 +27,8 @@ administrator) · page `/rechner-verbinden` (`linux-pair.njk`, `public/js/linux-
   it is full, the oldest one of whoever has the most goes, so nobody can lock the others out.
 * What was approved can be fetched for at least 5 more minutes. When the licence got full in between, the computer is told and can ask
   again as long.
-* Only administrators, only with a browser session, only for themselves. An API token is refused.
+* Only administrators, only with a browser session, only for themselves. An API token is refused, and so is the access for Claude Code
+  ([feature-mcp.md](feature-mcp.md) „Gesperrt“).
 * **Always freshly confirmed** (passkey, else 2FA code, else password). Not only for an account with administrator rights: whether it
   has them says the computer, and one that somebody foists on you can lie. One exception, as everywhere (`middleware/confirmIdentity.js`):
   an account that has nothing to confirm with (company sign-in, no password, no factor) passes without a question within 5 minutes of

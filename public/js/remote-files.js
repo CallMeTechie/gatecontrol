@@ -100,6 +100,8 @@
 
     // ─── frame ───
     var live = el('div', { class: 'rf-sr', role: 'status', 'aria-live': 'polite' });
+    var gateMore = el('span', { text: ' ' + T('gateway_updates') });
+    var gate = el('p', { class: 'rf-gate', hidden: true }, [el('b', { text: T('gateway_title') }), el('span', { text: ' ' + T('gateway_text') }), gateMore]);
     var strip = el('div', { class: 'rf-root', hidden: true }, [icon('shield', 18), el('b', null, [el('span', { class: 'rf-wide', text: T('root_strip') }), el('span', { class: 'rf-slim', text: T('root_strip_short') })]),
       el('button', { class: 'rf-btn', 'aria-label': T('root_end_label'), text: T('root_end'), on: { click: leaveRoot } })]);
     var crumbs = el('nav', { class: 'rf-crumbs', 'aria-label': T('path') });
@@ -117,11 +119,11 @@
     moreBtn.setAttribute('aria-haspopup', 'menu');
     clear(host).classList.add('rf');
     [el('header', { class: 'rf-head' }, [
-      o.onClose ? round('back', T('back'), o.onClose, 'rf-back') : null,
+      o.onClose ? round('back', T('back'), close, 'rf-back') : null,
       el('h2', { class: 'rf-title' }, [T('title'), el('span', { text: o.title ? ' · ' + o.title : '' })]),
       round('refresh', T('refresh'), function () { reload(); }), moreBtn,
-      o.onClose && !o.page ? round('close', T('close'), o.onClose, 'rf-x') : null,
-    ]), strip, crumbs, tools, main, ups, foot, drop, live, frame, pickFiles, pickFolder].forEach(function (n) { host.appendChild(n); });
+      o.onClose && !o.page ? round('close', T('close'), close, 'rf-x') : null,
+    ]), strip, crumbs, gate, tools, main, ups, foot, drop, live, frame, pickFiles, pickFolder].forEach(function (n) { host.appendChild(n); });
 
     function menuOfPage() {
       return [
@@ -233,7 +235,7 @@
       S.fault = null;
       [tools, main, foot, crumbs].forEach(clear);
       main.appendChild(el('p', { class: 'rf-empty', text: T('connecting') }));
-      return act(AREA, 'start').then(function (r) { S.home = r.home; S.write = r.write; S.account = r.account; S.sudo = r.sudo; setRoot(false); return open(r.dir); }, function (e) { S.fault = { code: e.code, dir: null }; draw(); });
+      return act(AREA, 'start').then(function (r) { S.home = r.home; S.write = r.write; S.account = r.account; S.sudo = r.sudo; gate.hidden = !r.gateway; gateMore.hidden = !r.updates; setRoot(false); return open(r.dir); }, function (e) { S.fault = { code: e.code, dir: null }; draw(); });
     }
 
     // ─── „Als Administrator“ ───
@@ -278,6 +280,11 @@
       }
       return rise(undefined);
     }
+    /** Closing „Dateien“ ends the administrator, as the password window says. */
+    function close() {
+      if (!S.root) { o.onClose(); return; }
+      leaveRoot().then(function () { if (!S.root) o.onClose(); });
+    }
     function leaveRoot() {
       var mine = jobs.filter(function (j) { return j.root && active(j); });
       // one that hangs must not keep anybody administrator: it can be ended all the same
@@ -307,10 +314,12 @@
         lost(code, w);
         tell(T('download_failed'), say(code, e.name, w));
       };
-      var url = K.downloadUrl(o.base, Object.assign({ dir: w.dir, id: e.id }, w.root ? { as: 'root' } : {}));
-      if (!url) { tell(T('download_failed'), say('invalid', e.name, w)); return; }
-      frame.src = url;
-      live.textContent = T('download_started', { name: e.name });
+      act(w, 'download', { id: e.id }).then(function (r) {
+        var url = K.downloadUrl(o.base, r.download, w.root);
+        if (!url) throw fault('invalid');
+        frame.src = url;
+        live.textContent = T('download_started', { name: e.name });
+      }).catch(function (x) { tell(T('download_failed'), say(x.code, e.name, w)); });
     }
     function newFolder() {
       var w = here();
@@ -507,7 +516,7 @@
         el('div', { class: 'rf-acts' }, [
           !S.over && S.home && S.fault.dir !== S.home ? el('button', { class: 'rf-btn' + (denied && !rise ? ' is-pri' : ''), text: S.account && !S.root ? T('to_account', { account: S.account }) : T('to_home'), on: { click: function () { open(S.home); } } }) : null,
           rise ? el('button', { class: 'rf-btn is-pri', on: { click: becomeRoot } }, [icon('shield', 15), T('root_open')]) : null,
-          S.over || denied ? null : el('button', { class: 'rf-btn is-pri', text: T('retry'), on: { click: function () { if (S.fault.dir) open(S.fault.dir); else begin(); } } })])]));
+          S.over || denied ? null : el('button', { class: 'rf-btn is-pri', text: T('retry'), on: { click: function () { if (S.fault.dir && c !== 'idle') open(S.fault.dir); else begin(); } } })])]));
       if (S.account && !S.over) foot.appendChild(who());
     }
     function drawSelection(p) {
@@ -563,7 +572,8 @@
         el('label', { class: 'rf-tick' }, [tick]),
         el('button', { class: 'rf-open', title: e.link ? T('link_to', { path: e.link.target || '?' }) : e.name, on: { click: function () { use(e); } } }, [
           el('span', { class: 'rf-ic is-' + k }, [icon(k)]),
-          el('span', { class: 'rf-nm' }, [el('b', { text: e.name }), el('small', { class: e.link ? null : 'rf-sub', text: e.link ? '→ ' + (e.link.target || '?') : [last, date].filter(Boolean).join(' · ') })])]),
+          el('span', { class: 'rf-nm' }, [el('b', { text: e.name }), el('small', { class: e.link ? null : 'rf-sub', text: e.link ? '→ ' + (e.link.target || '?') : [last, date].filter(Boolean).join(' · ') })]),
+          e.replaced ? el('span', { class: 'rf-mark', text: T('replaced') }) : null]),
         el('span', { class: 'rf-c2', text: date }), el('span', { class: 'rf-c3', text: last, title: S.root ? last : null }), more]);
       rows[e.id] = { li: li, tick: tick };
       return li;
@@ -683,6 +693,13 @@
       }
       return next(0);
     }
+    /** Its part goes from the device. No reception just now: again, a few minutes long; then the server does it. */
+    function takeAway(j, u, tries) {
+      if (S.over) return;
+      actOf(j, 'upload_cancel', { upload: u.upload }).catch(function (e) {
+        if (K.again(e.code) && tries < 12) wait(K.backoff(tries) || 30000).then(function () { takeAway(j, u, tries + 1); });
+      });
+    }
     function one(j) {
       j.state = 'run';
       drawUps();
@@ -693,7 +710,7 @@
           if (!u) { j.state = 'stopped'; return null; }
           // from here on there is a part on the device: whatever happens now, also „stopped“ meanwhile, it is taken away
           return Promise.resolve().then(function () { return send(j, u); }).then(function () { check(j); return actOf(j, 'upload_finish', { upload: u.upload }); }).catch(function (e) {
-            if (!S.over) actOf(j, 'upload_cancel', { upload: u.upload }).catch(function () { /* removed after a day */ });
+            takeAway(j, u, 0);
             throw e;
           });
         });
@@ -769,6 +786,12 @@
     });
     function busy() { return jobs.some(active); }
     window.addEventListener('beforeunload', function (e) { if (busy()) { e.preventDefault(); e.returnValue = ''; } });
+
+    // the page goes: the connection to the device and the administrator with it, not after half an hour
+    window.addEventListener('pagehide', function (e) {
+      if (e.persisted || S.over) return;
+      fetch(o.base + '/do', { method: 'POST', keepalive: true, credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': o.csrf }, body: '{"op":"bye"}' }).catch(function () { /* gone */ });
+    });
 
     begin();
     return { reload: reload, busy: busy };

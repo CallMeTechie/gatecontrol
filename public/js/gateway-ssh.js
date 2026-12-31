@@ -115,8 +115,10 @@
 
   function actions(g, v) {
     const open = h('button', { type: 'button', class: 'btn btn-primary', 'data-fk': 'gwssh-open', disabled: !v.canOpen, on: { click: () => openTerminal(g, v) } }, [U.icon('key', 16), t('gwp.ssh.open')]);
+    // the files alone, without a terminal (docs/feature-ssh-files.md); beside the terminal they have a button there
+    const files = v.files ? h('button', { type: 'button', class: 'btn btn-ghost', 'data-fk': 'gwssh-files', disabled: !v.canOpen, on: { click: () => openTerminal(g, v, true) } }, [U.icon('folder', 16), t('gwp.ssh.files')]) : null;
     const log = h('a', { class: 'btn btn-ghost', href: '/logs#events?range=30d&q=gateway_ssh', 'data-fk': 'gwssh-log', text: t('gwp.ssh.log') });
-    return h('div', { class: 'gwe-actions gwssh-actions' }, [open, log]);
+    return h('div', { class: 'gwe-actions gwssh-actions' }, [open, files, log]);
   }
 
   function toggle(g, sw, next) {
@@ -206,18 +208,18 @@
   }
 
   // ─── „Terminal öffnen“ ────────────────────────────────────────────────
-  function openTerminal(g, v) {
-    const dlg = U.openDialog({ title: t('gwp.ssh.dlg_title', { name: g.name || v.name }), returnFk: 'gwssh-open', cls: 'gwssh-dlg' });
+  function openTerminal(g, v, files) {
+    const dlg = U.openDialog({ title: t(files ? 'gwp.ssh.dlg_files_title' : 'gwp.ssh.dlg_title', { name: g.name || v.name }), returnFk: files ? 'gwssh-files' : 'gwssh-open', cls: 'gwssh-dlg' });
     const err = U.errorBox();
     const list = h('ul', { class: 'gwssh-checks' });
     const li = (tone, text) => h('li', { class: 'gwssh-check gwssh-check-' + tone }, [U.icon(tone === 'ok' ? 'check' : (tone === 'warn' ? 'warn' : 'info'), 16), h('span', { text })]);
-    list.append(v.hostKey ? li('ok', t('gwp.ssh.dlg_hk_ok')) : li('warn', t('gwp.ssh.dlg_hk_first')), li('info', t('gwp.ssh.dlg_logged')));
+    list.append(v.hostKey ? li('ok', t('gwp.ssh.dlg_hk_ok')) : li('warn', t('gwp.ssh.dlg_hk_first')), li('info', t(files ? 'gwp.ssh.dlg_files_logged' : 'gwp.ssh.dlg_logged')));
     const rec = h('input', { type: 'checkbox', id: 'gwssh-rec', checked: !!(v.recording && v.recording.available), disabled: !(v.recording && v.recording.available) });
     const recRow = v.recording && v.recording.available
       ? h('label', { class: 'gwe-check gwssh-recrow', for: 'gwssh-rec' }, [rec, ' ', t('gwp.ssh.dlg_rec')])
       : h('p', { class: 'gwe-d gwssh-norec', text: t('gwp.ssh.dlg_norec') });
     const how = h('div', { class: 'gwssh-how' }, [h('p', { class: 'gwe-loading', role: 'status', text: t('gwe.loading') })]);
-    dlg.body.append(list, recRow, how, err);
+    dlg.body.append(...[list, files ? null : recRow, how, err].filter(Boolean));
     const ok = h('button', { type: 'button', class: 'btn btn-primary', 'data-fk': 'gwssh-dlg-ok', disabled: true, text: t('gwp.ssh.dlg_ok') });
     dlg.foot.append(h('button', { type: 'button', class: 'btn btn-ghost', text: t('common.cancel'), on: { click: () => dlg.close(null) } }), ok);
     let opts = null;
@@ -255,7 +257,7 @@
     const go = async () => {
       U.showErr(err, '');
       ok.disabled = true;
-      const body = { record: rec.checked };
+      const body = files ? { files: true } : { record: rec.checked };
       try {
         if (method === 'passkey') {
           const W = window.GCWebAuthn;

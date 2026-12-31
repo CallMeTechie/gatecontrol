@@ -24,7 +24,7 @@ function overview(userId) {
   const stop = accesses.stopped();
   return {
     licensed: accesses.licensed(), stopped: stop ? { by: stop.by, at: iso(stop.at) } : null, factor: factors.view(userId),
-    areas: Object.entries(stage.AREAS).map(([id, [modes, def]]) => ({ id, modes, default: def })),
+    areas: Object.entries(stage.AREAS).map(([id, [modes, def]]) => ({ id, modes, default: def, usable: stage.USABLE[id] || [] })),
     accesses: store.accesses().map((a) => accesses.view(a, userId)),
   };
 }
@@ -49,6 +49,42 @@ function view(r, who) {
 }
 function get(id, who) { requests.tidy(); return view(requests.row(id), who); }
 function list({ access = null, open = null, limit = 50 }, who) { requests.tidy(); return store.list({ accessId: access, open, limit }).map((r) => view(r, who)); }
+
+/** The Linux computers with the agent, for the way to their pages. → [{ id, name, connected }] */
+function computers() {
+  const used = new Set(store.accesses().filter((a) => a.enabled === 1).map((a) => a.peer_id));
+  return accesses.computers().map((p) => ({ id: p.id, name: p.name, connected: used.has(p.id) }));
+}
+
+/** What the head of the page says about one computer. */
+async function computer(id) {
+  const p = accesses.peer(id);
+  if (!p) throw new McpError('not_found');
+  const row = require('../../db/connection').getDb().prepare('SELECT client_platform, client_version FROM peers WHERE id = ?').get(id);
+  let online = false;
+  try { online = (await require('../wireguard').getStatus()).peers.some((x) => x.publicKey === p.public_key && x.isOnline === true); } catch { online = false; }
+  return { id, name: p.name, online, agent: row.client_platform === 'linux' ? row.client_version || null : null, ready: row.client_platform === 'linux' && require('./agents').can(id) };
+}
+
+const LOGGED = ['mcp_access_created', 'mcp_access_changed', 'mcp_access_removed', 'mcp_stopped', 'mcp_resumed', 'mcp_reads_paused'];
+/** What happened with an access: looked up per hour, and what was changed about the access itself. Newest first. */
+function log(id, lang) {
+  if (!store.access(id)) throw new McpError('not_found');
+  const db = require('../../db/connection').getDb();
+  const title = (fn) => { const e = require('./catalog').get(fn); return e ? e[lang === 'en' ? 'en' : 'de'] : fn; };
+  const looked = require('./reads').list(id).map((r) => ({ at: r.at, kind: 'read', reads: r.functions.reduce((s, f) => s + f.n, 0), areas: new Set(r.functions.map((f) => f.id.split('.')[0])).size, functions: r.functions.map((f) => ({ title: title(f.id), n: f.n })) }));
+  const name = db.prepare('SELECT username, display_name FROM users WHERE id = ?');
+  const own = db.prepare(`SELECT event_type, details, created_at FROM activity_log WHERE event_type IN (${LOGGED.map(() => '?').join(',')}) ORDER BY id DESC LIMIT 1000`).all(...LOGGED)
+    .map((r) => ({ type: r.event_type, at: `${r.created_at.replace(' ', 'T')}Z`, d: store.parse(r.details) || {} }))
+    .filter((r) => r.d.accessId === id || r.type === 'mcp_stopped' || r.type === 'mcp_resumed')
+    .map((r) => {
+      const u = Number.isSafeInteger(r.d.userId) && !r.d.reason ? name.get(r.d.userId) : null;
+      const kind = r.type === 'mcp_access_changed' ? (r.d.enabled ? 'changed' : (['identity', 'moved'].includes(r.d.reason) ? r.d.reason : 'off')) : r.type.replace(/^mcp_(access_)?/, '');
+      const looks = ['created', 'changed'].includes(kind) && r.d.areas ? r.d.areas.read : null;
+      return { at: r.at, kind, ...(['alone', 'off'].includes(looks) ? { looks } : {}), by: u ? u.display_name || u.username : null };
+    });
+  return [...looked, ...own].sort((a, b) => (a.at === b.at ? 0 : a.at < b.at ? 1 : -1)).slice(0, 100);
+}
 
 // ─── Accesses ───
 
@@ -131,7 +167,7 @@ function start() {
   const settled = requests.settle().catch((e) => logger.error({ err: e.message }, 'mcp: requests not settled after the restart'));
   if (!timer) {
     timer = setInterval(require('../../utils/loopStall').task('mcp.requests', () => {
-      try { requests.tidy(); factors.watch(); if (Date.now() - pruned > 3600000) { pruned = Date.now(); store.prune(pruned); } } catch (e) { logger.warn({ err: e.message }, 'mcp: tick failed'); }
+      try { require('./parts').sweep(); requests.tidy(); factors.watch(); if (Date.now() - pruned > 3600000) { pruned = Date.now(); store.prune(pruned); } } catch (e) { logger.warn({ err: e.message }, 'mcp: tick failed'); }
     }), TICK_MS);
     timer.unref();
   }
@@ -157,4 +193,4 @@ function beforeRestore() {
   };
 }
 
-module.exports = { McpError, overview, get, list, beginAccess, saveAccess, removeAccess, stopAll, beginResume, resume, propose: requests.propose, beginApprove: requests.beginApprove, approve: requests.approve, reject: requests.reject, onAck, start, halt, beforeRestore };
+module.exports = { McpError, overview, computers, computer, log, get, list, beginAccess, saveAccess, removeAccess, stopAll, beginResume, resume, propose: requests.propose, beginApprove: requests.beginApprove, approve: requests.approve, reject: requests.reject, onAck, start, halt, beforeRestore };

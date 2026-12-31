@@ -1,5 +1,26 @@
 # Changelog
 
+## [1.373.2] — 2026-12-31
+
+### Fixes
+- der Einzeiler für Linux-Rechner sagt, wenn GateControl zu oft gefragt wurde (#721)
+
+---
+
+## [1.373.1] — 2026-12-31
+
+### Fixes
+- agent.sh hält ein entferntes SSH mit aktivem Socket nicht mehr für laufend (#718)
+
+---
+
+## [1.373.0] — 2026-12-31
+
+### Features
+- Dateien auf Gateways und in SSH-Sitzungen des Fernzugriffs (#720)
+
+---
+
 ## [1.372.8] — 2026-12-30
 
 ### Fixes

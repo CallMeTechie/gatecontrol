@@ -521,6 +521,8 @@ const BRIDGE_CLIENT = `(function(){
     openSettings: function () { post({ type: 'gc-settings' }); },
     // the page „Rechner verbinden“ of GateControl (permissions.remote, admin pages only): nothing goes along, the code is typed there
     openLinuxPairing: function () { post({ type: 'gc-linux-pairing' }); },
+    // GateControl's page „Claude Code“ of a computer (permissions.remote, admin pages only): only the number of the device goes along
+    openClaudeCode: function (peerId) { post({ type: 'gc-claude-code', peer: Number(peerId) }); },
     upload: upload,
     saveFile: saveFile,
     keys: keys,

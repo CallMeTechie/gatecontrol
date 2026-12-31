@@ -18,13 +18,13 @@
  */
 
 const { Router } = require('express');
-const { requireAdminSession } = require('../../middleware/auth');
+const { requireAdminSession, requirePerson } = require('../../middleware/auth');
 const plans = require('../../services/assistant/plans');
 const text = require('../../services/assistant/plans/text');
 const logger = require('../../utils/logger');
 
 const router = Router();
-router.use(requireAdminSession);
+router.use(requireAdminSession, requirePerson); // never the access for Claude Code (docs/feature-mcp.md „Gesperrt“)
 router.use((req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
 
 const STATUS = { invalid: 400, confirm_required: 403, confirm_failed: 403, not_found: 404, closed: 409, expired: 409, digest: 409, other_running: 409, stopped: 409, area_off: 409, undo_changed: 409, undo_none: 409,

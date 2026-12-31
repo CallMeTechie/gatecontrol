@@ -352,19 +352,24 @@ function safeIter(source, o) {
  */
 async function* merged(sources, o) {
   const its = sources.map((s) => safeIter(s, o));
-  const heads = await Promise.all(its.map((it) => it.next()));
-  for (;;) {
-    let best = -1;
-    for (let i = 0; i < heads.length; i++) {
-      if (heads[i].done) continue;
-      if (best === -1) { best = i; continue; }
-      const a = heads[i].value.ts;
-      const b = heads[best].value.ts;
-      if (o.desc ? a > b : a < b) best = i;
+  try {
+    const heads = await Promise.all(its.map((it) => it.next()));
+    for (;;) {
+      let best = -1;
+      for (let i = 0; i < heads.length; i++) {
+        if (heads[i].done) continue;
+        if (best === -1) { best = i; continue; }
+        const a = heads[i].value.ts;
+        const b = heads[best].value.ts;
+        if (o.desc ? a > b : a < b) best = i;
+      }
+      if (best === -1) return;
+      yield heads[best].value;
+      heads[best] = await its[best].next();
     }
-    if (best === -1) return;
-    yield heads[best].value;
-    heads[best] = await its[best].next();
+  } finally {
+    // whoever had enough before the end: the files behind it are closed now, not by the garbage collector
+    await Promise.all(its.map((it) => it.return()));
   }
 }
 
@@ -449,6 +454,7 @@ function matchSearch(e, s) {
  *   q        search text (parseSearch), ≤ 300 characters
  *   from/to  epoch ms or ISO
  *   problem  a problem key (logProblems.js)
+ *   people   0: no entry that tells of a person (logPeople.js)
  */
 function parseFilter(query = {}, { allowed = SOURCES } = {}) {
   const levels = list(query.level);
@@ -472,6 +478,7 @@ function parseFilter(query = {}, { allowed = SOURCES } = {}) {
     from,
     to,
     problem: problem || null,
+    impersonal: require('./logPeople').filterOf(query.people),
   };
 }
 
@@ -487,6 +494,7 @@ function problemKeyOf(e) {
 
 /** Everything but level, source and plugin (those are the facets). */
 function matchBase(e, filter) {
+  if (filter.impersonal && !filter.impersonal(e.level, e.fields, e.msg)) return false;
   if (!matchSearch(e, filter.search)) return false;
   if (filter.problem && problemKeyOf(e) !== filter.problem) return false;
   return true;

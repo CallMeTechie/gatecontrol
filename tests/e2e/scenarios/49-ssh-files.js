@@ -159,6 +159,24 @@ module.exports = (ctx) => {
           await p.unroute('**/upload/*');
           await p.unroute('**/do');
         }
+        {
+          // the request to cancel is lost twice (a phone without reception): it is sent again
+          let lost = 0;
+          let release;
+          const held = new Promise((r) => { release = r; });
+          let on;
+          const there = new Promise((r) => { on = r; });
+          await p.route('**/do', async (r) => { if (r.request().postDataJSON().op === 'upload_cancel' && lost < 2) { lost++; await r.abort('connectionreset'); } else await r.fallback(); });
+          await p.route('**/upload/*', async (r) => { on(); await held; await r.continue().catch(() => {}); });
+          await input.setInputFiles([{ name: 'abbruch', mimeType: 'text/plain', buffer: Buffer.from('x') }]);
+          await there;
+          const said = p.waitForResponse((r) => r.url().endsWith('/do') && r.request().postDataJSON().op === 'upload_cancel', { timeout: 15000 }).then(() => true, () => false);
+          await p.getByRole('button', { name: 'abbruch abbrechen' }).click();
+          release();
+          step('files: cancelled without reception: the part goes as soon as it is back', await said && lost === 2 && !partsLeft().length, JSON.stringify([lost, partsLeft()]));
+          await p.unroute('**/upload/*');
+          await p.unroute('**/do');
+        }
 
         // the bin
         await row(p, 'logo.png').locator('input').check();
@@ -334,6 +352,29 @@ module.exports = (ctx) => {
         const items = await r.getByRole('menuitem').allTextContents();
         step('files: read only offers downloading and nothing that changes', items.join() === 'Download' && !(await r.getByRole('button', { name: 'Upload' }).count()), items.join());
         await r.context().close();
+
+        // a gateway: the hint, and what the next update replaces
+        for (const n of ['docker-compose.yml', 'update.sh', 'settings.txt']) fs.writeFileSync(at(n), 'x');
+        app.renew({ gateway: true, replaced: (f) => /(docker-compose\.yml|update\.sh)$/.test(f) });
+        for (const [theme, size] of [['light', undefined], ['dark', { width: 390, height: 780 }]]) {
+          const g = await open({ theme, ...(size ? { size } : {}) });
+          await row(g, 'update.sh').waitFor();
+          const marked = await g.locator('.rf-row', { has: g.locator('.rf-mark') }).locator('.rf-nm b').allTextContents();
+          await ctx.shot(g, '49-files-gateway-' + (size ? 'phone-' : '') + theme, false);
+          step(`files of a gateway (${theme}): the hint, the marks, nothing sideways`, /Das ist dein Gateway\..*Markierte Dateien/.test(await g.locator('.rf-gate').innerText()) && marked.sort().join() === 'docker-compose.yml,update.sh' && await g.evaluate(() => document.documentElement.scrollWidth <= innerWidth), JSON.stringify(marked));
+          await g.context().close();
+        }
+        app.renew({ gateway: true });
+        const g2 = await open();
+        await row(g2, 'update.sh').waitFor();
+        step('files of a gateway without a host updater: no word about marks', !/Markierte/.test(await g2.locator('.rf-gate').innerText()) && !(await g2.locator('.rf-mark').count()));
+        await g2.context().close();
+        app.renew();
+        const g3 = await open();
+        await row(g3, 'update.sh').waitFor();
+        step('files of a device: no hint', !(await g3.locator('.rf-gate').isVisible()));
+        await g3.context().close();
+        for (const n of ['docker-compose.yml', 'update.sh', 'settings.txt']) fs.unlinkSync(at(n));
 
         // beside the terminal, light and dark, and on a phone
         fill();

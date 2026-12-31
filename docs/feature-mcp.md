@@ -7,8 +7,8 @@ Umkehrbare erst nach Bestätigung am Handy, auf Wunsch zeitlich begrenzt ohne R�
 |---|---|---|
 | A | dieser Vertrag, `src/utils/principal.js` | **vorhanden** |
 | B | Zugänge, Anfragen, Bestätigung, Not-Aus (`src/services/mcp/`, `src/routes/api/mcp.js`, Migration 185), noch ohne Eingang und ohne Funktionen | **vorhanden** |
-| C | Verzeichnis der Funktionen mit Wirkung, zuerst alles Lesende | geplant |
-| D | Eingang `/mcp`, Lesen, Oberfläche „Claude Code“ | geplant |
+| C | Verzeichnis (`services/mcp/catalog/`), 188 lesende Funktionen, davon 30 `personal`, Verteiler (`dispatch.js`), Formfilter (`shape.js`), Freitext (`cleaner.js`) | **vorhanden** |
+| D | Eingang `/mcp` (`src/routes/mcp.js`, `services/mcp/{keys,protocol,tools,reads}.js`, Migration 186), Lesen; Seite „Claude Code“ je Rechner | **vorhanden** |
 | E, F | Ändern mit Bestätigung und Rückgängig, dann die übrigen Funktionen | geplant |
 | G | Vollzugriff auf Zeit | geplant |
 | H | Funktionen der Plugins | geplant |
@@ -49,12 +49,14 @@ Unterschiede im Inhalt einer Antwort, bis auf die Fälle in `tests/api_person_fi
 
 Gemessen damit (alle Lizenzmerkmale an): 661 Verwaltungs-Endpunkte in 42 Bereichen, 246 davon GET; 473 lassen nur eine Browser-Sitzung zu (162 GET), 188 auch einen Schlüssel mit `full-access`.
 
-### Was Claude später ist (Teil D und E)
+### Was Claude ist (Teil C)
 
 Ein vierter Wert `claude` mit `accessId`, `userId` und `requestId`. Setzen kann ihn nur der interne Verteiler, über eine `WeakMap` je Anfrage im selben Modul, nicht über ein Feld an `req`.
 Die Folgen sind absichtlich ungleich:
 
-- `personId(req)` ist für Claude `null`. Jeder Wächter „nur Browser-Sitzung“ lehnt also ab, bis er es ausdrücklich anders weiß. Vergisst man einen, ist zu wenig möglich, nie zu viel.
+- `personId(req)` ist für Claude `null`. Was nur ein Mensch darf, fragt danach (`requirePerson`) und lehnt ab. `actorId(req)` nennt die Person, in deren Namen gehandelt wird, und gilt für beide.
+- `requireAdminSession` lässt Claude mit den Rechten der Person durch, damit nicht jeder der 473 Endpunkte einzeln geöffnet werden muss. Ob die Funktion erlaubt ist, hat davor die Stufe entschieden. Was gesperrt ist, hat zusätzlich `requirePerson`;
+  `tests/mcp_dispatch.test.js` ruft jeden gesperrten Endpunkt am Verzeichnis vorbei auf und verlangt eine Ablehnung.
 - `isToken(req)` ist für Claude `false`. Der CSRF-Schutz greift also, und wo nur Schlüssel ausgeschlossen sind, käme Claude durch. Deshalb darf **nur** der Verteiler einen Handler so aufrufen,
   und nur für eine Funktion aus dem Verzeichnis, deren Stufe gerade geprüft ist.
 
@@ -89,7 +91,7 @@ Die Bremse zählt auch hier (siehe „Bremse“). **Entschieden vom Nutzer:** F�
 ohne Rückfrage geht es nur im Vollzugriff auf Zeit.
 
 Ein Zugang ist **unwirksam**, sobald eines davon nicht stimmt: eingeschaltet, kein Not-Aus, Person aktiv und Administrator, Rechner und sein Gerätetoken vorhanden, Lizenzmerkmal da.
-Geprüft wird je Aufruf und vor jedem Schritt. Nach dem Einspielen einer Sicherung sind alle Zugänge aus, offene Anfragen verworfen und jeder Vollzugriff beendet.
+Geprüft wird je Aufruf, bevor das Ergebnis hinausgeht noch einmal, und vor jedem Schritt. Ein abgelaufener Rechner zählt vom Ablauf an, nicht erst, wenn ihn der Aufräumer abschaltet. Nach dem Einspielen einer Sicherung sind alle Zugänge aus, offene Anfragen verworfen und jeder Vollzugriff beendet.
 
 **Ein Zugang geht von selbst aus**, wenn sich etwas ändert, worauf er beruht. Nur die Person schaltet ihn mit einer Bestätigung wieder ein:
 
@@ -111,9 +113,11 @@ Entschieden wird **je Faktor** (`reauth.begin`, Option `factor` als Funktion): Z
 - Wer den Faktor untergeschoben hat, sitzt an einer offenen Sitzung. Deshalb gelten alle Mitteilungen `mcp_*` **nur auf dem Gerät als gelesen, das sie selbst bestätigt**, nie durch das Portal oder ein anderes Gerät. Im Portal bleiben sie so lange ungelesen.
 - Erinnerung nach 24 Stunden und am Tag, bevor der Faktor zählt (bei kürzerer Frist zur Hälfte), außerdem sofort, wenn ein Gerät der Person in dieser Zeit verschwindet (`factors.watch`, alle 30 Sekunden). Ein Faktor, von dem noch niemand
   erfahren hat, wird dabei nachgeholt.
-- Die E-Mail geht an die heutige Adresse, an die beim Einrichten und an die davor, wenn sie in den 7 Tagen davor geändert wurde. Die alte Adresse wird nach 14 Tagen gelöscht.
-- **„Das war ich nicht“** geht ohne Anmeldung, auch vom Sperrbildschirm, weil es nur wegnimmt: Es stoppt Claude überall, beendet alle Browser-Sitzungen der Person und entfernt genau diesen Faktor (`services/mcp/factors.js`). Es wirkt **einmal** und nur,
-  solange der Faktor nicht zählt. Ist er der einzige der Person, bleibt er, damit nicht das Passwort allein genügt und niemand ausgesperrt wird; für Claude ist er dann auf Dauer gesperrt (Code `factor_blocked`), auch nach dem Einspielen einer Sicherung.
+- Die E-Mail geht an die heutige Adresse, an die beim Einrichten und an die davor, wenn sie in den 7 Tagen davor geändert wurde. Die alte Adresse wird nach 14 Tagen gelöscht. Die erste Meldung zu einem Faktor geht
+  immer hinaus; danach höchstens 6 E-Mails je Person und Tag und je Faktor höchstens dreimal „Gerät verschwunden“.
+- **„Das war ich nicht“** geht ohne Anmeldung, auch vom Sperrbildschirm, weil es nur wegnimmt: Es stoppt Claude überall, beendet alle Browser-Sitzungen der Person und entfernt genau diesen Faktor (`services/mcp/factors.js`). Es wirkt **einmal** je
+  Faktor, bis 30 Tage nachdem er zählt. Zählt er beim Drücken schon, wird er nicht mehr entfernt, alles andere geschieht trotzdem, und eine zweite Mitteilung (`mcp_factor_stays`) sagt, was noch zu tun ist. Ist er der einzige der Person, bleibt er, damit nicht das Passwort allein genügt und niemand ausgesperrt wird; für Claude ist er dann auf Dauer gesperrt (Code `factor_blocked`), auch nach dem Einspielen einer Sicherung (erkannt an der Kennung des Passkeys oder am
+  Zeitpunkt, nicht am Namen der Person).
 - „Anmeldung ansehen“ führt nach der Anmeldung zum eigenen Konto. Danach das Passwort ändern.
 
 **Mitteilung an alle Geräte der Person**, wenn ein Zugang eingeschaltet oder gelockert wird und wenn er von selbst ausgeht.
@@ -129,7 +133,8 @@ Entschieden wird **je Faktor** (`reauth.begin`, Option `factor` als Funktion): Z
 | `mcp_marks` | kind (`user`, `peer`), ref, rev, factor_lost_at, old_email, email_changed_at. Trigger schreiben hier. Baut eine spätere Migration `users`, `peers`, `api_tokens` oder `admin_passkeys` neu auf, muss sie die Trigger wieder anlegen (Test) |
 | `mcp_factors` | user_id, factor, since, counts_at, mail, devices, told_at, reminded, pressed_at, blocked |
 | `mcp_tokens` (D) | hash, access_id, peer_ip, expires_at |
-| `mcp_reads` (D) | access_id, Stunde, function, Anzahl (kein Inhalt) |
+| `mcp_reads` (D) | access_id, Stunde, function, Anzahl, erste Zeit in der Stunde (kein Inhalt) |
+| `mcp_agents` (D) | peer_id, seen_at: Rechner, deren Agent Claude Code kennt |
 | `mcp_full` (G) | id, access_id, by_user, started_at, ends_at, ended_reason, backup_id, counts |
 
 Sie stehen in keiner Sicherung und werden aus der Kopie der Datenbank vor einer Migration entfernt. Wird der Rechner oder die Person gelöscht, bleibt die Zeile ohne Bezug und wirkt nicht mehr.
@@ -187,8 +192,9 @@ Vor jeder Stufe `refuse`. Die Sperre steht im Verteiler **und** in den Handlern 
 - Alles unter `/api/v1/mcp`.
 - **Die Person, der der Zugang gehört**, nach betroffener Person, nicht nach Pfad: ihre Anmeldung (Passwort, 2FA, Passkeys, E-Mail-Adresse, Rolle, ein und aus, Löschen), ihre Sitzungen und neue Geräte auf ihren Namen. An **ihren vorhandenen Geräten**
   gesperrt sind Zugang, Schlüssel, Ausschalten, Löschen und Besitzer; Name, Beschreibung und übrige Einstellungen fragen immer. Sonst bliebe in einem Haushalt mit einer Person fast nichts zu verwalten.
+  Dazu gehört „Rechner verbinden“ (`/linux-pairing`): Ansehen, Bestätigen und Ablehnen macht nur die Person selbst.
   Das gilt für `/profile`, `/me`, `/settings/profile|password` ebenso wie für `/users/:id/…`, Gerätecodes und Schlüssel mit ihr als Ziel. Trifft eine Funktion mehrere Personen, genügt es, dass sie darunter ist.
-- **Sitzungen auf anderen Rechnern:** Bildschirm, RDP, VNC, Kiosk, Terminal, Dateisitzungen (`services/remote/files`), SSH zu Gateways samt Schlüssel und Einrichten, Aufzeichnungen ansehen. Ebenso jede Funktion eines Plugins, die
+- **Sitzungen auf anderen Rechnern:** Bildschirm, RDP, VNC, Kiosk, Terminal, Dateisitzungen (`services/remote/files`), SSH zu Gateways samt Schlüssel, Einschalten und Einrichten, Aufzeichnungen ansehen. Ebenso jede Funktion eines Plugins, die
   so etwas öffnet. In so einer Sitzung könnte ein angemeldeter Browser stehen.
 - **Der eingebaute KI-Assistent ganz** (`/assistant`): auch fragen, Karten und Aufträge anlegen. Sonst schriebe Claude Pläne auf eine zweite Freigabeseite.
 - Einstellungen und Regeln der Mitteilungszentrale (`/notify/settings`, `/notify/rules`). Meldungen dieses Zugangs werden außerdem **unabhängig von allen Regeln** zugestellt.
@@ -211,13 +217,28 @@ Solche Adressen sind als „von Claude angelegt“ gekennzeichnet. Sie schließe
 
 - Antworten werden Feld für Feld gebaut, nie durchgereicht.
 - Zugriffsprotokolle **ohne Abfrageteil** (alles ab `?`). Was wie ein Einmal-Link aussieht (lange zufällige Teile eines Pfads), wird gekürzt.
-- Eine **Lesebremse**: 600 Abfragen je Stunde und Zugang. Darüber `too_many_reads` bis zum Ende der Stunde und ein Eintrag im Protokoll. Sie stört keine Arbeit, begrenzt aber das Abziehen von Netzdaten.
-- `personal` statt `read`: DNS-Anfragen je Gerät, Anwesenheit und Standorte, Mitteilungsverlauf, Gespräche mit der KI, Diagnosepakete, Kamerabilder, E-Mails, Chats, Tresor.
+- **Nicht zu viel auf einmal** (`slots.js`): Zwei Abfragen je Zugang und vier insgesamt arbeiten gleichzeitig, weitere bekommen nach 5 Sekunden `busy`. Der Platz wird erst frei, wenn der Endpunkt wirklich fertig ist, nicht wenn niemand mehr wartet. Das Lesen großer Protokolle gibt nach 8 ms
+  allen anderen die Gelegenheit, dranzukommen, auch wenn ein Administrator im Browser fragt.
+- Eine **Lesebremse**: 600 Abfragen je Stunde und Zugang, jeder Teil einer Antwort zählt. Darüber `too_many_reads` bis zum Ende der Stunde und ein Eintrag im Protokoll. Sie stört keine Arbeit, begrenzt aber das Abziehen von Netzdaten.
+- **`personal`** ist, was jemand getan hat und wann oder wo jemand war: Aktivitätsprotokoll, Zugriffe auf Webadressen auch über die Web-Firewall, Anmeldungen und Sperren, Geräte im Heimnetz, DNS-Anfragen, Datenverkehr im Verlauf und je Gerät,
+  Standorte, Mitteilungen und ihre Empfänger, gesperrte Adressen, Nutzung der KI, Diagnosepakete, Kamerabilder, E-Mails, Chats, Tresor. Dazu **Rohtext fremder Programme**: Protokolle der Plugins, Ausgabe eines gescheiterten Gateway-Updates.
+- **`read`** ist, was es gibt, wie es eingestellt ist und ob es geht. Bei gewöhnlichen VPN-Geräten steht dort nur online ja oder nein, Zeitpunkte und Mengen nur bei Gateways. **Prüfstein und Test:** Meldet sich jemand an, ruft etwas auf, kommt nach Hause
+  oder benutzt sein Gerät, ändert sich keine einzige `read`-Antwort, auch keine Zahl und kein Name eines verborgenen Feldes. Das ist auch der Grund, warum `read` keine Zähler über Persönliches kennt: Mit `from` und `to` ließe sich daraus ein Zeitpunkt lesen.
+- Protokolle mit `read` sind nur **Warnungen und Fehler** des Server-Protokolls und von den Plugins nur, dass, wann und mit welchem bekannten Fehler etwas war, nicht der Text. Zeilen, die von einer Person erzählen (Konto, Token, Adresse, Gerät außer Gateways), fehlen ganz,
+  auch in den Zahlen (`people=0`, `src/services/logPeople.js`). Aus dem Rest werden Adressen (IP, MAC, E-Mail) herausgenommen. Ein **Name, der im Satz selbst steht, bleibt** stehen; den erkennt kein Filter. Die Seiten des Administrators zeigen weiter alles.
+- **Kein Orakel:** Kein Parameter sucht in Rohdaten. Wer fragen darf „gibt es einen Eintrag mit …?“, liest auch, was die Antwort verbirgt. Ein Parameter hat deshalb eine feste Form (Zahl, Zeit, Zeiger, Wort, Auswahl) und sortiert nur nach etwas, das die
+  Antwort zeigt. `q` gibt es bei wenigen Funktionen (`find`): Es durchsucht die **fertig gefilterte** Antwort dieser einen Seite. Ein Eintrag lässt sich nicht über seine Kennung oder seinen Schlüssel holen, beide hängen am Rohtext.
+- **Freitext** (`cleaner.js`): Namen mit geheimem Teil samt Wert (`smtp_password=`, `"accessToken":`, `token X`, `--token X`), `Authorization` und `Cookie` bis zum Zeilenende, Anmeldung in Adressen, alles hinter `?`, bekannte Schlüsselformen, Codes in Gruppen,
+  lange Zufallswerte; dazu Steuer-, Richtungs- und unsichtbare Zeichen. **Das ist ein Netz mit Löchern:** Ein Passwort, das ein gewöhnliches Wort in einem gewöhnlichen Satz ist, kommt durch. Was nicht hinausdarf, wird im Verzeichnis nicht benannt.
+- **Server-Protokoll nur mit benannten Feldern** (`FIELDS` in `reads/operation.js`). Alle anderen stehen als „vorhanden, nicht gezeigt“ in `hidden`, nur mit Namen.
+- **Kennungen haben eine feste Form:** eine Zahl, bei Plugins ein Name, der nicht das Wort eines Nachbar-Endpunkts ist (`history`, `updates`).
+- **Lesen schreibt nichts.** `GET /settings/backup/ssh-key` legt beim ersten Mal ein Schlüsselpaar an und ist deshalb keine lesende Funktion.
 
 ### Tests, ohne die nichts dazukommt
 
 - **Vollständig:** Ein Verwaltungs-Endpunkt ohne Eintrag und ohne begründete Ausnahme macht die CI rot, ebenso `always: false` ohne `why`.
-- **Köder:** Jede Funktion, lesend **und ändernd**, läuft gegen gesetzte Köder-Geheimnisse. Gesucht wird in der Antwort, in Fehlertexten und im Protokoll. Antworten, die selbst ein Geheimnis sind (Einladung, Gastlink, Einrichtungspaket,
+- **Köder:** Jede Funktion, lesend **und ändernd**, läuft gegen gesetzte Köder-Geheimnisse, auf drei Wegen: in der Datenbank und in Antworten von außen (so weit sie dort etwas zum Beschreiben hat, die Zahl steht in der Ausgabe des Tests), in jedem Text und jedem Objekt
+  ihrer echten Antwort, und in jedem Text der Form, die das Verzeichnis beschreibt. Gesucht wird in der Antwort, in Fehlertexten und im Protokoll. Antworten, die selbst ein Geheimnis sind (Einladung, Gastlink, Einrichtungspaket,
   MQTT-Passwort), tragen `secretOut` und liefern dem Modell „verborgen“.
 - **Gesperrt:** jede gesperrte Funktion über Verzeichnis, Plugin-Weg, Mehrfachschritt und normale API.
 
@@ -332,10 +353,24 @@ im Schlüssel gespeicherten. Die Quelle kommt aus Caddy: `trust proxy` muss `loo
 
 - `gc_change` wartet nie. `gc_wait` antwortet nach höchstens 100 Sekunden, Fortschritt alle 15: `waiting`, `done`, `rejected`, `expired`, `changed`, `failed`. Bricht der Strom ab, endet nur das Warten, nie die Anfrage.
 - Nur die lesenden Werkzeuge und `gc_wait` tragen `readOnlyHint`. Einen so gekennzeichneten Aufruf kann Claude Code nach einem Abriss von selbst wiederholen. `request_key` ist Pflicht, damit auch ein wiederholtes `gc_change` nichts doppelt tut.
-- Ergebnisse höchstens 40.000 Zeichen, mit Blättern. Über 50.000 legt Claude Code sie als Datei ab. Beschreibungen und `instructions` höchstens 4.096 Zeichen, das Wichtigste zuerst.
+- Ergebnisse höchstens 40.000 Zeichen, mit Blättern, höchstens 5 Teile. Alle Teile stammen aus demselben Augenblick (`parts.js`: nur im Speicher, 3 Minuten, zwei Antworten je Zugang, beim Entzug weg; danach `part_gone`), und bei jedem steht, dass es fremde Daten sind. Über 50.000 legt Claude Code sie als Datei ab. Beschreibungen und `instructions` höchstens 4.096 Zeichen, das Wichtigste zuerst.
 - Fehler in Parametern kommen als Ergebnis mit `isError`, damit das Modell sie berichtigen kann.
 - **Nicht** über Rückfragen im Terminal bestätigen: Ein Hook kann sie beantworten.
 - Die Aufgaben-Erweiterung (`io.modelcontextprotocol/tasks`) kann Claude Code ab 2.1.304. Sie kann `gc_wait` später ergänzen, Voraussetzung ist sie nicht.
+
+## Oberfläche
+
+`/peers/<id>/claude` (`claude-code.njk`, `claude-code.js`), eine Seite des Kerns. Hinein geht es über „Claude Code“ im Menü (`/claude-code`; sichtbar mit Lizenz, sobald es einen Linux-Rechner mit Agent gibt; bei genau einem direkt zu dessen Seite)
+und über „⋯“ beim Rechner unter „Peers / Clients“.
+
+- Sie zeigt nur, was sich benutzen lässt: `stage.USABLE`. In D ist das „Nachsehen“ mit „Allein“ und „Aus“. „Fragen“ fehlt, weil es noch keine Rückfrage gibt. **Alles andere speichert sie als „Aus“**, damit mit E nichts zu gelten beginnt, was niemand gesehen hat.
+- Ohne zweiten Faktor führt sie zu dessen Einrichtung (`/profile#passkeys`, `/profile#two-factor`), ein zu junger wird mit Datum genannt.
+- Was eine Bestätigung braucht, sagt der Server (`confirm_required`); die Seite fragt dann mit dem gemeinsamen Dialog (`GCConfirm.run`) und schickt genau dasselbe noch einmal.
+- Niemand kann sie einbetten: `frame-ancestors 'none'` und `X-Frame-Options: DENY`.
+- Das Plugin „Fernzugriff“ verwaltet nichts. Es kann nur dorthin verlinken: `GC.openClaudeCode(peerId)`, aus der Nachricht zählt nur die geprüfte Nummer.
+- Dazu `GET /api/v1/mcp/computers`, `GET /computers/:id` (Name, online, Version des Agenten) und `GET /accesses/:id/log` (je Stunde, was nachgesehen wurde, ohne Inhalt; dazu Änderungen am Zugang und der Not-Aus).
+
+**Geprüft mit dem echten Claude Code** (2.1.358, Version `2026-07-28`, Modell durch einen Platzhalter ersetzt) und mit dem offiziellen SDK 1.32.3 (`2025-11-25`), jeweils direkt gegen `/mcp`, noch ohne den Agenten.
 
 ## Agent und Server
 
@@ -363,9 +398,11 @@ Mit dem Gerätetoken wie alle Aufrufe des Agenten (Bindung an den Rechner einges
 | 404 | – | Server ohne diese Funktion |
 | 429 | – | zu oft |
 
+- Höchstens 20 gültige Schlüssel je Zugang; ein weiterer verdrängt den ältesten. Stören kann das nur, wer das Gerätetoken hat, und der Agent holt sich dann einen neuen.
 - `gcm_`-Schlüssel gelten 15 Minuten, nur für `/mcp` und die Freigaben, nur von der VPN-Adresse des Rechners. Die übrige API nimmt sie nicht an: `requireAuth` kennt nur `gc_`.
 - Der Agent hält sie im Speicher und gibt sie nicht an Claude Code weiter. Bei 401 holt er **einmal** einen neuen und wiederholt den Aufruf.
 - Er reicht Anfragen und Ströme unverändert durch, wertet keine Werkzeuge aus und entscheidet nichts. Schließt Claude Code die Eingabe, bricht er offene HTTP-Anfragen ab.
+- Er schickt bei allen Aufrufen `X-Client-Features: mcp` mit. Daran erkennt der Server einen Agenten, der `gatecontrol-agent mcp` kennt (`mcp_agents`, `services/mcp/agents.js`). Fehlt es, sagt die Seite „Agent zu alt“ und wartet nicht. Erlaubt oder verboten wird danach nichts.
 - Zwischen stdio und HTTP übersetzt er nur, was die Übertragungswege verlangen: Kopfzeilen aus dem Körper bilden, `notifications/cancelled` als Schließen des Stroms.
 
 Die Befehle für Freigaben (`publish`, `unpublish`, `shares`) und ihre Endpunkte kommen als eigener Abschnitt mit dem Paket Freigaben; sie benutzen denselben Schlüssel.

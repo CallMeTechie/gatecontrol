@@ -48,6 +48,11 @@ async function prepared(access, step, requestId = null) {
   if (fn.locked) throw new McpError('refused', { function: fn.id });
   const r = await fn.prepare(step.params, { access, userId: access.owner_user_id, requestId });
   if (typeof r.target !== 'string' || !r.target) throw new Error(`function ${fn.id} names no target`);
+  // said now, not after somebody confirmed it for nothing: what cannot be compared would never run
+  try { for (const v of [r.params, r.before, r.texts]) store.canonical(v); } catch (e) {
+    logger.error({ err: e.message, function: fn.id }, 'mcp: function lays out what cannot be compared');
+    throw new McpError('failed', { function: fn.id });
+  }
   return { fn: { ...fn, effect: r.effect || fn.effect }, function: fn.id, target: r.target, effect: r.effect || fn.effect, params: r.params, before: r.before, texts: r.texts, secret: fn.secret === true };
 }
 
@@ -262,6 +267,7 @@ function tidy(now = Date.now()) {
 
 /** Nothing undecided and nothing not yet begun goes on; a step at work is finished. accessId null: all of them. */
 function cancel(code, accessId = null) {
+  require('./parts').drop(accessId);
   let n = 0;
   for (const r of store.inState('open', 'approved')) {
     if (accessId !== null && r.access_id !== accessId) continue;

@@ -68,8 +68,20 @@ describe('GET /agent.sh', () => {
   it('is limited per address', async () => {
     let last;
     for (let i = 0; i < 31; i++) last = await get('/agent.sh').set('X-Forwarded-For', '198.51.100.7');
-    assert.equal(last.status, 429);
+    // not a 429: `wget -qO- … | sh` would say nothing and end well
+    assert.equal(last.status, 200);
     assert.equal(last.headers['cache-control'], 'no-store');
+    assert.match(last.headers['content-type'], /^text\/plain/);
+    assert.doesNotMatch(last.text, /gate\.example|server=/);
+    for (const [LANG, want] of [['de_DE.UTF-8', /^Abgebrochen: .*zu viele Abrufe.*Warte eine Minute/], ['en_US.UTF-8', /^Stopped: .*too many requests.*Wait a minute/], ['', /^Stopped: /]]) {
+      const r = require('node:child_process').spawnSync('sh', ['-s', '--', '--user', 'kim'], { input: last.text, encoding: 'utf8', env: { PATH: process.env.PATH, LANG, GC_CODE: CODE } });
+      assert.deepEqual([r.status, r.stdout], [1, ''], LANG);
+      assert.match(r.stderr, want);
+    }
+    // cut off in the middle it does nothing
+    assert.notEqual(require('node:child_process').spawnSync('sh', ['-s'], { input: last.text.slice(0, 200) }).status, 0);
+    // under another name there is still no such file
+    assert.equal((await get('/agent.sh', 'other.example.test').set('X-Forwarded-For', '198.51.100.7')).status, 404);
     assert.equal((await get('/agent.sh').set('X-Forwarded-For', '198.51.100.8')).status, 200);
   });
 });

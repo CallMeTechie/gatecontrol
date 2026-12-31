@@ -12,14 +12,14 @@
  */
 
 const { Router } = require('express');
-const { requireAdminSession } = require('../../middleware/auth');
+const { requireAdminSession, requirePerson } = require('../../middleware/auth');
 const { confirmIdentity } = require('../../middleware/confirmIdentity');
 const { personId } = require('../../utils/principal');
 const pairing = require('../../services/linuxPairing');
 const { failed } = require('./client/linuxPair');
 
 const router = Router();
-router.use(requireAdminSession);
+router.use(requireAdminSession, requirePerson); // never the access for Claude Code (docs/feature-mcp.md „Gesperrt“)
 router.use((req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
 
 const str = (v) => (typeof v === 'string' ? v : '');

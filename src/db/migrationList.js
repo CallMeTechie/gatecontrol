@@ -5212,6 +5212,32 @@ const migrations = [
         BEGIN INSERT INTO mcp_marks (kind, ref, rev, factor_lost_at) VALUES ('peer', NEW.peer_id, 1, NULL) ON CONFLICT(kind, ref) DO UPDATE SET rev = rev + 1, factor_lost_at = COALESCE(excluded.factor_lost_at, factor_lost_at); END;`,
     detect: (db) => ['mcp_accesses', 'mcp_requests', 'mcp_request_steps', 'mcp_marks', 'mcp_factors'].every((t) => tableExists(db, t)),
   },
+  {
+    version: 186,
+    name: 'mcp_way_in',
+    // The way in for Claude Code (docs/feature-mcp.md „Eingang“): the short-lived keys the agent of a computer gets
+    // (only their hash), how often an access looked something up, per hour and function, never what it saw, and which
+    // computers have an agent that knows Claude Code.
+    sql: `
+      CREATE TABLE IF NOT EXISTS mcp_tokens (
+        hash TEXT PRIMARY KEY,
+        access_id INTEGER NOT NULL REFERENCES mcp_accesses(id) ON DELETE CASCADE,
+        expires_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS mcp_reads (
+        access_id INTEGER NOT NULL REFERENCES mcp_accesses(id) ON DELETE CASCADE,
+        hour INTEGER NOT NULL,
+        function TEXT NOT NULL,
+        n INTEGER NOT NULL DEFAULT 0,
+        first_at INTEGER NOT NULL,
+        PRIMARY KEY (access_id, hour, function)
+      );
+      CREATE TABLE IF NOT EXISTS mcp_agents (
+        peer_id INTEGER PRIMARY KEY REFERENCES peers(id) ON DELETE CASCADE,
+        seen_at INTEGER NOT NULL
+      );`,
+    detect: (db) => ['mcp_tokens', 'mcp_reads', 'mcp_agents'].every((t) => tableExists(db, t)),
+  },
 ];
 
 module.exports = { migrations };

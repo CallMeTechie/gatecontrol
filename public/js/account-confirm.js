@@ -5,6 +5,9 @@
 // The dialog is the shared one (gc-dialog.js); passkeys go through webauthn.js where the page loads it.
 //   GCConfirm.ask({ method, path, level, text? })  → Promise<token | null> (null: cancelled) — for exactly this request;
 //                                             level: from the answer REAUTH_REQUIRED
+//   GCConfirm.run({ text, begin, finish })   the same dialog for a confirmation with requests of its own: begin() →
+//                                             { methods, passkeyOptions? }, finish({ passkey } | { code }) → what it hands
+//                                             back; both throw an Error with a text to show. null: cancelled
 (function () {
   const D = window.GCDialog;
   if (!D) return;
@@ -76,13 +79,13 @@
     // a used confirmation is gone: every try begins anew
     async function begin() {
       ok.disabled = true;
-      try { ticket = await post('begin', { for: { method: what.method, path: what.path }, level: what.level }); draw(); } catch (e) { showErr(e.message); }
+      try { ticket = await (what.begin ? what.begin() : post('begin', { for: { method: what.method, path: what.path }, level: what.level })); draw(); } catch (e) { showErr(e.message); }
     }
 
     go = async () => {
       if (ok.disabled) return;
       showErr('');
-      const body = { id: ticket.id };
+      const body = what.finish ? {} : { id: ticket.id };
       ok.disabled = true;
       try {
         if (method === 'passkey') {
@@ -90,8 +93,8 @@
             throw new Error(window.GCWebAuthn.isCancel(e) ? t('confirm.passkey_cancelled') : t('confirm.err.failed'));
           }
         } else body[method] = method === 'code' ? input.value.replace(/\s+/g, '') : input.value;
-        const r = await post('finish', body);
-        d.close(r.token);
+        const r = await (what.finish ? what.finish(body) : post('finish', body));
+        d.close(what.finish ? { result: r } : r.token);
       } catch (e) {
         await begin();
         showErr(e.message);
@@ -100,6 +103,7 @@
 
     begin();
     const r = await d.promise;
+    if (what.finish) return r && r.result !== undefined ? r.result : null;
     return typeof r === 'string' ? r : null;
   }
 
@@ -111,5 +115,5 @@
     return next;
   }
 
-  window.GCConfirm = { ask };
+  window.GCConfirm = { ask, run };
 })();

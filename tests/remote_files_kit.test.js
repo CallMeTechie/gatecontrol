@@ -34,9 +34,10 @@ describe('file area: kit', () => {
     assert.equal(K.kind({ type: 'link', name: 'x', link: { type: null } }), 'link');
   });
   it('the address of a download is a path of this site, whatever the values are', () => {
-    assert.equal(K.downloadUrl('/remote/session/Ab_-1/files', { dir: 'L2E', id: 'Yg' }), '/remote/session/Ab_-1/files/download?dir=L2E&id=Yg');
-    for (const base of ['javascript:alert(1)//', '//evil.example/x', '/a//b', '/a/../b', 'https://evil.example/', '/a?b', '/', '', null]) assert.equal(K.downloadUrl(base, { id: 'Yg' }), null, String(base));
-    for (const id of ['', 'a&b=c', '"><b>', '../x', 'a b', null, 5, 'a'.repeat(9000)]) assert.equal(K.downloadUrl('/x', { id }), null, String(id));
+    assert.equal(K.downloadUrl('/remote/session/Ab_-1/files', 'c0ffee'), '/remote/session/Ab_-1/files/download/c0ffee');
+    assert.equal(K.downloadUrl('/x', 'c0ffee', true), '/x/download/c0ffee?as=root');
+    for (const base of ['javascript:alert(1)//', '//evil.example/x', '/a//b', '/a/../b', 'https://evil.example/', '/a?b', '/', '', null]) assert.equal(K.downloadUrl(base, 'k'), null, String(base));
+    for (const key of ['', 'a&b=c', '"><b>', '../x', 'a b', null, 5, 'a'.repeat(65)]) assert.equal(K.downloadUrl('/x', key), null, String(key));
   });
   it('many ids in pieces a request can carry', () => {
     assert.deepEqual(K.pieces(['a', 'b']), [['a', 'b']]);
@@ -101,6 +102,7 @@ describe('file area: page', () => {
   it('the terminal page shows nothing of it as long as nobody hands it an area', () => {
     const page = read('templates/aurora/pages/remote-term.njk');
     for (const line of page.split('\n').filter((l) => /rterm-btn-files|rterm-files|remote-files|rf-cfg/.test(l))) assert.ok(/\{% if term\.files %\}|\{% endif %\}|include|rf-cfg|script src/.test(line), line);
-    assert.doesNotMatch(read('src/routes/remoteSession.js'), /files/);
+    // and it hands one over only for a ticket that has files
+    assert.match(read('src/routes/remoteSession.js'), /filesOf = \(t\) => \(t\.files \?/);
   });
 });

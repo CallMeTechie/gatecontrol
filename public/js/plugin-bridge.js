@@ -769,6 +769,10 @@
         else if (tab) { setModal(false); openPluginTab(pluginId, tab); }
         else if (target) window.location.assign('/plugins/' + encodeURIComponent(pluginId) + '/' + encodeURIComponent(target));
       }
+      else if (m.type === 'gc-claude-code') {
+        // GateControl's own page of one computer (docs/feature-mcp.md); of the message only the number of the device
+        if (remoteOn && !base.includes('/portal/') && Number.isSafeInteger(m.peer) && m.peer > 0) { setModal(false); window.location.assign('/peers/' + m.peer + '/claude'); }
+      }
     });
     frame.addEventListener('load', () => { setModal(false); sendTheme(); sendViewport(true); });
     new MutationObserver(sendTheme).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
