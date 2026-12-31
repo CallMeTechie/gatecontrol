@@ -1641,7 +1641,7 @@ var DT = function (k, p) { return D.t(k, p); };
       var dns = document.getElementById('edit-peer-dns') ? document.getElementById('edit-peer-dns').value.trim() : undefined;
       var expires_at = computeExpiresAt('edit-peer-expires', 'edit-peer-expires-date');
       var editOwnerEl = document.getElementById('edit-peer-owner');
-      var payload = { name: name, description: description, tags: tags, expires_at: expires_at, group_id: group_id, dns: dns || undefined,
+      var payload = { name: name, description: description, tags: tags, expires_at: expires_at, group_id: group_id, dns: dns,
         user_id: editOwnerEl ? (editOwnerEl.value === '' ? null : Number(editOwnerEl.value)) : null };
       // Only send the channel when it changed (separate audit entry server-side).
       var updSelEl = document.getElementById('edit-peer-update-channel');

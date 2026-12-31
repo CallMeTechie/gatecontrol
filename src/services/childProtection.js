@@ -118,7 +118,7 @@ function notices(now = Date.now()) {
         const v = s.profiles.find((x) => x.id === d.profileId) || s.profiles[0];
         const pause = pauses.find((x) => x.scope === 'all' || (x.scope === 'user' && x.id === u.id) || (x.scope === 'peer' && x.id === p.id));
         const gap = broken(rules, v, s);
-        const own = String(p.dns || (require('../../config/default').wireguard.dns || []).join(',')).split(',').map((x) => x.trim()).filter(Boolean);
+        const own = require('./peerDns').of(p).split(',').map((x) => x.trim()).filter(Boolean);
         const why = !on ? 'off' : (d.state === 'excluded' || !asksUs(own) ? 'device' : (pause ? 'paused' : (gap ? 'rules' : null)));
         if (!why) continue;
         if (!found.has(why)) found.set(why, { home: (gap || rules[0]).profile.name, since: why === 'paused' ? pause.since : null, devices: [], said: [] });

@@ -363,6 +363,10 @@
     {% call cardHead('st-c-vpn', t('st.vpn.title'), t('st.vpn.desc')) %}{% endcall %}
     {{ textRow('st-dns', 'dns', t('st.vpn.dns'), t('st.vpn.dns_hint'), placeholder=t('peers.dns_placeholder'), mono=true, chip=PRO, disabled=not has('custom_dns'), maxlength=255) }}
     {% if not has('custom_dns') %}{{ lockNote('custom_dns') }}{% endif %}
+    <div class="st-row" id="st-dns-later" hidden>
+      <div class="st-row-text"><span class="st-label" id="st-dns-later-n"></span><span class="st-hint">{{ t('st.vpn.dns_later_hint') }}</span></div>
+      <div class="st-row-ctl"><button type="button" class="pgx-btn pgx-btn-sm" id="st-dns-now">{{ t('st.vpn.dns_now') }}</button></div>
+    </div>
     {{ numRow('st-peer-timeout', 'peer-timeout', t('st.vpn.timeout'), t('st.vpn.timeout_hint'), t('st.unit.seconds'), 30, 600) }}
   </section>
   {#- Namen im VPN (services/vpnNames.js): the zone the VPN devices are named

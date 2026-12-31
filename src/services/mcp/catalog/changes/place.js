@@ -31,7 +31,8 @@ const columns = (t) => info(t).map((c) => c.name);
 //   1  every column of a row, whatever stood in it (up to 1.379)
 //   2  without what stands at its default
 //   3  without the names of the devices it leads to: they stand on the page, but another name is no other place
-const NOW = 3;
+//   4  a device without DNS servers of its own says nothing; up to then the default of the server stood there (peerDns.js)
+const NOW = 4;
 let made = NOW;
 /** fn (what it does before it waits) with the sums of then. */
 function asOf(version, fn) { made = version; try { return fn(); } finally { made = NOW; } }
@@ -50,6 +51,7 @@ function unset(c) {
 function strip(t, row) {
   const out = {};
   if (!row) return out;
+  if (t === 'peers' && made < 4 && 'dns' in row && row.dns === null) row = { ...row, dns: config.wireguard.dns.join(',') };
   const start = made === 1 ? null : new Map(info(t).map((c) => [c.name, unset(c)]));
   for (const [k, v] of Object.entries(row)) {
     if ([...MEASURED['*'], ...(MEASURED[t] || [])].includes(k)) continue;
