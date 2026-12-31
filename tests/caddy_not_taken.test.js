@@ -94,6 +94,16 @@ describe('the web server cannot be read', () => {
   });
 });
 
+it('another sync got through first: the addresses of deleted devices are handed out again all the same', async () => {
+  await setMode('read500');
+  sync.release(['10.8.0.77']);
+  assert.equal(await sync.syncUntilDone('test'), false);
+  await setMode('up');
+  await caddy.syncToCaddy();
+  assert.equal(sync.isPending(), false);
+  await later(async () => !sync.released().length, 'handed out');
+});
+
 describe('the web server refuses, or is not there', () => {
   for (const m of ['load400', 'load500', 'refused']) {
     it(`${m}: an error as before, and what was there stays, stored and served`, async () => {

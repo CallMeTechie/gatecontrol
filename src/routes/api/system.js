@@ -162,6 +162,13 @@ router.post('/notices/child-vpn/dismiss', (req, res) => {
   }
 });
 
+// A list of allowed devices the update switched off, for it had kept nobody out (services/emptyLists.js): „Ist so gewollt“.
+router.post('/notices/route-list-off/dismiss', (req, res) => {
+  if (!personId(req)) return res.status(403).json({ ok: false, error: 'session required', code: 'SESSION_REQUIRED' });
+  if (!require('../../services/emptyLists').meant(Number(req.body && req.body.id))) return res.status(404).json({ ok: false, error: 'no such notice', code: 'NOT_FOUND' });
+  return res.json({ ok: true });
+});
+
 router.post('/whats-new/seen', (req, res) => {
   const uid = personId(req);
   if (!uid) return res.status(403).json({ ok: false, error: 'session required', code: 'SESSION_REQUIRED' });

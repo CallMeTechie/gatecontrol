@@ -100,9 +100,15 @@ function requireAuth(req, res, next) {
         if (tokenRecord.user_id) {
           const users = require('../services/users');
           if (!users.isEnabled(tokenRecord.user_id)) {
+            const device = require('../services/deviceAccess');
+            if (device.isApp(req.baseUrl + req.path)) return device.refuse(res, 'account_disabled');
             return res.status(403).json({ ok: false, error: 'User account is disabled' });
           }
         }
+
+        // Its device is switched off or ran out: the access rests (services/deviceAccess.js)
+        const device = require('../services/deviceAccess');
+        if (device.resting(tokenRecord) && !device.mayWhileResting(req.method, req.baseUrl + req.path)) return device.refuse(res);
 
         // Filter scopes by user role (if assigned)
         let effectiveScopes = tokenRecord.scopes;

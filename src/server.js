@@ -264,8 +264,16 @@ async function start() {
     // DNS entries nobody made: gone where that changes nothing (services/peerDns.js). Never throws.
     require('./services/peerDns').settle();
 
+    // Accesses of apps without a device: said once. Never throws.
+    require('./services/deviceAccess').report();
+    // what the running interface still holds of devices that are off
+    require('./services/peers').settleWg().catch((err) => logger.warn({ err: err.message }, 'WireGuard not settled at the start'));
+
     // Redirects for blocked addresses that are not used: said in the log. Never throws.
     require('./services/unusedRedirects').report();
+
+    // Web addresses nobody reaches, for their access list is empty: said to the administrators once. Never throws.
+    require('./services/emptyLists').report();
 
     // A network change on trial goes on, or is put back now (services/netTrial.js). Never throws.
     require('./services/netTrial').start();

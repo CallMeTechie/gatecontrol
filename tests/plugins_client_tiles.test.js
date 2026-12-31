@@ -275,6 +275,6 @@ describe('auth', () => {
     assert.deepEqual((await list(dev).expect(200)).body, { ok: true, tiles: [] });
     const off = H.makeUser('ct-off', { enabled: 0 });
     const r = await list(H.makeDevice(off, { name: 'ct-off-phone' }));
-    assert.ok(r.status === 403 || (r.status === 200 && r.body.tiles.length === 0), `${r.status} ${JSON.stringify(r.body)}`);
+    assert.ok(r.status === 503 || (r.status === 200 && r.body.tiles.length === 0), `${r.status} ${JSON.stringify(r.body)}`);
   });
 });
