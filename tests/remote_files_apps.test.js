@@ -424,6 +424,9 @@ describe('files of an SSH device in the apps', { skip: real.skip }, () => {
     earlier([refs[7]], 60000);
     const one = await refOf(p);
     assert.deepEqual([sessions._ticketForTest(refs[7]), !!sessions._ticketForTest(open.ref), refs.filter((r) => sessions._ticketForTest(r)).length], [null, true, 58]);
+    // the app of the one that went asks for its terminal again: gone for good, not „try again“
+    const gone = await supertest(server).post('/api/v1/client/remote/term-token').set('X-API-Token', p.dev.raw).send({ ref: refs[7] });
+    assert.deepEqual([gone.status, gone.body], [404, { ok: false, error: 'not_found' }]);
     // the others connect again
     await supertest(server).post('/api/v1/client/remote/term-token').set('X-API-Token', p.dev.raw).send({ ref: refs[0] }).expect(200);
     await open.act({ op: 'list', dir: id(home) });
