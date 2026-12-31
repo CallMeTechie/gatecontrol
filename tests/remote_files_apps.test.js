@@ -468,15 +468,28 @@ describe('files of an SSH device in the apps', { skip: real.skip }, () => {
     earlier([mine[5]], 60000);
     await client(next.dev, await refOf(next)).act({ op: 'start' });
     assert.deepEqual([here(), sessions._ticketForTest(mine[5])], [59, null]);
-    // the last places are taken as well: one of the own ones more or less makes no room for this person
+    // an administrator takes one of the last places: the others still get what somebody with many has too much
     const boss = person('boss2');
     people.push(boss);
     db.prepare("UPDATE users SET role = 'admin' WHERE id = ?").run(boss.id);
     for (let i = 0; i < 20; i++) await refOf(boss);
-    const before = here();
-    assert.equal((await ticket(greedy)).code, 'ERR_REMOTE_LIMIT');
-    assert.equal((await ticket(next)).code, 'ERR_REMOTE_LIMIT');
-    assert.equal(here(), before);
+    await refOf(next);
+    assert.equal(here(), 58);
+    // all 500: the one with 60 gives one of the own ones, and nobody else loses any
+    const held = () => people.map((p) => sessions.refsWhere((t) => t.userId === p.id).length);
+    for (const p of people.slice(1, 3)) sessions.endWhere((t) => t.userId === p.id, 'test');
+    for (let i = 0; i < 2; i++) { const ref = await refOf(greedy, { engine: 'term' }); sessions.claimApp(ref, greedy.id, greedy.dev.tokenId); mine.push(ref); }
+    for (const p of people.slice(1, 3)) for (let k = 0; k < 19; k++) await refOf(p);
+    assert.equal(held().reduce((a, b) => a + b), 500);
+    const was = held();
+    assert.equal(was[0], 60);
+    earlier([mine[9]], 3600000);
+    await refOf(greedy);
+    assert.deepEqual([held(), sessions._ticketForTest(mine[9])], [was, null]);
+    // used just now, all of them: nothing goes, for nobody
+    earlier(mine, -3600000 * 3);
+    for (const p of [greedy, next, boss]) assert.equal((await ticket(p)).code, 'ERR_REMOTE_LIMIT', p.username);
+    assert.deepEqual(held(), was);
     drop(...people);
   });
 

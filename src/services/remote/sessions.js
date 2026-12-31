@@ -150,8 +150,6 @@ function sweep(now = Date.now()) {
   }
 }
 
-const isAdmin = (id) => { const u = db().prepare('SELECT role FROM users WHERE id = ?').get(id); return !!u && u.role === 'admin'; };
-
 const usedAt = (t) => Math.max(t.claimedAt || 0, t.usedAt || 0);
 /**
  * The ticket of `list` that was not used for the longest time and that nothing runs through, or null. Never one that is open,
@@ -162,18 +160,19 @@ function leastUsed(list, now) {
     .sort((a, b) => usedAt(a) - usedAt(b))[0] || null;
 }
 
-/** All places are taken: one of whoever has the most, if that is at least twice what people have on average; or null. */
-function ofTheMany(now) {
+/** All places are taken: one of whoever has the most, if that is at least twice what people have on average and it helps; or null. */
+function ofTheMany(now, helps) {
   const people = new Map();
   for (const t of tickets.values()) people.set(t.userId, [...(people.get(t.userId) || []), t]);
   const many = [...people.values()].filter((l) => l.length >= MANY_TIMES * tickets.size / people.size).sort((a, b) => b.length - a.length);
-  for (const l of many) { const t = leastUsed(l, now); if (t) return t; }
+  for (const l of many) { const t = leastUsed(l, now); if (t && helps(t)) return t; }
   return null;
 }
 
 /**
  * Room for one more ticket of this person (after sweep()): one alone cannot use up what is there for everybody, and the last
- * places are the administrators'. With PERSON_MAX tickets their least used one goes. Nothing goes when there is no room afterwards.
+ * places are the administrators': what they have of them does not count for the others. With PERSON_MAX tickets the least used
+ * one of the person goes. Nothing goes when there is no room afterwards.
  */
 function roomFor(userId, now = Date.now()) {
   const mine = [...tickets.values()].filter((t) => t.userId === userId);
@@ -181,8 +180,16 @@ function roomFor(userId, now = Date.now()) {
   const full = mine.length >= PERSON_MAX;
   let goes = full ? leastUsed(mine, now) : null;
   if (full && !goes) throw new SessionError('limit', `too many sessions of this person (${PERSON_MAX}) — end one, or try again in a few minutes`);
-  const free = TICKETS_MAX - (isAdmin(userId) ? 0 : ADMIN_ROOM) - tickets.size;
-  if (free + 1 <= 0 || (free <= 0 && !goes && !(goes = ofTheMany(now)))) throw new SessionError('limit', 'too_many_tickets');
+  const admins = new Set(db().prepare("SELECT id FROM users WHERE role = 'admin'").all().map((u) => u.id));
+  const theirs = [...tickets.values()].filter((t) => admins.has(t.userId)).length;
+  /** Is there room without the ticket `gone`? */
+  const fits = (gone) => {
+    const all = tickets.size - (gone ? 1 : 0);
+    if (admins.has(userId)) return all < TICKETS_MAX;
+    return all - Math.min(theirs - (gone && admins.has(gone.userId) ? 1 : 0), ADMIN_ROOM) < TICKETS_MAX - ADMIN_ROOM;
+  };
+  if (!goes && !fits(null)) goes = ofTheMany(now, fits);
+  if (!fits(goes)) throw new SessionError('limit', 'too_many_tickets');
   if (goes) tickets.delete(goes.ref);
 }
 
