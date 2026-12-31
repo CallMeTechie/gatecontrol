@@ -119,4 +119,7 @@ applyDataDirEnv(tmpDir);
 // CI schreibbar, im unprivilegierten Lauf nicht).
 setIfUnset('GC_DB_PATH', path.join(tmpDir, 'gatecontrol.db'));
 
+// Nur in einer Testdatei: nicht im Runner (`--test`) und nicht in Hilfsprozessen, die ein Test mit diesem Vorlader startet.
+if (/\.test\.js$/.test(process.argv[1] || '') && !process.execArgv.includes('--test')) require('./must-end');
+
 module.exports = { applyBaseEnv, applyDataDirEnv, setIfUnset, tmpDir };

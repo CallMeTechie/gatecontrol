@@ -62,7 +62,7 @@ Alle 30 Dateien laufen unprivilegiert durch:
 ```
 docker run --rm --user 1000:1000 -e HOME=/tmp -v <worktree>:/app:ro \
   -v <node_modules>:/app/node_modules:ro -w /app node:20-alpine \
-  node --require ./tests/helpers/test-env.js --test --test-force-exit <dateien…>
+  node --require ./tests/helpers/test-env.js --test --test-timeout=600000 <dateien…>
 ```
 
 → 30 Dateien, 275 Tests, 0 Fehlschläge, 0 abgebrochene.

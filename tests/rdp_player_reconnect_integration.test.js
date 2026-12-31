@@ -12,7 +12,7 @@
 //   - Root (can run sshd on a high port and create a throwaway system user)
 //
 // Run standalone only (starts its own HTTP server + sshd):
-//   node --test --test-force-exit tests/rdp_player_reconnect_integration.test.js
+//   node --test tests/rdp_player_reconnect_integration.test.js
 //
 'use strict';
 
