@@ -41,7 +41,7 @@ function routeState(id) {
   return {
     domain: r.domain || null, port: http ? null : r.l4_listen_port, ...(!http && r.l4_protocol === 'udp' ? { udp: true } : {}), enabled: flag(r.enabled), managed: r.managed_by || null,
     access: guard.accessOf(r), external: flag(r.external_enabled), login: (guard.authOf(r, login) || { kind: null }).kind, targets, group: pool ? { name: pool.name, gateways: members.map((m) => m.peer_id).sort((a, b) => a - b) } : null, mirrors, devices: allowed ? allowed.length : null, names: aliases,
-    sum: place.sum({ route: place.strip('routes', r), rest: place.onRoute(id), rules: place.rows('access_rules', 'target_id', id).filter((x) => x.target_type === 'route'), devices: devices.map(deviceRow), pool: place.strip('gateway_pools', pool), members, allowed, names: aliases }),
+    sum: place.sum({ route: place.strip('routes', r), rest: place.onRoute(id), rules: place.rows('access_rules', 'target_id', id).filter((x) => x.target_type === 'route'), devices: devices.map(place.target), pool: place.strip('gateway_pools', pool), members, allowed, names: aliases }),
   };
 }
 /** Can somebody without the VPN reach it? A list of devices does not count: whether it holds is not judged here. */

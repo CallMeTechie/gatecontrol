@@ -137,6 +137,7 @@ const STATE = { open: 'waiting', approved: 'running' };
 const STEP = {
   license_limit: 'The licence does not allow another one.',
   name_leads_elsewhere: 'The name does not lead to this GateControl from the internet (DNS). Take one below a domain that does.',
+  leads_to_gatecontrol: 'This address in the home network is GateControl itself. Nothing was made. Take the address of the device.',
   no_certificate: 'There was no certificate for the name in time.',
   login_not_held: 'It could not be made sure that the login holds, so the address was closed again.',
   other_way: 'Somebody switched it at the same moment. Look how it is now with peers.get.',

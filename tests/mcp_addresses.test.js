@@ -11,6 +11,7 @@ const { world } = require('./helpers/mcp');
 const HOME = '10.8.0.40';
 const DAY = '2026-07-28';
 const META = { 'io.modelcontextprotocol/protocolVersion': DAY, 'io.modelcontextprotocol/clientCapabilities': {} };
+let lan = [];
 let w, kim, pc, nas, tv, access, key, gw, gw2, zone, publish, web, n = 0;
 
 const gc = async (name, args = {}) => {
@@ -53,6 +54,10 @@ function swap(t, name, fn) { const real = publish[name]; publish[name] = fn; t.a
 
 before(async () => {
   w = await world();
+  // where the names of GateControl lead: nobody asks the network for it here
+  const domains = require('../src/services/domains');
+  domains.resolveHost = async () => ({ v4: lan, v6: [] });
+  domains.getServerPublicIps = async () => ({ v4: '203.0.113.1', v6: null });
   require('../src/services/mcp/functions')._setForTest([]);
   require('../src/services/license')._overrideForTest({ api_tokens: true, http_routes: -1, l4_routes: -1, vpn_peers: -1, gateway_peers: 10, gateway_http_targets: -1, gateway_tcp_routing: true, uptime_monitoring: true, circuit_breaker: true, custom_branding: true });
   const gateways = require('../src/services/gateways');
@@ -70,6 +75,8 @@ before(async () => {
 });
 after(() => { require('../src/services/mcp').halt(); w.teardown(); });
 beforeEach(() => {
+  // more decisions than a person makes in this time
+  for (const { sid } of w.db.prepare('SELECT sid FROM sessions').all()) require('../src/middleware/rateLimit').mcpDecisionLimiter.resetKey(`mcp-decision:${kim.id}:${sid}`);
   for (const t of ['mcp_requests', 'mcp_web', 'mcp_actions', 'routes', 'service_bundles', 'domains']) w.db.prepare(`DELETE FROM ${t}`).run();
   zone = Number(w.db.prepare("INSERT INTO domains (domain, status, gateway_kind, gateway_peer_id, default_external_enabled) VALUES ('example.com', 'verified', 'gateway', ?, 0)").run(gw).lastInsertRowid);
   w.store.setAccess(access.id, { enabled: true, areas: require('../src/services/mcp/stage').defaults() });
@@ -319,7 +326,7 @@ describe('an address that is there', () => {
       assert.equal((await change(f, { id: own, ...p })).error, 'made_by_claude', f);
     }
     assert.equal((await change('routes.delete', { id: managed })).error, 'managed');
-    for (const [f, p] of [['routes.point', { device: tv, port: 80 }], ['routes.visible', { visible: 'vpn' }], ['routes.rename', { address: 'x.example.com' }], ['routes.delete', {}]]) assert.equal((await change(f, { id: way, ...p })).error, 'own_way', f);
+    for (const [f, p] of [['routes.point', { device: tv, port: 80 }], ['routes.visible', { visible: 'vpn' }], ['routes.rename', { address: 'x.example.com' }], ['routes.delete', {}], ['routes.switch', { on: false }]]) assert.equal((await change(f, { id: way, ...p })).error, 'own_way', f);
     // an address Claude itself still has open: closed with routes.close
     await gc('gc_change', { steps: [{ function: 'routes.create', params: { address: 'e.werkstatt.example.com', port: 3000, visible: 'vpn' } }], request_key: 'key-eigene-1' });
     const r = w.store.liveOf(access.id)[0];
@@ -336,6 +343,170 @@ describe('an address that is there', () => {
       assert.equal((await yes(r)).state, 'changed', f);
       assert.ok(row(id));
     }
+  });
+});
+
+describe('from the review of F2', () => {
+  const login = { address: 'tot.example.com', visible: 'internet', login: true };
+
+  it('A1: not opened as wanted and not removable: over at once, not served again, removed as soon as that goes', async (t) => {
+    swap(t, 'reachable', async () => {});
+    swap(t, 'missing', () => null);
+    swap(t, 'guard', async (id) => { w.db.prepare('UPDATE routes SET external_enabled = 1 WHERE id = ?').run(id); throw new Error('no'); });
+    const routes = require('../src/services/routes');
+    const real = routes.remove;
+    let down = true;
+    t.mock.method(routes, 'remove', async (id) => { if (down) throw new Error('caddy away'); return real(id); });
+    const x = await yes(await change('routes.add', { ...login, device: nas, port: 80 }));
+    assert.deepEqual([x.state, x.steps[0].code], ['needs_attention', 'not_closed']);
+    assert.ok(at('tot.example.com').claude_until <= Date.now());
+    assert.equal(JSON.stringify(require('../src/services/caddyConfig').buildCaddyConfig()).includes('"tot.example.com"'), false, 'no later reload serves it');
+    await web.sweep();
+    assert.ok(at('tot.example.com'));
+    down = false;
+    await web.sweep();
+    assert.equal(at('tot.example.com'), undefined);
+  });
+
+  it('A1: a round while it is being made leaves it alone; a server that went down on the way leaves nothing behind', async (t) => {
+    swap(t, 'reachable', async () => {});
+    swap(t, 'missing', () => null);
+    let marked = null;
+    let break_ = false;
+    swap(t, 'guard', async (id) => { marked = row(id).claude_until; await web.sweep(); assert.ok(row(id), 'still there'); if (break_) throw Object.assign(new Error('gone'), { finished: new Promise(() => {}) }); await require('../src/services/routes').bulkUpdate({ ids: [id], set: { external_enabled: true } }); });
+    await done(await change('routes.add', { ...login, address: 'gut.example.com', gateway: gw, host: '192.168.1.70', port: 80 }));
+    assert.ok(marked > Date.now());
+    assert.deepEqual([at('gut.example.com').claude_ref, at('gut.example.com').external_enabled, w.db.prepare('SELECT COUNT(*) AS n FROM mcp_web').get().n], [null, 1, 0], 'hers, without an end');
+    await web.sweep(Date.now() + 400 * 86400000);
+    assert.ok(at('gut.example.com'));
+    // the row as a server that stopped here leaves it
+    const id = web.begin({ accessId: access.id, domain: 'halb.example.com', targetIp: '10.8.0.60', port: 80, internet: true, hours: 1 });
+    web.link(id, route('halb.example.com', { target_port: 80 }));
+    await web.sweep();
+    assert.equal(at('halb.example.com'), undefined);
+  });
+
+  it('A1: no answer in time, but made and opened: hers; made and not opened: gone', async (t) => {
+    swap(t, 'reachable', async () => {});
+    const dispatch = require('../src/services/mcp/dispatch');
+    const { McpError } = require('../src/services/mcp/errors');
+    const real = dispatch.call;
+    let late = 'POST /routes/bulk';
+    t.mock.method(dispatch, 'call', async (f, g, who, fin = () => {}) => { if (f !== late) return real(f, g, who, fin); await real(f, g, who); setTimeout(fin, 30); throw new McpError('timeout'); });
+    const wait = () => new Promise((ok) => { setTimeout(ok, 120); });
+    let x = await yes(await change('routes.add', { address: 'spaet.example.com', device: nas, port: 80, visible: 'internet' }));
+    await wait();
+    assert.deepEqual([x.state, at('spaet.example.com').claude_ref, at('spaet.example.com').external_enabled], ['needs_attention', null, 1]);
+    assert.equal((await gc('gc_wait', { request: x.request })).can_be_taken_back, true);
+    late = 'POST /routes';
+    x = await yes(await change('routes.add', { address: 'nie.example.com', device: nas, port: 80, visible: 'internet' }));
+    await wait();
+    assert.equal(x.state, 'needs_attention');
+    await web.sweep();
+    assert.equal(at('nie.example.com'), undefined);
+  });
+
+  it('A2: an open address moved into another domain does not open what comes later there', async (t) => {
+    swap(t, 'reachable', async () => {});
+    const other = Number(w.db.prepare("INSERT INTO domains (domain, status) VALUES ('zweite.example', 'verified')").run().lastInsertRowid);
+    const id = route('offen.example.com', { external_enabled: 1 });
+    require('../src/services/hosts').assignRoute(id);
+    await done(await change('routes.rename', { id, address: 'neu.zweite.example' }));
+    assert.deepEqual(w.db.prepare('SELECT gateway_kind AS k, default_external_enabled AS e FROM domains WHERE id = ?').get(other), { k: 'peer', e: 0 });
+    assert.equal((await page(await change('hosts.add_entry', { id: host('neu.zweite.example').id, kind: 'tcp', port: 1, listen: 7777 }))).effect, 'change');
+  });
+
+  it('A3: a gateway is no device to lead to, on no way; back to where a person had led it is', async () => {
+    assert.deepEqual(await says('routes.add', { address: 'z.example.com', device: gw, port: 80, visible: 'vpn' }), ['params', 'device', 'is_gateway']);
+    assert.deepEqual(await says('routes.add_port', { protocol: 'tcp', listen: 7000, device: gw, port: 9876, visible: 'vpn' }), ['params', 'device', 'is_gateway']);
+    const id = route('alt.example.com', { peer_id: gw, target_ip: '10.8.0.2' });
+    const r = await change('routes.point', { id, device: nas, port: 80 });
+    await done(r);
+    await done(await undo(r));
+    assert.equal(row(id).peer_id, gw);
+    w.db.prepare("UPDATE domains SET gateway_kind = 'peer' WHERE id = ?").run(zone);
+    assert.deepEqual(await says('hosts.create', { domain: zone, name: 'h', port: 80 }), ['params', 'domain', 'is_gateway']);
+  });
+
+  it('A4, own way: neither opened nor closed nor switched off', async () => {
+    const way = route(require('../src/services/assistant/plans/actions/hosts').own()[0]);
+    for (const [f, p] of [['routes.visible', { visible: 'internet' }], ['routes.switch', { on: false }]]) assert.equal((await change(f, { id: way, ...p })).error, 'own_way', f);
+  });
+
+  it('A5: an address in the home network that is GateControl itself: said on the page and not done', async (t) => {
+    const config = require('../config/default');
+    const was = config.wireguard.host;
+    config.wireguard.host = 'vpn.example.com';
+    lan = ['192.168.1.77'];
+    t.after(() => { config.wireguard.host = was; lan = []; });
+    const home = { gateway: gw, host: '192.168.1.77', port: 443 };
+    const id = route('da.example.com');
+    for (const [f, p] of [['routes.add', { address: 'z.example.com', visible: 'vpn', ...home }], ['routes.add_port', { protocol: 'tcp', listen: 7000, visible: 'vpn', ...home }], ['routes.point', { id, ...home }], ['hosts.create', { domain: zone, name: 'h', host: home.host, port: 443 }]]) {
+      const r = await change(f, p);
+      assert.ok((await seen(r.request)).notes.includes('own_target'), f);
+      const x = await yes(r);
+      assert.deepEqual([x.state, x.steps[0].code], ['failed', 'leads_to_gatecontrol'], f);
+    }
+    assert.deepEqual([w.db.prepare('SELECT COUNT(*) AS n FROM routes').get().n, row(id).peer_id], [1, nas]);
+    await done(await change('hosts.create', { domain: zone, name: 'h', host: '192.168.1.78', port: 443 }));
+    assert.equal((await yes(await change('hosts.change', { id: host('h.example.com').id, host: '192.168.1.77' }))).steps[0].code, 'leads_to_gatecontrol');
+    for (const l of ['de', 'en']) for (const k of ['mcp.warn.own_target', 'mcp.warn.own_not_known', 'mcp.ui.reason.leads_to_gatecontrol']) assert.ok(require(`../src/i18n/${l}.json`)[k]);
+  });
+
+  it('A6: renamed into a host that is there already: no way back, and the page says so before', async () => {
+    const hosts = require('../src/services/hosts');
+    const port = route(null, { route_type: 'l4', l4_protocol: 'tcp', l4_listen_port: '7001', l4_tls_mode: 'none' });
+    hosts.assignRoute(port);
+    w.db.prepare("UPDATE service_bundles SET domain = 'box.example.com', domain_id = ?, subdomain = 'box' WHERE id = ?").run(zone, row(port).bundle_id);
+    const id = route('solo.example.com');
+    hosts.assignRoute(id);
+    const r = await change('routes.rename', { id, address: 'box.example.com' });
+    assert.deepEqual((await page(r)).warnings.slice(-2), ['joins_host', 'no_way_back']);
+    assert.equal((await done(r)).can_be_taken_back, false);
+    const other = route('drei.example.com');
+    hosts.assignRoute(other);
+    assert.deepEqual(await says('hosts.change', { id: row(other).bundle_id, name: 'box' }), ['params', 'name', 'taken']);
+  });
+
+  it('A7: switched off but set to the internet: says what comes with switching it on', async () => {
+    const id = route('off.example.com', { external_enabled: 1, enabled: 0 });
+    const p = await page(await change('routes.point', { id, device: tv, port: 1 }));
+    assert.deepEqual([p.effect, p.warnings], ['change', ['opens_when_on']]);
+  });
+
+  it('only the name of the device behind it is another one: it can be taken back, but a request shown with the old name does not run', async () => {
+    const id = route('name.example.com');
+    const r = await change('routes.note', { id, note: 'x' });
+    await done(r);
+    w.db.prepare("UPDATE peers SET name = 'nas-neu' WHERE id = ?").run(nas);
+    try {
+      const back = await undo(r);
+      assert.equal(back.state, 'waiting', JSON.stringify(back));
+      const p = await change('routes.delete', { id });
+      w.db.prepare("UPDATE peers SET name = 'nas-anders' WHERE id = ?").run(nas);
+      assert.equal((await yes(p)).state, 'changed');
+      assert.ok(row(id));
+      // another address of it is another place
+      const q = await change('routes.note', { id, note: 'y' });
+      await done(q);
+      w.db.prepare("UPDATE peers SET allowed_ips = '10.8.0.99/32' WHERE id = ?").run(nas);
+      assert.equal((await undo(q)).error, 'changed_since');
+    } finally { w.db.prepare("UPDATE peers SET name = 'nas', allowed_ips = '10.8.0.60/32' WHERE id = ?").run(nas); }
+  });
+
+  it('sums of the version before still lead back', async () => {
+    const place = require('../src/services/mcp/catalog/changes/place');
+    const id = route('zwei.example.com');
+    const r = await change('routes.note', { id, note: 'x' });
+    await done(r);
+    const f = require('../src/services/mcp/functions').get('routes.note');
+    const after = await place.asOf(2, () => f.state({ id, note: '' }, { access, userId: kim.id, undo: true }));
+    assert.match(after.sum, /^2\./);
+    w.db.prepare('UPDATE mcp_request_steps SET after = ? WHERE request_id = ?').run(w.store.canonical(after), r.request);
+    assert.equal((await undo(r)).state, 'waiting');
+    w.db.prepare("UPDATE routes SET custom_headers = '{}' WHERE id = ?").run(id);
+    w.db.prepare('DELETE FROM mcp_requests WHERE undo_of IS NOT NULL').run();
+    assert.equal((await undo(r)).error, 'cannot_compare');
   });
 });
 

@@ -63,7 +63,10 @@ function said(fn, ctx) {
   }
 }
 /** Where a domain or host leads (a target of domainZones.js), judged like any other target. */
-const leadOf = (t, host, port, ctx) => leads.leadsTo(t.kind === 'peer' ? { device: t.peer_id, port } : { ...(t.kind === 'pool' ? { group: t.pool_id } : { gateway: t.peer_id }), ...(host ? { host } : {}), port }, ctx);
+function leadOf(...x) {
+  try { return leadAt(...x); } catch (e) { if (e instanceof McpError && e.extra.field === 'device') throw no('domain', e.extra.reason); throw e; }
+}
+const leadAt = (t, host, port, ctx) => leads.leadsTo(t.kind === 'peer' ? { device: t.peer_id, port } : { ...(t.kind === 'pool' ? { group: t.pool_id } : { gateway: t.peer_id }), ...(host ? { host } : {}), port }, ctx);
 const entry = (e) => (e.type === 'http' ? { word: e.backend_https ? 'entry_https' : 'entry_http', n: e.target_port } : { word: `entry_${e.type}`, n: Number(e.listen_port), to: String(e.target_port) });
 
 /** Everything about a new host as it would be made now. */
@@ -135,7 +138,9 @@ module.exports = {
       const t = zones().zoneTarget(zoneOf(p.domain));
       return is.entries.every((e) => same(e.targets, [leadOf(t, p.host, p.port === undefined ? portOf(e) : p.port, { undo: true, access: {} }).target]));
     },
+    notes: leads.ownNotes,
     async run(p, now, ctx) {
+      await leads.notOwn(p.host, ctx);
       const x = newHost(p, ctx);
       const b = await ctx.call('POST /domains/:id/hosts', { params: { id: p.domain }, body: x.body });
       return { id: b.host.id, address: x.fqdn, visible: 'vpn', entries: x.entries.map((e) => ({ type: e.type, port: e.target_port, ...(e.listen_port ? { listen: Number(e.listen_port) } : {}) })) };
@@ -163,6 +168,8 @@ module.exports = {
       touchAll(now, { away: real });
       if (x.others.length && !now.entries.some((e) => e.port === null)) throw no('aliases', 'only_web');
       const fresh = x.after.filter((n) => !x.before.includes(n));
+      // another host of this name, also one with ports only: GateControl keeps them apart
+      for (const n of fresh) if (getDb().prepare('SELECT 1 FROM service_bundles WHERE LOWER(domain) = ? AND id <> ?').get(n, p.id)) throw no(n === x.after[0] ? 'name' : 'aliases', leads.canRead(ctx) ? 'taken' : 'not_possible');
       for (const n of fresh) nameGoes(n, now.entries.some((e) => e.external), ctx, { hostId: p.id, field: n === x.after[0] ? 'name' : 'aliases' });
       if (x.device && x.home.some((r) => r.original_peer_id)) throw no('id', 'stand_in');
       // entries that led to different devices would all come back to one
@@ -185,8 +192,10 @@ module.exports = {
     },
     reached: (p, now) => (p.name === undefined || now.sub === p.name) && (p.note === undefined || now.note === p.note) && (p.aliases === undefined || now.aliases.join(', ') === p.aliases) && (p.serve === undefined || now.serve === p.serve)
       && (p.host === undefined || entriesOf(p.id).filter((r) => r.target_kind === 'gateway').every((r) => r.target_lan_host === p.host)),
+    notes: leads.ownNotes,
     async run(p, now, ctx) {
       const x = changed(p, now, ctx);
+      if (x.device) await leads.notOwn(p.host, ctx);
       if (anyOpen(x.next)) for (const n of x.after.filter((y) => !x.before.includes(y))) await leadsHere(n);
       await ctx.call('PUT /hosts/:id', { params: { id: p.id }, body: { ...(x.moves ? { subdomain: p.name } : {}), ...(x.device ? { lan_host: p.host } : {}), ...(x.note ? { description: p.note } : {}), ...(x.list ? { aliases: x.others } : {}), ...(x.mode ? { alias_mode: x.serve ? 'serve' : 'redirect' } : {}) } });
       return { id: p.id, changed: true };

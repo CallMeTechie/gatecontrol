@@ -28,18 +28,20 @@ const addressIn = (p) => {
 };
 
 /** Changed only by its own program; or it is Claude's with an end; or GateControl itself hangs on it. */
-function mayTouch(id, now, { away = false } = {}) {
+function mayTouch(id, now, { away = false } = {}) { // away: the way there changes, also to whom it is open
   if (now.managed) throw new McpError('managed', { by: 'CON10ER' });
   const r = row(id);
   if (r.claude_ref) throw new McpError('made_by_claude');
   // the person confirms, and takes back, over the way that would be gone
-  if (away && require('../../../assistant/plans/actions/routes').carriesUs({ ...r, host_aliases: (getDb().prepare('SELECT aliases FROM service_bundles WHERE id = ?').get(r.bundle_id) || {}).aliases }, {})) throw new McpError('own_way');
+  const ways = require('../../../assistant/plans/actions/routes');
+  if (away && ways.carriesUs(ways.row(id), {})) throw new McpError('own_way');
   return r;
 }
 /** What everybody gets to see who may come in afterwards. s: the state then */
 const inside = (s) => [...whoOf(s), ['login', { word: `login_${s.login || 'none'}` }, ...(isPublic(s) && !s.login ? ['warn'] : [])], ...(s.enabled ? [] : [['state', { word: 'is_off' }]])];
 /** What has to be said about what stands on the internet afterwards. */
 function openWarnings(s, port) {
+  if (!s.enabled && s.external) return ['opens_when_on'];
   if (!isPublic(s) || s.access !== 'internet') return [];
   return [...(s.login ? [] : [s.port ? 'port_to_all' : 'open_to_all']), ...(s.port && leads.REMOTE.includes(port) ? ['remote_port'] : [])];
 }
@@ -88,24 +90,47 @@ function nameGoes(address, open, ctx, { hostId = 0, field = 'address' } = {}) {
 async function leadsHere(address) { try { await require('../../../assistant/plans/actions/publish').reachable(address); } catch { throw new McpError('name_leads_elsewhere'); } }
 const open = (ctx, id, on) => ctx.call('POST /routes/bulk', { body: { ids: [id], set: { external_enabled: on } } });
 
-/** Made closed, and opened only when everything in front of it stands. What does not get that far is taken away again. */
+/**
+ * Made closed, and opened only when everything in front of it stands. Until then it is marked like an address of Claude with
+ * an end: what does not get that far is over from that moment, not served again, and removed as often as it takes.
+ */
 async function make(p, body, ctx) {
-  const publish = require('../../../assistant/plans/actions/publish');
-  if (p.visible === 'internet' && p.address) await leadsHere(p.address);
-  const r = await ctx.call('POST /routes', { body: { ...body, external_enabled: false, ...(p.note ? { description: p.note } : {}) } });
+  await leads.notOwn(p.host, ctx);
+  const on = p.visible === 'internet';
+  if (on && p.address) await leadsHere(p.address);
+  const mark = p.address ? web.begin({ accessId: ctx.access.id, domain: p.address, targetIp: body.target_kind === 'gateway' ? body.target_ip : ipOf(body.peer_id), port: p.port, https: p.https, internet: on, login: p.login, hours: 1 }) : null;
+  const done = mark ? web.busyWith(mark) : () => {};
+  let late = null;
+  try {
+    const x = await makeIt(p, body, ctx, mark);
+    if (mark) web.handOver(mark);
+    return x;
+  } catch (e) {
+    late = e.finished || null;
+    // GateControl is through with it later: finished as wanted it is hers, else it has to go
+    if (late && mark) late.then(() => { const { is } = find({ address: p.address }); if (is && !p.login && asMade(p, leads.leadsTo(p, { undo: true, access: {} }), is)) web.handOver(mark); else web.due(mark); }).catch((x) => logger.warn({ err: x.message }, 'mcp: late web address not looked at'));
+    throw e;
+  } finally { if (late) late.then(done); else done(); }
+}
+const ipOf = (id) => String(getDb().prepare('SELECT allowed_ips FROM peers WHERE id = ?').get(id).allowed_ips).split('/')[0];
+async function makeIt(p, body, ctx, mark) {
+  let r;
+  try { r = await ctx.call('POST /routes', { body: { ...body, external_enabled: false, ...(p.note ? { description: p.note } : {}) } }); } catch (e) { if (mark && !e.finished) web.forget(mark); throw e; }
   const { id } = r.route;
+  if (mark) web.link(mark, id);
   if (p.visible === 'internet') {
     try {
       if (p.login) {
         const may = () => { if (require('../../accesses').problemOf(require('../../store').access(ctx.access.id))) throw new McpError('no_access'); };
-        await publish.guard(id, { email: web.loginEmail(ctx.userId), env: { may }, note: () => {}, mine: () => ({ ...routeState(id), login: null }) });
+        await require('../../../assistant/plans/actions/publish').guard(id, { email: web.loginEmail(ctx.userId), env: { may }, note: () => {}, mine: () => ({ ...routeState(id), login: null }) });
       } else await open(ctx, id, true);
     } catch (e) {
       // GateControl may still be at it: nobody can say what holds
       if (e.finished) throw e;
-      try { await require('../../../routes').remove(id); } catch (x) {
-        logger.error({ err: x.message, routeId: id }, 'mcp: web address that could not be opened as wanted not removed');
-        throw new McpError('not_closed');
+      if (mark) web.due(mark);
+      try { await require('../../../routes').remove(id); if (mark) web.forget(mark); } catch (x) {
+        logger.error({ err: x.message, routeId: id }, 'mcp: web address that could not be opened as wanted not removed yet');
+        throw mark ? new McpError('not_closed') : e;
       }
       if (e instanceof McpError) throw e;
       throw e.code === 'publish_cert' ? new McpError('no_certificate') : new McpError('login_not_held');
@@ -150,6 +175,7 @@ module.exports = {
         undo: { function: 'routes.delete', params: { address: p.address } },
       };
     },
+    notes: leads.ownNotes,
     slow: (p) => p.visible === 'internet',
     behindSignIn: (p) => (p.visible === 'internet' && !p.login ? { ...p, login: true } : null),
     isOver: (p) => !find({ address: p.address }).is,
@@ -175,6 +201,7 @@ module.exports = {
         undo: { function: 'routes.delete', params: { protocol: p.protocol, listen: p.listen } },
       };
     },
+    notes: leads.ownNotes,
     isOver: (p) => !find({ protocol: p.protocol, listen: p.listen }).is,
     reached: (p, { is }) => asMade(p, leads.leadsTo(p, { undo: true, access: {} }), is),
     run: (p, now, ctx) => make(p, { route_type: 'l4', l4_protocol: p.protocol, l4_listen_port: String(p.listen), l4_tls_mode: 'none', https_enabled: false, ...leads.leadsTo(p, ctx).body }, ctx),
@@ -207,7 +234,9 @@ module.exports = {
       };
     },
     reached(p, now, before) { const x = leads.leadsTo(p, { undo: true, access: {} }); return same(but(now), but(before, { targets: [x.target], group: x.group, https: p.https === undefined ? before.https : p.https })); },
+    notes: leads.ownNotes,
     async run(p, now, ctx) {
+      await leads.notOwn(p.host, ctx);
       const { body } = leads.leadsTo(p, ctx);
       await ctx.call('PUT /routes/:id', { params: { id: p.id }, body: { ...body, ...(p.https === undefined ? {} : { backend_https: p.https }) } });
       return { id: p.id, changed: true };
@@ -220,7 +249,7 @@ module.exports = {
     state: ({ id }) => routeState(id),
     plan(p, now) {
       const on = p.visible === 'internet';
-      mayTouch(p.id, now, { away: !on });
+      mayTouch(p.id, now, { away: true });
       if (now.external === on) throw new McpError('no_change');
       if (on && now.domain && require('../../../routeDomainPolicy').internalOnlyDomain(now.domain)) throw no('visible', 'only_vpn');
       const next = { ...now, external: on, access: now.access === 'peers' ? 'peers' : p.visible };
@@ -229,7 +258,7 @@ module.exports = {
         target: `route:${p.id}`, claims: placeName(now), effect: on ? 'outward' : 'change', single: on, did: [on ? 'web_opened' : 'web_inside', { address: nameOf(now) }],
         lines: [...linesOf(now), ...inside(next)],
         // switched off it is not open yet, but the next switch would open it
-        warnings: on ? [...openWarnings({ ...next, enabled: true }, port && port.port), ...(now.domain && web.listed(now.domain) ? ['name_listed'] : [])] : ['gone_outside'],
+        warnings: on ? [...openWarnings({ ...next, enabled: true }, port && port.port), ...(now.enabled ? [] : ['opens_when_on']), ...(now.domain && web.listed(now.domain) ? ['name_listed'] : [])] : ['gone_outside'],
         undo: { function: 'routes.visible', params: { id: p.id, visible: now.external ? 'internet' : 'vpn' } },
       };
     },
@@ -253,11 +282,13 @@ module.exports = {
       // its other names and ports hang on the host: hosts.change moves all of them together
       if (now.names.length || (r.bundle_id && (getDb().prepare('SELECT COUNT(*) AS n FROM routes WHERE bundle_id = ?').get(r.bundle_id).n > 1 || (getDb().prepare('SELECT aliases FROM service_bundles WHERE id = ?').get(r.bundle_id) || {}).aliases))) throw no('id', 'use_hosts_change');
       nameGoes(p.address, now.external, ctx, { hostId: r.bundle_id || 0 });
+      // there is a host of this name already, with ports only: it becomes part of it, and out of there it does not come by itself
+      const joins = !!getDb().prepare('SELECT 1 FROM service_bundles WHERE LOWER(domain) = ? AND id <> ?').get(p.address, r.bundle_id || 0);
       return {
         target: `route:${p.id}`, claims: [...placeName(now), `address:${p.address}`], effect: effectOf(now), did: ['web_renamed', { from: now.domain, to: written(p.address) }],
         lines: [['old_address', titleOf(now)], ['new_address', written(p.address)], ...linesOf(now).slice(1), ...inside(now)],
-        warnings: [...openWarnings(now), 'address_moves', ...(web.listed(p.address) ? ['name_listed'] : []), ...(setsRule(p.address) ? ['sets_rule'] : [])],
-        undo: was ? { function: 'routes.rename', params: { id: p.id, address: was } } : null,
+        warnings: [...openWarnings(now), 'address_moves', ...(web.listed(p.address) ? ['name_listed'] : []), ...(setsRule(p.address) ? ['sets_rule'] : []), ...(joins ? ['joins_host', 'no_way_back'] : [])],
+        undo: was && !joins ? { function: 'routes.rename', params: { id: p.id, address: was } } : null,
       };
     },
     reached: (p, now, before) => same(but(now), but(before, { domain: p.address })),

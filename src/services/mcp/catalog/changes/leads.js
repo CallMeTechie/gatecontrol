@@ -58,6 +58,8 @@ function leadsTo(p, ctx) {
     const d = peer(p.device);
     if (!d) throw new McpError('not_found', { field: 'device' });
     if (d.enabled !== 1) throw no('device', 'off');
+    // its own pages and the way into the home network behind it; back to where a person had led it is another matter
+    if (d.peer_type === 'gateway' && !ctx.undo) throw no('device', 'is_gateway');
     if (d.id === ctx.access.peer_id && RESERVED.includes(p.port)) throw no('port', 'reserved');
     const ip = String(d.allowed_ips).split(',')[0].trim().split('/')[0];
     return { target: { device: d.id, at: `${ip}:${p.port}` }, group: null, body: { target_kind: 'peer', peer_id: d.id, target_port: p.port }, warnings: [] };
@@ -76,6 +78,24 @@ function leadsTo(p, ctx) {
   return { target: { device: null, at: `${p.host}:${p.port}` }, group: { name: x.name, gateways }, body: { ...lan, target_pool_id: x.id }, warnings: home({ kind: 'pool', pool_id: x.id }, p.host, ctx) };
 }
 
+/**
+ * The names of GateControl may lead to an address in that home network: asked right before anything is written.
+ * → { own: it is GateControl itself, known: could it tell? }
+ */
+async function isOwn(host) {
+  try { return { own: false, known: (await require('../../../assistant/plans/actions/place').checkNames(host, {})).known }; } catch (e) {
+    if (e.code !== 'host_own') throw e;
+    return { own: true, known: true };
+  }
+}
+async function notOwn(host, ctx) { if (host && !ctx.undo && net.isIPv4(host) && (await isOwn(host)).own) throw new McpError('leads_to_gatecontrol'); }
+/** For `notes` of whatever takes `host`. */
+async function ownNotes(p) {
+  if (!p.host || !net.isIPv4(p.host)) return [];
+  const { own, known } = await isOwn(p.host);
+  return own ? ['own_target'] : (known ? [] : ['own_not_known']);
+}
+
 /** The same as parameters, from what is stored; null when it cannot be said with them. r: a row of routes */
 function asParams(r) {
   if (r.target_kind !== 'gateway') return r.peer_id && r.target_port ? { device: r.peer_id, port: r.target_port } : null;
@@ -91,4 +111,4 @@ function udpGoes(body) {
 }
 const lines = (x) => [['leads_to', x.target.device ? { device: names.deviceOf(x.target.device), rest: x.target.at } : x.target.at], ...(x.group ? [['via_group', x.group.name], ...x.group.gateways.map((g) => ['via_gateway', { device: names.deviceOf(g) }])] : [])];
 
-module.exports = { PARAMS, REMOTE, leadsTo, asParams, udpGoes, lines, canRead, no };
+module.exports = { PARAMS, REMOTE, leadsTo, asParams, udpGoes, lines, canRead, no, notOwn, ownNotes };

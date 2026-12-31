@@ -69,7 +69,7 @@ describe('a web address for its computer', () => {
     await make('alt.werkstatt.example.com');
     const id = routeOf('alt.werkstatt.example.com').id;
     const place = require('../src/services/mcp/catalog/changes/place');
-    const sums = place.asFirst(() => { web.seal(id); return w.db.prepare('SELECT sum FROM mcp_web WHERE route_id = ?').get(id).sum; });
+    const sums = place.asOf(1, () => { web.seal(id); return w.db.prepare('SELECT sum FROM mcp_web WHERE route_id = ?').get(id).sum; });
     assert.match(sums, /^[0-9a-f]{64}$/);
     assert.equal(web.untouched(web.mine(id)), true);
     w.db.prepare("UPDATE routes SET custom_headers = '{}' WHERE id = ?").run(id);

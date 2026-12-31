@@ -369,10 +369,11 @@ async function undo(accessId, id, { reason = null, byPerson = false } = {}) {
   const access = store.access(accessId);
   if (!byPerson) need(access);
   for (const s of steps) {
-    const before = place.isFirst(s.after); // from before an update that sums up differently
+    const version = place.versionIn(s.after);
+    const before = version !== null && version !== place.NOW; // from before an update that sums up differently
     let is = null;
     const look = () => functions.get(s.function).state(s.params, { access, userId: access.owner_user_id, requestId: null, undo: true });
-    try { is = store.canonical(await (before ? place.asFirst(look) : look())); } catch { is = null; }
+    try { is = store.canonical(await (before ? place.asOf(version, look) : look())); } catch { is = null; }
     // the update may be the reason as well: nobody is told that somebody changed something
     if (is !== s.after) throw new McpError(before ? 'cannot_compare' : 'changed_since', { step: s.n });
   }
