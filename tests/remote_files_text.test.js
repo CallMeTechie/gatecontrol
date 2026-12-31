@@ -213,6 +213,40 @@ describe('text files', { skip: real.skip }, () => {
     assert.deepEqual(inBin(), []);
   });
 
+  it('a text exchanged for another file while it is opened is not shown; exchanged while it is saved, it is not replaced', async () => {
+    fs.mkdirSync(p('q')); fs.mkdirSync(p('zu'));
+    fs.writeFileSync(p('q/x'), 'harmlos'); fs.writeFileSync(p('zu/x'), 'GEHEIM!');
+    fs.utimesSync(p('zu/x'), 1e9, 1e9);
+    const text = (status) => act({ op: 'text', dir: id(p('q')), id: id('x') }, status);
+    const swap = () => { fs.renameSync(p('q/x'), p('q/weg')); fs.symlinkSync(p('zu/x'), p('q/x')); };
+    const back = () => { fs.rmSync(p('q/x')); fs.renameSync(p('q/weg'), p('q/x')); };
+    const t = await text();
+    const s = w.sftp;
+    const { openFile } = s;
+    const trap = (again) => { s.openFile = async (q, how, m) => { if (String(q) !== p('q/x') || how !== 'read') return openFile.call(s, q, how, m); swap(); const h = await openFile.call(s, q, how, m); if (again) back(); return h; }; };
+    for (const again of [false, true]) {
+      trap(again);
+      const r = await text(409);
+      assert.equal(r.error, 'changed');
+      assert.ok(!JSON.stringify(r).includes('GEHEIM'));
+      if (!again) back();
+    }
+    s.openFile = openFile;
+    const upload = await begin(t, 'neu');
+    trap(true);
+    assert.equal((await act({ op: 'upload_finish', upload }, 409)).error, 'stale');
+    s.openFile = openFile;
+    assert.deepEqual([fs.readFileSync(p('q/x'), 'utf8'), fs.readFileSync(p('zu/x'), 'utf8')], ['harmlos', 'GEHEIM!']);
+    await act({ op: 'upload_finish', upload });
+    assert.equal(fs.readFileSync(p('q/x'), 'utf8'), 'neu');
+    // where others may write, the unfinished text does not lie either
+    fs.chmodSync(p('q'), 0o777);
+    const u = await begin(await text(), 'noch neuer');
+    assert.deepEqual(fs.readdirSync(p('q')).filter((f) => f.startsWith('.gc-')), []);
+    await act({ op: 'upload_finish', upload: u });
+    assert.equal(fs.readFileSync(p('q/x'), 'utf8'), 'noch neuer');
+  });
+
   it('only looking: shown, not saved; what the page sends is checked', async () => {
     fs.writeFileSync(p('a'), 'alt');
     const t = await show('a');

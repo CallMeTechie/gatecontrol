@@ -69,10 +69,14 @@ describe('the dispatcher', () => {
     const { Router } = require('express');
     const api = require('../src/routes/api');
     api.use('/probe-endless', new Router().get('/', (req, res) => { res.write('data: 1\n\n'); }));
-    const p = dispatch.call('GET /probe-endless', {}, who);
+    let through = 0;
+    await dispatch.call('GET /peers', {}, who, () => { through += 1; });
+    assert.equal(through, 1);
+    const p = dispatch.call('GET /probe-endless', {}, who, () => { through += 1; });
     const seen = assert.rejects(p, { code: 'timeout' });
     await new Promise((ok) => { setImmediate(() => setImmediate(ok)); });
     t.mock.timers.tick(dispatch.TIMEOUT_MS + 1);
     await seen;
+    assert.equal(through, 1, 'nobody waits any more, but it is not through');
   });
 });

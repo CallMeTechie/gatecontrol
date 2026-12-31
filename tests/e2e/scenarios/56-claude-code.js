@@ -1,0 +1,157 @@
+'use strict';
+
+// Access for Claude Code on one computer (docs/feature-mcp.md „Oberfläche“): the way there, without a factor straight to
+// setting one up, connecting with a passkey, the first call of Claude Code (this test, through the real /mcp), what it may
+// do, the log, stopping and allowing again. localhost: passkeys need a host name.
+
+const { startApp } = require('../assistant-app');
+
+const ADMIN = { username: process.env.GC_ADMIN_USER || 'e2e_admin', password: process.env.GC_ADMIN_PASSWORD || 'E2eTest!Pass123' };
+const META = 'io.modelcontextprotocol/';
+
+module.exports = (ctx) => {
+  const { step, visible, shot } = ctx;
+  return {
+    async claudecode(first) {
+      const app = await startApp('localhost', 'app-setup.js');
+      step('claude: the app is up', app.up, app.up ? '' : app.log());
+      if (!app.up) { await app.stop(); return; }
+      const B = app.base;
+      const world = async (b) => { const r = await (await fetch(`${B}/__setup`, { method: 'POST', body: JSON.stringify(b) })).json(); if (r.error) throw new Error(r.error); return r; };
+      const context = await first.context().browser().newContext({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 2, colorScheme: 'dark', locale: 'de-DE' });
+      const errors = [];
+      const page = await context.newPage();
+      page.on('pageerror', (e) => errors.push(String(e).slice(0, 200)));
+      page.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource|ERR_/.test(m.text())) errors.push(m.text().slice(0, 200)); });
+      const until = (fn, arg, ms = 12000) => page.waitForFunction(fn, arg, { timeout: ms }).then(() => true, () => false);
+      const has = (text, sel = '#clc-body') => until(([t, s]) => [...document.querySelectorAll(s)].some((n) => n.textContent.includes(t)), [text, sel]);
+      const pics = async (name) => {
+        for (const [w, h, mode] of [[1280, 900, 'dark'], [390, 844, 'light'], [1280, 900, 'light'], [390, 844, 'dark']]) {
+          await page.setViewportSize({ width: w, height: h });
+          await page.evaluate((m) => document.documentElement.setAttribute('data-theme', m), mode);
+          await page.waitForTimeout(350);
+          step(`claude: ${name}: nothing is wider than the window (${w} ${mode})`, await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+          // as high as the page is: the bar at the bottom of the phone stays at the bottom
+          if (!(await page.$('.gcd-dialog'))) await page.setViewportSize({ width: w, height: Math.max(h, await page.evaluate(() => document.documentElement.scrollHeight)) });
+          await page.waitForTimeout(100);
+          await shot(page, `claude-${name}-${w === 390 ? 'handy' : 'pc'}-${mode}`, false);
+        }
+        await page.setViewportSize({ width: 1280, height: 900 });
+      };
+      const answer = async () => { await page.waitForSelector('#gcc-ok:not(:disabled)', { timeout: 9000 }); await page.click('#gcc-ok'); };
+      try {
+        const { claude } = await world({ claude: { init: true } });
+        await page.goto(`${B}/login`);
+        await page.fill('input[name="username"]', ADMIN.username);
+        await page.fill('input[name="password"]', ADMIN.password);
+        await Promise.all([page.waitForNavigation(), page.click('button[type="submit"]')]);
+
+        // ── The way there ──
+        await page.click('#nav-claude');
+        await page.waitForURL(`**/peers/${claude.id}/claude`);
+        step('claude: from the menu straight to the only computer', true);
+        const head = (await page.goto(`${B}/peers/${claude.id}/claude`)).headers();
+        step('claude: no page may show it inside itself', /frame-ancestors 'none'/.test(head['content-security-policy']) && head['x-frame-options'] === 'DENY');
+        step('claude: name and state of the computer', await has('Online · Agent 1.3.0', '#clc-state') && await has('debian-werkstatt', '.clc-name'));
+
+        step('claude: an agent that is too old: says so, offers nothing that would wait for ever', await has('Version 1.3.0 kann Claude Code noch nicht verbinden') && !(await page.$('#clc-body .btn-primary')));
+        await pics('0-agent-zu-alt');
+        await world({ claude: { agent: true } });
+        await page.click('#clc-body .btn');
+
+        // ── Without a factor ──
+        step('claude: without a factor straight to setting one up', await visible(page, '#clc-body a[href="/profile#passkeys"]') && await visible(page, '#clc-body a[href="/profile#two-factor"]') && !(await page.$('#clc-body button')));
+        await pics('1-ohne-faktor');
+
+        // a passkey, by the browser's virtual authenticator
+        const cdp = await context.newCDPSession(page);
+        await cdp.send('WebAuthn.enable', { enableUI: false });
+        await cdp.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } });
+        const made = await page.evaluate(async (password) => {
+          const o = await window.api.post('/api/v1/profile/passkeys/register/options', { confirm: { password } });
+          const response = await window.GCWebAuthn.register(o.data);
+          return window.api.post('/api/v1/profile/passkeys/register', { name: 'Handy', response, confirm: { password } });
+        }, ADMIN.password);
+        step('claude: a passkey is set up', made.ok === true, JSON.stringify(made).slice(0, 200));
+        await page.reload();
+        step('claude: a new one: says from when on it counts, no way around it', await has('zählt hier ab') && !(await page.$('#clc-body .btn-primary')));
+        await world({ claude: { age: 9 } });
+
+        // ── Connecting ──
+        await page.reload();
+        await visible(page, '#clc-body .btn-primary');
+        await pics('2-verbinden');
+        await page.click('#clc-body .btn-primary');
+        for (const [name, text] of [['root', 'root'], ['Kim Beispiel', 'Konto']]) {
+          await page.fill('#clc-account', name);
+          await page.press('#clc-account', 'Enter');
+          step(`claude: not as „${name}“`, await has(text, '#clc-err'));
+        }
+        await page.fill('#clc-account', 'demo');
+        await pics('3-konto');
+        await page.press('#clc-account', 'Enter');
+        step('claude: it says what is allowed and asks who you are', await has('demo auf debian-werkstatt', '.gcd-msg'));
+        await answer();
+        step('claude: the command, without a key', await has('claude mcp add --scope user gatecontrol -- gatecontrol-agent mcp', '.clc-code code') && await has('Wartet', '.clc-dialog [role=status]'));
+        await pics('4-befehl');
+
+        // ── Claude Code calls ──
+        const from = { 'Content-Type': 'application/json', 'X-Forwarded-For': claude.ip };
+        const key = (await (await fetch(`${B}/api/v1/client/mcp/token`, { method: 'POST', headers: { ...from, Authorization: `Bearer ${claude.token}` }, body: JSON.stringify({ account: 'demo' }) })).json()).token;
+        const read = async (fn) => {
+          const body = { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'gc_read', arguments: { function: fn }, _meta: { [`${META}protocolVersion`]: '2026-07-28', [`${META}clientCapabilities`]: {} } } };
+          const r = await (await fetch(`${B}/mcp`, { method: 'POST', headers: { ...from, Authorization: `Bearer ${key}`, 'MCP-Protocol-Version': '2026-07-28', 'Mcp-Method': 'tools/call', 'Mcp-Name': 'gc_read' }, body: JSON.stringify(body) })).json();
+          return !!r.result && !r.result.isError;
+        };
+        step('claude: Claude Code looks something up', await read('peers.list') && await read('routes.list') && await read('peers.list'));
+        step('claude: the dialog notices it', await has('Claude ist verbunden', '.clc-dialog [role=status]'));
+        await page.click('.clc-dialog .gcd-foot .btn');
+        step('claude: connected', await has('Claude ist verbunden') && await has('Konto demo auf debian-werkstatt'));
+        const shown = await page.$$eval('.clc-seg button', (l) => l.map((n) => n.textContent + n.getAttribute('aria-pressed')).join());
+        step('claude: only what can be used is there', shown === 'Alleintrue,Ausfalse' && !(await page.$('#clc-body :disabled')) && !/Internet öffnen|Vollzugriff|Fragen/.test(await page.textContent('#clc-body')), shown);
+        await pics('5-verbunden');
+
+        // ── What it may do ──
+        await page.click('.clc-seg button:last-child');
+        step('claude: stricter needs no confirmation and counts at once', await until(() => document.querySelector('.clc-seg button:last-child').getAttribute('aria-pressed') === 'true') && !(await page.$('#gcc-ok')) && !(await read('peers.list')));
+        await page.click('.clc-seg button:first-child');
+        await answer();
+        step('claude: looser asks who you are', await until(() => document.querySelector('.clc-seg button').getAttribute('aria-pressed') === 'true') && await read('peers.list'));
+
+        // ── The log ──
+        await world({ claude: { reads: true } });
+        await page.click('#clc-body .btn:has-text("Protokoll")');
+        step('claude: the log says how much, in which areas, and what was changed by whom', await has('Nachgesehen') && await has('Bereiche: 2') && await has('Zugang angelegt') && await has('von Kim Beispiel'));
+        await page.click('.clc-log summary');
+        step('claude: … and what exactly', await has('(3)', '.clc-log details'));
+        await pics('6-protokoll');
+        await page.click('.clc-logtop .btn');
+
+        // ── Stopping ──
+        await visible(page, '.clc-red');
+        await page.click('.clc-red');
+        step('claude: stopped at once', await has('überall gestoppt') && !(await read('peers.list')) && !(await page.$('.clc-switch')));
+        await pics('7-gestoppt');
+        await page.click('#clc-body .btn-primary');
+        await answer();
+        step('claude: allowed again only with the passkey', await has('Claude ist verbunden') && await read('peers.list'));
+        await page.click('.clc-switch');
+        step('claude: switched off', await has('ausgeschaltet') && !(await read('peers.list')));
+
+        // ── From the list of devices ──
+        await page.goto(`${B}/peers`);
+        const menu = async (id) => { await page.click(`#pl-results [data-action="menu"][data-id="${id}"]`); await visible(page, '#pl-menu'); return !!(await page.$('#pl-menu-claude')); };
+        const phone = await menu(claude.id + 1);
+        await page.reload();
+        step('claude: in the menu of the Linux computer, not of a phone', !phone && await menu(claude.id));
+        step('claude: no errors in the page', errors.length === 0, errors.join(' | '));
+      } catch (e) {
+        await shot(page, 'claude-crash');
+        step('claude: the scenario ran through', false, String(e && e.stack).slice(0, 700));
+      } finally {
+        await context.close();
+        await app.stop();
+      }
+    },
+  };
+};

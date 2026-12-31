@@ -4,18 +4,20 @@
 // request go straight to the device and back.
 //
 // An upload arrives in parts, in order, each at the offset the one before reached. It is written to a file of its own
-// next to the target (.gc-<id>.part, 0600) and gets its name only when every byte is there. A part that broke off is
-// sent again from its start; after a new connection attach() goes on where the last whole part ended.
+// (.gc-<id>.part, 0600) and gets its name only when every byte is there. A part that broke off is sent again from its
+// start; after a new connection attach() goes on where the last whole part ended.
 //
-// As root the part lies in the closed bin: next to the target, somebody else could put a link in its place while the
-// connection is new, and root would write into the file it points to. Is there no bin, it lies next to the target, is
-// only written through the handle it was made with, and can not go on after a break.
+// The part lies next to the target when nobody else can write there, else (as root always) in the closed bin: somebody
+// could put a link in its place while the connection is new, and we would write into the file it points to. Is there no
+// bin either, it lies next to the target, is only written through the handle it was made with, and can not go on after a
+// break.
 
 const crypto = require('node:crypto');
 const paths = require('./paths');
 const parts = require('./parts');
 const { Staged } = require('./staged');
 const text = require('./text');
+const { openSame } = require('./same');
 const { SftpError } = require('./sftp');
 
 const SIZE_MAX = 10 * 1024 * 1024 * 1024;
@@ -45,9 +47,10 @@ class Upload extends Staged {
     const v = await sftp.space(folder);
     if (v && v.free - RESERVE < size) throw new SftpError('no_space');
     u.id = crypto.randomBytes(12).toString('hex');
-    const closed = trash && trash.root ? await trash.workplace(folder) : null;
-    u.stuck = !!(trash && trash.root && !closed);
-    u.part = paths.join(closed || folder, `.gc-${u.id}.part`);
+    // beside its place only where nobody else can write; is there no better one, it can not go on after a break
+    const place = trash ? (!trash.root && await trash.isPrivate(folder) ? { at: folder, closed: true } : await trash.place(folder)) : { at: folder, closed: true };
+    u.stuck = !place.closed;
+    u.part = paths.join(place.at, `.gc-${u.id}.part`);
     u.handle = await sftp.openFile(u.part, 'create', 0o600);
     parts.add(u);
     return u;
@@ -163,18 +166,12 @@ class Upload extends Staged {
 /** Open a file to download → { size, path, body, close } — body: async generator that closes the file at its end. */
 async function download(sftp, path) {
   const real = (await sftp.realpath(paths.absolute(path))).raw; // a link: the log names its target
-  // the type before opening: a pipe would hang, opening a device can do anything
-  if ((await sftp.lstat(real)).type !== 'file') throw new SftpError('not_file');
-  const h = await sftp.openFile(real, 'read');
+  const { h, attrs } = await openSame(sftp, real);
   let open = true;
   const shut = async () => { if (open) { open = false; await sftp.closeHandle(h).catch(() => {}); } };
-  try {
-    const a = await sftp.fstat(h);
-    if (a.type !== 'file') throw new SftpError('not_file');
-    const body = (async function* () { try { yield* sftp.whole(h); } finally { await shut(); } })();
-    // `shut` as well: a generator that never began never reaches its finally
-    return { size: a.size, path: real, body, close: async () => { await body.return(); await shut(); } };
-  } catch (e) { await shut(); throw e; }
+  const body = (async function* () { try { yield* sftp.whole(h); } finally { await shut(); } })();
+  // `shut` as well: a generator that never began never reaches its finally
+  return { size: attrs.size, path: real, body, close: async () => { await body.return(); await shut(); } };
 }
 
 module.exports = { Upload, download, SIZE_MAX };

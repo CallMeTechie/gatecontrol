@@ -469,12 +469,12 @@
       var of = {};
       list.forEach(function (e) { of[e.id] = e; });
       var x = { w: w, move: move, n: list.length, state: 'run', r: null, row: null };
-      var sum = { done: [], failed: [], skipped: [], kept: [], error: null, at: 0 };
+      var sum = { done: [], failed: [], skipped: [], kept: [], error: null, at: 0, tight: 0 };
       var always = null;
       pastes.push(x);
       drawUps();
       x.stop = function () { x.state = 'stopped'; if (x.job) act(w, 'paste_stop', { job: x.job }).catch(function () { /* nobody asks any more: it ends by itself */ }); };
-      function ends(r) { ['done', 'failed', 'skipped', 'kept'].forEach(function (f) { sum[f] = sum[f].concat(r[f]); }); sum.at += r.of; if (r.error) throw fault(r.error); }
+      function ends(r) { ['done', 'failed', 'skipped', 'kept'].forEach(function (f) { sum[f] = sum[f].concat(r[f]); }); sum.at += r.of; sum.tight += r.tight || 0; if (r.error) throw fault(r.error); }
       function next(answer, tries) {
         return act(w, 'paste_go', { job: x.job, answer: answer }).then(function (r) {
           x.r = r;
@@ -490,9 +490,9 @@
             return next(v, 0);
           });
         }, function (e) {
-          // no reception: the server waits two minutes for the next question
-          if (e.code !== 'offline' || tries > 5 || x.state === 'stopped') throw e;
-          return wait(K.backoff(tries)).then(function () { return next(answer, tries + 1); });
+          // no reception: the server waits two minutes for the next question. Answered while others work: it takes its turn
+          if ((e.code !== 'offline' || tries > 5) && e.code !== 'busy' || x.state === 'stopped') throw e;
+          return wait(e.code === 'busy' ? 2000 : K.backoff(tries)).then(function () { return next(answer, tries + 1); });
         });
       }
       function piece(pieces) {
@@ -510,6 +510,7 @@
         var bad = sum.failed.filter(function (f) { return f.code !== 'system'; });
         var says = bad.slice(0, 5).map(function (f) { return say(f.code, of[f.id].name, w); }).concat(bad.length > 5 ? [N('and_more', bad.length - 5)] : []);
         if (sum.kept.length) says.push(T('paste_kept', { name: of[sum.kept[0]].name }) + (sum.kept.length > 1 ? ' ' + N('and_more', sum.kept.length - 1) : ''));
+        if (sum.tight) says.push(N('paste_tight', sum.tight));
         if (sum.error && sum.error !== 'stopped') says.push((list.length > 1 ? T('partly', { n: sum.done.length.toLocaleString(o.lang), all: list.length.toLocaleString(o.lang) }) + ' ' : '') + say(sum.error, null, w));
         return (says.length ? tell(T(move ? 'move_to' : 'copy_to').replace(/ ?…$/, ''), says.join('\n')) : Promise.resolve()).then(function () {
           if (!system.length || w.turn !== S.turn) return null;

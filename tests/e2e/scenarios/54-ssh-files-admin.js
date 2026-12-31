@@ -41,7 +41,7 @@ module.exports = (ctx) => {
         return p;
       }
       const row = (p, name) => p.locator('.rf-row', { has: p.locator('.rf-nm b', { hasText: name }) });
-      const dlg = (p) => p.locator('dialog.rf-dlg');
+      const dlg = (p) => p.locator('dialog.rf-dlg[open]'); // a closed one is taken away a moment later
       const strip = (p) => p.locator('.rf-root');
       const wide = (p) => p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       const toDenied = async (p) => { await row(p, 'html').locator('.rf-open').click(); await p.getByText('Keine Rechte für diesen Ordner').waitFor(); };
@@ -145,7 +145,10 @@ module.exports = (ctx) => {
           await del();
           await dlg(m).getByText('wirklich löschen?').waitFor();
           await dlg(m).locator('input').fill('kontakt.html');
+          // the question is closed before it is asked again with the name: what counts is that
+          const again = m.waitForResponse((x) => x.url().endsWith('/do') && x.request().postDataJSON().op === 'remove' && !!x.request().postDataJSON().confirm);
           await dlg(m).getByRole('button', { name: 'Löschen' }).click();
+          await again;
           await dlg(m).waitFor({ state: 'detached' });
           step(`files as administrator (${theme}): something of the system goes into the bin, not for good`, asked.length === 2 && asked.every((b) => b.forever === false) && asked[1].confirm === 'kontakt.html', JSON.stringify(asked));
           asked.length = 0;

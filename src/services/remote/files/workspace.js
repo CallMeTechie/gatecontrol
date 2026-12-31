@@ -50,7 +50,7 @@ const limits = { grace: 3000, stall: 5 * 60 * 1000, stallDown: 30 * 60 * 1000 };
 // its parts go as well
 const LEFT = new Set(['normal', 'idle', 'time_limit']);
 // refused before anything was changed: no line in the log
-const NOTHING_DONE = new Set(['invalid', 'system', 'exists', 'is_folder', 'no_trash', 'mounted', 'moved', 'in_trash', 'not_found', 'busy', 'offset', 'size', 'no_space', 'unsupported', 'stopped', 'stale', 'keeps_owner', 'into_itself', 'same_place', 'too_many', 'changed', 'not_file']);
+const NOTHING_DONE = new Set(['invalid', 'system', 'exists', 'is_folder', 'no_trash', 'mounted', 'moved', 'in_trash', 'not_found', 'busy', 'offset', 'size', 'no_space', 'unsupported', 'stopped', 'stale', 'keeps_owner', 'into_itself', 'same_place', 'too_many', 'changed', 'no_place', 'not_file']);
 
 // what nobody sees: control characters, breaks, marks of the writing direction, joiners, fillers, tags …
 const UNSEEN = /[\p{Cc}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\ufff9-\ufffb]/gu;
@@ -260,16 +260,27 @@ class Workspace {
     if (typeof client.setNoDelay === 'function') client.setNoDelay(true);
     let sftp;
     let home;
+    let uid;
     try {
       sftp = await openPlain(client);
       home = (await sftp.realpath('.')).raw;
+      uid = await owners.whoami(sftp);
+      if (uid == null) uid = (await sftp.stat(home)).uid;
     } catch (e) { client.end(); throw this.ended ? new SftpError('ended') : e; }
     if (this.ended) { sftp.close('ended'); throw new SftpError('ended'); }
     this.home = home;
     // without the line in it GateControl does not get in any more: what lies in it asks for its name as well
     if (this.gateway) this.system = [...this.given, paths.join(home, '.ssh')];
-    this.trash = new Trash(sftp, { home, system: this.system, still: () => this._still() });
+    // signed in as root: the same care as „Als Administrator“
+    this.trash = new Trash(sftp, { home, uid, root: uid === 0, system: this.system, still: () => this._still() });
     this.sftp = sftp;
+    // what a copy that broke off left: the old one back before anybody looks. Then its part goes, which can take long
+    await atMost(limits.grace, Promise.all([...this.uploads.values()].filter((u) => u.orphan && !u.leaving).map(async (u) => {
+      u.leaving = true;
+      try { await this._giveBack(u, sftp); } catch { u.leaving = false; return; }
+      u.cancel(sftp).then(() => { this.uploads.delete(u.id); }, () => { u.leaving = false; });
+    })));
+    if (this.ended) throw new SftpError('ended');
     return sftp;
   }
 
@@ -343,7 +354,7 @@ class Workspace {
       if (this.ended || mine !== this.rise) { root.close('root_over'); throw new SftpError(this.ended ? 'ended' : 'root_over'); }
       this.root = root;
       root.announce();
-      for (const { target, old } of this.owed.splice(0)) root.bringBack(target, old);
+      await atMost(limits.grace, Promise.all(this.owed.splice(0).map(({ target, old }) => root.bringBack(target, old))));
       return {};
     } catch (e) {
       // what sudo says while the access ends is only its end
@@ -392,7 +403,7 @@ class Workspace {
   async list(dir) {
     const s = await this._sftp();
     this._leftUploads();
-    const r = await folder.read(s, pathOfId(dir), { root: this.trash.root });
+    const r = await folder.read(s, pathOfId(dir), { write: this.write });
     const crumbs = [];
     for (let at = r.path; at;) {
       const up = paths.split(at);
@@ -511,10 +522,11 @@ class Workspace {
     if (!Array.isArray(ids) || !ids.length || ids.length > ITEMS_MAX || new Set(ids).size !== ids.length) throw new SftpError('invalid');
     const what = { from: pathOfId(dir), names: ids.map((i) => paths.nameOfId(i)), to: pathOfId(to), move, taken, confirm };
     if ([...this.jobs.values()].filter((j) => j.state !== 'done').length >= JOBS_MAX) throw new SftpError('busy');
-    const free = this._transfer();
-    try { await this._sftp(); this._still(); } catch (e) { free(); throw e; }
-    const job = new Job(this, what);
-    job.onOver = () => { free(); setTimeout(() => this.jobs.delete(job.id), 60000).unref(); }; // its last word can be asked for again
+    // it takes one of the places for transfers while it works; while it waits for an answer it takes none
+    const place = { free: this._transfer(), take: () => { if (!place.free) place.free = this._transfer(); }, leave: () => { if (place.free) place.free(); place.free = null; } };
+    try { await this._sftp(); this._still(); } catch (e) { place.leave(); throw e; }
+    const job = new Job(this, { ...what, place });
+    job.onOver = () => { place.leave(); setTimeout(() => this.jobs.delete(job.id), 60000).unref(); }; // its last word can be asked for again
     this.jobs.set(job.id, job);
     return { job: job.id };
   }
@@ -753,7 +765,7 @@ class RootArea extends Workspace {
   constructor(area, sftp, own, names) {
     super({ person: area.person, connect: async () => { throw new SftpError('root_over'); }, account: area.account, write: area.write, system: area.system, replaced: area.replaced, audit: (a, d) => area.audit(a, { ...d, as: 'root' }) });
     Object.assign(this, { area, sftp, own, names, home: paths.absolute(area.rootHome) });
-    this.trash = new Trash(sftp, { home: this.home, root: true, system: this.system, still: () => this._still() });
+    this.trash = new Trash(sftp, { home: this.home, root: true, uid: 0, system: this.system, still: () => this._still() });
   }
 
   /** Said in the log that it began: then its end is said as well, once and with the reason, however it comes. */
@@ -789,7 +801,7 @@ class RootArea extends Workspace {
   bringBack(target, old) {
     const u = Object.assign(new Upload(), { target, old, cancelled: true, done: true, leaving: true });
     this.uploads.set(u, u); // the end of root waits for it
-    this._giveBack(u, this.sftp).then(() => { this.uploads.delete(u); }, () => { this._left(u); });
+    return this._giveBack(u, this.sftp).then(() => { this.uploads.delete(u); }, () => { this._left(u); });
   }
 
   async _sftp() {

@@ -1,5 +1,33 @@
 # Changelog
 
+## [1.375.1] — 2026-12-31
+
+### Fixes
+- ausgeblendete Hinweise unter „Weiterleitung bearbeiten“ nicht mehr anzeigen (#724)
+
+---
+
+## [1.375.0] — 2026-12-31
+
+### Features
+- Rechner verbinden – ein Linux-Rechner zeigt einen Code (#715)
+
+---
+
+## [1.374.0] — 2026-12-31
+
+### Features
+- Claude Code kann in GateControl nachsehen, nur im VPN und nur auf Erlaubnis (#722)
+
+---
+
+## [1.373.2] — 2026-12-31
+
+### Fixes
+- der Einzeiler für Linux-Rechner sagt, wenn GateControl zu oft gefragt wurde (#721)
+
+---
+
 ## [1.373.1] — 2026-12-31
 
 ### Fixes

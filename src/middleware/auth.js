@@ -180,8 +180,12 @@ function safeWatchLink(v) {
   if (m[3]) return `/approvals?report=${Number(m[3])}-W${String(Number(m[4])).padStart(2, '0')}`;
   return m[5] === 'orders' ? '/approvals?tab=orders' : '/approvals?tab=observations';
 }
-/** Any page „Freigaben“ of the assistant a login may return to, and the own account („Das war ich nicht“, services/mcp/factors.js). */
-const safeApprovalsLink = (v) => safePlanLink(v) || safeWatchLink(v) || (v === '/profile' ? '/profile' : null);
+// „Rechner verbinden“ (docs/feature-linux-pairing.md): the QR code of a computer opens it on a phone nobody is signed in on; and the own
+// account („Das war ich nicht“, services/mcp/factors.js). These addresses, nothing behind them.
+const FIXED_PAGES = Object.freeze(['/rechner-verbinden', '/profile']);
+const safeFixedPage = (v) => FIXED_PAGES.find((p) => p === v) || null;
+/** Any page „Freigaben“ of the assistant, or one of those, a login may return to. */
+const safeApprovalsLink = (v) => safePlanLink(v) || safeWatchLink(v) || safeFixedPage(v);
 
 // Paths below /api/v1 that a session WITHOUT the admin role may still use:
 // its own profile, password, language, 2FA and portal PIN, the session probe

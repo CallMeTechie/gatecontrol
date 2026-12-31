@@ -106,7 +106,7 @@ describe('the file area', { skip: real.skip }, () => {
       fs.writeFileSync(p(`.gc-${'a'.repeat(24)}.part`), '');
       fs.writeFileSync(p(`.gc-${'b'.repeat(24)}.part`), '');
       fs.utimesSync(p(`.gc-${'b'.repeat(24)}.part`), 1, 1);
-      const r = await folder.read(s, home);
+      const r = await folder.read(s, home, { write: true });
       assert.deepEqual(r.entries.map((e) => e.name).sort(), ['f', 'sub', 'to-gone', 'to-sub']);
       assert.deepEqual(r.entries.find((e) => e.name === 'to-sub').link, { target: 'sub', type: 'dir' });
       assert.deepEqual(r.entries.find((e) => e.name === 'to-gone').link, { target: 'gone', type: null });

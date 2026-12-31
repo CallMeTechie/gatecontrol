@@ -9,6 +9,7 @@
 const crypto = require('node:crypto');
 const { isUtf8 } = require('node:buffer');
 const paths = require('./paths');
+const { openSame } = require('./same');
 const { SftpError } = require('./sftp');
 
 const TEXT_MAX = 1024 * 1024;
@@ -18,12 +19,8 @@ const isStamp = (v) => typeof v === 'string' && /^[0-9a-f]{64}$/.test(v);
 
 /** An ordinary file of at most `max` bytes ("too_large") → { bytes, attrs } */
 async function contentsOf(sftp, path, max = TEXT_MAX) {
-  // the type before opening: a pipe would hang
-  if ((await sftp.lstat(path)).type !== 'file') throw new SftpError('not_file');
-  const h = await sftp.openFile(path, 'read');
+  const { h, attrs } = await openSame(sftp, path);
   try {
-    const attrs = await sftp.fstat(h);
-    if (attrs.type !== 'file') throw new SftpError('not_file');
     if (attrs.size > max) throw new SftpError('too_large');
     const parts = [];
     let n = 0;

@@ -6,6 +6,7 @@
 //
 // Whoever extends it brings: _finish(still), which ends with _place(); cancel(sftp), which takes the part away.
 
+const paths = require('./paths');
 const parts = require('./parts');
 const { move } = require('./move');
 const { SftpError } = require('./sftp');
@@ -36,6 +37,10 @@ class Staged {
    */
   async _place(old, still, { system = false } = {}) {
     const s = this.sftp;
+    // the folder is still the one it was: nobody put a link to somewhere else in its place
+    const { dir } = paths.split(this.target);
+    const here = async () => { if (!(await s.realpath(dir)).raw.equals(dir)) throw new SftpError('moved'); };
+    await here();
     still();
     if (old) {
       // where it will lie is known before it goes: a break can come at any moment
@@ -46,9 +51,11 @@ class Staged {
         throw e;
       }
     }
-    try { await move(s, this.part, this.target); } catch (e) {
+    try { if (old) await here(); await move(s, this.part, this.target); } catch (e) {
       if (s.closed) throw e;
-      await this.giveBack(s, this.trash).catch(() => {}); // else when it is given up
+      const r = await this.giveBack(s, this.trash).catch(() => null); // else when it is given up
+      // what lies there now is only the old one again: the error is the one of the move
+      if (r && r.back) throw e;
       throw new SftpError(await s.lstat(this.target).then(() => true, () => false) ? 'exists' : e.code);
     }
     this.done = true;
