@@ -506,7 +506,8 @@ Neben einem Terminal, in das die Person schreiben darf, bietet das Menü an, den
 getippt wird. Bis zu 100 ausgewählte Einträge gehen zugleich, mit Leerzeichen getrennt.
 
 - **Es wird nichts abgeschickt.** Der Text endet mit einem Leerzeichen, nie mit einem Zeilenumbruch. Abschicken muss die Person selbst.
-- **Immer in einfachen Anführungszeichen** (`shellPath`), ein Name kann also nie als Befehl gelesen werden. Steuerzeichen, Zeilenumbrüche,
+- **Immer in einfachen Anführungszeichen** (`shellPath`), ein Name kann also nie als Befehl gelesen werden. Anführungszeichen und Backslash
+  stehen einzeln außerhalb (`'a'\\'b'`), damit es auch in fish stimmt. Steuerzeichen, Zeilenumbrüche,
   unsichtbare Zeichen und Bytes, die kein UTF-8 sind, stehen als Zahlen darin (`$'…\012…'`). bash, zsh und ksh lesen sie zurück, andere
   Shells nicht.
 - **Zweite Sperre im Terminal** (`GCTerm.insert`): Text mit einem Steuerzeichen nimmt es nie an, egal woher er kommt.

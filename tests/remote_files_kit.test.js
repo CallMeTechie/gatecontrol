@@ -186,7 +186,9 @@ describe('file area: page', () => {
   it('a path for the shell: one word, the very bytes, and nothing that ends the line', () => {
     const id = (b) => Buffer.from(b).toString('base64url');
     const names = ['a.txt', 'mit leer', "it's", "'; echo x; '", '$(echo x)', '`echo x`', '$HOME', '"', '\\', 'a\\', '!!', '~', '*', '-n', '#x', 'ä ö', '😀', 'a\nb', 'a\recho x', '\x1b[200~x\x1b[201~', '\x03', '\x7f', 'x\u0085y', 'foto\u202egpj.png', 'a\u2028b', '%s%n', "$'x'", Buffer.from([0x66, 0xff, 0x27, 0x0a])];
-    const { execFileSync } = require('node:child_process');
+    const { execFileSync, spawnSync } = require('node:child_process');
+    // the ones that are there; fish reads a backslash in single quotes as nobody else does
+    const shells = ['sh', 'bash', 'dash', 'zsh', 'ksh', 'ksh93', 'fish', ...(process.env.GC_TEST_SHELLS || '').split(':').filter(Boolean)].filter((x) => { const r = spawnSync(x, ['-c', 'true']); return !r.error && r.status === 0; });
     for (const n of names) {
       const want = Buffer.concat([Buffer.from('/tmp/o r/'), Buffer.from(n)]);
       const word = K.shellPath(id('/tmp/o r'), id(n));
@@ -195,10 +197,11 @@ describe('file area: page', () => {
       // two of them, and something after: no word swallows the next
       const got = execFileSync('bash', ['--norc', '-c', `printf '%s\\0' ${word} ${word} ende`]);
       assert.ok(got.equals(Buffer.concat([want, Buffer.from([0]), want, Buffer.from([0]), Buffer.from('ende\0')])), JSON.stringify(word));
-      if (word[0] !== '$') assert.ok(execFileSync('sh', ['-c', `printf %s ${word}`]).equals(want), word);
+      for (const sh of word[0] === '$' ? [] : shells) assert.ok(execFileSync(sh, ['-c', `printf '%s|' ${word} ende`]).equals(Buffer.concat([want, Buffer.from('|ende|')])), `${sh}: ${word}`);
     }
     assert.equal(K.shellPath(id('/'), id('etc')), "'/etc'");
     assert.equal(K.shellPath(id('/a'), id("it's")), "'/a/it'\\''s'");
+    assert.equal(K.shellPath(id('/a'), id('b\\c')), "'/a/b'\\\\'c'");
   });
 
   it('a picture is what its bytes say; an SVG is text', () => {

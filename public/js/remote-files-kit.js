@@ -76,14 +76,15 @@
   /**
    * The path of the entry `id` in the folder `dir` as one word for a shell, always quoted. Nothing in it can end the
    * quotes or break the line: control characters, bytes that are no UTF-8 and what nobody sees (marks of the writing
-   * direction) are written as numbers — $'…', which bash, zsh and ksh read back as the very bytes.
+   * direction) are written as numbers — $'…', which bash, zsh and ksh read back as the very bytes. A quote and a backslash
+   * stand outside the quotes: inside, fish reads a backslash in its own way.
    */
   function shellPath(dir, id) {
     var raw = atob(within(dir, id).replace(/-/g, '+').replace(/_/g, '/'));
     var bytes = Uint8Array.from(raw, function (c) { return c.charCodeAt(0); });
     var text = null;
     try { text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes); } catch (e) { /* no UTF-8 */ }
-    if (text !== null && !/[\p{Cc}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u.test(text)) return "'" + text.replace(/'/g, "'\\''") + "'";
+    if (text !== null && !/[\p{Cc}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u.test(text)) return "'" + text.replace(/['\\]/g, "'\\$&'") + "'";
     return "$'" + Array.prototype.map.call(bytes, function (b) {
       return b < 32 || b > 126 || b === 39 || b === 92 ? '\\' + ('00' + b.toString(8)).slice(-3) : String.fromCharCode(b);
     }).join('') + "'";
