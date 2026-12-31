@@ -207,6 +207,24 @@ describe('the file area as root', { skip: required ? false : 'GC_TEST_FILES_ROOT
     });
   }
 
+  it('an upload into a folder of somebody else belongs to root until it lies there for certain', async () => {
+    for (const swap of [false, true]) {
+      for (const d of ['fremd', 'weg', 'anders']) fs.rmSync(p(d), { recursive: true, force: true });
+      for (const d of ['fremd', 'anders']) { fs.mkdirSync(p(d)); fs.chownSync(p(d), SOMEBODY, SOMEBODY); }
+      if (s) s.close();
+      await open();
+      const u = await Upload.start(s, { dir: p('fremd'), name: 'n', size: 3, owner: { uid: SOMEBODY, gid: SOMEBODY }, trash });
+      await u.append(0, [Buffer.from('neu')]);
+      const { rename } = s;
+      let before = null;
+      s.rename = (a, b) => { if (String(b) === p('fremd/n')) { before = fs.statSync(String(a)).uid; if (swap) { fs.renameSync(p('fremd'), p('weg')); fs.symlinkSync(p('anders'), p('fremd')); } } return rename.call(s, a, b); };
+      if (swap) await assert.rejects(u.finish()); else await u.finish();
+      assert.equal(before, 0);
+      if (!swap) { const a = fs.statSync(p('fremd/n')); assert.deepEqual([a.uid, a.gid, a.mode & 0o7777], [SOMEBODY, SOMEBODY, 0o644]); }
+      if (fs.existsSync(p('anders/n'))) assert.equal(fs.statSync(p('anders/n')).uid, 0);
+    }
+  });
+
   it('a new folder for somebody else, and deleting what is theirs', async () => {
     await open();
     await folder.create(s, p('demo'), 'd', { owner: { uid: SOMEBODY, gid: SOMEBODY }, trash });

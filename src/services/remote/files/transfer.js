@@ -139,11 +139,26 @@ class Upload extends Staged {
       }
       await s.fsetstat(this.handle, { mode: this.was ? this.was.mode : this.like ? await this._likeOld() : 0o644 });
       if (now) this.saved = text.stampOf(now, await s.fstat(this.handle));
+      const give = await this._later();
       // the person agreed to replace this file, wherever it lies
-      await this._place(old, still, { system: true });
+      const sure = await this._place(old, still, { system: true });
+      if (give && sure) await give();
       await this._shut();
       return this.target;
     } finally { this.busy = false; }
+  }
+
+  /**
+   * As root, into a folder somebody else may change: it belongs to root until it lies where it should. Landed it elsewhere,
+   * a stranger would own a file there. → give(): through the open file, whatever lies at the path by then | null
+   */
+  async _later() {
+    const { sftp: s, trash } = this;
+    if (!trash || !trash.root || await trash.isPrivate(paths.split(this.target).dir)) return null;
+    const { uid, gid, mode } = await s.fstat(this.handle);
+    if (uid === 0 && gid === 0) return null;
+    await s.fsetstat(this.handle, { uid: 0, gid: 0 });
+    return async () => { await s.fsetstat(this.handle, { uid, gid }); await s.fsetstat(this.handle, { mode: mode & 0o7777 }); };
   }
 
   /**

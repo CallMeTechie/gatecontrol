@@ -20,8 +20,9 @@ const gc = async (name, args = {}) => {
   return JSON.parse(r.body.result.content[0].text);
 };
 const change = (steps, extra = {}) => gc('gc_change', { steps: steps.map(([f, params]) => ({ function: f, params })), request_key: `key-${String(++n).padStart(8, '0')}`, ...extra });
-const areas = (a) => w.db.prepare('UPDATE mcp_accesses SET areas = ?, alone = ? WHERE id = ?').run(JSON.stringify({ ...require('../src/services/mcp/stage').defaults(), ...a }), ALONE, access.id);
-const ALONE = JSON.stringify({ devices: ['peers.rename@1'], vpn_own: ['routes.close@1', 'routes.create@1'] });
+const areas = (a) => w.db.prepare('UPDATE mcp_accesses SET areas = ?, alone = ? WHERE id = ?').run(JSON.stringify({ ...require('../src/services/mcp/stage').defaults(), ...a }), ALONE(), access.id);
+const { loosened } = require('../src/services/mcp/functions');
+const ALONE = () => JSON.stringify({ devices: loosened('devices'), vpn_own: loosened('vpn_own') });
 const seen = async (id) => (await kim.get(`/api/v1/mcp/requests/${id}`).expect(200)).body.request;
 const approve = async (id) => { const r = await seen(id); const a = await w.approve(kim, r); await w.requests._idle(); return a; };
 const nameOf = (id) => w.db.prepare('SELECT name FROM peers WHERE id = ?').get(id).name;
@@ -117,6 +118,19 @@ describe('a web address', () => {
     const a = route('bücher.example.com');
     assert.equal((await seen((await change([['routes.switch', { id: a, on: false }]])).request)).steps[0].texts.lines[0].params.value, 'bücher.example.com (xn--bcher-kva.example.com)');
     assert.equal((await change([['routes.switch', { id: route('box.example.com', { managed_by: 'con10er' }), on: false }]])).error, 'managed');
+  });
+
+  it('what GateControl itself is reached over is not switched off: nobody could confirm or take it back after that', async () => {
+    const config = require('../config/default');
+    const was = config.app.baseUrl;
+    config.app.baseUrl = 'https://gc.example.com';
+    try {
+      const own = route('GC.example.com');
+      const port = route(null, { route_type: 'l4', l4_protocol: 'tcp', l4_listen_port: '440-450', l4_tls_mode: 'none' });
+      for (const id of [own, port]) { assert.equal((await change([['routes.switch', { id, on: false }]])).error, 'own_way'); assert.equal(onOf(id), 1); }
+      w.db.prepare('UPDATE routes SET enabled = 0 WHERE id = ?').run(own);
+      assert.equal((await change([['routes.switch', { id: own, on: true }]])).state, 'waiting', 'on is no harm');
+    } finally { config.app.baseUrl = was; }
   });
 
   it('says when the licence is the reason, and the place is as before', async () => {

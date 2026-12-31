@@ -539,21 +539,32 @@ class Workspace {
   /**
    * Into the bin, or for good (`forever`) → { done: [id], failed: [{ id, code }] }. "no_trash": this one has no bin,
    * the page asks whether to delete it for good. A system folder goes only alone and with its name in `confirm`.
+   * kept: [id] of `done` — they were to go for good and lie in the bin: others may write in that folder (trash.js shared).
    */
   async remove(dir, ids, { forever = false, confirm = null } = {}) {
     this._writing();
     const s = await this._sftp();
     const at = pathOfId(dir);
-    return this._each(s, ids, async (name) => {
+    const shared = forever && await this.trash.shared(at);
+    const kept = [];
+    const r = await this._each(s, ids, async (name) => {
       const p = paths.join(at, name);
       await here(s, [at]);
       const system = ids.length === 1 && confirm === name.toString('utf8');
       const a = await s.lstat(p);
       const what = { path: show(p), ...(a.type === 'file' ? { size: a.size } : { type: a.type }) };
-      if (!forever) { await this._change(s, 'trash', what, () => this.trash.put(p, { system })); this._forget(p, true); return; }
+      if (!forever || shared) {
+        try {
+          await this._change(s, 'trash', what, () => this.trash.put(p, { system }));
+          this._forget(p, true);
+          if (forever) kept.push(paths.idOf(name));
+          return;
+        } catch (e) { if (!forever || e.code !== 'no_trash' || this.trash.root) throw e; } // no bin: for good, as it was asked
+      }
       await this._change(s, 'delete', what, (d) => this.trash.deleteForever(p, { system, onMoved: () => { d.moved = true; }, onGone: () => { d.count = (d.count || 0) + 1; } }));
       this._forget(p, true);
     }, { together: TOGETHER });
+    return kept.length ? { ...r, kept } : r;
   }
 
   // ─── copying and moving (copy.js) ───
