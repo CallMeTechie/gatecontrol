@@ -106,7 +106,7 @@ function protectionsOf(r) {
     // docs/feature-next-package.md §S1.2 the IP filter also works for L4
     // entries (a `close` route in front of the listener); the peer ACL is
     // still HTTP-only, it runs through forward auth.
-    ip_filter: (!!r.ip_filter_enabled && (http || isL4Filterable(r))) || (http && !!r.acl_enabled),
+    ip_filter: (!!r.ip_filter_enabled && (http || isL4Filterable(r))) || (http && !!r.acl_enabled && require('./groupAccess').aclRanges(r).configured),
     waf: http && r.waf_enabled ? (r.waf_mode === 'block' ? 'block' : 'detect') : null,
     hsts: https && !!r.hsts_enabled,
     rate_limit: http && !!r.rate_limit_enabled,

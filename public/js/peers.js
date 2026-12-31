@@ -937,7 +937,7 @@ var DT = function (k, p) { return D.t(k, p); };
         return bulkDone(await api.post('/api/peers/batch', { action: 'disable', ids: ids() }));
       }
       if (act === 'delete') {
-        if (!await D.confirm({ message: L('pl.bulk_confirm_delete', { n: n }) + ownHint(selectedPeers()), danger: true, okLabel: DT('common.delete') })) return;
+        if (!await D.confirm({ message: L('pl.bulk_confirm_delete', { n: n }) + ownHint(selectedPeers()) + await deleteHint(ids()), danger: true, okLabel: DT('common.delete') })) return;
         return bulkDone(await api.post('/api/peers/batch', { action: 'delete', ids: ids() }));
       }
       if (act === 'group') {
@@ -1754,10 +1754,19 @@ var DT = function (k, p) { return D.t(k, p); };
   // ─── Delete ──────────────────────────────────────────────
   var pendingDeleteId = null;
 
-  function showConfirmDelete(id, name) {
+  // the last device of an access list: what nobody reaches any more, and what everybody does. Unknown: asked without it
+  async function deleteHint(ids) {
+    var r = null;
+    try { r = await api.post('/api/peers/delete-impact', { ids: ids }); } catch (err) { r = null; }
+    if (!r || !r.ok) return '';
+    var some = function (list) { return list.slice(0, 6).join(', ') + (list.length > 6 ? ', …' : ''); };
+    return (r.closes.length ? ' ' + L('pl.delete_closes', { list: some(r.closes) }) : '') + (r.opens.length ? ' ' + L('pl.delete_opens', { list: some(r.opens) }) : '');
+  }
+  async function showConfirmDelete(id, name) {
+    var hint = await deleteHint([id]);
     pendingDeleteId = id;
     document.getElementById('confirm-message').textContent =
-      L('pl.confirm_delete', { name: name || id }) + ownHint([peerById(id)].filter(Boolean));
+      L('pl.confirm_delete', { name: name || id }) + ownHint([peerById(id)].filter(Boolean)) + hint;
     openModal('modal-confirm');
   }
 

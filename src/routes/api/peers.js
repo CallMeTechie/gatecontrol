@@ -62,9 +62,20 @@ function rotateFail(req, res, err) {
 /** Map service-layer error messages to i18n keys */
 const VALIDATION_ERROR_MAP = {
   'already exists': 'error.peers.name_exists',
+  'No available IP addresses: ': 'error.peers.ips_waiting',
   'No available': 'error.peers.no_ips',
   'not found': 'error.peers.not_found',
 };
+
+/**
+ * POST /api/peers/delete-impact { ids } — only looked up: → { closes, opens } (services/emptyLists.js without): the web
+ * addresses nobody reaches without these devices, and GateControl's own when its list would be empty then
+ */
+router.post('/delete-impact', (req, res) => {
+  const ids = req.body && req.body.ids;
+  if (!Array.isArray(ids) || !ids.length || ids.length > 500 || !ids.every((n) => Number.isInteger(n) && n > 0)) return res.status(400).json({ ok: false, error: req.t('error.peers.bulk_invalid_ids') });
+  return res.json({ ok: true, ...require('../../services/emptyLists').without(ids) });
+});
 
 /**
  * POST /api/peers/batch — Batch enable/disable/delete peers
@@ -462,6 +473,7 @@ router.get('/:id/delete-impact', (req, res) => {
       },
       httpRoutes,
       rdpRoutes,
+      ...require('../../services/emptyLists').without([id]),
     });
   } catch (err) {
     logger.error({ error: err.message }, 'Failed to compute delete impact');

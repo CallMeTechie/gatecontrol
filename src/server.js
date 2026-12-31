@@ -272,6 +272,9 @@ async function start() {
     // Redirects for blocked addresses that are not used: said in the log. Never throws.
     require('./services/unusedRedirects').report();
 
+    // Web addresses nobody reaches, for their access list is empty: said to the administrators once. Never throws.
+    require('./services/emptyLists').report();
+
     // A network change on trial goes on, or is put back now (services/netTrial.js). Never throws.
     require('./services/netTrial').start();
 
