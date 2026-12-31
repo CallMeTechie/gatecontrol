@@ -304,6 +304,17 @@ Alles steht im Bereich „Ins Internet öffnen“ und **fragt immer**. Es sind A
 
 Noch nicht aufrufbar: „Scan in Ordner“ (`scan-to-folder`, legt einen Weg ins Netz an, kommt mit F9), die Vorschau der Berechtigten (`access/preview`, F3) und die übrigen Felder von `PUT /routes/:id` (Anmeldung und Zugriffsliste F3, Web-Firewall F8).
 
+### Netz des VPN, auf Probe
+
+Bereich `server` („Server und Schutz“: Fragen, Aus), nach dem Update aus. `network.dns` trägt `trial`: Nach der Bestätigung gilt sie 3 Minuten auf Probe und geht von selbst zurück, wenn die Person nicht „Passt so“ drückt (docs/feature-net-trial.md). Sie steht immer allein in einer Anfrage (`alone`). Rückgängig geht wieder auf Probe.
+
+Eine Probe zeigt nur, ob die Person GateControl noch erreicht. Alles andere steht vorher auf der Seite:
+
+- **DNS:** Loopback, `0.0.0.0`, Broadcast, Multicast, Link-Local und reservierte Netze gehen nicht (`invalid`). „GateControl“ heißt nur die VPN-Adresse des Servers; was sonst in `GC_WG_DNS` steht, heißt „Vorgabe des Servers“. Jeder Server außerhalb von VPN und Heimnetz hat seine eigene Warnung (`dns_sees`), auch wenn er die Vorgabe ist, ebenso jedes Gerät im VPN, das nicht der Person gehört, und der Rechner, auf dem Claude arbeitet (`dns_sees_claude`). Im VPN steht der Name des Geräts dabei, sonst `dns_nobody`.
+- **Welche Geräte:** Übernimmt kein Gerät die Server, wird es gar nicht vorgelegt (`for_nobody`), auch nicht zum Zurücknehmen (`undo_for_nobody`, mit Verweis auf die Einstellungen): Niemand könnte „Passt so“ drücken. Übernehmen es nur Geräte anderer Personen, steht das da (`dns_only_others`), ebenso, wie viele der übernehmenden Geräte den DNS-Schutz verlassen (`dns_unprotected`, nur wenn er bisher galt). Sonst nennt die Seite die Zahl und die Geräte, für die die Einstellung noch gar nicht gilt (`dns_later_…`, `services/peerDns.js`). Sie sagt, wer die DNS-Server übernimmt und wie ein Gerät danach zurückkehrt (`dns_takers`, `dns_back`).
+
+Der getrennte Tunnel (`PUT /settings/split-tunnel`) bleibt in `pending.json`: Die Apps kehren nach dem Zurückstellen nicht zum alten Stand zurück (docs/feature-net-trial.md, Abschnitt 1).
+
 ### Regeln für ändernde Funktionen
 
 Sie gelten für **jede** Funktion in `catalog/changes/`, auch für die der Plugins.

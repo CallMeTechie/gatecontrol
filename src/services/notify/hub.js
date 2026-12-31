@@ -489,10 +489,13 @@ function emitNetTrial(what, { userId, trialId }) {
   if (!Object.hasOwn(TRIAL_NOTES, what) || !num(userId) || !num(trialId)) return null;
   const lang = text.userLang(num(userId));
   const type = `net_trial_${what}`;
+  // the page where „Passt so“ stands, when Claude Code asked for it
+  let request = null;
+  try { request = require('../mcp/store').requestOfTrial(num(trialId), what === 'started' ? [...require('../mcp/catalog/changes').all().values()].filter((f) => f.trial).map((f) => f.id) : []); } catch { request = null; }
   return publish({
     eventId: 'net_trial', eventType: type, topic: 'admin_notice', source: 'system', priority: TRIAL_NOTES[what],
     title: sanitize.title(text.t(lang, `push.type.${type}`)), body: sanitize.body(text.t(lang, `push.body.${type}`)), collapseKey: `net-trial:${num(trialId)}`, ttlS: what === 'started' ? 180 : null,
-    data: sanitize.data({ route: 'inbox' }, { core: true }).data, target: { users: [num(userId)] },
+    data: sanitize.data({ route: 'inbox', ...(request ? { actions: [{ id: 'mcp_request_view', label: text.t(lang, 'push.action.plan_view'), type: 'open_portal', target: `/portal/claude/${request}` }] } : {}) }, { core: true }).data, target: { users: [num(userId)] },
   }, { route: { users: [num(userId)], unmutable: true } });
 }
 
