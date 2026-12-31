@@ -99,10 +99,11 @@ module.exports = (ctx) => {
         await note(q).getByText('Es wird gesucht').waitFor();
         await row(q, 'kontakte.csv').waitFor();
         await ctx.shot(q, '65-find-running-dark', false);
+        const until = await names(q); // over a slow line not all of them yet
         await q.locator('.rf-find').getByRole('button', { name: 'Abbrechen' }).click();
         await note(q).getByText('Die Suche wurde abgebrochen').waitFor();
         go();
-        step('files find: cancelled — what was found stays, and it says that it is not everything', (await names(q)).length === 4 && /^Nicht alles wurde durchsucht\. 4 Treffer\. Die Suche wurde abgebrochen\./.test(await note(q).textContent()) && ops.includes('find_stop'), ops.join());
+        step('files find: cancelled — what was found stays, and it says that it is not everything', until.length > 0 && (await names(q)).join() === until.join() && (await note(q).textContent()).startsWith(`Nicht alles wurde durchsucht. ${until.length} Treffer. Die Suche wurde abgebrochen.`) && ops.includes('find_stop'), ops.join());
         await q.context().close();
 
         for (const theme of ['light', 'dark']) {
