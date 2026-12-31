@@ -1118,8 +1118,9 @@
     }
     /** As root: who changes something in this folder, when it is not simply root */
     function whoChanges() {
-      var way = S.way && { move: 'way_move', account: 'way_account', lost: 'way_lost' }[S.way.way];
-      return way && !S.fault && !S.bin ? el('span', { class: 'rf-way' + (S.way.way === 'lost' ? ' is-lost' : ''), text: T(way, { name: S.way.as || '' }) }) : null;
+      var w = S.way && S.way.way;
+      var text = w === 'move' ? T('way_move') : w === 'account' ? T('way_account', { name: S.way.as }) : w === 'lost' ? T('way_lost', { name: S.way.as }) : '';
+      return text && !S.fault && !S.bin ? el('span', { class: 'rf-way' + (w === 'lost' ? ' is-lost' : ''), text: text }) : null;
     }
     function drawFault() {
       var c = S.fault.code;
