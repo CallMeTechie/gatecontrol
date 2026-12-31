@@ -256,8 +256,8 @@ after(async () => {
 beforeEach(() => keySetup._resetForTest());
 
 describe('version 9', () => {
-  it('gc.remote.version is 15', async () => {
-    assert.equal((await pget('/has')).version, 15);
+  it('gc.remote.version is 16', async () => {
+    assert.equal((await pget('/has')).version, 16);
   });
 });
 

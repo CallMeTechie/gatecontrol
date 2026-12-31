@@ -62,6 +62,7 @@ const TTL_MIN_S = 30;
 const TTL_MAX_S = 600;
 const MAX_TICKET_MS = 8 * 60 * 60 * 1000;
 const TICKETS_MAX = 500;
+const UNOPENED_MAX = 20; // of one person, made and not opened yet: each goes by itself after its time to open (ttlS)
 const WS_PATH = '/api/v1/remote/guac-tunnel';
 
 // options a plugin may set — the columns of the old rdp_routes with the same meaning
@@ -145,6 +146,14 @@ function sweep(now = Date.now()) {
   }
 }
 
+/** Room for one more ticket (after sweep()), in all and for this person: one alone cannot use up what is there for everybody. */
+function roomFor(userId) {
+  if (tickets.size >= TICKETS_MAX) throw new SessionError('limit', 'too_many_tickets');
+  let n = 0;
+  for (const t of tickets.values()) if (t.userId === userId && !t.claimedBy && !t.senderClaimedAt) n++;
+  if (n >= UNOPENED_MAX) throw new SessionError('limit', `too many sessions of this person wait to be opened (${UNOPENED_MAX}) — open one, or try again in a few minutes`);
+}
+
 function liveOf(ref) {
   const out = [];
   for (const [id, l] of live) if (l.ref === ref) out.push(id);
@@ -198,6 +207,8 @@ function cleanFiles(v, engine) {
  * → { ref, url, expiresAt, mode, protocol, engine, record, from }
  * engine term (ssh only, version 3): the terminal of the core; options.tmux { attach | create: name }.
  * version 15: engine files, or `files: { mode, sudo? }` beside engine term — the file area (files/areas.js).
+ * version 16: `device`, an app device of the person (engine term or files): the ticket is this app's from the start, no
+ * browser and no other device can open it. Files in an app need it (claimAppFiles).
  * `ctx` (the core's own callers only, facade.js): { since, origin } of askedBy.
  */
 async function create(plugin, a, ctx = {}) {
@@ -212,6 +223,14 @@ async function create(plugin, a, ctx = {}) {
   const ssh = engine === 'term' || engine === 'files'; // the core's own ssh2, no guacd
   if (ssh && protocol !== 'ssh') throw new SessionError('invalid', `engine ${engine}: protocol ssh only`);
   const files = cleanFiles(o.files, engine);
+  let device = null;
+  if (o.device != null) {
+    const D = require('../plugins/devices');
+    device = D.idOf(o.device);
+    if (!ssh || device === null) throw new SessionError('invalid', 'device: an app device id, engine term or files only');
+    if (!D.ownedBy([user.id], [device]).has(device)) throw new SessionError('not_allowed', 'device is no app device of user');
+    asked.origins = [appOrigin(device)];
+  }
   if (engine === 'files' && o.mode != null) throw new SessionError('invalid', 'engine files: the mode is files.mode');
   const mode = engine === 'files' ? files.mode : o.mode == null ? 'control' : String(o.mode);
   if (!MODES.includes(mode)) throw new SessionError('invalid', 'mode: view or control');
@@ -229,7 +248,7 @@ async function create(plugin, a, ctx = {}) {
   }
   const target = targets.normalise(o.target);
   // the one wait before there is a ticket: what ends tickets meanwhile has to hit this one as well (endWhere, endFiles)
-  const draft = { kind: 'session', ref: null, pluginId: plugin.id, userId: user.id, target, engine, files, origins: asked.origins, claimedBy: null, credential: o.credential == null ? null : String(o.credential) };
+  const draft = { kind: 'session', ref: null, pluginId: plugin.id, userId: user.id, target, engine, files, device, origins: asked.origins, claimedBy: null, credential: o.credential == null ? null : String(o.credential) };
   making.add(draft);
   let ep;
   try { ep = await targets.endpoint(plugin, target); } finally { making.delete(draft); }
@@ -253,12 +272,12 @@ async function create(plugin, a, ctx = {}) {
   if (!pre.ok) throw new SessionError('limit', pre.reason);
   sweep();
   stillAsked(asked);
-  if (tickets.size >= TICKETS_MAX) throw new SessionError('limit', 'too_many_tickets');
+  roomFor(user.id);
   const ref = crypto.randomBytes(32).toString('base64url');
   draft.ref = ref;
   const now = Date.now();
   tickets.set(ref, {
-    kind: 'session', ref, pluginId: plugin.id, userId: user.id, target, protocol, engine, mode, record, tmux, credential, options, files: draft.files,
+    kind: 'session', ref, pluginId: plugin.id, userId: user.id, target, protocol, engine, mode, record, tmux, credential, options, files: draft.files, device,
     origins: asked.origins,
     createdAt: now, openBy: now + ttlS * 1000, claimedBy: null, claimedAt: null, expiresAt: null, tokens: 0,
   });
@@ -296,7 +315,7 @@ function createCore(o) {
   const pre = (engine === 'files' ? require('./files/areas') : module.exports).admit({ pluginId: owner, targetId: tid, userId: user.id });
   if (!pre.ok) throw new SessionError('limit', pre.reason);
   sweep();
-  if (tickets.size >= TICKETS_MAX) throw new SessionError('limit', 'too_many_tickets');
+  roomFor(user.id);
   const ref = crypto.randomBytes(32).toString('base64url');
   const now = Date.now();
   const record = o.record === true;
@@ -409,12 +428,20 @@ function moveOrigin(from, to, userId) {
 /** Where a ticket belongs: who opened it, before that where it was asked for ([]: not known). */
 function belongsTo(t) { return t.claimedBy ? [t.claimedBy] : t.origins; }
 
-/** The app token that opened a ticket, or null (a browser, nobody yet). */
-function appTokenOf(t) { return typeof t.claimedBy === 'string' && t.claimedBy.startsWith('app:') ? t.claimedBy.slice(4) : null; }
+const appOrigin = (tokenId) => 'app:' + String(tokenId);
+
+/** The app token that opened a ticket or that it was made for, or null (a browser, nobody yet). */
+function appTokenOf(t) { return t.device != null ? String(t.device) : typeof t.claimedBy === 'string' && t.claimedBy.startsWith('app:') ? t.claimedBy.slice(4) : null; }
 
 function tokenOwner(tokenId) {
   const row = db().prepare('SELECT user_id FROM api_tokens WHERE id = ?').get(tokenId);
   return row ? row.user_id : undefined;
+}
+
+/** The VPN device this app runs on is switched off or ran out (docs/feature-device-access.md): nothing new from there. */
+function deviceOff(tokenId) {
+  const p = db().prepare('SELECT p.enabled, p.expires_at FROM api_tokens t JOIN peers p ON p.id = t.peer_id WHERE t.id = ?').get(tokenId);
+  return !!p && (p.enabled !== 1 || (!!p.expires_at && !(new Date(p.expires_at) > new Date())));
 }
 
 /**
@@ -426,6 +453,8 @@ function stillAllowed(t) {
   const enabled = (id) => { const u = db().prepare('SELECT enabled FROM users WHERE id = ?').get(id); return !!u && u.enabled === 1; };
   if (!enabled(t.userId)) return false;
   if (t.sender && (!enabled(t.sender.userId) || tokenOwner(t.sender.deviceId) !== t.sender.userId)) return false;
+  // made for one app (version 16): that access still this person's, its device still on — opened or not
+  if (t.device != null) return tokenOwner(t.device) === t.userId && !deviceOff(t.device);
   const app = appTokenOf(t);
   return app === null || (t.claimedOwner != null && tokenOwner(app) === t.claimedOwner);
 }
@@ -487,7 +516,7 @@ function createScreen(plugin, a) {
   const ttlS = o.ttlS == null ? TTL_DEFAULT_S : Number(o.ttlS);
   if (!Number.isInteger(ttlS) || ttlS < TTL_MIN_S || ttlS > TTL_MAX_S) throw new SessionError('invalid', `ttlS: ${TTL_MIN_S}…${TTL_MAX_S}`);
   sweep();
-  if (tickets.size >= TICKETS_MAX) throw new SessionError('limit', 'too_many_tickets');
+  roomFor(viewer.id);
   const ref = crypto.randomBytes(32).toString('base64url');
   const senderRef = crypto.randomBytes(32).toString('base64url');
   const now = Date.now();
@@ -570,7 +599,7 @@ function createPlayback(plugin, { user, recording }) {
   const asked = askedBy(plugin.id, u.id);
   stillAsked(asked);
   sweep();
-  if (tickets.size >= TICKETS_MAX) throw new SessionError('limit', 'too_many_tickets');
+  roomFor(u.id);
   const ref = crypto.randomBytes(32).toString('base64url');
   const now = Date.now();
   tickets.set(ref, {
@@ -594,7 +623,7 @@ function claim(ref, userId, sid, now = Date.now()) {
 function claimBy(ref, userId, origin, now) {
   if (typeof ref !== 'string' || !REF_RE.test(ref)) return null;
   const t = tickets.get(ref);
-  if (!t || t.userId !== userId) return null;
+  if (!t || t.userId !== userId || (t.device != null && origin !== appOrigin(t.device))) return null;
   if (!t.claimedBy) {
     if (now >= t.openBy) {
       // a screen ticket whose viewer never came: screen.js ends a waiting sender (peer_timeout)
@@ -619,9 +648,18 @@ function claimApp(ref, userId, tokenId, now = Date.now()) {
   // a token revoked while the request runs opens nothing
   const owner = tokenOwner(tokenId);
   if (owner == null) return null;
-  const t = claimBy(ref, userId, 'app:' + String(tokenId), now);
+  const t = claimBy(ref, userId, appOrigin(tokenId), now);
   if (t && t.claimedOwner === undefined) t.claimedOwner = owner;
   return t && t.kind === 'session' ? t : null;
+}
+
+/**
+ * The ticket behind a file request of an app (routes/api/client/remoteFiles.js): only one that has files and was made for
+ * this very app. One made for a browser is not even touched: it would belong to the app then, and be lost for its page.
+ */
+function claimAppFiles(ref, userId, tokenId, now = Date.now()) {
+  const t = typeof ref === 'string' ? tickets.get(ref) : null;
+  return t && t.files && t.device != null ? claimApp(ref, userId, tokenId, now) : null;
 }
 
 /** A playback was opened: the activity log and the plugin (hook remoteSession, phase recording_viewed). */
@@ -1016,6 +1054,6 @@ function _makingForTest() { return making.size; }
 function _ticketForTest(ref) { return process.env.NODE_ENV === 'test' ? tickets.get(ref) || null : null; }
 
 module.exports = {
-  SessionError, admit, admitFiles, endFiles, cleanFiles, create, createCore, endCore, endCoreKey, endWhere, refsWhere, caught, linksOf, belongsTo, moveOrigin, endOrphans, stillAllowed, CORE_KEY_REF, isCore, CORE_OWNERS, createScreen, claimSender, dropScreenTicket, screenAborted, screenMode, admitScreen, createPlayback, claim, claimApp, playbackOf, mint, admitTunnel, admitTerm, pluginOfTicket, opened, started, heartbeat, end, endFor, endGatewayFor, endAllFor, list,
+  SessionError, admit, admitFiles, endFiles, cleanFiles, create, createCore, endCore, endCoreKey, endWhere, refsWhere, caught, linksOf, belongsTo, moveOrigin, endOrphans, stillAllowed, CORE_KEY_REF, isCore, CORE_OWNERS, createScreen, claimSender, dropScreenTicket, screenAborted, screenMode, admitScreen, createPlayback, claim, claimApp, claimAppFiles, playbackOf, mint, admitTunnel, admitTerm, pluginOfTicket, opened, started, heartbeat, end, endFor, endGatewayFor, endAllFor, list,
   activeCount, closeLeftovers, PROTOCOLS, MODES, ENGINES, WS_PATH, REF_RE, OPTION_RULES, _resetForTest, _ticketForTest, _makingForTest, _hookMs: null,
 };
