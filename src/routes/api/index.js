@@ -22,7 +22,7 @@ router.use((req, res, next) => {
 });
 
 // a change the web server does not have yet: its answer says so
-router.use(require('../../services/caddySync').answers);
+router.use(require('../../middleware/webServerState').webServerState);
 
 // Role gate: a session without the admin role only reaches its own
 // profile/password/language/2FA endpoints and /ping (SELF_SERVICE_PATHS in

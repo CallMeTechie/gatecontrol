@@ -42,9 +42,7 @@ const isPending = () => settings().get(PENDING, '') === '1';
 
 // The web server says no without an error (false) when it could not be asked, or belongs to another instance. What was stored
 // stays: nothing is loosened again behind anybody's back. Whoever changed it hears of it with the answer (`web_server`).
-const { AsyncLocalStorage } = require('node:async_hooks');
-const asked = new AsyncLocalStorage();
-const say = (state) => { const box = asked.getStore(); if (box) box.state = state; };
+const { say } = require('../middleware/webServerState');
 
 /** After every sync, with what it gave back. false: tell whoever waits for it, and try on, but not at a web server of another instance. */
 function noted(result) {
@@ -58,14 +56,6 @@ function noted(result) {
   say('pending');
   if (!isPending()) settings().set(PENDING, '1');
   if (!retry) later('change', times.firstMs);
-}
-/** For the API: a change that is stored, but not in the web server yet, says so in its answer. */
-function answers(req, res, next) {
-  if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) return next();
-  const box = { state: null };
-  const { json } = res;
-  res.json = function told(body) { return json.call(this, box.state && res.statusCode < 400 && body && typeof body === 'object' && !Array.isArray(body) ? { ...body, web_server: box.state } : body); };
-  return asked.run(box, next);
 }
 
 /** One try now; when it does not work the rest goes on by itself. → did it work? */
@@ -106,4 +96,4 @@ function later(reason, wait) {
 function resume() { if (isPending()) later('restart', times.firstMs); }
 function stop() { if (retry) clearTimeout(retry); retry = null; }
 
-module.exports = { requestCaddySync, noted, answers, syncUntilDone, isPending, resume, stop, _resetForTest: (t) => { stop(); Object.assign(times, t); if (t) settings().set(PENDING, ''); } };
+module.exports = { requestCaddySync, noted, syncUntilDone, isPending, resume, stop, _resetForTest: (t) => { stop(); Object.assign(times, t); if (t) settings().set(PENDING, ''); } };

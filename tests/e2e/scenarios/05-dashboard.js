@@ -317,7 +317,7 @@ module.exports = (ctx) => {
       const first = await said('warning');
       const last = await page.evaluate(() => [...document.querySelectorAll('.toast')].at(-1).className);
       step('the web server does not have a change yet: said, above „Saved“', /web server has not taken it over yet/.test(first) && last.includes('toast-warning'), first);
-      await shot(page, 'dashboard-web-server-pending');
+      await shot(page, 'dashboard-web-server-pending', false);
       await save();
       await page.reload();
       step('… and once more when the page loads anew', /web server has not taken it over yet/.test(await said('warning')));
