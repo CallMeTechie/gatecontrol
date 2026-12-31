@@ -6,6 +6,7 @@
 /** Never, for no access and with no confirmation. The handlers refuse as well (personId, requirePerson). */
 const LOCKED = Object.freeze([
   ['own_limits', /^\w+ \/mcp(?:\/|$)/],
+  ['own_limits', /^\w+ \/net-trial(?:\/|$)/], // „Passt so“ is the word of a person who still gets here (docs/feature-net-trial.md)
   ['own_limits', /^POST \/routes\/:id\/keep$/], // the end of an address of its own
   ['own_signin', /^\w+ \/(?:me|profile)(?:\/|$)/],
   ['own_signin', /^\w+ \/settings\/(?:profile|password|language)$/],

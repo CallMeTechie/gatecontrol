@@ -5292,6 +5292,29 @@ const migrations = [
       ALTER TABLE routes ADD COLUMN claude_until INTEGER;`,
     detect: (db) => hasColumn(db, 'mcp_accesses', 'web_domain') && hasColumn(db, 'routes', 'claude_until') && ['mcp_actions', 'mcp_web'].every((t) => tableExists(db, t)),
   },
+  {
+    version: 189,
+    name: 'net_trials',
+    // A network change on trial (docs/feature-net-trial.md): what was there before (JSON), written down before anything
+    // changes. started_at by the clock on the wall, up since the machine started (boot). fetched: devices whose app got the new state.
+    sql: `
+      CREATE TABLE IF NOT EXISTS net_trials (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        place TEXT NOT NULL,
+        state TEXT NOT NULL,
+        code TEXT,
+        user_id INTEGER NOT NULL,
+        source TEXT NOT NULL,
+        before TEXT NOT NULL,
+        after TEXT,
+        started_at INTEGER NOT NULL,
+        up INTEGER NOT NULL,
+        boot TEXT,
+        fetched TEXT,
+        ended_at INTEGER
+      );`,
+    detect: (db) => tableExists(db, 'net_trials'),
+  },
 ];
 
 module.exports = { migrations };
