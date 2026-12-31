@@ -631,6 +631,7 @@ function maskEmail(email) {
 }
 
 module.exports = {
+  endedBy,
   // Cleanup
   startSessionCleanup,
   stopSessionCleanup,

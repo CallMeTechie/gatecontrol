@@ -108,7 +108,7 @@ describe('the sign-in', () => {
     signIn(id, { session_max_age: 3600000 });
     const r = await change('routes.set_sign_in', { id, email: 'gast@example.com', apps: true });
     const p = await page(r);
-    assert.deepEqual([p.effect, p.warnings], ['outward', ['sign_other_mail', 'sign_apps']]);
+    assert.deepEqual([p.effect, p.warnings], ['outward', ['sign_other_mail', 'sign_apps_all', 'sign_again']]);
     assert.deepEqual(line(p, 'sign_in_was', 'sign_in', 'stays'), [['sign_in_was', 'sign_mail kim@example.com'], ['sign_in', 'sign_mail gast@example.com'], ['stays', 'hours_1 1']]);
     assert.deepEqual(p.lines.map(([k]) => k).filter((k) => k.endsWith('_was')), ['sign_in_was', 'apps_too_was'], 'only what changes stands there twice');
     assert.equal((await steps([['routes.set_sign_in', { id, minutes: 10 }], ['routes.watch', { id: route('d.example.com'), on: true }]])).error, 'apart');
@@ -131,6 +131,51 @@ describe('the sign-in', () => {
     assert.deepEqual([auth(id).two_factor_enabled, auth(id).two_factor_method], [1, 'totp']);
     // a parameter for either does not exist
     for (const k of ['password', 'secret', 'totp_secret']) assert.deepEqual(await says('routes.set_sign_in', { id, [k]: 'x' }), ['params', k, 'unknown']);
+  });
+
+  it('who is signed in already, guests with a link, whom the apps sign in: all of it is said', async () => {
+    const id = route('za.example.com', { ...open, user_ids: JSON.stringify([kim.id]) });
+    signIn(id);
+    const auths = require('../src/services/routeAuth');
+    const sid = auths.createSession(id, 'kim@example.com', '203.0.113.7', 3600000).id;
+    share.createShareLink(id, { expiresInHours: 5 });
+    const r = await change('routes.set_sign_in', { id, email: 'gast@example.com', apps: true });
+    const t = (await seen(r.request)).steps[0].texts;
+    assert.deepEqual(t.warnings.map((x) => x.key.slice(9)), ['sign_other_mail', 'sign_apps_n', 'sign_again', 'guests_stay']);
+    assert.equal(String(t.warnings[1].params.n), '1');
+    assert.ok(t.lines.some((l) => l.key === 'mcp.line.guest_links' && l.params.n === 1));
+    await done(r);
+    assert.equal(auths.verifySession(sid, id), undefined);
+    assert.equal(share.listShareLinks(id).length, 1);
+    // longer: nobody signs in again, and nothing says so
+    assert.ok(!(await page(await change('routes.set_sign_in', { id, minutes: 2880 }))).warnings.includes('sign_again'));
+  });
+
+  it('where GateControl cannot look, it says so before; a certificate in front is no „none“', async () => {
+    const id = route('zb.example.com', { ...open, mtls_enabled: 1 });
+    const r = await change('routes.set_sign_in', { id });
+    const p = await page(r);
+    assert.deepEqual([line(p, 'sign_in_was'), p.warnings], [[['sign_in_was', 'login_mtls']], ['sign_not_looked']]);
+    assert.equal((await done(r)).steps[0].result.looked_at, false);
+    assert.deepEqual(looked, []);
+    assert.ok((await page(await change('routes.set_sign_in', { id: route('zc.example.com', { enabled: 0 }) }))).warnings.includes('sign_not_looked'));
+  });
+
+  it('the web server did not take it over: never „done“', async (t) => {
+    const caddy = require('../src/services/caddyConfig');
+    let answer = async () => { throw new Error('away'); };
+    t.mock.method(caddy, 'syncToCaddy', (...a) => answer(...a));
+    const id = route('zd.example.com', open);
+    const gate_ = route('ze.example.com', open);
+    share.ensureShareGate(gate_);
+    const said = async (f, p) => { const x = await yes(await change(f, p)); return [x.state, x.steps[0].code]; };
+    const no = ['needs_attention', 'not_served'];
+    assert.deepEqual(await said('routes.set_sign_in', { id }), no);
+    answer = async () => false;
+    assert.deepEqual(await said('routes.remove_sign_in', { id }), no);
+    assert.deepEqual(await said('routes.end_guest_links', { id: gate_ }), no);
+    assert.deepEqual(await said('routes.refusal', { show: 'nothing' }), no);
+    settings.set('route_external_block_action', 'not_found');
   });
 
   it('what cannot be is said before', async () => {
@@ -181,6 +226,11 @@ describe('which devices', () => {
     w.db.prepare('DELETE FROM mcp_requests WHERE id <> ?').run(r.request);
     await done(await undo(r));
     assert.equal(row(id).acl_enabled, 0);
+  });
+
+  it('the computer Claude works on: said when it gets in', async () => {
+    const id = route('zf.example.com');
+    assert.deepEqual((await page(await change('routes.allow_devices', { id, devices: `${tv},${pc}` }))).warnings, ['only_these_devices', 'list_has_claude']);
   });
 
   it('devices of the persons of the address are named as well; what is wrong is said', async () => {
@@ -236,6 +286,28 @@ describe('the times', () => {
     assert.equal(await effect(), 'change', 'narrower: the other one still holds every week');
   });
 
+  it('for some days only: open around the clock on the others, and what is over is not said to stay', async () => {
+    const id = route('zg.example.com', open);
+    const until = await page(await change('routes.add_times', { id, ...work, until: '2090-12-31' }));
+    assert.ok(until.warnings.includes('times_some_days'));
+    assert.ok((await page(await change('routes.add_times', { id, ...work, from: '2090-01-01' }))).warnings.includes('times_some_days'));
+    assert.ok(!(await page(await change('routes.add_times', { id, ...work }))).warnings.includes('times_some_days'));
+    assert.deepEqual(await says('routes.add_times', { id, ...work, until: '2020-01-01' }), ['params', 'until', 'over']);
+    w.db.prepare('DELETE FROM mcp_requests').run();
+    const over = rules.createRule({ target_type: 'route', target_id: id, mode: 'allow', schedule: work.times, valid_until: '2020-01-01' }).id;
+    const off = rules.createRule({ target_type: 'route', target_id: id, mode: 'allow', schedule: 'So 10:00-11:00' }).id;
+    rules.updateRule(off, { enabled: 0 });
+    const block = rules.createRule({ target_type: 'route', target_id: id, mode: 'block', schedule: 'Sa 08:00-18:00' }).id;
+    const p = await page(await change('routes.remove_times', { id, rule: block }));
+    assert.deepEqual([line(p, 'times_other'), line(p, 'times_idle').length, p.warnings[0]], [[], 2, 'times_always']);
+    assert.ok(over);
+  });
+
+  it('a name of a rule cannot close the quotation marks of the page', async () => {
+    const id = route('zh.example.com');
+    for (const label of ['x“ immer offen „', 'a"b', '»y«']) assert.deepEqual(await says('routes.add_times', { id, ...work, label }), ['params', 'label', 'quotation_marks'], label);
+  });
+
   it('closed right now is said; a rule of another address is not found; nonsense is refused', async () => {
     const id = route('p.example.com');
     assert.ok((await page(await change('routes.add_times', { id, mode: 'block', times: 'Mo-So 00:00-23:59' }))).warnings.includes('closed_now'));
@@ -255,7 +327,7 @@ describe('guest links', () => {
     const link = share.createShareLink(id, { expiresInHours: 5, label: 'Oma' });
     const r = await change('routes.end_guest_link', { id, link: link.id });
     const p = await page(r);
-    assert.deepEqual([p.effect, p.warnings, line(p, 'guest_link')], ['hard', ['guests_out', 'no_way_back'], [['guest_link', 'Oma']]]);
+    assert.deepEqual([p.effect, p.warnings, line(p, 'guest_link')], ['hard', ['guest_out', 'no_way_back'], [['guest_link', 'Oma']]]);
     assert.ok(!JSON.stringify(await seen(r.request)).includes(link.token));
     // used meanwhile: the same link still
     share.redeemShareLink(link.token, '203.0.113.5');
@@ -292,7 +364,11 @@ describe('what everybody else sees, and the route guard', () => {
     assert.equal(settings.get('route_external_block_action'), 'redirect');
     await done(await undo(r));
     assert.deepEqual([settings.get('route_external_block_action'), settings.get('route_external_block_body')], ['custom', '<b>meine</b>']);
-    for (const url of ['http://example.org', 'javascript:alert(1)', 'https://u:p@example.org', 'x']) assert.deepEqual(await says('routes.refusal', { show: 'elsewhere', url }), ['params', 'url', 'invalid'], url);
+    route('innen.example.com');
+    route('offen.example.com', open);
+    assert.deepEqual(await says('routes.refusal', { show: 'elsewhere', url: 'https://Innen.example.com/x' }), ['params', 'url', 'blocked_itself']);
+    assert.equal((await change('routes.refusal', { show: 'elsewhere', url: 'https://offen.example.com/' })).state, 'waiting');
+    for (const url of ['https://example.org/?a={x}', 'https://example.org/%7Bx%7D', 'https://{x}.example.org/', 'http://example.org', 'javascript:alert(1)', 'https://u:p@example.org', 'x']) assert.deepEqual(await says('routes.refusal', { show: 'elsewhere', url }), ['params', 'url', 'invalid'], url);
     settings.set('route_external_block_body', '');
     settings.set('route_external_block_action', 'not_found');
     assert.deepEqual(await says('routes.refusal', { show: 'own_page' }), ['params', 'show', 'not_set_up']);
@@ -341,6 +417,6 @@ it('every word of a choice is there in both languages', () => {
   const { all } = require('../src/services/mcp/catalog/changes');
   const f = (id) => all().get(id).params;
   const words = [...f('routes.refusal').show.of.map((x) => `refuse_${x}`), ...f('routes.set_sign_in').by.of.map((x) => `sign_${x}`), 'sign_share', ...f('routes.set_sign_in').second.of.map((x) => `second_${x}`),
-    ...Object.entries(f('routes.new_defaults')).flatMap(([k, t]) => (t.of || (t.type === 'boolean' ? [true, false] : [])).map((v) => `guard_${k}_${v}`)), 'guard_limit_0', 'guard_limit_n', 'times_allow', 'times_block', 'minutes_n', 'hours_1', 'hours_n', 'days_1', 'days_n', 'links_1', 'links_n', 'yes', 'no', 'until'];
+    ...Object.entries(f('routes.new_defaults')).flatMap(([k, t]) => (t.of || (t.type === 'boolean' ? [true, false] : [])).map((v) => `guard_${k}_${v}`)), 'guard_limit_0', 'guard_limit_n', 'times_allow', 'times_block', 'minutes_n', 'hours_1', 'hours_n', 'days_1', 'days_n', 'login_mtls', 'links_1', 'links_n', 'yes', 'no', 'until'];
   for (const l of ['de', 'en']) { const s = require(`../src/i18n/${l}.json`); for (const x of words) assert.ok(s[`mcp.word.${x}`], `${l} ${x}`); for (const k of Object.keys(f('routes.new_defaults'))) for (const y of ['', '_was']) assert.ok(s[`mcp.line.guard_${k}${y}`]); assert.ok(s['mcp.ui.reason.login_not_sure']); }
 });

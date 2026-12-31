@@ -143,6 +143,7 @@ const STEP = {
   leads_to_gatecontrol: 'This address in the home network is GateControl itself. Nothing was made. Take the address of the device.',
   no_certificate: 'There was no certificate for the name in time.',
   login_not_held: 'It could not be made sure that the login holds, so the address was closed again.',
+  not_served: 'It is stored, but the web server did not take it over yet, so the old state may still hold. GateControl keeps trying; tell the person.',
   login_not_sure: 'The sign-in is stored, but it could not be made sure that it holds. Tell the person to open the address and look.',
   other_way: 'Somebody switched it at the same moment. Look how it is now with peers.get.',
   not_closed: 'It could not be made sure that the login holds, and the address is not closed for sure yet. GateControl keeps trying. Tell the person.',

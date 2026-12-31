@@ -42,9 +42,18 @@ const stayWord = (m) => (m % 1440 === 0 ? { word: m === 1440 ? 'days_1' : 'days_
 const signLines = (s) => (s.kind === 'share' ? [['sign_in', { word: 'sign_share' }]] : [['sign_in', { word: `sign_${s.by}`, ...(s.by === 'app' ? {} : { to: s.email }) }], ['second', { word: `second_${s.second}` }], ['stays', stayWord(s.minutes)], ['apps_too', { word: s.apps ? 'yes' : 'no' }]]);
 const before = (lines) => lines.map(([k, ...x]) => [`${k}_was`, ...x]);
 /** The same as parameters, null when they cannot say it. */
-const asParams = (id, s) => (s && s.by && Number.isInteger(s.minutes) && s.minutes >= 5 && s.minutes <= 525600 ? { id, by: s.by, ...(s.by === 'app' ? {} : { email: s.email }), second: s.second, minutes: s.minutes, apps: s.apps } : null);
+const asParams = (id, s) => (s && s.by && (s.by === 'password' || s.second === 'none') && Number.isInteger(s.minutes) && s.minutes >= 5 && s.minutes <= 525600 ? { id, by: s.by, ...(s.by === 'app' ? {} : { email: s.email }), second: s.second, minutes: s.minutes, apps: s.apps } : null);
+/** The endpoints say „done“ when it is stored. Whether the web server took it over is asked here: no answer is no yes. */
+async function served() { let ok = false; try { ok = (await require('../../../caddyConfig').syncToCaddy()) !== false; } catch { ok = false; } if (!ok) throw new McpError('not_served'); }
 /** Nobody gets in without one of these once the sign-in is gone. */
 const without = (id, now) => { const r = row(id); return { ...now, login: r.basic_auth_enabled ? 'basic' : (r.mtls_enabled ? 'mtls' : null) }; };
+const bodyOf = (n) => ({ auth_type: TYPE[n.by], ...(n.by === 'app' ? {} : { email: n.email }), two_factor_enabled: n.second !== 'none', two_factor_method: n.second === 'none' ? null : METHOD[n.second], session_max_age: n.minutes * 60000, app_login: n.apps });
+/** How many people see the address in their app and are signed in by it; null: everybody with the app. */
+function inApps(id) {
+  const g = require('../../../groupAccess');
+  const x = { persons: g.parseIdList(row(id).user_ids), groups: g.routeGroupIds(id) };
+  return g.isRestricted(x.persons, x.groups) ? g.effectiveUsers(x).size : null;
+}
 /** With a list of devices or a certificate in front the look from outside never gets to the sign-in. */
 const canLook = (id, now) => now.enabled && now.devices === null && !row(id).mtls_enabled;
 
@@ -58,11 +67,14 @@ const RULE = {
 };
 const rulesOf = (id) => require('../../../accessRules').listRules('route', id).map((r) => ({ id: r.id, mode: r.mode, times: r.schedule, from: r.valid_from || '', until: r.valid_until || '', label: r.label || '', on: r.enabled === 1 }));
 const day = (v, field) => { if (!v) return ''; const d = new Date(`${v}T00:00:00Z`); if (!/^\d{4}-\d\d-\d\d$/.test(v) || Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== v) throw no(field, 'invalid'); return v; };
-function ruleIn(p) {
+function ruleIn(p, undo = true) {
   const x = require('../../../rdpMaintenance').parseSchedule(p.times);
   if (x.errors.length || !x.windows.length) throw no('times', 'invalid');
   const r = { mode: p.mode, times: p.times.split(/[\n;]+/).map((l) => l.trim().replace(/\s+/g, ' ')).filter(Boolean).join('; '), from: day(p.from, 'from'), until: day(p.until, 'until'), label: p.label || '' };
+  if (!undo && r.until && r.until < localDay()) throw no('until', 'over');
   if (r.from && r.until && r.from > r.until) throw no('until', 'before_from');
+  // the page puts it in quotation marks: it may not close them
+  if (/["„“”«»‹›]/.test(r.label)) throw no('label', 'quotation_marks');
   return r;
 }
 const bare = ({ mode, times, from, until, label }) => ({ mode, times, from, until, label });
@@ -70,16 +82,22 @@ const ruleLine = (word, r, ...kind) => [word, { word: `times_${r.mode}`, to: [r.
 const stored = (r) => ({ mode: r.mode, schedule: r.times, valid_from: r.from || null, valid_until: r.until || null, label: r.label || null });
 const givenRule = (r) => Object.fromEntries(Object.entries(bare(r)).filter(([, v]) => v !== ''));
 const timesState = ({ id }) => ({ ...routeState(id), rules: rulesOf(id) });
+const localDay = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 /** What all functions about times say in the same way. next: the rules afterwards; wider: can somebody come in at more times? */
 function timesPlan(p, now, next, wider, x) {
   licensed('access_windows');
   mayTouch(p.id, now, { away: true });
   const closed = require('../../../accessRules').decide(next.filter((r) => r.on).map(stored)).state === 'denied';
-  const always = !next.some((r) => r.on);
+  const today = localDay();
+  const holds = (r) => r.on && !(r.until && r.until < today);
+  const always = !next.some(holds);
+  // „only at these times“ for some days: on all the others nothing of it holds, and the address is open all day
+  const only = next.filter((r) => holds(r) && r.mode === 'allow');
+  const someDays = only.length > 0 && only.every((r) => r.from || r.until);
   return {
     target: `route:${p.id}`, claims: placeName(now), ...opening(now, wider), ...x,
-    lines: [['address', titleOf(now)], ...x.lines, ...next.filter((r) => !x.shown.includes(r)).map((r) => ruleLine('times_other', r)), ...inside(now)],
-    warnings: [...(always ? ['times_always'] : ['server_clock']), ...(closed && now.enabled ? ['closed_now'] : []), ...(wider ? openWarnings(now, portOf(p.id)) : []), ...(x.undo ? [] : ['no_way_back'])],
+    lines: [['address', titleOf(now)], ...x.lines, ...next.filter((r) => !x.shown.includes(r)).map((r) => ruleLine(holds(r) ? 'times_other' : 'times_idle', r)), ...inside(now)],
+    warnings: [...(always ? ['times_always'] : ['server_clock']), ...(someDays ? ['times_some_days'] : []), ...(closed && now.enabled ? ['closed_now'] : []), ...(wider ? openWarnings(now, portOf(p.id)) : []), ...(x.undo ? [] : ['no_way_back'])],
   };
 }
 const RULE_ID = { type: 'id', say: 'Number of the rule from routes.access_rules' };
@@ -116,6 +134,11 @@ const guardWord = (k, v) => (k === 'limit' ? { word: v ? 'guard_limit_n' : 'guar
 /** Does the new value guard less than the old one? */
 const looser = (k, was, is) => ({ access: is === 'internet', firewall: is === false, countries: is === 'all' || (was !== 'all' && ['de', 'dach', 'de_eu'].indexOf(is) > ['de', 'dach', 'de_eu'].indexOf(was)), limit: is === 0 || (was !== 0 && is > was), same_key: ['off', 'warn', 'block'].indexOf(is) < ['off', 'warn', 'block'].indexOf(was), new_country: is === 'off' })[k];
 
+/** Is this name one GateControl shows only within the VPN? */
+function onlyInside(name) {
+  const rows = getDb().prepare("SELECT id, domain, external_enabled FROM routes WHERE route_type <> 'l4' AND domain IS NOT NULL").all();
+  return rows.some((r) => r.external_enabled !== 1 && (r.domain.toLowerCase() === name || routeState(r.id).names.some((x) => x.toLowerCase() === name)));
+}
 const refusal = () => ({ show: { not_found: 'not_found', empty: 'nothing', redirect: 'elsewhere', custom: 'own_page' }[settings().get('route_external_block_action', 'not_found')] || 'not_found', url: settings().get('route_external_block_redirect_url', ''), sum: place.sum(settings().get('route_external_block_body', '')) });
 const SHOW = { not_found: 'not_found', nothing: 'empty', elsewhere: 'redirect', own_page: 'custom' };
 
@@ -144,7 +167,7 @@ module.exports = {
     params: {
       id: ID, by: { type: 'choice', of: Object.keys(TYPE), optional: true, say: 'mail: a code to an e-mail address. password and app only where the person has set them up before; without it: as now, else mail' },
       email: { type: 'text', max: 254, optional: true, say: 'Address the code goes to; whoever reads it comes in. Without it: as now, else the one of the person' },
-      second: { type: 'choice', of: SECOND, optional: true, say: 'A second factor. app only where the person has set it up' }, minutes: { type: 'int', min: 5, max: 525600, optional: true, say: 'How long somebody stays signed in; without it: as now, else a day' },
+      second: { type: 'choice', of: SECOND, optional: true, say: 'A second factor, only with by password. app only where the person has set it up' }, minutes: { type: 'int', min: 5, max: 525600, optional: true, say: 'How long somebody stays signed in; without it: as now, else a day' },
       apps: { type: 'boolean', optional: true, say: 'true: the GateControl apps sign their person in by themselves' },
     },
     state: ({ id }) => ({ ...routeState(id), sign: signIn(id) }),
@@ -161,17 +184,20 @@ module.exports = {
       if (next.by !== 'app' && !require('../../../assistant/plans/actions/publish').address(next.email)) throw no('email', next.email ? 'invalid' : 'missing');
       if (next.by === 'password' && !(now.sign && now.sign.has.password)) throw no('by', 'not_set_up');
       if ((next.by === 'app' || next.second === 'app') && !(now.sign && now.sign.has.app)) throw no(next.by === 'app' ? 'by' : 'second', 'not_set_up');
-      if (!ctx.undo && ((next.by === 'mail' && next.second === 'mail') || (next.by === 'app' && next.second === 'app'))) throw no('second', 'same_as_first');
+      if (next.by !== 'password' && next.second !== 'none') throw no('second', 'only_with_password');
       if ((next.by === 'mail' || next.second === 'mail') && !require('../../../email').isSmtpConfigured()) throw no('by', 'no_mail_server');
       if (was && same(next, { by: was.by, email: was.by === 'app' ? '' : was.email, second: was.second, minutes: was.minutes, apps: was.apps })) throw new McpError('no_change');
       const mine = (getDb().prepare('SELECT email FROM users WHERE id = ?').get(ctx.access.owner_user_id) || {}).email || '';
       const after = { ...now, login: 'route' };
+      const links = require('../../../shareLinks').listShareLinks(p.id).length;
+      const again = now.sign ? require('../../../routeAuth').endedBy(auth(p.id), bodyOf(next)) : null;
+      const who = next.apps ? inApps(p.id) : null;
       const undo = now.sign ? asParams(p.id, now.sign) : { id: p.id };
       return {
         // where nobody was asked before it can only get narrower
         target: `route:${p.id}`, claims: placeName(now), ...opening(after, now.login !== null), did: [now.sign ? 'sign_changed' : 'sign_made', { address: nameOf(now) }],
-        lines: [['address', titleOf(now)], ...(now.sign ? before(signLines(now.sign).filter((l) => !signLines({ ...next, kind }).some((x) => same(x, l)))) : [['sign_in_was', { word: 'login_none' }]]), ...signLines({ ...next, kind }), ...inside(after).filter(([k]) => k !== 'login')],
-        warnings: [...(next.by !== 'app' && next.email.toLowerCase() !== mine.toLowerCase() ? ['sign_other_mail'] : []), ...(next.apps && !(was && was.apps) ? ['sign_apps'] : []), ...(undo ? [] : ['no_way_back'])],
+        lines: [['address', titleOf(now)], ...(now.sign ? before(signLines(now.sign).filter((l) => !signLines({ ...next, kind }).some((x) => same(x, l)))) : [['sign_in_was', { word: `login_${now.login || 'none'}` }]]), ...signLines({ ...next, kind }), ...(links ? [['guest_links', { word: links === 1 ? 'links_1' : 'links_n', n: links }]] : []), ...inside(after).filter(([k]) => k !== 'login')],
+        warnings: [...(next.by !== 'app' && next.email.toLowerCase() !== mine.toLowerCase() ? ['sign_other_mail'] : []), ...(next.apps && !(was && was.apps) ? [who === null ? 'sign_apps_all' : ['sign_apps_n', { n: who }]] : []), ...(again === 'all' ? ['sign_again'] : (again === 'apps' ? ['sign_again_apps'] : [])), ...(links ? ['guests_stay'] : []), ...(canLook(p.id, after) ? [] : ['sign_not_looked']), ...(undo ? [] : ['no_way_back'])],
         undo: undo ? { function: now.sign ? 'routes.set_sign_in' : 'routes.remove_sign_in', params: undo } : null,
       };
     },
@@ -191,11 +217,12 @@ module.exports = {
     slow: () => true, // it looks whether the sign-in holds
     async run(p, now, ctx) {
       const next = this.next(p, now, ctx);
-      await ctx.call('POST /routes/:id/auth', { params: { id: p.id }, body: { auth_type: TYPE[next.by], ...(next.by === 'app' ? {} : { email: next.email }), two_factor_enabled: next.second !== 'none', two_factor_method: next.second === 'none' ? null : METHOD[next.second], session_max_age: next.minutes * 60000, app_login: next.apps } });
+      await ctx.call('POST /routes/:id/auth', { params: { id: p.id }, body: bodyOf(next) });
+      await served();
       if (canLook(p.id, now)) {
         try { await require('../../../assistant/plans/actions/loginGate').check(p.id, { open: now.external }); } catch { throw new McpError('login_not_sure'); }
       }
-      return { id: p.id, signs_in_by: next.by };
+      return { id: p.id, signs_in_by: next.by, looked_at: canLook(p.id, now) };
     },
   },
   'routes.remove_sign_in': {
@@ -216,7 +243,7 @@ module.exports = {
       };
     },
     reached: (p, now) => !now.sign,
-    call: ({ id }) => ({ params: { id } }), out: () => ({ removed: true }),
+    async run({ id }, now, ctx) { await ctx.call('DELETE /routes/:id/auth', { params: { id } }); await served(); return { removed: true }; },
   },
   'routes.allow_devices': {
     route: 'PUT /routes/:id', partial: true, area: 'outward', effect: 'change',
@@ -224,7 +251,7 @@ module.exports = {
     params: { id: ID, devices: { type: 'text', max: 400, say: 'Numbers from peers.list, separated by commas: only these, through the VPN. Empty: no list any more' } },
     clean: (p) => ({ ...p, devices: devicesIn(p.devices).join(',') }),
     state: ({ id }) => ({ ...routeState(id), list: !!(row(id) || {}).acl_enabled, listed: listed(id), people: byPerson(id) }),
-    plan(p, now) {
+    plan(p, now, ctx) {
       licensed('peer_acl');
       mayTouch(p.id, now, { away: true });
       web(now);
@@ -243,7 +270,7 @@ module.exports = {
       return {
         target: `route:${p.id}`, claims: placeName(now), ...opening(next, was !== null && (!on || added.length > 0)), did: [on ? 'list_set' : 'list_off', { address: nameOf(now) }],
         lines: [...linesOf(now), ...(on ? [...ids.map((x) => [added.includes(x) && was ? 'device_new' : 'device_in', device(x)]), ...people.map((x) => ['device_by_person', device(x)])] : []), ...gone.map((x) => ['device_out', device(x), 'warn']), ...inside(next)],
-        warnings: [...(on ? ['only_these_devices'] : openWarnings(next, portOf(p.id))), ...(back ? [] : ['no_way_back'])],
+        warnings: [...(on ? ['only_these_devices'] : openWarnings(next, portOf(p.id))), ...(on && ids.includes(ctx.access.peer_id) ? ['list_has_claude'] : []), ...(back ? [] : ['no_way_back'])],
         undo: back ? { function: 'routes.allow_devices', params: { id: p.id, devices: now.list ? now.listed.join(',') : '' } } : null,
       };
     },
@@ -254,7 +281,7 @@ module.exports = {
   'routes.add_times': {
     route: 'POST /routes/:id/access-rules', area: 'outward', effect: 'change',
     de: 'Zugriffszeit für eine Webadresse anlegen', en: 'Add an access time for a web address', params: { id: ID, ...RULE },
-    clean: (p) => ({ id: p.id, ...givenRule(ruleIn(p)) }),
+    clean: (p, ctx) => ({ id: p.id, ...givenRule(ruleIn(p, !ctx || ctx.undo || !!ctx.requestId)) }),
     state: timesState,
     plan(p, now) {
       const r = { ...ruleIn(p), on: true };
@@ -269,7 +296,7 @@ module.exports = {
   'routes.change_times': {
     route: 'PUT /routes/:id/access-rules/:ruleId', area: 'outward', effect: 'change',
     de: 'Zugriffszeit einer Webadresse ändern', en: 'Change an access time of a web address', params: { id: ID, rule: RULE_ID, ...RULE },
-    clean: (p) => ({ id: p.id, rule: p.rule, ...givenRule(ruleIn(p)) }),
+    clean: (p, ctx) => ({ id: p.id, rule: p.rule, ...givenRule(ruleIn(p, !ctx || ctx.undo || !!ctx.requestId)) }),
     state: timesState,
     plan(p, now) {
       const was = oneRule({ rule: p.rule }, now);
@@ -306,7 +333,7 @@ module.exports = {
       licensed('share_links');
       mayTouch(p.id, now);
       if (!now.link) throw new McpError('not_found', { field: 'link' });
-      return { target: `route:${p.id}`, claims: placeName(now), did: ['guest_ended', { address: nameOf(now) }], lines: [['address', titleOf(now)], ['guest_link', now.link.label || '–'], ['ran_until', { word: 'until', at: now.link.until }]], warnings: ['guests_out', 'no_way_back'] };
+      return { target: `route:${p.id}`, claims: placeName(now), did: ['guest_ended', { address: nameOf(now) }], lines: [['address', titleOf(now)], ['guest_link', now.link.label || '–'], ['ran_until', { word: 'until', at: now.link.until }]], warnings: ['guest_out', 'no_way_back'] };
     },
     reached: (p, now) => !now.link,
     call: (p) => ({ params: { id: p.id, linkId: p.link } }), out: () => ({ ended: true }),
@@ -328,7 +355,7 @@ module.exports = {
       };
     },
     reached: (p, now) => !now.links && !now.gate,
-    call: ({ id }) => ({ params: { id } }), out: () => ({ ended: true }),
+    async run({ id }, now, ctx) { await ctx.call('POST /routes/:id/share-links/disable', { params: { id } }); if (now.gate) await served(); return { ended: true }; },
   },
   'routes.refusal': {
     route: 'PUT /settings/route-block-default', partial: true, area: 'outward', effect: 'change',
@@ -337,14 +364,18 @@ module.exports = {
     clean(p, ctx) {
       if ((p.show === 'elsewhere') !== !!p.url) throw no('url', p.url ? 'only_elsewhere' : 'missing');
       if (!p.url) return { show: p.show };
-      let u; try { u = new URL(p.url); } catch { throw no('url', 'invalid'); }
-      if ((!(ctx && ctx.undo) && u.protocol !== 'https:') || !/^https?:$/.test(u.protocol) || u.username || u.password) throw no('url', 'invalid');
+      const { fixedUrl } = require('../../../caddyValidators');
+      if (!fixedUrl(p.url)) throw no('url', 'invalid');
+      const u = new URL(p.url);
+      if ((!(ctx && ctx.undo) && u.protocol !== 'https:') || u.username || u.password) throw no('url', 'invalid');
       return { show: p.show, url: ctx && ctx.undo ? p.url : u.href };
     },
     state: refusal,
     plan(p, now) {
       if (p.show === now.show && (p.show !== 'elsewhere' || p.url === now.url)) throw new McpError('no_change');
       if (p.show === 'own_page' && !settings().get('route_external_block_body', '').trim()) throw no('show', 'not_set_up');
+      // sent there, somebody from outside would be sent there again and again
+      if (p.show === 'elsewhere' && onlyInside(new URL(p.url).hostname)) throw no('url', 'blocked_itself');
       const word = (x) => ({ word: `refuse_${x.show}`, ...(x.show === 'elsewhere' ? { to: x.url } : {}) });
       return {
         target: 'setting:refusal', effect: p.show === 'elsewhere' ? 'outward' : 'change', single: p.show === 'elsewhere', did: ['refusal_set', {}], lines: [['outside_sees_was', word(now)], ['outside_sees', word(p), ...(p.show === 'elsewhere' ? ['warn'] : [])]],
@@ -352,7 +383,11 @@ module.exports = {
       };
     },
     reached: (p, now) => p.show === now.show && (p.show !== 'elsewhere' || p.url === now.url),
-    call: (p) => ({ body: { action: SHOW[p.show], ...(p.show === 'elsewhere' ? { redirect_url: p.url } : {}), ...(p.show === 'own_page' ? { body: settings().get('route_external_block_body', '') } : {}) } }), out: () => ({ changed: true }),
+    async run(p, now, ctx) {
+      await ctx.call('PUT /settings/route-block-default', { body: { action: SHOW[p.show], ...(p.show === 'elsewhere' ? { redirect_url: p.url } : {}), ...(p.show === 'own_page' ? { body: settings().get('route_external_block_body', '') } : {}) } });
+      await served();
+      return { changed: true };
+    },
   },
   'routes.new_defaults': {
     route: 'PUT /settings/route-guard', area: 'outward', effect: 'change',
