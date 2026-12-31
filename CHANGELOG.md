@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.386.0] — 2026-12-31
+
+### Features
+- Dateien auf SSH-Geräten für die GateControl-Apps (#753)
+
+---
+
 ## [1.385.1] — 2026-12-31
 
 ### Fixes
