@@ -26,12 +26,20 @@ const table = (t) => { if (!/^[a-z_][a-z0-9_]*$/.test(t)) throw new Error(`table
 const info = (t) => getDb().prepare(`PRAGMA table_info(${table(t)})`).all();
 const columns = (t) => info(t).map((c) => c.name);
 /** Sums made up to 1.379 went over every column by name, whatever stood in it. As long as a way back may hold one (90 days). */
-const NOW = '2.';
-let first = false;
+// Raise it with every change of how a sum is made, and also when the default of a column changes: what stands at the old one
+// would then count, and every older sum would say that somebody changed something (tests/fixtures/mcp-defaults.json).
+//   1  every column of a row, whatever stood in it (up to 1.379)
+//   2  without what stands at its default
+//   3  without the names of the devices it leads to: they stand on the page, but another name is no other place
+//   4  a device without DNS servers of its own says nothing; up to then the default of the server stood there (peerDns.js)
+const NOW = 4;
+let made = NOW;
 /** fn (what it does before it waits) with the sums of then. */
-function asFirst(fn) { first = true; try { return fn(); } finally { first = false; } }
-/** Is there a sum of then in a stored state? (canonical text: a quotation mark within a value is escaped) */
-const isFirst = (after) => /"sum":"(?!2\.)/.test(after);
+function asOf(version, fn) { made = version; try { return fn(); } finally { made = NOW; } }
+/** How was this sum made? */
+const versionOf = (sum) => { const m = /^(\d+)\./.exec(sum); return m ? Number(m[1]) : 1; };
+/** The same of a stored state, null when there is no sum in it. (canonical text: a quotation mark within a value is escaped) */
+function versionIn(after) { const m = /"sum":"([^"]*)"/.exec(after); return m ? versionOf(m[1]) : null; }
 
 /** What a column holds when nobody set it, as text; undefined when that cannot be told. */
 function unset(c) {
@@ -43,7 +51,8 @@ function unset(c) {
 function strip(t, row) {
   const out = {};
   if (!row) return out;
-  const start = first ? null : new Map(info(t).map((c) => [c.name, unset(c)]));
+  if (t === 'peers' && made < 4 && 'dns' in row && row.dns === null) row = { ...row, dns: config.wireguard.dns.join(',') };
+  const start = made === 1 ? null : new Map(info(t).map((c) => [c.name, unset(c)]));
   for (const [k, v] of Object.entries(row)) {
     if ([...MEASURED['*'], ...(MEASURED[t] || [])].includes(k)) continue;
     if (start && start.has(k) && start.get(k) !== undefined && start.get(k) === (v === null ? null : String(v))) continue;
@@ -58,17 +67,24 @@ const rows = (t, column, id) => getDb().prepare(`SELECT * FROM ${table(t)} WHERE
 const ofRoutes = () => getDb().prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all().map((x) => x.name).filter((t) => !EVENTS.includes(t) && columns(t).includes('route_id'));
 
 /** What hangs on a route: { table: rows }. A table without any says nothing, like one that is not there yet. */
-const onRoute = (id) => Object.fromEntries(ofRoutes().map((t) => [t, rows(t, 'route_id', id)]).filter(([, r]) => first || r.length));
+const onRoute = (id) => Object.fromEntries(ofRoutes().map((t) => [t, rows(t, 'route_id', id)]).filter(([, r]) => made === 1 || r.length));
 
 /** Keyed: in the rows are the sums of passwords. */
-const sum = (v) => (first ? '' : NOW) + crypto.createHmac('sha256', `mcp-place\u0000${config.encryption.key}`).update(canonical(v)).digest('hex');
+const sum = (v) => (made === 1 ? '' : `${made}.`) + crypto.createHmac('sha256', `mcp-place\u0000${config.encryption.key}`).update(canonical(v)).digest('hex');
 
 /**
  * A device with all that decides what it is and what it may: its whole row, its part as a gateway, its times and rules, the
  * groups of gateways it is in. For every function that names a device, so that none has a list of its own to forget a column in.
  */
-const deviceSum = (id) => (first ? firstDeviceSum(id) : sum({ device: rows('peers', 'id', id), gateway: rows('gateway_meta', 'peer_id', id), rules: rows('access_rules', 'target_id', id).filter((x) => x.target_type === 'peer'), pools: rows('gateway_pool_members', 'peer_id', id) }));
+const deviceSum = (id) => (made === 1 ? firstDeviceSum(id) : sum({ device: rows('peers', 'id', id), gateway: rows('gateway_meta', 'peer_id', id), rules: rows('access_rules', 'target_id', id).filter((x) => x.target_type === 'peer'), pools: rows('gateway_pool_members', 'peer_id', id) }));
 const FIRST = ['name', 'description', 'allowed_ips', 'enabled', 'peer_type', 'user_id', 'group_id', 'hostname', 'tags', 'expires_at'];
 function firstDeviceSum(id) { const p = getDb().prepare('SELECT * FROM peers WHERE id = ?').get(id) || {}; return sum(FIRST.map((k) => p[k] ?? null)); }
 
-module.exports = { asFirst, isFirst, onRoute, deviceSum, MEASURED, EVENTS, columns, strip, rows, ofRoutes, sum };
+/** A device a route leads to: what decides whether it gets there. */
+function target(id) {
+  const p = id ? getDb().prepare('SELECT id, name, allowed_ips, enabled, user_id FROM peers WHERE id = ?').get(id) || null : null;
+  if (p && made > 2) delete p.name;
+  return p;
+}
+
+module.exports = { NOW, asOf, versionOf, versionIn, target, onRoute, deviceSum, MEASURED, EVENTS, columns, strip, rows, ofRoutes, sum };

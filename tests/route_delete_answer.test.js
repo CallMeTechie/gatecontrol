@@ -101,7 +101,30 @@ describe('route delete: answer budget and a sync that fails afterwards', () => {
       assert.ok(await until(() => exists(r.id)), 'the row is restored after the failed sync');
       assert.ok(await until(() => events.some((e) => e.route_id === r.id && e.sync === 'failed')), 'routes event with sync failed: ' + JSON.stringify(events));
       assert.ok(await until(() => errors.some((m) => /after the answer/.test(m))), 'logged: ' + JSON.stringify(errors));
+      // whoever closed the page finds it in the activity log
+      const said = db.prepare("SELECT severity, message FROM activity_log WHERE event_type = 'route_delete_failed'").get();
+      assert.deepEqual([said.severity, said.message], ['error', `Not deleted, the web server did not take it: Port ${r.l4_listen_port}`]);
     } finally { logger.error = origError; }
+  });
+
+  it('for the access for Claude Code there is no „pending“: the answer is how it ended', async () => {
+    const actor = require('../src/utils/actor');
+    const del = (id) => new Promise((ok) => {
+      const layer = require('../src/routes/api/routes').stack.find((l) => l.route && l.route.path === '/:id' && l.route.methods.delete);
+      const res = { code: 200, status(c) { this.code = c; return this; }, json(b) { ok([this.code, b.ok, b.pending]); } };
+      layer.route.stack.at(-1).handle({ params: { id }, t: (k) => k }, res);
+    });
+    syncDelay = 120;
+    config.caddy.answerBudgetMs = 10;
+    const as = (id) => actor.run({ kind: 'claude', accessId: 1, requestId: 'r', step: 1, approvedBy: null }, () => del(id));
+    failSync = false;
+    const a = await makeRoute();
+    assert.deepEqual(await as(a.id), [200, true, undefined]);
+    assert.equal(exists(a.id), false);
+    failSync = true;
+    const b = await makeRoute();
+    assert.deepEqual((await as(b.id)).slice(0, 2), [502, false]);
+    assert.equal(exists(b.id), true);
   });
 
   it('a sync that fails within the budget: the error answer as before, the row is back', async () => {

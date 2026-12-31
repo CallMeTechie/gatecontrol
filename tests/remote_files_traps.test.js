@@ -240,6 +240,8 @@ describe('traps of others: deleting', { skip: real.skip }, () => {
       const files = ['x', 'y', 'n'];
       const own = { uploading: 'neu', replacing: 'neu', saving: 'neu', copying: 'neu', 'moving there': 'neu' }[name] || 'harmlos';
       const its = (f) => (twin ? 'GEHEIM!!!!'.slice(0, own.length - 1) + f : 'GEHEIM und laenger ' + f);
+      let stayed = 0;
+      let returned = 0;
       for (const back of [0, 1, 2, 3]) {
         let k = 1;
         for (; k < 200; k++) {
@@ -273,15 +275,19 @@ describe('traps of others: deleting', { skip: real.skip }, () => {
           const everything = fs.readdirSync(home, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => fs.readFileSync(path.join(e.parentPath, e.name), 'utf8'));
           for (const f of files) {
             if (text(p('geheim', f)) === its(f)) continue;
-            // exchanged for good it always comes back; there and back within one request it cannot be told where it was
-            assert.ok(back, what);
+            // exchanged for good it comes back, unless that happened between the last look and the renaming: then the log
+            // says where it is. There and back within one request it cannot be told where it was
+            if (!back) { stayed++; assert.ok(log.some(([, d]) => d.astray || text(d.in_bin || '') === its(f)), 'nobody says where: ' + what); }
             assert.ok(everything.includes(its(f)), 'gone for good: ' + what);
             assert.ok(log.some(([, d]) => d.code), 'nobody is told: ' + what);
           }
+          if (log.some(([, d]) => d.put_back)) returned++;
           if (n < k) { assert.equal(code, 'ok', what); break; }
         }
         assert.ok(k > 5 && k < 200);
       }
+      assert.ok(stayed <= 2, `${stayed} times it stayed`);
+      if (name.startsWith('deleting')) assert.ok(returned > 0, 'what came back is in the log');
     });
   }
 
@@ -460,6 +466,90 @@ describe('traps of others: deleting', { skip: real.skip }, () => {
       fs.rmSync(p('offen/d/x'), { force: true }); fs.writeFileSync(p('quelle/x'), 'neu');
     }
     s.fsetstat = fsetstat;
+  });
+
+  it('a file of ours that lay in the folder of the stranger is never carried behind the link on the way back', async () => {
+    for (const [name, op] of Object.entries({ deleting: (d) => w.remove(id(d), [id('x')]).then(failedOf), renaming: (d) => w.rename(id(d), id('x'), 'y') })) {
+      for (let off = 1; off <= 5; off++) {
+        for (const f of ['offen', 'system', '.local']) fs.rmSync(p(f), { recursive: true, force: true });
+        make({ offen: { d: { x: 'harmlos', da: 'VOM FREMDEN' } }, system: {} });
+        fs.chmodSync(p('offen/d'), 0o777);
+        log.length = 0;
+        const s = await w._sftp();
+        let after = -1;
+        const undo = each(s, (t) => {
+          if (t === RENAME && after < 0) { after = 0; fs.renameSync(p('offen/d/x'), p('offen/d/weg')); fs.renameSync(p('offen/d/da'), p('offen/d/x')); } else if (after >= 0 && ++after === off) {
+            fs.renameSync(p('offen/d'), p('offen/e')); fs.symlinkSync(p('system'), p('offen/d'));
+            fs.writeFileSync(p('system/t'), ''); fs.rmSync(p('system/t')); // changed just now by something else
+          }
+        });
+        let code = 'ok';
+        try { await op(p('offen/d')); } catch (e) { if (!(e instanceof SftpError)) throw e; code = e.code; }
+        undo();
+        assert.deepEqual(all(p('system')), [], `${name}, ${off} after the renaming`);
+        assert.ok(code !== 'ok' && log.some(([, d]) => d.in_bin || d.astray), `${name}, ${off}: ${code} ${JSON.stringify(log)}`);
+      }
+    }
+  });
+
+  it('an own folder others can exchange, through their group, too: deleted for good goes into the bin', async () => {
+    make({ gruppe: { d: { x: 'x', y: 'y' } }, gruppe2: { x: 'x' } });
+    fs.chmodSync(p('gruppe'), 0o775); fs.chmodSync(p('gruppe2'), 0o775);
+    w.trash.root = false;
+    const gone = async (dir, n) => { const r = await w.remove(id(p(dir)), [id(n)], { forever: true }); await failedOf(r); return !r.kept; };
+    w.trash._alone = async () => false;
+    // nobody can exchange gruppe2 itself, only what is in it
+    assert.deepEqual([await gone('gruppe/d', 'x'), await gone('gruppe2', 'x')], [false, true]);
+    w.trash._alone = async () => true;
+    assert.equal(await gone('gruppe/d', 'y'), true);
+    // as root no group may write anywhere on the way
+    make({ z: 'z' }, p('gruppe/d'));
+    w.trash.root = true;
+    if (process.getuid() === 0) assert.equal(await gone('gruppe/d', 'z'), false);
+  });
+
+  it('who is alone in a group is read from the device; what is not listed counts as not alone', async () => {
+    const of = (group, passwd) => { const f = { '/etc/group': group, '/etc/passwd': passwd }; return { closed: null, openFile: async (q) => { if (f[q] == null) throw new SftpError('not_found'); return q; }, fstat: async () => ({ type: 'file' }), read: async (q, at) => { const b = Buffer.from(f[q]).subarray(at); return b.length ? b : null; }, closeHandle: async () => {} }; };
+    const users = 'root:x:0:0::/root:/bin/sh\nkim:x:1000:1000::/home/kim:/bin/sh\ntom:x:1001:1001::/home/tom:/bin/sh\n';
+    for (const [group, passwd, is] of [
+      ['kim:x:1000:\n', users, true], ['kim:x:1000:kim\n', users, true], ['kim:x:1000:kim,tom\n', users, false], ['kim:x:1000:tom\n', users, false],
+      ['kim:x:1000:\n', users + 'eva:x:1002:1000::/:/bin/sh\n', false], ['team:x:50:\n', users, false], ['kim:x:1000:\nauch:x:1000:tom\n', users, false],
+      [null, users, false], ['kim:x:1000:\n', null, false], ['kim:x:1000:\n', 'root:x:0:0::/root:/bin/sh\n', false], ['kim:x:1000:\n' + '#'.repeat(256 * 1024), users, false],
+    ]) assert.equal(await owners.alone(of(group, passwd), 1000, 1000), is, `${group && group.slice(0, 40)}`);
+  });
+
+  it('a program is not opened for writing: it can be started meanwhile', async () => {
+    make({ d: { x: '#!/bin/sh\n', y: 'text' } }, p('offen'));
+    fs.chmodSync(p('offen/d'), 0o777); fs.chmodSync(p('offen/d/x'), 0o755);
+    const s = await w._sftp();
+    const { openFile } = s;
+    const how = {};
+    s.openFile = (q, h, ...a) => { const n = path.basename(String(q)); if (String(q).startsWith(p('offen/d/'))) how[n] = h; return openFile.call(s, q, h, ...a); };
+    for (const n of ['x', 'y']) await w.rename(id(p('offen/d')), id(n), n + '2');
+    s.openFile = openFile;
+    assert.deepEqual(how, { x: 'read', y: 'both' });
+  });
+
+  it('an account that really has no bin: renamed and deleted in place; the folder exchanged just then, that is said', async () => {
+    for (const [name, type, op] of [['renaming', RENAME, (d) => w.rename(id(d), id('x'), 'y')], ['deleting', 13, (d) => w.remove(id(d), [id('x')], { forever: true }).then(failedOf)]]) {
+      for (const swap of [false, true]) {
+        for (const f of ['offen', 'geheim', '.local']) fs.rmSync(p(f), { recursive: true, force: true });
+        make({ offen: { d: { x: 'harmlos' } }, geheim: { x: 'GEHEIM' }, '.local': {} });
+        fs.chmodSync(p('offen/d'), 0o777); fs.chmodSync(p('.local'), 0o777); // no place for a bin: anybody could exchange it
+        log.length = 0;
+        const s = await w._sftp();
+        w.trash.root = false;
+        const undo = each(s, (t) => { if (swap && t === type) { fs.renameSync(p('offen/d'), p('offen/e')); fs.symlinkSync(p('geheim'), p('offen/d')); } });
+        let code = 'ok';
+        try { await op(p('offen/d')); } catch (e) { if (!(e instanceof SftpError)) throw e; code = e.code; }
+        undo();
+        assert.deepEqual(inBin(), [], name);
+        await assert.rejects(w.trash.binOf(Buffer.from(p('offen')), { make: true }), (e) => e.code === 'no_trash');
+        if (!swap) { assert.deepEqual([code, all(p('offen/d'))], ['ok', name === 'renaming' ? ['y'] : []], name); continue; }
+        assert.equal(code, 'moved', name);
+        assert.ok(log.some(([, d]) => d.code === 'moved' && d.astray), `${name}: ${JSON.stringify(log)}`);
+      }
+    }
   });
 
   it('an account without a bin: exchanged in the moment something is deleted, that is said', async () => {

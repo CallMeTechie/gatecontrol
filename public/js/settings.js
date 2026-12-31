@@ -1435,11 +1435,44 @@
     if (!ok) return;
     vcAction(e.currentTarget, () => del('/api/v1/settings/vpn-cert'), 'st.vc.off_done');
   });
+  // „DNS-Server für Peers“: devices it does not hold for yet, devices with servers of their own (services/peerDns.js)
+  let dnsNow = null;
+  function renderDns(d) {
+    dnsNow = d;
+    const later = d.is_custom && d.not_yet > 0;
+    $('st-dns-later').hidden = !later;
+    $('st-dns-now').disabled = !!$('st-dns').disabled || d.on_trial;
+    $('st-dns-later-hint').textContent = t(d.on_trial ? 'st.vpn.dns_on_trial' : 'st.vpn.dns_later_hint');
+    if (later) $('st-dns-later-n').textContent = t(d.not_yet === 1 ? 'st.vpn.dns_later_one' : 'st.vpn.dns_later_other', { n: d.not_yet });
+    $('st-dns-own').hidden = !d.own;
+    if (d.own) $('st-dns-own-n').textContent = t(d.own === 1 ? 'st.vpn.dns_own_one' : 'st.vpn.dns_own_other', { n: d.own });
+  }
+  async function loadDns() { const r = await get('/api/v1/settings/dns'); if (r.ok) renderDns(r.data); }
+  /** These devices leave the DNS protection of the VPN; '' when none does. p: { devices, children } */
+  function dnsLeaves(p) {
+    if (!p || !p.devices) return '';
+    return ' ' + t(p.devices === 1 ? 'st.vpn.dns_leaves_one' : 'st.vpn.dns_leaves_other', { n: p.devices }) + (p.children ? ' ' + t(p.devices === 1 ? 'st.vpn.dns_leaves_child_only' : p.children === 1 ? 'st.vpn.dns_leaves_child_one' : 'st.vpn.dns_leaves_child_other', { n: p.children }) : '');
+  }
+  $('st-dns-now').addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    await loadDns(); // who it is about may have changed since the page was opened
+    const d = dnsNow;
+    if (!d || !d.not_yet || d.on_trial) return;
+    const leaves = d.protection && !d.protection.asks_us ? dnsLeaves(d.protection.not_yet) : '';
+    const ok = await D.confirm({ title: t('st.vpn.dns_now_title'), message: t(d.not_yet === 1 ? 'st.vpn.dns_now_text_one' : 'st.vpn.dns_now_text_other', { n: d.not_yet, dns: d.dns }) + leaves, okLabel: t('st.vpn.dns_now'), danger: !!leaves });
+    if (!ok) return;
+    busy(btn, true);
+    const r = await post('/api/v1/settings/dns/take-over');
+    busy(btn, false);
+    if (!r.ok) { toast(errText(r), 'error'); loadDns(); return; }
+    toast(t('st.vpn.dns_now_done'));
+    loadDns();
+  });
   SECTIONS.netzwerk = {
     async load() {
       const [dns, data, rb, names, cert] = await Promise.all([get('/api/v1/settings/dns'), get('/api/v1/settings/data'), get('/api/v1/settings/route-block-default'), loadNames(), loadCert()]);
       const vals = Object.assign({}, names, cert);
-      if (dns.ok) vals.dns = dns.data.dns || '';
+      if (dns.ok) { vals.dns = dns.data.dns || ''; renderDns(dns.data); }
       if (data.ok) vals['peer-timeout'] = data.data.peer_online_timeout;
       if (rb.ok) { vals['rb-action'] = rb.data.action || 'not_found'; vals['rb-url'] = rb.data.redirect_url || ''; vals['rb-body'] = rb.data.body || ''; }
       fill('netzwerk', vals);
@@ -1489,7 +1522,15 @@
       return errs;
     },
     groups: [
-      { fields: ['dns'], map: { dns: 'dns' }, errorField: 'dns', save: (v) => api.put('/api/v1/settings/dns', { dns: v.dns.trim() }) },
+      { fields: ['dns'], map: { dns: 'dns' }, errorField: 'dns', save: (v) => api.put('/api/v1/settings/dns', { dns: v.dns.trim() }), after: loadDns,
+        // other servers than this one: the devices that follow leave its protection
+        confirm: (v) => {
+          if (!dnsNow) return null;
+          const p = dnsNow.protection;
+          const list = (v.dns.trim() || dnsNow.default_dns).split(',').map((x) => x.trim()).filter(Boolean);
+          const leaves = p && p.asks_us && list.some((x) => x !== dnsNow.gateway_ip) ? dnsLeaves(p.follow) : '';
+          return leaves ? { title: t('st.vpn.dns_save_title'), message: leaves.trim(), okLabel: t('st.vpn.dns_save_ok'), danger: true } : null;
+        } },
       { fields: ['peer-timeout'], map: { peer_online_timeout: 'peer-timeout' }, errorField: 'peer-timeout',
         save: (v) => api.put('/api/v1/settings/data', { peer_online_timeout: v['peer-timeout'] }) },
       { fields: ['rb-action', 'rb-url', 'rb-body'], map: { action: 'rb-action', body: 'rb-body', redirect_url: 'rb-url' },

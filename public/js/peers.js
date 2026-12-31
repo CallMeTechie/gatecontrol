@@ -814,6 +814,10 @@ var DT = function (k, p) { return D.t(k, p); };
       return b;
     }
     var dl = h('a', { class: 'zn-menu-item', role: 'menuitem', href: '/api/v1/peers/' + encodeURIComponent(p.id) + '/config?download=1', download: p.name + '.conf' }, [h('span', { class: 'zn-ic' }, [icon('download', 14)]), L('pl.act_download')]);
+    if (!p.dns) api.get('/api/v1/net-trial').then(function (r) {
+      var t = r && r.trial;
+      if (t && t.place === 'vpn_dns' && t.state === 'trial' && t.until) dl.appendChild(h('span', { class: 'zn-menu-sub', text: trialNote(t.until) }));
+    }, function () { /* only a hint */ });
     // "Schlüssel erneuern …" — a device without the app has to get the new config by hand
     var rekeyItem = item('key', L('pl.act_rekey'), function () { rekeyPeer(p.id); });
     rekeyItem.id = 'pl-menu-rekey';
@@ -1205,6 +1209,7 @@ var DT = function (k, p) { return D.t(k, p); };
       if (q && q.ok) {
         conf = q.config || '';
         img.src = q.qr;
+        if (q.dnsTrialUntil) side.appendChild(h('p', { class: 'so-warn', role: 'alert', text: trialNote(q.dnsTrialUntil) }));
         side.appendChild(rkConfigView(conf));
       }
     } catch (e) { side.appendChild(rkWait('fail', [h('b', { text: DT('common.error') + ': ' + e.message })])); }
@@ -1636,7 +1641,7 @@ var DT = function (k, p) { return D.t(k, p); };
       var dns = document.getElementById('edit-peer-dns') ? document.getElementById('edit-peer-dns').value.trim() : undefined;
       var expires_at = computeExpiresAt('edit-peer-expires', 'edit-peer-expires-date');
       var editOwnerEl = document.getElementById('edit-peer-owner');
-      var payload = { name: name, description: description, tags: tags, expires_at: expires_at, group_id: group_id, dns: dns || undefined,
+      var payload = { name: name, description: description, tags: tags, expires_at: expires_at, group_id: group_id, dns: dns,
         user_id: editOwnerEl ? (editOwnerEl.value === '' ? null : Number(editOwnerEl.value)) : null };
       // Only send the channel when it changed (separate audit entry server-side).
       var updSelEl = document.getElementById('edit-peer-update-channel');
@@ -1700,6 +1705,9 @@ var DT = function (k, p) { return D.t(k, p); };
     });
   });
 
+  // the DNS servers are on trial (Claude Code): a file or QR code of now keeps them for good
+  function trialNote(until) { return L('pl.dns_trial', { when: new Date(until).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }) }); }
+
   async function showQrModal(id) {
     try {
       var data = await api.get('/api/peers/' + id + '/qr');
@@ -1709,6 +1717,9 @@ var DT = function (k, p) { return D.t(k, p); };
         document.getElementById('qr-peer-config').textContent = data.config;
         document.getElementById('qr-peer-download').href = '/api/v1/peers/' + id + '/config?download=1';
         document.getElementById('qr-peer-download').download = data.name + '.conf';
+        var onTrial = document.getElementById('qr-peer-trial');
+        onTrial.hidden = !data.dnsTrialUntil;
+        onTrial.textContent = data.dnsTrialUntil ? trialNote(data.dnsTrialUntil) : '';
         qrPeerEnrollTarget = { peerId: id, name: data.name };
         openModal('modal-qr-peer');
       }

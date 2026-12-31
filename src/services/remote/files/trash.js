@@ -23,6 +23,7 @@
 const crypto = require('node:crypto');
 const paths = require('./paths');
 const mounts = require('./mounts');
+const { alone } = require('./owners');
 const { move, free, here, watched } = require('./move');
 const { sweepParts } = require('./parts');
 const { removeTree } = require('./tree');
@@ -378,13 +379,27 @@ class Trash {
 
   /**
    * Can somebody else exchange what lies in `dir`? There nothing is deleted for good at once (workspace.js remove): a folder
-   * that is exchanged and put back in one moment cannot be told. For an account a group may write (umask 002 is usual).
+   * that is exchanged and put back in one moment cannot be told. An account has folders its group may write in (umask 002 is
+   * usual): that counts when somebody else is in the group and may exchange `dir`, so in a folder above it.
    */
   async shared(dir) {
     if (this.root) return !(await this.isPrivate(dir));
+    const me = await this._uid();
     const a = await this.sftp.lstat(dir);
-    if (a.uid !== await this._uid() || (a.mode & 0o002)) return true;
-    try { if (paths.split(dir)) await this._way(dir, { own: true }); return false; } catch (e) { if (e.code !== 'no_trash') throw e; return true; }
+    if (a.uid !== me || (a.mode & 0o002)) return true;
+    for (let at = paths.split(dir); at; at = paths.split(at.dir)) {
+      const x = await this.sftp.lstat(at.dir);
+      if (x.type !== 'dir' || (x.uid !== 0 && x.uid !== me)) return true;
+      if (!(x.mode & 0o022) || (x.mode & 0o1000)) continue; // sticky: only its owner may exchange an entry
+      if ((x.mode & 0o002) || !(await this._alone(x.gid))) return true;
+    }
+    return false;
+  }
+
+  _alone(gid) {
+    if (!this.groups) this.groups = new Map();
+    if (!this.groups.has(gid)) this.groups.set(gid, this._uid().then((me) => alone(this.sftp, gid, me)).catch((e) => { this.groups.delete(gid); throw e; }));
+    return this.groups.get(gid);
   }
 
   /**

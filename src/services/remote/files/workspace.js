@@ -254,8 +254,9 @@ class Workspace {
       // what was taken instead could not go back: the log says where it lies
       if (e && e.place) d.in_bin = this._inBin(e.place.bin, e.place.id);
       else if (e && e.stays) d.astray = true; // it may have happened in another folder
+      if (e && e.back) d.put_back = true; // something else was taken for a moment, or it went somewhere else: undone
       const unclear = !!(s.closed || this.ended || code === 'closed' || code === 'ended' || code === 'timeout');
-      if (unclear || d.count || d.moved || d.in_bin || d.astray || !NOTHING_DONE.has(code)) this.audit(action, { ...d, code, ...(unclear ? { unclear: true } : {}) });
+      if (unclear || d.count || d.moved || d.in_bin || d.astray || d.put_back || !NOTHING_DONE.has(code)) this.audit(action, { ...d, code, ...(unclear ? { unclear: true } : {}) });
       throw e;
     }
   }

@@ -11692,6 +11692,16 @@ html.as-sizing iframe{pointer-events:none}
 .clc-askbuttons .btn{justify-content:center; min-height:48px; font-size:15px}
 .clc-askbuttons .btn.clc-red{border-color:var(--red)}
 .clc-muted.center{text-align:center}
+.clc-clock{display:grid; grid-template-columns:auto 1fr; align-items:center; gap:20px}
+.clc-clock svg{grid-area:1/1; width:112px; height:112px; transform:rotate(-90deg)}
+.clc-clock circle{fill:none; stroke:var(--line-2); stroke-width:9}
+.clc-clock circle.on{stroke:var(--teal-dim); stroke-linecap:round}
+.clc-clock.off circle.on{stroke:var(--amber)}
+.clc-clock > b{grid-area:1/1; justify-self:center; color:var(--text); font-size:30px; font-variant-numeric:tabular-nums}
+.clc-clock h3{margin:0 0 6px; color:var(--text); font-size:19px; line-height:1.3}
+.clc-clock p{margin:0; color:var(--text); line-height:1.5}
+.clc-askbuttons .btn:disabled{opacity:.45}
+@media (max-width:420px){.clc-clock{gap:14px} .clc-clock svg{width:92px; height:92px} .clc-clock > b{font-size:25px} .clc-clock h3{font-size:18px}}
 .clc-chip.bad{background:var(--red-bg); color:var(--red)}
 .clc-kinds{display:flex; flex-wrap:wrap; gap:8px}
 .clc-kinds button{min-height:40px; padding:0 16px; border:1px solid var(--line-2); border-radius:99px; background:transparent; color:var(--text); font:600 14px var(--font-body); cursor:pointer}

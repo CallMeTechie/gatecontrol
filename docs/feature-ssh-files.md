@@ -380,20 +380,24 @@ Anfrage landet dort, wohin der Link führt. Das gilt für jeden Teil der Dateien
      der Sekunde, SFTP kennt keine. Lässt das Gerät keinen Beweis zu (`null`,
      zum Beispiel weil die Datei einem anderen gehört), zählt der Vergleich, und ein getauschter Ordner heißt `moved`.
    - **Öffnen darf nie warten** (`hold`): Eine Pipe, die jemand an den Platz legt, würde den SFTP-Dienst sonst anhalten. Wo andere ändern dürfen, wird
-     ein Ordner deshalb als Ordner geöffnet und eine Datei zum Lesen und Schreiben. Geschrieben wird nichts. Darf das Konto die Datei nur lesen, wird
+     ein Ordner deshalb als Ordner geöffnet und eine Datei zum Lesen und Schreiben. Geschrieben wird nichts,
+     aber Programme, die den Ordner überwachen, sehen ein zusätzliches „nach Schreiben geschlossen“. Ausführbare Dateien werden nur zum Lesen
+     geöffnet, sonst ließen sie sich in dem Augenblick nicht starten. Darf das Konto die Datei nur lesen, wird
      unmittelbar davor noch einmal nachgesehen, ein kleiner Rest bleibt.
    - **Dateien anderer Konten werden nicht geöffnet,** wo andere ändern dürfen. Ihr Besitzer könnte jedes Öffnen aufhalten (Leihsperre), länger als
      eine Anfrage dauern darf. Bei ihnen wird nur verglichen. War der Ordner für einen Augenblick getauscht, kann deshalb eine andere Datei
      desselben Kontos in den Papierkorb kommen, umbenannt oder verschoben werden, ohne dass es auffällt. Vernichtet wird dabei nichts, solange es
      einen Papierkorb gibt.
-   - Kam etwas anderes, wird es zurückgelegt, aber nur mit Beweis: Der Ordner hinter dem Link gehört uns allein und wurde genau in diesem
-     Augenblick verändert, und was kam, gehört dem eigenen Konto. Sonst ließe sich auch der Rückweg umlenken oder eine fremde Datei an einen
+   - Kam etwas anderes, wird es zurückgelegt, aber nur mit Beweis: Der Pfad führte schon unmittelbar vor dem Umbenennen woandershin,
+     der Ordner dort gehört uns allein und wurde genau in diesem Augenblick verändert, und was kam, gehört dem eigenen Konto. Sonst ließe sich auch der Rückweg umlenken oder eine fremde Datei an einen
      Systemort bringen. Ohne Beweis bleibt es, wo es ist, und das Protokoll nennt es (`in_bin`).
+     Auch jedes Zurücklegen steht im Protokoll (`put_back`).
    - **Endgültig gelöscht wird in Ordnern, die andere ändern dürfen, nie sofort** (`trash.shared`). Der Eintrag kommt in den Papierkorb, und die Seite
      sagt es (`kept`). Ein Tausch hin und zurück in einem Augenblick lässt sich über SFTP nicht sicher erkennen. Sofort endgültig
-     geht es nur hier: als Konto in eigenen Ordnern, in die nicht jeder schreiben darf (die Gruppe darf, das ist mit umask 002 üblich), und als root
+     geht es nur hier: als Konto in eigenen Ordnern, in die nicht jeder schreiben darf, und als root
      in Ordnern, die root gehören und in die sonst niemand schreiben darf. Für root ist also auch der Heimordner eines Kontos ein fremder Ordner.
-     Jeder Ordner darüber muss ebenso sicher sein. Was schon im Papierkorb liegt, lässt sich immer endgültig löschen.
+     Jeder Ordner darüber muss ebenso sicher sein: Als root darf dort auch keine Gruppe schreiben. Als Konto zählt eine Gruppe nur, wenn laut
+     `/etc/group` und `/etc/passwd` noch jemand darin ist (umask 002 mit eigener Gruppe ist üblich). Was schon im Papierkorb liegt, lässt sich immer endgültig löschen.
    - Umbenennen im selben Ordner geht über den Papierkorb, wenn dort andere etwas ändern dürfen. So ist immer eine der beiden Seiten sicher.
      Das sind mehr Anfragen: bei 40 ms Leitung etwa 1,7 statt 0,5 Sekunden. Ein
      normales Konto ohne Papierkorb dort benennt direkt um und löscht auf Nachfrage direkt. Der Ordner wird dabei davor und danach aufgelöst, eine
