@@ -23,7 +23,7 @@
 const crypto = require('node:crypto');
 const paths = require('./paths');
 const mounts = require('./mounts');
-const { move, free, here } = require('./move');
+const { move, free, here, watched } = require('./move');
 const { sweepParts } = require('./parts');
 const { removeTree } = require('./tree');
 const { SftpError } = require('./sftp');
@@ -386,11 +386,14 @@ class Trash {
       // one entry can go: nothing in it is looked at. A file that refuses without a word has something mounted on it
       const [{ type }] = await Promise.all([this.sftp.lstat(path), here(this.sftp, [dir])]);
       const isDir = type === 'dir';
-      try { await (isDir ? this.sftp.rmdir(path) : this.sftp.unlink(path)); } catch (e) {
+      let at;
+      try { [at] = await watched(this.sftp, [dir], () => (isDir ? this.sftp.rmdir(path) : this.sftp.unlink(path))); } catch (e) {
         if (this.sftp.closed || e.code !== 'failure') throw e;
         throw isDir ? new SftpError('no_place') : !list ? new SftpError('mounted') : e;
       }
       if (onGone) onGone();
+      // the folder was exchanged in that moment: it may have been one of that name elsewhere. The log says so
+      if (at.length !== 1 || !at[0].equals(dir)) throw Object.assign(new SftpError('moved'), { stays: true });
       return;
     }
     await this.clear(path, { onGone, probe: !list, top: bin || dir });

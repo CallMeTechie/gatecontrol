@@ -347,19 +347,32 @@ Anfrage landet dort, wohin der Link führt. Das gilt für jeden Teil der Dateien
    was etwas ändert. Umbenannt wird nur über `move()` und angelegt nur über `make()` (`move.js`):
    - Die letzte Prüfung geht unmittelbar vor der Änderung hinaus. Mit der Änderung zusammen, ohne auf Antworten zu warten, wird der Ordner davor
      und danach noch einmal aufgelöst. So ist bekannt, wo sie wirklich stattfand.
-   - **Ist es die richtige Datei?** Dürfen andere den Ordner ändern, bleibt sie von vorher an offen. Nur was genau dieser offenen Datei gleicht,
-     gilt als richtig. „Darf gewachsen sein“ (ein Log) gilt nur in Ordnern, die niemand sonst ändern kann. War der Ordner gerade getauscht, zählt
-     kein Vergleich von Größe und Zeit, sondern ein Beweis (`isOpen`): An der offenen Datei wird kurz die Zugriffszeit geändert. Ändert sie sich am
-     fraglichen Pfad mit, ist es dieselbe.
+   - **Ist es die richtige Datei?** Dürfen andere den Ordner ändern, bleibt sie von vorher an offen. Sie wird
+     davor und danach angesehen, und was am neuen Platz liegt, muss dazwischen liegen. So geht auch ein Log, in das dauernd geschrieben wird.
+   - **Beweis** (`isOpen`): An der offenen Datei wird kurz die Zugriffszeit geändert. Ändert sie sich am fraglichen Pfad mit, ist es dieselbe. Er ist
+     immer nötig, wo andere ändern dürfen: Für einen Augenblick getauscht, könnte es eine andere Datei sein, die nur genauso aussieht. Das Änderungsdatum verliert dabei die Bruchteile
+     der Sekunde, SFTP kennt keine. Lässt das Gerät keinen Beweis zu (`null`,
+     zum Beispiel weil die Datei einem anderen gehört), zählt der Vergleich, und ein getauschter Ordner heißt `moved`.
+   - **Öffnen darf nie warten** (`hold`): Eine Pipe, die jemand an den Platz legt, würde den SFTP-Dienst sonst anhalten. Wo andere ändern dürfen, wird
+     ein Ordner deshalb als Ordner geöffnet und eine Datei zum Lesen und Schreiben. Geschrieben wird nichts. Darf das Konto die Datei nur lesen, wird
+     unmittelbar davor noch einmal nachgesehen, ein kleiner Rest bleibt.
    - Kam etwas anderes, wird es zurückgelegt, aber nur mit Beweis: Der Ordner hinter dem Link gehört uns allein und wurde genau in diesem
      Augenblick verändert, und was kam, gehört dem eigenen Konto. Sonst ließe sich auch der Rückweg umlenken oder eine fremde Datei an einen
      Systemort bringen. Ohne Beweis bleibt es, wo es ist, und das Protokoll nennt es (`in_bin`).
    - **Endgültig gelöscht wird in Ordnern, die andere ändern dürfen, nie sofort** (`trash.shared`). Der Eintrag kommt in den Papierkorb, und die Seite
-     sagt es (`kept`). Ein Tausch hin und zurück in einem Augenblick lässt sich über SFTP nicht sicher erkennen. Bei normalen Konten zählt ein
-     Ordner, in den nur die eigene Gruppe schreiben darf, als eigener.
-   - Umbenennen im selben Ordner geht über den Papierkorb, wenn dort andere etwas ändern dürfen. So ist immer eine der beiden Seiten sicher. Ein
-     normales Konto ohne Papierkorb dort benennt direkt um.
+     sagt es (`kept`). Ein Tausch hin und zurück in einem Augenblick lässt sich über SFTP nicht sicher erkennen. Sofort endgültig
+     geht es nur hier: als Konto in eigenen Ordnern, in die nicht jeder schreiben darf (die Gruppe darf, das ist mit umask 002 üblich), und als root
+     in Ordnern, die root gehören und in die sonst niemand schreiben darf. Für root ist also auch der Heimordner eines Kontos ein fremder Ordner.
+     Jeder Ordner darüber muss ebenso sicher sein. Was schon im Papierkorb liegt, lässt sich immer endgültig löschen.
+   - Umbenennen im selben Ordner geht über den Papierkorb, wenn dort andere etwas ändern dürfen. So ist immer eine der beiden Seiten sicher.
+     Das sind mehr Anfragen: bei 40 ms Leitung etwa 1,5 statt 0,5 Sekunden. Ein
+     normales Konto ohne Papierkorb dort benennt direkt um und löscht auf Nachfrage direkt. Der Ordner wird dabei davor und danach aufgelöst, eine
+     Abweichung heißt `moved` und steht im Protokoll. Rückgängig machen lässt sich das Löschen dann nicht,
+     und ein Tausch hin und zurück innerhalb einer Anfrage bleibt dabei unbemerkt.
    - Beim Lesen eines Ordners zum Kopieren wird der echte Pfad davor und danach verglichen (`changed`).
+   - **Bleibt unbemerkt:** Liegt hinter einem kurz getauschten Ordner ein harter Link auf dieselbe Datei, wird dieser Name genommen. Es ist dieselbe
+     Datei. Und lässt sich nichts beweisen (`null`) oder nichts öffnen (Links), kann es ein Zwilling sein: gleich in Besitzer, Rechten, Größe und
+     Zeit. Vernichtet wird dabei nichts, solange es einen Papierkorb gibt.
    - **Rest:** SFTP kann nicht „nur, wenn es noch derselbe Ordner ist“ umbenennen. Eine Datei kann für einen Augenblick im Papierkorb sein, bevor
      sie zurückkommt. Reißt die Verbindung genau dann ab, bleibt sie dort.
 5. **Was offen ist, wird mit dem verglichen, was am Pfad liegt** (`same.js`): echter Pfad, Besitzer, Gruppe, Rechte, Größe und Zeit, beim Kopieren
