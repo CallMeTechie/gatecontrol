@@ -27,6 +27,8 @@ function main() {
   try {
     const { runMigrations } = require('../db/migrations');
     runMigrations();
+    // a network change on trial whose time is over: put back before anything is built from it (services/netTrial.js)
+    require('../services/netTrial').beforeStart();
 
     const { buildCaddyConfig } = require('../services/caddyConfig');
     const cfg = buildCaddyConfig();
