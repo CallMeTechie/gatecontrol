@@ -76,7 +76,9 @@ const untouched = (w) => !!w.sum && w.sum === sumOf(w.route_id);
 
 // a clock that was corrected by a moment is no reason, one that was wrong by hours would keep an address open for as long
 const CLOCK_MS = 10 * 60000;
-const past = (from, until, now) => until != null && (until <= now || from > now + CLOCK_MS);
+const time = (v) => Number.isSafeInteger(v);
+/** What is no time (a backup somebody wrote into) is over: nobody can say when it would be. */
+const past = (from, until, now) => !time(from) || (until != null && (!time(until) || until <= now || from > now + CLOCK_MS));
 /** Never served any more, whatever became of closing it (services/caddyConfig.js). r: a row of routes */
 const isOver = (r, now = Date.now()) => r.claude_ref != null && past(r.claude_from, r.claude_until, now);
 /** It must not stay: over from this moment, the next round removes it. */
@@ -86,15 +88,20 @@ function due(id, now = Date.now()) {
   getDb().prepare('UPDATE mcp_web SET ends_at = ? WHERE id = ?').run(now, id);
   getDb().prepare('UPDATE routes SET claude_until = ? WHERE claude_ref = ?').run(now, w.ref);
 }
-/** The person keeps it: no end any more, and no longer Claude's. → was there one? */
+// rows whose address is still being made or gets its login; with the server that ends, too
+const making = new Set();
+/** → done() */
+function busyWith(id) { making.add(id); return () => making.delete(id); }
+/** The person keeps it: no end any more, and no longer Claude's. → 'kept' | 'none' | 'busy': it is not finished yet, or it has to go */
 function keep(routeId, now = Date.now()) {
   const db = getDb();
   return db.transaction(() => {
-    const r = db.prepare('SELECT claude_ref FROM routes WHERE id = ? AND claude_ref IS NOT NULL').get(routeId);
-    if (!r) return false;
+    const r = db.prepare('SELECT claude_ref, claude_from, claude_until FROM routes WHERE id = ? AND claude_ref IS NOT NULL').get(routeId);
+    if (!r) return 'none';
+    if (isOver(r, now) || db.prepare('SELECT id FROM mcp_web WHERE ref = ? AND closed_at IS NULL').all(r.claude_ref).some((w) => making.has(w.id))) return 'busy';
     db.prepare('UPDATE mcp_web SET closed_at = ? WHERE ref = ? AND closed_at IS NULL').run(now, r.claude_ref);
     db.prepare('UPDATE routes SET claude_ref = NULL, claude_from = NULL, claude_until = NULL WHERE id = ?').run(routeId);
-    return true;
+    return 'kept';
   })();
 }
 /** The open address of this access with this name, null when there is none (any more). */
@@ -143,14 +150,16 @@ async function adopt() {
   const db = getDb();
   const lost = db.prepare('SELECT * FROM routes WHERE claude_ref IS NOT NULL AND NOT EXISTS (SELECT 1 FROM mcp_web w WHERE w.ref = routes.claude_ref AND w.closed_at IS NULL)').all();
   if (!lost.length) return;
-  const open = lost.filter((r) => r.external_enabled && r.claude_until == null).map((r) => r.id);
+  const open = lost.filter((r) => r.external_enabled && r.claude_until == null && !isOver(r)).map((r) => r.id);
   // first: a row says it was looked at
-  if (open.length) await require('../routes').bulkUpdate({ ids: open, set: { external_enabled: false } });
-  for (const r of lost) {
+  let shut = true;
+  if (open.length) try { await require('../routes').bulkUpdate({ ids: open, set: { external_enabled: false } }); } catch (e) { shut = false; logger.warn({ err: e.message }, 'mcp: web addresses of a backup without an end not closed yet'); }
+  // one by one: what cannot be taken over does not hold up the others
+  for (const r of lost.filter((x) => shut || !open.includes(x.id))) try {
     const was = db.prepare('SELECT a.id FROM mcp_web w JOIN mcp_accesses a ON a.id = w.access_id WHERE w.ref = ? ORDER BY w.id DESC').get(r.claude_ref);
     db.prepare('INSERT INTO mcp_web (access_id, route_id, domain, target_ip, port, https, internet, listed, created_at, ends_at, ref) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(was ? was.id : null, r.id, String(r.domain).toLowerCase(), r.target_ip, r.target_port, r.backend_https ? 1 : 0, r.external_enabled && r.claude_until != null ? 1 : 0, listed(r.domain) ? 1 : 0, r.claude_from, r.claude_until, r.claude_ref);
-  }
+      .run(was ? was.id : null, r.id, String(r.domain).toLowerCase(), r.target_ip, r.target_port, r.backend_https ? 1 : 0, r.external_enabled && r.claude_until != null ? 1 : 0, listed(r.domain) ? 1 : 0, time(r.claude_from) ? r.claude_from : 0, isOver(r) ? 1 : r.claude_until, r.claude_ref);
+  } catch (e) { logger.warn({ err: e.message, routeId: r.id }, 'mcp: web address of a backup not taken over yet'); }
 }
 
 let round = null;
@@ -193,4 +202,4 @@ function relink(rows) {
 }
 const rows = () => getDb().prepare('SELECT * FROM mcp_web').all();
 
-module.exports = { loginEmail, clean, under, domainFor, mine, openOf, openFor, closeAll, markFor, seal, untouched, isOver, due, keep, listed, room, begin, link, forget, NOTE, closed, sweep, rows, relink, OPEN_MAX, DAY_MAX, WEEK_MAX, SAME_MAX };
+module.exports = { loginEmail, clean, under, domainFor, mine, openOf, openFor, closeAll, markFor, seal, untouched, isOver, due, keep, busyWith, listed, room, begin, link, forget, NOTE, closed, sweep, rows, relink, OPEN_MAX, DAY_MAX, WEEK_MAX, SAME_MAX };

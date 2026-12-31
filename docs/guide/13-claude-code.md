@@ -66,6 +66,8 @@ Addresses on the internet close by themselves after 24 hours, after 7 days at
 the latest. This also holds while Claude is stopped, and when you have changed
 the address. If it should stay, open it under **Domains / Routes** and click
 **“Keep”**. Then it is yours, and Claude does not close it any more.
+If you put in an older backup later, the old end holds again. Then click **“Keep”**
+once more.
 
 > **Good to know:** With every request your program sees the VPN address of
 > GateControl, not that of the visitor. If it lets anybody from the VPN in

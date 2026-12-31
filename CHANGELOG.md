@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.374.0] — 2026-12-31
+
+### Features
+- Claude Code kann in GateControl nachsehen, nur im VPN und nur auf Erlaubnis (#722)
+
+---
+
+## [1.373.2] — 2026-12-31
+
+### Fixes
+- der Einzeiler für Linux-Rechner sagt, wenn GateControl zu oft gefragt wurde (#721)
+
+---
+
 ## [1.373.1] — 2026-12-31
 
 ### Fixes

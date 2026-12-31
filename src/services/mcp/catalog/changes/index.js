@@ -85,6 +85,9 @@ function functionOf(id, e) {
     async apply(params, ctx) {
       const now = await e.state(params, ctx);
       const call = async (route, given) => {
+        // whatever an entry was written to do: nothing leads to what is locked (its limits, sign-ins, a new computer)
+        const no = require('../exceptions').exceptionOf(route);
+        if (no && no.locked) throw new McpError('refused');
         let through;
         const finished = new Promise((ok) => { through = ok; });
         let r;
@@ -120,4 +123,4 @@ function all() {
 }
 const get = (id) => (typeof id === 'string' ? all().get(id) || null : null);
 
-module.exports = { all, get, parse, schemaOf, shown };
+module.exports = { all, get, functionOf, parse, schemaOf, shown };

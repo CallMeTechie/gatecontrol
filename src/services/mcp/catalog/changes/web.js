@@ -82,6 +82,34 @@ const addressIn = (p) => {
 };
 const twoWays = (d) => { const u = require('node:url').domainToUnicode(d); return u && u !== d ? `${u} (${d})` : d; };
 
+/** The address of routes.create; `row` is where it is written down. */
+async function made(p, now, ctx, row) {
+  const open = p.visible === 'internet';
+  const publish = require('../../../assistant/plans/actions/publish');
+  let r;
+  try { r = await ctx.call('POST /routes', { body: { domain: p.address, peer_id: ctx.access.peer_id, target_port: p.port, route_type: 'http', https_enabled: true, backend_https: p.https, external_enabled: open && !p.login, description: `${web.NOTE}${now.computer})` } }); } catch (e) { if (!e.finished) web.forget(row); throw e; }
+  const id = r.route.id;
+  web.link(row, id);
+  web.seal(id);
+  if (p.login) {
+    // closed until the login is there and seen to hold (assistant/plans/actions/publish.js does the same for its plans)
+    const accesses = require('../../accesses');
+    const may = () => { if (accesses.problemOf(require('../../store').access(ctx.access.id))) throw new McpError('no_access'); };
+    try { await publish.guard(id, { email: web.loginEmail(ctx.userId), env: { may }, note: () => {}, mine: () => ({ ...routeState(id), login: null }) }); } catch (e) {
+      // over from now on, whatever comes next: not served again, and every round tries to remove it
+      web.due(row);
+      try { await require('../../../routes').remove(id); web.closed(row); } catch (x) {
+        logger.error({ err: x.message, routeId: id }, 'mcp: web address without a login that holds not removed yet');
+        throw new McpError('not_closed');
+      }
+      throw e.code === 'publish_cert' ? new McpError('no_certificate') : new McpError('login_not_held');
+    }
+  }
+  web.seal(id);
+  const ends = web.mine(id).ends_at;
+  return { id, url: `https://${p.address}`, visible: p.visible, login: p.login, ...(r.tls ? { certificate: r.tls.state } : {}), ends_at: ends ? new Date(ends).toISOString() : null };
+}
+
 module.exports = {
   'routes.create': {
     route: 'POST /routes', partial: true, area: 'vpn_own', effect: 'vpn_own', always: false, why: 'Only for the computer Claude works on, only in the VPN and only below the domain the person set for it; on the internet it always asks.',
@@ -132,28 +160,9 @@ module.exports = {
       // its name has to lead here before anybody is told an address
       if (open) { try { await publish.reachable(p.address); } catch { throw new McpError('name_leads_elsewhere'); } }
       const row = web.begin({ accessId: ctx.access.id, domain: p.address, targetIp: now.ip, port: p.port, https: p.https, internet: open, login: p.login, hours: p.hours });
-      let made;
-      try { made = await ctx.call('POST /routes', { body: { domain: p.address, peer_id: ctx.access.peer_id, target_port: p.port, route_type: 'http', https_enabled: true, backend_https: p.https, external_enabled: open && !p.login, description: `${web.NOTE}${now.computer})` } }); } catch (e) { if (!e.finished) web.forget(row); throw e; }
-      const id = made.route.id;
-      web.link(row, id);
-      web.seal(id);
-      if (p.login) {
-        // closed until the login is there and seen to hold (assistant/plans/actions/publish.js does the same for its plans)
-        const accesses = require('../../accesses');
-        const may = () => { if (accesses.problemOf(require('../../store').access(ctx.access.id))) throw new McpError('no_access'); };
-        try { await publish.guard(id, { email: web.loginEmail(ctx.userId), env: { may }, note: () => {}, mine: () => ({ ...routeState(id), login: null }) }); } catch (e) {
-          // over from now on, whatever comes next: not served again, and every round tries to remove it
-          web.due(row);
-          try { await require('../../../routes').remove(id); web.closed(row); } catch (x) {
-            logger.error({ err: x.message, routeId: id }, 'mcp: web address without a login that holds not removed yet');
-            throw new McpError('not_closed');
-          }
-          throw e.code === 'publish_cert' ? new McpError('no_certificate') : new McpError('login_not_held');
-        }
-      }
-      web.seal(id);
-      const ends = web.mine(id).ends_at;
-      return { id, url: `https://${p.address}`, visible: p.visible, login: p.login, ...(made.tls ? { certificate: made.tls.state } : {}), ends_at: ends ? new Date(ends).toISOString() : null };
+      const done = web.busyWith(row);
+      let late = null;
+      try { return await made(p, now, ctx, row); } catch (e) { late = e.finished || null; throw e; } finally { if (late) late.then(done); else done(); }
     },
   },
   'routes.close': {

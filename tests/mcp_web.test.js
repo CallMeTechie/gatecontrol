@@ -447,6 +447,31 @@ describe('rather with a sign-in in front', () => {
     assert.ok(routeOf('zweite.werkstatt.example.com'));
   });
 
+  it('„Behalten“ waits until it is set up, and never brings back what has to go', async (t) => {
+    mail();
+    swap(t, 'reachable', async () => {});
+    let fail;
+    swap(t, 'guard', (id) => new Promise((ok, no) => { fail = () => { w.db.prepare('UPDATE routes SET external_enabled = 1 WHERE id = ?').run(id); no(new Error('not seen')); }; }));
+    const routes = require('../src/services/routes');
+    const real = routes.remove;
+    let down = true;
+    t.mock.method(routes, 'remove', async (id) => { if (down) throw new Error('caddy'); return real(id); });
+    const r = await make('halb.werkstatt.example.com', { visible: 'internet', login: true });
+    await w.approve(kim, await seen(r.request));
+    for (let i = 0; i < 200 && !fail; i++) await new Promise((ok) => { setTimeout(ok, 10); });
+    t.after(async () => { fail(); down = false; await w.requests._idle(); });
+    const keep = () => kim.post(`/api/v1/routes/${routeOf('halb.werkstatt.example.com').id}/keep`);
+    assert.deepEqual([(await keep()).status, (await keep()).body.code], [409, 'claude_busy'], 'still at work');
+    fail();
+    await w.requests._idle();
+    assert.equal((await keep()).status, 409, 'it has to go');
+    down = false;
+    await web.sweep();
+    assert.equal(routeOf('halb.werkstatt.example.com'), undefined);
+    await make('fertig.werkstatt.example.com');
+    await kim.post(`/api/v1/routes/${routeOf('fertig.werkstatt.example.com').id}/keep`).expect(200);
+  });
+
   it('when the new request cannot be laid out, the old one stays', async () => {
     mail();
     const r = await make('ersatz.werkstatt.example.com', { visible: 'internet' });
@@ -613,6 +638,28 @@ describe('its end and a backup', () => {
     await web.sweep();
     assert.equal(routeOf(D).external_enabled, 0);
     assert.ok(w.db.prepare('SELECT 1 FROM mcp_web WHERE domain = ? AND closed_at IS NULL').get(D));
+  });
+
+  it('a backup somebody wrote into: what is no time is over at once', async () => {
+    await make(D, { hours: 1 });
+    open(D);
+    const file = await save();
+    const row = file.data.routes.find((r) => r.domain === D);
+    const with_ = async (x) => { Object.assign(row, { claude_from: Date.now(), claude_until: Date.now() + HOUR }, x); w.db.prepare('DELETE FROM mcp_web').run(); return back(file); };
+    for (const x of [{ claude_until: 'nie' }, { claude_until: 1.5 }, { claude_from: null }, { claude_from: 'gestern' }, { claude_from: null, claude_until: null }]) {
+      assert.equal(await with_(x), false, `${JSON.stringify(x)} is served`);
+      assert.equal(routeOf(D), undefined, JSON.stringify(x));
+    }
+    assert.equal(await with_({}), true);
+  });
+
+  it('one that cannot be taken over does not hold up the others', async () => {
+    await make(D, { hours: 1 });
+    await make('zwei.werkstatt.example.com', { hours: 1 });
+    w.db.prepare('DELETE FROM mcp_web').run();
+    w.db.exec(`CREATE TRIGGER zz_bad BEFORE INSERT ON mcp_web WHEN NEW.domain = '${D}' BEGIN SELECT RAISE(ABORT, 'bad'); END`);
+    try { await web.sweep(); } finally { w.db.exec('DROP TRIGGER zz_bad'); }
+    assert.deepEqual(w.db.prepare('SELECT domain FROM mcp_web').all().map((x) => x.domain), ['zwei.werkstatt.example.com']);
   });
 
   it('the copy before a migration keeps the end at the route', async () => {

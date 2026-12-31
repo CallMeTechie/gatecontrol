@@ -1,0 +1,48 @@
+{% extends theme + "/layout.njk" %}
+
+{#- Rechner verbinden (docs/feature-linux-pairing.md): a Linux computer shows a code. Type it, see what the computer says about
+    itself, confirm or decline. Static shell; public/js/linux-pair.js does the rest with /api/v1/linux-pairing/*, textContent only. -#}
+
+{% block content %}
+<div class="lp" id="lp">
+  <form class="lp-box" id="lp-ask" autocomplete="off" novalidate>
+    <h2 class="lp-title" tabindex="-1">{{ t('lp.ask_title') }}</h2>
+    <p class="lp-muted">{{ t('lp.ask_text') }}</p>
+    <label class="lp-label" for="lp-code">{{ t('lp.code') }}</label>
+    <input type="text" class="form-input lp-code" id="lp-code" maxlength="20" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="XXXX-XXXX" aria-describedby="lp-err">
+    <div class="lp-err" id="lp-err" role="alert" hidden></div>
+    <button type="submit" class="btn btn-primary lp-wide" id="lp-next">{{ t('lp.next') }}</button>
+  </form>
+
+  <section class="lp-box" id="lp-show" hidden>
+    <h2 class="lp-title" tabindex="-1"><span class="lp-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg></span>{{ t('lp.show_title') }}</h2>
+    <div class="lp-same"><span class="lp-muted">{{ t('lp.same_code') }}</span><b class="lp-big" id="lp-shown"></b></div>
+    <div class="lp-foreign" id="lp-foreign" role="alert" hidden></div>
+    <div class="lp-facts">
+      <p class="lp-muted lp-said">{{ t('lp.said') }}</p>
+      <dl id="lp-list"></dl>
+    </div>
+    <div class="lp-facts">
+      <dl id="lp-ours"></dl>
+      <label class="lp-switch"><span><b>{{ t('lp.open') }}</b><small id="lp-open-sub"></small></span><input type="checkbox" role="switch" id="lp-open" checked></label>
+    </div>
+    <div class="lp-warn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 2 20h20zM12 10v4M12 17h.01"/></svg><span>{{ t('lp.warn') }}</span></div>
+    <div class="lp-err" id="lp-err2" role="alert" hidden></div>
+    <button type="button" class="btn btn-primary lp-wide" id="lp-yes">{{ t('lp.yes') }}</button>
+    <button type="button" class="btn lp-wide lp-no" id="lp-no">{{ t('lp.no') }}</button>
+  </section>
+
+  <section class="lp-box" id="lp-end" hidden>
+    <h2 class="lp-title" tabindex="-1" id="lp-end-title"></h2>
+    <p class="lp-muted" id="lp-end-text"></p>
+    <a class="btn btn-primary lp-wide" id="lp-go" href="/plugins/gatecontrol-remote">{{ t('lp.go') }}</a>
+    <button type="button" class="btn lp-wide" id="lp-more">{{ t('lp.more') }}</button>
+  </section>
+</div>
+<script type="application/json" id="lp-i18n" data-prefixes="lp." nonce="{{ cspNonce }}">{{ lpI18n | default('{}') | safe }}</script>
+{% endblock %}
+
+{% block scripts %}
+<script src="/js/webauthn.js?v={{ appVersion }}"></script>
+<script src="/js/linux-pair.js?v={{ appVersion }}"></script>
+{% endblock %}

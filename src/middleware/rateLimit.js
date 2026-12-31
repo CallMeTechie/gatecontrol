@@ -340,17 +340,15 @@ const clientEnrollLimiter = rateLimit({
 
 // GET /agent.sh — the set-up script of the Linux agent (routes/agentScript.js):
 // public, a fixed text from memory. Per address; many computers behind one NAT
-// are set up in a row, each fetches it once or twice.
+// are set up in a row, each fetches it once or twice. The route answers itself
+// (req.agentScriptLimited): the caller is `… | sh`, which takes a refusal for an empty script.
 const agentScriptLimiter = rateLimit({
   windowMs: 60 * 1000,
   max: 30,
   standardHeaders: true,
   legacyHeaders: false,
   keyGenerator: (req) => `agent-script:${ipKeyGenerator(req.ip)}`,
-  handler: (req, res) => {
-    res.set('Cache-Control', 'no-store');
-    res.status(429).type('text/plain').send('rate_limited\n');
-  },
+  handler: (req, res, next) => { req.agentScriptLimited = true; next(); },
 });
 
 // Guest share-link redeem. Generous (the 256-bit token defeats brute force;
@@ -999,6 +997,26 @@ const clientPairApproveLimiter = rateLimit({
 module.exports.clientPairStartLimiter = clientPairStartLimiter;
 module.exports.clientPairPollLimiter = clientPairPollLimiter;
 module.exports.clientPairApproveLimiter = clientPairApproveLimiter;
+
+// A Linux computer that shows a code (routes/api/client/linuxPair.js): as for the TV, and it asks every 3 s for 10 minutes.
+const linuxPairStartLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: () => Math.max(1, config.auth.rateLimitEnroll),
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => `linux-pair-start:${ipKeyGenerator(req.ip)}`,
+  handler: appRateLimited,
+});
+const linuxPairPollLimiter = rateLimit({
+  windowMs: 10 * 60 * 1000,
+  max: 500,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => `linux-pair-poll:${ipKeyGenerator(req.ip)}`,
+  handler: appRateLimited,
+});
+module.exports.linuxPairStartLimiter = linuxPairStartLimiter;
+module.exports.linuxPairPollLimiter = linuxPairPollLimiter;
 
 // Personal sign-in on household devices (services/householdSignin.js), per device token of the TV:
 // start (the dialog opens, the QR code renews every 5 minutes), poll (every 3 s while the dialog is open),

@@ -46,6 +46,13 @@ describe('the catalogue', () => {
     for (const e of [...named.keys(), ...pending, ...Object.values(OTHER).flat()]) assert.ok(endpoints.includes(e), `${e} does not exist`);
   });
 
+  it('no change leads to what is locked, a new computer in the name of the person included', () => {
+    const locked = (e) => (exceptionOf(e) || {}).locked === true;
+    assert.deepEqual([...changes.all().values()].filter((e) => locked(e.route)).map((e) => e.id), []);
+    const pairing = real().filter((e) => e.includes('linux-pairing'));
+    assert.ok(pairing.length >= 3 && pairing.every(locked), pairing.join(', '));
+  });
+
   it('what is not looked at yet cannot be called, and changes nothing by a GET', () => {
     for (const e of pending) assert.ok(!e.startsWith('GET '), e);
     for (const id of ['', 'GET /peers', 'peers', 'peers.list ', '__proto__', 'constructor', null, 7]) assert.equal(catalog.get(id), null, String(id));

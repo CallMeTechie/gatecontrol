@@ -539,3 +539,14 @@ describe('every entry', () => {
     for (const x of ['who_internet', 'who_vpn', 'who_peers', 'login_none', 'login_basic', 'login_route', 'login_mtls']) for (const t of [de, en]) assert.ok(t[`mcp.word.${x}`], x);
   });
 });
+
+describe('what is locked', () => {
+  it('an entry that would lead there gets no further, whatever it was written to do', async () => {
+    const entry = require('../src/services/mcp/catalog/changes/web')['routes.switch'];
+    const { functionOf } = require('../src/services/mcp/catalog/changes');
+    for (const r of ['POST /linux-pairing/look', 'POST /mcp/stop', 'POST /routes/:id/keep']) {
+      const bad = functionOf('x.y', { ...entry, state: () => ({}), run: (p, now, ctx) => ctx.call(r, { params: { id: 1 } }) });
+      await assert.rejects(bad.apply({ id: 1, on: true }, { access, userId: kim.id, requestId: null }), { code: 'refused' }, r);
+    }
+  });
+});

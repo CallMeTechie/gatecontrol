@@ -941,7 +941,9 @@ router.delete('/:id', lockAlways('route'), async (req, res) => {
  * (docs/feature-mcp.md „Nur im VPN, für diesen Rechner“). Only a person in the browser.
  */
 router.post('/:id/keep', requireAdminSession, requirePerson, (req, res) => {
-  if (!require('../../services/mcp/web').keep(req.params.id)) return res.status(404).json({ ok: false, error: req.t('error.routes.not_found') });
+  const kept = require('../../services/mcp/web').keep(req.params.id);
+  if (kept === 'busy') return res.status(409).json({ ok: false, code: 'claude_busy', error: req.t('error.routes.claude_busy') });
+  if (kept !== 'kept') return res.status(404).json({ ok: false, error: req.t('error.routes.not_found') });
   activity.log('route_updated', `Route ${req.params.id} made by Claude Code is kept`, { source: 'admin', ipAddress: req.ip, severity: 'info', details: { routeId: Number(req.params.id) } });
   res.json({ ok: true });
 });
