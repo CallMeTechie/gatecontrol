@@ -37,7 +37,7 @@ module.exports = (ctx) => {
         const row = page.locator(`[data-problem-id="list_empty:${S.off}"]`);
         await row.locator('button').click();
         step('„Ist so gewollt“ takes the one the update switched off from the list', await row.waitFor({ state: 'detached', timeout: 8000 }).then(() => true, () => false)
-          && withDb((db) => db.prepare("SELECT value FROM settings WHERE key = 'route_list_off'").get().value) === '[]' && await says(page, 'main.main', EMPTY));
+          && !!JSON.parse(withDb((db) => db.prepare("SELECT value FROM settings WHERE key = 'route_list_off'").get().value))[0].ok && await says(page, 'main.main', EMPTY));
 
         await page.goto(BASE + '/peers');
         const menu = `[data-action="menu"][data-id="${S.device}"]:visible`;

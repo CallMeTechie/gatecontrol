@@ -397,7 +397,7 @@ Alle Konfiguration erfolgt über Umgebungsvariablen in der `.env`-Datei.
 | Variable | Standard | Beschreibung |
 |----------|---------|-------------|
 | `GC_APP_NAME` | `GateControl` | Anwendungsname in der UI |
-| `GC_HOST` | `0.0.0.0` | Lausch-Adresse |
+| `GC_HOST` | `127.0.0.1` | Lausch-Adresse |
 | `GC_PORT` | `3000` | Interner Anwendungsport |
 | `GC_SECRET` | auto-generiert | Session-Secret (automatisch generiert wenn leer) |
 | `GC_DB_PATH` | `/data/gatecontrol.db` | SQLite-Datenbankpfad |

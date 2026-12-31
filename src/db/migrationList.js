@@ -5357,6 +5357,16 @@ const migrations = [
       db.prepare("UPDATE settings SET value = ? WHERE key = 'route_list_off'").run(JSON.stringify(rows.map((r) => r.id)));
     },
   },
+  {
+    version: 193,
+    name: 'device_grants',
+    // What a device may reach does not go to another person with it (services/deviceGrants.js). last_user_id: the person it was
+    // with last; from before only the present one is known, 0: nobody knows.
+    sql: `
+      ALTER TABLE peers ADD COLUMN last_user_id INTEGER;
+      UPDATE peers SET last_user_id = COALESCE((SELECT id FROM users WHERE id = peers.user_id AND system_account IS NULL), 0);`,
+    detect: (db) => hasColumn(db, 'peers', 'last_user_id'),
+  },
 ];
 
 module.exports = { migrations };
