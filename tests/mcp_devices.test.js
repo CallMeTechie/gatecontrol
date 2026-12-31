@@ -103,7 +103,7 @@ describe('always asked', () => {
     assert.deepEqual(await texts(r), { lines: { device: 'drucker', belongs_to: 'Name alex', behind: 1 }, warnings: ['device_goes'] });
     assert.deepEqual([(await yes(r)).steps[0].result, peer(a).enabled], [{ id: a, on: false }, 0]);
     const back = await undo(r);
-    assert.deepEqual((await texts(back)).warnings, ['device_gets_in']);
+    assert.deepEqual((await texts(back)).warnings, ['device_gets_in']); // switched off by Claude, she confirmed it herself
     await yes(back);
     assert.equal(peer(a).enabled, 1);
     // laid out, then somebody switched it: nothing is turned over
@@ -130,7 +130,7 @@ describe('always asked', () => {
     assert.deepEqual((await texts(r)).lines, { device: 'eins', old_hostname: '–', new_hostname: 'kamera-hof' });
     assert.equal((await yes(r)).state, 'done');
     assert.equal(peer(a).hostname, 'kamera-hof');
-    for (const [hostname, reason] of [['belegt', 'taken'], ['a_b', 'invalid'], ['localhost', 'invalid']]) assert.equal((await change('peers.hostname', { id: a, hostname })).reason, reason, hostname);
+    for (const [hostname, reason] of [['belegt', 'taken'], ['a_b', 'invalid'], ['router', 'invalid'], ['proxy', 'reserved'], ['wpad', 'invalid'], ['isatap', 'invalid'], ['xn--nas-abc', 'reserved'], ['gatecontrol', 'reserved'], ['localhost', 'reserved']]) assert.equal((await change('peers.hostname', { id: a, hostname })).reason, reason, hostname);
     assert.equal(peer(a).hostname, 'kamera-hof', 'asking for a name writes nothing');
     areas({ devices: 'alone', read: 'off' });
     assert.equal((await change('peers.hostname', { id: a, hostname: 'belegt' })).reason, 'not_possible');
@@ -162,8 +162,168 @@ describe('always asked', () => {
     assert.deepEqual([(await yes(used)).can_be_taken_back, places()], [false, []]);
   });
 
+  // ─── What the person has to know (docs/feature-mcp.md „Regeln für ändernde Funktionen“) ───
+
+  const on = async (id) => { w.db.prepare('DELETE FROM mcp_requests').run(); return change('peers.switch', { id, on: true }); };
+  const why = async (id) => { const r = await on(id); const s = (await seen(r.request)).steps[0].texts; const of = (k) => (s.lines.find((l) => l.key === `mcp.line.${k}`) || { params: {} }).params; return [of('off_why').word.slice(9), of('off_why').to, of('off_since').at || of('off_since').word.slice(9), s.warnings.map((x) => x.key.slice(9)).slice(1)]; };
+
+  it('G1: not from the device itself nor through the gateway; nobody\'s device says so', async () => {
+    const phone = w.peer('handy', '10.8.0.70');
+    const r = await change('peers.switch', { id: phone, on: false });
+    const t = (await seen(r.request)).steps[0].texts;
+    assert.deepEqual([t.lines.find((l) => l.key === 'mcp.line.belongs_to').params.word, t.warnings.map((x) => x.key.slice(9))], ['mcp.word.nobody', ['device_goes', 'off_nobodys']]);
+    const from = (ip) => kim.get(`/api/v1/mcp/requests/${r.request}`, ip).then((x) => x.body.request);
+    const v = await from('10.8.0.70');
+    assert.deepEqual([v.can, v.whyNot], [{ approve: false, reject: true }, 'own_device']);
+    assert.equal((await kim.post(`/api/v1/mcp/requests/${r.request}/confirm`, { digest: v.digest }, '10.8.0.70')).body.code, 'own_device');
+    assert.equal((await from('10.8.0.71')).can.approve, true);
+    assert.equal(peer(phone).enabled, 1);
+    // everything behind a gateway comes through it
+    w.db.prepare("UPDATE peers SET allowed_ips = allowed_ips || ', 192.168.77.0/24' WHERE id = ?").run(gw);
+    const g = await change('peers.switch', { id: gw, on: false });
+    assert.equal((await kim.get(`/api/v1/mcp/requests/${g.request}`, '192.168.77.5')).body.request.whyNot, 'own_device');
+  });
+
+  it('G1: a gateway says whether the person or the computer of Claude is in the same home, or that nobody can tell', async () => {
+    const wg = require('../src/services/wireguard');
+    const real = wg.getStatus;
+    const key_ = (id) => peer(id).public_key;
+    const r = await change('peers.switch', { id: gw, on: false });
+    const notes = async (endpoints, ip = '203.0.113.9') => { wg.getStatus = async () => ({ peers: Object.entries(endpoints).map(([id, e]) => ({ publicKey: key_(Number(id)), endpoint: e })) }); return (await kim.get(`/api/v1/mcp/requests/${r.request}`, ip)).body.request.notes; };
+    try {
+      assert.deepEqual(await notes({}), ['home_not_known']);
+      assert.deepEqual(await notes({ [gw]: '198.51.100.7:51820', [pc]: '198.51.100.8:4000' }), []);
+      assert.deepEqual(await notes({ [gw]: '198.51.100.7:51820', [pc]: '198.51.100.7:4000' }), ['home_of_claude']);
+      assert.deepEqual(await notes({ [gw]: '198.51.100.7:51820', [pc]: '198.51.100.8:4000' }, '198.51.100.7'), ['home_of_you']);
+      const phone = w.peer('handy-2', '10.8.0.72');
+      assert.deepEqual(await notes({ [gw]: '198.51.100.7:51820', [pc]: '198.51.100.8:4000', [phone]: '198.51.100.7:999' }, '10.8.0.72'), ['home_of_you']);
+      assert.deepEqual(await notes({ [gw]: '198.51.100.7:51820', [pc]: '198.51.100.8:4000' }, '10.8.0.72'), ['home_not_known']);
+    } finally { wg.getStatus = real; }
+    for (const l of ['de', 'en']) for (const x of ['home_not_known', 'home_of_claude', 'home_of_you']) assert.ok(require(`../src/i18n/${l}.json`)[`mcp.warn.${x}`]);
+  });
+
+  it('G2: switching on says since when, why and by whom it was off', async () => {
+    const a = w.peer('tablet', '10.8.0.73', alex.id);
+    const off = () => w.db.prepare('UPDATE peers SET enabled = 0 WHERE id = ?').run(a);
+    off();
+    assert.deepEqual(await why(a), ['off_unknown', '–', 'not_known', ['off_unknown']]);
+    w.db.prepare('UPDATE peers SET enabled = 1 WHERE id = ?').run(a);
+    await kim.put(`/api/v1/peers/${a}/toggle`).expect(200);
+    let [x, by, at, warn] = await why(a);
+    assert.deepEqual([x, by, Math.abs(Date.parse(at) - Date.now()) < 60000, warn], ['off_person', 'Name kim', true, ['off_on_purpose']]);
+    for (const go of [() => kim.put(`/api/v1/peers/${a}`, { enabled: false }), () => kim.post('/api/v1/peers/batch', { action: 'disable', ids: [a] })]) {
+      w.db.prepare('DELETE FROM activity_log').run();
+      w.db.prepare('UPDATE peers SET enabled = 1 WHERE id = ?').run(a);
+      await go().expect(200);
+      assert.deepEqual((await why(a)).slice(0, 2), ['off_person', 'Name kim']);
+    }
+    w.db.prepare('UPDATE users SET enabled = 0 WHERE id = ?').run(alex.id);
+    assert.deepEqual([(await why(a))[0], (await why(a))[3]], ['off_owner', ['off_owner']]);
+    w.db.prepare('UPDATE users SET enabled = 1 WHERE id = ?').run(alex.id);
+    w.db.prepare("UPDATE peers SET expires_at = '2026-01-02T03:04:05.000Z' WHERE id = ?").run(a);
+    assert.deepEqual(await why(a), ['off_expired', '–', '2026-01-02T03:04:05.000Z', ['off_expired']]);
+    w.db.prepare('UPDATE peers SET license_disabled = 1 WHERE id = ?').run(a);
+    assert.deepEqual([(await why(a))[0], (await why(a))[3]], ['off_license', ['off_license']]);
+    w.db.prepare('UPDATE peers SET license_disabled = 0, expires_at = NULL, enabled = 1 WHERE id = ?').run(a);
+    const c = await change('peers.switch', { id: a, on: false });
+    await yes(c);
+    assert.deepEqual((await why(a)).slice(0, 2), ['off_claude', 'Name kim']);
+  });
+
+  it('G3: whatever changed about the device since: it does not run. Measurements do not count', async () => {
+    const a = w.peer('waage', '10.8.0.74');
+    const was = peer(a);
+    const place = require('../src/services/mcp/catalog/changes/place');
+    for (const c of Object.keys(was).filter((k) => !['id', 'enabled', 'user_id', 'group_id', 'name', 'allowed_ips'].includes(k))) {
+      const sum = place.deviceSum(a);
+      const value = typeof was[c] === 'number' ? was[c] + 1 : `${was[c] || ''}7`;
+      w.db.prepare(`UPDATE peers SET ${c} = ? WHERE id = ?`).run(value, a);
+      const measured = place.MEASURED['*'].includes(c) || place.MEASURED.peers.includes(c);
+      assert.equal(place.deviceSum(a) === sum, measured, c);
+    }
+    const sum = place.deviceSum(gw);
+    w.db.prepare("UPDATE gateway_meta SET transport = 'andere' WHERE peer_id = ?").run(gw);
+    assert.notEqual(place.deviceSum(gw), sum);
+    w.db.prepare("UPDATE gateway_meta SET transport = 'tunnel' WHERE peer_id = ?").run(gw);
+    for (const [f, params] of [['peers.switch', { on: false }], ['peers.rename', { name: 'waage-neu' }], ['peers.tag', { tags: 'x' }], ['peers.hostname', { hostname: 'waage' }]]) {
+      areas({ devices: 'ask' });
+      w.db.prepare('DELETE FROM mcp_requests').run();
+      const r = await change(f, { id: a, ...params });
+      w.db.prepare('UPDATE peers SET public_key = public_key || ? WHERE id = ?').run('x', a);
+      assert.equal((await yes(r)).state, 'changed', f);
+    }
+  });
+
+  it('G3: what lies behind it, by number and through groups', async () => {
+    const other = (await gateways.createGateway({ name: 'pi-dach' })).peer.id;
+    const pool = Number(w.db.prepare("INSERT INTO gateway_pools (name, mode, enabled, failback_cooldown_s, created_at, updated_at) VALUES ('Zuhause', 'failover', 1, 60, 1, 1)").run().lastInsertRowid);
+    w.db.prepare('INSERT INTO gateway_pool_members (pool_id, peer_id, priority) VALUES (?, ?, 1)').run(pool, other);
+    const add = (d, x) => Number(w.db.prepare(`INSERT INTO routes (domain, target_ip, target_port, enabled, route_type, ${x[0]}) VALUES (?, '10.8.0.99', 80, 1, 'http', ?)`).run(d, x[1]).lastInsertRowid);
+    const first = add('a.example.com', ['target_pool_id', pool]);
+    add('b.example.com', ['backends', JSON.stringify([{ peer_id: other, port: 1 }])]);
+    let r = await change('peers.switch', { id: other, on: false });
+    assert.deepEqual(await texts(r), { lines: { device: 'pi-dach', belongs_to: undefined, behind: 2, in_group: 'Zuhause' }, warnings: ['gateway_goes', 'group_empty'] });
+    // as many as before, but another one
+    w.db.prepare('DELETE FROM routes WHERE id = ?').run(first);
+    add('c.example.com', ['target_pool_id', pool]);
+    assert.equal((await yes(r)).state, 'changed');
+    w.db.prepare('INSERT INTO gateway_pool_members (pool_id, peer_id, priority) VALUES (?, ?, 2)').run(pool, gw);
+    r = await change('peers.switch', { id: other, on: false });
+    assert.deepEqual((await texts(r)).warnings, ['gateway_goes']);
+  });
+
+  it('G4: a name another device had a moment ago is said, also of one that is gone', async () => {
+    const [a, b, c] = [w.peer('alt-nas', '10.8.0.75'), w.peer('fremd', '10.8.0.76'), w.peer('weg', '10.8.0.78')];
+    const peers = require('../src/services/peers');
+    peers.setHostname(a, 'nas-alt', 'admin');
+    peers.setHostname(a, 'nas-neu', 'admin');
+    const had = async (hostname) => { const r = await change('peers.hostname', { id: b, hostname }); const t = (await seen(r.request)).steps[0].texts; w.db.prepare('DELETE FROM mcp_requests').run(); return [(t.lines.find((l) => l.key === 'mcp.line.hostname_had') || { params: {} }).params.to, t.warnings.map((x) => x.key.slice(9))]; };
+    assert.deepEqual(await had('nas-alt'), ['alt-nas', ['hostname_was_other']]);
+    peers.setHostname(c, 'verloren', 'admin');
+    await peers.remove(c);
+    assert.deepEqual(await had('verloren'), ['weg', ['hostname_was_other']]);
+    const d = w.peer('weg-2', '10.8.0.79');
+    peers.setHostname(d, 'verloren-2', 'admin');
+    await peers.batch('delete', [d]);
+    assert.deepEqual((await had('verloren-2'))[0], 'weg-2');
+    w.db.prepare("UPDATE activity_log SET created_at = datetime('now', '-8 days')").run();
+    assert.deepEqual(await had('nas-alt'), [undefined, []]);
+    assert.throws(() => peers.setHostname(b, 'wpad', 'agent'), /reserved/);
+  });
+
+  it('G5: tags go back exactly as a person had written them; what could not go back is refused before', async () => {
+    const a = w.peer('schrank', '10.8.0.80');
+    for (const was of ['Keller (alt)', 'a,b', 'a & b', Array.from({ length: 30 }, (_, i) => `t${i}`).join(', '), 'x,,X']) {
+      w.db.prepare('UPDATE peers SET tags = ? WHERE id = ?').run(was, a);
+      const r = await change('peers.tag', { id: a, tags: 'neu' });
+      assert.deepEqual([r.state, (await undo(r)).state, peer(a).tags], ['done', 'done', was], was);
+    }
+    w.db.prepare('UPDATE peers SET tags = ? WHERE id = ?').run('y'.repeat(2001), a);
+    assert.equal((await change('peers.tag', { id: a, tags: 'neu' })).reason, 'no_way_back');
+  });
+
+  it('G6: a gateway is not checked again and again, and the result of switching is looked at', async (t) => {
+    t.mock.method(gateways, 'refreshHealth', async () => ({ reachable: true }));
+    const g = (await gateways.createGateway({ name: 'pi-keller-2' })).peer.id;
+    assert.equal((await change('gateways.check', { id: g })).state, 'done');
+    const again = await change('gateways.check', { id: g });
+    assert.deepEqual([again.error, again.seconds > 25 && again.seconds <= 30], ['too_soon', true]);
+    w.db.prepare('UPDATE gateway_meta SET last_health = ? WHERE peer_id = ?').run(JSON.stringify({ telemetry: { capabilities: ['platform-check'] } }), g);
+    assert.equal((await change('gateways.self_test', { id: g })).state, 'done');
+    const test = await change('gateways.self_test', { id: g });
+    assert.deepEqual([test.error, test.seconds > 590], ['too_soon', true]);
+    // somebody turned it over at the very same moment
+    const a = w.peer('wackel', '10.8.0.81');
+    const r = await change('peers.switch', { id: a, on: false });
+    const peers = require('../src/services/peers');
+    const real = peers.toggle;
+    t.mock.method(peers, 'toggle', async (id, o) => { w.db.prepare('UPDATE peers SET enabled = 0 WHERE id = ?').run(id); return real(id, o); });
+    const done = await yes(r);
+    assert.deepEqual([done.state, done.steps[0].code, peer(a).enabled], ['failed', 'other_way', 1]);
+  });
+
   it('switched off: nothing of it', async () => {
     areas({ devices: 'off' });
-    for (const [f, p] of [['peers.tag', { id: pc, tags: 'x' }], ['gateways.check', { id: gw }], ['peers.switch', { id: gw, on: false }], ['locations.create', { name: 'X' }]]) assert.equal((await change(f, p)).error, 'refused', f);
+    for (const [f, p] of [['peers.tag', { id: pc, tags: 'x' }], ['peers.switch', { id: gw, on: false }], ['locations.create', { name: 'X' }]]) assert.equal((await change(f, p)).error, 'refused', f);
   });
 });

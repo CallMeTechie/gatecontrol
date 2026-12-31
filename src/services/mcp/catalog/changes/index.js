@@ -17,7 +17,9 @@
 //                            did: [word of mcp.did.*, { values of its .sum }], for the log; mcp.ask.* is the title it is asked with
 //   call(params, now)        → { params, body } for the endpoint
 //   run(params, now, ctx)    instead of call, when it takes several steps; ctx.call(route, { params, body }) is an endpoint
-//   clean(params)            the same in one spelling, throws McpError params
+//   clean(params, ctx)       the same in one spelling, throws McpError params. ctx.undo: it leads back, take it as it is
+//   notFrom(params)          numbers of devices nobody may confirm it from: it would cut off their own way back
+//   notes(params, { access, who })  what is true for whoever looks right now, as words of mcp.warn.*; shown, not confirmed
 //   behindSignIn(params)        the same with a login in front, null when it has one or needs none
 //   reached(params, now, before)  does the place hold what the step wanted? Asked when its answer came too late: without a
 //                            yes nobody can say whose change is there, and it cannot be taken back. Needed with `undo`
@@ -37,7 +39,7 @@ const FILES = ['devices', 'gateways', 'web'];
 const { shown } = plain;
 
 /** What the model sent, checked. A field nobody named is a mistake, not passed on. */
-function parse(entry, given) {
+function parse(entry, given, ctx = null) {
   const g = given === undefined || given === null ? {} : given;
   const bad = (field, reason) => new McpError('params', { field, ...(reason ? { reason } : {}) });
   if (typeof g !== 'object' || Array.isArray(g)) throw bad('params');
@@ -53,7 +55,7 @@ function parse(entry, given) {
           : typeof v !== 'string' || v.length > t.max || !v.isWellFormed() || plain.has(v)))) throw bad(k);
     out[k] = t.type === 'text' ? v.trim() : v;
   }
-  return entry.clean ? entry.clean(out) : out;
+  return entry.clean ? entry.clean(out, ctx) : out;
 }
 
 const TYPE = { int: (t) => ({ type: 'integer', minimum: t.min || 1, ...(t.max ? { maximum: t.max } : {}), description: t.say }), id: (t) => ({ type: 'integer', minimum: 1, description: t.say }), boolean: (t) => ({ type: 'boolean', description: t.say }), text: (t) => ({ type: 'string', maxLength: t.max, description: t.say }), choice: (t) => ({ type: 'string', enum: [...t.of], description: t.say }) };
@@ -64,7 +66,8 @@ const schemaOf = (entry) => ({
 /** 'text' | { word, n?, to? } one of ours | { device: names.deviceOf(id), rest? } */
 function valueOf(v) {
   if (v === null || typeof v !== 'object') return { value: shown(v) };
-  if (v.word) return { word: `mcp.word.${v.word}`, ...(v.n === undefined ? {} : { n: v.n }), ...(v.to === undefined ? {} : { to: shown(v.to) }) };
+  const at = v.at ? { at: v.at } : {};
+  if (v.word) return { word: `mcp.word.${v.word}`, ...at, ...(v.n === undefined ? {} : { n: v.n }), ...(v.to === undefined ? {} : { to: shown(v.to) }) };
   const d = v.device;
   return { value: shown(d.name), ...(v.rest ? { rest: shown(v.rest) } : {}), ...(d.was ? { was: shown(d.was), since: new Date(d.since).toISOString() } : {}) };
 }
@@ -72,9 +75,9 @@ function valueOf(v) {
 function functionOf(id, e) {
   return Object.freeze({
     ...e, id,
-    state: async (p, ctx) => e.state(parse(e, p), ctx),
+    state: async (p, ctx) => e.state(parse(e, p, ctx), ctx),
     async prepare(given, ctx) {
-      const params = parse(e, given);
+      const params = parse(e, given, ctx);
       const now = await e.state(params, ctx);
       const r = await e.plan(params, now, ctx);
       return {

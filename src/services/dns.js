@@ -14,6 +14,8 @@ const logger = require('../utils/logger');
 // shadowing targets. Kept lowercase; all comparisons are case-insensitive.
 const RESERVED_HOSTNAMES = new Set([
   'localhost', 'local', 'host', 'broadcasthost',
+  // Browsers and Windows look for these by themselves and take their proxy or tunnel from whoever has the name
+  'wpad', 'isatap',
   'gateway', 'server', 'gc-server',
   'admin', 'root', 'router',
   // The portal: home.<GC_DNS_DOMAIN> (services/portalConfig.js)

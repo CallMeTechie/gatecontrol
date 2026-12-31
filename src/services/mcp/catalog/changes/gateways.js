@@ -19,6 +19,11 @@ const location = (id) => { const l = id ? service().get(id) : null; return l ? {
 const need = (id) => { const l = location(id); if (!l) throw new McpError('not_found', { field: 'location' }); return l; };
 const addressOf = (l) => [l.street, [l.postal_code, l.city].filter(Boolean).join(' '), l.country].filter(Boolean).join(', ') || '–';
 
+// however many accesses ask: a gateway that does not answer for a moment is not to be called gone because of it
+const CHECK_MS = 30000;
+const TEST_MS = 10 * 60000;
+const checked = new Map(); // gateway → when, by a clock that does not jump
+
 /** Asks the gateway to do something that leaves everything as it is: nothing to take back. */
 const nudge = (e) => ({
   area: 'devices', effect: 'change', always: false,
@@ -26,10 +31,12 @@ const nudge = (e) => ({
   state({ id }) { const g = gateway(id); return { name: g.name, enabled: g.enabled === 1 }; },
   plan(p, now) {
     if (!now.enabled) throw new McpError('params', { field: 'id', reason: 'off' });
+    const wait = e.wait(p.id);
+    if (wait > 0) throw new McpError('too_soon', { seconds: Math.ceil(wait / 1000) });
     if (e.can && !e.can(p.id)) throw new McpError('params', { field: 'id', reason: 'gateway_too_old' });
     return { target: `peer:${p.id}`, did: [e.word, { device: now.name }], lines: [['gateway', { device: names.deviceOf(p.id) }]] };
   },
-  call: ({ id }) => ({ params: { id }, body: {} }),
+  async run({ id }, now, ctx) { if (e.began) e.began(id); return e.out(await ctx.call(e.route, { params: { id }, body: {} })); },
   ...e,
 });
 
@@ -52,11 +59,11 @@ const sameLocation = (a, b) => Object.keys(FIELDS).every((k) => (a[k] || null) =
 
 module.exports = {
   'gateways.check': nudge({
-    route: 'POST /gateways/:id/probe', word: 'gateway_checked', why: 'Only asks the gateway how it is.',
+    route: 'POST /gateways/:id/probe', word: 'gateway_checked', wait: (id) => (checked.get(id) || -CHECK_MS) + CHECK_MS - performance.now(), began: (id) => checked.set(id, performance.now()), why: 'Only asks the gateway how it is.',
     de: 'Gateway jetzt prüfen', en: 'Check a gateway now', out: (b) => ({ reachable: b.reachable === true }),
   }),
   'gateways.self_test': nudge({
-    route: 'POST /gateways/:id/platform-check/run', word: 'gateway_tested', can: (id) => require('../../../gatewayPlatform').view(id).capable === true, why: 'Runs the self-test of the gateway again; it changes nothing at home.',
+    route: 'POST /gateways/:id/platform-check/run', word: 'gateway_tested', wait: (id) => { const at = require('../../../gatewayFeatures').get(id).platformCheck.runAt; return at && at <= Date.now() ? at + TEST_MS - Date.now() : 0; }, can: (id) => require('../../../gatewayPlatform').view(id).capable === true, why: 'Runs the self-test of the gateway again; it changes nothing at home.',
     de: 'Selbsttest eines Gateways starten', en: 'Start the self-test of a gateway', out: () => ({ started: true, result: 'gateways.platform_check, in a minute or two' }),
   }),
   'gateways.locate': {

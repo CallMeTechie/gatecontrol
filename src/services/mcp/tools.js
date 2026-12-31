@@ -112,6 +112,7 @@ const SENTENCE = {
   stopped: 'The person has stopped Claude Code in GateControl.',
   invalid: 'The request does not fit. See the parameters of this tool.',
   no_change: 'It is like that already. Nothing to do.',
+  too_soon: 'This was done for the same gateway a moment ago. Wait as long as `seconds` says.',
   managed: 'This belongs to another program that manages it. It has to be changed there.',
   key_reused: 'This request_key was used for something else. Take a new one.',
   same_target: 'Two steps change the same thing. Put it into one step, or lay out the second one after the first is done.',
@@ -135,6 +136,7 @@ const STEP = {
   name_leads_elsewhere: 'The name does not lead to this GateControl from the internet (DNS). Take one below a domain that does.',
   no_certificate: 'There was no certificate for the name in time.',
   login_not_held: 'It could not be made sure that the login holds, so the address was closed again.',
+  other_way: 'Somebody switched it at the same moment. Look how it is now with peers.get.',
   not_closed: 'It could not be made sure that the login holds, and the address is not closed for sure yet. GateControl keeps trying. Tell the person.',
   timeout: 'GateControl did not answer in time. It may still have been done.',
 };

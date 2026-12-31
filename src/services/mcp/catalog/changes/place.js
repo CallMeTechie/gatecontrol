@@ -13,6 +13,9 @@ const { canonical } = require('../../store');
 const MEASURED = Object.freeze({
   '*': ['created_at', 'updated_at'],
   routes: ['monitoring_status', 'monitoring_last_check', 'monitoring_last_change', 'monitoring_response_time', 'circuit_breaker_status', 'bot_blocker_count', 'waf_mode_changed_at'],
+  peers: ['endpoint', 'transfer_rx', 'transfer_tx', 'latest_handshake', 'total_rx', 'total_tx', 'hostname_reported_at', 'client_version', 'client_product', 'client_platform', 'client_seen_at', 'support_bundle_requested_at', 'keys_fetched_at'],
+  gateway_meta: ['last_seen_at', 'last_config_hash', 'last_health', 'alive', 'went_down_at', 'recovered_first_hb_at', 'update_request_id', 'update_requested_at', 'update_target_version', 'update_failure', 'lan_ip', 'first_seen_at', 'going_down_at', 'going_down_reason', 'down_alarm_held_at', 'offline_alarm_held_at', 'cert_not_after'],
+  api_tokens: ['last_used_at'],
   route_auth_share_links: ['redeemed_count', 'last_redeemed_at', 'last_redeemed_ip'],
 });
 /** Hang on a route, but say what happened, not who gets where. */
@@ -34,4 +37,10 @@ const ofRoutes = () => getDb().prepare("SELECT name FROM sqlite_master WHERE typ
 /** Keyed: in the rows are the sums of passwords. */
 const sum = (v) => crypto.createHmac('sha256', `mcp-place\u0000${config.encryption.key}`).update(canonical(v)).digest('hex');
 
-module.exports = { MEASURED, EVENTS, columns, strip, rows, ofRoutes, sum };
+/**
+ * A device with all that decides what it is and what it may: its whole row, its part as a gateway, its times and rules, the
+ * groups of gateways it is in. For every function that names a device, so that none has a list of its own to forget a column in.
+ */
+const deviceSum = (id) => sum({ device: rows('peers', 'id', id), gateway: rows('gateway_meta', 'peer_id', id), rules: rows('access_rules', 'target_id', id).filter((x) => x.target_type === 'peer'), pools: rows('gateway_pool_members', 'peer_id', id) });
+
+module.exports = { deviceSum, MEASURED, EVENTS, columns, strip, rows, ofRoutes, sum };

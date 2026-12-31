@@ -267,12 +267,23 @@ Solche Adressen tragen „Claude Code (Rechner)“ in der Beschreibung.
 | `locations.create`, `locations.change` | nein | löschen, alte Angaben |
 | `locations.delete` | nein, schwer umkehrbar | nur, wenn kein Gateway dort stand |
 
-`peers.switch` ist gesperrt (`refused`) für Geräte der Person, der der Zugang gehört, und für den Rechner, auf dem Claude arbeitet. Die Bestätigung nennt den Besitzer und wie viele Weiterleitungen dahinter liegen.
+`peers.switch` ist gesperrt (`refused`) für Geräte der Person, der der Zugang gehört, und für den Rechner, auf dem Claude arbeitet. Bestätigen lässt es sich auch nicht von dem Gerät selbst oder über das Gateway, das ausgeschaltet werden soll (`own_device`).
+
+- **Aus:** Besitzer oder „Keiner Person zugeordnet“, die Zahl der Weiterleitungen dahinter (auch über einen Verbund, als eines von mehreren Zielen oder als Kopie), jeder Verbund. Bei einem Gateway sagt die Seite, ob die Person oder Claudes Rechner im selben Heimnetz steht (gleiche Adresse im Internet) oder dass es sich nicht feststellen lässt.
+- **Ein:** seit wann und warum es aus ist: von wem ausgeschaltet, Zeit abgelaufen, Besitzer gesperrt, Lizenz, sonst „Grund unbekannt“. Das Aktivitätsprotokoll nennt dafür die Person (`userId`); ältere Einträge kennen sie nicht.
+- **Name im VPN:** Hieß in den letzten 7 Tagen ein anderes Gerät so, steht es da. `wpad` und `isatap` sind überall gesperrt, weil Browser und Windows sie von selbst suchen; weitere Namen von Diensten sind es für Claude (`reserved`).
+- **Tags** gehen beim Zurücknehmen genau so zurück, wie sie dastanden. Geht das nicht, lehnt GateControl schon vorher ab (`no_way_back`).
+- **Prüfen** geht je Gateway höchstens alle 30 Sekunden, der **Selbsttest** alle 10 Minuten (`too_soon`), egal wie viele Zugänge fragen.
+- **Prüfwert:** `place.deviceSum`, die ganze Zeile des Geräts, sein Teil als Gateway, seine Regeln und Verbünde, ohne Messwerte. Jede Funktion, die ein Gerät nennt, benutzt ihn.
+
 Noch nicht aufrufbar bleiben hier: Suche im Heimnetz (ihr Ergebnis ist `personal`), ihre Einstellungen, Support-Pakete anfordern, die Tag-Liste selbst, gescheiterte Updates verwerfen.
 
 ### Regeln für ändernde Funktionen
 
 Sie gelten für **jede** Funktion in `catalog/changes/`, auch für die der Plugins.
+
+**Was die Person beim Bestätigen nicht erfährt, aber wissen müsste, steht auf der Seite.** Dazu gehört auch „nicht bekannt“: Was GateControl nicht feststellen kann, sagt es, statt zu schweigen.
+Festes steht in `lines` und `warnings` und ist Teil der Bestätigung. Was vom Augenblick abhängt oder davon, wer gerade hinsieht, liefert `notes`; es wird gezeigt, aber nicht mitbestätigt. Wo eine Bestätigung den eigenen Rückweg abschneiden würde, nennt `notFrom` die Geräte, von denen aus sie nicht geht (`own_device`).
 
 1. **Verglichen wird alles, was wirkt.** `state` nennt, was die Seite zeigt, und dazu einen Prüfwert über die **ganze** Zeile und alles, was daran hängt (`place.js`): weitere Ziele, Spiegelung, ein Verbund von Gateways mit seinen Mitgliedern, Filter, Zugriffsliste samt der Geräte berechtigter Personen, Anmeldung, Zeitfenster, weitere Namen.
    Ausgenommen ist nur, was dort als Messwert oder Ereignis benannt ist. Eine neue Spalte oder Tabelle zählt damit von selbst. Der Prüfwert ist mit einem Schlüssel gebildet, denn in den Zeilen stehen auch Prüfsummen von Passwörtern.
