@@ -59,7 +59,7 @@ describe('the log and the people', () => {
   it('a line that names a person or their device is not there, one about a gateway is', async () => {
     const phone = w.peer('handy', '10.8.0.71', kim.id);
     const before_ = await ask();
-    for (const x of [{ username: 'kim' }, { userId: kim.id }, { user_id: kim.id }, { tokenId: 3 }, { peerId: phone }, { peerIds: [gateway, phone] }, { ip: '203.0.113.9' }, { client_ip: '203.0.113.9' }, { mac: 'aa:bb:cc:dd:ee:ff' }, { email: 'kim@example.com' }, { extra: { userId: 1 } }]) logger.warn(x, 'noticed');
+    for (const x of [{ username: 'kim' }, { userId: kim.id }, { user_id: kim.id }, { tokenId: 3 }, { peerId: phone }, { peerIds: [gateway, phone] }, { ip: '203.0.113.9' }, { client_ip: '203.0.113.9' }, { mac: 'aa:bb:cc:dd:ee:ff' }, { email: 'kim@example.com' }, { extra: { userId: 1 } }, { list: [{ a: { userId: 1 } }] }, ...['displayName', 'device', 'hostName', 'peerName', 'clientName', 'who', 'by', 'to', 'phone', 'label', 'uid', 'session', 'ua'].map((x) => ({ [x]: 'olaf' }))]) logger.warn(x, 'noticed');
     logger.info('all is well');
     assert.deepEqual(await ask(), before_);
     logger.warn({ peerId: gateway, code: 'x' }, 'gateway is slow');

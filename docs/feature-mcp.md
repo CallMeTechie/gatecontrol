@@ -91,7 +91,7 @@ Die Bremse zählt auch hier (siehe „Bremse“). **Entschieden vom Nutzer:** F�
 ohne Rückfrage geht es nur im Vollzugriff auf Zeit.
 
 Ein Zugang ist **unwirksam**, sobald eines davon nicht stimmt: eingeschaltet, kein Not-Aus, Person aktiv und Administrator, Rechner und sein Gerätetoken vorhanden, Lizenzmerkmal da.
-Geprüft wird je Aufruf und vor jedem Schritt. Nach dem Einspielen einer Sicherung sind alle Zugänge aus, offene Anfragen verworfen und jeder Vollzugriff beendet.
+Geprüft wird je Aufruf, bevor das Ergebnis hinausgeht noch einmal, und vor jedem Schritt. Ein abgelaufener Rechner zählt vom Ablauf an, nicht erst, wenn ihn der Aufräumer abschaltet. Nach dem Einspielen einer Sicherung sind alle Zugänge aus, offene Anfragen verworfen und jeder Vollzugriff beendet.
 
 **Ein Zugang geht von selbst aus**, wenn sich etwas ändert, worauf er beruht. Nur die Person schaltet ihn mit einer Bestätigung wieder ein:
 
@@ -216,7 +216,9 @@ Solche Adressen sind als „von Claude angelegt“ gekennzeichnet. Sie schließe
 
 - Antworten werden Feld für Feld gebaut, nie durchgereicht.
 - Zugriffsprotokolle **ohne Abfrageteil** (alles ab `?`). Was wie ein Einmal-Link aussieht (lange zufällige Teile eines Pfads), wird gekürzt.
-- Eine **Lesebremse**: 600 Abfragen je Stunde und Zugang. Darüber `too_many_reads` bis zum Ende der Stunde und ein Eintrag im Protokoll. Sie stört keine Arbeit, begrenzt aber das Abziehen von Netzdaten.
+- **Nicht zu viel auf einmal** (`slots.js`): Zwei Abfragen je Zugang und vier insgesamt arbeiten gleichzeitig, weitere bekommen nach 5 Sekunden `busy`. Der Platz wird erst frei, wenn der Endpunkt wirklich fertig ist, nicht wenn niemand mehr wartet. Das Lesen großer Protokolle gibt nach 8 ms
+  allen anderen die Gelegenheit, dranzukommen, auch wenn ein Administrator im Browser fragt.
+- Eine **Lesebremse**: 600 Abfragen je Stunde und Zugang, jeder Teil einer Antwort zählt. Darüber `too_many_reads` bis zum Ende der Stunde und ein Eintrag im Protokoll. Sie stört keine Arbeit, begrenzt aber das Abziehen von Netzdaten.
 - **`personal`** ist, was jemand getan hat und wann oder wo jemand war: Aktivitätsprotokoll, Zugriffe auf Webadressen auch über die Web-Firewall, Anmeldungen und Sperren, Geräte im Heimnetz, DNS-Anfragen, Datenverkehr im Verlauf und je Gerät,
   Standorte, Mitteilungen und ihre Empfänger, gesperrte Adressen, Nutzung der KI, Diagnosepakete, Kamerabilder, E-Mails, Chats, Tresor. Dazu **Rohtext fremder Programme**: Protokolle der Plugins, Ausgabe eines gescheiterten Gateway-Updates.
 - **`read`** ist, was es gibt, wie es eingestellt ist und ob es geht. Bei gewöhnlichen VPN-Geräten steht dort nur online ja oder nein, Zeitpunkte und Mengen nur bei Gateways. **Prüfstein und Test:** Meldet sich jemand an, ruft etwas auf, kommt nach Hause
@@ -350,7 +352,7 @@ im Schlüssel gespeicherten. Die Quelle kommt aus Caddy: `trust proxy` muss `loo
 
 - `gc_change` wartet nie. `gc_wait` antwortet nach höchstens 100 Sekunden, Fortschritt alle 15: `waiting`, `done`, `rejected`, `expired`, `changed`, `failed`. Bricht der Strom ab, endet nur das Warten, nie die Anfrage.
 - Nur die lesenden Werkzeuge und `gc_wait` tragen `readOnlyHint`. Einen so gekennzeichneten Aufruf kann Claude Code nach einem Abriss von selbst wiederholen. `request_key` ist Pflicht, damit auch ein wiederholtes `gc_change` nichts doppelt tut.
-- Ergebnisse höchstens 40.000 Zeichen, mit Blättern. Über 50.000 legt Claude Code sie als Datei ab. Beschreibungen und `instructions` höchstens 4.096 Zeichen, das Wichtigste zuerst.
+- Ergebnisse höchstens 40.000 Zeichen, mit Blättern, höchstens 5 Teile. Alle Teile stammen aus demselben Augenblick (`parts.js`: nur im Speicher, 3 Minuten, zwei Antworten je Zugang, beim Entzug weg; danach `part_gone`), und bei jedem steht, dass es fremde Daten sind. Über 50.000 legt Claude Code sie als Datei ab. Beschreibungen und `instructions` höchstens 4.096 Zeichen, das Wichtigste zuerst.
 - Fehler in Parametern kommen als Ergebnis mit `isError`, damit das Modell sie berichtigen kann.
 - **Nicht** über Rückfragen im Terminal bestätigen: Ein Hook kann sie beantworten.
 - Die Aufgaben-Erweiterung (`io.modelcontextprotocol/tasks`) kann Claude Code ab 2.1.304. Sie kann `gc_wait` später ergänzen, Voraussetzung ist sie nicht.
@@ -395,6 +397,7 @@ Mit dem Gerätetoken wie alle Aufrufe des Agenten (Bindung an den Rechner einges
 | 404 | – | Server ohne diese Funktion |
 | 429 | – | zu oft |
 
+- Höchstens 20 gültige Schlüssel je Zugang; ein weiterer verdrängt den ältesten. Stören kann das nur, wer das Gerätetoken hat, und der Agent holt sich dann einen neuen.
 - `gcm_`-Schlüssel gelten 15 Minuten, nur für `/mcp` und die Freigaben, nur von der VPN-Adresse des Rechners. Die übrige API nimmt sie nicht an: `requireAuth` kennt nur `gc_`.
 - Der Agent hält sie im Speicher und gibt sie nicht an Claude Code weiter. Bei 401 holt er **einmal** einen neuen und wiederholt den Aufruf.
 - Er reicht Anfragen und Ströme unverändert durch, wertet keine Werkzeuge aus und entscheidet nichts. Schließt Claude Code die Eingabe, bricht er offene HTTP-Anfragen ab.

@@ -167,7 +167,7 @@ function start() {
   const settled = requests.settle().catch((e) => logger.error({ err: e.message }, 'mcp: requests not settled after the restart'));
   if (!timer) {
     timer = setInterval(require('../../utils/loopStall').task('mcp.requests', () => {
-      try { requests.tidy(); factors.watch(); if (Date.now() - pruned > 3600000) { pruned = Date.now(); store.prune(pruned); } } catch (e) { logger.warn({ err: e.message }, 'mcp: tick failed'); }
+      try { require('./parts').sweep(); requests.tidy(); factors.watch(); if (Date.now() - pruned > 3600000) { pruned = Date.now(); store.prune(pruned); } } catch (e) { logger.warn({ err: e.message }, 'mcp: tick failed'); }
     }), TICK_MS);
     timer.unref();
   }

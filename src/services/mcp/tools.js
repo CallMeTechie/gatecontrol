@@ -11,6 +11,7 @@ const stage = require('./stage');
 const accesses = require('./accesses');
 const reads = require('./reads');
 const read = require('./read');
+const parts = require('./parts');
 const { McpError } = require('./errors');
 const logger = require('../../utils/logger');
 
@@ -85,6 +86,8 @@ const SENTENCE = {
   params: 'The parameters do not fit. See gc_describe.',
   not_found: 'GateControl has nothing under these parameters.',
   failed: 'GateControl could not answer this now.',
+  busy: 'GateControl is answering other calls of yours. Ask one after the other and try again in a moment.',
+  part_gone: 'The first part is too long ago. Ask for part 1 again; all parts come from the same moment.',
   too_large: 'The answer is too large. Narrow it down with the parameters.',
   timeout: 'GateControl took too long to answer.',
   too_many_reads: 'This access looked up very much in this hour. It goes on in the next hour.',
@@ -93,12 +96,29 @@ const SENTENCE = {
 };
 const failure = (e) => ({ isError: true, content: [{ type: 'text', text: JSON.stringify({ error: e.code, message: SENTENCE[e.code] || e.code, ...e.extra }) }] });
 
-function answer(value, part = 1) {
-  const all = JSON.stringify(value);
-  const parts = Math.max(1, Math.ceil(all.length / PART));
-  if (parts > PARTS_MAX) return failure(new McpError('too_large', { characters: all.length, most: PARTS_MAX * PART }));
-  if (part > parts) return failure(new McpError('params', { field: 'part', parts }));
-  return { content: [{ type: 'text', text: all.slice((part - 1) * PART, part * PART) }, ...(parts > 1 ? [{ type: 'text', text: `Part ${part} of ${parts}. Ask again with "part" for the others, or narrow it down.` }] : [])] };
+const count = (all) => Math.max(1, Math.ceil(all.length / PART));
+function answer(value) { return partOf(JSON.stringify(value), 1); }
+function partOf(all, part) {
+  const n = count(all);
+  if (n > PARTS_MAX) return failure(new McpError('too_large', { characters: all.length, most: PARTS_MAX * PART }));
+  if (part > n) return failure(new McpError('params', { field: 'part', parts: n }));
+  return { content: [{ type: 'text', text: all.slice((part - 1) * PART, part * PART) }, ...(n > 1 ? [{ type: 'text', text: `Part ${part} of ${n}. ${ABOUT} Ask again with "part" for the others, or narrow it down.` }] : [])] };
+}
+
+/** gc_read: the first part looks it up, the others come from the same moment. */
+async function reading(accessId, a, who) {
+  const key = `${a.function} ${store.canonical(a.params)} ${who.lang}`;
+  if (a.part > 1) {
+    const { e } = read.allowed(accessId, a.function, a.params);
+    reads.count(accessId, e.id);
+    const all = parts.find(accessId, key);
+    if (all === null) throw new McpError('part_gone');
+    return partOf(all, a.part);
+  }
+  // names, log lines and texts of others: said beside them, not only once at the start
+  const all = JSON.stringify({ about: ABOUT, ...await read.read(accessId, a.function, a.params, who) });
+  if (count(all) > 1 && count(all) <= PARTS_MAX) parts.keep(accessId, key, all);
+  return partOf(all, 1);
 }
 
 /** Checks the arguments against the tool's schema: only the few kinds used above. */
@@ -115,21 +135,30 @@ function argsOf(tool, given) {
   return a;
 }
 
+/** The access, when it works at this moment. What was kept for it goes when it does not. */
+function usable(accessId) {
+  const access = store.access(accessId);
+  const why = accesses.problemOf(access);
+  if (why) { parts.drop(accessId); throw new McpError(why === 'stopped' ? 'stopped' : 'no_access'); }
+  return access;
+}
+
 /** tools/call → the result for the model. null: no such tool. */
 async function call(accessId, name, given, { ip, lang }) {
   const tool = TOOLS.find((t) => t.name === name);
   if (!tool) return null;
   try {
-    const access = store.access(accessId);
-    const why = accesses.problemOf(access);
-    if (why) throw new McpError(why === 'stopped' ? 'stopped' : 'no_access');
+    const access = usable(accessId);
     const a = argsOf(tool, given);
     const who = { accessId, userId: access.owner_user_id, ip, lang };
-    if (name === 'gc_status') return answer(await status(access, who));
+    if (name === 'gc_status') { const s = await status(access, who); usable(accessId); return answer(s); }
     if (name === 'gc_find') return answer(find(access, a.words));
     if (name === 'gc_describe') return answer(describe(access, a.function));
-    // names, log lines and texts of others: said beside them, not only once at the start
-    return answer({ about: ABOUT, ...await read.read(accessId, a.function, a.params, who) }, a.part);
+    const r = await reading(accessId, a, who);
+    // stopped or switched off while it was looked up: not handed out any more, nor when only this function was
+    usable(accessId);
+    read.allowed(accessId, a.function, a.params);
+    return r;
   } catch (e) {
     if (e instanceof McpError) return failure(e);
     logger.error({ err: e.message, stack: e.stack, tool: name }, 'mcp: tool failed');

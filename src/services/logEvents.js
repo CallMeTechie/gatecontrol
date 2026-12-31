@@ -352,19 +352,24 @@ function safeIter(source, o) {
  */
 async function* merged(sources, o) {
   const its = sources.map((s) => safeIter(s, o));
-  const heads = await Promise.all(its.map((it) => it.next()));
-  for (;;) {
-    let best = -1;
-    for (let i = 0; i < heads.length; i++) {
-      if (heads[i].done) continue;
-      if (best === -1) { best = i; continue; }
-      const a = heads[i].value.ts;
-      const b = heads[best].value.ts;
-      if (o.desc ? a > b : a < b) best = i;
+  try {
+    const heads = await Promise.all(its.map((it) => it.next()));
+    for (;;) {
+      let best = -1;
+      for (let i = 0; i < heads.length; i++) {
+        if (heads[i].done) continue;
+        if (best === -1) { best = i; continue; }
+        const a = heads[i].value.ts;
+        const b = heads[best].value.ts;
+        if (o.desc ? a > b : a < b) best = i;
+      }
+      if (best === -1) return;
+      yield heads[best].value;
+      heads[best] = await its[best].next();
     }
-    if (best === -1) return;
-    yield heads[best].value;
-    heads[best] = await its[best].next();
+  } finally {
+    // whoever had enough before the end: the files behind it are closed now, not by the garbage collector
+    await Promise.all(its.map((it) => it.return()));
   }
 }
 

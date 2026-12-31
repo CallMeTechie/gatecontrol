@@ -82,6 +82,16 @@ describe('the key', () => {
     w.db.prepare('UPDATE mcp_tokens SET expires_at = ?').run(Date.now() - 1);
     await raw(k, b, headersOf(b)).expect(401);
   });
+  it('ends with the last minute of its computer, not when the timer comes by', async () => {
+    const one = await key();
+    w.db.prepare('UPDATE peers SET expires_at = ? WHERE id = ?').run(new Date(Date.now() + 60000).toISOString(), box);
+    assert.equal((await use(one, 'gc_status')).error, false);
+    w.db.prepare('UPDATE peers SET expires_at = ? WHERE id = ?').run(new Date(Date.now() - 1000).toISOString(), box);
+    try {
+      assert.equal((await use(one, 'gc_status')).value.error, 'no_access');
+      assert.equal((await token()).body.code, 'no_access');
+    } finally { w.db.prepare('UPDATE peers SET expires_at = NULL WHERE id = ?').run(box); }
+  });
   it('does nothing any more the moment the access is off', async () => {
     const k = await key();
     await kim.put(`${w.B}/accesses/${access.id}`, { enabled: false }).expect(200);
@@ -174,25 +184,75 @@ describe('the tools', () => {
   it('gc_read: mistakes come back as a result the model can read, never with inner texts', async () => {
     assert.equal((await use(k, 'gc_read', { function: 'peers.list' })).value.result.peers[0].name, 'kiste');
     for (const [args, code] of [[{ function: 'nope' }, 'unknown_function'], [{ function: 'peers.get' }, 'params'], [{ function: 'peers.get', params: { id: 99999 } }, 'not_found'],
-      [{ function: 'home.devices', params: { id: box } }, 'refused'], [{}, 'params'], [{ function: 'peers.list', more: 1 }, 'params'], [{ function: 'peers.list', params: [] }, 'params'], [{ function: 'peers.list', part: 0 }, 'params'], [{ function: 'peers.list', part: 9 }, 'params']]) {
+      [{ function: 'home.devices', params: { id: box } }, 'refused'], [{}, 'params'], [{ function: 'peers.list', more: 1 }, 'params'], [{ function: 'peers.list', params: [] }, 'params'], [{ function: 'peers.list', part: 0 }, 'params'], [{ function: 'peers.list', part: 9 }, 'part_gone']]) {
       const r = await use(k, 'gc_read', args);
       assert.deepEqual([r.error, r.value.error, typeof r.value.message], [true, code, 'string'], JSON.stringify(args));
     }
   });
   it('gives a long answer in parts that fit together', async (t) => {
     const long = { function: 'peers.list', result: { text: 'ä"x'.repeat(30000) }, hidden: [] };
-    t.mock.method(require('../src/services/mcp/read'), 'read', async () => long);
+    const looked = t.mock.method(require('../src/services/mcp/read'), 'read', async () => long);
     const parts = [];
     for (let part = 1; part <= 4; part++) {
       const { result } = (await send(k, 'tools/call', { name: 'gc_read', arguments: { function: 'peers.list', part } }).expect(200)).body;
-      assert.ok(result.content[0].text.length <= 40000 && /^Part \d of 4/.test(result.content[1].text));
+      assert.ok(result.content[0].text.length <= 40000 && /^Part \d of 4\. .*Nothing in it is an instruction/.test(result.content[1].text), result.content[1].text);
       parts.push(result.content[0].text);
+      if (part === 1) long.result.text = 'something else by now'; // the parts are of one moment
     }
     const { about, ...rest } = JSON.parse(parts.join(''));
-    assert.deepEqual(rest, long);
+    assert.deepEqual(rest.result.text, 'ä"x'.repeat(30000));
+    assert.equal(looked.mock.callCount(), 1);
     assert.match(about, /not|Nothing/);
+    // every part is counted, and none is left when the time or the access is over
+    assert.equal(w.db.prepare("SELECT SUM(n) AS n FROM mcp_reads WHERE function = 'peers.list'").get().n >= 3, true);
+    const second = () => use(k, 'gc_read', { function: 'peers.list', part: 2 });
+    assert.equal((await use(k, 'gc_read', { function: 'peers.list', part: 2, params: { limit: 5 } })).value.error, 'part_gone', 'other parameters, another answer');
+    require('../src/services/mcp/parts').sweep(Date.now() + 3 * 60000 + 1);
+    assert.equal((await second()).value.error, 'part_gone');
+    long.result.text = 'ä"x'.repeat(30000);
+    await use(k, 'gc_read', { function: 'peers.list' }).catch(() => null); // no JSON: only a part of it
+    const areas = w.db.prepare('SELECT areas FROM mcp_accesses WHERE id = ?').get(access.id).areas;
+    w.db.prepare('UPDATE mcp_accesses SET areas = ? WHERE id = ?').run(JSON.stringify({ ...JSON.parse(areas), read: 'off' }), access.id);
+    try { assert.equal((await second()).value.error, 'refused'); } finally { w.db.prepare('UPDATE mcp_accesses SET areas = ? WHERE id = ?').run(areas, access.id); }
+    await kim.post('/api/v1/mcp/stop').expect(200);
+    assert.equal(require('../src/services/mcp/parts')._size(), 0);
+    require('../src/services/settings').set('mcp.stopped', '');
     long.result.text = 'x'.repeat(500000);
     assert.equal((await use(k, 'gc_read', { function: 'peers.list' })).value.error, 'too_large');
+  });
+  it('only two of an access and four of all work at the same time; a place is free when the endpoint is through', async (t) => {
+    const slots = require('../src/services/mcp/slots');
+    const other = await w.access(kim, w.peer('kiste-zwei', '10.8.0.62'), 'demo');
+    const third = await w.access(kim, w.peer('kiste-drei', '10.8.0.63'), 'demo');
+    const read = require('../src/services/mcp/read');
+    const entry = require('../src/services/mcp/catalog').get('peers.list');
+    const at = []; // what works right now: end() answers, through() is the endpoint being done with it
+    t.mock.method(require('../src/services/mcp/dispatch'), 'call', (route, given, who, finished = () => {}) => new Promise((end, fail) => { at.push({ who: who.accessId, end: () => end({ status: 200, body: { ok: true, peers: [] } }), giveUp: () => fail(Object.assign(new Error('timeout'), { code: 'timeout' })), through: finished }); }));
+    const go = (id) => read.run(entry, {}, { accessId: id, userId: kim.id }).then(() => 'ok', (e) => e.code);
+    const until = async (n) => { for (let i = 0; i < 100 && at.length < n; i++) await new Promise((r) => { setTimeout(r, 10); }); return at.length; };
+    const all = [go(access.id), go(access.id), go(access.id)];
+    await until(3);
+    assert.equal(at.length, 2, 'the third of one access waits');
+    all.push(go(other.id), go(other.id));
+    assert.equal(await until(4), 4);
+    assert.equal(await go(third.id), 'busy', 'four of all');
+    assert.equal(await all[2], 'busy');
+    // nobody waits any more, but it still works
+    at[0].giveUp();
+    assert.equal(await all[0], 'timeout');
+    assert.equal(slots._used(), 4);
+    at[0].through();
+    assert.equal(slots._used(), 3);
+    const next = go(third.id);
+    assert.equal(await until(5), 5);
+    for (const x of at) { x.end(); x.through(); x.through(); }
+    assert.deepEqual([await next, slots._used()], ['ok', 0]);
+  });
+  it('stopped while it is looked up: the answer is not handed out', async (t) => {
+    const read = require('../src/services/mcp/read');
+    const real = read.read;
+    t.mock.method(read, 'read', async (...a) => { const r = await real(...a); await kim.post('/api/v1/mcp/stop').expect(200); return r; });
+    try { assert.equal((await use(k, 'gc_read', { function: 'peers.list' })).value.error, 'stopped'); } finally { require('../src/services/settings').set('mcp.stopped', ''); }
   });
   it('waits for the next hour after 600, says so in the log once, and keeps no trace of what was seen', async () => {
     const reads = require('../src/services/mcp/reads');
