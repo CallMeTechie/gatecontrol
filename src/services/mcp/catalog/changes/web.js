@@ -200,6 +200,9 @@ module.exports = {
     plan(p, now) {
       if (now.managed) throw new McpError('managed', { by: 'CON10ER' });
       if (now.enabled === p.on) throw new McpError('no_change');
+      // the person confirms, and takes back, over the very address that would be gone
+      const ways = require('../../../assistant/plans/actions/routes');
+      if (!p.on && ways.carriesUs(ways.row(p.id), {})) throw new McpError('own_way');
       const next = { ...now, enabled: p.on };
       const open = isPublic(next);
       return {

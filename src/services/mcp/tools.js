@@ -117,6 +117,7 @@ const SENTENCE = {
   key_reused: 'This request_key was used for something else. Take a new one.',
   same_target: 'Two steps change the same thing. Put it into one step, or lay out the second one after the first is done.',
   held: 'GateControl is still working at this place from an earlier request. Try again in a few minutes.',
+  own_way: 'GateControl itself is reached over this. The person could not confirm or take it back afterwards; they have to do it by hand.',
   not_own: 'Only an address you made yourself with routes.create can be closed this way.',
   apart: 'What opens something to the internet, or is about people, needs a request of its own.',
   too_many: 'Too many requests are waiting for the person. Wait for them first.',

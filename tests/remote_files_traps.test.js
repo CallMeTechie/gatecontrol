@@ -28,6 +28,7 @@ describe('traps of others: deleting', { skip: real.skip }, () => {
   const act = async (body, status = 200) => { const r = await supertest(app).post('/x/do').send(body); assert.equal(r.status, status, JSON.stringify(r.body)); return r.body; };
   const make = (tree, at = home) => { for (const [k, v] of Object.entries(tree)) { if (typeof v === 'object') { fs.mkdirSync(path.join(at, k)); make(v, path.join(at, k)); } else fs.writeFileSync(path.join(at, k), v); } };
   const all = (d) => fs.readdirSync(d, { recursive: true }).map(String).sort();
+  const inBin = () => { const d = p('.local/share/Trash/files'); return fs.existsSync(d) ? fs.readdirSync(d).map((f) => path.join(d, f)) : []; };
   /** `q` becomes a link to `to`; what it was goes somewhere else. */
   const swap = (q, to) => { fs.renameSync(q, p('offen', 'weg')); fs.symlinkSync(to, q); };
 
@@ -80,6 +81,62 @@ describe('traps of others: deleting', { skip: real.skip }, () => {
       assert.deepEqual(all(p('.local/share/Trash')), ['files', 'info'], name + ': nothing is left');
     }
   });
+
+  const text = (q) => { try { return fs.readFileSync(q, 'utf8'); } catch { return null; } };
+  const ops = {
+    replacing: async (d) => { const { upload } = await w.uploadStart(id(d), 'x', 3, 'replace'); await w.uploadPart(upload, 0, [Buffer.from('neu')]); await w.uploadFinish(upload).catch(async (e) => { await w.uploadCancel(upload).catch(() => {}); throw e; }); },
+    uploading: async (d) => { const { upload } = await w.uploadStart(id(d), 'n', 3); await w.uploadPart(upload, 0, [Buffer.from('neu')]); await w.uploadFinish(upload).catch(async (e) => { await w.uploadCancel(upload).catch(() => {}); throw e; }); },
+    copying: (d) => paste('quelle', d),
+    'moving there': (d) => paste('quelle', d, true),
+    'moving away': (d) => paste(d, 'ziel', true),
+    deleting: (d) => failedOf(w.remove(id(d), [id('x')])),
+    'deleting for good': (d) => failedOf(w.remove(id(d), [id('x')], { forever: true })),
+    renaming: (d) => w.rename(id(d), id('x'), 'y'),
+    'a new folder': (d) => w.mkdir(id(d), 'n'),
+    folders: (d) => w.folders(id(d), ['n', 'm']),
+  };
+  async function failedOf(q) { const r = await q; if (r.failed.length || r.error) throw new SftpError(r.error || r.failed[0].code); }
+  async function paste(from, to, move = false) {
+    const [a, b] = [from, to].map((x) => (path.isAbsolute(x) ? x : p(x)));
+    const { job } = await w.paste(id(a), [id('x')], id(b), { taken: 'replace', move });
+    let r; do { r = await w.pasteGo(job); } while (r.state !== 'done');
+    await failedOf(r);
+  }
+  for (const [name, op] of Object.entries(ops)) {
+    it(`the folder is exchanged at any request (${name}): what lies behind the link stays, or the log says where it is`, async () => {
+      // for ever, or only for a moment
+      for (const back of [0, 1]) {
+        let k = 1;
+        let astray = 0;
+        for (; k < 400; k++) {
+          for (const f of ['offen', 'geheim', 'quelle', 'ziel', '.local']) fs.rmSync(p(f), { recursive: true, force: true });
+          make({ offen: { d: { x: 'harmlos' } }, geheim: { x: 'GEHEIM' }, quelle: { x: 'neu' }, ziel: {} });
+          fs.chmodSync(p('offen'), 0o777);
+          fs.chmodSync(p('geheim/x'), 0o600);
+          log.length = 0;
+          const s = await w._sftp();
+          const { _ask } = s;
+          const there = () => { fs.renameSync(p('offen/d'), p('offen/e')); fs.symlinkSync(p('geheim'), p('offen/d')); };
+          const again = () => { fs.rmSync(p('offen/d')); fs.renameSync(p('offen/e'), p('offen/d')); };
+          let n = 0; // requests that name a path; not closing, reading and writing through a handle
+          s._ask = function (...a) { if ([4, 5, 6].includes(a[0])) return _ask.apply(s, a); n++; if (n === k) there(); if (back && n === k + back && fs.existsSync(p('offen/e'))) again(); return _ask.apply(s, a); };
+          let code = 'ok';
+          try { await op(p('offen/d')); } catch (e) { if (!(e instanceof SftpError)) throw e; code = e.code; }
+          s._ask = _ask;
+          const said = log.map(([, d]) => d.in_bin).filter(Boolean).map(text);
+          const what = `${name}, request ${k}, back after ${back}: ${code} ${JSON.stringify(log)}`;
+          if (text(p('geheim/x')) !== 'GEHEIM') { astray++; assert.ok(said.includes('GEHEIM'), what); }
+          assert.deepEqual(fs.readdirSync(p('geheim')).filter((f) => f !== 'x'), [], what);
+          const lost = [p('offen/d/x'), p('offen/e/x'), p('offen/d/y'), p('offen/e/y'), p('ziel/x'), ...(name === 'deleting for good' ? [] : inBin())].every((q) => text(q) !== 'harmlos');
+          if (lost) assert.ok(name === 'deleting for good' && (code === 'ok' || n < k || log.some(([a]) => a === 'delete')), what);
+          if (n < k) { assert.equal(code, 'ok', what); break; }
+        }
+        assert.ok(k > 5 && k < 400);
+        // there and back within the time the device needs for one request is the only case left
+        assert.ok(astray <= (back ? 2 : 0), `${name}: ${astray} times in the bin`);
+      }
+    });
+  }
 
   it('without a bin: a folder with something in it only where nobody else may write', async () => {
     make({ voll: { a: 'a' }, leer: {}, datei: 'x' }, p('offen'));

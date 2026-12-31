@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.379.3] — 2026-12-31
+
+### Fixes
+- Überwachung hinter einem Gateway fragt das Gerät statt den Server (#737)
+
+---
+
+## [1.379.2] — 2026-12-31
+
+### Fixes
+- Dateien nur in dem Ordner ändern, der angezeigt wurde (#733)
+
+---
+
 ## [1.379.1] — 2026-12-31
 
 ### Fixes

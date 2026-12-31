@@ -5,7 +5,7 @@
 const paths = require('./paths');
 const parts = require('./parts');
 const mounts = require('./mounts');
-const { move, free } = require('./move');
+const { move, make, here } = require('./move');
 const { SftpError } = require('./sftp');
 
 const LINKS_MAX = 500; // links whose target is looked at
@@ -42,23 +42,26 @@ async function read(sftp, dir, { now = Date.now(), write = false } = {}) {
   return { path, entries: out, more, space };
 }
 
-/** A new folder → its path; the name is taken: "exists". `owner` ({ uid, gid }, as root) needs the bin of root. */
+/** A new folder in the real folder `dir` → its path; the name is taken: "exists", `dir` is another one by now: "moved". `owner` ({ uid, gid }, as root) needs the bin of root. */
 async function create(sftp, dir, name, { owner = null, trash = null } = {}) {
-  const p = paths.join((await sftp.realpath(paths.absolute(dir))).raw, name);
-  await free(sftp, p);
-  if (owner) await trash.folderFor(p, owner, 0o755); else await sftp.mkdir(p, 0o755);
+  const at = paths.absolute(dir);
+  const p = paths.join(at, name);
+  await here(sftp, [at]);
+  if (owner) await trash.folderFor(p, owner, 0o755); else await make(sftp, p, 0o755, trash ? { closed: (d) => trash.isPrivate(d) } : {});
   return p;
 }
 
 /** Another name in the same folder → the new path. `system`, `also`: as in trash.js. */
-async function rename(sftp, path, name, { system = false, also = [] } = {}) {
+async function rename(sftp, path, name, { system = false, also = [], trash = null } = {}) {
   const from = await paths.real(sftp, path);
+  if (!from.equals(paths.absolute(path))) throw new SftpError('moved');
   const danger = mounts.danger(await mounts.read(sftp), from, also);
   if (danger === 'root' || (danger && !system)) throw new SftpError('system');
   await sftp.lstat(from);
   const to = paths.join(paths.split(from).dir, name);
   if (to.equals(from)) return from;
-  await move(sftp, from, to);
+  if (trash && trash.root && !(await trash.isPrivate(paths.split(from).dir))) await trash.rename(from, to, { system });
+  else await move(sftp, from, to, trash ? { closed: (d) => trash.isPrivate(d) } : {});
   return to;
 }
 

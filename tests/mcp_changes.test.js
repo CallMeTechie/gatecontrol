@@ -120,6 +120,19 @@ describe('a web address', () => {
     assert.equal((await change([['routes.switch', { id: route('box.example.com', { managed_by: 'con10er' }), on: false }]])).error, 'managed');
   });
 
+  it('what GateControl itself is reached over is not switched off: nobody could confirm or take it back after that', async () => {
+    const config = require('../config/default');
+    const was = config.app.baseUrl;
+    config.app.baseUrl = 'https://gc.example.com';
+    try {
+      const own = route('GC.example.com');
+      const port = route(null, { route_type: 'l4', l4_protocol: 'tcp', l4_listen_port: '440-450', l4_tls_mode: 'none' });
+      for (const id of [own, port]) { assert.equal((await change([['routes.switch', { id, on: false }]])).error, 'own_way'); assert.equal(onOf(id), 1); }
+      w.db.prepare('UPDATE routes SET enabled = 0 WHERE id = ?').run(own);
+      assert.equal((await change([['routes.switch', { id: own, on: true }]])).state, 'waiting', 'on is no harm');
+    } finally { config.app.baseUrl = was; }
+  });
+
   it('says when the licence is the reason, and the place is as before', async () => {
     const lic = require('../src/services/license');
     const id = route('grenze.example.com', { enabled: 0 });

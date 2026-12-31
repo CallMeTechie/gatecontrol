@@ -2508,7 +2508,7 @@
   "remote.files.err_system": "Das gehört zum System und lässt sich so nicht ändern.",
   "remote.files.err_in_trash": "Der Papierkorb selbst lässt sich nicht löschen.",
   "remote.files.err_mounted": "Hier ist ein Laufwerk oder ein anderer Ordner eingehängt. Damit dort nichts verloren geht, löscht GateControl das nicht. Häng es zuerst auf dem Gerät aus.",
-  "remote.files.err_moved": "Der Ordner von damals ist jetzt ein Link auf einen anderen Ordner. Der Eintrag bleibt im Papierkorb.",
+  "remote.files.err_moved": "Der Ordner wurde inzwischen gegen einen anderen ausgetauscht. Öffne ihn neu. Was fehlt, liegt im Papierkorb.",
   "remote.files.err_idle": "Hier ist 30 Minuten lang nichts passiert, deshalb wurde die Verbindung beendet.",
   "remote.files.err_no_trash": "Hier gibt es keinen Papierkorb, deshalb lässt sich die alte Datei nicht ersetzen. Lade die neue unter einem anderen Namen hoch.",
   "remote.files.err_no_space": "Auf dem Gerät ist nicht genug Platz.",
